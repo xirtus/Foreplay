@@ -1,4 +1,4 @@
-//! Orcas and bottlenose dolphins, for the game and for their portraits. One
+//! Orcas, bottlenose dolphins, belugas and sperm whales, for the game and for their portraits. One
 //! plan for each kind holds its outline, fins and coat, measured on
 //! photographs of living ones under water and in the air (iNaturalist, only
 //! looked at). In a plan one unit is the length from snout to the notch of
@@ -21,6 +21,7 @@ pub enum Coat {
     Orca,
     Dolphin,
     Sperm,
+    Beluga,
 }
 
 /// Everything one kind is grown from.
@@ -397,8 +398,165 @@ pub static BOTTLENOSE: Plan = Plan {
     long: 2_700.0,
 };
 
+/// A grown beluga: white, with a soft round brow over short lips, a neck that
+/// can bend, and a low ridge where others have a back fin. The span of its
+/// flukes is the mean of Fish 1998 (doi 10.1242/jeb.201.20.2867), the head is
+/// measured on photographs from the side.
+pub static BELUGA: Plan = Plan {
+    coat: Coat::Beluga,
+    back: &[
+        [0.0, 0.0048],
+        [0.0003, 0.0095],
+        [0.0012, 0.0132],
+        [0.0040, 0.0175],
+        [0.0080, 0.0202],
+        [0.0105, 0.0222],
+        [0.0125, 0.0262],
+        [0.0155, 0.0330],
+        [0.0215, 0.0425],
+        [0.0300, 0.0500],
+        [0.0400, 0.0540],
+        [0.0500, 0.0552],
+        [0.0620, 0.0545],
+        [0.0800, 0.0512],
+        [0.1000, 0.0490],
+        [0.1250, 0.0500],
+        [0.1500, 0.0532],
+        [0.1900, 0.0615],
+        [0.2500, 0.0765],
+        [0.3300, 0.0860],
+        [0.4200, 0.0890],
+        [0.5200, 0.0835],
+        [0.6200, 0.0700],
+        [0.7200, 0.0535],
+        [0.8200, 0.0375],
+        [0.9000, 0.0265],
+        [0.9500, 0.0170],
+        [0.9850, 0.0070],
+        [1.0, 0.0018],
+    ],
+    belly: &[
+        [0.0, 0.0047],
+        [0.0003, 0.0004],
+        [0.0012, -0.0036],
+        [0.0040, -0.0092],
+        [0.0100, -0.0170],
+        [0.0200, -0.0272],
+        [0.0350, -0.0392],
+        [0.0550, -0.0500],
+        [0.0800, -0.0590],
+        [0.1100, -0.0660],
+        [0.1400, -0.0700],
+        [0.1700, -0.0755],
+        [0.2100, -0.0880],
+        [0.2700, -0.1030],
+        [0.3500, -0.1120],
+        [0.4400, -0.1110],
+        [0.5400, -0.0980],
+        [0.6400, -0.0745],
+        [0.7300, -0.0525],
+        [0.8200, -0.0355],
+        [0.9000, -0.0240],
+        [0.9500, -0.0155],
+        [0.9850, -0.0065],
+        [1.0, -0.0018],
+    ],
+    wide: &[
+        [0.0, 0.0006],
+        [0.0003, 0.0060],
+        [0.0012, 0.0108],
+        [0.0040, 0.0162],
+        [0.0100, 0.0222],
+        [0.0200, 0.0300],
+        [0.0350, 0.0382],
+        [0.0550, 0.0450],
+        [0.0800, 0.0510],
+        [0.1000, 0.0545],
+        [0.1250, 0.0565],
+        [0.1500, 0.0600],
+        [0.1900, 0.0715],
+        [0.2500, 0.0850],
+        [0.3300, 0.0930],
+        [0.4200, 0.0925],
+        [0.5200, 0.0800],
+        [0.6200, 0.0590],
+        [0.7200, 0.0380],
+        [0.8200, 0.0215],
+        [0.9000, 0.0125],
+        [0.9500, 0.0080],
+        [1.0, 0.0030],
+    ],
+    lips: &[
+        [0.0, 0.0046],
+        [0.0060, 0.0040],
+        [0.0150, 0.0024],
+        [0.0300, -0.0010],
+        [0.0450, -0.0046],
+        [0.0580, -0.0078],
+        [0.0660, -0.0106],
+        [0.0700, -0.0132],
+    ],
+    look: vec2(0.1010, -0.0115),
+    ball: 0.0037,
+    blow: 0.106,
+    crease: 0.0106,
+    fins: [
+        // Not used: it has a ridge.
+        [&[[0.45, 0.0], [0.50, 0.01]], &[[0.60, 0.0], [0.51, 0.01]]],
+        [
+            &[
+                [0.200, -0.015],
+                [0.201, 0.005],
+                [0.205, 0.022],
+                [0.214, 0.044],
+                [0.227, 0.066],
+                [0.243, 0.086],
+                [0.258, 0.0985],
+                [0.272, 0.1035],
+            ],
+            &[
+                [0.256, -0.015],
+                [0.261, 0.004],
+                [0.273, 0.018],
+                [0.288, 0.036],
+                [0.299, 0.058],
+                [0.302, 0.077],
+                [0.294, 0.095],
+                [0.2760, 0.1036],
+            ],
+        ],
+        [
+            &[
+                [0.930, -0.001],
+                [0.942, 0.010],
+                [0.960, 0.030],
+                [0.982, 0.054],
+                [1.004, 0.078],
+                [1.022, 0.098],
+                [1.034, 0.111],
+                [1.043, 0.117],
+            ],
+            &[
+                [0.997, -0.001],
+                [1.012, 0.005],
+                [1.028, 0.018],
+                [1.041, 0.038],
+                [1.049, 0.062],
+                [1.051, 0.085],
+                [1.049, 0.104],
+                [1.0445, 0.1165],
+            ],
+        ],
+    ],
+    grown: [1.0, 1.0],
+    thick: [0.0040, 0.0085, 0.0060],
+    arm: vec3(0.228, -0.052, 0.062),
+    long: 4_100.0,
+};
+
 const SPERM_BELLY: &Line = &[
-    [0.0, 0.0280],
+    [0.0, 0.0289],
+    [0.0004, 0.0202],
     [0.002, 0.0100],
     [0.008, -0.0080],
     [0.020, -0.0260],
@@ -425,7 +583,8 @@ const SPERM_BELLY: &Line = &[
 pub static SPERM_BULL: Plan = Plan {
     coat: Coat::Sperm,
     back: &[
-        [0.0, 0.0300],
+        [0.0, 0.0290],
+        [0.0004, 0.0378],
         [0.002, 0.0480],
         [0.008, 0.0650],
         [0.020, 0.0780],
@@ -446,7 +605,8 @@ pub static SPERM_BULL: Plan = Plan {
     ],
     belly: SPERM_BELLY,
     wide: &[
-        [0.0, 0.0020],
+        [0.0, 0.0010],
+        [0.0004, 0.0084],
         [0.002, 0.0180],
         [0.008, 0.0320],
         [0.020, 0.0440],
@@ -474,7 +634,7 @@ pub static SPERM_BULL: Plan = Plan {
         [0.200, -0.0700],
     ],
     look: vec2(0.2380, -0.0380),
-    ball: 0.0030,
+    ball: 0.0034,
     blow: 0.030,
     crease: 0.0,
     fins: [
@@ -568,6 +728,12 @@ pub const FINS: [Fin; 5] = [
 ];
 
 impl Plan {
+    /// The fins it has; a beluga has none on its back.
+    #[must_use]
+    pub fn blades(&self) -> &'static [Fin] {
+        &FINS[usize::from(self.coat == Coat::Beluga)..]
+    }
+
     /// Half its smooth hull with nothing cut into it, `a` from the belly 0 to
     /// the back 1.
     #[must_use]
@@ -582,7 +748,7 @@ impl Plan {
         let (mut up, mut wide) = (s, wide);
         if self.coat == Coat::Sperm {
             // A box with round edges in front, drawn in towards the palate.
-            let nose = smooth(0.30, 0.16, x);
+            let nose = smooth(0.262, 0.160, x);
             up = s.signum() * s.abs().powf(1.0 - 0.24 * nose);
             round = 0.94 - 0.24 * nose + 0.40 * stock;
             wide *= 1.0 - 0.52 * nose * smooth(0.05, -0.95, s);
@@ -634,7 +800,26 @@ impl Plan {
                 );
                 (c * (1.0 + 0.09 * cloud + 0.05 * fine), 0.0)
             }
-            Coat::Sperm => Self::prune(q, a, cloud, fine),
+            Coat::Sperm => {
+                // Seen from in front the hide has no pole: there it is laid
+                // out flat.
+                let flat = smooth(0.030, 0.016, x);
+                let (mut c, mut l) = (Vec3::ZERO, 0.0);
+                if flat < 1.0 {
+                    let (own, lift) = Self::prune(q, x, a, cloud, fine);
+                    (c, l) = (own * (1.0 - flat), lift * (1.0 - flat));
+                }
+                if flat > 0.0 {
+                    let z = self.hull(x, a).z;
+                    let q = vec2(y + 3.0, z * side + 1.7);
+                    let fine = noise(q * 420.0) + 0.6 * noise(q * 900.0);
+                    let cloud = noise(q * vec2(22.0, 34.0)) + 0.6 * noise(q * vec2(60.0, 90.0));
+                    let (own, lift) = Self::prune(q, x, a, cloud, fine);
+                    (c, l) = (c + own * flat, l + lift * flat);
+                }
+                (c, l)
+            }
+            Coat::Beluga => self.pale(q, y, a, cloud, fine),
         };
         // Marks of the teeth of others: a few lines side by side.
         for (k, wide) in [(0.0f32, 0.17f32), (1.0, 0.11), (2.0, 0.085)] {
@@ -661,18 +846,104 @@ impl Plan {
                 Coat::Orca => 0.075,
                 Coat::Dolphin => 0.30,
                 Coat::Sperm => 0.17,
+                Coat::Beluga => 0.0,
             };
-            colour = colour.lerp(colour.max(Vec3::splat(mark)), 0.75 * on);
+            // On white hide they heal darker.
+            let healed = if self.coat == Coat::Beluga {
+                colour * 0.72
+            } else {
+                colour.max(Vec3::splat(mark))
+            };
+            colour = colour.lerp(healed, 0.75 * on);
             lift -= 0.00006 * on;
         }
         lift += 0.00003 * fine;
         (colour, lift)
     }
 
+    /// The hide of a beluga: ivory, thick and soft, with ripples as fine as
+    /// those in sand round its eye and over its cheeks.
+    fn pale(&self, q: Vec2, y: f32, a: f32, cloud: f32, fine: f32) -> (Vec3, f32) {
+        let x = q.x;
+        let mut c = vec3(0.640, 0.625, 0.580) * (1.0 + 0.035 * cloud + 0.020 * fine);
+        // A yellow bloom where old skin has not come off yet.
+        let old = smooth(0.05, 0.55, noise(q * vec2(7.0, 11.0) + 21.0) + 0.35 * cloud);
+        c = c.lerp(vec3(0.600, 0.545, 0.430), 0.30 * old);
+        // Small dents and spots, grey.
+        let pock = noise(q * vec2(120.0, 150.0) + 4.0) + 0.4 * noise(q * 420.0 + 2.0);
+        c = c.lerp(vec3(0.33, 0.32, 0.31), 0.34 * smooth(0.60, 0.78, pock));
+        // The ripples run round the eye, and up and down over the cheek.
+        let p = vec2(x, y);
+        let to = p - self.look;
+        let r = to.length();
+        let sway = 0.0022 * noise(p * 95.0) + 0.0008 * noise(p * 330.0);
+        let round = ((r + sway) * TAU / 0.00235).sin();
+        let down = ((x + 0.35 * y + 1.4 * sway) * TAU / 0.00210).sin();
+        let patch = 0.55 + 0.75 * noise(p * vec2(38.0, 30.0) + 6.0);
+        let face = smooth(0.012, 0.030, x) * smooth(0.165, 0.125, x) * patch.clamp(0.0, 1.0);
+        let some = smooth(
+            -0.25,
+            0.45,
+            noise(to * vec2(70.0, 90.0) + 12.0) + 0.5 * to.x / r.max(0.001),
+        );
+        let near = bump(r - 0.0165, 0.0080) * some;
+        let cheek = face * bump(x - 0.066, 0.026) * bump(y - 0.004, 0.017) * (1.0 - near);
+        let mut lift = 0.000070 * near * face.max(0.45) * round + 0.000095 * cheek * down;
+        // Folds of the neck run round it, under the chin deepest.
+        let ring = noise(vec2(x * 130.0 + 0.9 * noise(vec2(a * 9.0, 3.0)), a * 3.0));
+        let neck = bump(x - 0.150, 0.026) * (0.35 + 0.65 * smooth(0.75, 0.2, a));
+        lift -= 0.00050 * neck * (1.0 - (2.2 * ring).abs()).max(0.0).powi(3);
+        // Thinner hide lets a little blood through at the lips.
+        let lip = along(self.lips, x.min(0.070));
+        let near = bump(y - lip, 0.0040) * smooth(0.078, 0.060, x);
+        c = c.lerp(vec3(0.50, 0.43, 0.40), 0.35 * near);
+        // Tan and scuffed at the tip.
+        let tip = smooth(0.012, 0.002, x + 0.006 * noise(p * 260.0));
+        c = c.lerp(vec3(0.40, 0.33, 0.27), 0.40 * tip);
+        (c, lift)
+    }
+
+    /// How the soft parts of a beluga stand out of its smooth hull.
+    fn blubber(&self, x: f32, y: f32, a: f32, z: f32) -> f32 {
+        let mut lift = 0.0;
+        // The brow hangs over the lips: a hollow runs back from the front and
+        // dies out short of the eye.
+        let lip = along(self.lips, x.min(0.070));
+        let shelf = lip + 0.0165 - 0.05 * x;
+        let on = smooth(0.006, 0.014, x) * smooth(0.085, 0.045, x);
+        lift -= on * 0.0021 * bump(y - shelf, 0.0066);
+        lift += on * 0.0022 * bump(y - shelf - 0.0170, 0.0125);
+        // The upper lip is a soft roll, the lower one a fuller roll.
+        let lips = smooth(0.0, 0.008, x) * smooth(0.074, 0.050, x);
+        lift += lips * 0.0008 * bump(y - lip - 0.0068, 0.0046);
+        lift += lips * 0.0006 * bump(y - lip + 0.0070, 0.0055);
+        // A dimple and a pad behind the corner of the mouth.
+        let q = vec2(x, y) - vec2(0.0760, -0.0150);
+        lift += 0.0016 * bump(q.length(), 0.0070);
+        // The skull shows over the eye, and the temple is hollow.
+        let q = vec2(x, y) - self.look;
+        lift += 0.0014 * bump(vec2(q.x, 1.5 * (q.y - 0.0125)).length(), 0.0110);
+        lift -= 0.0012 * bump(vec2(q.x + 0.022, q.y - 0.012).length(), 0.0100);
+        // Behind the jaw the head ends in a collar of blubber.
+        let at = 0.1390 + 0.018 * smooth(0.05, 0.55, a) + 0.0015 * noise(vec2(a * 7.0, 9.0));
+        let on = smooth(0.70, 0.40, a);
+        lift -= on * 0.0030 * bump(x - at, 0.0036);
+        lift += on * 0.0022 * bump(x - at - 0.0130, 0.0110);
+        // Long rolls of fat along the belly, with a furrow between them.
+        let roll = smooth(0.30, 0.38, x) * smooth(0.76, 0.62, x);
+        let sway = 0.035 * noise(vec2(x * 7.0, 3.0));
+        lift += roll * 0.0042 * bump(a - 0.215 - sway, 0.085);
+        lift -= roll * 0.0034 * bump(a - 0.375 - sway, 0.040);
+        lift -= roll * 0.0022 * bump(a, 0.070);
+        // The ridge on its back, notched across.
+        let ridge = smooth(0.425, 0.475, x) * smooth(0.635, 0.560, x);
+        let notch = 1.0 - 0.35 * smooth(0.25, 0.55, noise(vec2(x * 210.0, 5.0)));
+        lift + ridge * 0.0068 * notch * bump(z, 0.0052)
+    }
+
     /// The hide of a sperm whale: smooth on the nose, wrinkled like a prune
     /// behind it, with the ring marks of squid.
-    fn prune(q: Vec2, a: f32, cloud: f32, fine: f32) -> (Vec3, f32) {
-        let x = q.x;
+    fn prune(q: Vec2, x: f32, a: f32, cloud: f32, fine: f32) -> (Vec3, f32) {
         let mut lift = 0.0;
         let base = vec3(0.092, 0.086, 0.081);
         let mut c = base * (1.0 + 0.20 * cloud + 0.10 * fine);
@@ -686,13 +957,13 @@ impl Plan {
         let there = smooth(0.225, 0.33, x) * smooth(0.985, 0.90, x);
         let bend = vec2(noise(q * 17.0), noise(q * 17.0 + 40.0)) * 0.012;
         let w = q + bend;
-        for (long, across, deep) in [(16.0f32, 118.0f32, 0.00115f32), (34.0, 235.0, 0.00052)] {
+        for (long, across, deep) in [(13.0f32, 92.0f32, 0.00105f32), (30.0, 190.0, 0.00034)] {
             let n = noise(w * vec2(long, across));
-            let fold = (1.0 - (2.6 * n).abs()).max(0.0);
+            let fold = smooth(1.0, 0.0, (2.2 * n).abs());
             lift -= there * deep * fold * fold;
-            c *= 1.0 - 0.38 * there * fold * fold;
+            c *= 1.0 - 0.20 * there * fold * fold;
         }
-        lift += there * 0.0009 * noise(w * vec2(12.0, 50.0));
+        lift += there * 0.0015 * noise(w * vec2(9.0, 46.0));
         // Round the mouth and under the belly it is white, in blotches.
         let blot = noise(q * vec2(26.0, 38.0) + 8.0) + 0.6 * noise(q * vec2(80.0, 110.0));
         let lip = smooth(0.10, 0.02, a) * smooth(0.215, 0.18, x) * smooth(0.03, 0.05, x);
@@ -704,14 +975,14 @@ impl Plan {
             let cell = ((q + 0.37 * k) / wide).floor();
             let luck = |s: f32| noise(cell * 2.71 + s + 11.0 * k);
             let front = smooth(0.30, 0.12, x) + 0.10;
-            if luck(4.0) + 0.5 > 0.62 * front {
+            if luck(4.0) + 0.5 > 0.40 * front {
                 continue;
             }
             let mid = (cell + 0.5 + 0.35 * vec2(luck(1.0), luck(7.0))) * wide - 0.37 * k;
             let far = (q - mid).length() * (1.0 + 0.06 * noise(q * 900.0));
             let r = wide * (0.13 + 0.10 * luck(2.0).abs());
             let ring = bump(far - r, 0.00034) * (0.75 + 0.5 * noise(q * 700.0));
-            c = c.lerp(vec3(0.23, 0.225, 0.215), 0.62 * ring.clamp(0.0, 1.0));
+            c = c.lerp(vec3(0.21, 0.205, 0.195), 0.42 * ring.clamp(0.0, 1.0));
             lift -= 0.00010 * ring;
         }
         // Long rakes over the nose.
@@ -722,6 +993,23 @@ impl Plan {
         ));
         let on = smooth(0.62, 0.70, line) * smooth(0.36, 0.20, x);
         c = c.lerp(vec3(0.17, 0.165, 0.16), 0.40 * on);
+        // Old fights and the arms of squid leave thin loose lines all over
+        // the head.
+        for (k, size) in [(0.0f32, 13.0f32), (1.0, 21.0), (2.0, 31.0)] {
+            let way = noise(q * size + 0.25 * noise(q * 60.0 + k) + 50.0 + 9.0 * k);
+            let near = noise(q * vec2(24.0, 31.0) + 80.0 + 13.0 * k);
+            let there = smooth(0.12, 0.30, near) * smooth(0.40, 0.18, x);
+            let thin = 0.0032 * size / 13.0;
+            c = c.lerp(
+                vec3(0.24, 0.235, 0.225),
+                0.50 * there * bump(way - 0.08, thin),
+            );
+        }
+        // The front of the nose is worn pale below.
+        let worn = smooth(0.032, 0.004, x) * smooth(0.62, 0.30, a);
+        let flake = 0.5 * blot + 1.1 * noise(q * vec2(170.0, 210.0) + 3.0) + 0.7 * fine;
+        let pale = smooth(0.75, 1.75, worn * (1.0 + 1.3 * flake));
+        c = c.lerp(vec3(0.33, 0.32, 0.305), 0.60 * pale);
         (c, lift)
     }
 
@@ -732,7 +1020,7 @@ impl Plan {
         let x = 0.052 + 0.200 * u;
         let (s, c) = (v * TAU).sin_cos();
         let tip = (1.0 - (1.0 - (u / 0.05).min(1.0)).powi(2)).sqrt();
-        let half = (0.0072 + 0.0040 * smooth(0.0, 0.55, u) + 0.036 * smooth(0.55, 1.0, u)) * tip;
+        let half = (0.0072 + 0.0040 * smooth(0.0, 0.55, u) + 0.0250 * smooth(0.45, 1.0, u)) * tip;
         let tall = (0.0060 + 0.0036 * smooth(0.1, 0.7, u) + 0.0110 * smooth(0.60, 1.0, u)) * tip;
         // Flat on top between the rows of teeth.
         let up = if c > 0.0 {
@@ -740,7 +1028,9 @@ impl Plan {
         } else {
             -(-c).powf(0.85)
         };
-        let mid = along(SPERM_BELLY, x.min(0.20)) - 0.0085 - 0.0035 * smooth(0.5, 1.0, u);
+        // Shut, it lies in a trough of the palate and its teeth in their pits.
+        let mid = along(SPERM_BELLY, x.min(0.20)) - 0.0024 - 0.0050 * smooth(0.45, 0.80, u)
+            + 0.0130 * smooth(0.78, 1.0, u);
         let hinge = vec2(0.236, -0.070);
         let p = vec2(x, mid + tall * up) - hinge;
         let (sg, cg) = gape.sin_cos();
@@ -751,7 +1041,7 @@ impl Plan {
         let dark = vec3(0.066, 0.063, 0.061) * (1.0 + 0.12 * fine);
         let gum = vec3(0.60, 0.56, 0.535) * (1.0 + 0.04 * fine);
         // White within and on the lips, speckled; grey below.
-        let white = smooth(-0.55, -0.15, c + 0.35 * blot) * smooth(1.0, 0.72, u);
+        let white = smooth(-0.50, -0.10, c + 0.35 * blot) * smooth(0.90, 0.62, u);
         let spots = smooth(0.42, 0.56, noise(q * vec2(150.0, 210.0) + 5.0)) * smooth(0.65, 0.1, c);
         let colour = dark.lerp(gum, white * (1.0 - 0.85 * spots));
         (
@@ -923,17 +1213,59 @@ impl Plan {
         let c = c.max(0.0);
         let (mut colour, mut lift) = self.skin(x, y, f, side);
         let dark = vec3(0.012, 0.012, 0.014);
+        let beluga = self.coat == Coat::Beluga;
+        if beluga {
+            lift += self.blubber(x, y, a, if s > 0.0 { z } else { 1.0 });
+            let ridge = smooth(0.43, 0.48, x) * smooth(0.64, 0.58, x);
+            if s > 0.0 {
+                let worn = 0.5 + 0.7 * noise(vec2(x * 150.0, 5.0));
+                colour = colour.lerp(
+                    vec3(0.20, 0.19, 0.18),
+                    0.55 * ridge * worn.clamp(0.0, 1.0) * bump(z, 0.0030),
+                );
+            }
+        }
 
         // The mouth.
         let corner = self.lips[self.lips.len() - 1][0];
         let sperm = self.coat == Coat::Sperm;
         if sperm {
             // A fold runs back from the corner of the mouth, under the eye.
-            let d = y + 0.0700 - 0.30 * (x - 0.200);
-            let on = smooth(0.190, 0.202, x) * smooth(0.262, 0.225, x);
-            lift -= on * 0.0024 * bump(d, 0.0011);
-            lift += on * 0.0016 * bump(d - 0.0040, 0.0030);
-            colour *= 1.0 - 0.45 * on * bump(d, 0.0010);
+            // It climbs where the lips end.
+            let path = |x: f32| {
+                along(
+                    &[
+                        [0.160, -0.0660],
+                        [0.180, -0.0640],
+                        [0.196, -0.0605],
+                        [0.208, -0.0555],
+                        [0.217, -0.0495],
+                        [0.223, -0.0440],
+                        [0.227, -0.0390],
+                    ],
+                    x,
+                )
+            };
+            let steep = (path(x + 0.002) - path(x - 0.002)) / 0.004;
+            let d = (y - path(x)) / (1.0 + steep * steep).sqrt();
+            let on = smooth(0.166, 0.186, x) * smooth(0.2265, 0.216, x);
+            lift -= on * 0.0026 * bump(d, 0.0010);
+            lift += on * 0.0015 * bump(d - 0.0040, 0.0032);
+            lift += on * 0.0022 * bump(d + 0.0050, 0.0042);
+            colour *= 1.0 - 0.55 * on * bump(d, 0.0009);
+            let gum = on * smooth(0.0, -0.0010, d) * smooth(-0.0060, -0.0030, d);
+            colour = colour.lerp(vec3(0.42, 0.40, 0.38), 0.55 * gum * smooth(0.218, 0.200, x));
+            // A second, shorter one behind it.
+            let d = y + 0.0600 - 0.55 * (x - 0.232);
+            let on = smooth(0.226, 0.236, x) * smooth(0.262, 0.246, x);
+            lift -= on * 0.0013 * bump(d, 0.0010);
+            // The skull stands out round the eye; before it the head is
+            // hollow, down to the jaw.
+            let q = vec2(x, y) - self.look;
+            lift += 0.0042 * bump(vec2(q.x, 1.25 * q.y).length(), 0.0170);
+            lift += 0.0018 * bump(vec2(0.7 * q.x, q.y - 0.0070).length(), 0.0065);
+            lift -= 0.0062 * bump(vec2(0.55 * (q.x + 0.066), q.y - 0.002).length(), 0.0200);
+            lift -= 0.0020 * bump(vec2(0.4 * (q.x + 0.110), q.y - 0.030).length(), 0.0180);
             // Pits for the teeth, along the roof of the mouth.
             let step = 0.200 * 0.80 / PEGS as f32;
             let k = ((x - 0.059) / step - 0.5)
@@ -954,15 +1286,22 @@ impl Plan {
         } else if x < corner + 0.01 {
             let d = y - along(self.lips, x.min(corner));
             let there = smooth(corner + 0.003, corner - 0.004, x);
-            lift -= there * 0.0034 * bump(d, 0.00042);
-            lift += there * 0.0007 * bump(d + 0.0016, 0.0011);
-            lift += there * 0.0005 * bump(d - 0.0015, 0.0010);
-            colour = colour.lerp(dark, 0.90 * there * bump(d, 0.00055));
+            // The soft lips of a beluga close without a rim.
+            let rim = if beluga { 0.35 } else { 1.0 };
+            lift -= there * 0.0034 * (0.5 + 0.5 * rim) * bump(d, 0.00042 * (0.4 + 0.6 * rim));
+            lift += rim * there * 0.0007 * bump(d + 0.0016, 0.0011);
+            lift += rim * there * 0.0005 * bump(d - 0.0015, 0.0010);
+            let ink = if beluga {
+                0.62 * smooth(0.0002, 0.0014, x)
+            } else {
+                0.90
+            };
+            colour = colour.lerp(dark, ink * there * bump(d, 0.00055 * (0.4 + 0.6 * rim)));
             let q = vec2(x, y) - vec2(corner, along(self.lips, corner));
             let far = q.length() + 0.0004 * noise(q * 500.0);
-            lift -= 0.0005 * bump(far - 0.0042, 0.0006) * smooth(-0.001, 0.002, q.x);
+            lift -= rim.powi(2) * 0.0005 * bump(far - 0.0042, 0.0006) * smooth(-0.001, 0.002, q.x);
         }
-        if self.crease > 0.0 && s > -0.25 {
+        if self.crease > 0.0 && s > -0.25 && !beluga {
             // A fold where the beak meets the brow.
             let at = self.crease + 0.024 * (1.0 - s).powi(2);
             let on = smooth(-0.22, 0.10, s);
@@ -994,12 +1333,27 @@ impl Plan {
         let k = self.ball / 0.0031;
         let e = (vec2(x, y) - self.look) / vec2(1.0, 0.60) / k;
         let r = e.length();
-        lift += k * 0.0010 * bump(r - 0.0050, 0.0026);
+        lift += k * if beluga { 0.0004 } else { 0.0010 } * bump(r - 0.0050, 0.0026);
         lift -= k * 0.0042 * smooth(0.0034, 0.0022, r);
         let ring = r + 0.0006 * noise(e * 110.0) + 0.0003 * noise(e * 420.0);
-        lift -= k * 0.0004 * bump(ring - 0.0072, 0.0005) * (0.5 + 0.5 * noise(e * 200.0));
-        lift -= k * 0.0003 * bump(ring - 0.0098, 0.0005) * smooth(0.002, -0.004, e.y);
-        colour = colour.lerp(dark * 2.0, 0.80 * smooth(0.0052, 0.0028, r));
+        // The hide of a beluga folds over the eye alone.
+        let over = if beluga {
+            0.8 * smooth(-0.0015, 0.004, e.y - 0.25 * e.x)
+        } else {
+            1.0
+        };
+        lift -= over * k * 0.0004 * bump(ring - 0.0072, 0.0005) * (0.5 + 0.5 * noise(e * 200.0));
+        lift -= if beluga { 0.0 } else { k }
+            * 0.0003
+            * bump(ring - 0.0098, 0.0005)
+            * smooth(0.002, -0.004, e.y);
+        let ink = if sperm { 0.55 } else { 0.80 };
+        colour = colour.lerp(dark * 2.0, ink * smooth(0.0052, 0.0028, r));
+        if beluga {
+            // Grey round its lids.
+            let ring = smooth(0.0130, 0.0040, r + 0.0010 * noise(e * 300.0));
+            colour = colour.lerp(vec3(0.15, 0.145, 0.150), 0.60 * ring);
+        }
         // The hole of its ear, as wide as a needle.
         let ear = vec2(x - self.look.x - 0.030, y - self.look.y + 0.004).length();
         colour *= 1.0 - 0.5 * smooth(0.0007, 0.0003, ear);
@@ -1111,7 +1465,12 @@ impl Plan {
                     q.x,
                     self.arm.y - 0.70 * o - 0.8 * o * o,
                     side * (self.arm.z + 0.68 * o - 0.9 * o * o),
-                )
+                ) + if self.coat == Coat::Beluga {
+                    // The tips of an old bull turn up.
+                    vec3(0.0, 0.78, 0.62 * side) * 26.0 * o.powi(3)
+                } else {
+                    Vec3::ZERO
+                }
             }
             Fin::Fluke(side) => {
                 let o = q.y;
@@ -1158,6 +1517,15 @@ impl Plan {
                 }
                 black
             }
+            Coat::Beluga => {
+                let c = vec3(0.620, 0.605, 0.560) * (1.0 + 0.05 * grain);
+                // The flukes brown with age along their rear edge.
+                let rim = match fin {
+                    Fin::Fluke(_) => smooth(0.80, 0.99, u + 0.05 * grain),
+                    _ => 0.55 * smooth(0.90, 1.0, u.max(v) + 0.03 * grain),
+                };
+                c.lerp(vec3(0.16, 0.145, 0.125), 0.75 * rim)
+            }
             Coat::Sperm => {
                 let scar = smooth(0.30, 0.45, noise(q * vec2(34.0, 110.0)) + 0.3 * grain);
                 let c = vec3(0.072, 0.068, 0.065) * (1.0 + 0.25 * grain);
@@ -1183,7 +1551,8 @@ impl Plan {
         match self.coat {
             Coat::Sperm => AnimalEye::SpermWhale,
             Coat::Dolphin => AnimalEye::Dolphin,
-            Coat::Orca => AnimalEye::Orca,
+            // Nearly black, as in every photograph.
+            Coat::Orca | Coat::Beluga => AnimalEye::Orca,
         }
     }
 
@@ -1196,7 +1565,7 @@ impl Plan {
         );
         let s = (self.look.y - 0.5 * (top + low)) / (0.5 * (top - low));
         let s = if self.coat == Coat::Sperm {
-            let nose = smooth(0.30, 0.16, self.look.x);
+            let nose = smooth(0.262, 0.160, self.look.x);
             s.signum() * s.abs().powf(1.0 / (1.0 - 0.24 * nose))
         } else {
             s
@@ -1204,7 +1573,10 @@ impl Plan {
         let z = self
             .hull(self.look.x, s.clamp(-1.0, 1.0).asin() / PI + 0.5)
             .z;
-        [1.0f32, -1.0].map(|side| self.look.extend((z - 0.72 * self.ball) * side))
+        [1.0f32, -1.0].map(|side| {
+            self.look
+                .extend((z - if self.coat == Coat::Sperm { 0.52 } else { 0.72 } * self.ball) * side)
+        })
     }
 
     /// From the plan into the space of a game: ahead is +z, left +x.
@@ -1273,7 +1645,7 @@ impl Plan {
                 spine_held(&JOINTS, spot(k).0)
             });
         }
-        for fin in FINS {
+        for &fin in self.blades() {
             let (nu, nv) = (20usize, 34usize);
             for face in [1.0f32, -1.0] {
                 let spot = |k: usize| {
@@ -1300,7 +1672,7 @@ impl Plan {
             }
         }
         if self.coat == Coat::Sperm {
-            let gape = 0.05;
+            let gape = 0.0;
             let spot = |k: usize| ((k / 41) as f32 / 90.0, (k % 41) as f32 / 40.0);
             let grid: Vec<(Vec3, Vec3)> = (0..41 * 91)
                 .map(|k| {
@@ -1379,6 +1751,16 @@ impl Plan {
                 turn: 0.32,
                 rises: true,
             },
+            Coat::Beluga => Stroke {
+                fast: 3.8,
+                slow: 1.1,
+                rate: 0.70,
+                sweep: 0.90,
+                lag: 0.60,
+                row: 0.24,
+                turn: 1.0,
+                rises: true,
+            },
             Coat::Dolphin => Stroke {
                 fast: 7.5,
                 slow: 1.6,
@@ -1395,6 +1777,7 @@ impl Plan {
             Coat::Orca => &water::ORCA,
             Coat::Sperm => &water::SPERM_WHALE,
             Coat::Dolphin => &water::BOTTLENOSE,
+            Coat::Beluga => &water::BELUGA,
         };
         Swimmer::new(stroke, rest, at, yaw, time).by(way, self.long * 0.001, &JOINTS)
     }
@@ -1410,7 +1793,7 @@ mod tests {
 
     #[test]
     fn they_are_whole() {
-        for plan in [&ORCA_BULL, &ORCA_COW, &BOTTLENOSE, &SPERM_BULL] {
+        for plan in [&ORCA_BULL, &ORCA_COW, &BOTTLENOSE, &SPERM_BULL, &BELUGA] {
             let pose = plan.swimmer(Vec3::ZERO, 0.0, 0.0).pose();
             crate::swim::look_over(&plan.grow(), &pose, plan.long * 0.001 * 1.04);
         }
@@ -1421,6 +1804,7 @@ mod tests {
         crate::swim::try_out(ORCA_BULL.swimmer(vec3(5.0, 0.0, 5.0), 2.0, 0.3), 40.0);
         crate::swim::try_out(SPERM_BULL.swimmer(vec3(5.0, 0.0, 5.0), 2.0, 0.3), 48.0);
         crate::swim::try_out(BOTTLENOSE.swimmer(vec3(2.0, 0.0, 1.0), 2.0, 0.3), 24.0);
+        crate::swim::try_out(BELUGA.swimmer(vec3(2.0, 0.0, 1.0), 2.0, 0.3), 30.0);
     }
 
     /// Every move begins and ends in plain swimming, with nothing thrown about

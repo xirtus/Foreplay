@@ -7,7 +7,7 @@ use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{noise, quilt, top};
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{corner, save, sheet, smooth};
-use bevy_math::{Vec2, Vec3, vec2, vec3};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::{EyeAnatomy, IrisMaps, ScleraMaps};
 use foreplay_fauna::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use foreplay_fauna::seabird::gazing;
@@ -212,6 +212,31 @@ fn splits(a: f32, down: f32) -> f32 {
     smooth(wide, wide * 0.2, (x.fract() - mid).abs()) * smooth(0.45, 0.55, own(k + 70.0))
 }
 
+/// A hair through four places.
+fn strand(tris: &mut Vec<Tri>, line: [Vec3; 4], wide: f32, colour: Vec3) {
+    let at = |k: usize, i: usize| {
+        let run = (line[(k + 1).min(3)] - line[k.saturating_sub(1)]).normalize_or(Vec3::Y);
+        let side = run.any_orthonormal_vector();
+        let turn = Quat::from_axis_angle(run, i as f32 * TAU / 3.0) * side;
+        corner(
+            line[k] + turn * wide * (1.0 - 0.75 * k as f32 / 3.0),
+            turn,
+            colour,
+        )
+    };
+    for k in 0..3 {
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            for c in [
+                [at(k, i), at(k, j), at(k + 1, i)],
+                [at(k, j), at(k + 1, j), at(k + 1, i)],
+            ] {
+                tris.push(Tri { c, kind: BARB });
+            }
+        }
+    }
+}
+
 impl Bird {
     /// Standing, or in the air at that place of a beat with so much work.
     /// `coat`: 2 whole, 1 its muscles, 0 opened.
@@ -297,7 +322,14 @@ impl Bird {
                     }
                     let (p, bare) = grid[j * (nu + 1) + i];
                     let mut c = corner(p, n, bare.unwrap_or(Vec3::NEG_ONE));
-                    c.uv = vec2(a, r);
+                    // Naked skin has no feathers to know its place for, so
+                    // there the second says where one looks through it.
+                    c.uv = if bare.is_some() {
+                        let on = kind.unbowed(flying, body.at(a, r));
+                        vec2(a, (kind.face.through)(on))
+                    } else {
+                        vec2(a, r)
+                    };
                     c
                 });
             }
@@ -369,6 +401,33 @@ impl Bird {
             };
             if kind.flipper.is_some() {
                 bird.blades(&body, part, rng);
+            }
+            for (i, l) in kind.shelves(&body, flying).iter().enumerate() {
+                let brown = kind.tint(
+                    &foreplay_fauna::seabird::plume(
+                        vec2(30.0, 0.3),
+                        DOWNY,
+                        foreplay_fauna::seabird::vane(1.0, 1.0, 0.0),
+                        [0.0; 2],
+                        1,
+                    ),
+                    flying,
+                    0.3,
+                    0.3,
+                    false,
+                );
+                sheet(&mut bird.tris, SKIN, 60, 120, |u, v| {
+                    let (a, r) = (v * l.long(), u * TAU - PI);
+                    let mut c = corner(l.at(a, r), l.out(a, r), brown * 0.6);
+                    c.uv = vec2(a, -1.0);
+                    c
+                });
+                for f in kind.browed(l, 170 + i as u64) {
+                    bird.put(f, l, rng);
+                }
+            }
+            for (line, wide, colour) in kind.hairs(&body, flying) {
+                strand(&mut bird.tris, line, wide, colour);
             }
             for f in kind.dress(&body, flying) {
                 let far = body
@@ -730,7 +789,7 @@ impl Bird {
             let (rough, gloss) = match f.kind {
                 _ if big => (0.46, 0.036),
                 COVERT | MANTLE | UPPER_COVERT => (0.58, 0.024),
-                _ => (0.72, 0.012),
+                _ => (0.72 - 0.27 * k.face.sheen, 0.012 + 0.026 * k.face.sheen),
             };
             return make(colour, colour * 0.42, rough, gloss, n);
         }
@@ -739,7 +798,8 @@ impl Bird {
                 let (colour, rough, gloss, n) = inside::look(kind, c);
                 plain(colour, rough, gloss, n)
             }
-            BARB => make(c.colour, c.colour * 0.5, 0.6, 0.012, c.n),
+            BARB => make(c.colour, c.colour * 0.5, 0.6 - 0.2 * k.face.sheen, 0.012 + 0.018 * k.face.sheen, c.n),
+            SKIN if c.colour.min_element() > 0.0 && c.uv.y > 0.0 => None,
             SKIN if c.colour.min_element() > 0.0 => {
                 let q = c.p * 3.4;
                 let fine = noise(vec2(q.z, q.y)) + 0.6 * noise(vec2(q.z, q.y) * 2.6 + 3.0);
@@ -747,7 +807,7 @@ impl Bird {
                     c.colour * (1.0 + 0.08 * fine),
                     c.colour * 0.30,
                     0.46,
-                    0.034,
+                    0.034 * smooth(0.004, 0.05, c.colour.max_element()),
                     (c.n + vec3(noise(vec2(q.y, q.z) + 7.0), fine, -fine) * 0.07).normalize(),
                 )
             }
@@ -785,11 +845,15 @@ impl Bird {
             }
             UPPER | LOWER => {
                 let p = c.colour;
+                if (k.face.through)(p) > -0.45 {
+                    return None;
+                }
                 let upper = kind == UPPER;
                 let colour = (k.bill.horn)(p, c.uv.x, upper);
                 // Lines of growth, fine scratches, and worn spots that shine less.
                 let run =
                     noise(vec2(p.y * 6.0, p.z * 0.35)) + 0.5 * noise(vec2(p.y * 15.0, p.z * 1.1));
+                let run = run * (0.12 + 0.88 * k.bill.wear);
                 let grow = noise(vec2(p.z * 3.2 + 0.8 * p.y, p.y * 0.35));
                 let dent = noise(vec2(p.y, p.z) * 0.9 + 4.0);
                 let worn = smooth(0.1, 0.8, noise(vec2(p.z * 0.4, p.y * 0.8 + 9.0)));
@@ -803,7 +867,8 @@ impl Bird {
                     colour * (1.0 + 0.05 * run + 0.03 * grow),
                     colour * k.bill.clear,
                     0.40 + 0.14 * worn + 0.04 * dent,
-                    0.042,
+                    // Nothing shines out of a nostril.
+                    0.042 * smooth(0.002, 0.008, colour.max_element()),
                     n.normalize(),
                 )
             }

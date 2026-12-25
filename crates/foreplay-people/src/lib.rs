@@ -51,6 +51,7 @@
 #![forbid(unsafe_code)]
 
 pub mod astride;
+pub mod attire;
 pub mod basis;
 mod body_build;
 pub mod body_fit;
@@ -68,6 +69,7 @@ pub mod face_mix;
 pub mod grip;
 pub mod inner_body;
 pub mod inner_rig;
+pub mod cheeks;
 pub mod jiggle;
 pub mod life;
 mod limb_form;
@@ -97,6 +99,7 @@ pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;
 
+pub use attire::Attire;
 pub use body_layers::{BodyLayers, Bone, FatPad, Muscle};
 pub use body_shape::{BodyArea, BodyDetail, BodyShape, BodyTape};
 pub use body_types::{BODY_TYPES, BodyType, body_type};
@@ -106,6 +109,7 @@ pub use foreplay_motion::own::Style;
 pub use inner_body::{
     BodyScan, CREDIT as BODY_SCAN_CREDIT, Fibre, InnerBody, Part, Tissue, landmarks,
 };
+pub use cheeks::Cheeks;
 pub use jiggle::{Jiggle, JiggleControls, JiggleDrive, breath_field, breathe, slack_at};
 pub use life::{Hormones, Life};
 pub use motion::Motion;

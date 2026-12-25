@@ -39,6 +39,7 @@ pub mod things;
 pub mod bailout;
 pub mod riders;
 pub mod people;
+pub mod wardrobe;
 pub mod skin;
 pub mod flora;
 pub mod ragdoll;

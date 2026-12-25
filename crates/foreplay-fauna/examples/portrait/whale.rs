@@ -8,7 +8,7 @@ use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::whale::{BALL, Fin, eyes, fins, flank};
+use foreplay_fauna::whale::{Fin, Rorqual};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -93,25 +93,25 @@ fn slim(p: Vec3, calf: bool) -> Vec3 {
 }
 
 /// The hide and the fins of one of them.
-fn one(tris: &mut Vec<Tri>, swim: Swim, calf: bool, fine: usize) {
+fn one(tris: &mut Vec<Tri>, who: &'static Rorqual, swim: Swim, calf: bool, fine: usize) {
     let add = if calf { YOUNG } else { 0 };
     for side in [1.0f32, -1.0] {
         sheet(tris, SKIN + add, 4 * fine, fine + fine / 2, |u, a| {
             let x = u.powf(1.30);
-            let at = |x: f32, a: f32| swim.at(slim(flank(x, a, side).0, calf));
+            let at = |x: f32, a: f32| swim.at(slim(who.flank(x, a, side).0, calf));
             let (e, g) = (0.00012, 0.0008);
             let dx = at((x + e).min(1.0), a) - at((x - e).max(0.0), a);
             let da = at(x, (a + g).min(1.0)) - at(x, (a - g).max(0.0));
             let n = (dx.cross(da) * side).normalize_or(swim.way(Vec3::Y));
-            let (p, colour) = flank(x, a, side);
+            let (p, colour) = who.flank(x, a, side);
             let mut c = corner(swim.at(slim(p, calf)), n, colour);
             c.uv = vec2(x, a);
             c
         });
     }
-    for f in fins() {
+    for f in (who.fins)() {
         for face in [1.0f32, -1.0] {
-            let at = |u: f32, v: f32| swim.at(slim(f.at(face, u, v), calf));
+            let at = |u: f32, v: f32| swim.at(slim(f.at(who, face, u, v), calf));
             sheet(tris, FIN + add, 160, 320, |u, v| {
                 let u = u * u * (1.6 - 0.6 * u);
                 let e = 0.003;
@@ -120,19 +120,19 @@ fn one(tris: &mut Vec<Tri>, swim: Swim, calf: bool, fine: usize) {
                 let out = swim.way(f.side(face, v));
                 let n = du.cross(dv).normalize_or(out);
                 let n = if n.dot(out) < 0.0 { -n } else { n };
-                let mut c = corner(at(u, v), n, f.tint(face, u, v));
+                let mut c = corner(at(u, v), n, f.tint(who, face, u, v));
                 c.uv = vec2(u, v * if f.kind() == Fin::Back { 0.2 } else { 1.0 });
                 c
             });
         }
     }
-    for at in eyes() {
+    for at in who.eyes() {
         eye::set(
             tris,
             AnimalEye::BlueWhale,
             at,
             [vec3(-0.12, 0.0, at.z.signum()), Vec3::NEG_X],
-            [BALL, 0.74 * BALL],
+            [who.ball, 0.74 * who.ball],
             |p| swim.at(slim(p, calf)),
         );
     }
@@ -166,15 +166,15 @@ pub struct Whale {
 }
 
 impl Whale {
-    pub fn new(open: u8, calf: bool, fine: usize, rng: &mut Rng) -> Self {
+    pub fn new(who: &'static Rorqual, open: u8, calf: bool, fine: usize, rng: &mut Rng) -> Self {
         let mut tris = Vec::new();
         if open > 0 {
-            crate::whale_inside::build(&mut tris, open == 2);
+            crate::whale_inside::build(&mut tris, who, open == 2);
         } else {
-            one(&mut tris, Swim::cow(), false, fine);
+            one(&mut tris, who, Swim::cow(), false, fine);
         }
         if calf {
-            one(&mut tris, Swim::calf(), true, fine / 2);
+            one(&mut tris, who, Swim::calf(), true, fine / 2);
         }
         motes(&mut tris, rng);
         Self { tris }

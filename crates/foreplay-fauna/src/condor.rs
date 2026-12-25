@@ -13,6 +13,7 @@ use crate::wing::{
 };
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::air;
 use std::f32::consts::{PI, TAU};
 
 pub const DOWNY: u8 = 0;
@@ -91,6 +92,7 @@ pub fn vane(long: f32, half: f32, loose: f32) -> Vane {
         loose,
         shaft: 0.25 + 0.0055 * long,
         down: 0.12,
+        point: 0.0,
     }
 }
 
@@ -707,11 +709,11 @@ fn bones() -> Vec<Vec3> {
 pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
     let manner = Manner {
         speed: 12.5,
-        rate: 2.1,
+        way: &air::CONDOR,
+        span: 3.03,
+        tip: [0.209, 0.151],
         busy: false,
         waves: 0.0,
-        sweep: 0.42,
-        fold: 0.15,
         bow: 0.18,
         gaze: 1.0,
     };

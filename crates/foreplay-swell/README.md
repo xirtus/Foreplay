@@ -18,7 +18,9 @@ The game opens with the pilot riding. Press an arrow key to take over.
 | C | next view: follow, the surfer's eyes, drone, boat |
 | P, R, M, H, F, Esc | watch the pilot, restart, sound, help, full screen, quit |
 
-After a wipeout the wave holds you under. Hold Up to swim to the surface; the surfer gets their breath back and crawls to the board.
+A ride starts on the belly: the surfer paddles, the slope of the wave takes the board, and they get up by themselves (Space gets them up sooner).
+
+After a wipeout the wave holds you under. Hold Up to swim to the surface; the surfer gets their breath back, crawls to the board, climbs on, and paddles for the next wave.
 
 G takes you down to the reef, and G brings you back.
 
@@ -63,7 +65,7 @@ How and why: [docs/design/swell-underwater.md](../../docs/design/swell-underwate
 | `look/` | the picture (wgpu): light through the water, foam, spray, sky, tones |
 | `coast.rs` | the bay, grown once with TerrainForge, with boulders and sea stacks broken by RockForge |
 | `ride.rs` | the board: forces from the water that really flows up that face |
-| `surfer.rs` | a cast person on Genny's body, moved by the skate rider's springs, and the board under them; off the board they swim Instinct's strokes |
+| `surfer.rs` | a cast person on Genny's body, moved by the skate rider's springs, and the board under them; off the board they swim Instinct's strokes, and `foreplay_motion::surf` gets them onto it and up |
 | `body.rs` | strength and breath, by Oxide's vitals: pumping, turns and launches tire, the wave takes the breath |
 | `pod.rs` | Fauna's bottlenose dolphins, in the wall of the wave and leaping in front of it |
 | `flock.rs` | Fauna's seabirds round the wave: a pelican line, terns, gulls, a frigatebird, sitters |

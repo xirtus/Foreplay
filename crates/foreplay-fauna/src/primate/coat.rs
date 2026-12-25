@@ -144,7 +144,7 @@ fn face(body: &Body, how: &Face, q: Vec3, skin: Vec3, colour: Vec3) -> (Tuft, f3
     let start = smooth(-2.0, 7.0, out);
     let mut long = start * (0.15 * full + 0.85 * full * smooth(0.0, 46.0, out));
     // Ears are bare.
-    let ear = h.ear + vec3(8.0, 0.0, -4.0) * k;
+    let ear = h.ear + vec3(8.0 + 28.0 * (h.ear_out - 0.5).max(0.0), 0.0, -4.0) * k;
     let e = (vec3(q.x.abs(), q.y, q.z) - ear) / vec3(h.ear_size.y * 0.75, h.ear_size.x * 0.56, h.ear_size.y * 0.62);
     long *= smooth(0.85, 1.15, e.length());
     let s = q.x.signum() * smooth(2.0, 30.0, q.x.abs() / k);
@@ -327,7 +327,14 @@ pub fn gibbon(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
     }
     let mut own = plain(body, on, q, n, &[42.0, 40.0, 38.0, 40.0, 34.0, 0.0, 11.0], [buff, SKIN, SKIN]);
     if matches!(on, On::Hand | On::Foot) {
+        // White down to the last joints, all round but on the palm and sole.
+        let back = if on == On::Hand { smooth(-0.45, 0.1, n.z) } else { smooth(-0.35, 0.2, n.y) };
         own.colour = WHITE;
+        own.long = own.long.max(7.5 * back);
+        own.skin = own.skin.lerp(vec3(0.16, 0.13, 0.115), 0.6 * back);
+    }
+    if on == On::Fore {
+        own.lie = vec3(0.10, -1.0, -0.35);
     }
     own.thick *= 1.5;
     own
@@ -475,30 +482,85 @@ pub fn macaque(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
 #[must_use]
 pub fn capuchin(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
     const FACE: Face = Face {
-        mask: &[[42.0, 0.0], [36.0, 40.0], [22.0, 76.0], [-6.0, 84.0], [-50.0, 78.0], [-100.0, 68.0], [-130.0, 48.0], [-146.0, 8.0]],
-        long: [40.0, 72.0, 92.0, 60.0],
-        nape: 20.0,
+        mask: &[[40.0, 0.0], [38.0, 48.0], [26.0, 82.0], [-4.0, 92.0], [-34.0, 80.0], [-70.0, 66.0], [-104.0, 62.0], [-128.0, 46.0], [-146.0, 8.0]],
+        long: [22.0, 42.0, 56.0, 46.0],
+        nape: 16.0,
     };
     const BLACK: Vec3 = vec3(0.0120, 0.0095, 0.0085);
-    const CREAM: Vec3 = vec3(0.66, 0.51, 0.35);
+    const CREAM: Vec3 = vec3(0.68, 0.54, 0.40);
+    const GOLD: Vec3 = vec3(0.62, 0.385, 0.175);
     let wild = noise(q * 0.03) + 0.4 * noise(q * 0.12);
     if on == On::Head {
-        let pink = vec3(0.50, 0.265, 0.195) * (1.0 + 0.16 * noise(q * 0.2) + 0.12 * noise(q * 0.8));
-        let (mut own, out) = face(body, &FACE, q, pink, CREAM);
+        let m = vec3(q.x.abs(), q.y, q.z);
+        let blotch = noise(q * 0.2);
+        let mut pink = vec3(0.42, 0.208, 0.143) * (1.0 + 0.14 * blotch + 0.12 * noise(q * 0.8));
+        // Redder about the eyes and down beside the nose.
+        let eye = (m - body.build.head.eye).length();
+        pink = pink.lerp(vec3(0.41, 0.185, 0.115), 0.50 * smooth(19.0, 10.0, eye));
+        // The rims of the lids are dark.
+        if eye < 13.0 {
+            pink = pink.lerp(vec3(0.055, 0.030, 0.024), 0.85 * smooth(1.42, 1.12, body.build.head.slit(m)));
+        }
+        // Dark freckles, and stains round the lips and under the nose.
+        let dark = vec3(0.085, 0.045, 0.034);
+        let lips = (q.y - body.build.head.lips(q.x)).abs();
+        let stain = smooth(9.0, 1.5, lips) * smooth(21.0, 12.0, m.x) * smooth(-0.35, 0.45, noise(q * 0.16 + 4.0) + 0.5 * noise(q * 0.6) + 0.5 * smooth(12.0, 3.0, m.x) * smooth(-34.0, -31.0, q.y));
+        // The nose is paler and pinker.
+        let nose = smooth(9.0, 4.0, m.x) * smooth(-27.0, -20.0, q.y) * smooth(2.0, -6.0, q.y);
+        pink = pink.lerp(vec3(0.50, 0.245, 0.200), 0.6 * nose);
+        pink = pink.lerp(dark, 0.85 * stain).lerp(dark, 0.32 * smooth(0.55, 0.75, noise(q * 0.75 + 31.0)));
+        // The bare skin rises in an arch over each eye.
+        let arch = 3.4 * smooth(27.0, 17.0, m.x) * smooth(2.0, 9.0, q.y) * smooth(26.0, 17.0, q.y);
+        // A crease runs across between the brows and two run down from it.
+        let across = (-((q.y - 9.5 - 0.02 * m.x * m.x) / 0.7).powi(2)).exp() * smooth(12.0, 6.0, m.x);
+        let down = (-((m.x - 1.8) / 0.6).powi(2)).exp() * smooth(-3.0, 2.0, q.y) * smooth(12.0, 9.0, q.y);
+        pink *= 1.0 - 0.45 * across.max(0.8 * down);
+        let (mut own, out) = face(body, &FACE, q - Vec3::Y * arch, pink, CREAM);
         own.long *= 0.34;
-        // The cap begins high on the brow in a point.
-        let cap = smooth(-1.5, 2.5, q.y - 27.0 - 0.22 * (q.z + 14.0).max(-60.0) + 1.5 * wild);
-        let behind = smooth(-50.0, -62.0, q.z);
-        own.colour = CREAM.lerp(vec3(0.70, 0.60, 0.44), smooth(20.0, 0.0, out)).lerp(BLACK, cap.max(behind * smooth(-10.0, 12.0, q.y)));
-        own.thick *= 1.3;
-        if out < 0.0 {
-            own.long = own.long.max(1.6);
-            own.thick = own.thick.max(0.16);
-            own.colour = vec3(0.60, 0.48, 0.34);
+        // The ears are bare and red, and the hair before them is short.
+        let ear = m - body.build.head.ear;
+        let before = smooth(24.0, 6.0, ear.length()) * smooth(-3.0, 5.0, ear.z);
+        own.long *= 1.0 - 0.85 * before;
+        let bare = smooth(18.0, 14.0, ear.length()) * smooth(-0.35, 0.05, n.z);
+        own.long *= 1.0 - bare;
+        own.long += 9.0 * smooth(26.0, 12.0, ear.length()) * smooth(0.0, -7.0, ear.z) * (1.0 - bare);
+        own.skin = own.skin.lerp(vec3(0.52, 0.175, 0.105) * (1.0 + 0.2 * blotch), smooth(19.0, 13.0, ear.length()));
+        // The cap lies on the crown alone, and runs down the nape.
+        let cap = smooth(-2.0, 2.5, q.y - 34.5 - 0.05 * q.z + 0.006 * m.x * m.x + 3.0 * (-(m.x / 4.0).powi(2)).exp() + 2.0 * wild);
+        let behind = smooth(-66.0, -78.0, q.z + 3.0 * wild) * smooth(34.0, 24.0, m.x);
+        let gold = smooth(-0.5, 0.7, noise(q * 0.045 + 7.0) + 0.5 * smooth(-10.0, 25.0, q.y));
+        let warm = CREAM.lerp(GOLD, 0.55 * gold).lerp(vec3(0.80, 0.70, 0.52), smooth(30.0, 0.0, out));
+        // Under the ruff the throat goes over into the chest.
+        let throat = smooth(-52.0, -90.0, q.y + 8.0 * wild);
+        own.long *= 1.0 - 0.45 * throat;
+        let warm = warm.lerp(vec3(0.62, 0.42, 0.25), 0.70 * throat);
+        own.colour = warm.lerp(BLACK, cap.max(behind * smooth(-14.0, 6.0, q.y)));
+        own.thick = own.thick.max(0.10) * 1.3;
+        // The cap's own hair is longer and stands up and back.
+        own.long *= 1.0 + 0.9 * cap;
+        own.lie = own.lie.lerp(vec3(0.02 * q.x, 1.0, -0.5), 0.6 * cap);
+        // Pale down goes over into the bare skin; dark hairs stand on the brow.
+        let down = smooth(-34.0, 2.0, out);
+        own.long = own.long.max((1.0 - bare) * 1.3 + 3.2 * down * down);
+        if out < 3.0 {
+            own.thick = own.thick.max(0.14 + 0.50 * down * down);
+            own.colour = own.colour.lerp(vec3(0.74, 0.62, 0.47), smooth(3.0, -4.0, out));
+            own.lie = own.lie.lerp(vec3(0.9 * q.x.signum() * smooth(0.0, 8.0, m.x), -0.35, -0.4), smooth(20.0, -4.0, out) * smooth(18.0, -4.0, q.y));
+        }
+        // Grey runs from the corner of the mouth back along the jaw.
+        let jaw = smooth(13.0, 4.0, (q.y + 34.0 + 0.10 * q.z).abs()) * smooth(17.0, 23.0, m.x) * smooth(-34.0, -14.0, q.z) * smooth(-0.6, 0.5, wild + 0.3);
+        own.colour = own.colour.lerp(vec3(0.20, 0.155, 0.120), 0.38 * jaw);
+        let brow = smooth(9.0, 11.0, q.y) * smooth(19.0, 14.0, q.y) * smooth(15.0, 5.0, m.x);
+        if brow > 0.05 {
+            own.long = own.long.max(11.0 * brow);
+            own.silver = 0.42 * brow;
+            own.pale = vec3(0.05, 0.03, 0.02);
+            own.thick = own.thick.max(0.30 * brow);
+            own.lie = vec3(0.09 * q.x, 1.0, 0.0);
         }
         return own;
     }
-    let mut own = plain(body, on, q, n, &[21.0, 20.0, 18.0, 21.0, 17.0, 23.0, 7.0], [BLACK, vec3(0.034, 0.024, 0.022), vec3(0.060, 0.040, 0.036)]);
+    let mut own = plain(body, on, q, n, &[17.0, 17.0, 18.0, 21.0, 17.0, 23.0, 7.0], [BLACK, vec3(0.034, 0.024, 0.022), vec3(0.060, 0.040, 0.036)]);
     let share = q.y / body.build.shoulder.y;
     let cream = match on {
         On::Chest => smooth(0.88, 1.0, share + 0.22 * n.z + 0.07 * smooth(0.5, 1.0, q.x.abs() / body.build.shoulder.x) + 0.04 * wild),
@@ -506,7 +568,9 @@ pub fn capuchin(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         On::Upper => smooth(-0.72, -0.35, q.y / body.build.long[0] + 0.12 * wild) * smooth(-0.8, -0.1, n.z + 0.3 * wild) * smooth(-1.1, -0.2, q.z / (92.0 * body.build.size)),
         _ => 0.0,
     };
-    own.colour = BLACK.lerp(CREAM, cream);
+    // The chest is darker gold than the ruff that hangs over it.
+    own.colour = BLACK.lerp(CREAM.lerp(vec3(0.62, 0.42, 0.25), 0.75), cream);
+    own.long *= 1.0 - 0.3 * cream;
     own.thick *= 1.3;
     own
 }

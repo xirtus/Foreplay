@@ -17,11 +17,10 @@ use crate::shape::luck;
 use crate::webfoot::FLAT;
 use crate::{Effort, Pose};
 use bevy_math::{FloatExt, Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_motion::animal::{air, steps};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const GRAVITY: f32 = 9.81;
-/// How much of a double step a foot is on the ground.
-const DUTY: f32 = 0.66;
 
 /// What one is after.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,14 +186,13 @@ impl Penguin {
         self.rest[4].distance(self.rest[5]) + self.rest[5].distance(self.rest[6])
     }
 
-    /// Metres it gets ahead with two steps, with one shove, or one beat.
-    fn stride(&self) -> f32 {
-        0.36 * self.high()
-    }
-
-    /// Beats of its flippers a second when it hurries.
-    fn rate(&self) -> f32 {
-        1.45 * self.high().powf(-0.6)
+    /// How it steps and how it flies under water, by Instinct.
+    fn ways(&self) -> (&'static steps::Way, &'static air::Diver) {
+        match self.kind.name {
+            "emperor penguin" => (&steps::EMPEROR_PENGUIN, &air::EMPEROR_PENGUIN),
+            "king penguin" => (&steps::KING_PENGUIN, &air::KING_PENGUIN),
+            _ => (&steps::AFRICAN_PENGUIN, &air::AFRICAN_PENGUIN),
+        }
     }
 
     /// What it does at its best, in metres a second.
@@ -204,7 +202,7 @@ impl Penguin {
             Doing::Upright | Doing::Rising => 0.62 * self.high().sqrt(),
             Doing::Flopping | Doing::Sliding => 1.5,
             Doing::Floating => 0.7,
-            Doing::Flying | Doing::Leaping => 2.6 + 0.5 * self.high(),
+            Doing::Flying | Doing::Leaping => self.ways().1.speed,
         }
     }
 
@@ -425,11 +423,11 @@ impl Penguin {
             self.at = on;
         }
         let turns = match self.doing {
-            Doing::Flying => self.rate() * (0.45 + 0.55 * self.speed / self.pace()),
+            Doing::Flying => self.ways().1.beats * (0.45 + 0.55 * self.speed / self.pace()),
             Doing::Leaping => 0.0,
             Doing::Floating => 0.35 + 0.8 * self.speed,
             Doing::Sliding | Doing::Flopping => 0.35 + 0.55 * self.speed.min(1.6),
-            Doing::Upright | Doing::Rising => self.speed / self.stride(),
+            Doing::Upright | Doing::Rising => self.speed / self.ways().0.stride(self.speed),
         };
         self.phase = (self.phase + turns * dt).fract();
         self.watch(dt);
@@ -602,21 +600,23 @@ impl Penguin {
         let go = self.go * (1.0 - lies);
         let beat = self.phase * TAU;
         let long = self.leg();
+        let steps = self.ways().0;
+        let duty = steps.stands(self.speed);
         // Its left foot stands in the middle of the first part of a double
         // step: there it leans over it.
-        let over = (beat - PI * DUTY + FRAC_PI_2).sin();
+        let over = (beat - PI * duty + FRAC_PI_2).sin();
         let turn = Quat::from_rotation_z(-self.bank) * Quat::from_rotation_x(-self.nose);
         let shove = self.go * lies * dry * smooth(2.4, 1.4, self.speed);
         let breath = 0.006 * (self.time * 1.9).sin();
         let wag = 0.05 * shove * beat.sin();
         let trunk = turn
-            * Quat::from_rotation_z(-0.17 * go * over - wag)
+            * Quat::from_rotation_z(-steps.rocks * go * over - wag)
             * Quat::from_rotation_y(0.13 * go * beat.cos() + wag)
             * Quat::from_rotation_x(self.level * lies + breath + 0.05 * go);
         let heave = self.under * 6.0 * beat.cos() * self.high();
         let hip = vec3(
             0.10 * long * go * over,
-            (0.035 * go * (2.0 * (beat - PI * DUTY)).cos() - 0.05 * go) * long + heave,
+            (0.035 * go * (2.0 * (beat - PI * duty)).cos() - 0.05 * go) * long + heave,
             0.0,
         );
         // The bill looks ahead upright and on its belly alike.
@@ -642,12 +642,14 @@ impl Penguin {
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let [hip_, hock, sole] = [4, 5, 6].map(|k| rest[k + 3 * i]);
             let t = (self.phase + 0.5 * i as f32).fract();
-            let half = 0.5 * DUTY * self.stride() * 1000.0;
-            let (on, up, fold) = if t < DUTY {
-                (half - 2.0 * half * t / DUTY, 0.0, 0.0)
+            let half = 0.5 * duty * steps.stride(self.speed) * 1000.0;
+            let (on, up, fold) = if t < duty {
+                (half - 2.0 * half * t / duty, 0.0, 0.0)
             } else {
-                let s = (t - DUTY) / (1.0 - DUTY);
-                let air = (s * PI).sin();
+                let s = (t - duty) / (1.0 - duty);
+                // Without a kick at either end: a leg that is nearly straight
+                // turns far for a little lift.
+                let air = (s * PI).sin().powi(2);
                 (
                     -half + 2.0 * half * smooth(0.0, 1.0, s),
                     0.20 * long * air,
@@ -681,14 +683,19 @@ impl Penguin {
             let floor = 0.30 * self.kind.legs.toe - self.low * 1000.0;
             lain.y += (floor - lain.y).max(0.0) * dry;
             let sole_at = stands.lerp(lain, lifted);
+            // Before the leg is quite straight the hip gives, softly.
+            let to = sole_at - hip_at;
+            let soft = 0.040 * long;
+            let give = soft * (1.0 + ((to.length() - 0.945 * long) / soft).exp()).ln();
+            let hip_at = hip_at + to.normalize_or(Vec3::NEG_Y) * give;
             all.extend(leg(
                 [hip_, hock, sole],
                 hip_at,
                 sole_at,
                 (trunk, Vec3::NEG_Z),
             ));
-            let steps = Quat::from_rotation_x(0.55 * fold * go);
-            let foot = steps.slerp(base * Quat::from_rotation_x(row.pitch), lifted);
+            let rolls = Quat::from_rotation_x(0.55 * fold * go);
+            let foot = rolls.slerp(base * Quat::from_rotation_x(row.pitch), lifted);
             all.push((foot, sole_at));
             let spread = (1.0 - 0.5 * fold * go).lerp(row.spread, lifted);
             let make = self.kind.foot(FLAT).make;
@@ -885,7 +892,10 @@ mod tests {
                 let (was, a) = (one.phase, one.pose().joints[6].1);
                 one.step(DT, |_| 0.0, |_| -9.0);
                 let b = one.pose().joints[6].1;
-                if was > 0.02 && one.phase < DUTY - 0.02 && one.phase > was {
+                if was > 0.02
+                    && one.phase < one.ways().0.stands(one.speed) - 0.02
+                    && one.phase > was
+                {
                     let slip = (b - a).with_y(0.0).length() / DT;
                     assert!(slip < 0.06, "{} slips {slip} m/s", kind.name);
                     assert!((b.y - a.y).abs() < 1e-3);

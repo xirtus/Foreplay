@@ -199,10 +199,14 @@ struct Geometry {
 impl Geometry {
     /// `protos` must have passed [`validate_prototypes`].
     fn new(device: &wgpu::Device, protos: &[ScatterPrototype]) -> Self {
-        let mut places: Vec<[f32; 3]> = Vec::new();
-        let mut looks: Vec<VertexLook> = Vec::new();
-        let mut parts: Vec<[i16; 4]> = Vec::new();
-        let mut idx: Vec<u32> = Vec::new();
+        // As long as they will be: lists that double as they grow take twice the memory, and a
+        // city is gigabytes.
+        let lods = || protos.iter().flat_map(|p| &p.lods);
+        let (all, corners) = (lods().map(|l| l.vertices.len()).sum(), lods().map(|l| l.indices.len()).sum());
+        let mut places: Vec<[f32; 3]> = Vec::with_capacity(all);
+        let mut looks: Vec<VertexLook> = Vec::with_capacity(all);
+        let mut parts: Vec<[i16; 4]> = Vec::with_capacity(all);
+        let mut idx: Vec<u32> = Vec::with_capacity(corners);
         let mut protos_cpu = Vec::new();
         let mut buckets_cpu = Vec::new();
         let mut two_sided = Vec::new();
@@ -243,12 +247,15 @@ impl Geometry {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
         };
         let places_buf = buffer("tessera_scatter_places", bytemuck::cast_slice(&places));
+        drop(places);
         let looks_buf = buffer("tessera_scatter_looks", bytemuck::cast_slice(&looks));
+        drop(looks);
         let parts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_parts"),
             contents: bytemuck::cast_slice(&parts),
             usage: wgpu::BufferUsages::VERTEX,
         });
+        drop(parts);
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_indices"),
             contents: bytemuck::cast_slice(&idx),
