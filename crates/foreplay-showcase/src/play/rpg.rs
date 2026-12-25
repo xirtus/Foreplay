@@ -149,6 +149,8 @@ pub struct Rpg {
     inv_open: bool,
     prev: PlayInput,
     toasts: Vec<(String, f32)>,
+    /// E is meant for a thing beside the player ([`super::stands`]), not for talk.
+    pub hands_first: bool,
     prompt: Option<usize>,
     hour: f32,
     t: f32,
@@ -263,6 +265,7 @@ impl Rpg {
             inv_open: false,
             prev: PlayInput::default(),
             toasts: Vec::new(),
+            hands_first: false,
             prompt: None,
             hour: cfg.start_hour,
             t: 0.0,
@@ -558,7 +561,7 @@ impl Rpg {
                 }
             }
         } else {
-            self.prompt = self.nearest_talkable(player);
+            self.prompt = self.nearest_talkable(player).filter(|_| !self.hands_first);
             if inv_key {
                 self.inv_open = !self.inv_open;
             }
@@ -603,6 +606,12 @@ impl Rpg {
             }
         }
         best.map(|b| b.0)
+    }
+
+    /// How far the townsperson is whom the player would talk to now.
+    pub fn talks_from(&self, player: &AnimState) -> Option<f32> {
+        let n = &self.npcs[self.nearest_talkable(player)?];
+        Some(n.pos.with_y(0.0).distance(player.pos.with_y(0.0)))
     }
 
     /// Begin talking to townsperson `i` (also used by scripted runs).

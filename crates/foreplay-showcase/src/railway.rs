@@ -357,7 +357,7 @@ pub fn build(lay: &Layout) -> Content {
     for s in &r.stations {
         halt(&mut c, lay, r, s);
     }
-    eprintln!("[railway] {:.0} m, {} viaducts, {} triangles in {:?}", l, r.arches.len(), c.opaque.triangle_count(), t.elapsed());
+    crate::load_log::note(&format!("[railway] {:.0} m, {} viaducts, {} triangles in {:?}", l, r.arches.len(), c.opaque.triangle_count(), t.elapsed()));
     c
 }
 

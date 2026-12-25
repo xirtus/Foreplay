@@ -354,6 +354,10 @@ fn main() {
             "lashes" => params.lash_fullness = v.parse().unwrap_or(0.0),
             "flush" => params.flush = v.parse().unwrap_or(0.0),
             "lip_colour" => params.lip_colour = v.parse().unwrap_or(0.0),
+            // A style by name, `--makeup "Classic red"`; `--worn 0..1` how long ago.
+            "makeup" => params.makeup = foreplay_persona::makeup::Style::named(v).expect("makeup style").on(params.melanin),
+            "worn" => params.makeup.worn = v.parse().unwrap_or(0.0),
+            "strength" => params.makeup.strength = v.parse().unwrap_or(1.0),
             "eye_shade" => params.eye_shade = v.parse().unwrap_or(0.0),
             "bare" => params.bare = v.parse().unwrap_or(0.0),
             "dark_roots" => params.dark_roots = v.parse().unwrap_or(0.0),

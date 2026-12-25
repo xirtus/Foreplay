@@ -59,7 +59,65 @@ pub struct Swimmer {
     pub aloft: bool,
     /// How much larger than `rest` it is drawn, which its beats go by.
     pub size: f32,
+    /// How far it should lean to its left, in radians: a quarter turn puts it
+    /// on its side, half a turn on its back. It gets there in its own time.
+    pub lean: f32,
+    /// Hangs nearly still when set, with its nose so far up, in radians.
+    pub hang: Option<f32>,
+    leaned: f32,
+    hung: f32,
+    plays: Option<(Move, f32)>,
     water: Option<Water>,
+}
+
+/// What one that swims by Instinct can do besides swimming on, for play or
+/// to have a look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// Round its long axis, once or more, while it swims on.
+    Roll { left: bool, turns: u8 },
+    /// A push of the beak, the head up at its end.
+    Nudge,
+    /// Twice up and down with the head.
+    Nod,
+    /// The head, and all of it, a little to one side for a moment.
+    Tilt { left: bool },
+}
+
+impl Move {
+    /// Seconds, for one of two and a half metres. A roll of 1.4 s is what
+    /// dolphins in play took on film; the others are guesses.
+    fn takes(self) -> f32 {
+        match self {
+            Self::Roll { turns, .. } => 0.5 + 1.1 * f32::from(turns.max(1)),
+            Self::Nudge => 1.0,
+            Self::Nod => 1.6,
+            Self::Tilt { .. } => 2.2,
+        }
+    }
+}
+
+/// How a move turns the body at one moment: to its left about its length,
+/// its front up, and lengths a second it is pushed ahead.
+fn played(what: Move, t: f32) -> [f32; 3] {
+    let hill = |a: f32, b: f32, c: f32, d: f32| smooth(a, b, t) * smooth(d, c, t);
+    let side = |left: bool| if left { 1.0 } else { -1.0 };
+    match what {
+        Move::Roll { left, turns } => {
+            let round = f32::from(turns.max(1)) * TAU * smooth(0.0, 1.0, t);
+            [side(left) * round, 0.0, 0.0]
+        }
+        Move::Nudge => [
+            0.0,
+            0.38 * hill(0.35, 0.60, 0.65, 1.0) - 0.16 * hill(0.0, 0.22, 0.25, 0.45),
+            0.9 * hill(0.10, 0.32, 0.36, 0.70),
+        ],
+        Move::Nod => {
+            let far = 0.24 * smooth(0.0, 0.12, t) * smooth(1.0, 0.85, t);
+            [0.0, far * (2.0 * TAU * t).sin(), 0.0]
+        }
+        Move::Tilt { left } => [side(left) * 0.60 * hill(0.0, 0.25, 0.70, 1.0), 0.0, 0.0],
+    }
 }
 
 /// What one that swims by Instinct has besides.
@@ -71,6 +129,8 @@ struct Water {
     long: f32,
     /// Where its spine bends, back from the snout, in lengths.
     spine: Vec<f32>,
+    /// What sets it apart from the others.
+    own: f32,
 }
 
 impl Animal for Swimmer {
@@ -95,6 +155,7 @@ impl Swimmer {
             beat,
             long,
             spine: spine.to_vec(),
+            own: self.time * 1.9,
         });
         self
     }
@@ -121,8 +182,92 @@ impl Swimmer {
             rest,
             aloft: false,
             size: 1.0,
+            lean: 0.0,
+            hang: None,
+            leaned: 0.0,
+            hung: 0.0,
+            plays: None,
             water: None,
         }
+    }
+
+    /// Starts a move. Nothing happens, and it says so, while another runs or
+    /// when this kind does not swim by Instinct.
+    pub fn play(&mut self, what: Move) -> bool {
+        let can = self.plays.is_none() && self.water.is_some();
+        if can {
+            self.plays = Some((what, 0.0));
+        }
+        can
+    }
+
+    /// What it plays now.
+    #[must_use]
+    pub fn playing(&self) -> Option<Move> {
+        self.plays.map(|p| p.0)
+    }
+
+    /// On with its lean, its hanging and its move. Gives how far that takes it
+    /// ahead, in metres.
+    fn plays_on(&mut self, dt: f32) -> f32 {
+        let Some(w) = &mut self.water else { return 0.0 };
+        let long = w.long * self.size;
+        // A whale takes longer for all of it than a dolphin.
+        let quick = (2.6 / long).sqrt().clamp(0.4, 1.6);
+        let soft = |rate: f32| 1.0 - (-rate * quick * dt).exp();
+        self.leaned += (self.lean - self.leaned) * soft(2.6);
+        self.hung += (f32::from(self.hang.is_some()) - self.hung) * soft(1.8);
+        let mut now = [0.0; 3];
+        if let Some((what, t)) = self.plays {
+            let t = t + dt * quick / what.takes();
+            // A full turn ends where it began.
+            self.plays = (t < 1.0).then_some((what, t));
+            if t < 1.0 {
+                now = played(what, t);
+            }
+        }
+        let [round, nod, on] = now;
+        // One at its ease never lies quite straight.
+        let loll = if w.way.loose.is_some() {
+            let own = w.own;
+            w.beat.ease
+                * 0.20
+                * ((self.time * 0.47 + own).sin() + 0.6 * (self.time * 0.83 + 2.0 * own).sin())
+        } else {
+            0.0
+        };
+        w.beat.spin = -(self.leaned + round + loll);
+        w.beat.nod = nod;
+        w.beat.hang = self.hung;
+        // The water moves one that hangs, and it rights itself.
+        let t = self.time * quick;
+        let sway = vec3(
+            (t * 0.71 + w.own).sin(),
+            0.8 * (t * 0.93 + 2.0 * w.own).sin(),
+            (t * 0.58 + 3.0 * w.own).sin(),
+        );
+        self.at += sway * 0.035 * long * self.hung * dt;
+        on * long * dt
+    }
+
+    /// Where it heads when it wants to get to `off`, `far` away: at its ease
+    /// a dolphin does not swim along a string.
+    fn strays(&self, off: Vec3, hurry: bool) -> Vec3 {
+        let Some(w) = self
+            .water
+            .as_ref()
+            .filter(|w| w.way.loose.is_some() && !hurry)
+        else {
+            return off;
+        };
+        let long = w.long * self.size;
+        let much = smooth(1.5 * long, 5.0 * long, off.length()) * (1.0 - self.hung);
+        // Slower for a larger one.
+        let t = self.time * (2.6 / long).sqrt();
+        let aside = 0.30 * (t * 0.52 + w.own).sin() + 0.20 * (t * 0.31 + 2.3 * w.own).sin();
+        let up = 0.20 * (t * 0.43 + 1.7 * w.own).sin() + 0.10 * (t * 0.77 + w.own).sin();
+        let flat = off.with_y(0.0).length();
+        Quat::from_rotation_y(aside * much) * off + Vec3::Y * flat * up * much
     }
 
     #[must_use]
@@ -137,10 +282,19 @@ impl Swimmer {
         let Stroke {
             fast, slow, turn, ..
         } = self.stroke;
-        let off = place - self.at;
+        let on = self.plays_on(dt);
+        let off = self.strays(place - self.at, hurry);
         let far = off.length();
         let flat = off.with_y(0.0).length();
-        let most = if hurry { fast } else { slow };
+        let most = match &self.water {
+            _ if hurry => fast,
+            // It has a pace between the two for places a good way off.
+            Some(w) if w.way.loose.is_some() => {
+                let long = w.long * self.size;
+                slow + 0.75 * slow * smooth(3.0 * long, 9.0 * long, far)
+            }
+            _ => slow,
+        };
         let near = smooth(0.4 * slow, 1.5 * slow, far);
         // It looks where it goes; close to its place it only drifts there.
         let miss = (off.x.atan2(off.z) - self.yaw + PI).rem_euclid(TAU) - PI;
@@ -158,9 +312,10 @@ impl Swimmer {
         self.yaw += self.bend * dt;
         let up = off.y.atan2(flat.max(0.3 * slow)).clamp(-0.7, 0.7);
         let was = self.tilt;
-        self.tilt += (up * near - self.tilt) * soft(1.6);
+        let nose = self.hang.map_or(up * near, |h| h);
+        self.tilt += (nose - self.tilt) * soft(1.6);
         let facing = self.ahead().dot(off.normalize_or(Vec3::Z)).max(0.0);
-        let want = most * near * (0.25 + 0.75 * facing * facing);
+        let want = most * near * (0.25 + 0.75 * facing * facing) * (1.0 - self.hung);
         if let Some(Water {
             way, beat, long, ..
         }) = &mut self.water
@@ -173,12 +328,17 @@ impl Swimmer {
             }
             let climbs = (self.tilt - was) / dt.max(1e-4);
             beat.bend(way, long, dt, self.speed, self.bend, climbs);
+            if self.aloft {
+                beat.flies(long, dt, self.speed, self.tilt);
+            }
         } else {
             self.speed += (want - self.speed) * soft(if want > self.speed { 2.4 } else { 0.9 });
         }
+        // Its flippers stand across to stop it.
+        self.speed *= (-1.3 * self.hung * dt).exp();
         let slip = off.clamp_length_max(0.25 * slow) * (1.0 - near);
         self.drift += (slip - self.drift) * soft(1.5);
-        self.at += (self.ahead() * self.speed + self.drift) * dt;
+        self.at += (self.ahead() * self.speed + self.drift) * dt + self.ahead() * on;
         let work = (self.speed / fast).clamp(0.0, 1.0);
         self.phase = (self.phase + dt * self.stroke.rate * (0.16 + 0.84 * work)).fract();
         self.row = (self.row + dt * (1.1 + 1.3 * smooth(0.0, slow, self.speed))).fract();
@@ -256,6 +416,7 @@ impl Swimmer {
             beat,
             long,
             spine,
+            ..
         } = w;
         let frame = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.tilt);
         let speed = self.speed / self.size;

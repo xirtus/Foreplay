@@ -462,10 +462,7 @@ impl World {
                     let b = &self.beings[i as usize];
                     b.alive
                         && b.trip.as_ref().is_some_and(|t| t.mode == Mode::Wild)
-                        && !matches!(
-                            b.soul,
-                            Soul::Animal(Species::Hawk | Species::Owl | Species::Crow)
-                        )
+                        && !matches!(b.soul, Soul::Animal(s) if s.flies())
                         && self.position(i).distance_squared(centre) < radius * radius
                 })
                 .collect();
