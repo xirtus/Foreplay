@@ -2302,6 +2302,7 @@ struct RayPipelineGpuShaders {
     combine_gi: wgpu::ComputePipeline,
     denoiser_temp: wgpu::ComputePipeline,
     denoiser_unet: wgpu::ComputePipeline,
+    denoiser_unet_unrolled: wgpu::ComputePipeline,
     resolve_hdr: wgpu::ComputePipeline,
     blit_final: wgpu::ComputePipeline,
     relight_splat_direct: wgpu::ComputePipeline,
@@ -2780,6 +2781,11 @@ impl RayPipelineGpuShaders {
             &denoiser_unet_bgl,
             WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
         );
+        let denoiser_unet_unrolled = make_pipe(
+            "rh_denoiser_unet_unrolled",
+            &denoiser_unet_bgl,
+            &super::denoiser::foreplay_denoiser_unet_wgsl_unrolled(),
+        );
         let resolve_hdr = make_pipe(
             "rh_resolve_hdr",
             &resolve_hdr_bgl,
@@ -2902,6 +2908,7 @@ impl RayPipelineGpuShaders {
             combine_gi,
             denoiser_temp,
             denoiser_unet,
+            denoiser_unet_unrolled,
             resolve_hdr,
             blit_final,
             relight_splat_direct,
@@ -2941,6 +2948,14 @@ pub enum NrcInferShader {
     Unrolled,
     /// Unrolled, with `vec4` weights and `dot` per four inputs.
     UnrolledVec4,
+}
+
+/// Shader variants that compute the same thing (speed and float rounding differ).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RayShaderChoice {
+    pub nrc_infer: NrcInferShader,
+    /// ForeplayDenoiser U-Net with its 3x3 tap loops written out.
+    pub denoiser_unet_unrolled: bool,
 }
 
 /// Write a Rays House GPU timestamp mark when marks are switched on.
@@ -3016,7 +3031,7 @@ pub struct RayPipeline {
     /// Optional per-stage GPU timestamps (diagnostics; off by default).
     gpu_marks: Option<super::gpu_marks::RayGpuMarks>,
     /// Which Haar-NRC inference shader runs (A/B checks).
-    nrc_infer_shader: NrcInferShader,
+    shader_choice: RayShaderChoice,
     pg_cells_initialized: bool,
     light_tree_ready: bool,
     rc_dummy_initialized: bool,
@@ -3087,7 +3102,7 @@ impl RayPipeline {
             has_moving_caster: false,
             has_sun_dynamic: false,
             gpu_marks: None,
-            nrc_infer_shader: NrcInferShader::Unrolled,
+            shader_choice: RayShaderChoice::default(),
             pg_cells_initialized: false,
             light_tree_ready: false,
             rc_dummy_initialized: false,
@@ -3240,7 +3255,17 @@ impl RayPipeline {
     /// Choose the Haar-NRC inference shader (default [`NrcInferShader::Unrolled`]). All compute
     /// the same network; they differ in speed and float rounding. For A/B checks.
     pub fn set_nrc_infer_shader(&mut self, shader: NrcInferShader) {
-        self.nrc_infer_shader = shader;
+        self.shader_choice.nrc_infer = shader;
+    }
+
+    /// Choose every shader variant at once (A/B checks).
+    pub fn set_shader_choice(&mut self, choice: RayShaderChoice) {
+        self.shader_choice = choice;
+    }
+
+    #[must_use]
+    pub fn shader_choice(&self) -> RayShaderChoice {
+        self.shader_choice
     }
 
     /// Read the last frame's per-stage GPU times. Waits for the GPU.
@@ -4754,7 +4779,7 @@ impl RayPipeline {
                     label: Some("rh_m3_haar_nrc_infer_pass"),
                     timestamp_writes: None,
                 });
-                pass.set_pipeline(match self.nrc_infer_shader {
+                pass.set_pipeline(match self.shader_choice.nrc_infer {
                     NrcInferShader::Arrayed => &shaders.nrc_infer_arrayed,
                     NrcInferShader::Unrolled => &shaders.nrc_infer,
                     NrcInferShader::UnrolledVec4 => &shaders.nrc_infer_vec4,
@@ -4874,7 +4899,11 @@ impl RayPipeline {
                     label: Some("rh_foreplay_denoiser_unet_pass"),
                     timestamp_writes: None,
                 });
-                pass.set_pipeline(&shaders.denoiser_unet);
+                pass.set_pipeline(if self.shader_choice.denoiser_unet_unrolled {
+                    &shaders.denoiser_unet_unrolled
+                } else {
+                    &shaders.denoiser_unet
+                });
                 pass.set_bind_group(0, self.pool.bind_group(bg_du), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
                 drop(pass);

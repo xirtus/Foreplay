@@ -18,7 +18,7 @@ use bevy_math::{Mat4, Vec3};
 use foreplay_render::gpu_pathtracer::GpuPathCamera;
 use foreplay_render::gpu_visbuf_3dgs_sr::{ForeplaySrConfig, ForeplaySrUpscaler};
 use foreplay_render::rays_house::RayBackendKind;
-use foreplay_render::rays_house::pipeline::NrcInferShader;
+use foreplay_render::rays_house::pipeline::{NrcInferShader, RayShaderChoice};
 use foreplay_render::unified_pipeline::{
     UnifiedPipelineConfig, UnifiedRayConfig, UnifiedReadbackMode, UnifiedRenderFrameInput,
     UnifiedSceneRenderer,
@@ -497,9 +497,31 @@ pub fn nrc_infer_ab(
     a: NrcInferShader,
     b: NrcInferShader,
 ) -> Option<NrcInferAbReport> {
+    let pick = |s| RayShaderChoice {
+        nrc_infer: s,
+        ..RayShaderChoice::default()
+    };
+    let mut r = shader_ab(rd, width, height, frames, pick(a), pick(b), "nrc_infer")?;
+    r.a.name = format!("{a:?}");
+    r.b.name = format!("{b:?}");
+    Some(r)
+}
+
+/// Render `frames` frames twice, once with each shader choice, and compare the last
+/// frame's linear HDR image. `stage` names the timed stage (a Rays House mark name).
+#[must_use]
+pub fn shader_ab(
+    rd: &WgpuRenderDevice,
+    width: u32,
+    height: u32,
+    frames: u32,
+    a: RayShaderChoice,
+    b: RayShaderChoice,
+    stage: &str,
+) -> Option<NrcInferAbReport> {
     let device = rd.device()?;
     let queue = rd.queue()?;
-    let run = |shader: NrcInferShader| -> Option<(Vec<f64>, Vec<f32>)> {
+    let run = |shader: RayShaderChoice| -> Option<(Vec<f64>, Vec<f32>)> {
         let mut unified = UnifiedSceneRenderer::new(Some(rd));
         let mut input = gate_unified_input(width, height, 0);
         let mut times = Vec::new();
@@ -516,14 +538,14 @@ pub fn nrc_infer_ab(
                 // The pipeline exists only after the first frame; frame 0 runs the default.
             } else if f == 1 {
                 let rp = unified.ray_pipeline_mut();
-                rp.set_nrc_infer_shader(shader);
+                rp.set_shader_choice(shader);
                 rp.set_gpu_marks(device, true);
             }
             let out = unified.render_frame(Some(rd), &input).ok()?;
             wait_gpu(device);
             if f >= 1 {
                 if let Some(m) = unified.ray_pipeline_mut().read_gpu_marks(device, queue) {
-                    if let Some(s) = m.stages.iter().find(|s| s.name == "nrc_infer") {
+                    if let Some(s) = m.stages.iter().find(|s| s.name == stage) {
                         times.push(s.ms);
                     }
                 }
@@ -555,8 +577,8 @@ pub fn nrc_infer_ab(
         width,
         height,
         frames,
-        a: stat(&format!("{a:?}"), ta),
-        b: stat(&format!("{b:?}"), tb),
+        a: stat("a", ta),
+        b: stat("b", tb),
         max_abs_diff: max_abs,
         rmse: (se / n).sqrt(),
         mean: sum / n,

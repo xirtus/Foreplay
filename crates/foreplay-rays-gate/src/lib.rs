@@ -3572,6 +3572,23 @@ mod tests {
     }
 
     #[test]
+    fn denoiser_unet_unrolled_matches_looped() {
+        use foreplay_render::rays_house::pipeline::RayShaderChoice;
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if rd.device().is_none() {
+            return;
+        }
+        let a = RayShaderChoice::default();
+        let b = RayShaderChoice {
+            denoiser_unet_unrolled: true,
+            ..a
+        };
+        let r = frame_breakdown::shader_ab(&rd, 128, 128, 6, a, b, "denoiser_unet").expect("ab ran");
+        println!("[rayshouse.breakdown] unet {}", r.line());
+        assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
+    }
+
+    #[test]
     fn frame_breakdown_reports_rays_house_stages() {
         let rd = WgpuRenderDevice::new_or_fallback();
         if rd.device().is_none() {
