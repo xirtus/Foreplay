@@ -14,7 +14,7 @@ use std::f32::consts::{PI, TAU};
 const HAIR: u16 = 1;
 const HIDE: u16 = 2;
 const ROCK: u16 = 3;
-const SEA: u16 = 4;
+pub const SEA: u16 = 4;
 const SHELL: u16 = 8;
 
 /// The photograph's dots, and the ground it stands on.
@@ -543,7 +543,19 @@ fn coast(tris: &mut Vec<Tri>, eye: Vec3, rng: &mut Rng) {
             )
         });
     }
-    // Rings of water widening from under the eye to the horizon.
+    sea(tris, eye);
+}
+
+/// Rings of water widening from under the eye to the horizon.
+pub fn sea(tris: &mut Vec<Tri>, eye: Vec3) {
+    let normal = |f: &dyn Fn(Vec2) -> f32, p: Vec2, e: f32| {
+        vec3(
+            f(p - Vec2::X * e) - f(p + Vec2::X * e),
+            2.0 * e,
+            f(p - Vec2::Y * e) - f(p + Vec2::Y * e),
+        )
+        .normalize()
+    };
     sheet(tris, SEA, 1500, 1500, |u, v| {
         let r = 0.8 * (420.0f32 / 0.8).powf(v);
         let a = -PI * (0.02 + 0.96 * u);

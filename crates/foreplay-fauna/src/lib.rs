@@ -83,6 +83,7 @@ pub mod sea_otter;
 pub mod seabird;
 pub mod seabird_life;
 pub mod shape;
+pub mod seal;
 pub mod shark;
 mod skeleton;
 pub mod skin;

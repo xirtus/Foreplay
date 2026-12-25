@@ -43,6 +43,7 @@ mod salmon;
 mod salmon_inside;
 mod seabird;
 mod seabird_inside;
+mod seal;
 mod sealion;
 mod sealion_inside;
 mod shark;
@@ -368,6 +369,9 @@ fn main() {
     let h = w * 3 / 4;
     if let Some(kind) = seabird::called(&what) {
         return seabird::picture(&out, &what, kind, (w, h), rays);
+    }
+    if seal::called(&what) {
+        return seal::picture(&out, &what, (w, h), rays);
     }
     if let Some(kind) = tide::called(&what) {
         return tide::picture(&out, &what, kind, (w, h), rays);

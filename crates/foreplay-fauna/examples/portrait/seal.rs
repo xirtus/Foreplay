@@ -1,0 +1,508 @@
+//! Seals hauled out at low tide, on rock hung with weed.
+
+use crate::eye;
+use crate::otter::WHISKER;
+use crate::sealion::{SEA, sea};
+use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
+use crate::{corner, save, sheet, smooth};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::seal::{Coat, HARBOUR, Oar, Posture, SILVER, dots};
+use foreplay_fauna::shape::{Skin, flow, nets, noise};
+use std::f32::consts::{PI, TAU};
+
+const HAIR: u16 = 1;
+const HIDE: u16 = 2;
+const ROCK: u16 = 3;
+const WEED: u16 = 5;
+const CLAW: u16 = 7;
+
+pub fn called(what: &str) -> bool {
+    what == "seal" || what.starts_with("seal-")
+}
+
+/// The rock without its grain.
+fn bed(p: Vec2) -> f32 {
+    let n = |k: f32, o: f32| noise(vec3(p.x * k, o, p.y * k));
+    -0.10 * smooth(0.45, 1.3, p.x) - 0.9 * smooth(1.1, 2.6, p.x) - 0.5 * smooth(-1.3, -2.6, p.x)
+        - 0.10 * smooth(0.35, 0.9, p.y)
+        - 0.6 * smooth(0.8, 2.0, p.y + 0.3 * n(1.3, 8.0))
+        - 0.9 * smooth(0.6, 2.0, -p.y + 0.3 * n(1.5, 3.0))
+        + 0.012 * n(3.0, 1.0)
+}
+
+fn stone(p: Vec2) -> f32 {
+    let n = |k: f32, o: f32| noise(vec3(p.x * k, o, p.y * k));
+    let crack = smooth(0.09, 0.0, (n(4.1, 11.0) + 0.35 * n(11.0, 12.0)).abs());
+    // The rock keeps below what lies on it.
+    bed(p) - 0.006 + 0.020 * n(7.0, 2.0).min(0.2)
+        + 0.010 * n(21.0, 4.0).min(0.25)
+        + 0.0045 * n(55.0, 6.0)
+        + 0.0022 * n(130.0, 7.0)
+        + 0.0009 * n(330.0, 9.0)
+        - 0.035 * crack
+}
+
+/// Chest on the rock, head up, looking about.
+fn resting() -> Posture {
+    let head = vec3(0.545, 0.445, 0.055);
+    let turn = Quat::from_rotation_y(-0.42) * Quat::from_rotation_z(0.05);
+    let back = turn * vec3(-1.0, -0.42, 0.0);
+    let way = [
+        head,
+        head + back * 0.13,
+        vec3(0.345, 0.285, 0.010),
+        vec3(0.200, 0.195, 0.0),
+        vec3(0.020, 0.170, -0.005),
+        vec3(-0.250, 0.172, -0.010),
+        vec3(-0.500, 0.150, 0.0),
+        vec3(-0.720, 0.135, 0.020),
+        vec3(-0.880, 0.165, 0.040),
+    ];
+    let fore = |s: f32| {
+        Oar::new(
+            vec3(0.200, 0.105, 0.150 * s),
+            vec3(0.10, -0.62, 0.62 * s),
+            vec3(0.95, 0.0, 0.12 * s),
+            1.0,
+        )
+    };
+    let hind = |s: f32| {
+        Oar::new(
+            vec3(-0.850, 0.160, 0.040 + 0.022 * s),
+            vec3(-1.0, 0.24, 0.06 * s),
+            vec3(0.10, 1.0, 0.25 * s),
+            0.0,
+        )
+    };
+    Posture::new(
+        HARBOUR,
+        (turn, head),
+        &way,
+        [fore(-1.0), fore(1.0), hind(-1.0), hind(1.0)],
+        Some(bed),
+    )
+}
+
+pub struct Seal {
+    pub tris: Vec<Tri>,
+    pose: Posture,
+    wet: f32,
+}
+
+impl Seal {
+    /// Cells of the face, of the head and of the rest; hairs on head and rest.
+    pub fn new(pose: Posture, coat: Coat, cells: [f32; 3], hairs: [usize; 2], rng: &mut Rng) -> Self {
+        let mut tris = Vec::new();
+        let kind = pose.kind;
+        let sight = kind.sight;
+        let mm = 0.001;
+        let (turn, middle) = pose.head;
+        let put = |q: Vec3| middle + turn * q;
+        let own = |p: Vec3| turn.inverse() * (p - middle);
+        let far_head = |q: Vec3| pose.far(put(q));
+        let far = |p: Vec3| pose.far(p);
+        let roots = kind.roots();
+
+        // The skin round the eyes is the finest, then the face, then the rest.
+        let hold = (sight.at + sight.gaze.normalize() * 0.55 * sight.ball) * mm;
+        let half = 0.0215;
+        let near_eye = move |q: Vec3, less: f32| {
+            let d = (vec3(q.x, q.y, q.z.abs()) - hold).abs();
+            d.max_element() < half - less
+        };
+        let (low, high) = (vec3(-0.085, -0.108, -0.105), vec3(0.120, 0.070, 0.105));
+        let in_face = move |q: Vec3, less: f32| (q - low - less).min(high - less - q).min_element() > 0.0;
+        let mut patches: Vec<(Skin, u8)> = Vec::new();
+        for s in [1.0f32, -1.0] {
+            let c = hold * vec3(1.0, 1.0, s);
+            patches.push((nets(c - half, c + half, cells[0] * 0.45, &far_head), 0));
+        }
+        patches.push((nets(low, high, cells[0], &far_head), 1));
+        patches.push((
+            nets(vec3(-1.25, -0.12, -0.62), vec3(0.72, 0.62, 0.62), cells[2], &far),
+            2,
+        ));
+        let mut share: [Vec<([Corner; 3], f32)>; 2] = [Vec::new(), Vec::new()];
+        let mut all = [0.0f32; 2];
+        for (skin, level) in &patches {
+            let world: Vec<Vec3> = if *level < 2 {
+                skin.p.iter().map(|&q| put(q)).collect()
+            } else {
+                skin.p.clone()
+            };
+            let mark: Vec<(Vec3, Vec2)> = spread(&world, |p| {
+                let rest = pose.rest(p);
+                let q = own(p);
+                let mut bare = if q.length() < 0.25 { kind.bare(q) } else { 0.0 };
+                let mut c = coat.dye(&kind, rest);
+                if q.length() < 0.2 {
+                    c = c.lerp(vec3(0.030, 0.023, 0.019), 0.85 * dots(&roots, q));
+                }
+                // The webs between the toes are thinly haired.
+                for (i, o) in pose.oars.iter().enumerate() {
+                    let paddle = if i > 1 { &kind.hind } else { &kind.fore };
+                    let e = o.local(p);
+                    let on = smooth(0.006, 0.0, paddle.far(e)) * smooth(0.35, 0.8, e.x / paddle.long);
+                    c = c.lerp(coat.back * 0.40, 0.75 * on);
+                    bare = bare.max(0.35 * on);
+                }
+                (c, vec2(1.0 - bare, if q.length() < 0.2 { kind.within(q) } else { 0.0 }))
+            });
+            for t in &skin.tris {
+                let q = t.map(|i| if *level < 2 { skin.p[i] } else { own(skin.p[i]) });
+                let hidden = match level {
+                    1 => q.iter().all(|&q| near_eye(q, 0.0010)),
+                    2 => q.iter().all(|&q| in_face(q, 0.0045)),
+                    _ => false,
+                };
+                if hidden {
+                    continue;
+                }
+                let c = t.map(|i| Corner {
+                    p: world[i],
+                    n: if *level < 2 { turn * skin.n[i] } else { skin.n[i] },
+                    colour: mark[i].0,
+                    uv: mark[i].1,
+                });
+                let area = (c[1].p - c[0].p).cross(c[2].p - c[0].p).length();
+                let set = usize::from(*level == 2);
+                let dense = area * c[0].uv.x.powi(2);
+                if dense > 0.0 {
+                    all[set] += dense;
+                    share[set].push((c, dense));
+                }
+                tris.push(Tri { c, kind: HIDE });
+            }
+        }
+        let wet = 0.0;
+        for set in 0..2 {
+            let mut due = 0.0;
+            for (c, dense) in &share[set] {
+                due += dense / all[set] * hairs[set] as f32;
+                while due >= 1.0 {
+                    due -= 1.0;
+                    hair(&mut tris, c, &pose, rng);
+                }
+            }
+        }
+        let [_, _, gaze] = sight.axes();
+        for s in [1.0f32, -1.0] {
+            let side = vec3(1.0, 1.0, s);
+            eye::set(
+                &mut tris,
+                sight.who,
+                sight.at * mm * side,
+                [gaze * side, Vec3::X],
+                [sight.ball * mm, 0.90 * sight.ball * mm],
+                put,
+            );
+        }
+        kind.whiskers(
+            || rng.next(),
+            |line, thick| bristle(&mut tris, line.map(put), thick, vec3(0.66, 0.60, 0.50)),
+        );
+        for (i, o) in pose.oars.iter().enumerate() {
+            let paddle = if i > 1 { &kind.hind } else { &kind.fore };
+            for toe in 0..5 {
+                let tip = paddle.along(toe, 0.965);
+                let base = paddle.along(toe, 0.90);
+                let way = (tip - base).normalize();
+                claw(&mut tris, |x, y, z| {
+                    let q = tip + way * (x - 0.10) * paddle.claw
+                        + vec3(-way.y, way.x, 0.0) * y * paddle.claw
+                        + Vec3::Z * z * paddle.claw;
+                    o.place(q)
+                });
+            }
+        }
+        Self { tris, pose, wet }
+    }
+
+    pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
+        let plain = |colour: Vec3, rough: f32, gloss: f32, n: Vec3| Matter {
+            colour,
+            through: Vec3::ZERO,
+            rough,
+            gloss,
+            n,
+            film: Vec2::ZERO,
+        };
+        Some(match kind {
+            HAIR => Matter {
+                through: c.colour * 0.20,
+                ..plain(c.colour, 0.42 - 0.12 * self.wet, 0.045, c.n)
+            },
+            WHISKER => Matter {
+                through: c.colour * 0.30,
+                ..plain(c.colour, 0.30, 0.045, c.n)
+            },
+            CLAW => plain(c.colour, 0.32, 0.045, c.n),
+            HIDE => {
+                let near = smooth(0.0030, 0.0006, fine);
+                let hair = c.uv.x;
+                let mut n = c.n;
+                let mut colour = c.colour;
+                if hair > 0.4 {
+                    let way = self.pose.lie(c.p);
+                    let way = (way - c.n * way.dot(c.n)).normalize_or(Vec3::X);
+                    let across = c.n.cross(way);
+                    let (a, b) = (c.p.dot(way), c.p.dot(across) + 0.006 * noise(c.p * 30.0));
+                    let streak = noise(vec3(a * 120.0, b * 1100.0, 0.0))
+                        + 0.7 * noise(vec3(a * 60.0, b * 420.0, 5.0));
+                    n += across * streak * 0.22 * near;
+                    colour *= 1.0 + 0.22 * streak * near;
+                }
+                // Bare skin is finely pebbled and wet.
+                let hole = c.uv.y;
+                n += flow(c.p * 1900.0) * 0.10 * near * (1.0 - hair) * (1.0 - hole) + flow(c.p * 45.0) * 0.03;
+                let rough = 0.55 - 0.27 * smooth(0.6, 0.1, hair) + 0.5 * hole;
+                plain(colour, rough, 0.040 - 0.036 * hole, n.normalize())
+            }
+            ROCK => {
+                let near = smooth(0.006, 0.001, fine);
+                let speck = 1.0 + near * 0.35 * noise(c.p * 700.0) + 0.25 * noise(c.p * 90.0);
+                let n = c.n + flow(c.p * 480.0) * 0.22 * near;
+                plain(c.colour * speck, 0.60 - 0.30 * c.uv.x, 0.035, n.normalize())
+            }
+            WEED => Matter {
+                through: c.colour * vec3(0.55, 0.45, 0.20),
+                ..plain(c.colour, 0.24, 0.045, (c.n + flow(c.p * 260.0) * 0.16).normalize())
+            },
+            SEA => plain(
+                (c.colour * vec3(0.95, 0.42, 0.50)).lerp(vec3(0.70, 0.74, 0.75), c.uv.x),
+                0.05 + 0.6 * c.uv.x,
+                0.020,
+                c.n,
+            ),
+            _ => return None,
+        })
+    }
+}
+
+/// The same for all of these, on all processors.
+fn spread<T: Send, F: Fn(Vec3) -> T + Sync>(all: &[Vec3], f: F) -> Vec<T> {
+    let many = all.len().div_ceil(16).max(1);
+    std::thread::scope(|s| {
+        let hands: Vec<_> = all
+            .chunks(many)
+            .map(|part| s.spawn(|| part.iter().map(|&p| f(p)).collect::<Vec<T>>()))
+            .collect();
+        hands
+            .into_iter()
+            .flat_map(|h| h.join().expect("a thread stopped"))
+            .collect()
+    })
+}
+
+/// One short stiff hair, flat on the skin. It is round: which way its face is
+/// turned is left to chance, or all of them would flash at once.
+fn hair(tris: &mut Vec<Tri>, c: &[Corner; 3], pose: &Posture, rng: &mut Rng) {
+    let (mut u, mut v) = (rng.next(), rng.next());
+    if u + v > 1.0 {
+        (u, v) = (1.0 - u, 1.0 - v);
+    }
+    let w = 1.0 - u - v;
+    let mix = |f: fn(&Corner) -> Vec3| f(&c[0]) * w + f(&c[1]) * u + f(&c[2]) * v;
+    let (root, n) = (mix(|c| c.p), mix(|c| c.n).normalize());
+    let colour = mix(|c| c.colour);
+    let much = c[0].uv.x;
+    let way = pose.lie(root) + flow(root * 60.0) * 0.14 + flow(root * 330.0) * 0.14;
+    let way = (way - n * way.dot(n)).normalize_or(Vec3::X);
+    let q = pose.head.0.inverse() * (root - pose.head.1);
+    // Shorter on the face, and shortest round the eyes and on the pads.
+    let e = vec3(q.x, q.y, q.z.abs()) - pose.kind.sight.at * 0.001;
+    let short = 1.0
+        - 0.45 * smooth(0.20, 0.09, q.length())
+        - 0.25 * smooth(0.050, 0.026, e.length()).max(smooth(0.060, 0.085, q.x));
+    let long = (0.0062 + 0.0040 * rng.next()) * short * (0.35 + 0.65 * much);
+    let start = (way + n * (0.10 + 0.16 * rng.next())).normalize();
+    let at = |t: f32| root + (start * t - n * 0.13 * t * t) * long;
+    let across = way.cross(n);
+    let half = 0.000_055 + 0.000_045 * rng.next();
+    let a = (rng.next() - 0.5) * 2.3;
+    let face = (n * a.cos() + across * a.sin()).normalize();
+    let shade = 0.80 + 0.50 * rng.next();
+    let k = |t: f32, x: f32| Corner {
+        p: at(t) + across * half * (1.0 - 0.8 * t) * x,
+        n: face,
+        colour: colour * shade * (0.75 + 0.45 * t),
+        uv: Vec2::ZERO,
+    };
+    for c in [
+        [k(0.0, -1.0), k(0.0, 1.0), k(0.55, -1.0)],
+        [k(0.0, 1.0), k(0.55, 1.0), k(0.55, -1.0)],
+        [k(0.55, -1.0), k(0.55, 1.0), k(1.0, 0.0)],
+    ] {
+        tris.push(Tri { c, kind: HAIR });
+    }
+}
+
+/// A whisker of a seal is flat and beaded along its length.
+fn bristle(tris: &mut Vec<Tri>, [a, b, c, d]: [Vec3; 4], thick: f32, colour: Vec3) {
+    // Through all four.
+    let at = |t: f32| {
+        let [x, y, z] = [t * 3.0, t * 3.0 - 1.0, t * 3.0 - 2.0];
+        let w = t * 3.0 - 3.0;
+        a * (y * z * w / -6.0) + b * (x * z * w / 2.0) + c * (x * y * w / -2.0) + d * (x * y * z / 6.0)
+    };
+    let long = a.distance(b) + b.distance(c) + c.distance(d);
+    let beads = long / 0.0042;
+    sheet(tris, WHISKER, 6, 60, |u, v| {
+        let p = at(v);
+        let way = (at(v + 0.01) - at(v - 0.01)).normalize_or(Vec3::Y);
+        let side = way.any_orthonormal_vector();
+        let (s, k) = (u * TAU).sin_cos();
+        let up = way.cross(side);
+        let wide = thick * (1.0 - 0.86 * v.powf(1.4)) * (1.0 + 0.13 * (v * beads * TAU).sin());
+        corner(
+            p + side * k * wide + up * s * wide * 0.62,
+            (side * k * 0.62 + up * s).normalize(),
+            colour * (0.62 + 0.38 * smooth(0.0, 0.25, v)),
+        )
+    });
+}
+
+/// A curved claw, a length long.
+fn claw(tris: &mut Vec<Tri>, put: impl Fn(f32, f32, f32) -> Vec3) {
+    let at = |u: f32, v: f32| {
+        let (s, k) = (u * TAU).sin_cos();
+        let r = 0.155 * (1.0 - v).powf(0.62);
+        put(v, k * r * 0.62, 0.10 + 0.06 * v - 0.24 * v * v + s * r)
+    };
+    let mid = |v: f32| put(v, 0.0, 0.10 + 0.06 * v - 0.24 * v * v);
+    sheet(tris, CLAW, 14, 14, |u, v| {
+        let p = at(u, v);
+        let n = (p - mid((v - 0.05).max(-0.1))).normalize_or(Vec3::Y);
+        corner(p, n, vec3(0.055, 0.045, 0.038).lerp(vec3(0.17, 0.14, 0.11), v * v))
+    });
+}
+
+/// Rock, weed, water.
+fn shore(tris: &mut Vec<Tri>, eye: Vec3, weed: usize, rng: &mut Rng) {
+    let normal = |f: &dyn Fn(Vec2) -> f32, p: Vec2, e: f32| {
+        vec3(
+            f(p - Vec2::X * e) - f(p + Vec2::X * e),
+            2.0 * e,
+            f(p - Vec2::Y * e) - f(p + Vec2::Y * e),
+        )
+        .normalize()
+    };
+    sheet(tris, ROCK, 1500, 1300, |u, v| {
+        let p = vec2(-2.8 + 5.4 * u, -2.0 + 4.2 * v);
+        let k = |s: f32, o: f32| noise(vec3(p.x * s, o, p.y * s));
+        let y = stone(p);
+        let mut c = vec3(0.105, 0.088, 0.070) * (1.0 + 0.35 * k(5.0, 1.0));
+        c = c.lerp(vec3(0.046, 0.050, 0.020), 0.7 * smooth(-0.1, 0.5, k(3.1, 21.0)));
+        c = c.lerp(vec3(0.30, 0.27, 0.22), 0.6 * smooth(0.35, 0.75, k(17.0, 31.0)));
+        let wet = smooth(-0.3, 0.3, k(2.2, 41.0));
+        let mut out = corner(vec3(p.x, y, p.y), normal(&stone, p, 0.0022), c * (1.0 - 0.45 * wet));
+        out.uv = vec2(wet, 0.0);
+        out
+    });
+    for _ in 0..weed {
+        let mut p = vec2(-2.0 + 3.6 * rng.next(), -1.1 + 2.3 * rng.next());
+        let thick = noise(vec3(p.x * 1.9, 71.0, p.y * 1.9)) + 0.5 * noise(vec3(p.x * 6.0, 72.0, p.y * 6.0));
+        if thick < -0.45 + 0.5 * rng.next() {
+            continue;
+        }
+        // It hangs the way the last wave left it.
+        let mut a = 0.9 + 2.2 * noise(vec3(p.x * 2.4, 81.0, p.y * 2.4)) + 1.2 * (rng.next() - 0.5);
+        let wide = 0.0030 + 0.0035 * rng.next();
+        let long = 0.07 + 0.11 * rng.next();
+        let turn = (rng.next() - 0.5) * 0.5;
+        let lift = 0.002 + 0.020 * rng.next() * rng.next();
+        let tint = vec3(0.105, 0.070, 0.016).lerp(vec3(0.052, 0.040, 0.012), rng.next())
+            * (0.6 + 0.8 * rng.next());
+        let steps = 11;
+        let mut line = Vec::new();
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let hump = lift * (0.4 + (t * PI).sin()) * (1.0 + 0.5 * (t * 9.0 + turn * 20.0).sin());
+            line.push(vec3(p.x, stone(p).max(bed(p) - 0.03) + hump, p.y));
+            a += turn + 0.5 * (rng.next() - 0.5);
+            p += Vec2::from_angle(a) * long / steps as f32;
+        }
+        let bubble = rng.next();
+        for fork in 0..2 {
+            let spread = if fork == 0 { -1.0 } else { 1.0 };
+            sheet(tris, WEED, 4, steps, |u, v| {
+                let x = v * steps as f32;
+                let i = (x as usize).min(steps - 1);
+                let at = line[i].lerp(line[i + 1], x - i as f32);
+                let way = (line[i + 1] - line[i]).normalize_or(Vec3::X);
+                let side = way.cross(Vec3::Y).normalize_or(Vec3::Z);
+                let out = spread * wide * 2.6 * smooth(0.45, 1.0, v);
+                let w = wide * (0.55 + 0.45 * smooth(0.0, 0.4, v)) * smooth(1.04, 0.80, v);
+                let swell = 1.0 + 1.0 * (-((v - 0.55 - 0.3 * bubble) / 0.07).powi(2)).exp();
+                let s = u * 2.0 - 1.0;
+                let p = at + side * (out + s * w * swell) + Vec3::Y * 0.0016 * (1.0 - s * s) * swell;
+                let n = (Vec3::Y + side * s * 0.7).normalize();
+                corner(p, (n - way * n.dot(way)).normalize(), tint * (1.0 + 0.5 * v))
+            });
+        }
+    }
+    sea(tris, eye);
+}
+
+pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let mut rng = Rng(3);
+    let bare = what.contains("-bare");
+    let view = &what.replace("-bare", "");
+    let draft = std::env::var_os("DRAFT").is_some();
+    let pose = resting();
+    let near = view != "seal" && view != "seal-side";
+    let (cells, hairs) = match (bare, near) {
+        (true, true) => ([0.0008, 0.0, 0.0045], [0; 2]),
+        (true, false) => ([0.0020, 0.0, 0.0040], [0; 2]),
+        (false, true) => ([0.0009, 0.0, 0.0034], [3_200_000, 1_500_000]),
+        (false, false) => ([0.0012, 0.0, 0.0026], [700_000, 2_600_000]),
+    };
+    let hairs = if draft { hairs.map(|n| n / 3) } else { hairs };
+    let mut one = Seal::new(pose, SILVER, cells, hairs, &mut rng);
+    let head = |v: Vec3| one.pose.head.0 * v;
+    let at = |v: Vec3| one.pose.head.1 + one.pose.head.0 * v;
+    let mid = at(vec3(0.010, -0.018, 0.0));
+    // Each looks at the head from its own side, in the frame of the head.
+    let (from, to, view, open) = match view.as_str() {
+        "seal-front" => (head(vec3(2.4, 0.10, 0.10)), mid, 0.125, 0.012),
+        "seal-face" => (head(vec3(0.15, 0.05, 2.4)), mid, 0.125, 0.010),
+        "seal-top" => (head(vec3(1.4, 1.9, 0.0)), mid, 0.125, 0.010),
+        "seal-head" => (head(vec3(1.70, 0.16, 1.55)), mid, 0.125, 0.012),
+        "seal-hind" => (vec3(-0.6, 0.5, 2.2), vec3(-0.95, 0.17, 0.03), 0.22, 0.010),
+        "seal-fore" => (vec3(0.7, 0.5, 2.2), vec3(0.22, 0.06, 0.2), 0.18, 0.010),
+        "seal-side" => (vec3(0.0, 0.35, 4.2), vec3(-0.20, 0.20, 0.0), 0.33, 0.012),
+        _ => (vec3(1.75, 0.40, 3.5), vec3(-0.17, 0.225, 0.0), 0.325, 0.020),
+    };
+    if !bare {
+        let weed = if near { 5000 } else { 16000 };
+        shore(&mut one.tris, to + from, weed, &mut rng);
+    }
+    println!("{} triangles", one.tris.len());
+    // High thin cloud over the coast.
+    let sky = |d: Vec3| {
+        let up = d.y.max(0.0);
+        let cloud = 0.5 + 0.5 * noise(d * 2.6) + 0.25 * noise(d * 6.1);
+        let blue = vec3(0.80, 0.86, 0.92).lerp(vec3(0.34, 0.50, 0.74), 1.0 - (-2.6 * up).exp());
+        blue.lerp(vec3(0.95, 0.96, 0.98), 0.75 * cloud.clamp(0.0, 1.0)) * (0.35 + 0.70 * smooth(-0.3, 0.1, d.y))
+    };
+    let sun = (
+        vec3(0.62, 0.70, 0.42),
+        vec3(3.3, 3.05, 2.65) * PI * 0.52,
+        0.05,
+    );
+    let tris = std::mem::take(&mut one.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| one.matter(k, c, fine);
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let focus = if near { 0.050 } else { 0.10 };
+    let lens = Lens {
+        eye: to + from,
+        to,
+        view,
+        open,
+        focus: from.length() - focus,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.60);
+}
