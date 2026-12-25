@@ -155,6 +155,27 @@ pub struct Sewn {
 }
 
 impl Sewn {
+    /// Point `gone` falls together with point `to`.
+    fn join(&mut self, gone: u32, to: u32) {
+        let place = self.at[to as usize].truncate();
+        for (t, q) in self.tris.iter_mut().zip(&mut self.flat) {
+            for (i, p) in t.iter_mut().zip(q) {
+                if *i == gone {
+                    (*i, *p) = (to, place);
+                }
+            }
+        }
+        let whole: Vec<bool> = self.tris.iter().map(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).collect();
+        let keep = |k: &mut usize| { *k += 1; whole[*k - 1] };
+        let mut k = [0; 3];
+        self.tris.retain(|_| keep(&mut k[0]));
+        self.flat.retain(|_| keep(&mut k[1]));
+        self.back.retain(|_| keep(&mut k[2]));
+        self.at.remove(gone as usize);
+        self.edge.remove(gone as usize);
+        self.tris.iter_mut().flatten().filter(|i| **i > gone).for_each(|i| *i -= 1);
+    }
+
     /// Edges with cloth on one side only that are not a hem, cuff or neck: none, if it is sewn well.
     #[must_use]
     pub fn holes(&self) -> usize {
@@ -270,6 +291,18 @@ pub fn sew_all(fronts: &[Panel], back: &Panel, edge: f32, deep: f32, middle: &dy
                 if !own.contains_key(&k) && let Some((d, i, q)) = near && d < 0.75 * edge {
                     own.insert(k, i);
                     at.insert(k, (q, true));
+                }
+            }
+            // And so does one too many in front.
+            let mut extra: Vec<(u32, Vec2)> = left.into_values().collect();
+            extra.sort_by_key(|e| std::cmp::Reverse(e.0));
+            for (gone, p) in extra {
+                let near = joined.values().filter(|(i, _)| own.values().any(|o| o == i)).map(|(i, q)| (q.distance(p), *i)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                if let Some((d, to)) = near && d < 0.75 * edge && to != gone {
+                    s.join(gone, to);
+                    let moved = |i: &mut u32| if *i == gone { *i = to - u32::from(to > gone) } else if *i > gone { *i -= 1 };
+                    joined.values_mut().for_each(|v| moved(&mut v.0));
+                    own.values_mut().for_each(moved);
                 }
             }
         }
