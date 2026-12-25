@@ -364,6 +364,12 @@ goals. The ball is only ever moved by the foot that meets it, the ground, the po
 inside, instep, outside and toe are chosen by which is easiest. `Kickabout` is a few friends with one
 ball and a goal or two.
 
+The hard shot and the pass follow real players: six shots and one pass from CMU's motion capture
+(subjects 10 and 11, free for any use), as the way of the ankle from the hips (`SHOT`, `PASS`). The
+foot leaves the ground a third of a second before the ball and never stops on the way, the hips
+stay open, the body leans back, and the shoulders stay behind when the leg goes through. The test
+`a_shot_goes_like_a_real_one` measures all of that on ours and compares it with the real ones.
+
 ### Hacky sack (`footbag.rs`)
 
 `footbag::Hacker` sees where the bag will come down and which kick reaches it there: inside, outside,
@@ -396,6 +402,17 @@ me.step(1.0 / 60.0, want, &mut puck, true, &[], &mut now); // now.body, now.stic
 cargo test --release -p foreplay-motion --lib hockey -- --nocapture   # also soccer, footbag, ice
 cargo run --release -p foreplay-motion --example play_sheet -- shinny 10 > frames.txt
 cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wrist 2.4 400 500 12
+```
+
+**In the game** (`foreplay-showcase`, `play/pitch.rs`; only Fernbank Island has the places): friends
+play soccer and ice hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
+the ice with its boards) and hacky sack on the harbour. They play by themselves for whoever is near.
+The player presses **E** beside them to join and again to stop: walking runs or skates with the ball,
+**fire** passes to whom one looks at, or shoots when one looks at a goal, **aim** and fire is a slap
+shot, and aim alone catches the footbag on the toes. On the ice the player wears skates. Play is
+reckoned in a flat field of its own (`grounds::Field`) that lies on the ground; `Kickabout::join`,
+`Circle::join` and `Shinny::join` with `led` are all that another game needs. To look:
+`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`).
 
 ### Dancing (`beat.rs`, `dance.rs`)
 

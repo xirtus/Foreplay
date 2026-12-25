@@ -102,6 +102,9 @@ pub mod mat {
     /// colour = leaf with the shade inside the crown; uv = across -1..1, stalk to tip 0..1;
     /// aux = light it lets through 0..1, +2 when it is silvery beneath.
     pub const LEAF: u32 = 38;
+    /// The ice of the rink (`rink.rs`), white and cut by skates. uv = metres across and along it;
+    /// aux = from its middle to the goal lines; colour alpha = metres to the boards, 4 at most, / 4.
+    pub const ICE: u32 = 39;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the
