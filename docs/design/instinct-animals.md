@@ -25,6 +25,7 @@ others. The originals are not touched by it.
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
+| Sardines, as a school | `animal::flock` says where, `animal::water` how |
 | Otter, jellyfish, crabs | their own code in Fauna |
 | Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, cattle and buffaloes, pigs | `animal::land`, a way for each kind |
 | Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
@@ -236,6 +237,35 @@ otherwise.
 
 Guesses: that all birds answer a gust as an owl does, larger ones slower, and
 how fast they steer back.
+
+## Flocks and schools (`animal::flock`)
+
+`Flock` only says who goes where: `wish(k)` is a direction and a speed, and
+`air` or `water` moves the body. `tell(k, at, here)` says where the body got to.
+Nobody leads. Each one heeds the few nearest to it; a `Haunt` turns back only
+those who cross its edge, and the rest follow them.
+
+| Measured | There | Here |
+| --- | --- | --- |
+| Starlings, each heeds | 6 to 7 nearest | 7 |
+| Starlings, to the nearest one | 0.68 to 1.51 m | 1.06 m |
+| Starlings, how much all go one way | 0.96, from 0.84 to 0.995 | 0.997 |
+| Starlings, a turn runs through them at | 20 to 40 m/s | 24 m/s |
+| Starlings, thick to wide to long | 1 to 2.8 to 5.6 | 1 to 2.0 to 3.3 |
+| Fish, to the nearest one | 1.5 to 2 lengths, hardly under 1 | 1.9, never under 1 |
+| Anchovies, a fright runs through them at | 7.45 m/s, give or take 3.5 | 5.7 m/s |
+
+Not there yet: our flock is less flat than a real one, and steadier. Fish were
+not seen to copy each other's direction (Katz); ours still do a little, because
+without it a school falls apart. That, how hard they push apart and what they
+do in fright are guesses.
+
+The surf game's sardines swim by it (`School::drives` in `dive/life.rs`).
+`in_a_v` and `late` place geese or ibis in a V and time their beats.
+
+Sources: Ballerini and others 2008 (two papers), Cavagna and others 2010,
+Attanasi and others 2014 (starlings), Katz and others 2011 (shiners), Gerlotto
+and others 2006 (anchovies), Portugal and others 2014 (ibis).
 
 ## Two feet (`animal::steps`)
 
