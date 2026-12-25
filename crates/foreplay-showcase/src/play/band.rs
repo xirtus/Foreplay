@@ -22,7 +22,7 @@ use foreplay_motion::dance::Style;
 use foreplay_motion::music::tunes::{plaza_waltz, Trio};
 use foreplay_motion::music::{Piano, Played, Score, Skill, Stick};
 use foreplay_people::Musician;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 
 /// Who plays what, and where they sit, seen from the middle of the band that
 /// looks to +Z: place and way they face.
@@ -91,7 +91,8 @@ pub struct Band {
     players: [Option<Box<Player>>; 3],
     things: Option<Box<Things>>,
     sound: Option<Arc<[BandStem]>>,
-    rx: Option<mpsc::Receiver<Comes>>,
+    // In a lock only so that others may look at the band from their threads.
+    rx: Option<Mutex<mpsc::Receiver<Comes>>>,
     /// As long as this is here, somebody waits for clothes.
     waits: Arc<()>,
     frame: u64,
@@ -147,7 +148,7 @@ impl Band {
     /// they also get real clothes.
     pub fn hire(&mut self, clothed: bool) {
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.rx = Some(Mutex::new(rx));
         let parts = [&self.trio.piano, &self.trio.guitar, &self.trio.drums].map(|p| p.clone().later(LEAD));
         let waits = Arc::downgrade(&self.waits);
         std::thread::Builder::new()
@@ -184,7 +185,7 @@ impl Band {
     }
 
     fn poll(&mut self) {
-        let Some(rx) = &self.rx else { return };
+        let Some(Ok(rx)) = self.rx.as_mut().map(Mutex::get_mut) else { return };
         let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
         while let Some(c) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
             match c {
@@ -379,7 +380,7 @@ mod tests {
     fn band() -> Band {
         let mut b = Band::new(Vec3::new(3.0, 1.0, -2.0), 0.7, 3.0);
         b.hire(false);
-        while let Some(Ok(c)) = b.rx.as_ref().map(|r| r.recv()) {
+        while let Some(Ok(c)) = b.rx.as_ref().map(|r| r.lock().unwrap().recv()) {
             match c {
                 Comes::Player(i, p) => b.players[i] = Some(p),
                 Comes::Things(t) => b.things = Some(t),

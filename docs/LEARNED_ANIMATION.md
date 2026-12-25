@@ -344,6 +344,13 @@ there all the same. Tests hold the tips to 6 mm on piano and drums and 12 mm on 
 players of 1.58 to 1.88 m, and speeds to what arms do. `Musician::at(t)` answers for any moment, in any
 order.
 
+`foreplay_people::Musician::hears` checks the *skin*: which keys a hand really pushes down, which string
+is stopped behind which fret, whether anything damps a string that should ring, and how far the
+plucking finger is from its string. Its test plays whole pieces and allows no missed note on the piano
+and next to no wrong one on the guitar. `music_stills` with `--heard` prints the same for anybody.
+Being near the note with the fingertip bone is not enough: a fingertip is as wide as two strings, and
+leans on the next one.
+
 On real people use `foreplay_people::Musician`: it measures their own joints and fingertips. `face`
 goes with the music. The instruments are in `foreplay-showcase` (`play/instruments.rs`): keys, pedals,
 strings, sticks and cymbals move as `Played` says.
