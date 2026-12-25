@@ -102,16 +102,16 @@ pub static GREY_REEF: Shark = Shark {
     ],
     mouth: Mouth {
         front: 0.0705,
-        corner: vec2(0.1360, 0.350),
-        bow: 8.5,
+        corner: vec2(0.1360, 0.340),
+        bow: 3.4,
         gape: 0.0016,
         teeth: [13, 13],
         tall: 0.0066,
     },
-    gills: [0.2340, 0.2475, 0.2610, 0.2735, 0.2830],
-    slit: vec2(0.0300, -0.0110),
+    gills: [0.2260, 0.2390, 0.2515, 0.2620, 0.2705],
+    slit: vec2(0.0250, -0.0195),
     look: vec2(0.0940, 0.0085),
-    ball: 0.0080,
+    ball: 0.0069,
     nose: vec2(0.0490, -0.0105),
     fins: &[
         Fin {
