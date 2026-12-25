@@ -1,0 +1,43 @@
+# Heads from photographs
+
+Judging a head by eye failed four times on the wolf ("weasel", "mouse"). Each
+picture alone looked plausible. What worked is measuring:
+
+1. **Pick 10 to 14 photographs** of grown animals with calm faces: front, three
+   quarters and side. Look at them only. They never go into the repository.
+2. **Mark them.** `photo_points.py grid PICTURE OUT.png` lays a grid over one.
+   Read the points of `marks/wolf.json` off it (`names` says what they are) and
+   write your own `marks/ANIMAL.json`. Your `guess` can come from a skull
+   collection's measurements.
+3. **Solve.** `photo_points.py solve marks/ANIMAL.json` finds the one shape and
+   the camera of every photograph. A mean miss of about 6 pixels at 880 is
+   good; one photograph far worse than the rest has a mark on the wrong side.
+4. **Build** the head as a `Skull` (`src/paws.rs`, `src/wolf.rs`): rows of bone,
+   muscle and fur in skull millimetres (out, ahead, up).
+5. **Look at it bare**: `--example clay -- OUT.png ANIMAL`.
+6. **Measure the finished picture.** Mark our own render the same way under
+   `ours`; `photo_points.py miss` gives the error of every point in mm.
+7. **Cut it** beside a head we may measure: `--example net`, then `slices.py`.
+8. **Lay it over a photograph.** `CAMERA=$(photo_points.py camera marks/wolf.json
+   I 584 880 NOSE,LEAN,BIG,TIP)` and the example's view `wolf-like` draw ours
+   from exactly where photograph `I` was taken. Blend the two half and half: the
+   nose, lids, lips, ears and markings must fall on each other. This showed in
+   minutes what four rounds by eye had not.
+9. **Ask somebody who was not told** what animal it is, before it is shown.
+
+What the wolf taught:
+
+- Fur makes the head: 200 to 240 mm wide on a skull of 135 mm. Add rows for it.
+- The front of the muzzle is a deep, blunt box with lips that hang; a cone reads
+  as a weasel. Check the slices 20 to 60 mm behind the nose first.
+- Small eyes set close read as a mouse. Measure the slit, not only the ball.
+- The head is carried above the back with the nose tipped down 15 to 30 degrees.
+- A box of a face came from fur hanging under the cheeks and jaw. The face is
+  a wedge: widest beside the eyes, falling in to a slim muzzle.
+- No block of one colour with an edge: pale and dark hairs stand among each other.
+- Eyes: the opening nearly as high as the iris, a small pupil, and the black of
+  the inner corner running down towards the nose. A low, wide opening stares.
+- Markings carry as much as shape: the edge of the bridge, the pale brow spots,
+  the grey under the eye with its dark line, the white cheek behind it.
+
+`DRAFT=1` makes the `portrait` example quick enough to look at every change.

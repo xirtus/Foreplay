@@ -51,7 +51,7 @@ impl Habit {
         let none = FaceMuscles::default();
         match self {
             Self::Smile => FaceMuscles { zygomaticus_major: both, cheek_raiser: [0.6; 2], ..none },
-            Self::Frown => FaceMuscles { corrugator: both, levator_labii_alaeque_nasi: [0.35; 2], ..none },
+            Self::Frown => FaceMuscles { corrugator: both, ..none },
             Self::Raise => FaceMuscles { frontalis_inner: both, frontalis_outer: both, ..none },
             Self::Squint => FaceMuscles { orbicularis_oculi: both, cheek_raiser: [0.7; 2], ..none },
             Self::Purse => FaceMuscles { orbicularis_oris: both, lip_press: [0.4; 2], ..none },
@@ -122,12 +122,12 @@ pub struct SqueezeField {
 
 const CELL: f32 = 1.0;
 
-fn smooth(x: f32) -> f32 {
+pub(super) fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
 
-fn cell(p: Vec3, size: f32) -> IVec3 {
+pub(super) fn cell(p: Vec3, size: f32) -> IVec3 {
     (p / size).floor().as_ivec3()
 }
 
@@ -193,18 +193,24 @@ impl SqueezeField {
                     out = outer(up, 0.2 * near);
                 }
                 if habit == Habit::Frown {
-                    // Past the inner ends of the brows the skin only slides.
+                    // The brows are pulled together, so the skin between them folds
+                    // upright: at the inner end of each brow, and nowhere else.
                     let p = (a + b + c) / 3.0;
-                    let near = 1.0 - smooth((p.x.abs() - 1.3) / 1.0);
-                    out = out.map(|v| v * near * (1.0 - smooth((p.y - 164.9) / 1.5)));
+                    let side = (Vec3::X - n * n.x).normalize_or(Vec3::X);
+                    let near = (-((p.x.abs() - 0.95) / 0.6).powi(2)).exp() * smooth((p.y - 162.9) / 0.8) * (1.0 - smooth((p.y - 164.9) / 1.1));
+                    out = outer(side, (out[0] + out[1] + out[2]).max(0.02) * near);
                 }
                 if habit == Habit::Raise {
                     // The forehead muscle's fibres run straight up, so the skin
-                    // over it folds in long level lines.
-                    let up = (Vec3::Y - n * n.y).normalize_or(Vec3::Y);
-                    let much = 0.5 * (out[0] + out[1] + out[2]);
-                    out = out.map(|v| 0.35 * v);
-                    add(&mut out, &outer(up, much), 1.0);
+                    // over it folds in long level lines, arched a little over
+                    // each brow. It leaves a gap low down in the
+                    // middle, where the frown has its place.
+                    let p = (a + b + c) / 3.0;
+                    let lean = 0.17 * (p.x.abs() * 0.95).cos() * p.x.signum() * smooth(p.x.abs() / 0.8);
+                    let up = Vec3::Y - Vec3::X * lean;
+                    let up = (up - n * n.dot(up)).normalize_or(Vec3::Y);
+                    let gap = (1.0 - smooth((p.x.abs() - 1.3) / 1.0)) * (1.0 - smooth((p.y - 166.0) / 0.8));
+                    out = outer(up, (out[0] + out[1] + out[2]) * (1.0 - gap));
                 }
                 for i in i {
                     add(&mut sum[i][k], &out, twice);
@@ -293,9 +299,9 @@ pub fn skin_make(p: Vec3) -> [f32; 3] {
         // Neck.
         (6.0 * neck, [1.9, 0.110, 0.95]),
         // Forehead.
-        (4.0 * brow, [0.95, 0.10, 0.90]),
+        (4.0 * brow, [1.15, 0.078, 0.62]),
         // Between the brows.
-        (9.0 * spot(0.0, 164.6, 1.5, 1.6) * front, [0.85, 0.10, 1.10]),
+        (9.0 * spot(0.0, 164.6, 1.5, 1.6) * front, [1.5, 0.080, 0.70]),
         // Lids, and just below them.
         (6.0 * spot(3.3, 161.7, 2.1, 1.25) * front, [0.23, 0.034, 0.26]),
         // Outside the eye.
@@ -312,38 +318,65 @@ pub fn skin_make(p: Vec3) -> [f32; 3] {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Node {
-    p: Vec3,
-    n: Vec3,
+pub(super) struct Node {
+    pub p: Vec3,
+    pub n: Vec3,
     /// The squeeze here, 0 .. 1, already uneven along the line.
-    pull: f32,
-    width: f32,
+    pub pull: f32,
+    pub width: f32,
     /// Millimetres in an old face.
-    deep: f32,
+    pub deep: f32,
+    /// What the years left, against `deep`.
+    pub rest: f32,
     /// Millimetres now.
-    now: f32,
+    pub now: f32,
 }
 
 #[derive(Debug, Clone)]
-struct Line {
-    habit: Habit,
+pub(super) struct Line {
+    pub habit: Habit,
     /// 0 the first to appear .. 1 the last.
-    rank: f32,
-    nodes: std::ops::Range<usize>,
+    pub rank: f32,
+    pub nodes: std::ops::Range<usize>,
 }
 
 /// One face's wrinkles.
 #[derive(Debug, Clone, Default)]
 pub struct Creases {
-    lines: Vec<Line>,
-    nodes: Vec<Node>,
+    pub(super) lines: Vec<Line>,
+    pub(super) nodes: Vec<Node>,
     /// Pieces (by their first node) that reach into each cell.
     grid: HashMap<IVec3, Vec<u32>>,
 }
 
 const GRID: f32 = 0.35;
 /// How far a crease bends the skin beside it, in widths.
-const REACH: f32 = 4.6;
+pub(super) const REACH: f32 = 4.6;
+
+/// How the lines of a habit run.
+struct Run {
+    /// How far they wander, and how quickly (per cm).
+    sway: [f32; 2],
+    /// How much of the last step's direction the next one keeps.
+    steady: f32,
+    /// Shorter lines (cm) do not form.
+    least: f32,
+    /// Over how much of its length (cm) a line fades out at both ends.
+    fade: f32,
+    /// How deep the finer lines in between are; 0 for none.
+    between: f32,
+}
+
+impl Habit {
+    const fn run(self) -> Run {
+        match self {
+            // Thick skin over a broad muscle: few lines, long and nearly level.
+            Self::Raise => Run { sway: [0.38, 0.5], steady: 0.8, least: 2.6, fade: 1.9, between: 0.35 },
+            Self::Frown => Run { sway: [0.15, 0.6], steady: 0.85, least: 1.0, fade: 0.9, between: 0.0 },
+            _ => Run { sway: [0.6, 1.5], steady: 0.65, least: 0.4, fade: 0.8, between: 0.45 },
+        }
+    }
+}
 
 struct Dice(u32);
 
@@ -380,6 +413,12 @@ impl Taken {
     }
 }
 
+/// How deep a fold that the muscles make gets, against an old one: older skin
+/// has less to spring back with.
+pub(super) fn slack(age: &FaceAge) -> f32 {
+    0.32 + 0.75 * age.lines.clamp(0.0, 1.5)
+}
+
 impl Creases {
     /// Grows every line a face with this `seed` can get. None shows until
     /// [`Creases::set`].
@@ -391,7 +430,10 @@ impl Creases {
         for habit in Habit::ALL {
             let mut taken = Taken::default();
             // Strong first, then finer lines between them.
-            for (pass, (gap, thin)) in [(1.0, 1.0), (0.52, 0.45)].into_iter().enumerate() {
+            for (pass, (gap, thin)) in [(1.0, 1.0), (0.52, habit.run().between)].into_iter().enumerate() {
+                if thin <= 0.0 {
+                    continue;
+                }
                 let mut starts: Vec<(f32, Vec3, Vec3)> = Vec::new();
                 for i in 0..field.at.len() {
                     for _ in 0..2 {
@@ -443,6 +485,7 @@ impl Creases {
     #[allow(clippy::too_many_arguments)]
     fn walk(&mut self, field: &SqueezeField, habit: Habit, start: Vec3, facing: Vec3, gap: f32, thin: f32, taken: &Taken, seed: u32) -> Option<Line> {
         const STEP: f32 = 0.09;
+        let run = habit.run();
         let salt = seed ^ (habit as u32).wrapping_mul(0x9e37);
         let node = |p: Vec3, n: Vec3, s: f32| {
             let [_, width, deep] = skin_make(p);
@@ -455,6 +498,7 @@ impl Creases {
                 pull: s.min(1.0) * gone,
                 width: width * (0.55 + 0.45 * thin),
                 deep: deep * thin * uneven.clamp(0.25, 1.5),
+                rest: 0.0,
                 now: 0.0,
             }
         };
@@ -486,19 +530,19 @@ impl Creases {
                     if d.dot(last) < 0.5 {
                         break;
                     }
-                    d = (last * 0.65 + d * 0.35).normalize();
+                    d = (last * run.steady + d * (1.0 - run.steady)).normalize();
                 }
                 last = d;
                 if step > 0 || k == 0 {
                     way.push(node(p, n, s));
                 }
                 // Skin has a grain of its own.
-                let sway = 0.75 * fbm(p * 1.9, 2, salt ^ 0x13);
+                let sway = run.sway[0] * fbm(p * run.sway[1], 2, salt ^ 0x13);
                 p += (d + n.cross(d) * sway).normalize() * STEP;
             }
         }
         let [on, back] = ways;
-        if on.len() + back.len() < 5 {
+        if ((on.len() + back.len()) as f32) * STEP < run.least {
             return None;
         }
         let from = self.nodes.len();
@@ -507,7 +551,7 @@ impl Creases {
         let count = self.nodes.len() - from;
         for i in 0..count {
             let end = i.min(count - 1 - i) as f32 * STEP;
-            self.nodes[from + i].pull *= smooth(end / 0.8);
+            self.nodes[from + i].pull *= smooth(end / run.fade);
         }
         Some(Line { habit, rank: 0.0, nodes: from..self.nodes.len() })
     }
@@ -515,8 +559,7 @@ impl Creases {
     /// Sets the depth of every line: what `age` has left, and what the
     /// muscles fold right now.
     pub fn set(&mut self, age: &FaceAge, muscles: &FaceMuscles) {
-        // Older skin has less to spring back with, so it folds deeper too.
-        let slack = 0.32 + 0.75 * age.lines.clamp(0.0, 1.5);
+        let slack = slack(age);
         for l in &self.lines {
             let set_in = age.set_in(l.habit);
             let now = l.habit.now(muscles);
@@ -530,6 +573,7 @@ impl Creases {
                 let doing = now[1] + (now[0] - now[1]) * left;
                 let rest = shows(set_in);
                 let fold = shows(1.15 * doing) * slack;
+                node.rest = rest;
                 node.now = node.deep * (rest * rest + fold * fold).sqrt().min(1.6);
             }
         }
@@ -572,7 +616,7 @@ impl Creases {
             }
             // The skin that went missing stands up beside it.
             let m = (u - 2.9) / 0.8;
-            let r = 0.14 * deep * (-m * m).exp();
+            let r = 0.06 * deep * (-m * m).exp();
             if r > rim {
                 rim = r;
                 rim_by = way * (-2.0 * m / 0.8 * r / width);

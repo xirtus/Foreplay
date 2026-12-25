@@ -32,6 +32,8 @@ pub mod weather_fx;
 pub mod audio;
 pub mod traffic;
 pub mod crowd;
+pub mod stands;
+pub mod things;
 pub mod bailout;
 pub mod riders;
 pub mod people;
@@ -161,6 +163,8 @@ pub struct PlayFrame {
     pub ground_stamps: Vec<crate::render::GroundStamp>,
     /// The veins under the player's living skin (the last ones stay on).
     pub veins: Option<skin::VeinTable>,
+    /// The wrinkles of the people in this frame who have some.
+    pub wrinkles: Vec<skin::Wrinkled>,
 }
 
 /// An imported RGBA8 texture. The renderer keeps one GPU copy per `Arc`.

@@ -15,7 +15,7 @@ use foreplay_fauna::seabird::{COVERT, DOWNY, Kind, MANTLE, QUILL, TAIL, TERTIAL,
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
-use foreplay_fauna::{Feather3, Loft, cormorant, frigatebird, gull, pelican, tern};
+use foreplay_fauna::{Feather3, Loft, cormorant, frigatebird, gull, pelican, penguin, tern};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -26,8 +26,13 @@ const LEG: u16 = 6;
 const CLAW: u16 = 7;
 const WOOD: u16 = 8;
 const LID: u16 = 9;
+const LAND: u16 = 12;
 const WEB: u16 = 11;
 const PLUME: u16 = 64;
+/// A bird may have more feathers than there are numbers: every so many of them
+/// begin anew, that far to the side on the feather.
+const BANK: usize = 60_000;
+const ASIDE: f32 = 1.0e3;
 
 /// The bird a picture asks for.
 pub fn called(what: &str) -> Option<&'static Kind> {
@@ -38,6 +43,9 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("cormorant", &cormorant::DOUBLE_CRESTED),
         ("tern", &tern::ELEGANT),
         ("frigatebird", &frigatebird::MAGNIFICENT),
+        ("emperor", &penguin::EMPEROR),
+        ("king", &penguin::KING),
+        ("african", &penguin::AFRICAN),
     ]
     .into_iter()
     .find_map(|(name, kind)| who.starts_with(name).then_some(kind))
@@ -351,6 +359,9 @@ impl Bird {
             } else {
                 f32::MAX
             };
+            if kind.flipper.is_some() {
+                bird.blades(&body, part, rng);
+            }
             for f in kind.dress(&body, flying) {
                 let far = body
                     .at(f.root.x, f.root.y)
@@ -377,9 +388,38 @@ impl Bird {
                 }
             }
             let foot_ = kind.legs.foot;
+            if let Some(one) = crate::penguin::mover(kind, part) {
+                bird.laid(&one);
+                if part == "slide" {
+                    let at = vec3(0.0, foot_.y, 0.0);
+                    let far = -14.0 * foot_.y;
+                    let _ = crate::penguin::land(
+                        &mut bird.tris,
+                        LAND,
+                        kind.who,
+                        at,
+                        -0.8 * foot_.y,
+                        far,
+                    );
+                }
+                println!("{} feathers", bird.feathers.len());
+                return bird;
+            }
             let wide = (2.3 * kind.legs.toe).min(1.35 * kind.legs.toe + 62.0) + foot_.x;
             let at = vec3(0.0, foot_.y, foot_.z + 0.25 * kind.legs.toe);
-            let ground = piling(&mut bird.tris, at, wide);
+            let ground: Box<dyn Fn(Vec3) -> f32> = if kind.flipper.is_some() {
+                let far = -14.0 * foot_.y;
+                Box::new(crate::penguin::land(
+                    &mut bird.tris,
+                    LAND,
+                    kind.who,
+                    at,
+                    wide,
+                    far,
+                ))
+            } else {
+                Box::new(piling(&mut bird.tris, at, wide))
+            };
             for side in [1.0, -1.0] {
                 let reach = 2.5 * kind.legs.thick;
                 let mut skin = kind.standing_foot(side, Fine::All);
@@ -391,11 +431,44 @@ impl Bird {
                         _ => false,
                     });
                 }
-                shoe(&mut bird.tris, skin, Some((&ground, foot_.y, reach)));
+                shoe(&mut bird.tris, skin, Some((&*ground, foot_.y, reach)));
             }
         }
         println!("{} feathers", bird.feathers.len());
         bird
+    }
+
+    /// Both flippers, every scale of them.
+    fn blades(&mut self, body: &Loft, part: &str, rng: &mut Rng) {
+        let l = self.kind.blade(body);
+        if matches!(part, "face" | "eye" | "front" | "toes") {
+            return;
+        }
+        let from = self.tris.len();
+        sheet(&mut self.tris, SKIN, 200, 600, |u, v| {
+            let (a, r) = (l.long() * (1.09 * v - 0.09), u * TAU - PI);
+            let mut c = corner(l.at(a, r), l.out(a, r), Vec3::NEG_ONE);
+            // The number of a place that no trunk has.
+            c.uv = vec2(1.0e4 + a, if r.abs() > 0.5 * PI { -1.0 } else { 1.0 });
+            c
+        });
+        for f in self.kind.scales(&l, 90) {
+            self.put(f, &l, rng);
+        }
+        let mirror = |mut t: Tri| {
+            for c in &mut t.c {
+                (c.p.x, c.n.x) = (-c.p.x, -c.n.x);
+                if t.kind >= PLUME {
+                    c.colour.x = -c.colour.x;
+                }
+            }
+            t
+        };
+        let other: Vec<Tri> = self.tris[from..]
+            .iter()
+            .map(|t| mirror(*t))
+            .collect();
+        self.tris.extend(other);
     }
 
     fn put(&mut self, mut f: Feather3, l: &Loft, rng: &mut Rng) {
@@ -429,14 +502,75 @@ impl Bird {
             [0, 8, 9 * rows].map(|k| grid[k].p),
             l.out(f.root.x, f.root.y),
         ));
-        quilt(
-            &mut self.tris,
-            grid,
-            8,
-            rows,
-            PLUME + self.feathers.len() as u16,
-        );
+        let many = self.feathers.len();
+        for c in &mut grid {
+            c.uv.x += (many / BANK) as f32 * ASIDE;
+        }
+        quilt(&mut self.tris, grid, 8, rows, PLUME + (many % BANK) as u16);
         self.feathers.push(f);
+    }
+
+    /// Turns all of a standing one, but for its feet, into that pose, and adds
+    /// those. One millimetre there is one here.
+    fn laid(&mut self, one: &foreplay_fauna::penguin::Penguin) {
+        let kind = self.kind;
+        let (pose, rest) = (one.pose(), kind.joints());
+        let bend = |p: Vec3, (bones, weights): Held| -> Vec3 {
+            let mut sum = Vec3::ZERO;
+            for (b, w) in bones.into_iter().zip(weights) {
+                let (turn, start) = pose.joints[usize::from(b)];
+                sum += (start * 1000.0 + turn * (p - rest[usize::from(b)])) * w;
+            }
+            sum
+        };
+        let lone = |b: u8| -> Held { ([b, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]) };
+        let trunk = kind.held(false);
+        for t in &mut self.tris {
+            for c in &mut t.c {
+                let right = c.p.x < 0.0;
+                let on = if t.kind >= PLUME {
+                    let bank = ((c.uv.x + 0.5 * ASIDE) / ASIDE).floor() as usize;
+                    let f = &self.feathers[usize::from(t.kind - PLUME) + bank * BANK];
+                    match f.kind {
+                        UPPER_COVERT | LINING => kind.paddled(right, f.root.x + 0.7 * c.uv.y),
+                        THIGH => lone(if right { 7 } else { 4 }),
+                        k => trunk(k == TAIL, f.root.x + 0.7 * c.uv.y),
+                    }
+                } else if t.kind == SKIN && c.uv.x > 9.0e3 {
+                    kind.paddled(right, c.uv.x - 1.0e4)
+                } else if t.kind == SKIN {
+                    trunk(false, c.uv.x)
+                } else if t.kind == BARB {
+                    lone(if right { 7 } else { 4 })
+                } else {
+                    lone(SKULL)
+                };
+                let at = bend(c.p, on);
+                if t.kind >= PLUME {
+                    c.colour = (bend(c.p + c.colour, on) - at).normalize_or(Vec3::X);
+                }
+                c.n = (bend(c.p + c.n, on) - at).normalize_or(c.n);
+                c.p = at;
+            }
+        }
+        for i in 0..2 {
+            let tip = bend(self.eye[i] + self.gaze[i], lone(SKULL));
+            self.eye[i] = bend(self.eye[i], lone(SKULL));
+            self.gaze[i] = (tip - self.eye[i]).normalize();
+        }
+        for (i, side) in [1.0, -1.0].into_iter().enumerate() {
+            let mut skin = kind.standing_foot(side, Fine::All);
+            for piece in &mut skin {
+                let part = piece.part;
+                for s in &mut piece.skin {
+                    let on = kind.booted(i, part, s);
+                    let at = bend(s.p, on);
+                    s.out = (bend(s.p + s.out, on) - at).normalize_or(s.out);
+                    s.p = at;
+                }
+            }
+            shoe(&mut self.tris, skin, None);
+        }
     }
 
     /// Opens its wings, in the pose that the game's has there: where in a
@@ -562,9 +696,10 @@ impl Bird {
             make(colour, Vec3::ZERO, rough, gloss, n)
         };
         if kind >= PLUME {
-            let i = usize::from(kind - PLUME);
+            let bank = ((c.uv.x + 0.5 * ASIDE) / ASIDE).floor();
+            let i = usize::from(kind - PLUME) + bank as usize * BANK;
             let f = &self.feathers[i];
-            let b = f.look(c.uv.x, c.uv.y, fine)?;
+            let b = f.look(c.uv.x - bank * ASIDE, c.uv.y, fine)?;
             let mut below = front == self.up[i];
             if matches!(f.kind, LINING) {
                 below = true;
@@ -687,6 +822,7 @@ impl Bird {
                     (c.n + vec3(run, 0.0, -run) * 0.05).normalize(),
                 )
             }
+            LAND => Some(crate::penguin::look(k.who, c.p, c.n)),
             WOOD => plain(self.wood(c), 0.86, 0.018, {
                 let q = vec2(c.uv.x * 900.0, c.p.y * 0.05);
                 let g = noise(q) + 0.6 * noise(q * vec2(2.7, 2.0));
@@ -903,6 +1039,19 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
                 1.0,
             )
         }
+        "swim" | "turn" | "slide" => {
+            let mid = vec3(
+                0.0,
+                if part == "slide" { 0.80 } else { 1.0 } * feet,
+                0.12 * long,
+            );
+            let from = match part {
+                "swim" => vec3(2.9, 0.55, 2.0),
+                "turn" => vec3(1.6, -1.6, 2.6),
+                _ => vec3(3.1, 0.75, 2.0),
+            };
+            (from * long, mid, 0.38, 3.0)
+        }
         "fly" => (
             vec3(3.3, 0.55, 2.7) * span,
             vec3(0.0, 40.0, mid.z),
@@ -925,14 +1074,38 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     };
     let (eye, ahead) = (to + eye, -eye.normalize());
     let sea = surf(ahead);
-    let backdrop = |d: Vec3| if beat.is_some() { heaven(d) } else { sea(d) };
-    let sky =
-        |d: Vec3| vec3(0.16, 0.24, 0.28).lerp(vec3(0.60, 0.76, 1.0), smooth(-0.2, 0.5, d.y)) * 0.92;
-    let sun = (
-        vec3(0.62, 0.78, 0.50),
-        vec3(3.4, 3.05, 2.5) * PI * 0.62,
-        0.02,
-    );
+    let backdrop = |d: Vec3| {
+        if beat.is_some() {
+            heaven(d)
+        } else if matches!(part, "swim" | "turn") {
+            crate::penguin::deep(d)
+        } else if kind.flipper.is_some() {
+            crate::penguin::behind(kind.who, d)
+        } else {
+            sea(d)
+        }
+    };
+    let wet = kind.flipper.is_some() && matches!(part, "swim" | "turn");
+    let sky = |d: Vec3| {
+        if wet {
+            return crate::penguin::deep(d) * 1.6;
+        }
+        vec3(0.16, 0.24, 0.28).lerp(vec3(0.60, 0.76, 1.0), smooth(-0.2, 0.5, d.y)) * 0.92
+    };
+    let sun = if wet {
+        // From above, blue and soft after some metres of water.
+        (
+            vec3(0.30, 0.93, 0.20),
+            vec3(1.5, 2.5, 2.7) * PI * 0.50,
+            0.12,
+        )
+    } else {
+        (
+            vec3(0.62, 0.78, 0.50),
+            vec3(3.4, 3.05, 2.5) * PI * 0.62,
+            0.02,
+        )
+    };
     bird.from = eye;
     let tris = std::mem::take(&mut bird.tris);
     let matter = |k: u16, c: &Corner, front: bool, fine: f32| bird.matter(k, c, front, fine);
@@ -979,8 +1152,17 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
             tris.push(Tri { c, kind: 1 });
         }
     };
+    let penguin = kind.flipper.is_some();
+    let tall = -0.0011 * kind.legs.foot.y;
+    for i in 0..if penguin { 12 } else { 0 } {
+        let mut one = crate::penguin::moment(kind, i, if part == "swim" { 1 } else { 0 });
+        one.at += vec3((i % 4) as f32 * 1.12, -1.25 * (i / 4) as f32, 0.0) * tall;
+        if !matches!(part, "face" | "feet") {
+            add(&standing, &one.pose());
+        }
+    }
     // Its strokes: eight moments of one under water, four afloat.
-    if part == "swim" {
+    if part == "swim" && !penguin {
         for i in 0..12 {
             let deep = i < 8;
             let at = vec3((i % 4) as f32 * 1.05, -0.62 * (i / 4) as f32, 0.0) * size;
@@ -1003,12 +1185,15 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
         }
     }
     let close = matches!(part, "face" | "feet");
-    if close {
+    if close && penguin {
+        let bird = crate::penguin::moment(kind, 0, 2);
+        add(&standing, &bird.pose());
+    } else if close {
         let bird = Perch::new(kind, Vec3::ZERO, 0.0, 0.0);
         add(&standing, &bird.pose());
     }
     // In the air: gliding, three moments of a beat, bent to fall, laid back.
-    let all = part != "swim" && !close;
+    let all = part != "swim" && !close && !penguin;
     for i in 0..if all { 6 } else { 0 } {
         let mut bird = kind.flight(Vec3::ZERO, 0.0, 1.0);
         let row = (i / 3) as f32;
@@ -1065,6 +1250,10 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
     };
     let scene = Scene::new(tris, &matter, &sky, &sky, sun);
     let (to, eye, view) = match part {
+        "swim" | "side" | "far" if penguin => {
+            let to = vec3(1.7, -0.80, 0.0) * tall;
+            (to, to + vec3(1.0, 1.4, 12.0) * tall, 0.40)
+        }
         "swim" => {
             let to = vec3(1.6, -0.55, 0.0) * size;
             (to, to + vec3(0.5, 0.6, 9.0) * size, 0.50)

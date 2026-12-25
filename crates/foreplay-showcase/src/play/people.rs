@@ -2,7 +2,7 @@
 //! the island: skin and clothes posed every frame, and a head with real eyes,
 //! lashes, brows and hair strands that rides on the skull.
 
-use super::skin::{GameSkin, SkinCoat};
+use super::skin::{GameSkin, SkinCoat, Wrinkled};
 use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec3};
@@ -11,6 +11,7 @@ use foreplay_eris::inner::Feels;
 use foreplay_motion::feeling::Heart;
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_instinct_bridge::{face_muscles_to_instinct, instinct_to_face_muscles};
+use foreplay_persona::aging::CreaseTable;
 use foreplay_persona::face_space::FaceParams;
 use foreplay_persona::finished::{Finished, HairFall, LiveFace, Shape};
 use foreplay_persona::people_bridge::people_params;
@@ -42,6 +43,9 @@ pub struct GamePerson {
     parts: LiveFace,
     /// The living skin; without one it lies still.
     pub skin: Option<GameSkin>,
+    /// Their wrinkles, once they have a place for them ([`Self::wrinkle`]).
+    pub wrinkles: Option<Wrinkled>,
+    creases: Option<Arc<CreaseTable>>,
     coat: SkinCoat,
     /// Skin triangles, without the ones that close the eyes.
     indices: Vec<u32>,
@@ -70,6 +74,14 @@ impl GamePerson {
     /// [`Self::named`] after `change` to their outfit.
     pub fn named_in(name: &str, strands: usize, change: impl FnOnce(&mut Outfit)) -> Option<Self> {
         let (person, looks) = Self::cast(name, change)?;
+        Self::dressed(person, &looks, strands)
+    }
+
+    /// [`Self::named_in`], at another age.
+    pub fn named_at(name: &str, years: f32, strands: usize, change: impl FnOnce(&mut Outfit)) -> Option<Self> {
+        let (young, _) = Self::cast(name, change)?;
+        let (mut person, looks) = foreplay_persona::aging::person_at(cast_member(name)?, years).ok()?;
+        person.set_outfit(Outfit { hair_color: person.outfit.hair_color, ..young.outfit });
         Self::dressed(person, &looks, strands)
     }
 
@@ -135,7 +147,14 @@ impl GamePerson {
         let eyes = (done.globes[0].centre + done.globes[1].centre) * 0.5;
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed);
-        Some(Self { clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+    }
+
+    /// Shows this person's wrinkles, in place `who` of the renderer
+    /// (1 to [`crate::render::WRINKLED`]; no two people in a picture share one).
+    pub fn wrinkle(&mut self, who: usize) {
+        self.wrinkles = self.creases.clone().map(|table| Wrinkled { who, table, face: Default::default() });
+        self.coat.wrinkle(if self.wrinkles.is_some() { who } else { 0 });
     }
 
     /// The face at game time `t`, before [`Person::pose`]: `meant` on top of
@@ -148,6 +167,9 @@ impl GamePerson {
         let [down, left, lean] = felt.head.map(f32::to_radians);
         self.nod = Quat::from_rotation_y(left) * Quat::from_rotation_x(down) * Quat::from_rotation_z(-lean);
         let m = self.person.live_face(&instinct_to_face_muscles(&felt.face), t);
+        if let Some(w) = &mut self.wrinkles {
+            w.face = CreaseTable::face(&m);
+        }
         let now = self.person.rest_skin();
         for (v, (at, c)) in Arc::make_mut(&mut self.face).vertices.iter_mut().zip(self.parts.with(&now, &m)) {
             (v.pos, v.color) = (at.into(), [c.x, c.y, c.z, 1.0]);
@@ -186,6 +208,11 @@ impl GamePerson {
                 DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices: g.triangles.iter().flatten().copied().collect() }), model }
             })
             .collect()
+    }
+
+    /// Their age in years.
+    pub fn age(&self) -> f32 {
+        self.parts.looks.age_years
     }
 
     /// Between the eyes, for a skull as in [`Self::draws`].
