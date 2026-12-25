@@ -384,6 +384,9 @@ fn main() {
         .next()
         .map_or(24, |v| v.parse().expect("a number of rays"));
     let h = w * 3 / 4;
+    if let Some(plan) = bony::called(&what) {
+        return bony::picture(&out, &what, plan, (w, h), rays);
+    }
     if let Some(kind) = seabird::called(&what) {
         return seabird::picture(&out, &what, kind, (w, h), rays);
     }
@@ -410,9 +413,6 @@ fn main() {
     }
     if let Some(plan) = decapod::called(&what) {
         return decapod::picture(&out, &what, plan, (w, h), rays);
-    }
-    if let Some(plan) = bony::called(&what) {
-        return bony::picture(&out, &what, plan, (w, h), rays);
     }
     if primate::called(&what) {
         return primate::picture(&out, &what, (w, h), rays);
