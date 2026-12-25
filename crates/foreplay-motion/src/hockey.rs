@@ -668,7 +668,8 @@ impl Skater {
         let near = near.lerp(Vec3::new(0.06 * s, 1.06 + stand / size, 0.46) * size, wound);
         // And after the puck the arms reach out behind it.
         let after = if let Do::Send(d) = self.now { smooth(d.t / 0.10) * (1.0 - smooth((d.t - AFTER + 0.22) / 0.20)) } else { 0.0 };
-        let near = near.lerp(Vec3::new(-0.08 * s, 0.98 + stand / size, 0.44) * size, after);
+        let force = if let Do::Send(d) = self.now { if d.slap { 1.0 } else { (d.speed / 18.0).clamp(0.3, 1.0) } } else { 0.0 };
+        let near = near.lerp(Vec3::new(-0.08 * s, 0.98 + 0.20 * force * force + stand / size, 0.44) * size, after);
         self.hands += (near - self.hands) * (1.0 - (-16.0 * dt).exp());
         let heel = blade - toe * Stick::HALF;
         // It is as far from the blade as the shaft is long, so it comes up when
@@ -676,7 +677,8 @@ impl Skater {
         let mut from = turn.inverse() * (heel - at);
         // Up in the air it is the blade that goes further out, not the hand up
         // to the chin.
-        from = from.lerp(self.hands + (from - self.hands).normalize_or(Vec3::NEG_Y) * (LONG * size), wound.max(after));
+        let lifted = smooth((from.y / size - 0.12) / 0.25);
+        from = from.lerp(self.hands + (from - self.hands).normalize_or(Vec3::NEG_Y) * (LONG * size), wound.max(after).max(lifted));
         let heel = at + turn * from;
         let blade = heel + toe * Stick::HALF;
         let reach = |hand: Vec3| from + (hand - from).normalize_or(Vec3::Y) * (LONG * size);
@@ -761,8 +763,12 @@ impl Send {
             let x = 1.0 - (-t * 13.0).exp();
             let k = if self.slap { 1.0 } else { (self.speed / 18.0).clamp(0.3, 1.0) };
             let start = if self.slap { 0.0 } else { ahead };
-            // Through and up, and round to the other side.
-            let q = tee + way * (start + 0.62 * k * size * x) + Vec3::new(-s * 0.16 * k * x * x, 0.42 * k * x * x, 0.0) * size;
+            // Through and up, and round to the other side: a real wrist shot
+            // (motion capture, 24 pictures a second) has the stick level 0.18 s
+            // after the puck left it, and ends 15 degrees over that.
+            let u = (t / 0.29).min(1.0);
+            let up = 1.50 * k * k * u * (1.5 - 0.5 * u * u);
+            let q = tee + way * (start + 0.62 * k * size * x) + Vec3::new(-s * 0.16 * k * x * x, up, 0.0) * size;
             return (q, false);
         }
         if self.slap {
@@ -1313,6 +1319,36 @@ mod tests {
                 _ if skill > 0.9 => assert!(score > 7),
                 _ => assert!(score < 8),
             }
+        }
+    }
+
+    /// A wrist shot next to that of a captured player, filmed from the side:
+    /// how steep the stick looks from there, in degrees down from level, so
+    /// many seconds after the puck left. (Before that ours is faster: that
+    /// player's blade made about 9 m/s.)
+    #[test]
+    fn a_wrist_shot_goes_like_a_real_one() {
+        let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 1.0, 1);
+        let (mut b, mut now) = (puck(0.0, 0.9), Icing::default());
+        let to = Vec3::new(0.0, 0.8, 9.0);
+        let (mut rows, mut left) = (Vec::new(), None);
+        for i in 0..60 * 5 {
+            let want = match left {
+                None if i < 90 => Want::Carry(Vec3::ZERO),
+                None => Want::Shoot(to),
+                _ => Want::Watch,
+            };
+            me.step(DT, want, &mut b, true, &[], &mut now);
+            if now.sent {
+                left = Some(i);
+            }
+            rows.push(now.stick.up.y.atan2(-now.stick.up.z).to_degrees());
+        }
+        let left = left.expect("sent");
+        for (t, film) in [(0.0, 69.0), (0.033, 47.0), (0.067, 32.0), (0.11, 17.0), (0.15, 8.0), (0.2, -12.0), (0.25, -15.0f32)] {
+            let steep = rows[(left as f32 + t / DT).round() as usize];
+            println!("{t} s: {steep:.0} down, the film {film}");
+            assert!((steep - film).abs() < 8.0, "{t} s: {steep}, the film {film}");
         }
     }
 
