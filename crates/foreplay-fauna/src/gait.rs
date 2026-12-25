@@ -650,12 +650,15 @@ impl Walker {
             let flick = (beat.fract() * 7.0).min(1.0) * ((1.0 - beat.fract()) * 7.0).min(1.0);
             let turned = side * (0.55 * (own - 0.35) * flick + 0.25) * (1.0 - self.alarm);
             let back = -0.55 * self.between(|g| g.rush);
+            // An ear that hangs only swings.
+            let free = if self.plan.skin.dog.is_some_and(|d| d.fold.is_some()) { 0.25 } else { 1.0 };
+            let (turned, back) = (turned * free, back * free);
             self.joint(
                 &mut pose,
                 id,
                 Quat::from_rotation_x(back)
                     * Quat::from_rotation_y(turned)
-                    * Quat::from_rotation_z(-side * 0.35 * (1.0 - self.alarm)),
+                    * Quat::from_rotation_z(-side * 0.35 * free * (1.0 - self.alarm)),
             );
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
