@@ -80,7 +80,7 @@ const NECK: Vec3 = Vec3::new(0.0, 0.088, -0.026);
 const EYE: Vec3 = Vec3::new(0.0410, 0.0985, 0.006);
 /// Its ball, and half the opening of the lids.
 const BALL: f32 = 0.0118;
-const OPEN: [f32; 2] = [0.0085, 0.0070];
+const OPEN: [f32; 2] = [0.0086, 0.0078];
 const SPOUT: Vec3 = Vec3::new(0.0, 0.066, -0.040);
 const JET: Vec3 = Vec3::new(0.0, -0.10, -1.0);
 
@@ -374,15 +374,15 @@ impl Plan {
         let up = (Vec3::Y - g * g.y).normalize();
         let side = up.cross(g);
         let (x, y, z) = (e.dot(side), e.dot(up), e.dot(g));
-        let out = (x / OPEN[0]).abs().powf(3.2) + (y / OPEN[1]).abs().powf(3.2);
-        let out = out.powf(1.0 / 3.2);
+        let out = (x / OPEN[0]).abs().powf(2.6) + (y / OPEN[1]).abs().powf(2.6);
+        let out = out.powf(1.0 / 2.6);
         let rim = smooth(2.3, 1.1, out) * smooth(0.0, 0.006, z);
-        let shell = far - BALL - 0.0024;
+        let shell = far - BALL - 0.0019;
         let mut d = d + (shell - d) * rim;
         // Rings of soft folds round the opening.
         d -= 0.0003 * (-((out - 1.25) / 0.14).powi(2)).exp() * rim;
         let slit = ((out - 1.0) * OPEN[1] * 0.9).max(-z);
-        cut(d, slit, 0.0026).max(BALL + 0.0001 - far)
+        cut(d, slit, 0.0016).max(BALL + 0.0001 - far)
     }
 
     /// The siphon it breathes out and jets with.
@@ -562,7 +562,7 @@ impl Plan {
         let low = vec3(0.60, 0.215, 0.125).lerp(vec3(0.46, 0.130, 0.080), smooth(-0.2, 0.4, mid));
         c = c.lerp(low, under);
         // The brim of the lids is white.
-        let lid = smooth(BALL + 0.0026, BALL + 0.0016, e.length());
+        let lid = smooth(BALL + 0.0022, BALL + 0.0014, e.length());
         c = c.lerp(vec3(0.78, 0.68, 0.58), 0.9 * lid);
         // So is the inside of the sack.
         let around = p.x.abs().atan2((p - NECK).dot(vec3(0.0, -LEAN.z, LEAN.y)));
