@@ -31,9 +31,16 @@
 //! [`Life`]: its needs, its age and what it has come to like. When nothing more
 //! urgent is going on it goes to what draws it most, keeps a spot there, and
 //! gets [`Deed::Use`]. `foreplay_motion::using` shows how it is done.
+//!
+//! # Curiosity and play
+//!
+//! Give a character a [`Play`] and it looks at who and what is new to it when
+//! nothing more urgent is going on, and plays with its own side and with
+//! [`Cast::toys`]: [`Deed::Play`], with the rest in [`Cast::wish`].
 
 use crate::brain::{Brain, Choice, Curve, End, FactId, Is, Mind, Reason, Task, TaskId, Watch};
 use crate::inner::Feels;
+use crate::play::{Act, Around, Play, Sight, Sort, Wish};
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use foreplay_ai::pulls::{Drawn, Field, Taste, ThingId};
 use foreplay_ai::{
@@ -121,6 +128,8 @@ pub enum Deed {
     Rest,
     /// Goes to a spot at a thing and uses it: `go` is empty once it is there.
     Use(ThingId),
+    /// Out of curiosity or for fun: see [`Cast::wish`].
+    Play(Act),
 }
 
 /// What makes somebody use things. Without one, a character does not.
@@ -251,6 +260,9 @@ pub struct Character {
     pub round: Vec<Vec3>,
     /// Needs and habits, for those who use things.
     pub life: Option<Box<Life>>,
+    /// How curious and playful it is, for those who are.
+    pub play: Option<Box<Play>>,
+    wish: Option<Wish>,
     brain: Brain,
     foe: Option<Foe>,
     heard: Option<(Vec3, f64)>,
@@ -306,6 +318,8 @@ impl Character {
             leader: None,
             round: vec![at],
             life: None,
+            play: None,
+            wish: None,
             brain: Brain::new(Arc::clone(&minds(role).mind), 0),
             foe: None,
             heard: None,
@@ -345,6 +359,11 @@ impl Character {
 
     pub fn living(mut self, life: Life) -> Self {
         self.life = Some(Box::new(life));
+        self
+    }
+
+    pub fn playing(mut self, play: Play) -> Self {
+        self.play = Some(Box::new(play));
         self
     }
 
@@ -389,6 +408,9 @@ pub struct Cast {
     pub at_once: Option<(usize, usize, usize)>,
     /// What can be used here, and what draws people or keeps them away.
     pub things: Field,
+    /// Loose things to play with. The game moves them; their ids start at
+    /// [`Cast::TOYS`], above those of all characters.
+    pub toys: Vec<Sight>,
     /// The time of day, 0 to 24.
     pub hour: f32,
 }
@@ -402,6 +424,8 @@ fn square(p: Vec3) -> (i32, i32) {
 }
 
 impl Cast {
+    pub const TOYS: u32 = 1 << 31;
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -918,7 +942,9 @@ impl Cast {
             None
         };
         let leader = c.leader.map(|l| (l, self.all[l as usize].at));
+        let wish = self.plays(me, ground);
         let c = &mut self.all[me as usize];
+        c.wish = wish;
         c.cover = cover;
         let b = &mut c.brain;
         let known = c.foe.is_some_and(|f| f.sure >= 0.6);
@@ -1159,6 +1185,16 @@ impl Cast {
                 face: None,
                 ..STAND
             },
+            Some(d) if d == t.stroll && wish.is_some_and(|w| w.act != Act::Roam) => {
+                let w = wish.unwrap_or_default();
+                Order {
+                    deed: Deed::Play(w.act),
+                    go: w.go,
+                    run: w.hurry,
+                    face: w.face,
+                    ..STAND
+                }
+            }
             Some(_) => Order {
                 deed: Deed::Walk,
                 go: (c.at.xz().distance(post.xz()) > 1.0).then_some(post),
@@ -1195,6 +1231,59 @@ impl Cast {
                 }
             }
         }
+    }
+
+    /// What somebody would like to do out of curiosity or for fun.
+    fn plays(&mut self, me: Who, ground: &impl Ground) -> Option<Wish> {
+        self.all[me as usize].play.as_ref()?;
+        let c = &self.all[me as usize];
+        let eye = c.at + Vec3::Y * 1.5;
+        let after = |o: &Character| {
+            let w = o.wish.filter(|_| matches!(o.order.deed, Deed::Play(_)))?;
+            w.to.map(|to| (w.act, to))
+        };
+        let mut busy: Vec<u32> = vec![];
+        let mut sights: Vec<Sight> = vec![];
+        self.around(c.at, 25.0, |who, o| {
+            busy.extend(after(o).map(|a| a.1));
+            if who == me || o.health <= 0.0 || !ground.sees(eye, o.at + Vec3::Y) {
+                return;
+            }
+            let friend = o.side == c.side && o.play.is_some();
+            let sort = if friend { Sort::Friend } else { Sort::Other };
+            let to = (c.at - o.at).with_y(0.0).normalize_or_zero();
+            let heeds = if friend {
+                f32::from(u8::from(after(o) == Some((Act::Chase, me))))
+            } else {
+                ((o.face.normalize_or_zero().dot(to) - 0.8) * 5.0).clamp(0.0, 1.0)
+            };
+            sights.push(Sight {
+                vel: o.velocity,
+                heeds,
+                ..Sight::new(who, sort, o.at, o.radius)
+            });
+        });
+        let near = |s: &&Sight| s.at.distance(c.at) < 25.0 && ground.sees(eye, s.at);
+        sights.extend(self.toys.iter().filter(near));
+        for s in &mut sights {
+            s.taken = busy.iter().filter(|id| **id == s.id).count().min(9) as u8;
+        }
+        let urgent = c.foe.is_some() || c.danger.is_some();
+        let around = Around {
+            fear: f32::from(u8::from(urgent)),
+            ..Around::default()
+        };
+        let (now, at, face) = (self.now, c.at, c.face);
+        let play = self.all[me as usize].play.as_mut()?;
+        Some(play.step(now, at, face, &around, &sights))
+    }
+
+    /// What somebody does out of curiosity or for fun: whom it is about, and
+    /// whether it pushes a toy just now. `None` when it does something else.
+    #[must_use]
+    pub fn wish(&self, who: Who) -> Option<Wish> {
+        let c = &self.all[who as usize];
+        c.wish.filter(|_| matches!(c.order.deed, Deed::Play(_)))
     }
 
     /// What draws somebody now and has room for them, strongest first. Nothing
