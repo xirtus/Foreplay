@@ -322,7 +322,7 @@ pub(super) fn cut(c: &Cascade) -> (Mesh, Vec<[Mesh; 2]>) {
         }
         let all = fresh();
         if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &to_bytes(&all))) {
-            eprintln!("[cascade] cliff not kept: {e}");
+            crate::load_log::note(&format!("[cascade] cliff not kept: {e}"));
         }
         all
     }

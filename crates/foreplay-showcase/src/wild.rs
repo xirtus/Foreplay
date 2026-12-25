@@ -55,10 +55,10 @@ fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
     let land = if let Some(land) = kept {
         land
     } else {
-        eprintln!("[wild] growing the island's land; later starts read it from a file");
+        crate::load_log::note("[wild] growing the island's land; later starts read it from a file");
         let land = cook(lay, config)?;
         if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &land.to_bytes())) {
-            eprintln!("[wild] not kept: {e}");
+            crate::load_log::note(&format!("[wild] not kept: {e}"));
         }
         land
     };
@@ -78,7 +78,7 @@ fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
     lay.paint_forest();
     lay.cliff = crate::cliff::Cliff::build(lay);
     lay.shelves = crate::ledge::grow(lay);
-    eprintln!("[wild] {} trails, {} roads, {} in {:?}", lay.trails.len(), lay.roads.len(), if read { "read" } else { "grown" }, t.elapsed());
+    crate::load_log::note(&format!("[wild] {} trails, {} roads, {} in {:?}", lay.trails.len(), lay.roads.len(), if read { "read" } else { "grown" }, t.elapsed()));
     Ok(())
 }
 
