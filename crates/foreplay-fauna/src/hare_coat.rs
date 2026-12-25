@@ -47,7 +47,7 @@ impl Skin {
                     rough: 0.42,
                 };
             }
-            hair = 2.6 + 3.6 * smooth(-10.0, -34.0, m.z);
+            hair = 1.8 + 4.4 * smooth(-12.0, -48.0, m.z);
             // Longer over the cheeks and the throat, until it runs into the neck.
             hair += 7.0 * smooth(-46.0, -78.0, m.z) * smooth(36.0, 12.0, m.y);
             hair += 3.0 * smooth(4.0, -10.0, m.y) * smooth(-8.0, -30.0, m.z);
@@ -70,7 +70,7 @@ impl Skin {
             let ring = smooth(wide + 2.6, wide - 0.4, far + p.w);
             blend(&mut c, vec3(0.500, 0.350, 0.205), ring * 0.86);
             grizzle *= 1.0 - 0.85 * ring;
-            hair -= (hair - 2.0) * smooth(wide + 3.0, 8.0, far) * 0.8;
+            hair -= (hair - 1.4) * smooth(wide + 6.0, 9.0, far) * 0.88;
             // Buff nose sides, white lips and chin.
             blend(
                 &mut c,
@@ -78,9 +78,11 @@ impl Skin {
                 smooth(-20.0, -6.0, m.z) * smooth(12.0, 6.0, m.y) * 0.45,
             );
             let lip = smooth(-13.0, -3.0, m.z)
-                * smooth(8.0, 4.0, m.y + p.w * 2.0)
-                * smooth(9.0, 5.0, out);
-            let chin = smooth(-3.0, -10.0, m.y + p.w * 3.0) * smooth(-62.0, -40.0, m.z);
+                * smooth(9.0, 5.0, m.y + p.w * 2.0)
+                * smooth(12.0, 7.0, out);
+            let chin = smooth(-3.0, -10.0, m.y + p.w * 3.0)
+                * smooth(-62.0, -40.0, m.z)
+                * smooth(15.0, 9.0, out);
             let pale = lip.max(chin);
             blend(&mut c, SNOW * 0.92, pale * 0.90);
             grizzle *= 1.0 - pale;

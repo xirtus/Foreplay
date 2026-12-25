@@ -3,7 +3,7 @@
 //! and a sting half way along the whip. Measured on photographs from above
 //! (iNaturalist, looked at only). One unit is the width of its disc.
 
-use crate::batray::{Goes, Kind};
+use crate::batray::{Goes, Kind, lidded};
 use crate::coat::smooth;
 use crate::garibaldi::{along as level, noise};
 use crate::shape::{both, cut, egg, join, limb};
@@ -15,8 +15,8 @@ use std::f32::consts::TAU;
 
 /// Front and rear edge of the disc, by the way out from its middle.
 const LEAD: &[[f32; 2]] = &[
-    [0.0, 0.000],
-    [0.02, 0.004],
+    [0.0, -0.007],
+    [0.02, 0.003],
     [0.05, 0.021],
     [0.10, 0.055],
     [0.16, 0.100],
@@ -28,9 +28,10 @@ const LEAD: &[[f32; 2]] = &[
     [0.50, 0.388],
 ];
 const TRAIL: &[[f32; 2]] = &[
-    [0.0, 0.880],
-    [0.06, 0.868],
-    [0.10, 0.853],
+    [0.0, 0.800],
+    [0.045, 0.803],
+    [0.072, 0.842],
+    [0.10, 0.850],
     [0.16, 0.824],
     [0.22, 0.785],
     [0.28, 0.733],
@@ -41,10 +42,10 @@ const TRAIL: &[[f32; 2]] = &[
     [0.495, 0.402],
     [0.50, 0.392],
 ];
-const LOOK: Vec3 = vec3(0.246, 0.0455, 0.0955);
+const LOOK: Vec3 = vec3(0.260, 0.0455, 0.0955);
 const BALL: f32 = 0.0128;
 /// The hole it breathes in through, close behind the eye.
-const HOLE: [Vec3; 2] = [vec3(0.287, 0.0440, 0.1000), vec3(0.318, 0.0370, 0.0980)];
+const HOLE: [Vec3; 2] = [vec3(0.301, 0.0440, 0.1000), vec3(0.332, 0.0370, 0.0980)];
 
 pub static STINGRAY: Kind = Kind {
     wide: 1_100.0,
@@ -109,7 +110,7 @@ fn wing(m: Vec3, up: f32, rim: f32) -> f32 {
     // The front edge is thin too: it lies on the sand.
     let h = (thick * 1.9 * u.powf(0.72) * (1.0 - u).powf(0.70)).max(rim);
     // Head and trunk stand up from the disc; the belly is nearly flat.
-    let trunk = smooth(0.05, 0.30, m.x) * smooth(1.02, 0.58, m.x);
+    let trunk = smooth(0.05, 0.30, m.x) * smooth(0.88, 0.50, m.x);
     let ridge = 0.6 * (-(m.z / 0.090).powi(2)).exp() + 0.4 * (-(m.z / 0.034).powi(2)).exp();
     let above = smooth(-0.006, 0.006, m.y - lift(m.x, s, up));
     let h = h + 0.052 * trunk * ridge * above;
@@ -143,25 +144,28 @@ fn far(p: Vec3, up: f32, rim: f32) -> f32 {
     // The eyes stand on two knolls.
     d = join(
         d,
-        egg(m - vec3(0.266, 0.034, 0.080), vec3(0.050, 0.0250, 0.0240)),
+        egg(m - vec3(0.280, 0.034, 0.080), vec3(0.050, 0.0250, 0.0240)),
         0.030,
     );
     d = cut(d, limb(m, HOLE[0], HOLE[1], 0.0130, 0.0095), 0.010);
-    d = cut(d, egg(m - LOOK, Vec3::splat(BALL * 1.02)), 0.006);
+    // A flap closes the front of the hole and leaves a slit behind it.
+    let mid = 0.5 * (HOLE[0] + HOLE[1]) + vec3(-0.0050, -0.0035, 0.0010);
+    d = join(d, egg(m - mid, vec3(0.0165, 0.0095, 0.0130)), 0.006);
+    d = lidded(d, m, &STINGRAY, rim);
     // Belly fins behind the disc, and the thick root of the tail.
     d = join(
         d,
-        egg(m - vec3(0.868, 0.000, 0.062), vec3(0.052, 0.0060, 0.0400)),
+        egg(m - vec3(0.858, 0.000, 0.066), vec3(0.052, 0.0060, 0.0480)),
         0.010,
     );
     d = join(
         d,
         limb(
             p,
-            vec3(0.78, 0.014, 0.0),
+            vec3(0.70, 0.012, 0.0),
             vec3(1.09, 0.017, 0.0),
-            0.0300,
-            0.0128,
+            0.0360,
+            0.0160,
         ),
         0.030,
     );
@@ -191,15 +195,17 @@ fn hide(p: Vec3, up: f32) -> Vec3 {
     let [a, b] = edges(s);
     let q = vec2(p.x, p.z);
     let blot = noise(q * 7.0) + 0.6 * noise(q * 19.0) + 0.4 * noise(q * 47.0);
-    let grain = noise(q * 120.0) + 0.7 * noise(q * 260.0);
+    let grain = noise(q * 190.0) + 0.7 * noise(q * 410.0);
     let edge = (m.x - a).min(b - m.x).min(1.1 * (0.5 - m.z));
+    // No rim where the tail grows out of it.
+    let edge = edge + 0.10 * smooth(0.070, 0.050, m.z) * smooth(0.55, 0.70, m.x);
     let rim = smooth(0.085, 0.012, edge + 0.010 * blot);
     let mut c = vec3(0.112, 0.092, 0.066) * (1.0 + 0.16 * blot);
     // The dark grain is dense over the muscles, rare on spine and rim.
     let dense = smooth(0.02, 0.10, m.z) * (1.0 - rim) * (0.55 + 0.45 * smooth(-0.3, 0.6, blot));
     c = c.lerp(
         vec3(0.036, 0.029, 0.023),
-        0.75 * dense * smooth(0.05, 0.75, grain),
+        0.42 * dense * smooth(0.05, 0.75, grain),
     );
     c = c.lerp(
         vec3(0.165, 0.145, 0.108),
@@ -213,10 +219,18 @@ fn hide(p: Vec3, up: f32) -> Vec3 {
     // A pale mark on its brow, dusk round the eyes.
     let brow = vec2((m.x - 0.150) / 0.030, m.z / 0.022).length() + 0.3 * noise(q * 60.0);
     c = c.lerp(vec3(0.24, 0.225, 0.20), 0.45 * smooth(1.2, 0.3, brow));
-    let round = vec2((m.x - 0.278) / 0.062, (m.z - 0.088) / 0.034).length() + 0.15 * blot;
+    let round = vec2((m.x - 0.292) / 0.062, (m.z - 0.088) / 0.034).length() + 0.15 * blot;
     c = c.lerp(vec3(0.030, 0.027, 0.026), 0.62 * smooth(1.25, 0.55, round));
     let hole = limb(m, HOLE[0], HOLE[1], 0.0112, 0.0080);
     c = c.lerp(vec3(0.020, 0.013, 0.012), smooth(0.0035, -0.001, hole));
+    let mid = 0.5 * (HOLE[0] + HOLE[1]) + vec3(-0.0050, -0.0035, 0.0010);
+    let door = egg(m - mid, vec3(0.0165, 0.0095, 0.0130));
+    c = c.lerp(vec3(0.050, 0.041, 0.036), smooth(0.0012, -0.0002, door));
+    // Pale from the eye down to its snout.
+    let blaze = vec2((m.x - 0.236) / 0.026, (m.z - 0.118) / 0.022).length() + 0.20 * blot;
+    c = c.lerp(vec3(0.255, 0.225, 0.195), 0.38 * smooth(1.1, 0.35, blaze));
+    let lid = (m - LOOK).length() / BALL;
+    c = c.lerp(vec3(0.016, 0.014, 0.014), 0.85 * smooth(1.65, 1.22, lid));
     // Pale behind the hole, where the flap folds.
     let flap = limb(
         m,
@@ -263,5 +277,5 @@ fn whip(i: usize, n: usize, sway: f32) -> Vec3 {
 }
 
 fn thick(t: f32) -> f32 {
-    0.0128 * (1.0 - t).powf(1.15) + 0.0012
+    0.0160 * (1.0 - t).powf(1.25) + 0.0012
 }

@@ -1,13 +1,16 @@
 //! Which way of going each four-legged kind has, by Instinct.
 
-use foreplay_motion::animal::land::{self, Way};
+use foreplay_motion::animal::{
+    land::{self, Way},
+    rest::{self, Lies},
+};
 
 /// The way of this kind. One that is not named here goes by the `duty` and
 /// `stride` of its own [`Gait`](crate::plan::Gait), and does not lead with its
 /// body: write it a `Way` of its own and add it.
 pub(crate) fn of(name: &str) -> Option<Way> {
     Some(match name {
-        "grey wolf" | "male grey wolf" | "coyote" | "red fox" => land::DOG,
+        "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => land::DOG,
         "lynx" | "bobcat" | "mountain lion" | "leopard" | "tiger" | "lion" | "lioness" => land::CAT,
         "riding horse" | "zebra" => land::HORSE,
         "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" => land::DEER,
@@ -18,8 +21,23 @@ pub(crate) fn of(name: &str) -> Option<Way> {
         "red squirrel" => land::SQUIRREL,
         "dromedary" => land::CAMEL,
         "hippopotamus" => land::HIPPO,
+        "Nile crocodile" => land::CROCODILE,
+        "American alligator" => land::ALLIGATOR,
         "cow" | "calf" | "bull" | "bison" | "buffalo" => land::OX,
         "pig" | "boar" => land::PIG,
         _ => return None,
     })
+}
+
+/// How this kind lies down and gets up.
+pub(crate) fn lies(name: &str) -> &'static Lies {
+    match name {
+        "riding horse" | "zebra" => &rest::HORSE,
+        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" => &rest::DEER,
+        "dromedary" => &rest::CAMEL,
+        "cow" | "calf" | "bull" | "bison" | "buffalo" => &rest::CATTLE,
+        "pig" | "boar" | "hippopotamus" => &rest::PIG,
+        _ if name.contains("croc") || name.contains("alligator") => &rest::SPRAWLS,
+        _ => &rest::PAWS,
+    }
 }

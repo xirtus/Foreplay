@@ -8,6 +8,7 @@
 use crate::plan::{Gait, Leg, Plan, bone, dice};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_motion::animal::land::Way;
+use foreplay_motion::animal::rest::{Lies, Rest};
 use std::f32::consts::{PI, TAU};
 
 /// What the head is doing.
@@ -100,7 +101,10 @@ pub struct Walker {
     /// Whether it wants to lie, how far it is down, and how high its breastbone
     /// is when it stands.
     rests: bool,
-    down: f32,
+    rest: Rest,
+    lies: &'static Lies,
+    /// Whether its folded feet were set out ahead for getting up.
+    set: bool,
     keel: f32,
     /// Bones of a heavy tail, and how low the middle of each may come.
     tail: Vec<(usize, f32)>,
@@ -168,6 +172,7 @@ impl Walker {
             .map(|f| (f.a.y - f.ra).min(f.b.y - f.rb))
             .fold(0.7 * plan.hip, f32::min);
         let tail = crate::croc_body::drags(plan);
+        let lies = crate::ways::lies(plan.name);
         let mut plan = plan.clone();
         plan.flesh.clear();
         plan.antlers.clear();
@@ -189,7 +194,9 @@ impl Walker {
             bow: 0.0,
             alarm: 0.0,
             rests: false,
-            down: 0.0,
+            rest: Rest::default(),
+            lies,
+            set: false,
             keel,
             tail,
             stream: (Vec3::ZERO, Vec3::ZERO),
@@ -239,20 +246,13 @@ impl Walker {
 
     /// 0 on its feet, 1 lying on its breastbone with its legs under it.
     pub fn down(&self) -> f32 {
-        self.down
+        self.rest.down()
     }
 
     /// Put it down where it has been lying for a while.
     pub fn settle(&mut self) {
         self.rests = true;
-        self.down = 1.0;
-    }
-
-    /// How far the front and the back are let down: down on its knees first,
-    /// and up again with the hind legs first.
-    fn sunk(&self) -> [f32; 2] {
-        let part = |a: f32, b: f32| ease(((self.down - a) / (b - a)).clamp(0.0, 1.0));
-        [part(0.0, 0.62), part(0.34, 1.0)]
+        self.rest = Rest::settled();
     }
 
     /// Which feet carry weight: left front, right front, left hind, right hind.
@@ -290,10 +290,27 @@ impl Walker {
         let h = self.plan.hip;
         // Down takes its time; up goes as fast as it has to.
         let lie = self.rests && self.speed < 0.05 * h;
-        let pace = if lie { 0.42 } else { 0.55 + 1.3 * want.alarm } / (h / 0.85).sqrt();
-        self.down = (self.down + if lie { pace } else { -pace } * dt).clamp(0.0, 1.0);
+        let hurry = want.alarm.max(want.speed / (9.81 * h).sqrt()).min(1.0);
+        let was = self.rest.ends[1];
+        self.rest.step(dt, self.lies, lie, h, hurry);
+        if self.rest.ends == [1.0; 2] {
+            self.set = true;
+            // Folded, its feet are where it will put them: out ahead.
+            for (leg, f) in self.plan.legs.iter().zip(&mut self.feet) {
+                let home = self.plan.bones[leg.foot].tail;
+                let p = flat(self.yaw, home.x, home.z + self.lies.ahead * h);
+                f.toe = self.at + vec3(p.x, 0.0, p.y);
+                f.toe.y = ground(vec2(f.toe.x, f.toe.z));
+                f.air = None;
+            }
+        } else if self.set {
+            // The body comes over them as the hind end gets up.
+            let p = flat(self.yaw, 0.0, (was - self.rest.ends[1]) * self.lies.ahead * h);
+            self.at += vec3(p.x, 0.0, p.y);
+            self.set = self.down() > 0.0;
+        }
         let mut want = *want;
-        if self.rests || self.down > 0.0 {
+        if self.rests || self.down() > 0.0 {
             (want.speed, want.turn) = (0.0, 0.0);
         }
         want.speed = want.speed.min(self.plan.top());
@@ -417,7 +434,7 @@ impl Walker {
                 land = under(self.speed * soon, soon);
             } else if let Some(s) = f.air {
                 f.air = Some(s + dt / (0.37 * h.sqrt())).filter(|&s| s < 1.0);
-            } else if free && f.toe.distance(land) > 0.05 * h {
+            } else if free && self.rest.down() == 0.0 && f.toe.distance(land) > 0.05 * h {
                 // Standing badly: put one foot right at a time.
                 f.air = Some(0.0);
                 free = false;
@@ -492,7 +509,7 @@ impl Walker {
         let lead = self.bent(want.turn) * 1.3;
         let mut to = match want.head {
             // On its belly it lays its jaw on the ground.
-            Head::Easy if self.down > 0.5 && !self.tail.is_empty() => self.reach(self.low(ground)),
+            Head::Easy if self.down() > 0.5 && !self.tail.is_empty() => self.reach(self.low(ground)),
             Head::Easy => easy,
             Head::Up => [high[0], high[1], high[2], 0.0],
             Head::Ground => self.reach(self.low(ground)),
@@ -508,6 +525,11 @@ impl Walker {
             to[3] += lead;
             // The head stays level while the body tips under it.
             to[1] += 0.6 * self.tips();
+        }
+        // The head goes down and ahead to help the hind end up.
+        let throw = self.rest.throw(self.lies);
+        for (to, low) in to.iter_mut().zip(self.reach(0.55)) {
+            *to += (low - *to) * throw;
         }
         let quick = (5.5 + 7.0 * want.alarm) / (self.plan.hip / 0.85).sqrt();
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
@@ -597,7 +619,7 @@ impl Walker {
         let arch = 0.02 + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1]) + 0.12));
         let breath = 0.004 * (self.time * (1.6 + 2.0 * self.gait)).sin();
 
-        let [fore, hind] = self.sunk();
+        let [fore, hind] = self.rest.ends;
         let kneel = ((fore - hind) * self.keel / (0.95 * h)).atan();
         let turn = Quat::from_rotation_y(self.yaw)
             * Quat::from_rotation_x(self.pitch + rock - self.tips() + 0.13 * self.bow + kneel)
@@ -650,12 +672,21 @@ impl Walker {
             let flick = (beat.fract() * 7.0).min(1.0) * ((1.0 - beat.fract()) * 7.0).min(1.0);
             let turned = side * (0.55 * (own - 0.35) * flick + 0.25) * (1.0 - self.alarm);
             let back = -0.55 * self.between(|g| g.rush);
+            // At ease most ears hang out to the sides; a squirrel's and a hare's stand.
+            let hang = match self.plan.name {
+                "red squirrel" => 0.05,
+                "snowshoe hare" => 0.10,
+                _ => 0.35,
+            };
+            // An ear that hangs only swings.
+            let free = if self.plan.skin.dog.is_some_and(|d| d.fold.is_some()) { 0.25 } else { 1.0 };
+            let (turned, back) = (turned * free, back * free);
             self.joint(
                 &mut pose,
                 id,
                 Quat::from_rotation_x(back)
                     * Quat::from_rotation_y(turned)
-                    * Quat::from_rotation_z(-side * 0.35 * (1.0 - self.alarm)),
+                    * Quat::from_rotation_z(-side * hang * free * (1.0 - self.alarm)),
             );
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
@@ -776,7 +807,9 @@ impl Walker {
         };
         let ease = (half * turned + up * short).clamp(-0.75, 0.95);
         if let Some(blade) = leg.blade {
-            self.joint(pose, blade, Quat::from_rotation_x(-ease));
+            // Lying, it has let go of its shoulder blades.
+            let lets = 1.0 - self.rest.ends[usize::from(!leg.front)];
+            self.joint(pose, blade, Quat::from_rotation_x(-ease * lets));
         }
         self.joint(pose, leg.upper, Quat::IDENTITY);
         let start = pose[leg.upper].1;
@@ -853,7 +886,7 @@ impl Walker {
             let up = foot
                 .air
                 .map_or(0.0, |s| (s / slow).min((1.0 - s) / slow).min(1.0));
-            let locked = (1.0 - up * up * (3.0 - 2.0 * up)) * (1.0 - self.down).powi(4);
+            let locked = (1.0 - up * up * (3.0 - 2.0 * up)) * (1.0 - self.rest.ends[0]).powi(4);
             let mut to = to;
             if self.plan.paws.is_some() {
                 // A leg stretched out for the ground comes straight softly.
@@ -897,7 +930,7 @@ impl Walker {
             at += heel * (b[leg.cannon].tail - b[leg.cannon].head);
         }
         pose[leg.foot] = (hoof, at);
-        let sunk = self.sunk()[usize::from(!leg.front)];
+        let sunk = self.rest.ends[usize::from(!leg.front)];
         if sunk > 0.0 {
             self.fold(pose, leg, sunk);
         }
@@ -916,6 +949,14 @@ impl Walker {
         // its far end lies.
         let lies = if !self.tail.is_empty() {
             crate::croc_body::sprawl(leg.front)
+        } else if leg.front && self.plan.paws.is_some() {
+            // On its elbows, paws ahead.
+            [
+                (0.10, -0.62, 0.130),
+                (0.06, 1.0, 0.060),
+                (0.04, 1.0, 0.040),
+                (0.02, 1.0, 0.025),
+            ]
         } else if leg.front {
             [
                 (0.10, -0.62, 0.150),
@@ -931,31 +972,80 @@ impl Walker {
                 (0.05, 1.0, 0.020),
             ]
         };
-        let mut at = pose[leg.upper].1;
-        for (k, (x, z, high)) in [leg.upper, leg.lower, leg.cannon, leg.foot]
-            .into_iter()
-            .zip(lies)
-        {
-            let bone = b[k].tail - b[k].head;
+        let chain = [leg.upper, leg.lower, leg.cannon, leg.foot];
+        // How low the end of each may come: from where it stood to where it lies.
+        let mut least = [0.0; 4];
+        for (i, &k) in chain.iter().enumerate() {
+            let stood = up(pose[k].1 + pose[k].0 * (b[k].tail - b[k].head));
+            let lying = 0.9 * lies[i].2 * h;
+            least[i] = stood.min(lying) + (lying - stood.min(lying)) * part;
+        }
+        // How a bone that starts here lies.
+        let laid = |i: usize, at: Vec3| {
+            let (x, z, high) = lies[i];
+            let bone = b[chain[i]].tail - b[chain[i]].head;
             let long = bone.length();
-            let fall = ((high * h - up(at)) / long).clamp(-0.98, 0.98);
+            // As far down as it reaches, without a jolt where it cannot.
+            let fall = (high * h - up(at)) / long;
+            let fall = 0.97 * fall / (1.0 + fall.powi(8)).powf(0.125);
             let along = vec2(x * out, z).normalize() * (1.0 - fall * fall).sqrt();
             // Bend it as a joint does, about the axis across the body.
             let own = bone.z.atan2(-bone.y);
             let to = along.y.atan2(-fall);
             let bend = Quat::from_rotation_x(own - to);
             let bent = bend * bone / long;
-            let turn = Quat::from_rotation_arc(bent, vec3(along.x, fall, along.y)) * bend;
-            let mut turn = pose[k].0.slerp(body * turn, part);
-            // On the way down no part of it goes through the ground.
-            let tip = turn * bone;
-            let deep = 0.9 * high * h - up(at + tip);
-            if deep > 0.0 {
-                turn =
-                    Quat::from_rotation_arc(tip / long, (tip + Vec3::Y * deep).normalize()) * turn;
-            }
-            pose[k] = (turn, at);
-            at += turn * bone;
+            Quat::from_rotation_arc(bent, vec3(along.x, fall, along.y)) * bend
+        };
+        // A turn as three: how far ahead of straight down the bone points, how
+        // far out, and how it is twisted. Between two of them it always goes
+        // by way of down, as a leg does.
+        let split = |i: usize, turn: Quat| {
+            let to = turn * (b[chain[i]].tail - b[chain[i]].head).normalize();
+            let (ahead, out) = (to.z.atan2(-to.y), to.x.clamp(-1.0, 1.0).asin());
+            let way = Quat::from_rotation_x(-ahead) * Quat::from_rotation_z(out);
+            (ahead, out, way.inverse() * turn)
+        };
+        // At first it only bends over the foot it stands on. A front leg with
+        // a hoof is down on its knee long before the body is on the ground.
+        let (from, to) = match (leg.front, self.plan.paws.is_some()) {
+            (true, false) => (0.10, 0.62),
+            _ => (0.10, 0.66),
+        };
+        let by = ease(((part - from) / (to - from)).clamp(0.0, 1.0));
+        let mut at = pose[leg.upper].1;
+        let start = at;
+        let bones = chain.map(|k| b[k].tail - b[k].head);
+        let mut turns = [Quat::IDENTITY; 4];
+        for i in 0..4 {
+            let from = split(i, body.inverse() * pose[chain[i]].0);
+            let to = split(i, laid(i, at));
+            turns[i] = body
+                * Quat::from_rotation_x(-(from.0 + (to.0 - from.0) * by))
+                * Quat::from_rotation_z(from.1 + (to.1 - from.1) * by)
+                * from.2.slerp(to.2, by);
+            at += turns[i] * bones[i];
+        }
+        // Whatever is below has to fit under the upper bone, so that lifts its
+        // far end until nothing goes through the ground.
+        let mut need = least[3];
+        for i in (1..4).rev() {
+            need = (need - (turns[i] * bones[i]).y).max(least[i - 1]);
+        }
+        let upper = turns[0] * bones[0];
+        let lack = need - up(start + upper);
+        if lack > 0.0 {
+            let side = body * Vec3::X;
+            let long = upper.reject_from(side).length();
+            let now = (-upper.y / long).clamp(-1.0, 1.0).acos();
+            let then = ((-upper.y - lack) / long).clamp(-0.4, 1.0).acos();
+            // Elbows go back, and knees ahead.
+            let way = if leg.front { 1.0 } else { -1.0 };
+            turns[0] = Quat::from_axis_angle(side, way * (then - now)) * turns[0];
+        }
+        let mut at = start;
+        for i in 0..4 {
+            pose[chain[i]] = (turns[i], at);
+            at += turns[i] * bones[i];
         }
     }
 }

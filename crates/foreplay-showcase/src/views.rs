@@ -151,6 +151,20 @@ pub fn all(lay: &Layout) -> Vec<View> {
     let se = sb - Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y) * 18.0 + along * 60.0;
     let se = Vec3::new(se.x, lay.h(se.x, se.z).max(0.0) + 1.8, se.z);
     out.push(v("07_surf_beach", se, sb - along * 40.0 + Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y) * 40.0 + Vec3::new(0.0, 1.0, 0.0), 65.0, sb, 160.0));
+    // the watchtower and the surf hut from close by (`harbor::surf_beach` puts them there)
+    {
+        let sea = Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y).normalize();
+        let tan = Vec3::new(-sea.z, 0.0, sea.x);
+        let mut near = |name: &'static str, foot: Vec3, eye: Vec3, up: f32| {
+            let ground = |p: Vec3| Vec3::new(p.x, lay.h(p.x, p.z).max(0.0), p.z);
+            out.push(v(name, ground(eye) + Vec3::Y * 1.7, ground(foot) + Vec3::Y * up, 62.0, foot, 60.0));
+        };
+        let watch = sb - sea * 12.0 + tan * 22.0;
+        near("56_beach_watch", watch, watch + sea * 6.0 - tan * 9.0, 2.6);
+        let hut = crate::harbor::hut_site(lay);
+        let hut = Vec3::new(hut.x, 0.0, hut.y);
+        near("57_beach_hut", hut, hut + sea * 12.5 - tan * 6.0, 2.0);
+    }
     // 7b. low at the waterline of the surf beach, looking out at the break
     // 7c. along the break line from the shore, the sets peeling past
     {
@@ -323,6 +337,7 @@ fn detail_views(lay: &Layout, out: &mut Vec<View>) {
     }
     if let Some(d) = lay.roads.iter().find(|r| r.closed && r.kind == crate::layout::RoadKind::Dirt) {
         on_road("55_shore_trail", road(d, d.pts.len() / 5), 0.0, 0.2, 1.7, 7.0, 66.0);
+        on_road("55b_shore_trail_above", road(d, d.pts.len() / 5), 14.0, 8.0, 14.0, 7.0, 66.0);
     }
     if let Some(l) = lay.roads.iter().find(|r| r.kind == crate::layout::RoadKind::Lane) {
         let n = l.pts.len();
