@@ -21,6 +21,7 @@ use foreplay_motion::duo::{Build, Fingers};
 use foreplay_motion::hockey::{Icing, Stick};
 use foreplay_motion::hoops::{Hooper, Moving, Playing, Want};
 use foreplay_motion::skeleton::Globals;
+use foreplay_motion::ski::{Pole, Skiing};
 
 /// Somebody who follows a game that moves the whole body.
 ///
@@ -98,6 +99,26 @@ impl Athlete {
         for (side, free) in [Side::Left, Side::Right].into_iter().zip(now.free).filter(|(_, free)| *free > 0.0) {
             bend_fingers(&mut spec, side, [0.32, 0.50, 0.60, 0.66, 0.72].map(|c| c * free));
         }
+        spec
+    }
+
+    /// The same with a ski pole in each hand.
+    pub fn pose_on_snow(&mut self, now: &Skiing) -> PoseSpec {
+        self.body.follow(&now.body);
+        let build = &self.body.build;
+        let handles = [0, 1].map(|k| {
+            let j = build.sk.find(&[["LeftHand", "RightHand"][k]])?;
+            let palm = now.body.pos[j] + now.body.rot[j] * build.palms[k].at;
+            let Pole { top, tip, .. } = now.poles[k];
+            let up = (top - tip).normalize_or(Vec3::Y);
+            Some(Handle::stick(top + up * (palm - top).dot(up), up, foreplay_motion::ski::GRIP))
+        });
+        let (driver, pose) = self.body.parts();
+        let before = [0, 1].map(|k| pose.pos[driver.hand(k)]);
+        let grasp = self.hands.take(driver, pose, &handles, Place::At(Vec3::ZERO, Quat::IDENTITY));
+        self.held = [0, 1].map(|k| pose.pos[driver.hand(k)].distance(before[k]));
+        let mut spec = self.body.spec();
+        grasp.close(&mut spec);
         spec
     }
 
