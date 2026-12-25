@@ -14,11 +14,14 @@ use crate::fit::{Claim, Fit};
 use crate::track::Tracks;
 use std::f64::consts::TAU;
 
+/// Where a point is, and its error.
+pub type Spot = ([f64; 2], f64);
+
 /// The swimmer as it is in its own plane, in body lengths, up is positive.
 #[derive(Clone, Debug)]
 pub struct Plane {
     /// By point and picture: where it is, and its error.
-    pub at: Vec<Vec<Option<([f64; 2], f64)>>>,
+    pub at: Vec<Vec<Option<Spot>>>,
     /// How far it is turned out of the picture, in degrees, by picture.
     pub slant: Vec<f64>,
     /// The error of that, as one number for the film.
