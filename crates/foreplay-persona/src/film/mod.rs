@@ -472,13 +472,16 @@ impl World<'_> {
             let clear = SkinLook { freckles: 0.0, ..self.look };
             a = a.lerp(skin_albedo(at, &c.region(), &clear), 0.3);
         }
+        a
+    }
+
+    /// The many short hairs that are not drawn: their colour, and how much of
+    /// the skin they hide.
+    fn under_hair(&self, c: &Corner) -> (Vec3, f32) {
         match self.scalp {
             // Film grain hides single specks between hairs.
-            Some(hair) if c.head > 0.99 => {
-                let (colour, hidden) = hair.at(c.rest, 0.05);
-                a.lerp(colour, hidden)
-            }
-            _ => a,
+            Some(hair) if c.head > 0.99 => hair.at(c.rest, 0.05),
+            _ => (Vec3::ZERO, 0.0),
         }
     }
 
@@ -576,7 +579,9 @@ impl World<'_> {
                     if ng.dot(v) < 0.0 {
                         (ng, n) = (-ng, -n);
                     }
-                    let colour = self.skin_colour(&c);
+                    let bare = self.skin_colour(&c);
+                    let (hair, hidden) = self.under_hair(&c);
+                    let colour = bare.lerp(hair, hidden);
                     if !near && way.depth > 2 {
                         left *= colour;
                         let Some((next, odds)) = matte(p, n, ng, left, &mut sum, dice) else { return sum };
@@ -636,7 +641,15 @@ impl World<'_> {
                     if step == 0 {
                         *first = First { before: Some(sum), hair: None, oil: true, colour, facing: nd, place: p };
                     }
-                    let Some((out, q, kept)) = self.wander(p, ng, colour, left, dice) else { return sum };
+                    // Hair lies on top of the skin. Light that wandered through skin of its
+                    // colour would come out green: red goes furthest and gets lost.
+                    if hidden > 0.0 && dice.f() < hidden {
+                        left *= hair;
+                        let Some((next, odds)) = matte(p, nd, ng, left, &mut sum, dice) else { return sum };
+                        (r, way.odds) = (next, odds);
+                        continue;
+                    }
+                    let Some((out, q, kept)) = self.wander(p, ng, bare, left, dice) else { return sum };
                     left *= kept;
                     let c = self.corner(&out);
                     let ng = self.facing(out.id);

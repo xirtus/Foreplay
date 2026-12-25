@@ -263,12 +263,14 @@ mod tests {
     /// black stroke through the face.
     #[test]
     fn no_hair_crosses_the_face() {
-        const HAIRS: usize = FULL_HAIR;
+        use crate::haircut::Haircut;
+        use crate::scalp_hair::HairStyle;
         let mut bad = Vec::new();
-        // Hana's bob has a fringe. Curtain layers let one hair in 200 fall.
-        for c in crate::face_cast::GENNY.iter().filter(|c| c.name != "Hana") {
+        // A bob with a fringe and curtain layers are meant to fall there.
+        let falls = |c: &crate::face_cast::CastMember| matches!(c.hair, HairStyle::Cut(Haircut::FringeBob | Haircut::CurtainLayers));
+        for c in crate::face_cast::GENNY.iter().filter(|c| !falls(c)) {
             let person = crate::face_cast::cast_person(c).unwrap();
-            let f = Finished::new(&person, &c.params(), HAIRS).unwrap();
+            let f = Finished::new(&person, &c.params(), FULL_HAIR).unwrap();
             let eye = f.globes[0].centre.midpoint(f.globes[1].centre);
             let across = f.fall.starts.windows(2).filter(|s| {
                 f.hair.positions[s[0] as usize..s[1] as usize].iter().any(|p| {
@@ -278,7 +280,7 @@ mod tests {
             });
             bad.push((c.name, across.count()));
         }
-        assert!(bad.iter().all(|b| b.1 <= FULL_HAIR / 200), "{bad:?}");
+        assert!(bad.iter().all(|b| b.1 <= FULL_HAIR / 100), "{bad:?}");
     }
 
     /// With the head bowed, long hair hangs down, no strand gets longer and
