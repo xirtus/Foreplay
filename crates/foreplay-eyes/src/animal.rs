@@ -176,6 +176,12 @@ pub enum AnimalEye {
     Hare,
     /// So dark that iris and pupil are one, round.
     Squirrel,
+    /// Amber under a hard brow, round.
+    Eagle,
+    /// A deer's, larger and nearly black.
+    Elk,
+    /// Grey-brown and mild in naked red skin.
+    Vulture,
 }
 
 impl AnimalEye {
@@ -261,6 +267,9 @@ impl AnimalEye {
             Self::Alligator => 13.0,
             Self::Hare => 8.7,
             Self::Squirrel => 5.3,
+            Self::Eagle => 13.5,
+            Self::Elk => 19.0,
+            Self::Vulture => 8.6,
         }
     }
 
@@ -345,6 +354,11 @@ impl AnimalEye {
             Self::Deer => Look {
                 hue: Hue::Melanin(Pigment::new(7.5, 5.0), Pigment::new(6.0, 5.0)),
                 ..look(0.80, 0.36, [1.65, 0.85], RUFF, RUFF, RUFF)
+            },
+            Self::Elk => Look {
+                white: DARK,
+                hue: Hue::Melanin(Pigment::new(11.0, 7.0), Pigment::new(9.0, 7.0)),
+                ..look(0.86, 0.40, [1.65, 0.85], RUFF, RUFF, RUFF)
             },
             Self::Horse => Look {
                 veil: 0.17,
@@ -760,6 +774,14 @@ impl AnimalEye {
                     [0.012, 0.006, 0.004],
                     RUFF,
                 )
+            },
+            Self::Eagle => Look {
+                white: DARK,
+                ..look(0.585, 0.44, round, [0.255, 0.115, 0.026], [0.200, 0.085, 0.020], RUFF)
+            },
+            Self::Vulture => Look {
+                white: DARK,
+                ..look(0.585, 0.44, round, [0.105, 0.088, 0.070], [0.085, 0.070, 0.056], RUFF)
             },
             Self::Emperor => Look {
                 white: DARK,

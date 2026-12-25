@@ -720,9 +720,9 @@ impl Plan {
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
             (_, "bull elk" | "cow elk") => Slit {
-                up: 0.60,
-                low: 0.66,
-                ends: [1.62, 1.18],
+                up: 0.68,
+                low: 0.76,
+                ends: [1.62, 1.20],
                 level: 0.60,
                 dark: [0.34, 1.10, 0.50],
                 thick: 0.085,
@@ -903,7 +903,7 @@ impl Plan {
             // Two thick rows, against the sand.
             (_, "dromedary") => [3.2, 2.1],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [1.0; 2],
-            (AnimalEye::Deer, _) => [0.9, 1.0],
+            (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             // Short, along the upper lid.
             (AnimalEye::Wolf, _) => [0.8, 0.55],
             _ => [0.0; 2],
