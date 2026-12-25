@@ -1,0 +1,1437 @@
+//! A hippopotamus, grown as one bare skin over its flesh. Its head is fitted to
+//! the same marks on twelve photographs (iNaturalist, only looked at), solved
+//! for one shape. In the head's own space the middle between the eyes is the
+//! origin, ahead is +z and left +x; metres.
+
+use crate::coat::{Skin, smooth};
+use crate::flesh::{Body, Vertex, lie};
+use crate::lids::Eyeball;
+use crate::mould::Mould;
+use crate::muscle::{columns, relief};
+use crate::plan::{Flesh, Gait, Limb, Plan, bone};
+use crate::shape::{cut, egg, flow, hash, join, limb, noise};
+use crate::shape::{nets, slope};
+use crate::wild_coat::Wild;
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
+use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
+
+/// The clear front of its left eye, and the ball behind it.
+pub const EYE: Vec3 = vec3(0.151, 0.0, 0.0);
+pub const BALL: f32 = 0.0230;
+/// Out to here from the line it looks along, the ball is clear.
+pub const CLEAR: f32 = 0.70 * BALL;
+
+fn look() -> Vec3 {
+    vec3(0.82, 0.15, 0.55).normalize()
+}
+
+/// Where its left eye looks. The head hangs, so to look level it turns its
+/// eyes up in it.
+#[must_use]
+pub fn gaze() -> Vec3 {
+    vec3(0.80, 0.27, 0.53).normalize()
+}
+
+/// The middle of the ball of its left eye.
+#[must_use]
+pub fn eye_at() -> Vec3 {
+    EYE - look() * (BALL + 0.0015)
+}
+
+/// The same on both sides.
+#[must_use]
+pub fn both(q: Vec3) -> Vec3 {
+    vec3(q.x.abs(), q.y, q.z)
+}
+
+/// A place from the middle of the ball: towards the nose, up, and out.
+#[must_use]
+pub fn from_eye(m: Vec3) -> Vec3 {
+    let g = look();
+    let up = (Vec3::Y - g * g.y).normalize();
+    let fore = g.cross(up);
+    let fore = fore * fore.z.signum();
+    let e = m - eye_at();
+    vec3(e.dot(fore), e.dot(up), e.dot(g))
+}
+
+/// A round wedge from `a` to `b` on a plane.
+fn drop(p: Vec2, a: Vec2, b: Vec2, ra: f32, rb: f32) -> f32 {
+    let (d, q) = (b - a, p - a);
+    let long = d.length();
+    let x = q.dot(d) / long;
+    let y = q.perp_dot(d).abs() / long;
+    let s = (rb - ra) / long;
+    let t = ((x + y * s / (1.0 - s * s).sqrt()) / long).clamp(0.0, 1.0);
+    (q - d * t).length() - (ra + (rb - ra) * t)
+}
+
+/// How far outside the opening between the lids a place is, seen from ahead:
+/// round behind, drawn out to a drooping corner towards the nose.
+#[must_use]
+pub fn slit(e: Vec3) -> f32 {
+    let p = vec2(e.x, e.y);
+    let round = drop(
+        p,
+        vec2(-0.0012, -0.0012),
+        vec2(0.0290, -0.0125),
+        0.0158,
+        0.0013,
+    );
+    // The heavy upper lid lies over the top of the iris.
+    let over = p.y - (0.0098 - 0.22 * p.x - 9.0 * p.x * p.x);
+    -join(-round, -over, 0.006)
+}
+
+/// The rolls of skin round the lids: where they fold, how deep.
+const ROLLS: [[f32; 3]; 4] = [
+    [0.0110, 0.0046, 0.0034],
+    [0.0215, 0.0052, 0.0042],
+    [0.0340, 0.0040, 0.0044],
+    [0.0480, 0.0024, 0.0046],
+];
+
+fn rolls(e: Vec3, s: f32) -> f32 {
+    let turn = e.y.atan2(e.x);
+    let own = noise(e * 55.0);
+    let mut deep = 0.0;
+    for (i, [at, d, wide]) in ROLLS.into_iter().enumerate() {
+        let k = i as f32;
+        // Each runs out somewhere else.
+        let on = 0.62 + 0.38 * (turn * 1.0 + 2.3 + 1.9 * k).cos();
+        let x = (s - at * (1.0 + 0.10 * (turn * 2.0 + k).sin()) - 0.0018 * own) / wide;
+        // Steep on the inner side: each roll lies over the one within.
+        let v = if x < 0.0 { -x * 1.7 } else { x * 0.8 };
+        deep += d * on * (-v * 1.6).exp() / (1.0 + 0.2 * v);
+    }
+    deep
+}
+
+/// The eye's surroundings: a round mound with the lids cut into it.
+fn socket(d: f32, m: Vec3) -> f32 {
+    let e = from_eye(m);
+    let out = e.length();
+    if out > 0.14 {
+        return d;
+    }
+    let mound = egg(
+        e - vec3(-0.002, 0.002, BALL - 0.0640),
+        vec3(0.070, 0.062, 0.0610),
+    );
+    let mut d = join(d, mound, 0.040);
+    // Right round the ball there is nothing but lid.
+    d += (mound - d) * smooth(0.110, 0.036, out);
+    let s = slit(e);
+    let front = smooth(-0.01, 0.012, e.z);
+    d += rolls(e, s) * front * smooth(0.0010, 0.0060, s) * smooth(0.010, 0.0, d.abs());
+    // The upper lid is a thick roll over the ball.
+    let lid = vec3(e.x, e.y, e.z);
+    let arch = (s - 0.0062).hypot(lid.length() - BALL - 0.0036) - 0.0062;
+    let top = smooth(-0.004, 0.010, e.y + 0.25 * e.x);
+    d = join(d, arch.max(-e.z) + 0.004 * (1.0 - top), 0.0045);
+    // The opening widens outward: the wet rim of the lower lid lies open.
+    let rim = 0.0022 + 0.0088 * (1.0 - top);
+    let hole = 0.8 * (s - rim * smooth(0.0002, 0.0065, out - BALL));
+    d = cut(d, hole.max(-e.z), 0.0024);
+    // Pink flesh lines the lids right up to the ball, and swells in the corner.
+    let bed = egg(e - vec3(0.003, -0.002, 0.0), vec3(0.036, 0.028, 0.0146));
+    let meat = egg(
+        e - vec3(0.0220, -0.0095, 0.0030),
+        vec3(0.0190, 0.0078, 0.0078),
+    );
+    d = join(d, join(bed, meat, 0.012), 0.0050);
+    // Their wet edge lies on the ball, with no gap anywhere.
+    let lap = (out - BALL - 0.0009 - 0.0030 * smooth(0.0, 0.0045, s))
+        .max(-0.0016 - s)
+        .max(-e.z);
+    // It runs on into the ball: a sheet that ended there would be too thin for
+    // the nets.
+    join(d, lap, 0.0016)
+}
+
+/// Height of the line of the mouth, and of the furrow it runs into.
+const MOUTH: [[f32; 2]; 11] = [
+    [0.000, -0.100],
+    [0.025, -0.118],
+    [0.075, -0.165],
+    [0.125, -0.230],
+    [0.155, -0.300],
+    [0.185, -0.360],
+    [0.240, -0.395],
+    [0.306, -0.385],
+    [0.370, -0.360],
+    [0.430, -0.345],
+    [0.520, -0.338],
+];
+
+fn lips(z: f32) -> f32 {
+    crate::garibaldi::along(&MOUTH, z)
+}
+
+/// Distance to the line of the mouth, across it.
+#[must_use]
+pub fn mouth(q: Vec3) -> f32 {
+    let rise = (lips(q.z + 0.008) - lips(q.z - 0.008)) / 0.016;
+    (q.y - lips(q.z)) / (1.0 + rise * rise).sqrt()
+}
+
+const EAR: Vec3 = vec3(0.170, 0.085, -0.195);
+
+/// An ear, from its middle: out, up and the way it opens.
+fn ear(m: Vec3) -> Vec3 {
+    let up = vec3(0.34, 0.93, -0.12).normalize();
+    let open = vec3(0.55, -0.05, 0.83);
+    let open = (open - up * up.dot(open)).normalize();
+    let side = up.cross(open);
+    let e = m - EAR;
+    vec3(e.dot(side), e.dot(up), e.dot(open))
+}
+
+/// Distance to its head.
+#[must_use]
+pub fn head(q: Vec3) -> f32 {
+    let m = both(q);
+    let mut d = egg(q - vec3(0.0, -0.022, -0.190), vec3(0.172, 0.118, 0.215));
+    // The long bridge down to the muzzle.
+    let bridge = limb(
+        q * vec3(0.87, 1.0, 1.0),
+        vec3(0.0, -0.050, -0.020),
+        vec3(0.0, -0.210, 0.340),
+        0.092,
+        0.085,
+    );
+    d = join(d, bridge, 0.060);
+    // The brows stand up over the forehead, a ridge runs from each down to the
+    // nostril.
+    d = join(
+        d,
+        egg(m - vec3(0.108, 0.014, -0.022), vec3(0.046, 0.041, 0.060)),
+        0.030,
+    );
+    d = join(
+        d,
+        limb(
+            m,
+            vec3(0.108, -0.022, 0.030),
+            vec3(0.088, -0.150, 0.380),
+            0.034,
+            0.036,
+        ),
+        0.034,
+    );
+    // The upper lip is two huge pads, the nostrils stand on them.
+    d = join(
+        d,
+        egg(m - vec3(0.098, -0.285, 0.360), vec3(0.116, 0.125, 0.146)),
+        0.060,
+    );
+    d = join(
+        d,
+        egg(m - vec3(0.082, -0.178, 0.405), vec3(0.048, 0.034, 0.058)),
+        0.040,
+    );
+    // The lip runs back along the gums to the cheek.
+    d = join(
+        d,
+        egg(m - vec3(0.090, -0.255, 0.170), vec3(0.100, 0.130, 0.170)),
+        0.070,
+    );
+    // Between the two pads it is only a groove.
+    d = join(
+        d,
+        egg(q - vec3(0.0, -0.270, 0.375), vec3(0.110, 0.108, 0.112)),
+        0.040,
+    );
+    // Lower jaw: wide in front for the tusks, and heavy behind.
+    let mut jaw = egg(m - vec3(0.070, -0.395, 0.310), vec3(0.108, 0.098, 0.138));
+    jaw = join(
+        jaw,
+        limb(
+            m,
+            vec3(0.090, -0.445, 0.300),
+            vec3(0.105, -0.420, -0.020),
+            0.075,
+            0.135,
+        ),
+        0.060,
+    );
+    jaw = join(
+        jaw,
+        egg(m - vec3(0.115, -0.400, -0.100), vec3(0.100, 0.165, 0.165)),
+        0.080,
+    );
+    // The floor of the mouth and the throat between its two halves.
+    let floor = egg(q - vec3(0.0, -0.400, 0.290), vec3(0.130, 0.095, 0.150))
+        .min(egg(q - vec3(0.0, -0.420, 0.000), vec3(0.180, 0.145, 0.290)));
+    jaw = join(jaw, floor, 0.060);
+    d = join(d, jaw, 0.030);
+    // The great muscle that shuts it.
+    d = join(
+        d,
+        egg(m - vec3(0.135, -0.250, -0.055), vec3(0.117, 0.250, 0.190)),
+        0.080,
+    );
+    // The mouth, cut in deep in front and running out in a furrow behind.
+    let line = mouth(q);
+    let deep = 0.030 * smooth(0.13, 0.26, q.z) + 0.013 * smooth(0.0, 0.05, q.z);
+    let gap = (line.abs() - 0.0016).max(-d - deep);
+    let on = smooth(-0.005, 0.03, q.z);
+    d = cut(
+        d,
+        gap + 0.05 * (1.0 - on),
+        0.010 + 0.008 * smooth(0.22, 0.10, q.z),
+    );
+    d = socket(d, m);
+    // A nostril: a slanted opening in a raised rim, wide open now, up and
+    // ahead. The air goes down and back from it.
+    let (a, b) = (vec3(0.0680, -0.170, 0.462), vec3(0.0980, -0.146, 0.420));
+    let ring = limb(m, a, b, 0.0230, 0.0200);
+    d = join(d, ring, 0.024);
+    let out = vec3(0.10, 0.62, 0.78);
+    let slot = limb(m, a + out * 0.016, b + out * 0.016, 0.0135, 0.0105);
+    let pit = limb(
+        m,
+        a.lerp(b, 0.45) + out * 0.012,
+        vec3(0.076, -0.222, 0.385),
+        0.0190,
+        0.0130,
+    );
+    d = cut(d, join(slot, pit, 0.008), 0.0060);
+    // The groove between the two.
+    d += 0.005 * smooth(0.030, 0.0, m.x) * smooth(0.34, 0.44, q.z) * smooth(-0.30, -0.22, q.y);
+    // The small round ear on its stalk.
+    let e = ear(m);
+    if e.length() < 0.13 {
+        let shell = egg(e, vec3(0.042, 0.057, 0.022));
+        let hollow = egg(e - vec3(0.0, 0.006, 0.0165), vec3(0.033, 0.047, 0.0225));
+        let stalk = limb(
+            e,
+            vec3(0.0, -0.030, 0.0),
+            vec3(0.0, -0.075, -0.004),
+            0.0200,
+            0.0330,
+        );
+        d = join(d, cut(join(shell, stalk, 0.016), hollow, 0.004), 0.030);
+    }
+    if d.abs() < 0.02 {
+        let on = snout(q);
+        if on > 0.0 {
+            d += 0.0024 * on * smooth(0.0052, 0.0012, root(q).0);
+            // Between the pits the muzzle is all bumps.
+            d -= 0.0030 * on * noise(q * 64.0).max(-0.3);
+        }
+        d += 0.0022 * noise(q * 21.0) + 0.0011 * noise(q * 47.0);
+    }
+    d
+}
+
+/// Where the bristles stand: on the lips and the front of the chin.
+#[must_use]
+pub fn snout(q: Vec3) -> f32 {
+    smooth(0.24, 0.36, q.z) * smooth(-0.165, -0.215, q.y)
+}
+
+const PORES: f32 = 0.0150;
+
+/// The nearest root of a bristle: how far, and where.
+#[must_use]
+pub fn root(q: Vec3) -> (f32, Vec3) {
+    let p = q / PORES - 0.5;
+    let i = p.floor();
+    let mut best = (f32::MAX, q);
+    for k in 0..8 {
+        let c = i + vec3((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32);
+        let own = vec3(hash(c + 3.1), hash(c + 27.7), hash(c - 11.3));
+        let at = (c + 0.2 + 0.6 * own) * PORES;
+        let d = at.distance(q);
+        if d < best.0 {
+            best = (d, at);
+        }
+    }
+    best
+}
+
+const HIDE: Vec3 = vec3(0.078, 0.060, 0.058);
+const PINK: Vec3 = vec3(0.36, 0.155, 0.105);
+
+/// The colour of its head, and how wet it is, 0..1.
+#[must_use]
+pub fn face_dye(q: Vec3) -> (Vec3, f32) {
+    let m = both(q);
+    let blot = noise(q * 13.0) + 0.6 * noise(q * 31.0);
+    let mut c = HIDE * (1.0 + 0.16 * blot + 0.10 * noise(q * 90.0));
+    let blush = |c: Vec3, k: f32| c.lerp(PINK, k.clamp(0.0, 1.0));
+    // Pink under the jaw, along the lips, in the ears and round the eyes.
+    let low = smooth(-0.36, -0.56, q.y + 0.03 * blot);
+    c = blush(c, 0.60 * low);
+    let lip = smooth(0.030, 0.0, mouth(q).abs() + 0.008 * blot) * smooth(-0.02, 0.05, q.z);
+    c = blush(c, 0.45 * lip);
+    // Their pits are dark, the nostrils pink within.
+    let on = snout(q);
+    if on > 0.0 {
+        c *= 1.0 - 0.45 * on * smooth(0.0050, 0.0015, root(q).0);
+    }
+    let nose = (m - vec3(0.080, -0.180, 0.415)).length();
+    c = blush(c, 0.7 * smooth(0.034, 0.018, nose));
+    let e = ear(m);
+    let within = smooth(0.0, 0.006, e.z + 0.002) * smooth(0.075, 0.055, e.length());
+    c = blush(c, 0.80 * within);
+    let e = from_eye(m);
+    let ring = smooth(
+        0.098,
+        0.040,
+        (e - vec3(0.006, -0.004, 0.0)).length() + 0.013 * blot + 0.10 * (e.y - 0.01).max(0.0),
+    );
+    c = blush(c, 0.78 * ring * (1.0 + 0.10 * blot));
+    // The cheeks behind the corner of the mouth, and behind the ears.
+    let cheek = (m - vec3(0.20, -0.27, 0.02)).length() + 0.035 * blot;
+    let back = (m - vec3(0.19, 0.0, -0.21)).length() + 0.020 * blot;
+    let speck = 1.0 - 0.6 * smooth(0.2, 0.5, noise(q * 48.0));
+    c = blush(
+        c,
+        0.42 * speck * smooth(0.17, 0.05, cheek).max(smooth(0.11, 0.05, back)),
+    );
+    let mut wet = 0.35;
+    if e.length() < 0.07 && e.z > -0.004 {
+        let s = slit(e);
+        // The creases keep the dirt.
+        c *= 1.0 - 0.55 * smooth(0.0009, 0.0032, rolls(e, s)) * smooth(0.004, 0.008, s);
+        let rim = smooth(0.0085, 0.0045, s + 0.0007 * noise(e * 500.0));
+        c = c.lerp(vec3(0.44, 0.185, 0.140), rim);
+        // Paler where it touches the ball.
+        c = c.lerp(vec3(0.52, 0.30, 0.25), 0.7 * smooth(0.0030, 0.0006, s));
+        wet += 0.65 * rim;
+    }
+    (c, wet)
+}
+
+/// How near a place is to the seams between small cells, 0..1.
+fn seams(p: Vec3, wide: f32) -> f32 {
+    let (i, f) = ((p - 0.5).floor(), p - (p - 0.5).floor());
+    let (mut one, mut two) = (9.0f32, 9.0f32);
+    for k in 0..8 {
+        let o = vec3((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32);
+        let c = i + o;
+        let own = vec3(hash(c), hash(c + 17.3), hash(c - 41.9));
+        let d = (o + 0.15 + 0.70 * own - f).length_squared();
+        if d < one {
+            (one, two) = (d, one);
+        } else {
+            two = two.min(d);
+        }
+    }
+    smooth(wide, 0.0, two.sqrt() - one.sqrt())
+}
+
+/// Fine relief of its bare skin, in metres: small cells in larger ones, drawn
+/// out along the rolls round the eyes.
+#[must_use]
+pub fn grain(q: Vec3) -> f32 {
+    let m = both(q);
+    let e = from_eye(m);
+    let near = smooth(0.085, 0.030, e.length());
+    let bend = m + 0.0016 * flow(m * 95.0);
+    let mut deep = 0.000_34 * seams(bend * 150.0, 0.30) + 0.000_16 * seams(bend * 420.0, 0.34);
+    deep *= 1.0 - 0.75 * near;
+    if near > 0.0 {
+        // Lines that follow the lids.
+        let s = slit(e) + 0.0009 * noise(e * 260.0) + 0.0016 * noise(e * 70.0);
+        let line = (noise(vec3(s * 620.0, 3.0, 7.0 * e.y.atan2(e.x)))).abs();
+        deep += near * smooth(0.002, 0.007, s) * 0.000_30 * smooth(0.30, 0.0, line);
+        deep += near * 0.000_07 * seams(bend * 900.0, 0.4);
+    }
+    -deep
+}
+
+/// The middle between its eyes on the standing animal, and how far its nose
+/// hangs.
+pub const BROW: Vec3 = vec3(0.0, 0.900, 1.800);
+pub const HANG: f32 = 0.49;
+
+/// From the standing animal into the space of its head.
+#[must_use]
+pub fn to_head(p: Vec3) -> Vec3 {
+    Quat::from_rotation_x(-HANG) * (p - BROW)
+}
+
+/// And back.
+#[must_use]
+pub fn from_head(q: Vec3) -> Vec3 {
+    BROW + Quat::from_rotation_x(HANG) * q
+}
+
+/// A point down its middle or down a leg: x, y, z, radius, and how wide it is
+/// for its depth.
+type Knot = [f32; 5];
+
+/// The barrel and the neck, measured from the side on three photographs.
+const TRUNK: [Knot; 11] = [
+    [0.0, 0.930, -0.980, 0.215, 1.10],
+    [0.0, 0.905, -0.800, 0.400, 0.98],
+    [0.0, 0.900, -0.600, 0.480, 1.00],
+    [0.0, 0.885, -0.350, 0.530, 1.03],
+    [0.0, 0.868, -0.050, 0.552, 1.05],
+    [0.0, 0.848, 0.250, 0.535, 1.05],
+    [0.0, 0.850, 0.520, 0.500, 1.02],
+    [0.0, 0.862, 0.800, 0.450, 0.97],
+    [0.0, 0.885, 1.060, 0.390, 0.94],
+    [0.0, 0.875, 1.260, 0.350, 0.91],
+    [0.0, 0.845, 1.420, 0.315, 0.88],
+];
+
+const FORELEG: [Knot; 6] = [
+    [0.315, 0.560, 0.700, 0.168, 0.86],
+    [0.318, 0.430, 0.690, 0.142, 0.92],
+    [0.312, 0.310, 0.715, 0.118, 0.98],
+    [0.305, 0.230, 0.738, 0.110, 1.02],
+    [0.302, 0.150, 0.750, 0.106, 1.06],
+    [0.300, 0.085, 0.768, 0.108, 1.10],
+];
+
+const HINDLEG: [Knot; 6] = [
+    [0.315, 0.580, -0.640, 0.215, 0.80],
+    [0.320, 0.450, -0.700, 0.172, 0.86],
+    [0.315, 0.340, -0.790, 0.130, 0.92],
+    [0.312, 0.250, -0.835, 0.112, 0.98],
+    [0.311, 0.160, -0.822, 0.104, 1.04],
+    [0.310, 0.085, -0.790, 0.106, 1.10],
+];
+
+/// Its toes, seen from above: which way each points.
+const TOES: [f32; 4] = [-1.10, -0.36, 0.36, 1.10];
+
+fn toe(front: bool, k: usize) -> [Vec3; 3] {
+    let at = if front { FORELEG[5] } else { HINDLEG[5] };
+    let way = vec3(TOES[k].sin(), 0.0, TOES[k].cos());
+    let far = if front { 1.0 } else { 0.93 };
+    let at = vec3(at[0], 0.0, at[2] - 0.010);
+    [
+        at + way * 0.050 * far + Vec3::Y * 0.088,
+        at + way * 0.108 * far + Vec3::Y * 0.046,
+        at + way * 0.140 * far + Vec3::Y * 0.028,
+    ]
+}
+
+impl Plan {
+    /// A grown hippopotamus: a barrel of a ton and a half, 1.4 metres high.
+    #[must_use]
+    pub fn hippo(seed: u64) -> Self {
+        use bone::*;
+        let front = Limb {
+            blade: Some(vec3(0.200, 1.170, 0.700)),
+            joints: [
+                vec3(0.300, 0.780, 0.900),
+                vec3(0.320, 0.520, 0.660),
+                vec3(0.303, 0.235, 0.735),
+                vec3(0.300, 0.095, 0.750),
+                vec3(0.300, 0.0, 0.860),
+            ],
+        };
+        let hind = Limb {
+            blade: None,
+            joints: [
+                vec3(0.240, 0.920, -0.720),
+                vec3(0.330, 0.590, -0.530),
+                vec3(0.311, 0.270, -0.860),
+                vec3(0.310, 0.095, -0.805),
+                vec3(0.310, 0.0, -0.690),
+            ],
+        };
+        let mid = |y: f32, z: f32| vec3(0.0, y, z);
+        let h = |x: f32, y: f32, z: f32| from_head(vec3(x, y, z));
+        let (bones, legs) = Self::frame(
+            [
+                mid(1.200, -0.500),
+                mid(1.200, 0.150),
+                mid(1.060, 0.850),
+                mid(0.980, 1.250),
+                h(0.0, -0.030, -0.340),
+                h(0.0, -0.220, 0.480),
+            ],
+            mid(1.130, -1.020),
+            [EAR - Vec3::Y * 0.045, EAR + vec3(0.018, 0.048, -0.006)].map(from_head),
+            [mid(1.090, -1.150), mid(0.640, -1.275)],
+            &front,
+            &hind,
+        );
+        let mut flesh = Vec::new();
+        let mut put = |bone: usize, a: Vec3, b: Vec3, r: [f32; 2], wide: f32, soft: f32| {
+            flesh.push(Flesh {
+                bone,
+                a,
+                b,
+                ra: r[0],
+                rb: r[1],
+                wide,
+                soft,
+            });
+        };
+        let p = |k: Knot| vec3(k[0], k[1], k[2]);
+        let line = |knots: &[Knot], t: f32| -> Knot {
+            let last = knots.len() - 1;
+            let (k, t) = (t as usize, t.fract());
+            let at = |j: usize| knots[j.min(last)];
+            let (a, b, c, d) = (at(k.max(1) - 1), at(k), at(k + 1), at(k + 2));
+            std::array::from_fn(|n| {
+                let (a, b, c, d) = (a[n], b[n], c[n], d[n]);
+                let bend = 2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a);
+                b + 0.5 * t * (c - a + t * bend)
+            })
+        };
+        for i in 0..(TRUNK.len() - 1) * 3 {
+            let [a, b] = [i, i + 1].map(|i| line(&TRUNK, i as f32 / 3.0));
+            let on = match (a[2] + b[2]) * 0.5 {
+                z if z < -0.50 => PELVIS,
+                z if z < 0.15 => LOIN,
+                z if z < 0.85 => CHEST,
+                z if z < 1.25 => NECK,
+                _ => NAPE,
+            };
+            put(on, p(a), p(b), [a[3], b[3]], a[4], 0.030);
+        }
+        // The ridge of the back, hidden in fat but for the withers and hips.
+        put(
+            CHEST,
+            mid(1.250, 0.850),
+            mid(1.290, 0.450),
+            [0.085, 0.100],
+            1.6,
+            0.12,
+        );
+        put(
+            LOIN,
+            mid(1.310, -0.100),
+            mid(1.300, -0.560),
+            [0.100, 0.095],
+            1.8,
+            0.12,
+        );
+        // Its head, roughly: what tells the skin which bone it hangs on.
+        for (a, b, r, wide) in [
+            (
+                [0.0, -0.030, -0.260],
+                [0.0, -0.030, -0.080],
+                [0.115, 0.110],
+                1.35,
+            ),
+            (
+                [0.0, -0.050, -0.020],
+                [0.0, -0.210, 0.340],
+                [0.095, 0.090],
+                1.25,
+            ),
+            (
+                [0.0, -0.285, 0.340],
+                [0.0, -0.285, 0.400],
+                [0.120, 0.105],
+                1.75,
+            ),
+            (
+                [0.0, -0.420, -0.060],
+                [0.0, -0.405, 0.310],
+                [0.140, 0.095],
+                1.55,
+            ),
+            (
+                [0.0, -0.250, -0.060],
+                [0.0, -0.240, 0.140],
+                [0.200, 0.160],
+                1.20,
+            ),
+        ] {
+            put(
+                HEAD,
+                from_head(a.into()),
+                from_head(b.into()),
+                r,
+                wide,
+                0.050,
+            );
+        }
+        let ear = [EAR - Vec3::Y * 0.020, EAR + vec3(0.010, 0.028, -0.004)].map(from_head);
+        put(EAR_L, ear[0], ear[1], [0.024, 0.024], 1.0, 0.02);
+        let over = |v: Vec3| vec3(-v.x, v.y, v.z);
+        put(EAR_R, over(ear[0]), over(ear[1]), [0.024, 0.024], 1.0, 0.02);
+        // The tail is flat, to scatter its dung with.
+        put(
+            TAIL,
+            mid(1.080, -1.130),
+            mid(0.880, -1.215),
+            [0.058, 0.040],
+            0.80,
+            0.060,
+        );
+        put(
+            TAIL,
+            mid(0.880, -1.215),
+            mid(0.650, -1.262),
+            [0.040, 0.018],
+            0.62,
+            0.020,
+        );
+        for (i, leg) in legs.iter().enumerate() {
+            let side = |v: Vec3| if i % 2 == 0 { v } else { over(v) };
+            let v = |x: f32, y: f32, z: f32| side(vec3(x, y, z));
+            let knots = if leg.front {
+                let blade = leg.blade.unwrap_or(CHEST);
+                put(
+                    blade,
+                    v(0.270, 1.080, 0.700),
+                    v(0.330, 0.800, 0.840),
+                    [0.170, 0.190],
+                    0.75,
+                    0.16,
+                );
+                put(
+                    leg.upper,
+                    v(0.320, 0.800, 0.830),
+                    v(0.330, 0.590, 0.690),
+                    [0.200, 0.175],
+                    0.78,
+                    0.14,
+                );
+                &FORELEG
+            } else {
+                put(
+                    leg.upper,
+                    v(0.260, 0.960, -0.680),
+                    v(0.325, 0.640, -0.590),
+                    [0.300, 0.230],
+                    0.82,
+                    0.14,
+                );
+                put(
+                    leg.upper,
+                    v(0.240, 0.820, -0.900),
+                    v(0.300, 0.560, -0.780),
+                    [0.210, 0.180],
+                    0.85,
+                    0.12,
+                );
+                &HINDLEG
+            };
+            for n in 0..(knots.len() - 1) * 3 {
+                let t = n as f32 / 3.0;
+                let [a, b] = [n, n + 1].map(|n| line(knots, n as f32 / 3.0));
+                let split = if leg.front { 3.0 } else { 2.9 };
+                let on = if t < split { leg.lower } else { leg.cannon };
+                let soft = if n == 0 { 0.10 } else { 0.020 };
+                put(on, side(p(a)), side(p(b)), [a[3], b[3]], a[4], soft);
+            }
+            // Four toes in one broad pad.
+            for k in 0..4 {
+                let [a, b, c] = toe(leg.front, k).map(side);
+                put(leg.foot, a, b, [0.060, 0.043], 1.0, 0.026);
+                put(leg.foot, b, c, [0.043, 0.024], 1.0, 0.012);
+            }
+            let at = knots[5];
+            put(
+                leg.foot,
+                v(at[0], 0.050, at[2] - 0.060),
+                v(at[0], 0.050, at[2] + 0.030),
+                [0.066, 0.066],
+                1.40,
+                0.040,
+            );
+        }
+        let look = gaze();
+        Self {
+            name: "hippopotamus",
+            seed,
+            bones,
+            flesh,
+            hollows: Vec::new(),
+            legs,
+            mass: 1500.0,
+            hip: 0.92,
+            mouth: h(0.0, -0.420, 0.420),
+            eyes: [1.0, -1.0].map(|s| from_head(eye_at() * vec3(s, 1.0, 1.0))),
+            eye_radius: BALL,
+            sight: AnimalEye::Hippo,
+            gaze: Quat::from_rotation_x(HANG) * look,
+            lean: 0.10,
+            ribs: 15,
+            antlers: Vec::new(),
+            locks: Vec::new(),
+            ear: [0.9, 1.6],
+            easy: [0.0, 0.04, 0.06],
+            graze: [0.42, 0.30, 0.10],
+            bow: 0.3,
+            flag: 0.5,
+            gaits: vec![
+                Gait {
+                    name: "walk",
+                    from: 0.0,
+                    lands: [0.25, 0.75, 0.0, 0.5],
+                    duty: 0.68,
+                    lift: 0.07,
+                    bob: [0.008, 2.0, 0.30],
+                    rock: [-0.014, 2.0, 0.05],
+                    arch: [0.0, 0.0],
+                    sway: 0.030,
+                    rush: 0.0,
+                    stride: 0.88,
+                    tip: 0.45,
+                },
+                // It never leaves the trot, however fast it goes.
+                Gait {
+                    name: "trot",
+                    from: 0.55,
+                    lands: [0.0, 0.5, 0.5, 0.0],
+                    duty: 0.42,
+                    lift: 0.11,
+                    bob: [0.022, 2.0, 0.20],
+                    rock: [-0.012, 2.0, 0.05],
+                    arch: [0.0, 0.0],
+                    sway: 0.012,
+                    rush: 0.35,
+                    stride: 0.95,
+                    tip: 0.50,
+                },
+                // Flat out its short legs reach no further, they only go
+                // quicker.
+                Gait {
+                    name: "fast trot",
+                    from: 3.6,
+                    lands: [0.0, 0.5, 0.5, 0.0],
+                    duty: 0.40,
+                    lift: 0.12,
+                    bob: [0.020, 2.0, 0.20],
+                    rock: [-0.012, 2.0, 0.05],
+                    arch: [0.0, 0.0],
+                    sway: 0.010,
+                    rush: 0.8,
+                    stride: 0.70,
+                    tip: 0.50,
+                },
+            ],
+            skin: Skin::wild(seed, Wild::Hippo),
+            paws: None,
+            whiskers: (h(0.0, -0.300, 0.440), 0.0),
+        }
+    }
+}
+
+/// Its skin, to ask how far a place is from it.
+#[derive(Debug)]
+pub struct Hide {
+    flesh: Mould,
+}
+
+/// The skin of the one that stands.
+#[must_use]
+pub fn hide() -> &'static Hide {
+    static HIDE: OnceLock<Hide> = OnceLock::new();
+    HIDE.get_or_init(|| Hide::new(&Plan::hippo(0)))
+}
+
+/// Folds that hang round the neck: how far back from the ears, how deep, how
+/// wide, and how far up they reach on the standing animal.
+const FOLDS: [[f32; 4]; 3] = [
+    [-0.415, 0.036, 0.034, 1.16],
+    [-0.540, 0.024, 0.030, 1.02],
+    [-0.670, 0.028, 0.034, 1.18],
+];
+
+impl Hide {
+    fn new(plan: &Plan) -> Self {
+        let body: Vec<Flesh> = plan
+            .flesh
+            .iter()
+            .filter(|f| !(bone::HEAD..=bone::EAR_R).contains(&f.bone))
+            .copied()
+            .collect();
+        Self {
+            flesh: Mould::new(&body, 0.10),
+        }
+    }
+
+    /// Distance to the skin of the standing animal.
+    #[must_use]
+    pub fn far(&self, p: Vec3) -> f32 {
+        let mut d = self.flesh.far(p);
+        let q = to_head(p);
+        let m = both(p);
+        let on_head = q.length() < 0.95;
+        if on_head {
+            d = join(d, head(q), 0.070);
+        }
+        if d.abs() < 0.06 {
+            d += folds(m);
+            // Heavy flesh is never smooth.
+            d += 0.0050 * noise(p * 4.5) + 0.0026 * noise(p * vec3(11.0, 11.0, 14.0));
+        }
+        if m.y < 0.16 {
+            d = nails(d, m);
+            // What stands on the ground is flat.
+            d = cut(d, p.y - 0.004, 0.012);
+        }
+        d
+    }
+}
+
+/// How much is missing there for the folds of its skin.
+fn folds(m: Vec3) -> f32 {
+    let mut deep = 0.0;
+    let wave = 0.018 * noise(m * 3.1) + 0.006 * noise(m * 9.0);
+    if m.z > 0.75 {
+        for (i, [at, d, wide, top]) in FOLDS.into_iter().enumerate() {
+            // They hang down and a little ahead, each over the next.
+            let x = m.z - BROW.z - at + 0.12 * (m.y - 0.75) - 0.30 * (m.y - 0.80).powi(2)
+                + wave * 1.3
+                - 0.012 * (i as f32 * 2.1 + m.y * 9.0).sin();
+            let v = if x > 0.0 {
+                x / wide * 1.5
+            } else {
+                -x / wide * 0.7
+            };
+            let on = smooth(top, top - 0.22, m.y) * smooth(0.36, 0.48, m.y + 0.2 * m.x);
+            deep += d * on * (-v * v * 1.4 - 0.5 * v).exp();
+        }
+    }
+    let line = |x: f32, wide: f32| (-(x / wide).powi(2)).exp();
+    // Behind the shoulder, before the thigh, and under the tail.
+    let x = m.z - 0.905 - 0.10 * (m.y - 0.9) + wave;
+    deep += 0.010 * line(x, 0.020) * smooth(0.55, 0.80, m.y) * smooth(1.30, 1.10, m.y);
+    let x = m.z - 0.470 - 0.55 * (m.y - 0.62) + wave;
+    deep += 0.014 * line(x, 0.026) * smooth(0.36, 0.46, m.y) * smooth(0.90, 0.64, m.y);
+    let x = m.z + 0.385 + 0.75 * (m.y - 0.50) + wave;
+    deep += 0.016 * line(x, 0.026) * smooth(0.32, 0.42, m.y) * smooth(0.86, 0.58, m.y);
+    // Rings where the short legs bend.
+    if m.y < 0.55 && m.x > 0.10 {
+        let ring = |at: f32, d: f32, lean: f32, ahead: f32| {
+            let x = m.y - at - lean * (m.z - ahead) + 0.5 * wave;
+            d * line(x, 0.012)
+        };
+        deep += if m.z > 0.2 {
+            ring(0.262, 0.009, 0.20, 0.74)
+                + ring(0.222, 0.007, 0.05, 0.74)
+                + ring(0.150, 0.006, -0.10, 0.75)
+                + ring(0.400, 0.008, 0.35, 0.70)
+                + ring(0.455, 0.007, 0.45, 0.70)
+        } else {
+            ring(0.290, 0.008, 0.45, -0.84)
+                + ring(0.240, 0.008, 0.20, -0.84)
+                + ring(0.150, 0.006, -0.10, -0.80)
+                + ring(0.400, 0.008, 0.55, -0.74)
+        };
+    }
+    deep
+}
+
+/// How near the nail of a toe a place is: less than 0 on it.
+#[must_use]
+pub fn nail(m: Vec3) -> f32 {
+    let front = m.z > 0.0;
+    let at = if front { FORELEG[5] } else { HINDLEG[5] };
+    let far = if front { 1.0 } else { 0.93 };
+    let mut best = f32::MAX;
+    for a in TOES {
+        let way = vec3(a.sin(), 0.0, a.cos());
+        let side = vec3(way.z, 0.0, -way.x);
+        let e = m - vec3(at[0], 0.028, at[2] - 0.010) - way * 0.143 * far;
+        let e = vec3(e.dot(side), e.y - 0.35 * e.dot(way), e.dot(way));
+        best = best.min(egg(e, vec3(0.031, 0.030, 0.019)));
+    }
+    best
+}
+
+fn nails(d: f32, m: Vec3) -> f32 {
+    let n = nail(m);
+    // A seam all round it.
+    join(cut(d, n - 0.0030, 0.003), n, 0.0015)
+}
+
+/// Scratches left by tusks: where one starts (up, ahead), how it runs, and how
+/// wide it is; below nought on its right side.
+const SCARS: [[f32; 5]; 14] = [
+    [1.02, 0.56, -0.13, 0.05, 0.0028],
+    [1.00, 0.52, -0.10, 0.04, 0.0022],
+    [0.93, 0.16, 0.05, -0.16, 0.0020],
+    [0.86, -0.42, -0.12, -0.07, 0.0030],
+    [0.87, -0.46, -0.09, -0.05, 0.0020],
+    [1.05, -0.62, -0.06, 0.14, 0.0022],
+    [0.74, -0.86, -0.10, 0.02, 0.0026],
+    [0.98, 0.98, -0.09, -0.03, 0.0022],
+    [0.96, 0.44, -0.14, -0.05, -0.0028],
+    [0.95, 0.40, -0.10, -0.03, -0.0020],
+    [0.82, -0.12, 0.04, 0.15, -0.0022],
+    [0.99, -0.55, -0.11, 0.06, -0.0028],
+    [0.72, -0.80, -0.10, -0.03, -0.0022],
+    [1.01, 0.92, -0.08, 0.03, -0.0024],
+];
+
+/// The colour of the standing animal, and how wet it is.
+#[must_use]
+pub fn dye(p: Vec3) -> (Vec3, f32) {
+    let q = to_head(p);
+    let m = both(p);
+    let blot = noise(p * 5.0) + 0.6 * noise(p * 12.0) + 0.3 * noise(p * 29.0);
+    let mut c = HIDE * vec3(1.06, 0.98, 0.95) * (1.0 + 0.16 * blot + 0.08 * noise(p * 70.0));
+    let blush = |c: Vec3, k: f32| c.lerp(PINK, k.clamp(0.0, 1.0));
+    // Pink below, with the dark hide breaking up into specks.
+    let low = smooth(0.78, 0.44, m.y + 0.09 * blot) * smooth(0.10, 0.34, m.y);
+    let inside = smooth(0.30, 0.18, m.x) * smooth(0.62, 0.40, m.y);
+    let speck = smooth(0.25, 0.55, noise(p * 46.0)) * (1.0 - 0.5 * low);
+    c = blush(c, 0.62 * low.max(inside) * (1.0 - 0.75 * speck));
+    let deep = folds(m);
+    c = blush(
+        c * (1.0 - 0.25 * smooth(0.004, 0.020, deep)),
+        0.22 * smooth(0.003, 0.014, deep),
+    );
+    // Old scars of their fights.
+    for [y, z, up, along, wide] in SCARS {
+        let from = vec2(y, z) + 0.006 * noise(p * 14.0);
+        let way = vec2(up, along);
+        let at = vec2(m.y, p.z) - from;
+        let t = at.dot(way) / way.length_squared();
+        if p.x * wide > 0.0 && (0.0..1.0).contains(&t) && m.x > 0.15 {
+            let thin = wide.abs() * (1.0 - (2.0 * t - 1.0).powi(4)) * (1.0 + 0.4 * noise(p * 60.0));
+            let off = (at - way * t).length();
+            c = c.lerp(
+                PINK * vec3(0.80, 0.86, 0.92),
+                0.42 * smooth(thin, 0.35 * thin, off),
+            );
+        }
+    }
+    let mut wet = 0.35;
+    let on = smooth(-0.44, -0.30, p.z - BROW.z) * smooth(0.95, 0.80, q.length());
+    if on > 0.0 {
+        let (face, w) = face_dye(q);
+        c = c.lerp(face, on);
+        wet += (w - wet) * on;
+    }
+    if m.y < 0.10 {
+        let n = nail(m);
+        c = c.lerp(vec3(0.115, 0.082, 0.062), smooth(0.0008, -0.0008, n));
+    }
+    (c, wet)
+}
+
+/// Fine relief of the skin of the standing animal, in metres.
+#[must_use]
+pub fn wrinkle(p: Vec3) -> f32 {
+    let q = to_head(p);
+    if q.z > -0.30 && q.length() < 0.80 {
+        return grain(q);
+    }
+    let bend = p + 0.006 * flow(p * 28.0);
+    let m = both(p);
+    let leg = smooth(0.60, 0.40, m.y);
+    // Cells drawn out up and down on the body, across on the legs.
+    let shape = vec3(1.0, 0.62 + 0.75 * leg, 1.15 - 0.35 * leg);
+    -0.000_45 * seams(bend * shape * 95.0, 0.30) - 0.000_20 * seams(bend * 300.0, 0.34)
+}
+
+/// The body of one, as a game needs it.
+pub(crate) fn grow(plan: &Plan, cell: f32) -> Body {
+    let hide = hide();
+    let mut body = Body {
+        rest: plan.bones.iter().map(|b| b.head).collect(),
+        ..Default::default()
+    };
+    // The face finer than the barrel, and the skin round the eyes finest.
+    let far = |p: Vec3| hide.far(p);
+    let face = |p: Vec3| to_head(p).z > -0.24 && p.z > 1.30;
+    let near = |p: Vec3| {
+        let e = both(to_head(p)) - eye_at();
+        e.abs().max_element() < 0.075
+    };
+    let fine = cell * 0.55;
+    let sharp = (cell * 0.22).min(0.0045);
+    let mut lay = |low: Vec3, high: Vec3, cell: f32, keep: &dyn Fn(Vec3) -> bool| {
+        let skin = nets(low, high, cell, &far);
+        let first = body.vertices.len() as u32;
+        let dressed = crate::flesh::each(skin.p.len(), |i| {
+            let (p, n) = (skin.p[i], skin.n[i]);
+            let (colour, wet) = dye(p);
+            Vertex {
+                colour,
+                rough: 0.52 - 0.32 * wet,
+                hair: 0.0,
+                ..plan.dress(p, n)
+            }
+        });
+        body.vertices.extend(dressed);
+        for t in &skin.tris {
+            if t.iter().any(|&i| keep(skin.p[i])) {
+                body.indices.extend(t.map(|i| first + i as u32));
+            }
+        }
+    };
+    lay(
+        vec3(-0.72, -0.04, -1.36),
+        vec3(0.72, 1.52, 2.00),
+        cell,
+        &|p| !face(p),
+    );
+    lay(
+        vec3(-0.40, 0.16, 1.28),
+        vec3(0.40, 1.34, 2.36),
+        fine,
+        &|p| face(p) && !near(p),
+    );
+    for s in [1.0f32, -1.0] {
+        let at = from_head(eye_at() * vec3(s, 1.0, 1.0));
+        lay(at - 0.115, at + 0.115, sharp, &near);
+    }
+    // What no triangle uses is left out.
+    let mut now = vec![u32::MAX; body.vertices.len()];
+    let mut kept = Vec::with_capacity(body.vertices.len());
+    for i in &mut body.indices {
+        let k = &mut now[*i as usize];
+        if *k == u32::MAX {
+            *k = kept.len() as u32;
+            kept.push(body.vertices[*i as usize]);
+        }
+        *i = *k;
+    }
+    body.vertices = kept;
+    body.muscles = plan.muscles();
+    body.under = columns(&body.muscles, &body.vertices, &body.indices);
+    let raised: Vec<f32> = body.under.iter().map(|c| plan.lean * relief(c)).collect();
+    body.raise(&raised);
+    for s in [1.0f32, -1.0] {
+        let side = vec3(s, 1.0, 1.0);
+        let at = from_head(eye_at() * side);
+        let way = Quat::from_rotation_x(HANG) * (gaze() * side);
+        let first = body.vertices.len() as u32;
+        let from = body.indices.len();
+        for k in 0..21 * 13 {
+            let (a, b) = ((k % 21) as f32 * TAU / 20.0, (k / 21) as f32 * PI / 12.0);
+            let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
+            body.vertices.push(Vertex {
+                pos: at + n * BALL,
+                normal: n,
+                colour: vec3(0.040, 0.015, 0.009),
+                rough: 0.05,
+                hair: 0.0,
+                grain: lie(Vec3::NEG_Y, n),
+                loose: 0.0,
+                bones: [bone::HEAD as u8, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            });
+        }
+        for j in 0..12u32 {
+            for i in 0..20u32 {
+                let a = first + j * 21 + i;
+                body.indices
+                    .extend([a, a + 1, a + 21, a + 1, a + 22, a + 21]);
+            }
+        }
+        body.eyes.push(Eyeball {
+            who: AnimalEye::Hippo,
+            bone: bone::HEAD,
+            at,
+            gaze: way,
+            up: (Vec3::Y - way * way.y).normalize(),
+            radius: BALL,
+            indices: from..body.indices.len(),
+        });
+    }
+    body
+}
+
+/// Every bristle on its lips, chin and ears, in the space of the head: a root,
+/// a bend and an end.
+pub fn bristles(mut put: impl FnMut([Vec3; 3], f32)) {
+    let cell = |low: Vec3, high: Vec3, step: f32, mut one: Box<dyn FnMut(Vec3) + '_>| {
+        let n = ((high - low) / step).ceil().as_ivec3();
+        for z in 0..n.z {
+            for y in 0..n.y {
+                for x in 0..n.x {
+                    one(low + vec3(x as f32, y as f32, z as f32) * step);
+                }
+            }
+        }
+    };
+    let mut seen = std::collections::HashSet::new();
+    cell(
+        vec3(-0.25, -0.52, 0.24),
+        vec3(0.25, -0.12, 0.54),
+        PORES * 0.5,
+        Box::new(|p| {
+            let (_, at) = root(p);
+            let key = (at * 1e4).as_ivec3().to_array();
+            if snout(at) < 0.4 || !seen.insert(key) {
+                return;
+            }
+            let d = head(at);
+            if d.abs() > 0.0065 {
+                return;
+            }
+            let n = slope(&head, at, 0.004);
+            let at = at - n * d;
+            let own = vec3(hash(at * 311.0), hash(at * 173.0), hash(at * 97.0)) - 0.5;
+            // Three or four stiff ones out of one pit.
+            for k in 0..2 {
+                let turn = own * (0.6 + 0.8 * k as f32) * if k == 0 { 1.0 } else { -1.0 };
+                let way = (n + turn + vec3(0.0, -0.45, 0.10)).normalize();
+                let long = 0.010 + 0.016 * hash(at * (59.0 + k as f32));
+                put(
+                    [
+                        at - n * 0.002,
+                        at + way * long * 0.6,
+                        at + way * long + Vec3::NEG_Y * long * 0.2,
+                    ],
+                    0.000_32,
+                );
+            }
+        }),
+    );
+    // A fringe round the rim of each ear, longest at the top.
+    let up = vec3(0.34, 0.93, -0.12).normalize();
+    let open = vec3(0.55, -0.05, 0.83);
+    let open = (open - up * up.dot(open)).normalize();
+    let side = up.cross(open);
+    for k in 0..520 {
+        let own = |o: f32| hash(vec3(k as f32 * 0.37 + o, o * 3.1, 7.7));
+        let turn = (own(1.0) - 0.5) * 4.6;
+        let (s, c) = turn.sin_cos();
+        let way = side * s + up * c;
+        let deep = 0.80 + 0.20 * own(2.0);
+        let at = EAR + side * (0.040 * s * deep) + up * (0.055 * c * deep) + open * 0.002;
+        let long = (0.010 + 0.024 * own(3.0)) * (0.55 + 0.45 * c.max(0.0));
+        let lean = vec3(own(4.0), own(5.0), own(6.0)) - 0.5;
+        let way = (way * 0.8 + open * (0.15 + 0.5 * own(7.0)) + lean * 0.7).normalize();
+        let mid = at + way * long * 0.55;
+        let end = at + way * long + (lean - Vec3::Y * 0.5) * long * 0.3;
+        for s in [1.0f32, -1.0] {
+            let m = vec3(s, 1.0, 1.0);
+            put([at * m, mid * m, end * m], 0.000_26);
+        }
+    }
+}
+
+/// Pieces of its skull on the standing animal: two ends, their radii, and how
+/// wide each is for its depth. A narrow bridge between eyes on stalks of bone
+/// and a front as wide as the cheeks, which holds the tusks.
+pub(crate) fn skull() -> Vec<(Vec3, Vec3, [f32; 2], f32)> {
+    let mut all = Vec::new();
+    let mut put = |a: Vec3, b: Vec3, r: [f32; 2], wide: f32| {
+        all.push((from_head(a), from_head(b), r, wide));
+    };
+    let v = vec3;
+    put(
+        v(0.0, -0.030, -0.300),
+        v(0.0, -0.018, -0.130),
+        [0.060, 0.060],
+        1.35,
+    );
+    put(
+        v(-0.095, -0.030, -0.325),
+        v(0.095, -0.030, -0.325),
+        [0.038, 0.038],
+        1.0,
+    );
+    put(
+        v(0.0, 0.010, -0.320),
+        v(0.0, 0.034, -0.200),
+        [0.022, 0.016],
+        0.8,
+    );
+    put(
+        v(0.0, -0.010, -0.120),
+        v(0.0, -0.052, 0.030),
+        [0.052, 0.052],
+        1.85,
+    );
+    put(
+        v(0.0, -0.075, 0.030),
+        v(0.0, -0.172, 0.310),
+        [0.056, 0.050],
+        1.05,
+    );
+    for s in [1.0f32, -1.0] {
+        let mut on = |a: [f32; 3], b: [f32; 3], r: [f32; 2], wide: f32| {
+            let side = |p: [f32; 3]| v(p[0] * s, p[1], p[2]);
+            put(side(a), side(b), r, wide);
+        };
+        // The front of the upper jaw, flared for the tusks, and its two pegs.
+        on(
+            [0.030, -0.180, 0.270],
+            [0.112, -0.216, 0.360],
+            [0.048, 0.050],
+            1.0,
+        );
+        on(
+            [0.112, -0.216, 0.360],
+            [0.040, -0.206, 0.415],
+            [0.050, 0.034],
+            1.0,
+        );
+        on(
+            [0.118, -0.225, 0.375],
+            [0.132, -0.290, 0.385],
+            [0.026, 0.017],
+            1.0,
+        );
+        on(
+            [0.024, -0.215, 0.425],
+            [0.025, -0.280, 0.448],
+            [0.014, 0.011],
+            1.0,
+        );
+        on(
+            [0.062, -0.215, 0.415],
+            [0.064, -0.275, 0.432],
+            [0.013, 0.010],
+            1.0,
+        );
+        // The side of the face, down to the gums.
+        on(
+            [0.045, -0.130, 0.040],
+            [0.062, -0.205, 0.300],
+            [0.046, 0.040],
+            0.9,
+        );
+        // Cheekbone, from before the eye out and back to the ear.
+        let bow = [
+            [0.082, -0.100, 0.070],
+            [0.150, -0.080, 0.010],
+            [0.188, -0.105, -0.070],
+            [0.182, -0.115, -0.160],
+            [0.118, -0.080, -0.245],
+        ];
+        for w in bow.windows(2) {
+            on(w[0], w[1], [0.024, 0.023], 0.75);
+        }
+        // The ring of the eye, high on the skull.
+        let (c, g) = (eye_at(), look());
+        let up = (Vec3::Y - g * g.y).normalize();
+        let fore = up.cross(g);
+        let rim = |k: usize| {
+            let (y, x) = (k as f32 / 14.0 * TAU).sin_cos();
+            (c + (fore * x + up * y) * 0.040 - g * 0.004).to_array()
+        };
+        for k in 0..14 {
+            on(rim(k), rim(k + 1), [0.0095, 0.0095], 1.0);
+        }
+        on(
+            [0.070, -0.010, -0.030],
+            [0.104, 0.014, -0.036],
+            [0.030, 0.020],
+            1.0,
+        );
+        // The lower jaw: hinge, a high thin wing, a corner that hooks far
+        // down for the biting muscle, a deep bar, and the wide front.
+        let (hinge, corner) = ([0.128, -0.125, -0.205], [0.146, -0.440, -0.140]);
+        for k in 0..=20 {
+            let t = k as f32 / 20.0;
+            let from = v3(hinge).lerp(v3(corner), t).to_array();
+            on(
+                from,
+                [0.104, -0.330 - 0.050 * t, 0.010],
+                [0.020, 0.024],
+                0.6,
+            );
+        }
+        on(
+            [0.118, -0.110, -0.120],
+            [0.106, -0.300, -0.050],
+            [0.014, 0.022],
+            0.6,
+        );
+        on(corner, [0.142, -0.455, -0.060], [0.024, 0.018], 0.6);
+        on(
+            [0.104, -0.372, 0.000],
+            [0.086, -0.392, 0.260],
+            [0.044, 0.044],
+            0.62,
+        );
+        on(
+            [0.000, -0.392, 0.285],
+            [0.118, -0.388, 0.318],
+            [0.046, 0.046],
+            1.0,
+        );
+        on(
+            [0.000, -0.388, 0.340],
+            [0.104, -0.384, 0.345],
+            [0.032, 0.036],
+            1.0,
+        );
+        // Its tusk, bent up and back, ground sharp on the one above.
+        let tusk = [
+            ([0.122, -0.385, 0.325], 0.029),
+            ([0.156, -0.330, 0.360], 0.027),
+            ([0.176, -0.272, 0.366], 0.022),
+            ([0.182, -0.222, 0.350], 0.014),
+            ([0.178, -0.190, 0.328], 0.004),
+        ];
+        for w in tusk.windows(2) {
+            on(w[0].0, w[1].0, [w[0].1, w[1].1], 1.0);
+        }
+        // Teeth that lie forward like spades.
+        on(
+            [0.021, -0.378, 0.350],
+            [0.021, -0.352, 0.472],
+            [0.016, 0.012],
+            1.0,
+        );
+        on(
+            [0.056, -0.378, 0.345],
+            [0.057, -0.352, 0.430],
+            [0.012, 0.009],
+            1.0,
+        );
+        for k in 0..6 {
+            let t = k as f32 / 5.0;
+            let z = -0.010 + 0.250 * t;
+            let r = 0.029 - 0.007 * t;
+            let x = 0.066 + 0.006 * t;
+            on(
+                [x, -0.205 - 0.030 * t, z],
+                [x, -0.262 - 0.026 * t, z],
+                [r, r * 0.92],
+                0.75,
+            );
+            on(
+                [x + 0.012, -0.345 - 0.012 * t, z],
+                [x + 0.006, -0.290 - 0.020 * t, z],
+                [r, r * 0.9],
+                0.7,
+            );
+        }
+    }
+    all
+}
+
+const fn v3([x, y, z]: [f32; 3]) -> Vec3 {
+    vec3(x, y, z)
+}
+
+/// The bones of a foot on one side: four rays from the wrist or the heel, each
+/// to its own toe, and whether they move with the foot.
+pub(crate) fn rays(front: bool, side: f32) -> Vec<(bool, Vec3, Vec3, [f32; 2])> {
+    let (at, top) = if front {
+        (vec3(0.303, 0.235, 0.735), 0.235)
+    } else {
+        (vec3(0.311, 0.255, -0.852), 0.255)
+    };
+    let mut all = Vec::new();
+    for k in 0..4 {
+        let [a, b, c] = toe(front, k);
+        let across = (k as f32 - 1.5) * 0.030;
+        let wrist = vec3(
+            at.x + across,
+            top - 0.040,
+            at.z + 0.004 - 0.4 * across.abs(),
+        );
+        let s = |v: Vec3| vec3(v.x * side, v.y, v.z);
+        let outer = if k == 0 || k == 3 { 0.86 } else { 1.0 };
+        all.push((false, s(wrist), s(a), [0.021 * outer, 0.020 * outer]));
+        all.push((true, s(a), s(b), [0.020 * outer, 0.018 * outer]));
+        all.push((true, s(b), s(c), [0.018 * outer, 0.011 * outer]));
+        // The small bones of the wrist.
+        all.push((
+            false,
+            s(wrist + Vec3::Y * 0.022),
+            s(wrist + Vec3::Y * 0.024),
+            [0.020; 2],
+        ));
+    }
+    all
+}

@@ -165,6 +165,16 @@ pub(crate) struct Limb {
 }
 
 impl Plan {
+    /// The fastest it can go, in m/s, where that is known. A hippopotamus
+    /// makes 30 km/h on land.
+    #[must_use]
+    pub fn top(&self) -> f32 {
+        match self.sight {
+            AnimalEye::Hippo => 8.3 * (self.hip / 0.92).sqrt(),
+            _ => f32::INFINITY,
+        }
+    }
+
     /// Put the bones together. `spine` is loin, back, neck, nape, poll, nose;
     /// limbs, ear and tail are given for the left side.
     pub(crate) fn frame(
