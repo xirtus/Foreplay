@@ -114,7 +114,12 @@ pub fn measure(film: &Film, marks: &Marks, tracks: Tracks) -> Result<Measured, S
         Kind::Swimmer => {
             let names: Vec<_> = spots.iter().map(|s| s.name).collect();
             let wave = swimmer::solve(&tracks, rough, &names)?;
-            all.held = vec!["The camera looks straight at the side the beat shows on. At a slant the body looks shorter and the swing too wide.".into()];
+            all.beat = wave.beat;
+            all.held = vec![
+                "The pieces of the body between the points keep their lengths while it bends.".into(),
+                "The camera is level and far away, and the animal does not roll.".into(),
+                "The camera moves smoothly: its own shaking would show in the swings, not in the angles.".into(),
+            ];
             all.unknown =
                 vec!["Fins, and any roll of the body: only the middle line is followed.".into()];
             if wave.beats < 2.0 {
@@ -141,16 +146,25 @@ pub fn measure(film: &Film, marks: &Marks, tracks: Tracks) -> Result<Measured, S
 /// About how many pictures a beat takes, from the flat pictures alone.
 fn rough(kind: Kind, tracks: &Tracks) -> Option<f64> {
     let n = tracks[0].len();
-    let pairs: &[(usize, usize)] = match kind {
-        Kind::Bird => &[(4, 2), (7, 5)],
-        Kind::Swimmer => &[(5, 2), (4, 1), (5, 0)],
-    };
+    let at = |s: usize, t: usize| Some(tracks[s][t]?.at.map(f64::from));
+    if kind == Kind::Swimmer {
+        // How far the rear is turned against the front: this does not grow when
+        // the animal comes closer.
+        let turned = |&[a, b, c]: &[usize; 3]| -> Vec<Option<f64>> {
+            (0..n)
+                .map(|t| {
+                    let (a, b, c) = (at(a, t)?, at(b, t)?, at(c, t)?);
+                    let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+                    Some((u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]))
+                })
+                .collect()
+        };
+        return beat::length(&[[0, 3, 5], [2, 3, 4], [0, 2, 5]].map(|w| turned(&w)));
+    }
     let apart = |&(a, b): &(usize, usize)| -> Vec<Option<f64>> {
-        (0..n)
-            .map(|t| Some(f64::from(tracks[a][t]?.at[1] - tracks[b][t]?.at[1])))
-            .collect()
+        (0..n).map(|t| Some(at(a, t)?[1] - at(b, t)?[1])).collect()
     };
-    beat::length(&pairs.iter().map(apart).collect::<Vec<_>>())
+    beat::length(&[(4, 2), (7, 5)].map(|p| apart(&p)))
 }
 
 /// A joint's name, its unit, and its value in a picture.
@@ -351,10 +365,45 @@ fn next(marks: &Marks, tracks: &Tracks) -> Vec<(usize, &'static str)> {
 }
 
 impl Measured {
-    /// The beat as Foreplay's `animal::air::Film` takes it. `None` for a
-    /// swimmer. The span has to be filled in: a film does not show metres.
+    fn name(&self) -> String {
+        self.animal
+            .to_uppercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    }
+
+    fn marks(&self, v: &Wave) -> String {
+        let tail = v.stations.last().map_or(1.0, |s| s.swing);
+        let rows: String = v
+            .stations
+            .iter()
+            .map(|s| {
+                let ahead = (-360.0 * s.late + 180.0).rem_euclid(360.0) - 180.0;
+                format!(
+                    "    ({:.2}, {:.3}, {ahead:.1}), // {}\n",
+                    s.at.abs(),
+                    s.swing / tail,
+                    s.name
+                )
+            })
+            .collect();
+        format!(
+            "/// {}, {:.1} beats filmed; measured with Rushes. The tail swings {tail:.3} of\n/// the length.\nconst {}_LINE: &[Mark] = &[\n{rows}];\n",
+            self.animal,
+            v.beats,
+            self.name()
+        )
+    }
+
+    /// The beat as Foreplay's `animal::air::Film` takes it, or for a swimmer the
+    /// `Mark`s of `animal::water`. A bird's span has to be filled in: a film does
+    /// not show metres.
     #[must_use]
     pub fn as_code(&self) -> Option<String> {
+        if let Some(v) = &self.wave {
+            return Some(self.marks(v));
+        }
         let w = self.wings.as_ref()?;
         let line = |name: &str| {
             let l = &w.joints.iter().find(|j| j.name == name)?.line;
@@ -368,12 +417,7 @@ impl Measured {
                     .join(", ")
             ))
         };
-        let name: String = self
-            .animal
-            .to_uppercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
+        let name = self.name();
         Some(format!(
             "/// {}, {} beats filmed; measured with Rushes.\npub static {name}_FILM: Film = Film {{\n    arm: [{}, {}],\n    reach: {},\n    hand: [{}, {}],\n    top: 0.0,\n    down: {:.3},\n    range: {:.1},\n    span: todo!(\"metres, from a book\"),\n}};\n",
             self.animal,
