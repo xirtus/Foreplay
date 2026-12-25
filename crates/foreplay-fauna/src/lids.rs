@@ -919,6 +919,24 @@ impl Plan {
                 fold: 0.26,
                 ..round
             },
+            // Under loose skin: the upper lid hangs over the top of the iris,
+            // the lower one sags, and the rims are broad and black.
+            (AnimalEye::DogHeavy, _) => Slit {
+                up: 0.44,
+                low: 0.74,
+                ends: [1.24, 1.16],
+                level: 1.05,
+                dark: [0.70, 0.86, 0.78],
+                dive: 0.36,
+                reach: 0.60,
+                sink: 0.72,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.14,
+                sharp: 0.36,
+                fold: 0.30,
+                ..round
+            },
             // Of the dogs with standing ears, nearer to a wolf's: almonds that
             // slant, with a black rim.
             (AnimalEye::DogBlue | AnimalEye::DogBrown, _) => Slit {
