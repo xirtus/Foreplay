@@ -4,7 +4,7 @@
 use crate::trace::Matter;
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::Vertex;
-use foreplay_fauna::dye::Skin;
+use foreplay_fauna::dye::{Mood, Place, Skin};
 
 /// Where on a triangle its corners are.
 pub const CORNERS: [[f32; 2]; 3] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
@@ -23,32 +23,41 @@ fn own_wave(p: Vec3) -> f32 {
 }
 
 /// What the skin over the net `faces` looks like. `dyed` says for a vertex how
-/// many cells lie there and how close, `mood` how wide they are drawn, and `bare`
+/// many cells lie there, how close and how warm, `mood` how wide they are drawn, and `bare`
 /// how much brighter than its vertices the flesh is under them.
 pub fn skin<'a>(
     all: &'a [Vertex],
     faces: &'a [u32],
     dye: &'static Skin,
-    mood: f32,
+    mood: Mood,
     bare: f32,
-    dyed: impl Fn(usize) -> [f32; 2] + Sync + 'a,
+    dyed: impl Fn(usize) -> [f32; 3] + Sync + 'a,
 ) -> impl Fn(usize, Vec2, Vec3) -> Matter + Sync + 'a {
     move |t, at, n| {
         let v = [0, 1, 2].map(|i| faces[3 * t + i] as usize);
         let share = [1.0 - at.x - at.y, at.x, at.y];
         let mix = |f: &dyn Fn(usize) -> Vec3| (0..3).map(|i| f(v[i]) * share[i]).sum::<Vec3>();
-        let more = mix(&|i| Vec2::from(dyed(i)).extend(all[i].rough));
+        let more = mix(&|i| Vec3::from(dyed(i)));
+        let rough = mix(&|i| Vec3::splat(all[i].rough)).x;
         let mut m = Matter {
             colour: mix(&|i| all[i].colour) * (1.0 + (bare - 1.0) * more.x),
             through: Vec3::ZERO,
-            rough: more.z,
+            rough,
             gloss: 0.030,
             n,
             film: vec2(0.0, 0.0),
         };
         let q = mix(&|i| all[i].pos) * 1000.0 * more.y;
         let own = mix(&|i| all[i].normal).normalize_or(Vec3::Y);
-        let s = dye.seen(q, own, mood, more.x);
+        let s = dye.seen(
+            q,
+            own,
+            &mood,
+            Place {
+                many: more.x,
+                warm: more.z,
+            },
+        );
         m.colour *= s.through;
         m.film = s.film;
         // Flesh under tension is never quite even: broad dents bend its gleam.
@@ -59,5 +68,26 @@ pub fn skin<'a>(
         m.through = m.colour * 0.39;
         m.colour *= 0.82;
         m
+    }
+}
+
+/// The mood that `MOOD` asks for: how wide all cells are drawn, or how wide the
+/// golden, red and dark ones, then the clouds, the flicker and the time.
+pub fn mood() -> Mood {
+    let said = std::env::var("MOOD").unwrap_or_else(|_| "0.5".into());
+    let v: Vec<f32> = said
+        .split(',')
+        .map(|v| v.parse().expect("a number"))
+        .collect();
+    if v.len() < 3 {
+        return Mood::even(v[0]);
+    }
+    let or = |i: usize| v.get(i).copied().unwrap_or(0.0);
+    Mood {
+        open: [v[0], v[1], v[2]],
+        cloud: or(3),
+        flicker: or(4),
+        time: or(5),
+        ..Mood::even(0.0)
     }
 }

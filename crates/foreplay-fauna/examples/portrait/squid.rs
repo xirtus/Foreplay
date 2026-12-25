@@ -185,7 +185,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         _ => (vec3(-1.3, 0.75, 2.4), mid, 0.50),
     };
     // Looked at on its own body, not on the net: every cell keeps its edge.
-    let mood = dial("MOOD", 0.5);
+    let mood = living::mood();
     let living = living::skin(&grown.body.vertices, faces, plan.skin(), mood, 1.0, |i| {
         grown.dyed[i]
     });

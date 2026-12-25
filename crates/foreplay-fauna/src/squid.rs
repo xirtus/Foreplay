@@ -269,8 +269,9 @@ impl Default for Hold {
 #[derive(Clone, Debug)]
 pub struct Squid {
     pub plan: &'static Plan,
-    /// For each vertex how many cells of dye lie over it, and how close.
-    pub dyed: Vec<[f32; 2]>,
+    /// For each vertex how many cells of dye lie over it, how close, and how
+    /// warm they are.
+    pub dyed: Vec<[f32; 3]>,
     pub body: Body,
     turns: Vec<Quat>,
 }
@@ -292,6 +293,8 @@ struct Hide {
     /// How many cells of dye lie in it, and how close.
     dye: f32,
     close: f32,
+    /// See [`dye::Place`].
+    warm: f32,
 }
 
 /// Where the brim of the mantle is, up from the mouth.
@@ -403,7 +406,7 @@ impl Plan {
         let mut lobe = 0.055 * smooth(0.25, 1.0, up) - 0.030;
         if self.dress == Dress::Opal {
             // A point at each side of the siphon, and a lip under it.
-            lobe += 0.034 * smooth(0.0, 0.32, -up) * smooth(0.72, 0.42, -up)
+            lobe += 0.022 * smooth(0.0, 0.32, -up) * smooth(0.72, 0.42, -up)
                 + 0.026 * smooth(0.80, 1.0, -up);
         }
         BRIM - lobe - 0.010
@@ -599,8 +602,8 @@ impl Plan {
         let dye;
         let (colour, rough) = match self.dress {
             Dress::Opal => {
-                let milk = vec3(0.34, 0.41, 0.52);
-                let blue = vec3(0.15, 0.20, 0.36);
+                let milk = vec3(0.29, 0.36, 0.48);
+                let blue = vec3(0.12, 0.17, 0.33);
                 let violet = vec3(0.29, 0.28, 0.44);
                 let mut c = milk.lerp(blue, 0.55 * smooth(0.0, 0.5, big + 0.3 * mid));
                 c = c.lerp(violet, 0.45 * smooth(0.1, 0.5, -big + 0.3 * mid));
@@ -655,8 +658,15 @@ impl Plan {
                 // A row of cells runs along the brim of the mantle.
                 let hem = body
                     * smooth(0.0045, 0.0015, (p.y - self.brim(p)).abs())
-                    * smooth(self.wide(p.y) - 0.008, self.wide(p.y) - 0.004, p.x.hypot(p.z));
-                c = c.lerp(vec3(0.62, 0.26, 0.04), 0.8 * hem * smooth(-0.35, 0.05, fine));
+                    * smooth(
+                        self.wide(p.y) - 0.008,
+                        self.wide(p.y) - 0.004,
+                        p.x.hypot(p.z),
+                    );
+                c = c.lerp(
+                    vec3(0.62, 0.26, 0.04),
+                    0.8 * hem * smooth(-0.35, 0.05, fine),
+                );
                 // Lines of wine along the arms.
                 let stripe = smooth(0.35, 0.10, (up + 0.1).abs())
                     * arm
@@ -741,7 +751,7 @@ impl Plan {
             * smooth(BRIM - 0.02, BRIM - 0.04, p.y)
             * smooth(-0.01, 0.02, p.y);
         let glass = match self.dress {
-            Dress::Opal => vec3(0.24, 0.28, 0.33),
+            Dress::Opal => vec3(0.40, 0.45, 0.50),
             Dress::Wine => vec3(0.50, 0.34, 0.31),
             Dress::Abyss => vec3(0.24, 0.11, 0.095),
         };
@@ -752,6 +762,9 @@ impl Plan {
             rough,
             dye: dye * (1.0 - inside),
             close,
+            // Orange on the head and arms, yellow on the mantle, purple below.
+            warm: 0.75 * smooth(BRIM, BRIM - 0.05, p.y)
+                - smooth(-0.35, -0.95, up + 0.2 * big) * body,
             lift: self.rugged * self.relief(p, n) * (1.0 - inside) * (1.0 - lid),
         }
     }
@@ -881,7 +894,7 @@ struct Heap {
     plan: &'static Plan,
     /// Leaves the dye to whoever draws it.
     bare: bool,
-    dyed: Vec<[f32; 2]>,
+    dyed: Vec<[f32; 3]>,
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
 }
@@ -894,16 +907,28 @@ impl Heap {
         let mut colour = h.colour;
         if !self.bare && h.dye > 0.0 {
             let q = pos * self.plan.long * 1000.0 * h.close;
-            colour *= self.plan.skin().seen(q, n, 0.5, h.dye).through;
+            colour *= self
+                .plan
+                .skin()
+                .seen(
+                    q,
+                    n,
+                    &dye::Mood::even(0.5),
+                    dye::Place {
+                        many: h.dye,
+                        warm: h.warm,
+                    },
+                )
+                .through;
         }
         self.put(pos, colour, h.rough, held);
         if let Some(d) = self.dyed.last_mut() {
-            *d = [h.dye, h.close];
+            *d = [h.dye, h.close, h.warm];
         }
     }
 
     fn put(&mut self, pos: Vec3, colour: Vec3, rough: f32, held: Held) {
-        self.dyed.push([0.0, 1.0]);
+        self.dyed.push([0.0, 1.0, 0.0]);
         self.vertices.push(Vertex {
             pos,
             normal: Vec3::ZERO,
