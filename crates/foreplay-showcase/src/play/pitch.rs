@@ -489,7 +489,9 @@ impl Game {
             }
             Play::Hockey(g) => {
                 let mut want = if wish.length() > 0.2 && !gone { hockey::Want::Carry(wish * if keys.hard { 5.4 } else { 3.6 }) } else { hockey::Want::Watch };
-                if guest.kick > 0.0 {
+                // Who has not got it yet skates on, and shoots once it is there.
+                let on_the_way = want != hockey::Want::Watch && !g.players[me].has();
+                if guest.kick > 0.0 && !on_the_way {
                     // From behind the line or beside it nobody can.
                     let seen = g.goals.iter().find(|n| n.local(at).z > 3.0 && (n.at - at).with_y(0.0).normalize_or_zero().dot(look) > 0.8);
                     want = match (seen, friend) {

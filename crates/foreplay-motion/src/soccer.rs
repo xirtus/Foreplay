@@ -32,7 +32,7 @@ use crate::ball::{Ball, GRAVITY, Goal, Touch};
 use crate::duo::{Build, Fingers};
 use crate::limbs::One;
 use crate::skeleton::{Globals, wrap_pi};
-use crate::strides::{ANKLE, Act, Hold, Knot, Legs, Print, Sole};
+use crate::strides::{ANKLE, Act, Hold, Knot, Legs, Print, Sole, hermite};
 use bevy_math::{Quat, Vec2, Vec3};
 
 /// What somebody means to do.
@@ -148,6 +148,52 @@ pub struct Footballer {
     since: f32,
     off: f32,
 }
+
+/// Where the ankle of the kicking leg is from the hips at some moment before or after the ball,
+/// in leg lengths: ahead, out to its side, and off the floor. The foot points down and out so
+/// much, radians.
+struct Way {
+    t: f32,
+    fore: f32,
+    side: f32,
+    high: f32,
+    down: f32,
+    out: f32,
+}
+
+const fn way(t: f32, [fore, side, high]: [f32; 3], [down, out]: [f32; 2]) -> Way {
+    Way { t, fore, side, high, down, out }
+}
+
+/// From the hip to the ankle, for somebody of size 1.
+const LEG: f32 = 0.843;
+/// When the foot comes off the floor before the ball, and when all is over after it, seconds.
+const LIFT: f32 = 0.33;
+const WHOLE: f32 = 0.44;
+/// How far back they lean at a shot.
+const BACK: f32 = -0.40;
+
+/// The middle of six hard shots of two players in motion capture (CMU Graphics Lab, subjects 10
+/// and 11, free for any use).
+const SHOT: [Way; 7] = [
+    way(-0.264, [-0.58, -0.05, 0.20], [0.70, 0.50]),
+    way(-0.198, [-0.79, -0.02, 0.38], [1.10, 0.50]),
+    way(-0.132, [-0.79, 0.09, 0.56], [1.40, 0.45]),
+    way(-0.066, [-0.57, 0.32, 0.39], [1.35, 0.35]),
+    way(0.066, [0.58, 0.41, 0.20], [0.70, 0.10]),
+    way(0.132, [0.67, 0.08, 0.33], [0.35, 0.0]),
+    way(0.231, [0.38, -0.12, 0.16], [0.20, 0.0]),
+];
+const SHOT_HIT: (f32, f32) = (0.11, 0.55);
+/// One pass with the inside of the foot, of the same.
+const PASS: [Way; 5] = [
+    way(-0.264, [-0.51, 0.07, 0.12], [0.60, 0.45]),
+    way(-0.165, [-0.41, 0.10, 0.22], [0.60, 0.80]),
+    way(-0.066, [-0.14, 0.11, 0.15], [0.20, 1.20]),
+    way(0.066, [0.33, 0.11, 0.04], [-0.10, 1.20]),
+    way(0.165, [0.30, 0.08, 0.05], [0.0, 0.60]),
+];
+const PASS_HIT: (f32, f32) = (0.12, 0.11);
 
 pub(crate) fn chance(seed: u32, n: u32) -> f32 {
     let mut x = seed.wrapping_mul(0x9E37_79B1) ^ n.wrapping_mul(0x85EB_CA6B);
@@ -595,8 +641,8 @@ impl Footballer {
             let b = ball.later(after, me.y);
             let d = (to - b.at).with_y(0.0).normalize_or(Vec3::Z);
             let left_of = Vec3::Y.cross(d);
-            let plant = b.at.with_y(me.y) - left_of * (s * if hard { 0.27 } else { 0.24 } * size) - d * (0.05 * size);
-            let hips = plant + left_of * (0.075 * s * size) - d * (if hard { 0.13 } else { 0.07 } * size);
+            let plant = b.at.with_y(me.y) - left_of * (s * if hard { 0.33 } else { 0.24 } * size) - d * (0.05 * size);
+            let hips = plant + left_of * (if hard { 0.0 } else { 0.075 } * s * size) - d * (if hard { 0.13 } else { 0.07 } * size);
             (b, d, left_of, plant, hips)
         };
         for i in 0..20 {
@@ -624,7 +670,7 @@ impl Footballer {
         let mut v = if hard {
             // The inside of the laces turns it a little.
             spin = Vec3::Y * (-s * 14.0) + d.cross(Vec3::Y) * 6.0;
-            drive(&b, to, 17.0 + 9.0 * self.skill, spin)
+            drive(&b, to, 12.0 + 7.0 * self.skill, spin)
         } else {
             pass(&b, to, 2.6)
         };
@@ -641,55 +687,66 @@ impl Footballer {
         // A ball leaves a fifth faster than the foot that hits it.
         let quick = v.length() / 1.2;
         let mean = ((hips - me).with_y(0.0) / after).length();
-        let on = d * (0.55 * mean + if hard { 0.6 } else { 0.25 });
+        let on = d * (0.55 * mean + if hard { 1.0 } else { 0.35 });
         let yaw = yaw_of(d);
-        let swing = if hard { 0.120 } else { 0.135 };
-        // Back as far as the speed at the ball asks for.
-        let back = (0.5 * (quick + on.length()) * swing).clamp(0.25, if hard { 0.86 } else { 0.62 }) * size;
-        let up = (0.10 + 0.55 * back / size) * size;
-        let behind = Sole {
-            ankle: (sole.ankle - d * back + left_of * (0.05 * s * size)).with_y(me.y + ANKLE * size + up),
-            turn: Quat::from_rotation_y(yaw + if hard { 0.25 } else { 0.55 } * s) * Quat::from_rotation_x((55.0 + 40.0 * back / size).to_radians().min(1.55)),
-            toe: 0.0,
-        };
-        let follow = if hard { 0.16 } else { 0.14 };
-        let past = hips + on * follow;
-        let high = if hard { 0.62 } else { 0.24 } * size;
-        let through = Sole {
-            ankle: (past + d * (if hard { 0.62 } else { 0.42 } * size) - left_of * (if hard { 0.12 } else { 0.02 } * s * size)).with_y(me.y + ANKLE * size + high),
-            turn: Quat::from_rotation_y(yaw + if hard { -0.1 } else { 0.9 } * s) * Quat::from_rotation_x(if hard { 0.25 } else { -0.15 }),
-            toe: 0.0,
-        };
-        let whole = if hard { 0.50 } else { 0.42 };
-        let rest = hips + on * (0.62 * whole);
-        let home = Print { at: rest.with_y(me.y) + left_of * (0.10 * s * size) + d * (if hard { 0.20 } else { 0.10 } * size), yaw: yaw + 0.14 * s };
+        // Where the ankle is from the hips, as real players have it.
+        let limb = LEG * size;
+        let from = (-after, me, v0);
+        let ride = |t: f32| if t <= 0.0 { hermite(from.1, from.2, hips, on, (t - from.0) / after, after) } else { hips + on * (t - 0.4 * t * t / WHOLE) };
+        let much = if hard { 1.0 } else { (quick / 5.0).clamp(0.7, 1.5) };
+        let ahead = (sole.ankle - hips).dot(d) / limb;
+        let aside = (sole.ankle - hips).dot(left_of) * s / limb;
+        let way: &[Way] = if hard { &SHOT } else { &PASS };
+        let hit = if hard { SHOT_HIT } else { PASS_HIT };
         let mut path = vec![];
-        let lift = -(after - 0.02).min(swing + if hard { 0.24 } else { 0.20 });
+        let lift = -(after - 0.02).min(LIFT);
         if -after < lift - 0.03 {
             let now = l.sole(foot);
             path.push(Knot { t: -after, sole: now, velocity: Vec3::ZERO });
             path.push(Knot { t: lift, sole: now, velocity: v0 * 0.3 });
         }
-        path.push(Knot { t: -swing, sole: behind, velocity: on + Vec3::Y * 0.2 });
+        let knot = |w: &Way| {
+            let fore = if w.t < 0.0 { ahead + (w.fore - hit.0) * much } else { w.fore * much.min(1.2) };
+            let side = w.side * aside / hit.1;
+            let ankle = ride(w.t).with_y(me.y + (ANKLE * size) + w.high * much.min(1.2) * limb) + d * (fore * limb) + left_of * (side * s * limb);
+            let turn = Quat::from_rotation_y(yaw + w.out * s) * Quat::from_rotation_x(w.down);
+            Knot { t: w.t, sole: Sole { ankle, turn, toe: 0.0 }, velocity: Vec3::ZERO }
+        };
+        path.extend(way.iter().filter(|w| w.t < 0.0 && w.t > lift + 0.05).map(&knot));
         path.push(Knot { t: 0.0, sole, velocity: d * quick });
-        path.push(Knot { t: follow, sole: through, velocity: on * 0.6 + Vec3::Y * if hard { 0.6 } else { 0.0 } });
-        path.push(Knot { t: whole, sole: home.sole(size), velocity: Vec3::NEG_Y * 0.3 });
+        path.extend(way.iter().filter(|w| w.t > 0.0).map(&knot));
+        let rest = ride(WHOLE);
+        let home = Print { at: rest.with_y(me.y) + left_of * (0.10 * s * size) + d * (if hard { 0.20 } else { 0.10 } * size), yaw: yaw + 0.14 * s };
+        path.push(Knot { t: WHOLE, sole: home.sole(size), velocity: Vec3::NEG_Y * 0.3 });
+        // Straight on through each, without a halt anywhere.
+        for i in 1..path.len() - 1 {
+            let (was, next) = (path[i - 1], path[i + 1]);
+            let k = &mut path[i];
+            if k.t > lift && k.t != 0.0 {
+                let (a, b) = ((k.sole.ankle - was.sole.ankle) / (k.t - was.t), (next.sole.ankle - k.sole.ankle) / (next.t - k.t));
+                let x = (k.t - was.t) / (next.t - was.t);
+                k.velocity = a * (1.0 - x) + b * x;
+            }
+        }
         // The other arm goes against the leg.
         let arms = |mine: [f32; 3], against: [f32; 3]| if foot == 0 { [mine, against] } else { [against, mine] };
         let k = if hard { 1.0 } else { 0.55 };
+        // Bowed in the run-up, a little back at the ball; the shoulders stay behind when the leg
+        // goes through.
         let holds = vec![
-            Hold { t: -swing - 0.02, bend: Vec3::new(-0.06 * k, -0.20 * s * k, 0.30 * s * k), low: 0.03, arms: arms([0.30 * k, 0.45 * k, 0.5], [1.05 * k, -0.55 * k, 0.25]), knee: 0.35 },
-            Hold { t: 0.0, bend: Vec3::new(0.22 * k, -0.22 * s * k, 0.0), low: 0.045, arms: arms([0.45 * k, -0.15 * k, 0.4], [0.95 * k, 0.25 * k, 0.35]), knee: if hard { 0.10 } else { 0.95 } },
-            Hold { t: follow, bend: Vec3::new(0.34 * k, -0.14 * s * k, -0.28 * s * k), low: 0.03, arms: arms([0.50 * k, -0.60 * k, 0.5], [0.60 * k, 0.75 * k, 0.6]), knee: if hard { 0.0 } else { 0.7 } },
-            Hold { t: whole, bend: Vec3::new(0.10, 0.0, 0.0), low: 0.03, ..Hold::default() },
+            Hold { t: -0.17, bend: Vec3::new(0.02 * k, -0.09 * s * k, -0.10 * s * k), low: 0.03, arms: arms([0.30 * k, 0.45 * k, 0.5], [1.05 * k, -0.55 * k, 0.25]), knee: 0.35 },
+            Hold { t: 0.0, bend: Vec3::new(BACK * k, 0.04 * s * k, 0.12 * s * k), low: 0.045, arms: arms([0.45 * k, -0.15 * k, 0.4], [0.95 * k, 0.25 * k, 0.35]), knee: if hard { 0.10 } else { 0.95 } },
+            Hold { t: 0.17, bend: Vec3::new(BACK * k, 0.10 * s * k, 0.50 * s * k), low: 0.03, arms: arms([0.50 * k, -0.60 * k, 0.5], [0.60 * k, 0.75 * k, 0.6]), knee: if hard { 0.0 } else { 0.7 } },
+            Hold { t: WHOLE, bend: Vec3::new(0.03, 0.0, 0.05 * s * k), low: 0.03, ..Hold::default() },
         ];
+        let open = if hard { [0.56, 0.40, 0.17] } else { [0.10, 0.0, -0.10] };
         let act = Act {
             foot,
             t: -after,
             plant: Some((-lands, Print { at: plant, yaw: yaw - 0.05 * s })),
             path,
-            hips: vec![(0.0, hips, on), (whole, rest, on * 0.45)],
-            yaw: vec![(-swing, yaw + if hard { 0.42 } else { 0.25 } * s), (0.0, yaw + 0.05 * s), (follow, yaw - if hard { 0.25 } else { 0.05 } * s), (whole, yaw)],
+            hips: vec![(0.0, hips, on), (WHOLE, rest, on * 0.2)],
+            yaw: vec![(-0.17, yaw + open[0] * s), (0.0, yaw + open[1] * s), (0.13, yaw + open[2] * s), (WHOLE, yaw)],
             holds,
         };
         self.legs.begin(act);
@@ -990,25 +1047,92 @@ mod tests {
                 let mut now = Playing::default();
                 let mut kicked = false;
                 let mut w = Watch::default();
+                let mut torn = false;
                 for _ in 0..360 {
+                    let before = goal.local(ball.at);
                     let want = if kicked { Want::Watch } else { Want::Shoot(goal.mouth(if seed % 2 == 0 { 0.7 } else { -0.7 }, 0.5)) };
                     if me.step(DT, want, &mut ball, true, &[goal], &mut now).contains(Touch::GOAL) {
                         score[n] += 1;
                     }
                     kicked |= now.kicked;
+                    let l = goal.local(ball.at);
+                    torn |= before.z >= -goal.deep - 0.6 && l.z < -goal.deep - 0.6 && l.x.abs() < 0.5 * goal.wide && l.y < goal.high;
                     w.see(&me.one, &me.legs, &now.body);
                 }
                 assert!(kicked, "never got to it");
                 if seed < 3 {
                     println!("slide {:.2} hand {:.1} hips {:.1} foot off {:.3} pain {:.2}", w.slide, w.fast, w.jerk, w.off, w.pain);
                 }
-                // The net holds it.
-                let l = goal.local(ball.at);
-                assert!(l.x.abs() > 0.5 * goal.wide || l.y > goal.high || l.z > -goal.deep - 0.6, "{}", ball.at);
+                assert!(!torn, "through the net, {}", ball.at);
             }
         }
         println!("{score:?} of 12");
         assert!(score[0] > 9 && score[1] < score[0]);
+    }
+
+    /// What seven shots and passes of two real players have in common, measured in motion capture
+    /// (CMU Graphics Lab, subjects 10 and 11, free for any use). Lengths are in leg lengths, from
+    /// hip to ankle; times from the hit, ms.
+    #[test]
+    fn a_shot_goes_like_a_real_one() {
+        let goal = Goal::soccer(Vec3::ZERO, 0.0);
+        for seed in 0..6 {
+            let from = Vec3::new(seed as f32 * 1.6 - 4.0, 0.0, 13.0 + (seed % 3) as f32);
+            let mut me = someone(from + Vec3::Z * 3.0, 3.1, 0.9, seed);
+            let mut ball = Ball::of(Make::SOCCER, from.with_y(0.11));
+            let (mut now, mut hit) = (Playing::default(), None);
+            let mut seen: Vec<([[Vec3; 3]; 2], Vec3, Vec3, f32)> = vec![];
+            let mut foot = 0;
+            for i in 0..480 {
+                if hit.is_some_and(|h| i > h + 26) {
+                    break;
+                }
+                let want = if hit.is_some() { Want::Watch } else { Want::Shoot(goal.mouth(0.7, 0.5)) };
+                me.step(DT, want, &mut ball, true, &[goal], &mut now);
+                if now.kicked && hit.is_none() {
+                    hit = Some(i);
+                    foot = now.touched.unwrap();
+                }
+                let j = &me.one.joints;
+                let g = &now.body;
+                let across = g.pos[j.legs[0][0]] - g.pos[j.legs[1][0]];
+                seen.push((j.legs.map(|l| l.map(|b| g.pos[b])), g.pos[0], g.pos[j.neck[0]], across.x.atan2(across.z).to_degrees()));
+            }
+            let h = hit.expect("never got to it");
+            let leg = |i: usize, k: usize| seen[i].0[k];
+            let long = { let l = leg(h, foot); l[0].distance(l[1]) + l[1].distance(l[2]) };
+            let ms = |i: usize| (i as f32 - h as f32) * DT * 1000.0;
+            let speed = |i: usize, k: usize| leg(i, k)[2].distance(leg(i - 1, k)[2]) / DT;
+            let knee = |i: usize| { let l = leg(i, foot); (l[1] - l[0]).angle_between(l[2] - l[1]).to_degrees() };
+            let most = |r: std::ops::Range<usize>, f: &dyn Fn(usize) -> f32| r.max_by(|a, b| f(*a).total_cmp(&f(*b))).unwrap();
+            let floor = (0..seen.len()).flat_map(|i| [leg(i, 0)[2].y, leg(i, 1)[2].y]).fold(f32::MAX, f32::min);
+            let high = |i: usize| (leg(i, foot)[2].y - floor) / long;
+            let (fast, bent, before, after) = (most(h - 6..h + 6, &|i| speed(i, foot)), most(h - 30..h + 1, &knee), most(h - 30..h, &high), most(h..h + 26, &high));
+            let begins = (0..h).rev().find(|i| *i < 2 || speed(*i, foot) < 0.12 * speed(fast, foot)).unwrap();
+            let plants = (0..h).rev().find(|i| *i < 2 || speed(*i, 1 - foot) > 0.9).unwrap();
+            let d = (leg(h, foot)[2] - leg(h - 1, foot)[2]).with_y(0.0).normalize();
+            let up = seen[h].2 - seen[h].1;
+            let gap = leg(h, foot)[2] - leg(h, 1 - foot)[2];
+            let turns = wrap_pi((seen[h].3 - seen[h - 16].3).to_radians()).to_degrees();
+            // Name, ours, and from where to where the real ones go, with a little room.
+            for (what, is, from, to) in [
+                ("foot, m/s", speed(fast, foot), 11.5, 16.0),
+                ("foot sets off, ms", ms(begins), -360.0, -240.0),
+                ("knee bent most, degrees", knee(bent), 65.0, 105.0),
+                ("and when, ms", ms(bent), -110.0, -30.0),
+                ("knee at the ball, degrees", knee(h), 44.0, 74.0),
+                ("foot up behind", high(before), 0.43, 0.63),
+                ("and when, ms", ms(before), -160.0, -90.0),
+                ("foot up after", high(after), 0.12, 0.62),
+                ("leans back, degrees", (-up.dot(d)).atan2(up.y).to_degrees(), 0.0, 12.0),
+                ("other foot aside", d.cross(gap).y.abs() / long, 0.28, 0.50),
+                ("other foot stands, ms", ms(plants), -170.0, 0.0),
+                ("hips, m/s", seen[h].1.distance(seen[h - 1].1) / DT, 1.3, 2.8),
+                ("hips turn, degrees", turns.abs(), 0.0, 16.0),
+            ] {
+                assert!(is >= from && is <= to, "shot {seed}: {what} {is:.2}, real {from} to {to}");
+            }
+        }
     }
 
     #[test]
@@ -1076,7 +1200,7 @@ mod tests {
                 // Stands and does nothing for a while.
                 900.. => Want::Watch,
                 _ if !has => Want::Run(ball.clamp_length_max(1.0) * 4.0),
-                k if k % 200 < 120 => Want::Run((goal.at - at).normalize() * 3.0),
+                k if k % 200 < 100 => Want::Run((goal.at - at).normalize() * 3.0),
                 k if k < 500 => Want::Pass(game.players[0].place().0),
                 _ => Want::Shoot(goal.mouth(0.4, 0.3)),
             };
