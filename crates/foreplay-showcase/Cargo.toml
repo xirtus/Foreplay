@@ -9,6 +9,7 @@ license = "GPL-3.0-only"
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
+half = "2"
 pollster = { workspace = true }
 image = { workspace = true }
 foreplay-render = { path = "../foreplay-render" }

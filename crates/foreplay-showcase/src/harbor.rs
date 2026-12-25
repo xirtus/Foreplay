@@ -310,16 +310,6 @@ impl B {
         }
     }
 
-    /// Hexahedron from 8 corners in cuboid order (see `Mesh::cuboid`).
-    fn hexa(&mut self, c: [Vec3; 8], pa: &Paint) {
-        let faces = [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]];
-        let centre = c.iter().copied().sum::<Vec3>() / 8.0;
-        for f in faces {
-            let p = f.map(|i| c[i]);
-            let fc = (p[0] + p[1] + p[2] + p[3]) * 0.25;
-            self.quadm(p, pa, [1.0; 4], Some(fc - centre));
-        }
-    }
 }
 
 // ============================================================================
@@ -354,7 +344,6 @@ mod pal {
     pub const TIMBER: [f32; 3] = [0.38, 0.28, 0.19];
     pub const ROPE: [f32; 3] = [0.58, 0.48, 0.32];
     pub const IRON: [f32; 3] = [0.10, 0.11, 0.11];
-    pub const AMBER: [f32; 3] = [6.0, 2.8, 0.6];
 }
 
 fn wood(c: [f32; 3]) -> Paint {
@@ -365,9 +354,6 @@ fn painted(c: [f32; 3]) -> Paint {
 }
 fn metal(c: [f32; 3]) -> Paint {
     Paint::new(mat::METAL, c)
-}
-fn concrete(c: [f32; 3]) -> Paint {
-    Paint::new(mat::CONCRETE, c)
 }
 fn emissive(c: [f32; 3]) -> Paint {
     Paint::new(mat::EMISSIVE, c)
@@ -1457,516 +1443,88 @@ fn bridge(b: &mut B, lay: &Layout, c: Vec3, yaw: f32, span: f32) {
 
 fn blast_door(b: &mut B, lay: &Layout) {
     let d0 = lay.bunker_door;
-    // The cliff leans back above the door's ground point, so the portal is
-    // pulled 3 m forward to keep the door plane clear of the rock.
+    // The cliff leans back above the door's ground point, so the front stands
+    // forward to keep the door clear of the rock.
     let f = Fr::new(d0, lay.bunker_yaw);
-    let f = Fr::new(f.p(0.0, 0.0, 3.0), lay.bunker_yaw);
-    let con = concrete([0.62, 0.61, 0.58]);
-    let con_d = concrete([0.48, 0.47, 0.45]);
-    let steel = metal([0.2, 0.22, 0.23]);
-    let steel2 = metal([0.28, 0.3, 0.31]);
-    let amber = emissive(pal::AMBER);
-    b.gy = d0.y;
-    let (ox, oy) = (8.0f32, 12.0f32);
-    let zf = 0.6; // front plane
-    let zb = -15.0; // back into the cliff
-    let zd = -2.2; // door plane
-    let lo = -1.0; // below grade
-    // opening polygons (x, y)
-    let o: [(f32, f32); 6] = [(5.6, 0.0), (5.6, 7.6), (4.2, 9.0), (-4.2, 9.0), (-5.6, 7.6), (-5.6, 0.0)];
-    let dpoly: [(f32, f32); 6] = [(4.7, 0.0), (4.7, 7.0), (3.6, 8.1), (-3.6, 8.1), (-4.7, 7.0), (-4.7, 0.0)];
-    let fwd = f.d(0.0, 0.0, 1.0);
-    // ---- front face ring (inset outer rect, chamfer to the full block)
-    let (ix, iy) = (ox - 0.6, oy - 0.6);
-    let quads: [[(f32, f32); 4]; 5] = [
-        [(5.6, lo), (ix, lo), (ix, 7.6), (5.6, 7.6)],
-        [(5.6, 7.6), (ix, 7.6), (ix, iy), (4.2, 9.0)],
-        [(4.2, 9.0), (ix, iy), (-ix, iy), (-4.2, 9.0)],
-        [(-4.2, 9.0), (-ix, iy), (-ix, 7.6), (-5.6, 7.6)],
-        [(-5.6, 7.6), (-ix, 7.6), (-ix, lo), (-5.6, lo)],
-    ];
-    for q in quads {
-        let p = q.map(|(x, y)| f.p(x, y, zf));
-        let uv = q.map(|(x, y)| Vec2::new(x, y));
-        b.quad(p, uv, &con, [1.0; 4], Some(fwd));
-    }
-    // chamfer band
-    for (a, c, d, e, hint) in [
-        ((ix, lo), (ix, iy), (ox, oy), (ox, lo), f.d(1.0, 0.0, 1.0)),
-        ((ix, iy), (-ix, iy), (-ox, oy), (ox, oy), f.d(0.0, 1.0, 1.0)),
-        ((-ix, iy), (-ix, lo), (-ox, lo), (-ox, oy), f.d(-1.0, 0.0, 1.0)),
-    ] {
-        let p = [f.p(a.0, a.1, zf), f.p(c.0, c.1, zf), f.p(d.0, d.1, 0.0), f.p(e.0, e.1, 0.0)];
-        b.quadm(p, &con_d, [1.0; 4], Some(hint));
-    }
-    // block sides + top going back into the rock
-    for sx in [-1.0f32, 1.0] {
-        b.quadm([f.p(sx * ox, lo, 0.0), f.p(sx * ox, lo, zb), f.p(sx * ox, oy, zb), f.p(sx * ox, oy, 0.0)], &con, [1.0; 4], Some(f.d(sx, 0.0, 0.0)));
-    }
-    b.quadm([f.p(-ox, oy, 0.0), f.p(ox, oy, 0.0), f.p(ox, oy, zb), f.p(-ox, oy, zb)], &con_d, [1.0; 4], Some(Vec3::Y));
-    // ---- reveal (chamfered tunnel mouth from the front opening to the door)
-    for i in 0..5 {
-        let (a, c) = (o[i], o[i + 1]);
-        let (da, dc) = (dpoly[i], dpoly[i + 1]);
-        let p = [f.p(a.0, a.1, zf), f.p(c.0, c.1, zf), f.p(dc.0, dc.1, zd), f.p(da.0, da.1, zd)];
-        let mid = ((a.0 + c.0) * 0.5, (a.1 + c.1) * 0.5);
-        let hint = f.d(-mid.0, 4.0 - mid.1, 0.0);
-        b.quadm(p, &con_d, [0.85, 0.85, 0.5, 0.5], Some(hint));
-    }
-    // floor of the mouth + threshold grate
-    b.quadm([f.p(-5.6, 0.03, zf), f.p(5.6, 0.03, zf), f.p(4.7, 0.03, zd), f.p(-4.7, 0.03, zd)], &con_d, [0.9, 0.9, 0.5, 0.5], Some(Vec3::Y));
-    f.bmm(b, Vec3::new(-5.0, 0.0, zf - 0.8), Vec3::new(5.0, 0.06, zf - 0.3), &metal([0.12, 0.12, 0.12]), 0);
-    // ---- the two door leaves
-    for sx in [-1.0f32, 1.0] {
-        let x_out = sx * 4.7;
-        let x_in = sx * 0.03;
-        let rect = [f.p(x_in, 0.0, zd), f.p(x_out, 0.0, zd), f.p(x_out, 7.0, zd), f.p(x_in, 7.0, zd)];
-        b.quadm(rect, &steel, [0.75, 0.75, 0.65, 0.65], Some(fwd));
-        let tp = [f.p(x_in, 7.0, zd), f.p(x_out, 7.0, zd), f.p(sx * 3.6, 8.1, zd), f.p(x_in, 8.1, zd)];
-        b.quadm(tp, &steel, [0.6; 4], Some(fwd));
-        // raised panels 2 x 3
-        for col in 0..2 {
-            for row in 0..3 {
-                let xc = sx * (0.35 + 1.05 + col as f32 * 2.1);
-                let yc = 1.55 + row as f32 * 2.0;
-                f.bx(b, xc, yc, zd + 0.08, 0.92, 0.85, 0.08, &steel2, 1);
-                f.bx(b, xc, yc, zd + 0.17, 0.7, 0.62, 0.02, &steel, 1);
-            }
-        }
-        // horizontal ribs + edge stiffener
-        for yy in [0.6f32, 2.55, 4.55, 6.55] {
-            f.bx(b, sx * 2.35, yy, zd + 0.12, 2.3, 0.08, 0.12, &steel, 0);
-        }
-        f.bx(b, sx * 4.45, 4.0, zd + 0.14, 0.2, 3.95, 0.14, &steel, 0);
-        // hinges
-        for yy in [1.3f32, 4.0, 6.6] {
-            f.bx(b, sx * 4.85, yy, zd + 0.2, 0.22, 0.35, 0.2, &metal([0.15, 0.15, 0.15]), 0);
-        }
-        // hazard stripes at the bottom
-        let yel = metal([0.75, 0.52, 0.04]);
-        let blk = metal([0.03, 0.03, 0.03]);
-        let mut x = -0.9;
-        let mut k = 0;
-        while x < 4.7 {
-            let pts: [(f32, f32); 4] = [(x, 0.0), (x + 0.45, 0.0), (x + 0.45 + 0.8, 0.8), (x + 0.8, 0.8)];
-            let cl = pts.map(|(px, py)| f.p(sx * px.clamp(0.04, 4.65), py + 0.02, zd + 0.205));
-            b.quadm(cl, if k % 2 == 0 { &yel } else { &blk }, [0.9; 4], Some(fwd));
-            x += 0.45;
-            k += 1;
-        }
-        f.bx(b, sx * 2.35, 0.4, zd + 0.1, 2.32, 0.42, 0.1, &steel2, 1);
-    }
-    // central locking wheel + seam
-    f.bx(b, 0.0, 4.0, zd + 0.06, 0.05, 4.0, 0.06, &metal([0.05, 0.05, 0.05]), 1);
-    b.lathe(f.p(0.0, 3.6, zd + 0.05), fwd, &[(0.0, 0.0), (0.95, 0.0), (0.95, 0.18), (0.75, 0.28), (0.3, 0.32), (0.0, 0.34)], 16, &steel2, false, false);
-    for k in 0..8 {
-        let t = k as f32 / 8.0 * TAU;
-        let d = f.d(t.cos(), t.sin(), 0.0);
-        b.cyl(f.p(0.0, 3.6, zd + 0.2) + d * 0.78, f.p(0.0, 3.6, zd + 0.32) + d * 0.78, 0.06, 6, &metal([0.6, 0.6, 0.58]), true);
-    }
-    // ---- amber light strips along the opening edge (front face)
-    for i in 0..5 {
-        let (a, c) = (o[i], o[i + 1]);
-        let pa = Vec2::new(a.0, a.1);
-        let pc = Vec2::new(c.0, c.1);
-        let dir = (pc - pa).normalize();
-        let nrm = Vec2::new(dir.y, -dir.x) * 0.3; // outward from the opening (CW polygon)
-        let (pa, pc) = (pa + nrm + dir * 0.1, pc + nrm - dir * 0.1);
-        let pa = Vec2::new(pa.x, pa.y.max(0.6));
-        b.beam(f.p(pa.x, pa.y, zf + 0.04), f.p(pc.x, pc.y, zf + 0.04), 0.12, 0.06, &amber);
-    }
-    // strips down the reveal near the door
-    for sx in [-1.0f32, 1.0] {
-        b.beam(f.p(sx * 4.85, 0.4, zd + 0.35), f.p(sx * 4.85, 6.8, zd + 0.35), 0.08, 0.08, &amber);
-    }
-    // ---- canopy / lintel over the opening with downlights
-    f.bmm(b, Vec3::new(-6.8, 9.55, zf), Vec3::new(6.8, 10.25, zf + 2.4), &con, 0);
-    f.bmm(b, Vec3::new(-6.4, 9.5, zf + 2.1), Vec3::new(6.4, 9.56, zf + 2.25), &amber, 0);
-    for k in 0..5 {
-        let x = -4.8 + k as f32 * 2.4;
-        f.bmm(b, Vec3::new(x - 0.35, 9.5, zf + 0.6), Vec3::new(x + 0.35, 9.56, zf + 1.3), &emissive([4.0, 3.6, 3.0]), 0);
-    }
-    // vent grilles above the canopy
-    for sx in [-1.0f32, 1.0] {
-        f.bmm(b, Vec3::new(sx * 2.2 - 1.6, 10.5, zf - 0.02), Vec3::new(sx * 2.2 + 1.6, 11.3, zf + 0.04), &metal([0.06, 0.06, 0.06]), 0);
-        for k in 0..5 {
-            let yy = 10.58 + k as f32 * 0.15;
-            f.bmm(b, Vec3::new(sx * 2.2 - 1.55, yy, zf + 0.04), Vec3::new(sx * 2.2 + 1.55, yy + 0.05, zf + 0.12), &steel2, 0);
+    let f = Fr::new(f.p(0.0, 0.0, 3.6), lay.bunker_yaw);
+    let (wide, court) = (11.0f32, 12.4f32);
+    let mut low = d0.y;
+    for i in 0..=8 {
+        for j in 0..=4 {
+            let p = f.p(lerp(-wide, wide, i as f32 / 8.0), 0.0, lerp(0.0, court, j as f32 / 4.0));
+            low = low.min(lay.h(p.x, p.z));
         }
     }
-    // ---- slanted side pylons with amber strips and hazard bands
-    for sx in [-1.0f32, 1.0] {
-        let (xa, xb) = (sx * 7.2, sx * 9.4);
-        let (xl, xr) = (xa.min(xb), xa.max(xb));
-        let c = [
-            f.p(xl, lo, -0.5),
-            f.p(xr, lo, -0.5),
-            f.p(xr, 11.0, -0.5),
-            f.p(xl, 11.0, -0.5),
-            f.p(xl, lo, 3.4),
-            f.p(xr, lo, 3.4),
-            f.p(xr, 11.0, 1.3),
-            f.p(xl, 11.0, 1.3),
-        ];
-        b.hexa(c, &con);
-        // emissive strip on the sloped front
-        let xm = (xl + xr) * 0.5;
-        let n_front = f.d(0.0, 2.1, 10.0 + 1.0).normalize();
-        b.beam(f.p(xm, 1.0, 3.4 - 2.1 * 1.0 / 12.0) + n_front * 0.04, f.p(xm, 10.0, 3.4 - 2.1 * 11.0 / 12.0) + n_front * 0.04, 0.14, 0.05, &amber);
-        // hazard band at the base
-        f.bmm(b, Vec3::new(xl - 0.03, 0.0, 3.0), Vec3::new(xr + 0.03, 0.9, 3.55), &metal([0.75, 0.52, 0.04]), 1);
-        for k in 0..3 {
-            let x0 = lerp(xl, xr, k as f32 / 3.0 + 0.08);
-            f.bmm(b, Vec3::new(x0, 0.0, 3.56), Vec3::new(x0 + 0.3, 0.9, 3.58), &metal([0.03, 0.03, 0.03]), 1);
-        }
-        // floodlight on the pylon top
-        let fl = f.p(xm, 11.25, 0.5);
-        b.fbox(fl, f.x, Vec3::Y, f.z, Vec3::new(0.35, 0.25, 0.3), &metal([0.1, 0.1, 0.1]), 0, 0);
-        b.quadm([fl + f.d(-0.3, -0.2, 0.31), fl + f.d(0.3, -0.2, 0.31), fl + f.d(0.3, 0.2, 0.31), fl + f.d(-0.3, 0.2, 0.31)], &emissive([9.0, 8.5, 7.5]), [1.0; 4], Some(fwd));
-    }
-    // floodlights along the block top
-    for x in [-5.5f32, -2.0, 2.0, 5.5] {
-        let base = f.p(x, oy, 0.2);
-        b.beam(base, base + Vec3::Y * 0.5 + fwd * 0.4, 0.08, 0.08, &metal([0.1, 0.1, 0.1]));
-        let head = base + Vec3::Y * 0.55 + fwd * 0.55;
-        let ax = f.x;
-        let az = (fwd - Vec3::Y * 0.8).normalize();
-        let ay = az.cross(ax);
-        b.fbox(head, ax, ay, az, Vec3::new(0.32, 0.22, 0.2), &metal([0.1, 0.1, 0.1]), 0, 0);
-        let fc = head + az * 0.205;
-        b.quadm([fc - ax * 0.28 - ay * 0.18, fc + ax * 0.28 - ay * 0.18, fc + ax * 0.28 + ay * 0.18, fc - ax * 0.28 + ay * 0.18], &emissive([9.0, 8.5, 7.5]), [1.0; 4], Some(az));
-    }
-    // status lamps beside the door
-    for (sx, col) in [(-1.0f32, [0.3, 4.0, 0.6]), (1.0, [5.0, 0.4, 0.2])] {
-        f.bx(b, sx * 6.6, 6.0, zf + 0.06, 0.18, 0.18, 0.06, &emissive(col), 0);
-    }
-    // ---- pipes and cable conduits along the cliff
+    let own = [("deep", 15.0), ("court", court), ("sunk", (d0.y - low + 0.4).clamp(0.1, 8.0))];
+    crate::riviera::place_with(&mut b.m, &mut b.g, "cliff.door", &own, f.o, lay.bunker_yaw);
+    // pipes along the cliff
     let pipe = metal([0.35, 0.33, 0.3]);
     let rust = metal([0.36, 0.2, 0.12]);
     for (k, (yy, r)) in [(2.3f32, 0.18f32), (2.85, 0.12), (3.3, 0.1)].iter().enumerate() {
         let pm = if k == 0 { &rust } else { &pipe };
-        let a = f.p(9.4, *yy, 0.6 + k as f32 * 0.35);
-        let e = f.p(17.0 + k as f32 * 0.6, *yy, 0.6 + k as f32 * 0.35);
-        b.cyl(a, e, *r, 8, pm, false);
+        let z = k as f32 * 0.35;
+        let a = f.p(9.0, *yy, z);
+        let e = f.p(17.0 + k as f32 * 0.6, *yy, z);
+        b.cyl(a, e, *r, 12, pm, false);
         let g = lay.h(e.x, e.z);
-        b.cyl(e + Vec3::Y * *r, Vec3::new(e.x, g - 0.3, e.z), *r, 8, pm, false);
-        b.lathe(e - f.x * 0.05, Vec3::Y, &[(0.0, -r - 0.05), (r + 0.05, -r - 0.05), (r + 0.05, r + 0.05), (0.0, r + 0.05)], 8, pm, false, false);
-        // flanges
+        b.cyl(e + Vec3::Y * *r, Vec3::new(e.x, g - 0.3, e.z), *r, 12, pm, false);
+        b.lathe(e - f.x * 0.05, Vec3::Y, &[(0.0, -r - 0.05), (r + 0.05, -r - 0.05), (r + 0.05, r + 0.05), (0.0, r + 0.05)], 12, pm, false, false);
         let mut x = 10.5;
         while x < 17.0 {
-            b.lathe(f.p(x, *yy, 0.6 + k as f32 * 0.35), f.x, &[(0.0, 0.0), (r + 0.06, 0.0), (r + 0.06, 0.1), (0.0, 0.1)], 8, &pipe, false, false);
+            b.lathe(f.p(x, *yy, z), f.x, &[(0.0, 0.0), (r + 0.06, 0.0), (r + 0.06, 0.1), (0.0, 0.1)], 12, &pipe, false, false);
             x += 2.2;
         }
     }
-    // pipe brackets
     for x in [11.6f32, 14.8] {
-        f.bmm(b, Vec3::new(x - 0.08, 0.0, 0.3), Vec3::new(x + 0.08, 3.6, 1.6), &metal([0.15, 0.15, 0.14]), 1);
+        f.bmm(b, Vec3::new(x - 0.08, 0.0, -0.3), Vec3::new(x + 0.08, 3.6, 1.0), &metal([0.15, 0.15, 0.14]), 1);
     }
-    // vertical conduits on the front face into the rock
-    for x in [-7.75f32, -7.45] {
-        b.cyl(f.p(x, 0.0, zf + 0.15), f.p(x, oy + 0.4, zf + 0.15), 0.08, 6, &pipe, false);
-        b.cyl(f.p(x, oy + 0.4, zf + 0.15), f.p(x, oy + 0.4, zf - 3.0), 0.08, 6, &pipe, false);
+    for (x, z) in [(-9.6f32, 13.1f32), (9.6, 13.1), (-5.6, 13.4), (5.6, 13.4)] {
+        let p = f.p(x, 0.0, z);
+        crate::riviera::place(&mut b.m, &mut b.g, "quay.bollard", Vec3::new(p.x, lay.h(p.x, p.z), p.z), lay.bunker_yaw);
     }
-    // cable tray over the top edge
-    f.bmm(b, Vec3::new(-7.0, oy, -0.6), Vec3::new(7.0, oy + 0.25, -0.1), &metal([0.4, 0.4, 0.38]), 0);
-    // ---- apron
-    let (ax0, ax1, az0, az1) = (-11.0f32, 11.0f32, zf, 13.0f32);
-    let mut gmin = d0.y;
-    for i in 0..=4 {
-        for j in 0..=4 {
-            let p = f.p(lerp(ax0, ax1, i as f32 / 4.0), 0.0, lerp(az0, az1, j as f32 / 4.0));
-            gmin = gmin.min(lay.h(p.x, p.z));
-        }
-    }
-    f.bmm(b, Vec3::new(ax0, gmin - d0.y - 0.4, az0), Vec3::new(ax1, 0.12, az1), &concrete([0.56, 0.55, 0.52]), 1);
-    // expansion joints and painted lines
-    for k in 1..4 {
-        let z = lerp(az0, az1, k as f32 / 4.0);
-        f.bmm(b, Vec3::new(ax0, 0.12, z - 0.02), Vec3::new(ax1, 0.125, z + 0.02), &concrete([0.25, 0.25, 0.24]), 1);
-    }
-    let paint_y = concrete([0.8, 0.6, 0.08]);
-    for x in [-5.4f32, 5.4] {
-        f.bmm(b, Vec3::new(x - 0.08, 0.12, az0 + 0.6), Vec3::new(x + 0.08, 0.13, az1 - 0.5), &paint_y, 1);
-    }
-    let mut z = az0 + 1.5;
-    while z < az1 - 1.5 {
-        f.bmm(b, Vec3::new(-0.08, 0.12, z), Vec3::new(0.08, 0.13, z + 1.2), &paint_y, 1);
-        z += 2.4;
-    }
-    // bollards with hazard bands
-    for (x, zz) in [(-10.2f32, 13.8f32), (10.2, 13.8), (-10.2, 7.0), (10.2, 7.0), (-6.8, 14.4), (6.8, 14.4)] {
-        let p = f.p(x, 0.12, zz);
-        b.lathe(p, Vec3::Y, &[(0.0, 0.0), (0.2, 0.0), (0.2, 0.6), (0.0, 0.62)], 10, &metal([0.75, 0.52, 0.04]), false, false);
-        b.lathe(p + Vec3::Y * 0.6, Vec3::Y, &[(0.2, 0.0), (0.2, 0.25), (0.0, 0.32)], 10, &metal([0.03, 0.03, 0.03]), false, false);
-        b.lathe(p + Vec3::Y * 0.35, Vec3::Y, &[(0.205, 0.0), (0.205, 0.12)], 10, &emissive([3.0, 1.4, 0.3]), false, false);
-    }
-    b.gy = f32::NEG_INFINITY;
     let rx = 9.5;
-    b.st.foundations.push((vec![v2(f.p(-rx, 0.0, zb)), v2(f.p(rx, 0.0, zb)), v2(f.p(rx, 0.0, az1)), v2(f.p(-rx, 0.0, az1))], d0.y + lo));
+    // the forecourt is a deck of `play::world`
+    b.st.foundations.push((vec![v2(f.p(-rx, 0.0, -15.6)), v2(f.p(rx, 0.0, -15.6)), v2(f.p(rx, 0.0, 0.0)), v2(f.p(-rx, 0.0, 0.0))], d0.y - 1.0));
 }
 
 // ============================================================================
 // Fire lookout tower
 // ============================================================================
 
+/// Its deck lies 18.2 m over the lowest of its feet; `play::world` lets people climb it.
 fn lookout(b: &mut B, lay: &Layout) {
-    let base = lay.lookout;
-    let mut gmin = f32::MAX;
-    let (hb, ht, hc) = (3.6f32, 2.0f32, 18.0f32);
-    let f0 = Fr::new(Vec3::new(base.x, 0.0, base.z), 0.35);
-    let cs = [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    for (x, z) in cs {
-        let p = f0.p(x * hb, 0.0, z * hb);
-        gmin = gmin.min(lay.h(p.x, p.z));
-    }
-    let gy = gmin;
-    let f = Fr::new(Vec3::new(base.x, gy, base.z), 0.35);
-    b.gy = gy;
-    let leg = wood([0.36, 0.26, 0.17]);
-    let brace = wood([0.42, 0.31, 0.21]);
-    let deck = wood(pal::DECK);
-    let half = |y: f32| lerp(hb, ht, y / hc);
-    // footings + legs
-    for (x, z) in cs {
-        let p = f.p(x * hb, 0.0, z * hb);
-        let g = lay.h(p.x, p.z);
-        b.fbox(Vec3::new(p.x, (g - 0.6 + g + 0.4) * 0.5, p.z), f.x, Vec3::Y, f.z, Vec3::new(0.5, 0.5, 0.5), &concrete([0.6, 0.6, 0.58]), 1, 0);
-        let top = f.p(x * ht, hc, z * ht);
-        b.beam(Vec3::new(p.x, g + 0.35, p.z), top, 0.32, 0.32, &leg);
-    }
-    b.st.foundations.push((cs.iter().map(|(x, z)| v2(f.p(x * (hb + 0.5), 0.0, z * (hb + 0.5)))).collect(), gy - 0.6));
-    let levels = [0.6f32, 5.0, 9.4, 13.8, hc];
-    for (li, &yl) in levels.iter().enumerate() {
-        let s = half(yl);
-        for k in 0..4 {
-            let (ax, az) = cs[k];
-            let (bx, bz) = cs[(k + 1) % 4];
-            b.beam(f.p(ax * s, yl, az * s), f.p(bx * s, yl, bz * s), 0.14, 0.22, &brace);
-            if li + 1 < levels.len() {
-                let yn = levels[li + 1];
-                let sn = half(yn);
-                let off = 0.18;
-                let o = |x: f32, z: f32| f.d(x, 0.0, z) * off;
-                let mid = f.d((ax + bx) * 0.5, 0.0, (az + bz) * 0.5);
-                let _ = o;
-                b.beam(f.p(ax * s, yl, az * s) + mid * off, f.p(bx * sn, yn, bz * sn) + mid * off, 0.1, 0.16, &brace);
-                b.beam(f.p(bx * s, yl, bz * s) + mid * off, f.p(ax * sn, yn, az * sn) + mid * off, 0.1, 0.16, &brace);
-            }
-        }
-    }
-    // zigzag stairs: 8 flights with landings
-    let flights = 8;
-    let rise = (hc - 0.6) / flights as f32;
-    let run = 2.4;
-    let sw = 0.85;
-    for k in 0..flights {
-        let y0 = 0.6 + k as f32 * rise;
-        let dirz = if k % 2 == 0 { 1.0 } else { -1.0 };
-        let x = if k % 2 == 0 { 0.45 } else { -0.45 };
-        let z0 = -dirz * run * 0.5;
-        let nsteps = 11;
-        for s in 0..nsteps {
-            let t = (s as f32 + 0.5) / nsteps as f32;
-            f.bx(b, x, y0 + rise * t, z0 + dirz * run * t, sw * 0.5, 0.03, 0.13, &deck, 0);
-        }
-        for sx in [-1.0f32, 1.0] {
-            let xs = x + sx * (sw * 0.5 + 0.03);
-            b.beam(f.p(xs, y0 - 0.1, z0), f.p(xs, y0 + rise - 0.1, z0 + dirz * run), 0.05, 0.22, &brace);
-        }
-        // handrail on the outer side
-        let xs = x + (if k % 2 == 0 { 1.0 } else { -1.0 }) * (sw * 0.5 + 0.05);
-        b.beam(f.p(xs, y0 + 0.9, z0), f.p(xs, y0 + rise + 0.9, z0 + dirz * run), 0.05, 0.06, &brace);
-        b.beam(f.p(xs, y0, z0), f.p(xs, y0 + 0.95, z0), 0.05, 0.05, &brace);
-        // landing at the top of the flight
-        let zl = z0 + dirz * (run + 0.45);
-        f.bx(b, 0.0, y0 + rise - 0.05, zl, 0.95, 0.05, 0.45, &deck, 0);
-        for sx in [-0.9f32, 0.9] {
-            f.bx(b, sx, (y0 + rise) * 0.5, zl, 0.06, (y0 + rise) * 0.5, 0.06, &brace, 1);
-        }
-    }
-    // cabin platform + catwalk
-    let pd = 2.7;
-    f.bx(b, 0.0, hc + 0.1, 0.0, pd, 0.1, pd, &deck, 0);
-    for sx in [-1.0f32, 1.0] {
-        b.beam(f.p(sx * pd, hc - 0.3, -pd), f.p(sx * pd, hc - 0.3, pd), 0.15, 0.2, &brace);
-        b.beam(f.p(-pd, hc - 0.3, sx * pd), f.p(pd, hc - 0.3, sx * pd), 0.15, 0.2, &brace);
-    }
-    let yrail = hc + 0.2;
-    for k in 0..4 {
-        let (ax, az) = cs[k];
-        let (bx, bz) = cs[(k + 1) % 4];
-        let pa = f.p(ax * (pd - 0.05), yrail, az * (pd - 0.05));
-        let pb = f.p(bx * (pd - 0.05), yrail, bz * (pd - 0.05));
-        for t in 0..5 {
-            let q = pa.lerp(pb, t as f32 / 5.0);
-            b.fbox(q + Vec3::Y * 0.5, f.x, Vec3::Y, f.z, Vec3::new(0.05, 0.5, 0.05), &brace, 1, 0);
-        }
-        b.beam(pa + Vec3::Y * 1.0, pb + Vec3::Y * 1.0, 0.08, 0.07, &brace);
-        b.beam(pa + Vec3::Y * 0.5, pb + Vec3::Y * 0.5, 0.05, 0.05, &brace);
-    }
-    // cabin
-    let cw = 1.9;
-    let yb = hc + 0.2;
-    let wall = painted([0.32, 0.24, 0.16]);
-    for k in 0..4 {
-        let (ax, az) = cs[k];
-        let (bx, bz) = cs[(k + 1) % 4];
-        let pa = f.p(ax * cw, yb, az * cw);
-        let pb = f.p(bx * cw, yb, bz * cw);
-        let out = f.d((ax + bx) * 0.5, 0.0, (az + bz) * 0.5).normalize();
-        b.quadm([pa, pb, pb + Vec3::Y * 1.0, pa + Vec3::Y * 1.0], &wall, [0.8, 0.8, 1.0, 1.0], Some(out));
-        b.quadm([pa + Vec3::Y * 2.15, pb + Vec3::Y * 2.15, pb + Vec3::Y * 2.5, pa + Vec3::Y * 2.5], &wall, [1.0, 1.0, 0.6, 0.6], Some(out));
-        let g = Paint::new(mat::GLASS_DARK, [0.6, 0.65, 0.7]);
-        b.quadm([pa + Vec3::Y * 1.0, pb + Vec3::Y * 1.0, pb + Vec3::Y * 2.15, pa + Vec3::Y * 2.15], &g, [1.0; 4], Some(out));
-        for t in 0..=3 {
-            let q = pa.lerp(pb, t as f32 / 3.0) + out * 0.03;
-            b.fbox(q + Vec3::Y * 1.575, out.cross(Vec3::Y).normalize(), Vec3::Y, -out, Vec3::new(0.05, 0.6, 0.04), &painted(pal::TRIM_WHITE), 0, 0);
-        }
-        b.beam(pa + out * 0.06 + Vec3::Y * 1.0, pb + out * 0.06 + Vec3::Y * 1.0, 0.12, 0.06, &painted(pal::TRIM_WHITE));
-        let _ = (bx, bz);
-    }
-    // pyramid roof
-    let roof = metal([0.18, 0.3, 0.22]).aux(1.0);
-    let ry = yb + 2.5;
-    let ro = cw + 0.55;
-    let apex = f.p(0.0, ry + 1.7, 0.0);
-    for k in 0..4 {
-        let (ax, az) = cs[k];
-        let (bx, bz) = cs[(k + 1) % 4];
-        let pa = f.p(ax * ro, ry - 0.25, az * ro);
-        let pb = f.p(bx * ro, ry - 0.25, bz * ro);
-        let up = Vec3::Y * 0.1;
-        b.tri([pa + up, pb + up, apex + up], [Vec2::ZERO, Vec2::new(2.0 * ro, 0.0), Vec2::new(ro, 2.4)], &roof, [1.0; 3], Some(Vec3::Y));
-        b.tri([pa, pb, apex], [Vec2::ZERO, Vec2::new(2.0 * ro, 0.0), Vec2::new(ro, 2.4)], &wall, [0.5; 3], Some(-Vec3::Y));
-        b.quadm([pa, pb, pb + up, pa + up], &wall, [0.8; 4], Some(f.d((ax + bx) * 0.5, 0.0, (az + bz) * 0.5)));
-    }
-    b.cyl(apex, apex + Vec3::Y * 1.4, 0.025, 4, &metal([0.6, 0.45, 0.25]), false);
-    b.lathe(apex + Vec3::Y * 0.05, Vec3::Y, &[(0.0, 0.0), (0.12, 0.0), (0.12, 0.2), (0.0, 0.25)], 6, &roof, false, false);
-    b.gy = f32::NEG_INFINITY;
+    let (reach, yaw) = (3.6f32, 0.35f32);
+    let f = Fr::new(Vec3::new(lay.lookout.x, 0.0, lay.lookout.z), yaw);
+    let feet = [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    let ground = feet.map(|(x, z)| { let p = f.p(x * reach, 0.0, z * reach); lay.h(p.x, p.z) });
+    let low = ground.iter().copied().fold(f32::MAX, f32::min);
+    let own: Vec<(&str, f32)> = ["foot1", "foot2", "foot3", "foot4"].into_iter().zip(ground.map(|g| g - low)).collect();
+    crate::riviera::place_with(&mut b.m, &mut Mesh::new(), "lookout", &own, f.o.with_y(low), yaw);
+    b.st.foundations.push((feet.iter().map(|(x, z)| v2(f.p(x * (reach + 0.5), 0.0, z * (reach + 0.5)))).collect(), low - 0.6));
 }
 
 // ============================================================================
 // Weather spire
 // ============================================================================
 
+/// Its pipes stand on a plinth of 3.5 m; `play::world` holds people off it.
 fn spire(b: &mut B, lay: &Layout) {
-    let base = lay.spire;
-    let h = 35.0;
-    let rb = 2.4;
-    let rt = 0.5;
-    let legs = 3;
-    let leg_pt = |k: usize, y: f32| {
-        let a = FRAC_PI_2 + k as f32 / legs as f32 * TAU;
-        let r = lerp(rb, rt, y / h);
-        Vec3::new(base.x + a.cos() * r, 0.0, base.z + a.sin() * r)
-    };
-    let mut gy = f32::MAX;
-    for k in 0..legs {
-        let p = leg_pt(k, 0.0);
-        gy = gy.min(lay.h(p.x, p.z));
-    }
-    b.gy = gy;
-    let red = metal([0.55, 0.06, 0.04]);
-    let white = metal([0.8, 0.8, 0.78]);
-    let galv = metal([0.6, 0.62, 0.62]);
-    // footings
-    for k in 0..legs {
-        let p = leg_pt(k, 0.0);
-        let g = lay.h(p.x, p.z);
-        b.fbox(Vec3::new(p.x, (g - 0.8 + gy + 0.5) * 0.5, p.z), Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(0.55, (gy + 0.5 - g + 0.8) * 0.5, 0.55), &concrete([0.6, 0.6, 0.58]), 1, 0);
-    }
-    b.st.foundations.push(((0..legs).map(|k| { let p = leg_pt(k, 0.0); Vec2::new(p.x, p.z) }).collect(), gy - 0.8));
-    let at = |k: usize, y: f32| {
-        let p = leg_pt(k, y);
-        Vec3::new(p.x, gy + 0.5 + y, p.z)
-    };
-    let step = 2.5;
-    let n = (h / step) as usize;
-    for i in 0..n {
-        let y0 = i as f32 * step;
-        let y1 = y0 + step;
-        let pa = if (i / 2) % 2 == 0 { &red } else { &white };
-        for k in 0..legs {
-            let kn = (k + 1) % legs;
-            b.cyl(at(k, y0), at(k, y1), 0.08, 6, pa, false);
-            b.cyl(at(k, y1), at(kn, y1), 0.035, 4, pa, false);
-            if i % 2 == 0 {
-                b.cyl(at(k, y0), at(kn, y1), 0.03, 4, pa, false);
-            } else {
-                b.cyl(at(kn, y0), at(k, y1), 0.03, 4, pa, false);
-            }
-        }
-    }
-    // climbing ladder on one leg
-    let lp0 = at(0, 0.0);
-    let lp1 = at(0, h);
-    b.cyl(lp0 + Vec3::Y * 0.3, lp1, 0.02, 4, &galv, false);
-    // top mast with anemometer, vane and the red light
-    let top = Vec3::new(base.x, gy + 0.5 + h, base.z);
-    b.cyl(top, top + Vec3::Y * 3.0, 0.06, 6, &galv, false);
-    let am = top + Vec3::Y * 2.6;
-    for k in 0..3 {
-        let a = k as f32 / 3.0 * TAU;
-        let d = Vec3::new(a.cos(), 0.0, a.sin());
-        b.cyl(am, am + d * 0.38, 0.012, 4, &galv, false);
-        let cup = am + d * 0.38;
-        let tang = Vec3::new(-d.z, 0.0, d.x);
-        b.lathe(cup, tang, &[(0.0, -0.05), (0.06, -0.03), (0.075, 0.03), (0.0, 0.0)], 8, &white, true, false);
-    }
-    b.lathe(am + Vec3::Y * 0.02, Vec3::Y, &[(0.0, 0.0), (0.05, 0.0), (0.05, 0.08), (0.0, 0.1)], 6, &galv, false, false);
-    let vane = top + Vec3::Y * 2.1;
-    b.beam(vane - Vec3::X * 0.4, vane + Vec3::X * 0.6, 0.02, 0.02, &galv);
-    b.quadm([vane + Vec3::new(0.4, -0.12, 0.0), vane + Vec3::new(0.62, -0.12, 0.0), vane + Vec3::new(0.62, 0.14, 0.0), vane + Vec3::new(0.4, 0.06, 0.0)], &white, [1.0; 4], Some(Vec3::Z));
-    b.quadm([vane + Vec3::new(0.4, -0.12, 0.0), vane + Vec3::new(0.62, -0.12, 0.0), vane + Vec3::new(0.62, 0.14, 0.0), vane + Vec3::new(0.4, 0.06, 0.0)], &white, [1.0; 4], Some(-Vec3::Z));
-    let light = top + Vec3::Y * 3.05;
-    b.lathe(light, Vec3::Y, &[(0.0, 0.0), (0.1, 0.0), (0.12, 0.1), (0.08, 0.2), (0.0, 0.22)], 8, &emissive([14.0, 0.6, 0.3]), true, false);
-    for k in [0usize, 1, 2] {
-        let p = at(k, 18.0);
-        let d = (p - Vec3::new(base.x, p.y, base.z)).normalize() * 0.12;
-        b.lathe(p + d, Vec3::Y, &[(0.0, -0.06), (0.08, -0.04), (0.08, 0.06), (0.0, 0.1)], 6, &emissive([10.0, 0.5, 0.2]), true, false);
-    }
-    // dish antennas
-    for (k, y, az) in [(1usize, 22.0f32, 0.9f32), (2, 16.0, -1.4), (0, 26.0, 2.6)] {
-        let p = at(k, y);
-        let out = Vec3::new(az.cos(), 0.0, az.sin());
-        let mount = p + out * 0.6;
-        b.cyl(p, mount, 0.05, 6, &galv, false);
-        let r = if k == 2 { 0.9 } else { 0.6 };
-        b.lathe(mount, out, &[(0.0, -0.03), (r * 0.5, 0.0), (r, r * 0.22), (r * 1.02, r * 0.27), (r * 0.5, r * 0.07), (0.0, 0.03)], 16, &white, true, false);
-        b.cyl(mount, mount + out * r * 0.7, 0.025, 4, &galv, false);
-        b.lathe(mount + out * r * 0.7, out, &[(0.0, 0.0), (0.06, 0.0), (0.06, 0.12), (0.0, 0.12)], 6, &metal([0.2, 0.2, 0.2]), false, false);
-    }
-    // equipment hut
-    let hf = Fr::new(Vec3::new(base.x, 0.0, base.z), 0.4);
-    let hc = hf.p(0.0, 0.0, 6.5);
-    let mut hg = f32::MAX;
-    let mut hgmax = f32::MIN;
-    for (x, z) in [(-2.2f32, -1.7f32), (2.2, -1.7), (2.2, 1.7), (-2.2, 1.7)] {
-        let p = hf.p(x, 0.0, 6.5 + z);
-        hg = hg.min(lay.h(p.x, p.z));
-        hgmax = hgmax.max(lay.h(p.x, p.z));
-    }
-    b.gy = hg;
-    let ff = Fr::new(Vec3::new(hc.x, hgmax + 0.2, hc.z), 0.4);
-    ff.bmm(b, Vec3::new(-2.05, hg - 0.4 - ff.o.y, -1.55), Vec3::new(2.05, 0.0, 1.55), &concrete([0.5, 0.5, 0.48]), 1);
-    b.st.foundations.push(([(-2.05f32, -1.55f32), (2.05, -1.55), (2.05, 1.55), (-2.05, 1.55)].iter().map(|(x, z)| v2(ff.p(*x, 0.0, *z))).collect(), hg - 0.4));
-    ff.bmm(b, Vec3::new(-2.0, 0.0, -1.5), Vec3::new(2.0, 2.6, 1.5), &concrete([0.66, 0.65, 0.62]), 1);
-    ff.bmm(b, Vec3::new(-2.15, 2.6, -1.65), Vec3::new(2.15, 2.8, 1.65), &concrete([0.55, 0.55, 0.53]), 0);
-    ff.bmm(b, Vec3::new(-0.5, 0.05, 1.5), Vec3::new(0.5, 2.15, 1.56), &metal([0.4, 0.45, 0.45]), 1);
-    ff.bmm(b, Vec3::new(0.6, 1.6, 1.5), Vec3::new(1.4, 2.2, 1.6), &metal([0.2, 0.2, 0.2]), 0);
-    ff.bx(b, 0.0, 2.45, 1.62, 0.12, 0.08, 0.04, &emissive([4.0, 3.5, 2.5]), 0);
-    ff.bmm(b, Vec3::new(2.0, 0.3, -0.6), Vec3::new(2.7, 1.1, 0.6), &metal([0.75, 0.76, 0.74]), 1);
-    for k in 0..4 {
-        ff.bmm(b, Vec3::new(2.71, 0.4 + k as f32 * 0.17, -0.5), Vec3::new(2.73, 0.48 + k as f32 * 0.17, 0.5), &metal([0.1, 0.1, 0.1]), 0);
-    }
-    // cable tray to the tower
-    let tray0 = ff.p(0.0, 2.3, -1.5);
-    let tray1 = at(2, 2.3).lerp(at(1, 2.3), 0.5);
-    b.beam(tray0, tray1, 0.3, 0.08, &galv);
-    let mid = tray0.lerp(tray1, 0.5);
-    let g = lay.h(mid.x, mid.z);
-    b.cyl(Vec3::new(mid.x, g - 0.3, mid.z), mid, 0.05, 6, &galv, false);
-    b.gy = f32::NEG_INFINITY;
+    let c = v2(lay.spire);
+    let ring = |r: f32| (0..12).map(move |k| c + Vec2::from_angle(k as f32 * TAU / 12.0) * r);
+    let (lo, hi) = ring(3.6).map(|p| lay.h(p.x, p.y)).fold((f32::MAX, f32::MIN), |a, h| (a.0.min(h), a.1.max(h)));
+    let base = Vec3::new(c.x, hi, c.y);
+    crate::riviera::place_with(&mut b.m, &mut b.g, "mast", &[("sunk", (hi - lo + 0.5).clamp(0.1, 8.0))], base, 0.4);
+    b.st.foundations.push((ring(3.6).collect(), lo - 0.5));
+    // the weather keeper's hut
+    use crate::town::{DistrictLot, HouseVariant};
+    let fwd = Vec2::new(0.4f32.sin(), 0.4f32.cos());
+    let lot = DistrictLot { c: c + fwd * 9.6, fwd, w: 5.6, d: 5.0, floors: 1, seed: 0x3E47, var: HouseVariant::Harbour };
+    let hut = crate::town::build_district(lay, &[lot], &[]);
+    b.st.foundations.extend(hut.foundations);
+    b.life.extend(hut.life);
+    b.m.append(&hut.content.opaque, bevy_math::Mat4::IDENTITY);
+    b.g.append(&hut.content.glass, bevy_math::Mat4::IDENTITY);
+    b.extra.extend(hut.content.instanced);
 }
 
 // ============================================================================
