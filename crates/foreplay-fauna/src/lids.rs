@@ -950,8 +950,8 @@ impl Plan {
             // Half shut: both lids cut the iris, and the corner at the nose
             // hangs low.
             (_, "red fox") => Slit {
-                up: 0.38,
-                low: 0.41,
+                up: 0.46,
+                low: 0.45,
                 ends: [1.38, 1.14],
                 level: 0.50,
                 dark: [0.33, 0.52, 0.40],

@@ -1,10 +1,12 @@
 //! The red fox: forty centimetres at the shoulder, ears as tall as its muzzle is
 //! long, and a brush that weighs more than it seems.
 
+use crate::coat::Skin;
 use crate::paws::{On, Paw, Row, Sheet, Skull};
 use crate::plan::{Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
+use bevy_math::Vec3;
 
 /// The head, in the millimetres of a wolf's skull, which its own has 0.6 of:
 /// solved from six photographs (`tools/marks/fox.json`). The eyes stand a tenth
@@ -19,12 +21,15 @@ pub(crate) const SKULL: Skull = Skull {
     // The brain case under the temple muscles, and the crest along it.
     (Mid(HEAD), [0.0, -215.0, 66.0], [0.0, -165.0, 70.0], 38.0, 36.0, 1.22, 30.0),
     (Mid(HEAD), [0.0, -226.0, 101.0], [0.0, -168.0, 91.0], 22.0, 20.0, 2.00, 26.0),
-    // The forehead, broad and a little hollow along the middle, and the brows
-    // that stand out over the eyes.
-    (Mid(HEAD), [0.0, -166.0, 82.0], [0.0, -134.0, 67.0], 27.0, 21.0, 1.55, 26.0),
+    // The forehead with its fur, which rises steeply from the stop (three
+    // photographs from the side agree to 6 mm), and the brows over the eyes.
+    (Mid(HEAD), [0.0, -160.0, 100.0], [0.0, -124.0, 83.0], 27.0, 20.0, 1.55, 26.0),
     (Side(HEAD), [22.2, -125.0, 75.0], [47.0, -148.0, 81.5], 8.8, 11.4, 1.00, 20.0),
     // The bridge of the muzzle: flat on top, from the stop to the nose.
-    (Mid(HEAD), [0.0, -126.0, 58.0], [0.0, -20.0, 28.0], 18.0, 13.0, 1.40, 14.0),
+    (Mid(HEAD), [0.0, -122.0, 65.0], [0.0, -66.0, 45.0], 17.0, 14.6, 1.40, 16.0),
+    (Mid(HEAD), [0.0, -66.0, 45.0], [0.0, -20.0, 28.5], 14.6, 13.0, 1.40, 3.0),
+    // The stop, filled with short fur.
+    (Mid(HEAD), [0.0, -124.0, 80.0], [0.0, -97.0, 63.0], 18.0, 11.0, 1.50, 18.0),
     // The upper jaw, deep and blunt, that widens under the eyes.
     (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 29.0, 22.0, 1.16, 14.0),
     // Lips that hang a little, full where the whiskers grow.
@@ -33,7 +38,7 @@ pub(crate) const SKULL: Skull = Skull {
     // The loose fold of the upper lip before the corner of the mouth.
     (Side(HEAD), [24.8, -66.0, -5.0], [29.6, -92.0, -4.6], 10.8, 9.2, 1.00, 9.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -23.0, -8.9], [0.0, -92.0, -15.8], 8.6, 13.0, 1.40, 5.0),
+    (Mid(HEAD), [0.0, -23.0, -8.9], [0.0, -92.0, -16.6], 8.8, 14.0, 1.40, 5.0),
     (Side(HEAD), [16.0, -84.0, -13.2], [38.0, -152.0, -14.0], 10.3, 22.0, 1.00, 22.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
@@ -47,7 +52,7 @@ pub(crate) const SKULL: Skull = Skull {
     (Side(HEAD), [68.0, -180.0, 26.0], [90.0, -224.0, 18.0], 33.0, 46.0, 1.00, 26.0),
     (Side(HEAD), [56.0, -172.0, -6.0], [78.0, -222.0, -12.0], 28.0, 44.0, 1.00, 26.0),
     // The crown between the ears is one high cushion of fur.
-    (Mid(HEAD), [0.0, -205.0, 108.0], [0.0, -262.0, 118.0], 25.0, 32.0, 2.00, 30.0),
+    (Mid(HEAD), [0.0, -196.0, 114.0], [0.0, -262.0, 118.0], 27.0, 32.0, 2.00, 30.0),
     // Between cheek and ear, so that the ear grows out of the fur.
     (Side(HEAD), [72.0, -226.0, 50.0], [82.0, -252.0, 82.0], 36.0, 26.0, 1.00, 26.0),
     (Mid(HEAD), [0.0, -120.0, -19.1], [0.0, -178.0, -36.0], 16.1, 36.0, 1.00, 26.0),
@@ -153,5 +158,10 @@ impl Plan {
         // On the watch it stands with a high neck.
         fox.high = [-0.37, -0.07, 0.66];
         fox
+    }
+
+    /// The share of hairs with pale tips at a place on the head, 0 to 1.
+    pub fn frosted(&self, at: Vec3) -> f32 {
+        Skin::fox_frost(SKULL.mm(at / self.skin.size))
     }
 }

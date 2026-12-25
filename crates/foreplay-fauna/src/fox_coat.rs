@@ -39,20 +39,22 @@ pub(crate) fn stroke(m: Vec3, line: &[[f32; 4]]) -> f32 {
         .fold(f32::MAX, f32::min)
 }
 
-/// The upper edge of the white: up from the lip, highest under the eye, and
-/// down over the cheek.
-const EDGE: [[f32; 2]; 11] = [
+/// The upper edge of the white: up from the lip, highest under the eye, level
+/// to the back of the cheek and then steeply down to the throat. The mean of
+/// three photographs from the side.
+const EDGE: [[f32; 2]; 12] = [
     [-6.0, 28.0],
-    [-30.0, 20.0],
-    [-48.0, 14.0],
-    [-78.0, 17.0],
-    [-95.0, 20.0],
-    [-110.0, 27.0],
-    [-125.0, 33.0],
-    [-134.0, 26.0],
-    [-154.0, 0.0],
-    [-193.0, -34.0],
-    [-298.0, -105.0],
+    [-30.0, 24.0],
+    [-48.0, 21.0],
+    [-78.0, 15.0],
+    [-98.0, 20.0],
+    [-124.0, 27.0],
+    [-150.0, 23.0],
+    [-190.0, 20.0],
+    [-212.0, 14.0],
+    [-234.0, -4.0],
+    [-252.0, -34.0],
+    [-275.0, -90.0],
 ];
 
 impl Skin {
@@ -71,8 +73,10 @@ impl Skin {
             ],
             m.y,
         );
+        // Its wings are broader further back.
+        let half = half + 1.5 * smooth(-8.0, -15.0, m.z);
         let x = m.x.abs() + p.w * 0.4;
-        (half - x).min(m.z + 14.5 - 5.0 * (x / 18.0).powi(2))
+        (half - x).min(m.z + 19.0 - 3.0 * (x / 18.0).powi(2))
     }
 
     /// Orange over a white throat and tail tip, black stockings and ears.
@@ -142,10 +146,11 @@ impl Skin {
         }
         if p.on == bone::HEAD {
             c = self.fox_face(p, m);
-            Self::lips(&mut c, p, m);
-            hair = self.face_hair(p, m) * (0.35 + 0.65 * smooth(0.0, -5.0, bare));
+            let (lip, line) = Self::fox_lip(m);
+            Self::lips_at(&mut c, p, m, lip);
+            hair = self.face_fur(p, m, lip, line) * (0.35 + 0.65 * smooth(0.0, -5.0, bare));
             // The cheek hangs over the ruff without a step.
-            hair += 0.016
+            hair += 0.008
                 * smooth(-178.0, -215.0, m.z)
                 * smooth(70.0, 100.0, m.x)
                 * smooth(70.0, 30.0, m.y);
@@ -160,6 +165,26 @@ impl Skin {
         }
     }
 
+    /// How far a place is from the edge of the lips and how broad that is, and
+    /// how high the edge runs there: a thin line that rises to its corner under
+    /// the eye.
+    fn fox_lip(m: Vec3) -> ((f32, f32), f32) {
+        const LINE: [[f32; 2]; 8] = [
+            [-12.0, -8.0],
+            [-20.0, -8.0],
+            [-30.0, -11.5],
+            [-45.0, -15.5],
+            [-72.0, -16.5],
+            [-95.0, -13.5],
+            [-118.0, -11.0],
+            [-130.0, -10.5],
+        ];
+        let line = along(&LINE, m.z);
+        let past = (-124.0 - m.z).max(0.0) + (m.z + 12.0).max(0.0);
+        let wide = 1.1 + 1.2 * smooth(-50.0, -84.0, m.z) - 0.9 * smooth(-98.0, -124.0, m.z);
+        (((m.y - line).abs().hypot(past), wide), line)
+    }
+
     fn fox_face(&self, p: &Place, m: Vec3) -> Vec3 {
         let pepper = self.pepper(p.q);
         let w = p.w * 4.0;
@@ -167,6 +192,12 @@ impl Skin {
         let torn = noise(p.q * vec3(120.0, 120.0, 60.0), self.seed + 23);
         // Clear orange outside, tan with pale hairs in the middle.
         let mut c = ORANGE * (1.0 + p.mottle);
+        // Russet towards the neck.
+        blend(
+            &mut c,
+            vec3(0.470, 0.158, 0.044),
+            smooth(-185.0, -240.0, m.z) * 0.70,
+        );
         let middle = smooth(104.0, 70.0, m.x + 2.0 * w);
         blend(&mut c, vec3(0.300, 0.098, 0.030), middle);
         let top = smooth(-110.0, -150.0, m.z) * smooth(66.0, 84.0, m.y);
@@ -258,14 +289,14 @@ impl Skin {
         );
         blend(
             &mut c,
-            vec3(0.014, 0.006, 0.004),
-            smooth(2.6, 0.0, smudge + 1.0 * torn + 0.9 * pepper) * 0.90,
+            vec3(0.050, 0.020, 0.010),
+            smooth(2.6, 0.0, smudge + 1.0 * torn + 1.4 * pepper) * 0.78,
         );
         // White lips, chin and cheeks.
         let low = smooth(
             6.0,
             -6.0,
-            m.y - along(&EDGE, m.z) + w + 5.0 * torn + 5.0 * pepper,
+            m.y - along(&EDGE, m.z) + w + 7.0 * torn + 5.0 * pepper,
         );
         blend(&mut c, WHITE, low * 0.97);
         // The dark stroke from under the eye to the black where the whiskers grow.
@@ -292,10 +323,21 @@ impl Skin {
         );
         blend(
             &mut c,
-            BLACK * 0.4,
-            smooth(2.2, 0.1, patch + 0.8 * torn + 0.8 * pepper) * 0.92,
+            BLACK * 0.6,
+            smooth(2.4, 0.0, patch + 0.9 * torn + 1.8 * pepper) * 0.80,
         );
         c
+    }
+
+    /// How many of the hairs at `m` have pale tips: on the temples and the
+    /// cheek behind the eye, fewer up the forehead.
+    pub(crate) fn fox_frost(m: Vec3) -> f32 {
+        let from = m.distance(vec3(40.0, 65.0, -134.0));
+        smooth(20.0, 34.0, from)
+            * smooth(-112.0, -140.0, m.z)
+            * smooth(-275.0, -215.0, m.z)
+            * smooth(14.0, 40.0, m.y)
+            * (0.40 + 0.60 * smooth(16.0, 46.0, m.x.abs()))
     }
 
     /// Buff inside, with cream hair that fans out from the inner edge over a

@@ -601,11 +601,12 @@ impl Plan {
                     if self.masked().is_some() { 0.16 } else { 0.30 },
                 )
             } else if self.name == "red fox" {
-                // They leave the lip a little upwards, and hang at the end.
+                // Long and nearly straight, swept back along the cheek.
+                let back = 0.10 - 0.95 * col - 0.35 * own(2);
                 (
-                    (way + Vec3::Y * (0.05 + 0.16 * own(3))).normalize(),
-                    far * (0.6 + 0.5 * own(3)),
-                    0.34,
+                    vec3(s * (0.75 + 0.25 * own(1)), 0.10 * row + 0.16 * own(3) - 0.04, back).normalize(),
+                    far * (0.75 + 0.55 * own(3)),
+                    0.20,
                 )
             } else {
                 (way, far, 0.16)
