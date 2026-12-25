@@ -301,13 +301,13 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" => (0.70, 0.60),
+            "grey wolf" | "male grey wolf" => (0.70, 0.60),
             "lynx" => (0.66, 0.50),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
         let (full, thin) = match self.name {
-            "grey wolf" => (1.0, 0.0018),
+            "grey wolf" | "male grey wolf" => (1.0, 0.0018),
             "lynx" => (0.85, 0.0018),
             _ => (0.92, 0.0068),
         };
@@ -521,7 +521,7 @@ impl Plan {
         // One that listens turns them to the front.
         let (out, own) = match self.name {
             // A wolf's is a triangle, broadest at its root.
-            "grey wolf" => (0.30, Some((0.45, 0.28))),
+            "grey wolf" | "male grey wolf" => (0.30, Some((0.45, 0.28))),
             "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
@@ -529,6 +529,8 @@ impl Plan {
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
             "red squirrel" => (1.0, None),
+            // Nearly a disc.
+            "house mouse" => (0.60, Some((0.50, 0.20))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
             _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),
