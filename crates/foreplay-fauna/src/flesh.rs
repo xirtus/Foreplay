@@ -386,7 +386,7 @@ impl Plan {
     /// Whether the skin runs over all its soft parts without a line: on short
     /// hair every step shows.
     fn even(&self) -> bool {
-        self.skin.stock.is_some() || self.equine()
+        self.skin.stock.is_some() || self.equine() || self.sight == foreplay_eyes::AnimalEye::Camel
     }
 
     /// Bones, colour and hair for a point on the skin.
