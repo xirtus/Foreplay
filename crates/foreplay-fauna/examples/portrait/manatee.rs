@@ -35,6 +35,9 @@ pub fn build(open: u8, near: bool, rng: &mut Rng) -> Vec<Tri> {
     let swim = swim();
     if open == 0 {
         skin(&mut tris, swim, near, rng);
+    } else {
+        crate::manatee_inside::build(&mut tris, swim, open > 1);
+        return tris;
     }
     let [_, _, gaze] = SIGHT.axes();
     for s in [1.0f32, -1.0] {
@@ -55,7 +58,13 @@ pub fn build(open: u8, near: bool, rng: &mut Rng) -> Vec<Tri> {
 /// The hide in patches: finest round the eyes, then the head, then the thin
 /// flippers and tail, then the rest.
 fn skin(tris: &mut Vec<Tri>, swim: Swim, near: bool, rng: &mut Rng) {
-    let k = if near { 0.62 } else { 1.0 };
+    let k = if std::env::var_os("DRAFT").is_some() {
+        2.0
+    } else if near {
+        0.62
+    } else {
+        1.0
+    };
     let (fine, mid, wide) = (0.9 * k, 2.2 * k, 0.0019);
     let mine = |q: Vec3| far(unhead(q)) * LONG;
     let eye_box = vec3(27.0, 24.0, 24.0);
@@ -176,11 +185,11 @@ fn hairs(all: &[[Corner; 3]], tris: &mut Vec<Tri>, swim: Swim, rng: &mut Rng) {
             let q = head(c[0].p);
             let lip = if q.length() < 300.0 { c[0].uv.x } else { 0.0 };
             let long = (if lip > 0.3 {
-                5.0 + 15.0 * rng.next().powi(2)
+                3.0 + 9.0 * rng.next().powi(2)
             } else {
                 7.0 + 9.0 * rng.next()
             }) / LONG;
-            let thick = (if lip > 0.3 { 0.34 } else { 0.13 }) / LONG;
+            let thick = (if lip > 0.3 { 0.26 } else { 0.13 }) / LONG;
             let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
             let way = (c[0].n + own * 0.9 + vec3(0.25, -0.15, 0.0)).normalize();
             let sag = vec3(0.25, -0.35, 0.0) * long;
@@ -213,15 +222,15 @@ fn grain(p: Vec3, lip: f32) -> f32 {
     let q = p * LONG;
     let mut h = 0.0;
     if lip > 0.02 {
-        let w = q / 6.6 + 0.35 * flow(q / 21.0);
+        let w = q / 4.8 + 0.35 * flow(q / 21.0);
         let e = pebbles(w);
-        h += lip * (1.25 * smooth(0.0, 0.34, e.y) + 0.35 * smooth(0.6, 0.0, e.x));
+        h += lip * (0.36 * smooth(0.0, 0.34, e.y) + 0.22 * smooth(0.6, 0.0, e.x));
     }
     if lip < 0.98 {
         let bent = q + 5.0 * flow(q / 26.0);
         let e = pebbles(bent * vec3(0.17, 0.095, 0.095));
         let f = pebbles(bent * vec3(0.36, 0.25, 0.25) + 7.0);
-        h += (1.0 - lip) * (0.50 * smooth(0.0, 0.16, e.y) + 0.24 * smooth(0.0, 0.20, f.y));
+        h += (1.0 - lip) * (0.13 * smooth(0.0, 0.16, e.y) + 0.09 * smooth(0.0, 0.20, f.y));
     }
     h
 }
@@ -253,7 +262,7 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             // Seen from far off the grain runs together.
             let clear = smooth(0.0022, 0.0005, fine);
             let mut n = c.n;
-            let mut dip = 0.75;
+            let mut dip = 0.45;
             if clear > 0.0 {
                 let e = 0.35 / LONG;
                 let h = grain(c.p, c.uv.x);
@@ -267,9 +276,9 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
                 dip = dip + (h - dip) * clear;
             }
             n = (n + 0.05 * flow(c.p * 1500.0) * clear).normalize();
-            let groove = smooth(0.0, 0.75, dip);
+            let groove = smooth(0.0, 0.40, dip);
             let speck = 1.0 + 0.10 * noise(c.p * 900.0) * clear;
-            let colour = c.colour * (0.62 + 0.42 * groove) * speck * net;
+            let colour = c.colour * (0.80 + 0.22 * groove) * speck * net;
             make(colour, 0.46 + 0.4 * c.uv.y, 0.032 * (1.0 - c.uv.y), n)
         }
         HAIR => Some(Matter {

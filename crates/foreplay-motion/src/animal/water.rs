@@ -254,6 +254,38 @@ pub const BELUGA: Way = Way {
     ..BOTTLENOSE
 };
 
+/// A Florida manatee, by Kojeszewski and Fish 2007 (J. Exp. Biol. 210, 2411):
+/// 0.24 beats a second and 0.22 more for each metre a second, for one of 3.34
+/// m; its tail tip goes 0.21 of its length at every speed (0.33 at most), its
+/// snout 0.10, its eyes 0.04, its peduncle 0.10 and 100 degrees ahead of the
+/// tip; one wave is 0.9 of its length. In haste it beats 0.8 times a second at
+/// 5 m/s (Hartman 1979). How far the belly swings, and how it turns, is a guess.
+const MANATEE_LINE: &[Mark] = &[
+    (0.0, 0.48, 40.0),
+    (0.08, 0.19, 8.0),
+    (0.30, 0.24, -80.0),
+    (0.55, 0.32, 180.0),
+    (0.76, 0.48, 100.0),
+    (0.90, 0.78, 40.0),
+    (1.0, 1.0, 0.0),
+];
+
+pub const MANATEE: Way = Way {
+    beats: &[vec2(0.0, 0.24), vec2(0.33, 0.48), vec2(1.55, 0.80)],
+    strong: 1.4,
+    swing: [0.21, 0.33],
+    line: [MANATEE_LINE; 2],
+    feather: 0.45,
+    down: [0.30, 0.50],
+    curl: 0.10,
+    bank: 0.30,
+    supple: 0.9,
+    snap: 1.6,
+    quick: 3.0,
+    loose: None,
+    ..BOTTLENOSE
+};
+
 /// Tagged at 1.6 m/s; faster than that its rates are a guess between the orca
 /// and the blue whale.
 pub const SPERM_WHALE: Way = Way {

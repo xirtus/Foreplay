@@ -477,6 +477,19 @@ head bobs less and the shoulders sway more in a sad walk is not built yet. In th
 player follows Eris, and passers-by are in good spirits or down by how well their needs are met
 (`Stands::mood`). See it: `stumble_stills OUT Zuri kerb -1 1 0.1 480 600 40 90 0.85 0.52 4.2 1 0 1.35 sad`.
 
+### Which movement, and when
+
+`choice::Chooser` knows which kind of movement a body is in (walk, swim, use, play, dance, fight, fall)
+and when it goes over to another. What somebody wants comes from Eris or the player. What the body is
+in for comes first: off their feet, afloat, in danger. The rest is manners: a figure is danced to its
+end and a glass put back, up to a limit per kind (guesses, `Move::manners`). Kinds are never mixed.
+It answers `Stay`, `Finish` or `Begin(kind)`; the kind's own part does the rest.
+
+In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, and dancing. Set
+`Stands::music` (place, `beat::Beat`, `dance::Style`, when it began on `Stands::clock`) and two who want
+company come and dance on the next bar; clear it and they finish, bow and part. Nobody plays music in the
+town yet, so nobody dances there yet. The player still changes kind by the game's own modes.
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured

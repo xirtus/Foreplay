@@ -51,6 +51,9 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 
 impl Flesh {
     pub(crate) fn distance(&self, p: Vec3) -> f32 {
+        if self.wide < 0.0 {
+            return self.masked(p);
+        }
         let ab = self.b - self.a;
         let long = ab.length().max(1e-5);
         let x = (p - self.a).dot(ab) / long;
@@ -142,7 +145,7 @@ impl Net {
     pub(crate) fn sample(flesh: &[Flesh], hollows: &[Flesh], cell: f32) -> Self {
         let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
         for f in flesh {
-            let r = Vec3::splat(f.ra.max(f.rb) * f.wide.max(1.0) + cell * 3.0);
+            let r = Vec3::splat(f.span() + cell * 3.0);
             low = low.min(f.a.min(f.b) - r);
             high = high.max(f.a.max(f.b) + r);
         }
@@ -314,6 +317,7 @@ impl Plan {
         let (full, thin) = match self.name {
             "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => (1.0, 0.0018),
             "lynx" => (0.85, 0.0018),
+            "lion" => (0.95, 0.0022),
             // A pig shows none: only the line between them.
             "pig" => (0.80, 0.0018),
             _ => (0.92, 0.0068),
@@ -386,7 +390,7 @@ impl Plan {
     /// Whether the skin runs over all its soft parts without a line: on short
     /// hair every step shows.
     fn even(&self) -> bool {
-        self.skin.stock.is_some() || self.equine()
+        self.skin.stock.is_some() || self.equine() || self.sight == foreplay_eyes::AnimalEye::Camel
     }
 
     /// Bones, colour and hair for a point on the skin.
@@ -473,6 +477,13 @@ impl Plan {
             let under = smooth(0.02, -0.06, (pos - head.tail).dot(up) / long);
             let blunt = smooth(0.30, 0.75, normal.dot(ahead));
             way + up * way.length() * blunt * (0.5 - 1.6 * under)
+        } else {
+            way
+        };
+        let way = if let Some(who) = self.masked()
+            && (on.1 == bone::HEAD || matches!(who, crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Bobcat) && matches!(on.1, bone::NAPE | bone::NECK))
+        {
+            self.skin.head_hair(who, pos, &self.bones)
         } else {
             way
         };
@@ -576,8 +587,7 @@ impl Plan {
             "house mouse" => (0.60, Some((0.40, 0.22))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
-            _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),
-            _ if cat => (0.40, Some((0.20, 0.36))),
+            _ if cat => (0.18, None),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
@@ -619,6 +629,8 @@ impl Plan {
             (f, first, open, turn, line, across.z.signum())
         });
         let k_size = k;
+        // Measured on photographs: a round, shallow bowl that faces the front.
+        let bowl = self.masked().is_some();
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
                 let k = (u * 60.0).clamp(0.0, 59.999);
@@ -650,6 +662,20 @@ impl Plan {
                     }
                 }
                 return p;
+            }
+            if bowl {
+                let t = 1.0 - (1.0 - u).powf(1.7);
+                let round = if self.name == "bobcat" {
+                    // Drawn out to a point under the tuft.
+                    1.0 - ((t - 0.25) / 0.75).max(0.0).powf(1.7)
+                } else {
+                    (1.0 - ((t - 0.5) / 0.5).max(0.0).powi(2)).max(0.0).sqrt()
+                };
+                let half = self.ear[0] * tall * round * (0.80 + 0.20 * smooth(0.0, 0.5, t));
+                let deep = self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
+                // The outer edge turns in where it meets the head.
+                let turned = 0.5 * half * smooth(0.55, 1.0, v * side) * smooth(0.55, 0.15, t);
+                return b.head + up * tall * t + across * (v * half - side * turned) + open * (turned - deep - thick);
             }
             let below = (rooted - u * (1.0 + rooted)).max(0.0);
             let u = (u * (1.0 + rooted) - rooted).max(0.0);
@@ -714,8 +740,9 @@ impl Plan {
                 let v = s * 2.0 - 1.0;
                 let e = 0.01;
                 let pos = place(v, u, thick);
-                let du = place(v, (u + e).min(1.0), thick) - place(v, (u - e).max(0.0), thick);
-                let dv = place(v + e, u, thick) - place(v - e, u, thick);
+                let low = if bowl { u.min(0.985) } else { u };
+                let du = place(v, (low + e).min(1.0), thick) - place(v, (low - e).max(0.0), thick);
+                let dv = place(v + e, low, thick) - place(v - e, low, thick);
                 let n = du.cross(dv).normalize_or(-open) * if inside { -1.0 } else { 1.0 };
                 let u = u * (1.0 + rooted) - rooted;
                 let spot = self.skin.ear(-v * side, u, inside);
@@ -726,13 +753,23 @@ impl Plan {
                     rough: spot.rough,
                     hair: spot.hair,
                     grain: {
-                        // Long hair closes over the opening from both edges.
+                        // Long hair closes over the opening from both edges;
+                        // a cat's grows at the inner one and lies across it.
                         let over = if spot.hair > 0.02 * k { 2.2 } else { 1.0 };
                         let up = match &hung {
                             Some((_, first, _, turn, ..)) => turn(u) * *first,
                             None => up,
                         };
-                        lie(if inside { up - across * v * over } else { up }, n)
+                        let way = if !inside {
+                            up
+                        } else if bowl {
+                            // They fan out from the root, no two tufts alike.
+                            let own = noise(vec3(v * 3.0, u * 7.0, side), self.seed + 31);
+                            up * (0.55 + 0.9 * u + 1.1 * own) + across * side * (0.45 - 0.65 * v * side)
+                        } else {
+                            up - across * v * over
+                        };
+                        lie(way, n)
                     },
                     loose: 0.0,
                     bones: [id as u8, bone::HEAD as u8, 0, 0],

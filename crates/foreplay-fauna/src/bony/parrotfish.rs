@@ -9,7 +9,7 @@ use crate::swim::Stroke;
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 
-const TEAL: Vec3 = vec3(0.004, 0.165, 0.260);
+const TEAL: Vec3 = vec3(0.012, 0.175, 0.265);
 const PINK: Vec3 = vec3(0.640, 0.140, 0.175);
 const BLUE: Vec3 = vec3(0.006, 0.130, 0.660);
 
@@ -181,15 +181,15 @@ pub static BLUEBARRED: Plan = Plan {
         Fin {
             seat: Seat::Tail,
             rim: &[
-                [1.245, 0.098],
-                [1.190, 0.082],
-                [1.155, 0.058],
-                [1.135, 0.026],
-                [1.126, -0.010],
-                [1.128, -0.046],
-                [1.142, -0.080],
-                [1.170, -0.112],
-                [1.212, -0.136],
+                [1.290, 0.112],
+                [1.225, 0.090],
+                [1.180, 0.062],
+                [1.156, 0.026],
+                [1.146, -0.010],
+                [1.148, -0.046],
+                [1.166, -0.082],
+                [1.204, -0.118],
+                [1.262, -0.148],
             ],
             rays: 16.0,
             spines: 0.0,
@@ -381,7 +381,7 @@ fn paint(s: &Spot) -> Coat {
                 0.4 * smooth(0.16, 0.26, p.x + 0.03 * torn),
             );
         h.silver = 0.16 + 0.14 * smooth(-0.2, 0.6, soft_noise(p * 120.0));
-        let forehead = 0.066 + 0.30 * (p.x - 0.08) - 0.02 * smooth(0.10, 0.03, p.x);
+        let forehead = 0.052 + 0.34 * (p.x - 0.08) - 0.05 * smooth(0.12, 0.03, p.x);
         let teal = coat(TEAL * (1.0 + 0.18 * cloud));
         h = h.over(teal, smooth(-0.006, 0.012, p.y - forehead - 0.010 * cloud));
         // Snout and upper lip.

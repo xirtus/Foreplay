@@ -928,8 +928,16 @@ mod tests {
                 _ => false,
             }) else { continue };
             seen[usize::from(c.walkers[i].body.now() == Move::Play)] = true;
-            c.walkers[i].body.step(&Senses { danger: true, ..Senses::default() }, false, 0.0);
-            assert_eq!(c.walkers[i].body.now(), Move::Walk);
+            // Somebody bumps into them, hard.
+            let who = c.walkers[i].who;
+            c.stands.cast.get_mut(who).health -= 0.2;
+            let busy = |c: &Crowd| c.walkers[i].errand.is_some_and(|e| e.at_it.is_some()) || c.walkers[i].game.is_some_and(|g| g.at_it.is_some());
+            assert!(busy(&c));
+            let long = (0..300).take_while(|_| {
+                c.step(1.0 / 30.0, &world, &[]);
+                busy(&c)
+            });
+            assert!(long.count() < 60, "still at it");
         }
         assert_eq!(seen, [true; 2], "nobody at the bar or the ball");
     }

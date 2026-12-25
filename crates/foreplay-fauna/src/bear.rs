@@ -126,6 +126,8 @@ impl Plan {
                 paws: [paw(0.060, 0.150), paw(0.034, 0.138)],
                 flesh: FLESH,
                 head: SKULL.head(),
+                mask: None,
+                cuts: Vec::new(),
                 mouth: SKULL.at([0.0, -14.0, -12.0]),
                 nostril: (SKULL.at([14.5, 21.0, 58.0]), 0.0082),
                 lips: (
