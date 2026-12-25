@@ -17,6 +17,7 @@
     "cast::Cast::feels",
     "inner::Feels",
     "living::World::feels",
+    "living::World::made_up",
     "living::web::Web",
     "living::World::inhabit",
     "play::Play",
