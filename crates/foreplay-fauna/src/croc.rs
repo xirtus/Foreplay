@@ -57,7 +57,11 @@ const CROCODILE_LIDS: [[f32; 2]; 45] = [
 
 /// The outlines of a head, over the way back from the tip of its snout.
 pub(crate) struct Form {
-    /// Half its width.
+    /// Half its width. Across the joints of the jaw 322 wild Nile crocodiles
+    /// measure 28 cm at a length of 3.7 m (Warner 2015, table 1,
+    /// https://researchspace.ukzn.ac.za/handle/10413/13305); this one 26. The
+    /// alligator's follows a CT scan of a young one's whole head (Witmer lab,
+    /// https://zenodo.org/records/21244897), a little slimmer, as grown ones are.
     wide: &'static Line,
     /// Its top along the middle, without brows and the flat roof behind them.
     top: &'static Line,
@@ -87,12 +91,12 @@ const NILE: Form = Form {
         [0.33, 0.093],
         [0.41, 0.103],
         [0.50, 0.117],
-        [0.60, 0.138],
-        [0.70, 0.160],
-        [0.80, 0.192],
-        [0.90, 0.210],
-        [1.00, 0.205],
-        [1.15, 0.190],
+        [0.60, 0.145],
+        [0.70, 0.174],
+        [0.80, 0.212],
+        [0.90, 0.240],
+        [1.00, 0.246],
+        [1.15, 0.226],
     ],
     top: &[
         [0.00, -0.030],
@@ -196,15 +200,15 @@ const MISSISSIPPI: Form = Form {
         [0.08, 0.128],
         [0.13, 0.148],
         [0.20, 0.163],
-        [0.30, 0.175],
-        [0.40, 0.180],
-        [0.50, 0.187],
-        [0.60, 0.198],
-        [0.70, 0.213],
-        [0.80, 0.232],
-        [0.90, 0.238],
-        [1.00, 0.222],
-        [1.15, 0.205],
+        [0.30, 0.182],
+        [0.40, 0.194],
+        [0.50, 0.205],
+        [0.60, 0.217],
+        [0.70, 0.232],
+        [0.80, 0.250],
+        [0.90, 0.258],
+        [1.00, 0.248],
+        [1.15, 0.225],
     ],
     top: &[
         [0.00, 0.016],

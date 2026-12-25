@@ -16,6 +16,7 @@ use crate::{Person, PoseSpec, Side};
 use bevy_math::{Quat, Vec3};
 use foreplay_anatomy::pose::affine_point;
 use foreplay_motion::ball::{Ball, Hoop, RADIUS, Touch};
+use foreplay_motion::body::BodyPose;
 use foreplay_motion::duo::{Build, Fingers};
 use foreplay_motion::hockey::{Icing, Stick};
 use foreplay_motion::hoops::{Hooper, Moving, Playing, Want};
@@ -69,17 +70,35 @@ impl Athlete {
         let (heel, up) = (now.stick.heel(), now.stick.up);
         let build = &self.body.build;
         let handles = [0, 1].map(|k| {
+            // A hand that has let go swings free.
+            if now.free[k] >= 1.0 {
+                return None;
+            }
             let j = build.sk.find(&[["LeftHand", "RightHand"][k]])?;
             let palm = now.body.pos[j] + now.body.rot[j] * build.palms[k].at;
             // Both thumbs point down the shaft.
             Some(Handle::stick(heel + up * (palm - heel).dot(up), -up, Stick::SHAFT))
         });
         let (driver, pose) = self.body.parts();
-        let before = [0, 1].map(|k| pose.pos[driver.hand(k)]);
+        let wrists = |pose: &BodyPose| [0, 1].map(|k| (pose.pos[driver.hand(k)], pose.world[driver.hand(k)]));
+        let was = wrists(pose);
         let grasp = self.hands.take(driver, pose, &handles, Place::At(Vec3::ZERO, Quat::IDENTITY));
-        self.held = [0, 1].map(|k| pose.pos[driver.hand(k)].distance(before[k]));
+        // One that is letting go, or comes back, is on its way.
+        let held = wrists(pose);
+        for k in (0..2).filter(|k| now.free[*k] > 0.0 && now.free[*k] < 1.0) {
+            let (at, turn) = (held[k].0.lerp(was[k].0, now.free[k]), held[k].1.slerp(was[k].1, now.free[k]));
+            driver.reach(k, at, turn, pose);
+        }
+        self.held = [0, 1].map(|k| if now.free[k] > 0.0 { 0.0 } else { held[k].0.distance(was[k].0) });
         let mut spec = self.body.spec();
-        grasp.close(&mut spec);
+        for (hold, free) in grasp.holds.iter().zip(now.free) {
+            if let Some(hold) = hold {
+                hold.close(&mut spec, 1.0 - free);
+            }
+        }
+        for (side, free) in [Side::Left, Side::Right].into_iter().zip(now.free).filter(|(_, free)| *free > 0.0) {
+            bend_fingers(&mut spec, side, [0.32, 0.50, 0.60, 0.66, 0.72].map(|c| c * free));
+        }
         spec
     }
 
