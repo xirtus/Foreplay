@@ -192,9 +192,15 @@ fn ear(m: Vec3) -> Vec3 {
     vec3(e.dot(side), e.dot(up), e.dot(open))
 }
 
+/// Its muzzle came out a little too long beside photographs: this draws it in.
+fn shorter(q: Vec3) -> Vec3 {
+    vec3(q.x, q.y, q.z + 0.075 * (q.z - 0.12).max(0.0))
+}
+
 /// Distance to its head.
 #[must_use]
 pub fn head(q: Vec3) -> f32 {
+    let q = shorter(q);
     let m = both(q);
     let mut d = egg(q - vec3(0.0, -0.022, -0.190), vec3(0.172, 0.118, 0.215));
     // The long bridge down to the muzzle.
@@ -375,6 +381,7 @@ const PINK: Vec3 = vec3(0.285, 0.145, 0.112);
 /// The colour of its head, and how wet it is, 0..1.
 #[must_use]
 pub fn face_dye(q: Vec3) -> (Vec3, f32) {
+    let q = shorter(q);
     let m = both(q);
     let blot = noise(q * 13.0) + 0.6 * noise(q * 31.0);
     let mut c = HIDE * (1.0 + 0.16 * blot + 0.10 * noise(q * 90.0));
