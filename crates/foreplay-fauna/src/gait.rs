@@ -135,6 +135,8 @@ pub struct Walker {
     push: f32,
     /// How far the shoulders are let down to reach the ground.
     bow: f32,
+    /// How high the lips were after the last step, while the head is down.
+    lips: f32,
     alarm: f32,
     /// Whether it wants to lie, how far it is down, and how high its breastbone
     /// is when it stands.
@@ -308,6 +310,7 @@ impl Walker {
             curl: [0.0; 2],
             push: 0.0,
             bow: 0.0,
+            lips: f32::NAN,
             alarm: 0.0,
             rests: false,
             rest: Rest::default(),
@@ -862,23 +865,23 @@ impl Walker {
         }
         let to = self.droops(to, ground);
         let quick = (5.5 + 7.0 * want.alarm) / (self.plan.hip / 0.85).sqrt();
+        // The body can sink faster than the neck follows. The head rises
+        // against it at once, most of the way, so that the lips do not go into
+        // the ground and do not jerk.
+        let down = matches!(want.head, Head::Ground | Head::Graze);
+        if down && self.lips.is_finite() {
+            let m = self.mouth(self.neck.map(|n| n.0));
+            let arm = vec2(m.x - self.at.x, m.z - self.at.z).length()
+                - self.plan.bones[bone::NECK].head.z;
+            self.neck[0].0 -= 0.5 * (self.lips - m.y).max(0.0) / arm.max(0.3 * self.plan.hip);
+        }
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
             // A spring that never swings past.
             let a = quick * quick * (to - *x) - 2.0 * quick * *v;
             *v += a * dt;
             *x += *v * dt;
         }
-        // The body can sink faster than the neck follows: lips never go into the ground.
-        if matches!(want.head, Head::Ground | Head::Graze) {
-            let bends = self.neck.map(|n| n.0);
-            let m = self.mouth(bends);
-            let under = ground(vec2(m.x, m.z)) - 0.010 * self.plan.hip - m.y;
-            if under > 0.0 {
-                let root = self.plan.bones[bone::NECK].head.z;
-                let arm = vec2(m.x - self.at.x, m.z - self.at.z).length() - root;
-                self.neck[0].0 -= under / arm.max(0.2 * self.plan.hip);
-            }
-        }
+        self.lips = if down { self.mouth(self.neck.map(|n| n.0)).y } else { f32::NAN };
     }
 
     /// How far the neck has to go for the mouth to be at the ground.
