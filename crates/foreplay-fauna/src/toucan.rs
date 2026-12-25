@@ -896,6 +896,7 @@ pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
         speed: 11.0,
         way: &air::TOUCAN,
         span: 0.55,
+        tip: [0.149, 0.335],
         busy: true,
         waves: 2.3,
         bow: 0.05,

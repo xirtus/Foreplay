@@ -427,6 +427,7 @@ pub static MAGNIFICENT: Kind = Kind {
         speed: 9.5,
         way: &air::FRIGATEBIRD,
         span: 2.14,
+        tip: [0.167, 0.314],
         busy: false,
         waves: 0.0,
         bow: 0.0,

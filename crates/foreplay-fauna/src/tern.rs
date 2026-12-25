@@ -395,6 +395,7 @@ pub static ELEGANT: Kind = Kind {
         speed: 11.0,
         way: &air::TERN,
         span: 1.01,
+        tip: [0.17, 0.326],
         busy: true,
         waves: 0.0,
         bow: 0.0,

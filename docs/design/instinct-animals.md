@@ -166,33 +166,64 @@ A new ray: give its `batray::Kind` a `goes`, `Goes::Wings(&fins::…)` or
 
 ## Wings (`animal::air`)
 
-A `Way` says how often a bird beats, how far its wingtips go, how small it
-folds the wing on the way up and how hard each beat shakes its trunk, both on
-its way and at its hardest (`strain`): slow flight, a climb and a landing are
-hard work, so it beats faster and wider then. `Flight` in Fauna's `wing.rs`
-decides when it beats and where it goes, and draws the wing in to fall or sit.
+A `Way` says how often a bird beats and by how much its beats differ, which
+`Film` its joints follow, and how hard each beat shakes its trunk. At its
+hardest (`strain`: slow flight, a climb, a landing, a gust that lets it sink) it
+beats faster and wider. `Flight` in Fauna's `wing.rs` decides when it beats and
+where it goes, and draws the wing in to fall or sit.
 
-| | Beats a second | Tips, top to bottom | Open on the way up |
-| --- | --- | --- | --- |
-| Western gull | 3.05 | 62° | 0.66 |
-| Brown pelican | 3.01 | 55° | 0.76 |
-| Double-crested cormorant | 5.03 | 65° | 0.70 |
-| Elegant tern | 3.77 | 67° | 0.64 |
-| Magnificent frigatebird | 2.24 | 55° | 0.66 |
-| Golden eagle | 2.9 | 56° | 0.66 |
-| Turkey vulture | 2.99 | 59° | 0.68 |
-| Condor | 2.7 | 52° | 0.80 |
-| American crow | 4.8 | 69° | 0.52 |
+A `Film` is one beat of a real bird: how far arm and hand point up and back and
+how far the wrist is from the shoulder, each as a mean and two or three waves.
+
+| Film | From | Used for |
+| --- | --- | --- |
+| Pelican | a Dalmatian pelican in slow motion, both wings traced in 14 pictures | brown pelican |
+| Gull | Liu and others 2004 | gull, tern, frigatebird, crow, owl, macaw, toucan |
+| Crane | Liu and others 2004 | condor, eagle, vulture |
+| Goose | Liu and others 2004 | cormorant, flamingo |
+
+| | Beats a second | Tips, top to bottom |
+| --- | --- | --- |
+| Western gull | 3.05 | 42° |
+| Brown pelican | 3.01 | 61° |
+| Double-crested cormorant | 5.03 | 54° |
+| Elegant tern | 3.77 | 47° |
+| Magnificent frigatebird | 2.24 | 37° |
+| Golden eagle | 2.9 | 52° |
+| Turkey vulture | 2.99 | 55° |
+| Condor | 2.7 | 48° |
+| American crow | 4.8 | 46° |
 
 The papers, and what was measured on which bird, are at the top of `air.rs`.
-Beats and reach are measured or follow from the rules there; how much more it
-gives at its hardest, how late the hand comes and how far it hangs on the way
-up are guesses. The trunk goes up while the wings go down, and the neck keeps
-three quarters of that away from the head.
+Beats are measured or follow from the rules there. The way of the tips is the
+film's, made wider or narrower for the span as `reach` says. Guesses: that a bird
+nobody traced moves its joints as its film does, that three of the films bend
+the elbow as the pelican does, how far the hand twists and its tip bends, and
+how a glider holds its wings.
 
-A new bird: write it a `Way` (`air::beats` and `air::reach` give the numbers
-from weight, span and wing area), and give it to its `Manner` with its span.
-The tests in `wing.rs` hold the real wingtips to it.
+A new bird: write it a `Way` (`air::beats` gives the beats from weight, span and
+wing area), and give it to its `Manner` with its span and where its wingtips are
+(`tip`). The tests in `wing.rs` hold the real wingtips to it. A traced beat of
+its own is best: add a `Film`.
+
+## Wind (`animal::wind`)
+
+`Wind` is the air at a place and a time: the mean wind by height, and gusts as
+strong and as long as aircraft are tested with (Dryden, MIL-F-8785C). It keeps
+no state, so a flock meets each gust one bird after the other. Whoever lets
+birds fly sets `Flight::wind`, with the same `time` for all; it is calm
+otherwise.
+
+- A bird holds its way through the air: its nose points into a wind from the
+  side, and it is slow over the ground against the wind.
+- `Buffet`: a gust lifts the wings about the shoulders first, then they turn
+  their front edges down and let half of it go, as a barn owl's (Cheney and
+  others 2020). What is left heaves and rolls the trunk; the bird steers back.
+- Gliding gulls and terns bend their elbows more the harder it blows (Harvey and
+  others 2019).
+
+Guesses: that all birds answer a gust as an owl does, larger ones slower, and
+how fast they steer back.
 
 ## Two feet (`animal::steps`)
 

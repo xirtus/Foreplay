@@ -435,6 +435,7 @@ pub static TURKEY: Kind = Kind {
         speed: 10.5,
         way: &air::VULTURE,
         span: 1.69,
+        tip: [0.13, 0.196],
         busy: false,
         waves: 0.0,
         bow: 0.0,

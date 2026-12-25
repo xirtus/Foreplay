@@ -527,6 +527,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         speed: 14.0,
         way: &air::CORMORANT,
         span: 1.14,
+        tip: [0.16, 0.256],
         busy: true,
         waves: 0.0,
         bow: 0.0,
