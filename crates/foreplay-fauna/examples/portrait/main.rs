@@ -46,6 +46,8 @@ mod seabird_inside;
 mod sealion;
 mod sealion_inside;
 mod shark;
+mod snake;
+mod snake_inside;
 mod toucan;
 mod toucan_inside;
 mod trace;
@@ -371,6 +373,9 @@ fn main() {
     }
     if let Some(kind) = tide::called(&what) {
         return tide::picture(&out, &what, kind, (w, h), rays);
+    }
+    if let Some(plan) = snake::called(&what) {
+        return snake::picture(&out, &what, plan, (w, h), rays);
     }
     if let Some(plan) = decapod::called(&what) {
         return decapod::picture(&out, &what, plan, (w, h), rays);

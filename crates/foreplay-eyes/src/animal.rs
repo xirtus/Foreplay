@@ -108,6 +108,14 @@ pub enum AnimalEye {
     Tern,
     /// Dark brown, a wide round pupil.
     Frigatebird,
+    /// Sand and grey, freckled, an upright slit; no lids, a clear scale over it.
+    Rattlesnake,
+    /// Dark bronze, freckled, an upright slit.
+    Python,
+    /// Nearly black, round.
+    Cobra,
+    /// Dark brown, a round pupil in a thin gold ring.
+    Garter,
 }
 
 impl AnimalEye {
@@ -158,6 +166,10 @@ impl AnimalEye {
             Self::Cormorant => 7.6,
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
+            Self::Rattlesnake => 2.9,
+            Self::Python => 4.2,
+            Self::Cobra => 2.4,
+            Self::Garter => 2.2,
         }
     }
 
@@ -267,6 +279,30 @@ impl AnimalEye {
             Self::Cormorant => Look { white: DARK, ..look(0.697, 0.21, round, [0.009, 0.150, 0.098], [0.013, 0.200, 0.132], RUFF) },
             Self::Tern => Look { white: DARK, ..look(0.741, 0.60, round, [0.020, 0.012, 0.009], [0.021, 0.013, 0.010], RUFF) },
             Self::Frigatebird => Look { white: DARK, ..look(0.719, 0.62, round, [0.026, 0.015, 0.010], [0.028, 0.016, 0.011], RUFF) },
+            Self::Rattlesnake => Look {
+                dome: 1.20,
+                zone: 0.10,
+                white: Vec3::new(0.10, 0.075, 0.050),
+                ..look(0.92, 0.42, [0.22, 1.95], [0.40, 0.31, 0.19], [0.150, 0.118, 0.080], [0.10, 0.075, 0.05])
+            },
+            Self::Python => Look {
+                dome: 1.20,
+                zone: 0.10,
+                white: DARK,
+                ..look(0.92, 0.46, [0.34, 1.70], [0.105, 0.066, 0.030], [0.030, 0.020, 0.012], [0.10, 0.075, 0.05])
+            },
+            Self::Cobra => Look {
+                dome: 1.20,
+                zone: 0.08,
+                white: DARK,
+                ..look(0.92, 0.52, round, [0.050, 0.028, 0.012], [0.020, 0.012, 0.007], RUFF)
+            },
+            Self::Garter => Look {
+                dome: 1.20,
+                zone: 0.09,
+                white: DARK,
+                ..look(0.92, 0.50, round, [0.36, 0.22, 0.07], [0.060, 0.026, 0.012], RUFF)
+            },
             Self::SeaLion => Look {
                 dome: 1.30,
                 drop: [-std::f32::consts::FRAC_PI_2, 0.30],
