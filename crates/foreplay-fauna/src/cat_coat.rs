@@ -232,6 +232,10 @@ impl Skin {
             let end = smooth(0.13, 0.25, p.q.z + 0.35 * (0.52 - p.q.y).max(-0.12) + p.w * 0.03);
             let body = if p.on >= bone::LEGS { end * smooth(0.40, 0.50, p.q.y) } else { end };
             let mane = if on_head(p, m, f) { face } else { body };
+            // His ears stand clear of it.
+            let [root, tip] = f.ear.map(Vec3::from_array);
+            let ear = along(m, root, tip).0 / k;
+            let mane = mane * (0.06 + 0.94 * smooth(20.0, 58.0, ear + p.w * 5.0));
             let far = smooth(-150.0 * k, -290.0 * k, m.y + 0.5 * m.z.min(0.0) + p.w * 30.0 * k);
             let gold = vec3(0.300, 0.165, 0.066).lerp(vec3(0.040, 0.024, 0.016), far);
             blend(&mut c, gold * (1.0 + 1.6 * p.mottle), smooth(0.0, 0.5, mane));

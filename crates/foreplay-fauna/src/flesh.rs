@@ -372,6 +372,14 @@ impl Plan {
                 on = (d, f.bone);
             }
         }
+        // However thick a lion's neck is, his face belongs to his skull.
+        if matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) && matches!(on.1, bone::NAPE | bone::NECK) {
+            let b = self.bones[bone::HEAD];
+            let along = b.tail - b.head;
+            if (pos - b.head).dot(along) > 0.25 * along.length_squared() {
+                on.1 = bone::HEAD;
+            }
+        }
         // A skull is hard: only behind the eyes does the neck pull at its skin.
         if on.1 == bone::HEAD {
             let b = self.bones[bone::HEAD];
