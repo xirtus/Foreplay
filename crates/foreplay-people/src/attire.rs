@@ -1,0 +1,452 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Everything somebody has on, worn in a game: what is sewn ([`Ready`]), what
+//! sits on the skin ([`Fitted`]) and the shoes, with their colours.
+//!
+//! [`Attire::new`] hangs an [`Outfit`] on a person, which takes seconds: do it
+//! on a worker thread and keep [`Attire::to_bytes`]. After that
+//! [`Attire::step`] and [`Attire::draws`] once a frame.
+
+use std::hash::{DefaultHasher, Hasher};
+
+use bevy_math::Vec3;
+use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, bone_index};
+use foreplay_drape::trim::{Piece, Stuff, normals};
+
+use crate::closet::{Garment, under_hems};
+use crate::fitted::Fitted;
+use crate::hanger::{Hanger, finish};
+use crate::motion::Motion;
+use crate::person::{Person, PersonError};
+use crate::ready::{Kept, Ready, Rider};
+use crate::tailored::{Finished, Outfit};
+use crate::wardrobe::Dressed;
+
+/// Another number whenever clothes made by older code should be made again.
+const MADE: u32 = 4;
+
+/// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
+/// edge is not lost in it, and most where a bent knee stretches the cloth.
+fn gives_way(hem: f32) -> f32 {
+    0.003 + 0.006 * (hem / 0.035).min(1.0) + 0.007 * ((hem - 0.06) / 0.08).clamp(0.0, 1.0)
+}
+const MARK: &[u8; 8] = b"fpattire";
+
+/// One piece as it is worn now.
+#[derive(Clone, Debug)]
+pub struct Draw<'a> {
+    pub at: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    /// Linear, per point.
+    pub colours: &'a [[f32; 3]],
+    /// Per point: 1 for leather, satin, metal and buttons, 0 for cloth.
+    pub shiny: &'a [u8],
+    /// Seen from both sides.
+    pub tris: &'a [[u32; 3]],
+}
+
+/// The looks of a piece, point by point.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Dyed {
+    colours: Vec<[f32; 3]>,
+    shiny: Vec<u8>,
+    tris: Vec<[u32; 3]>,
+}
+
+#[derive(Clone, Debug)]
+struct Close {
+    fitted: Fitted,
+    dyed: Dyed,
+}
+
+/// An outfit on one person.
+#[derive(Clone, Debug)]
+pub struct Attire {
+    ready: Ready,
+    sewn: Vec<Dyed>,
+    shoes: Vec<(Rider, Dyed)>,
+    close: Vec<Close>,
+    /// Points of the skin that need not be drawn.
+    hidden: Vec<u32>,
+    /// Points of the skin that give way under cloth, and how far, metres.
+    gives: Vec<(u32, f32)>,
+    /// The triangles around them.
+    edges: Vec<[u32; 3]>,
+    /// The skin as the clothes have it now.
+    skin: Vec<Vec3>,
+    mats: Vec<Affine>,
+}
+
+fn points(p: &[[f32; 3]]) -> Vec<Vec3> {
+    p.iter().map(|p| Vec3::from(*p)).collect()
+}
+
+fn shines(cloth: &str) -> bool {
+    matches!(cloth, "silk satin" | "hide" | "lycra")
+}
+
+impl Dyed {
+    fn new(colours: Vec<[f32; 3]>, shiny: bool, tris: Vec<[u32; 3]>) -> Self {
+        Self { shiny: vec![shiny.into(); colours.len()], colours, tris }
+    }
+
+    fn add(&mut self, count: usize, colour: Vec3, tris: &[[u32; 3]], shiny: bool) {
+        let from = self.colours.len() as u32;
+        self.colours.extend(std::iter::repeat_n(colour.to_array(), count));
+        self.shiny.extend(std::iter::repeat_n(u8::from(shiny), count));
+        self.tris.extend(tris.iter().map(|t| t.map(|i| i + from)));
+    }
+
+    fn draw(&self, at: Vec<Vec3>, normals: Vec<Vec3>) -> Draw<'_> {
+        Draw { at, normals, colours: &self.colours, shiny: &self.shiny, tris: &self.tris }
+    }
+
+    /// As many points, and every number points at one.
+    fn whole(&self, points: usize) -> bool {
+        self.colours.len() == points && self.shiny.len() == points && self.tris.iter().flatten().all(|i| (*i as usize) < points)
+    }
+}
+
+/// Fewer points for a piece of shoe that was made to be looked at closely: one for each cell of
+/// `size` metres and each way it faces, so inside and outside stay apart. The points kept, and
+/// the triangles between them.
+fn thin(p: &Piece, size: f32) -> (Vec<u32>, Vec<[u32; 3]>) {
+    let faces = normals(&p.at, &p.tris);
+    let mut kept: Vec<u32> = Vec::new();
+    let mut cells = std::collections::HashMap::new();
+    let mut into = vec![u32::MAX; p.at.len()];
+    for i in p.tris.iter().flatten().copied() {
+        let k = i as usize;
+        if into[k] == u32::MAX {
+            let cell = (p.at[k] / size).floor().as_ivec3();
+            let n = faces[k];
+            let most = n.abs().max_element();
+            let way = n.to_array().map(|v| if v.abs() >= most { v.signum() as i8 } else { 0 });
+            into[k] = *cells.entry((cell, way)).or_insert_with(|| {
+                kept.push(i);
+                kept.len() as u32 - 1
+            });
+        }
+    }
+    let tris = p.tris.iter().map(|t| t.map(|i| into[i as usize])).filter(|[a, b, c]| a != b && b != c && a != c).collect();
+    (kept, tris)
+}
+
+/// Seen from a few steps away: mostly warp, as in denim.
+fn ground(g: &Garment) -> Vec3 {
+    Vec3::from(g.dye[0]).lerp(g.dye[1].into(), if g.cloth == "denim" { 0.08 } else { 0.5 })
+}
+
+/// The dye of each point of a garment, with its print.
+fn dyes(g: &Garment, d: &Dressed, which: usize, edge: f32) -> Vec<[f32; 3]> {
+    let w = &d.worn[which];
+    let ground = ground(g);
+    let mut out = vec![ground.to_array(); w.sewn.at.len()];
+    for (t, q) in w.sewn.tris.iter().zip(&w.sewn.flat) {
+        for (i, p) in t.iter().zip(q) {
+            out[*i as usize] = g.print.dye(*p, ground, edge).to_array();
+        }
+    }
+    out
+}
+
+fn trim_dye(stuff: Stuff, dye: Vec3) -> (Vec3, bool) {
+    match stuff {
+        Stuff::Metal | Stuff::Zip => (Vec3::splat(0.40), true),
+        Stuff::Button => (dye * 0.5 + 0.03, true),
+        Stuff::Leather => (Vec3::new(0.035, 0.018, 0.010), true),
+        Stuff::Cloth | Stuff::Rib | Stuff::Strap | Stuff::Silk | Stuff::Webbing => (dye * 0.92, false),
+    }
+}
+
+impl Attire {
+    /// Hangs `outfit` on `person`. `edge` is how coarse the cloth is cut, metres: 0.03 is
+    /// quick, 0.02 has more folds; `finer` halves it once it hangs. `wanted` is asked all the
+    /// time, and when it says `false` nothing comes back.
+    ///
+    /// # Errors
+    /// As [`Person::pose`].
+    pub fn new(person: &Person, outfit: &Outfit, edge: f32, finer: bool, wanted: &dyn Fn() -> bool) -> Result<Option<Self>, PersonError> {
+        let stands = Motion::Idle.pose(&person.anatomy, 0.0);
+        let layers = outfit.layers(person.recipe.sex > 0.5);
+        let sewn: Vec<Garment> = layers.iter().filter_map(|l| if let Finished::Sewn(g) = l { Some(*g) } else { None }).collect();
+        let shoes = layers.iter().find_map(|l| if let Finished::Shoes(s) = l { Some(*s) } else { None });
+        let high = shoes.map_or(0.0, |s| s.shoe.collar[0]);
+        let Some(mut d) = Hanger::default().hang(person, &stands, &sewn, high, edge, &mut |_| wanted())? else { return Ok(None) };
+        if finer {
+            let Some(f) = finish(d, person, &stands, &mut || wanted())? else { return Ok(None) };
+            d = f;
+        }
+
+        let mut ready = Ready::new(person, &stands, &d)?;
+        let mut dyed = Vec::new();
+        for (i, g) in sewn.iter().enumerate() {
+            let own = ground(g);
+            let trims = g.finish(&d, i);
+            let mut c = Dyed::new(dyes(g, &d, i, edge), shines(g.cloth), ready.cloths[i].parts[0].tris.clone());
+            for t in &trims {
+                let (colour, shiny) = trim_dye(t.stuff, own);
+                c.add(t.at.len(), colour, &t.tris, shiny);
+            }
+            ready.sew_on(i, &trims);
+            dyed.push(c);
+        }
+        ready.lay_layers(0.010);
+
+        // Shoes are made for feet that stand still and point ahead.
+        let first = Dressed::towards(&stands, 0.0);
+        let mats = person.bone_matrices(&first)?;
+        let stood = points(&person.skin(&mats));
+        let ankles = ["talus.L", "talus.R"].map(|n| {
+            let i = bone_index(&person.anatomy, n).unwrap_or(0);
+            let h = person.anatomy.bones()[i].head;
+            Vec3::from(affine_point(&mats[i], [h[0], h[1], h[2]]))
+        });
+        let now = person.bone_matrices(&stands)?;
+        let mut shod = Vec::new();
+        for (f, mut s) in shoes.iter().flat_map(|f| f.pair(&stood, person.triangles(), ankles).into_iter().map(move |s| (f, s))) {
+            // Where trousers hang over them, they are not drawn.
+            let ride = |p: &mut Piece| -> Result<Rider, PersonError> {
+                let r = Rider::new(person, &first, &p.at)?;
+                p.at = r.on(&now);
+                Ok(r)
+            };
+            let mut riders = vec![ride(&mut s.upper)?, ride(&mut s.sole)?];
+            for p in s.tongue.iter_mut().chain(&mut s.laces).chain(&mut s.eyelets) {
+                riders.push(ride(p)?);
+            }
+            under_hems(&d, &mut s);
+            let shiny = matches!(f.matter[0], crate::closet::Matter::Calf | crate::closet::Matter::Patent | crate::closet::Matter::Grain);
+            let mut c = Dyed::default();
+            let mut all = Rider::default();
+            let parts = [(&s.upper, f.body, shiny), (&s.sole, f.sole, false)]
+                .into_iter()
+                .chain(s.tongue.iter().map(|p| (p, f.body, false)))
+                .chain(s.laces.iter().map(|p| (p, f.lace, false)))
+                .chain(s.eyelets.iter().map(|p| (p, [0.40, 0.38, 0.35], true)));
+            for ((p, colour, shiny), r) in parts.zip(&riders) {
+                // A lace is thin already.
+                let (seen, tris) = thin(p, if p.at.len() > 1000 { 0.006 } else { 0.0015 });
+                c.add(seen.len(), colour.into(), &tris, shiny);
+                all.append(r, &seen);
+            }
+            shod.push((all, c));
+        }
+
+        let skin = person.skin(&now);
+        let hides = ready.covers(person, &skin);
+        let gives: Vec<(u32, f32)> = ready.lies_under(person, &skin, 0.055, 0.008).iter().zip(0..).filter(|(h, _)| **h > 0.0).map(|(h, i)| (i, gives_way(*h))).collect();
+        let mut hidden: Vec<u32> = (0..hides.len() as u32).filter(|i| hides[*i as usize]).collect();
+        // Inside a shoe there is no foot to be seen; above it the ankle is bare.
+        if shoes.is_some() {
+            let floor = stood.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            hidden.extend((0..stood.len() as u32).filter(|i| !hides[*i as usize] && stood[*i as usize].y - floor < high - 0.025));
+        }
+        let close = Self::cut(person, &layers, &hidden)?;
+        let (gives, edges) = Self::seen(person, &hidden, gives);
+        Ok(Some(Self { ready, sewn: dyed, shoes: shod, close, hidden, gives, edges, skin: Vec::new(), mats: Vec::new() }))
+    }
+
+    /// Of the skin that gives way, what is still drawn, and the triangles around it.
+    fn seen(person: &Person, hidden: &[u32], mut gives: Vec<(u32, f32)>) -> (Vec<(u32, f32)>, Vec<[u32; 3]>) {
+        let mut hides = vec![false; person.rest_skin().len()];
+        hidden.iter().for_each(|i| hides[*i as usize] = true);
+        let mut drawn = vec![false; hides.len()];
+        person.triangles().iter().filter(|t| !t.iter().all(|i| hides[*i as usize])).flatten().for_each(|i| drawn[*i as usize] = true);
+        gives.retain(|(i, _)| drawn[*i as usize]);
+        let mut around = vec![false; hides.len()];
+        gives.iter().for_each(|(i, _)| around[*i as usize] = true);
+        (gives, person.triangles().iter().copied().filter(|t| t.iter().any(|i| around[*i as usize])).collect())
+    }
+
+    /// What sits on the skin, where nothing covers it.
+    fn cut(person: &Person, layers: &[Finished], hidden: &[u32]) -> Result<Vec<Close>, PersonError> {
+        let mut hides = vec![false; person.rest_skin().len()];
+        hidden.iter().for_each(|i| hides[*i as usize] = true);
+        let mut out = Vec::new();
+        for l in layers {
+            let Finished::Close(c, fit) = l else { continue };
+            let fitted = Fitted::cut(person, fit)?;
+            let seen: Vec<[u32; 3]> = fitted.tris.iter().copied().filter(|t| !t.iter().all(|i| fitted.lies_on(*i, &hides))).collect();
+            // A hand's breadth of shorts that peeps out somewhere is left away with the rest.
+            if seen.len() * 20 < fitted.tris.len() {
+                continue;
+            }
+            let ground = Vec3::from(c.dye);
+            let mut dyed = Dyed::new(vec![c.dye; fitted.points()], shines(c.cloth), seen);
+            for (t, q) in fitted.tris.iter().zip(&fitted.flat) {
+                for (i, p) in t.iter().zip(q) {
+                    dyed.colours[*i as usize] = c.print.dye(*p, ground, 0.01).to_array();
+                }
+            }
+            out.push(Close { fitted, dyed });
+        }
+        Ok(out)
+    }
+
+    /// Follows the body for `dt` seconds: the matrices of [`Person::bone_matrices`] and the skin
+    /// that [`Person::skin`] makes of them. The skin gives way where cloth lies on it. After a
+    /// jump the clothes hang at rest.
+    pub fn step(&mut self, mats: &[Affine], skin: &mut [[f32; 3]], dt: f32) {
+        self.ready.step(mats, skin, dt);
+        self.mats.clear();
+        self.mats.extend_from_slice(mats);
+        self.skin.clear();
+        self.skin.extend(skin.iter().map(|p| Vec3::from(*p)));
+        let mut under = self.skin.clone();
+        let n = normals(&self.skin, &self.edges);
+        self.gives.iter().for_each(|(i, by)| under[*i as usize] -= n[*i as usize] * *by);
+        self.close.iter().for_each(|c| c.fitted.tuck(&mut under, 0.0045));
+        skin.iter_mut().zip(under).for_each(|(s, p)| *s = p.to_array());
+    }
+
+    /// Everything to draw after [`Self::step`].
+    #[must_use]
+    pub fn draws(&self) -> Vec<Draw<'_>> {
+        let mut out = Vec::new();
+        for (c, dyed) in self.ready.cloths.iter().zip(&self.sewn) {
+            let (at, normals) = c.mesh();
+            out.push(dyed.draw(at, normals));
+        }
+        for (r, dyed) in &self.shoes {
+            let at = r.on(&self.mats);
+            let n = normals(&at, &dyed.tris);
+            out.push(dyed.draw(at, n));
+        }
+        for (i, c) in self.close.iter().enumerate() {
+            let over: Vec<&Fitted> = self.close[i + 1..].iter().map(|c| &c.fitted).collect();
+            let at = c.fitted.beneath(&over, &self.skin);
+            let n = normals(&at, &c.fitted.tris);
+            out.push(c.dyed.draw(at, n));
+        }
+        out
+    }
+
+    /// Skin points well under the clothes: triangles between only these need not be drawn, and
+    /// would only look through.
+    #[must_use]
+    pub fn hidden(&self) -> &[u32] {
+        &self.hidden
+    }
+
+    /// Names what [`Self::new`] would make: the same person in the same outfit has the same key.
+    #[must_use]
+    pub fn key(person: &Person, outfit: &Outfit, edge: f32, finer: bool) -> u64 {
+        let mut h = DefaultHasher::new();
+        h.write_u32(MADE);
+        h.write(outfit.to_string().as_bytes());
+        h.write_u32(edge.to_bits());
+        h.write_u8(finer.into());
+        // Rounded: another processor may calculate a hair's breadth differently.
+        for v in person.rest_skin().iter().step_by(7).flatten() {
+            h.write_i32((v * 2000.0).round() as i32);
+        }
+        h.finish()
+    }
+
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = MARK.to_vec();
+        let ready = self.ready.to_bytes();
+        (ready.len() as u32).put(&mut b);
+        b.extend(ready);
+        self.sewn.put(&mut b);
+        self.shoes.put(&mut b);
+        self.hidden.put(&mut b);
+        self.gives.put(&mut b);
+        b
+    }
+
+    /// The other way, for the same person and outfit; `None` when the file is something else or
+    /// cut short.
+    #[must_use]
+    pub fn from_bytes(b: &[u8], person: &Person, outfit: &Outfit) -> Option<Self> {
+        let mut b = b.strip_prefix(MARK)?;
+        let long = u32::get(&mut b)? as usize;
+        let ready = Ready::from_bytes(b.get(..long)?)?;
+        b = &b[long..];
+        let (sewn, shoes, hidden) = (Vec::<Dyed>::get(&mut b)?, Vec::<(Rider, Dyed)>::get(&mut b)?, Vec::<u32>::get(&mut b)?);
+        let gives = Vec::<(u32, f32)>::get(&mut b)?;
+        let bones = person.anatomy.bones().len();
+        let whole = sewn.len() == ready.cloths.len()
+            && sewn.iter().zip(&ready.cloths).all(|(d, c)| d.whole(c.rest.len()))
+            && shoes.iter().all(|(r, d)| r.whole(bones) && d.whole(r.points()))
+            && ready.cloths.iter().all(|c| c.rides_on(bones))
+            && hidden.iter().chain(gives.iter().map(|(i, _)| i)).all(|i| (*i as usize) < person.rest_skin().len());
+        if !whole {
+            return None;
+        }
+        let close = Self::cut(person, &outfit.layers(person.recipe.sex > 0.5), &hidden).ok()?;
+        let (gives, edges) = Self::seen(person, &hidden, gives);
+        Some(Self { ready, sewn, shoes, close, hidden, gives, edges, skin: Vec::new(), mats: Vec::new() })
+    }
+
+    /// How they stand when their clothes are hung.
+    #[must_use]
+    pub fn stands(person: &Person) -> PoseSpec {
+        Motion::Idle.pose(&person.anatomy, 0.0)
+    }
+}
+
+impl Kept for Dyed {
+    fn put(&self, to: &mut Vec<u8>) {
+        self.colours.put(to);
+        self.shiny.put(to);
+        self.tris.put(to);
+    }
+    fn get(from: &mut &[u8]) -> Option<Self> {
+        Some(Self { colours: Kept::get(from)?, shiny: Kept::get(from)?, tris: Kept::get(from)? })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PersonRecipe;
+    use std::time::Instant;
+
+    /// Dressed once, kept in a file, worn walking and sitting: the cloth stays on the body, the
+    /// file gives the same clothes, and somebody else's or half a file gives none.
+    #[test]
+    fn an_outfit_is_worn_and_kept() {
+        for (recipe, wear) in [(PersonRecipe::man(1, 1.79, 77.0), "jeans, black t-shirt, court sneakers"), (PersonRecipe::woman(2, 1.68, 60.0), "sun dress, ballet flats")] {
+            let p = Person::new(&recipe).unwrap();
+            let outfit = Outfit::parse(wear).unwrap();
+            let t = Instant::now();
+            let mut a = Attire::new(&p, &outfit, 0.035, false, &|| true).unwrap().unwrap();
+            let hung = t.elapsed();
+            let b = a.to_bytes();
+            let t = Instant::now();
+            let mut again = Attire::from_bytes(&b, &p, &outfit).expect("kept");
+            println!("{wear}: hung in {hung:?}, read in {:?}, {} kB, {} skin points hidden", t.elapsed(), b.len() / 1000, a.hidden.len());
+            assert!(Attire::from_bytes(&b[..b.len() / 2], &p, &outfit).is_none());
+            assert!(a.hidden.len() > p.rest_skin().len() / 8, "{}", a.hidden.len());
+            let sits = { let mut s = Motion::Idle.pose(&p.anatomy, 0.0); for (n, by) in [("femur", -83.0), ("tibia", 83.0)] { s.rotate_sym(n, [1.0, 0.0, 0.0], by); } s };
+            let (mut spent, mut most) = (0.0, 0usize);
+            for k in 0..120 {
+                let pose = if k < 60 { Motion::Walk.pose(&p.anatomy, k as f32 / 60.0) } else { sits.clone() };
+                let mats = p.bone_matrices(&pose).unwrap();
+                let mut skin = p.skin(&mats);
+                let mut same = skin.clone();
+                let t = Instant::now();
+                a.step(&mats, &mut skin, 1.0 / 60.0);
+                let d = a.draws();
+                spent += t.elapsed().as_secs_f32();
+                again.step(&mats, &mut same, 1.0 / 60.0);
+                let body = points(&skin);
+                most = d.iter().map(|d| d.at.len()).sum();
+                for (d, e) in d.iter().zip(again.draws()) {
+                    assert_eq!((&d.at, d.colours, d.tris), (&e.at, e.colours, e.tris));
+                    assert_eq!((d.at.len(), d.normals.len()), (d.colours.len(), d.at.len()));
+                    for q in d.at.iter().step_by(97) {
+                        let far = body.iter().map(|b| b.distance(*q)).fold(f32::MAX, f32::min);
+                        assert!(far < 0.35, "{wear}, step {k}: {far} m from the skin");
+                    }
+                }
+            }
+            println!("  {:.2} ms a frame, {most} points; {:?}", spent / 120.0 * 1000.0, a.draws().iter().map(|d| (d.at.len(), d.tris.len())).collect::<Vec<_>>());
+        }
+    }
+}

@@ -296,7 +296,8 @@ struct Statics {
     /// What each solid is made of (bullet impacts), parallel to `solids`.
     solid_mats: Vec<SolidMat>,
     /// The drawn asphalt / lane ribbons (gameplay floor = visible road).
-    roads: RoadDecks,
+    /// The drawn road surfaces, which wheels and feet ride.
+    roads: crate::road::Decks,
 }
 
 /// What a solid is made of, for bullet impacts (sparks, chips, splinters).
@@ -312,103 +313,12 @@ pub enum SolidMat {
 // road decks: the floor follows the drawn road surface
 // ---------------------------------------------------------------------------
 
-/// Height of the drawn ribbon over its centre-line points. Mirrors
-/// `scene::build_roads` (`c.y + 0.10`).
-pub const ROAD_RIBBON_LIFT: f32 = 0.10;
-/// Width of the ribbon's dropped shoulder strip as the wheels feel it. The
-/// drawn strip (`scene::build_roads`) is 0.6 m.
-pub const ROAD_SHOULDER: f32 = 0.6;
 /// A ribbon more than this above the terrain is not the road under the
 /// point (a road crossing over a deck or tunnel on a level above). Below
 /// it the ribbon is the road, embankments into a bridge included.
 const ROAD_MAX_LIFT: f32 = 1.6;
 /// The highest road edge a body steps or rolls up onto from below.
 const ROAD_STEP_UP: f32 = 0.45;
-
-/// Asphalt and lane ribbons as segments on the collision grid: the same
-/// surface `scene::build_roads` draws (flat across the carriageway at the
-/// centre-line height + [`ROAD_RIBBON_LIFT`], a 0.6 m shoulder strip that
-/// drops to 5 cm under the terrain), so wheels and feet ride the visible road
-/// instead of the carved terrain 0.20-0.35 m below it.
-struct RoadDecks {
-    /// (a, b, half width, which road); the pieces of one road follow each other.
-    segs: Vec<(Vec3, Vec3, f32, u32)>,
-    /// Open road ends at the segment's (start, end): the drawn ribbon is
-    /// cut square there, no round cap.
-    ends: Vec<(bool, bool)>,
-    cells: Cells,
-}
-
-impl RoadDecks {
-    fn build(lay: &Layout) -> Self {
-        let mut segs = Vec::new();
-        let mut ends = Vec::new();
-        let mut cells = Cells::new();
-        for (r, road) in lay.roads.iter().enumerate() {
-            if !matches!(road.kind, crate::layout::RoadKind::Asphalt | crate::layout::RoadKind::Lane) || road.pts.len() < 2 {
-                continue;
-            }
-            let n = road.pts.len();
-            let count = if road.closed { n } else { n - 1 };
-            let half = road.width * 0.5;
-            for k in 0..count {
-                let (a, b) = (road.pts[k], road.pts[(k + 1) % n]);
-                let id = segs.len() as u32;
-                segs.push((a, b, half, r as u32));
-                ends.push((!road.closed && k == 0, !road.closed && k + 1 == count));
-                let m = Vec2::splat(half + ROAD_SHOULDER);
-                cells.insert(id, v2(a).min(v2(b)) - m, v2(a).max(v2(b)) + m);
-            }
-        }
-        Self { segs, ends, cells }
-    }
-
-    /// The drawn road surface at `q` over terrain height `h`, if a ribbon
-    /// (carriageway or shoulder strip) covers the point. Only surfaces in
-    /// `h ..= h + ROAD_MAX_LIFT` count (a bridge deck overhead is not the
-    /// road under the wheels); a carriageway wins over a neighbour's shoulder.
-    fn top(&self, q: Vec2, h: f32) -> Option<f32> {
-        let mut deck_best: Option<f32> = None;
-        let mut shoulder_best: Option<f32> = None;
-        // of one road only its nearest piece counts: the round end of the next piece uphill also
-        // reaches here, and would make a stair of every slope
-        let mut near: Option<(u32, f32, f32, bool)> = None;
-        let mut done = |near: Option<(u32, f32, f32, bool)>| {
-            if let Some((_, _, y, deck)) = near
-                && y > h
-                && y - h < ROAD_MAX_LIFT
-            {
-                let slot = if deck { &mut deck_best } else { &mut shoulder_best };
-                *slot = Some(slot.map_or(y, |o: f32| o.max(y)));
-            }
-        };
-        for &i in self.cells.at(q) {
-            let (a, b, half, road) = self.segs[i as usize];
-            let (start, end) = self.ends[i as usize];
-            let ab = v2(b) - v2(a);
-            let raw = (q - v2(a)).dot(ab) / ab.length_squared().max(1e-6);
-            if (start && raw < 0.0) || (end && raw > 1.0) {
-                continue;
-            }
-            let (c, t) = seg_closest(q, v2(a), v2(b));
-            let d = c.distance(q);
-            if d > half + ROAD_SHOULDER {
-                continue;
-            }
-            if near.is_some_and(|n| n.0 != road) {
-                done(near.take());
-            }
-            if near.is_some_and(|n| n.1 <= d) {
-                continue;
-            }
-            let deck = a.y + (b.y - a.y) * t + ROAD_RIBBON_LIFT;
-            let y = if d <= half { deck } else { lerp(deck, h.min(deck) - 0.05, (d - half) / ROAD_SHOULDER) };
-            near = Some((road, d, y, d <= half));
-        }
-        done(near);
-        deck_best.or(shoulder_best)
-    }
-}
 
 struct Props {
     /// (centre, radius, bottom, top, walkable)
@@ -812,7 +722,7 @@ fn build_statics(lay: &Layout) -> Statics {
         -lay.h(p.x, p.y)
     });
 
-    let roads = RoadDecks::build(lay);
+    let roads = crate::road::Decks::new(lay);
     Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, shelves, shelf_cells, face, solid_mats, roads }
 }
 
@@ -931,7 +841,7 @@ impl<'a> IslandWorld<'a> {
     /// is on another level.
     pub fn road_top(&self, x: f32, z: f32) -> Option<f32> {
         let h = self.lay.h(x, z);
-        self.st.roads.top(Vec2::new(x, z), h)
+        self.st.roads.top(Vec2::new(x, z), h, true, |y| y > h && y - h < ROAD_MAX_LIFT)
     }
 
     /// `p` is in the air of one of the island's caves.
@@ -1440,6 +1350,18 @@ impl WorldQuery for IslandWorld<'_> {
             return None;
         }
         self.water(p.x, p.z, t)
+    }
+
+    fn calm_water(&self, p: Vec3, t: f32) -> Option<f32> {
+        let q = Vec2::new(p.x, p.z);
+        let sea = self.lay.h(p.x, p.z) < 0.0
+            && self.cave(p).is_none()
+            && self.room_floor(p).is_none()
+            && self.river_at(q).is_none()
+            && !self.lake_contains(p.x, p.z)
+            && q.distance(v2(self.lay.pool_center)) >= self.lay.pool_radius;
+        // the sea's waves are a simulation of their own: only its level counts here
+        if sea { Some(0.0) } else { self.water_at(p, t).map(|w| w.height) }
     }
 }
 

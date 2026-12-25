@@ -15,7 +15,12 @@ use crate::wave::Wave;
 use bevy_math::Vec3;
 use foreplay_fauna::seabird::Kind;
 use foreplay_fauna::seabird_life::{Doing, Life, News, Wish};
+use foreplay_motion::animal::wind::{CALM, Wind};
 use foreplay_fauna::{Body, cormorant, frigatebird, gull, pelican, tern};
+
+/// The wind of the bay, as its ripples show it: a moderate one that blows to
+/// the beach and a bit along it.
+const WIND: Wind = Wind { blows: Vec3::new(1.6, 0.0, 6.0), ..CALM };
 
 /// Feathers and glassy eyes, for the picture.
 const DRY: f32 = 4.0;
@@ -154,6 +159,7 @@ impl Flock {
                     }
                 }
             }
+            b.life.fly.wind = Wind { time: t, ..WIND };
             b.life.step(dt, |_| -100.0, |p| w.height(p.x, p.z, t));
             b.keep(&self.dress);
             for n in b.life.news() {
@@ -297,7 +303,8 @@ mod tests {
                     *past = Jerks::default();
                 }
                 let push = past.step(&b.life.pose(), dt);
-                assert!(push < 220.0, "{:?} {:?} jerks with {push} m/s2 at {t}", b.part, b.life.doing);
+                // a tern that climbs from the water with its five beats a second does 335
+                assert!(push < 380.0, "{:?} {:?} jerks with {push} m/s2 at {t}", b.part, b.life.doing);
             }
             for (k, (p, past)) in pod.poses().iter().zip(&mut wet).enumerate() {
                 let push = past.step(p, dt);

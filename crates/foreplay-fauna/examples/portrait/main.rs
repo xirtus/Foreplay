@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [crocodile|crocodile-head|crocodile-eye|crocodile-top|alligator|alligator-head|alligator-eye|alligator-top|seal|seal-head|seal-face|seal-front|seal-eye|seal-muscles|seal-inside|elephant-bull|elephant-cow|elephant-pup|whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|megalodon|megalodon-head|megalodon-mouth|megalodon-side|megalodon-front|megalodon-muscles|megalodon-face|megalodon-inside|megalodon-heart|game-megalodon|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|hammer|hammer-head|hammer-near|hammer-under|hammer-above|hammer-face|hammer-muscles|hammer-inside|game-hammer|reef|reef-head|reef-near|reef-under|reef-face|reef-muscles|reef-inside|game-reef|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-front|sealion-face|sealion-eye|sealion-bare|game-sealion|game-sealion-land|game-sealion-land-fast|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|ostrich|ostrich-run|ostrich-front-on|ostrich-face|ostrich-head|ostrich-front|ostrich-eye|ostrich-toes|ostrich-hock|ostrich-bones|ostrich-skull|ostrich-muscles|ostrich-inside|ostrich-heart|game-ostrich|game-ostrich-run|game-ostrich-turn|game-ostrich-graze|game-ostrich-side|game-ostrich-far|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [crocodile|crocodile-head|crocodile-eye|crocodile-top|alligator|alligator-head|alligator-eye|alligator-top|seal|seal-head|seal-face|seal-front|seal-eye|seal-muscles|seal-inside|elephant-bull|elephant-cow|elephant-pup|whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|humpback|humpback-head|humpback-near|humpback-calf|humpback-tail|humpback-top|humpback-side|humpback-under|humpback-eye|humpback-muscles|humpback-inside|game-humpback|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|sperm-near|sperm-front|sperm-side|sperm-eye|sperm-muscles|sperm-face|sperm-inside|sperm-heart|beluga|beluga-head|beluga-near|beluga-front|beluga-side|beluga-top|beluga-under|beluga-tail|beluga-eye|beluga-muscles|beluga-face|beluga-inside|beluga-heart|game-beluga|game-beluga-near|game-beluga-face|manta|manta-head|manta-front|manta-above|manta-under|manta-belly|manta-eye|manta-muscles|manta-inside|game-manta|stingray|stingray-above|stingray-head|stingray-eye|stingray-muscles|stingray-inside|game-stingray|megalodon|megalodon-head|megalodon-mouth|megalodon-side|megalodon-front|megalodon-muscles|megalodon-face|megalodon-inside|megalodon-heart|game-megalodon|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|hammer|hammer-head|hammer-near|hammer-under|hammer-above|hammer-face|hammer-muscles|hammer-inside|game-hammer|reef|reef-head|reef-near|reef-under|reef-face|reef-muscles|reef-inside|game-reef|game-reef-face|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-front|sealion-face|sealion-eye|sealion-bare|game-sealion|game-sealion-land|game-sealion-land-fast|sealion-muscles|sealion-inside|batray|batray-head|batray-front|batray-eye|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|ostrich|ostrich-run|ostrich-front-on|ostrich-face|ostrich-head|ostrich-front|ostrich-eye|ostrich-toes|ostrich-hock|ostrich-bones|ostrich-skull|ostrich-muscles|ostrich-inside|ostrich-heart|game-ostrich|game-ostrich-run|game-ostrich-turn|game-ostrich-graze|game-ostrich-side|game-ostrich-far|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
 //! cormorant, tern or frigatebird for BIRD, and wolf, bear, raccoon, lynx, mouse,
 //! horse or deer for BEAST. Apes and monkeys: gorilla, chimpanzee, orangutan, gibbon, mandrill,
 //! macaque or capuchin, alone or with -game, -game-rest, -bones, -muscles, -organs or -skull.
@@ -421,11 +421,12 @@ fn main() {
         || what.starts_with("garibaldi")
         || what.starts_with("shark")
         || what.starts_with("batray")
+        || what.starts_with("stingray")
     {
         return reef(&out, &what, (w, h), rays);
     }
     if shark::kind(&what).is_some()
-        || ["whale", "orca", "dolphin", "sperm", "turtle"]
+        || ["whale", "humpback", "beluga", "orca", "dolphin", "sperm", "turtle", "manta"]
             .iter()
             .any(|t| what.starts_with(t))
     {
@@ -472,10 +473,14 @@ fn main() {
     if [
         "game-garibaldi",
         "game-whale",
+        "game-humpback",
         "game-orca",
         "game-turtle",
         "game-dolphin",
         "game-sperm",
+        "game-beluga",
+        "game-beluga-near",
+        "game-beluga-face",
         "game-white",
         "game-megalodon",
         "game-hammer",
@@ -485,6 +490,8 @@ fn main() {
         "game-salmon",
         "game-leopard",
         "game-batray",
+        "game-stingray",
+        "game-manta",
     ]
     .iter()
     .any(|w| what.starts_with(w))
@@ -1058,6 +1065,11 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             foreplay_fauna::goblin_shark::GOBLIN.grow(),
             |i, at, n| gone!(biter(&foreplay_fauna::goblin_shark::GOBLIN, i, at), w => w.way, i, at, n),
         )
+    } else if what.starts_with("game-humpback") {
+        (
+            foreplay_fauna::humpback::HUMPBACK.grow(false),
+            |i, at, n| gone!(foreplay_fauna::humpback::HUMPBACK.swimmer(false, at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
     } else if what.starts_with("game-whale-calf") {
         (
             whale::grow(true),
@@ -1077,6 +1089,11 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (
             dolphin::ORCA_BULL.grow(),
             |i, at, n| gone!(dolphin::ORCA_BULL.swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    } else if what.starts_with("game-beluga") {
+        (
+            dolphin::BELUGA.grow(),
+            |i, at, n| gone!(dolphin::BELUGA.swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
         )
     } else if what.starts_with("game-sperm") {
         (
@@ -1118,6 +1135,16 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             batray::grow(),
             |i, at, n| gone!(batray::Ray::new(at, 0.0, 0.17 * i as f32), w => w.way, i, at, n),
         )
+    } else if what.starts_with("game-stingray") {
+        (
+            foreplay_fauna::stingray::STINGRAY.grow(),
+            |i, at, n| gone!(foreplay_fauna::stingray::STINGRAY.swimmer(at, 0.0, 0.17 * i as f32), w => w.way, i, at, n),
+        )
+    } else if what.starts_with("game-manta") {
+        (
+            foreplay_fauna::manta::MANTA.grow(),
+            |i, at, n| gone!(foreplay_fauna::manta::MANTA.swimmer(at, 0.0, 0.17 * i as f32), w => w.way, i, at, n),
+        )
     } else {
         (
             garibaldi::grow(),
@@ -1125,7 +1152,8 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         )
     };
     let bite = what.ends_with("bite");
-    let close = bite || what.ends_with("near");
+    let face = what.ends_with("face");
+    let close = bite || face || what.ends_with("near");
     let zs = body.vertices.iter().map(|v| v.pos.z);
     let long = zs.clone().fold(f32::MIN, f32::max) - zs.fold(f32::MAX, f32::min);
     let mut tris = Vec::new();
@@ -1146,7 +1174,7 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             tris.push(Tri { c, kind: 1 });
         }
     }
-    let (to, view) = if bite {
+    let (to, view) = if bite || face {
         (vec3(0.0, -0.01, 0.20) * long, 0.075)
     } else if close {
         (vec3(0.0, 0.0, -0.08) * long, 0.23)
@@ -1155,6 +1183,8 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let eye = if bite {
         to + vec3(3.6, -0.9, 3.6) * long
+    } else if face {
+        to + vec3(5.1, -0.4, 1.0) * long
     } else {
         to + vec3(5.0, if what.ends_with("top") { 5.0 } else { 0.9 }, 1.6) * long
     };
@@ -1522,9 +1552,24 @@ fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 /// The four-legged ones that share one way of standing for their picture.
 fn beast_of(what: &str) -> Option<Plan> {
+    use foreplay_fauna::Breed;
+    // `BREED=3` for the fourth one.
+    let nth = std::env::var("BREED").ok().and_then(|b| b.parse().ok()).unwrap_or(0usize);
+    let breed = Breed::ALL[nth % Breed::ALL.len()];
     Some(match what.split('-').next()? {
+        "cow" => Plan::cow_of(5, breed),
+        "boar" => Plan::boar(5),
+        "bison" => Plan::bison(5),
+        "buffalo" => Plan::buffalo(5),
+        "pig" => Plan::pig_of(5, foreplay_fauna::Sty::ALL[nth % 5]),
+        "calf" => Plan::calf(5, breed),
+        "bull" => Plan::bull(5, breed),
         "wolf" | "wolf_female" => Plan::wolf_female(3),
         "wolf_male" => Plan::wolf_male(3),
+        "labrador" => Plan::labrador(3),
+        "shepherd" => Plan::german_shepherd(3),
+        "coyote" => Plan::coyote(3),
+        "fox" => Plan::fox(3),
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
@@ -1551,6 +1596,7 @@ fn beast_of(what: &str) -> Option<Plan> {
 /// From where one of the photographs in `tools/marks` was taken: `CAMERA` is
 /// what `photo_points.py camera` says of it, two directions (to the camera and
 /// up) and the middle of the picture on the skull, and its height in metres.
+/// An eleventh number is how far away the camera stood.
 fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
     let said = std::env::var("CAMERA").expect("CAMERA from photo_points.py camera");
     let n: Vec<f32> = said.split(',').map(|v| v.parse().unwrap()).collect();
@@ -1563,7 +1609,7 @@ fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
         "turn the picture by {:.1} degrees",
         up.dot(right).atan2(up.dot(back.cross(right))).to_degrees()
     );
-    let far = 2.2;
+    let far = n.get(10).copied().unwrap_or(2.2);
     (to + back * far, to, n[9] / far)
 }
 
@@ -1574,12 +1620,12 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // As many times as long as the head of the wolf as its own is.
     let skull = plan.bones[foreplay_fauna::bone::HEAD];
     let k = skull.head.distance(skull.tail) / 0.29;
-    // A big one is looked at from further off.
-    let far = (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.62).max(1.0);
-    let close = matches!(view, "head" | "front" | "face");
+    let farm = beast::grazes(plan.name);
+    let close = matches!(view, "head" | "front" | "face" | "lids");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
         "head" | "like" => (0.0024, 3_200_000),
+        "lids" => (0.0013, 2_400_000),
         _ if close => (0.0024, 1_800_000),
         // Small enough for the fingers of a squirrel.
         _ if what == "squirrel" => (0.0026, 2_400_000),
@@ -1604,7 +1650,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let summer = ["hare", "squirrel", "elk", "mouse"]
         .iter()
         .any(|n| what.starts_with(n));
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, (summer, view == "side"), &mut Rng(3));
     // Some were taken from below: the ground makes room.
     if view == "like" {
         for t in beast.tris.iter_mut().filter(|t| matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS)) {
@@ -1622,6 +1668,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
         "house mouse" => 0.050,
+        "coyote" => 0.74,
+        "red fox" => 0.52,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         // Any other big one from further off.
@@ -1629,14 +1677,27 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let level = (beast.ahead * vec3(1.0, 0.0, 1.0)).normalize();
     let left = Vec3::Y.cross(level);
+    // How big the whole animal is beside a wolf.
+    let g = if farm { plan.hip / 0.72 } else { 1.0 };
     let view_is = view;
     let (eye, to, view, open) = match view {
+        "lids" => {
+            let to = beast.eye;
+            let way = (left + level * 0.42 + Vec3::Y * 0.06).normalize();
+            (to + way * 0.62 * k, to, 0.17, 0.0015 * k)
+        }
+        "side" if farm => (
+            at + left * 4.4 * g + (beast.head - at) * vec3(0.40, 0.0, 0.40),
+            at + (beast.head - at) * vec3(0.40, 0.0, 0.40) - Vec3::Y * 0.12 * g,
+            0.40,
+            0.010,
+        ),
         "front" | "face" => {
             let to = beast.head + (vec3(0.0, 0.01, 0.0) - level * 0.02) * k;
             let way = if view == "front" { level } else { left };
             (to + way * 1.7 * k, to, 0.24, 0.004 * k)
         }
-        "like" => {
+        "like" | "whole" => {
             let (eye, to, view) = like(&beast);
             (eye, to, view, 0.006 * k)
         }
@@ -1645,6 +1706,19 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             beast.head + vec3(0.0, -0.07, -0.06) * k,
             0.36,
             0.010 * k,
+        ),
+        // From the side, far off, to lay over a photograph.
+        "side" => (
+            at + vec3(9.0, 0.0, 0.10) * far,
+            at + vec3(0.0, -0.14, 0.10) * far,
+            0.165,
+            0.0,
+        ),
+        _ if farm => (
+            at + vec3(2.9, -0.06, 1.95) * g,
+            at + (beast.head - at) * vec3(0.45, 0.0, 0.45) - Vec3::Y * 0.16 * g,
+            0.47,
+            0.020,
         ),
         // Room for the antlers.
         _ if plan.name == "bull elk" => (
@@ -1673,7 +1747,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
     let ahead = (to - eye).normalize();
-    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if beast::savanna(plan.name) {
+    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if farm {
+        Box::new(move |d| pasture(d, ahead))
+    } else if beast::savanna(plan.name) {
         Box::new(dry_trees(ahead))
     } else if summer {
         Box::new(mist(ahead))
@@ -1686,6 +1762,15 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let back = (eye - to).normalize();
         (back + Vec3::Y * 0.75 + Vec3::Y.cross(back) * 0.25).normalize()
     });
+    // `CLOUDY=1`: the soft light of most photographs, to be compared with them.
+    let cloudy = std::env::var_os("CLOUDY").is_some();
+    let sky = |d: Vec3| {
+        if cloudy {
+            vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * 1.15
+        } else {
+            sky(d)
+        }
+    };
     // Lower without snow to light it from below.
     let sun = (
         if let Some(behind) = behind {
@@ -1695,8 +1780,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         } else {
             vec3(0.60, 0.52, 0.75)
         },
-        vec3(3.5, 3.0, 2.35) * PI * 0.55,
-        0.03,
+        vec3(3.5, 3.0, 2.35) * PI * if cloudy { 0.10 } else { 0.55 },
+        if cloudy { 0.30 } else { 0.03 },
     );
     let tris = std::mem::take(&mut beast.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
@@ -1711,6 +1796,25 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+/// Behind a meadow: a hedge with trees in it, a hill, and a summer sky.
+fn pasture(d: Vec3, level: Vec3) -> Vec3 {
+    let along = d.x.atan2(d.z) - level.x.atan2(level.z);
+    let up = d.y;
+    let p = vec2(along * 9.0, 3.0);
+    let hill = 0.050 + 0.022 * macaw::noise(p * 0.45) + 0.008 * macaw::noise(p * 1.7);
+    let crown = 0.052 + 0.030 * macaw::noise(p * 1.1 + 7.0) + 0.016 * macaw::noise(p * 3.7) + 0.006 * macaw::noise(p * 11.0);
+    let sky = vec3(0.70, 0.78, 0.86).lerp(vec3(0.27, 0.46, 0.78), smooth(0.0, 0.55, up));
+    let cloud = macaw::noise(vec2(along * 3.0, up * 11.0)) + 0.5 * macaw::noise(vec2(along * 8.0, up * 26.0) + 4.0);
+    let mut c = sky.lerp(vec3(0.95, 0.95, 0.94), 0.75 * smooth(0.05, 0.75, cloud));
+    let q = vec2(along * 60.0, up * 80.0);
+    let far = vec3(0.17, 0.24, 0.13) * (1.0 + 0.25 * macaw::noise(q * 0.3));
+    c = c.lerp(far.lerp(sky, 0.30), smooth(hill + 0.004, hill - 0.004, up));
+    let leaf = 0.55 + 0.45 * macaw::noise(q * 0.8) + 0.35 * macaw::noise(q * 2.1);
+    let tree = vec3(0.045, 0.080, 0.022) * (0.75 + leaf) * (0.7 + 6.0 * up.max(0.0));
+    c = c.lerp(tree, smooth(crown + 0.005, crown - 0.005, up));
+    c.lerp(vec3(0.15, 0.22, 0.055), smooth(0.004, -0.006, up)) * 1.05
 }
 
 fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
@@ -3238,16 +3342,21 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         );
         let tris = std::mem::take(&mut fish.tris);
         (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
-    } else if what.starts_with("batray") {
+    } else if what.starts_with("batray") || what.starts_with("stingray") {
         let mut fish = batray::Batray::new(
+            if what.starts_with("stingray") {
+                &foreplay_fauna::stingray::STINGRAY
+            } else {
+                &foreplay_fauna::batray::BAT_RAY
+            },
             0.0021,
             match what {
-                "batray-muscles" => 1,
-                "batray-inside" => 2,
+                "batray-muscles" | "stingray-muscles" => 1,
+                "batray-inside" | "stingray-inside" => 2,
                 _ => 0,
             },
-            &mut Rng(3),
-        );
+        )
+        .over_sand(&mut Rng(3));
         let tris = std::mem::take(&mut fish.tris);
         (tris, Box::new(move |k, c, fine| fish.matter(k, c, fine)))
     } else if what.starts_with("salmon") {
@@ -3295,10 +3404,19 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.345,
             0.014,
         ),
+        "stingray" => (vec3(-1.75, 1.15, 1.10), vec3(0.52, 0.02, 0.02), 0.56, 0.012),
+        "stingray-above" => (vec3(0.02, 2.4, 0.0), vec3(0.62, 0.0, 0.0), 0.60, 0.004),
+        "stingray-head" => (vec3(-1.10, 0.62, 0.95), vec3(0.24, 0.03, 0.04), 0.26, 0.008),
+        "stingray-eye" => (vec3(-0.45, 0.42, 1.10), vec3(0.265, 0.045, 0.09), 0.075, 0.004),
+        "stingray-muscles" | "stingray-inside" => {
+            (vec3(-1.55, 2.05, 0.35), vec3(0.50, 0.03, 0.0), 0.46, 0.010)
+        }
         "batray" => (vec3(-1.80, 1.35, 0.80), vec3(0.46, 0.03, 0.0), 0.50, 0.012),
         "batray-muscles" | "batray-inside" => {
             (vec3(-1.55, 2.05, 0.35), vec3(0.37, 0.07, 0.0), 0.335, 0.010)
         }
+        "batray-front" => (vec3(-1.60, 0.36, 0.10), vec3(0.14, 0.02, 0.0), 0.24, 0.008),
+        "batray-eye" => (vec3(-0.45, 0.30, 1.10), vec3(0.110, 0.020, 0.080), 0.085, 0.004),
         "batray-head" => (vec3(-1.25, 0.42, 0.95), vec3(0.14, 0.02, 0.03), 0.24, 0.008),
         "shark" | "shark-muscles" | "shark-inside" => (
             vec3(-1.15, 0.16, 2.2),
@@ -3367,31 +3485,41 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let open = match what {
         _ if what.ends_with("-muscles") || what.ends_with("-face") => 1,
-        "orca-inside" | "orca-heart" | "dolphin-inside" | "dolphin-heart" | "whale-inside"
-        | "sperm-inside" | "white-inside" | "megalodon-inside" | "white-heart" | "hammer-inside" | "reef-inside" | "whaleshark-inside" | "goblin-inside" | "sperm-heart" | "whale-heart"
-        | "turtle-inside" | "turtle-heart" => 2,
+        "orca-inside" | "orca-heart" | "dolphin-inside" | "dolphin-heart" | "whale-inside" | "humpback-inside"
+        | "sperm-inside" | "beluga-inside" | "beluga-heart" | "white-inside" | "megalodon-inside" | "white-heart" | "hammer-inside" | "reef-inside" | "whaleshark-inside" | "goblin-inside" | "sperm-heart" | "whale-heart"
+        | "turtle-inside" | "turtle-heart" | "manta-inside" => 2,
         _ => 0,
     };
     let fine = if w > 1000 { 800 } else { 500 };
-    let calf = matches!(what, "whale" | "whale-calf");
+    let calf = matches!(what, "whale" | "whale-calf" | "humpback" | "humpback-calf");
     let coat = if what.starts_with("orca") {
         Some(Coat::Orca)
     } else if what.starts_with("dolphin") {
         Some(Coat::Dolphin)
     } else if what.starts_with("sperm") {
         Some(Coat::Sperm)
+    } else if what.starts_with("beluga") {
+        Some(Coat::Beluga)
     } else {
         None
     };
     let turtle = what.starts_with("turtle");
     let mut pair = whale::Whale { tris: Vec::new() };
     let big = shark::kind(what);
+    let manta = what.starts_with("manta").then(|| {
+        let cell = if w > 1000 { 0.0016 } else { 0.0022 };
+        batray::Batray::new(&foreplay_fauna::manta::MANTA, cell, open)
+    });
     let tris = if let Some(plan) = big {
         shark::build(plan, open, if w > 1000 { 800 } else { 500 }, &mut Rng(3))
+    } else if let Some(ray) = &manta {
+        let mut tris = ray.tris.clone();
+        whale::motes_beyond(&mut tris, 0.6, &mut Rng(3));
+        tris
     } else if turtle {
         turtle::build(what, open, if w > 1000 { 420 } else { 260 }, &mut Rng(3))
     } else if let Some(coat) = coat {
-        let alone = !matches!(what, "orca" | "dolphin" | "sperm");
+        let alone = !matches!(what, "orca" | "dolphin" | "sperm" | "beluga");
         dolphin::pod(
             coat,
             alone,
@@ -3400,11 +3528,28 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             &mut Rng(3),
         )
     } else {
-        pair = whale::Whale::new(open, calf, fine, &mut Rng(3));
+        let who = if what.starts_with("humpback") {
+            &foreplay_fauna::humpback::HUMPBACK
+        } else {
+            &foreplay_fauna::whale::BLUE
+        };
+        pair = whale::Whale::new(who, open, calf, fine, &mut Rng(3));
         std::mem::take(&mut pair.tris)
     };
     println!("{} triangles", tris.len());
     let (from, to, view) = match what {
+        "humpback" => (vec3(-1.05, -0.02, 1.25), vec3(0.500, -0.020, 0.06), 0.52),
+        "humpback-head" => (vec3(-0.34, 0.08, 0.62), vec3(0.150, -0.020, 0.03), 0.40),
+        "humpback-near" => (vec3(-0.75, 0.02, 0.42), vec3(0.220, -0.040, 0.03), 0.52),
+        "humpback-calf" => (vec3(-0.45, 0.14, 0.9), vec3(0.52, 0.12, 0.14), 0.36),
+        "humpback-tail" => (vec3(0.65, -0.30, 0.75), vec3(0.93, 0.0, 0.0), 0.46),
+        "humpback-top" => (vec3(-0.10, 1.9, 0.15), vec3(0.50, 0.0, 0.0), 0.50),
+        "humpback-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, -0.060, 0.0), 0.46),
+        "humpback-under" => (vec3(-0.55, -1.40, 0.70), vec3(0.45, -0.02, 0.0), 0.52),
+        "humpback-eye" => (vec3(-0.10, 0.02, 0.40), vec3(0.200, -0.032, 0.05), 0.16),
+        "humpback-muscles" | "humpback-inside" => {
+            (vec3(-0.42, 0.12, 1.62), vec3(0.512, -0.040, 0.0), 0.500)
+        }
         "whale-head" => (vec3(-0.30, 0.04, 0.62), vec3(0.150, -0.012, 0.03), 0.31),
         "whale-calf" => (vec3(-0.45, 0.14, 0.9), vec3(0.52, 0.12, 0.14), 0.36),
         "whale-tail" => (vec3(0.55, 0.22, 0.75), vec3(0.90, 0.0, 0.0), 0.40),
@@ -3413,9 +3558,20 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "whale-muscles" | "whale-inside" => {
             (vec3(-0.42, 0.12, 1.62), vec3(0.512, -0.020, 0.0), 0.465)
         }
-        "orca-muscles" | "orca-inside" | "dolphin-muscles" | "dolphin-inside" => {
+        "orca-muscles" | "orca-inside" | "dolphin-muscles" | "dolphin-inside"
+        | "beluga-muscles" | "beluga-inside" | "sperm-muscles" | "sperm-inside" => {
             (vec3(-0.50, 0.14, 1.60), vec3(0.500, 0.020, 0.0), 0.470)
         }
+        "manta" => (vec3(-1.05, -0.12, 0.92), vec3(0.150, 0.040, 0.0), 0.46),
+        "manta-head" => (vec3(-0.72, 0.10, 0.44), vec3(0.030, 0.0, 0.03), 0.34),
+        "manta-front" => (vec3(-1.6, 0.03, 0.05), vec3(0.10, 0.05, 0.0), 0.40),
+        "manta-near" => (vec3(-0.80, -0.06, 0.05), vec3(0.03, -0.005, 0.0), 0.36),
+        "manta-above" => (vec3(0.05, 2.0, 0.0), vec3(0.20, 0.0, 0.0), 0.40),
+        "manta-under" => (vec3(0.05, -2.0, 0.0), vec3(0.20, 0.0, 0.0), 0.40),
+        "manta-belly" => (vec3(-0.55, -0.95, 0.65), vec3(0.17, 0.02, 0.0), 0.48),
+        "manta-eye" => (vec3(-0.16, 0.05, 0.34), vec3(0.028, 0.0, 0.125), 0.20),
+        "manta-muscles" | "manta-inside" => (vec3(-1.05, 1.45, 0.55), vec3(0.20, 0.03, 0.0), 0.44),
+        "manta-face" => (vec3(-0.62, 0.62, 0.40), vec3(0.06, 0.0, 0.0), 0.36),
         "megalodon" => (vec3(-0.92, -0.10, 1.10), vec3(0.420, 0.020, 0.0), 0.47),
         "megalodon-head" => (vec3(-0.40, -0.13, 0.52), vec3(0.120, -0.008, 0.0), 0.40),
         "megalodon-mouth" => (vec3(-0.30, -0.16, 0.30), vec3(0.070, -0.012, 0.0), 0.24),
@@ -3486,9 +3642,22 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             (vec3(-0.50, 0.10, 1.60), vec3(0.500, 0.030, 0.0), 0.470)
         }
         "whale-heart" => (vec3(-0.16, 0.03, 0.70), vec3(0.355, -0.010, 0.02), 0.42),
-        "orca-face" | "dolphin-face" => (vec3(-0.30, 0.10, 0.62), vec3(0.135, -0.005, 0.0), 0.42),
-        "orca-heart" | "dolphin-heart" => (vec3(-0.12, 0.08, 0.80), vec3(0.200, 0.010, 0.0), 0.50),
+        "orca-face" | "dolphin-face" | "beluga-face" => (vec3(-0.30, 0.10, 0.62), vec3(0.135, -0.005, 0.0), 0.42),
+        "orca-heart" | "dolphin-heart" | "beluga-heart" | "sperm-heart" => (vec3(-0.12, 0.08, 0.80), vec3(0.200, 0.010, 0.0), 0.50),
+        "beluga" => (vec3(-1.00, 0.02, 1.15), vec3(0.440, -0.010, -0.06), 0.52),
+        "beluga-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, -0.01, 0.0), 0.44),
+        "beluga-head" => (vec3(0.0, 0.02, 0.80), vec3(0.110, -0.010, 0.0), 0.30),
+        "beluga-near" => (vec3(-0.44, 0.04, 0.50), vec3(0.095, -0.012, 0.01), 0.30),
+        "beluga-front" => (vec3(-0.80, -0.10, 0.10), vec3(0.08, -0.010, 0.0), 0.30),
+        "beluga-top" => (vec3(0.05, 2.0, 0.10), vec3(0.50, 0.0, 0.0), 0.46),
+        "beluga-under" => (vec3(-0.70, -1.10, 0.70), vec3(0.34, -0.01, 0.0), 0.50),
+        "beluga-tail" => (vec3(1.35, 0.95, 0.35), vec3(0.95, 0.0, 0.0), 0.36),
+        "beluga-eye" => (vec3(-0.05, 0.02, 0.36), vec3(0.090, -0.008, 0.05), 0.16),
         "sperm" => (vec3(-0.80, -0.05, 1.20), vec3(0.420, 0.010, -0.05), 0.54),
+        "sperm-near" => (vec3(-0.62, -0.10, 0.62), vec3(0.150, -0.005, 0.02), 0.42),
+        "sperm-front" => (vec3(-1.10, -0.05, 0.22), vec3(0.10, 0.0, 0.0), 0.36),
+        "sperm-eye" => (vec3(0.08, -0.02, 0.62), vec3(0.205, -0.045, 0.06), 0.26),
+        "sperm-face" => (vec3(-0.22, 0.06, 0.90), vec3(0.170, 0.005, 0.0), 0.42),
         "sperm-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, 0.0, 0.0), 0.44),
         "sperm-head" => (vec3(-0.34, -0.10, 0.80), vec3(0.165, -0.005, 0.0), 0.44),
         "orca" => (vec3(-0.88, 0.02, 1.35), vec3(0.455, 0.030, -0.10), 0.52),
@@ -3515,15 +3684,18 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // What is opened is shown in clearer water.
     // Smaller animals are seen from nearer by, through less of it.
     let clear = match coat {
-        _ if open > 0 || turtle || big.is_some() => 0.30,
-        Some(Coat::Orca) => 0.30,
+        _ if open > 0 || turtle || big.is_some() || manta.is_some() => 0.30,
+        Some(Coat::Orca | Coat::Beluga) => 0.30,
         Some(Coat::Sperm) => 0.50,
         Some(Coat::Dolphin) => 0.45,
         None => 1.0,
     };
     // What is opened is lit all round, as a diver's lamps would.
-    let cold = coat == Some(Coat::Orca);
-    let lamp = if big.is_some() {
+    let cold = matches!(coat, Some(Coat::Orca | Coat::Beluga));
+    let lamp = if manta.is_some() && open == 0 {
+        // Sand below, and a diver's lamp.
+        vec3(0.230, 0.250, 0.250)
+    } else if big.is_some() || manta.is_some() {
         if open > 0 {
             vec3(0.20, 0.21, 0.22)
         } else {
@@ -3536,6 +3708,8 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         vec3(0.07, 0.07, 0.07)
     } else if open > 0 {
         vec3(0.20, 0.21, 0.22)
+    } else if coat == Some(Coat::Sperm) {
+        vec3(0.060, 0.080, 0.095)
     } else {
         Vec3::ZERO
     };
@@ -3646,6 +3820,9 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
                 _ => m,
             });
         }
+        if let Some(ray) = manta.as_ref().filter(|_| k != whale::MOTE) {
+            return ray.matter(k, c, fine);
+        }
         if turtle && k != whale::MOTE {
             return turtle::matter(k, c, fine);
         }
@@ -3668,7 +3845,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         vec3(3.7, 3.7, 3.5)
     } else if big.is_some() && open > 0 {
         vec3(2.1, 2.3, 2.2)
-    } else if big.is_some() {
+    } else if big.is_some() || manta.is_some() {
         vec3(2.9, 3.4, 3.4)
     } else if cold {
         vec3(3.1, 3.4, 3.2)

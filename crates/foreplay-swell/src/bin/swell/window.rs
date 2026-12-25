@@ -90,7 +90,7 @@ impl Run {
         surface.configure(&device, &config);
         let mut look = shots::look(device.clone(), queue.clone(), config.format);
         let mut surfer = Surfer::new(name, 9000).ok_or_else(|| format!("nobody in the cast is called {name}"))?;
-        let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.3, fly: true });
+        let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.3, fly: true }, true);
         let places = Arc::clone(&surfer.places);
         let (corners, index) = surfer.draw(STEP);
         look.set_rider(&corners, index, &places);
@@ -298,7 +298,7 @@ impl Run {
             KeyCode::KeyH => self.help = !self.help,
             KeyCode::KeyP => self.watching = true,
             KeyCode::KeyR => {
-                self.game = Game::new(self.look.wave.clone(), 10.0, self.game.pilot);
+                self.game = Game::new(self.look.wave.clone(), 10.0, self.game.pilot, true);
                 self.score = self.score.again();
             }
             KeyCode::F11 | KeyCode::KeyF => self.window.set_fullscreen(self.window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))),

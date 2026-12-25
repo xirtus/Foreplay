@@ -87,7 +87,8 @@ impl Skin {
         let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
         blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * smooth(84.0, 60.0, m.x) * 0.8));
         hair += chin * 5.0 * smooth(-22.0, -48.0, m.z);
-        let lips = near(m, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
+        let hung = crate::lion_coat::droop(crate::cat_coat::Cat::Bobcat, m.x);
+        let lips = near(m + Vec3::Z * hung, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
         let lips = smooth(2.8, 1.2, lips + 0.3 * p.w + 0.08 * (m.x - 48.0).max(0.0));
         blend(&mut c, BLACK * 1.2, lips * 0.92);
         hair *= 1.0 - 0.8 * smooth(0.55, 1.0, lips);

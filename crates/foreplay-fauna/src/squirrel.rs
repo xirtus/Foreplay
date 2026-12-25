@@ -209,6 +209,7 @@ impl Plan {
                     },
                 ],
                 size: 0.001 / MM,
+                dog: None,
             },
         );
         // The tail runs in one smooth bow through the places of its rows.

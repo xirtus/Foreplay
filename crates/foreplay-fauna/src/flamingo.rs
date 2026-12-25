@@ -14,6 +14,7 @@ use crate::wing::{
 };
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::air;
 use std::f32::consts::{PI, TAU};
 
 /// What a feather is.
@@ -102,6 +103,7 @@ pub fn vane(long: f32, half: f32, loose: f32) -> Vane {
         loose,
         shaft: 0.12 + 0.004 * long,
         down: 0.22,
+        point: 0.0,
     }
 }
 
@@ -624,11 +626,11 @@ fn bones() -> Vec<Vec3> {
 pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
     let manner = Manner {
         speed: 15.0,
-        rate: 4.1,
+        way: &air::FLAMINGO,
+        span: 1.47,
+        tip: [0.175, 0.218],
         busy: true,
         waves: 0.0,
-        sweep: 0.44,
-        fold: 0.38,
         bow: 0.0,
         // On so long a neck a small turn goes far.
         gaze: 0.22,

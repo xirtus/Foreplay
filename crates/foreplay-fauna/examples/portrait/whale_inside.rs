@@ -17,8 +17,9 @@ use crate::whale::Swim;
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Vec3, vec2, vec3};
 use foreplay_fauna::garibaldi::along;
-use foreplay_fauna::whale::{BALL, Blade, Fin, LIPS, LOOK, fins, hull};
+use foreplay_fauna::whale::{BALL, BLUE, Blade, Fin, LIPS, LOOK, Rorqual};
 use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
 
 const BALEEN: Vec3 = vec3(0.085, 0.076, 0.072);
 /// Full of what holds oxygen for the dive, so darker than that of any land
@@ -28,8 +29,46 @@ pub const DEEP: Vec3 = vec3(0.135, 0.014, 0.014);
 pub const IVORY: Vec3 = vec3(0.400, 0.320, 0.210);
 pub const SINEW: Vec3 = vec3(0.470, 0.400, 0.320);
 
+/// Whose insides are drawn. All is placed in a blue whale, and moved from there
+/// into the hull of the other.
+static WHO: OnceLock<&'static Rorqual> = OnceLock::new();
+
+/// Where the parts of a blue whale lie in a humpback, back from the snout.
+const PARTS: &[[f32; 2]] = &[
+    [0.0, 0.0],
+    [0.178, 0.170],
+    [0.1935, 0.1985],
+    [0.352, 0.296],
+    [0.585, 0.555],
+    [0.770, 0.740],
+    [0.940, 0.935],
+    [1.0, 1.0],
+];
+
+fn fit(p: Vec3) -> Vec3 {
+    let who = *WHO.get().unwrap_or(&&BLUE);
+    if std::ptr::eq(who, &raw const BLUE) {
+        return p;
+    }
+    let x = along(PARTS, p.x);
+    let of = |who: &Rorqual, x: f32| {
+        let (top, low) = (along(who.back, x), along(who.belly, x));
+        (
+            (top + low) * 0.5,
+            (top - low) * 0.5,
+            along(who.wide, x).max(0.0004),
+        )
+    };
+    let (a, b) = (of(&BLUE, p.x), of(who, x));
+    vec3(x, b.0 + (p.y - a.0) * b.1 / a.1, p.z * b.2 / a.2)
+}
+
+fn hull(x: f32, a: f32) -> Vec3 {
+    BLUE.hull(x, a)
+}
+
 fn w(x: f32, y: f32, z: f32) -> Vec3 {
-    Swim::cow().at(vec3(x, y, z) * 0.001) * 1000.0
+    Swim::cow().at(fit(vec3(x, y, z) * 0.001)) * 1000.0
 }
 
 fn axes(x: f32, y: f32, z: f32) -> [Vec3; 3] {
@@ -127,7 +166,8 @@ pub fn laid(
     });
 }
 
-pub fn build(tris: &mut Vec<Tri>, deep: bool) {
+pub fn build(tris: &mut Vec<Tri>, who: &'static Rorqual, deep: bool) {
+    let _ = WHO.set(who);
     let mut c = Clay { tris, mm: 0.001 };
     spine(&mut c);
     for s in [1.0f32, -1.0] {
@@ -136,8 +176,8 @@ pub fn build(tris: &mut Vec<Tri>, deep: bool) {
         skull(&mut c, s, open);
         muscles(&mut c, s, open);
     }
-    for f in fins() {
-        fin(&mut c, &f, deep);
+    for f in (who.fins)() {
+        fin(&mut c, who, &f, deep);
     }
     baleen(&mut c);
     if deep {
@@ -475,9 +515,10 @@ fn baleen(c: &mut Clay) {
 }
 
 /// Bones of the flippers; sinews that spread in the flukes.
-fn fin(c: &mut Clay, f: &Blade, deep: bool) {
+fn fin(c: &mut Clay, who: &Rorqual, f: &Blade, deep: bool) {
     let swim = Swim::cow();
-    let mid = |u: f32, v: f32| swim.at((f.at(1.0, u, v) + f.at(-1.0, u, v)) * 0.5) * 1000.0;
+    let mid =
+        |u: f32, v: f32| swim.at((f.at(who, 1.0, u, v) + f.at(who, -1.0, u, v)) * 0.5) * 1000.0;
     if let Fin::Flipper(_) = f.kind() {
         c.bone(mid(0.48, -0.0), mid(0.46, 0.20), 9.0);
         c.egg(BONE, IVORY, mid(0.48, 0.0), axes(9.0, 8.5, 8.0), 0.03);
@@ -523,7 +564,7 @@ fn fin(c: &mut Clay, f: &Blade, deep: bool) {
     for face in [1.0f32, -1.0] {
         let at = |u: f32, v: f32| {
             let (u, v) = (0.05 + 0.90 * u, 0.98 * v);
-            let p = f.at(face, u, v).lerp(f.at(-face, u, v), 0.14);
+            let p = f.at(who, face, u, v).lerp(f.at(who, -face, u, v), 0.14);
             swim.at(p)
         };
         sheet(c.tris, MEAT, 60, 160, |u, v| {
@@ -539,7 +580,7 @@ fn fin(c: &mut Clay, f: &Blade, deep: bool) {
     if let Fin::Fluke(side) = f.kind() {
         for k in 0..12 {
             let k = k as f32 / 11.0;
-            let on = |u: f32, v: f32| swim.at(f.at(1.0, u, v)) * 1000.0;
+            let on = |u: f32, v: f32| swim.at(f.at(who, 1.0, u, v)) * 1000.0;
             let u = 0.10 + 0.80 * k;
             c.rod(
                 SOFT,

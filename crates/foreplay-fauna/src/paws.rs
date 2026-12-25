@@ -23,7 +23,7 @@ pub struct Paw {
 
 /// Which bone a piece of flesh lies on. All but `Mid` are drawn on the left
 /// and mirrored.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum On {
     Mid(usize),
     Side(usize),
@@ -38,6 +38,7 @@ pub(crate) type Row = (On, [f32; 3], [f32; 3], f32, f32, f32, f32);
 
 /// A head, drawn on its skull and in the skull's own millimetres: out from the
 /// middle, ahead of the front teeth and up from the line of the teeth.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Skull {
     pub rows: &'static [Row],
     /// The animal's lengths in one millimetre of skull.
@@ -73,11 +74,16 @@ impl Skull {
     }
 
     pub fn head(&self) -> Vec<Row> {
+        self.place(self.rows)
+    }
+
+    /// Rows drawn on the skull, where the head is carried.
+    pub fn place(&self, rows: &[Row]) -> Vec<Row> {
         let k = self.big;
         let set = |&(on, a, b, ra, rb, wide, soft): &Row| {
             (on, self.at(a), self.at(b), ra * k, rb * k, wide, soft * k)
         };
-        self.rows.iter().map(set).collect()
+        rows.iter().map(set).collect()
     }
 }
 
@@ -129,6 +135,30 @@ pub(crate) struct Sheet {
     pub gaits: Vec<Gait>,
     /// Real size over the size it is drawn at.
     pub size: f32,
+    /// What a dog of its breed wears.
+    pub dog: Option<crate::dog::Look>,
+}
+
+impl Sheet {
+    /// The same animal with a trunk `k` as long, on legs as long as before.
+    /// Neck and head come back with the breast; the skull has its new place.
+    pub(crate) fn shorter(mut self, k: f32) -> Self {
+        const BREAST: f32 = 0.345;
+        let back = |z: f32| k * z.min(BREAST) + (z - BREAST).max(0.0);
+        let points = self.spine.iter_mut().chain([&mut self.rump]);
+        let points = points.chain(&mut self.tail).chain(&mut self.fore).chain(&mut self.hind);
+        for p in points {
+            p[2] = back(p[2]);
+        }
+        let trunk = self.flesh.iter().map(|&(on, mut a, mut b, ra, rb, wide, soft)| {
+            a[2] = back(a[2]);
+            b[2] = back(b[2]);
+            (on, a, b, ra, rb, wide, soft)
+        });
+        self.head = trunk.chain(self.head).collect();
+        self.flesh = &[];
+        self
+    }
 }
 
 impl Plan {
@@ -184,6 +214,7 @@ impl Plan {
         let gaze = v(s.gaze).normalize();
         // A wolf's lies deeper, under its brow.
         let deep = match s.sight {
+            AnimalEye::Wolf if s.dog.is_some() => 0.59,
             AnimalEye::Wolf => 0.66,
             // A hare's bulge, to see all round.
             AnimalEye::Hare | AnimalEye::Squirrel => 0.50,
@@ -216,7 +247,7 @@ impl Plan {
         }
         // The cleft from the nose down to the lip.
         let from = vec3(0.0, hole.y - r, hole.z - 4.0 * r);
-        let cleft: Vec<Vec3> = (0..=6)
+        let cleft: Vec<Vec3> = (0..=if s.dog.is_some() { 5 } else { 6 })
             .map(|i| {
                 let a = 0.10 + 0.17 * i as f32;
                 surface(&skull, from, vec3(0.0, -a.sin(), a.cos()))
@@ -226,31 +257,43 @@ impl Plan {
             carve(w[0], w[1], 0.26 * r, 0.3 * r);
         }
         let ([front, corner], deep) = (s.lips.0.map(v), s.lips.1);
-        let ahead = (front - corner).normalize();
+        let ahead = if s.dog.is_some() { Vec3::Z } else { (front - corner).normalize() };
         let lip: Vec<Vec3> = (-14..=14)
             .map(|i| {
                 let a = i as f32 / 14.0;
                 let mut from = front.lerp(corner, a.abs().powf(1.6));
+                let mut down = 0.0;
                 // The upper lip hangs over the lower one on either side.
                 let hang = match s.sight {
+                    AnimalEye::Wolf if s.dog.is_some() => 0.0,
                     AnimalEye::Wolf => 0.0045,
                     AnimalEye::Lynx => 0.0100,
                     _ => 0.0,
                 };
                 let back = a.abs().powf(1.6);
                 from.y -= hang * (back * std::f32::consts::PI).sin();
+                // Under the nose of a dog it stands like an A, then it
+                // follows the lower edge of the flews.
+                if let Some(look) = &s.dog {
+                    let deep = look.flews * smooth(0.04, 0.42, a.abs());
+                    from.y = front.y + (corner.y - front.y) * back.max(deep);
+                    from.x = a.signum() * 21.0 * look.skull.big * smooth(0.04, 0.42, a.abs());
+                    down = 0.8 * smooth(0.10, 0.45, a.abs());
+                }
                 let round = (a * 5.0).clamp(-1.5, 1.5);
-                surface(&skull, from, Vec3::X * round.sin() + ahead * round.cos())
+                surface(&skull, from, Vec3::X * round.sin() + ahead * round.cos() - Vec3::Y * down)
             })
             .collect();
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             let thin = if s.sight == AnimalEye::Wolf {
-                1.0 - 0.72 * smooth(0.70, 1.0, out)
+                let (from, to, less) = if s.dog.is_some() { (0.15, 0.50, 0.94) } else { (0.70, 1.0, 0.72) };
+                1.0 - less * smooth(from, to, out)
             } else {
                 1.0
             };
-            carve(w[0], w[1], deep * thin, deep);
+            let fine = if s.dog.is_some() { 0.55 } else { 1.0 };
+            carve(w[0], w[1], deep * thin * fine, deep);
         }
         if !s.cuts.is_empty() {
             hollows.clear();
@@ -300,7 +343,10 @@ impl Plan {
             bow: s.bow,
             flag: s.flag,
             gaits: s.gaits,
-            skin: Skin::wild(seed, s.coat),
+            skin: Skin {
+                dog: s.dog,
+                ..Skin::wild(seed, s.coat)
+            },
             paws: Some(s.paws),
             whiskers: (v(s.whiskers.0), s.whiskers.1),
         };

@@ -33,6 +33,18 @@ pub(crate) fn under_jaw(m: Vec3) -> f32 {
     0.38 * smooth(-150.0, -215.0, m.y) * smooth(60.0, 0.0, m.z)
 }
 
+/// How much further the line of the mouth falls at `x` from the middle than a
+/// lion's, where the pads hang over it.
+pub(crate) fn droop(who: Cat, x: f32) -> f32 {
+    let most = match who {
+        Cat::Tiger => 13.0,
+        Cat::Puma => 9.0,
+        Cat::Bobcat | Cat::Lioness => 5.0,
+        Cat::Lion | Cat::Leopard => 0.0,
+    };
+    most * (x.abs() / 40.0).min(1.0)
+}
+
 /// Whether a place lies on the chin and the lower lip.
 fn on_chin(m: Vec3) -> f32 {
     smooth(12.0, 0.0, m.x - 60.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-66.0, -46.0, m.y) * smooth(-84.0, -66.0, m.z) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x)
@@ -45,6 +57,13 @@ impl crate::plan::Plan {
             Some(crate::wild_coat::Wild::Cat(who)) => Some(who),
             _ => None,
         }
+    }
+
+    /// Whether its face was solved from photographs and is painted finer than
+    /// its skin has corners.
+    #[must_use]
+    pub fn has_mask(&self) -> bool {
+        self.masked().is_some()
     }
 
     /// One of the dots his whiskers grow from: rows from the top, `back` from
@@ -174,7 +193,8 @@ impl Skin {
         hair += chin * (4.0 + 13.0 * smooth(-22.0, -48.0, m.z)) * (0.8 + 0.4 * p.w);
 
         // Black lips, a loose fold at the corner.
-        let lips = near(m, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
+        let hung = if male { 0.0 } else { droop(Cat::Lioness, m.x) };
+        let lips = near(m + Vec3::Z * hung, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
         let lips = smooth(4.0, 1.8, lips + 0.3 * p.w);
         blend(&mut c, BLACK, lips * 0.96);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips);
@@ -234,7 +254,7 @@ impl Skin {
 
     /// Which way the hair of his head lies: back over the face, and then out
     /// from it on all sides, up on the crest and falling at the cheeks.
-    pub(crate) fn face_hair(&self, who: Cat, pos: Vec3, bones: &[Bone]) -> Vec3 {
+    pub(crate) fn head_hair(&self, who: Cat, pos: Vec3, bones: &[Bone]) -> Vec3 {
         let f = who.face();
         let one = Self::face_mm(pos / self.size, bones, self.size, f);
         let side = one.x.signum();
@@ -243,7 +263,7 @@ impl Skin {
         let mane = match who {
             Cat::Lion => smooth(0.90, 1.12, edge(m)),
             Cat::Bobcat => 0.6 * smooth(0.92, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
-            Cat::Tiger | Cat::Puma => 0.6 * smooth(0.95, 1.12, edge(m)) * smooth(150.0, 110.0, m.z),
+            Cat::Tiger | Cat::Puma => 0.35 * smooth(0.95, 1.12, edge(m)) * smooth(150.0, 110.0, m.z),
             _ => 0.0,
         };
         let out = vec3(m.x, 0.0, m.z - 70.0).normalize_or(Vec3::Z);

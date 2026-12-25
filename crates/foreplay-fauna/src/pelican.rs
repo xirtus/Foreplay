@@ -8,12 +8,13 @@ use crate::beak::{Bill, Lid, clouds, pebbles, seam, sheets};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
-    COVERT, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
+    COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
 };
 use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const WHITE: Vec3 = Vec3::new(0.78, 0.765, 0.72);
 const YELLOW: Vec3 = Vec3::new(0.78, 0.66, 0.31);
@@ -385,6 +386,7 @@ pub static CALIFORNIAN: Kind = Kind {
         cut,
         skin,
         clear: 0.45,
+        wear: 1.0,
     },
     ball: 10.4,
     open: 6.9,
@@ -515,15 +517,16 @@ pub static CALIFORNIAN: Kind = Kind {
     paint,
     manner: Manner {
         speed: 11.0,
-        rate: 2.2,
+        way: &air::PELICAN,
+        span: 2.06,
+        tip: [0.193, 0.201],
         busy: false,
         waves: 6.0,
-        sweep: 0.46,
-        fold: 0.42,
         bow: 0.0,
         gaze: 0.35,
     },
     hunt: Hunt::Plunge(9.0),
     draft: 0.24,
+    face: Face::PLAIN,
     flipper: None,
 };

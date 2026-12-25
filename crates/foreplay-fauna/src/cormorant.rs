@@ -7,12 +7,13 @@ use crate::beak::{Bill, Lid, clouds, pebbles, seam, sheets, stubs, within};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
-    COVERT, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, Tail,
+    COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, Tail,
 };
 use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const BLACK: Vec3 = Vec3::new(0.0135, 0.0130, 0.0135);
 const BRONZE: Vec3 = Vec3::new(0.056, 0.049, 0.039);
@@ -395,6 +396,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         cut,
         skin,
         clear: 0.25,
+        wear: 1.0,
     },
     ball: 7.6,
     open: 5.3,
@@ -524,15 +526,16 @@ pub static DOUBLE_CRESTED: Kind = Kind {
     paint,
     manner: Manner {
         speed: 14.0,
-        rate: 4.6,
+        way: &air::CORMORANT,
+        span: 1.14,
+        tip: [0.16, 0.256],
         busy: true,
         waves: 0.0,
-        sweep: 0.5,
-        fold: 0.45,
         bow: 0.0,
         gaze: 0.35,
     },
     hunt: Hunt::Chase,
     draft: 0.60,
+    face: Face::PLAIN,
     flipper: None,
 };

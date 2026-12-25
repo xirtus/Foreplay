@@ -143,6 +143,9 @@ pub struct Mouth {
     /// The middle of the upper lip, and its corners.
     pub front: f32,
     pub corner: Vec2,
+    /// 2 for a bow that rises evenly to its corners; more, and it climbs at
+    /// once behind the snout and then runs flat to them.
+    pub bow: f32,
     pub gape: f32,
     /// Teeth on each side, above and below, and how tall the largest is.
     pub teeth: [usize; 2],
@@ -291,6 +294,7 @@ pub static GREAT_WHITE: Shark = Shark {
     mouth: Mouth {
         front: 0.0800,
         corner: vec2(0.1290, 0.385),
+        bow: 1.9,
         gape: 0.0135,
         teeth: [10, 10],
         tall: 0.0106,
@@ -487,6 +491,20 @@ pub const JAW: usize = 10;
 /// Where the spine bends, back from the snout.
 pub const JOINTS: [f32; 8] = [0.30, 0.40, 0.49, 0.57, 0.64, 0.71, 0.77, 0.83];
 
+/// Corners of the net from the upper lip through the mouth to the lower one.
+const POCKET: usize = 5;
+
+/// A corner of the game's hide.
+struct Spot {
+    x: f32,
+    a: f32,
+    deep: Option<usize>,
+}
+
+fn plain_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
 fn bump(x: f32, wide: f32) -> f32 {
     (-(x / wide).powi(2)).exp()
 }
@@ -550,9 +568,148 @@ impl Shark {
     pub fn lips(&self, a: f32) -> [f32; 3] {
         let m = &self.mouth;
         let t = (a / m.corner.y).clamp(0.0, 1.0);
-        let upper = m.front + (m.corner.x - m.front) * t.powf(1.9);
+        let upper = m.front + (m.corner.x - m.front) * t.powf(m.bow);
         let open = m.gape * (1.0 - t.powi(3)).max(0.0).powf(0.7);
-        [upper, upper + open, t]
+        [upper, upper + open / self.lean(a), t]
+    }
+
+    /// How much shorter the way across a flat mouth is than the way along the
+    /// body.
+    fn lean(&self, a: f32) -> f32 {
+        let m = &self.mouth;
+        if m.bow < 2.0 {
+            return 1.0;
+        }
+        let t = (a / m.corner.y).clamp(0.0, 1.0);
+        let long = m.corner.x - m.front;
+        let x = m.front + long * t.powf(m.bow);
+        let e = 0.01;
+        let round = (self.hull(x, a + e) - self.hull(x, (a - e).max(0.0))).length();
+        let round = round / (a + e - (a - e).max(0.0));
+        let run = long * m.bow * t.powf(m.bow - 1.0) / m.corner.y;
+        1.0 / (1.0 + (run / round).powi(2)).sqrt()
+    }
+
+    /// How far behind the upper lip a spot of the hull lies, less than 0 before
+    /// it, and how near the corner the lip is there.
+    fn behind_lip(&self, x: f32, a: f32, p: Vec3) -> (f32, f32) {
+        let m = &self.mouth;
+        if m.bow < 2.0 {
+            let [upper, _, t] = self.lips(a);
+            return (x - upper, t);
+        }
+        const STEPS: usize = 28;
+        let at = |k: usize| {
+            // Closer at the corner, where the lip runs far for little height.
+            let t = 1.0 - (1.0 - k as f32 / STEPS as f32).powf(1.8);
+            (
+                t,
+                self.hull(
+                    m.front + (m.corner.x - m.front) * t.powf(m.bow),
+                    t * m.corner.y,
+                ),
+            )
+        };
+        let (mut near, mut t) = (f32::MAX, 0.0);
+        let mut from = at(0);
+        for k in 1..=STEPS {
+            let to = at(k);
+            let way = to.1 - from.1;
+            let go = ((p - from.1).dot(way) / way.length_squared().max(1e-12)).clamp(0.0, 1.0);
+            let far = p.distance(from.1 + way * go);
+            if far < near {
+                (near, t) = (far, from.0 + (to.0 - from.0) * go);
+            }
+            from = to;
+        }
+        let s = ((x - m.front) / (m.corner.x - m.front)).clamp(0.0, 1.0);
+        let jaw = x > m.front && a < m.corner.y * s.powf(1.0 / m.bow);
+        (if jaw { near } else { -near }, t)
+    }
+
+    /// How far up the side tooth `t` stands, from the middle 0 to the corner 1.
+    fn place(&self, t: f32) -> f32 {
+        let m = &self.mouth;
+        if m.bow < 2.0 {
+            return m.corner.y * t.powf(0.92) * 0.96;
+        }
+        // Even steps along the lip.
+        let at = |k: usize| {
+            let a = m.corner.y * k as f32 / 96.0;
+            (a, self.hull(self.lips(a)[0], a))
+        };
+        let steps: Vec<f32> = (0..96).map(|k| at(k).1.distance(at(k + 1).1)).collect();
+        let mut left = t * 0.90 * steps.iter().sum::<f32>();
+        for (k, step) in steps.iter().enumerate() {
+            if left <= *step {
+                return at(k).0 + (at(k + 1).0 - at(k).0) * left / step;
+            }
+            left -= step;
+        }
+        m.corner.y
+    }
+
+    /// Lays the net of the game's hide along a mouth that closes: `i` of
+    /// `across` corners in a row at `x`, and how deep in the pocket behind its
+    /// lips the corner lies: 0 on the upper lip, `POCKET` on the lower one.
+    fn net(&self, x: f32, row: usize, i: usize, across: usize) -> Spot {
+        let m = &self.mouth;
+        let plain = i as f32 / across as f32;
+        if m.bow < 2.0 {
+            return Spot {
+                x,
+                a: plain,
+                deep: None,
+            };
+        }
+        let lip = (m.corner.y * across as f32).round() as usize;
+        // Rows at the very front run round the lip.
+        let past = row.min(POCKET);
+        let s = ((x - m.front) / (m.corner.x - m.front)).clamp(0.0, 1.0);
+        let front = m.corner.y * 0.004f32.powf(1.0 / m.bow);
+        let there = smooth(m.front - 0.03, m.front, x) * smooth(m.corner.x + 0.04, m.corner.x, x);
+        let line = if x > m.corner.x {
+            m.corner.y
+        } else {
+            (m.corner.y * s.powf(1.0 / m.bow)).max(front)
+        };
+        let line = plain_lerp(lip as f32 / across as f32, line, there);
+        if i >= lip {
+            // Closer at the lip, wider away from it.
+            let u = (i - lip) as f32 / (across - lip) as f32;
+            let a = line + (1.0 - line) * (u - 0.17 * there * (PI * u).sin());
+            let deep = (i == lip && past > 0 && x < m.corner.x).then_some(0);
+            return Spot { x, a, deep };
+        }
+        let inside = past > 0 && x < m.corner.x;
+        let even = i as f32 / lip as f32;
+        let u = i as f32 / (lip - POCKET) as f32;
+        let near = (u - 0.08 * (2.0 * PI * u).sin()).min(1.0);
+        // The pocket's corners stand on the lip, and part behind its corner.
+        let shut = there * smooth(m.front - 0.006, m.front, x);
+        let a = line * plain_lerp(even, near, if inside { 1.0 } else { shut });
+        let deep = inside.then(|| past.min(lip - i));
+        Spot {
+            x,
+            a,
+            deep: deep.filter(|d| *d < POCKET || past == POCKET && lip - i == POCKET),
+        }
+    }
+
+    /// Where the pocket behind closed lips runs there, and its colour.
+    fn pocket(&self, spot: &Spot, deep: usize, side: f32) -> (Vec3, Vec3) {
+        let m = &self.mouth;
+        let (p, c) = self.carved(spot.x, spot.a, side, false);
+        let throat = self.hull(m.corner.x + 0.008, 0.75 * m.corner.y) * vec3(1.0, 1.0, 0.25);
+        let throat = throat * vec3(1.0, 1.0, side) + Vec3::Y * 0.006;
+        let near = smooth(1.0, 0.85, (spot.x - m.front) / (m.corner.x - m.front));
+        let inner = self.hull(spot.x, spot.a) - self.out(spot.x, spot.a) * 0.0034;
+        let inner = inner * vec3(1.0, 1.0, side);
+        match deep {
+            0 | POCKET => (p, c * 0.42),
+            1 | 4 => (p.lerp(inner, near), vec3(0.200, 0.062, 0.056)),
+            _ => (p.lerp(throat, 0.80 * near), vec3(0.045, 0.012, 0.011)),
+        }
     }
 
     fn skin(&self, x: f32, y: f32, a: f32, side: f32) -> (Vec3, f32) {
@@ -598,13 +755,18 @@ impl Shark {
             Hide::Hammer => 0.0012 + dye.soft * smooth(0.06, 0.16, x),
             Hide::Goblin => 0.0040 + dye.soft * smooth(0.06, 0.20, x),
             Hide::Whale => 0.0030 + dye.soft * smooth(0.02, 0.20, x),
-            Hide::Reef => 0.0014 + dye.soft * smooth(0.14, 0.34, x),
+            Hide::Reef => 0.0026 + dye.soft * smooth(0.10, 0.30, x),
         };
         let (spot, d) = cells(q * vec2(210.0, 210.0));
         let island = x > 0.16 && noise(spot * 1.31 + 3.0) > 0.80 && d.length() < 0.30;
         let near = smooth(0.016, 0.004, (y - line).abs());
         let on = smooth(line + torn + soft, line + torn - soft, y);
         let on = if island { on * (1.0 - 0.8 * near) } else { on };
+        if self.hide == Hide::Reef {
+            // A dark mask along the border, from the snout past the eye.
+            let mask = smooth(0.020, 0.0, y - line) * smooth(0.012, 0.045, x);
+            c *= 1.0 - 0.62 * mask * smooth(0.30, 0.15, x);
+        }
         c = c.lerp(white, on);
         // Pores that feel the heartbeat of its prey.
         if self.hide != Hide::Whale && (0.004..0.105).contains(&x) {
@@ -808,6 +970,12 @@ impl Shark {
                 .iter()
                 .map(|g| 11.0 * smooth(-0.0016, 0.0028, x - g))
                 .sum();
+            let front = self.mouth.front;
+            let close = if self.mouth.bow > 2.0 {
+                close + 14.0 * smooth(front - 0.0015, front + 0.0035, x)
+            } else {
+                close
+            };
             sum += plain + close - last;
             last = plain + close;
             if sum >= 1.0 {
@@ -846,6 +1014,10 @@ impl Shark {
     /// back 1.
     #[must_use]
     pub fn flank(&self, x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
+        self.carved(x, a, side, true)
+    }
+
+    fn carved(&self, x: f32, a: f32, side: f32, cut: bool) -> (Vec3, Vec3) {
         let p = self.hull(x, a);
         let y = p.y;
         let (mut c, mut lift) = self.skin(x, y, a, side);
@@ -856,22 +1028,38 @@ impl Shark {
         // The mouth.
         let m = &self.mouth;
         if a < m.corner.y + 0.05 && x < m.corner.x + 0.03 {
-            let [upper, lower, t] = self.lips(a);
-            let into = (x - upper).min(lower - x);
-            let there = f32::from(u8::from(a <= m.corner.y));
+            let (off, t) = self.behind_lip(x, a, p);
+            let closed = m.bow > 2.0;
+            let [upper, lower, _] = self.lips(a);
+            let open = if closed {
+                m.gape * (1.0 - t.powi(3)).max(0.0).powf(0.7)
+            } else {
+                lower - upper
+            };
+            let into = off.min(open - off);
+            let there = f32::from(u8::from(closed || a <= m.corner.y));
+            let there = there * smooth(m.corner.x + 0.03, m.corner.x + 0.01, x);
             let lip = |d: f32, wide: f32| bump(d, wide) * there;
             // Lips round it; folds over the upper one, a cushion below.
-            lift += 0.0009 * lip(x - upper + 0.0036, 0.0036) * (1.0 - 0.7 * t);
-            lift += 0.0013 * lip(x - lower - 0.0045, 0.0050) * (1.0 - 0.5 * t);
+            lift += 0.0009 * lip(off + 0.0036, 0.0036) * (1.0 - 0.7 * t);
+            lift += 0.0013 * lip(off - open - 0.0045, 0.0050) * (1.0 - 0.5 * t);
             for k in 0..4 {
                 let k = k as f32;
-                let at = upper - 0.0068 - 0.0030 * k + 0.0006 * noise(vec2(a * 40.0, k * 3.0));
-                lift -= 0.00034 * lip(x - at, 0.0005) * smooth(0.95, 0.5, t);
+                let at = 0.0068 + 0.0030 * k - 0.0006 * noise(vec2(a * 40.0, k * 3.0));
+                lift -= 0.00034 * lip(off + at, 0.0005) * smooth(0.95, 0.5, t);
             }
-            if into > 0.0 && there > 0.0 {
+            if cut && into > 0.0 && there > 0.0 {
                 // Gums stand behind the lips, and then it is deep and dark.
-                let gum = smooth(0.0056, 0.0040, into);
-                let deep = 0.0022 + 0.026 * smooth(0.0042, 0.0070, into);
+                let (gum, deep) = if closed {
+                    let half = 2.0 * into / open.max(1e-6);
+                    (smooth(0.5, 0.2, half), 0.020 * smooth(0.2, 0.9, half))
+                } else {
+                    (
+                        smooth(0.0056, 0.0040, into),
+                        0.026 * smooth(0.0042, 0.0070, into),
+                    )
+                };
+                let deep = 0.0022 + deep;
                 let ragged = 0.0008 * noise(vec2(a * 160.0, x * 700.0));
                 lift = -deep * smooth(0.0, 0.0008, into) + ragged;
                 let flesh =
@@ -882,9 +1070,15 @@ impl Shark {
             }
             // The crease that runs back from the corner.
             let q = vec2(x - m.corner.x, (a - m.corner.y) * 0.16);
-            let off = q.y + 0.10 * q.x;
+            // It hangs a little.
+            let hang = if m.bow < 2.0 {
+                0.10
+            } else {
+                0.10 + 14.0 * q.x.max(0.0)
+            };
+            let off = q.y + hang * q.x;
             let on = smooth(-0.004, 0.0, q.x) * smooth(0.016, 0.004, q.x);
-            lift -= 0.0016 * on * bump(off, 0.0008);
+            lift -= if m.bow < 2.0 { 0.0016 } else { 0.0009 } * on * bump(off, 0.0008);
             c *= 1.0 - 0.55 * on * bump(off, 0.0007);
         }
 
@@ -928,6 +1122,15 @@ impl Shark {
                 0.85 * smooth(1.35, 0.75, patch) * f32::from(u8::from(end)),
             );
             lift += self.ball * 0.10 * bump(r - 1.05, 0.30);
+        } else if self.hide == Hide::Reef {
+            // Two pale rims, one in the other, with a dark fold between them.
+            c = c.lerp(vec3(0.300, 0.310, 0.285), 0.65 * bump(r - 1.14, 0.12));
+            c = c.lerp(vec3(0.230, 0.235, 0.215), 0.60 * bump(r - 1.42, 0.10));
+            // The upper rim shades it.
+            c *= 1.0 - 0.45 * bump(r - 1.12, 0.14) * smooth(-0.1, 0.9, e.y / self.ball);
+            c *= 1.0 - 0.60 * bump(r - 1.28, 0.035);
+            c *= 1.0 - 0.30 * bump(r - 1.62, 0.12);
+            lift -= self.ball * 0.045 * bump(r - 1.28, 0.05);
         } else {
             c = c.lerp(c * 1.25 + 0.03, 0.75 * soft);
         }
@@ -976,12 +1179,14 @@ impl Shark {
     pub fn teeth(&self) -> Vec<(Vec3, Vec3, Vec3)> {
         let m = &self.mouth;
         let needles = self.hide == Hide::Goblin;
+        // Behind closed lips they hardly show.
+        let sunk = if m.bow < 2.0 { 0.0034 } else { 0.0042 };
         let mut all = Vec::new();
         for (jaw, count) in m.teeth.into_iter().enumerate() {
             for row in 0..2 {
                 for i in 0..count {
                     let t = (i as f32 + 0.36 + 0.25 * row as f32) / (count as f32 + 0.6);
-                    let a = m.corner.y * t.powf(0.92) * 0.96;
+                    let a = self.place(t);
                     let luck = noise(vec2(i as f32 * 3.7, jaw as f32 * 9.0 + row as f32 * 5.0));
                     let [upper, lower, _] = self.lips(a);
                     let behind = 0.0016 + 0.0024 * row as f32;
@@ -993,7 +1198,7 @@ impl Shark {
                         (lower + 0.0014 * inside - behind * (1.0 - inside), -1.0)
                     };
                     let n = self.out(x, a);
-                    let root = self.hull(x, a) - n * (0.0034 + [0.0010, 0.0026][jaw] * row as f32);
+                    let root = self.hull(x, a) - n * (sunk + [0.0010, 0.0026][jaw] * row as f32);
                     let e = 0.004;
                     let run = (self.hull(self.lips(a + e)[jaw], a + e)
                         - self.hull(self.lips((a - e).max(0.0))[jaw], (a - e).max(0.0)))
@@ -1016,8 +1221,12 @@ impl Shark {
                     // upright and stay inside the lips.
                     let front = smooth(0.34, 0.08, t);
                     let up = if jaw == 0 {
-                        (n * 0.74 + over * 0.55)
-                            .lerp(vec3(if needles { 0.25 } else { 0.62 }, -0.72, 0.0), front)
+                        (if m.bow < 2.0 {
+                            n * 0.74 + over * 0.55
+                        } else {
+                            n * 0.10 + over
+                        })
+                        .lerp(vec3(if needles { 0.25 } else { 0.62 }, -0.72, 0.0), front)
                     } else {
                         (n * 0.12 + over * 0.95).lerp(vec3(0.30, 0.90, 0.0), front)
                     };
@@ -1226,43 +1435,74 @@ impl Shark {
     #[must_use]
     pub fn grow(&self) -> Body {
         let mut c = Clay::default();
-        let lines = self.rows();
+        let mut lines = self.rows();
+        let closed = self.mouth.bow > 2.0;
+        // The first row of the mouth, there once for each step of its pocket.
+        let front = self.mouth.front;
+        let first = lines.partition_point(|x| *x < front) + 1;
+        if closed {
+            lines.splice(first - 1..first - 1, [front; POCKET + 1]);
+        }
         let (across, rows) = (110usize, lines.len() - 1);
         let end = self.end();
         for side in [1.0f32, -1.0] {
             // Closer at the head and round the mouth.
             let spot = |k: usize| {
                 let (i, j) = (k % (across + 1), k / (across + 1));
-                let a = i as f32 / across as f32;
-                (self.bent(lines[j], a, side), a)
+                let x = self.bent(lines[j], i as f32 / across as f32, side);
+                self.net(x, (j + 1).saturating_sub(first), i, across)
             };
             let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
                 .map(|k| {
-                    let (x, a) = spot(k);
-                    let (p, mut colour) = self.flank(x, a, side);
+                    let at = spot(k);
+                    if let Some(deep) = at.deep {
+                        let (p, c) = self.pocket(&at, deep, side);
+                        return (self.set(p), c);
+                    }
+                    let (p, mut colour) = self.carved(at.x, at.a, side, !closed);
                     // A corner stands for all the hide round it.
                     let j = (k / (across + 1)).clamp(1, rows);
                     let wide = lines[j] - lines[j - 1];
                     for [i, j] in [[-0.3, -0.35], [0.3, -0.15], [-0.15, 0.3], [0.35, 0.35]] {
-                        let near = vec2(x + wide * i, a + j / across as f32);
+                        let near = vec2(at.x + wide * i, at.a + j / across as f32);
                         let near = near.clamp(Vec2::ZERO, vec2(end, 1.0));
-                        colour += self.flank(near.x, near.y, side).1;
+                        colour += self.carved(near.x, near.y, side, !closed).1;
                     }
                     (self.set(p), colour / 5.0)
                 })
                 .collect();
             let out = |k: usize| {
-                let (x, a) = spot(k);
-                let f = (a - 0.5) * PI;
-                vec3(side * (f.cos() + 0.001), f.sin(), smooth(0.03, 0.0, x)).normalize()
+                let at = spot(k);
+                match at.deep {
+                    Some(1 | 2) => return vec3(0.2 * side, -1.0, 0.2).normalize(),
+                    Some(3 | 4) => return vec3(0.2 * side, 1.0, 0.2).normalize(),
+                    _ => {}
+                }
+                let f = (at.a - 0.5) * PI;
+                vec3(side * (f.cos() + 0.001), f.sin(), smooth(0.03, 0.0, at.x)).normalize()
             };
             c.sheet(across, rows, &grid, out, [0.42, 0.0], |k| {
-                let (x, a) = spot(k);
-                let w = self.jaw(x, a);
+                let at = spot(k);
+                let w = if closed {
+                    let (i, j) = (k % (across + 1), k / (across + 1));
+                    let lip = (self.mouth.corner.y * across as f32).round() as usize;
+                    // All that hangs below the middle of the pocket.
+                    let low = j + 1 >= first + 3 && i + 3 <= lip;
+                    let c = self.mouth.corner.x;
+                    f32::from(u8::from(low))
+                        * smooth(c + 0.026, c - 0.012, at.x)
+                        * smooth(
+                            lip as f32,
+                            lip as f32 - 9.0,
+                            i as f32 - 40.0 * (c - at.x).max(0.0) * 9.0,
+                        )
+                } else {
+                    self.jaw(at.x, at.a)
+                };
                 if w > 0.0 {
                     ([0, JAW as u8, 0, 0], [1.0 - w, w, 0.0, 0.0])
                 } else {
-                    spine_held(&JOINTS, x)
+                    spine_held(&JOINTS, at.x)
                 }
             });
         }
@@ -1416,7 +1656,8 @@ impl Shark {
         };
         let way = match self.hide {
             Hide::White | Hide::Giant => &water::WHITE_SHARK,
-            Hide::Hammer | Hide::Reef | Hide::Whale | Hide::Goblin => &water::REEF_SHARK,
+            Hide::Whale => &water::WHALE_SHARK,
+            Hide::Hammer | Hide::Reef | Hide::Goblin => &water::REEF_SHARK,
         };
         let mut rest: Vec<Vec3> = self.bones().into_iter().map(|p| p * 0.001).collect();
         let hinge = rest.pop().unwrap_or(Vec3::ZERO) - rest[0];
@@ -1425,9 +1666,18 @@ impl Shark {
             hinge,
             bite: 0.0,
             open: 0.0,
+            on_side: (self.hide == Hide::Hammer).then_some(time.rem_euclid(2.0 * TURNS_OVER)),
         }
     }
 }
+
+/// A great hammerhead cruises lying 50 to 75 degrees on its side, up to nine
+/// tenths of its time, first on one and then on the other: its tall back fin
+/// then carries it, at a tenth less work (Payne and others 2016, doi
+/// 10.1038/ncomms12289).
+const LIES: f32 = 1.09;
+/// How long it stays on one side, in seconds: a guess.
+const TURNS_OVER: f32 = 240.0;
 
 /// One that swims and bites.
 #[derive(Clone, Debug)]
@@ -1437,11 +1687,21 @@ pub struct Hunter {
     /// How far it wants its jaw open: 0 as it cruises, 1 for a bite.
     pub bite: f32,
     open: f32,
+    /// How long ago it lay down on its left, if its kind does so.
+    on_side: Option<f32>,
 }
 
 impl Hunter {
     /// On by `dt` seconds towards `place`, in a hurry or not.
     pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
+        if let Some(t) = &mut self.on_side {
+            *t = (*t + dt).rem_euclid(2.0 * TURNS_OVER);
+            // For a tenth of the time, and to hunt, it swims upright.
+            let part = *t / TURNS_OVER;
+            let side = if part < 1.0 { 1.0 } else { -1.0 };
+            let lies = !hurry && self.bite <= 0.0 && part.fract() < 0.9;
+            self.way.lean = if lies { side * LIES } else { 0.0 };
+        }
         self.way.step(dt, place, hurry);
         // It opens in a sixth of a second and shuts faster.
         let want = self.bite.clamp(0.0, 1.0);
@@ -1566,6 +1826,37 @@ mod tests {
                 assert!(root.x > shark.mouth.front - 0.004);
                 assert!(tip.x < shark.mouth.corner.x + 0.02);
                 assert!((tip - root).length() <= 1.3 * shark.mouth.tall);
+            }
+        }
+    }
+
+    /// A great hammerhead cruises on one side, then on the other, and rights
+    /// itself to hunt. No other shark does.
+    #[test]
+    fn a_hammerhead_lies_on_its_side() {
+        for shark in ALL {
+            let mut h = shark.swimmer(Vec3::ZERO, 0.0, 0.0);
+            let mut run = |hurry: bool, secs: f32| -> Vec<f32> {
+                (0..(secs * 30.0) as usize)
+                    .map(|_| {
+                        let (up, at) = h.way.pose().joints[0];
+                        let ahead = (up * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+                        h.step(1.0 / 30.0, at + ahead * 40.0, hurry);
+                        // How far its back points to its left.
+                        let back = up * Vec3::Y;
+                        back.dot(Vec3::Y.cross(ahead)).atan2(back.y).to_degrees()
+                    })
+                    .collect()
+            };
+            let cruise = run(false, 480.0);
+            let lying = |s: f32| cruise.iter().filter(|a| (50.0..75.0).contains(&(*a * s))).count() as f32 / cruise.len() as f32;
+            let (left, right) = (lying(1.0), lying(-1.0));
+            println!("{:?}: {left:.2} on its left, {right:.2} on its right", shark.hide);
+            if shark.hide == Hide::Hammer {
+                assert!(left > 0.38 && right > 0.38);
+                assert!(run(true, 10.0)[200..].iter().all(|a| a.abs() < 30.0));
+            } else {
+                assert!(left + right < 0.02);
             }
         }
     }

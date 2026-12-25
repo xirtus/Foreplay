@@ -589,7 +589,17 @@ impl Plan {
         };
         let head = crate::mask::flesh(which, |p| skull.at(p).into(), mm);
         flesh.extend(LION_NOSE.iter().map(part));
-        let cuts = LION_CUTS.iter().map(part).collect();
+        // The line of the mouth hangs lower at the sides than a lion's.
+        let hang = |row: &Row| {
+            let mut row = *row;
+            if row.1[2] < 0.0 && row.2[2] < 0.0 {
+                for p in [&mut row.1, &mut row.2] {
+                    p[2] -= crate::lion_coat::droop(c.who, p[0]);
+                }
+            }
+            row
+        };
+        let cuts = LION_CUTS.iter().map(|row| part(&hang(row))).collect();
         // The fur of the tip was measured with the ear.
         let tall = 0.92;
         let tail = b.tail();
@@ -682,6 +692,7 @@ impl Plan {
                 flag: 0.35,
                 gaits: gaits(),
                 size: c.size,
+                dog: None,
             },
         );
         plan.long_tail(&tail, b.tail[1]);

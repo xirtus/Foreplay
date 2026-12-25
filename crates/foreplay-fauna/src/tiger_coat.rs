@@ -55,7 +55,7 @@ impl Skin {
     pub(crate) fn tiger_head(&self, p: &Place, own: Vec3) -> Spot {
         let m = mask::as_lion(mask::TIGER, own);
         let m = vec3(m.x.max(0.0), m.y, m.z);
-        let nose = match self.lion_nose(p, m, vec3(0.330, 0.140, 0.105), 0.65) {
+        let nose = match self.lion_nose(p, m, vec3(0.330, 0.140, 0.105), 0.30) {
             Ok(nose) if p.on == bone::HEAD => return nose,
             Ok(_) => -9.0,
             Err(far) => far,
@@ -63,12 +63,12 @@ impl Skin {
         let fine = noise(own / 4.8, self.seed + 1);
         let some = noise(own / 13.0, self.seed + 2);
         let ragged = p.w * 2.0 + some * 3.0;
-        let orange = vec3(0.520, 0.245, 0.080).lerp(vec3(0.480, 0.270, 0.120), self.tint);
+        let orange = vec3(0.540, 0.225, 0.062).lerp(vec3(0.480, 0.270, 0.120), self.tint);
         let white = WHITE * 1.18;
         let mut c = orange * (1.0 + 0.4 * p.mottle + 0.12 * fine + 0.30 * self.tufts(m, 3.2, 12.0, 21));
         let edge = m.x / 110.0 + 0.10 * smooth(-150.0, -230.0, m.y);
         let ruff = smooth(0.86, 1.10, edge + 0.04 * some) * smooth(190.0, 130.0, m.z) * smooth(-120.0, -170.0, m.y);
-        let mut hair = 3.4 + 7.0 * smooth(-90.0, -210.0, m.y) + 24.0 * ruff;
+        let mut hair = 3.4 + 7.0 * smooth(-90.0, -210.0, m.y) + 8.0 * ruff;
 
         // Rust brown down the bridge, greyer over the nose.
         let bridge = smooth(48.0, 34.0, m.x + ragged) * smooth(-150.0, -120.0, m.y) * smooth(50.0, 64.0, m.z);
@@ -81,8 +81,8 @@ impl Skin {
         blend(&mut c, white, smooth(18.0, 11.0, brow + 1.2 * ragged) * 0.94);
         let over = near(m, &[[48.0, -120.0, 148.0], [66.0, -132.0, 154.0], [86.0, -152.0, 148.0]]);
         blend(&mut c, white, smooth(10.0, 5.0, over + 0.5 * ragged) * 0.94);
-        let under = near(m, &[[46.0, -112.0, 112.0], [60.0, -126.0, 116.5], [76.0, -142.0, 125.0], [90.0, -158.0, 136.0]]);
-        blend(&mut c, white, smooth(9.0, 5.0, under + 0.5 * ragged) * 0.94);
+        let under = near(m, &[[47.0, -114.0, 116.0], [60.0, -128.0, 120.0], [76.0, -144.0, 128.0], [90.0, -160.0, 139.0]]);
+        blend(&mut c, white, smooth(7.5, 4.5, under + 0.5 * ragged) * 0.94);
 
         // White cheeks, from behind the eye down to the jaw.
         let cheek = smooth(80.0, 96.0, m.x + 1.3 * ragged) * smooth(122.0, 92.0, m.z);
@@ -111,7 +111,8 @@ impl Skin {
         blend(&mut c, BLACK * 1.2, smooth(10.0, 5.0, corner + 1.5 * ragged) * 0.92);
         hair += chin * (3.0 + 11.0 * smooth(-22.0, -48.0, m.z));
 
-        let lips = near(m, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
+        let hung = crate::lion_coat::droop(crate::cat_coat::Cat::Tiger, m.x);
+        let lips = near(m + Vec3::Z * hung, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
         let lips = smooth(2.8, 1.2, lips + 0.3 * p.w + 0.08 * (m.x - 48.0).max(0.0));
         blend(&mut c, BLACK, lips * 0.96);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips);
