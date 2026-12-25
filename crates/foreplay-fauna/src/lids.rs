@@ -747,7 +747,7 @@ impl Plan {
                 low: 0.54,
                 ends: [1.36, 1.10],
                 level: if self.name == "boar" { 1.0 } else { 0.78 },
-                dark: [0.62, 1.00, 0.80],
+                dark: if self.name == "boar" { [0.62, 1.00, 0.80] } else { [0.45, 0.85, 0.60] },
                 dive: 0.36,
                 reach: 1.15,
                 sink: 0.74,

@@ -1515,6 +1515,7 @@ fn beast_of(what: &str) -> Option<Plan> {
 /// From where one of the photographs in `tools/marks` was taken: `CAMERA` is
 /// what `photo_points.py camera` says of it, two directions (to the camera and
 /// up) and the middle of the picture on the skull, and its height in metres.
+/// An eleventh number is how far away the camera stood.
 fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
     let said = std::env::var("CAMERA").expect("CAMERA from photo_points.py camera");
     let n: Vec<f32> = said.split(',').map(|v| v.parse().unwrap()).collect();
@@ -1527,7 +1528,7 @@ fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
         "turn the picture by {:.1} degrees",
         up.dot(right).atan2(up.dot(back.cross(right))).to_degrees()
     );
-    let far = 2.2;
+    let far = n.get(10).copied().unwrap_or(2.2);
     (to + back * far, to, n[9] / far)
 }
 
@@ -1602,7 +1603,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let way = if view == "front" { level } else { left };
             (to + way * 1.7 * k, to, 0.24, 0.004 * k)
         }
-        "like" => {
+        "like" | "whole" => {
             let (eye, to, view) = like(&beast);
             (eye, to, view, 0.006 * k)
         }
@@ -1655,11 +1656,20 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         Box::new(snowed(ahead))
     };
     let backdrop = |d: Vec3| backdrop(d);
+    // `CLOUDY=1`: the soft light of most photographs, to be compared with them.
+    let cloudy = std::env::var_os("CLOUDY").is_some();
+    let sky = |d: Vec3| {
+        if cloudy {
+            vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * 1.15
+        } else {
+            sky(d)
+        }
+    };
     // Lower without snow to light it from below.
     let sun = (
         if summer { vec3(0.78, 0.36, 0.66) } else { vec3(0.60, 0.52, 0.75) },
-        vec3(3.5, 3.0, 2.35) * PI * 0.55,
-        0.03,
+        vec3(3.5, 3.0, 2.35) * PI * if cloudy { 0.10 } else { 0.55 },
+        if cloudy { 0.30 } else { 0.03 },
     );
     let tris = std::mem::take(&mut beast.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);

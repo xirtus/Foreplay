@@ -314,7 +314,9 @@ impl Plan {
             let mut p = points[i];
             let mut n = Vec3::Y;
             // Only what lies close can have a hand in it.
-            let reach = field(&self.flesh, p) + 0.02;
+            // Where many soft parts meet, the skin lies further out than any of
+            // them: one left out would show as a step in it.
+            let reach = field(&self.flesh, p) + if self.skin.stock.is_some() { 0.10 } else { 0.02 };
             let close = |f: &&Flesh| f.distance(p) < reach + f.soft;
             let near: Vec<Flesh> = self.flesh.iter().filter(close).copied().collect();
             let shape = |p: Vec3| carved(&near, &self.hollows, p);
@@ -400,18 +402,26 @@ impl Plan {
             }
         }
         // A skull is hard: only behind the eyes does the neck pull at its skin.
-        if on.1 == bone::HEAD {
+        // On jowls and a thick neck that hardness fades out, or it ends in a line.
+        if on.1 == bone::HEAD || self.skin.stock.is_some() {
             let b = self.bones[bone::HEAD];
             let along = b.tail - b.head;
             let t = (pos - b.head).dot(along) / along.length_squared();
             let give = (1.0 - smooth(0.08, 0.32, t)).max(throat);
+            let give = 1.0 - (1.0 - give) * pull[bone::HEAD];
             for (id, p) in pull.iter_mut().enumerate() {
                 *p *= if id == bone::HEAD { 1.0 } else { give };
             }
         }
         let mut order: Vec<usize> = (0..pull.len()).collect();
         order.sort_by(|&a, &b| pull[b].total_cmp(&pull[a]));
-        let total: f32 = order[..4].iter().map(|&i| pull[i]).sum();
+        if self.skin.stock.is_some() {
+            // Where more than four bones pull, the fifth is let go of slowly:
+            // dropped at once it would leave a line in the skin.
+            let fifth = pull[order[4]];
+            pull.iter_mut().for_each(|p| *p = (*p - fifth).max(0.0));
+        }
+        let total: f32 = order[..4].iter().map(|&i| pull[i]).sum::<f32>().max(1e-9);
         let bones = [0, 1, 2, 3].map(|i| order[i] as u8);
         let weights = [0, 1, 2, 3].map(|i| pull[order[i]] / total);
 
@@ -526,7 +536,7 @@ impl Plan {
             "raccoon" => (0.28, Some((0.36, 0.24))),
             "brown bear" => (0.32, Some((0.38, 0.24))),
             // A broad leaf on a short stalk, with a soft point.
-            "pig" => (1.0, Some((0.66, 0.07))),
+            "pig" => (0.8, Some((0.58, 0.07))),
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
             "red squirrel" => (1.0, None),
@@ -563,7 +573,10 @@ impl Plan {
                 let low = smooth(0.12, 0.34, u) * smooth(1.0, 0.62, u);
                 bend += -open * edge * low * 0.13 * tall
                     + across * v.signum() * edge * low * 0.07 * tall
-                    + open * 0.13 * tall * smooth(0.55, 1.0, u).powi(2);
+                    + open * 0.05 * tall * smooth(0.55, 1.0, u).powi(2);
+                // The outer half is the broader one, and hangs a little.
+                r *= 1.0 + 0.28 * low * smooth(-0.2, 1.0, v * side) - 0.10 * smooth(0.3, 1.0, -v * side);
+                bend -= up * 0.10 * tall * low * smooth(0.2, 1.0, v * side);
                 let ridge = (v * 7.5 + 1.2 * u).cos() * smooth(0.85, 0.50, v.abs());
                 r *= 1.0 + 0.075 * ridge * smooth(0.04, 0.22, u) * smooth(0.85, 0.45, u);
             }

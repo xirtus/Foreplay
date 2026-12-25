@@ -168,7 +168,7 @@ pub(crate) struct Coat {
 }
 
 const WHITE: Vec3 = vec3(0.70, 0.655, 0.58);
-const PINK: Vec3 = vec3(0.690, 0.450, 0.415);
+const PINK: Vec3 = vec3(0.730, 0.515, 0.485);
 const BLACK: Vec3 = vec3(0.0135, 0.0110, 0.0100);
 
 fn blend(c: &mut Vec3, to: Vec3, k: f32) {
@@ -513,8 +513,8 @@ impl Skin {
                 let red = breed == Sty::Duroc;
                 // Down in the cup it is dark, and earth and wax lie there.
                 let deep =
-                    smooth(0.44, 0.22, up + 0.05 * self.tint) * smooth(0.55, 0.20, across.abs());
-                let thin = vec3(0.78, 0.500, 0.460).lerp(vec3(0.030, 0.016, 0.013), 0.95 * deep);
+                    smooth(0.50, 0.26, up + 0.05 * self.tint) * smooth(0.50, 0.16, across.abs());
+                let thin = vec3(0.84, 0.490, 0.450).lerp(vec3(0.030, 0.016, 0.013), 0.95 * deep);
                 let c = match (dark, red) {
                     (true, _) => vec3(0.030, 0.026, 0.026),
                     (_, true) => vec3(0.230, 0.085, 0.040),
@@ -651,7 +651,7 @@ impl Skin {
     /// The bare edge of the lids.
     pub(crate) fn lid(&self) -> Vec3 {
         match self.stock.map(|c| c.kind) {
-            Some(Kind::Pig(Sty::LargeWhite | Sty::OldSpot)) => vec3(0.56, 0.270, 0.225),
+            Some(Kind::Pig(Sty::LargeWhite | Sty::OldSpot)) => vec3(0.68, 0.430, 0.390),
             Some(Kind::Pig(Sty::Duroc)) => vec3(0.16, 0.070, 0.045),
             _ => vec3(0.009, 0.007, 0.0065),
         }
@@ -854,14 +854,14 @@ impl Skin {
         // Blood near the skin: redder where it is thin, folds or lies on the ground.
         let mut skin = PINK * (1.0 + 0.8 * p.mottle);
         let flush = 0.35 * smooth(-0.2, 0.6, noise(q * 5.0, self.seed + 5));
-        blend(&mut skin, vec3(0.64, 0.315, 0.265), flush);
+        blend(&mut skin, vec3(0.70, 0.400, 0.360), flush);
         blend(
             &mut skin,
-            vec3(0.56, 0.250, 0.190),
-            smooth(0.34, 0.26, q.y + edge) * 0.6,
+            vec3(0.62, 0.360, 0.300),
+            smooth(0.34, 0.20, q.y + edge) * 0.5,
         );
         let spots = noise(q * 4.3 + 2.0, self.seed + 6) + 0.4 * noise(q * 11.0, self.seed + 7);
-        let mut hair = 0.020;
+        let mut hair = 0.026;
         let dark = match breed {
             Sty::LargeWhite => 0.0,
             Sty::OldSpot => smooth(0.60, 0.64, spots + edge),
@@ -896,7 +896,7 @@ impl Skin {
         blend(
             &mut c,
             vec3(0.120, 0.082, 0.052),
-            mud * if limb { 0.8 } else { 0.5 },
+            mud * (0.5 + 0.3 * smooth(0.36, 0.20, q.y)),
         );
         if face {
             hair = 0.010 + 0.012 * smooth(-150.0, -240.0, m.z);
@@ -909,7 +909,18 @@ impl Skin {
                 0.70 * flush * (1.0 - dark),
             );
             hair *= 1.0 - 0.6 * smooth(1.4, 0.7, eye);
-            let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 37.0) - 16.0);
+            // Folds over the brow, with dust in them.
+            let (up, back) = (m.y - 140.0, m.z + 180.0);
+            let brow = smooth(1.0, 0.45, vec3(0.0, up / 16.0, back / 24.0).length())
+                * smooth(34.0, 48.0, m.x.abs());
+            let fold = smooth(0.1, 0.9, ((up + 0.35 * back) * 0.85 + 2.0 * p.w).sin());
+            blend(
+                &mut c,
+                vec3(0.30, 0.235, 0.215),
+                0.75 * brow * fold * (1.0 - dark),
+            );
+            hair *= 1.0 - 0.7 * brow;
+            let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 16.0) - 27.0);
             if disc > 0.0 {
                 let pore = cells(vec3(m.x, m.y, 0.0) / 3.4, self.seed);
                 let raw = vec3(0.66, 0.330, 0.285).lerp(black, dark);
@@ -930,8 +941,16 @@ impl Skin {
                 };
             }
         }
+        // Bare and rosy in the fold between the jowl and the neck.
+        if matches!(p.on, bone::HEAD | bone::NAPE) {
+            let fold = ((m.z + 292.0 + 0.25 * (m.y - 60.0)) / 20.0).powi(2);
+            let long = smooth(-40.0, 10.0, m.y) * smooth(160.0, 110.0, m.y);
+            let fold = 0.6 * (-fold).exp() * long * (1.0 - dark);
+            blend(&mut c, vec3(0.70, 0.390, 0.350), fold);
+            hair *= 1.0 - 0.5 * fold;
+        }
         if limb {
-            hair *= 0.7;
+            hair *= 1.0 - 0.3 * smooth(0.34, 0.20, q.y);
             let toe = p.bones[p.on].tail / self.size;
             let high = 0.043 - 0.25 * (toe.z - 0.030 - q.z).max(0.0);
             let dew = q.y < 0.056 && q.z < toe.z - 0.080;

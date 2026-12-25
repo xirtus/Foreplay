@@ -208,7 +208,8 @@ impl Plan {
                     ra: a[3],
                     rb: b[3],
                     wide: a[4],
-                    soft: if t < 0.3 { 0.05 } else { 0.0 },
+                    // Body flows into leg: no hem where one ends.
+                    soft: 0.05 * 0.45f32.powf(4.0 * t),
                 });
             }
             let toe = if hind == 0 { e } else { v(s.hind[4]) };

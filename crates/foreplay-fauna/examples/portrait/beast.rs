@@ -73,7 +73,14 @@ impl Beast {
             p.grow(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
-        let want = Intent::go(if matches!(plan.name, "snowshoe hare" | "red squirrel") { 0.0 } else { 1.05 });
+        // `TURN=yaw,nod`: it stands, with its head turned so, to be laid over a
+        // photograph (see `tools/README.md`); two more numbers lean its left and
+        // its right ear, round the way it looks.
+        let turn: Option<Vec<f32>> = std::env::var("TURN")
+            .ok()
+            .map(|t| t.split(',').map(|v| v.parse().expect("TURN is two or four angles")).collect());
+        let still = turn.is_some() || matches!(plan.name, "snowshoe hare" | "red squirrel");
+        let want = Intent::go(if still { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
         let want = if plan.name == "grey wolf" {
             want.head(Head::Up)
@@ -90,7 +97,21 @@ impl Beast {
             }
         }
         let farm = grazes(plan.name);
-        let pose = walker.pose();
+        let mut pose = walker.pose();
+        if let Some(t) = turn {
+            for (first, share) in [(bone::NECK, 0.35), (bone::NAPE, 0.30), (bone::HEAD, 0.35)] {
+                let by = Quat::from_rotation_y(t[0] * share) * Quat::from_rotation_x(t[1] * share);
+                let about = pose.joints[first].1;
+                for joint in &mut pose.joints[first..=bone::EAR_R] {
+                    *joint = (by * joint.0, by * (joint.1 - about) + about);
+                }
+            }
+            let skull = plan.bones[bone::HEAD];
+            let ahead = (pose.joints[bone::HEAD].0 * (skull.tail - skull.head)).normalize();
+            for (id, lean) in [bone::EAR_L, bone::EAR_R].into_iter().zip(t.iter().skip(2)) {
+                pose.joints[id].0 = Quat::from_axis_angle(ahead, *lean) * pose.joints[id].0;
+            }
+        }
         let posed = grown.posed(&pose);
         let sparse = plan.skin.sparse();
         let shade = if sparse { 0.0 } else { 0.72 };
@@ -171,7 +192,7 @@ impl Beast {
             0.34
         };
         for (k, a) in skin {
-            due += a / all * hairs as f32 * if sparse { 0.10 } else { 1.0 };
+            due += a / all * hairs as f32 * if sparse { 0.24 } else { 1.0 };
             while due >= 1.0 {
                 due -= 1.0;
                 let (mut u, mut v) = (rng.next(), rng.next());
@@ -201,7 +222,7 @@ impl Beast {
                 // Locks are laid as it stands, where the skin of the nape stretches too.
                 // Those on a pig are pale at the end.
                 let colour = if sparse {
-                    colour.lerp(vec3(0.72, 0.66, 0.58), 0.7 * smooth(0.15, 0.4, colour.max_element()))
+                    colour.lerp(vec3(0.90, 0.86, 0.83), 0.85 * smooth(0.15, 0.4, colour.max_element()))
                 } else {
                     colour
                 };
