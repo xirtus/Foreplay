@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 34] {
+fn all(seed: u64) -> [Plan; 35] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -20,6 +20,7 @@ fn all(seed: u64) -> [Plan; 34] {
         Plan::husky(seed),
         Plan::dachshund(seed),
         Plan::greyhound(seed),
+        Plan::bulldog(seed),
         Plan::coyote(seed),
         Plan::fox(seed),
         Plan::lynx(seed),
@@ -432,7 +433,8 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (8.0, 30.0),
         // The male as the female.
         (8.0, 30.0),
-        // Five dogs, Brown and others 1997.
+        // Six dogs, Brown and others 1997.
+        (7.8, 33.0),
         (7.8, 33.0),
         (7.8, 33.0),
         (7.8, 33.0),
@@ -497,7 +499,7 @@ fn a_horse_has_the_head_of_a_horse() {
     let on: Vec<(f32, f32, f32)> = body
         .vertices
         .iter()
-        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.6 && v.hair > 0.001)
+        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.5 && v.hair > 0.001)
         .map(|v| {
             let d = v.pos - head.head;
             (v.pos.x.abs(), d.dot(down), d.dot(up))

@@ -307,14 +307,40 @@ fn marks(plan: &Plan, bones: &[(Quat, Vec3)]) {
 /// From where a photograph was taken, as `tools/lay_over.py` found it: the
 /// turn, pixels for a unit, where the middle of the marks is, how many units
 /// off the lens stands, the piece to draw, that middle and the unit.
-struct Like {
-    turn: Quat,
+pub struct Like {
+    pub turn: Quat,
     big: f32,
     shift: Vec2,
     off: f32,
     part: [f32; 2],
     mid: Vec3,
-    unit: f32,
+    pub unit: f32,
+}
+
+impl Like {
+    /// As said in the environment.
+    pub fn read() -> Self {
+        like()
+    }
+
+    /// How high the picture is.
+    pub fn high(&self, w: usize) -> usize {
+        (w as f32 * self.part[1] / self.part[0]).round() as usize
+    }
+
+    /// A place of the animal, turned and moved before the lens.
+    pub fn place(&self, p: Vec3) -> Vec3 {
+        self.turn * (p - self.mid) + vec3(self.shift.x, -self.shift.y, 0.0) * self.unit
+    }
+
+    /// From where, to where and how wide the lens looks.
+    pub fn lens(&self) -> (Vec3, Vec3, f32) {
+        (
+            vec3(0.0, 0.0, self.off),
+            Vec3::ZERO,
+            self.part[1] / self.big / self.off,
+        )
+    }
 }
 
 fn like() -> Like {
@@ -340,15 +366,16 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let start = std::time::Instant::now();
     let view = what.split_once('-').map_or("", |v| v.1);
     let like = (view == "like").then(like);
-    let h = like.as_ref().map_or(h, |l| {
-        (w as f32 * l.part[1] / l.part[0]).round() as usize
-    });
+    let h = like.as_ref().map_or(h, |l| l.high(w));
     let home = match plan.name {
         "dungeness" | "lobster" => Home::Sand,
         "sallylightfoot" => Home::Shore,
         _ => Home::Reef,
     };
-    let close = matches!(view, "head" | "face" | "claw" | "claw-muscles" | "fan" | "like");
+    let close = matches!(
+        view,
+        "head" | "face" | "claw" | "claw-muscles" | "fan" | "like"
+    );
     let fine = (w as f32 / 1400.0).clamp(0.3, 1.0);
     // Its size sets the scale: one unit of the scene is this long.
     let front = plan.shell[plan.shell.len() - 1][0];
@@ -377,9 +404,8 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         return marks(plan, &bones);
     }
     if let Some(l) = &like {
-        let to = vec3(l.shift.x, -l.shift.y, 0.0) * l.unit;
         for (q, at) in &mut bones {
-            (*q, *at) = (l.turn * *q, l.turn * (*at - l.mid) + to);
+            (*q, *at) = (l.turn * *q, l.place(*at));
         }
     }
     let opened = match view {
@@ -397,7 +423,11 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let hide = like.is_some() && std::env::var("HIDE").is_ok_and(|v| v == "limbs");
     let step = unit * if close { 0.0010 } else { 0.0020 } / fine;
     for p in plan.pieces(if close { 1.0 } else { 0.7 }) {
-        if hide && matches!(p.part, Part::Arm | Part::Hand | Part::Finger | Part::Leg | Part::Knob)
+        if hide
+            && matches!(
+                p.part,
+                Part::Arm | Part::Hand | Part::Finger | Part::Leg | Part::Knob
+            )
             || hide && p.part == Part::Thorn && p.seg == Part::Arm as usize
             || hide && p.part == Part::Thorn && p.seg == Part::Hand as usize
         {
@@ -445,14 +475,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         .map_or(body, |b| b.1);
     let mid = |v: Vec3| v * k;
     let (from, to, wide) = match view {
-        "like" => {
-            let l = like.as_ref().expect("a camera");
-            (
-                vec3(0.0, 0.0, l.off),
-                Vec3::ZERO,
-                l.part[1] / l.big / l.off,
-            )
-        }
+        "like" => like.as_ref().expect("a camera").lens(),
         "" | "house" if plan.house.is_some() => (
             if view.is_empty() {
                 vec3(-1.1, 0.75, 1.9)
