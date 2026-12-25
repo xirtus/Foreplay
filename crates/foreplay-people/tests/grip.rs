@@ -61,3 +61,25 @@ fn every_finger_touches_what_the_hand_holds() {
         }
     }
 }
+
+/// Glasses, bottles and cans: the thumb goes round the other side instead of
+/// standing up along them.
+#[test]
+fn a_glass_is_held_all_round() {
+    for (who, person) in people().iter().enumerate() {
+        for side in [Side::Left, Side::Right] {
+            for radius in [0.033, 0.036, 0.04] {
+                let (near, deep) = gaps(person, side, radius, 0.0);
+                let what = format!(
+                    "person {who}, {side:?} hand, radius {radius}: room {near:?}, {deep} deep"
+                );
+                assert!(
+                    near[1..].iter().all(|v| *v < 0.002) && near[0] < 0.008,
+                    "{what}"
+                );
+                // The soft root of the thumb gives.
+                assert!(deep < 0.007, "{what}");
+            }
+        }
+    }
+}
