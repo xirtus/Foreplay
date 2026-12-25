@@ -1,0 +1,108 @@
+//! Where the joints of an ape lie, under the names the scan of a person's
+//! inside gives them, and the long bones of its feet, which are no person's.
+
+use super::body::{Body, Frame, On, mirror};
+use crate::shape::{egg, join, limb};
+use bevy_math::{Vec3, vec3};
+use std::collections::HashMap;
+
+const MM: f32 = 0.001;
+const SIDES: [&str; 2] = ["l", "r"];
+
+/// The joints in metres, and across each elbow towards its inner side.
+#[must_use]
+pub fn joints(body: &Body) -> (HashMap<String, Vec3>, [Vec3; 2]) {
+    let b = &body.build;
+    let mut all = HashMap::new();
+    let real = |side: usize, p: Vec3| if side == 0 { p } else { mirror(p) } * MM;
+    let mut elbows = [Vec3::X; 2];
+    let head = body.bone(0, On::Head);
+    let nape = head.put(vec3(0.0, b.nape.y, b.nape.z)) * MM;
+    let mut eyes = Vec3::ZERO;
+    for (side, name) in SIDES.into_iter().enumerate() {
+        let mut put = |n: &str, p: Vec3| all.insert(format!("{name}_{n}"), real(side, p));
+        let at = |on: On| body.bone(side, on);
+        let chest = at(On::Chest);
+        put("shoulder", chest.put(b.shoulder));
+        put("clavicle", chest.put(b.shoulder + vec3(-0.88 * b.shoulder.x, 0.02 * b.shoulder.y, 0.16 * b.shoulder.y)));
+        put("elbow", at(On::Fore).at);
+        put("wrist", at(On::Hand).at);
+        put("hip", at(On::Pelvis).put(b.hip));
+        put("knee", at(On::Shin).at);
+        put("ankle", at(On::Foot).at);
+        put("eye", at(On::Head).put(b.head.eye));
+        let foot = body.rays[side][1];
+        put("ball", (foot[1].joints[0] + foot[2].joints[0]) * 0.5);
+        put("toe", (foot[1].joints[3] + foot[2].joints[3]) * 0.5);
+        for (i, ray) in body.rays[side][0].iter().enumerate() {
+            let names = if i == 0 { ["0", "1", "2", "tip"] } else { ["1", "2", "3", "tip"] };
+            for (n, p) in names.into_iter().zip(ray.joints) {
+                put(&format!("finger{i}_{n}"), p);
+            }
+        }
+        // The hinge of the elbow: across the arm, away from where it bends.
+        let (a, e, w) = (chest.put(b.shoulder), at(On::Fore).at, at(On::Hand).at);
+        let hinge = (e - a).cross(w - e).normalize_or(Vec3::X);
+        elbows[side] = real(side, if hinge.x > 0.0 { -hinge } else { hinge }) / MM;
+        eyes += real(side, at(On::Head).put(b.head.eye)) * 0.5;
+    }
+    // The neck ends where the skull begins; the scan looks for that place
+    // below a crown.
+    all.insert("nape".into(), vec3(eyes.x, eyes.y, nape.z));
+    all.insert("crown".into(), eyes + Vec3::Y * ((eyes.y - nape.y) / 0.42).max(0.01));
+    (all, elbows)
+}
+
+/// Distance to the skin round one segment of the scan, in metres.
+#[must_use]
+pub fn skin(body: &Body, segment: &str, p: Vec3) -> f32 {
+    let q = p / MM;
+    let far = match segment.split_once('_') {
+        Some((side, part)) => {
+            let on = match part {
+                "arm" => On::Upper,
+                "ulna" | "radius" => On::Fore,
+                "thigh" => On::Thigh,
+                "shin" => On::Shin,
+                "foot" | "toes" => On::Foot,
+                _ => On::Hand,
+            };
+            body.part_far(Some(usize::from(side == "r")), &[on], q)
+        }
+        None if segment == "torso" => body.part_far(None, &[On::Pelvis, On::Chest], q),
+        None => body.part_far(None, &[On::Chest, On::Head], q),
+    };
+    far * MM
+}
+
+/// One bone of the foot: a shaft with a head at each end.
+fn shaft(p: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
+    let long = a.distance(b);
+    let (c, d) = (a.lerp(b, r / long), b.lerp(a, r / long));
+    let mut far = limb(p, c, d, 0.58 * r, 0.52 * r);
+    far = join(far, (p - c).length() - r, 0.9 * r);
+    join(far, (p - d).length() - 0.86 * r, 0.8 * r)
+}
+
+/// The five rays of one foot, millimetres, `p` mirrored for the right one.
+/// The great toe stands off like a thumb.
+#[must_use]
+pub fn foot_bones(body: &Body, side: usize, p: Vec3) -> f32 {
+    let f: Frame = body.bone(side, On::Foot);
+    let heel = body.build.heel;
+    let mut far = f32::MAX;
+    for (i, ray) in body.rays[side][1].iter().enumerate() {
+        let r = 0.52 * ray.thick[0];
+        let x = (i as f32 - 1.6) * -0.55 * ray.thick[0];
+        let from = f.put(vec3(if i == 0 { 1.5 * -x.abs() } else { x }, -0.42 * heel, 0.34 * heel));
+        far = far.min(shaft(p, from, ray.joints[0], r));
+        for (k, w) in ray.joints.windows(2).enumerate() {
+            far = far.min(shaft(p, w[0].lerp(w[1], 0.04), w[1].lerp(w[0], 0.04), r * [0.86, 0.74, 0.66][k]));
+        }
+    }
+    // Heel, talus and the small bones before them.
+    let q = f.own(p);
+    let hind = join(egg(q - vec3(0.0, -0.45 * heel, -0.55 * heel), vec3(0.24, 0.27, 0.52) * heel), egg(q - vec3(0.0, -0.12 * heel, 0.02 * heel), vec3(0.27, 0.22, 0.36) * heel), 0.1 * heel);
+    let mid = egg(q - vec3(0.0, -0.36 * heel, 0.30 * heel), vec3(0.40, 0.17, 0.22) * heel);
+    far.min(hind).min(mid)
+}

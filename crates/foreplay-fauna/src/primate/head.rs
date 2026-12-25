@@ -129,7 +129,7 @@ impl Head {
     }
 
     /// Flesh of the head before anything is cut into it.
-    fn flesh(&self, m: Vec3) -> f32 {
+    pub(super) fn bulk(&self, m: Vec3) -> f32 {
         let mut d = f32::MAX;
         for [at, r, k] in self.forms {
             d = join(d, egg(m - *at, *r), k.x);
@@ -144,7 +144,7 @@ impl Head {
     #[must_use]
     pub fn far(&self, p: Vec3) -> f32 {
         let m = Self::half(p);
-        let mut d = self.flesh(m);
+        let mut d = self.bulk(m);
         let face = m.z > self.eye.z - 60.0 * self.scale && d < 40.0 * self.scale;
         if face {
             d = self.face(p, m, d);
@@ -191,7 +191,7 @@ impl Head {
             let t = ((m - a).dot(long) / long.length_squared()).clamp(0.0, 1.0);
             let off = m - a - long * t;
             let across = long.cross(Vec3::Z).normalize_or(Vec3::X);
-            let u = off.dot(across) / thick + 0.10 * noise(p * 0.08);
+            let u = off.dot(across) / thick * (1.0 + 0.35 * (0.5 - t)) + 0.55 * (t * std::f32::consts::PI).sin() * 0.5 + 0.10 * noise(p * 0.08);
             let there = smooth(1.5, 1.1, off.length() / thick) * smooth(-0.02, 0.06, (m - a).dot(long) / long.length_squared()) * smooth(1.0, 0.9, t);
             d += 0.20 * thick * fold(u * 2.4, 2.2) * there;
         }
@@ -474,13 +474,13 @@ pub const GIBBON: Head = Head {
 /// A grown male mandrill: a long snout with ribbed swellings beside the nose.
 pub const MANDRILL: Head = Head {
     scale: 0.62,
-    swell: Some(([vec3(25.0, -19.0, 4.0), vec3(20.0, -60.0, 50.0)], 11.0)),
+    swell: Some(([vec3(28.0, -20.0, 1.0), vec3(17.0, -62.0, 52.0)], 12.0)),
     eye: vec3(21.0, 0.0, -11.0),
     ball: 9.6,
     open: [4.6, 4.4],
     corners: [vec2(12.0, -2.5), vec2(30.0, 0.3)],
     brow: [vec3(0.0, 13.0, -5.0), vec3(22.0, 15.0, -3.0), vec3(40.0, 10.0, -11.0)],
-    brow_thick: [6.5, 6.5, 6.0],
+    brow_thick: [5.8, 5.6, 5.4],
     brow_soft: 7.0,
     bridge: [vec3(0.0, 0.0, -9.0), vec3(0.0, -58.0, 66.0)],
     bridge_thick: [8.0, 10.0],
@@ -506,7 +506,7 @@ pub const MANDRILL: Head = Head {
     bars: &[
         b([0.0, 24.0, -14.0], [32.0, 20.0, -22.0], 10.0, 9.0, 11.0),
         b([0.0, -30.0, -14.0], [0.0, -80.0, 42.0], 27.0, 25.0, 14.0),
-        b([25.0, -19.0, 2.0], [20.0, -60.0, 48.0], 11.0, 10.0, 5.0),
+        b([27.0, -20.0, 0.0], [17.0, -62.0, 51.0], 12.0, 10.0, 5.0),
         b([14.0, -106.0, 10.0], [38.0, -70.0, -44.0], 14.0, 15.0, 14.0),
         b([0.0, -60.0, -40.0], [0.0, -30.0, -95.0], 32.0, 46.0, 24.0),
     ],
@@ -522,8 +522,8 @@ pub const MACAQUE: Head = Head {
     swell: None,
     eye: vec3(18.0, 0.0, -9.0),
     ball: 9.2,
-    open: [4.6, 4.2],
-    corners: [vec2(10.0, -2.0), vec2(26.0, 0.8)],
+    open: [3.7, 3.9],
+    corners: [vec2(9.6, -2.2), vec2(26.4, 0.2)],
     brow: [vec3(0.0, 13.0, -5.0), vec3(18.0, 15.0, -3.0), vec3(33.0, 9.0, -11.0)],
     brow_thick: [5.5, 5.5, 5.0],
     brow_soft: 6.0,
@@ -566,8 +566,8 @@ pub const CAPUCHIN: Head = Head {
     swell: None,
     eye: vec3(14.0, 0.0, -7.0),
     ball: 8.0,
-    open: [3.7, 3.5],
-    corners: [vec2(8.0, -1.2), vec2(20.2, 0.2)],
+    open: [3.1, 3.3],
+    corners: [vec2(7.6, -1.6), vec2(20.4, 0.0)],
     brow: [vec3(0.0, 9.0, -3.5), vec3(14.0, 10.5, -2.5), vec3(24.0, 6.5, -8.0)],
     brow_thick: [4.0, 3.6, 3.5],
     brow_soft: 5.0,

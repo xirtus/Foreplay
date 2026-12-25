@@ -377,6 +377,27 @@ impl Body {
         d
     }
 
+    /// Distance to the flesh of some bones alone; of one side, or of both.
+    #[must_use]
+    pub fn part_far(&self, side: Option<usize>, on: &[On], p: Vec3) -> f32 {
+        let mut d = f32::MAX;
+        for s in 0..2 {
+            if side.is_some_and(|only| only != s) {
+                continue;
+            }
+            let p = if s == 0 { p } else { mirror(p) };
+            for m in self.masses[s].iter().filter(|m| on.contains(&m.on)) {
+                d = join(d, m.far(p), m.soft);
+            }
+            for (foot, bone) in [On::Hand, On::Foot].into_iter().enumerate() {
+                if on.contains(&bone) {
+                    d = join(d, self.digits(s, foot, p), 9.0 * self.build.size);
+                }
+            }
+        }
+        d
+    }
+
     /// Distance to the skin.
     #[must_use]
     pub fn far(&self, p: Vec3) -> f32 {
@@ -635,7 +656,7 @@ impl Shape {
         hand: [1.08, 0.82, 1.38, 0.80, 0.75],
         foot: [0.95, 0.76, 1.75, 0.84, 0.62],
         tail: None,
-        more: &[e(Chest, [0.0, 560.0, 190.0], [135.0, 105.0, 85.0], [0.3, 0.0], 60.0)],
+        more: &[e(Chest, [0.0, 445.0, 130.0], [130.0, 95.0, 80.0], [0.3, 0.0], 40.0)],
     };
 
     /// A white-handed gibbon: arms longer than all the rest.

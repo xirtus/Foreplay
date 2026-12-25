@@ -75,7 +75,7 @@ pub fn grow(tris: &mut Vec<Tri>, body: &Body, camera: Vec3, kind: &Kind) -> impl
     let ground = move |x: f32, z: f32| rise(&prints, x, z) - deep;
     match kind.rest {
         Rest::Ground => {}
-        Rest::Trunk => bough(tris, |t| vec3(0.10 * (t * 1.3).sin(), -0.075 - 0.05 * t * t, 0.1 + t) , 0.075, 2.4),
+        Rest::Trunk => bough(tris, |t| vec3(0.10 * (t * 1.3).sin(), -0.118 - 0.05 * t * t, 0.1 + t), 0.120, 2.4),
         Rest::Bough => {
             let at = kind.bough() * 0.001;
             bough(tris, move |t| at + vec3(t, 0.05 * (t * 1.1).sin() * t.abs().min(1.0), 0.06 * t * t), BOUGH * 0.001, 2.6);

@@ -12,6 +12,8 @@ use foreplay_fauna::shape::{Skin, flow, hash, nets, noise};
 
 #[path = "primate_forest.rs"]
 mod forest;
+#[path = "primate_inside.rs"]
+mod inside;
 
 /// How far to the right of the camera, and how high, the sun stands.
 const SUN: (f32, f32) = (0.75, 0.62);
@@ -376,29 +378,52 @@ fn thick() -> f32 {
     *T.get_or_init(|| numbers("THICK").map_or(1.0, |v| v[0]))
 }
 
+/// The camera for a whole animal: which way it looks from, at what, and the
+/// height of the picture.
+fn seen(body: &Body) -> (Vec3, Vec3, f32) {
+    let (way, to, tall) = camera([35.0, 6.0, 0.0, 600.0, 450.0, 1500.0]);
+    let Some(pose) = numbers("POSE") else { return (way, to, tall) };
+    // As one photograph sees the head.
+    let skull = body.bone(0, On::Head);
+    let back = Mat3::from_cols_slice(&pose[..9]);
+    let (tx, ty, scale, pw, ph) = (pose[9], pose[10], pose[11], pose[12], pose[13]);
+    (skull.turn * (back * Vec3::Z), skull.put(back * vec3((0.5 * pw - tx) / scale, (ty - 0.5 * ph) / scale, 0.0)) * MM, ph / scale * MM)
+}
+
+/// Draws an animal that `tris` hold where its kind lives.
+fn picture_of(out: &str, body: &Body, kind: &Kind, mut tris: Vec<Tri>, matter: &(dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync), (w, h): (usize, usize), rays: usize) {
+    let (way, to, tall) = seen(body);
+    if std::env::var("PLAIN").is_ok() {
+        // To judge a form, before grey.
+        let sky = |d: Vec3| Vec3::splat(0.20 + 0.5 * smooth(-0.4, 0.9, d.y));
+        let behind = |_: Vec3| Vec3::splat(0.12);
+        let scene = Scene::new(tris, matter, &sky, &behind, (way + way.cross(Vec3::Y) * 0.8 + Vec3::Y * 0.8, Vec3::splat(1.8), 0.10));
+        let lens = Lens { eye: to + way * 7.0, to, view: tall / 7.0, open: 0.0, focus: 7.0 };
+        return save(out, &scene.picture(&lens, (w, h), rays), w, 0.8);
+    }
+    let floor = forest::grow(&mut tris, body, way, kind);
+    println!("{} triangles", tris.len());
+    let behind = |d: Vec3| forest::behind(d);
+    let scene = Scene::new(tris, matter, &clearing, &behind, (way + way.cross(Vec3::Y) * SUN.0 + Vec3::Y * SUN.1, vec3(4.2, 3.9, 3.4), 0.14));
+    let far = 7.0;
+    let mut eye = to + way * far;
+    eye.y = eye.y.max(floor(eye.x, eye.z) + 0.25);
+    let lens = Lens { eye, to, view: tall / far, open: 0.022 * (tall / 0.6).clamp(0.4, 1.3), focus: (eye - body.bone(0, On::Head).at * MM).dot(way) };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 1.0);
+}
+
 /// The whole animal, alive.
-fn alive(out: &str, body: &Body, kind: &Kind, who: AnimalEye, (w, h): (usize, usize), rays: usize) {
+fn alive(out: &str, body: &Body, kind: &Kind, who: AnimalEye, size: (usize, usize), rays: usize) {
     let cells = numbers("CELL").unwrap_or_else(|| vec![0.5, 1.0, 1.5, 8.0]);
     let hairs = numbers("HAIRS").map_or(1_200_000, |v| v[0] as usize);
     let mut tris: Vec<Tri> = Vec::new();
-    let (mut way, mut to, mut tall) = camera([35.0, 6.0, 0.0, 600.0, 450.0, 1500.0]);
     let head = body.build.head;
     let skull = body.bone(0, On::Head);
-    if let Some(pose) = numbers("POSE") {
-        // As one photograph sees the head.
-        let back = Mat3::from_cols_slice(&pose[..9]);
-        let (tx, ty, scale, pw, ph) = (pose[9], pose[10], pose[11], pose[12], pose[13]);
-        way = skull.turn * (back * Vec3::Z);
-        to = skull.put(back * vec3((0.5 * pw - tx) / scale, (ty - 0.5 * ph) / scale, 0.0)) * MM;
-        tall = ph / scale * MM;
-    }
-    let floor = forest::grow(&mut tris, body, way, kind);
     clothe(&mut tris, body, kind.pelt, [cells[0], cells[1], cells[2], cells[3]], hairs);
     for s in [1.0, -1.0] {
         let side = vec3(s, 1.0, 1.0);
         eye::set(&mut tris, who, head.eye * side, [head.gaze() * side, Vec3::NEG_X * s], [head.ball, 0.70 * head.ball], |p| skull.put(p) * MM);
     }
-    println!("{} triangles", tris.len());
     let matter = |kind: u16, c: &Corner, _: bool, fine: f32| {
         if let Some(m) = forest::matter(kind, c, fine) {
             return Some(m);
@@ -413,13 +438,7 @@ fn alive(out: &str, body: &Body, kind: &Kind, who: AnimalEye, (w, h): (usize, us
         let m = bare(skull.own(c.p / MM) / k, &own, fine / MM / k);
         Some(Matter { n: skull.turn * m.n, ..m })
     };
-    let behind = |d: Vec3| forest::behind(d);
-    let scene = Scene::new(tris, &matter, &clearing, &behind, (way + way.cross(Vec3::Y) * SUN.0 + Vec3::Y * SUN.1, vec3(4.2, 3.9, 3.4), 0.14));
-    let far = 7.0;
-    let mut eye = to + way * far;
-    eye.y = eye.y.max(floor(eye.x, eye.z) + 0.25);
-    let lens = Lens { eye, to, view: tall / far, open: 0.022 * (tall / 0.6).clamp(0.4, 1.3), focus: (eye - skull.at * MM).dot(way) };
-    save(out, &scene.picture(&lens, (w, h), rays), w, 1.0);
+    picture_of(out, body, kind, tris, &matter, size, rays);
 }
 
 pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
@@ -434,10 +453,13 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         _ => AnimalEye::Gorilla,
     };
     let build = kind.shape.build();
-    if what == kind.name || what.ends_with("-form") {
+    let within = what.rsplit_once('-').map(|w| w.1).filter(|w| ["bones", "muscles", "organs", "skull"].contains(w));
+    if what == kind.name || what.ends_with("-form") || within.is_some() {
         let stance = (kind.stands)(&build);
         let body = Body::new(build, &stance);
-        if what == kind.name {
+        if let Some(what) = within {
+            inside::draw(out, &body, kind, who, what, (w, h), rays);
+        } else if what == kind.name {
             alive(out, &body, kind, who, (w, h), rays);
         } else {
             clay(out, &body, (w, h), rays);
