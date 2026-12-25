@@ -90,6 +90,8 @@ pub struct SkinLook {
     pub wrinkles: Wrinkles,
     /// Aged skin ([`crate::aging`]).
     pub aged: crate::aging::AgedSkin,
+    /// Makeup on it, fitted with [`crate::makeup::Makeup::for_face`].
+    pub makeup: crate::makeup::Makeup,
 }
 
 fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
@@ -326,7 +328,7 @@ fn weathered(p: Vec3, r: &RegionSample) -> f32 {
 
 /// Thin old skin crinkles like crepe paper: plates that lie across the way it
 /// hangs, with fine furrows between them (mm).
-fn crepe_height(p: Vec3, r: &RegionSample, look: &SkinLook) -> f32 {
+pub(crate) fn crepe_height(p: Vec3, r: &RegionSample, look: &SkinLook) -> f32 {
     let amount = look.aged.crepe * weathered(p, r);
     if amount < 0.01 {
         return 0.0;
@@ -723,7 +725,8 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     }
     // Pores and fine furrows read slightly darker.
     c *= 1.0 - skin_cavity(p, r, look);
-    c * (1.0 + fbm(p * 6.0, 2, look.seed ^ 0x78) * 0.035)
+    c *= 1.0 + fbm(p * 6.0, 2, look.seed ^ 0x78) * 0.035;
+    look.makeup.colour(p, r, look, c)
 }
 
 /// How much a point sits in a pore (0..~0.15), used to darken albedo and specular.

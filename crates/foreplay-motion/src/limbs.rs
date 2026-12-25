@@ -376,6 +376,27 @@ impl One {
             + 20.0 * now.pos[j[3]].distance(aim.wrist)
     }
 
+    /// How far the upper arm is out from the ribs, radians: people who sit at
+    /// ease have 0.15 to 0.24, with a glass at the lips 0.5 and more (Tomita
+    /// and others 2023, doi 10.7717/peerj.16571; angles of healthy adults).
+    /// Less than nothing is squeezed across the chest.
+    pub(crate) fn splay(&self, hand: usize, g: &Globals) -> f32 {
+        let [_, arm, fore, _] = self.joints.arms[hand];
+        let s = if hand == 0 { 1.0 } else { -1.0 };
+        let way = g.rot[self.joints.trunk[3]].inverse() * (g.pos[fore] - g.pos[arm]);
+        (way.x * s / way.length().max(1e-4)).clamp(-1.0, 1.0).asin()
+    }
+
+    /// How far up the shoulder is drawn, radians.
+    pub(crate) fn shrug(&self, hand: usize, g: &Globals) -> f32 {
+        let [collar, arm, ..] = self.joints.arms[hand];
+        let chest = g.rot[self.joints.trunk[3]].inverse();
+        let now = chest * (g.pos[arm] - g.pos[collar]);
+        let rest = self.build.sk.offsets[arm];
+        let up = |v: Vec3| (v.y / v.length().max(1e-4)).asin();
+        up(now) - up(rest)
+    }
+
     /// How far to swing the elbow out of `aim`'s way so that the arm is at
     /// ease.
     pub(crate) fn easiest(&self, hand: usize, aim: Aim, g: &Globals) -> f32 {

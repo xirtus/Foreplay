@@ -190,6 +190,16 @@ pub struct FaceParams {
     pub teeth: crate::person_looks::TeethLook,
     /// How the years show. `None` draws the plain lines of `age_years` only.
     pub aging: Option<crate::aging::AgeControls>,
+    /// What lies on the skin, lashes, brows and lips.
+    pub makeup: crate::makeup::Makeup,
+}
+
+impl FaceParams {
+    /// Where their hair parts, as in [`crate::scalp_hair::HairParams::part`].
+    #[must_use]
+    pub fn hair_part(&self) -> f32 {
+        if self.sex_spectrum > 0.5 { 0.6 } else { 0.3 }
+    }
 }
 
 impl Default for FaceParams {
@@ -229,6 +239,7 @@ impl Default for FaceParams {
             eye_look: Default::default(),
             teeth: Default::default(),
             aging: None,
+            makeup: Default::default(),
         }
     }
 }
@@ -325,6 +336,22 @@ impl HairStrand {
 }
 
 impl BrowShape {
+    /// How much of the brow lies over the place `x` from the middle of the mean
+    /// face and at height `y` (cm), 0 .. 1.
+    pub(crate) fn cover_at(&self, x: f32, y: f32) -> f32 {
+        // The band and the lid's top that `brow_roots` measures on the mean head.
+        let t = (x - 1.15) / 4.39;
+        if !(0.0..=1.0).contains(&t) {
+            return 0.0;
+        }
+        let (lo, hi) = self.edges(t);
+        let y = y - 162.75;
+        smoothstep(lo - 0.08, lo + 0.08, y)
+            * smoothstep(hi + 0.10, hi - 0.10, y)
+            * (0.25 + 0.75 * smoothstep(0.02, 0.3, t))
+            * smoothstep(1.0, 0.86, t)
+    }
+
     /// The root as part of this brow, or `None` outside it.
     fn cut(&self, r: &BrowRoot) -> Option<BrowRoot> {
         let (lo, hi) = self.edges(r.along);

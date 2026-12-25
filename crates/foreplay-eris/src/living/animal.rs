@@ -517,7 +517,8 @@ impl World {
         let weak = 1.4 - 0.4 * self.beings[prey as usize].health;
         // The last ones left have the best hiding places.
         let town = self.beings[prey as usize].town;
-        let few = (self.count(town, p) as f32 / (p.nature().start as f32 * 0.45)).clamp(0.15, 1.0);
+        let few =
+            (self.count(town, p) as f32 / (self.carries(town, p) as f32 * 0.45)).clamp(0.15, 1.0);
         let pack = 1.0 + 0.3 * self.packmates(hunter, here).min(2) as f32;
         let chance =
             1.15 * pack * few * base * guard * night * weak * (1.0 + self.kind(here).cover())
@@ -781,7 +782,7 @@ impl World {
         let (at, town) = (b.at, b.town);
         let count = self.count(town, s);
         // A full country raises fewer young.
-        let room = 1.0 - count as f32 / (n.start as f32 * 1.7);
+        let room = 1.0 - count as f32 / (self.carries(town, s) as f32 * 1.7);
         self.beings[id as usize].bred = self.now;
         if count < 2 || room <= 0.0 {
             return;
@@ -799,12 +800,17 @@ impl World {
         self.wild[town as usize][s as usize] as usize
     }
 
+    /// How many of them the country round this town carries.
+    pub fn carries(&self, town: u16, s: Species) -> usize {
+        self.carries[town as usize][s as usize] as usize
+    }
+
     /// Animals from beyond the hills find empty country.
     pub(crate) fn wander_in(&mut self, town: u16) {
         for s in Species::ALL {
             let n = s.nature();
             let count = self.count(town, s);
-            let gap = 1.0 - count as f32 / n.start as f32;
+            let gap = 1.0 - count as f32 / self.carries(town, s) as f32;
             if gap > 0.25 && self.rng.chance(gap * if count == 0 { 0.02 } else { 0.1 }) {
                 let dens: Vec<PlaceId> = self.land.in_town(town, n.den).collect();
                 if let Some(&den) = dens.get(self.rng.below(dens.len())) {

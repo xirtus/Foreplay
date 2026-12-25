@@ -52,6 +52,9 @@
 //!   driven person inside that, whatever asked for the pose.
 //! * [`riding`]: astride a motorcycle or bicycle, from where its seat, grips
 //!   and pedals are.
+//! * [`using`]: a thing says how it is used, any body does it; [`knacks`] has a
+//!   few.
+//! * [`hoops`]: basketball with a real [`ball`].
 //! * [`comfort`]: which poses are easy and which hurt, per joint, as data for
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
 //! * [`instinct`]: a small network that fills in the body between hands, feet
@@ -75,6 +78,7 @@
 
 pub mod animal;
 pub mod balance;
+pub mod ball;
 pub mod body;
 pub mod buried;
 pub mod bvh;
@@ -87,6 +91,7 @@ pub mod face_dynamics;
 pub mod face_instinct;
 pub mod face_jepa;
 pub mod grow;
+pub mod hoops;
 pub mod ik;
 pub mod inertia;
 pub mod instinct;
