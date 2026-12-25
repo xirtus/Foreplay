@@ -171,7 +171,7 @@ impl Skin {
                 );
             }
             // The coronet, and the horn of the hoof with its growth rings.
-            let slant = q.y - 0.10 + (if leg < 2 { q.z - 0.535 } else { q.z + 0.762 }) * -0.16;
+            let slant = q.y - 0.10 + (if leg < 2 { q.z - 0.535 } else { q.z + 0.572 }) * -0.16;
             if slant < 0.0 {
                 let horn = if sock > 0.0 {
                     vec3(0.235, 0.185, 0.135)
@@ -198,7 +198,7 @@ impl Skin {
             hair *= 1.0 - 0.72 * velvet;
             let eye = vec3(q.x.abs(), q.y, q.z) - vec3(0.0935, 1.724, 1.207);
             let d = eye.length();
-            blend(&mut c, BARE, smooth(0.040, 0.028, d + w * 0.004) * 0.85);
+            blend(&mut c, BARE, smooth(0.033, 0.024, d + w * 0.004) * 0.7);
             // Star, stripe or blaze.
             let [wide, long] = paint.blaze;
             if wide > 0.0 {

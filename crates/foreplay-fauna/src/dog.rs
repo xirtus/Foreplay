@@ -150,17 +150,17 @@ pub const GREYHOUND: Breed = Breed {
     picks: &[("coat.colour", "fawn"), ("eye.colour", "warm")],
 };
 
-/// A draft: not laid over photographs yet, so not in `ALL`.
+/// Low, broad and wrinkled, with a jaw that stands out under a short nose.
 pub const BULLDOG: Breed = Breed {
     name: "English bulldog",
     dials: &[
         ("size.height", -0.10),
-        ("body.long", -0.5),
+        ("body.long", -0.35),
         ("body.deep", 0.5),
         ("body.wide", 1.0),
         ("body.tuck", 0.5),
-        ("leg.long", -0.40),
-        ("leg.thick", 1.0),
+        ("leg.long", -0.22),
+        ("leg.thick", 0.7),
         ("neck.long", -0.8),
         ("neck.thick", 0.9),
         ("head.big", 0.9),
@@ -177,11 +177,22 @@ pub const BULLDOG: Breed = Breed {
         ("tail.high", -0.6),
         ("coat.long", -0.8),
     ],
-    picks: &[("coat.colour", "white"), ("coat.pattern", "pied")],
+    picks: &[
+        ("coat.colour", "white"),
+        ("coat.pattern", "pied"),
+        ("eye.colour", "heavy"),
+    ],
 };
 
 /// Every breed that has been laid over photographs.
-pub const ALL: &[Breed] = &[LABRADOR, GERMAN_SHEPHERD, HUSKY, DACHSHUND, GREYHOUND];
+pub const ALL: &[Breed] = &[
+    LABRADOR,
+    GERMAN_SHEPHERD,
+    HUSKY,
+    DACHSHUND,
+    GREYHOUND,
+    BULLDOG,
+];
 
 /// How an ear leaves the head and where it falls. The leaf turns over between
 /// `at - soft` and `at + soft` of its length.
@@ -226,6 +237,8 @@ pub(crate) struct Look {
     /// How much of that the lips have fallen soon beside the nose.
     pub flews: f32,
     pub fold: Option<Fold>,
+    /// How wide the skull of a wrinkled face is.
+    pub folds: Option<f32>,
     /// How high its elbows are, on the drawn animal.
     pub elbow: f32,
     /// The hair of the back, on the drawn animal, in metres.
@@ -238,6 +251,103 @@ pub(crate) struct Look {
     /// Nose, lips and rims of the eyes.
     pub bare: Vec3,
     pub iris: AnimalEye,
+}
+
+impl Look {
+    /// A place deep in the skull, from which the creases are seen.
+    pub(crate) fn inside(&self) -> Vec3 {
+        vec3(0.0, 25.0, self.eye.z - 34.0)
+    }
+
+    /// How far a place on the skin is from the nearest crease, and how deep
+    /// that one is, millimetres.
+    pub(crate) fn crease(&self, m: Vec3) -> (f32, f32) {
+        let from = self.inside();
+        let to = m - from;
+        let far = to.length();
+        let mut near = (f32::MAX, 0.0);
+        for (deep, line) in self.creases() {
+            for w in line.windows(2) {
+                let [a, b] = [w[0], w[1]].map(|p| (p - from).normalize());
+                let d = to / far;
+                let t = ((d - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                let away = d.distance(a + (b - a) * t) * far;
+                if away < near.0 {
+                    near = (away, deep);
+                }
+            }
+        }
+        near
+    }
+
+    /// The creases of a wrinkled face on its left side, and how deep each is
+    /// in millimetres: behind and before the roll over the nose, between the
+    /// brows, down the cheek, and under the eye.
+    pub(crate) fn creases(&self) -> Vec<(f32, Vec<Vec3>)> {
+        let Some(c) = self.folds else {
+            return Vec::new();
+        };
+        let b = |back: f32| self.eye.z - 3.0 - back;
+        let line = |deep: f32, all: &[[f32; 3]]| {
+            let line = all.iter();
+            (
+                deep,
+                line.map(|&[x, back, y]| vec3(x * c, y, b(back))).collect(),
+            )
+        };
+        vec![
+            line(
+                10.0,
+                &[
+                    [0.0, -1.0, 56.0],
+                    [13.0, -1.0, 52.0],
+                    [24.0, 1.0, 37.0],
+                    [37.0, 4.0, 18.0],
+                    [50.0, 6.0, 4.0],
+                    [52.0, 9.0, -16.0],
+                    [47.0, 11.0, -36.0],
+                ],
+            ),
+            line(
+                7.0,
+                &[
+                    [0.0, -15.0, 53.0],
+                    [16.0, -15.0, 50.0],
+                    [28.0, -13.0, 35.0],
+                    [35.0, -12.0, 14.0],
+                    [40.0, -11.0, -4.0],
+                ],
+            ),
+            line(
+                6.5,
+                &[
+                    [5.0, 5.0, 74.0],
+                    [12.0, 5.0, 85.0],
+                    [26.0, 7.0, 91.0],
+                    [40.0, 14.0, 90.0],
+                    [54.0, 26.0, 82.0],
+                ],
+            ),
+            line(
+                5.0,
+                &[
+                    [6.0, 14.0, 92.0],
+                    [18.0, 16.0, 97.0],
+                    [32.0, 22.0, 97.0],
+                    [46.0, 34.0, 90.0],
+                ],
+            ),
+            line(
+                7.0,
+                &[
+                    [48.0, 14.0, 42.0],
+                    [58.0, 20.0, 22.0],
+                    [60.0, 24.0, 0.0],
+                    [54.0, 24.0, -24.0],
+                ],
+            ),
+        ]
+    }
 }
 
 /// `at` for 0, and `low` and `high` at the ends of the dial, by steps of the
@@ -340,10 +450,14 @@ fn sheet(d: &Dials) -> Sheet {
         };
     }
     s.rump = put(s.rump);
+    // The shortest necks reach the ground only with the shoulders let down.
+    s.bow += 1.5 * (-g("neck.long") - 0.5).max(0.0);
     // Lean below the elbow and the knee. Short hair hides no seam, so the
     // thighs and shoulders run into the body more softly.
     let stout = |p: [f32; 3]| thick * (0.80 + 0.20 * smooth(0.22, 0.50, p[1]));
     let near = |p: [f32; 3]| 1.0 + 0.15 * smooth(0.36, 0.44, p[1]);
+    // The widest dogs are heavy in front and lighter behind.
+    let light = 1.0 - 0.34 * (g("body.wide") - 0.5).max(0.0);
     // A greyhound's belly runs up steeply behind the ribs.
     let from = 0.02 + 0.14 * tuck.max(0.0);
     let tucked = |p: [f32; 3]| {
@@ -370,8 +484,8 @@ fn sheet(d: &Dials) -> Sheet {
                 on,
                 limb(if a[2] > -0.2 { tucked(a) } else { a }, back),
                 limb(b, back),
-                ra * stout(a),
-                rb * stout(b),
+                ra * stout(a) * light,
+                rb * stout(b) * light,
                 w,
                 near(b) * soft,
             ),
@@ -539,7 +653,8 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     s.spine[5] = [0.0, skull.nose[0], skull.nose[1]];
 
     // The nose does not grow as wide as the jaws.
-    let pad = if w > 1.0 { w.powf(0.4) } else { w };
+    let short = smooth(75.0, 55.0, l);
+    let pad = if w > 1.0 { w.powf(0.4) } else { w } * (1.0 + 0.16 * short);
     let z = |t: f32| -l * t;
     let b = |back: f32| -l - back;
     // Muzzles longer than wide are finer in front.
@@ -571,7 +686,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         // Skin under the jaw.
         (Mid(HEAD), [0.0, b(0.0), -17.0], [0.0, b(64.0), -26.0], 19.0, 31.0, 1.20, 26.0),
         // The nose.
-        (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 10.5, 9.5, 2.20 * pad, 9.0),
+        (Mid(HEAD), [0.0, -16.0, 31.0 + 2.5 * short], [0.0, -3.5, 29.5 + 1.5 * short], 10.5 + 2.5 * short, 9.5 + 2.5 * short, 2.20 * pad, 9.0),
         (Mid(HEAD), [0.0, -12.0, 19.0], [0.0, -5.0, 18.5], 9.5, 8.2, 1.95 * pad, 6.0),
     ];
     rows.extend(skull.place(&bone));
@@ -579,31 +694,31 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     // furrows between the brows, folds down the cheeks, and lips that hang
     // over a jaw that stands out in front.
     if l < 60.0 {
-        let folds: [Row; 8] = [
+        let folds: [Row; 9] = [
             (
                 Side(HEAD),
-                [0.0, b(1.0), 50.0],
-                [27.0 * c, b(5.0), 41.0],
-                9.0,
-                9.0,
+                [0.0, b(-10.0), 47.0],
+                [25.0 * c, b(-7.0), 38.0],
+                13.0,
+                12.0,
                 1.0,
                 5.0,
             ),
             (
                 Side(HEAD),
-                [27.0 * c, b(5.0), 41.0],
-                [47.0 * c, b(2.0), 8.0],
-                9.0,
-                11.0,
+                [25.0 * c, b(-7.0), 38.0],
+                [45.0 * c, b(-2.0), 8.0],
+                12.0,
+                13.0,
                 1.0,
                 6.0,
             ),
             (
                 Side(HEAD),
-                [47.0 * c, b(2.0), 8.0],
-                [45.0 * c, b(6.0), -20.0],
-                11.0,
-                12.0,
+                [45.0 * c, b(-2.0), 8.0],
+                [43.0 * c, b(2.0), -22.0],
+                13.0,
+                14.0,
                 1.0,
                 8.0,
             ),
@@ -614,23 +729,33 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
                 7.0,
                 6.0,
                 1.0,
-                5.0,
+                12.0,
             ),
             (
                 Side(HEAD),
-                [22.0 * c, b(8.0), 86.0],
-                [44.0 * c, b(20.0), 86.0],
-                7.0,
-                7.0,
+                [23.0 * c, b(3.0), 80.0],
+                [47.0 * c, b(14.0), 78.0],
+                9.0,
+                9.0,
                 1.0,
-                6.0,
+                7.0,
+            ),
+            // The broad flat top between the ears.
+            (
+                Side(HEAD),
+                [30.0 * c, b(38.0), 74.0],
+                [31.0 * c, b(74.0), 72.0],
+                21.0,
+                20.0,
+                1.0,
+                16.0,
             ),
             (
                 Side(HEAD),
-                [22.0, -4.0, -2.0],
-                [38.0 * c, b(-2.0), -30.0],
-                15.0,
-                17.0,
+                [21.0, -3.0, 0.0],
+                [40.0 * c, b(-4.0), -34.0],
+                16.0,
+                18.0,
                 1.0,
                 9.0,
             ),
@@ -680,7 +805,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         1.7 * big,
     );
     s.eye = skull.at(eye);
-    s.eye_radius = 10.6 * big;
+    s.eye_radius = 10.6 * big * (1.0 - 0.11 * short);
     s.gaze = [0.46, 0.03, 0.88];
     s.whiskers = (skull.at([0.0, -38.0, 13.0]), 62.0 * big);
 
@@ -755,6 +880,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         corner: [z(0.84), -34.0 - 5.0 * hang],
         flews: 0.52,
         fold,
+        folds: (l < 60.0).then_some(c),
         elbow: ELBOW,
         long: span(g("coat.long"), 0.006, 0.030, 0.090),
         back,
@@ -772,6 +898,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
             Some("blue") => AnimalEye::DogBlue,
             Some("brown") => AnimalEye::DogBrown,
             Some("warm") => AnimalEye::DogWarm,
+            Some("heavy") => AnimalEye::DogHeavy,
             _ => AnimalEye::Dog,
         },
     });

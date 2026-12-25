@@ -1074,8 +1074,12 @@ pub struct Animator {
     pub seat: Option<(Cockpit, Quat)>,
     pub talk: f32,
     pub look_at: Option<Vec3>,
+    /// Which way the player looks (the camera's heading), when there is one.
+    pub gaze: Option<Vec3>,
     /// How much something inside has their mind (0..1), and how tired they are.
     pub elsewhere: f32,
+    /// What they feel, for how they carry themselves (`foreplay_motion::mood`).
+    pub feels: [f32; 7],
     pub tired: f32,
     /// Standing idle (stance, breathing, weight shift, glances, fidgets).
     pub idle: super::idle::IdleStyle,
@@ -1113,7 +1117,9 @@ impl Animator {
             since_land: 10.0,
             land_impact: 0.0,
             min_vy: 0.0,
+            gaze: None,
             elsewhere: 0.0,
+            feels: [0.0; 7],
             tired: 0.0,
             speed_s: 0.0,
             lean_s: Vec2::ZERO,
@@ -1154,16 +1160,17 @@ impl Animator {
 
     /// How well they mind their feet: worse in a talk, looking elsewhere, on
     /// the run, or with much on their mind; never in a fight.
-    fn wits(&self, a: &AnimState) -> foreplay_motion::reflex::Wits {
+    pub(super) fn wits(&self, a: &AnimState) -> foreplay_motion::reflex::Wits {
         let tired = self.tired.clamp(0.0, 1.0);
         if self.cue.is_some() {
             return foreplay_motion::reflex::Wits { attention: 1.0, tired };
         }
-        let aside = self.look_at.map_or(0.0, |p| {
-            let to = (p - a.pos).with_y(0.0).normalize_or_zero();
-            let way = a.velocity.with_y(0.0).normalize_or_zero();
-            smooth((0.8 - to.dot(way)) / 0.8)
-        });
+        let way = a.velocity.with_y(0.0).normalize_or_zero();
+        let aside = [self.look_at.map(|p| p - a.pos), self.gaze]
+            .into_iter()
+            .flatten()
+            .map(|to| smooth((0.8 - to.with_y(0.0).normalize_or_zero().dot(way)) / 0.8))
+            .fold(0.0, f32::max);
         // GUESS: nobody has measured these; talking and looking away each cost
         // about a third.
         let share = [0.35 * self.talk, 0.35 * aside, 0.10 * smooth((a.speed - 2.5) / 3.0), 0.6 * self.elsewhere];
@@ -1265,6 +1272,7 @@ impl Animator {
         let ground: Option<&dyn Fn(Vec3) -> f32> = if self.flat_feet { None } else { Some(&ground) };
         let learned = self.learned.as_mut().and_then(|l| {
             l.wits = wits;
+            l.mood = if self.cue.is_some() { [0.0; 7] } else { self.feels };
             l.pose(sk, a, dt, &pose, ground)
         });
         if learned.is_some() != self.learned_on {

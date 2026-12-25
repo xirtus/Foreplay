@@ -4,7 +4,8 @@
 use crate::coat::{Skin, Spot, noise, smooth};
 use crate::horse_coat::Paint;
 use crate::plan::{Bone, Lock, Plan, bone, dice};
-use bevy_math::{Vec3, vec3};
+use crate::stripes::{CHEEK, FLANK};
+use bevy_math::{Vec3, vec2, vec3};
 
 const BLACK: Vec3 = vec3(0.017, 0.013, 0.011);
 const WHITE: Vec3 = vec3(0.640, 0.570, 0.470);
@@ -20,7 +21,7 @@ impl Plan {
 
         // Where the horse has its head, and where a zebra carries its bigger one.
         let (base, poll) = (p.bones[NECK].head, p.bones[HEAD].head);
-        let to = poll + vec3(0.0, -0.105, -0.085);
+        let to = poll + vec3(0.0, 0.085, 0.085);
         let long = (poll - base).length_squared();
         let up_neck = |q: Vec3| ((q - base).dot(poll - base) / long).clamp(0.0, 1.0);
         const BIG: f32 = 1.10;
@@ -30,7 +31,7 @@ impl Plan {
                 return to + (q - poll) * BIG;
             }
             // Shorter legs under a deeper barrel.
-            let q = vec3(q.x, q.y - 0.055 * smooth(0.30, 1.05, q.y), q.z * 0.97);
+            let q = vec3(q.x, q.y - 0.055 * smooth(0.30, 1.05, q.y), q.z * 1.09);
             q + (to - poll) * up_neck(q) * f32::from(u8::from(q.z > 0.3 && q.y > 1.0))
         };
         let grown = |on: usize| {
@@ -117,10 +118,24 @@ impl Plan {
         }
         p.sight = foreplay_eyes::AnimalEye::Zebra;
         p.name = "zebra";
+        // On a longer neck than the horse, less bend brings the lips to the grass.
+        p.graze = [1.02, 0.72, -1.05];
         p.mass *= 0.98;
         p.scale(0.86 * (0.97 + 0.06 * dice(seed, 3)));
         p
     }
+}
+
+/// How far a place is inside the nearest of these strokes, below zero outside.
+fn within(strokes: &[&[[f32; 3]]], x: f32, y: f32) -> f32 {
+    let p = vec2(x, y);
+    let mut most = f32::MIN;
+    for w in strokes.iter().flat_map(|s| s.windows(2)) {
+        let (a, b) = (vec2(w[0][0], w[0][1]), vec2(w[1][0], w[1][1]));
+        let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-9)).clamp(0.0, 1.0);
+        most = most.max(w[0][2] + (w[1][2] - w[0][2]) * t - p.distance(a.lerp(b, t)));
+    }
+    most
 }
 
 /// Black where the wave is up; `wide` is the black's share of it.
@@ -130,7 +145,7 @@ fn band(wave: f32, wide: f32) -> f32 {
 }
 
 impl Skin {
-    /// The stripes run as lines of one wave over the whole animal.
+    /// The stripes: on the body and the cheeks along traced lines.
     pub(crate) fn zebra_at(&self, q: Vec3, n: Vec3, on: usize, bones: &[Bone]) -> Spot {
         let w = noise(q * 9.0, self.seed + 1);
         let fine = noise(q * 24.0, self.seed + 2);
@@ -145,21 +160,22 @@ impl Skin {
             // In the lengths of the horse's head.
             let from = (q - axis.head / self.size) / 1.10;
             let (t, u, x) = (from.dot(along), from.dot(brow), from.x.abs());
-            // Narrow lines down the forehead run together over the nose; the
-            // cheek has broad arcs round the corner of the mouth.
+            // Narrow lines down the forehead run together over the nose; those
+            // of the cheek are traced.
             // They bow out round the forehead and close again at its top.
             let half = 0.030 + 0.052 * (-((t - 0.170) / 0.135).powi(2)).exp();
             let lines = band(x / half * 3.4 + 0.18 * w + 0.5, 0.50);
-            let r = ((t - 0.500).powi(2) + 1.35 * (u + 0.030).powi(2)).sqrt();
-            let arcs = band((r + 0.010 * w + 0.004 * fine) / 0.040, 0.52);
-            let top = smooth(0.008, 0.024, u + 0.003 * w);
+            let edge = 0.003 * w + 0.0010 * fine;
+            let arcs = smooth(-0.0012, 0.0012, within(CHEEK, t + edge, u - edge));
+            let from = 0.008 + 0.037 * smooth(0.26, 0.15, t);
+            let top = smooth(from, from + 0.016, u + 0.003 * w);
             black = arcs + (lines - arcs) * top;
             c = c.lerp(BLACK, black);
             // The dark muzzle, with a rusty edge.
             let nose = t - 0.05 * u + 0.012 * w;
-            let rust = smooth(0.335, 0.395, nose)
+            let rust = smooth(0.355, 0.400, nose)
                 .max(0.8 * smooth(0.290, 0.350, nose) * smooth(0.040, 0.010, x) * top);
-            c = c.lerp(vec3(0.170, 0.066, 0.028), rust * (0.55 + 0.45 * black));
+            c = c.lerp(vec3(0.075, 0.034, 0.020), rust * (0.60 + 0.40 * black));
             let velvet = smooth(0.385, 0.430, nose);
             c = c.lerp(vec3(0.026, 0.021, 0.020) * (1.0 + 4.0 * mottle), velvet);
             hair *= 1.0 - 0.72 * velvet;
@@ -174,52 +190,33 @@ impl Skin {
                 rough: 0.62,
             };
         }
-        // The flank's stripes stand; behind it they fan round this point and
-        // come down on the hind legs as rings.
-        let hub = vec3(0.0, 0.80, -0.20);
-        const STEP: f32 = 0.104;
-        const RING: f32 = 0.050;
-        let d = q - hub;
-        let hind = d.z < 0.0 || on >= bone::LEGS && q.z < -0.15;
-        let wave = if on == bone::TAIL {
-            q.y / 0.035
-        } else if hind {
-            let angle = if d.y < 0.0 {
-                std::f32::consts::FRAC_PI_2
-            } else {
-                (-d.z).max(0.0).atan2(d.y)
-            };
-            let turn = angle * 0.40 / STEP * smooth(0.0, 0.34, d.z.hypot(d.y));
-            let down = (-d.y).max(0.0);
-            -turn - 9.0 * down - 13.0 * down * down
+        // Every animal has its own: the lines bend a little, and not alike on
+        // its two sides.
+        let side = u64::from(q.x > 0.0);
+        let bend = smooth(0.0, 0.07, q.x.abs()) * 0.016;
+        let own = |k: u64| noise(q * 3.4, self.seed + 10 + k + 5 * side) * bend;
+        let hind = q.z < 0.0;
+        // From the elbow and the knee down they lie round the leg as rings,
+        // closer the lower.
+        let start = if hind {
+            0.655 - 0.22 * (q.z + 0.62)
         } else {
-            // Up the neck they stand across it.
-            let neck = q - vec3(0.0, 1.22, 0.46);
-            let high = neck.dot(vec3(0.0, 0.74, 0.67)).max(0.0);
-            let body = d.z.min(0.72 + 0.35 * (q.y - 1.2).clamp(-0.4, 0.3));
-            let leg = if on >= bone::LEGS {
-                (0.98 - q.y).max(0.0)
-            } else {
-                0.0
-            };
-            let flat = smooth(0.0, 0.20, leg);
-            (body * (1.0 - 0.75 * flat)) / STEP + 0.92 * high / STEP + leg / RING
+            0.722
         };
-        let leg = on >= bone::LEGS && q.y < 0.90;
-        let warp = if leg {
-            0.16 * w + 0.10 * fine
+        let down = start - q.y + own(2) + 0.0016 * fine;
+        let on_it = if on == bone::TAIL {
+            band(q.y / 0.035 + 0.2 * w, 0.5)
+        } else if on >= bone::LEGS && down > 0.018 {
+            let wave = down / if hind { 0.041 } else { 0.037 };
+            band(wave + 0.16 * wave * wave * 0.06 + 0.10 * w, 0.58)
         } else {
-            0.20 * w + 0.06 * fine
+            let edge = 0.0010 * fine;
+            smooth(
+                -0.002,
+                0.002,
+                within(FLANK, q.z + own(0) + edge, q.y + own(1)),
+            )
         };
-        let low = smooth(0.92, 0.80, q.y) * f32::from(u8::from(!leg));
-        let wide = if leg { 0.50 } else { 0.58 - 0.38 * low };
-        // Now and then a stripe forks: a thin white line in a broad one.
-        let own = noise(vec3((wave + warp).round() * 5.1, 0.5, 0.5), self.seed + 4);
-        let mut on_it = band(wave + warp, wide * (1.0 + 0.22 * own));
-        if !leg && own > 0.05 {
-            let open = smooth(1.02, 0.92, q.y + 0.10 * w);
-            on_it *= 1.0 - open * band(wave + warp, 0.16);
-        }
         // Pale inside the legs and under the belly, dark along the spine.
         let inside = if on >= bone::LEGS {
             smooth(0.2, 0.8, -n.x * q.x.signum())
@@ -233,7 +230,7 @@ impl Skin {
         );
         c = c.lerp(BLACK, black);
         if on >= bone::LEGS {
-            let slant = q.y - 0.10 + (if q.z > -0.1 { q.z - 0.519 } else { q.z + 0.739 }) * -0.16;
+            let slant = q.y - 0.10 + (if q.z > -0.1 { q.z - 0.583 } else { q.z + 0.624 }) * -0.16;
             c = c.lerp(BLACK * 1.4, smooth(0.075, 0.030, slant));
             if slant < 0.0 {
                 let ring = 1.0 + 0.16 * noise(vec3(q.x * 9.0, q.y * 190.0, q.z * 9.0), self.seed);
@@ -255,7 +252,7 @@ impl Skin {
     pub(crate) fn zebra_ear(&self, across: f32, up: f32, inside: bool) -> Spot {
         let edge = smooth(0.78, 0.96, across.abs());
         let c = if inside {
-            vec3(0.440, 0.390, 0.330).lerp(BLACK * 3.0, edge.max(smooth(0.90, 1.0, up)) * 0.7)
+            vec3(0.500, 0.440, 0.365).lerp(BLACK * 3.0, edge.max(smooth(0.90, 1.0, up)) * 0.7)
         } else {
             let dark = smooth(0.74, 0.80, up).max(smooth(0.16, 0.22, up) * smooth(0.42, 0.36, up));
             WHITE.lerp(BLACK * 1.3, dark)
