@@ -521,10 +521,10 @@ pub fn capuchin(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         let ear = m - body.build.head.ear;
         let before = smooth(24.0, 6.0, ear.length()) * smooth(-3.0, 5.0, ear.z);
         own.long *= 1.0 - 0.85 * before;
-        let bare = smooth(16.0, 12.5, ear.length()) * smooth(-0.35, 0.05, n.z);
+        let bare = smooth(18.0, 14.0, ear.length()) * smooth(-0.35, 0.05, n.z);
         own.long *= 1.0 - bare;
         own.long += 9.0 * smooth(26.0, 12.0, ear.length()) * smooth(0.0, -7.0, ear.z) * (1.0 - bare);
-        own.skin = own.skin.lerp(vec3(0.44, 0.185, 0.115) * (1.0 + 0.2 * blotch), smooth(19.0, 13.0, ear.length()));
+        own.skin = own.skin.lerp(vec3(0.52, 0.175, 0.105) * (1.0 + 0.2 * blotch), smooth(19.0, 13.0, ear.length()));
         // The cap lies on the crown alone, and runs down the nape.
         let cap = smooth(-2.0, 2.5, q.y - 34.5 - 0.05 * q.z + 0.006 * m.x * m.x + 3.0 * (-(m.x / 4.0).powi(2)).exp() + 2.0 * wild);
         let behind = smooth(-66.0, -78.0, q.z + 3.0 * wild) * smooth(34.0, 24.0, m.x);
@@ -544,7 +544,7 @@ pub fn capuchin(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         own.long = own.long.max((1.0 - bare) * 1.3 + 3.2 * down * down);
         if out < 3.0 {
             own.thick = own.thick.max(0.14 + 0.50 * down * down);
-            own.colour = own.colour.lerp(vec3(0.82, 0.72, 0.57), smooth(3.0, -4.0, out));
+            own.colour = own.colour.lerp(vec3(0.74, 0.62, 0.47), smooth(3.0, -4.0, out));
             own.lie = own.lie.lerp(vec3(0.9 * q.x.signum() * smooth(0.0, 8.0, m.x), -0.35, -0.4), smooth(20.0, -4.0, out) * smooth(18.0, -4.0, q.y));
         }
         // Grey runs from the corner of the mouth back along the jaw.
