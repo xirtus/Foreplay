@@ -198,7 +198,7 @@ impl Beast {
             0.34
         };
         for (k, a) in skin {
-            due += a / all * hairs as f32 * if sparse { 0.10 } else { 1.0 };
+            due += a / all * hairs as f32 * if sparse { 0.055 } else { 1.0 };
             while due >= 1.0 {
                 due -= 1.0;
                 let (mut u, mut v) = (rng.next(), rng.next());

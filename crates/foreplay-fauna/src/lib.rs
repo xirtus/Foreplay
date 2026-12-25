@@ -72,6 +72,7 @@ pub mod hippo;
 pub mod honey_bee;
 mod horse;
 mod horse_coat;
+pub mod humpback;
 pub mod hummingbird;
 mod insect;
 mod jelly;

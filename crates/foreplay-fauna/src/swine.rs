@@ -107,8 +107,8 @@ fn sow(tail: Vec<Row>) -> Vec<Row> {
         // Neck, as thick as the trunk and level with it below: no throat shows
         // between the jowls and the breast.
         (Mid(CHEST), [0.000, 0.552, 0.300], [0.000, 0.548, 0.500], 0.226, 0.202, 0.820, 0.130),
-        (Mid(NECK), [0.000, 0.548, 0.500], [0.000, 0.565, 0.620], 0.202, 0.168, 0.880, 0.050),
-        (Mid(NAPE), [0.000, 0.565, 0.620], [0.000, 0.590, 0.700], 0.168, 0.135, 0.950, 0.050),
+        (Mid(NECK), [0.000, 0.548, 0.500], [0.000, 0.565, 0.620], 0.202, 0.166, 0.800, 0.050),
+        (Mid(NAPE), [0.000, 0.565, 0.620], [0.000, 0.590, 0.700], 0.166, 0.135, 0.780, 0.040),
         (Mid(CHEST), [0.000, 0.460, 0.440], [0.000, 0.420, 0.330], 0.115, 0.105, 1.100, 0.100),
         // Shoulder and arm. A sow's run upright and hardly taper, or their ends
         // would show as creases on skin this smooth.

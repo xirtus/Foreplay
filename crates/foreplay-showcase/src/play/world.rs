@@ -1441,6 +1441,18 @@ impl WorldQuery for IslandWorld<'_> {
         }
         self.water(p.x, p.z, t)
     }
+
+    fn calm_water(&self, p: Vec3, t: f32) -> Option<f32> {
+        let q = Vec2::new(p.x, p.z);
+        let sea = self.lay.h(p.x, p.z) < 0.0
+            && self.cave(p).is_none()
+            && self.room_floor(p).is_none()
+            && self.river_at(q).is_none()
+            && !self.lake_contains(p.x, p.z)
+            && q.distance(v2(self.lay.pool_center)) >= self.lay.pool_radius;
+        // the sea's waves are a simulation of their own: only its level counts here
+        if sea { Some(0.0) } else { self.water_at(p, t).map(|w| w.height) }
+    }
 }
 
 // ---------------------------------------------------------------------------

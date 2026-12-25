@@ -294,6 +294,8 @@ pub struct Seen {
     /// The makeup on it if they are a woman, and if they are a man: see
     /// [`World::made_up`]. The game knows which, by the body it shows.
     pub made_up: [Option<MadeUp>; 2],
+    /// Who they are, for how they show it; nothing for animals.
+    pub nature: Nature5,
 }
 
 /// Where the quarters stand.
@@ -538,6 +540,7 @@ impl City {
                     to: b.trip.as_ref().map_or(at, |t| t.to),
                     feels: w.feels(id),
                     made_up: [false, true].map(|man| w.made_up(id, man)),
+                    nature: if w.is_person(id) { w.who(id).nature } else { Nature5::default() },
                 });
             }
         }
