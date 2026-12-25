@@ -190,7 +190,7 @@ impl Frame {
                     let e = o.local(p);
                     let on = smooth(0.022 * size, 0.005 * size, b.far(e))
                         * smooth(0.0, 0.55, e.x / b.long);
-                    colour = colour.lerp(coat.back * 0.34, 0.86 * on);
+                    colour = colour.lerp(coat.flipper(), 0.86 * on);
                 }
                 colour = colour.lerp(vec3(0.030, 0.023, 0.019), 0.6 * dots(&roots, p / kind.mm));
                 c.body.vertices.push(Vertex {

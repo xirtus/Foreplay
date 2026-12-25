@@ -180,7 +180,7 @@ fn hide(s: f32, round: f32, p: Vec3) -> f32 {
 fn oars(side: f32) -> [Oar; 2] {
     [
         Oar::new(
-            vec3(-0.500, -0.125, 0.118 * side),
+            vec3(-0.500, -0.125, 0.108 * side),
             vec3(-0.50, -0.42, 0.72 * side),
             vec3(0.86, -0.25, 0.42 * side),
             0.0,
@@ -205,7 +205,7 @@ const FORE: Paddle = Paddle {
     nail: 0.955,
     bony: 0.30,
     sweep: 0.42,
-    arm: [0.105, 0.088],
+    arm: [0.110, 0.072],
 };
 
 const HIND: Paddle = Paddle {
@@ -273,8 +273,8 @@ pub const LION: Kind = Kind {
 
 /// Tan as a dry one is, dark on the crown and round the eyes.
 pub const TAWNY: Coat = Coat {
-    back: vec3(0.190, 0.118, 0.066),
-    belly: vec3(0.330, 0.195, 0.090),
+    back: vec3(0.176, 0.118, 0.074),
+    belly: vec3(0.315, 0.203, 0.108),
     spot: vec3(0.028, 0.021, 0.017),
     many: [0.0, 0.0],
     seed: 5.0,

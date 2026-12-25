@@ -857,7 +857,9 @@ impl Posture {
             };
             let soft = paddle.arm[1];
             let blade = join(sleeve, paddle.far(e), (0.43 * soft).max(0.024 * b));
-            d = join(d, blade, 0.52 * soft);
+            // The shoulder of one that stands on its flippers runs far up.
+            let wide = if paddle.bony < 0.5 { 1.1 } else { 0.52 };
+            d = join(d, blade, wide * soft);
         }
         if let Some(ground) = self.ground {
             let y = ground(vec2(p.x, p.z));
@@ -1029,6 +1031,13 @@ pub const SILVER: Coat = Coat {
 };
 
 impl Coat {
+    /// The thin hair on the flippers: dark, and greyer than the back.
+    #[must_use]
+    pub fn flipper(&self) -> Vec3 {
+        let grey = Vec3::splat(self.back.element_sum() / 3.0);
+        self.back.lerp(grey, 0.6) * 0.30
+    }
+
     /// How much of a spot is at `p`, with spots `size` metres apart.
     fn blot(&self, p: Vec3, size: f32, many: f32, own: f32) -> f32 {
         // Drawn out along the body, with torn edges.

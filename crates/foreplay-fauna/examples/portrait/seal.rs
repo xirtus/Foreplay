@@ -209,7 +209,7 @@ fn sitting(kind: Kind) -> Posture {
     ];
     let fore = |s: f32| {
         Oar::new(
-            vec3(0.150, 0.265, 0.112 * s),
+            vec3(0.150, 0.265, 0.094 * s),
             vec3(0.02, -1.0, 0.16 * s),
             vec3(0.88, 0.0, 0.48 * s),
             0.0,
@@ -341,7 +341,7 @@ impl Seal {
                     let e = o.local(p);
                     let on = smooth(0.022 * kind.size, 0.005 * kind.size, paddle.far(e))
                         * smooth(0.0, 0.55, e.x / paddle.long);
-                    c = c.lerp(coat.back * 0.34, 0.86 * on);
+                    c = c.lerp(coat.flipper(), 0.86 * on);
                     bare = bare.max(0.35 * on);
                 }
                 (
