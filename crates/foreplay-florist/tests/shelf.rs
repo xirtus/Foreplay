@@ -5,7 +5,7 @@ use bevy_math::Vec2;
 use foreplay_bouquet::{Edit, Family, Ground, LandChange, Matter, OnLine, Pick, Plan, SettingKind, Settings, Shape, Spot, Stroke, Value};
 use foreplay_florist::map::Map;
 use foreplay_florist::stock::shelf;
-use foreplay_florist::world::{Grower, Job, World};
+use foreplay_florist::world::{Grower, Job, Near, World};
 use std::sync::Arc;
 
 fn hills() -> Arc<Map> {
@@ -32,7 +32,7 @@ fn one() -> Shape {
 }
 
 fn grow(g: &mut Grower, plan: &Plan, map: &Arc<Map>) -> World {
-    g.grow(&Job { plan: plan.clone(), map: map.clone(), held: None })
+    g.grow(&Job { plan: plan.clone(), map: map.clone(), held: None, near: None })
 }
 
 fn spots(w: &World, i: usize) -> Vec<(u64, [i32; 2])> {
@@ -138,7 +138,7 @@ fn try_all(family: Family, both: bool) {
             let what = format!("{} with {:?}", k.card().id, settings.0);
             let id = plan.add("one", shape, vec![Pick { settings, ..Pick::new(k.card().id.clone()) }]);
             plan.patches[0].rules.anywhere = true;
-            let w = Grower::new(shelf.clone()).grow(&Job { plan, map: map.clone(), held: Some(id) });
+            let w = Grower::new(shelf.clone()).grow(&Job { plan, map: map.clone(), held: Some(id), near: None });
             let p = &w.planted[0];
             if p.stands.is_empty() || !p.trouble.is_empty() {
                 bad.push(format!("{what}: {} stands, {:?}", p.stands.len(), p.trouble));
@@ -178,4 +178,76 @@ fn every_house_and_animal_works() {
 #[test]
 fn every_tree_works() {
     try_all(Family::Trees, false);
+}
+
+/// Everything of a patch that stands close to a place.
+fn close_to(w: &World, i: usize, at: Vec2, far: f32) -> Vec<(u64, [i32; 3], i32)> {
+    let mm = |v: f32| (v * 1000.0).round() as i32;
+    let near = w.planted[i].stands.iter().map(|s| s.place).filter(|p| Vec2::new(p.at.x, p.at.z).distance(at) < far);
+    let mut all: Vec<_> = near.map(|p| (p.key, p.at.to_array().map(mm), mm(p.size))).collect();
+    all.sort_unstable();
+    all
+}
+
+#[test]
+fn whichever_way_one_comes_the_same_things_stand_there() {
+    let map = Arc::new(Map::level(900.0, 451));
+    let mut plan = Plan::default();
+    let square = |x: f32, z: f32| Shape::Outline { points: [[-x, -z], [x, -z], [x, z], [-x, z]].map(Vec2::from).to_vec(), strokes: Vec::new() };
+    plan.add("wood", square(440.0, 440.0), vec![Pick::new("tree.beech")]);
+    plan.patches[0].rules.own.thick = "if(noise(60) > 0.45, 1, 0.1) * (to(\"clearing\") > 0)".into();
+    plan.add("ferns", square(230.0, 40.0), vec![Pick::new("plant.lady_fern")]);
+    plan.patches[1].rules.own.thick = "smooth(0, 4, gap) + 0.3".into();
+    plan.add("stones", square(440.0, 50.0), vec![Pick::new("rock.granite")]);
+    plan.patches[2].rules.thick = 0.3;
+    plan.add("homes", square(300.0, 60.0), vec![Pick::new("house.ranch")]);
+    plan.add("clearing", Shape::Spots(vec![Spot { at: Vec2::new(60.0, 0.0), yaw: None, scale: 1.0 }]), vec![Pick::new("area.keep_free")]);
+    let mut g = Grower::new(shelf());
+    let mut at = |g: &mut Grower, x: f32| g.grow(&Job { plan: plan.clone(), map: map.clone(), held: None, near: Some(Near { at: Vec2::new(x, 0.0), far: 0.25 }) });
+    let first = at(&mut g, -180.0);
+    assert!(first.planted[1].partly && first.planted[1].stands.len() > 100);
+    // the same place again is the very same thing, so nothing has to be drawn anew
+    let again = at(&mut g, -179.0);
+    assert!(first.planted.iter().zip(&again.planted).all(|(a, b)| Arc::ptr_eq(a, b)));
+    let mut x = -180.0;
+    while x < 60.0 {
+        x += 21.0;
+        let _ = at(&mut g, x);
+    }
+    let walked = at(&mut g, 60.0);
+    let straight = at(&mut Grower::new(shelf()), 60.0);
+    let whole = Grower::new(shelf()).grow(&Job { plan: plan.clone(), map: map.clone(), held: None, near: None });
+    let here = Vec2::new(60.0, 0.0);
+    for i in 0..4 {
+        let all = close_to(&whole, i, here, 28.0);
+        assert_eq!(all, close_to(&walked, i, here, 28.0), "patch {i}, walked");
+        assert_eq!(all, close_to(&straight, i, here, 28.0), "patch {i}, straight");
+        assert!(close_to(&whole, i, here, 6.0).is_empty(), "the clearing stays free");
+    }
+    assert!(!close_to(&whole, 1, here, 28.0).is_empty());
+    assert!(walked.planted[1].stands.len() < whole.planted[1].stands.len());
+    assert!((walked.map.height(70.0, 5.0) - whole.map.height(70.0, 5.0)).abs() < 1.0e-4);
+}
+
+/// How long a large map takes. `cargo test --release -- --ignored --nocapture country`
+#[test]
+#[ignore = "a measurement"]
+fn a_country_full_of_trees() {
+    let t = std::time::Instant::now();
+    let map = Arc::new(Map::level(4000.0, 2049));
+    println!("land {:?}", t.elapsed());
+    let mut plan = Plan::default();
+    let all = |r: f32| Shape::Outline { points: [[-r, -r], [r, -r], [r, r], [-r, r]].map(Vec2::from).to_vec(), strokes: Vec::new() };
+    plan.add("wood", all(2000.0), vec![Pick::new("tree.beech"), Pick::new("tree.fir")]);
+    plan.add("rocks", all(2000.0), vec![Pick::new("rock.granite")]);
+    plan.patches[1].rules.thick = 0.1;
+    plan.add("flowers", all(2000.0), vec![Pick::new("plant.bluebell")]);
+    let mut g = Grower::new(shelf());
+    for x in [0.0, 1.0, 20.0, 40.0, 60.0, 80.0, 800.0] {
+        let t = std::time::Instant::now();
+        let w = g.grow(&Job { plan: plan.clone(), map: map.clone(), held: None, near: Some(Near { at: Vec2::new(x, 0.0), far: 1.0 }) });
+        let n: Vec<_> = w.planted.iter().map(|p| p.stands.len()).collect();
+        let seats: usize = w.planted.iter().flat_map(|p| p.stands.iter().map(|s| p.models[s.model as usize].grown.parts.iter().map(|q| q.seats.len()).sum::<usize>())).sum();
+        println!("at {x}: {:?}, {n:?} things, {seats} pieces", t.elapsed());
+    }
 }

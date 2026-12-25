@@ -3,10 +3,10 @@
 
 use super::shelf::Choosing;
 use super::{DIM, INK, Mode, PALE, PINK, PLUM, Scope, Tool, small};
-use crate::map::Start;
+use crate::map::{Extent, Start};
 use crate::world::whole;
 use egui::{Color32, RichText, Sense};
-use foreplay_bouquet::{Follow, FollowWhat, PatchId, Plan, Rules, Setting, SettingKind, Settings, Shape, Value};
+use foreplay_bouquet::{Family, Follow, FollowWhat, Formula, PatchId, Plan, Rules, Setting, SettingKind, Settings, Shape, Value};
 
 /// Colours to start from, linear.
 const CANDY: [[f32; 3]; 12] = [
@@ -237,7 +237,7 @@ fn rule_dials(ui: &mut egui::Ui, r: &mut Rules, front: bool, named: &mut Vec<(St
 impl Tool {
     /// Before a control changes something: one undo step for one drag.
     fn touch(&mut self, from: egui::Id, held: bool, patch: PatchId) {
-        if self.dragging != Some(from) {
+        if self.dragging != Some(from) && self.typing != Some(from) {
             self.remember();
             self.dragging = Some(from);
         }
@@ -249,13 +249,23 @@ impl Tool {
         let Some(mut p) = self.plan.get(id).cloned() else { return };
         let mut named = Vec::new();
         ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&p.name).size(19.0).strong());
-        });
+        let mut told: Option<(egui::Id, bool)> = None;
+        let mut typed = None;
+        // rules of other patches ask for this one by its name
+        let old_name = p.name.clone();
+        let r = ui.add(egui::TextEdit::singleline(&mut p.name).font(egui::FontId::proportional(19.0)).frame(egui::Frame::NONE).desired_width(f32::INFINITY)).on_hover_text("Its name. Click to change it");
+        named.push(("its name".into(), r.rect.left_center() + egui::vec2(20.0, 0.0)));
+        if r.changed() {
+            typed = Some(r.id);
+        }
+        let area = p.mix.iter().all(|m| self.shelf.get(&m.kind).is_some_and(|k| k.card().family == Family::Areas));
         let count = self.world.get(id).map_or(0, |w| w.stands.len());
         let all_whole = p.mix.iter().all(|m| self.shelf.get(&m.kind).is_none_or(|k| whole(&**k, &k.habits(&m.settings), &p.shape)));
-        if !all_whole {
-            ui.label(small(format!("{count} on the map")));
+        if area {
+            ui.label(small("Nobody sees it in the game. It tells people and animals what this place is for."));
+        } else if !all_whole {
+            let near = self.world.get(id).is_some_and(|w| w.partly);
+            ui.label(small(format!("{count} {}", if near { "around here" } else { "on the map" })));
         }
         for t in self.world.get(id).map_or(&[][..], |w| &w.trouble) {
             ui.label(RichText::new(t).size(12.0).color(PINK));
@@ -266,7 +276,6 @@ impl Tool {
                 ui.selectable_value(&mut self.scope, Scope::One, "Only this one");
             });
         }
-        let mut told: Option<(egui::Id, bool)> = None;
         if let (Scope::One, Some(key)) = (self.scope, self.one) {
             told = self.one_panel(ui, &mut p, key, &mut named);
         } else {
@@ -289,7 +298,7 @@ impl Tool {
                 return;
             }
             ui.separator();
-            if !all_whole {
+            if !all_whole && !area {
                 told = rule_dials(ui, &mut p.rules, true, &mut named).or(told);
             }
             if let Shape::Line { width, .. } = &mut p.shape
@@ -329,7 +338,17 @@ impl Tool {
                 p.mix.remove(i);
                 told = Some((egui::Id::new("out of the mix"), false));
             }
-            if !all_whole {
+            if area {
+                let mut turn = |ui: &mut egui::Ui, name: &str, hint: &str, v: &mut f32, range| {
+                    if let Some(t) = dial(ui, name, hint, *v, range, if name == "Soft edge" { 1.0 } else { 0.0 }, "m", false, false, &mut named) {
+                        *v = t.value;
+                        told = Some((t.from, t.held));
+                    }
+                };
+                turn(ui, "Spread out", "Push the edge out or pull it in", &mut p.rules.wider, [-20.0, 40.0]);
+                turn(ui, "Soft edge", "Fades out towards the edge", &mut p.rules.soft_edge, [0.0, 20.0]);
+            }
+            if !all_whole && !area {
                 ui.separator();
                 if ui.button("+ Mix something in").clicked() {
                     self.choosing = Some(Choosing::Add(id));
@@ -359,6 +378,13 @@ impl Tool {
                     if follows(ui, "How big follows the land", &mut p.rules.size_follows) {
                         told = Some((egui::Id::new("size follows"), false));
                     }
+                    ui.add_space(4.0);
+                    let r = egui::CollapsingHeader::new("Write your own").show(ui, |ui| {
+                        if let Some(id) = self.formulas(ui, &mut p, &mut named) {
+                            typed = Some(id);
+                        }
+                    });
+                    named.push(("write your own".into(), r.header_response.rect.left_center() + egui::vec2(30.0, 0.0)));
                 });
             }
         }
@@ -366,13 +392,67 @@ impl Tool {
         if self.seen.is_some() {
             self.named.append(&mut named);
         }
-        if let Some((from, held)) = told {
+        if let Some(from) = typed {
+            self.touch(from, false, id);
+            self.typing = Some(from);
+        } else if told.is_some() {
+            self.typing = None;
+        }
+        if old_name != p.name {
+            let (old, new) = (format!("\"{old_name}\""), format!("\"{}\"", p.name.replace('"', "'")));
+            for o in self.plan.patches.iter_mut().map(|p| &mut p.rules.own).chain([&mut p.rules.own]) {
+                for t in [&mut o.thick, &mut o.size, &mut o.facing] {
+                    *t = t.replace(&old, &new);
+                }
+            }
+        }
+        if let Some((from, held)) = told.or(typed.map(|t| (t, false))) {
             self.touch(from, held, id);
             if let Some(q) = self.plan.get_mut(id) {
                 *q = p;
             }
             self.regrow();
         }
+    }
+
+    /// Rules written as formulas. Returns the field in which one has just become a new rule.
+    fn formulas(&mut self, ui: &mut egui::Ui, p: &mut foreplay_bouquet::Patch, named: &mut Vec<(String, egui::Pos2)>) -> Option<egui::Id> {
+        let mut told = None;
+        for i in 0..3 {
+            let (title, hint) = [("How many", "slope < 20 and noise(30) > 0.4"), ("How big", "1 - 0.7 * smooth(20, 60, height)"), ("Which way they face", "to_road")][i];
+            let rule = [&p.rules.own.thick, &p.rules.own.size, &p.rules.own.facing][i].clone();
+            let mut text = self.writing.as_ref().filter(|w| (w.0, w.1) == (p.id, i)).map_or_else(|| rule.clone(), |w| w.2.clone());
+            ui.label(small(title));
+            let r = ui.add(egui::TextEdit::multiline(&mut text).code_editor().hint_text(hint).desired_rows(1).desired_width(f32::INFINITY));
+            named.push((format!("rule {title}"), r.rect.center()));
+            let understood = Formula::read(&text).and_then(|f| {
+                let there = |n: &&str| !self.plan.patches.iter().any(|o| o.name.eq_ignore_ascii_case(n));
+                match f.as_ref().and_then(|f| f.patches().into_iter().find(there)) {
+                    Some(n) => Err(format!("Nothing on this map is called \"{n}\"")),
+                    None => Ok(()),
+                }
+            });
+            if r.changed() {
+                self.writing = Some((p.id, i, text.clone()));
+                // half a formula would make everything jump, so the old one holds until it is whole
+                if understood.is_ok() && text != rule {
+                    *[&mut p.rules.own.thick, &mut p.rules.own.size, &mut p.rules.own.facing][i] = text.clone();
+                    told = Some(r.id);
+                }
+            }
+            if let Err(e) = understood {
+                ui.label(RichText::new(e).size(12.0).color(PINK));
+            }
+        }
+        egui::CollapsingHeader::new(small("Words you can use")).show(ui, |ui| {
+            for (word, what) in foreplay_bouquet::formula::WORDS {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(*word).monospace().size(11.5).color(PALE));
+                    ui.label(small(*what));
+                });
+            }
+        });
+        told
     }
 
     /// The dials of one thing.
@@ -451,7 +531,10 @@ impl Tool {
             if matches!(self.mode, Mode::Paint | Mode::Rubber) {
                 ui.label(small("BRUSH"));
                 ui.spacing_mut().slider_width = 110.0;
-                ui.add(egui::Slider::new(&mut self.brush, 0.5..=60.0).logarithmic(true).show_value(false)).on_hover_text("How wide the brush is");
+                ui.add(egui::Slider::new(&mut self.brush, 0.5..=(self.map.size_m() * 0.15).max(60.0)).logarithmic(true).show_value(false)).on_hover_text("How wide the brush is");
+            }
+            if self.mode == Mode::Paint && self.picked.is_some() && ui.button("Everywhere").on_hover_text("All over the map").clicked() {
+                self.everywhere();
             }
             ui.separator();
             if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() {
@@ -468,6 +551,10 @@ impl Tool {
                 ui.add(egui::Slider::new(&mut self.hour, 5.0..=21.0).show_value(false)).on_hover_text("Morning to evening");
                 ui.label(small("SUN"));
                 ui.checkbox(&mut self.alive, RichText::new("Wind").size(12.0).color(DIM));
+                if !self.world.areas.all.is_empty() && ui.checkbox(&mut self.show_areas, RichText::new("Areas").size(12.0).color(DIM)).on_hover_text("Show the ground that means something").changed() {
+                    self.tinted = None;
+                    self.still = 0;
+                }
             });
         });
         if self.seen.is_some() {
@@ -477,13 +564,23 @@ impl Tool {
 
     pub(super) fn map_menu(&mut self, ui: &mut egui::Ui) {
         ui.label(small("START A NEW MAP"));
+        for e in Extent::ALL {
+            ui.radio_value(&mut self.extent, e, e.name());
+        }
+        ui.add_space(4.0);
         for s in Start::ALL {
             if ui.button(s.name()).clicked() {
                 let seed = self.place.1 + u64::from(s == self.place.0);
-                if let Err(e) = self.go_to(s, seed, Plan::default()) {
-                    self.message = e;
-                }
+                self.go_to((s, seed, self.extent), Plan::default());
                 ui.close();
+            }
+        }
+        if self.viewer().is_some() {
+            ui.separator();
+            ui.label(small("HOW FAR THINGS GROW")).on_hover_text("Further looks better and is slower");
+            let r = ui.add(egui::Slider::new(&mut self.far, 0.25..=4.0).logarithmic(true).suffix("×"));
+            if r.changed() {
+                self.still = 0;
             }
         }
         ui.separator();

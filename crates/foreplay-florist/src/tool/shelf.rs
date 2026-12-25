@@ -3,7 +3,7 @@
 
 use super::{DIM, INK, Mode, PALE, PINK, PLUM, Tool, small};
 use egui::{Color32, RichText, Sense};
-use foreplay_bouquet::{Draw, PatchId, Pick};
+use foreplay_bouquet::{Draw, Family, PatchId, Pick};
 use std::collections::HashMap;
 
 /// Another kind is wanted for a patch.
@@ -104,6 +104,14 @@ impl Tool {
                         match self.cards.as_ref().and_then(|s| Some((s.all.id(), s.at.get(&c.id)?))) {
                             Some((id, uv)) => {
                                 egui::Image::from_texture((id, pic.size())).uv(*uv).corner_radius(8.0).paint_at(ui, pic);
+                            }
+                            None if c.family == Family::Areas => {
+                                let (sign, colour) = crate::stock::areas::sign(&c.id);
+                                let ink: Color32 = egui::Rgba::from_rgb(colour[0], colour[1], colour[2]).into();
+                                p.rect_filled(pic, 8.0, INK);
+                                p.circle_filled(pic.center(), WIDE * 0.36, ink.gamma_multiply(0.45));
+                                p.circle_filled(pic.center(), WIDE * 0.28, ink.gamma_multiply(0.8));
+                                p.text(pic.center(), egui::Align2::CENTER_CENTER, sign, egui::FontId::proportional(28.0), PALE);
                             }
                             None => {
                                 p.rect_filled(pic, 8.0, INK);
