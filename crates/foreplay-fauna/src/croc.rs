@@ -721,7 +721,8 @@ impl Croc {
         d = join(d, lap, 0.0010);
         // What lies behind the ball is filled, and so are the corners: dark skin
         // that meets the ball where its clear part ends.
-        let corner = egg(e, vec3(0.047, 0.030, BALL * 0.70));
+        let full = if self == Self::Crocodile { 0.88 } else { 0.70 };
+        let corner = egg(e, vec3(0.047, 0.030, BALL * full));
         join(d.min(corner), out - BALL * 0.90, 0.001)
     }
 
@@ -832,7 +833,7 @@ impl Croc {
             (
                 vec3(0.054, 0.059, 0.062),
                 vec3(0.074, 0.076, 0.072),
-                vec3(0.52, 0.345, 0.150),
+                vec3(0.53, 0.375, 0.190),
                 vec3(0.016, 0.016, 0.016),
             )
         } else {
