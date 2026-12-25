@@ -108,6 +108,10 @@ pub fn painted(name: &str, o: &mut Outfit) {
 /// The clothes of `name`, cut for `of`: out of the file, or hung now, for as long as they are
 /// `wanted`. `who` names the file: of all that begin so, only the newest of each set is kept.
 pub fn clothes(name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -> Option<Clothed> {
+    // `FP_SEWN=0`: everybody keeps the clothes that are painted on, to see what the real ones cost.
+    if std::env::var("FP_SEWN").is_ok_and(|v| v == "0") {
+        return None;
+    }
     let set = chosen();
     let outfit = tailored::Outfit::parse(worn(set, name)?.1).ok()?;
     // Tests leave nothing behind.
