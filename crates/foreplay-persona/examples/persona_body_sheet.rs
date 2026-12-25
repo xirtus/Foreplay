@@ -12,7 +12,8 @@
 //! muscle, fat pad and bone (`foreplay_people::BodyLayers`), `tone`,
 //! `estrogen`, `testosterone`, `age`, `fitness`, `weight` and `life` (0 to 1). `build=Statue` starts
 //! from a named build (`foreplay_people::BODY_TYPES`).
-//! `who=Luca` gives them a cast member's face and grooming.
+//! `who=Luca` gives them a cast member's face and grooming; with `years=70` the
+//! whole cast member, face and body, at that age.
 //! `colour=chestnut` dyes their hair (black, dark, chestnut, auburn, copper, honey, blonde, silver).
 //! `cut=quiff` gives them any haircut (`foreplay_persona::haircut::Haircut`), `px` sizes head pictures.
 //! `motion=walk` or `run` with `t` (seconds) shows the person moving.
@@ -30,6 +31,7 @@ mod raster;
 
 use bevy_math::{Quat, Vec3};
 use foreplay_people::{BodyArea, Hormones, Life, LivingSkin, Motion, Person, PersonRecipe, body_type};
+use foreplay_persona::aging::person_at;
 use foreplay_persona::face_cast::{CastMember, cast_member};
 use foreplay_persona::face_space::FaceParams;
 use foreplay_persona::people_bridge::{people_params, persona_person, sculpt_face};
@@ -57,6 +59,7 @@ struct Job {
     hair: usize,
     head: bool,
     who: Option<&'static CastMember>,
+    years: Option<f32>,
     cut: Option<HairStyle>,
     colour: Option<[f32; 3]>,
     px: usize,
@@ -65,7 +68,7 @@ struct Job {
 impl Job {
     fn parse(keys: &str) -> Self {
         let recipe = PersonRecipe { variety: 0.0, face_variety: 0.4, ..PersonRecipe::default() };
-        let mut job = Self { recipe, motion: Motion::Idle, time: 0.0, grid: false, arms: None, hair: 120_000, head: false, who: None, cut: None, colour: None, px: HEAD };
+        let mut job = Self { recipe, motion: Motion::Idle, time: 0.0, grid: false, arms: None, hair: 120_000, head: false, who: None, years: None, cut: None, colour: None, px: HEAD };
         for kv in keys.split(',').filter(|s| !s.is_empty()) {
             let (k, v) = kv.split_once('=').expect("key=value");
             if k == "build" {
@@ -93,6 +96,7 @@ impl Job {
         let r = &mut self.recipe;
         match k {
             "t" => self.time = v,
+            "years" => self.years = Some(v),
             "arms" => self.arms = Some(v),
             "grid" => self.grid = v > 0.0,
             "hair" => self.hair = v as usize,
@@ -125,13 +129,20 @@ fn main() {
     std::fs::create_dir_all(out).expect("out dir");
     for job in &a[2..] {
         let (name, keys) = job.split_once(':').expect("NAME:key=value");
-        let job = Job::parse(keys);
+        let mut job = Job::parse(keys);
         let t0 = std::time::Instant::now();
-        let mut person = persona_person(&job.recipe).expect("person");
+        let aged = job.who.zip(job.years).map(|(who, years)| person_at(who, years).expect("person"));
+        let (mut person, look) = match aged {
+            Some((p, look)) => (p, Some(look)),
+            None => (persona_person(&job.recipe).expect("person"), None),
+        };
+        if look.is_some() {
+            job.recipe = person.recipe.clone();
+        }
         if let Some(c) = job.colour {
             person.outfit.hair_color = c;
         }
-        if let Some(who) = job.who {
+        if let Some(who) = job.who.filter(|_| look.is_none()) {
             sculpt_face(&mut person, &who.face().sculpt);
         }
         println!(
@@ -158,13 +169,13 @@ fn main() {
         if job.grid {
             mannequin(&person, &body, out, name);
         } else {
-            portrait(&person, &body, &job, out, name);
+            portrait(&person, &body, &job, look, out, name);
         }
     }
 }
 
 /// The person as they are.
-fn portrait(person: &Person, body: &[[f32; 3]], job: &Job, out: &std::path::Path, name: &str) {
+fn portrait(person: &Person, body: &[[f32; 3]], job: &Job, aged: Option<FaceParams>, out: &std::path::Path, name: &str) {
     let mut living = LivingSkin::new(person);
     living.set_age(job.recipe.life().age_years);
     living.vitals.advance(120.0, &Drive::REST, &Surroundings::at(21.0));
@@ -186,7 +197,7 @@ fn portrait(person: &Person, body: &[[f32; 3]], job: &Job, out: &std::path::Path
         look_at: Some(Vec3::new(0.0, person.height_m * 0.93, 6.0)),
         // Their own hair colour, in the cut asked for or the cast member's.
         look: (job.who.is_some() || job.cut.is_some()).then(|| {
-            let look = job.who.map_or_else(|| people_params(person), CastMember::params);
+            let look = aged.unwrap_or_else(|| job.who.map_or_else(|| people_params(person), CastMember::params));
             FaceParams { hair_colour: Vec3::from(person.outfit.hair_color), hair: job.cut.unwrap_or(look.hair), ..look }
         }),
     };

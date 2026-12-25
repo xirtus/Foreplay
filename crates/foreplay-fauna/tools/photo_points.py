@@ -4,6 +4,10 @@
   photo_points.py grid PICTURE OUT.png      a grid over a picture, to read marks from
   photo_points.py solve marks/wolf.json     the shape in skull millimetres
   photo_points.py miss marks/wolf.json      the same marks on our own pictures
+  photo_points.py camera marks/wolf.json I 584 880 0.7698,0.7914,0.0698,0.00112,31,8
+                                            CAMERA for the example's view NAME-like, which
+                                            draws ours from where photograph I was taken: its
+                                            size, then nose, lean, big and tip of the Skull
 
 A marks file holds `guess` (each point as [out, up, ahead] in mm, from the
 model or a skull), `photos` (for each photograph the points seen on it, in
@@ -155,6 +159,18 @@ def main():
     m = Marks(path)
     x, off = m.solve()
     print(f"{len(m.photos)} photographs, mean miss {off:.1f} pixels")
+    if what == "camera":
+        c = m.camera(x, m.photos[sys.argv[3]])
+        w, h = map(float, sys.argv[4:6])
+        ny, nz, lean, big, ty, tz = map(float, sys.argv[6].split(","))
+        r, s = turn(*c[:3]), np.exp(c[3])
+        # The middle of the picture, as far off as the eyes are.
+        q = np.array([(w / 2 - c[4]) / s, (c[5] - h / 2) / s, (r @ x[m.names.index("IC")])[2]])
+        co, si = np.cos(lean), np.sin(lean)
+        rest = lambda v: [v[0], co * v[1] - si * v[2], co * v[2] + si * v[1]]
+        at = np.array(rest(r.T @ q - [0, ty, tz])) * big + [0, ny, nz]
+        print(",".join(f"{v:.5f}" for v in [*rest(r[2]), *rest(r[1]), *at, h / s * big]))
+        return
     if what == "solve":
         for k, was, now in zip(m.names, m.x0, x):
             print(f"{k}: out {now[0]:.0f} up {now[1]:.0f} ahead {now[2]:.0f}   from the guess {(now - was).round(0)}")

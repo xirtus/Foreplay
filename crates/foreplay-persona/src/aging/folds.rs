@@ -15,28 +15,29 @@ use bevy_math::Vec3;
 use super::{FaceAge, luck};
 use crate::face_detail::fbm;
 use crate::face_control::{FaceControls, FaceMesh};
+use crate::face_range::HEAVY;
 use crate::face_space::vertex_normals;
 
 /// Sliders that carry part of the ageing: name, amount, and which number of
 /// [`FaceAge`] drives it.
 const SLIDERS: [(&str, f32, &str); 18] = [
-    ("eye_open", -1.05, "sag"),
+    ("eye_open", -0.95, "sag"),
     ("eye_width", -0.75, "sag"),
     ("lid_hood", 0.7, "sag"),
     ("brow_height", -0.3, "sag"),
-    ("mouth_corner", -0.45, "sag"),
+    ("mouth_corner", -0.6, "sag"),
     ("chin_under", 0.35, "sag"),
     ("throat", 0.3, "neck"),
     ("upper_lip_height", -0.95, "lips"),
     ("lower_lip_height", -0.75, "lips"),
     ("upper_lip_ratio", -0.4, "lips"),
     ("upper_lip_out", -0.5, "lips"),
-    ("nose_tip_up", -0.6, "growth"),
+    ("nose_tip_up", -0.75, "growth"),
     ("nose_length", 0.35, "growth"),
-    ("nose_width", 1.8, "growth"),
-    ("ear_size", 0.9, "growth"),
-    ("ear_lobe", 0.9, "growth"),
-    ("temple", -0.35, "hollow"),
+    ("nose_width", 1.9, "growth"),
+    ("ear_size", 1.25, "growth"),
+    ("ear_lobe", 1.3, "growth"),
+    ("temple", -0.7, "hollow"),
     ("mouth_corner_depth", -0.35, "hollow"),
 ];
 
@@ -45,7 +46,24 @@ const SLIDERS: [(&str, f32, &str); 18] = [
 pub fn sliders(age: &FaceAge) -> FaceControls {
     let mut out = FaceControls::default();
     for (name, v, by) in SLIDERS {
-        let v = v * age.get(by).unwrap_or(0.0);
+        let v = v * match age.get(by).unwrap_or(0.0) {
+            // The lids stop where the eye could no longer see.
+            k if name == "eye_open" => k.min(1.0),
+            k => k,
+        };
+        if v != 0.0 {
+            out.add(name, v);
+        }
+    }
+    // Fat of later years goes lower than fat somebody always had.
+    let low = smooth((age.years - 30.0) / 25.0);
+    for (name, v) in HEAVY {
+        let v = v * age.weight * match name {
+            "cheek_fullness" | "cheek_line" | "cheek_mid" => 1.0 - 0.45 * low,
+            "chin_under" | "throat" | "neck_width" | "jowl" => if age.weight > 0.0 { 1.0 + 0.5 * low } else { 0.45 },
+            "head_width" | "eye_open" | "nostril_flare" => 0.5,
+            _ => 1.0,
+        };
         if v != 0.0 {
             out.add(name, v);
         }
@@ -104,55 +122,74 @@ fn blob(q: Vec3, at: [f32; 3], r: [f32; 3]) -> f32 {
     (-d.length_squared()).exp()
 }
 
+/// 0 until the late seventies, about 1 at 95.
+fn great_age(a: &FaceAge) -> f32 {
+    (smooth((a.years - 62.0) / 30.0) * a.bone.max(0.0)).min(1.4)
+}
+
 /// The move of one place on the mean head (cm): along the skin's own normal,
 /// and freely. `x` is counted from the midline outward.
 fn move_at(q: Vec3, a: &FaceAge, own: &[f32; 10]) -> (f32, Vec3) {
     let (sag, hollow, bone) = (a.sag.max(0.0), a.hollow.max(0.0), a.bone.max(0.0));
     let (mut out, mut free) = (0.0_f32, Vec3::ZERO);
     let front = smooth((q.z - 5.0) / 3.5);
+    // The last decades, on top of what came before.
+    let late = great_age(a);
 
     // Beside the nose: the cheek rolls over the place where the skin is held.
     let (d, t) = beside(SMILE_FOLD, q.x, q.y);
     // The nose itself holds still.
     let nose = 1.0 - smooth((1.95 - q.x) / 0.35) * smooth((q.y - 158.2) / 0.5);
     let k = sag * own[0] * along(t, 0.16, 0.3) * front * nose;
-    out += k * (0.17 * bell(d - 0.62, 0.55) - 0.13 * bell(d + 0.02, 0.24) - 0.05 * (-d.abs() / 0.09).exp());
+    let heavy = 1.0 + 0.4 * late + 0.35 * a.weight.max(0.0);
+    // Fuller and rounder the more there is of it: loose skin rolls, it does not
+    // stand at the edge of a ditch.
+    out += k * heavy * (0.255 * bell(d - 1.02, 0.92) - 0.05 * bell(d + 0.05, 0.5) - 0.016 * bell(d, 0.16));
     free += Vec3::new(-0.10, -0.13, 0.02) * k * bell(d - 0.55, 0.6);
 
     // From the mouth corner down.
     let (d, t) = beside(MOUTH_FOLD, q.x, q.y);
     let k = sag * own[1] * along(t, 0.2, 0.35) * front;
-    out += k * (0.11 * bell(d - 0.65, 0.5) - 0.10 * bell(d, 0.32) - 0.018 * (-d.abs() / 0.11).exp());
+    out += k * heavy * (0.13 * bell(d - 0.95, 0.8) - 0.045 * bell(d, 0.48) - 0.014 * bell(d, 0.16));
 
     // Jowl, and the notch in front of it where the jaw holds the skin.
-    let k = sag * own[2];
-    let jowl = blob(q, [4.7, 152.3, 8.6], [1.7, 1.25, 2.4]);
-    out += 0.24 * k * jowl - 0.13 * k * blob(q, [2.95, 151.4, 10.8], [0.8, 0.9, 1.5]);
-    free += Vec3::new(0.02, -0.34, 0.0) * k * jowl;
+    // It stops where the ligament behind it holds.
+    let k = 1.35 * (1.0 - (-sag / 1.35).exp()) * own[2] * 1.25;
+    let jowl = blob(q, [4.5, 152.5, 8.8], [2.1, 2.3, 3.3]);
+    out += (0.27 + 0.16 * a.weight.max(0.0)) * k * jowl - 0.07 * k * blob(q, [2.95, 151.6, 10.8], [1.1, 1.3, 1.8]);
+    free += Vec3::new(0.0, -0.20, 0.0) * k * jowl;
+
+    // Skin does not end at the jaw: what comes down fills the corner below it, so
+    // the edge between face and neck goes soft.
+    out += 0.46 * k * blob(q, [4.4, 150.0, 6.2], [2.6, 2.0, 3.8]);
+
+    // Under the chin it hangs forward, and the angle to the neck opens.
+    let k = a.neck.max(0.0) * own[9];
+    free += Vec3::new(0.0, -0.85, 0.45) * k * blob(q, [0.0, 149.7, 9.2], [2.7, 1.8, 2.4]);
 
     // The cheek pad slips and thins; the lower cheek gets what came down.
     let k = own[3];
     let pad = blob(q, [4.2, 159.0, 11.2], [2.0, 1.5, 2.2]);
     free.y -= 0.24 * sag * k * pad;
-    out -= 0.17 * hollow * k * pad;
+    out -= 0.27 * hollow * k * pad;
     out += 0.10 * sag * k * blob(q, [4.2, 156.6, 10.8], [1.3, 1.1, 2.0]);
 
     // Under the eye: the rim of the socket shows, its fat bulges above it.
     let (d, t) = beside(TEAR_FOLD, q.x, q.y);
     let k = own[4] * along(t, 0.12, 0.3) * front;
-    out += k * (0.15 * sag * bell(d - 0.52, 0.36) - (0.09 * sag + 0.08 * hollow) * bell(d + 0.02, 0.26));
+    out += k * ((0.13 + 0.07 * late) * sag * bell(d - 0.58, 0.42) - (0.05 * sag + 0.06 * hollow + 0.05 * late) * bell(d + 0.02, 0.42));
 
     // Hollows: temple, under the cheekbone, above the upper lid.
-    out -= 0.34 * hollow * own[5] * blob(q, [6.5, 165.0, 6.8], [1.6, 2.1, 2.6]);
-    out -= 0.36 * hollow * own[6] * blob(q, [5.35, 156.9, 8.8], [1.35, 1.9, 2.2]);
+    out -= 0.48 * hollow * own[5] * blob(q, [6.5, 165.0, 6.8], [1.6, 2.1, 2.6]);
+    out -= 0.50 * hollow * own[6] * blob(q, [5.35, 156.9, 8.8], [1.35, 1.9, 2.2]);
     let (d, t) = beside(LID_HOLLOW, q.x, q.y);
-    out -= 0.15 * hollow * own[7] * along(t, 0.15, 0.4) * bell(d, 0.3) * front;
+    out -= (0.15 * hollow + 0.14 * late) * own[7] * along(t, 0.15, 0.4) * bell(d, 0.34) * front;
 
     // The outer brow comes down over the outer corner of the eye.
     let k = sag * own[8];
     free.y -= 0.19 * k * blob(q, [4.7, 164.9, 11.2], [1.9, 1.2, 2.6]);
     let hood = blob(q, [4.45, 163.35, 11.4], [1.0, 0.55, 1.6]);
-    free += Vec3::new(0.0, -0.17, 0.07) * k * hood;
+    free += Vec3::new(0.0, -0.17 - 0.13 * late, 0.07 + 0.05 * late) * k * hood;
 
     // Bone: the upper jaw beside the nose draws back, the lips follow it.
     free.z -= 0.17 * bone * blob(q, [1.7, 158.2, 13.0], [1.6, 1.5, 2.0]);
@@ -162,7 +199,7 @@ fn move_at(q: Vec3, a: &FaceAge, own: &[f32; 10]) -> (f32, Vec3) {
     if q.y < 152.0 {
         let (d, t) = beside(NECK_CORD, q.x, q.y);
         let k = a.neck.max(0.0) * own[9] * along(t, 0.14, 0.05) * smooth((q.z - 1.0) / 4.0);
-        out += k * (0.20 * bell(d, 0.27) - 0.10 * bell(d - 0.9, 0.55));
+        out += k * (0.27 * bell(d, 0.34) - 0.13 * bell(d - 1.0, 0.6));
         out -= k * 0.12 * bell(q.x, 0.55);
     }
     (out, free)
@@ -191,6 +228,9 @@ pub fn offsets(age: &FaceAge, mesh: &FaceMesh<'_>) -> Vec<Vec3> {
             0.72 + 0.56 * luck(age.seed, 40 + k) + 0.3 * (luck(age.seed, 60 + k + 20 * side as u32) - 0.5)
         })
     });
+    // Some keep their teeth, some do not.
+    let sunk = great_age(age) * (0.35 + 1.0 * luck(age.seed, 33));
+    let short = 0.62 * sunk;
     for (i, &m) in mesh.mean_cm.iter().enumerate().take(out.len()) {
         if m.y < 139.0 || m.z < 0.0 {
             continue;
@@ -206,6 +246,13 @@ pub fn offsets(age: &FaceAge, mesh: &FaceMesh<'_>) -> Vec<Vec3> {
         let s = if m.x < 0.0 { -1.0 } else { 1.0 };
         // The upper lip grows longer, so the whole mouth sits lower.
         out[i].y -= 0.17 * age.lips.max(0.0) * blob(q, [0.0, 155.6, 13.6], [3.2, 1.7, 3.0]) * mesh.scale;
+        // Teeth wear and the jaw bone under them shrinks: the chin comes up and
+        // forward, the mouth falls in and its corners go down.
+        let up = short * smooth((158.6 - q.y) / 6.5) * smooth((q.y - 143.5) / 6.0) * smooth((q.z - 1.0) / 6.0);
+        out[i] += Vec3::new(0.0, up, 0.25 * up * smooth((154.5 - q.y) / 3.0)) * mesh.scale;
+        let lips = blob(q, [0.0, 155.7, 13.4], [2.9, 1.25, 3.0]);
+        out[i].z -= (0.22 * sunk + 0.05 * age.lips.max(0.0)) * lips * mesh.scale;
+        out[i].y -= 0.12 * sunk * blob(q, [2.6, 155.5, 12.4], [0.9, 0.9, 2.0]) * mesh.scale;
         out[i] += (normal[i] * along_n + Vec3::new(free.x * s, free.y, free.z)) * (keep * mesh.scale);
     }
     out
