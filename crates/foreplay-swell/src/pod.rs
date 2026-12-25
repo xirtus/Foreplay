@@ -6,7 +6,7 @@
 //! two race along in front of it and leap. The animals are Fauna's bottlenose
 //! dolphins, body, colours and tail beat; only their way is chosen here.
 
-use crate::look::{Bone, Corner, EACH, Hung, packed};
+use crate::look::{AIR_EYES, Bone, Corner, EACH, Hung, packed};
 use crate::wave::{Wave, ease};
 use bevy_math::Vec3;
 use foreplay_fauna::dolphin::BOTTLENOSE;
@@ -121,14 +121,16 @@ impl Pod {
 
     /// One animal at rest: its skin, with the bones it hangs on, and the triangles.
     #[must_use]
-    pub fn skin(&self) -> (Vec<Hung>, &[u32]) {
-        let hung = self
+    pub fn skin(&self) -> (Vec<Hung>, Vec<u32>) {
+        let mut hung: Vec<Hung> = self
             .body
             .vertices
             .iter()
             .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: WET }, bones: v.bones, weights: v.weights, grain: packed(v.grain) })
             .collect();
-        (hung, &self.body.indices)
+        let mut tris = self.body.indices.clone();
+        crate::sight::see(&self.body, &AIR_EYES, &mut hung, &mut tris);
+        (hung, tris)
     }
 
     /// Where the bones of all of them are now, [`EACH`] for every one.

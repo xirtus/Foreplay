@@ -194,7 +194,7 @@ impl Dive {
 
     /// Hands everything that is drawn to the picture, once.
     pub fn dress(&mut self, look: &mut Look) {
-        look.open_reef(&self.site, &self.figure.sight);
+        look.open_reef(&self.site, &self.figure.sight.eye);
         garden::plant(look, &self.site);
         let far = 1e9;
         let ship = wreck::ship().0;
