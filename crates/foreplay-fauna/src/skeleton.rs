@@ -343,20 +343,16 @@ impl Bones<'_> {
 
     fn skull(&mut self) {
         use bone::HEAD;
-<<<<<<< HEAD
         if let Some(Wild::Cat(who)) = self.plan.skin.wild {
             self.all.extend(self.plan.cat_skull(who));
             return;
         }
-||||||| 4a623b5334d07073def407c38580b5d297506078
-=======
         if self.river_horse() {
             for (a, b, [ra, rb], wide) in crate::hippo::skull() {
                 self.put(HEAD, a, b, ra, rb, wide);
             }
             return;
         }
->>>>>>> origin/master
         let Bone { head, tail, .. } = self.plan.bones[HEAD];
         let along = (tail - head).normalize();
         let long = head.distance(tail);

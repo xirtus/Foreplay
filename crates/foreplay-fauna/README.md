@@ -49,13 +49,7 @@ See one without a graphics card:
 cargo run --release -p foreplay-fauna --example fauna_stills -- deer.png buck walk 8
 ```
 
-<<<<<<< HEAD
-The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf`, `lynx`, `puma`, `lion`, `lioness`, `tiger`, `leopard`, `bobcat` or `zebra`, then `stand`, `walk`, `trot`, `canter` (horse), `gallop`, `graze` or `alert`, the number of pictures in one stride, and `side`, `front`, `back`, `head`, `eye`, `face`, `profile`, `legs` or `hill`, a seed, and the layer: `skin`, `muscles`, `bones` or `organs`.
-||||||| 4a623b5334d07073def407c38580b5d297506078
-The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf` or `lynx`, then `stand`, `walk`, `trot`, `canter` (horse), `gallop`, `graze` or `alert`, the number of pictures in one stride, and `side`, `front`, `back`, `head`, `eye`, `face`, `profile`, `legs` or `hill`, a seed, and the layer: `skin`, `muscles`, `bones` or `organs`.
-=======
-The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf`, `lynx` or `hippo`, then `stand`, `walk`, `trot`, `canter` (horse), `gallop`, `graze` or `alert`, the number of pictures in one stride, and `side`, `front`, `back`, `head`, `eye`, `face`, `profile`, `legs` or `hill`, a seed, and the layer: `skin`, `muscles`, `bones` or `organs`.
->>>>>>> origin/master
+The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf`, `lynx`, `puma`, `lion`, `lioness`, `tiger`, `leopard`, `bobcat`, `zebra` or `hippo`, then `stand`, `walk`, `trot`, `canter` (horse), `gallop`, `graze` or `alert`, the number of pictures in one stride, and `side`, `front`, `back`, `head`, `eye`, `face`, `profile`, `legs` or `hill`, a seed, and the layer: `skin`, `muscles`, `bones` or `organs`.
 
 For a creature (`condor`, `flamingo`, `hummingbird`, `macaw`, `toucan`, `sealion`, `otter`, `garibaldi`, `shark`, `ray`, `bee`, `monarch`, `morpho`, `jelly`) the act is `rest`, `walk`, `swim`, `fly`, `rush`, `glide` or `hover`.
 

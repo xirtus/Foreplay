@@ -200,14 +200,8 @@ impl AnimalEye {
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
-<<<<<<< HEAD
             Self::Horse | Self::Zebra | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
-||||||| 4a623b5334d07073def407c38580b5d297506078
-            Self::Horse | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
-=======
-            Self::Horse | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
->>>>>>> origin/master
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
             | Self::Parrotfish
