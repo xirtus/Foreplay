@@ -30,7 +30,7 @@ const SCRAPES: f32 = 0.60;
 const STEP: f32 = 1.0 / 240.0;
 
 /// A pair of skis.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Skis {
     pub length: f32,
     /// Width under the boot.

@@ -304,6 +304,23 @@ fn main() {
         let now = i as f32 * DT;
         run.step(now);
         if rays == 0 {
+            // Seen from the side of the run, as a tracker of films would write it down.
+            if let Ok(to) = std::env::var("POINTS") {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(to).expect("points");
+                let bones = ["Arm", "ForeArm", "Hand", "Leg", "Shin", "Foot"];
+                if i == 0 {
+                    let head: Vec<String> = ["shoulder", "elbow", "hand", "hip", "knee", "ankle"].iter().flat_map(|n| ["l", "r"].map(|s| format!("{s}_{n}_x,{s}_{n}_y"))).collect();
+                    writeln!(f, "frame,{}", head.join(",")).unwrap();
+                }
+                let (sin, cos) = run.yaw.sin_cos();
+                let sk = &who.me.build().sk;
+                let row: Vec<String> = bones.iter().flat_map(|b| ["Left", "Right"].map(|s| {
+                    let p = run.rider.now.body.pos[sk.find(&[&format!("{s}{b}")]).expect("a joint")];
+                    format!("{:.4},{:.4}", p.x * sin + p.z * cos, -p.y)
+                })).collect();
+                writeln!(f, "{i},{}", row.join(",")).unwrap();
+            }
             if i % 10 == 0 {
                 println!("{now:.2} {}", run.note());
             }

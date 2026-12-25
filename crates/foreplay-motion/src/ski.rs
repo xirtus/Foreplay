@@ -51,6 +51,8 @@ pub struct Ride {
     pub tuck: f32,
     /// Off the snow.
     pub flies: bool,
+    /// 1 is feet and knees together, 0 as wide as the hips and wider.
+    pub close: f32,
 }
 
 /// A ski, by the spot under the boot: Z to the tip, Y up out of it.
@@ -90,6 +92,10 @@ pub struct Downhill {
     /// Hands as seen from their shoulders, and how fast they move.
     hands: [[Vec3; 2]; 2],
     roll: [f32; 2],
+    /// The way each pole points, from the hand down.
+    down: [Vec3; 2],
+    /// How much higher or lower than the middle each ski is.
+    own: [f32; 2],
     /// Which turn it was, and the pole that goes with it: whose, since when, where.
     side: f32,
     plant: [Option<(f32, Vec3)>; 2],
@@ -115,6 +121,8 @@ impl Downhill {
             back: 0.0,
             hands: [rest(1.0), rest(-1.0)],
             roll: [0.0; 2],
+            down: [Quat::from_rotation_y(yaw) * Vec3::new(0.0, -0.8, -0.6); 2],
+            own: [0.0; 2],
             side: 0.0,
             plant: [None; 2],
             weight: [0.0; 2],
@@ -152,7 +160,7 @@ impl Downhill {
         let ahead = left.cross(n);
         let flies = f32::from(u8::from(ride.flies));
         self.air += (flies - self.air) * near(if ride.flies { 5.0 } else { 14.0 });
-        let apart = (0.105 + 0.05 * ride.edge.abs().min(1.0) - 0.02 * (ride.sunk / 0.3).min(1.0)) * size;
+        let apart = (0.105 + 0.05 * ride.edge.abs().min(1.0) - 0.02 * (ride.sunk / 0.3).min(1.0)) * (1.0 - 0.42 * ride.close) * size;
         self.apart += (apart - self.apart) * near(6.0);
         self.lead += (0.11 * ride.edge.sin() * size - self.lead) * near(8.0);
         let foot = ride.at - ride.up * ride.legs;
@@ -162,7 +170,10 @@ impl Downhill {
             let at = foot + left * (s * self.apart) + ahead * (s * self.lead);
             // Each on its own piece of the slope.
             let own = (snow(at.x, at.z) - level) - (at.y - foot.y);
-            let at = at + Vec3::Y * (own.clamp(-0.12, 0.12) * size * (1.0 - self.air));
+            // In deep snow both stand on what they have packed, and the wall of the trench is no slope.
+            let own = own.clamp(-0.12, 0.12) * (1.0 - 0.3 * ride.close) * size * (1.0 - self.air) * (1.3 - ride.sunk / 0.15).clamp(0.0, 1.0);
+            self.own[k] += (own - self.own[k]) * near(35.0);
+            let at = at + Vec3::Y * self.own[k];
             // In the air the tips hang back a little, and one more than the other.
             let turn = Quat::from_mat3(&Mat3::from_cols(left, n, ahead)) * Quat::from_rotation_z(-ride.edge) * Quat::from_rotation_x(-0.05 * self.air + 0.03 * s * self.air);
             *ski = Ski { at, turn: turn.normalize() };
@@ -265,6 +276,7 @@ impl Downhill {
     fn arm(&mut self, dt: f32, k: usize, ride: &Ride, fast: f32, snow: &impl Fn(f32, f32) -> f32, g: &mut Globals) -> Pole {
         let size = self.one.build.size;
         let long = self.pole();
+        let near = |rate: f32| 1.0 - (-rate * dt).exp();
         let s = if k == 0 { 1.0 } else { -1.0 };
         let shoulder = g.pos[self.one.joints.arms[k][1]];
         let heading = Quat::from_rotation_y(self.face);
@@ -287,18 +299,29 @@ impl Downhill {
         let mut down = (heading * trail).normalize();
         let mut set = false;
         // The hand holds the shaft a little under its top.
-        if let Some((_, spot)) = self.plant[k] {
-            let to = (spot - top).normalize_or(down);
-            // Once the tip stands, it is the hand that goes round it.
-            let held = spot - to * long;
-            let near = shoulder + (held - shoulder).clamp_length_max(0.56 * size);
-            top = top.lerp(near, w * w);
+        if let Some((_, spot)) = &mut self.plant[k] {
+            let to = (*spot - top).normalize_or(down);
+            // Once the tip stands, it is the hand that goes round it. In soft snow the tip sinks further
+            // before the hand goes up to the shoulder.
+            let mut held = *spot - to * long;
+            let high = (held.y - (shoulder.y - 0.16 * size)).clamp(0.0, 1.4 * ride.sunk);
+            held.y -= high;
+            spot.y -= high * near(20.0);
+            let spot = *spot;
+            let hand = shoulder + (held - shoulder).clamp_length_max(0.56 * size);
+            top = top.lerp(hand, w * w);
             down = down.lerp((spot - top).normalize_or(down), w).normalize_or(down);
             set = w > 0.97 && (top + down * long).distance(spot) < 0.08;
+            // From where it is now it goes on when the tip comes out.
+            let (was, local) = (*at, heading.inverse() * (top - shoulder) / size);
+            *at = local;
+            *speed = speed.lerp(((local - was) / dt).clamp_length_max(2.5), 0.3);
         } else if w > 0.0 {
             // Out of the snow behind them, tip last.
             down = down.lerp(heading * Vec3::new(0.12 * s, -0.75, -0.62), w).normalize_or(down);
         }
+        // A pole swings, it does not jump.
+        down = self.down[k].lerp(down, near(16.0 + 60.0 * w * f32::from(u8::from(self.plant[k].is_some())))).normalize_or(down);
         if !set {
             // It never goes through the snow.
             for _ in 0..3 {
@@ -309,6 +332,7 @@ impl Downhill {
                 }
             }
         }
+        self.down[k] = down;
         let thumb = -down;
         let grip = top + down * (0.06 * size);
         let elbow = shoulder.lerp(grip, 0.45) + heading * Vec3::new(0.13 * s, -0.20, -0.10) * size;

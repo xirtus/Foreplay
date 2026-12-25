@@ -35,5 +35,5 @@
     "crates/foreplay-powder/README.md"
   ],
   "repo": "",
-  "notes": "Pictures: cargo run --release -p foreplay-showcase --features outdoors --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, bowl, forest). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
+  "notes": "Pictures: cargo run --release -p foreplay-showcase --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, bowl, forest). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
 }

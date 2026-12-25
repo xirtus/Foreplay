@@ -5,7 +5,7 @@ does to them. It is not a game yet: this is the skiing, the mountain and the peo
 
 ```
 cargo test --release -p foreplay-powder -- --nocapture
-cargo run --release -p foreplay-showcase --features outdoors --example ski_stills -- out.ppm forest 4.6 480 560 6
+cargo run --release -p foreplay-showcase --example ski_stills -- out.ppm forest 4.6 480 560 6
 ```
 
 The scenes are `powder`, `moguls`, `groomed`, `fall`, `bowl` and `forest`. With 0 rays it prints what happens

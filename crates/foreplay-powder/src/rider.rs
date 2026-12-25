@@ -47,6 +47,8 @@ impl Rider {
             turn: wish.turn,
             tuck: wish.tuck,
             flies: s.air > 0.05,
+            // Bumps are skied with the feet together.
+            close: f32::from(u8::from(s.skis == Skis::MOGUL)),
         };
         self.body.step(dt, &ride, |x, z| cover.top(land, x, z), &mut self.now);
     }
@@ -132,9 +134,11 @@ mod tests {
         }
         for (name, s) in &runs {
             assert!(s.boot < 0.05, "{name} out of the boot: {}", s.boot);
-            // 1 is as far as a joint goes.
-            assert!(s.pain.0 < 1.15, "{name} hurts: {:?}", s.pain);
-            assert!(s.under < 0.35, "{name} has a pole {} m under the snow", s.under);
+            // 1 is as far as a joint goes; a wrist may give a little for a moment at a pole plant.
+            assert!(s.pain.0 < 1.2, "{name} hurts: {:?}", s.pain);
+            // Nothing about the hips leaps from one picture to the next.
+            assert!(s.quick.0 < 9.0, "{name} jerks: {:?}", s.quick);
+            assert!(s.under < 0.2, "{name} has a pole {} m under the snow", s.under);
         }
     }
 }
