@@ -352,8 +352,8 @@ fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Tuft, fine: f32, rng: &
     let down = Vec3::NEG_Y - n * (-n.y).min(0.0);
     let hang = down * (long / 130.0).min(0.9) * 0.75 - n * 0.16;
     let bow = flow(lock.1 * 0.2 + 9.0) * 0.12 + own * 0.12;
-    let at = |t: f32| root + (start * t + hang * t * t + bow * (t * 3.0).sin() * t * 0.4) * long + to * 0.55 * t;
-    let half = (0.075 + 0.05 * rng.next()) * (0.55 + 0.012 * long.min(70.0)) * thick() * fine * if long < 5.0 { 0.45 } else { 1.0 };
+    let at = |t: f32| root + (start * t + hang * t * t + bow * (t * 3.0).sin() * t * 0.4) * long + to * 0.55 * t * (0.5 * long / size).min(1.0);
+    let half = (0.075 + 0.05 * rng.next()) * (0.55 + 0.012 * long.min(70.0)) * thick() * fine * (0.45 + 0.55 * smooth(3.5, 14.0, long));
     let pale = rng.next() < coat.silver;
     let shade = (0.75 + 0.5 * rng.next()) * (0.85 + 0.3 * lock.2);
     let colour = if pale { coat.pale * (0.45 + 0.75 * rng.next()) } else { coat.colour };
@@ -415,7 +415,9 @@ fn picture_of(out: &str, body: &Body, kind: &Kind, mut tris: Vec<Tri>, matter: &
     let mut eye = to + way * far;
     eye.y = eye.y.max(floor(eye.x, eye.z) + 0.25);
     let lens = Lens { eye, to, view: tall / far, open: 0.022 * (tall / 0.6).clamp(0.4, 1.3), focus: (eye - body.bone(0, On::Head).at * MM).dot(way) };
-    save(out, &scene.picture(&lens, (w, h), rays), w, 1.0);
+    // `LIGHT`: how long the film is lit, less for a pale animal.
+    let lit = numbers("LIGHT").map_or(1.0, |v| v[0]);
+    save(out, &scene.picture(&lens, (w, h), rays), w, lit);
 }
 
 /// The whole animal, alive.
