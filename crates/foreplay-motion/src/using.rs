@@ -273,6 +273,9 @@ impl Stance {
 struct Habit {
     round: f32,
     swing: f32,
+    /// How far the fingers point up along what they are closed round: a fist
+    /// is not square to what it holds.
+    tilt: f32,
 }
 
 /// Somebody at a thing, ready to play.
@@ -859,6 +862,7 @@ impl Using {
                 .reject_from_normalized(up)
                 .normalize_or(Vec3::Z);
             let fingers = q * Vec3::Z.reject_from_normalized(up).normalize_or(Vec3::Y);
+            let fingers = fingers * habit.tilt.cos() + up * habit.tilt.sin();
             self.one
                 .palm_on(hand, at - faces * it.radius, faces, fingers, pole)
         };
@@ -929,26 +933,38 @@ impl Using {
             .collect();
         let mut room = Globals::default();
         let mut best = (f32::INFINITY, Habit::default());
-        for &round in rounds {
+        // Only on the way to the lips: on a table the arm comes in level.
+        let tilts: &[f32] = match does {
+            Hand::Drink { item, .. } if !self.knack.items[item].pinch => &[0.0, 0.2, 0.4, 0.55],
+            _ => &[0.0],
+        };
+        for (&round, &tilt) in rounds.iter().flat_map(|r| tilts.iter().map(move |t| (r, t))) {
             for n in -6..=6 {
                 let h = Habit {
                     round,
                     swing: n as f32 * 0.2,
+                    tilt,
                 };
-                let mut c = 0.12 * h.swing.abs() + 0.15 * (round - usual).abs();
+                let mut c = 0.12 * h.swing.abs() + 0.15 * (round - usual).abs() + 0.15 * tilt;
                 for (n, g) in &bodies {
                     let share = 1.0 / bodies.len() as f32;
-                    c += share
-                        * self
-                            .one
-                            .effort(hand, self.aim(*n, hand, h, g), g, &mut room);
+                    let aim = self.aim(*n, hand, h, g);
+                    c += share * self.one.effort(hand, aim, g, &mut room);
+                    if matches!(self.beats[*n].hands[hand], Hand::Drink { .. }) {
+                        // A wrist that does not get there has the rim beside
+                        // the mouth, a hand's breadth further up.
+                        let wrist = self.one.joints.arms[hand][3];
+                        let off = room.pos[wrist].distance(aim.wrist) + 0.1 * room.rot[wrist].angle_between(aim.turn);
+                        c += share * 60.0 * off;
+                    }
                     c += share * 25.0 * self.inside(hand, &room);
+                    // Nobody keeps an elbow jammed against the ribs.
+                    let tight = (self.airy(*n, hand) + 0.08 - self.one.splay(hand, &room)).max(0.0);
+                    c += share * (4.0 * tight + 16.0 * tight * tight);
                     // An arm held up gets heavy.
                     let [_, arm, elbow, _] = self.one.joints.arms[hand];
-                    c += share
-                        * 5.0
-                        * (room.pos[elbow].y - room.pos[arm].y + 0.12 * self.one.build.size)
-                            .max(0.0);
+                    let up = room.pos[elbow].y - room.pos[arm].y + 0.14 * self.one.build.size;
+                    c += share * (6.0 * up.max(0.0) + 40.0 * up.max(0.0).powi(2));
                 }
                 if c < best.0 {
                     best = (c, h);
@@ -956,6 +972,20 @@ impl Using {
             }
         }
         best.1
+    }
+
+    /// How far out from the ribs an upper arm at ease is in beat `i`, at
+    /// least ([`One::splay`]).
+    fn airy(&self, i: usize, hand: usize) -> f32 {
+        match self.beats[i].hands[hand] {
+            Hand::Drink { item, .. } if !self.held_by_two(i) => if self.knack.items[item].pinch { 0.20 } else { 0.30 },
+            Hand::Pocket | Hand::Easy => 0.05,
+            _ => 0.10,
+        }
+    }
+
+    fn held_by_two(&self, i: usize) -> bool {
+        self.beats[i].hands.iter().all(|h| matches!(h, Hand::Drink { .. }))
     }
 
     /// How far the arm is inside the solid parts, summed along it.
@@ -1081,7 +1111,7 @@ impl Using {
                     (self.aim(is, hand, b, &g), share),
                 ];
                 self.one.arm_along(hand, &way, &mut out.body);
-                self.holds(hand, item, 1.0, out);
+                self.holds(hand, item, a.tilt + (b.tilt - a.tilt) * share, 1.0, out);
                 return;
             };
             let far = from.at.distance(to.at);
@@ -1099,10 +1129,11 @@ impl Using {
             let habit = Habit {
                 round: a.round + (b.round - a.round) * share,
                 swing: a.swing + (b.swing - a.swing) * share,
+                tilt: a.tilt + (b.tilt - a.tilt) * share,
             };
             let aim = self.on_item(hand, item, &lies, habit, &g);
             self.one.arm(hand, aim, &mut out.body);
-            self.holds(hand, item, 1.0, out);
+            self.holds(hand, item, habit.tilt, 1.0, out);
             return;
         }
         let from = self.aim(was, hand, a, &g);
@@ -1154,7 +1185,7 @@ impl Using {
         if let Some(item) = has {
             let out_of = pocket(was);
             if out_of {
-                self.holds(hand, item, 1.0, out);
+                self.holds(hand, item, b.tilt, 1.0, out);
             } else {
                 // The hand opens on the way and closes round it.
                 out.fingers[hand].curl = 0.28 - 0.16 * ease(u * 3.0);
@@ -1162,7 +1193,7 @@ impl Using {
             }
         } else if let Some(item) = had {
             if pocket(is) {
-                self.holds(hand, item, 1.0, out);
+                self.holds(hand, item, a.tilt, 1.0, out);
                 out.items[item].hidden |= u >= 1.0;
             } else {
                 if self.knack.items[item].rest.is_none() {
@@ -1177,7 +1208,7 @@ impl Using {
                         &[(self.aim(was, hand, a, &then.body), 1.0)],
                         &mut then.body,
                     );
-                    self.holds(hand, item, 1.0, &mut then);
+                    self.holds(hand, item, a.tilt, 1.0, &mut then);
                     out.items[item] = then.items[item];
                 }
                 self.near(hand, item, 1.0 - ease(u * 6.0), out);
@@ -1186,7 +1217,8 @@ impl Using {
     }
 
     /// The hand has the item: the item goes where the hand really is.
-    fn holds(&self, hand: usize, item: usize, share: f32, out: &mut Now) {
+    /// `tilt` as in [`Habit`].
+    fn holds(&self, hand: usize, item: usize, tilt: f32, share: f32, out: &mut Now) {
         let it = &self.knack.items[item];
         let wrist = self.one.joints.arms[hand][3];
         let (p, q) = (out.body.pos[wrist], out.body.rot[wrist]);
@@ -1199,10 +1231,11 @@ impl Using {
             along = near;
         } else {
             at = p + q * (palm.at + palm.faces * it.radius);
-            along = q * Vec3::Z
+            let square = Vec3::Z
                 .reject_from_normalized(palm.faces)
                 .reject_from_normalized(palm.fingers)
                 .normalize_or(Vec3::Z);
+            along = q * (square * tilt.cos() + palm.fingers * tilt.sin());
             turn = Quat::from_rotation_arc(Vec3::Y, along);
         }
         out.items[item] = Lies {
@@ -1343,6 +1376,30 @@ mod tests {
                 );
             }
         });
+    }
+
+    /// Whoever stays in a beat has loose arms: elbows off the ribs, shoulders
+    /// down.
+    #[test]
+    fn arms_are_at_ease() {
+        let mut tight: std::collections::BTreeMap<(String, usize, usize), [f32; 4]> = Default::default();
+        every(|id, _, u, _, now| {
+            if now.into <= 0.0 {
+                return;
+            }
+            for hand in 0..2 {
+                let w = tight.entry((id.into(), now.beat, hand)).or_insert([9.0, 9.0, -9.0, -9.0]);
+                w[0] = w[0].min(u.one.splay(hand, &now.body) - u.airy(now.beat, hand));
+                w[1] = w[1].min(u.one.splay(hand, &now.body));
+                w[2] = w[2].max(u.one.shrug(hand, &now.body));
+                let [_, arm, elbow, _] = u.one.joints.arms[hand];
+                w[3] = w[3].max(now.body.pos[elbow].y - now.body.pos[arm].y);
+            }
+        });
+        for (k, w) in &tight {
+            println!("{k:?}: {:.2} spare, {:.2} out, {:.2} up, elbow {:.2} over the shoulder", w[0], w[1], w[2], w[3]);
+        }
+        assert!(tight.values().all(|w| w[0] > -0.03 && w[2] < 0.14));
     }
 
     /// The worst of everything, for whoever writes a new knack:
