@@ -132,6 +132,8 @@ pub enum AnimalEye {
     ReefGold,
     /// Sardine, roosterfish, dorado: bright silver.
     Silverside,
+    /// Giant Pacific octopus: copper on white, with a level bar for a pupil.
+    Octopus,
     /// Sheephead: red.
     Sheephead,
     /// Red piranha: pale silver with a dark bar.
@@ -262,6 +264,7 @@ impl AnimalEye {
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
             Self::Silverside => 6.5,
+            Self::Octopus => 12.0,
             Self::Sheephead => 8.0,
             Self::Piranha => 6.5,
             Self::Moray => 6.8,
@@ -284,8 +287,8 @@ impl AnimalEye {
             Self::Jumper => 0.55,
             Self::Ocellus => 0.35,
             Self::Pearl => 0.30,
-            Self::Emperor => 13.0,
-            Self::King => 12.6,
+            Self::Emperor => 16.0,
+            Self::King => 14.0,
             Self::Jackass => 9.4,
             Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
@@ -331,6 +334,7 @@ impl AnimalEye {
             | Self::ReefDark
             | Self::ReefGold
             | Self::Silverside
+            | Self::Octopus
             | Self::Sheephead
             | Self::Piranha
             | Self::Moray => (0.22, Vec3::ONE, 0.20),
@@ -396,8 +400,8 @@ impl AnimalEye {
                     0.80,
                     0.34,
                     [1.75, 0.80],
-                    [0.040, 0.016, 0.007],
-                    [0.066, 0.027, 0.011],
+                    [0.026, 0.010, 0.0045],
+                    [0.044, 0.018, 0.0075],
                     RUFF,
                 )
             },
@@ -881,25 +885,29 @@ impl AnimalEye {
                 white: DARK,
                 ..look(0.585, 0.44, round, [0.105, 0.088, 0.070], [0.085, 0.070, 0.056], RUFF)
             },
+            // Nearly all that shows is cornea, and that is flat, as it does
+            // little under water. The iris is so dark that no edge is seen.
             Self::Emperor => Look {
                 white: DARK,
+                dome: 1.5,
                 ..look(
-                    0.585,
+                    0.64,
                     0.34,
                     round,
-                    [0.034, 0.018, 0.011],
-                    [0.046, 0.024, 0.015],
+                    [0.017, 0.010, 0.008],
+                    [0.021, 0.013, 0.010],
                     RUFF,
                 )
             },
             Self::King => Look {
                 white: DARK,
+                dome: 1.4,
                 ..look(
                     0.603,
                     0.13,
                     round,
-                    [0.080, 0.044, 0.023],
-                    [0.100, 0.056, 0.029],
+                    [0.050, 0.027, 0.015],
+                    [0.064, 0.035, 0.019],
                     RUFF,
                 )
             },
@@ -909,8 +917,8 @@ impl AnimalEye {
                     0.628,
                     0.36,
                     round,
-                    [0.040, 0.024, 0.017],
-                    [0.052, 0.032, 0.021],
+                    [0.024, 0.014, 0.011],
+                    [0.031, 0.019, 0.013],
                     RUFF,
                 )
             },
@@ -930,7 +938,7 @@ impl AnimalEye {
                 dome: 1.18,
                 white: Vec3::new(0.022, 0.012, 0.009),
                 zone: 0.30,
-                ..look(0.70, 0.36, round, [0.066, 0.032, 0.011], [0.033, 0.014, 0.006], [0.005, 0.003, 0.002])
+                ..look(0.70, 0.36, round, [0.052, 0.026, 0.011], [0.026, 0.012, 0.006], [0.005, 0.003, 0.002])
             },
             Self::Chimpanzee => Look {
                 dome: 1.18,
@@ -1149,6 +1157,20 @@ impl AnimalEye {
                     [0.72, 0.58, 0.48],
                 )
                 .foil([0.56, 0.47, 0.41], 0.50)
+            },
+            Self::Octopus => Look {
+                dome: 1.35,
+                zone: 0.16,
+                white: Vec3::new(0.70, 0.62, 0.55),
+                ..look(
+                    0.75,
+                    0.34,
+                    [1.56, 0.47],
+                    [0.50, 0.235, 0.145],
+                    [0.36, 0.115, 0.065],
+                    [0.78, 0.66, 0.55],
+                )
+                .foil([0.62, 0.36, 0.26], 0.30)
             },
             Self::Sheephead => Look {
                 dome: 1.38,

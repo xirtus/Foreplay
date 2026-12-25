@@ -749,6 +749,10 @@ impl Plan {
             let coat = self.dress(at + (gaze + up * 1.6) * r, gaze).colour;
             let pale = if self.skin.sparse() { 1.05 } else { 0.6 };
             (0.027, coat * pale + vec3(0.004, 0.003, 0.003))
+        } else if self.equine() {
+            // Of the coat round them, darker: black on a bay, straw on a pale one.
+            let coat = self.dress(at + (gaze + up * 1.6) * r, gaze).colour;
+            (0.040, coat * coat * 0.9 + vec3(0.006, 0.004, 0.003))
         } else {
             (0.014, vec3(0.012, 0.007, 0.004))
         };
@@ -1011,10 +1015,23 @@ impl Plan {
                 haw: Some(vec3(0.30, 0.120, 0.095)),
                 ..round
             },
-            // A straight upper lid under long lashes.
-            (AnimalEye::Zebra, _) => Slit {
-                up: 0.60,
-                low: 0.72,
+            // A long almond, nearly level: the upper lid cuts the iris under a
+            // deep fold, and the corner at the nose is drawn out and dark.
+            (AnimalEye::Horse | AnimalEye::Zebra, _) => Slit {
+                up: 0.43,
+                low: 0.62,
+                ends: [1.78, 1.24],
+                level: 0.54,
+                dark: [0.56, 0.95, 0.60],
+                dive: 0.36,
+                reach: 0.66,
+                sink: 0.58,
+                thick: 0.085,
+                sharp: 0.45,
+                fold: 0.095,
+                lift: 0.075,
+                crease: 0.03,
+                haw: Some(vec3(0.050, 0.028, 0.022)),
                 ..round
             },
             // The big cats rest the upper lid on the iris. The outer corner lies
@@ -1171,7 +1188,7 @@ impl Plan {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
             (_, "dromedary") => [3.2, 2.1],
-            (AnimalEye::Horse | AnimalEye::Zebra, _) => [1.0; 2],
+            (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],
             (AnimalEye::Pig | AnimalEye::Boar, _) => [1.0, 1.75],

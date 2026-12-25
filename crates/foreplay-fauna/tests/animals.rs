@@ -497,7 +497,7 @@ fn a_horse_has_the_head_of_a_horse() {
     let on: Vec<(f32, f32, f32)> = body
         .vertices
         .iter()
-        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.6 && v.hair > 0.001)
+        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.5 && v.hair > 0.001)
         .map(|v| {
             let d = v.pos - head.head;
             (v.pos.x.abs(), d.dot(down), d.dot(up))
