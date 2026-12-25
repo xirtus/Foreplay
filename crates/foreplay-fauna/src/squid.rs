@@ -666,7 +666,7 @@ impl Plan {
                         ));
                 dye = (0.60 + 0.40 * smooth(-0.8, 0.2, up + 0.15 * big))
                     * (1.0 - 0.78 * neck)
-                    * (1.0 - 0.45 * thin)
+                    * (1.0 - 0.75 * thin)
                     * smooth(1.01, 1.05, out)
                     * (1.0 + 0.5 * lid * smooth(0.0, 0.5, e.z / self.eye[2]))
                     // They crowd on top of the head and where the arms start.
