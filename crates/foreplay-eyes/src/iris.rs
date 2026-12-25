@@ -40,6 +40,8 @@ pub struct Cells {
     /// colour, and how much of the iris they take.
     pub foil: Vec3,
     pub bare: f32,
+    /// Another colour below the pupil, as many dogs and wolves have.
+    pub low: Option<Vec3>,
 }
 
 /// Recipe for one iris.
@@ -182,6 +184,11 @@ impl IrisMaps {
                         let high = 0.30 * (th.sin().abs() - 0.5);
                         let part = torn + high + 1.1 * (c.bare - 0.5);
                         hue = hue.lerp(c.foil, smoothstep(-0.05, 0.40, part) * (1.0 - 0.6 * inner_t));
+                    }
+                    if let Some(low) = c.low {
+                        let down = smoothstep(0.35, 1.0, -th.sin() + 0.35 * bundle);
+                        let near = smoothstep(0.95, 0.45, rho);
+                        hue = hue.lerp(low, 0.62 * down * near);
                     }
                     cells[idx(i, j)] = hue.powf(0.55 + 0.45 * dose) * (-1.3 * ring).exp();
                 }

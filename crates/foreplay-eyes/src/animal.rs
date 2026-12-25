@@ -36,6 +36,8 @@ pub enum AnimalEye {
     Mouse,
     /// Amber to yellow, round.
     Wolf,
+    /// The same, a little greener, and orange below the pupil.
+    WolfMale,
     /// Amber to tan, an upright oval.
     Lynx,
     /// Grey green to amber, round. A cat this large has a round pupil.
@@ -164,6 +166,7 @@ impl AnimalEye {
             Self::Raccoon => 6.5,
             Self::Mouse => 1.6,
             Self::Wolf => 11.0,
+            Self::WolfMale => 11.0,
             Self::Lynx => 11.5,
             Self::Puma => 15.0,
             Self::Lion => 20.0,
@@ -283,6 +286,7 @@ impl AnimalEye {
             fringe: 0.0,
             zone: 0.22,
             hue: Hue::Cells(Cells {
+                low: None,
                 inner: inner.into(),
                 outer: outer.into(),
                 rim: rim.into(),
@@ -374,6 +378,15 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::WolfMale => {
+                let mut its = Self::Wolf.look();
+                if let Hue::Cells(c) = &mut its.hue {
+                    c.outer = Vec3::new(0.200, 0.190, 0.100);
+                    c.low = Some(Vec3::new(0.300, 0.150, 0.030));
+                }
+                its.open = 0.255;
+                its
+            }
             Self::Lynx => look(
                 0.82,
                 0.27,

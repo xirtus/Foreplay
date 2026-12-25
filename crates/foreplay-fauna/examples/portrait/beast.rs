@@ -111,7 +111,7 @@ impl Beast {
             let (long, open) = (e.radius, 0.80 * e.radius);
             eye::set(
                 &mut tris,
-                plan.sight,
+                e.who,
                 at,
                 [turn * Vec3::Z, ahead],
                 [long, open],

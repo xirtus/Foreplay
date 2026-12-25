@@ -761,11 +761,21 @@ impl Skin {
             0.0014,
             (away - 0.0150 + 0.12 * on.abs()).abs() + w * 0.3,
         );
-        blend(
-            &mut c,
-            black,
-            crease * smooth(0.001, 0.007, up) * beside * 0.85,
-        );
+        if male {
+            // Dusky under the lower lid.
+            let dusk = smooth(0.0230, 0.0110, vec2(on * 0.8, up + 0.003).length());
+            blend(
+                &mut c,
+                grey_brown(cream, black) * 0.55,
+                dusk * smooth(0.0, -0.006, up) * beside * 0.60,
+            );
+        } else {
+            blend(
+                &mut c,
+                black,
+                crease * smooth(0.001, 0.007, up) * beside * 0.85,
+            );
+        }
         // Black, bare lower lip, seen in front.
         let lip = 0.7316 + 0.128 * (0.7753 - p.q.z);
         let below = lip - p.q.y;
@@ -1055,7 +1065,8 @@ impl Skin {
                 )
             }
             Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
-            Wild::Mouse => (vec3(0.33, 0.205, 0.165), vec3(0.190, 0.132, 0.104), 0.005),
+            Wild::Mouse if inside => (vec3(0.29, 0.190, 0.150), vec3(0.170, 0.122, 0.096), 0.006),
+            Wild::Mouse => (vec3(0.185, 0.130, 0.098), vec3(0.160, 0.115, 0.090), 0.012),
             Wild::Wolf { .. } => {
                 // Long pale hair closes over the opening; the back is rusty.
                 let (c, hair) = if inside {
