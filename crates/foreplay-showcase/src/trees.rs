@@ -190,7 +190,9 @@ mod tests {
             assert!(tris[tris.len() - 1] < 1_800, "{name}: {tris:?}");
             for (_, m) in steps {
                 let top = m.bounds().1.y;
-                assert!((top / high - 1.0).abs() < 0.12, "{name}: {top} m of {high} m");
+                // the thinnest tips of grass are not drawn far off
+                let off = if name.contains("grass") { 0.25 } else { 0.12 };
+                assert!((top / high - 1.0).abs() < off, "{name}: {top} m of {high} m");
             }
         }
     }
@@ -199,6 +201,11 @@ mod tests {
     fn a_trunk_is_as_wide_as_one_walks_into() {
         for (name, steps) in &grow_all() {
             let near = steps[0].1.vertices.iter().filter(|v| v.mat == mat::BARK && v.aux != LIMB && v.pos[1] < 1.5);
+            if near.clone().next().is_none() {
+                // ferns, grass and soft stems give way
+                assert!(["fern", "beach_grass", "big_leaf"].iter().any(|n| name.starts_with(n)), "{name} has no trunk");
+                continue;
+            }
             let r = near.map(|v| Vec2::new(v.pos[0], v.pos[2]).length()).fold(0.0, f32::max);
             eprintln!("{name:14} trunk {r:.2} m");
             assert!((0.1..1.1).contains(&r), "{name}: {r} m");

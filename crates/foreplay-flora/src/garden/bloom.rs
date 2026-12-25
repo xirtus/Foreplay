@@ -84,19 +84,19 @@ pub(super) fn grow(
         if bracts {
             trio(out, lod, at, to, 0.033 * size, dice(4), shade * (0.85 + 0.3 * dice(5)), dice(6));
         } else {
-            wheel(out, lod, at, to, 0.058 * size, dice(4), shade * (0.9 + 0.2 * dice(5)));
+            wheel(out, lod, at, to, 0.058 * size, dice(4), Vec3::new(0.62, 0.020, 0.018) * shade * (0.9 + 0.2 * dice(5)));
         }
     }
     room.saturating_sub(out.vertices.len() - start).max(room / 3)
 }
 
-struct Paint {
-    colour: Vec3,
-    glow: f32,
-    tissue: Tissue,
+pub(super) struct Paint {
+    pub colour: Vec3,
+    pub glow: f32,
+    pub tissue: Tissue,
 }
 
-fn put(out: &mut LandMesh, at: Vec3, normal: Vec3, leaf: [f32; 2], p: &Paint, light: f32) -> u32 {
+pub(super) fn put(out: &mut LandMesh, at: Vec3, normal: Vec3, leaf: [f32; 2], p: &Paint, light: f32) -> u32 {
     out.vertices.push(LandVertex {
         position: at.to_array(),
         normal: normal.normalize_or(Vec3::Y).to_array(),
@@ -110,7 +110,7 @@ fn put(out: &mut LandMesh, at: Vec3, normal: Vec3, leaf: [f32; 2], p: &Paint, li
 
 /// Three papery bracts that stand together like a lantern.
 #[allow(clippy::too_many_arguments)]
-fn trio(out: &mut LandMesh, lod: LandLod, at: Vec3, to: Vec3, long: f32, turn: f32, shade: f32, hue: f32) {
+pub(super) fn trio(out: &mut LandMesh, lod: LandLod, at: Vec3, to: Vec3, long: f32, turn: f32, shade: f32, hue: f32) {
     let paint = Paint {
         colour: Vec3::new(0.60, 0.028, 0.25).lerp(Vec3::new(0.70, 0.045, 0.40), hue) * shade,
         glow: 0.6,
@@ -155,10 +155,10 @@ fn trio(out: &mut LandMesh, lod: LandLod, at: Vec3, to: Vec3, long: f32, turn: f
     }
 }
 
-/// A hibiscus flower: five overlapping petals and the long column in the middle.
-fn wheel(out: &mut LandMesh, lod: LandLod, at: Vec3, to: Vec3, long: f32, turn: f32, shade: f32) {
+/// A flower like a hibiscus: five overlapping petals and the long column in the middle.
+pub(super) fn wheel(out: &mut LandMesh, lod: LandLod, at: Vec3, to: Vec3, long: f32, turn: f32, colour: Vec3) {
     let red = Paint {
-        colour: Vec3::new(0.62, 0.020, 0.018) * shade,
+        colour,
         glow: 0.4,
         tissue: Tissue::Petal,
     };
@@ -206,7 +206,7 @@ fn wheel(out: &mut LandMesh, lod: LandLod, at: Vec3, to: Vec3, long: f32, turn: 
         }
     }
     let gold = Paint {
-        colour: Vec3::new(0.70, 0.42, 0.045) * shade,
+        colour: Vec3::new(0.70, 0.42, 0.045),
         glow: 0.1,
         tissue: Tissue::Heart,
     };

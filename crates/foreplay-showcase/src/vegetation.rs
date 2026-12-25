@@ -42,7 +42,7 @@
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Rng, Vertex};
 use crate::noise::{fbm, smoothstep};
-use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use bevy_math::{Mat4, Vec2, Vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
@@ -1131,7 +1131,6 @@ pub fn foliage_atlas() -> image::RgbaImage {
 /// Bark styles passed in `aux` for mat::BARK (shader hint).
 pub(crate) mod bark {
     /// Olive: smooth grey, twisted fissures.
-    pub const OLIVE: f32 = 3.0;
     /// Smooth (coconuts, young stems).
     pub const SMOOTH: f32 = 4.0;
 }
@@ -1221,54 +1220,6 @@ fn ribbon(m: &mut Mesh, l: &[Vec3], r: &[Vec3], ul: f32, ur: f32, v: &[f32], n: 
             m.quad_idx(a, b, c, d);
         }
     }
-}
-
-/// Crown description used to bend card normals outward and bake AO.
-#[derive(Clone, Copy)]
-pub(crate) struct Crown {
-    pub(crate) c: Vec3,
-    pub(crate) r: Vec3,
-}
-
-impl Crown {
-    fn radial(&self, p: Vec3) -> Vec3 {
-        ((p - self.c) / self.r).normalize_or(Vec3::Y)
-    }
-    fn ao(&self, p: Vec3) -> f32 {
-        let q = (p - self.c) / self.r;
-        let d = q.length().min(1.0);
-        let lower = ((q.y + 1.0) * 0.5).clamp(0.0, 1.0);
-        (0.3 + 0.55 * d + 0.2 * lower).min(1.0)
-    }
-    fn normal(&self, p: Vec3, geo: Vec3) -> Vec3 {
-        let rad = self.radial(p);
-        let g = if geo.dot(rad) < 0.0 { -geo } else { geo };
-        (g * 0.3 + rad * 0.7).normalize()
-    }
-}
-
-/// A flat card centred at `c` facing `facing`; its v axis (base -> tip) follows `up_hint`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn card(m: &mut Mesh, c: Vec3, facing: Vec3, up_hint: Vec3, w: f32, h: f32, cell_id: u32, tint: [f32; 3], wind: (f32, f32), crown: Option<&Crown>) {
-    let f = facing.normalize_or(Vec3::Z);
-    let mut up = up_hint - f * f.dot(up_hint);
-    if up.length_squared() < 1e-4 {
-        up = any_perp(f);
-    }
-    let up = up.normalize();
-    let side = up.cross(f);
-    let b = c - up * h * 0.5;
-    let t = c + up * h * 0.5;
-    let corners = [(b - side * w * 0.5, 0.0, 1.0, wind.0), (b + side * w * 0.5, 1.0, 1.0, wind.0), (t + side * w * 0.5, 1.0, 0.0, wind.1), (t - side * w * 0.5, 0.0, 0.0, wind.1)];
-    let base = m.vertices.len() as u32;
-    for (p, u, v, wd) in corners {
-        let (n, ao) = match crown {
-            Some(cr) => (cr.normal(p, f), cr.ao(p)),
-            None => (f, 1.0),
-        };
-        vtx(m, p, n, Vec2::new(u, v), tint, mat::FOLIAGE, cell_id as f32, wd, ao);
-    }
-    m.quad_idx(base, base + 1, base + 2, base + 3);
 }
 
 pub(crate) fn leaf_tint(rng: &mut Rng, v: f32) -> [f32; 3] {
@@ -1361,31 +1312,6 @@ fn geosphere(freq: usize) -> (Vec<Vec3>, Vec<[u32; 3]>) {
 const BASALT: [f32; 3] = [0.15, 0.14, 0.13];
 const STACK_ROCK: [f32; 3] = [0.24, 0.235, 0.22];
 
-/// Round shrub of cards on a dome (with a few stems).
-pub(crate) fn shrub(seed: u64, radius: f32, height: f32, cell_id: u32, cards: usize) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    let crown = Crown { c: Vec3::new(0.0, height * 0.4, 0.0), r: Vec3::new(radius, height * 0.6, radius) };
-    for k in 0..4 {
-        let a = k as f32 * 1.7 + rng.f();
-        let e = horiz(a) * radius * 0.5 + Vec3::Y * height * 0.7;
-        tube(&mut m, &[Vec3::ZERO, e], &[0.035, 0.012], 3, [0.3, 0.24, 0.18], bark::SMOOTH, &[0.0, 0.3], &[0.4, 0.6], 0.0, 0);
-    }
-    for k in 0..cards {
-        let y = 1.0 - 1.25 * (k as f32 + rng.f()) / cards as f32;
-        let rr = (1.0 - y.clamp(-1.0, 1.0).powi(2)).sqrt();
-        let a = k as f32 * 2.399_963 + rng.range(-0.2, 0.2);
-        let unit = Vec3::new(rr * a.cos(), y, rr * a.sin());
-        let mut c = crown.c + unit * crown.r * rng.range(0.55, 0.95);
-        let sz = radius * rng.range(0.85, 1.15);
-        c.y = c.y.max(sz * 0.4);
-        let facing = (unit + Vec3::new(rng.range(-0.4, 0.4), 0.3, rng.range(-0.4, 0.4))).normalize();
-        let up = (unit * 0.7 + Vec3::Y * 0.5).normalize();
-        card(&mut m, c, facing, up, sz, sz, cell_id, leaf_tint(&mut rng, 0.1), (0.3, 1.0), Some(&crown));
-    }
-    m
-}
-
 /// Crossed upright cards (grass tufts, beach grass, seagrass, big leaf plants), 2 segments each.
 pub(crate) fn tuft(seed: u64, n: usize, w: f32, h: f32, lean: f32, cell_id: u32, ao0: f32) -> Mesh {
     let mut rng = Rng::new(seed);
@@ -1440,29 +1366,6 @@ fn kelp(seed: u64, sections: usize) -> Mesh {
     m
 }
 
-/// Hanging vine curtain: anchored at the origin, hangs down (-Y) `h` metres,
-/// drifting slightly toward +Z (outward).
-fn vine_curtain(seed: u64, w: f32, h: f32) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    for k in 0..2 {
-        let off = Vec3::new(rng.range(-0.3, 0.3), 0.0, 0.25 + 0.35 * k as f32);
-        let segs = 3;
-        let (mut l, mut r, mut v, mut n, mut wd, mut ao) = (vec![], vec![], vec![], vec![], vec![], vec![]);
-        for j in 0..=segs {
-            let f = j as f32 / segs as f32;
-            let p = off + Vec3::new(0.0, -h * f, 0.4 * f * f);
-            l.push(p - Vec3::X * w * 0.5);
-            r.push(p + Vec3::X * w * 0.5);
-            v.push(f);
-            n.push((Vec3::Z + Vec3::Y * 0.3).normalize());
-            wd.push(f);
-            ao.push(0.75 - 0.15 * k as f32);
-        }
-        ribbon(&mut m, &l, &r, 0.0, 1.0, &v, &n, &wd, &ao, leaf_tint(&mut rng, 0.1), cell::VINE);
-    }
-    m
-}
 
 /// Boulder: a fractured block, unit size (radius ~1). A lumpy geosphere is
 /// split by `cuts` fracture planes (one optionally near-horizontal, for slabs),
@@ -1950,7 +1853,7 @@ fn make_prototypes(s: &mut Sets) {
     s.proto("seagrass_b", tuft(96, 3, 0.5, 0.55, 0.1, cell::SEAGRASS, 0.6), false);
     s.proto("kelp_a", kelp(97, 5), true);
     s.proto("kelp_b", kelp(98, 4), true);
-    s.proto("cliff_vines", vine_curtain(99, 4.0, 8.0), false);
+    s.tree("cliff_vines", crate::town_plants::cliff_vines(99, Vec2::new(4.0, 8.0)));
     s.proto("boulder_round", boulder(101, 5, Vec3::new(1.0, 0.85, 1.0), 7), true);
     s.proto("boulder_slab", boulder(102, 5, Vec3::new(1.35, 0.55, 1.0), 9), true);
     s.proto("boulder_block", boulder(103, 6, Vec3::new(0.9, 1.15, 0.95), 10), true);
@@ -2880,6 +2783,7 @@ fn sea_stack(m: &mut Mesh, base: Vec3, top: f32, rad: f32, seed: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_math::Quat;
 
     #[test]
     fn atlas_png() {

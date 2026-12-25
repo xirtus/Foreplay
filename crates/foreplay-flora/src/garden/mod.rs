@@ -8,6 +8,7 @@ mod mesh;
 mod banana;
 mod bloom;
 mod palm;
+pub mod spray;
 mod plant;
 mod small;
 mod style;

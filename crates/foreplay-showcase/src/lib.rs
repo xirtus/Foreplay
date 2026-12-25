@@ -36,6 +36,7 @@ pub mod rocktex;
 pub mod groundtex;
 pub mod grassfield;
 pub mod walltex;
+pub mod town_plants;
 pub mod townlife;
 pub mod rooftile;
 pub mod greek;

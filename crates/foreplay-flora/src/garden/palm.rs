@@ -180,7 +180,7 @@ fn crown(out: &mut LandMesh, rng: &mut Rng, f: &Fine, heart: Vec3, long: f32, ag
     }
 }
 
-fn nut(out: &mut LandMesh, at: Vec3, r: f32, tip: Vec3, c: Vec3, sides: usize) {
+pub(super) fn nut(out: &mut LandMesh, at: Vec3, r: f32, tip: Vec3, c: Vec3, sides: usize) {
     let turn = Quat::from_rotation_arc(Vec3::Y, tip);
     let first = out.vertices.len() as u32;
     let rows = sides / 2 + 1;
