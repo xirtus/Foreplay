@@ -1091,12 +1091,77 @@ fn glass_screen(q: vec3f) -> vec2f {
 // and the plinth, and faint smudges / water spots. Output is alpha-blended, so
 // the colour is solved so that the blend yields the refracted result while
 // keeping any glass layer already drawn behind.
+// Water of a fountain (riviera.rs). `kind`: 2 still water, 3 a falling strand, 4 the rings and
+// the foam where a strand falls in.
+fn fountain_water(i: GOut, v: vec3f, ff: bool) -> vec4f {
+    let p = i.world;
+    let t = g.cam_pos.w;
+    let own = i.color.r;
+    let dist = distance(p, g.cam_pos.xyz);
+    let suv = i.pos.xy * g.screen.zw;
+    let l = sun_dir();
+    let sun = sun_radiance();
+    let light = sun * 0.22 * max(l.y, 0.0) + sky_reflect(vec3f(0.0, 1.0, 0.0)) * 0.75;
+    if (i.aux > 3.5) {
+        let r = length(i.uv);
+        if (r > 1.0) { discard; }
+        let foam = smoothstep(0.42, 0.05, r + (vnoise(i.uv * 7.0 + vec2f(own * 40.0, t * 6.0)) - 0.5) * 0.5);
+        let ring = sin(r * 21.0 - t * 11.0 + own * 6.28) * smoothstep(1.0, 0.55, r) * smoothstep(0.1, 0.3, r);
+        let bright = max(ring, 0.0) * 0.16;
+        let a = clamp(foam * 0.62 + bright, 0.0, 0.8);
+        return vec4f(light * 0.92 * a, a);
+    }
+    if (i.aux > 2.5) {
+        // breaks up into beads and threads as it falls
+        let down = i.uv.y - t * 2.6;
+        let thread = vnoise(vec2f(i.uv.x * 5.0 + own * 30.0, down * 9.0));
+        let beads = vnoise(vec2f(own * 50.0, down * 26.0));
+        let broken = smoothstep(0.25, 1.4, i.uv.y);
+        let n = normalize(i.normal);
+        let edge = 1.0 - abs(dot(n, v));
+        var a = 0.16 + 0.42 * smoothstep(0.45, 0.85, thread) + 0.30 * edge * edge;
+        a *= mix(1.0, smoothstep(0.28, 0.62, beads), broken * 0.75);
+        let r = reflect(-v, n);
+        let glint = pow(max(dot(r, l), 0.0), 60.0);
+        let c = light * 0.95 + sky_reflect(r) * 0.20;
+        a = clamp(a, 0.0, 0.85);
+        return vec4f(c * a + sun * glint * 0.35, a);
+    }
+    // two trains of ripples and the shiver from the strands
+    let near = 1.0 - smoothstep(12.0, 45.0, dist);
+    let e = 0.02;
+    let q = p.xz;
+    let h = vec3f(ripples(q, t), ripples(q + vec2f(e, 0.0), t), ripples(q + vec2f(0.0, e), t));
+    let n = normalize(vec3f((h.x - h.y) / e * 0.020 * near, 1.0, (h.x - h.z) / e * 0.020 * near));
+    let F = fresnel(clamp(dot(n, v), 0.0, 1.0), vec3f(0.02)).x;
+    let r = reflect(-v, n);
+    var off = -n.xz * 0.045 * near / max(dist * 0.35, 1.0);
+    if (textureSampleLevel(t_scene_depth, s_clamp, suv + off, 0) > i.pos.z) { off = vec2f(0.0); }
+    let behind = textureSampleLevel(t_scene, s_clamp, suv, 0.0).rgb;
+    let under = textureSampleLevel(t_scene, s_clamp, suv + off, 0.0).rgb;
+    let net = pow(clamp(1.0 - abs(h.x - 0.5) * 3.2, 0.0, 1.0), 5.0) * near;
+    let glint = pow(max(dot(r, l), 0.0), 700.0) * 14.0;
+    let want = under * vec3f(0.72, 0.90, 0.93) * (0.92 + 0.45 * net) * (1.0 - F) + sky_reflect(vec3f(r.x, max(r.y, 0.03), r.z)) * F + sun * glint * 0.4;
+    let a = clamp(F + 0.35, 0.0, 0.95);
+    return vec4f(want - behind * (1.0 - a), a);
+}
+
+fn ripples(q: vec2f, t: f32) -> f32 {
+    let a = vnoise(q * 7.0 + vec2f(t * 0.9, t * 0.5));
+    let b = vnoise(q * 12.0 - vec2f(t * 0.7, t * 1.3));
+    let c = vnoise(q * 25.0 + vec2f(-t * 2.1, t * 1.7));
+    return a * 0.48 + b * 0.34 + c * 0.18;
+}
+
 @fragment
 fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
     if (!ff) { n = -n; }
+    if (i.aux > 1.5) {
+        return fountain_water(i, v, ff);
+    }
     let cosv = clamp(abs(dot(n, v)), 0.0, 1.0);
     let F = fresnel(cosv, vec3f(0.045)).x;
     let r = reflect(-v, n);

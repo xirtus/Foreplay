@@ -9,10 +9,15 @@ mod batray_inside;
 mod beast;
 mod bee;
 mod bee_inside;
+mod bony;
+mod bony_inside;
 mod butterfly_inside;
 mod camel;
 mod condor;
 mod condor_inside;
+mod tide;
+mod decapod;
+mod decapod_inside;
 mod crow;
 mod crow_inside;
 mod dolphin;
@@ -363,6 +368,15 @@ fn main() {
     let h = w * 3 / 4;
     if let Some(kind) = seabird::called(&what) {
         return seabird::picture(&out, &what, kind, (w, h), rays);
+    }
+    if let Some(kind) = tide::called(&what) {
+        return tide::picture(&out, &what, kind, (w, h), rays);
+    }
+    if let Some(plan) = decapod::called(&what) {
+        return decapod::picture(&out, &what, plan, (w, h), rays);
+    }
+    if let Some(plan) = bony::called(&what) {
+        return bony::picture(&out, &what, plan, (w, h), rays);
     }
     if what.starts_with("camel") {
         return desert(&out, &what, (w, h), rays);

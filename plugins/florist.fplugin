@@ -1,0 +1,51 @@
+{
+  "id": "florist",
+  "name": "Florist (place anything)",
+  "category": "world",
+  "summary": "The tool for placing everything we build: about 195 kinds (trees, plants, sea plants, corals, rocks, houses, landmarks, animals, roads, walls, hills) on one shelf with pictures. Pick a card, paint it on TerrainForge land, change it with sliders and colours while you look, swap it for another, undo, save. Things make room for each other, roads carve the land and houses stand level. A tab in the editor, a window of its own, and a library a game uses to grow the same saved file.",
+  "status": "experimental",
+  "crate": "foreplay-florist",
+  "paths": [
+    "crates/foreplay-florist",
+    "crates/foreplay-editor/src/tabs/florist.rs"
+  ],
+  "entry": [
+    "stock::shelf",
+    "tool::Tool",
+    "world::Grower",
+    "look::Painter",
+    "map::Map"
+  ],
+  "used_by": [
+    "crates/foreplay-editor/src/tabs/florist.rs"
+  ],
+  "controls": {
+    "paint": "left drag",
+    "look around": "right drag",
+    "zoom": "wheel",
+    "move": "W A S D",
+    "undo": "Ctrl+Z",
+    "redo": "Ctrl+Shift+Z"
+  },
+  "depends": [
+    "bouquet",
+    "terrain",
+    "flora",
+    "homestead",
+    "polyamour",
+    "fauna"
+  ],
+  "tags": [
+    "sandbox",
+    "procedural",
+    "placement",
+    "level-design",
+    "tool"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/design/florist.md"
+  ],
+  "repo": "",
+  "notes": "Run: cargo run --release -p foreplay-florist --features app. After adding kinds, redraw their cards with --cards DIR and copy cards.jpg and cards.txt into assets/."
+}

@@ -9,6 +9,7 @@ description = "Godot-parity dockable game editor (egui + egui_dock over hardware
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
+foreplay-florist = { path = "../foreplay-florist", features = ["tool"] }
 foreplay-flora = { path = "../foreplay-flora" }
 foreplay-platform = { path = "../foreplay-platform" }
 foreplay-render = { path = "../foreplay-render" }

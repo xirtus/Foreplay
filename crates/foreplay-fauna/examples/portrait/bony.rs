@@ -1,0 +1,624 @@
+//! Bony fishes, all from [`foreplay_fauna::bony`]. Views of each kind: `NAME`,
+//! `NAME-side`, `NAME-head`, `NAME-face` (from ahead), `NAME-back`,
+//! `NAME-eye`, `NAME-school` and `NAME-tail`; without its skin `NAME-muscles`,
+//! `NAME-inside` and `NAME-skull`.
+
+use crate::eye;
+use crate::garibaldi::ripple;
+use crate::hummingbird_inside::{BONE, SOFT, look};
+use crate::macaw::tube;
+use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
+use crate::{bony_inside, corner, garibaldi, salmon, save, sheet, smooth};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::bony::{Hide, Plan, Seat, Texel, soft_noise};
+use std::f32::consts::PI;
+
+const SKIN: u16 = 1000;
+const FIN: u16 = 1001;
+const GUM: u16 = 1002;
+const TOOTH: u16 = 1003;
+const FAT: u16 = 1004;
+
+/// The plan and the view of a name such as `trout-head`.
+pub fn called(what: &str) -> Option<&'static Plan> {
+    foreplay_fauna::bony::called(what.split('-').next()?)
+}
+
+/// The skin laid out flat, so that every ray finds it at once.
+struct Map {
+    size: [usize; 2],
+    /// What part of the fish it shows: from where to where, along it and
+    /// round it.
+    part: [f32; 4],
+    cells: Vec<Texel>,
+}
+
+impl Map {
+    fn new(hide: &Hide, part: [f32; 4], size: [usize; 2]) -> Self {
+        let mut cells = vec![Texel::default(); size[0] * size[1]];
+        let threads = std::thread::available_parallelism().map_or(4, usize::from);
+        let next = std::sync::Mutex::new(cells.chunks_mut(size[0]).enumerate());
+        let fine = 0.7 * (part[1] - part[0]) / size[0] as f32;
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    loop {
+                        let row = next.lock().expect("no row failed").next();
+                        let Some((j, row)) = row else { break };
+                        let a = part[2] + (part[3] - part[2]) * (j as f32 + 0.5) / size[1] as f32;
+                        for (i, t) in row.iter_mut().enumerate() {
+                            let x =
+                                part[0] + (part[1] - part[0]) * (i as f32 + 0.5) / size[0] as f32;
+                            *t = hide.texel(x, a, fine);
+                        }
+                    }
+                });
+            }
+        });
+        Self { size, part, cells }
+    }
+
+    fn at(&self, x: f32, a: f32) -> Option<Texel> {
+        let [x0, x1, a0, a1] = self.part;
+        let (u, v) = ((x - x0) / (x1 - x0), (a - a0) / (a1 - a0));
+        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+            return None;
+        }
+        let f = vec2(u * self.size[0] as f32, v * self.size[1] as f32) - 0.5;
+        let f = f.clamp(
+            Vec2::ZERO,
+            vec2(self.size[0] as f32 - 1.001, self.size[1] as f32 - 1.001),
+        );
+        let (i, j) = (f.x as usize, f.y as usize);
+        let t = f - f.floor();
+        let at = |i: usize, j: usize| &self.cells[j * self.size[0] + i];
+        let four = [
+            (at(i, j), (1.0 - t.x) * (1.0 - t.y)),
+            (at(i + 1, j), t.x * (1.0 - t.y)),
+            (at(i, j + 1), (1.0 - t.x) * t.y),
+            (at(i + 1, j + 1), t.x * t.y),
+        ];
+        let mut sum = Texel::default();
+        for (c, w) in four {
+            sum.colour += c.colour * w;
+            sum.silver += c.silver * w;
+            sum.play += c.play * w;
+            sum.rough += c.rough * w;
+            sum.slope += c.slope * w;
+        }
+        Some(sum)
+    }
+}
+
+/// How one of them is bent and where it is.
+#[derive(Clone, Copy)]
+struct Stand {
+    at: Vec3,
+    turn: Quat,
+    size: f32,
+    /// How far its tail swings to its left, and where in its beat it is.
+    swing: f32,
+    beat: f32,
+    /// How it goes in curves down its whole length, if it is an eel.
+    coils: f32,
+}
+
+impl Stand {
+    fn put(&self, p: Vec3) -> Vec3 {
+        // The wave runs down the spine.
+        let side = |x: f32| {
+            if self.coils > 0.0 {
+                let grown = 0.045 + 0.060 * x;
+                return self.coils * grown * (self.beat + 9.5 * x).sin();
+            }
+            let t = (x - 0.28).max(0.0);
+            self.swing * (t * t * 1.5 * (self.beat + 2.6 * t).cos())
+                + 0.06 * self.swing * (0.28 - x).max(0.0)
+        };
+        let e = 0.005;
+        let z = side(p.x);
+        let dz = (side(p.x + e) - side(p.x - e)) / (2.0 * e);
+        let q = vec3(
+            p.x - dz * p.z / (1.0 + dz * dz).sqrt(),
+            p.y + if self.coils > 0.0 {
+                0.45 * side(p.x + 0.12)
+            } else {
+                0.0
+            },
+            z + p.z / (1.0 + dz * dz).sqrt(),
+        );
+        self.at + self.turn * (q - vec3(0.45, 0.0, 0.0)) * self.size
+    }
+
+    fn way(&self, p: Vec3, d: Vec3) -> Vec3 {
+        let e = 0.002;
+        (self.put(p + d * e) - self.put(p - d * e)).normalize_or(d)
+    }
+}
+
+/// One fish; `fine` is 1 for the net of a portrait. Without its skin it shows
+/// its muscles, or with its left side opened what lies within.
+fn build(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32, opened: Option<bool>) {
+    match opened {
+        Some(deep) => bony_inside::build(tris, hide, &|p| st.put(p), deep),
+        None => outside(tris, hide, st, fine),
+    }
+    rest(tris, hide, st, fine);
+}
+
+/// Its skin, its mouth and its teeth.
+fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
+    let many = |n: f32| ((n * fine) as usize).max(6);
+    for side in [1.0f32, -1.0] {
+        for upper in [true, false] {
+            let from = hide.front(upper);
+            let x = |u: f32| from + (1.02 - from) * u.powf(1.5);
+            let a = |x: f32, v: f32| {
+                let s = hide.split(x);
+                let v = v.powf(1.35);
+                if upper {
+                    s + (1.0 - s) * v
+                } else {
+                    s * (1.0 - v)
+                }
+            };
+            let at = |u: f32, v: f32| {
+                let x = x(u);
+                st.put(hide.skin(x, a(x, v), side, upper))
+            };
+            let (nu, nv) = (many(1300.0), many(420.0));
+            let grid: Vec<Vec3> = (0..=nv)
+                .flat_map(|j| (0..=nu).map(move |i| (i, j)))
+                .map(|(i, j)| at(i as f32 / nu as f32, j as f32 / nv as f32))
+                .collect();
+            let way = if upper { 1.0 } else { -1.0 };
+            sheet(tris, SKIN, nu, nv, |u, v| {
+                let (i, j) = (
+                    (u * nu as f32).round() as usize,
+                    (v * nv as f32).round() as usize,
+                );
+                let g = |i: usize, j: usize| grid[j * (nu + 1) + i];
+                let du = g((i + 1).min(nu), j) - g(i.saturating_sub(1), j);
+                let dv = g(i, (j + 1).min(nv)) - g(i, j.saturating_sub(1));
+                let hint = st.turn * vec3(0.0, a(x(u), v) - 0.5, side * 0.3);
+                let n = (du.cross(dv) * side * way).normalize_or(hint);
+                let mut c = corner(g(i, j), n, du.normalize_or(Vec3::X));
+                // Right ones are told apart by where they lie on the map.
+                c.uv = vec2(x(u) + if side < 0.0 { 10.0 } else { 0.0 }, a(x(u), v));
+                c
+            });
+            if fine < 0.12 {
+                continue;
+            }
+            let inner = |u: f32, v: f32| st.put(hide.inner(u, v, side, upper).0);
+            sheet(tris, GUM, many(120.0), many(70.0), |u, v| {
+                let n = crate::bent(inner, u.clamp(0.004, 0.996), v.clamp(0.004, 0.99));
+                let down = st.turn * if upper { Vec3::NEG_Y } else { Vec3::Y };
+                let n = if n.dot(down) < 0.0 { -n } else { n };
+                corner(inner(u, v), n, hide.inner(u, v, side, upper).1)
+            });
+        }
+    }
+    for rod in hide.rods() {
+        let start = tris.len();
+        let (rows, across) = if fine < 0.12 { (6, 5) } else { (28, 14) };
+        let sword = rod.thick > 0.01;
+        tube(
+            tris,
+            TOOTH,
+            &rod.way.map(|p| st.put(p)),
+            |t| rod.thick * st.size * (1.04 - t).max(0.0).powf(if sword { 0.85 } else { 0.7 }),
+            rows,
+            across,
+        );
+        for t in &mut tris[start..] {
+            for c in &mut t.c {
+                c.colour = rod.colour;
+            }
+        }
+    }
+    if fine >= 0.12 {
+        let start = tris.len();
+        for (way, thick) in hide.teeth() {
+            tube(
+                tris,
+                TOOTH,
+                &way.map(|p| st.put(p)),
+                |t| thick * st.size * (1.02 - t).max(0.0).powf(0.7),
+                10,
+                12,
+            );
+        }
+        for t in &mut tris[start..] {
+            for c in &mut t.c {
+                c.colour = vec3(0.66, 0.63, 0.55);
+            }
+        }
+    }
+}
+
+/// Its beak, fins and eyes.
+fn rest(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
+    let plan = hide.plan;
+    let many = |n: f32| ((n * fine) as usize).max(6);
+    for side in [1.0f32, -1.0] {
+        for upper in [true, false] {
+            if hide.beak(0.0, 0.0, side, upper).is_some() {
+                let beak =
+                    |u: f32, v: f32| st.put(hide.beak(u, v, side, upper).expect("it has a beak"));
+                sheet(tris, TOOTH, many(150.0), many(60.0), |u, v| {
+                    let n = crate::bent(beak, u.clamp(0.005, 0.99), v.clamp(0.005, 0.99));
+                    let hint = st.turn * vec3(-0.6, 0.0, side);
+                    let mut c = corner(
+                        beak(u, v),
+                        if n.dot(hint) < 0.0 { -n } else { n },
+                        vec3(0.62, 0.60, 0.50),
+                    );
+                    c.uv = vec2(u, v);
+                    c
+                });
+            }
+        }
+    }
+    for f in plan.fins {
+        let sides: &[f32] = if f.paired() { &[1.0, -1.0] } else { &[1.0] };
+        let fat = f.rays < 1.0;
+        for &side in sides {
+            let at = |u: f32, v: f32| {
+                let (p, ray) = f.at(plan, u, v, side);
+                (st.put(p), if fat { 0.0 } else { ray })
+            };
+            let nu = if fat { 60.0 } else { f.rays * 46.0 };
+            let (nu, nv) = (many(nu), many(130.0));
+            sheet(tris, if fat { FAT } else { FIN }, nu, nv, |u, v| {
+                let e = 0.3 / nu as f32;
+                let du = at((u + e).min(1.0), v).0 - at((u - e).max(0.0), v).0;
+                let g = 0.004;
+                let dv = at(u, (v + g).min(1.0)).0 - at(u, (v - g).max(0.0)).0;
+                let (p, ray) = at(u, v);
+                let film = (f.dye)(u, v, ray);
+                let mut c = corner(p, du.cross(dv).normalize_or(Vec3::Z), film.colour);
+                c.uv = vec2(film.clear, ray);
+                c
+            });
+        }
+    }
+    if let Some(f) = plan.finlets {
+        for [a, b, tip] in hide.finlets() {
+            let n = st.turn * Vec3::Z;
+            let c = |p: Vec3| {
+                let mut c = corner(st.put(p), n, f.colour);
+                c.uv = vec2(0.2, 0.0);
+                c
+            };
+            let mid = a.lerp(tip, 0.6) + (a.lerp(b, 0.2) - a) * -0.6;
+            tris.push(Tri {
+                c: [c(a), c(b), c(mid)],
+                kind: FIN,
+            });
+            tris.push(Tri {
+                c: [c(mid), c(b), c(tip)],
+                kind: FIN,
+            });
+        }
+    }
+    for (at, gaze, r) in hide.eyes() {
+        eye::set(
+            tris,
+            plan.eye.kind,
+            st.put(at),
+            [st.way(at, gaze), st.way(at, Vec3::NEG_X)],
+            [r * st.size, plan.eye.open * st.size],
+            |p| p,
+        );
+    }
+}
+
+/// Where a kind is at home.
+#[derive(Clone, Copy, PartialEq)]
+enum Home {
+    River,
+    Reef,
+    Blue,
+}
+
+fn home(plan: &Plan) -> Home {
+    match plan.name {
+        "trout" | "kingsalmon" | "piranha" => Home::River,
+        "tuna" | "roosterfish" | "dorado" | "sardine" | "greenjack" | "sunfish" | "marlin" => {
+            Home::Blue
+        }
+        _ => Home::Reef,
+    }
+}
+
+pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let hide = Hide::new(plan);
+    let view = what.split_once('-').map_or("", |v| v.1);
+    let home = home(plan);
+    let opened = match view {
+        "muscles" => Some(false),
+        "inside" | "skull" => Some(true),
+        _ => None,
+    };
+    let close = matches!(view, "head" | "face");
+    // A sketch needs less.
+    let fine = if w < 1100 { 0.5 } else { 1.0 };
+    let cut = |n: f32| (n * fine) as usize;
+    let map = Map::new(&hide, [0.0, 1.02, 0.0, 1.0], [cut(4096.0), cut(1800.0)]);
+    // The face again, much finer.
+    let face = close.then(|| {
+        let to = plan.cover[4][0] * 1.35;
+        Map::new(&hide, [0.0, to, 0.0, 1.0], [cut(4096.0), cut(3600.0)])
+    });
+    println!("skin {:.1} s", start.elapsed().as_secs_f32());
+    let mut tris = Vec::new();
+    let mut rng = Rng(3);
+    let me = Stand {
+        at: Vec3::ZERO,
+        turn: Quat::IDENTITY,
+        size: 1.0,
+        swing: if close || view == "side" || opened.is_some() {
+            0.0
+        } else {
+            0.20
+        },
+        beat: 0.0,
+        coils: 0.0,
+    };
+    let coils = if plan.stroke.lag > 1.0 && me.swing > 0.0 {
+        1.0
+    } else {
+        0.0
+    };
+    let me = Stand { coils, ..me };
+    build(
+        &mut tris,
+        &hide,
+        &me,
+        if close { 1.25 } else { 1.0 } * (0.25 + 0.75 * fine),
+        opened,
+    );
+    if view.is_empty() || view == "school" {
+        // A moray keeps to itself.
+        let many = if coils > 0.0 {
+            0
+        } else if view.is_empty() {
+            4
+        } else {
+            26
+        };
+        for i in 0..many {
+            let r = |rng: &mut Rng| rng.next() * 2.0 - 1.0;
+            let near = if view.is_empty() { 1.0 } else { 0.8 };
+            let at = vec3(
+                1.7 * r(&mut rng),
+                0.05 + 0.42 * r(&mut rng),
+                -near - 2.6 * rng.next(),
+            );
+            let turn = Quat::from_rotation_y(0.22 * r(&mut rng))
+                * Quat::from_rotation_z(0.08 * r(&mut rng));
+            let st = Stand {
+                at,
+                turn,
+                size: 0.9 + 0.2 * rng.next(),
+                swing: 0.22 * r(&mut rng),
+                beat: 3.0 * rng.next() + i as f32,
+                coils,
+            };
+            build(&mut tris, &hide, &st, 0.20 * (0.4 + 0.6 * fine), None);
+        }
+    }
+    let floor = tris.len();
+    match home {
+        Home::River => salmon::bed(&mut tris, &mut rng),
+        Home::Reef => garibaldi::reef(&mut tris, &mut rng),
+        Home::Blue => {}
+    }
+    // The ground lies a little under the fish.
+    for t in &mut tris[floor..] {
+        for c in &mut t.c {
+            c.p += if home == Home::Reef {
+                vec3(-0.45, 0.34, 0.0)
+            } else {
+                vec3(-0.45, 0.10, 0.0)
+            };
+        }
+    }
+    println!("{} triangles", tris.len());
+    let e = plan.eye.at;
+    let low = plan.belly[8][1];
+    let mid = |x: f32, y: f32| vec3(x - 0.45, y, 0.0);
+    // Room for the whole of it, with its fins.
+    let (mut lo, mut hi) = (vec2(-plan.dress.bill[0], 0.0), vec2(1.0, 0.0));
+    for i in 0..=20 {
+        let x = i as f32 / 20.0;
+        lo.y = lo.y.min(plan.belly_at(x));
+        hi.y = hi.y.max(plan.back_at(x));
+    }
+    for f in plan
+        .fins
+        .iter()
+        .filter(|f| !matches!(f.seat, Seat::Breast { .. }))
+    {
+        for p in f.rim {
+            lo = lo.min(Vec2::from(*p));
+            hi = hi.max(Vec2::from(*p));
+        }
+    }
+    let whole = (0.275 * (hi.x - lo.x)).max(0.62 * (hi.y - lo.y) * 0.75);
+    let heart = 0.5 * (lo + hi);
+    let (from, to, wide) = match view {
+        "side" | "muscles" | "inside" => (vec3(0.0, 0.0, 3.0), mid(heart.x, heart.y), whole),
+        "head" | "skull" => (
+            vec3(-0.55, 0.06, 1.5),
+            mid(plan.cover[4][0] * 0.56, 0.5 * (e.y + low * 0.35)),
+            plan.cover[4][0] * 0.66,
+        ),
+        "face" => (
+            vec3(-1.5, 0.12, 0.42),
+            mid(0.05, 0.4 * e.y),
+            plan.cover[4][0] * 0.62,
+        ),
+        "back" => (vec3(-1.0, 1.6, 1.3), mid(0.52, 0.02), 0.38),
+        "tail" => (vec3(0.6, 0.3, 1.8), mid(0.98, 0.0), 0.24),
+        "" if coils > 0.0 => (vec3(-1.45, 0.95, 1.9), mid(0.40, 0.0), 0.225),
+        _ => (
+            vec3(-1.15, 0.18, 2.5),
+            mid(heart.x - 0.03, heart.y),
+            1.06 * whole,
+        ),
+    };
+    let (up, level, down) = match home {
+        Home::River => (
+            vec3(0.62, 0.95, 0.88) * 1.5,
+            vec3(0.10, 0.25, 0.22),
+            vec3(0.080, 0.085, 0.060),
+        ),
+        Home::Reef => (
+            vec3(0.45, 0.95, 1.10) * 1.0,
+            vec3(0.08, 0.27, 0.34),
+            vec3(0.085, 0.110, 0.105),
+        ),
+        Home::Blue => (
+            vec3(0.42, 0.84, 1.10) * 1.2,
+            vec3(0.045, 0.20, 0.42),
+            vec3(0.022, 0.095, 0.210),
+        ),
+    };
+    // Silver shows what is round it: a bright window over it, broken by the
+    // waves, and dim water beside.
+    let sky = |d: Vec3| {
+        let wave = soft_noise(vec2(d.x, d.z) / (d.y.abs() + 0.25) * 2.4);
+        let k = d.y + 0.10 * wave;
+        if k > 0.0 {
+            level.lerp(up, smooth(0.10, 0.80, k)) * (1.0 + 0.30 * wave * smooth(0.2, 0.7, k))
+        } else {
+            level.lerp(down, smooth(0.0, -0.6, k))
+        }
+    };
+    let backdrop = |d: Vec3| {
+        let k = smooth(
+            -0.35,
+            0.30,
+            d.y + 0.03 * soft_noise(vec2(d.x * 3.0, d.y * 2.0)),
+        );
+        match home {
+            Home::River => vec3(0.020, 0.075, 0.066).lerp(vec3(0.090, 0.235, 0.200), k),
+            Home::Reef => vec3(0.008, 0.075, 0.105).lerp(vec3(0.035, 0.250, 0.330), k),
+            Home::Blue => vec3(0.002, 0.026, 0.105).lerp(vec3(0.018, 0.180, 0.420), k),
+        }
+    };
+    let weed = if home == Home::Reef {
+        garibaldi::WEED
+    } else {
+        salmon::WEED
+    };
+    let eye = to + from;
+    let near = from.length();
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
+        // Bright nets that waves throw down through the water.
+        let light = 0.80 + 0.55 * ripple(c.p) * smooth(-0.2, 0.7, c.n.y);
+        let plain = |colour: Vec3, rough: f32, gloss: f32| Matter {
+            colour,
+            through: Vec3::ZERO,
+            rough,
+            gloss,
+            n: c.n,
+            film: Vec2::ZERO,
+        };
+        let mut m = match k {
+            SKIN => {
+                let right = c.uv.x > 5.0;
+                let (x, a) = (c.uv.x - if right { 10.0 } else { 0.0 }, c.uv.y);
+                let t = face
+                    .as_ref()
+                    .and_then(|m| m.at(x, a))
+                    .or_else(|| map.at(x, a))
+                    .unwrap_or_default();
+                let along = (c.colour - c.n * c.colour.dot(c.n)).normalize_or(Vec3::X);
+                let up = along.cross(c.n) * if right { 1.0 } else { -1.0 };
+                let slope = t.slope.clamp_length_max(1.2);
+                let n = (c.n - along * slope.x - up * slope.y).normalize();
+                Matter {
+                    n,
+                    film: vec2(t.play, -t.silver),
+                    ..plain(t.colour * light, t.rough, 0.022)
+                }
+            }
+            FIN => Matter {
+                through: c.colour * c.uv.x * 1.5 * light,
+                ..plain(c.colour * (1.0 - 0.6 * c.uv.x) * light, 0.36, 0.022)
+            },
+            FAT => Matter {
+                through: c.colour * c.uv.x,
+                ..plain(c.colour * light, 0.38, 0.022)
+            },
+            BONE..=SOFT => {
+                let mm = Corner {
+                    p: c.p * 500.0,
+                    uv: vec2(c.uv.x, c.uv.y * 1000.0),
+                    ..*c
+                };
+                let (colour, rough, gloss, n) = look(k, &mm);
+                Matter {
+                    n,
+                    ..plain(colour, rough, gloss)
+                }
+            }
+            GUM => plain(c.colour, 0.30, 0.025),
+            TOOTH => plain(c.colour * light, 0.22, 0.035),
+            _ if k == weed => Matter {
+                through: c.colour * 0.55,
+                ..plain(c.colour * light, 0.45, 0.022)
+            },
+            _ => {
+                let lit = 0.65 + 0.9 * ripple(c.p) * smooth(0.0, 0.8, c.n.y);
+                plain(c.colour * lit, 0.70, 0.022)
+            }
+        };
+        let far = (c.p.distance(eye) - near - 0.25).max(0.0);
+        if fine > 0.0 && far > 0.0 {
+            let murk = 1.0 - (-0.34 * far).exp();
+            m.colour = m
+                .colour
+                .lerp(backdrop((c.p - eye).normalize()) * 0.55, murk);
+            m.film.y *= 1.0 - murk;
+            m.through *= 1.0 - murk;
+        }
+        Some(m)
+    };
+    let sun = match home {
+        Home::River => (
+            vec3(-0.35, 0.85, 0.52),
+            vec3(3.2, 3.2, 2.7) * PI * 0.50,
+            0.05,
+        ),
+        Home::Reef => (
+            vec3(-0.35, 0.82, 0.60),
+            vec3(3.0, 3.1, 2.9) * PI * 0.40,
+            0.05,
+        ),
+        Home::Blue => (
+            vec3(-0.30, 0.86, 0.50),
+            vec3(2.7, 3.0, 3.1) * PI * 0.46,
+            0.07,
+        ),
+    };
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view: wide,
+        open: match view {
+            "head" | "face" | "skull" => 0.006,
+            "side" | "muscles" | "inside" => 0.0,
+            _ => 0.012,
+        },
+        focus: near - if view == "face" { 0.02 } else { 0.05 },
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.78);
+}

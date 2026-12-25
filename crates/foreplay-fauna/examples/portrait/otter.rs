@@ -216,31 +216,36 @@ fn clothe(
 fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Coat, rng: &mut Rng) {
     let lie = coat.lie - n * coat.lie.dot(n);
     let lie = lie.normalize_or(n.any_orthonormal_vector());
-    let size = coat.lock.max(0.002);
+    let size = coat.lock.max(0.0014) * 0.70;
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
-    // Locks are longer than wide.
+    // Locks are long and narrow, and run with the fur.
     let cell = (root / size).floor();
-    for k in 0..27 {
-        let c = cell + vec3((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - 1.0;
+    for k in 0..125 {
+        let c = cell + vec3((k % 5) as f32, (k / 5 % 5) as f32, (k / 25) as f32) - 2.0;
         let at = (c + vec3(hash(c), hash(c + 71.0), hash(c - 53.0))) * size;
         let d = at - root;
-        let d = d - n * d.dot(n);
-        let far = d.length_squared() - 0.55 * d.dot(lie).powi(2) + 0.4 * (at - root).dot(n).powi(2);
+        let (up, on) = (d.dot(n), d.dot(lie));
+        let far = d.length_squared() - 0.92 * on * on - 0.6 * up * up;
         if far < lock.0 {
             lock = (far, at, hash(c + 13.0));
         }
     }
     let to = lock.1 - root;
-    let to = to - n * to.dot(n);
-    let wild = flow(root * 55.0) * 0.28 + flow(lock.1 * 390.0) * (0.22 + 0.30 * coat.wet);
+    let to = to - n * to.dot(n) - lie * to.dot(lie);
+    let wild = flow(root * 14.0) * 0.40
+        + flow(root * 55.0) * 0.16
+        + flow(lock.1 * 390.0) * (0.12 + 0.10 * coat.wet);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     let way = (lie + wild + own * (0.45 - 0.33 * coat.wet)).normalize();
     let way = (way - n * way.dot(n)).normalize_or(lie);
     let lift = 0.62 - 0.20 * coat.wet
-        + 0.35 * lock.2 * coat.wet
+        + 0.18 * lock.2 * coat.wet
         + 0.22 * rng.next() * (1.0 - 0.7 * coat.wet);
     let start = (way + n * lift).normalize();
-    let long = coat.long * (0.80 + 0.40 * lock.2) * (0.62 + 0.38 * rng.next().sqrt());
+    let long = coat.long
+        * (1.0 + 0.45 * coat.wet)
+        * (0.80 + 0.40 * lock.2)
+        * (0.62 + 0.38 * rng.next().sqrt());
     let pull = 0.30 + 0.62 * coat.wet;
     let down = Vec3::NEG_Y * 0.14 - n * 0.30;
     let at = |t: f32| root + (start * t + down * t * t) * long + to * pull * t.powf(0.75);

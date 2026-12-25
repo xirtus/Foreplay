@@ -1996,6 +1996,7 @@ dependencies = [
  "foreplay-export",
  "foreplay-face-studio",
  "foreplay-flora",
+ "foreplay-florist",
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-harness",
@@ -2128,6 +2129,35 @@ dependencies = [
  "naga",
  "parry3d",
  "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "foreplay-florist"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "foreplay-bouquet",
+ "foreplay-fauna",
+ "foreplay-flora",
+ "foreplay-homestead",
+ "foreplay-polyamour",
+ "foreplay-quarry",
+ "foreplay-reef",
+ "foreplay-riviera",
+ "foreplay-seaflora",
+ "foreplay-soil",
+ "foreplay-terrain",
+ "foreplay-tessera-scatter",
+ "image",
+ "pollster",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]
@@ -2659,10 +2689,22 @@ dependencies = [
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
  "neptune 0.4.0",
  "pollster",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "wgpu",
+]
+
+[[package]]
+name = "foreplay-riviera"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-bouquet",
+ "foreplay-polyamour",
+ "image",
+ "rayon",
 ]
 
 [[package]]
@@ -2752,6 +2794,7 @@ dependencies = [
  "foreplay-ai",
  "foreplay-assets",
  "foreplay-audio",
+ "foreplay-bouquet",
  "foreplay-caves",
  "foreplay-core",
  "foreplay-crumple",
@@ -2766,6 +2809,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-rail",
  "foreplay-render",
+ "foreplay-riviera",
  "foreplay-rpg",
  "foreplay-skate",
  "foreplay-skin",

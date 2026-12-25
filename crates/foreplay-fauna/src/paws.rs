@@ -1,7 +1,7 @@
 //! What animals with paws share: a sheet of measurements that becomes a
 //! [`Plan`], and toes, claws and whiskers.
 
-use crate::coat::Skin;
+use crate::coat::{Skin, smooth};
 use crate::flesh::{Body, Vertex, lie};
 use crate::muscle::surface;
 use crate::plan::{Flesh, Gait, Limb, Plan, bone, dice, mirror};
@@ -172,8 +172,14 @@ impl Plan {
                 surface(&skull, from, Vec3::X * round.sin() + ahead * round.cos())
             })
             .collect();
-        for w in lip.windows(2) {
-            carve(w[0], w[1], deep, deep);
+        for (i, w) in lip.windows(2).enumerate() {
+            let out = ((i as f32 - 13.5) / 14.0).abs();
+            let thin = if s.sight == AnimalEye::Wolf {
+                1.0 - 0.72 * smooth(0.55, 1.0, out)
+            } else {
+                1.0
+            };
+            carve(w[0], w[1], deep * thin, deep);
         }
         let mut plan = Self {
             name: s.name,
