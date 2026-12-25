@@ -682,7 +682,7 @@ impl Look {
             b.prepare(card, &mut enc, &shot, size, lit);
         }
         if let Some(c) = &self.clock {
-            c.wait("blood", (&self.device, &self.queue), &mut enc);
+            c.wait("uploads and blood", (&self.device, &self.queue), &mut enc);
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("deep shade"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("deep shade")), depth_stencil_attachment: depth(&reef.shade, true), ..Default::default() });

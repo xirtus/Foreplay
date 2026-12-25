@@ -188,7 +188,7 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
         look.clock = Some(Clock::new(&look.device, &look.queue));
         let mut all = Vec::new();
         let mut own = [0.0f32; 2];
-        let mut parts: Vec<(&str, f32)> = Vec::new();
+        let mut parts: Vec<(&str, Vec<f32>)> = Vec::new();
         for _ in 0..frames as usize {
             let t0 = Instant::now();
             d.step(&hands, &Buttons::default());
@@ -200,10 +200,17 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
             own[1] += t0.elapsed().as_secs_f32() * 1000.0 / frames;
             look.device.poll(wgpu::PollType::wait_indefinitely())?;
             all.push(t0.elapsed().as_secs_f32() * 1000.0);
+            let mut now: Vec<(&str, f32)> = Vec::new();
             for (name, ms) in look.clock.as_ref().map_or(Vec::new(), |c| c.read(&look.device)) {
+                match now.iter_mut().find(|p| p.0 == name) {
+                    Some(p) => p.1 += ms,
+                    None => now.push((name, ms)),
+                }
+            }
+            for (name, ms) in now {
                 match parts.iter_mut().find(|p| p.0 == name) {
-                    Some(p) => p.1 += ms / frames,
-                    None => parts.push((name, ms / frames)),
+                    Some(p) => p.1.push(ms),
+                    None => parts.push((name, vec![ms])),
                 }
             }
         }
@@ -211,7 +218,7 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
         let mut all = all.split_off(all.len() / 4);
         all.sort_unstable_by(f32::total_cmp);
         println!("{w}x{h}, blood {}: {:.1} ms a frame in the middle, {:.1} for the slowest twentieth", d.stain().is_some(), all[all.len() / 2], all[all.len() * 19 / 20]);
-        println!("  the processor: {:.1} ms to move, {:.1} to draw; the card: {}", own[0], own[1] - own[0], parts.iter().map(|(n, ms)| format!("{n} {ms:.1}")).collect::<Vec<_>>().join(", "));
+        println!("  the processor: {:.1} ms to move, {:.1} to draw; the card: {}", own[0], own[1] - own[0], parts.iter_mut().map(|(n, ms)| { ms.sort_unstable_by(f32::total_cmp); format!("{n} {:.1}", ms[ms.len() / 2]) }).collect::<Vec<_>>().join(", "));
         if let Some(c) = &look.clock {
             println!("  thousands of triangles: {}", c.drawn.iter().map(|(n, k)| format!("{n} {}", k / 1000)).collect::<Vec<_>>().join(", "));
         }
