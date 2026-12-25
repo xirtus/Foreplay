@@ -3,13 +3,14 @@
 //! and a sting half way along the whip. Measured on photographs from above
 //! (iNaturalist, looked at only). One unit is the width of its disc.
 
-use crate::batray::Kind;
+use crate::batray::{Goes, Kind};
 use crate::coat::smooth;
 use crate::garibaldi::{along as level, noise};
 use crate::shape::{both, cut, egg, join, limb};
 use crate::swim::Stroke;
 use bevy_math::{Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::fins;
 use std::f32::consts::TAU;
 
 /// Front and rear edge of the disc, by the way out from its middle.
@@ -81,8 +82,10 @@ pub static STINGRAY: Kind = Kind {
         turn: 1.1,
         rises: false,
     },
-    beat: [0.55, 0.85],
-    swing: 0.17,
+    goes: Goes::Rim(
+        &fins::STINGRAY,
+        [0.10, 0.19, 0.28, 0.37, 0.46, 0.55, 0.64, 0.73, 0.82],
+    ),
 };
 
 fn edges(s: f32) -> [f32; 2] {
