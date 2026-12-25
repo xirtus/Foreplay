@@ -279,7 +279,8 @@ impl Beast {
             plain(&mut tris, body, rng);
         } else {
             // It carries a hare on its broad feet.
-            let deep = if fine < 0.5 || still { 0.15 } else { fine };
+            let short = plan.name == "dog" && plan.hip < 0.35;
+            let deep = if fine < 0.5 || still || short { 0.15 } else { fine };
             if summer {
                 crate::floor::lay(&mut tris, body, ground, rng);
             } else {

@@ -26,7 +26,9 @@ use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Person, PersonRecipe, Style};
 use foreplay_eris::cast::Who;
+use foreplay_eris::inner::Feels;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_motion::reflex::Wits;
 use std::sync::{mpsc, Arc};
 
 /// Walkers at once.
@@ -564,18 +566,35 @@ impl Crowd {
                 let a = w.anim();
                 let dt = pb.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 0.25));
                 pb.last_t = Some(t);
-                pb.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
+                if w.errand.is_some_and(|e| e.at_it.is_some()) || w.game.is_some_and(|g| g.at_it.is_some()) {
+                    // What they use stands on a flat floor.
+                    pb.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
+                } else {
+                    // GUESS: everybody has some of their mind elsewhere, one
+                    // a tenth and another half of it.
+                    let own = (i as f32 * 0.618_034).fract();
+                    let wits = Wits { attention: 0.9 - 0.4 * own, tired: 0.0 };
+                    let ground = |p: [f32; 3]| world.ground_below(p.into());
+                    if let Some(s) = pb.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {
+                        pb.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));
+                    }
+                }
+                // From here on over a floor at the walker's own height.
+                let floor = if pb.mover.on_ground() { a.pos.y } else { 0.0 };
                 let model = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
                 if self.lods[i].is_none() || (self.frame + i as u64) % every == 0 {
                     // The pose is in the world; keep the mesh near its own origin.
                     let mut pose = pb.mover.pose(0.0);
                     pose.root_translation[0] -= a.pos.x;
+                    pose.root_translation[1] -= floor;
                     pose.root_translation[2] -= a.pos.z;
                     // From further off nobody sees a blink.
                     if d < 15.0 {
+                        pb.body.feels = Feels::CALM.over(pb.mover.feels());
                         pb.body.live(&FaceMuscles::default(), t);
                     }
                     let (skull, turn) = pb.mover.skull();
+                    let skull = skull - Vec3::Y * floor;
                     let Some(mut laid) = pb.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { continue };
                     if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut pb.ball) {
                         let draws = ball.draws(&mut pb.body, t, &laid.moved(Mat4::from_translation(a.pos)), d < 15.0);

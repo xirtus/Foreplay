@@ -3,7 +3,7 @@
 //! rolled up beside it like horns. Measured on photographs (iNaturalist,
 //! looked at only). One unit is the width of its disc; ahead is -x.
 
-use crate::batray::{Goes, Kind};
+use crate::batray::{Goes, Kind, lidded};
 use crate::coat::smooth;
 use crate::garibaldi::{along as level, noise};
 use crate::shape::{both, cut, egg, join, limb};
@@ -42,6 +42,9 @@ const TRAIL: &[[f32; 2]] = &[
 ];
 const LOOK: Vec3 = vec3(0.030, 0.003, 0.1270);
 const BALL: f32 = 0.0108;
+
+/// The middle of a rolled horn, from the root to the tip.
+const HORN: [Vec3; 2] = [vec3(0.020, -0.0080, 0.1010), vec3(-0.094, -0.0170, 0.0880)];
 
 pub static MANTA: Kind = Kind {
     wide: 4_600.0,
@@ -105,9 +108,18 @@ fn wing(m: Vec3, up: f32, rim: f32) -> f32 {
     }
 }
 
-/// The hollow of the mouth, from corner to corner of the head.
-fn mouth(m: Vec3) -> f32 {
-    egg(m - vec3(-0.018, -0.010, 0.0), vec3(0.092, 0.0225, 0.0900))
+/// How high its lips meet, so far out from the middle.
+fn lips(z: f32) -> f32 {
+    0.0040 - 0.0165 * (z / 0.086).min(1.1).powi(2)
+}
+
+/// The mouth, all but shut: a slit bowed upwards from corner to corner of the
+/// head, `half` as high.
+fn mouth(m: Vec3, half: f32) -> f32 {
+    let line = lips(m.z);
+    let ends = half * smooth(0.090, 0.060, m.z);
+    let off = 0.9 * ((m.y - line).abs() - ends);
+    off.max(m.z - 0.088).max(m.x - 0.040)
 }
 
 /// How far from a gill slit on the belly, along the body, and how deep it is.
@@ -143,12 +155,12 @@ fn far(p: Vec3, up: f32, rim: f32) -> f32 {
         head,
         limb(
             m,
-            vec3(0.034, -0.004, 0.060),
-            vec3(0.040, -0.006, 0.094),
-            0.030,
-            0.027,
+            vec3(0.022, -0.001, 0.0),
+            vec3(0.026, -0.003, 0.092),
+            0.0290,
+            0.0270,
         ),
-        0.030,
+        0.016,
     );
     head = join(
         head,
@@ -158,37 +170,47 @@ fn far(p: Vec3, up: f32, rim: f32) -> f32 {
     // The lower jaw, a flat bow.
     head = join(
         head,
-        egg(m - vec3(0.040, -0.041, 0.0), vec3(0.048, 0.013, 0.090)),
+        egg(m - vec3(0.058, -0.030, 0.0), vec3(0.058, 0.021, 0.092)),
         0.022,
     );
     d = join(d, head, 0.034);
-    d = cut(d, mouth(m), 0.007);
-    // The horns: thin fins, rolled, standing on their edge.
-    let squeeze = vec3(1.0, 0.40, 1.0);
-    let horn = limb(
-        m * squeeze,
-        vec3(0.024, -0.0050, 0.1020),
-        vec3(-0.036, -0.0105, 0.0975),
-        0.0110,
-        0.0088,
-    )
-    .min(limb(
-        m * squeeze,
-        vec3(-0.036, -0.0105, 0.0975),
-        vec3(-0.086, -0.0155, 0.0850),
-        0.0088,
-        0.0036,
-    ));
-    // Rolled up, so that a furrow runs down the outer side.
-    let furrow = limb(
-        m,
-        vec3(0.004, -0.016, 0.1150),
-        vec3(-0.078, -0.034, 0.0925),
-        0.0062,
-        0.0040,
+    d = cut(
+        d,
+        mouth(m, if rim > 0.003 { 0.0050 } else { 0.0014 }),
+        0.004,
     );
-    d = join(d, cut(horn, furrow, 0.005), 0.012);
-    d = cut(d, egg(m - LOOK, Vec3::splat(BALL * 1.02)), 0.005);
+    // The horns: broad thin fins rolled up to tubes, open in front and with a
+    // seam along the outer side.
+    let squeeze = vec3(1.0, 0.56, 1.0);
+    let far = |m: Vec3, to: Vec3, r: [f32; 2]| {
+        limb(m * squeeze, HORN[0] * squeeze, to * squeeze, r[0], r[1])
+    };
+    // They bend towards each other and droop a little.
+    let along = ((HORN[0].x - m.x) / (HORN[0].x - HORN[1].x)).clamp(0.0, 1.2);
+    let bend = along * (1.0 - along);
+    let m = m - vec3(0.0, 0.010, 0.016) * bend;
+    let horn = far(m, HORN[1], [0.0160, 0.0080]);
+    let horn = if rim > 0.003 {
+        horn
+    } else {
+        let inner = HORN[1] + (HORN[1] - HORN[0]) * 0.25;
+        let hollow = far(m, inner, [0.0098, 0.0034]);
+        // The tip is cut off aslant, the upper edge ahead.
+        let end = -0.0840 - 0.95 * (m.y - HORN[1].y);
+        let hollow = hollow.max(m.x + 0.012);
+        // The fin's edge lies over its own root: a furrow along the roll.
+        let edge = limb(
+            m,
+            HORN[0] + vec3(0.0, -0.010, 0.0165),
+            HORN[1] + vec3(-0.012, 0.006, 0.0085),
+            0.0014,
+            0.0010,
+        );
+        cut(cut(horn, edge, 0.002).max(end - m.x), hollow, 0.0015)
+    };
+    d = join(d, horn, 0.012);
+    let m = both(p);
+    d = lidded(d, m, &MANTA, rim);
     // Shoulders of muscle along the back.
     d = join(
         d,
@@ -270,7 +292,9 @@ fn hide(p: Vec3, up: f32) -> Vec3 {
     let mut under = white.lerp(vec3(0.058, 0.060, 0.066) * (1.0 + 0.2 * blot), 0.93 * dark);
     let front = smooth(0.012, 0.002, m.x - a + 0.003 * frayed) * smooth(0.20, 0.36, s);
     under = under.lerp(black, 0.8 * front);
-    let face = 0.014 + 0.074 * smooth(0.050, 0.108, m.z) + 0.0075 * frayed;
+    let face = -0.020
+        + 0.108 * smooth(0.030, 0.100, m.z + 0.004 * noise(vec2(p.z, p.y) * 60.0))
+        + 0.0075 * frayed * smooth(0.010, 0.030, m.x);
     under = under.lerp(
         black * 1.3,
         smooth(face + 0.004, face - 0.004, m.x) * smooth(0.158, 0.145, m.z),
@@ -303,6 +327,12 @@ fn hide(p: Vec3, up: f32) -> Vec3 {
     let shade = 0.30 * smooth(0.012, 0.0, off.abs()) * smooth(0.080, 0.110, m.z);
     under = under.lerp(vec3(0.020, 0.014, 0.014), there * slot.max(shade));
     let mid = lift(m.x, s, up) - 0.016 * smooth(0.24, 0.13, m.z);
+    // In front the white climbs to the lower lip.
+    let mid = mid.max(
+        -1.0 + (0.986 + lips(m.z) + 0.004 * noise(vec2(p.z, 3.0) * 70.0))
+            * smooth(0.10, 0.09, m.z)
+            * smooth(0.040, 0.030, m.x),
+    );
     let on = smooth(
         0.0045,
         -0.0045,
@@ -313,14 +343,18 @@ fn hide(p: Vec3, up: f32) -> Vec3 {
     if m.x < 0.026 && m.z > 0.070 {
         let mid = 0.0965 - 0.0115 * smooth(-0.036, -0.080, m.x);
         let inner = smooth(0.0, -0.004, m.z - mid) * smooth(-0.010, -0.030, m.x);
-        let ring = smooth(0.0022, 0.0008, (m.x + 0.054 + 0.4 * (m.y + 0.03)).abs());
+        // A pale hem round the open tip.
+        let end = -0.0840 - 0.95 * (m.y - HORN[1].y);
+        let ring = smooth(0.0030, 0.0008, m.x - end);
         let horn = black.lerp(
             white * 0.7,
             (0.55 * inner * smooth(-0.1, 0.5, frayed)).max(0.75 * ring),
         );
+        let hollow = limb(m, HORN[0], HORN[1], 0.0104, 0.0052);
+        let horn = horn.lerp(black * 0.5, smooth(0.0, -0.0010, hollow));
         c = c.lerp(horn, smooth(0.022, 0.006, m.x));
     }
-    let throat = smooth(0.0035, 0.0, mouth(m)) * smooth(-0.008, 0.012, m.x);
+    let throat = smooth(0.0010, -0.0002, mouth(m, 0.0014)) * smooth(0.030, 0.020, m.x);
     c.lerp(vec3(0.020, 0.014, 0.015), throat)
 }
 

@@ -375,6 +375,16 @@ impl Feels {
         pain: 0.0,
     };
 
+    /// The stronger of these and `other`, feeling by feeling, in the order of
+    /// the fields.
+    #[must_use]
+    pub fn over(self, other: [f32; 7]) -> Self {
+        let mut f = self.all();
+        f.iter_mut().zip(other).for_each(|(a, b)| *a = a.max(b));
+        let [happy, sad, angry, afraid, disgusted, surprised, pain] = f;
+        Self { happy, sad, angry, afraid, disgusted, surprised, pain }
+    }
+
     /// In the order of the fields.
     pub fn all(self) -> [f32; 7] {
         [
