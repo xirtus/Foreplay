@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [seal|seal-head|seal-face|seal-front|seal-eye|seal-muscles|seal-inside|elephant-bull|elephant-cow|elephant-pup|whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-front|sealion-face|sealion-eye|sealion-bare|game-sealion|game-sealion-land|game-sealion-land-fast|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
 //! cormorant, tern or frigatebird for BIRD, and wolf, bear, raccoon, lynx, mouse,
 //! horse or deer for BEAST. `NAME-eye` is one eye of any of them from close by.
 //! Snakes and spiders: see [`snake`] and [`spider`], or the crate's README.
@@ -46,8 +46,9 @@ mod salmon_inside;
 mod seabird;
 mod seabird_inside;
 mod hippo;
+mod seal;
+mod seal_inside;
 mod sealion;
-mod sealion_inside;
 mod shark;
 mod snake;
 mod snake_inside;
@@ -377,6 +378,15 @@ fn main() {
     if let Some(kind) = seabird::called(&what) {
         return seabird::picture(&out, &what, kind, (w, h), rays);
     }
+    if what.starts_with("game-elephant") || what.starts_with("game-seal") {
+        return seal::game(&out, &what, (w, h), rays);
+    }
+    if seal::called(&what) && (what.contains("-inside") || what.contains("-muscles")) {
+        return seal_inside::picture(&out, &what, (w, h), rays);
+    }
+    if seal::called(&what) {
+        return seal::picture(&out, &what, (w, h), rays);
+    }
     if let Some(kind) = tide::called(&what) {
         return tide::picture(&out, &what, kind, (w, h), rays);
     }
@@ -415,14 +425,8 @@ fn main() {
     if what.starts_with("bee") {
         return garden_bee(&out, &what, (w, h), rays);
     }
-    if matches!(what.as_str(), "sealion-muscles" | "sealion-inside") {
-        return opened(&out, &what, (w, h), rays);
-    }
     if what.starts_with("hippo") {
         return river(&out, &what, (w, h), rays);
-    }
-    if what.starts_with("sealion") {
-        return coast(&out, &what, (w, h), rays);
     }
     if what.starts_with("jelly") || what.starts_with("game-jelly") {
         return deep(&out, &what, (w, h), rays);
@@ -461,7 +465,6 @@ fn main() {
         "game-salmon",
         "game-leopard",
         "game-batray",
-        "game-sealion",
     ]
     .iter()
     .any(|w| what.starts_with(w))
@@ -998,7 +1001,7 @@ fn film(out: &str, who: &str, i: usize, (w, h): (usize, usize), rays: usize) {
 /// by, or with `-bite` the head of one that bites.
 fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     use foreplay_fauna::{
-        Pose, batray, dolphin, garibaldi, leopard, salmon, sea_lion, turtle, whale,
+        Pose, batray, dolphin, garibaldi, leopard, salmon, turtle, whale,
     };
     // Goes on for so many pictures, and is then put where it is wanted.
     macro_rules! gone {
@@ -1063,11 +1066,6 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (
             salmon::grow(),
             |i, at, n| gone!(salmon::swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
-        )
-    } else if what.starts_with("game-sealion") {
-        (
-            sea_lion::grow(),
-            |i, at, n| gone!(sea_lion::Glider::new(at, 0.0, 0.17 * i as f32), w => w.way, i, at, n),
         )
     } else if what.starts_with("game-batray") {
         (
@@ -2641,75 +2639,6 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         view,
         open,
         focus: from.length() - 1.6,
-    };
-    let pic = scene.picture(&lens, (w, h), rays);
-    println!("{:.1} s", start.elapsed().as_secs_f32());
-    save(out, &pic, w, 0.62);
-}
-
-/// The swimming sea lion without its skin, in clear water.
-fn opened(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    let start = std::time::Instant::now();
-    let mut lion = sealion_inside::Opened::new(what.ends_with("inside"));
-    println!("{} triangles", lion.tris.len());
-    let (to, from) = (vec3(-0.685, -0.02, 0.05), vec3(0.55, 0.75, 4.3));
-    let water = |d: Vec3| {
-        vec3(0.012, 0.090, 0.150).lerp(vec3(0.17, 0.42, 0.50), smooth(-0.35, 0.25, d.y + 0.17))
-    };
-    let sky = |d: Vec3| vec3(0.20, 0.34, 0.40).lerp(vec3(1.05, 1.15, 1.15), smooth(-0.4, 0.9, d.y));
-    let sun = (
-        vec3(0.30, 0.78, 0.62),
-        vec3(3.2, 3.1, 2.8) * PI * 0.62,
-        0.05,
-    );
-    let tris = std::mem::take(&mut lion.tris);
-    let matter = |k: u16, c: &Corner, _: bool, fine: f32| lion.matter(k, c, fine);
-    let scene = Scene::new(tris, &matter, &sky, &water, sun);
-    let lens = Lens {
-        eye: to + from,
-        to,
-        view: 0.315,
-        open: 0.002,
-        focus: from.length() - 0.1,
-    };
-    let pic = scene.picture(&lens, (w, h), rays);
-    println!("{:.1} s", start.elapsed().as_secs_f32());
-    save(out, &pic, w, 0.62);
-}
-
-/// A sea lion on a rock over the sea, in morning sun.
-fn coast(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    let start = std::time::Instant::now();
-    let (from, to, view, open) = match what {
-        "sealion-head" => (vec3(1.5, 0.22, 2.3), vec3(0.47, 0.745, 0.0), 0.120, 0.014),
-        _ => (vec3(0.95, 0.62, 3.9), vec3(-0.02, 0.420, 0.0), 0.292, 0.022),
-    };
-    let (cells, hairs) = match what {
-        "sealion-bare" => ([0.0020, 0.0045], 0),
-        "sealion-head" => ([0.0009, 0.0040], 2_500_000),
-        _ => ([0.0014, 0.0030], 2_500_000),
-    };
-    let mut lion = sealion::SeaLion::new(cells, hairs, to + from, &mut Rng(3));
-    println!("{} triangles", lion.tris.len());
-    let sky = |d: Vec3| {
-        let up = d.y.max(0.0);
-        let blue = vec3(0.78, 0.85, 0.90).lerp(vec3(0.13, 0.30, 0.62), 1.0 - (-3.2 * up).exp());
-        blue * 0.95
-    };
-    let sun = (
-        vec3(0.52, 0.72, 0.48),
-        vec3(3.5, 3.1, 2.55) * PI * 0.72,
-        0.012,
-    );
-    let tris = std::mem::take(&mut lion.tris);
-    let matter = |k: u16, c: &Corner, _: bool, fine: f32| lion.matter(k, c, fine);
-    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
-    let lens = Lens {
-        eye: to + from,
-        to,
-        view,
-        open,
-        focus: from.length() - if what == "sealion-head" { 0.07 } else { 0.16 },
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());

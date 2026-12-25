@@ -590,7 +590,11 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     use foreplay_fauna as f;
     let name = get(2, "otter");
     let mut body = match name.as_str() {
-        "sealion" => f::sea_lion::grow(),
+        "seal" => f::seal_life::Frame::new(f::seal::HARBOUR).grow(&f::seal::SILVER),
+        "bull" => f::seal_life::Frame::new(f::elephant_seal::BULL).grow(&f::elephant_seal::SCARRED),
+        "cow" => f::seal_life::Frame::new(f::elephant_seal::COW).grow(&f::elephant_seal::FAWN),
+        "pup" => f::seal_life::Frame::new(f::elephant_seal::PUP).grow(&f::elephant_seal::SLEEK),
+        "sealion" => f::seal_life::Frame::new(f::sea_lion::LION).grow(&f::sea_lion::WET),
         "white" => f::shark::GREAT_WHITE.grow(),
         "leopard" => f::leopard::grow(),
         "ray" => f::batray::grow(),
