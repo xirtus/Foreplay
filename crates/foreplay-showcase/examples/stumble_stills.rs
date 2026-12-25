@@ -2,10 +2,11 @@
 //! kerb, the slab or the step down is really there, and what the body does
 //! about it is its own doing.
 //!
-//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD`
+//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD FALLS`
 //! writes `OUT-000.ppm`, ... of FROM to TO seconds after it happened;
 //! WHAT is `kerb`, `slab` or `down`, MOOD `calm`, `happy`, `sad`, `angry` or
-//! `afraid` (which also sets their pace). With 0 rays it prints what happens when.
+//! `afraid` (which also sets their pace); with `falls` last they
+//! may end up on the ground. With 0 rays it prints what happens when.
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::mood::Bearing;
 use foreplay_motion::own::Style;
@@ -136,25 +137,39 @@ fn main() {
     let library = MotionLibrary::own(&Style::relaxed());
     let ground = |p: [f32; 3]| height(p.into(), &what);
     let place = |t: f32| v(0.1, 0.0, -3.4 + speed * t);
-    let walk = |one: &GamePerson, upto: f32, each: &mut dyn FnMut(f32, &mut Mover, Option<Startle>)| {
+    let walk = |one: &GamePerson, upto: f32, each: &mut dyn FnMut(f32, Vec3, &mut Mover, Option<Startle>)| {
         let mut legs = Mover::new(&library, &one.person, place(0.0).to_array(), 0.0).expect("legs");
         legs.carries_mood(mood);
+        legs.may_fall(arg(18, "") == "falls");
+        let mut p = place(0.0);
         for i in 0..=(upto / DT) as usize {
             let t = i as f32 * DT;
-            let p = place(t);
-            let hit = legs.follow_on([p.x, ground(p.to_array()), p.z], 0.0, [0.0, 0.0, speed], DT, wits, &ground);
-            each(t, &mut legs, hit);
+            // Whoever lies there is waited for.
+            let goes = if let Some((at, _)) = legs.lies() {
+                p = Vec3::from(at).with_y(0.0);
+                0.0
+            } else {
+                p.z += if i > 0 { speed * DT } else { 0.0 };
+                speed
+            };
+            let hit = legs.follow_on([p.x, ground(p.to_array()), p.z], 0.0, [0.0, 0.0, goes], DT, wits, &ground);
+            each(t, p, &mut legs, hit);
         }
     };
     // When it happens, then again with clothes and a camera.
     let mut when = None;
-    walk(&one, 5.0, &mut |t, _, hit| {
+    let mut fell = false;
+    walk(&one, 8.0, &mut |t, _, legs, hit| {
+        if legs.lies().is_some() != fell {
+            fell = !fell;
+            println!("{t:.2} s: {}", if fell { "falls" } else { "stands again" });
+        }
         if let Some(s) = hit {
             println!("{t:.2} s: {s:?}");
             when.get_or_insert((t, s.at));
         }
     });
-    let (zero, at) = when.unwrap_or_else(|| {
+    let (zero, _) = when.unwrap_or_else(|| {
         println!("nothing happens");
         (3.4 / speed, Vec3::ZERO)
     });
@@ -164,27 +179,27 @@ fn main() {
 
     let man = one.person.recipe.sex > 0.5;
     let set = [(if man { "t-shirt" } else { "sweatshirt" }, Some([0.30, 0.075, 0.050])), ("sweatpants", Some([0.055, 0.060, 0.072]))];
-    let mut poses: Vec<(f32, PoseSpec, (Vec3, Quat), [f32; 7], Option<Startle>)> = vec![];
+    let mut poses: Vec<(f32, Vec3, PoseSpec, (Vec3, Quat), [f32; 7], Option<Startle>)> = vec![];
     // How the head is held follows from the face, so the face goes first.
-    let feel = |one: &mut GamePerson, t: f32, feels: [f32; 7], hit: Option<Startle>| {
+    let feel = |one: &mut GamePerson, t: f32, p: Vec3, feels: [f32; 7], hit: Option<Startle>| {
         [one.feels.happy, one.feels.sad, one.feels.angry, one.feels.afraid, one.feels.disgusted, one.feels.surprised, one.feels.pain] = std::array::from_fn(|k| feels[k].max(0.7 * mood[k]));
         if let Some(s) = hit {
-            one.caught(s.strength, s.toward(place(t), 0.0, v(0.0, 0.0, speed), 1.6));
+            one.caught(s.strength, s.toward(p, 0.0, v(0.0, 0.0, speed), 1.6));
         }
         one.live(&FaceMuscles::default(), t);
         one.nod
     };
     let mut before = somebody();
-    walk(&one, zero + to, &mut |t, legs, hit| {
-        legs.hold_head(feel(&mut before, t, legs.feels(), hit));
-        poses.push((t, legs.pose(0.0), legs.skull(), legs.feels(), hit));
+    walk(&one, zero + to, &mut |t, p, legs, hit| {
+        legs.hold_head(feel(&mut before, t, p, legs.feels(), hit));
+        poses.push((t, p, legs.pose(0.0), legs.skull(), legs.feels(), hit));
     });
     let mut clothes: Option<Clothes> = None;
     let mut next = 0;
     let mut was: Vec<[f32; 3]> = vec![];
     // The cloth needs a second of walking before the first picture.
-    for (t, spec, (skull, turn), feels, hit) in poses.into_iter().filter(|p| p.0 > zero + from - 1.0) {
-        feel(&mut one, t, feels, hit);
+    for (t, p, spec, (skull, turn), feels, hit) in poses.into_iter().filter(|p| p.0 > zero + from - 1.0) {
+        feel(&mut one, t, p, feels, hit);
         let mut skin = one.person.pose(&spec).unwrap();
         let c = match &mut clothes {
             Some(c) => {
@@ -221,7 +236,7 @@ fn main() {
         s.wall(out * -4.2 - Vec3::Y * 0.3, Vec3::Y.cross(out), 14.0, 3.6, v(0.34, 0.20, 0.14));
         s.scene.ready();
         // The camera goes along at the speed they walk.
-        let look = v(0.1, num(11, 0.85), at.z.mul_add(0.0, place(t).z) + 0.1);
+        let look = v(0.1, num(11, 0.85), p.z + 0.1);
         let eye = look + out * num(13, 4.2) + Vec3::Y * 0.35;
         let camera = Camera { eye, target: look, fov: num(12, 0.52), lens: 0.006 };
         let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();

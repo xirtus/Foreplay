@@ -91,6 +91,7 @@ pub struct Learned {
     matcher: Matcher,
     /// Feet on real ground, and what happens when it isn't seen.
     reflex: Reflex,
+    lying: foreplay_motion::fall::Lying,
     /// How careful they are now.
     pub wits: Wits,
     /// What they feel, as it shows in how they carry themselves.
@@ -141,7 +142,8 @@ impl Learned {
             runs: db.names.iter().map(|n| n.starts_with("run")).collect(),
             matcher: Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0),
             db,
-            reflex: Reflex::new(u64::from(scale.to_bits())),
+            reflex: Reflex { may_fall: true, ..Reflex::new(u64::from(scale.to_bits())) },
+            lying: Default::default(),
             wits: Wits::default(),
             mood: [0.0; 7],
             startle: None,
@@ -233,6 +235,7 @@ impl Learned {
         let (level, under) = self.reflex.floors();
         self.levels = [self.levels[1], level * k];
         self.driver.drive_on(&self.scaled, self.out.contact, level * k, under.map(|u| u * k), 1.0 / self.db.fps, &mut self.frames[1]);
+        self.lying.drive(&self.driver, &self.scaled, self.reflex.lies().is_some(), self.reflex.hands(), level * k, 1.0 / self.db.fps, &mut self.frames[1]);
     }
 
     fn to_rig(&self, sk: &Skeleton, a: &AnimState, t: f32, base: &Pose) -> Pose {
@@ -282,6 +285,12 @@ impl Learned {
     /// What happened to their feet in the last [`Self::pose`].
     pub fn startle(&self) -> Option<Startle> {
         self.startle
+    }
+
+    /// Fell over their own feet: where they are and which way they face,
+    /// until they stand again.
+    pub fn lies(&self) -> Option<(Vec3, f32)> {
+        self.reflex.lies().filter(|_| !self.away).map(|(at, yaw)| (at * self.scale, yaw))
     }
 
     /// Catching their balance now?

@@ -68,6 +68,8 @@ pub struct Walker {
     game: Option<Game>,
     /// Which kind of movement they are in.
     body: Chooser,
+    /// Down after a fall: where, and which way they face.
+    lies: Option<(Vec3, f32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -183,7 +185,7 @@ impl Crowd {
         let mut stands = Stands::in_town(&places, world, &streets(lay));
         let mut walkers = Vec::new();
         for i in 0..CROWD {
-            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default() };
+            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None };
             let start = Self::destination(&places, &mut w);
             let p = start + Vec2::new(w.rand() - 0.5, w.rand() - 0.5) * 6.0;
             w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -316,6 +318,14 @@ impl Crowd {
         }
         self.pair_up(dt);
         for i in 0..n {
+            // Who fell stays there until they are up again.
+            if let Some((at, yaw)) = self.walkers[i].lies {
+                let w = &mut self.walkers[i];
+                let at = Vec2::new(at.x, at.z);
+                w.pos = Vec3::new(at.x, self.nav.stand_height(world, at), at.y);
+                (w.yaw, w.speed) = (yaw, 0.0);
+                continue;
+            }
             // Who has said yes to a dance goes nowhere else.
             let promised = self.couple.as_ref().is_some_and(|c| c.who.contains(&i));
             if self.dances(i, dt, world) || !promised && (self.plays(i, dt, world) || self.errand(i, dt, world)) {
@@ -697,8 +707,11 @@ impl Crowd {
         let mut out = self.stands.draws(eye, &self.taken());
         let mut tex = Vec::new();
         for i in 0..self.walkers.len() {
+            let d = self.walkers[i].pos.distance(eye);
+            let body = self.people.get(i).and_then(|p| p.as_ref()).filter(|_| d <= 110.0);
+            // Not where they fell before anybody looked away.
+            self.walkers[i].lies = body.and_then(|p| p.mover.lies()).map(|(at, yaw)| (Vec3::from(at), yaw)).filter(|(at, _)| (*at - self.walkers[i].pos).with_y(0.0).length() < 3.0);
             let w = &self.walkers[i];
-            let d = w.pos.distance(eye);
             if d > 110.0 {
                 continue;
             }
@@ -715,7 +728,12 @@ impl Crowd {
                     // GUESS: everybody has some of their mind elsewhere, one
                     // a tenth and another half of it.
                     let own = (i as f32 * 0.618_034).fract();
-                    let wits = Wits { attention: 0.9 - 0.4 * own, tired: 0.0 };
+                    // The study's people who fell were over 65. GUESS: the
+                    // strength to save oneself fades from 45 to 80.
+                    let age = self.stands.cast.get(w.who).life.as_ref().map_or(30.0, |l| l.age);
+                    let tired = ((age - 45.0) / 35.0).clamp(0.0, 1.0);
+                    let wits = Wits { attention: 0.9 - 0.4 * own, tired };
+                    pb.mover.may_fall(true);
                     let ground = |p: [f32; 3]| world.ground_below(p.into());
                     pb.mover.carries_mood(self.stands.mood(w.who).all());
                     if let Some(s) = pb.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {

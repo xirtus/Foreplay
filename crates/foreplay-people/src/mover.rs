@@ -66,6 +66,7 @@ pub struct Mover {
     reflex: Reflex,
     /// On real ground: the height the pose is over.
     level: Option<f32>,
+    lying: foreplay_motion::fall::Lying,
     /// How the head is held on top of the walk.
     nod: Quat,
 }
@@ -122,6 +123,7 @@ impl Mover {
             scale,
             reflex: Reflex::new(person.recipe.seed),
             level: None,
+            lying: Default::default(),
             nod: Quat::IDENTITY,
         };
         mover.advance(flat, yaw, Vec3::ZERO);
@@ -196,6 +198,19 @@ impl Mover {
         self.reflex.feels()
     }
 
+    /// May a trip on [`Self::follow_on`] end on the ground? Only for games
+    /// that wait for whoever [`Self::lies`] there.
+    pub fn may_fall(&mut self, may: bool) {
+        self.reflex.may_fall = may;
+    }
+
+    /// Where somebody who fell is, and their heading, until they stand again:
+    /// keep them there, without speed.
+    #[must_use]
+    pub fn lies(&self) -> Option<([f32; 3], f32)> {
+        self.reflex.lies().map(|(at, yaw)| ((at * self.scale).to_array(), yaw))
+    }
+
     /// Is this person catching their balance?
     #[must_use]
     pub fn catching(&self) -> bool {
@@ -238,6 +253,7 @@ impl Mover {
             1.0 / self.library.db.fps,
             &mut self.pose,
         );
+        self.lying.drive(&self.driver, &self.scaled, self.reflex.lies().is_some(), self.reflex.hands(), floor, 1.0 / self.library.db.fps, &mut self.pose);
     }
 
     /// What [`Self::follow_on`] stands on; 0 after [`Self::follow`].

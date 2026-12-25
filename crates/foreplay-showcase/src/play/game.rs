@@ -1555,7 +1555,12 @@ impl IslandGame {
         self.phys_control = 1.0;
         self.phys_push = Vec3::ZERO;
         if !self.phys.active() {
-            return false;
+            // Over a kerb nobody saw: the body lies where it fell.
+            let Some((p, yaw)) = self.hero.lies() else { return false };
+            self.avatar.pos = self.avatar.pos.lerp(p, 0.25);
+            self.avatar.yaw = yaw;
+            self.avatar.vel = Vec3::ZERO;
+            return true;
         }
         let sk = self.hero.ch.sk.clone();
         let g = self.hero.drawn_globals();
