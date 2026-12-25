@@ -232,6 +232,8 @@ pub struct Vane {
     pub shaft: f32,
     /// Share of its length that is loose down.
     pub down: f32,
+    /// How far it runs out in a point, 0..1.
+    pub point: f32,
 }
 
 /// A feather that lies on a [`Loft`].
@@ -273,7 +275,10 @@ impl Vane {
     pub fn width(&self, v: f32, side: usize) -> f32 {
         let open = smooth(-0.08, 0.30, v).max(0.12);
         let t = ((v - 1.0 + self.tip) / self.tip).clamp(0.0, 1.0);
-        self.half[side] * open * (1.0 - t * t).max(0.0).sqrt()
+        let round = (1.0 - t * t).max(0.0).sqrt();
+        // A lance: widest near its root, and hollow towards the tip.
+        let lance = (1.0 - v.clamp(0.0, 1.0)).powf(0.75) * 1.15;
+        self.half[side] * open * (round + (lance.min(1.0) - round) * self.point)
     }
 }
 

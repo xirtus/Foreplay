@@ -2,6 +2,7 @@
 
 use crate::horse_coat::Paint;
 use crate::plan::{Bone, bone, dice};
+use crate::stock_coat::Coat;
 use crate::wild_coat::Wild;
 use bevy_math::{Vec3, vec3};
 
@@ -15,6 +16,8 @@ pub struct Skin {
     pub horse: Option<Paint>,
     /// Whose it is if it has paws.
     pub wild: Option<Wild>,
+    /// What it wears if it is a farm animal or kin of one.
+    pub(crate) stock: Option<Coat>,
     /// Its size beside the plan's sheet.
     pub size: f32,
     pub(crate) tint: f32,
@@ -64,6 +67,7 @@ impl Skin {
             winter: 0.0,
             horse: None,
             wild: None,
+            stock: None,
             size: 1.0,
             tint: dice(seed, 4),
         }
@@ -77,6 +81,9 @@ impl Skin {
         }
         if let Some(who) = self.wild {
             return self.wild_at(who, q, n, on, bones);
+        }
+        if let Some(coat) = &self.stock {
+            return self.stock_at(coat, q, n, on, bones);
         }
         let red = vec3(0.200, 0.090, 0.040).lerp(vec3(0.225, 0.118, 0.062), self.tint);
         let grey = vec3(0.135, 0.100, 0.075);
@@ -231,6 +238,9 @@ impl Skin {
         }
         if let Some(who) = self.wild {
             return self.wild_ear(who, across, up, inside);
+        }
+        if let Some(coat) = &self.stock {
+            return self.stock_ear(coat, across, up, inside);
         }
         let base =
             vec3(0.235, 0.098, 0.040).lerp(vec3(0.135, 0.100, 0.075), 0.35 + 0.65 * self.winter);
