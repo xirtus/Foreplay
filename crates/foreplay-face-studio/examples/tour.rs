@@ -163,7 +163,7 @@ fn main() {
     let dir = Path::new(args.first().map_or("tour", String::as_str));
     std::fs::create_dir_all(dir).expect("make the folder");
     let mut s = Screen::new();
-    let stops: [(&str, &[&str]); 12] = [
+    let stops: [(&str, &[&str]); 13] = [
         ("people", &[]),
         (
             "mix",
@@ -203,7 +203,8 @@ fn main() {
         ),
         ("body", &["person Zuri", "area Body"]),
         ("sizes", &["person Soren", "area Body", "page Sizes"]),
-        ("age", &["person Leander", "area Age", "dial age 0.3 0.65"]),
+        ("age", &["person Leander", "area Age", "age 70", "aged outdoor worker"]),
+        ("signs", &["person Selene", "area Age", "age 60", "page Lines and sagging"]),
         (
             "feelings",
             &["person Hana", "area Feelings", "feeling big_smile"],
