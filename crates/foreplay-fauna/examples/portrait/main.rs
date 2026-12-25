@@ -1466,6 +1466,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
+        "puma" => Plan::puma(3),
         "mouse" => Plan::mouse(3),
         "horse" => Plan::horse(3),
         "deer" => Plan::deer(3),

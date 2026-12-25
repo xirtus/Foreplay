@@ -450,6 +450,7 @@ impl Plan {
         let axis = b.tail - b.head;
         let (tall, up) = (axis.length(), axis.normalize());
         // A wolf that listens turns them to the front.
+        let cat = self.tail_bones().len() > 0;
         let out = if self.name == "grey wolf" { 0.30 } else { 0.55 };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
         let across = up.cross(open);
@@ -459,8 +460,11 @@ impl Plan {
         // Broad ears are round at the tip.
         let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
         let blunt = if self.name == "grey wolf" { 0.40 } else { blunt };
+        // A cat's is a leaf cut off at the root, and round at the tip.
+        let blunt = if cat { 0.30 } else { blunt };
         // A wolf's is a triangle, broadest at its root.
         let root = if self.name == "grey wolf" { 0.33 } else { 0.13 };
+        let root = if cat { 0.30 } else { root };
         let place = |v: f32, u: f32, thick: f32| {
             let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
                 .sin()

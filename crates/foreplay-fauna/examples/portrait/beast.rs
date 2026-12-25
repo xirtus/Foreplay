@@ -325,7 +325,8 @@ fn snow(tris: &mut Vec<Tri>, body: Vec3, prints: &[Vec3]) {
     };
     let mid = vec2(body.x, body.z);
     let far = |t: f32| (2.0 * t - 1.0).signum() * (2.0 * t - 1.0).abs().powf(2.1) * 30.0;
-    sheet(tris, SNOW, 1500, 1500, |u, v| {
+    let fine = if std::env::var_os("DRAFT").is_some() { 500 } else { 1500 };
+    sheet(tris, SNOW, fine, fine, |u, v| {
         let p = mid + vec2(far(u), far(v));
         let e = 0.0025 + 0.004 * (p - mid).length();
         let lean = vec2(
@@ -342,7 +343,7 @@ fn snow(tris: &mut Vec<Tri>, body: Vec3, prints: &[Vec3]) {
 
 /// Trunks of a winter wood, behind the animal.
 fn woods(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
-    for _ in 0..70 {
+    for _ in 0..if std::env::var_os("DRAFT").is_some() { 12 } else { 70 } {
         let p = vec2(
             body.x - 5.0 - 17.0 * rng.next(),
             body.z + (rng.next() - 0.5) * 34.0,

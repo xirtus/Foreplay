@@ -36,6 +36,8 @@ pub enum AnimalEye {
     Wolf,
     /// Amber to tan, an upright oval.
     Lynx,
+    /// Grey green to amber, round. A cat this large has a round pupil.
+    Puma,
     /// Blood red, round. Birds' eyes are nearly all iris and pupil.
     Condor,
     /// Pale yellow, a small round pupil.
@@ -122,6 +124,7 @@ impl AnimalEye {
             Self::Mouse => 1.6,
             Self::Wolf => 11.0,
             Self::Lynx => 11.5,
+            Self::Puma => 15.0,
             Self::Condor => 9.0,
             Self::Flamingo => 6.8,
             Self::Hummingbird => 1.7,
@@ -242,6 +245,11 @@ impl AnimalEye {
                 ..look(0.68, 0.32, round, [0.330, 0.175, 0.050], [0.170, 0.070, 0.018], RUFF)
             },
             Self::Lynx => look(0.82, 0.27, [0.78, 1.22], [0.42, 0.24, 0.09], [0.50, 0.28, 0.10], RUFF),
+            Self::Puma => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.56, round, [0.200, 0.175, 0.108], [0.195, 0.145, 0.080], RUFF).foil([0.215, 0.180, 0.105], 0.20)
+            },
             Self::Condor => Look {
                 white: Vec3::new(0.62, 0.025, 0.018),
                 ..look(0.76, 0.37, round, [0.20, 0.010, 0.006], [0.32, 0.013, 0.008], RUFF)

@@ -604,6 +604,22 @@ impl Walker {
             bone::TAIL,
             Quat::from_rotation_z(wag) * Quat::from_rotation_x(0.05 + self.plan.flag * self.alarm),
         );
+        // A long one swings from side to side in a slow wave that runs down it,
+        // and in a run it stretches out behind.
+        let long = self.plan.tail_bones();
+        let count = long.len() as f32;
+        let run = self.between(|g| g.rush).min(1.0);
+        for (i, id) in long.enumerate() {
+            let t = (i as f32 + 1.0) / count;
+            let swing = (self.time * 1.15 - 1.5 * t + self.plan.seed as f32).sin() * (0.05 + 0.09 * t);
+            let curl = (self.time * 0.7 - 1.1 * t).sin() * 0.07 * t;
+            let rest = self.plan.bones[id];
+            let was = self.plan.bones[rest.parent.unwrap_or(id)];
+            let fall = |b: crate::plan::Bone| (b.head.y - b.tail.y).atan2(b.head.z - b.tail.z);
+            // Out of the bend it has at rest.
+            let level = run * 0.75 * (fall(was) - fall(rest));
+            self.joint(&mut pose, id, Quat::from_rotation_y(swing) * Quat::from_rotation_x(curl - level));
+        }
         for i in 0..4 {
             self.leg(&mut pose, i);
         }

@@ -34,6 +34,8 @@ mod birds;
 pub mod bony;
 pub mod butterfly;
 mod camel;
+mod cat_coat;
+mod cats;
 mod coat;
 pub mod condor;
 mod creature;
@@ -97,6 +99,7 @@ mod wild_coat;
 pub mod wing;
 mod wolf;
 
+pub use cat_coat::Cat;
 pub use coat::Skin;
 pub use creature::{Act, Creature};
 pub use flesh::{Body, Vertex};

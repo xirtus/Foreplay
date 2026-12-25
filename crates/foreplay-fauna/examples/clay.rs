@@ -16,6 +16,7 @@ fn main() {
     let name = all.get(2).map_or("wolf", String::as_str);
     let cell = all.get(3).and_then(|c| c.parse().ok()).unwrap_or(0.0);
     let plan = match name {
+        "puma" => Plan::puma(1),
         "lynx" => Plan::lynx(1),
         "bear" => Plan::bear(1),
         "deer" => Plan::deer(1),

@@ -619,6 +619,19 @@ impl Plan {
                 sink: 0.70,
                 nose: 1.0,
             },
+            // The outer corner lies high; black rims, and a tear line that runs
+            // from the inner corner down beside the nose.
+            (AnimalEye::Puma, _) => Slit {
+                up: 0.53,
+                low: 0.62,
+                ends: [1.36, 1.12],
+                level: 0.60,
+                dark: [0.62, 1.45, 1.05],
+                dive: 0.36,
+                reach: 0.60,
+                sink: 0.72,
+                nose: 1.0,
+            },
             _ => round,
         }
     }

@@ -719,7 +719,7 @@ impl Plan {
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
             AnimalEye::Mouse => &MOUSE,
-            AnimalEye::Lynx => &LYNX,
+            AnimalEye::Lynx | AnimalEye::Puma => &LYNX,
             _ => &HUNTER,
         }
     }

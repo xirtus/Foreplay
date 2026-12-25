@@ -84,11 +84,12 @@ impl Bones<'_> {
             (CHEST, 11, 0.023),
             (NECK, 3, 0.034),
             (NAPE, 3, 0.032),
-            (TAIL, 9, 0.013),
+            (TAIL, if self.plan.tail_bones().is_empty() { 9 } else { 4 }, 0.013),
         ] {
             let Bone { head, tail, .. } = self.plan.bones[id];
             // The last of a tail is hair.
-            let long = if id == TAIL { 0.75 } else { 1.0 };
+            let more = self.plan.tail_bones();
+            let long = if id == TAIL && more.is_empty() { 0.75 } else { 1.0 };
             let step = (tail - head) * long / count as f32;
             for i in 0..count {
                 let a = head + step * (i as f32 + 0.12);
