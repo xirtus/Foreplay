@@ -620,6 +620,19 @@ impl Plan {
                 low: 0.664,
                 ..round
             },
+            // A long inner corner that runs down into the tear groove, under a
+            // straight upper lid.
+            (_, "bull elk" | "cow elk") => Slit {
+                up: 0.60,
+                low: 0.66,
+                ends: [1.62, 1.18],
+                level: 0.60,
+                dark: [0.34, 1.10, 0.50],
+                thick: 0.085,
+                sharp: 0.30,
+                fold: 0.09,
+                ..round
+            },
             // The slit points down along the face at the nose, about thirty
             // degrees, and that is what makes the look a calm one. The iris
             // fills it from lid to lid, the upper one cutting off its top;
@@ -722,6 +735,33 @@ impl Plan {
                 thick: 0.10,
                 sharp: 0.40,
                 fold: 0.14,
+            },
+            // Nearly a ring that shows the whole iris; the corner at the nose
+            // is drawn out a little and lies lower. A thin black rim.
+            (AnimalEye::Hare, _) => Slit {
+                up: 0.86,
+                low: 0.90,
+                ends: [1.12, 1.03],
+                level: 0.10,
+                dark: [0.13, 0.26, 0.16],
+                dive: 0.36,
+                reach: 0.55,
+                sink: 0.70,
+                nose: 1.0,
+                ..round
+            },
+            // Wide open, drawn out to a point in front; the rim is thin and dark.
+            (AnimalEye::Squirrel, _) => Slit {
+                up: 0.92,
+                low: 0.88,
+                ends: [1.22, 1.08],
+                level: 0.16,
+                dark: [0.16, 0.42, 0.22],
+                dive: 0.36,
+                reach: 0.50,
+                sink: 0.70,
+                nose: 1.0,
+                ..round
             },
             _ => round,
         }
