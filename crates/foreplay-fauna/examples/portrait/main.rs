@@ -40,6 +40,7 @@ mod macaw;
 mod manatee;
 mod manatee_inside;
 mod macaw_inside;
+mod living;
 mod octopus;
 mod squid;
 mod ostrich;
@@ -1611,6 +1612,8 @@ fn beast_of(what: &str) -> Option<Plan> {
         "tiger" => Plan::tiger(3),
         "leopard" => Plan::leopard(3),
         "bobcat" => Plan::bobcat(3),
+        "house" => Plan::house_cat(&(&foreplay_fauna::house::SILVER_TABBY).into(), 3),
+        what if let Some(b) = foreplay_fauna::house::ALL.iter().find(|b| b.name.replace(' ', "_") == what) => Plan::house_cat(&b.into(), 3),
         "mouse" => Plan::mouse(3),
         "horse" => Plan::horse(3),
         "zebra" => Plan::zebra(3),
@@ -1670,6 +1673,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         _ => (0.005, 2_400_000),
     };
     // `DRAFT=1` for a quick look: a third of the hairs.
+    // Its head is a small part of it, and the net is laid through all of it.
+    let cell = if plan.name == "house cat" { 1.5 * cell } else { cell };
     // His mane is long and thick.
     let hairs = if plan.name == "lion" { hairs / 5 * if std::env::var_os("DRAFT").is_some() { 10 } else { 6 } } else { hairs };
     let hairs = if std::env::var_os("DRAFT").is_some() {
@@ -1687,8 +1692,10 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // The brown hare has the forest floor under it, not snow.
     let summer = ["hare", "squirrel", "elk", "mouse"]
         .iter()
-        .any(|n| what.starts_with(n));
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, (summer, view == "side"), &mut Rng(3));
+        .any(|n| what.starts_with(n)) || plan.name == "house cat";
+    // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.
+    let walk = std::env::var("WALK").ok().map(|t| t.parse().expect("WALK is seconds"));
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, walk.unwrap_or(3.62), (summer, view == "side" && walk.is_none()), &mut Rng(3));
     // Some were taken from below: the ground makes room.
     if view == "like" {
         for t in beast.tris.iter_mut().filter(|t| matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS)) {
@@ -1710,6 +1717,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "red squirrel" => 0.138,
         "house mouse" => 0.064,
         "coyote" => 0.74,
+        "house cat" => 0.40 * plan.skin.size / 0.36,
         "red fox" | "cartoon fox" => 0.52,
         "raccoon" => 0.42,
         "bull elk" => 2.45,
@@ -3180,14 +3188,16 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     let land = |d: Vec3| {
         if !cloudy {
             land(d)
-        } else if d.y < 0.0 {
-            vec3(0.50, 0.44, 0.36)
         } else {
-            Vec3::splat(1.30) * (0.80 + 0.85 * d.y)
+            // No hard horizon: it would lie as a line across the eye. The sun
+            // behind the clouds is a wide pale patch.
+            let up = Vec3::splat(1.35) * (0.80 + 0.95 * d.y.max(0.0));
+            let patch = 2.4 * d.dot(high).max(0.0).powi(8);
+            vec3(0.50, 0.44, 0.36).lerp(up, smooth(-0.15, 0.45, d.y)) + Vec3::splat(patch)
         }
     };
     let sun = if cloudy {
-        (high, vec3(3.2, 3.0, 2.7) * PI * 0.32, 0.25)
+        (high, vec3(3.2, 3.0, 2.7) * PI * 0.04, 0.45)
     } else {
         (high, vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030)
     };
