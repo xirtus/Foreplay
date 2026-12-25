@@ -436,7 +436,7 @@ pub static CABEZON: Plan = {
         eye: Eye {
             kind: AnimalEye::Rockfish,
             at: AT.at(0.127, 0.078),
-            open: 0.0215,
+            open: 0.0250,
             bulge: 0.52,
         },
         nostrils: &[[0.066, 0.052, 0.0028], [0.088, 0.066, 0.0022]],
@@ -577,11 +577,11 @@ pub static CABEZON: Plan = {
 
 /// Banded like weed: dark clouds, pale rays, a warm hem.
 fn rock_fin(u: f32, v: f32, ray: f32) -> Film {
-    let band = smooth(-0.10, 0.22, soft_noise(vec2(u * 3.4, v * 5.4)));
-    let base = vec3(0.50, 0.40, 0.22).lerp(vec3(0.055, 0.026, 0.014), band);
-    let pale = vec3(0.60, 0.42, 0.20);
+    let band = smooth(-0.18, 0.14, soft_noise(vec2(u * 3.4, v * 7.0)));
+    let base = vec3(0.30, 0.180, 0.080).lerp(vec3(0.060, 0.028, 0.014), band);
+    let pale = vec3(0.56, 0.380, 0.190);
     let c = base
-        .lerp(pale, 0.55 * ray * (1.0 - 0.6 * band))
+        .lerp(pale, 0.75 * ray * (1.0 - 0.45 * band))
         .lerp(vec3(0.42, 0.115, 0.045), 0.6 * smooth(0.90, 1.0, v));
     web(c, 0.45 * (1.0 - band), ray)
 }
