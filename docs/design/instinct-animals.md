@@ -25,10 +25,10 @@ others. The originals are not touched by it.
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Bat ray, turtle, sea lion, otter, jellyfish, crabs | their own code in Fauna |
-| Deer, horse, bear, raccoon, mouse, wolf, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
+| Deer, horse, bear, raccoon, mouse, wolf, lynx, camel, hippo, big cats, crocodile, alligator | `animal::land`, a way for each kind |
 | Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
 | Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
-| Hummingbird, insects, snakes, spiders, hare, squirrel, crocodile, alligator | their own code in Fauna |
+| Hummingbird, insects, snakes, spiders, hare, squirrel | their own code in Fauna |
 
 Next, one kind at a time: the ray, the turtle and the sea lion.
 
@@ -120,6 +120,7 @@ feet stays in Fauna (`Gait`), and so does the reach of the legs (`Walker`).
 | Horse, strides a second at 4.4, 9 and 17 m/s | 1.48, 2.02, 2.41 | within 9 % |
 | Horse, a foot stands at 9 and 17 m/s | 0.28, 0.20 | within 0.03 |
 | Hippo, strides a second when a foot stands 0.65 and 0.42 | 1.2, 2.2 | 1.2, 2.1 |
+| Crocodile and alligator at their fastest, a foot stands | 0.42, 0.49 | 0.42, 0.49 |
 | Mouse to horse, strides at an easy trot | 3.35 M^-0.13 a second | within 15 % |
 
 Before this a stride was up to a quarter too long, so a run looked like slow
@@ -131,9 +132,11 @@ haunches, at a stop onto the front legs, while the head stays level.
 
 Sources: Maes and others 2008 (dogs), Bullimore and Burn 2006 and Witte and
 others 2006 (horses), Hutchinson and Pringle 2024 (hippos, which trot even when
-they walk), Heglund and Taylor 1988 (mouse to horse). Guesses: how
+they walk), Hutchinson and others 2019 (crocodiles and alligators), Heglund and Taylor 1988 (mouse to horse). Guesses: how
 far each back bends and tips, and all of the deer beyond the rule for its size;
-the cat takes the dog's strides; the bear's longer stance.
+the cat takes the dog's strides; the bear's longer stance; the slow walk of the
+crocodile and the alligator. Their fast strides are a third shorter than
+measured, because the legs of the model reach no farther.
 
 A new animal: write it a `Way` here and name it in Fauna's `ways.rs`. Until then
 it goes by the `duty` and `stride` of its `Gait`, as before. Look at it with

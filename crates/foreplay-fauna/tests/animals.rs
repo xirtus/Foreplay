@@ -570,12 +570,7 @@ fn fur_grows_on_the_skin_and_goes_with_it() {
 #[test]
 fn the_body_leads_its_way() {
     // These have no way of their own yet.
-    let led = |p: &Plan| {
-        !matches!(
-            p.name,
-            "snowshoe hare" | "red squirrel" | "Nile crocodile" | "American alligator"
-        )
-    };
+    let led = |p: &Plan| !matches!(p.name, "snowshoe hare" | "red squirrel");
     for plan in all(4).into_iter().filter(led) {
         let k = pace(&plan);
         let dt = 0.004 * k;
@@ -605,6 +600,11 @@ fn the_body_leads_its_way() {
             }
             all
         };
+        // About 500 steps, but whole strides: a crocodile sways far to each side.
+        let whole = |w: &Walker| {
+            let one = w.stride() / (w.speed * dt);
+            ((500.0 / one).round().max(1.0) * one).round() as usize
+        };
         let go = Intent::go(2.5 * k);
         let turn = Intent {
             turn: 1.2 / k,
@@ -613,14 +613,16 @@ fn the_body_leads_its_way() {
         let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
         let start = mean(&mut w, &go, 60)[2];
         mean(&mut w, &go, 1500);
-        let on = mean(&mut w, &go, 500);
+        let n = whole(&w);
+        let on = mean(&mut w, &go, n);
         // Against one that goes straight on, for a part of a stride.
         let same = mean(&mut w.clone(), &go, 60);
         let mut first = mean(&mut w, &turn, 60);
         first.iter_mut().zip(same).for_each(|(f, s)| *f -= s);
         let bent = mean(&mut w, &turn, 500);
         mean(&mut w, &go, 1000);
-        let after = mean(&mut w, &go, 500);
+        let n = whole(&w);
+        let after = mean(&mut w, &go, n);
         let stop = mean(&mut w, &Intent::STAND, 60)[2];
         println!(
             "{}: on {on:.2?} first {first:.2?} bent {bent:.2?} start {start:.2} stop {stop:.2}",
