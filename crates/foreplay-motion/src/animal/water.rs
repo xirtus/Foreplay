@@ -16,7 +16,7 @@
 //! turned to meet the water at a working angle.
 //!
 //! Measured, unless a constant says "a guess":
-//! * bottlenose dolphin, orca: beats, swing, pitch of the flukes, Strouhal
+//! * bottlenose dolphin, orca, beluga: beats, swing, pitch of the flukes, Strouhal
 //!   number: Fish 1993 (doi 10.1242/jeb.185.1.179), Fish 1998 (doi
 //!   10.1242/jeb.201.20.2867), Rohr and Fish 2004 (doi 10.1242/jeb.00948);
 //!   what snout, flipper and peduncle do: Fish, Peacock and Rohr 2003 (doi
@@ -223,6 +223,32 @@ pub const ORCA: Way = Way {
         swing: 0.30,
         line: DOLPHIN_EASE,
         arch: 0.28,
+        again: 0.90,
+    }),
+    ..BOTTLENOSE
+};
+
+/// Beats by the line through nineteen of them, 1.5 to 3.8 m/s; it swings its
+/// flukes less the faster it goes, 0.27 to 0.13 of its length, so a sprint's
+/// swing is a guess. So is its kick at ease.
+pub const BELUGA: Way = Way {
+    beats: &[
+        vec2(0.0, 0.18),
+        vec2(0.2, 0.43),
+        vec2(0.4, 0.72),
+        vec2(1.1, 1.74),
+    ],
+    strong: 2.0,
+    swing: [0.20, 0.27],
+    feather: 0.62,
+    bank: 0.55,
+    supple: 1.2,
+    snap: 2.2,
+    loose: Some(Loose {
+        beats: 0.36,
+        swing: 0.27,
+        line: DOLPHIN_EASE,
+        arch: 0.26,
         again: 0.90,
     }),
     ..BOTTLENOSE
