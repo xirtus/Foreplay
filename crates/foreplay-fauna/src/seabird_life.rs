@@ -31,12 +31,12 @@ pub(crate) fn ahead(yaw: f32) -> Vec3 {
 
 /// Thigh and shank of a leg, at rest `[hip, hock, sole]`, that reaches from
 /// one place to the other. The hip gives where the leg is too short, and the
-/// hock points to `back`.
+/// hock points to `back`, which counts as `body` lies.
 pub(crate) fn leg(
     [hip, hock, sole]: [Vec3; 3],
     mut hip_at: Vec3,
     sole_at: Vec3,
-    back: Vec3,
+    (body, back): (Quat, Vec3),
 ) -> [(Quat, Vec3); 2] {
     let (a, b) = (hip.distance(hock), hock.distance(sole));
     let (least, most) = (1.03 * (a - b).abs(), 0.995 * (a + b));
@@ -48,10 +48,12 @@ pub(crate) fn leg(
     let along = (a * a - b * b + far * far) / (2.0 * far);
     let off = (a * a - along * along).max(0.0).sqrt();
     let way = to / far;
-    let back = (back - way * way.dot(back)).normalize_or(back);
-    let hock_at = hip_at + way * along + back * off;
-    let thigh = swung(hock - hip, hock_at - hip_at);
-    let shank = swung(sole - hock, sole_at - hock_at);
+    let back = body * back;
+    let bends = (back - way * way.dot(back)).normalize_or(back);
+    let hock_at = hip_at + way * along + bends * off;
+    let turn = |rest: Vec3, now: Vec3| body * swung(rest, body.inverse() * now);
+    let thigh = turn(hock - hip, hock_at - hip_at);
+    let shank = turn(sole - hock, sole_at - hock_at);
     [(thigh, hip_at), (shank, hock_at)]
 }
 
@@ -499,7 +501,12 @@ impl Perch {
                 -back * row.reach,
             ) * long;
             let sole_at = walks.lerp(hip_at + level * rows, self.float);
-            all.extend(leg([hip, hock, sole], hip_at, sole_at, Vec3::NEG_Z));
+            all.extend(leg(
+                [hip, hock, sole],
+                hip_at,
+                sole_at,
+                (Quat::IDENTITY, Vec3::NEG_Z),
+            ));
             let steps = Quat::from_rotation_x(0.9 * fold * go);
             let oar = level * Quat::from_rotation_x(row.pitch);
             let foot = steps.slerp(oar, self.float);
