@@ -152,11 +152,19 @@ impl Hide {
             for i in 0..many {
                 let own = |n: f32| hash(vec2(i as f32 * 3.1 + n, k as f32 + 0.5));
                 let t = (i as f32 + 0.5 + 0.3 * (own(4.0) - 0.5)) / many as f32;
-                let to = if matches!(self.plan.mouth.teeth, Teeth::Pegs(..)) { 0.52 } else { 0.86 };
+                let to = if matches!(self.plan.mouth.teeth, Teeth::Pegs(..)) {
+                    0.52
+                } else {
+                    0.86
+                };
                 let x = from + (to * c.x - from) * t;
                 let e = self.skin(x, self.split(x), side, upper);
                 let pegs = matches!(self.plan.mouth.teeth, Teeth::Pegs(..));
-                let own_long = if pegs { 0.45 + 0.9 * own(1.0) } else { 0.7 + 0.6 * own(1.0) };
+                let own_long = if pegs {
+                    0.45 + 0.9 * own(1.0)
+                } else {
+                    0.7 + 0.6 * own(1.0)
+                };
                 let long = long * (1.0 - 0.45 * t) * own_long;
                 let down = if upper { -1.0 } else { 1.0 };
                 let root = vec3(e.x, e.y - 0.5 * long * down, e.z * 0.84);
@@ -384,7 +392,7 @@ impl Fin {
         let spine = smooth(self.spines + 0.4, self.spines - 0.4, k);
         let between = (k - k.floor() - 0.5).abs() * 2.0;
         // Skin hangs between the tips of spines and frays between soft rays.
-        let frayed = 0.012 + 0.030 * hash(vec2(k.floor(), 7.0));
+        let frayed = 0.005 + 0.012 * hash(vec2(k.floor(), 7.0));
         let v = v * (1.0 - (1.0 - between) * (self.cut * spine + frayed * (1.0 - spine)));
         let flat = |p: Vec2| vec3(p.x, p.y, 0.0);
         let rim = trail(self.rim, u);
@@ -441,8 +449,8 @@ impl Fin {
         };
         let bend = ahead * (self.bow * long * 4.0 * v * (1.0 - v));
         let sway = self.wave.x * v * v * (u * self.wave.y + 1.6 * v).sin();
-        let thick = 0.010 * long * ray * (1.0 - 0.8 * v) * (1.0 + 0.8 * spine);
-        let joint = 0.0012 * long * ray * (v * 150.0).sin() * smooth(0.2, 0.5, v) * soft;
+        let thick = 0.0045 * long * ray * (1.0 - 0.8 * v) * (1.0 + 0.8 * spine);
+        let joint = 0.0005 * long * ray * (v * 150.0).sin() * smooth(0.2, 0.5, v) * soft;
         let out = self.out(plan, side);
         (root.lerp(tip, v) + bend + out * (sway + thick + joint), ray)
     }
@@ -502,7 +510,11 @@ impl Plan {
             Near::School => (44, 11),
             Near::Far => (15, 4),
         };
-        let gather = if self.dress.folds.is_some() { 2.0 } else { 1.35 };
+        let gather = if self.dress.folds.is_some() {
+            2.0
+        } else {
+            1.35
+        };
         let taps = match near {
             Near::Close => 5usize,
             _ => 7,
@@ -587,8 +599,21 @@ impl Plan {
             for (way, thick) in hide.teeth() {
                 c.tube(
                     &way.map(|p| self.set(p)),
-                    |t| thick * self.long * (1.0 - if pegs { 0.42 * t + 0.3 * t * t } else { 0.9 * t }),
-                    if pegs { vec3(0.42, 0.27, 0.15) } else { vec3(0.62, 0.60, 0.52) },
+                    |t| {
+                        thick
+                            * self.long
+                            * (1.0
+                                - if pegs {
+                                    0.42 * t + 0.3 * t * t
+                                } else {
+                                    0.9 * t
+                                })
+                    },
+                    if pegs {
+                        vec3(0.42, 0.27, 0.15)
+                    } else {
+                        vec3(0.62, 0.60, 0.52)
+                    },
                 );
             }
             c.hold(start, |_| lone(0));

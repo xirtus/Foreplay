@@ -67,17 +67,17 @@ pub(crate) const SKULL: Skull = Skull {
     // The bridge of the nose, one bow from the ears to the tip.
     (Mid(HEAD), [0.0, -27.0, 28.5], [0.0, -5.5, 17.5], 9.5, 7.4, 1.20, 6.0),
     // The muzzle: deep, blunt and as wide as the cheeks begin.
-    (Mid(HEAD), [0.0, -28.0, 12.0], [0.0, -7.0, 8.0], 15.0, 9.5, 1.10, 8.0),
+    (Mid(HEAD), [0.0, -28.0, 12.0], [0.0, -7.0, 8.0], 13.8, 8.8, 1.00, 8.0),
     // Full lips on both sides of the cleft, where the whiskers grow.
-    (Side(HEAD), [5.2, -3.5, 5.0], [9.0, -16.0, 5.5], 6.2, 8.8, 1.0, 4.0),
+    (Side(HEAD), [4.6, -3.5, 5.0], [7.2, -16.0, 5.5], 5.6, 7.4, 1.0, 4.0),
     // A small chin far behind them, and the deep jaw.
     (Mid(HEAD), [0.0, -9.0, -3.5], [0.0, -28.0, -4.5], 4.5, 10.0, 1.35, 5.0),
     (Side(HEAD), [6.0, -26.0, -1.0], [10.5, -58.0, 0.0], 10.5, 15.5, 1.0, 8.0),
     (Side(HEAD), [6.5, -36.0, 10.0], [11.0, -66.0, 12.0], 9.5, 14.5, 1.0, 8.0),
     // The rim of the orbit stands out like a shelf over the eye, and the
     // cheekbone under it.
-    (Side(HEAD), [10.5, -30.0, 33.5], [13.5, -54.0, 37.5], 4.5, 5.5, 1.0, 6.0),
-    (Side(HEAD), [10.0, -26.0, 15.0], [14.5, -54.0, 15.0], 5.5, 7.0, 1.0, 6.0),
+    (Side(HEAD), [9.2, -30.0, 33.0], [13.5, -54.0, 37.5], 4.0, 5.5, 1.0, 6.0),
+    (Side(HEAD), [8.6, -26.0, 15.0], [14.5, -54.0, 15.0], 5.0, 7.0, 1.0, 6.0),
     // The fur of the cheeks and the throat.
     (Side(HEAD), [14.5, -68.0, 8.0], [14.0, -82.0, 13.0], 15.5, 17.0, 1.0, 10.0),
     (Mid(HEAD), [0.0, -36.0, -1.0], [0.0, -64.0, 1.0], 13.0, 17.0, 1.20, 10.0),
@@ -114,7 +114,7 @@ impl Plan {
                     SKULL.at([11.0, -79.0, 38.0]),
                     SKULL.at([25.0, -113.0, 102.0]),
                 ],
-                ear_cup: [0.245, 2.85],
+                ear_cup: [0.215, 2.85],
                 tail: [at([0.0, 86.0, -164.0]), at([0.0, 94.0, -202.0])],
                 fore: [
                     at([14.0, 154.0, 34.0]),
@@ -214,6 +214,7 @@ impl Plan {
                     },
                 ],
                 size: 0.001 / MM,
+                dog: None,
             },
         )
     }

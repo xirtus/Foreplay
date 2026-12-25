@@ -40,7 +40,9 @@ impl Skin {
             + 0.005 * smooth(-104.0, -160.0, m.z)
             + (0.006 + 0.020 * side) * smooth(-175.0, -255.0, m.z);
         hair += 0.006 * smooth(0.2, -0.3, p.brow) * smooth(-114.0, -170.0, m.z);
-        hair += 0.022 * smooth(-168.0, -205.0, m.z) * smooth(50.0, 10.0, m.y);
+        hair += 0.022
+            * smooth(-168.0, -205.0, m.z)
+            * smooth(50.0, 10.0, m.y).max(smooth(62.0, 88.0, m.x) * smooth(120.0, 90.0, m.y));
         hair += 0.004 * smooth(-172.0, -205.0, m.z) * smooth(60.0, 80.0, m.y);
         // Short round the eyes and along the lips, so that both show.
         let eye = m.distance(vec3(38.0, 66.0, -134.0));
@@ -158,12 +160,12 @@ impl Skin {
             blend(&mut c, dust * (1.0 + 0.9 * p.mottle), bridge * 0.88);
             // Between eye and ear the brow is warm too.
             let crown = smooth(-160.0, -205.0, m.z) * smooth(82.0, 100.0, m.y);
-            blend(&mut c, rust.lerp(grey, 0.35), crown * 0.45);
+            blend(&mut c, rust.lerp(grey, 0.35), crown * 0.65);
             // A pale ring round the eye, broadest above its inner half and below.
             let (z, y) = (m.z + 135.0, m.y - 66.0);
             let ring = vec2(z / 24.0, (y + 1.0) / 17.0).length();
             let ring = smooth(1.35, 0.70, ring + p.w * 0.25);
-            blend(&mut c, cream.lerp(rust, 0.42), ring * 0.72);
+            blend(&mut c, cream.lerp(rust, 0.66), ring * 0.78);
             // A dusky stroke from the inner corner down along the bridge.
             let tear = beside(m, vec2(-114.0, 57.0), vec2(-88.0, 47.0));
             blend(
@@ -201,8 +203,8 @@ impl Skin {
             return nose;
         }
         let m = vec3(m.x.abs(), m.y, m.z);
-        let red = vec3(0.460, 0.205, 0.068).lerp(vec3(0.390, 0.175, 0.066), self.tint);
-        let gold = vec3(0.560, 0.320, 0.130);
+        let red = vec3(0.440, 0.215, 0.100).lerp(vec3(0.375, 0.185, 0.090), self.tint);
+        let gold = vec3(0.560, 0.360, 0.200);
         let white = vec3(0.70, 0.66, 0.60);
         let tips = self.tips(p.q);
         let mut c = red * (1.0 + p.mottle);
@@ -217,7 +219,11 @@ impl Skin {
             blend(&mut c, BLACK, frost * smooth(0.6, 0.1, tips) * 0.18);
             blend(&mut c, white, smooth(0.47, 0.42, up) * 0.55);
             if matches!(p.on, bone::NECK | bone::NAPE | bone::CHEST) {
-                blend(&mut c, gold, smooth(0.20, 0.34, z) * 0.40);
+                blend(
+                    &mut c,
+                    vec3(0.580, 0.340, 0.160),
+                    smooth(0.20, 0.34, z) * 0.55,
+                );
                 // The white bib, from the throat down between the forelegs.
                 let bib = smooth(0.28, 0.70, p.under + p.w * 0.12) * smooth(0.22, 0.32, z);
                 blend(&mut c, white, bib * 0.96);
@@ -250,13 +256,39 @@ impl Skin {
             let top = smooth(-110.0, -150.0, m.z) * smooth(70.0, 84.0, m.y);
             blend(&mut c, gold, top * smooth(-0.1, -0.5, pepper) * 0.60);
             blend(&mut c, BLACK, top * smooth(0.1, 0.5, pepper) * 0.18);
+            // Buff on the brows, the temples and the fringe of the cheeks, and
+            // a deeper red beside the nose and round the eye.
+            let brow = vec3(m.x - 40.0, (m.y - 96.0) * 1.3, (m.z + 150.0) * 0.8).length();
+            blend(
+                &mut c,
+                gold.lerp(white, 0.25),
+                smooth(26.0, 10.0, brow + w) * 0.45,
+            );
+            blend(
+                &mut c,
+                gold.lerp(white, 0.12),
+                smooth(66.0, 100.0, m.x + 2.0 * w) * 0.62,
+            );
+            let side = beside(m, vec2(-128.0, 48.0), vec2(-60.0, 34.0));
+            blend(
+                &mut c,
+                vec3(0.330, 0.125, 0.042),
+                smooth(20.0, 6.0, side + w) * smooth(8.0, 18.0, m.x) * 0.55,
+            );
             // White lips, chin and cheeks, with a fairly clean edge.
-            let line = 13.0 + 5.0 * smooth(-30.0, -80.0, m.z) - 8.0 * smooth(-120.0, -190.0, m.z);
+            let line = 13.0
+                + 5.0 * smooth(-36.0, -12.0, m.z)
+                + 9.0 * smooth(-30.0, -80.0, m.z)
+                + 10.0 * smooth(-100.0, -165.0, m.z)
+                - 12.0 * smooth(-190.0, -230.0, m.z);
             let low = smooth(line + 4.5, line - 4.5, m.y + w);
+            // Brown along the ridge of the muzzle.
+            let ridge = smooth(16.0, 5.0, m.x + w) * smooth(-112.0, -80.0, m.z);
+            blend(&mut c, vec3(0.250, 0.135, 0.070), ridge * 0.40);
             // The dark stroke from the inner corner of the eye to the whiskers.
             let tear = beside(m, vec2(-110.0, 55.0), vec2(-66.0, 26.0));
             let tear = smooth(9.0, 2.0, tear + w * 0.5) * smooth(14.0, 20.0, m.x);
-            blend(&mut c, vec3(0.105, 0.050, 0.026), tear * 0.38);
+            blend(&mut c, vec3(0.105, 0.050, 0.026), tear * 0.55);
             // Paler round the eye.
             let ring = vec2((m.z + 135.0) / 23.0, (m.y - 66.0) / 16.0).length();
             blend(

@@ -172,6 +172,7 @@ impl Plan {
                     },
                 ],
                 size: 1.0 / 16.0,
+                dog: None,
             },
         )
     }

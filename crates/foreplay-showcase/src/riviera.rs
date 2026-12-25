@@ -103,6 +103,44 @@ pub fn prop(solid: &mut Mesh, role: &str, own: &[(&str, f32)], seed: u64, at: Ve
     place_with(solid, &mut Mesh::new(), role, &own, at, yaw);
 }
 
+/// Puts one of a few alike small things on sloping ground, whose upward side is `up`.
+pub fn lay_down(solid: &mut Mesh, role: &str, seed: u64, at: Vec3, up: Vec3, yaw: f32) {
+    let r = ready_with(role, &[("seed", (seed % 5) as f32)]);
+    let turn = bevy_math::Quat::from_rotation_arc(Vec3::Y, up.normalize()) * bevy_math::Quat::from_rotation_y(yaw);
+    solid.append(&r.solid, Mat4::from_rotation_translation(turn, at));
+}
+
+/// Bends a role along a way: `way` tells where a point goes, and how far it is turned there.
+/// Stone with its foot under `wet` stands in water.
+pub fn bend(solid: &mut Mesh, role: &str, own: &[(&str, f32)], wet: f32, way: impl Fn(Vec3) -> (Vec3, f32)) {
+    let r = ready_with(role, own);
+    let first = solid.vertices.len();
+    solid.append(&r.solid, Mat4::IDENTITY);
+    // limewash on the ground is painted every spring: the damp is far under it, and of the
+    // levels there the one whose throw (`wall_heights` in scene.wgsl) lets least plaster fall
+    let throw = |step: f32| {
+        let f = |v: f32| (v * 0.1031).rem_euclid(1.0);
+        let q = Vec3::new(f(step), f(17.0), f(step));
+        let q = q + q.dot(Vec3::new(q.y, q.z, q.x) + 33.33);
+        ((q.x + q.y) * q.z).rem_euclid(1.0)
+    };
+    let low = ((wet - 2.0) * 64.0).floor();
+    let step = (0..40).map(|i| low - i as f32).min_by(|a, b| throw(*a).total_cmp(&throw(*b))).unwrap_or(low);
+    let damp = (step + 0.5) / 64.0 + 1000.0;
+    for v in &mut solid.vertices[first..] {
+        let (p, yaw) = way(Vec3::from(v.pos));
+        v.pos = p.to_array();
+        v.normal = (bevy_math::Quat::from_rotation_y(yaw) * Vec3::from(v.normal)).to_array();
+        if v.mat == mat::WORN_STONE {
+            // worn stone wants to know where the ground is
+            v.color[3] = if v.normal[1] > 0.7 { p.y } else { wet };
+        } else if v.mat == mat::PLASTER {
+            v.aux = damp;
+            v.color[3] = p.y + 4.0;
+        }
+    }
+}
+
 /// Puts a role at a place, its front turned by `yaw` about the vertical.
 pub fn place(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32) -> f32 {
     place_with(solid, water, role, &[], at, yaw)
@@ -181,7 +219,7 @@ fn solid(b: Baked) -> Mesh {
             Stuff::Glass if [GLOW, LAMP, SIGNAL].contains(&p.tint) => (mat::EMISSIVE, 0.0),
             Stuff::Glass | Stuff::StainedGlass => (mat::GLASS_DARK, 0.0),
             Stuff::Dark => (mat::IRON, 0.0),
-            Stuff::GlazedTile | Stuff::Steel => (mat::GLOSS_PAINT, 0.0),
+            Stuff::GlazedTile | Stuff::Steel | Stuff::PaintedSteel => (mat::GLOSS_PAINT, 0.0),
             Stuff::Bronze | Stuff::Verdigris => (mat::COPPER, 0.72),
             Stuff::Lead | Stuff::Zinc => (mat::METAL, 0.0),
             Stuff::WroughtIron | Stuff::CastIron => (mat::IRON, 0.0),

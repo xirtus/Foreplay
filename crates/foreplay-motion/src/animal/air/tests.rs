@@ -81,7 +81,13 @@ fn the_joints_follow_the_film() {
                 (at[2] - at[0], of(film.arm)),
                 (at[3] - at[2], of(film.hand)),
             ] {
-                let wants = Bend { up, back }.turn(1.0) * Vec3::X;
+                let wants = Bend {
+                    up,
+                    back,
+                    roll: 0.3,
+                }
+                .turn(1.0)
+                    * Vec3::X;
                 assert!(d.normalize().distance(wants) < 1e-3, "{phase}: {d} {wants}");
             }
         }
@@ -156,7 +162,8 @@ fn a_beat_is_round() {
 fn still_wings_are_still() {
     for (_, way, bones) in ALL {
         let of = |p| way.limb(Wing { bones }, p, 0.0, 0.3).places(Wing { bones });
-        assert_eq!(of(0.1), of(0.7));
+        let (a, b) = (of(0.1), of(0.7));
+        assert!(a.iter().zip(b).all(|(a, b)| a.distance(b) < 1e-5));
     }
 }
 

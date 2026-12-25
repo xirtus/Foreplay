@@ -6,6 +6,11 @@ one stuff, that come apart like any landmark.
 | Card on Bouquet's shelf | What it grows | Settings |
 | --- | --- | --- |
 | `riviera.fountain` | steps, carved basin, tile floor, dolphins or a leafy column, shell bowls | width, height, middle, basin, bowls, steps, rim, carving, age, colour |
+| `riviera.boat` | rowing boat, fishing boat, runabout, sloop, motor yacht, plank by plank | what, size, paint |
+| `riviera.jetty`, `riviera.boathouse` | trunks with weed to the tide line, beams, braces, boards; a boathouse with its doors | length, width, head, height |
+| `riviera.quay` | bays of quay for a level to bend along its shore: slabs, coping, sea wall, water steps, ropes and nets | bay, length, height |
+| `riviera.paving` | a square with a sun of green stone, a lane, limewashed square and treads | what, radius, length, width |
+| `riviera.beach` | surf hut with its cafe, watchtower, board rack, lounger, towel | what, size, paint |
 
 `kinds::stock(&mut shelf)` puts them on the shelf. `Grown::native` holds a `Fountain` with its `BuildingModel`, the
 still water, and the lines along which water falls. `bake::bake` turns a model into one mesh with the light that corners
