@@ -153,12 +153,16 @@ pub struct FaceParams {
     pub freckles: f32,
     /// Beard stubble, 0 clean shaven .. 1 a few days' growth.
     pub stubble: f32,
+    /// A grown beard and moustache.
+    pub beard: crate::beard::Beard,
     /// Jaw open, 0 closed .. 1 wide (about 18 degrees).
     pub jaw_open: f32,
     /// Lips parted (upper lip up, lower lip down), 0 .. 1; shows the teeth.
     pub lips_part: f32,
     /// Fuller, darker brows, 0 as grown .. 1 strong.
     pub brow_fullness: f32,
+    /// Brows darker or lighter than the hair makes them, -1 .. 1.
+    pub brow_shade: f32,
     /// Thicker lashes, 0 as grown .. 1 dense.
     pub lash_fullness: f32,
     /// Extra redness of the nose, cheeks and lids, 0 .. 1.
@@ -253,6 +257,8 @@ impl Default for FaceParams {
             squint: 0.0,
             freckles: 0.0,
             stubble: 0.0,
+            brow_shade: 0.0,
+            beard: Default::default(),
             jaw_open: 0.0,
             lips_part: 0.0,
             brow_fullness: 0.0,
@@ -460,16 +466,16 @@ fn hash(mut x: u32) -> u32 {
     x
 }
 
-fn rand01(seed: u32, i: u32) -> f32 {
+pub(crate) fn rand01(seed: u32, i: u32) -> f32 {
     (hash(seed ^ hash(i.wrapping_mul(0x9e37_79b9))) >> 8) as f32 / (1u32 << 24) as f32
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-fn tri_area(a: Vec3, b: Vec3, c: Vec3) -> f32 {
+pub(crate) fn tri_area(a: Vec3, b: Vec3, c: Vec3) -> f32 {
     (b - a).cross(c - a).length() * 0.5
 }
 

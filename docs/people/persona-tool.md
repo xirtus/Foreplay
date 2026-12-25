@@ -14,8 +14,8 @@ are pictures to pick from and dials for every number behind it, with words for w
 | Face | Head, brows, nose, cheeks, jaw and chin, ears, neck. Each can be taken from someone else, by as much as you like |
 | Eyes | Outline, shape, 18 colours (one eye or both), pattern of the iris, whites, lids, lashes |
 | Mouth | Lips, 12 sets of teeth, every tooth dial, bite and gaps, shade of teeth and gums |
-| Skin | Tone, freckles, flush, stubble, twenty [make-up](makeup.md) styles |
-| Hair | 27 cuts, 20 colours or any other, 19 dials (length, fringe, sides, layers, parting, fade, hairline, volume, curl, frizz, lighter ends…), and scissors, a comb and dye to use on the head |
+| Skin | Tone, freckles, flush, stubble, a grown beard and moustache (10 dials), twenty [make-up](makeup.md) styles |
+| Hair | 28 cuts, 20 colours or any other, 19 dials (length, fringe, sides, layers, parting, fade, hairline, volume, curl, frizz, lighter ends…), and scissors, a comb and dye to use on the head |
 | Body | 33 builds and mixes of two, height, weight, 19 sizes, 17 muscles, 13 places for fat, 15 bones, details |
 | Clothes | 48 outfits by occasion, or 98 single pieces: tops, bottoms, dresses, jackets, swimwear, sport, shoes. Each piece in any colour, of 22 cloths and 7 prints, with dials for its own cut: room, length, sleeves, neckline, legs, waistband, sole… |
 | Age | Years, eight ways to age (sheltered, outdoor worker, a life of laughter…), estrogen, testosterone, 12 dials for lines, sagging and skin, 6 for habits. What nobody turned follows the age |

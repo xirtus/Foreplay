@@ -2,6 +2,7 @@
 //! inside gives them, and the long bones of its feet, which are no person's.
 
 use super::body::{Body, Frame, On, mirror};
+use crate::coat::smooth;
 use crate::shape::{egg, join, limb};
 use bevy_math::{Vec3, vec3};
 use std::collections::HashMap;
@@ -73,6 +74,63 @@ pub fn skin(body: &Body, segment: &str, p: Vec3) -> f32 {
         None => body.part_far(None, &[On::Chest, On::Head], q),
     };
     far * MM
+}
+
+/// The muscle of the nape, from the crest and the back of the skull to the
+/// shoulder blades: a sheet under the skin that thins out all round.
+#[derive(Clone, Copy, Debug)]
+pub struct Nape {
+    top: Vec3,
+    way: Vec3,
+    long: f32,
+    back: Vec3,
+    size: f32,
+}
+
+impl Nape {
+    #[must_use]
+    pub fn new(body: &Body) -> Self {
+        let (b, chest) = (&body.build, body.bone(0, On::Chest));
+        let top = body.bone(0, On::Head).put(b.nape);
+        let root = chest.put(vec3(0.0, 0.86 * b.shoulder.y, -0.08 * b.shoulder.y));
+        let way = (root - top).normalize_or(Vec3::NEG_Y);
+        let back = chest.turn * Vec3::NEG_Z;
+        Self { top, way, long: root.distance(top), back: (back - way * back.dot(way)).normalize_or(Vec3::Y), size: b.size }
+    }
+
+    /// The box it lies in.
+    #[must_use]
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        let ends = [self.top - self.way * 0.5 * self.long, self.top + self.way * 1.7 * self.long];
+        let more = Vec3::splat(260.0 * self.size);
+        (ends[0].min(ends[1]) - more, ends[0].max(ends[1]) + more)
+    }
+
+    #[must_use]
+    pub fn far(&self, body: &Body, p: Vec3) -> f32 {
+        let k = self.size;
+        let head = body.build.head;
+        let q = body.face(Vec3::ZERO);
+        let q = body.bone(0, On::Head).turn.inverse() * (p - q);
+        let along = (p - self.top).dot(self.way) / self.long;
+        let off = p - self.top - self.way * along * self.long;
+        let round = off.dot(self.back) / off.length().max(1.0);
+        // It dives under the others towards the breast, the back and the face.
+        let deep = 11.0 + 95.0 * smooth(1.0, 1.65, along) + 95.0 * smooth(0.15, -0.35, round) + 95.0 * smooth(-125.0, -85.0, q.z / head.scale);
+        // A sheet, not the whole neck.
+        let skin = body.far(p) + deep * k;
+        let sheet = skin.max(-(skin + 42.0 * k));
+        sheet.max(1.0 - head.skull(q))
+    }
+
+    /// Counts the bundles of fibres, which run from the skull to the back.
+    #[must_use]
+    pub fn grain(&self, p: Vec3) -> f32 {
+        let along = (p - self.top).dot(self.way);
+        let off = p - self.top - self.way * along;
+        let side = self.way.cross(self.back);
+        40.0 + 9.0 * off.dot(side).atan2(off.dot(self.back)) + 0.004 * along / self.size
+    }
 }
 
 /// One bone of the foot: a shaft with a head at each end.

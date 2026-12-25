@@ -8,6 +8,7 @@ use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::shape::noise as grain;
 use foreplay_fauna::leopard::{BALL, Blade, eyes, fins, flank};
 use std::f32::consts::TAU;
 
@@ -34,7 +35,7 @@ fn blade(tris: &mut Vec<Tri>, f: &Blade) {
             let dv = at(u, (v + e).min(1.0)) - at(u, (v - e).max(0.0));
             let n = du.cross(dv).normalize_or(f.out * side);
             let n = if n.dot(f.out * side) < 0.0 { -n } else { n };
-            let mut c = corner(at(u, v), n, (f.tint)(f.drawn(u, v), u));
+            let mut c = corner(at(u, v), n, f.hue(side, u, v));
             c.uv = vec2(u, v);
             c
         });
@@ -58,18 +59,22 @@ impl Leopard {
             if open > 0 {
                 break;
             }
-            sheet(&mut tris, SKIN, 1500, 420, |u, a| {
-                let x = u.powf(1.35);
-                let at = |x: f32, a: f32| swim(flank(x, a, side).0);
-                let (e, g) = (0.00035, 0.0012);
-                let dx = at((x + e).min(1.0), a) - at((x - e).max(0.0), a);
-                let da = at(x, (a + g).min(1.0)) - at(x, (a - g).max(0.0));
-                let n = (dx.cross(da) * side).normalize_or(Vec3::Y);
-                let (p, colour) = flank(x, a, side);
-                let mut c = corner(swim(p), n, colour);
-                c.uv = vec2(x, a);
-                c
-            });
+            // Fine over the head, then as much as the rest needs.
+            for (from, to, rows, across) in [(0.0, 0.112, 1000, 760), (0.111, 1.0, 1150, 360)] {
+                sheet(&mut tris, SKIN, rows, across, |u, a| {
+                    let u = if from == 0.0 { u.powf(1.25) } else { u };
+                    let x = from + (to - from) * u;
+                    let at = |x: f32, a: f32| swim(flank(x, a, side).0);
+                    let (e, g) = (0.00022, 0.0008);
+                    let dx = at((x + e).min(1.0), a) - at((x - e).max(0.0), a);
+                    let da = at(x, (a + g).min(1.0)) - at(x, (a - g).max(0.0));
+                    let n = (dx.cross(da) * side).normalize_or(Vec3::Y);
+                    let (p, colour) = flank(x, a, side);
+                    let mut c = corner(swim(p), n, colour);
+                    c.uv = vec2(x, a);
+                    c
+                });
+            }
         }
         for at in eyes() {
             eye::set(
@@ -116,7 +121,12 @@ impl Leopard {
                 } else {
                     0.0
                 };
-                make(c.colour * net, c.colour * thin * net, 0.42, 0.034, c.n)
+                // Each little tooth has its own shade, salt and pepper.
+                let near = smooth(0.0011, 0.0003, fine);
+                let dust = grain(c.p * 2900.0) + 0.7 * grain(c.p * 1300.0);
+                let salt = smooth(0.62, 0.95, grain(c.p * 2100.0 + 40.0)) * near;
+                let colour = c.colour * (1.0 + 0.34 * near * dust * smooth(0.60, 0.30, c.colour.x)) * (1.0 + 0.9 * salt);
+                make(colour * net, c.colour * thin * net, 0.42, 0.034, c.n)
             }
             SAND | GRASS => ground(kind, c, fine),
             _ => None,
@@ -176,7 +186,7 @@ pub fn bottom(tris: &mut Vec<Tri>, rng: &mut Rng) {
         corner(
             vec3(p.x, high(p), p.y),
             n.normalize(),
-            vec3(0.27, 0.215, 0.140) * (1.0 - dark),
+            vec3(0.255, 0.225, 0.172) * (1.0 - dark),
         )
     });
     for _ in 0..5200 {

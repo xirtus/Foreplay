@@ -216,7 +216,12 @@ impl GamePerson {
         let h = person.anatomy.bones()[skull].head;
         let done = Finished::new(&person, looks, strands)?;
         let shape = |s: &Shape, eyes: usize| Mesh {
-            vertices: (0..s.positions.len()).map(|i| vertex(s.positions[i], s.normals[i], s.colours[i], if i < eyes { mat::GLOSS_PAINT } else { mat::FABRIC })).collect(),
+            vertices: (0..s.positions.len())
+                .map(|i| match s.along.get(i) {
+                    Some(a) => Vertex { uv: [a.x, a.y], aux: a.z, ..vertex(s.positions[i], s.normals[i], s.colours[i], mat::HAIR) },
+                    None => vertex(s.positions[i], s.normals[i], s.colours[i], if i < eyes { mat::GLOSS_PAINT } else { mat::FABRIC }),
+                })
+                .collect(),
             indices: s.triangles.clone(),
         };
         let (front, hair) = (shape(&done.face, done.eye_points), shape(&done.hair, 0));

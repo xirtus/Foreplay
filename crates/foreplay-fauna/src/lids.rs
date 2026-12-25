@@ -478,7 +478,7 @@ impl Plan {
         // one down along the nose, a thin one back over the cheek.
         let points = |p: Vec3| {
             let cat = self.sight.is_cat();
-            if !cat && self.sight != AnimalEye::Wolf {
+            if self.skin.dog.is_some() || !cat && self.sight != AnimalEye::Wolf {
                 return 0.0;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
@@ -605,7 +605,7 @@ impl Plan {
                 "male grey wolf" => AnimalEye::WolfMale,
                 "coyote" => AnimalEye::Coyote,
                 "red fox" => AnimalEye::Fox,
-                _ => self.sight,
+                _ => self.skin.dog.map_or(self.sight, |d| d.iris),
             },
             bone: bone::HEAD,
             at,
@@ -839,7 +839,8 @@ impl Plan {
             skin: self.skin.lid(),
             haw: None,
         };
-        match (self.sight, self.name) {
+        let sight = self.skin.dog.map_or(self.sight, |d| d.iris);
+        match (sight, self.name) {
             // A heavy upper lid, against the sand.
             (_, "dromedary") => Slit {
                 up: 0.42,
@@ -848,7 +849,7 @@ impl Plan {
             },
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
-            (_, "bull elk" | "cow elk") => Slit {
+            (_, "bull elk" | "cow elk" | "white-tailed doe" | "white-tailed buck") => Slit {
                 up: 0.68,
                 low: 0.76,
                 ends: [1.62, 1.20],
@@ -866,8 +867,8 @@ impl Plan {
             // His lids cut off more of the iris, and lie closer to the level.
             // Rounder and more open than a wolf's, and more level.
             (_, "coyote") => Slit {
-                up: 0.60,
-                low: 0.76,
+                up: 0.68,
+                low: 0.80,
                 ends: [1.26, 1.13],
                 level: 0.52,
                 dark: [0.30, 0.38, 0.32],
@@ -883,10 +884,10 @@ impl Plan {
             },
             // Long and slanting.
             (_, "red fox") => Slit {
-                up: 0.54,
-                low: 0.68,
+                up: 0.73,
+                low: 0.75,
                 ends: [1.34, 1.16],
-                level: 0.62,
+                level: 0.56,
                 dark: [0.26, 0.34, 0.28],
                 dive: 0.36,
                 reach: 0.64,
@@ -912,6 +913,42 @@ impl Plan {
                 thick: 0.12,
                 sharp: 0.40,
                 fold: 0.26,
+                ..round
+            },
+            // Of the dogs with standing ears, nearer to a wolf's: almonds that
+            // slant, with a black rim.
+            (AnimalEye::DogBlue | AnimalEye::DogBrown, _) => Slit {
+                up: if sight == AnimalEye::DogBlue { 0.52 } else { 0.58 },
+                low: 0.66,
+                ends: [1.30, 1.17],
+                level: if sight == AnimalEye::DogBlue { 0.56 } else { 0.86 },
+                dark: [0.52, 0.74, 0.62],
+                dive: 0.36,
+                reach: 0.62,
+                sink: 0.72,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.12,
+                sharp: 0.42,
+                fold: 0.18,
+                ..round
+            },
+            // Rounder and softer than a wolf's: more of the iris shows, the
+            // slit lies level, and the lower lid is a little loose.
+            (_, "dog") => Slit {
+                up: 0.62,
+                low: 0.68,
+                ends: [1.20, 1.12],
+                level: 1.32,
+                dark: [0.30, 0.42, 0.40],
+                dive: 0.36,
+                reach: 0.60,
+                sink: 0.75,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.11,
+                sharp: 0.24,
+                fold: 0.12,
                 ..round
             },
             (AnimalEye::Wolf, _) => Slit {
