@@ -71,6 +71,8 @@ struct Slit {
     sharp: f32,
     /// How deep the fold is where the upper one slides under the brow.
     fold: f32,
+    /// How deep the creases are that run round the lids further out.
+    crease: f32,
     /// Bare skin of the lids, and the third lid in the corner at the nose.
     skin: Vec3,
     haw: Option<Vec3>,
@@ -539,7 +541,11 @@ impl Plan {
             let near = (1.0 + slit.thick) * r * edge.cos();
             // A soft fold where the lid slides under the brow.
             let fold = slit.fold * r * (-((s - 0.30) / 0.06).powi(2)).exp() * a.sin().max(0.0);
-            base + gaze * (near + (far - near) * smooth(0.0, 0.50, s) - fold)
+            // Creases that follow the slit, broken where the skin is taut.
+            let line = |at: f32| (-((s - at) / 0.035).powi(2)).exp();
+            let taut = 0.65 + 0.35 * (a * 3.0 + s * 9.0).sin();
+            let crease = slit.crease * r * taut * (line(0.24 - 0.10 * a.sin()) + line(0.50) + 0.7 * line(0.68));
+            base + gaze * (near + (far - near) * smooth(0.0, 0.50, s) - fold - crease)
         };
         let (n, out) = ((64.0 * fine) as usize + 12, (20.0 * fine) as usize + 6);
         Self::sheet(body, n, out, side < 0.0, |u, v| {
@@ -601,7 +607,8 @@ impl Plan {
         let (thin, tint) = if self.skin.stock.is_some() {
             // As pale as the hair round the eye, and a little darker.
             let coat = self.dress(at + (gaze + up * 1.6) * r, gaze).colour;
-            (0.027, coat * 0.6 + vec3(0.004, 0.003, 0.003))
+            let pale = if self.skin.sparse() { 1.05 } else { 0.6 };
+            (0.027, coat * pale + vec3(0.004, 0.003, 0.003))
         } else {
             (0.014, vec3(0.012, 0.007, 0.004))
         };
@@ -640,6 +647,7 @@ impl Plan {
             thick: 0.065,
             sharp: 0.18,
             fold: 0.035,
+            crease: 0.0,
             skin: self.skin.lid(),
             haw: None,
         };
@@ -688,16 +696,17 @@ impl Plan {
             // A short slit deep under the brow, with bare pink edges that run on
             // to a long tear corner.
             (AnimalEye::Pig, _) => Slit {
-                up: 0.44,
+                up: 0.62,
                 low: 0.54,
-                ends: [1.26, 1.06],
-                level: 1.0,
-                dark: [0.30, 0.95, 0.40],
+                ends: [1.36, 1.10],
+                level: if self.name == "boar" { 1.0 } else { 0.88 },
+                dark: [0.62, 1.00, 0.80],
                 dive: 0.36,
-                reach: 0.80,
+                reach: 1.15,
                 sink: 0.74,
-                thick: 0.185,
-                fold: 0.13,
+                thick: 0.145,
+                fold: 0.15,
+                crease: 0.085,
                 haw: Some(vec3(0.30, 0.120, 0.095)),
                 ..round
             },
@@ -763,7 +772,7 @@ impl Plan {
             (AnimalEye::Horse, _) => [1.0; 2],
             (AnimalEye::Deer, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],
-            (AnimalEye::Pig, _) => [1.1, 1.35],
+            (AnimalEye::Pig, _) => [1.0, 1.75],
             _ => [0.0; 2],
         }
     }

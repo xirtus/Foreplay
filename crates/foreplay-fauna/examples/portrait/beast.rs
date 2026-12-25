@@ -205,7 +205,7 @@ impl Beast {
             HAIR => (c.colour, c.colour * 0.35, 0.45, 0.022, c.n),
             THIN => (
                 c.colour,
-                vec3(0.42, 0.205, 0.150) * smooth(0.02, 0.30, c.colour.max_element()),
+                vec3(0.42, 0.265, 0.225) * smooth(0.02, 0.30, c.colour.max_element()),
                 c.uv.x.max(0.4),
                 0.03,
                 c.n,

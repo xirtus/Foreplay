@@ -168,7 +168,7 @@ pub(crate) struct Coat {
 }
 
 const WHITE: Vec3 = vec3(0.70, 0.655, 0.58);
-const PINK: Vec3 = vec3(0.660, 0.415, 0.345);
+const PINK: Vec3 = vec3(0.690, 0.450, 0.415);
 const BLACK: Vec3 = vec3(0.0135, 0.0110, 0.0100);
 
 fn blend(c: &mut Vec3, to: Vec3, k: f32) {
@@ -420,7 +420,7 @@ impl Skin {
                 blend(&mut c, vec3(0.66, 0.60, 0.51), band * 0.92);
             }
             hair *= 1.0 - 0.55 * smooth(-110.0, -40.0, m.z);
-            let bare = mirror(m, p.w);
+            let bare = mirror(m * vec3(0.79, 1.0, 1.0), p.w);
             if bare > 0.0 {
                 // Fine plates with wet furrows between them.
                 let plate = cells(m / 5.2, self.seed);
@@ -433,8 +433,10 @@ impl Skin {
                 );
                 let own = if pale_nose {
                     pink
-                } else if breed == Breed::Holstein && white > 0.5 {
-                    pink.lerp(dark, spot)
+                } else if breed == Breed::Holstein {
+                    // Slate, and pink where the white of the face runs into it.
+                    let slate = vec3(0.060, 0.050, 0.050);
+                    pink.lerp(slate, (0.3 * spot + 0.7).max(0.93 * (1.0 - white)))
                 } else {
                     dark
                 };
@@ -509,7 +511,10 @@ impl Skin {
             Kind::Pig(breed) => {
                 let dark = matches!(breed, Sty::Saddleback | Sty::Berkshire);
                 let red = breed == Sty::Duroc;
-                let thin = vec3(0.60, 0.270, 0.205);
+                // Down in the cup it is dark, and earth and wax lie there.
+                let deep =
+                    smooth(0.44, 0.22, up + 0.05 * self.tint) * smooth(0.55, 0.20, across.abs());
+                let thin = vec3(0.70, 0.400, 0.350).lerp(vec3(0.030, 0.016, 0.013), 0.95 * deep);
                 let c = match (dark, red) {
                     (true, _) => vec3(0.030, 0.026, 0.026),
                     (_, true) => vec3(0.230, 0.085, 0.040),
@@ -518,7 +523,7 @@ impl Skin {
                 };
                 return Spot {
                     colour: c,
-                    hair: if inside { 0.004 } else { 0.010 } * self.size,
+                    hair: if inside { 0.003 + 0.012 * rim } else { 0.010 } * self.size,
                     rough: 0.50,
                 };
             }
@@ -534,11 +539,17 @@ impl Skin {
         let pink = vec3(0.40, 0.20, 0.155);
         let pale = match breed {
             Breed::BrownSwiss | Breed::Jersey => vec3(0.60, 0.52, 0.42),
-            Breed::Holstein | Breed::Angus => BLACK * 2.5,
+            Breed::Holstein | Breed::Angus => BLACK * 3.0,
             _ => base * 1.3,
         };
         let c = if inside {
-            pink.lerp(pale, 0.45 + 0.5 * rim)
+            // Black hair from both edges closes over the skin of a dark one.
+            let over = if matches!(breed, Breed::Holstein | Breed::Angus) {
+                0.68
+            } else {
+                0.45
+            };
+            pink.lerp(pale, over + (0.95 - over) * rim)
         } else {
             base
         };
@@ -640,7 +651,7 @@ impl Skin {
     /// The bare edge of the lids.
     pub(crate) fn lid(&self) -> Vec3 {
         match self.stock.map(|c| c.kind) {
-            Some(Kind::Pig(Sty::LargeWhite | Sty::OldSpot)) => vec3(0.46, 0.195, 0.150),
+            Some(Kind::Pig(Sty::LargeWhite | Sty::OldSpot)) => vec3(0.56, 0.270, 0.225),
             Some(Kind::Pig(Sty::Duroc)) => vec3(0.16, 0.070, 0.045),
             _ => vec3(0.009, 0.007, 0.0065),
         }
@@ -843,7 +854,7 @@ impl Skin {
         // Blood near the skin: redder where it is thin, folds or lies on the ground.
         let mut skin = PINK * (1.0 + 0.8 * p.mottle);
         let flush = 0.35 * smooth(-0.2, 0.6, noise(q * 5.0, self.seed + 5));
-        blend(&mut skin, vec3(0.60, 0.270, 0.205), flush);
+        blend(&mut skin, vec3(0.64, 0.315, 0.265), flush);
         blend(
             &mut skin,
             vec3(0.56, 0.250, 0.190),
@@ -889,10 +900,19 @@ impl Skin {
         );
         if face {
             hair = 0.010 + 0.012 * smooth(-150.0, -240.0, m.z);
+            // Bare and flushed round the eye, on the lips and behind the disc.
+            let eye = vec3(0.0, m.y - 106.0, m.z + 150.0).length() / 26.0;
+            let flush = smooth(1.5, 0.5, eye).max(0.6 * smooth(-55.0, -10.0, m.z));
+            blend(
+                &mut c,
+                vec3(0.60, 0.270, 0.235),
+                0.70 * flush * (1.0 - dark),
+            );
+            hair *= 1.0 - 0.6 * smooth(1.4, 0.7, eye);
             let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 37.0) - 16.0);
             if disc > 0.0 {
                 let pore = cells(vec3(m.x, m.y, 0.0) / 3.4, self.seed);
-                let raw = vec3(0.60, 0.285, 0.225).lerp(black, dark);
+                let raw = vec3(0.66, 0.330, 0.285).lerp(black, dark);
                 let raw = raw * (0.80 + 0.28 * pore) * (1.0 + 1.2 * p.mottle);
                 blend(&mut c, raw, disc);
                 // Earth on it from the last thing it dug for.
@@ -901,7 +921,7 @@ impl Skin {
                     0.55,
                     noise(m * 0.09, self.seed + 15) + 0.4 * noise(m * 0.35, self.seed + 16),
                 );
-                blend(&mut c, vec3(0.095, 0.065, 0.042), soil * 0.45 * disc);
+                blend(&mut c, vec3(0.095, 0.065, 0.042), soil * 0.30 * disc);
                 hair *= 1.0 - disc;
                 return Spot {
                     colour: c,

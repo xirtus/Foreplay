@@ -1,11 +1,11 @@
 //! The two buffaloes: the American bison and the African buffalo.
 //!
-//! Both have the skull of our cow (`cattle.rs`), broadened and put lower. The
+//! Both have the skull of an ox, broadened from the eyes back and put low. The
 //! bison is all shoulder: a hump of 1.75 m on long spines, wool in front,
 //! light hips behind. The African one is a barrel on short legs under a
 //! helmet of horn.
 
-use crate::cattle::{Build, FORELEG, HEAD_ROWS, HINDLEG, body};
+use crate::cattle::{Build, FORELEG, HINDLEG, body};
 use crate::paws::On::{self, Fore, Hind, Mid, Side};
 use crate::paws::{Row, Skull};
 use crate::plan::{Lock, Plan, bone::*, dice};
@@ -14,7 +14,36 @@ use crate::stock_coat::{Coat, Kind};
 use bevy_math::vec3;
 use foreplay_eyes::AnimalEye;
 
-/// The cow's head, `wide` times as broad from the eyes back.
+/// A narrower muzzle and brow than a dairy cow. Millimetres: out, ahead of the front teeth, up from their line.
+#[rustfmt::skip]
+const HEAD_ROWS: &[Row] = &[
+    // The muzzle: a broad blunt box.
+    (Mid(HEAD), [0.0, -62.0, 40.0], [0.0, -29.0, 37.0], 45.0, 42.0, 1.40, 14.0),
+    (Side(HEAD), [34.0, -44.0, 52.0], [31.0, -20.0, 48.0], 27.0, 25.0, 1.0, 16.0),
+    (Side(HEAD), [36.0, -66.0, 14.0], [32.0, -20.0, 14.0], 26.0, 22.0, 1.0, 18.0),
+    // Lower lip and chin.
+    (Mid(HEAD), [0.0, -90.0, -30.0], [0.0, -48.0, -30.0], 31.0, 26.0, 1.55, 14.0),
+    // The bridge of the nose and the jaw under it.
+    (Mid(HEAD), [0.0, -62.0, 48.0], [0.0, -265.0, 92.0], 46.0, 70.0, 1.04, 26.0),
+    (Mid(HEAD), [0.0, -90.0, 6.0], [0.0, -290.0, 18.0], 50.0, 88.0, 0.88, 26.0),
+    // Forehead, broad and flat, and the poll.
+    (Mid(HEAD), [0.0, -265.0, 92.0], [0.0, -430.0, 118.0], 70.0, 74.0, 1.28, 30.0),
+    (Side(HEAD), [42.0, -275.0, 120.0], [52.0, -430.0, 142.0], 38.0, 46.0, 1.0, 34.0),
+    (Side(HEAD), [22.0, -440.0, 150.0], [26.0, -462.0, 146.0], 50.0, 46.0, 1.0, 30.0),
+    // Over the eye, and the cheekbone that runs back from under it.
+    (Side(HEAD), [78.0, -252.0, 144.0], [92.0, -318.0, 156.0], 19.0, 21.0, 1.0, 26.0),
+    (Side(HEAD), [62.0, -190.0, 66.0], [88.0, -300.0, 88.0], 12.0, 17.0, 1.0, 44.0),
+    (Side(HEAD), [92.0, -300.0, 92.0], [92.0, -400.0, 100.0], 17.0, 18.0, 1.0, 30.0),
+    // The great chewing muscle, and the jaw to its corner.
+    (Side(HEAD), [44.0, -300.0, 6.0], [50.0, -385.0, 6.0], 66.0, 62.0, 0.72, 36.0),
+    (Side(HEAD), [36.0, -230.0, -38.0], [50.0, -370.0, -46.0], 26.0, 38.0, 0.8, 34.0),
+    // Cheek muscle behind the corner of the mouth.
+    (Side(HEAD), [44.0, -110.0, 2.0], [54.0, -220.0, 12.0], 22.0, 26.0, 1.0, 26.0),
+    // Root of the ear.
+    (Side(HEAD), [84.0, -428.0, 120.0], [106.0, -434.0, 114.0], 27.0, 20.0, 1.0, 34.0),
+];
+
+/// That head, `wide` times as broad from the eyes back.
 fn head(wide: f32) -> Vec<Row> {
     let k = |z: f32| 1.0 + (wide - 1.0) * ((-90.0 - z) / 150.0).clamp(0.0, 1.0);
     HEAD_ROWS

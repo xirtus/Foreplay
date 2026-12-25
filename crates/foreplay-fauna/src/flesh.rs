@@ -478,11 +478,15 @@ impl Plan {
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
             "brown bear" => (0.32, Some((0.38, 0.24))),
+            // A broad leaf on a short stalk, with a soft point.
+            "pig" => (1.0, Some((0.66, 0.07))),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
         let across = up.cross(open);
         let k = self.skin.size;
+        // A pig's cup is open above the skin, on a stalk.
+        let sunk = if self.name == "pig" { -0.05 } else { 0.06 };
         // A horse's is a tube for its first part.
         let shut = 0.40 * (self.ear[1] - 2.35);
         // Broad ears are round at the tip.
@@ -495,9 +499,21 @@ impl Plan {
                 .powf(blunt);
             let r = self.ear[0] * tall * leaf + 0.0012 * k;
             let a = v * (self.ear[1] + (1.15 - self.ear[1]) * ((u - shut) / (1.0 - shut)).max(0.0));
-            let bend = open * (-0.012 * k * u * u);
+            let mut bend = open * (-0.012 * k * u * u);
+            let mut r = r;
+            if self.name == "pig" {
+                // Its rim rolls back, low on the outside most, the tip nods
+                // forward, and ridges run up the inside.
+                let edge = smooth(0.62, 1.0, v.abs());
+                let low = smooth(0.12, 0.34, u) * smooth(1.0, 0.62, u);
+                bend += -open * edge * low * 0.13 * tall
+                    + across * v.signum() * edge * low * 0.07 * tall
+                    + open * 0.13 * tall * smooth(0.55, 1.0, u).powi(2);
+                let ridge = (v * 7.5 + 1.2 * u).cos() * smooth(0.85, 0.50, v.abs());
+                r *= 1.0 + 0.075 * ridge * smooth(0.04, 0.22, u) * smooth(0.85, 0.45, u);
+            }
             let round = -open * a.cos() + across * a.sin();
-            b.head + up * tall * (u - 0.06) + bend + open * r * 0.6 + round * (r + thick * leaf)
+            b.head + up * tall * (u - sunk) + bend + open * r * 0.6 + round * (r + thick * leaf)
         };
         for inside in [false, true] {
             let thick = if inside { 0.0 } else { 0.0022 * k };
