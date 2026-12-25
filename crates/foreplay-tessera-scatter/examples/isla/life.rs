@@ -16,6 +16,7 @@ use foreplay_tessera_scatter::ScatterInstance;
 
 use crate::action::instance;
 use crate::cars::{CarShape, car};
+use crate::faces::Mien;
 use crate::folk::{Figure, Folk};
 use crate::house::Scene;
 use crate::render::{Renderer, Res};
@@ -31,9 +32,9 @@ const PEOPLE: usize = 72;
 const CARS: usize = 28;
 const ALIKE: usize = 8;
 
-const CAST: [&str; 10] = ["Selene", "Tunde", "Hana", "Soren", "Imani", "Mateo", "Thalia", "Kenji", "Signe", "Leander"];
+const CAST: [&str; 10] = ["Selene", "Tunde", "Hana", "Mateo", "Imani", "Viggo", "Paloma", "Kenji", "Noor", "Leander"];
 /// Who drives them.
-const DRIVERS: [&str; 8] = ["Signe", "Mateo", "Hana", "Leander", "Imani", "Soren", "Thalia", "Kenji"];
+const DRIVERS: [&str; 8] = ["Vesna", "Cyrus", "Zuri", "Haru", "Signe", "Arjun", "Thalia", "Soren"];
 const GARAGE: [&str; 8] = ["muslin", "cashmere", "chambray", "loden", "tweed-v2", "flannel-v2", "canvas-v2", "denim-v2"];
 
 type Made<T> = Result<(T, Scene), String>;
@@ -65,6 +66,7 @@ struct Shown {
     /// Eris's last word on them, and how long ago.
     seen: Seen,
     since: f32,
+    mien: Mien,
 }
 
 /// Lives the island's lives beside the picture, so that it never waits for them.
@@ -119,6 +121,8 @@ pub struct Life {
     figures: Vec<Figure>,
     cars: Vec<CarShape>,
     pub first: usize,
+    /// The first of its shapes in the scene.
+    shapes: usize,
     shown: HashMap<(u32, u32), Shown>,
     instances: Vec<ScatterInstance>,
     lives: Option<Lives>,
@@ -170,7 +174,8 @@ impl Life {
             let n = add(own);
             f.walk += n;
             f.stand += n;
-            f.head += n;
+            f.face += n;
+            f.hair += n;
             f.makeup.iter_mut().for_each(|m| m.1 += n);
             people.push(f);
         }
@@ -187,11 +192,19 @@ impl Life {
         let mut room = vec![0; s.protos.len()];
         room[before..].fill(ALIKE as u32);
         let first = s.instances.len();
-        let mut life = Self { figures: people, cars: garage, first, shown: HashMap::new(), instances: Vec::new(), lives: None, clock: 0.0, room };
+        let mut life = Self { figures: people, cars: garage, first, shapes: before, shown: HashMap::new(), instances: Vec::new(), lives: None, clock: 0.0, room };
         life.lay();
         s.instances.extend_from_slice(&life.instances);
-        println!("{} people and {} cars to show; {:.1?}", CAST.len(), life.cars.len(), t.elapsed());
+        let points: usize = s.protos[before..].iter().flat_map(|p| &p.lods).map(|l| l.vertices.len()).sum();
+        println!("{} people and {} cars to show, {:.1} million points; {:.1?}", CAST.len(), life.cars.len(), points as f32 / 1e6, t.elapsed());
         Ok(life)
+    }
+
+    /// The renderer has its own copy of the shapes by now, and nobody else asks for these.
+    pub fn sent(&self, s: &mut Scene) {
+        for l in s.protos[self.shapes..].iter_mut().flat_map(|p| &mut p.lods) {
+            (l.vertices, l.indices) = Default::default();
+        }
     }
 
     /// Lets the island's people live on beside the window.
@@ -236,11 +249,15 @@ impl Life {
             let yaw = if s.way == Vec2::ZERO { own(key, 3) * TAU } else { s.way.x.atan2(s.way.y) };
             let up = isla.height(at.x, at.y) + 0.12;
             let makeup = (!drives).then(|| self.figures[look].wears(s)).flatten();
-            self.shown.insert(key, Shown { look, makeup, drives, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: own(key, 4), seen: *s, since: 0.0 });
+            let mien = Mien::new(u64::from(key.0) << 32 | u64::from(key.1), own(key, 7));
+            self.shown.insert(key, Shown { look, makeup, drives, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: own(key, 4), seen: *s, since: 0.0, mien });
         }
         walls.come_slowly(eye, 60.0);
         for b in self.shown.values_mut() {
             b.go(dt, isla, walls);
+            if !b.drives {
+                b.mien.go(&b.seen.feels, dt);
+            }
         }
         self.shown.retain(|_, b| {
             let far = b.at.distance(eye) > 15.0 + if b.drives { FAR_CARS } else { FAR };
@@ -263,6 +280,21 @@ impl Life {
         (0..of).map(|i| (k + i) % of).find(|&i| taken[i] < alike)
     }
 
+    /// Where somebody on foot stands, the picture of their step, and where that has the skull.
+    fn place(&self, key: (u32, u32), b: &Shown) -> (Mat4, u32, Mat4) {
+        let f = &self.figures[b.look];
+        let size = size(key);
+        let (body, head) = if b.speed > 0.25 {
+            let k = ((b.gone / (f.stride * size)).rem_euclid(1.0) * f.heads.len() as f32) as usize % f.heads.len();
+            (f.walk + k as u32, f.heads[k])
+        } else {
+            let k = (self.clock + own(key, 6) * 4.0) as usize % f.still.len();
+            (f.stand + k as u32, f.still[k])
+        };
+        let m = Mat4::from_scale_rotation_translation(Vec3::splat(size), Quat::from_rotation_y(b.yaw), Vec3::new(b.at.x, b.up, b.at.y));
+        (m, body, m * Mat4::from(head))
+    }
+
     /// Works out what is drawn.
     fn lay(&mut self) {
         self.instances.clear();
@@ -277,31 +309,53 @@ impl Life {
                 self.instances.extend(c.wheels.iter().map(|&(p, hub)| instance(m * Mat4::from_translation(hub) * roll, p, seed, 0.0)));
                 continue;
             }
+            let (m, body, head) = self.place(key, b);
             let f = &self.figures[b.look];
-            let size = size(key);
-            let (body, head) = if b.speed > 0.25 {
-                let k = ((b.gone / (f.stride * size)).rem_euclid(1.0) * f.heads.len() as f32) as usize % f.heads.len();
-                (f.walk + k as u32, f.heads[k])
-            } else {
-                let k = (self.clock + own(key, 6) * 4.0) as usize % f.still.len();
-                (f.stand + k as u32, f.still[k])
-            };
-            let m = Mat4::from_scale_rotation_translation(Vec3::splat(size), Quat::from_rotation_y(b.yaw), Vec3::new(b.at.x, b.up, b.at.y));
-            self.instances.extend([instance(m, body, seed, 0.0), instance(m * Mat4::from(head), f.head, seed, 0.0)]);
-            self.instances.extend(b.makeup.map(|p| instance(m * Mat4::from(head), p, seed, 0.0)));
+            let (face, layer) = b.mien.face(b.makeup.is_some());
+            self.instances.extend([instance(m, body, seed, 0.0), instance(head, f.hair, seed, 0.0), instance(head, f.face + face, seed, 0.0)]);
+            self.instances.extend(b.makeup.map(|p| instance(head, p + layer, seed, 0.0)));
         }
-        let most = 3 * PEOPLE + 7 * CARS;
+        let most = 4 * PEOPLE + 7 * CARS;
         self.instances.resize(most, hidden);
     }
 
     /// Somebody who walks into the light near a place, made up if there is one, or a car on its way: the eyes in front of
     /// them, and what they look at.
-    pub fn face(&self, near: Vec3, drives: bool, light: Vec3) -> Option<(Vec3, Vec3)> {
+    pub fn face(&self, near: Vec3, drives: bool, light: Vec3, walls: &Walls) -> Option<(Vec3, Vec3)> {
         let cost = |b: &Shown| b.at.distance(near.xz()) - 60.0 * Vec2::new(b.yaw.sin(), b.yaw.cos()).dot(light.xz()) - if b.makeup.is_some() { 30.0 } else { 0.0 };
-        let b = self.shown.values().filter(|b| b.drives == drives && b.speed > 0.8).min_by(|a, b| cost(a).total_cmp(&cost(b)))?;
-        let at = Vec3::new(b.at.x, b.up, b.at.y);
-        let way = Quat::from_rotation_y(b.yaw - 0.45) * Vec3::Z;
-        Some(if drives { (at + way * 6.0 + Vec3::Y * 1.6, at + Vec3::Y * 0.7) } else { (at + way * 2.0 + Vec3::Y * 1.6, at + Vec3::Y * 1.35) })
+        let mut all: Vec<_> = self.shown.values().filter(|b| b.drives == drives && b.speed > 0.8).collect();
+        all.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
+        let views: Vec<_> = all
+            .into_iter()
+            .map(|b| {
+                let at = Vec3::new(b.at.x, b.up, b.at.y);
+                let way = Quat::from_rotation_y(b.yaw - 0.45) * Vec3::Z;
+                if drives { (at + way * 6.0 + Vec3::Y * 1.6, at + Vec3::Y * 0.7) } else { (at + way * 2.0 + Vec3::Y * 1.6, at + Vec3::Y * 1.35) }
+            })
+            .collect();
+        views.iter().find(|(eye, to)| walls.clear(*eye, *to)).or(views.first()).copied()
+    }
+
+    /// The faces that show most, one for each body and first those in the sun: the eyes close in
+    /// front of them, and where they are.
+    pub fn feeling(&self, sun: Vec3, walls: &Walls) -> Vec<(Vec3, Vec3)> {
+        let mut all: Vec<_> = self
+            .shown
+            .iter()
+            .filter(|(_, b)| !b.drives)
+            .map(|(key, b)| {
+                let head = self.place(*key, b).2;
+                let at = head.transform_point3(self.figures[b.look].eyes) - Vec3::Y * 0.03;
+                let ahead = head.transform_vector3(Vec3::Z).normalize();
+                let eye = at + head.transform_vector3(Vec3::new(-0.3, 0.05, 1.0)).normalize() * 0.9;
+                let lit = ahead.dot(sun) > 0.2 && walls.clear(at + ahead * 0.2, at + sun * 60.0);
+                (b.look, walls.clear(eye, at), lit, b.mien.much(), (eye, at))
+            })
+            .collect();
+        all.sort_by(|a, b| (b.1, b.2).cmp(&(a.1, a.2)).then(b.3.total_cmp(&a.3)));
+        let mut met = HashSet::new();
+        all.retain(|a| met.insert(a.0));
+        all.into_iter().map(|a| a.4).collect()
     }
 
     /// Lines up everybody who can wear makeup at `from`, facing the light, each in the next of
@@ -317,10 +371,10 @@ impl Life {
             let up = isla.height(at.x, at.y) + 0.12;
             let yaw = way.x.atan2(way.y) + 0.5;
             let key = (0, k as u32);
-            let to = Vec3::new(at.x, up + f.eyes * size(key) - 0.03, at.y);
+            let to = Vec3::new(at.x, up + f.eyes.y * size(key) - 0.03, at.y);
             views.push((to + Quat::from_rotation_y(yaw - 0.25) * Vec3::Z * 1.0, to));
             let seen = Seen { quarter: 0, id: k as u32, soul: Soul::Person(0), how: How::Standing, at, way: Vec2::ZERO, from: at, to: at, feels: Default::default(), made_up: [None; 2] };
-            self.shown.insert(key, Shown { look, makeup: f.wearing(styles[k % styles.len()]), drives: false, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: 0.0, seen, since: 0.0 });
+            self.shown.insert(key, Shown { look, makeup: f.wearing(styles[k % styles.len()]), drives: false, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: 0.0, seen, since: 0.0, mien: Mien::new(k as u64, 1.0) });
         }
         self.lay();
         views
