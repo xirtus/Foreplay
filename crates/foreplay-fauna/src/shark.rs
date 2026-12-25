@@ -543,7 +543,18 @@ impl Shark {
     /// Half its smooth hull, `a` from the belly 0 to the back 1.
     #[must_use]
     pub fn hull(&self, x: f32, a: f32) -> Vec3 {
-        let (top, low) = (along(self.back, x), along(self.belly, x));
+        let (top, mut low) = (along(self.back, x), along(self.belly, x));
+        // The step behind the snout, where the lower jaw begins, is one of the
+        // belly: the sides run smoothly past it.
+        let off = x - self.mouth.front - 0.008;
+        let side = smooth(0.10, 0.26, a) * smooth(0.045, 0.020, off.abs());
+        if side > 0.0 {
+            let even: f32 = [-0.024, -0.012, 0.0, 0.012, 0.024]
+                .iter()
+                .map(|d| 0.2 * along(self.belly, x + d))
+                .sum();
+            low += (even - low) * side;
+        }
         let (s, c) = ((a - 0.5) * PI).sin_cos();
         let z = along(self.wide, x).max(0.0004) * c.max(0.0).powf(along(self.round, x));
         let mut p = vec3(x, (top + low) * 0.5 + (top - low) * 0.5 * s, z);
