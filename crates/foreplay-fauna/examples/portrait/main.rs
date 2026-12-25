@@ -1767,16 +1767,16 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
     let ahead = (to - eye).normalize();
-    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if plan.name == "bison" {
-        // The wood stands where the meadow ends, below the level of the eye.
-        let drop = eye.y / (40.0 + vec2(eye.x, eye.z).length());
+    // Trees stand where the ground ends, below the level of the eye.
+    let drop = eye.y / (40.0 + vec2(eye.x, eye.z).length());
+    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if matches!(plan.name, "bison" | "boar") {
         let wood = snowed(ahead, false);
         Box::new(move |d| wood(long_lens(d, ahead, view, drop)))
     } else if farm && !beast::savanna(plan.name) {
         Box::new(move |d| pasture(d, ahead))
     } else if beast::savanna(plan.name) {
         let trees = dry_trees(ahead);
-        Box::new(move |d| trees(long_lens(d, ahead, view, 0.0)))
+        Box::new(move |d| trees(long_lens(d, ahead, view, drop)))
     } else if summer {
         Box::new(mist(ahead))
     } else {
