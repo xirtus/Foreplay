@@ -40,6 +40,8 @@ pub struct Cells {
     /// colour, and how much of the iris they take.
     pub foil: Vec3,
     pub bare: f32,
+    /// Another colour below the pupil, as many dogs and wolves have.
+    pub low: Option<Vec3>,
 }
 
 /// Recipe for one iris.
@@ -63,6 +65,8 @@ pub struct IrisRecipe {
     pub freckles: u32,
     /// Darkening of the outer rim of the iris (0..1).
     pub root_ring: f32,
+    /// The pale ring old eyes get, 0 none .. 1 strong.
+    pub arcus: f32,
     /// Overall stroma relief (1 = typical).
     pub relief: f32,
     /// Random seed (each eye of a person: same seed with a small offset).
@@ -86,6 +90,7 @@ impl IrisRecipe {
             furrows: if light { 4 } else { 6 },
             freckles: if light { 2 } else { 1 },
             root_ring: if light { 1.0 } else { 0.6 },
+            arcus: 0.0,
             relief: 1.0,
             seed,
         }
@@ -182,6 +187,11 @@ impl IrisMaps {
                         let high = 0.30 * (th.sin().abs() - 0.5);
                         let part = torn + high + 1.1 * (c.bare - 0.5);
                         hue = hue.lerp(c.foil, smoothstep(-0.05, 0.40, part) * (1.0 - 0.6 * inner_t));
+                    }
+                    if let Some(low) = c.low {
+                        let down = smoothstep(0.35, 1.0, -th.sin() + 0.35 * bundle);
+                        let near = smoothstep(0.95, 0.45, rho);
+                        hue = hue.lerp(low, 0.62 * down * near);
                     }
                     cells[idx(i, j)] = hue.powf(0.55 + 0.45 * dose) * (-1.3 * ring).exp();
                 }
@@ -385,6 +395,17 @@ impl IrisMaps {
                 None => (stroma_albedo(p, f) * thin, POSTERIOR_EPITHELIUM),
             };
             albedo[k] = base.lerp(rim, posterior[k].clamp(0.0, 1.0));
+            if r.arcus > 0.0 {
+                // Fat in the cornea, a little in from its edge: first above and
+                // below, later all the way round.
+                let (rho, a) = ((k / n_theta) as f32 * drho, (k % n_theta) as f32 / n_theta as f32);
+                let round = smoothstep(1.0 - 1.2 * r.arcus, 1.15 - 0.55 * r.arcus, (a * tau).sin().abs());
+                let wide = 0.12 + 0.05 * r.arcus + 0.03 * fbm(a * 9.0, 0.0, 8.0, 9, 2, seed ^ 0xa4c5);
+                let ring = smoothstep(0.93 - wide, 0.95 - 0.5 * wide, rho) * smoothstep(1.0, 0.94, rho);
+                let milk = ring * round * (0.45 + 0.35 * r.arcus);
+                albedo[k] = albedo[k].lerp(Vec3::new(0.50, 0.50, 0.47), milk.min(0.8));
+                height[k] *= 1.0 - 0.7 * milk;
+            }
         }
         Self { n_theta, n_rho, height, albedo, cavity, shade }
     }

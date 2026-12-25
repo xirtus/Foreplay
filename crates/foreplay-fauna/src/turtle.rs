@@ -958,7 +958,7 @@ impl Rower {
             at,
             yaw,
             tilt,
-            bend,
+            lies: bend,
             time,
             ref rest,
             ..

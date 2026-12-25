@@ -179,10 +179,11 @@ impl Plan {
             .collect();
         let gaze = v(s.gaze).normalize();
         // A wolf's lies deeper, under its brow.
-        let deep = if s.sight == AnimalEye::Wolf {
-            0.66
-        } else {
-            0.55
+        let deep = match s.sight {
+            AnimalEye::Wolf => 0.66,
+            // A hare's bulge, to see all round.
+            AnimalEye::Hare | AnimalEye::Squirrel => 0.50,
+            _ => 0.55,
         };
         let eye = surface(&skull, v(s.eye), gaze) - gaze * deep * s.eye_radius;
         let mut hollows = Vec::new();
@@ -223,7 +224,7 @@ impl Plan {
                 let mut from = front.lerp(corner, a.abs().powf(1.6));
                 // The upper lip hangs over the lower one on either side.
                 let hang = match s.sight {
-                    AnimalEye::Wolf => 0.0030,
+                    AnimalEye::Wolf => 0.0045,
                     AnimalEye::Lynx => 0.0100,
                     _ => 0.0,
                 };
@@ -406,7 +407,10 @@ impl Plan {
         let (count, thin) = match self.sight {
             AnimalEye::Wolf => (24, 0.0016),
             AnimalEye::Raccoon | AnimalEye::Lynx => (30, 0.0020),
+            AnimalEye::Hare | AnimalEye::Squirrel => (36, 0.0022),
+            AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
+            _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),
             _ => (36, 0.0045),
         };
         for i in 0..count {
@@ -430,7 +434,17 @@ impl Plan {
                 0.30 - 0.75 * col,
             )
             .normalize();
-            let at = move |t: f32| from + (way * t + vec3(0.0, -0.16, -0.14) * t * t) * far;
+            // A cat's droop, each in its own way.
+            let (way, far, sag) = if self.sight.is_cat() {
+                (
+                    (way - Vec3::Y * (0.10 + 0.30 * own(3))).normalize(),
+                    far * (0.55 + 0.5 * own(3)),
+                    0.30,
+                )
+            } else {
+                (way, far, 0.16)
+            };
+            let at = move |t: f32| from + (way * t + vec3(0.0, -sag, -0.14) * t * t) * far;
             let tint = self.skin.whisker();
             Self::spike(body, bone::HEAD, thin * long, fine * 0.4, 0.5, at, |_| tint);
         }

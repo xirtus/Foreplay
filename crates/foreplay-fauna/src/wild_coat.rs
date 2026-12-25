@@ -1,5 +1,7 @@
 //! Coats of the wild animals with paws.
 
+use crate::cat_coat::Cat;
+use crate::cats::in_tail;
 use crate::coat::{Skin, Spot, noise, smooth};
 use crate::plan::{Bone, bone, dice};
 use bevy_math::{Vec3, vec2, vec3};
@@ -10,30 +12,46 @@ pub enum Wild {
     Bear,
     Raccoon,
     Mouse,
-    Wolf,
+    Wolf {
+        male: bool,
+    },
     Lynx,
     Camel,
+    /// Any cat but the lynx.
+    Cat(Cat),
     Hippo,
+    Croc(crate::croc::Croc),
+    /// How much of the winter coat is through, in hundredths.
+    Hare {
+        white: u8,
+    },
+    Squirrel,
+    Elk {
+        bull: bool,
+    },
 }
 
 /// Where a point is on an animal, with the numbers a coat is painted by.
-struct Place {
-    q: Vec3,
-    on: usize,
+pub(crate) struct Place {
+    pub q: Vec3,
+    pub on: usize,
     /// Metres from the poll towards the nose, and how much it faces the brow.
-    down: f32,
-    brow: f32,
+    pub down: f32,
+    pub brow: f32,
     /// 1 on the throat side of the neck, -1 along the mane.
-    under: f32,
+    pub under: f32,
+    /// How much it faces up, and how much it faces the other legs.
+    pub top: f32,
+    pub inside: f32,
     /// In front of the foot, where a nail is.
-    nail: bool,
+    pub nail: bool,
     /// Wobble, so that no border is a clean line.
-    w: f32,
+    pub w: f32,
     /// Coarse and fine mottle.
-    mottle: f32,
+    pub mottle: f32,
 }
 
-fn blend(c: &mut Vec3, to: Vec3, k: f32) {
+pub(crate) fn blend(c: &mut Vec3, to: Vec3, k: f32) {
     *c = c.lerp(to, k.clamp(0.0, 1.0));
 }
 
@@ -68,6 +86,8 @@ impl Skin {
                 let along = (b.tail - b.head).normalize_or(Vec3::Z);
                 n.dot(vec3(0.0, -along.z, along.y))
             },
+            top: n.y,
+            inside: -n.x * q.x.signum(),
             nail: q.z > bones[on].tail.z / self.size + 0.040,
             w: noise(q * 18.0, self.seed + 1),
             mottle: noise(q * 8.0, self.seed) * 0.12 + noise(q * 34.0, self.seed) * 0.10,
@@ -76,17 +96,29 @@ impl Skin {
             Wild::Bear => self.bear_at(&place),
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
-            Wild::Wolf => self.wolf_at(&place, bones),
+            Wild::Wolf { male } => self.wolf_at(&place, bones, male),
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
+            Wild::Cat(cat) => self.cat_at(cat, &place, bones),
             Wild::Hippo => Spot {
                 colour: crate::hippo::dye(q).0,
                 hair: 0.0,
                 rough: 0.40,
             },
+            Wild::Croc(who) => {
+                return Spot {
+                    colour: crate::croc_body::hide(who).dye(q).0,
+                    hair: 0.0,
+                    rough: 0.45,
+                };
+            }
+            Wild::Hare { white } => self.hare_at(&place, n, f32::from(white) * 0.01, bones),
+            Wild::Squirrel => self.squirrel_at(&place, n, bones),
+            Wild::Elk { bull } => self.elk_at(&place, n, bull),
         };
         // Pads under the feet.
-        if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 {
+        let soled = matches!(who, Wild::Hare { .. } | Wild::Squirrel);
+        if on >= bone::LEGS && !in_tail(on) && !soled && n.y < -0.55 && q.y < 0.035 {
             spot = Spot {
                 colour: BARE * 1.6,
                 hair: 0.0,
@@ -282,7 +314,7 @@ impl Skin {
     }
 
     /// How far along the tail a point is, 0 at the root and 1 at the tip.
-    fn tail_way(&self, p: &Place, bones: &[Bone]) -> f32 {
+    pub(crate) fn tail_way(&self, p: &Place, bones: &[Bone]) -> f32 {
         let b = bones[bone::TAIL];
         let way = (b.tail - b.head) / self.size;
         ((p.q - b.head / self.size).dot(way) / way.length_squared()).clamp(0.0, 1.0)
@@ -379,40 +411,80 @@ impl Skin {
 
     fn mouse_at(&self, p: &Place, bones: &[Bone]) -> Spot {
         let pink = vec3(0.46, 0.235, 0.190);
-        if let Some(nose) = self.nose(p, 0.363, 0.018) {
+        let m = crate::mouse::SKULL.mm(p.q);
+        let m = vec3(m.x.abs(), m.y, m.z);
+        // Only the tip of the nose is bare, cleft in the middle.
+        let round = vec2(m.x / 1.05, (m.y - 0.1) / 0.85).length();
+        if p.on == bone::HEAD && m.z > -0.55 && round < 1.0 {
+            let cleft = smooth(0.16, 0.04, m.x) * smooth(0.2, -0.2, m.y);
             return Spot {
-                colour: pink * 0.95,
-                ..nose
+                colour: vec3(0.40, 0.185, 0.150) * (1.0 - 0.5 * cleft) * (1.0 + p.mottle),
+                hair: 0.0,
+                rough: 0.40,
             };
         }
-        let brown = vec3(0.150, 0.102, 0.062).lerp(vec3(0.115, 0.092, 0.070), self.tint);
-        let mut c = brown * (1.0 + p.mottle);
-        let mut hair = 0.050;
+        // Brown grey, banded hair by hair, darker along the back and paler
+        // underneath, with no line between.
+        let brown = vec3(0.185, 0.128, 0.076).lerp(vec3(0.150, 0.118, 0.086), self.tint);
+        let pale = vec3(0.40, 0.33, 0.25);
+        let streak = noise(p.q * vec3(60.0, 44.0, 24.0), self.seed + 3);
+        let mut c = brown * (1.0 + p.mottle + 0.28 * streak);
+        let mut hair = 0.075;
         blend(
             &mut c,
-            brown * 0.6,
-            smooth(0.46, 0.60, p.q.y + p.w * 0.03) * 0.6,
+            brown * 0.55,
+            smooth(0.44, 0.60, p.q.y + p.w * 0.04) * 0.6,
         );
-        blend(
-            &mut c,
-            vec3(0.36, 0.30, 0.235),
-            smooth(0.31, 0.20, p.q.y + p.w * 0.03) * 0.85,
-        );
+        if p.on != bone::HEAD {
+            blend(&mut c, pale, smooth(0.33, 0.18, p.q.y + p.w * 0.05) * 0.85);
+        }
         if p.on == bone::TAIL {
             // Rings of scales with a few short hairs.
             let t = self.tail_way(p, bones);
             let ring = 0.90 + 0.14 * (t * 900.0).sin();
             let bare = smooth(0.02, 0.09, t);
             blend(&mut c, vec3(0.30, 0.185, 0.150) * ring, bare);
-            hair = 0.040 * (1.0 - bare) + 0.0035 * smooth(0.4, 0.6, p.mottle * 4.0 + 0.5);
+            hair = 0.055 * (1.0 - bare) + 0.0035 * smooth(0.4, 0.6, p.mottle * 4.0 + 0.5);
         }
         if p.on >= bone::LEGS {
             let bare = smooth(0.075, 0.045, p.q.y);
             blend(&mut c, pink, bare * 0.95);
-            hair = 0.034 * smooth(0.04, 0.16, p.q.y) + 0.003;
+            hair = 0.044 * smooth(0.04, 0.16, p.q.y) + 0.003;
         }
         if p.on == bone::HEAD {
-            hair = 0.028 * smooth(0.36, 0.05, p.down) + 0.007;
+            // Short on the nose, long on the cheeks.
+            hair = 0.011 + 0.021 * smooth(-1.5, -9.0, m.z) + 0.028 * smooth(-9.0, -19.0, m.z);
+            // Pink skin shows through the thin fur of the muzzle.
+            blend(
+                &mut c,
+                vec3(0.36, 0.205, 0.155),
+                smooth(-6.2, -1.2, m.z + p.w * 0.6) * 0.62,
+            );
+            // The bridge is darker, the cheek under the eye warmer, and lips
+            // and chin are pale.
+            blend(
+                &mut c,
+                brown * 0.62,
+                smooth(2.6, 0.8, m.x + p.w * 0.4) * smooth(-2.5, -6.0, m.z) * 0.45,
+            );
+            blend(
+                &mut c,
+                vec3(0.300, 0.200, 0.110),
+                smooth(2.0, -0.6, m.y + p.w) * smooth(-4.0, -9.0, m.z) * 0.55,
+            );
+            blend(
+                &mut c,
+                pale,
+                smooth(-0.6, -2.4, m.y + p.w * 0.5 + 0.10 * (m.z + 4.0)) * 0.85,
+            );
+            // A narrow pale ring round the eye, and short hair that leaves it free.
+            let far = m.distance(vec3(5.2, 2.8, -9.2));
+            hair -= (hair - 0.008) * smooth(4.2, 2.4, far);
+            blend(
+                &mut c,
+                pale * 0.95,
+                smooth(3.0, 2.2, far + p.w * 0.3) * 0.45,
+            );
         }
         Spot {
             colour: c,
@@ -421,14 +493,14 @@ impl Skin {
         }
     }
 
-    fn wolf_at(&self, p: &Place, bones: &[Bone]) -> Spot {
+    fn wolf_at(&self, p: &Place, bones: &[Bone], male: bool) -> Spot {
         // Bare down to the lip, with a coarse skin: round at the top, narrower
         // below, and drawn into the cleft.
         let m = crate::wolf::SKULL.mm(p.q);
         let x = m.x.abs() + p.w * 0.5;
-        let half = 9.0 + 14.0 * smooth(13.0, 28.0, m.y);
-        let half = half.max(2.6 * smooth(2.0, 4.0, m.y));
-        let top = m.z + 20.0 - 9.0 * (x / 20.0).powi(2);
+        let half = 8.5 + 12.5 * smooth(11.0, 23.0, m.y);
+        let half = half.max(2.6 * smooth(2.0, 4.0, m.y)) * if male { 1.05 } else { 1.0 };
+        let top = m.z + 20.0 - 6.0 * (x / 20.0).powi(2);
         let bare = (half - x)
             .min(top)
             .min(m.y - 13.0 + 12.0 * smooth(3.0, 1.0, x));
@@ -492,7 +564,40 @@ impl Skin {
             blend(&mut c, cream, smooth(0.48, 0.41, up) * 0.85);
             hair += 0.022 * smooth(-0.10, 0.25, z) * smooth(0.52, 0.66, p.q.y);
             // Short on the crown, as on the forehead before it.
-            hair *= 1.0 - 0.62 * crown;
+            hair *= 1.0 - if male { 0.40 } else { 0.62 } * crown;
+            if male {
+                // Dust and rust between the ears, not a cap, and a longer,
+                // shaggier mane with pale and black tips.
+                let pepper = smooth(-0.5, 0.5, noise(p.q * 150.0, self.seed + 9));
+                blend(
+                    &mut c,
+                    tan.lerp(cream, 0.35),
+                    crown * (0.35 + 0.35 * pepper),
+                );
+                // The stripe of the forehead runs on over it.
+                let stripe = smooth(0.0070, 0.0035, p.q.x.abs() + p.w * 0.002);
+                blend(&mut c, black, stripe * crown * 0.85);
+                if p.on == bone::NECK || p.on == bone::NAPE || p.on == bone::CHEST {
+                    // Shorter under the jaw, or it buries the mouth.
+                    let jaw = smooth(0.49, 0.56, z) * smooth(0.77, 0.72, p.q.y);
+                    let mane = smooth(0.18, 0.36, z) * (1.0 - crown) * (1.0 - jaw);
+                    hair -= 0.024 * jaw;
+                    hair += 0.020 * mane;
+                    // Its colour breaks into layers, one hanging over the next,
+                    // also where it is short.
+                    let mane = smooth(0.18, 0.36, z) * (1.0 - crown);
+                    let tuft = noise(p.q * vec3(34.0, 16.0, 34.0), self.seed + 13);
+                    let torn = noise(p.q * vec3(26.0, 9.0, 26.0), self.seed + 17);
+                    let layer = (p.q.y * 105.0 + 2.6 * torn).sin() * 0.5 + 0.35 * tuft;
+                    blend(&mut c, grey_brown(cream, black), mane * 0.45);
+                    blend(&mut c, cream, mane * smooth(-0.1, -0.6, layer) * 0.40);
+                    blend(
+                        &mut c,
+                        tan.lerp(black, 0.80),
+                        mane * smooth(-0.10, 0.35, layer) * 0.92,
+                    );
+                }
+            }
         }
         if p.on >= bone::LEGS {
             let front = smooth(0.0, 0.04, p.q.z - bones[p.on].head.z / self.size);
@@ -511,26 +616,39 @@ impl Skin {
             hair = 0.055;
         }
         if p.on == bone::HEAD {
-            c = self.wolf_face(p, c, [cream, tan, black], tips);
+            c = self.wolf_face(p, c, [cream, tan, black], tips, male);
             // Close on the muzzle, a ruff behind the cheeks.
             let side = smooth(0.8, 0.1, p.brow);
             hair = 0.0072 - 0.0040 * smooth(0.225, 0.262, p.down)
-                + 0.016 * smooth(0.160, 0.105, p.down)
+                + 0.005 * smooth(0.160, 0.105, p.down)
                 + (0.008 + 0.024 * side) * smooth(0.085, 0.0, p.down);
-            hair += 0.016 * smooth(0.2, -0.3, p.brow) * smooth(0.150, 0.095, p.down);
+            hair += 0.006 * smooth(0.2, -0.3, p.brow) * smooth(0.150, 0.095, p.down);
             // The ruff hangs from the back of the cheeks and hides the neck.
             hair += 0.022 * smooth(-168.0, -205.0, m.z) * smooth(50.0, 10.0, m.y);
             let eye = vec3(p.q.x.abs(), p.q.y, p.q.z).distance(EYE);
-            hair *= 0.18 + 0.82 * smooth(0.018, 0.038, eye);
+            // The male's runs over the lid as well.
+            let least = if male { 0.55 } else { 0.18 };
+            hair *= least + (1.0 - least) * smooth(0.018, 0.038, eye);
             // It is short along the lips, so that they show.
             let (edge, wide) = Self::wolf_lip(vec3(m.x.abs(), m.y, m.z));
             // Only below: from above it hangs over them and half hides them.
             let (least, bare_by) = if m.y > Self::lip_line(m.z) {
-                (0.70, 1.0)
+                (0.50 - 0.35 * smooth(-32.0, -56.0, m.z), 3.0)
             } else {
                 (0.25, 7.0)
             };
             hair *= least + (1.0 - least) * smooth(wide * 0.5, wide + bare_by, edge);
+            // As long as that of the crown where the two meet.
+            hair += if male { 0.014 } else { 0.006 }
+                * smooth(-172.0, -205.0, m.z)
+                * smooth(60.0, 80.0, m.y);
+            hair *= 1.0 - 0.85 * Self::wolf_corner(vec3(m.x.abs(), m.y, m.z), male);
+            if male {
+                hair += 0.016 * smooth(-160.0, -200.0, m.z) * smooth(66.0, 30.0, m.y);
+                // A parting along the stripe of the forehead.
+                let parting = smooth(9.0, 4.0, m.x.abs()) * smooth(89.0, 97.0, m.y);
+                hair *= 1.0 - 0.45 * parting;
+            }
             // The short fur thins out over the edge of the nose.
             hair *= 0.35 + 0.65 * smooth(0.0, -5.0, bare);
             blend(&mut c, BARE * 0.45, smooth(-2.4, 0.0, bare) * 0.75);
@@ -545,24 +663,42 @@ impl Skin {
     /// How far a place on the skull is from the bare edge of the lips, and how
     /// broad that edge is there: a line in front, a loose fold at the corner.
     fn wolf_lip(m: Vec3) -> (f32, f32) {
-        let back = smooth(-20.0, -88.0, m.z);
-        let past = (-94.0 - m.z).max(0.0) + (m.z + 12.0).max(0.0);
+        let back = smooth(-50.0, -90.0, m.z);
+        let past = (-97.0 - m.z).max(0.0) + (m.z + 12.0).max(0.0);
         (
             (m.y - Self::lip_line(m.z)).abs().hypot(past),
-            0.5 + 0.4 * smooth(-24.0, -14.0, m.z) + 2.2 * back * back,
+            1.3 + 0.2 * smooth(-24.0, -14.0, m.z) + 1.6 * smooth(-34.0, -58.0, m.z) + 2.4 * back,
         )
+    }
+
+    /// The loose black fold of the lip at the corner of the mouth.
+    fn wolf_corner(m: Vec3, male: bool) -> f32 {
+        let ([z, y], [long, high]) = if male {
+            ([-67.0, -7.0], [22.0, 13.0])
+        } else {
+            ([-77.0, -13.0], [18.0, 7.5])
+        };
+        let r = vec2((m.z - z) / long, (m.y - y) / high).length();
+        smooth(1.15, 0.65, r) * smooth(16.0, 24.0, m.x)
     }
 
     /// How high the upper lip's edge runs, by the place along the muzzle: down
     /// from the cleft, then nearly straight back, and drooping at the corner.
     fn lip_line(z: f32) -> f32 {
-        let back = ((-20.0 - z) / 58.0).clamp(0.0, 1.25);
-        -8.0 - 13.0 * back - 2.7 * (back.min(1.0) * std::f32::consts::PI).sin()
+        let back = ((-20.0 - z) / 70.0).clamp(0.0, 1.1);
+        -8.0 - 7.0 * back - 4.0 * (back.min(1.0) * std::f32::consts::PI).sin()
     }
 
     /// A dark grizzled cap that comes down between the eyes and runs out behind
     /// them onto the cheek; under it a pale mask, a tan bridge, white lips.
-    fn wolf_face(&self, p: &Place, coat: Vec3, [cream, tan, black]: [Vec3; 3], tips: f32) -> Vec3 {
+    fn wolf_face(
+        &self,
+        p: &Place,
+        coat: Vec3,
+        [cream, tan, black]: [Vec3; 3],
+        tips: f32,
+        male: bool,
+    ) -> Vec3 {
         let x = p.q.x.abs();
         // From the eye: towards the nose, and up over the brow.
         let d = vec3(x, p.q.y, p.q.z) - EYE;
@@ -576,23 +712,24 @@ impl Skin {
         blend(&mut c, black, 0.26 + 0.48 * tips);
         // A dark cap from the brows back to the ears and down behind the eye,
         // of black hairs with grey ones between.
-        let cap = smooth(-0.008, 0.010, up + w * 2.0 + 0.16 * (on + 0.02).min(0.0));
-        blend(&mut c, black, cap * (0.34 + 0.46 * tips));
-        // Darkest along the middle of the forehead.
-        blend(
-            &mut c,
-            black,
-            smooth(0.0085, 0.0025, x + w) * smooth(0.010, 0.026, up) * 0.92,
-        );
+        let far = smooth(-205.0, -172.0, crate::wolf::SKULL.mm(p.q).z);
+        let far = far * if male { 0.45 } else { 1.0 };
+        let cap = (0.30 + 0.70 * far)
+            * smooth(
+                -0.017,
+                0.019,
+                up + w * 2.0 + 0.30 * (-0.012 - on).max(0.0) + 0.75 * (x - EYE.x - 0.009).max(0.0),
+            );
+        blend(&mut c, black, cap * (0.18 + 0.40 * tips));
         // White only low down: along the lips and under the cheek, below a line
         // that climbs from there to the nose. Grey hairs run through its edge.
         let line = -0.030 + 0.20 * on.min(0.0) + 0.44 * on.clamp(0.0, 0.11);
         let ruff = smooth(-0.050, -0.100, on);
-        let low = smooth(0.016, -0.016, up - line + w * 2.5);
+        let low = smooth(0.028, -0.026, up - line + w * 2.5);
         blend(
             &mut c,
             white,
-            low * (0.94 - 0.50 * ruff) * (1.0 - 0.25 * tips),
+            low * (0.96 - 0.54 * ruff) * (1.0 - 0.32 * tips),
         );
         // Between that and the eye the grey has tan in it.
         blend(
@@ -601,9 +738,10 @@ impl Skin {
             (1.0 - low) * smooth(0.004, -0.014, up + w) * smooth(-0.055, -0.010, on) * 0.24,
         );
         // The bridge goes over into tan and grey towards the nose, with no edge.
-        let middle = smooth(0.031, 0.013, x + w) * smooth(-0.10, 0.45, p.brow);
-        let bridge = smooth(0.000, 0.060, on + w * 2.0) * middle;
-        let dust = (tan * vec3(1.05, 0.98, 0.94)).lerp(grey_brown(cream, black), 0.22);
+        let middle = smooth(0.038, 0.011, x + w) * smooth(-0.10, 0.45, p.brow);
+        let above = smooth(2.0, 14.0, crate::wolf::SKULL.mm(p.q).y);
+        let bridge = smooth(0.000, 0.060, on + w * 2.0) * middle * above;
+        let dust = tan.lerp(grey_brown(cream, black), 0.62);
         blend(&mut c, dust * (1.0 + 0.9 * p.mottle), bridge * 0.84);
         blend(&mut c, black, bridge * (0.05 + 0.22 * tips));
         // Rust beside the bridge, before the inner corner of the eye.
@@ -611,40 +749,49 @@ impl Skin {
             let r = ((on - on0) / long).powi(2) + ((up - up0) / high).powi(2);
             smooth(1.35, 0.45, r.sqrt() + w * 40.0)
         };
-        let beside = smooth(0.012, 0.020, x);
+        // Not out onto the temple, which is dark.
+        let beside = smooth(0.012, 0.020, x) * smooth(0.066, 0.052, x);
         blend(
             &mut c,
             tan,
             spot(0.030, -0.006, 0.024, 0.012) * beside * 0.30,
         );
         // Pale over the inner half of the eye, and a cream ring all round.
-        let over = vec2((x - 0.0300) / 0.0095, (up - 0.0215) / 0.0135).length();
-        blend(&mut c, white, smooth(1.60, 0.30, over + w * 60.0) * 0.62);
-        blend(&mut c, cream, spot(0.0, 0.0, 0.021, 0.016) * beside * 0.55);
+        let over = vec2((x - 0.0300) / 0.0095, (up - 0.0180) / 0.0120).length();
+        blend(
+            &mut c,
+            cream.lerp(tan, 0.30),
+            smooth(1.80, 0.20, over + w * 60.0) * 0.32,
+        );
+        blend(
+            &mut c,
+            cream.lerp(tan, 0.45),
+            spot(0.0, 0.0, 0.021, 0.016) * beside * 0.60,
+        );
         // White right under the lower lid, and a dark crease over the upper one.
         let away = vec2(on, up).length();
         let below = smooth(-0.002, -0.010, up) * smooth(0.026, 0.016, away);
-        blend(&mut c, white, below * beside * 0.75);
+        blend(&mut c, white, below * beside * 0.12);
         let crease = smooth(
             0.0046,
             0.0014,
             (away - 0.0150 + 0.12 * on.abs()).abs() + w * 0.3,
         );
-        blend(
-            &mut c,
-            black,
-            crease * smooth(0.001, 0.007, up) * beside * 0.85,
-        );
-        // The black of the lids runs on from the inner corner towards the nose.
-        let (from, way) = (vec2(0.0325, -0.0005), vec2(-0.0065, -0.0125));
-        let off = vec2(x, up) - from;
-        let t = (off.dot(way) / way.length_squared()).clamp(0.0, 1.0);
-        let tear = smooth(0.0058 - 0.0026 * t, 0.0018, off.distance(way * t) + w * 0.4);
-        blend(
-            &mut c,
-            black,
-            tear * (0.95 - 0.45 * t) * smooth(-0.006, 0.0, on) * smooth(0.034, 0.014, on),
-        );
+        if male {
+            // Dusky under the lower lid.
+            let dusk = smooth(0.0230, 0.0110, vec2(on * 0.8, up + 0.003).length());
+            blend(
+                &mut c,
+                grey_brown(cream, black) * 0.55,
+                dusk * smooth(0.0, -0.006, up) * beside * 0.60,
+            );
+        } else {
+            blend(
+                &mut c,
+                black,
+                crease * smooth(0.001, 0.007, up) * beside * 0.85,
+            );
+        }
         // Black, bare lower lip, seen in front.
         let lip = 0.7316 + 0.128 * (0.7753 - p.q.z);
         let below = lip - p.q.y;
@@ -663,23 +810,85 @@ impl Skin {
             let r = vec2((m.z - at[0]) / size[0], (m.y - at[1]) / size[1]).length();
             smooth(1.25, 0.70, r + p.w * 0.25) * smooth(28.0, 38.0, m.x)
         };
-        let under = round([-139.0, 34.0], [21.0, 27.0]) * smooth(56.0, 46.0, m.y);
+        let under = round([-143.0, 34.0], [31.0, 32.0]) * smooth(56.0, 46.0, m.y);
         blend(
             &mut c,
             grey_brown(cream, black).lerp(tan, 0.25),
-            under * 0.85,
+            under * 0.70,
         );
-        blend(&mut c, black, under * (0.10 + 0.45 * tips));
-        blend(&mut c, white, round([-168.0, 2.0], [15.0, 24.0]) * 0.60);
+        blend(&mut c, black, under * (0.26 + 0.45 * tips));
+        blend(&mut c, white, round([-168.0, 2.0], [19.0, 26.0]) * 0.10);
         let bend = -150.0 - 10.0 * ((m.y - 30.0) / 30.0).powi(2);
-        let line = smooth(9.0, 3.0, (m.z - bend).abs() + ragged.abs());
+        let line = smooth(13.0, 1.0, (m.z - bend).abs() + ragged.abs());
         blend(
             &mut c,
             black,
             line * smooth(2.0, 14.0, m.y)
                 * smooth(62.0, 50.0, m.y)
                 * smooth(34.0, 42.0, m.x)
-                * 0.90,
+                * 0.40,
+        );
+        // A dark triangle stands on its point between the eyes, with a black
+        // stripe along its middle.
+        let t = ((m.y - 90.0) / 34.0).clamp(0.0, 1.0);
+        let top = smooth(89.0, 97.0, m.y);
+        let wedge = smooth(3.0 + 23.0 * t, 1.0 + 10.0 * t, m.x + p.w * 3.0) * top;
+        // His goes over into the dust between the ears.
+        let wedge = wedge * if male { smooth(130.0, 108.0, m.y) } else { 1.0 };
+        blend(&mut c, black, wedge * (0.30 + 0.45 * tips));
+        let [from, to] = if male {
+            [4.8 + 0.8 * t, 2.8 + 0.4 * t]
+        } else {
+            [3.4 + 3.4 * t, 2.0 + 1.8 * t]
+        };
+        let stripe = smooth(from, to, m.x + p.w * 1.2) * top;
+        blend(&mut c, black, stripe * 0.96);
+        // Rust runs from the corner of the eye along the side of the bridge and
+        // goes over into dust before the white of the lips begins.
+        let along = vec2(m.x - 27.0, m.z - m.z.clamp(-106.0, -68.0)).length();
+        let rust = smooth(17.0, 2.0, along + p.w * 5.0) * smooth(28.0, 42.0, m.y);
+        let rust = rust * smooth(66.0, 54.0, m.y) * (1.0 - 0.6 * smooth(-94.0, -64.0, m.z));
+        blend(
+            &mut c,
+            tan * vec3(0.98, 0.95, 0.88),
+            rust * if male { 0.84 } else { 0.66 },
+        );
+        let side = vec2((m.y - 34.0) / 10.0, (m.z + 78.0) / 26.0).length();
+        let side = smooth(1.3, 0.5, side + p.w * 0.3) * smooth(20.0, 25.0, m.x);
+        blend(&mut c, tan.lerp(cream, 0.30), side * (0.52 + 0.26 * tips));
+        // Grizzled under the eye.
+        let low = vec2((m.x - 41.0) / 15.0, (m.z + 114.0) / 16.0).length();
+        let low = smooth(1.3, 0.5, low + p.w * 0.3) * smooth(30.0, 40.0, m.y);
+        blend(&mut c, grey_brown(cream, black), low * (0.40 + 0.35 * tips));
+        // Under the cheekbone a dark hollow, over the outer end of the eye and
+        // behind it a dark smudge, and tan between the brows and the lid.
+        let patch = |at: [f32; 2], size: [f32; 2], lean: f32, least: f32| {
+            let (z, y) = (m.z - at[0], m.y - at[1]);
+            let r = vec2(z / size[0], (y + lean * z) / size[1]).length();
+            smooth(1.35, 0.45, r + p.w * 0.25) * smooth(least, least + 8.0, m.x)
+        };
+        let over = patch([-128.0, 88.0], [13.0, 11.0], 0.0, 26.0);
+        blend(&mut c, tan * (1.0 + 0.8 * p.mottle), over * 0.46);
+        blend(&mut c, black, over * 0.22 * tips);
+        let hollow = patch([-114.0, 39.0], [21.0, 8.0], 0.30, 36.0);
+        blend(&mut c, black, hollow * (0.62 + 0.34 * tips));
+        let smudge = patch([-141.0, 92.0], [11.0, 7.0], 0.0, 44.0).max(patch(
+            [-146.0, 60.0],
+            [12.0, 6.0],
+            0.3,
+            56.0,
+        ));
+        blend(&mut c, black, smudge * (0.35 + 0.50 * tips));
+        // The black of the nose fades out over the top of the muzzle.
+        let shade = smooth(-62.0, -20.0, m.z) * smooth(21.0, 9.0, m.x + p.w * 3.0);
+        let shade = shade * smooth(24.0, 32.0, m.y);
+        blend(&mut c, black, shade * shade.sqrt() * (0.34 + 0.24 * tips));
+        // The white of the lips is dusty in front.
+        let front = smooth(-88.0, -52.0, m.z) * smooth(24.0, 12.0, m.y);
+        blend(
+            &mut c,
+            grey_brown(cream, black),
+            front * (0.22 + 0.36 * tips),
         );
         // Rows of dark dots where the whiskers grow.
         let (row, along) = ((m.y - 3.0) / 6.0, (-m.z - 27.0) / 7.5);
@@ -701,9 +910,25 @@ impl Skin {
         blend(
             &mut c,
             black,
-            smooth(wide + 1.4, wide - 1.4, edge + p.w * 2.6)
-                * (0.85 - 0.75 * smooth(-40.0, -78.0, m.z)),
+            smooth(wide + 1.4, wide - 1.4, edge + p.w * 2.6) * 0.92,
         );
+        blend(&mut c, black, Self::wolf_corner(m, male) * 0.95);
+        if male {
+            // Pepper and salt: black and pale hairs in small tufts everywhere
+            // but on the lips.
+            let fine = noise(p.q * vec3(300.0, 300.0, 170.0), self.seed + 11);
+            let bare = smooth(wide + 3.0, wide + 8.0, edge) * (1.0 - stripe);
+            let low = 0.45 + 0.55 * smooth(0.0, 40.0, m.y);
+            // Finer and paler on the muzzle.
+            let low = low * (1.0 - 0.65 * smooth(-118.0, -85.0, m.z));
+            blend(
+                &mut c,
+                grey_brown(cream, black).lerp(cream, 0.45),
+                bridge * smooth(-34.0, -60.0, m.z) * 0.45,
+            );
+            blend(&mut c, black, smooth(0.05, 0.50, fine) * 0.62 * bare * low);
+            blend(&mut c, white, smooth(-0.15, -0.60, fine) * 0.20 * bare);
+        }
         c
     }
 
@@ -820,7 +1045,16 @@ impl Skin {
 
     /// `across` is 1 at the edge near the middle of the head, -1 at the other.
     pub(crate) fn wild_ear(&self, who: Wild, across: f32, up: f32, inside: bool) -> Spot {
-        let rim = if who == Wild::Wolf && inside {
+        match who {
+            Wild::Hare { white } => {
+                return self.hare_ear(across, up, inside, f32::from(white) * 0.01);
+            }
+            Wild::Elk { .. } => return self.elk_ear(across, up, inside),
+            Wild::Squirrel => return self.squirrel_ear(across, up, inside),
+            Wild::Cat(cat) => return self.cat_ear(cat, across, up, inside),
+            _ => {}
+        }
+        let rim = if matches!(who, Wild::Wolf { .. }) && inside {
             smooth(0.90, 1.0, across.abs()).max(smooth(0.90, 1.0, up))
         } else {
             smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up))
@@ -846,20 +1080,22 @@ impl Skin {
                     0.030 - 0.014 * up,
                 )
             }
-            Wild::Mouse => (vec3(0.30, 0.175, 0.140), vec3(0.24, 0.150, 0.115), 0.004),
-            Wild::Wolf => {
+            Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Mouse if inside => (vec3(0.29, 0.190, 0.150), vec3(0.170, 0.122, 0.096), 0.006),
+            Wild::Mouse => (vec3(0.185, 0.130, 0.098), vec3(0.160, 0.115, 0.090), 0.012),
+            Wild::Wolf { .. } => {
                 // Long pale hair closes over the opening; the back is rusty.
                 let (c, hair) = if inside {
-                    let deep = smooth(0.62, 0.10, across.abs()) * smooth(0.85, 0.35, up);
-                    let c = vec3(0.56, 0.52, 0.46).lerp(vec3(0.085, 0.070, 0.062), deep * 0.60);
-                    (c, 0.034 - 0.018 * up)
+                    let deep = smooth(0.80, 0.25, across.abs()) * smooth(0.98, 0.50, up);
+                    let c = vec3(0.50, 0.46, 0.40).lerp(vec3(0.050, 0.038, 0.034), deep * 0.88);
+                    (c, (0.030 - 0.014 * up) * (1.0 - 0.6 * deep))
                 } else {
-                    (vec3(0.180, 0.128, 0.086), 0.012)
+                    (vec3(0.135, 0.102, 0.074), 0.012)
                 };
-                (c, vec3(0.125, 0.092, 0.066), hair)
+                (c, vec3(0.070, 0.050, 0.038), hair)
             }
-            // Its ears are part of its skin.
-            Wild::Hippo => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
+            // Their ears are part of the skin.
+            Wild::Hippo | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
             Wild::Camel => {
                 let c = if inside { 0.62 } else { 1.0 };
                 (
@@ -868,6 +1104,8 @@ impl Skin {
                     0.018,
                 )
             }
+            // Dealt with above.
+            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Lynx => {
                 let back = up > 0.62;
                 let c = match (inside, back) {
@@ -900,7 +1138,7 @@ impl Skin {
     }
 
     pub(crate) fn whisker(&self) -> Vec3 {
-        if matches!(self.wild, Some(Wild::Wolf)) {
+        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Squirrel)) {
             Vec3::splat(0.018)
         } else if matches!(self.wild, Some(Wild::Bear)) {
             Vec3::splat(0.03)

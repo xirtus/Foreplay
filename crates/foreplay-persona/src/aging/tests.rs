@@ -65,6 +65,55 @@ fn a_young_face_keeps_its_shape() {
 }
 
 #[test]
+fn weight_comes_and_goes() {
+    let at = |y: f32| average(y, 0.5).weight;
+    // Round cheeks at 18, slim at 28, heaviest around 60, thin at last.
+    assert!(at(18.0) > 0.3 && at(28.0).abs() < 0.02);
+    let years = [42.0, 58.0, 80.0, 92.0].map(at);
+    assert!(years[1] > 0.4 && years[1] > years[0] && years[2] < years[1] - 0.2 && years[3] < 0.05, "{years:?}");
+    let wide = |a: &FaceAge| {
+        let (_, _, now) = moved(a);
+        // The widest place between the mouth and the chin.
+        now.iter().filter(|p| (1.52..1.56).contains(&p.y) && p.z > 0.0).fold(0.0_f32, |w, p| w.max(p.x))
+    };
+    let slim = average(28.0, 0.5);
+    assert!(wide(&FaceAge { weight: 1.0, ..slim }) > wide(&slim) + 0.003);
+}
+
+#[test]
+fn the_body_ages_with_the_face() {
+    let who = crate::face_cast::cast_member("Viggo").unwrap();
+    let [young, middle, old] = [28.0, 58.0, 85.0].map(|y| body_at(who, y));
+    let kg = |r: &foreplay_people::PersonRecipe| r.mass_kg.unwrap();
+    assert!(kg(&middle) > kg(&young) + 4.0 && kg(&old) < kg(&middle), "{} {} {}", kg(&young), kg(&middle), kg(&old));
+    assert!(old.muscle < young.muscle && old.body_fat > young.body_fat);
+}
+
+#[test]
+fn nobody_goes_bald_by_accident() {
+    for seed in 0..300 {
+        for years in [25.0, 40.0, 60.0, 80.0, 95.0] {
+            for sex in [0.0, 1.0] {
+                let loss = FaceAge::natural(years, sex, 0.3, seed).hair_loss();
+                // The crown and the parting on top.
+                for p in [Vec3::new(0.0, 174.5, -4.5), Vec3::new(2.0, 175.5, 0.0)] {
+                    assert!(loss.bare(p) < 0.05, "{years} {sex} {seed} {}", loss.bare(p));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ways_of_ageing_mix() {
+    let natural = FaceAge::natural(60.0, 0.0, 0.3, 4);
+    let round = AgeControls::mix(&[("gets round", 1.0)], &natural).unwrap();
+    let half = AgeControls::mix(&[("gets round", 0.5), ("outdoor worker", 0.5)], &natural).unwrap();
+    let weight = |c: &AgeControls| c.get("weight").unwrap_or(natural.weight);
+    assert!(weight(&round) > weight(&half) && weight(&half) > natural.weight);
+}
+
+#[test]
 fn an_old_face_measures_as_people_do() {
     let (old, young) = (average(69.0, 0.0), average(30.0, 0.0));
     let size = |a: &FaceAge| {
@@ -181,4 +230,59 @@ fn a_game_person_ages() {
         p.body.rest_positions.iter().zip(&before).map(far).fold(0.0, f32::max)
     };
     assert!((0.002..0.02).contains(&most(&p)), "{}", most(&p));
+}
+
+#[test]
+fn a_game_draws_the_same_wrinkles() {
+    let shader = format!("@group(0) @binding(0) var<storage, read> rows: array<vec4<f32>>;\nfn crease_row(i: u32) -> vec4<f32> {{ return rows[i]; }}\n{CREASES_WGSL}");
+    let m = naga::front::wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&shader)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&m).unwrap();
+
+    let c = crate::face_cast::cast_member("Selene").unwrap();
+    let mut looks = c.params();
+    looks.aging.get_or_insert_default().set("age", 78.0);
+    let calm = FaceMuscles::default();
+    let smile = foreplay_people::Expression::Smile.muscles();
+    let mut table = CreaseTable::pack(&creases_of(&looks, &calm).unwrap(), &looks.aging.as_ref().unwrap().for_face(&looks), Some);
+    println!("{} rows, {} KB", table.rows().len(), table.rows().len() * 16 / 1024);
+    for m in [calm, smile] {
+        let real = creases_of(&looks, &m).unwrap();
+        table.express(&m);
+        let (mut off, mut all, mut n) = (0.0, 0.0, 0);
+        for node in real.nodes.iter().filter(|n| n.now > 0.05).step_by(7) {
+            for k in -3..=3 {
+                let side = node.n.cross(Vec3::Y).normalize_or(Vec3::X) * 0.03 + Vec3::Y * 0.04;
+                let p = node.p + (side - node.n * side.dot(node.n)) * k as f32;
+                let (a, b) = (real.relief(p, node.n).0, table.relief(p, node.n).0);
+                off += (a - b).abs();
+                all += a.abs();
+                n += 1;
+            }
+        }
+        println!("{n} places, off by {:.1}%", 100.0 * off / all);
+        assert!(n > 1000 && off < 0.12 * all, "{off} of {all}");
+    }
+}
+
+#[test]
+fn wrinkles_lie_on_the_persons_own_face() {
+    let c = crate::face_cast::cast_member("Viggo").unwrap();
+    let mut looks = c.params();
+    looks.aging.get_or_insert_default().set("age", 78.0);
+    let person = crate::face_cast::cast_person(c).unwrap();
+    let start = std::time::Instant::now();
+    let table = CreaseTable::new(&person, &looks).unwrap();
+    let [_, high, nodes, lists] = table.rows()[0];
+    let most = table.rows()[7..lists as usize].iter().flatten().map(|c| *c as u32 & 127).max().unwrap();
+    let mean = table.rows()[7..lists as usize].iter().flatten().map(|c| *c as u32 & 127).filter(|c| *c > 0).collect::<Vec<_>>();
+    let mean = mean.iter().sum::<u32>() / mean.len() as u32;
+    println!("{:?}, {} rows: {high} high, lists from {lists}, lines from {nodes}; {mean} pieces to a place, at most {most}", start.elapsed(), table.rows().len());
+    let rest = person.pose(&foreplay_people::PoseSpec::rest()).unwrap();
+    let first = table.rows()[0][2] as usize;
+    let far = table.rows()[first..].chunks_exact(2).filter(|r| r[0][1] > 152.0).step_by(11).map(|r| {
+        let p = Vec3::new(r[0][0], r[0][1], r[0][2]);
+        rest.iter().map(|q| (Vec3::from(*q) * 100.0).distance(p)).fold(f32::MAX, f32::min)
+    });
+    let far = far.fold(0.0, f32::max);
+    assert!(far < 1.0, "{far} cm off the skin");
 }

@@ -289,6 +289,28 @@ const MOUSE: Chart = Chart {
     weights: &[("heart", 6.0), ("liver", 50.0), ("spleen", 3.5), ("pancreas", 7.0), ("right kidney", 7.2), ("left kidney", 6.8), ("brain", 20.0)],
 };
 
+/// A hare lives on what its caecum brews: the longest and widest part of the
+/// gut, wound through the whole belly. The heart is large for a runner.
+#[rustfmt::skip]
+const HARE: Chart = Chart {
+    tubes: &[
+        HUNTER.tubes[0],
+        ("caecum", Colon, 0.330, 0.10, &[[15.0, -0.52, 0.30], [17.4, -0.30, 0.20], [18.0, 0.26, 0.22], [15.8, 0.46, 0.26], [14.4, 0.10, 0.30], [16.4, -0.12, 0.44]]),
+        ("colon", Colon, 0.090, 0.20, &[[15.4, -0.46, 0.56], [14.0, -0.40, 0.70], [13.4, 0.20, 0.66], [15.0, 0.54, 0.70], [17.6, 0.36, 0.76], [19.2, 0.0, 0.88]]),
+    ],
+    weights: &[("heart", 8.5), ("liver", 30.0), ("spleen", 1.0), ("pancreas", 2.0), ("right kidney", 3.4), ("left kidney", 3.3), ("brain", 8.0)],
+    ..MOUSE
+};
+
+/// A mouse's plan with the large brain of a squirrel. Heart and liver are what
+/// a mammal of 230 g has by the general curves; nobody was found who weighed
+/// them in this species.
+#[rustfmt::skip]
+const SQUIRREL: Chart = Chart {
+    weights: &[("heart", 6.0), ("liver", 38.0), ("spleen", 2.0), ("pancreas", 4.0), ("right kidney", 3.4), ("left kidney", 3.3), ("brain", 17.0)],
+    ..MOUSE
+};
+
 /// The small stomach, the comma of the caecum and the doubled great colon. A
 /// horse has no gall bladder.
 #[rustfmt::skip]
@@ -422,6 +444,54 @@ const HIPPO: Chart = Chart {
     coils: ([13.0, -0.80, 0.06], [18.4, 0.62, 0.44], 23, 0.050),
     grapes: true,
     weights: &[("heart", 4.0), ("left lung", 21.0), ("right lung", 25.0), ("liver", 13.0), ("spleen", 1.6), ("pancreas", 1.0), ("right kidney", 1.3), ("left kidney", 1.3), ("brain", 0.40)],
+};
+
+/// A crocodile's heart has four rooms, like a mammal's, and lies between the
+/// lungs in front of the liver. No diaphragm: a sheet behind the lungs is
+/// pulled back with the liver by a muscle from the hips, and that is how it
+/// breathes. The stomach is a round gizzard with stones in it, on the left;
+/// there is no caecum and no bladder. Weights after Huchzermeyer 2003 where he
+/// gives them; the pancreas and the kidneys are a guess.
+#[rustfmt::skip]
+const CROC: Chart = Chart {
+    count: [12.0, 5.0],
+    dome: [6.6, 7.4, 7.8, 9.2],
+    masses: &[
+        ("heart", Heart, Chest, 1.0, &[], &[
+            ([3.9, -0.02, 0.44], [5.4, 0.06, 0.20], 0.24, 0.15),
+            ([3.5, 0.16, 0.54], [4.1, 0.20, 0.46], 0.12, 0.10),
+            ([3.5, -0.18, 0.54], [4.1, -0.20, 0.46], 0.13, 0.11),
+        ]),
+        ("left lung", Lung, Chest, 1.0, &["heart"], &[
+            ([1.6, 0.36, 0.66], [3.2, 0.52, 0.64], 0.16, 0.26),
+            ([3.2, 0.52, 0.64], [6.8, 0.50, 0.72], 0.30, 0.22),
+        ]),
+        ("right lung", Lung, Chest, 1.0, &["heart"], &[
+            ([1.6, -0.36, 0.66], [3.2, -0.52, 0.64], 0.16, 0.27),
+            ([3.2, -0.52, 0.64], [6.9, -0.50, 0.72], 0.31, 0.23),
+        ]),
+        ("stomach", Stomach, Belly, 0.85, &[], &[
+            ([9.6, 0.40, 0.46], [10.9, 0.44, 0.42], 0.34, 0.32),
+            ([10.4, 0.10, 0.26], [10.0, -0.10, 0.30], 0.12, 0.09),
+        ]),
+        ("liver", Liver, Belly, 1.0, &["stomach"], &[
+            ([7.4, 0.42, 0.36], [8.4, 0.56, 0.34], 0.24, 0.18),
+            ([7.4, -0.40, 0.36], [9.4, -0.56, 0.38], 0.28, 0.20),
+            ([7.3, 0.30, 0.44], [7.3, -0.30, 0.44], 0.10, 0.10),
+        ]),
+        ("gall bladder", Gall, Belly, 1.0, &[], &[([9.4, -0.34, 0.22], [10.2, -0.36, 0.26], 0.07, 0.045)]),
+        ("spleen", Spleen, Belly, 0.6, &["stomach"], &[([11.4, 0.06, 0.62], [12.4, 0.04, 0.60], 0.07, 0.05)]),
+        ("pancreas", Pancreas, Belly, 1.0, &["stomach"], &[([10.6, -0.30, 0.44], [12.6, -0.40, 0.44], 0.05, 0.04)]),
+        ("right kidney", Kidney, Belly, 0.7, &[], &[([14.6, -0.26, 0.90], [17.4, -0.24, 0.90], 0.10, 0.085)]),
+        ("left kidney", Kidney, Belly, 0.7, &[], &[([14.6, 0.26, 0.90], [17.4, 0.24, 0.90], 0.10, 0.085)]),
+    ],
+    tubes: &[
+        ("duodenum", Gut, 0.055, 0.0, &[[10.0, -0.14, 0.30], [11.2, -0.52, 0.30], [13.0, -0.60, 0.44], [11.6, -0.50, 0.56], [13.2, -0.34, 0.62]]),
+        ("colon", Colon, 0.085, 0.0, &[[14.8, 0.20, 0.56], [16.2, 0.06, 0.62], [17.6, 0.0, 0.60]]),
+    ],
+    coils: ([11.4, -0.66, 0.08], [15.4, 0.66, 0.50], 13, 0.050),
+    grapes: false,
+    weights: &[("heart", 1.8), ("left lung", 5.5), ("right lung", 6.0), ("liver", 11.0), ("stomach", 9.0), ("spleen", 0.9), ("pancreas", 0.9), ("right kidney", 1.6), ("left kidney", 1.6), ("brain", 0.08)],
 };
 
 /// Name, tissue, on both sides, radius in hip heights at start and end, and
@@ -760,13 +830,21 @@ impl Innards {
 impl Plan {
     fn chart(&self) -> &'static Chart {
         match self.sight {
-            AnimalEye::Horse | AnimalEye::Camel => &HORSE,
-            AnimalEye::Deer => &DEER,
+            AnimalEye::Horse | AnimalEye::Zebra | AnimalEye::Camel => &HORSE,
+            AnimalEye::Deer | AnimalEye::Elk => &DEER,
             AnimalEye::Hippo => &HIPPO,
+            AnimalEye::Crocodile | AnimalEye::Alligator => &CROC,
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
             AnimalEye::Mouse => &MOUSE,
-            AnimalEye::Lynx => &LYNX,
+            AnimalEye::Squirrel => &SQUIRREL,
+            AnimalEye::Hare => &HARE,
+            AnimalEye::Lynx
+            | AnimalEye::Puma
+            | AnimalEye::Lion
+            | AnimalEye::Tiger
+            | AnimalEye::Leopard
+            | AnimalEye::Bobcat => &LYNX,
             _ => &HUNTER,
         }
     }
@@ -1024,6 +1102,11 @@ impl Plan {
                 0.030 * long,
             ),
         ];
+        let tongue = match crate::croc_body::who(self) {
+            // Flat, and grown to the floor of the mouth all along.
+            Some(who) => crate::croc_body::tongue(who),
+            None => tongue,
+        };
         for (name, tissue, shape) in [("brain", Brain, &brain[..]), ("tongue", Tongue, &tongue)] {
             let from = all.body.indices.len();
             let base = all.body.vertices.len() as u32;

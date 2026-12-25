@@ -116,6 +116,8 @@ pub struct Scene {
     pub creases: Option<crate::aging::Creases>,
     /// From the rest pose to the head as it stands ([`Scene::stage`] sets it).
     pub turn: Mat3,
+    /// The point it turned about.
+    pub turned_about: Vec3,
     /// Skin triangles to draw.
     pub tris: Vec<[u32; 3]>,
     /// Shade in the folds of the mouth, per mouth vertex.
@@ -661,6 +663,7 @@ impl Scene {
                 frown: self.params.frown,
                 squint: self.params.squint,
             },
+            lash_line: if self.params.natural_lashes { 1.0 } else { 0.0 },
             makeup: self.params.makeup.for_face(&self.params),
             aged: self.params.aging.as_ref().map(|a| a.for_face(&self.params).skin()).unwrap_or_default(),
         }
@@ -683,6 +686,7 @@ impl Scene {
         // Yaw the body about the head centre (camera stays put).
         let rot = Mat3::from_rotation_y(shot.yaw.to_radians()) * Mat3::from_rotation_x(shot.pitch.to_radians());
         self.turn = rot * self.turn;
+        self.turned_about = head_c;
         for p in &mut self.pos {
             *p = rot * (*p - head_c) + head_c;
         }
@@ -741,7 +745,7 @@ impl Scene {
         }
         controls.apply_eyes(&mut eyes);
         for eye in &mut eyes {
-            eye.look = self.params.eye_look;
+            self.params.dress_eye(eye);
         }
         for (eye, [side, up]) in eyes.iter_mut().zip(self.look) {
             let turn = Mat3::from_rotation_y((side * 33.0).to_radians())
@@ -751,9 +755,8 @@ impl Scene {
         let paint = self.params.makeup.for_face(&self.params);
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         if self.params.natural_lashes {
-            for l in r.natural_lashes(&self.nrm, &eyes, self.params.sex_spectrum, self.params.seed) {
-                strands.push(paint.lash(l, Vec3::new(0.032, 0.018, 0.012)));
-            }
+            let grown = r.natural_lashes(&self.nrm, &eyes, self.params.sex_spectrum, self.params.seed);
+            strands.extend(paint.lashes(grown, Vec3::new(0.032, 0.018, 0.012), self.params.seed));
             strands.extend(paint.false_lashes(r, &self.nrm, &eyes, self.params.seed));
         }
         for l in r.lashes(&self.pos, &self.nrm, &eyes, self.params.seed) {
@@ -794,7 +797,9 @@ impl Scene {
             part: self.params.hair_part(),
             strands: shot.strands,
             dark_roots: self.params.dark_roots,
+            loss: self.params.hair_loss(),
             seed: self.params.seed,
+            edit: self.params.hair_edit.clone(),
         };
         self.hair_paint = Some(HairPaint::new(rest, &hp));
         if !self.hair_kept {
@@ -805,8 +810,18 @@ impl Scene {
                     *c = c.min(plan.shadow(*q));
                 }
             }
-            self.hair = scalp.grow(&self.pos, &self.nrm, &hp, height);
+            for (c, q) in self.hair_cover.iter_mut().zip(rest) {
+                *c *= 1.0 - hp.loss.bare(*q);
+            }
+            // Hair falls on a head that looks ahead, and then turns with it.
+            let (turn, about) = (self.turn, self.turned_about);
+            let ahead: Vec<Vec3> = self.pos.iter().map(|p| turn.transpose() * (*p - about) + about).collect();
+            let facing: Vec<Vec3> = self.nrm.iter().map(|n| turn.transpose() * *n).collect();
+            self.hair = scalp.grow(&ahead, &facing, &hp, height);
             for h in &mut self.hair {
+                for p in &mut h.strand.points {
+                    *p = turn * (*p - about) + about;
+                }
                 h.strand.root_width *= shot.hair_width;
                 h.strand.tip_width *= shot.hair_width;
             }
@@ -933,7 +948,8 @@ impl Scene {
     /// Colours every sample: skin, eyes and mouth, without hair.
     #[must_use]
     pub fn shade(&self, cam: &Camera, lights: &[SkinLight], shot: &Shot) -> (Vec<Vec3>, Vec<Sample>) {
-        let (enamel, gums) = (self.params.teeth.enamel(), self.params.teeth.gums());
+        let teeth = self.params.teeth_now();
+        let (enamel, gums) = (teeth.enamel(), teeth.gums());
         let (w, h, ss) = (shot.width, shot.height, shot.samples);
         let (gw, gh) = (w * ss, h * ss);
         let mut g = vec![

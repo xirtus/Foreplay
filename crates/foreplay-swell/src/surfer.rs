@@ -158,7 +158,7 @@ impl Finished {
             ribbon(
                 &mut hair,
                 &l.points,
-                l.root_width * 1.5,
+                l.root_width * 2.3,
                 l.tip_width,
                 Vec3::new(0.012, 0.009, 0.007),
                 None,

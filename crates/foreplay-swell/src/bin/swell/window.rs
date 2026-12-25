@@ -220,6 +220,7 @@ impl Run {
             }
         }
         d.cues.clear();
+        d.ahead = self.owed;
         let eye = d.camera(self.reins.right, dt);
         let size = (self.config.width, self.config.height);
         let words = below::words(d, &eye, size.0 as f32 / size.1 as f32, self.help, self.minds);
@@ -264,7 +265,9 @@ impl Run {
         let Some(t) = frame(&self.surface, &self.device, &self.config) else { return };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let places = Arc::clone(&self.surfer.places);
-        let (corners, index) = self.surfer.draw(dt.max(1e-3));
+        self.game.ahead = self.owed;
+        let (mut corners, index) = self.surfer.draw(dt.max(1e-3));
+        self.game.carries(&mut corners);
         self.look.set_rider(&corners, index, &places);
         let eye = self.camera.look(&self.game, &mut self.surfer, dt);
         let size = (self.config.width, self.config.height);

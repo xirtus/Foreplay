@@ -5,9 +5,10 @@
 //! The ride, the surfer on it and the spray off the rail, a step at a time.
 use bevy_math::Vec3;
 use std::collections::VecDeque;
+use foreplay_swell::between::Pace;
 use foreplay_swell::body::Body;
 use foreplay_swell::flock::Flock;
-use foreplay_swell::look::{AIR_EYES, Bone, Burst, EACH, Eye, Herd, Look, Moment, TRAIL, WAKE};
+use foreplay_swell::look::{AIR_EYES, Bone, Burst, Corner, EACH, Eye, Herd, Look, Moment, TRAIL, WAKE};
 use foreplay_swell::pod::Pod;
 use foreplay_swell::ride::{Controls, Event, Pilot, Ride, STEP, State};
 use foreplay_swell::surfer::Surfer;
@@ -30,6 +31,11 @@ pub struct Game {
     herds: Vec<Herd>,
     count: u32,
     beside: f32,
+    /// Seconds since the last step, which the picture is ahead of it.
+    pub ahead: f32,
+    pub pace: Pace,
+    /// Where the ride was when the surfer took their pose.
+    posed: Vec3,
 }
 
 impl Game {
@@ -37,7 +43,8 @@ impl Game {
         let ride = Ride::start(&wave, time, 9.0);
         let beside = wave.peel * time;
         let flock = Flock::new(&wave, time);
-        Self { flock, herds: Vec::new(), wave, ride, pilot, time, events: Vec::new(), pod: Pod::new(4, 2), body: Body::new().expect("Oxide's own tables"), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), foam: Vec::new(), bones: Vec::new(), count: 0, beside }
+        let posed = ride.at;
+        Self { ahead: 0.0, pace: Pace::default(), posed, flock, herds: Vec::new(), wave, ride, pilot, time, events: Vec::new(), pod: Pod::new(4, 2), body: Body::new().expect("Oxide's own tables"), trail: [Burst { when: -100.0, ..Default::default() }; TRAIL], next: 0, wake: VecDeque::new(), foam: Vec::new(), bones: Vec::new(), count: 0, beside }
     }
 
     /// Hands the skins of all animals to the picture, once.
@@ -52,20 +59,38 @@ impl Game {
         look.add_animal(&balls, &index);
     }
 
+    /// How far the ride has got since the surfer took their pose.
+    pub fn gone(&self) -> Vec3 {
+        let off = self.ride.at - self.posed;
+        // one who was put somewhere else is not drawn on the way there
+        if off.length() < 0.5 { off + self.pace.vel * self.ahead } else { Vec3::ZERO }
+    }
+
+    /// Moves the surfer's body on to where the ride is now; their eyes and hair go there by themselves.
+    pub fn carries(&self, corners: &mut [Corner]) {
+        let gone = self.gone();
+        for c in corners {
+            c.at = (Vec3::from(c.at) + gone).to_array();
+        }
+    }
+
     /// All the picture needs to know. The land goes by slower than the ride.
     pub fn moment(&mut self, eye: Eye, surfer: &mut Surfer) -> Moment<'_> {
         self.foam.clear();
-        self.foam.extend(self.wake.iter().map(|w| [w[0], w[1], w[2], self.time - w[3]]));
-        self.bones = self.pod.bones();
+        self.foam.extend(self.wake.iter().map(|w| [w[0], w[1], w[2], self.time + self.ahead - w[3]]));
+        // birds and dolphins make one step of two
+        let t = (self.ahead + if self.count.is_multiple_of(2) { 0.0 } else { STEP }) / (2.0 * STEP);
+        let (gone, time) = (self.gone(), self.time + self.ahead);
+        self.bones = self.pod.bones(t);
         self.herds.clear();
         self.herds.push(Herd { skin: 0, many: self.bones.len() / EACH });
-        self.flock.show(eye.at, 1, &mut self.bones, &mut self.herds);
+        self.flock.show(eye.at, t, 1, &mut self.bones, &mut self.herds);
         let r = &self.ride;
         // the surfer watches the wall ahead
-        self.bones.extend(surfer.gaze(r.at + r.nose * 7.0 + Vec3::Y * 1.2, self.time));
+        self.bones.extend(surfer.gaze(r.at + r.nose * 7.0 + Vec3::Y * 1.2, self.time).map(|[turn, add]| [turn, [add[0] + gone.x, add[1] + gone.y, add[2] + gone.z, add[3]]]));
         self.bones.resize(self.bones.len() + EACH - 3, Bone::default());
         self.herds.push(Herd { skin: 1 + self.flock.dresses(), many: 1 });
-        Moment { time: self.time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: &self.trail, wake: &self.foam, bones: &self.bones, herds: &self.herds, coast: 0.75 * self.wave.peel * self.time }
+        Moment { time, eye, exposure: 1.0, rider: r.at + self.pace.vel * self.ahead + r.up * 0.8, trail: &self.trail, wake: &self.foam, bones: &self.bones, herds: &self.herds, coast: 0.75 * self.wave.peel * time }
     }
 
     /// One step. Without `controls` the pilot rides.
@@ -76,10 +101,12 @@ impl Game {
         let events = &mut self.events;
         self.ride.step(&self.wave, self.time, &c, |e| events.push(e));
         self.body.step(&self.ride, &c, &self.events[before..]);
+        self.pace.step(self.ride.at, STEP);
         self.time += STEP;
         self.count += 1;
         if self.count.is_multiple_of(2) {
             surfer.follow(&self.ride, &c, 2.0 * STEP);
+            self.posed = self.ride.at;
         }
         if self.count.is_multiple_of(2) {
             // they keep to the wall ahead of the curl, near the rider

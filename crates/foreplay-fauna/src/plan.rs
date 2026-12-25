@@ -126,7 +126,8 @@ pub struct Gait {
     pub from: f32,
     /// When each leg lands: left front, right front, left hind, right hind.
     pub lands: [f32; 4],
-    /// The part of the stride a foot spends on the ground.
+    /// The part of the stride a foot spends on the ground, for a kind that
+    /// `ways.rs` does not name.
     pub duty: f32,
     /// How high a foot is lifted, in hip heights.
     pub lift: f32,
@@ -140,7 +141,8 @@ pub struct Gait {
     pub sway: f32,
     /// 0 at ease, 1 flat out: neck out, ears back.
     pub rush: f32,
-    /// Length of a stride against that of most animals of its height.
+    /// Length of a stride against that of most animals of its height, for a
+    /// kind that `ways.rs` does not name.
     pub stride: f32,
     /// How far a foot tips over its toes before it leaves the ground: 1 for a
     /// hoof, little for a broad pad.
@@ -173,6 +175,10 @@ impl Plan {
     pub fn top(&self) -> f32 {
         match self.sight {
             AnimalEye::Hippo => 8.3 * (self.hip / 0.92).sqrt(),
+            // Freshwater crocodiles were timed at up to 4.7 (Webb and Gans
+            // 1982); for these two it is a guess.
+            AnimalEye::Crocodile => 3.9 * (self.hip / 0.29).sqrt(),
+            AnimalEye::Alligator => 3.0 * (self.hip / 0.24).sqrt(),
             _ => f32::INFINITY,
         }
     }
@@ -280,15 +286,20 @@ impl Plan {
 
     /// Flesh round the eyeballs, for the lids to lie on.
     pub(crate) fn sockets(&mut self) {
+        // Thin round the eye of a hare, whose ball stands out of its lids.
+        let [round, soft] = match self.sight {
+            foreplay_eyes::AnimalEye::Hare | foreplay_eyes::AnimalEye::Squirrel => [0.80, 0.45],
+            _ => [1.05, 0.7],
+        };
         for eye in self.eyes {
             self.flesh.push(Flesh {
                 bone: bone::HEAD,
                 a: eye,
                 b: eye,
-                ra: self.eye_radius * 1.05,
-                rb: self.eye_radius * 1.05,
+                ra: self.eye_radius * round,
+                rb: self.eye_radius * round,
                 wide: 1.0,
-                soft: self.eye_radius * 0.7,
+                soft: self.eye_radius * soft,
             });
         }
     }

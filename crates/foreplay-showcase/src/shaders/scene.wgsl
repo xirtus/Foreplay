@@ -885,6 +885,7 @@ fn transform(i: VIn) -> VOut {
         o.upper = c.upper;
         o.lower = c.lower;
         o.life = c.life;
+        o.local.x = c.who;
     }
     return o;
 }

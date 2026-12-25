@@ -385,7 +385,7 @@ pub fn face_dye(q: Vec3) -> (Vec3, f32) {
         0.040,
         (e - vec3(0.006, -0.004, 0.0)).length() + 0.013 * blot + 0.10 * (e.y - 0.01).max(0.0),
     );
-    c = blush(c, 0.78 * ring * (1.0 + 0.10 * blot));
+    c = blush(c, 0.68 * ring * (1.0 + 0.10 * blot));
     // The cheeks behind the corner of the mouth, and behind the ears.
     let cheek = (m - vec3(0.20, -0.27, 0.02)).length() + 0.035 * blot;
     let back = (m - vec3(0.19, 0.0, -0.21)).length() + 0.020 * blot;
@@ -592,6 +592,13 @@ impl Plan {
             };
             put(on, p(a), p(b), [a[3], b[3]], a[4], 0.030);
         }
+        // The throat hangs from the jaw to the chest, as deep as the chin.
+        for (bone, a, b, r) in [
+            (NAPE, [0.690, 1.470], [0.655, 1.330], [0.205, 0.235]),
+            (NECK, [0.655, 1.330], [0.640, 1.050], [0.235, 0.255]),
+        ] {
+            put(bone, mid(a[0], a[1]), mid(b[0], b[1]), r, 0.96, 0.08);
+        }
         // The ridge of the back, hidden in fat but for the withers and hips.
         put(
             CHEST,
@@ -764,9 +771,11 @@ impl Plan {
             flag: 0.5,
             gaits: vec![
                 Gait {
+                    // Even at its slowest its feet go in the order of a trot,
+                    // as on film (Hutchinson and Pringle 2024).
                     name: "walk",
                     from: 0.0,
-                    lands: [0.25, 0.75, 0.0, 0.5],
+                    lands: [0.46, 0.94, 0.0, 0.51],
                     duty: 0.68,
                     lift: 0.07,
                     bob: [0.008, 2.0, 0.30],
@@ -831,10 +840,12 @@ pub fn hide() -> &'static Hide {
 
 /// Folds that hang round the neck: how far back from the ears, how deep, how
 /// wide, and how far up they reach on the standing animal.
-const FOLDS: [[f32; 4]; 3] = [
-    [-0.415, 0.036, 0.034, 1.16],
-    [-0.540, 0.024, 0.030, 1.02],
-    [-0.670, 0.028, 0.034, 1.18],
+const FOLDS: [[f32; 4]; 5] = [
+    [-0.400, 0.042, 0.034, 1.16],
+    [-0.485, 0.020, 0.022, 0.96],
+    [-0.560, 0.034, 0.030, 1.10],
+    [-0.670, 0.036, 0.034, 1.18],
+    [-0.775, 0.020, 0.028, 0.98],
 ];
 
 impl Hide {
@@ -862,6 +873,9 @@ impl Hide {
         }
         if d.abs() < 0.06 {
             d += folds(m);
+            if on_head {
+                d += cheek(q);
+            }
             // Heavy flesh is never smooth.
             d += 0.0050 * noise(p * 4.5) + 0.0026 * noise(p * vec3(11.0, 11.0, 14.0));
         }
@@ -872,6 +886,29 @@ impl Hide {
         }
         d
     }
+}
+
+/// Loose skin hangs in folds from under the eye down the cheek: how deep they
+/// are at a place on its head.
+fn cheek(q: Vec3) -> f32 {
+    if q.x.abs() < 0.10 || q.z.abs() > 0.30 {
+        return 0.0;
+    }
+    let sway = 0.012 * noise(q * 7.0) + 0.004 * noise(q * 19.0);
+    let one = |[at, deep, wide, low]: [f32; 4]| {
+        let x = q.z - at - 0.16 * (q.y + 0.20) - sway;
+        let x = if x > 0.0 { x / wide } else { -x / (1.9 * wide) };
+        let on = smooth(-0.075, -0.150, q.y) * smooth(low - 0.06, low + 0.05, q.y);
+        deep * on * (-x * x).exp()
+    };
+    [
+        [-0.030, 0.0110, 0.012, -0.36],
+        [-0.085, 0.0095, 0.012, -0.40],
+        [-0.140, 0.0070, 0.014, -0.34],
+    ]
+    .map(one)
+    .iter()
+    .sum()
 }
 
 /// How much is missing there for the folds of its skin.
@@ -889,7 +926,7 @@ fn folds(m: Vec3) -> f32 {
             } else {
                 -x / wide * 0.7
             };
-            let on = smooth(top, top - 0.22, m.y) * smooth(0.36, 0.48, m.y + 0.2 * m.x);
+            let on = smooth(top, top - 0.22, m.y) * smooth(0.30, 0.40, m.y + 0.2 * m.x);
             deep += d * on * (-v * v * 1.4 - 0.5 * v).exp();
         }
     }
@@ -1002,7 +1039,7 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
     let on = smooth(-0.44, -0.30, p.z - BROW.z) * smooth(0.95, 0.80, q.length());
     if on > 0.0 {
         let (face, w) = face_dye(q);
-        c = c.lerp(face, on);
+        c = c.lerp(face * (1.0 - 0.35 * smooth(0.003, 0.010, cheek(q))), on);
         wet += (w - wet) * on;
     }
     if m.y < 0.10 {
@@ -1079,6 +1116,22 @@ pub(crate) fn grow(plan: &Plan, cell: f32) -> Body {
         let at = from_head(eye_at() * vec3(s, 1.0, 1.0));
         lay(at - 0.115, at + 0.115, sharp, &near);
     }
+    tidy(&mut body);
+    body.muscles = plan.muscles();
+    body.under = columns(&body.muscles, &body.vertices, &body.indices);
+    let raised: Vec<f32> = body.under.iter().map(|c| plan.lean * relief(c)).collect();
+    body.raise(&raised);
+    for s in [1.0f32, -1.0] {
+        let side = vec3(s, 1.0, 1.0);
+        let at = from_head(eye_at() * side);
+        let way = Quat::from_rotation_x(HANG) * (gaze() * side);
+        ball(&mut body, AnimalEye::Hippo, at, way, BALL);
+    }
+    body
+}
+
+/// Leave out every point that no triangle uses.
+pub(crate) fn tidy(body: &mut Body) {
     // What no triangle uses is left out.
     let mut now = vec![u32::MAX; body.vertices.len()];
     let mut kept = Vec::with_capacity(body.vertices.len());
@@ -1091,49 +1144,43 @@ pub(crate) fn grow(plan: &Plan, cell: f32) -> Body {
         *i = *k;
     }
     body.vertices = kept;
-    body.muscles = plan.muscles();
-    body.under = columns(&body.muscles, &body.vertices, &body.indices);
-    let raised: Vec<f32> = body.under.iter().map(|c| plan.lean * relief(c)).collect();
-    body.raise(&raised);
-    for s in [1.0f32, -1.0] {
-        let side = vec3(s, 1.0, 1.0);
-        let at = from_head(eye_at() * side);
-        let way = Quat::from_rotation_x(HANG) * (gaze() * side);
-        let first = body.vertices.len() as u32;
-        let from = body.indices.len();
-        for k in 0..21 * 13 {
-            let (a, b) = ((k % 21) as f32 * TAU / 20.0, (k / 21) as f32 * PI / 12.0);
-            let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
-            body.vertices.push(Vertex {
-                pos: at + n * BALL,
-                normal: n,
-                colour: vec3(0.040, 0.015, 0.009),
-                rough: 0.05,
-                hair: 0.0,
-                grain: lie(Vec3::NEG_Y, n),
-                loose: 0.0,
-                bones: [bone::HEAD as u8, 0, 0, 0],
-                weights: [1.0, 0.0, 0.0, 0.0],
-            });
-        }
-        for j in 0..12u32 {
-            for i in 0..20u32 {
-                let a = first + j * 21 + i;
-                body.indices
-                    .extend([a, a + 1, a + 21, a + 1, a + 22, a + 21]);
-            }
-        }
-        body.eyes.push(Eyeball {
-            who: AnimalEye::Hippo,
-            bone: bone::HEAD,
-            at,
-            gaze: way,
-            up: (Vec3::Y - way * way.y).normalize(),
-            radius: BALL,
-            indices: from..body.indices.len(),
+}
+
+/// An eyeball in the head, of its own triangles.
+pub(crate) fn ball(body: &mut Body, who: AnimalEye, at: Vec3, gaze: Vec3, radius: f32) {
+    let first = body.vertices.len() as u32;
+    let from = body.indices.len();
+    for k in 0..21 * 13 {
+        let (a, b) = ((k % 21) as f32 * TAU / 20.0, (k / 21) as f32 * PI / 12.0);
+        let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
+        body.vertices.push(Vertex {
+            pos: at + n * radius,
+            normal: n,
+            colour: vec3(0.040, 0.015, 0.009),
+            rough: 0.05,
+            hair: 0.0,
+            grain: lie(Vec3::NEG_Y, n),
+            loose: 0.0,
+            bones: [bone::HEAD as u8, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
         });
     }
-    body
+    for j in 0..12u32 {
+        for i in 0..20u32 {
+            let a = first + j * 21 + i;
+            body.indices
+                .extend([a, a + 1, a + 21, a + 1, a + 22, a + 21]);
+        }
+    }
+    body.eyes.push(Eyeball {
+        who: who,
+        bone: bone::HEAD,
+        at,
+        gaze,
+        up: (Vec3::Y - gaze * gaze.y).normalize(),
+        radius,
+        indices: from..body.indices.len(),
+    });
 }
 
 /// Every bristle on its lips, chin and ears, in the space of the head: a root,

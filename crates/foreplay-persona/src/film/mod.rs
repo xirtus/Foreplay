@@ -335,10 +335,15 @@ struct First {
     hair: Option<Vec3>,
     /// Whether skin came first, also when its oil mirrored the ray away.
     oil: bool,
+    /// It met an eyeball.
+    eye: bool,
     colour: Vec3,
     facing: Vec3,
     place: Vec3,
 }
+
+/// How many times the rays of other places an eye gets.
+const EYE_RAYS: u32 = 5;
 
 /// Light on its way: how it got here decides what may still be added.
 #[derive(Debug, Clone, Copy)]
@@ -465,20 +470,23 @@ impl World<'_> {
         if let (Some(k), true) = (self.creases, c.head > 0.99) {
             // Blood shows more in the floor of a fold, and less light gets out.
             let deep = (-k.relief(c.rest, self.turn.transpose() * c.n).0).clamp(0.0, 1.0);
-            a *= Vec3::ONE.lerp(Vec3::new(0.62, 0.46, 0.40), 0.55 * deep);
+            a *= Vec3::ONE.lerp(Vec3::new(0.66, 0.52, 0.47), 0.45 * deep);
         }
         if self.look.freckles > 0.0 {
             // The game washes freckles out a little; this light does not.
             let clear = SkinLook { freckles: 0.0, ..self.look };
             a = a.lerp(skin_albedo(at, &c.region(), &clear), 0.3);
         }
+        a
+    }
+
+    /// The many short hairs that are not drawn: their colour, and how much of
+    /// the skin they hide.
+    fn under_hair(&self, c: &Corner) -> (Vec3, f32) {
         match self.scalp {
             // Film grain hides single specks between hairs.
-            Some(hair) if c.head > 0.99 => {
-                let (colour, hidden) = hair.at(c.rest, 0.05);
-                a.lerp(colour, hidden)
-            }
-            _ => a,
+            Some(hair) if c.head > 0.99 => hair.at(c.rest, 0.05),
+            _ => (Vec3::ZERO, 0.0),
         }
     }
 
@@ -576,7 +584,9 @@ impl World<'_> {
                     if ng.dot(v) < 0.0 {
                         (ng, n) = (-ng, -n);
                     }
-                    let colour = self.skin_colour(&c);
+                    let bare = self.skin_colour(&c);
+                    let (hair, hidden) = self.under_hair(&c);
+                    let colour = bare.lerp(hair, hidden);
                     if !near && way.depth > 2 {
                         left *= colour;
                         let Some((next, odds)) = matte(p, n, ng, left, &mut sum, dice) else { return sum };
@@ -634,9 +644,17 @@ impl World<'_> {
                     }
                     left *= (1.0 - f) / (1.0 - odds_shine);
                     if step == 0 {
-                        *first = First { before: Some(sum), hair: None, oil: true, colour, facing: nd, place: p };
+                        *first = First { before: Some(sum), hair: None, oil: true, eye: false, colour, facing: nd, place: p };
                     }
-                    let Some((out, q, kept)) = self.wander(p, ng, colour, left, dice) else { return sum };
+                    // Hair lies on top of the skin. Light that wandered through skin of its
+                    // colour would come out green: red goes furthest and gets lost.
+                    if hidden > 0.0 && dice.f() < hidden {
+                        left *= hair;
+                        let Some((next, odds)) = matte(p, nd, ng, left, &mut sum, dice) else { return sum };
+                        (r, way.odds) = (next, odds);
+                        continue;
+                    }
+                    let Some((out, q, kept)) = self.wander(p, ng, bare, left, dice) else { return sum };
                     left *= kept;
                     let c = self.corner(&out);
                     let ng = self.facing(out.id);
@@ -670,6 +688,7 @@ impl World<'_> {
                     (r, way.odds) = (next, odds);
                 }
                 What::Eye(k) => {
+                    first.eye |= lens;
                     let e = &self.eyes[k as usize].0;
                     let n = (p - e.centre).normalize();
                     if way.depth <= 2 {
@@ -898,13 +917,15 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
         }
     }
     let mut mouth = Vec::new();
+    let teeth = s.params.teeth_now();
+    let (enamel, gums) = (teeth.enamel(), teeth.gums());
     for (t, m) in s.mouth.indices.iter().zip(&s.mouth.material) {
         let n = t.iter().map(|&i| s.mouth.normals[i as usize]).sum::<Vec3>().normalize_or(Vec3::Z);
         others.push(Tri(t.map(|i| s.mouth.positions[i as usize] - middle)));
         other_kind.push((What::Mouth, mouth.len() as u32));
         mouth.push((n, match m {
-            MouthMaterial::Enamel => Vec3::new(0.72, 0.66, 0.55),
-            MouthMaterial::Gum => Vec3::new(0.45, 0.15, 0.14),
+            MouthMaterial::Enamel => Vec3::new(0.72, 0.66, 0.55) * enamel,
+            MouthMaterial::Gum => Vec3::new(0.45, 0.15, 0.14) * gums,
             MouthMaterial::Tongue => Vec3::new(0.42, 0.16, 0.14),
             MouthMaterial::Cavity => Vec3::new(0.2, 0.05, 0.045),
         }));
@@ -926,7 +947,7 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
         own.surface.cornea_roughness = 0.03;
         // Light under the lids is counted ray by ray, so the white of the eye
         // needs no help: it is a warm grey.
-        own.sclera.albedo.iter_mut().for_each(|a| *a *= Vec3::new(0.66, 0.61, 0.57));
+        own.sclera.albedo.iter_mut().for_each(|a| *a *= Vec3::new(0.66, 0.64, 0.62));
         // Real light shows how flat the fibres of the iris are drawn: more
         // contrast, and a warmer brown.
         let warm = if s.params.iris == IrisColour::Brown { Vec3::new(0.85, 0.52, 0.32) } else { Vec3::splat(0.55) };
@@ -958,7 +979,7 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
     for (h, c) in &s.strands {
         // Lashes are thicker than brow hairs.
         let lash = s.eyes.iter().any(|e| (h.points[0] - e.centre).length() < 1.35 * e.radius);
-        let (k, c) = if lash { (1.5, *c * 0.15) } else { (0.7, *c) };
+        let (k, c) = if lash { (1.1, *c * 0.3) } else { (0.7, *c) };
         grow(&mut hairs, &h.points, h.root_width * k, h.tip_width * k, &|_| c);
     }
     let short = hairs.len();
@@ -1028,7 +1049,11 @@ impl World<'_> {
                         return dot;
                     }
                     let mut dice = Dice::new((y * w + x) as u64 + 1);
-                    for _ in 0..self.studio.samples {
+                    // The eyes are what one looks at, and their light comes in
+                    // through a slit: they get more rays.
+                    let (mut taken, mut goal) = (0, self.studio.samples);
+                    while taken < goal {
+                        taken += 1;
                         let mut tent = || dice.f() + dice.f() - 1.0;
                         let (jx, jy) = (0.5 + 0.8 * tent(), 0.5 + 0.8 * tent());
                         let d = Vec3::new((x as f32 + jx - 0.5 * w as f32) / s, (0.5 * h as f32 - y as f32 - jy) / s, -1.0);
@@ -1037,6 +1062,9 @@ impl World<'_> {
                         let ray = Ray { o: cam.eye + cam.basis * lens, d: (cam.basis * (d * focus - lens)).normalize() };
                         let mut first = First::default();
                         let c = self.light_and(ray, Way { depth: 0, odds: f32::INFINITY, from_eye: false }, &mut dice, &mut first);
+                        if first.eye {
+                            goal = self.studio.samples * EYE_RAYS;
+                        }
                         if !c.is_finite() {
                             continue;
                         }
@@ -1061,7 +1089,7 @@ impl World<'_> {
                             dot.plain += tame(c);
                         }
                     }
-                    dot
+                    dot.of(self.studio.samples as f32 / taken.max(1) as f32)
                 })
                 .collect()
         };

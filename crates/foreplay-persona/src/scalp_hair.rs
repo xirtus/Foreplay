@@ -15,6 +15,7 @@ use bevy_math::{Mat3, Vec3};
 
 use crate::face_detail::value_noise;
 use crate::face_space::HairStrand;
+use crate::hair_edit::{Dye, HairEdit, between};
 use crate::haircut::{CutPlan, Haircut};
 
 /// Ready hair styles.
@@ -68,7 +69,7 @@ pub fn brow_colour(hair: Vec3) -> Vec3 {
 }
 
 /// Everything that makes one groom.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HairParams {
     /// The cut.
     pub style: HairStyle,
@@ -82,8 +83,66 @@ pub struct HairParams {
     pub strands: usize,
     /// Dark natural roots under dyed hair, 0 .. 1.
     pub dark_roots: f32,
+    /// Hair lost with the years.
+    pub loss: HairLoss,
     /// Seed for roots, clumps and frizz.
     pub seed: u32,
+    /// What somebody changed about the cut.
+    pub edit: HairEdit,
+}
+
+/// Hair lost with the years. The default is a full head.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HairLoss {
+    /// How far the hairline has gone back: 1 leaves deep corners over the
+    /// temples, 2 a wreath round the sides and back.
+    pub line: f32,
+    /// Share of hairs gone everywhere, 0 .. 1.
+    pub thin: f32,
+    /// How much finer the others are, 0 .. 1.
+    pub fine: f32,
+}
+
+impl HairLoss {
+    /// Where the scalp has no hair left at a mean-mesh point (cm), 0 .. 1.
+    /// Hair that only got thinner still darkens the skin under it.
+    #[must_use]
+    pub fn bare(&self, p: Vec3) -> f32 {
+        Self { thin: 0.0, ..*self }.at(p)
+    }
+
+    /// Only the hairline that went back over the temples, with no hair missing
+    /// on the crown, along the parting or anywhere else.
+    #[must_use]
+    pub fn temples(&self) -> Self {
+        Self { line: self.line.min(0.7), thin: 0.0, fine: 0.0 }
+    }
+
+    /// The share of hairs gone at a mean-mesh point (cm).
+    #[must_use]
+    pub fn at(&self, p: Vec3) -> f32 {
+        // Round the parting there is little to spare: thin hair is thinner in its
+        // lengths, and the scalp stays covered.
+        let thin = self.thin.clamp(0.0, 1.0) * (1.0 - 0.8 * smooth01((p.y - 168.0) / 4.0));
+        if self.line <= 0.0 {
+            return thin;
+        }
+        let (above, front) = above_hairline(p);
+        let ax = p.x.abs();
+        // The corners go first, a tongue in the middle stays longest. No line
+        // is even: single hairs hold out in front of it.
+        let corner = (-((ax - 4.4) / 1.9).powi(2)).exp();
+        let ragged = 0.5 * value_noise(p * 0.9, 0x10c5) + 0.3 * value_noise(p * 2.7, 0x10c6);
+        let back = self.line * (0.9 + 2.3 * corner) + ragged * self.line.min(1.0);
+        let side = 1.0 - smooth01((p.y - 163.5) / 3.0);
+        let gone = front * (1.0 - side) * (1.0 - smooth01((above - back) / 1.8 + 0.5)) * smooth01(self.line / 0.15);
+        // Then the crown, and in the end the whole top.
+        let crown = (self.line - 0.7).max(0.0);
+        let d = (p - Vec3::new(0.0, 174.5, -4.5)).length() + ragged;
+        let crown = smooth01((1.5 + 7.0 * crown - d) / 3.0) * smooth01(crown / 0.35);
+        let top = smooth01((self.line - 1.2) / 0.6) * smooth01((p.y + ragged - 168.0) / 3.0);
+        (1.0 - (1.0 - gone) * (1.0 - 0.9 * crown) * (1.0 - 0.97 * top) * (1.0 - thin)).clamp(0.0, 1.0)
+    }
 }
 
 impl HairParams {
@@ -91,16 +150,21 @@ impl HairParams {
     #[must_use]
     pub fn cut_plan(&self) -> Option<CutPlan> {
         match self.style {
-            HairStyle::Cut(c) => Some(c.plan().varied(self.seed)),
+            HairStyle::Cut(c) => Some(c.plan().varied(self.seed).edited(&self.edit)),
             _ => None,
         }
+    }
+
+    /// [`Self::part`] with the change to it, for the cuts that are not drawn.
+    fn parted(&self) -> f32 {
+        (self.part + 0.9 * self.edit.part).clamp(-0.9, 0.9)
     }
 
     /// How far to the side hair is parted, cm of the mean head, where it is.
     #[must_use]
     pub fn part_line(&self) -> Option<f32> {
         match self.style {
-            HairStyle::Long | HairStyle::LongWavy | HairStyle::Bob => Some(self.part * 3.5),
+            HairStyle::Long | HairStyle::LongWavy | HairStyle::Bob => Some(self.parted() * 3.5),
             HairStyle::Cut(_) => self.cut_plan()?.part,
             _ => None,
         }
@@ -116,7 +180,9 @@ impl Default for HairParams {
             part: 0.25,
             strands: 40_000,
             dark_roots: 0.0,
+            loss: HairLoss::default(),
             seed: 5,
+            edit: HairEdit::default(),
         }
     }
 }
@@ -130,6 +196,14 @@ pub struct GrownStrand {
     pub colour: Vec3,
     /// Dark natural roots, 0 .. 1.
     pub dark_roots: f32,
+    /// Colour at the ends, and its length there (m, 0 for none).
+    pub ends: (Vec3, f32),
+    /// Where on the mean head it grows (cm).
+    pub root: Vec3,
+    /// Colours put on by hand, along the hair in centimetres of the mean head.
+    pub dyes: Vec<Dye>,
+    /// Metres to one of those centimetres.
+    pub cm: f32,
 }
 
 impl GrownStrand {
@@ -137,7 +211,9 @@ impl GrownStrand {
     #[must_use]
     pub fn colour_at(&self, at: f32) -> Vec3 {
         let root = self.dark_roots * (1.0 - ((at - 0.002) / 0.014).clamp(0.0, 1.0));
-        self.colour.lerp(grown_out(self.colour), root)
+        let ends = if self.ends.1 > 0.0 { smooth01((at / self.ends.1 - 0.25) / 0.65) } else { 0.0 };
+        let own = self.colour.lerp(self.ends.0, ends).lerp(grown_out(self.colour), root);
+        self.dyes.iter().fold(own, |c, d| c.lerp(d.colour, d.at(at / self.cm)))
     }
 }
 
@@ -231,6 +307,8 @@ pub struct HairPaint {
     colour: Vec3,
     part: f32,
     seed: u32,
+    edit: HairEdit,
+    loss: HairLoss,
     ears: EarFlaps,
 }
 
@@ -245,26 +323,30 @@ impl HairPaint {
             cut: params.cut_plan(),
             colour: grown.lerp(grown_out(grown), 0.8 * params.dark_roots),
             part: params.part_line().map_or(params.part, |x| x / 3.5),
+            edit: params.edit.clone(),
             seed: params.seed,
+            loss: params.loss,
             ears: EarFlaps::new(rest_cm),
         }
     }
 
     /// The colour at a mean-mesh point (cm), and how much of the skin it
     /// hides (0 .. 1), in a picture whose pixels are `px` centimetres wide.
-    /// Fades and shaved heads show their skin, and ears stay bare.
+    /// Fades, shaved heads and a line that went back with the years show their
+    /// skin, and ears stay bare.
     #[must_use]
     pub fn at(&self, q: Vec3, px: f32) -> (Vec3, f32) {
         if self.style == HairStyle::None || scalp_weight(q) <= 0.0 {
             return (self.colour, 0.0);
         }
-        let paint = hair_under_hair(q, self.colour, self.part, self.seed, px);
+        let own = self.edit.dyed(q, 0.0, self.colour);
+        let paint = hair_under_hair(q, own, self.part, self.seed, px);
         let (colour, hidden) = match &self.cut {
-            Some(cut) => cut.under(q, paint, self.colour, self.seed, px),
-            None if self.style == HairStyle::Buzz => (paint.0, 0.7 * paint.1),
-            None => paint,
+            Some(cut) => cut.under(q, paint, own, self.seed, px),
+            None if self.style == HairStyle::Buzz => (paint.0, (0.7 + 0.3 * smooth01(self.edit.length * 2.0)) * paint.1),
+            None => (paint.0, paint.1 * self.edit.grows(q) * (0.3 + 0.7 * smooth01(self.edit.cut_at(q) / 1.5))),
         };
-        (colour, hidden * (1.0 - self.ears.at(q)))
+        (colour, hidden * (1.0 - self.ears.at(q)) * (1.0 - self.loss.bare(q)))
     }
 
     /// `skin` at a mean-mesh point (cm) with the paint on it, for renderers
@@ -477,11 +559,8 @@ impl ScalpHair {
             return Vec::new();
         }
         let mut col = Collider::fit(&self.rest_cm, pos, self.head_n, height_m);
-        let style = StyleSpec::of(params.style, height_m);
-        let plan = match params.style {
-            HairStyle::Cut(c) => Some(c.plan().varied(params.seed)),
-            _ => None,
-        };
+        let style = StyleSpec::of(params, height_m);
+        let plan = params.cut_plan();
         // A fringe lies on the forehead too.
         for (r, p) in self.rest_cm.iter().zip(pos) {
             if plan.is_some() && r.y > 163.8 && r.z > 2.0 {
@@ -493,7 +572,7 @@ impl ScalpHair {
             rng_i = rng_i.wrapping_add(1);
             rand01(params.seed ^ s, rng_i)
         };
-        let n_strands = params.strands.min(self.roots.len());
+        let n_strands = ((params.strands as f32 * (0.7 * params.edit.thickness).exp2()) as usize).min(self.roots.len());
         let root_at = |r: &Root| -> (Vec3, Vec3, Vec3) {
             let f = self.faces[r.tri as usize];
             let p = pos[f[0] as usize] * r.b[0]
@@ -519,7 +598,8 @@ impl ScalpHair {
             }
         }
         // Guides: every k-th root.
-        let n_guides = (n_strands / style.per_clump).clamp(32, if plan.is_some() { 6000 } else { 3000 });
+        // A head with few hairs still needs a lock every centimetre or so.
+        let n_guides = (n_strands / style.per_clump).clamp(if plan.is_some() { 400 } else { 32 }, if plan.is_some() { 6000 } else { 3000 });
         let step_g = (n_strands / n_guides).max(1);
         let guide = |gi: usize| -> (Vec3, Vec<Vec3>, Vec3, u32) {
             let (p, n, rc) = root_at(&self.roots[gi]);
@@ -554,6 +634,11 @@ impl ScalpHair {
         let nearest = |p: Vec3, rc: Vec3| -> usize {
             let k = key(p);
             let mut best = (f32::MAX, 0usize);
+            // Never a guide from across the part.
+            let far = |i: usize| {
+                let across = side(rc) * side(guides[i].2) < 0.0;
+                (guides[i].0 - p).length_squared() + if across { 1.0 } else { 0.0 }
+            };
             for r in 1..=3 {
                 for dx in -r..=r {
                     for dy in -r..=r {
@@ -563,9 +648,7 @@ impl ScalpHair {
                                 .into_iter()
                                 .flatten()
                             {
-                                // Never a guide from across the part.
-                                let across = side(rc) * side(guides[i].2) < 0.0;
-                                let d = (guides[i].0 - p).length_squared() + if across { 1.0 } else { 0.0 };
+                                let d = far(i);
                                 if d < best.0 {
                                     best = (d, i);
                                 }
@@ -573,11 +656,12 @@ impl ScalpHair {
                         }
                     }
                 }
-                if best.0 < f32::MAX {
-                    break;
+                if best.0 < 1.0 {
+                    return best.1;
                 }
             }
-            best.1
+            // Nothing close on this side: look at them all.
+            (0..guides.len()).min_by(|&a, &b| far(a).total_cmp(&far(b))).unwrap_or(best.1)
         };
         // Hair is combed away from a part on both sides, so nothing lies over
         // the first centimetre: that skin needs many more hairs of its own.
@@ -600,7 +684,10 @@ impl ScalpHair {
                 rc += aside;
                 p += aside * (0.01 * height_m / 1.726);
             }
-            if plan.as_ref().is_some_and(|c| rand01(params.seed ^ 0x9E, si as u32) >= c.grows(rc)) {
+            if rand01(params.seed ^ 0x9E, si as u32) >= plan.as_ref().map_or_else(|| params.edit.grows(rc), |c| c.grows(rc)) {
+                continue;
+            }
+            if params.loss != HairLoss::default() && rand01(params.seed ^ 0xA6E, si as u32) < params.loss.at(rc) {
                 continue;
             }
             let (gp, gpts, grc, gid) = &guides[nearest(p, rc)];
@@ -662,6 +749,10 @@ impl ScalpHair {
             if let Some(cut) = style.cut_y {
                 trim_below(&mut pts, cut + 0.012 * (rnd(17) - 0.5));
             }
+            let cut = params.edit.cut_at(rc);
+            if cut < f32::MAX {
+                trim_to(&mut pts, cut * k * (0.985 + 0.03 * rnd(24)));
+            }
             if pts.len() < 2 {
                 continue;
             }
@@ -671,14 +762,19 @@ impl ScalpHair {
             } else {
                 params.colour * shade
             };
+            let long = if params.edit.ends == 0.0 { 0.0 } else { pts.windows(2).map(|p| p[0].distance(p[1])).sum() };
             out.push(GrownStrand {
                 strand: HairStrand {
                     points: pts,
-                    root_width: style.width,
-                    tip_width: style.width * 0.3,
+                    root_width: style.width * (1.0 - 0.45 * params.loss.fine),
+                    tip_width: style.width * 0.3 * (1.0 - 0.45 * params.loss.fine),
                 },
                 colour,
                 dark_roots: params.dark_roots * (0.7 + 0.3 * rnd(21)),
+                ends: (params.edit.ends_of(colour), long),
+                root: rc,
+                dyes: params.edit.dyes(rc).into_iter().map(|d| Dye { colour: d.colour * shade, ..d }).collect(),
+                cm: k,
             });
         }
         out
@@ -707,7 +803,27 @@ struct StyleSpec {
 }
 
 impl StyleSpec {
-    fn of(s: HairStyle, h: f32) -> Self {
+    fn of(p: &HairParams, h: f32) -> Self {
+        let (k, e) = (h / 1.726, &p.edit);
+        let mut s = Self::drawn(p.style, h);
+        if e.is_none() {
+            return s;
+        }
+        s.width *= (0.5 * e.thickness).exp2();
+        if let Some(c) = p.cut_plan() {
+            return Self { length_jitter: c.uneven, clump: c.clump, frizz: c.frizz * 0.01 * k, ..s };
+        }
+        s.volume = between(s.volume, 0.0, s.volume * 2.0 + 0.008, e.volume);
+        let [r, turn, spiral] = e.curled([s.wave_amp * 100.0 / k, s.wave_len * 100.0 / k, s.helix]);
+        (s.wave_amp, s.wave_len, s.helix) = (r * 0.01 * k, turn * 0.01 * k, spiral);
+        s.clump = between(s.clump, 0.0, 0.92, e.locks);
+        s.frizz = between(s.frizz, 0.0, s.frizz + 0.003, e.frizz + 0.5 * e.mess.max(0.0));
+        s.length_jitter = between(s.length_jitter, 0.0, s.length_jitter + 0.45, e.layers);
+        s.cut_y = s.cut_y.map(|y| 0.98 * h - (0.98 * h - y) * (1.6 * e.length).exp2());
+        s
+    }
+
+    fn drawn(s: HairStyle, h: f32) -> Self {
         let k = h / 1.726;
         let base = Self {
             length: 0.45 * k,
@@ -836,7 +952,7 @@ fn cut_guide(plan: &CutPlan, root: Vec3, n: Vec3, rc: Vec3, col: &Collider, seed
     let mut pts: Vec<Vec3> = plan.guide(rc, n, seed, luck, slide).into_iter().map(out).collect();
     drape(&mut pts, col.shoulder_y + 9.0 * k);
     // The fringe has its own length.
-    if let Some(level) = plan.level.filter(|_| plan.stroke_at(rc).length > 20.0) {
+    if let Some(level) = plan.level.filter(|_| plan.stroke_at(rc).length > 20.0 * plan.edit.longer(rc).min(1.0)) {
         trim_below(&mut pts, col.centre.y + (level - 163.0) * k);
     }
     pts
@@ -856,13 +972,17 @@ fn grow_guide(
     let k = h / 1.726;
     // Short cuts: longer on top and at the front, short at the sides and nape.
     let top = smooth01((rc.y - 166.0) / 4.0) * smooth01((6.5 - rc.x.abs()) / 2.0);
-    let len = st.length * (1.0 + st.top_extra * top) * (0.92 + 0.16 * rand01(hp.seed ^ 77, id));
-    let segs = ((len / (0.009 * k)).ceil() as usize).clamp(5, 48);
+    let len = (hp.edit.longer(rc) * st.length).clamp(0.002, 0.9) * (1.0 + st.top_extra * top) * (0.92 + 0.16 * rand01(hp.seed ^ 77, id));
+    let segs = if hp.edit.curl > 0.0 && st.wave_amp > 0.0 {
+        ((len / (st.wave_len / 9.0)).ceil() as usize).clamp(5, 200)
+    } else {
+        ((len / (0.009 * k)).ceil() as usize).clamp(5, 48)
+    };
     let step = len / segs as f32;
     // Comb direction: away from the part, back from the forehead.
     // Hairs near the part fall either way, so no bare line opens along it.
     let mixed = (rand01(hp.seed ^ 23, id) - 0.5) * 0.024 * k;
-    let part_x = col.centre.x + hp.part * 0.035 * k + mixed;
+    let part_x = col.centre.x + hp.parted() * 0.035 * k + mixed;
     let side = if (root.x - part_x).abs() < 0.002 {
         if rand01(hp.seed ^ 9, id) < 0.5 {
             -1.0
@@ -898,6 +1018,7 @@ fn grow_guide(
         let tuck = smooth01((rc.z - 0.5) / 3.0) * smooth01((rc.x.abs() - 3.5) / 2.0);
         comb.z -= 1.2 * tuck;
     }
+    comb = hp.edit.combed(rc, comb);
     comb -= n * comb.dot(n);
     let comb = comb.normalize_or(-Vec3::Z);
     // The short sides of a cut lie flatter than its top.
@@ -954,6 +1075,20 @@ fn grow_guide(
     }
     drape(&mut pts, col.shoulder_y + 0.09 * k);
     pts
+}
+
+/// Cuts a hair off `long` metres from its root.
+fn trim_to(pts: &mut Vec<Vec3>, long: f32) {
+    let mut gone = 0.0;
+    for i in 1..pts.len() {
+        let step = pts[i].distance(pts[i - 1]);
+        if gone + step >= long {
+            pts[i] = pts[i - 1].lerp(pts[i], (long - gone) / step.max(1e-6));
+            pts.truncate(i + 1);
+            return;
+        }
+        gone += step;
+    }
 }
 
 /// Below height `from`, lets hair slope out over the shoulders and back ahead

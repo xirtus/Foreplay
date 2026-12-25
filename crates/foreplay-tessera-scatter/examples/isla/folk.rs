@@ -9,7 +9,10 @@ use foreplay_people::astride::AstrideBody;
 use foreplay_people::loose::{LooseGarment, Piece};
 use foreplay_people::{Motion, Person};
 use foreplay_persona::face_cast::{cast_member, cast_person};
+use foreplay_eris::living::makeup::LOOKS;
+use foreplay_persona::face_space::FaceParams;
 use foreplay_persona::finished::{FULL_HAIR, Finished, Shape};
+use foreplay_persona::makeup::Style;
 use foreplay_motion::riding::Perch;
 use foreplay_tessera_scatter::{ScatterPrototype, ScatterVertex};
 
@@ -18,10 +21,15 @@ use crate::gait::{affine, gait, skull};
 use crate::render::Res;
 use crate::house::Scene;
 
+/// The looks that Eris gives the few men who wear any.
+const MENS: [&str; 3] = ["Tidied", "Rock kohl", "Stage"];
+
 /// Somebody undressed to the skin, with the clothes that go over it.
 pub struct Folk {
     person: Person,
     looks: Finished,
+    params: FaceParams,
+    pub man: bool,
     /// The same head with fewer, wider hairs, for further off.
     far: [Shape; 2],
     clothes: Vec<LooseGarment>,
@@ -46,6 +54,11 @@ pub struct Figure {
     pub head: u32,
     pub heads: Vec<Affine3A>,
     pub still: Vec<Affine3A>,
+    /// How high the eyes are at rest (m).
+    pub eyes: f32,
+    /// Makeup to lay over the face, by the name of its style.
+    pub makeup: Vec<(&'static str, u32)>,
+    pub man: bool,
     /// How far the steps carry (m).
     pub stride: f32,
 }
@@ -69,7 +82,7 @@ impl Folk {
         let source = person.mesh(&person.rest_skin()).source;
         let bare = looks.triangles.chunks_exact(3).filter(|t| !t.iter().all(|&i| under.contains(&source[i as usize]))).flatten().copied().collect();
         let skull = skull(&person)?;
-        Ok(Self { person, looks, far, clothes, bare, skull, index })
+        Ok(Self { person, looks, params, man: member.man, far, clothes, bare, skull, index })
     }
 
     /// The clothes after `dt` seconds on that skin.
@@ -159,7 +172,32 @@ impl Folk {
         let [near, mid, far] = self.head();
         // the head is a seventh of the body, so these are the body's distances
         s.protos.push(ScatterPrototype { lods: vec![near.lod(70.0), mid.lod(16.0), far.lod(0.0)], material: FINISHED, two_sided: true });
-        Ok(Figure { walk, stand, head: s.protos.len() as u32 - 1, heads: g.heads, still, stride: g.stride })
+        let head = s.protos.len() as u32 - 1;
+        let makeup = self.makeup(s)?;
+        Ok(Figure { walk, stand, head, makeup, eyes: self.looks.globes[0].centre.y, man: self.man, heads: g.heads, still, stride: g.stride })
+    }
+
+    /// Every look that Eris may give them, each a thin layer over the face.
+    fn makeup(&self, s: &mut Scene) -> Res<Vec<(&'static str, u32)>> {
+        let mut all = Vec::new();
+        for name in LOOKS.iter().filter(|n| MENS.contains(n) == self.man) {
+            let mut on = Style::named(name).ok_or("no such style")?.on(self.params.melanin);
+            // Half a day old.
+            on.worn = 0.3;
+            let layer = self.looks.layer(&self.person, &self.params, on).ok_or("no face")?;
+            let fine = |skin_off: f32, lashes: bool| {
+                let mut f = Fine::default();
+                for (s, of, off) in [(&layer.skin, Of::Skin, skin_off), (&layer.lashes, Of::Hair, 0.0)].into_iter().take(1 + usize::from(lashes)) {
+                    f.join((0..s.positions.len()).map(|i| part(s.positions[i] + s.normals[i] * off, s.normals[i], s.colours[i].to_array(), of)), s.triangles.iter().copied());
+                }
+                f
+            };
+            // Further off the body is coarser, and the layer lies clear of it.
+            let (near, mid) = (fine(0.0004, true), fine(0.003, false));
+            s.protos.push(ScatterPrototype { lods: vec![near.lod(64.0), mid.lod(14.0), Fine::default().lod(0.0)], material: FINISHED, two_sided: true });
+            all.push((*name, s.protos.len() as u32 - 1));
+        }
+        Ok(all)
     }
 
     /// At the wheel of a car, in the car's own place, `move_by` further on. `roof` says how high
