@@ -986,6 +986,8 @@ struct ShortLongLayerState {
 @group(0) @binding(9) var<storage, read_write> out_reactive_detail: array<vec2<f32>>;
 
 const INSTANCE_FLAG_LEANS: u32 = 1u;
+const SURFACE_FLAG_HISTORY_REJECTED: u32 = 64u;
+const SURFACE_FLAG_SAMPLE_SKIPPED: u32 = 128u;
 const INSTANCE_FLAG_GLASS_OR_WATER: u32 = 8u;
 
 fn sample_lut_16x16(ndotv: f32, roughness: f32) -> vec2<f32> {
@@ -1017,6 +1019,68 @@ fn specular_motion_at(world_pos: vec3<f32>, refl_dist: f32, gx: f32, gy: f32, w:
     let px = (ndc_x * 0.5 + 0.5) * w;
     let py = (0.5 - ndc_y * 0.5) * h;
     return vec2<f32>(px - gx, py - gy);
+}
+
+// Brightness of a pixel's new light with its own colour divided out.
+fn neighbour_luma(i: u32) -> f32 {
+    let s = curr_surf[i];
+    let c = noisy_in[i];
+    let albedo = max(s.albedo_metallic.xyz, vec3<f32>(0.0));
+    let metallic = clamp(s.albedo_metallic.w, 0.0, 1.0);
+    let v = normalize(u.cam_pos_floor.xyz - s.pos_depth.xyz);
+    let ndotv = clamp(dot(normalize(s.normal_roughness.xyz), v), 0.02, 1.0);
+    let lut = sample_lut_16x16(ndotv, clamp(s.normal_roughness.w, 0.04, 1.0));
+    let sf = mix(vec3<f32>(0.04), albedo, metallic) * lut.x + vec3<f32>(lut.y);
+    let floor_v = vec3<f32>(max(u.cam_pos_floor.w, 0.01));
+    return luma(c.diffuse_rgb_refl_dist.xyz / max(albedo * (1.0 - metallic) + vec3<f32>(1e-3), floor_v)
+        + c.specular_rgb_reactive.xyz / max(sf + vec3<f32>(1e-3), floor_v));
+}
+
+// Fourth root: one firefly must not drown out its neighbours. `long_mean` keeps the history's
+// average of the same quantity, so noise alone never looks like a change.
+fn evidence(l: f32) -> f32 {
+    return sqrt(sqrt(max(l, 0.0)));
+}
+
+const CHANGE_RADIUS: i32 = 2;
+const CHANGE_STEP: i32 = 2;
+
+// How many frames of history the light here still supports. One pixel can't tell a change from
+// noise, so the pixels around it on the same surface are asked together: how far is their new
+// light from their history (`t`, in units of what their scatter explains)? Keeping n frames of
+// wrong history costs that distance, dropping them costs noise; the balance is ~1/t^2.
+fn supported_history(gid: vec2<u32>, prev_shift: vec2<i32>, surf: RaysHouseSurface, layer: u32) -> f32 {
+    let size = vec2<i32>(u.dims.xy);
+    var n = 0.0;
+    var sum = 0.0;
+    var sum2 = 0.0;
+    for (var dy: i32 = -CHANGE_RADIUS; dy <= CHANGE_RADIUS; dy = dy + 1) {
+        for (var dx: i32 = -CHANGE_RADIUS; dx <= CHANGE_RADIUS; dx = dx + 1) {
+            let q = vec2<i32>(gid) + vec2<i32>(dx, dy) * CHANGE_STEP;
+            let p = q + prev_shift;
+            if (any(q < vec2<i32>(0)) || any(q >= size) || any(p < vec2<i32>(0)) || any(p >= size)) { continue; }
+            let qi = u32(q.y * size.x + q.x);
+            let sn = curr_surf[qi].normal_roughness;
+            let sm = curr_surf[qi].motion_flags_id;
+            let qf = bitcast<u32>(sm.z);
+            if (sm.w != surf.motion_flags_id.w || dot(sn.xyz, surf.normal_roughness.xyz) < 0.9
+                || (qf & (SURFACE_FLAG_HISTORY_REJECTED | SURFACE_FLAG_SAMPLE_SKIPPED)) != 0u) { continue; }
+            let pi = u32(p.y * size.x + p.x);
+            let st = prev_state[pi];
+            if ((st.layer_and_flags & 0xFFu) != layer || st.spec_history_len <= 0.0) { continue; }
+            let d = evidence(neighbour_luma(qi)) - st.long_mean;
+            n += 1.0;
+            sum += d;
+            sum2 += d * d;
+        }
+    }
+    if (n < 5.0) { return 1e6; }
+    let mean = sum / n;
+    let scatter = max(sum2 / n - mean * mean, 0.0) / (n - 1.0);
+    let t2 = mean * mean / max(scatter, 1e-12);
+    // Up to three times its scatter is taken for noise. The spatial filter after this averages
+    // about six samples, so fresh light is worth that much more than its own noise says.
+    return n / (6.0 * max(t2 - 9.0, 1e-4));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -1076,17 +1140,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let still_thresh = max(u.prev_cam_right_still.w, 0.15);
     let is_still = length(net_motion) < still_thresh;
     let diff_motion = select(raw_motion, vec2<f32>(0.0, 0.0), is_still);
+    // History is fetched from the nearest pixel, so each moving frame shifts it by up to half a
+    // pixel, and a "still" one by its small motion. Keep no more frames than stay sharp.
+    let motion_cap = max(4.0, select(0.0, 0.5 / max(length(net_motion), 1e-4), is_still));
+
+    // The prep pass found another surface at this pixel's previous position: start over.
+    let rejected = (s_flags & SURFACE_FLAG_HISTORY_REJECTED) != 0u;
+    // No rays were traced here this frame: carry the history, add nothing.
+    let skipped = (s_flags & SURFACE_FLAG_SAMPLE_SKIPPED) != 0u;
 
     let curr_luma = luma(demod_diff + demod_spec);
-    var hist_len = 1.0;
-    var spec_hist_len = 1.0;
+    // A skipped pixel that finds no history has no sample at all: length 0.
+    var hist_len = select(1.0, 0.0, skipped);
+    var spec_hist_len = hist_len;
     var fast_frames = 0.0;
     var acc_diff = demod_diff;
     var acc_spec = demod_spec;
     var short_mean = curr_luma;
     var long_mean = curr_luma;
 
-    if (u.dims.z > 0u) {
+    // Bit 1: neighbours vote on how much history a light change leaves.
+    let vote = (u.dims.w & 2u) != 0u;
+    var keep = 1e6;
+    if (vote) {
+        long_mean = evidence(curr_luma);
+    }
+
+    if (u.dims.z > 0u && !rejected) {
         // Diffuse reprojection
         let px_d = f32(gid.x) + 0.5 + diff_motion.x;
         let py_d = f32(gid.y) + 0.5 + diff_motion.y;
@@ -1096,35 +1176,52 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let p_st = prev_state[pidx];
             let p_layer = p_st.layer_and_flags & 0xFFu;
             if (p_layer == layer_id && p_mem.diff_rgb_history_len.w > 0.0) {
-                short_mean = mix(p_st.short_mean, curr_luma, 0.5);
-                long_mean = mix(p_st.long_mean, curr_luma, 0.05);
+                short_mean = select(mix(p_st.short_mean, curr_luma, 0.5), p_st.short_mean, skipped);
+                long_mean = select(mix(p_st.long_mean, curr_luma, 0.05), p_st.long_mean, skipped);
                 let disc = abs(short_mean - long_mean) / max(long_mean, 0.02);
                 let fast_thresh = max(u.prev_cam_up_fast.w, 0.25);
-                if (disc > fast_thresh) {
+                if (vote) {
+                    let shift = vec2<i32>(i32(floor(px_d)), i32(floor(py_d))) - vec2<i32>(gid.xy);
+                    keep = max(supported_history(gid.xy, shift, surf, layer_id), 1e-3);
+                    // For the upscaler only; the history below doesn't depend on it.
+                    fast_frames = select(max(p_mem.spec_rgb_fast_frames.w - 1.0, 0.0), u.temporal_params.y, keep < 4.0);
+                } else if (disc > fast_thresh) {
                     fast_frames = u.temporal_params.y;
                 } else {
                     fast_frames = max(p_mem.spec_rgb_fast_frames.w - 1.0, 0.0);
                 }
 
-                let moving_invalid = (u.dims.w != 0u) && !is_foliage;
+                let moving_invalid = (u.dims.w & 1u) != 0u && !is_foliage && !vote;
                 var prev_h = p_mem.diff_rgb_history_len.w;
                 if (moving_invalid) {
                     prev_h = min(prev_h, 2.0);
                 }
-                if (fast_frames > 0.0) {
+                let fast = fast_frames > 0.0 && !vote;
+                if (fast) {
                     prev_h = min(prev_h, 2.0);
                 }
+                prev_h = min(prev_h, keep);
+                if (vote) {
+                    prev_h = min(prev_h, motion_cap);
+                }
                 hist_len = min(prev_h + 1.0, u.temporal_params.x);
-                let alpha_d = max(1.0 / hist_len, select(0.0, 0.5, fast_frames > 0.0));
+                let alpha_d = max(1.0 / hist_len, select(0.0, 0.5, fast));
                 acc_diff = mix(p_mem.diff_rgb_history_len.xyz, demod_diff, alpha_d);
+                if (skipped) {
+                    acc_diff = p_mem.diff_rgb_history_len.xyz;
+                    hist_len = prev_h;
+                }
+                if (vote) {
+                    long_mean = select(mix(p_st.long_mean, evidence(curr_luma), alpha_d), p_st.long_mean, skipped);
+                }
             }
         }
 
         // Specular reprojection via SpecularMotionAt virtual reflection point
         let s_motion = select(
             specular_motion_at(pos, inp.diffuse_rgb_refl_dist.w, f32(gid.x) + 0.5, f32(gid.y) + 0.5, f32(w), f32(h)),
-            vec2<f32>(0.0, 0.0),
-            is_still
+            diff_motion,
+            is_still || skipped
         );
         let px_s = f32(gid.x) + 0.5 + s_motion.x;
         let py_s = f32(gid.y) + 0.5 + s_motion.y;
@@ -1135,12 +1232,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let p_layer_s = p_st_s.layer_and_flags & 0xFFu;
             if (p_layer_s == layer_id && p_st_s.spec_history_len > 0.0) {
                 var prev_sh = p_st_s.spec_history_len;
-                if (fast_frames > 0.0) {
+                let fast = fast_frames > 0.0 && !vote;
+                if (fast) {
                     prev_sh = min(prev_sh, 1.5);
                 }
+                prev_sh = min(prev_sh, keep);
+                if (vote) {
+                    prev_sh = min(prev_sh, motion_cap);
+                }
                 spec_hist_len = min(prev_sh + 1.0, mix(4.0, u.temporal_params.x, roughness));
-                let alpha_s = max(1.0 / spec_hist_len, select(0.0, 0.65, fast_frames > 0.0));
+                let alpha_s = max(1.0 / spec_hist_len, select(0.0, 0.65, fast));
                 acc_spec = mix(p_mem_s.spec_rgb_fast_frames.xyz, demod_spec, alpha_s);
+                if (skipped) {
+                    acc_spec = p_mem_s.spec_rgb_fast_frames.xyz;
+                    spec_hist_len = prev_sh;
+                }
             }
         }
     }
@@ -1154,7 +1260,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         0.0,
         1.0
     );
-    let jitter_detail = abs(curr_luma - luma(acc_diff + acc_spec));
+    let jitter_detail = select(abs(curr_luma - luma(acc_diff + acc_spec)), 0.0, skipped);
     out_reactive_detail[px] = vec2<f32>(reactive, jitter_detail);
 }
 "#;
@@ -2584,7 +2690,8 @@ impl ForeplayDenoiser {
                 let mut short_m = curr_luma;
                 let mut long_m = curr_luma;
 
-                if self.frame_index > 0 {
+                let rejected = (flags & super::SURFACE_FLAG_HISTORY_REJECTED) != 0;
+                if self.frame_index > 0 && !rejected {
                     let dx = if is_still {
                         0.0
                     } else {
