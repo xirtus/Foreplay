@@ -494,3 +494,27 @@ fn the_wrist_joint_sits_inside_the_wrist() {
         }
     }
 }
+
+#[test]
+fn a_walker_turns_the_head_and_nothing_else() {
+    use bevy_math::{Quat, Vec3};
+    use foreplay_people::mover::{MotionLibrary, Mover};
+    let person = Person::random(7).unwrap();
+    let mut m = Mover::new(&MotionLibrary::own(&foreplay_motion::own::Style::relaxed()), &person, [2.0, 0.0, 1.0], 0.7).unwrap();
+    for _ in 0..20 {
+        m.follow([2.0, 0.0, 1.0], 0.7, [0.0; 3], 1.0 / 30.0);
+    }
+    let (was, (at, turn)) = (person.pose(&m.pose(0.0)).unwrap(), m.skull());
+    let nod = Quat::from_rotation_y(0.4) * Quat::from_rotation_x(0.3);
+    m.hold_head(nod);
+    let (now, (at2, turn2)) = (person.pose(&m.pose(0.0)).unwrap(), m.skull());
+    assert!((turn * nod).angle_between(turn2) < 0.03 && at.distance(at2) < 0.04, "{} {}", (turn * nod).angle_between(turn2), at.distance(at2));
+    // The crown goes where the skull says it goes.
+    let top = (0..was.len()).max_by(|a, b| was[*a][1].total_cmp(&was[*b][1])).unwrap();
+    let crown = at2 + turn2 * (turn.inverse() * (Vec3::from(was[top]) - at));
+    assert!(crown.distance(now[top].into()) < 0.004, "{}", crown.distance(now[top].into()));
+    let below = was.iter().zip(&now).filter(|(a, _)| a[1] < at.y - 0.25);
+    assert!(below.into_iter().all(|(a, b)| Vec3::from(*a).distance((*b).into()) < 0.002));
+    m.hold_head(Quat::IDENTITY);
+    assert_eq!(m.skull(), (at, turn));
+}
