@@ -42,6 +42,8 @@ struct Foot {
     at: Vec3,
     /// Where it left the ground last.
     from: Vec3,
+    /// Where it is about to come down.
+    goal: Vec3,
     down: bool,
 }
 
@@ -63,6 +65,7 @@ pub struct Strider {
     pub mark: Option<Vec3>,
     /// How far it opens its wings.
     pub spread: f32,
+    push: f32,
     turning: f32,
     /// How fast its bill goes down.
     dipping: f32,
@@ -115,6 +118,7 @@ impl Strider {
             look: Vec2::ZERO,
             mark: None,
             spread: 0.0,
+            push: 0.0,
             turning: 0.0,
             dipping: 0.0,
             bank: 0.0,
@@ -123,6 +127,7 @@ impl Strider {
             feet: [Foot {
                 at,
                 from: at,
+                goal: at,
                 down: true,
             }; 2],
             time: own * 37.0,
@@ -193,8 +198,10 @@ impl Strider {
         // Its head comes up before it goes.
         let up = 1.0 - smooth(0.05, 0.5, self.graze);
         pace *= up;
-        let gain = if pace > self.speed { 2.6 } else { 5.0 };
-        self.speed += (pace - self.speed).clamp(-gain * dt, gain * dt);
+        // It gathers speed, and does not leap into it.
+        let push = (8.0 * (pace - self.speed)).clamp(-5.0, 2.6);
+        self.push += (push - self.push) * soft(10.0, dt);
+        self.speed = (self.speed + self.push * dt).max(0.0);
         let most = 2.2 / (1.0 + 0.32 * self.speed);
         let want = if pace > 0.0 || turn.abs() > 0.3 {
             (turn * 2.4).clamp(-most, most) * up
@@ -254,7 +261,8 @@ impl Strider {
                 }
                 continue;
             }
-            if self.feet[i].down {
+            let lifts = self.feet[i].down;
+            if lifts {
                 self.feet[i].down = false;
                 self.feet[i].from = self.feet[i].at;
             }
@@ -265,7 +273,17 @@ impl Strider {
             let yaw = self.yaw + 0.5 * self.turning * left;
             let round = Quat::from_rotation_y(self.turning * left);
             let to = self.at + round * (self.home(i) - self.at) + ahead(yaw) * (self.speed * left);
-            let p = self.feet[i].from.lerp(to, smooth(0.0, 1.0, s));
+            // The later in the swing, the less it changes its mind.
+            let mind = if lifts {
+                1.0
+            } else {
+                soft(40.0 * (1.0 - s).powi(2), dt)
+            };
+            let goal = &mut self.feet[i].goal;
+            *goal += (to - *goal) * mind;
+            let p = self.feet[i]
+                .from
+                .lerp(self.feet[i].goal, smooth(0.0, 1.0, s));
             let from = self.feet[i].from;
             let off = (from.y - ground(from)) * (1.0 - smooth(0.0, 1.0, s));
             self.feet[i].at = p.with_y(ground(p) + off);
@@ -498,7 +516,7 @@ mod tests {
                 let kick = (at(i + 1) - 2.0 * at(i) + at(i - 1)).length() / dt;
                 let speed = all[i].speed;
                 assert!(
-                    kick < 0.80 + 0.05 * speed,
+                    kick < 0.60 + 0.07 * speed,
                     "joint {k} jerks by {kick} m/s at {:.2} s, {speed:.1} m/s, phase {:.2}",
                     i as f32 * dt,
                     all[i].phase

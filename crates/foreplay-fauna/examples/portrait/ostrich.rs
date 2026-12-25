@@ -398,7 +398,8 @@ impl Ostrich {
 
 /// What lies far behind: a pale hill, dark thorn trees, dry grass.
 pub fn behind(d: Vec3) -> Vec3 {
-    let a = d.x.atan2(d.z);
+    // The seam of the circle lies ahead of the bird, where no view looks.
+    let a = d.x.atan2(-d.z);
     let el = d.y / vec2(d.x, d.z).length().max(1.0e-3);
     let n = |x: f32, y: f32| noise(vec3(x, y, 3.0));
     let sky = vec3(0.80, 0.84, 0.86).lerp(vec3(0.30, 0.48, 0.74), smooth(0.0, 0.7, el));
