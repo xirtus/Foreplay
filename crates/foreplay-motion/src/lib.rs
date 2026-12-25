@@ -90,6 +90,7 @@ pub mod duo;
 pub mod face_dynamics;
 pub mod face_instinct;
 pub mod face_jepa;
+pub mod footbag;
 pub mod grow;
 pub mod hoops;
 pub mod ik;
@@ -108,7 +109,9 @@ pub mod rig_instinct;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;
+pub mod soccer;
 pub mod speech;
+mod strides;
 pub mod swim;
 pub mod using;
 
