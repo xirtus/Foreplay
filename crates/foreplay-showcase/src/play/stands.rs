@@ -1,0 +1,298 @@
+//! Things in town that people use by themselves: a drinking fountain, a bar
+//! and an ashtray on the plaza.
+//!
+//! Three systems meet here by nothing but a name. The [`Knack`] says how a
+//! thing is used, Eris ([`Cast`]) says who wants to use it now, and
+//! [`foreplay_people::User`] does it with that person's own lips and hands.
+//! To add a thing: a knack, a model ([`super::things`]) and a line in
+//! [`Stands::in_town`].
+
+use super::people::GamePerson;
+use super::rpg::content::Place;
+use super::rpg::npc::Places;
+use super::things;
+use super::DynDraw;
+use crate::mesh::Mesh;
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use foreplay_ai::pulls::{Thing, ThingId};
+use foreplay_eris::cast::{Cast, Character, Deed, Life, Open, Role, Who};
+use foreplay_gameplay::WorldQuery;
+use foreplay_motion::knacks;
+use foreplay_motion::using::{Cue, Knack, Lies, Now, Using};
+use foreplay_people::User;
+use std::sync::Arc;
+
+/// What people need, in the order of [`Life::needs`].
+pub const THIRST: u8 = 0;
+pub const REST: u8 = 1;
+pub const COMPANY: u8 = 2;
+/// Seconds in which each need grows from nothing to all there is.
+const GROWS: [f32; 3] = [420.0, 600.0, 700.0];
+
+/// Who the player is where spots are kept.
+const PLAYER: Who = Who::MAX;
+
+/// Seconds between the walk and the first beat, softly.
+const BLEND: f32 = 0.45;
+
+/// One thing at its place.
+pub struct Stand {
+    pub thing: ThingId,
+    pub knack: Knack,
+    /// The thing's own middle, on the ground.
+    pub at: Vec3,
+    pub yaw: f32,
+    /// How far its solid parts reach: walkers go round.
+    pub wide: f32,
+    model: Arc<Mesh>,
+}
+
+/// Where somebody is when they use a thing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    /// Which of the things, and which of its spots.
+    pub stand: usize,
+    pub n: usize,
+    /// Their own place: the knack is seen from here, looking along `yaw`.
+    pub at: Vec3,
+    pub yaw: f32,
+    /// Where they come to stand first.
+    pub enter: Vec3,
+}
+
+impl Spot {
+    pub fn frame(&self) -> Mat4 {
+        Mat4::from_rotation_translation(Quat::from_rotation_y(self.yaw), self.at)
+    }
+}
+
+impl Stand {
+    fn spot(&self, stand: usize, n: usize) -> Spot {
+        let p = self.knack.spots[n];
+        let at = self.at + Quat::from_rotation_y(self.yaw) * p.at;
+        let yaw = self.yaw + p.yaw;
+        Spot { stand, n, at, yaw, enter: at + Quat::from_rotation_y(yaw) * self.knack.enter }
+    }
+}
+
+/// All of them, with who is drawn to what.
+pub struct Stands {
+    pub stands: Vec<Stand>,
+    pub cast: Cast,
+    /// Glasses that wait on the bar.
+    waiting: Arc<Mesh>,
+}
+
+impl Stands {
+    /// The town's: round the plaza, where there is room.
+    pub fn in_town(places: &Places, world: &dyn WorldQuery) -> Self {
+        let (plaza, _) = places.resolve(Place::Plaza(0.0, 0.0));
+        let mut me = Self { stands: Vec::new(), cast: Cast::new(), waiting: Arc::default() };
+        let mut glass = Mesh::default();
+        things::glass(&mut glass, Vec3::ZERO, Quat::IDENTITY, 0.100);
+        me.waiting = Arc::new(glass);
+        let mut put = |angle: f32, wide: f32, thing: Thing, knack: Knack, build: &dyn Fn(&mut Mesh)| {
+            // Off the middle of the plaza, with its back to the edge.
+            let free = (0..160).map(|i| {
+                let a = angle + (i % 16) as f32 * 0.39;
+                Vec2::from_angle(a) * (0.86 - 0.05 * (i / 16) as f32)
+            });
+            let ok = |p: Vec2| {
+                let h = world.height(p.x, p.y);
+                (0..12).all(|k| {
+                    let q = p + Vec2::from_angle(k as f32 * 0.524) * wide;
+                    let y = world.height(q.x, q.y);
+                    (y - h).abs() < 0.12 && !world.blocked(Vec3::new(q.x, y, q.y), 0.3)
+                }) && !world.blocked(Vec3::new(p.x, h, p.y), 0.5)
+                    && me.stands.iter().all(|s| s.at.distance(Vec3::new(p.x, h, p.y)) > s.wide + wide + 1.5)
+            };
+            let (rim, _) = places.resolve(Place::Plaza(0.0, 1.0));
+            let round = rim.distance(plaza);
+            let Some(p) = free.map(|d| plaza + d * round).find(|p| ok(*p)) else { return };
+            // Its users look out over it, away from the plaza's middle; the
+            // thing itself looks at them.
+            let to = plaza - p;
+            let at = Vec3::new(p.x, world.height(p.x, p.y), p.y);
+            let mut s = Stand { thing: ThingId(0), knack, at, yaw: to.x.atan2(to.y), wide, model: Arc::default() };
+            let mut thing = thing;
+            thing.at = at;
+            thing.spots = (0..s.knack.spots.len()).map(|n| s.spot(0, n).enter).collect();
+            // They leave when they have had enough, which is told to Eris.
+            thing.seconds = f32::INFINITY;
+            s.thing = me.cast.things.add(thing);
+            let mut model = Mesh::default();
+            build(&mut model);
+            s.model = Arc::new(model);
+            me.stands.push(s);
+        };
+        put(0.6, 1.9, Thing::new("bar", Vec3::ZERO).gives(COMPANY, 0.9).gives(THIRST, 0.3).from_age(21.0).at_hour(21.0, 6.0).reach(45.0), knacks::bar(1.07, 5), &things::bar);
+        put(3.2, 0.7, Thing::new("drinking fountain", Vec3::ZERO).gives(THIRST, 0.9).reach(45.0), knacks::drinking_fountain(0.97), &|m| things::fountain(m, false));
+        put(5.1, 0.7, Thing::new("smoke break", Vec3::ZERO).gives(REST, 0.9).from_age(21.0).reach(35.0), knacks::smoke_break(0.75), &things::ash_stand);
+        me
+    }
+
+    /// Somebody new, `age` years old.
+    pub fn meet(&mut self, at: Vec3, age: f32, seed: u64) -> Who {
+        let dice = |k: u64| ((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03)) >> 44) as f32 / (1u32 << 20) as f32;
+        let needs = (1..=3).map(|k| dice(k)).collect();
+        self.cast.add(Character::new(Role::Bystander, 0, at).living(Life::new(age, needs)))
+    }
+
+    /// `dt` seconds of wanting things.
+    pub fn step(&mut self, dt: f32, hour: f32) {
+        self.cast.hour = hour;
+        for who in 0..self.cast.len() as Who {
+            if let Some(l) = self.cast.get_mut(who).life.as_mut() {
+                l.needs.iter_mut().zip(GROWS).for_each(|(n, s)| *n = (*n + dt / s).min(1.0));
+            }
+        }
+        self.cast.step(dt, &Open);
+    }
+
+    /// Where Eris sends them now, if to a thing.
+    pub fn sent(&self, who: Who) -> Option<Spot> {
+        let o = self.cast.order(who);
+        let Deed::Use(id) = o.deed else { return None };
+        let stand = self.stands.iter().position(|s| s.thing == id)?;
+        let to = o.go.unwrap_or(self.cast.get(who).at);
+        let spots = (0..self.stands[stand].knack.spots.len()).map(|n| self.stands[stand].spot(stand, n));
+        spots.min_by(|a, b| a.enter.distance_squared(to).total_cmp(&b.enter.distance_squared(to)))
+    }
+
+    /// The nearest spot within `reach` of `at` that nobody is at.
+    pub fn near(&self, at: Vec3, reach: f32, taken: &[Spot]) -> Option<Spot> {
+        let all = self.stands.iter().enumerate().flat_map(|(i, s)| (0..s.knack.spots.len()).map(move |n| s.spot(i, n)));
+        let off = |s: &Spot| s.enter.distance(at);
+        all.filter(|s| off(s) < reach && !taken.contains(s)).min_by(|a, b| off(a).total_cmp(&off(b)))
+    }
+
+    /// A spot near `at` for the player, who keeps it until [`Self::left`].
+    pub fn taken_by_player(&mut self, at: Vec3, reach: f32) -> Option<Spot> {
+        let near = self.near(at, reach, &[])?;
+        let thing = self.stands[near.stand].thing;
+        let (n, _) = self.cast.things.take(thing, PLAYER, at)?;
+        let spot = self.stands[near.stand].spot(near.stand, n);
+        if spot.enter.distance(at) > reach {
+            self.cast.things.leave(thing, PLAYER);
+            return None;
+        }
+        Some(spot)
+    }
+
+    /// The player is done with `spot`.
+    pub fn left(&mut self, spot: &Spot) {
+        self.cast.things.leave(self.stands[spot.stand].thing, PLAYER);
+    }
+
+    /// The things themselves, with a full glass at every free seat.
+    pub fn draws(&self, eye: Vec3, taken: &[Spot]) -> Vec<DynDraw> {
+        let mut out = Vec::new();
+        for (i, s) in self.stands.iter().enumerate().filter(|(_, s)| s.at.distance(eye) < 160.0) {
+            // Models are seen from a user in the middle of the row.
+            let one = s.knack.spots.len() / 2;
+            out.push(DynDraw { skin: None, mesh: s.model.clone(), model: s.spot(i, one).frame() });
+            if s.at.distance(eye) > 40.0 {
+                continue;
+            }
+            for spot in (0..s.knack.spots.len()).map(|n| s.spot(i, n)).filter(|p| !taken.contains(p)) {
+                for rest in s.knack.items.iter().filter_map(|t| t.rest) {
+                    out.push(DynDraw { skin: None, mesh: self.waiting.clone(), model: spot.frame() * Mat4::from_translation(rest) });
+                }
+            }
+        }
+        out
+    }
+}
+
+/// One person's own way with every thing in town.
+pub struct Hands {
+    user: User,
+    seed: u32,
+    using: Option<(usize, Using)>,
+    now: Now,
+    eyes: Option<Vec3>,
+}
+
+impl Hands {
+    pub fn new(body: &GamePerson, seed: u32) -> Option<Self> {
+        Some(Self { user: User::new(&body.person)?, seed, using: None, now: Now::default(), eyes: None })
+    }
+
+    /// Starts on `spot` and tells how many seconds it will take.
+    pub fn start(&mut self, stands: &Stands, spot: &Spot, stay: f32) -> f32 {
+        let mut u = Using::new(&stands.stands[spot.stand].knack, self.user.able.clone(), self.seed);
+        u.stay(stay);
+        let long = u.seconds();
+        self.using = Some((spot.stand, u));
+        long
+    }
+
+    /// They finish what they are at after `t` seconds; how long it all takes.
+    pub fn leave(&mut self, t: f32) -> f32 {
+        self.using.as_mut().map_or(t, |(_, u)| {
+            u.leave(t);
+            u.seconds()
+        })
+    }
+
+    /// The same, but at once: what is held is put down, then they get up.
+    pub fn hurry(&mut self, t: f32) -> f32 {
+        self.using.as_mut().map_or(t, |(_, u)| {
+            u.hurry(t);
+            u.seconds()
+        })
+    }
+
+    /// Between the eyes in the world, after [`Self::draws`].
+    pub fn eyes(&self) -> Option<Vec3> {
+        self.eyes
+    }
+
+    /// `body` and what it holds, `t` seconds after it began at `spot`.
+    /// `walks`: how the walk has them now, skin in the world and skull.
+    pub fn draws(&mut self, body: &mut GamePerson, stands: &Stands, spot: &Spot, t: f32, clock: f32, walks: (&[[f32; 3]], Vec3, Quat), near: bool) -> Vec<DynDraw> {
+        let Some((_, using)) = &self.using else { return Vec::new() };
+        using.at(t, &mut self.now);
+        let spec = self.user.pose(&self.now);
+        if near {
+            body.live(&self.user.face(&self.now), clock);
+        }
+        let Ok(mut skin) = body.person.pose(&spec) else { return Vec::new() };
+        let (mut skull, mut turn) = self.user.skull();
+        if let Some(s) = body.skin.as_mut() {
+            s.lay(&mut skin, clock);
+        }
+        // Out of the walk and back into it.
+        let share = (t.min(using.seconds() - t) / BLEND).clamp(0.0, 1.0);
+        let frame = spot.frame();
+        if share < 1.0 {
+            let share = share * share * (3.0 - 2.0 * share);
+            let back = frame.inverse();
+            for (p, w) in skin.iter_mut().zip(walks.0) {
+                *p = back.transform_point3(Vec3::from(*w)).lerp(Vec3::from(*p), share).to_array();
+            }
+            skull = back.transform_point3(walks.1).lerp(skull, share);
+            turn = (Quat::from_rotation_y(-spot.yaw) * walks.2).slerp(turn, share);
+        }
+        if near {
+            body.let_hair_fall(turn);
+        }
+        self.eyes = Some(frame.transform_point3(body.eyes(skull, turn)));
+        let mut out = body.draws(&skin, skull, turn, frame).to_vec();
+        if !near {
+            return out;
+        }
+        let mut held = Mesh::default();
+        let knack = &stands.stands[spot.stand].knack;
+        for (item, l) in knack.items.iter().zip(self.user.items(&self.now)).filter(|(_, l): &(_, Lies)| !l.hidden) {
+            things::item(&mut held, &item.name, &l);
+        }
+        if knack.id == "drinking fountain" && matches!(self.now.cue, Cue::Press | Cue::Swallow) {
+            things::water(&mut held);
+        }
+        if !held.indices.is_empty() {
+            out.push(DynDraw { skin: None, mesh: Arc::new(held), model: frame });
+        }
+        out
+    }
+}
