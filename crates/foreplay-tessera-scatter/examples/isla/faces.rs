@@ -13,6 +13,9 @@ const FEELINGS: usize = 7;
 const STEPS: usize = 3;
 const CALM: u32 = 0;
 const BLINK: u32 = 1;
+/// Who wears makeup shows no more than this: every look needs a layer for every shape, and few
+/// in a street ever feel more.
+const MADE_UP: usize = 2;
 /// A face goes from one step to the next in so many seconds.
 const PACE: f32 = 0.045;
 
@@ -30,6 +33,11 @@ pub fn all(person: u64) -> impl Iterator<Item = FaceMuscles> {
         instinct_to_face_muscles(&face)
     });
     std::iter::once(blink).chain(felt)
+}
+
+/// Which shapes have layers of makeup, in the order of the layers; the calm one is 0.
+pub fn made_up() -> impl Iterator<Item = usize> {
+    (0..2 + FEELINGS * STEPS).filter(|&i| i < 2 || (i - 2) % STEPS < MADE_UP)
 }
 
 /// What somebody shows, moment by moment.
@@ -77,12 +85,14 @@ impl Mien {
         self.heart.shown().into_iter().fold(0.0, f32::max)
     }
 
-    /// Which of the shapes.
-    pub fn face(&self) -> u32 {
+    /// Which of the shapes, and of the layers of makeup if they wear any.
+    pub fn face(&self, made_up: bool) -> (u32, u32) {
+        let at = |step: usize, steps: usize| 2 + (self.feeling * steps + step - 1) as u32;
         match self.step {
-            0 if self.blink < 0.0 => BLINK,
-            0 => CALM,
-            s => 2 + (self.feeling * STEPS + s - 1) as u32,
+            0 if self.blink < 0.0 => (BLINK, BLINK),
+            0 => (CALM, CALM),
+            s if made_up => (at(s.min(MADE_UP), STEPS), at(s.min(MADE_UP), MADE_UP)),
+            s => (at(s, STEPS), 0),
         }
     }
 }
