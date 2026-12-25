@@ -1760,7 +1760,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // A photograph is mostly taken with the sun behind the camera.
     let behind = (view_is == "like").then(|| {
         let back = (eye - to).normalize();
-        (back + Vec3::Y * 0.75 + Vec3::Y.cross(back) * 0.25).normalize()
+        (back * 1.0 + Vec3::Y * 0.70 + Vec3::Y.cross(back) * 0.48).normalize()
     });
     // `CLOUDY=1`: the soft light of most photographs, to be compared with them.
     let cloudy = std::env::var_os("CLOUDY").is_some();

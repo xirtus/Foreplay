@@ -187,10 +187,10 @@ const LION_BALL: [f32; 3] = [56.0, -149.0, 133.0];
 
 pub(crate) fn ball(which: usize) -> [f32; 3] {
     match which {
-        LEOPARD => [34.5, -99.0, 80.5],
+        LEOPARD => [34.5, -99.0, 77.6],
         TIGER => [52.5, -140.5, 122.5],
         PUMA => [31.5, -91.0, 75.0],
-        BOBCAT => [22.8, -39.0, 50.6],
+        BOBCAT => [22.8, -39.0, 49.8],
         LIONESS => [48.2, -127.2, 108.4],
         _ => LION_BALL,
     }

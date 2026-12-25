@@ -236,6 +236,10 @@ impl Beast {
                 // The short fur of a lion's face, seen from close by.
                 let head = (0..3).all(|j| usize::from(grown.vertices[t[j] as usize].bones[0]) == bone::HEAD);
                 let more = if solved && head && (long < 0.020 || !lion) { 4.0 } else if lion && long > 0.05 || solved && matches!(usize::from(grown.vertices[t[0] as usize].bones[0]), bone::NECK | bone::NAPE) { 2.0 } else { more };
+                // The black tufts on the ears of a bobcat are dense.
+                let v = &grown.vertices[t[0] as usize];
+                let tuft = plan.name == "bobcat" && (bone::EAR_L..=bone::EAR_R).contains(&usize::from(v.bones[0])) && v.colour.max_element() < 0.08 && long > 0.016;
+                let more = if tuft { 90.0 } else { more };
                 (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 4.5) * more)
             })
             .collect();
@@ -488,17 +492,19 @@ fn hair(
     let mane = if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
     let to = lock.1 - q;
     let to = to - n * to.dot(n);
-    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.30 * mane);
+    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane);
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     // The hair of a squirrel's tail stands off to all sides.
     let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.25 + 0.35 * lock.2) };
-    let start = (way + n * stand + own * (0.12 + 0.12 * thick)).normalize();
+    let start = (way + n * stand + own * (0.12 + 0.12 * thick) * (1.0 - 0.6 * mane)).normalize();
     let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane) - n * 0.16;
-    let wave = flow(lock.1 * 37.0) * 0.24 * mane * long;
+    let wave = flow(lock.1 * 37.0) * 0.15 * mane * long;
     let turns = 5.0 + 3.0 * lock.2;
+    // Short fur on a cat's face is close: it does not part between locks.
+    let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else { 0.3 };
     let at =
-        |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (0.3 + 0.7 * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
+        |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
     let half = if own_shade > 0.0 && own_shade < 1.0 && long < 0.012 { 0.65 } else { 1.0 } * if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else { fine } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);

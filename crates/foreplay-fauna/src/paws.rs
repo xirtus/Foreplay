@@ -482,7 +482,7 @@ impl Plan {
             AnimalEye::Hare | AnimalEye::Squirrel => (36, 0.0022),
             AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
-            _ if self.masked().is_some() => (44, 0.001_1 / self.skin.size),
+            _ if self.masked().is_some() => (44, 0.001_5 / self.skin.size),
             _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),
             _ => (36, 0.0045),
         };

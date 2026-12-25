@@ -33,14 +33,28 @@ pub(crate) fn under_jaw(m: Vec3) -> f32 {
     0.38 * smooth(-150.0, -215.0, m.y) * smooth(60.0, 0.0, m.z)
 }
 
+/// White close under the eye of a cat, from the black rim down to a ragged
+/// edge. `own` is in the cat's millimetres, `k` how far down it goes in the
+/// distance from the middle of the face to the eye.
+pub(crate) fn under_eye(own: Vec3, who: usize, k: f32, ragged: f32) -> f32 {
+    let [x, _, z] = crate::mask::ball(who);
+    let (out, up) = ((own.x - x) / x, (own.z - z) / x);
+    // The outer end stands higher, as the slit does.
+    let up = up - 0.20 * out;
+    let far = (out * 0.86).hypot(up);
+    smooth(k + 0.05, k - 0.05, far + ragged) * smooth(0.05, -0.08, up)
+}
+
 /// How much further the line of the mouth falls at `x` from the middle than a
 /// lion's, where the pads hang over it.
 pub(crate) fn droop(who: Cat, x: f32) -> f32 {
     let most = match who {
-        Cat::Tiger => 13.0,
-        Cat::Puma => 9.0,
-        Cat::Bobcat | Cat::Lioness => 5.0,
-        Cat::Lion | Cat::Leopard => 0.0,
+        Cat::Tiger => 15.0,
+        Cat::Puma => 14.0,
+        Cat::Bobcat => 12.0,
+        Cat::Lioness => 7.0,
+        Cat::Leopard => 16.0,
+        Cat::Lion => 0.0,
     };
     most * (x.abs() / 40.0).min(1.0)
 }
@@ -102,11 +116,14 @@ impl Skin {
     pub(crate) fn lion_nose(&self, p: &Place, m: Vec3, leather: Vec3, open: f32) -> Result<Spot, f32> {
         let top = curve(m.x, &[[0.0, 48.0], [9.0, 50.0], [18.0, 54.5], [25.0, 55.0], [29.0, 52.0], [31.5, 48.5], [36.0, 51.0], [46.0, 58.0]]);
         let low = curve(m.x, &[[0.0, 15.0], [4.0, 16.0], [8.0, 22.0], [14.0, 31.0], [25.0, 35.0], [45.0, 50.0]]);
+        // Theirs is a short, blunt triangle over a longer groove.
+        let blunt = curve(m.x, &[[0.0, 25.0], [6.0, 25.5], [11.0, 28.5], [16.0, 32.0], [25.0, 35.0], [45.0, 50.0]]);
+        let low = low + (blunt - low) * smooth(1.0, 0.6, open);
         let roof = curve(m.x, &[[0.0, 0.0], [6.0, 22.0], [9.0, 35.0], [12.0, 41.0], [20.0, 47.0], [28.0, 48.5], [30.0, 70.0], [46.0, 70.0]]);
         // Other cats show less of the black slits.
         let shut = (1.0 - open) * (roof.min(48.5) - low).max(0.0);
-        let (low, roof) = (low + 0.35 * shut, if m.x < 29.0 { roof - 0.45 * shut } else { roof });
-        let out = 46.0 - 13.0 * (1.0 - open);
+        let (low, roof) = (low + 0.35 * shut, if m.x < 29.0 { roof - 0.45 * shut } else { roof - 24.0 * (1.0 - open) });
+        let out = 46.0 - 14.5 * (1.0 - open);
         let bare = (top - m.z).min(m.z - low).min(out - m.x).min(m.y + 30.0);
         if bare > 0.0 {
             // Black in the nostrils and out along their slits.
@@ -196,7 +213,7 @@ impl Skin {
         let hung = if male { 0.0 } else { droop(Cat::Lioness, m.x) };
         let lips = near(m + Vec3::Z * hung, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
         let lips = smooth(4.0, 1.8, lips + 0.3 * p.w);
-        blend(&mut c, BLACK, lips * 0.96);
+        blend(&mut c, BLACK, lips);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips);
 
         // Dark close round the leather.
@@ -204,7 +221,7 @@ impl Skin {
 
         // The groove from the nose to the lip.
         let groove = smooth(4.6, 2.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(24.0, 18.0, m.z) * smooth(-10.0, 0.0, m.y);
-        blend(&mut c, BLACK, groove * 0.96);
+        blend(&mut c, BLACK, groove);
         hair *= 1.0 - 0.8 * groove;
 
         if !male {
@@ -225,7 +242,7 @@ impl Skin {
         let mane = smooth(0.90, 1.16, from) * (1.0 - chin);
         let far = smooth(-230.0, -400.0, m.y + 0.35 * m.z.min(0.0) + 24.0 * some);
         let crest = smooth(24.0, 6.0, m.x + 8.0 * some) * smooth(205.0, 232.0, m.z);
-        let gold = vec3(0.980, 0.560, 0.315).lerp(vec3(0.700, 0.480, 0.260), self.tint);
+        let gold = vec3(0.900, 0.500, 0.220).lerp(vec3(0.700, 0.480, 0.260), self.tint);
         let lock = noise(vec3(m.x / 9.0, m.y / 30.0, m.z / 30.0), self.seed + 9);
         let gold = gold * (1.0 + 0.25 * lock);
         let gold = gold.lerp(BLACK * 2.0, (0.92 * far).max(0.75 * crest));
@@ -262,7 +279,7 @@ impl Skin {
         let m = crate::mask::as_lion(crate::mask::of(who), m);
         let mane = match who {
             Cat::Lion => smooth(0.90, 1.12, edge(m)),
-            Cat::Bobcat => 0.6 * smooth(0.92, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
+            Cat::Bobcat => 0.3 * smooth(0.92, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
             Cat::Tiger | Cat::Puma => 0.35 * smooth(0.95, 1.12, edge(m)) * smooth(150.0, 110.0, m.z),
             _ => 0.0,
         };
@@ -297,6 +314,7 @@ mod tests {
             let size = plan.skin.size;
             for eye in plan.eyes {
                 let at = Skin::face_mm(eye / size, &plan.bones, size, who.face());
+                let at = vec3(at.x.abs(), at.y, at.z);
                 let ball = Vec3::from_array(mask::ball(mask::of(who)));
                 assert!(at.distance(ball) < 4.0, "{who:?}: {at} for {ball}");
             }

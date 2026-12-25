@@ -729,7 +729,9 @@ impl Plan {
                         let way = if !inside {
                             up
                         } else if bowl {
-                            up * 0.45 + across * side * (0.35 - 0.65 * v * side)
+                            // They fan out from the root, no two tufts alike.
+                            let own = noise(vec3(v * 3.0, u * 7.0, side), self.seed + 31);
+                            up * (0.55 + 0.9 * u + 1.1 * own) + across * side * (0.45 - 0.65 * v * side)
                         } else {
                             up - across * v * over
                         };

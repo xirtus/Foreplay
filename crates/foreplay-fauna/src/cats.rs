@@ -592,6 +592,21 @@ impl Plan {
         // The line of the mouth hangs lower at the sides than a lion's.
         let hang = |row: &Row| {
             let mut row = *row;
+            // Nor do the slits of the nostrils run out as far.
+            if row.2[0] == 38.0 && matches!(c.who, Cat::Tiger | Cat::Puma | Cat::Bobcat | Cat::Leopard) {
+                row.2 = [31.0, -2.0, 46.5];
+                row.4 = 1.6;
+            }
+            // The lips of the others close tightly.
+            let shut = match c.who {
+                Cat::Bobcat => 0.45,
+                Cat::Puma | Cat::Leopard | Cat::Tiger => 0.70,
+                Cat::Lion | Cat::Lioness => 1.0,
+            };
+            if row.2[2] < 0.0 {
+                row.3 *= shut;
+                row.4 *= shut;
+            }
             if row.1[2] < 0.0 && row.2[2] < 0.0 {
                 for p in [&mut row.1, &mut row.2] {
                     p[2] -= crate::lion_coat::droop(c.who, p[0]);

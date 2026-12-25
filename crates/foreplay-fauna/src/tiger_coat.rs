@@ -55,7 +55,7 @@ impl Skin {
     pub(crate) fn tiger_head(&self, p: &Place, own: Vec3) -> Spot {
         let m = mask::as_lion(mask::TIGER, own);
         let m = vec3(m.x.max(0.0), m.y, m.z);
-        let nose = match self.lion_nose(p, m, vec3(0.330, 0.140, 0.105), 0.30) {
+        let nose = match self.lion_nose(p, m, vec3(0.360, 0.130, 0.090), 0.10) {
             Ok(nose) if p.on == bone::HEAD => return nose,
             Ok(_) => -9.0,
             Err(far) => far,
@@ -74,7 +74,7 @@ impl Skin {
         let bridge = smooth(48.0, 34.0, m.x + ragged) * smooth(-150.0, -120.0, m.y) * smooth(50.0, 64.0, m.z);
         let ash = smooth(-80.0, -30.0, m.y + 4.0 * some);
         let rust = vec3(0.370, 0.165, 0.055).lerp(vec3(0.255, 0.150, 0.085), ash);
-        blend(&mut c, rust * (1.0 + 0.35 * fine), bridge * 0.80);
+        blend(&mut c, rust * (1.0 + 0.35 * fine), bridge * 0.50);
 
         // White over the eyes, up to the brow, and in a band under them.
         let brow = near(m, &[[40.0, -112.0, 140.0], [47.0, -126.0, 160.0], [58.0, -140.0, 184.0], [76.0, -154.0, 186.0]]);
@@ -112,13 +112,17 @@ impl Skin {
         hair += chin * (3.0 + 11.0 * smooth(-22.0, -48.0, m.z));
 
         let hung = crate::lion_coat::droop(crate::cat_coat::Cat::Tiger, m.x);
-        let lips = near(m + Vec3::Z * hung, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
-        let lips = smooth(2.8, 1.2, lips + 0.3 * p.w + 0.08 * (m.x - 48.0).max(0.0));
-        blend(&mut c, BLACK, lips * 0.96);
+        // Black down to the floor of the slit as well.
+        let line = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]];
+        let at = m + Vec3::Z * hung;
+        let deep = near(at + Vec3::Y * 6.0, &line).min(near(at + Vec3::Y * 11.0, &line) + 1.0);
+        let lips = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(52.0, 58.0, m.x);
+        let lips = smooth(5.2, 3.0, lips + 0.5 * p.w + 0.08 * (m.x - 48.0).max(0.0));
+        blend(&mut c, BLACK, lips);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips);
         blend(&mut c, BLACK * 1.8, smooth(-1.6, -0.2, nose) * 0.90);
-        let groove = smooth(4.6, 2.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(24.0, 18.0, m.z) * smooth(-10.0, 0.0, m.y);
-        blend(&mut c, BLACK, groove * 0.96);
+        let groove = smooth(4.6, 2.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(34.0, 28.0, m.z) * smooth(-22.0, -12.0, m.y);
+        blend(&mut c, BLACK, groove);
         hair *= 1.0 - 0.8 * groove;
         Spot {
             colour: c * (1.0 - crate::lion_coat::under_jaw(m)),

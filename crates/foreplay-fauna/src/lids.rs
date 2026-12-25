@@ -495,7 +495,7 @@ impl Plan {
             };
             if cat {
                 // Short and steep at the nose; outside, a line on from the upper lid.
-                return point(vec2(0.88, -0.10), vec2(1.62, -0.86), 0.24).max(point(
+                return point(vec2(0.88, -0.10), vec2(1.62, -0.86), 0.32).max(point(
                     vec2(-0.86, 0.02),
                     vec2(-1.72, -0.22),
                     0.13,
@@ -1023,11 +1023,11 @@ impl Plan {
                 ..round
             },
             (AnimalEye::Leopard, _) => Slit {
-                up: 0.43,
-                low: 0.56,
-                ends: [1.32, 1.10],
+                up: 0.29,
+                low: 0.52,
+                ends: [1.20, 1.04],
                 level: 0.74,
-                dark: [0.34, 0.40, 0.28],
+                dark: [0.44, 0.58, 0.48],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,

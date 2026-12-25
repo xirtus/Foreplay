@@ -360,7 +360,7 @@ impl Skin {
             }
             let neck = p.on == bone::NECK || p.on == bone::NAPE;
             if neck {
-                blend(&mut c, white, smooth(0.20, 0.80, p.under) * 0.9);
+                blend(&mut c, white, smooth(-0.20, 0.40, p.under) * 0.9);
             }
             // Solid spots down the legs, on the neck and under the belly.
             let solid = smooth(0.455, 0.435, q.y)
@@ -402,7 +402,7 @@ impl Skin {
         let brown = vec3(0.370, 0.262, 0.160).lerp(vec3(0.335, 0.262, 0.185), self.tint);
         let mut c = brown * (1.0 + 0.9 * p.mottle);
         let neck = p.on == bone::NECK || p.on == bone::NAPE;
-        let mut hair = if neck { 0.036 } else { 0.019 };
+        let mut hair = if neck { 0.026 } else { 0.019 };
         let q = p.q;
         let y = q.y + p.w * 0.012;
         if in_tail(p.on) {
@@ -460,7 +460,7 @@ impl Skin {
         let (c, rim, hair) = if inside {
             let hair = match who {
                 Cat::Lion => vec3(0.720, 0.410, 0.150),
-                Cat::Lioness => vec3(0.400, 0.285, 0.175),
+                Cat::Lioness => vec3(0.560, 0.390, 0.230),
                 Cat::Leopard => vec3(0.660, 0.540, 0.390),
                 Cat::Bobcat => vec3(0.620, 0.440, 0.250),
                 _ => vec3(0.56, 0.47, 0.37),
@@ -470,6 +470,7 @@ impl Skin {
             let hollow = (across + 0.36).hypot(1.15 * (up - 0.30));
             let skin = match who {
                 Cat::Puma | Cat::Bobcat => vec3(0.130, 0.058, 0.036),
+                Cat::Lioness => vec3(0.150, 0.085, 0.045),
                 _ => vec3(0.045, 0.026, 0.018),
             };
             let tuft = smooth(-0.15, 0.45, across) * smooth(0.80, 0.40, up);
@@ -519,12 +520,12 @@ impl Skin {
         };
         // Short tufts on a bobcat's.
         let hair = if who == Cat::Bobcat {
-            hair + 0.045 * smooth(0.94, 1.0, up)
+            hair + 0.050 * smooth(0.92, 0.98, up)
         } else {
             hair
         };
         let rim = if who == Cat::Bobcat {
-            rim.lerp(BLACK, smooth(0.90, 0.97, up))
+            rim.lerp(BLACK, smooth(0.86, 0.94, up))
         } else {
             rim
         };
@@ -533,7 +534,7 @@ impl Skin {
             self.seed,
         );
         Spot {
-            colour: c.lerp(rim, edge * if who == Cat::Tiger { 0.95 } else { 0.6 }) * (1.0 + 0.12 * own),
+            colour: c.lerp(rim, edge * if who == Cat::Tiger || who == Cat::Bobcat && up > 0.92 { 0.95 } else { 0.6 }) * (1.0 + 0.12 * own),
             hair: hair * self.size,
             rough: 0.66,
         }
