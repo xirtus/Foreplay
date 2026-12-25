@@ -171,9 +171,9 @@ pub struct LiveFace {
 }
 
 impl LiveFace {
-    /// Place and colour of every point of [`Finished::face`], in order, on the
-    /// skin `now` ([`Person::rest_skin`]) that the muscles `m` give.
-    pub fn with<'a>(&'a self, now: &'a [[f32; 3]], m: &'a FaceMuscles) -> impl Iterator<Item = (Vec3, Vec3)> + 'a {
+    /// Place and colour of point `i` of [`Finished::face`], on the skin `now`
+    /// ([`Person::rest_skin`]) that the muscles `m` give.
+    pub fn with<'a>(&'a self, now: &'a [[f32; 3]], m: &FaceMuscles) -> impl Fn(usize) -> (Vec3, Vec3) + Sync + 'a {
         let s = &self.still;
         let each = self.globes[0].positions.len();
         // As the portrait renderer turns them.
@@ -181,13 +181,13 @@ impl LiveFace {
             let turn = Quat::from_rotation_y((m.look_side[k] * 33.0).to_radians()) * Quat::from_rotation_x((-m.look_up[k] * 24.0).to_radians());
             EyeGlobe { gaze: turn * self.globes[k].gaze, ..self.globes[k].clone() }
         });
-        (0..s.positions.len()).map(move |i| {
+        move |i| {
             if i < self.eye_points {
                 return (s.positions[i], eye_colour(s.normals[i], &turned[usize::from(i >= each)], &self.looks));
             }
             let root = self.roots[i - self.eye_points] as usize;
             (s.positions[i] + Vec3::from(now[root]) - Vec3::from(self.skin[root]), s.colours[i])
-        })
+        }
     }
 }
 

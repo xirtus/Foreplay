@@ -112,6 +112,9 @@ pub mod mat {
     /// Split stone underfoot (flags of the white village). uv = metres; colour = middle tone of
     /// the stones; aux = a number for each stone, less than 0 for the lime between them.
     pub const FLAGSTONE: u32 = 41;
+    /// The ice of the rink (`rink.rs`), white and cut by skates. uv = metres across and along it;
+    /// aux = from its middle to the goal lines; colour alpha = metres to the boards, 4 at most, / 4.
+    pub const ICE: u32 = 42;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

@@ -315,7 +315,6 @@ impl Plan {
             d = join(d, cut(self.sack(p), room, 0.006), 0.012);
             d = join(d, self.sight(q), 0.012);
             d = self.lids(q, d);
-            d = self.spout(p, d);
         }
         // The mouth, with a lip round it.
         let ring = vec2(rho - 0.0125, p.y + 0.0235).length() - 0.0040;
@@ -345,7 +344,8 @@ impl Plan {
         let slot = (z - 0.026 - 0.010 * round.cos()).abs()
             - 0.0026
             - 0.0060 * smooth(1.3, 1.7, round) * smooth(2.6, 2.2, round);
-        let deep = 0.030 - vec2(x, y).length();
+        // A shallow bag, and lower down only a crease.
+        let deep = -0.0025 - 0.0085 * smooth(2.5, 2.0, round) - d;
         let below = 0.016 * (1.15 - round);
         cut(d, slot.max(deep).max(below), 0.005)
     }
@@ -387,16 +387,6 @@ impl Plan {
         cut(d, slit, 0.0016).max(BALL + 0.0001 - far)
     }
 
-    /// The siphon it breathes out and jets with.
-    fn spout(&self, p: Vec3, d: f32) -> f32 {
-        let way = JET.normalize();
-        let end = SPOUT + way * 0.052;
-        let tube = limb(p, SPOUT, end, 0.0170, 0.0112);
-        let hole = limb(p, SPOUT + way * 0.020, end + way * 0.02, 0.0074, 0.0072);
-        let tube = tube.max((p - end).dot(way));
-        cut(join(d, tube, 0.006), hole, 0.0030)
-    }
-
     /// Which joints hold a place at rest.
     fn held(&self, at: &[Vec3], p: Vec3) -> ([u8; 4], [f32; 4]) {
         let (a, b, u, rho) = Self::sector(p);
@@ -428,17 +418,12 @@ impl Plan {
         let z = (p - NECK).dot(LEAN);
         let sack = smooth(0.012, 0.050, z) * smooth(0.045, 0.075, p.y);
         let tip = smooth(0.050, 0.150, z);
-        let way = JET.normalize();
-        let on = (p - SPOUT).dot(way);
-        let off = (p - SPOUT - way * on).length();
-        let jet = smooth(0.004, 0.022, on) * smooth(0.0222, 0.0195, off) * smooth(0.066, 0.056, on);
         for w in &mut all {
             w.1 *= 1.0 - head;
         }
-        all.push((HEAD, head * (1.0 - sack) * (1.0 - jet)));
-        all.push((MANTLE, head * sack * (1.0 - tip) * (1.0 - jet)));
-        all.push((TIP, head * sack * tip * (1.0 - jet)));
-        all.push((SIPHON, head * jet));
+        all.push((HEAD, head * (1.0 - sack)));
+        all.push((MANTLE, head * sack * (1.0 - tip)));
+        all.push((TIP, head * sack * tip));
         let mut one: Vec<(usize, f32)> = Vec::with_capacity(8);
         for (j, w) in all {
             if let Some(o) = one.iter_mut().find(|o| o.0 == j) {
@@ -475,9 +460,6 @@ impl Plan {
         let sack = smooth(0.020, 0.055, z) * smooth(0.045, 0.075, p.y);
         let e = mirror(p) - EYE;
         let bald = smooth(0.026, 0.017, e.length());
-        let on = (p - SPOUT).dot(JET.normalize());
-        let off = (p - SPOUT - JET.normalize() * on).length();
-        let jet = smooth(0.002, 0.012, on) * smooth(0.0215, 0.0185, off) * smooth(0.066, 0.056, on);
         let horn = Self::horns()
             .iter()
             .map(|h| limb(mirror(p), h[0], h[1], h[2].x, h[2].y))
@@ -492,7 +474,7 @@ impl Plan {
         let fines = mounds(q / 2.3, [0.60, 0.05], 0.5);
         let out = (rho - self.root) / self.arms[0];
         let arm = smooth(0.05, 0.12, rho) * (1.0 - sack);
-        let bare = (1.0 - under) * (1.0 - bald) * (1.0 - jet) * (1.0 - 0.8 * horn);
+        let bare = (1.0 - under) * (1.0 - bald) * (1.0 - 0.8 * horn);
         let leaf = great * bare * (0.25 + 0.75 * sack) * (1.0 - 0.9 * arm);
         let much = bare * smooth(0.80, 0.08, out) * (1.0 - 0.35 * leaf);
         let wart = (lesser * 0.75).max(middling * (1.0 - 0.5 * arm)) * much;
@@ -564,7 +546,6 @@ impl Plan {
             * smooth(-0.008, -0.018, e.y)
             * smooth(0.0, 0.25, fine + mid);
         c = c.lerp(vec3(0.60, 0.42, 0.33), 0.75 * streak);
-        c = c.lerp(vec3(0.50, 0.150, 0.070), 0.8 * jet);
         let low = vec3(0.60, 0.215, 0.125).lerp(vec3(0.46, 0.130, 0.080), smooth(-0.2, 0.4, mid));
         c = c.lerp(low, under);
         // The brim of the lids is white.
@@ -577,8 +558,10 @@ impl Plan {
             - 0.0060 * smooth(1.3, 1.7, around) * smooth(2.6, 2.2, around);
         let inner = smooth(0.0010, 0.0002, slot)
             * smooth(0.5, 0.9, n.dot(LEAN).abs()).max(smooth(0.0, -0.002, slot))
+            // The back of the neck grows on to the sack without a gap.
+            * smooth(1.15, 1.35, around)
             * above.max(sack);
-        c = c.lerp(vec3(0.68, 0.60, 0.58), 0.85 * inner);
+        c = c.lerp(vec3(0.80, 0.80, 0.82), 0.92 * inner);
         // Along the arms it is darker above, lighter to the sides.
         c = c.lerp(
             rust * 1.1,
@@ -592,7 +575,7 @@ impl Plan {
         c *= 1.0 - (0.28 + 0.30 * smooth(-0.1, 0.4, mid + 0.4 * fine)) * arm * (1.0 - under);
         // Fine dots of colour.
         let dot = smooth(0.42, 0.20, dots(q / 0.62).0);
-        c = (c * 1.10).lerp(c * vec3(0.62, 0.42, 0.36), 0.6 * dot * (1.0 - 0.6 * jet));
+        c = (c * 1.10).lerp(c * vec3(0.62, 0.42, 0.36), 0.6 * dot);
         let outward = vec3(p.x, 0.0, p.z).normalize_or(Vec3::Z);
         let down = (LEAN - n * n.dot(LEAN)).normalize_or(Vec3::Z);
         Hide {
@@ -620,6 +603,7 @@ impl Plan {
         for k in 0..8 {
             heap.suckers(k, fine);
         }
+        heap.siphon(fine);
         heap.beak(fine);
         let mut eyes = Vec::new();
         for side in [1.0f32, -1.0] {
@@ -805,6 +789,59 @@ impl Heap<'_> {
         self.smooths(from, first);
     }
 
+    /// The siphon it breathes out and jets with: a soft tube of its own with
+    /// its root in the flesh, so that it turns to any side and stays round.
+    fn siphon(&mut self, fine: f32) {
+        let way = JET.normalize();
+        let x = Vec3::X;
+        let y = way.cross(x);
+        let nu = ((14.0 * fine.sqrt()) as usize).max(10);
+        let nv = ((16.0 * fine.sqrt()) as usize).max(12);
+        let (from, first) = (self.vertices.len(), self.indices.len());
+        let long = 0.052;
+        for j in 0..=nv {
+            // Out along it, over the lip, and back in.
+            let t = j as f32 / nv as f32 * 1.30;
+            let out = t.min(1.0);
+            let back = (t - 1.0).max(0.0);
+            let round = (t / 0.16).min(1.0);
+            let r = 0.0140 * (1.0 - (1.0 - round).powi(2)).sqrt() - 0.0038 * smooth(0.25, 0.80, t)
+                + 0.0012 * smooth(0.86, 1.0, t)
+                - 0.0032 * smooth(0.0, 0.05, back);
+            let z =
+                (out - 1.6 * back) * long + 0.0012 * smooth(0.97, 1.0, t) * smooth(0.05, 0.0, back);
+            for i in 0..nu {
+                let (s, c) = (i as f32 / nu as f32 * TAU).sin_cos();
+                let p = SPOUT + way * (z - 0.006) + (x * c + y * s) * r;
+                let mid = cloud(p * 170.0);
+                let fold = 0.0005 * (z * 900.0 + 3.0 * mid).sin() + 0.0009 * mid;
+                let p = p + (x * c + y * s) * fold * smooth(0.0, 0.2, t);
+                let rust = vec3(0.36, 0.070, 0.036)
+                    .lerp(vec3(0.17, 0.030, 0.022), smooth(-0.1, 0.5, cloud(p * 90.0)));
+                let mut colour = rust.lerp(vec3(0.60, 0.33, 0.24), 0.5 * smooth(0.30, 0.55, mid));
+                colour = colour.lerp(vec3(0.70, 0.52, 0.46), smooth(0.97, 1.02, t));
+                colour = colour.lerp(vec3(0.42, 0.24, 0.22), smooth(0.04, 0.20, back));
+                let h = Hide {
+                    colour,
+                    rough: 0.30,
+                    lift: 0.0,
+                    hang: Vec3::ZERO,
+                };
+                let held = ([SIPHON as u8, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+                let v = self.vertex(p, &h, held);
+                self.vertices.push(v);
+            }
+        }
+        for j in 0..nv {
+            for i in 0..nu {
+                let at = |j: usize, i: usize| (from + j * nu + i % nu) as u32;
+                let [a, b, c, d] = [at(j, i), at(j, i + 1), at(j + 1, i + 1), at(j + 1, i)];
+                self.indices.extend([a, b, c, a, c, d]);
+            }
+        }
+        self.smooths(from, first);
+    }
+
     /// Something round about `way`: rows of how far along it, how far out from
     /// it, and its colour.
     fn turned(
@@ -963,7 +1000,7 @@ fn mounds(q: Vec3, wide: [f32; 2], low: f32) -> f32 {
 }
 
 /// The same for all of them, on all cores.
-fn spread<A: Sync, B: Send>(all: &[A], each: impl Fn(&A) -> B + Sync) -> Vec<B> {
+pub(crate) fn spread<A: Sync, B: Send>(all: &[A], each: impl Fn(&A) -> B + Sync) -> Vec<B> {
     let many = std::thread::available_parallelism().map_or(4, usize::from);
     let part = all.len().div_ceil(many).max(1);
     std::thread::scope(|s| {

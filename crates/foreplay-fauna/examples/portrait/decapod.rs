@@ -557,7 +557,8 @@ pub struct Shot {
     pub opened: bool,
     /// Without ground, all of it sharp, as over a photograph.
     pub bare: bool,
-    /// No weed grows this near, in millimetres.
+    /// No weed grows this near, in millimetres; endless in open water, which
+    /// has no ground.
     pub clear: f32,
 }
 
@@ -583,7 +584,7 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
     } = shot;
     let fine = (w as f32 / 1400.0).clamp(0.3, 1.0);
     let mut rng = Rng(5);
-    if !bare {
+    if !bare && clear.is_finite() {
         floor(&mut tris, home, k, &mut rng, fine, [to + from, to], clear);
     }
     // Daylight on land.

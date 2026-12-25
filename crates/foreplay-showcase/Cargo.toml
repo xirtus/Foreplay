@@ -38,7 +38,7 @@ foreplay-flora = { path = "../foreplay-flora" }
 foreplay-soil = { path = "../foreplay-soil" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-motion = { path = "../foreplay-motion" }
-foreplay-people = { path = "../foreplay-people" }
+foreplay-people = { path = "../foreplay-people", features = ["parallel"] }
 foreplay-drape = { path = "../foreplay-drape" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-skate = { path = "../foreplay-skate" }

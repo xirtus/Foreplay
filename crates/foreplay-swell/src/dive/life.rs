@@ -1200,7 +1200,7 @@ impl Life {
             } else {
                 to
             };
-            let hurry = a.darts || a.fear > 0.35 && s.flock.is_none() || a.who == Who::Dolphin && (p.distance(to) > 24.0 || a.wish.hurry);
+            let hurry = a.darts || a.fear > 0.35 && s.flock.is_none() || a.who == Who::Dolphin && (p.distance(to) > 40.0 || a.wish.hurry);
             let to = a.acts(to);
             let to = to.with_y(to.y.min(site.sea(to.x, to.z, time) - 0.5));
             // near by, whoever walks stands on every ripple of the sand
