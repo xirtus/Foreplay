@@ -605,6 +605,8 @@ impl Plan {
                 "male grey wolf" => AnimalEye::WolfMale,
                 "coyote" => AnimalEye::Coyote,
                 "red fox" => AnimalEye::Fox,
+                // As dark as an elk's.
+                "gazelle" => AnimalEye::Elk,
                 _ => self.skin.dog.map_or(self.sight, |d| d.iris),
             },
             bone: bone::HEAD,
@@ -880,6 +882,24 @@ impl Plan {
                 thick: 0.12,
                 sharp: 0.42,
                 fold: 0.04,
+                ..round
+            },
+            // Dark and round, under a level brow, with a black corner that runs
+            // down to the nose.
+            (_, "spotted hyena") => Slit {
+                up: 0.66,
+                low: 0.78,
+                ends: [1.30, 1.14],
+                level: 0.56,
+                dark: [0.34, 0.60, 0.36],
+                dive: 0.36,
+                reach: 0.64,
+                sink: 0.70,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.12,
+                sharp: 0.42,
+                fold: 0.06,
                 ..round
             },
             // Long and slanting.

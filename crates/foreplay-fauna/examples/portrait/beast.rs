@@ -215,7 +215,7 @@ impl Beast {
         // A dog's are of one colour.
         let grey = if plan.name == "dog" {
             -1.0
-        } else if farm || matches!(plan.skin.wild, Some(Wild::Cat(_))) || plan.name == "zebra" {
+        } else if farm || matches!(plan.skin.wild, Some(Wild::Cat(_))) || matches!(plan.name, "zebra" | "spotted hyena") {
             0.0
         } else if plan.name.ends_with("elk") {
             0.04
@@ -640,7 +640,7 @@ fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &m
 
 /// Who lives in the dry grass, not in the snow.
 pub fn savanna(name: &str) -> bool {
-    matches!(name, "lion" | "lioness" | "leopard" | "zebra")
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "spotted hyena")
 }
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,

@@ -28,7 +28,7 @@ fn along(m: Vec3, a: Vec3, b: Vec3) -> (f32, f32) {
 
 /// The nearest of points strewn one to a cube of this size: how far it is in
 /// sizes, which way (seen along the third axis), and a number of its own.
-fn cell(q: Vec3, size: f32, seed: u64) -> (f32, f32, f32) {
+pub(crate) fn cell(q: Vec3, size: f32, seed: u64) -> (f32, f32, f32) {
     let q = q / size;
     let at = q.floor();
     let flat = q.z == 0.0;

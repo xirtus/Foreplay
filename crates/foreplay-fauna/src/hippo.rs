@@ -281,7 +281,7 @@ pub fn head(q: Vec3) -> f32 {
     // Its jowl: the corner of the jaw with the flesh on it hangs down behind.
     jaw = join(
         jaw,
-        egg(m - vec3(0.126, -0.470, -0.150), vec3(0.098, 0.150, 0.120)), 0.050,
+        egg(m - vec3(0.120, -0.462, -0.105), vec3(0.104, 0.142, 0.140)), 0.058,
     );
     // The floor of the mouth and the throat between its two halves.
     let floor = egg(q - vec3(0.0, -0.375, 0.280), vec3(0.130, 0.090, 0.145)).min(egg(
@@ -392,7 +392,7 @@ pub fn face_dye(q: Vec3) -> (Vec3, f32) {
     let q = shorter(q);
     let m = both(q);
     let blot = noise(q * 13.0) + 0.6 * noise(q * 31.0);
-    let mut c = HIDE * (1.0 + 0.16 * blot + 0.10 * noise(q * 90.0));
+    let mut c = HIDE * vec3(0.94, 0.80, 0.70) * (1.0 + 0.16 * blot + 0.10 * noise(q * 90.0));
     let blush = |c: Vec3, k: f32| c.lerp(PINK, k.clamp(0.0, 1.0));
     // Pink under the jaw, along the lips, in the ears and round the eyes.
     let low = smooth(-0.36, -0.56, q.y + 0.03 * blot);
@@ -467,9 +467,9 @@ pub fn grain(q: Vec3) -> f32 {
     // Drawn out up and down, as the skin hangs, smoother out on the muzzle.
     let long = vec3(1.0, 0.27, 1.20);
     let much = (1.0 - 0.6 * snout(q)) * smooth(0.055, 0.105, ear(m).length()).max(0.25);
-    let mut deep = much * 0.001_00 * seams(bend * long * 185.0, 0.42)
-        + much * 0.000_90 * seams(bend * vec3(1.0, 0.34, 1.1) * 74.0, 0.22)
-        + 0.000_42 * seams(bend * vec3(1.0, 0.8, 0.8) * 270.0, 0.34)
+    let mut deep = much * 0.000_74 * seams(bend * long * 185.0, 0.42)
+        + much * 0.000_28 * seams(bend * vec3(1.0, 0.34, 1.1) * 74.0, 0.22)
+        + 0.000_34 * seams(bend * vec3(1.0, 0.8, 0.8) * 270.0, 0.34)
         + 0.000_12 * seams(bend * 420.0, 0.34);
     deep *= 1.0 - 0.75 * near;
     if near > 0.0 {
@@ -630,8 +630,8 @@ impl Plan {
         }
         // The throat hangs from the jaw to the chest, as deep as the chin.
         for (bone, a, b, r) in [
-            (NAPE, [0.690, 1.470], [0.655, 1.330], [0.205, 0.235]),
-            (NECK, [0.655, 1.330], [0.640, 1.050], [0.235, 0.255]),
+            (NAPE, [0.735, 1.470], [0.715, 1.330], [0.195, 0.225]),
+            (NECK, [0.715, 1.330], [0.665, 1.050], [0.225, 0.255]),
         ] {
             put(bone, mid(a[0], a[1]), mid(b[0], b[1]), r, 0.96, 0.08);
         }
@@ -1043,7 +1043,7 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
     let q = to_head(p);
     let m = both(p);
     let blot = noise(p * 5.0) + 0.6 * noise(p * 12.0) + 0.3 * noise(p * 29.0);
-    let mut c = HIDE * vec3(1.06, 0.98, 0.95) * (1.0 + 0.16 * blot + 0.08 * noise(p * 70.0));
+    let mut c = HIDE * vec3(0.98, 0.84, 0.76) * (1.0 + 0.16 * blot + 0.08 * noise(p * 70.0));
     let blush = |c: Vec3, k: f32| c.lerp(PINK, k.clamp(0.0, 1.0));
     // Pink below, with the dark hide breaking up into specks.
     let low = smooth(0.78, 0.44, m.y + 0.09 * blot) * smooth(0.10, 0.34, m.y);
@@ -1071,18 +1071,30 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
         }
     }
     let mut wet = 0.16;
+    // Mud that has dried on it in torn patches, thickest on cheek and neck.
+    let torn = noise(p * 3.6 + 4.0) + 0.60 * noise(p * 9.5) + 0.50 * noise(p * 27.0) + 0.40 * noise(p * 83.0);
+    let from = -0.04 + 0.32 * smooth(-0.60, -1.10, p.z - BROW.z) + 0.55 * smooth(0.02, 0.22, q.z) * smooth(-0.70, -0.50, p.z - BROW.z);
+    let mut mud = smooth(from, from + 0.045, torn) * smooth(0.45, 0.75, m.y);
     let on = smooth(-0.44, -0.30, p.z - BROW.z) * smooth(0.95, 0.80, q.length());
     if on > 0.0 {
         let (face, w) = face_dye(q);
         c = c.lerp(face * (1.0 - 0.35 * smooth(0.004, 0.012, cheek(q))), on);
-                wet += (w + 0.35 * snout(q) - wet) * on;
+        wet += (w + 0.35 * snout(q) - wet) * on;
         // Its chin and cheeks have just been in the river: dark and shining up
         // to a ragged line.
-        let line = -0.13 + 0.45 * (q.z - 0.10) + 0.055 * noise(q * 7.0) + 0.020 * noise(q * 31.0);
+        let line = -0.13 + 0.45 * (q.z - 0.10) + 0.095 * noise(q * 7.0) + 0.045 * noise(q * 23.0) + 0.018 * noise(q * 80.0);
         let dip = on * smooth(0.012, -0.012, q.y - line);
-        c *= 1.0 - 0.36 * dip;
-        wet += 0.42 * dip;
+        c *= 1.0 - 0.42 * dip;
+        wet += 0.58 * dip;
+        // None where it is wet, on the lids or in the ears.
+        mud *= 1.0 - dip;
+        mud *= 1.0 - on * smooth(0.105, 0.080, from_eye(both(shorter(q))).length());
+        mud *= 1.0 - on * smooth(0.100, 0.080, ear(both(shorter(q))).length());
     }
+    // It lies on the ridges and leaves the wrinkles dark.
+    let thin = 0.72 + 0.60 * noise(p * vec3(210.0, 80.0, 210.0));
+    c = c.lerp(vec3(0.345, 0.258, 0.170) * (1.0 + 0.10 * blot), 0.80 * mud * thin.min(1.0));
+    wet *= 1.0 - 0.9 * mud;
     if m.y < 0.10 {
         let n = nail(m);
         c = c.lerp(vec3(0.115, 0.082, 0.062), smooth(0.0008, -0.0008, n));

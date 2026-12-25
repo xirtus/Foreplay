@@ -22,7 +22,7 @@ const HEAD_ROWS: &[Row] = &[
     (Side(HEAD), [47.0, -62.0, 40.0], [45.0, -30.0, 33.0], 28.0, 25.0, 1.0, 18.0),
     (Side(HEAD), [44.0, -74.0, 10.0], [41.0, -28.0, 8.0], 26.0, 22.0, 1.0, 20.0),
     // Lower lip and chin.
-    (Mid(HEAD), [0.0, -98.0, -28.0], [0.0, -48.0, -28.0], 27.0, 23.0, 1.80, 16.0),
+    (Mid(HEAD), [0.0, -98.0, -28.0], [0.0, -40.0, -26.0], 27.0, 24.0, 1.80, 16.0),
     // The long straight bridge, narrow behind the muzzle, and the jaw under it.
     (Mid(HEAD), [0.0, -72.0, 28.0], [0.0, -300.0, 94.0], 34.0, 56.0, 1.20, 30.0),
     (Mid(HEAD), [0.0, -210.0, 72.0], [0.0, -420.0, 130.0], 48.0, 56.0, 1.26, 30.0),
@@ -113,10 +113,16 @@ const HINDLEG: [[f32; 5]; 11] = [
 /// How many locks its tail and its mane have; the beard comes after them.
 const TAIL_HAIR: u64 = 420;
 const MANE: u64 = 1500;
+/// The locks of the pale beard on the chin; behind them a dark fringe hangs from the throat.
+const CHIN: u64 = 620;
+const THROAT: u64 = 300;
 
-/// Whether a lock belongs to the beard.
-pub(crate) fn beard(id: u64) -> bool {
-    id >= TAIL_HAIR + MANE
+/// How far back under the jaw a lock of the beard grows, 0 at the chin and 1
+/// where it ends.
+pub(crate) fn beard(id: u64) -> Option<f32> {
+    (TAIL_HAIR + MANE..TAIL_HAIR + MANE + CHIN)
+        .contains(&id)
+        .then(|| (id - TAIL_HAIR - MANE) as f32 / CHIN as f32)
 }
 
 fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
@@ -173,17 +179,18 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
             wide: 0.007,
         });
     }
-    for i in 0..1100 {
+    for i in 0..CHIN + THROAT {
         // The beard: from the chin along the jaw and down the throat.
-        let (x, t) = (own(12_000 + i) * 2.0 - 1.0, own(14_000 + i));
-        let (bone, root) = if t < 0.62 {
-            let back = t / 0.62;
+        let x = own(12_000 + i) * 2.0 - 1.0;
+        let back = i as f32 / CHIN as f32;
+        let chin = i < CHIN;
+        let (bone, root) = if chin {
             let p = [
-                x * (26.0 + 8.0 * back), -92.0 - 200.0 * back, -44.0 - 2.0 * back,
+                x * (40.0 + 4.0 * back), -66.0 - 190.0 * back, -44.0 - 2.0 * back,
             ];
             (HEAD, skull.at(p))
         } else {
-            let down = (t - 0.62) / 0.38;
+            let down = (i - CHIN) as f32 / THROAT as f32;
             (
                 NAPE,
                 [x * 0.020, 1.075 - 0.200 * down, 0.850 - 0.170 * down],
@@ -193,12 +200,13 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
             bone,
             root: root.into(),
             way: vec3(
-                0.16 * x + 0.10 * (own(16_000 + i) - 0.5),
+                0.42 * x + 0.36 * (own(16_000 + i) - 0.5),
                 -1.0,
-                -0.10 + 0.16 * (own(18_000 + i) - 0.5),
+                -0.10 + 0.40 * (own(18_000 + i) - 0.5),
             ),
-            long: (0.13 + 0.20 * own(20_000 + i)) * (0.45 + 0.9 * t * (1.6 - t)),
-            wide: 0.0038,
+            // Longest under the chin, with single locks that hang out of it.
+            long: (0.04 + 0.14 * own(20_000 + i).powf(1.4)) * if chin { 1.15 - 0.45 * back } else { 0.95 },
+            wide: 0.0030,
         });
     }
     all
@@ -292,7 +300,7 @@ impl Plan {
                 ([228.0, -636.0, 206.0], 9.0),
                 ([176.0, -658.0, 210.0], 2.5),
             ],
-            ear_cup: [0.18, 2.15],
+            ear_cup: [0.23, 1.50],
             eye_radius: 0.0205,
             deep: 0.62,
             gaze: [0.93, 0.04, 0.36],

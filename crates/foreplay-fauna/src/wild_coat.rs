@@ -23,6 +23,8 @@ pub enum Wild {
     Camel,
     /// Any cat but the lynx.
     Cat(Cat),
+    /// The spotted hyena.
+    Hyena,
     Hippo,
     Croc(crate::croc::Croc),
     /// How much of the winter coat is through, in hundredths.
@@ -104,6 +106,7 @@ impl Skin {
             Wild::Dog => self.dog_at(&place, &self.dog.expect("a dog has a look")),
             Wild::Coyote => self.coyote_at(&place, bones),
             Wild::Fox => self.fox_at(&place, bones),
+            Wild::Hyena => self.hyena_at(&place, bones),
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
             Wild::Cat(cat) => self.cat_at(cat, &place, bones),
@@ -1103,6 +1106,17 @@ impl Skin {
                 )
             }
             Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Hyena => {
+                // Thin black fur in a deep cup, a pale fringe along the edges.
+                let deep = smooth(1.0, 0.78, across.abs()) * smooth(1.0, 0.82, up);
+                let c = if inside {
+                    vec3(0.230, 0.200, 0.165).lerp(vec3(0.022, 0.018, 0.017), deep)
+                } else {
+                    vec3(0.105, 0.080, 0.062)
+                };
+                let hair = if inside { 0.011 - 0.005 * deep } else { 0.009 };
+                (c, vec3(0.200, 0.165, 0.130), hair)
+            }
             Wild::Mouse if inside => (vec3(0.29, 0.190, 0.150), vec3(0.170, 0.122, 0.096), 0.006),
             Wild::Mouse => (vec3(0.185, 0.130, 0.098), vec3(0.160, 0.115, 0.090), 0.012),
             Wild::Wolf { .. } => {
@@ -1196,7 +1210,7 @@ impl Skin {
     }
 
     pub(crate) fn whisker(&self) -> Vec3 {
-        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::Dog | Wild::Squirrel)) {
+        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::Dog | Wild::Squirrel | Wild::Hyena)) {
             Vec3::splat(0.018)
         } else if matches!(self.wild, Some(Wild::Bear)) {
             Vec3::splat(0.03)

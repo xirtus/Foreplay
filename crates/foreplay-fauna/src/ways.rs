@@ -10,7 +10,7 @@ use foreplay_motion::animal::{
 /// body: write it a `Way` of its own and add it.
 pub(crate) fn of(name: &str) -> Option<Way> {
     Some(match name {
-        "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => land::DOG,
+        "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" | "spotted hyena" => land::DOG,
         "lynx" | "bobcat" | "mountain lion" | "leopard" | "tiger" | "lion" | "lioness" => land::CAT,
         "riding horse" | "zebra" => land::HORSE,
         "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "gazelle" => land::DEER,

@@ -141,6 +141,7 @@ mod zebra;
 pub mod wing;
 mod wolf;
 mod coyote;
+mod hyena;
 mod dog_coat;
 mod fox;
 

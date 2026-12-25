@@ -55,6 +55,7 @@ pub fn put(shelf: &mut Shelf) {
         beast("lioness", "Lioness", "cat lion savanna", 6.0, Home::Land, Walks(Plan::lioness)),
         beast("tiger", "Tiger", "cat stripes jungle", 14.0, Home::Land, Walks(Plan::tiger)),
         beast("leopard", "Leopard", "cat spots savanna", 12.0, Home::Land, Walks(Plan::leopard)),
+        beast("hyena", "Spotted hyena", "savanna scavenger pack", 10.0, Home::Land, Walks(Plan::hyena)),
         beast("zebra", "Zebra", "horse stripes savanna", 4.0, Home::Land, Walks(Plan::zebra)),
         beast("raccoon", "Raccoon", "forest night", 5.0, Home::Land, Walks(Plan::raccoon)),
         beast("horse", "Horse", "farm riding pony", 6.0, Home::Land, Walks(Plan::horse)),

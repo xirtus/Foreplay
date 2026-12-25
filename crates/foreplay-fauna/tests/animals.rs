@@ -21,6 +21,7 @@ fn all(seed: u64) -> [Plan; 36] {
         Plan::dachshund(seed),
         Plan::greyhound(seed),
         Plan::coyote(seed),
+        Plan::hyena(seed),
         Plan::fox(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
