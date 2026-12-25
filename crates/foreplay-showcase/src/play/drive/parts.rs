@@ -395,7 +395,7 @@ impl Pair {
     fn draw(&self, model: Mat4, out: &mut Vec<TexturedDraw>) {
         for (mesh, blend) in [(&self.solid, false), (&self.clear, true)] {
             if let Some(mesh) = mesh {
-                out.push(TexturedDraw { mesh: mesh.clone(), model, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend, wet: 0.0 });
+                out.push(TexturedDraw { skin: None, mesh: mesh.clone(), model, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend, wet: 0.0 });
             }
         }
     }
@@ -555,7 +555,7 @@ impl PartsSkin {
             let size = Vec3::new(0.5 * (hi.x - lo.x) * 1.12, 1.0, 0.5 * (hi.z - lo.z) * 1.08);
             let mid = at.iter().sum::<Vec3>() * 0.25 + up * 0.02;
             let mesh = self.under.get_or_insert_with(|| Arc::new(shade())).clone();
-            out.push(TexturedDraw { mesh, model: Mat4::from_scale_rotation_translation(size, q, mid), albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
+            out.push(TexturedDraw { skin: None, mesh, model: Mat4::from_scale_rotation_translation(size, q, mid), albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
         }
         self.scraps.retain(|(s, _)| shell.scraps.iter().any(|x| Arc::ptr_eq(&x.scrap, s)));
         for x in &shell.scraps {
@@ -577,10 +577,10 @@ impl PartsSkin {
             self.helm.draw(frame * Mat4::from_rotation_translation(turn, self.boss), out);
         }
         if let Some(mesh) = &self.cracks {
-            out.push(TexturedDraw { mesh: mesh.clone(), model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
+            out.push(TexturedDraw { skin: None, mesh: mesh.clone(), model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
         }
         if let Some(t) = car.airbags() {
-            let cloth = |mesh: Arc<Mesh>| TexturedDraw { mesh, model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: false, wet: 0.0 };
+            let cloth = |mesh: Arc<Mesh>| TexturedDraw { skin: None, mesh, model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: false, wet: 0.0 };
             if t < airbag::LIES {
                 let head = car.cockpit().filter(|_| car.occupied).map(|c| c.eye() + rot.inverse() * car.lurch());
                 // the first bag is the driver's

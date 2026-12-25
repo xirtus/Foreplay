@@ -1708,6 +1708,8 @@
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/render.rs",
+      "crates/foreplay-showcase/src/gpu_skin.rs",
+      "crates/foreplay-showcase/src/gpu_timer.rs",
       "crates/foreplay-showcase/src/shaders"
     ],
     "entry": [
@@ -1725,7 +1727,7 @@
     "license": "GPL-3.0-only",
     "docs": [],
     "repo": "",
-    "notes": ""
+    "notes": "FP_GPU_TIMES=1 puts the GPU time of each pass and the triangles per view on the frame line. FP_SHADOW_EVERY=N redraws the wide shadow map every Nth frame while the light holds still (default 4). FP_GPU_SKIN=0 skins characters on the CPU, FP_CULL_THREADS sets the culling threads."
   },
   {
     "id": "jetpack",

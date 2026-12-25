@@ -106,6 +106,9 @@ pub struct Skin {
     /// The two toes that carry it, and how much the second does.
     pub toes: [u8; 2],
     pub share: f32,
+    /// How much higher it looks than it is, in millimetres: plates lie nearly
+    /// flush, so that light shows them and the outline does not.
+    pub lift: f32,
 }
 
 /// A sheet of `across` by `rows` faces.
@@ -150,7 +153,7 @@ impl Shape {
 
     /// Width of a ring.
     fn ring(&self) -> f32 {
-        0.36 * self.thick
+        0.31 * self.thick
     }
 
     /// Which way toe `i` runs, as it is held.
@@ -247,8 +250,8 @@ impl Shape {
         let along = t * long;
         let (row, own) = rings(along, w);
         let top = smooth(-0.05, 0.42, c);
-        let mut high =
-            top * w * (0.15 * row.powf(1.4) - 0.17 * seam(row, 0.14)) * (0.55 + 0.9 * own);
+        let plate = top * w * (0.15 * row.powf(1.4) - 0.17 * seam(row, 0.14)) * (0.55 + 0.9 * own);
+        let mut high = 0.22 * plate;
         let q = vec2(along, a * r);
         let mut colour = f.grain.lerp(f.plate, top);
         colour = colour.lerp(f.sole, smooth(-0.25, -0.75, c));
@@ -282,6 +285,7 @@ impl Shape {
             uv: q,
             toes: [i as u8, NONE],
             share: 0.0,
+            lift: 0.75 * plate,
         }
     }
 
@@ -290,7 +294,17 @@ impl Shape {
         let f = self.make;
         let (at, [x, y, run]) = self.frame(i, 0.985);
         let base = self.slim(i, 1.0);
-        let long = f.claw * self.thick * (0.75 + 0.25 * f.toes[i].fat);
+        // The middle one is the longest, the outermost the shortest.
+        let outer = i + 1 == f.toes.len();
+        let long = f.claw
+            * self.thick
+            * if i == f.middle {
+                1.0
+            } else if outer {
+                0.74
+            } else {
+                0.84
+            };
         let bend = 1.35;
         let (sin, cos) = (bend * t).sin_cos();
         let way = run * (sin / bend * long) - y * ((1.0 - cos) / bend * long)
@@ -298,8 +312,8 @@ impl Shape {
         let up = y * cos + run * sin;
         let thin = (1.0 - t).max(0.0).powf(0.62);
         let (s, c) = a.sin_cos();
-        let half = 0.50 * base * thin * if c < 0.0 { 1.0 - 0.25 * c * c } else { 1.0 };
-        let tall = 0.74 * base * thin * if c < 0.0 { 0.75 } else { 1.0 };
+        let half = 0.60 * base * thin * if c < 0.0 { 1.0 - 0.25 * c * c } else { 1.0 };
+        let tall = 0.92 * base * thin * if c < 0.0 { 0.75 } else { 1.0 };
         let mut out = x * (s * half) + up * (c * tall);
         if f.comb && i == f.middle {
             // A comb along its inner edge, to preen with.
@@ -316,6 +330,7 @@ impl Shape {
             uv: vec2(t * long, a * base),
             toes: [i as u8, NONE],
             share: 0.0,
+            lift: 0.0,
         }
     }
 
@@ -380,6 +395,7 @@ impl Shape {
             uv: q,
             toes: [i as u8, i as u8 + 1],
             share: u,
+            lift: 0.0,
         }
     }
 
@@ -430,7 +446,7 @@ impl Shape {
                 [3.2, 0.72],
             ],
             d,
-        ) + 0.42 * smooth(0.80, 1.0, k);
+        ) * f.deep.powf(-0.4);
         let deep = level(
             &[
                 [-4.2, 0.80],
@@ -441,8 +457,11 @@ impl Shape {
                 [3.4, 0.86],
             ],
             d,
-        ) * f.deep
-            + 0.20 * smooth(0.84, 1.0, k);
+        ) * f.deep;
+        // It ends as thick as the joint, which turns in it like a ball, so that
+        // there is no step however the foot is bent.
+        let into = smooth(0.62, 0.98, k);
+        let (wide, deep) = (wide + (0.98 - wide) * into, deep + (0.89 - deep) * into);
         let (sin, cos) = a.sin_cos();
         // Bone in front, tendons behind, a furrow on either side between.
         let back = (-cos).max(0.0);
@@ -501,31 +520,50 @@ impl Shape {
             uv: q,
             toes: [NONE; 2],
             share: k,
+            lift: 0.0,
         }
     }
 
-    /// The pad under the joint, on which it stands.
+    /// The joint over the pad on which it stands: narrow, drawn out over the
+    /// roots of the toes, with loose skin in folds over its front.
     fn pad_at(&self, u: f32, v: f32, fine: Fine) -> Skin {
         let f = self.make;
         let (sin, cos) = (v * PI).sin_cos();
         let (s, c) = (u * TAU).sin_cos();
         let n = vec3(s * sin, cos, c * sin);
-        let r = vec3(1.28, 0.93, 1.30) * self.thick;
-        let q = vec2(n.x, n.z) * r.x;
+        let ahead = smooth(-0.6, 0.9, n.z);
+        let r = vec3(
+            1.02 - 0.10 * ahead,
+            if n.y > 0.0 { 0.84 } else { 0.90 },
+            if n.z > 0.0 { 2.15 } else { 1.0 },
+        ) * self.thick;
+        // It slopes down on to the toes.
+        let drop = vec3(0.0, -0.30 * self.thick * smooth(0.1, 1.0, n.z), 0.0);
+        let q = vec2(n.x * r.x, n.z * r.z);
         let w = self.ring();
         let grain = if fine == Fine::All {
             pebbles(q, 0.5 * w)
         } else {
             0.6
         };
-        let colour = f.grain.lerp(f.sole, smooth(0.1, -0.5, n.y));
+        let above = smooth(-0.1, 0.4, n.y);
+        let fold = (q.y * 3.3 / self.thick + 0.9 * n.x * n.x + 0.8 * spots(q * 0.35 / w)).sin();
+        let deep = above * seam(q.y / self.thick - 0.3, 1.3);
+        let colour = f
+            .grain
+            .lerp(f.plate, 0.6 * above)
+            .lerp(f.sole, smooth(0.1, -0.5, n.y));
         Skin {
-            p: n * r + n * (0.10 * w * grain),
-            colour: colour.lerp(f.line, 0.5 * (1.0 - grain)),
-            out: n,
+            p: n * r + drop + n * (0.10 * w * grain + 0.045 * self.thick * deep * fold),
+            colour: colour.lerp(
+                f.line,
+                0.5 * (1.0 - grain) + 0.45 * deep * smooth(-0.3, -0.95, fold),
+            ),
+            out: (n / r).normalize_or(n),
             uv: q,
             toes: [NONE; 2],
             share: 1.0,
+            lift: 0.0,
         }
     }
 
@@ -568,6 +606,7 @@ impl Shape {
             uv: q,
             toes: [NONE; 2],
             share: 1.0,
+            lift: 0.0,
         }
     }
 
@@ -589,7 +628,7 @@ impl Shape {
             self.shank_at(hock, up, v, (u * 2.0 - 1.0) * PI, fine)
         }));
         if fine != Fine::Few {
-            let n = if fine == Fine::All { 90 } else { 8 };
+            let n = if fine == Fine::All { 90 } else { 16 };
             let rows: Vec<f32> = (0..=n).map(|j| j as f32 / n as f32).collect();
             all.push(piece(Part::Toe, round(12), &rows, |u, v| {
                 self.pad_at(u, v, fine)
@@ -698,7 +737,10 @@ impl Piece {
     pub fn normal(&self, k: usize) -> Vec3 {
         let n = self.across + 1;
         let (i, j) = (k % n, k / n);
-        let at = |i: usize, j: usize| self.skin[j * n + i].p;
+        let at = |i: usize, j: usize| {
+            let s = &self.skin[j * n + i];
+            s.p + s.out * s.lift
+        };
         // A tube closes behind.
         let round = self.part != Part::Web;
         let left = if i > 0 {

@@ -484,6 +484,7 @@ pub fn pick_surface_format(formats: &[wgpu::TextureFormat]) -> Option<(wgpu::Tex
 /// pressed twice (first Esc releases the cursor and shows the graphics
 /// settings, a click plays on).
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
+    crate::gpu_skin::enable_from_env();
     let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     el.set_control_flow(ControlFlow::Poll);
     let dynres = DynRes::new(cfg.budget_ms.unwrap_or(16.7), cfg.min_scale, cfg.render_scale);
@@ -686,6 +687,7 @@ pub struct ShotReport {
 /// A shot at t = 0 renders the initial state.
 pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScript, dir: &Path, width: u32, height: u32, render_scale: f32) -> Result<Vec<ShotReport>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::gpu_skin::enable_from_env();
     renderer.live_ocean = false;
     renderer.prepare_overlays(&mut game.overlays());
     let mut player = ScriptPlayer::new(script);
@@ -708,6 +710,10 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
         let path = dir.join(format!("{safe}.png"));
         img.save(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         eprintln!("[play] shot {} t={t:.3}s {:.0} ms", path.display(), ms);
+        if let Some(g) = &renderer.last_gpu_times {
+            let [m, sh, ne] = renderer.last_tris;
+            eprintln!("[play] gpu {g} tris main={m} shadow={sh} near={ne}");
+        }
         out.push(ShotReport { name: name.to_string(), path, t, frame_ms: ms });
         Ok(())
     };
@@ -756,6 +762,9 @@ pub fn bench(renderer: &mut Renderer, game: &mut dyn Game, t0: f32, frames: u32,
         let mut overlays = game.overlays();
         let _ = renderer.render_play_image(&frame, &mut overlays, width, height, render_scale);
         out.push((s.elapsed().as_secs_f32() * 1000.0, renderer.last_play_stats.cpu_ms));
+        if let Some(g) = &renderer.last_gpu_times {
+            eprintln!("[bench] gpu {g}");
+        }
     }
     renderer.live_ocean = false;
     out
@@ -889,7 +898,7 @@ mod tests {
                 if self.fresh_every_frame {
                     // a "vehicle" whose mesh is rebuilt every frame
                     let m = crate::play::game::capsule_body();
-                    f.draws.push(DynDraw { mesh: Arc::new(m), model: Mat4::from_translation(f.view.target) });
+                    f.draws.push(DynDraw { skin: None, mesh: Arc::new(m), model: Mat4::from_translation(f.view.target) });
                 }
                 f
             }
