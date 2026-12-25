@@ -11,7 +11,7 @@
 //! [`crate::soccer`] and [`crate::footbag`] play with it.
 
 use crate::body::{heel_turn, heel_up};
-use crate::limbs::{One, Trunk, ease};
+use crate::limbs::{One, Trunk};
 use crate::own::{Steps, Style, Upper, smooth, upper};
 use crate::skeleton::{Globals, wrap_pi};
 use bevy_math::{Quat, Vec3};
@@ -372,10 +372,6 @@ impl Legs {
         self.feet[foot].print
     }
 
-    pub(crate) fn rests(&self) -> bool {
-        self.rests
-    }
-
     pub(crate) fn acts(&self) -> Option<&Act> {
         self.act.as_ref()
     }
@@ -732,11 +728,6 @@ impl Legs {
             }
         }
     }
-}
-
-/// 0 at `a`, 1 at `b`, softly.
-pub(crate) fn between(a: f32, b: f32, x: f32) -> f32 {
-    ease((x - a) / (b - a))
 }
 
 #[cfg(test)]
