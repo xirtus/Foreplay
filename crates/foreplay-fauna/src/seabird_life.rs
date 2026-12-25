@@ -57,6 +57,16 @@ pub struct Perch {
     pub under: f32,
     pub nose: f32,
     /// How the water tilts it: nose down, and to its right.
+    /// How hard its feet work in the water, which they take up softly.
+    rows: f32,
+    /// Radians a second it turns, and where its bill is going up or down
+    /// under water.
+    veer: f32,
+    dips: f32,
+    /// Under water or not, and where it looks, a moment before it has got
+    /// there.
+    sinks: f32,
+    looks: Vec2,
     tilt: Vec2,
     want: Vec2,
     until: f32,
@@ -138,9 +148,9 @@ impl Stroke {
                 (0.0, [0.55, 0.84, 1.20, 0.90]),
                 (0.06, [0.62, 0.90, 1.35, 1.0]),
                 (0.27, [1.42, 0.97, 2.05, 1.0]),
-                (0.36, [1.52, 0.97, 2.85, 0.25]),
-                (0.80, [1.52, 0.97, 2.90, 0.12]),
-                (0.94, [0.60, 0.80, 1.75, 0.10]),
+                (0.42, [1.52, 0.97, 2.85, 0.25]),
+                (0.74, [1.52, 0.97, 2.90, 0.12]),
+                (0.86, [0.60, 0.80, 1.75, 0.10]),
             ],
             t,
         )
@@ -175,6 +185,11 @@ impl Perch {
             look: Vec2::ZERO,
             float: 0.0,
             under: 0.0,
+            rows: 0.0,
+            veer: 0.0,
+            dips: 0.0,
+            sinks: 0.0,
+            looks: Vec2::ZERO,
             nose: 0.0,
             tilt: Vec2::ZERO,
             want: Vec2::ZERO,
@@ -215,8 +230,10 @@ impl Perch {
     /// until the water carries it.
     pub fn step(&mut self, dt: f32, ground: impl Fn(Vec3) -> f32, sea: impl Fn(Vec3) -> f32) {
         self.time += dt;
-        self.under *= 1.0 - soft(6.0, dt);
-        self.nose *= 1.0 - soft(6.0, dt);
+        self.sinks *= 1.0 - soft(9.0, dt);
+        self.under += (self.sinks - self.under) * soft(9.0, dt);
+        self.dips *= 1.0 - soft(9.0, dt);
+        self.nose += (self.dips - self.nose) * soft(9.0, dt);
         let (land, water) = (ground(self.at), sea(self.at));
         let deep = 0.45 * self.leg() * 0.001;
         let swims = self.kind.draft > 0.0 && water - land > deep;
@@ -229,7 +246,9 @@ impl Perch {
             } else {
                 let turn = turned(self.yaw, to.x.atan2(to.z));
                 let quick = 3.0 - 1.4 * self.float;
-                self.yaw += turn.clamp(-quick * dt, quick * dt);
+                let quick = (8.0 * turn).clamp(-quick, quick);
+                self.veer += (quick - self.veer) * soft(12.0, dt);
+                self.yaw += self.veer * dt;
                 pace = self.pace * smooth(1.6, 0.4, turn.abs()).max(0.12);
                 // It does not walk with its bill on the ground.
                 pace *= smooth(0.3, 0.0, self.peck);
@@ -237,8 +256,13 @@ impl Perch {
         }
         self.speed += (pace - self.speed) * soft(7.0 - 5.0 * self.float, dt);
         if self.speed > 0.01 {
-            self.phase = (self.phase + self.speed * dt / self.stride()).fract();
+            // Afloat the water slips through its toes: no foot rows faster
+            // than it can.
+            let steps = self.speed / self.stride();
+            let rate = steps + (steps.min(1.8) - steps) * self.float;
+            self.phase = (self.phase + rate * dt).fract();
         }
+        self.rows += (smooth(0.0, 0.12, self.speed) - self.rows) * soft(4.0, dt);
         self.at += ahead(self.yaw) * self.speed * dt;
         let (land, water) = (ground(self.at), sea(self.at));
         self.at.y = if self.float > 0.001 {
@@ -292,7 +316,8 @@ impl Perch {
             self.turns += 1;
         }
         let calm = 1.0 - 0.6 * smooth(0.05, 0.3, self.speed);
-        self.look += (self.want * calm - self.look) * soft(12.0, dt);
+        self.looks += (self.want * calm - self.looks) * soft(24.0, dt);
+        self.look += (self.looks - self.look) * soft(24.0, dt);
     }
 
     /// On by `dt` seconds under water, towards a place there, at so many
@@ -301,24 +326,30 @@ impl Perch {
         self.time += dt;
         self.float = 1.0;
         self.peck = 0.0;
-        self.under += (1.0 - self.under) * soft(5.0, dt);
+        self.sinks += (1.0 - self.sinks) * soft(9.0, dt);
+        self.under += (self.sinks - self.under) * soft(9.0, dt);
         let off = to - self.at;
         let flat = off.with_y(0.0).length();
         if flat > 0.05 {
             // No spinning over a place right below or above it.
             let turn = turned(self.yaw, off.x.atan2(off.z));
-            self.yaw += turn * soft(2.6 * smooth(0.05, 0.6, flat), dt);
+            let quick = (3.0 * turn * smooth(0.05, 0.6, flat)).clamp(-3.5, 3.5);
+            self.veer += (quick - self.veer) * soft(9.0, dt);
+            self.yaw += self.veer * dt;
         }
         let nose = off.y.atan2(flat.max(0.05)).clamp(-1.35, 1.35);
-        self.nose += (nose - self.nose) * soft(4.0, dt);
+        self.dips += (nose - self.dips) * soft(9.0, dt);
+        self.nose += (self.dips - self.nose) * soft(6.0, dt);
         self.phase = (self.phase + 1.5 * dt).fract();
         // Every kick shoves it on.
         let kick = 0.65 + 0.8 * smooth(0.03, 0.25, self.phase) * smooth(0.95, 0.30, self.phase);
         self.speed += (speed * kick - self.speed) * soft(5.0, dt);
         let way = ahead(self.yaw) * self.nose.cos() + Vec3::Y * self.nose.sin();
+        self.rows += (1.0 - self.rows) * soft(4.0, dt);
         self.at += way * self.speed * dt;
         self.tilt *= 1.0 - soft(6.0, dt);
-        self.look *= 1.0 - soft(8.0, dt);
+        self.looks *= 1.0 - soft(16.0, dt);
+        self.look += (self.looks - self.look) * soft(16.0, dt);
     }
 
     /// Turns of trunk, nape and skull, and where nape, skull and tail are, with
@@ -433,8 +464,8 @@ impl Perch {
             // both at once, and then they trail while the bird glides.
             let level = spine[0].0 * Quat::from_rotation_x(-self.level);
             let own = self.phase + 0.5 * i as f32;
-            let row =
-                Stroke::paddling(own.fract(), go).lerp(Stroke::diving(self.phase), self.under);
+            let row = Stroke::paddling(own.fract(), self.rows)
+                .lerp(Stroke::diving(self.phase), smooth(0.0, 1.0, self.under));
             let (back, down) = row.swing.sin_cos();
             let rows = vec3(
                 side * (0.05 + 0.20 * self.under * (1.0 - row.spread * 0.4)),
@@ -455,8 +486,8 @@ impl Perch {
             // The hock of a bird bends backwards.
             let back = (Vec3::NEG_Z + way * way.z).normalize_or(Vec3::NEG_Z);
             let hock_at = hip_at + way * along + back * off;
-            let thigh = Quat::from_rotation_arc((hock - hip).normalize(), (hock_at - hip_at) / a);
-            let shank = Quat::from_rotation_arc((sole - hock).normalize(), (sole_at - hock_at) / b);
+            let thigh = swung(hock - hip, hock_at - hip_at);
+            let shank = swung(sole - hock, sole_at - hock_at);
             all.push((thigh, hip_at));
             all.push((shank, hock_at));
             let steps = Quat::from_rotation_x(0.9 * fold * go);
@@ -484,6 +515,16 @@ impl Perch {
             effort: Effort::default(),
         }
     }
+}
+
+/// The turn that takes a piece of a leg from `rest` to `now`: back or forth
+/// first, as its joints go, and then the little that it stands out. However far
+/// back it goes, it never turns over.
+fn swung(rest: Vec3, now: Vec3) -> Quat {
+    let back = |v: Vec3| v.z.atan2(-v.y);
+    let swing = Quat::from_rotation_x(back(rest) - back(now));
+    let from = swing * rest.normalize_or(Vec3::NEG_Y);
+    Quat::from_rotation_arc(from, now.normalize_or(from)) * swing
 }
 
 /// What one is after.
@@ -694,7 +735,7 @@ impl Life {
                         let time = (2.0 * fall_.max(0.5) / 9.0).sqrt();
                         if fall_ > 0.6 * fall && far < 0.75 * m.speed * time {
                             self.begin(Doing::Stooping);
-                            return;
+                            return self.stoop(dt, sea);
                         }
                         (off, sea(fish) + fall)
                     }
@@ -712,8 +753,7 @@ impl Life {
                         if far < 3.0 && at.y < sea(fish) + 0.6 {
                             settle = 0.5;
                         }
-                        self.alight(fish.with_y(sea(fish)), &mut speed, &mut settle, dt, sea);
-                        if self.doing != Doing::Flying {
+                        if self.alight(fish.with_y(sea(fish)), &mut speed, &mut settle, dt, sea) {
                             return;
                         }
                         (off, sea(fish) + self.tall() + 0.22 * far)
@@ -722,8 +762,7 @@ impl Life {
             }
             Wish::Sit { at: spot } => {
                 let spot = spot.with_y(top(spot));
-                self.alight(spot, &mut speed, &mut settle, dt, sea);
-                if self.doing != Doing::Flying {
+                if self.alight(spot, &mut speed, &mut settle, dt, sea) {
                     return;
                 }
                 let far = (spot - at).with_y(0.0).length();
@@ -775,7 +814,8 @@ impl Life {
         }
     }
 
-    /// Slows down over its place, rears up and sits.
+    /// Slows down over its place, rears up and sits. True once it is so near
+    /// that this has moved it.
     fn alight(
         &mut self,
         spot: Vec3,
@@ -783,12 +823,13 @@ impl Life {
         settle: &mut f32,
         dt: f32,
         sea: &impl Fn(Vec3) -> f32,
-    ) {
+    ) -> bool {
         let off = spot + Vec3::Y * self.tall() - self.fly.at;
         let far = off.with_y(0.0).length();
         *speed = (2.0 * 3.0 * far).sqrt().clamp(0.8, *speed);
         *settle = 0.5 * smooth(5.0, 1.0, far) * smooth(3.0, 1.0, off.y.abs());
-        if far < 0.35 && off.y.abs() < 0.35 {
+        let near = far < 0.35 && off.y.abs() < 0.35;
+        if near {
             // The last bit straight down, wings shut.
             let near = (self.fly.settle + 2.6 * dt).min(1.0);
             let at = self.fly.at + off * soft(9.0, dt);
@@ -803,12 +844,13 @@ impl Life {
                 self.begin(Doing::Sitting);
             }
         }
+        near
     }
 
     fn stoop(&mut self, dt: f32, sea: &impl Fn(Vec3) -> f32) {
         let Wish::Fish { at: fish } = self.wish else {
             self.begin(Doing::Flying);
-            return;
+            return self.fly.carry(dt, self.fly.at + self.way * dt, 0.0, 0.0);
         };
         let at = self.fly.at;
         let water = sea(at);
@@ -851,8 +893,8 @@ impl Life {
         self.way *= (-drag * dt).exp();
         self.way.y += if under > 0.0 { 6.0 } else { -4.0 } * dt;
         self.fly.at += self.way * dt;
-        self.fly.tuck = 1.0;
-        self.fly.beat = 0.0;
+        self.fly.tuck += (1.0 - self.fly.tuck) * soft(16.0, dt);
+        self.fly.beat *= 1.0 - soft(16.0, dt);
         self.fly.bank *= 1.0 - soft(3.0, dt);
         let level = smooth(0.25, 1.1, self.since);
         self.fly.pitch += (0.25 * level - self.fly.pitch) * soft(4.0 * level, dt);

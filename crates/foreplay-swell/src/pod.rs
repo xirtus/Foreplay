@@ -6,6 +6,7 @@
 //! two race along in front of it and leap. The animals are Fauna's bottlenose
 //! dolphins, body, colours and tail beat; only their way is chosen here.
 
+use crate::between::Between;
 use crate::look::{AIR_EYES, Bone, Corner, EACH, Hung, packed};
 use crate::wave::{Wave, ease};
 use bevy_math::Vec3;
@@ -16,7 +17,7 @@ use foreplay_fauna::swim::Swimmer;
 /// Wet skin, for the picture.
 const WET: f32 = 3.0;
 /// How far inside the skin of the wave the middle of an animal stays (m).
-const DEEP: f32 = 0.62;
+const DEEP: f32 = 0.80;
 /// One leap and the swim to the next (s), and the part of it in the air.
 const LEAP: f32 = 3.1;
 const FLIGHT: f32 = 0.98;
@@ -37,6 +38,10 @@ struct Dolphin {
     aloft: bool,
     last: Option<Vec3>,
     way: Vec3,
+    /// How far it is from beside the rider and from the still sea, as asked
+    /// and as it swims: tonnes of animal do not follow every ripple.
+    lies: Option<[Vec3; 2]>,
+    seen: Between,
 }
 
 #[derive(Clone)]
@@ -54,13 +59,13 @@ impl Pod {
         let all = (0..inside + out)
             .map(|k| {
                 let own = k as f32 * 2.399;
-                Dolphin { swimmer: BOTTLENOSE.swimmer(Vec3::ZERO, std::f32::consts::FRAC_PI_2, own), own, leaps: k >= inside, aloft: false, last: None, way: Vec3::X }
+                Dolphin { swimmer: BOTTLENOSE.swimmer(Vec3::ZERO, std::f32::consts::FRAC_PI_2, own), own, leaps: k >= inside, aloft: false, last: None, way: Vec3::X, lies: None, seen: Between::default() }
             })
             .collect::<Vec<_>>();
         Self { body, all }
     }
 
-    /// Where dolphin `k` is to be at `t`, `beside` that place along the crest.
+    /// Where dolphin `k` is to be at `t`, `beside` that place along the crest, but for its leap.
     fn place(d: &Dolphin, k: usize, w: &Wave, beside: f32, t: f32) -> Vec3 {
         let o = d.own;
         if d.leaps {
@@ -70,14 +75,7 @@ impl Pod {
                 let r = w.nearest(Vec3::new(x, 0.0, z), t, None);
                 w.spot(x, r, t).at.y
             };
-            let beat = (t + o).rem_euclid(LEAP);
-            // up, over and in again, then along under the surface
-            let y = if beat < FLIGHT {
-                0.5 * 9.81 * beat * (FLIGHT - beat)
-            } else {
-                -0.95 * (std::f32::consts::PI * (beat - FLIGHT) / (LEAP - FLIGHT)).sin().powf(0.8)
-            };
-            return Vec3::new(x, sea + y - 0.10, z);
+            return Vec3::new(x, sea - 0.10, z);
         }
         // in the wall: they pass each other slowly, up and down the face
         let x = beside + 1.6 + 2.5 * k as f32 + 2.0 * (t * 0.27 + o).sin();
@@ -87,10 +85,34 @@ impl Pod {
         inside(w, s.at - s.normal * (DEEP + 0.25 * (0.5 + 0.5 * (o * 3.1).sin())), t, DEEP)
     }
 
+    /// How high over the sea a leaper is: up, over and in again, then along under the surface.
+    fn leap(beat: f32) -> f32 {
+        if beat < FLIGHT {
+            return 0.5 * 9.81 * beat * (FLIGHT - beat);
+        }
+        // it goes on down as fast as it fell in, and comes out as fast as it leaps
+        let (left, long) = (LEAP - beat, LEAP - FLIGHT);
+        let dive = (beat - FLIGHT) * left / long;
+        -0.5 * 9.81 * FLIGHT * dive / (1.0 + 8.0 * dive / long)
+    }
+
     /// On by `dt`. `beside` is where along the crest the rider is.
     pub fn step(&mut self, w: &Wave, beside: f32, t: f32, dt: f32, mut splash: impl FnMut(Splash)) {
         for (k, d) in self.all.iter_mut().enumerate() {
-            let p = Self::place(d, k, w, beside, t);
+            let to = Self::place(d, k, w, beside, t);
+            let from = Vec3::X * beside;
+            let [_, lies] = d.lies.insert(match d.lies {
+                Some([soon, lies]) => {
+                    let soft = 1.0 - (-dt * 7.0).exp();
+                    let soon = soon + (to - from - soon) * soft;
+                    [soon, lies + (soon - lies) * soft]
+                }
+                None => [to - from; 2],
+            });
+            let mut p = from + *lies;
+            if d.leaps {
+                p.y += Self::leap((t + d.own).rem_euclid(LEAP));
+            }
             let flow = {
                 let r = w.nearest(p, t, None);
                 w.spot(p.x, r, t).flow
@@ -110,12 +132,13 @@ impl Pod {
             s.at = p;
             s.yaw = to.x.atan2(to.z);
             s.tilt = to.y.clamp(-0.95, 0.95).asin();
-            s.speed = s.stroke.fast * if d.aloft { 0.35 } else { 0.9 };
+            s.speed = s.stroke.fast * 0.9;
             let aloft = d.leaps && (t + d.own).rem_euclid(LEAP) < FLIGHT;
             if aloft != d.aloft {
                 splash(Splash { at: p, vel });
                 d.aloft = aloft;
             }
+            d.seen.step(p, 0, |out| hang(&d.swimmer.pose(), &self.body.rest, out));
         }
     }
 
@@ -133,12 +156,18 @@ impl Pod {
         (hung, tris)
     }
 
-    /// Where the bones of all of them are now, [`EACH`] for every one.
+    #[cfg(test)]
+    pub(crate) fn poses(&self) -> Vec<Pose> {
+        self.all.iter().map(|d| d.swimmer.pose()).collect()
+    }
+
+    /// Where the bones of all of them are, [`EACH`] for every one, `t` of the
+    /// way from the step before the last to the last one.
     #[must_use]
-    pub fn bones(&self) -> Vec<Bone> {
+    pub fn bones(&self, t: f32) -> Vec<Bone> {
         let mut out = Vec::with_capacity(self.all.len() * EACH);
         for d in &self.all {
-            hang(&d.swimmer.pose(), &self.body.rest, &mut out);
+            d.seen.show(t, &mut out);
         }
         out
     }
@@ -199,7 +228,7 @@ mod tests {
         // the bones put a point of the skin where Fauna puts it
         assert!(pod.body.rest.len() <= EACH && pod.body.muscles.is_empty());
         let (skin, _) = pod.skin();
-        let (bones, theirs) = (pod.bones(), pod.body.posed(&pod.all[1].swimmer.pose()));
+        let (bones, theirs) = (pod.bones(1.0), pod.body.posed(&pod.all[1].swimmer.pose()));
         for (v, w) in skin.iter().zip(&theirs).step_by(977) {
             let p: Vec3 = (0..4)
                 .map(|k| {

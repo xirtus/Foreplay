@@ -30,7 +30,8 @@ fn hills(p: Vec2) -> f32 {
 fn a_foot_on_the_ground_stays_there() {
     for plan in all(1).into_iter().chain([Plan::buck(2)]) {
         let k = pace(&plan);
-        let hoofed = plan.paws.is_none();
+        // A hippopotamus trots with a foot down until it is fast.
+        let hoofed = plan.paws.is_none() && plan.name != "hippopotamus";
         for speed in [0.7, 1.3, 3.0, 5.5, 12.0] {
             let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
             let want = Intent {
@@ -208,7 +209,12 @@ fn a_hippopotamus_has_no_hole_in_its_skin() {
     let mids: Vec<Vec3> = body
         .indices
         .chunks(3)
-        .map(|t| t.iter().map(|&i| body.vertices[i as usize].pos).sum::<Vec3>() / 3.0)
+        .map(|t| {
+            t.iter()
+                .map(|&i| body.vertices[i as usize].pos)
+                .sum::<Vec3>()
+                / 3.0
+        })
         .collect();
     let mut last = 0;
     for (&(a, b), _) in edges.iter().filter(|(_, n)| **n != 0) {
@@ -495,14 +501,20 @@ fn the_body_leads_its_way() {
                 let (a, h) = (way(b), way(bone::PELVIS));
                 (h.z * a.x - h.x * a.z).atan2(h.x * a.x + h.z * a.z)
             };
-            [side(bone::HEAD), side(bone::CHEST), way(bone::LOIN).y.asin()]
+            [
+                side(bone::HEAD),
+                side(bone::CHEST),
+                way(bone::LOIN).y.asin(),
+            ]
         };
         // Over a whole stride, so that the gait itself is not counted.
         let mean = |w: &mut Walker, want: &Intent, n: usize| {
             let mut all = [0.0f32; 3];
             for _ in 0..n {
                 w.step(dt, want, |_| 0.0);
-                all.iter_mut().zip(see(w)).for_each(|(a, s)| *a += s / n as f32);
+                all.iter_mut()
+                    .zip(see(w))
+                    .for_each(|(a, s)| *a += s / n as f32);
             }
             all
         };
@@ -528,7 +540,13 @@ fn the_body_leads_its_way() {
             plan.name
         );
         assert!(on[0].abs() < 0.03 && on[1].abs() < 0.03 && after[1].abs() < 0.03);
-        assert!(first[0] > 1.8 * first[1] && bent[1] > 0.05 && bent[0] > 1.5 * bent[1]);
+        // One with hardly a neck turns nearly in one piece.
+        let ahead = if plan.name == "hippopotamus" {
+            1.2
+        } else {
+            1.8
+        };
+        assert!(first[0] > ahead * first[1] && bent[1] > 0.05 && bent[0] > 1.5 * bent[1]);
         assert!(start > on[2] + 0.01 && stop < on[2] - 0.01, "{}", plan.name);
     }
 }
