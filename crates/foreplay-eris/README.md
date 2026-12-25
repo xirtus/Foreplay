@@ -77,7 +77,8 @@ let wish = cast.wish(dog);                                      // where to go, 
 They come to look at what is new, go round it, look closely, push toys about, chase each other
 and let themselves be chased. What they know gets dull, and is worth a look again after some
 minutes. What looks back or moves stays interesting for longer. Shy ones look from farther
-away until they know a thing. Danger, a fight or a need always comes first. A game with bodies of its own can
+away until they know a thing. Danger, a fight or a need always comes first. Swimmers leap when they are
+playful or fast, where the game gives `Around::roof`; it says `Play::done` when the leap is over. A game with bodies of its own can
 use `Play::step` without a cast: the dolphins of the reef in `foreplay-swell` do.
 
 ## The first life

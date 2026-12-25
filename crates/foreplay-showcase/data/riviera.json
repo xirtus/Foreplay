@@ -18,6 +18,12 @@
     }
   },
   "town.church": { "seed": 1, "pick": { "kind": "riviera.church" } },
+  "lookout": { "seed": 1, "pick": { "kind": "riviera.lookout" } },
+  "mast": { "seed": 1, "pick": { "kind": "riviera.spire" } },
+  "cliff.door": { "seed": 1, "pick": { "kind": "riviera.bunker" } },
+  "white.terrace": { "seed": 1, "pick": { "kind": "riviera.terrace" } },
+  "white.wall": { "seed": 1, "pick": { "kind": "riviera.pathwall" } },
+  "white.mill": { "seed": 1, "pick": { "kind": "riviera.mill" } },
   "town.wall": { "seed": 1, "pick": { "kind": "riviera.rampart", "settings": { "part": { "choice": "wall" } } } },
   "town.tower": { "seed": 1, "pick": { "kind": "riviera.rampart", "settings": { "part": { "choice": "tower" } } } },
   "town.gate": { "seed": 1, "pick": { "kind": "riviera.rampart", "settings": { "part": { "choice": "gate" } } } },

@@ -378,6 +378,52 @@ const DEER: Chart = Chart {
     weights: &[("heart", 9.0), ("liver", 17.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.5), ("left kidney", 1.5), ("brain", 3.0)],
 };
 
+/// A hippopotamus chews no cud, yet keeps its grass in a stomach of three
+/// rooms, longer than a man: a blind sac on the right, a great forestomach and
+/// a long glandular one behind it. No caecum, kidneys of many lobes, and a
+/// brain of only 600 grams (Langer 1988; Clauss and others 2004).
+#[rustfmt::skip]
+const HIPPO: Chart = Chart {
+    count: [15.0, 4.0],
+    dome: [7.0, 8.4, 12.0, 14.8],
+    masses: &[
+        HEART,
+        ("left lung", Lung, Chest, 1.0, &["heart"], &[
+            ([1.6, 0.42, 0.66], [3.6, 0.62, 0.60], 0.22, 0.34),
+            ([5.0, 0.64, 0.66], [12.6, 0.62, 0.90], 0.44, 0.14),
+        ]),
+        ("right lung", Lung, Chest, 1.0, &["heart"], &[
+            ([1.6, -0.38, 0.66], [3.6, -0.62, 0.60], 0.24, 0.36),
+            ([5.0, -0.64, 0.66], [12.6, -0.62, 0.90], 0.46, 0.15),
+        ]),
+        ("forestomach", Stomach, Belly, 1.0, &[], &[
+            ([9.4, 0.30, 0.42], [15.6, 0.40, 0.46], 0.44, 0.40),
+        ]),
+        ("blind sac", Stomach, Belly, 1.0, &["forestomach"], &[
+            ([9.2, -0.16, 0.60], [13.0, -0.42, 0.62], 0.26, 0.22),
+        ]),
+        ("glandular stomach", Stomach, Belly, 1.0, &["forestomach"], &[
+            ([15.6, 0.30, 0.20], [11.4, -0.36, 0.14], 0.20, 0.13),
+        ]),
+        ("liver", Liver, Belly, 1.0, &["blind sac"], &[
+            ([8.2, -0.20, 0.46], [10.4, -0.66, 0.50], 0.30, 0.28),
+            ([10.4, -0.70, 0.56], [13.4, -0.74, 0.78], 0.24, 0.12),
+        ]),
+        ("spleen", Spleen, Belly, 0.30, &["forestomach"], &[([14.6, 0.84, 0.86], [11.4, 0.92, 0.60], 0.16, 0.09)]),
+        ("pancreas", Pancreas, Belly, 1.0, &["forestomach"], &[([12.6, -0.30, 0.78], [15.0, -0.50, 0.80], 0.06, 0.05)]),
+        ("right kidney", Kidney, Belly, 0.8, &[], &[([14.6, -0.44, 0.92], [16.2, -0.44, 0.92], 0.12, 0.12)]),
+        ("left kidney", Kidney, Belly, 0.8, &[], &[([15.4, 0.40, 0.92], [17.0, 0.40, 0.92], 0.12, 0.12)]),
+        ("bladder", Bladder, Belly, 1.0, &[], &[([18.6, 0.0, 0.24], [19.4, 0.0, 0.34], 0.14, 0.09)]),
+    ],
+    tubes: &[
+        ("duodenum", Gut, 0.055, 0.0, &[[11.4, -0.44, 0.18], [12.4, -0.72, 0.40], [15.0, -0.74, 0.66], [17.4, -0.46, 0.76], [16.6, -0.16, 0.68]]),
+        ("colon", Colon, 0.075, 0.0, &[[17.6, -0.52, 0.50], [15.4, -0.60, 0.72], [14.6, -0.10, 0.80], [16.4, 0.40, 0.78], [18.4, 0.30, 0.82], [19.4, 0.0, 0.90]]),
+    ],
+    coils: ([13.0, -0.80, 0.06], [18.4, 0.62, 0.44], 23, 0.050),
+    grapes: true,
+    weights: &[("heart", 4.0), ("left lung", 21.0), ("right lung", 25.0), ("liver", 13.0), ("spleen", 1.6), ("pancreas", 1.0), ("right kidney", 1.3), ("left kidney", 1.3), ("brain", 0.40)],
+};
+
 /// Name, tissue, on both sides, radius in hip heights at start and end, and
 /// the way: inside the trunk, or on a bone (how far along, and how far off it
 /// to the outside, up and ahead, in hip heights).
@@ -716,6 +762,7 @@ impl Plan {
         match self.sight {
             AnimalEye::Horse | AnimalEye::Camel => &HORSE,
             AnimalEye::Deer => &DEER,
+            AnimalEye::Hippo => &HIPPO,
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
             AnimalEye::Mouse => &MOUSE,

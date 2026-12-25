@@ -15,7 +15,8 @@ pub struct Skin {
     pub horse: Option<Paint>,
     /// Whose it is if it has paws.
     pub wild: Option<Wild>,
-    pub(crate) size: f32,
+    /// Its size beside the plan's sheet.
+    pub size: f32,
     pub(crate) tint: f32,
 }
 

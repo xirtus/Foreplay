@@ -8,7 +8,7 @@
 use crate::face_detail::iris_colour;
 use crate::face_space::{EyeGlobe, FaceParams, HairStrand, vertex_normals};
 use crate::makeup::Makeup;
-use crate::people_bridge::{PeopleFace, face_rig, people_face, people_hair};
+use crate::people_bridge::{PeopleFace, face_rig, people_face, people_hair_styled};
 use crate::scalp_hair::brow_colour;
 use crate::skin_near::skin_near;
 use bevy_math::{Quat, Vec3};
@@ -201,7 +201,10 @@ impl Finished {
         let mut hair = Shape::default();
         let wide = (FULL_HAIR as f32 / strands.max(1) as f32).sqrt();
         let mut fall = HairFall::new(centre, &pos);
-        for s in people_hair(person, &skin, strands) {
+        // A few long hairs of the temples may be combed right across the face.
+        let eyes = (face.eyes[0].centre + face.eyes[1].centre) * 0.5;
+        let grown = people_hair_styled(person, &skin, strands, looks);
+        for s in grown.iter().filter(|s| !across(&s.strand.points, eyes)) {
             fall.starts.push(hair.positions.len() as u32);
             ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
@@ -285,6 +288,14 @@ impl Shape {
     }
 }
 
+/// Whether a hair from one temple runs over the brow or the eyes to the other side.
+fn across(hair: &[Vec3], eyes: Vec3) -> bool {
+    let root = hair.first().map_or(Vec3::ZERO, |p| *p - eyes);
+    root.x.abs() > 0.045
+        && root.y < 0.05
+        && hair.iter().map(|p| *p - eyes).any(|p| p.x * root.x.signum() < -0.01 && p.z > -0.03 && (-0.10..0.065).contains(&p.y))
+}
+
 /// A hair as a flat strip facing away from `centre`.
 fn ribbon(m: &mut Shape, points: &[Vec3], root: f32, tip: f32, colour: Vec3, centre: Vec3) {
     let first = m.positions.len() as u32;
@@ -310,6 +321,22 @@ mod tests {
     use crate::face_cast::{cast_member, cast_person};
     use crate::makeup::Style;
 
+    /// No hair crosses the forehead from ear to ear, and hardly any is taken out for it.
+    #[test]
+    fn no_hair_lies_across_the_face() {
+        for name in ["Selene", "Imani", "Hana", "Signe"] {
+            let who = cast_member(name).unwrap();
+            let (person, looks) = (cast_person(who).unwrap(), who.params());
+            let one = Finished::new(&person, &looks, 3000).unwrap();
+            let eyes = (one.globes[0].centre + one.globes[1].centre) * 0.5;
+            for s in one.fall.starts.windows(2) {
+                assert!(!across(&one.hair.positions[s[0] as usize..s[1] as usize], eyes), "{name}");
+            }
+            let all = people_hair_styled(&person, &person.rest_skin(), 3000, &looks).len();
+            assert!((one.fall.starts.len() - 1) as f32 > 0.97 * all as f32, "{name}: {} of {all}", one.fall.starts.len() - 1);
+        }
+    }
+
     /// Laid over a bare face, makeup covers what it colours and nothing else.
     #[test]
     fn a_layer_of_makeup_lies_on_the_face() {
@@ -332,6 +359,46 @@ mod tests {
         assert_eq!(own.triangles, bare.triangles);
     }
 
+
+    /// Calm eyes do not stare: the upper lid covers the top of the iris.
+    #[test]
+    fn lids_rest_on_the_iris() {
+        for who in crate::face_cast::GENNY {
+            let person = cast_person(&who).unwrap();
+            for g in &Finished::new(&person, &who.params(), 1).unwrap().globes {
+                let over = g.centre + g.gaze * g.radius;
+                let lid = g.upper_margin.iter().filter(|p| (p.x - over.x).abs() < 0.004).map(|p| p.y - over.y).fold(0.0, f32::max);
+                assert!((0.0022..0.0061).contains(&lid) && g.iris_radius > 0.0055, "{}: {lid}", who.name);
+            }
+        }
+    }
+
+    /// Everybody keeps their own cut and skin: Zuri has a close buzz cut and
+    /// deep brown skin, Selene long hair and fair skin.
+    #[test]
+    fn the_cast_keep_their_own_hair_and_skin() {
+        let look = |name: &str| {
+            let c = cast_member(name).unwrap();
+            let person = cast_person(c).unwrap();
+            let one = Finished::new(&person, &c.params(), 1500).unwrap();
+            let root = |i: usize| one.hair.positions[one.fall.starts[i] as usize];
+            let long = (0..one.fall.starts.len() - 1).map(|i| root(i).distance(one.hair.positions[one.fall.starts[i + 1] as usize - 1])).fold(0.0, f32::max);
+            // On the thighs, where nobody has hair, paint or blush.
+            let rest = person.mesh(&person.pose(&PoseSpec::rest()).unwrap());
+            let thigh: Vec<Vec3> = rest.positions.iter().zip(&one.colours).filter(|(p, _)| (0.58..0.68).contains(&(p[1] / person.height_m * 1.7))).map(|(_, c)| Vec3::from(*c)).collect();
+            let skin = thigh.iter().sum::<Vec3>() / thigh.len() as f32;
+            // As dark as in Persona's own portraits.
+            use crate::face_detail::{RegionSample, SkinLook, skin_albedo};
+            let looks = c.params();
+            let tone = SkinLook { melanin: looks.melanin, seed: looks.seed, ..SkinLook::default() };
+            let own = skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone);
+            assert!((skin.element_sum() / own.element_sum() - 1.0).abs() < 0.2, "{name}: {skin} for {own}");
+            (long, skin.element_sum() / 3.0)
+        };
+        let [zuri, tunde, selene] = ["Zuri", "Tunde", "Selene"].map(look);
+        assert!(zuri.0 < 0.03 && selene.0 > 0.15, "{zuri:?} {selene:?}");
+        assert!(zuri.1 < 0.5 * selene.1 && tunde.1 < 0.5 * selene.1, "{zuri:?} {tunde:?} {selene:?}");
+    }
 
     /// With the head bowed, long hair hangs down, no strand gets longer and
     /// none goes through the head.

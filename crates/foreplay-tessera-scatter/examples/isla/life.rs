@@ -304,24 +304,26 @@ impl Life {
         Some(if drives { (at + way * 6.0 + Vec3::Y * 1.6, at + Vec3::Y * 0.7) } else { (at + way * 2.0 + Vec3::Y * 1.6, at + Vec3::Y * 1.35) })
     }
 
-    /// The faces of some who wear makeup, no two alike, in the light and with nobody in the way:
-    /// the eyes in front of them, and what they look at.
-    pub fn made_up(&self, light: Vec3) -> Vec<(Vec3, Vec3)> {
-        let front = |b: &Shown| Quat::from_rotation_y(b.yaw - 0.35) * Vec3::Z;
-        let free = |b: &Shown| {
-            let eye = b.at + front(b).xz() * 0.7;
-            front(b).dot(light) > 0.2 && self.shown.values().filter(|o| o.at.distance(eye) < 0.75).count() < 2
-        };
-        let mut all: Vec<_> = self.shown.iter().filter_map(|(k, b)| Some((b.makeup?, k, b))).filter(|a| free(a.2)).collect();
-        all.sort_by_key(|a| (a.0, *a.1));
-        all.dedup_by_key(|a| a.2.look);
-        all.iter()
-            .map(|&(_, &k, b)| {
-                let f = &self.figures[b.look];
-                let to = Vec3::new(b.at.x, b.up + f.eyes * size(k), b.at.y);
-                (to + front(b) * 0.85, to)
-            })
-            .collect()
+    /// Lines up everybody who can wear makeup at `from`, facing the light, each in the next of
+    /// `styles`: the eyes in front of every face, and what they look at.
+    pub fn line_up(&mut self, from: Vec2, light: Vec3, isla: &Isla, styles: &[&str]) -> Vec<(Vec3, Vec3)> {
+        self.shown.clear();
+        let way = light.xz().normalize_or(Vec2::Y);
+        let wearers = (0..self.figures.len()).filter(|&i| styles.iter().any(|s| self.figures[i].wearing(s).is_some()));
+        let mut views = Vec::new();
+        for (k, look) in wearers.collect::<Vec<_>>().into_iter().enumerate() {
+            let f = &self.figures[look];
+            let at = from + way.perp() * 1.6 * k as f32;
+            let up = isla.height(at.x, at.y) + 0.12;
+            let yaw = way.x.atan2(way.y) + 0.5;
+            let key = (0, k as u32);
+            let to = Vec3::new(at.x, up + f.eyes * size(key) - 0.03, at.y);
+            views.push((to + Quat::from_rotation_y(yaw - 0.25) * Vec3::Z * 1.0, to));
+            let seen = Seen { quarter: 0, id: k as u32, soul: Soul::Person(0), how: How::Standing, at, way: Vec2::ZERO, from: at, to: at, feels: Default::default(), made_up: [None; 2] };
+            self.shown.insert(key, Shown { look, makeup: f.wearing(styles[k % styles.len()]), drives: false, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: 0.0, seen, since: 0.0 });
+        }
+        self.lay();
+        views
     }
 
     pub fn instances(&self) -> &[ScatterInstance] {
@@ -332,8 +334,11 @@ impl Life {
 impl Figure {
     /// The makeup that Eris says somebody with this body has on.
     fn wears(&self, s: &Seen) -> Option<u32> {
-        let on = s.made_up[usize::from(self.man)]?;
-        self.makeup.iter().find(|m| m.0 == on.style).map(|m| m.1)
+        self.wearing(s.made_up[usize::from(self.man)]?.style)
+    }
+
+    fn wearing(&self, style: &str) -> Option<u32> {
+        self.makeup.iter().find(|m| m.0 == style).map(|m| m.1)
     }
 }
 

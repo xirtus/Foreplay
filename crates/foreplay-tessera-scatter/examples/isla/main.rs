@@ -7,6 +7,8 @@
 //! `--view lots` writes the list of buildings and streets, `crates/foreplay-isla/data/town.json`;
 //! run it after every change to the layout.
 //!
+//! `--view faces` lines up the islanders, each with another look; `ONLY=none` leaves out the city.
+//!
 //! `--view life` shows people and cars in a street of the first district in `ONLY`.
 //!
 //! `--view window` opens it instead, to fly over and walk in; see `window.rs` for the keys. The
@@ -98,6 +100,21 @@ fn midtown(s: &mut Scene, book: &RefCell<Draft>, eyes: &[DVec2]) -> Res<()> {
     Ok(())
 }
 
+/// The islanders in a row, each with another look from Eris.
+fn faces(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, opt: &Options) -> Res<()> {
+    let sun = Sun { dir: bevy_math::Vec3::new(-0.55, 0.45, 0.70).normalize().to_array(), color: [6.2, 5.15, 3.95], ..Default::default() };
+    let views = life.line_up(DISTRICTS[0].middle(), sun.dir.into(), isla, &["Everyday", "Smoky", "Classic red", "Sixties", "Goth"]);
+    let mut shown = s.instances.clone();
+    shown[life.first..].copy_from_slice(life.instances());
+    r.instances(life.first, life.instances())?;
+    for (k, (eye, to)) in views.into_iter().enumerate() {
+        let v = View { name: "faces", cam: look(opt.size, eye.to_array(), to.to_array(), 20.0, 0.0, 0.1, 30_000.0), sun: (to.to_array(), 20.0), reach: 1500.0, exposure: 0.50 };
+        let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
+        img.save(opt.out.join(format!("face-{k}.png")))?;
+    }
+    Ok(())
+}
+
 /// A few moments of a morning in the busiest street of a district, the first of those in `ONLY`.
 fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, yard: Option<&mut yard::Yard>, opt: &Options, only: Option<&str>) -> Res<()> {
     let d = DISTRICTS.iter().find(|d| only.is_some_and(|o| o.split(',').next() == Some(d.name))).unwrap_or(&DISTRICTS[0]);
@@ -129,11 +146,6 @@ fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, yard: 
         r.instances(life.first, life.instances())?;
         let (img, _) = r.frame(&v, &sun, &[], &shown, |_| k == 0)?;
         img.save(opt.out.join(format!("life-{k}.png")))?;
-    }
-    for (k, (eye, to)) in life.made_up(bevy_math::Vec3::from(sun.dir)).into_iter().take(6).enumerate() {
-        let v = View { name: "life", cam: look(opt.size, eye.to_array(), to.to_array(), 24.0, 0.0, 0.1, 30_000.0), sun: (to.to_array(), 30.0), ..v };
-        let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
-        img.save(opt.out.join(format!("life-face-{k}.png")))?;
     }
     // and from close by
     for (name, drives) in [("near", false), ("car", true)] {
@@ -246,7 +258,7 @@ fn main() -> Res<()> {
     let low = live || ["block", "giant", "fire", "life"].contains(&&*opt.view);
     let mut yard = low.then(|| yard::Yard::new(&mut s));
     let action = if live || ["block", "giant", "fire"].contains(&&*opt.view) { action::Action::new(&mut s, &isla) } else { None };
-    let life = if live || opt.view == "life" { Some(life::Life::new(&mut s)?) } else { None };
+    let life = if live || ["life", "faces"].contains(&&*opt.view) { Some(life::Life::new(&mut s)?) } else { None };
     println!("{} pieces, {} shapes, {} million points, {} million triangles; {:.1?}", s.instances.len(), s.protos.len(), points(&s), s.protos.iter().flat_map(|p| &p.lods).map(|l| l.indices.len() / 3).sum::<usize>() / 1_000_000, t.elapsed());
 
     // one sample is a draft: fewer, smaller maps of the sky light
@@ -271,6 +283,9 @@ fn main() -> Res<()> {
         life => life,
     };
     if let Some(life) = life {
+        if opt.view == "faces" {
+            return faces(&mut r, &s, &isla, life, &opt);
+        }
         street(&mut r, &s, &isla, life, yard.as_mut(), &opt, only.as_deref())?;
     }
     if let Some(mut a) = action {
