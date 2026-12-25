@@ -538,9 +538,12 @@ pub fn cloth(tint: f32) -> [f32; 3] {
     }
 }
 
-/// Wood of a plank: from fresh brown to grey.
+/// Wood of a plank: from fresh brown (0) to grey (1); above 1 it is wet and overgrown.
 #[must_use]
 pub fn wood(tint: f32) -> [f32; 3] {
+    if tint > 1.0 {
+        return [0.040, 0.046, 0.022];
+    }
     let (a, b) = ([0.23, 0.135, 0.07], [0.30, 0.255, 0.20]);
     std::array::from_fn(|k| a[k] + (b[k] - a[k]) * tint)
 }

@@ -105,7 +105,7 @@ impl Folk {
         let (a, b) = (points(&front), points(&bare));
         let edge = (0..source.len() as u32).filter(|&i| a.contains(&source[i as usize]) && b.contains(&source[i as usize])).collect();
         let eyes = looks.live_face(&person, &params);
-        let brows = looks.face.plainer(looks.eye_points, 0.001);
+        let brows = looks.face.plainer(looks.eye_points, 0.0003);
         Ok(Self { person, looks, far, clothes, bare, front, edge, rigid, rest, eyes, brows, params, man: member.man, skull, index })
     }
 

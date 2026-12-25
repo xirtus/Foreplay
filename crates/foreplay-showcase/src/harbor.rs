@@ -35,20 +35,6 @@ fn yaw_of(d: Vec2) -> f32 {
     d.x.atan2(d.y)
 }
 
-fn jit(rng: &mut Rng, c: [f32; 3], amt: f32) -> [f32; 3] {
-    let k = 1.0 + rng.range(-amt, amt);
-    [
-        (c[0] * k * (1.0 + rng.range(-amt, amt) * 0.4)).max(0.0),
-        (c[1] * k * (1.0 + rng.range(-amt, amt) * 0.4)).max(0.0),
-        (c[2] * k * (1.0 + rng.range(-amt, amt) * 0.4)).max(0.0),
-    ]
-}
-
-fn jitp(rng: &mut Rng, cs: &[[f32; 3]], amt: f32) -> [f32; 3] {
-    let c = *rng.pick(cs);
-    jit(rng, c, amt)
-}
-
 fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
@@ -71,12 +57,6 @@ impl Fr {
     }
     fn p(&self, x: f32, y: f32, z: f32) -> Vec3 {
         self.o + self.x * x + Vec3::Y * y + self.z * z
-    }
-    fn d(&self, x: f32, y: f32, z: f32) -> Vec3 {
-        self.x * x + Vec3::Y * y + self.z * z
-    }
-    fn sub(&self, x: f32, y: f32, z: f32, dyaw: f32) -> Fr {
-        Fr::new(self.p(x, y, z), self.yaw + dyaw)
     }
     /// Box centred at local (x, y, z) with half extents, aligned to the frame.
     #[allow(clippy::too_many_arguments)]
@@ -108,7 +88,6 @@ struct B {
     g: Mesh,
     /// Ground level used for baked contact AO (NEG_INFINITY = off).
     gy: f32,
-    pilings: Vec<Instance>,
     umbrellas: [Vec<Instance>; 3],
     st: Stats,
     /// PCG scatter anchors for plants on porches and walls (townlife.rs).
@@ -123,7 +102,6 @@ impl B {
             m: Mesh::new(),
             g: Mesh::new(),
             gy: f32::NEG_INFINITY,
-            pilings: Vec::new(),
             umbrellas: [Vec::new(), Vec::new(), Vec::new()],
             st: Stats::default(),
             life: Vec::new(),
@@ -164,30 +142,6 @@ impl B {
         self.m.quad_idx(i[0], i[1], i[2], i[3]);
     }
 
-    /// Quad with metric UVs (u along p0->p1, v along p0->p3).
-    fn quadm(&mut self, p: [Vec3; 4], pa: &Paint, ao: [f32; 4], hint: Option<Vec3>) {
-        let u = (p[1] - p[0]).length();
-        let v = (p[3] - p[0]).length();
-        self.quad(p, [Vec2::ZERO, Vec2::new(u, 0.0), Vec2::new(u, v), Vec2::new(0.0, v)], pa, ao, hint);
-    }
-
-    fn tri(&mut self, p: [Vec3; 3], uv: [Vec2; 3], pa: &Paint, ao: [f32; 3], hint: Option<Vec3>) {
-        let mut n = (p[1] - p[0]).cross(p[2] - p[0]);
-        if n.length_squared() < 1e-12 {
-            return;
-        }
-        let mut ord = [0usize, 1, 2];
-        if let Some(h) = hint {
-            if n.dot(h) < 0.0 {
-                n = -n;
-                ord = [0, 2, 1];
-            }
-        }
-        let n = n.normalize();
-        let i: Vec<u32> = ord.iter().map(|&k| self.vx(p[k], n, uv[k], pa, ao[k])).collect();
-        self.m.tri(i[0], i[1], i[2]);
-    }
-
     /// Oriented box. Axes must be right handed (ax x ay = az). `grain` is the
     /// axis (0 x, 1 y, 2 z) the UV v runs along (plank grain).
     /// flags: 1 = skip bottom face, 2 = skip top face.
@@ -218,20 +172,6 @@ impl B {
             let ao = if ni == 1 && s < 0.0 { 0.55 } else { 1.0 };
             self.quad(p, uv, pa, [ao; 4], None);
         }
-    }
-
-    /// Rectangular beam from a to b, width `w` (horizontal-ish) and height `ht`.
-    fn beam(&mut self, a: Vec3, b: Vec3, w: f32, ht: f32, pa: &Paint) {
-        let d = b - a;
-        let len = d.length();
-        if len < 1e-4 {
-            return;
-        }
-        let az = d / len;
-        let up = if az.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
-        let ax = up.cross(az).normalize();
-        let ay = az.cross(ax);
-        self.fbox((a + b) * 0.5, ax, ay, az, Vec3::new(w * 0.5, ht * 0.5, len * 0.5), pa, 2, 0);
     }
 
     /// Surface of revolution about `axis` through `base`; profile = (radius, height).
@@ -317,51 +257,11 @@ impl B {
 // ============================================================================
 
 mod pal {
-    pub const WEATHERED: [[f32; 3]; 6] = [
-        [0.40, 0.39, 0.36],
-        [0.46, 0.44, 0.40],
-        [0.33, 0.31, 0.28],
-        [0.42, 0.31, 0.21],
-        [0.35, 0.25, 0.17],
-        [0.50, 0.33, 0.21],
-    ];
-    pub const PAINTED: [[f32; 3]; 8] = [
-        [0.80, 0.80, 0.76],
-        [0.76, 0.70, 0.55],
-        [0.10, 0.33, 0.35],
-        [0.42, 0.07, 0.05],
-        [0.22, 0.30, 0.38],
-        [0.33, 0.41, 0.31],
-        [0.70, 0.52, 0.16],
-        [0.30, 0.47, 0.56],
-    ];
-    pub const SHINGLE: [[f32; 3]; 4] = [[0.34, 0.28, 0.24], [0.30, 0.30, 0.30], [0.30, 0.31, 0.25], [0.40, 0.30, 0.24]];
-    pub const TIN: [[f32; 3]; 5] = [[0.55, 0.56, 0.57], [0.40, 0.21, 0.12], [0.45, 0.11, 0.07], [0.17, 0.30, 0.24], [0.17, 0.18, 0.19]];
-    pub const TRIM_WHITE: [f32; 3] = [0.82, 0.82, 0.78];
-    pub const TRIM_DARK: [f32; 3] = [0.13, 0.13, 0.12];
-    pub const PILING: [f32; 3] = [0.30, 0.25, 0.20];
-    pub const DECK: [f32; 3] = [0.50, 0.42, 0.33];
-    pub const TIMBER: [f32; 3] = [0.38, 0.28, 0.19];
-    pub const ROPE: [f32; 3] = [0.58, 0.48, 0.32];
-    pub const IRON: [f32; 3] = [0.10, 0.11, 0.11];
 }
 
-fn wood(c: [f32; 3]) -> Paint {
-    Paint::new(mat::WOOD_PLANK, c)
-}
-fn painted(c: [f32; 3]) -> Paint {
-    Paint::new(mat::WOOD_PAINT, c)
-}
 fn metal(c: [f32; 3]) -> Paint {
     Paint::new(mat::METAL, c)
 }
-fn emissive(c: [f32; 3]) -> Paint {
-    Paint::new(mat::EMISSIVE, c)
-}
-fn fabric(c: [f32; 3]) -> Paint {
-    Paint::new(mat::FABRIC, c)
-}
-
 // ============================================================================
 // Entry point
 // ============================================================================
@@ -400,9 +300,7 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
     surf_beach(&mut b, lay);
 
     let mut c = Content::default();
-    let pil = std::mem::take(&mut b.pilings);
     let umb = std::mem::take(&mut b.umbrellas);
-    c.instanced.push(InstancedSet { name: "harbor_pilings".into(), mesh: piling_proto(), instances: pil, casts_shadow: true });
     for (k, inst) in umb.into_iter().enumerate() {
         c.instanced.push(InstancedSet {
             name: format!("beach_umbrella_{k}"),
@@ -424,18 +322,6 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
 // Instanced prototypes
 // ============================================================================
 
-/// Unit piling: radius 1, height 1 (instances scale (r, length, r)).
-fn piling_proto() -> Mesh {
-    let mut b = B::new();
-    let pa = Paint::new(mat::BARK, [1.0, 1.0, 1.0]);
-    b.lathe(Vec3::ZERO, Vec3::Y, &[(1.0, 0.0), (1.0, 1.0), (0.7, 1.04), (0.0, 1.05)], 8, &pa, false, true);
-    // v along the trunk: stretch to ~4 m so the bark grain reads at typical lengths
-    for v in &mut b.m.vertices {
-        v.uv[1] = v.pos[1] * 4.0;
-    }
-    b.m
-}
-
 /// A beach parasol whose cloth moves in the wind.
 fn umbrella_proto(seed: u32) -> Mesh {
     let mut m = crate::riviera::ready_with("beach.parasol", &[("seed", seed as f32)]).solid.clone();
@@ -448,62 +334,6 @@ fn umbrella_proto(seed: u32) -> Mesh {
 // ============================================================================
 // Shared building parts
 // ============================================================================
-
-/// Window with glass, trims, sill, muntins and optional shutters.
-/// `c` is the centre on the wall surface, `n` the outward wall normal.
-fn window(b: &mut B, c: Vec3, n: Vec3, w: f32, h: f32, trim: &Paint, shutter: Option<&Paint>) {
-    let r = Vec3::Y.cross(n).normalize();
-    let up = Vec3::Y;
-    let g = Paint::new(mat::GLASS_DARK, [0.55, 0.60, 0.64]);
-    let c0 = c + n * 0.012;
-    let hw = w * 0.5;
-    let hh = h * 0.5;
-    b.quad(
-        [c0 - r * hw - up * hh, c0 + r * hw - up * hh, c0 + r * hw + up * hh, c0 - r * hw + up * hh],
-        [Vec2::ZERO, Vec2::new(w, 0.0), Vec2::new(w, h), Vec2::new(0.0, h)],
-        &g,
-        [0.85, 0.85, 0.7, 0.7],
-        None,
-    );
-    let tt = 0.1;
-    let pr = 0.05;
-    for s in [-1.0f32, 1.0] {
-        b.fbox(c + r * s * (hw + tt * 0.5) + n * pr * 0.5, r, up, n, Vec3::new(tt * 0.5, hh + tt, pr * 0.5), trim, 1, 0);
-    }
-    b.fbox(c + up * (hh + tt * 0.5 + 0.02) + n * pr * 0.6, r, up, n, Vec3::new(hw + tt * 1.6, tt * 0.5 + 0.02, pr * 0.6), trim, 0, 0);
-    b.fbox(c - up * (hh + 0.04) + n * 0.06, r, up, n, Vec3::new(hw + tt * 1.3, 0.04, 0.08), trim, 0, 0);
-    b.fbox(c + n * 0.03, r, up, n, Vec3::new(hw, 0.022, 0.02), trim, 0, 0);
-    b.fbox(c + n * 0.03, r, up, n, Vec3::new(0.018, hh, 0.02), trim, 1, 0);
-    if let Some(sp) = shutter {
-        let sw = w * 0.5;
-        for s in [-1.0f32, 1.0] {
-            b.fbox(c + r * s * (hw + tt + sw * 0.5 + 0.03) + n * 0.03, r, up, n, Vec3::new(sw * 0.5, hh + 0.05, 0.025), sp, 1, 0);
-        }
-    }
-}
-
-/// Front door with frame, transom and a stoop; `c` = bottom centre on the wall.
-fn door(b: &mut B, c: Vec3, n: Vec3, w: f32, h: f32, leaf: &Paint, trim: &Paint) {
-    let r = Vec3::Y.cross(n).normalize();
-    let up = Vec3::Y;
-    b.fbox(c + up * (h * 0.5) + n * 0.02, r, up, n, Vec3::new(w * 0.5, h * 0.5, 0.025), leaf, 1, 0);
-    // panels
-    for (yy, hh) in [(0.55, 0.38), (1.45, 0.42)] {
-        b.fbox(c + up * yy + n * 0.05, r, up, n, Vec3::new(w * 0.32, hh * 0.5, 0.012), leaf, 1, 0);
-    }
-    let tt = 0.11;
-    for s in [-1.0f32, 1.0] {
-        b.fbox(c + r * s * (w * 0.5 + tt * 0.5) + up * ((h + 0.4) * 0.5) + n * 0.03, r, up, n, Vec3::new(tt * 0.5, (h + 0.4) * 0.5, 0.03), trim, 1, 0);
-    }
-    b.fbox(c + up * (h + 0.4 + 0.06) + n * 0.04, r, up, n, Vec3::new(w * 0.5 + tt * 1.6, 0.07, 0.045), trim, 0, 0);
-    // transom glass
-    let g = Paint::new(mat::GLASS_DARK, [0.55, 0.6, 0.64]);
-    let tc = c + up * (h + 0.2) + n * 0.012;
-    b.quadm([tc - r * w * 0.5 - up * 0.17, tc + r * w * 0.5 - up * 0.17, tc + r * w * 0.5 + up * 0.17, tc - r * w * 0.5 + up * 0.17], &g, [0.7; 4], None);
-    b.fbox(c + up * (h + 0.015) + n * 0.03, r, up, n, Vec3::new(w * 0.5, 0.03, 0.03), trim, 0, 0);
-    // knob
-    b.fbox(c + up * 1.0 + r * (w * 0.36) + n * 0.07, r, up, n, Vec3::new(0.03, 0.03, 0.03), &metal([0.55, 0.45, 0.25]), 0, 0);
-}
 
 fn seed_at(p: Vec3) -> u64 {
     (p.x * 7.3 + p.z * 13.1).abs() as u64
@@ -525,122 +355,6 @@ fn bench(b: &mut B, p: Vec3, yaw: f32) {
     crate::riviera::prop(&mut b.m, "quay.bench", &[], seed_at(p), p, yaw);
 }
 
-/// Its middle at `c`, hanging on something behind it.
-fn lifebuoy(b: &mut B, c: Vec3, axis: Vec3) {
-    crate::riviera::place(&mut b.m, &mut b.g, "quay.lifebuoy", c - axis * 0.07, axis.x.atan2(axis.z));
-}
-
-/// Style of one timber house.
-#[derive(Clone, Copy, Debug)]
-struct Style {
-    wall: Paint,
-    vertical_siding: bool,
-    trim: Paint,
-    roof: Paint,
-    door: Paint,
-    pitch: f32,
-}
-
-impl Style {
-    fn random(rng: &mut Rng) -> Self {
-        let painted_house = rng.f() < 0.45;
-        let wall = if painted_house { painted(jitp(rng, &pal::PAINTED, 0.06)) } else { wood(jitp(rng, &pal::WEATHERED, 0.08)) };
-        let trim = if rng.f() < 0.75 { painted(jit(rng, pal::TRIM_WHITE, 0.03)) } else { painted(pal::TRIM_DARK) };
-        let roof = if rng.f() < 0.55 {
-            Paint::new(mat::ROOF_TILE, jitp(rng, &pal::SHINGLE, 0.08)).aux(1.0)
-        } else {
-            metal(jitp(rng, &pal::TIN, 0.08)).aux(1.0)
-        };
-        let door = painted(*rng.pick(&[[0.42, 0.07, 0.05], [0.10, 0.33, 0.35], [0.08, 0.12, 0.2], [0.55, 0.4, 0.15], [0.2, 0.3, 0.2]]));
-        Self { wall, vertical_siding: rng.f() < 0.5, trim, roof, door, pitch: rng.range(38.0, 50.0).to_radians() }
-    }
-}
-
-/// Walls + gable roof of one rectangular volume. Frame origin is the floor
-/// centre; the ridge runs along local x (`l` long), the eaves are at ±z
-/// (`s` span). Returns the local ridge height above the floor.
-#[allow(clippy::too_many_arguments)]
-fn gable_volume(b: &mut B, f: &Fr, l: f32, s: f32, hw: f32, st: &Style, oh_e: f32, oh_g: f32) -> f32 {
-    let t = st.pitch.tan();
-    let rise = s * 0.5 * t;
-    let (hl, hs) = (l * 0.5, s * 0.5);
-    let wall = |b: &mut B, p: [Vec3; 4], n: Vec3, ao_top: f32| {
-        let len = (p[1] - p[0]).length();
-        let ht = (p[3] - p[0]).length();
-        let uv = if st.vertical_siding {
-            [Vec2::ZERO, Vec2::new(len, 0.0), Vec2::new(len, ht), Vec2::new(0.0, ht)]
-        } else {
-            [Vec2::ZERO, Vec2::new(0.0, len), Vec2::new(ht, len), Vec2::new(ht, 0.0)]
-        };
-        b.quad(p, uv, &st.wall, [1.0, 1.0, ao_top, ao_top], Some(n));
-    };
-    // long walls (eave sides)
-    for sz in [-1.0f32, 1.0] {
-        let p = [f.p(-hl * sz, 0.0, sz * hs), f.p(hl * sz, 0.0, sz * hs), f.p(hl * sz, hw, sz * hs), f.p(-hl * sz, hw, sz * hs)];
-        wall(b, p, f.d(0.0, 0.0, sz), 0.62);
-    }
-    // gable end walls
-    for sx in [-1.0f32, 1.0] {
-        let p = [f.p(sx * hl, 0.0, sx * hs), f.p(sx * hl, 0.0, -sx * hs), f.p(sx * hl, hw, -sx * hs), f.p(sx * hl, hw, sx * hs)];
-        wall(b, p, f.d(sx, 0.0, 0.0), 0.85);
-        let tp = [f.p(sx * hl, hw, sx * hs), f.p(sx * hl, hw, -sx * hs), f.p(sx * hl, hw + rise, 0.0)];
-        let uv = if st.vertical_siding {
-            [Vec2::new(0.0, hw), Vec2::new(s, hw), Vec2::new(hs, hw + rise)]
-        } else {
-            [Vec2::new(hw, 0.0), Vec2::new(hw, s), Vec2::new(hw + rise, hs)]
-        };
-        b.tri(tp, uv, &st.wall, [0.85, 0.85, 0.6], Some(f.d(sx, 0.0, 0.0)));
-    }
-    // corner boards, water table, frieze
-    for sx in [-1.0f32, 1.0] {
-        for sz in [-1.0f32, 1.0] {
-            f.bx(b, sx * hl, hw * 0.5, sz * hs, 0.085, hw * 0.5, 0.085, &st.trim, 1);
-        }
-    }
-    for sz in [-1.0f32, 1.0] {
-        f.bx(b, 0.0, 0.11, sz * (hs + 0.02), hl, 0.11, 0.03, &st.trim, 0);
-        f.bx(b, 0.0, hw - 0.13, sz * (hs + 0.015), hl, 0.13, 0.025, &st.trim, 0);
-    }
-    for sx in [-1.0f32, 1.0] {
-        f.bx(b, sx * (hl + 0.02), 0.11, 0.0, 0.03, 0.11, hs, &st.trim, 2);
-    }
-    // roof slabs
-    let th = 0.14;
-    let dy = th / st.pitch.cos();
-    let ye = hw - oh_e * t;
-    let yr = hw + rise;
-    let xl = hl + oh_g;
-    for sz in [-1.0f32, 1.0] {
-        let e0 = f.p(-xl, ye, sz * (hs + oh_e));
-        let e1 = f.p(xl, ye, sz * (hs + oh_e));
-        let r1 = f.p(xl, yr, 0.0);
-        let r0 = f.p(-xl, yr, 0.0);
-        let up = Vec3::Y * dy;
-        let sl = (hs + oh_e) / st.pitch.cos();
-        let uv = [Vec2::ZERO, Vec2::new(2.0 * xl, 0.0), Vec2::new(2.0 * xl, sl), Vec2::new(0.0, sl)];
-        b.quad([e0 + up, e1 + up, r1 + up, r0 + up], uv, &st.roof, [0.95, 0.95, 1.0, 1.0], Some(Vec3::Y));
-        b.quad([e0, e1, r1, r0], uv, &st.trim, [0.5, 0.5, 0.35, 0.35], Some(-Vec3::Y));
-        b.quadm([e0, e1, e1 + up, e0 + up], &st.trim, [0.8; 4], Some(f.d(0.0, 0.0, sz)));
-        for sx in [-1.0f32, 1.0] {
-            let (ea, ra) = if sx < 0.0 { (e0, r0) } else { (e1, r1) };
-            b.quadm([ea, ra, ra + up, ea + up], &st.trim, [0.8; 4], Some(f.d(sx, 0.0, 0.0)));
-        }
-    }
-    // ridge cap
-    f.bx(b, 0.0, yr + dy, 0.0, xl + 0.02, 0.06, 0.13, &st.roof, 0);
-    yr
-}
-
-fn piling(rng: &mut Rng, bottom: Vec3, len: f32, r: f32) -> Instance {
-    let mut i = Instance::new(bottom, rng.range(0.0, TAU), 1.0);
-    i.scale = Vec3::new(r * rng.range(0.9, 1.1), len.max(0.2), r * rng.range(0.9, 1.1));
-    i.tilt = Vec2::new(rng.range(-0.012, 0.012), rng.range(-0.012, 0.012));
-    let k = rng.range(0.8, 1.1);
-    i.tint = [pal::PILING[0] * k * 2.0, pal::PILING[1] * k * 2.0, pal::PILING[2] * k * 2.0];
-    i.phase = rng.f();
-    i
-}
-
 // ============================================================================
 // Harbour
 // ============================================================================
@@ -660,6 +374,9 @@ struct Harbour {
 
 const BW_HALF: f32 = 2.0;
 const PIER_HALF: f32 = 1.5;
+/// The end of the widest pier, where the boathouse stands.
+const HEAD_HALF: f32 = 4.2;
+const HEAD_DEEP: f32 = 9.0;
 /// Length of a flight of water steps down the quay's sea wall.
 const WATER_STEP_LEN: f32 = 2.7;
 
@@ -780,21 +497,31 @@ impl Harbour {
         nn
     }
 
-    /// Dense samples of the quay line: (arc length, centre, unit tangent, seaward normal),
-    /// normals interpolated between the centre-line points so edges stay continuous.
-    fn quay_samples(&self, step: f32) -> Vec<(f32, Vec2, Vec2, Vec2)> {
+    /// A point of the quay line and the seaward normal there, turning evenly between the points
+    /// of the line so that edges stay unbroken.
+    fn bow(&self, s: f32) -> (Vec2, Vec2) {
+        let i = self.cum.partition_point(|c| *c <= s).clamp(1, self.bw.len() - 1) - 1;
+        let t = (s - self.cum[i]) / (self.cum[i + 1] - self.cum[i]).max(1e-4);
+        (self.bw[i].lerp(self.bw[i + 1], t), self.nrm(i).lerp(self.nrm(i + 1), t.clamp(0.0, 1.0)).normalize())
+    }
+
+    /// The quay in bays: where each begins, its length and its role. Jetties and water steps have
+    /// bays of their own, the rest is shared out evenly between them.
+    fn bays(&self) -> Vec<(f32, f32, &'static str)> {
+        let near = |p: Vec2| (0..=(self.len() * 4.0) as i32).map(|k| k as f32 * 0.25).min_by(|a, b| self.bow(*a).0.distance(p).total_cmp(&self.bow(*b).0.distance(p))).unwrap_or(0.0);
+        let mut own: Vec<(f32, f32, &str)> = self.piers.iter().map(|p| (near(p.0) - PIER_HALF - 0.5, PIER_HALF * 2.0 + 1.0, "quay.landing")).collect();
+        own.extend(self.water_steps().iter().map(|s| (s - 0.3, WATER_STEP_LEN + 0.6, "quay.steps")));
+        own.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut out = Vec::new();
-        for i in 0..self.bw.len() - 1 {
-            let (a, c) = (self.bw[i], self.bw[i + 1]);
-            let (na, nc) = (self.nrm(i), self.nrm(i + 1));
-            let l = self.cum[i + 1] - self.cum[i];
-            let k = (l / step).ceil().max(1.0) as usize;
-            let last = i == self.bw.len() - 2;
-            for j in 0..k + usize::from(last) {
-                let t = j as f32 / k as f32;
-                let nn = na.lerp(nc, t).normalize();
-                out.push((self.cum[i] + l * t, a.lerp(c, t), Vec2::new(nn.y, -nn.x), nn));
+        let mut at = 0.0;
+        for (s, long, role) in own.into_iter().chain([(self.len(), 0.0, "")]) {
+            let n = ((s - at) / 6.0).round().max(1.0);
+            let each = (s - at) / n;
+            out.extend((0..n as i32).map(|k| (at + each * k as f32, each, "quay.bay")));
+            if long > 0.0 {
+                out.push((s, long, role));
             }
+            at = s + long;
         }
         out
     }
@@ -811,10 +538,6 @@ impl Harbour {
                 !self.pier_near(p, 5.0)
             })
             .collect()
-    }
-
-    fn coping_gap(&self, s: f32, p: Vec2, steps: &[f32]) -> bool {
-        self.piers.iter().any(|(ps, _, _, _, _)| ps.distance(p) < PIER_HALF + 0.5) || steps.iter().any(|ss| s > ss - 0.3 && s < ss + WATER_STEP_LEN + 0.3)
     }
 
     /// Promenade furniture along the inner edge: (arc length, lamp? else bench).
@@ -835,88 +558,23 @@ impl Harbour {
         let mut rng = Rng::new(0xB0A2D);
         let y = self.deck_y;
         let p3 = |q: Vec2, yy: f32| Vec3::new(q.x, yy, q.y);
-        let flags = Paint::new(mat::FLAG_WASHED, [0.70, 0.66, 0.58]);
-        let wall = crate::mesh::wall_paint(Paint::new(mat::ASHLAR, [0.66, 0.62, 0.55]), 0.35, y);
-        let coping = Paint::new(mat::DRESSED_STONE, [0.60, 0.57, 0.51]);
-        let kerb = Paint::new(mat::DRESSED_STONE, [0.68, 0.65, 0.58]);
         let steps = self.water_steps();
-        let sm = self.quay_samples(1.0);
         let inner = BW_HALF + crate::layout::QUAY_PROMENADE;
-        let cop_w = 0.5;
-        for w in sm.windows(2) {
-            let (s0, c0, _, n0) = w[0];
-            let (s1, c1, _, n1) = w[1];
-            // paving, inner edge to the coping (uv in metres: along, across)
-            let (li0, li1) = (c0 - n0 * inner, c1 - n1 * inner);
-            let (ei0, ei1) = (c0 + n0 * (BW_HALF - cop_w), c1 + n1 * (BW_HALF - cop_w));
-            b.quad(
-                [p3(li0, y), p3(ei0, y), p3(ei1, y), p3(li1, y)],
-                [Vec2::new(s0, -inner), Vec2::new(s0, BW_HALF - cop_w), Vec2::new(s1, BW_HALF - cop_w), Vec2::new(s1, -inner)],
-                &flags,
-                [0.92, 1.0, 1.0, 0.92],
-                Some(Vec3::Y),
-            );
-            // sea wall with a slight batter, down into the water
-            let (e0, e1) = (c0 + n0 * BW_HALF, c1 + n1 * BW_HALF);
-            let g0 = lay.h(e0.x + n0.x * 0.6, e0.y + n0.y * 0.6).min(-0.4) - 0.4;
-            let g1 = lay.h(e1.x + n1.x * 0.6, e1.y + n1.y * 0.6).min(-0.4) - 0.4;
-            let bt = 0.08;
-            b.quad(
-                [p3(e0 + n0 * (bt * (y - g0)), g0), p3(e1 + n1 * (bt * (y - g1)), g1), p3(e1, y), p3(e0, y)],
-                [Vec2::new(s0, g0), Vec2::new(s1, g1), Vec2::new(s1, y), Vec2::new(s0, y)],
-                &wall,
-                [0.7, 0.7, 1.0, 1.0],
-                Some(Vec3::new(n0.x, 0.0, n0.y)),
-            );
-            // coping stones (raised 0.14, overhanging the wall a little)
-            if !self.coping_gap((s0 + s1) * 0.5, (c0 + c1) * 0.5, &steps) {
-                let a = c0 + n0 * (BW_HALF - cop_w * 0.5 + 0.04);
-                let c = c1 + n1 * (BW_HALF - cop_w * 0.5 + 0.04);
-                b.beam(p3(a, y + 0.07), p3(c, y + 0.07), cop_w + 0.08, 0.14, &coping);
-            } else {
-                b.quad(
-                    [p3(ei0, y), p3(e0, y), p3(e1, y), p3(ei1, y)],
-                    [Vec2::new(s0, 0.0), Vec2::new(s0, cop_w), Vec2::new(s1, cop_w), Vec2::new(s1, 0.0)],
-                    &flags,
-                    [1.0; 4],
-                    Some(Vec3::Y),
-                );
-            }
-            // kerb along the inner edge
-            b.beam(p3(li0 + n0 * 0.15, y + 0.03), p3(li1 + n1 * 0.15, y + 0.03), 0.3, 0.2, &kerb);
-        }
-        // end walls where the levelled shore runs out
-        for (s, c, _, nn) in [sm[0], *sm.last().unwrap()] {
-            let (l, e) = (c - nn * inner, c + nn * BW_HALF);
-            let mut g = f32::MAX;
-            for k in 0..=6 {
-                let q = l.lerp(e, k as f32 / 6.0);
-                g = g.min(lay.h(q.x, q.y));
-            }
-            let g = g.min(y - 0.5) - 0.4;
-            b.quad([p3(l, g), p3(e, g), p3(e, y), p3(l, y)], [Vec2::new(-inner, g), Vec2::new(BW_HALF, g), Vec2::new(BW_HALF, y), Vec2::new(-inner, y)], &wall, [0.7, 0.7, 1.0, 1.0], None);
-            let _ = s;
-        }
-        // water steps: a flight down the face of the sea wall, parallel to it
-        for s in &steps {
-            let (p, t, nn) = self.at(*s);
-            let tt = Vec3::new(t.x, 0.0, t.y);
-            let n3 = Vec3::new(nn.x, 0.0, nn.y);
-            let face = p3(p + nn * BW_HALF, 0.0);
-            let n_st = (y / 0.2).floor() as usize;
-            let run = WATER_STEP_LEN / n_st as f32;
-            for k in 0..n_st {
-                let top = y - 0.2 * (k + 1) as f32;
-                let bot = -0.9;
-                let c = face + tt * (run * (k as f32 + 0.5)) + n3 * 0.55 + Vec3::Y * ((top + bot) * 0.5);
-                b.fbox(c, tt, Vec3::Y, n3, Vec3::new(run * 0.5 + 0.01, (top - bot) * 0.5, 0.55), &wall, 0, 0);
-            }
-            // the landing cut into the coping is flush paving; an iron ring by the foot
-            let ring = face + tt * (WATER_STEP_LEN + 0.4) + n3 * 0.05 + Vec3::Y * 0.6;
-            b.lathe(ring - n3 * 0.0, n3, &[(0.09, 0.0), (0.11, 0.0), (0.11, 0.02), (0.09, 0.02)], 8, &Paint::new(mat::IRON, [0.16, 0.10, 0.07]), false, false);
+        let bays = self.bays();
+        // bays run to the right of who looks out to sea
+        let (_, n0) = self.bow(0.0);
+        let right = (self.bw[1] - self.bw[0]).dot(Vec2::new(n0.y, -n0.x)) > 0.0;
+        for (k, (from, long, role)) in bays.iter().enumerate() {
+            let bed = (0..=4).map(|i| { let (c, nn) = self.bow(from + long * i as f32 / 4.0); let q = c + nn * (BW_HALF + 0.6); lay.h(q.x, q.y).min(-0.4) - 0.4 }).fold(f32::MAX, f32::min);
+            let (first, last) = (k == 0, k + 1 == bays.len());
+            let (start, finish) = if right { (first, last) } else { (last, first) };
+            let own = [("long", *long), ("inner", inner), ("outer", BW_HALF), ("high", y), ("deep", (y - bed).min(12.0)), ("start", start as u8 as f32), ("finish", finish as u8 as f32), ("seed", (k % 5) as f32)];
+            crate::riviera::bend(&mut b.m, role, &own, 0.0, |p| {
+                let (c, nn) = self.bow(if right { from + p.x } else { from + long - p.x });
+                (p3(c + nn * p.z, y + p.y), yaw_of(nn))
+            });
         }
         // cast-iron bollards with mooring ropes and coils
-        let rope = fabric(pal::ROPE);
         let mut s = 4.0;
         while s < self.len() - 2.0 {
             let (p, t, nn) = self.at(s);
@@ -927,39 +585,15 @@ impl Harbour {
                 crate::riviera::place(&mut b.m, &mut b.g, "quay.bollard", bp, yaw_of(nn));
                 let roll = rng.f();
                 if roll < 0.45 {
-                    // a mooring line looped round the bollard and down to the water
-                    let a = bp + Vec3::Y * 0.47;
-                    let lip = p3(p + nn * (BW_HALF + 0.06) + t * rng.range(-0.3, 0.3), y + 0.17);
-                    b.cyl(a, lip, 0.018, 4, &rope, false);
-                    let far = p3(p + nn * (BW_HALF + 2.2 + rng.f() * 1.5) + t * rng.range(-1.5, 1.5), -0.1);
-                    let mut last = lip;
-                    for k in 1..=6 {
-                        let u = k as f32 / 6.0;
-                        // hangs from the lip and runs out under the surface
-                        let cur = lip.lerp(far, u) - Vec3::Y * (0.6 * (1.0 - (1.0 - u) * (1.0 - u)) * (1.0 - u));
-                        b.cyl(last, cur, 0.018, 4, &rope, false);
-                        last = cur;
-                    }
+                    crate::riviera::prop(&mut b.m, "quay.line", &[("high", y)], rng.next_u64(), bp, yaw_of(nn));
                 } else if roll < 0.7 {
-                    // a coil of rope on the paving beside the bollard
                     let cc = bp - Vec3::new(nn.x, 0.0, nn.y) * 0.75 + Vec3::new(t.x, 0.0, t.y) * rng.range(-0.4, 0.4);
-                    let mut last = cc + Vec3::new(0.26, 0.02, 0.0);
-                    let turns = 3.0;
-                    let n = 36;
-                    for k in 1..=n {
-                        let u = k as f32 / n as f32;
-                        let ang = u * turns * TAU;
-                        let r = 0.26 - 0.13 * u;
-                        let cur = cc + Vec3::new(ang.cos() * r, 0.02 + 0.03 * (k % 12) as f32 / 12.0, ang.sin() * r);
-                        b.cyl(last, cur, 0.02, 4, &rope, false);
-                        last = cur;
-                    }
+                    crate::riviera::prop(&mut b.m, "quay.coil", &[], rng.next_u64(), cc, rng.range(0.0, TAU));
                 }
             }
             s += 9.0;
         }
         // fishermen's corner: net piles with floats, crates and barrels on the sea half
-        let net_cols = [[0.22, 0.38, 0.30], [0.55, 0.22, 0.12], [0.18, 0.28, 0.45], [0.62, 0.45, 0.18]];
         let mut s = 11.0;
         while s < self.len() - 6.0 {
             let (p, t, nn) = self.at(s);
@@ -968,26 +602,8 @@ impl Harbour {
                 continue;
             }
             let base = p - nn * (BW_HALF + 0.6) + t * rng.range(-1.0, 1.0);
-            let col = net_cols[(rng.next_u64() % 4) as usize];
-            let net = fabric(jit(&mut rng, col, 0.06));
-            let r = rng.range(0.7, 1.1);
-            let hgt = rng.range(0.28, 0.45);
-            let c3 = p3(base, y);
-            b.lathe(c3, Vec3::Y, &[(0.0, 0.0), (r, 0.0), (r * 0.92, hgt * 0.35), (r * 0.7, hgt * 0.75), (r * 0.35, hgt), (0.0, hgt * 1.04)], 9, &net, true, false);
-            // a second, smaller heap leaning on it
-            let c4 = c3 + Vec3::new(t.x, 0.0, t.y) * (r * 0.9);
-            b.lathe(c4, Vec3::Y, &[(0.0, 0.0), (r * 0.6, 0.0), (r * 0.45, hgt * 0.55), (0.0, hgt * 0.7)], 8, &{
-                let nc = net_cols[(rng.next_u64() % 4) as usize];
-                fabric(jit(&mut rng, nc, 0.06))
-            }, true, false);
-            let float_c = if rng.f() < 0.6 { [0.85, 0.32, 0.08] } else { [0.85, 0.83, 0.78] };
-            for _ in 0..(5 + rng.next_u64() % 5) {
-                let a = rng.f() * TAU;
-                let rr = rng.range(0.2, 0.85) * r;
-                let hh = hgt * (1.0 - (rr / r).powi(2)).max(0.1) * 0.95;
-                let q = c3 + Vec3::new(a.cos() * rr, hh, a.sin() * rr);
-                b.lathe(q - Vec3::Y * 0.05, Vec3::Y, &[(0.0, 0.0), (0.06, 0.02), (0.07, 0.06), (0.06, 0.1), (0.0, 0.12)], 6, &painted(float_c), true, false);
-            }
+            let r = 1.0;
+            crate::riviera::prop(&mut b.m, "quay.net", &[], rng.next_u64(), p3(base, y), yaw_of(nn) + rng.range(-0.6, 0.6));
             // crates or barrels beside it
             let side = base - t * (r + 0.9);
             if rng.f() < 0.55 {
@@ -1016,107 +632,23 @@ impl Harbour {
     fn piers(&self, b: &mut B, lay: &Layout, occ: &mut Vec<(Vec2, f32)>) {
         let mut rng = Rng::new(0x9123);
         let y = self.deck_y;
-        let deck = wood(jit(&mut rng, pal::DECK, 0.05));
-        let timber = wood(pal::TIMBER);
-        let iron = metal(pal::IRON);
         for (pi, (s, dir, z0, len, head)) in self.piers.iter().enumerate() {
             let f = Fr::new(Vec3::new(s.x, 0.0, s.y), yaw_of(*dir));
-            let head_d = 9.0;
-            let head_hw = 4.2;
-            let zd1 = if *head { len - head_d } else { *len };
-            // deck slab (planks across: grain along x)
-            f.bmm(b, Vec3::new(-PIER_HALF, y - 0.1, *z0), Vec3::new(PIER_HALF, y, zd1), &deck, 0);
-            if *head {
-                f.bmm(b, Vec3::new(-head_hw, y - 0.1, zd1), Vec3::new(head_hw, y, *len), &deck, 0);
-                occ.push((v2(f.p(0.0, 0.0, len - head_d * 0.5)), 7.0));
-            }
-            // joists
-            for o in [-1.0f32, 0.0, 1.0] {
-                b.beam(f.p(o, y - 0.21, *z0), f.p(o, y - 0.21, zd1), 0.1, 0.22, &timber.ao(0.6));
-            }
-            // bents
-            let mut z = z0 + 1.2;
-            let mut k = 0;
-            let zend = if *head { zd1 - 0.5 } else { len - 0.15 };
-            while z <= zend + 0.01 {
-                f.bmm(b, Vec3::new(-PIER_HALF - 0.32, y - 0.55, z - 0.1), Vec3::new(PIER_HALF + 0.32, y - 0.31, z + 0.1), &timber.ao(0.55), 0);
-                let mut gs = Vec::new();
-                for sx in [-1.0f32, 1.0] {
-                    let q = f.p(sx * (PIER_HALF + 0.17), 0.0, z);
-                    let g = lay.h(q.x, q.z);
-                    let tall = (k + if sx > 0.0 { 0 } else { 1 }) % 3 == 0;
-                    let top = if tall { y + 0.85 } else { y - 0.32 };
-                    b.pilings.push(piling(&mut rng, Vec3::new(q.x, g - 1.0, q.z), top - g + 1.0, 0.17));
-                    gs.push(g);
-                }
-                let lo = (gs[0].max(gs[1]) + 0.3).max(-1.2);
-                if y - 0.6 - lo > 0.8 {
-                    for (a, c, off) in [(-1.0f32, 1.0f32, 0.2f32), (1.0, -1.0, -0.2)] {
-                        b.beam(f.p(a * (PIER_HALF + 0.17), y - 0.6, z + off), f.p(c * (PIER_HALF + 0.17), lo, z + off), 0.07, 0.16, &timber);
-                    }
-                }
-                z += 3.0;
-                k += 1;
-            }
-            if *head {
-                // head grid of pilings + bearers
-                let mut z = zd1 + 0.3;
-                while z <= len - 0.1 {
-                    f.bmm(b, Vec3::new(-head_hw - 0.3, y - 0.55, z - 0.1), Vec3::new(head_hw + 0.3, y - 0.31, z + 0.1), &timber.ao(0.55), 0);
-                    for x in [-head_hw - 0.17, -1.4, 1.4, head_hw + 0.17] {
-                        let q = f.p(x, 0.0, z);
-                        let g = lay.h(q.x, q.z);
-                        let top = if x.abs() > 3.0 && rng.f() < 0.4 { y + 0.85 } else { y - 0.32 };
-                        b.pilings.push(piling(&mut rng, Vec3::new(q.x, g - 1.0, q.z), top - g + 1.0, 0.17));
-                    }
-                    z += 2.9;
-                }
-                for x in [-head_hw + 0.3, 0.0, head_hw - 0.3] {
-                    b.beam(f.p(x, y - 0.21, zd1), f.p(x, y - 0.21, *len), 0.1, 0.22, &timber.ao(0.6));
-                }
-                // fascia around the head
-                f.bmm(b, Vec3::new(-head_hw - 0.04, y - 0.3, *len - 0.04), Vec3::new(head_hw + 0.04, y + 0.02, *len + 0.04), &timber, 0);
-                self.boathouse(b, &f, *len, head_hw, &mut rng);
-            }
-            // fascia on the pier sides
+            let (yaw, half) = (yaw_of(*dir), if *head { HEAD_HALF } else { PIER_HALF });
+            let zd1 = if *head { len - HEAD_DEEP } else { *len };
+            // its trunks go down to the deepest bed under it
+            let bed = (0..=(len - z0) as i32).flat_map(|k| [-half, 0.0, half].map(|x| f.p(x, 0.0, z0 + k as f32))).map(|q| lay.h(q.x, q.z)).fold(y - 1.0, f32::min);
+            let own = [("long", len - z0), ("wide", PIER_HALF * 2.0), ("head", if *head { HEAD_DEEP } else { 0.0 }), ("high", y), ("deep", (y - bed).min(12.0)), ("seed", pi as f32)];
+            crate::riviera::place_with(&mut b.m, &mut b.g, "harbour.jetty", &own, f.p(0.0, y, *z0), yaw);
+            // bollards and lamps
             for sx in [-1.0f32, 1.0] {
-                f.bmm(b, Vec3::new(sx * (PIER_HALF + 0.02) - 0.03, y - 0.3, *z0), Vec3::new(sx * (PIER_HALF + 0.02) + 0.03, y + 0.02, zd1), &timber, 2);
-            }
-            // cleats along the edges
-            let mut z = z0 + 3.0;
-            let mut side = 1.0;
-            while z < zd1 - 1.0 {
-                let c = f.p(side * (PIER_HALF - 0.2), y, z);
-                b.fbox(c + Vec3::Y * 0.03, f.z, Vec3::Y, -f.x, Vec3::new(0.12, 0.03, 0.05), &iron, 0, 0);
-                b.fbox(c + Vec3::Y * 0.1, f.z, Vec3::Y, -f.x, Vec3::new(0.2, 0.025, 0.035), &iron, 0, 0);
-                z += 5.5;
-                side = -side;
-            }
-            // bollards + lamps + lifebuoy + ladder at the end
-            let (ex, ez) = if *head { (head_hw - 0.35, len - 0.35) } else { (PIER_HALF - 0.3, len - 0.3) };
-            for sx in [-1.0f32, 1.0] {
-                b.lathe(f.p(sx * ex, y, ez), Vec3::Y, &[(0.0, 0.0), (0.17, 0.0), (0.14, 0.05), (0.12, 0.38), (0.19, 0.42), (0.19, 0.5), (0.0, 0.52)], 10, &iron, false, false);
+                crate::riviera::place(&mut b.m, &mut b.g, "quay.bollard", f.p(sx * (half - 0.35), y, len - 0.4), yaw);
             }
             lamp_post(b, f.p(-PIER_HALF + 0.25, y, if *head { zd1 - 0.5 } else { len - 1.2 }), 3.3);
             if *len - z0 > 14.0 {
                 lamp_post(b, f.p(PIER_HALF - 0.25, y, (z0 + zd1) * 0.5), 3.3);
             }
-            let lbz = if *head { zd1 - 1.6 } else { len - 2.5 };
-            b.fbox(f.p(PIER_HALF - 0.15, y + 0.6, lbz), f.x, Vec3::Y, f.z, Vec3::new(0.05, 0.6, 0.05), &timber, 1, 0);
-            lifebuoy(b, f.p(PIER_HALF - 0.08, y + 0.85, lbz), f.d(1.0, 0.0, 0.0));
-            // ladder down the side
-            let lx = if *head { head_hw + 0.05 } else { PIER_HALF + 0.05 };
-            let lz = len - 2.0;
-            let g = { let q = f.p(lx, 0.0, lz); lay.h(q.x, q.z) };
-            for o in [-0.25f32, 0.25] {
-                b.cyl(f.p(lx, y + 0.9, lz + o), f.p(lx, g.max(-2.5), lz + o), 0.025, 6, &metal([0.3, 0.3, 0.29]), false);
-            }
-            let mut yy = y - 0.3;
-            while yy > g.max(-2.5) + 0.2 {
-                b.cyl(f.p(lx, yy, lz - 0.25), f.p(lx, yy, lz + 0.25), 0.018, 4, &metal([0.3, 0.3, 0.29]), false);
-                yy -= 0.3;
-            }
-            // cargo on the pier
+            // cargo
             if pi % 2 == 1 {
                 let zz = z0 + rng.range(3.0, (zd1 - z0 - 2.0).max(3.5));
                 for k in 0..3 {
@@ -1124,57 +656,20 @@ impl Harbour {
                 }
                 barrel(b, f.p(0.8, y, zz + 1.2), 0.85);
             }
-            // mooring ropes coiled (flat torus)
-            let cp = f.p(-PIER_HALF + 0.5, y, z0 + 4.0);
-            b.lathe(cp, Vec3::Y, &[(0.12, 0.0), (0.3, 0.0), (0.3, 0.06), (0.12, 0.06), (0.12, 0.0)], 10, &fabric(pal::ROPE), false, false);
-        }
-    }
-
-    fn boathouse(&self, b: &mut B, f: &Fr, len: f32, head_hw: f32, rng: &mut Rng) {
-        let y = self.deck_y;
-        // boathouse: gable faces the sea end
-        let mut st = Style::random(rng);
-        st.wall = wood(jit(rng, pal::WEATHERED[3], 0.05));
-        st.vertical_siding = true;
-        st.roof = metal(jit(rng, pal::TIN[1], 0.05)).aux(1.0);
-        st.trim = painted(pal::TRIM_WHITE);
-        st.pitch = 36f32.to_radians();
-        let cx = -head_hw + 2.55;
-        let cz = len - 4.3;
-        let vf = f.sub(cx, y, cz, -FRAC_PI_2); // volume x = -pier z ... ridge along pier axis
-        gable_volume(b, &vf, 6.6, 4.6, 3.2, &st, 0.4, 0.35);
-        // big doors on the sea end
-        let fz = cz + 3.3;
-        f.bmm(b, Vec3::new(cx - 1.4, y, fz - 0.05), Vec3::new(cx + 1.4, y + 2.6, fz + 0.01), &wood([0.05, 0.045, 0.04]).ao(0.25), 0);
-        f.bmm(b, Vec3::new(cx - 0.2, y + 0.02, fz + 0.02), Vec3::new(cx + 1.55, y + 2.62, fz + 0.08), &painted([0.42, 0.07, 0.05]), 1);
-        f.bmm(b, Vec3::new(cx - 1.7, y + 2.64, fz + 0.02), Vec3::new(cx + 1.7, y + 2.74, fz + 0.12), &metal(pal::IRON), 0);
-        window(b, f.p(cx, y + 4.2, fz), f.d(0.0, 0.0, 1.0), 0.8, 0.8, &st.trim, None);
-        window(b, f.p(cx + 2.3, y + 1.6, cz - 1.0), f.d(1.0, 0.0, 0.0), 0.9, 1.1, &st.trim, None);
-        door(b, f.p(cx - 2.3, y, cz - 1.2), f.d(-1.0, 0.0, 0.0), 0.9, 2.0, &painted([0.1, 0.33, 0.35]), &st.trim);
-        // fuel shed
-        let sx = head_hw - 1.2;
-        let sz = len - 2.4;
-        let red = painted([0.55, 0.1, 0.06]);
-        f.bmm(b, Vec3::new(sx - 0.8, y, sz - 0.9), Vec3::new(sx + 0.8, y + 2.2, sz + 0.9), &red, 1);
-        let tin = metal([0.55, 0.56, 0.57]).aux(1.0);
-        b.quadm([f.p(sx - 1.0, y + 2.45, sz - 1.1), f.p(sx + 1.0, y + 2.25, sz - 1.1), f.p(sx + 1.0, y + 2.25, sz + 1.1), f.p(sx - 1.0, y + 2.45, sz + 1.1)], &tin, [1.0; 4], Some(Vec3::Y));
-        b.quadm([f.p(sx - 1.0, y + 2.4, sz - 1.1), f.p(sx + 1.0, y + 2.2, sz - 1.1), f.p(sx + 1.0, y + 2.2, sz + 1.1), f.p(sx - 1.0, y + 2.4, sz + 1.1)], &tin, [0.4; 4], Some(-Vec3::Y));
-        f.bmm(b, Vec3::new(sx - 0.8, y + 2.2, sz - 0.9), Vec3::new(sx + 0.8, y + 2.42, sz + 0.9), &red, 0);
-        f.bx(b, sx, y + 1.0, sz - 0.92, 0.42, 0.95, 0.03, &painted([0.8, 0.8, 0.76]), 1);
-        // pump
-        let pz = sz - 2.2;
-        f.bmm(b, Vec3::new(sx - 0.3, y, pz - 0.22), Vec3::new(sx + 0.3, y + 1.35, pz + 0.22), &metal([0.65, 0.08, 0.05]), 1);
-        f.bmm(b, Vec3::new(sx - 0.2, y + 1.0, pz + 0.22), Vec3::new(sx + 0.2, y + 1.22, pz + 0.24), &emissive([1.2, 1.6, 1.0]), 0);
-        f.bmm(b, Vec3::new(sx - 0.33, y + 1.35, pz - 0.25), Vec3::new(sx + 0.33, y + 1.45, pz + 0.25), &metal([0.85, 0.85, 0.82]), 0);
-        let mut last = f.p(sx + 0.3, y + 0.9, pz);
-        for k in 1..=5 {
-            let t = k as f32 / 5.0;
-            let cur = f.p(sx + 0.3 + t * 0.4, y + 0.9 - (t * PI).sin() * 0.6 + t * 0.2 - 0.25 * t, pz - t * 0.3);
-            b.cyl(last, cur, 0.025, 5, &metal(pal::IRON), false);
-            last = cur;
-        }
-        for k in 0..2 {
-            barrel(b, f.p(sx - 0.2 + k as f32 * 0.62, y, sz + 1.5), 0.88);
+            if *head {
+                occ.push((v2(f.p(0.0, 0.0, len - HEAD_DEEP * 0.5)), 7.0));
+                // the boathouse looks out to sea, a boat on the boards inside
+                let c = f.p(-HEAD_HALF + 2.55, y, len - 4.3);
+                crate::riviera::place(&mut b.m, &mut b.g, "harbour.boathouse", c, yaw);
+                crate::riviera::place_with(&mut b.m, &mut b.g, "boat.rowing", &[("size", 0.85), ("paint", 2.0)], c + Vec3::Y * 0.30, yaw);
+                for (x, z, h) in [(3.5, 5.6, 0.88), (2.85, 5.9, 0.88), (3.45, 6.35, 0.74)] {
+                    barrel(b, f.p(x, y, len - z), h);
+                }
+                for (x, z, up) in [(3.3, 3.9, 0.0), (3.3, 3.2, 0.0), (3.35, 3.6, 0.3)] {
+                    crate_box(b, f.p(x, y + up, len - z), f.yaw + rng.range(-0.2, 0.2));
+                }
+                bench(b, f.p(1.6, y, len - 5.2), yaw);
+            }
         }
     }
 
@@ -1201,27 +696,38 @@ impl Harbour {
             let g = lay.h(q.x, q.y);
             b.life.push(crate::townlife::Anchor::new(crate::townlife::Kind::Ivy, Vec3::new(q.x, g, q.y), Vec3::new(side.x, 0.0, side.y), Vec3::new(1.1, 4.2, 0.3), 0x1A7 + k));
         }
-        // flagstone paving over the square and up the lane from the quay,
-        // draped on the ground (1 m cells, uv in metres)
-        let flags = Paint::new(mat::FLAG_WASHED, [0.66, 0.62, 0.55]).aux(0.35);
+        // a round square, and a lane up to it from the quay, both draped on the ground
+        let ground = |q: Vec2| lay.h(q.x, q.y).max(self.deck_y - 0.02) + 0.04;
         let mid = self.at(self.len() * 0.5).0;
-        let lane_a = mid - (self.bay - mid).normalize() * (BW_HALF + crate::layout::QUAY_PROMENADE - 0.3);
-        let paved = |q: Vec2| q.distance(pl) < 15.8 || seg_dist(q, lane_a, pl) < 2.6;
-        let (lo, hi) = (pl.min(lane_a) - Vec2::splat(17.0), pl.max(lane_a) + Vec2::splat(17.0));
-        let mut x = lo.x.floor();
-        while x < hi.x {
-            let mut z = lo.y.floor();
-            while z < hi.y {
-                let c = Vec2::new(x + 0.5, z + 0.5);
-                if paved(c) {
-                    let cs = [Vec2::new(x, z), Vec2::new(x + 1.0, z), Vec2::new(x + 1.0, z + 1.0), Vec2::new(x, z + 1.0)];
-                    let ps = cs.map(|q| Vec3::new(q.x, lay.h(q.x, q.y).max(self.deck_y - 0.02) + 0.04, q.y));
-                    b.quad([ps[0], ps[3], ps[2], ps[1]], [cs[0], cs[3], cs[2], cs[1]], &flags, [1.0; 4], Some(Vec3::Y));
-                }
-                z += 1.0;
-            }
-            x += 1.0;
-        }
+        let lane_a = mid - (self.bay - mid).normalize() * (BW_HALF + crate::layout::QUAY_PROMENADE - 0.05);
+        let radius = 15.8;
+        crate::riviera::bend(&mut b.m, "harbour.square", &[("radius", radius)], self.deck_y, |p| {
+            let q = pl + Vec2::new(p.x, p.z);
+            (Vec3::new(q.x, ground(q) + p.y, q.y), 0.0)
+        });
+        let (way, half) = ((lane_a - pl).normalize(), 2.6);
+        // its corners reach the round edge
+        let from = (radius * radius - half * half as f32).sqrt() - 0.05;
+        let side = Vec2::new(way.y, -way.x);
+        // level across, one long bow along: over the highest ground near each step of it, and a
+        // little more, as the land is drawn coarser than it is
+        let long = lane_a.distance(pl) - from;
+        let spot = |x: f32, z: f32| pl + way * (from + z) + side * x;
+        const STEP: f32 = 0.45;
+        let last = (long / STEP).ceil() as usize;
+        let crest: Vec<f32> = (0..=last).map(|k| (0..=8).map(|i| ground(spot(half * (i as f32 / 4.0 - 1.0), k as f32 * STEP))).fold(f32::MIN, f32::max)).collect();
+        let near = |v: &[f32], k: usize| [k.saturating_sub(3), (k + 3).min(last)].map(|e| v[e.min(k)..=e.max(k)].to_vec()).concat();
+        let high: Vec<f32> = (0..=last).map(|k| near(&crest, k).into_iter().fold(f32::MIN, f32::max)).collect();
+        let bow: Vec<f32> = (0..=last).map(|k| { let n = near(&high, k); n.iter().sum::<f32>() / n.len() as f32 + 0.05 }).collect();
+        let bow = |z: f32| { let t = (z / STEP).clamp(0.0, last as f32 - 0.001); lerp(bow[t as usize], bow[t as usize + 1], t.fract()) };
+        crate::riviera::bend(&mut b.m, "harbour.lane", &[("long", long), ("wide", half * 2.0)], self.deck_y, |p| {
+            let q = spot(p.x, p.z);
+            let own = smoothstep(0.0, 2.0, p.z);
+            let y = ground(q) * (1.0 - own) + bow(p.z) * own - 0.006;
+            // the kerb stands on the ground
+            let foot = if p.y < -0.1 { p.y.min(lay.h(q.x, q.y) - 0.12 - y) } else { p.y };
+            (Vec3::new(q.x, y + foot, q.y), yaw_of(way))
+        });
         // the fountain, a dolphin towards the quay
         let c3 = Vec3::new(pl.x, lay.h(pl.x, pl.y).max(self.deck_y - 0.02) + 0.03, pl.y);
         let foot = crate::riviera::place(&mut b.m, &mut b.g, "harbour.fountain", c3, fwd.x.atan2(fwd.y) + PI * 0.25);
@@ -1335,7 +841,7 @@ impl Harbour {
             try_lot(&mut lots, &mut taken, l, true);
         }
         // lanes: promenade, the village lanes and the roads near the harbour
-        let mut lanes: Vec<(Vec<Vec2>, f32)> = vec![(self.quay_samples(4.0).iter().map(|(_, c, _, nn)| *c - *nn * (inner * 0.5)).collect(), inner * 0.5 + BW_HALF * 0.5)];
+        let mut lanes: Vec<(Vec<Vec2>, f32)> = vec![((0..=(self.len() / 4.0) as i32).map(|k| self.bow(k as f32 * 4.0)).map(|(c, nn)| c - nn * (inner * 0.5)).collect(), inner * 0.5 + BW_HALF * 0.5)];
         for (pts, hw) in &self.roads {
             if pts.iter().any(|p| p.distance(self.bay) < 320.0) {
                 lanes.push((pts.clone(), *hw));
@@ -1531,62 +1037,24 @@ fn spire(b: &mut B, lay: &Layout) {
 // SW surf beach
 // ============================================================================
 
-/// Surfboard lying in the plane spanned by `along` and `side` (deck normal = up).
-#[allow(clippy::too_many_arguments)]
-fn surfboard(b: &mut B, c: Vec3, along: Vec3, up: Vec3, len: f32, wid: f32, col: [f32; 3], nose_pointy: bool) {
-    let along = along.normalize();
-    let side = up.cross(along).normalize();
-    let up = along.cross(side);
-    let nl = 10;
-    let nw = 4;
-    let pa = Paint::new(mat::GLOSS_PAINT, col);
-    let stripe = Paint::new(mat::GLOSS_PAINT, [0.85, 0.85, 0.82]);
-    let shape = |u: f32| {
-        // u in -1 (tail) .. 1 (nose)
-        let w = if u > 0.0 { (1.0 - u.powf(if nose_pointy { 1.6 } else { 2.6 })).max(0.0).sqrt() } else { (1.0 - (u.abs() * 0.92).powf(3.0)).sqrt() };
-        w.max(0.06)
-    };
-    let pos = |u: f32, v: f32, s: f32| {
-        let w = shape(u) * wid * 0.5;
-        let t = 0.035 * shape(u) * (1.0 - v * v * 0.7);
-        let rocker = 0.05 * (u * 1.2).powi(4);
-        c + along * (u * len * 0.5) + side * (v * w) + up * (s * t + rocker)
-    };
-    for s in [-1.0f32, 1.0] {
-        let start = b.m.vertices.len() as u32;
-        for i in 0..=nl {
-            let u = -1.0 + 2.0 * i as f32 / nl as f32;
-            for j in 0..=nw {
-                let v = -1.0 + 2.0 * j as f32 / nw as f32;
-                let p = pos(u, v, s);
-                let n = (up * s + side * v * 0.25).normalize();
-                let paint = if s > 0.0 && j == nw / 2 && i > 1 && i < nl - 1 { &stripe } else { &pa };
-                b.vx(p, n, Vec2::new(u * len * 0.5, v * wid * 0.5), paint, if s > 0.0 { 1.0 } else { 0.6 });
-            }
-        }
-        for i in 0..nl {
-            for j in 0..nw {
-                let a = start + (i * (nw + 1) + j) as u32;
-                let bb = a + 1;
-                let cc = a + (nw + 1) as u32 + 1;
-                let d = a + (nw + 1) as u32;
-                if s > 0.0 {
-                    b.m.quad_idx(a, d, cc, bb);
-                } else {
-                    b.m.quad_idx(a, bb, cc, d);
-                }
+/// Where the surf hut stands: the most level spot behind the beach, so that it needs no tall legs.
+pub fn hut_site(lay: &Layout) -> Vec2 {
+    let inl = -lay.surf_dir.normalize();
+    let tan = Vec2::new(inl.y, -inl.x);
+    let mut best = (f32::MAX, Vec2::ZERO);
+    for i in 0..=12 {
+        for k in -10i32..=10 {
+            let c = v2(lay.surf_beach) + inl * (27.0 + 1.5 * i as f32) + tan * (1.5 * k as f32);
+            // hut, deck and the foot of its stairs
+            let hs = (0..=4).flat_map(|x| (0..=5).map(move |z| (x as f32 * 2.4 - 4.8, z as f32 * 2.2 - 3.6))).map(|(x, z)| lay.h(c.x + tan.x * x - inl.x * z, c.y + tan.y * x - inl.y * z));
+            let (lo, hi) = hs.fold((f32::MAX, f32::MIN), |a, h| (a.0.min(h), a.1.max(h)));
+            let cost = hi - lo + if lo < 1.4 { 10.0 } else { 0.0 } + 0.01 * k.abs() as f32;
+            if cost < best.0 {
+                best = (cost, c);
             }
         }
     }
-    // rails (edges)
-    for (j, sgn) in [(0, -1.0f32), (nw, 1.0)] {
-        let v = -1.0 + 2.0 * j as f32 / nw as f32;
-        for i in 0..nl {
-            let u0 = -1.0 + 2.0 * i as f32 / nl as f32;
-            let u1 = -1.0 + 2.0 * (i + 1) as f32 / nl as f32;
-            b.quadm([pos(u0, v, -1.0), pos(u1, v, -1.0), pos(u1, v, 1.0), pos(u0, v, 1.0)], &pa, [0.9; 4], Some(side * sgn));
-        }
-    }
+    best.1
 }
 
 fn surf_beach(b: &mut B, lay: &Layout) {
@@ -1596,8 +1064,8 @@ fn surf_beach(b: &mut B, lay: &Layout) {
     let inl = -sea;
     let tan = Vec2::new(-sea.y, sea.x);
     let ground = |p: Vec2| lay.h(p.x, p.y);
-    // ---- shack / cafe ~42 m inland
-    let sp = wl + inl * 42.0;
+    // ---- surf hut with its cafe
+    let sp = hut_site(lay);
     let yaw = yaw_of(sea);
     let f0 = Fr::new(Vec3::new(sp.x, 0.0, sp.y), yaw);
     let (hw, hd) = (4.5f32, 3.2f32);
@@ -1615,135 +1083,20 @@ fn surf_beach(b: &mut B, lay: &Layout) {
     b.gy = gmin;
     let f = Fr::new(Vec3::new(sp.x, y0, sp.y), yaw);
     b.st.foundations.push(([(-hw, -hd), (hw, -hd), (hw, hd + deck_d), (-hw, hd + deck_d)].iter().map(|(x, z)| v2(f.p(*x, 0.0, *z))).collect(), gmin - 0.6));
-    // posts
-    for i in 0..4 {
-        for j in 0..4 {
-            let x = lerp(-hw + 0.2, hw - 0.2, i as f32 / 3.0);
-            let z = lerp(-hd + 0.2, hd + deck_d - 0.2, j as f32 / 3.0);
-            let p = f.p(x, 0.0, z);
-            let g = lay.h(p.x, p.z) - 0.6;
-            b.fbox(Vec3::new(p.x, (g + y0 - 0.15) * 0.5, p.z), f.x, Vec3::Y, f.z, Vec3::new(0.11, (y0 - 0.15 - g) * 0.5, 0.11), &wood(pal::TIMBER), 1, 0);
-        }
+    // the ground falls on under the stairs, so their foot is looked for a few times
+    let drop = (0..6).fold(0.6f32, |d, _| {
+        let foot = f.p(0.0, 0.0, hd + deck_d + d * 1.67);
+        (y0 - lay.h(foot.x, foot.z) + 0.05).clamp(0.2, 2.6)
+    });
+    let turn = yaw;
+    let own = [("drop", drop), ("sunk", (y0 - gmin + 0.5).min(5.0))];
+    crate::riviera::place_with(&mut b.m, &mut b.g, "beach.hut", &own, f.p(0.0, 0.0, 0.0), turn);
+    for (k, x) in [-3.0f32, 3.0].iter().enumerate() {
+        crate::town::cafe_table_at(&mut b.m, f.p(*x, 0.0, hd + 1.45), k as u64 + 3, false);
     }
-    let deck = wood([0.55, 0.47, 0.38]);
-    f.bmm(b, Vec3::new(-hw, -0.2, -hd), Vec3::new(hw, 0.0, hd + deck_d), &deck, 0);
-    // walls: teal-painted boards, front with a serving hatch
-    let wall = painted([0.12, 0.42, 0.42]);
-    let st = Style { wall, vertical_siding: true, trim: painted(pal::TRIM_WHITE), roof: metal([0.4, 0.22, 0.13]).aux(1.0), door: painted([0.85, 0.55, 0.1]), pitch: 0.2 };
-    let wh = 2.9;
-    let wq = |b: &mut B, p: [Vec3; 4], n: Vec3| b.quadm(p, &st.wall, [1.0, 1.0, 0.65, 0.65], Some(n));
-    wq(b, [f.p(hw, 0.0, -hd), f.p(-hw, 0.0, -hd), f.p(-hw, wh + 0.6, -hd), f.p(hw, wh + 0.6, -hd)], -f.z);
-    for sx in [-1.0f32, 1.0] {
-        let p = [f.p(sx * hw, 0.0, -hd), f.p(sx * hw, 0.0, hd), f.p(sx * hw, wh, hd), f.p(sx * hw, wh + 0.6, -hd)];
-        b.quadm(p, &st.wall, [1.0, 1.0, 0.65, 0.65], Some(f.d(sx, 0.0, 0.0)));
-    }
-    // front wall pieces around the hatch (opening x -3..1.5, y 1.0..2.3)
-    let (hx0, hx1, hy0, hy1) = (-3.2f32, 1.4f32, 1.05f32, 2.3f32);
-    let fz = hd;
-    wq(b, [f.p(-hw, 0.0, fz), f.p(hw, 0.0, fz), f.p(hw, hy0, fz), f.p(-hw, hy0, fz)], f.z);
-    wq(b, [f.p(-hw, hy1, fz), f.p(hw, hy1, fz), f.p(hw, wh, fz), f.p(-hw, wh, fz)], f.z);
-    wq(b, [f.p(-hw, hy0, fz), f.p(hx0, hy0, fz), f.p(hx0, hy1, fz), f.p(-hw, hy1, fz)], f.z);
-    wq(b, [f.p(hx1, hy0, fz), f.p(hw, hy0, fz), f.p(hw, hy1, fz), f.p(hx1, hy1, fz)], f.z);
-    // dark interior behind the hatch
-    b.quadm([f.p(hx0, hy0, fz - 1.4), f.p(hx1, hy0, fz - 1.4), f.p(hx1, hy1, fz - 1.4), f.p(hx0, hy1, fz - 1.4)], &wood([0.18, 0.14, 0.1]), [0.25; 4], Some(f.z));
-    b.quadm([f.p(hx0, hy1, fz - 1.4), f.p(hx1, hy1, fz - 1.4), f.p(hx1, hy1, fz), f.p(hx0, hy1, fz)], &wood([0.18, 0.14, 0.1]), [0.2; 4], Some(-Vec3::Y));
-    for x in [hx0, hx1] {
-        let s = if x < 0.0 { 1.0 } else { -1.0 };
-        b.quadm([f.p(x, hy0, fz - 1.4), f.p(x, hy0, fz), f.p(x, hy1, fz), f.p(x, hy1, fz - 1.4)], &wood([0.18, 0.14, 0.1]), [0.3; 4], Some(f.d(s, 0.0, 0.0)));
-    }
-    // counter + propped awning hatch
-    f.bmm(b, Vec3::new(hx0 - 0.1, hy0 - 0.06, fz - 0.4), Vec3::new(hx1 + 0.1, hy0, fz + 0.35), &wood([0.6, 0.45, 0.3]), 0);
-    let hp = [f.p(hx0 - 0.1, hy1, fz + 0.02), f.p(hx1 + 0.1, hy1, fz + 0.02), f.p(hx1 + 0.1, hy1 + 0.55, fz + 1.15), f.p(hx0 - 0.1, hy1 + 0.55, fz + 1.15)];
-    f.bmm(b, Vec3::ZERO, Vec3::ZERO, &st.wall, 0);
-    b.quadm(hp, &painted([0.85, 0.55, 0.1]), [1.0; 4], Some(Vec3::Y));
-    b.quadm(hp, &painted([0.85, 0.55, 0.1]), [0.5; 4], Some(-Vec3::Y));
-    for x in [hx0, hx1] {
-        b.beam(f.p(x, hy0, fz + 0.3), f.p(x, hy1 + 0.52, fz + 1.1), 0.04, 0.04, &wood(pal::TIMBER));
-    }
-    // menu board + sign
-    f.bmm(b, Vec3::new(2.0, 1.1, fz), Vec3::new(3.4, 2.2, fz + 0.04), &painted([0.05, 0.06, 0.05]), 0);
-    f.bmm(b, Vec3::new(-2.4, wh + 0.05, fz + 0.9), Vec3::new(2.4, wh + 0.75, fz + 0.95), &painted([0.85, 0.75, 0.55]), 0);
-    for k in 0..5 {
-        let x = -1.9 + k as f32 * 0.95;
-        f.bmm(b, Vec3::new(x, wh + 0.25, fz + 0.955), Vec3::new(x + 0.6, wh + 0.55, fz + 0.97), &painted([0.1, 0.35, 0.5]), 0);
-    }
-    door(b, f.p(hw, 0.0, -1.4), f.x, 0.9, 2.05, &st.door, &st.trim);
-    // mono-pitch tin roof over the shack and the front deck
-    let (rz0, rz1) = (-hd - 0.4, hd + deck_d + 0.3);
-    let (ry0, ry1) = (wh + 0.6, wh - 0.05);
-    let ry = |z: f32| lerp(ry0, ry1, (z - rz0) / (rz1 - rz0));
-    let up = Vec3::Y * 0.08;
-    let rp = [f.p(-hw - 0.4, ry(rz0), rz0), f.p(hw + 0.4, ry(rz0), rz0), f.p(hw + 0.4, ry(rz1), rz1), f.p(-hw - 0.4, ry(rz1), rz1)];
-    b.quadm(rp.map(|p| p + up), &st.roof, [1.0; 4], Some(Vec3::Y));
-    b.quadm(rp, &wood([0.4, 0.3, 0.2]), [0.45; 4], Some(-Vec3::Y));
-    // fill the gable gap between wall top and roof at the sides
-    for sx in [-1.0f32, 1.0] {
-        b.tri([f.p(sx * hw, wh, hd), f.p(sx * hw, wh + 0.6, -hd), f.p(sx * hw, ry(hd), hd)], [Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)], &st.wall, [0.65; 3], Some(f.d(sx, 0.0, 0.0)));
-    }
-    b.quadm([f.p(-hw, wh, hd), f.p(hw, wh, hd), f.p(hw, ry(hd), hd), f.p(-hw, ry(hd), hd)], &st.wall, [0.6; 4], Some(f.z));
-    // deck posts + beam + railing
-    let zf = hd + deck_d - 0.15;
-    for x in [-hw + 0.15, -1.5, 1.5, hw - 0.15] {
-        f.bx(b, x, ry(zf) * 0.5, zf, 0.09, ry(zf) * 0.5, 0.09, &wood(pal::TIMBER), 1);
-    }
-    f.bmm(b, Vec3::new(-hw, ry(zf) - 0.25, zf - 0.1), Vec3::new(hw, ry(zf) - 0.02, zf + 0.1), &wood(pal::TIMBER), 0);
-    // string lights under the roof edge
-    for k in 0..14 {
-        let t = k as f32 / 13.0;
-        let x = lerp(-hw + 0.3, hw - 0.3, t);
-        let sag = 0.25 * (1.0 - (2.0 * t - 1.0).powi(2));
-        f.bx(b, x, ry(zf) - 0.35 - sag, zf - 0.05, 0.035, 0.05, 0.035, &emissive([5.0, 3.6, 1.6]), 0);
-    }
-    // tables + stools on the deck
-    for (k, x) in [-2.8f32, 0.0, 2.8].iter().enumerate() {
-        let tp = f.p(*x, 0.0, hd + 1.5 + (k % 2) as f32 * 0.3);
-        b.cyl(tp, tp + Vec3::Y * 0.72, 0.04, 6, &metal(pal::IRON), false);
-        b.lathe(tp + Vec3::Y * 0.72, Vec3::Y, &[(0.0, 0.0), (0.42, 0.0), (0.42, 0.04), (0.0, 0.04)], 12, &wood([0.6, 0.47, 0.33]), false, false);
-        for s in 0..3 {
-            let a = s as f32 / 3.0 * TAU + k as f32;
-            let sp = tp + Vec3::new(a.cos(), 0.0, a.sin()) * 0.75;
-            b.cyl(sp, sp + Vec3::Y * 0.45, 0.025, 4, &metal(pal::IRON), false);
-            b.lathe(sp + Vec3::Y * 0.45, Vec3::Y, &[(0.0, 0.0), (0.18, 0.0), (0.18, 0.05), (0.0, 0.05)], 8, &wood([0.6, 0.47, 0.33]), false, false);
-        }
-    }
-    // steps down to the sand
-    let sp_ = f.p(-0.5, 0.0, hd + deck_d + 0.6);
-    let drop = y0 - lay.h(sp_.x, sp_.z);
-    let n = ((drop / 0.19).ceil() as i32).clamp(1, 12);
-    for k in 0..n {
-        let top = -0.2 - drop / n as f32 * k as f32 + 0.2 - drop / n as f32;
-        f.bmm(b, Vec3::new(-1.2, -drop - 0.3, hd + deck_d + 0.28 * k as f32), Vec3::new(0.2, top, hd + deck_d + 0.28 * (k + 1) as f32), &deck, 0);
-    }
-    // boards leaning against the side wall
-    let cols: [[f32; 3]; 8] = [[0.9, 0.9, 0.85], [0.05, 0.35, 0.7], [0.85, 0.2, 0.05], [0.95, 0.75, 0.1], [0.1, 0.6, 0.5], [0.75, 0.1, 0.3], [0.2, 0.2, 0.25], [0.5, 0.8, 0.85]];
-    for k in 0..3 {
-        let z = -1.5 + k as f32 * 0.75 + 0.5;
-        let fb = f.p(-hw - 0.35, 0.0, z);
-        let top = f.p(-hw - 0.05, 2.2, z + 0.15);
-        let base = Vec3::new(fb.x, fb.y, fb.z);
-        let c = (base + top) * 0.5;
-        surfboard(b, c, top - base, -f.x + Vec3::Y * 0.1, 2.3, 0.55, cols[(k * 3 + 1) % 8], k % 2 == 0);
-    }
-    // ---- board rack beside the shack
+    // ---- board rack beside it
     let rk = f0.p(hw + 3.2, 0.0, 1.5);
-    let rg = lay.h(rk.x, rk.z);
-    let rf = Fr::new(Vec3::new(rk.x, rg, rk.z), yaw + FRAC_PI_2);
-    let tim = wood(pal::TIMBER);
-    for sx in [-1.0f32, 1.0] {
-        for sz in [-0.45f32, 0.45] {
-            rf.bx(b, sx * 1.0, 0.85, sz, 0.05, 1.15, 0.05, &tim, 1);
-        }
-    }
-    for (yy, k0) in [(0.55f32, 0usize), (1.25, 4)] {
-        for sz in [-0.45f32, 0.45] {
-            rf.bx(b, 0.0, yy, sz, 1.15, 0.04, 0.04, &tim, 0);
-        }
-        for k in 0..4 {
-            let x = -0.7 + k as f32 * 0.47;
-            surfboard(b, rf.p(x, yy + 0.08 + (k % 2) as f32 * 0.02, 0.0), rf.d(0.0, 0.0, 1.0), Vec3::Y + rf.x * 0.25, 2.1 + (k as f32) * 0.08, 0.5, cols[(k0 + k) % 8], (k + k0) % 3 == 0);
-        }
-    }
-    b.gy = f32::NEG_INFINITY;
+    crate::riviera::place(&mut b.m, &mut b.g, "beach.rack", Vec3::new(rk.x, lay.h(rk.x, rk.z), rk.z), turn + FRAC_PI_2);
     // ---- umbrellas, loungers and towels in a loose band 10..26 m inland
     let mut placed: Vec<Vec2> = Vec::new();
     let mut tries = 0;
@@ -1768,17 +1121,18 @@ fn surf_beach(b: &mut B, lay: &Layout) {
         b.umbrellas[k].push(inst);
         placed.push(p);
         // loungers beside
-        let ly = yaw_of(sea) + rng.range(-0.3, 0.3);
+        let ly = turn + rng.range(-0.3, 0.3);
         for s in [-1.0f32, 1.0] {
             if rng.f() < 0.25 {
                 continue;
             }
             let lp = p + tan * s * 0.9;
-            lounger(b, Vec3::new(lp.x, ground(lp), lp.y), ly, jitp(&mut rng, &[[0.9, 0.9, 0.85], [0.1, 0.4, 0.6], [0.85, 0.35, 0.1]], 0.05));
+            crate::riviera::lay_down(&mut b.m, "beach.lounger", rng.next_u64(), Vec3::new(lp.x, ground(lp), lp.y), lay.normal(lp.x, lp.y), ly);
         }
         if rng.f() < 0.6 {
             let tp = p + sea * 2.2 + tan * rng.range(-1.0, 1.0);
-            towel(b, lay, tp, rng.range(0.0, PI), jitp(&mut rng, &[[0.85, 0.1, 0.15], [0.1, 0.5, 0.8], [0.95, 0.8, 0.1], [0.1, 0.7, 0.4], [0.9, 0.5, 0.7]], 0.05));
+            let at = Vec3::new(tp.x, ground(tp) + 0.01, tp.y);
+            crate::riviera::lay_down(&mut b.m, "beach.towel", rng.next_u64(), at, lay.normal(tp.x, tp.y), rng.range(0.0, PI));
         }
     }
     // ---- lifeguard tower
@@ -1787,106 +1141,16 @@ fn surf_beach(b: &mut B, lay: &Layout) {
     let lf = Fr::new(Vec3::new(lp.x, lg, lp.y), yaw);
     b.gy = lg;
     b.st.foundations.push(([(-1.3f32, -1.3f32), (1.3, -1.3), (1.3, 1.3), (-1.3, 1.3)].iter().map(|(x, z)| v2(lf.p(*x, 0.0, *z))).collect(), lg - 0.8));
-    let white = painted([0.85, 0.85, 0.82]);
-    let redp = painted([0.75, 0.1, 0.06]);
-    let ph = 2.6;
-    for (x, z) in [(-1.2f32, -1.2f32), (1.2, -1.2), (1.2, 1.2), (-1.2, 1.2)] {
-        let p = lf.p(x, 0.0, z);
-        let g = lay.h(p.x, p.z);
-        b.beam(Vec3::new(p.x, g - 0.8, p.z), lf.p(x * 0.92, ph, z * 0.92), 0.16, 0.16, &white);
-    }
-    for sx in [-1.0f32, 1.0] {
-        b.beam(lf.p(sx * 1.15, 0.3, -1.15), lf.p(sx * 1.0, ph - 0.2, 1.0), 0.06, 0.1, &white);
-        b.beam(lf.p(-1.15, 0.3, sx * 1.15), lf.p(1.0, ph - 0.2, sx * 1.0), 0.06, 0.1, &white);
-    }
-    lf.bmm(b, Vec3::new(-1.4, ph, -1.4), Vec3::new(1.4, ph + 0.15, 2.0), &wood([0.55, 0.45, 0.35]), 0);
-    // cabin
-    lf.bmm(b, Vec3::new(-1.3, ph + 0.15, -1.3), Vec3::new(1.3, ph + 1.1, -1.2), &redp, 0);
-    for sx in [-1.0f32, 1.0] {
-        lf.bmm(b, Vec3::new(sx * 1.3 - 0.05, ph + 0.15, -1.3), Vec3::new(sx * 1.3 + 0.05, ph + 1.1, 1.0), &redp, 0);
-        lf.bx(b, sx * 1.28, ph + 1.6, 1.0, 0.06, 0.55, 0.06, &white, 1);
-        lf.bx(b, sx * 1.28, ph + 1.6, -1.25, 0.06, 0.55, 0.06, &white, 1);
-    }
-    lf.bmm(b, Vec3::new(-1.3, ph + 0.15, 0.95), Vec3::new(1.3, ph + 1.1, 1.05), &redp, 0);
-    let g = Paint::new(mat::GLASS_DARK, [0.6, 0.65, 0.7]);
-    lf.bmm(b, Vec3::new(-1.25, ph + 1.1, -1.27), Vec3::new(1.25, ph + 2.1, -1.24), &g, 0);
-    lf.bmm(b, Vec3::new(-1.3, ph + 2.1, -1.3), Vec3::new(1.3, ph + 2.2, 1.05), &white, 0);
-    let rr = [lf.p(-1.6, ph + 2.45, -1.6), lf.p(1.6, ph + 2.45, -1.6), lf.p(1.6, ph + 2.2, 1.5), lf.p(-1.6, ph + 2.2, 1.5)];
-    b.quadm(rr.map(|p| p + Vec3::Y * 0.07), &redp, [1.0; 4], Some(Vec3::Y));
-    b.quadm(rr, &white, [0.5; 4], Some(-Vec3::Y));
-    // front deck railing
-    for x in [-1.35f32, 1.35] {
-        lf.bx(b, x, ph + 0.6, 1.95, 0.04, 0.45, 0.04, &white, 1);
-    }
-    lf.bx(b, 0.0, ph + 1.05, 1.95, 1.38, 0.04, 0.04, &white, 0);
-    // ramp to the sand
-    let ra = lf.p(0.0, ph + 0.15, -1.4);
-    let re = lf.p(0.0, 0.0, -5.6);
-    let rg = lay.h(re.x, re.z);
-    let re = Vec3::new(re.x, rg + 0.05, re.z);
-    let rd = (re - ra).normalize();
-    for sx in [-0.45f32, 0.45] {
-        b.beam(ra + lf.x * sx, re + lf.x * sx, 0.07, 0.18, &white);
-    }
-    let nsl = 14;
-    for k in 0..nsl {
-        let q = ra.lerp(re, (k as f32 + 0.5) / nsl as f32) + Vec3::Y * 0.1;
-        b.fbox(q, lf.x, rd.cross(lf.x).normalize() * -1.0, rd, Vec3::new(0.5, 0.025, 0.09), &wood([0.55, 0.45, 0.35]), 0, 0);
-    }
-    // flag
-    let fp = lf.p(1.45, ph + 2.2, 1.45);
-    b.cyl(fp, fp + Vec3::Y * 2.6, 0.03, 6, &white, false);
-    let ft = fp + Vec3::Y * 2.55;
-    let fl = fabric([0.85, 0.1, 0.05]).wind(0.0);
-    let fl2 = fabric([0.95, 0.8, 0.05]).wind(1.0);
-    let fx = lf.d(1.0, 0.0, 0.0);
-    let pq = [ft, ft + fx * 1.0, ft + fx * 1.0 - Vec3::Y * 0.65, ft - Vec3::Y * 0.65];
-    for (pp, hint) in [(fl, lf.z), (fl2, -lf.z)] {
-        let _ = pp;
-        b.quadm([pq[3], pq[2], pq[1], pq[0]], &fl, [1.0; 4], Some(hint));
-    }
+    let legs = [(-1.4f32, -1.4f32), (1.4, -1.4), (1.4, 1.4), (-1.4, 1.4)].map(|(x, z)| { let p = lf.p(x, 0.0, z); lay.h(p.x, p.z) });
+    let re = lf.p(0.0, 0.0, -5.8);
+    let own = [("sunk", lg - legs.into_iter().fold(lg, f32::min) + 0.8), ("ramp", (lay.h(re.x, re.z) - lg).clamp(-1.5, 1.5))];
+    crate::riviera::place_with(&mut b.m, &mut b.g, "beach.watch", &own, Vec3::new(lp.x, lg, lp.y), turn);
     // upright boards in the sand near the tower
     for k in 0..4 {
         let bp = lp + tan * (3.0 + k as f32 * 0.7) + inl * 1.5;
-        let g = ground(bp);
-        let c = Vec3::new(bp.x, g + 0.75, bp.y);
-        surfboard(b, c, Vec3::Y + Vec3::new(sea.x, 0.0, sea.y) * 0.15, Vec3::new(sea.x, 0.0, sea.y), 2.2, 0.55, cols[(k * 2 + 3) % 8], k % 2 == 1);
+        crate::riviera::prop(&mut b.m, "beach.board", &[], k as u64, Vec3::new(bp.x, ground(bp), bp.y), turn + rng.range(-0.3, 0.3));
     }
     b.gy = f32::NEG_INFINITY;
-}
-
-fn lounger(b: &mut B, p: Vec3, yaw: f32, cushion: [f32; 3]) {
-    let f = Fr::new(p, yaw);
-    let frame = wood([0.55, 0.42, 0.3]);
-    for sx in [-0.3f32, 0.3] {
-        b.beam(f.p(sx, 0.3, -0.9), f.p(sx, 0.3, 0.5), 0.05, 0.07, &frame);
-        b.beam(f.p(sx, 0.3, 0.5), f.p(sx, 0.85, 0.95), 0.05, 0.07, &frame);
-        for z in [-0.85f32, 0.45] {
-            f.bx(b, sx, 0.15, z, 0.03, 0.15, 0.03, &frame, 1);
-        }
-    }
-    f.bx(b, 0.0, 0.36, -0.2, 0.31, 0.04, 0.7, &fabric(cushion), 2);
-    let a = f.p(-0.31, 0.38, 0.5);
-    let c = f.p(0.31, 0.38, 0.5);
-    let up = (f.p(0.0, 0.88, 0.92) - f.p(0.0, 0.38, 0.5)).normalize();
-    let pa = fabric(cushion);
-    let th = (f.d(0.0, 0.0, 1.0)).cross(f.x).normalize() * 0.0;
-    let _ = th;
-    let nrm = up.cross(f.x);
-    b.quadm([a, c, c + up * 0.65, a + up * 0.65], &pa, [0.9; 4], Some(-nrm));
-    b.quadm([a, c, c + up * 0.65, a + up * 0.65], &pa, [0.6; 4], Some(nrm));
-}
-
-fn towel(b: &mut B, lay: &Layout, p: Vec2, yaw: f32, col: [f32; 3]) {
-    let n = lay.normal(p.x, p.y);
-    let f = Fr::new(Vec3::ZERO, yaw);
-    let ax = (f.x - n * f.x.dot(n)).normalize();
-    let az = ax.cross(n);
-    let c = Vec3::new(p.x, lay.h(p.x, p.y) + 0.02, p.y);
-    b.fbox(c, ax, n, az, Vec3::new(0.45, 0.012, 0.9), &fabric(col), 2, 1);
-    for s in [-0.6f32, 0.6] {
-        b.fbox(c + az * s + n * 0.003, ax, n, az, Vec3::new(0.452, 0.012, 0.08), &fabric([0.9, 0.9, 0.86]), 2, 1);
-    }
 }
 
 // ============================================================================
@@ -1936,37 +1200,27 @@ pub fn building_volumes(lay: &Layout) -> Vec<(Vec<Vec2>, f32, f32)> {
         .collect()
 }
 
-/// Walkable harbour decks for gameplay: `(a, b, half width, deck top y)`
-/// strips — the boardwalk centre line, then every pier (and pier head).
 /// Grindable edges of the quay for the skateboard
 /// (`play::world::grind_rails`): the raised coping stones along the sea
-/// edge (broken at piers and water steps, exactly as `quay` lays them) and
+/// edge (broken at piers and water steps, in the same bays as `quay` lays them) and
 /// the seat edge of each promenade bench. Each entry is a polyline (m,
 /// world) and a rail radius.
 pub fn grind_lines(lay: &Layout) -> Vec<(Vec<Vec3>, f32)> {
     let h = Harbour::new(lay);
     let y = h.deck_y;
-    let steps = h.water_steps();
-    let cop_w = 0.5;
     let mut out = Vec::new();
+    // plain bays that follow each other make one line
     let mut run: Vec<Vec3> = Vec::new();
-    let sm = h.quay_samples(1.0);
-    for w in sm.windows(2) {
-        let (s0, c0, _, n0) = w[0];
-        let (s1, c1, _, n1) = w[1];
-        if h.coping_gap((s0 + s1) * 0.5, (c0 + c1) * 0.5, &steps) {
+    for (from, long, role) in h.bays() {
+        if role != "quay.bay" {
             if run.len() >= 2 {
                 out.push((std::mem::take(&mut run), 0.1));
             }
             run.clear();
             continue;
         }
-        let a = c0 + n0 * (BW_HALF - cop_w * 0.5 + 0.04);
-        let c = c1 + n1 * (BW_HALF - cop_w * 0.5 + 0.04);
-        if run.is_empty() {
-            run.push(Vec3::new(a.x, y + 0.14, a.y));
-        }
-        run.push(Vec3::new(c.x, y + 0.14, c.y));
+        let n = long.ceil();
+        run.extend((i32::from(!run.is_empty())..=n as i32).map(|k| h.bow(from + long * k as f32 / n)).map(|(c, nn)| c + nn * (BW_HALF - 0.21)).map(|q| Vec3::new(q.x, y + 0.14, q.y)));
     }
     if run.len() >= 2 {
         out.push((run, 0.1));
@@ -1997,11 +1251,10 @@ pub fn deck_strips(lay: &Layout) -> Vec<(Vec2, Vec2, f32, f32)> {
     let line: Vec<Vec2> = (0..h.bw.len()).map(|i| h.bw[i] - h.nrm(i) * half_prom).collect();
     let mut out: Vec<(Vec2, Vec2, f32, f32)> = line.windows(2).map(|w| (w[0], w[1], BW_HALF + half_prom, y)).collect();
     for (s, dir, z0, len, head) in &h.piers {
-        let head_d = 9.0;
-        let zd1 = if *head { len - head_d } else { *len };
+        let zd1 = if *head { len - HEAD_DEEP } else { *len };
         out.push((*s + *dir * *z0, *s + *dir * zd1, PIER_HALF, y));
         if *head {
-            out.push((*s + *dir * zd1, *s + *dir * *len, 4.2, y));
+            out.push((*s + *dir * zd1, *s + *dir * *len, HEAD_HALF, y));
         }
     }
     out
@@ -2037,7 +1290,8 @@ mod tests {
             println!("plaza y {} max terrain within 9 m {}", pl.y, mx);
         }
         // the carved fountain alone is some 625,000; the clusters thin it out with distance
-        assert!(total <= 3_000_000, "triangle budget exceeded: {total}");
+        // and quay, jetties, square, white lanes and beach, stone by stone, another half million
+        assert!(total <= 3_700_000, "triangle budget exceeded: {total}");
         assert!((40..=110).contains(&st.houses), "house count {}", st.houses);
         // finite, inside the world, sane AO
         for m in std::iter::once(&c.opaque).chain(std::iter::once(&c.glass)) {

@@ -16,7 +16,7 @@ use bevy_math::{Mat3, Vec3};
 use crate::face_detail::value_noise;
 use crate::face_space::HairStrand;
 use crate::hair_edit::{Dye, HairEdit, between};
-use crate::haircut::{CutPlan, Haircut};
+use crate::haircut::{CutPlan, Haircut, Hairline};
 
 /// Ready hair styles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,8 +353,16 @@ impl HairPaint {
     /// that colour the corners of a mesh.
     #[must_use]
     pub fn over(&self, q: Vec3, skin: Vec3) -> Vec3 {
-        let (colour, hidden) = self.at(q, 0.5);
-        skin.lerp(colour, hidden)
+        let (colour, own) = self.at(q, 0.5);
+        if self.cut.as_ref().is_none_or(|c| c.hairline != Hairline::LinedUp) {
+            return skin.lerp(colour, own);
+        }
+        // Nothing hangs over this line, and the corners lie half a centimetre apart:
+        // taking all or nothing, they make teeth of it. Well inside it no scalp shows.
+        let ways = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
+        let around = (own + ways.iter().map(|d| self.at(q + *d * 0.6, 0.5).1).sum::<f32>()) / 7.0;
+        let hidden = own + (around - own) * above_hairline(q).1 * (1.0 - smooth01((q.x.abs() - 5.5) / 1.5));
+        skin.lerp(colour, hidden.max(own * smooth01((own - 0.65) / 0.25)))
     }
 }
 

@@ -100,6 +100,23 @@ fn measure(path: &Path, out: &Path) -> Result<(), String> {
             s.name, s.swing, s.swing_off, -s.late, s.late_off
         );
     }
+    if let Some(w) = &all.wave {
+        for p in &w.pieces {
+            println!(
+                "  {:<14} at {:.2} points {:.1}° up, {:.1}° down, ±{:.1}, {:.3} ±{:.3} of a beat ahead of the tail",
+                p.name, p.at, p.up, -p.down, p.off, -p.late, p.late_off
+            );
+        }
+        println!(
+            "  turned out of the picture by {:.0}°, {:.0}°, {:.0}° ±{:.0}; lengths off by {:.1}% of the body; bend {:?}",
+            w.slant[0],
+            w.slant[1],
+            w.slant[2],
+            w.slant_off,
+            100.0 * w.miss,
+            w.bend
+        );
+    }
     for (n, spot) in &all.next {
         println!("  worth marking next: picture {n}, {spot}");
     }
