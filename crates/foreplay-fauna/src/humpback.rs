@@ -134,7 +134,7 @@ pub static HUMPBACK: Rorqual = Rorqual {
             rises: true,
         },
     ],
-    ways: [&water::BLUE_WHALE_CALF, &water::BLUE_WHALE_CALF],
+    ways: [&water::HUMPBACK, &water::BLUE_WHALE_CALF],
 };
 
 /// A knob as big as a fist wherever one stiff hair grows: where along a row

@@ -104,6 +104,10 @@ pub struct Way {
     pub arch: [Wave; 3],
     pub neck: [Wave; 3],
     pub head: [Wave; 3],
+    /// How far each bone of the left front and the left hind leg leans from
+    /// straight down, its lower end ahead, in radians: as the foot lands and
+    /// in the middle of its stance. Papers that film limbs give these.
+    pub bones: [[[f32; 2]; 4]; 2],
 }
 
 /// Measures one stride that loops. `None` if a foot never leaves the ground.
@@ -174,6 +178,15 @@ pub fn way(t: &Take, b: &Beast) -> Option<Way> {
         arch: loops(&|i| ribs(i) - rump(i)),
         neck: loops(&steep(*b.neck.first()?, b.head)),
         head: loops(&nod(b.head)),
+        bones: [0, 2].map(|l| {
+            std::array::from_fn(|k| {
+                [0, stand[l].1 / 2].map(|later| {
+                    let p = &g[(stand[l].0 + later) % n].pos;
+                    let d = p[b.legs[l][k + 1]] - p[b.legs[l][k]];
+                    d.dot(ahead).atan2(-d.y)
+                })
+            })
+        }),
     })
 }
 
@@ -250,6 +263,9 @@ pub fn study(folder: &Path) -> Result<(), String> {
                 println!("  feet land {:.2?}, stand {:.2?}, lift {:.2?}", w.lands, w.duty, w.lift);
                 for (what, v) in [("body", w.bob), ("pitch", w.pitch), ("back", w.arch), ("neck", w.neck), ("head", w.head)] {
                     println!("  {what:5} {}", v.map(|w| format!("{:.3} at {:.2}", w.size, w.when)).join(", "));
+                }
+                for (what, v) in ["front", "hind"].iter().zip(w.bones) {
+                    println!("  {what} bones lean as it lands and stands: {}", v.map(|[a, b]| format!("{:.0} {:.0}", a.to_degrees(), b.to_degrees())).join(", "));
                 }
                 // A leap throws the whole body; the share is for going along.
                 if w.pitch[0].size < 0.07 {
