@@ -1,6 +1,7 @@
 //! The bare shape of an animal's head in plain grey, without coat or colour, to
-//! judge its bones by: `clay OUT.png NAME [cell]`. From the side, from the
-//! front, three quarters and from above, each without perspective. It prints
+//! judge its bones by: `clay OUT.png NAME [cell [body]]`. From the side, from the
+//! front, three quarters and from above, each without perspective; with one more
+//! word after the cell, the whole animal. It prints
 //! where the nose, the eye and the ear lie in the side view, in pixels.
 
 use bevy_math::{Vec3, vec3};
@@ -24,6 +25,13 @@ fn main() {
         "bobcat" => Plan::bobcat(1),
         "lynx" => Plan::lynx(1),
         "bear" => Plan::bear(1),
+        "cow" => Plan::cow_of(1, foreplay_fauna::Breed::Holstein),
+        "boar" => Plan::boar(1),
+        "bison" => Plan::bison(1),
+        "buffalo" => Plan::buffalo(1),
+        "pig" => Plan::pig_of(1, foreplay_fauna::Sty::LargeWhite),
+        "calf" => Plan::calf(1, foreplay_fauna::Breed::Holstein),
+        "bull" => Plan::bull(1, foreplay_fauna::Breed::Hereford),
         "deer" => Plan::deer(1),
         "horse" => Plan::horse(1),
         "zebra" => Plan::zebra(1),
@@ -39,8 +47,21 @@ fn main() {
     let long = head.head.distance(head.tail);
     let body = plan.grow(if cell > 0.0 { cell } else { long / 130.0 });
     measure(&plan, &body);
-    let mid = head.head.lerp(head.tail, 0.42);
-    let scale = WIDE as f32 / (1.45 * long);
+    // With a fourth word, the whole animal.
+    let whole = all.len() > 4;
+    let (mid, scale) = if whole {
+        let far = plan.bones[8].tail.z;
+        let across = head.tail.z - far;
+        (
+            vec3(0.0, 0.5 * plan.shoulder(), 0.5 * (head.tail.z + far)),
+            WIDE as f32 / (1.12 * across),
+        )
+    } else {
+        (
+            head.head.lerp(head.tail, 0.42),
+            WIDE as f32 / (1.45 * long),
+        )
+    };
     let views = [
         ("side", vec3(1.0, 0.0, 0.0)),
         ("front", vec3(0.0, 0.0, 1.0)),

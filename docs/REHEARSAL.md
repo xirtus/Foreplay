@@ -154,7 +154,15 @@ shortening the bone inside the body takes. The folder needs one idle to measure 
 
 From a horse's walk, trot, canter and gallop: the upper bone takes 0.54 of the lean and 0.70 of the shortening in
 front, 0.46 and 0.43 behind, and that explains all four gaits to 2 to 3 degrees. `Walker` in `foreplay-fauna` moves
-every animal by it. It knows Auto-Rig Pro joint names; add another skeleton in `Beast::of`.
+every animal by it. It knows the joint names of Auto-Rig Pro and of 3ds Max's Biped; add another skeleton in
+`Beast::of`. It also prints how each leg bone leans as the foot lands and in the middle of its stance, which is what
+papers on filmed animals give.
+
+`cargo run --release -p foreplay-rehearsal -- FOLDER --swimmers` measures whatever swims: beats a second, up and down
+or from side to side, and for each joint from snout to tail how far it swings (in body lengths) and how much later than
+the tail tip (in parts of a beat). Hold that against a measured animal before you believe a clip.
+
+An Unreal creature needs its skeleton (`..._Skeleton.uasset`) in the folder of its moves or in one beside it.
 
 ## How well it works
 

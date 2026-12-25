@@ -16,7 +16,7 @@
 //! turned to meet the water at a working angle.
 //!
 //! Measured, unless a constant says "a guess":
-//! * bottlenose dolphin, orca: beats, swing, pitch of the flukes, Strouhal
+//! * bottlenose dolphin, orca, beluga: beats, swing, pitch of the flukes, Strouhal
 //!   number: Fish 1993 (doi 10.1242/jeb.185.1.179), Fish 1998 (doi
 //!   10.1242/jeb.201.20.2867), Rohr and Fish 2004 (doi 10.1242/jeb.00948);
 //!   what snout, flipper and peduncle do: Fish, Peacock and Rohr 2003 (doi
@@ -24,6 +24,10 @@
 //! * a dolphin's sprint, 5.0 to 8.7 m/s in 0.7 s, bent 52 degrees down and 30
 //!   up: Tanaka and others 2019 (doi 10.1371/journal.pone.0210860).
 //! * blue whale: Gough and others 2021 (doi 10.1242/jeb.237586).
+//! * orca and sperm whale in the sea, 1.4 and 1.6 m/s: Sato and others 2007
+//!   (doi 10.1098/rspb.2006.0005).
+//! * humpback: Gough and others 2019 (doi 10.1242/jeb.204172).
+//! * whale shark: Cade and others 2020 (doi 10.1242/jeb.224402).
 //! * white shark: 0.4 beats a second going up slowly, up to 2.5 before a
 //!   breach at 6.5 m/s: Semmens and others 2019 (doi
 //!   10.1007/s00227-019-3542-0); 0.94 m/s for hours: Watanabe and others 2019
@@ -126,20 +130,20 @@ pub struct Oars {
     pub turns: bool,
 }
 
-/// Traced from a film of a bottlenose dolphin that swam past a reef at its
-/// ease, against the way it went. Within one kick its chest pointed 15 degrees
-/// up and 14 down, 40 degrees of a beat after the tail; the body bent 51
-/// degrees towards the belly and 27 towards the back. Chest and tail are as
-/// traced; the bend between them is shared along the back, behind its fin most.
+/// A bottlenose dolphin that swims past a reef at its ease: two kicks measured
+/// with Rushes, 41 pictures each, to 0.01 of its length, with how far it was
+/// turned away from the camera (51 to 5 degrees) taken out. Its chest points 12
+/// degrees up and 12 down, and the piece before the peduncle 32 up and 36 down.
+/// The film has the middle of the flukes; from there to their tip the line goes
+/// on as it came, which is a guess. That gives a swing of 0.28; with joints as
+/// stiff as ours it takes 0.335 to bend the body and throw the tail as far.
 const DOLPHIN_EASE: &[Mark] = &[
-    (0.0, 0.52, -110.0),
-    (0.30, 0.317, -168.0),
-    (0.42, 0.378, 164.0),
-    (0.53, 0.477, 143.0),
-    (0.63, 0.548, 118.0),
-    (0.73, 0.589, 86.0),
-    (0.82, 0.651, 52.0),
-    (0.90, 0.768, 25.0),
+    (0.0, 0.497, -39.6),
+    (0.325, 0.218, -74.9),
+    (0.563, 0.180, 165.2),
+    (0.776, 0.266, 96.4),
+    (0.902, 0.617, 28.8),
+    (0.97, 0.864, 6.0),
     (1.0, 1.0, 0.0),
 ];
 
@@ -191,19 +195,19 @@ pub const BOTTLENOSE: Way = Way {
     small: [0.0; 2],
     oars: None,
     loose: Some(Loose {
-        beats: 0.57,
-        swing: 0.354,
+        beats: 0.59,
+        swing: 0.335,
         line: DOLPHIN_EASE,
-        arch: 0.33,
+        arch: 0.38,
         again: 0.88,
     }),
 };
 
 pub const ORCA: Way = Way {
-    // Under half a length a second is a guess.
+    // At 1.4 m/s it was tagged in the sea, the rest was filmed in pools.
     beats: &[
-        vec2(0.0, 0.25),
-        vec2(0.25, 0.60),
+        vec2(0.0, 0.15),
+        vec2(0.25, 0.43),
         vec2(0.7, 1.32),
         vec2(2.0, 2.12),
     ],
@@ -213,10 +217,10 @@ pub const ORCA: Way = Way {
     bank: 0.80,
     supple: 0.9,
     snap: 2.2,
-    // Kicks like a dolphin, slower for its length: a guess.
+    // Kicks as often as it was tagged; that it kicks like a dolphin is a guess.
     loose: Some(Loose {
-        beats: 0.34,
-        swing: 0.30,
+        beats: 0.43,
+        swing: 0.285,
         line: DOLPHIN_EASE,
         arch: 0.28,
         again: 0.90,
@@ -224,12 +228,39 @@ pub const ORCA: Way = Way {
     ..BOTTLENOSE
 };
 
-/// Its rates are a guess between the orca and the blue whale.
+/// Beats by the line through nineteen of them, 1.5 to 3.8 m/s; it swings its
+/// flukes less the faster it goes, 0.27 to 0.13 of its length, so a sprint's
+/// swing is a guess. So is its kick at ease.
+pub const BELUGA: Way = Way {
+    beats: &[
+        vec2(0.0, 0.18),
+        vec2(0.2, 0.43),
+        vec2(0.4, 0.72),
+        vec2(1.1, 1.74),
+    ],
+    strong: 2.0,
+    swing: [0.20, 0.27],
+    feather: 0.62,
+    bank: 0.55,
+    supple: 1.2,
+    snap: 2.2,
+    loose: Some(Loose {
+        beats: 0.36,
+        swing: 0.27,
+        line: DOLPHIN_EASE,
+        arch: 0.26,
+        again: 0.90,
+    }),
+    ..BOTTLENOSE
+};
+
+/// Tagged at 1.6 m/s; faster than that its rates are a guess between the orca
+/// and the blue whale.
 pub const SPERM_WHALE: Way = Way {
     beats: &[
         vec2(0.0, 0.10),
-        vec2(0.09, 0.20),
-        vec2(0.2, 0.32),
+        vec2(0.14, 0.20),
+        vec2(0.25, 0.32),
         vec2(0.6, 0.70),
     ],
     strong: 0.9,
@@ -255,6 +286,21 @@ pub const BLUE_WHALE: Way = Way {
     supple: 0.5,
     snap: 1.2,
     ..BOTTLENOSE
+};
+
+/// Tagged on its tail at 2.6 m/s: 0.25 beats a second that swing 2.6 m. The
+/// rates of a sprint are a guess.
+pub const HUMPBACK: Way = Way {
+    beats: &[
+        vec2(0.0, 0.12),
+        vec2(0.235, 0.25),
+        vec2(0.35, 0.36),
+        vec2(0.8, 0.75),
+    ],
+    strong: 0.8,
+    swing: [0.235, 0.28],
+    snap: 1.5,
+    ..BLUE_WHALE
 };
 
 /// Rates by the length rule of the same paper.
@@ -345,6 +391,22 @@ pub const REEF_SHARK: Way = Way {
     supple: 1.9,
     snap: 3.0,
     ..WHITE_SHARK
+};
+
+/// Tagged as it cruised at the surface: a beat takes 6.6 to 7.8 seconds. How
+/// it hurries is a guess, and so is its midline, a reef shark's.
+pub const WHALE_SHARK: Way = Way {
+    beats: &[
+        vec2(0.0, 0.09),
+        vec2(0.14, 0.14),
+        vec2(0.30, 0.26),
+        vec2(0.8, 0.70),
+    ],
+    strong: 0.8,
+    bank: 0.3,
+    supple: 1.0,
+    snap: 1.4,
+    ..REEF_SHARK
 };
 
 /// More than one wave on its body at once.

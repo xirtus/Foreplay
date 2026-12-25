@@ -74,6 +74,11 @@ fn point(s: Option<&str>) -> Option<Vec3> {
 /// Beside an animal: ahead of it a little, at so many lengths. `a-otter@0.8` looks closely
 /// at a place on it, from the snout (0) to the tail (1); `a-otter@0.8u` does so from below. `a-otter@eye` looks into its left eye, `@eyer` its right one, `@eye+` with the face, `@foot` at a bird's foot.
 fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
+    if name == "a-school" {
+        // all of the sardines, from a little below
+        let at = d.life.school(Who::Sardine)?;
+        return Some((at + Vec3::new(3.4, -0.6, 3.4), at, 50.0));
+    }
     let (name, part) = name.split_once('@').map_or((name, None), |(n, p)| (n, Some(p)));
     let who = match name {
         "a-fish" => Who::Garibaldi,

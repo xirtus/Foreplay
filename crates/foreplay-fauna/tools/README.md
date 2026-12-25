@@ -23,6 +23,11 @@ picture alone looked plausible. What worked is measuring:
    from exactly where photograph `I` was taken. Blend the two half and half: the
    nose, lids, lips, ears and markings must fall on each other. This showed in
    minutes what four rounds by eye had not.
+   For the whole animal use the view `NAME-whole`; `TURN=yaw,nod,left,right`
+   stands it still with head and ears turned as in the photograph, an eleventh
+   number in `CAMERA` is how far away the photographer stood, and `CLOUDY=1` is
+   the soft light most photographs have. Trace the outline of the photograph
+   first and count what differs: the pig went from 23 to 8 percent that way.
 9. **Ask somebody who was not told** what animal it is, before it is shown.
 
 What the wolf taught:
@@ -41,3 +46,22 @@ What the wolf taught:
   the grey under the eye with its dark line, the white cheek behind it.
 
 `DRAFT=1` makes the `portrait` example quick enough to look at every change.
+
+# Fish over photographs
+
+`lay_over.py` does the same for any fish of `src/bony`, with one side
+photograph (iNaturalist, viewed only: no photograph goes into the repository).
+
+1. `lay_over.py grid PHOTO OUT [mirror]` draws a grid to read places from. The
+   fish must look left; `mirror` turns it.
+2. Write `marks/fish/NAME.json`: where snout, eye, gill cover and the roots of
+   the fins lie. `portrait - NAME-marks 0 0` lists the names.
+3. `lay_over.py show marks/fish/NAME.json PHOTO PROGRAM OUT` finds the camera,
+   prints every miss in hundredths of the length, and draws the photograph,
+   both half and half, and ours. A piece `X Y W H` of the face shows the most.
+4. Correct the plan and go again, until there is nothing left to see. Read
+   outlines from the photograph in the plan's own measure: snout (0, 0), root of
+   the tail (1, 0).
+
+`"day": true` in the marks lights ours as on land. Silver takes its colour from
+what is round it, so compare a fish in the hand in daylight.

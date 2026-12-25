@@ -79,6 +79,9 @@ impl Hide {
             out = Vec2::NEG_X;
         }
         let mut lift = self.relief(x, q.x) * smooth(0.0, 0.012, x);
+        if let Some(folds) = plan.dress.folds {
+            lift += folds(vec2(x, q.x), a)[0] * smooth(0.0, 0.010, x);
+        }
         // Lips: round, and full.
         let c = self.corner();
         if x < c.x {
@@ -136,6 +139,7 @@ impl Hide {
         let (many, long, stout) = match self.plan.mouth.teeth {
             Teeth::Cones(many, long) => (many, long, 0.17),
             Teeth::Blades(many, long) => (many, long, 0.34),
+            Teeth::Pegs(many, long) => (many, long, 0.27),
             _ => return Vec::new(),
         };
         let c = self.corner();
@@ -148,9 +152,20 @@ impl Hide {
             for i in 0..many {
                 let own = |n: f32| hash(vec2(i as f32 * 3.1 + n, k as f32 + 0.5));
                 let t = (i as f32 + 0.5 + 0.3 * (own(4.0) - 0.5)) / many as f32;
-                let x = from + (0.86 * c.x - from) * t;
+                let to = if matches!(self.plan.mouth.teeth, Teeth::Pegs(..)) {
+                    0.52
+                } else {
+                    0.86
+                };
+                let x = from + (to * c.x - from) * t;
                 let e = self.skin(x, self.split(x), side, upper);
-                let long = long * (1.0 - 0.45 * t) * (0.7 + 0.6 * own(1.0));
+                let pegs = matches!(self.plan.mouth.teeth, Teeth::Pegs(..));
+                let own_long = if pegs {
+                    0.45 + 0.9 * own(1.0)
+                } else {
+                    0.7 + 0.6 * own(1.0)
+                };
+                let long = long * (1.0 - 0.45 * t) * own_long;
                 let down = if upper { -1.0 } else { 1.0 };
                 let root = vec3(e.x, e.y - 0.5 * long * down, e.z * 0.84);
                 let lean = vec3(0.35 * long, 0.0, -0.12 * long * side);
@@ -377,7 +392,7 @@ impl Fin {
         let spine = smooth(self.spines + 0.4, self.spines - 0.4, k);
         let between = (k - k.floor() - 0.5).abs() * 2.0;
         // Skin hangs between the tips of spines and frays between soft rays.
-        let frayed = 0.012 + 0.030 * hash(vec2(k.floor(), 7.0));
+        let frayed = 0.005 + 0.012 * hash(vec2(k.floor(), 7.0));
         let v = v * (1.0 - (1.0 - between) * (self.cut * spine + frayed * (1.0 - spine)));
         let flat = |p: Vec2| vec3(p.x, p.y, 0.0);
         let rim = trail(self.rim, u);
@@ -434,8 +449,8 @@ impl Fin {
         };
         let bend = ahead * (self.bow * long * 4.0 * v * (1.0 - v));
         let sway = self.wave.x * v * v * (u * self.wave.y + 1.6 * v).sin();
-        let thick = 0.010 * long * ray * (1.0 - 0.8 * v) * (1.0 + 0.8 * spine);
-        let joint = 0.0012 * long * ray * (v * 150.0).sin() * smooth(0.2, 0.5, v) * soft;
+        let thick = 0.0045 * long * ray * (1.0 - 0.8 * v) * (1.0 + 0.8 * spine);
+        let joint = 0.0005 * long * ray * (v * 150.0).sin() * smooth(0.2, 0.5, v) * soft;
         let out = self.out(plan, side);
         (root.lerp(tip, v) + bend + out * (sway + thick + joint), ray)
     }
@@ -489,9 +504,16 @@ impl Plan {
         let hide = Hide::new(self);
         let mut c = Clay::default();
         let (rows, across) = match near {
+            // Folds need a finer net, most of all on the head.
+            Near::Close if self.dress.folds.is_some() => (240, 72),
             Near::Close => (170usize, 44usize),
             Near::School => (44, 11),
             Near::Far => (15, 4),
+        };
+        let gather = if self.dress.folds.is_some() {
+            2.0
+        } else {
+            1.35
         };
         let taps = match near {
             Near::Close => 5usize,
@@ -502,7 +524,7 @@ impl Plan {
                 let from = hide.front(upper);
                 let spot = |k: usize| {
                     let (i, j) = (k % (across + 1), k / (across + 1));
-                    let x = from + (END - from) * (j as f32 / rows as f32).powf(1.35);
+                    let x = from + (END - from) * (j as f32 / rows as f32).powf(gather);
                     let s = hide.split(x);
                     let v = (i as f32 / across as f32).powf(1.25);
                     (
@@ -518,13 +540,17 @@ impl Plan {
                     .map(|k| {
                         let (x, a) = spot(k);
                         // A corner takes the mean of the skin about it.
-                        let (dx, da) = (0.9 / rows as f32, 0.45 / across as f32);
+                        let (mut dx, da) = (0.9 / rows as f32, 0.45 / across as f32);
+                        if self.dress.folds.is_some() {
+                            dx = 1.4 * x.max(0.0004).sqrt() / rows as f32;
+                        }
                         let mut colour = Vec3::ZERO;
                         for i in 0..taps * taps {
                             let at = |n: usize| (n as f32 + 0.5) / taps as f32 - 0.5;
-                            let t = hide.look(
+                            let t = hide.look_as(
                                 (x + dx * at(i % taps)).clamp(0.0, END),
                                 (a + da * at(i / taps)).clamp(0.0, 1.0),
+                                self.dress.folds.is_some(),
                             );
                             colour += t.0.colour;
                         }
@@ -547,11 +573,12 @@ impl Plan {
                         .map(|k| {
                             let (t, q) = ((k % 13) as f32 / 12.0, (k / 13) as f32 / 10.0);
                             let (p, colour) = hide.inner(t, q, side, upper);
-                            (self.set(p), colour)
+                            // No sky reaches in there.
+                            (self.set(p), colour * (1.0 - 0.72 * smooth(0.02, 0.45, q)))
                         })
                         .collect();
                     let to = if upper { Vec3::NEG_Y } else { Vec3::Y };
-                    c.sheet(12, 10, &grid, |_| to, [0.4, 0.0], |_| lone(0));
+                    c.sheet(12, 10, &grid, |_| to, [0.22, 0.0], |_| lone(0));
                     let white = vec3(0.70, 0.68, 0.58);
                     if hide.beak(0.0, 0.0, side, upper).is_some() {
                         let grid: Vec<(Vec3, Vec3)> = (0..17 * 9)
@@ -568,14 +595,31 @@ impl Plan {
         }
         if near == Near::Close {
             let start = c.count();
+            let pegs = matches!(self.mouth.teeth, Teeth::Pegs(..));
             for (way, thick) in hide.teeth() {
                 c.tube(
                     &way.map(|p| self.set(p)),
-                    |t| thick * self.long * (1.0 - 0.9 * t),
-                    vec3(0.62, 0.60, 0.52),
+                    |t| {
+                        thick
+                            * self.long
+                            * (1.0
+                                - if pegs {
+                                    0.42 * t + 0.3 * t * t
+                                } else {
+                                    0.9 * t
+                                })
+                    },
+                    if pegs {
+                        vec3(0.42, 0.27, 0.15)
+                    } else {
+                        vec3(0.62, 0.60, 0.52)
+                    },
                 );
             }
             c.hold(start, |_| lone(0));
+            for v in &mut c.body.vertices[start..] {
+                v.rough = 0.20;
+            }
         }
         for rod in hide.rods() {
             if near == Near::Far && rod.thick < 0.01 {

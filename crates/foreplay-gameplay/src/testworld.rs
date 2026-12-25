@@ -268,6 +268,9 @@ impl WorldQuery for CausalFieldWorld {
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
         self.base.water_at(p, t)
     }
+    fn calm_water(&self, p: Vec3, t: f32) -> Option<f32> {
+        self.base.calm_water(p, t)
+    }
     fn causal_surface_response(
         &self,
         patch: &ContactPatch,
