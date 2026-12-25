@@ -23,7 +23,7 @@ fn own_wave(p: Vec3) -> f32 {
 }
 
 /// What the skin over the net `faces` looks like. `dyed` says for a vertex how
-/// many cells lie there, how close and how warm, `mood` how wide they are drawn, and `bare`
+/// many cells lie there, how close, how warm and how thin it is, `mood` how wide they are drawn, and `bare`
 /// how much brighter than its vertices the flesh is under them.
 pub fn skin<'a>(
     all: &'a [Vertex],
@@ -31,13 +31,14 @@ pub fn skin<'a>(
     dye: &'static Skin,
     mood: Mood,
     bare: f32,
-    dyed: impl Fn(usize) -> [f32; 3] + Sync + 'a,
+    dyed: impl Fn(usize) -> [f32; 4] + Sync + 'a,
 ) -> impl Fn(usize, Vec2, Vec3) -> Matter + Sync + 'a {
     move |t, at, n| {
         let v = [0, 1, 2].map(|i| faces[3 * t + i] as usize);
         let share = [1.0 - at.x - at.y, at.x, at.y];
         let mix = |f: &dyn Fn(usize) -> Vec3| (0..3).map(|i| f(v[i]) * share[i]).sum::<Vec3>();
-        let more = mix(&|i| Vec3::from(dyed(i)));
+        let more = mix(&|i| Vec3::from_slice(&dyed(i)));
+        let thin = mix(&|i| Vec3::splat(dyed(i)[3])).x;
         let rough = mix(&|i| Vec3::splat(all[i].rough)).x;
         let mut m = Matter {
             colour: mix(&|i| all[i].colour) * (1.0 + (bare - 1.0) * more.x),
@@ -59,14 +60,18 @@ pub fn skin<'a>(
             },
         );
         m.colour *= s.through;
+        // A fin has no silver: it is a film that light shines through.
         m.film = s.film;
+        if m.film.y < 0.0 {
+            m.film.y *= 1.0 - 0.9 * thin;
+        }
         // Flesh under tension is never quite even: broad dents bend its gleam.
         let dent = |k: f32| (own_wave(q * 0.21 + k) + 0.4 * own_wave(q * 0.55 + 2.0 * k)) * 0.10;
         let dent = vec3(dent(3.0), dent(11.0), dent(23.0)) * more.x.clamp(0.4, 1.0);
         m.n = (n + s.lean + dent).normalize();
         // Some of the light goes on through the flesh.
-        m.through = m.colour * 0.39;
-        m.colour *= 0.82;
+        m.through = (m.colour * 0.39).lerp(s.through * 0.72, thin);
+        m.colour *= 0.82 - 0.57 * thin;
         m
     }
 }

@@ -307,9 +307,9 @@ impl Default for Hold {
 #[derive(Clone, Debug)]
 pub struct Squid {
     pub plan: &'static Plan,
-    /// For each vertex how many cells of dye lie over it, how close, and how
-    /// warm they are.
-    pub dyed: Vec<[f32; 3]>,
+    /// For each vertex how many cells of dye lie over it, how close, how warm
+    /// they are, and how much of a thin sheet it is there.
+    pub dyed: Vec<[f32; 4]>,
     pub body: Body,
     turns: Vec<Quat>,
 }
@@ -333,6 +333,8 @@ struct Hide {
     close: f32,
     /// See [`dye::Place`].
     warm: f32,
+    /// 1 at the hem of a fin.
+    thin: f32,
 }
 
 /// Where the brim of the mantle is, up from the mouth.
@@ -800,6 +802,7 @@ impl Plan {
             rough,
             dye: dye * (1.0 - inside),
             close,
+            thin,
             // Orange on the head and arms, yellow on the mantle, purple below.
             warm: 0.75 * smooth(BRIM, BRIM - 0.05, p.y)
                 - smooth(-0.35, -0.95, up + 0.2 * big) * body,
@@ -932,7 +935,7 @@ struct Heap {
     plan: &'static Plan,
     /// Leaves the dye to whoever draws it.
     bare: bool,
-    dyed: Vec<[f32; 3]>,
+    dyed: Vec<[f32; 4]>,
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
 }
@@ -961,12 +964,12 @@ impl Heap {
         }
         self.put(pos, colour, h.rough, held);
         if let Some(d) = self.dyed.last_mut() {
-            *d = [h.dye, h.close, h.warm];
+            *d = [h.dye, h.close, h.warm, h.thin];
         }
     }
 
     fn put(&mut self, pos: Vec3, colour: Vec3, rough: f32, held: Held) {
-        self.dyed.push([0.0, 1.0, 0.0]);
+        self.dyed.push([0.0, 1.0, 0.0, 0.0]);
         self.vertices.push(Vertex {
             pos,
             normal: Vec3::ZERO,
@@ -1616,16 +1619,29 @@ mod tests {
                 }
                 live.go(dt, go, None, hurry);
                 let now = squid.posture(&Hold::of(&live)).pose.joints;
-                assert!(now.iter().all(|(q, p)| q.is_finite() && p.distance(live.at) < 6.0 * plan.long), "{} in step {i}", plan.name);
+                assert!(
+                    now.iter()
+                        .all(|(q, p)| q.is_finite() && p.distance(live.at) < 6.0 * plan.long),
+                    "{} in step {i}",
+                    plan.name
+                );
                 if let Some((at, then)) = &last {
                     // The clubs of the tentacles go fastest: 0.99 of their length in 30 ms,
                     // at most half as fast again on the way, and slower in a bigger one.
                     let most = 50.0 * plan.reach(8).max(0.8) * dt / (plan.long / 0.15).sqrt();
                     for (k, (a, b)) in then.iter().zip(&now).enumerate() {
                         let by = ((a.1 - *at) - (b.1 - live.at)).length() / plan.long;
-                        assert!(by < most, "{}: joint {k} jumps by {by} in step {i}", plan.name);
+                        assert!(
+                            by < most,
+                            "{}: joint {k} jumps by {by} in step {i}",
+                            plan.name
+                        );
                         let turns = a.0.angle_between(b.0);
-                        assert!(turns < 0.25, "{}: joint {k} turns by {turns} in step {i}", plan.name);
+                        assert!(
+                            turns < 0.25,
+                            "{}: joint {k} turns by {turns} in step {i}",
+                            plan.name
+                        );
                     }
                 }
                 last = Some((live.at, now));
