@@ -132,7 +132,8 @@ fn socket(d: f32, m: Vec3) -> f32 {
     let top = smooth(-0.004, 0.010, e.y + 0.25 * e.x);
     d = join(d, arch.max(-e.z) + 0.004 * (1.0 - top), 0.0045);
     // The opening widens outward: the wet rim of the lower lid lies open.
-    let rim = 0.0022 + 0.0088 * (1.0 - top);
+    // Behind, the lids meet close to the ball.
+    let rim = 0.0022 + 0.0088 * (1.0 - top) * smooth(-0.017, 0.004, e.x);
     let hole = 0.8 * (s - rim * smooth(0.0002, 0.0065, out - BALL));
     d = cut(d, hole.max(-e.z), 0.0024);
     // Pink flesh lines the lids right up to the ball, and swells in the corner.
