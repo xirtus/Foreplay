@@ -353,7 +353,7 @@ impl Scene {
                     );
                     n = (n - (grad - n * grad.dot(n)) * 0.10).normalize();
                     c *= 0.94 + 0.10 * noise(p * 90.0);
-                    rough = 0.42;
+                    rough = 0.52;
                 }
                 Stuff::Wood => {
                     let q = Vec3::new(p.x * 1.1, p.y * 9.0, p.z * 9.0);

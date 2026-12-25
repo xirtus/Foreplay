@@ -9,7 +9,7 @@ use foreplay_persona::bald::{TOO_BARE, bare_scalp};
 use foreplay_persona::face_cast::{CHARACTERS, CastMember, GENNY, cast_member, cast_person};
 use foreplay_persona::face_studio::{FaceDraft, FaceStudio};
 use foreplay_persona::person_looks::hair_styles;
-use foreplay_persona::people_bridge::{people_hair, people_scalp};
+use foreplay_persona::people_bridge::{people_hair_styled, people_scalp_styled};
 use foreplay_persona::skin_near::skin_near;
 use foreplay_people::{PoseSpec, Region};
 use foreplay_people::basis::Basis;
@@ -80,10 +80,10 @@ fn nobody_in_a_game() {
         let person = cast_person(own).expect("cast");
         let skin = person.pose(&PoseSpec::rest()).expect("stands");
         // Their hair grows, and is what the paint below belongs to.
-        assert!(!people_hair(&person, &skin, 2_000).is_empty(), "{}", own.name);
+        assert!(!people_hair_styled(&person, &skin, 2_000, &looks).is_empty(), "{}", own.name);
         let mesh = person.mesh(&skin);
         let (colours, _) = skin_near(&person, &looks, &mesh).expect("skin");
-        let paint = people_scalp(&person);
+        let paint = people_scalp_styled(&person, &looks);
         for (c, &v) in colours.iter().zip(&mesh.source) {
             let q = Vec3::from(base[v as usize]) * 100.0;
             let (hair, hidden) = paint.at(q, 0.5);

@@ -47,7 +47,7 @@ Gamepad: left stick swims, right stick looks, A and B up and down, left trigger 
 left bumper reels, right bumper fends off, X digs, up on the cross is the lamp.
 
 Gold, coins and old things lie in the sand. The detector ticks faster near metal. Three pieces of a chart show where the captain's chest is.
-Blood brings sharks: from your wounds and from fish on your spear. Turtles, rays, dolphins, jellies and whales are protected.
+Blood brings sharks: from your wounds and from fish on your spear. Turtles, rays, dolphins, jellies and whales are protected. The dolphins are curious and playful, each in its own way, and now and then one leaps out of the water, sometimes with a friend right behind it.
 
 Pictures: `swell --shots DIR --dive --view game,m-side,a-turtle,s-wreck,d-reef --time 6 [--at X,Y,Z] [--aim X,Y,Z] [--hud]`.
 The kelp cove: add `--at 92,-6,56 --aim 0.4,0.05,-1`, or `--view d-kelp,a-otter,a-salmon`.

@@ -283,6 +283,34 @@ mod tests {
         assert!(bad.iter().all(|b| b.1 <= FULL_HAIR / 100), "{bad:?}");
     }
 
+    /// Everybody keeps their own cut and skin: Zuri has a close buzz cut and
+    /// deep brown skin, Selene long hair and fair skin.
+    #[test]
+    fn the_cast_keep_their_own_hair_and_skin() {
+        use crate::face_cast::{cast_member, cast_person};
+        let look = |name: &str| {
+            let c = cast_member(name).unwrap();
+            let person = cast_person(c).unwrap();
+            let one = Finished::new(&person, &c.params(), 1500).unwrap();
+            let root = |i: usize| one.hair.positions[one.fall.starts[i] as usize];
+            let long = (0..one.fall.starts.len() - 1).map(|i| root(i).distance(one.hair.positions[one.fall.starts[i + 1] as usize - 1])).fold(0.0, f32::max);
+            // On the thighs, where nobody has hair, paint or blush.
+            let rest = person.mesh(&person.pose(&PoseSpec::rest()).unwrap());
+            let thigh: Vec<Vec3> = rest.positions.iter().zip(&one.colours).filter(|(p, _)| (0.58..0.68).contains(&(p[1] / person.height_m * 1.7))).map(|(_, c)| Vec3::from(*c)).collect();
+            let skin = thigh.iter().sum::<Vec3>() / thigh.len() as f32;
+            // As dark as in Persona's own portraits.
+            use crate::face_detail::{RegionSample, SkinLook, skin_albedo};
+            let looks = c.params();
+            let tone = SkinLook { melanin: looks.melanin, seed: looks.seed, ..SkinLook::default() };
+            let own = skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone);
+            assert!((skin.element_sum() / own.element_sum() - 1.0).abs() < 0.2, "{name}: {skin} for {own}");
+            (long, skin.element_sum() / 3.0)
+        };
+        let [zuri, tunde, selene] = ["Zuri", "Tunde", "Selene"].map(look);
+        assert!(zuri.0 < 0.03 && selene.0 > 0.15, "{zuri:?} {selene:?}");
+        assert!(zuri.1 < 0.5 * selene.1 && tunde.1 < 0.5 * selene.1, "{zuri:?} {tunde:?} {selene:?}");
+    }
+
     /// With the head bowed, long hair hangs down, no strand gets longer and
     /// none goes through the head.
     #[test]
