@@ -69,7 +69,7 @@ impl Grove {
 }
 
 /// Whose eyes the picture knows, in the order of their kinds (`dive::shape::kind::EYE` and on).
-pub const EYES: [AnimalEye; 13] = [
+pub const EYES: [AnimalEye; 17] = [
     AnimalEye::SeaOtter,
     AnimalEye::Garibaldi,
     AnimalEye::Salmon,
@@ -83,6 +83,10 @@ pub const EYES: [AnimalEye; 13] = [
     AnimalEye::ReefDark,
     AnimalEye::ReefGold,
     AnimalEye::Silverside,
+    AnimalEye::Hammerhead,
+    AnimalEye::ReefShark,
+    AnimalEye::Wrasse,
+    AnimalEye::Moray,
 ];
 
 /// An animal: its bones are `bones[first..]` of the picture.
@@ -442,7 +446,7 @@ impl Look {
     /// The same for an animal.
     pub fn add_beast(&mut self, lods: &[(&[Hung], &[u32], f32)]) -> usize {
         let b = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("beast"), contents: data, usage });
-        let furry = lods.iter().any(|l| l.0.iter().any(|c| c.skin.kind > 69.0));
+        let furry = lods.iter().any(|l| l.0.iter().any(|c| (69.0..99.0).contains(&c.skin.kind)));
         let clear = lods.first().and_then(|l| l.0.first()).is_some_and(|c| (10.0..11.0).contains(&c.skin.kind));
         let radius = lods.iter().flat_map(|l| l.0).map(|c| Vec3::from(c.skin.at).length()).fold(0.0, f32::max);
         let lods = lods

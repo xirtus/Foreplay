@@ -523,6 +523,16 @@ impl Cast {
         c.next = c.next.min(now + 0.5);
     }
 
+    /// Somebody else, the player for one, takes the spot it was on its way to.
+    /// It still wants what it wanted, and looks for another place.
+    pub fn makes_way(&mut self, who: Who) {
+        self.let_go(who);
+        let c = &mut self.all[who as usize];
+        c.brain.end(End::Done, self.now);
+        c.order = STAND;
+        c.next = c.next.min(self.now + 0.5);
+    }
+
     /// Gives up its spot.
     fn let_go(&mut self, who: Who) {
         if let Some(u) = self.all[who as usize]

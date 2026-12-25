@@ -456,4 +456,71 @@ mod tests {
             assert!(tip.y < -0.95, "{bow}: hangs {tip}");
         }
     }
+
+    /// How much of the painted scalp has no hair over it, with the head turned
+    /// by `turn` from upright: the skin and the hair are laid on a sphere
+    /// round the head in cells of about a millimetre.
+    fn uncovered(name: &str, strands: usize, turns: &[Quat]) -> Vec<f32> {
+        use crate::face_cast::{cast_member, cast_person};
+        use crate::people_bridge::people_scalp_styled;
+        use foreplay_people::basis::Basis;
+        use std::collections::HashMap;
+        let c = cast_member(name).unwrap();
+        let person = cast_person(c).unwrap();
+        let one = Finished::new(&person, &c.params(), strands).unwrap();
+        let skin = person.pose(&PoseSpec::rest()).unwrap();
+        let middle = one.fall.middle;
+        let cell = |p: Vec3| ((p - middle).normalize() * 90.0).round().as_ivec3();
+        let paint = people_scalp_styled(&person, &c.params());
+        let base = &Basis::builtin().base;
+        let painted: Vec<bool> = (0..skin.len()).map(|v| paint.at(Vec3::from(base[v]) * 100.0, 0.5).1 > 0.95).collect();
+        let mut head: HashMap<_, f32> = HashMap::new();
+        for t in person.triangles().iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|&i| painted[i])) {
+            let [a, b, c] = t.map(|i| Vec3::from(skin[i]));
+            let n = (a.distance(b).max(a.distance(c)) / 0.0006).ceil().max(1.0) as usize;
+            for i in 0..=n {
+                for j in 0..=n - i {
+                    let p = a + (b - a) * (i as f32 / n as f32) + (c - a) * (j as f32 / n as f32);
+                    let far = head.entry(cell(p)).or_insert(0.0);
+                    *far = far.max(p.distance(middle));
+                }
+            }
+        }
+        turns
+            .iter()
+            .map(|&turn| {
+                let hung = one.fall.hang(&one.hair.positions, turn);
+                let hair = hung.as_ref().unwrap_or(&one.hair.positions);
+                let mut over = HashSet::new();
+                for s in one.fall.starts.windows(2) {
+                    for i in (s[0] as usize..s[1] as usize - 2).step_by(2) {
+                        let n = (hair[i].distance(hair[i + 2]) / 0.0006).ceil().max(1.0) as usize;
+                        for k in 0..=n {
+                            let x = k as f32 / n as f32;
+                            for p in [hair[i].lerp(hair[i + 2], x), hair[i + 1].lerp(hair[i + 3], x)] {
+                                let at = cell(p);
+                                if head.get(&at).is_some_and(|far| p.distance(middle) > *far) {
+                                    over.insert(at);
+                                }
+                            }
+                        }
+                    }
+                }
+                1.0 - over.len() as f32 / head.len() as f32
+            })
+            .collect()
+    }
+
+    /// Hair that hangs still covers the head.
+    #[test]
+    fn no_bare_patch_when_the_head_is_bowed() {
+        let turns = [0.0, 0.12, 0.3, 0.6, 1.1].map(Quat::from_rotation_x);
+        for name in ["Selene", "Thalia", "Cyrus"] {
+            let bare = uncovered(name, FULL_HAIR, &turns);
+            println!("{name} {bare:?}");
+            assert!(bare.iter().all(|b| *b < bare[0] + 0.005), "{name}: {bare:?}");
+            // Short sides are faded on purpose.
+            assert!(name == "Cyrus" || bare[0] < 0.04, "{name}: {bare:?}");
+        }
+    }
 }
