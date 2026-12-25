@@ -570,6 +570,10 @@ impl Flock {
         // One pass is enough: it has its feet out in front of it.
         let struck = b.at().distance(to) < tall + 0.5;
         b.prey = (!struck).then_some((prey, at));
+        if struck {
+            // It lands there and stays with what it has caught.
+            (b.meal, b.left) = (Some((prey, 75.0)), 6.0);
+        }
         struck
     }
 
@@ -802,8 +806,7 @@ impl Flock {
             Seat::Branch(_) => b.face,
             _ => b.flight.yaw,
         };
-        if let Some((prey, _)) = b.prey {
-            // It stays with what it has caught.
+        if let Some((prey, _)) = b.prey.or(b.meal.map(|(m, _)| (m, Vec2::ZERO))) {
             (b.meal, b.left) = (Some((prey, 75.0)), 1.5);
         }
         match &mut b.rest {
