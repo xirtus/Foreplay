@@ -340,7 +340,7 @@ impl Skin {
 
         // Patches of darker, greyer hair all over.
         let patch = noise(m / 21.0, self.seed + 5) + 0.6 * noise(m / 9.0, self.seed + 6);
-        blend(&mut c, vec3(0.215, 0.160, 0.110), smooth(0.05, 0.75, patch) * 0.42 * smooth(40.0, 70.0, m.z) * smooth(12.0, 26.0, brow));
+        blend(&mut c, vec3(0.215, 0.160, 0.110), smooth(0.05, 0.75, patch) * if male { 0.42 - 0.27 * smooth(52.0, 36.0, m.x) } else { 0.42 } * smooth(40.0, 70.0, m.z) * smooth(12.0, 26.0, brow));
 
         // White pads, yellower above and behind, with rows of dark dots.
         let pads = smooth(-86.0, -58.0, m.y) * smooth(58.0, 40.0, m.z);
@@ -364,7 +364,7 @@ impl Skin {
         // The beard: white, grizzled close under the lip.
         let chin = on_chin(m);
         blend(&mut c, WHITE * 1.25, chin);
-        blend(&mut c, soot * 0.6, chin_dust(if male { Cat::Lion } else { Cat::Lioness }, m, p.w) * 0.75);
+        blend(&mut c, soot * 0.6, chin_dust(if male { Cat::Lion } else { Cat::Lioness }, m, p.w) * if male { 0.48 } else { 0.75 });
         c *= 1.0 - 0.35 * chin_fold(m, 60.0);
         hair += chin * (4.0 + 13.0 * smooth(-22.0, -48.0, m.z)) * (0.8 + 0.4 * p.w);
 
@@ -399,12 +399,9 @@ impl Skin {
         let tuft = smooth(30.0, 3.0, m.x + 6.0 * some) * smooth(172.0, 200.0, m.z);
         let from = edge(m) + 0.07 * p.w + 0.07 * some + 0.16 * tuft;
         let mane = smooth(0.99, 1.25, from) * (1.0 - chin);
-        let far = smooth(-230.0, -400.0, m.y + 0.35 * m.z.min(0.0) + 24.0 * some);
         let crest = smooth(24.0, 6.0, m.x + 8.0 * some) * smooth(205.0, 232.0, m.z);
-        let gold = vec3(0.920, 0.545, 0.240).lerp(vec3(0.740, 0.510, 0.270), self.tint);
-        let lock = noise(vec3(m.x / 9.0, m.y / 30.0, m.z / 30.0), self.seed + 9);
-        let gold = gold * (1.0 + 0.25 * lock);
-        let gold = gold.lerp(BLACK * 2.0, (0.92 * far).max(0.75 * crest));
+        let far = self.mane_dark(true_mm).max(0.62 * crest);
+        let gold = self.mane_tone(true_mm, far);
         blend(&mut c, gold, mane);
         // It covers his ears from in front, but not from behind.
         let [root, tip] = f.ear.map(Vec3::from_array);

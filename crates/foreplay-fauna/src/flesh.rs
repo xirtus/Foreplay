@@ -410,6 +410,8 @@ impl Plan {
                 || self.equine() && !matches!(f.bone, bone::HEAD | bone::NAPE);
             let soft = if short { 0.42 } else if hangs { 0.35 } else { 0.22 };
             let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
+            // A thin tail would be pinched where it bends on the rump.
+            let give = if cat && f.bone == bone::TAIL { give.max(0.022 * self.skin.size) } else { give };
             let w = (-(d - least) / give).exp();
             pull[f.bone] = pull[f.bone].max(w);
             if d < on.0 {
