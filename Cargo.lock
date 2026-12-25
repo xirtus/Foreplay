@@ -1996,6 +1996,7 @@ dependencies = [
  "foreplay-export",
  "foreplay-face-studio",
  "foreplay-flora",
+ "foreplay-florist",
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-harness",
@@ -2129,6 +2130,34 @@ dependencies = [
  "naga",
  "parry3d",
  "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "foreplay-florist"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "foreplay-bouquet",
+ "foreplay-fauna",
+ "foreplay-flora",
+ "foreplay-homestead",
+ "foreplay-polyamour",
+ "foreplay-quarry",
+ "foreplay-reef",
+ "foreplay-seaflora",
+ "foreplay-soil",
+ "foreplay-terrain",
+ "foreplay-tessera-scatter",
+ "image",
+ "pollster",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]

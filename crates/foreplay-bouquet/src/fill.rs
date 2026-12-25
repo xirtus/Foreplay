@@ -97,7 +97,7 @@ impl Why {
 
 /// Find the places of a patch, before the changes by hand: see [`apply_edits`].
 ///
-/// `habits` are those of the mix, in its order. `clear` gives the metres to the nearest thing that
+/// `habits` are those of the mix, in its order, each through [`crate::Pick::placed_by`]. `clear` gives the metres to the nearest thing that
 /// is in the way, such as what an earlier patch put down, below zero inside it. With a `window`,
 /// only the places in it, and just the same ones. Picks that follow a line themselves
 /// ([`OnLine::Along`]) get no places on a line.
@@ -436,10 +436,10 @@ impl<'a> Work<'a> {
                 // its name counts and not its place in the mix, so others can come and go
                 let twin = patch.mix[..i]
                     .iter()
-                    .filter(|p| p.kind == pick.kind)
+                    .filter(|p| p.places_name() == pick.places_name())
                     .count();
                 let tag = pick
-                    .kind
+                    .places_name()
                     .bytes()
                     .fold(twin as u64 + 1, |h, b| mix(h, u64::from(b)));
                 let middle = 0.5 * (h.size[0] + h.size[1]);
@@ -809,6 +809,11 @@ impl<'a> Work<'a> {
 
     /// Which way it looks.
     fn front(&self, turn: Turn, p: Vec2, any: Vec2) -> Vec2 {
+        if let Some(deg) = self.patch.rules.facing {
+            let a = deg.to_radians();
+            // no two exactly alike
+            return Vec2::new(a.sin(), a.cos()) + 0.12 * any;
+        }
         match turn {
             Turn::Any => any,
             Turn::Downhill => {
@@ -948,7 +953,7 @@ impl<'a> Work<'a> {
                     way.normalize_or(Vec2::X).perp()
                 };
                 let front = match sort.habits.turn {
-                    Turn::ToWay => front,
+                    Turn::ToWay if self.patch.rules.facing.is_none() => front,
                     other => self.front(other, at, r.dir()),
                 };
                 let seat = Seat {

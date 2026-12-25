@@ -19,7 +19,7 @@ use foreplay_people::{Expression, FaceMuscles, MicroPulse, MicroPulseKind};
 use foreplay_persona::PersonaShapeSpace;
 use foreplay_persona::face_anthropometry::{FluctuatingAsymmetry, NaturalHairTone};
 use foreplay_persona::face_build::FaceBuild;
-use foreplay_persona::face_cast::CAST_SETS;
+use foreplay_persona::face_cast::{CAST_SETS, is_caveman_pack};
 use foreplay_persona::face_control::{ControlInfo, Group, LIMIT, Side, controls, on_midline};
 use foreplay_persona::face_instinct_bridge::{
     SomaCraftPreset, apply_craft_fallback, face_muscles_to_instinct, instinct_to_face_muscles,
@@ -299,7 +299,8 @@ impl FaceStudioPanel {
                 .height(420.0)
                 .show_ui(ui, |ui| {
                     for (set, people) in CAST_SETS.iter().rev() {
-                        ui.label(RichText::new(words(set)).small().weak());
+                        let title = if is_caveman_pack(set) { format!("Caveman pack: {}", words(set)) } else { words(set) };
+                        ui.label(RichText::new(title).small().weak());
                         for p in people.iter() {
                             ui.selectable_value(&mut who, p.name, p.name);
                         }

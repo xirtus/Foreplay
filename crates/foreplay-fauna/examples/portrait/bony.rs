@@ -99,22 +99,32 @@ struct Stand {
     /// How far its tail swings to its left, and where in its beat it is.
     swing: f32,
     beat: f32,
+    /// How it goes in curves down its whole length, if it is an eel.
+    coils: f32,
 }
 
 impl Stand {
     fn put(&self, p: Vec3) -> Vec3 {
-        // The wave runs down the spine; lengths along it stay.
-        let t = (p.x - 0.28).max(0.0);
-        let z = self.swing * (t * t * 1.5 * (self.beat + 2.6 * t).cos())
-            + 0.06 * self.swing * (0.28 - p.x).max(0.0);
-        let e = 0.01;
-        let u = (t + e).max(0.0);
-        let dz = (self.swing * (u * u * 1.5 * (self.beat + 2.6 * u).cos())
-            - self.swing * (t * t * 1.5 * (self.beat + 2.6 * t).cos()))
-            / e;
+        // The wave runs down the spine.
+        let side = |x: f32| {
+            if self.coils > 0.0 {
+                let grown = 0.045 + 0.060 * x;
+                return self.coils * grown * (self.beat + 9.5 * x).sin();
+            }
+            let t = (x - 0.28).max(0.0);
+            self.swing * (t * t * 1.5 * (self.beat + 2.6 * t).cos())
+                + 0.06 * self.swing * (0.28 - x).max(0.0)
+        };
+        let e = 0.005;
+        let z = side(p.x);
+        let dz = (side(p.x + e) - side(p.x - e)) / (2.0 * e);
         let q = vec3(
             p.x - dz * p.z / (1.0 + dz * dz).sqrt(),
-            p.y,
+            p.y + if self.coils > 0.0 {
+                0.45 * side(p.x + 0.12)
+            } else {
+                0.0
+            },
             z + p.z / (1.0 + dz * dz).sqrt(),
         );
         self.at + self.turn * (q - vec3(0.45, 0.0, 0.0)) * self.size
@@ -187,6 +197,24 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 let n = if n.dot(down) < 0.0 { -n } else { n };
                 corner(inner(u, v), n, hide.inner(u, v, side, upper).1)
             });
+        }
+    }
+    for rod in hide.rods() {
+        let start = tris.len();
+        let (rows, across) = if fine < 0.12 { (6, 5) } else { (28, 14) };
+        let sword = rod.thick > 0.01;
+        tube(
+            tris,
+            TOOTH,
+            &rod.way.map(|p| st.put(p)),
+            |t| rod.thick * st.size * (1.04 - t).max(0.0).powf(if sword { 0.85 } else { 0.7 }),
+            rows,
+            across,
+        );
+        for t in &mut tris[start..] {
+            for c in &mut t.c {
+                c.colour = rod.colour;
+            }
         }
     }
     if fine >= 0.12 {
@@ -297,7 +325,9 @@ enum Home {
 fn home(plan: &Plan) -> Home {
     match plan.name {
         "trout" | "kingsalmon" | "piranha" => Home::River,
-        "tuna" | "roosterfish" | "dorado" | "sardine" => Home::Blue,
+        "tuna" | "roosterfish" | "dorado" | "sardine" | "greenjack" | "sunfish" | "marlin" => {
+            Home::Blue
+        }
         _ => Home::Reef,
     }
 }
@@ -335,7 +365,14 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             0.20
         },
         beat: 0.0,
+        coils: 0.0,
     };
+    let coils = if plan.stroke.lag > 1.0 && me.swing > 0.0 {
+        1.0
+    } else {
+        0.0
+    };
+    let me = Stand { coils, ..me };
     build(
         &mut tris,
         &hide,
@@ -344,7 +381,15 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         opened,
     );
     if view.is_empty() || view == "school" {
-        for i in 0..if view.is_empty() { 4 } else { 26 } {
+        // A moray keeps to itself.
+        let many = if coils > 0.0 {
+            0
+        } else if view.is_empty() {
+            4
+        } else {
+            26
+        };
+        for i in 0..many {
             let r = |rng: &mut Rng| rng.next() * 2.0 - 1.0;
             let near = if view.is_empty() { 1.0 } else { 0.8 };
             let at = vec3(
@@ -360,6 +405,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
                 size: 0.9 + 0.2 * rng.next(),
                 swing: 0.22 * r(&mut rng),
                 beat: 3.0 * rng.next() + i as f32,
+                coils,
             };
             build(&mut tris, &hide, &st, 0.20 * (0.4 + 0.6 * fine), None);
         }
@@ -385,7 +431,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let low = plan.belly[8][1];
     let mid = |x: f32, y: f32| vec3(x - 0.45, y, 0.0);
     // Room for the whole of it, with its fins.
-    let (mut lo, mut hi) = (vec2(0.0, 0.0), vec2(1.0, 0.0));
+    let (mut lo, mut hi) = (vec2(-plan.dress.bill[0], 0.0), vec2(1.0, 0.0));
     for i in 0..=20 {
         let x = i as f32 / 20.0;
         lo.y = lo.y.min(plan.belly_at(x));
@@ -417,6 +463,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         ),
         "back" => (vec3(-1.0, 1.6, 1.3), mid(0.52, 0.02), 0.38),
         "tail" => (vec3(0.6, 0.3, 1.8), mid(0.98, 0.0), 0.24),
+        "" if coils > 0.0 => (vec3(-1.45, 0.95, 1.9), mid(0.40, 0.0), 0.225),
         _ => (
             vec3(-1.15, 0.18, 2.5),
             mid(heart.x - 0.03, heart.y),
