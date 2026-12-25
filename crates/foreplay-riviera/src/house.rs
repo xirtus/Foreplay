@@ -280,7 +280,7 @@ pub(crate) fn face(m: &mut PieceMesh, p: &[DVec3]) {
     face_marked(m, p, 0.3);
 }
 
-fn face_marked(m: &mut PieceMesh, p: &[DVec3], edge: f32) {
+pub(crate) fn face_marked(m: &mut PieceMesh, p: &[DVec3], edge: f32) {
     let n = (p[1] - p[0]).cross(p[p.len() - 1] - p[0]).normalize_or(DVec3::Z);
     let a = n.abs();
     let k = m.vertices.len() as u32;
@@ -312,7 +312,7 @@ fn leave(o: &[DVec2], c: DVec2, d: DVec2) -> DVec2 {
 }
 
 /// `edge` of faces that lie against another panel.
-const TOUCHES: f32 = 9.0;
+pub(crate) const TOUCHES: f32 = 9.0;
 
 /// A piece of wall from `x0, y0` to `x1, y1`, its face at z = 0, with one hole that opens a little
 /// towards the inside and has a worn edge. `ends`: its narrow sides can be seen.
@@ -492,7 +492,7 @@ fn board(m: &mut PieceMesh, lo: DVec2, hi: DVec2, z: [f64; 2]) {
 }
 
 /// A cut stone set in a wall, its face to the front.
-fn block(lo: DVec3, hi: DVec3, e: f64) -> PieceMesh {
+pub(crate) fn block(lo: DVec3, hi: DVec3, e: f64) -> PieceMesh {
     let mut m = PieceMesh::default();
     slab(&mut m, lo.truncate(), hi.truncate(), [lo.z, hi.z], e);
     m
@@ -1280,7 +1280,7 @@ fn vaults(y: &mut Yard, front: Side) {
     }
 }
 
-fn length(p: &[DVec3]) -> f64 {
+pub(crate) fn length(p: &[DVec3]) -> f64 {
     p.windows(2).map(|w| w[0].distance(w[1])).sum()
 }
 
@@ -1373,7 +1373,7 @@ fn cornice(s: &HouseSpec) -> bool {
 }
 
 /// A slab of roof with its tiles' uv: along the eave, and up the slope.
-fn roof_slab(p: &[DVec3], thick: f64) -> PieceMesh {
+pub(crate) fn roof_slab(p: &[DVec3], thick: f64) -> PieceMesh {
     let mut m = PieceMesh::default();
     let along = (p[1] - p[0]).normalize();
     let up = {
@@ -1395,24 +1395,32 @@ fn roof_slab(p: &[DVec3], thick: f64) -> PieceMesh {
 }
 
 /// Round tiles over a ridge or a hip, each lapping the one below.
-fn ridge(y: &mut Yard, a: DVec3, b: DVec3, r: f64) {
+pub(crate) fn ridge_tiles(a: DVec3, b: DVec3, r: f64, rng: &mut Rng) -> Vec<PieceMesh> {
     let l = a.distance(b);
     let e = (b - a) / l;
     let side = e.cross(DVec3::Y).normalize_or(DVec3::X);
     let up = side.cross(e);
     let n = (l / 0.36).round().max(1.0) as usize;
-    for i in 0..n {
-        let (t0, t1) = (l * i as f64 / n as f64 - 0.05, l * (i + 1) as f64 / n as f64);
-        let k = 6;
-        let arc = |t: f64, r: f64, lift: f64| (0..=k).map(|j| PI * f64::from(j) / f64::from(k)).map(|w| a + e * t + side * (w.cos() * r) + up * (w.sin() * r * 0.8 + lift)).collect::<Vec<_>>();
-        let wob = y.r.pm(0.006);
-        let (lo, hi) = (arc(t0, r * 1.06, 0.018 + wob), arc(t1, r * 0.92, wob));
-        let mut m = PieceMesh::default();
-        for j in 0..k as usize {
-            face(&mut m, &[hi[j], hi[j + 1], lo[j + 1], lo[j]]);
-            let d = up * 0.022;
-            face(&mut m, &[lo[j], lo[j + 1], lo[j + 1] - d, lo[j] - d]);
-        }
+    (0..n)
+        .map(|i| {
+            let (t0, t1) = (l * i as f64 / n as f64 - 0.05, l * (i + 1) as f64 / n as f64);
+            let k = 6;
+            let arc = |t: f64, r: f64, lift: f64| (0..=k).map(|j| PI * f64::from(j) / f64::from(k)).map(|w| a + e * t + side * (w.cos() * r) + up * (w.sin() * r * 0.8 + lift)).collect::<Vec<_>>();
+            let wob = rng.pm(0.006);
+            let (lo, hi) = (arc(t0, r * 1.06, 0.018 + wob), arc(t1, r * 0.92, wob));
+            let mut m = PieceMesh::default();
+            for j in 0..k as usize {
+                face(&mut m, &[hi[j], hi[j + 1], lo[j + 1], lo[j]]);
+                let d = up * 0.022;
+                face(&mut m, &[lo[j], lo[j + 1], lo[j + 1] - d, lo[j] - d]);
+            }
+            m
+        })
+        .collect()
+}
+
+fn ridge(y: &mut Yard, a: DVec3, b: DVec3, r: f64) {
+    for m in ridge_tiles(a, b, r, &mut y.r) {
         y.m.tint = 0.5 + y.r.pm(0.4) as f32;
         y.m.once(m, Stuff::Terracotta);
     }

@@ -17,6 +17,7 @@
       }
     }
   },
+  "town.church": { "seed": 1, "pick": { "kind": "riviera.church" } },
   "town.house": { "seed": 0, "pick": { "kind": "riviera.house", "settings": { "style": { "choice": "hill" } } } },
   "harbour.house": { "seed": 0, "pick": { "kind": "riviera.house", "settings": { "style": { "choice": "harbour" } } } },
   "harbour.arcade": { "seed": 0, "pick": { "kind": "riviera.house", "settings": { "style": { "choice": "arcade" } } } },

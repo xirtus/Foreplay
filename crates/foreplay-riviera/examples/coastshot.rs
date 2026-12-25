@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
 //!
-//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
 
 use bevy_math::{DVec3, Vec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_riviera::bake::{Tree, bake};
+use foreplay_riviera::chapel::{BLUE, ChapelSpec, chapel};
+use foreplay_riviera::church::{ChurchSpec, church};
 use foreplay_riviera::house::{HouseSpec, Style, house};
 use foreplay_riviera::{Fountain, FountainSpec, fountain};
 use rayon::prelude::*;
 
 fn color(s: Stuff, tint: f32, paint: &foreplay_riviera::house::Paints) -> (Vec3, f32) {
     match s {
+        Stuff::Stucco if tint == BLUE => (Vec3::new(0.03, 0.13, 0.42), 0.04),
+        Stuff::Stucco if tint == 1.0 => (Vec3::new(0.82, 0.83, 0.82), 0.02),
         Stuff::Stucco => (Vec3::from(if tint > 0.5 { paint.pale } else { paint.wall }), 0.02),
         Stuff::PaintedWood => (Vec3::from(if tint < 0.25 { paint.shutter } else if tint < 0.55 { paint.door } else { paint.frame }), 0.15),
         Stuff::Glass => (Vec3::new(0.02, 0.03, 0.04), 0.9),
@@ -28,6 +32,8 @@ fn color(s: Stuff, tint: f32, paint: &foreplay_riviera::house::Paints) -> (Vec3,
         }
         Stuff::Bronze => (Vec3::new(0.10, 0.16, 0.12), 0.35),
         Stuff::Lead => (Vec3::new(0.16, 0.17, 0.18), 0.3),
+        Stuff::Slate => (Vec3::new(0.15, 0.20, 0.165), 0.06),
+        Stuff::StainedGlass => (Vec3::new(0.03, 0.06, 0.09), 0.9),
         Stuff::Travertine => (Vec3::new(0.36, 0.31, 0.25), 0.03),
         Stuff::Mortar => (Vec3::new(0.35, 0.33, 0.29), 0.02),
         _ => (Vec3::new(0.56, 0.49, 0.39), 0.05),
@@ -64,6 +70,7 @@ fn main() {
     let what = get("--what").unwrap_or_else(|| "harbour".into());
     let seed: u64 = get("--seed").map_or(1, |s| s.parse().unwrap());
     let plot = list("--plot", [7.0, 8.0, 3.0]);
+    let holy = std::cell::RefCell::new(None);
     let built = std::cell::RefCell::new(None);
     let grow = |style| {
         let s = HouseSpec::new(style, f64::from(plot[0]), f64::from(plot[1]), plot[2] as u32, seed);
@@ -77,12 +84,18 @@ fn main() {
     let f = match what.as_str() {
         "town" => fountain(&FountainSpec::hill_town()),
         "harbour" => fountain(&FountainSpec::harbour()),
+        "church" | "chapel" | "whitechapel" => {
+            let c = if what == "church" { church(&ChurchSpec::default()) } else { chapel(&ChapelSpec::new(what == "whitechapel")) };
+            let model = c.model.clone();
+            holy.replace(Some(c));
+            Fountain { model, ..Fountain::default() }
+        }
         "hill" => grow(Style::Hill),
         "front" => grow(Style::Harbour),
         "arcade" => grow(Style::Arcade),
         _ => grow(Style::White),
     };
-    let b = if let Some(h) = &built.take() { h.baked() } else { bake(&f.model, 1.2) };
+    let b = if let Some(c) = &holy.take() { c.baked() } else if let Some(h) = &built.take() { h.baked() } else { bake(&f.model, 1.2) };
     let paint = foreplay_riviera::house::paints(if what == "white" { Style::White } else { Style::Harbour }, seed);
     println!("{} pieces, {} triangles, {:.1} s", f.model.pieces.len(), b.indices.len() / 3, t.elapsed().as_secs_f32());
     if get("--count").is_some() {
@@ -92,6 +105,16 @@ fn main() {
             *by.entry(format!("{:?} {:.1}", p.stuff, if p.stuff == Stuff::Terracotta { 0.0 } else { p.tint })).or_insert(0usize) += 1;
         }
         println!("{by:?}");
+        // what costs most: by shape, how often it stands and its size
+        let mut n = vec![0usize; f.model.shapes.len()];
+        f.model.pieces.iter().for_each(|p| n[p.shape as usize] += 1);
+        let mut all: Vec<(usize, usize, String)> = f.model.shapes.iter().zip(&n).map(|(s, n)| {
+            let t = s.lods[0].mesh.indices.len() / 3;
+            (t * n, *n, format!("{t} {:?} {:.2}", s.stuff, s.hi - s.lo))
+        }).collect();
+        all.sort_by(|a, b| b.cmp(a));
+        println!("one-offs {}", all.iter().filter(|a| a.1 == 1).map(|a| a.0).sum::<usize>());
+        all.iter().take(24).for_each(|a| println!("{} x{} {}", a.0, a.1, a.2));
         return;
     }
     let tree = Tree::new(b.triangles());

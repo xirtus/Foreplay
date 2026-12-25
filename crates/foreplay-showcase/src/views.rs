@@ -380,6 +380,11 @@ fn town_closeups(lay: &Layout, out: &mut Vec<View>) {
     out.push(v("19_town_plaza", eye, edge + d * 8.0 + Vec3::new(0.0, 4.0, 0.0), 72.0, edge, 90.0));
     let eye = t + d * 9.5 + Vec3::new(0.0, 1.7, 0.0);
     out.push(v("37_town_fountain", eye, t + Vec3::new(0.0, 1.6, 0.0), 60.0, t, 60.0));
+    let (c, yaw) = (lay.town.church, lay.town.church_yaw);
+    let (f, r) = (Vec3::new(yaw.sin(), 0.0, yaw.cos()), Vec3::new(yaw.cos(), 0.0, -yaw.sin()));
+    let at = Vec3::new(c.x, t.y, c.z);
+    out.push(v("38_town_church", at + f * 31.0 - r * 11.0 + Vec3::Y * 2.4, at + r * 2.0 + Vec3::Y * 12.5, 68.0, at, 90.0));
+    out.push(v("39_church_door", at + f * 19.0 + r * 3.5 + Vec3::Y * 1.75, at + f * 9.7 + Vec3::Y * 4.6, 62.0, at, 60.0));
 }
 
 /// Ground foliage close-ups picked from the cover rules (`grassfield`): a

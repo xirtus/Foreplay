@@ -2,6 +2,7 @@
 //! The harbour set on the shelf of `foreplay_bouquet`. A level names a card and its settings; a
 //! better builder behind the same card changes every place that uses it.
 
+use crate::church::{ChurchSpec, church};
 use crate::sculpt::Relief;
 use crate::house::{HouseSpec, Roof, Stair, Style, Trim, house};
 use crate::{BuildingModel, Carrier, FountainSpec, Stuff, fountain};
@@ -12,6 +13,7 @@ use std::sync::Arc;
 pub fn stock(shelf: &mut Shelf) {
     shelf.add(FountainKind::new());
     shelf.add(HouseKind::new());
+    shelf.add(ChurchKind::new());
 }
 
 /// The usual linear colour of a stuff, for tools that paint pieces plainly.
@@ -23,6 +25,8 @@ pub fn plain_colour(s: Stuff, tint: f32) -> [f32; 3] {
             GLAZE[((tint * 4.0) as usize).min(3)]
         }
         Stuff::Bronze => [0.12, 0.20, 0.15],
+        Stuff::Slate => [0.17, 0.225, 0.185],
+        Stuff::StainedGlass => [0.03, 0.06, 0.09],
         Stuff::Lead => [0.17, 0.18, 0.19],
         Stuff::Travertine => [0.36, 0.31, 0.25],
         Stuff::Stucco => if tint > 0.5 { [0.70, 0.64, 0.53] } else { [0.62, 0.42, 0.24] },
@@ -242,10 +246,59 @@ impl Kind for HouseKind {
     }
 }
 
+/// The banded church; `native` is a [`Church`](crate::church::Church).
+struct ChurchKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl ChurchKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::switch("tower", "Bell tower", "a tall tower with bells beside it", true).front(),
+            Setting::dial("tower_h", "Tower height", "up to the tip of its tiled spire", [27.0, 44.0], 33.4, "m").front(),
+            Setting::switch("dome", "Dome", "a tiled dome where the arms cross", true).front(),
+            Setting::switch("bands", "Green bands", "thin courses of green stone between the pale ones", true).front(),
+            Setting::count("petals", "Rose window", "how many petals it has", [6, 16], 12),
+            Setting::dial("sunk", "Footing", "how far its walls go down under the ground", [0.1, 8.0], 0.8, "m"),
+        ];
+        let card = Card { id: "riviera.church".into(), name: "Banded church".into(), family: Family::Buildings, words: "church cathedral dome bell tower campanile rose window stone tiles italy town square".into() };
+        Self { card, settings }
+    }
+}
+
+impl Kind for ChurchKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 24.0], spacing: 34.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 850, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let c = church(&ChurchSpec {
+            sunk: of("sunk"),
+            bands: s.on(&self.settings, "bands"),
+            dome: s.on(&self.settings, "dome"),
+            tower: s.on(&self.settings, "tower"),
+            petals: of("petals") as u32,
+            tower_h: of("tower_h"),
+            seed: ask.seed,
+        });
+        let mut grown = Grown::of(parts(&c.model), 16.0);
+        grown.native = Some(Arc::new(c));
+        Ok(grown)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Fountain, house::House};
+    use crate::{Fountain, church::Church, house::House};
     use foreplay_bouquet::{SettingKind, Value};
 
     #[test]
@@ -269,7 +322,7 @@ mod tests {
                 let g = k.grow(&Ask::new(&s, 5)).unwrap();
                 assert!(g.foot > 0.5 && g.height > 1.0 && g.reach.is_finite());
                 let native = g.native.unwrap();
-                let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).unwrap();
+                let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).or_else(|| native.downcast_ref::<Church>().map(|c| &c.model)).unwrap();
                 assert!(model.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())));
             }
         }

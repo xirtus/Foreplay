@@ -9,6 +9,7 @@ use crate::mesh::{Mesh, Paint, mat};
 use bevy_math::{Mat4, Vec2, Vec3};
 use foreplay_bouquet::{Ask, Grown, Pick, Shelf, Value};
 use foreplay_riviera::bake::{Baked, bake};
+use foreplay_riviera::church::Church;
 use foreplay_riviera::house::House;
 use foreplay_riviera::kinds::plain_colour;
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
@@ -41,6 +42,8 @@ pub struct Ready {
     pub solid: Mesh,
     /// Water, for the transparent pass.
     pub water: Mesh,
+    /// Planes of tiled roof.
+    pub roofs: Vec<Vec<Vec3>>,
     /// Radius of the ground it takes.
     pub foot: f32,
 }
@@ -65,6 +68,9 @@ pub fn ready(role: &str) -> Arc<Ready> {
     out
 }
 
+/// Tiles of what is no house.
+const TILE: [f32; 3] = [0.95, 0.88, 0.82];
+
 /// Puts a role at a place, its front turned by `yaw` about the vertical.
 pub fn place(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32) -> f32 {
     let r = ready(role);
@@ -78,6 +84,10 @@ pub fn place(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32)
         }
     }
     water.append(&r.water, xf);
+    for r in &r.roofs {
+        let line: Vec<Vec3> = r.iter().map(|p| xf.transform_point3(*p)).collect();
+        crate::rooftile::record(&line, TILE);
+    }
     r.foot
 }
 
@@ -85,20 +95,30 @@ fn dress(g: &Grown) -> Ready {
     let mut out = Ready { foot: g.foot, ..Ready::default() };
     let Some(native) = &g.native else { return out };
     if let Some(f) = native.downcast_ref::<Fountain>() {
-        out.solid = solid(&f.model);
+        out.solid = solid(bake(&f.model, SHADE_REACH));
         pour(&mut out.water, f);
     } else if let Some(m) = native.downcast_ref::<BuildingModel>() {
-        out.solid = solid(m);
+        out.solid = solid(bake(m, SHADE_REACH));
+    } else if let Some(c) = native.downcast_ref::<Church>() {
+        out.solid = solid(c.baked());
+        out.roofs = c.roofs.iter().map(|r| r.iter().map(|p| p.as_vec3()).collect()).collect();
     }
     out
 }
 
-fn solid(m: &BuildingModel) -> Mesh {
-    let b = bake(m, SHADE_REACH);
+fn solid(b: Baked) -> Mesh {
     let mut out = Mesh::new();
     for p in &b.points {
         let c = plain_colour(p.stuff, p.tint);
+        // slabs of roof have no tint, ridge tiles do
+        if p.stuff == Stuff::Terracotta && p.tint == 0.0 {
+            let (rgb, mat) = if p.normal.y > 0.3 { (TILE, mat::ROOF_TILE) } else { ([0.5, 0.42, 0.34], mat::WOOD_PLANK) };
+            out.vertex(p.pos, p.normal, p.uv, &Paint { color: [rgb[0], rgb[1], rgb[2], 1.0], mat, aux: 0.0, wind: 0.0, ao: p.open });
+            continue;
+        }
         let (mat, aux) = match p.stuff {
+            Stuff::Glass | Stuff::StainedGlass => (mat::GLASS_DARK, 0.0),
+            Stuff::Dark => (mat::IRON, 0.0),
             Stuff::GlazedTile => (mat::GLOSS_PAINT, 0.0),
             Stuff::Bronze | Stuff::Verdigris => (mat::COPPER, 0.72),
             Stuff::Lead | Stuff::Steel | Stuff::Zinc => (mat::METAL, 0.0),
@@ -295,7 +315,7 @@ mod tests {
 
     #[test]
     fn every_role_grows_from_the_shelf() {
-        for role in ROLES.keys().filter(|r| r.ends_with("fountain")) {
+        for role in ROLES.keys().filter(|r| !r.starts_with("white.") && !r.ends_with("house") && !r.ends_with("arcade")) {
             let r = ready(role);
             assert!(r.foot > 0.2 && r.solid.triangle_count() > 100, "{role}");
             let known = &SHELF.get(&ROLES[role].pick.kind).unwrap().settings();
