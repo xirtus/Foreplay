@@ -2630,6 +2630,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-powder"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-snow",
+]
+
+[[package]]
 name = "foreplay-quarry"
 version = "1.1.0"
 dependencies = [

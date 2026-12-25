@@ -552,9 +552,26 @@ let pose = mover.pose(0.0); // in the world already
 
 The player and the passers-by of the showcase walk like this. The player minds their feet less in a
 talk, looking elsewhere (the camera points another way than they run), at a run or upset, and never trips in a fight (`Animator::wits`); the
-shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
-the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
+shares are guesses. It moves the body only: the avatar goes on where the player steers it, unless they
+fall (next part). Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
 `cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
+
+### Falling, and getting up again (`fall.rs`)
+
+With `Reflex::may_fall` a trip can end on the ground. How often follows the study of older people tripped on
+purpose (Pavol and others 2002): the faster they walk and the straighter down the caught foot goes, the likelier.
+That somebody fresh has to be a good deal faster is a guess.
+
+Hands go out after 0.12 s, elbows give as measured in released falls, knees and hands stay where they meet the
+real ground, also over a kerb or on a slope, and the body is solved between them. Getting up is timed on a
+recording (CMU motion capture 140_01, free for any use; the data was obtained from mocap.cs.cmu.edu, created
+with funding from NSF EIA-0196217).
+
+* A game that allows it must wait: while `Reflex::lies()` (or `Mover::lies()`) gives a place and a heading, hold
+  the person there with no speed. `BodyDriver::copy` puts hands and knees where they belong; `fall::Lying` does
+  that and the way there and back.
+* On the island: the player (`Hero::lies`) when careless or worn out, and passers-by, who get weaker from 45 to 80 (a guess).
+* See it: `stumble_stills OUT Zuri kerb 0 4.8 0.3 420 380 6 90 0.8 0.5 4.2 0 1 1.7 calm falls t-shirt`.
 
 ### Mood in the walk
 

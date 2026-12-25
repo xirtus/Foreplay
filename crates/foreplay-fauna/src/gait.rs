@@ -373,21 +373,32 @@ impl Walker {
     /// False when it is too far for this animal, too far aside, or when it lies or
     /// leaps already.
     pub fn leap(&mut self, to: Vec3) -> bool {
+        let Some((gathers, _)) = self.leaps_to(to) else { return false };
+        self.leap = Some(Leap { to, time: 0.0, gathers, speed: self.speed, flight: None, last: None, free: [(Vec3::ZERO, Vec3::ZERO); 4], plants: [None; 4], gone: [false; 4] });
+        true
+    }
+
+    /// Seconds until its forefeet would come down at `to` if it leapt now; none if
+    /// it cannot. For one that leaps at somebody who runs.
+    pub fn lands_in(&self, to: Vec3) -> Option<f32> {
+        self.leaps_to(to).map(|l| l.1)
+    }
+
+    /// How long it would gather itself for a leap to there, and how long all of it
+    /// takes up to the landing.
+    fn leaps_to(&self, to: Vec3) -> Option<(f32, f32)> {
         let h = self.plan.hip;
         let off = Quat::from_rotation_y(-self.yaw) * (to - self.at);
         let far = off.with_y(0.0).length() - self.ahead();
         if self.leap.is_some() || self.rests || self.down() > 0.0 || off.x.atan2(off.z).abs() > 0.8 || far < 0.3 * h {
-            return false;
+            return None;
         }
         let springs = pounce::Springs::of(h);
         // What it has not gathered yet it does on the way.
         let gathers = (0.10 + 0.22 * (1.0 - self.creep)) * (h / 0.75).sqrt() / (1.0 + self.speed / springs.push);
         let flies = far - self.speed * gathers - self.speed * self.pushes(springs);
-        if flies < 0.2 * h || !springs.can(springs.flight(flies, off.y, self.speed), self.speed) {
-            return false;
-        }
-        self.leap = Some(Leap { to, time: 0.0, gathers, speed: self.speed, flight: None, last: None, free: [(Vec3::ZERO, Vec3::ZERO); 4], plants: [None; 4], gone: [false; 4] });
-        true
+        let flight = springs.flight(flies, off.y, self.speed);
+        (flies >= 0.2 * h && springs.can(flight, self.speed)).then(|| (gathers, gathers + self.pushes(springs) + flight.time))
     }
 
     /// How far before it, from its nose-end feet, it can leap at its present speed (m).
@@ -1012,7 +1023,9 @@ impl Walker {
             let first = if i % 2 == 0 { 0.05 } else { -0.05 };
             let (goal, target, from, to) = if front {
                 let s = ((t - push) / air.time).clamp(0.0, 1.0);
-                let goal = if t > up_at { vec3(home.x, 0.14 * h, home.z - 0.1 * h) } else { vec3(home.x, (0.36 + 0.10 * s) * h, home.z + (0.12 + 0.30 * s) * h) };
+                // Folded as it leaves, then far out in front.
+                let reach = ease((s / 0.6).min(1.0));
+                let goal = if t > up_at { vec3(home.x, 0.14 * h, home.z - 0.1 * h) } else { vec3(home.x, (0.36 + 0.16 * reach) * h, home.z + (0.12 + 0.50 * reach) * h) };
                 let to = leap.to + end * vec3(home.x, 0.0, first * h);
                 (goal, to, push + 0.55 * air.time, up_at)
             } else if t < push && !leap.gone[i] {
@@ -1022,8 +1035,9 @@ impl Walker {
                 (goal, to, 0.0, 0.35 * push)
             } else {
                 let s = ((t - push) / air.time).clamp(0.0, 1.0);
-                // Trailing, then drawn up under the belly.
-                let goal = vec3(home.x, (-0.10 + 0.52 * ease(s)) * h, home.z + (-1.35 + 1.60 * ease(((s - 0.2) / 0.8).max(0.0))) * h);
+                // They trail nearly in line with the back, as in photographs of
+                // bounding pumas, and are then drawn up under the belly.
+                let goal = vec3(home.x, (-0.10 + 0.52 * ease((s / 0.45).min(1.0))) * h, home.z + (-1.35 + 1.60 * ease(((s - 0.35) / 0.65).max(0.0))) * h);
                 let to = touch + flight.way * slows + end * vec3(home.x, 0.0, home.z + (0.14 + first) * h);
                 (goal, to, up_at - 0.05 * air.time, up_at + (0.72 - 2.0 * first) * flight.lands)
             };
@@ -1090,6 +1104,12 @@ impl Walker {
         } else {
             self.leap = Some(leap);
         }
+    }
+
+    /// 1 for a tail long enough to be carried, 0 for a stub such as a lynx's.
+    fn brush(&self) -> f32 {
+        let b = &self.plan.bones[bone::TAIL];
+        f32::from(u8::from(b.head.distance(b.tail) > 0.3 * self.plan.hip))
     }
 
     fn joint(&self, pose: &mut [Joint], id: usize, bend: Quat) {
@@ -1199,7 +1219,7 @@ impl Walker {
             Quat::from_rotation_z(wag)
                 // A creeping cat keeps its long tail off the ground, out behind,
                 // and a fox's brush trails after it through the air.
-                * Quat::from_rotation_x(0.05 + self.plan.flag * self.alarm + if self.plan.tail_bones().is_empty() { 0.4 * self.creep + 0.9 * self.hush } else { 0.42 * self.creep }),
+                * Quat::from_rotation_x(0.05 + self.plan.flag * self.alarm + if self.plan.tail_bones().is_empty() { (0.4 * self.creep + 0.9 * self.hush) * self.brush() } else { 0.42 * self.creep }),
         );
         if !self.tail.is_empty() {
             self.drag(&mut pose);
@@ -1218,7 +1238,12 @@ impl Walker {
             let was = self.plan.bones[rest.parent.unwrap_or(id)];
             let fall = |b: crate::plan::Bone| (b.head.y - b.tail.y).atan2(b.head.z - b.tail.z);
             // Out of the bend it has at rest.
-            let level = run * 0.75 * (fall(was) - fall(rest));
+            // A trunk hangs whatever the pace.
+            let level = if rest.parent.is_some_and(|p| p < bone::LEGS && p != bone::TAIL) || self.plan.name == "elephant" {
+                0.0
+            } else {
+                run * 0.75 * (fall(was) - fall(rest))
+            };
             self.joint(
                 &mut pose,
                 id,

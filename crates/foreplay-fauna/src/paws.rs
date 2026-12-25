@@ -142,9 +142,16 @@ pub(crate) struct Sheet {
 impl Sheet {
     /// The same animal with a trunk `k` as long, on legs as long as before.
     /// Neck and head come back with the breast; the skull has its new place.
-    pub(crate) fn shorter(mut self, k: f32) -> Self {
-        const BREAST: f32 = 0.345;
-        let back = |z: f32| k * z.min(BREAST) + (z - BREAST).max(0.0);
+    pub(crate) fn shorter(self, k: f32) -> Self {
+        self.shorter_behind(0.345, k)
+    }
+
+    /// The same behind a place of one's own. Behind the shoulder blades it
+    /// leaves the front legs their full length, which a galloping mouse needs
+    /// to reach the ground.
+    #[must_use]
+    pub(crate) fn shorter_behind(mut self, breast: f32, k: f32) -> Self {
+        let back = |z: f32| k * z.min(breast) + (z - breast).max(0.0);
         let points = self.spine.iter_mut().chain([&mut self.rump]);
         let points = points.chain(&mut self.tail).chain(&mut self.fore).chain(&mut self.hind);
         for p in points {
@@ -241,7 +248,11 @@ impl Plan {
         let (hole, r) = (v(s.nostril.0), s.nostril.1);
         for hole in [hole, mirror(hole)] {
             // Round in front, with a slit that runs out to the side.
-            let slit = vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r;
+            let slit = if s.name == "male grey wolf" {
+                vec3(hole.x.signum() * 0.85, -0.50, -0.7) * r
+            } else {
+                vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
+            };
             carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
             carve(hole, hole + slit, 0.55 * r, 0.4 * r);
         }
@@ -254,7 +265,9 @@ impl Plan {
             })
             .collect();
         for w in cleft.windows(2) {
-            carve(w[0], w[1], 0.26 * r, 0.3 * r);
+            // On a fox it is a mere crease in the white.
+            let fine = if s.name == "red fox" { 0.09 } else { 0.26 };
+            carve(w[0], w[1], fine * r, 0.3 * r);
         }
         let ([front, corner], deep) = (s.lips.0.map(v), s.lips.1);
         let ahead = if s.dog.is_some() { Vec3::Z } else { (front - corner).normalize() };
@@ -267,7 +280,6 @@ impl Plan {
                 let hang = match s.sight {
                     AnimalEye::Wolf if s.dog.is_some() => 0.0,
                     AnimalEye::Wolf => 0.0045,
-                    AnimalEye::Lynx => 0.0100,
                     _ => 0.0,
                 };
                 let back = a.abs().powf(1.6);
@@ -287,7 +299,7 @@ impl Plan {
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             // A dog's runs out to a point at its corner.
-            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox") {
+            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox" | "cartoon fox" | "spotted hyena") {
                 let (from, to, less) = if s.dog.is_some() { (0.15, 0.50, 0.94) } else { (0.70, 1.0, 0.72) };
                 1.0 - less * smooth(from, to, out)
             } else {
@@ -522,33 +534,35 @@ impl Plan {
         if self.sight == AnimalEye::Lynx {
             // A brush of long black hair on the tip of each ear.
             let ink = vec3(0.016, 0.013, 0.012);
-            for i in 0..160u64 {
+            for i in 0..90u64 {
                 let own = |k: u64| dice(self.seed + 43, i * 4 + k) - 0.5;
                 let id = if i % 2 == 0 { bone::EAR_L } else { bone::EAR_R };
                 let ear = self.bones[id];
                 let up = (ear.tail - ear.head).normalize();
                 let tall = ear.head.distance(ear.tail);
                 let stray = vec3(own(0), own(1), own(2));
-                let from = ear.tail + (stray * 0.15 - up * (0.12 + 0.16 * own(3))) * tall;
+                let from = ear.tail + (stray * 0.10 - up * (0.06 + 0.10 * own(3))) * tall;
                 let far = tall * (0.46 + 0.44 * own(3));
                 let at = move |t: f32| {
-                    // They stand together, and the points lean back.
-                    from + (up * t + stray * 0.05 * t + vec3(0.0, 0.0, -0.16) * t * t) * far
+                    // They run together to one thin point that leans out and back.
+                    from + (up * t - stray * (0.16 * t - 0.12 * t * t) + vec3(0.10 * ear.tail.x.signum(), 0.0, -0.16) * t * t) * far
                 };
-                Self::spike(body, id, 0.0065 * tall, fine * 0.3, 0.6, at, |_| ink);
+                Self::spike(body, id, 0.0042 * tall, fine * 0.3, 0.6, at, |_| ink);
             }
         }
-        let small = matches!(self.name, "coyote" | "red fox");
+        let small = matches!(self.name, "coyote" | "red fox" | "cartoon fox");
         // Those of a dog are fine, and few are seen.
         let (count, thin) = match self.sight {
             // Black and long on a fox and a coyote.
+            _ if self.name == "red fox" => (32, 0.0019),
             _ if small => (36, 0.0026),
             AnimalEye::Wolf => (24, 0.0016),
-            AnimalEye::Raccoon | AnimalEye::Lynx => (30, 0.0020),
+            AnimalEye::Raccoon => (30, 0.0020),
             AnimalEye::Hare => (36, 0.0008),
             AnimalEye::Squirrel => (36, 0.0012),
             AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
+            AnimalEye::Lynx => (26, 0.001_1 / self.skin.size),
             _ if self.masked().is_some() => (44, 0.001_5 / self.skin.size),
             _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),
             _ => (36, 0.0045),
@@ -592,6 +606,13 @@ impl Plan {
                     (way - Vec3::Y * (0.10 + 0.30 * own(3))).normalize(),
                     far * (0.55 + 0.5 * own(3)),
                     if self.masked().is_some() { 0.16 } else { 0.30 },
+                )
+            } else if self.name == "red fox" {
+                // They leave the lip a little upwards, and hang at the end.
+                (
+                    (way + Vec3::Y * (0.05 + 0.16 * own(3))).normalize(),
+                    far * (0.6 + 0.5 * own(3)),
+                    0.34,
                 )
             } else {
                 (way, far, 0.16)

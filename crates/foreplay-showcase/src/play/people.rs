@@ -62,6 +62,8 @@ pub struct GamePerson {
     clothes: Vec<(LooseGarment, Vec3)>,
     /// Real sewn clothes over bare skin, and the game time they were last moved at.
     attire: Option<(Attire, Option<f32>)>,
+    /// They wear something for a while (skates): new clothes for them have to wait.
+    pub keeps_on: bool,
     /// What they feel now, for [`Self::live`] to show: `foreplay_eris`'s
     /// `Cast::feels` or `World::feels`. Calm until told.
     pub feels: Feels,
@@ -234,7 +236,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { now: None, attire: None, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { now: None, attire: None, keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
