@@ -731,7 +731,7 @@ fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
             if (q.z > 0.01 && q.z < 1.0 && all(uv > vec2(0.0)) && all(uv < vec2(1.0))) { s = textureSampleCompareLevel(shade_t, shade_s, uv, q.z + 0.001); }
             got += weight * mix(1.0, c * c * 0.75 + c * 0.25, 0.80) * mix(0.16, 1.0, s);
         }
-        beam += lamp(p).w * exp(-take() * t) * dt;
+        if (d.lamp.w > 0.0) { beam += lamp(p).w * exp(-take() * t) * dt; }
     }
     return vec4(min(beam, vec3(20.0)), min(got / max(could, 1e-4), 6.0));
 }
@@ -746,9 +746,11 @@ fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
     let v = veil(f.eye.xyz + r.xyz * from_, r.xyz, to - from_);
     // smoothed, but not across edges
     var got = vec4(0.0); var all_w = 0.0; let top = vec2<i32>(textureDimensions(shafts_t)) - 1;
+    // one way through all of them: what lies along it is as far as its depth is small
+    let w1 = f.back * vec4(i.uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.01, 1.0); let near = length(w1.xyz / w1.w - f.eye.xyz) * 0.01; let rim = vec2<i32>(f.size.xy) - 1;
     for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
         let h = clamp(px / 2 + vec2(x, y), vec2(0), top);
-        let z = metres_at(h * 2, i.uv).w;
+        let z = min(near / max(textureLoad(depth_t, clamp(h * 2, vec2(0), rim), 0), 1e-6), 90.0);
         let w = exp(-abs(z - r.w) * 6.0 / (0.4 + r.w)) / (1.0 + 0.35 * f32(x * x + y * y)) + 1e-4;
         got += textureLoad(shafts_t, h, 0) * w; all_w += w;
     } }

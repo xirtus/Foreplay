@@ -681,6 +681,9 @@ impl Look {
             };
             b.prepare(card, &mut enc, &shot, size, lit);
         }
+        if let Some(c) = &self.clock {
+            c.wait("blood", (&self.device, &self.queue), &mut enc);
+        }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("deep shade"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("deep shade")), depth_stencil_attachment: depth(&reef.shade, true), ..Default::default() });
             p.set_bind_group(0, &self.shared, &[]);
@@ -688,6 +691,9 @@ impl Look {
             p.set_pipeline(&reef.ground_dark);
             grids(&mut p, 4);
             things(&mut p, [&reef.own_dark, &reef.piece_dark, &reef.beast_dark, &reef.plant_dark], true);
+        }
+        if let Some(c) = &self.clock {
+            c.wait("deep shade", (&self.device, &self.queue), &mut enc);
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("reef"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("reef")), color_attachments: &[colour(&t.scene, true)], depth_stencil_attachment: depth(&t.depth, true), ..Default::default() });
@@ -714,6 +720,9 @@ impl Look {
                 p.draw_indexed(0..r.count, 0, 0..1);
             }
         }
+        if let Some(c) = &self.clock {
+            c.wait("reef", (&self.device, &self.queue), &mut enc);
+        }
         let whole = wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 };
         enc.copy_texture_to_texture(t.depth_tex.as_image_copy(), t.depth_copy_tex.as_image_copy(), whole);
         if let Some(b) = reef.blood.as_mut().filter(|_| !m.eye.under) {
@@ -737,6 +746,9 @@ impl Look {
                 p.draw(0..3, k..k + 1);
             };
             water(&mut enc, &own.shafts, &reef.shafts, false, 0);
+        if let Some(c) = &self.clock {
+            c.wait("shafts", (&self.device, &self.queue), &mut enc);
+        }
             water(&mut enc, &t.scene, &reef.between, true, 0);
             // blood lies in the water, not behind all of it: the water beyond a cloud, the cloud, the water before it
             if let Some(b) = &mut reef.blood {
@@ -746,6 +758,9 @@ impl Look {
                     water(&mut enc, &t.scene, &reef.between, true, k as u32 + 1);
                 }
             }
+        }
+        if let Some(c) = &self.clock {
+            c.wait("water between", (&self.device, &self.queue), &mut enc);
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("small things"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("small things")), color_attachments: &[colour(&t.scene, false)], depth_stencil_attachment: depth(&t.depth, false), ..Default::default() });
@@ -771,9 +786,15 @@ impl Look {
                 grids(&mut p, TOPS);
             }
         }
+        if let Some(c) = &self.clock {
+            c.wait("small things", (&self.device, &self.queue), &mut enc);
+        }
         self.last_look(&mut enc, t, out);
         if let Some(c) = &self.clock {
             c.finish(&mut enc);
+        }
+        if let Some(c) = &self.clock {
+            c.wait("post", (&self.device, &self.queue), &mut enc);
         }
         self.queue.submit([enc.finish()]);
         self.reef = Some(reef);

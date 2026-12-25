@@ -180,7 +180,7 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
             view_formats: &[],
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        look.clock = Clock::new(&look.device, &look.queue);
+        look.clock = Some(Clock::new(&look.device, &look.queue));
         let mut all = Vec::new();
         let mut own = [0.0f32; 2];
         let mut parts: Vec<(&str, f32)> = Vec::new();
