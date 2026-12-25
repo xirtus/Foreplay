@@ -8,7 +8,7 @@
 
 use crate::face_detail::{RegionSample, SkinLook, skin_albedo};
 use crate::face_space::FaceParams;
-use crate::people_bridge::{face_rig, people_scalp};
+use crate::people_bridge::{face_rig, people_scalp_styled};
 use bevy_math::Vec3;
 use foreplay_people::basis::Basis;
 use foreplay_people::{PersonMesh, Person, Region};
@@ -30,17 +30,14 @@ pub struct SkinPlace {
 }
 
 /// Linear colour and place of every corner of `mesh`, which is `person` at rest: lips, lids, cheeks and
-/// moles; skin shows under the hair, tinted by the roots.
+/// moles, as dark as in Persona's portraits; skin shows under the hair, tinted by the roots.
 #[must_use]
 pub fn skin_near(person: &Person, looks: &FaceParams, mesh: &PersonMesh) -> Option<(Vec<[f32; 3]>, Vec<SkinPlace>)> {
     let f = &face_rig().ok()?.regions;
-    let tone = SkinLook { age_years: looks.age_years, sex_spectrum: looks.sex_spectrum, melanin: looks.melanin, seed: looks.seed, lip_colour: looks.lip_colour, bare: looks.bare, eye_shade: looks.eye_shade, uneven: looks.uneven, ..SkinLook::default() };
+    let tone = SkinLook { age_years: looks.age_years, sex_spectrum: looks.sex_spectrum, melanin: looks.melanin, seed: looks.seed, lip_colour: looks.lip_colour, bare: looks.bare, eye_shade: looks.eye_shade, uneven: looks.uneven, makeup: looks.makeup.for_face(looks), ..SkinLook::default() };
     let base = &Basis::builtin().base;
     let plain = person.skin_albedo();
-    // As light as the recipe asks: measured on the plain skin of the body.
-    let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
-    let k = light(plain) / light(skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone).to_array());
-    let scalp = people_scalp(person);
+    let scalp = people_scalp_styled(person, looks);
     let fingers = fingers(person, mesh);
     Some(
         mesh.colors
@@ -53,7 +50,7 @@ pub fn skin_near(person: &Person, looks: &FaceParams, mesh: &PersonMesh) -> Opti
                 let (along, end, round) = finger_at(&fingers, Vec3::from(*own));
                 let at = Vec3::from(base[v]) * 100.0;
                 let r = RegionSample { lips: f.lips[v], lids: f.lids[v], nose: f.nose[v], cheeks: f.cheeks[v], forehead: f.forehead[v], beard: f.beard[v], ears: f.ears[v], face: f.face[v] };
-                let a = (skin_albedo(at, &r, &tone) * k).to_array();
+                let a = skin_albedo(at, &r, &tone).to_array();
                 let colour = if part == Region::Hair {
                     scalp.over(at, Vec3::from(a)).to_array()
                 } else if part == Region::Skin {

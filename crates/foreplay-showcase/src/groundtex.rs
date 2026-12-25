@@ -518,7 +518,7 @@ pub fn build() -> GroundTextures {
         (h1.join().expect("lawn"), (h2.join().expect("sand"), (b, h3.join().expect("paving"))))
     });
     let (bark, paving) = bark;
-    eprintln!("[groundtex] built in {:?}", t.elapsed());
+    crate::load_log::note(&format!("[groundtex] built in {:?}", t.elapsed()));
     GroundTextures { albedo: vec![lawn.0, sand.0, bark.0, paving.0], data: vec![lawn.1, sand.1, bark.1, paving.1] }
 }
 
