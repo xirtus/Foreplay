@@ -10,6 +10,7 @@
 
 pub mod bake;
 pub mod bridge;
+pub mod bunker;
 pub mod chapel;
 pub mod church;
 pub mod fountain;
@@ -17,9 +18,13 @@ pub mod house;
 pub mod kinds;
 pub mod lighthouse;
 
+pub mod lookout;
+pub mod mill;
 pub mod rampart;
 pub mod sculpt;
+pub mod spire;
 pub mod street;
+pub mod terrace;
 
 pub use fountain::{Carrier, Fountain, FountainSpec, Pool, Stream, fountain};
 pub use foreplay_polyamour::building_model::{BuildingModel, Stuff};

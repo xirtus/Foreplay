@@ -194,7 +194,7 @@ pub const BOTTLENOSE: Way = Way {
         beats: 0.57,
         swing: 0.354,
         line: DOLPHIN_EASE,
-        arch: 0.21,
+        arch: 0.33,
         again: 0.88,
     }),
 };
@@ -218,7 +218,7 @@ pub const ORCA: Way = Way {
         beats: 0.34,
         swing: 0.30,
         line: DOLPHIN_EASE,
-        arch: 0.18,
+        arch: 0.28,
         again: 0.90,
     }),
     ..BOTTLENOSE
@@ -737,6 +737,7 @@ pub struct Beat {
     pub ease: f32,
     /// How far it is bent towards its belly by that, and the beats that are
     /// left of this spell and how full they are.
+    slack: f32,
     arch: f32,
     left: f32,
     full: f32,
@@ -922,8 +923,16 @@ impl Beat {
         self.rate += (beats - self.rate) * soft(3.0);
         self.swing += (swing.max(sculls) - self.swing) * soft(7.0 * self.rate.max(0.2));
         self.hard *= 1.0 - soft(3.0);
-        let bent = if kicks { loose.arch } else { 0.0 };
-        self.arch += (bent - self.arch) * soft(if kicks { 4.0 * self.rate } else { 0.9 });
+        // Its tail hangs slack for a while after a kick, then it levels out.
+        self.slack = if kicks { 0.0 } else { self.slack + dt * beats };
+        let bent = loose.arch
+            * if kicks {
+                1.0
+            } else {
+                1.9 * smooth(0.95, 0.70, self.slack)
+            };
+        let keen = if kicks { 4.0 * self.rate } else { 1.6 };
+        self.arch += (bent - self.arch) * soft(keen);
         self.phase += self.rate * dt;
         if self.phase >= 1.0 {
             self.left -= 1.0;
@@ -1015,9 +1024,11 @@ impl Beat {
             })
             .collect();
         // Curled towards the belly: head and tail down.
-        let curl = way.curl * self.hard + self.arch;
+        let curl = way.curl * self.hard;
         for (k, line) in lines.iter_mut().enumerate() {
-            *line += curl * ((k as f32 + 0.5) / n as f32 - 0.45);
+            let back = (k as f32 + 0.5) / n as f32;
+            // The arch is all behind the chest, which keeps its line.
+            *line += curl * (back - 0.45) + self.arch * back;
             // A nod is in its front end, and gone at the tail.
             *line += self.nod * (1.0 - k as f32 / (n - 1) as f32).powi(2);
         }
