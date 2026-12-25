@@ -144,6 +144,7 @@ fn colours_cuts_builds_and_presets_go_on() {
     assert_eq!(h.panel.draft().face.looks.dial("tooth_gap"), Some(0.7));
     open(&mut h, Page::Hair);
     h.press("hair pixie");
+    h.press("page Hair colour");
     h.press("hair colour Copper");
     assert!(
         h.panel.draft().face.looks.hair.is_some()
@@ -287,4 +288,58 @@ fn it_fits_a_small_window() {
         h.press(&format!("area {a:?}"));
         assert_eq!(h.panel.page().area(), a);
     }
+}
+
+/// Waits for the finished picture and drags across the stage, in shares of it.
+fn stroke(h: &mut Hand, from: [f32; 2], to: [f32; 2]) {
+    let began = std::time::Instant::now();
+    while h.panel.finished().is_none() {
+        assert!(began.elapsed().as_secs() < 300, "never finished");
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let r = h.reach("stage");
+    let at = |[x, y]: [f32; 2]| r.min + egui::vec2(x, y) * r.size();
+    h.drag(at(from), at(to));
+}
+
+#[test]
+fn hair_is_cut_and_dyed_with_the_mouse() {
+    use foreplay_persona::hair_edit::Work;
+    let mut h = Hand::new([1000.0, 640.0]);
+    h.press("person Selene");
+    open(&mut h, Page::HairHand);
+    let count = |h: &Hand, f: fn(&Work) -> bool| {
+        let all = &h.panel.draft().face.looks.touches;
+        all.iter().filter(|t| f(&t.work)).count()
+    };
+    // Through the long hair on one side, onto the neck.
+    stroke(&mut h, [0.25, 0.70], [0.45, 0.70]);
+    let cut = count(&h, |w| matches!(w, Work::Cut(_)));
+    assert!(cut > 5, "{cut} places cut");
+    let both = &h.panel.draft().face.looks.touches;
+    assert!(both.iter().any(|t| t.at.x > 3.0) && both.iter().any(|t| t.at.x < -3.0));
+    h.press("tool Dye");
+    h.press("pot Turquoise");
+    stroke(&mut h, [0.27, 0.40], [0.27, 0.55]);
+    let dyed = count(
+        &h,
+        |w| matches!(w, Work::Dye(d) if d.colour.z > 0.5 && d.colour.x < 0.02),
+    );
+    assert!(dyed > 2, "{dyed} places dyed");
+    // Saved and opened again it is the same head of hair.
+    let text = h.panel.draft().to_string();
+    let back = foreplay_persona::person_draft::PersonDraft::parse(&text).expect("reads back");
+    assert_eq!(back.face.looks.touches.len(), cut + dyed);
+    assert_eq!(back.to_string(), text);
+    // A stroke is one step to undo.
+    h.press("Undo");
+    assert_eq!(h.panel.draft().face.looks.touches.len(), cut);
+    h.press("Redo");
+    // Beside the hair the head turns and nothing is cut.
+    h.press("tool Scissors");
+    stroke(&mut h, [0.08, 0.80], [0.06, 0.80]);
+    assert_eq!(h.panel.draft().face.looks.touches.len(), cut + dyed);
+    h.press("hand all back");
+    assert!(h.panel.draft().face.looks.touches.is_empty());
 }

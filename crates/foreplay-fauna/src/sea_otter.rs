@@ -937,7 +937,7 @@ impl Raft {
             self.roll = 1e-4;
         }
         if self.roll > 0.0 {
-            self.roll += dt / 2.6;
+            self.roll += dt / 3.8;
             if self.roll >= 1.0 {
                 self.roll = 0.0;
             }

@@ -184,6 +184,8 @@ pub struct FaceParams {
     pub dark_roots: f32,
     /// Dye over grey hairs, 0 grown .. 1 fresh.
     pub hair_dye: f32,
+    /// Changes to the haircut.
+    pub hair_edit: crate::hair_edit::HairEdit,
     /// Changes to the irises and whites.
     pub eye_look: crate::person_looks::EyeLook,
     /// Teeth and gums.
@@ -266,6 +268,7 @@ impl Default for FaceParams {
             natural_lashes: false,
             dark_roots: 0.0,
             hair_dye: 0.0,
+            hair_edit: Default::default(),
             eye_look: Default::default(),
             teeth: Default::default(),
             aging: None,
