@@ -297,6 +297,24 @@ and one that is afraid or wants to run is up about three times as fast.
 Sources and all guesses are at the top of `rest.rs`. Look at it with
 `fauna_stills OUT.png horse rise 8`.
 
+## Grazing (`animal::graze`)
+
+`Head::Graze` crops: a bite, a pluck to tear it off, the next tuft beside it, and
+after some bites a step on. Then `Walker::moves_on()` is true: give it a slow
+`speed` until it is not. `Head::Ground` still only holds the lips down, to drink.
+
+| Measured | There | Here |
+| --- | --- | --- |
+| Cattle, bites a minute | 47 to 69 | 62 |
+| Horses, bites a minute | 39.5 | 39.5 |
+| Cows leave a spot after one, two, three bites | 20, 19, 15 % | 20, 16, 13 % |
+| Mares leave after one bite | 24 % | 24 % |
+| Moves to the next spot that are one step | 89 % | 89 % |
+
+Deer graze as cattle do, which is a guess, as are the pluck and how far the head
+goes aside. Sheep and goats bite three to four times as fast as cattle (Mulvenna
+and others 2018) and need a `Grazes` of their own when they come.
+
 ## Soft arms (`animal::arms`)
 
 `Octopus` has eight arms (or as many as it is built with) that point anywhere at

@@ -7,6 +7,7 @@
 
 use crate::plan::{Gait, Leg, Plan, bone, dice};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_motion::animal::graze::{Grazer, Grazes};
 use foreplay_motion::animal::land::Way;
 use foreplay_motion::animal::rest::{Lies, Rest};
 use std::f32::consts::{PI, TAU};
@@ -18,8 +19,10 @@ pub enum Head {
     Easy,
     /// High, ears forward: something moved.
     Up,
-    /// Lips to the ground, to graze or to drink.
+    /// Lips to the ground, to drink or to smell.
     Ground,
+    /// Cropping grass, bite after bite. See [`Walker::moves_on`].
+    Graze,
     /// Turned towards a point in the world.
     Look(Vec3),
 }
@@ -103,6 +106,8 @@ pub struct Walker {
     rests: bool,
     rest: Rest,
     lies: &'static Lies,
+    grazes: &'static Grazes,
+    grazer: Grazer,
     /// Whether its folded feet were set out ahead for getting up.
     set: bool,
     keel: f32,
@@ -173,6 +178,7 @@ impl Walker {
             .fold(0.7 * plan.hip, f32::min);
         let tail = crate::croc_body::drags(plan);
         let lies = crate::ways::lies(plan.name);
+        let grazes = crate::ways::grazes(plan.name);
         let mut plan = plan.clone();
         plan.flesh.clear();
         plan.antlers.clear();
@@ -196,6 +202,8 @@ impl Walker {
             rests: false,
             rest: Rest::default(),
             lies,
+            grazes,
+            grazer: Grazer::new(yaw.to_bits() ^ at.x.to_bits() ^ 0x5bd1_e995),
             set: false,
             keel,
             tail,
@@ -253,6 +261,12 @@ impl Walker {
     pub fn settle(&mut self) {
         self.rests = true;
         self.rest = Rest::settled();
+    }
+
+    /// Whether it has cropped what is before it and wants to take a step on.
+    /// Give it a slow `speed` while this is so; its head may stay down.
+    pub fn moves_on(&self) -> bool {
+        self.grazer.on()
     }
 
     /// Which feet carry weight: left front, right front, left hind, right hind.
@@ -363,13 +377,18 @@ impl Walker {
         self.push = toward(self.push, gain, 7.0 * quick, dt);
         self.curl[1] = toward(self.curl[1], self.bent(want.turn), 4.0 * quick, dt);
         self.curl[0] = toward(self.curl[0], self.curl[1], 4.0 * quick, dt);
-        self.drop = toward(self.drop, self.short(), 32.0 * quick, dt);
-        let bow = if want.head == Head::Ground {
+        // Down as soon as a leg needs it; up again without haste when it goes slow.
+        let need = self.short();
+        let rises = if need < self.drop { (self.speed / (0.8 * h)).clamp(0.2, 1.0) } else { 1.0 };
+        self.drop = toward(self.drop, need, 32.0 * rises * quick, dt);
+        let bow = if matches!(want.head, Head::Ground | Head::Graze) {
             self.plan.bow
         } else {
             0.0
         };
         self.bow = toward(self.bow, bow, 3.5, dt);
+        let crops = want.head == Head::Graze && self.down() == 0.0;
+        self.grazer.step(dt, self.grazes, crops, self.speed * dt / h);
         self.carry(dt, want, &ground);
 
         // Long hair trails behind the speed, and swings against every stride.
@@ -512,7 +531,7 @@ impl Walker {
             Head::Easy if self.down() > 0.5 && !self.tail.is_empty() => self.reach(self.low(ground)),
             Head::Easy => easy,
             Head::Up => [high[0], high[1], high[2], 0.0],
-            Head::Ground => self.reach(self.low(ground)),
+            Head::Ground | Head::Graze => self.reach(self.low(ground)),
             Head::Look(p) => {
                 let d = Quat::from_rotation_y(-self.yaw) * (p - self.at)
                     - vec3(0.0, 1.4, 0.47) * self.plan.hip;
@@ -545,8 +564,10 @@ impl Walker {
         let (mut lo, mut hi) = (0.0, 1.25);
         for _ in 0..14 {
             let r = 0.5 * (lo + hi);
-            let m = self.mouth(self.reach(r));
-            if m.y > ground(vec2(m.x, m.z)) + 0.014 * self.plan.hip {
+            let mut neck = self.reach(r);
+            neck[3] = self.grazer.side();
+            let m = self.mouth(neck);
+            if m.y > ground(vec2(m.x, m.z)) + 0.014 * self.plan.hip + 0.035 * self.plan.hip * self.grazer.side().abs().min(0.2) / 0.2 {
                 lo = r
             } else {
                 hi = r
@@ -661,7 +682,13 @@ impl Walker {
     pub fn pose(&self) -> Pose {
         let mut pose = vec![(Quat::IDENTITY, Vec3::ZERO); self.plan.bones.len()];
         self.trunk(&mut pose);
-        self.head(&mut pose, self.neck.map(|n| n.0));
+        let mut neck = self.neck.map(|n| n.0);
+        // The next tuft, and the pluck that tears it off.
+        let pluck = self.grazer.pluck();
+        neck[0] -= 0.045 * pluck;
+        neck[2] -= 0.120 * pluck;
+        neck[3] += self.grazer.side();
+        self.head(&mut pose, neck);
         for (id, side) in [(bone::EAR_L, 1.0f32), (bone::EAR_R, -1.0)] {
             // Ears turn on their own, one at a time, and lie back in a run.
             let beat = self.time * 0.45 + side * 0.23 + self.plan.seed as f32 * 0.37;

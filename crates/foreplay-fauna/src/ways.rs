@@ -1,6 +1,7 @@
 //! Which way of going each four-legged kind has, by Instinct.
 
 use foreplay_motion::animal::{
+    graze::{self, Grazes},
     land::{self, Way},
     rest::{self, Lies},
 };
@@ -37,5 +38,13 @@ pub(crate) fn lies(name: &str) -> &'static Lies {
         "pig" | "boar" | "hippopotamus" => &rest::PIG,
         _ if name.contains("croc") || name.contains("alligator") => &rest::SPRAWLS,
         _ => &rest::PAWS,
+    }
+}
+
+/// How this kind crops grass.
+pub(crate) fn grazes(name: &str) -> &'static Grazes {
+    match name {
+        "riding horse" | "zebra" => &graze::HORSE,
+        _ => &graze::CATTLE,
     }
 }
