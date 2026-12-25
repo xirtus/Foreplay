@@ -169,6 +169,8 @@ pub struct Enemy {
     /// The body in hand to hand, and the blow under way with its tick.
     pub fight: Fighter,
     pub arms: Arms,
+    /// Whether a raider carries a gun too.
+    pub gunned: bool,
     blow: Option<(MoveId, u32)>,
     blows: u32,
     pub limp: Option<Limp>,
@@ -386,6 +388,7 @@ impl Enemy {
             since_hit: 10.0,
             fight: Fighter::paced(BLOW),
             arms: if (seed / 7919) % 4 == 3 { Arms::Great } else { Arms::Blade },
+            gunned: true,
             blow: None,
             blows: seed as u32 % 5,
             limp: None,
@@ -413,7 +416,7 @@ impl Enemy {
         match self.kind {
             EnemyKind::Drone => (c.range, c.reach, c.radius) = (45.0, 0.0, 0.7),
             EnemyKind::Raider => {
-                (c.range, c.reach) = (38.0, 2.0);
+                (c.range, c.reach) = (if self.gunned { 38.0 } else { 0.0 }, 2.0);
                 c.dodge = self.body.is_some().then_some(ROLL_COST / 100.0);
             }
         }
@@ -707,7 +710,7 @@ impl Enemy {
         let pitch = if aiming && sees { (to_p.y - 0.18).atan2(to_p.with_y(0.0).length()) } else { 0.0 };
         self.aim_pitch += (pitch - self.aim_pitch) * (8.0 * DT);
         let (on, cycle) = if self.kind == EnemyKind::Drone { (0.45, 1.6) } else { (0.35, 1.4) };
-        let trigger = aiming && sees && (self.burst % cycle) < on && self.burst > 0.35;
+        let trigger = self.gunned && aiming && sees && (self.burst % cycle) < on && self.burst > 0.35;
         let input = VoyagerWeaponInput { trigger_held: trigger, reload_pressed: self.gun.total_loaded_rounds() == 0, stance_modifiers: VoyagerStanceModifiers::default(), ..Default::default() };
         for e in self.gun.tick(DT, input) {
             if let VoyagerWeaponEvent::Fired { .. } = e {

@@ -187,6 +187,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, q: impl Fn(Vec3) -> Vec3, deep: b
         k: 2.15,
         front: 0.86,
         wings: Some(wings),
+        paddles: false,
         neck: 12,
     };
     let legs =

@@ -119,15 +119,18 @@ impl LooseGarment {
             .map(|i| rest[i].y)
             .fold(0.0, f32::max);
         let over = 0.052 * height;
+        let long = person.outfit.legs == crate::Legs::Long;
         let wears = |i: usize| match piece {
-            // The shirt hangs over the waistband, the trousers over the shoes.
+            // The shirt hangs over the waistband, long trousers over the shoes.
             Piece::Shirt => {
                 regions[i] == Region::Top
                     || (regions[i] == Region::Bottom && rest[i].y > waist - over)
             }
             Piece::Trousers => {
                 regions[i] == Region::Bottom
-                    || (regions[i] == Region::Shoes && rest[i].y > ankle - 0.022 * height)
+                    || (long
+                        && regions[i] == Region::Shoes
+                        && rest[i].y > ankle - 0.022 * height)
             }
             Piece::Shoes => regions[i] == Region::Shoes,
         };
@@ -441,6 +444,18 @@ fn folds(p: Vec3, piece: Piece) -> f32 {
 mod tests {
     use super::*;
     use crate::PoseSpec;
+
+    #[test]
+    fn shorts_leave_nothing_at_the_ankles() {
+        let mut person = Person::random(5).unwrap();
+        let outfit = crate::Outfit { legs: crate::Legs::Shorts, ..person.outfit };
+        person.set_outfit(outfit);
+        let clothes = LooseGarment::outfit(&person);
+        let shorts = clothes.iter().find(|c| c.piece == Piece::Trousers).unwrap();
+        let rest = person.rest_skin();
+        let low = shorts.skin.iter().map(|i| rest[*i as usize][1]).fold(f32::MAX, f32::min);
+        assert!(low > 0.2 * person.height_m, "shorts reach down to {low} m");
+    }
 
     #[test]
     fn clothes_stay_outside_and_settle() {

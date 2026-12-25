@@ -432,7 +432,7 @@ impl Walker {
     /// Head and neck, moved like something with weight.
     fn carry(&mut self, dt: f32, want: &Intent, ground: &impl Fn(Vec2) -> f32) {
         let run = self.between(|g| g.rush);
-        let easy = self.plan.easy;
+        let (easy, high) = (self.plan.easy, self.plan.high);
         let easy = [
             easy[0] + 0.22 * run,
             easy[1] + 0.05 * run,
@@ -441,7 +441,7 @@ impl Walker {
         ];
         let to = match want.head {
             Head::Easy => easy,
-            Head::Up => [-0.06, -0.05, 0.06, 0.0],
+            Head::Up => [high[0], high[1], high[2], 0.0],
             Head::Ground => {
                 let (mut lo, mut hi) = (0.0, 1.25);
                 for _ in 0..14 {
@@ -460,7 +460,7 @@ impl Walker {
                     - vec3(0.0, 1.4, 0.47) * self.plan.hip;
                 let side = d.x.atan2(d.z).clamp(-2.0, 2.0);
                 let up = (d.y / d.length().max(0.1)).asin().clamp(-0.7, 0.6);
-                [-0.06, -0.05, 0.06 - up, side]
+                [high[0], high[1], high[2] - up, side]
             }
         };
         let quick = (5.5 + 7.0 * want.alarm) / (self.plan.hip / 0.85).sqrt();
