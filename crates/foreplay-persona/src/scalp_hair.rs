@@ -108,6 +108,13 @@ impl HairLoss {
         Self { thin: 0.0, ..*self }.at(p)
     }
 
+    /// Only the hairline that went back over the temples, with no hair missing
+    /// on the crown, along the parting or anywhere else.
+    #[must_use]
+    pub fn temples(&self) -> Self {
+        Self { line: self.line.min(0.7), thin: 0.0, fine: 0.0 }
+    }
+
     /// The share of hairs gone at a mean-mesh point (cm).
     #[must_use]
     pub fn at(&self, p: Vec3) -> f32 {
