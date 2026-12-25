@@ -180,7 +180,7 @@ impl Plan {
     /// the last of the wolves to be compared with photographs.
     #[must_use]
     pub fn drawn_lids(&self) -> bool {
-        matches!(self.name, "male grey wolf" | "coyote" | "red fox")
+        matches!(self.name, "male grey wolf" | "coyote" | "red fox" | "cartoon fox")
     }
 
     /// The fastest it can go, in m/s, where that is known. A hippopotamus

@@ -9,7 +9,9 @@ use super::people::{Clothed, Fitting};
 use crate::settings::Clothes;
 use foreplay_people::attire::Attire;
 use foreplay_people::{tailored, Outfit};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::time::Instant;
 
 /// Who wears what, and the colours to paint on until it hangs: above, below and shoes.
 type Wears = (&'static str, &'static str, [[f32; 3]; 3]);
@@ -116,7 +118,14 @@ pub fn clothes(name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -
     let attire = match kept {
         Some(a) => a,
         None => {
+            // One outfit at a time, on one thread: four threads are only a quarter faster, and
+            // all of them together took the cores from the game for minutes.
+            static HANGING: Mutex<()> = Mutex::new(());
+            let _one = HANGING.lock().unwrap_or_else(|e| e.into_inner());
+            foreplay_drape::use_threads(1);
+            let from = Instant::now();
             let a = Attire::new(&of.person, &outfit, EDGE, false, wanted).ok()??;
+            crate::load_log::note(&format!("[clothes] {who} hung in {:.1} s", from.elapsed().as_secs_f32()));
             if let (Some(d), Some(f)) = (&dir, &file)
                 && let Err(e) = keep(d, &kind, f, &a.to_bytes())
             {
