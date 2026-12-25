@@ -80,6 +80,7 @@ pub mod owl;
 pub mod salmon;
 pub mod sea_lion;
 pub mod sea_otter;
+pub mod penguin;
 pub mod seabird;
 pub mod seabird_life;
 pub mod shape;

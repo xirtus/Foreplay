@@ -39,6 +39,7 @@ mod otter;
 mod otter_inside;
 mod owl;
 mod owl_inside;
+mod penguin;
 mod salmon;
 mod salmon_inside;
 mod seabird;

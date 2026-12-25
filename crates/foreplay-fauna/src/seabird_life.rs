@@ -17,16 +17,42 @@ use std::f32::consts::{PI, TAU};
 /// How much of the time a foot is on the ground.
 const DUTY: f32 = 0.62;
 
-fn soft(rate: f32, dt: f32) -> f32 {
+pub(crate) fn soft(rate: f32, dt: f32) -> f32 {
     1.0 - (-rate * dt).exp()
 }
 
-fn turned(from: f32, to: f32) -> f32 {
+pub(crate) fn turned(from: f32, to: f32) -> f32 {
     (to - from + PI).rem_euclid(TAU) - PI
 }
 
-fn ahead(yaw: f32) -> Vec3 {
+pub(crate) fn ahead(yaw: f32) -> Vec3 {
     vec3(yaw.sin(), 0.0, yaw.cos())
+}
+
+/// Thigh and shank of a leg, at rest `[hip, hock, sole]`, that reaches from
+/// one place to the other. The hip gives where the leg is too short, and the
+/// hock points to `back`.
+pub(crate) fn leg(
+    [hip, hock, sole]: [Vec3; 3],
+    mut hip_at: Vec3,
+    sole_at: Vec3,
+    back: Vec3,
+) -> [(Quat, Vec3); 2] {
+    let (a, b) = (hip.distance(hock), hock.distance(sole));
+    let (least, most) = (1.03 * (a - b).abs(), 0.995 * (a + b));
+    let to = sole_at - hip_at;
+    let far = to.length().max(1e-3);
+    hip_at += to * (1.0 - far.clamp(least, most) / far);
+    let to = sole_at - hip_at;
+    let far = to.length();
+    let along = (a * a - b * b + far * far) / (2.0 * far);
+    let off = (a * a - along * along).max(0.0).sqrt();
+    let way = to / far;
+    let back = (back - way * way.dot(back)).normalize_or(back);
+    let hock_at = hip_at + way * along + back * off;
+    let thigh = Quat::from_rotation_arc((hock - hip).normalize(), (hock_at - hip_at) / a);
+    let shank = Quat::from_rotation_arc((sole - hock).normalize(), (sole_at - hock_at) / b);
+    [(thigh, hip_at), (shank, hock_at)]
 }
 
 /// One with its wings shut: it stands, walks, pecks, floats and paddles, and
@@ -74,19 +100,19 @@ pub struct Perch {
 
 /// Where one foot is in its stroke through the water.
 #[derive(Clone, Copy, Debug)]
-struct Stroke {
+pub(crate) struct Stroke {
     /// The leg: 0 straight down, a quarter turn straight back; and how long it
     /// is held, 1 stretched.
-    swing: f32,
-    reach: f32,
+    pub(crate) swing: f32,
+    pub(crate) reach: f32,
     /// How far its toes point down, and on back and up.
-    pitch: f32,
+    pub(crate) pitch: f32,
     /// 1 with the web spread, 0 folded.
-    spread: f32,
+    pub(crate) spread: f32,
 }
 
 impl Stroke {
-    fn new([swing, reach, pitch, spread]: [f32; 4]) -> Self {
+    pub(crate) fn new([swing, reach, pitch, spread]: [f32; 4]) -> Self {
         Self {
             swing,
             reach,
@@ -95,7 +121,7 @@ impl Stroke {
         }
     }
 
-    fn lerp(self, to: Self, t: f32) -> Self {
+    pub(crate) fn lerp(self, to: Self, t: f32) -> Self {
         Self {
             swing: self.swing.lerp(to.swing, t),
             reach: self.reach.lerp(to.reach, t),
@@ -105,7 +131,7 @@ impl Stroke {
     }
 
     /// Through those places in turn, each at its time, round and round.
-    fn through(keys: &[(f32, [f32; 4])], t: f32) -> Self {
+    pub(crate) fn through(keys: &[(f32, [f32; 4])], t: f32) -> Self {
         let n = keys.len();
         let k = (0..n).rev().find(|&k| keys[k].0 <= t).unwrap_or(0);
         let (from, to) = (keys[k], keys[(k + 1) % n]);
@@ -441,23 +467,7 @@ impl Perch {
                 -back * row.reach,
             ) * long;
             let sole_at = walks.lerp(hip_at + level * rows, self.float);
-            let (a, b) = (hip.distance(hock), hock.distance(sole));
-            let (least, most) = (1.03 * (a - b).abs(), 0.995 * (a + b));
-            let to = sole_at - hip_at;
-            let far = to.length().max(1e-3);
-            hip_at += to * (1.0 - far.clamp(least, most) / far);
-            let to = sole_at - hip_at;
-            let far = to.length();
-            let along = (a * a - b * b + far * far) / (2.0 * far);
-            let off = (a * a - along * along).max(0.0).sqrt();
-            let way = to / far;
-            // The hock of a bird bends backwards.
-            let back = (Vec3::NEG_Z + way * way.z).normalize_or(Vec3::NEG_Z);
-            let hock_at = hip_at + way * along + back * off;
-            let thigh = Quat::from_rotation_arc((hock - hip).normalize(), (hock_at - hip_at) / a);
-            let shank = Quat::from_rotation_arc((sole - hock).normalize(), (sole_at - hock_at) / b);
-            all.push((thigh, hip_at));
-            all.push((shank, hock_at));
+            all.extend(leg([hip, hock, sole], hip_at, sole_at, Vec3::NEG_Z));
             let steps = Quat::from_rotation_x(0.9 * fold * go);
             let oar = level * Quat::from_rotation_x(row.pitch);
             let foot = steps.slerp(oar, self.float);
