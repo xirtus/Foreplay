@@ -152,7 +152,8 @@ fn floor(m: &mut Mesh, line: f32, of: Floor) {
 /// Chain link over the boards from `t0` to `t1`: wires that slant both ways
 /// from a pipe below to one above.
 fn fence(m: &mut Mesh, (t0, t1): (f32, f32)) {
-    let zinc = Stuff::Metal { rough: 0.45 };
+    // Old zinc is dull: bright wires this thin would only glitter.
+    let zinc = Stuff::Solid { rough: 0.95, coat: 0.0 };
     let at = |t: f32, up: f32, out: f32| {
         let (p, _) = round(t, 0.5 * THICK + out);
         Vec3::new(p.x, HIGH + 0.06 + up * (PANE - 0.06), p.y)
@@ -178,7 +179,7 @@ fn fence(m: &mut Mesh, (t0, t1): (f32, f32)) {
             for j in 0..parts {
                 let ((a, u), (b, w)) = (place(j), place(j + 1));
                 if a.min(b) >= t0 && a.max(b) <= t1 {
-                    bar(m, at(a, u, 0.0015 * way), at(b, w, 0.0015 * way), Vec3::Y, (0.0035, 0.0035), Vec3::splat(0.36), zinc);
+                    bar(m, at(a, u, 0.0015 * way), at(b, w, 0.0015 * way), Vec3::Y, (0.0035, 0.0035), Vec3::splat(0.24), zinc);
                 }
             }
         }
