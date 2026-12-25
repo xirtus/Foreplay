@@ -14,6 +14,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const BLACK: Vec3 = Vec3::new(0.0120, 0.0115, 0.0125);
 
@@ -424,11 +425,10 @@ pub static MAGNIFICENT: Kind = Kind {
     paint,
     manner: Manner {
         speed: 9.5,
-        rate: 1.9,
+        way: &air::FRIGATEBIRD,
+        span: 2.14,
         busy: false,
         waves: 0.0,
-        sweep: 0.42,
-        fold: 0.4,
         bow: 0.0,
         gaze: 0.6,
     },

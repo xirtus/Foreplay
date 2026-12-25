@@ -13,6 +13,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const BLACK: Vec3 = Vec3::new(0.014, 0.013, 0.014);
 const SOOT: Vec3 = Vec3::new(0.034, 0.025, 0.019);
@@ -432,11 +433,10 @@ pub static TURKEY: Kind = Kind {
     paint,
     manner: Manner {
         speed: 10.5,
-        rate: 2.4,
+        way: &air::VULTURE,
+        span: 1.69,
         busy: false,
         waves: 0.0,
-        sweep: 0.48,
-        fold: 0.45,
         bow: 0.0,
         gaze: 0.9,
     },
