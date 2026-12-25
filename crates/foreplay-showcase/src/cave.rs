@@ -167,8 +167,9 @@ impl IslandCave {
     pub(crate) fn load_or_cook(lay: &Layout, which: Which) -> Self {
         let t = std::time::Instant::now();
         let plan = which.plan(lay);
-        // tests always cook
-        let path = if cfg!(test) { None } else { file::path(lay, which, &plan) };
+        // tests cook unless a folder is named
+        let named = !cfg!(test) || std::env::var_os("FP_CACHE_DIR").is_some();
+        let path = if named { file::path(lay, which, &plan) } else { None };
         if let Some(path) = &path {
             if let Some(c) = file::load(path, &plan.spec) {
                 eprintln!("[cave] read from {} in {:?}", path.display(), t.elapsed());
@@ -178,8 +179,10 @@ impl IslandCave {
         }
         let c = Self::cook(lay, which, plan);
         if let Some(path) = &path {
-            if let Err(e) = file::save(path, file::name(which), &c) {
-                eprintln!("[cave] not kept in {}: {e}", path.display());
+            match file::save(path, file::name(which), &c) {
+                // the file rounds a little: every start shows the same cave, this one too
+                Ok(()) => return file::load(path, &c.spec).unwrap_or(c),
+                Err(e) => eprintln!("[cave] not kept in {}: {e}", path.display()),
             }
         }
         c
