@@ -24,6 +24,10 @@
 //! * a dolphin's sprint, 5.0 to 8.7 m/s in 0.7 s, bent 52 degrees down and 30
 //!   up: Tanaka and others 2019 (doi 10.1371/journal.pone.0210860).
 //! * blue whale: Gough and others 2021 (doi 10.1242/jeb.237586).
+//! * orca and sperm whale in the sea, 1.4 and 1.6 m/s: Sato and others 2007
+//!   (doi 10.1098/rspb.2006.0005).
+//! * humpback: Gough and others 2019 (doi 10.1242/jeb.204172).
+//! * whale shark: Cade and others 2020 (doi 10.1242/jeb.224402).
 //! * white shark: 0.4 beats a second going up slowly, up to 2.5 before a
 //!   breach at 6.5 m/s: Semmens and others 2019 (doi
 //!   10.1007/s00227-019-3542-0); 0.94 m/s for hours: Watanabe and others 2019
@@ -200,10 +204,10 @@ pub const BOTTLENOSE: Way = Way {
 };
 
 pub const ORCA: Way = Way {
-    // Under half a length a second is a guess.
+    // At 1.4 m/s it was tagged in the sea, the rest was filmed in pools.
     beats: &[
-        vec2(0.0, 0.25),
-        vec2(0.25, 0.60),
+        vec2(0.0, 0.15),
+        vec2(0.25, 0.43),
         vec2(0.7, 1.32),
         vec2(2.0, 2.12),
     ],
@@ -213,9 +217,9 @@ pub const ORCA: Way = Way {
     bank: 0.80,
     supple: 0.9,
     snap: 2.2,
-    // Kicks like a dolphin, slower for its length: a guess.
+    // Kicks as often as it was tagged; that it kicks like a dolphin is a guess.
     loose: Some(Loose {
-        beats: 0.34,
+        beats: 0.43,
         swing: 0.30,
         line: DOLPHIN_EASE,
         arch: 0.28,
@@ -250,12 +254,13 @@ pub const BELUGA: Way = Way {
     ..BOTTLENOSE
 };
 
-/// Its rates are a guess between the orca and the blue whale.
+/// Tagged at 1.6 m/s; faster than that its rates are a guess between the orca
+/// and the blue whale.
 pub const SPERM_WHALE: Way = Way {
     beats: &[
         vec2(0.0, 0.10),
-        vec2(0.09, 0.20),
-        vec2(0.2, 0.32),
+        vec2(0.14, 0.20),
+        vec2(0.25, 0.32),
         vec2(0.6, 0.70),
     ],
     strong: 0.9,
@@ -281,6 +286,21 @@ pub const BLUE_WHALE: Way = Way {
     supple: 0.5,
     snap: 1.2,
     ..BOTTLENOSE
+};
+
+/// Tagged on its tail at 2.6 m/s: 0.25 beats a second that swing 2.6 m. The
+/// rates of a sprint are a guess.
+pub const HUMPBACK: Way = Way {
+    beats: &[
+        vec2(0.0, 0.12),
+        vec2(0.235, 0.25),
+        vec2(0.35, 0.36),
+        vec2(0.8, 0.75),
+    ],
+    strong: 0.8,
+    swing: [0.235, 0.28],
+    snap: 1.5,
+    ..BLUE_WHALE
 };
 
 /// Rates by the length rule of the same paper.
@@ -371,6 +391,22 @@ pub const REEF_SHARK: Way = Way {
     supple: 1.9,
     snap: 3.0,
     ..WHITE_SHARK
+};
+
+/// Tagged as it cruised at the surface: a beat takes 6.6 to 7.8 seconds. How
+/// it hurries is a guess, and so is its midline, a reef shark's.
+pub const WHALE_SHARK: Way = Way {
+    beats: &[
+        vec2(0.0, 0.09),
+        vec2(0.14, 0.14),
+        vec2(0.30, 0.26),
+        vec2(0.8, 0.70),
+    ],
+    strong: 0.8,
+    bank: 0.3,
+    supple: 1.0,
+    snap: 1.4,
+    ..REEF_SHARK
 };
 
 /// More than one wave on its body at once.

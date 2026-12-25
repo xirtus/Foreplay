@@ -7,17 +7,24 @@ use foreplay_eris::living::{
     life::*,
     nature::YEAR,
     story::What,
-    web::{FOREST, Food},
+    web::{FOREST, Food, SWAMP, Web},
 };
+
+/// Everybody of either country.
+fn both() -> impl Iterator<Item = (&'static Web, &'static foreplay_eris::living::web::Member)> {
+    [&FOREST, &SWAMP]
+        .into_iter()
+        .flat_map(|w| w.members.iter().map(move |m| (w, m)))
+}
 
 #[test]
 fn shares_add_up_and_name_only_who_is_there() {
-    for m in FOREST.members {
+    for (web, m) in both() {
         let sum: f32 = m.eats.iter().map(|e| e.1).sum();
         assert!((sum - 1.0).abs() < 1e-3, "{:?} eats {sum}", m.species);
         for (food, _) in m.eats {
             if let Food::Of(s) = *food {
-                assert!(FOREST.member(s).is_some(), "{:?} eats {s:?}", m.species);
+                assert!(web.member(s).is_some(), "{:?} eats {s:?}", m.species);
             }
         }
     }
@@ -25,7 +32,7 @@ fn shares_add_up_and_name_only_who_is_there() {
 
 #[test]
 fn hunters_ask_for_no_more_than_grows_back() {
-    for a in FOREST.ledger() {
+    for a in FOREST.ledger().into_iter().chain(SWAMP.ledger()) {
         let part = a.asked / a.there;
         println!(
             "{:?}: {:.0} of {:.0} kg, {part:.2}",
@@ -43,7 +50,7 @@ fn hunters_ask_for_no_more_than_grows_back() {
 #[test]
 fn what_the_web_says_the_animals_do() {
     // Whoever lives on a kind also hunts it, or cleans up after others.
-    for m in FOREST.members {
+    for (_, m) in both() {
         for (food, part) in m.eats {
             if let Food::Of(s) = *food {
                 let hunts = m.species.nature().prey.iter().any(|p| p.0 == s);
@@ -59,6 +66,10 @@ fn what_the_web_says_the_animals_do() {
 }
 
 fn forest(seed: u64) -> World {
+    country("the forest", &FOREST, seed)
+}
+
+fn country(name: &'static str, web: &'static Web, seed: u64) -> World {
     let mut spots = Vec::new();
     let mut add = |kind, name, x: f32, y: f32| {
         spots.push(Spot {
@@ -81,18 +92,27 @@ fn forest(seed: u64) -> World {
     add(PlaceKind::Waterhole, "the creek", 2600.0, 1200.0);
     add(PlaceKind::Ridge, "the crag", 1500.0, 3200.0);
     add(PlaceKind::Ridge, "the scree", 3300.0, 3100.0);
-    World::inhabit(Land::country("the forest", &spots), &FOREST, 16.0, seed)
+    World::inhabit(Land::country(name, &spots), web, 16.0, seed)
 }
 
 #[test]
 fn the_forest_lives_for_years() {
+    lives_for_years("the forest", &FOREST);
+}
+
+#[test]
+fn the_swamp_lives_for_years() {
+    lives_for_years("the swamp", &SWAMP);
+}
+
+fn lives_for_years(name: &'static str, web: &'static Web) {
     const SEEDS: u64 = 6;
     let mut lost = [0; Species::ALL.len()];
     for seed in 1..=SEEDS {
-        let mut w = forest(seed);
+        let mut w = country(name, web, seed);
         w.advance(3 * YEAR * DAY);
         let mut line = String::new();
-        for m in FOREST.members {
+        for m in web.members {
             let (s, n) = (m.species, w.count(0, m.species));
             line += &format!("{} {n}/{} ", s.nature().name, w.carries(0, s));
             lost[s as usize] += usize::from(n == 0);
@@ -106,11 +126,11 @@ fn the_forest_lives_for_years() {
             killed.count()
         );
     }
-    for m in FOREST.members {
+    for m in web.members {
         let n = lost[m.species as usize];
         assert!(
             n * 2 < SEEDS as usize,
-            "{:?} is gone from {n} forests",
+            "{:?} is gone from {n} of them",
             m.species
         );
     }

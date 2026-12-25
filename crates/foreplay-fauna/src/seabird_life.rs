@@ -715,7 +715,9 @@ impl Life {
         let next = |t: f32| top(at + self.way.with_y(0.0) * t);
         let floor = below.max(next(0.4)).max(next(0.8)) + 0.10 * self.kind.arm.tips * 0.004;
         let skim = floor + 0.25 + 0.08 * (self.time * 0.9 + self.own * 9.0).sin();
-        let mut speed = m.speed;
+        // As fast through the air as it likes: slowly over the ground against
+        // the wind, and fast with it.
+        let mut speed = self.fly.wind.makes(self.way, at.y, m.speed);
         let mut settle = 0.0;
         let mut down = 3.0;
         let (to, high) = match self.wish {
@@ -806,10 +808,11 @@ impl Life {
         if !lands {
             next.y = next.y.max(top(next) + 0.05);
         }
-        let works = self.works(miss, now);
+        let through = (self.way - self.fly.wind.mean(at.y)).length();
+        let works = self.works(miss, through);
         // Up from where it sat, its wings open.
         let settle =
-            settle.max(0.55 * smooth(0.5, 0.0, self.since) * f32::from(now < 0.6 * m.speed));
+            settle.max(0.55 * smooth(0.5, 0.0, self.since) * f32::from(through < 0.6 * m.speed));
         let settle = self.fly.settle + (settle - self.fly.settle) * soft(7.0, dt);
         self.fly.tuck *= 1.0 - soft(6.0, dt);
         self.fly.carry(dt, next, works, settle);
@@ -1000,7 +1003,9 @@ impl Life {
             let yaw = self.sit.yaw;
             let at = self.sit.at + Vec3::Y * self.tall();
             self.news.push(News::Left { at });
+            let wind = self.fly.wind;
             self.fly = self.kind.flight(at, yaw, self.time);
+            self.fly.wind = wind;
             self.fly.settle = 0.9;
             self.fly.beat = 1.0;
             self.way = ahead(yaw) * 1.8 + Vec3::Y * 2.2;

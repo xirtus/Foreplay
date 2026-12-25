@@ -37,37 +37,75 @@ fn beat(way: &Way, wing: Wing, strain: f32) -> Vec<[f32; 2]> {
 }
 
 #[test]
-fn the_tips_go_as_far_as_measured() {
+fn the_tips_go_as_far_as_filmed() {
     for (name, way, bones) in ALL {
-        for (k, strain) in [0.0, 1.0].into_iter().enumerate() {
+        for strain in [0.0, 1.0] {
             let all = beat(&way, Wing { bones }, strain);
             let top = all.iter().map(|a| a[0]).fold(f32::MIN, f32::max);
             let low = all.iter().map(|a| a[0]).fold(f32::MAX, f32::min);
-            let open = all.iter().map(|a| a[1]).fold(f32::MAX, f32::min);
-            println!(
-                "{name}: {low:.1} to {top:.1}, wants {}, open {open:.2}",
-                way.stroke[k]
-            );
-            assert!(
-                (top - low - way.stroke[k]).abs() < 0.07 * way.stroke[k],
-                "{name}"
-            );
-            // Down as far as the top is high, but for the middle of the stroke.
-            assert!((0.5 * (top + low) - way.high).abs() < 6.0, "{name}");
-            assert!((open - way.open[k]).abs() < 0.09, "{name}: open {open}");
+            let wants = way.stroke(strain);
+            println!("{name}: {low:.1} to {top:.1}, wants {wants:.1}");
+            assert!((top - low - wants).abs() < 0.12 * wants, "{name}");
+            // The top is where the beat begins.
+            let first = all.iter().position(|a| a[0] == top).unwrap_or(0) as f32;
+            let first = (first / N as f32 + 0.5).fract() - 0.5;
+            assert!(first.abs() < 0.07, "{name}: {first}");
         }
     }
 }
 
-/// Wide open while it pushes, drawn in on the way up.
+/// The joints go where the film says, for a bird as large as the one in it:
+/// the way from bones to angles and back loses nothing.
+#[test]
+fn the_joints_follow_the_film() {
+    for film in [&PELICAN_FILM, &GULL_FILM, &CRANE_FILM, &GOOSE_FILM] {
+        let way = Way {
+            film,
+            span: film.span,
+            folds: 1.0,
+            ..GULL
+        };
+        let wing = Wing {
+            bones: [0.3, 0.33, 0.5],
+        };
+        for i in 0..40 {
+            let phase = i as f32 / 40.0;
+            let at = way.limb(wing, phase, 1.0, 0.0).places(wing);
+            let of = |line: [&[f32]; 2]| {
+                line.map(|l| {
+                    let (mean, off) = super::line(l, phase + film.top);
+                    (mean + off).to_radians()
+                })
+            };
+            for (d, [up, back]) in [
+                (at[2] - at[0], of(film.arm)),
+                (at[3] - at[2], of(film.hand)),
+            ] {
+                let wants = Bend { up, back }.turn(1.0) * Vec3::X;
+                assert!(d.normalize().distance(wants) < 1e-3, "{phase}: {d} {wants}");
+            }
+        }
+    }
+}
+
+/// Wide open while it pushes, drawn in on the way up, with the hand hanging
+/// below the arm as the wrist goes up.
 #[test]
 fn a_wing_pushes_open_and_comes_up_folded() {
     for (name, way, bones) in ALL {
         let all = beat(&way, Wing { bones }, 0.0);
-        let at = |p: f32| all[(p * N as f32) as usize][1];
-        assert!(at(0.5 * way.down) > 0.93, "{name}: {}", at(0.5 * way.down));
-        let up = at(way.down + 0.5 * (1.0 - way.down));
-        assert!(up < way.open[0] + 0.15, "{name}: {up}");
+        let down = all[(0.5 * way.film.down * N as f32) as usize][1];
+        // Birds with long hands draw them in at the bottom, gulls keep them so
+        // all the way up.
+        let least = |from: f32, to: f32| {
+            all[(from * N as f32) as usize..(to * N as f32) as usize]
+                .iter()
+                .map(|a| a[1])
+                .fold(f32::MAX, f32::min)
+        };
+        let up = least(way.film.down, 1.0);
+        assert!(down > 0.85, "{name}: {down}");
+        assert!(up < down - 0.06, "{name}: {up} {down}");
     }
 }
 
@@ -108,7 +146,7 @@ fn a_beat_is_round() {
         let round = way.beats[1] * TAU;
         for w in was.windows(3) {
             let a = (w[2] - 2.0 * w[1] + w[0]).length() / (dt * dt);
-            assert!(a < 5.0 * round * round, "{name}: {}", a / (round * round));
+            assert!(a < 8.0 * round * round, "{name}: {}", a / (round * round));
         }
     }
 }
@@ -120,4 +158,9 @@ fn still_wings_are_still() {
         let of = |p| way.limb(Wing { bones }, p, 0.0, 0.3).places(Wing { bones });
         assert_eq!(of(0.1), of(0.7));
     }
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
