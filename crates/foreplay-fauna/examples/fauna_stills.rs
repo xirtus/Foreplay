@@ -790,7 +790,7 @@ fn main() {
         "start" | "stop" => (8.0, Head::Easy),
         "canter" => (6.0, Head::Easy),
         "gallop" => (if who == "horse" { 13.0 } else { 9.5 }, Head::Easy),
-        "graze" => (0.0, Head::Ground),
+        "graze" => (0.0, Head::Graze),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
         _ => (0.0, Head::Easy),
     };
