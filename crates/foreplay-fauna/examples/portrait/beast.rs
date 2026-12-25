@@ -342,6 +342,12 @@ impl Beast {
                 if long < 0.001 * fine {
                     continue;
                 }
+                // Pale tips among the russet, hair by hair.
+                let colour = if plan.name == "red fox" && on_skin && rng.next() < 0.26 * plan.frosted(mix(&|i| grown.vertices[i].pos)) {
+                    colour.lerp(vec3(0.86, 0.60, 0.40), 0.75)
+                } else {
+                    colour
+                };
                 // None of a fox's hangs across its eye.
                 let long = if plan.name == "red fox" && on_skin {
                     let at = mix(&|i| grown.vertices[i].pos);

@@ -1334,39 +1334,6 @@ pub(crate) fn tuft(seed: u64, n: usize, w: f32, h: f32, lean: f32, cell_id: u32,
 }
 
 
-/// Giant kelp: three crossed wavy ribbons of `sections` tiles of 2 m each.
-fn kelp(seed: u64, sections: usize) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    let h = sections as f32 * 2.0;
-    for k in 0..4 {
-        let az = k as f32 * PI / 4.0 + rng.range(-0.2, 0.2);
-        let side = horiz(az);
-        let facing = Vec3::new(-side.z, 0.0, side.x);
-        let ph = rng.f() * TAU;
-        let w = rng.range(2.4, 2.9);
-        for s in 0..sections {
-            let rows = 3;
-            let (mut l, mut r, mut v, mut n, mut wd, mut ao) = (vec![], vec![], vec![], vec![], vec![], vec![]);
-            for j in 0..rows {
-                let f = j as f32 / (rows - 1) as f32;
-                let y = (s as f32 + f) * 2.0;
-                let wave = facing * 0.35 * (y * 0.6 + ph).sin() + side * 0.2 * (y * 0.4 + ph).cos();
-                let p = Vec3::Y * y + wave;
-                l.push(p - side * w * 0.5);
-                r.push(p + side * w * 0.5);
-                v.push(1.0 - f);
-                n.push((facing + Vec3::Y * 0.3).normalize());
-                wd.push(y / h);
-                ao.push(0.5 + 0.5 * (y / h).sqrt());
-            }
-            ribbon(&mut m, &l, &r, 0.0, 1.0, &v, &n, &wd, &ao, leaf_tint(&mut rng, 0.08), cell::KELP);
-        }
-    }
-    m
-}
-
-
 /// Un-index a mesh and give each corner the average normal of the adjacent
 /// faces within the crease angle (flat fracture facets, soft elsewhere).
 fn crease_normals(m: &Mesh, cos_limit: f32) -> Mesh {
@@ -1495,7 +1462,7 @@ impl Sets {
     }
     fn proto(&mut self, name: &str, mesh: Mesh, shadow: bool) {
         self.idx.insert(name.to_string(), self.list.len());
-        self.list.push(InstancedSet { name: name.to_string(), mesh, instances: Vec::new(), casts_shadow: shadow, far: Vec::new() });
+        self.list.push(InstancedSet { name: name.to_string(), mesh, instances: Vec::new(), casts_shadow: shadow, ..InstancedSet::default() });
     }
     fn tree(&mut self, name: &str, steps: crate::trees::Steps) {
         let (near, far) = crate::trees::split(steps);
@@ -1747,7 +1714,7 @@ const UNDERSTORY: [&str; 2] = ["big_leaf_plant", "big_leaf_plant_tall"];
 const FERNS: [&str; 2] = ["fern_a", "fern_b"];
 const GRASSES: [&str; 2] = ["grass_tuft_a", "grass_tuft_b"];
 const BEACH_GRASSES: [&str; 2] = ["beach_grass_a", "beach_grass_b"];
-const SEAGRASSES: [&str; 2] = ["seagrass_a", "seagrass_b"];
+const SEAGRASSES: [&str; 3] = ["seagrass_a", "seagrass_b", "seagrass_c"];
 const BOULDERS: [&str; 7] = ["boulder_round", "boulder_slab", "boulder_block", "boulder_long", "boulder_shard", "boulder_flat", "boulder_cube"];
 /// Low-poly fractured stones for rocks under ~0.9 m (they are the majority).
 const PEBBLES: [&str; 3] = ["boulder_pebble_a", "boulder_pebble_b", "boulder_pebble_c"];
@@ -1759,10 +1726,9 @@ fn make_prototypes(s: &mut Sets) {
     }
     s.proto("grass_tuft_a", tuft(91, 3, 0.55, 0.5, 0.12, cell::GRASS, 0.55), false);
     s.proto("grass_tuft_b", tuft(92, 3, 0.7, 0.7, 0.18, cell::GRASS, 0.55), false);
-    s.proto("seagrass_a", tuft(95, 3, 0.6, 0.8, 0.12, cell::SEAGRASS, 0.6), false);
-    s.proto("seagrass_b", tuft(96, 3, 0.5, 0.55, 0.1, cell::SEAGRASS, 0.6), false);
-    s.proto("kelp_a", kelp(97, 5), true);
-    s.proto("kelp_b", kelp(98, 4), true);
+    for (name, steps) in crate::sea_plants::all() {
+        s.tree(&name, steps);
+    }
     s.tree("cliff_vines", crate::town_plants::cliff_vines(99, Vec2::new(4.0, 8.0)));
     for (name, steps) in crate::rocks::all() {
         s.tree(&name, steps);
@@ -2324,11 +2290,10 @@ pub fn build(lay: &Layout) -> Content {
             let kd = if h <= -5.0 && h >= -14.0 { smoothstep(0.62, 0.8, n) * 0.15 } else { 0.0 };
             let kd = kd.max(if h <= -5.0 { near_ring * (0.1 + 0.5 * smoothstep(0.4, 0.65, n)) } else { 0.0 });
             if rng.f() < kd && kelps.free(p, 2.2) {
-                let sy = ((-1.6 - h) / 10.0).clamp(0.35, 2.2) * rng.range(0.8, 1.0);
-                let sx = rng.range(0.8, 1.25);
-                let name = if sy > 0.8 { "kelp_a" } else { "kelp_b" };
-                let sy = if name == "kelp_b" { sy * 1.25 } else { sy };
-                sets.push(name, inst(Vec3::new(p.x, h - 0.2, p.y), rng.f() * TAU, Vec3::new(sx, sy, sx), Vec2::ZERO, tint_var(&mut rng, 0.12, 0.08), rng.f() * TAU));
+                if let Some((name, tall)) = crate::sea_plants::kelp_for(-h + 0.2) {
+                    let sx = rng.range(0.8, 1.25);
+                    sets.push(name, inst(Vec3::new(p.x, h - 0.2, p.y), rng.f() * TAU, Vec3::new(sx, tall, sx), Vec2::ZERO, tint_var(&mut rng, 0.12, 0.08), rng.f() * TAU));
+                }
                 kelps.add(p, 2.2);
                 continue;
             }
@@ -2341,7 +2306,10 @@ pub fn build(lay: &Layout) -> Content {
                         let q = p + Vec2::new(rng.range(-1.2, 1.2), rng.range(-1.2, 1.2));
                         let hq = lay.h(q.x, q.y);
                         let sc = rng.range(0.7, 1.4);
-                        sets.push(rng.pick(&SEAGRASSES), inst(Vec3::new(q.x, hq - 0.05, q.y), rng.f() * TAU, Vec3::new(sc, sc * rng.range(0.8, 1.3), sc), Vec2::ZERO, tint_var(&mut rng, 0.15, 0.1), rng.f() * TAU));
+                        // here and there something else grows between the grass
+                        let odd = rng.f();
+                        let name = if odd < 0.05 { "sea_halimeda" } else if odd < 0.09 { "sea_peacock" } else { rng.pick(&SEAGRASSES) };
+                        sets.push(name, inst(Vec3::new(q.x, hq - if odd < 0.09 { 0.0 } else { 0.02 }, q.y), rng.f() * TAU, Vec3::new(sc, sc * rng.range(0.8, 1.3), sc), Vec2::ZERO, tint_var(&mut rng, 0.15, 0.1), rng.f() * TAU));
                     }
                 }
             }
@@ -2463,7 +2431,7 @@ pub fn build(lay: &Layout) -> Content {
                 cluster(&mut sets, &mut rocks, &mut rng, p, size, fl, None, &|q| masks_rock(q) && !g.in_water(q, lay.h(q.x, q.y), 0.0));
             }
         }
-        // rocky coasts / headlands, plateau outcrops, reef bommies
+        // rocky coasts / headlands, plateau outcrops; the rocks of the reef are in marine.rs
         for p in candidates(lo, hi, 3.0, 7500) {
             let s = lay.coast(p.x, p.y);
             let h = lay.h(p.x, p.y);
@@ -2476,13 +2444,6 @@ pub fn build(lay: &Layout) -> Content {
                     let fl = rng.range(0.65, 1.0);
                     let water = if h < 2.5 { Some(0.0) } else { None };
                     cluster(&mut sets, &mut rocks, &mut rng, p, sz, fl, water, &|q| masks_rock(q));
-                }
-            } else if s < -0.02 && (-12.0..-3.0).contains(&h) {
-                let d = smoothstep(0.66, 0.82, n) * 0.15;
-                if rng.f() < d && p.distance(Vec2::new(lay.harbor.bay_center.x, lay.harbor.bay_center.z)) > 110.0 {
-                    let sz = rng.range(1.5, 4.0);
-                    let fl = rng.range(0.5, 0.8);
-                    place_rock(&mut sets, &mut rocks, &mut rng, p, sz, fl, Some(0.0));
                 }
             } else if s > 0.05 && h > 25.0 && rng.f() < 0.014 * smoothstep(0.6, 0.8, n) && g.ok(p, 40.0, 0.5).is_some() {
                 let sz = pl(&mut rng, 0.6, 2.8);

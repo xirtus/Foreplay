@@ -350,6 +350,7 @@ impl AnimalEye {
     #[must_use]
     pub fn surface(self) -> EyeSurface {
         let (rim_haze, halo, iris_sheen) = match self {
+            Self::Squid => (0.35, Vec3::new(1.0, 1.05, 1.15), 0.20),
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
@@ -372,7 +373,6 @@ impl AnimalEye {
             | Self::Anchovy
             | Self::Halibut
             | Self::Octopus
-            | Self::Squid
             | Self::Kraken
             | Self::Sheephead
             | Self::Piranha
@@ -391,6 +391,13 @@ impl AnimalEye {
             rim_haze,
             halo,
             iris_sheen,
+            iris_mirror: match self {
+                Self::Squid => 0.72,
+                Self::Kraken => 0.45,
+                Self::Octopus => 0.20,
+                _ => 0.0,
+            },
+            iris_aside: if self == Self::Squid { [-0.20, 0.19] } else { [0.0, 0.0] },
             ..EyeSurface::default()
         }
     }
@@ -419,6 +426,7 @@ impl AnimalEye {
                 bare: 0.0,
                 dots: 0.0,
                 pearl: 0.0,
+                folds: 0.0,
             }),
             // The brown behind the lids.
             white: Vec3::new(0.20, 0.12, 0.08),
@@ -1321,21 +1329,23 @@ impl AnimalEye {
                     [0.95, 0.62, 0.16],
                 )
                 .pearl([0.72, 0.30, 0.035], 0.90)
+                .folds(0.6)
             },
             Self::Squid => Look {
-                dome: 1.30,
-                drop: [0.0, 0.0],
+                dome: 1.22,
+                drop: [-0.16, 0.50],
                 zone: 0.03,
                 white: Vec3::new(0.50, 0.53, 0.58),
                 ..look(
-                    0.92,
-                    0.35,
+                    0.985,
+                    0.31,
                     round,
                     [0.13, 0.15, 0.21],
                     [0.075, 0.095, 0.16],
                     [0.16, 0.18, 0.25],
                 )
-                .pearl([0.27, 0.30, 0.36], 0.97)
+                .pearl([0.58, 0.63, 0.76], 0.62)
+                .folds(1.0)
             },
             Self::Sheephead => Look {
                 dome: 1.38,
@@ -1550,6 +1560,10 @@ struct Look {
     white: Vec3,
 }
 
+fn cells_fold(hue: &Hue) -> bool {
+    matches!(hue, Hue::Cells(c) if c.folds > 0.0)
+}
+
 impl Look {
     /// With skin of this crystal under dots over a share of it, not fibres.
     fn dots(mut self, colour: [f32; 3], share: f32) -> Self {
@@ -1563,6 +1577,14 @@ impl Look {
     fn pearl(mut self, colour: [f32; 3], share: f32) -> Self {
         if let Hue::Cells(c) = &mut self.hue {
             (c.foil, c.pearl) = (colour.into(), share);
+        }
+        self
+    }
+
+    /// With that crystal in folds this high, in millimetres.
+    fn folds(mut self, high: f32) -> Self {
+        if let Hue::Cells(c) = &mut self.hue {
+            c.folds = high;
         }
         self
     }
@@ -1618,10 +1640,11 @@ impl EyeRecipe {
         let anatomy = EyeAnatomy {
             limbus_radius,
             cornea_radius: limbus_radius * look.dome,
-            iris_root_depth: 0.9,
+            iris_root_depth: if cells_fold(&look.hue) { 0.12 } else { 0.9 },
             pupil_radius: look.open * limbus_radius,
             pupil_shape: look.shape,
             pupil_drop: look.drop,
+            pupil_bite: if who == AnimalEye::Squid { [0.26, 0.20] } else { [0.0, 0.0] },
             veil: look.veil,
             fringe: look.fringe,
             ..man

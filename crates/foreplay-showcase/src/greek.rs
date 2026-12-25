@@ -387,8 +387,8 @@ mod tests {
         println!("greek opaque {tris} tris, {} sets, {} foundations", g.content.instanced.len(), g.foundations.len());
         // 55 full riviera houses at about 8k triangles, and the windmills, taverna terrace and
         // path wall (606k together); the cluster DAG thins them with distance
-        // and the lanes and the square, flag by flag, 430k more
-        assert!(tris < 1_100_000, "greek opaque {tris}");
+        // and the lanes and the square, flag by flag with the lime between them, 510k more
+        assert!(tris < 1_200_000, "greek opaque {tris}");
         assert_eq!(g.foundations.len(), lots.len() + 1 + plan.windmills.len());
         for (pts, bottom) in &g.foundations {
             for q in pts {
