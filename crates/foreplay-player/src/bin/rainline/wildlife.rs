@@ -1913,6 +1913,14 @@ mod tests {
                 k as f32 * 0.05
             );
             assert!(near < 2.5, "a {prey:?} fell {near} m from the {hunter:?}");
+            if hunter == Species::Eagle {
+                for _ in 0..50 {
+                    wild.frame(0.05, None);
+                }
+                let (_, at) = wild.flock.who(hunter).unwrap();
+                let far = at.distance(wild.herd[who].at());
+                assert!(far < 3.0, "it left its catch, {far} m");
+            }
         }
     }
 
