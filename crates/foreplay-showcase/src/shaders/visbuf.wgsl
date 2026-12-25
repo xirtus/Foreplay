@@ -7,9 +7,15 @@
 // triangle's attributes and analytic derivatives per pixel and runs the same
 // material switch as the forward objects (`object_shade`).
 
-// one mesh::Vertex (64 bytes) as four 16-byte loads
+// one `Packed` vertex of visbuf.rs (40 bytes)
 struct VRaw {
-    q: array<vec4<u32>, 4>,
+    x: f32, y: f32, z: f32,
+    normal_wind: u32,
+    u: f32, v: f32,
+    rg: u32,
+    b_ao_mat: u32,
+    alpha: f32,
+    aux: f32,
 }
 
 struct VisDraw {
@@ -23,9 +29,8 @@ struct VisDraw {
     reserved: u32,
 }
 
-// mesh::Vertex as 16 words: pos 0..2, normal 3..5, uv 6..7, color 8..11, mat 12, aux 13, wind 14, ao 15.
 // Storage bindings are capped at 128 MiB (llvmpipe), so the vertex buffer is
-// bound as up to eight 2^21-vertex chunks and the index buffer as four 2^25-index ones.
+// bound as up to eight chunks of VB_CHUNK vertices and the index buffer as four 2^25-index ones.
 @group(3) @binding(0) var<storage, read> vb_w0: array<VRaw>;
 @group(3) @binding(4) var<storage, read> vb_w1: array<VRaw>;
 @group(3) @binding(5) var<storage, read> vb_w2: array<VRaw>;
@@ -42,12 +47,13 @@ struct VisDraw {
 @group(3) @binding(3) var t_visbuf: texture_2d<u32>;
 
 const VB_BACK: u32 = 0x80000000u;
-const VB_CHUNK_SHIFT: u32 = 21u;
+const VB_CHUNK: u32 = 3276800u;
 const IX_CHUNK_SHIFT: u32 = 25u;
 
 fn vb_raw(v: u32) -> VRaw {
-    let k = v & ((1u << VB_CHUNK_SHIFT) - 1u);
-    switch (v >> VB_CHUNK_SHIFT) {
+    let c = v / VB_CHUNK;
+    let k = v - c * VB_CHUNK;
+    switch (c) {
         case 0u: { return vb_w0[k]; }
         case 1u: { return vb_w1[k]; }
         case 2u: { return vb_w2[k]; }
@@ -71,20 +77,22 @@ fn vb_idx(k: u32) -> u32 {
 
 /// One static vertex with the identity instance (`render::IDENT`).
 fn vb_fetch(v: u32) -> VIn {
-    let r = vb_raw(v);
-    let a = bitcast<vec4f>(r.q[0]);
-    let b = bitcast<vec4f>(r.q[1]);
-    let c = bitcast<vec4f>(r.q[2]);
-    let d = r.q[3];
+    return vb_unpack(vb_raw(v));
+}
+
+fn vb_unpack(r: VRaw) -> VIn {
     var i: VIn;
-    i.pos = a.xyz;
-    i.normal = vec3f(a.w, b.xy);
-    i.uv = b.zw;
-    i.color = c;
-    i.mat = d.x;
-    i.aux = bitcast<f32>(d.y);
-    i.wind = bitcast<f32>(d.z);
-    i.ao = bitcast<f32>(d.w);
+    i.pos = vec3f(r.x, r.y, r.z);
+    let e = vec2f(vec2u(r.normal_wind, r.normal_wind >> 12u) & vec2u(4095u)) / 2047.0 - 1.0;
+    let nz = 1.0 - abs(e.x) - abs(e.y);
+    let t = max(-nz, 0.0);
+    i.normal = normalize(vec3f(e.x + select(t, -t, e.x >= 0.0), e.y + select(t, -t, e.y >= 0.0), nz));
+    i.uv = vec2f(r.u, r.v);
+    i.color = vec4f(unpack2x16float(r.rg), unpack2x16float(r.b_ao_mat & 0xffffu).x, r.alpha);
+    i.mat = r.b_ao_mat >> 24u;
+    i.aux = r.aux;
+    i.wind = f32(r.normal_wind >> 24u) / 255.0;
+    i.ao = f32((r.b_ao_mat >> 16u) & 255u) / 255.0;
     i.m0 = vec4f(1.0, 0.0, 0.0, 0.0);
     i.m1 = vec4f(0.0, 1.0, 0.0, 0.0);
     i.m2 = vec4f(0.0, 0.0, 1.0, 0.0);

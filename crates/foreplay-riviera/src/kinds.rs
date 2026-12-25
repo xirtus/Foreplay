@@ -7,6 +7,11 @@ use crate::lighthouse::{LighthouseSpec, lighthouse};
 use crate::chapel::{self, ChapelSpec};
 use crate::bridge::{CrossingSpec, crossing};
 use crate::church::{ChurchSpec, church};
+use crate::lookout::{LookoutSpec, lookout};
+use crate::mill::{MillSpec, mill};
+use crate::bunker::{BunkerSpec, bunker};
+use crate::terrace::{TerraceSpec, path_wall, terrace};
+use crate::spire::{SpireSpec, spire};
 use crate::rampart::{Bit, RampartSpec, rampart};
 use crate::sculpt::Relief;
 use crate::house::{HouseSpec, Roof, Stair, Style, Trim, house};
@@ -24,6 +29,12 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(BridgeKind::new());
     shelf.add(StreetKind::new());
     shelf.add(RampartKind::new());
+    shelf.add(MillKind::new());
+    shelf.add(LookoutKind::new());
+    shelf.add(SpireKind::new());
+    shelf.add(TerraceKind::new());
+    shelf.add(PathWallKind::new());
+    shelf.add(BunkerKind::new());
 }
 
 /// Tints of glass: clear as a window pane, and lit from within. Other glass is dark.
@@ -31,6 +42,12 @@ pub const CLEAR: f32 = 0.9;
 pub const GLOW: f32 = 0.5;
 /// The panes of a street lamp.
 pub const LAMP: f32 = 0.4;
+/// The red lamp of a mast.
+pub const SIGNAL: f32 = 0.2;
+/// Steel painted red; other steel is pale grey.
+pub const RED: f32 = 0.8;
+/// Steel painted a deep sea green.
+pub const TEAL: f32 = 0.55;
 
 /// The usual linear colour of a stuff, for tools that paint pieces plainly.
 #[must_use]
@@ -49,6 +66,11 @@ pub fn plain_colour(s: Stuff, tint: f32) -> [f32; 3] {
         Stuff::Stucco if tint == chapel::WHITE => [0.82, 0.82, 0.80],
         Stuff::Stucco => if tint > 0.5 { [0.70, 0.64, 0.53] } else { [0.62, 0.42, 0.24] },
         Stuff::PaintedWood => if tint < 0.25 { [0.05, 0.17, 0.12] } else if tint < 0.55 { [0.16, 0.07, 0.035] } else { [0.60, 0.57, 0.50] },
+        Stuff::Glass if tint == SIGNAL => [1.0, 0.05, 0.03],
+        Stuff::Steel if tint == RED => [0.40, 0.045, 0.028],
+        Stuff::Steel if tint == TEAL => [0.035, 0.125, 0.115],
+        Stuff::Steel => [0.62, 0.62, 0.59],
+        Stuff::Zinc => [0.36, 0.37, 0.37],
         Stuff::Glass if tint == LAMP => [1.0, 0.66, 0.30],
         Stuff::Glass if tint == GLOW => [1.0, 0.86, 0.55],
         Stuff::Verdigris => [0.17, 0.33, 0.27],
@@ -448,6 +470,240 @@ impl Kind for BridgeKind {
     }
 }
 
+struct BunkerKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl BunkerKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::dial("half", "Door", "from the middle of the door to its side", [1.8, 6.0], 4.8, "m").front(),
+            Setting::dial("high", "Height", "of the wall", [7.0, 18.0], 12.0, "m").front(),
+            Setting::dial("deep", "Depth", "how far the walls run back into the rock", [3.0, 18.0], 12.0, "m"),
+            Setting::dial("court", "Forecourt", "how far the slabs reach out before the door", [0.0, 24.0], 12.4, "m").front(),
+            Setting::dial("sunk", "Footing", "how far the forecourt's edge goes down under the ground", [0.1, 8.0], 1.5, "m"),
+        ];
+        let card = Card { id: "riviera.bunker".into(), name: "Steel door in a cliff".into(), family: Family::Buildings, words: "bunker vault blast door steel cliff mine gate lock rivets".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`Structure`](crate::church::Structure).
+impl Kind for BunkerKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 90.0], spacing: 60.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 832, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let c = bunker(&BunkerSpec { half: of("half"), high: of("high"), deep: of("deep"), court: of("court"), sunk: of("sunk"), seed: ask.seed });
+        let mut grown = Grown::of(parts(&c.model), of("half") as f32 + 6.0);
+        grown.native = Some(Arc::new(c));
+        Ok(grown)
+    }
+}
+
+struct TerraceKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl TerraceKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::dial("wide", "Width", "along the house", [3.0, 16.0], 8.4, "m").front(),
+            Setting::dial("deep", "Depth", "out from the house", [2.5, 8.0], 4.6, "m").front(),
+            Setting::count("pillars", "Pillars", "how many white pillars carry the vine", [2, 9], 4).front(),
+            Setting::switch("lamps", "Lamps", "strings of small lamps between the pillars", true),
+            Setting::dial("sunk", "Footing", "how far its walls go down from the floor", [0.1, 8.0], 1.0, "m"),
+        ];
+        let card = Card { id: "riviera.terrace".into(), name: "Taverna terrace".into(), family: Family::Buildings, words: "taverna pergola vine terrace pillars grill amphora pebbles greek".into() };
+        Self { card, settings }
+    }
+}
+
+impl Kind for TerraceKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 12.0], spacing: 12.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 2, rank: 700, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let model = terrace(&TerraceSpec { wide: of("wide"), deep: of("deep"), pillars: of("pillars") as u32, sunk: of("sunk"), lamps: s.on(&self.settings, "lamps"), seed: ask.seed });
+        let mut grown = Grown::of(parts(&model), of("wide").max(of("deep")) as f32 * 0.6);
+        grown.native = Some(Arc::new(model));
+        Ok(grown)
+    }
+}
+
+struct PathWallKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl PathWallKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::dial("long", "Length", "from end to end", [0.5, 12.0], 6.0, "m").front(),
+            Setting::dial("high", "Height", "over the path", [0.3, 2.0], 0.7, "m").front(),
+            Setting::dial("climb", "Climb", "how much higher its far end stands", [-6.0, 6.0], 0.0, "m"),
+            Setting::dial("sunk", "Footing", "how far it goes down under the path", [0.1, 8.0], 0.5, "m"),
+        ];
+        let card = Card { id: "riviera.pathwall".into(), name: "White path wall".into(), family: Family::Buildings, words: "wall low white plaster path parapet greek cliff".into() };
+        Self { card, settings }
+    }
+}
+
+impl Kind for PathWallKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 30.0], spacing: 6.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 3, rank: 600, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let of = |k| f64::from(ask.settings.number(&self.settings, k));
+        let model = path_wall(of("long"), of("climb"), of("high"), of("sunk"), ask.seed);
+        let mut grown = Grown::of(parts(&model), of("long") as f32 * 0.5);
+        grown.native = Some(Arc::new(model));
+        Ok(grown)
+    }
+}
+
+struct SpireKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl SpireKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::dial("high", "Height", "from its foot to the gallery", [10.0, 60.0], 34.0, "m").front(),
+            Setting::dial("radius", "Width", "from its middle to the pipes at the foot", [1.2, 4.5], 2.4, "m").front(),
+            Setting::count("storeys", "Storeys", "how many waists it has", [1, 7], 4).front(),
+            Setting::count("dishes", "Dishes", "how many dishes hang on it", [0, 6], 3),
+            Setting::dial("sunk", "Footing", "how far its plinth goes down under the ground", [0.1, 8.0], 1.5, "m"),
+        ];
+        let card = Card { id: "riviera.spire".into(), name: "Weather mast".into(), family: Family::Buildings, words: "mast tower steel weather radio antenna dish lattice wind".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`Structure`](crate::church::Structure).
+impl Kind for SpireKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 24.0], spacing: 40.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 834, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let c = spire(&SpireSpec { high: of("high"), radius: of("radius"), storeys: of("storeys") as u32, dishes: of("dishes") as u32, sunk: of("sunk"), seed: ask.seed });
+        let mut grown = Grown::of(parts(&c.model), of("radius") as f32 + 1.3);
+        grown.native = Some(Arc::new(c));
+        Ok(grown)
+    }
+}
+
+struct LookoutKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+const FEET: [&str; 4] = ["foot1", "foot2", "foot3", "foot4"];
+
+impl LookoutKind {
+    fn new() -> Self {
+        let mut settings = vec![Setting::dial("high", "Height", "from the ground to the deck", [5.2, 32.0], 18.2, "m").front()];
+        settings.extend(FEET.iter().zip(["Foot back left", "Foot back right", "Foot front right", "Foot front left"]).map(|(k, n)| Setting::dial(k, n, "how much higher the ground lies there", [0.0, 4.0], 0.0, "m")));
+        let card = Card { id: "riviera.lookout".into(), name: "Lookout tower".into(), family: Family::Buildings, words: "lookout tower fire watch wood timber cabin stairs view hill forest".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`Structure`](crate::church::Structure).
+impl Kind for LookoutKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 24.0], spacing: 30.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 835, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let of = |k| f64::from(ask.settings.number(&self.settings, k));
+        let c = lookout(&LookoutSpec { high: of("high"), ground: FEET.map(of), seed: ask.seed });
+        let mut grown = Grown::of(parts(&c.model), 5.2);
+        grown.native = Some(Arc::new(c));
+        Ok(grown)
+    }
+}
+
+struct MillKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl MillKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::dial("high", "Height", "from the ground to its cap", [5.0, 12.0], 7.2, "m").front(),
+            Setting::dial("radius", "Size", "from its middle to its wall", [2.0, 4.0], 2.6, "m").front(),
+            Setting::count("sails", "Sails", "how many spars turn in the wind", [6, 12], 10).front(),
+            Setting::dial("reach", "Reach", "how long a spar is", [3.5, 7.0], 5.6, "m"),
+            Setting::dial("set", "Under sail", "how many sails are set; the others are rolled up", [0.0, 1.0], 0.7, "").front(),
+            Setting::dial("sunk", "Footing", "how far its wall goes down under the ground", [0.1, 8.0], 1.2, "m"),
+        ];
+        let card = Card { id: "riviera.mill".into(), name: "White windmill".into(), family: Family::Buildings, words: "windmill mill sails white greek island hill wind".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`Structure`](crate::church::Structure).
+impl Kind for MillKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot, Draw::Line], slope: [0.0, 24.0], spacing: 16.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 3, rank: 830, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        // the sails must not touch the ground
+        let c = mill(&MillSpec { high: of("high"), radius: of("radius"), sails: of("sails") as u32, reach: of("reach").min(of("high") + 0.3), set: of("set"), sunk: of("sunk"), seed: ask.seed });
+        let mut grown = Grown::of(parts(&c.model), of("radius") as f32 + 0.8);
+        grown.native = Some(Arc::new(c));
+        Ok(grown)
+    }
+}
+
 struct RampartKind {
     card: Card,
     settings: Vec<Setting>,
@@ -592,10 +848,11 @@ mod tests {
                     }
                 }
                 let g = k.grow(&Ask::new(&s, 5)).unwrap();
-                assert!(g.foot > 0.5 && g.height > 1.0 && g.reach.is_finite());
+                // the smallest is a path wall half a metre long
+                assert!(g.foot >= 0.25 && g.height > 1.0 && g.reach.is_finite(), "{} foot {} height {} reach {}", k.card().id, g.foot, g.height, g.reach);
                 let native = g.native.unwrap();
                 let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).or_else(|| native.downcast_ref::<Structure>().map(|c| &c.model)).or_else(|| native.downcast_ref::<BuildingModel>()).unwrap();
-                assert!(model.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())));
+                assert!(model.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())), "{} at its {} end", k.card().id, if high { "high" } else { "low" });
             }
         }
     }

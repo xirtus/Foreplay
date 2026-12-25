@@ -10,7 +10,7 @@ use foreplay_riviera::bridge::{CrossingSpec, crossing};
 use foreplay_riviera::chapel::{BLUE, ChapelSpec, chapel};
 use foreplay_riviera::church::{ChurchSpec, church};
 use foreplay_riviera::house::{HouseSpec, Style, house};
-use foreplay_riviera::kinds::{GLOW, LAMP};
+use foreplay_riviera::kinds::{GLOW, LAMP, SIGNAL, plain_colour};
 use foreplay_riviera::lighthouse::{LighthouseSpec, lighthouse};
 use foreplay_riviera::rampart::{Bit, RampartSpec, rampart};
 use foreplay_riviera::street::{StreetSpec, Thing, cloth, street, wood};
@@ -24,6 +24,8 @@ fn color(s: Stuff, tint: f32, paint: &foreplay_riviera::house::Paints) -> (Vec3,
         Stuff::Stucco => (Vec3::from(if tint > 0.5 { paint.pale } else { paint.wall }), 0.02),
         Stuff::PaintedWood => (Vec3::from(if tint < 0.25 { paint.shutter } else if tint < 0.55 { paint.door } else { paint.frame }), 0.15),
         Stuff::Glass if tint == GLOW || tint == LAMP => (Vec3::new(1.0, 0.9, 0.6), 0.3),
+        Stuff::Glass if tint == SIGNAL => (Vec3::new(0.9, 0.05, 0.03), 0.4),
+        Stuff::Steel => (Vec3::from(plain_colour(s, tint)), 0.15),
         Stuff::Granite => (Vec3::new(0.36, 0.34, 0.31), 0.04),
         Stuff::Glass => (Vec3::new(0.02, 0.03, 0.04), 0.9),
         Stuff::Terracotta => (Vec3::new(0.42, 0.17, 0.08) * (0.8 + 0.4 * tint), 0.03),
@@ -94,10 +96,14 @@ fn main() {
     let f = match what.as_str() {
         "town" => fountain(&FountainSpec::hill_town()),
         "harbour" => fountain(&FountainSpec::harbour()),
-        "church" | "chapel" | "whitechapel" | "light" | "bridge" | "wall" | "tower" | "rooftower" | "gate" => {
+        "church" | "chapel" | "whitechapel" | "light" | "bridge" | "bunker" | "spire" | "lookout" | "mill" | "wall" | "tower" | "rooftower" | "gate" => {
             let c = match what.as_str() {
                 "church" => church(&ChurchSpec::default()),
                 "light" => lighthouse(&LighthouseSpec::default()),
+                "lookout" => foreplay_riviera::lookout::lookout(&foreplay_riviera::lookout::LookoutSpec::default()),
+                "bunker" => foreplay_riviera::bunker::bunker(&foreplay_riviera::bunker::BunkerSpec::default()),
+                "spire" => foreplay_riviera::spire::spire(&foreplay_riviera::spire::SpireSpec::default()),
+                "mill" => foreplay_riviera::mill::mill(&foreplay_riviera::mill::MillSpec { seed, ..Default::default() }),
                 "wall" => rampart(&RampartSpec::new(Bit::Bay)),
                 "tower" => rampart(&RampartSpec::new(Bit::Tower)),
                 "rooftower" => rampart(&RampartSpec { sides: 4, radius: 3.8, roof: true, ..RampartSpec::new(Bit::Tower) }),
@@ -109,6 +115,13 @@ fn main() {
             holy.replace(Some(c));
             Fountain { model, ..Fountain::default() }
         }
+        "terrace" => {
+            let mut model = foreplay_riviera::terrace::terrace(&foreplay_riviera::terrace::TerraceSpec::default());
+            // clear of the ground of the picture
+            model.pieces.iter_mut().for_each(|p| p.m[1][3] += 0.4);
+            Fountain { model, ..Fountain::default() }
+        }
+        "pathwall" => Fountain { model: foreplay_riviera::terrace::path_wall(6.0, 0.8, 0.7, 0.6, seed), ..Fountain::default() },
         "street" => {
             // all the small things in two rows
             let mut all = BuildingModel::default();
