@@ -2,7 +2,7 @@
   "id": "avatar-locomotion",
   "name": "Hero locomotion and parkour",
   "category": "gameplay",
-  "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset. Pilot steers the same body for anybody the game controls: finds a way that runs, vaults, climbs, drops, leaps and swims, priced by the breath it takes.",
+  "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset. Pilot steers the same body for anybody the game controls: finds a way that runs, vaults, climbs, drops, leaps and swims, priced by the breath it takes; a long search is spread over ticks.",
   "status": "shipping",
   "crate": "foreplay-gameplay",
   "paths": [

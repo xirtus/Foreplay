@@ -3,7 +3,7 @@
 use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::pilot::{Move, Pilot, Route, Want};
 use foreplay_gameplay::testworld::{Pool, SolidBox, TestWorld};
-use foreplay_gameplay::{Avatar, AvatarMode, SIM_DT};
+use foreplay_gameplay::{Avatar, AvatarMode, SIM_DT, WorldQuery};
 use std::collections::BTreeSet;
 
 struct Trip {
@@ -145,4 +145,59 @@ fn a_sprinter_falls_into_a_pool_and_gets_out() {
         a.step_120hz(&input, &w, t);
     }
     assert!(a.pos.z > 14.5, "stopped at {}", a.pos);
+}
+
+/// Counts what a [`Pilot`] asks of the world in one tick.
+struct Counted<'a>(&'a TestWorld, std::cell::Cell<usize>);
+
+impl WorldQuery for Counted<'_> {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        self.0.height(x, z)
+    }
+    fn blocked(&self, p: Vec3, r: f32) -> bool {
+        self.0.blocked(p, r)
+    }
+    fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
+        self.0.push_out(p, r)
+    }
+    fn surface(&self, x: f32, z: f32) -> foreplay_gameplay::Surface {
+        self.0.surface(x, z)
+    }
+    fn water(&self, x: f32, z: f32, t: f32) -> Option<foreplay_gameplay::WaterSample> {
+        self.0.water(x, z, t)
+    }
+    fn ground_below(&self, p: Vec3) -> f32 {
+        self.1.set(self.1.get() + 1);
+        self.0.ground_below(p)
+    }
+}
+
+/// Somebody behind walls nobody gets over: the search has to give up, and no tick may pay for it.
+#[test]
+fn a_way_that_does_not_exist_never_holds_up_a_tick() {
+    let mut w = TestWorld::flat();
+    for (x, z) in [([14.0, 26.0], [-6.0, -4.0]), ([14.0, 26.0], [4.0, 6.0]), ([14.0, 16.0], [-6.0, 6.0]), ([24.0, 26.0], [-6.0, 6.0])] {
+        w.boxes.push(solid(x, 12.0, z));
+    }
+    let asks = |find: &mut dyn FnMut(&Counted)| {
+        let c = Counted(&w, Default::default());
+        find(&c);
+        c.1.get()
+    };
+    let inside = Vec3::new(20.0, 0.0, 0.0);
+    let whole = asks(&mut |c| assert!(!Route::find(c, Vec3::ZERO, inside, 1.0, &[], 0.0).whole));
+    let mut a = Avatar::new(Vec3::ZERO, 0.0);
+    let mut pilot = Pilot::default();
+    let (mut most, mut all) = (0, 0);
+    for i in 0..(120 * 20) {
+        let t = i as f32 * SIM_DT;
+        let want = Want { go: Some(inside), speed: 4.2, ..Want::default() };
+        let mut input = Default::default();
+        let n = asks(&mut |c| input = pilot.drive(&a, c, &want, t));
+        (most, all) = (most.max(n), all + n);
+        a.step_120hz(&input, &w, t);
+    }
+    assert!(most * 20 < whole, "{most} in one tick, {whole} for a whole search");
+    assert!(all < whole * 11, "{all} in 20 s, {whole} for a whole search");
+    assert!(a.pos.distance(inside) < 9.0, "went as near as it gets: {}", a.pos);
 }
