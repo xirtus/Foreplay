@@ -1555,6 +1555,8 @@ fn beast_of(what: &str) -> Option<Plan> {
     Some(match what.split('-').next()? {
         "wolf" | "wolf_female" => Plan::wolf_female(3),
         "wolf_male" => Plan::wolf_male(3),
+        "coyote" => Plan::coyote(3),
+        "fox" => Plan::fox(3),
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
@@ -1632,7 +1634,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let summer = ["hare", "squirrel", "elk", "mouse"]
         .iter()
         .any(|n| what.starts_with(n));
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, (summer, view == "side"), &mut Rng(3));
     println!(
         "{} triangles, {:.1} s",
         beast.tris.len(),
@@ -1644,6 +1646,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
         "house mouse" => 0.050,
+        "coyote" => 0.74,
+        "red fox" => 0.52,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         // Any other big one from further off.
@@ -1666,6 +1670,13 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             beast.head + vec3(0.0, -0.07, -0.06) * k,
             0.36,
             0.010 * k,
+        ),
+        // From the side, far off, to lay over a photograph.
+        "side" => (
+            at + vec3(9.0, 0.0, 0.10) * far,
+            at + vec3(0.0, -0.14, 0.10) * far,
+            0.165,
+            0.0,
         ),
         // Room for the antlers.
         _ if plan.name == "bull elk" => (

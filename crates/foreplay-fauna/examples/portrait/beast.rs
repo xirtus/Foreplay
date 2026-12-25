@@ -56,16 +56,16 @@ pub struct Beast {
 }
 
 impl Beast {
-    pub fn new(plan: &Plan, cell: f32, hairs: usize, near: f32, time: f32, summer: bool, rng: &mut Rng) -> Self {
+    pub fn new(plan: &Plan, cell: f32, hairs: usize, near: f32, time: f32, (summer, still): (bool, bool), rng: &mut Rng) -> Self {
         let grown = {
             let mut p = plan.clone();
             p.flesh.retain(|f| f.a.z.min(f.b.z) > near);
             p.grow(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
-        let want = Intent::go(if matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse") { 0.0 } else { 1.05 });
+        let want = Intent::go(if still || matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse") { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
-        let want = if plan.name.ends_with("grey wolf") {
+        let want = if plan.is_dog() {
             want.head(Head::Up)
         } else {
             want
@@ -97,7 +97,7 @@ impl Beast {
             // Ours take the place of the plain dark balls.
             tris.push(Tri {
                 c: if ball { [c[0]; 3] } else { c },
-                kind: if [bone::EAR_L, bone::EAR_R].contains(&usize::from(grown.vertices[t[0] as usize].bones[0])) && !plan.name.ends_with("grey wolf") {
+                kind: if [bone::EAR_L, bone::EAR_R].contains(&usize::from(grown.vertices[t[0] as usize].bones[0])) && !plan.is_dog() {
                     EAR
                 } else {
                     HIDE
@@ -128,9 +128,11 @@ impl Beast {
             "snowshoe hare" => 0.34,
             "red squirrel" => 0.20,
             "house mouse" => 0.11,
+            "coyote" => 0.86,
+            "red fox" => 0.66,
             _ => 1.0,
         };
-        let male = plan.name == "male grey wolf";
+        let male = plan.drawn_lids();
         let area = |t: &Tri| (t.c[1].p - t.c[0].p).cross(t.c[2].p - t.c[0].p).length() * 0.5;
         let skin: Vec<(usize, f32)> = grown
             .indices
@@ -189,7 +191,7 @@ impl Beast {
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
                 // Locks are laid as it stands, where the skin of the nape stretches too.
-                let mixed = if plan.name.ends_with("grey wolf") { 1.0 } else { 0.0 };
+                let mixed = if plan.is_dog() { 1.0 } else { 0.0 };
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
@@ -200,7 +202,7 @@ impl Beast {
             plain(&mut tris, body, rng);
         } else {
             // It carries a hare on its broad feet.
-            let deep = if fine < 0.5 { 0.15 } else { 1.0 };
+            let deep = if fine < 0.5 || still { 0.15 } else { fine };
             if summer {
                 crate::floor::lay(&mut tris, body, ground, rng);
             } else {
@@ -344,15 +346,21 @@ fn hair(
     } else {
         vec3(0.50, 0.47, 0.42)
     };
+    // White fur is clean on a coyote and a fox.
+    let clean = if male && fine < 1.0 {
+        1.0 - 0.80 * smooth(0.30, 0.55, colour.min_element())
+    } else {
+        1.0
+    };
     // Black stays black.
-    let mixed = mixed * smooth(0.02, 0.09, colour.max_element());
+    let mixed = clean * mixed * smooth(0.02, 0.09, colour.max_element());
     let colour = colour.lerp(other, mixed * 0.55 * smooth(0.72, 1.0, stray));
     // On a male wolf no hair is like the next, on the short face too, and
     // whole locks of the mane are darker.
     let (colour, shade) = if male {
         let salt = smooth(0.02, 0.09, colour.max_element());
         let one = rng.next();
-        let c = colour * (1.0 - 0.80 * salt * smooth(0.36, 0.16, one));
+        let c = colour * (1.0 - 0.80 * clean * salt * smooth(0.36, 0.16, one));
         let c = (c * (1.0 + 0.85 * salt * smooth(0.70, 0.92, one))).min(Vec3::splat(0.66));
         (c, shade * (1.0 + 0.90 * thick * (lock.2 - 0.62)))
     } else {
