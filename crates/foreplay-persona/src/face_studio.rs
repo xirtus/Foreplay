@@ -15,6 +15,7 @@ use bevy_math::Vec3;
 use foreplay_people::{FaceMuscles, MicroPulse};
 use foreplay_people::basis::head_size_offset;
 
+use crate::aging::{AGE_CONTROLS, AGE_PRESETS, AgeControls, age_head, creases_of};
 use crate::face_anthropometry::{FluctuatingAsymmetry, NaturalHairTone};
 use crate::face_build::{FaceBuild, FaceShift};
 use crate::face_cast::{CastMember, cast_member, default_cast_member};
@@ -45,6 +46,10 @@ pub struct FaceDraft {
     pub mix: FaceMix,
     /// Teeth, eyes, skin and hair.
     pub looks: Looks,
+    /// How they aged, one of [`AGE_PRESETS`] by name.
+    pub aged: Option<&'static str>,
+    /// What about their ageing was set by hand. The years are in `build`.
+    pub aging: AgeControls,
 }
 
 /// What a draft comes to, on top of its cast member.
@@ -65,6 +70,8 @@ impl Default for FaceDraft {
             build: own_build(who),
             mix: FaceMix::default(),
             looks: Looks::default(),
+            aged: None,
+            aging: AgeControls::default(),
         }
     }
 }
@@ -80,6 +87,8 @@ impl FaceDraft {
             build: own_build(who),
             mix: FaceMix::default(),
             looks: Looks::default(),
+            aged: None,
+            aging: AgeControls::default(),
         })
     }
 
@@ -101,6 +110,9 @@ impl FaceDraft {
     pub fn resolve(&self) -> Resolved {
         let mut made = self.without_looks();
         self.looks.apply(&mut made.params);
+        if made.params.aging.is_some() {
+            made.params.aging = Some(self.age_controls(&made.params));
+        }
         made
     }
 
@@ -109,12 +121,18 @@ impl FaceDraft {
     #[must_use]
     pub fn without_looks(&self) -> Resolved {
         let who = self.member();
-        let mut shift = own_build(who).shift_to(&self.build);
+        let mut params = who.params();
+        let own = own_build(who);
+        // People with `aging` carry their years there, not in their build.
+        let ages = params.aging.is_some();
+        let mut shift = own.shift_to(&FaceBuild {
+            age_years: if ages { own.age_years } else { self.build.age_years },
+            ..self.build
+        });
         for (s, m) in shift.scan.iter_mut().zip(self.mix.scan_change(who)) {
             *s += m;
         }
         shift.controls.add_from(&self.mix.control_change(who), 1.0);
-        let mut params = who.params();
         self.mix.apply_params(&mut params);
         let mut controls = shift.controls.clone();
         controls.add_from(&self.controls, 1.0);
@@ -124,7 +142,23 @@ impl FaceDraft {
             ..shift.clone()
         }
         .apply_params(&mut params);
+        if ages {
+            params.age_years = self.build.age_years;
+        }
         Resolved { shift, params }
+    }
+
+    /// Their way of ageing at the age they have now: the preset, and over it
+    /// what was set by hand.
+    fn age_controls(&self, params: &FaceParams) -> AgeControls {
+        let natural = AgeControls::default().for_face(params);
+        let mut out = self.aged.and_then(|n| AgeControls::preset(n, &natural)).unwrap_or_default();
+        for c in &AGE_CONTROLS {
+            if let Some(v) = self.aging.get(c.name).filter(|_| c.name != "age") {
+                out.set(c.name, v);
+            }
+        }
+        out
     }
 
     /// True for the cast member's own face.
@@ -133,6 +167,8 @@ impl FaceDraft {
         self.controls.is_neutral()
             && self.mix.is_none()
             && self.looks.is_none()
+            && self.aged.is_none()
+            && self.aging.is_natural()
             && own_build(self.member()) == self.build
     }
 
@@ -170,6 +206,11 @@ impl FaceDraft {
         draft.controls = FaceControls::parse(line("controls").unwrap_or(""))?;
         draft.mix = FaceMix::parse(line("mix").unwrap_or(""), line("parts").unwrap_or(""))?;
         draft.looks = Looks::parse(line("looks").unwrap_or(""))?;
+        draft.aging = AgeControls::parse(line("aging").unwrap_or(""))?;
+        if let Some(name) = line("aged").map(str::trim) {
+            let known = AGE_PRESETS.iter().find(|p| p.0 == name);
+            draft.aged = Some(known.ok_or_else(|| format!("no way to age called \"{name}\""))?.0);
+        }
         Ok(draft)
     }
 }
@@ -189,6 +230,8 @@ impl std::fmt::Display for FaceDraft {
             ("mix", mix),
             ("parts", parts),
             ("looks", self.looks.to_string()),
+            ("aged", self.aged.unwrap_or_default().to_owned()),
+            ("aging", self.aging.to_string()),
         ] {
             if !text.is_empty() {
                 writeln!(f, "{name}={text}")?;
@@ -420,6 +463,7 @@ struct HairKey {
     style: HairStyle,
     colour: Vec3,
     age: f32,
+    grey: f32,
     roots: f32,
     dye: f32,
     turn: [f32; 2],
@@ -593,6 +637,7 @@ impl FaceStudio {
             pos: head,
             nrm,
             regions: Some(sitter.rig.regions.clone()),
+            creases: creases_of(&params, m),
             params,
             top: Some(Vec3::from(sitter.who.top)),
             ambient: 1.0,
@@ -632,6 +677,7 @@ impl FaceStudio {
             style: scene.params.hair,
             colour: scene.params.hair_colour,
             age: scene.params.age_years,
+            grey: scene.grey(),
             roots: scene.params.dark_roots,
             dye: scene.params.hair_dye,
             turn: [look.yaw, look.pitch],
@@ -738,7 +784,7 @@ impl FaceStudio {
         if self.calm.as_ref().is_some_and(|c| c.draft == *draft) {
             return;
         }
-        let Resolved { shift, params } = draft.resolve();
+        let Resolved { shift, mut params } = draft.resolve();
         let mut controls = shift.controls.clone();
         controls.add_from(&draft.controls, 1.0);
         let teeth = params.teeth.shape_only();
@@ -764,6 +810,10 @@ impl FaceStudio {
         });
         for (p, d) in head.iter_mut().zip(moves) {
             *p += d;
+        }
+        if params.aging.is_some() {
+            let scale = sitter.height / MEAN_HEIGHT_CM;
+            age_head(&mut head, &self.mean_cm, &self.space.faces, &sitter.rig.eyes, scale, &mut params);
         }
         self.calm = Some(Calm {
             draft: draft.clone(),

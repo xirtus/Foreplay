@@ -17,6 +17,7 @@ use foreplay_people::face_mix::{FacePart, mix_faces};
 use foreplay_people::scan_face::IDENTITY;
 use foreplay_people::{BodyType, Hormones, Life, Person, PersonError, PersonRecipe, body_type};
 
+use crate::aging::{FaceAge, age_person};
 use crate::face_cast::{CastMember, all_cast, cast_member, cast_person_with};
 use crate::face_control::{FaceControls, Group, controls};
 use crate::face_space::{BrowShape, FaceParams};
@@ -601,6 +602,9 @@ impl PersonDraft {
         let bad = |e: crate::FaceRigError| PersonError::Pose(e.to_string());
         made.shift.apply(&mut p).map_err(bad)?;
         self.face.controls.apply(&mut p).map_err(bad)?;
+        if let Some(aging) = &made.params.aging {
+            age_person(&mut p, &FaceAge::default(), &aging.for_face(&made.params)).map_err(bad)?;
+        }
         p.set_outfit(p.outfit.base_body());
         p.outfit.hair_color = made.params.hair_colour.to_array();
         Ok(p)
@@ -641,6 +645,8 @@ mod tests {
         p.face.mix.people = vec![("Noor", 0.3), ("Hana", 0.2)];
         p.face.mix.set_part(FacePart::Nose, Some(("Thalia", 0.8)));
         p.face.looks.set("tooth_gap", Some(0.3));
+        p.face.aged = Some("a life of laughter");
+        p.face.aging.set("sag", 0.4);
         p.body.build = Some("Runway");
         p.body.toward = Some(("Swimmer", 0.25));
         p.body.height_m = Some(1.8);

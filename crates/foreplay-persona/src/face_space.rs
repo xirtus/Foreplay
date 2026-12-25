@@ -188,6 +188,8 @@ pub struct FaceParams {
     pub eye_look: crate::person_looks::EyeLook,
     /// Teeth and gums.
     pub teeth: crate::person_looks::TeethLook,
+    /// How the years show. `None` draws the plain lines of `age_years` only.
+    pub aging: Option<crate::aging::AgeControls>,
 }
 
 impl Default for FaceParams {
@@ -226,6 +228,7 @@ impl Default for FaceParams {
             hair_dye: 0.0,
             eye_look: Default::default(),
             teeth: Default::default(),
+            aging: None,
         }
     }
 }

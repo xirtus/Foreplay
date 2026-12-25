@@ -4,8 +4,9 @@
 use egui::{Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use foreplay_people::face_mix::FacePart;
 use foreplay_people::{BODY_TYPES, Expression, FaceMuscles};
+use foreplay_persona::aging::{AGE_PRESETS, AgeControls};
 use foreplay_persona::face_cast::{
-    CAST_SETS, CastMember, cast_member, is_caveman_pack, latest_cast, latest_cast_set,
+    CAST_SETS, CastMember, cast_member, is_caveman_pack, latest_cast_set,
 };
 use foreplay_persona::face_space::IrisColour;
 use foreplay_persona::lid_shape::EyeShape;
@@ -29,6 +30,8 @@ use crate::theme::{
 pub(crate) struct People {
     on: Vec<Kind>,
     earlier: bool,
+    /// The set to choose from, by name; the regular people if none.
+    set: Option<&'static str>,
 }
 
 /// A word that says something about a person.
@@ -146,6 +149,7 @@ impl FaceStudioPanel {
             Page::MakeUp => self.presets(ui, LookArea::MakeUp),
             Page::EyeColour => self.eye_colours(ui),
             Page::Age => self.ages(ui),
+            Page::AgeSigns | Page::Habits => self.ages_too(ui),
             Page::Skin => self.tones(ui),
             Page::EyeShape => {
                 heading(ui, "Outline");
@@ -237,7 +241,38 @@ impl FaceStudioPanel {
         clicked
     }
 
+    /// The people to choose from: the regular ones, or a set beside them.
+    fn chosen(&self) -> (&'static str, &'static [CastMember]) {
+        self.people
+            .set
+            .and_then(|name| CAST_SETS.iter().find(|s| s.0 == name).copied())
+            .unwrap_or_else(latest_cast_set)
+    }
+
+    fn sets(&mut self, ui: &mut Ui) {
+        let usual = latest_cast_set().0;
+        let beside: Vec<&'static str> = CAST_SETS
+            .iter()
+            .map(|s| s.0)
+            .filter(|s| *s != usual && !is_caveman_pack(s))
+            .collect();
+        if beside.is_empty() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for name in std::iter::once(usual).chain(beside) {
+                let title = if name == usual { "Faces".into() } else { words(name) };
+                let r = chip(ui, self.chosen().0 == name, &title);
+                self.name(format!("set {name}"), r.rect);
+                if r.clicked() {
+                    self.people.set = Some(name);
+                }
+            }
+        });
+    }
+
     fn filters(&mut self, ui: &mut Ui) {
+        self.sets(ui);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
             for (k, title) in Kind::ALL {
@@ -257,13 +292,13 @@ impl FaceStudioPanel {
 
     fn pick(&mut self, ui: &mut Ui) {
         self.filters(ui);
-        let mut sets = vec![latest_cast_set()];
+        let mut sets = vec![self.chosen()];
         if self.people.earlier {
             sets.extend(
                 CAST_SETS
                     .iter()
                     .rev()
-                    .filter(|s| s.0 != latest_cast_set().0)
+                    .filter(|s| is_caveman_pack(s.0))
                     .copied(),
             );
         }
@@ -423,7 +458,9 @@ impl FaceStudioPanel {
             }
         }
         self.filters(ui);
-        let names: Vec<(&str, String)> = latest_cast()
+        let names: Vec<(&str, String)> = self
+            .chosen()
+            .1
             .iter()
             .filter(|c| self.people.shows(c) && c.name != self.draft.face.cast && can_mix(c))
             .map(|c| (c.name, c.name.to_owned()))
@@ -564,7 +601,10 @@ impl FaceStudioPanel {
                 }
             }
         });
-        let names: Vec<&CastMember> = latest_cast()
+        self.sets(ui);
+        let names: Vec<&CastMember> = self
+            .chosen()
+            .1
             .iter()
             .filter(|c| c.name != self.draft.face.cast && can_mix(c))
             .collect();
@@ -742,6 +782,36 @@ impl FaceStudioPanel {
                 }
             }
         });
+        if self.draft.face.member().params().aging.is_some() {
+            self.ways_to_age(ui);
+        }
+    }
+
+    /// Ways to age, as chips.
+    fn ways_to_age(&mut self, ui: &mut Ui) {
+        heading(ui, "How they aged");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+            for (name, changes) in &AGE_PRESETS {
+                let way = (!changes.is_empty()).then_some(*name);
+                let r = chip(ui, self.draft.face.aged == way, &words(name));
+                self.name(format!("aged {name}"), r.rect);
+                if r.clicked() {
+                    self.edit(|d| {
+                        d.face.aged = way;
+                        d.face.aging = AgeControls::default();
+                    });
+                }
+            }
+        });
+    }
+
+    fn ages_too(&mut self, ui: &mut Ui) {
+        if self.draft.face.member().params().aging.is_none() {
+            hint(ui, "This person is from an earlier set and has plain wrinkles only. Pick someone from the newest one.");
+        } else {
+            hint(ui, "These follow the age until you turn them.");
+        }
     }
 
     fn tones(&mut self, ui: &mut Ui) {

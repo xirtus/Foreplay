@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use foreplay_people::FaceMuscles;
 use foreplay_people::face_mix::FacePart;
+use foreplay_persona::aging::AGE_PRESETS;
 use foreplay_persona::face_cast::latest_cast;
 use foreplay_persona::person_draft::{PersonDraft, can_mix};
 use foreplay_persona::person_looks::{EYE_COLOURS, LookArea};
@@ -135,6 +136,7 @@ pub fn like(p: &PersonDraft, seed: u64, far: f32, keep: &HashSet<Area>) -> Perso
     if free(Area::Age) && far > 0.4 {
         let b = &mut out.face.build;
         b.age_years = (b.age_years + 14.0 * far * dice.bell()).clamp(20.0, 80.0);
+        out.face.aged = dice.pick(&AGE_PRESETS).map(|p| p.0);
     }
     out
 }
@@ -170,6 +172,9 @@ pub fn carried(from: &PersonDraft, to: &PersonDraft, keep: &HashSet<Area>) -> Pe
             out.face.looks.eyes = from.face.looks.eyes;
             out.face.looks.eye_shape = from.face.looks.eye_shape;
         }
+        if *area == Area::Age {
+            out.face.aged = from.face.aged;
+        }
         if *area == Area::Mouth {
             out.face.looks.teeth_seed = from.face.looks.teeth_seed;
         }
@@ -177,7 +182,7 @@ pub fn carried(from: &PersonDraft, to: &PersonDraft, keep: &HashSet<Area>) -> Pe
     for k in every_knob().filter(|k| keep.contains(&Page::of(k).area())) {
         // Skin and age are theirs whether or not a dial was moved.
         if matches!(k, Knob::Body(_) | Knob::Pull(_))
-            || (matches!(k, Knob::Face(_)) && !k.moved(from, &still))
+            || (matches!(k, Knob::Face(_) | Knob::Age(_)) && !k.moved(from, &still))
         {
             continue;
         }

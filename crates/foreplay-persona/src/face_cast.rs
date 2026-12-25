@@ -1399,6 +1399,10 @@ impl CastMember {
         if self.name != GENNY[1].name && GENNY.iter().any(|c| c.name == self.name) {
             params.seed = self.name.bytes().fold(17, |h: u32, b| h.wrapping_mul(31).wrapping_add(b.into()));
         }
+        // The regular people age by the number of their years.
+        if GENNY.iter().any(|c| c.name == self.name) {
+            params.aging = Some(crate::aging::AgeControls::default());
+        }
         params
     }
 }

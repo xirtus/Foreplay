@@ -147,6 +147,10 @@ fn colours_cuts_builds_and_presets_go_on() {
         .unwrap();
     h.press(&name);
     assert!(h.panel.draft().body.build.is_some());
+    open(&mut h, Page::Age);
+    h.press("age 70");
+    h.press("aged outdoor worker");
+    assert_eq!(h.panel.draft().face.aged, Some("outdoor worker"));
     open(&mut h, Page::MakeUp);
     h.press("make-up Red lips");
     assert_eq!(h.panel.draft().face.looks.dial("lip_colour"), Some(1.0));

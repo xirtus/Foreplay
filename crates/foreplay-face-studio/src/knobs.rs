@@ -5,6 +5,7 @@
 
 use foreplay_people::FaceMuscles;
 use foreplay_people::face_mix::FacePart;
+use foreplay_persona::aging::{AGE_CONTROLS, AgeControl, FaceAge};
 use foreplay_persona::face_build::FaceBuild;
 use foreplay_persona::face_control::{ControlInfo, Group, LIMIT, Side, controls};
 use foreplay_persona::face_space::FaceParams;
@@ -94,6 +95,7 @@ pub static PULLS: &[Pull] = pulls! {
 pub struct Reading {
     /// The looks before anything was changed by hand.
     own: FaceParams,
+    age: FaceAge,
     height_m: f32,
     mass_kg: f32,
 }
@@ -102,8 +104,10 @@ impl Reading {
     #[must_use]
     pub fn of(p: &PersonDraft) -> Self {
         let body = p.body.recipe(&p.face);
+        let now = p.face.resolve().params;
         Self {
             own: p.face.without_looks().params,
+            age: now.aging.clone().unwrap_or_default().for_face(&now),
             height_m: body.height_m,
             mass_kg: body.mass_kg.unwrap_or(22.0 * body.height_m.powi(2)),
         }
@@ -117,6 +121,7 @@ pub enum Knob {
     Look(&'static LookDial),
     Body(BodyDial),
     Whole(Whole),
+    Age(&'static AgeControl),
     Pull(&'static Pull),
 }
 
@@ -183,6 +188,7 @@ impl Knob {
             Self::Look(d) => d.name.into(),
             Self::Body(d) => format!("body {}", d.name),
             Self::Whole(w) => format!("{w:?}").to_lowercase(),
+            Self::Age(c) => format!("age {}", c.name),
             Self::Pull(p) => format!("muscle {}", p.name),
         }
     }
@@ -196,6 +202,16 @@ impl Knob {
             Self::Body(d) => words(d.name.trim_end_matches("_cm")),
             Self::Whole(Whole::Fat) => "Body fat".into(),
             Self::Whole(w) => format!("{w:?}"),
+            Self::Age(c) => match c.name {
+                "sag" => "Sagging".into(),
+                "hollow" => "Hollow cheeks".into(),
+                "bone" => "Bones".into(),
+                "growth" => "Ears and nose".into(),
+                "sun" => "Sun on the skin".into(),
+                "crepe" => "Thin skin".into(),
+                "grey" => "Grey hair".into(),
+                n => words(n),
+            },
             Self::Pull(p) => p.title.into(),
         }
     }
@@ -236,6 +252,7 @@ impl Knob {
                 Whole::Weight => ["light", "heavy"],
                 Whole::Fitness => ["never moves", "trains hard"],
             },
+            Self::Age(c) => c.ends,
             Self::Pull(p) if p.range[0] < 0.0 => match p.name {
                 "look_up" | "tongue_up" => ["down", "up"],
                 "tongue_out" => ["back", "out"],
@@ -259,6 +276,7 @@ impl Knob {
                 Whole::Height => [1.35, 2.25],
                 Whole::Weight => [35.0, 250.0],
             },
+            Self::Age(c) => [c.low, c.high],
             Self::Pull(p) => p.range,
         }
     }
@@ -322,6 +340,7 @@ impl Knob {
                     Whole::Fitness => p.body.fitness.unwrap_or(0.5),
                 }; 2]
             }
+            Self::Age(c) => [read.age.get(c.name).unwrap_or(0.0); 2],
             Self::Pull(u) => (u.get)(m),
         }
     }
@@ -355,6 +374,9 @@ impl Knob {
                 Whole::Weight => p.body.mass_kg = Some(v),
                 Whole::Fitness => p.body.fitness = Some(v),
             },
+            Self::Age(c) => {
+                p.face.aging.set(c.name, v);
+            }
             Self::Pull(u) => match side {
                 Some(s) => (u.set)(m, s.min(1), v),
                 None => (0..2).for_each(|s| (u.set)(m, s, v)),
@@ -379,6 +401,7 @@ impl Knob {
                 Whole::Weight => p.body.mass_kg = None,
                 Whole::Fitness => p.body.fitness = None,
             },
+            Self::Age(c) => p.face.aging.release(c.name),
             _ => self.set(p, m, None, 0.0),
         }
     }
@@ -402,6 +425,7 @@ impl Knob {
                 Whole::Weight => p.body.mass_kg.is_some(),
                 Whole::Fitness => p.body.fitness.is_some(),
             },
+            Self::Age(c) => p.face.aging.get(c.name).is_some(),
             Self::Pull(u) => (u.get)(m) != [0.0; 2],
         }
     }
@@ -425,6 +449,7 @@ pub fn every_knob() -> impl Iterator<Item = Knob> {
     .chain(controls().map(Knob::Face))
     .chain(LOOK_DIALS.iter().map(Knob::Look))
     .chain(body_dials().map(Knob::Body))
+    .chain(AGE_CONTROLS.iter().filter(|c| c.name != "age").map(Knob::Age))
     .chain(PULLS.iter().map(Knob::Pull))
 }
 
@@ -491,13 +516,15 @@ pub enum Page {
     Bones,
     Details,
     Age,
+    AgeSigns,
+    Habits,
     Expression,
     FaceMuscles,
     Alive,
 }
 
 impl Page {
-    pub const ALL: [Page; 30] = [
+    pub const ALL: [Page; 32] = [
         Page::Pick,
         Page::Mix,
         Page::Surprise,
@@ -525,6 +552,8 @@ impl Page {
         Page::Bones,
         Page::Details,
         Page::Age,
+        Page::AgeSigns,
+        Page::Habits,
         Page::Expression,
         Page::FaceMuscles,
         Page::Alive,
@@ -551,7 +580,7 @@ impl Page {
             | Page::BodyFat
             | Page::Bones
             | Page::Details => Area::Body,
-            Page::Age => Area::Age,
+            Page::Age | Page::AgeSigns | Page::Habits => Area::Age,
             Page::Expression | Page::FaceMuscles | Page::Alive => Area::Feelings,
         }
     }
@@ -586,6 +615,8 @@ impl Page {
             Page::Bones => "Bones",
             Page::Details => "Details",
             Page::Age => "Age and hormones",
+            Page::AgeSigns => "Lines and sagging",
+            Page::Habits => "Habits",
             Page::Expression => "Expression",
             Page::FaceMuscles => "Every muscle",
             Page::Alive => "Alive",
@@ -628,6 +659,9 @@ impl Page {
             | Page::Neck
             | Page::Skin
             | Page::MakeUp
+            | Page::Age
+            | Page::AgeSigns
+            | Page::Habits
             | Page::Hair => (0.88, 0.0),
             _ => return None,
         })
@@ -695,6 +729,8 @@ impl Page {
             },
             Knob::Whole(Whole::Age | Whole::Estrogen | Whole::Testosterone) => Page::Age,
             Knob::Whole(_) => Page::Build,
+            Knob::Age(c) if c.group == "Habits" => Page::Habits,
+            Knob::Age(_) => Page::AgeSigns,
             Knob::Pull(_) => Page::FaceMuscles,
         }
     }
@@ -779,6 +815,16 @@ impl Page {
                 "eye_rim",
                 "iris_size",
                 "pupil_size",
+            ],
+            Page::AgeSigns => &[
+                "age lines",
+                "age sag",
+                "age hollow",
+                "age grey",
+                "age sun",
+                "age spots",
+                "age lips",
+                "age neck",
             ],
             Page::Sizes => &[
                 "body shoulder_width",

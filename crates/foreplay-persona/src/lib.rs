@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod aging;
 pub mod anatomy;
 pub mod anatomy_phenotype;
 pub mod fixtures;

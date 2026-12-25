@@ -300,6 +300,7 @@ fn gpu_matches_cpu() {
                 frown: rng.f(),
                 squint: rng.f(),
             },
+            ..SkinLook::default()
         };
         let v = (nn + rng.unit() * 0.5).normalize();
         inp.extend_from_slice(&[p.x, p.y, p.z, nn.x, nn.y, nn.z, w1.x, w1.y, w1.z, w2.x, w2.y, w2.z]);
