@@ -411,8 +411,8 @@ impl StaticSunGrid {
 
 /// WGSL pre-pass: writes baked sun visibility for eligible pixels into `denoiser_in` for M1 to
 /// use instead of a shadow ray (`diffuse.xyz` = sun dir, `diffuse.w` = visibility,
-/// `specular.w = -2` marker). Moving-caster receivers and pixels nearer than `far_dist` are
-/// left alone (they keep exact rays).
+/// `specular.w = -2` marker). Sun-dynamic receivers (moving casters, or instances added after
+/// the bake) and pixels nearer than `far_dist` are left alone (they keep exact rays).
 pub(crate) const WGSL_STATIC_SUN_PREPASS: &str = r#"
 struct SunU {
     dims: vec4<u32>,     // tw, th, table_mask, 0
@@ -505,7 +505,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     d.specular_rgb_reactive.w = 0.0;
     var ok = surf.pos_depth.w >= 0.0;
     let flags = bitcast<u32>(surf.motion_flags_id.z);
-    ok = ok && (flags & 2u) == 0u;
+    ok = ok && (flags & 18u) == 0u; // moving casters and other sun-dynamic receivers keep rays
     let p = surf.pos_depth.xyz;
     ok = ok && distance(p, su.p1.yzw) >= su.p0.z;
     if (ok) {
@@ -958,5 +958,144 @@ mod tests {
         assert!(rel < 0.06, "baked vs rays relative difference {rel}");
         assert!(flip_rate < 0.03, "lit/shadow flips {flip_rate}");
         assert!(max_near < 1e-4, "far_dist beyond scene must leave the ray image unchanged ({max_near})");
+    }
+
+    /// Draw-item scene renderer for the live tests: one persistent renderer, one frame per
+    /// entry of `frames`; returns the HDR of the last frame.
+    fn render_frames(
+        device: &crate::WgpuRenderDevice,
+        frames: &[Vec<crate::wgpu_backend::HardwareDrawItem3D>],
+        grid: Option<(&StaticSunGrid, f32)>,
+        restir: bool,
+        backend: crate::rays_house::RayBackendKind,
+    ) -> Vec<f32> {
+        use crate::clustered_lighting::ClusteredLight3D;
+        use crate::unified_pipeline::{
+            UnifiedPipelineConfig, UnifiedRayConfig, UnifiedRenderFrameInput, UnifiedSceneRenderer,
+        };
+        use crate::PerspectiveCamera3D;
+        let sun = frames_sun_dir(grid);
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 8.0, 6.0), 55.0, 1.0);
+        cam.look_at(Vec3::new(-1.0, 0.0, 0.0), Vec3::Y);
+        let mut renderer = UnifiedSceneRenderer::new(Some(device));
+        if let Some((g, far)) = grid {
+            renderer.ray_pipeline_mut().set_static_sun_grid(g.clone(), SUN_DEC, SUN_HOUR, far);
+        }
+        let mut out = Vec::new();
+        for items in frames {
+            let mut input = UnifiedRenderFrameInput::new(LIVE_W, LIVE_H, cam);
+            input.draw_items = items.clone();
+            input.lights = vec![ClusteredLight3D::directional((-sun).to_array(), [1.0, 0.97, 0.9], 4.0, false)];
+            let mut cfg = UnifiedPipelineConfig::default();
+            cfg.enable_occlusion_culling = false;
+            cfg.enable_decals = false;
+            cfg.enable_ssgi = false;
+            cfg.enable_ssr = false;
+            cfg.enable_sss = false;
+            cfg.enable_volumetric_fog = false;
+            cfg.enable_taa = false;
+            cfg.scene.gi.ambient_energy = 0.02;
+            cfg.rays = UnifiedRayConfig {
+                enable_rt_shadows: !restir,
+                enable_restir_di: restir,
+                backend,
+                ..Default::default()
+            };
+            input.config = cfg;
+            out = renderer
+                .capture_frame_with_blocking_readback(Some(device), &input)
+                .expect("render")
+                .hdr_rgba32f;
+        }
+        out
+    }
+
+    /// Sun direction used by the live tests (the scene's light matches the bake's sun).
+    fn frames_sun_dir(grid: Option<(&StaticSunGrid, f32)>) -> Vec3 {
+        let lat = grid.map_or(StaticSunBakeParams::default().lat_deg, |(g, _)| g.lat_deg);
+        from_ms(SunPath::new(lat).dir(SUN_DEC, SUN_HOUR))
+    }
+
+    const LIVE_W: u32 = 96;
+    const LIVE_H: u32 = 96;
+
+    /// Relative mean |a-b| over the image (luma), normalised by mean luma of `a`.
+    fn rel_diff(a: &[f32], b: &[f32]) -> f64 {
+        let luma = |img: &[f32], i: usize| 0.2126 * img[4 * i] + 0.7152 * img[4 * i + 1] + 0.0722 * img[4 * i + 2];
+        let (mut d, mut r) = (0.0f64, 0.0f64);
+        for i in 0..(LIVE_W * LIVE_H) as usize {
+            d += f64::from((luma(a, i) - luma(b, i)).abs());
+            r += f64::from(luma(a, i));
+        }
+        d / r.max(1e-9)
+    }
+
+    fn live_backends(device: &crate::WgpuRenderDevice) -> Vec<crate::rays_house::RayBackendKind> {
+        use crate::rays_house::RayBackendKind;
+        let mut b = vec![RayBackendKind::ComputeCwbvh8];
+        if device.hardware_capabilities().has_ray_query {
+            b.push(RayBackendKind::WgpuRayQuery);
+        }
+        b
+    }
+
+    /// M2 (ReSTIR DI) with the baked sun matches M2 with shadow rays, on both backends.
+    #[test]
+    fn static_sun_grid_in_live_m2_restir_matches_shadow_rays() {
+        let device = crate::WgpuRenderDevice::new_or_fallback();
+        if !device.is_hardware_accelerated() {
+            return;
+        }
+        let items = sun_scene();
+        let grid = StaticSunGrid::bake(&triangles_from_draw_items(&items), 0.2, StaticSunBakeParams { sky_rays: 8, ..Default::default() });
+        for backend in live_backends(&device) {
+            let rays = render_frames(&device, &[items.clone()], None, true, backend);
+            let baked = render_frames(&device, &[items.clone()], Some((&grid, 0.0)), true, backend);
+            let near_only = render_frames(&device, &[items.clone()], Some((&grid, 1e6)), true, backend);
+            let rel = rel_diff(&rays, &baked);
+            let near = rel_diff(&rays, &near_only);
+            eprintln!("M2 static sun {backend:?}: baked vs rays {rel:.4}, far-only {near:.2e}");
+            assert!(rel > 0.0, "{backend:?}: the baked path must replace sun rays in M2");
+            assert!(rel < 0.06, "{backend:?}: M2 baked vs rays {rel}");
+            assert!(near < 1e-4, "{backend:?}: far_dist beyond scene must leave M2 unchanged ({near})");
+        }
+    }
+
+    /// A caster that is not in the bake (added after the grid was attached) shadows baked
+    /// receivers, in M1 and M2, on both backends; and it is not double counted.
+    #[test]
+    fn caster_missing_from_bake_shadows_baked_receivers() {
+        use crate::wgpu_backend::HardwareDrawItem3D;
+        let device = crate::WgpuRenderDevice::new_or_fallback();
+        if !device.is_hardware_accelerated() {
+            return;
+        }
+        let base = sun_scene();
+        let grid = StaticSunGrid::bake(&triangles_from_draw_items(&base), 0.2, StaticSunBakeParams { sky_rays: 8, ..Default::default() });
+        let mut with_box = base.clone();
+        with_box.push(HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(-2.0, 0.6, 1.5)) * Mat4::from_scale(Vec3::new(1.0, 1.2, 1.0)),
+            [0.7, 0.3, 0.3, 1.0],
+            0.6,
+            0.0,
+        ));
+        for backend in live_backends(&device) {
+            for restir in [false, true] {
+                let rays_box = render_frames(&device, &[with_box.clone()], None, restir, backend);
+                let rays_base = render_frames(&device, &[base.clone()], None, restir, backend);
+                // Bake captured on frame 1 (base only); the box arrives on frame 2.
+                let baked = render_frames(&device, &[base.clone(), with_box.clone()], Some((&grid, 0.0)), restir, backend);
+                let box_effect = rel_diff(&rays_box, &rays_base);
+                let rel = rel_diff(&rays_box, &baked);
+                let vs_no_box = rel_diff(&rays_base, &baked);
+                eprintln!(
+                    "spawned caster {backend:?} restir={restir}: box changes image {box_effect:.4}, baked vs rays {rel:.4}, baked vs no-box rays {vs_no_box:.4}"
+                );
+                assert!(box_effect > 0.02, "scene must show the box and its shadow ({box_effect})");
+                assert!(rel < 0.3 * box_effect, "{backend:?} restir={restir}: spawned caster on baked receivers {rel}");
+                assert!(vs_no_box > 0.7 * box_effect, "{backend:?} restir={restir}: box shadow missing on baked floor ({vs_no_box})");
+            }
+        }
     }
 }

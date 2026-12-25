@@ -401,7 +401,9 @@ fn the_skeleton_lies_inside_the_skin() {
                 let t = ((p - f.a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
                 p.distance(f.a + ab * t) - f.ra.max(f.rb) * f.wide.max(1.0) - 0.25 * f.soft
             };
-            plan.flesh.iter().map(near).fold(f32::MAX, f32::min)
+            // A head that is one measured skin is no row of capsules.
+            let near = plan.flesh.iter().map(near).fold(f32::MAX, f32::min);
+            near.min(plan.outside(p))
         };
         for v in &bones.vertices {
             let out = far(v.pos);

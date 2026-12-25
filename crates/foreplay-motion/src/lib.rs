@@ -58,6 +58,8 @@
 //! * [`using`]: a thing says how it is used, any body does it; [`knacks`] has a
 //!   few.
 //! * [`hoops`]: basketball with a real [`ball`].
+//! * [`soccer`], [`footbag`] (hacky sack) and [`hockey`] on [`ice`]: footsteps
+//!   and blades planned so that a foot or a stick meets the ball on its way.
 //! * [`comfort`]: which poses are easy and which hurt, per joint, as data for
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
 //! * [`instinct`]: a small network that fills in the body between hands, feet
@@ -76,6 +78,7 @@
 //! * [`using`]: using things: an object says how it is used (where to stand,
 //!   what each hand, foot and the face do, and when) and any body follows it;
 //!   [`knacks`] has a drinking fountain, a bar and a smoke break.
+//! * [`music`]: playing piano, guitar and drums from the notes, any MIDI file.
 //! * [`speech`]: lips and jaw of a talking face, from words or from a voice,
 //!   learned from filmed people.
 //!
@@ -91,6 +94,7 @@ pub mod body;
 pub mod buried;
 pub mod bvh;
 pub mod combat;
+pub mod choice;
 pub mod comfort;
 pub mod control;
 pub mod dance;
@@ -99,18 +103,23 @@ pub mod duo;
 pub mod face_dynamics;
 pub mod face_instinct;
 pub mod face_jepa;
+pub mod footbag;
 pub mod grow;
+pub mod hockey;
 pub mod hoops;
 pub mod ik;
 pub mod inertia;
 pub mod instinct;
+pub mod ice;
 pub mod joints;
 pub mod knacks;
 mod limbs;
 pub mod feeling;
 mod figures;
 pub mod metrics;
+pub mod mood;
 pub mod mired;
+pub mod music;
 pub mod own;
 pub mod pack;
 pub mod reflex;
@@ -119,7 +128,9 @@ pub mod rig_instinct;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;
+pub mod soccer;
 pub mod speech;
+mod strides;
 pub mod surf;
 pub mod swim;
 pub mod using;

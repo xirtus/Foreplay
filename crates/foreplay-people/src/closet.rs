@@ -415,10 +415,14 @@ pub const SHOES: [Footwear; 14] = [
     Footwear { name: "combat boots", shoe: Shoe { toe: Toe { room: 0.016, shape: 2.4, high: 0.041 }, sole: Sole::Welted { thick: 0.0130, heel: 0.022, welt: 0.0075 }, close: Lacing::Laces { rows: 10, gap: 0.013 }, collar: [0.205, 0.004], padding: 0.0040, throat: 0.63, panels: &[Panel::ToeCap, Panel::Eyestay, Panel::Counter], ply: 0.0016 }, matter: [Matter::Grain, Matter::Grain], body: [0.016, 0.015, 0.015], overlay: [0.016, 0.015, 0.015], flash: BLACK, lining: [0.03, 0.03, 0.03], sole: [0.016, 0.015, 0.014], tread: [0.014, 0.014, 0.014], lace: BLACK },
 ];
 
+/// Boots of ice skates, without the steel under them. They are no everyday
+/// shoes, so they are not in [`SHOES`].
+pub const SKATES: Footwear = Footwear { name: "hockey skates", shoe: Shoe { toe: Toe { room: 0.014, shape: 2.5, high: 0.044 }, sole: Sole::Taped { thick: 0.008 }, close: Lacing::Laces { rows: 10, gap: 0.013 }, collar: [0.195, 0.004], padding: 0.0075, throat: 0.66, panels: &[Panel::ToeCap, Panel::Eyestay, Panel::Counter, Panel::Flash], ply: 0.0018 }, matter: [Matter::Canvas, Matter::Calf], body: [0.020, 0.021, 0.024], overlay: [0.012, 0.012, 0.013], flash: [0.42, 0.42, 0.41], lining: [0.16, 0.15, 0.14], sole: [0.014, 0.014, 0.015], tread: [0.014, 0.014, 0.015], lace: [0.62, 0.61, 0.57] };
+
 /// Shoes by name.
 #[must_use]
 pub fn footwear(name: &str) -> Option<&'static Footwear> {
-    SHOES.iter().find(|g| g.name == name)
+    SHOES.iter().chain([&SKATES]).find(|g| g.name == name)
 }
 
 /// Things that go together, inner first, and the shoes to them.

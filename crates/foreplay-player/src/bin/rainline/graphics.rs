@@ -24,7 +24,7 @@ use super::{
     view,
     walk::{WalkEvents, WalkInput, Walking},
 };
-use bevy_math::{Mat4, Vec2, Vec3, Vec3Swizzles, proj};
+use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec3Swizzles, proj};
 use bytemuck::{Pod, Zeroable};
 use foreplay_flora::hornbeam::{HornbeamWindPose, HornbeamWindRig, HornbeamWindSway};
 use foreplay_gameplay::{SIM_DT, VehicleInput};
@@ -129,12 +129,64 @@ struct Frame {
 pub(super) const SUN: Vec3 = Vec3::new(-0.46, 0.72, -0.52);
 
 /// Room for the bones of a herd.
-const WILDLIFE_BONES: usize = 900;
+const WILDLIFE_BONES: usize = 2000;
 
 struct Uploaded {
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
     count: u32,
+}
+
+/// One of the animals: its skin, and as much of its fur as can be seen.
+struct Animal {
+    skin: Uploaded,
+    bare: u32,
+    /// Where its locks end and its whiskers begin.
+    furred: u32,
+    /// The bone its trunk hangs on.
+    bone: usize,
+    /// Its middle at rest, how far it reaches from there, and where that is now.
+    rest: Vec3,
+    reach: f32,
+    at: Vec3,
+}
+
+impl Animal {
+    /// Which of its indices are worth drawing: skin and locks, and whiskers. None out
+    /// of sight, and fewer locks the smaller it looks.
+    fn seen(&self, view: &View, aspect: f32, shade: bool) -> [std::ops::Range<u32>; 2] {
+        let off = self.at - view.eye;
+        let far = off.length();
+        let tall = (0.5 * view.fov.to_radians()).tan();
+        if !shade && far > self.reach + 0.5 {
+            // From corner to corner of the picture.
+            let half = tall * (1.0 + aspect * aspect).sqrt();
+            let wide = half.atan() + (self.reach / far).min(1.0).asin();
+            if off.angle_between(view.target - view.eye) > wide {
+                return [0..0, 0..0];
+            }
+        }
+        // All of them until it is a fifth of the picture high.
+        let high = self.reach / (far * tall).max(1e-3);
+        let share = (high / 0.2).clamp(0.2, 1.0) * if shade { 0.5 } else { 1.0 };
+        let lock = super::wildlife::LOCK as u32;
+        let locks = (self.furred - self.bare) / lock;
+        let fur = self.bare + (locks as f32 * share) as u32 * lock;
+        let end = if high > 0.45 { self.skin.count } else { self.furred };
+        [0..fur, self.furred..end]
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &View, aspect: f32, shade: bool) {
+        let parts = self.seen(view, aspect, shade);
+        if parts[0].is_empty() {
+            return;
+        }
+        pass.set_vertex_buffer(0, self.skin.vertex.slice(..));
+        pass.set_index_buffer(self.skin.index.slice(..), wgpu::IndexFormat::Uint32);
+        for part in parts.into_iter().filter(|p| !p.is_empty()) {
+            pass.draw_indexed(part, 0, 0..1);
+        }
+    }
 }
 
 struct MudVehicleGraphics {
@@ -259,7 +311,7 @@ pub struct Graphics {
     wind_poses: Vec<HornbeamWindPose>,
     wind_buffer: wgpu::Buffer,
     /// Animals: their skins, and where their bones start in the wind buffer.
-    wildlife: Vec<Uploaded>,
+    wildlife: Vec<Animal>,
     wildlife_bones: u64,
     /// Where the places they touch start in that buffer, and how many animals.
     wildlife_contacts: [f32; 2],
@@ -1708,7 +1760,7 @@ impl Graphics {
 
     /// Puts animals into the world. `bones` is how many they have together, and
     /// the first `walk` of them touch the ground.
-    pub(super) fn set_wildlife(&mut self, skins: &[Mesh], bones: usize, walk: usize) {
+    pub(super) fn set_wildlife(&mut self, skins: &[super::wildlife::Pelt], bones: usize, walk: usize) {
         self.wildlife_contacts = [0.0; 2];
         self.wildlife = if bones + 3 * walk > WILDLIFE_BONES {
             eprintln!("Rainline: {bones} animal bones are more than {WILDLIFE_BONES}");
@@ -1718,7 +1770,7 @@ impl Graphics {
             self.wildlife_contacts = [(first + bones as u64) as f32, walk as f32];
             skins
                 .iter()
-                .map(|skin| {
+                .map(|super::wildlife::Pelt { mesh: skin, bare, furred }| {
                     // Every skin counts its bones from the start of the buffer.
                     let first = (self.wildlife_bones
                         / std::mem::size_of::<HornbeamWindPose>() as u64)
@@ -1727,7 +1779,20 @@ impl Graphics {
                     for v in &mut vertices {
                         v.hinge_axis += first;
                     }
-                    Uploaded::buffers(&self.device, &vertices, &skin.indices, "Rainline animal")
+                    let (low, high) = skin.vertices.iter().map(|v| Vec3::from(v.position)).fold(
+                        (Vec3::INFINITY, Vec3::NEG_INFINITY),
+                        |(low, high), p| (low.min(p), high.max(p)),
+                    );
+                    Animal {
+                        skin: Uploaded::buffers(&self.device, &vertices, &skin.indices, "Rainline animal"),
+                        bare: *bare,
+                        furred: *furred,
+                        bone: skin.vertices.first().map_or(0, |v| v.hinge_axis as usize),
+                        rest: 0.5 * (low + high),
+                        // Legs and wings reach further than they do at rest.
+                        reach: 0.7 * low.distance(high),
+                        at: 0.5 * (low + high),
+                    }
                 })
                 .collect()
         };
@@ -1735,9 +1800,14 @@ impl Graphics {
 
     /// Moves every bone of the animals, a turn and a shift from rest, and then
     /// for each animal its middle and its hooves.
-    pub(super) fn pose_wildlife(&self, poses: &[([f32; 4], [f32; 4])]) {
+    pub(super) fn pose_wildlife(&mut self, poses: &[([f32; 4], [f32; 4])]) {
         if self.wildlife.is_empty() {
             return;
+        }
+        for animal in &mut self.wildlife {
+            if let Some(&(turn, shift)) = poses.get(animal.bone) {
+                animal.at = Quat::from_array(turn) * animal.rest + Vec3::from_slice(&shift[..3]);
+            }
         }
         let poses: Vec<_> = poses
             .iter()
@@ -2030,7 +2100,8 @@ impl Graphics {
         write_bank_film(&self.queue, &self.bank_film_map, film);
     }
 
-    fn draw_world(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// `view` is whose eyes it is for, and `shade` whether it only throws shadows.
+    fn draw_world(&self, pass: &mut wgpu::RenderPass<'_>, view: &View, shade: bool) {
         for geometry in &self.geometry {
             geometry.draw(pass);
         }
@@ -2050,7 +2121,7 @@ impl Graphics {
             seasonal.draw(pass);
         }
         for animal in &self.wildlife {
-            animal.draw(pass);
+            animal.draw(pass, view, self.size.0 as f32 / self.size.1 as f32, shade);
         }
         if let Some(ledge) = &self.snow_ledge {
             ledge.mesh.draw(pass);
@@ -2252,7 +2323,7 @@ impl Graphics {
             pass.set_pipeline(&self.shadow);
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(1, &self.material_group, &[]);
-            self.draw_world(&mut pass);
+            self.draw_world(&mut pass, &view, true);
             hero.draw(&mut pass);
         }
         if let Some(trail) = local_snow_trail {
@@ -2292,7 +2363,7 @@ impl Graphics {
             pass.set_pipeline(&self.camera_depth);
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(1, &self.material_group, &[]);
-            self.draw_world(&mut pass);
+            self.draw_world(&mut pass, &view, false);
             hero.draw(&mut pass);
         }
         let color = |view| wgpu::RenderPassColorAttachment {
@@ -2317,7 +2388,7 @@ impl Graphics {
             pass.set_pipeline(&self.solid);
             pass.set_bind_group(1, &self.material_group, &[]);
             pass.set_bind_group(2, &self.targets.geometry, &[]);
-            self.draw_world(&mut pass);
+            self.draw_world(&mut pass, &view, false);
             hero.draw(&mut pass);
         }
         let (slowmo, shutter_s) = self.rain_world_clock;

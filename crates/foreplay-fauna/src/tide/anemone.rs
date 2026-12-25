@@ -28,9 +28,9 @@ const WALL: [[f32; 2]; 12] = [
     [58.5, 48.5],
     [55.0, 50.5],
     [42.0, 48.0],
-    [24.0, 44.5],
-    [10.0, 46.0],
-    [3.0, 43.0],
+    [23.0, 44.0],
+    [11.0, 49.5],
+    [2.5, 45.0],
 ];
 
 fn wall(v: f32) -> [f32; 2] {
@@ -63,19 +63,19 @@ fn grow(h: &mut Heap) {
             let (d, own) = grain(p * 0.20);
             let grit = smooth(0.30, 0.22, d) * smooth(0.72, 0.78, own) * low;
             // Folds that run in to the mouth, and its two lips.
-            let fold = (a * 48.0).cos();
+            let fold = (a * 72.0).cos();
             let lips = smooth(0.90, 0.96, v);
             let r = r * (1.0 + 0.04 * (a * 2.0).cos() * lips)
                 + 2.0 * wart
                 + 1.2 * grit
                 + 1.1 * cloud(p * 0.07) * low;
-            let y = y + 0.42 * fold * disc + 1.3 * (a * 12.0).cos().abs() * lips;
+            let y = y + 0.10 * fold * disc + 0.5 * (a * 7.0).cos().abs() * lips;
             let flat = 1.0 - 0.65 * lips * a.sin().abs();
             let p = vec3(sin * r * flat, y, cos * r);
             let olive = vec3(0.105, 0.130, 0.038).lerp(vec3(0.150, 0.215, 0.080), wart);
             let shell = vec3(0.52, 0.44, 0.36) * (0.4 + own);
-            let green = vec3(0.110, 0.330, 0.130) * (0.88 + 0.16 * fold);
-            let green = green.lerp(vec3(0.255, 0.300, 0.105), smooth(0.80, 0.95, v));
+            let green = vec3(0.150, 0.300, 0.185) * (0.96 + 0.05 * fold);
+            let green = green.lerp(vec3(0.300, 0.420, 0.330), smooth(0.82, 0.90, v));
             let c = green.lerp(olive.lerp(shell, 0.85 * grit), low);
             (p, c * (1.0 + 0.18 * cloud(p * 0.16)))
         },
@@ -84,11 +84,11 @@ fn grow(h: &mut Heap) {
     let step = if h.fine < 0.4 { 2 } else { 1 };
     // Rows from the rim inwards; six at the first, and twice as many outside.
     let rows = [
-        (57.0, 48.5, 72, 31.0, 0.05),
-        (53.0, 50.0, 60, 32.0, 0.38),
-        (47.5, 49.2, 48, 30.0, 0.78),
-        (41.0, 48.0, 36, 27.0, 1.20),
-        (34.5, 46.6, 24, 23.0, 1.75),
+        (58.0, 48.0, 66, 23.0, 0.05),
+        (56.0, 49.6, 60, 23.0, 0.40),
+        (52.5, 50.2, 54, 22.0, 0.80),
+        (48.5, 49.4, 48, 20.0, 1.25),
+        (44.0, 48.4, 40, 17.0, 1.90),
     ];
     for (n, (r, y, count, long, rise)) in rows.into_iter().enumerate() {
         for i in (0..count).step_by(step) {
@@ -114,12 +114,12 @@ fn grow(h: &mut Heap) {
                 [0.22, 0.42],
                 |t, u| {
                     let soft = 1.0 + 0.05 * (t * 34.0 + 4.0 * u).sin();
-                    fat * soft * (1.0 - 0.60 * t.powf(1.4)) * (1.0 - t.powi(9)).max(0.0).sqrt()
+                    fat * soft * (1.0 - 0.80 * t.powf(1.8)) * (1.0 - t.powi(7)).max(0.0).sqrt()
                 },
                 |t, u| {
                     let c = vec3(0.075, 0.270, 0.085)
-                        .lerp(vec3(0.240, 0.440, 0.215), smooth(0.05, 0.60, t));
-                    let c = c.lerp(vec3(0.36, 0.30, 0.52), 0.80 * smooth(0.70, 1.0, t));
+                        .lerp(vec3(0.270, 0.470, 0.200), smooth(0.05, 0.60, t));
+                    let c = c.lerp(vec3(0.58, 0.54, 0.68), 0.85 * smooth(0.60, 1.0, t));
                     c * (0.94 + 0.12 * (u * TAU).sin())
                 },
             );

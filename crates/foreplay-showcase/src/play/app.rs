@@ -563,6 +563,9 @@ pub struct ScriptEvent {
     /// Show or hide the player's numbers and hints.
     pub hud: Option<bool>,
     pub shot: Option<String>,
+    /// Move the bodies 60 times a second between the shots too, as on a
+    /// screen: what happens to the feet then happens in a scripted run.
+    pub live: Option<bool>,
 }
 
 /// A parsed, time-sorted timeline.
@@ -742,12 +745,17 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
             shoot(renderer, game, &panel, s, 0.0)?;
         }
     }
+    let mut live = script.events.iter().filter(|e| tick_at(e.t) == 0).filter_map(|e| e.live).last().unwrap_or(false);
     for n in 1..=script.ticks() {
         let (input, shots) = player.tick(n);
         let t = (n as f64 * TICK) as f32;
         game.step_120hz(&input, t);
         for e in script.events.iter().filter(|e| tick_at(e.t) == n) {
             settings(&mut panel, e)?;
+        }
+        live = script.events.iter().filter(|e| tick_at(e.t) == n).filter_map(|e| e.live).last().unwrap_or(live);
+        if live && shots.is_empty() && n % 2 == 0 {
+            game.frame(0.0, t);
         }
         for s in shots {
             shoot(renderer, game, &panel, &s, t)?;

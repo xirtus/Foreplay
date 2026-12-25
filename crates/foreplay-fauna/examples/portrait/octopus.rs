@@ -1,6 +1,6 @@
 //! The giant octopus on the reef, from [`foreplay_fauna::octopus`], in a pose
 //! that its own movement took. Views `octopus`, `-head`, `-side`, `-top`,
-//! `-under`, `-crawl` and `-swim`; `-marks` and `-like` for
+//! `-under`, `-crawl`, `-swim` and `-jet`; `-marks` and `-like` for
 //! `tools/lay_over.py`.
 
 use crate::decapod::{ARMOUR, Home, Like, Shot, flesh, high, stage};
@@ -9,7 +9,6 @@ use crate::trace::Tri;
 use bevy_math::{Quat, Vec3, vec3};
 use foreplay_fauna::octopus::{HEAD, MANTLE, Octopus, Plan, SIPHON, TIP};
 use foreplay_motion::animal::Ask;
-use foreplay_motion::animal::arms::Going;
 
 pub fn called(what: &str) -> Option<&'static Plan> {
     foreplay_fauna::octopus::called(what.split('-').next()?)
@@ -45,19 +44,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     };
     let floor = |v: bevy_math::Vec2| ground(v.x, v.y);
     let mut live = grown.moves(
-        vec3(
-            0.0,
-            ground(0.0, 0.0)
-                + dial(
-                    "HIGH",
-                    if matches!(view, "crawl" | "swim") {
-                        0.09
-                    } else {
-                        0.21
-                    },
-                ),
-            0.0,
-        ),
+        vec3(0.0, ground(0.0, 0.0) + dial("HIGH", 0.34), 0.0),
         0.0,
         dial("OWN", 0.62),
     );
@@ -65,25 +52,29 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let place = match view {
         "crawl" => vec3(-2.0, 0.0, 1.2),
         "swim" => vec3(-3.0, 1.6, 1.0),
+        "jet" => vec3(-6.0, 3.0, 2.0),
         _ => live.at,
     };
     let ask = Ask {
         place,
-        hurry: false,
+        hurry: view == "jet",
     };
-    for _ in 0..if view == "crawl" || view == "swim" {
-        150
+    let steps = if matches!(view, "crawl" | "swim" | "jet") {
+        150.0
     } else {
-        dial("STEPS", 0.0) as usize
-    } {
+        0.0
+    };
+    for _ in 0..dial("STEPS", steps) as usize {
         live.step(1.0 / 60.0, ask, floor);
     }
-    let lean = match live.going {
-        Going::Crawls => dial("LEAN", 1.0),
-        going => Octopus::lean(going),
+    // The still ones as they were laid over photographs, the others as they go.
+    let now = if matches!(view, "crawl" | "swim" | "jet") {
+        grown.now(&live)
+    } else {
+        let aim =
+            Quat::from_rotation_y(dial("AIM", -1.15)) * Quat::from_rotation_x(dial("DIP", 0.0));
+        grown.posture(&live, dial("LEAN", 1.35), 0.6, aim)
     };
-    let aim = Quat::from_rotation_y(dial("AIM", -1.15)) * Quat::from_rotation_x(dial("DIP", 0.0));
-    let now = grown.posture(&live, lean, 0.6, aim);
     let all = grown.posed(&now);
     let joint = |j: usize| now.pose.joints[j];
     let put = |j: usize, p: Vec3| {
@@ -167,7 +158,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         "side" => (vec3(2.4, 0.30, 0.0), mid, 0.30),
         "top" => (vec3(0.05, 3.0, 0.2), mid, 0.72),
         "under" => (vec3(0.5, -2.4, 0.9), mid, 0.50),
-        "crawl" | "swim" => (vec3(1.6, 0.95, 2.4), mid, 0.62),
+        "crawl" | "swim" | "jet" => (vec3(1.6, 0.95, 2.4), mid, 0.62),
         _ => (vec3(1.7, 0.95, 1.7), mid - vec3(0.0, 0.05, 0.0), 0.40),
     };
     let shot = Shot {

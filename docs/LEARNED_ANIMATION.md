@@ -322,6 +322,81 @@ cargo test --release -p foreplay-people --lib playing -- --nocapture
 cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 4.2 400 500 12
 ```
 
+### Making music (`music/`, `foreplay_people::Musician`)
+
+`music::Musician` plays the piano, a classical guitar or the drums from notes, and nothing but notes:
+a `Score` comes from a MIDI file (`Score::from_midi`), or from code (`tunes` has three). Every note is
+given to a finger, string and fret, or stick before the piece starts, by looking for the easiest way
+through all of it, as somebody who practises does. Then the hands go where that asks at that very
+moment, so what is seen is what is heard. The same `Score` goes to whatever makes the sound
+(`Score::to_midi`), and `Score::clock` is the `beat::Beat` that dancers follow.
+
+* **Piano**: fingering from what spans are comfortable, thumbs under, held keys, both pedals. Black
+  keys stand up, and white ones are narrow between them.
+* **Guitar**: string, fret and finger for every note, barre chords, the thumb behind the neck; the
+  other hand plucks with thumb and three fingers.
+* **Drums**: which stick strikes what, bounces and backswings as high as the next stroke is loud, feet
+  on hat and kick, a hat that opens, cymbals that tip.
+
+The arm is asked how it can really turn the hand, and the wrist is moved until the fingertips are
+there all the same. Tests hold the tips to 6 mm on piano and drums and 12 mm on the guitar, for
+players of 1.58 to 1.88 m, and speeds to what arms do. `Musician::at(t)` answers for any moment, in any
+order.
+
+On real people use `foreplay_people::Musician`: it measures their own joints and fingertips. `face`
+goes with the music. The instruments are in `foreplay-showcase` (`play/instruments.rs`): keys, pedals,
+strings, sticks and cymbals move as `Played` says.
+
+```
+cargo test --release -p foreplay-motion --lib music -- --nocapture
+cargo test --release -p foreplay-people --lib musician -- --nocapture
+cargo run --release -p foreplay-showcase --example music_stills -- OUT.rgb Signe piano 5.6 1 640 480 12 112 0.92 0.52 0.35 2.0 -0.05 0.32
+ffmpeg -f rawvideo -pix_fmt rgb24 -s 640x480 -i OUT.rgb OUT.png
+```
+
+### Soccer (`soccer.rs`, `strides.rs`)
+
+`strides::Legs` plans footsteps: every step has a place and a moment before the foot leaves the
+ground, so a foot can be asked to pass through a ball on its way (`Act`) and still come down where
+the next step needs it. `soccer::Footballer` runs on them. Say what is wanted (`Want::Run`,
+`Dribble`, `Take`, `Pass`, `Shoot`) and step it with the ball (`Ball::of(Make::SOCCER, ..)`) and the
+goals. The ball is only ever moved by the foot that meets it, the ground, the posts and the net;
+inside, instep, outside and toe are chosen by which is easiest. `Kickabout` is a few friends with one
+ball and a goal or two.
+
+### Hacky sack (`footbag.rs`)
+
+`footbag::Hacker` sees where the bag will come down and which kick reaches it there: inside, outside,
+toes or knee. It can stall it on the toes, pick it up and toss it in. `Circle` keeps one bag going
+among friends, better the better they are, and somebody picks it up when it falls.
+
+### Ice skating and hockey (`ice.rs`, `hockey.rs`)
+
+A blade glides only along itself; feet leave the ice to be set down elsewhere, or scrape sideways in a
+stop. Strides, crossovers in curves and hockey stops follow from the velocity that is wished for.
+`hockey::Skater` plays on them with a stick in both hands: `Want::Skate`, `Take`, `Carry` (taps the
+puck to and fro), `Pass`, `Shoot` and `Slap`. The puck (`Make::PUCK`) slides, and moves only when
+blade, boards, posts or net touch it. `Shinny` is a small game on a pond (`Rink`).
+
+On real people use `foreplay_people::playing::Athlete` for all three: `pose` follows the body,
+`pose_on_ice` also closes the fingers round the stick (`Stick::frame` and `Edge::frame` say where the
+stick and the steel under the boots are). Boots are `closet::SKATES`; the models of balls, sticks,
+steel, goals and ice are in `foreplay-showcase`, `play/sports.rs`.
+
+```rust
+use foreplay_motion::{ball::{Ball, Make}, duo::Build, hockey::{Icing, Skater, Want}};
+let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 0.9, 1);
+let mut puck = Ball::of(Make::PUCK, Vec3::new(0.0, Make::PUCK_HIGH, 2.0));
+let mut now = Icing::default();
+let want = if me.has() { Want::Shoot(Vec3::new(0.5, 0.8, 12.0)) } else { Want::Take };
+me.step(1.0 / 60.0, want, &mut puck, true, &[], &mut now); // now.body, now.stick, now.edges
+```
+
+```
+cargo test --release -p foreplay-motion --lib hockey -- --nocapture   # also soccer, footbag, ice
+cargo run --release -p foreplay-motion --example play_sheet -- shinny 10 > frames.txt
+cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wrist 2.4 400 500 12
+
 ### Dancing (`beat.rs`, `dance.rs`)
 
 `dance::Dance` lets two people dance together to music, without clips: `Style::Waltz`, `VienneseWaltz`,
@@ -452,10 +527,43 @@ let pose = mover.pose(0.0); // in the world already
 ```
 
 The player and the passers-by of the showcase walk like this. The player minds their feet less in a
-talk, looking elsewhere, at a run or upset, and never trips in a fight (`Animator::wits`); the
+talk, looking elsewhere (the camera points another way than they run), at a run or upset, and never trips in a fight (`Animator::wits`); the
 shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
 the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
 `cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
+
+### Mood in the walk
+
+`mood::Carriage` puts what somebody feels into how they carry themselves; `Reflex::mood` (or
+`Mover::carries_mood`) takes the seven feelings and does it frame by frame. Calm changes nothing,
+and the legs are never touched. `mood::Bearing::of(&feels).pace` is for whoever sets the walking speed.
+
+| at full strength | walking speed | wrists travel | head forward | elbows |
+|---|---|---|---|---|
+| sad (measured) | 0.82 x | 0.74 x | +5.1° | |
+| happy (measured) | 1.12 x | 1.27 x | -1.3° | |
+| angry (guess) | 1.15 x | 1.2 x | +1.7° | +15° |
+| afraid (guess) | 1 x | 0.7 x | +2.9° | +20° |
+
+Sad and happy are from Michalak et al. 2009 (Psychosomatic Medicine 71:580): patients with
+depression against others, and half the difference between a happy and a sad mood in the same people.
+For anger and fear only the direction is measured (Roether et al. 2009). Their finding that the
+head bobs less and the shoulders sway more in a sad walk is not built yet. In the showcase the
+player follows Eris, and passers-by are in good spirits or down by how well their needs are met
+(`Stands::mood`). See it: `stumble_stills OUT Zuri kerb -1 1 0.1 480 600 40 90 0.85 0.52 4.2 1 0 1.35 sad`.
+
+### Which movement, and when
+
+`choice::Chooser` knows which kind of movement a body is in (walk, swim, use, play, dance, fight, fall)
+and when it goes over to another. What somebody wants comes from Eris or the player. What the body is
+in for comes first: off their feet, afloat, in danger. The rest is manners: a figure is danced to its
+end and a glass put back, up to a limit per kind (guesses, `Move::manners`). Kinds are never mixed.
+It answers `Stay`, `Finish` or `Begin(kind)`; the kind's own part does the rest.
+
+In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, and dancing. Set
+`Stands::music` (a free floor and its radius, `beat::Beat` in game time, `dance::Style`) and two who want
+company come and dance on the next bar; clear it and they finish, bow and part. Nobody plays music in the
+town yet, so nobody dances there yet. The player still changes kind by the game's own modes.
 
 ### Measured on a Genny person
 

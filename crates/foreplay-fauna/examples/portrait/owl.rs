@@ -19,6 +19,8 @@ const MOSS: u16 = 1;
 const SKIN: u16 = 2;
 const BILL: u16 = 3;
 const LID: u16 = 4;
+/// The upper lid, bare and grey.
+const HOOD: u16 = 5;
 const CLAW: u16 = 7;
 const BARK: u16 = 8;
 const PLUME: u16 = 64;
@@ -106,17 +108,29 @@ impl Owl {
             // Lids: a black rim, the upper one cuts across the top.
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n);
+            // The cornea stands out of the ball, and the lids lie over it.
+            let over =
+                |q: Vec2| 0.5 + 6.0 * (1.0 - q.length_squared() / (OPEN * OPEN)).max(0.0).sqrt();
+            // Slanting down towards the bill.
+            let line = |q: f32, big: f32| 5.4 + (big - OPEN) + 0.30 * q * -side;
+            sheet(&mut tris, HOOD, 40, 12, |u, v| {
+                let a = (u * 2.0 - 1.0) * (OPEN + 1.5);
+                let top = ((OPEN + 1.5).powi(2) - a * a).max(0.0).sqrt();
+                let q = vec2(a, top + (line(a, OPEN).min(top) - top) * v);
+                let out = x * q.x + y * q.y + n * (BALL * BALL - q.length_squared()).sqrt();
+                let p = at + out + n * over(q);
+                corner(p, out.normalize(), p)
+            });
             for (big, fat) in [(OPEN, 0.7), (OPEN + 1.1, 0.8)] {
                 let way: Vec<Vec3> = (0..=48)
                     .map(|j| {
                         let a = j as f32 / 48.0 * TAU;
                         let q = vec2(a.cos(), a.sin()) * big;
-                        // Slanting down towards the bill.
-                        let line = 7.6 + (big - OPEN) + 0.16 * q.x * -side;
-                        let q = vec2(q.x, q.y.min(line));
+                        let q = vec2(q.x, q.y.min(line(q.x, big)));
                         at + x * q.x
                             + y * q.y
-                            + n * ((BALL * BALL - q.length_squared()).max(0.0).sqrt() + 0.2)
+                            + n * ((BALL * BALL - q.length_squared()).max(0.0).sqrt() + over(q)
+                                - 0.2)
                     })
                     .collect();
                 tube(
@@ -192,7 +206,7 @@ impl Owl {
             kept.push((f, at, long));
         };
         if coat_ < 2 {
-            tris.retain(|t| t.kind != SKIN && t.kind != LID);
+            tris.retain(|t| t.kind != SKIN && t.kind != LID && t.kind != HOOD);
         }
         for f in crown(&skull).into_iter().filter(|_| coat_ == 2) {
             put(&mut tris, f, &skull, Some(spin));
@@ -297,6 +311,7 @@ impl Owl {
                 plain(mask(c.colour) * 0.6, 0.9, 0.005, c.n)
             }
             SKIN => plain(DARK * 1.2, 0.9, 0.005, c.n),
+            HOOD => plain(GREY * 0.36, 0.7, 0.012, c.n),
             LID => plain(Vec3::splat(0.013), 0.55, 0.02, c.n),
             BILL => {
                 let p = c.colour;

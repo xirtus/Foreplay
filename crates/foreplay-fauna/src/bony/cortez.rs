@@ -35,7 +35,7 @@ fn web(colour: Vec3, clear: f32, ray: f32) -> Film {
 /// them to 1; `t` counts them.
 fn worms(t: f32, p: Vec2) -> f32 {
     let t = t + 0.55 * noise(p) + 0.25 * noise(p * 2.3 + 5.1);
-    smooth(0.05, 0.75, (t * TAU).cos() + 0.45 * noise(p * 3.1 + 11.0))
+    smooth(0.25, 0.85, (t * TAU).cos() + 0.45 * noise(p * 3.1 + 11.0))
 }
 
 const ANGEL: Photo = Photo {
@@ -87,7 +87,7 @@ pub static CORTEZ_ANGEL: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::ReefDark,
         at: ANGEL.at(0.168, 0.080),
-        open: 0.0225,
+        open: 0.0310,
         bulge: 0.14,
     },
     nostrils: &[[0.086, 0.088, 0.0030], [0.098, 0.096, 0.0024]],
@@ -215,8 +215,8 @@ pub static CORTEZ_ANGEL: Plan = Plan {
 /// Dark, laced with fine lines of sea green; a hem of bright blue above.
 fn laced(u: f32, v: f32, ray: f32, above: bool) -> Film {
     let k = worms(
-        v * 15.0 + 9.0 * u,
-        vec2(u * 30.0, v * 8.0 + if above { 0.0 } else { 40.0 }),
+        v * 21.0 + 12.0 * u,
+        vec2(u * 40.0, v * 11.0 + if above { 0.0 } else { 40.0 }),
     );
     let ground = vec3(0.026, 0.028, 0.020);
     let line = vec3(0.150, 0.330, 0.245).lerp(vec3(0.33, 0.35, 0.25), smooth(0.45, 0.1, u));
@@ -242,33 +242,27 @@ fn cortez_angel(s: &Spot) -> Coat {
     // How far behind the dark bar that leans back as it climbs.
     let bar = past(
         &[
-            [0.505, 0.44],
-            [0.470, 0.340],
-            [0.435, 0.220],
-            [0.418, 0.100],
-            [0.418, 0.000],
-            [0.440, -0.090],
-            [0.500, -0.200],
-            [0.540, -0.30],
+            [0.530, 0.44],
+            [0.496, 0.340],
+            [0.462, 0.220],
+            [0.446, 0.100],
+            [0.446, 0.000],
+            [0.466, -0.090],
+            [0.520, -0.200],
+            [0.556, -0.30],
         ],
         p,
     ) + rag;
-    // Each scale bears an upright line on its hem, broken here and there; so
-    // the flank is laced from back to belly.
-    let wander = 0.20 * noise(s.p * 48.0) + 0.26 * (s.own - 0.5);
-    let thick = 0.05 * noise(s.p * 21.0 + 3.0) + 0.04 * (s.own * 7.0).sin();
+    // Fine upright lines wander over the flank from back to belly.
     let aft = smooth(0.18, 0.40, bar + 0.35 * (p.y - 0.10).abs())
         * smooth(0.02, 0.12, (p.y + 0.02).abs());
-    let thick = thick - 0.075 * aft;
-    let line = smooth(0.27 + wander - thick, 0.40 + wander - thick, s.on.x)
-        * smooth(0.86 + wander + thick, 0.70 + wander + thick, s.on.x)
-        * smooth(
-            0.53,
-            0.37,
-            s.on.y.abs() + 0.22 * ((s.own * 13.0).fract() - 0.5),
-        );
+    // They follow the bar and spread behind it, joining here and there.
+    let line = worms(
+        bar * 104.0 + 0.3 * (s.own - 0.5),
+        vec2(p.x * 76.0, p.y * 30.0),
+    );
     let mid = smooth(0.09, 0.19, bar) * smooth(0.46, 0.26, bar);
-    let cream = vec3(0.50, 0.47, 0.36);
+    let cream = vec3(0.34, 0.335, 0.215);
     let sea = vec3(0.155, 0.330, 0.245);
     let ground = night.lerp(vec3(0.115, 0.110, 0.088), 0.75 * mid);
     let mut c = hue(ground * (1.0 + 0.2 * cloud));
@@ -278,12 +272,15 @@ fn cortez_angel(s: &Spot) -> Coat {
         strong * line,
     );
     // The yellow bar, of broken strokes, and thin gold in the dark before it.
-    let gold = vec3(0.70, 0.430, 0.016);
-    let stroke =
-        smooth(0.12, 0.24, s.on.x) * smooth(0.98, 0.86, s.on.x) * smooth(0.52, 0.42, s.on.y.abs());
+    let gold = vec3(0.70, 0.490, 0.022);
+    // Whole in its middle, with dark islands towards its ragged edges.
+    let from = (bar + 0.004).abs();
+    let isle = worms(bar * 62.0 + 0.2, vec2(p.x * 60.0, p.y * 58.0))
+        * smooth(-0.75, -0.25, noise(vec2(p.x * 95.0, p.y * 62.0)));
+    let stroke = isle;
     c = c.over(
         hue(gold * (0.85 + 0.4 * s.own)),
-        0.95 * smooth(0.030, 0.022, (bar + 0.004).abs() + 0.012 * (s.own - 0.5)) * stroke,
+        0.95 * smooth(0.040, 0.030, from + 1.4 * rag) * stroke,
     );
     let fore = smooth(-0.035, -0.060, bar);
     c = c.over(hue(night.lerp(vec3(0.42, 0.29, 0.030), 0.55 * line)), fore);
@@ -299,8 +296,8 @@ fn cortez_angel(s: &Spot) -> Coat {
         p,
     );
     let up = smooth(0.040, 0.085, p.y);
-    let solid = smooth(0.010, -0.050, nape + rag);
-    let yellow = hue(vec3(0.62, 0.345, 0.010) * (1.0 + 0.12 * cloud));
+    let solid = smooth(0.000, -0.080, nape + 1.5 * rag);
+    let yellow = hue(vec3(0.62, 0.405, 0.014) * (1.0 + 0.12 * cloud));
     c = c.over(
         yellow,
         0.95 * up * solid.max(0.8 * line * smooth(0.045, 0.0, nape)),
@@ -324,8 +321,8 @@ fn cortez_angel(s: &Spot) -> Coat {
         p,
     );
     let plate = head * smooth(-0.006, 0.004, front) * smooth(0.090, 0.070, p.y);
-    let mut lilac = hue(vec3(0.40, 0.375, 0.365) * (1.0 + 0.10 * cloud));
-    lilac = lilac.over(yellow, 0.9 * smooth(0.032, 0.012, front + rag));
+    let mut lilac = hue(vec3(0.30, 0.275, 0.150) * (1.0 + 0.10 * cloud));
+    lilac = lilac.over(yellow, 0.9 * smooth(0.060, 0.030, front + rag));
     c = c.over(lilac, plate * smooth(-0.125, -0.108, p.y));
     c = c.over(
         hue(vec3(0.012, 0.012, 0.014)),
@@ -346,7 +343,7 @@ fn cortez_angel(s: &Spot) -> Coat {
     let mut slate = hue(vec3(0.060, 0.098, 0.096) * (1.0 + 0.25 * cloud));
     slate.colour *= 1.0 - 0.45 * cell * smooth(0.05, 0.12, p.x);
     slate = slate.over(
-        hue(vec3(0.215, 0.250, 0.270)),
+        hue(vec3(0.330, 0.375, 0.400)),
         0.85 * smooth(0.075, 0.020, p.x + 0.3 * p.y.abs() + rag),
     );
     c = c.over(slate, face);
@@ -402,8 +399,8 @@ pub static CORTEZ_RAINBOW: Plan = Plan {
     crisp: 0.45,
     eye: Eye {
         kind: AnimalEye::Wrasse,
-        at: WRASSE.at(0.102, 0.048),
-        open: 0.0165,
+        at: WRASSE.at(0.108, 0.048),
+        open: 0.0200,
         bulge: 0.24,
     },
     nostrils: &[[0.062, 0.050, 0.0016], [0.070, 0.055, 0.0013]],
@@ -462,9 +459,9 @@ pub static CORTEZ_RAINBOW: Plan = Plan {
             bow: 0.05,
             dye: |u, v, ray| {
                 let edge = (2.0 * u - 1.0).abs();
-                let c = vec3(0.020, 0.150, 0.62)
-                    .lerp(vec3(0.085, 0.016, 0.42), smooth(0.45, 0.95, edge))
-                    .lerp(vec3(0.030, 0.020, 0.46), smooth(0.45, 0.9, v));
+                let c = vec3(0.014, 0.200, 0.70)
+                    .lerp(vec3(0.045, 0.060, 0.52), smooth(0.60, 0.98, edge))
+                    .lerp(vec3(0.016, 0.120, 0.62), smooth(0.55, 0.95, v));
                 web(
                     c.lerp(vec3(0.42, 0.50, 0.62), smooth(0.945, 0.985, v)),
                     0.28,
@@ -546,8 +543,8 @@ fn cortez_rainbow(s: &Spot) -> Coat {
     let rag = 0.012 * soft_noise(s.p * 40.0) + 0.008 * (s.own - 0.5);
     let fine = soft_noise(s.p * 90.0);
     // Wine red above, rose along the belly, violet towards the tail.
-    let rose = vec3(0.50, 0.040, 0.155);
-    let wine = vec3(0.245, 0.020, 0.080);
+    let rose = vec3(0.43, 0.058, 0.205);
+    let wine = vec3(0.235, 0.030, 0.125);
     let violet = vec3(0.30, 0.050, 0.42);
     let mut c = hue(rose.lerp(wine, smooth(0.35, 0.80, s.up + 0.08 * cloud)));
     c = c.over(
@@ -572,7 +569,15 @@ fn cortez_rainbow(s: &Spot) -> Coat {
     let there = smooth(0.96, 0.80, s.up) * smooth(0.02, 0.20, s.up);
     c = c.over(
         hue(sky),
-        0.66 * stroke * there * (0.45 + 0.55 * (s.own * 5.0).fract()),
+        0.60 * stroke * there * (0.45 + 0.55 * (s.own * 5.0).fract()),
+    );
+    // Gold along the middle of the tail stem.
+    c = c.over(
+        hue(vec3(0.42, 0.40, 0.10)),
+        0.25 * smooth(0.20, 0.06, (s.up - 0.50 + 0.10 * cloud).abs())
+            * smooth(0.48, 0.66, p.x)
+            * smooth(0.99, 0.90, p.x)
+            * smooth(0.30, 0.55, s.on.x),
     );
     // The saddle, bright yellow, from the nape down behind the breast fin.
     let hind = [
@@ -585,7 +590,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         [0.300, -0.080],
         [0.225, -0.13],
     ];
-    let saddle = smooth(0.006, -0.006, past(&hind, p) + rag);
+    let saddle = smooth(0.006, -0.006, past(&hind, p) + rag) * smooth(-0.090, -0.060, p.y + rag);
     let green = smooth(-0.016, 0.004, past(&hind, p) + rag);
     c = c.over(
         hue(
@@ -605,7 +610,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
     ];
     let head = (smooth(0.004, -0.004, past(&nape, p) + 0.5 * rag) * smooth(0.0, 0.012, p.y))
         .max(smooth(0.0015, -0.0015, s.cover) * smooth(0.10, 0.08, p.y));
-    let mauve = vec3(0.150, 0.060, 0.185) * (1.0 + 0.30 * cloud + 0.10 * fine);
+    let mauve = vec3(0.090, 0.045, 0.210) * (1.0 + 0.30 * cloud + 0.10 * fine);
     let crown = vec3(0.030, 0.105, 0.33);
     let mut h = hue(mauve.lerp(crown, 0.8 * smooth(0.62, 0.95, s.up + 0.10 * cloud)));
     let cheek = [
@@ -623,8 +628,8 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         0.028,
         (p - vec2(0.262, 0.052)).abs().max_element() + rag,
     );
-    let sea = vec3(0.020, 0.360, 0.250).lerp(
-        vec3(0.016, 0.220, 0.62),
+    let sea = vec3(0.014, 0.120, 0.440).lerp(
+        vec3(0.014, 0.060, 0.58),
         smooth(0.45, 0.15, s.up + 0.10 * cloud),
     );
     h = h.over(
@@ -632,7 +637,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         smooth(0.003, -0.003, low).max(tab),
     );
     h = h.over(
-        hue(vec3(0.030, 0.230, 0.60)),
+        hue(vec3(0.024, 0.110, 0.60)),
         0.9 * smooth(0.055, 0.025, p.x + 0.5 * p.y.abs() + rag),
     );
     let smudge = ((p - vec2(0.072, -0.030)) * vec2(1.0, 1.5)).length();
@@ -699,7 +704,7 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     ridge: line![GROUPER; [0.246, 0.050], [0.262, 0.005], [0.260, -0.040], [0.232, -0.070], [0.185, -0.084]],
     crisp: 0.75,
     eye: Eye {
-        kind: AnimalEye::ReefDark,
+        kind: AnimalEye::Rockfish,
         at: GROUPER.at(0.150, 0.022),
         open: 0.0250,
         bulge: 0.16,
@@ -727,7 +732,7 @@ pub static LEOPARD_GROUPER: Plan = Plan {
         },
         Fin {
             seat: Seat::Back(0.692, 0.920),
-            rim: line![GROUPER; [0.760, 0.170], [0.830, 0.176], [0.895, 0.160], [0.948, 0.120], [0.968, 0.078],
+            rim: line![GROUPER; [0.760, 0.160], [0.830, 0.162], [0.895, 0.146], [0.948, 0.120], [0.968, 0.078],
                 [0.950, 0.050]],
             rays: 17.0,
             dye: |u, v, ray| olive(u, v, ray),
@@ -744,8 +749,8 @@ pub static LEOPARD_GROUPER: Plan = Plan {
             ..SOFT
         },
         Fin {
-            rim: line![GROUPER; [1.182, 0.152], [1.168, 0.108], [1.160, 0.055], [1.158, -0.016], [1.160, -0.085],
-                [1.168, -0.140], [1.182, -0.186]],
+            rim: line![GROUPER; [1.196, 0.122], [1.180, 0.088], [1.170, 0.044], [1.168, -0.016], [1.170, -0.074],
+                [1.180, -0.118], [1.196, -0.154]],
             rays: 17.0,
             bow: 0.05,
             dye: |u, v, ray| olive(1.4 * u, v, ray),
@@ -778,13 +783,13 @@ pub static LEOPARD_GROUPER: Plan = Plan {
                 twist: 0.45,
             },
             rim: &[
-                [0.176, 0.050],
-                [0.200, 0.018],
-                [0.204, -0.022],
-                [0.186, -0.062],
-                [0.150, -0.088],
-                [0.104, -0.098],
-                [0.060, -0.090],
+                [0.200, 0.044],
+                [0.226, 0.014],
+                [0.228, -0.022],
+                [0.204, -0.056],
+                [0.160, -0.078],
+                [0.108, -0.086],
+                [0.060, -0.080],
             ],
             rays: 17.0,
             dye: |_, v, ray| {
@@ -818,7 +823,7 @@ pub static LEOPARD_GROUPER: Plan = Plan {
 fn olive(u: f32, v: f32, ray: f32) -> Film {
     let (d, own) = flecks(vec2(u * 15.0, v * 6.0), 0.55);
     let spot = smooth(0.40, 0.24, d + 0.08 * own) * smooth(0.92, 0.80, v);
-    let c = vec3(0.29, 0.170, 0.030).lerp(vec3(0.42, 0.150, 0.022), smooth(0.70, 0.93, v));
+    let c = vec3(0.30, 0.175, 0.060).lerp(vec3(0.42, 0.165, 0.045), smooth(0.70, 0.93, v));
     let c = c.lerp(vec3(0.050, 0.026, 0.012), 0.85 * spot);
     web(
         c.lerp(vec3(0.34, 0.58, 0.66), smooth(0.960, 0.985, v)),
@@ -855,13 +860,13 @@ fn leopard_grouper(s: &Spot) -> Coat {
     );
     // Its spots: rust with a dark heart, smaller on the head.
     let near = smooth(0.40, 0.12, p.x);
-    let step = 0.039 - 0.013 * near;
+    let step = 0.035 - 0.012 * near;
     let (d, own) = flecks(
         p / step + 0.35 * vec2(noise(p * 9.0), noise(p * 9.0 + 5.0)),
         0.52,
     );
     let d = d * step + 0.0011 * noise(p * 230.0);
-    let r = (0.0084 - 0.0040 * near) * (0.80 + 0.40 * own);
+    let r = (0.0070 - 0.0032 * near) * (0.80 + 0.40 * own);
     let below = smooth(0.10, 0.24, s.up);
     let face = smooth(0.06, 0.13, p.x);
     let spot = smooth(r + 0.0016, r - 0.0012, d) * below * face;
@@ -937,7 +942,7 @@ pub static BLUE_ROCKFISH: Plan = Plan {
     ridge: line![BLUE; [0.206, 0.088], [0.230, 0.040], [0.232, -0.012], [0.212, -0.058], [0.165, -0.088]],
     crisp: 0.80,
     eye: Eye {
-        kind: AnimalEye::ReefDark,
+        kind: AnimalEye::BlueRockfish,
         at: BLUE.at(0.110, 0.043),
         open: 0.0260,
         bulge: 0.18,
@@ -954,9 +959,9 @@ pub static BLUE_ROCKFISH: Plan = Plan {
     keel: [0.0; 3],
     fins: &[
         Fin {
-            seat: Seat::Back(0.275, 0.682),
-            rim: line![BLUE; [0.290, 0.262], [0.330, 0.296], [0.390, 0.320], [0.460, 0.326], [0.540, 0.316],
-                [0.620, 0.290], [0.690, 0.250]],
+            seat: Seat::Back(0.275, 0.700),
+            rim: line![BLUE; [0.300, 0.272], [0.350, 0.320], [0.410, 0.350], [0.480, 0.352], [0.560, 0.334],
+                [0.640, 0.300], [0.715, 0.254]],
             rays: 13.0,
             spines: 13.0,
             cut: 0.36,
@@ -969,9 +974,9 @@ pub static BLUE_ROCKFISH: Plan = Plan {
             ..SOFT
         },
         Fin {
-            seat: Seat::Back(0.686, 0.935),
-            rim: line![BLUE; [0.745, 0.244], [0.805, 0.272], [0.870, 0.268], [0.920, 0.226], [0.958, 0.160],
-                [0.985, 0.096]],
+            seat: Seat::Back(0.702, 0.935),
+            rim: line![BLUE; [0.755, 0.262], [0.815, 0.276], [0.885, 0.248], [0.945, 0.196], [0.985, 0.142],
+                [0.990, 0.092]],
             rays: 16.0,
             dye: |_, v, ray| dusk(v, ray),
             ..SOFT
@@ -987,8 +992,8 @@ pub static BLUE_ROCKFISH: Plan = Plan {
             ..SOFT
         },
         Fin {
-            rim: line![BLUE; [1.268, 0.175], [1.232, 0.108], [1.200, 0.048], [1.190, 0.000], [1.200, -0.050],
-                [1.232, -0.110], [1.268, -0.176]],
+            rim: line![BLUE; [1.340, 0.190], [1.296, 0.122], [1.262, 0.056], [1.250, 0.000], [1.262, -0.058],
+                [1.296, -0.124], [1.340, -0.192]],
             rays: 17.0,
             bow: 0.05,
             dye: |_, v, ray| dusk(0.4 + 0.6 * v, ray),
@@ -1045,8 +1050,9 @@ pub static BLUE_ROCKFISH: Plan = Plan {
 
 fn dusk(v: f32, ray: f32) -> Film {
     web(
-        vec3(0.090, 0.110, 0.120).lerp(vec3(0.034, 0.037, 0.043), smooth(0.1, 0.8, v)),
-        0.24,
+        vec3(0.120, 0.135, 0.140).lerp(vec3(0.060, 0.066, 0.072), smooth(0.1, 0.9, v))
+            * (0.85 + 0.55 * ray),
+        0.40,
         ray,
     )
 }
@@ -1074,7 +1080,7 @@ fn blue_rockfish(s: &Spot) -> Coat {
     );
     // Dark blotches, frayed, that stand rather upright.
     let warp = vec2(soft_noise(p * 44.0), soft_noise(p * 44.0 + 7.0));
-    let q = p * vec2(56.0, 38.0) + 0.60 * warp;
+    let q = p * vec2(78.0, 50.0) + 0.70 * warp;
     let blot =
         soft_noise(q) + 0.35 * soft_noise(p * 13.0 + 21.0) + 0.38 * fine + 0.30 * (s.own - 0.5);
     let most = 0.10 - 0.16 * smooth(0.55, 0.85, up) + 0.45 * smooth(0.32, 0.12, up);
@@ -1101,7 +1107,7 @@ fn blue_rockfish(s: &Spot) -> Coat {
         smooth(
             w,
             0.45 * w,
-            past(line, p).abs() + 0.007 * soft_noise(p * 50.0),
+            past(line, p).abs() + 0.013 * soft_noise(p * 46.0),
         )
     };
     let bars = bar(

@@ -137,20 +137,7 @@ impl Skin {
         spot
     }
 
-    /// The bare nose: `None` off it.
-    fn nose(&self, p: &Place, from: f32, half: f32) -> Option<Spot> {
-        let on = p.on == bone::HEAD
-            && p.down + p.w * 0.002 > from
-            && p.brow > -0.35
-            && p.q.x.abs() < half;
-        on.then(|| Spot {
-            colour: BARE * (1.0 + 2.0 * p.mottle),
-            hair: 0.0,
-            rough: 0.34,
-        })
-    }
-
-    /// The same on a head drawn on its skull, where `m` is the place on it: as
+    /// The bare nose of a head drawn on its skull, `None` off it, where `m` is the place on it: as
     /// far back, as low and as far out as this, in millimetres.
     fn pad(&self, p: &Place, m: Vec3, [back, low, half]: [f32; 3]) -> Option<Spot> {
         let round = 1.0 - 0.45 * smooth(low + 0.5 * half, low, m.y);
@@ -181,7 +168,7 @@ impl Skin {
         // How far up the trunk: the wool begins above a line that dips over
         // the shoulder and rises to the flank.
         let line =
-            1.30 + 0.22 * smooth(0.10, -0.60, q.z) - 0.10 * smooth(0.16, 0.0, (q.z - 0.42).abs());
+            1.30 + 0.22 * smooth(0.16, -0.44, q.z) - 0.10 * smooth(0.16, 0.0, (q.z - 0.43).abs());
         let neck = p.on == bone::NECK || p.on == bone::NAPE;
         if p.on <= bone::NECK || p.on >= bone::LEGS {
             let wool =
@@ -189,7 +176,7 @@ impl Skin {
             blend(&mut c, rust * (1.0 + p.mottle * 1.6), wool * 0.80);
             hair += 0.026 * wool;
             // The crest of the hump, dark and long.
-            let crest = smooth(1.76, 1.90, q.y + w * 0.6) * smooth(0.30, 0.12, (q.z - 0.02).abs());
+            let crest = smooth(1.76, 1.90, q.y + w * 0.6) * smooth(0.27, 0.10, (q.z - 0.09).abs());
             blend(&mut c, dark, crest * 0.75);
             hair += 0.050 * crest;
             let spine = smooth(0.09, 0.03, q.x.abs() + w * 0.3) * smooth(1.55, 1.64, q.y);
@@ -222,7 +209,7 @@ impl Skin {
                 sand * 0.62,
                 smooth(0.32, 0.40, p.down + p.w * 0.01) * 0.55,
             );
-            self.mask(p, &mut c, vec3(0.080, 2.138, 1.655), 0.036, 0.85);
+            self.mask(p, &mut c, vec3(0.080, 2.120, 1.716), 0.044, 0.90);
             hair *= 1.0 - 0.6 * smooth(0.36, 0.42, p.down);
             // The beard under the jaw.
             let beard = smooth(-0.55, -0.85, p.brow) * smooth(0.24, 0.12, p.down);
@@ -232,10 +219,10 @@ impl Skin {
         if p.on >= bone::LEGS {
             hair += (0.0075 - hair) * smooth(1.14, 0.90, q.y + w);
             // Worn, grey and bare where it kneels.
-            let knee = if q.z > -0.1 {
-                vec3(0.149, 0.570, 0.478)
+            let knee = if q.z > 0.06 {
+                vec3(0.149, 0.570, 0.490)
             } else {
-                vec3(0.170, 1.040, -0.319)
+                vec3(0.170, 1.040, -0.151)
             };
             let pad = smooth(
                 0.062,
@@ -258,7 +245,7 @@ impl Skin {
             }
         }
         // The pad of the breast.
-        let breast = smooth(1.010, 0.985, q.y) * smooth(0.14, 0.08, (q.z - 0.25).abs());
+        let breast = smooth(1.010, 0.985, q.y) * smooth(0.12, 0.07, (q.z - 0.285).abs());
         if p.on == bone::CHEST {
             blend(&mut c, vec3(0.075, 0.055, 0.042), breast);
             hair *= 1.0 - breast;

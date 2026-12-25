@@ -68,6 +68,8 @@ struct Slit {
     /// How far they lie over it, in eye radii: more over a head of coarser
     /// make.
     lift: f32,
+    /// By which part of its reach it has come up to the head.
+    rise: f32,
     /// How far their edge stands off the ball, in eye radii.
     thick: f32,
     /// How much of the dark skin is quite dark, before it runs out.
@@ -495,7 +497,7 @@ impl Plan {
             };
             if cat {
                 // Short and steep at the nose; outside, a line on from the upper lid.
-                return point(vec2(0.88, -0.10), vec2(1.62, -0.86), 0.24).max(point(
+                return point(vec2(0.88, -0.10), vec2(1.62, -0.86), 0.32).max(point(
                     vec2(-0.86, 0.02),
                     vec2(-1.72, -0.22),
                     0.13,
@@ -573,7 +575,14 @@ impl Plan {
             // No hair of its own under a lid: it would come out in the slit.
             v.hair *= smooth(0.86, 1.0, away / ((edge + reach(turn)) * r));
             // Dark as far as the slit may show it.
-            let seen = smooth(edge + slit.dive + 0.20, edge + slit.dive, away / r);
+            // In front of a squirrel's eye the head stands over its lid, and what
+            // is dark beyond the edge would lie as a stain in the white ring.
+            let (rim, soft) = if self.sight == AnimalEye::Squirrel {
+                (edge - 0.06, 0.05)
+            } else {
+                (edge + slit.dive, 0.20)
+            };
+            let seen = smooth(rim + soft, rim, away / r);
             v.colour = v.colour.lerp(Vec3::splat(0.006), seen);
             if away < (edge + slit.dive) * r {
                 let out = (d - gaze * high) / away.max(1e-6);
@@ -648,7 +657,7 @@ impl Plan {
             let line = |at: f32| (-((s - at) / 0.035).powi(2)).exp();
             let taut = 0.65 + 0.35 * (a * 3.0 + s * 9.0).sin();
             let crease = slit.crease * r * taut * (line(0.24 - 0.10 * a.sin()) + line(0.50) + 0.7 * line(0.68));
-            base + gaze * (near + (far - near) * smooth(0.0, 0.50, s) - fold - crease)
+            base + gaze * (near + (far - near) * smooth(0.0, slit.rise, s) - fold - crease)
         };
         let (n, out) = ((64.0 * fine) as usize + 12, (20.0 * fine) as usize + 6);
         Self::sheet(body, n, out, side < 0.0, |u, v| {
@@ -836,6 +845,7 @@ impl Plan {
             sink: 0.88,
             nose: 1.0,
             lift: 0.03,
+            rise: 0.50,
             thick: 0.065,
             sharp: 0.18,
             fold: 0.035,
@@ -847,8 +857,19 @@ impl Plan {
         match (sight, self.name) {
             // A heavy upper lid, against the sand.
             (_, "dromedary") => Slit {
-                up: 0.42,
-                low: 0.664,
+                up: 0.32,
+                low: 0.58,
+                ends: [1.62, 1.26],
+                level: 0.70,
+                dark: [0.70, 1.0, 0.75],
+                dive: 0.36,
+                reach: 0.66,
+                sink: 0.58,
+                lift: 0.075,
+                thick: 0.10,
+                sharp: 0.40,
+                fold: 0.12,
+                crease: 0.03,
                 ..round
             },
             // A long inner corner that runs down into the tear groove, under a
@@ -1044,50 +1065,66 @@ impl Plan {
             },
             // The big cats rest the upper lid on the iris. The outer corner lies
             // high; black rims, and a tear line down beside the nose.
-            (AnimalEye::Lion, _) => Slit {
-                up: 0.43,
-                low: 0.50,
-                ends: [1.36, 1.12],
-                level: 0.74,
-                dark: [0.17, 0.40, 0.28],
+            (AnimalEye::Lion | AnimalEye::Lioness, _) => Slit {
+                up: if self.sight == AnimalEye::Lioness { 0.58 } else { 0.50 },
+                low: 0.66,
+                ends: [1.24, 1.02],
+                level: 0.50,
+                dark: [if self.sight == AnimalEye::Lioness { 0.22 } else { 0.11 }, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
                 nose: 1.0,
                 lift: 0.075,
-                thick: 0.10,
+                thick: 0.07,
                 sharp: 0.45,
                 fold: 0.12,
                 ..round
             },
             (AnimalEye::Tiger, _) => Slit {
-                up: 0.52,
-                low: 0.60,
+                up: 0.50,
+                low: 0.64,
                 ends: [1.36, 1.12],
-                level: 0.74,
+                level: 0.50,
+                dark: [0.20, 0.40, 0.28],
+                dive: 0.34,
+                reach: 0.66,
+                sink: 0.58,
+                nose: 1.0,
+                lift: 0.075,
+                thick: 0.07,
+                sharp: 0.45,
+                fold: 0.12,
+                ..round
+            },
+            (AnimalEye::Leopard, _) => Slit {
+                up: 0.29,
+                low: 0.52,
+                ends: [1.20, 1.04],
+                level: 0.58,
+                dark: [0.44, 0.58, 0.48],
+                dive: 0.34,
+                reach: 0.66,
+                sink: 0.58,
+                nose: 1.0,
+                lift: 0.075,
+                thick: 0.07,
+                sharp: 0.45,
+                fold: 0.12,
+                ..round
+            },
+            (AnimalEye::Puma | AnimalEye::Bobcat, _) => Slit {
+                up: 0.31,
+                low: 0.52,
+                ends: [1.36, 1.12],
+                level: if self.sight == AnimalEye::Bobcat { 0.65 } else { 0.50 },
                 dark: [0.26, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
                 nose: 1.0,
                 lift: 0.075,
-                thick: 0.10,
-                sharp: 0.45,
-                fold: 0.12,
-                ..round
-            },
-            (AnimalEye::Puma | AnimalEye::Leopard | AnimalEye::Bobcat, _) => Slit {
-                up: 0.41,
-                low: 0.50,
-                ends: [1.36, 1.12],
-                level: 0.74,
-                dark: [0.17, 0.40, 0.28],
-                dive: 0.34,
-                reach: 0.66,
-                sink: 0.58,
-                nose: 1.0,
-                lift: 0.075,
-                thick: 0.10,
+                thick: 0.07,
                 sharp: 0.45,
                 fold: 0.12,
                 ..round
@@ -1178,10 +1215,12 @@ impl Plan {
                 low: 0.88,
                 ends: [1.22, 1.08],
                 level: 0.16,
-                dark: [0.16, 0.42, 0.22],
-                dive: 0.36,
+                dark: [0.05, 0.42, 0.22],
+                dive: 0.20,
                 reach: 0.50,
-                sink: 0.70,
+                sink: 0.72,
+                // Its eye lies close behind the ring, with no hollow between.
+                rise: 0.20,
                 nose: 1.0,
                 ..round
             },
@@ -1193,7 +1232,7 @@ impl Plan {
     fn lash(&self) -> [f32; 2] {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
-            (_, "dromedary") => [3.2, 2.1],
+            (_, "dromedary") => [4.0, 2.1],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],

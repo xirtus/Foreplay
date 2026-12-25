@@ -430,7 +430,12 @@ impl Walker {
         let any_up = self.feet.iter().any(|f| f.air.is_some());
         let mut free = !any_up;
         for i in 0..4 {
-            let home = self.plan.bones[self.plan.legs[i].foot].tail;
+            let mut home = self.plan.bones[self.plan.legs[i].foot].tail;
+            if i >= 2 && matches!(self.plan.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) {
+                // A cat stands with its hocks behind it, and walks with its
+                // hind feet under its hips.
+                home.z += 0.12 * h * (self.speed / (0.6 * h)).min(1.0);
+            }
             let lands = self.between(|g| g.lands[i]);
             let part = (self.phase - lands).rem_euclid(1.0);
             let mut f = self.feet[i];
@@ -697,7 +702,9 @@ impl Walker {
                 beat.floor() as i64 as u64 + if side > 0.0 { 500 } else { 900 },
             );
             let flick = (beat.fract() * 7.0).min(1.0) * ((1.0 - beat.fract()) * 7.0).min(1.0);
-            let turned = side * (0.55 * (own - 0.35) * flick + 0.25) * (1.0 - self.alarm);
+            // A cat's were measured as they stand when it looks at something.
+            let aside = if self.plan.masked().is_some() { 0.0 } else { 1.0 };
+            let turned = side * (0.55 * (own - 0.35) * flick + 0.25 * aside) * (1.0 - self.alarm);
             let back = -0.55 * self.between(|g| g.rush);
             // At ease most ears hang out to the sides; a squirrel's and a hare's stand.
             let hang = match self.plan.name {
@@ -713,7 +720,7 @@ impl Walker {
                 id,
                 Quat::from_rotation_x(back)
                     * Quat::from_rotation_y(turned)
-                    * Quat::from_rotation_z(-side * hang * free * (1.0 - self.alarm)),
+                    * Quat::from_rotation_z(-side * hang * free * aside * (1.0 - self.alarm)),
             );
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
@@ -866,6 +873,14 @@ impl Walker {
             cos.clamp(-1.0, 1.0).acos()
         };
         let soft = 0.05;
+        if self.plan.paws.is_some() && !leg.sole && !leg.front {
+            // A hind leg left behind the body comes straight softly too.
+            let (all, soft) = (upper.1 + reach, 0.02);
+            let over = to.length() / all - 1.0 + soft;
+            if over > 0.0 {
+                to *= (1.0 - soft * (-over / soft).exp()) * all / to.length();
+            }
+        }
         let mut far = left(to, ease).length() / reach;
         let mut ease = ease;
         if self.plan.paws.is_some() && !leg.sole {
