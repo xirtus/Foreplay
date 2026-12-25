@@ -185,7 +185,7 @@ impl Loft {
         }
         let ahead = way.cross(Vec3::X).normalize();
         let short = (chin - p).dot(ahead).max(0.0);
-        let front = smooth(0.35, -0.45, r.cos()) * smooth(0.0, 0.20, t);
+        let front = smooth(0.25, -0.60, r.cos()) * smooth(0.0, 0.20, t) * smooth(1.0, 0.45, t);
         p + ahead * (short * front * share)
     }
 
