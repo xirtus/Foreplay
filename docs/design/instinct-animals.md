@@ -346,6 +346,16 @@ Sources: Levy and others 2015, Katija and others 2025, Huffard 2006 (crawling,
 swimming, jetting), Gutfreund and others 1996 and 1998, Hanassy and others 2015
 (reaching), Kazakidi and others 2015 (swimming), Kier and Van Leeuwen 1997 (squid).
 
+**On a body.** `foreplay_fauna::octopus::GIANT` grows a giant Pacific octopus;
+`body.moves(at, yaw, own)` gives its `arms::Octopus`, `step` moves that on, and
+`body.now(&live)` gives every joint, breathing included. It breathes 10 times a
+minute (measured: 8 to 12 at rest), in within 0.30 of a breath (measured: less
+than a third), and a jet empties its sack through the siphon. It sits with its
+middle 0.26 of an arm over the ground (from photographs) and crawls at 0.20 (a
+guess). Neighbouring arms bow out of each other's way, so the web between them
+never pinches. Look: `portrait OUT.png octopus-crawl | octopus-swim |
+octopus-jet`, `STEPS` says how long it has been on its way.
+
 ## Two feet (`animal::steps`)
 
 Strides and how long a foot stands follow one rule for all birds from quail to

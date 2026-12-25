@@ -24,9 +24,16 @@
 //!   0.44 s; all of it takes 1.32 s (Kazakidi 2015, ICRA).
 //! - A squid's two tentacles strike in 20 to 40 ms at some 2 m/s and grow by 0.43
 //!   to 0.80 (Kier and Van Leeuwen 1997, J Exp Biol 200:41). See [`strike`].
+//! - A giant Pacific octopus at rest breathes 8 to 12 times a minute (health and
+//!   welfare assessment tool, Oregon Sea Grant R-20-011), a common one of some
+//!   500 g in warm water 20 to 51 times (Wells 1979, J Exp Biol 78:87). Breathing
+//!   in takes less than a third of it (Wells and Smith 1985, J Exp Biol 116:375).
+//! - Its middle stands some 0.26 of an arm over the ground at rest (photographs
+//!   of giant Pacific octopuses, by the thread that grew the body).
 //!
-//! Guesses: where along an arm its foot is, how high the body is carried, how
-//! the loose end lies and curls, how fast a free arm follows the water, and that a
+//! Guesses: where along an arm its foot is, how much lower the body is carried
+//! on its way, how near two arms may come, how much faster it breathes on its way
+//! and how far the sack empties in a jet, how the loose end lies and curls, how fast a free arm follows the water, and that a
 //! bigger one is slower by the root of its size.
 
 use super::Ask;
@@ -93,6 +100,8 @@ struct Limb {
     /// Where it holds the ground, and how firmly, 0 to 1.
     foot: Option<Vec3>,
     held: f32,
+    /// How far its foot draws it from where it would lie.
+    drawn: Vec3,
     /// Reaching for a place: how long already, how long in all (s).
     reach: Option<(Vec3, f32, f32)>,
     /// It was told to reach there, and holds on to it.
@@ -102,6 +111,10 @@ struct Limb {
     /// Its own chance, 0 to 1, and how it lies.
     own: f32,
     curl: f32,
+    /// How far it bows out of its neighbour's way, round the body.
+    bow: f32,
+    /// How far round from it the nearer neighbour is.
+    near: f32,
 }
 
 /// Where along the arm its foot is.
@@ -111,6 +124,14 @@ const FOOT: f32 = 0.5;
 const STEP: [f32; 2] = [0.72, 1.45];
 /// How far a bend is from straight to folded, along the arm.
 const BEND: f32 = 0.22;
+/// How high its middle is over the ground at rest and on its way, against an arm.
+const HIGH: [f32; 2] = [0.26, 0.20];
+/// Two neighbours come no nearer than this, seen from the middle.
+const APART: f32 = 0.38;
+/// How much of an arm the web ties to its neighbours.
+const WEB: f32 = 0.37;
+/// How much of a breath goes in.
+const IN: f32 = 0.30;
 /// From one closing of the arms to the next (s), and how long they close.
 const STROKE: [f32; 2] = [1.32, 0.44];
 
@@ -159,6 +180,13 @@ pub struct Octopus {
     /// Seconds into a stroke, and since it began.
     stroke: f32,
     time: f32,
+    /// How much it goes in each way now, eased: crawls, swims, jets.
+    ways: [f32; 3],
+    /// How far through a breath it is, 0 to 1, and how full its sack.
+    breath: f32,
+    full: f32,
+    /// Where its siphon points, turned from straight back.
+    aim: Quat,
 }
 
 impl Octopus {
@@ -177,11 +205,105 @@ impl Octopus {
                 let (n, out) = (along.len(), turn * b.out);
                 let at = along.iter().map(|a| at + turn * b.root + out * a * long).collect();
                 let own = luck(own + 3.0, k as f32 + 1.0);
-                Limb { along, long, first: vec![out; n], dirs: vec![out; n], grown: vec![1.0; n], at, foot: None, held: 0.0, reach: None, told: None, free: own, own, curl: if own > 0.5 { 1.0 } else { -1.0 }, built: b }
+                Limb { along, long, first: vec![out; n], dirs: vec![out; n], grown: vec![1.0; n], at, foot: None, held: 0.0, drawn: Vec3::ZERO, reach: None, told: None, free: own, own, curl: if own > 0.5 { 1.0 } else { -1.0 }, bow: 0.0, near: f32::MAX, built: b }
             })
             .collect::<Vec<Limb>>();
         let slow = (limbs.iter().map(|l| l.long).fold(0.0, f32::max) / 0.40).max(0.1).sqrt();
-        Self { slow, at, yaw, vel: Vec3::ZERO, going: Going::Crawls, body, limbs, turn, stroke: 0.0, time: own * 100.0 }
+        let breath = luck(own, 8.0);
+        Self { slow, at, yaw, vel: Vec3::ZERO, going: Going::Crawls, body, limbs, turn, stroke: 0.0, time: own * 100.0, ways: [1.0, 0.0, 0.0], breath, full: fills(breath), aim: Quat::from_rotation_y(sideways(own)) }
+    }
+
+    /// Length of its longest arm.
+    fn long(&self) -> f32 {
+        self.limbs.iter().map(|l| l.long).fold(0.0, f32::max)
+    }
+
+    /// How high its middle is carried over the ground: at rest, or on its way.
+    #[must_use]
+    pub fn carried(&self, goes: bool) -> f32 {
+        (HIGH[usize::from(goes)] * self.long()).min(0.75 * self.body)
+    }
+
+    /// How full of water its sack is: 0 to 1 as it breathes, down to -1.5 at the
+    /// end of a jet.
+    #[must_use]
+    pub fn full(&self) -> f32 {
+        self.full
+    }
+
+    /// Where its siphon points, turned from straight back.
+    #[must_use]
+    pub fn aim(&self) -> Quat {
+        self.aim
+    }
+
+    /// How much it crawls, swims and jets now. Together 1, and never at once.
+    #[must_use]
+    pub fn ways(&self) -> [f32; 3] {
+        self.ways
+    }
+
+    /// Water in and out.
+    fn breathes(&mut self, dt: f32) {
+        let now = [Going::Crawls, Going::Swims, Going::Jets].map(|g| f32::from(u8::from(g == self.going)));
+        let soft = 1.0 - (-3.0 * dt / self.slow).exp();
+        for (w, to) in self.ways.iter_mut().zip(now) {
+            *w += (to - *w) * soft;
+        }
+        // 10 a minute with arms of 80 cm, and as life goes by the quarter power of its mass
+        let long = 6.0 * (self.long() / 0.80).max(0.02).powf(0.75);
+        let works = (self.vel.length() / self.body * self.slow).min(1.0);
+        self.breath = (self.breath + dt / long * (1.0 + 0.6 * works)).fract();
+        // a jet empties it while the arms would close
+        let begins = STROKE[0] - STROKE[1];
+        let jet = -1.5 + 2.5 * smooth(0.0, begins, self.stroke) * (1.0 - smooth(begins, STROKE[0], self.stroke));
+        let want = fills(self.breath) + (jet - fills(self.breath)) * self.ways[2];
+        self.full += (want - self.full) * (1.0 - (-14.0 * dt / self.slow).exp());
+        // to one side as it sits, and towards the arms when it goes mantle first
+        let side = sideways(luck(self.limbs[0].own, 2.0));
+        let aim = Quat::from_rotation_y(side * self.ways[0]) * Quat::from_rotation_x(-0.9 * (1.0 - self.ways[0]));
+        self.aim = self.aim.slerp(aim, soft).normalize();
+    }
+
+    /// How far round the body each arm is where the web ends, from where it grew.
+    fn round(&self) -> Vec<f32> {
+        let back = self.turn.inverse();
+        self.limbs
+            .iter()
+            .map(|l| {
+                let p = back * (l.at[l.along.partition_point(|a| *a < WEB) - 1] - self.at);
+                let out = l.built.out;
+                (p.x.atan2(p.z) - out.x.atan2(out.z) + PI).rem_euclid(TAU) - PI
+            })
+            .collect()
+    }
+
+    /// Neighbours that come close bow away from each other, as the web between
+    /// them has no more to give.
+    fn spreads(&mut self, dt: f32) {
+        let n = self.limbs.len();
+        let round = self.round();
+        let grew = |l: &Limb| l.built.out.x.atan2(l.built.out.z);
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|a, b| grew(&self.limbs[*a]).total_cmp(&grew(&self.limbs[*b])));
+        let mut by = vec![0.0; n];
+        for l in &mut self.limbs {
+            l.near = f32::MAX;
+        }
+        for i in 0..n {
+            let (a, b) = (order[i], order[(i + 1) % n]);
+            let was = (grew(&self.limbs[b]) - grew(&self.limbs[a])).rem_euclid(TAU);
+            let gap = was + round[b] - round[a];
+            let miss = (APART.min(0.6 * was) - gap).max(0.0);
+            for k in [a, b] {
+                self.limbs[k].near = self.limbs[k].near.min(gap);
+            }
+            by[a] -= miss;
+            by[b] += miss;
+        }
+        for (l, by) in self.limbs.iter_mut().zip(by) {
+            l.bow = (l.bow + (14.0 * by - 1.0 * l.bow) * dt / self.slow).clamp(-0.5, 0.5);
+        }
     }
 
     /// Lays its arms out on the ground at once, as if it had sat there for long.
@@ -266,7 +388,8 @@ impl Octopus {
             Going::Swims | Going::Jets if high(ask.place) > up || high(self.at) > 0.9 * self.body => Going::Swims,
             _ => Going::Crawls,
         };
-        let lies = 0.30 * self.body;
+        let crawls = smooth(0.05, 0.4, self.vel.with_y(0.0).length() / self.body * self.slow);
+        let lies = self.carried(false) + (self.carried(true) - self.carried(false)) * crawls;
         let (pace, eager) = match self.going {
             Going::Crawls => (0.62, 2.0),
             Going::Swims => (1.27, 2.0),
@@ -283,11 +406,12 @@ impl Octopus {
                 // it only goes as well as its arms push
                 let push = self.limbs.iter().map(|l| l.held).sum::<f32>();
                 want *= smooth(0.0, 2.0, push);
-                want.y = (floor(self.at) + lies - self.at.y).clamp(-1.0, 1.0) * 3.0;
+                want.y = ((floor(self.at) + lies - self.at.y) * 3.0).clamp(-0.6 * self.body, 0.6 * self.body);
             }
             // it surges when its arms close
             Going::Swims => want *= 0.55 + 1.35 * self.closes().max(1.0 - smooth(0.0, 0.5, self.stroke)),
-            Going::Jets => want *= 0.75 + 0.5 * (self.time * TAU / STROKE[0]).sin().max(0.0),
+            // and when its sack empties
+            Going::Jets => want *= 0.60 + 1.2 * self.closes().max(1.0 - smooth(0.0, 0.5, self.stroke)),
         }
         self.vel += (want - self.vel) * (1.0 - (-eager * dt).exp());
         self.at += self.vel * dt;
@@ -308,6 +432,8 @@ impl Octopus {
                 l.lets_go();
             }
         }
+        self.breathes(dt);
+        self.spreads(dt);
         let (at, turn, vel, stroke, time, going, body, slow) = (self.at, self.turn, self.vel, self.stroke, self.time / self.slow, self.going, self.body, self.slow);
         for l in &mut self.limbs {
             let root = at + turn * l.built.root;
@@ -325,6 +451,7 @@ impl Octopus {
         let speed = self.vel.with_y(0.0).length() / self.body;
         let way = self.vel.with_y(0.0).normalize_or_zero();
         let goes = speed > 0.08 / self.slow;
+        let round = self.round();
         let mut stand = self.standing();
         let mut hold = stand + self.limbs.iter().filter(|l| l.reach.is_some() && l.told.is_none()).count();
         // most drawn out first
@@ -341,7 +468,7 @@ impl Octopus {
             let to = (f - l.at[0]).with_y(0.0);
             let turned = to.normalize_or_zero().dot((self.turn * l.built.out).with_y(0.0).normalize_or_zero()) < 0.2;
             let long = drawn(l);
-            let done = long > STEP[1] || goes && (turned || long < 0.35);
+            let done = long > STEP[1] || round[k].abs() > 0.7 || l.free > 0.5 && l.near < 0.5 * APART && round[k].abs() > 0.25 || goes && (turned || long < 0.35);
             // standing still they all lie; on its way it needs only a few
             let spare = goes && hold > 4 && l.free > 0.6;
             if stand > 2 && (done || spare) || stand > 1 && long > 1.25 * STEP[1] {
@@ -363,15 +490,25 @@ impl Octopus {
             let (time, vel) = (self.time, self.vel);
             let l = &mut self.limbs[k];
             let out = (turn * l.built.out).with_y(0.0).normalize_or(Vec3::Z);
-            let side = Quat::from_rotation_y((luck(l.own, time) - 0.5) * 0.7) * out;
+            let side = Quat::from_rotation_y((luck(l.own, time) - 0.5) * 0.4) * out;
             // one ahead takes hold far out and is drawn in, one behind close by and pushes off
             let far = if goes { STEP[0] + 0.25 * way.dot(out) } else { 0.9 };
             let took = takes(far * FOOT * l.long);
-            let p = self.at + turn * l.built.root + side * far * FOOT * l.long + vel.with_y(0.0) * took;
+            let p = self.at + turn * l.built.root + side * far * FOOT * l.long + vel.with_y(0.0).clamp_length_max(0.62 * self.body / self.slow) * took;
             l.reach = Some((p.with_y(floor(p)), 0.0, took));
             hold += 1;
         }
     }
+}
+
+/// How full the sack is, `t` of the way through a breath: in fast, out slowly.
+fn fills(t: f32) -> f32 {
+    smooth(0.0, IN, t) * (1.0 - smooth(IN, 1.0, t))
+}
+
+/// To which side the siphon points on one that sits, and how far.
+fn sideways(own: f32) -> f32 {
+    (0.7 + 0.5 * luck(own, 6.0)).copysign(own - 0.5)
 }
 
 /// How long it takes to reach `far` (m): 30 cm in some 1.1 s, which is 50 cm/s at the fastest.
@@ -406,8 +543,8 @@ impl Limb {
         let end = end.with_y(floor(end) + self.round(FOOT) + if foot.is_none() { 0.05 * self.long } else { 0.0 });
         // over to the foot in one arch, higher when it is close
         let arch = 0.16 + 1.2 * (1.0 - far).max(0.0);
-        let side = to.cross(Vec3::Y) * self.curl * (0.05 + 0.10 * self.own) * FOOT * self.long;
-        let on = |u: f32| root.lerp(end, u) + Vec3::Y * arch * FOOT * self.long * 4.0 * u * (1.0 - u) * (1.0 - 0.5 * u) * 0.6 + side * (PI * u).sin();
+        let side = to.cross(Vec3::Y) * self.curl * (0.05 + 0.10 * self.own) * FOOT * self.long - to.cross(Vec3::Y) * self.bow * WEB * self.long;
+        let on = |u: f32| root.lerp(end, u) + Vec3::Y * arch * FOOT * self.long * 4.0 * u * (1.0 - u) * (1.0 - 0.5 * u) * 0.6 + side * (PI * u.powf(1.6)).sin();
         let mut out = vec![to; n];
         let mut more = vec![1.0; n];
         let mut p = root;
@@ -489,7 +626,7 @@ impl Limb {
                 // folded back over its upper side
                 let axis = to.cross(Vec3::Y).normalize_or(Vec3::X);
                 // a step only lifts it over, a reach begins folded
-                let whole = to.angle_between(back).min(if self.told.is_some() { 2.6 } else { 0.9 });
+                let whole = to.angle_between(back).min(if self.told.is_some() { 2.6 } else { 0.6 });
                 dirs[i] = Quat::from_axis_angle(axis, whole * past) * to;
                 grown[i] += (1.0 - grown[i]) * past;
             }
@@ -520,9 +657,11 @@ impl Limb {
         for i in 0..n - 1 {
             self.at[i + 1] = self.at[i] + self.dirs[i] * self.built.gaps[i] * self.grown[i];
         }
-        if let Some(f) = self.foot {
+        {
             let k = self.along.partition_point(|a| *a < FOOT).min(n - 1);
-            let off = (f + Vec3::Y * self.round(FOOT) - self.at[k]) * self.held;
+            // held, it is drawn onto its foot; let go, it swings back from there
+            let off = self.foot.map_or(self.drawn * (-9.0 * dt).exp(), |f| (f + Vec3::Y * self.round(FOOT) - self.at[k]) * smooth(0.0, 1.0, self.held));
+            self.drawn = off;
             for i in 1..n {
                 self.at[i] += off * smooth(0.0, 1.0, (i as f32 / k as f32).min(1.0));
             }
