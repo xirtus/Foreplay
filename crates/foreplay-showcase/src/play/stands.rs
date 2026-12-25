@@ -8,7 +8,7 @@
 //! [`Stands::in_town`].
 
 use super::court::Court;
-use super::people::GamePerson;
+use super::people::{GamePerson, Laid};
 use super::rpg::content::Place;
 use super::rpg::npc::Places;
 use super::things;
@@ -266,36 +266,31 @@ impl Hands {
     }
 
     /// `body` and what it holds, `t` seconds after it began at `spot`.
-    /// `walks`: how the walk has them now, skin in the world and skull.
-    pub fn draws(&mut self, body: &mut GamePerson, stands: &Stands, spot: &Spot, t: f32, clock: f32, walks: (&[[f32; 3]], Vec3, Quat), near: bool) -> Vec<DynDraw> {
+    /// `walks`: how the walk has them now, in the world.
+    pub fn draws(&mut self, body: &mut GamePerson, stands: &Stands, spot: &Spot, t: f32, clock: f32, walks: &Laid, near: bool) -> Vec<DynDraw> {
         let Some((_, using)) = &self.using else { return Vec::new() };
         using.at(t, &mut self.now);
         let spec = self.user.pose(&self.now);
         if near {
             body.live(&self.user.face(&self.now), clock);
         }
-        let Ok(mut skin) = body.person.pose(&spec) else { return Vec::new() };
-        let (mut skull, mut turn) = self.user.skull();
+        let (skull, turn) = self.user.skull();
+        let Some(mut laid) = body.lay(&spec, skull, turn) else { return Vec::new() };
         if let Some(s) = body.skin.as_mut() {
-            s.lay(&mut skin, clock);
+            s.lay(&mut laid.skin, clock);
         }
         // Out of the walk and back into it.
         let share = (t.min(using.seconds() - t) / BLEND).clamp(0.0, 1.0);
         let frame = spot.frame();
         if share < 1.0 {
             let share = share * share * (3.0 - 2.0 * share);
-            let back = frame.inverse();
-            for (p, w) in skin.iter_mut().zip(walks.0) {
-                *p = back.transform_point3(Vec3::from(*w)).lerp(Vec3::from(*p), share).to_array();
-            }
-            skull = back.transform_point3(walks.1).lerp(skull, share);
-            turn = (Quat::from_rotation_y(-spot.yaw) * walks.2).slerp(turn, share);
+            laid.come_from(&walks.moved(frame.inverse()), share);
         }
         if near {
-            body.let_hair_fall(turn);
+            body.let_hair_fall(laid.turn);
         }
-        self.eyes = Some(frame.transform_point3(body.eyes(skull, turn)));
-        let mut out = body.draws(&skin, skull, turn, frame).to_vec();
+        self.eyes = Some(frame.transform_point3(body.eyes(laid.skull, laid.turn)));
+        let mut out = body.wears(laid, clock, frame);
         if !near {
             return out;
         }

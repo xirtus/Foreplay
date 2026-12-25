@@ -169,6 +169,19 @@ pub(crate) struct Limb {
 }
 
 impl Plan {
+    /// Whether it is a wolf, a coyote or a fox.
+    #[must_use]
+    pub fn is_dog(&self) -> bool {
+        self.drawn_lids() || self.name == "grey wolf"
+    }
+
+    /// Whether its lids, brows and hairs are drawn as those of the male wolf,
+    /// the last of the wolves to be compared with photographs.
+    #[must_use]
+    pub fn drawn_lids(&self) -> bool {
+        matches!(self.name, "male grey wolf" | "coyote" | "red fox")
+    }
+
     /// The fastest it can go, in m/s, where that is known. A hippopotamus
     /// makes 30 km/h on land.
     #[must_use]
