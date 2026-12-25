@@ -10,7 +10,7 @@ use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held};
 use crate::whale::{Line, curve};
-use crate::wing::{Clay, Held, settle};
+use crate::wing::{Clay, Held, Seam, settle};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
@@ -1228,12 +1228,31 @@ impl Plan {
     #[must_use]
     pub fn grow(&self) -> Body {
         let mut c = Clay::default();
-        let (across, rows) = (120usize, 360usize);
+        let corner = self.lips[self.lips.len() - 1][0];
+        let mouth = |x: f32| {
+            let on = smooth(0.0, 0.012, x) * smooth(corner + 0.06, corner, x);
+            if on <= 0.0 || self.coat == Coat::Sperm {
+                return (0.5, 0.0);
+            }
+            let lip = along(self.lips, x.min(corner));
+            (Seam::find(lip, |a| self.hull(x, a).y), on)
+        };
+        let seam = {
+            let home = mouth(0.6 * corner).0;
+            Seam::new([120.0 * home, 120.0 * (1.0 - home)], 16.0, home)
+        };
+        let (across, rows) = (seam.across(), 360usize);
+        let mouths: Vec<(f32, f32)> = (0..=rows)
+            .map(|j| mouth((j as f32 / rows as f32).powf(1.6)))
+            .collect();
         for side in [1.0f32, -1.0] {
             let mut spots: Vec<Vec2> = (0..(across + 1) * (rows + 1))
                 .map(|k| {
                     let (i, j) = (k % (across + 1), k / (across + 1));
-                    vec2((j as f32 / rows as f32).powf(1.6), i as f32 / across as f32)
+                    vec2(
+                        (j as f32 / rows as f32).powf(1.6),
+                        seam.at(i, mouths[j].0, mouths[j].1),
+                    )
                 })
                 .collect();
             let hues = settle(across, &mut spots, |q| self.flank(q.x, q.y, side).1);

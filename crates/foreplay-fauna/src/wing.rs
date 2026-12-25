@@ -221,6 +221,72 @@ pub struct Clay {
     pub body: Body,
 }
 
+/// The columns of a sheet of hide, 0 at the belly to 1 at the back, bent so that
+/// many of them run along the lips: a mouth is then one clean cut.
+pub(crate) struct Seam {
+    columns: Vec<f32>,
+    /// Which of them lies on the lips.
+    home: f32,
+    /// How far below the lips they are bent.
+    band: f32,
+}
+
+impl Seam {
+    /// So many columns below the lips and above them, and `more` at them.
+    pub(crate) fn new([below, above]: [f32; 2], more: f32, home: f32) -> Self {
+        const FINE: usize = 6000;
+        let sum = |a: f32| {
+            below * (a / home).min(1.0)
+                + above * ((a - home) / (1.0 - home)).max(0.0)
+                + more * smooth(home - 0.012, home + 0.012, a)
+        };
+        let mut columns = vec![0.0];
+        for i in 1..=FINE {
+            let a = i as f32 / FINE as f32;
+            if sum(a) >= columns.len() as f32 {
+                columns.push(a);
+            }
+        }
+        *columns.last_mut().expect("it has columns") = 1.0;
+        Self {
+            columns,
+            home,
+            band: 0.35_f32.min(home),
+        }
+    }
+
+    pub(crate) fn across(&self) -> usize {
+        self.columns.len() - 1
+    }
+
+    /// Where column `i` runs when the lips are at `line`; `on` is 0 where there
+    /// is no mouth.
+    pub(crate) fn at(&self, i: usize, line: f32, on: f32) -> f32 {
+        let (a, home) = (self.columns[i], self.home);
+        let line = home + (line - home) * on;
+        if a < home {
+            // The columns far below, along the throat, stay as they are.
+            a + (line - home) * smooth(home - self.band, home, a)
+        } else {
+            1.0 - (1.0 - a) * (1.0 - line) / (1.0 - home)
+        }
+    }
+
+    /// Where a height lies on a hull that rises from belly to back.
+    pub(crate) fn find(height: f32, hull: impl Fn(f32) -> f32) -> f32 {
+        let (mut low, mut high) = (0.10f32, 0.90f32);
+        for _ in 0..14 {
+            let mid = 0.5 * (low + high);
+            if hull(mid) < height {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        0.5 * (low + high)
+    }
+}
+
 /// Moves the corners of a sheet onto the borders of its pattern, so that these
 /// do not run in steps from corner to corner. `at` holds the places of the
 /// corners on the hide, `across` + 1 to a row; its edges stay where they are.
