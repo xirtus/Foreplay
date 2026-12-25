@@ -1485,6 +1485,10 @@ impl Renderer {
             }
             let end = |k: usize| s.far.get(k).map_or(f32::MAX, |f| f.0);
             for (k, (from, mesh)) in s.far.iter().map(|(d, m)| (*d, m)).enumerate() {
+                if mesh.indices.is_empty() {
+                    // from here on it is not seen any more
+                    continue;
+                }
                 sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None });
             }
             sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float });

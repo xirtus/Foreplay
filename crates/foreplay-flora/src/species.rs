@@ -476,6 +476,65 @@ pub const OLIVE: Species = Species {
     leader: 0.24,
 };
 
+/// Bougainvillea grown as a free bush: blades of 5 to 13 by 3 to 6 cm (Flora of China).
+pub const BOUGAINVILLEA: Species = Species {
+    name: "bougainvillea",
+    height: (2.2, 3.4),
+    crown_base: 0.10,
+    crown_radius: 0.55,
+    droop: 0.3,
+    leaf: LeafShape::Oval,
+    leaf_len: 0.085,
+    leaf_aspect: 0.52,
+    leaf_density: 15.0,
+    evergreen: true,
+    bark: [0.27, 0.23, 0.18],
+    leaf_spring: [0.12, 0.24, 0.05],
+    leaf_summer: [0.055, 0.135, 0.030],
+    leaf_autumn: [0.055, 0.135, 0.030],
+    girth: 0.8,
+    ..HAZEL
+};
+
+/// Chinese hibiscus: 1.2 to 3 m, toothed leaves of 8 to 15 cm (NC State Extension).
+pub const HIBISCUS: Species = Species {
+    name: "hibiscus",
+    height: (1.6, 2.8),
+    crown_base: 0.12,
+    crown_radius: 0.46,
+    leaf: LeafShape::Birch,
+    leaf_len: 0.105,
+    leaf_aspect: 0.62,
+    leaf_density: 17.0,
+    evergreen: true,
+    bark: [0.29, 0.26, 0.21],
+    leaf_spring: [0.09, 0.21, 0.04],
+    leaf_summer: [0.036, 0.110, 0.024],
+    leaf_autumn: [0.036, 0.110, 0.024],
+    girth: 0.7,
+    ..HAZEL
+};
+
+/// Mastic, the round bush of Mediterranean coasts: 1 to 3 m, evergreen leaves of 8 to 12 leaflets
+/// (University of Oldenburg). The length of a whole leaf, 7 cm, is a guess.
+pub const MASTIC: Species = Species {
+    name: "mastic",
+    height: (1.3, 2.4),
+    crown_base: 0.05,
+    crown_radius: 0.62,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.070,
+    leaf_aspect: 0.62,
+    leaf_density: 34.0,
+    evergreen: true,
+    bark: [0.21, 0.18, 0.15],
+    leaf_spring: [0.12, 0.19, 0.05],
+    leaf_summer: [0.045, 0.100, 0.028],
+    leaf_autumn: [0.045, 0.100, 0.028],
+    girth: 0.8,
+    ..HAZEL
+};
+
 /// Every species of the forest, in id order. Trees first, then the understory.
 pub const ALL: [Species; 11] = [
     OAK, BEECH, BIRCH, MAPLE, SPRUCE, PINE, FIR, DOUGLAS, REDWOOD, FERN, HAZEL,

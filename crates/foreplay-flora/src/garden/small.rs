@@ -40,6 +40,7 @@ pub(super) fn grow(style: &Style, seed: u64, lod: LandLod) -> LandMesh {
             LandPlant::Mangrove => mangrove(seed, lod),
             LandPlant::Bamboo => bamboo(style, seed, lod),
             LandPlant::CoconutPalm => super::palm::grow(style, seed, lod),
+            LandPlant::Banana => super::banana::grow(style, seed, lod),
             LandPlant::Moss => moss(style, seed, lod),
             LandPlant::Mushrooms => mushrooms(style, seed, lod),
             LandPlant::BeechLitter | LandPlant::OakLitter => litter(style, seed, lod),
@@ -72,6 +73,7 @@ fn shape(style: &Style, mesh: &mut LandMesh, seed: u64, _lod: LandLod) {
             LandPlant::BlueGrama
                 | LandPlant::Bamboo
                 | LandPlant::CoconutPalm
+                | LandPlant::Banana
                 | LandPlant::Mushrooms
                 | LandPlant::Moss
                 | LandPlant::BeechLitter
@@ -102,6 +104,7 @@ fn size_of(plant: LandPlant) -> (f32, f32) {
         LandPlant::Mangrove => (5.2, 2.2),
         LandPlant::Bamboo => (11.0, 1.6),
         LandPlant::CoconutPalm => (12.0, 4.5),
+        LandPlant::Banana => (3.2, 1.6),
         LandPlant::WoodFern => (0.36, 0.42),
         LandPlant::SwordFern => (0.52, 0.66),
         LandPlant::LadyFern => (0.44, 0.56),

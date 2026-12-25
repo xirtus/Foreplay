@@ -2,7 +2,7 @@
   "id": "flora",
   "name": "Flora forests",
   "category": "vegetation",
-  "summary": "Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. 50 land plants (trees, ferns, grasses, flowers, moss, mushrooms, litter) have sliders, colours, materials and seasons, and can be drawn on a map with Bouquet.",
+  "summary": "Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. 54 land plants (trees, ferns, grasses, flowers, moss, mushrooms, litter) have sliders, colours, materials and seasons, and can be drawn on a map with Bouquet.",
   "status": "experimental",
   "crate": "foreplay-flora",
   "paths": [
@@ -17,6 +17,9 @@
     "crates/foreplay-flora/src/garden/style.rs",
     "crates/foreplay-flora/src/garden/tree.rs",
     "crates/foreplay-flora/src/garden/palm.rs",
+    "crates/foreplay-flora/src/garden/banana.rs",
+    "crates/foreplay-flora/src/garden/bloom.rs",
+    "crates/foreplay-flora/src/garden/spray.rs",
     "crates/foreplay-flora/src/garden/small.rs",
     "crates/foreplay-flora/src/garden/kinds.rs"
   ],
