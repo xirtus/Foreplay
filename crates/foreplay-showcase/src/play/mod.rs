@@ -34,6 +34,8 @@ pub mod traffic;
 pub mod crowd;
 pub mod stands;
 pub mod dancers;
+pub mod band;
+pub mod jointed;
 pub mod court;
 pub mod pitch;
 pub mod instruments;
