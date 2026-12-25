@@ -1428,13 +1428,13 @@ impl Plan {
                 level: 0.70,
                 dark: [0.30, 0.16, 0.18],
                 dive: 0.28,
-                reach: 0.64,
+                reach: 0.40,
                 sink: 0.60,
                 nose: 1.0,
                 lift: 0.03,
                 thick: 0.10,
                 sharp: 0.45,
-                fold: 0.12,
+                fold: 0.05,
                 ..round
             },
             // Small, deep under the brow, in bare dark skin.

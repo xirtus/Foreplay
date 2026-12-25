@@ -142,7 +142,7 @@ impl Skin {
     pub(crate) fn lynx_ruff(m: Vec3, ragged: f32, spot: &mut Spot) {
         const ROOT: [[f32; 3]; 5] = [[44.0, -98.0, 74.0], [54.0, -92.0, 44.0], [54.0, -80.0, 8.0], [50.0, -72.0, -14.0], [38.0, -50.0, -24.0]];
         const DARK: [[f32; 3]; 5] = [[62.0, -88.0, 48.0], [60.0, -84.0, 24.0], [52.0, -74.0, 4.0], [43.0, -58.0, -12.0], [35.0, -47.0, -24.0]];
-        const BIB: [[f32; 3]; 3] = [[21.0, -22.0, -17.0], [24.0, -34.0, -20.0], [24.0, -48.0, -26.0]];
+        const BIB: [[f32; 3]; 4] = [[22.0, -21.0, -9.0], [19.0, -20.0, -17.0], [24.0, -34.0, -20.0], [24.0, -48.0, -26.0]];
         let m = mask::over(mask::LYNX, m).1;
         let mm = 0.001 / crate::lynx::SIZE;
         // The throat behind it is close-haired, or it would drown the ruff.
@@ -157,7 +157,7 @@ impl Skin {
         let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.78 + 0.22 * smooth(26.0, -8.0, m.z)) * smooth(25.0, 32.0, m.x + 1.5 * ragged);
         // Inside each dark point hangs a white tuft, from under the jaw.
         let bib = smooth(17.0, 8.0, near(m, &BIB) + 3.0 * ragged) * smooth(5.0, 11.0, m.x + 3.0 * ragged);
-        spot.hair = spot.hair.max(46.0 * mm * smooth(0.1, 0.9, bib) * smooth(-12.0, -26.0, m.y));
+        spot.hair = spot.hair.max(46.0 * mm * smooth(0.1, 0.9, bib) * (0.30 + 0.70 * smooth(-17.0, -28.0, m.y)));
         blend(&mut spot.colour, vec3(0.660, 0.635, 0.600), bib * 0.95);
         blend(&mut spot.colour, BLACK * 1.4, dark);
         // The dark streak lies on top of the grey beside it.
