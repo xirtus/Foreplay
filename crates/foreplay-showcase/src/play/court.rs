@@ -4,7 +4,7 @@
 //! themselves; the player does it with the keys they walk with. There is one
 //! ball, and it goes only where hands and physics take it.
 
-use super::people::GamePerson;
+use super::people::{GamePerson, Laid};
 use super::rpg::content::Place;
 use super::rpg::npc::Places;
 use super::{things, DynDraw};
@@ -279,9 +279,9 @@ impl Baller {
         }
     }
 
-    /// Their body, `clock` for blinks. `walks`: how the walk has them now, skin
-    /// in the world and skull.
-    pub fn draws(&mut self, body: &mut GamePerson, clock: f32, walks: (&[[f32; 3]], Vec3, Quat), near: bool) -> Vec<DynDraw> {
+    /// Their body, `clock` for blinks. `walks`: how the walk has them now, in
+    /// the world.
+    pub fn draws(&mut self, body: &mut GamePerson, clock: f32, walks: &Laid, near: bool) -> Vec<DynDraw> {
         let near_origin = self.go.at.with_y(0.0);
         let mut spec = self.player.pose(&body.person);
         spec.root_translation[0] -= near_origin.x;
@@ -289,28 +289,23 @@ impl Baller {
         if near {
             body.live(&FaceMuscles::default(), clock);
         }
-        let Ok(mut skin) = body.person.pose(&spec) else { return Vec::new() };
-        let (mut skull, mut turn) = self.player.skull();
-        skull -= near_origin;
+        let (skull, turn) = self.player.skull();
+        let Some(mut laid) = body.lay(&spec, skull - near_origin, turn) else { return Vec::new() };
         if let Some(s) = body.skin.as_mut() {
-            s.lay(&mut skin, clock);
+            s.lay(&mut laid.skin, clock);
         }
         // Out of the walk and back into it.
         let back = self.leaving.map_or(BLEND, |t| BLEND + 0.1 - t);
         let share = (self.since.min(back) / BLEND).clamp(0.0, 1.0);
         if share < 1.0 {
             let share = share * share * (3.0 - 2.0 * share);
-            for (p, w) in skin.iter_mut().zip(walks.0) {
-                *p = (Vec3::from(*w) - near_origin).lerp(Vec3::from(*p), share).to_array();
-            }
-            skull = (walks.1 - near_origin).lerp(skull, share);
-            turn = walks.2.slerp(turn, share);
+            laid.come_from(&walks.moved(Mat4::from_translation(-near_origin)), share);
         }
         if near {
-            body.let_hair_fall(turn);
+            body.let_hair_fall(laid.turn);
         }
-        self.eyes = Some(near_origin + body.eyes(skull, turn));
-        body.draws(&skin, skull, turn, Mat4::from_translation(near_origin)).to_vec()
+        self.eyes = Some(near_origin + body.eyes(laid.skull, laid.turn));
+        body.wears(laid, clock, Mat4::from_translation(near_origin))
     }
 }
 

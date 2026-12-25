@@ -1,0 +1,29 @@
+[package]
+name = "foreplay-rushes"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+description = "From a video of an animal to its measured motion: mark a few frames, it follows the points, works out the joints in 3D and says how sure it is"
+repository = "https://github.com/xirtus/Foreplay"
+publish = false
+
+[[bin]]
+name = "rushes"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { workspace = true, optional = true }
+gemm = "0.19"
+image = { workspace = true }
+rayon = "1.12"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+
+[lints]
+workspace = true
+
+[features]
+# The window.
+app = ["dep:eframe"]
