@@ -233,7 +233,7 @@ impl Skin {
         );
         c = c.lerp(BLACK, black);
         if on >= bone::LEGS {
-            let slant = q.y - 0.10 + (if q.z > -0.1 { q.z - 0.519 } else { q.z + 0.739 }) * -0.16;
+            let slant = q.y - 0.10 + (if q.z > -0.1 { q.z - 0.519 } else { q.z + 0.555 }) * -0.16;
             c = c.lerp(BLACK * 1.4, smooth(0.075, 0.030, slant));
             if slant < 0.0 {
                 let ring = 1.0 + 0.16 * noise(vec3(q.x * 9.0, q.y * 190.0, q.z * 9.0), self.seed);
