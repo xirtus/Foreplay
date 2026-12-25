@@ -72,7 +72,7 @@ impl Plan {
             nose: NOSE,
             lean: LEAN,
         };
-        let head = Worn::new(Cat::Lynx, &skull, BIG);
+        let head = Worn::new(Cat::Lynx, Cat::Lynx.face(), &skull, BIG);
         let back = skull.at(Self::poll(&LYNX));
         Self::pawed(
             seed,

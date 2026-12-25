@@ -352,7 +352,7 @@ impl Look {
 
 /// `at` for 0, and `low` and `high` at the ends of the dial, by steps of the
 /// same share.
-fn span(d: f32, low: f32, at: f32, high: f32) -> f32 {
+pub(crate) fn span(d: f32, low: f32, at: f32, high: f32) -> f32 {
     let end = if d < 0.0 { low } else { high };
     at * (end / at).powf(d.abs())
 }

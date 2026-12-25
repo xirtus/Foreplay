@@ -470,9 +470,23 @@ impl Plan {
                         ra,
                         rb,
                         wide: 1.0,
-                        soft: r * 0.35,
+                        soft: r * if paw.claw > 0.0 { 0.35 } else { 0.8 },
                     });
                 }
+            }
+            // Where the claws are drawn in, fur and flesh close over the toes:
+            // one wedge with shallow furrows in it.
+            if paw.claw <= 0.0 {
+                let (b, r) = (self.bones[l.foot], paw.toe);
+                self.flesh.push(Flesh {
+                    bone: l.foot,
+                    a: b.head + Vec3::Y * r * 0.2,
+                    b: vec3(b.tail.x, r * 1.12, b.tail.z - r * 1.9),
+                    ra: r * 1.45,
+                    rb: r * 1.02,
+                    wide: 0.40 * paw.wide / r,
+                    soft: r * 0.9,
+                });
             }
             // The palm, then the sole behind it where the animal stands on it.
             let k = self.bones[l.foot].head;
