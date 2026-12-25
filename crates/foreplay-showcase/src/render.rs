@@ -560,6 +560,8 @@ pub struct Renderer {
     p_blur_v: wgpu::RenderPipeline,
     terrain: GpuMesh,
     statics: Vec<GpuMesh>,
+    /// `statics[0]` as the shadow maps draw it: without what lies in the ground.
+    static_casters: GpuMesh,
     /// Cluster bounds of `statics[0]` (town, harbour, props) for per-view
     /// frustum + normal-cone culling in the main pass.
     static_clusters: StaticClusters,
@@ -740,6 +742,20 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
 
 /// One-off meshes share a buffer up to this many vertices in a frame; beyond it each gets its own.
 const STREAM_VERTICES: usize = 1 << 19;
+
+/// Hands over what was uploaded so far and waits until the GPU has it, which frees the copies
+/// kept for it. Loading makes gigabytes of them, more than a driver may want to map at once.
+fn settle(device: &wgpu::Device, queue: &wgpu::Queue) {
+    queue.submit([]);
+    let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+}
+
+/// The triangles of `m` that are not wholly in the ground (`low`: the lowest ground near a place).
+fn above_ground(m: &Mesh, low: impl Fn(f32, f32) -> f32) -> Vec<u32> {
+    const DEEP: f32 = 0.5;
+    let buried: Vec<bool> = m.vertices.iter().map(|v| v.pos[1] < low(v.pos[0], v.pos[2]) - DEEP).collect();
+    m.indices.chunks_exact(3).filter(|t| !t.iter().all(|&i| buried[i as usize])).flatten().copied().collect()
+}
 
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
@@ -1319,10 +1335,15 @@ impl Renderer {
                 ti.extend_from_slice(&[a, c, b, b, c, d]);
             }
         }
+        settle(&device, &queue);
+        // caves and foundations: neither the water nor the sun sees what lies in the ground
+        let in_open = above_ground(&scene.content.opaque, |x, z| ground.low(x, z));
+        eprintln!("[render] {} of {} static triangles lie in the ground", scene.content.opaque.triangle_count() - in_open.len() / 3, scene.content.opaque.triangle_count());
         // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
         let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
             let t0 = std::time::Instant::now();
-            let rt = crate::water_rt::WaterRt::build(&device, &queue, &tv, &ti, &[&scene.content.opaque, &scene.roads]);
+            let rt = crate::water_rt::WaterRt::build(&device, &queue, &tv, &ti, &[(&scene.content.opaque, &in_open), (&scene.roads, &scene.roads.indices)]);
+            settle(&device, &queue);
             let src = crate::water_rt::patch_water_src(&shader_src("water", lay)).expect("water.wgsl ray-query hook");
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
@@ -1346,6 +1367,18 @@ impl Renderer {
         });
         let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
         let statics = vec![upload_mesh(&device, opaque, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
+        let static_casters = GpuMesh {
+            vb: statics[0].vb.clone(),
+            ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("opaque casters"),
+                contents: bytemuck::cast_slice(if densified.is_some() { &opaque.indices } else { &in_open }),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            count: if densified.is_some() { opaque.indices.len() } else { in_open.len() } as u32,
+            cutout: statics[0].cutout,
+        };
+        drop(in_open);
+        settle(&device, &queue);
         let static_clusters = StaticClusters::build(opaque);
         let visbuf = if visbuf::requested() {
             let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
@@ -1354,6 +1387,7 @@ impl Renderer {
             None
         };
         drop(densified);
+        settle(&device, &queue);
         let glass = upload_mesh(&device, &scene.content.glass, "glass");
         let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
         let mut sets = Vec::new();
@@ -1386,6 +1420,9 @@ impl Renderer {
                 (fi, if tris < 120 { 1 } else { 2 })
             });
             let float = (s.name.starts_with("boat_") || s.name.starts_with("buoy_")).then(|| Vec2::new((hi.z - lo.z).max(0.6) * 0.4, (hi.x - lo.x).max(0.6) * 0.4));
+            if sets.len() % 32 == 31 {
+                settle(&device, &queue);
+            }
             sets.push(GpuSet { mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), foliage, float });
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1512,6 +1549,7 @@ impl Renderer {
             p_blur_v,
             terrain,
             statics,
+            static_casters,
             static_clusters,
             visbuf,
             glass,
@@ -2584,7 +2622,7 @@ impl Renderer {
             rp.draw_indexed(0..this.terrain.count, 0, 0..1);
             for cutout in [false, true] {
                 rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
-                for m in this.statics.iter().filter(|m| m.cutout == cutout) {
+                for m in std::iter::once(&this.static_casters).chain(&this.statics[1..]).filter(|m| m.cutout == cutout) {
                     draw(&mut rp, m, &this.identity_inst, 1);
                 }
                 for (k, _, _, buf, n) in &inst_bufs {
@@ -2626,7 +2664,7 @@ impl Renderer {
                 rp.draw_indexed(0..this.terrain.count, 0, 0..1);
                 for cutout in [false, true] {
                     rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
-                    for m in this.statics.iter().filter(|m| m.cutout == cutout) {
+                    for m in std::iter::once(&this.static_casters).chain(&this.statics[1..]).filter(|m| m.cutout == cutout) {
                         draw(&mut rp, m, &this.identity_inst, 1);
                     }
                     for (k, buf, n) in near_bufs.iter().filter(|b| this.sets[b.0].mesh.cutout == cutout) {
