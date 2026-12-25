@@ -40,7 +40,7 @@ pub static SPOT: Plan = Plan {
     nose: 0.10,
     thorns: &[
         // The saw on its brow.
-        thorn(0.780, 0.0, [0.0, 0.17, 1.0], 48.0, 2.1),
+        thorn(0.780, 0.0, [0.0, 0.15, 1.0], 62.0, 2.1),
         thorn(0.440, 0.0, [0.0, 0.55, 1.0], 3.0, 0.9),
         thorn(0.500, 0.0, [0.0, 0.52, 1.0], 3.2, 0.9),
         thorn(0.555, 0.0, [0.0, 0.50, 1.0], 3.4, 0.9),
@@ -55,15 +55,15 @@ pub static SPOT: Plan = Plan {
         rings: [
             [13.0, 10.8, 13.0, 9.0],
             [15.0, 10.8, 13.2, 9.0],
-            [19.0, 10.2, 13.0, 8.4],
-            [14.0, 8.8, 11.0, 7.4],
-            [13.0, 7.6, 9.4, 6.6],
-            [22.0, 6.2, 7.6, 5.6],
+            [17.0, 10.0, 13.0, 8.4],
+            [14.0, 8.2, 10.6, 7.0],
+            [13.0, 6.7, 8.8, 6.1],
+            [19.0, 5.3, 7.0, 5.1],
         ],
         curl: [0.02, 0.06, 0.16, 0.24, 0.16, 0.08],
         flap: 11.0,
-        fan: [[24.0, 3.4], [27.0, 6.0]],
-        spread: 0.26,
+        fan: [[23.0, 3.4], [25.0, 5.4]],
+        spread: 0.22,
         paddle: 15.0,
     }),
     claw: None,
@@ -78,7 +78,7 @@ pub static SPOT: Plan = Plan {
         Feeler {
             root: [5.0, -1.0, 30.0],
             base: [[5.0, 2.3], [4.5, 1.9], [5.0, 1.5]],
-            way: [0.34, -0.05, 1.0],
+            way: [0.14, -0.05, 1.0],
             whip: [215.0, 0.70],
             whips: 1,
             bend: [0.72, 0.10, -0.55],
@@ -105,7 +105,7 @@ pub static SPOT: Plan = Plan {
         plate(4, [1.4, -6.6, 27.0], [1.5, 1.8, 2.0], 0.3),
         plate(3, [0.0, -4.2, 29.5], [2.6, 1.6, 2.4], 0.4),
     ],
-    scale: [23.0, 3.6],
+    scale: [48.0, 4.6],
     hairy: 0.5,
     paint: spot,
     sideways: false,
@@ -125,7 +125,7 @@ fn spot(s: &Place) -> Look {
     let flesh = Look {
         clear: 0.62,
         rough: 0.16,
-        ..Look::of(vec3(0.56, 0.125, 0.055))
+        ..Look::of(vec3(0.50, 0.108, 0.052))
     };
     let white = Look {
         clear: 0.18,
@@ -189,7 +189,7 @@ fn spot(s: &Place) -> Look {
             let turn = [2.3, 1.5, 2.0, 1.0][s.seg.min(3)] * std::f32::consts::TAU;
             let band = (s.t * turn + 0.7 * s.nth as f32).sin();
             let knee = smooth(0.10, 0.05, s.t).max(smooth(0.90, 0.95, s.t));
-            c = red.over(white, 0.92 * smooth(-0.15, 0.25, band) * (1.0 - knee));
+            c = red.over(white, 0.80 * smooth(0.05, 0.45, band) * (1.0 - knee));
         }
         Part::Whip => {
             let band = (s.t * if s.nth == 0 { 60.0 } else { 26.0 }).sin();

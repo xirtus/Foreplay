@@ -27,6 +27,10 @@ pub enum Crown {
     Umbrella,
     /// Narrow and tall (birch).
     Ovoid,
+    /// A flat dome with a level underside (stone pine).
+    Parasol,
+    /// A flame whose limbs climb beside the trunk (Italian cypress).
+    Column,
 }
 
 /// Leaf outline, drawn exactly by a signed-distance formula in the shader.
@@ -385,7 +389,94 @@ pub const HAZEL: Species = Species {
     leader: 0.0,
 };
 
-/// Every species, in id order. Trees first, then the understory.
+/// Italian stone pine: 12 to 20 m, a broad flat crown on a bare trunk, needles of 10 to 20 cm,
+/// red-brown bark in plates.
+pub const STONE_PINE: Species = Species {
+    name: "stone pine",
+    form: Form::Broadleaf,
+    crown: Crown::Parasol,
+    height: (13.0, 17.0),
+    crown_base: 0.68,
+    crown_radius: 0.40,
+    points: 2600,
+    step: 0.34,
+    tropism: 0.10,
+    droop: 0.0,
+    pipe: 2.35,
+    twig: 0.007,
+    leaf: LeafShape::PineTuft,
+    leaf_len: 0.17,
+    leaf_aspect: 0.9,
+    leaf_density: 9.0,
+    evergreen: true,
+    bark: [0.31, 0.165, 0.095],
+    leaf_spring: [0.09, 0.17, 0.045],
+    leaf_summer: [0.055, 0.115, 0.032],
+    leaf_autumn: [0.055, 0.11, 0.032],
+    bark_pattern: 3,
+    girth: 0.85,
+    leader: 0.5,
+};
+
+/// Italian cypress, the slender kind (var. sempervirens): dark green scale leaves on fine sprays,
+/// thin grey-brown bark. Wild trees reach 20 to 30 m, planted ones are mostly lower.
+pub const CYPRESS: Species = Species {
+    name: "cypress",
+    form: Form::Conifer,
+    crown: Crown::Column,
+    height: (14.0, 20.0),
+    crown_base: 0.05,
+    crown_radius: 0.072,
+    points: 0,
+    step: 0.3,
+    tropism: 0.0,
+    droop: 0.0,
+    pipe: 2.3,
+    twig: 0.004,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.15,
+    leaf_aspect: 0.42,
+    leaf_density: 22.0,
+    evergreen: true,
+    bark: [0.22, 0.185, 0.15],
+    leaf_spring: [0.045, 0.095, 0.03],
+    leaf_summer: [0.026, 0.062, 0.022],
+    leaf_autumn: [0.026, 0.058, 0.022],
+    bark_pattern: 0,
+    girth: 0.9,
+    leader: 1.0,
+};
+
+/// Olive: 4.5 to 9 m, much branched, narrow leaves of 4 to 7.5 cm by 0.8 to 1.9 cm, grey-green
+/// above and silvery beneath.
+pub const OLIVE: Species = Species {
+    name: "olive",
+    form: Form::Broadleaf,
+    crown: Crown::Ellipsoid,
+    height: (5.0, 7.5),
+    crown_base: 0.24,
+    crown_radius: 0.44,
+    points: 2600,
+    step: 0.55,
+    tropism: 0.02,
+    droop: 0.10,
+    pipe: 2.4,
+    twig: 0.0035,
+    leaf: LeafShape::Oval,
+    leaf_len: 0.064,
+    leaf_aspect: 0.24,
+    leaf_density: 150.0,
+    evergreen: true,
+    bark: [0.27, 0.25, 0.22],
+    leaf_spring: [0.16, 0.21, 0.10],
+    leaf_summer: [0.105, 0.14, 0.078],
+    leaf_autumn: [0.105, 0.14, 0.078],
+    bark_pattern: 0,
+    girth: 1.6,
+    leader: 0.24,
+};
+
+/// Every species of the forest, in id order. Trees first, then the understory.
 pub const ALL: [Species; 11] = [
     OAK, BEECH, BIRCH, MAPLE, SPRUCE, PINE, FIR, DOUGLAS, REDWOOD, FERN, HAZEL,
 ];

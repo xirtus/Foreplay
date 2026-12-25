@@ -384,6 +384,9 @@ fn main() {
         .next()
         .map_or(24, |v| v.parse().expect("a number of rays"));
     let h = w * 3 / 4;
+    if let Some(plan) = bony::called(&what) {
+        return bony::picture(&out, &what, plan, (w, h), rays);
+    }
     if let Some(kind) = seabird::called(&what) {
         return seabird::picture(&out, &what, kind, (w, h), rays);
     }
@@ -410,9 +413,6 @@ fn main() {
     }
     if let Some(plan) = decapod::called(&what) {
         return decapod::picture(&out, &what, plan, (w, h), rays);
-    }
-    if let Some(plan) = bony::called(&what) {
-        return bony::picture(&out, &what, plan, (w, h), rays);
     }
     if primate::called(&what) {
         return primate::picture(&out, &what, (w, h), rays);
@@ -1651,6 +1651,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         _ => (0.005, 2_400_000),
     };
     // `DRAFT=1` for a quick look: a third of the hairs.
+    // His mane is long and thick.
+    let hairs = if plan.name == "lion" { hairs / 5 * if std::env::var_os("DRAFT").is_some() { 10 } else { 6 } } else { hairs };
     let hairs = if std::env::var_os("DRAFT").is_some() {
         hairs / 3
     } else {
@@ -1668,6 +1670,12 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         .iter()
         .any(|n| what.starts_with(n));
     let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, (summer, view == "side"), &mut Rng(3));
+    // Some were taken from below: the ground makes room.
+    if view == "like" {
+        for t in beast.tris.iter_mut().filter(|t| matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS)) {
+            t.c.iter_mut().for_each(|c| c.p.y -= 2.0);
+        }
+    }
     println!(
         "{} triangles, {:.1} s",
         beast.tris.len(),
@@ -1691,6 +1699,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let left = Vec3::Y.cross(level);
     // How big the whole animal is beside a wolf.
     let g = if farm { plan.hip / 0.72 } else { 1.0 };
+    let view_is = view;
     let (eye, to, view, open) = match view {
         "lids" => {
             let to = beast.eye;
@@ -1768,6 +1777,11 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         Box::new(snowed(ahead))
     };
     let backdrop = |d: Vec3| backdrop(d);
+    // A photograph is mostly taken with the sun behind the camera.
+    let behind = (view_is == "like").then(|| {
+        let back = (eye - to).normalize();
+        (back * 1.0 + Vec3::Y * 0.70 + Vec3::Y.cross(back) * 0.48).normalize()
+    });
     // `CLOUDY=1`: the soft light of most photographs, to be compared with them.
     let cloudy = std::env::var_os("CLOUDY").is_some();
     let sky = |d: Vec3| {
@@ -1779,7 +1793,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     // Lower without snow to light it from below.
     let sun = (
-        if summer {
+        if let Some(behind) = behind {
+            behind
+        } else if summer {
             vec3(0.78, 0.36, 0.66)
         } else {
             vec3(0.60, 0.52, 0.75)

@@ -95,9 +95,9 @@ pub static SHEEPHEAD: Plan = {
         nostrils: &[[0.128, 0.052, 0.0022], [0.140, 0.058, 0.0020]],
         side: line![AT; [0.360, 0.090], [0.480, 0.108], [0.620, 0.096], [0.740, 0.070], [0.830, 0.032], [1.000, 0.010]],
         scales: Scales {
-            high: 0.0275,
+            high: 0.0240,
             long: 0.74,
-            rise: 0.034,
+            rise: 0.022,
             jitter: 0.040,
             cheek: 0.0,
         },
@@ -184,18 +184,18 @@ pub static SHEEPHEAD: Plan = {
                     twist: 0.55,
                 },
                 rim: &[
-                    [0.205, 0.050],
-                    [0.216, 0.010],
-                    [0.200, -0.038],
-                    [0.165, -0.076],
-                    [0.120, -0.092],
+                    [0.250, 0.052],
+                    [0.256, 0.008],
+                    [0.232, -0.044],
+                    [0.186, -0.084],
+                    [0.130, -0.098],
                     [0.070, -0.084],
                 ],
                 rays: 18.0,
                 dye: |_, v, ray| {
                     web(
-                        vec3(0.62, 0.085, 0.060)
-                            .lerp(vec3(0.085, 0.030, 0.040), smooth(0.25, 0.95, v)),
+                        vec3(0.66, 0.115, 0.065)
+                            .lerp(vec3(0.46, 0.120, 0.085), smooth(0.25, 0.95, v)),
                         0.34,
                         ray,
                     )
@@ -225,9 +225,9 @@ fn sheephead(s: &Spot) -> Coat {
     let cloud = soft_noise(p * 7.0);
     let fine = soft_noise(p * 60.0);
     let rag = 0.016 * soft_noise(p * 22.0) + 0.008 * (s.own - 0.5);
-    let night = vec3(0.034, 0.022, 0.032);
+    let night = vec3(0.026, 0.021, 0.024);
     // Red between, paler below, each scale with a dusky hem.
-    let mut c = hue(vec3(0.60, 0.090, 0.055) * (1.0 + 0.16 * cloud));
+    let mut c = hue(vec3(0.64, 0.105, 0.045) * (1.0 + 0.16 * cloud));
     c = c.over(
         hue(vec3(0.72, 0.38, 0.32)),
         0.85 * smooth(0.36, 0.10, s.up + 0.06 * cloud),
@@ -235,7 +235,7 @@ fn sheephead(s: &Spot) -> Coat {
     c = c.over(hue(vec3(0.46, 0.050, 0.044)), 0.5 * smooth(0.6, 0.95, s.up));
     let body = smooth(0.0, 0.008, s.cover);
     let hem = smooth(0.62, 0.96, s.edge) * body;
-    c.colour *= Vec3::ONE.lerp(vec3(0.46, 0.40, 0.46), 0.75 * hem) * (1.0 + 0.16 * (s.own - 0.5));
+    c.colour *= Vec3::ONE.lerp(vec3(0.55, 0.46, 0.46), 0.50 * hem) * (1.0 + 0.16 * (s.own - 0.5));
     // Black behind.
     let aft = smooth(-0.022, 0.030, p.x - 0.742 + rag + 0.05 * (0.5 - s.up).abs());
     let mut dark = hue(night * (1.0 + 0.5 * (s.own - 0.5) - 0.3 * hem));
@@ -250,9 +250,9 @@ fn sheephead(s: &Spot) -> Coat {
     ];
     let head = smooth(0.006, -0.014, past(&nape, p) + rag * 0.8) * smooth(0.040, 0.076, p.y)
         + smooth(0.003, -0.003, s.cover) * smooth(0.110, 0.070, p.y);
-    let mut h = hue(vec3(0.050, 0.026, 0.040) * (1.0 + 0.35 * cloud + 0.18 * fine));
+    let mut h = hue(vec3(0.036, 0.025, 0.028) * (1.0 + 0.35 * cloud + 0.18 * fine));
     h = h.over(
-        hue(vec3(0.135, 0.040, 0.052)),
+        hue(vec3(0.095, 0.034, 0.036)),
         0.6 * smooth(-0.1, 0.4, soft_noise(p * 11.0 + 5.0)) * smooth(0.10, 0.25, p.x),
     );
     let (d, own) = grains(s.q * 210.0);
@@ -303,16 +303,16 @@ pub static KELP_BASS: Plan = Plan {
     belly: &[
         [0.0, -0.004],
         [0.004, -0.020],
-        [0.020, -0.038],
-        [0.060, -0.064],
-        [0.110, -0.090],
-        [0.180, -0.118],
-        [0.270, -0.142],
-        [0.380, -0.156],
-        [0.500, -0.158],
-        [0.620, -0.148],
-        [0.720, -0.126],
-        [0.810, -0.094],
+        [0.020, -0.037],
+        [0.060, -0.060],
+        [0.110, -0.081],
+        [0.180, -0.102],
+        [0.270, -0.119],
+        [0.380, -0.130],
+        [0.500, -0.132],
+        [0.620, -0.125],
+        [0.720, -0.110],
+        [0.810, -0.087],
         [0.890, -0.070],
         [0.950, -0.062],
         [1.000, -0.062],
@@ -359,22 +359,22 @@ pub static KELP_BASS: Plan = Plan {
         [0.302, 0.040],
         [0.322, 0.000],
         [0.308, -0.048],
-        [0.275, -0.092],
-        [0.225, -0.120],
-        [0.170, -0.124],
+        [0.275, -0.084],
+        [0.225, -0.104],
+        [0.170, -0.104],
     ],
     ridge: &[
         [0.210, 0.058],
         [0.230, 0.010],
         [0.226, -0.045],
-        [0.200, -0.086],
-        [0.155, -0.102],
+        [0.200, -0.078],
+        [0.155, -0.090],
     ],
     crisp: 0.80,
     eye: Eye {
         kind: AnimalEye::Rockfish,
-        at: vec2(0.124, 0.044),
-        open: 0.0215,
+        at: vec2(0.131, 0.046),
+        open: 0.0235,
         bulge: 0.16,
     },
     nostrils: &[[0.074, 0.044, 0.0022], [0.084, 0.049, 0.0020]],
@@ -399,11 +399,11 @@ pub static KELP_BASS: Plan = Plan {
             seat: Seat::Back(0.300, 0.610),
             rim: &[
                 [0.330, 0.196],
-                [0.355, 0.224],
-                [0.395, 0.262],
-                [0.440, 0.262],
-                [0.500, 0.236],
-                [0.560, 0.208],
+                [0.355, 0.236],
+                [0.395, 0.284],
+                [0.440, 0.282],
+                [0.500, 0.254],
+                [0.560, 0.222],
                 [0.625, 0.178],
             ],
             rays: 10.0,
@@ -430,9 +430,9 @@ pub static KELP_BASS: Plan = Plan {
         Fin {
             seat: Seat::Belly(0.660, 0.810),
             rim: &[
-                [0.720, -0.196],
-                [0.775, -0.222],
-                [0.840, -0.220],
+                [0.720, -0.176],
+                [0.775, -0.206],
+                [0.840, -0.206],
                 [0.880, -0.186],
                 [0.880, -0.145],
                 [0.845, -0.105],
@@ -445,13 +445,13 @@ pub static KELP_BASS: Plan = Plan {
         },
         Fin {
             rim: &[
-                [1.200, 0.128],
-                [1.222, 0.090],
-                [1.226, 0.040],
-                [1.222, -0.006],
-                [1.224, -0.052],
-                [1.218, -0.100],
-                [1.194, -0.138],
+                [1.262, 0.172],
+                [1.256, 0.118],
+                [1.244, 0.056],
+                [1.238, -0.006],
+                [1.244, -0.068],
+                [1.256, -0.130],
+                [1.258, -0.186],
             ],
             rays: 17.0,
             bow: 0.05,
@@ -513,8 +513,12 @@ pub static KELP_BASS: Plan = Plan {
 
 fn bassy(u: f32, v: f32, ray: f32, gold: f32) -> Film {
     let blot = smooth(0.05, 0.45, soft_noise(vec2(u * 7.0 + 3.0 * gold, v * 4.0)));
-    let base = vec3(0.105, 0.090, 0.050).lerp(vec3(0.32, 0.200, 0.045), 0.6 * gold);
-    web(base.lerp(vec3(0.045, 0.040, 0.026), 0.6 * blot), 0.35, ray)
+    let base = vec3(0.105, 0.090, 0.050).lerp(vec3(0.28, 0.195, 0.065), 0.6 * gold);
+    web(
+        base.lerp(vec3(0.045, 0.040, 0.026), 0.35 * blot + 0.40 * ray),
+        0.55,
+        ray,
+    )
 }
 
 fn kelp_bass(s: &Spot) -> Coat {
@@ -522,30 +526,36 @@ fn kelp_bass(s: &Spot) -> Coat {
     let cloud = soft_noise(p * 8.0);
     let torn = soft_noise(p * 46.0);
     let high = s.up + 0.05 * cloud;
-    let mut c = foil(vec3(0.50, 0.46, 0.33), 0.22);
-    c = c.over(foil(vec3(0.66, 0.64, 0.56), 0.18), smooth(0.34, 0.12, high));
+    let mut c = foil(vec3(0.56, 0.45, 0.22), 0.26);
+    c = c.over(foil(vec3(0.66, 0.64, 0.56), 0.18), smooth(0.40, 0.20, high));
     c = c.over(
-        foil(vec3(0.120, 0.090, 0.042), 0.10),
-        smooth(0.40, 0.60, high),
+        foil(vec3(0.050, 0.041, 0.022), 0.10),
+        smooth(0.52, 0.66, high),
     );
     // Pale squares in rows on the back, dusky ones in rows on the flank.
     let q = vec2(
-        p.x * 15.0 + 0.5 * soft_noise(p * 20.0),
-        s.arc * 21.0 + 0.4 * soft_noise(p * 18.0 + 9.0),
+        p.x * 17.0 + 0.8 * soft_noise(p * 20.0),
+        s.arc * 21.0 + 0.7 * soft_noise(p * 18.0 + 9.0),
     );
     let row = q.y.round();
     let cell = vec2(q.x + 0.5 * row.rem_euclid(2.0), q.y);
     let off = (cell - cell.round()).abs();
-    let block = smooth(0.36, 0.26, off.x.max(off.y * 0.95) + 0.13 * torn)
+    let block = smooth(0.36, 0.26, off.x.max(off.y * 0.95) + 0.24 * torn)
         * smooth(0.10, 0.45, crate::garibaldi::hash(cell.round() + 5.0));
     let trunk = smooth(0.0, 0.03, s.cover);
     c = c.over(
-        foil(vec3(0.62, 0.57, 0.40), 0.22),
-        0.88 * block * smooth(0.56, 0.68, high) * smooth(0.98, 0.90, s.up) * trunk,
+        foil(vec3(0.46, 0.40, 0.23), 0.22),
+        0.78 * block * smooth(0.56, 0.68, high) * smooth(0.98, 0.90, s.up) * trunk,
     );
     c = c.over(
-        foil(vec3(0.110, 0.092, 0.046), 0.10),
-        0.75 * block * smooth(0.60, 0.48, high) * smooth(0.20, 0.36, high) * trunk,
+        foil(vec3(0.070, 0.056, 0.028), 0.10),
+        0.80 * smooth(
+            0.0,
+            0.5,
+            (p.x * 76.0 + 2.6 * torn + 2.0 * cloud).sin() + 0.5 * torn - 0.25,
+        ) * smooth(0.62, 0.52, high)
+            * smooth(0.28, 0.46, high)
+            * trunk,
     );
     // Lines like worms over the cheeks, brass on the lower jaw.
     let head = smooth(0.008, -0.008, s.cover);
@@ -660,7 +670,7 @@ pub static LINGCOD: Plan = Plan {
     ],
     crisp: 0.75,
     eye: Eye {
-        kind: AnimalEye::Rockfish,
+        kind: AnimalEye::Lingcod,
         at: vec2(0.104, 0.043),
         open: 0.0155,
         bulge: 0.30,
@@ -703,10 +713,10 @@ pub static LINGCOD: Plan = Plan {
         Fin {
             seat: Seat::Back(0.620, 0.910),
             rim: &[
-                [0.645, 0.114],
-                [0.690, 0.138],
-                [0.760, 0.136],
-                [0.840, 0.116],
+                [0.645, 0.106],
+                [0.690, 0.126],
+                [0.760, 0.124],
+                [0.840, 0.110],
                 [0.910, 0.084],
                 [0.940, 0.050],
             ],
@@ -730,13 +740,13 @@ pub static LINGCOD: Plan = Plan {
         },
         Fin {
             rim: &[
-                [1.118, 0.090],
-                [1.142, 0.074],
-                [1.146, 0.036],
-                [1.142, 0.000],
-                [1.146, -0.036],
-                [1.140, -0.074],
-                [1.114, -0.092],
+                [1.156, 0.096],
+                [1.176, 0.076],
+                [1.180, 0.038],
+                [1.178, 0.000],
+                [1.182, -0.038],
+                [1.178, -0.078],
+                [1.156, -0.100],
             ],
             rays: 18.0,
             bow: 0.05,
@@ -762,18 +772,18 @@ pub static LINGCOD: Plan = Plan {
             seat: Seat::Breast {
                 at: vec2(0.280, -0.036),
                 base: 0.062,
-                off: 0.80,
+                off: 0.60,
                 hang: 0.34,
                 twist: 0.45,
             },
             rim: &[
-                [0.105, 0.066],
-                [0.142, 0.046],
-                [0.160, 0.008],
-                [0.158, -0.038],
-                [0.138, -0.076],
-                [0.104, -0.100],
-                [0.066, -0.106],
+                [0.130, 0.078],
+                [0.172, 0.054],
+                [0.194, 0.010],
+                [0.192, -0.046],
+                [0.168, -0.092],
+                [0.126, -0.122],
+                [0.078, -0.130],
             ],
             rays: 17.0,
             bow: 0.10,
@@ -808,7 +818,7 @@ pub static LINGCOD: Plan = Plan {
 fn ling(u: f32, v: f32, ray: f32) -> Film {
     let bar = smooth(-0.1, 0.3, soft_noise(vec2(u * 7.0, v * 4.5)));
     web(
-        vec3(0.200, 0.150, 0.085).lerp(vec3(0.050, 0.036, 0.024), 0.8 * bar),
+        vec3(0.215, 0.200, 0.140).lerp(vec3(0.050, 0.040, 0.028), 0.45 * bar + 0.40 * ray),
         0.30,
         ray,
     )
@@ -819,18 +829,20 @@ fn lingcod(s: &Spot) -> Coat {
     let cloud = soft_noise(p * 6.0);
     let high = s.up + 0.07 * cloud;
     let mut c = hue(vec3(0.46, 0.40, 0.30));
-    c = c.over(hue(vec3(0.200, 0.130, 0.066)), smooth(0.24, 0.50, high));
+    c = c.over(hue(vec3(0.390, 0.360, 0.235)), smooth(0.24, 0.50, high));
     c = c.over(
-        hue(vec3(0.120, 0.078, 0.040)),
-        0.8 * smooth(0.55, 0.90, high),
+        hue(vec3(0.230, 0.190, 0.115)),
+        0.8 * smooth(0.60, 0.95, high),
     );
     // Brown spots packed so close that the ground between is a net of brass.
-    let q = p * vec2(104.0, 118.0) + 0.45 * vec2(noise(p * 60.0), noise(p * 60.0 + 30.0));
+    let near = smooth(0.30, 0.18, p.x);
+    let q = p * vec2(66.0, 78.0) * (1.0 + 0.45 * near)
+        + 0.55 * vec2(noise(p * 60.0), noise(p * 60.0 + 30.0));
     let (d, own) = flecks(q, 0.80);
     let there = smooth(0.16, 0.36, s.up);
     let spot = smooth(
-        0.34 + 0.22 * own,
-        0.18 + 0.16 * own,
+        0.45 + 0.16 * own,
+        0.33 + 0.16 * own,
         d + 0.10 * soft_noise(p * 160.0),
     );
     c = c.over(
@@ -839,7 +851,7 @@ fn lingcod(s: &Spot) -> Coat {
     );
     c = c.over(
         hue(vec3(0.40, 0.240, 0.090)),
-        0.35 * (1.0 - spot) * there * smooth(-0.3, 0.3, soft_noise(p * 16.0)),
+        0.15 * (1.0 - spot) * there * smooth(-0.3, 0.3, soft_noise(p * 16.0)),
     );
     // Large dark clouds saddle it.
     let blot =
@@ -1117,8 +1129,8 @@ pub static KING_SALMON: Plan = Plan {
 fn kingly(u: f32, v: f32, ray: f32, dark: f32) -> Film {
     let (d, own) = flecks(vec2(u * 11.0, v * 7.0), 0.8);
     let spot = dark * smooth(0.36, 0.22, d + 0.2 * own) * smooth(0.02, 0.14, v);
-    let base = vec3(0.36, 0.35, 0.31).lerp(
-        vec3(0.085, 0.090, 0.080),
+    let base = vec3(0.26, 0.255, 0.225).lerp(
+        vec3(0.050, 0.054, 0.048),
         (0.45 + 0.55 * dark) * smooth(0.0, 0.9, v + 0.4 * dark),
     );
     web(
@@ -1133,13 +1145,13 @@ fn king_salmon(s: &Spot) -> Coat {
     let cloud = soft_noise(p * 7.0);
     let fine = soft_noise(p * 60.0);
     let high = s.up + 0.025 * cloud + 0.010 * fine;
-    let mut c = foil(vec3(0.74, 0.74, 0.72), 0.80);
+    let mut c = foil(vec3(0.66, 0.67, 0.66), 0.93);
     c = c.over(foil(vec3(0.46, 0.46, 0.38), 0.62), smooth(0.50, 0.64, high));
     c = c.over(
         foil(vec3(0.060, 0.098, 0.082), 0.30),
         smooth(0.60, 0.80, high),
     );
-    c = c.over(foil(vec3(0.78, 0.77, 0.76), 0.30), smooth(0.26, 0.10, high));
+    c = c.over(foil(vec3(0.72, 0.71, 0.70), 0.62), smooth(0.26, 0.10, high));
     // A breath of rose and violet that comes and goes over the silver.
     let sheen = smooth(0.30, 0.45, s.up) * smooth(0.76, 0.60, s.up);
     c.colour *= Vec3::ONE.lerp(vec3(1.10, 0.86, 0.96), sheen * smooth(-0.2, 0.4, cloud));
@@ -1151,7 +1163,7 @@ fn king_salmon(s: &Spot) -> Coat {
     let head = 1.0 - smooth(-0.004, 0.004, s.cover);
     let torn = |f: f32, o: f32| soft_noise(p * f + o + 0.6 * soft_noise(p * 40.0 + o));
     let mut h = foil(
-        vec3(0.44, 0.41, 0.33) * (1.0 + 0.45 * torn(34.0, 3.0)),
+        vec3(0.31, 0.29, 0.22) * (1.0 + 0.45 * torn(34.0, 3.0)),
         (0.58 + 0.40 * torn(44.0, 11.0)).clamp(0.05, 0.9),
     );
     h = h.over(
@@ -1185,11 +1197,11 @@ fn king_salmon(s: &Spot) -> Coat {
             * smooth(0.15, 0.4, s.up);
     c = c.over(h, head);
     // Black spots with ragged edges on the back.
-    let q = vec2(p.x, s.arc) * vec2(74.0, 80.0);
+    let q = vec2(p.x, s.arc) * vec2(98.0, 106.0);
     let warp = 0.30 * vec2(noise(q * 1.7), noise(q * 1.7 + 40.0))
         + 0.16 * vec2(noise(q * 4.6 + 9.0), noise(q * 4.6 + 60.0));
     let (d, own) = flecks(q + warp, 0.95);
-    let many = smooth(0.54, 0.70, s.up) * 0.95 + 0.25 * smooth(0.90, 1.0, p.x)
+    let many = smooth(0.58, 0.74, s.up) * 0.95 + 0.25 * smooth(0.90, 1.0, p.x)
         - 0.45 * smooth(0.18, 0.08, p.x);
     let size = 0.12 + 0.22 * (own * 7.3).fract();
     let spot = smooth(
@@ -1251,11 +1263,11 @@ pub static PIRANHA: Plan = {
         crisp: 0.80,
         eye: Eye {
             kind: AnimalEye::Piranha,
-            at: AT.at(0.188, 0.048),
-            open: 0.0310,
+            at: AT.at(0.188, 0.050),
+            open: 0.0335,
             bulge: 0.08,
         },
-        nostrils: &[[0.084, 0.092, 0.0058], [0.100, 0.096, 0.0062]],
+        nostrils: &[[0.082, 0.090, 0.0070], [0.100, 0.097, 0.0076]],
         side: line![AT; [0.390, 0.130], [0.500, 0.084], [0.650, 0.056], [0.850, 0.044], [1.040, 0.040]],
         scales: Scales {
             high: 0.0130,
@@ -1381,8 +1393,8 @@ fn piranha(s: &Spot) -> Coat {
     c.colour *= 1.0 + 0.30 * soft_noise(p * 16.0 + 4.0);
     // Scales here and there blaze like glitter.
     let body = smooth(0.0, 0.010, s.cover);
-    let spark = body * smooth(0.90, 0.97, s.own) * smooth(0.25, 0.45, s.up);
-    c = c.over(foil(vec3(0.86, 0.80, 0.62), 0.90), 0.75 * spark);
+    let spark = body * smooth(0.93, 0.99, s.own) * smooth(0.25, 0.45, s.up);
+    c = c.over(foil(vec3(0.66, 0.60, 0.40), 0.80), 0.55 * spark);
     // Fire from the throat along the belly.
     let warm = [
         [0.0, 0.120],
@@ -1393,7 +1405,7 @@ fn piranha(s: &Spot) -> Coat {
         [0.850, -0.150],
     ];
     let fire = smooth(0.035, -0.045, past(&warm, p) + 0.030 * cloud + 0.018 * fine);
-    c = c.over(foil(vec3(0.84, 0.215, 0.014), 0.22), 0.94 * fire);
+    c = c.over(foil(vec3(0.84, 0.270, 0.016), 0.24), 0.94 * fire);
     c = c.over(
         foil(vec3(0.78, 0.090, 0.012), 0.16),
         0.6 * fire * smooth(0.34, 0.10, s.up + 0.06 * fine),
@@ -1403,7 +1415,7 @@ fn piranha(s: &Spot) -> Coat {
     let torn = soft_noise(p * 26.0 + 0.7 * soft_noise(p * 40.0));
     c = c.over(
         foil(
-            vec3(0.44, 0.27, 0.050) * (1.0 + 0.7 * torn),
+            vec3(0.50, 0.33, 0.040) * (1.0 + 0.7 * torn),
             0.34 + 0.25 * torn,
         ),
         0.72 * head * smooth(0.90, 0.60, s.up) * smooth(0.05, 0.14, p.x),
