@@ -851,9 +851,9 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             else if (kind == 0) {
                 // pores, and light that comes back out of the skin reddened
                 o.n = bump(q, n0, 900.0, 0.10); o.rough = 0.44; o.f0 = 0.028;
-                o.albedo = 0.70 * pow(max(o.albedo, vec3f(0.0)), vec3f(0.96, 1.06, 1.12));
+                o.albedo = 0.60 * pow(max(o.albedo, vec3f(0.0)), vec3f(0.96, 1.06, 1.06));
             }
-            else if (kind == 1) { o.rough = 0.40; o.f0 = 0.046; o.albedo *= 0.55; }
+            else if (kind == 1) { o.rough = 0.50; o.f0 = 0.02; o.albedo *= 0.80; }
             else if (kind == 2) { o.rough = 0.04; o.f0 = 0.035; }
             else if (kind == 3) { o.rough = 0.72; o.f0 = 0.04; }
             else if (kind == 4) { o.rough = 0.16; o.metal = 1.0; o.f0 = 0.6; }
@@ -932,6 +932,11 @@ fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
 
 // What a map adds when the eyes are near. The island puts its own here.
 fn close_up(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, dist: f32) {}
+// Sun that hair sends on. Where people walk about, Persona's own stands here.
+fn hair_sun(dye: vec3f, n: vec3f, v: vec3f, l: vec3f, open: f32) -> vec3f { return dye * max(dot(n, l), 0.0) * open; }
+// The same for skin.
+fn skin_sun(dye: vec3f, n: vec3f, l: vec3f, open: f32) -> vec3f { return dye * max(dot(n, l), 0.0) * open; }
+fn skin_sky(dye: vec3f, sky: vec3f) -> vec3f { return dye * sky; }
 // The side of a thing that the light counts as its own.
 fn lit_side(s: ScatterSurface, n: vec3f) -> vec3f { return n; }
 
@@ -1025,6 +1030,20 @@ fn scatter_gbuffer(s0: ScatterSurface, drawn: vec3f) -> GBufferOut {
     c += (SUN_COL * spec * sun + env_spec) * k.tint;
     if (burnt || wrecked || s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
     if (s.material == 23u) { c = c * 0.6 + k.glow; }
+    if (s.material == 60u && i32(s.aux) == 0) {
+        // the edge of a shadow melts in skin
+        let side = normalize(cross(n0, vec3f(0.31, 0.83, 0.46))); let up = cross(n0, side);
+        var open_sun = 0.0;
+        for (var i = 0; i < 4; i = i + 1) {
+            let way = turn + f32(i) * 1.5707963;
+            open_sun += 0.25 * sun_at(p + (side * cos(way) + up * sin(way)) * 0.0045, n0, turn + f32(i));
+        }
+        c = skin_sun(k.albedo, normalize(mix(n, n0, 0.5)), l, open_sun) * SUN_COL + skin_sky(k.albedo, amb) + SUN_COL * spec * open_sun + env_spec;
+    }
+    if (s.material == 60u && i32(s.aux) == 1) {
+        // light goes on through hair
+        c = (hair_sun(k.albedo, n, v, l, sun_at(p, n0, turn)) + vec3f(spec * sun)) * SUN_COL + k.albedo * (amb * 0.8 + 0.12) + env_spec * 0.4;
+    }
     // sun through leaves and grass
     if (s.material == 17u || s.material == 18u || s.material == 27u || s.material == 39u) {
         let back = max(dot(-n0, l), 0.0) * 0.55 + 0.10;
