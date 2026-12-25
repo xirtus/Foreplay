@@ -142,6 +142,10 @@ pub enum AnimalEye {
     Silverside,
     /// Giant Pacific octopus: copper on white, with a level bar for a pupil.
     Octopus,
+    /// Squids: mother of pearl, with a small round pupil.
+    Squid,
+    /// Our own Kraken: embers round a bar.
+    Kraken,
     /// Sheephead: red.
     Sheephead,
     /// Red piranha: pale silver with a dark bar.
@@ -275,6 +279,8 @@ impl AnimalEye {
             Self::ReefGold => 5.0,
             Self::Silverside => 6.5,
             Self::Octopus => 12.0,
+            Self::Squid => 8.0,
+            Self::Kraken => 460.0,
             Self::Sheephead => 8.0,
             Self::Piranha => 6.5,
             Self::Moray => 6.8,
@@ -347,6 +353,8 @@ impl AnimalEye {
             | Self::ReefGold
             | Self::Silverside
             | Self::Octopus
+            | Self::Squid
+            | Self::Kraken
             | Self::Sheephead
             | Self::Piranha
             | Self::Moray => (0.22, Vec3::ONE, 0.20),
@@ -391,6 +399,7 @@ impl AnimalEye {
                 foil: Vec3::ONE,
                 bare: 0.0,
                 dots: 0.0,
+                pearl: 0.0,
             }),
             // The brown behind the lids.
             white: Vec3::new(0.20, 0.12, 0.08),
@@ -1233,6 +1242,36 @@ impl AnimalEye {
                 )
                 .dots([0.76, 0.62, 0.50], 0.58)
             },
+            Self::Kraken => Look {
+                veil: 0.22,
+                dome: 1.35,
+                zone: 0.10,
+                white: Vec3::new(0.10, 0.045, 0.035),
+                ..look(
+                    0.88,
+                    0.30,
+                    [1.75, 0.62],
+                    [0.90, 0.42, 0.060],
+                    [0.16, 0.030, 0.012],
+                    [0.95, 0.62, 0.16],
+                )
+                .pearl([0.72, 0.30, 0.035], 0.90)
+            },
+            Self::Squid => Look {
+                dome: 1.30,
+                drop: [0.0, 0.0],
+                zone: 0.03,
+                white: Vec3::new(0.50, 0.53, 0.58),
+                ..look(
+                    0.92,
+                    0.35,
+                    round,
+                    [0.40, 0.44, 0.55],
+                    [0.075, 0.095, 0.16],
+                    [0.50, 0.55, 0.64],
+                )
+                .pearl([0.50, 0.54, 0.62], 0.90)
+            },
             Self::Sheephead => Look {
                 dome: 1.38,
                 drop: [0.0, 0.08],
@@ -1455,6 +1494,14 @@ impl Look {
         self
     }
 
+    /// With smooth folds of this crystal, not fibres.
+    fn pearl(mut self, colour: [f32; 3], share: f32) -> Self {
+        if let Hue::Cells(c) = &mut self.hue {
+            (c.foil, c.pearl) = (colour.into(), share);
+        }
+        self
+    }
+
     /// With bare crystal of this colour over a share of the iris.
     fn foil(mut self, colour: [f32; 3], share: f32) -> Self {
         if let Hue::Cells(c) = &mut self.hue {
@@ -1523,7 +1570,7 @@ impl EyeRecipe {
             Hue::Melanin(a, b) => (a, b, None),
             Hue::Cells(c) => (Pigment::new(2.0, 1.0), Pigment::new(2.0, 1.0), Some(c)),
         };
-        let skin = cells.is_some_and(|c| c.dots > 0.0);
+        let skin = cells.is_some_and(|c| c.smooth());
         let iris = IrisRecipe {
             arcus: 0.0,
             inner,

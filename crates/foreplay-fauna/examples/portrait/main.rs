@@ -41,6 +41,7 @@ mod manatee;
 mod manatee_inside;
 mod macaw_inside;
 mod octopus;
+mod squid;
 mod ostrich;
 mod ostrich_inside;
 mod otter;
@@ -398,6 +399,9 @@ fn main() {
     }
     if seal::called(&what) {
         return seal::picture(&out, &what, (w, h), rays);
+    }
+    if let Some(plan) = squid::called(&what) {
+        return squid::picture(&out, &what, plan, (w, h), rays);
     }
     if let Some(plan) = octopus::called(&what) {
         return octopus::picture(&out, &what, plan, (w, h), rays);
