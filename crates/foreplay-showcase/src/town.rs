@@ -1077,7 +1077,7 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
         let lp = p2 + Vec2::new(la.cos(), la.sin()) * (t.plaza_radius - 1.6);
         lamps.push(Instance::new(Vec3::new(lp.x, y - 0.05, lp.y), rng.range(0.0, TAU), 1.0));
     }
-    c.instanced.push(InstancedSet { name: "town_plaza_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, far: Vec::new() });
+    c.instanced.push(InstancedSet { name: "town_plaza_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, ..InstancedSet::default() });
 }
 
 /// A café table with its chairs (and a parasol).
@@ -1256,8 +1256,8 @@ pub fn build(lay: &Layout) -> Content {
     build_plaza(&mut c, lay, &mut life);
     build_wall(&mut c.opaque, lay, &plan);
     let lamps = street_lamps(lay, &plan);
-    c.instanced.push(InstancedSet { name: "town_street_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, far: Vec::new() });
-    c.instanced.push(InstancedSet { name: "town_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, far: Vec::new() });
+    c.instanced.push(InstancedSet { name: "town_street_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, ..InstancedSet::default() });
+    c.instanced.push(InstancedSet { name: "town_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, ..InstancedSet::default() });
     courtyards(lay, &plan, &mut life);
     let sets = crate::townlife::populate(&life, &mut c.opaque);
     c.instanced.extend(sets);
@@ -1343,7 +1343,7 @@ pub fn build_district(lay: &Layout, lots: &[DistrictLot], lanes: &[(Vec<Vec2>, f
     });
     c.instanced.extend(crate::rooftile::tile_sets(&roofs));
     if !lanterns.is_empty() {
-        c.instanced.push(InstancedSet { name: "district_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, far: Vec::new() });
+        c.instanced.push(InstancedSet { name: "district_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, ..InstancedSet::default() });
     }
     let foundations = plan
         .lots

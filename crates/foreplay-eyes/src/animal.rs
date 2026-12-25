@@ -140,6 +140,11 @@ pub enum AnimalEye {
     ReefGold,
     /// Sardine, roosterfish, dorado: bright silver.
     Silverside,
+    /// Anchovies: white silver, bluish grey at its edge.
+    Anchovy,
+    /// Halibut: a ball of speckled skin, a dark pupil in a gold rim with a flap
+    /// over it.
+    Halibut,
     /// Giant Pacific octopus: copper on white, with a level bar for a pupil.
     Octopus,
     /// Squids: mother of pearl, with a small round pupil.
@@ -200,6 +205,8 @@ pub enum AnimalEye {
     Ostrich,
     /// Red brown under heavy round lids, a short lying bar.
     Hippo,
+    /// Gold brown with a small round pupil, deep in dark lids.
+    Elephant,
     /// Green gold, an upright slit; it fills the whole opening.
     Crocodile,
     /// Brown to silver, an upright slit.
@@ -216,6 +223,8 @@ pub enum AnimalEye {
     Vulture,
     /// Yellow to amber, round.
     Coyote,
+    /// Dark brown, round: a spotted hyena's.
+    Hyena,
     /// Gold to orange, the pupil an upright slit in the light.
     Fox,
     /// Dark amber under a heavy lid, as in the shade of its brow.
@@ -280,6 +289,8 @@ impl AnimalEye {
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
             Self::Silverside => 6.5,
+            Self::Anchovy => 5.0,
+            Self::Halibut => 9.0,
             Self::Octopus => 12.0,
             Self::Squid => 8.0,
             Self::Kraken => 460.0,
@@ -310,6 +321,7 @@ impl AnimalEye {
             Self::Jackass => 9.4,
             Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
+            Self::Elephant => 19.0,
             Self::Crocodile => 14.5,
             Self::Alligator => 13.0,
             Self::Hare => 8.7,
@@ -318,6 +330,7 @@ impl AnimalEye {
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
             Self::Coyote => 9.8,
+            Self::Hyena => 11.5,
             Self::Fox | Self::FoxAmber => 8.4,
         }
     }
@@ -337,12 +350,15 @@ impl AnimalEye {
     #[must_use]
     pub fn surface(self) -> EyeSurface {
         let (rim_haze, halo, iris_sheen) = match self {
+            Self::Squid => (0.35, Vec3::new(1.0, 1.05, 1.15), 0.20),
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
             Self::Horse | Self::Zebra | Self::Camel | Self::Cow => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
-            Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
-            Self::Crocodile | Self::Alligator => (0.30, Vec3::new(1.2, 1.2, 1.2), 0.10),
+            Self::Hippo | Self::Elephant => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
+            Self::Crocodile => (0.30, Vec3::new(1.2, 1.2, 1.2), 0.10),
+            // Seen in daylight its eye is one dark brown.
+            Self::Alligator => (0.20, Vec3::new(1.0, 1.0, 1.0), 0.03),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
             | Self::Parrotfish
@@ -354,8 +370,9 @@ impl AnimalEye {
             | Self::ReefDark
             | Self::ReefGold
             | Self::Silverside
+            | Self::Anchovy
+            | Self::Halibut
             | Self::Octopus
-            | Self::Squid
             | Self::Kraken
             | Self::Sheephead
             | Self::Piranha
@@ -374,6 +391,13 @@ impl AnimalEye {
             rim_haze,
             halo,
             iris_sheen,
+            iris_mirror: match self {
+                Self::Squid => 0.72,
+                Self::Kraken => 0.45,
+                Self::Octopus => 0.20,
+                _ => 0.0,
+            },
+            iris_aside: if self == Self::Squid { [-0.20, 0.19] } else { [0.0, 0.0] },
             ..EyeSurface::default()
         }
     }
@@ -402,6 +426,7 @@ impl AnimalEye {
                 bare: 0.0,
                 dots: 0.0,
                 pearl: 0.0,
+                folds: 0.0,
             }),
             // The brown behind the lids.
             white: Vec3::new(0.20, 0.12, 0.08),
@@ -466,36 +491,33 @@ impl AnimalEye {
                 fringe: 0.45,
                 ..look(0.80, 0.36, [1.70, 0.84], [0.0085, 0.0045, 0.0030], [0.0130, 0.0062, 0.0038], RUFF)
             },
-            Self::Hippo => Look {
-                white: Vec3::new(0.33, 0.185, 0.135),
+            Self::Elephant => Look {
+                white: Vec3::new(0.090, 0.055, 0.040),
                 ..look(
-                    0.70,
-                    0.40,
-                    [1.30, 0.88],
-                    [0.026, 0.0085, 0.0050],
-                    [0.044, 0.0145, 0.0075],
+                    0.78, 0.30, [1.05, 1.0], [0.050, 0.026, 0.011], [0.120, 0.064, 0.026],
+                    RUFF,
+                )
+            },
+            Self::Hippo => Look {
+                white: Vec3::new(0.50, 0.310, 0.235),
+                ..look(
+                    0.68, 0.20, [1.20, 0.95], [0.021, 0.0072, 0.0044], [0.034, 0.0115, 0.0066],
                     RUFF,
                 )
             },
             Self::Crocodile => Look {
-                white: Vec3::new(0.10, 0.070, 0.040),
+                white: Vec3::new(0.062, 0.048, 0.031),
                 ..look(
-                    0.82,
-                    0.40,
-                    [0.12, 1.45],
-                    [0.020, 0.015, 0.009],
-                    [0.034, 0.026, 0.016],
+                    0.90, 0.37, [0.09, 1.60], [0.050, 0.035, 0.018], [0.076, 0.054, 0.028],
                     RUFF,
                 )
             },
             Self::Alligator => Look {
-                white: Vec3::new(0.080, 0.052, 0.034),
+                white: Vec3::new(0.013, 0.011, 0.009),
                 ..look(
-                    0.82,
-                    0.40,
-                    [0.52, 1.35],
-                    [0.0030, 0.0018, 0.0011],
-                    [0.0056, 0.0034, 0.0020],
+                    0.90, 0.37, [0.52, 1.35],
+                    [0.0085, 0.0055, 0.0034],
+                    [0.0125, 0.0080, 0.0050],
                     RUFF,
                 )
             },
@@ -576,17 +598,17 @@ impl AnimalEye {
             Self::WolfMale => {
                 let mut its = Self::Wolf.look();
                 if let Hue::Cells(c) = &mut its.hue {
-                    c.outer = Vec3::new(0.460, 0.345, 0.165);
+                    c.outer = Vec3::new(0.465, 0.328, 0.138);
                     c.low = Some(Vec3::new(0.480, 0.320, 0.130));
                     c.rim = Vec3::new(0.060, 0.038, 0.018);
                 }
-                its.open = 0.300;
-                its.shape = [0.98, 1.12];
+                its.open = 0.275;
+                its.shape = [1.04, 0.96];
                 its
             }
             Self::Lynx => look(
                 0.82,
-                0.27,
+                0.17,
                 [0.78, 1.22],
                 [0.30, 0.275, 0.20],
                 [0.29, 0.245, 0.150],
@@ -900,6 +922,11 @@ impl AnimalEye {
             Self::Eagle => Look {
                 white: DARK,
                 ..look(0.585, 0.44, round, [0.255, 0.115, 0.026], [0.200, 0.085, 0.020], RUFF)
+            },
+            Self::Hyena => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.44,
+                ..look(0.72, 0.36, round, [0.0070, 0.0038, 0.0024], [0.0045, 0.0028, 0.0020], RUFF)
             },
             Self::Coyote => {
                 let mut its = Self::Wolf.look();
@@ -1242,6 +1269,36 @@ impl AnimalEye {
                 )
                 .foil([0.56, 0.47, 0.41], 0.50)
             },
+            Self::Anchovy => Look {
+                dome: 1.38,
+                drop: [0.0, 0.0],
+                zone: 0.02,
+                white: Vec3::new(0.16, 0.16, 0.17),
+                ..look(
+                    0.92,
+                    0.56,
+                    round,
+                    [0.86, 0.82, 0.76],
+                    [0.17, 0.19, 0.24],
+                    [0.84, 0.80, 0.74],
+                )
+                .foil([0.60, 0.60, 0.62], 0.55)
+            },
+            Self::Halibut => Look {
+                veil: 0.34,
+                dome: 1.08,
+                zone: 0.05,
+                white: Vec3::new(0.24, 0.20, 0.135),
+                ..look(
+                    0.92,
+                    0.33,
+                    [1.08, 1.0],
+                    [0.78, 0.60, 0.28],
+                    [0.045, 0.032, 0.020],
+                    [0.22, 0.18, 0.12],
+                )
+                .dots([0.36, 0.30, 0.205], 0.46)
+            },
             // A bar bent up at its ends.
             Self::Octopus => Look {
                 veil: 0.30,
@@ -1272,21 +1329,23 @@ impl AnimalEye {
                     [0.95, 0.62, 0.16],
                 )
                 .pearl([0.72, 0.30, 0.035], 0.90)
+                .folds(0.6)
             },
             Self::Squid => Look {
-                dome: 1.30,
-                drop: [0.0, 0.0],
+                dome: 1.22,
+                drop: [-0.16, 0.50],
                 zone: 0.03,
                 white: Vec3::new(0.50, 0.53, 0.58),
                 ..look(
-                    0.92,
-                    0.35,
+                    0.985,
+                    0.31,
                     round,
                     [0.13, 0.15, 0.21],
                     [0.075, 0.095, 0.16],
                     [0.16, 0.18, 0.25],
                 )
-                .pearl([0.27, 0.30, 0.36], 0.97)
+                .pearl([0.58, 0.63, 0.76], 0.62)
+                .folds(1.0)
             },
             Self::Sheephead => Look {
                 dome: 1.38,
@@ -1501,6 +1560,10 @@ struct Look {
     white: Vec3,
 }
 
+fn cells_fold(hue: &Hue) -> bool {
+    matches!(hue, Hue::Cells(c) if c.folds > 0.0)
+}
+
 impl Look {
     /// With skin of this crystal under dots over a share of it, not fibres.
     fn dots(mut self, colour: [f32; 3], share: f32) -> Self {
@@ -1518,6 +1581,14 @@ impl Look {
         self
     }
 
+    /// With that crystal in folds this high, in millimetres.
+    fn folds(mut self, high: f32) -> Self {
+        if let Hue::Cells(c) = &mut self.hue {
+            c.folds = high;
+        }
+        self
+    }
+
     /// With bare crystal of this colour over a share of the iris.
     fn foil(mut self, colour: [f32; 3], share: f32) -> Self {
         if let Hue::Cells(c) = &mut self.hue {
@@ -1531,7 +1602,7 @@ impl AnimalEye {
     pub const fn is_cat(self) -> bool {
         matches!(
             self,
-            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat
+            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::Lynx
         )
     }
 
@@ -1569,10 +1640,11 @@ impl EyeRecipe {
         let anatomy = EyeAnatomy {
             limbus_radius,
             cornea_radius: limbus_radius * look.dome,
-            iris_root_depth: 0.9,
+            iris_root_depth: if cells_fold(&look.hue) { 0.12 } else { 0.9 },
             pupil_radius: look.open * limbus_radius,
             pupil_shape: look.shape,
             pupil_drop: look.drop,
+            pupil_bite: if who == AnimalEye::Squid { [0.26, 0.20] } else { [0.0, 0.0] },
             veil: look.veil,
             fringe: look.fringe,
             ..man

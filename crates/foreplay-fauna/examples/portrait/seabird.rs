@@ -15,7 +15,7 @@ use foreplay_fauna::seabird::{COVERT, DOWNY, Kind, MANTLE, QUILL, TAIL, TERTIAL,
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
-use foreplay_fauna::{Feather3, Loft, cormorant, eagle, frigatebird, gull, pelican, penguin, tern, vulture};
+use foreplay_fauna::{Feather3, Loft, cormorant, eagle, frigatebird, griffon, gull, pelican, penguin, tern, vulture};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -44,6 +44,7 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("tern", &tern::ELEGANT),
         ("eagle", &eagle::GOLDEN),
         ("vulture", &vulture::TURKEY),
+        ("griffon", &griffon::WHITE_BACKED),
         ("frigatebird", &frigatebird::MAGNIFICENT),
         ("emperor", &penguin::EMPEROR),
         ("king", &penguin::KING),
@@ -1209,7 +1210,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             crate::penguin::deep(d)
         } else if kind.flipper.is_some() {
             crate::penguin::behind(kind.who, d)
-        } else if ["golden eagle", "turkey vulture"].contains(&kind.name) {
+        } else if ["golden eagle", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
             hills(d)
         } else {
             sea(d)

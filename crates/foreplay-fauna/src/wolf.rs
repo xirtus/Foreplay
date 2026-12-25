@@ -123,12 +123,12 @@ pub(crate) const MALE: Skull = Skull {
     (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 28.0, 22.0, 1.44, 12.0),
     // Lips that hang a little, full where the whiskers grow.
     (Side(HEAD), [20.5, -13.0, 6.0], [31.0, -58.0, 1.0], 16.6, 18.2, 1.0, 10.0),
-    (Side(HEAD), [31.0, -58.0, 1.0], [36.5, -118.0, 6.0], 18.0, 18.8, 1.0, 10.0),
+    (Side(HEAD), [31.0, -58.0, 1.0], [36.5, -118.0, 3.5], 18.0, 19.0, 1.0, 10.0),
     // The loose fold of the upper lip before the corner of the mouth.
-    (Side(HEAD), [32.0, -62.0, -9.0], [34.0, -90.0, -10.0], 13.0, 13.2, 1.0, 8.0),
+    (Side(HEAD), [32.0, -62.0, -9.5], [34.0, -90.0, -13.5], 13.0, 13.4, 1.0, 8.0),
     // Lower jaw: the chin, the body and its angle.
     (Mid(HEAD), [0.0, -24.0, -19.0], [0.0, -92.0, -28.0], 13.4, 18.5, 1.70, 5.0),
-    (Side(HEAD), [19.0, -84.0, -24.5], [36.0, -166.0, -17.0], 14.0, 18.0, 1.0, 12.0),
+    (Side(HEAD), [19.0, -84.0, -27.0], [36.0, -166.0, -20.0], 14.0, 18.0, 1.0, 12.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
     (Side(HEAD), [42.0, -117.0, 32.0], [64.0, -154.0, 37.0], 11.0, 15.0, 1.0, 22.0),
@@ -141,12 +141,12 @@ pub(crate) const MALE: Skull = Skull {
     // (from thirteen photographs, solved for one shape).
     (Side(HEAD), [48.0, -184.0, 78.0], [61.0, -222.0, 78.0], 32.0, 38.0, 1.0, 26.0),
     (Side(HEAD), [64.0, -180.0, 36.0], [80.0, -226.0, 34.0], 33.0, 46.0, 1.0, 28.0),
-    (Side(HEAD), [54.0, -194.0, -8.0], [76.0, -228.0, -14.0], 28.0, 45.0, 1.0, 20.0),
+    (Side(HEAD), [54.0, -194.0, -8.0], [70.0, -228.0, -14.0], 28.0, 42.0, 1.0, 20.0),
     (Mid(HEAD), [0.0, -124.0, -22.0], [0.0, -184.0, -34.0], 18.0, 34.0, 1.25, 20.0),
     // From the root of the muzzle to the cheek, so that no pit is between them.
     (Side(HEAD), [35.0, -126.0, 17.0], [48.0, -162.0, 14.0], 14.5, 21.0, 1.0, 16.0),
     // Fur under the cheeks, that fills the way down to the throat.
-    (Side(HEAD), [42.0, -182.0, -32.0], [58.0, -212.0, -54.0], 25.0, 34.0, 1.0, 28.0),
+    (Side(HEAD), [42.0, -182.0, -32.0], [53.0, -212.0, -54.0], 25.0, 32.0, 1.0, 28.0),
     (Mid(HEAD), [0.0, -158.0, -50.0], [0.0, -205.0, -72.0], 24.0, 36.0, 1.90, 26.0),
     // The nose, broader than it is high.
     (Mid(HEAD), [0.0, -16.0, 26.0], [0.0, -3.5, 24.5], 9.2, 8.4, 2.55, 9.0),
@@ -159,8 +159,8 @@ pub(crate) const MALE: Skull = Skull {
 /// His mane: more on neck and breast than the sheet both share.
 #[rustfmt::skip]
 const MANE: &[Row] = &[
-    (Mid(CHEST), [0.0, 0.625, 0.240], [0.0, 0.680, 0.345], 0.172, 0.164, 0.84, 0.05),
-    (Mid(NECK), [0.0, 0.680, 0.330], [0.0, 0.752, 0.425], 0.162, 0.124, 0.94, 0.02),
+    (Mid(CHEST), [0.0, 0.625, 0.240], [0.0, 0.680, 0.345], 0.170, 0.160, 0.74, 0.05),
+    (Mid(NECK), [0.0, 0.680, 0.330], [0.0, 0.752, 0.425], 0.160, 0.122, 0.83, 0.02),
     (Mid(NAPE), [0.0, 0.752, 0.425], [0.0, 0.815, 0.515], 0.124, 0.080, 1.00, 0.02),
 ];
 
@@ -250,12 +250,12 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         lips: (
             [
                 skull.at([0.0, -20.0, if male { -9.6 } else { -8.0 }]),
-                skull.at([0.0, -90.0, if male { -17.0 } else { -15.0 }]),
+                skull.at([0.0, -90.0, if male { -22.0 } else { -15.0 }]),
             ],
-            0.0019,
+            if male { 0.0014 } else { 0.0019 },
         ),
-        eye: skull.at([if male { 36.6 } else { 35.0 }, -138.0, 66.5]),
-        eye_radius: if male { 0.0130 } else { 0.0124 },
+        eye: skull.at([if male { 35.4 } else { 35.0 }, -138.0, 66.5]),
+        eye_radius: if male { 0.0140 } else { 0.0124 },
         gaze: [0.57, 0.05, 0.82],
         mass: if male { 45.0 } else { 40.0 },
         lean: 0.10,

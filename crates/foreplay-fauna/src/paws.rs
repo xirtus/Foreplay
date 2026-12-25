@@ -258,7 +258,7 @@ impl Plan {
         }
         // The cleft from the nose down to the lip.
         let from = vec3(0.0, hole.y - r, hole.z - 4.0 * r);
-        let cleft: Vec<Vec3> = (0..=if s.dog.is_some() { 5 } else { 6 })
+        let cleft: Vec<Vec3> = (0..=if s.name == "red fox" { 4 } else if s.dog.is_some() { 5 } else { 6 })
             .map(|i| {
                 let a = 0.10 + 0.17 * i as f32;
                 surface(&skull, from, vec3(0.0, -a.sin(), a.cos()))
@@ -280,7 +280,6 @@ impl Plan {
                 let hang = match s.sight {
                     AnimalEye::Wolf if s.dog.is_some() => 0.0,
                     AnimalEye::Wolf => 0.0045,
-                    AnimalEye::Lynx => 0.0100,
                     _ => 0.0,
                 };
                 let back = a.abs().powf(1.6);
@@ -300,7 +299,7 @@ impl Plan {
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             // A dog's runs out to a point at its corner.
-            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox" | "cartoon fox") {
+            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox" | "cartoon fox" | "spotted hyena") {
                 let (from, to, less) = if s.dog.is_some() { (0.15, 0.50, 0.94) } else { (0.70, 1.0, 0.72) };
                 1.0 - less * smooth(from, to, out)
             } else {
@@ -535,20 +534,20 @@ impl Plan {
         if self.sight == AnimalEye::Lynx {
             // A brush of long black hair on the tip of each ear.
             let ink = vec3(0.016, 0.013, 0.012);
-            for i in 0..160u64 {
+            for i in 0..90u64 {
                 let own = |k: u64| dice(self.seed + 43, i * 4 + k) - 0.5;
                 let id = if i % 2 == 0 { bone::EAR_L } else { bone::EAR_R };
                 let ear = self.bones[id];
                 let up = (ear.tail - ear.head).normalize();
                 let tall = ear.head.distance(ear.tail);
                 let stray = vec3(own(0), own(1), own(2));
-                let from = ear.tail + (stray * 0.15 - up * (0.12 + 0.16 * own(3))) * tall;
+                let from = ear.tail + (stray * 0.10 - up * (0.06 + 0.10 * own(3))) * tall;
                 let far = tall * (0.46 + 0.44 * own(3));
                 let at = move |t: f32| {
-                    // They stand together, and the points lean back.
-                    from + (up * t + stray * 0.05 * t + vec3(0.0, 0.0, -0.16) * t * t) * far
+                    // They run together to one thin point that leans out and back.
+                    from + (up * t - stray * (0.16 * t - 0.12 * t * t) + vec3(0.10 * ear.tail.x.signum(), 0.0, -0.16) * t * t) * far
                 };
-                Self::spike(body, id, 0.0065 * tall, fine * 0.3, 0.6, at, |_| ink);
+                Self::spike(body, id, 0.0042 * tall, fine * 0.3, 0.6, at, |_| ink);
             }
         }
         let small = matches!(self.name, "coyote" | "red fox" | "cartoon fox");
@@ -558,11 +557,12 @@ impl Plan {
             _ if self.name == "red fox" => (32, 0.0019),
             _ if small => (36, 0.0026),
             AnimalEye::Wolf => (24, 0.0016),
-            AnimalEye::Raccoon | AnimalEye::Lynx => (30, 0.0020),
+            AnimalEye::Raccoon => (30, 0.0020),
             AnimalEye::Hare => (36, 0.0008),
             AnimalEye::Squirrel => (36, 0.0012),
             AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
+            AnimalEye::Lynx => (26, 0.001_1 / self.skin.size),
             _ if self.masked().is_some() => (44, 0.001_5 / self.skin.size),
             _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),
             _ => (36, 0.0045),
@@ -608,11 +608,12 @@ impl Plan {
                     if self.masked().is_some() { 0.16 } else { 0.30 },
                 )
             } else if self.name == "red fox" {
-                // They leave the lip a little upwards, and hang at the end.
+                // Long and nearly straight, swept back along the cheek.
+                let back = 0.10 - 0.95 * col - 0.35 * own(2);
                 (
-                    (way + Vec3::Y * (0.05 + 0.16 * own(3))).normalize(),
-                    far * (0.6 + 0.5 * own(3)),
-                    0.34,
+                    vec3(s * (0.75 + 0.25 * own(1)), 0.10 * row + 0.16 * own(3) - 0.04, back).normalize(),
+                    far * (0.75 + 0.55 * own(3)),
+                    0.20,
                 )
             } else {
                 (way, far, 0.16)

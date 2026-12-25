@@ -73,10 +73,28 @@ impl Flesh {
 }
 
 pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
-    flesh
-        .iter()
-        .fold(1.0, |d, f| smin(d, f.distance(p), f.soft))
+    let (mut d, mut last) = (1.0f32, None::<(&Flesh, f32, f32)>);
+    for f in flesh {
+        let (mut own, mut soft) = (f.distance(p), f.soft.abs());
+        // One that goes on where the last one ends is one part with it. Melted
+        // into it like any other, it would swell where they meet, and a back
+        // would run in waves.
+        if let Some((was, far, melts)) = last {
+            if f.soft < 0.0 && was.b == f.a {
+                let near = smooth(-0.02, 0.02, own - far);
+                soft += (melts - soft) * near;
+                own = smin(far, own, JOINT);
+            } else {
+                d = smin(d, far, melts);
+            }
+        }
+        last = Some((f, own, soft));
+    }
+    last.map_or(d, |(_, own, soft)| smin(d, own, soft))
 }
+
+/// How softly parts run on into each other that are one, in metres.
+const JOINT: f32 = 0.010;
 
 /// A hollow of this width is a fold in furred skin, not a mouth or a nostril:
 /// nothing in it is wet.
@@ -159,7 +177,7 @@ impl Net {
         };
         let reach = cell * BLOCK as f32 * 0.5 * 3f32.sqrt() * 1.35;
         // Thin things blend less far.
-        let soft = flesh.iter().map(|f| f.soft).fold(0.0, f32::max);
+        let soft = flesh.iter().map(|f| f.soft.abs()).fold(0.0, f32::max);
         let slack = (0.015 + 3.0 * soft).min(0.07);
         let (mut near, mut cut) = (Vec::new(), Vec::new());
         for b in 0..blocks.element_product() {
@@ -173,7 +191,7 @@ impl Net {
             near.clear();
             cut.clear();
             if d.abs() < reach {
-                let close = |f: &&Flesh| f.distance(middle) < reach + f.soft + slack;
+                let close = |f: &&Flesh| f.distance(middle) < reach + f.soft.abs() + slack;
                 near.extend(flesh.iter().filter(close).copied());
                 cut.extend(hollows.iter().filter(close).copied());
             }
@@ -276,12 +294,27 @@ impl Plan {
     /// How far a point of the standing animal is outside its skin, in metres;
     /// below 0 it is inside. For what is laid on it: a saddle, a pack, a rope.
     pub fn outside(&self, p: Vec3) -> f32 {
+        if self.name == "elephant" && self.skin.size == 1.0 {
+            return crate::elephant::hide().far(p);
+        }
         field(&self.flesh, p)
     }
 
     /// Grow the animal. `cell` is the size of its smallest detail in metres:
     /// 0.005 for a close look, 0.02 for one across a meadow.
     pub fn grow(&self, cell: f32) -> Body {
+        let mut body = self.grow_traced(cell);
+        let deep = self.skin.deep_fur();
+        for v in body.vertices.iter_mut().filter(|v| v.hair > 0.0) {
+            v.colour *= deep;
+        }
+        body
+    }
+
+    /// The same for a picture that follows the light through every hair. Thick
+    /// fur drinks light between its hairs: such a picture finds that by itself,
+    /// a game has to be told.
+    pub fn grow_traced(&self, cell: f32) -> Body {
         // Every animal is grown at the size it was drawn, so that a mouse gets
         // the same care as a horse.
         let k = self.skin.size;
@@ -289,12 +322,15 @@ impl Plan {
             let mut drawn = self.clone();
             drawn.scale(1.0 / k);
             drawn.skin.size = 1.0;
-            let mut body = drawn.grow(cell / k);
+            let mut body = drawn.grow_traced(cell / k);
             body.scale(k);
             return body;
         }
         if self.name == "hippopotamus" {
             return crate::hippo::grow(self, cell);
+        }
+        if self.name == "elephant" {
+            return crate::elephant::grow(self, cell);
         }
         if let Some(who) = crate::croc_body::who(self) {
             return crate::croc_body::grow(self, who, cell);
@@ -308,15 +344,13 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "dog" => (0.70, 0.60),
-            "lynx" => (0.66, 0.50),
+            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "spotted hyena" | "dog" => (0.70, 0.60),
             _ if self.skin.stock.is_some() => (0.48, 0.80),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
         let (full, thin) = match self.name {
-            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "dog" => (1.0, 0.0018),
-            "lynx" => (0.85, 0.0018),
+            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "spotted hyena" | "dog" => (1.0, 0.0018),
             "lion" => (0.95, 0.0022),
             // A pig shows none: only the line between them.
             "pig" => (0.80, 0.0018),
@@ -330,7 +364,7 @@ impl Plan {
             // Where many soft parts meet, the skin lies further out than any of
             // them: one left out would show as a step in it.
             let reach = field(&self.flesh, p) + if self.even() { 0.10 } else { 0.02 };
-            let close = |f: &&Flesh| f.distance(p) < reach + f.soft;
+            let close = |f: &&Flesh| f.distance(p) < reach + f.soft.abs();
             let near: Vec<Flesh> = self.flesh.iter().filter(close).copied().collect();
             let shape = |p: Vec3| carved(&near, &self.hollows, p);
             for _ in 0..2 {
@@ -484,14 +518,19 @@ impl Plan {
             let blunt = smooth(0.30, 0.75, normal.dot(ahead));
             // The brow of a boar stands up steeply: its hair goes the way of
             // the face, not of the neck behind it.
-            let face = if self.name == "boar" { smooth(0.05, 0.45, normal.dot(ahead)) } else { 0.0 };
+            let boar = self.name == "boar";
+            let face = if boar { smooth(0.05, 0.45, normal.dot(ahead)) } else { 0.0 };
+            // Over the crown it lies back along the skull. The way of the neck
+            // runs against that of the face, and would leave a star between.
+            let crown = if boar { smooth(-0.55, 0.0, normal.dot(ahead)) } else { 0.0 };
+            let way = way.lerp(-ahead * way.length().max(0.5), crown);
             let way = way.lerp((up * 0.9 - ahead).normalize() * way.length(), face);
             way + up * way.length() * blunt * (0.5 - 1.6 * under)
         } else {
             way
         };
         let way = if let Some(who) = self.masked()
-            && (on.1 == bone::HEAD || matches!(who, crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Bobcat) && matches!(on.1, bone::NAPE | bone::NECK))
+            && (on.1 == bone::HEAD || matches!(who, crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Bobcat | crate::cat_coat::Cat::Lynx) && matches!(on.1, bone::NAPE | bone::NECK))
         {
             self.skin.head_hair(who, pos, &self.bones)
         } else if matches!(on.1, bone::HEAD | bone::NAPE | bone::NECK | bone::CHEST) && self.name == "male grey wolf" {
@@ -583,13 +622,16 @@ impl Plan {
             // A wolf's is a triangle, broadest at its root.
             "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "coyote" => (0.10, Some((0.62, 0.30))),
+            // Round as a plate, turned to the front.
+            "spotted hyena" => (0.45, Some((0.30, 0.16))),
             "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
-            "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
             "brown bear" => (0.32, Some((0.38, 0.24))),
             // A broad leaf on a short stalk, with a soft point.
             "pig" => (0.35, Some((0.64, 0.08))),
+            // Broad flaps with a blunt end.
+            "buffalo" => (0.42, Some((0.30, 0.16))),
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
             "red squirrel" => (1.8, None),
@@ -597,6 +639,8 @@ impl Plan {
             "white-tailed doe" | "white-tailed buck" => (0.55, Some((0.46, 0.17))),
             // Nearly a disc.
             "house mouse" => (0.80, Some((0.40, 0.22))),
+            // A broad leaf, open to the front.
+            "wildebeest" => (0.10, Some((0.55, 0.15))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
             _ if cat => (0.18, None),
@@ -614,7 +658,7 @@ impl Plan {
         let root = if self.name == "snowshoe hare" { 0.07 } else { 0.13 };
         let (blunt, root) = own.unwrap_or((blunt, root));
         // Most are widest below the middle, a mouse's a little above it.
-        let widest = if self.name == "house mouse" { 1.15 } else { 0.85 };
+        let widest = if self.name == "spotted hyena" { 1.30 } else if self.name == "house mouse" { 1.15 } else { 0.85 };
         // The ears of a coyote and a fox go on down into the fur of the cheek,
         // narrower and narrower, so that no edge is left where they begin.
         let rooted = match self.name {
@@ -695,30 +739,35 @@ impl Plan {
                 .sin()
                 .max(0.0)
                 .powf(blunt);
+            // A pig's is no leaf: a round lobe at the tip, a shoulder in front,
+            // and behind it a broad flap, as on a photograph.
+            let leaf = if self.name == "pig" { lobe(u, smooth(-0.35, 0.35, v * side)) } else { leaf };
             let r = self.ear[0] * tall * leaf + 0.0012 * k;
             let over = ((u - shut) / (1.0 - shut)).max(0.0);
             // A pig's stands open down to its root.
             let round = if self.name == "pig" { 1.85 } else { self.ear[1] };
             let a = v * (round + (1.15 - round) * over);
             let mut bend = open * (-0.012 * k * u * u);
+            if self.name == "spotted hyena" {
+                // An open dish, not a hood: its tip leans back.
+                bend -= open * 0.42 * self.ear[0] * tall * smooth(0.35, 1.0, u);
+            }
             let mut r = r * (1.0 - 5.0 * below * below);
             if self.name == "pig" {
                 // Its rim rolls back, low on the outside most, the tip nods
                 // forward, and ridges run up the inside.
                 let edge = smooth(0.62, 1.0, v.abs());
-                r *= (1.0 - 0.16 * smooth(0.50, 0.95, u)) * (0.58 + 0.42 * smooth(0.02, 0.38, u));
                 let low = smooth(0.12, 0.34, u) * smooth(1.0, 0.62, u);
                 bend += -open * edge * low * 0.13 * tall
                     + across * v.signum() * edge * low * 0.07 * tall
                     + open * 0.05 * tall * smooth(0.55, 1.0, u).powi(2);
-                // The outer half is the broader one, and hangs a little.
-                r *= 1.0 + 0.28 * low * smooth(-0.2, 1.0, v * side) - 0.10 * smooth(0.3, 1.0, -v * side);
+                // The outer half hangs a little.
                 let hang = smooth(0.0, 0.40, u) * smooth(1.0, 0.30, u);
                 // The stalk goes down into the head.
                 bend -= up * 0.18 * tall * smooth(0.18, 0.0, u) + open * 0.16 * tall * smooth(0.24, 0.0, u);
                 // Round at its lowest: the very edge hangs no lower than the lobe.
                 let far = (v * side).max(0.0);
-                bend -= up * 0.20 * tall * hang * far * (2.0 - far);
+                bend -= up * 0.33 * tall * hang * far * (2.0 - far);
                 let ridge = (v * 7.5 + 1.2 * u).cos() * smooth(0.85, 0.50, v.abs());
                 r *= 1.0 + 0.075 * ridge * smooth(0.04, 0.22, u) * smooth(0.85, 0.45, u);
             }
@@ -807,16 +856,22 @@ impl Plan {
         let (mut p, mut way) = (lock.root, lock.way.normalize_or(Vec3::NEG_Y));
         let own = |k: u64| dice(self.seed + 7, id * 8 + k) - 0.5;
         let stiff = self.name == "zebra" && lock.bone != bone::TAIL;
+        // The wool on a bison's head is soft: it curls more than it hangs.
+        let soft = self.name == "bison" && lock.bone == bone::HEAD && lock.long < 0.15;
+        // A hyena's mane stands half up and leans back.
+        let half_up = self.name == "spotted hyena" && lock.bone != bone::TAIL;
+        // A giraffe's stands too, and so do the tufts on its horns.
+        let brush = self.name == "giraffe" && lock.bone != bone::TAIL;
         let mut path = vec![(p, Vec3::Y)];
         for i in 0..steps {
             let curl = vec3(own(1), 0.0, own(2)) * 0.35 * (i as f32 * 1.7 + own(3) * 9.0).sin();
             // A zebra's mane stands, but for a little nod at the ends.
-            let fall = if stiff { 0.02 } else { 0.42 };
-            way = (way + Vec3::NEG_Y * fall + curl * if stiff { 0.10 } else { 0.35 }).normalize();
+            let fall = if stiff || brush { 0.02 } else if half_up { 0.09 } else if soft { 0.13 } else { 0.42 };
+            way = (way + Vec3::NEG_Y * fall + curl * if stiff || brush { 0.10 } else if soft { 1.6 } else { 0.35 }).normalize();
             p += way * reach;
             let gap = field(&self.flesh, p) - 0.006 * (1.0 + own(4));
             let out = slope(&self.flesh, p).normalize_or(Vec3::Y);
-            if gap < 0.0 && lock.bone != bone::TAIL && !stiff {
+            if gap < 0.0 && lock.bone != bone::TAIL && !stiff && !brush {
                 p -= out * gap;
                 way = lie(way, out);
             }
@@ -825,6 +880,7 @@ impl Plan {
         let tail = lock.bone == bone::TAIL;
         let look = &match &self.skin.stock {
             Some(coat) => self.skin.stock_lock(coat, tail, id),
+            None if self.skin.wild == Some(crate::wild_coat::Wild::Hyena) => self.skin.hyena_lock(tail, id),
             None => self.skin.lock(id),
         };
         let root = self.dress(lock.root, Vec3::Y);
@@ -880,9 +936,17 @@ impl Plan {
         if self.name == "bull elk" {
             return self.grooved(body, path, &frames, fine);
         }
+        let ringed = self.skin.ringed();
         let boss = self.name == "buffalo" && fine > 0.6;
-        let rings = last.max(8) * if boss { 26 } else if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 };
-        let round = if boss { 110.0 } else if self.skin.stock.is_some() { 30.0 } else { 12.0 };
+        let bark = self.skin.gnarled() > 0.0 && fine > 0.6;
+        let rings = if ringed > 0.0 {
+            (ringed * 14.0 * fine) as usize
+        } else if bark {
+            last * 42
+        } else {
+            last.max(8) * if boss { 26 } else if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 }
+        };
+        let round = if bark { 120.0 } else if boss { 110.0 } else if self.skin.stock.is_some() { 30.0 } else { 12.0 };
         let at = |u: f32, v: f32| {
             let f = v * last as f32;
             let i = (f as usize).min(last - 1);
@@ -898,6 +962,38 @@ impl Plan {
             let (c, d, r) = at(u, v);
             if self.skin.stock.is_some() {
                 let mut horn = self.horn_at(c, d, r, v);
+                if self.skin.gnarled() > 0.0 {
+                    // Scaled and split like old bark round the root, scratched
+                    // along the rest: so the light has to see it too.
+                    let old = 0.16 + 0.84 * smooth(0.52, 0.16, v);
+                    let high = |p: Vec3| {
+                        let bend = p + 0.006 * noise(p * 55.0, self.seed + 60);
+                        let plate = noise(bend * vec3(62.0, 105.0, 105.0), self.seed + 61);
+                        let split = 1.0 - smooth(0.0, 0.16, plate.abs());
+                        let grain = noise(p * vec3(150.0, 330.0, 330.0), self.seed + 62);
+                        let pit = noise(p * 480.0, self.seed + 63);
+                        old * (0.0011 * plate - 0.0015 * split + 0.0007 * grain + 0.0003 * pit)
+                    };
+                    let p = c + d * r;
+                    let h = high(p);
+                    let e = 0.0009;
+                    let slope = vec3(high(p + Vec3::X * e), high(p + Vec3::Y * e), high(p + Vec3::Z * e)) - h;
+                    let slope = slope / e;
+                    horn.pos += d * h;
+                    horn.normal = (d - (slope - d * slope.dot(d))).normalize_or(d);
+                    horn.colour *= (1.0 + 330.0 * h).clamp(0.35, 1.7);
+                }
+                if ringed > 0.0 {
+                    // Rings like a stack of cups, steep above, up to the smooth tip.
+                    let on = smooth(0.80, 0.66, v) * smooth(0.0, 0.02, v);
+                    let own = 0.24 * noise(vec3(v * 31.0, 3.0, 0.0), self.seed + 57);
+                    let turn = (v * ringed + own + 0.03 * (u * std::f32::consts::TAU).cos()).fract();
+                    let up = smooth(0.30, 0.74, turn).powi(2) * smooth(1.0, 0.88, turn);
+                    let slope = if turn < 0.40 { 0.0 } else if turn < 0.74 { -0.55 } else if turn > 0.88 { 1.3 } else { 0.0 };
+                    horn.pos = c + d * r * (0.945 + 0.100 * up * on) * if v > 0.999 { 0.05 } else { 1.0 };
+                    horn.normal = (d + way(((v * last as f32) as usize).min(last - 1)) * slope * on).normalize_or(Vec3::Y);
+                    horn.colour *= 1.0 + on * (0.60 * up - 0.30);
+                }
                 if boss {
                     // The furrows catch the light.
                     let near = |u: f32, v: f32| {
@@ -933,6 +1029,20 @@ impl Plan {
     }
 }
 
+/// How broad a pig's ear is at `u` of its height, against its middle: the
+/// front edge, going over into the outer one.
+fn lobe(u: f32, outer: f32) -> f32 {
+    let at = |t: &[[f32; 2]]| {
+        let i = t.partition_point(|p| p[0] <= u).clamp(1, t.len() - 1);
+        let ([a, p], [b, q]) = (t[i - 1], t[i]);
+        p + (q - p) * smooth(a, b, u)
+    };
+    let front = at(&[[0.0, 0.52], [0.24, 0.84], [0.50, 1.02], [0.62, 0.98], [0.78, 0.56], [1.0, 0.40]]);
+    let back = at(&[[0.0, 0.52], [0.20, 1.00], [0.42, 1.20], [0.60, 0.90], [0.82, 0.48], [1.0, 0.36]]);
+    let tip = ((u - 0.86) / 0.14).clamp(0.0, 1.0);
+    (front + (back - front) * outer) * (1.0 - tip * tip).sqrt()
+}
+
 impl Plan {
     /// A spot on a horn: rings of growth near its root, smooth at the tip.
     fn horn_at(&self, c: Vec3, d: Vec3, r: f32, v: f32) -> Vertex {
@@ -942,22 +1052,24 @@ impl Plan {
             * (1.0 - 0.75 * smooth(0.036, 0.056, r / self.skin.size));
         let fine = noise((c + d * r) * k * 300.0, self.seed + 52);
         // A boss is furrowed and pitted like bark.
-        let boss = smooth(0.042, 0.060, r * k);
+        let boss = smooth(0.042, 0.060, r * k).max(self.skin.gnarled() * smooth(0.45, 0.12, v));
         let on = (c + d * r) * k;
         // Its furrows run outwards, bent and broken.
-        let bent = 0.55 * noise(on * 26.0, self.seed + 53);
+        let bent = 0.45 * noise(on * vec3(12.0, 26.0, 26.0), self.seed + 53);
         let furrow = |at: Vec3, seed: u64| 1.0 - smooth(0.0, 0.30, noise(at + bent, self.seed + seed).abs());
-        let bark = 0.35 * noise(on * 24.0, self.seed + 55)
-            - 0.60 * furrow(on * vec3(42.0, 105.0, 105.0), 53)
-            - 0.35 * furrow(on * vec3(90.0, 230.0, 230.0), 54);
+        // Worn smooth on top of the head, rough where it narrows to the horn.
+        let worn = smooth(0.17, 0.07, on.x.abs());
+        let bark = 0.22 * noise(on * 24.0, self.seed + 55)
+            - (0.60 - 0.15 * worn) * furrow(on * vec3(42.0 - 27.0 * worn, 105.0, 105.0), 53)
+            - (0.35 - 0.10 * worn) * furrow(on * vec3(90.0 - 56.0 * worn, 230.0, 230.0), 54);
         let [root, middle, tip] = self.skin.horn();
         let colour = root
             .lerp(middle, smooth(0.0, 0.40, v))
             .lerp(tip, smooth(0.66, 0.90, v + 0.05 * ring));
         Vertex {
-            pos: c + d * r * (1.0 + 0.045 * ring * old + 0.062 * bark * boss) * if v > 0.999 { 0.05 } else { 1.0 },
+            pos: c + d * r * (1.0 + 0.045 * ring * old + (0.062 - 0.030 * worn) * bark * boss) * if v > 0.999 { 0.05 } else { 1.0 },
             normal: d.normalize_or(Vec3::Y),
-            colour: colour * (1.0 + (0.20 * ring + 0.12 * fine) * (0.35 + 0.65 * old) + (0.50 * bark + 0.18) * boss),
+            colour: colour * (1.0 + (0.20 * ring + 0.12 * fine) * (0.35 + 0.65 * old) + ((0.50 + 0.45 * worn) * bark + 0.18) * boss),
             rough: 0.36 + 0.25 * old + 0.20 * boss,
             hair: 0.0,
             grain: Vec3::Y,

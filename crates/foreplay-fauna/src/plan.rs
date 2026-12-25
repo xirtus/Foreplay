@@ -23,7 +23,8 @@ pub struct Flesh {
     pub rb: f32,
     /// Width over depth: a deer's chest is much deeper than it is wide.
     pub wide: f32,
-    /// How softly it runs into its neighbours, in metres.
+    /// How softly it runs into its neighbours, in metres. Below zero it goes on
+    /// from the one before, without a swelling where they meet.
     pub soft: f32,
 }
 
@@ -188,6 +189,8 @@ impl Plan {
     pub fn top(&self) -> f32 {
         match self.sight {
             AnimalEye::Hippo => 8.3 * (self.hip / 0.92).sqrt(),
+            // The fastest of 42 Asian ones filmed (Hutchinson and others 2003).
+            AnimalEye::Elephant => 6.8,
             // Freshwater crocodiles were timed at up to 4.7 (Webb and Gans
             // 1982); for these two it is a guess.
             AnimalEye::Crocodile => 3.9 * (self.hip / 0.29).sqrt(),

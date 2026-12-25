@@ -1522,7 +1522,9 @@ impl Kind {
             own: 0.0,
         };
         let face = a < shape.marks[0] && self.bill.naked(q) > -0.2;
-        (face || (self.bare)(spot, q) > 0.0).then(|| {
+        // Between the tufts on a vulture's neck the skin runs on under them.
+        let least = if self.name == "white-backed vulture" { -0.95 } else { 0.0 };
+        (face || (self.bare)(spot, q) > least).then(|| {
             let (colour, high) = (self.bill.skin)(q);
             if !face {
                 return (colour, high, -99.0);
@@ -2156,7 +2158,7 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cormorant, eagle, frigatebird, gull, pelican, tern, vulture};
+    use crate::{cormorant, eagle, frigatebird, griffon, gull, pelican, tern, vulture};
 
     /// Where slices of a neck cross, its skin runs back into itself.
     #[test]
@@ -2169,6 +2171,7 @@ mod tests {
             &frigatebird::MAGNIFICENT,
             &eagle::GOLDEN,
             &vulture::TURKEY,
+            &griffon::WHITE_BACKED,
         ] {
             for flying in [false, true] {
                 let body = kind.trunk(flying);

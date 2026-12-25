@@ -131,7 +131,7 @@ pub fn clothes(name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -
             foreplay_drape::use_threads(1);
             let from = Instant::now();
             let a = Attire::new(&of.person, &outfit, EDGE, false, wanted).ok()??;
-            eprintln!("clothes: {who}'s hung in {:.1} s", from.elapsed().as_secs_f32());
+            crate::load_log::note(&format!("[clothes] {who} hung in {:.1} s", from.elapsed().as_secs_f32()));
             if let (Some(d), Some(f)) = (&dir, &file)
                 && let Err(e) = keep(d, &kind, f, &a.to_bytes())
             {

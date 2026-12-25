@@ -31,6 +31,9 @@ foreplay-caves = { path = "../foreplay-caves" }
 foreplay-riviera = { path = "../foreplay-riviera" }
 foreplay-bouquet = { path = "../foreplay-bouquet" }
 foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-seaflora = { path = "../foreplay-seaflora" }
+foreplay-reef = { path = "../foreplay-reef" }
+foreplay-fauna = { path = "../foreplay-fauna" }
 foreplay-flora = { path = "../foreplay-flora" }
 foreplay-soil = { path = "../foreplay-soil" }
 foreplay-wetness = { path = "../foreplay-wetness" }

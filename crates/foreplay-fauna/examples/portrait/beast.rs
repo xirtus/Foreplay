@@ -51,7 +51,7 @@ fn ground(p: Vec2) -> f32 {
 
 /// Whether it lives on a meadow and not in the winter wood.
 pub fn grazes(name: &str) -> bool {
-    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo")
+    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle" | "giraffe")
 }
 
 pub struct Beast {
@@ -77,7 +77,7 @@ impl Beast {
         let grown = {
             let mut p = plan.clone();
             p.flesh.retain(|f| f.a.z.min(f.b.z) > near);
-            p.grow(cell)
+            p.grow_traced(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
         // `TURN=yaw,nod`: it stands, with its head turned so, to be laid over a
@@ -195,6 +195,8 @@ impl Beast {
             let v = [t[0], t[1], t[2]].map(|i| &grown.vertices[i as usize]);
             if !ball
                 && v.iter().all(|v| usize::from(v.bones[0]) == bone::HEAD && v.loose == 0.0)
+                // Whiskers have a colour of their own.
+                && !v.iter().all(|v| v.hair == 0.0 && v.rough == 0.5)
                 && v.iter().any(|v| plan.painted(v.pos, v.normal).is_some_and(|s| s.1 < 0.002 || s.2 > 0.70))
             {
                 finer(&mut bits, plan, v, c);
@@ -283,7 +285,7 @@ impl Beast {
         // A dog's are of one colour.
         let grey = if plan.name == "dog" {
             -1.0
-        } else if farm || matches!(plan.skin.wild, Some(Wild::Cat(_))) || plan.name == "zebra" {
+        } else if farm || matches!(plan.skin.wild, Some(Wild::Cat(_))) || matches!(plan.name, "zebra" | "spotted hyena") {
             0.0
         } else if plan.name.ends_with("elk") {
             0.04
@@ -340,6 +342,12 @@ impl Beast {
                 if long < 0.001 * fine {
                     continue;
                 }
+                // Pale tips among the russet, hair by hair.
+                let colour = if plan.name == "red fox" && on_skin && rng.next() < 0.26 * plan.frosted(mix(&|i| grown.vertices[i].pos)) {
+                    colour.lerp(vec3(0.86, 0.60, 0.40), 0.75)
+                } else {
+                    colour
+                };
                 // None of a fox's hangs across its eye.
                 let long = if plan.name == "red fox" && on_skin {
                     let at = mix(&|i| grown.vertices[i].pos);
@@ -369,7 +377,7 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || matches!(plan.name, "raccoon" | "brown bear") { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", soft), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || matches!(plan.name, "raccoon" | "brown bear") { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft), rng);
             }
         }
         if farm && !savanna(plan.name) {
@@ -533,14 +541,14 @@ fn hair(
     long: f32,
     (colour, mixed): (Vec3, f32),
     (fine, plume, grey, own_shade): (f32, bool, f32, f32),
-    (bristly, soft): (bool, f32),
+    (bristly, woolly, soft): (bool, bool, f32),
     rng: &mut Rng,
 ) {
     let q = root;
     // The fur of a male wolf stands in narrow tufts, dark between them.
     let (tufts, own_shade) = (own_shade > 1.5, own_shade.min(1.0));
     let thick = smooth(0.008, 0.040, long);
-    let size = if tufts { 0.0022 + 0.11 * long } else { 0.004 + 0.38 * long };
+    let size = if tufts { 0.0022 + 0.11 * long + 0.36 * (long - 0.016).max(0.0) } else { 0.004 + 0.38 * long };
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     let cell = (q / size).floor();
     for k in 0..27 {
@@ -559,7 +567,7 @@ fn hair(
             0.55 + 0.35 * rng.next()
         } * (0.82 + 0.36 * lock.2);
     // The mane of a lion stands off, in locks that wave.
-    let mane = if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
+    let mane = if woolly { 0.85 * smooth(0.020, 0.060, long) } else if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
     let to = lock.1 - q;
     let to = to - n * to.dot(n);
     let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane);
@@ -571,7 +579,7 @@ fn hair(
     let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) };
     // The hairs of a tuft lie as one, each tuft in its own way.
     let (way, stray) = if tufts {
-        let own = flow(lock.1 * 190.0) * 0.42;
+        let own = flow(lock.1 * 190.0) * (0.42 + 0.50 * thick);
         ((way + own - n * own.dot(n)).normalize_or(way), 0.40)
     } else {
         (way, 1.0)
@@ -626,7 +634,9 @@ fn hair(
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
     let dark = smooth(0.30, 0.05, light);
-    let band = colour.lerp(vec3(0.44, 0.375, 0.295), grey.max(0.0) * dark * thick);
+    // But on a male wolf what is black stays so to the root.
+    let deep = if own_shade > 0.0 { smooth(0.020, 0.090, light) } else { 1.0 };
+    let band = colour.lerp(vec3(0.44, 0.375, 0.295), grey.max(0.0) * dark * thick * deep);
     let ink = if guard && rng.next() < 0.25 + 0.75 * dark {
         0.95 * dark.max((0.35 + 0.45 * mixed) * thick)
     } else {
@@ -797,7 +807,7 @@ fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &m
 
 /// Who lives in the dry grass, not in the snow.
 pub fn savanna(name: &str) -> bool {
-    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo")
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo" | "spotted hyena" | "wildebeest" | "gazelle" | "giraffe")
 }
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,
