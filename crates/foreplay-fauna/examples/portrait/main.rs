@@ -479,6 +479,8 @@ fn main() {
         "game-white",
         "game-hammer",
         "game-reef",
+        "game-whaleshark",
+        "game-goblin",
         "game-salmon",
         "game-leopard",
         "game-batray",
@@ -1045,6 +1047,16 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             leopard::grow(),
             |i, at, n| gone!(leopard::swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
         )
+    } else if what.starts_with("game-whaleshark") {
+        (
+            foreplay_fauna::whale_shark::WHALE_SHARK.grow(),
+            |i, at, n| gone!(biter(&foreplay_fauna::whale_shark::WHALE_SHARK, i, at), w => w.way, i, at, n),
+        )
+    } else if what.starts_with("game-goblin") {
+        (
+            foreplay_fauna::goblin_shark::GOBLIN.grow(),
+            |i, at, n| gone!(biter(&foreplay_fauna::goblin_shark::GOBLIN, i, at), w => w.way, i, at, n),
+        )
     } else if what.starts_with("game-whale-calf") {
         (
             whale::grow(true),
@@ -1505,7 +1517,8 @@ fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 /// The four-legged ones that share one way of standing for their picture.
 fn beast_of(what: &str) -> Option<Plan> {
     Some(match what.split('-').next()? {
-        "wolf" => Plan::wolf(3),
+        "wolf" | "wolf_female" => Plan::wolf_female(3),
+        "wolf_male" => Plan::wolf_male(3),
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
@@ -1580,7 +1593,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         -9.0
     };
     // The brown hare has the forest floor under it, not snow.
-    let summer = ["hare", "squirrel", "elk"]
+    let summer = ["hare", "squirrel", "elk", "mouse"]
         .iter()
         .any(|n| what.starts_with(n));
     let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
@@ -1594,6 +1607,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let far = match plan.name {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
+        "house mouse" => 0.050,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         _ => 1.0,
@@ -3329,7 +3343,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let open = match what {
         _ if what.ends_with("-muscles") || what.ends_with("-face") => 1,
         "orca-inside" | "orca-heart" | "dolphin-inside" | "dolphin-heart" | "whale-inside"
-        | "sperm-inside" | "white-inside" | "white-heart" | "hammer-inside" | "reef-inside" | "sperm-heart" | "whale-heart"
+        | "sperm-inside" | "white-inside" | "white-heart" | "hammer-inside" | "reef-inside" | "whaleshark-inside" | "goblin-inside" | "sperm-heart" | "whale-heart"
         | "turtle-inside" | "turtle-heart" => 2,
         _ => 0,
     };
@@ -3389,6 +3403,28 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "white-face" => (vec3(-0.30, 0.03, 0.62), vec3(0.130, -0.010, 0.0), 0.42),
         "white-heart" => (vec3(-0.12, 0.04, 0.80), vec3(0.340, -0.010, 0.0), 0.50),
         "white-top" => (vec3(0.0, 2.0, 0.10), vec3(0.50, 0.0, 0.0), 0.44),
+        "whaleshark" => (vec3(-1.02, 0.10, 1.05), vec3(0.430, 0.010, 0.0), 0.48),
+        "whaleshark-head" => (vec3(-0.36, 0.06, 0.52), vec3(0.120, -0.004, 0.0), 0.42),
+        "whaleshark-near" => (vec3(-0.62, 0.05, 0.26), vec3(0.120, 0.000, 0.0), 0.46),
+        "whaleshark-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, 0.010, 0.0), 0.44),
+        "whaleshark-above" => (vec3(0.02, 2.0, 0.10), vec3(0.50, 0.0, 0.0), 0.44),
+        "whaleshark-under" => (vec3(-0.75, -0.70, 1.0), vec3(0.45, 0.0, 0.0), 0.48),
+        "whaleshark-eye" => (vec3(-0.10, 0.02, 0.34), vec3(0.047, -0.008, 0.09), 0.20),
+        "whaleshark-face" => (vec3(-0.40, 0.16, 0.50), vec3(0.120, 0.000, 0.0), 0.42),
+        "whaleshark-muscles" | "whaleshark-inside" => {
+            (vec3(-0.50, 0.10, 1.60), vec3(0.500, 0.010, 0.0), 0.470)
+        }
+        "goblin" => (vec3(-1.02, 0.10, 1.05), vec3(0.430, 0.010, 0.0), 0.48),
+        "goblin-head" => (vec3(-0.36, 0.06, 0.52), vec3(0.120, -0.004, 0.0), 0.42),
+        "goblin-near" => (vec3(-0.62, 0.05, 0.26), vec3(0.120, 0.000, 0.0), 0.46),
+        "goblin-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, 0.010, 0.0), 0.44),
+        "goblin-above" => (vec3(0.02, 2.0, 0.10), vec3(0.50, 0.0, 0.0), 0.44),
+        "goblin-under" => (vec3(-0.75, -0.70, 1.0), vec3(0.45, 0.0, 0.0), 0.48),
+        "goblin-eye" => (vec3(-0.10, 0.02, 0.34), vec3(0.127, -0.004, 0.03), 0.20),
+        "goblin-face" => (vec3(-0.40, 0.16, 0.50), vec3(0.120, 0.000, 0.0), 0.42),
+        "goblin-muscles" | "goblin-inside" => {
+            (vec3(-0.50, 0.10, 1.60), vec3(0.500, 0.010, 0.0), 0.470)
+        }
         "reef" => (vec3(-1.02, -0.06, 1.05), vec3(0.430, 0.010, 0.0), 0.47),
         "reef-head" => (vec3(-0.36, -0.06, 0.52), vec3(0.120, 0.004, 0.0), 0.40),
         "reef-near" => (vec3(-0.62, -0.16, 0.34), vec3(0.120, 0.000, 0.0), 0.40),
@@ -3438,6 +3474,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "turtle-shell" => (vec3(0.05, 0.75, 0.55), vec3(0.42, 0.12, 0.10), 0.34),
         _ => (vec3(-1.02, -0.02, 1.08), vec3(0.395, -0.005, 0.02), 0.44),
     };
+    let dark = what.starts_with("goblin");
     // What is opened is shown in clearer water.
     // Smaller animals are seen from nearer by, through less of it.
     let clear = match coat {
@@ -3466,6 +3503,10 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         Vec3::ZERO
     };
     let sky = move |d: Vec3| {
+        if dark {
+            // What the water throws back of the lamp.
+            return vec3(0.030, 0.050, 0.070) + if open > 0 { lamp } else { Vec3::ZERO };
+        }
         let up = if cold {
             vec3(0.17, 0.60, 0.76)
         } else {
@@ -3479,8 +3520,11 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             level.lerp(down, smooth(0.0, -0.7, d.y))
         }
     };
-    // Shafts of light fan out from where the sun stands over the water.
-    let sun_way = if cold && open == 0 {
+    // Shafts of light fan out from where the sun stands over the water; where
+    // the goblin shark lives there is only the lamp of a submersible.
+    let sun_way = if dark {
+        (from.normalize() + vec3(-0.45, 0.55, 0.0)).normalize()
+    } else if cold && open == 0 {
         vec3(-0.40, 0.74, 0.54).normalize()
     } else if coat == Some(Coat::Sperm) {
         vec3(-0.46, 0.66, 0.60).normalize()
@@ -3488,6 +3532,10 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         vec3(-0.30, 0.86, 0.42).normalize()
     };
     let water = move |d: Vec3| {
+        if dark {
+            let k = smooth(-0.9, 0.7, d.y);
+            return vec3(0.0006, 0.0030, 0.0075).lerp(vec3(0.0016, 0.0105, 0.0230), k);
+        }
         let [deep, level, high] = if cold {
             [
                 vec3(0.0015, 0.0240, 0.0480),
@@ -3520,7 +3568,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let roof = 0.33 - eye.y;
     let backdrop = move |d: Vec3| {
         let far = roof / d.y.max(1e-4);
-        if roof <= 0.0 || far > 14.0 {
+        if dark || roof <= 0.0 || far > 14.0 {
             return water(d);
         }
         let p = vec2(eye.x + d.x * far, eye.z + d.z * far);
@@ -3556,7 +3604,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
         if big.is_some() && k != whale::MOTE {
-            return shark::matter(k, c).map(|m| match k {
+            return shark::matter(k, c, if dark { 0.0 } else { 1.0 }).map(|m| match k {
                 shark::SKIN | shark::FIN => shark::pelt(m, c, fine, big.map_or(4.5, |b| b.long * 0.00098), [eye, sun_way]),
                 _ => m,
             });
@@ -3579,7 +3627,9 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let dim = vec3(dim.x.exp(), dim.y.exp(), dim.z.exp());
         (dim * stays, water(d) * (1.0 - stays))
     };
-    let light = if big.is_some() && open > 0 {
+    let light = if dark {
+        vec3(3.7, 3.7, 3.5)
+    } else if big.is_some() && open > 0 {
         vec3(2.1, 2.3, 2.2)
     } else if big.is_some() {
         vec3(2.9, 3.4, 3.4)

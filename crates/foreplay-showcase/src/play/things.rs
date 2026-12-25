@@ -1,11 +1,12 @@
-//! Things people use, as models: a drinking fountain, a bar, an ashtray and
-//! what is held in the hand. The game draws them as [`Mesh`]es and the picture
-//! tools (`examples/using_stills.rs`) photograph the same shapes.
+//! Things people use, as models: a drinking fountain, a bar, an ashtray,
+//! a basket with its ball, and what is held in the hand. The game draws them as [`Mesh`]es and the picture
+//! tools (`examples/using_stills.rs`, `hoops_stills.rs`) photograph the same shapes.
 //!
 //! Everything lies as its [`foreplay_motion::using::Knack`] expects it: seen
 //! from the one who uses it, who stands at the origin and looks along +Z.
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Quat, Vec3};
+use foreplay_motion::ball::{Hoop, RADIUS};
 use foreplay_motion::using::Lies;
 use std::f32::consts::{PI, TAU};
 
@@ -75,7 +76,13 @@ pub trait Build {
         stuff: Stuff,
         at: impl Fn(usize, usize) -> Vec3,
     ) {
-        let p: Vec<Vec3> = (0..rows * cols).map(|i| at(i / cols, i % cols)).collect();
+        let all: Vec<(Vec3, Vec3)> = (0..rows * cols).map(|i| (at(i / cols, i % cols), c)).collect();
+        self.painted(rows, cols, round, &all, stuff);
+    }
+
+    /// The same, with a colour for every point.
+    fn painted(&mut self, rows: usize, cols: usize, round: bool, all: &[(Vec3, Vec3)], stuff: Stuff) {
+        let p: Vec<Vec3> = all.iter().map(|a| a.0).collect();
         let next = |s: usize| {
             if round {
                 (s + 1) % cols
@@ -113,7 +120,8 @@ pub trait Build {
             n.iter_mut().for_each(|n| *n = -*n);
         }
         let n: Vec<Vec3> = n.into_iter().map(|n| n.normalize_or(Vec3::Y)).collect();
-        self.add(&p, &n, &vec![c; p.len()], &tris, stuff);
+        let dye: Vec<Vec3> = all.iter().map(|a| a.1).collect();
+        self.add(&p, &n, &dye, &tris, stuff);
     }
 
     /// Turned on a lathe about `at`: radius and height, corners rounded by
@@ -629,4 +637,97 @@ pub fn item(s: &mut impl Build, name: &str, l: &Lies) {
             }
             _ => glass(s, l.at, l.turn, 0.100),
         }
+}
+
+const fn matt(rough: f32) -> Stuff {
+    Stuff::Solid { rough, coat: 0.3 }
+}
+
+/// Smooth noise in a few sizes, from -1 to 1.
+pub fn rough(p: Vec3) -> f32 {
+    (0..4).map(|i| (noise(p * (1 << i) as f32) - 0.5) / (1 << i) as f32).sum::<f32>()
+}
+
+/// Leather with pebbles, and seams that are deeper and darker.
+///
+/// Round the origin, `rows` of points from pole to pole.
+pub fn basketball(s: &mut impl Build, rows: usize) {
+    let cols = 2 * rows;
+    let look = |r: usize, c: usize| {
+        let (a, b) = (r as f32 / (rows - 1) as f32 * PI, c as f32 / cols as f32 * TAU);
+        let d = v(a.sin() * b.sin(), a.cos(), a.sin() * b.cos());
+        // Two great circles, and a curve on either side.
+        let bow = (d.x.abs() - 0.62 - 0.17 * (1.0 - 2.0 * d.z * d.z)).abs();
+        let seam = d.y.abs().min(d.x.abs()).min(bow) * RADIUS;
+        let deep = (1.0 - (seam / 0.0034).powi(2)).clamp(0.0, 1.0);
+        let pebble = noise(d * 62.0) - 0.5;
+        let at = d * (RADIUS - 0.0016 * deep + 0.0005 * pebble * (1.0 - deep));
+        let worn = 0.86 + 0.28 * noise(d * 5.0) + 0.12 * pebble;
+        let hide = v(0.33, 0.105, 0.032) * worn;
+        (at, hide.lerp(v(0.012, 0.010, 0.009), (deep * 1.6).min(1.0)))
+    };
+    let all: Vec<(Vec3, Vec3)> = (0..rows * cols).map(|i| look(i / cols, i % cols)).collect();
+    s.painted(rows, cols, true, &all, matt(0.5));
+}
+
+/// Board, ring, net and the post that carries them: `Hoop::new(Vec3::ZERO, 0.0)`.
+/// `fine` is how many points of the board's paint go to a metre.
+pub fn basket(s: &mut impl Build, fine: f32) {
+    let hoop = &Hoop::new(Vec3::ZERO, 0.0);
+    let (paint, side) = (v(0.30, 0.055, 0.02), Vec3::Y.cross(hoop.out));
+    let iron = matt(0.45);
+    let ring: Vec<Vec3> = (0..=72).map(|i| i as f32 / 72.0 * TAU).map(|a| hoop.rim + (side * a.sin() + hoop.out * a.cos()) * Hoop::RING).collect();
+    s.pipe(&ring, Hoop::BAR, paint, iron);
+    let face = hoop.rim - hoop.out * Hoop::BOARD;
+    for x in [-0.09, 0.09] {
+        s.pipe(&[face + side * x, hoop.rim + side * x * 1.6 - hoop.out * (Hoop::RING - 0.02)], 0.008, paint, iron);
+        s.pipe(&[face + side * x - Vec3::Y * 0.12, hoop.rim + side * x * 2.0 - hoop.out * (Hoop::RING - 0.04) - Vec3::Y * 0.008], 0.007, paint, iron);
+    }
+    // The board: painted steel, scuffed round the square.
+    let [w, h] = Hoop::BOARD_HALF;
+    let middle = face + Vec3::Y * Hoop::BOARD_UP;
+    let (cols, rows) = ((2.0 * w * fine) as usize | 1, (2.0 * h * fine) as usize | 1);
+    let all: Vec<(Vec3, Vec3)> = (0..rows * cols)
+        .map(|i| {
+            let (x, y) = ((i % cols) as f32 / (cols - 1) as f32 * 2.0 - 1.0, (i / cols) as f32 / (rows - 1) as f32 * 2.0 - 1.0);
+            let (x, y) = (x * w, y * h);
+            let edge = (w - x.abs()).min(h - y.abs());
+            let square = {
+                let (a, b) = (x.abs() - 0.305, (y + Hoop::BOARD_UP - 0.2286).abs() - 0.2286);
+                a.max(b)
+            };
+            let p = v(x, y, 0.0);
+            let dirt = 0.75 + 0.35 * noise(p * 3.0) + 0.25 * rough(p * 14.0);
+            let lines = edge < 0.05 || (-0.05..0.0).contains(&square);
+            let c = if lines { v(0.20, 0.045, 0.02) } else { v(0.62, 0.60, 0.55) } * dirt;
+            let round = 0.012 * (1.0 - (edge / 0.012).min(1.0)).powi(2);
+            (middle + side * x + Vec3::Y * y - hoop.out * (round + 0.0012 * rough(p * 4.0)), c)
+        })
+        .collect();
+    s.painted(rows, cols, false, &all, matt(0.5));
+    s.block(middle + v(-w, -h, -0.03), middle + v(w, h, -0.011), 0.008, v(0.25, 0.25, 0.24), iron);
+    // The post stands back from the court.
+    let foot = (hoop.rim - hoop.out * 1.75).with_y(0.0);
+    let steel = v(0.055, 0.075, 0.070);
+    s.pipe(&[foot, foot + Vec3::Y * 1.5, foot + v(0.004, 3.0, 0.0), foot + Vec3::Y * 3.35], 0.057, steel, iron);
+    for y in [0.12, 0.62] {
+        s.pipe(&[foot + Vec3::Y * (3.25 - (0.62 - y) * 0.9), middle - hoop.out * 0.03 + Vec3::Y * (y - 0.35)], 0.03, steel, iron);
+    }
+    // Twelve loops of cord, knotted crosswise, narrower further down.
+    let knot = |row: usize, k: f32| {
+        let (y, r) = [(0.012, 0.228), (0.10, 0.212), (0.19, 0.188), (0.28, 0.172), (0.36, 0.168), (0.43, 0.176)][row];
+        let a = (k + if row % 2 == 1 { 0.5 } else { 0.0 }) / 12.0 * TAU;
+        let own = v(noise(v(k, row as f32, 1.0)) - 0.5, noise(v(k, row as f32, 5.0)) - 0.5, noise(v(k, row as f32, 9.0)) - 0.5) * 0.016;
+        hoop.rim - Vec3::Y * y + (side * a.sin() + hoop.out * a.cos()) * r + if row > 0 { own } else { Vec3::ZERO }
+    };
+    for k in 0..12 {
+        for row in 0..5 {
+            for step in [0.0, 1.0] {
+                let shift = if row % 2 == 0 { -step } else { step };
+                let (a, b) = (knot(row, k as f32), knot(row + 1, (k as f32 + shift).rem_euclid(12.0)));
+                let sag = a.lerp(b, 0.5) + (hoop.rim.with_y(a.y) - a) * 0.02 - Vec3::Y * 0.004;
+                s.pipe(&[a, a.lerp(sag, 0.6), sag, sag.lerp(b, 0.4), b], 0.0028, v(0.60, 0.58, 0.53), matt(0.9));
+            }
+        }
+    }
 }
