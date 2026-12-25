@@ -320,7 +320,7 @@ struct World<'a> {
     /// From the rest pose to the head as it stands.
     turn: Mat3,
     top: Vec3,
-    scalp: Vec3,
+    scalp: Option<&'a crate::scalp_hair::HairPaint>,
     lights: Vec<(Softbox, Vec3, Vec3, Vec3, f32)>,
     camera: Camera,
 }
@@ -471,7 +471,14 @@ impl World<'_> {
             let clear = SkinLook { freckles: 0.0, ..self.look };
             a = a.lerp(skin_albedo(at, &c.region(), &clear), 0.3);
         }
-        a.lerp(self.scalp, 0.7 * c.cover)
+        match self.scalp {
+            // Film grain hides single specks between hairs.
+            Some(hair) if c.head > 0.99 => {
+                let (colour, hidden) = hair.at(c.rest, 0.05);
+                a.lerp(colour, hidden)
+            }
+            _ => a,
+        }
     }
 
     /// Follows light that entered the skin at `p` until it comes out: the
@@ -982,7 +989,7 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
         creases: s.creases.as_ref(),
         turn: s.turn,
         top: s.top.unwrap_or(Vec3::splat(0.5)),
-        scalp: (s.params.hair_colour * 0.5).lerp(Vec3::new(0.06, 0.042, 0.034), 0.6),
+        scalp: s.hair_paint.as_ref(),
         lights,
         camera: Camera { eye: camera.eye - middle, ..camera },
         corners,
