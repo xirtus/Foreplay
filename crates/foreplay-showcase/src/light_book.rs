@@ -48,7 +48,7 @@ fn path() -> Option<PathBuf> {
 pub(crate) fn open() {
     let Some(path) = path() else { return };
     let of = file::read(&path).and_then(|b| from_bytes(&b)).unwrap_or_default();
-    eprintln!("[light] {} shapes known from {}", of.len(), path.display());
+    crate::load_log::note(&format!("[light] {} shapes known from {}", of.len(), path.display()));
     if let Ok(mut p) = PAGES.lock() {
         *p = Some(Pages { of, new: 0 });
     }
@@ -63,7 +63,7 @@ pub(crate) fn save() {
     pages.new = 0;
     let Some(path) = path() else { return };
     if let Err(e) = file::write(&path, NAME, &to_bytes(&pages.of)) {
-        eprintln!("[light] not kept: {e}");
+        crate::load_log::note(&format!("[light] not kept: {e}"));
     }
 }
 

@@ -771,6 +771,7 @@
       "cast::Cast::feels",
       "inner::Feels",
       "living::World::feels",
+      "living::World::made_up",
       "living::web::Web",
       "living::World::inhabit",
       "play::Play",
@@ -1829,6 +1830,7 @@
       "crates/foreplay-showcase/src/render.rs",
       "crates/foreplay-showcase/src/gpu_skin.rs",
       "crates/foreplay-showcase/src/gpu_timer.rs",
+      "crates/foreplay-showcase/src/load_log.rs",
       "crates/foreplay-showcase/src/visbuf.rs",
       "crates/foreplay-showcase/src/visbuf_cook.rs",
       "crates/foreplay-showcase/src/shaders"
@@ -2021,6 +2023,42 @@
     ],
     "repo": "",
     "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. In the island game the player wears it (persona-people plugin): GameSkin settles it on a worker thread and skin.wgsl draws folds, sweat, flush, goosebumps and veins; stills with the foreplay-showcase example skin_stills."
+  },
+  {
+    "id": "makeup",
+    "name": "Makeup: twenty styles, and who wears them",
+    "category": "character",
+    "summary": "Makeup as layers of pigment on any face: base, contour, blush, eyeshadow, winged liner, mascara, false lashes, brows, lipstick and gloss. Twenty named styles from barely there to goth, in shades that suit the skin, that wear off over a day and settle into the lines of old skin. Eris says which style each person has on and why (work, a date, a party, a hard night), in the shares real surveys report.",
+    "status": "experimental",
+    "crate": "foreplay-persona",
+    "paths": [
+      "crates/foreplay-persona/src/makeup",
+      "crates/foreplay-eris/src/living/makeup.rs"
+    ],
+    "entry": [
+      "makeup::Style",
+      "makeup::Makeup",
+      "makeup::STYLES"
+    ],
+    "used_by": [
+      "crates/foreplay-face-studio"
+    ],
+    "controls": {},
+    "depends": [
+      "persona",
+      "eris"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "people"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/people/makeup.md"
+    ],
+    "repo": "xirtus/Foreplay",
+    "notes": "One style on one person: example persona_face_portrait --cast Selene --makeup Smoky. A town's week: cargo run --release -p foreplay-eris --example makeup. face.makeup = Style::named(m.style).unwrap().on(face.melanin), with m from World::made_up(id, man)."
   },
   {
     "id": "mass-city",
@@ -2609,7 +2647,7 @@
     "id": "persona",
     "name": "Persona digital humans",
     "category": "character",
-    "summary": "Our MetaHuman alternative. Two lines in one crate: Super Persona (authored Tina groom with LOD and scalp underlay, DNA v2.8 rig, Player portable_persona, Persona Studio) and procedural Persona (MHR learned body shape space, faces with sculpt sliders, eyes, teeth and mouth, scalp hair, 4K skin bakes, foot and hand anatomy under the skin).",
+    "summary": "Our MetaHuman alternative. Two lines in one crate: Super Persona (authored Tina groom with LOD and scalp underlay, DNA v2.8 rig, Player portable_persona, Persona Studio) and procedural Persona (MHR learned body shape space, faces with sculpt sliders, eyes, teeth and mouth, scalp hair that never shows a bald spot (HairPaint, tests/no_bald_spots.rs), 4K skin bakes, foot and hand anatomy under the skin).",
     "status": "experimental",
     "crate": "foreplay-persona",
     "paths": [

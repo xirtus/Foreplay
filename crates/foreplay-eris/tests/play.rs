@@ -9,6 +9,7 @@ const DT: f32 = 1.0 / 30.0;
 const SEA: Around = Around {
     deep: true,
     roof: Some(6.0),
+    pace: 0.5,
     fear: 0.0,
 };
 
