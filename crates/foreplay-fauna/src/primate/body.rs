@@ -589,6 +589,8 @@ pub struct Shape {
     pub long: [f32; 4],
     pub thick: [f32; 4],
     pub neck: f32,
+    /// The throat under the chin, beside the rest of the neck.
+    pub throat: f32,
     /// Palm: length and width; fingers: length, thickness; the thumb's length.
     pub hand: [f32; 5],
     pub foot: [f32; 5],
@@ -603,11 +605,12 @@ impl Shape {
         head: &super::head::GORILLA,
         skull: 1.0,
         trunk: 820.0,
-        wide: 1.0,
+        wide: 1.07,
         deep: 1.0,
         long: [420.0, 350.0, 365.0, 300.0],
-        thick: [1.08, 1.12, 1.16, 1.12],
-        neck: 1.0,
+        thick: [1.24, 1.26, 1.20, 1.14],
+        neck: 1.05,
+        throat: 0.74,
         hand: [1.0; 5],
         foot: [1.0; 5],
         tail: None,
@@ -650,7 +653,8 @@ impl Shape {
             .iter()
             .map(|f| match *f {
                 Flesh::Limb { on, at, thick, soft } => {
-                    let neck = if on[1] == Skull { self.neck } else { self.girth(on[0]) };
+                    let throat = if at[0][2] > 100.0 { self.throat } else { 1.0 };
+                    let neck = if on[1] == Skull { self.neck * throat } else { self.girth(on[0]) };
                     Flesh::Limb { on, at: [self.at(on[0], at[0]), self.at(on[1], at[1])], thick: [thick[0] * neck, thick[1] * self.girth(on[1])], soft: soft * self.girth(on[1]) }
                 }
                 Flesh::Egg { on, at, size, turn, soft } => Flesh::Egg { on, at: self.at(on, at), size: self.at(on, size), turn, soft: soft * self.girth(on) },
@@ -691,6 +695,7 @@ impl Shape {
         long: [305.0, 285.0, 298.0, 248.0],
         thick: [0.64, 0.68, 0.72, 0.74],
         neck: 0.58,
+        throat: 1.0,
         hand: [0.98, 0.76, 1.12, 0.76, 0.95],
         foot: [0.84, 0.78, 0.95, 0.80, 0.90],
         tail: None,
@@ -708,6 +713,7 @@ impl Shape {
         long: [365.0, 370.0, 272.0, 245.0],
         thick: [0.72, 0.76, 0.70, 0.72],
         neck: 0.78,
+        throat: 1.0,
         hand: [1.08, 0.82, 1.38, 0.80, 0.75],
         foot: [0.95, 0.76, 1.75, 0.84, 0.62],
         tail: None,
@@ -724,6 +730,7 @@ impl Shape {
         long: [228.0, 262.0, 205.0, 180.0],
         thick: [0.24, 0.24, 0.28, 0.25],
         neck: 0.28,
+        throat: 1.0,
         hand: [0.62, 0.30, 0.98, 0.34, 0.95],
         foot: [0.50, 0.32, 0.85, 0.35, 0.95],
         tail: None,
@@ -741,6 +748,7 @@ impl Shape {
         long: [240.0, 255.0, 255.0, 235.0],
         thick: [0.50, 0.50, 0.59, 0.52],
         neck: 0.50,
+        throat: 1.0,
         hand: [0.66, 0.50, 0.62, 0.52, 0.65],
         foot: [0.66, 0.50, 0.85, 0.52, 0.70],
         tail: Some([85.0, 14.0, 8.0]),
@@ -757,6 +765,7 @@ impl Shape {
         long: [168.0, 170.0, 190.0, 172.0],
         thick: [0.36, 0.36, 0.48, 0.39],
         neck: 0.36,
+        throat: 1.0,
         hand: [0.45, 0.38, 0.50, 0.38, 0.55],
         foot: [0.50, 0.38, 0.75, 0.38, 0.60],
         tail: Some([85.0, 10.0, 6.0]),
@@ -773,6 +782,7 @@ impl Shape {
         long: [108.0, 108.0, 136.0, 130.0],
         thick: [0.23, 0.23, 0.33, 0.27],
         neck: 0.29,
+        throat: 1.0,
         hand: [0.31, 0.26, 0.44, 0.25, 0.50],
         foot: [0.38, 0.26, 0.62, 0.26, 0.55],
         tail: Some([450.0, 15.0, 8.0]),
