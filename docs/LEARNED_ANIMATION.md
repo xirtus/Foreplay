@@ -322,6 +322,50 @@ cargo test --release -p foreplay-people --lib playing -- --nocapture
 cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 4.2 400 500 12
 ```
 
+### Soccer (`soccer.rs`, `strides.rs`)
+
+`strides::Legs` plans footsteps: every step has a place and a moment before the foot leaves the
+ground, so a foot can be asked to pass through a ball on its way (`Act`) and still come down where
+the next step needs it. `soccer::Footballer` runs on them. Say what is wanted (`Want::Run`,
+`Dribble`, `Take`, `Pass`, `Shoot`) and step it with the ball (`Ball::of(Make::SOCCER, ..)`) and the
+goals. The ball is only ever moved by the foot that meets it, the ground, the posts and the net;
+inside, instep, outside and toe are chosen by which is easiest. `Kickabout` is a few friends with one
+ball and a goal or two.
+
+### Hacky sack (`footbag.rs`)
+
+`footbag::Hacker` sees where the bag will come down and which kick reaches it there: inside, outside,
+toes or knee. It can stall it on the toes, pick it up and toss it in. `Circle` keeps one bag going
+among friends, better the better they are, and somebody picks it up when it falls.
+
+### Ice skating and hockey (`ice.rs`, `hockey.rs`)
+
+A blade glides only along itself; feet leave the ice to be set down elsewhere, or scrape sideways in a
+stop. Strides, crossovers in curves and hockey stops follow from the velocity that is wished for.
+`hockey::Skater` plays on them with a stick in both hands: `Want::Skate`, `Take`, `Carry` (taps the
+puck to and fro), `Pass`, `Shoot` and `Slap`. The puck (`Make::PUCK`) slides, and moves only when
+blade, boards, posts or net touch it. `Shinny` is a small game on a pond (`Rink`).
+
+On real people use `foreplay_people::playing::Athlete` for all three: `pose` follows the body,
+`pose_on_ice` also closes the fingers round the stick (`Stick::frame` and `Edge::frame` say where the
+stick and the steel under the boots are). Boots are `closet::SKATES`; the models of balls, sticks,
+steel, goals and ice are in `foreplay-showcase`, `play/sports.rs`.
+
+```rust
+use foreplay_motion::{ball::{Ball, Make}, duo::Build, hockey::{Icing, Skater, Want}};
+let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 0.9, 1);
+let mut puck = Ball::of(Make::PUCK, Vec3::new(0.0, Make::PUCK_HIGH, 2.0));
+let mut now = Icing::default();
+let want = if me.has() { Want::Shoot(Vec3::new(0.5, 0.8, 12.0)) } else { Want::Take };
+me.step(1.0 / 60.0, want, &mut puck, true, &[], &mut now); // now.body, now.stick, now.edges
+```
+
+```
+cargo test --release -p foreplay-motion --lib hockey -- --nocapture   # also soccer, footbag, ice
+cargo run --release -p foreplay-motion --example play_sheet -- shinny 10 > frames.txt
+cargo run --release -p foreplay-showcase --features outdoors --example sports_stills -- OUT.ppm wrist 2.4 400 500 12
+```
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the

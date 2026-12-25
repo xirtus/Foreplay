@@ -45,6 +45,16 @@ foreplay-tryst = { path = "../foreplay-tryst" }
 tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }
 iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
+foreplay-flora = { path = "../foreplay-flora", optional = true }
+
+[features]
+# Trees and grass round the photographs of `examples/sports_stills.rs`; needs
+# libudev on Linux, as Flora's viewer does.
+outdoors = ["dep:foreplay-flora"]
+
+[[example]]
+name = "sports_stills"
+required-features = ["outdoors"]
 
 [lints]
 workspace = true

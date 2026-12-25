@@ -1,0 +1,544 @@
+//! Photographs of the cast playing soccer, hacky sack and ice hockey: nothing
+//! is posed, they play by themselves until the moment asked for.
+//!
+//! `sports_stills OUT.ppm SCENE SECONDS W H RAYS DEGREES HEIGHT FIELD EYE BACK CLOTH FRAMES`;
+//! scenes are `dribble`, `shot`, `hacky`, `skate`, `wrist`, `slap` and
+//! `shinny`. With 0 rays it prints what happens when; with more than one frame
+//! it writes `OUT` with a number for each thirtieth of a second.
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use foreplay_flora::{grass, grow, species};
+use foreplay_motion::ball::{Ball, Goal, Make, Touch};
+use foreplay_motion::footbag::Circle;
+use foreplay_motion::hockey::{self, Icing, Rink, Shinny, Skater};
+use foreplay_motion::soccer::{Footballer, Playing, Want};
+use foreplay_people::PoseSpec;
+use foreplay_people::playing::Athlete;
+use foreplay_showcase::play::people::GamePerson;
+use foreplay_showcase::play::sports;
+use foreplay_showcase::play::things::rough;
+use std::f32::consts::{PI, TAU};
+
+#[path = "common/photo.rs"]
+mod photo;
+#[path = "common/set.rs"]
+mod set;
+#[path = "common/wear.rs"]
+mod wear;
+use photo::{Camera, Scene, Stuff, noise};
+use set::*;
+use wear::Clothes;
+
+const DT: f32 = 1.0 / 60.0;
+/// Seconds that clothes have to fall into the folds of a movement.
+const SETTLE: f32 = 1.2;
+
+type Dye = Option<[f32; 3]>;
+
+/// A name, what they wear with its dyes, and their shoes.
+type Look = (&'static str, &'static [(&'static str, Dye)], &'static str);
+
+const LAWN: [Look; 4] = [
+    ("Mateo", &[("jeans", Some([0.050, 0.085, 0.165])), ("t-shirt", Some([0.34, 0.075, 0.045]))], "court sneakers"),
+    ("Imani", &[("jeans", Some([0.050, 0.085, 0.165])), ("sweatshirt", Some([0.42, 0.29, 0.05]))], "canvas high tops"),
+    ("Kenji", &[("cords", None), ("boxy t-shirt", Some([0.050, 0.105, 0.115]))], "skate shoes"),
+    ("Signe", &[("jeans", Some([0.050, 0.085, 0.165])), ("hoodie", None)], "court sneakers"),
+];
+const FIELD: [Look; 1] = [("Tunde", &[("shorts", Some([0.012, 0.016, 0.035])), ("t-shirt", Some([0.40, 0.030, 0.028]))], "runners")];
+const POND: [Look; 4] = [
+    ("Mateo", &[("jeans", Some([0.050, 0.085, 0.165])), ("fisherman sweater", Some([0.34, 0.030, 0.028]))], "hockey skates"),
+    ("Signe", &[("jeans", Some([0.050, 0.085, 0.165])), ("fisherman sweater", None)], "hockey skates"),
+    ("Kenji", &[("cords", None), ("hoodie", Some([0.018, 0.040, 0.075]))], "hockey skates"),
+    ("Imani", &[("jeans", Some([0.050, 0.085, 0.165])), ("fisherman sweater", Some([0.030, 0.085, 0.075]))], "hockey skates"),
+];
+
+struct Who {
+    one: GamePerson,
+    me: Athlete,
+    look: Look,
+    clothes: Option<Clothes>,
+    pose: PoseSpec,
+}
+
+enum Play {
+    Soccer { me: Footballer, now: Playing, ball: Ball, goal: Goal, shoots: bool, done: bool },
+    Hacky(Circle),
+    Ice { me: Skater, now: Icing, puck: Ball, goal: Goal, what: String, done: bool },
+    Shinny(Shinny),
+}
+
+impl Play {
+    fn new(scene: &str, all: &[Who]) -> Self {
+        let build = |k: usize| all[k].me.build().clone();
+        match scene {
+            "dribble" | "shot" => Self::Soccer {
+                me: Footballer::new(build(0), Vec3::ZERO, 0.0, 0.95, 1),
+                now: Playing::default(),
+                ball: Ball::of(Make::SOCCER, v(0.1, 0.11, 2.0)),
+                goal: Goal::small(v(1.0, 0.0, 17.0), PI),
+                shoots: scene == "shot",
+                done: false,
+            },
+            "hacky" => Self::Hacky(Circle::new((0..all.len()).map(|k| (build(k), 0.95)).collect(), Vec3::ZERO, 2)),
+            "shinny" => {
+                let rink = Rink { middle: Vec3::ZERO, half: Vec2::new(8.0, 14.0), corner: 4.0 };
+                let goals = vec![Goal::hockey(Vec3::Z * 11.0, PI), Goal::hockey(Vec3::NEG_Z * 11.0, 0.0)];
+                let players = (0..all.len()).map(|k| Skater::new(build(k), v(k as f32 * 2.0 - 3.0, 0.0, 0.0), 0.0, 0.8, k as u32)).collect();
+                Self::Shinny(Shinny::new(players, Ball::of(Make::PUCK, v(0.0, Make::PUCK_HIGH, 3.0)), goals, rink, 5))
+            }
+            _ => Self::Ice {
+                me: Skater::new(build(0), v(0.0, 0.0, -6.0), 0.0, 1.0, 1),
+                now: Icing::default(),
+                puck: Ball::of(Make::PUCK, v(-0.2, Make::PUCK_HIGH, -4.2)),
+                goal: Goal::hockey(Vec3::Z * 9.0, PI),
+                what: scene.into(),
+                done: false,
+            },
+        }
+    }
+
+    /// A line on what happened.
+    fn step(&mut self, t: f32) -> String {
+        match self {
+            Self::Soccer { me, now, ball, goal, shoots, done } => {
+                let want = match t {
+                    _ if *done => Want::Watch,
+                    t if *shoots && t > 1.6 => Want::Shoot(goal.mouth(0.55, 0.62)),
+                    _ => Want::Dribble(Quat::from_rotation_y(0.7 * (t * 0.8).sin()) * Vec3::Z * 3.0),
+                };
+                let touch = me.step(DT, want, ball, true, &[*goal], now);
+                *done |= now.kicked;
+                format!("at {:.1} ball {:.2} {}{}", me.place().0, ball.at, if now.kicked { "KICK" } else if now.touched.is_some() { "touch" } else { "" }, if touch.contains(Touch::GOAL) { "GOAL" } else { "" })
+            }
+            Self::Hacky(c) => {
+                let was = c.rally;
+                c.step(DT);
+                format!("bag {:.2} {} {:?} {}", c.bag.at, c.turn, c.players[c.turn].last, if c.rally > was { "KICK" } else { "" })
+            }
+            Self::Ice { me, now, puck, goal, what, done } => {
+                let to = goal.mouth(0.6, 0.6);
+                let want = match what.as_str() {
+                    _ if *done => hockey::Want::Watch,
+                    _ if !me.has() && !me.busy() => hockey::Want::Take,
+                    "skate" => hockey::Want::Carry(Quat::from_rotation_y(1.2 * (t * 0.7).sin()) * Vec3::Z * 4.0),
+                    _ if t < 1.5 => hockey::Want::Carry(Vec3::Z * 3.4),
+                    "slap" => hockey::Want::Slap(to),
+                    _ => hockey::Want::Shoot(to),
+                };
+                let touch = me.step(DT, want, puck, true, &[*goal], now);
+                *done |= now.sent;
+                format!("at {:.1} puck {:.2} {}{}", me.place().0, puck.at, if now.sent { "SENT" } else if now.touched { "touch" } else { "" }, if touch.contains(Touch::GOAL) { "GOAL" } else { "" })
+            }
+            Self::Shinny(g) => {
+                let touch = g.step(DT);
+                format!("puck {:.1} {} {:?} {}{}", g.puck.at, g.turn, g.plan(), if g.now.iter().any(|n| n.sent) { "SENT" } else { "" }, if touch.contains(Touch::GOAL) { "GOAL" } else { "" })
+            }
+        }
+    }
+
+    fn pose(&self, k: usize, me: &mut Athlete) -> PoseSpec {
+        match self {
+            Self::Soccer { now, .. } => me.pose(&now.body, now.fingers),
+            Self::Hacky(c) => me.pose(&c.now[k].body, c.now[k].fingers),
+            Self::Ice { now, .. } => me.pose_on_ice(now),
+            Self::Shinny(g) => me.pose_on_ice(&g.now[k]),
+        }
+    }
+
+    fn icing(&self, k: usize) -> Option<(&Icing, usize)> {
+        match self {
+            Self::Ice { now, me, .. } => Some((now, me.low)),
+            Self::Shinny(g) => Some((&g.now[k], g.players[k].low)),
+            _ => None,
+        }
+    }
+
+    /// Where to look: at one of them, or at the middle of all.
+    fn heart(&self, focus: Option<usize>) -> Vec3 {
+        match self {
+            Self::Soccer { me, .. } => me.place().0,
+            Self::Hacky(c) => focus.map_or(c.middle, |k| c.players[k].place().0),
+            Self::Ice { me, .. } => me.place().0,
+            Self::Shinny(g) => focus.map_or(g.puck.at.with_y(0.0), |k| g.players[k].place().0),
+        }
+    }
+
+    fn goals(&self) -> Vec<Goal> {
+        match self {
+            Self::Soccer { goal, .. } | Self::Ice { goal, .. } => vec![*goal],
+            Self::Shinny(g) => g.goals.clone(),
+            Self::Hacky(_) => vec![],
+        }
+    }
+
+    fn ball(&self) -> &Ball {
+        match self {
+            Self::Soccer { ball, .. } => ball,
+            Self::Hacky(c) => &c.bag,
+            Self::Ice { puck, .. } => puck,
+            Self::Shinny(g) => &g.puck,
+        }
+    }
+}
+
+/// Trees of the forest crate, as they stand round a clearing; `bare` ones have
+/// lost their leaves.
+fn trees(s: &mut Set, at: &[(Vec3, usize, f32)], bare: bool) {
+    let kinds = if bare { [species::SPRUCE, species::BIRCH, species::SPRUCE] } else { [species::MAPLE, species::BIRCH, species::OAK] };
+    let grown: Vec<_> = kinds.iter().enumerate().map(|(i, sp)| grow::grow(sp, 31 + i as u64)).collect();
+    for (n, (place, kind, size)) in at.iter().enumerate() {
+        let (m, sp) = (&grown[kind % 3], &kinds[kind % 3]);
+        let turn = Quat::from_rotation_y(n as f32 * 2.4);
+        let put = |p: [f32; 3]| *place + turn * Vec3::from(p) * *size;
+        let first = m.bark_counts[1] as usize;
+        let normal = |o: u32| {
+            let f = |x: u32| f32::from(x as u16 as i16) / 32767.0;
+            let (x, z) = (f(o), f(o >> 16));
+            let y = 1.0 - x.abs() - z.abs();
+            let q = if y < 0.0 { v((1.0 - z.abs()) * x.signum(), y, (1.0 - x.abs()) * z.signum()) } else { v(x, y, z) };
+            turn * q.normalize_or(Vec3::Y)
+        };
+        let p: Vec<Vec3> = m.bark.iter().map(|b| put(b.pos)).collect();
+        let nn: Vec<Vec3> = m.bark.iter().map(|b| normal(b.normal)).collect();
+        let birch = sp.name == "birch";
+        let c: Vec<Vec3> = p
+            .iter()
+            .map(|q| {
+                let dark = if birch { rough(*q * v(2.0, 9.0, 2.0)) > 0.22 } else { false };
+                let base = Vec3::from(sp.bark) * (0.6 + 0.8 * noise(*q * v(18.0, 4.0, 18.0)));
+                if dark { base * 0.25 } else { base }
+            })
+            .collect();
+        s.scene.add(&p, &nn, &c, m.bark_index[..first].chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |_| Stuff::Solid { rough: 0.9, coat: 0.2 });
+        if bare && !sp.evergreen {
+            continue;
+        }
+        let (mut lp, mut ln, mut lc, mut lt) = (vec![], vec![], vec![], vec![]);
+        for (i, l) in m.leaves.iter().enumerate() {
+            let n = normal(l.normal);
+            let along = normal(l.axis);
+            let side = along.cross(n).normalize_or(Vec3::X);
+            let long = l.size * *size;
+            let at = put(l.pos);
+            let own = noise(at * 7.0 + i as f32 * 0.37);
+            let wide = long * sp.leaf_aspect * if sp.evergreen { 0.34 } else { 0.5 };
+            let green = Vec3::from(if bare { sp.leaf_summer } else { sp.leaf_autumn.map(|c| c * 0.9) });
+            let green = if bare { green } else { green.lerp(sp.leaf_summer.into(), (1.4 * noise(at * 0.5)).min(1.0)) };
+            // Snow lies on what looks up.
+            let snow = if bare { ((n.y.abs() - 0.35) * 1.3 + rough(at * 1.7) * 0.8).clamp(0.0, 1.0) } else { 0.0 };
+            let c = (green * (0.55 + 0.9 * own)).lerp(v(0.74, 0.78, 0.83), snow);
+            let b = lp.len() as u32;
+            lp.extend([at, at + along * long * 0.45 + side * wide, at + along * long, at + along * long * 0.45 - side * wide]);
+            let up = if n.y < 0.0 { -n } else { n };
+            ln.extend([up; 4]);
+            lc.extend([c; 4]);
+            lt.extend([[b, b + 1, b + 2], [b, b + 2, b + 3]]);
+        }
+        s.scene.add(&lp, &ln, &lc, lt.into_iter(), |_| Stuff::Solid { rough: 0.7, coat: 0.3 });
+    }
+}
+
+/// How the ground lies: a lawn is never level.
+fn lawn(p: Vec3) -> f32 {
+    let far = (p.length() - 9.0).max(0.0);
+    0.007 * rough(p * 1.1) + 0.012 * (rough(p * 0.31 + 3.0) - 0.1) + 0.020 * far * noise(p * 0.07)
+}
+
+/// A worn lawn round `near`: real tufts, thinner where feet have been, with
+/// earth between and leaves on it.
+fn grass_round(s: &mut Set, near: Vec3, eye: Vec3) {
+    let n = 1100usize;
+    let all: Vec<(Vec3, Vec3)> = (0..n * n)
+        .map(|i| {
+            // Closer together where the picture is.
+            let f = |k: usize| {
+                let u = k as f32 / (n - 1) as f32 * 2.0 - 1.0;
+                u * 5.0 + u.powi(5) * 55.0
+            };
+            let p = v(near.x + f(i % n), 0.0, near.z + f(i / n));
+            let soil = v(0.060, 0.042, 0.026) * (0.6 + 0.8 * noise(p * 24.0));
+            let moss = v(0.050, 0.085, 0.020) * (0.6 + 0.8 * noise(p * 11.0));
+            let c = soil.lerp(moss, (0.45 + 0.5 * rough(p * 0.9) + 0.04 * p.distance(near)).clamp(0.0, 0.92));
+            (p + Vec3::Y * (lawn(p) - 0.012 + 0.006 * noise(p * 40.0)), c)
+        })
+        .collect();
+    s.painted(n, n, false, &all, Stuff::Solid { rough: 0.95, coat: 0.15 });
+    let tufts: Vec<(grass::GrassMesh, grass::GrassMesh)> = (0..7)
+        .map(|k| {
+            let shape = grass::GrassShape { count: 0.8, length: 0.30 + 0.05 * (k % 3) as f32, width: 1.25, bend: 0.8, spread: 1.5 };
+            let sort = if k % 3 == 0 { grass::GrassSpecies::RedFescue } else { grass::GrassSpecies::KentuckyBluegrass };
+            let p = grass::GrassPatch::grow_shaped(sort, 40 + k, shape);
+            let pose = grass::GrassPose { wind_mps: v(1.2, 0.0, 0.5), time_s: k as f32, senescence: 0.10 + 0.05 * k as f32, ..Default::default() };
+            (p.mesh(grass::GrassLod::Middle, pose), p.mesh(grass::GrassLod::Far, pose))
+        })
+        .collect();
+    let mut dice = 1u32;
+    let mut roll = || {
+        dice = dice.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+        ((dice >> 12) ^ dice) as u16 as f32 / 65535.0
+    };
+    let look = (near - eye).with_y(0.0).normalize_or(Vec3::Z);
+    for i in 0..52_000 {
+        // Most of them close by.
+        let far = 0.05 + 15.0 * roll().powf(1.25);
+        let a = roll() * TAU;
+        let p = near + v(a.sin(), 0.0, a.cos()) * far;
+        let from = p - eye.with_y(0.0);
+        if from.dot(look) < 0.4 || (from.normalize_or(look).dot(look) < 0.80) {
+            continue;
+        }
+        let bald = 0.62 + 0.30 * rough(p * 0.9) + 0.35 * rough(p * 3.7);
+        if roll() > bald + 0.05 * far {
+            continue;
+        }
+        let (near_by, far_off) = &tufts[(roll() * 6.99) as usize];
+        let m = if from.length() < 5.5 { near_by } else { far_off };
+        let turn = Quat::from_rotation_y(roll() * TAU);
+        let size = 0.75 + 0.5 * roll();
+        let ground = p + Vec3::Y * (lawn(p) - 0.010);
+        let at: Vec<Vec3> = m.vertices.iter().map(|q| ground + turn * Vec3::from(q.position) * size).collect();
+        let n: Vec<Vec3> = m.vertices.iter().map(|q| turn * Vec3::from(q.normal)).collect();
+        let tone = 0.75 + 0.5 * noise(p * 0.8);
+        let c: Vec<Vec3> = m.vertices.iter().map(|q| Vec3::from(q.color) * tone).collect();
+        s.scene.add(&at, &n, &c, m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |_| Stuff::Solid { rough: 0.55, coat: 0.5 });
+    }
+    // Leaves that have come down.
+    for i in 0..260 {
+        let (a, far) = (roll() * TAU, 0.4 + 9.0 * roll().sqrt());
+        let p = near + v(a.sin(), 0.0, a.cos()) * far;
+        let turn = Quat::from_rotation_y(roll() * TAU) * Quat::from_rotation_x(0.5 * (roll() - 0.5));
+        let long = 0.035 + 0.035 * roll();
+        let c = [v(0.42, 0.17, 0.03), v(0.35, 0.07, 0.02), v(0.46, 0.30, 0.05), v(0.20, 0.10, 0.04)][i % 4] * (0.7 + 0.5 * roll());
+        let ground = p + Vec3::Y * (lawn(p) + 0.030 + 0.02 * roll());
+        s.sheet(9, 7, false, c, Stuff::Solid { rough: 0.6, coat: 0.5 }, |r, k| {
+            let (u, w) = (r as f32 / 8.0, k as f32 / 6.0 * 2.0 - 1.0);
+            let wide = 0.42 * long * (u * PI).sin().max(0.02).powf(0.7) * (1.0 + 0.22 * (u * 21.0).sin());
+            ground + turn * v(w * wide, 0.25 * wide * w * w + 0.10 * long * (u * 3.0).sin(), (u - 0.5) * long)
+        });
+    }
+}
+
+/// The bank round a pond: snow shovelled to its edge, higher and lower.
+fn bank(p: Vec3, rink: &Rink) -> f32 {
+    let out = -rink.inside(p).0;
+    let lumps = 0.35 * rough(p * 0.7) + 0.10 * rough(p * 3.1) + 0.025 * rough(p * 13.0);
+    let ridge = 0.42 * (-((out - 0.95) / 0.62).powi(2)).exp() * (1.0 + 1.2 * lumps);
+    let land = 0.9 * ((out - 1.2) / 14.0).max(0.0).powf(1.15) + 0.35 * lumps * ((out - 0.4) / 2.0).clamp(0.0, 1.0);
+    let foot = ((out + 0.10 + 0.20 * lumps) / 0.35).clamp(0.0, 1.0);
+    -0.03 + (0.05 + ridge + land + 0.012 * noise(p * 55.0)) * foot * foot * (3.0 - 2.0 * foot)
+}
+
+fn pond(s: &mut Set, rink: &Rink, near: Vec3) {
+    let inside = |p: Vec3| rink.inside(p).0;
+    // Fine where the picture is, coarse further out.
+    let half = Vec2::splat(3.2);
+    let (lo, hi) = (Vec2::new(near.x, near.z) - half, Vec2::new(near.x, near.z) + half);
+    sports::ice(s, lo, hi, 0.004, inside);
+    let all = rink.half + 0.6;
+    let mid = Vec2::new(rink.middle.x, rink.middle.z);
+    let (a, b) = (mid - all, mid + all);
+    let e = 0.004;
+    for (l, h) in [(a, Vec2::new(b.x, lo.y + e)), (Vec2::new(a.x, hi.y - e), b), (Vec2::new(a.x, lo.y), Vec2::new(lo.x + e, hi.y)), (Vec2::new(hi.x - e, lo.y), Vec2::new(b.x, hi.y))] {
+        let (l, h) = (l.max(a), h.min(b));
+        if h.x - l.x > 0.05 && h.y - l.y > 0.05 {
+            sports::ice(s, l, h, 0.016, inside);
+        }
+    }
+    let n = 1500usize;
+    let land: Vec<(Vec3, Vec3)> = (0..n * n)
+        .map(|i| {
+            let f = |k: usize, half: f32| {
+                let u = k as f32 / (n - 1) as f32 * 2.0 - 1.0;
+                u * (half + 4.0) + u.powi(9) * 40.0
+            };
+            let p = v(mid.x + f(i % n, rink.half.x), 0.0, mid.y + f(i / n, rink.half.y));
+            let c = v(0.76, 0.80, 0.86) * (0.93 + 0.07 * noise(p * 9.0));
+            (p.with_y(bank(p, rink)), c)
+        })
+        .collect();
+    s.painted(n, n, false, &land, Stuff::Solid { rough: 0.95, coat: 0.25 });
+    let mut round = vec![];
+    for i in 0..58 {
+        let a = i as f32 / 58.0 * TAU + 0.05 * rough(v(i as f32, 0.0, 0.0));
+        let far = 1.0 + 0.45 * noise(v(i as f32 * 3.3, 1.0, 0.0));
+        let p = v(a.sin() * (rink.half.x + 5.0) * far, 0.0, a.cos() * (rink.half.y + 5.0) * far) + rink.middle;
+        round.push((p.with_y(bank(p, rink) - 0.05), i, 0.24 + 0.22 * noise(v(i as f32 * 5.1, 4.0, 0.0))));
+    }
+    trees(s, &round, true);
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |i: usize, or: &str| args.get(i).cloned().unwrap_or(or.into());
+    let num = |i: usize, or: f32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(or);
+    let scene = arg(2, "shot");
+    let t = num(3, 3.0);
+    let (w, h, rays) = (num(4, 400.0) as usize, num(5, 500.0) as usize, num(6, 0.0) as u32);
+    let frames = num(13, 1.0) as usize;
+    let focus: Option<usize> = std::env::var("WHO").ok().and_then(|x| x.parse().ok());
+    // Quick looks at a movement do without the forest and the lawn, and
+    // without everybody but the one in focus.
+    let plain = std::env::var("PLAIN").is_ok();
+    let looks: &[Look] = match scene.as_str() {
+        "dribble" | "shot" => &FIELD,
+        "hacky" => &LAWN,
+        "shinny" => &POND,
+        _ => &POND[..1],
+    };
+    // Somebody else of them may play alone.
+    let alone = std::env::var("AS").ok().and_then(|x| x.parse::<usize>().ok());
+    let looks = alone.map_or(looks, |k| if looks[0].2 == "hockey skates" { &POND[k..=k] } else { &LAWN[k..=k] });
+    let mut all: Vec<Who> = std::thread::scope(|s| {
+        let made: Vec<_> = looks
+            .iter()
+            .map(|look| {
+                s.spawn(move || {
+                    let one = GamePerson::named_in(look.0, 60_000, |o| *o = o.base_body()).expect("nobody of that name");
+                    let me = Athlete::new(&one.person).expect("joints");
+                    Who { one, me, look: *look, clothes: None, pose: PoseSpec::default() }
+                })
+            })
+            .collect();
+        made.into_iter().map(|m| m.join().unwrap()).collect()
+    });
+    let clock = std::time::Instant::now();
+    let mut play = Play::new(&scene, &all);
+    let last = t + (frames - 1) as f32 / 30.0;
+    let (mut made, mut path) = (0, vec![]);
+    let edge = num(12, 0.02);
+    for i in 0..=(last / DT).round() as usize {
+        let now = i as f32 * DT;
+        let note = play.step(now);
+        if rays == 0 {
+            if i % 12 == 0 || note.contains("SENT") || note.contains("KICK") || note.contains("GOAL") {
+                println!("{now:.2} {note}");
+            }
+            continue;
+        }
+        if now < t - SETTLE {
+            continue;
+        }
+        std::thread::scope(|s| {
+            for (k, who) in all.iter_mut().enumerate() {
+                if plain && focus.is_some_and(|f| f != k) {
+                    continue;
+                }
+                let play = &play;
+                s.spawn(move || {
+                    who.pose = play.pose(k, &mut who.me);
+                    let skin = who.one.person.pose(&who.pose).unwrap();
+                    match &mut who.clothes {
+                        Some(c) => c.step(&skin, DT),
+                        None => who.clothes = Some(Clothes::new(&who.one.person, who.look.1, who.look.2, &who.pose, edge)),
+                    }
+                });
+            }
+        });
+        path.push(play.heart(focus));
+        let due = (t + made as f32 / 30.0) / DT;
+        if made < frames && i as f32 >= due.round() {
+            // The camera is moved by somebody who does not jerk it.
+            let n = path.len().min(40);
+            let heart = path[path.len() - n..].iter().sum::<Vec3>() / n as f32;
+            let ahead = (path[path.len() - 1] - path[path.len() - n]) * 0.5;
+            let look = (heart + ahead).with_y(num(8, 0.95));
+            let way = num(7, 150.0).to_radians();
+            let out = v(way.sin(), 0.0, way.cos());
+            let eye = look + out * num(11, 4.6) + Vec3::Y * num(10, 0.3);
+            eprintln!("moved and dressed {:.1?}", clock.elapsed());
+            let camera = Camera { eye, target: look, fov: num(9, 0.50), lens: 0.010 };
+            let bytes = picture(&play, &mut all, &camera, (w, h, rays), frames == 1, plain);
+            eprintln!("drawn {:.1?}", clock.elapsed());
+            let mut file = format!("P6\n{w} {h}\n255\n").into_bytes();
+            file.extend(bytes);
+            let name = arg(1, "/tmp/sports.ppm");
+            let name = if frames > 1 { name.replace(".ppm", &format!("_{made:03}.ppm")) } else { name };
+            std::fs::write(name, file).unwrap();
+            made += 1;
+        }
+    }
+}
+
+fn picture(play: &Play, all: &mut [Who], camera: &Camera, (w, h, rays): (usize, usize, u32), fine: bool, plain: bool) -> Vec<u8> {
+    let mut s = Set { scene: Scene::default() };
+    let on_ice = play.icing(0).is_some();
+    for (k, who) in all.iter_mut().enumerate() {
+        let mut skin = who.one.person.pose(&who.pose).unwrap();
+        let Some(clothes) = &mut who.clothes else { continue };
+        if fine {
+            clothes.finer(&skin);
+        }
+        let worn = clothes.draw(&who.one.person, &who.pose, &mut skin);
+        let (at, turn) = who.me.skull();
+        who.one.let_hair_fall(turn);
+        s.person(&who.one.draws(&skin, at, turn, Mat4::IDENTITY));
+        for c in &worn {
+            let n = foreplay_drape::trim::normals(&c.at, &c.tris);
+            let dye: Vec<Vec3> = c.at.iter().map(|p| c.colour * (0.90 + 0.20 * noise(*p * 140.0))).collect();
+            let look = Stuff::Solid { rough: c.rough, coat: c.coat };
+            s.scene.add(&c.at, &n, &dye, c.tris.iter().copied(), |_| look);
+        }
+        if let Some((ice, low)) = play.icing(k) {
+            let size = who.me.build().size;
+            let (at, turn) = ice.stick.frame();
+            let first = s.scene_len();
+            sports::stick(&mut s, size, low);
+            s.scene.place(first, at, turn);
+            for e in ice.edges.iter().flatten() {
+                let (at, turn) = e.frame(size);
+                let first = s.scene_len();
+                sports::runner(&mut s, size);
+                s.scene.place(first, at, turn);
+            }
+        }
+    }
+    let ball = play.ball();
+    let first = s.scene_len();
+    match play {
+        Play::Soccer { .. } => sports::soccer_ball(&mut s, 280),
+        Play::Hacky(_) => sports::footbag(&mut s, 160),
+        _ => sports::puck(&mut s),
+    }
+    s.scene.place(first, ball.at, ball.turn);
+    for g in play.goals() {
+        let first = s.scene_len();
+        sports::goal(&mut s, &g, on_ice);
+        let (at, turn) = sports::stands(&g);
+        s.scene.place(first, at, turn);
+    }
+    let near = camera.target.with_y(0.0);
+    let sun;
+    if plain {
+        let c = if on_ice { v(0.35, 0.42, 0.46) } else { v(0.10, 0.15, 0.05) };
+        s.sheet(120, 120, false, c, Stuff::Solid { rough: 0.8, coat: 0.3 }, |r, k| {
+            let p = v(near.x + (k as f32 - 60.0) * 0.2, 0.0, near.z + (r as f32 - 60.0) * 0.2);
+            p.with_y(if on_ice { 0.002 * rough(p) - 0.002 } else { lawn(p) - 0.01 })
+        });
+        s.scene.sky = [v(0.8, 0.85, 0.9), v(0.5, 0.6, 0.8)];
+        sun = v(0.4, 0.9, 0.3);
+    } else if on_ice {
+        let rink = if let Play::Shinny(g) = play { g.rink } else { Rink { middle: Vec3::ZERO, half: Vec2::new(8.0, 14.0), corner: 4.0 } };
+        pond(&mut s, &rink, near);
+        s.scene.sky = [v(0.80, 0.72, 0.66), v(0.30, 0.44, 0.70)];
+        // Low winter sun from the side.
+        sun = Quat::from_rotation_y(-0.95) * (camera.eye - camera.target).with_y(0.0).normalize() + Vec3::Y * 0.42;
+    } else {
+        grass_round(&mut s, near, camera.eye);
+        let round: Vec<_> = (0..26)
+            .map(|i| {
+                let a = i as f32 / 26.0 * TAU;
+                let far = 24.0 + 14.0 * noise(v(i as f32 * 3.7, 0.0, 2.0));
+                let p = near + v(a.sin(), 0.0, a.cos()) * far;
+                (p.with_y(lawn(p) - 0.1), i, 0.40 + 0.30 * noise(v(i as f32 * 1.9, 5.0, 0.0)))
+            })
+            .collect();
+        trees(&mut s, &round, false);
+        s.scene.sky = [v(0.66, 0.74, 0.84), v(0.24, 0.40, 0.72)];
+        sun = Quat::from_rotation_y(-0.9) * (camera.eye - camera.target).with_y(0.0).normalize() + Vec3::Y * 0.75;
+    }
+    let light = if on_ice { v(3.6, 2.9, 2.1) } else { v(5.0, 4.2, 3.2) };
+    s.scene.sun = Some((sun.normalize(), light, 0.02));
+    let clock = std::time::Instant::now();
+    s.scene.ready();
+    eprintln!("{} triangles sorted {:.1?}", s.scene_len(), clock.elapsed());
+    s.scene.photograph(camera, w, h, rays, if on_ice { 0.62 } else { 0.75 })
+}

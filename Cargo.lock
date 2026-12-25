@@ -2814,6 +2814,7 @@ dependencies = [
  "foreplay-crumple",
  "foreplay-drape",
  "foreplay-eris",
+ "foreplay-flora",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",
