@@ -500,6 +500,7 @@ pub static CALIFORNIAN: Kind = Kind {
             sole: vec3(0.170, 0.145, 0.120),
             joint: vec3(0.140, 0.130, 0.125),
             horn: [vec3(0.110, 0.095, 0.080), vec3(0.030, 0.027, 0.025)],
+            blot: (Vec3::ZERO, 0.0),
         },
         tucked: 440.0,
     },
@@ -516,4 +517,5 @@ pub static CALIFORNIAN: Kind = Kind {
     },
     hunt: Hunt::Plunge(9.0),
     draft: 0.24,
+    flipper: None,
 };

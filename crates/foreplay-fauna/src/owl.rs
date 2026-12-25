@@ -862,6 +862,17 @@ pub(crate) fn coated(
     c.sheet(across, rows, &grid, out, [0.85, 0.0], |k| {
         held(false, spot(k).0)
     });
+    feathered(c, l, feathers, dye, held);
+}
+
+/// Only the feathers of a coat.
+pub(crate) fn feathered(
+    c: &mut Clay,
+    l: &Loft,
+    feathers: &[Feather3],
+    dye: impl Fn(&Feather3, f32, Vec3, f32) -> Vec3,
+    held: impl Fn(bool, f32) -> Held,
+) {
     for f in feathers {
         let out = l.out(f.root.x, f.root.y);
         let at = l.at(f.root.x, f.root.y);
