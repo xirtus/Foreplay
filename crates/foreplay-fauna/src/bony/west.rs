@@ -1263,11 +1263,11 @@ pub static PIRANHA: Plan = {
         crisp: 0.80,
         eye: Eye {
             kind: AnimalEye::Piranha,
-            at: AT.at(0.188, 0.048),
-            open: 0.0310,
+            at: AT.at(0.188, 0.050),
+            open: 0.0335,
             bulge: 0.08,
         },
-        nostrils: &[[0.084, 0.092, 0.0058], [0.100, 0.096, 0.0062]],
+        nostrils: &[[0.082, 0.090, 0.0070], [0.100, 0.097, 0.0076]],
         side: line![AT; [0.390, 0.130], [0.500, 0.084], [0.650, 0.056], [0.850, 0.044], [1.040, 0.040]],
         scales: Scales {
             high: 0.0130,
@@ -1393,8 +1393,8 @@ fn piranha(s: &Spot) -> Coat {
     c.colour *= 1.0 + 0.30 * soft_noise(p * 16.0 + 4.0);
     // Scales here and there blaze like glitter.
     let body = smooth(0.0, 0.010, s.cover);
-    let spark = body * smooth(0.90, 0.97, s.own) * smooth(0.25, 0.45, s.up);
-    c = c.over(foil(vec3(0.86, 0.80, 0.62), 0.90), 0.75 * spark);
+    let spark = body * smooth(0.93, 0.99, s.own) * smooth(0.25, 0.45, s.up);
+    c = c.over(foil(vec3(0.66, 0.60, 0.40), 0.80), 0.55 * spark);
     // Fire from the throat along the belly.
     let warm = [
         [0.0, 0.120],
@@ -1405,7 +1405,7 @@ fn piranha(s: &Spot) -> Coat {
         [0.850, -0.150],
     ];
     let fire = smooth(0.035, -0.045, past(&warm, p) + 0.030 * cloud + 0.018 * fine);
-    c = c.over(foil(vec3(0.84, 0.215, 0.014), 0.22), 0.94 * fire);
+    c = c.over(foil(vec3(0.84, 0.270, 0.016), 0.24), 0.94 * fire);
     c = c.over(
         foil(vec3(0.78, 0.090, 0.012), 0.16),
         0.6 * fire * smooth(0.34, 0.10, s.up + 0.06 * fine),
@@ -1415,7 +1415,7 @@ fn piranha(s: &Spot) -> Coat {
     let torn = soft_noise(p * 26.0 + 0.7 * soft_noise(p * 40.0));
     c = c.over(
         foil(
-            vec3(0.44, 0.27, 0.050) * (1.0 + 0.7 * torn),
+            vec3(0.50, 0.33, 0.040) * (1.0 + 0.7 * torn),
             0.34 + 0.25 * torn,
         ),
         0.72 * head * smooth(0.90, 0.60, s.up) * smooth(0.05, 0.14, p.x),
