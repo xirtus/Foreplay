@@ -338,6 +338,15 @@ impl Cover {
         }
     }
 
+    /// Break the snow round a plank's outline, so that it can slide: `much` from 0 to 1, less in some places
+    /// than in others.
+    pub fn loosen(&mut self, land: &impl Land, p: &Plank, much: f32) {
+        for (i, j, share, _) in self.under(p) {
+            let uneven = 0.5 + 0.5 * ((i as f32 * 0.61 + j as f32 * 0.37).sin() * (i as f32 * 0.23 - j as f32 * 0.71).cos());
+            self.edit(land, i, j, |c| c.loose = c.loose.max(share * much * uneven));
+        }
+    }
+
     /// Let loose snow that stands too steep slide, one sweep. Gives back how many tiles still move.
     pub fn settle(&mut self, land: &impl Land) -> usize {
         let list: Vec<(i32, i32)> = self
