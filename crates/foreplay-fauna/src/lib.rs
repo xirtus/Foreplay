@@ -51,6 +51,8 @@ pub mod fur;
 mod gait;
 pub mod garibaldi;
 pub mod gull;
+mod hare;
+mod hare_coat;
 mod hide;
 pub mod honey_bee;
 mod horse;

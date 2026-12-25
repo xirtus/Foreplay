@@ -619,6 +619,19 @@ impl Plan {
                 sink: 0.70,
                 nose: 1.0,
             },
+            // Nearly a ring that shows the whole iris; the corner at the nose
+            // is drawn out a little and lies lower. A thin black rim.
+            (AnimalEye::Hare, _) => Slit {
+                up: 1.00,
+                low: 0.96,
+                ends: [1.12, 1.03],
+                level: 0.10,
+                dark: [0.13, 0.26, 0.16],
+                dive: 0.36,
+                reach: 0.55,
+                sink: 0.70,
+                nose: 1.0,
+            },
             _ => round,
         }
     }

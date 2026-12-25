@@ -49,14 +49,14 @@ pub struct Beast {
 }
 
 impl Beast {
-    pub fn new(plan: &Plan, cell: f32, hairs: usize, near: f32, time: f32, rng: &mut Rng) -> Self {
+    pub fn new(plan: &Plan, cell: f32, hairs: usize, near: f32, time: f32, summer: bool, rng: &mut Rng) -> Self {
         let grown = {
             let mut p = plan.clone();
             p.flesh.retain(|f| f.a.z.min(f.b.z) > near);
             p.grow(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
-        let want = Intent::go(1.05);
+        let want = Intent::go(if plan.name == "snowshoe hare" { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
         let want = if plan.name == "grey wolf" { want.head(Head::Up) } else { want };
         let mut prints: Vec<Vec3> = Vec::new();
@@ -121,6 +121,8 @@ impl Beast {
             .collect();
         let all: f32 = skin.iter().map(|s| s.1).sum();
         let mut due = 0.0;
+        // The hair of a hare is a third as thick as a wolf's.
+        let fine = if plan.name == "snowshoe hare" { 0.34 } else { 1.0 };
         for (k, a) in skin {
             due += a / all * hairs as f32;
             while due >= 1.0 {
@@ -148,10 +150,16 @@ impl Beast {
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
                 // Locks are laid as it stands, where the skin of the nape stretches too.
-                hair(&mut tris, (root, n, lie), root, long, colour, rng);
+                hair(&mut tris, (root, n, lie), root, long, colour, fine, rng);
             }
         }
-        snow(&mut tris, body, &prints);
+        // It carries a hare on its broad feet.
+        let deep = if fine < 0.5 { 0.15 } else { 1.0 };
+        if summer {
+            crate::floor::lay(&mut tris, body, ground, rng);
+        } else {
+            snow(&mut tris, body, &prints, deep);
+        }
         woods(&mut tris, body, rng);
         Self {
             tris,
@@ -204,7 +212,7 @@ impl Beast {
                     .lerp(vec3(0.19, 0.155, 0.125), smooth(-0.5, 0.8, crack));
                 (bark, Vec3::ZERO, 0.85, 0.02, c.n)
             }
-            _ => return None,
+            _ => return crate::floor::matter(kind, c),
         };
         Some(Matter {
             colour,
@@ -217,6 +225,11 @@ impl Beast {
     }
 }
 
+/// How black the tip of a ticked hair is.
+fn rng_tip(own: f32) -> f32 {
+    if own < 0.02 { 0.95 } else { 0.10 }
+}
+
 /// One hair of the coat. Hairs keep to locks; most are soft and fine, some
 /// are the long guard hairs that carry the dark tips.
 fn hair(
@@ -225,6 +238,7 @@ fn hair(
     q: Vec3,
     long: f32,
     colour: Vec3,
+    fine: f32,
     rng: &mut Rng,
 ) {
     let thick = smooth(0.008, 0.040, long);
@@ -255,7 +269,7 @@ fn hair(
     let droop = Vec3::NEG_Y * 0.20 * thick - n * 0.16;
     let at =
         |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (0.3 + 0.7 * thick);
-    let half = if guard { 0.000_21 } else { 0.000_15 } * (0.8 + 0.4 * rng.next());
+    let half = if guard { 0.000_21 } else { 0.000_15 } * fine * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);
@@ -269,7 +283,20 @@ fn hair(
         0.15 * dark
     };
     let ends = 0.42 + 0.25 * rng.next();
+    let ticked = fine < 0.5;
+    let (tip, bright) = (rng_tip(own.x), 0.5 + own.y);
     let paint = |t: f32| {
+        if ticked {
+            // Agouti: slate at the root, a pale band, and a black tip on
+            // nearly every second hair. White hair has none of it.
+            let white = smooth(0.42, 0.62, colour.min_element());
+            let k = (1.0 - white) * smooth(0.002, 0.007, long);
+            let slate = colour.lerp(vec3(0.075, 0.064, 0.056), 0.75 * k);
+            let pale = colour * (1.0 + 0.75 * k * bright);
+            let c = slate.lerp(pale, smooth(0.30, 0.62, t));
+            let ink = k * tip * smooth(0.70, 0.86, t);
+            return c.lerp(vec3(0.016, 0.013, 0.012), ink) * shade;
+        }
         let c = band * (0.42 + 0.68 * smooth(0.05, 0.55, t));
         c.lerp(
             vec3(0.014, 0.012, 0.012),
@@ -301,10 +328,10 @@ fn hair(
 }
 
 /// Snow, fine near the feet, pressed down where they stood.
-fn snow(tris: &mut Vec<Tri>, body: Vec3, prints: &[Vec3]) {
+fn snow(tris: &mut Vec<Tri>, body: Vec3, prints: &[Vec3], deep: f32) {
     let top = |p: Vec2| {
-        let mut y = ground(p) + DEEP + 0.0035 * noise(p * 9.0) + 0.0012 * noise(p * 31.0);
-        for at in prints {
+        let mut y = ground(p) + DEEP * deep + 0.0035 * noise(p * 9.0) + 0.0012 * noise(p * 31.0);
+        for at in prints.iter().filter(|_| deep > 0.5) {
             let d = p - vec2(at.x, at.z);
             if d.length_squared() > 0.03 {
                 continue;

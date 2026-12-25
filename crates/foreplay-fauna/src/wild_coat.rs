@@ -13,26 +13,28 @@ pub enum Wild {
     Wolf,
     Lynx,
     Camel,
+    /// How much of the winter coat is through, in hundredths.
+    Hare { white: u8 },
 }
 
 /// Where a point is on an animal, with the numbers a coat is painted by.
-struct Place {
-    q: Vec3,
-    on: usize,
+pub(crate) struct Place {
+    pub q: Vec3,
+    pub on: usize,
     /// Metres from the poll towards the nose, and how much it faces the brow.
-    down: f32,
-    brow: f32,
+    pub down: f32,
+    pub brow: f32,
     /// 1 on the throat side of the neck, -1 along the mane.
-    under: f32,
+    pub under: f32,
     /// In front of the foot, where a nail is.
-    nail: bool,
+    pub nail: bool,
     /// Wobble, so that no border is a clean line.
-    w: f32,
+    pub w: f32,
     /// Coarse and fine mottle.
-    mottle: f32,
+    pub mottle: f32,
 }
 
-fn blend(c: &mut Vec3, to: Vec3, k: f32) {
+pub(crate) fn blend(c: &mut Vec3, to: Vec3, k: f32) {
     *c = c.lerp(to, k.clamp(0.0, 1.0));
 }
 
@@ -78,9 +80,10 @@ impl Skin {
             Wild::Wolf => self.wolf_at(&place, bones),
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
+            Wild::Hare { white } => self.hare_at(&place, n, f32::from(white) * 0.01, bones),
         };
         // Pads under the feet.
-        if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 {
+        if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 && !matches!(who, Wild::Hare { .. }) {
             spot = Spot {
                 colour: BARE * 1.6,
                 hair: 0.0,
@@ -275,7 +278,7 @@ impl Skin {
     }
 
     /// How far along the tail a point is, 0 at the root and 1 at the tip.
-    fn tail_way(&self, p: &Place, bones: &[Bone]) -> f32 {
+    pub(crate) fn tail_way(&self, p: &Place, bones: &[Bone]) -> f32 {
         let b = bones[bone::TAIL];
         let way = (b.tail - b.head) / self.size;
         ((p.q - b.head / self.size).dot(way) / way.length_squared()).clamp(0.0, 1.0)
@@ -691,6 +694,9 @@ impl Skin {
 
     /// `across` is 1 at the edge near the middle of the head, -1 at the other.
     pub(crate) fn wild_ear(&self, who: Wild, across: f32, up: f32, inside: bool) -> Spot {
+        if let Wild::Hare { white } = who {
+            return self.hare_ear(across, up, inside, f32::from(white) * 0.01);
+        }
         let rim = if who == Wild::Wolf && inside {
             smooth(0.90, 1.0, across.abs()).max(smooth(0.90, 1.0, up))
         } else {
@@ -730,6 +736,8 @@ impl Skin {
                     0.018,
                 )
             }
+            // Dealt with above.
+            Wild::Hare { .. } => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Lynx => {
                 let back = !(0.25..=0.62).contains(&up);
                 let c = match (inside, back) {

@@ -430,7 +430,7 @@ impl Bones<'_> {
         let eye = self.plan.eyes[0];
         let at = (eye - head).dot(along) / long;
         // Gnawers have a gap where the others have their fangs.
-        let gnaws = self.plan.sight == foreplay_eyes::AnimalEye::Mouse;
+        let gnaws = matches!(self.plan.sight, foreplay_eyes::AnimalEye::Mouse | foreplay_eyes::AnimalEye::Hare);
         let r = 0.024 * long;
         // The ridge along the top of the skull, where the biting muscle holds.
         let ridge = |b: &Self, t: f32| b.within(&b.head, head.lerp(tail, t), up, 0.012 * long);

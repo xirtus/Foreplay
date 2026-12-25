@@ -710,6 +710,8 @@ fn main() {
         "bear" => Plan::bear(seed),
         "raccoon" => Plan::raccoon(seed),
         "mouse" => Plan::mouse(seed),
+        "hare" => Plan::hare(seed, 0.0),
+        "snowhare" => Plan::hare(seed, 1.0),
         "wolf" => Plan::wolf(seed),
         "lynx" => Plan::lynx(seed),
         _ => Plan::deer(3),

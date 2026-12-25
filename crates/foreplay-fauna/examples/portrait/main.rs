@@ -25,6 +25,7 @@ mod dolphin_inside;
 mod down;
 mod eye;
 mod flamingo;
+mod floor;
 mod flamingo_inside;
 mod garibaldi;
 mod garibaldi_inside;
@@ -1469,6 +1470,9 @@ fn beast_of(what: &str) -> Option<Plan> {
         "mouse" => Plan::mouse(3),
         "horse" => Plan::horse(3),
         "deer" => Plan::deer(3),
+        "hare" => Plan::hare(3, 0.0),
+        "snowhare" => Plan::hare(3, 1.0),
+        "moulthare" => Plan::hare(3, 0.5),
         _ => return None,
     })
 }
@@ -1500,13 +1504,18 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         -9.0
     };
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, &mut Rng(3));
+    // The brown hare has the forest floor under it, not snow.
+    let summer = what.starts_with("hare");
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
     println!(
         "{} triangles, {:.1} s",
         beast.tris.len(),
         start.elapsed().as_secs_f32()
     );
     let at = beast.body;
+    // A hare is looked at from as near as it is small.
+    let small = plan.name == "snowshoe hare";
+    let far = if small { 0.235 } else { 1.0 };
     let level = (beast.ahead * vec3(1.0, 0.0, 1.0)).normalize();
     let left = Vec3::Y.cross(level);
     let (eye, to, view, open) = match view {
@@ -1522,10 +1531,10 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.010 * k,
         ),
         _ => (
-            at + vec3(2.9, -0.06, 1.95),
-            at + vec3(0.0, -0.20, 0.27),
+            at + vec3(2.9, -0.06, 1.95) * far,
+            at + vec3(0.0, -0.20, 0.27) * far,
             0.41,
-            0.020,
+            0.020 * far,
         ),
     };
     let sky = |d: Vec3| {
@@ -1533,7 +1542,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let c = vec3(0.60, 0.66, 0.74).lerp(vec3(0.30, 0.42, 0.62), 1.0 - (-2.5 * up).exp());
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
-    let backdrop = snowed((to - eye).normalize());
+    let ahead = (to - eye).normalize();
+    let (cold, warm) = (snowed(ahead), mist(ahead));
+    let backdrop = |d: Vec3| if summer { warm(d) } else { cold(d) };
     let sun = (
         vec3(0.60, 0.52, 0.75),
         vec3(3.5, 3.0, 2.35) * PI * 0.55,
@@ -1547,7 +1558,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         to,
         view,
         open,
-        focus: (to - eye).length() - if close { 0.10 * k } else { 0.18 },
+        focus: (to - eye).length() - if close { 0.10 * k } else { 0.18 * far },
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());

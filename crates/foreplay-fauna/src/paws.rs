@@ -170,7 +170,12 @@ impl Plan {
             .collect();
         let gaze = v(s.gaze).normalize();
         // A wolf's lies deeper, under its brow.
-        let deep = if s.sight == AnimalEye::Wolf { 0.66 } else { 0.55 };
+        let deep = match s.sight {
+            AnimalEye::Wolf => 0.66,
+            // A hare's bulge, to see all round.
+            AnimalEye::Hare => 0.50,
+            _ => 0.55,
+        };
         let eye = surface(&skull, v(s.eye), gaze) - gaze * deep * s.eye_radius;
         let mut hollows = Vec::new();
         let mut carve = |a: Vec3, b: Vec3, r: f32, soft: f32| {
@@ -368,6 +373,8 @@ impl Plan {
         // Those of a dog are fine, and few are seen.
         let (count, thin) = if self.sight == AnimalEye::Wolf {
             (24, 0.0016)
+        } else if self.sight == AnimalEye::Hare {
+            (36, 0.0022)
         } else {
             (36, 0.0045)
         };
