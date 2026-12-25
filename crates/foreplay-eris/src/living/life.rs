@@ -54,9 +54,17 @@ pub enum Species {
     /// Lives with people, as the dog does. See [`crate::living::stuff`].
     Cat,
     Dog,
-    /// No town starts with these. A game puts them where they belong.
+    /// No town starts with these. A game puts them where they belong, by hand or
+    /// with a [`Web`](crate::living::web::Web). New kinds go at the end: a folded
+    /// world counts by place in this list.
     Wolf,
     Lynx,
+    Fox,
+    Squirrel,
+    Elk,
+    Eagle,
+    Vulture,
+    Bobcat,
 }
 
 /// How one kind of animal lives.
@@ -90,8 +98,32 @@ pub struct Nature {
     pub start: usize,
 }
 
+impl Nature {
+    /// Nothing in particular, to write a new kind down on top of: only what sets it
+    /// apart needs a line, and a new field here changes nobody.
+    pub const PLAIN: Self = Self {
+        name: "",
+        hours: Chronotype::Crepuscular,
+        mass: 1.0,
+        speed: 1.5,
+        hunger_hours: 90.0,
+        thirst_hours: 80.0,
+        grazes: false,
+        scavenges: false,
+        forages: 0.0,
+        mouses: 0.0,
+        fishes: 0.0,
+        prey: &[],
+        herd: 1,
+        litter_days: 365.0,
+        litter: 1,
+        den: PlaceKind::Woods,
+        start: 0,
+    };
+}
+
 impl Species {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 19] = [
         Self::Deer,
         Self::Rabbit,
         Self::Raccoon,
@@ -105,11 +137,25 @@ impl Species {
         Self::Dog,
         Self::Wolf,
         Self::Lynx,
+        Self::Fox,
+        Self::Squirrel,
+        Self::Elk,
+        Self::Eagle,
+        Self::Vulture,
+        Self::Bobcat,
     ];
+
+    /// It is above the roads and the mud.
+    pub fn flies(self) -> bool {
+        matches!(
+            self,
+            Self::Hawk | Self::Owl | Self::Crow | Self::Eagle | Self::Vulture
+        )
+    }
 
     pub fn nature(self) -> &'static Nature {
         use Chronotype::{Crepuscular, Diurnal, Nocturnal};
-        static ALL: [Nature; 13] = [
+        static ALL: [Nature; 19] = [
             Nature {
                 name: "deer",
                 hours: Crepuscular,
@@ -184,6 +230,9 @@ impl Species {
                     (Species::Raccoon, 0.07),
                     (Species::Deer, 0.03),
                     (Species::Cat, 0.12),
+                    (Species::Squirrel, 0.08),
+                    (Species::Fox, 0.04),
+                    (Species::Elk, 0.01),
                 ],
                 herd: 2,
                 litter_days: 300.0,
@@ -207,6 +256,8 @@ impl Species {
                     (Species::Deer, 0.24),
                     (Species::Raccoon, 0.2),
                     (Species::Coyote, 0.06),
+                    (Species::Elk, 0.12),
+                    (Species::Bobcat, 0.04),
                 ],
                 herd: 1,
                 litter_days: 500.0,
@@ -226,7 +277,7 @@ impl Species {
                 forages: 0.0,
                 mouses: 0.55,
                 fishes: 0.0,
-                prey: &[(Species::Rabbit, 0.12)],
+                prey: &[(Species::Rabbit, 0.12), (Species::Squirrel, 0.14)],
                 herd: 1,
                 litter_days: 360.0,
                 litter: 1,
@@ -283,7 +334,7 @@ impl Species {
                 forages: 0.5,
                 mouses: 0.0,
                 fishes: 9.0,
-                prey: &[(Species::Deer, 0.05)],
+                prey: &[(Species::Deer, 0.05), (Species::Elk, 0.02)],
                 herd: 1,
                 litter_days: 420.0,
                 litter: 2,
@@ -344,6 +395,8 @@ impl Species {
                     (Species::Deer, 0.14),
                     (Species::Rabbit, 0.2),
                     (Species::Raccoon, 0.1),
+                    (Species::Elk, 0.12),
+                    (Species::Coyote, 0.05),
                 ],
                 herd: 4,
                 litter_days: 365.0,
@@ -363,12 +416,105 @@ impl Species {
                 forages: 0.0,
                 mouses: 0.35,
                 fishes: 0.0,
-                prey: &[(Species::Rabbit, 0.35), (Species::Deer, 0.03)],
+                prey: &[
+                    (Species::Rabbit, 0.35),
+                    (Species::Deer, 0.03),
+                    (Species::Squirrel, 0.14),
+                ],
                 herd: 1,
                 litter_days: 365.0,
                 litter: 2,
                 den: PlaceKind::Woods,
                 start: 0,
+            },
+            Nature {
+                name: "fox",
+                hours: Nocturnal,
+                mass: 4.8,
+                speed: 1.9,
+                hunger_hours: 110.0,
+                thirst_hours: 80.0,
+                scavenges: true,
+                forages: 0.35,
+                mouses: 0.5,
+                prey: &[(Species::Rabbit, 0.22), (Species::Squirrel, 0.07)],
+                herd: 2,
+                litter_days: 300.0,
+                litter: 3,
+                ..Nature::PLAIN
+            },
+            // Lives on cones, buds and mushrooms.
+            Nature {
+                name: "squirrel",
+                hours: Diurnal,
+                mass: 0.23,
+                speed: 1.4,
+                hunger_hours: 50.0,
+                thirst_hours: 110.0,
+                forages: 0.95,
+                litter_days: 48.0,
+                litter: 3,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "elk",
+                mass: 270.0,
+                speed: 1.6,
+                hunger_hours: 90.0,
+                thirst_hours: 70.0,
+                grazes: true,
+                herd: 5,
+                litter_days: 180.0,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "golden eagle",
+                hours: Diurnal,
+                mass: 4.6,
+                speed: 13.0,
+                hunger_hours: 150.0,
+                thirst_hours: 130.0,
+                scavenges: true,
+                mouses: 0.1,
+                prey: &[
+                    (Species::Rabbit, 0.26),
+                    (Species::Squirrel, 0.12),
+                    (Species::Fox, 0.03),
+                    (Species::Deer, 0.006),
+                ],
+                herd: 2,
+                den: PlaceKind::Ridge,
+                ..Nature::PLAIN
+            },
+            // Finds the dead by their smell and leaves the living alone.
+            Nature {
+                name: "turkey vulture",
+                hours: Diurnal,
+                mass: 1.8,
+                speed: 11.0,
+                hunger_hours: 260.0,
+                thirst_hours: 160.0,
+                scavenges: true,
+                forages: 0.3,
+                herd: 3,
+                litter: 2,
+                den: PlaceKind::Ridge,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "bobcat",
+                mass: 9.0,
+                speed: 1.4,
+                hunger_hours: 150.0,
+                thirst_hours: 90.0,
+                mouses: 0.3,
+                prey: &[
+                    (Species::Rabbit, 0.3),
+                    (Species::Squirrel, 0.14),
+                    (Species::Deer, 0.02),
+                ],
+                litter: 2,
+                ..Nature::PLAIN
             },
         ];
         &ALL[self as usize]

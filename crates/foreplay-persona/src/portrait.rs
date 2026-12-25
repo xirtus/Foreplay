@@ -16,7 +16,7 @@ use crate::face_space::{FaceParams, FaceRegions, FaceRig};
 use crate::mouth::{MouthMaterial, MouthMesh};
 use crate::people_bridge::lash_length;
 use crate::scalp_hair::{
-    GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair, brow_colour, shade_hair,
+    GrownStrand, HAIR_BIAS, HairOpacityMap, HairParams, HairStyle, ScalpHair, HairPaint, brow_colour, shade_hair,
 };
 use crate::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, portrait_lights,
@@ -99,6 +99,8 @@ pub struct Scene {
     pub top: Option<Vec3>,
     /// Per head vertex: how much hair covers the skin.
     pub hair_cover: Vec<f32>,
+    /// What the scalp below the hair is painted with.
+    pub hair_paint: Option<HairPaint>,
     pub hair_key: Option<HairOpacityMap>,
     pub hair_sky: Option<HairOpacityMap>,
     /// The hair and its shade are from an earlier picture and stay as they are.
@@ -229,6 +231,7 @@ fn shade_skin_px(
     let on = look.makeup.finish(rest, &r, look, skin_roughness(&r, look));
     // Cream and powder fill the pores.
     let nd = nd.lerp(n, 0.45 * on.filled).normalize_or(n);
+    let mut under = 0.0;
     let pt = SkinPoint {
         p,
         n,
@@ -238,19 +241,19 @@ fn shade_skin_px(
             if let Some(top) = s.top.filter(|_| on_face && knit(rest) > 0.0) {
                 // Knit top: matte cloth, darker in the collar's rib.
                 top * (0.8 + 0.2 * knit(rest))
-            } else if s.hair.is_empty() || !on_face {
-                a
+            } else if let (Some(paint), true) = (&s.hair_paint, on_face) {
+                // Under the hairs that are drawn lie the many that are not.
+                let (hair, hidden) = paint.at(rest, 0.03);
+                under = hidden;
+                a.lerp(hair, under)
             } else {
-                // Dense hair darkens the scalp it grows from.
-                let w: f32 = (0..3).map(|k| s.hair_cover[t[k] as usize] * b[k]).sum();
-                let scalp = (s.params.hair_colour * 0.7)
-                    .lerp(Vec3::new(0.05, 0.036, 0.03), 0.8 * s.params.dark_roots);
-                a.lerp(scalp, 0.8 * w)
+                a
             }
         },
-        roughness: if dressed { 0.95 } else { on.rough },
+        // Hair scatters what bare skin would mirror.
+        roughness: if dressed { 0.95 } else { on.rough + (0.95 - on.rough) * under },
         ao,
-        cavity: skin_cavity(rest, &r, look) * (1.0 - on.filled),
+        cavity: (skin_cavity(rest, &r, look) * (1.0 - on.filled)).max(0.15 * under),
         thin: r.ears * 0.6 + r.nose * 0.1,
         pearl: if dressed { Vec3::ZERO } else { on.pearl },
         tilt: on.tilt,
@@ -258,8 +261,8 @@ fn shade_skin_px(
     let c = shade_skin(&pt, v, lights, |n| studio_sky(n) * s.ambient);
     match (&s.hair_key, &s.hair_sky) {
         (Some(k), Some(sk)) => {
-            let tk = k.transmittance(p + n * 0.001);
-            let ts = sk.transmittance(p + n * 0.001);
+            let tk = k.soft_transmittance(p + n * 0.001, 0.35);
+            let ts = sk.soft_transmittance(p + n * 0.001, 0.6);
             c * (0.25 + 0.5 * tk + 0.25 * ts)
         }
         _ => c,
@@ -411,7 +414,9 @@ pub fn draw_hair(
         b: (f32, f32, f32),
         wa: f32,
         wb: f32,
-        c: Vec3,
+        /// Colour at both ends.
+        ca: Vec3,
+        cb: Vec3,
     }
     let mut work: Vec<(usize, usize)> = Vec::new();
     for (si, st) in s.hair.iter().enumerate() {
@@ -434,6 +439,8 @@ pub fn draw_hair(
         let wid = |t: f32| st.strand.root_width + (st.strand.tip_width - st.strand.root_width) * t;
         let pm = (pa + pb) * 0.5;
         let colour = st.colour_at((pm - pts[0]).length());
+        // Dark roots fade out along the segment, not from one to the next.
+        let tone = |p: Vec3| st.colour_at((p - pts[0]).length()) / colour.max(Vec3::splat(1e-4));
         // Each fibre tilts a little differently (cuticle and twist), which
         // breaks the highlight into strands.
         let jit = {
@@ -455,7 +462,7 @@ pub fn draw_hair(
             let head = l
                 .shadow
                 .as_ref()
-                .map_or(1.0, |m| m.visibility(pm, 0.002, 1));
+                .map_or(1.0, |m| m.visibility(pm, HAIR_BIAS, 1));
             let through = if li == 0 { tk } else { 0.35 + 0.65 * tsky };
             c += shade_hair(tang, v, l.dir, l.colour, head * through, colour);
         }
@@ -466,7 +473,8 @@ pub fn draw_hair(
             b,
             wa: wid(t0) * pxs / a.2,
             wb: wid(t1) * pxs / b.2,
-            c,
+            ca: c * tone(pa),
+            cb: c * tone(pb),
         })
     };
     let nt = threads();
@@ -523,7 +531,7 @@ pub fn draw_hair(
                             }
                             let alpha = (cov * 0.9).min(0.95);
                             let li = i - y0 * w;
-                            part[li] = part[li] * (1.0 - alpha) + sg.c * alpha;
+                            part[li] = part[li] * (1.0 - alpha) + sg.ca.lerp(sg.cb, t) * alpha;
                         }
                     }
                 }
@@ -781,21 +789,25 @@ impl Scene {
 
     /// Grows the scalp hair.
     pub fn grow_hair(&mut self, r: &FaceRig, height: f32, shot: &Shot) {
-        if self.params.hair != HairStyle::None && shot.strands > 0 && !self.hair_kept {
-            let rest = &self.rest_cm[..self.face_n];
+        self.hair_paint = None;
+        if self.params.hair == HairStyle::None || shot.strands == 0 {
+            return;
+        }
+        let rest = &self.rest_cm[..self.face_n];
+        let hp = HairParams {
+            style: self.params.hair,
+            colour: self.params.hair_colour,
+            grey: self.grey(),
+            part: self.params.hair_part(),
+            strands: shot.strands,
+            dark_roots: self.params.dark_roots,
+            seed: self.params.seed,
+        };
+        self.hair_paint = Some(HairPaint::new(rest, &hp));
+        if !self.hair_kept {
             let scalp = ScalpHair::new(rest, &r.skin_faces, shot.strands * 2, self.params.seed ^ 0xA11);
-            let hp = HairParams {
-                style: self.params.hair,
-                colour: self.params.hair_colour,
-                grey: self.grey(),
-                part: if self.params.sex_spectrum > 0.5 { 0.6 } else { 0.3 },
-                strands: shot.strands,
-                dark_roots: self.params.dark_roots,
-                seed: self.params.seed,
-            };
             self.hair_cover = scalp.cover();
-            if let HairStyle::Cut(cut) = hp.style {
-                let plan = cut.plan().varied(hp.seed);
+            if let Some(plan) = hp.cut_plan() {
                 for (c, q) in self.hair_cover.iter_mut().zip(rest) {
                     *c = c.min(plan.shadow(*q));
                 }

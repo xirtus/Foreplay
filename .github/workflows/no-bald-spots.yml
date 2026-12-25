@@ -1,0 +1,13 @@
+name: No bald spots
+on:
+  pull_request:
+    paths: ["crates/foreplay-persona/**", "crates/foreplay-people/**", "crates/foreplay-face-studio/**", ".github/workflows/no-bald-spots.yml"]
+jobs:
+  hair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Everybody's scalp is covered from six sides
+        run: cargo test -q --release -p foreplay-persona --test no_bald_spots

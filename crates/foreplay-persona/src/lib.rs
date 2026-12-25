@@ -20,6 +20,7 @@ pub mod authored_groom;
 pub mod authored_groom_attachment;
 pub mod body_controls;
 pub mod body_controls_base;
+pub mod bald;
 pub mod base_body;
 pub mod body_mhr;
 pub mod custom_mesh_conform;

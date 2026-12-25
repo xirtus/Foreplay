@@ -194,6 +194,52 @@ fn a_dolphin_kicks_and_glides() {
     assert!((s.mean(0, 10.0) / 2.0 - 1.0).abs() < 0.12);
 }
 
+/// What was traced from the film: one kick swings the tail over a third of a
+/// length against the way it goes, tips the chest 15 degrees up and 14 down,
+/// lifts and drops the trunk by a tenth of a length, and is over in under two
+/// seconds. Then it glides for longer than it kicked.
+#[test]
+fn a_dolphin_at_ease_moves_as_filmed() {
+    let long = 2.6;
+    let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+    let (mut b, mut u) = (Beat::default(), 1.7);
+    let (mut chest, mut heave, mut tail) = ([0.0f32; 2], [0.0f32; 2], [0.0f32; 2]);
+    let (mut kicks, mut glides, mut fast) = (0.0, 0.0, [9.0f32, 0.0]);
+    for k in 0..(60.0 / DT) as usize {
+        u = b.step(&BOTTLENOSE, long, DT, u, 1.7, false);
+        if (k as f32) * DT < 10.0 {
+            continue;
+        }
+        let j = b.spine(
+            &BOTTLENOSE,
+            long,
+            u,
+            &SPINE,
+            &rest,
+            Quat::IDENTITY,
+            Vec3::ZERO,
+        );
+        let ahead = j[0].0 * Vec3::Z;
+        let both = |w: &mut [f32; 2], x: f32| *w = [w[0].min(x), w[1].max(x)];
+        both(&mut chest, ahead.y.asin().to_degrees());
+        both(&mut heave, j[0].1.y / long);
+        both(&mut tail, b.off(&BOTTLENOSE, 1.0));
+        fast = [fast[0].min(u), fast[1].max(u)];
+        if b.swing > 0.05 {
+            kicks += DT
+        } else {
+            glides += DT
+        }
+    }
+    println!(
+        "chest {chest:.0?} degrees, trunk {heave:.3?} L, tail {tail:.3?} L, {kicks:.0} s of kicks and {glides:.0} of gliding, {fast:.2?} m/s"
+    );
+    assert!(chest[0] < -10.0 && chest[0] > -26.0 && (8.0..20.0).contains(&chest[1]));
+    assert!((0.06..0.16).contains(&(heave[1] - heave[0])));
+    assert!((0.27..0.46).contains(&(tail[1] - tail[0])));
+    assert!(glides > kicks * 0.8);
+}
+
 /// Nothing jumps from one frame to the next, whatever is asked, and no joint
 /// bends further than a spine does.
 #[test]
