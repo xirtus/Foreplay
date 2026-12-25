@@ -1081,6 +1081,22 @@ pub(crate) fn grow(plan: &Plan, cell: f32) -> Body {
         let at = from_head(eye_at() * vec3(s, 1.0, 1.0));
         lay(at - 0.115, at + 0.115, sharp, &near);
     }
+    tidy(&mut body);
+    body.muscles = plan.muscles();
+    body.under = columns(&body.muscles, &body.vertices, &body.indices);
+    let raised: Vec<f32> = body.under.iter().map(|c| plan.lean * relief(c)).collect();
+    body.raise(&raised);
+    for s in [1.0f32, -1.0] {
+        let side = vec3(s, 1.0, 1.0);
+        let at = from_head(eye_at() * side);
+        let way = Quat::from_rotation_x(HANG) * (gaze() * side);
+        ball(&mut body, AnimalEye::Hippo, at, way, BALL);
+    }
+    body
+}
+
+/// Leave out every point that no triangle uses.
+pub(crate) fn tidy(body: &mut Body) {
     // What no triangle uses is left out.
     let mut now = vec![u32::MAX; body.vertices.len()];
     let mut kept = Vec::with_capacity(body.vertices.len());
@@ -1093,49 +1109,43 @@ pub(crate) fn grow(plan: &Plan, cell: f32) -> Body {
         *i = *k;
     }
     body.vertices = kept;
-    body.muscles = plan.muscles();
-    body.under = columns(&body.muscles, &body.vertices, &body.indices);
-    let raised: Vec<f32> = body.under.iter().map(|c| plan.lean * relief(c)).collect();
-    body.raise(&raised);
-    for s in [1.0f32, -1.0] {
-        let side = vec3(s, 1.0, 1.0);
-        let at = from_head(eye_at() * side);
-        let way = Quat::from_rotation_x(HANG) * (gaze() * side);
-        let first = body.vertices.len() as u32;
-        let from = body.indices.len();
-        for k in 0..21 * 13 {
-            let (a, b) = ((k % 21) as f32 * TAU / 20.0, (k / 21) as f32 * PI / 12.0);
-            let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
-            body.vertices.push(Vertex {
-                pos: at + n * BALL,
-                normal: n,
-                colour: vec3(0.040, 0.015, 0.009),
-                rough: 0.05,
-                hair: 0.0,
-                grain: lie(Vec3::NEG_Y, n),
-                loose: 0.0,
-                bones: [bone::HEAD as u8, 0, 0, 0],
-                weights: [1.0, 0.0, 0.0, 0.0],
-            });
-        }
-        for j in 0..12u32 {
-            for i in 0..20u32 {
-                let a = first + j * 21 + i;
-                body.indices
-                    .extend([a, a + 1, a + 21, a + 1, a + 22, a + 21]);
-            }
-        }
-        body.eyes.push(Eyeball {
-            who: AnimalEye::Hippo,
-            bone: bone::HEAD,
-            at,
-            gaze: way,
-            up: (Vec3::Y - way * way.y).normalize(),
-            radius: BALL,
-            indices: from..body.indices.len(),
+}
+
+/// An eyeball in the head, of its own triangles.
+pub(crate) fn ball(body: &mut Body, who: AnimalEye, at: Vec3, gaze: Vec3, radius: f32) {
+    let first = body.vertices.len() as u32;
+    let from = body.indices.len();
+    for k in 0..21 * 13 {
+        let (a, b) = ((k % 21) as f32 * TAU / 20.0, (k / 21) as f32 * PI / 12.0);
+        let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
+        body.vertices.push(Vertex {
+            pos: at + n * radius,
+            normal: n,
+            colour: vec3(0.040, 0.015, 0.009),
+            rough: 0.05,
+            hair: 0.0,
+            grain: lie(Vec3::NEG_Y, n),
+            loose: 0.0,
+            bones: [bone::HEAD as u8, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
         });
     }
-    body
+    for j in 0..12u32 {
+        for i in 0..20u32 {
+            let a = first + j * 21 + i;
+            body.indices
+                .extend([a, a + 1, a + 21, a + 1, a + 22, a + 21]);
+        }
+    }
+    body.eyes.push(Eyeball {
+        who: who,
+        bone: bone::HEAD,
+        at,
+        gaze,
+        up: (Vec3::Y - gaze * gaze.y).normalize(),
+        radius,
+        indices: from..body.indices.len(),
+    });
 }
 
 /// Every bristle on its lips, chin and ears, in the space of the head: a root,

@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 19] {
+fn all(seed: u64) -> [Plan; 21] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -24,6 +24,8 @@ fn all(seed: u64) -> [Plan; 19] {
         Plan::bobcat(seed),
         Plan::zebra(seed),
         Plan::hippo(seed),
+        Plan::crocodile(seed),
+        Plan::alligator(seed),
     ]
 }
 
@@ -41,7 +43,7 @@ fn a_foot_on_the_ground_stays_there() {
     for plan in all(1).into_iter().chain([Plan::buck(2)]) {
         let k = pace(&plan);
         // A hippopotamus trots with a foot down until it is fast.
-        let hoofed = plan.paws.is_none() && plan.name != "hippopotamus";
+        let hoofed = plan.paws.is_none() && !plan.legs[0].sole && plan.name != "hippopotamus";
         for speed in [0.7, 1.3, 3.0, 5.5, 12.0] {
             let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
             let want = Intent {
@@ -195,16 +197,75 @@ fn small_animals_change_gait_sooner() {
 
 #[test]
 fn the_skin_is_closed_and_hangs_on_its_bones() {
-    // The hippopotamus is laid in nets of several sizes, see below.
-    for plan in all(2).into_iter().filter(|p| p.name != "hippopotamus") {
+    // The last three are laid in nets of several sizes, see below.
+    let one =
+        |p: &Plan| !["hippopotamus", "Nile crocodile", "American alligator"].contains(&p.name);
+    for plan in all(2).into_iter().filter(one) {
         closed(plan);
     }
 }
 
 #[test]
 fn a_hippopotamus_has_no_hole_in_its_skin() {
-    let plan = Plan::hippo(2);
-    let body = plan.grow(0.03);
+    held(&Plan::hippo(2), 0.03);
+}
+
+#[test]
+fn a_crocodile_and_an_alligator_have_no_hole_in_their_skin() {
+    held(&Plan::crocodile(2), 0.016);
+    held(&Plan::alligator(2), 0.014);
+}
+
+#[test]
+fn a_crocodile_drags_its_tail_and_not_its_belly() {
+    for plan in [Plan::crocodile(1), Plan::alligator(1)] {
+        let body = plan.grow(0.02);
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.3);
+        let lowest = |w: &Walker, on: &dyn Fn(u8) -> bool| {
+            let skin = body.posed(&w.pose());
+            let mine = body
+                .vertices
+                .iter()
+                .zip(&skin)
+                .filter(|(v, _)| on(v.bones[0]));
+            mine.map(|(_, p)| p.0.y).fold(f32::MAX, f32::min)
+        };
+        let tail = |b: u8| usize::from(b) == bone::TAIL || b >= 27;
+        let trunk = |b: u8| usize::from(b) <= bone::HEAD;
+        for speed in [0.4, 1.0, 3.0] {
+            for i in 0..1500 {
+                w.step(0.004, &Intent::go(speed), |_| 0.0);
+                if i > 1000 && i % 25 == 0 {
+                    let (tail, trunk) = (lowest(&w, &tail), lowest(&w, &trunk));
+                    assert!(
+                        (-0.02..0.03).contains(&tail),
+                        "the tail of the {} at {tail}",
+                        plan.name
+                    );
+                    assert!(trunk > 0.02, "the belly of the {} at {trunk}", plan.name);
+                }
+            }
+        }
+        for _ in 0..1500 {
+            w.step(0.004, &Intent::STAND, |_| 0.0);
+        }
+        w.rest(true);
+        for _ in 0..3000 {
+            w.step(0.004, &Intent::STAND, |_| 0.0);
+        }
+        let low = lowest(&w, &|_| true);
+        let trunk = lowest(&w, &trunk);
+        assert!(
+            (-0.035..0.02).contains(&low),
+            "the {} lies at {low}",
+            plan.name
+        );
+        assert!((-0.02..0.03).contains(&trunk), "its belly is at {trunk}");
+    }
+}
+
+fn held(plan: &Plan, cell: f32) {
+    let body = plan.grow(cell);
     for v in &body.vertices {
         assert!((v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
         assert!(v.normal.is_normalized() && v.pos.is_finite());
@@ -234,7 +295,7 @@ fn a_hippopotamus_has_no_hole_in_its_skin() {
             .indices
             .chunks(3)
             .zip(&mids)
-            .any(|(t, m)| m.distance_squared(at) < 0.03 * 0.03 && !own(t));
+            .any(|(t, m)| m.distance_squared(at) < cell * cell && !own(t));
         assert!(held, "the skin ends at {at}");
         last += 1;
     }
@@ -299,7 +360,7 @@ fn muscles_work_when_it_runs() {
             for m in &body.muscles {
                 let s = m.state(&body.rest, &pose);
                 assert!((0.0..=1.0).contains(&s.effort));
-                if m.name == "semitendinosus" {
+                if ["semitendinosus", "caudofemoralis longus"].contains(&m.name) {
                     (thin, thick) = (thin.min(s.thickness), thick.max(s.thickness));
                 }
             }
@@ -355,7 +416,9 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (8.0, 30.0),
         (5.0, 25.0),
     ];
-    for (plan, (heart, liver)) in all(9).into_iter().zip(published) {
+    let known = all(9).into_iter().zip(published);
+    let crocs = [Plan::crocodile(9), Plan::alligator(9)].map(|p| (p, (1.8, 11.0)));
+    for (plan, (heart, liver)) in known.chain(crocs) {
         let inside = plan.innards(0.010 * plan.hip);
         for (name, share) in [("heart", heart), ("liver", liver)] {
             let organ = inside.organs.iter().find(|o| o.name == name);
@@ -503,8 +566,13 @@ fn fur_grows_on_the_skin_and_goes_with_it() {
 /// the body is straight again.
 #[test]
 fn the_body_leads_its_way() {
-    // The hare and the squirrel have no way of their own yet.
-    let led = |p: &Plan| !matches!(p.name, "snowshoe hare" | "red squirrel");
+    // These have no way of their own yet.
+    let led = |p: &Plan| {
+        !matches!(
+            p.name,
+            "snowshoe hare" | "red squirrel" | "Nile crocodile" | "American alligator"
+        )
+    };
     for plan in all(4).into_iter().filter(led) {
         let k = pace(&plan);
         let dt = 0.004 * k;
