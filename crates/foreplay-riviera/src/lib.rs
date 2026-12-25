@@ -9,11 +9,13 @@
 //! Units are metres, y is up, the front looks along +z, and the paving is height 0.
 
 pub mod bake;
+pub mod bridge;
 pub mod chapel;
 pub mod church;
 pub mod fountain;
 pub mod house;
 pub mod kinds;
+pub mod lighthouse;
 
 pub mod sculpt;
 

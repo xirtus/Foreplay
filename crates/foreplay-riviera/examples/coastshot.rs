@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
 //!
-//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
 
 use bevy_math::{DVec3, Vec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_riviera::bake::{Tree, bake};
+use foreplay_riviera::bridge::{CrossingSpec, crossing};
 use foreplay_riviera::chapel::{BLUE, ChapelSpec, chapel};
 use foreplay_riviera::church::{ChurchSpec, church};
 use foreplay_riviera::house::{HouseSpec, Style, house};
+use foreplay_riviera::kinds::GLOW;
+use foreplay_riviera::lighthouse::{LighthouseSpec, lighthouse};
 use foreplay_riviera::{Fountain, FountainSpec, fountain};
 use rayon::prelude::*;
 
@@ -18,6 +21,8 @@ fn color(s: Stuff, tint: f32, paint: &foreplay_riviera::house::Paints) -> (Vec3,
         Stuff::Stucco if tint == 1.0 => (Vec3::new(0.82, 0.83, 0.82), 0.02),
         Stuff::Stucco => (Vec3::from(if tint > 0.5 { paint.pale } else { paint.wall }), 0.02),
         Stuff::PaintedWood => (Vec3::from(if tint < 0.25 { paint.shutter } else if tint < 0.55 { paint.door } else { paint.frame }), 0.15),
+        Stuff::Glass if tint == GLOW => (Vec3::new(1.0, 0.9, 0.6), 0.3),
+        Stuff::Granite => (Vec3::new(0.36, 0.34, 0.31), 0.04),
         Stuff::Glass => (Vec3::new(0.02, 0.03, 0.04), 0.9),
         Stuff::Terracotta => (Vec3::new(0.42, 0.17, 0.08) * (0.8 + 0.4 * tint), 0.03),
         Stuff::WroughtIron | Stuff::Dark => (Vec3::splat(0.02), 0.2),
@@ -84,8 +89,13 @@ fn main() {
     let f = match what.as_str() {
         "town" => fountain(&FountainSpec::hill_town()),
         "harbour" => fountain(&FountainSpec::harbour()),
-        "church" | "chapel" | "whitechapel" => {
-            let c = if what == "church" { church(&ChurchSpec::default()) } else { chapel(&ChapelSpec::new(what == "whitechapel")) };
+        "church" | "chapel" | "whitechapel" | "light" | "bridge" => {
+            let c = match what.as_str() {
+                "church" => church(&ChurchSpec::default()),
+                "light" => lighthouse(&LighthouseSpec::default()),
+                "bridge" => crossing(&CrossingSpec::default()).unwrap(),
+                _ => chapel(&ChapelSpec::new(what == "whitechapel")),
+            };
             let model = c.model.clone();
             holy.replace(Some(c));
             Fountain { model, ..Fountain::default() }

@@ -11,10 +11,10 @@
 //! lanterns are instanced.
 
 use crate::layout::Layout;
-use crate::mesh::{mat, wall_paint, Content, Instance, InstancedSet, Mesh, Paint, Rng};
+use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng};
 use crate::townlife::{Anchor, Kind};
 use foreplay_riviera::house::{Hole, MarkKind};
-use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use bevy_math::{Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const RADIAL_HW: f32 = 2.8;
@@ -276,27 +276,6 @@ fn intrados(m: &mut Mesh, fr: &Fr, cx: f32, ys: f32, r: f32, z0: f32, z1: f32, p
             [cx + pa.x, ys + pa.y, z0],
         ];
         fr.poly(m, &pts, [-mid.cos(), -mid.sin(), 0.0], p, &[ao]);
-    }
-}
-
-/// Face (plane z = zf, normal +z) between square [-s,s]^2 around (cx, cy) and a circle of radius r.
-#[allow(clippy::too_many_arguments)]
-fn round_hole(m: &mut Mesh, fr: &Fr, cx: f32, cy: f32, r: f32, s: f32, zf: f32, p: &Paint, segs: usize) {
-    let q = PI / 4.0;
-    let angs = arc_angles(0.0, TAU, segs, &[q, 3.0 * q, 5.0 * q, 7.0 * q]);
-    for w in angs.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let pa = Vec2::new(a.cos(), a.sin()) * r;
-        let pb = Vec2::new(b.cos(), b.sin()) * r;
-        let qa = ray_box(a.cos(), a.sin(), s, -s, s);
-        let qb = ray_box(b.cos(), b.sin(), s, -s, s);
-        let pts = [
-            [cx + pa.x, cy + pa.y, zf],
-            [cx + qa.x, cy + qa.y, zf],
-            [cx + qb.x, cy + qb.y, zf],
-            [cx + pb.x, cy + pb.y, zf],
-        ];
-        fr.poly(m, &pts, [0.0, 0.0, 1.0], p, &[1.0]);
     }
 }
 
@@ -1326,20 +1305,6 @@ fn build_church(c: &mut Content, lay: &Layout) {
     crate::riviera::place(&mut c.opaque, &mut c.glass, "town.church", Vec3::new(t.church.x, t.plaza.y, t.church.z), t.church_yaw);
 }
 
-/// Applied (shallow) arched window: glass + proud stone surround on the frame's z = 0 face.
-#[allow(clippy::too_many_arguments)]
-fn arched_window(m: &mut Mesh, f: &Fr, cx: f32, ya: f32, ys: f32, r: f32, glass: &Paint, stone: &Paint) {
-    let z = 0.03;
-    f.quad(m, [[cx - r, ya, z], [cx + r, ya, z], [cx + r, ys, z], [cx - r, ys, z]], glass, [0.8; 4]);
-    fan(m, &f.sub(0.0, 0.0, z, 0.0), cx, ys, r, 0.0, PI, 0.0, glass, 8);
-    let s = 0.16;
-    let d = 0.12;
-    fbox(m, f, [cx - r - s, ya, -0.02], [cx - r, ys, d], stone, PZ | NX | PX, 0.9, 1.0);
-    fbox(m, f, [cx + r, ya, -0.02], [cx + r + s, ys, d], stone, PZ | PX | NX, 0.9, 1.0);
-    ring_moulding(m, f, cx, ys, r, r + s, 0.0, PI, d, d + 0.02, stone, 8);
-    fbox(m, f, [cx - r - s - 0.05, ya - 0.14, -0.02], [cx + r + s + 0.05, ya, d + 0.04], stone, PZ | PY | NY | PX | NX, 0.85, 1.0);
-}
-
 // ============================================================================
 // Plaza: fountain, benches, cafe
 // ============================================================================
@@ -1996,193 +1961,24 @@ pub fn build(lay: &Layout) -> Content {
     c
 }
 
-/// A small island chapel facing `fwd`: single nave with an apse, an arched
-/// door under a bell gable with two bells. `cyc`: whitewashed with a barrel
-/// vault and a blue dome on a drum (Cycladic); otherwise ochre plaster with a
-/// tiled gable roof (harbour). Returns the collision footprint and its bottom.
-pub fn chapel(m: &mut Mesh, lay: &Layout, c: Vec2, fwd: Vec2, cyc: bool, seed: u64) -> (Vec<Vec2>, f32) {
-    let mut rng = Rng::new(seed);
+/// The chapel of a role with its door towards `fwd`, on level ground over the highest point of its
+/// plot. Gives its outline and how deep its walls go, for whoever flattens the land there.
+#[must_use]
+pub fn chapel(m: &mut Mesh, lay: &Layout, c: Vec2, fwd: Vec2, role: &str) -> (Vec<Vec2>, f32) {
     let (hw, hd) = (2.9f32, 4.6f32);
-    let fr0 = Fr::new(Vec3::new(c.x, 0.0, c.y), fwd);
-    let mut gmin = f32::MAX;
-    let mut gmax = f32::MIN;
-    for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 0.0), (0.0, 1.2)] {
-        let q = fr0.p(sx * hw, 0.0, sz * hd);
-        let g = lay.h(q.x, q.z);
-        gmin = gmin.min(g);
-        gmax = gmax.max(g);
-    }
-    let y0 = gmax + 0.25;
-    let yb = gmin - 0.5;
-    let yw = y0 + 4.9;
     let fr = Fr::new(Vec3::new(c.x, 0.0, c.y), fwd);
-    let wall_c = if cyc { WHITEWASH } else { jitter(&mut rng, [0.90, 0.72, 0.46], 0.04, 0.02) };
-    let wall = wall_paint(paint(mat::PLASTER, wall_c), y0, yw);
-    let trim = if cyc { wall_paint(paint(mat::PLASTER, mul3(WHITEWASH, 0.97)), y0, yw) } else { paint(mat::DRESSED_STONE, [0.92, 0.88, 0.8]) };
-    let blue = [0.05, 0.22, 0.58];
-    let door_p = paint(mat::WOOD_PAINT, if cyc { blue } else { [0.30, 0.17, 0.08] });
-    let aof = |y: f32| 0.62 + 0.38 * ((y - y0 + 0.2) / 2.5).clamp(0.0, 1.0);
-    // front: arched door, a small arched window above
-    let ff = fr.sub(0.0, 0.0, hd, 0.0);
-    let (dw, dcrown) = (1.3f32, y0 + 2.75);
-    let (ww, wcrown) = (0.6f32, y0 + 4.35);
-    facade(m, &ff, -hw, hw, yb, yw, &[[-dw * 0.5, dw * 0.5, y0, dcrown], [-ww * 0.5, ww * 0.5, y0 + 3.4, wcrown]], &wall, &aof);
-    for (w, crown, ya) in [(dw, dcrown, y0), (ww, wcrown, y0 + 3.4)] {
-        let rr = w * 0.5;
-        let ys = crown - rr;
-        spandrel(m, &ff, 0.0, ys, rr, rr, 0.0, true, &wall, 10);
-        intrados(m, &ff, 0.0, ys, rr, -0.5, 0.0, &wall, 10, 0.5);
-        ff.quad(m, [[-rr, ya, 0.0], [-rr, ya, -0.5], [-rr, ys, -0.5], [-rr, ys, 0.0]], &wall, [0.9, 0.5, 0.5, 0.9]);
-        ff.quad(m, [[rr, ya, -0.5], [rr, ya, 0.0], [rr, ys, 0.0], [rr, ys, -0.5]], &wall, [0.5, 0.9, 0.9, 0.5]);
-        ring_moulding(m, &ff, 0.0, ys, rr, rr + 0.16, 0.0, PI, 0.04, 0.05, &trim, 10);
+    let mut low = f32::MAX;
+    let mut high = f32::MIN;
+    for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 0.0), (0.0, 1.2)] {
+        let q = fr.p(sx * hw, 0.0, sz * hd);
+        let g = lay.h(q.x, q.z);
+        low = low.min(g);
+        high = high.max(g);
     }
-    // door leaves and the glass of the window
-    let ys = dcrown - dw * 0.5;
-    ff.quad(m, [[-dw * 0.5, y0, -0.45], [dw * 0.5, y0, -0.45], [dw * 0.5, ys, -0.45], [-dw * 0.5, ys, -0.45]], &door_p, [0.5, 0.5, 0.6, 0.6]);
-    fan(m, &ff, 0.0, ys, dw * 0.5, 0.0, PI, -0.45, &door_p, 10);
-    for x in [-0.33f32, 0.33] {
-        fbox(m, &ff, [x - 0.24, y0 + 0.25, -0.45], [x + 0.24, ys - 0.2, -0.41], &door_p, PZ | PX | NX | PY, 0.5, 0.6);
-    }
-    let gl = paint(mat::GLASS_DARK, [0.8, 0.8, 0.85]);
-    ff.quad(m, [[-ww * 0.5, y0 + 3.4, -0.4], [ww * 0.5, y0 + 3.4, -0.4], [ww * 0.5, wcrown - ww * 0.5, -0.4], [-ww * 0.5, wcrown - ww * 0.5, -0.4]], &gl, [0.5; 4]);
-    fan(m, &ff, 0.0, wcrown - ww * 0.5, ww * 0.5, 0.0, PI, -0.4, &gl, 8);
-    // steps up to the door
-    let gf = {
-        let q = ff.p(0.0, 0.0, 1.0);
-        lay.h(q.x, q.z)
-    };
-    let mut y = y0;
-    let mut z = 0.0;
-    while y > gf + 0.05 && z < 3.0 {
-        fbox(m, &ff, [-1.3, gf - 0.3, z], [1.3, y, z + 0.36], &trim, PZ | PY | PX | NX, 0.6, 0.95);
-        y -= 0.17;
-        z += 0.34;
-    }
-    // sides with two tall arched windows, back wall
-    for sx in [-1.0f32, 1.0] {
-        let fs = fr.sub(sx * hw, 0.0, 0.0, sx * FRAC_PI_2);
-        let holes = [[-2.0, -1.4, y0 + 1.9, y0 + 3.5], [1.4, 2.0, y0 + 1.9, y0 + 3.5]];
-        facade(m, &fs, -hd, hd, yb, yw, &holes, &wall, &aof);
-        for h in holes {
-            let rr = 0.3;
-            let cx = 0.5 * (h[0] + h[1]);
-            let ys = h[3] - rr;
-            spandrel(m, &fs, cx, ys, rr, rr, 0.0, true, &wall, 6);
-            intrados(m, &fs, cx, ys, rr, -0.45, 0.0, &wall, 6, 0.5);
-            fs.quad(m, [[h[0], h[2], -0.35], [h[1], h[2], -0.35], [h[1], ys, -0.35], [h[0], ys, -0.35]], &gl, [0.5; 4]);
-            fs.quad(m, [[h[0], h[2], 0.0], [h[0], h[2], -0.45], [h[0], ys, -0.45], [h[0], ys, 0.0]], &wall, [0.9, 0.5, 0.5, 0.9]);
-            fs.quad(m, [[h[1], h[2], -0.45], [h[1], h[2], 0.0], [h[1], ys, 0.0], [h[1], ys, -0.45]], &wall, [0.5, 0.9, 0.9, 0.5]);
-            fbox(m, &fs, [h[0] - 0.08, h[2] - 0.07, -0.02], [h[1] + 0.08, h[2], 0.07], &trim, PZ | PY | PX | NX, 0.8, 1.0);
-        }
-    }
-    let fbk = fr.sub(0.0, 0.0, -hd, PI);
-    facade(m, &fbk, -hw, hw, yb, yw, &[], &wall, &aof);
-    // apse: half cylinder with a half-dome cap
-    let ac = fr.p(0.0, yb, -hd);
-    let ar = 1.75;
-    let yaw0 = {
-        let b = fr.dir(0.0, 0.0, -1.0);
-        b.z.atan2(b.x)
-    };
-    lathe(m, ac, &[(ar, 0.0, 0.6), (ar, y0 + 3.4 - yb, 1.0)], 12, yaw0 - FRAC_PI_2, yaw0 + FRAC_PI_2, &wall, false);
-    let dome_paint = if cyc { wall } else { paint(mat::ROOF_TILE, [1.0, 0.95, 0.9]) };
-    let apse_top: Vec<(f32, f32, f32)> = (0..=6).map(|k| {
-        let a = k as f32 / 6.0 * FRAC_PI_2;
-        (ar * a.cos() + 0.05, y0 + 3.4 - yb + ar * 0.7 * a.sin(), 1.0)
-    }).collect();
-    lathe(m, ac, &apse_top, 12, yaw0 - FRAC_PI_2, yaw0 + FRAC_PI_2, &dome_paint, true);
-    // cornice
-    let e = 0.14;
-    fbox(m, &fr, [-hw - e, yw - 0.22, -hd - e], [hw + e, yw, hd + e], &trim, SIDES | NY, 0.75, 0.9);
-    let top_y;
-    if cyc {
-        // barrel vault over the nave, a drum and a blue dome at the crossing
-        let vr = hw + 0.05;
-        let vf = fr.sub(0.0, yw, 0.0, FRAC_PI_2);
-        // half cylinder along local x of vf (= fr's z)
-        for k in 0..10 {
-            let a0 = PI * k as f32 / 10.0;
-            let a1 = PI * (k + 1) as f32 / 10.0;
-            let p = |a: f32, x: f32| [x, a.sin() * vr * 0.55, a.cos() * vr];
-            let pts = [p(a0, -hd - e), p(a0, hd + e), p(a1, hd + e), p(a1, -hd - e)];
-            let mid = 0.5 * (a0 + a1);
-            vf.poly(m, &pts, [0.0, mid.sin(), mid.cos()], &wall, &[1.0]);
-        }
-        for x in [-hd - e, hd + e] {
-            let pts: Vec<[f32; 3]> = (0..=10).map(|k| {
-                let a = PI * k as f32 / 10.0;
-                [x, a.sin() * vr * 0.55, a.cos() * vr]
-            }).collect();
-            vf.poly(m, &pts, [x.signum(), 0.0, 0.0], &wall, &[0.9]);
-        }
-        let dc = fr.p(0.0, yw + vr * 0.55 - 0.1, 0.4);
-        let drum_h = 1.3;
-        let dr = 1.55;
-        lathe(m, dc, &[(dr, 0.0, 0.8), (dr, drum_h, 1.0), (dr + 0.1, drum_h, 1.0), (dr + 0.1, drum_h + 0.12, 1.0), (dr, drum_h + 0.12, 1.0)], 16, 0.0, TAU, &wall, false);
-        // small dark windows round the drum
-        for k in 0..8 {
-            let a = k as f32 / 8.0 * TAU;
-            let d = Vec3::new(a.cos(), 0.0, a.sin());
-            let wfr = Fr::new(dc + d * (dr + 0.005), Vec2::new(d.x, d.z));
-            wfr.quad(m, [[-0.13, 0.35, 0.0], [0.13, 0.35, 0.0], [0.13, 0.95, 0.0], [-0.13, 0.95, 0.0]], &gl, [0.6; 4]);
-        }
-        let dome = wall_paint(paint(mat::PLASTER, blue), dc.y + drum_h, dc.y + drum_h + dr + 0.5);
-        let prof: Vec<(f32, f32, f32)> = (0..=8).map(|k| {
-            let a = k as f32 / 8.0 * FRAC_PI_2;
-            (dr * a.cos(), drum_h + 0.12 + dr * 1.05 * a.sin(), 1.0)
-        }).collect();
-        lathe(m, dc, &prof, 20, 0.0, TAU, &dome, true);
-        let tip = dc + Vec3::Y * (drum_h + 0.12 + dr * 1.05);
-        let iron = paint(mat::IRON, [0.05, 0.05, 0.05]);
-        m.cuboid(Mat4::from_translation(tip + Vec3::Y * 0.45), Vec3::new(0.025, 0.45, 0.025), &iron);
-        m.cuboid(Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, fr.x), tip + Vec3::Y * 0.6), Vec3::new(0.025, 0.025, 0.22), &iron);
-        top_y = tip.y;
-    } else {
-        let rp = RoofPaints {
-            tile: paint(mat::ROOF_TILE, jitter(&mut rng, [1.0, 0.95, 0.9], 0.08, 0.04)),
-            cap: paint(mat::TERRACOTTA, [0.55, 0.24, 0.12]),
-            under: paint(mat::WOOD_PLANK, [0.5, 0.42, 0.34]),
-            wall,
-        };
-        let tanp = 0.5;
-        let f2 = fr.sub(0.0, 0.0, 0.0, FRAC_PI_2);
-        top_y = roof_gable(m, &f2, -hd - 0.3, hd + 0.3, -hw - 0.45, hw + 0.45, yw - 0.45 * tanp + 0.05, tanp, 0.15, Some((-hd, hd, hw, yw)), &rp, [true, true]);
-    }
-    // bell gable over the front: a pierced wall with two bells and a cross
-    let bg_y = if cyc { yw + 0.1 } else { top_y - 0.6 };
-    let bf = fr.sub(0.0, 0.0, hd - 0.2, 0.0);
-    let (bw, bh) = (2.3f32, 2.3f32);
-    let holes = [[-0.85, -0.25, bg_y + 0.55, bg_y + 1.6], [0.25, 0.85, bg_y + 0.55, bg_y + 1.6]];
-    facade(m, &bf, -bw * 0.5, bw * 0.5, bg_y, bg_y + bh, &holes, &wall, &|_| 1.0);
-    let back = bf.sub(0.0, 0.0, -0.4, PI);
-    let holes_b: Vec<[f32; 4]> = holes.iter().map(|h| [-h[1], -h[0], h[2], h[3]]).collect();
-    facade(m, &back, -bw * 0.5, bw * 0.5, bg_y, bg_y + bh, &holes_b, &wall, &|_| 1.0);
-    fbox(m, &bf, [-bw * 0.5 - 0.06, bg_y + bh, -0.46], [bw * 0.5 + 0.06, bg_y + bh + 0.1, 0.06], &trim, ALL, 1.0, 1.0);
-    fbox(m, &bf, [-bw * 0.5, bg_y, -0.4], [-bw * 0.5 + 0.001, bg_y + bh, 0.0], &wall, NX, 1.0, 1.0);
-    fbox(m, &bf, [bw * 0.5 - 0.001, bg_y, -0.4], [bw * 0.5, bg_y + bh, 0.0], &wall, PX, 1.0, 1.0);
-    let bronze = paint(mat::COPPER, [1.0, 1.0, 1.0]).aux(0.7);
-    for h in holes {
-        let rr = 0.3;
-        let cx = 0.5 * (h[0] + h[1]);
-        let ys = h[3] - rr;
-        spandrel(m, &bf, cx, ys, rr, rr, 0.0, true, &wall, 6);
-        spandrel(m, &bf, cx, ys, rr, rr, -0.4, false, &wall, 6);
-        intrados(m, &bf, cx, ys, rr, -0.4, 0.0, &wall, 6, 0.6);
-        for x in [h[0], h[1]] {
-            let s = if x < cx { 1.0 } else { -1.0 };
-            bf.poly(m, &[[x, h[2], 0.0], [x, h[2], -0.4], [x, ys, -0.4], [x, ys, 0.0]], [s, 0.0, 0.0], &wall, &[0.7]);
-        }
-        bf.poly(m, &[[h[0], h[2], 0.0], [h[1], h[2], 0.0], [h[1], h[2], -0.4], [h[0], h[2], -0.4]], [0.0, 1.0, 0.0], &trim, &[0.8]);
-        let bc = bf.p(cx, ys - 0.05, -0.2);
-        lathe(m, bc - Vec3::Y * 0.42, &[(0.0, 0.0, 0.6), (0.2, 0.0, 0.6), (0.19, 0.05, 0.8), (0.14, 0.25, 0.9), (0.11, 0.38, 1.0), (0.05, 0.42, 1.0), (0.0, 0.42, 1.0)], 10, 0.0, TAU, &bronze, true);
-        m.cuboid(Mat4::from_translation(bc + Vec3::Y * 0.05), Vec3::new(0.3, 0.025, 0.025), &paint(mat::WOOD_PLANK, [0.3, 0.24, 0.18]));
-    }
-    let iron = paint(mat::IRON, [0.05, 0.05, 0.05]);
-    let ct = bf.p(0.0, bg_y + bh + 0.1, -0.2);
-    m.cuboid(Mat4::from_translation(ct + Vec3::Y * 0.4), Vec3::new(0.03, 0.4, 0.03), &iron);
-    m.cuboid(Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, fr.x), ct + Vec3::Y * 0.55), Vec3::new(0.03, 0.03, 0.2), &iron);
-    let pts = [(-hw, -hd - ar), (hw, -hd - ar), (hw, hd), (-hw, hd)].iter().map(|(x, z)| v2(fr.p(*x, 0.0, *z))).collect();
-    (pts, yb)
+    crate::riviera::place(m, &mut Mesh::new(), role, Vec3::new(c.x, high + 0.25, c.y), fwd.x.atan2(fwd.y));
+    let round = 1.75;
+    let pts = [(-hw, -hd - round), (hw, -hd - round), (hw, hd), (-hw, hd)].iter().map(|(x, z)| v2(fr.p(*x, 0.0, *z))).collect();
+    (pts, low - 0.5)
 }
 
 /// One house of another district (harbour front, island village) built with

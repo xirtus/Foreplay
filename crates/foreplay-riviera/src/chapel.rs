@@ -4,7 +4,7 @@
 //!
 //! The floor is height 0, the front looks along +z.
 
-use crate::church::{Church, GREEN, PALE, Site, Wall, cell, half_round, ledge, round_arch, side, top_cornice};
+use crate::church::{Structure, GREEN, PALE, Site, Wall, cell, half_round, ledge, round_arch, side, top_cornice};
 use crate::house::{self, block, face_marked, wall_panel};
 use crate::sculpt::{v2, v3};
 use bevy_math::{DMat3, DVec2, DVec3};
@@ -45,7 +45,7 @@ impl ChapelSpec {
 
 /// Builds a chapel.
 #[must_use]
-pub fn chapel(s: &ChapelSpec) -> Church {
+pub fn chapel(s: &ChapelSpec) -> Structure {
     let mut y = Site::new(s.seed ^ 0xC4A9, true);
     let (hw, hd, high) = (s.wide * 0.5, s.deep * 0.5, s.high);
     let wall = if s.white { WHITE } else { house::WALL };
@@ -104,7 +104,7 @@ pub fn chapel(s: &ChapelSpec) -> Church {
     } else {
         tiled_top(&mut y, s);
     }
-    Church { model: y.m, roofs: y.roofs }
+    Structure { model: y.m, roofs: y.roofs, eave: high }
 }
 
 fn hole(u: f64, sill: f64, w: f64, h: f64) -> Vec<DVec2> {
@@ -254,7 +254,7 @@ fn tiled_top(y: &mut Site, s: &ChapelSpec) {
         y.m.tint = house::WALL;
         y.m.once(c.bend(plate(&[v2(0.0, high), v2(s.wide, high), v2(hw, peak)], -0.45, 0.0, 0.0)), Stuff::Stucco);
         y.m.tint = 0.0;
-        let hang = |u: f64| peak - (u - hw).abs() * slope - 0.12 - 0.31 * slope;
+        let hang = |u: f64| peak - (u - hw).abs() * slope - 0.18;
         y.arches(&c, [0.55, hw], hang, 0.10);
         y.arches(&c, [hw, s.wide - 0.55], hang, 0.10);
         let foot = |u: f64| c.at(u, peak - (hw + 0.38) * slope - 0.06, 0.0);
@@ -279,11 +279,11 @@ fn tiled_top(y: &mut Site, s: &ChapelSpec) {
     for e in [-1.0, 1.0] {
         let c = side(v3(e * hw, 0.0, 0.0), e * FRAC_PI_2, hd);
         y.arches(&c, [0.65, s.deep - 0.65], |_| high - 0.30, 0.10);
-        y.run(&c, [0.0, s.deep], high - 0.30, &top_cornice(0.32, 0.30), 1.2, PALE);
+        y.run(&c, [-0.05, s.deep + 0.05], high - 0.30, &top_cornice(0.32, 0.30), 1.2, PALE);
         let over = 0.42;
         let (low, top) = (high - 0.02, high - 0.02 + (hw + over) * slope);
         let p = |x: f64, h: f64, z: f64| v3(e * x, h, z);
-        let mut q = vec![p(hw + over, low, hd + 0.12), p(hw + over, low, -hd - 0.12), p(0.0, top, -hd - 0.12), p(0.0, top, hd + 0.12)];
+        let mut q = vec![p(hw + over, low, hd + 0.02), p(hw + over, low, -hd - 0.02), p(0.0, top, -hd - 0.02), p(0.0, top, hd + 0.02)];
         if e < 0.0 {
             q = vec![q[1], q[0], q[3], q[2]];
         }
@@ -294,7 +294,7 @@ fn tiled_top(y: &mut Site, s: &ChapelSpec) {
     }
     // the bell wall astride the front gable
     let n = s.bells.max(1);
-    let (w, pitch) = (0.95 * f64::from(n) + 0.55, 0.95);
+    let (w, pitch) = (1.16 * f64::from(n) + 0.34, 1.16);
     let c = side(v3(0.0, 0.0, hd - 0.02), 0.0, w * 0.5);
     let foot = peak - w * 0.5 * slope;
     let (sill, spring, top) = (peak + 0.62, peak + 1.55, peak + 2.25);

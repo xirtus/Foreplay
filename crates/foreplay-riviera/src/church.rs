@@ -52,13 +52,15 @@ impl Default for ChurchSpec {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Church {
+pub struct Structure {
     pub model: BuildingModel,
     /// Planes of the tiled roofs, eave first, for whoever lays the tiles.
     pub roofs: Vec<Vec<DVec3>>,
+    /// Height of the eaves, down from which walls get their streaks.
+    pub eave: f64,
 }
 
-impl Church {
+impl Structure {
     /// The church as one mesh, without what nobody can see.
     #[must_use]
     pub fn baked(&self) -> Baked {
@@ -148,7 +150,7 @@ fn area(p: &[DVec2]) -> f64 {
 }
 
 /// A cut stone with worn edges. `shows` says of every side whether it can be seen.
-fn ashlar(p: &[DVec2], z: [f64; 2], wear: f64, back: bool, shows: impl Fn(DVec2) -> bool) -> PieceMesh {
+pub(crate) fn ashlar(p: &[DVec2], z: [f64; 2], wear: f64, back: bool, shows: impl Fn(DVec2) -> bool) -> PieceMesh {
     let mut m = PieceMesh::default();
     let small = inset_outline(p, wear);
     if area(&small) < 0.002 {
@@ -212,14 +214,19 @@ impl Site {
             let mut from = w.u[0];
             let mut near: Vec<([f64; 2], &Gap)> = w.gaps.iter().filter_map(|g| reach(g, [y, top]).map(|r| (r, g))).collect();
             near.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
-            for (r, g) in near {
+            for (i, &(r, g)) in near.iter().enumerate() {
                 let to = (r[0] - 0.30 - 0.35 * shift).max(from);
                 if to - from > 0.45 {
                     wall_round(&mut plan, &flat, [from, to], [y, top], [0.0, 0.1], v2(long, 1.0), &[], 0.0, PALE);
                     from = to;
                 }
                 let end = (r[1] + 0.30 + 0.35 * (1.0 - shift)).min(w.u[1]);
-                let end = if w.u[1] - end < 0.45 { w.u[1] } else { end };
+                // two openings side by side share the pier between them
+                let end = match near.get(i + 1) {
+                    Some((next, _)) => end.min((r[1] + next[0]) * 0.5),
+                    None if w.u[1] - end < 0.45 => w.u[1],
+                    None => end,
+                };
                 wall_round(&mut plan, &flat, [from, end], [y, top], [0.0, 0.1], v2(long, 1.0), std::slice::from_ref(g), 0.0, PALE);
                 from = end;
             }
@@ -313,10 +320,14 @@ impl Site {
         let n = ((x[1] - x[0]) / 0.62).round().max(1.0);
         let w = (x[1] - x[0]) / n;
         let (r, h) = (w * 0.36, w * 0.36 + 0.34);
-        let mut p = vec![v2(-w * 0.5, -h), v2(-r, -h)];
-        p.extend((1..=8).map(|i| { let a = PI * (1.0 - f64::from(i) / 9.0); v2(a.cos() * r, -h + 0.03 + a.sin() * r) }));
-        p.extend([v2(r, -h), v2(w * 0.5, -h), v2(w * 0.5, 0.0), v2(-w * 0.5, 0.0)]);
-        let arch = self.m.shape(plate(&p, -0.02, z, 0.010), PALE);
+        // the head follows the slope of what lies on it
+        let plan = |from: f64, to: f64| {
+            let mut p = vec![v2(-w * 0.5, -h), v2(-r, -h)];
+            p.extend((1..=8).map(|i| { let a = PI * (1.0 - f64::from(i) / 9.0); v2(a.cos() * r, -h + 0.03 + a.sin() * r) }));
+            p.extend([v2(r, -h), v2(w * 0.5, -h), v2(w * 0.5, to), v2(-w * 0.5, from)]);
+            plate(&p, -0.02, z, 0.010)
+        };
+        let mut arch = None;
         // a corbel with a rolled foot
         let mut foot = vec![v2(0.0, -0.20), v2(0.05, -0.20)];
         foot.extend((0..=5).map(|i| { let a = -FRAC_PI_2 + FRAC_PI_2 * f64::from(i) / 5.0; v2(0.04 + (z - 0.01) * a.cos(), -0.10 + 0.10 * a.sin()) }));
@@ -329,7 +340,13 @@ impl Site {
         for i in 0..n as usize {
             let u = x[0] + w * (i as f64 + 0.5);
             let y = top(u);
-            self.m.stand(arch, c.at(u, y, 0.0), yaw);
+            let ends = [top(u - w * 0.5) - y, top(u + w * 0.5) - y];
+            let id = match arch {
+                Some((e, id)) if e == ends => id,
+                _ => self.m.shape(plan(ends[0], ends[1]), PALE),
+            };
+            arch = Some((ends, id));
+            self.m.stand(id, c.at(u, y, 0.0), yaw);
             self.m.stand(corbel, c.at(u - w * 0.5, y - h, 0.0), yaw);
         }
         self.m.stand(corbel, c.at(x[1], top(x[1] - w * 0.5) - h, 0.0), yaw);
@@ -482,7 +499,7 @@ pub(crate) fn top_cornice(out: f64, h: f64) -> Vec<DVec2> {
 
 /// Builds the church.
 #[must_use]
-pub fn church(s: &ChurchSpec) -> Church {
+pub fn church(s: &ChurchSpec) -> Structure {
     let mut y = Site::new(s.seed ^ 0xC4_0C4, s.bands);
     podium(&mut y, s);
     front(&mut y, s);
@@ -492,7 +509,7 @@ pub fn church(s: &ChurchSpec) -> Church {
     if s.tower {
         tower(&mut y, s);
     }
-    Church { model: y.m, roofs: y.roofs }
+    Structure { model: y.m, roofs: y.roofs, eave: NAVE_EAVE }
 }
 
 fn podium(y: &mut Site, s: &ChurchSpec) {
@@ -690,7 +707,7 @@ fn front(y: &mut Site, s: &ChurchSpec) {
         y.strip(&c, x, [FLOOR, line(x[if x[0] < mid { 0 } else { 1 }]) - 0.72], z);
         y.run(&c, x, FLOOR, &[v2(0.0, 0.0), v2(z + 0.08, 0.0), v2(z + 0.08, 0.34), v2(z + 0.04, 0.40), v2(z + 0.01, 0.44), v2(0.0, 0.44)], 9.0, PALE);
     }
-    let hang = |u: f64| line(u) - 0.20 - 0.31 * slope;
+    let hang = |u: f64| line(u) - 0.20;
     y.arches(&c, [0.85, 2.35], hang, 0.13);
     y.arches(&c, [2.0 * FRONT - 2.35, 2.0 * FRONT - 0.85], hang, 0.13);
     y.arches(&c, [2.85, mid], hang, 0.13);
@@ -808,7 +825,7 @@ fn crossing(y: &mut Site, s: &ChurchSpec) {
         for x in [[0.0, 0.62], [2.0 * half - 0.62, 2.0 * half]] {
             y.strip(&c, x, [FLOOR, eave - 0.10], 0.13);
         }
-        let hang = |u: f64| line(u) - 0.16 - 0.31 * PITCH;
+        let hang = |u: f64| line(u) - 0.16;
         y.arches(&c, [0.62, half], hang, 0.13);
         y.arches(&c, [half, 2.0 * half - 0.62], hang, 0.13);
         let q = |u: f64| c.at(u, line(u) - 0.10, 0.0);

@@ -417,8 +417,8 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
         b.extra.extend(gk.content.instanced);
     }
 
-    for (i, br) in lay.bridges.iter().enumerate() {
-        bridge(&mut b, lay, br.0, br.1, br.2, i as u64);
+    for br in &lay.bridges {
+        bridge(&mut b, lay, br.0, br.1, br.2);
     }
     blast_door(&mut b, lay);
     lookout(&mut b, lay);
@@ -1646,7 +1646,7 @@ impl Harbour {
     fn piazza(&self, b: &mut B, lay: &Layout, occ: &mut Vec<(Vec2, f32)>) {
         let pl = v2(self.plaza);
         let (cc, fwd) = self.chapel_site();
-        let (pts, bottom) = crate::town::chapel(&mut b.m, lay, cc, fwd, false, 0xC4A9E1);
+        let (pts, bottom) = crate::town::chapel(&mut b.m, lay, cc, fwd, "harbour.chapel");
         b.st.foundations.push((pts, bottom));
         occ.push((cc, 7.5));
         // ivy up the chapel's sunny flank
@@ -1841,6 +1841,13 @@ fn lighthouse_site(lay: &Layout, h: &Harbour) -> Vec2 {
     best.0
 }
 
+/// Foot of the lighthouse.
+#[must_use]
+pub fn lighthouse_at(lay: &Layout) -> Vec3 {
+    let p = lighthouse_site(lay, &Harbour::new(lay));
+    Vec3::new(p.x, lay.h(p.x, p.y), p.y)
+}
+
 fn lighthouse(b: &mut B, lay: &Layout, p: Vec2, bay: Vec2) {
     let mut lo = f32::MAX;
     let mut hi = f32::MIN;
@@ -1853,56 +1860,8 @@ fn lighthouse(b: &mut B, lay: &Layout, p: Vec2, bay: Vec2) {
     let base = Vec3::new(p.x, hi, p.y);
     b.gy = hi;
     b.st.foundations.push(((0..6).map(|k| p + Vec2::from_angle(k as f32) * 3.9).collect(), lo - 0.6));
-    let st = stone([0.7, 0.68, 0.63]);
-    let dark = stone([0.5, 0.48, 0.45]);
-    // octagonal plinth
-    b.lathe(Vec3::new(p.x, lo - 0.6, p.y), Vec3::Y, &[(0.0, 0.0), (4.2, 0.0), (4.2, hi - lo + 1.0), (3.6, hi - lo + 1.3), (0.0, hi - lo + 1.3)], 8, &dark, false, false);
-    // tapered tower
-    let th = 14.0;
-    b.lathe(base + Vec3::Y * 1.3, Vec3::Y, &[(3.1, 0.0), (2.85, th * 0.5), (2.5, th)], 20, &st, true, false);
-    // corbelled gallery
-    let gy = 1.3 + th;
-    b.lathe(base + Vec3::Y * gy, Vec3::Y, &[(2.5, 0.0), (2.75, 0.35), (3.1, 0.6), (3.3, 0.75), (3.3, 0.95), (0.0, 0.95)], 20, &dark, false, false);
-    let iron = metal([0.08, 0.1, 0.1]);
-    let top = base + Vec3::Y * (gy + 0.95);
-    for k in 0..20 {
-        let t = k as f32 / 20.0 * TAU;
-        let d = Vec3::new(t.cos(), 0.0, t.sin());
-        b.cyl(top + d * 3.15, top + d * 3.15 + Vec3::Y * 1.05, 0.03, 4, &iron, false);
-    }
-    for yy in [0.5f32, 1.05] {
-        b.lathe(top + Vec3::Y * (yy - 0.03), Vec3::Y, &[(3.13, 0.0), (3.17, 0.0), (3.17, 0.06), (3.13, 0.06), (3.13, 0.0)], 20, &iron, false, false);
-    }
-    // lantern room: base drum, glass, lens, cupola
-    b.lathe(top, Vec3::Y, &[(0.0, 0.0), (1.7, 0.0), (1.7, 0.9), (1.65, 0.95), (0.0, 0.95)], 16, &metal([0.75, 0.75, 0.72]), false, false);
-    let lg = top + Vec3::Y * 0.95;
-    b.glass(|b| {
-        b.lathe(lg, Vec3::Y, &[(1.55, 0.0), (1.55, 2.0)], 16, &Paint::new(mat::GLASS_CLEAR, [0.85, 0.9, 0.9]), false, false);
-    });
-    for k in 0..8 {
-        let t = k as f32 / 8.0 * TAU;
-        let d = Vec3::new(t.cos(), 0.0, t.sin());
-        b.cyl(lg + d * 1.56, lg + d * 1.56 + Vec3::Y * 2.0, 0.045, 4, &iron, false);
-    }
-    b.lathe(lg + Vec3::Y * 0.35, Vec3::Y, &[(0.0, 0.0), (0.45, 0.05), (0.62, 0.65), (0.45, 1.25), (0.0, 1.3)], 12, &emissive([14.0, 12.0, 8.0]), true, false);
-    b.cyl(lg, lg + Vec3::Y * 0.35, 0.2, 8, &iron, false);
-    let cup = lg + Vec3::Y * 2.0;
-    b.lathe(cup, Vec3::Y, &[(0.0, 0.0), (1.85, 0.0), (1.85, 0.12), (1.3, 0.6), (0.6, 1.05), (0.25, 1.2), (0.0, 1.22)], 16, &metal([0.1, 0.12, 0.11]), true, false);
-    b.lathe(cup + Vec3::Y * 1.2, Vec3::Y, &[(0.0, 0.0), (0.18, 0.06), (0.22, 0.2), (0.15, 0.36), (0.0, 0.4)], 8, &metal([0.1, 0.12, 0.11]), true, false);
-    b.cyl(cup + Vec3::Y * 1.6, cup + Vec3::Y * 2.6, 0.02, 4, &metal([0.6, 0.45, 0.25]), false);
-    // door and small windows facing the bay side
     let to_bay = (bay - p).normalize();
-    let fwd = Vec3::new(to_bay.x, 0.0, to_bay.y);
-    let f = Fr::new(base, yaw_of(to_bay));
-    door(b, f.p(0.0, 1.3, 3.08), fwd, 1.0, 2.1, &painted([0.06, 0.18, 0.16]), &stone([0.75, 0.73, 0.68]));
-    for (k, yy) in [3.6f32, 7.0, 10.4].iter().enumerate() {
-        let ang = k as f32 * 1.9 + 0.8;
-        let d = Vec3::new(ang.cos(), 0.0, ang.sin());
-        let fr2 = f.d(0.0, 0.0, 1.0);
-        let dir = (d + fr2 * 0.0).normalize();
-        let rr = lerp(3.1, 2.5, (*yy - 1.3) / th) + 0.0;
-        window(b, base + Vec3::Y * *yy + dir * rr, dir, 0.55, 0.9, &stone([0.75, 0.73, 0.68]), None);
-    }
+    crate::riviera::place_with(&mut b.m, &mut b.g, "lighthouse", &[("sunk", (hi - lo + 0.6).clamp(0.1, 8.0))], base, to_bay.x.atan2(to_bay.y));
     // keeper's cottage beside the tower (landward)
     let side = Vec2::new(-to_bay.y, to_bay.x);
     let cpos = p + side * 9.5 - to_bay * 2.0;
@@ -1917,146 +1876,14 @@ fn lighthouse(b: &mut B, lay: &Layout, p: Vec2, bay: Vec2) {
 // Stone arch bridges
 // ============================================================================
 
-fn bridge(b: &mut B, lay: &Layout, c: Vec3, yaw: f32, span: f32, seed: u64) {
-    let mut rng = Rng::new(0xB41D6E + seed);
-    let f = Fr::new(Vec3::new(c.x, 0.0, c.z), yaw);
-    let y = c.y;
-    let hw = 4.0;
-    let hl = span * 0.5 + 6.0;
-    // water level and bed from the river polyline
-    let mut wy = 0.5f32;
-    let mut best = f32::MAX;
-    for (i, r) in lay.river.iter().enumerate() {
-        let d = v2(*r).distance(v2(c));
-        if d < best {
-            best = d;
-            wy = r.y;
-            let _ = i;
-        }
-    }
-    let mut bed = wy - 1.5;
-    for k in -8..=8 {
-        let q = f.p(0.0, 0.0, k as f32 * hl / 8.0);
-        bed = bed.min(lay.h(q.x, q.z) - 1.0);
-    }
-    let yb = bed - 0.5;
-    let st = stone(jit(&mut rng, [0.6, 0.57, 0.52], 0.04));
-    let ring = stone(jit(&mut rng, [0.68, 0.65, 0.6], 0.04));
-    let n = if span > 22.0 { 3 } else { 2 };
-    let pw = 2.6;
-    let sa = (span - (n - 1) as f32 * pw) / n as f32;
-    let crown = y - 0.95;
-    let ys = (wy + 0.35).min(crown - 1.2);
-    let rise = (crown - ys).min(sa * 0.5).max(0.8);
-    let rad = (sa * sa * 0.25 + rise * rise) / (2.0 * rise);
-    let yc = ys + rise - rad;
-    let zones: Vec<(f32, f32)> = (0..n).map(|i| {
-        let z0 = -span * 0.5 + i as f32 * (sa + pw);
-        (z0, z0 + sa)
-    }).collect();
-    let curve = |z: f32, zm: f32| yc + (rad * rad - (z - zm) * (z - zm)).max(0.0).sqrt();
-    let arch_segs = 14;
-    // profile of the solid's underside along z
-    let mut prof: Vec<(f32, f32)> = vec![(-hl, yb)];
-    for (z0, z1) in &zones {
-        let zm = (z0 + z1) * 0.5;
-        prof.push((*z0, yb));
-        for k in 0..=arch_segs {
-            let z = lerp(*z0, *z1, k as f32 / arch_segs as f32);
-            prof.push((z, curve(z, zm)));
-        }
-        prof.push((*z1, yb));
-    }
-    prof.push((hl, yb));
-    let top = y - 0.02;
-    // spandrel faces
-    for sx in [-1.0f32, 1.0] {
-        for w in prof.windows(2) {
-            let (za, la) = w[0];
-            let (zb, lb) = w[1];
-            if (zb - za).abs() < 1e-4 {
-                continue;
-            }
-            let p = [f.p(sx * hw, la, za), f.p(sx * hw, lb, zb), f.p(sx * hw, top, zb), f.p(sx * hw, top, za)];
-            let uv = [Vec2::new(za, la), Vec2::new(zb, lb), Vec2::new(zb, top), Vec2::new(za, top)];
-            b.quad(p, uv, &st, [1.0; 4], Some(f.d(sx, 0.0, 0.0)));
-        }
-        // arch rings (voussoirs), slightly proud
-        for (z0, z1) in &zones {
-            let zm = (z0 + z1) * 0.5;
-            for k in 0..arch_segs {
-                let za = lerp(*z0, *z1, k as f32 / arch_segs as f32);
-                let zb = lerp(*z0, *z1, (k + 1) as f32 / arch_segs as f32);
-                let (ya, yb2) = (curve(za, zm), curve(zb, zm));
-                let na = Vec2::new(za - zm, ya - yc).normalize() * 0.6;
-                let nb = Vec2::new(zb - zm, yb2 - yc).normalize() * 0.6;
-                let o = sx * (hw + 0.07);
-                let p = [f.p(o, ya, za), f.p(o, yb2, zb), f.p(o, yb2 + nb.y, zb + nb.x), f.p(o, ya + na.y, za + na.x)];
-                let s0 = k as f32 * 0.7;
-                b.quad(p, [Vec2::new(s0, 0.0), Vec2::new(s0 + 0.7, 0.0), Vec2::new(s0 + 0.7, 0.6), Vec2::new(s0, 0.6)], &ring, [1.0; 4], Some(f.d(sx, 0.0, 0.0)));
-                // outer edge
-                b.quadm([f.p(o, ya + na.y, za + na.x), f.p(o, yb2 + nb.y, zb + nb.x), f.p(sx * hw, yb2 + nb.y, zb + nb.x), f.p(sx * hw, ya + na.y, za + na.x)], &ring, [1.0; 4], Some(f.d(0.0, nb.y + na.y, nb.x + na.x)));
-                // inner edge (soffit lip)
-                b.quadm([f.p(o, ya, za), f.p(o, yb2, zb), f.p(sx * hw, yb2, zb), f.p(sx * hw, ya, za)], &ring, [0.7; 4], Some(f.d(0.0, -(nb.y + na.y), -(nb.x + na.x))));
-            }
-        }
-        // string course
-        f.bmm(b, Vec3::new(sx * hw - 0.12, y - 0.4, -hl), Vec3::new(sx * hw + 0.12, y - 0.15, hl), &ring, 2);
-    }
-    // intrados (arch barrels + pier faces)
-    for (z0, z1) in &zones {
-        let zm = (z0 + z1) * 0.5;
-        let mut pr: Vec<(f32, f32)> = vec![(*z0, yb)];
-        for k in 0..=arch_segs {
-            let z = lerp(*z0, *z1, k as f32 / arch_segs as f32);
-            pr.push((z, curve(z, zm)));
-        }
-        pr.push((*z1, yb));
-        let mut acc = 0.0;
-        for w in pr.windows(2) {
-            let (za, ya) = w[0];
-            let (zb, yb2) = w[1];
-            let l = Vec2::new(zb - za, yb2 - ya).length();
-            if l < 1e-4 {
-                continue;
-            }
-            let mid = Vec2::new((za + zb) * 0.5, (ya + yb2) * 0.5);
-            let hint = Vec2::new(zm, ys - 1.0) - mid;
-            let p = [f.p(-hw, ya, za), f.p(hw, ya, za), f.p(hw, yb2, zb), f.p(-hw, yb2, zb)];
-            let uv = [Vec2::new(0.0, acc), Vec2::new(2.0 * hw, acc), Vec2::new(2.0 * hw, acc + l), Vec2::new(0.0, acc + l)];
-            b.quad(p, uv, &st, [0.55; 4], Some(f.d(0.0, hint.y, hint.x)));
-            acc += l;
-        }
-    }
-    // cutwaters on the piers
-    for i in 0..n - 1 {
-        let zp = zones[i].1 + pw * 0.5;
-        for sx in [-1.0f32, 1.0] {
-            let yt = ys + 0.9;
-            let a = |yy: f32| f.p(sx * hw, yy, zp - pw * 0.5);
-            let bq = |yy: f32| f.p(sx * hw, yy, zp + pw * 0.5);
-            let cp = |yy: f32| f.p(sx * (hw + 1.7), yy, zp);
-            let out = f.d(sx, 0.0, 0.0);
-            b.quadm([a(yb), cp(yb), cp(yt), a(yt)], &ring, [1.0; 4], Some(out - f.d(0.0, 0.0, 1.0)));
-            b.quadm([cp(yb), bq(yb), bq(yt), cp(yt)], &ring, [1.0; 4], Some(out + f.d(0.0, 0.0, 1.0)));
-            let apex = f.p(sx * hw, yt + 1.3, zp);
-            b.tri([a(yt), cp(yt), apex], [Vec2::ZERO, Vec2::new(1.7, 0.0), Vec2::new(0.0, 1.3)], &ring, [1.0; 3], Some(out - f.d(0.0, 0.0, 1.0) + Vec3::Y));
-            b.tri([cp(yt), bq(yt), apex], [Vec2::ZERO, Vec2::new(1.7, 0.0), Vec2::new(0.0, 1.3)], &ring, [1.0; 3], Some(out + f.d(0.0, 0.0, 1.0) + Vec3::Y));
-            // refuge pilaster in the parapet above the pier
-            f.bmm(b, Vec3::new(sx * hw - 0.2 * sx.min(0.0) - 0.2 * sx.max(0.0) * 0.0 + if sx > 0.0 { -0.1 } else { -0.6 }, y - 0.15, zp - 1.0), Vec3::new(if sx > 0.0 { hw + 0.6 } else { -hw + 0.1 }, y + 1.05, zp + 1.0), &ring, 1);
-        }
-    }
-    // deck surface, parapets, coping
-    f.bmm(b, Vec3::new(-hw + 0.5, y - 0.3, -hl), Vec3::new(hw - 0.5, y - 0.04, hl), &Paint::new(mat::COBBLE, [0.7, 0.68, 0.64]), 1);
-    for sx in [-1.0f32, 1.0] {
-        f.bmm(b, Vec3::new(sx * hw - 0.25 - 0.25 * sx, y - 0.05, -hl), Vec3::new(sx * hw + 0.25 - 0.25 * sx, y + 0.88, hl), &st, 2);
-        f.bmm(b, Vec3::new(sx * hw - 0.29 - 0.25 * sx, y + 0.88, -hl - 0.05), Vec3::new(sx * hw + 0.29 - 0.25 * sx, y + 1.02, hl + 0.05), &ring, 2);
-    }
-    // abutment end walls (mostly buried)
-    for sz in [-1.0f32, 1.0] {
-        let p = [f.p(-hw, yb, sz * hl), f.p(hw, yb, sz * hl), f.p(hw, top, sz * hl), f.p(-hw, top, sz * hl)];
-        b.quadm(p, &st, [0.8; 4], Some(f.d(0.0, 0.0, sz)));
-    }
+/// Built over the river's water at the crossing; the road over it lies at `c`.
+fn bridge(b: &mut B, lay: &Layout, c: Vec3, yaw: f32, span: f32) {
+    let near = |r: &&Vec3| v2(**r).distance_squared(v2(c));
+    let water = lay.river.iter().min_by(|p, q| near(p).total_cmp(&near(q))).map_or(0.5, |r| r.y);
+    let along = Vec2::new(yaw.sin(), yaw.cos());
+    let bed = (-8..=8).map(|k| { let q = v2(c) + along * (k as f32 / 8.0 * (span * 0.5)); lay.h(q.x, q.y) }).fold(f32::MAX, f32::min);
+    let own = [("long", span), ("high", c.y - water), ("sunk", (water - bed + 0.6).clamp(0.5, 5.0))];
+    crate::riviera::place_with(&mut b.m, &mut b.g, "river.bridge", &own, Vec3::new(c.x, water, c.z), yaw);
 }
 
 // ============================================================================

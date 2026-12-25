@@ -516,7 +516,7 @@ pub fn build(lay: &Layout) -> Greek {
         x += 1.0;
     }
     let (cc, cf) = plan.church;
-    foundations.push(crate::town::chapel(m, lay, cc, cf, true, 0xD0E5));
+    foundations.push(crate::town::chapel(m, lay, cc, cf, "white.chapel"));
     for (k, (p, face)) in plan.windmills.iter().enumerate() {
         foundations.push(windmill(m, lay, *p, *face, 0x3111 + k as u64));
     }
