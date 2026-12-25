@@ -339,6 +339,7 @@ fn gpu_matches_cpu() {
         indices: Vec::new(),
         upper_margin: Vec::new(),
         lower_margin: Vec::new(),
+        look: Default::default(),
     };
     let irises = [IrisColour::Brown, IrisColour::Hazel, IrisColour::Green, IrisColour::Blue];
     let mut inp = Vec::new();

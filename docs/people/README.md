@@ -15,6 +15,8 @@ let mesh = hero.mesh(&skin);                             // positions, normals, 
 Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -- OUT_DIR 10 7`
 (CPU only: a crowd idle and walking, and two faces through all expressions).
 
+A window to pick, mix and shape a whole person: [persona-tool.md](persona-tool.md).
+
 ## Body builds
 `cargo run --release -p foreplay-persona --example persona_body_sheet -- OUT_DIR a:build=Statue b:sex=0,waist=-2,hips=1`
 

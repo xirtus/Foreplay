@@ -1413,15 +1413,38 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
     } else {
         PersonRecipe::woman(1, 1.68, 59.0)
     };
+    cast_person_with(
+        c,
+        &PersonRecipe {
+            skin_tone: c.skin_tone,
+            ..base
+        },
+        c.groom.eyes,
+    )
+}
+
+/// A cast member's face on any body. A body with moved sliders also gets its
+/// muscle definition.
+///
+/// # Errors
+/// As [`Person::new`].
+pub fn cast_person_with(
+    c: &CastMember,
+    body: &PersonRecipe,
+    eyes: EyeShape,
+) -> Result<Person, PersonError> {
     let face = c.face();
     let recipe = PersonRecipe {
         face_variety: 0.0,
-        skin_tone: c.skin_tone,
         sculpted_head: face.sculpted_head,
         scan_face: if face.scan.is_some() { 1.0 } else { 0.0 },
-        ..base
+        ..body.clone()
     };
+    let shaped = !body.body.is_scan() || !body.layers.is_none();
     let mut p = match &face.scan {
+        scan if shaped => {
+            crate::people_bridge::defined_person(&recipe, scan.as_ref().map(|s| &s[..]))?
+        }
         Some(scan) => Person::with_scan_face(&recipe, &scan[..])?,
         None => Person::new(&recipe)?,
     };
@@ -1429,8 +1452,8 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
         Shape::Look(..) => sculpt_face(&mut p, &face.sculpt),
         _ => face.apply(&mut p),
     }
-    if c.groom.eyes != EyeShape::Round {
-        shape_eyes(&mut p, c.groom.eyes);
+    if eyes != EyeShape::Round {
+        shape_eyes(&mut p, eyes);
     }
     c.sides().apply(&mut p).map_err(|e| PersonError::Pose(e.to_string()))?;
     p.set_resting_face(c.resting_face());

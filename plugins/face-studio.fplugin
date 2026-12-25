@@ -1,19 +1,25 @@
 {
   "id": "face-studio",
-  "name": "Face Studio",
+  "name": "Persona window",
   "category": "character",
-  "summary": "A window to shape a Persona face with the mouse: drag, pull out or pin 48 face points, both sides together or one alone, estrogen, testosterone, age, body fat and muscle sliders, every face slider with search, expressions played by the face's own muscles, a natural resting face that can blink and look around, undo, and saving as a small text file. Also in Persona Studio's Face tab. FaceStudio and StudioWorker in foreplay-persona draw it without a window.",
+  "summary": "A window to make a whole person: pick someone from pictures, mix up to five people on a ring, take one feature from anyone, or ask for nine like this one. Every number has a dial, over 300 of them: face, eyes, teeth, skin, hair, build, muscles, fat, bones, age, hormones and each muscle of the face. Points on the face to drag, search, keep, compare, undo and a small text file that games read with PersonDraft::parse. Also in the editor's Persona Studio, Face tab.",
   "status": "experimental",
   "crate": "foreplay-face-studio",
   "paths": [
     "crates/foreplay-face-studio",
-    "crates/foreplay-persona/src/face_studio.rs"
+    "crates/foreplay-persona/src/face_studio.rs",
+    "crates/foreplay-persona/src/person_draft.rs",
+    "crates/foreplay-persona/src/person_looks.rs"
   ],
   "entry": [
     "FaceStudioPanel",
     "FaceStudio",
     "StudioWorker",
-    "FaceDraft"
+    "FaceDraft",
+    "PersonDraft",
+    "LOOK_DIALS",
+    "EyeLook",
+    "TeethLook"
   ],
   "used_by": [
     "foreplay-editor"
@@ -29,6 +35,7 @@
   ],
   "license": "GPL-3.0-only",
   "docs": [
+    "docs/people/persona-tool.md",
     "docs/people/face-controls.md"
   ],
   "notes": "Run: cargo run --release -p foreplay-face-studio. The panel is GPL-3.0-only, the drawing behind it MPL-2.0. Best with assets/persona/mhr_lod0_face.pssp (scripts/persona/fetch_mhr.sh lod0); without it the game mesh is drawn."
