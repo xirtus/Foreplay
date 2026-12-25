@@ -41,6 +41,28 @@ impl std::fmt::Debug for Floor {
     }
 }
 
+/// What somebody on a wave wants to do and what the wave does to them. With it in
+/// [`Rider::sea`] the eyes, shoulders and hips go first and the board comes after.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sea {
+    /// The turn that is asked for, before the board has made it: 1 hard to the toes, -1 to the heels.
+    pub turn: f32,
+    /// Side the wall of the wave stands on: 1 at the toes, -1 at the heels.
+    pub wall: f32,
+    /// How far the body is bent for speed or to fit under the lip, 0 to 1.
+    pub low: f32,
+    /// How far inside the tube, 0 to 1.
+    pub tube: f32,
+    /// Weight on the tail to slow down.
+    pub stall: f32,
+    /// Seconds in the air and how near the water is again, 0 to 1.
+    pub air: Option<(f32, f32)>,
+    /// Where the eyes go, world.
+    pub eyes: Vec3,
+    /// Water a hand may touch, front and back, world.
+    pub water: [Option<Vec3>; 2],
+}
+
 /// How long the feet take to come down onto a board that has flipped (`s`):
 /// its edge is out of their way by then.
 const MEET_S: f32 = 0.11;
@@ -206,6 +228,14 @@ pub struct Rider {
     /// 0 stands on a skateboard; 1 stands on a surfboard: feet wide apart,
     /// knees deep, hands out over the rails.
     pub surf: f32,
+    /// The wave under a surfer, new for every step.
+    pub sea: Option<Sea>,
+    /// Seconds since the asked turn changed sides, and which way it went.
+    turned: (f32, f32),
+    /// Hands on the water: how far they are there, and where, from the board.
+    touch: [(f32, Vec3); 2],
+    /// and how fast that place moves.
+    drift: [Vec3; 2],
     /// Body size over 1.75 m.
     scale: f32,
     skeleton: Skeleton,
@@ -271,6 +301,10 @@ impl Rider {
         let mut rider = Self {
             goofy,
             surf: 0.0,
+            sea: None,
+            turned: (9.0, 0.0),
+            touch: [(0.0, Vec3::ZERO); 2],
+            drift: [Vec3::ZERO; 2],
             scale,
             skeleton: own::skeleton().scaled(scale),
             springs: [Spring::default(); NUMBERS],
@@ -477,6 +511,25 @@ impl Rider {
             self.slide * (-dt / 0.16).exp()
         };
 
+        if let Some(sea) = self.sea {
+            self.turned.0 += dt;
+            if sea.turn.abs() > 0.2 && sea.turn.signum() != self.turned.1 {
+                self.turned = (0.0, sea.turn.signum());
+            }
+            for ((now, speed), want) in self.touch.iter_mut().zip(&mut self.drift).zip(sea.water) {
+                let k = (dt * if want.is_some() { 3.6 } else { 3.0 }).min(1.0);
+                now.0 = (now.0 + if want.is_some() { k } else { -k }).clamp(0.0, 1.0);
+                if let Some(p) = want {
+                    let p = p - self.ride.board.0;
+                    if now.0 <= k {
+                        (now.1, *speed) = (p, Vec3::ZERO);
+                    }
+                    const QUICK: f32 = 13.0;
+                    *speed += ((p - now.1) * QUICK * QUICK - *speed * 2.0 * QUICK) * dt;
+                    now.1 += *speed * dt;
+                }
+            }
+        }
         let to = self.stance(rig, input).pack();
         let quick = if self.ride.state == SkateState::Airborne {
             1.25
@@ -494,8 +547,15 @@ impl Rider {
             self.springs[i + 2].v -= press * 0.9 * dt;
         }
         self.springs[6].v -= yaw_kick * self.sign() * 0.45;
-        for ((s, to), (hz, damping)) in self.springs.iter_mut().zip(self.asked).zip(SPRINGS) {
-            s.follow(to, hz * quick * 1.12, damping, dt);
+        // On a wave the shoulders lead and the hips come after them.
+        let lead = |i: usize| match i {
+            _ if self.sea.is_none() => 1.0,
+            5 => 0.78,
+            6 => 1.30,
+            _ => 1.0,
+        };
+        for (i, ((s, to), (hz, damping))) in self.springs.iter_mut().zip(self.asked).zip(SPRINGS).enumerate() {
+            s.follow(to, hz * quick * 1.12 * lead(i), damping, dt);
         }
         // The head turns no faster than a neck does.
         let look = self.gaze(input);
@@ -578,6 +638,9 @@ impl Rider {
         }
         for (a, b) in r.springs.iter_mut().zip(&next.springs) {
             a.x += (b.x - a.x) * t;
+        }
+        for (a, b) in r.touch.iter_mut().zip(&next.touch) {
+            *a = (a.0 + (b.0 - a.0) * t, a.1.lerp(b.1, t));
         }
         let (a, b) = (&self.ride, &next.ride);
         let mix = |a: f32, b: f32| a + (b - a) * t;
@@ -675,6 +738,7 @@ impl Rider {
         s.arms[1].out += 0.55 * low;
 
         match rig.state {
+            _ if self.sea.is_some() => self.on_the_wave(heavy, &mut s),
             SkateState::Airborne => self.in_the_air(rig, input, &mut s),
             SkateState::Grinding => {
                 // Soft onto it, then up a little and always correcting.
@@ -767,6 +831,102 @@ impl Rider {
         s
     }
 
+    /// Surfing. A turn is wound up from the top of the body: the eyes are where it will end,
+    /// the front arm and the shoulders swing there, the hips follow and the knees press.
+    fn on_the_wave(&self, heavy: f32, s: &mut Stance) {
+        let Some(sea) = self.sea else { return };
+        let deg = |out: f32, ahead: f32, elbow: f32| Arm {
+            out: out.to_radians(),
+            ahead: ahead.to_radians(),
+            elbow: elbow.to_radians(),
+        };
+        let mix = |a: f32, b: f32, k: f32| a + (b - a) * k;
+        let arm = |a: &mut Arm, b: Arm, k: f32| {
+            *a = Arm {
+                out: mix(a.out, b.out, k),
+                ahead: mix(a.ahead, b.ahead, k),
+                elbow: mix(a.elbow, b.elbow, k),
+            };
+        };
+        let (toes, heels) = (sea.turn.clamp(0.0, 1.0), (-sea.turn).clamp(0.0, 1.0));
+        let hard = toes.max(heels);
+        // Trimming: weight over both feet, chest half way to the nose, hands low and wide.
+        let loose = 1.0 - 0.6 * hard.max(sea.tube);
+        s.hips = 0.60 + 0.016 * self.sway(0.0) * loose - 0.12 * heavy;
+        s.fold = 0.44 + 0.035 * self.sway(1.0) * loose + 0.22 * heavy;
+        s.along = -0.015;
+        s.toes = -0.01;
+        s.side = 0.03 + 0.03 * self.sway(3.0) * loose;
+        s.pelvis = 0.50;
+        s.shoulders = 0.84 + 0.05 * self.sway(2.0) * loose;
+        let drift = |k: f32| 7.0 * loose * self.sway(k);
+        s.arms = [
+            deg(52.0 + drift(4.0), 26.0 + drift(6.0), 34.0 + drift(8.0)),
+            deg(48.0 + drift(5.0), -8.0 + drift(7.0), 46.0 + drift(9.0)),
+        ];
+        // Bent and stretched for speed: the arms swing up as the legs push.
+        let push = sea.low - 0.35;
+        s.hips -= 0.17 * push;
+        s.fold += 0.20 * push;
+        s.along += 0.03 * (1.0 - hard);
+        for a in &mut s.arms {
+            a.out -= 0.35 * push;
+        }
+        // To the toes: chest open to the inside of the turn, front hand up where it will go,
+        // the other down over the water.
+        s.shoulders -= 0.52 * toes;
+        s.pelvis -= 0.20 * toes;
+        s.hips -= 0.085 * toes;
+        s.fold += 0.24 * toes;
+        s.toes += 0.035 * toes;
+        arm(&mut s.arms[0], deg(88.0, 34.0, 20.0), 0.85 * toes);
+        arm(&mut s.arms[1], deg(34.0, 30.0, 14.0), 0.85 * toes);
+        // To the heels: the front arm swings across and round behind, the seat goes down and
+        // the back leg pushes the tail out.
+        s.shoulders += 0.62 * heels;
+        s.pelvis += 0.30 * heels;
+        s.hips -= 0.060 * heels;
+        s.fold += 0.10 * heels;
+        s.toes -= 0.045 * heels;
+        s.along += 0.035 * heels;
+        arm(&mut s.arms[0], deg(66.0, -30.0, 24.0), 0.85 * heels);
+        arm(&mut s.arms[1], deg(74.0, 48.0, 40.0), 0.85 * heels);
+        // From one rail to the other the body goes up over the board, light for a moment.
+        let light = bell(self.turned.0 / 0.34) * hard;
+        s.hips += 0.085 * light;
+        s.fold -= 0.12 * light;
+        // On the tail to wait for the curl.
+        s.along -= 0.075 * sea.stall;
+        s.side -= 0.10 * sea.stall;
+        // Under the roof: seat over the back heel, back knee in, long and low.
+        let k = smooth(sea.tube);
+        s.hips = mix(s.hips, 0.43 - 0.05 * heavy, k);
+        s.fold = mix(s.fold, 0.86, k);
+        s.along = mix(s.along, -0.045, k);
+        s.shoulders = mix(s.shoulders, 0.98 - 0.25 * toes + 0.25 * heels, k);
+        s.pelvis = mix(s.pelvis, 0.62, k);
+        arm(&mut s.arms[0], deg(48.0, 44.0, 24.0), k);
+        arm(&mut s.arms[1], deg(62.0, 4.0, 30.0), k);
+        if let Some((t, meet)) = sea.air {
+            // Knees up under the chest off the lip, legs long again to meet the water.
+            let up = smooth(t / 0.22);
+            let open = smooth(meet) * smooth((t - 0.15) / 0.2);
+            let tuck = up * (1.0 - open);
+            s.hips = mix(mix(s.hips, 0.42, tuck), 0.70, open);
+            s.fold = mix(mix(s.fold, 0.80, tuck), 0.42, open);
+            s.arms = [
+                deg(82.0 - 10.0 * open, 16.0, 26.0),
+                deg(78.0 - 8.0 * open, -10.0, 34.0),
+            ];
+        }
+        let reach = smooth(self.ride.reach);
+        if reach > 0.0 {
+            s.hips = mix(s.hips, 0.40, 0.7 * reach);
+            s.fold = mix(s.fold, 0.95, 0.7 * reach);
+            arm(&mut s.arms[0], deg(104.0, -6.0, 22.0), reach);
+        }
+    }
+
     fn in_the_air(&self, rig: &SkateRigV2, input: &SkateInput, s: &mut Stance) {
         let deg = |out: f32, ahead: f32, elbow: f32| Arm {
             out: out.to_radians(),
@@ -819,6 +979,10 @@ impl Rider {
     /// Where the eyes want to go (unit).
     fn gaze(&self, input: &SkateInput) -> Vec3 {
         let r = &self.ride;
+        if let Some(sea) = self.sea {
+            let head = r.board.0 + self.lean * 1.4 * self.scale;
+            return (sea.eyes - head).normalize_or(r.nose);
+        }
         // Out of a bowl the eyes find the wall below long before the feet do.
         let way = r.land.unwrap_or(r.velocity).normalize_or(r.nose);
         let down = -self.lean;
@@ -867,8 +1031,9 @@ impl Rider {
         let front_z = mix(mix(0.205, 0.075, set * (1.0 - slide)), 0.17, step);
         let wide = self.surf.clamp(0.0, 1.0);
         let (front_z, back_z) = (front_z + 0.12 * wide, mix(-0.235, -0.335, set) - 0.14 * wide);
+        let turned = 0.18 * wide * f32::from(u8::from(self.sea.is_some()));
         let mut feet = [
-            self.on_deck(0.0, front_z, mix(mix(0.40, 0.55, set), 1.25, step)),
+            self.on_deck(0.0, front_z, mix(mix(0.40, 0.55, set), 1.25, step) + turned),
             self.on_deck(0.0, back_z, mix(-0.04, 0.06, set)),
         ];
         // The pushing foot walks on the ground beside the board.
@@ -1003,6 +1168,12 @@ impl Rider {
         let mut s = Stance::unpack(self.springs.map(|s| s.x));
         let feet = self.feet();
         let mut g = self.place(&s, &feet);
+        for hand in 0..2 {
+            let (on, at) = self.touch[hand];
+            if on > 0.0 {
+                self.trail(&mut g, hand, smooth(on), r.board.0 + at);
+            }
+        }
         if let Some(grab) = r.grab.filter(|_| r.reach > 0.0) {
             // Bend as far as the hand needs, no further.
             let (hand, wrist, fingers) = self.grip(grab);
@@ -1068,6 +1239,28 @@ impl Rider {
             self.hang(&mut g, arm[2]);
         }
         g
+    }
+
+    /// A hand that draws a line in the water: as far as the arm goes without a stretch.
+    fn trail(&self, g: &mut Globals, hand: usize, on: f32, water: Vec3) {
+        let arm = self.arm_joints(hand);
+        let whole = (UPPER_ARM + FOREARM) * self.scale;
+        let way = water - g.pos[arm[0]];
+        let far = way.length();
+        // out of reach it only points there
+        let on = on * (1.0 - smooth((far / whole - 1.05) / 0.45));
+        let goal = g.pos[arm[0]] + way * (far.clamp(0.35 * whole, 0.95 * whole) / far.max(1e-3));
+        let goal = g.pos[arm[2]].lerp(goal, on);
+        let along = (g.pos[arm[2]] - g.pos[arm[0]]).normalize_or(Vec3::NEG_Y);
+        let elbow = g.pos[arm[1]] - g.pos[arm[0]];
+        // it stays behind and above the hand
+        let back = g.rot[self.joint("Chest")] * Vec3::new(0.0, 0.25, -1.0);
+        let elbow = elbow.lerp(back * 0.2, on);
+        let elbow = (elbow - along * elbow.dot(along)).normalize_or(self.lean);
+        let turn = g.rot[arm[1]].inverse() * g.rot[arm[2]];
+        limb(&self.skeleton, g, arm, goal, elbow);
+        g.rot[arm[2]] = g.rot[arm[1]] * turn;
+        self.hang(g, arm[2]);
     }
 
     fn joint(&self, name: &str) -> usize {
@@ -1213,7 +1406,11 @@ impl Rider {
             let j = ["Leg", "Shin", "Foot"].map(|j| self.joint(&format!("{word}{j}")));
             g.pos[j[0]] = g.pos[0] + g.rot[0] * sk.offsets[j[0]];
             // Knees go over the toes, a little apart.
-            let apart = nose * if which == 0 { 0.30 } else { -0.22 };
+            // On a surfboard the back knee drops in behind the front one.
+            let apart = match self.sea {
+                Some(_) => nose * if which == 0 { 0.18 } else { 0.42 },
+                None => nose * if which == 0 { 0.30 } else { -0.22 },
+            };
             let out = *foot * Vec3::Z + face * 0.7 + apart;
             limb(&self.skeleton, &mut g, j, *ankle, out);
             // `BodyDriver` keeps the ankle inside human limits.

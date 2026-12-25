@@ -495,6 +495,8 @@ In a game: `person.feels = cast.feels(who)` on `play::people::GamePerson`, and i
 
 `foreplay_motion::swim` makes front crawl, breaststroke, swimming under water,
 treading water and a flutter kick from paths of the hands and feet; no clips.
+(On a surfboard: `Stroke::Paddle`, `surf::climb_on` out of the water onto the deck, and `surf::pop_up`
+from lying to any standing pose, with the hands and feet held to the deck.)
 `Swimmer::at(stroke, phase, climb, &mut moment)` gives any moment, `metres` and
 `seconds` how far and how long one loop goes. Its tests hold every joint inside
 the easy range of `comfort`, let no joint jump, and check that a crawler
