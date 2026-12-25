@@ -10,14 +10,14 @@ are pictures to pick from and dials for every number behind it, with words for w
 
 | Area | What is there |
 |---|---|
-| People | Pick someone (with words to narrow the shelf), **Mix** up to five others on a ring by dragging a dot, **Surprise me**: nine new people like the one you have |
+| People | Pick someone (words narrow the shelf; it opens on the 18 regular faces, and **Characters** has 82 more with stronger features and builds of their own), **Mix** up to five others on a ring by dragging a dot, **Surprise me**: nine new people like the one you have |
 | Face | Head, brows, nose, cheeks, jaw and chin, ears, neck. Each can be taken from someone else, by as much as you like |
 | Eyes | Outline, shape, 18 colours (one eye or both), pattern of the iris, whites, lids, lashes |
 | Mouth | Lips, 12 sets of teeth, every tooth dial, bite and gaps, shade of teeth and gums |
 | Skin | Tone, freckles, flush, stubble, make-up |
 | Hair | 21 cuts, 20 colours or any other |
 | Body | 33 builds and mixes of two, height, weight, 19 sizes, 17 muscles, 13 places for fat, 15 bones, details |
-| Age | Years, estrogen, testosterone |
+| Age | Years, eight ways to age (sheltered, outdoor worker, a life of laughter…), estrogen, testosterone, 12 dials for lines, sagging and skin, 6 for habits. What nobody turned follows the age |
 | Feelings | 16 expressions, every muscle of the face, blinking, speech, mood |
 
 - **Points.** The open part of the face shows its points. Drag one to move it, with Shift to pull it out or push it
@@ -51,7 +51,7 @@ your own. `face_studio::StudioWorker` draws faces without a window.
 
 ## Working on it
 
-- `knobs.rs` puts every number on one page. A new control in `controls()`, `LOOK_DIALS` or `body_dials()` shows up by
+- `knobs.rs` puts every number on one page. A new control in `controls()`, `LOOK_DIALS`, `AGE_CONTROLS` or `body_dials()` shows up by
   itself, and `tests/clicks.rs` turns each of them with a mouse.
 - `cargo run --release -p foreplay-face-studio --example cards -- DIR` draws the pictures in `assets`. People who have no
   picture yet are drawn while the window is open.

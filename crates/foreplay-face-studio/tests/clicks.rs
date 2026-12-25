@@ -121,6 +121,16 @@ fn pictures_pick_mix_and_keep() {
 }
 
 #[test]
+fn it_opens_on_the_regular_people_and_characters_are_a_click_away() {
+    let mut h = Hand::new([1440.0, 900.0]);
+    assert_eq!(h.panel.draft().face.cast, "Selene");
+    assert!(!h.names().iter().any(|n| n == "person Barnaby"));
+    h.press("set characters");
+    h.press("person Barnaby");
+    assert_eq!(h.panel.draft().face.cast, "Barnaby");
+}
+
+#[test]
 fn colours_cuts_builds_and_presets_go_on() {
     let mut h = Hand::new([1440.0, 900.0]);
     open(&mut h, Page::EyeColour);

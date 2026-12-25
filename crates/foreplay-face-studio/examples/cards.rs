@@ -9,14 +9,14 @@ use foreplay_face_studio::body::{BodyLook, BodyStudio};
 use foreplay_face_studio::cards::{ROW, cell, shot, subject};
 use foreplay_people::{BODY_TYPES, Expression};
 use foreplay_persona::PersonaShapeSpace;
-use foreplay_persona::face_cast::latest_cast;
+use foreplay_persona::face_cast::measured_cast;
 use foreplay_persona::face_studio::{FaceStudio, Look};
 use foreplay_persona::person_draft::PersonDraft;
 use foreplay_persona::person_looks::{LOOK_PRESETS, LookArea, hair_name, hair_styles};
 
 fn names(kind: &str) -> Vec<&'static str> {
     match kind {
-        "person" => latest_cast().iter().map(|c| c.name).collect(),
+        "person" => measured_cast().map(|c| c.name).collect(),
         "hair" => hair_styles().map(hair_name).collect(),
         "teeth" => LOOK_PRESETS
             .iter()

@@ -18,7 +18,7 @@ use foreplay_people::scan_face::IDENTITY;
 use foreplay_people::{BodyType, Hormones, Life, Person, PersonError, PersonRecipe, body_type};
 
 use crate::aging::{FaceAge, age_person};
-use crate::face_cast::{CastMember, all_cast, cast_member, cast_person_with};
+use crate::face_cast::{CastMember, all_cast, cast_body, cast_member, cast_person_with};
 use crate::face_control::{FaceControls, Group, controls};
 use crate::face_space::{BrowShape, FaceParams};
 use crate::face_studio::FaceDraft;
@@ -426,11 +426,7 @@ impl BodyDraft {
     #[must_use]
     pub fn recipe(&self, face: &FaceDraft) -> PersonRecipe {
         let who = face.member();
-        let own = if who.man {
-            PersonRecipe::man(1, 1.79, 77.0)
-        } else {
-            PersonRecipe::woman(1, 1.68, 59.0)
-        };
+        let own = cast_body(who);
         let of = |name: &str| body_type(name).map(|b: &BodyType| own.clone().with_build(b));
         let mut r = self.build.and_then(of).unwrap_or_else(|| own.clone());
         if let Some((b, t)) = self

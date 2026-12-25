@@ -1423,11 +1423,9 @@ impl CastMember {
     }
 }
 
-/// A cast member as a posable game person.
-///
-/// # Errors
-/// As [`Person::new`].
-pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
+/// The body a cast member has of their own.
+#[must_use]
+pub fn cast_body(c: &CastMember) -> PersonRecipe {
     let height = |usual: f32| if c.groom.tall > 0.0 { c.groom.tall } else { usual };
     // The usual build at any height, unless they have their own.
     let kg = |usual: f32, at: f32, h: f32| if c.groom.build > 0.0 { c.groom.build } else { usual / (at * at) } * h * h;
@@ -1438,14 +1436,15 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
         let h = height(1.68);
         PersonRecipe::woman(1, h, kg(59.0, 1.68, h))
     };
-    cast_person_with(
-        c,
-        &PersonRecipe {
-            skin_tone: c.skin_tone,
-            ..base
-        },
-        c.groom.eyes,
-    )
+    PersonRecipe { skin_tone: c.skin_tone, ..base }
+}
+
+/// A cast member as a posable game person.
+///
+/// # Errors
+/// As [`Person::new`].
+pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
+    cast_person_with(c, &cast_body(c), c.groom.eyes)
 }
 
 /// A cast member's face on any body. A body with moved sliders also gets its
