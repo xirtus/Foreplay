@@ -181,17 +181,17 @@ pub(crate) const BOBCAT: Face = Face {
 
 const PUMA_BUILD: Build = Build {
     leg: 1.0,
-    long: 1.0,
+    long: 0.90,
     deep: 1.0,
     wide: 1.0,
-    neck: 1.0,
+    neck: 1.12,
     limb: 1.0,
     paw: 1.0,
     rump: 0.0,
     poll: [0.804, 0.653],
-    lean: 0.34,
+    lean: 0.14,
     slack: 1.0,
-    tail: [0.84, 0.036],
+    tail: [0.84, 0.033],
 };
 
 const LION_BUILD: Build = Build {
@@ -202,62 +202,66 @@ const LION_BUILD: Build = Build {
     paw: 1.18,
     rump: -0.03,
     poll: [0.812, 0.640],
-    lean: 0.34,
+    lean: 0.14,
     slack: 0.9,
-    tail: [0.72, 0.026],
+    tail: [0.72, 0.020],
+    long: 0.93,
     ..PUMA_BUILD
 };
 
 const LIONESS_BUILD: Build = Build {
     deep: 1.05,
     wide: 0.98,
-    neck: 1.10,
+    neck: 1.24,
     limb: 1.05,
     paw: 1.10,
     poll: [0.785, 0.660],
+    leg: 1.06,
+    long: 0.91,
+    tail: [0.72, 0.019],
     ..LION_BUILD
 };
 
 const TIGER_BUILD: Build = Build {
-    leg: 0.94,
-    long: 1.08,
+    leg: 0.97,
+    long: 1.00,
     deep: 1.09,
     wide: 1.06,
-    neck: 1.25,
+    neck: 1.32,
     limb: 1.18,
     paw: 1.25,
     poll: [0.780, 0.700],
-    lean: 0.34,
+    lean: 0.14,
     slack: 1.1,
-    tail: [0.74, 0.034],
+    tail: [0.74, 0.027],
     ..PUMA_BUILD
 };
 
 const LEOPARD_BUILD: Build = Build {
-    leg: 0.95,
-    long: 1.06,
+    leg: 1.02,
+    long: 0.96,
     deep: 1.03,
-    neck: 1.16,
-    limb: 1.08,
+    neck: 1.20,
+    limb: 1.02,
     paw: 1.10,
     poll: [0.745, 0.700],
-    lean: 0.34,
+    lean: 0.14,
     slack: 0.8,
-    tail: [0.88, 0.030],
+    tail: [0.88, 0.024],
     ..PUMA_BUILD
 };
 
 const BOBCAT_BUILD: Build = Build {
-    leg: 1.06,
-    long: 0.90,
+    leg: 1.09,
+    long: 0.84,
     deep: 0.97,
     wide: 1.0,
-    neck: 1.06,
+    neck: 1.16,
     limb: 1.0,
     paw: 1.05,
     rump: 0.05,
     poll: [0.850, 0.560],
-    lean: 0.34,
+    lean: 0.14,
     slack: 0.7,
     tail: [0.24, 0.034],
 };
@@ -267,28 +271,30 @@ const BOBCAT_BUILD: Build = Build {
 const FLESH: &[Row] = &[
     (Mid(CHEST), [0.0, 0.510, 0.328], [0.0, 0.512, 0.034], 0.142, 0.150, 0.76, 0.08),
     (Mid(CHEST), [0.0, 0.632, 0.260], [0.0, 0.632, 0.000], 0.056, 0.056, 0.95, 0.09),
-    (Mid(CHEST), [0.0, 0.505, 0.418], [0.0, 0.450, 0.237], 0.098, 0.090, 0.95, 0.10),
+    (Mid(CHEST), [0.0, 0.512, 0.392], [0.0, 0.450, 0.237], 0.088, 0.088, 0.95, 0.10),
     (Mid(LOIN), [0.0, 0.512, 0.034], [0.0, 0.565, -0.282], 0.150, 0.116, 0.82, 0.05),
-    (Mid(LOIN), [0.0, 0.630, 0.000], [0.0, 0.658, -0.282], 0.056, 0.064, 1.15, 0.08),
+    (Mid(LOIN), [0.0, 0.630, 0.000], [0.0, 0.650, -0.282], 0.060, 0.066, 1.15, 0.08),
     (Mid(PELVIS), [0.0, 0.565, -0.282], [0.0, 0.575, -0.446], 0.118, 0.104, 0.98, 0.05),
-    (Mid(PELVIS), [0.0, 0.640, -0.282], [0.0, 0.605, -0.469], 0.082, 0.070, 1.15, 0.08),
+    (Mid(PELVIS), [0.0, 0.640, -0.282], [0.0, 0.600, -0.469], 0.073, 0.066, 1.15, 0.08),
     // Loose skin between the chest and the arm.
     (Side(CHEST), [0.050, 0.462, 0.318], [0.070, 0.425, 0.225], 0.058, 0.058, 0.90, 0.10),
     // The muscles of the shoulder and the thigh, over the blade and the hip.
     (Fore(0), [0.050, 0.645, 0.186], [0.082, 0.500, 0.339], 0.058, 0.070, 0.62, 0.08),
     (Fore(0), [0.070, 0.545, 0.169], [0.092, 0.415, 0.254], 0.066, 0.058, 0.68, 0.07),
     (Fore(1), [0.085, 0.490, 0.350], [0.093, 0.385, 0.282], 0.060, 0.054, 0.84, 0.07),
-    (Fore(2), [0.093, 0.395, 0.277], [0.090, 0.270, 0.316], 0.053, 0.044, 0.92, 0.06),
-    (Fore(2), [0.090, 0.270, 0.316], [0.086, 0.140, 0.339], 0.043, 0.036, 1.00, 0.01),
-    (Fore(3), [0.086, 0.140, 0.339], [0.084, 0.052, 0.364], 0.037, 0.034, 1.12, 0.01),
-    (Hind(1), [0.066, 0.563, -0.357], [0.084, 0.396, -0.360], 0.112, 0.078, 0.70, 0.11),
-    (Hind(1), [0.070, 0.557, -0.462], [0.094, 0.382, -0.502], 0.086, 0.060, 0.76, 0.09),
+    (Fore(2), [0.093, 0.395, 0.277], [0.090, 0.270, 0.316], 0.051, 0.039, 0.92, 0.06),
+    (Fore(2), [0.090, 0.270, 0.316], [0.086, 0.140, 0.339], 0.038, 0.030, 1.00, 0.01),
+    (Fore(3), [0.086, 0.140, 0.339], [0.084, 0.052, 0.364], 0.030, 0.029, 1.12, 0.01),
+    (Hind(1), [0.066, 0.563, -0.357], [0.084, 0.396, -0.360], 0.112, 0.060, 0.70, 0.11),
+    (Hind(1), [0.070, 0.557, -0.462], [0.092, 0.415, -0.468], 0.086, 0.050, 0.76, 0.10),
+    // The fold of skin from the flank to the knee.
+    (Hind(1), [0.066, 0.510, -0.262], [0.080, 0.420, -0.344], 0.044, 0.034, 0.60, 0.12),
     // The calf.
-    (Hind(2), [0.086, 0.355, -0.402], [0.088, 0.245, -0.430], 0.066, 0.032, 0.80, 0.08),
-    (Hind(2), [0.086, 0.365, -0.361], [0.088, 0.280, -0.424], 0.060, 0.041, 0.86, 0.09),
-    (Hind(2), [0.092, 0.280, -0.424], [0.088, 0.205, -0.453], 0.039, 0.028, 0.92, 0.02),
-    (Hind(3), [0.088, 0.214, -0.468], [0.086, 0.125, -0.426], 0.024, 0.028, 0.90, 0.02),
-    (Hind(3), [0.088, 0.199, -0.445], [0.086, 0.052, -0.389], 0.029, 0.032, 1.10, 0.02),
+    (Hind(2), [0.087, 0.362, -0.396], [0.088, 0.235, -0.490], 0.053, 0.027, 0.82, 0.10),
+    (Hind(2), [0.086, 0.365, -0.361], [0.088, 0.262, -0.458], 0.053, 0.029, 0.86, 0.10),
+    (Hind(2), [0.090, 0.285, -0.445], [0.088, 0.208, -0.505], 0.033, 0.024, 0.92, 0.02),
+    (Hind(3), [0.088, 0.216, -0.528], [0.086, 0.125, -0.504], 0.022, 0.022, 0.90, 0.02),
+    (Hind(3), [0.088, 0.204, -0.507], [0.086, 0.052, -0.476], 0.027, 0.026, 1.10, 0.02),
 ];
 
 /// Lowest place of the trunk that legs may grow longer under.
@@ -356,6 +362,9 @@ struct Kind {
     build: Build,
     /// Metres at the shoulder over what it is drawn at.
     size: f32,
+    /// How much larger its head is than its marks, which lack a scale: its
+    /// length beside the height of the shoulder, from photographs of the side.
+    big: f32,
     /// Kilograms at that size.
     mass: f32,
     /// How clearly its muscles show.
@@ -374,6 +383,7 @@ impl Plan {
                 face: PUMA,
                 build: PUMA_BUILD,
                 size: 1.0,
+                big: 1.05,
                 mass: 62.0,
                 lean: 0.34,
             },
@@ -391,7 +401,8 @@ impl Plan {
                 sight: AnimalEye::Lion,
                 face: LION,
                 build,
-                size: 1.62,
+                size: 1.60,
+                big: 1.13,
                 mass: 190.0,
                 lean: 0.34,
             },
@@ -406,10 +417,11 @@ impl Plan {
             &Kind {
                 name: "lioness",
                 who: Cat::Lioness,
-                sight: AnimalEye::Lion,
+                sight: AnimalEye::Lioness,
                 face: LIONESS,
                 build,
-                size: 1.45,
+                size: 1.22,
+                big: 1.13,
                 mass: 130.0,
                 lean: 0.38,
             },
@@ -427,7 +439,8 @@ impl Plan {
                 sight: AnimalEye::Tiger,
                 face: TIGER,
                 build,
-                size: 1.38,
+                size: 1.36,
+                big: 1.13,
                 mass: 190.0,
                 lean: 0.3,
             },
@@ -446,6 +459,7 @@ impl Plan {
                 face: LEOPARD,
                 build,
                 size: 0.95,
+                big: 1.04,
                 mass: 58.0,
                 lean: 0.34,
             },
@@ -463,7 +477,8 @@ impl Plan {
                 sight: AnimalEye::Bobcat,
                 face: BOBCAT,
                 build,
-                size: 0.63,
+                size: 0.60,
+                big: 1.0,
                 mass: 10.0,
                 lean: 0.26,
             },
@@ -475,7 +490,7 @@ impl Plan {
         // Its face, solved from photographs as one skin.
         let which = crate::mask::of(c.who);
         // The face in millimetres, carried by an animal drawn at one size.
-        let mm = 0.001 / c.size;
+        let mm = 0.001 * c.big / c.size;
         let back = Self::poll(f);
         let mut skull = Skull {
             rows: &[],
@@ -605,6 +620,8 @@ impl Plan {
                 Cat::Lion | Cat::Lioness => 1.0,
             };
             if row.2[2] < 0.0 {
+                // Fur closes over the corner of a bobcat's.
+                let shut = if c.who == Cat::Bobcat && row.2[0] > 50.0 { 0.22 } else { shut };
                 row.3 *= shut;
                 row.4 *= shut;
             }
@@ -653,9 +670,9 @@ impl Plan {
                 hind: [
                     b.at([0.064, 0.590, -0.412]),
                     b.at([0.100, 0.368, -0.335]),
-                    b.at([0.088, 0.205, -0.458]),
-                    b.at([0.086, 0.044, -0.386]),
-                    b.at([0.086, 0.000, -0.302]),
+                    b.at([0.088, 0.208, -0.520]),
+                    b.at([0.086, 0.044, -0.476]),
+                    b.at([0.086, 0.000, -0.392]),
                 ],
                 sole: false,
                 paws: [
@@ -690,7 +707,7 @@ impl Plan {
                         skull.at([0.0, f.lip[1] - 14.0, f.lip[2] - 4.0]),
                         skull.at([0.0, f.corner[1], f.corner[2] + 1.0]),
                     ],
-                    0.0014 / c.size * f.iris[0] / 37.0,
+                    0.0014 * c.big / c.size * f.iris[0] / 37.0,
                 ),
                 eye: skull.at(crate::mask::ball(which)),
                 eye_radius: f.ball * mm,

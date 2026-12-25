@@ -22,6 +22,7 @@ pub mod species;
 pub mod stones;
 pub mod splat;
 pub mod understory;
+#[cfg(not(target_os = "hermit"))]
 pub mod viewer;
 pub mod views;
 pub mod wave_fruit;

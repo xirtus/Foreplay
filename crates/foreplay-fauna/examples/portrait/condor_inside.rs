@@ -19,7 +19,9 @@ use std::f32::consts::{PI, TAU};
 /// `deep` opens its left side.
 pub fn build(tris: &mut Vec<Tri>, body: &Loft, q: impl Fn(Vec3) -> Vec3, deep: bool) {
     let mut c = Clay { tris, mm: 1.0 };
-    let at = |x: f32, y: f32, z: f32| q(vec3(x, y, z));
+    // Ahead of the eyes the bones bow down to the root of the bill.
+    let bow = |x: f32| 0.33 * (x - 14.0).max(0.0);
+    let at = |x: f32, y: f32, z: f32| q(vec3(x, y - bow(x), z));
     let axes = |x: f32, y: f32, z: f32| {
         [Vec3::X * x, Vec3::Y * y, Vec3::Z * z].map(|a| q(a) - q(Vec3::ZERO))
     };

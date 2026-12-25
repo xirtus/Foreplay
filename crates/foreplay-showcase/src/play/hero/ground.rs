@@ -34,7 +34,7 @@ impl RoadIndex {
 /// A world view for foot placement: the gameplay world plus the visible
 /// road ribbons. Every other query is forwarded unchanged.
 pub struct FootGround<'a> {
-    pub world: &'a dyn WorldQuery,
+    pub world: &'a (dyn WorldQuery + Sync),
     pub roads: &'a RoadIndex,
 }
 

@@ -22,6 +22,17 @@ pub const INSTANCE_FLAG_LEANS: u32 = 1 << 0;
 pub const INSTANCE_FLAG_MOVING_CASTER: u32 = 1 << 1;
 pub const INSTANCE_FLAG_CUTOUT_OMM: u32 = 1 << 2;
 pub const INSTANCE_FLAG_GLASS_OR_WATER: u32 = 1 << 3;
+/// Not part of the attached static-sun bake (spawned after the bake was attached, or moved
+/// since). Such instances never read the bake and still cast sun shadows onto baked receivers.
+/// Set by [`pipeline::RayPipeline`]; callers do not need to set it.
+pub const INSTANCE_FLAG_SUN_DYNAMIC: u32 = 1 << 4;
+
+/// TLAS instance mask bit for instances inside the static-sun bake.
+pub const TLAS_MASK_SUN_STATIC: u8 = 1 << 0;
+/// TLAS instance mask bit for sun-dynamic instances (moving casters and
+/// [`INSTANCE_FLAG_SUN_DYNAMIC`]). Rays that only need casters missing from the bake trace
+/// with this mask; every other ray uses `0xFF`.
+pub const TLAS_MASK_SUN_DYNAMIC: u8 = 1 << 1;
 
 /// Ray-tracing execution backend selector.
 #[derive(
