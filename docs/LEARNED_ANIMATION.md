@@ -322,6 +322,49 @@ cargo test --release -p foreplay-people --lib playing -- --nocapture
 cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 4.2 400 500 12
 ```
 
+### Soccer (`soccer.rs`, `strides.rs`)
+
+`strides::Legs` plans footsteps: every step has a place and a moment before the foot leaves the
+ground, so a foot can be asked to pass through a ball on its way (`Act`) and still come down where
+the next step needs it. `soccer::Footballer` runs on them. Say what is wanted (`Want::Run`,
+`Dribble`, `Take`, `Pass`, `Shoot`) and step it with the ball (`Ball::of(Make::SOCCER, ..)`) and the
+goals. The ball is only ever moved by the foot that meets it, the ground, the posts and the net;
+inside, instep, outside and toe are chosen by which is easiest. `Kickabout` is a few friends with one
+ball and a goal or two.
+
+### Hacky sack (`footbag.rs`)
+
+`footbag::Hacker` sees where the bag will come down and which kick reaches it there: inside, outside,
+toes or knee. It can stall it on the toes, pick it up and toss it in. `Circle` keeps one bag going
+among friends, better the better they are, and somebody picks it up when it falls.
+
+### Ice skating and hockey (`ice.rs`, `hockey.rs`)
+
+A blade glides only along itself; feet leave the ice to be set down elsewhere, or scrape sideways in a
+stop. Strides, crossovers in curves and hockey stops follow from the velocity that is wished for.
+`hockey::Skater` plays on them with a stick in both hands: `Want::Skate`, `Take`, `Carry` (taps the
+puck to and fro), `Pass`, `Shoot` and `Slap`. The puck (`Make::PUCK`) slides, and moves only when
+blade, boards, posts or net touch it. `Shinny` is a small game on a pond (`Rink`).
+
+On real people use `foreplay_people::playing::Athlete` for all three: `pose` follows the body,
+`pose_on_ice` also closes the fingers round the stick (`Stick::frame` and `Edge::frame` say where the
+stick and the steel under the boots are). Boots are `closet::SKATES`; the models of balls, sticks,
+steel, goals and ice are in `foreplay-showcase`, `play/sports.rs`.
+
+```rust
+use foreplay_motion::{ball::{Ball, Make}, duo::Build, hockey::{Icing, Skater, Want}};
+let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 0.9, 1);
+let mut puck = Ball::of(Make::PUCK, Vec3::new(0.0, Make::PUCK_HIGH, 2.0));
+let mut now = Icing::default();
+let want = if me.has() { Want::Shoot(Vec3::new(0.5, 0.8, 12.0)) } else { Want::Take };
+me.step(1.0 / 60.0, want, &mut puck, true, &[], &mut now); // now.body, now.stick, now.edges
+```
+
+```
+cargo test --release -p foreplay-motion --lib hockey -- --nocapture   # also soccer, footbag, ice
+cargo run --release -p foreplay-motion --example play_sheet -- shinny 10 > frames.txt
+cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wrist 2.4 400 500 12
+
 ### Dancing (`beat.rs`, `dance.rs`)
 
 `dance::Dance` lets two people dance together to music, without clips: `Style::Waltz`, `VienneseWaltz`,
@@ -476,6 +519,19 @@ For anger and fear only the direction is measured (Roether et al. 2009). Their f
 head bobs less and the shoulders sway more in a sad walk is not built yet. In the showcase the
 player follows Eris, and passers-by are in good spirits or down by how well their needs are met
 (`Stands::mood`). See it: `stumble_stills OUT Zuri kerb -1 1 0.1 480 600 40 90 0.85 0.52 4.2 1 0 1.35 sad`.
+
+### Which movement, and when
+
+`choice::Chooser` knows which kind of movement a body is in (walk, swim, use, play, dance, fight, fall)
+and when it goes over to another. What somebody wants comes from Eris or the player. What the body is
+in for comes first: off their feet, afloat, in danger. The rest is manners: a figure is danced to its
+end and a glass put back, up to a limit per kind (guesses, `Move::manners`). Kinds are never mixed.
+It answers `Stay`, `Finish` or `Begin(kind)`; the kind's own part does the rest.
+
+In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, and dancing. Set
+`Stands::music` (a free floor and its radius, `beat::Beat` in game time, `dance::Style`) and two who want
+company come and dance on the next bar; clear it and they finish, bow and part. Nobody plays music in the
+town yet, so nobody dances there yet. The player still changes kind by the game's own modes.
 
 ### Measured on a Genny person
 

@@ -1,7 +1,7 @@
 //! Stars: the ochre star of the mussel beds in its two colours, the webbed
 //! bat star, and the sunflower star, the largest and fastest of them.
 
-use super::{Frame, Heap, Kind, cloud, grain};
+use super::{Frame, Heap, Kind, cloud, grain, web};
 use crate::coat::smooth;
 use crate::garibaldi::hash;
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -17,6 +17,8 @@ struct Star {
     tip: f32,
     /// How high it is in the middle and near the tips.
     high: [f32; 2],
+    /// How long an arm keeps its width: above 1 it narrows late.
+    late: f32,
     /// How the back of an arm is rounded: 0.5 is a half circle.
     full: f32,
     hide: fn(Vec3, f32) -> (f32, Vec3),
@@ -58,7 +60,7 @@ impl Star {
         let t = (l / self.long).clamp(0.0, 1.0);
         let end = 1.0 - self.tip / self.long;
         let round = ((t - end) / (1.0 - end)).max(0.0);
-        (self.root + (self.tip - self.root) * (t / end).min(1.0).powf(0.8))
+        (self.root + (self.tip - self.root) * (t / end).min(1.0).powf(self.late))
             * (1.0 - round * round).max(0.0).sqrt()
     }
 
@@ -233,7 +235,7 @@ impl Star {
                 let own = hash(k + 2.0);
                 let e = rim[i];
                 // Only out on the arms.
-                if e.length() < 0.48 * self.long || own < 0.72 {
+                if e.length() < 0.48 * self.long || own < 0.93 {
                     continue;
                 }
                 let e = vec2(e.x * c + e.y * s, e.y * c - e.x * s);
@@ -264,21 +266,11 @@ impl Star {
     }
 }
 
-/// How near a place is to the net of a star's back: 1 on a cord.
-fn net(p: Vec3, size: f32) -> f32 {
-    let q = vec3(
-        p.x + 0.9 * size * cloud(p / size * 0.35),
-        0.0,
-        p.z + 0.9 * size * cloud(p / size * 0.35 + 7.0),
-    ) / size;
-    smooth(0.40, 0.56, grain(q).0)
-}
-
 fn ochre(h: &mut Heap, tint: Vec3, _seed: f32) {
     fn plain(p: Vec3, _: f32) -> (f32, Vec3) {
-        let cord = net(p, 11.0);
+        let cord = web(p, 6.8, 0.34).0;
         (
-            0.9 * cord + 0.35 * cloud(p * 0.5) + 0.8 * cloud(p * 0.06),
+            1.3 * cord + 0.35 * cloud(p * 0.5) + 0.8 * cloud(p * 0.06),
             Vec3::splat(cord),
         )
     }
@@ -286,22 +278,23 @@ fn ochre(h: &mut Heap, tint: Vec3, _seed: f32) {
     let star = Star {
         arms: 5,
         long: 118.0,
-        root: 30.0,
-        tip: 11.5,
+        root: 37.0,
+        tip: 13.0,
+        late: 0.85,
         high: [26.0, 13.0],
         full: 0.46,
         hide: if orange {
             |p, edge| {
                 let (lift, k) = plain(p, edge);
                 let own = 1.0 + 0.22 * cloud(p * 0.045) + 0.16 * cloud(p * 0.6);
-                let c = vec3(0.52, 0.098, 0.010).lerp(vec3(0.62, 0.165, 0.030), k.x);
+                let c = vec3(0.50, 0.075, 0.006).lerp(vec3(0.66, 0.140, 0.022), k.x);
                 (lift, c * own)
             }
         } else {
             |p, edge| {
                 let (lift, k) = plain(p, edge);
                 let own = 1.0 + 0.30 * cloud(p * 0.045) + 0.18 * cloud(p * 0.6);
-                let c = vec3(0.090, 0.018, 0.078).lerp(vec3(0.200, 0.070, 0.175), k.x);
+                let c = vec3(0.060, 0.012, 0.036).lerp(vec3(0.185, 0.062, 0.105), k.x);
                 (lift, c * own)
             }
         },
@@ -310,12 +303,12 @@ fn ochre(h: &mut Heap, tint: Vec3, _seed: f32) {
     };
     let rim = star.grow(h);
     let white = if orange {
-        vec3(0.72, 0.52, 0.36)
+        vec3(0.70, 0.56, 0.50)
     } else {
         vec3(0.74, 0.66, 0.68)
     };
-    star.knobs(h, 1.9, [0.52, 1.25], white, |p, own| {
-        own < 0.72 && net(p, 11.0) > 0.80
+    star.knobs(h, 1.45, [0.50, 1.0], white, |p, own| {
+        own < 0.85 && web(p, 6.8, 0.34).0 > 0.55
     });
     star.feet(h, &rim, 6, 9.0);
 }
@@ -324,22 +317,34 @@ fn bat(h: &mut Heap) {
     let star = Star {
         arms: 5,
         long: 78.0,
-        root: 40.0,
-        tip: 5.5,
+        root: 41.0,
+        tip: 7.0,
+        late: 0.90,
         high: [18.0, 6.5],
         full: 0.62,
         hide: |p, edge| {
-            // Plates like shingles, each a small crescent.
-            let (d, own) = grain(vec3(p.x, 0.0, p.z) * 0.60);
-            let tile = smooth(0.52, 0.22, d);
-            let (e, _) = grain(vec3(p.x, 0.0, p.z) * 2.6);
-            let blot = cloud(p * 0.050 + 4.0) + 0.45 * cloud(p * 0.15) + 0.25 * (own - 0.5);
-            let c = vec3(0.56, 0.085, 0.022).lerp(vec3(0.64, 0.215, 0.050), own);
-            let c = c.lerp(vec3(0.130, 0.120, 0.190), smooth(0.10, 0.24, blot));
-            let c = c.lerp(vec3(0.62, 0.46, 0.26), 0.8 * smooth(0.30, 0.42, -blot));
-            let c = (c * 0.42).lerp(c, tile) * (0.86 + 0.26 * smooth(0.45, 0.2, e));
-            let c = c.lerp(vec3(0.70, 0.36, 0.12), 0.7 * (1.0 - edge));
-            (0.85 * tile + 0.16 * smooth(0.45, 0.2, e), c)
+            // Plates like shingles, each with its own colour and a crown of
+            // grains.
+            let (gap, own) = web(p, 1.75, 0.34);
+            let tile = 1.0 - gap;
+            let (e, _) = grain(vec3(p.x, 0.0, p.z) * 1.5);
+            let crumb = smooth(0.50, 0.22, e);
+            let far = vec2(p.x, p.z).length() / 78.0;
+            let blot = cloud(p * 0.070 + 4.0) + 0.5 * cloud(p * 0.20) + 0.9 * (own - 0.5);
+            // Towards the tips and the edge it is pale, in the middle blotched
+            // with orange and near black.
+            let c = vec3(0.44, 0.36, 0.38);
+            let c = c.lerp(
+                vec3(0.66, 0.125, 0.012),
+                smooth(0.02, 0.16, blot - 0.30 * far + 0.10),
+            );
+            let c = c.lerp(
+                vec3(0.085, 0.045, 0.045),
+                smooth(0.10, 0.24, -blot - 0.55 * far + 0.10),
+            );
+            let c = (c * 0.30).lerp(c, tile) * (0.80 + 0.40 * crumb);
+            let c = c.lerp(vec3(0.66, 0.30, 0.10), 0.7 * (1.0 - edge));
+            (0.42 * tile + 0.22 * crumb, c)
         },
         rough: 0.46,
         clear: 0.02,
@@ -352,8 +357,9 @@ fn sunflower(h: &mut Heap) {
     let star = Star {
         arms: 20,
         long: 240.0,
-        root: 22.0,
-        tip: 7.5,
+        root: 26.0,
+        tip: 9.5,
+        late: 2.2,
         high: [33.0, 11.0],
         full: 0.48,
         hide: |p, _| {
@@ -361,11 +367,11 @@ fn sunflower(h: &mut Heap) {
             let (d, own) = grain(vec3(p.x, 0.0, p.z) * 0.17);
             let tuft = smooth(0.46, 0.18, d);
             let fur = cloud(p * 0.95);
-            let c = vec3(0.36, 0.085, 0.030).lerp(vec3(0.48, 0.175, 0.085), tuft);
+            let c = vec3(0.070, 0.022, 0.085).lerp(vec3(0.205, 0.085, 0.245), tuft);
             let far = vec2(p.x, p.z).length() / 240.0;
             let c = c.lerp(
-                vec3(0.235, 0.075, 0.175),
-                0.75 * smooth(0.42, 0.75, far + 0.12 * own),
+                vec3(0.200, 0.022, 0.060).lerp(vec3(0.33, 0.075, 0.110), tuft),
+                0.75 * smooth(0.48, 0.16, far + 0.25 * (own - 0.5)),
             );
             (1.9 * tuft + 0.8 * fur * tuft, c * (1.0 + 0.30 * fur))
         },
@@ -373,12 +379,12 @@ fn sunflower(h: &mut Heap) {
         clear: 0.05,
     };
     let rim = star.grow(h);
-    star.knobs(h, 5.6, [0.85, 3.4], vec3(0.84, 0.74, 0.62), |_, own| {
-        own < 0.62
+    star.knobs(h, 5.6, [0.95, 2.4], vec3(0.80, 0.74, 0.80), |_, own| {
+        own < 0.52
     });
     // A ruff of finer ones, the gills themselves.
     if h.fine >= 0.8 {
-        star.knobs(h, 2.6, [0.55, 2.4], vec3(0.44, 0.200, 0.130), |p, own| {
+        star.knobs(h, 2.6, [0.55, 2.4], vec3(0.27, 0.125, 0.30), |p, own| {
             own < 0.8 && grain(vec3(p.x, 0.0, p.z) * 0.17).0 < 0.40
         });
     }

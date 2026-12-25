@@ -9,8 +9,8 @@ use std::f32::consts::{PI, TAU};
 pub static PURPLE: Kind = Kind {
     name: "urchin",
     frame: Frame::Ring(20.0, 12.0),
-    reach: 57.0,
-    high: 44.0,
+    reach: 66.0,
+    high: 58.0,
     pace: 0.0007,
     sway: 0.035,
     grow,
@@ -37,7 +37,7 @@ fn grow(h: &mut Heap) {
         |p| p - Vec3::Y * 12.0,
     );
     let step = if h.fine < 0.4 { 3 } else { 1 };
-    let count = 840;
+    let count = 520;
     for i in (0..count).step_by(step) {
         let k = i as f32;
         let (own, other) = (hash(vec2(k, 1.0)), hash(vec2(k, 2.0)));
@@ -53,9 +53,9 @@ fn grow(h: &mut Heap) {
             out
         };
         // Long ones and, between them, short ones.
-        let big = own > 0.42;
+        let big = own > 0.36;
         let long = if big {
-            21.0 + 8.0 * other
+            24.0 + 11.0 * other
         } else {
             8.0 + 8.0 * other
         };
@@ -65,11 +65,11 @@ fn grow(h: &mut Heap) {
             hash(vec2(k, 4.0)) - 0.35,
             hash(vec2(k, 5.0)) - 0.5,
         );
-        let way = (out + lean * 0.42).normalize();
+        let way = (out + lean * 0.30).normalize();
         // Those below bend up from the rock they stand on.
         let tip = root + way * long;
         let tip = tip.with_y(tip.y.max(1.0 + 1.5 * own));
-        let thick = if big { 0.95 } else { 0.62 } * if step > 1 { 1.8 } else { 1.0 };
+        let thick = if big { 1.28 } else { 0.80 } * if step > 1 { 1.8 } else { 1.0 };
         let tint = vec3(0.105, 0.022, 0.255).lerp(vec3(0.195, 0.030, 0.200), hash(vec2(k, 6.0)));
         h.limb(
             &[root, root.lerp(tip, 0.5), tip],
@@ -79,7 +79,7 @@ fn grow(h: &mut Heap) {
                 // Fluted, with a collar where the muscle grips it.
                 let flute = 1.0 + 0.075 * (u * TAU * 9.0).cos();
                 let collar = 0.35 * smooth(0.07, 0.03, t);
-                thick * flute * (1.0 - 0.52 * t + collar) * (1.0 - t.powi(16)).max(0.0).sqrt()
+                thick * flute * (1.0 - 0.40 * t + collar) * (1.0 - t.powi(16)).max(0.0).sqrt()
             },
             |t, u| {
                 let groove = 0.80 + 0.28 * (u * TAU * 9.0).cos();

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The deer of the ravine, and those who live beside them or off them: a bear,
-//! two wolves, a lynx and two raccoons, two condors over them all, an owl and
-//! crows, salmon in the creek, and hummingbirds and monarchs at the flowers.
+//! The deer and elk of the ravine, and those who live beside them or off them:
+//! hares and squirrels, a bear, two wolves, a coyote, a fox, a mountain lion, a
+//! lynx, a bobcat and two raccoons, two condors over them all, an eagle and
+//! vultures, an owl and crows, salmon in the creek, and hummingbirds and
+//! monarchs at the flowers.
 //!
 //! Eris lives their lives: when each one is hungry, thirsty, tired or afraid,
 //! and where it goes for it. Fauna grows their bodies and moves them. This
@@ -84,8 +86,51 @@ const RACCOON: Kind = kind(
     24_000,
 );
 
+// In the ravine an animal runs about half as fast as the fastest of its kind in
+// the open (Garland 1983, J. Zool. 199: elk 72 km/h, coyote 65, red fox 72,
+// snowshoe hare 50, red squirrel 15). He has no mountain lion and no bobcat:
+// those, and all the walks and distances here, are guesses.
+const ELK: Kind = kind(Species::Elk, Plan::elk, 0.010, [14.0, 1.3, 10.0], 40_000);
+const ELK_COW: Kind = kind(
+    Species::Elk,
+    Plan::elk_cow,
+    0.010,
+    [14.0, 1.25, 10.0],
+    40_000,
+);
+const HARE: Kind = kind(
+    Species::Rabbit,
+    |seed| Plan::hare(seed, 0.0),
+    0.0022,
+    [5.0, 0.6, 7.0],
+    16_000,
+);
+const SQUIRREL: Kind = kind(
+    Species::Squirrel,
+    Plan::squirrel,
+    0.0011,
+    [4.5, 0.5, 4.0],
+    12_000,
+);
+const COYOTE: Kind = kind(
+    Species::Coyote,
+    Plan::coyote,
+    0.005,
+    [16.0, 1.2, 9.0],
+    38_000,
+);
+const FOX: Kind = kind(Species::Fox, Plan::fox, 0.0042, [13.0, 0.95, 9.0], 34_000);
+const PUMA: Kind = kind(Species::Puma, Plan::puma, 0.007, [18.0, 1.0, 9.5], 42_000);
+const BOBCAT: Kind = kind(
+    Species::Bobcat,
+    Plan::bobcat,
+    0.005,
+    [16.0, 0.8, 7.5],
+    34_000,
+);
+
 /// Everybody who lives here, each with the seed of its body.
-const ALL: [(Kind, u64); 10] = [
+const ALL: [(Kind, u64); 20] = [
     (DOE, 3),
     (DOE, 11),
     (BUCK, 5),
@@ -96,6 +141,16 @@ const ALL: [(Kind, u64); 10] = [
     (LYNX, 6),
     (RACCOON, 1),
     (RACCOON, 8),
+    (ELK, 2),
+    (ELK_COW, 7),
+    (HARE, 3),
+    (HARE, 8),
+    (SQUIRREL, 3),
+    (SQUIRREL, 6),
+    (COYOTE, 3),
+    (FOX, 4),
+    (PUMA, 3),
+    (BOBCAT, 5),
 ];
 
 /// How far out the condors circle.
@@ -546,6 +601,13 @@ pub(super) enum Doing {
     Dead,
 }
 
+/// One of the herd by its place, or a bird of the flock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hunter {
+    Beast(usize),
+    Bird,
+}
+
 struct Beast {
     kind: Kind,
     plan: Plan,
@@ -554,7 +616,7 @@ struct Beast {
     size: f32,
     reach: f32,
     /// Who is after it and will get it.
-    hunter: Option<usize>,
+    hunter: Option<Hunter>,
     /// Seconds before it takes another order.
     busy: f32,
     id: Id,
@@ -618,7 +680,7 @@ pub(super) struct Wildlife {
     pub(super) run: Run,
     /// Their skins, each with its place among the bones already in it. None until
     /// they have grown: see [`Self::arrive`].
-    pub(super) meshes: Vec<Mesh>,
+    pub(super) meshes: Vec<Pelt>,
     last_player: Option<Vec2>,
     pace: f32,
 }
@@ -659,7 +721,11 @@ impl Wildlife {
             let home = match kind.species {
                 Species::Deer => 2 + (i / 3) as u32,
                 Species::Wolf => 6,
-                Species::Bear => 5,
+                Species::Bear | Species::Fox => 5,
+                Species::Elk => 3,
+                Species::Rabbit => 2 + (i % 2) as u32,
+                Species::Squirrel => 4 + (i % 2) as u32,
+                Species::Coyote | Species::Puma => 6,
                 _ => 4,
             };
             let id = life.animal(kind.species, 0, home);
@@ -746,10 +812,6 @@ impl Wildlife {
             Vec2::new(WEST, NORTH),
             Vec2::new(WEST + WIDE as f32, NORTH + LONG as f32),
         ];
-        let flock = Flock::new(world, &ground, bounds, &mut life);
-        let run = Run::new(&ground, bounds, |p| {
-            (-flock.hidden(p + super::graphics::SUN * 45.0, p)).exp()
-        });
         // Clear of the highest tree.
         let mid = Vec3::new(-4.0, 0.0, 4.0);
         let top = world
@@ -760,6 +822,10 @@ impl Wildlife {
             .filter(|p| (p.with_y(0.0) - mid).length() < CIRCLE[1] + 8.0)
             .fold(ground.at(Vec2::new(mid.x, mid.z)), |y, p| y.max(p.y));
         let aloft = mid.with_y(top + 12.0);
+        let flock = Flock::new(world, &ground, bounds, aloft, &mut life);
+        let run = Run::new(&ground, bounds, |p| {
+            (-flock.hidden(p + super::graphics::SUN * 45.0, p)).exp()
+        });
         let condors = [0, 1].map(|i| {
             let side = [1.0, -1.0][i] * CIRCLE[i];
             let at = aloft + Vec3::new(side, 5.0 * i as f32, 0.0);
@@ -831,7 +897,15 @@ impl Wildlife {
         for (d, body) in self.herd.iter_mut().zip(bodies) {
             d.rest.clone_from(&body.rest);
             d.reach = REACH * long(body) / deer;
-            self.meshes.push(skinned(body, bones));
+            let mut pelt = skinned(body, bones);
+            // The long hairs of a fox and a coyote shade each other. Flat light
+            // on them would bleach their red and grey in the sun.
+            if matches!(d.kind.species, Species::Fox | Species::Coyote) {
+                for v in pelt.mesh.vertices.iter_mut().filter(|v| v.surface == COAT) {
+                    v.color = v.color.map(|c| 0.62 * c);
+                }
+            }
+            self.meshes.push(pelt);
             bones += body.rest.len() as u32;
         }
         if let Some(body) = bodies.get(self.herd.len()) {
@@ -956,7 +1030,7 @@ impl Wildlife {
         }
         // Whoever is up and about near them, and how close they may come.
         let scares: Vec<(Vec3, f32)> = player
-            .map(|p| (p, 7.0))
+            .map(|p| (p, super::flock::PERSON))
             .into_iter()
             .chain(
                 self.herd
@@ -988,16 +1062,44 @@ impl Wildlife {
         }
     }
 
-    /// A wolf gets the nearest deer, for pictures and tests. Whether it does is up to
-    /// Eris otherwise.
-    pub(super) fn hunt(&mut self) -> bool {
+    /// How much stands between two points, trees and animals, for pictures.
+    pub(super) fn hides(&self, eye: Vec3, at: Vec3) -> f32 {
+        let way = at - eye;
+        let near = |d: &&Beast| {
+            let mid = d.walker.at + Vec3::Y * 0.7 * d.plan.hip;
+            let t = (mid - eye).dot(way) / way.length_squared();
+            t < 0.85 && mid.distance(eye + way * t.max(0.0)) < 1.1 * d.plan.hip
+        };
+        self.flock.hidden(eye, at) + 9.0 * self.herd.iter().filter(near).count() as f32
+    }
+
+    /// So many hours on in Eris's book, for pictures.
+    pub(super) fn later(&mut self, hours: f32) {
+        self.life.advance((hours * HOUR as f32) as _);
+    }
+
+    /// How near the hunter is to the one of that kind that it will get.
+    pub(super) fn chased(&self, prey: Species) -> Option<f32> {
+        let hunted = |d: &&Beast| d.kind.species == prey && d.hunter.is_some();
+        let d = self.herd.iter().find(hunted)?;
+        let at = match d.hunter? {
+            Hunter::Beast(k) => self.herd[k].walker.at,
+            Hunter::Bird => self.flock.hunter_of(d.id)?,
+        };
+        Some(at.distance(d.walker.at))
+    }
+
+    /// This hunter gets the nearest of that kind, for pictures and tests. Whether it
+    /// does is up to Eris otherwise.
+    pub(super) fn hunt(&mut self, hunter: Species, prey: Species) -> bool {
         let of = |s: Species| move |d: &&Beast| d.kind.species == s && d.doing != Doing::Dead;
-        let Some(wolf) = self.herd.iter().find(of(Species::Wolf)) else {
+        let beast = self.herd.iter().find(of(hunter)).map(|h| (h.id, h.at()));
+        let bird = || self.flock.who(hunter);
+        let Some((id, at)) = beast.or_else(bird) else {
             return false;
         };
-        let (id, at) = (wolf.id, wolf.at());
         let near = |a: &&Beast, b: &&Beast| a.at().distance(at).total_cmp(&b.at().distance(at));
-        let Some(deer) = self.herd.iter().filter(of(Species::Deer)).min_by(near) else {
+        let Some(deer) = self.herd.iter().filter(of(prey)).min_by(near) else {
             return false;
         };
         let (deer, place) = (deer.id, self.life.beings[deer.id as usize].at);
@@ -1024,13 +1126,22 @@ impl Wildlife {
                 .find(|c| c.of == d.id)
                 .map(|c| self.life.book.events[c.event as usize])
                 .filter(|e| e.what == What::Killed)
-                .and_then(|e| self.herd.iter().position(|h| h.id == e.who));
+                .map(|e| e.who);
+            let (id, at) = (d.id, d.at());
+            if let Some(who) = killer
+                && self.flock.after(who, id, at, &self.ground)
+            {
+                self.herd[i].hunter = Some(Hunter::Bird);
+                self.bolt(i, at + Vec2::Y);
+                continue;
+            }
+            let killer = killer.and_then(|who| self.herd.iter().position(|h| h.id == who));
             match killer {
                 Some(k) if self.herd[k].hunter.is_none() && self.herd[k].doing != Doing::Dead => {
                     let h = &mut self.herd[k];
                     (h.doing, h.since, h.face) = (Doing::Chasing, 0.0, None);
                     let from = h.at();
-                    self.herd[i].hunter = Some(k);
+                    self.herd[i].hunter = Some(Hunter::Beast(k));
                     self.bolt(i, from);
                 }
                 _ => self.herd[i].fall(),
@@ -1041,8 +1152,21 @@ impl Wildlife {
     /// Hunters close in on what they will get.
     fn chases(&mut self, dt: f32) {
         for i in 0..self.herd.len() {
-            let Some(k) = self.herd[i].hunter else {
-                continue;
+            let k = match self.herd[i].hunter {
+                Some(Hunter::Beast(k)) => k,
+                Some(Hunter::Bird) => {
+                    let d = &self.herd[i];
+                    let (id, at) = (d.id, d.at());
+                    if self.flock.closes(id, at, &self.ground) {
+                        self.herd[i].hunter = None;
+                        self.herd[i].fall();
+                    } else if d.way.is_empty() {
+                        let from = self.flock.hunter_of(id).map_or(at, |p| Vec2::new(p.x, p.z));
+                        self.bolt(i, from);
+                    }
+                    continue;
+                }
+                None => continue,
             };
             let (prey, at) = (self.herd[i].at(), self.herd[k].at());
             let near = 0.7 + 0.6 * self.herd[k].size;
@@ -1095,7 +1219,10 @@ impl Wildlife {
             let Some(at) = edge.filter(|e| e.distance(from) > SEES) else {
                 continue;
             };
-            let id = self.life.animal(d.kind.species, 0, d.order.1);
+            // One that fell before its first order has no place yet.
+            let places = self.life.land.places.len() as u32;
+            let home = if d.order.1 < places { d.order.1 } else { 0 };
+            let id = self.life.animal(d.kind.species, 0, home);
             let d = &mut self.herd[i];
             d.id = id;
             d.walker = Walker::new(&d.plan, Vec3::new(at.x, 0.0, at.y), 0.0);
@@ -1286,7 +1413,10 @@ impl Wildlife {
             return;
         }
         let bank = cell(at).and_then(|c| self.ground.bank(c));
-        let still = matches!(d.kind.species, Species::Wolf | Species::Lynx);
+        let still = matches!(
+            d.kind.species,
+            Species::Wolf | Species::Lynx | Species::Fox | Species::Coyote | Species::Bobcat
+        );
         let d = &mut self.herd[i];
         let doing = match order.0 {
             Act::Drink | Act::Catch if bank.is_some() => Doing::Drinking,
@@ -1398,11 +1528,11 @@ impl Wildlife {
                 d.doing != Doing::Drinking || ground.water(at + ahead * 0.61 * d.reach).is_finite();
             if !there && facing {
                 // The last steps down to the water.
-                want.speed = 0.4 * d.size.min(1.0);
+                want.speed = 0.4 * d.size.clamp(0.3, 1.0);
             } else if matches!(d.doing, Doing::Grazing | Doing::Drinking) && d.beat.1 && facing {
                 want.head = if d.doing == Doing::Grazing {
                     if d.walker.moves_on() && ground.straight(at, at + ahead * 1.2) {
-                        want.speed = 0.35 * d.size;
+                        want.speed = 0.35 * d.size.clamp(0.3, 1.2);
                     }
                     Head::Graze
                 } else {
@@ -1425,12 +1555,21 @@ impl Wildlife {
                 want.speed *= 0.3;
             }
         }
-        d.walker
-            .rest(matches!(d.doing, Doing::Resting | Doing::Dead));
+        // Hares and squirrels rest as they sit, on their feet.
+        let sits = matches!(d.kind.species, Species::Rabbit | Species::Squirrel);
+        let lies = d.doing == Doing::Dead || d.doing == Doing::Resting && !sits;
+        d.walker.rest(lies);
         let reach = d.reach;
         let drinks = d.doing == Doing::Drinking;
+        // Where the water is too deep for its legs it swims, its back out of it.
+        let wades = 0.75 * d.plan.hip;
+        let deep = ground.water(at) - ground.at(at) > wades;
+        if deep {
+            // No faster than its feet can row: a guess.
+            want.speed = want.speed.min(0.9);
+        }
         d.walker.step(dt, &want, |p| {
-            let h = ground.at(p);
+            let h = ground.at(p).max(ground.water(p) - wades);
             // Its lips stop at the water, its hooves do not.
             if drinks && (p - at).dot(ahead) > 0.69 * reach {
                 h.max(ground.water(p))
@@ -1441,9 +1580,62 @@ impl Wildlife {
     }
 }
 
+/// The iris of one eye, for the shader to draw on the ball: each kind has its own
+/// colours and its own pupil, from `foreplay_eyes`.
+struct Iris {
+    at: Vec3,
+    /// Across the eye, up, and along its gaze.
+    axes: [Vec3; 3],
+    /// Its radius in the model.
+    wide: f32,
+    /// Its colour round the pupil.
+    inner: Vec3,
+    /// Its colour further out in one number, and half the pupil's width and height
+    /// in radii of the iris.
+    rest: [f32; 3],
+}
+
+impl Iris {
+    fn of(eye: &foreplay_fauna::Eyeball) -> Self {
+        let a = foreplay_eyes::EyeRecipe::animal(eye.who, 0).anatomy;
+        let [x, y] = a.pupil_shape.map(|k| k * a.pupil_radius / a.limbus_radius);
+        // Eight bits a colour, as square roots: an iris is dark.
+        let part = |c: f32| (c.clamp(0.0, 1.0).sqrt() * 255.0).round();
+        let far = eye.who.glance(0.9, 0.0);
+        let packed = part(far.x) + 256.0 * (part(far.y) + 256.0 * part(far.z));
+        let across = eye.up.cross(eye.gaze).normalize();
+        let edge = (x.min(0.88), y.min(0.88));
+        Self {
+            at: eye.at,
+            axes: [across, eye.gaze.cross(across), eye.gaze],
+            wide: eye.radius * a.limbus_radius / a.globe_radius,
+            inner: eye.who.glance(edge.0 + 0.01, 0.0),
+            rest: [packed, x, y],
+        }
+    }
+
+    /// `uv` is how far a point lies from the middle of the iris, in its radii;
+    /// on the back of the ball it goes on growing.
+    fn paint(&self, v: &mut Vertex) {
+        let d = Vec3::from(v.position) - self.at;
+        let [x, y, out] = self.axes.map(|a| d.dot(a));
+        let off = x.hypot(y).max(1e-9);
+        let far = if out < 0.0 {
+            2.0 * d.length() - off
+        } else {
+            off
+        };
+        let k = far / off / self.wide;
+        v.uv = [x * k, y * k];
+        v.color = self.inner.to_array();
+        v.hinge = self.rest;
+        v.surface = EYE;
+    }
+}
+
 /// The skin of one animal for Rainline's shader: four bones in one number,
 /// their weights in the other.
-fn skinned(body: &Body, first: u32) -> Mesh {
+fn skinned(body: &Body, first: u32) -> Pelt {
     let mut vertices: Vec<Vertex> = body
         .vertices
         .iter()
@@ -1460,14 +1652,84 @@ fn skinned(body: &Body, first: u32) -> Mesh {
         })
         .collect();
     for eye in &body.eyes {
+        let iris = Iris::of(eye);
         for &i in &body.indices[eye.indices.clone()] {
-            vertices[i as usize].surface = EYE;
+            iris.paint(&mut vertices[i as usize]);
         }
     }
-    Mesh {
-        vertices,
-        indices: body.indices.clone(),
+    // The locks in no order, so that the first of them are a thinner coat.
+    let bare = body.locks.first().map_or(body.indices.len(), |l| {
+        let of = |t: &[u32]| t[0] < l.start;
+        let skin = body.indices.chunks_exact(3).take_while(|t| of(t)).count();
+        3 * skin
+    });
+    let (skin, fur) = body.indices.split_at(bare);
+    let (mut indices, thin) = whiskers(body, skin);
+    let bare = indices.len() as u32;
+    let locks = fur.len() / LOCK;
+    // A step that shares no divisor with their number meets every one.
+    let step = [10_007, 10_009, 10_037]
+        .into_iter()
+        .find(|p| locks % p != 0);
+    for i in 0..locks {
+        let k = i * step.unwrap_or(1) % locks;
+        indices.extend(&fur[k * LOCK..(k + 1) * LOCK]);
     }
+    let furred = indices.len() as u32;
+    indices.extend(thin);
+    Pelt {
+        mesh: Mesh { vertices, indices },
+        bare,
+        furred,
+    }
+}
+
+/// The triangles of a skin, and apart from them those of whiskers and other single
+/// hairs, which from afar are only a sprinkle of dots.
+fn whiskers(body: &Body, skin: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    let mut piece: Vec<u32> = (0..body.vertices.len() as u32).collect();
+    fn root(piece: &mut [u32], mut i: u32) -> u32 {
+        while piece[i as usize] != i {
+            piece[i as usize] = piece[piece[i as usize] as usize];
+            i = piece[i as usize];
+        }
+        i
+    }
+    for t in skin.chunks_exact(3) {
+        let a = root(&mut piece, t[0]);
+        for &v in &t[1..] {
+            let b = root(&mut piece, v);
+            piece[b as usize] = a;
+        }
+    }
+    let mut size = vec![(Vec3::INFINITY, Vec3::NEG_INFINITY, 0.0f32); piece.len()];
+    for t in skin.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| body.vertices[t[k] as usize].pos);
+        let s = &mut size[root(&mut piece, t[0]) as usize];
+        s.0 = s.0.min(a).min(b).min(c);
+        s.1 = s.1.max(a).max(b).max(c);
+        s.2 += 0.5 * (b - a).cross(c - a).length();
+    }
+    let (mut whole, mut thin) = (Vec::with_capacity(skin.len()), Vec::new());
+    for t in skin.chunks_exact(3) {
+        let (low, high, area) = size[root(&mut piece, t[0]) as usize];
+        let hair = area < 0.09 * low.distance_squared(high);
+        if hair { &mut thin } else { &mut whole }.extend(t);
+    }
+    (whole, thin)
+}
+
+/// Indices of one lock of fur.
+pub(super) const LOCK: usize = 15;
+
+/// A skin and the fur on it.
+pub(super) struct Pelt {
+    pub mesh: Mesh,
+    /// How many of its indices are skin. Those of the locks follow, any first
+    /// part of them spread over the whole animal.
+    pub bare: u32,
+    /// Where the locks end. The rest are whiskers.
+    pub furred: u32,
 }
 
 #[cfg(test)]
@@ -1480,7 +1742,7 @@ mod tests {
         let mut wild = Wildlife::new(&world).unwrap();
         println!("{}", wild.flock.tell());
         println!("{}", wild.run.tell(&wild.ground));
-        assert_eq!(wild.flock.birds().count(), 4);
+        assert_eq!(wild.flock.birds().count(), 7);
         assert_eq!(wild.run.fish().count(), 5);
         let mut seen = std::collections::HashSet::new();
         for n in 0..(20 * 60 * 20) {
@@ -1493,7 +1755,9 @@ mod tests {
             let swam: Vec<Vec3> = wild.run.fish().map(|f| f.0).collect();
             wild.frame(0.05, None);
             for (b, was) in wild.flock.birds().zip(was) {
-                assert!(b.1.distance(was) < 0.9, "a {:?} jumped", b.0);
+                // An eagle falls on its prey at 22 metres a second.
+                let most = if b.0 == Species::Eagle { 1.3 } else { 0.9 };
+                assert!(b.1.distance(was) < most, "a {:?} jumped", b.0);
                 let over = b.1.y - wild.ground.at(Vec2::new(b.1.x, b.1.z));
                 assert!(over > -0.02, "a {:?} in the ground: {over}", b.0);
                 seen.insert(format!("{:?} up {} branch {}", b.0, b.3, b.4));
@@ -1514,6 +1778,8 @@ mod tests {
             "Owl up false branch false",
             "Crow up false branch false",
             "Crow up false branch true",
+            "Eagle up true branch false",
+            "Vulture up true branch false",
         ] {
             assert!(seen.contains(what), "never {what}: {seen:?}");
         }
@@ -1559,8 +1825,10 @@ mod tests {
                 seen.insert(format!("{who:?} {:?}", d.doing));
                 let c = cell(d.at()).expect("one left the map");
                 let deep = wild.ground.water(d.at()) - wild.ground.at(d.at());
+                // A small one swims there, with its back out of the water.
+                let swims = 0.75 * d.plan.hip < 0.4;
                 assert!(
-                    deep < 0.7,
+                    deep < if swims { 1.0 } else { 0.7 },
                     "a {who:?} in {deep} m of water at {:?}",
                     middle(c)
                 );
@@ -1579,6 +1847,16 @@ mod tests {
             "Wolf Going",
             "Lynx Going",
             "Raccoon Going",
+            "Elk Going",
+            "Elk Grazing",
+            "Rabbit Going",
+            "Rabbit Grazing",
+            "Squirrel Going",
+            "Squirrel Grazing",
+            "Coyote Going",
+            "Fox Going",
+            "Puma Going",
+            "Bobcat Going",
         ] {
             assert!(seen.contains(what), "never {what}: {seen:?}");
         }
@@ -1597,6 +1875,55 @@ mod tests {
         assert!(wild.herd[i].at().distance(at) > 9.0);
     }
 
+    /// On foot or on wings, whoever Eris lets have it gets it, and is there when it
+    /// falls.
+    #[test]
+    fn every_hunter_gets_its_prey() {
+        let world = World::build().unwrap();
+        for (hunter, prey) in [
+            (Species::Puma, Species::Elk),
+            (Species::Puma, Species::Deer),
+            (Species::Coyote, Species::Rabbit),
+            (Species::Fox, Species::Rabbit),
+            (Species::Bobcat, Species::Squirrel),
+            (Species::Lynx, Species::Rabbit),
+            (Species::Eagle, Species::Rabbit),
+        ] {
+            let mut wild = Wildlife::new(&world).unwrap();
+            for _ in 0..300 {
+                wild.frame(0.1, None);
+            }
+            assert!(wild.hunt(hunter, prey), "no {hunter:?} or no {prey:?}");
+            let who = wild.herd.iter().position(|d| {
+                d.kind.species == prey
+                    && d.doing != Doing::Dead
+                    && !wild.life.beings[d.id as usize].alive
+            });
+            let who = who.unwrap();
+            let mut near = f32::MAX;
+            let mut k = 0;
+            while wild.herd[who].doing != Doing::Dead {
+                near = wild.chased(prey).unwrap_or(near);
+                wild.frame(0.05, None);
+                k += 1;
+                assert!(k < 900, "a {hunter:?} never got its {prey:?}");
+            }
+            println!(
+                "a {hunter:?} got a {prey:?} after {:.0} s, from {near:.1} m",
+                k as f32 * 0.05
+            );
+            assert!(near < 2.5, "a {prey:?} fell {near} m from the {hunter:?}");
+            if hunter == Species::Eagle {
+                for _ in 0..50 {
+                    wild.frame(0.05, None);
+                }
+                let (_, at) = wild.flock.who(hunter).unwrap();
+                let far = at.distance(wild.herd[who].at());
+                assert!(far < 3.0, "it left its catch, {far} m");
+            }
+        }
+    }
+
     #[test]
     fn a_wolf_catches_a_deer_and_another_deer_comes() {
         let world = World::build().unwrap();
@@ -1605,7 +1932,7 @@ mod tests {
             wild.frame(0.1, None);
         }
         let ids: Vec<Id> = wild.herd.iter().map(|d| d.id).collect();
-        assert!(wild.hunt());
+        assert!(wild.hunt(Species::Wolf, Species::Deer));
         let mut k = 0;
         while !wild.herd.iter().any(|d| d.doing == Doing::Dead) {
             wild.frame(0.1, None);
