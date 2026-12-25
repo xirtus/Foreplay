@@ -341,7 +341,7 @@ fn soil(who: AnimalEye, p: Vec2) -> (f32, Vec3, f32) {
                 noise(p * 0.013 + 40.0) + 0.5 * noise(p * 0.07 + 8.0),
             );
             (
-                26.0 * noise(p * 0.0042) + 3.6 * rough + 0.7 * noise(p * 0.5) + 0.8 * crust,
+                9.0 * noise(p * 0.0042) + 2.4 * rough + 0.7 * noise(p * 0.5) + 0.8 * crust,
                 (grain * (0.80 + 0.16 * rough))
                     .lerp(vec3(0.42, 0.42, 0.37), 0.7 * pale)
                     .lerp(

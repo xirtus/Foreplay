@@ -7,7 +7,8 @@
 //!
 //! The file names its joints but not what hangs from what; a person's joints
 //! have the same names in every Unreal skeleton, so [`parent`] knows that.
-//! Creatures are left out.
+//! For any other creature its skeleton says it (`..._Skeleton.uasset`), which
+//! packs keep in the folder of the moves or in one beside it.
 
 use crate::read::{FPS, Take, stem};
 use bevy_math::{Mat4, Quat, Vec3};
@@ -64,6 +65,8 @@ struct Export {
 
 struct Package<'a> {
     b: &'a [u8],
+    /// Unreal 4's count of file versions.
+    four: i32,
     /// Unreal 5's count of file versions; 0 for version 4.
     five: i32,
     names: Vec<String>,
@@ -181,7 +184,7 @@ impl<'a> Package<'a> {
             let class = if class < 0 { known.get(class.unsigned_abs() as usize - 1).cloned().unwrap_or_default() } else { String::new() };
             out.push(Export { class, at });
         }
-        Ok(Self { b, five, names, exports: out })
+        Ok(Self { b, four, five, names, exports: out })
     }
 
     fn name(&self, r: &mut Bytes) -> Res<String> {
@@ -237,13 +240,14 @@ impl<'a> Package<'a> {
                 r.u8()?;
             }
             "ByteProperty" | "EnumProperty" | "ArrayProperty" | "SetProperty" | "OptionalProperty" => of = self.name(r)?,
-            "MapProperty" => {
+            "MapProperty" if self.four >= 500 => {
                 of = self.name(r)?;
                 self.name(r)?;
             }
             _ => {}
         }
-        if r.u8()? != 0 {
+        // From 4.12 on a property may carry a mark of its own.
+        if self.four >= 503 && r.u8()? != 0 {
             r.take(16)?;
         }
         if self.five >= 1011 && r.u8()? & 2 != 0 {
@@ -564,6 +568,66 @@ fn raw<'a>(p: &Package<'a>, mut r: Bytes<'a>) -> Res<(Joints, f32)> {
     Ok((out, long))
 }
 
+/// A skeleton's joints, parents first: name, parent, and how it stands.
+type Bones = Vec<(String, Option<usize>, Vec3, Quat)>;
+
+fn bones(p: &Package) -> Option<Bones> {
+    let mut r = p.object("Skeleton")?;
+    p.each(&mut r, |_, _| Ok(())).ok()?;
+    let start = r.at;
+    // A mark or two may stand between the properties and the joints, and the
+    // editor adds a second name to each: what reads as a tree is right.
+    (0..=5).flat_map(|k| [(k * 4, true), (k * 4, false)]).find_map(|(skip, second)| {
+        let mut r = Bytes { b: p.b, at: start + skip };
+        let n = r.count().ok().filter(|n| (3..5000).contains(n))?;
+        let mut tree = vec![];
+        for i in 0..n {
+            let name = p.name(&mut r).ok()?.to_lowercase();
+            let up = r.i32().ok()?;
+            if (up < 0) != (i == 0) || up >= i as i32 {
+                return None;
+            }
+            if second {
+                r.text().ok()?;
+            }
+            tree.push((name, usize::try_from(up).ok()));
+        }
+        if r.count().ok()? != n {
+            return None;
+        }
+        let wide = p.five >= 1004;
+        let mut number = || -> Res<f32> { Ok(if wide { f64::from_bits(r.i64()? as u64) as f32 } else { r.f32()? }) };
+        tree.into_iter()
+            .map(|(name, up)| {
+                let mut v = [0.0; 10];
+                for v in &mut v {
+                    *v = number().ok()?;
+                }
+                let q = Quat::from_xyzw(v[0], v[1], v[2], v[3]);
+                let at = Vec3::new(v[4], v[5], v[6]);
+                ((q.length() - 1.0).abs() < 0.01 && at.is_finite()).then_some((name, up, at, q))
+            })
+            .collect()
+    })
+}
+
+/// The skeleton near a move that knows most of its joints.
+fn near(path: &Path, joints: &Joints) -> Option<Bones> {
+    let here = path.parent()?;
+    let beside = here.parent()?;
+    let folders = std::iter::once(here.to_path_buf()).chain(std::fs::read_dir(beside).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+    let mut found: Vec<Bones> = vec![];
+    for f in folders.flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()) {
+        let name = stem(&f).to_lowercase();
+        if name.contains("skeleton") && f.extension().is_some_and(|x| x == "uasset") {
+            let Ok(bytes) = std::fs::read(&f) else { continue };
+            found.extend(Package::open(&bytes).ok().and_then(|p| bones(&p)));
+        }
+    }
+    let knows = |b: &Bones| b.iter().filter(|b| joints.contains_key(&b.0)).count();
+    found.into_iter().max_by_key(knows).filter(|b| 2 * knows(b) > joints.len())
+}
+
 pub fn read(path: &Path) -> Res<Vec<Take>> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let p = Package::open(&bytes)?;
@@ -607,8 +671,12 @@ pub fn read(path: &Path) -> Res<Vec<Take>> {
             return Err("its joints go round in a circle".into());
         }
     }
+    let mut still = HashMap::new();
     if names.len() < 15 {
-        return Err("has no person's joints".into());
+        let tree = near(path, &joints).ok_or("is no person, and its skeleton is not beside it")?;
+        names = tree.iter().map(|b| b.0.clone()).collect();
+        parents = tree.iter().map(|b| b.1).collect();
+        still = tree.into_iter().map(|b| (b.0, (b.2, b.3))).collect();
     }
     if !(0.1..=600.0).contains(&long) {
         return Ok(vec![]);
@@ -619,7 +687,7 @@ pub fn read(path: &Path) -> Res<Vec<Take>> {
         let t = i as f32 / FPS;
         let mut world: Vec<(Mat4, Quat)> = Vec::with_capacity(names.len());
         for (j, up) in names.iter().zip(&parents) {
-            let (at, q) = joints[j].at(t, long);
+            let (at, q) = joints.get(j).map_or_else(|| still[j], |m| m.at(t, long));
             let (at, q) = ours(at, q);
             let m = Mat4::from_rotation_translation(q, at);
             world.push(up.map_or((m, q), |u: usize| (world[u].0 * m, (world[u].1 * q).normalize())));

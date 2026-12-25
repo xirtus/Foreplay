@@ -34,9 +34,10 @@ pub struct Head {
     pub nose_soft: f32,
     /// The crease round the pad: middle and radii, from the front.
     pub shield: [Vec2; 2],
-    /// A nostril: middle, radii, and turn in the plane of the face and down.
+    /// A nostril: middle, radii, and turn in the plane of the face, down, and
+    /// out to the side.
     pub nostril: [Vec3; 2],
-    pub nostril_turn: [f32; 2],
+    pub nostril_turn: [f32; 3],
     /// The mouth: middle of the slit, its corner.
     pub mouth: [Vec3; 2],
     /// Round forms of the face and skull, softly joined: middle, radii, how
@@ -52,6 +53,8 @@ pub struct Head {
     pub swell: Option<([Vec3; 2], f32)>,
     /// How deep the wrinkles are.
     pub folds: f32,
+    /// How thick the rims of the lids are.
+    pub rims: f32,
 }
 
 /// A valley at every whole number, 1 at its floor.
@@ -161,9 +164,10 @@ impl Head {
         let slit = self.slit(m);
         let (k, lid) = (self.scale, self.ball / 12.5);
         // The eye lies deep under the bar.
-        let socket = egg(e - vec3(0.08, 0.16, 1.96) * self.ball, vec3(1.95, 1.35, 1.32) * self.ball);
+        let wide = 0.60 + 0.40 * self.rims;
+        let socket = egg(e - vec3(0.08, 0.16, 1.96) * self.ball, vec3(1.95 * wide, 1.35 * wide, 1.32) * self.ball);
         d = cut(d, socket, 9.0 * lid);
-        d = join(d, limb(m, self.bridge[0], self.bridge[1], self.bridge_thick[0], self.bridge_thick[1]), 12.0 * k);
+        d = join(d, limb(m, self.bridge[0], self.bridge[1], self.bridge_thick[0], self.bridge_thick[1]), (32.0 - 20.0 * self.rims) * k);
         let [a, b, c] = self.brow;
         let [ra, rb, rc] = self.brow_thick;
         let bar = join(limb(m, a, b, ra, rb), limb(m, b, c, rb, rc), 6.0 * k);
@@ -177,10 +181,14 @@ impl Head {
         d = join(d, pad, self.nose_soft);
         // The pad is a shield: a crease runs round it, open below.
         let [mid, size] = self.shield;
-        let ring = ((m.truncate() - mid) / size).length();
-        d += 1.7 * k * smooth(0.6, 0.72, k) * (-((ring - 1.0) / 0.075).powi(2)).exp() * smooth(mid.y - 0.75 * size.y, mid.y - 0.2 * size.y, m.y) * smooth(-20.0 * k, 0.0, m.z);
+        // No compass drew it: it wavers, and is narrower at the top.
+        let bent = flow(p * 0.035 / k).truncate() * 3.4 * k + flow(p * 0.12 / k).truncate() * 0.9 * k;
+        let from = m.truncate() - mid;
+        let ring = ((from + vec2(0.22 * from.x * smooth(-0.1, 1.0, from.y / size.y), 0.0) + bent) / size).length();
+        let sharp = smooth(0.85, 1.0, k);
+        d += (1.7 + 0.7 * sharp) * k * smooth(0.6, 0.72, k) * (-((ring - 1.0) / (0.075 - 0.015 * sharp)).powi(2)).exp() * (1.0 - 0.5 * sharp * (0.5 + noise(p * 0.05 / k)).clamp(0.0, 1.0)) * smooth(mid.y - 0.75 * size.y, mid.y - 0.2 * size.y, m.y) * (1.0 - 0.8 * smooth(mid.y + 0.45 * size.y, mid.y + 0.9 * size.y, m.y)) * smooth(-20.0 * k, 0.0, m.z);
         let [at, r] = self.nostril;
-        let turn = Quat::from_rotation_z(self.nostril_turn[0]) * Quat::from_rotation_x(self.nostril_turn[1]);
+        let turn = Quat::from_rotation_y(self.nostril_turn[2]) * Quat::from_rotation_z(self.nostril_turn[0]) * Quat::from_rotation_x(self.nostril_turn[1]);
         let q = turn.inverse() * (m - at);
         // Rounder outside, drawn to a point towards the middle.
         let q = vec3(q.x, q.y * (1.0 + 0.25 * smooth(0.3 * r.x, -0.7 * r.x, q.x)), q.z);
@@ -191,9 +199,9 @@ impl Head {
             let t = ((m - a).dot(long) / long.length_squared()).clamp(0.0, 1.0);
             let off = m - a - long * t;
             let across = long.cross(Vec3::Z).normalize_or(Vec3::X);
-            let u = off.dot(across) / thick * (1.0 + 0.35 * (0.5 - t)) + 0.55 * (t * std::f32::consts::PI).sin() * 0.5 + 0.10 * noise(p * 0.08);
+            let u = off.dot(across) / thick * (1.0 + 0.35 * (0.5 - t)) + 0.42 * (t * std::f32::consts::PI).sin() + 0.10 * noise(p * 0.08);
             let there = smooth(1.5, 1.1, off.length() / thick) * smooth(-0.02, 0.06, (m - a).dot(long) / long.length_squared()) * smooth(1.0, 0.9, t);
-            d += 0.20 * thick * fold(u * 2.4, 2.2) * there;
+            d += 0.24 * thick * fold(u * 1.7, 2.6) * there;
         }
 
         d = self.wrinkles(p, m, d, slit, pad);
@@ -204,7 +212,7 @@ impl Head {
         let there = smooth(end.x * 1.16, end.x * 0.80, m.x) * smooth(end.z - 26.0 * k, end.z - 6.0 * k, m.z);
         let lip = 0.045 * end.x;
         let roll = (-((gap - 2.0 * lip) / (1.6 * lip)).powi(2)).exp() + 1.1 * (-((gap + 2.2 * lip) / (1.9 * lip)).powi(2)).exp();
-        d -= 0.38 * lip * roll * there;
+        d -= 0.38 * lip * roll * there * (0.3 + 0.7 * self.rims);
         let wide = (0.55 * smooth(end.x * 1.04, end.x * 0.7, m.x) + 0.1) * k.max(0.4);
         let slot = (gap.abs() - wide).max(m.x - end.x * 1.04).max(mid.z - 75.0 * k - m.z);
         d = cut(d, slot.max(-d - 8.0 * k), 2.6 * k);
@@ -218,8 +226,8 @@ impl Head {
             let wide = 0.30 + 0.12 * over;
             let band = (-((slit - 1.06 - wide * 0.55) / (wide * 0.62)).powi(2)).exp();
             let crease = (-((slit - 1.18 - wide * 1.6) / 0.10).powi(2)).exp();
-            let thick = 1.9 + 1.5 * band - 1.3 * crease * (0.6 + 0.4 * over);
-            d = join(d, near - (self.ball + thick * lid), 5.0 * lid);
+            let thick = 1.9 - 1.0 * (1.0 - self.rims) + self.rims * (1.5 * band - 1.3 * crease * (0.6 + 0.4 * over));
+            d = join(d, near - (self.ball + thick * lid), (9.0 - 4.0 * self.rims) * lid);
             let hole = ((slit - 1.0) * 5.0 * lid).max(-e.z);
             d = cut(d, hole.max(-(near - self.ball + 1.5 * lid)), 2.4 * lid);
             // Tears stand in the corner between lid and ball.
@@ -281,53 +289,55 @@ pub const GORILLA: Head = Head {
     scale: 1.0,
     swell: None,
     eye: vec3(36.0, 0.0, -11.5),
-    ball: 12.5,
-    open: [6.8, 5.8],
+    ball: 11.8,
+    open: [5.2, 5.4],
     corners: [vec2(21.0, -3.5), vec2(50.5, 0.5)],
-    brow: [vec3(0.0, 23.0, 0.0), vec3(38.0, 30.0, 0.0), vec3(68.0, 13.0, -17.0)],
-    brow_thick: [13.0, 11.5, 8.5],
+    brow: [vec3(0.0, 21.0, 6.0), vec3(38.0, 25.5, 10.0), vec3(72.0, 11.0, -11.0)],
+    brow_thick: [13.5, 14.0, 11.5],
     brow_soft: 16.0,
     bridge: [vec3(0.0, 2.0, -9.0), vec3(0.0, -52.0, 22.0)],
     bridge_thick: [10.5, 16.0],
     nose: [
         [vec3(0.0, -68.0, 32.0), vec3(23.0, 20.0, 18.0)],
-        [vec3(24.5, -79.0, 34.0), vec3(19.0, 25.0, 23.0)],
+        [vec3(25.0, -84.0, 38.0), vec3(24.0, 29.0, 25.5)],
         [vec3(7.0, -101.0, 42.0), vec3(27.0, 17.0, 20.0)],
     ],
     nose_soft: 9.0,
     shield: [vec2(0.0, -84.0), vec2(43.0, 40.0)],
-    nostril: [vec3(18.0, -80.0, 55.0), vec3(13.0, 7.8, 22.0)],
-    nostril_turn: [0.50, 0.30],
-    mouth: [vec3(0.0, -143.0, 57.0), vec3(51.0, -141.0, 36.0)],
+    nostril: [vec3(17.0, -80.0, 55.0), vec3(14.0, 6.6, 22.0)],
+    nostril_turn: [0.60, 0.30, 0.0],
+    mouth: [vec3(0.0, -143.0, 57.0), vec3(63.0, -147.0, 27.0)],
     forms: &[
         // Brain case, crest and the temples' muscles.
-        f([0.0, 45.0, -95.0], [76.0, 68.0, 92.0], 1.0),
-        f([38.0, 72.0, -104.0], [60.0, 66.0, 82.0], 30.0),
-        f([42.0, 26.0, -52.0], [40.0, 34.0, 40.0], 24.0),
+        f([0.0, 40.0, -102.0], [76.0, 62.0, 92.0], 1.0),
+        f([40.0, 76.0, -124.0], [68.0, 72.0, 82.0], 24.0),
+        f([0.0, 110.0, -178.0], [64.0, 92.0, 66.0], 34.0),
+        f([50.0, 26.0, -56.0], [44.0, 38.0, 42.0], 24.0),
         // Under the eyes.
         f([30.0, -34.0, -20.0], [30.0, 32.0, 25.0], 14.0),
         // Cheekbones.
         f([58.0, -30.0, -24.0], [32.0, 30.0, 30.0], 22.0),
         // Muzzle, upper lip, chin.
         f([0.0, -88.0, 0.0], [52.0, 58.0, 48.0], 26.0),
-        f([14.0, -124.0, 22.0], [44.0, 30.0, 36.0], 18.0),
-        f([0.0, -166.0, 14.0], [40.0, 30.0, 34.0], 16.0),
+        f([15.0, -124.0, 23.0], [46.0, 31.0, 37.0], 18.0),
+        f([0.0, -172.0, 12.0], [44.0, 34.0, 36.0], 16.0),
         // The chewing muscle.
-        f([74.0, -62.0, -62.0], [27.0, 58.0, 44.0], 28.0),
+        f([94.0, -52.0, -66.0], [38.0, 74.0, 52.0], 30.0),
     ],
     bars: &[
         // The forehead goes up behind the brow without a step.
-        b([0.0, 42.0, -20.0], [58.0, 34.0, -36.0], 21.0, 17.0, 20.0),
-        b([0.0, 75.0, -62.0], [0.0, 128.0, -125.0], 40.0, 40.0, 30.0),
-        b([0.0, 128.0, -125.0], [0.0, 60.0, -185.0], 40.0, 52.0, 30.0),
+        b([0.0, 36.0, -22.0], [58.0, 30.0, -38.0], 19.0, 16.0, 20.0),
+        b([20.0, 64.0, -60.0], [22.0, 92.0, -96.0], 42.0, 42.0, 22.0),
+        b([30.0, 136.0, -178.0], [36.0, 66.0, -222.0], 58.0, 66.0, 30.0),
         b([68.0, -22.0, -28.0], [94.0, 12.0, -88.0], 20.0, 18.0, 24.0),
-        b([26.0, -160.0, 2.0], [76.0, -104.0, -76.0], 28.0, 28.0, 26.0),
+        b([26.0, -162.0, 0.0], [86.0, -112.0, -76.0], 30.0, 32.0, 28.0),
         b([0.0, -120.0, -60.0], [0.0, -60.0, -150.0], 62.0, 90.0, 40.0),
     ],
-    ear: vec3(96.0, 40.0, -97.0),
-    ear_size: vec2(48.0, 32.0),
-    ear_out: 0.20,
-    folds: 1.0,
+    ear: vec3(108.0, 33.0, -100.0),
+    ear_size: vec2(43.0, 29.0),
+    ear_out: 0.28,
+    folds: 1.10,
+    rims: 1.0,
 };
 
 /// A grown male chimpanzee: a visor over the eyes, hardly a nose, a long
@@ -350,10 +360,10 @@ pub const CHIMPANZEE: Head = Head {
         [vec3(3.0, -52.0, 18.0), vec3(12.0, 7.0, 11.0)],
     ],
     nose_soft: 8.0,
-    shield: [vec2(0.0, -43.0), vec2(23.0, 16.0)],
-    nostril: [vec3(7.6, -46.5, 27.0), vec3(5.8, 3.9, 13.0)],
-    nostril_turn: [0.55, 0.25],
-    mouth: [vec3(0.0, -100.0, 46.0), vec3(40.0, -94.0, 20.0)],
+    shield: [vec2(0.0, -46.0), vec2(20.0, 13.5)],
+    nostril: [vec3(7.6, -47.0, 27.0), vec3(7.4, 4.3, 13.0)],
+    nostril_turn: [0.72, 0.25, 0.0],
+    mouth: [vec3(0.0, -100.0, 46.0), vec3(41.0, -91.0, 18.0)],
     forms: &[
         f([0.0, 14.0, -76.0], [63.0, 62.0, 80.0], 1.0),
         f([32.0, 14.0, -48.0], [27.0, 32.0, 36.0], 20.0),
@@ -373,7 +383,8 @@ pub const CHIMPANZEE: Head = Head {
     ear: vec3(67.0, 10.0, -80.0),
     ear_size: vec2(60.0, 43.0),
     ear_out: 0.70,
-    folds: 0.8,
+    folds: 0.55,
+    rims: 1.0,
 };
 
 /// A grown male Sumatran orangutan: hardly a brow, a high forehead, a big round
@@ -396,9 +407,9 @@ pub const ORANGUTAN: Head = Head {
         [vec3(3.0, -47.0, 20.0), vec3(10.0, 6.0, 10.0)],
     ],
     nose_soft: 8.0,
-    shield: [vec2(0.0, -39.0), vec2(20.0, 14.0)],
-    nostril: [vec3(7.5, -40.0, 27.0), vec3(5.2, 3.8, 11.0)],
-    nostril_turn: [0.5, 0.2],
+    shield: [vec2(0.0, -41.0), vec2(18.5, 12.5)],
+    nostril: [vec3(7.0, -41.0, 27.0), vec3(6.8, 4.6, 12.0)],
+    nostril_turn: [0.75, 0.2, 0.0],
     mouth: [vec3(0.0, -93.0, 48.0), vec3(47.0, -91.0, 22.0)],
     forms: &[
         f([0.0, 30.0, -72.0], [66.0, 72.0, 78.0], 1.0),
@@ -410,12 +421,12 @@ pub const ORANGUTAN: Head = Head {
         f([10.0, -76.0, 16.0], [42.0, 30.0, 36.0], 16.0),
         f([0.0, -116.0, 8.0], [38.0, 28.0, 34.0], 16.0),
         f([54.0, -54.0, -52.0], [22.0, 46.0, 38.0], 22.0),
-        f([88.0, -8.0, -36.0], [62.0, 78.0, 17.0], 26.0),
-        f([122.0, -12.0, -28.0], [26.0, 58.0, 17.0], 18.0),
+        f([82.0, -26.0, -36.0], [60.0, 98.0, 17.0], 26.0),
+        f([112.0, -34.0, -28.0], [26.0, 76.0, 17.0], 18.0),
     ],
     bars: &[
         b([0.0, 34.0, -24.0], [42.0, 28.0, -34.0], 16.0, 14.0, 18.0),
-        b([0.0, 62.0, -34.0], [84.0, 38.0, -38.0], 26.0, 20.0, 26.0),
+        b([0.0, 62.0, -34.0], [78.0, 38.0, -38.0], 26.0, 22.0, 26.0),
         b([50.0, -16.0, -30.0], [70.0, 6.0, -68.0], 14.0, 12.0, 18.0),
         b([22.0, -114.0, -4.0], [58.0, -78.0, -58.0], 21.0, 21.0, 20.0),
         b([0.0, -90.0, -50.0], [0.0, -45.0, -110.0], 48.0, 62.0, 30.0),
@@ -423,7 +434,8 @@ pub const ORANGUTAN: Head = Head {
     ear: vec3(58.0, -4.0, -92.0),
     ear_size: vec2(36.0, 25.0),
     ear_out: 0.3,
-    folds: 0.6,
+    folds: 0.35,
+    rims: 1.0,
 };
 
 /// A white-handed gibbon: small, round, with a short flat face.
@@ -447,7 +459,7 @@ pub const GIBBON: Head = Head {
     nose_soft: 4.0,
     shield: [vec2(0.0, -19.0), vec2(9.5, 7.0)],
     nostril: [vec3(3.8, -19.6, 13.2), vec3(1.2, 2.5, 5.0)],
-    nostril_turn: [-0.75, 0.2],
+    nostril_turn: [-0.75, 0.2, 0.0],
     mouth: [vec3(0.0, -34.0, 15.5), vec3(15.5, -32.5, 5.0)],
     forms: &[
         f([0.0, 12.0, -42.0], [33.0, 33.0, 44.0], 1.0),
@@ -469,6 +481,7 @@ pub const GIBBON: Head = Head {
     ear_size: vec2(24.0, 17.0),
     ear_out: 0.45,
     folds: 0.5,
+    rims: 1.0,
 };
 
 /// A grown male mandrill: a long snout with ribbed swellings beside the nose.
@@ -482,25 +495,25 @@ pub const MANDRILL: Head = Head {
     brow: [vec3(0.0, 13.0, -5.0), vec3(22.0, 15.0, -3.0), vec3(40.0, 10.0, -11.0)],
     brow_thick: [4.8, 4.9, 4.4],
     brow_soft: 10.0,
-    bridge: [vec3(0.0, 0.0, -9.0), vec3(0.0, -58.0, 66.0)],
-    bridge_thick: [8.0, 10.0],
+    bridge: [vec3(0.0, 0.0, -9.0), vec3(0.0, -62.0, 66.0)],
+    bridge_thick: [7.0, 9.0],
     nose: [
-        [vec3(0.0, -66.0, 66.0), vec3(14.0, 10.0, 11.0)],
-        [vec3(14.0, -74.0, 65.0), vec3(13.5, 12.5, 14.0)],
-        [vec3(5.0, -84.0, 68.0), vec3(19.0, 8.0, 13.0)],
+        [vec3(0.0, -71.0, 66.0), vec3(12.0, 10.0, 11.0)],
+        [vec3(11.5, -80.0, 65.0), vec3(12.0, 13.0, 14.0)],
+        [vec3(4.0, -90.0, 68.0), vec3(15.5, 8.0, 13.0)],
     ],
     nose_soft: 5.0,
     shield: [vec2(0.0, -75.0), vec2(24.0, 14.0)],
-    nostril: [vec3(9.5, -73.0, 80.0), vec3(5.5, 4.2, 13.0)],
-    nostril_turn: [0.6, 0.2],
-    mouth: [vec3(0.0, -97.0, 72.0), vec3(30.0, -97.0, 30.0)],
+    nostril: [vec3(7.6, -79.0, 80.0), vec3(4.9, 4.5, 13.0)],
+    nostril_turn: [0.6, 0.2, 0.0],
+    mouth: [vec3(0.0, -103.0, 72.0), vec3(30.0, -102.0, 30.0)],
     forms: &[
         f([0.0, 20.0, -70.0], [48.0, 46.0, 66.0], 1.0),
         f([26.0, 22.0, -46.0], [26.0, 30.0, 34.0], 14.0),
         f([17.0, -20.0, -12.0], [17.0, 18.0, 15.0], 8.0),
         f([36.0, -16.0, -26.0], [17.0, 18.0, 22.0], 12.0),
-        f([0.0, -88.0, 34.0], [29.0, 16.0, 38.0], 10.0),
-        f([0.0, -109.0, 30.0], [24.0, 12.0, 36.0], 9.0),
+        f([2.0, -93.0, 34.0], [30.0, 16.0, 38.0], 10.0),
+        f([4.0, -115.0, 30.0], [25.0, 14.0, 37.0], 9.0),
         f([38.0, -46.0, -42.0], [16.0, 38.0, 34.0], 18.0),
     ],
     bars: &[
@@ -512,8 +525,9 @@ pub const MANDRILL: Head = Head {
     ],
     ear: vec3(50.0, 10.0, -76.0),
     ear_size: vec2(32.0, 23.0),
-    ear_out: 0.4,
+    ear_out: 0.6,
     folds: 0.35,
+    rims: 1.0,
 };
 
 /// A Japanese macaque: a bare red face in thick fur.
@@ -537,69 +551,74 @@ pub const MACAQUE: Head = Head {
     nose_soft: 5.0,
     shield: [vec2(0.0, -39.0), vec2(12.0, 8.0)],
     nostril: [vec3(4.4, -39.6, 25.0), vec3(1.25, 3.4, 6.0)],
-    nostril_turn: [-0.62, 0.2],
-    mouth: [vec3(0.0, -62.0, 25.0), vec3(21.0, -60.5, 9.0)],
+    nostril_turn: [-0.62, 0.2, 0.0],
+    mouth: [vec3(0.0, -62.0, 25.0), vec3(22.0, -61.5, 10.0)],
     forms: &[
         f([0.0, 16.0, -52.0], [40.0, 40.0, 53.0], 1.0),
         f([22.0, 14.0, -34.0], [18.0, 24.0, 26.0], 11.0),
         f([15.0, -16.0, -11.0], [15.0, 15.0, 13.0], 7.0),
         f([29.0, -13.0, -20.0], [14.0, 15.0, 18.0], 10.0),
-        f([4.0, -53.0, 6.0], [19.0, 14.0, 17.5], 8.0),
-        f([0.0, -73.0, 5.0], [17.0, 11.5, 17.0], 7.0),
+        f([5.0, -53.0, 6.0], [23.0, 14.0, 17.5], 8.0),
+        // Between the corner of the mouth and the cheek.
+        f([23.0, -56.0, -13.0], [13.0, 19.0, 18.0], 12.0),
+        f([0.0, -73.0, 5.0], [20.0, 11.5, 17.0], 7.0),
         f([30.0, -36.0, -32.0], [12.0, 27.0, 25.0], 13.0),
     ],
     bars: &[
         b([0.0, 20.0, -13.0], [26.0, 17.0, -19.0], 8.5, 7.5, 9.0),
-        b([0.0, -26.0, -6.0], [0.0, -50.0, 3.0], 19.0, 18.5, 10.0),
+        b([0.0, -26.0, -6.0], [0.0, -50.0, 3.0], 19.5, 21.5, 10.0),
         b([11.0, -70.0, -2.0], [30.0, -52.0, -36.0], 11.0, 12.0, 11.0),
         b([0.0, -48.0, -32.0], [0.0, -26.0, -74.0], 25.0, 36.0, 19.0),
     ],
-    ear: vec3(43.0, 6.0, -58.0),
+    ear: vec3(46.0, 13.0, -54.0),
     ear_size: vec2(36.0, 26.0),
-    ear_out: 0.55,
+    ear_out: 1.05,
     folds: 0.7,
+    rims: 1.0,
 };
 
 /// A white-faced capuchin: big eyes, a short face, nostrils that look sideways.
 pub const CAPUCHIN: Head = Head {
     scale: 0.33,
     swell: None,
-    eye: vec3(14.0, 0.0, -7.0),
+    eye: vec3(14.0, -0.3, -8.6),
     ball: 8.0,
-    open: [3.1, 3.3],
-    corners: [vec2(7.6, -1.6), vec2(20.4, 0.0)],
-    brow: [vec3(0.0, 9.0, -3.5), vec3(14.0, 10.5, -2.5), vec3(24.0, 6.5, -8.0)],
-    brow_thick: [4.0, 3.6, 3.5],
-    brow_soft: 5.0,
-    bridge: [vec3(0.0, 0.0, -5.0), vec3(0.0, -17.0, 7.0)],
-    bridge_thick: [4.0, 4.6],
+    open: [4.2, 4.8],
+    corners: [vec2(7.0, -2.4), vec2(21.4, -0.4)],
+    brow: [vec3(0.0, 11.0, 1.2), vec3(14.0, 12.5, 0.0), vec3(26.0, 8.5, -9.0)],
+    brow_thick: [4.2, 3.8, 3.6],
+    brow_soft: 7.0,
+    bridge: [vec3(0.0, 3.0, -1.8), vec3(0.0, -16.5, 11.5)],
+    bridge_thick: [3.6, 4.6],
     nose: [
-        [vec3(0.0, -20.0, 7.5), vec3(6.5, 3.6, 4.5)],
-        [vec3(6.5, -22.8, 6.5), vec3(4.2, 3.4, 5.0)],
-        [vec3(1.0, -25.5, 9.0), vec3(5.0, 2.6, 4.5)],
+        [vec3(0.0, -19.5, 11.6), vec3(8.0, 5.6, 7.2)],
+        [vec3(9.3, -21.2, 8.4), vec3(3.4, 4.6, 6.0)],
+        [vec3(0.0, -24.5, 12.2), vec3(5.0, 2.6, 4.5)],
     ],
-    nose_soft: 4.0,
-    shield: [vec2(0.0, -22.0), vec2(11.5, 6.0)],
-    nostril: [vec3(7.6, -22.6, 11.0), vec3(1.9, 1.6, 4.0)],
-    nostril_turn: [0.2, 0.1],
-    mouth: [vec3(0.0, -35.5, 13.5), vec3(18.5, -35.5, 2.5)],
+    nose_soft: 2.8,
+    shield: [vec2(0.0, -21.0), vec2(12.8, 7.0)],
+    nostril: [vec3(8.3, -21.4, 14.0), vec3(2.0, 3.3, 5.0)],
+    nostril_turn: [-0.75, 0.10, 0.95],
+    mouth: [vec3(0.0, -32.0, 17.0), vec3(22.4, -37.0, 3.0)],
     forms: &[
-        f([0.0, 15.0, -38.0], [29.5, 31.0, 40.0], 1.0),
-        f([16.0, 12.0, -22.0], [14.0, 18.0, 19.0], 8.0),
-        f([12.0, -12.0, -9.0], [11.0, 10.5, 9.5], 5.0),
-        f([21.0, -9.0, -14.0], [10.0, 11.0, 13.0], 7.0),
-        f([0.0, -25.0, -3.0], [15.5, 13.0, 14.0], 7.0),
-        f([4.0, -31.0, 1.0], [14.5, 8.5, 12.0], 5.0),
-        f([0.0, -42.0, -1.0], [13.5, 7.5, 12.5], 5.0),
-        f([21.0, -21.0, -24.0], [8.5, 18.0, 17.0], 9.0),
+        f([0.0, 10.0, -40.5], [38.0, 28.6, 44.0], 1.0),
+        f([16.0, 14.0, -24.0], [16.0, 20.0, 21.0], 9.0),
+        f([12.0, -11.5, -7.6], [11.5, 10.5, 9.5], 5.0),
+        f([21.0, -8.0, -14.5], [10.5, 11.0, 13.0], 7.0),
+        f([0.0, -27.5, 0.6], [20.0, 12.6, 16.5], 7.0),
+        // The full upper lip, and the chin set back under it.
+        f([10.0, -29.6, 6.0], [11.2, 5.6, 8.8], 5.0),
+        f([0.0, -39.8, 4.0], [17.6, 8.2, 12.5], 5.0),
+        f([22.0, -21.0, -26.0], [9.5, 18.0, 18.0], 9.0),
     ],
     bars: &[
-        b([0.0, 14.0, -9.0], [19.0, 12.0, -13.0], 7.0, 6.0, 7.0),
-        b([8.0, -40.0, -4.0], [21.0, -28.0, -26.0], 7.5, 8.0, 8.0),
-        b([0.0, -28.0, -24.0], [0.0, -15.0, -52.0], 17.0, 25.0, 12.0),
+        b([0.0, 15.0, -10.0], [21.0, 13.0, -15.0], 7.5, 6.5, 8.0),
+        b([8.0, -39.0, -3.0], [22.0, -27.0, -28.0], 7.5, 8.5, 8.0),
+        b([0.0, -28.0, -26.0], [0.0, -15.0, -56.0], 18.0, 27.0, 12.0),
     ],
-    ear: vec3(31.0, 3.0, -40.0),
-    ear_size: vec2(24.0, 18.0),
-    ear_out: 0.5,
-    folds: 0.5,
+    ear: vec3(36.0, 4.0, -51.0),
+    ear_size: vec2(25.0, 19.0),
+    ear_out: 0.75,
+    folds: 0.26,
+    rims: 0.25,
 };

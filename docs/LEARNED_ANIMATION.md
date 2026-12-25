@@ -322,6 +322,41 @@ cargo test --release -p foreplay-people --lib playing -- --nocapture
 cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 4.2 400 500 12
 ```
 
+### Dancing (`beat.rs`, `dance.rs`)
+
+`dance::Dance` lets two people dance together to music, without clips: `Style::Waltz`, `VienneseWaltz`,
+`Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha` and `Jive`. What a dance is, is a small table of
+figures (`figures.rs`): on which beat which foot goes where, how far the couple turns, when they rise
+and sink, how they hold each other. Everything else follows from the two bodies: how close they
+stand, how high the hand on the back lies, which way every elbow goes.
+
+```rust
+let music = Beat::new(87.0, 3);                       // beats a minute, beats in a bar
+let mut dance = Dance::new(Style::Waltz, builds, Floor::room(9.0, 7.0), music, 7);
+dance.at(seconds_into_the_music, &mut now);           // a `Together`, as for two people talking
+dance.leave(t);                                       // a bow at the end of the figure, and they part
+```
+
+`beat::Beat` is the clock: which beat of which bar a moment is, and when a beat comes. Every step
+lands on its count of it, so give it the tempo of the piece that plays (`Beat::starting` when the
+first beat comes later). Anything else that follows music uses the same clock.
+
+They go round the room against the clock and turn off before the walls. Steps are planned a few
+beats ahead: a foot looks for a place clear of the partner's feet, and swings round a standing leg
+instead of through it. Tests hold them to it: feet land within 8 mm of their count and stay there,
+hands stay where they hold, no joint past its range, nobody inside the other, no jumps, for couples
+of many heights and builds.
+
+On real people use `foreplay_people::Partner`, one for each. Not there yet: feet and shins still
+brush for a moment now and then (up to 1 part in 20 of the time for feet, 1 in 10 for shins), and in
+the snapped steps of the tango a knee can get ahead of a sewn trouser leg.
+
+```
+cargo test --release -p foreplay-motion --lib dance
+cargo run --release -p foreplay-motion --example dance_study -- OUT.ppm tango 3 4 8,8.5,9 30
+cargo run --release -p foreplay-showcase --example dance_stills -- OUT.ppm waltz Cyrus Signe 8
+```
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the
@@ -386,6 +421,41 @@ and draw `pose()`. The body turns to where it is going, puts one foot after the 
 itself, steps up over edges, brakes, and ends standing with both feet down. No clips; any
 floor height function works. Skateboarders use it when the board hits something
 (`skate_film still OUT 1280 pad-hit SECONDS..`).
+
+### Real ground, and not minding it (`reflex.rs`)
+
+A walker has two grounds: the one they believe in and the one that is there. `Reflex` stands
+between the matcher and the body and walks on the first.
+
+* Somebody who looks (`Wits::attention` near 1) sees an edge once, lifts both feet over it and puts
+  each down whole on one side.
+* Somebody who doesn't swings the foot as if the ground went on. If the toe then really runs into
+  something, that is a trip (`Kind::Caught`), or a scuff when it was low (`Kind::Scuffed`); if there
+  is nothing under the foot, a missed step (`Kind::Dropped`). No clip is played and nothing is
+  rolled for in the open: the same person with the same steps misses the same kerb.
+* `Runout::trip` saves them from the pose, speed and moment they are in. Caught early in the swing
+  the foot is lifted over; caught late it goes down and the other one makes the long step, as people
+  do (Eng, Winter and Patla 1994). The trunk tips like a pole until the legs answer a tenth of a
+  second later, the arms fly up, the eyes go down to it. Then the matcher goes on in stride.
+* `Wits::tired` lifts feet less and makes the save later and weaker.
+* `Reflex::startle()` is there in the one frame it happens. Body, face and voice answer the same
+  one: `Reflex::feels()` for the fright, `Heart::caught(s.strength, s.toward(..))` for the look back.
+
+In a game:
+
+```rust
+let wits = Wits { attention: 0.7, tired: 0.0 };
+if let Some(s) = mover.follow_on(pos, yaw, velocity, dt, wits, &|p| world.ground_below(p.into())) {
+    person.caught(s.strength, s.toward(pos.into(), yaw, velocity.into(), 1.6));
+}
+let pose = mover.pose(0.0); // in the world already
+```
+
+The player and the passers-by of the showcase walk like this. The player minds their feet less in a
+talk, looking elsewhere, at a run or upset, and never trips in a fight (`Animator::wits`); the
+shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
+the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
+`cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
 
 ### Measured on a Genny person
 

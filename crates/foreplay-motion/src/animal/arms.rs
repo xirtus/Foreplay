@@ -1,0 +1,546 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Soft arms: octopus, squid, and whatever is made up from them. An arm has no
+//! joints of its own; here it is a line that can point anywhere at every place
+//! along it, and grow longer and thinner.
+//!
+//! Measured:
+//! - An octopus crawls with no rhythm and in any direction: from moment to
+//!   moment it picks the arms that can push it on, and they push by growing
+//!   longer (Levy 2015, doi 10.1016/j.cub.2015.02.064).
+//! - 3 arms, give or take 1, are on the ground at a time, from 2 to 6; the front
+//!   pair less than the others. The bend sits at the foot, and the third of the
+//!   arm before it stretches most (Katija 2025, doi 10.1038/s41586-025-09379-z).
+//! - It reaches by a bend that runs from the root to the tip, faster and faster
+//!   until shortly before the end, at 5 to 50 cm/s, 26 to 33 cm far (Gutfreund
+//!   1996, doi 10.1523/JNEUROSCI.16-22-07297.1996), while the arm behind the bend
+//!   grows by 0.57 of its length, give or take 0.41 (Hanassy 2015, doi
+//!   10.1088/1748-3190/10/3/035001).
+//! - It crawls at 0.62 body lengths a second (at most 1.94), swims at 1.27 and
+//!   jets at 1.73 (at most 3.29) (Huffard 2006, doi 10.1242/jeb.02435).
+//! - Swimming, the arms open from along its way to nearly across it and close in
+//!   0.44 s; all of it takes 1.32 s (Kazakidi 2015, ICRA).
+//! - A squid's two tentacles strike in 20 to 40 ms at some 2 m/s and grow by 0.43
+//!   to 0.80 (Kier and Van Leeuwen 1997, J Exp Biol 200:41). See [`strike`].
+//!
+//! Guesses: where along an arm its foot is, how high the body is carried, how
+//! the loose end lies and curls, how fast a free arm follows the water, and that a
+//! bigger one is slower by the root of its size.
+
+use super::Ask;
+use bevy_math::{Quat, Vec2, Vec3};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+/// How the body gets about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Going {
+    Crawls,
+    Swims,
+    /// Mantle first, arms trailing in a bundle.
+    Jets,
+}
+
+/// One arm of a body, as it was built: straight outward, on the level.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Built {
+    /// Its root, from the middle of the body.
+    pub root: Vec3,
+    /// Which way it goes, on the level.
+    pub out: Vec3,
+    /// From each joint to the next (m). One less than there are joints.
+    pub gaps: Vec<f32>,
+}
+
+/// A body with eight arms like the spokes of a wheel. `long` is the length of
+/// an arm (m), `body` that of the body without them.
+#[must_use]
+pub fn eight(long: f32, body: f32) -> Vec<Built> {
+    // front to back, left and right in turn
+    let gaps: Vec<f32> = (0..23).map(|k| 0.93f32.powi(k)).collect();
+    let sum: f32 = gaps.iter().sum();
+    (0..8)
+        .map(|k| {
+            let round = (0.5 + (k / 2) as f32) * PI / 4.0 * if k % 2 == 0 { 1.0 } else { -1.0 };
+            let out = Vec3::new(round.sin(), 0.0, round.cos());
+            Built { root: out * 0.14 * body, out, gaps: gaps.iter().map(|g| g / sum * long).collect() }
+        })
+        .collect()
+}
+
+/// A place on an arm: its turn (+Z on along the arm, -Y the suckers), where it
+/// starts, and how much thicker it is than when it was built.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bone {
+    pub turn: Quat,
+    pub at: Vec3,
+    pub thick: f32,
+}
+
+#[derive(Clone, Debug)]
+struct Limb {
+    built: Built,
+    /// How far along each joint is, 0 to 1.
+    along: Vec<f32>,
+    long: f32,
+    /// Which way it points from each joint on, eased once and twice.
+    first: Vec<Vec3>,
+    dirs: Vec<Vec3>,
+    /// How much longer it is there than built.
+    grown: Vec<f32>,
+    at: Vec<Vec3>,
+    /// Where it holds the ground, and how firmly, 0 to 1.
+    foot: Option<Vec3>,
+    held: f32,
+    /// Reaching for a place: how long already, how long in all (s).
+    reach: Option<(Vec3, f32, f32)>,
+    /// It was told to reach there, and holds on to it.
+    told: Option<Vec3>,
+    /// Seconds since it let go.
+    free: f32,
+    /// Its own chance, 0 to 1, and how it lies.
+    own: f32,
+    curl: f32,
+}
+
+/// Where along the arm its foot is.
+const FOOT: f32 = 0.5;
+/// A foot is put down this far out, and let go this far out, against the
+/// length of the arm up to it.
+const STEP: [f32; 2] = [0.72, 1.45];
+/// How far a bend is from straight to folded, along the arm.
+const BEND: f32 = 0.22;
+/// From one closing of the arms to the next (s), and how long they close.
+const STROKE: [f32; 2] = [1.32, 0.44];
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn luck(a: f32, b: f32) -> f32 {
+    ((a * 127.1 + b * 311.7).sin() * 43_758.547).rem_euclid(1.0)
+}
+
+/// How far a bend has run at `t` of its time, both 0 to 1: faster and faster
+/// until 0.7 of the time, then it slows down.
+#[must_use]
+pub fn runs(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    // the speed goes up like a parabola's side and comes down like its top
+    let (peak, up, down) = (0.7f32, 0.7 / 2.0, 0.3 * 2.0 / 3.0);
+    let way = if t < peak { t * t / (2.0 * peak) } else { let u = (t - peak) / (1.0 - peak); up + 0.3 * (u - u * u * u / 3.0) };
+    way / (up + down)
+}
+
+/// A squid's tentacles `t` seconds after they are let go: how much longer
+/// they are than at rest. Out in 30 ms, back within the second.
+#[must_use]
+pub fn strike(t: f32) -> f32 {
+    0.69 * smooth(0.0, 0.030, t) * (1.0 - smooth(0.08, 0.8, t))
+}
+
+/// Something on many arms.
+#[derive(Clone, Debug)]
+pub struct Octopus {
+    /// The middle of its arms.
+    pub at: Vec3,
+    pub yaw: f32,
+    pub vel: Vec3,
+    pub going: Going,
+    /// Its body without the arms (m).
+    pub body: f32,
+    limbs: Vec<Limb>,
+    /// How much slower than one with arms of 40 cm.
+    slow: f32,
+    /// How its body is turned, eased.
+    turn: Quat,
+    /// Seconds into a stroke, and since it began.
+    stroke: f32,
+    time: f32,
+}
+
+impl Octopus {
+    #[must_use]
+    pub fn new(built: Vec<Built>, body: f32, at: Vec3, yaw: f32, own: f32) -> Self {
+        let turn = Quat::from_rotation_y(yaw);
+        let limbs = built
+            .into_iter()
+            .enumerate()
+            .map(|(k, b)| {
+                let long: f32 = b.gaps.iter().sum();
+                let mut along = vec![0.0];
+                for g in &b.gaps {
+                    along.push(along[along.len() - 1] + g / long);
+                }
+                let (n, out) = (along.len(), turn * b.out);
+                let at = along.iter().map(|a| at + turn * b.root + out * a * long).collect();
+                let own = luck(own + 3.0, k as f32 + 1.0);
+                Limb { along, long, first: vec![out; n], dirs: vec![out; n], grown: vec![1.0; n], at, foot: None, held: 0.0, reach: None, told: None, free: own, own, curl: if own > 0.5 { 1.0 } else { -1.0 }, built: b }
+            })
+            .collect::<Vec<Limb>>();
+        let slow = (limbs.iter().map(|l| l.long).fold(0.0, f32::max) / 0.40).max(0.1).sqrt();
+        Self { slow, at, yaw, vel: Vec3::ZERO, going: Going::Crawls, body, limbs, turn, stroke: 0.0, time: own * 100.0 }
+    }
+
+    /// Lays its arms out on the ground at once, as if it had sat there for long.
+    pub fn sits(&mut self, ground: impl Fn(Vec2) -> f32) {
+        let floor = |p: Vec3| ground(Vec2::new(p.x, p.z));
+        for l in &mut self.limbs {
+            let (root, out) = (self.at + self.turn * l.built.root, self.turn * l.built.out);
+            let p = root + out * 0.9 * FOOT * l.long;
+            (l.foot, l.held) = (Some(p.with_y(floor(p))), 1.0);
+            let (dirs, grown) = l.lies(root, out, Vec3::ZERO, self.time, &floor);
+            (l.first, l.dirs, l.grown) = (dirs.clone(), dirs.clone(), grown.clone());
+            l.moves(0.0, root, &dirs, &grown, &floor);
+        }
+    }
+
+    /// Lets arm `k` reach for a place in the world and hold on to it, or go on
+    /// as it likes.
+    pub fn reach(&mut self, k: usize, place: Option<Vec3>) {
+        let l = &mut self.limbs[k];
+        if l.told.is_none() && let Some(p) = place {
+            l.lets_go();
+            l.reach = Some((p, 0.0, takes(p.distance(l.at[0]))));
+        }
+        if l.told.is_some() && place.is_none() {
+            l.lets_go();
+        }
+        l.told = place;
+    }
+
+    /// How many arms hold the ground.
+    #[must_use]
+    pub fn standing(&self) -> usize {
+        self.limbs.iter().filter(|l| l.foot.is_some()).count()
+    }
+
+    /// Where each arm holds on.
+    pub fn feet(&self) -> impl Iterator<Item = Option<Vec3>> {
+        self.limbs.iter().map(|l| l.foot)
+    }
+
+    /// How its body is turned, and its middle.
+    #[must_use]
+    pub fn trunk(&self) -> (Quat, Vec3) {
+        (self.turn, self.at)
+    }
+
+    /// Whether its arms close now, from 0 (just open) to 1 (closed), while it swims.
+    #[must_use]
+    pub fn closes(&self) -> f32 {
+        smooth(STROKE[0] - STROKE[1], STROKE[0], self.stroke)
+    }
+
+    /// The bones of arm `k`, from the root to the tip.
+    #[must_use]
+    pub fn arm(&self, k: usize) -> Vec<Bone> {
+        let l = &self.limbs[k];
+        // each goes on from the one before with the least turn, so nothing twists
+        let mut z = self.turn * l.built.out;
+        let mut turn = self.turn * Quat::from_rotation_arc(Vec3::Z, l.built.out);
+        (0..l.at.len())
+            .map(|i| {
+                let to = l.dirs[i.min(l.dirs.len() - 2)];
+                turn = (Quat::from_rotation_arc(z, to) * turn).normalize();
+                z = to;
+                Bone { turn, at: l.at[i], thick: l.grown[i].max(0.3).sqrt().recip() }
+            })
+            .collect()
+    }
+
+    /// On by `dt`. `ground` is its height at a place.
+    pub fn step(&mut self, dt: f32, ask: Ask, ground: impl Fn(Vec2) -> f32) {
+        let floor = |p: Vec3| ground(Vec2::new(p.x, p.z));
+        self.time += dt;
+        let off = ask.place - self.at;
+        let high = |p: Vec3| p.y - floor(p);
+        let up = 1.6 * self.body;
+        let far = off.length() / self.body;
+        // off the ground only when in a hurry or when the place is up in the water
+        self.going = match self.going {
+            _ if ask.hurry && far > 1.0 => Going::Jets,
+            Going::Crawls if high(ask.place) > up && far > 0.5 => Going::Swims,
+            Going::Swims | Going::Jets if high(ask.place) > up || high(self.at) > 0.9 * self.body => Going::Swims,
+            _ => Going::Crawls,
+        };
+        let lies = 0.30 * self.body;
+        let (pace, eager) = match self.going {
+            Going::Crawls => (0.62, 2.0),
+            Going::Swims => (1.27, 2.0),
+            Going::Jets => (1.73, 5.0),
+        };
+        // a bigger one takes its time, as a longer pendulum does
+        let (pace, eager) = (pace / self.slow, eager / self.slow);
+        self.stroke = if self.going == Going::Crawls { 0.0 } else { (self.stroke + dt / self.slow) % STROKE[0] };
+        let near = smooth(0.0, 1.2, far);
+        let mut want = off.normalize_or_zero() * pace * self.body * near;
+        match self.going {
+            Going::Crawls => {
+                want = want.with_y(0.0).normalize_or_zero() * pace * self.body * smooth(0.0, 1.2, off.with_y(0.0).length() / self.body);
+                // it only goes as well as its arms push
+                let push = self.limbs.iter().map(|l| l.held).sum::<f32>();
+                want *= smooth(0.0, 2.0, push);
+                want.y = (floor(self.at) + lies - self.at.y).clamp(-1.0, 1.0) * 3.0;
+            }
+            // it surges when its arms close
+            Going::Swims => want *= 0.55 + 1.35 * self.closes().max(1.0 - smooth(0.0, 0.5, self.stroke)),
+            Going::Jets => want *= 0.75 + 0.5 * (self.time * TAU / STROKE[0]).sin().max(0.0),
+        }
+        self.vel += (want - self.vel) * (1.0 - (-eager * dt).exp());
+        self.at += self.vel * dt;
+        self.at.y = self.at.y.max(floor(self.at) + 0.6 * lies);
+        // crawling it goes any way round and only slowly looks ahead; off the ground its mantle leads
+        let flat = self.vel.with_y(0.0);
+        if flat.length() > 0.1 * self.body / self.slow && self.going == Going::Crawls {
+            let miss = (flat.x.atan2(flat.z) - self.yaw + PI).rem_euclid(TAU) - PI;
+            self.yaw += miss.clamp(-0.4, 0.4) * dt / self.slow;
+        }
+        let stands = Quat::from_rotation_y(self.yaw);
+        let lead = if self.going == Going::Crawls { Vec3::Y } else { (self.vel + Vec3::Y * 0.15 * self.body).normalize_or(Vec3::Y) };
+        self.turn = self.turn.slerp((Quat::from_rotation_arc(Vec3::Y, lead) * stands).normalize(), 1.0 - (-3.0 * dt / self.slow).exp()).normalize();
+        if self.going == Going::Crawls {
+            self.chooses(dt, &floor);
+        } else {
+            for l in self.limbs.iter_mut().filter(|l| l.told.is_none()) {
+                l.lets_go();
+            }
+        }
+        let (at, turn, vel, stroke, time, going, body, slow) = (self.at, self.turn, self.vel, self.stroke, self.time / self.slow, self.going, self.body, self.slow);
+        for l in &mut self.limbs {
+            let root = at + turn * l.built.root;
+            let out = turn * l.built.out;
+            let (mut dirs, mut grown) = if going == Going::Crawls { l.lies(root, out, vel / body, time, &floor) } else { l.trails(out, turn * Vec3::Y, stroke, going == Going::Jets, time) };
+            if l.reach.is_some() || l.told.is_some() {
+                l.unrolls(dt, root, out, &mut dirs, &mut grown, &floor);
+            }
+            l.moves(dt / slow, root, &dirs, &grown, &floor);
+        }
+    }
+
+    /// Which arms let go, and which take hold.
+    fn chooses(&mut self, dt: f32, floor: &impl Fn(Vec3) -> f32) {
+        let speed = self.vel.with_y(0.0).length() / self.body;
+        let way = self.vel.with_y(0.0).normalize_or_zero();
+        let goes = speed > 0.08 / self.slow;
+        let mut stand = self.standing();
+        let mut hold = stand + self.limbs.iter().filter(|l| l.reach.is_some() && l.told.is_none()).count();
+        // most drawn out first
+        let mut order: Vec<usize> = (0..self.limbs.len()).collect();
+        let drawn = |l: &Limb| l.foot.map_or(0.0, |f| f.distance(l.at[0]) / (FOOT * l.long));
+        order.sort_by(|a, b| drawn(&self.limbs[*b]).total_cmp(&drawn(&self.limbs[*a])));
+        for k in order {
+            let l = &mut self.limbs[k];
+            l.free += dt;
+            let Some(f) = l.foot else { continue };
+            if l.told.is_some() {
+                continue;
+            }
+            let to = (f - l.at[0]).with_y(0.0);
+            let turned = to.normalize_or_zero().dot((self.turn * l.built.out).with_y(0.0).normalize_or_zero()) < 0.2;
+            let long = drawn(l);
+            let done = long > STEP[1] || goes && (turned || long < 0.35);
+            // standing still they all lie; on its way it needs only a few
+            let spare = goes && hold > 4 && l.free > 0.6;
+            if stand > 2 && (done || spare) || stand > 1 && long > 1.25 * STEP[1] {
+                l.lets_go();
+                hold -= 1;
+                stand -= 1;
+            }
+        }
+        let wanted = if goes { 3 + usize::from(luck((self.time * 0.7).floor(), 5.0) > 0.6) } else { self.limbs.len() };
+        while hold < wanted {
+            let turn = self.turn;
+            let score = |k: usize, l: &Limb| {
+                // those behind push it on; the front pair feels its way instead
+                let pushes = -(turn * l.built.out).dot(way);
+                pushes + 0.8 * luck(l.own * 9.0, (self.time * 1.3).floor()) + 0.5 * l.free.min(2.0) - if goes && k < 2 { 0.7 } else { 0.0 }
+            };
+            let next = self.limbs.iter().enumerate().filter(|(_, l)| l.foot.is_none() && l.reach.is_none() && l.told.is_none() && l.free > 0.25).max_by(|a, b| score(a.0, a.1).total_cmp(&score(b.0, b.1))).map(|a| a.0);
+            let Some(k) = next else { break };
+            let (time, vel) = (self.time, self.vel);
+            let l = &mut self.limbs[k];
+            let out = (turn * l.built.out).with_y(0.0).normalize_or(Vec3::Z);
+            let side = Quat::from_rotation_y((luck(l.own, time) - 0.5) * 0.7) * out;
+            // one ahead takes hold far out and is drawn in, one behind close by and pushes off
+            let far = if goes { STEP[0] + 0.25 * way.dot(out) } else { 0.9 };
+            let took = takes(far * FOOT * l.long);
+            let p = self.at + turn * l.built.root + side * far * FOOT * l.long + vel.with_y(0.0) * took;
+            l.reach = Some((p.with_y(floor(p)), 0.0, took));
+            hold += 1;
+        }
+    }
+}
+
+/// How long it takes to reach `far` (m): 30 cm in some 1.1 s, which is 50 cm/s at the fastest.
+fn takes(far: f32) -> f32 {
+    // the fastest is 1.82 times the mean, see `runs`
+    1.82 * far.max(0.02) / (0.5 * (far / 0.30).sqrt()).max(0.05)
+}
+
+impl Limb {
+    fn lets_go(&mut self) {
+        if self.foot.take().is_some() || self.reach.take().is_some() {
+            self.free = 0.0;
+        }
+        self.reach = None;
+        self.told = None;
+    }
+
+    /// How thick it is there (m), a cone 26 cm long and 17 mm wide (Gutfreund 1998).
+    fn round(&self, along: f32) -> f32 {
+        0.033 * self.long * (1.05 - along)
+    }
+
+    /// On the ground: over to its foot and on beyond, or loose above it.
+    fn lies(&self, root: Vec3, out: Vec3, vel: Vec3, time: f32, floor: &impl Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec<f32>) {
+        let n = self.at.len();
+        let foot = self.foot.or(self.reach.map(|r| r.0)).filter(|_| self.told.is_none());
+        let flat = out.with_y(0.0).normalize_or(Vec3::Z);
+        // a loose one drifts back a little
+        let (to, far) = foot.map_or_else(|| ((flat - vel.with_y(0.0) * 0.5).normalize_or(flat), 0.95), |f| ((f - root).with_y(0.0).normalize_or(flat), (f - root).length() / (FOOT * self.long)));
+        let grown = far.max(0.75);
+        let end = foot.unwrap_or(root + to * far * FOOT * self.long);
+        let end = end.with_y(floor(end) + self.round(FOOT) + if foot.is_none() { 0.05 * self.long } else { 0.0 });
+        // over to the foot in one arch, higher when it is close
+        let arch = 0.16 + 1.2 * (1.0 - far).max(0.0);
+        let side = to.cross(Vec3::Y) * self.curl * (0.05 + 0.10 * self.own) * FOOT * self.long;
+        let on = |u: f32| root.lerp(end, u) + Vec3::Y * arch * FOOT * self.long * 4.0 * u * (1.0 - u) * (1.0 - 0.5 * u) * 0.6 + side * (PI * u).sin();
+        let mut out = vec![to; n];
+        let mut more = vec![1.0; n];
+        let mut p = root;
+        for i in 0..n - 1 {
+            let (a, b) = (self.along[i], self.along[i + 1]);
+            if a < FOOT {
+                // the third before the foot gives most
+                let e = grown - 1.0;
+                let far = |a: f32| {
+                    let u = (a / FOOT).min(1.0);
+                    (u + e * if u < 2.0 / 3.0 { 0.5 * u } else { 1.0 / 3.0 + 2.0 * (u - 2.0 / 3.0) }) / (1.0 + e)
+                };
+                let (from, next) = (on(far(a)), on(far(b)));
+                out[i] = (next - from).normalize_or(to);
+                more[i] = ((next - from).length() / ((b - a) * self.long)).clamp(0.6, 1.9);
+                p = next;
+            } else {
+                // the rest lies on the ground in a slow bow that winds up towards the tip
+                let u = (a - FOOT) / (1.0 - FOOT);
+                let slow = (time * 0.13 + self.own * 9.0).sin();
+                let bow = self.curl * (0.9 * u * (0.7 + 0.5 * slow) + 3.4 * u * u * u * (0.6 + 0.4 * self.own));
+                let way = Quat::from_rotation_y(bow) * to;
+                let next = p + way * (b - a) * self.long;
+                let rise = if foot.is_none() { 0.04 * self.long * (1.0 - u) } else { 0.0 };
+                let next = next.with_y(floor(next) + self.round(b) + rise);
+                out[i] = (next - p).normalize_or(to);
+                p = next;
+            }
+        }
+        (out, more)
+    }
+
+    /// Off the ground: opening and closing round the way it goes.
+    fn trails(&self, out: Vec3, lead: Vec3, stroke: f32, jets: bool, time: f32) -> (Vec<Vec3>, Vec<f32>) {
+        let open = |t: f32| {
+            let t = t.rem_euclid(STROKE[0]);
+            let begins = STROKE[0] - STROKE[1];
+            0.20 + (0.95 * FRAC_PI_2 - 0.20) * smooth(0.10, 0.76, t) * (1.0 - smooth(begins, STROKE[0], t))
+        };
+        self.along
+            .iter()
+            .map(|a| {
+                let sway = 0.10 * a * (time * 1.7 + self.own * TAU + 3.0 * a).sin();
+                // the tip comes after the root
+                let wide = if jets { 0.07 } else { open(stroke - 0.16 * a) } + sway;
+                let grown = if jets { 1.0 } else { 1.0 + 0.15 * smooth(0.1, 0.94, stroke) * (1.0 - smooth(0.94, STROKE[0], stroke)) };
+                (out * wide.sin() - lead * wide.cos(), grown)
+            })
+            .unzip()
+    }
+
+    /// Reaching: a bend runs along it. Before the bend it already lies where it
+    /// is going; behind it, it still hangs back.
+    fn unrolls(&mut self, dt: f32, root: Vec3, out: Vec3, dirs: &mut [Vec3], grown: &mut [f32], floor: &impl Fn(Vec3) -> f32) {
+        let (place, t, took) = self.reach.unwrap_or((self.told.unwrap_or(root), 1.0, 1.0));
+        let t = t + dt;
+        let done = (t / took).min(1.0);
+        let mut holds = 1.0;
+        if let Some(p) = self.told {
+            // straight there, as long as it can grow, and no longer than it needs to be
+            let to = p - root;
+            let far = to.length() / self.long;
+            let more = (far / 0.92).clamp(1.0, 1.98);
+            holds = (far / more).min(0.92);
+            let way = to.normalize_or(out);
+            for i in 0..dirs.len() {
+                let past = smooth(holds, holds + 0.08, self.along[i]);
+                // what is left over winds round what it holds
+                dirs[i] = (Quat::from_axis_angle(way.any_orthonormal_vector(), self.curl * past * 9.0 * (self.along[i] - holds)) * way).normalize_or(way);
+                grown[i] = 1.0 + (more - 1.0) * smooth(0.0, 0.8, done) * (1.0 - past);
+            }
+        }
+        if done < 1.0 {
+            let bend = runs(done) * (holds.max(FOOT) + BEND) - BEND;
+            let back = (-(place - root).normalize_or(out) + Vec3::Y * 0.8).normalize();
+            for i in 0..dirs.len() {
+                let past = smooth(bend, bend + BEND, self.along[i]);
+                let to = dirs[i];
+                // folded back over its upper side
+                let axis = to.cross(Vec3::Y).normalize_or(Vec3::X);
+                // a step only lifts it over, a reach begins folded
+                let whole = to.angle_between(back).min(if self.told.is_some() { 2.6 } else { 0.9 });
+                dirs[i] = Quat::from_axis_angle(axis, whole * past) * to;
+                grown[i] += (1.0 - grown[i]) * past;
+            }
+            self.reach = Some((place, t, took));
+        } else if self.reach.take().is_some() && self.told.is_none() {
+            self.foot = Some(place.with_y(floor(place)));
+            self.free = 0.0;
+        }
+    }
+
+    /// Follows, the tip slower than the root, and stands on its foot.
+    fn moves(&mut self, dt: f32, root: Vec3, dirs: &[Vec3], grown: &[f32], floor: &impl Fn(Vec3) -> f32) {
+        let n = self.at.len();
+        for i in 0..n {
+            let soft = 1.0 - (-(16.0 - 7.0 * self.along[i]) * dt).exp();
+            let ease = |from: Vec3, to: Vec3| {
+                // round, not through the middle
+                let (axis, angle) = Quat::from_rotation_arc(from, to).to_axis_angle();
+                (Quat::from_axis_angle(axis, angle * soft) * from).normalize_or(to)
+            };
+            self.first[i] = ease(self.first[i], dirs[i]);
+            self.dirs[i] = ease(self.dirs[i], self.first[i]);
+            self.grown[i] += (grown[i] - self.grown[i]) * soft;
+        }
+        let holds = if self.foot.is_some() { 1.0 } else { 0.0 };
+        self.held += (holds - self.held) * (1.0 - (-9.0 * dt).exp());
+        self.at[0] = root;
+        for i in 0..n - 1 {
+            self.at[i + 1] = self.at[i] + self.dirs[i] * self.built.gaps[i] * self.grown[i];
+        }
+        if let Some(f) = self.foot {
+            let k = self.along.partition_point(|a| *a < FOOT).min(n - 1);
+            let off = (f + Vec3::Y * self.round(FOOT) - self.at[k]) * self.held;
+            for i in 1..n {
+                self.at[i] += off * smooth(0.0, 1.0, (i as f32 / k as f32).min(1.0));
+            }
+        }
+        // never through the ground
+        for i in 1..n {
+            self.at[i].y = self.at[i].y.max(floor(self.at[i]) + 0.6 * self.round(self.along[i]));
+        }
+        for i in 0..n - 1 {
+            // flesh gives only so far
+            let gap = self.built.gaps[i];
+            let to = (self.at[i + 1] - self.at[i]).clamp_length(0.45 * gap, 2.0 * gap);
+            self.at[i + 1] = self.at[i] + to;
+            self.dirs[i] = to.normalize_or(self.dirs[i]);
+            self.grown[i] = to.length() / self.built.gaps[i];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

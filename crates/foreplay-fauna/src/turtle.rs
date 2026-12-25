@@ -301,10 +301,11 @@ const CROWN: &[[f32; 2]] = &[
     [0.400, 0.050],
 ];
 const CHIN: &[[f32; 2]] = &[
-    [0.0, 0.010],
-    [0.004, -0.001],
-    [0.012, -0.011],
-    [0.030, -0.021],
+    [0.0, 0.012],
+    [0.004, 0.006],
+    [0.012, -0.004],
+    [0.020, -0.012],
+    [0.030, -0.019],
     [0.055, -0.029],
     [0.090, -0.036],
     [0.130, -0.041],
@@ -331,16 +332,16 @@ const CHEEK: &[[f32; 2]] = &[
 ];
 /// The slit of its mouth.
 const LIP: &[[f32; 2]] = &[
-    [0.0, 0.006],
-    [0.012, 0.002],
-    [0.030, 0.003],
-    [0.055, 0.001],
-    [0.080, -0.004],
-    [0.092, -0.010],
+    [0.0, -0.002],
+    [0.012, -0.003],
+    [0.030, -0.001],
+    [0.055, -0.001],
+    [0.080, -0.003],
+    [0.092, -0.005],
 ];
 /// Its eye: along the head, and up.
-pub const LOOK: Vec2 = vec2(0.054, 0.040);
-pub const BALL: f32 = 0.0165;
+pub const LOOK: Vec2 = vec2(0.060, 0.041);
+pub const BALL: f32 = 0.0195;
 
 /// Shields of the head: back from the snout, and round from the middle of
 /// its crown.
@@ -431,9 +432,16 @@ pub fn head(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
         * smooth(-0.022, -0.016, p.y - lip)
         * smooth(0.088, 0.066, x);
     let scaled = smooth(0.176, 0.160, x) * (1.0 - beak) * smooth(lip - 0.030, lip - 0.018, p.y);
-    let look = vec2((x - LOOK.x) / 0.0205, (p.y - LOOK.y) / 0.0138);
-    let look = vec2(look.x + 0.25 * look.y, look.y);
-    let ring = look.length();
+    // An almond that rises backwards, in the middle of a broad round lid.
+    let look = Vec2::from_angle(-0.62).rotate(vec2(x - LOOK.x, p.y - LOOK.y));
+    let (u, v) = (look.x / 0.0186, (look.y + 0.0022) / 0.0100);
+    let ring = vec2(u, v * (1.0 + 0.35 * u * u)).length();
+    let lids = vec2(look.x / 0.0330, look.y / 0.0265).length();
+    let far = if ring > 1.0 {
+        (ring - 1.0) / (ring - 1.0 + 1.6 * (1.0 - lids).max(0.0001))
+    } else {
+        0.0
+    };
 
     let mut out = 0.0;
     out += scaled * (0.0016 * smooth(0.0, 0.006, seam) - 0.0008);
@@ -447,13 +455,13 @@ pub fn head(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
     let throat = smooth(lip - 0.018, lip - 0.028, p.y) * (1.0 - neck);
     out += throat * (0.0007 * fold + 0.0004 * pebble);
     // The mouth is cut in, the upper beak hangs over a little.
-    out -= mouth * 0.0050 * smooth(0.0022, 0.0004, slit);
+    out -= mouth * 0.0036 * smooth(0.0014, 0.0003, slit);
     out += mouth * 0.0016 * smooth(0.0, 0.002, p.y - lip) * smooth(0.016, 0.004, p.y - lip);
     // Lids round the eye, the ball deep between them.
-    out += 0.0042 * smooth(1.75, 1.18, ring) * smooth(0.80, 1.06, ring);
-    out -= 0.0150 * smooth(1.02, 0.80, ring);
-    let crease = (ring * 15.0 + 0.8 * noise(look * 3.0)).sin();
-    out += 0.0004 * crease * smooth(1.0, 1.1, ring) * smooth(1.7, 1.4, ring);
+    out += 0.0052 * smooth(1.0, 0.10, far) * smooth(0.80, 1.06, ring);
+    out -= 0.0200 * smooth(1.02, 0.80, ring);
+    let crease = (far * 26.0 + 1.6 * noise(look * 60.0)).sin();
+    out += 0.0004 * crease * smooth(1.0, 1.1, ring) * smooth(1.0, 0.8, far);
     let nose = p.distance(skull(0.0075, 0.84)) / 0.0032;
     out += 0.0010 * smooth(2.0, 1.2, nose) - 0.0065 * smooth(1.0, 0.45, nose);
     p += n * out;
@@ -464,22 +472,27 @@ pub fn head(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
     let grain = noise(q * 260.0) + 0.5 * noise(q * 800.0);
     let black = vec3(0.028, 0.021, 0.018);
     let rust = vec3(0.265, 0.098, 0.038);
-    let patch = 0.55 * noise(q * 55.0 + own) + 0.8 * l - 0.35 + 0.45 * top;
+    let patch = 0.55 * noise(q * 55.0 + own) + 0.8 * l - 1.15 + 1.25 * top;
     let mut c = black.lerp(rust, smooth(0.0, 0.6, patch) * smooth(0.0010, 0.0050, seam));
     c = c.lerp(rust * 1.5, 0.35 * top * smooth(0.5, 1.0, patch));
     c *= 1.0 + 0.10 * grain;
-    let border = 0.0016 + 0.0011 * (1.0 - top) * (0.6 + 0.8 * l);
+    let border = 0.0014 + 0.0018 * (1.0 - top) * (0.6 + 0.8 * l);
     c = c.lerp(
         PALE,
         smooth(border + 0.0009, border - 0.0004, seam + 0.0004 * grain),
     );
     let skin = CREAM.lerp(vec3(0.46, 0.33, 0.15), smooth(0.35, 0.75, a) * 0.8);
     let skin = skin * (1.0 + 0.16 * fold + 0.08 * pebble);
-    let spot = smooth(0.35, 0.75, noise(vec2(x * 75.0, round * 60.0))) * smooth(0.55, 0.9, a);
-    let skin = skin.lerp(vec3(0.10, 0.065, 0.040), 0.75 * spot);
+    let spot = smooth(
+        0.0,
+        0.6,
+        noise(vec2(x * 95.0, round * 150.0)) + 0.3 * pebble,
+    ) * smooth(0.35, 0.75, a);
+    let skin = skin.lerp(vec3(0.150, 0.062, 0.030), 0.80 * spot);
     c = skin.lerp(c, scaled);
     // The beak: horn, streaked up and down.
-    let streak = noise(vec2(x * 240.0, p.y * 22.0)) + 0.5 * noise(vec2(x * 620.0, p.y * 40.0));
+    let streak =
+        0.8 * noise(vec2(x * 60.0, p.y * 28.0)) + 0.35 * noise(vec2(x * 420.0, p.y * 40.0));
     let horn = vec3(0.420, 0.290, 0.150).lerp(
         vec3(0.075, 0.046, 0.030),
         smooth(-0.25, 0.75, streak + 0.5 * smooth(0.012, 0.050, x) - 0.35),
@@ -488,14 +501,14 @@ pub fn head(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
     c = c.lerp(horn, beak);
     c = c.lerp(
         vec3(0.030, 0.018, 0.014),
-        mouth * smooth(0.0018, 0.0006, slit),
+        mouth * smooth(0.0010, 0.0003, slit),
     );
     let lid = CREAM.lerp(
         vec3(0.085, 0.058, 0.042),
-        smooth(-0.1, 0.5, crease * 0.4 + 0.25 * grain),
+        0.55 * smooth(-0.1, 0.9, crease * 0.45 + 0.30 * grain),
     );
-    c = c.lerp(lid, smooth(1.62, 1.42, ring));
-    c = c.lerp(vec3(0.020, 0.014, 0.012), smooth(1.04, 0.92, ring));
+    c = c.lerp(lid, smooth(1.0, 0.86, far));
+    c = c.lerp(vec3(0.020, 0.014, 0.012), smooth(1.16, 0.98, ring));
     c = c.lerp(vec3(0.020, 0.014, 0.012), smooth(1.05, 0.7, nose));
     (p * vec3(1.0, 1.0, side), c)
 }
@@ -506,7 +519,13 @@ pub fn eyes() -> [Vec3; 2] {
     let (top, low) = (along(CROWN, LOOK.x), along(CHIN, LOOK.x));
     let s = (2.0 * LOOK.y - top - low) / (top - low);
     let z = skull(LOOK.x, s.asin() / PI + 0.5).z;
-    [1.0f32, -1.0].map(|side| vec3(LOOK.x + SNOUT, LOOK.y, (z - 0.60 * BALL) * side))
+    [1.0f32, -1.0].map(|side| {
+        vec3(
+            LOOK.x + SNOUT + 0.002,
+            LOOK.y - 0.002,
+            (z - 0.92 * BALL) * side,
+        )
+    })
 }
 
 /// Dark brown with a wide pupil, `d` out from the middle of the ball.

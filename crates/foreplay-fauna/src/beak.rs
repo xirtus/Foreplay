@@ -52,6 +52,9 @@ pub struct Bill {
     pub skin: fn(Vec3) -> (Vec3, f32),
     /// How much of the light goes through it.
     pub clear: f32,
+    /// How ragged its borders and how scratched its horn are: 1 for one that
+    /// works in salt and sand, near 0 for a clean one.
+    pub wear: f32,
 }
 
 /// The rim of the eye.
@@ -203,7 +206,7 @@ impl Bill {
             self.outline(side)
         };
         // Skin and horn grow into one another in tongues.
-        bare.min(q.z - level(self.root, q.y) + 1.5 * clouds(side * 0.45))
+        bare.min(q.z - level(self.root, q.y) + 1.5 * self.wear * clouds(side * 0.45))
     }
 
     /// How far within its naked face; ahead of that all is horn.
@@ -233,7 +236,7 @@ impl Bill {
     }
 
     fn ragged(&self, q: Vec2) -> f32 {
-        0.075 * level(self.wide, 0.0) * clouds(q * 0.55)
+        0.075 * self.wear * level(self.wide, 0.0) * clouds(q * 0.55)
     }
 
     fn bare_front(&self) -> f32 {
@@ -323,11 +326,13 @@ impl Lid {
     /// up, for one that is 1 wide.
     #[must_use]
     pub fn rim(&self, a: f32) -> f32 {
-        let peak = |at: f32| {
-            let d = ((a - at + PI).rem_euclid(TAU) - PI) / 0.42;
-            (-d * d).exp()
+        let peak = |at: f32, long: f32| {
+            // One far longer than high is an almond: its corners are broad.
+            let wide = 0.42 + 0.12 * smooth(0.5, 0.9, long);
+            let d = ((a - at + PI).rem_euclid(TAU) - PI) / wide;
+            long * (-d * d).exp()
         };
-        1.0 + self.corners[0] * peak(0.0) + self.corners[1] * peak(PI)
+        1.0 + peak(0.0, self.corners[0]) + peak(PI, self.corners[1])
             - self.shade * (a + 1.6 * (self.shade - 0.035)).sin().max(0.0).powi(2)
     }
 

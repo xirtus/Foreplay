@@ -128,6 +128,39 @@ pub struct Scene<'a> {
     pub water: Option<&'a Water<'a>>,
 }
 
+/// Where a photograph was taken from, as `tools/overlay.py` found it: `FROM` is
+/// what is right in it, what is up, the middle of the picture, its height
+/// there, and how far off the camera stood. Any animal's picture can be drawn
+/// from there.
+struct From {
+    right: Vec3,
+    up: Vec3,
+    to: Vec3,
+    high: f32,
+    far: f32,
+}
+
+impl From {
+    fn asked() -> Option<Self> {
+        let said = std::env::var("FROM").ok()?;
+        let n: Vec<f32> = said
+            .split(',')
+            .map(|v| v.parse().expect("a number in FROM"))
+            .collect();
+        assert_eq!(n.len(), 11, "FROM has eleven numbers");
+        Some(Self {
+            right: vec3(n[0], n[1], n[2]),
+            up: vec3(n[3], n[4], n[5]),
+            to: vec3(n[6], n[7], n[8]),
+            high: n[9],
+            far: n[10],
+        })
+    }
+    fn ahead(&self) -> Vec3 {
+        self.up.cross(self.right)
+    }
+}
+
 pub struct Lens {
     pub eye: Vec3,
     pub to: Vec3,
@@ -136,6 +169,33 @@ pub struct Lens {
     /// Radius of the opening, and how far off it is sharp.
     pub open: f32,
     pub focus: f32,
+}
+
+/// With `BARE=1` a picture shows only the colour of things, without light.
+fn bare() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("BARE").is_some())
+}
+
+/// Rows of numbers from the environment: `1,2;3,4`.
+fn said(name: &str) -> Vec<Vec<f32>> {
+    let Ok(all) = std::env::var(name) else {
+        return Vec::new();
+    };
+    let row = |r: &str| r.split(',').map(|v| v.parse().expect("a number")).collect();
+    all.split(';').map(row).collect()
+}
+
+impl Lens {
+    /// Ahead, to the right, and up.
+    fn axes(&self) -> (Vec3, Vec3, Vec3) {
+        let ahead = (self.to - self.eye).normalize();
+        let high = said("SHOT")
+            .first()
+            .map_or(Vec3::Y, |n| vec3(n[6], n[7], n[8]));
+        let right = ahead.cross(high).normalize();
+        (ahead, right, right.cross(ahead))
+    }
 }
 
 impl<'a> Scene<'a> {
@@ -214,7 +274,7 @@ impl<'a> Scene<'a> {
         }
         let far = eye.map_or(far, |e| e.1.t);
         let mut start = 0.0;
-        for _ in 0..12 {
+        for _ in 0..64 {
             let Some(h) = self.nearest(from, d, start, far) else {
                 break;
             };
@@ -303,12 +363,25 @@ impl<'a> Scene<'a> {
 
     /// How much of the sun gets here, through thin things too.
     fn sunny(&self, from: Vec3, d: Vec3) -> f32 {
-        f32::from(u8::from(self.cast(from, d, 1e6, 0.0).is_none()))
+        let (mut from, mut left) = (from, 1.0);
+        for _ in 0..5 {
+            let Some(met) = self.cast(from, d, 1e6, 0.0) else {
+                return left;
+            };
+            // Only the palest hair lets enough through to matter.
+            let through = met.m.through.max_element();
+            if through < 0.25 {
+                return 0.0;
+            }
+            left *= (1.45 * through).min(0.85);
+            from = met.p + d * 1e-4;
+        }
+        0.0
     }
 
     fn trace(&self, mut from: Vec3, mut d: Vec3, fine: f32, rng: &mut Rng) -> Vec3 {
         let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
-        for bounce in 0..5 {
+        for bounce in 0..7 {
             let Some(found) = self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 }) else {
                 sum += left
                     * if bounce == 0 {
@@ -335,6 +408,9 @@ impl<'a> Scene<'a> {
                     m.colour = white;
                     eye = None;
                 }
+            }
+            if bare() {
+                return m.colour;
             }
             let mut n = if m.n.dot(face) < 0.0 { -m.n } else { m.n };
             if n.dot(d) > -0.02 {
@@ -491,11 +567,61 @@ impl<'a> Scene<'a> {
     }
 
     pub fn picture(&self, lens: &Lens, size: (usize, usize), rays: usize) -> Vec<Vec3> {
+        if let Some(to) = std::env::var_os("DUMP") {
+            self.dump(lens, &to);
+            std::process::exit(0);
+        }
+        // From where a photograph was taken, as `tools/photo_lay.py` found it:
+        // the eye, ahead, up, and the height of the picture.
+        let asked = said("SHOT").first().map(|n| Lens {
+            eye: vec3(n[0], n[1], n[2]),
+            to: vec3(n[0] + n[3], n[1] + n[4], n[2] + n[5]),
+            view: n[9],
+            open: 0.0,
+            focus: 1.0,
+        });
+        let lens = asked.as_ref().unwrap_or(lens);
+        // Where on the animal these pixels are: `PROBE=X,Y;X,Y`.
+        let (ahead, right, up) = lens.axes();
+        for at in said("PROBE") {
+            let (w, h) = (size.0 as f32, size.1 as f32);
+            let (x, y) = ((at[0] - 0.5 * w) / h, (0.5 * h - at[1]) / h);
+            let d = (ahead + (right * x + up * y) * lens.view).normalize();
+            let hit = self.cast(lens.eye, d, 1e6, 0.0);
+            println!("{at:?} {:?}", hit.map(|f| lens.eye + d * f.t));
+        }
         let near = crate::eye::near(&self.eyes, lens);
         let lens = near.as_ref().unwrap_or(lens);
         self.expose(lens, size, rays, &|eye, d, fine, rng| {
             self.trace(eye, d, fine, rng)
         })
+    }
+
+    /// Every triangle as thirteen numbers, its corners, colour and kind, for
+    /// `tools/overlay.py`, which lays ours over a photograph.
+    fn dump(&self, lens: &Lens, to: &std::ffi::OsStr) {
+        let mut out = Vec::with_capacity(self.tris.len() * 52);
+        let fine = lens.view * (lens.to - lens.eye).length() / 1000.0;
+        for t in &self.tris {
+            let mean = |f: &dyn Fn(&Corner) -> Vec3| (f(&t.c[0]) + f(&t.c[1]) + f(&t.c[2])) / 3.0;
+            let uv = (t.c[0].uv + t.c[1].uv + t.c[2].uv) / 3.0;
+            let mid = Corner {
+                p: mean(&|c| c.p),
+                n: mean(&|c| c.n).normalize_or_zero(),
+                colour: mean(&|c| c.colour),
+                uv,
+            };
+            let Some(m) = (self.matter)(t.kind, &mid, true, fine) else {
+                continue;
+            };
+            for v in [t.c[0].p, t.c[1].p, t.c[2].p, m.colour] {
+                for x in v.to_array() {
+                    out.extend(x.to_le_bytes());
+                }
+            }
+            out.extend(f32::from(t.kind).to_le_bytes());
+        }
+        std::fs::write(to, out).expect("the triangles");
     }
 
     fn expose(
@@ -505,9 +631,21 @@ impl<'a> Scene<'a> {
         rays: usize,
         see: &(dyn Fn(Vec3, Vec3, f32, &mut Rng) -> Vec3 + Sync),
     ) -> Vec<Vec3> {
-        let ahead = (lens.to - lens.eye).normalize();
-        let right = ahead.cross(Vec3::Y).normalize();
-        let up = right.cross(ahead);
+        let from = From::asked();
+        let turned;
+        let (lens, [right, up, ahead]) = if let Some(f) = &from {
+            turned = Lens {
+                eye: f.to - f.ahead() * f.far,
+                to: f.to,
+                view: f.high / f.far,
+                open: 0.0,
+                focus: f.far,
+            };
+            (&turned, [f.right, f.up, f.ahead()])
+        } else {
+            let (ahead, right, up) = lens.axes();
+            (lens, [right, up, ahead])
+        };
         let row = std::sync::atomic::AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map_or(4, usize::from);
         let mut all = vec![Vec3::ZERO; w * h];
