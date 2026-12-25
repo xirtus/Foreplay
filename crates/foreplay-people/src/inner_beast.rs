@@ -75,6 +75,16 @@ impl BodyScan {
         // What lies on the chest does not swing with the arm: an arm that points
         // forward would carry the muscle of the breast across the body.
         for (part, held) in self.parts.iter().zip(&mut weights) {
+            // Its lower end goes with the thigh, or it stands off a bent hip.
+            if part.name.contains("tensor fasciae") {
+                let (low, high) = part.positions.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+                for (p, w) in part.positions.iter().zip(held.iter_mut()) {
+                    let own = if p.x > 0.0 { "l_thigh" } else { "r_thigh" };
+                    let t = (1.25 * (high - p.y) / (high - low).max(1e-4)).clamp(0.0, 1.0);
+                    let t = t * t * (3.0 - 2.0 * t);
+                    *w = [(0, 1.0 - t), (names.iter().position(|n| n == own).unwrap_or(0) as u8, t), (0, 0.0), (0, 0.0)];
+                }
+            }
             for (&p, w) in part.positions.iter().zip(held.iter_mut()).filter(|_| !matches!(part.tissue, Tissue::Guide)) {
                 for x in w.iter_mut().filter(|x| x.1 > 0.0) {
                     let n = &names[x.0 as usize];
