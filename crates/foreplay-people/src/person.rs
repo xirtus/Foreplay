@@ -10,7 +10,7 @@ use crate::body_frame::{keep_frame, soft_nape, straight_front};
 use crate::body_layers::BodyLayers;
 use crate::body_shape::{BodyArea, BodyShape, BodyTape};
 use crate::breast::free_breasts;
-use crate::extremities::{self, LimbEnd};
+use crate::extremities::{self, Extremity, LimbEnd};
 use crate::face::{FaceMuscles, FACE_SHAPES};
 use crate::life::{Hormones, Life};
 use crate::measured;
@@ -18,6 +18,7 @@ use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::resting::RestingFace;
 use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
+use crate::share::{both, each};
 use foreplay_anatomy::pose::{Affine, PoseSpec, skinning_matrices};
 use foreplay_anatomy::rigged::{GennyBody, RigJoint, RiggedMesh, fit_dna, mhr_landmarks};
 use foreplay_anatomy::{AnatomyAsset, AnatomyDna, AnatomyError, generate_anatomy};
@@ -371,6 +372,36 @@ fn y_range(v: &[[f32; 3]]) -> (f32, f32) {
     v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| {
         (lo.min(p[1]), hi.max(p[1]))
     })
+}
+
+/// Normals of the welded skin.
+fn welded_normals(skin: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let tris = &Basis::builtin().triangles;
+    let mut n = vec![[0.0f32; 3]; skin.len()];
+    for t in tris {
+        let (a, b, c) = (
+            skin[t[0] as usize],
+            skin[t[1] as usize],
+            skin[t[2] as usize],
+        );
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let f = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        for &i in t {
+            for k in 0..3 {
+                n[i as usize][k] += f[k];
+            }
+        }
+    }
+    for v in &mut n {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
+        *v = [v[0] / l, v[1] / l, v[2] / l];
+    }
+    n
 }
 
 /// Enclosed volume, m^3.
@@ -872,47 +903,18 @@ impl Person {
     /// Render mesh (split on UV seams, smooth normals) for skin positions.
     pub fn mesh(&self, skin: &[[f32; 3]]) -> PersonMesh {
         let tris = &Basis::builtin().triangles;
-        let mut n = vec![[0.0f32; 3]; skin.len()];
-        for t in tris {
-            let (a, b, c) = (
-                skin[t[0] as usize],
-                skin[t[1] as usize],
-                skin[t[2] as usize],
-            );
-            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-            let f = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            for &i in t {
-                for k in 0..3 {
-                    n[i as usize][k] += f[k];
-                }
-            }
-        }
-        for v in &mut n {
-            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
-            *v = [v[0] / l, v[1] / l, v[2] / l];
-        }
+        let (positions, normals) = self.surface(skin);
         let colors = self.vertex_colors();
         let source = &self.seam.source;
         let mut m = PersonMesh {
-            positions: source.iter().map(|&s| skin[s as usize]).collect(),
-            normals: source.iter().map(|&s| n[s as usize]).collect(),
+            positions,
+            normals,
             uvs: self.seam.uvs.clone(),
             colors: source.iter().map(|&s| colors[s as usize]).collect(),
             indices: Vec::new(),
             source: source.clone(),
         };
-        let parts: Vec<_> = extremities::builtin()
-            .iter()
-            .filter(|e| match e.end {
-                LimbEnd::Hand => self.real_hands,
-                LimbEnd::Foot => self.outfit.barefoot,
-            })
-            .collect();
+        let parts = self.real_parts();
         let mut hidden = vec![false; tris.len()];
         for &t in parts.iter().flat_map(|e| &e.hidden) {
             hidden[t as usize] = true;
@@ -926,10 +928,7 @@ impl Person {
             .flat_map(|(t, _)| t.iter().copied())
             .collect();
         for e in parts {
-            let first = m.positions.len() as u32;
-            let (p, n) = e.place(skin);
-            m.positions.extend(p);
-            m.normals.extend(n);
+            let first = m.source.len() as u32;
             for ((&v, &nail), c) in e.nearest.iter().zip(&e.nail).zip(e.blend_colors(&colors)) {
                 m.uvs.push(self.seam.uv_of[v as usize]);
                 m.source.push(v);
@@ -942,6 +941,38 @@ impl Person {
                 .extend(e.triangles.iter().flatten().map(|i| i + first));
         }
         m
+    }
+
+    /// The hands and feet drawn from their own finer meshes.
+    fn real_parts(&self) -> Vec<&'static Extremity> {
+        extremities::builtin()
+            .iter()
+            .filter(|e| match e.end {
+                LimbEnd::Hand => self.real_hands,
+                LimbEnd::Foot => self.outfit.barefoot,
+            })
+            .collect()
+    }
+
+    /// Positions and normals of [`Person::mesh`] alone. The rest of it is the
+    /// same in every pose.
+    pub fn surface(&self, skin: &[[f32; 3]]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        let source = &self.seam.source;
+        let ((mut positions, mut normals), parts) = both(
+            || {
+                let n = welded_normals(skin);
+                (
+                    source.iter().map(|&s| skin[s as usize]).collect::<Vec<_>>(),
+                    source.iter().map(|&s| n[s as usize]).collect::<Vec<_>>(),
+                )
+            },
+            || each(&self.real_parts(), |e| e.place(skin)),
+        );
+        for (p, n) in parts {
+            positions.extend(p);
+            normals.extend(n);
+        }
+        (positions, normals)
     }
 
     /// Triangles of the welded skin (same vertex order as [`Person::skin`]).

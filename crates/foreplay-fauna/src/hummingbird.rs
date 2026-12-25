@@ -39,9 +39,9 @@ pub fn trunk() -> Loft {
         &[
             slice(-0.05, 2.6, 0.62, 0.62, 0.70),
             slice(0.1, 0.6, 1.35, 1.25, 1.35),
-            slice(0.4, -1.8, 2.9, 2.6, 2.7),
-            slice(0.7, -4.6, 4.4, 4.2, 4.2),
-            slice(0.9, -7.8, 5.3, 5.4, 5.2),
+            slice(0.4, -1.8, 2.3, 2.6, 2.7),
+            slice(0.7, -4.6, 3.7, 4.2, 4.2),
+            slice(0.9, -7.8, 4.8, 5.4, 5.2),
             slice(0.2, -11.6, 5.3, 6.2, 5.5),
             slice(-2.6, -15.2, 4.8, 7.0, 5.5),
             slice(-6.8, -18.4, 4.9, 8.6, 6.5),
@@ -59,7 +59,7 @@ pub fn trunk() -> Loft {
 
 /// Along the spine in millimetres of the bird, and round it.
 pub const EYE_AT: Vec2 = Vec2::new(8.8, 1.13);
-pub const BALL: f32 = 1.7 * MM;
+pub const BALL: f32 = 2.05 * MM;
 
 /// Millimetres from the middle of the eye.
 pub fn eyed(a: f32, r: f32) -> f32 {
@@ -93,6 +93,11 @@ pub fn plume(root: Vec2, kind: u8, vane: Vane, rise: [f32; 2]) -> Feather3 {
     }
 }
 
+/// The white spot right behind the eye.
+pub fn fleck(a: f32, r: f32) -> bool {
+    eyed(a, r) < 2.5 && a > EYE_AT.x + 1.9 && (r.abs() - EYE_AT.y).abs() < 0.10
+}
+
 /// Rear edge of the throat patch, and its upper edge: it runs up behind the
 /// cheek into two corners.
 pub fn throat(a: f32, r: f32) -> f32 {
@@ -105,7 +110,7 @@ pub fn throat(a: f32, r: f32) -> f32 {
 pub fn dress(body: &Loft) -> Vec<Feather3> {
     let mut all = coat(body, 21, [0.4 * MM, 63.0 * MM], |a, r, _| {
         let (a, q) = (a / MM, r.abs());
-        if eyed(a, r) < 1.62 {
+        if eyed(a, r) < 2.0 {
             return None;
         }
         let red = f32::from(u8::from(throat(a, r) < 0.0));
@@ -118,10 +123,10 @@ pub fn dress(body: &Loft) -> Vec<Feather3> {
             + 1.2 * smooth(46.0, 56.0, a);
         let scale = 0.9 + 2.3 * smooth(3.0, 15.5, a);
         let long = plain + (scale - plain) * red;
-        let fine = smooth(1.0, 2.2, eyed(a, r) - 0.6);
+        let fine = smooth(1.4, 2.6, eyed(a, r) - 0.6);
         let long = long * (0.45 + 0.55 * fine);
         let round = red.max(
-            smooth(1.28, 1.05, q) * smooth(18.0, 14.0, a) * 0.8 * smooth(2.1, 2.5, eyed(a, r)),
+            smooth(1.28, 1.05, q) * smooth(18.0, 14.0, a) * 0.8 * smooth(2.4, 2.8, eyed(a, r)),
         );
         let loose = 0.9 - 0.75 * round;
         let mut f = vane(
@@ -138,8 +143,12 @@ pub fn dress(body: &Loft) -> Vec<Feather3> {
             [0.05 + 0.10 * round, 0.12 + (0.030 + 0.030 * round) * long],
         );
         one.dome = 0.10 + 0.05 * round;
+        // The white fleck behind the eye is one tuft.
+        if fleck(a, r) {
+            one.vane.long *= 0.40;
+        }
         // Round the eye, not over it.
-        let past = smooth(3.4, 1.6, eyed(a, r)) * smooth(1.0, -1.5, a - EYE_AT.x);
+        let past = smooth(3.8, 2.0, eyed(a, r)) * smooth(1.0, -1.5, a - EYE_AT.x);
         one.aim = r.signum() * past * if q > EYE_AT.y { 0.7 } else { -0.7 };
         Some(one)
     });
@@ -358,19 +367,19 @@ pub fn quills() -> Vec<Laid> {
 pub fn dye(f: &Feather3, u: f32, v: f32) -> (Vec3, f32) {
     let own = luck(f.seed as f32 * 0.37 % 97.0, 5.0);
     let (a, r) = (f.root.x / MM, f.root.y.abs());
-    let green = 548.0 + 26.0 * (own - 0.5);
+    let green = 566.0 + 26.0 * (own - 0.5);
     let tone = 0.93 + 0.14 * own;
     match f.kind {
         BODY => {
             let edge = 0.12 * spots(vec2(a * 0.7, r * 5.0));
             if throat(a, r) < 0.0 {
                 // Black at the chin; mirrors on the outer end only.
-                let lit = smooth(3.4, 5.5, a + 1.5 * (own - 0.5));
+                let lit = smooth(4.5, 9.0, a + 3.0 * (own - 0.5) - 3.5 * smooth(2.5, 1.7, r));
                 let far = smooth(0.46, 0.56, u);
                 return (
                     vec3(0.030, 0.010, 0.009),
                     if lit * far > 0.5 {
-                        668.0 + 16.0 * (own - 0.5)
+                        630.0 + 30.0 * (own - 0.5)
                     } else {
                         0.0
                     },
@@ -383,7 +392,7 @@ pub fn dye(f: &Feather3, u: f32, v: f32) -> (Vec3, f32) {
             let above = smooth(low + 0.14, low - 0.10, r + edge);
             // White across the breast, greyer below, and dull green spots on
             // the flanks.
-            let white = vec3(0.44, 0.415, 0.375);
+            let white = vec3(0.60, 0.575, 0.535);
             let grey = vec3(0.215, 0.190, 0.155);
             let under = white.lerp(grey, smooth(19.0, 36.0, a + 1.0 * (own - 0.5)));
             let flank = smooth(2.5, 1.5, r) * smooth(19.0, 30.0, a) * smooth(58.0, 48.0, a);
@@ -392,7 +401,7 @@ pub fn dye(f: &Feather3, u: f32, v: f32) -> (Vec3, f32) {
             let spotted = own < 0.70 * spot && u > 0.66;
             let base = under * (1.0 - 0.45 * f32::from(u8::from(spotted)));
             // A white fleck right behind the eye, and none before it.
-            let fleck = eyed(a, r) < 2.05 && a > EYE_AT.x + 1.5 && r < EYE_AT.y + 0.12;
+            let fleck = fleck(a, r);
             if (mask > 0.5 || a < 13.5 && r < 1.95 && own > above) && !fleck {
                 return (vec3(0.017, 0.015, 0.014) * tone, 0.0);
             }
@@ -401,7 +410,7 @@ pub fn dye(f: &Feather3, u: f32, v: f32) -> (Vec3, f32) {
                 let far = smooth(0.40, 0.52, u);
                 let film = green + 22.0 * smooth(0.80, 1.0, u);
                 return (
-                    vec3(0.040, 0.036, 0.022) * tone,
+                    vec3(0.052, 0.045, 0.022) * tone,
                     if far > 0.5 { film } else { 0.0 },
                 );
             }
@@ -463,7 +472,7 @@ fn paint(kind: Kind, f: &Feather3, u: f32) -> Vec3 {
         }
     }
     let lit = match film {
-        f if f > 640.0 => match kind {
+        f if f > 600.0 => match kind {
             Kind::Ruby => vec3(0.46, 0.014, 0.030),
             Kind::Anna => rose,
         },
@@ -600,8 +609,8 @@ pub fn grow(kind: Kind) -> Body {
         let side = w.side;
         let (a, r) = (EYE_AT.x * MM, side * EYE_AT.y);
         let n = (body.out(a, r) + Vec3::Z * 0.10).normalize();
-        let at = body.at(a, r) - n * (BALL - 0.42 * MM);
-        c.eye(AnimalEye::Hummingbird, 1, at, [n * BALL, Vec3::Z], 0.78);
+        let at = body.at(a, r) - n * (BALL - 0.50 * MM);
+        c.eye(AnimalEye::Hummingbird, 1, at, [n * BALL, Vec3::Z], 0.82);
         let heel = body.at(39.0 * MM, side * 2.75);
         let toe = heel + vec3(0.1 * side, -1.6, 1.4) * MM;
         c.tube(
