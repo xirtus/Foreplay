@@ -269,6 +269,12 @@ mod tests {
             let rest = person.mesh(&person.pose(&PoseSpec::rest()).unwrap());
             let thigh: Vec<Vec3> = rest.positions.iter().zip(&one.colours).filter(|(p, _)| (0.58..0.68).contains(&(p[1] / person.height_m * 1.7))).map(|(_, c)| Vec3::from(*c)).collect();
             let skin = thigh.iter().sum::<Vec3>() / thigh.len() as f32;
+            // As dark as in Persona's own portraits.
+            use crate::face_detail::{RegionSample, SkinLook, skin_albedo};
+            let looks = c.params();
+            let tone = SkinLook { melanin: looks.melanin, seed: looks.seed, ..SkinLook::default() };
+            let own = skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone);
+            assert!((skin.element_sum() / own.element_sum() - 1.0).abs() < 0.2, "{name}: {skin} for {own}");
             (long, skin.element_sum() / 3.0)
         };
         let [zuri, tunde, selene] = ["Zuri", "Tunde", "Selene"].map(look);
