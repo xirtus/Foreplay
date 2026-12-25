@@ -439,7 +439,7 @@ impl Mover {
                 let hunts = matches!(b.wish, Wish::Fish { .. });
                 b.wish = match b.doing {
                     Doing::Sitting if place.y < -0.8 => Wish::Fish { at: place },
-                    Doing::Chasing if hunts => Wish::Fish { at: place },
+                    Doing::Chasing if hunts && place.y < -0.8 => Wish::Fish { at: place },
                     _ => Wish::Sit { at: b.sit.at },
                 };
                 b.step(dt, |p| bed(Vec2::new(p.x, p.z)), |p| sea(Vec2::new(p.x, p.z)));
@@ -481,6 +481,8 @@ pub struct Animal {
     think: f32,
     /// Seconds it can stay under, for those that breathe air.
     lungs: f32,
+    /// How fast rocks and the surface ease it out of their way, in metres a second.
+    shove: Vec3,
 }
 
 impl Animal {
@@ -505,6 +507,7 @@ impl Animal {
             place,
             think: luck(id, 97) * 0.5,
             lungs: 25.0 + 70.0 * luck(id, 98),
+            shove: Vec3::ZERO,
         }
     }
 
@@ -783,7 +786,7 @@ impl Life {
         for k in 0..self.schools.len() {
             self.lead(k, site, dt, news);
         }
-        let Self { all, schools, turn, .. } = self;
+        let Self { all, schools, .. } = self;
         for (k, a) in all.iter_mut().enumerate() {
             let s = &schools[a.school];
             let p = a.at();
@@ -792,13 +795,6 @@ impl Life {
                 a.mover.put(p + (site.water(p, time) + Vec3::Y * 0.05) * dt);
                 continue;
             }
-            // far away nobody sees every beat
-            let far = p.distance(news.diver);
-            let slow = if far > 60.0 { 4 } else if far > 30.0 { 2 } else { 1 };
-            if (*turn + k) % slow != 0 {
-                continue;
-            }
-            let dt = dt * slow as f32;
             a.fear = (a.fear - dt * 0.28).max(0.0);
             let near = news.diver.distance(p);
             let (shy, brave) = match a.who {
@@ -826,8 +822,15 @@ impl Life {
             let flees = a.fear > 0.12;
             let to = if flees { p + ((p - a.from).normalize_or(Vec3::X) + Vec3::Y * 0.12) * 4.0 } else { a.place };
             let small = a.who.on_reef() || a.who.mills() || a.who.walks() || matches!(a.who, Who::Jelly | Who::Otter);
-            let to = if small { to } else { ahead_of(site, p, to, 0.7 * a.size) };
-            let hurry = a.fear > 0.35 || a.who == Who::Dolphin && p.distance(to) > 9.0;
+            let to = if !small {
+                ahead_of(site, p, to, 0.7 * a.size)
+            } else if a.shove.length() > 0.02 {
+                // round the rock that is in its way
+                p + (to - p).clamp_length_max(1.5) + a.shove * 14.0
+            } else {
+                to
+            };
+            let hurry = a.fear > 0.35 || a.who == Who::Dolphin && p.distance(to) > 24.0;
             a.mover.step(dt, to, hurry, |p| site.sea(p.x, p.y, time), |p| site.floor(p.x, p.y));
             if a.who.walks() || matches!(a.who, Who::Otter | Who::Cormorant) {
                 continue;
@@ -835,14 +838,16 @@ impl Life {
             // carried by the surge, off the rocks, under the surface
             let mut q = a.mover.at() + site.water(p, time) * dt * if small { 0.85 } else { 0.3 };
             let body = if small { 0.12 } else { 0.40 * a.size };
+            // eased, not knocked: it feels a wall before it is there
+            let mut shove = Vec3::ZERO;
             if !matches!(a.who, Who::Whale | Who::Calf) {
                 let (room, out) = site.room(q);
-                if room < body {
-                    q += out * (body - room).min(2.5 * dt + 0.004);
-                }
+                shove = out * (3.0 * (body + 0.12 - room)).clamp(0.0, 2.5);
             }
             let top = site.sea(q.x, q.z, time) - if a.who == Who::Dolphin { 0.35 } else { 0.25 };
-            q.y = q.y.min(top);
+            shove.y -= (3.0 * (q.y + 0.10 - top)).clamp(0.0, 2.5);
+            a.shove += (shove - a.shove) * (1.0 - (-4.0 * dt).exp());
+            q += a.shove * dt;
             a.mover.put(q);
             if a.who == Who::Turtle {
                 a.lungs -= dt;
@@ -1107,6 +1112,51 @@ mod tests {
             t += dt;
         }
         assert!(l.all[fish].at().distance(news.diver) > 0.75, "{}", l.all[fish].at().distance(news.diver));
+    }
+
+    /// At its ease nothing shakes: from picture to picture no animal is thrown one way and then the other, near
+    /// the diver or far off, by a rock or in open water, at the pace of a screen or of a film.
+    #[test]
+    fn nobody_shakes() {
+        let mut site = Site::reef().expect("the reef");
+        garden::set_stones(&mut site);
+        for (every, name) in [(2, "60 pictures a second"), (5, "24 pictures a second")] {
+            let mut l = Life::new(&site, 0.4);
+            let news = News { diver: Vec3::new(0.0, -5.0, 0.0), speed: 0.0, danger: None };
+            let mut last: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); l.all.len()];
+            let mut shakes = vec![(0u32, 0.0f32); l.all.len()];
+            for k in 0..120 * 40 {
+                l.step(&site, l.time + 1.0 / 120.0, 1.0 / 120.0, &news);
+                if k % every != 0 {
+                    continue;
+                }
+                for (i, a) in l.all.iter().enumerate() {
+                    let v = &mut last[i];
+                    v.push((a.at(), a.mover.way().0));
+                    if v.len() < 6 {
+                        continue;
+                    }
+                    v.remove(0);
+                    // how far each in the middle is off the line between its neighbours: a shake goes to and fro
+                    let off = |f: fn(&(Vec3, Vec3)) -> Vec3, k: usize| f(&v[k]) * 2.0 - f(&v[k - 1]) - f(&v[k + 1]);
+                    let there = |f: fn(&(Vec3, Vec3)) -> Vec3| {
+                        let o = [off(f, 1), off(f, 2), off(f, 3)];
+                        let to_and_fro = o[0].dot(o[1]) < 0.0 && o[1].dot(o[2]) < 0.0;
+                        if to_and_fro { o.iter().fold(f32::MAX, |a, o| a.min(o.length())) } else { 0.0 }
+                    };
+                    // when all are under way: a millimetre, or a tenth of a degree
+                    let (step, turn) = (there(|p| p.0), there(|p| p.1));
+                    if k > 240 && (step > 1e-3 || turn > 2e-3) {
+                        shakes[i].0 += 1;
+                        shakes[i].1 = shakes[i].1.max(step);
+                    }
+                }
+            }
+            let mut worst: Vec<_> = shakes.iter().zip(&l.all).filter(|(s, _)| s.0 > 0).map(|(s, a)| (s.0, s.1, a.who)).collect();
+            worst.sort_by(|a, b| b.0.cmp(&a.0));
+            // one picture in a hundred, for one that squeezes between two rocks
+            assert!(worst.iter().all(|w| w.0 <= 9), "{name}: {:?}", worst[0]);
+        }
     }
 
     #[test]
