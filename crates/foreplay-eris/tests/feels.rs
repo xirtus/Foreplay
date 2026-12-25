@@ -14,7 +14,12 @@ fn the_face_agrees_with_the_heart() {
             continue;
         }
         for (feel, f) in [mine, theirs].into_iter().zip(what.stirs()) {
-            let bad = f.sad.max(f.angry).max(f.afraid).max(f.disgusted);
+            let bad = f
+                .sad
+                .max(f.angry)
+                .max(f.afraid)
+                .max(f.disgusted)
+                .max(f.pain);
             if feel >= 0.3 {
                 assert!(f.happy > 0.0 || bad > 0.0, "{what:?} {feel} shows nothing");
                 assert!(f.happy > bad, "{what:?} {feel} {f:?}");
@@ -31,7 +36,7 @@ fn the_face_agrees_with_the_heart() {
 #[test]
 fn a_town_shows_it_and_gets_over_it() {
     let mut w = World::small(3);
-    let mut strongest = [0.0_f32; 6];
+    let mut strongest = [0.0_f32; 7];
     let (mut looks, mut calm) = (0, 0);
     for _ in 0..60 * 24 {
         w.advance(HOUR);
@@ -96,7 +101,7 @@ fn fighters_start_then_glare_and_the_meek_fear() {
     cast.step(1.0 / 60.0, &Open);
     let hurt = cast.feels(one);
     assert!(
-        hurt.surprised > 0.4 && hurt.afraid > 2.0 * f.afraid,
+        hurt.pain > 0.6 && hurt.surprised > 0.25 && hurt.afraid > 2.0 * f.afraid,
         "{hurt:?}"
     );
     for _ in 0..120 {

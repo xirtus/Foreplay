@@ -50,6 +50,7 @@ pub fn drinking_fountain(spout: f32) -> Knack {
             at: v(0.0, 0.0, 0.42),
             yaw: PI,
         }],
+        enter: Vec3::ZERO,
         items: vec![],
         beats: vec![
             Beat {
@@ -81,7 +82,7 @@ pub fn drinking_fountain(spout: f32) -> Knack {
     }
 }
 
-/// `seats` stools 0.62 m apart at a bar `top` metres high (1.07 is usual), a
+/// `seats` stools 0.70 m apart at a bar `top` metres high (1.07 is usual), a
 /// glass in front of each.
 #[must_use]
 pub fn bar(top: f32, seats: usize) -> Knack {
@@ -117,13 +118,15 @@ pub fn bar(top: f32, seats: usize) -> Knack {
         spots: (0..seats.max(1))
             .map(|n| Place {
                 at: v(
-                    (n as f32 - 0.5 * (seats.max(1) - 1) as f32) * 0.62,
+                    (n as f32 - 0.5 * (seats.max(1) - 1) as f32) * 0.70,
                     0.0,
                     0.60,
                 ),
                 yaw: PI,
             })
             .collect(),
+        // Beside the stool: from there one hip goes over the edge.
+        enter: v(0.35, 0.0, 0.02),
         items: vec![Item {
             name: "glass".into(),
             rest: Some(stands),
@@ -208,6 +211,7 @@ pub fn smoke_break(tray: f32) -> Knack {
             at: v(-0.34, 0.0, 0.42),
             yaw: PI,
         }],
+        enter: Vec3::ZERO,
         items: vec![
             // Lies along Z, the filter to the smoker.
             Item {

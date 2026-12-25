@@ -509,6 +509,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
             sole: vec3(0.060, 0.050, 0.044),
             joint: vec3(0.048, 0.044, 0.043),
             horn: [vec3(0.080, 0.070, 0.060), vec3(0.018, 0.017, 0.017)],
+            blot: (Vec3::ZERO, 0.0),
         },
         tucked: 480.0,
     },
@@ -525,4 +526,5 @@ pub static DOUBLE_CRESTED: Kind = Kind {
     },
     hunt: Hunt::Chase,
     draft: 0.60,
+    flipper: None,
 };

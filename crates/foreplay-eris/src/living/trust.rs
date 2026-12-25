@@ -625,6 +625,7 @@ impl World {
             let quick = (-ago / 2.5).exp();
             Feels {
                 surprised: f.surprised * quick,
+                pain: f.pain * (-ago / 12.0).exp(),
                 ..Feels::from_all(f.all().map(|x| x * slow))
             }
         };
@@ -663,6 +664,7 @@ impl World {
                 + if sad { 0.6 } else { 0.0 }
                 + 0.3 * (0.4 - b.health).max(0.0),
             angry: 0.4 * worn * p.nature.hot,
+            pain: 0.5 * (0.5 - b.health).max(0.0),
             ..Feels::CALM
         };
         all.and(beneath, 1.0)

@@ -373,7 +373,12 @@ impl<'a> Scene<'a> {
             let gleam = fresnel.max_element() * (1.0 - 0.6 * m.rough);
             // Of a black thing the gleam is most of what there is to see.
             let dull = m.colour.max_element() + m.through.max_element();
-            let shiny = gleam.max(0.7 * gleam / (gleam + dull)).clamp(0.02, 0.9);
+            let shiny = if eye.is_some() {
+                // Behind the gleam of an eye lies the iris: most rays go there.
+                gleam.clamp(0.15, 0.9)
+            } else {
+                gleam.max(0.7 * gleam / (gleam + dull)).clamp(0.02, 0.9)
+            };
             let roll = rng.next();
             let (side, up) = basis(n);
             if roll < shiny {
