@@ -210,11 +210,17 @@ impl Band {
 
     /// What there is to dance to at game time `clock`.
     pub fn music(&self, clock: f64) -> Option<Music> {
-        let (t, began) = self.now(clock);
+        let (t, _) = self.now(clock);
+        self.next(clock).filter(|_| t > LEAD - 0.1 && t < self.round - REST - LAST)
+    }
+
+    /// The same, also while they rest: this round's waltz.
+    pub fn next(&self, clock: f64) -> Option<Music> {
+        let (_, began) = self.now(clock);
         let beat = self.trio.beat.starting(began + f64::from(LEAD));
         // Nobody plays before they are there.
         let here = self.rx.is_none() || self.players.iter().all(Option::is_some);
-        (here && t > LEAD - 0.1 && t < self.round - REST - LAST).then_some(Music { floor: self.floor, radius: self.radius, beat, style: Style::Waltz })
+        here.then_some(Music { floor: self.floor, radius: self.radius, beat, style: Style::Waltz })
     }
 
     /// Lets it be heard at game time `clock`.

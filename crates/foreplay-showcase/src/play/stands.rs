@@ -91,6 +91,9 @@ pub struct Stands {
     pub band: Option<Band>,
     /// Set while somebody plays: people come and dance ([`super::dancers`]).
     pub music: Option<Music>,
+    /// What is played next, while the band is there but rests: people come
+    /// for it, and wait on the floor.
+    pub soon: Option<Music>,
     /// Game time.
     pub clock: f64,
     /// Glasses that wait on the bar.
@@ -103,7 +106,7 @@ impl Stands {
     /// band and its dancers stay off the `furniture` too.
     pub fn in_town(places: &Places, world: &dyn WorldQuery, streets: &[(Vec3, f32)], furniture: &[(Vec3, f32)]) -> Self {
         let (plaza, _) = places.resolve(Place::Plaza(0.0, 0.0));
-        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, band: None, music: None, clock: 0.0, waiting: Arc::default() };
+        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, band: None, music: None, soon: None, clock: 0.0, waiting: Arc::default() };
         let mut glass = Mesh::default();
         things::glass(&mut glass, Vec3::ZERO, Quat::IDENTITY, 0.100);
         me.waiting = Arc::new(glass);
@@ -170,6 +173,7 @@ impl Stands {
         self.clock += f64::from(dt);
         if let Some(b) = &self.band {
             self.music = b.music(self.clock);
+            self.soon = b.next(self.clock);
         }
         for who in 0..self.cast.len() as Who {
             if let Some(l) = self.cast.get_mut(who).life.as_mut() {

@@ -149,6 +149,9 @@ pub(super) fn streets(lay: &Layout) -> Vec<(Vec3, f32)> {
     std::iter::once((spot.center, 9.0)).chain(roads).collect()
 }
 
+/// From this far away people come to dance, metres.
+const DANCE_FROM: f32 = 110.0;
+
 /// The last steps to the very spot `goal`, then a turn to `yaw`. True once
 /// they stand there.
 fn come_to(w: &mut Walker, nav: &NavGraph, world: &dyn WorldQuery, goal: Vec2, yaw: f32, dt: f32) -> bool {
@@ -559,14 +562,14 @@ impl Crowd {
     /// go and dance.
     fn pair_up(&mut self, dt: f32) {
         self.rests -= dt;
-        let Some(music) = self.stands.music.filter(|_| self.couple.is_none() && self.rests <= 0.0) else { return };
+        let Some(music) = self.stands.music.or(self.stands.soon).filter(|_| self.couple.is_none() && self.rests <= 0.0) else { return };
         // Not every step: it takes looking around.
         self.rests = 1.0;
         let lonely = |w: &Walker| self.stands.cast.get(w.who).life.as_ref().is_some_and(|l| l.age >= 16.0 && l.needs[COMPANY as usize] > 0.35);
         let mut free: Vec<(f32, usize)> = (0..self.walkers.len())
             .map(|i| (self.walkers[i].pos.distance(music.floor), i))
             // Not before both have a body to dance with.
-            .filter(|(d, i)| *d < 45.0 && (self.people.is_empty() || self.build(*i).is_some()) && self.walkers[*i].errand.is_none() && self.walkers[*i].game.is_none() && lonely(&self.walkers[*i]))
+            .filter(|(d, i)| *d < DANCE_FROM && (self.people.is_empty() || self.build(*i).is_some()) && self.walkers[*i].errand.is_none() && self.walkers[*i].game.is_none() && lonely(&self.walkers[*i]))
             .collect();
         free.sort_by(|a, b| a.0.total_cmp(&b.0));
         let [(_, a), (_, b), ..] = free[..] else { return };
@@ -604,7 +607,8 @@ impl Crowd {
                     None => {
                         for i in c.who {
                             if let Some(l) = self.stands.cast.get_mut(self.walkers[i].who).life.as_mut() {
-                                l.needs[COMPANY as usize] = 0.0;
+                                // Good for now, but the next waltz or the one after may tempt them.
+                                l.needs[COMPANY as usize] = 0.2;
                             }
                         }
                         self.part(20.0);
@@ -614,7 +618,7 @@ impl Crowd {
             return true;
         }
         c.since += 0.5 * dt;
-        if self.stands.music.is_none() || c.since > 90.0 {
+        if self.stands.music.or(self.stands.soon).is_none() || c.since > 150.0 {
             self.part(5.0);
             return false;
         }
@@ -982,6 +986,27 @@ mod tests {
         let from = two.map(|i| c.walkers[i].pos);
         steps(&mut c, 40.0, &|_| false);
         assert!(two.iter().zip(from).any(|(i, p)| c.walkers[*i].pos.distance(p) > 3.0), "stuck there");
+    }
+
+    /// The band on the plaza has dancers for a good part of its playing.
+    #[test]
+    fn people_dance_to_the_band() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 15.0;
+        let (mut music, mut danced, mut first) = (0.0f32, 0.0f32, None);
+        for i in 0..(8 * 60 * 30) {
+            c.step(1.0 / 30.0, &world, &[]);
+            let on = c.couple.as_ref().is_some_and(Couple::dances);
+            music += f32::from(u8::from(c.stands.music.is_some())) / 30.0;
+            danced += f32::from(u8::from(on)) / 30.0;
+            if on && first.is_none() {
+                first = Some(i as f32 / 30.0);
+            }
+        }
+        println!("the first dance after {first:?} s, {danced:.0} s of dancing in {music:.0} s of music");
+        assert!(danced > 0.4 * music, "{danced} s of {music}");
     }
 
     /// Whatever they are at, a fright gets them out of it.
