@@ -7,6 +7,7 @@
 use super::*;
 use crate::cave::file;
 use std::collections::HashMap;
+use std::path::Path;
 
 /// How the names of these files start.
 const NAME: &str = "island-clusters-";
@@ -56,6 +57,9 @@ impl Cooked {
         if let Some(c) = path.as_deref().and_then(file::read).and_then(|b| Self::from_bytes(&b, m.vertices.len())) {
             eprintln!("[visbuf] clusters from a file");
             return Some(c);
+        }
+        if path.as_deref().is_some_and(Path::exists) {
+            eprintln!("[visbuf] the kept clusters could not be read");
         }
         let c = Self::fresh(m, &cfg)?;
         if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &c.to_bytes())) {
@@ -165,7 +169,8 @@ impl Cooked {
         let whole = own + made.len();
         let fits = kept.len() == vertices.div_ceil(64)
             && sizes.len() == clusters.len()
-            && made.iter().flatten().all(|&i| (i as usize) < own)
+            // a made one may take after one made before it
+            && made.iter().enumerate().all(|(k, m)| m.iter().all(|&i| (i as usize) < own + k))
             && forward.iter().chain(&verts).all(|&i| (i as usize) < whole);
         if !fits {
             return None;
@@ -233,10 +238,10 @@ mod tests {
         let mut m = Mesh::new();
         let at = |i: u32, j: u32| {
             let (x, z) = (i as f32 * 0.5, j as f32 * 0.5);
-            Vertex { pos: [x, (x * 0.7).sin() * (z * 0.4).cos(), z], normal: [0.0, 1.0, 0.0], mat: 1, ..bytemuck::Zeroable::zeroed() }
+            Vertex { pos: [x, (x * 0.7).sin() * (z * 0.4).cos(), z], normal: [0.0, 1.0, 0.0], uv: [x, z], color: [(x * 0.8).sin().abs(), (z * 0.9).cos().abs(), 0.5, 1.0], mat: 1, ..bytemuck::Zeroable::zeroed() }
         };
-        for j in 0..60 {
-            for i in 0..60 {
+        for j in 0..120 {
+            for i in 0..120 {
                 let n = m.vertices.len() as u32;
                 m.vertices.extend([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
                 m.indices.extend([0, 2, 1, 0, 3, 2].map(|k| n + k));
@@ -248,11 +253,14 @@ mod tests {
     #[test]
     fn clusters_come_back_from_a_file_as_they_were() {
         let m = sheet();
-        let c = Cooked::of(&m).expect("clusters");
+        let mut c = Cooked::of(&m).expect("clusters");
+        // a made vertex may take after one made before it
+        let last = (121 * 121 + c.made.len()) as u32;
+        c.made.extend([[last - 1, 0], [last, last]]);
         let bytes = c.to_bytes();
         assert_eq!(Cooked::from_bytes(&bytes, m.vertices.len()).as_ref(), Some(&c));
-        assert_eq!(c.vertices(&m).len(), 61 * 61 + c.made.len(), "split vertices are welded");
-        assert!(c.lod_tris.len() > 1 && c.lod_tris[0] == 7200);
+        assert_eq!(c.vertices(&m).len(), 121 * 121 + c.made.len(), "split vertices are welded");
+        assert!(c.lod_tris.len() > 1 && c.lod_tris[0] == 28800);
         // half a file, or one of another mesh
         assert!(Cooked::from_bytes(&bytes[..bytes.len() / 2], m.vertices.len()).is_none());
         assert!(Cooked::from_bytes(&bytes, m.vertices.len() + 64).is_none());
