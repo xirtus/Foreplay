@@ -1,0 +1,153 @@
+//! The red fox: forty centimetres at the shoulder, ears as tall as its muzzle is
+//! long, and a brush that weighs more than it seems.
+
+use crate::paws::{On, Paw, Row, Sheet, Skull};
+use crate::plan::{Plan, bone::*};
+use crate::wild_coat::Wild;
+use On::{Fore, Hind, Mid, Side};
+
+/// The head, in the millimetres of a wolf's skull, which its own has 0.6 of:
+/// solved from six photographs (`tools/marks/fox.json`). The eyes stand a tenth
+/// further apart than a wolf's, on a slim muzzle.
+#[rustfmt::skip]
+pub(crate) const SKULL: Skull = Skull {
+    big: 0.00116,
+    tip: [8.0, 31.0],
+    nose: [0.7698, 0.7502],
+    lean: 0.0698,
+    rows: &[
+    // The brain case under the temple muscles, and the crest along it.
+    (Mid(HEAD), [0.0, -215.0, 66.0], [0.0, -165.0, 70.0], 38.0, 36.0, 1.22, 30.0),
+    (Mid(HEAD), [0.0, -222.0, 95.0], [0.0, -168.0, 90.0], 21.0, 20.0, 2.00, 26.0),
+    // The forehead, broad and a little hollow along the middle, and the brows
+    // that stand out over the eyes.
+    (Mid(HEAD), [0.0, -166.0, 82.0], [0.0, -134.0, 67.0], 27.0, 21.0, 1.55, 26.0),
+    (Side(HEAD), [22.2, -125.0, 75.0], [47.0, -148.0, 81.5], 8.8, 11.4, 1.00, 20.0),
+    // The bridge of the muzzle: flat on top, from the stop to the nose.
+    (Mid(HEAD), [0.0, -126.0, 58.0], [0.0, -20.0, 28.0], 18.0, 13.0, 1.40, 14.0),
+    // The upper jaw, deep and blunt, that widens under the eyes.
+    (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 29.0, 22.0, 1.16, 14.0),
+    // Lips that hang a little, full where the whiskers grow.
+    (Side(HEAD), [13.2, -13.0, 9.0], [22.4, -58.0, 5.0], 13.3, 15.5, 1.00, 12.0),
+    (Side(HEAD), [22.4, -58.0, 5.0], [33.1, -118.0, 6.0], 15.5, 19.1, 1.00, 12.0),
+    // The loose fold of the upper lip before the corner of the mouth.
+    (Side(HEAD), [24.8, -66.0, -5.0], [29.6, -92.0, -4.6], 10.8, 9.2, 1.00, 9.0),
+    // Lower jaw: the chin, the body and its angle.
+    (Mid(HEAD), [0.0, -23.0, -8.9], [0.0, -92.0, -15.8], 8.6, 13.0, 1.40, 5.0),
+    (Side(HEAD), [16.0, -84.0, -13.2], [38.0, -152.0, -14.0], 10.3, 22.0, 1.00, 22.0),
+    // Cheekbones from under the eye to the ear, and the muscle that shuts the
+    // jaw, which fills the cheek between them.
+    (Side(HEAD), [37.2, -116.0, 27.0], [62.0, -152.0, 36.0], 10.0, 15.0, 1.00, 26.0),
+    (Side(HEAD), [52.0, -174.0, 24.0], [43.8, -138.0, 0.0], 28.0, 24.2, 0.95, 24.0),
+    // The fur that makes the head as broad as it looks: over the temples to
+    // the ears, on the cheeks, and the ruff that hangs from them. A wolf's head
+    // is 200 mm wide at the eyes and 240 mm at the cheeks, twice its skull
+    // (from thirteen photographs, solved for one shape).
+    (Side(HEAD), [45.0, -184.0, 78.0], [57.0, -222.0, 78.0], 31.0, 36.0, 1.00, 26.0),
+    (Side(HEAD), [68.0, -180.0, 34.0], [84.0, -224.0, 34.0], 33.0, 46.0, 1.00, 26.0),
+    (Side(HEAD), [56.0, -172.0, -6.0], [78.0, -222.0, -12.0], 28.0, 44.0, 1.00, 26.0),
+    (Mid(HEAD), [0.0, -120.0, -19.1], [0.0, -178.0, -36.0], 16.1, 36.0, 1.00, 26.0),
+    // The nose, broader than it is high.
+    (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 9.0, 8.0, 1.76, 9.0),
+    (Mid(HEAD), [0.0, -12.0, 21.0], [0.0, -5.0, 20.5], 8.8, 7.6, 1.40, 6.0),
+    ],
+};
+
+/// Of the length of a wolf's for its height (photograph G in the marks).
+const TRUNK: f32 = 0.85;
+
+#[rustfmt::skip]
+const FLESH: &[Row] = &[
+    // One line from the breast to the rump: a deep narrow chest, a tucked waist.
+    (Mid(CHEST), [0.0, 0.622, 0.345], [0.0, 0.598, 0.200], 0.122, 0.176, 0.74, 0.05),
+    (Mid(CHEST), [0.0, 0.598, 0.200], [0.0, 0.596, 0.030], 0.176, 0.174, 0.72, 0.008),
+    (Mid(LOIN), [0.0, 0.596, 0.030], [0.0, 0.608, -0.170], 0.174, 0.154, 0.78, 0.008),
+    (Mid(PELVIS), [0.0, 0.608, -0.170], [0.0, 0.640, -0.330], 0.154, 0.122, 0.86, 0.008),
+    (Mid(PELVIS), [0.0, 0.640, -0.330], [0.0, 0.645, -0.430], 0.122, 0.082, 0.98, 0.008),
+    // The groin, so that belly and thighs are one.
+    (Mid(PELVIS), [0.0, 0.530, -0.120], [0.0, 0.500, -0.290], 0.070, 0.072, 1.30, 0.07),
+    // Withers and the ridge of the back, level.
+    (Mid(CHEST), [0.0, 0.700, 0.200], [0.0, 0.694, 0.000], 0.074, 0.074, 0.95, 0.06),
+    (Mid(LOIN), [0.0, 0.694, 0.000], [0.0, 0.692, -0.300], 0.074, 0.068, 1.20, 0.05),
+    // The brush, as thick as its waist, hangs to the feet.
+    (Mid(TAIL), [0.0, 0.680, -0.455], [0.0, 0.510, -0.545], 0.044, 0.072, 1.00, 0.06),
+    (Mid(TAIL), [0.0, 0.510, -0.545], [0.0, 0.290, -0.590], 0.072, 0.076, 1.00, 0.004),
+    (Mid(TAIL), [0.0, 0.290, -0.590], [0.0, 0.120, -0.600], 0.076, 0.020, 1.00, 0.004),
+    // A thick ruff, as wide as the head.
+    (Mid(CHEST), [0.0, 0.640, 0.220], [0.0, 0.690, 0.330], 0.158, 0.144, 0.80, 0.03),
+    (Mid(NECK), [0.0, 0.690, 0.330], [0.0, 0.762, 0.430], 0.144, 0.112, 0.88, 0.010),
+    (Mid(NAPE), [0.0, 0.762, 0.430], [0.0, 0.826, 0.540], 0.112, 0.074, 0.95, 0.010),
+    // The throat comes down from under the jaw.
+    (Mid(NAPE), [0.0, 0.7760, 0.5650], [0.0, 0.7433, 0.4469], 0.046, 0.080, 1.1, 0.04),
+    // Long straight legs, close together under a narrow chest.
+    (Fore(0), [0.052, 0.700, 0.170], [0.074, 0.580, 0.260], 0.080, 0.078, 0.62, 0.11),
+    (Fore(0), [0.066, 0.620, 0.150], [0.082, 0.470, 0.195], 0.080, 0.064, 0.66, 0.10),
+    (Fore(1), [0.076, 0.560, 0.250], [0.084, 0.430, 0.200], 0.062, 0.049, 0.76, 0.09),
+    (Fore(2), [0.084, 0.440, 0.195], [0.080, 0.310, 0.215], 0.046, 0.032, 0.84, 0.03),
+    (Fore(2), [0.080, 0.310, 0.215], [0.077, 0.175, 0.232], 0.032, 0.026, 0.90, 0.004),
+    (Fore(3), [0.077, 0.175, 0.232], [0.076, 0.050, 0.255], 0.026, 0.024, 1.00, 0.006),
+    (Hind(1), [0.046, 0.620, -0.345], [0.066, 0.480, -0.300], 0.111, 0.070, 0.58, 0.10),
+    (Hind(1), [0.054, 0.560, -0.400], [0.074, 0.430, -0.365], 0.077, 0.058, 0.62, 0.05),
+    // The fold of the flank, from the belly to the knee.
+    (Hind(1), [0.040, 0.560, -0.190], [0.064, 0.460, -0.270], 0.044, 0.044, 0.62, 0.10),
+    (Hind(2), [0.076, 0.440, -0.300], [0.081, 0.315, -0.395], 0.058, 0.038, 0.70, 0.06),
+    (Hind(2), [0.082, 0.315, -0.395], [0.080, 0.215, -0.462], 0.038, 0.026, 0.84, 0.004),
+    (Hind(2), [0.083, 0.350, -0.440], [0.080, 0.225, -0.492], 0.016, 0.014, 0.80, 0.04),
+    (Hind(3), [0.080, 0.222, -0.482], [0.078, 0.120, -0.452], 0.024, 0.022, 0.90, 0.02),
+    (Hind(3), [0.080, 0.215, -0.464], [0.078, 0.050, -0.425], 0.026, 0.023, 1.00, 0.006),
+];
+
+impl Plan {
+    /// A red fox in its winter coat.
+    pub fn fox(seed: u64) -> Self {
+        let wolf = crate::wolf::sheet(false);
+        let mut spine = wolf.spine;
+        spine[5] = [0.0, SKULL.nose[0], SKULL.nose[1] + 0.345 * (1.0 - TRUNK)];
+        let mut fox = Self::pawed(
+            seed,
+            Sheet {
+                name: "red fox",
+                coat: Wild::Fox,
+                spine,
+                ear: [
+                    SKULL.at([62.0, -220.0, 110.0]),
+                    SKULL.at([82.0, -232.0, 224.0]),
+                ],
+                ear_cup: [0.40, 2.05],
+                tail: [[0.0, 0.680, -0.450], [0.0, 0.120, -0.600]],
+                paws: [
+                    Paw {
+                        toes: 4,
+                        wide: 0.080,
+                        toe: 0.0125,
+                        claw: 0.020,
+                    },
+                    Paw {
+                        toes: 4,
+                        wide: 0.072,
+                        toe: 0.0118,
+                        claw: 0.018,
+                    },
+                ],
+                flesh: FLESH,
+                head: SKULL.head(),
+                mouth: SKULL.at([0.0, -10.0, -10.0]),
+                nostril: (SKULL.at([11.0, 4.0, 28.5]), 0.0052),
+                lips: (
+                    [SKULL.at([0.0, -20.0, -8.0]), SKULL.at([0.0, -90.0, -15.0])],
+                    0.0019,
+                ),
+                eye: SKULL.at([38.5, -138.0, 65.0]),
+                eye_radius: 0.0164,
+                mass: 6.0,
+                whiskers: (SKULL.at([0.0, -38.0, 15.0]), 0.078),
+                size: 0.49,
+                ..wolf
+            }
+            .shorter(TRUNK),
+        );
+        // On the watch it stands with a high neck.
+        fox.high = [-0.37, -0.07, 0.66];
+        fox
+    }
+}
