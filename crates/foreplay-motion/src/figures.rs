@@ -336,6 +336,77 @@ fn jive(from: f32, under: bool) -> Vec<Step> {
     f
 }
 
+// ---- salsa: three steps and a rest ----------------------------------------------
+
+// Measured on a real couple: subjects 60 and 61 of the Carnegie Mellon motion
+// capture database (mocap.cs.cmu.edu, free for any use), 15 takes, about 320
+// half bars of eight. The numbers below are medians over the same figure; the
+// takes ran at 60 frames a second, not the 120 the files say, which puts the
+// music at 162 to 209 beats a minute.
+
+/// Three steps of a half bar: how far ahead and to the left the couple goes
+/// as seen by the leader when the figure began, how far the line between the
+/// two has turned, and how far each has turned.
+fn three(from: f32, steps: [([f32; 2], [f32; 3]); 3]) -> [Step; 3] {
+    let (sin, cos) = from.to_radians().sin_cos();
+    let mut n = 0;
+    steps.map(|([ahead, left], [line, his, hers])| {
+        n += 1;
+        let go = [ahead * cos - left * sin, ahead * sin + left * cos];
+        step(if n == 3 { 2.0 } else { 1.0 }, go[0], go[1], from + line).twist(his - line, hers - line).hold(Hold::Both)
+    })
+}
+
+/// Left foot forward on one, back on three.
+fn salsa_forward(from: f32) -> [Step; 3] {
+    let [a, b, c] = three(from, [([0.05, 0.0], [0.0; 3]), ([-0.07, 0.0], [0.0; 3]), ([-0.28, 0.0], [0.0; 3])]);
+    [a.nudge(0.0, 0.20).wide(0.08), b, c]
+}
+
+/// Right foot back on five, forward on seven; the follower may turn.
+fn salsa_back(from: f32, hers: [f32; 3]) -> [Step; 3] {
+    let [a, b, c] = hers.map(|h| [0.0, 0.0, h]);
+    let [a, b, c] = three(from, [([0.0, 0.0], a), ([0.08, 0.0], b), ([0.22, 0.0], c)]);
+    [a.nudge(0.0, -0.20).wide(0.04), b, c]
+}
+
+fn salsa(kind: SalsaFigure, from: f32) -> Vec<Step> {
+    match kind {
+        SalsaFigure::Basic => [salsa_forward(from), salsa_back(from, [0.0; 3])].concat(),
+        // She turns once to the right on five, six, seven.
+        SalsaFigure::RightTurn => {
+            let mut f = salsa_forward(from).to_vec();
+            f[2] = f[2].hold(Hold::Over);
+            f.extend(salsa_back(from, [-80.0, -180.0, -298.0]).map(|s| Step { wide: 0.0, ..s.hold(Hold::Over) }));
+            f
+        }
+        // He opens the way to the left, she walks past him, and both have
+        // changed places.
+        SalsaFigure::CrossBody => {
+            let one = Hold::Lead(0);
+            let [a, b, c] = three(from, [([0.05, 0.0], [4.0, 16.0, -20.0]), ([-0.04, -0.04], [17.0, 47.0, 2.0]), ([-0.10, -0.04], [42.0, 80.0, 0.0])]);
+            let [d, e, g] = three(from, [([-0.06, 0.0], [126.0, 122.0, 62.0]), ([-0.12, 0.0], [163.0, 147.0, 153.0]), ([-0.08, 0.0], [180.0; 3])]);
+            vec![a.nudge(0.0, 0.16), b.hold(one), c.hold(one).wide(-0.07), d.hold(one).wide(-0.22), e.hold(one).wide(-0.08), g.wide(0.10)]
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SalsaFigure {
+    Basic,
+    RightTurn,
+    CrossBody,
+}
+
+/// About as often as the real couple did them; a basic first.
+fn salsa_kind(seed: u32, drawn: u32) -> SalsaFigure {
+    match if drawn == 0 { 0 } else { dice(seed, drawn, 10) } {
+        0..=2 => SalsaFigure::Basic,
+        3..=5 => SalsaFigure::RightTurn,
+        _ => SalsaFigure::CrossBody,
+    }
+}
+
 /// A number from 0 up to `n`, the same for the same dance and place in it.
 fn dice(seed: u32, drawn: u32, n: u32) -> u32 {
     let mut x = seed.wrapping_mul(0x9E37_79B9) ^ drawn.wrapping_mul(0x85EB_CA6B);
@@ -369,6 +440,10 @@ pub(crate) fn next_figure(style: Style, drawn: u32, seed: u32) -> Vec<Step> {
                 1 => new_yorker(cha, from),
                 _ => under_the_arm(cha, from),
             }
+        }
+        Style::Salsa => {
+            let half = (0..drawn).filter(|n| salsa_kind(seed, *n) == SalsaFigure::CrossBody).count() % 2;
+            salsa(salsa_kind(seed, drawn), half as f32 * 180.0)
         }
         Style::Jive => jive((drawn as f32 * 45.0) % 360.0, drawn > 0 && dice(seed, drawn, 3) == 0),
     }
