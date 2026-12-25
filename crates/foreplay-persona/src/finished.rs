@@ -7,7 +7,7 @@
 
 use crate::face_detail::iris_colour;
 use crate::face_space::{EyeGlobe, FaceParams, vertex_normals};
-use crate::people_bridge::{face_rig, people_face, people_hair};
+use crate::people_bridge::{face_rig, people_face, people_hair_styled};
 use crate::scalp_hair::brow_colour;
 use crate::skin_near::skin_near;
 use bevy_math::Vec3;
@@ -100,7 +100,7 @@ impl Finished {
         roots.drain(..eye_points);
         let mut hair = Shape::default();
         let wide = (FULL_HAIR as f32 / strands.max(1) as f32).sqrt();
-        for s in people_hair(person, &skin, strands) {
+        for s in people_hair_styled(person, &skin, strands, looks) {
             ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
         Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair })
