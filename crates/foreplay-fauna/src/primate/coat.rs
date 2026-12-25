@@ -97,7 +97,7 @@ pub fn gorilla(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
             let lie = vec3(0.35 * q.x.signum() * (1.0 - front), -1.0, 0.45 * (1.0 - back) * (1.0 - front));
             // Grey runs from the saddle over the withers into the neck.
             let withers = 0.50 * back * smooth(230.0, 120.0, q.x.abs() + wild) * smooth(480.0, 600.0, q.y);
-            Tuft { silver: 0.02 + (0.95 * saddle).max(withers), pale: SILVER, long: long * (1.0 - 0.93 * breast), thick: 1.0 - 0.85 * breast, ..plain(long, lie) }
+            Tuft { silver: 0.02 + (0.95 * saddle).max(withers), pale: SILVER, long: long * (1.0 - 0.93 * breast), thick: 1.0 - 0.93 * breast, skin: SKIN * (1.0 + 0.9 * breast), ..plain(long, lie) }
         }
         On::Head => head(body, q, n, wild, SKIN, BLACK),
         On::Upper => {
@@ -113,8 +113,8 @@ pub fn gorilla(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
             let long = 38.0 * up * smooth(-98.0, -55.0, q.y + 0.3 * wild);
             Tuft { skin: SKIN.lerp(vec3(0.075, 0.060, 0.052), 0.75 * smooth(-85.0, -125.0, q.y) + 0.2 * (1.0 - up)), ..plain(long, vec3(0.0, -1.0, 0.1)) }
         }
-        On::Thigh => Tuft { pale: SILVER, silver: 0.02 + 0.95 * smooth(-400.0, -150.0, q.y + 2.0 * wild) * smooth(1.5, 0.3, n.z), ..plain(62.0, vec3(0.05, -1.0, -0.25)) },
-        On::Tail | On::Shin => Tuft { pale: SILVER, silver: 0.02 + 0.30 * smooth(-160.0, 0.0, q.y + 2.0 * wild) * smooth(0.6, -0.4, n.z), ..plain(66.0 - 22.0 * smooth(-200.0, -290.0, q.y), vec3(0.0, -1.0, -0.3)) },
+        On::Thigh => Tuft { pale: SILVER, silver: 0.02 + 0.95 * smooth(-460.0, -260.0, q.y + 2.0 * wild) * smooth(1.5, 0.3, n.z), ..plain(62.0, vec3(0.05, -1.0, -0.25)) },
+        On::Tail | On::Shin => Tuft { pale: SILVER, silver: 0.02 + 0.55 * smooth(-230.0, -20.0, q.y + 2.0 * wild) * smooth(0.6, -0.4, n.z), ..plain(66.0 - 22.0 * smooth(-200.0, -290.0, q.y), vec3(0.0, -1.0, -0.3)) },
         On::Foot => {
             let up = smooth(-0.1, 0.4, n.y) * smooth(-62.0, -44.0, q.y);
             let long = 34.0 * up * smooth(100.0, 40.0, q.z + 0.3 * wild);
@@ -398,7 +398,7 @@ pub fn mandrill(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         long: [24.0, 19.0, 22.0, 52.0],
         nape: 34.0,
     };
-    const DARK: Vec3 = vec3(0.036, 0.029, 0.020);
+    const DARK: Vec3 = vec3(0.052, 0.045, 0.036);
     const GOLD: Vec3 = vec3(0.30, 0.215, 0.095);
     let wild = noise(q * 0.02) + 0.4 * noise(q * 0.08);
     if on == On::Head {
@@ -412,46 +412,46 @@ pub fn mandrill(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
             let off = (m - a - long * t.clamp(0.0, 1.0)).length() / thick;
             let there = smooth(1.55, 1.25, off) * smooth(-0.14, -0.02, t) * smooth(1.12, 1.0, t);
             let u = (m - a - long * t).dot(long.cross(Vec3::Z).normalize_or(Vec3::X)) / thick;
-            let rib = (1.0 - (u * 2.4 * std::f32::consts::PI).sin().abs()).powi(2);
+            let rib = (1.0 - ((u + 0.42 * (t.clamp(0.0, 1.0) * std::f32::consts::PI).sin()) * 1.7 * std::f32::consts::PI).sin().abs()).powi(3);
             skin = skin.lerp(vec3(0.36, 0.45, 0.66).lerp(vec3(0.11, 0.14, 0.33), 0.75 * rib), there);
             // Red runs down the bridge and spreads over the nose.
-            let ridge = smooth(8.0, 4.5, m.x - 2.0 * smooth(-10.0, -60.0, m.y)) * smooth(4.0, -8.0, m.y) * smooth(-88.0, -78.0, m.y);
-            let pad = egg_at(m, vec3(0.0, -75.0, 72.0), vec3(29.0, 18.5, 26.0));
+            let ridge = smooth(6.6, 3.6, m.x - 3.0 * smooth(-30.0, -68.0, m.y)) * smooth(4.0, -8.0, m.y) * smooth(-94.0, -84.0, m.y);
+            let pad = egg_at(m, vec3(0.0, -81.0, 72.0), vec3(24.0, 19.0, 26.0));
             let red = ridge.max(smooth(1.12, 0.95, pad)) * (1.0 - there * smooth(9.0, 12.0, m.x));
             skin = skin.lerp(vec3(0.36, 0.030, 0.032) * (1.0 + 0.22 * wild + 0.18 * noise(q * 0.5)) * smooth(11.5, 8.0, if pad < 1.12 { 0.0 } else { m.x }), red);
         }
         let mut own = face(body, &FACE, q, skin, DARK).0;
         let y = q.y / k;
         let crest = smooth(34.0, 8.0, m.x + 6.0 * wild) * smooth(20.0, 45.0, q.y);
-        own.silver = 0.62 * (1.0 - 0.9 * crest);
+        own.silver = 0.66 * (1.0 - 0.8 * crest);
         own.pale = GOLD;
         // The cheeks are paler, a golden ring round the face.
-        let cheek = smooth(24.0, 44.0, m.x) * smooth(52.0, 20.0, y) * smooth(-120.0, -40.0, y) * smooth(-70.0, -35.0, q.z);
-        own.pale = own.pale.lerp(vec3(0.46, 0.36, 0.19), cheek);
-        own.silver += 0.25 * cheek;
+        let cheek = smooth(20.0, 38.0, m.x) * smooth(75.0, 35.0, y) * smooth(-120.0, -40.0, y) * smooth(-70.0, -35.0, q.z);
+        own.pale = own.pale.lerp(vec3(0.56, 0.46, 0.27), cheek);
+        own.silver += 0.30 * cheek;
         let beard = smooth(-172.0, -188.0, y) * smooth(-262.0, -222.0, y) * smooth(40.0, 20.0, m.x) * smooth(-80.0, -35.0, q.z / k);
-        own.colour = own.colour.lerp(vec3(0.62, 0.385, 0.105), beard);
+        own.colour = own.colour.lerp(vec3(0.74, 0.50, 0.17), beard);
         own.silver *= 1.0 - beard;
         // White whiskers all round the mouth.
         let near = smooth(-118.0, -132.0, y) * smooth(-190.0, -160.0, y) * smooth(-10.0, 20.0, q.z) * smooth(12.0, 20.0, m.x);
-        if near > 0.05 && egg_at(m, vec3(0.0, -75.0, 72.0), vec3(29.0, 18.5, 26.0)) > 1.02 {
-            own.long = own.long.max(36.0 * near);
-            own.thick = own.thick.max(0.085);
+        if near > 0.05 && egg_at(m, vec3(0.0, -81.0, 72.0), vec3(24.0, 19.0, 26.0)) > 1.02 {
+            own.long = own.long.max(44.0 * near);
+            own.thick = own.thick.max(0.060);
             own.colour = own.colour.lerp(vec3(0.60, 0.57, 0.52), near);
             own.silver *= 1.0 - near;
             own.lie = own.lie.lerp(vec3(1.3 * q.x.signum(), -0.2, 0.35), near);
         }
         return own;
     }
-    let mut own = plain(body, on, q, n, &[46.0, 44.0, 34.0, 36.0, 26.0, 24.0, 12.0], [DARK, vec3(0.040, 0.032, 0.034), vec3(0.055, 0.042, 0.042)]);
-    own.silver = 0.42;
-    own.pale = GOLD * vec3(0.72, 0.78, 0.95);
+    let mut own = plain(body, on, q, n, &[38.0, 36.0, 28.0, 32.0, 24.0, 24.0, 12.0], [DARK, vec3(0.040, 0.032, 0.034), vec3(0.055, 0.042, 0.042)]);
+    own.silver = 0.58;
+    own.pale = GOLD * vec3(0.80, 0.98, 1.65);
     if matches!(on, On::Pelvis | On::Chest) {
         let front = smooth(0.25, 0.8, n.z);
         own.colour = own.colour.lerp(vec3(0.34, 0.29, 0.22), front * 0.8);
         // The cape over the shoulders is long.
         let share = q.y / body.build.shoulder.y;
-        own.long += 26.0 * smooth(0.50, 0.85, share) * (1.0 - front);
+        own.long += 12.0 * smooth(0.50, 0.85, share) * (1.0 - front);
         // A pale fringe hangs from the belly.
         let fringe = smooth(0.55, 0.95, n.z) * smooth(0.08, 0.20, share) * smooth(0.95, 0.70, share);
         own.long += 58.0 * fringe;
@@ -488,8 +488,8 @@ fn egg_at(p: Vec3, at: Vec3, size: Vec3) -> f32 {
 #[must_use]
 pub fn macaque(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
     const FACE: Face = Face {
-        mask: &[[42.0, 0.0], [31.0, 52.0], [14.0, 76.0], [-18.0, 78.0], [-48.0, 56.0], [-80.0, 38.0], [-126.0, 40.0], [-146.0, 32.0], [-158.0, 6.0]],
-        long: [44.0, 95.0, 118.0, 60.0],
+        mask: &[[42.0, 0.0], [31.0, 52.0], [14.0, 76.0], [-18.0, 78.0], [-48.0, 56.0], [-80.0, 42.0], [-126.0, 50.0], [-148.0, 38.0], [-158.0, 6.0]],
+        long: [44.0, 74.0, 98.0, 60.0],
         nape: 40.0,
     };
     let wild = noise(q * 0.02) + 0.4 * noise(q * 0.09);
@@ -504,6 +504,7 @@ pub fn macaque(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         // Brown ears, thinly haired.
         let ear = (vec3(q.x.abs(), q.y, q.z) - body.build.head.ear).length();
         own.skin = own.skin.lerp(vec3(0.150, 0.092, 0.066), smooth(27.0, 20.0, ear));
+        own.long *= 1.0 - 0.75 * smooth(46.0, 24.0, ear);
         if ear < 22.0 {
             own.long = own.long.max(3.5);
         }
