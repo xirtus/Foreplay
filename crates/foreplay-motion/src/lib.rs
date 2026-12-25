@@ -130,6 +130,7 @@ pub mod runout;
 pub mod runtime;
 pub mod skeleton;
 pub mod ski;
+pub mod tumble;
 pub mod soccer;
 pub mod speech;
 mod strides;

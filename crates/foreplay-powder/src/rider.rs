@@ -6,13 +6,28 @@
 
 use crate::ski::{Skier, Skis, Wish};
 use foreplay_motion::duo::Build;
+use bevy_math::Vec3;
 use foreplay_motion::ski::{Downhill, Ride, Skiing};
-use foreplay_snow::cover::{Cover, Land};
+use foreplay_motion::skeleton::Globals;
+use foreplay_motion::tumble::{Soft, Tumble};
+use foreplay_snow::cover::{Cover, Land, Plank, strength};
 
 pub struct Rider {
     pub skier: Skier,
     pub body: Downhill,
     pub now: Skiing,
+    /// While they have lost it.
+    pub tumble: Option<Tumble>,
+    was: Globals,
+}
+
+/// What a part of a body meets at a place.
+fn soft(land: &impl Land, cover: &Cover, p: Vec3) -> Soft {
+    const E: f32 = 0.20;
+    let c = cover.column(land, p.x, p.z);
+    let top = |x: f32, z: f32| cover.top(land, x, z);
+    let out = Vec3::new(top(p.x - E, p.z) - top(p.x + E, p.z), 2.0 * E, top(p.x, p.z - E) - top(p.x, p.z + E)).normalize();
+    Soft { top: c.top(), out, rho: c.rho, bears: c.push(p.y.min(c.top() - 0.01)), yields: 0.5 * strength(c.rho) }
 }
 
 impl Rider {
@@ -22,14 +37,37 @@ impl Rider {
         let mut skier = Skier::new(land, cover, x, z, yaw).with(own, skis);
         skier.legs = 0.94 * own.size;
         skier.at.y = cover.top(land, x, z) + skier.legs;
-        let mut rider = Self { skier, body: Downhill::new(build, yaw), now: Skiing::default() };
+        let mut rider = Self { skier, body: Downhill::new(build, yaw), now: Skiing::default(), tumble: None, was: Globals::default() };
         rider.show(1.0 / 60.0, &Wish::default(), land, cover);
         rider
     }
 
     pub fn step(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
+        if let Some(t) = &mut self.tumble {
+            t.step(dt, &|p| soft(land, cover, p));
+            for h in &t.hits {
+                let way = h.velocity.with_y(0.0).normalize_or(Vec3::Z);
+                let half = h.wide + 0.5 * dt * h.velocity.with_y(0.0).length();
+                cover.press(land, &Plank { x: h.at.x, z: h.at.z, along: (way.x, way.z), half, wide: h.wide }, h.kpa);
+            }
+            let s = &mut self.skier;
+            (s.at, s.velocity) = (t.at(), t.moves());
+            (s.spray.0, s.burst.0, s.load, s.buried) = (0.0, 0.0, 0.0, cover.top(land, s.at.x, s.at.z) - s.at.y);
+            t.show(&mut self.now);
+            return;
+        }
+        self.was.clone_from(&self.now.body);
         self.skier.step(dt, wish, land, cover);
         self.show(dt, wish, land, cover);
+    }
+
+    /// They lose it: their skis catch and give up this share of their speed. Call it after a step of `dt`.
+    pub fn trip(&mut self, dt: f32, share: f32) {
+        if self.tumble.is_none() {
+            let mut t = Tumble::new(self.body.build(), self.skier.build.mass, &self.was, &self.now, dt);
+            t.trip(share);
+            self.tumble = Some(t);
+        }
     }
 
     fn show(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &Cover) {
@@ -58,7 +96,6 @@ impl Rider {
 mod tests {
     use super::*;
     use crate::slope::{Moguls, Slope};
-    use bevy_math::Vec3;
 
     const DT: f32 = 1.0 / 60.0;
 

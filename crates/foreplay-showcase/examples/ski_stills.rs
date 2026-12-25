@@ -156,6 +156,12 @@ impl Run {
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
         };
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
+        if t < num("TRIP", 1e9) && t + DT >= num("TRIP", 1e9) {
+            self.rider.trip(DT, num("CATCH", 0.8));
+        }
+        if let Some(tumble) = &self.rider.tumble {
+            self.spray.plough(DT, &tumble.hits, 0.0008);
+        }
         self.spray.throw(&self.rider.skier, num("PUFF", 0.0003));
         if self.rider.skier.buried > 0.0 {
             self.cover.settle(&self.slope);
@@ -171,6 +177,9 @@ impl Run {
 
     fn note(&self) -> String {
         let s = &self.rider.skier;
+        if let Some(t) = &self.rider.tumble {
+            return format!("tumbles at {:.1} stirs {:.1} blow {:.1} skis {:?} still {:.1} torn {:.3}, {} in the air", s.at, t.stirs(), t.blow, t.worn(), t.still, t.torn(), self.spray.clumps.len());
+        }
         format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, hands {:?}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.now.poles.map(|p| p.set))
     }
 }
