@@ -549,8 +549,10 @@ impl Plan {
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
             "red squirrel" => (1.8, None),
+            // A broad leaf with a blunt end.
+            "white-tailed doe" | "white-tailed buck" => (0.55, Some((0.46, 0.17))),
             // Nearly a disc.
-            "house mouse" => (0.60, Some((0.50, 0.20))),
+            "house mouse" => (0.60, Some((0.40, 0.22))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
             _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),
@@ -568,6 +570,8 @@ impl Plan {
         let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
         let root = if self.name == "snowshoe hare" { 0.07 } else { 0.13 };
         let (blunt, root) = own.unwrap_or((blunt, root));
+        // Most are widest below the middle, a mouse's a little above it.
+        let widest = if self.name == "house mouse" { 1.15 } else { 0.85 };
         // The ears of a coyote and a fox go on down into the fur of the cheek,
         // narrower and narrower, so that no edge is left where they begin.
         let rooted = match self.name {
@@ -628,7 +632,7 @@ impl Plan {
             }
             let below = (rooted - u * (1.0 + rooted)).max(0.0);
             let u = (u * (1.0 + rooted) - rooted).max(0.0);
-            let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
+            let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(widest)))
                 .sin()
                 .max(0.0)
                 .powf(blunt);

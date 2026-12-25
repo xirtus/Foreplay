@@ -177,6 +177,27 @@ fn bare() -> bool {
     *ON.get_or_init(|| std::env::var_os("BARE").is_some())
 }
 
+/// Rows of numbers from the environment: `1,2;3,4`.
+fn said(name: &str) -> Vec<Vec<f32>> {
+    let Ok(all) = std::env::var(name) else {
+        return Vec::new();
+    };
+    let row = |r: &str| r.split(',').map(|v| v.parse().expect("a number")).collect();
+    all.split(';').map(row).collect()
+}
+
+impl Lens {
+    /// Ahead, to the right, and up.
+    fn axes(&self) -> (Vec3, Vec3, Vec3) {
+        let ahead = (self.to - self.eye).normalize();
+        let high = said("SHOT")
+            .first()
+            .map_or(Vec3::Y, |n| vec3(n[6], n[7], n[8]));
+        let right = ahead.cross(high).normalize();
+        (ahead, right, right.cross(ahead))
+    }
+}
+
 impl<'a> Scene<'a> {
     pub fn build(mut self) -> Self {
         self.eyes = self
@@ -550,6 +571,25 @@ impl<'a> Scene<'a> {
             self.dump(lens, &to);
             std::process::exit(0);
         }
+        // From where a photograph was taken, as `tools/photo_lay.py` found it:
+        // the eye, ahead, up, and the height of the picture.
+        let asked = said("SHOT").first().map(|n| Lens {
+            eye: vec3(n[0], n[1], n[2]),
+            to: vec3(n[0] + n[3], n[1] + n[4], n[2] + n[5]),
+            view: n[9],
+            open: 0.0,
+            focus: 1.0,
+        });
+        let lens = asked.as_ref().unwrap_or(lens);
+        // Where on the animal these pixels are: `PROBE=X,Y;X,Y`.
+        let (ahead, right, up) = lens.axes();
+        for at in said("PROBE") {
+            let (w, h) = (size.0 as f32, size.1 as f32);
+            let (x, y) = ((at[0] - 0.5 * w) / h, (0.5 * h - at[1]) / h);
+            let d = (ahead + (right * x + up * y) * lens.view).normalize();
+            let hit = self.cast(lens.eye, d, 1e6, 0.0);
+            println!("{at:?} {:?}", hit.map(|f| lens.eye + d * f.t));
+        }
         let near = crate::eye::near(&self.eyes, lens);
         let lens = near.as_ref().unwrap_or(lens);
         self.expose(lens, size, rays, &|eye, d, fine, rng| {
@@ -603,9 +643,8 @@ impl<'a> Scene<'a> {
             };
             (&turned, [f.right, f.up, f.ahead()])
         } else {
-            let ahead = (lens.to - lens.eye).normalize();
-            let right = ahead.cross(Vec3::Y).normalize();
-            (lens, [right, right.cross(ahead), ahead])
+            let (ahead, right, up) = lens.axes();
+            (lens, [right, up, ahead])
         };
         let row = std::sync::atomic::AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map_or(4, usize::from);

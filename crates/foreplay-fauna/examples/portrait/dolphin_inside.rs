@@ -39,9 +39,21 @@ struct Kind {
     brain: Vec3,
 }
 
-/// Places along an orca and where they are in a sperm whale: the back of its
-/// skull, and the root of its tail.
-const HEAD: &[[f32; 2]] = &[[0.0, 0.0], [166.0, 262.0], [672.0, 690.0], [1000.0, 1000.0]];
+type Map = &'static [[f32; 2]];
+
+/// Places along the plan the bones are drawn on and where they are in a sperm
+/// whale: the back of its skull, and the root of its tail.
+const HEAD: Map = &[[0.0, 0.0], [166.0, 262.0], [672.0, 690.0], [1000.0, 1000.0]];
+/// The same in an orca, whose head is short: its eyes, its nape, its arms.
+const ORCA_HEAD: Map = &[
+    [0.0, 0.0],
+    [125.0, 84.0],
+    [166.0, 120.0],
+    [252.0, 206.0],
+    [360.0, 345.0],
+    [430.0, 430.0],
+    [1000.0, 1000.0],
+];
 
 struct Frame<'a> {
     plan: &'a Plan,
@@ -117,22 +129,25 @@ impl Frame<'_> {
     /// Where along the body a place is that the plan of an orca has at `x`: a
     /// quarter of a sperm whale is head, and its chest begins behind that.
     fn real(&self, x: f32) -> f32 {
-        if self.plan.coat == Coat::Sperm {
-            along(HEAD, x)
-        } else {
-            x
+        self.map().map_or(x, |m| along(m, x))
+    }
+
+    fn map(&self) -> Option<Map> {
+        match self.plan.coat {
+            Coat::Sperm => Some(HEAD),
+            Coat::Orca => Some(ORCA_HEAD),
+            _ => None,
         }
     }
 
     /// The other way round.
     fn home(&self, x: f32) -> f32 {
-        if self.plan.coat == Coat::Sperm {
-            let k = HEAD.windows(2).find(|w| x <= w[1][1]);
-            let [a, b] = k.map_or([HEAD[1], HEAD[2]], |w| [w[0], w[1]]);
-            a[0] + (x - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
-        } else {
-            x
-        }
+        let Some(map) = self.map() else {
+            return x;
+        };
+        let k = map.windows(2).find(|w| x <= w[1][1]);
+        let [a, b] = k.map_or([map[1], map[2]], |w| [w[0], w[1]]);
+        a[0] + (x - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
     }
 
     fn eye(&self) -> Vec3 {

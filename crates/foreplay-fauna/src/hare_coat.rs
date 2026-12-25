@@ -80,7 +80,9 @@ impl Skin {
             let lip = smooth(-13.0, -3.0, m.z)
                 * smooth(9.0, 5.0, m.y + p.w * 2.0)
                 * smooth(12.0, 7.0, out);
-            let chin = smooth(-3.0, -10.0, m.y + p.w * 3.0) * smooth(-62.0, -40.0, m.z);
+            let chin = smooth(-3.0, -10.0, m.y + p.w * 3.0)
+                * smooth(-62.0, -40.0, m.z)
+                * smooth(15.0, 9.0, out);
             let pale = lip.max(chin);
             blend(&mut c, SNOW * 0.92, pale * 0.90);
             grizzle *= 1.0 - pale;

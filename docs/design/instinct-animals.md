@@ -28,10 +28,10 @@ others. The originals are not touched by it.
 | Octopus (its body is on the way) | `animal::arms` |
 | Sardines, as a school | `animal::flock` says where, `animal::water` how |
 | Otter, jellyfish, crabs | their own code in Fauna |
-| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, cattle and buffaloes, pigs | `animal::land`, a way for each kind |
+| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, crocodile, alligator, cattle and buffaloes, pigs | `animal::land`, a way for each kind |
 | Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
 | Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
-| Hummingbird, insects, snakes, spiders, crocodile, alligator | their own code in Fauna |
+| Hummingbird, insects, snakes, spiders | their own code in Fauna |
 
 Next, one kind at a time: crocodile and alligator.
 
@@ -130,6 +130,7 @@ feet stays in Fauna (`Gait`), and so does the reach of the legs (`Walker`).
 | Horse, strides a second at 4.4, 9 and 17 m/s | 1.48, 2.02, 2.41 | within 9 % |
 | Horse, a foot stands at 9 and 17 m/s | 0.28, 0.20 | within 0.03 |
 | Hippo, strides a second when a foot stands 0.65 and 0.42 | 1.2, 2.2 | 1.2, 2.1 |
+| Crocodile and alligator at their fastest, a foot stands | 0.42, 0.49 | 0.42, 0.49 |
 | Lion, tiger, cougar, lynx, cheetah at a walk, stride in hip heights | 1.64 to 1.80 | within 10 % |
 | The same, a foot stands | 0.65 to 0.68 | within 0.06 |
 | Elephant, stride at any speed | 2.0 u^0.35 hip heights | within 7 % |
@@ -146,10 +147,13 @@ haunches, at a stop onto the front legs, while the head stays level.
 Sources: Maes and others 2008 (dogs), Bullimore and Burn 2006 and Witte and
 others 2006 (horses), Day and Jayne 2007 (cats), Hutchinson and others 2006
 (elephants; no animal here goes by it yet), Hutchinson and Pringle 2024 (hippos,
-which trot even when they walk), Heglund and Taylor 1988 (mouse to horse; hare
+which trot even when they walk), Hutchinson and others 2019 (crocodiles and
+alligators), Heglund and Taylor 1988 (mouse to horse; hare
 and squirrel by the same rule). Guesses: how
 far each back bends and tips, and all of the deer beyond the rule for its size;
-how much longer than a dog's a cat's strides are beyond a walk; the bear's longer stance.
+how much longer than a dog's a cat's strides are beyond a walk; the bear's longer stance;
+the slow walk of the crocodile and the alligator. Their fast strides are a third
+shorter than measured, because the legs of the model reach no farther.
 
 A new animal: write it a `Way` here and name it in Fauna's `ways.rs`. Until then
 it goes by the `duty` and `stride` of its `Gait`, as before. Look at it with
@@ -296,6 +300,24 @@ and one that is afraid or wants to run is up about three times as fast.
 
 Sources and all guesses are at the top of `rest.rs`. Look at it with
 `fauna_stills OUT.png horse rise 8`.
+
+## Grazing (`animal::graze`)
+
+`Head::Graze` crops: a bite, a pluck to tear it off, the next tuft beside it, and
+after some bites a step on. Then `Walker::moves_on()` is true: give it a slow
+`speed` until it is not. `Head::Ground` still only holds the lips down, to drink.
+
+| Measured | There | Here |
+| --- | --- | --- |
+| Cattle, bites a minute | 47 to 69 | 62 |
+| Horses, bites a minute | 39.5 | 39.5 |
+| Cows leave a spot after one, two, three bites | 20, 19, 15 % | 20, 16, 13 % |
+| Mares leave after one bite | 24 % | 24 % |
+| Moves to the next spot that are one step | 89 % | 89 % |
+
+Deer graze as cattle do, which is a guess, as are the pluck and how far the head
+goes aside. Sheep and goats bite three to four times as fast as cattle (Mulvenna
+and others 2018) and need a `Grazes` of their own when they come.
 
 ## Soft arms (`animal::arms`)
 
