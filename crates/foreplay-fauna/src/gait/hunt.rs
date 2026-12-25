@@ -135,6 +135,11 @@ pub(super) struct Fall {
 pub(super) struct Writhes {
     /// The bends of its neck and the turn to the side, as in `Walker::neck`.
     pub neck: [f32; 4],
+    /// What each of the three turns aside besides: the neck kinks, and the head beats back
+    /// at the face of the one that bites.
+    pub kink: [f32; 3],
+    /// Neck and nape twist along their length.
+    pub twist: f32,
     /// The head rolls about its nose.
     pub roll: f32,
     /// Its trunk: nose down, over to its left, bent to its left, back rounded.
@@ -349,24 +354,33 @@ impl Walker {
         let (one, two) = ((5.6 * t).sin(), (8.7 * t + 0.7).sin());
         let slow = (2.3 * t + 0.6).sin();
         let k = f.fury;
+        // It yanks: quick one way, slower back.
+        let yank = |x: f32| (x + 0.55 * x.sin()).sin();
+        let (beats, whips) = (yank(6.6 * t - 0.4), yank(5.0 * t + 0.9));
         let up = Writhes {
-            neck: [-0.18 + 0.24 * two, 0.18 * one, 0.10 - 0.34 * two, away * (0.60 + 0.62 * one + 0.25 * two)].map(|x| x * k),
-            roll: away * (0.10 + 0.48 * (5.6 * t + 1.1).sin()) * k,
-            pitch: 0.13 * (6.4 * t + 2.6).sin() * k,
+            neck: [-0.16 + 0.34 * beats, 0.12 + 0.34 * one, 0.10 - 0.46 * beats, away * (0.60 + 0.62 * one + 0.25 * two)].map(|x| x * k),
+            kink: [0.22 + 0.22 * beats, -0.10 - 0.42 * beats, -0.25 - 0.50 * beats].map(|x| away * x * k),
+            twist: away * 0.40 * whips * k,
+            roll: away * (0.10 + 0.52 * (5.6 * t + 1.1).sin()) * k,
+            pitch: 0.16 * (6.4 * t + 2.6).sin() * k,
             lean: -away * (0.05 + 0.13 * slow + 0.05 * one) * k,
-            curl: away * (0.12 + 0.30 * slow) * k,
-            arch: 0.12 * (6.4 * t).sin() * k,
+            curl: away * (0.12 + 0.50 * whips) * k,
+            arch: 0.21 * yank(6.4 * t) * k,
             fury: k,
         };
         // On the ground the neck arches back and whips forward and the trunk heaves.
         let (three, four) = ((7.4 * t).sin(), (4.3 * t + 0.9).sin());
+        // A small one is pressed to the ground.
+        let free = (self.plan.hip / 0.6).clamp(0.35, 1.0) * k;
         let lies = Writhes {
-            neck: [0.48 * three - 0.22, 0.34 * four, 0.30 * two - 0.30 * three, 0.0].map(|x| x * k),
+            neck: [0.55 * three - 0.24, 0.45 * four, 0.32 * two - 0.42 * three, 0.0].map(|x| x * k),
+            kink: [0.10 + 0.25 * beats, -0.10 - 0.42 * beats, -0.15 - 0.50 * beats].map(|x| away * x * k),
+            twist: away * 0.45 * whips * k,
             roll: 0.55 * (7.4 * t + 1.2).sin() * k,
             pitch: 0.0,
-            lean: -away * (0.16 + 0.12 * slow + 0.08 * one) * k,
-            curl: 0.22 * slow * k,
-            arch: 0.14 * one * k,
+            lean: -away * (0.16 + 0.12 * slow + 0.08 * one) * free,
+            curl: 0.42 * whips * free,
+            arch: 0.24 * yank(5.6 * t) * free,
             fury: k,
         };
         [up, lies]
@@ -377,6 +391,8 @@ impl Walker {
         let mix = |a: f32, b: f32| a + (b - a) * part;
         Writhes {
             neck: std::array::from_fn(|i| mix(a.neck[i], b.neck[i])),
+            kink: std::array::from_fn(|i| mix(a.kink[i], b.kink[i])),
+            twist: mix(a.twist, b.twist),
             roll: mix(a.roll, b.roll),
             pitch: mix(a.pitch, b.pitch),
             lean: mix(a.lean, b.lean),
@@ -594,7 +610,8 @@ impl Walker {
         let [up, w] = self.both();
         let mut to = [0.6 * easy[0] + w.neck[0], 0.6 * easy[1] + w.neck[1], 0.6 * easy[2] + w.neck[2], 0.0];
         let (mut lo, mut hi) = (-0.9f32, 1.1f32);
-        let least = 0.10 * self.plan.hip;
+        // Its neck follows late, so one that thrashes keeps further off.
+        let least = (0.10 + 0.08 * w.fury) * self.plan.hip;
         for _ in 0..12 {
             let r = 0.5 * (lo + hi);
             to[3] = r * fall.side;
@@ -611,6 +628,34 @@ impl Walker {
             *o += (t - *o) * part;
         }
         out
+    }
+
+    /// The ground stops a head that is beaten down on it.
+    pub(super) fn bears(&mut self, ground: &impl Fn(Vec2) -> f32) {
+        let Some(fall) = self.fall.filter(|f| f.falls && f.fury > 0.0 && f.over[0] > 0.8) else { return };
+        // Its muzzle or its brow, whichever is lower.
+        let low = |it: &Self, n: [f32; 4]| {
+            let mut pose = vec![(Quat::IDENTITY, Vec3::ZERO); it.plan.bones.len()];
+            it.trunk(&mut pose);
+            it.head(&mut pose, n);
+            let (turn, start) = pose[bone::HEAD];
+            let b = it.plan.bones[bone::HEAD];
+            [it.plan.mouth, b.tail, b.head].map(|p| start + turn * (p - b.head)).into_iter().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(start)
+        };
+        for _ in 0..3 {
+            let n = self.neck.map(|n| n.0);
+            let m = low(self, n);
+            let deep = ground(vec2(m.x, m.z)) + 0.02 * self.plan.hip - m.y;
+            if deep <= 0.0 {
+                return;
+            }
+            let mut up = n;
+            up[3] -= 0.05 * fall.side;
+            let gain = (low(self, up).y - m.y) / 0.05;
+            let turn = (deep / gain.max(0.2 * self.plan.hip)).min(0.05);
+            self.neck[3].0 -= turn * fall.side;
+            self.neck[3].1 *= 0.5;
+        }
     }
 
     /// It hangs on by paws and teeth, its hind feet under it on the ground.
@@ -717,7 +762,7 @@ impl Walker {
             let long: f32 = [leg.upper, leg.lower, leg.cannon].iter().map(|&k| b[k].head.distance(b[k].tail)).sum();
             let f = self.feet[i].toe;
             let out = (behind - f).with_y(0.0).length();
-            sits.min(b[leg.foot].head.y + ((0.95 * long).powi(2) - out * out).max(0.0).sqrt()).max(0.68 * hip.y)
+            sits.min(b[leg.foot].head.y + ((0.95 * long).powi(2) - out * out).max(0.0).sqrt()).max(0.78 * hip.y)
         });
         let rise = ((shoulder.y - floor - sits) / long).clamp(-0.45, 0.88).asin();
         let tilt = -(rise - ((sh.y - hip.y) / long).atan());
@@ -736,7 +781,7 @@ impl Walker {
         grip.speed[0] += ((goal - spot) * w * w - (grip.speed[0] - grip.drift) * 2.0 * w) * dt;
         let mut spot = spot + grip.speed[0] * dt;
         // It comes down on its haunches, not through the ground.
-        let low = floor + 0.66 * hip.y - (spot.y + (turned * (hip - mid)).y + mid.y);
+        let low = floor + 0.76 * hip.y - (spot.y + (turned * (hip - mid)).y + mid.y);
         if low > 0.0 {
             spot.y += low;
             grip.speed[0].y = grip.speed[0].y.max(0.0);

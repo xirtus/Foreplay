@@ -873,6 +873,7 @@ impl Walker {
             *v += a * dt;
             *x += *v * dt;
         }
+        self.bears(ground);
     }
 
     /// How far the neck has to go for the mouth to be at the ground.
@@ -1212,9 +1213,14 @@ impl Walker {
         let nod = 0.045 * walk * (TAU * (2.0 * self.phase - 0.35)).cos()
             + 0.10 * run * (TAU * (self.phase - 0.20)).cos();
         let bend = |down: f32, side: f32| Quat::from_rotation_y(side) * Quat::from_rotation_x(down);
-        self.joint(pose, bone::NECK, bend(n[0] + nod, n[3] * 0.34));
-        self.joint(pose, bone::NAPE, bend(n[1], n[3] * 0.30));
-        self.joint(pose, bone::HEAD, bend(n[2] - nod, n[3] * 0.36) * Quat::from_rotation_z(self.cocked + self.writhes().roll));
+        let w = self.writhes();
+        let twist = |k: usize| {
+            let b = self.plan.bones[k];
+            Quat::from_axis_angle((b.tail - b.head).normalize_or(Vec3::Z), w.twist)
+        };
+        self.joint(pose, bone::NECK, bend(n[0] + nod, n[3] * 0.34 + w.kink[0]) * twist(bone::NECK));
+        self.joint(pose, bone::NAPE, bend(n[1], n[3] * 0.30 + w.kink[1]) * twist(bone::NAPE));
+        self.joint(pose, bone::HEAD, bend(n[2] - nod, n[3] * 0.36 + w.kink[2]) * Quat::from_rotation_z(self.cocked + w.roll));
     }
 
     /// The animal as it is now. See [`crate::Body::posed`].

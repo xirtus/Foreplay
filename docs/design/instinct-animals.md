@@ -396,7 +396,8 @@ if a.holds() && !had { b.grabbed(a.at, a_mass * speed / (a_mass + b_mass)); }
 - Down, `upper()` says which side is up. Go for the throat from there. `fights(1.0 .. 0.0)`
   is how hard it still kicks.
 - One that is grabbed fights: it tears its neck away from the side the teeth are on, whips
-  its head about, bolts and whirls round with the hunter on its back. `grabbed` tells at
+  its head about, kinks it back at the face of the one that bites, wrings its spine, bolts
+  and whirls round with the hunter on its back. `grabbed` tells at
   once whether it will fall, but its feet hold it for a while first (a deer 1.1 s, a hare
   not at all): wait for `fallen()` before you take the throat. Down, it throws its head up,
   arches its back and pushes itself round, in bouts, as hard as `fights` says. One that
