@@ -25,6 +25,7 @@ mod dolphin_inside;
 mod down;
 mod eye;
 mod flamingo;
+mod floor;
 mod flamingo_inside;
 mod garibaldi;
 mod garibaldi_inside;
@@ -1492,6 +1493,12 @@ fn beast_of(what: &str) -> Option<Plan> {
         "horse" => Plan::horse(3),
         "zebra" => Plan::zebra(3),
         "deer" => Plan::deer(3),
+        "hare" => Plan::hare(3, 0.0),
+        "squirrel" => Plan::squirrel(3),
+        "elk" => Plan::elk(3),
+        "elkcow" => Plan::elk_cow(3),
+        "snowhare" => Plan::hare(3, 1.0),
+        "moulthare" => Plan::hare(3, 0.5),
         _ => return None,
     })
 }
@@ -1529,6 +1536,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "bare" => (0.006, 0),
         "head" | "like" => (0.0024, 3_200_000),
         _ if close => (0.0024, 1_800_000),
+        // Small enough for the fingers of a squirrel.
+        _ if what == "squirrel" => (0.0026, 2_400_000),
         _ => (0.005, 2_400_000),
     };
     // `DRAFT=1` for a quick look: a third of the hairs.
@@ -1544,13 +1553,23 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         -9.0
     };
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, &mut Rng(3));
+    // The brown hare has the forest floor under it, not snow.
+    let summer = ["hare", "squirrel", "elk"].iter().any(|n| what.starts_with(n));
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
     println!(
         "{} triangles, {:.1} s",
         beast.tris.len(),
         start.elapsed().as_secs_f32()
     );
     let at = beast.body;
+    // A hare is looked at from as near as it is small.
+    let far = match plan.name {
+        "snowshoe hare" => 0.235,
+        "red squirrel" => 0.138,
+        "bull elk" => 2.45,
+        "cow elk" => 1.75,
+        _ => 1.0,
+    };
     let level = (beast.ahead * vec3(1.0, 0.0, 1.0)).normalize();
     let left = Vec3::Y.cross(level);
     let (eye, to, view, open) = match view {
@@ -1569,11 +1588,25 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.36,
             0.010 * k,
         ),
+        // Room for the antlers.
+        _ if plan.name == "bull elk" => (
+            at + vec3(2.9, -0.08, 1.75) * far,
+            at + vec3(0.0, 0.06, 0.15) * far,
+            0.41,
+            0.012 * far,
+        ),
+        // Room for the tail.
+        _ if plan.name == "red squirrel" => (
+            at + vec3(2.9, 0.20, 1.85) * far,
+            at + vec3(0.0, 0.06, 0.17) * far,
+            0.41,
+            0.020 * far,
+        ),
         _ => (
             at + vec3(2.9, -0.06, 1.95) * far,
             at + vec3(0.0, -0.20, 0.27) * far,
             0.41,
-            0.020,
+            0.020 * far,
         ),
     };
     let sky = |d: Vec3| {
@@ -1581,15 +1614,18 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let c = vec3(0.60, 0.66, 0.74).lerp(vec3(0.30, 0.42, 0.62), 1.0 - (-2.5 * up).exp());
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
-    let dry = beast::savanna(plan.name);
-    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if dry {
-        Box::new(dry_trees((to - eye).normalize()))
+    let ahead = (to - eye).normalize();
+    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if beast::savanna(plan.name) {
+        Box::new(dry_trees(ahead))
+    } else if summer {
+        Box::new(mist(ahead))
     } else {
-        Box::new(snowed((to - eye).normalize()))
+        Box::new(snowed(ahead))
     };
     let backdrop = |d: Vec3| backdrop(d);
+    // Lower without snow to light it from below.
     let sun = (
-        vec3(0.60, 0.52, 0.75),
+        if summer { vec3(0.78, 0.36, 0.66) } else { vec3(0.60, 0.52, 0.75) },
         vec3(3.5, 3.0, 2.35) * PI * 0.55,
         0.03,
     );
@@ -1601,7 +1637,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         to,
         view,
         open,
-        focus: (to - eye).length() - if close { 0.10 * k } else { 0.18 },
+        focus: (to - eye).length() - if close { 0.10 * k } else { 0.18 * far },
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
