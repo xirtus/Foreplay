@@ -57,6 +57,17 @@ fn cut(t: &Tri, y: f32) -> Option<[Vec2; 2]> {
     (n == 2).then_some([ends[0], ends[1]])
 }
 
+/// Whether the line from `from` along all of `way` goes through a triangle.
+fn crosses(t: &Tri, from: Vec3, way: Vec3) -> bool {
+    let (a, b) = (t[1] - t[0], t[2] - t[0]);
+    let n = way.cross(b);
+    let det = a.dot(n);
+    let off = from - t[0];
+    let (u, m) = (off.dot(n) / det, off.cross(a));
+    let (v, k) = (way.dot(m) / det, b.dot(m) / det);
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&k)
+}
+
 pub struct Walls<'a> {
     protos: &'a [ScatterPrototype],
     instances: &'a [ScatterInstance],
@@ -167,6 +178,13 @@ impl<'a> Walls<'a> {
         (!here().any(|h| h.1 < 0.0 && h.0 > y - 0.25 && h.0 < y + 1.2)).then_some((y, grows))
     }
 
+    /// Whether nothing stands between two places.
+    pub fn clear(&self, from: Vec3, to: Vec3) -> bool {
+        let way = to - from;
+        let steps = (way.xz().length() * 2.0).ceil().max(1.0) as usize;
+        (0..=steps).map(|k| from + way * (k as f32 / steps as f32)).all(|p| !self.around(p.xz(), 0.5).any(|t| crosses(t, from, way)))
+    }
+
     /// The highest thing to stand on that feet at height `feet` can step onto.
     pub fn floor(&self, p: Vec2, feet: f32) -> Option<f32> {
         self.at(cell(p)).iter().map(|f| &f.0).filter(|t| level(t) > 0.6).filter_map(|t| over(t, p)).filter(|y| *y <= feet + STEP).reduce(f32::max)
@@ -241,6 +259,9 @@ mod tests {
         assert_eq!(w.stopped(free, 0.0), free);
         assert_eq!(w.floor(Vec2::new(12.0, 22.5), 3.2), Some(3.0));
         assert_eq!(w.floor(Vec2::new(12.0, 22.5), 0.0), None);
+        let (out, inside) = (Vec3::new(12.1, 1.5, 17.0), Vec3::new(12.3, 1.6, 22.0));
+        assert!(!w.clear(out, inside) && !w.clear(inside, out));
+        assert!(w.clear(out, Vec3::new(15.0, 1.5, 19.0)) && w.clear(out, out + Vec3::Y * 9.0));
     }
 
     #[test]

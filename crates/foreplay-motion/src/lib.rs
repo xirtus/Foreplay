@@ -62,6 +62,7 @@
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
+//! * [`surf`]: onto a surfboard and up on the feet.
 //! * [`animal`]: every other body, each kind with numbers of its own: dolphins,
 //!   whales and sharks that earn their speed with every beat of the tail.
 //! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
@@ -115,6 +116,7 @@ pub mod runout;
 pub mod runtime;
 pub mod skeleton;
 pub mod speech;
+pub mod surf;
 pub mod swim;
 pub mod using;
 

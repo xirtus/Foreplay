@@ -304,27 +304,50 @@ impl Ready {
         }
     }
 
+    /// Lays each garment a little closer where another hangs over it, up to `by` metres and none
+    /// at that one's hem, so that trousers stay inside a shirt when somebody sits down. After
+    /// [`Self::sew_on`].
+    pub fn lay_layers(&mut self, by: f32) {
+        for i in 0..self.cloths.len() {
+            let (c, over) = self.cloths[i..].split_first_mut().expect("one at least");
+            for (p, n) in c.rest.iter_mut().zip(&c.rest_normals) {
+                let deep = over
+                    .iter()
+                    .flat_map(|o| o.fitted.iter().zip(&o.outs).zip(&o.hem))
+                    .filter(|((k, out), _)| (**k - *p).length_squared() < 0.05 * 0.05 && (**k - *p).dot(**out) > -0.01 && out.dot(*n) > 0.3)
+                    .map(|(_, h)| *h)
+                    .fold(0.0, f32::max);
+                *p -= *n * (by * ((deep - 0.004) / 0.04).clamp(0.0, 1.0));
+            }
+        }
+    }
+
     /// Skin that is well under the clothes and need not be drawn, per point.
     #[must_use]
     pub fn covers(&self, person: &Person, fitted_skin: &[[f32; 3]]) -> Vec<bool> {
+        self.lies_under(person, fitted_skin, 0.042, 0.002).iter().map(|h| *h >= 0.055).collect()
+    }
+
+    /// How far in from the nearest hem cloth lies over each point of the skin, metres; 0 only
+    /// where none does. Cloth counts when it is within `near` and no more than `inside` the skin.
+    #[must_use]
+    pub fn lies_under(&self, person: &Person, fitted_skin: &[[f32; 3]], near: f32, inside: f32) -> Vec<f32> {
         let at: Vec<Vec3> = fitted_skin.iter().map(|p| Vec3::from(*p)).collect();
-        let mut hidden = vec![false; at.len()];
+        let mut deep = vec![0.0f32; at.len()];
         for c in &self.cloths {
             for (i, (k, n)) in c.fitted.iter().zip(&c.outs).enumerate() {
-                if c.hem[i] < 0.055 {
-                    continue;
-                }
                 for (j, p) in at.iter().enumerate() {
                     let to = *k - *p;
                     // an arm that hangs beside a shirt is not under it
                     let same = || (0..4).any(|a| person.body.weights[j][a] > 0.3 && (0..4).any(|b| c.ride.shares[i][b] > 0.1 && c.ride.bones[i][b] == person.body.bones[j][a]));
-                    if !hidden[j] && to.length_squared() < 0.042 * 0.042 && to.dot(*n) > -0.002 && same() {
-                        hidden[j] = true;
+                    let h = c.hem[i].max(1e-4);
+                    if h > deep[j] && to.length_squared() < near * near && to.dot(*n) > -inside && same() {
+                        deep[j] = h;
                     }
                 }
             }
         }
-        hidden
+        deep
     }
 }
 
@@ -615,7 +638,7 @@ impl ReadyCloth {
 }
 
 /// Numbers, one after the other.
-trait Kept: Sized {
+pub(crate) trait Kept: Sized {
     fn put(&self, to: &mut Vec<u8>);
     fn get(from: &mut &[u8]) -> Option<Self>;
 }
@@ -630,7 +653,7 @@ macro_rules! kept_number {
         }
     })*};
 }
-kept_number!(u16, u32, f32);
+kept_number!(u8, u16, u32, f32);
 
 macro_rules! kept_struct {
     ($($t:ident { $($f:ident),* }),*) => {$(impl Kept for $t {
@@ -736,6 +759,33 @@ impl Rider {
     #[must_use]
     pub fn on(&self, mats: &[Affine]) -> Vec<Vec3> {
         (0..self.bones.len()).map(|i| (0..4).map(|k| apply(&mats[self.bones[i][k] as usize], self.from_bones[i][k]) * self.shares[i][k]).sum()).collect()
+    }
+}
+
+impl Rider {
+    /// These points of `o` after its own.
+    pub(crate) fn append(&mut self, o: &Self, which: &[u32]) {
+        for i in which.iter().map(|i| *i as usize) {
+            self.bones.push(o.bones[i]);
+            self.shares.push(o.shares[i]);
+            self.from_bones.push(o.from_bones[i]);
+        }
+    }
+
+    #[must_use]
+    pub fn points(&self) -> usize {
+        self.bones.len()
+    }
+
+    /// As long everywhere, and on no bone but the first `bones`.
+    pub(crate) fn whole(&self, bones: usize) -> bool {
+        self.shares.len() == self.bones.len() && self.from_bones.len() == self.bones.len() && self.bones.iter().flatten().all(|b| (*b as usize) < bones)
+    }
+}
+
+impl ReadyCloth {
+    pub(crate) fn rides_on(&self, bones: usize) -> bool {
+        self.ride.whole(bones)
     }
 }
 

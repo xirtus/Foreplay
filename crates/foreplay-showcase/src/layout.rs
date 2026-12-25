@@ -452,11 +452,73 @@ fn polyline_resample(pts: &[Vec2], step: f32, closed: bool) -> Vec<Vec2> {
     out
 }
 
+/// Rounds the corners of a road until it turns nowhere tighter than about `radius` metres. The
+/// rest of the line stays as it is.
+fn ease_corners(pts: &mut Vec<Vec3>, closed: bool, radius: f32) {
+    let flat = |a: Vec3, b: Vec3| Vec2::new(b.x - a.x, b.z - a.z);
+    pts.dedup_by(|b, a| flat(*a, *b).length() < 0.8);
+    if closed && pts.len() > 3 && flat(pts[0], pts[pts.len() - 1]).length() < 0.8 {
+        pts.pop();
+    }
+    for _ in 0..400 {
+        let n = pts.len();
+        let tight: Vec<bool> = (0..n)
+            .map(|i| {
+                if !closed && (i == 0 || i + 1 == n) {
+                    return false;
+                }
+                let (u, v) = (flat(pts[(i + n - 1) % n], pts[i]), flat(pts[i], pts[(i + 1) % n]));
+                u.angle_to(v).abs() * radius > 0.5 * (u.length() + v.length())
+            })
+            .collect();
+        if !tight.contains(&true) {
+            break;
+        }
+        let near = |i: usize| (0..5).any(|k| tight[(i + n + k - 2) % n]);
+        let mut next = Vec::with_capacity(n + 8);
+        for i in 0..n {
+            let (a, b) = (pts[(i + n - 1) % n], pts[(i + 1) % n]);
+            let fixed = !closed && (i == 0 || i + 1 == n);
+            next.push(if near(i) && !fixed { pts[i].lerp((a + b) * 0.5, 0.5) } else { pts[i] });
+            // short pieces can follow a curve
+            if near(i) && near((i + 1) % n) && (closed || i + 1 < n) && flat(pts[i], b).length() > 4.0 {
+                next.push((pts[i] + b) * 0.5);
+            }
+        }
+        *pts = next;
+    }
+}
+
 /// Distance from p to segment ab, and the parameter t.
 fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
     ((a + ab * t).distance(p), t)
+}
+
+/// The place on a road nearest to `p`: how far, and how high.
+fn nearest_on(line: &[Vec3], closed: bool, p: Vec2) -> (f32, f32) {
+    let n = line.len();
+    let mut best = (f32::MAX, 0.0);
+    for k in 0..if closed { n } else { n - 1 } {
+        let (a, b) = (line[k], line[(k + 1) % n]);
+        let (a2, b2) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
+        let (d, t) = seg_dist(p, a2, b2);
+        if d < best.0 {
+            best = (d, lerp(a.y, b.y, t));
+        }
+    }
+    best
+}
+
+/// How far from a road's edge a lane that opens into it begins to take its height (m).
+pub(crate) const MOUTH: f32 = 9.0;
+
+/// The height of the road next to `p`, and how much a lane that opens into it is drawn to that
+/// height there: wholly at the edge of the road, which is `half` wide each way.
+pub(crate) fn mouth_pull(road: &[Vec3], closed: bool, half: f32, p: Vec2) -> (f32, f32) {
+    let (d, y) = nearest_on(road, closed, p);
+    (y, 1.0 - smoothstep(0.0, MOUTH, d - half))
 }
 
 impl Layout {
@@ -629,23 +691,179 @@ impl Layout {
     fn carve_path(&mut self, pts: &[Vec3], half: f32, shoulder: f32, depth: f32, closed: bool) {
         let n = pts.len();
         let segs = if closed { n } else { n - 1 };
+        let r = half + shoulder;
+        // of all the pieces that reach a place only the nearest shapes it: its neighbours reach it
+        // too, with the heights of their own ends
+        let mut near: std::collections::HashMap<(usize, usize), (f32, f32)> = Default::default();
         for s in 0..segs {
-            let a = pts[s];
-            let b = pts[(s + 1) % n];
+            let (a, b) = (pts[s], pts[(s + 1) % n]);
             let (a2, b2) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
-            let r = half + shoulder;
-            let lo = a2.min(b2) - Vec2::splat(r);
-            let hi = a2.max(b2) + Vec2::splat(r);
-            self.edit(lo, hi, |old, p| {
-                let (d, t) = seg_dist(p, a2, b2);
-                if d > r {
-                    return old;
+            let (lo, hi) = (a2.min(b2) - Vec2::splat(r), a2.max(b2) + Vec2::splat(r));
+            let cell = |v: f32, ext: f32, n: usize| (((v + ext) / CELL).max(0.0) as usize).min(n - 1);
+            let g = &self.height;
+            for j in cell(lo.y, EXT_Z, g.nz)..=cell(hi.y + CELL, EXT_Z, g.nz) {
+                for i in cell(lo.x, EXT_X, g.nx)..=cell(hi.x + CELL, EXT_X, g.nx) {
+                    let (d, t) = seg_dist(g.world(i, j), a2, b2);
+                    let best = near.entry((i, j)).or_insert((f32::MAX, 0.0));
+                    if d <= r && d < best.0 {
+                        *best = (d, lerp(a.y, b.y, t) - depth);
+                    }
                 }
-                let target = lerp(a.y, b.y, t) - depth;
-                let k = 1.0 - smoothstep(half, r, d);
-                lerp(old, target, k)
-            });
+            }
         }
+        for ((i, j), (d, target)) in near {
+            if d <= r {
+                let k = self.height.idx(i, j);
+                self.height.data[k] = lerp(self.height.data[k], target, 1.0 - smoothstep(half, r, d));
+            }
+        }
+    }
+
+    /// A way from `from` down or up to `goal`, a road it joins at that road's own height and
+    /// square on: up or down no more than `climb` metres in ten, cut into the land or banked up on it as little as it can be, and
+    /// round what `closed` says. `None` if there is none.
+    fn find_way(&self, from: Vec3, goal: &[Vec3], climb: i32, closed: impl Fn(Vec2) -> bool) -> Option<Vec<Vec2>> {
+        const STEP: f32 = 5.0;
+        const REACH: i32 = 64;
+        const LEVELS: i32 = 80;
+        // sixteen ways to go from a place, each 10 to 14 m long
+        const GO: [(i32, i32); 16] = [(2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (-1, 2), (-2, 2), (-2, 1), (-2, 0), (-2, -1), (-2, -2), (-1, -2), (0, -2), (1, -2), (2, -2), (2, -1)];
+        const START: u8 = 255;
+        let start = Vec2::new(from.x, from.z);
+        let side = 2 * REACH + 1;
+        let place = |x: i32, z: i32| start + Vec2::new(x as f32, z as f32) * STEP;
+        let cell = |x: i32, z: i32| ((z + REACH) * side + x + REACH) as usize;
+        // the land, and the height of the goal where it is near
+        let mut land = vec![f32::NAN; (side * side) as usize];
+        let mut near = vec![(f32::MAX, 0.0f32, Vec2::ZERO); (side * side) as usize];
+        for z in -REACH..=REACH {
+            for x in -REACH..=REACH {
+                let p = place(x, z);
+                if !closed(p) || (x == 0 && z == 0) {
+                    land[cell(x, z)] = self.h(p.x, p.y);
+                }
+            }
+        }
+        for (k, g) in goal.iter().enumerate() {
+            let (a, b) = (goal[k.saturating_sub(1)], goal[(k + 1).min(goal.len() - 1)]);
+            let runs = Vec2::new(b.x - a.x, b.z - a.z).normalize_or_zero();
+            let c = (Vec2::new(g.x, g.z) - start) / STEP;
+            for z in (c.y - 3.0).ceil() as i32..=(c.y + 3.0).floor() as i32 {
+                for x in (c.x - 3.0).ceil() as i32..=(c.x + 3.0).floor() as i32 {
+                    if x.abs() <= REACH && z.abs() <= REACH {
+                        let d = place(x, z).distance(Vec2::new(g.x, g.z));
+                        let n = &mut near[cell(x, z)];
+                        if d < n.0 {
+                            *n = (d, g.y, runs);
+                        }
+                    }
+                }
+            }
+        }
+        let low = from.y - LEVELS as f32 * 0.75;
+        let level0 = (from.y - low).round() as i32;
+        let slot = |x: i32, z: i32, l: i32| cell(x, z) * LEVELS as usize + l as usize;
+        let mut cost = vec![f32::MAX; (side * side * LEVELS) as usize];
+        let mut came = vec![(START, 0i8); (side * side * LEVELS) as usize];
+        let mut heap = std::collections::BinaryHeap::new();
+        let at = slot(0, 0, level0);
+        cost[at] = 0.0;
+        heap.push((std::cmp::Reverse(0u32), 0i32, 0i32, level0));
+        while let Some((std::cmp::Reverse(so_far), x, z, l)) = heap.pop() {
+            let at = slot(x, z, l);
+            let here = cost[at];
+            if so_far > (here * 16.0) as u32 {
+                continue;
+            }
+            let (d, y, _) = near[cell(x, z)];
+            if d < 3.6 && (low + l as f32 - y).abs() <= 1.0 {
+                let mut line = vec![place(x, z)];
+                let (mut x, mut z, mut l) = (x, z, l);
+                loop {
+                    let (go, up) = came[slot(x, z, l)];
+                    if go == START {
+                        break;
+                    }
+                    (x, z, l) = (x - GO[go as usize].0, z - GO[go as usize].1, l - up as i32);
+                    line.push(place(x, z));
+                }
+                line.reverse();
+                return Some(line);
+            }
+            let before = came[at].0;
+            for (e, go) in GO.iter().enumerate() {
+                let turn = if before == START { 0 } else { (e as i32 - before as i32 + 8).rem_euclid(16) - 8 };
+                let (nx, nz) = (x + go.0, z + go.1);
+                if turn.abs() > 3 || nx.abs() > REACH || nz.abs() > REACH || land[cell(nx, nz)].is_nan() {
+                    continue;
+                }
+                let long = Vec2::new(go.0 as f32, go.1 as f32).length() * STEP;
+                let (d, meets, runs) = near[cell(nx, nz)];
+                if d < 11.0 && (Vec2::new(go.0 as f32, go.1 as f32) * STEP).dot(runs).abs() > 0.6 * long {
+                    continue;
+                }
+                for up in -climb..=climb {
+                    let nl = l + up;
+                    if !(0..LEVELS).contains(&nl) {
+                        continue;
+                    }
+                    let y = low + nl as f32;
+                    let moved = (y - land[cell(nx, nz)]).abs();
+                    if moved > 9.0 || (d < 11.0 && (y - meets).abs() > 1.6) {
+                        continue;
+                    }
+                    let next = here + long * (1.0 + 0.12 * moved * moved + 0.25 * (up * up) as f32 / climb as f32) + 1.5 * (turn * turn) as f32;
+                    let s = slot(nx, nz, nl);
+                    if next < cost[s] {
+                        cost[s] = next;
+                        came[s] = (e as u8, up as i8);
+                        heap.push((std::cmp::Reverse((next * 16.0) as u32), nx, nz, nl));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// [`Self::grade`] for a line that opens into the road `into` at the ends `meets` names, at that
+    /// road's own height.
+    fn grade_between(&self, pts2: &[Vec2], into: &[Vec3], meets: [bool; 2], max_grade: f32, min_y: f32) -> Vec<Vec3> {
+        let mut pts = self.grade(pts2, false, max_grade, min_y);
+        let n = pts.len();
+        let flat = |a: Vec3, b: Vec3| Vec2::new(a.x - b.x, a.z - b.z).length();
+        // on the other road's surface as far as that road is wide
+        let on = |p: &mut Vec3, end: Vec3| {
+            let near = flat(*p, end) < 6.5;
+            if near {
+                p.y = nearest_on(into, true, Vec2::new(p.x, p.z)).1;
+            }
+            near
+        };
+        let (mut first, mut last) = (1, n - 1);
+        if meets[0] {
+            let end = pts[0];
+            first = pts.iter_mut().map(|p| on(p, end)).take_while(|on| *on).count().clamp(1, n - 1);
+        }
+        if meets[1] {
+            let end = pts[n - 1];
+            last = n - pts.iter_mut().rev().map(|p| on(p, end)).take_while(|on| *on).count().clamp(1, n - 1);
+        }
+        for _ in 0..6 {
+            for i in first..last {
+                let d = flat(pts[i], pts[i - 1]) * max_grade;
+                pts[i].y = pts[i].y.clamp(pts[i - 1].y - d, pts[i - 1].y + d);
+            }
+            for i in (first..last).rev() {
+                let d = flat(pts[i], pts[i + 1]) * max_grade;
+                pts[i].y = pts[i].y.clamp(pts[i + 1].y - d, pts[i + 1].y + d);
+            }
+        }
+        // no edges where the grade changes
+        for _ in 0..8 {
+            let y: Vec<f32> = pts.iter().map(|p| p.y).collect();
+            (first..last).for_each(|i| pts[i].y = 0.25 * y[i - 1] + 0.5 * y[i] + 0.25 * y[i + 1]);
+        }
+        pts
     }
 
     fn paint_path(&mut self, pts: &[Vec3], half: f32, feather: f32, channel: usize, closed: bool) {
@@ -1307,6 +1525,36 @@ impl Layout {
         });
     }
 
+    /// Where a lane opens into the road `into` it takes its height; no land may stand above it there.
+    fn clear_mouths(&mut self, into: &[Vec3]) {
+        let lanes: Vec<(Vec<Vec3>, f32)> = self.roads.iter().filter(|r| r.kind == RoadKind::Lane).map(|r| (r.pts.clone(), r.width * 0.5)).collect();
+        for (pts, half) in lanes {
+            for w in pts.windows(2) {
+                let (a, b) = (Vec2::new(w[0].x, w[0].z), Vec2::new(w[1].x, w[1].z));
+                if nearest_on(into, true, a).0 > MOUTH + 12.0 {
+                    continue;
+                }
+                let r = Vec2::splat(half + 4.5);
+                self.edit(a.min(b) - r, a.max(b) + r, |old, p| {
+                    let (d, t) = seg_dist(p, a, b);
+                    if d > r.x {
+                        return old;
+                    }
+                    let (y, k) = mouth_pull(into, true, 4.25, p);
+                    old.min(lerp(lerp(w[0].y, w[1].y, t), y, k) - 0.08)
+                });
+            }
+        }
+    }
+
+    /// A lane through `pts` with rounded corners, that ends on the road `into`.
+    fn lane_down(&self, pts: &[Vec2], into: &[Vec3], max_grade: f32) -> Vec<Vec3> {
+        let mut line: Vec<Vec3> = polyline_resample(pts, 5.0, false).iter().map(|p| Vec3::new(p.x, 0.0, p.y)).collect();
+        ease_corners(&mut line, false, 9.0);
+        let flat: Vec<Vec2> = line.iter().map(|p| Vec2::new(p.x, p.z)).collect();
+        self.grade_between(&flat, into, [false, true], max_grade, 1.0)
+    }
+
     fn build_roads(&mut self) {
         // --- Ring road ---------------------------------------------------
         // Walk the coast at a fixed inset; replace the east escarpment
@@ -1416,6 +1664,7 @@ impl Layout {
             let r = polyline_resample(&ring2, 6.0, true);
             ring_pts3 = self.grade(&r, true, 0.09, 1.2);
         }
+        ease_corners(&mut ring_pts3, true, 11.0);
         self.carve_path(&ring_pts3, 5.0, 9.0, 0.12, true);
         self.paint_path(&ring_pts3, 5.0, 2.5, 0, true);
         self.roads.push(Road { pts: ring_pts3, width: 8.5, kind: RoadKind::Asphalt, closed: true });
@@ -1423,6 +1672,12 @@ impl Layout {
         // --- Town roads: west gate down to the ring road, east gate to the lake.
         let town2 = Vec2::new(self.town.plaza.x, self.town.plaza.z);
         let ring = self.roads.last().unwrap().pts.clone();
+        let (town_r, lake) = (self.town.radius, Vec2::new(self.lake_center.x, self.lake_center.z));
+        // the town, the lake, the white village and the hill of the lookout are for others
+        let taken = move |p: Vec2| {
+            let l = (p - lake) / Vec2::new(98.0, 66.0);
+            p.distance(town2) < town_r + 9.0 || l.length() < 1.0 || (p.x > 150.0 && p.x < 276.0 && p.y > -90.0) || p.distance(Vec2::new(300.0, -190.0)) < 34.0
+        };
         let nearest_ring = |p: Vec2| -> Vec2 {
             ring.iter().map(|q| Vec2::new(q.x, q.z)).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).unwrap()
         };
@@ -1432,39 +1687,41 @@ impl Layout {
         let gate_e = gates.iter().max_by(|a, b| a.x.total_cmp(&b.x)).copied();
         if let Some(g) = gate_w {
             let g2 = Vec2::new(g.x, g.z);
-            let r = nearest_ring(g2 + (g2 - town2).normalize() * 40.0);
-            let ctrl = [g2, g2 + (g2 - town2).normalize() * 25.0, r];
-            let p = polyline_resample(&ctrl, 4.0, false);
-            let p3 = self.grade(&p, false, 0.12, 1.0);
+            // straight out of the gate, then down to the coast road as the land allows
+            let out = g2 + (g2 - town2).normalize() * 14.0;
+            let mut p = self.find_way(Vec3::new(out.x, self.h(g2.x, g2.y), out.y), &ring, 1, taken).unwrap_or_else(|| vec![out, nearest_ring(out)]);
+            p.insert(0, g2);
+            let end = p.len() - 1;
+            p[end] = nearest_ring(p[end]);
+            let p3 = self.lane_down(&p, &ring, 0.12);
             self.carve_path(&p3, 3.6, 6.0, 0.1, false);
             self.paint_path(&p3, 3.6, 2.0, 0, false);
             self.roads.push(Road { pts: p3, width: 6.5, kind: RoadKind::Lane, closed: false });
         }
         if let Some(g) = gate_s {
-            // a cobbled stair-lane hugging the cliff down to the lowland
+            // a steep cart track: under the wall to where the cliff is lowest, then down to the lowland
             let g2 = Vec2::new(g.x, g.z);
-            let r = nearest_ring(g2 + Vec2::new(-30.0, 120.0));
-            let ctrl = [g2, g2 + Vec2::new(-35.0, 18.0), g2 + Vec2::new(-80.0, 55.0), r];
-            let p = polyline_resample(&ctrl, 3.0, false);
-            let p3 = self.grade(&p, false, 0.2, 1.0);
+            let out = g2 + (g2 - town2).normalize() * 7.0;
+            let steep = |p: Vec2| p.distance(town2) < town_r + 4.5;
+            let mut p = self.find_way(Vec3::new(out.x, self.h(g2.x, g2.y), out.y), &ring, 2, steep).unwrap_or_else(|| vec![out, nearest_ring(out)]);
+            p.insert(0, g2);
+            let end = p.len() - 1;
+            p[end] = nearest_ring(p[end]);
+            let p3 = self.lane_down(&p, &ring, 0.22);
             self.carve_path(&p3, 1.6, 3.0, 0.05, false);
             self.paint_path(&p3, 1.7, 1.2, 2, false);
             self.roads.push(Road { pts: p3, width: 3.2, kind: RoadKind::Dirt, closed: false });
         }
         if let Some(g) = gate_e {
             let g2 = Vec2::new(g.x, g.z);
-            let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
-            let ctrl = [
-                g2,
-                Vec2::new(-150.0, -150.0),
-                lc + Vec2::new(-60.0, -75.0),
-                lc + Vec2::new(40.0, -90.0),
-                Vec2::new(170.0, -150.0),
-                Vec2::new(250.0, -110.0),
-                nearest_ring(Vec2::new(380.0, -95.0)),
-            ];
-            let p = polyline_resample(&ctrl, 5.0, false);
-            let p3 = self.grade(&p, false, 0.1, LAKE_LEVEL + 1.0);
+            let ctrl = [g2, Vec2::new(-150.0, -150.0), lake + Vec2::new(-60.0, -75.0), lake + Vec2::new(40.0, -90.0), Vec2::new(150.0, -166.0)];
+            let mut p = polyline_resample(&ctrl, 10.0, false);
+            let last = p[p.len() - 1];
+            let mut on = self.find_way(Vec3::new(last.x, self.h(last.x, last.y), last.y), &ring, 1, taken).unwrap_or_else(|| vec![last, nearest_ring(last)]);
+            let end = on.len() - 1;
+            on[end] = nearest_ring(on[end]);
+            p.extend(on.into_iter().skip(1));
+            let p3 = self.lane_down(&p, &ring, 0.1);
             self.carve_path(&p3, 3.6, 7.0, 0.1, false);
             self.paint_path(&p3, 3.6, 2.0, 0, false);
             self.roads.push(Road { pts: p3, width: 6.5, kind: RoadKind::Lane, closed: false });
@@ -1474,7 +1731,7 @@ impl Layout {
         let bay = Vec2::new(self.harbor.bay_center.x, self.harbor.bay_center.z);
         let r = nearest_ring(hp + (hp - bay).normalize() * 70.0);
         let p = polyline_resample(&[r, hp + (hp - bay).normalize() * 20.0, hp], 4.0, false);
-        let p3 = self.grade(&p, false, 0.08, 1.5);
+        let p3 = self.grade_between(&p, &ring, [true, false], 0.12, 1.5);
         self.carve_path(&p3, 3.4, 5.0, 0.1, false);
         self.paint_path(&p3, 3.4, 2.0, 0, false);
         self.roads.push(Road { pts: p3, width: 6.5, kind: RoadKind::Lane, closed: false });
@@ -1484,10 +1741,13 @@ impl Layout {
         let start = nearest_ring(Vec2::new(-60.0, 330.0));
         let ctrl = [start, Vec2::new(-70.0, 250.0), Vec2::new(-60.0, 160.0), Vec2::new(-62.0, 90.0), bd];
         let p = polyline_resample(&ctrl, 4.0, false);
-        let p3 = self.grade(&p, false, 0.08, 1.5);
+        let p3 = self.grade_between(&p, &ring, [true, false], 0.08, 1.5);
         self.carve_path(&p3, 3.2, 6.0, 0.1, false);
+        // the lanes' banks must not lie on the coast road
+        self.carve_path(&ring, 5.0, 1.5, 0.12, true);
         self.paint_path(&p3, 3.2, 2.0, 0, false);
         self.roads.push(Road { pts: p3, width: 6.0, kind: RoadKind::Lane, closed: false });
+        self.clear_mouths(&ring);
 
         // Dirt paths: lakeshore loop, lookout trail, surf path.
         let lc = Vec2::new(self.lake_center.x, self.lake_center.z);

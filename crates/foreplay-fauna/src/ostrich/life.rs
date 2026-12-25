@@ -3,10 +3,8 @@
 //!
 //! What it goes by: the thigh hardly swings and stays hidden in the plumes, so
 //! the hock does what a knee seems to do. The longer the stride the faster it
-//! goes, and the shorter a foot is on the ground: two thirds of a double step
-//! at a walk, less than a third at a run (after Rubenson and others, 2004, and
-//! Jindrich and others, 2007; the numbers here are drawn through theirs by
-//! eye). Trunk and head stay nearly still over the legs, and in a sharp turn
+//! goes, and the shorter a foot is on the ground: Instinct says how long and
+//! how short ([`OSTRICH`]). Trunk and head stay nearly still over the legs, and in a sharp turn
 //! it leans in and opens its wings.
 
 use super::body::{BENDS, LEGS, NAPE, SKULL, TRUNK, joints};
@@ -14,9 +12,9 @@ use super::{BROW, LEG};
 use crate::coat::smooth;
 use crate::seabird_life::{ahead, leg, soft, turned};
 use crate::shape::luck;
-use crate::wing::level;
 use crate::{Effort, Pose};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_motion::animal::steps::OSTRICH;
 use std::f32::consts::{PI, TAU};
 
 /// Metres a second at a walk, and the best it can.
@@ -81,26 +79,6 @@ pub struct Strider {
     rest: Vec<Vec3>,
     /// How far its neck has to bend for the bill to touch flat ground.
     dip: f32,
-}
-
-/// How long a double step is at that speed, in metres.
-fn stride(speed: f32) -> f32 {
-    1.25 * speed.max(0.35).powf(0.50)
-}
-
-/// How much of a double step one foot is on the ground.
-fn duty(speed: f32) -> f32 {
-    level(
-        &[
-            [0.4, 0.70],
-            [1.3, 0.63],
-            [2.6, 0.50],
-            [5.0, 0.38],
-            [10.0, 0.25],
-            [16.0, 0.22],
-        ],
-        speed,
-    )
 }
 
 impl Strider {
@@ -240,7 +218,7 @@ impl Strider {
 
     fn walk(&mut self, dt: f32, ground: &impl Fn(Vec3) -> f32) {
         let brisk = self.speed.max(0.45 * self.turning.abs());
-        let (long, duty) = (stride(brisk), duty(brisk));
+        let (long, duty) = (OSTRICH.stride(brisk), OSTRICH.stands(brisk));
         let lifted = self.feet.iter().any(|f| !f.down);
         let rate = if brisk > 0.06 {
             brisk.max(0.35) / long
@@ -317,7 +295,7 @@ impl Strider {
         let rest = &self.rest;
         let beat = self.phase * TAU;
         let brisk = self.speed.max(0.45 * self.turning.abs());
-        let duty = duty(brisk);
+        let duty = OSTRICH.stands(brisk);
         let run = smooth(2.0, 5.5, self.speed) * self.go;
         let walk = self.go * (1.0 - run);
         // Highest over the standing leg at a walk, lowest at a run.
@@ -329,7 +307,7 @@ impl Strider {
         let breath = 0.005 * (self.time * 1.4).sin();
         let dip = self.graze * self.dip;
         let trunk = round
-            * Quat::from_rotation_z(-self.bank - 0.030 * walk * mid.cos())
+            * Quat::from_rotation_z(-self.bank - OSTRICH.rocks * walk * mid.cos())
             * Quat::from_rotation_x(
                 -0.7 * self.slope
                     + 0.05 * run

@@ -77,7 +77,7 @@ fn rain_stands_in_low_places_and_makes_them_slippery() {
 
 #[test]
 fn the_shader_is_valid_and_agrees_on_sizes() {
-    let src = [
+    let stills = [
         foreplay_wetness::WET_LOOK_WGSL,
         foreplay_soil::PIECE_LOOK_WGSL,
         crate::ROAD_STONE_WGSL,
@@ -86,13 +86,20 @@ fn the_shader_is_valid_and_agrees_on_sizes() {
         crate::ROAD_LAND_WGSL,
     ]
     .join("\n");
-    let module = match naga::front::wgsl::parse_str(&src) {
+    let live = [foreplay_quarry::ROCK_LOOK_WGSL, crate::ROAD_LIVE_WGSL].join("\n");
+    for src in [stills, live] {
+        valid(&src);
+    }
+}
+
+fn valid(src: &str) {
+    let module = match naga::front::wgsl::parse_str(src) {
         Ok(m) => m,
-        Err(e) => panic!("{}", e.emit_to_string(&src)),
+        Err(e) => panic!("{}", e.emit_to_string(src)),
     };
     let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
     if let Err(e) = v.validate(&module) {
-        panic!("{}", e.emit_to_string(&src));
+        panic!("{}", e.emit_to_string(src));
     }
 }
 

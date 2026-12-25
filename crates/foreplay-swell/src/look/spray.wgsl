@@ -17,7 +17,8 @@ const WIND = vec3<f32>(1.0, 0.6, -7.5); // off the land, against the wave
     let kind = id % 8u; // 0 to 3 torn off the crest, 4 5 6 thrown up where the lip lands, 7 the rails
     let t = f.eye.w;
     let beat = f.sheet.z;
-    let mist = step(0.55, r[4]);
+    // a rail throws drops and sheets, with little mist: its puffs all start in one place and would close to a white wall
+    let mist = step(select(0.55, 0.95, kind == 7u), r[4]);
     var life = mix(0.9, 1.5, r[1]) * mix(1.0, 1.25, mist);
     let clock = t / life + r[0];
     let turn = u32(floor(clock)) * 97u + id;
@@ -59,7 +60,7 @@ const WIND = vec3<f32>(1.0, 0.6, -7.5); // off the land, against the wave
         let since = t - b.w;
         strength = a.w * step(since, 1.1);
         p = a.xyz; vel = b.xyz * mix(0.45, 1.0, q.y) + vec3(q.z - 0.5, q.y - 0.4, hash1(turn + 14u) - 0.5) * 1.7;
-        return drop(k, p, vel, since, 1.1, mist, strength, r[2], r[5], 3.6);
+        return drop(k, p, vel, since, 1.1, mist, strength, r[2], r[5], 2.4);
     }
     // the world walks with the crest; drops that left it do not
     return drop(k, p, vel, old, life, mist, strength, r[2], r[5], 1.0);

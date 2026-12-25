@@ -24,11 +24,14 @@ others. The originals are not touched by it.
 | Bottlenose dolphin, orca, sperm whale, blue whale and calf | `animal::water` |
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
-| Bat ray, turtle, sea lion, otter, jellyfish, crabs | their own code in Fauna |
-| Deer, horse, bear, raccoon, mouse, wolf, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
-| Birds and insects | `foreplay_fauna::wing` and their own code |
+| Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
+| Otter, jellyfish, crabs | their own code in Fauna |
+| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, cattle and buffaloes, pigs | `animal::land`, a way for each kind |
+| Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
+| Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
+| Hummingbird, insects, snakes, spiders, crocodile, alligator | their own code in Fauna |
 
-Next, one kind at a time: birds, then the ray, the turtle and the sea lion.
+Next, one kind at a time: crocodile and alligator.
 
 ## Swimming (`animal::water`)
 
@@ -48,6 +51,11 @@ caught up, then the swing falls back to about a fifth of its length.
 | White shark, cruising beat | 0.4 Hz | 0.42 Hz |
 | White shark, fastest beat | 2.5 Hz | 2.6 Hz |
 | Blue whale, cruising beat | 0.18 Hz | 0.18 Hz |
+| Orca at sea, 1.4 m/s | 0.43 Hz | 0.43 Hz |
+| Sperm whale at 1.6 m/s | 0.20 Hz | 0.20 Hz |
+| Humpback at 2.6 m/s | 0.25 Hz, swing 2.6 m | 0.25 Hz, 2.5 m |
+| Whale shark, cruising | 0.13 to 0.15 Hz | 0.14 Hz |
+| Great hammerhead, lies on its side | 50° to 75°, up to 0.9 of the time | 62°, 0.9 |
 | Trout of 25 cm at 2 lengths/s | 3.5 Hz, swing 0.16 | 3.5 Hz, 0.15 |
 | Yellowfin tuna of 53 cm at 1 m/s | 3.2 Hz, swing 0.17 to 0.20 | 3.0 Hz, 0.17 |
 | Eel of 21 cm at 1.4 lengths/s | 3.1 Hz, swing 0.14 | 3.1 Hz, 0.14 |
@@ -57,7 +65,7 @@ caught up, then the swing falls back to about a fifth of its length.
 
 The sprint was measured on a Pacific white-sided dolphin of 2.1 m, ours is a
 bottlenose. The papers are named at the top of `water.rs`. Guesses:
-most of the sperm whale, the white shark's midline in a sprint, how
+a sperm whale in haste, the whale shark's midline, how long a hammerhead stays on one side, the white shark's midline in a sprint, how
 far a startled turn whips round.
 
 Dolphins kick and glide below their cruising speed, brake with their flippers,
@@ -83,7 +91,7 @@ the back arches in one round curve, the trunk rises and sinks. It never swims
 along a string: it wanders to both sides and up and down on its way, and lolls.
 The arch is all behind the chest, so the nose keeps its line. The test
 `a_kick_is_the_one_on_film` holds these numbers.
-The orca does the same more slowly; its numbers are a guess.
+The orca does the same as often as it was tagged at sea; how it kicks is a guess.
 
 ### Play
 
@@ -118,6 +126,10 @@ feet stays in Fauna (`Gait`), and so does the reach of the legs (`Walker`).
 | Horse, strides a second at 4.4, 9 and 17 m/s | 1.48, 2.02, 2.41 | within 9 % |
 | Horse, a foot stands at 9 and 17 m/s | 0.28, 0.20 | within 0.03 |
 | Hippo, strides a second when a foot stands 0.65 and 0.42 | 1.2, 2.2 | 1.2, 2.1 |
+| Lion, tiger, cougar, lynx, cheetah at a walk, stride in hip heights | 1.64 to 1.80 | within 10 % |
+| The same, a foot stands | 0.65 to 0.68 | within 0.06 |
+| Elephant, stride at any speed | 2.0 u^0.35 hip heights | within 7 % |
+| Elephant, a foot stands | 0.53 - 0.32 log u | within 0.02 |
 | Mouse to horse, strides at an easy trot | 3.35 M^-0.13 a second | within 15 % |
 
 Before this a stride was up to a quarter too long, so a run looked like slow
@@ -128,14 +140,116 @@ where the body will be along the curve. At a start the weight goes back on the
 haunches, at a stop onto the front legs, while the head stays level.
 
 Sources: Maes and others 2008 (dogs), Bullimore and Burn 2006 and Witte and
-others 2006 (horses), Hutchinson and Pringle 2024 (hippos, which trot even when
-they walk), Heglund and Taylor 1988 (mouse to horse). Guesses: how
+others 2006 (horses), Day and Jayne 2007 (cats), Hutchinson and others 2006
+(elephants; no animal here goes by it yet), Hutchinson and Pringle 2024 (hippos,
+which trot even when they walk), Heglund and Taylor 1988 (mouse to horse; hare
+and squirrel by the same rule). Guesses: how
 far each back bends and tips, and all of the deer beyond the rule for its size;
-the cat takes the dog's strides; the bear's longer stance.
+how much longer than a dog's a cat's strides are beyond a walk; the bear's longer stance.
 
 A new animal: write it a `Way` here and name it in Fauna's `ways.rs`. Until then
 it goes by the `duty` and `stride` of its `Gait`, as before. Look at it with
 `--example fauna_stills -- OUT.png wolf turn 8 top` (also `start`, `stop`, `spin`).
+
+## Wings, rims and flippers under water (`animal::fins`)
+
+Three kinds of stroke: `Wing` (manta, bat ray), a `Rim` that waves from front
+to rear (stingray), and an `Oar` (turtle, sea lion). Each stroke throws the
+body on and lifts it a little; between strokes it slows and sinks (`Ride`).
+
+| | Measured | Here |
+| --- | --- | --- |
+| Manta, beats a second at 1 body length/s | 0.41 | 0.41 |
+| Manta, way down of the wing | 0.43 of a beat | 0.43 |
+| River stingray, waves a second at 1.5 and 2.5 lengths/s | 2.5, 3.8 | within 12 % |
+| Stingray, rim from top to bottom | 0.13 of its width | 0.15 of its length |
+| Green turtle, one beat | 4.2 s | by its speed, 0.2 a second when grown |
+| Green turtle, twist of the flipper down and up | 72°, -28° | within 6° |
+| Sea lion, pulls a second on the way up from a dive | 0.42 | 0.42 |
+
+The papers are at the top of `fins.rs`. Guesses: the bat ray's beat, which
+nobody has counted (it lies between cownose ray and manta), how often each
+kind glides, and the path of the sea lion's flipper, from pictures.
+
+A new ray: give its `batray::Kind` a `goes`, `Goes::Wings(&fins::…)` or
+`Goes::Rim(&fins::…, rows)` with nine places along its rim. The test
+`nothing_jerks` in Fauna sends one round corners, in a hurry and to a halt.
+
+## Wings (`animal::air`)
+
+A `Way` says how often a bird beats and by how much its beats differ, which
+`Film` its joints follow, and how hard each beat shakes its trunk. At its
+hardest (`strain`: slow flight, a climb, a landing, a gust that lets it sink) it
+beats faster and wider. `Flight` in Fauna's `wing.rs` decides when it beats and
+where it goes, and draws the wing in to fall or sit.
+
+A `Film` is one beat of a real bird: how far arm and hand point up and back and
+how far the wrist is from the shoulder, each as a mean and two or three waves.
+
+| Film | From | Used for |
+| --- | --- | --- |
+| Pelican | a Dalmatian pelican in slow motion, both wings traced in 14 pictures | brown pelican |
+| Gull | Liu and others 2004 | gull, tern, frigatebird, crow, owl, macaw, toucan |
+| Crane | Liu and others 2004 | condor, eagle, vulture |
+| Goose | Liu and others 2004 | cormorant, flamingo |
+
+| | Beats a second | Tips, top to bottom |
+| --- | --- | --- |
+| Western gull | 3.05 | 42° |
+| Brown pelican | 3.01 | 61° |
+| Double-crested cormorant | 5.03 | 54° |
+| Elegant tern | 3.77 | 47° |
+| Magnificent frigatebird | 2.24 | 37° |
+| Golden eagle | 2.9 | 52° |
+| Turkey vulture | 2.99 | 55° |
+| Condor | 2.7 | 48° |
+| American crow | 4.8 | 46° |
+
+The papers, and what was measured on which bird, are at the top of `air.rs`.
+Beats are measured or follow from the rules there. The way of the tips is the
+film's, made wider or narrower for the span as `reach` says. Guesses: that a bird
+nobody traced moves its joints as its film does, that three of the films bend
+the elbow as the pelican does, how far the hand twists and its tip bends, and
+how a glider holds its wings.
+
+A new bird: write it a `Way` (`air::beats` gives the beats from weight, span and
+wing area), and give it to its `Manner` with its span and where its wingtips are
+(`tip`). The tests in `wing.rs` hold the real wingtips to it. A traced beat of
+its own is best: add a `Film`.
+
+## Wind (`animal::wind`)
+
+`Wind` is the air at a place and a time: the mean wind by height, and gusts as
+strong and as long as aircraft are tested with (Dryden, MIL-F-8785C). It keeps
+no state, so a flock meets each gust one bird after the other. Whoever lets
+birds fly sets `Flight::wind`, with the same `time` for all; it is calm
+otherwise.
+
+- A bird holds its way through the air: its nose points into a wind from the
+  side, and it is slow over the ground against the wind.
+- `Buffet`: a gust lifts the wings about the shoulders first, then they turn
+  their front edges down and let half of it go, as a barn owl's (Cheney and
+  others 2020). What is left heaves and rolls the trunk; the bird steers back.
+- Gliding gulls and terns bend their elbows more the harder it blows (Harvey and
+  others 2019).
+
+Guesses: that all birds answer a gust as an owl does, larger ones slower, and
+how fast they steer back.
+
+## Two feet (`animal::steps`)
+
+Strides and how long a foot stands follow one rule for all birds from quail to
+ostrich (Bishop and others 2018), by weight and height of the hips.
+
+| | Measured | Here |
+| --- | --- | --- |
+| King penguin at 0.39 m/s, strides a second | 1.27 | within 0.08 |
+| King penguin, rocks from side to side | 7° to 9° | 8.5° |
+| Ostrich, most strides a second at up to 11 m/s | 1.95 | 2.2 |
+| Emperor, king: beats a second under water, m/s | 1.47 at 2.2, 1.55 at 2.1 | the same |
+
+Guesses: that emperor and African penguins walk like the king, and that a foot
+stays behind no further than 1.35 hip heights.
 
 ## Nothing shakes
 
@@ -177,6 +291,17 @@ Guesses: the change of gait of the bass, how far the sunfish swings, all of the
 balloonfish's tail, how stiff a marlin is, that tangs fly like wrasses, the
 sardine's glide. The sunfish's fins have no bones of their own, so its rump
 carries them. A kind that is not on the list gets its way from its `Stroke`.
+
+## Artists' clips as teachers
+
+Clips we own were measured with `rehearse FOLDER --swimmers` and `--animals`
+(`docs/REHEARSAL.md`) before anything was taken from them. Nearly all of them
+are timed for a game, not after an animal: whales, dolphins and sharks of one
+pack all beat at 0.30 Hz and swing their tails 0.4 to 0.8 lengths, against 0.2
+in nature; seven kinds of land animal walk at one second a stride, whatever
+their size. So rates, swings and stances come from papers, never from a clip.
+A clip may teach what no paper has: a pose, a manner, getting up and lying
+down. Measure it first.
 
 ## Moving a kind over
 

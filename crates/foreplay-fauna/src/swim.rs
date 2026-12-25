@@ -524,3 +524,42 @@ pub(crate) fn look_over(body: &crate::flesh::Body, pose: &Pose, long: f32) {
     let is = zs.clone().fold(f32::MIN, f32::max) - zs.fold(f32::MAX, f32::min);
     assert!((is / long - 1.0).abs() < 0.1, "{is} m long");
 }
+
+/// Sends one about, slowly, in a hurry, round corners and to a halt, and looks
+/// for jerks: how much faster a bone gets from one step to the next, in
+/// metres a second. `on` steps it, `pose` gives its bones against its place.
+#[cfg(test)]
+pub(crate) fn no_jerks(
+    name: &str,
+    long: f32,
+    most: f32,
+    mut on: impl FnMut(f32, Vec3, bool) -> (Vec3, Pose),
+) {
+    let dt = 1.0 / 120.0;
+    let places = [
+        (vec3(0.0, 0.0, 30.0), false),
+        (vec3(-20.0, 3.0, 10.0), true),
+        (vec3(0.0, -2.0, -20.0), false),
+        (vec3(6.0, 0.0, -18.0), true),
+    ];
+    let mut was: Vec<Vec<Vec3>> = Vec::new();
+    let mut worst = (0.0f32, 0, 0);
+    for i in 0..120 * 80 {
+        let (place, hurry) = places[i / 2400 % 4];
+        let (at, pose) = on(dt, place, hurry);
+        was.push(pose.joints.iter().map(|j| (j.1 - at) / long).collect());
+        if was.len() > 3 {
+            was.remove(0);
+        }
+        if let [a, b, c] = &was[..] {
+            for (k, ((a, b), c)) in a.iter().zip(b).zip(c).enumerate() {
+                let hit = (*c - 2.0 * *b + *a).length() / dt;
+                if hit > worst.0 {
+                    worst = (hit, k, i);
+                }
+            }
+        }
+    }
+    println!("{name}: {worst:?}");
+    assert!(worst.0 < most, "{name}: {worst:?}");
+}

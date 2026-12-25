@@ -90,6 +90,7 @@ pub struct Hero {
     /// The air, rain and water around the hero, for their living skin.
     pub around: foreplay_skin::Surroundings,
     person_rx: Option<std::sync::mpsc::Receiver<(person::PersonBody, rig::Skeleton)>>,
+    clothes_rx: Option<std::sync::mpsc::Receiver<super::people::Clothed>>,
 }
 
 impl std::fmt::Debug for Hero {
@@ -156,6 +157,7 @@ impl Hero {
             around: foreplay_skin::Surroundings::mild(),
             person: None,
             person_rx: None,
+            clothes_rx: None,
         }
     }
 
@@ -209,20 +211,26 @@ impl Hero {
     }
 
     /// Someone from Persona's cast as the body, from the moment they are built
-    /// (well under a second on a worker thread).
+    /// (well under a second on a worker thread), and then in their clothes.
     pub fn use_person(&mut self, name: &'static str) {
         let (tx, rx) = std::sync::mpsc::channel();
+        let (put, clothes) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("hero-person".into())
             .spawn(move || {
-                if let Some(mut b) = crate::play::people::GamePerson::named(name, crate::play::people::HAIR).and_then(person::PersonBody::new) {
+                if let Some(mut b) = crate::play::people::GamePerson::named_in(name, crate::play::people::HAIR, |o| super::wardrobe::painted(name, o)).and_then(person::PersonBody::new) {
                     b.0.body.wrinkle(1);
                     b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
-                    tx.send(b).ok();
+                    let of = b.0.body.fitting();
+                    // Without a game to see them in, nobody needs clothes.
+                    if tx.send(b).is_ok() && !cfg!(test) {
+                        super::wardrobe::clothes(name, name, &of, &|| true).map(|c| put.send(c));
+                    }
                 }
             })
             .ok();
         self.person_rx = Some(rx);
+        self.clothes_rx = Some(clothes);
     }
 
     /// A person ready made, walking on `moves` (other fighters than the player).
@@ -234,6 +242,13 @@ impl Hero {
         h.anim.learned = learned::Learned::new(moves.clone(), &h.ch.sk);
         h.learned_db = Some(moves);
         Some(h)
+    }
+
+    /// The person gets real clothes ([`super::wardrobe::clothes`]).
+    pub fn change_into(&mut self, c: super::people::Clothed) {
+        if let Some(p) = &mut self.person {
+            p.body.change_into(c);
+        }
     }
 
     /// A person who only ever sits at the wheel ([`Self::set_seat`]).
@@ -306,6 +321,15 @@ impl Hero {
             self.anim.swimming = None;
             self.anim.fight = fight::Fight::new(&self.ch.sk);
             self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
+        }
+        if let Some(p) = &mut self.person
+            && let Some(rx) = &self.clothes_rx
+        {
+            let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
+            if let Some(c) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
+                p.body.change_into(c);
+                self.clothes_rx = None;
+            }
         }
         if let Some(db) = self.learned_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.anim.learned = learned::Learned::new(db.clone(), &self.ch.sk);

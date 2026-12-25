@@ -175,7 +175,7 @@ impl Plan {
         plan.name = if bull { "bull elk" } else { "cow elk" };
         for f in plan.flesh.iter_mut().filter(|f| f.bone >= LEGS) {
             // Heavier in the leg than a deer, most of all in thigh and forearm.
-            let stout = |y: f32| 1.12 + 0.24 * smooth(0.45, 0.80, y);
+            let stout = |y: f32| 1.26 + 0.12 * smooth(0.45, 0.80, y);
             let ham = |p: Vec3| {
                 1.0 + 0.22
                     * smooth(-0.30, -0.45, p.z)
@@ -390,14 +390,14 @@ impl Skin {
             }
             // Dark from the elbow and the stifle down.
             let line = if q.z > 0.0 { 0.93 } else { 0.90 };
-            let low = smooth(line + 0.10, line - 0.10, q.y + 0.7 * w);
-            blend(&mut c, brown * (1.0 + p.mottle), low * 0.94);
+            let low = smooth(line + 0.13, line - 0.10, q.y + 0.7 * w);
+            blend(&mut c, brown * 0.72 * (1.0 + p.mottle), low * 0.96);
             hair = 0.018 - 0.011 * smooth(0.80, 0.50, q.y);
             // Paler down the front of the shank.
             blend(
                 &mut c,
-                vec3(0.150, 0.090, 0.050),
-                smooth(0.2, 0.8, n.z) * smooth(0.60, 0.45, q.y) * 0.45,
+                vec3(0.110, 0.066, 0.040),
+                smooth(0.2, 0.8, n.z) * smooth(0.60, 0.45, q.y) * 0.30,
             );
             let rump = smooth(-0.80, -0.86, q.z + w) * smooth(0.98, 1.10, q.y);
             blend(&mut c, cream, rump);
@@ -417,7 +417,7 @@ impl Skin {
             // The mane: it ends in a ragged line before the shoulder.
             let edge = q.z - 0.34 * (q.y - 1.18) + 3.0 * w + 0.07 * stroke;
             let from = if bull { 0.520 } else { 0.68 };
-            let mane = smooth(from - 0.13, from + 0.13, edge + 0.10 * stroke);
+            let mane = smooth(from - 0.20, from + 0.16, edge + 0.12 * stroke);
             let deep = if bull { brown * 0.72 } else { brown * 1.5 };
             // Browner along the nape than under the throat.
             let nape = smooth(0.1, 0.7, n.y - 0.3 * n.z);

@@ -13,7 +13,7 @@ use crate::people_bridge::{PeopleFace, face_rig, people_face, people_hair_styled
 use crate::scalp_hair::brow_colour;
 use crate::skin_near::skin_near;
 use bevy_math::{Quat, Vec3};
-use foreplay_people::{Person, PoseSpec};
+use foreplay_people::{FaceMuscles, Person, PoseSpec};
 use std::collections::HashSet;
 
 /// With so many hairs a scalp is covered; fewer are drawn wider.
@@ -145,7 +145,47 @@ impl HairFall {
     }
 }
 
+/// Eyes, lashes and brows that go with a face as it moves.
+#[derive(Clone, Debug)]
+pub struct LiveFace {
+    /// As they are on the face at rest.
+    still: Shape,
+    eye_points: usize,
+    roots: Vec<u32>,
+    /// The skin they were made on.
+    skin: Vec<[f32; 3]>,
+    globes: [EyeGlobe; 2],
+    pub looks: FaceParams,
+}
+
+impl LiveFace {
+    /// Place and colour of every point of [`Finished::face`], in order, on the
+    /// skin `now` ([`Person::rest_skin`]) that the muscles `m` give.
+    pub fn with<'a>(&'a self, now: &'a [[f32; 3]], m: &'a FaceMuscles) -> impl Iterator<Item = (Vec3, Vec3)> + 'a {
+        let s = &self.still;
+        let each = self.globes[0].positions.len();
+        // As the portrait renderer turns them.
+        let turned = [0, 1].map(|k| {
+            let turn = Quat::from_rotation_y((m.look_side[k] * 33.0).to_radians()) * Quat::from_rotation_x((-m.look_up[k] * 24.0).to_radians());
+            EyeGlobe { gaze: turn * self.globes[k].gaze, ..self.globes[k].clone() }
+        });
+        (0..s.positions.len()).map(move |i| {
+            if i < self.eye_points {
+                return (s.positions[i], eye_colour(s.normals[i], &turned[usize::from(i >= each)], &self.looks));
+            }
+            let root = self.roots[i - self.eye_points] as usize;
+            (s.positions[i] + Vec3::from(now[root]) - Vec3::from(self.skin[root]), s.colours[i])
+        })
+    }
+}
+
 impl Finished {
+    /// For moving the face of the person this was made of.
+    #[must_use]
+    pub fn live_face(&self, person: &Person, looks: &FaceParams) -> LiveFace {
+        LiveFace { still: self.face.clone(), eye_points: self.eye_points, roots: self.roots.clone(), skin: person.rest_skin(), globes: self.globes.clone(), looks: looks.clone() }
+    }
+
     /// Tens of milliseconds: use a worker thread.
     #[must_use]
     pub fn new(person: &Person, looks: &FaceParams, strands: usize) -> Option<Self> {
@@ -179,12 +219,9 @@ impl Finished {
             front.triangles.extend(g.indices.iter().map(|i| i + first));
         }
         // Each hair of lash and brow follows the skin at its root.
-        let near: Vec<u32> = (0..skin.len() as u32).filter(|&v| Vec3::from(skin[v as usize]).distance(face.eyes[0].centre.midpoint(face.eyes[1].centre)) < 0.09).collect();
+        let root = rooted(&skin, &face);
         let mut roots = Vec::new();
-        let mut follow = |m: &Shape, root: Vec3| {
-            let at = near.iter().copied().min_by(|&a, &b| root.distance_squared(skin[a as usize].into()).total_cmp(&root.distance_squared(skin[b as usize].into())));
-            roots.resize(m.positions.len(), at.unwrap_or(0));
-        };
+        let mut follow = |m: &Shape, at: Vec3| roots.resize(m.positions.len(), root(at));
         let eye_points = front.positions.len();
         follow(&front, Vec3::ZERO);
         let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
@@ -228,7 +265,7 @@ impl Finished {
         let looks = FaceParams { makeup, ..looks.clone() };
         let (made_up, _) = skin_near(person, &looks, &rest)?;
         let mut to = vec![u32::MAX; made_up.len()];
-        let mut on = Shape::default();
+        let (mut on, mut lies) = (Shape::default(), Vec::new());
         let changed = |i: u32| Vec3::from(made_up[i as usize]).distance(self.colours[i as usize].into()) > 0.002;
         for t in self.triangles.chunks_exact(3).filter(|t| t.iter().any(|i| changed(*i))) {
             for &i in t {
@@ -236,6 +273,7 @@ impl Finished {
                 if to[k] == u32::MAX {
                     to[k] = on.positions.len() as u32;
                     on.push(rest.positions[k].into(), rest.normals[k].into(), made_up[k].into());
+                    lies.push(i);
                 }
                 on.triangles.push(to[k]);
             }
@@ -243,11 +281,22 @@ impl Finished {
         let face = people_face(person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
         let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
         let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
-        let mut hairs = Shape::default();
+        let (mut hairs, mut roots, root) = (Shape::default(), Vec::new(), rooted(&skin, &face));
         for (l, c) in lashes(&looks.makeup.for_face(&looks), &face, &vertex_normals(&pos, person.triangles()), looks.seed)? {
             ribbon(&mut hairs, &l.points, l.root_width * LASH, l.tip_width, c, centre);
+            roots.resize(hairs.positions.len(), root(l.points[0]));
         }
-        Some(Layer { skin: on, lashes: hairs })
+        Some(Layer { skin: on, on: lies, lashes: hairs, roots })
+    }
+}
+
+/// Finds the skin vertex near the eyes that is closest to a place.
+fn rooted<'a>(skin: &'a [[f32; 3]], face: &PeopleFace) -> impl Fn(Vec3) -> u32 + use<'a> {
+    let eyes = face.eyes[0].centre.midpoint(face.eyes[1].centre);
+    let near: Vec<u32> = (0..skin.len() as u32).filter(|&v| Vec3::from(skin[v as usize]).distance(eyes) < 0.09).collect();
+    move |at| {
+        let far = |v: u32| at.distance_squared(skin[v as usize].into());
+        near.iter().copied().min_by(|&a, &b| far(a).total_cmp(&far(b))).unwrap_or(0)
     }
 }
 
@@ -255,7 +304,11 @@ impl Finished {
 #[derive(Clone, Debug, Default)]
 pub struct Layer {
     pub skin: Shape,
+    /// The vertex of [`Person::mesh`] that each point of `skin` lies on.
+    pub on: Vec<u32>,
     pub lashes: Shape,
+    /// The skin vertex that each point of `lashes` moves with.
+    pub roots: Vec<u32>,
 }
 
 /// How much wider than they are lashes are drawn, for a screen's few pixels.
@@ -269,23 +322,72 @@ fn lashes(paint: &Makeup, face: &PeopleFace, normals: &[Vec3], seed: u32) -> Opt
     Some(all)
 }
 
-/// Pupil, iris, then the white, darker toward the corners and under the upper
-/// lid; `out` points from the middle of the eyeball.
+/// Pupil, iris, then the white, darker toward the corners; the upper lid and
+/// its lashes shade all of it, or people stare. `out` points from the middle of the eyeball.
 #[must_use]
 pub fn eye_colour(out: Vec3, g: &EyeGlobe, looks: &FaceParams) -> Vec3 {
     let s = g.radius * out.dot(g.gaze).clamp(-1.0, 1.0).acos();
+    let up = ((out.y + 0.1) / 0.5).clamp(0.0, 1.0);
+    let lid = 1.0 - 0.6 * up * up * (3.0 - 2.0 * up);
     if s < g.pupil_radius {
         return Vec3::splat(0.01);
     }
     if s < g.iris_radius {
         let rho = (s - g.pupil_radius) / (g.iris_radius - g.pupil_radius);
-        return iris_colour(rho, out.y.atan2(out.x), looks.iris, looks.seed);
+        return iris_colour(rho, out.y.atan2(out.x), looks.iris, looks.seed) * lid;
     }
     let corner = ((s - g.iris_radius) / (g.radius * 0.9)).clamp(0.0, 1.0);
-    Vec3::new(0.40, 0.37, 0.35) * (1.0 - 0.45 * corner) * (1.0 - 0.35 * out.y.max(0.0))
+    Vec3::new(0.36, 0.33, 0.31) * (1.0 - 0.45 * corner) * lid
 }
 
 impl Shape {
+    /// The strands from point `from` on with no more points than they need to
+    /// stay within `off` metres of where they were: which points are left, and
+    /// the triangles between them, counted from 0. Long hair gets by with a
+    /// fraction of its points.
+    #[must_use]
+    pub fn plainer(&self, from: usize, off: f32) -> (Vec<u32>, Vec<u32>) {
+        let pairs = (self.positions.len() - from) / 2;
+        let mid = |i: usize| self.positions[from + 2 * i].midpoint(self.positions[from + 2 * i + 1]);
+        let mut goes_on = vec![false; pairs + 1];
+        for t in self.triangles.chunks_exact(6).filter(|t| t[0] as usize >= from) {
+            goes_on[(t[0] as usize - from) / 2 + 1] = true;
+        }
+        let (mut points, mut triangles, mut first) = (Vec::new(), Vec::new(), 0);
+        while first < pairs {
+            let last = (first + 1..=pairs).find(|&i| !goes_on[i]).unwrap_or(pairs) - 1;
+            let mut keep = vec![first];
+            let mut to = vec![last];
+            // Whatever is furthest from the straight way stays.
+            while let Some(&b) = to.last() {
+                let a = keep[keep.len() - 1];
+                let (start, way) = (mid(a), mid(b) - mid(a));
+                let far = |i: usize| {
+                    let d = mid(i) - start;
+                    d.distance(way * (d.dot(way) / way.length_squared().max(1e-12)).clamp(0.0, 1.0))
+                };
+                match (a + 1..b).map(|i| (i, far(i))).max_by(|a, b| a.1.total_cmp(&b.1)) {
+                    Some((i, d)) if d > off => to.push(i),
+                    _ => {
+                        to.pop();
+                        if b > a {
+                            keep.push(b);
+                        }
+                    }
+                }
+            }
+            for (k, i) in keep.iter().enumerate() {
+                if k > 0 {
+                    let a = points.len() as u32 - 2;
+                    triangles.extend([a, a + 1, a + 2, a + 2, a + 1, a + 3]);
+                }
+                points.extend([0, 1].map(|s| (from + 2 * i + s) as u32));
+            }
+            first = last + 1;
+        }
+        (points, triangles)
+    }
+
     fn push(&mut self, position: Vec3, normal: Vec3, colour: Vec3) {
         self.positions.push(position);
         self.normals.push(normal);
@@ -375,6 +477,28 @@ mod tests {
                 let lid = g.upper_margin.iter().filter(|p| (p.x - over.x).abs() < 0.004).map(|p| p.y - over.y).fold(0.0, f32::max);
                 assert!((0.0022..0.0061).contains(&lid) && g.iris_radius > 0.0055, "{}: {lid}", who.name);
             }
+        }
+    }
+
+    #[test]
+    fn plainer_strands_keep_their_shape() {
+        let mut s = Shape::default();
+        s.push(Vec3::ZERO, Vec3::Y, Vec3::ONE);
+        let straight: Vec<Vec3> = (0..40).map(|i| Vec3::new(0.0, 1.0, i as f32 * 0.01)).collect();
+        let bent: Vec<Vec3> = (0..60).map(|i| Vec3::new((i as f32 * 0.1).sin() * 0.05, 1.0, i as f32 * 0.01)).collect();
+        for p in [&straight, &bent] {
+            ribbon(&mut s, p, 0.002, 0.001, Vec3::ONE, Vec3::ZERO);
+        }
+        let (points, triangles) = s.plainer(1, 0.002);
+        let bends = points.len() / 2 - 2;
+        assert!((6..20).contains(&bends), "{bends}");
+        assert_eq!(triangles.len(), 6 * (1 + bends - 1));
+        assert!(triangles.iter().all(|&i| (i as usize) < points.len()));
+        // Every old point is near the new line.
+        let new: Vec<Vec3> = points[4..4 + 2 * bends].chunks_exact(2).map(|p| s.positions[p[0] as usize].midpoint(s.positions[p[1] as usize])).collect();
+        for q in &bent {
+            let near = new.windows(2).map(|w| { let d = w[1] - w[0]; q.distance(w[0] + d * ((*q - w[0]).dot(d) / d.length_squared()).clamp(0.0, 1.0)) }).fold(f32::MAX, f32::min);
+            assert!(near < 0.0021, "{near}");
         }
     }
 
