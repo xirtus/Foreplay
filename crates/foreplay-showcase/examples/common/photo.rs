@@ -47,6 +47,8 @@ pub struct Scene {
     pub still: Option<std::sync::Arc<Scene>>,
     /// Less light that comes round by way of mirrors: fewer white dots.
     pub calm: bool,
+    /// Some of it is see-through; [`Scene::ready`] looks.
+    glass: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -129,6 +131,7 @@ impl Scene {
         let tris = &self.tris;
         let nodes = &mut self.nodes;
         build(tris, nodes, &mut order, &mut done);
+        self.glass = tris.iter().any(|t| matches!(t.stuff, Stuff::Clear { .. }));
         self.tris = done.into_iter().map(|i| tris[i as usize]).collect();
     }
 
@@ -200,9 +203,54 @@ impl Scene {
         best
     }
 
+    /// Whether anything but glass is in the way: any such thing will do.
+    fn blocks(&self, o: Vec3, d: Vec3, most: f32) -> bool {
+        let inv = d.recip();
+        let mut stack = [0u32; 64];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let at = stack[top] as usize;
+            let node = &self.nodes[at];
+            if !meets(node, o, inv, most) {
+                continue;
+            }
+            if node.count == 0 {
+                stack[top] = node.from;
+                stack[top + 1] = at as u32 + 1;
+                top += 2;
+                continue;
+            }
+            for tri in &self.tris[node.from as usize..(node.from + node.count) as usize] {
+                let t = &tri.at;
+                let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+                let p = d.cross(e2);
+                let det = e1.dot(p);
+                if det.abs() < 1e-14 {
+                    continue;
+                }
+                let s = o - t[0];
+                let u = s.dot(p) / det;
+                let q = s.cross(e1);
+                let v = d.dot(q) / det;
+                let k = e2.dot(q) / det;
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && k > 1e-5 && k < most && !matches!(tri.stuff, Stuff::Clear { .. }) {
+                    return true;
+                }
+            }
+        }
+        self.still.as_ref().is_some_and(|s| s.blocks(o, d, most))
+    }
+
     /// How much light gets from `o` along `d`: glass lets most of it pass.
     fn open(&self, mut o: Vec3, d: Vec3, mut most: f32) -> Vec3 {
+        if self.blocks(o, d, most) {
+            return Vec3::ZERO;
+        }
         let mut through = Vec3::ONE;
+        if !self.glass && self.still.as_ref().is_none_or(|s| !s.glass) {
+            return through;
+        }
         for _ in 0..6 {
             let Some(h) = self.hit(o, d, most) else {
                 return through;
