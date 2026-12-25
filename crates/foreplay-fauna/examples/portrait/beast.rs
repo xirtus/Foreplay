@@ -77,7 +77,7 @@ impl Beast {
         let grown = {
             let mut p = plan.clone();
             p.flesh.retain(|f| f.a.z.min(f.b.z) > near);
-            p.grow(cell)
+            p.grow_traced(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
         // `TURN=yaw,nod`: it stands, with its head turned so, to be laid over a
@@ -343,6 +343,12 @@ impl Beast {
                 if long < 0.001 * fine {
                     continue;
                 }
+                // Pale tips among the russet, hair by hair.
+                let colour = if plan.name == "red fox" && on_skin && rng.next() < 0.26 * plan.frosted(mix(&|i| grown.vertices[i].pos)) {
+                    colour.lerp(vec3(0.86, 0.60, 0.40), 0.75)
+                } else {
+                    colour
+                };
                 // None of a fox's hangs across its eye.
                 let long = if plan.name == "red fox" && on_skin {
                     let at = mix(&|i| grown.vertices[i].pos);
@@ -372,7 +378,7 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || matches!(plan.name, "raccoon" | "brown bear") { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", soft), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || matches!(plan.name, "raccoon" | "brown bear") { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft), rng);
             }
         }
         if farm && !savanna(plan.name) {
@@ -536,7 +542,7 @@ fn hair(
     long: f32,
     (colour, mixed): (Vec3, f32),
     (fine, plume, grey, own_shade): (f32, bool, f32, f32),
-    (bristly, soft): (bool, f32),
+    (bristly, woolly, soft): (bool, bool, f32),
     rng: &mut Rng,
 ) {
     let q = root;
@@ -562,7 +568,7 @@ fn hair(
             0.55 + 0.35 * rng.next()
         } * (0.82 + 0.36 * lock.2);
     // The mane of a lion stands off, in locks that wave.
-    let mane = if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
+    let mane = if woolly { 0.85 * smooth(0.020, 0.060, long) } else if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
     let to = lock.1 - q;
     let to = to - n * to.dot(n);
     let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane);

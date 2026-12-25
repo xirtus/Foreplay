@@ -911,7 +911,7 @@ fn gaits() -> Vec<Gait> {
             lift: 0.20,
             bob: [0.045, 1.0, 0.34],
             rock: [0.080, 1.0, 0.10],
-            arch: [0.42, 0.93],
+            arch: [0.32, 0.93],
             sway: 0.0,
             rush: 0.8,
             stride: 1.0,

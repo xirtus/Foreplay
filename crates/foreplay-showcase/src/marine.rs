@@ -17,13 +17,13 @@
 //! Everything is procedural and deterministic.
 
 use std::collections::{HashMap, HashSet};
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 
-use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
 
 use crate::layout::{Layout, Tunnel, EXT_X, EXT_Z};
-use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng};
-use crate::noise::{fbm, lerp, smoothstep};
+use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng, Swim};
+use crate::noise::{lerp, smoothstep};
 
 // ----------------------------------------------------------------------------
 // Palette (linear RGB)
@@ -339,91 +339,6 @@ fn boxc(m: &mut Mesh, c: Vec3, fz: Vec3, half: Vec3, paint: &Paint) {
     let fx = Vec3::Y.cross(fz);
     let xf = Mat4::from_cols(fx.extend(0.0), Vec3::Y.extend(0.0), fz.extend(0.0), c.extend(1.0));
     m.cuboid(xf, half, paint);
-}
-
-/// Flip a closed mesh's winding (from index `start`) so it faces outward.
-fn orient_closed(m: &mut Mesh, start: usize) {
-    let mut vol = 0.0;
-    for t in m.indices[start..].chunks_exact(3) {
-        let a = vpos(m, t[0]);
-        let b = vpos(m, t[1]);
-        let c = vpos(m, t[2]);
-        vol += a.dot(b.cross(c));
-    }
-    if vol < 0.0 {
-        for t in m.indices[start..].chunks_exact_mut(3) {
-            t.swap(1, 2);
-        }
-    }
-}
-
-/// Two-sided thin lens-shaped fin from a planar outline.
-fn fin(m: &mut Mesh, outline: &[Vec3], thick: f32, paint: &dyn Fn(Vec3) -> Paint) {
-    let n = outline.len();
-    let c = outline.iter().copied().sum::<Vec3>() / n as f32;
-    let mut nn = Vec3::ZERO;
-    for i in 0..n {
-        let a = outline[i];
-        let b = outline[(i + 1) % n];
-        nn += (a - c).cross(b - c);
-    }
-    let nn = nn.normalize_or_zero();
-    for sg in [1.0f32, -1.0] {
-        let nrm = nn * sg;
-        let cc = c + nrm * thick * 0.5;
-        let ci = m.vertex(cc, nrm, Vec2::ZERO, &paint(cc));
-        let ids: Vec<u32> = outline.iter().map(|&p| m.vertex(p, nrm, Vec2::new(p.z, p.y), &paint(p))).collect();
-        for i in 0..n {
-            let j = (i + 1) % n;
-            let g = (outline[i] - cc).cross(outline[j] - cc);
-            if g.dot(nrm) > 0.0 {
-                m.tri(ci, ids[i], ids[j]);
-            } else {
-                m.tri(ci, ids[j], ids[i]);
-            }
-        }
-    }
-}
-
-/// Body cross section for lofts (along local Z).
-#[derive(Clone, Copy, Debug)]
-struct Sec {
-    z: f32,
-    cx: f32,
-    cy: f32,
-    rx: f32,
-    rt: f32,
-    rb: f32,
-}
-
-const fn sec(z: f32, cy: f32, rx: f32, rt: f32, rb: f32) -> Sec {
-    Sec { z, cx: 0.0, cy, rx, rt, rb }
-}
-
-/// Smooth closed loft; returns its own mesh with smooth normals.
-fn loft(secs: &[Sec], segs: usize, paint: &dyn Fn(Vec3) -> Paint) -> Mesh {
-    let mut m = Mesh::new();
-    for s in secs {
-        for k in 0..segs {
-            let a = k as f32 / segs as f32 * TAU;
-            let (sn, cs) = a.sin_cos();
-            let y = s.cy + if sn > 0.0 { s.rt } else { s.rb } * sn;
-            let p = Vec3::new(s.cx + s.rx * cs, y, s.z);
-            m.vertex(p, Vec3::Y, Vec2::new(a * 0.2, s.z), &paint(p));
-        }
-    }
-    for i in 0..secs.len() - 1 {
-        for k in 0..segs {
-            let a = (i * segs + k) as u32;
-            let b = (i * segs + (k + 1) % segs) as u32;
-            let c = ((i + 1) * segs + (k + 1) % segs) as u32;
-            let d = ((i + 1) * segs + k) as u32;
-            m.quad_idx(a, b, c, d);
-        }
-    }
-    orient_closed(&mut m, 0);
-    m.recompute_normals();
-    m
 }
 
 /// Icosphere (unit) subdivided `f` times per edge: shared vertices + triangles.
@@ -1057,7 +972,7 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
     build_portal(c, lay, hub3 + sd * sl, sd, site);
     build_pavilion(c, lay, PAVILION, -sd2);
 
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, far: Vec::new() };
+    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };
     c.instanced.push(mk("tunnel_ribs", rib_mesh(k), sets.ribs));
     c.instanced.push(mk("tunnel_benches", bench_mesh(k), sets.benches));
     c.instanced.push(mk("tunnel_collars", collar_mesh(k), sets.collars));
@@ -1481,313 +1396,8 @@ fn build_pavilion(c: &mut Content, lay: &Layout, pc: Vec2, fwd: Vec2) {
 // Reef dressing
 // ----------------------------------------------------------------------------
 
-fn coral_paint(seed: u64) -> Paint {
-    pnt(mat::CORAL, [1.0, 1.0, 1.0]).aux((seed % 97) as f32 / 97.0)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn branch(m: &mut Mesh, rng: &mut Rng, base: Vec3, dir: Vec3, len: f32, r: f32, depth: u32, p: &Paint) {
-    let tip = base + dir * len;
-    let pb = p.ao(lerp(0.65, 1.0, (base.y / 0.8).clamp(0.0, 1.0)));
-    rod(m, base, tip, r, r * 0.8, 4, false, &pb);
-    if depth == 0 {
-        let mut pt = *p;
-        pt.color = [1.25, 1.2, 1.15, 1.0];
-        rod(m, tip, tip + dir * r * 2.2, r * 0.8, 0.0, 3, false, &pt);
-        return;
-    }
-    let n = if depth >= 2 && rng.f() < 0.3 { 3 } else { 2 };
-    for _ in 0..n {
-        let rnd = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.2, 0.6), rng.range(-1.0, 1.0));
-        let nd = (dir + rnd * 0.6 + Vec3::Y * 0.25).normalize();
-        let nl = len * rng.range(0.65, 0.85);
-        branch(m, rng, tip - dir * r, nd, nl, r * 0.75, depth - 1, p);
-    }
-}
-
-fn coral_staghorn(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let mut rng = Rng::new(seed);
-    let p = coral_paint(seed);
-    let trunks = 4 + (rng.next_u64() % 3) as usize;
-    for _ in 0..trunks {
-        let a = rng.range(0.0, TAU);
-        let tilt = rng.range(0.15, 0.7);
-        let dir = Vec3::new(a.cos() * tilt.sin(), tilt.cos(), a.sin() * tilt.sin());
-        let l = rng.range(0.22, 0.38);
-        branch(&mut m, &mut rng, Vec3::new(a.cos() * 0.06, -0.05, a.sin() * 0.06), dir, l, 0.045, 2, &p);
-    }
-    m
-}
-
-fn coral_finger(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let mut rng = Rng::new(seed);
-    let p = coral_paint(seed);
-    for _ in 0..(6 + rng.next_u64() % 4) {
-        let a = rng.range(0.0, TAU);
-        let rr = rng.range(0.0, 0.3);
-        let b = Vec3::new(a.cos() * rr, -0.05, a.sin() * rr);
-        let h = rng.range(0.35, 0.8);
-        let tip = b + Vec3::new(rng.range(-0.08, 0.08), h, rng.range(-0.08, 0.08));
-        let r = rng.range(0.05, 0.08);
-        rod(&mut m, b, tip, r, r * 0.85, 6, false, &p.ao(0.75));
-        rod(&mut m, tip, tip + (tip - b).normalize() * r, r * 0.85, 0.0, 6, false, &p);
-    }
-    m
-}
-
-fn coral_brain(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let ph = (seed % 13) as f32;
-    let (nu, nv) = (18usize, 7usize);
-    let p0 = coral_paint(seed);
-    for j in 0..=nv {
-        let el = j as f32 / nv as f32 * FRAC_PI_2;
-        for i in 0..nu {
-            let th = i as f32 / nu as f32 * TAU;
-            let g = (th * 7.0 + (el * 9.0 + ph).sin() * 2.0 + ph).sin();
-            let r = 1.0 + 0.045 * g;
-            let p = Vec3::new(el.cos() * th.cos() * r, el.sin() * r * 0.72 - 0.1, el.cos() * th.sin() * r);
-            let mut pp = p0;
-            let s = 0.85 + 0.15 * g;
-            pp.color = [s, s, s * 0.95, 1.0];
-            pp.ao = lerp(0.6, 1.0, el / FRAC_PI_2);
-            m.vertex(p, Vec3::Y, Vec2::new(th, el), &pp);
-        }
-    }
-    for j in 0..nv {
-        for i in 0..nu {
-            let a = (j * nu + i) as u32;
-            let b = (j * nu + (i + 1) % nu) as u32;
-            let c = ((j + 1) * nu + (i + 1) % nu) as u32;
-            let d = ((j + 1) * nu + i) as u32;
-            let n = (vpos(&m, a) + vpos(&m, c)).normalize_or_zero() + Vec3::Y * 0.01;
-            quad_oriented(&mut m, a, b, c, d, n);
-        }
-    }
-    m.recompute_normals();
-    m
-}
-
-fn coral_table(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let p = coral_paint(seed);
-    let prof = Strip::poly(
-        vec![Vec2::new(0.16, -0.05), Vec2::new(0.12, 0.38), Vec2::new(0.3, 0.47), Vec2::new(1.05, 0.52), Vec2::new(1.15, 0.6), Vec2::new(1.08, 0.62), Vec2::new(0.6, 0.58), Vec2::new(0.0, 0.6)],
-        p,
-    );
-    let mut prof = prof;
-    prof.ao = vec![0.5, 0.55, 0.6, 0.9, 1.0, 1.0, 1.0, 1.0];
-    vlathe(&mut m, Vec3::ZERO, 18, &[prof], None);
-    // wobble the plate
-    let ph = (seed % 7) as f32;
-    for v in &mut m.vertices {
-        let a = v.pos[2].atan2(v.pos[0]);
-        let r = (v.pos[0] * v.pos[0] + v.pos[2] * v.pos[2]).sqrt();
-        v.pos[1] += 0.06 * r * (3.0 * a + ph).sin();
-    }
-    m.recompute_normals();
-    m
-}
-
-fn sponge_barrel(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let p = coral_paint(seed + 5);
-    let mut prof = Strip::poly(
-        vec![Vec2::new(0.33, -0.05), Vec2::new(0.44, 0.35), Vec2::new(0.42, 0.75), Vec2::new(0.36, 0.95), Vec2::new(0.31, 0.95), Vec2::new(0.3, 0.6), Vec2::new(0.22, 0.32), Vec2::new(0.0, 0.3)],
-        p,
-    );
-    prof.ao = vec![0.6, 0.85, 1.0, 1.0, 0.9, 0.5, 0.3, 0.25];
-    vlathe(&mut m, Vec3::ZERO, 14, &[prof], None);
-    m.recompute_normals();
-    m
-}
-
-fn sponge_tubes(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let mut rng = Rng::new(seed);
-    let p = coral_paint(seed + 9);
-    for _ in 0..4 {
-        let a = rng.range(0.0, TAU);
-        let rr = rng.range(0.05, 0.22);
-        let h = rng.range(0.4, 1.0);
-        let r = rng.range(0.07, 0.11);
-        let base = Vec3::new(a.cos() * rr, 0.0, a.sin() * rr);
-        let mut prof = Strip::poly(vec![Vec2::new(r * 0.9, -0.05), Vec2::new(r, h * 0.5), Vec2::new(r * 1.1, h), Vec2::new(r * 0.75, h), Vec2::new(r * 0.6, h * 0.7), Vec2::new(0.0, h * 0.7)], p);
-        prof.ao = vec![0.6, 0.9, 1.0, 0.8, 0.35, 0.25];
-        vlathe(&mut m, base, 9, &[prof], None);
-    }
-    m.recompute_normals();
-    m
-}
-
-fn sea_fan(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let p = coral_paint(seed + 3);
-    let (na, nr) = (9usize, 4usize);
-    let ph = (seed % 5) as f32;
-    for sg in [1.0f32, -1.0] {
-        let base = m.vertices.len() as u32;
-        for j in 0..=nr {
-            let rho = 0.08 + 0.92 * j as f32 / nr as f32;
-            for i in 0..=na {
-                let a = (-70.0 + 140.0 * i as f32 / na as f32).to_radians();
-                let x = a.sin() * rho;
-                let y = a.cos() * rho * 1.1 + 0.05;
-                let z = 0.06 * (x * 5.0 + ph).sin() * rho + sg * 0.006;
-                let mut pp = p.wind(rho * 0.5);
-                pp.ao = lerp(0.7, 1.0, rho);
-                m.vertex(Vec3::new(x, y, z), Vec3::Z * sg, Vec2::new(x, y), &pp);
-            }
-        }
-        for j in 0..nr {
-            for i in 0..na {
-                let a = base + (j * (na + 1) + i) as u32;
-                let b = a + 1;
-                let d = a + (na + 1) as u32;
-                let c = d + 1;
-                quad_oriented(&mut m, a, b, c, d, Vec3::Z * sg);
-            }
-        }
-    }
-    rod(&mut m, Vec3::new(0.0, -0.05, 0.0), Vec3::new(0.0, 0.15, 0.0), 0.03, 0.02, 5, false, &p.ao(0.7));
-    m
-}
-
-fn anemone(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let mut rng = Rng::new(seed);
-    let p = coral_paint(seed + 11);
-    let col = Strip::poly(vec![Vec2::new(0.13, -0.03), Vec2::new(0.12, 0.12), Vec2::new(0.14, 0.16), Vec2::new(0.0, 0.17)], p.ao(0.8));
-    vlathe(&mut m, Vec3::ZERO, 10, &[col], None);
-    let mut tp = p;
-    tp.color = [1.2, 1.15, 1.1, 1.0];
-    for i in 0..16 {
-        let a = i as f32 / 16.0 * TAU + rng.range(-0.1, 0.1);
-        let rr = if i % 2 == 0 { 0.11 } else { 0.06 };
-        let b = Vec3::new(a.cos() * rr, 0.16, a.sin() * rr);
-        let d = Vec3::new(a.cos() * rng.range(0.4, 0.9), 1.0, a.sin() * rng.range(0.4, 0.9)).normalize();
-        let l = rng.range(0.12, 0.2);
-        let mid = b + d * l * 0.5;
-        let tip = b + (d + Vec3::new(a.cos(), -0.3, a.sin()) * 0.5).normalize() * l;
-        rod(&mut m, b, mid, 0.014, 0.011, 3, false, &tp.wind(0.5));
-        rod(&mut m, mid, tip, 0.011, 0.0, 3, false, &tp.wind(1.0));
-    }
-    m
-}
-
-fn starfish(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let p = coral_paint(seed + 17);
-    let mut outline = Vec::new();
-    for i in 0..10 {
-        let a = i as f32 / 10.0 * TAU;
-        let r = if i % 2 == 0 { 1.0 } else { 0.38 };
-        outline.push(Vec3::new(a.cos() * r, 0.02, a.sin() * r));
-    }
-    let top = Vec3::new(0.0, 0.16, 0.0);
-    let bot = Vec3::new(0.0, 0.0, 0.0);
-    let ti = m.vertex(top, Vec3::Y, Vec2::ZERO, &p);
-    let bi = m.vertex(bot, -Vec3::Y, Vec2::ZERO, &p.ao(0.4));
-    let ids: Vec<u32> = outline.iter().map(|q| m.vertex(*q, Vec3::new(q.x, 0.4, q.z).normalize(), Vec2::new(q.x, q.z), &p)).collect();
-    for i in 0..10 {
-        let j = (i + 1) % 10;
-        m.tri(ti, ids[j], ids[i]);
-        m.tri(bi, ids[i], ids[j]);
-    }
-    orient_closed(&mut m, 0);
-    m.recompute_normals();
-    m
-}
-
-fn shell_mesh(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let p = coral_paint(seed + 23);
-    let prof = Strip::poly(vec![Vec2::new(0.0, 0.0), Vec2::new(0.45, 0.06), Vec2::new(0.5, 0.3), Vec2::new(0.3, 0.6), Vec2::new(0.12, 0.85), Vec2::new(0.0, 1.0)], p);
-    vlathe(&mut m, Vec3::ZERO, 8, &[prof], None);
-    // lay it on its side with a twist
-    let xf = Mat4::from_rotation_z(1.3);
-    let mut out = Mesh::new();
-    out.append(&m, xf);
-    out.recompute_normals();
-    out
-}
-
-fn rock_mesh(seed: u64, flat: f32) -> Mesh {
-    let (verts, tris) = icosphere(2);
-    let mut m = Mesh::new();
-    let s = (seed % 31) as f32 * 3.7;
-    let pp = pnt(mat::ROCK, [0.5, 0.47, 0.42]);
-    for v in &verts {
-        let n = fbm(Vec2::new(v.x * 1.7 + s, v.z * 1.7 + v.y * 1.3), 3, seed as u32) * 0.22;
-        let mut p = *v * (1.0 + n);
-        p.y = p.y * flat + 0.25 * flat;
-        let mut pa = pp;
-        pa.ao = lerp(0.45, 1.0, smoothstep(-0.6, 0.4, v.y));
-        m.vertex(p, *v, Vec2::new(p.x + p.z, p.y), &pa);
-    }
-    for t in &tris {
-        m.tri(t[0], t[1], t[2]);
-    }
-    orient_closed(&mut m, 0);
-    m.recompute_normals();
-    m
-}
-
-/// Giant kelp, 1 m tall (instances scale it to 3-9 m): a slender wavy stipe
-/// with long ribbon blades alternating up its length, each blade bent in two
-/// segments so it hangs out and lifts at the tip, and small gas floats.
-fn kelp_mesh(seed: u64) -> Mesh {
-    let mut m = Mesh::new();
-    let mut rng = Rng::new(seed);
-    let stipe = pnt(mat::CORAL, [0.30, 0.26, 0.08]).aux(0.9);
-    let blade = pnt(mat::CORAL, [0.55, 0.52, 0.13]).aux(0.9);
-    let n = 22;
-    let pts: Vec<Vec3> = (0..=n)
-        .map(|i| {
-            let y = i as f32 / n as f32;
-            Vec3::new(0.035 * (y * 7.0 + seed as f32).sin() * y, y, 0.03 * (y * 4.3 + 1.0).cos() * y)
-        })
-        .collect();
-    for i in 0..n {
-        rod(&mut m, pts[i], pts[i + 1], 0.006, 0.005, 3, false, &stipe.wind(i as f32 / n as f32));
-    }
-    for i in 2..=n {
-        let b = pts[i];
-        let wv = i as f32 / n as f32;
-        let a = i as f32 * 2.6 + rng.range(-0.4, 0.4);
-        let d = Vec3::new(a.cos(), 0.0, a.sin());
-        let side = Vec3::new(-d.z, 0.0, d.x);
-        let l = rng.range(0.15, 0.24) * (1.0 - 0.4 * wv);
-        let wid = rng.range(0.011, 0.016);
-        // ribbon blade: rises a little, droops, lifts again at the tip, with a twist
-        let rows: Vec<(Vec3, f32)> = (0..5)
-            .map(|r| {
-                let t = r as f32 / 4.0;
-                let c = b + d * l * t + Vec3::Y * (0.05 * t - 0.09 * t * t + 0.07 * t * t * t) + side * (0.02 * (t * 3.0).sin());
-                (c, wid * [0.45, 1.0, 1.0, 0.8, 0.3][r])
-            })
-            .collect();
-        let nn = Vec3::Y * 0.7 + d.cross(side).normalize() * 0.0 + side.cross(d).normalize() * 0.0 + Vec3::Y * 0.3;
-        let nn = nn.normalize();
-        let base = m.vertices.len() as u32;
-        for (ri, (c, w)) in rows.iter().enumerate() {
-            let ww = (wv + 0.03 * ri as f32).min(1.0);
-            m.vertex(*c - side * *w, nn, Vec2::new(0.0, ri as f32 * 0.25), &blade.wind(ww));
-            m.vertex(*c + side * *w, nn, Vec2::new(1.0, ri as f32 * 0.25), &blade.wind(ww));
-        }
-        for r in 0..4u32 {
-            let (p0, p1, p2, p3) = (base + r * 2, base + r * 2 + 1, base + r * 2 + 3, base + r * 2 + 2);
-            // single-sided: the object pass draws both faces and flips the normal
-            quad_oriented(&mut m, p0, p1, p2, p3, nn);
-        }
-        if i % 3 == 0 {
-            rod(&mut m, b + d * 0.004, b + d * 0.016 + Vec3::Y * 0.004, 0.004, 0.005, 3, true, &stipe.wind(wv));
-        }
-    }
-    m
-}
+/// What `sea_life.rs` grew, by name.
+type Life = crate::sea_life::Sea;
 
 const CORAL_COLS: [[f32; 3]; 9] = [
     [0.85, 0.32, 0.08],
@@ -1844,7 +1454,7 @@ fn reef_patches(lay: &Layout, site: &Site, rng: &mut Rng) -> Vec<Patch> {
     // scattered lagoon bommies
     let mut tries = 0;
     let mut n = 0;
-    while n < 60 && tries < 20000 {
+    while n < 110 && tries < 20000 {
         tries += 1;
         let p = Vec2::new(rng.range(-EXT_X + 20.0, EXT_X - 20.0), rng.range(-EXT_Z + 20.0, EXT_Z - 20.0));
         let h = lay.h(p.x, p.y);
@@ -1857,54 +1467,134 @@ fn reef_patches(lay: &Layout, site: &Site, rng: &mut Rng) -> Vec<Patch> {
     out
 }
 
-fn build_reef(c: &mut Content, lay: &Layout, site: &Site) -> Vec<Patch> {
+/// A coral on the rock `on`.
+fn perched(on: &Instance, perch: &crate::sea_life::Perch, rng: &mut Rng) -> Instance {
+    let rock = on.matrix();
+    let (size, turn, _) = rock.to_scale_rotation_translation();
+    let turn = turn * Quat::from_array(perch.turn);
+    let (yaw, x, z) = turn.to_euler(EulerRot::YXZ);
+    let mut it = Instance::new(rock.transform_point3(perch.at.into()), yaw, perch.scale * size.element_product().cbrt());
+    it.tilt = Vec2::new(x, z);
+    it.phase = rng.range(0.0, TAU);
+    let c = CORAL_COLS[rng.next_u64() as usize % CORAL_COLS.len()];
+    let mid = (c[0] + c[1] + c[2]) / 3.0;
+    it.tint = jitter(rng, c.map(|c| lerp(1.0, c / mid, 0.28)), 0.12);
+    it
+}
+
+fn build_reef(c: &mut Content, lay: &Layout, site: &Site, life: &Life) -> Vec<Patch> {
     let mut rng = Rng::new(4242);
     let patches = reef_patches(lay, site, &mut rng);
-    // prototypes: (name, mesh, scale range, weight, palette idx subset, sink)
     struct Proto {
         name: &'static str,
-        mesh: Mesh,
         smin: f32,
         smax: f32,
         weight: f32,
+        /// Half as wide as it is at size 1, metres.
+        wide: f32,
         cols: &'static [usize],
-        shadow: bool,
-        squash: bool,
     }
-    let protos = vec![
-        Proto { name: "reef_staghorn_a", mesh: coral_staghorn(11), smin: 0.8, smax: 1.6, weight: 0.6, cols: &[0, 2, 3, 6, 7], shadow: true, squash: false },
-        Proto { name: "reef_staghorn_b", mesh: coral_staghorn(29), smin: 0.8, smax: 1.7, weight: 0.7, cols: &[1, 4, 2, 7], shadow: true, squash: false },
-        Proto { name: "reef_finger", mesh: coral_finger(5), smin: 0.7, smax: 1.4, weight: 0.8, cols: &[3, 0, 6, 8], shadow: true, squash: false },
-        Proto { name: "reef_brain", mesh: coral_brain(3), smin: 0.35, smax: 1.1, weight: 1.0, cols: &[3, 8, 4, 0, 7], shadow: true, squash: true },
-        Proto { name: "reef_table", mesh: coral_table(9), smin: 0.6, smax: 1.5, weight: 0.5, cols: &[7, 8, 1, 4], shadow: true, squash: true },
-        Proto { name: "reef_sponge_barrel", mesh: sponge_barrel(2), smin: 0.5, smax: 1.3, weight: 0.5, cols: &[0, 5, 8, 1], shadow: true, squash: false },
-        Proto { name: "reef_sponge_tubes", mesh: sponge_tubes(4), smin: 0.7, smax: 1.4, weight: 0.5, cols: &[1, 6, 3, 2], shadow: true, squash: false },
-        Proto { name: "reef_fan", mesh: sea_fan(7), smin: 0.6, smax: 1.5, weight: 0.6, cols: &[1, 6, 5, 3], shadow: true, squash: false },
-        Proto { name: "reef_anemone", mesh: anemone(13), smin: 0.8, smax: 1.6, weight: 0.45, cols: &[2, 4, 6, 3], shadow: false, squash: false },
-        Proto { name: "reef_starfish", mesh: starfish(1), smin: 0.10, smax: 0.2, weight: 0.3, cols: &[0, 5, 1, 3], shadow: false, squash: false },
-        Proto { name: "reef_shell", mesh: shell_mesh(2), smin: 0.08, smax: 0.18, weight: 0.4, cols: &[7, 2, 8], shadow: false, squash: false },
-        Proto { name: "reef_rubble", mesh: rock_mesh(7, 0.55), smin: 0.15, smax: 0.5, weight: 0.9, cols: &[7, 8], shadow: true, squash: true },
-        Proto { name: "reef_rock", mesh: rock_mesh(19, 0.7), smin: 0.8, smax: 2.6, weight: 0.35, cols: &[7, 8], shadow: true, squash: true },
-        Proto { name: "reef_kelp", mesh: kelp_mesh(3), smin: 3.0, smax: 7.5, weight: 0.8, cols: &[8], shadow: true, squash: false },
+    let p = |name, smin, smax, weight, wide, cols| Proto { name, smin, smax, weight, wide, cols };
+    let protos = [
+        p("reef_staghorn_a", 0.7, 1.4, 0.1, 0.55, &[0, 3, 6, 7]),
+        p("reef_staghorn_b", 0.7, 1.3, 0.1, 0.7, &[1, 4, 2, 7]),
+        p("reef_pillar", 0.7, 1.3, 0.06, 0.4, &[3, 0, 6, 8]),
+        p("reef_brain", 0.5, 1.6, 0.08, 0.4, &[3, 8, 4, 7]),
+        p("reef_boulder_coral", 0.5, 1.5, 0.1, 0.6, &[3, 8, 4, 0]),
+        p("reef_table", 0.6, 1.3, 0.0, 0.75, &[7, 8, 1, 4]),
+        p("reef_plate", 0.6, 1.4, 0.0, 0.55, &[7, 0, 6, 4]),
+        p("reef_sponge_barrel", 0.5, 1.3, 0.12, 0.4, &[0, 5, 8, 1]),
+        p("reef_sponge_tubes", 0.7, 1.5, 0.05, 0.25, &[1, 6, 3, 2]),
+        p("reef_fan", 0.6, 1.5, 0.12, 0.45, &[1, 6, 5, 3]),
+        p("reef_plume", 0.7, 1.5, 0.25, 0.25, &[1, 6, 7, 8]),
+        p("reef_anemone", 0.8, 1.5, 0.3, 0.1, &[]),
+        p("reef_starfish_a", 0.8, 1.2, 0.15, 0.1, &[]),
+        p("reef_starfish_b", 0.8, 1.2, 0.15, 0.1, &[]),
+        p("reef_urchin", 0.8, 1.3, 0.4, 0.05, &[]),
+        p("reef_rubble", 0.5, 1.2, 1.5, 0.8, &[]),
+        p("reef_rock_a", 0.4, 1.1, 0.2, 1.5, &[]),
+        p("reef_rock_b", 0.4, 1.1, 0.2, 1.8, &[]),
+        p("reef_kelp", 0.8, 1.25, 0.35, 0.5, &[]),
     ];
     let total: f32 = protos.iter().map(|p| p.weight).sum();
-    let mut inst: Vec<Vec<Instance>> = vec![Vec::new(); protos.len()];
+    let kinds: Vec<Vec<String>> = (0..10).map(crate::sea_life::corals).collect();
+    let mut inst: std::collections::BTreeMap<&str, Vec<Instance>> = std::collections::BTreeMap::new();
+    // what stands where, so that nothing grows through another
+    let mut taken: HashMap<(i32, i32), Vec<(Vec2, f32)>> = HashMap::new();
+    let mut put = |rng: &mut Rng, pr: &Proto, p: Vec2, s: f32| {
+        let h = lay.h(p.x, p.y);
+        if !(-15.5..=-2.8).contains(&h) || site.blocked(p, 0.7 * pr.wide * s) {
+            return;
+        }
+        // rubble may lie against a rock and kelp holds on to one
+        let wide = pr.wide * s * match pr.name { "reef_rubble" | "reef_kelp" => 0.2, _ => 0.8 };
+        let cell = (p / 4.0).floor().as_ivec2();
+        let near = (-1..=1).flat_map(|i| (-1..=1).map(move |k| (cell.x + i, cell.y + k)));
+        if near.filter_map(|c| taken.get(&c)).flatten().any(|(q, w)| q.distance(p) < w + wide) {
+            return;
+        }
+        taken.entry((cell.x, cell.y)).or_default().push((p, wide));
+        let mut it = Instance::new(Vec3::new(p.x, h - 0.03 * s, p.y), rng.range(0.0, TAU), s);
+        it.phase = rng.range(0.0, TAU);
+        let mut name = pr.name;
+        if name == "reef_kelp" {
+            let Some((kelp, tall)) = crate::sea_plants::kelp_for(-h) else { return };
+            name = kelp;
+            it.scale.y = tall;
+            it.tint = jitter(rng, [1.0; 3], 0.12);
+        } else {
+            it.scale *= Vec3::new(rng.range(0.9, 1.1), rng.range(0.85, 1.1), rng.range(0.9, 1.1));
+            if pr.name.starts_with("reef_rock") {
+                // a rock is set into a slope, not onto it
+                let r = 0.6 * pr.wide * s;
+                it.pos.y = (0..8).map(|k| Vec2::from_angle(k as f32 * TAU / 8.0) * r + p).map(|q| lay.h(q.x, q.y)).fold(h, f32::min) - 0.1 * s;
+            }
+            // it stands on the slope, but grows up
+            let d = 0.5 * pr.wide.max(0.2);
+            let slope = Vec2::new(lay.h(p.x + d, p.y) - lay.h(p.x - d, p.y), lay.h(p.x, p.y + d) - lay.h(p.x, p.y - d)) / (2.0 * d);
+            let lean = if pr.cols.is_empty() { 0.9 } else { 0.35 };
+            let (sin, cos) = it.yaw.sin_cos();
+            let (right, ahead) = (slope.dot(Vec2::new(cos, -sin)), slope.dot(Vec2::new(sin, cos)));
+            it.tilt = Vec2::new(rng.range(-0.07, 0.07) - lean * ahead.atan(), rng.range(-0.07, 0.07) + lean * right.atan());
+            it.tint = match pr.cols {
+                [] => jitter(rng, [1.0; 3], 0.08),
+                // the look has the tones of life; this leans them towards one colour or another
+                cols => {
+                    let c = CORAL_COLS[*rng.pick(cols)];
+                    let mid = (c[0] + c[1] + c[2]) / 3.0;
+                    jitter(rng, c.map(|c| lerp(1.0, c / mid, 0.28)), 0.12)
+                }
+            };
+        }
+        // a rock brings the corals that settled on it, some rocks more than others
+        if let Some(on) = life.perches.get(name) {
+            let share = rng.range(0.55, 1.0);
+            for perch in on.iter().take((share * on.len() as f32) as usize) {
+                let of = &kinds[perch.coral as usize];
+                inst.entry(&of[perch.pick as usize % of.len()]).or_default().push(perched(&it, perch, rng));
+            }
+        }
+        inst.entry(name).or_default().push(it);
+    };
     for pa in &patches {
-        let n = (pa.r * pa.r * 0.30 * pa.dense) as usize + 4;
+        // a reef is rock first: a few close together, and the corals live on them
+        let mut mid = pa.c;
+        for _ in 0..1 + (pa.r * pa.dense * rng.range(0.25, 0.6)) as usize {
+            let name = if rng.f() < 0.5 { "reef_rock_a" } else { "reef_rock_b" };
+            let pr = protos.iter().find(|p| p.name == name).expect("in the list");
+            let s = rng.range(0.5, 1.35);
+            put(&mut rng, pr, mid, s);
+            mid += Vec2::from_angle(rng.range(0.0, TAU)) * rng.range(1.9, 3.4);
+        }
+        let n = (pa.r * pa.r * 0.16 * pa.dense) as usize + 4;
         // each patch favours a few species
         let fav = (rng.next_u64() % protos.len() as u64) as usize;
         for _ in 0..n {
             let a = rng.range(0.0, TAU);
-            let rr = pa.r * rng.f().sqrt();
+            // thick at the rocks, thin further out
+            let rr = pa.r * rng.f();
             let p = pa.c + Vec2::new(a.cos(), a.sin()) * rr;
             if p.x.abs() > EXT_X - 2.0 || p.y.abs() > EXT_Z - 2.0 {
-                continue;
-            }
-            let h = lay.h(p.x, p.y);
-            if !(-15.5..=-2.8).contains(&h) {
-                continue;
-            }
-            if site.blocked(p, 0.0) {
                 continue;
             }
             let mut pick = rng.range(0.0, total);
@@ -1921,49 +1611,27 @@ fn build_reef(c: &mut Content, lay: &Layout, site: &Site) -> Vec<Patch> {
                 }
             }
             let pr = &protos[ti];
-            // kelp only in deeper sand, rocks stay small near the tube
             let s = rng.range(pr.smin, pr.smax);
-            if pr.name == "reef_rock" && site.blocked(p, s + 1.0) {
-                continue;
-            }
-            let mut it = Instance::new(Vec3::new(p.x, h - 0.04 * s, p.y), rng.range(0.0, TAU), s);
-            if pr.squash {
-                it.scale = Vec3::new(s * rng.range(0.8, 1.25), s * rng.range(0.6, 1.0), s * rng.range(0.8, 1.25));
-            }
-            it.tilt = Vec2::new(rng.range(-0.12, 0.12), rng.range(-0.12, 0.12));
-            let col = CORAL_COLS[*rng.pick(pr.cols)];
-            it.tint = jitter(&mut rng, col, 0.18);
-            if pr.name == "reef_rubble" || pr.name == "reef_rock" {
-                let g = rng.range(0.75, 1.15);
-                it.tint = [g, g * 0.97, g * 0.92];
-            }
-            if pr.name == "reef_kelp" {
-                it.tint = jitter(&mut rng, [1.0, 1.0, 1.0], 0.15);
-                it.tilt = Vec2::ZERO;
-                // tops stay well under the surface
-                it.scale.y = s.min(-h - 1.5).max(1.0);
-            }
-            it.phase = rng.range(0.0, TAU);
-            inst[ti].push(it);
+            put(&mut rng, pr, p, s);
         }
     }
     // dressing that frames the inside-tunnel shot and the dome shot: kelp
     // groves and big mossy boulders on both sides of the glass
-    let kelp_i = protos.iter().position(|p| p.name == "reef_kelp").unwrap();
-    let rock_i = protos.iter().position(|p| p.name == "reef_rock").unwrap();
+    let of = |name: &str| protos.iter().position(|p| p.name == name).expect("in the list");
+    let (kelp_i, rock_i, ledge_i) = (of("reef_kelp"), of("reef_rock_a"), of("reef_rock_b"));
     let mut spots: Vec<(Vec2, f32, usize)> = Vec::new();
     let s09 = site.ring.s_of_t(VIEW_TUNNEL_T);
     for _ in 0..70 {
         let f = site.ring.frame(s09 - rng.range(-4.0, 70.0));
         let side = if rng.f() < 0.5 { -1.0 } else { 1.0 };
         let p = f.p + f.s * side * rng.range(5.0, 17.0);
-        spots.push((Vec2::new(p.x, p.z), rng.range(4.5, 8.5), kelp_i));
+        spots.push((Vec2::new(p.x, p.z), rng.range(0.8, 1.25), kelp_i));
     }
     for _ in 0..14 {
         let f = site.ring.frame(s09 - rng.range(2.0, 60.0));
         let side = if rng.f() < 0.5 { -1.0 } else { 1.0 };
         let p = f.p + f.s * side * rng.range(6.5, 15.0);
-        spots.push((Vec2::new(p.x, p.z), rng.range(1.4, 3.2), rock_i));
+        spots.push((Vec2::new(p.x, p.z), rng.range(0.6, 1.3), if rng.f() < 0.5 { rock_i } else { ledge_i }));
     }
     if let Some(d) = site.domes.first() {
         let dc = Vec2::new(d.x, d.z);
@@ -1971,32 +1639,23 @@ fn build_reef(c: &mut Content, lay: &Layout, site: &Site) -> Vec<Patch> {
         let lat = Vec2::new(-out.y, out.x);
         for _ in 0..40 {
             let p = dc + out * rng.range(17.0, 30.0) + lat * rng.range(-24.0, 24.0);
-            spots.push((p, rng.range(4.5, 8.0), kelp_i));
+            spots.push((p, rng.range(0.8, 1.25), kelp_i));
         }
         for _ in 0..8 {
             let p = dc + out * rng.range(17.0, 28.0) + lat * rng.range(-20.0, 20.0);
-            spots.push((p, rng.range(1.2, 2.6), rock_i));
+            spots.push((p, rng.range(0.6, 1.2), if rng.f() < 0.5 { rock_i } else { ledge_i }));
         }
     }
     for (p, sc, ti) in spots {
-        let h = lay.h(p.x, p.y);
-        if !(-15.5..=-2.8).contains(&h) || site.blocked(p, if ti == rock_i { sc + 1.0 } else { 1.0 }) {
-            continue;
-        }
-        let mut it = Instance::new(Vec3::new(p.x, h - 0.04 * sc.min(5.0), p.y), rng.range(0.0, TAU), sc);
-        if ti == rock_i {
-            it.scale = Vec3::new(sc * rng.range(0.9, 1.3), sc * rng.range(0.6, 0.95), sc * rng.range(0.9, 1.3));
-            it.tilt = Vec2::new(rng.range(-0.15, 0.15), rng.range(-0.15, 0.15));
-            it.tint = jitter(&mut rng, [0.62, 0.72, 0.50], 0.12);
-        } else {
-            it.scale.y = sc.min(-h - 0.6);
-            it.tint = jitter(&mut rng, [1.0, 1.0, 1.0], 0.15);
-        }
-        it.phase = rng.range(0.0, TAU);
-        inst[ti].push(it);
+        put(&mut rng, &protos[ti], p, sc);
     }
-    for (pr, v) in protos.into_iter().zip(inst) {
-        c.instanced.push(InstancedSet { name: pr.name.to_string(), mesh: pr.mesh, instances: v, casts_shadow: pr.shadow, far: Vec::new() });
+    let kelp = crate::sea_plants::all();
+    for (name, instances) in inst {
+        let (name, steps) = life.pieces.get(name).map_or_else(|| (format!("reef_{name}"), &kelp[name]), |s| (name.to_string(), s));
+        // stars and urchins are too small for their shadows to show
+        let casts_shadow = !["star", "urchin", "anemone"].iter().any(|n| name.contains(n));
+        let (mesh, far) = crate::trees::split(steps.clone());
+        c.instanced.push(InstancedSet { name, mesh, instances, casts_shadow, far, ..InstancedSet::default() });
     }
     patches
 }
@@ -2005,182 +1664,94 @@ fn build_reef(c: &mut Content, lay: &Layout, site: &Site) -> Vec<Patch> {
 // Fish, sharks, rays
 // ----------------------------------------------------------------------------
 
-/// Streamlined fish, 1 m long along +Z (nose at +0.5). kind: 0 sardine, 1 snapper, 2 tang.
-fn fish_mesh(kind: u32) -> Mesh {
-    let (hf, wf) = [(1.0f32, 1.0f32), (1.4, 1.0), (2.4, 0.55)][kind as usize % 3];
-    let zs = [0.5f32, 0.45, 0.33, 0.15, -0.05, -0.22, -0.33, -0.38];
-    let rx = [0.0f32, 0.045, 0.075, 0.085, 0.075, 0.045, 0.022, 0.0];
-    let ry = [0.0f32, 0.05, 0.09, 0.105, 0.09, 0.055, 0.028, 0.0];
-    let secs: Vec<Sec> = (0..zs.len()).map(|i| sec(zs[i], 0.0, rx[i] * wf, ry[i] * hf, ry[i] * hf * 0.9)).collect();
-    let paint = |p: Vec3| pnt(mat::SKIN, [0.85, 0.88, 0.9]).aux(0.6).wind(((0.5 - p.z) / 1.05).clamp(0.0, 1.0));
-    let mut m = loft(&secs, 8, &paint);
-    let tail = |y: f32| 0.2 * hf.sqrt() * y;
-    for sg in [1.0f32, -1.0] {
-        fin(&mut m, &[Vec3::new(0.0, 0.0, -0.33), Vec3::new(0.0, tail(sg), -0.56), Vec3::new(0.0, tail(sg) * 0.35, -0.47)], 0.0, &paint);
-    }
-    fin(&mut m, &[Vec3::new(0.0, ry[3] * hf * 0.9, 0.2), Vec3::new(0.0, ry[3] * hf * 1.6, 0.02), Vec3::new(0.0, ry[4] * hf * 0.9, -0.12)], 0.0, &paint);
-    m
+/// Those of one kind and how each swims.
+type Shoal = (Vec<Instance>, Vec<Swim>);
+
+/// Whether something `wide` round `pos` is in open water: not in the sea floor, the tube, a dome or
+/// the hub, and well under the surface.
+fn open_water(lay: &Layout, site: &Site, pos: Vec3, wide: f32) -> bool {
+    let p = Vec2::new(pos.x, pos.z);
+    let tube = site.ring.tn.radius + wide;
+    p.x.abs() < EXT_X - 3.0
+        && p.y.abs() < EXT_Z - 3.0
+        && pos.y < -0.5 - 0.5 * wide
+        && pos.y > lay.h(pos.x, pos.z) + 0.75 * wide
+        && (site.ring.dist_h(p) > tube || pos.y > site.axis_y + tube)
+        && site.domes.iter().all(|d| (pos - Vec3::new(d.x, site.deck_y - 0.2, d.z)).length() > site.dome_r + wide)
+        && p.distance(site.hub) > HUB_R + 0.2 + wide
 }
 
-fn shark_mesh() -> Mesh {
-    let top = [0.30f32, 0.36, 0.42];
-    let belly = [0.82f32, 0.83, 0.82];
-    let wind = |z: f32| ((1.66 - z) / 3.6).clamp(0.0, 1.0);
-    let paint = |p: Vec3| pnt(mat::SKIN, top).aux(0.6).wind(wind(p.z));
-    let secs = [
-        sec(1.66, 0.0, 0.02, 0.02, 0.02),
-        sec(1.55, 0.0, 0.10, 0.08, 0.07),
-        sec(1.35, 0.0, 0.17, 0.15, 0.13),
-        sec(1.0, 0.01, 0.24, 0.22, 0.19),
-        sec(0.55, 0.02, 0.27, 0.26, 0.22),
-        sec(0.05, 0.03, 0.24, 0.25, 0.19),
-        sec(-0.45, 0.04, 0.16, 0.18, 0.13),
-        sec(-0.9, 0.05, 0.09, 0.11, 0.07),
-        sec(-1.22, 0.06, 0.05, 0.065, 0.045),
-        sec(-1.42, 0.07, 0.035, 0.05, 0.03),
-        sec(-1.48, 0.07, 0.0, 0.0, 0.0),
-    ];
-    let mut m = loft(&secs, 14, &paint);
-    // countershading baked into the colour
-    for v in &mut m.vertices {
-        let t = smoothstep(-0.35, 0.25, v.normal[1]);
-        for i in 0..3 {
-            v.color[i] = lerp(belly[i], top[i], t);
-        }
-    }
-    // cephalofoil (hammer)
-    let hsecs: Vec<Sec> = (0..=12)
-        .map(|i| {
-            let x = -0.53 + 1.06 * i as f32 / 12.0;
-            let q = (x / 0.53).abs();
-            let edge = if i == 0 || i == 12 { 0.0 } else { 1.0 };
-            let chord = 0.12 * (1.0 - 0.5 * q * q) * edge;
-            let th = 0.04 * (1.0 - 0.35 * q * q) * edge;
-            Sec { z: x, cx: -(1.58 - 0.10 * q * q), cy: 0.02, rx: chord, rt: th, rb: th * 0.8 }
-        })
-        .collect();
-    let hp = |_p: Vec3| pnt(mat::SKIN, top).aux(0.6);
-    let head = loft(&hsecs, 10, &hp);
-    let mut head2 = Mesh::new();
-    head2.append(&head, Mat4::from_rotation_y(FRAC_PI_2));
-    for v in &mut head2.vertices {
-        let t = smoothstep(-0.4, 0.3, v.normal[1]);
-        for i in 0..3 {
-            v.color[i] = lerp(belly[i], top[i], t);
-        }
-    }
-    m.append(&head2, Mat4::IDENTITY);
-    for sx in [-1.0f32, 1.0] {
-        let e = Vec3::new(sx * 0.5, 0.025, 1.49);
-        rod(&mut m, e - Vec3::X * sx * 0.02, e + Vec3::X * sx * 0.035, 0.022, 0.022, 6, true, &pnt(mat::SKIN, [0.02, 0.02, 0.02]));
-    }
-    let fp = |p: Vec3| pnt(mat::SKIN, top).aux(0.6).wind(wind(p.z));
-    let v = Vec3::new;
-    fin(&mut m, &[v(0.0, 0.24, 0.62), v(0.0, 0.5, 0.45), v(0.0, 0.82, 0.18), v(0.0, 0.74, 0.10), v(0.0, 0.42, 0.12), v(0.0, 0.22, -0.02)], 0.035, &fp);
-    fin(&mut m, &[v(0.0, 0.13, -0.75), v(0.0, 0.3, -0.85), v(0.0, 0.27, -0.92), v(0.0, 0.11, -0.95)], 0.02, &fp);
-    fin(&mut m, &[v(0.0, -0.1, -0.8), v(0.0, -0.22, -0.92), v(0.0, -0.08, -0.98)], 0.02, &fp);
-    fin(&mut m, &[v(0.0, 0.08, -1.30), v(0.0, 0.3, -1.5), v(0.0, 0.72, -1.90), v(0.0, 0.62, -1.93), v(0.0, 0.22, -1.62), v(0.0, 0.05, -1.52)], 0.025, &fp);
-    fin(&mut m, &[v(0.0, 0.03, -1.40), v(0.0, -0.05, -1.56), v(0.0, -0.32, -1.68), v(0.0, -0.3, -1.6), v(0.0, -0.05, -1.43)], 0.02, &fp);
-    for sx in [-1.0f32, 1.0] {
-        fin(&mut m, &[v(0.2 * sx, -0.12, 1.0), v(0.55 * sx, -0.28, 0.75), v(0.85 * sx, -0.40, 0.45), v(0.78 * sx, -0.40, 0.38), v(0.45 * sx, -0.27, 0.50), v(0.2 * sx, -0.12, 0.68)], 0.03, &fp);
-        fin(&mut m, &[v(0.1 * sx, -0.14, -0.3), v(0.25 * sx, -0.25, -0.45), v(0.1 * sx, -0.14, -0.52)], 0.015, &fp);
-    }
-    m
+/// Whether it stays in open water all the way round.
+fn open_round(lay: &Layout, site: &Site, it: &Instance, way: Swim, wide: f32) -> bool {
+    let round = Swim { mid: way.mid, turn: 1.0, rise: 0.0 };
+    let still = Instance { phase: 0.0, ..*it };
+    let r = Vec2::new(it.pos.x, it.pos.z).distance(way.mid);
+    let n = ((TAU * r / 0.8) as usize).clamp(8, 90);
+    (0..n).all(|k| open_water(lay, site, round.at(&still, TAU * k as f32 / n as f32).pos, wide + way.rise))
 }
 
-fn ray_mesh() -> Mesh {
-    let mut m = Mesh::new();
-    let (nz, nx) = (12usize, 14usize);
-    let top_c = [0.07f32, 0.08, 0.1];
-    let bot_c = [0.85f32, 0.85, 0.85];
-    let wmax = 1.25;
-    for (sg, col) in [(1.0f32, top_c), (-1.0, bot_c)] {
-        let base = m.vertices.len() as u32;
-        for j in 0..=nz {
-            let u = j as f32 / nz as f32;
-            let z = 0.75 - 1.3 * u;
-            let w = 0.12 + (wmax - 0.12) * (PI * u.powf(0.75)).sin().max(0.0).powf(0.9);
-            let w = if j == nz { 0.02 } else { w };
-            for i in 0..=nx {
-                let xn = -1.0 + 2.0 * i as f32 / nx as f32;
-                let x = xn * w;
-                let zz = z - 0.38 * (x.abs() / wmax).powf(1.6);
-                let t = 0.11 * (1.0 - xn * xn) * (1.0 - u).powf(0.3).max(0.05);
-                let y = if sg > 0.0 { t } else { -0.5 * t };
-                let p = pnt(mat::SKIN, col).aux(0.3).wind((x.abs() / wmax).clamp(0.0, 1.0));
-                m.vertex(Vec3::new(x, y, zz), Vec3::Y * sg, Vec2::new(x, zz), &p);
-            }
-        }
-        for j in 0..nz {
-            for i in 0..nx {
-                let a = base + (j * (nx + 1) + i) as u32;
-                let b = a + 1;
-                let d = a + (nx + 1) as u32;
-                let c = d + 1;
-                quad_oriented(&mut m, a, b, c, d, Vec3::Y * sg);
-            }
-        }
-    }
-    m.recompute_normals();
-    // head lobes and tail
-    let lp = pnt(mat::SKIN, top_c).aux(0.3);
-    for sx in [-1.0f32, 1.0] {
-        rod(&mut m, Vec3::new(sx * 0.09, 0.02, 0.72), Vec3::new(sx * 0.11, 0.0, 0.86), 0.035, 0.015, 5, false, &lp);
-    }
-    rod(&mut m, Vec3::new(0.0, 0.0, -0.5), Vec3::new(0.0, 0.03, -2.3), 0.03, 0.004, 4, false, &lp.wind(1.0));
-    m
+#[derive(Clone, Copy)]
+struct School {
+    mid: Vec3,
+    count: usize,
+    ring: f32,
+    tube: f32,
+    ball: bool,
+    pace: f32,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn school(out: &mut Vec<Instance>, lay: &Layout, site: &Site, rng: &mut Rng, ctr: Vec3, n: usize, size: f32, ring_r: f32, tube_r: f32, ball: bool) {
+fn school(out: &mut Shoal, lay: &Layout, site: &Site, rng: &mut Rng, of: School) {
     let dir = if rng.f() < 0.5 { 1.0 } else { -1.0 };
-    let mut tries = 0;
-    let start = out.len();
-    while out.len() - start < n && tries < n * 6 {
-        tries += 1;
-        let th = rng.range(0.0, TAU);
-        let (pos, fwd) = if ball {
+    let r = if of.ball { 0.7 * of.tube } else { of.ring };
+    let way = Swim { mid: Vec2::new(of.mid.x, of.mid.z), turn: -dir * of.pace / r, rise: 0.12 };
+    let mut found = 0;
+    for _ in 0..of.count * 6 {
+        if found == of.count {
+            break;
+        }
+        let (th, ph) = (rng.range(0.0, TAU), rng.range(0.0, TAU));
+        let q = if of.ball {
             let u = rng.range(-1.0, 1.0);
-            let ph = rng.range(0.0, TAU);
-            let rr = tube_r * rng.f().cbrt();
-            let q = Vec3::new((1.0 - u * u).sqrt() * ph.cos(), u * 0.7, (1.0 - u * u).sqrt() * ph.sin()) * rr;
-            let f = Vec3::new(-q.z, 0.0, q.x).normalize_or_zero() * dir;
-            (ctr + q, if f.length_squared() < 0.5 { Vec3::Z } else { f })
+            let flat = (1.0 - u * u).sqrt();
+            Vec3::new(flat * ph.cos(), u * 0.7, flat * ph.sin()) * of.tube * rng.f().cbrt()
         } else {
-            let ph = rng.range(0.0, TAU);
-            let rr = tube_r * rng.f().sqrt();
-            let rad = ring_r + rr * ph.cos();
-            let q = Vec3::new(th.cos() * rad, rr * ph.sin() * 0.7, th.sin() * rad);
-            (ctr + q, Vec3::new(-th.sin(), 0.0, th.cos()) * dir)
+            let rr = of.tube * rng.f().sqrt();
+            let rad = of.ring + rr * ph.cos();
+            Vec3::new(th.cos() * rad, rr * ph.sin() * 0.7, th.sin() * rad)
         };
-        let p2 = Vec2::new(pos.x, pos.z);
-        let h = lay.h(pos.x, pos.z);
-        if pos.y > -0.8 || pos.y < h + 0.6 {
-            continue;
-        }
-        // keep out of the tube / domes / hub volumes
-        if site.ring.dist_h(p2) < site.ring.tn.radius + 0.8 && pos.y < site.axis_y + site.ring.tn.radius + 0.8 {
-            continue;
-        }
-        if site.domes.iter().any(|d| (pos - Vec3::new(d.x, site.deck_y - 0.2, d.z)).length() < site.dome_r + 0.8) {
-            continue;
-        }
-        if p2.distance(site.hub) < HUB_R + 1.0 {
-            continue;
-        }
-        let mut it = Instance::new(pos, yaw_of(fwd) + rng.range(-0.15, 0.15), size * rng.range(0.85, 1.15));
-        it.tilt = Vec2::new(rng.range(-0.12, 0.12), rng.range(-0.08, 0.08));
+        let ahead = Vec3::new(-q.z, 0.0, q.x) * dir;
+        let mut it = Instance::new(of.mid + q, yaw_of(ahead) + rng.range(-0.15, 0.15), rng.range(0.85, 1.15));
+        it.tilt = Vec2::new(rng.range(-0.1, 0.1), rng.range(-0.08, 0.08));
         it.phase = th * 3.0 + rng.range(0.0, 1.0);
-        out.push(it);
+        it.tint = [rng.range(0.92, 1.06); 3];
+        if open_round(lay, site, &it, way, 0.3) {
+            out.0.push(it);
+            out.1.push(way);
+            found += 1;
+        }
     }
 }
 
-fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
+/// Lets one that is under way at `it` swim in the widest round that is free, to either side.
+fn cruise(out: &mut Shoal, lay: &Layout, site: &Site, it: Instance, pace: f32, wide: f32) {
+    let left = Vec2::new(it.yaw.cos(), -it.yaw.sin());
+    for r in [18.0, 14.0, 11.0, 8.0, 6.0, 4.5] {
+        for side in [1.0, -1.0] {
+            let way = Swim { mid: Vec2::new(it.pos.x, it.pos.z) + left * r * side, turn: side * pace / r, rise: 0.15 };
+            if open_round(lay, site, &it, way, wide) {
+                out.0.push(it);
+                out.1.push(way);
+                return;
+            }
+        }
+    }
+}
+
+fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch], life: &Life) {
     let mut rng = Rng::new(777);
     let ring = &site.ring;
     let ax = site.axis_y;
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>, sh: bool| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: sh, far: Vec::new() };
-    // schools: (kind, tint)
+    let mut shoals: std::collections::BTreeMap<&'static str, Shoal> = std::collections::BTreeMap::new();
     let mut spots: Vec<Vec3> = Vec::new();
     for d in &site.domes {
         let t = ring.t_near(Vec2::new(d.x, d.z));
@@ -2215,52 +1786,38 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
             }
         }
     }
-    let kinds = [(0u32, [0.8f32, 0.85, 0.9]), (0, [0.55, 0.7, 0.95]), (1, [0.95, 0.8, 0.4]), (0, [0.75, 0.8, 0.85]), (1, [0.6, 0.65, 0.75]), (0, [0.9, 0.92, 0.95])];
+    let kinds = ["fish_sardine", "fish_sardine", "fish_barber", "fish_sardine", "fish_sergeant", "fish_sardine"];
     for (i, sp) in spots.iter().enumerate() {
-        let (kind, tint) = kinds[i % kinds.len()];
-        let n = 150 + (rng.next_u64() % 250) as usize;
-        let size = if kind == 0 { rng.range(0.18, 0.28) } else { rng.range(0.3, 0.45) };
-        let mut v = Vec::new();
-        let ball = i % 3 == 2;
-        let mut ctr = *sp;
+        let kind = kinds[i % kinds.len()];
+        let mut mid = *sp;
         // keep the swirl above the sea floor
-        let h = lay.h(ctr.x, ctr.z);
-        ctr.y = ctr.y.min(-2.5).max(h + 3.5);
-        let (rr, tr) = (rng.range(3.0, 6.0), rng.range(1.2, 2.2));
-        school(&mut v, lay, site, &mut rng, ctr, n, size, rr, tr, ball);
-        for it in &mut v {
-            it.tint = jitter(&mut rng, tint, 0.06);
-        }
-        // a spot in water too shallow for a school (after the lagoon was made
-        // shallower so the tunnel reads from above) simply gets no school
-        if !v.is_empty() {
-            c.instanced.push(mk(&format!("fish_school_{i}"), fish_mesh(kind), v, false));
-        }
+        mid.y = mid.y.min(-2.5).max(lay.h(mid.x, mid.z) + 3.5);
+        let count = 150 + (rng.next_u64() % 250) as usize;
+        let of = School { mid, count, ring: rng.range(3.0, 6.0), tube: rng.range(1.2, 2.2), ball: i % 3 == 2, pace: crate::sea_life::pace(kind) };
+        // where the water is too shallow for a school there is none
+        school(shoals.entry(kind).or_default(), lay, site, &mut rng, of);
     }
-    // reef fish near the coral patches
-    let mut reef: [Vec<Instance>; 2] = [Vec::new(), Vec::new()];
-    let reef_cols = [[0.95f32, 0.8, 0.1], [0.15, 0.35, 0.95], [0.95, 0.45, 0.1], [0.9, 0.9, 0.9], [0.3, 0.8, 0.7], [0.9, 0.3, 0.55]];
+    // reef fish near the coral patches, by ones and twos
+    let reef = ["fish_bluetang", "fish_yellowtang", "fish_kingangel", "fish_idol", "fish_rainbow", "fish_sergeant", "fish_barber"];
+    let paces = reef.map(crate::sea_life::pace);
     for pa in patches.iter().filter(|p| p.dense >= 1.0) {
-        let n = (rng.next_u64() % 4) as usize;
-        for _ in 0..n {
+        let kind = (rng.next_u64() % reef.len() as u64) as usize;
+        for _ in 0..rng.next_u64() % 6 {
+            let k = if rng.f() < 0.6 { kind } else { (rng.next_u64() % reef.len() as u64) as usize };
             let a = rng.range(0.0, TAU);
             let p = pa.c + Vec2::new(a.cos(), a.sin()) * rng.range(0.0, pa.r);
-            let h = lay.h(p.x, p.y);
-            if !(-15.5..=-2.5).contains(&h) || site.blocked(p, 0.0) {
-                continue;
-            }
-            let y = (h + rng.range(0.4, 2.2)).min(-0.8);
-            let kind = (rng.next_u64() % 2) as usize;
-            let mut it = Instance::new(Vec3::new(p.x, y, p.y), rng.range(0.0, TAU), if kind == 0 { rng.range(0.12, 0.22) } else { rng.range(0.15, 0.3) });
-            let rc = reef_cols[(rng.next_u64() % reef_cols.len() as u64) as usize];
-            it.tint = jitter(&mut rng, rc, 0.1);
+            let mut it = Instance::new(Vec3::new(p.x, (lay.h(p.x, p.y) + rng.range(0.6, 2.4)).min(-0.8), p.y), rng.range(0.0, TAU), rng.range(0.7, 1.15));
             it.phase = rng.range(0.0, TAU);
-            reef[kind].push(it);
+            let (r, side) = (rng.range(0.8, 2.6), if rng.f() < 0.5 { 1.0 } else { -1.0 });
+            let left = Vec2::new(it.yaw.cos(), -it.yaw.sin());
+            let way = Swim { mid: p + left * r * side, turn: side * paces[k] * rng.range(0.6, 1.0) / r, rise: rng.range(0.05, 0.25) };
+            if open_round(lay, site, &it, way, 0.25) {
+                let to = shoals.entry(reef[k]).or_default();
+                to.0.push(it);
+                to.1.push(way);
+            }
         }
     }
-    let [r0, r1] = reef;
-    c.instanced.push(mk("fish_reef_tang", fish_mesh(2), r0, false));
-    c.instanced.push(mk("fish_reef_snapper", fish_mesh(1), r1, false));
 
     // hammerheads gliding above the tube
     let mut sharks = Vec::new();
@@ -2270,7 +1827,7 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
         let mut p = f.p + f.s * lat + Vec3::Y * (ring.tn.radius + y);
         // the tube now sits only ~3 m deep: keep the fin under the surface
         p.y = p.y.min(-1.3);
-        let mut it = Instance::new(p, yaw_of(f.t) + rng.range(-0.25, 0.25), rng.range(0.95, 1.12));
+        let mut it = Instance::new(p, yaw_of(f.t) + rng.range(-0.25, 0.25), rng.range(0.8, 1.0));
         it.tilt = Vec2::new(rng.range(-0.05, 0.05), rng.range(-0.08, 0.08));
         it.phase = rng.range(0.0, TAU);
         sharks.push(it);
@@ -2280,7 +1837,7 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
         let f = ring.frame(ring.s_of_t(t) + 26.0);
         let mut p = f.p + f.s * 2.0 + Vec3::Y * (ring.tn.radius + 3.0);
         p.y = p.y.min(-1.3);
-        let mut it = Instance::new(p, yaw_of(-f.t), 1.0);
+        let mut it = Instance::new(p, yaw_of(-f.t), 0.9);
         it.phase = rng.range(0.0, TAU);
         sharks.push(it);
     }
@@ -2292,7 +1849,7 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
         let p = f.p + f.s * 1.0 + Vec3::Y * (ring.tn.radius + 0.9);
         let p = Vec3::new(p.x, p.y.min(-1.4), p.z);
         let heading = (-f.t * 0.75 + f.s * 0.66).normalize();
-        let mut it = Instance::new(p, yaw_of(heading), 1.3);
+        let mut it = Instance::new(p, yaw_of(heading), 1.0);
         it.tilt = Vec2::new(0.06, -0.1);
         it.phase = 1.3;
         sharks.push(it);
@@ -2303,14 +1860,17 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
         let lat = Vec2::new(-out.y, out.x);
         let q = dc + out * 19.0 - lat * 6.0;
         let h = lay.h(q.x, q.y);
-        let mut it = Instance::new(Vec3::new(q.x, (h + 9.0).min(-2.2), q.y), yaw_of(Vec3::new(lat.x - out.x * 0.4, 0.0, lat.y - out.y * 0.4)), 1.3);
+        let mut it = Instance::new(Vec3::new(q.x, (h + 9.0).min(-2.2), q.y), yaw_of(Vec3::new(lat.x - out.x * 0.4, 0.0, lat.y - out.y * 0.4)), 1.0);
         it.tilt = Vec2::new(0.05, 0.12);
         it.phase = 0.4;
         sharks.push(it);
     }
-    c.instanced.push(mk("shark_hammerhead", shark_mesh(), sharks, true));
+    let shoal = shoals.entry("shark_hammerhead").or_default();
+    for it in sharks {
+        cruise(shoal, lay, site, it, crate::sea_life::pace("shark_hammerhead"), 0.9);
+    }
 
-    // eagle rays cruising near the bottom beside the tube
+    // bat rays cruising near the bottom beside the tube
     let mut rays = Vec::new();
     for (i, s) in [0.05f32, 0.27, 0.46, 0.63, 0.82].iter().enumerate() {
         let f = ring.frame(s * ring.len + 10.0);
@@ -2318,12 +1878,19 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
         let p = f.p + f.s * side;
         let h = lay.h(p.x, p.z);
         let y = (h + rng.range(1.5, 3.0)).min(-2.0);
-        let mut it = Instance::new(Vec3::new(p.x, y, p.z), yaw_of(f.t) + rng.range(-0.4, 0.4), rng.range(0.9, 1.3));
+        let mut it = Instance::new(Vec3::new(p.x, y, p.z), yaw_of(f.t) + rng.range(-0.4, 0.4), rng.range(0.7, 1.1));
         it.phase = rng.range(0.0, TAU);
         it.tilt = Vec2::new(0.0, rng.range(-0.1, 0.1));
         rays.push(it);
     }
-    c.instanced.push(mk("ray_eagle", ray_mesh(), rays, true));
+    let shoal = shoals.entry("ray_bat").or_default();
+    for it in rays {
+        cruise(shoal, lay, site, it, crate::sea_life::pace("ray_bat"), 0.8);
+    }
+    for (name, (instances, swim)) in shoals {
+        let (mesh, far) = crate::trees::split(life.pieces[name].clone());
+        c.instanced.push(InstancedSet { name: name.to_string(), mesh, instances, casts_shadow: !name.starts_with("fish"), far, swim });
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -2332,7 +1899,7 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
 
 fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
     let mut rng = Rng::new(9090);
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, far: Vec::new() };
+    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };
     // (prototype index, length, half beam, draft)
     let specs: [(usize, f32, f32, f32); 7] = [(0, 7.4, 1.25, 0.5), (1, 7.4, 1.25, 0.5), (2, 9.5, 1.65, 0.85), (3, 9.5, 1.65, 0.85), (4, 11.0, 1.75, 2.0), (5, 4.6, 0.9, 0.3), (6, 4.6, 0.9, 0.3)];
     let mut inst: Vec<Vec<Instance>> = vec![Vec::new(); 8];
@@ -2495,7 +2062,7 @@ fn build_buoys(c: &mut Content, lay: &Layout, site: &Site) {
         it.phase = rng.range(0.0, TAU);
         marks.push(it);
     }
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, far: Vec::new() };
+    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };
     c.instanced.push(mk("buoy_red", buoy_mesh(0), red));
     c.instanced.push(mk("buoy_green", buoy_mesh(1), green));
     c.instanced.push(mk("buoy_tunnel_marker", buoy_mesh(2), marks));
@@ -2509,8 +2076,9 @@ pub fn build(lay: &Layout) -> Content {
     let site = Site::new(lay);
     let mut c = Content::default();
     build_tunnel(&mut c, lay, &site);
-    let patches = build_reef(&mut c, lay, &site);
-    build_life(&mut c, lay, &site, &patches);
+    let life = crate::sea_life::all();
+    let patches = build_reef(&mut c, lay, &site, &life);
+    build_life(&mut c, lay, &site, &patches, &life);
     build_boats(&mut c, lay, &site);
     build_buoys(&mut c, lay, &site);
     c
@@ -2534,15 +2102,19 @@ mod tests {
         println!("build {:?}", t0.elapsed());
         println!("opaque {} glass {}", c.opaque.triangle_count(), c.glass.triangle_count());
         for s in &c.instanced {
-            let t = s.mesh.triangle_count() * s.instances.len();
+            // corals and fish count as they are from afar: few are near at once
+            let far = s.far.iter().rev().map(|f| &f.1).find(|m| !m.indices.is_empty()).unwrap_or(&s.mesh);
+            let t = far.triangle_count() * s.instances.len();
             inst_tris += t;
-            println!("  {:24} proto {:6} x {:5} = {:8}", s.name, s.mesh.triangle_count(), s.instances.len(), t);
+            println!("  {:24} proto {:6} far {:5} x {:5} = {:8}", s.name, s.mesh.triangle_count(), far.triangle_count(), s.instances.len(), t);
         }
         println!("static {static_tris} instanced {inst_tris}");
         assert!(static_tris <= 900_000, "static tris {static_tris}");
         // 2.3M -> 2.7M: the tube now has slim arch frames every 5 m (was 7 m) and
         // instanced bench modules, and the kelp has ribbon blades; 2.95M with the planked boats
-        assert!(inst_tris <= 2_950_000, "instanced tris {inst_tris}");
+        // 5.0M with grown corals and fish, all as they are from afar: a thousand reef rocks with
+        // their corals, of which none is drawn from 100 m on
+        assert!(inst_tris <= 5_300_000, "instanced tris {inst_tris}");
         // boats, built of planks and spars
         for s in c.instanced.iter().filter(|s| s.name.starts_with("boat_")) {
             assert!(s.mesh.triangle_count() <= 90_000, "{} {}", s.name, s.mesh.triangle_count());
@@ -2566,15 +2138,24 @@ mod tests {
         }
         // the sea stays in the sea
         for s in c.instanced.iter().filter(|s| s.name.starts_with("fish") || s.name.starts_with("shark") || s.name.starts_with("ray")) {
-            for it in &s.instances {
-                assert!(it.pos.y < -0.5, "{} above water {:?}", s.name, it.pos);
-                assert!(it.pos.y > lay.h(it.pos.x, it.pos.z), "{} below sea bed {:?}", s.name, it.pos);
+            assert_eq!(s.swim.len(), s.instances.len(), "{}", s.name);
+            for (start, way) in s.instances.iter().zip(&s.swim) {
+                for t in [0.0, 7.0, 31.0, 100.0, 1000.0] {
+                    let it = way.at(start, t);
+                    let ahead = way.at(start, t + 0.05).pos - it.pos;
+                    assert!(it.pos.y < -0.45, "{} above water {:?}", s.name, it.pos);
+                    assert!(it.pos.y > lay.h(it.pos.x, it.pos.z), "{} below sea bed {:?}", s.name, it.pos);
+                    assert!(ahead.dot(Vec3::new(it.yaw.sin(), 0.0, it.yaw.cos())) > 0.0, "{} swims backwards", s.name);
+                }
             }
         }
+        let rocks: Vec<&Instance> = c.instanced.iter().filter(|s| s.name.starts_with("reef_rock")).flat_map(|s| &s.instances).collect();
         for s in c.instanced.iter().filter(|s| s.name.starts_with("reef_")) {
             for it in &s.instances {
                 let h = lay.h(it.pos.x, it.pos.z);
-                assert!((it.pos.y - h).abs() < 0.3, "{} floating {:?} h={h}", s.name, it.pos);
+                // what does not stand on the sea floor stands on a rock
+                let on_rock = rocks.iter().any(|r| r.pos.distance(it.pos) < 3.5 * r.scale.max_element());
+                assert!((it.pos.y - h).abs() < 0.3 || on_rock, "{} floating {:?} h={h}", s.name, it.pos);
             }
         }
         for s in c.instanced.iter().filter(|s| s.name.starts_with("boat_") || s.name.starts_with("buoy_")) {
@@ -2583,18 +2164,16 @@ mod tests {
                 assert!(lay.h(it.pos.x, it.pos.z) < -0.25, "{} aground {:?}", s.name, it.pos);
             }
         }
-        let fish: usize = c.instanced.iter().filter(|s| s.name.starts_with("fish_school")).map(|s| s.instances.len()).sum();
-        assert!(fish > 1500, "fish {fish}");
-    }
-
-    #[test]
-    fn closed_bodies_face_outward() {
-        for m in [shark_mesh(), fish_mesh(0), rock_mesh(3, 0.7)] {
-            // sum of n . (p - centroid) should be positive for outward normals
-            let c = m.vertices.iter().map(|v| Vec3::from(v.pos)).sum::<Vec3>() / m.vertices.len() as f32;
-            let s: f32 = m.vertices.iter().map(|v| Vec3::from(v.normal).dot(Vec3::from(v.pos) - c)).sum();
-            assert!(s > 0.0);
+        // where to look for a picture: the fullest spots of the reef, a hammerhead and a ray
+        let reef: Vec<Vec3> = c.instanced.iter().filter(|s| s.name.starts_with("reef_") && !s.name.contains("kelp")).flat_map(|s| s.instances.iter().map(|i| i.pos)).collect();
+        let mut full: Vec<(usize, Vec3)> = reef.iter().step_by(7).map(|p| (reef.iter().filter(|q| q.distance(*p) < 4.0).count(), *p)).collect();
+        full.sort_by(|a, b| b.0.cmp(&a.0));
+        println!("fullest {:?}", &full[..12]);
+        for s in c.instanced.iter().filter(|s| !s.swim.is_empty()) {
+            println!("{} {:?}", s.name, s.instances.iter().zip(&s.swim).take(3).map(|(i, w)| w.at(i, 12.0).pos).collect::<Vec<_>>());
         }
+        let fish: usize = c.instanced.iter().filter(|s| s.name.starts_with("fish_")).map(|s| s.instances.len()).sum();
+        assert!(fish > 1500, "fish {fish}");
     }
 
     #[test]
