@@ -367,7 +367,17 @@ impl Skier {
         let floats = push < 1.0;
         self.air = if floats { self.air + dt } else { 0.0 };
         if floats {
-            legs = self.legs + (0.80 * size - self.legs) * (1.0 - (-4.0 * dt).exp());
+            // On a long flight they draw the knees up, and reach for the snow just before it comes.
+            let mut lands = 0.0;
+            for _ in 0..4 {
+                let q = hips + self.velocity * lands;
+                let under = q.y - 0.5 * GRAVITY * lands * lands - 0.9 * size - land.column(q.x, q.z).top();
+                lands = (lands + under / (GRAVITY * lands - self.velocity.y).max(2.0)).clamp(0.0, 4.0);
+            }
+            let far = ((self.air + lands - 0.45) / 0.35).clamp(0.0, 1.0);
+            let ready = 1.0 - ((lands - 0.10) / 0.30).clamp(0.0, 1.0);
+            let hangs = 0.80 + far * (0.60 + 0.34 * ready - 0.80);
+            legs = self.legs + (hangs * size - self.legs) * (1.0 - (-(4.0 + 5.0 * far) * dt).exp());
             legs = legs.min(height(under(0.0))).clamp(short, long);
         }
         let most = 9.0 * dt;
@@ -825,5 +835,28 @@ mod tests {
             r.skier.at
         };
         assert_eq!(end(), end());
+    }
+}
+#[cfg(test)]
+mod drops {
+    use super::*;
+    use crate::slope::Slope;
+    /// Off a rock band five metres high into deep snow and on.
+    #[test]
+    fn a_drop_is_landed() {
+        let slope = Slope { cliff: Some([12.0, 5.0]), ..Slope::new(34.0, 2.6, 70.0) };
+        let mut cover = Cover::new(0.05);
+        let mut s = Skier::new(&slope, &cover, 0.0, 0.0, 0.0);
+        s.velocity = Vec3::new(0.0, -0.67, 1.0).normalize() * 8.5;
+        let (mut air, mut knees, mut blow, mut most) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for i in 0..240 {
+            s.step(1.0 / 60.0, &Wish::default(), &slope, &mut cover);
+            if s.air > 0.3 {
+                knees = knees.max(s.knees().to_degrees());
+            }
+            (air, blow, most) = (air.max(s.air), blow.max(s.blow), most.max(s.buried + s.legs));
+        }
+        println!("air {air:.2} s, knees {knees:.0}, blow {blow:.1}, deep {most:.1} m, on at {:.1} m/s", s.speed());
+        assert!(air > 0.7 && knees > 60.0 && blow < 8.0 && s.speed() > 6.0);
     }
 }
