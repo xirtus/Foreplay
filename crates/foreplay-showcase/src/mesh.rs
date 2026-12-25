@@ -110,14 +110,18 @@ pub mod mat {
     /// up and down when less than 0.
     pub const SWIMMER: u32 = 40;
     /// Split stone underfoot (flags of the white village). uv = metres; colour = middle tone of
-    /// the stones; aux = a number for each stone, less than 0 for the lime between them.
+    /// the stones; aux = a number for each stone, less than 0 for the lime between them,
+    /// 1 more for sawn limestone.
     pub const FLAGSTONE: u32 = 41;
     /// The ice of the rink (`rink.rs`), white and cut by skates. uv = metres across and along it;
     /// aux = from its middle to the goal lines; colour alpha = metres to the boards, 4 at most, / 4.
     pub const ICE: u32 = 42;
+    /// Part of a gun of `foreplay-armory`. aux = 0 metal, 1 plastic or rubber, 2 lacquer, 3 walnut;
+    /// colour alpha = how much of an edge it is, which rubs bright. Patterned in its own axes.
+    pub const GUN: u32 = 43;
     /// The asphalt of the street hockey court (`rink.rs`) with its lines. uv = metres across and
     /// along it; colour as for `ASPHALT`; aux = from its middle to the goal lines.
-    pub const COURT: u32 = 43;
+    pub const COURT: u32 = 44;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the
@@ -481,5 +485,18 @@ impl Rng {
     }
     pub fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
         &xs[(self.next_u64() % xs.len() as u64) as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Threads that add a material at the same time tend to take the same number.
+    #[test]
+    fn every_material_has_its_own_number() {
+        let mut all: Vec<&str> = include_str!("mesh.rs").lines().filter_map(|l| l.trim().strip_prefix("pub const ")?.split_once(": u32 = ")?.1.strip_suffix(';')).collect();
+        let n = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert!(n > 40 && all.len() == n, "{n} materials, {} numbers", all.len());
     }
 }

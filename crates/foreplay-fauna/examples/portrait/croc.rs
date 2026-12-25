@@ -160,7 +160,8 @@ impl Beast {
                 plain(
                     colour * dust,
                     0.56 - 0.38 * wet + 0.07 * noise(q * 60.0),
-                    0.038,
+                    // Down in the black folds no sky is mirrored.
+                    0.038 * (colour.y / 0.030).clamp(0.10, 1.0),
                     (c.n - bump * 0.9 * near + flow(q * 800.0) * 0.05 * near).normalize(),
                 )
             }
