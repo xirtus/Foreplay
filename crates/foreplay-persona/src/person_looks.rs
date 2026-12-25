@@ -287,6 +287,8 @@ pub enum LookArea {
     Skin,
     MakeUp,
     BrowsLashes,
+    /// A grown beard and moustache.
+    Beard,
     /// Length and fall of the hair.
     HairCut,
     /// Straight, wavy or curly, and how neat.
@@ -295,7 +297,7 @@ pub enum LookArea {
 }
 
 impl LookArea {
-    pub const ALL: [LookArea; 11] = [
+    pub const ALL: [LookArea; 12] = [
         LookArea::Iris,
         LookArea::EyeWhites,
         LookArea::Teeth,
@@ -304,6 +306,7 @@ impl LookArea {
         LookArea::Skin,
         LookArea::MakeUp,
         LookArea::BrowsLashes,
+        LookArea::Beard,
         LookArea::HairCut,
         LookArea::HairCurl,
         LookArea::Hair,
@@ -401,7 +404,18 @@ pub static LOOK_DIALS: &[LookDial] = dials! {
     "makeup_lips" "Lipstick" MakeUp [0.0, 1.5] "none" "heavy" makeup.on_lips;
     "makeup_worn" "Worn off" MakeUp [0.0, 1.0] "just put on" "end of the day" makeup.worn;
     "brow_fullness" "Brow fullness" BrowsLashes [0.0, 1.0] "as grown" "strong" brow_fullness;
+    "brow_shade" "Brow colour" BrowsLashes [-1.0, 1.0] "darker" "lighter" brow_shade;
     "lash_fullness" "Lashes" BrowsLashes [0.0, 1.0] "as grown" "dense" lash_fullness;
+    "beard_moustache" "Moustache" Beard [0.0, 1.0] "none" "long" beard.moustache;
+    "beard_patch" "Under the lip" Beard [0.0, 1.0] "none" "long" beard.patch;
+    "beard_chin" "Chin beard" Beard [0.0, 1.0] "none" "long" beard.chin;
+    "beard_jaw" "Jaw beard" Beard [0.0, 1.0] "none" "long" beard.jaw;
+    "beard_cheeks" "Cheek beard" Beard [0.0, 1.0] "none" "long" beard.cheeks;
+    "beard_density" "Beard density" Beard [0.0, 1.0] "sparse" "dense" beard.density;
+    "beard_droop" "Moustache ends" Beard [0.0, 1.0] "trimmed" "past the mouth" beard.droop;
+    "beard_curl" "Beard curl" Beard [0.0, 1.0] "straight" "wiry" beard.curl;
+    "beard_grey" "Grey in the beard" Beard [0.0, 1.0] "none" "all" beard.grey;
+    "beard_shade" "Beard colour" Beard [-1.0, 1.0] "darker" "lighter" beard.shade;
     "hair_length" "Length" HairCut [-1.0, 1.0] "shorter" "longer" hair_edit.length;
     "hair_fringe" "Fringe" HairCut [-1.0, 1.0] "shorter" "longer" hair_edit.fringe;
     "hair_top" "Top" HairCut [-1.0, 1.0] "shorter" "longer" hair_edit.top;

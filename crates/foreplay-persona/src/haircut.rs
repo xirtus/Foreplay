@@ -65,6 +65,8 @@ pub enum Haircut {
     CurlyBob,
     /// Choppy layers to the jaw, with a feathered fringe.
     ShagBob,
+    /// Men's hair to the jaw, parted at the side and swept over the forehead.
+    SweptBob,
 }
 
 /// Hair at one place on the scalp.
@@ -140,6 +142,9 @@ pub struct CutPlan {
     pub gather: Option<(Vec3, Vec3)>,
     /// How strongly long hair hangs.
     pub gravity: f32,
+    /// How far from the middle of the face long hair hangs beside it, cm; 7 is
+    /// at its edge, less covers some of the cheeks.
+    pub frame: f32,
     /// How far hair stands off the scalp in layers, cm.
     pub volume: f32,
     /// Curl radius, cm.
@@ -164,7 +169,7 @@ pub struct CutPlan {
 
 impl Haircut {
     /// Every cut, men's first.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::TexturedCrop,
         Self::SidePart,
         Self::Quiff,
@@ -186,6 +191,7 @@ impl Haircut {
         Self::SleekBob,
         Self::CurlyBob,
         Self::ShagBob,
+        Self::SweptBob,
     ];
 
     /// Its name, such as `textured-crop`.
@@ -213,6 +219,7 @@ impl Haircut {
             Self::SleekBob => "sleek-bob",
             Self::CurlyBob => "curly-bob",
             Self::ShagBob => "shag-bob",
+            Self::SweptBob => "swept-bob",
         }
     }
 
@@ -240,6 +247,7 @@ impl Haircut {
                 | Self::SleekBob
                 | Self::CurlyBob
                 | Self::ShagBob
+                | Self::SweptBob
         )
     }
 
@@ -260,6 +268,7 @@ impl Haircut {
             level: None,
             gather: None,
             gravity: 0.0,
+            frame: 7.0,
             volume: 0.15,
             curl: 0.0,
             turn: 5.0,
@@ -696,6 +705,46 @@ impl Haircut {
                 uneven: 0.42,
                 ..base
             },
+            Self::SweptBob => CutPlan {
+                strokes: drawn(&[
+                    // From the part across the forehead to the other temple.
+                    ([2.8, 168.2, 11.6], [-0.8, 0.12, 0.45], [-0.9, -0.8, 0.12], 18.0),
+                    ([0.0, 168.2, 12.2], [-0.8, 0.0, 0.45], [-0.62, -0.95, 0.12], 16.5),
+                    ([-3.0, 168.0, 11.2], [-0.7, -0.2, 0.4], [-0.25, -1.0, 0.12], 15.5),
+                    ([-5.5, 167.5, 8.8], [-0.5, -0.5, 0.25], [0.05, -1.0, 0.16], 14.5),
+                    ([1.5, 173.0, 8.0], [-0.8, 0.3, 0.35], [-0.85, -0.7, 0.08], 20.0),
+                    ([-3.0, 173.5, 6.0], [-0.9, 0.2, 0.2], [-0.3, -1.0, 0.08], 18.5),
+                    ([0.0, 175.8, 0.0], [-0.8, 0.2, 0.0], [-0.45, -0.95, 0.02], 20.5),
+                    ([-6.3, 170.0, 3.0], [-0.9, -0.3, 0.0], [-0.12, -1.0, 0.04], 15.5),
+                    ([-7.2, 163.5, 4.0], [-0.2, -1.0, 0.0], [0.08, -1.0, 0.08], 9.5),
+                    // The other side of the part, down past the ear.
+                    ([4.6, 168.6, 10.2], [0.7, -0.1, 0.1], [0.22, -1.0, 0.0], 15.0),
+                    ([4.4, 172.5, 6.5], [0.8, -0.1, 0.1], [0.25, -1.0, 0.03], 17.5),
+                    ([3.5, 175.0, 0.0], [0.8, 0.2, -0.1], [0.35, -1.0, 0.0], 20.0),
+                    ([6.3, 169.5, 4.0], [0.9, -0.3, 0.0], [0.12, -1.0, 0.0], 15.5),
+                    ([7.2, 163.5, 4.0], [0.2, -1.0, 0.0], [-0.05, -1.0, 0.02], 9.5),
+                    // The back.
+                    ([-3.0, 173.0, -6.0], [-0.2, 0.1, -0.8], [-0.25, -1.0, -0.35], 19.0),
+                    ([3.0, 173.0, -6.0], [0.2, 0.1, -0.8], [0.25, -1.0, -0.35], 19.0),
+                    ([-5.0, 165.0, -6.5], [-0.3, -0.6, -0.5], [-0.05, -1.0, -0.1], 12.0),
+                    ([5.0, 165.0, -6.5], [0.3, -0.6, -0.5], [0.05, -1.0, -0.1], 12.0),
+                    ([-2.5, 157.5, -6.0], [0.0, -0.9, -0.4], [0.0, -1.0, 0.0], 5.0),
+                    ([2.5, 157.5, -6.0], [0.0, -0.9, -0.4], [0.0, -1.0, 0.0], 5.0),
+                ]),
+                part: Some(3.7),
+                gravity: 4.0,
+                frame: 6.0,
+                volume: 0.7,
+                curl: 0.22,
+                turn: 12.0,
+                spiral: 0.1,
+                mess: 0.1,
+                clump: 0.55,
+                per_lock: 30,
+                frizz: 0.05,
+                uneven: 0.2,
+                ..base
+            },
         }
     }
 }
@@ -928,7 +977,7 @@ impl CutPlan {
             let mut q = slide(p + dir * step, (off * near * smooth01(gone / 2.5)).max(clear));
             // Long hair frames the face and doesn't cover it.
             let face = smooth01((q.z - 4.0) / 3.0) * smooth01((165.5 - q.y) / 3.0);
-            let short_of = 7.0 - q.x * beside;
+            let short_of = self.frame - q.x * beside;
             if beside != 0.0 && short_of > 0.0 {
                 q.x += beside * short_of * 0.5 * face;
             }
