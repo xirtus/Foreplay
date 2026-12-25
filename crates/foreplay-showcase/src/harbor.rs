@@ -675,11 +675,18 @@ impl Harbour {
     }
 
     // ------------------------------------------------------------------ piazza
-    /// Chapel site on the landward side of the square, facing the sea.
+    /// Chapel site on the landward side of the square, facing it, beside the lane that comes in
+    /// there.
     fn chapel_site(&self) -> (Vec2, Vec2) {
         let pl = v2(self.plaza);
         let to_bay = (self.bay - pl).normalize();
-        (pl - to_bay * 13.5, to_bay)
+        let clear = |fwd: Vec2| {
+            let side = Vec2::new(fwd.y, -fwd.x);
+            [-1.0f32, 0.0, 1.0].iter().all(|x| [8.9f32, 11.5, 14.0, 17.0, 19.9].iter().all(|z| self.road_clear(pl - fwd * *z + side * (x * 2.9), 0.7)))
+        };
+        let turned = (0..40).flat_map(|k| [k as f32, -(k as f32)]).map(|k| Vec2::from_angle(k * 0.035).rotate(to_bay));
+        let fwd = turned.into_iter().find(|f| clear(*f)).unwrap_or(to_bay);
+        (pl - fwd * 13.5, fwd)
     }
 
     /// The square behind the quay: a stone chapel with a bell gable, a
@@ -742,6 +749,9 @@ impl Harbour {
                 continue;
             }
             let q = pl + d * rng.range(8.5, 10.5);
+            if !self.road_clear(q, 0.8) {
+                continue;
+            }
             let gy = lay.h(q.x, q.y);
             crate::town::cafe_table_at(&mut b.m, Vec3::new(q.x, gy, q.y), rng.next_u64(), true);
         }
@@ -1038,9 +1048,23 @@ fn spire(b: &mut B, lay: &Layout) {
 // SW surf beach
 // ============================================================================
 
-/// Where the surf hut stands: the most level spot behind the beach, so that it needs no tall legs.
+/// How far `p` is from the edge of the nearest road (m); negative on it.
+fn off_road(lay: &Layout, p: Vec2) -> f32 {
+    let mut best = f32::MAX;
+    for r in &lay.roads {
+        let n = r.pts.len();
+        for k in 0..if r.closed { n } else { n - 1 } {
+            best = best.min(seg_dist(p, v2(r.pts[k]), v2(r.pts[(k + 1) % n])) - 0.5 * r.width);
+        }
+    }
+    best
+}
+
+/// Where the surf hut stands: the most level spot behind the beach that is clear of the roads, so
+/// that it needs no tall legs.
 pub fn hut_site(lay: &Layout) -> Vec2 {
-    let inl = -lay.surf_dir.normalize();
+    let sea = lay.surf_dir.normalize();
+    let inl = -sea;
     let tan = Vec2::new(inl.y, -inl.x);
     let mut best = (f32::MAX, Vec2::ZERO);
     for i in 0..=12 {
@@ -1049,7 +1073,9 @@ pub fn hut_site(lay: &Layout) -> Vec2 {
             // hut, deck and the foot of its stairs
             let hs = (0..=4).flat_map(|x| (0..=5).map(move |z| (x as f32 * 2.4 - 4.8, z as f32 * 2.2 - 3.6))).map(|(x, z)| lay.h(c.x + tan.x * x - inl.x * z, c.y + tan.y * x - inl.y * z));
             let (lo, hi) = hs.fold((f32::MAX, f32::MIN), |a, h| (a.0.min(h), a.1.max(h)));
-            let cost = hi - lo + if lo < 1.4 { 10.0 } else { 0.0 } + 0.01 * k.abs() as f32;
+            // the hut and its stairs reach 6.5 m from their middle; a car needs its verge
+            let near = (8.5 - off_road(lay, c + sea * 1.9)).max(0.0);
+            let cost = hi - lo + if lo < 1.4 { 10.0 } else { 0.0 } + 0.01 * k.abs() as f32 + 5.0 * near;
             if cost < best.0 {
                 best = (cost, c);
             }
@@ -1320,6 +1346,28 @@ mod tests {
                 assert!(*bottom <= g + 0.05, "foundation bottom {bottom} above ground {g} at {q:?}");
             }
         }
+    }
+
+    /// The surf hut once stood across the coast road, and every car that came by hit it.
+    #[test]
+    fn nothing_is_built_on_a_road() {
+        let lay = Layout::new();
+        let (_, st) = build_inner(&lay);
+        let mut on: Vec<String> = Vec::new();
+        for (corners, _) in &st.foundations {
+            let mid = corners.iter().copied().sum::<Vec2>() / corners.len() as f32;
+            // their footpaths end at them
+            if [v2(lay.lookout), v2(lay.spire)].iter().any(|o| o.distance(mid) < 1.0) {
+                continue;
+            }
+            let n = corners.len();
+            let edge = (0..n).flat_map(|k| (0..8).map(move |i| (k, i as f32 / 8.0))).map(|(k, t)| corners[k].lerp(corners[(k + 1) % n], t));
+            let clear = edge.chain([mid]).map(|p| off_road(&lay, p)).fold(f32::MAX, f32::min);
+            if clear < 0.3 {
+                on.push(format!("{mid:.0} by {clear:.1} m"));
+            }
+        }
+        assert!(on.is_empty(), "stands on a road: {on:?}");
     }
 
     #[test]
