@@ -547,28 +547,41 @@ manifest records the CC0 material and model sources.
 
 ## Animals
 
-`wildlife.rs` puts four deer, a bear, two wolves, a lynx and two raccoons into the
-ravine. Eris (`foreplay-eris`) decides when each one eats, drinks, hunts, rests or
+`wildlife.rs` puts four deer, two elk, two snowshoe hares, two red squirrels, a bear,
+two wolves, a coyote, a red fox, a mountain lion, a lynx, a bobcat and two raccoons
+into the ravine. Eris (`foreplay-eris`) decides when each one eats, drinks, hunts, rests or
 runs, and where; Fauna (`foreplay-fauna`) grows and moves the bodies. The file
 surveys the drawn ground, creek, trunks and rocks once, finds meadows, cover and
 drinking places by itself, and steers everybody between them. Skins are bent on the
 graphics card. The bodies grow on other threads, so the ravine opens at once and the
 animals are there some seconds later. All but the deer wear real fur: tens of
-thousands of locks (`Body::furred`) that move with the skin.
+thousands of locks (`Body::furred`) that move with the skin. Animals out of sight are
+not drawn, and those far off wear fewer locks. Each has the iris and pupil of its kind
+(`foreplay_eyes`), which the shader draws on the ball of the eye.
 
 They watch you from 27 m. A deer runs at 12 m, a wolf at 15 m, a bear at 7 m, all of
-them sooner if you run. Deer also run from a hunting wolf. When Eris says that a hunt
+them sooner if you run. Prey also runs from whoever hunts it. The mountain lion hunts
+deer and elk, the coyote, fox, lynx and bobcat hares and squirrels. When Eris says that a hunt
 succeeds, the hunter runs its prey down and eats, and others come to what is left.
-Once nothing is left and nobody looks, another animal comes in from far off.
+Once nothing is left and nobody looks, another animal comes in from far off. Where the
+creek is too deep for its legs, a small animal swims. Squirrels do not climb yet.
+
+They run about half as fast as the fastest of their kind in the open, which are from
+Garland 1983 (J. Zool. 199, 157-170); the lion's and the bobcat's speed, all walking
+speeds and how close they let you come are guesses.
 
 `flock.rs` adds a great horned owl and three crows. Eris drives them too: the owl
 sleeps on a branch by day and drops on mice from it at night, the crows go about on
 the ground, come to what lies dead and roost. The file finds branches of the right
 thickness with room over them, and lays each flight clear of trunks and crowns.
+A golden eagle and two turkey vultures circle over the trees by day and roost on strong
+branches: the eagle folds its wings and falls on a hare or a squirrel when Eris lets it
+have one, the vultures come down to a carcass, and both leave when you are 15 m away.
 `salmon_run.rs` keeps five sockeye salmon in a sunny stretch of the creek below the
 falls: they hold against the stream and shoot away from whoever steps up to the bank.
 The bear does not catch them yet, and the owl's mice are not seen.
 `rainline --capture-flock OUT` takes their pictures.
 
 `rainline --capture-wildlife OUT` takes pictures of all of them eating, drinking,
-resting and hunting without a window.
+resting and hunting without a window, or only those whose names begin with the words
+after it, such as `hunt-puma elk`.

@@ -141,7 +141,7 @@ impl Plan {
                 ),
                 eye: SKULL.at([38.5, -138.0, 65.0]),
                 eye_radius: 0.0184,
-                mass: 6.0,
+                mass: 6.0 / (0.49 * 0.49 * 0.49),
                 whiskers: (SKULL.at([0.0, -38.0, 15.0]), 0.175),
                 size: 0.49,
                 ..wolf
