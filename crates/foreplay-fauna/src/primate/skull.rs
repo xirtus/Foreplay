@@ -74,9 +74,15 @@ impl Head {
     /// jaw's muscles are big: middle and radii.
     fn cased(&self) -> [Vec3; 2] {
         let [at, r, _] = self.forms[0];
-        // How far the flesh stands over it tells how big they are.
-        let over = (-self.bulk(at + Vec3::Y * r.y) / (40.0 * self.scale)).clamp(0.0, 1.0);
+        let over = self.strength();
         [at - vec3(0.0, 0.26 * r.y * over, 0.0), r * vec3(0.90 - 0.14 * over, 0.93 - 0.12 * over, 0.95)]
+    }
+
+    /// How big the jaw's muscles are, 0 to 1: how far the flesh stands over
+    /// the brain's case tells.
+    fn strength(&self) -> f32 {
+        let [at, r, _] = self.forms[0];
+        (-self.bulk(at + Vec3::Y * r.y) / (40.0 * self.scale)).clamp(0.0, 1.0)
     }
 
     /// Distance to the skull without its jaw.
@@ -94,10 +100,15 @@ impl Head {
         // A crest along the middle where strong jaws need hold, and one across
         // behind it.
         let behind = smooth(brow[0].z - 14.0 * k, brow[0].z - 60.0 * k, m.z);
-        let keel = overlap((m.x - 2.4 * k).max(flesh + (36.0 - 12.0 * behind) * k), (m.z - brow[0].z + 10.0 * k).max(case.y - m.y).max(m.y - case.y - size.y - 34.0 * k), 9.0 * k);
-        d = join(d, keel, 12.0 * k);
+        let strong = self.strength();
+        let keel = overlap((m.x - 2.4 * k).max(flesh + (36.0 - 12.0 * behind) * k), (m.z - brow[0].z + 10.0 * k).max(case.y - m.y).max(m.y - case.y - size.y - (6.0 + (28.0 + 22.0 * strong) * behind) * k), 9.0 * k);
         let back = case.z - 0.80 * size.z + 0.22 * (m.y - case.y);
-        let wings = overlap(((m.z - back).abs() - 2.4 * k).max(flesh + 26.0 * k), (case.y - 0.45 * size.y - m.y).max(m.y - case.y - size.y - 32.0 * k), 9.0 * k);
+        // It ends where it meets the one across.
+        let keel = overlap(keel, (back - m.z).max(egg(p - case, size) - (24.0 + 20.0 * strong) * k), 7.0 * k);
+        d = join(d, keel, 12.0 * k);
+        let wings = overlap(((m.z - back).abs() - 2.4 * k).max(flesh + 26.0 * k), (case.y - 0.45 * size.y - m.y).max(m.y - case.y - size.y - (34.0 + 22.0 * strong) * k + 0.55 * size.y * (m.x / (0.8 * size.x)).powi(2)), 9.0 * k);
+        // Plates of bone, no further from the case than they grow.
+        let wings = overlap(wings, egg(p - case, size) - (22.0 + 18.0 * strong) * k, 7.0 * k);
         d = join(d, wings, 12.0 * k);
         // The bar over the eyes.
         let thick = self.brow_thick.map(|r| 0.74 * r);
@@ -108,7 +119,7 @@ impl Head {
         let rim = self.brow[2] + vec3(-3.0, -4.0, -6.0) * k;
         let out = self.corners[1].x;
         let cheek = vec3(1.02 * out, -2.25 * ball, self.eye.z - 0.25 * ball);
-        let ear = vec3(self.ear.x * 0.84, self.ear.y - 0.42 * self.ear_size.x.min(48.0 * k), self.ear.z + 20.0 * k);
+        let ear = vec3(self.ear.x * 0.84, self.ear.y - 0.42 * self.ear_size.x.min(48.0 * k) - 28.0 * strong * k, self.ear.z + 20.0 * k);
         let bow = cheek.lerp(ear, 0.5) + vec3(9.0, -1.0, 0.0) * k;
         let canine = self.row(0.30);
         let grind = self.row(0.90);
@@ -163,8 +174,9 @@ impl Head {
         let gum = self.mouth[0].y - 10.0 * k;
         let base = self.chin();
         let deep = 0.5 * (gum - base);
-        let hinge = vec3(self.ear.x * 0.80, self.ear.y - 0.66 * self.ear_size.x.min(48.0 * k), self.ear.z + 24.0 * k);
-        let angle = vec3(self.row(1.0).x + 15.0 * k, base + 0.75 * deep, self.ear.z + 34.0 * k);
+        let strong = self.strength();
+        let hinge = vec3(self.ear.x * 0.80, self.ear.y - 0.66 * self.ear_size.x.min(48.0 * k) - 30.0 * strong * k, self.ear.z + 24.0 * k);
+        let angle = vec3(self.row(1.0).x + 15.0 * k, base + (0.75 + 0.45 * strong) * deep, self.ear.z + (34.0 - 22.0 * strong) * k);
         // The body: a deep bar on each side that meets at the chin.
         let bar = |a: Vec3, b: Vec3, high: [f32; 2], thick: f32| {
             let way = b - a;
@@ -178,7 +190,7 @@ impl Head {
         let mid = vec3(row.x + 0.5 * k, gum - deep, row.z - 12.0 * k);
         let far = vec3(self.row(1.0).x + 6.0 * k, gum - 0.92 * deep, self.row(1.0).z - 4.0 * k);
         let chin = vec3(0.0, gum - 1.02 * deep, row.z + 1.0 * k);
-        let mut d = join(egg(m - chin, vec3(row.x + 0.5 * k, deep, 10.5 * k)), bar(mid, far, [deep, 0.90 * deep], 8.0 * k), 9.0 * k);
+        let mut d = join(egg(m - chin, vec3(row.x + 0.5 * k, deep, 10.5 * k)), bar(mid, far, [deep, 0.98 * deep], (8.0 + 2.5 * self.strength()) * k), 9.0 * k);
         // The branch goes up behind the teeth: broad, thin, two horns on top.
         let up = hinge - vec3(2.0, 4.0, -8.0) * k;
         let way = (up - angle).normalize_or(Vec3::Y);
@@ -187,11 +199,13 @@ impl Head {
         let flat = way.cross(ahead);
         let q = m - angle;
         let (h, w, t) = (q.dot(way), q.dot(ahead), q.dot(flat));
-        let half = 0.17 * long + 5.0 * k;
+        let half = (0.17 + 0.06 * strong) * long + 5.0 * k;
         // Rounded at its corners, wider below.
-        let (u, v) = ((h - 0.46 * long) / (0.60 * long), (w - 0.30 * half + 0.10 * h) / (half * (1.12 - 0.22 * h / long)));
+        let (u, v) = ((h - 0.46 * long) / (0.60 * long), (w - 0.30 * half + 0.10 * h) / (half * (1.12 - 0.22 * h / long - 0.10 * strong * smooth(0.3, 0.0, h / long))));
         let edge = ((u.abs().powi(3) + v.abs().powi(3)).cbrt() - 1.0) * half;
-        let plate = overlap(edge, t.abs() - (3.4 + 1.5 * smooth(0.4, 1.0, v.abs())) * k, 4.0 * k);
+        // Hollow where the muscles hold.
+        let hollow = 1.6 * strong * k * (-(1.8 * u).powi(2) - (1.8 * v).powi(2)).exp();
+        let plate = overlap(edge, t.abs() + hollow - (3.4 + (1.5 + 1.2 * strong) * smooth(0.4, 1.0, v.abs().max(u.abs()))) * k, 4.0 * k);
         d = join(d, plate, 11.0 * k);
         d = join(d, limb(m, up, hinge, 6.0 * k, 6.5 * k), 5.0 * k);
         // The notch between the horns.
