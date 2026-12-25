@@ -411,7 +411,7 @@ static HEADS: [ScanForm; 100] = [
             -0.27, 0.86, -1.95, 0.64, 2.00, -1.19, 0.51, -0.34, 1.26, -1.68, 0.85, 0.18,
             -0.50, -0.40,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 1.40), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("nose_tip_ball", 1.00), ("ear_size", 0.80), ("eye_depth", -0.50), ("eye_bag", 0.32), ("brow_ridge", 0.50), ("brow_height", 0.00), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80), ("eye_open", 0.90)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 1.40), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("nose_tip_ball", 1.00), ("ear_size", 0.80), ("eye_depth", -0.50), ("eye_bag", 0.32), ("brow_ridge", 0.50), ("brow_height", 0.00), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80), ("eye_open", 0.70)],
     },
     // Dolores
     ScanForm {
@@ -432,7 +432,7 @@ static HEADS: [ScanForm; 100] = [
             -0.18, -2.02, -1.17, -3.06, 0.45, 2.02, 1.37, 1.61, -1.06, -0.66, 1.92, -0.68,
             1.40, -1.00,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.50), ("throat", 1.50), ("cheek_apple", 1.40), ("nose_tip_up", 1.00), ("nose_tip_ball", 0.60), ("eye_open", 0.80), ("eye_size", 0.40), ("brow_height", 0.40), ("neck_front", 1.40), ("cheek_low", 0.70), ("cheek_mid", 0.00), ("cheek_line", 0.80), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.50), ("throat", 1.50), ("cheek_apple", 1.40), ("nose_tip_up", 1.00), ("nose_tip_ball", 0.60), ("eye_open", 0.35), ("eye_size", 0.40), ("brow_height", 0.40), ("neck_front", 1.40), ("cheek_low", 0.70), ("cheek_mid", 0.00), ("cheek_line", 0.80), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80)],
     },
     // Quillon
     ScanForm {
@@ -453,7 +453,7 @@ static HEADS: [ScanForm; 100] = [
             1.22, 0.07, 0.87, -0.04, -0.86, 2.47, 0.82, -0.34, -1.19, -0.38, -1.79, 0.15,
             0.09, -3.41,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.66), ("ear_out", 1.60), ("ear_size", 1.00), ("eye_depth", 1.00), ("eye_size", 1.00), ("cheek_low", -1.00), ("eye_bag", 0.70), ("eye_open", 1.00), ("brow_height", 0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.66), ("ear_out", 1.60), ("ear_size", 1.00), ("eye_depth", 1.00), ("eye_size", 1.00), ("cheek_low", -1.00), ("eye_bag", 0.70), ("eye_open", 0.35), ("brow_height", 0.40)],
     },
     // Odell
     ScanForm {
@@ -474,7 +474,7 @@ static HEADS: [ScanForm; 100] = [
             2.24, 1.87, -0.85, -0.85, 0.09, 0.12, -0.56, -0.30, -0.56, -0.61, -0.09, -0.83,
             1.27, -1.65,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("cheek_apple", 1.20), ("nose_tip_ball", 1.00), ("eye_open", 0.50), ("brow_height", 0.35), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("cheek_apple", 1.20), ("nose_tip_ball", 1.00), ("eye_open", 0.35), ("brow_height", 0.35), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80)],
     },
     // Carlotta
     ScanForm {
@@ -495,7 +495,7 @@ static HEADS: [ScanForm; 100] = [
             0.10, -2.03, -0.09, -0.11, 0.73, 1.66, 0.65, 0.86, -1.73, -1.08, -0.73, 0.74,
             1.11, -1.36,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.48), ("nose_projection", 1.30), ("cheekbone_width", 0.70), ("cheek_low", -0.70), ("smile_fold", 0.50), ("chin_projection", 0.40), ("eye_open", 0.60), ("brow_height", 0.40), ("mouth_width", 0.50)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.48), ("nose_projection", 1.30), ("cheekbone_width", 0.70), ("cheek_low", -0.70), ("smile_fold", 0.50), ("chin_projection", 0.40), ("eye_open", 0.35), ("brow_height", 0.40), ("mouth_width", 0.50)],
     },
     // Tavita
     ScanForm {
@@ -516,7 +516,7 @@ static HEADS: [ScanForm; 100] = [
             0.38, 0.59, -1.70, -0.38, 1.39, 2.35, -1.21, -0.87, 1.76, -2.19, 0.29, -0.07,
             1.28, -0.15,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.50), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("jaw_width", 0.50), ("brow_ridge", 0.60), ("brow_height", 0.20), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.70), ("jaw_edge", 0.30), ("chin_side", 0.80)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.50), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("jaw_width", 0.50), ("brow_ridge", 0.60), ("brow_height", 0.20), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.70), ("jaw_edge", 0.30), ("chin_side", 0.80), ("eye_open", 0.00)],
     },
     // Tuyet
     ScanForm {
@@ -537,7 +537,7 @@ static HEADS: [ScanForm; 100] = [
             -1.89, 2.60, -2.06, -2.58, 0.54, 2.60, 1.16, -0.67, 0.96, -1.48, -0.81, -2.97,
             2.10, 0.63,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.80), ("forehead_height", 0.70), ("lip_ledge", 0.60), ("ear_out", 0.80), ("eye_size", 0.90), ("eye_open", 1.00), ("brow_height", 0.45)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.80), ("forehead_height", 0.70), ("lip_ledge", 0.60), ("ear_out", 0.80), ("eye_size", 0.90), ("eye_open", 0.35), ("brow_height", 0.45)],
     },
     // Stig
     ScanForm {
@@ -558,7 +558,7 @@ static HEADS: [ScanForm; 100] = [
             -1.51, -1.76, -2.21, 3.21, 0.55, 0.16, 1.65, 1.27, 0.09, -1.07, 1.03, 0.99,
             1.22, -2.39,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.05), ("brow_ridge", 1.30), ("eye_depth", -0.50), ("nose_tip_ball", 1.50), ("chin_projection", 1.00), ("ear_size", 1.40), ("cheek_low", -0.80), ("smile_fold", 0.80), ("brow_height", 0.15), ("eye_open", 0.90)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.05), ("brow_ridge", 1.30), ("eye_depth", -0.50), ("nose_tip_ball", 1.50), ("chin_projection", 1.00), ("ear_size", 1.40), ("cheek_low", -0.80), ("smile_fold", 0.80), ("brow_height", 0.15), ("eye_open", 0.70)],
     },
     // Mabel
     ScanForm {
@@ -579,7 +579,7 @@ static HEADS: [ScanForm; 100] = [
             1.12, 0.26, -1.51, 0.38, 1.13, 3.32, -1.86, 1.93, -1.25, 0.62, 0.46, -0.92,
             -0.78, -2.15,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("cheek_apple", 1.00), ("smile_fold", 0.60), ("brow_height", 0.50), ("eye_open", 0.90), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("cheek_apple", 1.00), ("smile_fold", 0.60), ("brow_height", 0.50), ("eye_open", 0.70), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80), ("eye_depth", 0.00)],
     },
     // Rufus
     ScanForm {
@@ -600,7 +600,7 @@ static HEADS: [ScanForm; 100] = [
             0.50, -1.36, -0.67, -0.90, 0.91, -0.93, -0.42, 0.61, -0.03, -0.07, 2.71, -0.06,
             -0.50, -1.53,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.00), ("throat", 1.50), ("cheek_apple", 1.50), ("nose_tip_up", 1.20), ("nose_tip_ball", 0.70), ("eye_open", 0.80), ("eye_size", 0.30), ("brow_height", 0.45), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.00), ("throat", 1.50), ("cheek_apple", 1.50), ("nose_tip_up", 1.20), ("nose_tip_ball", 0.70), ("eye_open", 0.35), ("eye_size", 0.30), ("brow_height", 0.45), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80)],
     },
     // Ximena
     ScanForm {
@@ -621,7 +621,7 @@ static HEADS: [ScanForm; 100] = [
             -0.01, 0.69, -0.50, 1.14, 0.56, 0.68, 0.79, 1.04, 2.31, 0.55, 0.97, -1.24,
             0.26, -0.45,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.10), ("cheekbone_width", 1.00), ("brow_ridge", 0.40), ("nose_bridge", 0.60), ("eye_open", 0.40), ("brow_height", 0.35)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.10), ("cheekbone_width", 1.00), ("brow_ridge", 0.40), ("nose_bridge", 0.60), ("eye_open", 0.35), ("brow_height", 0.35)],
     },
     // Emeka
     ScanForm {
@@ -642,7 +642,7 @@ static HEADS: [ScanForm; 100] = [
             -1.16, -0.13, 0.44, 0.63, 2.20, -0.17, 1.43, 1.51, 1.35, 0.02, 0.41, -1.62,
             -0.26, -0.25,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.80), ("cheekbone_width", 1.20), ("cheekbone_height", 0.60), ("cheek_low", -1.30), ("ear_out", 1.50), ("skull_height", 0.80), ("eye_open", 0.60), ("brow_height", 0.30)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.80), ("cheekbone_width", 1.20), ("cheekbone_height", 0.60), ("cheek_low", -1.30), ("ear_out", 1.50), ("skull_height", 0.80), ("eye_open", 0.35), ("brow_height", 0.30)],
     },
     // Perpetua
     ScanForm {
@@ -663,7 +663,7 @@ static HEADS: [ScanForm; 100] = [
             -2.41, 1.99, -0.93, 2.52, 0.90, 0.77, 1.15, -1.20, -1.33, -1.09, 0.14, -0.59,
             -0.55, -1.48,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.70), ("cheekbone_width", 1.20), ("cheek_low", -1.50), ("cheek_mid", -0.60), ("eye_depth", -0.50), ("chin_projection", 0.90), ("temple", -0.80), ("forehead_height", 0.50), ("eye_open", 0.90), ("brow_height", 0.55)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.70), ("cheekbone_width", 1.20), ("cheek_low", -1.50), ("cheek_mid", -0.60), ("eye_depth", -0.50), ("chin_projection", 0.90), ("temple", -0.80), ("forehead_height", 0.50), ("eye_open", 0.70), ("brow_height", 0.55)],
     },
     // Zoltan
     ScanForm {
@@ -684,7 +684,7 @@ static HEADS: [ScanForm; 100] = [
             0.72, 0.01, -1.21, 1.37, 0.57, 0.98, 0.05, 0.72, -0.25, -1.24, 0.07, -0.47,
             0.07, 0.20,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.25), ("nose_projection", 1.60), ("nose_tip_low", 0.50), ("eye_bag", 0.48), ("eye_corner_lift", -0.50), ("cheek_low", -0.80), ("ear_size", 0.80), ("brow_height", 0.30), ("eye_size", 0.30), ("eye_open", 0.90), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.25), ("nose_projection", 1.60), ("nose_tip_low", 0.50), ("eye_bag", 0.48), ("eye_corner_lift", -0.50), ("cheek_low", -0.80), ("ear_size", 0.80), ("brow_height", 0.30), ("eye_size", 0.30), ("eye_open", 0.70), ("eye_depth", 0.00)],
     },
     // Josune
     ScanForm {
@@ -705,7 +705,7 @@ static HEADS: [ScanForm; 100] = [
             -0.56, 0.73, -1.22, -1.64, 0.58, -0.21, 0.86, -0.56, 0.14, -1.05, -0.72, 1.94,
             -0.42, -2.18,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.42), ("cheek_apple", 1.00), ("nose_tip_ball", 0.80), ("chin_under", 0.80), ("cheek_fullness", 0.80), ("eye_open", 0.80), ("eye_size", 0.30), ("brow_height", 0.35)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.42), ("cheek_apple", 1.00), ("nose_tip_ball", 0.80), ("chin_under", 0.80), ("cheek_fullness", 0.80), ("eye_open", 0.35), ("eye_size", 0.30), ("brow_height", 0.35)],
     },
     // Adoma
     ScanForm {
@@ -747,7 +747,7 @@ static HEADS: [ScanForm; 100] = [
             -1.10, -0.31, -0.18, 0.30, 1.45, -1.57, -0.59, -2.20, 0.28, -0.90, 0.94, -1.05,
             -0.75, -1.19,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.27), ("chin_projection", -1.00), ("nose_tip_ball", 1.20), ("chin_under", 1.20), ("cheek_fullness", 0.40), ("eye_bag", 0.80), ("nose_projection", 0.60), ("eye_open", 0.80), ("eye_size", 0.80), ("brow_height", 0.45)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.27), ("chin_projection", -1.00), ("nose_tip_ball", 1.20), ("chin_under", 1.20), ("cheek_fullness", 0.40), ("eye_bag", 0.80), ("nose_projection", 0.60), ("eye_open", 0.35), ("eye_size", 0.80), ("brow_height", 0.45)],
     },
     // Gudrun
     ScanForm {
@@ -768,7 +768,7 @@ static HEADS: [ScanForm; 100] = [
             -0.06, -0.40, 0.18, 1.60, 0.86, 1.08, -0.32, 1.21, -0.68, -2.19, 0.44, -1.52,
             -1.32, -0.20,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("nose_projection", 0.80), ("chin_projection", 0.60), ("chin_width", 0.50), ("eye_open", 0.40), ("brow_height", 0.50), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.50), ("jowl", 0.90), ("chin_under", 1.50), ("cheek_fullness", 0.20), ("throat", 1.50), ("nose_projection", 0.80), ("chin_projection", 0.60), ("chin_width", 0.50), ("eye_open", 0.35), ("brow_height", 0.50), ("neck_front", 1.40), ("cheek_low", 0.10), ("cheek_mid", 0.00), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.80)],
     },
     // Bolat
     ScanForm {
@@ -810,7 +810,7 @@ static HEADS: [ScanForm; 100] = [
             -0.54, 1.57, 0.39, -1.37, 0.94, 1.76, 0.43, -1.10, -0.23, 0.41, -0.56, 1.04,
             0.66, 2.67,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.12), ("forehead_height", 1.20), ("cheek_apple", 1.20), ("cheek_fullness", 0.90), ("chin_under", 1.00), ("eye_corner_lift", -0.40), ("eye_open", 0.60), ("brow_height", 0.45)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.12), ("forehead_height", 1.20), ("cheek_apple", 1.20), ("cheek_fullness", 0.90), ("chin_under", 1.00), ("eye_corner_lift", -0.40), ("eye_open", 0.35), ("brow_height", 0.45)],
     },
     // Omar
     ScanForm {
@@ -831,7 +831,7 @@ static HEADS: [ScanForm; 100] = [
             -0.78, -0.72, -0.07, 0.09, 2.16, 1.48, 0.39, 0.03, 0.77, -2.22, 0.51, 0.49,
             1.63, 0.47,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.02), ("nose_tip_ball", 1.21), ("face_length", -0.66), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.90), ("brow_height", 0.38), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.02), ("nose_tip_ball", 1.21), ("face_length", -0.66), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.70), ("brow_height", 0.38), ("eye_depth", 0.00)],
     },
     // Aiko
     ScanForm {
@@ -852,7 +852,7 @@ static HEADS: [ScanForm; 100] = [
             -1.17, -0.40, 0.52, -0.14, -0.25, 0.66, 0.51, 1.63, 0.81, -0.68, -1.59, 1.44,
             0.60, 0.41,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.00), ("cheekbone_height", 1.14), ("ear_out", 1.15), ("ear_size", 0.66), ("forehead_height", 1.24), ("forehead_mid", 0.52), ("eye_open", 0.90), ("brow_height", 0.15), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.00), ("cheekbone_height", 1.14), ("ear_out", 1.15), ("ear_size", 0.66), ("forehead_height", 1.24), ("forehead_mid", 0.52), ("eye_open", 0.70), ("brow_height", 0.15), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Kwabena
     ScanForm {
@@ -873,7 +873,7 @@ static HEADS: [ScanForm; 100] = [
             0.47, -0.13, -1.61, 1.84, 0.03, 0.39, 0.08, -1.45, 1.08, -0.85, -0.67, 1.43,
             -1.41, -1.84,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.15), ("jaw_angle", 1.04), ("jaw_width", 0.52), ("eye_bag", 0.94), ("smile_fold", 0.57), ("cheek_apple", 1.43), ("eye_open", 0.51), ("brow_height", 0.29)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.15), ("jaw_angle", 1.04), ("jaw_width", 0.52), ("eye_bag", 0.94), ("smile_fold", 0.57), ("cheek_apple", 1.43), ("eye_open", 0.35), ("brow_height", 0.29)],
     },
     // Leila
     ScanForm {
@@ -894,7 +894,7 @@ static HEADS: [ScanForm; 100] = [
             -0.73, -1.15, 0.69, -0.25, 1.76, 0.95, -2.44, -1.26, 1.00, -1.36, -0.64, 0.75,
             -0.02, -0.45,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.00), ("lower_lip_out", 1.07), ("chin_crease", 0.78), ("nose_projection", 1.23), ("eye_size", 1.00), ("eye_open", 0.93), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.43), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.00), ("lower_lip_out", 1.07), ("chin_crease", 0.78), ("nose_projection", 1.23), ("eye_size", 1.00), ("eye_open", 0.35), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.43), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Anders
     ScanForm {
@@ -915,7 +915,7 @@ static HEADS: [ScanForm; 100] = [
             0.98, -2.86, 0.05, -1.60, -1.07, 2.74, 2.89, -0.51, -1.42, -1.26, 1.15, 1.90,
             -0.19, -1.30,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.05), ("chin_projection", 1.04), ("eye_corner_lift", 1.03), ("nose_tip_up", 1.33), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.90), ("brow_height", 0.10), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.05), ("chin_projection", 1.04), ("eye_corner_lift", 1.03), ("nose_tip_up", 1.33), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.70), ("brow_height", 0.10), ("eye_depth", 0.00)],
     },
     // Amina
     ScanForm {
@@ -936,7 +936,7 @@ static HEADS: [ScanForm; 100] = [
             0.73, 2.15, -0.84, 2.33, 0.27, 0.83, -0.46, 0.68, 1.41, -1.69, -0.58, -0.76,
             0.17, 0.79,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.06), ("lip_ledge", 0.68), ("upper_lip_out", 0.59), ("lower_lip_out", 0.59), ("face_length", 0.65), ("eye_open", 1.00), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.70), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.06), ("lip_ledge", 0.68), ("upper_lip_out", 0.59), ("lower_lip_out", 0.59), ("face_length", 0.65), ("eye_open", 0.35), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.70), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Bruno
     ScanForm {
@@ -957,7 +957,7 @@ static HEADS: [ScanForm; 100] = [
             0.19, -1.26, 0.17, 2.30, 0.80, 1.65, -1.80, 0.36, 1.55, 0.05, -1.88, 0.79,
             2.34, 1.01,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.65), ("eye_size", -0.71), ("lid_hood", 0.53), ("eye_depth", -0.94), ("brow_ridge", 0.84), ("eye_corner_lift", -0.86), ("eye_open", 0.44), ("brow_height", 0.14)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.65), ("eye_size", -0.71), ("lid_hood", 0.53), ("eye_depth", -0.94), ("brow_ridge", 0.84), ("eye_corner_lift", -0.86), ("eye_open", 0.35), ("brow_height", 0.14)],
     },
     // Karim
     ScanForm {
@@ -999,7 +999,7 @@ static HEADS: [ScanForm; 100] = [
             1.11, 0.88, -0.13, -0.89, -2.10, -0.97, -1.38, 1.36, -0.85, -0.23, -2.59, -1.26,
             1.02, -1.35,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.07), ("temple", -1.05), ("cheek_mid", -0.63), ("lower_lip_out", 1.09), ("chin_crease", 0.79), ("chin_projection", 1.08), ("eye_open", 0.43), ("brow_height", 0.36)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.07), ("temple", -1.05), ("cheek_mid", -0.63), ("lower_lip_out", 1.09), ("chin_crease", 0.79), ("chin_projection", 1.08), ("eye_open", 0.35), ("brow_height", 0.36)],
     },
     // Abena
     ScanForm {
@@ -1020,7 +1020,7 @@ static HEADS: [ScanForm; 100] = [
             -0.25, -1.74, -1.66, -0.55, 3.95, 2.56, -1.59, -0.49, -2.70, -1.92, -0.09, 3.19,
             -1.21, -1.71,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.34), ("eye_corner_lift", -0.83), ("forehead_height", 1.21), ("forehead_mid", 0.51), ("eye_depth", -0.82), ("brow_ridge", -0.26), ("eye_open", 0.38), ("brow_height", 0.41), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.34), ("eye_corner_lift", -0.83), ("forehead_height", 1.21), ("forehead_mid", 0.51), ("eye_depth", -0.82), ("brow_ridge", -0.26), ("eye_open", 0.35), ("brow_height", 0.41), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Callum
     ScanForm {
@@ -1041,7 +1041,7 @@ static HEADS: [ScanForm; 100] = [
             1.44, -1.67, -0.14, -0.23, 1.70, -1.16, -1.44, 2.98, -0.41, -0.01, 0.65, -2.56,
             -0.62, -2.93,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.90), ("cheek_apple", 1.28), ("jaw_angle", 1.01), ("jaw_width", 0.50), ("eye_size", 1.08), ("eye_open", 0.88), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.23)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.90), ("cheek_apple", 1.28), ("jaw_angle", 1.01), ("jaw_width", 0.50), ("eye_size", 1.08), ("eye_open", 0.35), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.23)],
     },
     // Nia
     ScanForm {
@@ -1062,7 +1062,7 @@ static HEADS: [ScanForm; 100] = [
             -0.29, 0.63, -1.30, -0.82, 0.79, 0.43, -0.69, 1.02, 0.52, 0.01, 1.82, -1.97,
             -0.27, -4.11,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.34), ("nose_tip_up", 1.07), ("face_length", -0.82), ("nose_projection", 1.12), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.43), ("brow_height", 0.47), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.34), ("nose_tip_up", 1.07), ("face_length", -0.82), ("nose_projection", 1.12), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.35), ("brow_height", 0.47), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Dariush
     ScanForm {
@@ -1083,7 +1083,7 @@ static HEADS: [ScanForm; 100] = [
             -1.19, 2.71, -1.99, 1.87, -2.08, 0.98, 2.74, 0.63, 1.98, -0.47, 0.59, 2.38,
             0.66, -0.35,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.92), ("nose_tip_ball", 1.41), ("lip_ledge", 0.69), ("upper_lip_out", 0.60), ("lower_lip_out", 0.60), ("chin_projection", -1.08), ("chin_under", 1.50), ("jowl", 0.90), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 1.00), ("brow_height", 0.70)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.92), ("nose_tip_ball", 1.41), ("lip_ledge", 0.69), ("upper_lip_out", 0.60), ("lower_lip_out", 0.60), ("chin_projection", -1.08), ("chin_under", 1.50), ("jowl", 0.90), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.35), ("brow_height", 0.70)],
     },
     // Ingrid
     ScanForm {
@@ -1104,7 +1104,7 @@ static HEADS: [ScanForm; 100] = [
             0.60, -0.66, -1.62, 3.03, 0.08, 1.88, -0.09, 0.73, -0.51, -1.31, 1.28, 0.34,
             0.82, -1.71,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.15), ("eye_corner_lift", 0.90), ("face_length", 0.67), ("cheekbone_height", 1.09), ("eye_open", 1.00), ("brow_height", 0.70), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.15), ("eye_corner_lift", 0.90), ("face_length", 0.67), ("cheekbone_height", 1.09), ("eye_open", 0.35), ("brow_height", 0.70), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Yasmin
     ScanForm {
@@ -1125,7 +1125,7 @@ static HEADS: [ScanForm; 100] = [
             0.20, -0.15, -1.15, 2.96, 1.91, 1.29, -1.60, -0.27, -1.18, -2.78, 2.88, -0.66,
             -0.11, -1.10,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.36), ("eye_depth", 0.89), ("eye_size", -0.12), ("eye_open", 1.01), ("lid_hood", 0.60), ("cheekbone_width", 1.28), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.44), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.36), ("eye_depth", 0.89), ("eye_size", -0.12), ("eye_open", 0.35), ("lid_hood", 0.60), ("cheekbone_width", 1.28), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.44), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Chidi
     ScanForm {
@@ -1167,7 +1167,7 @@ static HEADS: [ScanForm; 100] = [
             -0.43, 0.18, -0.53, 1.06, -0.70, -1.23, 1.62, 1.01, 0.55, -0.57, -1.98, -0.99,
             0.29, 1.19,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.08), ("eye_size", 0.86), ("eye_open", 0.91), ("eye_corner_lift", 0.99), ("cheekbone_height", 1.03), ("brow_height", 0.34), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.08), ("eye_size", 0.86), ("eye_open", 0.35), ("eye_corner_lift", 0.99), ("cheekbone_height", 1.03), ("brow_height", 0.34), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Astrid
     ScanForm {
@@ -1188,7 +1188,7 @@ static HEADS: [ScanForm; 100] = [
             -1.62, -0.98, 0.55, -0.52, -0.03, 1.42, -0.26, -0.38, -1.13, -0.73, -0.24, 1.29,
             0.70, 0.27,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.18), ("eye_size", -0.76), ("lid_hood", 0.57), ("ear_out", 1.34), ("ear_size", 0.76), ("cheek_apple", 1.37), ("eye_open", 0.55), ("brow_height", 0.12), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.18), ("eye_size", -0.76), ("lid_hood", 0.57), ("ear_out", 1.34), ("ear_size", 0.76), ("cheek_apple", 1.37), ("eye_open", 0.35), ("brow_height", 0.12), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Ayo
     ScanForm {
@@ -1209,7 +1209,7 @@ static HEADS: [ScanForm; 100] = [
             0.23, -1.36, -1.46, 0.42, 1.82, 1.54, -2.36, -0.32, 0.01, -0.46, -0.17, 2.00,
             1.37, 0.93,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.29), ("chin_projection", 0.91), ("nose_tip_up", 1.11), ("eye_corner_lift", -0.99), ("eye_open", 0.90), ("brow_height", 0.34), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.29), ("chin_projection", 0.91), ("nose_tip_up", 1.11), ("eye_corner_lift", -0.99), ("eye_open", 0.70), ("brow_height", 0.34), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Minh
     ScanForm {
@@ -1230,7 +1230,7 @@ static HEADS: [ScanForm; 100] = [
             -1.54, -0.21, 1.45, -0.42, -0.91, 1.03, -0.84, -0.46, 2.97, 0.60, 1.97, -2.70,
             1.93, -2.72,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.07), ("eye_depth", 0.78), ("eye_size", 0.61), ("eye_open", 0.77), ("nose_tip_ball", 1.46), ("face_length", -0.76), ("brow_height", 0.23)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.07), ("eye_depth", 0.78), ("eye_size", 0.61), ("eye_open", 0.35), ("nose_tip_ball", 1.46), ("face_length", -0.76), ("brow_height", 0.23)],
     },
     // Bao
     ScanForm {
@@ -1251,7 +1251,7 @@ static HEADS: [ScanForm; 100] = [
             3.92, -1.71, -0.82, 1.97, 0.02, 0.64, 0.73, 1.73, 0.96, -0.40, -0.44, -0.94,
             0.66, -1.42,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.95), ("cheekbone_width", 1.26), ("lower_lip_out", 0.89), ("chin_crease", 0.65), ("eye_bag", 0.42), ("smile_fold", 0.64), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.90), ("brow_height", 0.46), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.95), ("cheekbone_width", 1.26), ("lower_lip_out", 0.89), ("chin_crease", 0.65), ("eye_bag", 0.42), ("smile_fold", 0.64), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.70), ("brow_height", 0.46), ("eye_depth", 0.00)],
     },
     // Jiro
     ScanForm {
@@ -1272,7 +1272,7 @@ static HEADS: [ScanForm; 100] = [
             1.68, -1.39, 0.33, 0.04, -1.69, 0.11, 0.41, -1.03, -2.35, -1.60, 1.53, -1.09,
             3.03, -2.32,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.37), ("forehead_height", 1.14), ("forehead_mid", 0.47), ("jaw_angle", 1.17), ("jaw_width", 0.58), ("nose_projection", 1.11), ("eye_open", 0.36), ("brow_height", 0.57)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.37), ("forehead_height", 1.14), ("forehead_mid", 0.47), ("jaw_angle", 1.17), ("jaw_width", 0.58), ("nose_projection", 1.11), ("eye_open", 0.35), ("brow_height", 0.57)],
     },
     // Thandi
     ScanForm {
@@ -1293,7 +1293,7 @@ static HEADS: [ScanForm; 100] = [
             -1.43, 0.94, -2.04, 0.36, 2.86, 1.37, -0.35, 0.87, -0.01, -0.59, 0.32, -0.46,
             -0.71, 1.20,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.86), ("lip_ledge", 0.74), ("upper_lip_out", 0.65), ("lower_lip_out", 0.65), ("chin_projection", -1.18), ("chin_under", 1.50), ("jowl", 0.90), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.42), ("brow_height", 0.41), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.86), ("lip_ledge", 0.74), ("upper_lip_out", 0.65), ("lower_lip_out", 0.65), ("chin_projection", -1.18), ("chin_under", 1.50), ("jowl", 0.90), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.35), ("brow_height", 0.41), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Desmond
     ScanForm {
@@ -1314,7 +1314,7 @@ static HEADS: [ScanForm; 100] = [
             -1.57, 0.67, -1.54, 0.30, -0.51, 1.12, 0.67, -1.56, 1.16, -1.71, -1.95, -0.80,
             0.03, -2.51,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.39), ("eye_depth", -1.04), ("brow_ridge", 0.93), ("nose_projection", 1.05), ("lip_ledge", 0.81), ("upper_lip_out", 0.71), ("lower_lip_out", 0.71), ("eye_open", 0.37), ("brow_height", 0.29)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.39), ("eye_depth", -1.04), ("brow_ridge", 0.93), ("nose_projection", 1.05), ("lip_ledge", 0.81), ("upper_lip_out", 0.71), ("lower_lip_out", 0.71), ("eye_open", 0.35), ("brow_height", 0.29)],
     },
     // Idris
     ScanForm {
@@ -1335,7 +1335,7 @@ static HEADS: [ScanForm; 100] = [
             -0.21, -1.02, -1.84, 0.23, -0.90, 0.33, 0.54, -1.87, 1.07, 0.68, -0.61, 0.10,
             -0.60, -2.88,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.03), ("cheekbone_height", 0.87), ("forehead_height", 1.21), ("forehead_mid", 0.50), ("ear_out", 1.16), ("ear_size", 0.67), ("eye_open", 0.47), ("brow_height", 0.11)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.03), ("cheekbone_height", 0.87), ("forehead_height", 1.21), ("forehead_mid", 0.50), ("ear_out", 1.16), ("ear_size", 0.67), ("eye_open", 0.35), ("brow_height", 0.11)],
     },
     // Eshe
     ScanForm {
@@ -1356,7 +1356,7 @@ static HEADS: [ScanForm; 100] = [
             -0.91, -0.11, -0.33, 0.25, 0.40, 1.30, 0.39, 1.25, 0.33, 0.05, -0.37, -1.89,
             0.10, -1.33,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.56), ("nose_tip_up", 1.23), ("eye_size", -0.66), ("lid_hood", 0.50), ("nose_tip_ball", 1.26), ("eye_open", 0.49), ("brow_height", 0.21), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.56), ("nose_tip_up", 1.23), ("eye_size", -0.66), ("lid_hood", 0.50), ("nose_tip_ball", 1.26), ("eye_open", 0.35), ("brow_height", 0.21), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Samir
     ScanForm {
@@ -1377,7 +1377,7 @@ static HEADS: [ScanForm; 100] = [
             0.61, -0.15, -2.41, 1.64, 0.05, -0.12, 0.43, -2.10, -0.86, 1.04, -0.42, -0.57,
             2.47, -1.07,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.35), ("chin_projection", 0.01), ("chin_under", 0.58), ("eye_size", 0.96), ("eye_open", 0.95), ("brow_height", 0.40), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.35), ("chin_projection", 0.01), ("chin_under", 0.58), ("eye_size", 0.96), ("eye_open", 0.70), ("brow_height", 0.40), ("eye_depth", 0.00)],
     },
     // Dmitri
     ScanForm {
@@ -1419,7 +1419,7 @@ static HEADS: [ScanForm; 100] = [
             0.46, 0.91, 0.87, 0.88, 0.87, 0.23, -0.23, -1.07, 0.48, -0.11, 1.89, -0.33,
             0.27, -0.95,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.14), ("eye_depth", 0.78), ("eye_size", 0.61), ("eye_open", 0.88), ("eye_bag", 0.82), ("smile_fold", 0.49), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.15)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.14), ("eye_depth", 0.78), ("eye_size", 0.61), ("eye_open", 0.35), ("eye_bag", 0.82), ("smile_fold", 0.49), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.15)],
     },
     // Shirin
     ScanForm {
@@ -1440,7 +1440,7 @@ static HEADS: [ScanForm; 100] = [
             -0.89, 0.24, -0.62, -1.07, 0.35, 0.18, -0.78, 1.10, -0.15, -0.41, 2.71, 0.11,
             -0.46, -2.09,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.33), ("lower_lip_out", 1.17), ("chin_crease", 0.85), ("cheekbone_width", 1.06), ("cheek_low", -0.98), ("jaw_angle", 0.58), ("jaw_width", -0.21), ("eye_open", 0.90), ("brow_height", 0.24), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.33), ("lower_lip_out", 1.17), ("chin_crease", 0.85), ("cheekbone_width", 1.06), ("cheek_low", -0.98), ("jaw_angle", 0.58), ("jaw_width", -0.21), ("eye_open", 0.70), ("brow_height", 0.24), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Oksana
     ScanForm {
@@ -1482,7 +1482,7 @@ static HEADS: [ScanForm; 100] = [
             -0.64, -0.73, -0.25, 2.55, 0.79, 3.20, 0.77, 1.35, 0.88, -0.91, 0.05, 0.79,
             1.27, -1.04,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.57), ("eye_depth", -0.93), ("brow_ridge", 0.83), ("chin_projection", -0.94), ("chin_under", 0.51), ("temple", -0.98), ("cheek_mid", -0.59), ("eye_open", 0.54), ("brow_height", 0.57)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.57), ("eye_depth", -0.93), ("brow_ridge", 0.83), ("chin_projection", -0.94), ("chin_under", 0.51), ("temple", -0.98), ("cheek_mid", -0.59), ("eye_open", 0.35), ("brow_height", 0.57)],
     },
     // Sora
     ScanForm {
@@ -1503,7 +1503,7 @@ static HEADS: [ScanForm; 100] = [
             1.93, 1.37, -0.63, -2.55, 0.49, 1.63, 1.96, -0.64, -0.10, -1.71, -0.36, -2.75,
             -1.77, -1.40,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.60), ("nose_tip_up", 1.25), ("face_length", -0.72), ("ear_out", 1.50), ("ear_size", 0.85), ("eye_open", 0.90), ("brow_height", 0.31), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.60), ("nose_tip_up", 1.25), ("face_length", -0.72), ("ear_out", 1.50), ("ear_size", 0.85), ("eye_open", 0.70), ("brow_height", 0.31), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Daichi
     ScanForm {
@@ -1524,7 +1524,7 @@ static HEADS: [ScanForm; 100] = [
             -1.34, -1.13, -2.02, 1.59, -1.08, -0.99, 1.10, 2.29, -0.28, -0.32, 0.62, 0.02,
             1.46, -0.30,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.05), ("eye_corner_lift", 1.03), ("face_length", 0.69), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 1.00), ("brow_height", 0.70)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.05), ("eye_corner_lift", 1.03), ("face_length", 0.69), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.35), ("brow_height", 0.70)],
     },
     // Malik
     ScanForm {
@@ -1545,7 +1545,7 @@ static HEADS: [ScanForm; 100] = [
             1.32, 0.92, -0.64, -0.70, 1.32, 2.05, 1.86, 0.78, 1.44, 0.32, -0.60, 0.53,
             -0.64, -1.27,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 1.08), ("cheekbone_height", 0.97), ("chin_projection", 1.10), ("eye_depth", 0.92), ("eye_size", 0.72), ("eye_open", 0.91), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.34)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 1.08), ("cheekbone_height", 0.97), ("chin_projection", 1.10), ("eye_depth", 0.92), ("eye_size", 0.72), ("eye_open", 0.70), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.34)],
     },
     // Farah
     ScanForm {
@@ -1566,7 +1566,7 @@ static HEADS: [ScanForm; 100] = [
             -0.94, 1.09, 1.42, 1.44, 0.62, 0.17, 1.26, -0.21, 1.88, -1.45, 0.24, 0.77,
             -1.35, -3.87,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.69), ("lip_ledge", 0.75), ("upper_lip_out", 0.66), ("lower_lip_out", 0.66), ("jaw_angle", 0.78), ("jaw_width", -0.11), ("nose_tip_ball", 1.27), ("eye_open", 0.90), ("brow_height", 0.46), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.69), ("lip_ledge", 0.75), ("upper_lip_out", 0.66), ("lower_lip_out", 0.66), ("jaw_angle", 0.78), ("jaw_width", -0.11), ("nose_tip_ball", 1.27), ("eye_open", 0.70), ("brow_height", 0.46), ("eye_depth", 0.00), ("jaw_corner", -0.80), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Florian
     ScanForm {
@@ -1587,7 +1587,7 @@ static HEADS: [ScanForm; 100] = [
             0.22, -1.29, 0.02, 1.55, -0.02, 1.88, 1.18, -0.25, -1.13, 1.21, 1.17, -3.16,
             -0.22, -2.61,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.45), ("eye_bag", 0.36), ("smile_fold", 0.54), ("eye_size", 1.01), ("eye_open", 0.90), ("forehead_height", 1.20), ("forehead_mid", 0.50), ("brow_height", 0.33), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.45), ("eye_bag", 0.36), ("smile_fold", 0.54), ("eye_size", 1.01), ("eye_open", 0.70), ("forehead_height", 1.20), ("forehead_mid", 0.50), ("brow_height", 0.33), ("eye_depth", 0.00)],
     },
     // Fiona
     ScanForm {
@@ -1608,7 +1608,7 @@ static HEADS: [ScanForm; 100] = [
             -0.74, -0.72, -1.57, -0.49, -0.21, 1.35, 1.08, -2.44, 3.03, -3.69, 1.06, -0.09,
             -1.13, -1.47,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.63), ("cheekbone_width", 1.05), ("cheek_low", -0.96), ("nose_projection", 1.42), ("cheek_apple", 1.25), ("eye_open", 0.38), ("brow_height", 0.32), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.63), ("cheekbone_width", 1.05), ("cheek_low", -0.96), ("nose_projection", 1.42), ("cheek_apple", 1.25), ("eye_open", 0.35), ("brow_height", 0.32), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Rohan
     ScanForm {
@@ -1650,7 +1650,7 @@ static HEADS: [ScanForm; 100] = [
             3.28, 2.53, 1.14, 0.61, 1.20, 2.08, -0.48, 1.89, -3.47, -2.30, -0.54, -0.22,
             1.02, 0.39,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.06), ("nose_tip_up", 1.16), ("eye_depth", -0.09), ("eye_size", 0.70), ("eye_open", 0.77), ("brow_ridge", -0.17), ("brow_height", 0.23), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.06), ("nose_tip_up", 1.16), ("eye_depth", -0.09), ("eye_size", 0.70), ("eye_open", 0.35), ("brow_ridge", -0.17), ("brow_height", 0.23), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Obi
     ScanForm {
@@ -1692,7 +1692,7 @@ static HEADS: [ScanForm; 100] = [
             -1.39, 0.37, -1.10, 0.42, 0.78, 0.00, 0.03, -0.16, 1.14, -2.39, -0.48, -0.31,
             -0.53, 0.68,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.66), ("eye_size", 0.96), ("eye_open", 0.83), ("face_length", -0.86), ("cheekbone_height", 1.14), ("brow_height", 0.55), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.66), ("eye_size", 0.96), ("eye_open", 0.35), ("face_length", -0.86), ("cheekbone_height", 1.14), ("brow_height", 0.55), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Kai
     ScanForm {
@@ -1713,7 +1713,7 @@ static HEADS: [ScanForm; 100] = [
             -0.70, -0.04, 0.19, 0.34, -2.05, 0.23, 0.58, -0.59, 0.83, 0.48, 0.99, -1.30,
             3.48, -0.99,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.20), ("cheek_apple", 1.13), ("eye_bag", 1.03), ("smile_fold", 0.62), ("jaw_angle", 1.06), ("jaw_width", 0.53), ("eye_open", 0.36), ("brow_height", 0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.20), ("cheek_apple", 1.13), ("eye_bag", 1.03), ("smile_fold", 0.62), ("jaw_angle", 1.06), ("jaw_width", 0.53), ("eye_open", 0.35), ("brow_height", 0.40)],
     },
     // Livia
     ScanForm {
@@ -1734,7 +1734,7 @@ static HEADS: [ScanForm; 100] = [
             -0.44, 1.30, 0.03, -0.07, -1.19, 0.85, 2.95, -0.05, -2.68, -1.47, 0.11, 1.17,
             -0.25, 0.36,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.78), ("forehead_height", 1.04), ("forehead_mid", 0.43), ("nose_projection", 1.37), ("eye_corner_lift", 1.08), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 1.00), ("brow_height", 0.70), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.78), ("forehead_height", 1.04), ("forehead_mid", 0.43), ("nose_projection", 1.37), ("eye_corner_lift", 1.08), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.35), ("brow_height", 0.70), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Sekou
     ScanForm {
@@ -1755,7 +1755,7 @@ static HEADS: [ScanForm; 100] = [
             -1.03, -0.14, -0.98, -0.90, 0.82, 0.25, 0.09, 0.41, -0.53, -0.42, 0.42, -0.28,
             -1.38, -1.62,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.28), ("lower_lip_out", 1.19), ("chin_crease", 0.86), ("ear_out", 1.38), ("ear_size", 0.79), ("eye_open", 0.90), ("brow_height", 0.55), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.28), ("lower_lip_out", 1.19), ("chin_crease", 0.86), ("ear_out", 1.38), ("ear_size", 0.79), ("eye_open", 0.70), ("brow_height", 0.55), ("eye_depth", 0.00)],
     },
     // Gustav
     ScanForm {
@@ -1776,7 +1776,7 @@ static HEADS: [ScanForm; 100] = [
             -2.68, -0.05, -0.19, -0.81, 0.39, 2.10, 2.46, 1.68, -1.17, -1.20, 1.42, -0.30,
             -0.34, 2.19,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.35), ("face_length", 0.81), ("nose_tip_ball", 1.45), ("chin_projection", -1.05), ("chin_under", 0.57), ("eye_open", 0.54), ("brow_height", 0.55)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.35), ("face_length", 0.81), ("nose_tip_ball", 1.45), ("chin_projection", -1.05), ("chin_under", 0.57), ("eye_open", 0.35), ("brow_height", 0.55)],
     },
     // Mai
     ScanForm {
@@ -1797,7 +1797,7 @@ static HEADS: [ScanForm; 100] = [
             -0.28, -1.08, -1.17, 0.24, 3.50, -2.04, -0.01, 0.10, -1.43, -0.73, -0.87, -1.62,
             -2.78, 0.81,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.38), ("lip_ledge", 0.87), ("upper_lip_out", 0.76), ("lower_lip_out", 0.76), ("nose_projection", 1.17), ("eye_depth", 0.75), ("eye_size", 0.58), ("eye_open", 0.71), ("brow_height", 0.35), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.38), ("lip_ledge", 0.87), ("upper_lip_out", 0.76), ("lower_lip_out", 0.76), ("nose_projection", 1.17), ("eye_depth", 0.75), ("eye_size", 0.58), ("eye_open", 0.35), ("brow_height", 0.35), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Tala
     ScanForm {
@@ -1902,7 +1902,7 @@ static HEADS: [ScanForm; 100] = [
             -0.68, 2.37, -1.49, -0.42, 2.02, 2.39, 0.03, -0.44, -1.17, -1.84, 0.43, 0.11,
             2.42, -1.41,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.24), ("temple", -1.08), ("cheek_mid", -0.65), ("eye_size", 0.97), ("eye_open", 0.63), ("jaw_angle", 1.23), ("jaw_width", 0.62), ("brow_height", 0.32)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.24), ("temple", -1.08), ("cheek_mid", -0.65), ("eye_size", 0.97), ("eye_open", 0.35), ("jaw_angle", 1.23), ("jaw_width", 0.62), ("brow_height", 0.32)],
     },
     // Zola
     ScanForm {
@@ -1923,7 +1923,7 @@ static HEADS: [ScanForm; 100] = [
             -1.06, 0.57, 0.43, 2.71, -0.96, 0.18, -1.02, 0.68, -0.06, 0.59, -0.31, -1.90,
             2.61, -0.46,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.65), ("cheek_apple", 1.14), ("eye_bag", 0.95), ("smile_fold", 0.57), ("eye_corner_lift", 1.08), ("eye_open", 0.58), ("brow_height", 0.56)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.65), ("cheek_apple", 1.14), ("eye_bag", 0.95), ("smile_fold", 0.57), ("eye_corner_lift", 1.08), ("eye_open", 0.35), ("brow_height", 0.56)],
     },
     // Henrik
     ScanForm {
@@ -1944,7 +1944,7 @@ static HEADS: [ScanForm; 100] = [
             0.52, -0.65, -2.83, -0.75, -1.08, 1.00, -2.72, 0.62, -1.57, -1.54, 0.93, -2.03,
             2.66, -1.48,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.28), ("eye_corner_lift", -0.85), ("forehead_height", 1.04), ("forehead_mid", 0.43), ("ear_out", 1.37), ("ear_size", 0.78), ("eye_open", 0.48), ("brow_height", 0.14)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.28), ("eye_corner_lift", -0.85), ("forehead_height", 1.04), ("forehead_mid", 0.43), ("ear_out", 1.37), ("ear_size", 0.78), ("eye_open", 0.35), ("brow_height", 0.14)],
     },
     // Ivo
     ScanForm {
@@ -1965,7 +1965,7 @@ static HEADS: [ScanForm; 100] = [
             0.97, -0.43, -0.34, -0.44, 0.98, 3.03, 1.62, 0.41, -1.60, -2.11, 2.03, -0.43,
             -3.23, -2.61,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.34), ("nose_tip_up", 1.32), ("cheekbone_width", 1.17), ("cheek_low", -1.07), ("eye_depth", -0.81), ("brow_ridge", 0.73), ("eye_open", 0.59), ("brow_height", 0.16)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.34), ("nose_tip_up", 1.32), ("cheekbone_width", 1.17), ("cheek_low", -1.07), ("eye_depth", -0.81), ("brow_ridge", 0.73), ("eye_open", 0.35), ("brow_height", 0.16)],
     },
     // Lorcan
     ScanForm {
@@ -1986,7 +1986,7 @@ static HEADS: [ScanForm; 100] = [
             2.56, -0.30, 1.27, -0.19, 2.35, 1.83, 0.74, -0.93, -0.91, -0.15, -0.54, -1.00,
             1.43, -2.04,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.54), ("chin_projection", 1.01), ("forehead_height", 1.17), ("forehead_mid", 0.49), ("lower_lip_out", 1.12), ("chin_crease", 0.82), ("eye_open", 1.00), ("brow_height", 0.70)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.54), ("chin_projection", 1.01), ("forehead_height", 1.17), ("forehead_mid", 0.49), ("lower_lip_out", 1.12), ("chin_crease", 0.82), ("eye_open", 0.35), ("brow_height", 0.70)],
     },
     // Tariq
     ScanForm {
@@ -2007,7 +2007,7 @@ static HEADS: [ScanForm; 100] = [
             0.32, 1.14, 0.56, 2.40, -0.80, -1.07, 0.20, 2.04, -0.96, -1.06, -0.26, -0.58,
             1.52, 2.23,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.25), ("eye_corner_lift", 1.01), ("chin_projection", -0.97), ("chin_under", 0.53), ("face_length", 0.72), ("eye_open", 0.90), ("brow_height", 0.51), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.25), ("eye_corner_lift", 1.01), ("chin_projection", -0.97), ("chin_under", 0.53), ("face_length", 0.72), ("eye_open", 0.70), ("brow_height", 0.51), ("eye_depth", 0.00)],
     },
     // Xiu
     ScanForm {
@@ -2028,7 +2028,7 @@ static HEADS: [ScanForm; 100] = [
             -1.56, 3.22, -0.60, -3.66, 0.91, 1.90, -0.17, -2.49, 0.41, -0.70, -2.30, -0.63,
             0.57, 0.68,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.18), ("lip_ledge", 0.65), ("upper_lip_out", 0.57), ("lower_lip_out", 0.57), ("eye_size", -0.77), ("lid_hood", 0.58), ("face_length", -0.84), ("eye_open", 0.52), ("brow_height", 0.11), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.18), ("lip_ledge", 0.65), ("upper_lip_out", 0.57), ("lower_lip_out", 0.57), ("eye_size", -0.77), ("lid_hood", 0.58), ("face_length", -0.84), ("eye_open", 0.35), ("brow_height", 0.11), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Nina
     ScanForm {
@@ -2049,7 +2049,7 @@ static HEADS: [ScanForm; 100] = [
             -0.95, 0.97, -1.81, -2.15, 0.98, 2.31, 2.39, -0.43, -0.82, -1.22, 2.14, 1.47,
             1.37, 1.00,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.64), ("eye_depth", 0.87), ("eye_size", 0.68), ("eye_open", 0.90), ("cheek_apple", 1.17), ("eye_corner_lift", -1.01), ("brow_height", 0.29), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.64), ("eye_depth", 0.87), ("eye_size", 0.68), ("eye_open", 0.70), ("cheek_apple", 1.17), ("eye_corner_lift", -1.01), ("brow_height", 0.29), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
     // Tenzin
     ScanForm {
@@ -2070,7 +2070,7 @@ static HEADS: [ScanForm; 100] = [
             0.69, 2.29, -2.03, 0.75, 4.53, -1.86, 0.74, 0.22, -1.26, -1.07, 1.96, -1.94,
             0.41, 0.30,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.29), ("temple", -0.90), ("cheek_mid", -0.54), ("eye_size", 1.09), ("eye_open", 0.85), ("jaw_angle", 1.22), ("jaw_width", 0.61), ("brow_height", 0.34)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.29), ("temple", -0.90), ("cheek_mid", -0.54), ("eye_size", 1.09), ("eye_open", 0.35), ("jaw_angle", 1.22), ("jaw_width", 0.61), ("brow_height", 0.34)],
     },
     // Levon
     ScanForm {
@@ -2091,7 +2091,7 @@ static HEADS: [ScanForm; 100] = [
             -0.61, 0.00, 0.73, 1.81, 2.02, -1.08, 1.37, -0.62, 0.99, -1.59, 0.84, -1.50,
             -0.06, 1.56,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.52), ("cheekbone_height", 0.85), ("nose_tip_ball", 1.40), ("nose_projection", 1.13), ("eye_open", 0.90), ("brow_height", 0.15), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.52), ("cheekbone_height", 0.85), ("nose_tip_ball", 1.40), ("nose_projection", 1.13), ("eye_open", 0.70), ("brow_height", 0.15), ("eye_depth", 0.00)],
     },
     // Marcus
     ScanForm {
@@ -2112,7 +2112,7 @@ static HEADS: [ScanForm; 100] = [
             3.59, 1.48, -2.09, 0.20, 0.94, -0.12, -0.35, 0.46, -1.55, 0.03, -0.53, 0.60,
             0.33, -1.85,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", 0.20), ("eye_bag", 0.38), ("smile_fold", 0.57), ("ear_out", 1.44), ("ear_size", 0.82), ("temple", -0.86), ("cheek_mid", -0.52), ("eye_open", 0.90), ("brow_height", 0.29), ("eye_depth", 0.00)],
+        sliders: &[("ear_free", 1.0), ("neck_width", 0.20), ("eye_bag", 0.38), ("smile_fold", 0.57), ("ear_out", 1.44), ("ear_size", 0.82), ("temple", -0.86), ("cheek_mid", -0.52), ("eye_open", 0.70), ("brow_height", 0.29), ("eye_depth", 0.00)],
     },
 ];
 
@@ -2611,7 +2611,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 57.0,
             brow_shape: brows(1.20, 0.03, 0.24, 1.35, 1.00),
             eye_shade: 0.15,
@@ -2639,7 +2639,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.50,
             freckles: 0.00,
-            lids: 0.12,
+            lids: 0.29,
             age: 54.0,
             brow_shape: brows(1.30, 0.14, 0.18, 0.55, 0.70),
             eye_shade: 0.15,
@@ -2667,7 +2667,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.50,
-            lids: 0.10,
+            lids: 0.36,
             age: 38.0,
             brow_shape: brows(1.20, 0.14, 0.20, 0.70, 0.70),
             eye_shade: 0.15,
@@ -2695,7 +2695,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.18,
+            lids: 0.27,
             age: 43.0,
             brow_shape: brows(1.15, 0.06, 0.20, 1.00, 0.95),
             eye_shade: 0.15,
@@ -2723,7 +2723,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.40,
             freckles: 0.00,
-            lids: 0.18,
+            lids: 0.27,
             age: 47.0,
             brow_shape: brows(1.25, 0.14, 0.20, 1.10, 1.00),
             eye_shade: 0.15,
@@ -2779,7 +2779,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.25,
             freckles: 0.00,
-            lids: 0.10,
+            lids: 0.35,
             age: 29.0,
             brow_shape: brows(1.25, 0.10, 0.20, 0.80, 0.85),
             eye_shade: 0.15,
@@ -2807,7 +2807,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 73.0,
             brow_shape: brows(1.15, 0.01, 0.26, 1.40, 0.70),
             eye_shade: 0.15,
@@ -2835,7 +2835,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.12,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 69.0,
             brow_shape: brows(1.25, 0.14, 0.20, 0.60, 0.65),
             eye_shade: 0.15,
@@ -2863,7 +2863,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.70,
-            lids: 0.10,
+            lids: 0.29,
             age: 31.0,
             brow_shape: brows(1.20, 0.14, 0.20, 0.90, 0.70),
             eye_shade: 0.15,
@@ -2891,7 +2891,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.25,
             freckles: 0.00,
-            lids: 0.20,
+            lids: 0.27,
             age: 33.0,
             brow_shape: brows(1.25, 0.07, 0.20, 1.30, 1.05),
             eye_shade: 0.15,
@@ -2919,7 +2919,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.27,
             age: 28.0,
             brow_shape: brows(1.20, 0.10, 0.20, 0.70, 0.85),
             eye_shade: 0.15,
@@ -2947,7 +2947,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.45,
             freckles: 0.00,
-            lids: 0.12,
+            lids: 0.18,
             age: 78.0,
             brow_shape: brows(1.35, 0.14, 0.20, 0.40, 0.70),
             eye_shade: 0.15,
@@ -2975,7 +2975,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 61.0,
             brow_shape: brows(1.20, 0.14, 0.24, 1.10, 0.90),
             eye_shade: 0.15,
@@ -3003,7 +3003,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.40,
             freckles: 0.80,
-            lids: 0.12,
+            lids: 0.29,
             age: 27.0,
             brow_shape: brows(1.25, 0.10, 0.22, 1.10, 0.70),
             eye_shade: 0.15,
@@ -3031,7 +3031,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.10,
             freckles: 0.00,
-            lids: 0.20,
+            lids: 0.36,
             age: 24.0,
             brow_shape: brows(1.30, 0.12, 0.20, 0.55, 0.85),
             eye_shade: 0.15,
@@ -3059,7 +3059,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.14,
+            lids: 0.35,
             age: 41.0,
             brow_shape: brows(1.20, 0.07, 0.26, 1.40, 1.05),
             eye_shade: 0.15,
@@ -3087,7 +3087,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.30,
             freckles: 0.00,
-            lids: 0.20,
+            lids: 0.27,
             age: 46.0,
             brow_shape: brows(1.25, 0.10, 0.20, 0.70, 0.65),
             eye_shade: 0.15,
@@ -3115,7 +3115,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.22,
+            lids: 0.27,
             age: 26.0,
             brow_shape: brows(1.20, 0.03, 0.18, 1.00, 0.95),
             eye_shade: 0.15,
@@ -3143,7 +3143,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.50,
             freckles: 0.30,
-            lids: 0.14,
+            lids: 0.27,
             age: 21.0,
             brow_shape: brows(1.25, 0.14, 0.20, 0.50, 0.60),
             eye_shade: 0.15,
@@ -3171,7 +3171,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.16,
-            lids: 0.16,
+            lids: 0.18,
             age: 88.0,
             brow_shape: brows(1.15, 0.05, 0.24, 0.95, 0.72),
             eye_shade: 0.15,
@@ -3199,7 +3199,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.42,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 61.0,
             brow_shape: brows(1.23, 0.13, 0.21, 0.52, 0.65),
             eye_shade: 0.15,
@@ -3255,7 +3255,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.33,
             freckles: 0.00,
-            lids: 0.25,
+            lids: 0.32,
             age: 52.0,
             brow_shape: brows(1.32, 0.14, 0.16, 0.39, 0.77),
             eye_shade: 0.15,
@@ -3283,7 +3283,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 61.0,
             brow_shape: brows(1.13, 0.10, 0.16, 0.67, 1.04),
             eye_shade: 0.15,
@@ -3311,7 +3311,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.20,
             freckles: 0.00,
-            lids: 0.14,
+            lids: 0.27,
             age: 26.0,
             brow_shape: brows(1.26, 0.12, 0.18, 0.74, 0.84),
             eye_shade: 0.15,
@@ -3395,7 +3395,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.22,
+            lids: 0.27,
             age: 36.0,
             brow_shape: brows(1.12, 0.05, 0.20, 1.28, 0.82),
             eye_shade: 0.15,
@@ -3423,7 +3423,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.32,
             freckles: 0.00,
-            lids: 0.24,
+            lids: 0.27,
             age: 41.0,
             brow_shape: brows(1.24, 0.12, 0.17, 0.69, 0.80),
             eye_shade: 0.15,
@@ -3451,7 +3451,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.17,
+            lids: 0.36,
             age: 38.0,
             brow_shape: brows(1.15, 0.08, 0.17, 1.08, 0.88),
             eye_shade: 0.15,
@@ -3479,7 +3479,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.24,
             freckles: 0.00,
-            lids: 0.17,
+            lids: 0.31,
             age: 34.0,
             brow_shape: brows(1.26, 0.16, 0.18, 0.46, 0.74),
             eye_shade: 0.15,
@@ -3507,7 +3507,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.14,
+            lids: 0.27,
             age: 52.0,
             brow_shape: brows(1.08, 0.08, 0.18, 1.13, 1.00),
             eye_shade: 0.15,
@@ -3535,7 +3535,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.47,
             freckles: 0.40,
-            lids: 0.14,
+            lids: 0.27,
             age: 22.0,
             brow_shape: brows(1.32, 0.12, 0.19, 0.54, 0.65),
             eye_shade: 0.15,
@@ -3563,7 +3563,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.34,
             freckles: 0.00,
-            lids: 0.26,
+            lids: 0.27,
             age: 32.0,
             brow_shape: brows(1.33, 0.15, 0.18, 0.67, 0.73),
             eye_shade: 0.15,
@@ -3619,7 +3619,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.50,
             freckles: 0.00,
-            lids: 0.28,
+            lids: 0.31,
             age: 28.0,
             brow_shape: brows(1.25, 0.12, 0.22, 0.59, 0.90),
             eye_shade: 0.15,
@@ -3647,7 +3647,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.50,
             freckles: 0.00,
-            lids: 0.26,
+            lids: 0.27,
             age: 19.0,
             brow_shape: brows(1.22, 0.12, 0.18, 0.61, 0.65),
             eye_shade: 0.15,
@@ -3675,7 +3675,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.36,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 66.0,
             brow_shape: brows(1.36, 0.14, 0.24, 0.43, 0.65),
             eye_shade: 0.15,
@@ -3731,7 +3731,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 77.0,
             brow_shape: brows(1.13, 0.05, 0.20, 1.14, 0.72),
             eye_shade: 0.15,
@@ -3759,7 +3759,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.26,
+            lids: 0.27,
             age: 29.0,
             brow_shape: brows(1.09, 0.05, 0.16, 0.72, 0.92),
             eye_shade: 0.15,
@@ -3815,7 +3815,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.17,
+            lids: 0.31,
             age: 33.0,
             brow_shape: brows(1.14, 0.07, 0.18, 1.24, 0.94),
             eye_shade: 0.15,
@@ -3871,7 +3871,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.29,
             freckles: 0.00,
-            lids: 0.23,
+            lids: 0.27,
             age: 21.0,
             brow_shape: brows(1.29, 0.12, 0.22, 0.63, 0.76),
             eye_shade: 0.15,
@@ -3899,7 +3899,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 55.0,
             brow_shape: brows(1.16, 0.08, 0.16, 1.00, 0.89),
             eye_shade: 0.15,
@@ -3927,7 +3927,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.17,
+            lids: 0.31,
             age: 38.0,
             brow_shape: brows(1.16, 0.06, 0.24, 0.79, 0.72),
             eye_shade: 0.15,
@@ -3955,7 +3955,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.23,
+            lids: 0.30,
             age: 24.0,
             brow_shape: brows(1.10, 0.05, 0.22, 0.84, 0.72),
             eye_shade: 0.15,
@@ -3983,7 +3983,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.31,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 55.0,
             brow_shape: brows(1.24, 0.12, 0.22, 0.36, 0.65),
             eye_shade: 0.15,
@@ -4067,7 +4067,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.39,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 81.0,
             brow_shape: brows(1.28, 0.12, 0.15, 0.50, 0.65),
             eye_shade: 0.15,
@@ -4095,7 +4095,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.14,
+            lids: 0.27,
             age: 21.0,
             brow_shape: brows(1.12, 0.08, 0.17, 1.36, 0.86),
             eye_shade: 0.15,
@@ -4123,7 +4123,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 88.0,
             brow_shape: brows(1.18, 0.09, 0.18, 1.33, 0.72),
             eye_shade: 0.15,
@@ -4151,7 +4151,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.36,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 61.0,
             brow_shape: brows(1.36, 0.12, 0.23, 0.72, 0.65),
             eye_shade: 0.15,
@@ -4179,7 +4179,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.56,
-            lids: 0.16,
+            lids: 0.18,
             age: 84.0,
             brow_shape: brows(1.12, 0.08, 0.21, 0.95, 0.72),
             eye_shade: 0.15,
@@ -4207,7 +4207,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.49,
             freckles: 0.00,
-            lids: 0.17,
+            lids: 0.31,
             age: 20.0,
             brow_shape: brows(1.35, 0.14, 0.19, 0.37, 0.65),
             eye_shade: 0.15,
@@ -4235,7 +4235,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.17,
-            lids: 0.17,
+            lids: 0.31,
             age: 41.0,
             brow_shape: brows(1.08, 0.08, 0.16, 0.64, 1.05),
             eye_shade: 0.15,
@@ -4263,7 +4263,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.50,
             freckles: 0.00,
-            lids: 0.22,
+            lids: 0.30,
             age: 33.0,
             brow_shape: brows(1.32, 0.12, 0.19, 0.53, 0.65),
             eye_shade: 0.15,
@@ -4319,7 +4319,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.33,
             freckles: 0.22,
-            lids: 0.24,
+            lids: 0.32,
             age: 38.0,
             brow_shape: brows(1.31, 0.13, 0.14, 0.60, 0.93),
             eye_shade: 0.15,
@@ -4375,7 +4375,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.41,
             freckles: 0.20,
-            lids: 0.14,
+            lids: 0.27,
             age: 49.0,
             brow_shape: brows(1.22, 0.14, 0.18, 0.59, 0.65),
             eye_shade: 0.15,
@@ -4403,7 +4403,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 81.0,
             brow_shape: brows(1.10, 0.06, 0.15, 1.22, 0.72),
             eye_shade: 0.15,
@@ -4431,7 +4431,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.23,
-            lids: 0.24,
+            lids: 0.27,
             age: 27.0,
             brow_shape: brows(1.10, 0.09, 0.21, 0.71, 0.72),
             eye_shade: 0.15,
@@ -4459,7 +4459,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.50,
             freckles: 0.00,
-            lids: 0.24,
+            lids: 0.30,
             age: 33.0,
             brow_shape: brows(1.22, 0.12, 0.19, 0.41, 0.77),
             eye_shade: 0.15,
@@ -4487,7 +4487,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.35,
             freckles: 0.00,
-            lids: 0.23,
+            lids: 0.27,
             age: 52.0,
             brow_shape: brows(1.23, 0.12, 0.14, 0.38, 0.78),
             eye_shade: 0.15,
@@ -4515,7 +4515,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.48,
             freckles: 0.00,
-            lids: 0.23,
+            lids: 0.27,
             age: 52.0,
             brow_shape: brows(1.35, 0.13, 0.21, 0.75, 0.73),
             eye_shade: 0.15,
@@ -4543,7 +4543,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.23,
+            lids: 0.27,
             age: 25.0,
             brow_shape: brows(1.16, 0.05, 0.15, 0.87, 0.96),
             eye_shade: 0.15,
@@ -4683,7 +4683,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.21,
-            lids: 0.17,
+            lids: 0.31,
             age: 41.0,
             brow_shape: brows(1.07, 0.07, 0.21, 1.21, 0.72),
             eye_shade: 0.15,
@@ -4711,7 +4711,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.20,
-            lids: 0.14,
+            lids: 0.27,
             age: 20.0,
             brow_shape: brows(1.17, 0.06, 0.16, 0.96, 0.72),
             eye_shade: 0.15,
@@ -4739,7 +4739,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 58.0,
             brow_shape: brows(1.09, 0.08, 0.20, 1.10, 0.72),
             eye_shade: 0.15,
@@ -4767,7 +4767,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.44,
             freckles: 0.22,
-            lids: 0.17,
+            lids: 0.31,
             age: 21.0,
             brow_shape: brows(1.31, 0.13, 0.18, 0.63, 0.85),
             eye_shade: 0.15,
@@ -4795,7 +4795,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.47,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 84.0,
             brow_shape: brows(1.35, 0.12, 0.24, 0.71, 0.65),
             eye_shade: 0.15,
@@ -4823,7 +4823,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.31,
+            lids: 0.32,
             age: 19.0,
             brow_shape: brows(1.09, 0.07, 0.20, 1.23, 0.99),
             eye_shade: 0.15,
@@ -4851,7 +4851,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.00,
-            lids: 0.16,
+            lids: 0.18,
             age: 61.0,
             brow_shape: brows(1.16, 0.09, 0.16, 1.07, 0.72),
             eye_shade: 0.15,
@@ -4879,7 +4879,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             flush: 0.35,
             lips: 0.00,
             freckles: 0.13,
-            lids: 0.16,
+            lids: 0.18,
             age: 61.0,
             brow_shape: brows(1.15, 0.09, 0.24, 1.23, 0.72),
             eye_shade: 0.15,
