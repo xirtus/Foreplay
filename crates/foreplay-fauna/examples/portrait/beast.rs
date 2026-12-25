@@ -68,6 +68,8 @@ pub struct Beast {
     pub mane: bool,
     /// Whether its nose is wet and coarsely cobbled.
     pub wet: bool,
+    /// Whether its nose is seen from close by.
+    pub cobbled: bool,
 }
 
 impl Beast {
@@ -367,7 +369,7 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", soft), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", soft), rng);
             }
         }
         if farm && !savanna(plan.name) {
@@ -396,6 +398,7 @@ impl Beast {
             ahead: ahead.normalize(),
             mane: solved,
             wet: plan.name.ends_with("elk"),
+            cobbled: plan.name == "male grey wolf",
             posed: (turn, start - turn * plan.bones[bone::HEAD].head),
         }
     }
@@ -426,14 +429,14 @@ impl Beast {
                 // Nose leather is cobbled.
                 let bare = smooth(0.003, 0.0, c.uv.y);
                 let p = vec2(c.p.x + 0.3 * c.p.z, c.p.y - 0.2 * c.p.z) * if self.wet { 430.0 } else { 1100.0 };
-                let plate = if self.wet { 0.42 } else { 0.07 } * bare * smooth(0.000_7, 0.000_2, fine);
+                let plate = if self.wet { 0.42 } else if self.cobbled { 0.17 } else { 0.07 } * bare * smooth(0.000_7, 0.000_2, fine);
                 let g = vec3(noise(p), noise(p + 9.0), noise(p + 21.0)) * plate;
                 (
                     c.colour,
                     if kind == EAR { c.colour * vec3(0.60, 0.42, 0.34) } else { Vec3::ZERO },
                     c.uv.x.max(0.25) + 0.10 * bare,
                     // Lids are matt beside the wet leather of the nose.
-                    0.040 - 0.030 * smooth(0.5, 0.75, c.uv.x) - 0.010 * smooth(0.80, 0.95, c.uv.x),
+                    if self.cobbled { 0.030 * bare + 0.040 * (1.0 - bare) } else { 0.040 } - 0.030 * smooth(0.5, 0.75, c.uv.x) - 0.010 * smooth(0.80, 0.95, c.uv.x),
                     (c.n + g).normalize(),
                 )
             }
@@ -534,8 +537,10 @@ fn hair(
     rng: &mut Rng,
 ) {
     let q = root;
+    // The fur of a male wolf stands in narrow tufts, dark between them.
+    let (tufts, own_shade) = (own_shade > 1.5, own_shade.min(1.0));
     let thick = smooth(0.008, 0.040, long);
-    let size = 0.004 + 0.38 * long;
+    let size = if tufts { 0.0022 + 0.11 * long } else { 0.004 + 0.38 * long };
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     let cell = (q / size).floor();
     for k in 0..27 {
@@ -564,20 +569,28 @@ fn hair(
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     // The hair of a squirrel's tail stands off to all sides.
     let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) };
-    let start = (way + n * stand + own * (0.12 + 0.12 * thick) * (1.0 - 0.85 * mane)).normalize();
+    // The hairs of a tuft lie as one, each tuft in its own way.
+    let (way, stray) = if tufts {
+        let own = flow(lock.1 * 190.0) * 0.42;
+        ((way + own - n * own.dot(n)).normalize_or(way), 0.40)
+    } else {
+        (way, 1.0)
+    };
+    let start = (way + n * stand + own * stray * (0.12 + 0.12 * thick) * (1.0 - 0.85 * mane)).normalize();
     let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane) - n * 0.16;
-    let wave = flow(lock.1 * 37.0) * 0.15 * mane * long;
+    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane } * long;
     let turns = 5.0 + 3.0 * lock.2;
     // Short fur on a cat's face is close: it does not part between locks.
-    let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else { 0.3 };
+    let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else if tufts { 0.72 } else { 0.3 };
     let at =
         |t: f32| root + (start * t + droop * t * t) * long + to * (0.75 + 0.20 * mane) * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
     let half = if own_shade > 0.0 && own_shade < 1.0 && long < 0.012 { 0.65 } else { 1.0 } * if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else if bristly { 1.6 * fine } else { fine * (1.0 + 0.3 * mane) } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
-    let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);
+    let face = (side.cross(start) * 0.5 + n + own * stray * (0.35 + 0.45 * thick)).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);
     // Dark between the locks of a mane.
     let shade = shade * (1.0 - 0.36 * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
+    let shade = if tufts { shade * (0.70 + 0.64 * lock.2) * (1.0 - (0.34 + 0.30 * smooth(0.004, 0.009, long)) * smooth(0.22, 0.60, lock.0.sqrt() / size)) } else { shade };
     // Pale hairs stand among the dark ones, and grey ones among the pale.
     let stray = rng.next();
     let other = if colour.max_element() > 0.30 {
@@ -597,11 +610,11 @@ fn hair(
     // On a male wolf no hair is like the next, on the short face too, and
     // whole locks of the mane are darker.
     let (colour, shade) = if own_shade > 0.0 {
-        let salt = soft * own_shade * (1.0 - 0.75 * mane) * if own_shade < 1.0 { 0.78 + 0.22 * thick } else { 1.0 } * smooth(0.02, 0.09, colour.max_element()) * (1.0 - 0.5 * smooth(0.45, 0.65, colour.min_element()));
+        let salt = soft * own_shade * if tufts { 0.42 } else { 1.0 } * (1.0 - 0.75 * mane) * if own_shade < 1.0 { 0.78 + 0.22 * thick } else { 1.0 } * smooth(0.02, 0.09, colour.max_element()) * (1.0 - 0.5 * smooth(0.45, 0.65, colour.min_element()));
         let one = rng.next();
         let c = colour * (1.0 - 0.80 * clean * salt * smooth(0.36, 0.16, one));
         let c = (c * (1.0 + 0.85 * salt * smooth(0.70, 0.92, one))).min(Vec3::splat(if own_shade < 1.0 { 0.80 } else { 0.66 }));
-        (c, shade * (1.0 + 0.90 * soft * own_shade * thick * (lock.2 - 0.62)))
+        (c, shade * (1.0 + if tufts { 0.45 } else { 0.90 } * soft * own_shade * thick * (lock.2 - if tufts { 0.45 } else { 0.62 })))
     } else {
         (colour, shade)
     };
@@ -649,9 +662,9 @@ fn hair(
             ink * smooth(ends, ends + 0.22, t),
         ) * shade
     };
-    let steps = if plume || mane > 0.5 { 9 } else if long > 0.014 { 5 } else { 3 };
+    let steps = if plume || mane > 0.5 { 9 } else if tufts && long > 0.02 { 7 } else if long > 0.014 { 5 } else { 3 };
     // Pale hair lies flat, or half of it would show its shaded side.
-    let turn = if grey < 0.0 { 0.35 } else { 1.0 };
+    let turn = if grey < 0.0 || tufts { 0.35 } else { 1.0 };
     let turn = Quat::from_axis_angle(start, (rng.next() - 0.5) * PI * turn);
     let across = turn * side;
     for i in 0..steps {

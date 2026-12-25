@@ -508,7 +508,6 @@ impl Plan {
                 // broadest under the eye and goes over into the fur.
                 let ring = vec2(q.x / 1.30, (q.y + 0.20) / 1.18).length();
                 // The others have a finer line round the eye.
-                let k = if self.name == "male grey wolf" { 1.0 } else { 0.55 };
                 // A fox has the two corners only.
                 if self.name == "red fox" {
                     return point(vec2(0.90, -0.10), vec2(1.72, -0.62), 0.27).max(point(
@@ -517,7 +516,15 @@ impl Plan {
                         0.17,
                     ));
                 }
-                return point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
+                let k = if self.name == "male grey wolf" { 0.46 } else { 0.55 };
+                let own = self.name == "male grey wolf";
+                let nose = if own {
+                    point(vec2(0.62, -0.42), vec2(1.56, -1.46), 0.42)
+                } else {
+                    point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
+                };
+                let ring = if own { vec2(q.x / 1.26, (q.y + 0.10) / 1.10).length() } else { ring };
+                return nose
                     .max(point(vec2(-0.85, 0.05), vec2(-1.95, -0.12), 0.36 * k))
                     .max(smooth(1.13, 0.86, ring / (0.60 + 0.40 * k)));
             }
@@ -540,8 +547,8 @@ impl Plan {
             let tan = smooth(1.06, 0.92, out + own) * over;
             let line = smooth(0.150, 0.050, (out + own - 1.0).abs()) * over;
             colour
-                .lerp(vec3(0.215, 0.158, 0.092), 0.60 * tan)
-                .lerp(vec3(0.030, 0.019, 0.012), 0.92 * line)
+                .lerp(vec3(0.440, 0.350, 0.250), 0.72 * tan)
+                .lerp(vec3(0.060, 0.040, 0.026), 0.50 * line)
         };
         // Its hair is short, so that the fold shows.
         let short = |p: Vec3| {
@@ -976,11 +983,11 @@ impl Plan {
                 ..round
             },
             (_, "male grey wolf") => Slit {
-                up: 0.505,
-                low: 0.68,
-                ends: [1.26, 1.13],
-                level: 0.62,
-                dark: [0.56, 0.62, 0.56],
+                up: 0.600,
+                low: 0.66,
+                ends: [1.30, 1.22],
+                level: 0.88,
+                dark: [0.27, 0.50, 0.36],
                 dive: 0.36,
                 reach: 0.66,
                 sink: 0.70,

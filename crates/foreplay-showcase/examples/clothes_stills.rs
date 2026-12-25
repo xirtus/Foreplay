@@ -1,7 +1,7 @@
 //! The island's people in their real clothes, side by side: standing, walking, running and
 //! sitting. Drawn on the CPU, to see that the clothes follow and nothing pokes through.
 //!
-//!   cargo run --release -p foreplay-showcase --example clothes_stills -- OUT.ppm walk Mateo,Selene [SECONDS] [DEGREES] [WIDTH]
+//!   cargo run --release -p foreplay-showcase --example clothes_stills -- OUT.ppm walk Mateo,Selene [SECONDS] [DEGREES] [WIDTH] [dark]
 //!
 //! `dash` instead of `walk` moves them as the game does: standing, then off at 7 m/s (`dash4.2`
 //! for another speed). It says how much skin comes out of the clothes on the way.
@@ -94,6 +94,9 @@ fn main() {
     let long: f32 = arg(4, "1.5").parse().unwrap();
     let way: f32 = arg(5, "20").parse().unwrap();
     let w: usize = arg(6, "1600").parse().unwrap();
+    if arg(7, "") == "dark" {
+        wardrobe::choose(foreplay_showcase::settings::Clothes::Dark);
+    }
     let (mut at, mut tri, mut col) = (Vec::new(), Vec::new(), Vec::new());
     let moves = std::sync::Arc::new(foreplay_motion::own::database(&foreplay_motion::own::Style::confident()));
     let wide = 0.95;
