@@ -956,6 +956,15 @@ impl Beat {
         0.5 * self.swing * m.length() * (self.phase * TAU + m.to_angle()).sin()
     }
 
+    /// Out of the water, after `step`: it lies along its own path, round over
+    /// the top, and goes in snout first with the flukes following through one
+    /// hole. `tilt` is how far its way points up, in radians.
+    pub fn flies(&mut self, long: f32, dt: f32, speed: f32, tilt: f32) {
+        let fast = speed.max(1.5);
+        let round = (9.81 * long * tilt.cos() / (fast * fast)).min(0.95);
+        self.arch += (round - self.arch) * (1.0 - (-10.0 * dt).exp());
+    }
+
     /// How the tail fin points: with the water that comes at it, but not all
     /// the way, so that it pushes. `root` is where it starts, in lengths.
     fn fin(&self, way: &Way, long: f32, speed: f32, root: f32) -> f32 {
