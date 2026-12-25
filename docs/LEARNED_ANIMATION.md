@@ -322,6 +322,38 @@ cargo test --release -p foreplay-people --lib playing -- --nocapture
 cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 4.2 400 500 12
 ```
 
+### Making music (`music/`, `foreplay_people::Musician`)
+
+`music::Musician` plays the piano, a classical guitar or the drums from notes, and nothing but notes:
+a `Score` comes from a MIDI file (`Score::from_midi`), or from code (`tunes` has three). Every note is
+given to a finger, string and fret, or stick before the piece starts, by looking for the easiest way
+through all of it, as somebody who practises does. Then the hands go where that asks at that very
+moment, so what is seen is what is heard. The same `Score` goes to whatever makes the sound
+(`Score::to_midi`), and `Score::clock` is the `beat::Beat` that dancers follow.
+
+* **Piano**: fingering from what spans are comfortable, thumbs under, held keys, both pedals. Black
+  keys stand up, and white ones are narrow between them.
+* **Guitar**: string, fret and finger for every note, barre chords, the thumb behind the neck; the
+  other hand plucks with thumb and three fingers.
+* **Drums**: which stick strikes what, bounces and backswings as high as the next stroke is loud, feet
+  on hat and kick, a hat that opens, cymbals that tip.
+
+The arm is asked how it can really turn the hand, and the wrist is moved until the fingertips are
+there all the same. Tests hold the tips to 6 mm on piano and drums and 12 mm on the guitar, for
+players of 1.58 to 1.88 m, and speeds to what arms do. `Musician::at(t)` answers for any moment, in any
+order.
+
+On real people use `foreplay_people::Musician`: it measures their own joints and fingertips. `face`
+goes with the music. The instruments are in `foreplay-showcase` (`play/instruments.rs`): keys, pedals,
+strings, sticks and cymbals move as `Played` says.
+
+```
+cargo test --release -p foreplay-motion --lib music -- --nocapture
+cargo test --release -p foreplay-people --lib musician -- --nocapture
+cargo run --release -p foreplay-showcase --example music_stills -- OUT.rgb Signe piano 5.6 1 640 480 12 112 0.92 0.52 0.35 2.0 -0.05 0.32
+ffmpeg -f rawvideo -pix_fmt rgb24 -s 640x480 -i OUT.rgb OUT.png
+```
+
 ### Soccer (`soccer.rs`, `strides.rs`)
 
 `strides::Legs` plans footsteps: every step has a place and a moment before the foot leaves the
