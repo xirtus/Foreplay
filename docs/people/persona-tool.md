@@ -14,7 +14,7 @@ are pictures to pick from and dials for every number behind it, with words for w
 | Face | Head, brows, nose, cheeks, jaw and chin, ears, neck. Each can be taken from someone else, by as much as you like |
 | Eyes | Outline, shape, 18 colours (one eye or both), pattern of the iris, whites, lids, lashes |
 | Mouth | Lips, 12 sets of teeth, every tooth dial, bite and gaps, shade of teeth and gums |
-| Skin | Tone, freckles, flush, stubble, make-up |
+| Skin | Tone, freckles, flush, stubble, twenty [make-up](makeup.md) styles |
 | Hair | 21 cuts, 20 colours or any other |
 | Body | 33 builds and mixes of two, height, weight, 19 sizes, 17 muscles, 13 places for fat, 15 bones, details |
 | Age | Years, eight ways to age (sheltered, outdoor worker, a life of laughter…), estrogen, testosterone, 12 dials for lines, sagging and skin, 6 for habits. What nobody turned follows the age |

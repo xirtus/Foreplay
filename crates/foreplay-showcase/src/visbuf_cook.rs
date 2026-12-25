@@ -55,15 +55,15 @@ impl Cooked {
             d.join(format!("{NAME}{key:016x}.bin"))
         });
         if let Some(c) = path.as_deref().and_then(file::read).and_then(|b| Self::from_bytes(&b, m.vertices.len())) {
-            eprintln!("[visbuf] clusters from a file");
+            crate::load_log::note("[visbuf] clusters from a file");
             return Some(c);
         }
         if path.as_deref().is_some_and(Path::exists) {
-            eprintln!("[visbuf] the kept clusters could not be read");
+            crate::load_log::note("[visbuf] the kept clusters could not be read");
         }
         let c = Self::fresh(m, &cfg)?;
         if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &c.to_bytes())) {
-            eprintln!("[visbuf] clusters not kept: {e}");
+            crate::load_log::note(&format!("[visbuf] clusters not kept: {e}"));
         }
         Some(c)
     }
@@ -94,7 +94,7 @@ impl Cooked {
         match nc::ClusterDagBuilder::try_build_carrying(cfg, &pos, &nrm, &uvs, &looks, &seen) {
             Ok((d, made)) => Some(Self { kept, made, forward, clusters: d.gpu_clusters, indices: d.indices, lod_tris: d.lod_triangle_counts }),
             Err(e) => {
-                eprintln!("[visbuf] cluster DAG build failed: {e}");
+                crate::load_log::note(&format!("[visbuf] cluster DAG build failed: {e}"));
                 None
             }
         }
@@ -225,7 +225,7 @@ pub(super) fn weld(m: &Mesh) -> (Vec<u64>, Vec<u32>) {
             next
         }));
     }
-    eprintln!("[visbuf] weld: {} -> {} vertices", m.vertices.len(), map.len());
+    crate::load_log::note(&format!("[visbuf] weld: {} -> {} vertices", m.vertices.len(), map.len()));
     (kept, m.indices.iter().map(|&i| remap[i as usize]).collect())
 }
 

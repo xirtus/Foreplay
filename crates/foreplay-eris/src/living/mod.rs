@@ -45,6 +45,7 @@ pub mod land;
 pub mod law;
 pub mod life;
 pub mod love;
+pub mod makeup;
 pub mod market;
 pub mod mind;
 pub mod minds;
