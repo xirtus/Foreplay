@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Instinct for animals. One way in for all of them ([`Animal`]), and one
-//! module for each way of getting about; [`water`] is the first.
+//! module for each way of getting about: [`water`] and [`land`].
 //!
 //! What they share is only that way in. The numbers of a kind are constants
 //! of its own, its state lives in the animal itself, and nothing here is
@@ -14,9 +14,9 @@
 //! never how. A made-up creature gets a kind of its own, mixed on purpose
 //! from the constants of others, which stay as they are.
 //!
-//! Faces come beside the joints when they move in: a feeling as six numbers
-//! from 0 to 1 (happy, sad, angry, afraid, disgusted, surprised), answered
-//! with the strengths of the face's muscles.
+//! Faces come beside the joints when they move in: a feeling as seven numbers
+//! from 0 to 1 (happy, sad, angry, afraid, disgusted, surprised, in pain),
+//! answered with the strengths of the face's muscles.
 
 pub mod land;
 pub mod water;
