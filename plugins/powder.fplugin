@@ -2,7 +2,7 @@
   "id": "powder",
   "name": "Powder: skis on snow with depth and a memory",
   "category": "gameplay",
-  "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees and throw powder that carries its own wind. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
+  "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs and throw powder that carries its own wind. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
   "status": "experimental",
   "crate": "foreplay-powder",
   "paths": [
@@ -35,5 +35,5 @@
     "crates/foreplay-powder/README.md"
   ],
   "repo": "",
-  "notes": "Pictures: cargo run --release -p foreplay-showcase --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, bowl, forest). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
+  "notes": "Pictures: cargo run --release -p foreplay-showcase --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, drop, bowl, forest; TRIP=seconds throws them). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
 }
