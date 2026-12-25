@@ -9,13 +9,12 @@
 
 struct VbIn {
     @location(0) pos: vec3f,
-    @location(1) normal: vec3f,
+    @location(1) normal_wind: u32,
     @location(2) uv: vec2f,
-    @location(3) color: vec4f,
-    @location(4) mat: u32,
-    @location(5) aux: f32,
-    @location(6) wind: f32,
-    @location(7) ao: f32,
+    @location(3) rg: u32,
+    @location(4) b_ao_mat: u32,
+    @location(5) alpha: f32,
+    @location(6) aux: f32,
 }
 
 struct VbxOut {
@@ -25,23 +24,7 @@ struct VbxOut {
 
 @vertex
 fn vs_visbuf_indexed(v: VbIn, @builtin(instance_index) slot: u32) -> VbxOut {
-    var i: VIn;
-    i.pos = v.pos;
-    i.normal = v.normal;
-    i.uv = v.uv;
-    i.color = v.color;
-    i.mat = v.mat;
-    i.aux = v.aux;
-    i.wind = v.wind;
-    i.ao = v.ao;
-    i.m0 = vec4f(1.0, 0.0, 0.0, 0.0);
-    i.m1 = vec4f(0.0, 1.0, 0.0, 0.0);
-    i.m2 = vec4f(0.0, 0.0, 1.0, 0.0);
-    i.m3 = vec4f(0.0, 0.0, 0.0, 1.0);
-    i.n0 = vec4f(1.0, 0.0, 0.0, 0.0);
-    i.n1 = vec4f(0.0, 1.0, 0.0, 0.0);
-    i.n2 = vec4f(0.0, 0.0, 1.0, 0.0);
-    i.tint = vec4f(1.0, 1.0, 1.0, 0.0);
+    let i = vb_unpack(VRaw(v.pos.x, v.pos.y, v.pos.z, v.normal_wind, v.uv.x, v.uv.y, v.rg, v.b_ao_mat, v.alpha, v.aux));
     var o: VbxOut;
     o.pos = transform(i).pos;
     o.slot = slot;

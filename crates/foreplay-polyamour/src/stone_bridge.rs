@@ -398,7 +398,7 @@ pub fn stone_bridge(s: &BridgeSpec) -> Result<BuildingModel, String> {
     let ys = courses(r, -s.foot, s.spring, [0.28, 0.42], &[]);
     // upright stones: the outline is seen from above, `z` is the height
     let upright = |p: DVec3| v3(p.x, p.z, -p.y);
-    let mut blocks = |m: &mut BuildingModel, r: &mut Rng, x: [f64; 2], z: [f64; 2], face: bool| {
+    let blocks = |m: &mut BuildingModel, r: &mut Rng, x: [f64; 2], z: [f64; 2], face: bool| {
         for y in ys.windows(2) {
             let zs = parts(r, z[0], z[1], [0.45, 0.95]);
             for z in zs.windows(2) {

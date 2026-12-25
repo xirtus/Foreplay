@@ -11,7 +11,7 @@ use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Shelf, Value};
 use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
 use foreplay_riviera::church::Structure;
 use foreplay_riviera::house::House;
-use foreplay_riviera::kinds::{CLEAR, GLOW, LAMP, plain_colour};
+use foreplay_riviera::kinds::{CLEAR, GLOW, LAMP, SIGNAL, plain_colour};
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -48,6 +48,8 @@ pub struct Ready {
     pub foot: f32,
     /// Height of the eaves, for the streaks on plaster.
     pub eave: f32,
+    /// Stands on walls of its own, so its plaster gets damp from their foot, not from its floor.
+    pub raised: bool,
 }
 
 /// Grows a role; the second time it is only looked up.
@@ -109,11 +111,13 @@ pub fn place_with(solid: &mut Mesh, water: &mut Mesh, role: &str, own: &[(&str, 
     // worn stone wants to know where the ground is: before a town wall it lies lower
     let drop = own.iter().find(|(k, _)| *k == "drop").map_or(0.0, |(_, v)| *v);
     let field = xf.transform_vector3(Vec3::Z);
+    let sunk = own.iter().find(|(k, _)| *k == "sunk").map_or(0.0, |(_, v)| *v);
+    let foot = if r.raised { at.y - (sunk - 0.3).max(0.0) } else { at.y };
     for v in &mut solid.vertices[first..] {
         if v.mat == mat::WORN_STONE {
             v.color[3] = if (Vec3::from(v.pos) - at).dot(field) > 0.0 { at.y - drop } else { at.y };
         } else if v.mat == mat::PLASTER {
-            v.aux = at.y + 1000.0;
+            v.aux = foot + 1000.0;
             v.color[3] = at.y + r.eave;
         }
     }
@@ -136,6 +140,8 @@ fn dress(g: &Grown) -> Ready {
         // thin iron often starts and ends inside something else, but is seen between
         b.drop_where(|t| t.iter().all(|p| p.open < 0.01 && !matches!(p.stuff, Stuff::CastIron | Stuff::WroughtIron | Stuff::Bronze)));
         out.solid = solid(b);
+        out.eave = out.solid.vertices.iter().filter(|v| v.mat == mat::PLASTER).map(|v| v.pos[1]).fold(0.0, f32::max);
+        out.raised = true;
     } else if let Some(c) = native.downcast_ref::<Structure>() {
         let mut b = c.baked();
         // clear panes go with the water, to be drawn over what stands behind them
@@ -166,12 +172,12 @@ fn solid(b: Baked) -> Mesh {
             continue;
         }
         let (mat, aux) = match p.stuff {
-            Stuff::Glass if p.tint == GLOW || p.tint == LAMP => (mat::EMISSIVE, 0.0),
+            Stuff::Glass if [GLOW, LAMP, SIGNAL].contains(&p.tint) => (mat::EMISSIVE, 0.0),
             Stuff::Glass | Stuff::StainedGlass => (mat::GLASS_DARK, 0.0),
             Stuff::Dark => (mat::IRON, 0.0),
-            Stuff::GlazedTile => (mat::GLOSS_PAINT, 0.0),
+            Stuff::GlazedTile | Stuff::Steel => (mat::GLOSS_PAINT, 0.0),
             Stuff::Bronze | Stuff::Verdigris => (mat::COPPER, 0.72),
-            Stuff::Lead | Stuff::Steel | Stuff::Zinc => (mat::METAL, 0.0),
+            Stuff::Lead | Stuff::Zinc => (mat::METAL, 0.0),
             Stuff::WroughtIron | Stuff::CastIron => (mat::IRON, 0.0),
             Stuff::Terracotta => (mat::TERRACOTTA, 0.0),
             Stuff::PaintedWood => (mat::WOOD_PAINT, 0.0),
@@ -185,6 +191,7 @@ fn solid(b: Baked) -> Mesh {
             Stuff::GlazedTile => 0.88 + 0.24 * p.own,
             // a lamp for ships
             Stuff::Glass if p.tint == GLOW => 14.0,
+            Stuff::Glass if p.tint == SIGNAL => 10.0,
             Stuff::Glass if p.tint == LAMP => 5.0,
             _ => 1.0,
         };

@@ -971,8 +971,9 @@ fn wall_heights(p: vec3f, aux: f32, ca: f32) -> vec3f {
         let yg = aux - 1000.0;
         let ye = select(p.y + 4.0, ca, ca > yg + 0.5);
         // the seed depends on the ground level only, so overlay strips (sill
-        // drip streaks, which carry their own "eave") match the wall behind
-        return vec3f(p.y - yg, ye - p.y, hash12(vec2f(floor(yg * 7.31), floor(fract(yg * 13.7) * 97.0))));
+        // drip streaks, which carry their own "eave") match the wall behind. `Packed::new` puts
+        // the level in the middle of its step, so interpolation never tips it into the next
+        return vec3f(p.y - yg, ye - p.y, hash12(vec2f(floor(yg * 64.0), 17.0)));
     }
     return vec3f(3.0, 3.0, hash12(floor(p.xz * 0.11)));
 }
