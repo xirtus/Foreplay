@@ -1365,7 +1365,7 @@ impl IslandGame {
 
         // ---- combat (on foot only)
         // (nor does anyone who stands and watches the traffic)
-        self.combat.holstered = self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
+        self.combat.holstered = self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
@@ -2225,6 +2225,7 @@ mod tests {
         let there = g.at_thing.as_ref().expect("still there");
         assert!(there.at_it.is_some_and(|a| a.0 > 2.0), "sits after {:?}", there.at_it);
         assert!(g.avatar.pos.distance(there.spot.enter) < 0.01);
+        assert!(g.combat.holstered, "a gun in the hand that holds the glass");
         let frame = g.frame(0.0, t);
         assert!(frame.draws.iter().any(|d| d.mesh.vertices.len() > 5_000));
         let mut long = 0.0;
