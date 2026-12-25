@@ -390,12 +390,12 @@ impl AnimalEye {
             Self::Lion => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
-                ..look(0.80, 0.32, round, [0.190, 0.112, 0.048], [0.235, 0.155, 0.080], RUFF)
+                ..look(0.80, 0.29, round, [0.135, 0.080, 0.040], [0.190, 0.122, 0.066], RUFF)
             },
             Self::Tiger => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
-                ..look(0.80, 0.25, round, [0.330, 0.205, 0.066], [0.400, 0.340, 0.200], RUFF)
+                ..look(0.80, 0.25, round, [0.215, 0.112, 0.036], [0.275, 0.175, 0.075], RUFF)
             },
             Self::Leopard => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
@@ -1002,7 +1002,7 @@ impl Look {
 }
 
 impl AnimalEye {
-    const fn is_cat(self) -> bool {
+    pub const fn is_cat(self) -> bool {
         matches!(self, Self::Puma | Self::Lion | Self::Tiger | Self::Leopard | Self::Bobcat)
     }
 

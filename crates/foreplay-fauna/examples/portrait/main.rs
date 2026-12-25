@@ -25,10 +25,11 @@ mod dolphin_inside;
 mod down;
 mod eye;
 mod flamingo;
-mod floor;
 mod flamingo_inside;
+mod floor;
 mod garibaldi;
 mod garibaldi_inside;
+mod hippo;
 mod hummingbird;
 mod hummingbird_inside;
 mod jelly;
@@ -45,7 +46,6 @@ mod salmon;
 mod salmon_inside;
 mod seabird;
 mod seabird_inside;
-mod hippo;
 mod seal;
 mod seal_inside;
 mod sealion;
@@ -1000,9 +1000,7 @@ fn film(out: &str, who: &str, i: usize, (w, h): (usize, usize), rays: usize) {
 /// A fish as a game has it: five moments of its way, or with `-near` one close
 /// by, or with `-bite` the head of one that bites.
 fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    use foreplay_fauna::{
-        Pose, batray, dolphin, garibaldi, leopard, salmon, turtle, whale,
-    };
+    use foreplay_fauna::{Pose, batray, dolphin, garibaldi, leopard, salmon, turtle, whale};
     // Goes on for so many pictures, and is then put where it is wanted.
     macro_rules! gone {
         ($one:expr, $way:ident => $swims:expr, $i:ident, $at:ident, $n:ident) => {{
@@ -1527,8 +1525,6 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // As many times as long as the head of the wolf as its own is.
     let skull = plan.bones[foreplay_fauna::bone::HEAD];
     let k = skull.head.distance(skull.tail) / 0.29;
-    // A big one is looked at from further off.
-    let far = (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.62).max(1.0);
     let close = matches!(view, "head" | "front" | "face");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
@@ -1552,7 +1548,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         -9.0
     };
     // The brown hare has the forest floor under it, not snow.
-    let summer = ["hare", "squirrel", "elk"].iter().any(|n| what.starts_with(n));
+    let summer = ["hare", "squirrel", "elk"]
+        .iter()
+        .any(|n| what.starts_with(n));
     let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
     println!(
         "{} triangles, {:.1} s",
@@ -1566,7 +1564,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "red squirrel" => 0.138,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
-        _ => 1.0,
+        // Any other big one from further off.
+        _ => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.8),
     };
     let level = (beast.ahead * vec3(1.0, 0.0, 1.0)).normalize();
     let left = Vec3::Y.cross(level);
@@ -1623,7 +1622,11 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let backdrop = |d: Vec3| backdrop(d);
     // Lower without snow to light it from below.
     let sun = (
-        if summer { vec3(0.78, 0.36, 0.66) } else { vec3(0.60, 0.52, 0.75) },
+        if summer {
+            vec3(0.78, 0.36, 0.66)
+        } else {
+            vec3(0.60, 0.52, 0.75)
+        },
         vec3(3.5, 3.0, 2.35) * PI * 0.55,
         0.03,
     );
@@ -2033,21 +2036,31 @@ fn dry_trees(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
         let mut c = vec3(0.70, 0.70, 0.66).lerp(vec3(0.42, 0.55, 0.72), smooth(0.02, 0.45, y));
         // Hills in the haze.
         let hill = 0.030 + 0.022 * n(x * 2.1, 3.0) + 0.008 * n(x * 6.0, 9.0);
-        c = c.lerp(vec3(0.40, 0.42, 0.42), smooth(hill + 0.012, hill - 0.012, y) * 0.75);
+        c = c.lerp(
+            vec3(0.40, 0.42, 0.42),
+            smooth(hill + 0.012, hill - 0.012, y) * 0.75,
+        );
         for [at, wide, tall, far] in &trees {
             // A flat crown on a thin stem.
             let k = 1.30 - 0.95 * far;
             let (at, top) = ((at - 0.5) * 2.4, (0.045 + 0.055 * tall) * k);
             let half = (0.040 + 0.045 * wide) * k;
             let out = (x - at) / half;
-            let deep = (0.022 * k * (1.0 - out * out).max(0.0).sqrt()) * (1.0 + 0.5 * n(x * 40.0, 7.0 * wide));
-            let crown = smooth(1.35, 0.55, (y - top).abs() / deep.max(0.004)) * smooth(1.15, 0.80, out.abs());
-            let stem = smooth(0.006, 0.002, (x - at).abs()) * smooth(top, top - 0.01, y) * smooth(-0.03, -0.01, y);
+            let deep = (0.022 * k * (1.0 - out * out).max(0.0).sqrt())
+                * (1.0 + 0.5 * n(x * 40.0, 7.0 * wide));
+            let crown = smooth(1.35, 0.55, (y - top).abs() / deep.max(0.004))
+                * smooth(1.15, 0.80, out.abs());
+            let stem = smooth(0.006, 0.002, (x - at).abs())
+                * smooth(top, top - 0.01, y)
+                * smooth(-0.03, -0.01, y);
             let green = vec3(0.105, 0.115, 0.050).lerp(vec3(0.40, 0.41, 0.36), 0.75 * far);
             c = c.lerp(green, crown.max(0.7 * stem));
         }
         // The grass goes on to the foot of the trees.
-        c.lerp(vec3(0.44, 0.34, 0.19), smooth(0.004, -0.012, y + 0.004 * n(x * 9.0, 1.0)))
+        c.lerp(
+            vec3(0.44, 0.34, 0.19),
+            smooth(0.004, -0.012, y + 0.004 * n(x * 9.0, 1.0)),
+        )
     }
 }
 
@@ -2695,7 +2708,11 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     let sky = |d: Vec3| {
         let up = d.y.max(0.0);
         vec3(1.02, 0.90, 0.74).lerp(vec3(0.26, 0.42, 0.66), 1.0 - (-3.6 * up).exp())
-            * if d.y < 0.0 { vec3(0.42, 0.34, 0.24) } else { Vec3::ONE }
+            * if d.y < 0.0 {
+                vec3(0.42, 0.34, 0.24)
+            } else {
+                Vec3::ONE
+            }
     };
     // Across the river: dry grass, a line of acacias, haze, all far off.
     let land = |d: Vec3| {
@@ -2706,7 +2723,10 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         let far = sky(d);
         let trees = vec3(0.115, 0.125, 0.060) * (1.0 + 0.5 * hippo::hum(a * 40.0, d.y * 60.0));
         let grass = vec3(0.50, 0.37, 0.185) * (1.0 + 0.25 * hippo::hum(a * 30.0, d.y * 90.0));
-        let c = far.lerp(trees.lerp(far, 0.18), smooth(crown + 0.012, crown - 0.012, d.y));
+        let c = far.lerp(
+            trees.lerp(far, 0.18),
+            smooth(crown + 0.012, crown - 0.012, d.y),
+        );
         c.lerp(grass, smooth(hill + 0.008, hill - 0.012, d.y))
     };
     let sun = (
@@ -2719,26 +2739,54 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
             let a = 0.86f32;
             let to = vec3(0.02, 0.74, 1.72);
             let from = vec3(a.sin(), 0.10, a.cos()) * 5.2;
-            Lens { eye: to + from, to, view: 0.205, open: 0.020, focus: from.length() - 0.24 }
+            Lens {
+                eye: to + from,
+                to,
+                view: 0.205,
+                open: 0.020,
+                focus: from.length() - 0.24,
+            }
         }
         "hippo-front" => {
             let to = vec3(0.0, 0.74, 1.30);
             let from = vec3(0.10, 0.02, 1.0) * 6.5;
-            Lens { eye: to + from, to, view: 0.24, open: 0.018, focus: from.length() - 0.72 }
+            Lens {
+                eye: to + from,
+                to,
+                view: 0.24,
+                open: 0.018,
+                focus: from.length() - 0.72,
+            }
         }
         _ => {
             let a = 1.05f32;
             let to = vec3(0.0, 0.66, 0.50);
             let from = vec3(a.sin(), 0.085, a.cos()) * 9.5;
-            Lens { eye: to + from, to, view: 0.278, open: 0.020, focus: from.length() - 0.45 }
+            Lens {
+                eye: to + from,
+                to,
+                view: 0.278,
+                open: 0.020,
+                focus: from.length() - 0.45,
+            }
         }
     };
     if let [_, _, _, s, x, y, tall] = shot[..] {
         // Millimetres to dots, and where the middle of the head is.
         h = tall as usize;
         let dots = s * 1000.0;
-        let to = vec3((w as f32 / 2.0 - x) / dots, (y - h as f32 / 2.0) / dots, 0.0);
-        lens = Lens { eye: to + Vec3::Z * 30.0, to, view: h as f32 / dots / 30.0, open: 0.0, focus: 30.0 };
+        let to = vec3(
+            (w as f32 / 2.0 - x) / dots,
+            (y - h as f32 / 2.0) / dots,
+            0.0,
+        );
+        lens = Lens {
+            eye: to + Vec3::Z * 30.0,
+            to,
+            view: h as f32 / dots / 30.0,
+            open: 0.0,
+            focus: 30.0,
+        };
     } else if what != "hippo-rough" {
         hippo::river(&mut hippo.tris, lens.to - lens.eye, &mut Rng(5));
     }
