@@ -417,29 +417,13 @@ pub fn draw_hair(
         ca: Vec3,
         cb: Vec3,
     }
-    let mut work: Vec<(usize, usize)> = Vec::new();
-    for (si, st) in s.hair.iter().enumerate() {
-        for k in 0..st.strand.points.len() - 1 {
-            work.push((si, k));
-        }
-    }
-    let shade = |&(si, k): &(usize, usize)| -> Option<Seg> {
-        if k == 0 && s.stopped() {
-            return None;
-        }
+    // Colour at one point of a hair. Between points it blends: a colour for
+    // each piece would show as bands where many hairs bend at the same place.
+    let shade = |si: usize, k: usize| -> Vec3 {
         let st = &s.hair[si];
         let pts = &st.strand.points;
-        let n = pts.len();
-        let (pa, pb) = (pts[k], pts[k + 1]);
-        let a = cam.project(pa, w, h)?;
-        let b = cam.project(pb, w, h)?;
-        let t0 = k as f32 / (n - 1) as f32;
-        let t1 = (k + 1) as f32 / (n - 1) as f32;
-        let wid = |t: f32| st.strand.root_width + (st.strand.tip_width - st.strand.root_width) * t;
-        let pm = (pa + pb) * 0.5;
+        let pm = pts[k];
         let colour = st.colour_at((pm - pts[0]).length());
-        // Dark roots fade out along the segment, not from one to the next.
-        let tone = |p: Vec3| st.colour_at((p - pts[0]).length()) / colour.max(Vec3::splat(1e-4));
         // Each fibre tilts a little differently (cuticle and twist), which
         // breaks the highlight into strands.
         let jit = {
@@ -452,7 +436,8 @@ pub fn draw_hair(
             let si = si as u32;
             Vec3::new(hsh(si * 3), hsh(si * 3 + 1), hsh(si * 3 + 2)) * 0.22
         };
-        let tang = ((pb - pa).normalize_or(Vec3::Y) + jit).normalize_or(Vec3::Y);
+        let along = pts[(k + 1).min(pts.len() - 1)] - pts[k.saturating_sub(1)];
+        let tang = (along.normalize_or(Vec3::Y) + jit).normalize_or(Vec3::Y);
         let v = (cam.eye - pm).normalize();
         let tk = s.hair_key.as_ref().map_or(1.0, |m| m.transmittance(pm));
         let tsky = s.hair_sky.as_ref().map_or(1.0, |m| m.transmittance(pm));
@@ -467,21 +452,29 @@ pub fn draw_hair(
         }
         // Sky and bounce inside the hair volume.
         c += colour.powf(0.8) * studio_sky(Vec3::Y) * (0.25 + 0.75 * tsky) * 0.6;
-        Some(Seg {
-            a,
-            b,
-            wa: wid(t0) * pxs / a.2,
-            wb: wid(t1) * pxs / b.2,
-            ca: c * tone(pa),
-            cb: c * tone(pb),
-        })
+        c
+    };
+    let pieces = |si: usize| -> Vec<Seg> {
+        let strand = &s.hair[si].strand;
+        let n = strand.points.len();
+        if s.stopped() || n < 2 {
+            return Vec::new();
+        }
+        let wide = |k: usize| strand.root_width + (strand.tip_width - strand.root_width) * k as f32 / (n - 1) as f32;
+        let at: Vec<_> = strand.points.iter().enumerate().map(|(k, p)| Some((cam.project(*p, w, h)?, shade(si, k)))).collect();
+        (1..n)
+            .filter_map(|k| {
+                let ((a, ca), (b, cb)) = (at[k - 1]?, at[k]?);
+                Some(Seg { a, b, wa: wide(k - 1) * pxs / a.2, wb: wide(k) * pxs / b.2, ca, cb })
+            })
+            .collect()
     };
     let nt = threads();
-    let chunk = work.len().div_ceil(nt);
+    let share = s.hair.len().div_ceil(nt).max(1);
     let mut segs: Vec<Seg> = std::thread::scope(|sc| {
-        let hs: Vec<_> = work
-            .chunks(chunk.max(1))
-            .map(|ch| sc.spawn(move || ch.iter().filter_map(shade).collect::<Vec<Seg>>()))
+        let pieces = &pieces;
+        let hs: Vec<_> = (0..nt)
+            .map(|t| sc.spawn(move || (t * share..((t + 1) * share).min(s.hair.len())).flat_map(pieces).collect::<Vec<Seg>>()))
             .collect();
         hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
     });

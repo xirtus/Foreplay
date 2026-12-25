@@ -319,7 +319,7 @@ pub fn hair_under_hair(q: Vec3, colour: Vec3, part: f32, seed: u32, px: f32) -> 
     // Light hair lets light through, so what lies below it is brighter.
     let pale = smooth01((colour.max_element() - 0.08) / 0.4);
     let shade = (0.12 + 0.35 * hairs + 0.2 * locks) * (1.0 + 0.7 * pale);
-    (colour * shade, edge * (1.0 - (0.08 + 0.3 * parting) * speck))
+    (colour * shade, edge * (1.0 - (0.08 + 0.08 * parting) * speck))
 }
 
 /// The ears of the mean head, which never grow hair. The flap stands off the
