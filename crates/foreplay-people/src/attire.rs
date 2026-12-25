@@ -402,7 +402,7 @@ impl Attire {
 
     /// How they stand when their clothes are hung.
     #[must_use]
-    fn stands(person: &Person) -> PoseSpec {
+    pub fn stands(person: &Person) -> PoseSpec {
         Motion::Idle.pose(&person.anatomy, 0.0)
     }
 }
