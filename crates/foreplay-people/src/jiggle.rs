@@ -49,7 +49,7 @@ const TICK: f32 = 1.0 / 240.0;
 const GRAVITY: Vec3A = Vec3A::new(0.0, -9.81, 0.0);
 /// Stiffness over density, m^2/s^2, of fat and of slack muscle.
 /// GUESS: 0.5 kPa and 2 kPa, inside the wide spread of published values.
-const FAT: f32 = 0.55;
+pub(crate) const FAT: f32 = 0.55;
 const MUSCLE: f32 = 2.0;
 /// How much stiffer fully tensed muscle is. GUESS, elastography finds 5 to 15.
 const TENSED: f32 = 9.0;
@@ -399,7 +399,9 @@ impl Jiggle {
         let (e, u) = (volume(&extra), volume(&usual));
         let k = ((want - e) / u).max(0.25);
         let j = ((want - k * u) / e.max(1e-6)).clamp(0.0, 1.0);
-        let fat: Vec<f32> = (0..n).map(|i| k * usual[i] + j * extra[i]).collect();
+        // Cheeks have no bone right under them.
+        let (cheek, deep) = (crate::cheeks::cheek_share(basis), crate::cheeks::cheek_depth(person));
+        let fat: Vec<f32> = (0..n).map(|i| (k * usual[i] + j * extra[i]).max(deep * cheek[i])).collect();
 
         let stand = person
             .bone_matrices(&Motion::Idle.pose(&person.anatomy, 0.0))?
