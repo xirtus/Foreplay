@@ -299,7 +299,7 @@ impl Plan {
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             // A dog's runs out to a point at its corner.
-            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox" | "cartoon fox") {
+            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox" | "cartoon fox" | "spotted hyena") {
                 let (from, to, less) = if s.dog.is_some() { (0.15, 0.50, 0.94) } else { (0.70, 1.0, 0.72) };
                 1.0 - less * smooth(from, to, out)
             } else {

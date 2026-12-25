@@ -87,7 +87,7 @@ impl Beast {
                 who.sight(),
                 who.eye_at() * side,
                 [who.gaze() * side, Vec3::Z],
-                [BALL, CLEAR],
+                [BALL * who.eyed(), CLEAR * who.eyed()],
                 place,
             );
             // Each tooth a bent cone, ivory, stained at the root.
@@ -97,19 +97,25 @@ impl Beast {
                 crate::sheet(&mut tris, TOOTH, 14, 10, |u, v| {
                     let a = u * TAU;
                     let out = x * a.cos() + y * a.sin();
-                    let r = thick * (1.0 - v).powf(0.62).max(0.02);
+                    let r = thick * (1.0 - v).powf(0.5).max(0.02);
                     let bow = Vec3::NEG_X * 0.10 * long.length() * (v * v);
                     let q = root + long * v + bow + out * r;
                     // Stained by old meat and mud, most at the root.
                     let stain = 0.22 * noise(q * vec3(90.0, 30.0, 90.0));
                     let old = who == foreplay_fauna::croc::Croc::Crocodile;
                     let (base, point) = if old {
-                        (vec3(0.24, 0.105, 0.032), vec3(0.54, 0.37, 0.17))
+                        (vec3(0.20, 0.076, 0.022), vec3(0.50, 0.32, 0.135))
                     } else {
-                        (vec3(0.50, 0.38, 0.22), vec3(0.72, 0.66, 0.52))
+                        {
+                            // Those behind are yellow, the great ones in front white.
+                            let old = smooth(-0.34, -0.46, root.z);
+                            (
+                                vec3(0.50, 0.38, 0.22).lerp(vec3(0.36, 0.20, 0.07), old),
+                                vec3(0.72, 0.66, 0.52).lerp(vec3(0.56, 0.40, 0.19), old),
+                            )
+                        }
                     };
-                    let c = base
-                        .lerp(point, smooth(0.25, 1.05, v + stain));
+                    let c = base.lerp(point, smooth(0.25, 1.05, v + stain));
                     let n = (out + long.normalize() * 0.25).normalize();
                     crate::corner(
                         place(q * side),
@@ -144,10 +150,15 @@ impl Beast {
                 };
                 let bump = self.put.transform_vector3(bump);
                 let bump = bump - c.n * bump.dot(c.n);
-                let wet = c.uv.x;
+                // Its marks are finer than the net.
+                let (colour, wet) = if near > 0.0 {
+                    self.hide.dye(q)
+                } else {
+                    (c.colour, c.uv.x)
+                };
                 let dust = 1.0 + 0.16 * noise(q * 420.0) * near + 0.10 * noise(q * 90.0);
                 plain(
-                    c.colour * dust,
+                    colour * dust,
                     0.56 - 0.38 * wet + 0.07 * noise(q * 60.0),
                     0.038,
                     (c.n - bump * 0.9 * near + flow(q * 800.0) * 0.05 * near).normalize(),
