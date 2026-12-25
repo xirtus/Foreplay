@@ -926,10 +926,6 @@ mod tests {
                 let a = if i < 240 { 0.0 } else { 1.4 * ((i - 240) as f32 * DT * 0.8).sin() };
                 me.step(DT, Want::Dribble(Quat::from_rotation_y(a) * Vec3::Z * speed), &mut ball, true, &[], &mut now);
                 w.see(&me.one, &me.legs, &now.body);
-                if std::env::var("WALK").is_ok() && speed == 3.0 && i % 12 == 0 {
-                    let (p, y, v) = me.place();
-                    println!("{:.1} at {:.1} {:.1} yaw {y:.2} v {:.1} ball {:.2} way {:.1} want yaw {a:.2} {:?}", i as f32 * DT, p.x, p.z, v.length(), Quat::from_rotation_y(-a) * (ball.at - p), ball.velocity.length(), me.coming.map(|c| (c.foot, c.part)));
-                }
                 far = far.max(ball.at.distance(me.place().0));
                 if now.touched.is_some() {
                     touches += 1;

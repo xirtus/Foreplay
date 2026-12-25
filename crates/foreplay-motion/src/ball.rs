@@ -47,14 +47,20 @@ pub struct Make {
     /// each m/s it is fast.
     pub roll: f32,
     pub creep: f32,
+    /// It slides and does not roll: a puck.
+    pub slides: bool,
 }
 
 impl Make {
-    pub const BASKETBALL: Self = Self { radius: RADIUS, mass: 0.62, bounce: BOUNCE, drag: 0.5, roll: 0.0, creep: 0.25 };
+    pub const BASKETBALL: Self = Self { radius: RADIUS, mass: 0.62, bounce: BOUNCE, drag: 0.5, roll: 0.0, creep: 0.25, slides: false };
     /// Size 5, on short grass.
-    pub const SOCCER: Self = Self { radius: 0.110, mass: 0.43, bounce: 0.64, drag: 0.22, roll: 0.65, creep: 0.07 };
+    pub const SOCCER: Self = Self { radius: 0.110, mass: 0.43, bounce: 0.64, drag: 0.22, roll: 0.65, creep: 0.07, slides: false };
     /// Two inches of suede and sand: it hardly bounces and does not roll off.
-    pub const FOOTBAG: Self = Self { radius: 0.027, mass: 0.045, bounce: 0.10, drag: 0.5, roll: 5.0, creep: 0.25 };
+    pub const FOOTBAG: Self = Self { radius: 0.027, mass: 0.045, bounce: 0.10, drag: 0.5, roll: 5.0, creep: 0.25, slides: false };
+    /// Vulcanised rubber on ice. Its middle is [`Make::PUCK_HIGH`] up when it
+    /// lies flat, which is less than its radius: see [`Ball::step_among`].
+    pub const PUCK: Self = Self { radius: 0.038, mass: 0.165, bounce: 0.30, drag: 0.6, roll: 0.75, creep: 0.03, slides: true };
+    pub const PUCK_HIGH: f32 = 0.0127;
 
     /// Half the air's density times the cross section, over the mass.
     fn air(&self) -> f32 {
@@ -307,6 +313,8 @@ impl Ball {
     fn small(&mut self, dt: f32, floor: f32, hoop: Option<&Hoop>) -> Touch {
         let mut touch = Touch::default();
         let r = self.make.radius;
+        // How high its middle lies.
+        let lies = if self.make.slides { Make::PUCK_HIGH } else { r };
         let v = self.velocity;
         let was = self.at;
         let pull = Vec3::NEG_Y * GRAVITY - v * (v.length() * self.make.air() * self.make.drag) + self.spin.cross(v) * (self.make.air() * r);
@@ -314,8 +322,8 @@ impl Ball {
         self.at += 0.5 * (v + self.velocity) * dt;
         self.spin *= 1.0 - 0.05 * dt;
         self.turn = (Quat::from_scaled_axis(self.spin * dt) * self.turn).normalize();
-        if self.at.y < floor + r {
-            self.at.y = floor + r;
+        if self.at.y < floor + lies {
+            self.at.y = floor + lies;
             touch |= Touch::FLOOR;
             // Slow bounces die, then it rolls.
             let rest = if self.velocity.y > -0.35 { 0.0 } else { self.make.bounce };
@@ -363,6 +371,16 @@ impl Ball {
         let r = self.make.radius;
         let into = self.velocity.dot(out).min(0.0);
         let push = -(1.0 + back) * into;
+        if self.make.slides {
+            // Smooth on smooth: hardly any friction, and it falls flat.
+            self.velocity += out * push;
+            if out.y > 0.9 {
+                self.spin = self.spin.with_x(0.0).with_z(0.0);
+                let ahead = (self.turn * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+                self.turn = self.turn.slerp(Quat::from_rotation_y(ahead.x.atan2(ahead.z)), 0.02);
+            }
+            return;
+        }
         // What slides over the surface there.
         let slip = self.velocity - out * self.velocity.dot(out) + self.spin.cross(-out * r);
         // A hollow ball: two thirds of m r².

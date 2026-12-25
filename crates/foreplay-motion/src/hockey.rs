@@ -1,0 +1,1111 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Ice hockey: a puck, sticks held in two hands, and a goal, on skates
+//! ([`crate::ice`]).
+//!
+//! The puck slides by itself; only a blade that touches it changes its way.
+//! Whoever carries it taps it from side to side, each time just so hard that
+//! it is where the blade is next. A pass and a wrist shot sweep it along on
+//! the blade from behind the body to ahead of it, a slap shot winds up and
+//! hits it. The hands hold the stick wherever the blade has to be, and the
+//! rest of the body follows.
+//!
+//! ```
+//! use bevy_math::Vec3;
+//! use foreplay_motion::ball::{Ball, Goal, Make};
+//! use foreplay_motion::duo::Build;
+//! use foreplay_motion::hockey::{Skater, Want, Icing};
+//! let goal = Goal::hockey(Vec3::Z * 12.0, std::f32::consts::PI);
+//! let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 1.0, 1);
+//! let mut puck = Ball::of(Make::PUCK, Vec3::new(-0.2, 0.0127, 2.0));
+//! let (mut now, mut scored) = (Icing::default(), false);
+//! for _ in 0..60 * 5 {
+//!     let want = if now.stick.shots == 0 { Want::Shoot(goal.mouth(0.6, 0.5)) } else { Want::Watch };
+//!     scored |= me.step(1.0 / 60.0, want, &mut puck, true, &[goal], &mut now).contains(foreplay_motion::ball::Touch::GOAL);
+//! }
+//! assert!(scored);
+//! ```
+
+use crate::ball::{Ball, GRAVITY, Goal, Make, Touch};
+use crate::duo::{Build, Fingers};
+use crate::ice::{BLADE, Edge, Skates};
+use crate::limbs::{One, ease};
+use crate::own::smooth;
+use crate::skeleton::{Globals, wrap_pi};
+use crate::soccer::chance;
+use bevy_math::{Quat, Vec2, Vec3};
+
+/// What somebody means to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Want {
+    #[default]
+    Watch,
+    /// Skates with this velocity.
+    Skate(Vec3),
+    /// Goes for the puck, or waits for it when it comes.
+    Take,
+    /// Skates with it at the stick.
+    Carry(Vec3),
+    /// Sends it over the ice to somebody here.
+    Pass(Vec3),
+    /// A wrist shot at this place.
+    Shoot(Vec3),
+    /// A slap shot.
+    Slap(Vec3),
+}
+
+/// A stick in the hands.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stick {
+    /// The middle of the blade's lower edge.
+    pub blade: Vec3,
+    /// From the heel of the blade to its toe.
+    pub toe: Vec3,
+    /// From the heel up along the shaft.
+    pub up: Vec3,
+    /// Pucks sent with it so far.
+    pub shots: u32,
+}
+
+impl Stick {
+    /// Half the blade, for somebody of any size.
+    pub const HALF: f32 = 0.15;
+    pub const THICK: f32 = 0.0135;
+
+    #[must_use]
+    pub fn heel(&self) -> Vec3 {
+        self.blade - self.toe * Self::HALF
+    }
+
+    /// The end of the shaft, for somebody who is `size` times 1.75 m.
+    #[must_use]
+    pub fn butt(&self, size: f32) -> Vec3 {
+        self.heel() + self.up * (LONG * size + 0.05)
+    }
+}
+
+/// From the heel to the upper hand.
+const LONG: f32 = 1.20;
+/// From the middle of the blade to a puck that lies at it.
+const AT: f32 = 0.046;
+
+/// Somebody at this moment.
+#[derive(Clone, Debug, Default)]
+pub struct Icing {
+    pub body: Globals,
+    pub fingers: [Fingers; 2],
+    pub stick: Stick,
+    pub edges: Option<[Edge; 2]>,
+    /// The blade met the puck just now.
+    pub touched: bool,
+    /// It was the pass or the shot that was asked for.
+    pub sent: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Do {
+    /// Nothing with the puck.
+    Free,
+    /// It has just come and is slowed down on the blade: since when, where
+    /// it is and how fast, as seen from the body.
+    Cup { t: f32, at: Vec3, velocity: Vec3 },
+    /// Tapped to and fro: since the last touch, until the next, and from
+    /// which side to which it goes.
+    Tap { t: f32, beat: f32, from: f32, to: f32 },
+    Send(Send),
+}
+
+/// A pass or a shot: 0 is when the puck leaves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Send {
+    t: f32,
+    slap: bool,
+    to: Vec3,
+    /// How fast.
+    speed: f32,
+    /// Where the puck was when it began, as seen from the body.
+    from: Vec3,
+    /// The way of the blade as seen from somebody who goes along, and how
+    /// fast it is at the end.
+    way: Vec3,
+    fast: f32,
+    /// What the puck gets.
+    velocity: Vec3,
+}
+
+/// Seconds of a sweep back, of a wind up and of what comes after.
+const BACK: f32 = 0.30;
+const WIND: f32 = 0.52;
+const SLAP: f32 = 0.15;
+const AFTER: f32 = 0.55;
+
+/// Somebody who plays.
+#[derive(Clone)]
+pub struct Skater {
+    one: One,
+    legs: Skates,
+    pub skill: f32,
+    /// The lower hand on the stick: the side they shoot from.
+    pub low: usize,
+    seed: u32,
+    n: u32,
+    now: Do,
+    /// The blade as seen from the body, the way its toe points there, and how
+    /// much it is with the puck.
+    blade: Vec3,
+    toe: f32,
+    with: f32,
+    hands: Vec3,
+    grip: f32,
+    /// How far each hand is turned round the shaft.
+    roll: [f32; 2],
+    twist: f32,
+    shots: u32,
+    rest: f32,
+}
+
+impl Skater {
+    #[must_use]
+    pub fn new(build: Build, at: Vec3, yaw: f32, skill: f32, seed: u32) -> Self {
+        let mut one = One::new(build);
+        one.calm = true;
+        let legs = Skates::new(at, yaw, one.build.size);
+        Self {
+            one,
+            legs,
+            skill,
+            low: 1,
+            seed,
+            n: 0,
+            now: Do::Free,
+            blade: Vec3::new(-0.22, 0.0, 0.85),
+            toe: 0.5,
+            with: 0.0,
+            hands: Vec3::new(0.2, 1.0, 0.4),
+            grip: 0.27,
+            roll: [2.0, 1.4],
+            twist: 0.0,
+            shots: 0,
+            rest: 0.0,
+        }
+    }
+
+    #[must_use]
+    pub fn place(&self) -> (Vec3, f32, Vec3) {
+        (self.legs.at, self.legs.yaw, self.legs.velocity)
+    }
+
+    /// On the way of a pass or a shot.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        matches!(self.now, Do::Send(_))
+    }
+
+    /// The puck is at the stick.
+    #[must_use]
+    pub fn has(&self) -> bool {
+        matches!(self.now, Do::Tap { .. }) || matches!(self.now, Do::Send(s) if s.t < 0.0)
+    }
+
+    fn dice(&mut self) -> f32 {
+        self.n += 1;
+        chance(self.seed, self.n)
+    }
+
+    /// Nobody goes through the boards.
+    pub fn stay_in(&mut self, rink: &Rink) {
+        let (deep, n) = rink.inside(self.legs.at);
+        let into = -self.legs.velocity.dot(n);
+        if deep < 0.45 && into > 0.0 {
+            self.legs.velocity += n * into;
+        }
+        if deep < 0.35 {
+            self.legs.shift_by(n * (0.35 - deep).min(0.02));
+        }
+    }
+
+    /// -1 for who has the right hand low.
+    fn side(&self) -> f32 {
+        if self.low == 1 { -1.0 } else { 1.0 }
+    }
+
+    /// Where the puck is best, as seen from the body.
+    fn spot(&self) -> Vec3 {
+        Vec3::new(0.14 * self.side(), 0.0, 0.96) * self.one.build.size
+    }
+
+    /// `dt` seconds later. Only who has the puck as `ours` moves it.
+    pub fn step(&mut self, dt: f32, want: Want, puck: &mut Ball, ours: bool, goals: &[Goal], out: &mut Icing) -> Touch {
+        (out.touched, out.sent) = (false, false);
+        self.rest = (self.rest - dt).max(0.0);
+        self.legs.gaze = puck.at;
+        if !ours && !matches!(self.now, Do::Send(s) if s.t >= 0.0) {
+            self.now = Do::Free;
+        }
+        let (wish, face) = self.go(want, puck, ours);
+        if let (Do::Tap { .. }, Want::Pass(to) | Want::Shoot(to) | Want::Slap(to)) = (self.now, want) {
+            self.begin(want, to, puck);
+        }
+        let swing = self.brace();
+        // With the puck they turn no faster than it can follow.
+        self.legs.nimble = if self.has() { 2.4 } else { 6.0 };
+        self.legs.step(dt, wish, face);
+        let was = self.blade;
+        let touch = self.play(dt, puck, ours, goals, out);
+        let (at, yaw) = (self.legs.at, Quat::from_rotation_y(self.legs.yaw));
+        // Where the blade is without a puck: low over the ice, ahead.
+        if self.with < 1.0 && !matches!(self.now, Do::Send(_)) {
+            let rest = Vec3::new(0.24 * self.side(), 0.015, 0.94) * self.one.build.size;
+            let goal = if ours && !matches!(want, Want::Watch | Want::Skate(_)) { self.meet(puck) } else { rest };
+            self.blade += (goal - self.blade) * (1.0 - (-11.0 * dt).exp());
+            self.toe += (0.45 * self.side() - self.toe) * (1.0 - (-9.0 * dt).exp());
+        }
+        if !matches!(self.now, Do::Send(_)) {
+            // As quick as hands are, and as far as they reach.
+            let size = self.one.build.size;
+            let c = Vec3::new(0.10 * self.side(), 0.0, 0.82) * size;
+            let to = c + (self.blade - c).clamp_length_max(0.55 * size);
+            self.blade = was + (to - was).clamp_length_max(8.0 * dt);
+        }
+        self.legs.bend = Vec3::new(0.16 + 0.06 * swing, self.side() * (0.10 + 0.06 * swing), self.twist - 0.22 * self.side());
+        self.legs.pose(dt, &self.one, &mut out.body);
+        self.shots += u32::from(out.sent);
+        let blade = at + yaw * self.blade;
+        out.stick = self.hold(dt, blade, &mut out.body);
+        out.stick.shots = self.shots;
+        out.edges = Some(self.legs.edges());
+        let closed = Fingers { curl: 0.85, ..Fingers::default() };
+        out.fingers = [closed; 2];
+        touch
+    }
+
+    /// Which way to skate, and to face when they stand.
+    fn go(&self, want: Want, puck: &Ball, ours: bool) -> (Vec3, Option<f32>) {
+        let (at, yaw, velocity) = self.place();
+        let look = |p: Vec3| {
+            let d = (p - at).with_y(0.0);
+            (d.length() > 0.3).then(|| d.x.atan2(d.z))
+        };
+        if let Do::Send(s) = self.now {
+            // Side on to where it goes.
+            let way = (s.to - at).with_y(0.0);
+            let turn = if s.slap { 0.85 } else { 0.50 } * self.side() * (1.0 - smooth((s.t + 0.05) / 0.4));
+            return (velocity * 0.98, Some(way.x.atan2(way.z) + turn));
+        }
+        match want {
+            Want::Skate(v) => (v, None),
+            // Slowly they may go any way without turning.
+            Want::Carry(v) if self.has() => (v, (v.length() < Skates::SHUFFLE).then_some(yaw)),
+            Want::Pass(to) | Want::Shoot(to) | Want::Slap(to) if self.has() => {
+                // Turns to it first.
+                let d = (to - at).with_y(0.0).normalize_or(Vec3::Z);
+                // A tight turn is a slow one.
+                let off = wrap_pi(d.x.atan2(d.z) - yaw).abs();
+                (d * velocity.length().clamp(1.2, 5.0 - 2.6 * smooth(off / 1.6)), look(to))
+            }
+            Want::Watch => (Vec3::ZERO, look(puck.at)),
+            _ if ours && matches!(self.now, Do::Cup { .. }) => (velocity, look(puck.at)),
+            _ if ours => {
+                // Where it can be met, sooner or later.
+                let spot = self.spot();
+                let mut b = *puck;
+                for i in 1..=40 {
+                    b.step(0.05, at.y, None);
+                    let t = i as f32 * 0.05;
+                    let need = ((b.at - at).with_y(0.0).length() - spot.z).max(0.0);
+                    if need < 0.8 * velocity.length() * t.min(1.0) + 1.6 * t {
+                        break;
+                    }
+                }
+                let to = (b.at - at).with_y(0.0);
+                let far = to.length();
+                let fast = puck.velocity.with_y(0.0);
+                let near = (far - 0.75).max(0.0);
+                let comes = -fast.dot((puck.at - at).with_y(0.0).normalize_or(Vec3::Z));
+                if comes > 2.5 && near < 1.0 {
+                    // Let it come.
+                    return (Vec3::ZERO, look(puck.at));
+                }
+                let way = to.normalize_or(Quat::from_rotation_y(yaw) * Vec3::Z);
+                (way * (near * 1.9 + 0.7).min(6.5), look(puck.at))
+            }
+            _ => (Vec3::ZERO, look(puck.at)),
+        }
+    }
+
+    /// Where the blade waits for a puck, as seen from the body.
+    fn meet(&self, puck: &Ball) -> Vec3 {
+        let (at, yaw, velocity) = self.place();
+        let size = self.one.build.size;
+        let turn = Quat::from_rotation_y(-yaw);
+        let p = turn * (puck.at - at).with_y(0.0);
+        let v = turn * (puck.velocity - velocity).with_y(0.0);
+        let spot = self.spot();
+        // The nearest it comes to where it is best.
+        let t = if v.length() > 0.4 { ((spot - p).dot(v) / v.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+        let q = p + v * t;
+        let c = Vec3::new(0.15 * self.side(), 0.0, 0.80) * size;
+        let off = (q - c).clamp_length_max(0.52 * size);
+        // Behind it, on the way it comes.
+        let back = if v.length() > 0.4 { v.normalize() * AT } else { Vec3::new(0.0, 0.0, -AT) };
+        c + off + back + Vec3::Y * 0.004
+    }
+
+    /// Feet and trunk for a shot; how much of it.
+    fn brace(&mut self) -> f32 {
+        let s = self.side();
+        let ahead = 1 - self.low;
+        let Do::Send(d) = self.now else {
+            self.legs.brace = (0.0, ahead);
+            self.legs.shift *= 0.92;
+            self.twist *= 0.90;
+            return 0.0;
+        };
+        let k = if d.slap { 1.0 } else { ((d.speed - 6.0) / 12.0).clamp(0.25, 0.8) };
+        self.legs.brace = (if d.t < 0.30 { 1.0 } else { 0.0 }, ahead);
+        let back = if d.slap { -0.32 } else { -0.14 };
+        // Weight on the hind foot, then through to the other; the trunk opens
+        // and closes a little before the hands.
+        let through = smooth((d.t - back) / 0.30);
+        let on = smooth((d.t + if d.slap { WIND + SLAP } else { BACK + 0.1 }) / 0.28) * (1.0 - smooth((d.t - 0.22) / 0.33));
+        let goal = (-0.8 + 1.8 * through) * k * on;
+        self.legs.shift += (goal - self.legs.shift) * 0.3;
+        let goal = s * (0.55 - 0.95 * through) * k * on;
+        self.twist += (goal - self.twist) * 0.35;
+        on * k
+    }
+
+    fn begin(&mut self, want: Want, to: Vec3, puck: &Ball) {
+        let (at, yaw, velocity) = self.place();
+        let d = (to - at).with_y(0.0);
+        // Not over the shoulder.
+        if wrap_pi(d.x.atan2(d.z) - yaw).abs() > 0.9 {
+            return;
+        }
+        let far = d.length();
+        let (slap, speed) = match want {
+            // It gets there with some speed left.
+            Want::Pass(_) => (false, (30.0 + 1.6 * far).sqrt().clamp(5.0, 13.0) + 0.12 * far),
+            Want::Slap(_) => (true, 27.0),
+            _ => (false, 18.0),
+        };
+        let from = Quat::from_rotation_y(-yaw) * (puck.at - at).with_y(0.0);
+        let miss = (1.0 - self.skill).max(0.0) * if slap { 1.3 } else { 1.0 };
+        let wide = Vec3::new(self.dice(), 0.5 * self.dice(), self.dice()) * (miss * 0.11 * far);
+        let to = if matches!(want, Want::Pass(_)) { to + wide.with_y(0.0) * 0.6 } else { (to + wide).with_y((to.y + wide.y).max(at.y + 0.02)) };
+        let t = if slap { -WIND - SLAP } else { -BACK - 1.6 / speed };
+        let mut it = Send { t, slap, to, speed, from, way: Vec3::Z, fast: speed, velocity: Vec3::ZERO };
+        it.aim(self.legs.at + velocity * -t + Vec3::Y * Make::PUCK_HIGH, velocity, matches!(want, Want::Pass(_)));
+        self.now = Do::Send(it);
+    }
+
+    /// Where the middle of the swing is, as seen from the body.
+    fn tee(&self, s: &Send) -> Vec3 {
+        let size = self.one.build.size;
+        let c = if s.slap { Vec3::new(0.40, 0.0, 0.72) } else { Vec3::new(0.36, 0.0, 0.70) };
+        c * Vec3::new(self.side(), 1.0, 1.0) * size
+    }
+
+    /// What the blade and the puck do.
+    fn play(&mut self, dt: f32, puck: &mut Ball, ours: bool, goals: &[Goal], out: &mut Icing) -> Touch {
+        let (at, yaw, velocity) = self.place();
+        let (turn, back) = (Quat::from_rotation_y(yaw), Quat::from_rotation_y(-yaw));
+        let size = self.one.build.size;
+        let s = self.side();
+        let floor = at.y;
+        let mut touch = Touch::default();
+        let see = |p: Vec3| back * (p - at).with_y(0.0);
+        match self.now {
+            Do::Free => {
+                self.with = (self.with - dt / 0.2).max(0.0);
+                if !ours {
+                    return touch;
+                }
+                let was = puck.at;
+                touch = puck.step_among(dt, floor, goals);
+                if self.rest > 0.0 || puck.at.y > floor + 0.08 {
+                    return touch;
+                }
+                // Whether it ran into the blade.
+                let blade = at + turn * self.blade;
+                let a = was + velocity * dt;
+                let ab = (puck.at - a).with_y(0.0);
+                let x = if ab.length() > 1e-4 { ((blade - a).with_y(0.0).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 1.0 };
+                let near = a + ab * x;
+                if near.with_y(0.0).distance(blade.with_y(0.0)) < AT + 0.05 {
+                    let v = back * (puck.velocity - velocity).with_y(0.0);
+                    self.now = Do::Cup { t: 0.0, at: see(near), velocity: v.clamp_length_max(9.0) };
+                    puck.at = near.with_y(floor + Make::PUCK_HIGH);
+                    puck.velocity = velocity;
+                    out.touched = true;
+                }
+            }
+            Do::Cup { t, at: p, velocity: v } => {
+                // The blade gives way, and the puck lies still at it.
+                let keep = (-17.0 * dt).exp();
+                let q = p + v * ((1.0 - keep) / 17.0);
+                let (t, v) = (t + dt, v * keep);
+                let behind = if v.length() > 0.3 { v.normalize() } else { Vec3::new(s, 0.0, 0.0) };
+                let to = q + behind * AT + Vec3::Y * 0.003;
+                self.with = 1.0;
+                self.blade += (to - self.blade).clamp_length_max((1.2 + v.length() * 1.5) * dt);
+                let along = behind.x.atan2(behind.z);
+                self.toward(dt, along - std::f32::consts::FRAC_PI_2 * s, 12.0);
+                let world = (at + turn * q).with_y(floor + Make::PUCK_HIGH);
+                puck.velocity = (world - puck.at) / dt.max(1e-4);
+                puck.at = world;
+                self.now = Do::Cup { t, at: q, velocity: v };
+                if t > 0.16 {
+                    puck.velocity = velocity + turn * v;
+                    let from = s;
+                    self.tap(puck, from);
+                }
+            }
+            Do::Tap { t, beat, from, to } => {
+                touch = puck.step_among(dt, floor, goals);
+                let t = t + dt;
+                let p = see(puck.at);
+                let far = p.distance(self.spot());
+                if far > 0.95 * size || puck.at.y > floor + 0.1 {
+                    // It got away.
+                    self.now = Do::Free;
+                    return touch;
+                }
+                let u = (t / beat).min(1.0);
+                // Over the puck to its other side, in time for it.
+                let x = smooth((u - 0.12) / 0.66);
+                let off = Vec3::new((from + (to - from) * x) * AT, 0.0, 0.0);
+                let up = 0.050 * (std::f32::consts::PI * ((u - 0.12) / 0.66).clamp(0.0, 1.0)).sin();
+                self.with = (self.with + dt / 0.12).min(1.0);
+                let goal = p + off + Vec3::Y * (up + 0.003);
+                self.blade = self.blade.lerp(goal, smooth(self.with));
+                self.toward(dt, 0.30 * s + 0.28 * (from + (to - from) * x), 14.0);
+                self.now = Do::Tap { t, beat, from, to };
+                if t < beat && t > 0.12 && far > 0.42 * size {
+                    // They turned or stopped otherwise than they meant to:
+                    // back with it, from the side it is on.
+                    out.touched = true;
+                    self.with = 0.4;
+                    self.tap(puck, (p.x - self.spot().x).signum());
+                } else if t >= beat {
+                    out.touched = true;
+                    self.tap(puck, to);
+                }
+            }
+            Do::Send(mut d) => {
+                let was = d.t;
+                d.t += dt;
+                let tee = self.tee(&d);
+                // The way is known in the world; the body turns under it.
+                let way = back * d.way;
+                let sweep = 1.6 / d.fast;
+                let (blade, holds) = d.blade(tee, way, s, size, sweep);
+                let face = way.x.atan2(way.z);
+                if holds && was < 0.0 {
+                    let q = blade + way * AT;
+                    let share = smooth((d.t + BACK + sweep) / 0.12);
+                    let q = d.from.lerp(q, share);
+                    self.blade = self.blade.lerp(q - way * AT + Vec3::Y * 0.002, smooth((d.t + BACK + sweep) / 0.10));
+                    if d.t < 0.0 {
+                        let world = (at + turn * q).with_y(floor + Make::PUCK_HIGH);
+                        puck.velocity = (world - puck.at) / dt.max(1e-4);
+                        puck.at = world;
+                    }
+                } else {
+                    let k = if d.t < 0.0 { 1.0 - (-26.0 * dt).exp() } else { 1.0 };
+                    let k = if d.slap && d.t > -SLAP { 1.0 } else { k };
+                    self.blade = self.blade.lerp(blade, k);
+                }
+                if d.slap && d.t < 0.0 {
+                    // It lies there and goes along.
+                    let goal = at + turn * (tee + way * AT);
+                    let off = (goal - puck.at).with_y(0.0);
+                    puck.velocity = velocity + off * (5.0 * smooth((d.t + WIND + SLAP) / 0.2));
+                    touch = puck.step_among(dt, floor, goals);
+                }
+                self.toward(dt, face - std::f32::consts::FRAC_PI_2 * -s, 16.0);
+                if was < 0.0 && d.t >= 0.0 {
+                    d.aim(puck.at, velocity, d.velocity.y == 0.0 && !d.slap && d.speed < 14.5);
+                    puck.velocity = d.velocity;
+                    puck.spin = Vec3::Y * (-22.0 * s);
+                    touch = puck.step_among(d.t, floor, goals);
+                    (out.touched, out.sent) = (true, true);
+                    self.rest = 0.5;
+                } else if d.t >= dt && ours {
+                    touch = puck.step_among(dt, floor, goals);
+                }
+                self.with = 1.0;
+                self.now = Do::Send(d);
+                if d.t > AFTER {
+                    self.now = Do::Free;
+                    self.with = 0.6;
+                }
+            }
+        }
+        touch
+    }
+
+    /// Turns the toe of the blade to this yaw, as seen from the body.
+    fn toward(&mut self, dt: f32, yaw: f32, quick: f32) {
+        self.toe += wrap_pi(yaw - self.toe) * (1.0 - (-quick * dt).exp());
+    }
+
+    /// The blade is at the `from` side of the puck and sends it over.
+    fn tap(&mut self, puck: &mut Ball, from: f32) {
+        let (at, yaw, velocity) = self.place();
+        let fast = velocity.length();
+        let quick = smooth(fast / 5.0);
+        let beat = 0.36 + 0.22 * quick + 0.04 * self.dice();
+        let to = -from;
+        let size = self.one.build.size;
+        // Where the body is by then.
+        let turning = self.legs.turning();
+        let spin = self.legs.spin();
+        let half = Quat::from_rotation_y(0.5 * turning * beat);
+        let there = at + half * velocity * beat;
+        let wide = 0.15 - 0.05 * quick;
+        // On the side it was pushed to, that is where the blade waits.
+        let spot = self.spot() + Vec3::new(to * wide, 0.0, 0.10 * quick) * size;
+        let goal = there + Quat::from_rotation_y(yaw + spin * beat) * spot;
+        let d = (goal - puck.at).with_y(0.0);
+        let far = d.length();
+        // As it slows down on the way.
+        let v = far / beat + 0.5 * (puck.make.roll + puck.make.creep * far / beat) * beat;
+        puck.velocity = d.normalize_or_zero() * v;
+        self.now = Do::Tap { t: 0.0, beat, from, to };
+    }
+
+    /// Both hands on the stick, so that its blade is at `blade`.
+    fn hold(&mut self, dt: f32, blade: Vec3, g: &mut Globals) -> Stick {
+        let size = self.one.build.size;
+        let (at, yaw, _) = self.place();
+        let turn = Quat::from_rotation_y(yaw);
+        let s = self.side();
+        let top = 1 - self.low;
+        let toe = turn * Quat::from_rotation_y(self.toe) * Vec3::Z;
+        // The upper hand is by the hip on the other side, further out for
+        // what is further away.
+        let swing = if let Do::Send(d) = self.now { smooth((d.t + 0.35) / 0.2) * (1.0 - smooth((d.t - 0.2) / 0.3)) } else { 0.0 };
+        let near = Vec3::new(-0.19 * s, 0.84 + BLADE / size, 0.24 + 0.18 * swing) * size;
+        // It goes along a little with the blade, and with the chest, but
+        // stays clear of the ribs.
+        let mut near = near + (self.blade - self.spot()) * Vec3::new(0.18, 0.10, 0.10) + self.legs.leans().with_y(0.0) * (0.35 * size);
+        near.x = near.x.clamp(-0.24 * size, 0.24 * size);
+        near.z = near.z.max(0.27 * size);
+        // Wound up, it is before the chest.
+        let wound = if let Do::Send(d) = self.now { if d.slap { smooth((d.t + WIND + SLAP) / 0.35) * (1.0 - smooth((d.t + SLAP) / 0.16)) } else { 0.0 } } else { 0.0 };
+        let near = near.lerp(Vec3::new(0.06 * s, 1.06 + BLADE / size, 0.46) * size, wound);
+        self.hands += (near - self.hands) * (1.0 - (-16.0 * dt).exp());
+        let heel = blade - toe * Stick::HALF;
+        let up = (at + turn * self.hands - heel).normalize_or(Vec3::Y);
+        // Not steeper than the blade allows.
+        let hand = heel + up * (LONG * size);
+        // The lower hand slides up when the blade is too far away for it.
+        let shoulder = g.pos[self.one.joints.arms[self.low][1]];
+        let mut grip = 0.30 + 0.14 * swing;
+        while grip > 0.13 && shoulder.distance(hand - up * (grip * size)) > 0.62 * size {
+            grip -= 0.01;
+        }
+        self.grip += (grip - self.grip) * (1.0 - (-18.0 * dt).exp());
+        let lower = hand - up * (self.grip * size);
+        let radius = 0.016;
+        let mut room = Globals::default();
+        for (k, p) in [(top, hand), (self.low, lower)] {
+            let l = if k == 0 { 1.0 } else { -1.0 };
+            let shoulder = g.pos[self.one.joints.arms[k][1]];
+            // The forearm comes from an elbow that hangs out to the side.
+            let elbow = shoulder.lerp(p, 0.45) + turn * Vec3::new(0.12 * l, -0.22, -0.10) * size;
+            let thumb = -up;
+            let f = (p - elbow).reject_from_normalized(thumb).normalize_or(turn * Vec3::Z);
+            // The palm that goes with such fingers and thumb.
+            let n = if k == 0 { f.cross(thumb) } else { thumb.cross(f) };
+            let pole = (elbow - shoulder.lerp(p, 0.5)).normalize_or(Vec3::NEG_Y);
+            // The hand may turn round the shaft: it does so towards what is
+            // easier, a little at a time.
+            let aim = |roll: f32| {
+                let n = Quat::from_axis_angle(up, roll) * n;
+                let f = if k == 0 { thumb.cross(n) } else { n.cross(thumb) };
+                // Across the palm at a slant.
+                let f = Quat::from_axis_angle(n, 0.30 * l) * f;
+                self.one.palm_on(k, p - n * radius, n, f, pole)
+            };
+            let roll = self.roll[k];
+            let cost = [-0.12, 0.0, 0.12].map(|d| self.one.effort(k, aim(roll + d), g, &mut room));
+            let slope = (cost[2] - cost[0]) / 0.24;
+            let curve = ((cost[2] + cost[0] - 2.0 * cost[1]) / 0.0144).max(4.0);
+            let roll = roll + (-slope / curve).clamp(-0.12, 0.12) * (1.0 - (-14.0 * dt).exp());
+            let roll = if k == top { roll.clamp(1.3, 2.8) } else { roll.clamp(0.1, 1.5) };
+            let aim = aim(roll);
+            self.roll[k] = roll;
+            self.one.arm_along(k, &[(aim, 1.0)], g);
+        }
+        Stick { blade, toe, up, shots: self.shots }
+    }
+}
+
+impl Send {
+    /// What the puck must get at `from` to end up where it is aimed, for
+    /// somebody who moves.
+    fn aim(&mut self, from: Vec3, moves: Vec3, flat: bool) {
+        let d = self.to - from;
+        let far = d.with_y(0.0).length().max(0.3);
+        let way = d.with_y(0.0) / far;
+        let v = self.speed;
+        let takes = far / v;
+        let up = if flat || self.to.y < from.y + 0.05 { 0.0 } else { d.y / takes + 0.5 * GRAVITY * takes };
+        self.velocity = way * v + Vec3::Y * up;
+        let own = (way * v - moves).with_y(0.0);
+        (self.way, self.fast) = (own.normalize_or(way), own.length().max(3.0));
+    }
+
+    /// The blade as seen from the body, and whether the puck lies at it.
+    fn blade(&self, tee: Vec3, way: Vec3, s: f32, size: f32, sweep: f32) -> (Vec3, bool) {
+        let t = self.t;
+        // How far it goes back and through.
+        let (behind, ahead) = (0.55 * size, 0.25 * size);
+        if t >= 0.0 {
+            let x = 1.0 - (-t * 13.0).exp();
+            let k = if self.slap { 1.0 } else { (self.speed / 18.0).clamp(0.3, 1.0) };
+            let start = if self.slap { 0.0 } else { ahead };
+            // Through and up, and round to the other side.
+            let q = tee + way * (start + 0.62 * k * size * x) + Vec3::new(-s * 0.16 * k * x * x, 0.42 * k * x * x, 0.0) * size;
+            return (q, false);
+        }
+        if self.slap {
+            let top = tee - way * (0.95 * size) + Vec3::new(0.16 * s, 0.95, -0.10) * size;
+            if t < -SLAP {
+                let u = ease((t + WIND + SLAP) / (WIND - 0.06));
+                let q = tee.lerp(top, u) + Vec3::new(0.12 * s, 0.0, -0.06) * (size * (u * std::f32::consts::PI).sin());
+                return (q, false);
+            }
+            // Down in a round, faster and faster.
+            let u = ((t + SLAP) / SLAP).powf(1.7);
+            let q = top.lerp(tee, u) - Vec3::Y * (0.16 * size * (u * std::f32::consts::PI).sin()) + Vec3::new(0.10 * s, 0.0, 0.0) * (size * (u * std::f32::consts::PI).sin());
+            return (q.with_y(q.y.max(0.004)), false);
+        }
+        let long = behind + ahead;
+        // Even push: from rest to full speed over the whole way.
+        let takes = (2.0 * long / self.fast).max(1e-3);
+        let _ = sweep;
+        let from = if t < -takes { -behind } else { -behind + long * ((t + takes) / takes).powi(2) };
+        let u = smooth((t + BACK + 1.6 / self.fast) / (BACK - 0.04));
+        let q = tee + way * from.min(ahead);
+        (if t < -takes { self.from.lerp(q, u) } else { q }, true)
+    }
+}
+
+/// Ice with boards round it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rink {
+    pub middle: Vec3,
+    /// Half as wide and half as long, along X and Z.
+    pub half: Vec2,
+    pub corner: f32,
+}
+
+impl Rink {
+    /// How far inside a place is, and the way in from the boards.
+    #[must_use]
+    pub fn inside(&self, p: Vec3) -> (f32, Vec3) {
+        let d = Vec2::new(p.x - self.middle.x, p.z - self.middle.z);
+        let r = self.corner;
+        let q = d.abs() - (self.half - r);
+        let sign = Vec2::new(d.x.signum(), d.y.signum());
+        let (deep, n) = if q.x > 0.0 && q.y > 0.0 {
+            (r - q.length(), -q.normalize_or(Vec2::X) * sign)
+        } else if q.x > q.y {
+            (r - q.x, Vec2::new(-sign.x, 0.0))
+        } else {
+            (r - q.y, Vec2::new(0.0, -sign.y))
+        };
+        (deep, Vec3::new(n.x, 0.0, n.y))
+    }
+
+    /// The puck comes back from the boards.
+    pub fn keep(&self, puck: &mut Ball) -> bool {
+        let (deep, n) = self.inside(puck.at);
+        let over = puck.make.radius - deep;
+        if over <= 0.0 {
+            return false;
+        }
+        puck.at += n * over;
+        let into = puck.velocity.dot(n);
+        if into < 0.0 {
+            puck.velocity -= n * (1.45 * into);
+            puck.velocity *= 0.92;
+        }
+        into < -0.5
+    }
+}
+
+/// Friends with a puck and a goal or two.
+#[derive(Clone)]
+pub struct Shinny {
+    pub players: Vec<Skater>,
+    pub now: Vec<Icing>,
+    pub puck: Ball,
+    pub goals: Vec<Goal>,
+    pub rink: Rink,
+    /// Whose puck it is.
+    pub turn: usize,
+    pub scored: u32,
+    held: f32,
+    lost: f32,
+    long: f32,
+    clock: f32,
+    seed: u32,
+    n: u32,
+    plan: Want,
+}
+
+impl Shinny {
+    #[must_use]
+    pub fn new(players: Vec<Skater>, puck: Ball, goals: Vec<Goal>, rink: Rink, seed: u32) -> Self {
+        let now = vec![Icing::default(); players.len()];
+        Self { players, now, puck, goals, rink, turn: 0, scored: 0, held: 0.0, lost: 0.0, long: 2.5, clock: 0.0, seed, n: 0, plan: Want::Watch }
+    }
+
+    fn dice(&mut self) -> f32 {
+        self.n += 1;
+        (chance(self.seed, self.n) * 0.7 + 0.5).clamp(0.0, 0.999)
+    }
+
+    #[must_use]
+    pub fn plan(&self) -> Want {
+        self.plan
+    }
+
+    pub fn step(&mut self, dt: f32) -> Touch {
+        self.clock += dt;
+        let t = self.turn;
+        if self.players[t].has() {
+            self.held += dt;
+        }
+        let mut all = Touch::default();
+        for i in 0..self.players.len() {
+            let want = if i == t { self.active(dt) } else { Want::Skate(self.open(i)) };
+            let want = if i == t && self.netted().is_some() { want } else { self.clear(i, want) };
+            let touch = self.players[i].step(dt, want, &mut self.puck, i == t, &self.goals, &mut self.now[i]);
+            if i == t {
+                all |= touch;
+            }
+        }
+        for p in &mut self.players {
+            p.stay_in(&self.rink);
+        }
+        self.rink.keep(&mut self.puck);
+        let gone = !self.players[t].has() && !self.players[t].busy();
+        self.lost = if gone { self.lost + dt } else { 0.0 };
+        if self.lost > 0.5 && self.held > 0.0 {
+            (self.held, self.plan) = (0.0, Want::Watch);
+        }
+        if all.contains(Touch::GOAL) {
+            self.scored += 1;
+        }
+        // It is somebody else's when it left, or was lost.
+        let sent = self.now[t].sent;
+        if sent {
+            self.plan = match self.plan {
+                Want::Pass(p) => Want::Pass(p),
+                _ => Want::Watch,
+            };
+            self.held = 0.0;
+        }
+        if !self.players[t].busy() && self.held == 0.0 {
+            let to = match self.plan {
+                Want::Pass(p) => self.nearest(p, Some(t)),
+                _ => {
+                    let p = self.puck.at + self.puck.velocity * 0.4;
+                    let to = self.nearest(p, None);
+                    let d = |i: usize| self.players[i].place().0.distance(p);
+                    if d(to) + 1.0 < d(t) { to } else { t }
+                }
+            };
+            if to != t {
+                self.held = 0.0;
+                self.turn = to;
+            }
+            self.plan = Want::Watch;
+        }
+        all
+    }
+
+    fn nearest(&self, p: Vec3, but: Option<usize>) -> usize {
+        (0..self.players.len())
+            .filter(|i| Some(*i) != but)
+            .min_by(|a, b| {
+                let d = |i: usize| self.players[i].place().0.distance(p);
+                d(*a).total_cmp(&d(*b))
+            })
+            .unwrap_or(0)
+    }
+
+    /// A round over the ice, each with their own phase.
+    fn round(&self, i: usize, ahead: f32) -> Vec3 {
+        let a = self.clock * 0.42 + ahead + i as f32 * std::f32::consts::TAU / self.players.len() as f32;
+        let half = (self.rink.half - Vec2::splat(2.6)).max(Vec2::splat(1.0));
+        self.rink.middle + Vec3::new(a.sin() * half.x, 0.0, (a * 1.0).cos() * half.y * 0.75)
+    }
+
+    /// Skates about, open for a pass.
+    fn open(&self, i: usize) -> Vec3 {
+        let (at, ..) = self.players[i].place();
+        let to = (self.round(i, 0.5) - at).with_y(0.0);
+        if to.length() < 0.6 { Vec3::ZERO } else { to.normalize() * (1.2 * to.length()).clamp(1.5, 5.2) }
+    }
+
+    fn active(&mut self, _dt: f32) -> Want {
+        let me = self.turn;
+        if self.players[me].busy() {
+            return self.plan;
+        }
+        let (at, yaw, _) = self.players[me].place();
+        let has = self.players[me].has();
+        if let Some(g) = self.netted() {
+            // Out of the net again: from the front, and backwards.
+            let l = g.local(at);
+            if has {
+                return Want::Carry(g.out * 1.1);
+            }
+            let front = g.at + g.out * 0.5;
+            if l.z < 0.15 || l.x.abs() > 0.9 {
+                let round = if l.z < 0.6 { g.at + Vec3::Y.cross(g.out) * (1.9 * l.x.signum()) + g.out * 1.4 } else { front + g.out * 0.4 };
+                let to = (round - at).with_y(0.0);
+                return Want::Skate(to.normalize_or(g.out) * (1.6 * to.length()).clamp(1.4, 4.5));
+            }
+            return Want::Take;
+        }
+        if !has {
+            return Want::Take;
+        }
+        if self.held < self.long {
+            let to = (self.round(me, 0.9) - at).with_y(0.0);
+            return Want::Carry(to.normalize_or(Vec3::Z) * (1.1 * to.length()).clamp(2.2, 5.0));
+        }
+        if self.plan == Want::Watch {
+            self.long = 1.6 + 2.4 * self.dice();
+            let ahead = Quat::from_rotation_y(yaw) * Vec3::Z;
+            let seen = self.goals.iter().copied().filter(|g| {
+                let l = g.local(at);
+                let d = (g.at - at).with_y(0.0);
+                l.z > 3.0 && l.z < 13.0 && l.x.abs() < 0.9 * l.z && d.normalize_or(ahead).dot(ahead) > 0.1
+            });
+            if let Some(g) = seen.min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at))) {
+                let side = if self.dice() < 0.5 { 1.0 } else { -1.0 };
+                let to = g.mouth(side * (0.45 + 0.35 * self.dice()), 0.12 + 0.62 * self.dice());
+                self.plan = if self.dice() < 0.35 { Want::Slap(to) } else { Want::Shoot(to) };
+            } else if self.players.len() > 1 {
+                let to = (me + 1 + (self.dice() * (self.players.len() - 1) as f32) as usize) % self.players.len();
+                self.plan = Want::Pass(self.players[to].place().0);
+            }
+        }
+        if let Want::Pass(p) = self.plan {
+            // To where they will be.
+            let to = self.nearest(p, Some(me));
+            let (q, _, v) = self.players[to].place();
+            let mut there = q;
+            for _ in 0..3 {
+                there = q + v * (0.35 + there.distance(at) / 10.0);
+            }
+            self.plan = Want::Pass(there + v.normalize_or_zero() * 0.8);
+        }
+        self.plan
+    }
+
+    /// The goal that the puck lies in.
+    fn netted(&self) -> Option<Goal> {
+        self.goals.iter().copied().find(|g| {
+            let l = g.local(self.puck.at);
+            l.z < 0.35 && l.z > -g.deep - 0.6 && l.x.abs() < 0.5 * g.wide && self.puck.velocity.length() < 4.0
+        })
+    }
+
+    /// Keeps off the others, the goals and the boards.
+    fn clear(&self, i: usize, want: Want) -> Want {
+        let (at, _, velocity) = self.players[i].place();
+        let bend = |mut v: Vec3| {
+            let soon = at + velocity * 0.5;
+            for (k, p) in self.players.iter().enumerate() {
+                let (q, _, w) = p.place();
+                let d = (soon - q - w * 0.5).with_y(0.0);
+                if k != i && d.length() < 2.0 {
+                    v += d.normalize_or(Vec3::X) * ((2.0 - d.length()) * 3.0);
+                }
+            }
+            for g in &self.goals {
+                let d = (soon - (g.at - g.out * 0.5)).with_y(0.0);
+                if d.length() < 2.6 {
+                    v += d.normalize_or(g.out) * ((2.6 - d.length()) * 4.0);
+                }
+            }
+            let (deep, n) = self.rink.inside(at + velocity * 0.7);
+            if deep < 1.3 {
+                v += n * ((1.3 - deep) * 4.0);
+            }
+            v.clamp_length_max(6.0)
+        };
+        match want {
+            Want::Skate(v) => Want::Skate(bend(v)),
+            Want::Carry(v) => Want::Carry(bend(v)),
+            w => w,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    #[derive(Default, Debug)]
+    struct Watch {
+        was: Option<(Globals, Stick, [Edge; 2])>,
+        /// Hands off the shaft, hands' speed, the blade's, sideways skates.
+        off: f32,
+        fast: f32,
+        blade: f32,
+        slip: f32,
+        pain: f32,
+        foot: f32,
+        hips: f32,
+        steep: [f32; 2],
+    }
+
+    impl Watch {
+        fn see(&mut self, me: &Skater, now: &Icing) {
+            let g = &now.body;
+            let j = &me.one.joints;
+            let size = me.one.build.size;
+            let hand = now.stick.heel() + now.stick.up * (LONG * size);
+            for (k, down) in [(1 - me.low, 0.0), (me.low, me.grip * size)] {
+                let w = j.arms[k][3];
+                let palm = g.pos[w] + g.rot[w] * me.one.build.palms[k].at;
+                let to = hand - now.stick.up * down;
+                let d = (palm - to).reject_from_normalized(now.stick.up).length();
+                self.off = self.off.max(d);
+                for a in &j.arms[k][1..] {
+                    let p = me.one.rules.pain(g, *a);
+                    self.pain = self.pain.max(p);
+                }
+            }
+            let steep = now.stick.up.y.asin().to_degrees();
+            self.steep = [self.steep[0].min(steep), self.steep[1].max(steep)];
+            let edges = me.legs.edges();
+            for k in 0..2 {
+                self.foot = self.foot.max(g.pos[j.legs[k][2]].distance(me.legs.sole(k).ankle));
+            }
+            if let Some((was, stick, old)) = &self.was {
+                for k in 0..2 {
+                    let w = j.arms[k][3];
+                    self.fast = self.fast.max((g.pos[w].distance(was.pos[w])) / DT);
+                    if old[k].on && edges[k].on && !me.legs.stops() && me.legs.velocity.length() > 0.9 {
+                        let go = (edges[k].at - old[k].at).with_y(0.0) / DT;
+                        self.slip = self.slip.max(go.dot(Quat::from_rotation_y(edges[k].yaw) * Vec3::X).abs());
+                    }
+                }
+                self.blade = self.blade.max(now.stick.blade.distance(stick.blade) / DT);
+                self.hips = self.hips.max(((g.pos[0] - was.pos[0]) / DT - me.legs.velocity).length());
+            }
+            self.was = Some((g.clone(), now.stick, edges));
+        }
+
+        fn say(&self) -> String {
+            format!("off the shaft {:.3} hands {:.1} blade {:.1} slip {:.2} pain {:.2} foot {:.3} hips {:.2} shaft {:.0} to {:.0} up", self.off, self.fast, self.blade, self.slip, self.pain, self.foot, self.hips, self.steep[0], self.steep[1])
+        }
+    }
+
+    fn puck(x: f32, z: f32) -> Ball {
+        Ball::of(Make::PUCK, Vec3::new(x, Make::PUCK_HIGH, z))
+    }
+
+    #[test]
+    fn the_puck_stays_at_the_stick() {
+        for speed in [0.0, 2.5, 5.5] {
+            let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 1.0, 1);
+            let mut b = puck(-0.2, 1.6);
+            let (mut now, mut w, mut touches, mut had) = (Icing::default(), Watch::default(), 0, 0);
+            for i in 0..60 * 14 {
+                let t = i as f32 * DT;
+                let want = if me.has() { Want::Carry(Quat::from_rotation_y((t * 0.5).sin() * 1.8) * Vec3::Z * speed) } else { Want::Take };
+                me.step(DT, want, &mut b, true, &[], &mut now);
+                w.see(&me, &now);
+                touches += usize::from(now.touched);
+                had += usize::from(me.has());
+            }
+            println!("{speed}: {touches} touches, had it {:.0}%, went {:.0}; {}", had as f32 / 8.4, me.place().0.length(), w.say());
+            assert!(had > 760 && touches > 15);
+        }
+    }
+
+    #[test]
+    fn passes_and_shots_arrive() {
+        let goal = Goal::hockey(Vec3::Z * 14.0, std::f32::consts::PI);
+        for (what, skill) in [("pass", 1.0), ("wrist", 0.97), ("slap", 0.97), ("wrist", 0.2)] {
+            let (mut score, mut near, mut w) = (0, 0.0f32, Watch::default());
+            for seed in 0..10 {
+                let mut me = Skater::new(Build::plain(1.8), Vec3::new(seed as f32 * 0.6 - 3.0, 0.0, 0.0), 0.0, skill, seed);
+                let mut b = puck(me.place().0.x - 0.2, 1.8);
+                let mut now = Icing::default();
+                w.was = None;
+                let to = goal.mouth(if seed % 2 == 0 { 0.6 } else { -0.6 }, 0.5);
+                let (mut sent, mut best, mut scored) = (false, f32::MAX, false);
+                for i in 0..60 * 6 {
+                    let want = match what {
+                        _ if sent => Want::Watch,
+                        _ if i < 70 && me.has() => Want::Carry(Vec3::Z * 3.0),
+                        "pass" => Want::Pass(to.with_y(0.0)),
+                        "slap" => Want::Slap(to),
+                        _ => Want::Shoot(to),
+                    };
+                    let goals: &[Goal] = if what == "pass" { &[] } else { &[goal] };
+                    scored |= me.step(DT, want, &mut b, true, goals, &mut now).contains(Touch::GOAL);
+                    sent |= now.sent;
+                    w.see(&me, &now);
+                    best = best.min(b.at.with_y(0.0).distance(to.with_y(0.0)));
+                }
+                assert!(sent, "never sent {what} {seed}: {:?}", me.now);
+                near = near.max(best);
+                score += usize::from(scored);
+            }
+            println!("{what} at {skill}: {score} goals of 10, at most {near:.2} off; {}", w.say());
+            match what {
+                "pass" => assert!(near < 0.5),
+                _ if skill > 0.9 => assert!(score > 7),
+                _ => assert!(score < 8),
+            }
+        }
+    }
+
+    #[test]
+    fn friends_play_shinny() {
+        let rink = Rink { middle: Vec3::ZERO, half: Vec2::new(8.0, 14.0), corner: 4.0 };
+        let goals = vec![Goal::hockey(Vec3::Z * 11.0, std::f32::consts::PI), Goal::hockey(Vec3::NEG_Z * 11.0, 0.0)];
+        let players = (0..4).map(|i| Skater::new(Build::plain(1.65 + 0.06 * i as f32), Vec3::new(i as f32 * 2.0 - 3.0, 0.0, 0.0), 0.0, 0.8, i)).collect();
+        let mut game = Shinny::new(players, puck(0.0, 3.0), goals, rink, 5);
+        let mut w: Vec<Watch> = (0..4).map(|_| Watch::default()).collect();
+        let (mut sent, mut turns, mut near) = (0, 0, f32::MAX);
+        for i in 0..60 * 100 {
+            let t = game.turn;
+            game.step(DT);
+            sent += usize::from(game.now[t].sent);
+            turns += usize::from(game.turn != t);
+            for (k, w) in w.iter_mut().enumerate() {
+                w.see(&game.players[k], &game.now[k]);
+                assert!(rink.inside(game.players[k].place().0).0 > 0.1, "{k} through the boards at {i}");
+                for o in 0..k {
+                    near = near.min(game.players[k].place().0.distance(game.players[o].place().0));
+                }
+            }
+            assert!(rink.inside(game.puck.at).0 > -0.05);
+        }
+        for w in &w {
+            println!("{}", w.say());
+            assert!(w.off < 0.25 && w.slip < 0.1 && w.foot < 0.25);
+        }
+        println!("{sent} sent, {turns} turns, {} goals, nearest {near:.2}", game.scored);
+        assert!(sent > 12 && turns > 6 && game.scored > 1);
+    }
+}
