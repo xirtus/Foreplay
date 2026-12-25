@@ -577,8 +577,9 @@ impl Plan {
             side = lie(side, w);
             frames.push((side, w.cross(side)));
         }
-        let rings = last.max(8) * 2;
-        Self::sheet(body, (12.0 * fine) as usize + 5, rings, false, |u, v| {
+        let rings = last.max(8) * if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 };
+        let round = if self.skin.stock.is_some() { 30.0 } else { 12.0 };
+        Self::sheet(body, (round * fine) as usize + 5, rings, false, |u, v| {
             let f = v * last as f32;
             let i = (f as usize).min(last - 1);
             let t = f - i as f32;
@@ -616,17 +617,23 @@ impl Plan {
     fn horn_at(&self, c: Vec3, d: Vec3, r: f32, v: f32) -> Vertex {
         let old = smooth(0.62, 0.05, v);
         let k = 1.0 / self.skin.size;
-        let ring = noise(vec3(v * 46.0, 0.0, 0.0) + d * 0.35, self.seed + 51);
-        let fine = noise(c * k * vec3(300.0, 300.0, 300.0), self.seed + 52);
+        let ring = noise(vec3(v * 46.0, 0.0, 0.0) + d * 0.35, self.seed + 51)
+            * (1.0 - 0.75 * smooth(0.036, 0.056, r / self.skin.size));
+        let fine = noise((c + d * r) * k * 300.0, self.seed + 52);
+        // A boss is furrowed and pitted like bark.
+        let boss = smooth(0.042, 0.060, r * k);
+        let on = (c + d * r) * k;
+        let bark = noise(on * vec3(38.0, 60.0, 60.0), self.seed + 53)
+            + 0.55 * noise(on * vec3(95.0, 130.0, 130.0), self.seed + 54);
         let [root, middle, tip] = self.skin.horn();
         let colour = root
             .lerp(middle, smooth(0.0, 0.40, v))
             .lerp(tip, smooth(0.66, 0.90, v + 0.05 * ring));
         Vertex {
-            pos: c + d * r * (1.0 + 0.045 * ring * old) * if v > 0.999 { 0.05 } else { 1.0 },
+            pos: c + d * r * (1.0 + 0.045 * ring * old + 0.075 * bark * boss) * if v > 0.999 { 0.05 } else { 1.0 },
             normal: d.normalize_or(Vec3::Y),
-            colour: colour * (1.0 + (0.20 * ring + 0.12 * fine) * (0.35 + 0.65 * old)),
-            rough: 0.36 + 0.25 * old,
+            colour: colour * (1.0 + (0.20 * ring + 0.12 * fine) * (0.35 + 0.65 * old) + 0.42 * bark * boss),
+            rough: 0.36 + 0.25 * old + 0.20 * boss,
             hair: 0.0,
             grain: Vec3::Y,
             loose: 0.0,

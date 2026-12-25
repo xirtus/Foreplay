@@ -6,11 +6,11 @@
 //! helmet of horn.
 
 use crate::cattle::{Build, FORELEG, HEAD_ROWS, HINDLEG, body};
+use crate::paws::On::{self, Fore, Hind, Mid, Side};
 use crate::paws::{Row, Skull};
 use crate::plan::{Lock, Plan, bone::*, dice};
 use crate::stock::{Hoof, Muzzle, Sheet, gaits};
 use crate::stock_coat::{Coat, Kind};
-use crate::paws::On::{self, Fore, Hind, Mid, Side};
 use bevy_math::vec3;
 use foreplay_eyes::AnimalEye;
 
@@ -21,7 +21,11 @@ fn head(wide: f32) -> Vec<Row> {
         .iter()
         .map(|&(on, a, b, ra, rb, w, soft)| {
             let out = |p: [f32; 3]| [p[0] * k(p[1]), p[1], p[2]];
-            let w = if matches!(on, On::Mid(_)) { w * k(0.5 * (a[1] + b[1])) } else { w };
+            let w = if matches!(on, On::Mid(_)) {
+                w * k(0.5 * (a[1] + b[1]))
+            } else {
+                w
+            };
             (on, out(a), out(b), ra, rb, w, soft)
         })
         .collect()
@@ -29,7 +33,11 @@ fn head(wide: f32) -> Vec<Row> {
 
 /// The hoof stays as it is; the leg above it is `high` times as long.
 fn leg(y: f32, high: f32) -> f32 {
-    if y < 0.16 { y } else { 0.16 + (y - 0.16) * high }
+    if y < 0.16 {
+        y
+    } else {
+        0.16 + (y - 0.16) * high
+    }
 }
 
 /// The trunk of a bison bull.
@@ -96,7 +104,55 @@ fn barrel() -> Vec<Row> {
             p[1] = leg(p[1], 0.965) - 0.150 * low(p[2]);
         }
     }
-    all.push((Mid(LOIN), [0.0, 0.860, 0.200], [0.0, 0.800, -0.250], 0.260, 0.270, 1.20, 0.12));
+    all.extend([
+        // A deep chest and belly, and a throat as deep as the head is long.
+        (
+            Mid(CHEST),
+            [0.0, 0.880, 0.480],
+            [0.0, 0.840, 0.150],
+            0.250,
+            0.290,
+            1.08,
+            0.12,
+        ),
+        (
+            Mid(LOIN),
+            [0.0, 0.840, 0.150],
+            [0.0, 0.800, -0.280],
+            0.290,
+            0.290,
+            1.18,
+            0.12,
+        ),
+        (
+            Mid(CHEST),
+            [0.0, 0.960, 0.560],
+            [0.0, 1.000, 0.860],
+            0.260,
+            0.200,
+            0.72,
+            0.14,
+        ),
+        (
+            Mid(NECK),
+            [0.0, 1.000, 0.860],
+            [0.0, 1.080, 1.040],
+            0.200,
+            0.140,
+            0.72,
+            0.10,
+        ),
+        // Round hams.
+        (
+            Hind(1),
+            [0.120, 1.000, -0.700],
+            [0.165, 0.760, -0.640],
+            0.180,
+            0.140,
+            0.72,
+            0.13,
+        ),
+    ] as [Row; 5]);
     all
 }
 
@@ -108,19 +164,73 @@ fn low(z: f32) -> f32 {
 impl Plan {
     /// An American bison bull.
     pub fn bison(seed: u64) -> Self {
-        let skull = Skull { rows: &[], big: 0.00120, tip: [16.0, 40.0], nose: [0.800, 1.400], lean: 0.98 };
+        let skull = Skull {
+            rows: &[],
+            big: 0.00120,
+            tip: [16.0, 40.0],
+            nose: [0.800, 1.400],
+            lean: 0.98,
+        };
         let mut rows = head(1.24);
         // Wool that stands over the forehead and between the horns.
         rows.extend([
-            (Mid(HEAD), [0.0, -300.0, 170.0], [0.0, -430.0, 222.0], 70.0, 104.0, 1.42, 50.0),
-            (Side(HEAD), [70.0, -330.0, 40.0], [92.0, -400.0, 40.0], 88.0, 104.0, 1.0, 50.0),
-            (Mid(HEAD), [0.0, -150.0, -40.0], [0.0, -330.0, -78.0], 44.0, 92.0, 1.10, 50.0),
-        ] as [Row; 3]);
+            (
+                Mid(HEAD),
+                [0.0, -300.0, 170.0],
+                [0.0, -430.0, 222.0],
+                70.0,
+                104.0,
+                1.42,
+                50.0,
+            ),
+            (
+                Side(HEAD),
+                [70.0, -372.0, 34.0],
+                [92.0, -415.0, 40.0],
+                78.0,
+                104.0,
+                1.0,
+                50.0,
+            ),
+            (
+                Mid(HEAD),
+                [0.0, -150.0, -40.0],
+                [0.0, -330.0, -78.0],
+                44.0,
+                92.0,
+                1.10,
+                50.0,
+            ),
+            // A short broad face, woolly down to the nostrils.
+            (
+                Mid(HEAD),
+                [0.0, -105.0, 58.0],
+                [0.0, -260.0, 100.0],
+                50.0,
+                84.0,
+                1.30,
+                40.0,
+            ),
+            (
+                Side(HEAD),
+                [44.0, -130.0, 10.0],
+                [72.0, -270.0, 20.0],
+                42.0,
+                66.0,
+                1.0,
+                44.0,
+            ),
+        ] as [Row; 5]);
         let mut flesh = bison();
         flesh.extend(skull.place(&rows));
         let mut sheet = ox(Kind::Bison, "bison", skull, flesh, 0.945);
         sheet.locks = wool(seed, &sheet);
-        sheet.spine = [[0.0, 1.200, -0.440], [0.0, 1.260, 0.100], [0.0, 1.170, 0.700], [0.0, 1.190, 0.900]];
+        sheet.spine = [
+            [0.0, 1.200, -0.440],
+            [0.0, 1.260, 0.100],
+            [0.0, 1.170, 0.700],
+            [0.0, 1.190, 0.900],
+        ];
         sheet.rump = [0.0, 1.200, -0.800];
         sheet.tail = [[0.0, 1.245, -0.860], [0.0, 0.840, -0.985]];
         sheet.fore[0] = [0.075, 1.480, 0.300];
@@ -144,22 +254,47 @@ impl Plan {
 
     /// An African buffalo bull, whose horns meet in a boss on his forehead.
     pub fn buffalo(seed: u64) -> Self {
-        let skull = Skull { rows: &[], big: 0.00116, tip: [16.0, 40.0], nose: [0.830, 1.560], lean: 0.74 };
+        let skull = Skull {
+            rows: &[],
+            big: 0.00116,
+            tip: [16.0, 40.0],
+            nose: [0.830, 1.560],
+            lean: 0.74,
+        };
         let mut rows = head(1.10);
         // A bulging forehead and a heavy muzzle.
         rows.extend([
-            (Mid(HEAD), [0.0, -230.0, 128.0], [0.0, -350.0, 158.0], 50.0, 66.0, 1.30, 40.0),
-            (Side(HEAD), [26.0, -90.0, 44.0], [24.0, -34.0, 40.0], 46.0, 42.0, 1.0, 26.0),
+            (
+                Mid(HEAD),
+                [0.0, -230.0, 128.0],
+                [0.0, -350.0, 158.0],
+                50.0,
+                66.0,
+                1.30,
+                40.0,
+            ),
+            (
+                Side(HEAD),
+                [26.0, -90.0, 44.0],
+                [24.0, -34.0, 40.0],
+                46.0,
+                42.0,
+                1.0,
+                26.0,
+            ),
         ] as [Row; 2]);
         let mut flesh = barrel();
         flesh.extend(skull.place(&rows));
-        let mut sheet = ox(Kind::Buffalo, "buffalo", skull, flesh, 0.965);
+        let mut sheet = ox(Kind::Buffalo, "buffalo", skull, flesh, 0.900);
         for p in &mut sheet.spine {
             p[1] = leg(p[1], 0.965) - 0.150 * low(p[2]);
         }
         sheet.locks = switch(seed, 0.840, -0.925);
         sheet.ear = [[108.0, -412.0, 96.0], [292.0, -440.0, -34.0]];
-        sheet.ear_cup = [0.36, 2.0];
+        sheet.ear_cup = [0.42, 2.0];
+        for [_, y, _, r, _] in sheet.lines.iter_mut().flatten() {
+            *r *= if *y > 0.12 { 1.22 } else { 1.06 };
+        }
         // Two thick plates that touch, down beside the ear, then up and in.
         sheet.horn = vec![
             ([14.0, -374.0, 204.0], 68.0),
@@ -189,7 +324,11 @@ fn switch(seed: u64, y: f32, z: f32) -> Vec<Lock> {
             let a = own(i) * std::f32::consts::TAU;
             Lock {
                 bone: TAIL,
-                root: vec3(a.cos() * 0.014, y - 0.120 * own(300 + i), z + a.sin() * 0.014),
+                root: vec3(
+                    a.cos() * 0.014,
+                    y - 0.120 * own(300 + i),
+                    z + a.sin() * 0.014,
+                ),
                 way: vec3(a.cos() * 0.30, -1.0, a.sin() * 0.24),
                 long: 0.15 + 0.14 * own(600 + i),
                 wide: 0.012,
@@ -207,13 +346,37 @@ fn wool(seed: u64, sheet: &Sheet) -> Vec<Lock> {
         // Over the forehead, from horn to horn.
         let (x, t) = (own(21_000 + i) * 2.0 - 1.0, own(22_600 + i));
         let round = (1.0 - 0.8 * x * x).max(0.0).sqrt();
-        let p = [x * 128.0, -245.0 - 215.0 * t, 120.0 + (90.0 + 90.0 * t) * round];
+        let p = [
+            x * 128.0,
+            -245.0 - 215.0 * t,
+            120.0 + (90.0 + 90.0 * t) * round,
+        ];
+        // None may hang into the eyes.
+        if vec3(x.abs() * 128.0 - 124.0, p[1] + 285.0, p[2] - 128.0).length() < 92.0 {
+            continue;
+        }
         all.push(Lock {
             bone: HEAD,
             root: at(p).into(),
-            way: vec3(1.1 * x + 0.9 * (own(24_200 + i) - 0.5), 0.5 + 0.5 * t, 0.75 - 0.9 * t + 0.7 * (own(25_800 + i) - 0.5)),
+            way: vec3(
+                1.1 * x + 0.9 * (own(24_200 + i) - 0.5),
+                0.5 + 0.5 * t,
+                0.75 - 0.9 * t + 0.7 * (own(25_800 + i) - 0.5),
+            ),
             long: (0.045 + 0.055 * own(27_400 + i)) * (0.35 + 0.65 * t),
             wide: 0.007,
+        });
+    }
+    for i in 0..620 {
+        // Shorter wool down the nose.
+        let (x, t) = (own(31_000 + i) * 2.0 - 1.0, own(32_000 + i));
+        let p = [x * (34.0 + 40.0 * t), -100.0 - 160.0 * t, 60.0 + 50.0 * t];
+        all.push(Lock {
+            bone: HEAD,
+            root: at(p).into(),
+            way: vec3(1.3 * x + 0.7 * (own(33_000 + i) - 0.5), 0.35, 0.8),
+            long: 0.022 + 0.026 * t + 0.012 * own(34_000 + i),
+            wide: 0.006,
         });
     }
     for i in 0..700 {
@@ -223,7 +386,11 @@ fn wool(seed: u64, sheet: &Sheet) -> Vec<Lock> {
         all.push(Lock {
             bone: HEAD,
             root: at(p).into(),
-            way: vec3(0.35 * x + 0.3 * (own(8000 + i) - 0.5), -1.0, -0.15 + 0.3 * (own(9000 + i) - 0.5)),
+            way: vec3(
+                0.35 * x + 0.3 * (own(8000 + i) - 0.5),
+                -1.0,
+                -0.15 + 0.3 * (own(9000 + i) - 0.5),
+            ),
             long: (0.13 + 0.17 * own(10_000 + i)) * (1.0 - 0.45 * (2.0 * t - 0.7).abs()),
             wide: 0.008,
         });
@@ -237,9 +404,19 @@ fn ox(kind: Kind, name: &'static str, skull: Skull, flesh: Vec<Row>, high: f32) 
     Sheet {
         name,
         sight: AnimalEye::Cow,
-        coat: Coat { kind, bull: true, poll: [-440.0, 130.0], nose: [0.0, 40.0] },
+        coat: Coat {
+            kind,
+            bull: true,
+            poll: [-440.0, 130.0],
+            nose: [0.0, 40.0],
+        },
         skull,
-        spine: [[0.0, 1.300, -0.440], [0.0, 1.265, 0.060], [0.0, 1.175, 0.720], [0.0, 1.300, 1.000]],
+        spine: [
+            [0.0, 1.300, -0.440],
+            [0.0, 1.265, 0.060],
+            [0.0, 1.175, 0.720],
+            [0.0, 1.300, 1.000],
+        ],
         rump: up([0.0, 1.300, -0.800]),
         tail: [[0.0, 1.360, -0.830], [0.0, 0.760, -0.930]].map(up),
         fore: [
@@ -260,12 +437,34 @@ fn ox(kind: Kind, name: &'static str, skull: Skull, flesh: Vec<Row>, high: f32) 
         ]
         .map(up),
         flesh,
-        lines: [FORELEG, HINDLEG]
-            .map(|l| l.map(|[x, y, z, r, w]| [x, leg(y, high), z, r * if y > 0.12 { 1.22 } else { 1.10 }, w]).to_vec()),
+        lines: [FORELEG, HINDLEG].map(|l| {
+            l.map(|[x, y, z, r, w]| {
+                [
+                    x,
+                    leg(y, high),
+                    z,
+                    r * if y > 0.12 { 1.22 } else { 1.10 },
+                    w,
+                ]
+            })
+            .to_vec()
+        }),
         joints: [[3.6, 8.0]; 2],
         hooves: [
-            Hoof { half: 0.035, long: 0.134, high: 0.076, apart: 0.071, dew: [0.116, 0.150, 0.015] },
-            Hoof { half: 0.032, long: 0.130, high: 0.074, apart: 0.065, dew: [0.118, 0.150, 0.015] },
+            Hoof {
+                half: 0.035,
+                long: 0.134,
+                high: 0.076,
+                apart: 0.071,
+                dew: [0.116, 0.150, 0.015],
+            },
+            Hoof {
+                half: 0.032,
+                long: 0.130,
+                high: 0.074,
+                apart: 0.065,
+                dew: [0.118, 0.150, 0.015],
+            },
         ],
         poll: [0.0, -440.0, 130.0],
         nose: [0.0, 0.0, 40.0],
@@ -276,7 +475,10 @@ fn ox(kind: Kind, name: &'static str, skull: Skull, flesh: Vec<Row>, high: f32) 
             ([39.0, -46.0, 54.0], 8.0),
             ([42.0, -58.0, 63.0], 4.5),
         ]),
-        lips: ([[0.0, -66.0, -6.0], [0.0, -108.0, -14.0]], [3.4, 11.0, 12.5]),
+        lips: (
+            [[0.0, -66.0, -6.0], [0.0, -108.0, -14.0]],
+            [3.4, 11.0, 12.5],
+        ),
         eye: [40.0, -290.0, 128.0],
         mouth: [0.0, -20.0, -22.0],
         whiskers: ([0.0, -45.0, 5.0], 0.045),
@@ -291,8 +493,8 @@ fn ox(kind: Kind, name: &'static str, skull: Skull, flesh: Vec<Row>, high: f32) 
         locks: Vec::new(),
         easy: [0.05, 0.03, 0.0],
         high: [-0.10, -0.06, 0.12],
-        graze: [0.80, 0.42, -0.60],
-        bow: 0.35,
+        graze: [1.20, 0.38, -1.60],
+        bow: 0.75,
         flag: 0.5,
         gaits: gaits(1.0, 0.92),
         size: 1.0,

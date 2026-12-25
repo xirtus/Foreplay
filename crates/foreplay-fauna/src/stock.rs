@@ -279,8 +279,10 @@ impl Plan {
                 })
                 .collect()
         };
-        for (inside, up, r) in [(0.70 * above, 0.95 * above, above), (0.72 * below, -below, below)]
-        {
+        for (inside, up, r) in [
+            (0.70 * above, 0.95 * above, above),
+            (0.72 * below, -below, below),
+        ] {
             if r <= 0.0 {
                 continue;
             }
@@ -315,7 +317,20 @@ impl Plan {
             soft: 0.004,
         });
 
-        let horn: Vec<(Vec3, f32)> = s.horn.iter().map(|&(p, r)| (at(p), r * k)).collect();
+        let horn: Vec<[f32; 5]> = s
+            .horn
+            .iter()
+            .map(|&([x, z, y], r)| [x, z, y, r, 0.0])
+            .collect();
+        let horn: Vec<(Vec3, f32)> = if horn.is_empty() {
+            Vec::new()
+        } else {
+            let end = horn[horn.len() - 1];
+            let smooth = curve(&horn).map(|(a, ..)| a).chain([end]);
+            smooth
+                .map(|[x, z, y, r, _]| (at([x, z, y]), r.max(1.0) * k))
+                .collect()
+        };
         let antlers = if horn.is_empty() {
             Vec::new()
         } else {

@@ -684,8 +684,8 @@ impl Plan {
             (AnimalEye::Pig, _) => Slit {
                 up: 0.44,
                 low: 0.54,
-                ends: [1.30, 1.02],
-                level: 0.80,
+                ends: [1.26, 1.06],
+                level: 1.0,
                 dark: [0.30, 0.95, 0.40],
                 dive: 0.36,
                 reach: 0.80,

@@ -28,7 +28,7 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
         (Side(HEAD), [38.0, -138.0, 22.0], [62.0 - 16.0 * k, -250.0, 22.0], 38.0, 68.0 - 8.0 * k, 0.92, 40.0),
         (Mid(HEAD), [0.0, -190.0, -4.0 + 12.0 * k], [0.0, -290.0, -8.0 + 26.0 * k], 54.0, 78.0 - 8.0 * k, 1.10, 40.0),
         // The brow over the eye, and the cheekbone under it.
-        (Side(HEAD), [46.0, -136.0, 124.0], [58.0, -182.0, 138.0], 11.0, 15.0, 1.0, 24.0),
+        (Side(HEAD), [50.0, -152.0, 125.0], [60.0, -186.0, 133.0], 7.0, 13.0, 1.0, 32.0),
         (Side(HEAD), [50.0, -120.0, 70.0], [66.0, -190.0, 78.0], 12.0, 18.0, 1.0, 30.0),
         // Root of the ear.
         (Side(HEAD), [46.0, -240.0, 150.0], [60.0, -234.0, 172.0], 30.0, 17.0, 1.0, 34.0),
@@ -39,23 +39,23 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
     // The disc: a flat plate that leans back below, thicker at its rim.
     let half = |u: f32| 47.0 * (1.0 - ((u - 37.0) / 45.0).powi(2)).max(0.0).sqrt();
     let at = |x: f32, u: f32| [x, 18.0 + 17.0 * (u / 78.0), u];
-    for i in 0..=8 {
-        let u = 2.0 + 70.0 * i as f32 / 8.0;
+    for i in 0..=16 {
+        let u = 2.0 + 70.0 * i as f32 / 16.0;
         let w = (half(u) - 9.0).max(6.0);
-        rows.push((Mid(HEAD), at(-w, u), at(w, u), 7.6, 7.6, 1.0, 4.0));
+        rows.push((Mid(HEAD), at(-w, u), at(w, u), 7.2, 7.2, 1.0, 7.0));
     }
-    for i in 0..24 {
+    for i in 0..40 {
         let p = |i: usize| {
-            let (s, c) = (i as f32 / 24.0 * std::f32::consts::TAU).sin_cos();
+            let (s, c) = (i as f32 / 40.0 * std::f32::consts::TAU).sin_cos();
             // A notch in the middle of its lower edge.
             let dip = 3.5 * (-(c * 4.0).powi(2)).exp() * f32::from(u8::from(s < 0.0));
             at(39.5 * c, 37.0 + (37.0 - dip) * s)
         };
-        rows.push((Mid(HEAD), p(i), p(i + 1), 8.6, 8.6, 1.0, 3.0));
+        rows.push((Mid(HEAD), p(i), p(i + 1), 7.9, 7.9, 1.0, 5.0));
         // It sits on the end of the beam.
         let q = |i: usize| p(i).map(|v| v * 0.90);
         let back = |[x, z, u]: [f32; 3]| [x, z - 17.0, u + 4.0];
-        rows.push((Mid(HEAD), back(q(i)), back(q(i + 1)), 9.0, 9.0, 1.0, 9.0));
+        rows.push((Mid(HEAD), back(q(i)), back(q(i + 1)), 8.4, 8.4, 1.0, 9.0));
     }
     if boar {
         // The pouch that a tusk lifts.
@@ -69,7 +69,11 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
 
 /// A longer snout; what lies behind the eyes moves back with them.
 fn stretch([x, z, y]: [f32; 3], long: f32) -> [f32; 3] {
-    [x, (z + 130.0).max(0.0) * long + (z + 130.0).min(0.0) - 130.0 - 170.0 * (long - 1.0), y]
+    [
+        x,
+        (z + 130.0).max(0.0) * long + (z + 130.0).min(0.0) - 130.0 - 170.0 * (long - 1.0),
+        y,
+    ]
 }
 
 /// Trunk and shoulders. `boar` 0 is the sow, 1 the wild one.
@@ -89,13 +93,13 @@ fn body(boar: f32, tail: Vec<Row>) -> Vec<Row> {
         // Belly.
         (Mid(LOIN), [0.0, 0.436 + 1.4 * tuck, 0.120], [0.0, 0.428 + 1.7 * tuck, -0.200], 0.130, 0.132, 1.30 * w, 0.10),
         // Neck, as thick as the trunk.
-        (Mid(CHEST), [0.0, 0.580 + up * 0.7, 0.300], [0.0, 0.600 + up * 0.7, 0.500], 0.255, 0.205, 0.80 * w, 0.08),
+        (Mid(CHEST), [0.0, 0.580 + up * 0.7, 0.300], [0.0, 0.600 + up * 0.7, 0.500], 0.255, 0.205, 0.80 * w, 0.13),
         (Mid(NECK), [0.0, 0.600 + up * 0.7, 0.500], [0.0, 0.640 + up * 0.3, 0.610], 0.205, 0.168, 0.86 * w, 0.05),
         (Mid(NAPE), [0.0, 0.640 + up * 0.3, 0.610], [0.0, 0.690, 0.690], 0.168, 0.118, 0.95, 0.05),
         (Mid(CHEST), [0.0, 0.440 + up, 0.440], [0.0, 0.370 + up, 0.330], 0.120, 0.110, 1.10 * w, 0.10),
         // Shoulder and arm.
         (Fore(0), [0.090 * w, 0.670 + up, 0.260], [0.165 * w, 0.470 + 0.4 * up, 0.350], 0.150, 0.130, 0.70, 0.12),
-        (Fore(1), [0.165 * w, 0.480, 0.370], [0.164 * w, 0.365, 0.285], 0.105, 0.088, 0.78, 0.10),
+        (Fore(1), [0.165 * w, 0.480, 0.370], [0.164 * w, 0.365, 0.285], 0.105, 0.088, 0.78, 0.14),
         // Ham.
         (Hind(1), [0.095 * w, 0.605, -0.400], [0.150 * w, 0.430, -0.350], 0.190 - 0.02 * boar, 0.142 - 0.02 * boar, 0.74, 0.12),
         (Hind(1), [0.105 * w, 0.550, -0.520], [0.144 * w, 0.345, -0.490], 0.145 - 0.03 * boar, 0.108 - 0.02 * boar, 0.78, 0.12),
@@ -127,7 +131,15 @@ fn curl() -> Vec<Row> {
         .map(|i| {
             let [a, b] = [i, i + 1].map(|i| i as f32 / 26.0);
             let r = |t: f32| 0.0165 * (1.0 - 0.62 * t);
-            (Mid(TAIL), at(a), at(b), r(a), r(b), 1.0, if i < 3 { 0.03 } else { 0.0 })
+            (
+                Mid(TAIL),
+                at(a),
+                at(b),
+                r(a),
+                r(b),
+                1.0,
+                if i < 3 { 0.03 } else { 0.0 },
+            )
         })
         .collect()
 }
@@ -135,8 +147,24 @@ fn curl() -> Vec<Row> {
 /// The tail of a boar hangs and ends in a tuft.
 fn straight() -> Vec<Row> {
     vec![
-        (Mid(TAIL), [0.0, 0.690, -0.600], [0.0, 0.600, -0.690], 0.024, 0.016, 1.0, 0.04),
-        (Mid(TAIL), [0.0, 0.600, -0.690], [0.0, 0.380, -0.735], 0.016, 0.008, 1.0, 0.0),
+        (
+            Mid(TAIL),
+            [0.0, 0.690, -0.600],
+            [0.0, 0.600, -0.690],
+            0.024,
+            0.016,
+            1.0,
+            0.04,
+        ),
+        (
+            Mid(TAIL),
+            [0.0, 0.600, -0.690],
+            [0.0, 0.380, -0.735],
+            0.016,
+            0.008,
+            1.0,
+            0.0,
+        ),
     ]
 }
 
@@ -161,7 +189,11 @@ fn bristles(seed: u64) -> Vec<Lock> {
             let high = 1.0 - (t / 6.0 - 0.36).abs();
             Lock {
                 bone: a.2,
-                root: vec3(0.030 * out, a.0 + (b.0 - a.0) * t.fract() - 0.020, a.1 + (b.1 - a.1) * t.fract()),
+                root: vec3(
+                    0.030 * out,
+                    a.0 + (b.0 - a.0) * t.fract() - 0.020,
+                    a.1 + (b.1 - a.1) * t.fract(),
+                ),
                 way: vec3(out * 0.5, 1.0, -0.75 + 0.5 * (own(2000 + i) - 0.5)),
                 long: (0.050 + 0.045 * own(3000 + i)) * high,
                 wide: 0.005,
@@ -255,7 +287,11 @@ impl Plan {
                     [0.0, 0.660, 0.600],
                 ],
                 rump: [0.0, 0.680, -0.560],
-                tail: if wild { [[0.0, 0.660, -0.640], [0.0, 0.380, -0.735]] } else { [[0.0, 0.690, -0.630], [0.0, 0.660, -0.760]] },
+                tail: if wild {
+                    [[0.0, 0.660, -0.640], [0.0, 0.380, -0.735]]
+                } else {
+                    [[0.0, 0.690, -0.630], [0.0, 0.660, -0.760]]
+                },
                 fore: [
                     [0.070 * w, 0.775, 0.200],
                     [0.150 * w, 0.520, 0.400],
@@ -275,8 +311,20 @@ impl Plan {
                 lines: [leg(FORELEG), leg(HINDLEG)],
                 joints: [[2.7, 5.7]; 2],
                 hooves: [
-                    Hoof { half: 0.0175, long: 0.066, high: 0.040, apart: 0.038, dew: [0.060, 0.082, 0.0115] },
-                    Hoof { half: 0.0165, long: 0.064, high: 0.039, apart: 0.036, dew: [0.062, 0.080, 0.0110] },
+                    Hoof {
+                        half: 0.0175,
+                        long: 0.066,
+                        high: 0.040,
+                        apart: 0.038,
+                        dew: [0.060, 0.082, 0.0115],
+                    },
+                    Hoof {
+                        half: 0.0165,
+                        long: 0.064,
+                        high: 0.039,
+                        apart: 0.036,
+                        dew: [0.062, 0.080, 0.0110],
+                    },
                 ],
                 poll: far([0.0, -275.0, 130.0]),
                 nose: [0.0, 30.0, 38.0],
@@ -287,8 +335,11 @@ impl Plan {
                 } else {
                     [[62.0, -232.0, 180.0], [142.0, -214.0, 318.0]]
                 },
-                muzzle: Muzzle::Disc([19.0, 0.0, 38.0], 8.6),
-                lips: ([[0.0, -52.0, -2.0], far([0.0, -128.0, 22.0])], [2.2, 6.0, 7.0]),
+                muzzle: Muzzle::Disc([18.5, 0.0, 43.0], 8.6),
+                lips: (
+                    [[0.0, -52.0, -2.0], far([0.0, -128.0, 22.0])],
+                    [2.2, 6.0, 7.0],
+                ),
                 eye: far([18.0, -150.0, 106.0]),
                 mouth: [0.0, 20.0, 0.0],
                 whiskers: ([0.0, -40.0, 10.0], 0.0),
@@ -314,7 +365,7 @@ impl Plan {
                 locks: if wild { bristles(seed) } else { Vec::new() },
                 easy: [0.06, 0.04, 0.0],
                 high: [-0.10, -0.06, 0.05],
-                graze: [0.42, 0.24, 0.10],
+                graze: [0.80, 0.40, -0.90],
                 bow: 0.35,
                 flag: 0.4,
                 gaits: gaits(1.0, 0.88),

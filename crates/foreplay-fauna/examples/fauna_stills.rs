@@ -712,6 +712,11 @@ fn main() {
         "mouse" => Plan::mouse(seed),
         "wolf" => Plan::wolf(seed),
         "lynx" => Plan::lynx(seed),
+        "cow" => Plan::cow(seed),
+        "pig" => Plan::pig(seed),
+        "boar" => Plan::boar(seed),
+        "bison" => Plan::bison(seed),
+        "buffalo" => Plan::buffalo(seed),
         _ => Plan::deer(3),
     };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.

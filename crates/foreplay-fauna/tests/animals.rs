@@ -1,9 +1,9 @@
 use bevy_math::{Vec2, Vec3, vec3};
-use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
+use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 8] {
+fn all(seed: u64) -> [Plan; 13] {
     [
         Plan::deer(seed),
         Plan::horse(seed),
@@ -13,6 +13,11 @@ fn all(seed: u64) -> [Plan; 8] {
         Plan::wolf(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
+        Plan::cow(seed),
+        Plan::pig(seed),
+        Plan::boar(seed),
+        Plan::bison(seed),
+        Plan::buffalo(seed),
     ]
 }
 
@@ -186,6 +191,8 @@ fn the_skin_is_closed_and_hangs_on_its_bones() {
     for plan in all(2) {
         closed(plan);
     }
+    closed(Plan::calf(2, Breed::Jersey));
+    closed(Plan::bull(2, Breed::Hereford));
 }
 
 fn closed(mut plan: Plan) {
@@ -297,8 +304,16 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (6.0, 50.0),
         (8.0, 30.0),
         (5.0, 25.0),
+        // The camel is not compared; then cow, pig, boar and the buffaloes.
+        (f32::NAN, f32::NAN),
+        (4.5, 13.0),
+        (3.6, 16.0),
+        (6.0, 20.0),
+        (4.5, 13.0),
+        (4.5, 13.0),
     ];
-    for (plan, (heart, liver)) in all(9).into_iter().zip(published) {
+    let known = all(9).into_iter().zip(published);
+    for (plan, (heart, liver)) in known.filter(|k| k.1.0.is_finite()) {
         let inside = plan.innards(0.010 * plan.hip);
         for (name, share) in [("heart", heart), ("liver", liver)] {
             let organ = inside.organs.iter().find(|o| o.name == name);

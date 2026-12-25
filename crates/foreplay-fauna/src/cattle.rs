@@ -41,7 +41,13 @@ pub(crate) const HEAD_ROWS: &[Row] = &[
 ];
 
 const fn skull(tip: [f32; 2], nose: [f32; 2], lean: f32, big: f32) -> Skull {
-    Skull { rows: HEAD_ROWS, big: big * 0.001, tip, nose, lean }
+    Skull {
+        rows: HEAD_ROWS,
+        big: big * 0.001,
+        tip,
+        nose,
+        lean,
+    }
 }
 
 /// How an animal of the kind is built, 1 for a dairy cow in every number.
@@ -164,7 +170,11 @@ impl Sheet {
     /// legs do, and the head least.
     fn grow_down(&mut self) {
         let small = |[x, y, z]: [f32; 3]| {
-            let y = if y < 0.80 { 0.655 * y } else { 0.524 + 0.47 * (y - 0.80) };
+            let y = if y < 0.80 {
+                0.655 * y
+            } else {
+                0.524 + 0.47 * (y - 0.80)
+            };
             [0.52 * x, y, 0.49 * z]
         };
         let was = self.skull.at(self.poll);
@@ -175,7 +185,13 @@ impl Sheet {
             self.skull.nose[i] = now[i + 1] + (nose - was[i + 1]) * k;
         }
         self.skull.big *= k;
-        for p in self.spine.iter_mut().chain(&mut self.tail).chain(&mut self.fore).chain(&mut self.hind) {
+        for p in self
+            .spine
+            .iter_mut()
+            .chain(&mut self.tail)
+            .chain(&mut self.fore)
+            .chain(&mut self.hind)
+        {
             *p = small(*p);
         }
         self.rump = small(self.rump);
@@ -296,79 +312,118 @@ impl Plan {
                 }
             })
             .collect();
-        let skull = skull([16.0, 40.0], [1.045, 1.560], 0.66, if bull { 1.06 } else { 1.0 });
+        let skull = skull(
+            [16.0, 40.0],
+            [1.045, 1.560],
+            0.66,
+            if bull { 1.06 } else { 1.0 },
+        );
         let poll = skull.at([0.0, -455.0, 196.0]);
         for i in 0..breed.curls() {
             let a = own(4000 + i) * 2.0 - 1.0;
             let back = own(4400 + i);
             locks.push(Lock {
                 bone: HEAD,
-                root: vec3(0.075 * a, poll[1] - 0.015 - 0.012 * a.abs(), poll[2] - 0.02 + 0.06 * back),
-                way: vec3(a * 0.9 + 0.6 * (own(4800 + i) - 0.5), 0.55, 0.9 * back + 0.2),
+                root: vec3(
+                    0.075 * a,
+                    poll[1] - 0.015 - 0.012 * a.abs(),
+                    poll[2] - 0.02 + 0.06 * back,
+                ),
+                way: vec3(
+                    a * 0.9 + 0.6 * (own(4800 + i) - 0.5),
+                    0.55,
+                    0.9 * back + 0.2,
+                ),
                 long: breed.fringe() * (0.6 + 0.6 * own(5200 + i)),
                 wide: 0.009,
             });
         }
         let mut sheet = Sheet {
-                name,
-                sight: AnimalEye::Cow,
-                coat: Coat { kind: Kind::Cow(breed), bull, poll: [-440.0, 130.0], nose: [0.0, 40.0] },
-                skull,
-                spine: [[0.0, 1.300, -0.440], [0.0, 1.265, 0.060], [0.0, 1.175, 0.720], [0.0, 1.300, 1.000]],
-                rump: [0.0, 1.300, -0.800],
-                tail: [[0.0, 1.360, -0.830], [0.0, 0.760, -0.930]],
-                fore: [
-                    [0.075, 1.370, 0.300],
-                    [0.172, 0.985, 0.610],
-                    [0.176, 0.830, 0.410],
-                    [0.151, 0.430, 0.452],
-                    [0.147, 0.150, 0.438],
-                    [0.147, 0.000, 0.556],
-                ],
-                hind: [
-                    [0.120, 1.150, -0.620],
-                    [0.195, 0.850, -0.420],
-                    [0.152, 0.540, -0.800],
-                    [0.150, 0.160, -0.750],
-                    [0.150, 0.000, -0.632],
-                ],
-                flesh: body(b),
-                lines: [FORELEG, HINDLEG].map(|l| l.map(|[x, y, z, r, w]| [x, y, z, r * b.leg, w]).to_vec()),
-                joints: [[3.6, 8.0]; 2],
-                hooves: [
-                    Hoof { half: 0.031, long: 0.128, high: 0.076, apart: 0.064, dew: [0.116, 0.148, 0.014] },
-                    Hoof { half: 0.029, long: 0.126, high: 0.074, apart: 0.060, dew: [0.118, 0.150, 0.014] },
-                ],
-                poll: [0.0, -440.0, 130.0],
-                nose: [0.0, 0.0, 40.0],
-                ear: [[98.0, -430.0, 118.0], [292.0, -462.0, 74.0]],
-                muzzle: Muzzle::Mirror([
-                    ([22.0, -40.0, 66.0], 6.0),
-                    ([32.0, -40.0, 48.0], 12.0),
-                    ([39.0, -46.0, 54.0], 7.5),
-                    ([42.0, -58.0, 63.0], 4.5),
-                ]),
-                lips: ([[0.0, -66.0, -6.0], [0.0, -108.0, -14.0]], [3.4, 11.0, 12.5]),
-                eye: [40.0, -290.0, 128.0],
-                mouth: [0.0, -20.0, -22.0],
-                whiskers: ([0.0, -45.0, 5.0], 0.045),
-                horn: breed.horns(bull),
-                ear_cup: [0.255, 2.15],
-                eye_radius: 0.0228,
-                deep: 0.52,
-                gaze: [0.90, 0.02, 0.43],
-                mass: b.mass,
-                lean: b.lean,
-                ribs: 13,
-                locks,
-                easy: [0.10, 0.04, -0.06],
-                high: [-0.10, -0.06, 0.12],
-                graze: [1.05, 0.50, -0.95],
-                bow: 0.35,
-                flag: 0.5,
-                gaits: gaits(1.0, 0.94),
-                size: b.size,
-            };
+            name,
+            sight: AnimalEye::Cow,
+            coat: Coat {
+                kind: Kind::Cow(breed),
+                bull,
+                poll: [-440.0, 130.0],
+                nose: [0.0, 40.0],
+            },
+            skull,
+            spine: [
+                [0.0, 1.300, -0.440],
+                [0.0, 1.265, 0.060],
+                [0.0, 1.175, 0.720],
+                [0.0, 1.300, 1.000],
+            ],
+            rump: [0.0, 1.300, -0.800],
+            tail: [[0.0, 1.360, -0.830], [0.0, 0.760, -0.930]],
+            fore: [
+                [0.075, 1.370, 0.300],
+                [0.172, 0.985, 0.610],
+                [0.176, 0.830, 0.410],
+                [0.151, 0.430, 0.452],
+                [0.147, 0.150, 0.438],
+                [0.147, 0.000, 0.556],
+            ],
+            hind: [
+                [0.120, 1.150, -0.620],
+                [0.195, 0.850, -0.420],
+                [0.152, 0.540, -0.800],
+                [0.150, 0.160, -0.750],
+                [0.150, 0.000, -0.632],
+            ],
+            flesh: body(b),
+            lines: [FORELEG, HINDLEG]
+                .map(|l| l.map(|[x, y, z, r, w]| [x, y, z, r * b.leg, w]).to_vec()),
+            joints: [[3.6, 8.0]; 2],
+            hooves: [
+                Hoof {
+                    half: 0.031,
+                    long: 0.128,
+                    high: 0.076,
+                    apart: 0.064,
+                    dew: [0.116, 0.143, 0.0115],
+                },
+                Hoof {
+                    half: 0.029,
+                    long: 0.126,
+                    high: 0.074,
+                    apart: 0.060,
+                    dew: [0.118, 0.145, 0.0115],
+                },
+            ],
+            poll: [0.0, -440.0, 130.0],
+            nose: [0.0, 0.0, 40.0],
+            ear: [[98.0, -430.0, 118.0], [292.0, -462.0, 74.0]],
+            muzzle: Muzzle::Mirror([
+                ([22.0, -40.0, 66.0], 6.0),
+                ([32.0, -40.0, 48.0], 12.0),
+                ([39.0, -46.0, 54.0], 7.5),
+                ([42.0, -58.0, 63.0], 4.5),
+            ]),
+            lips: (
+                [[0.0, -66.0, -6.0], [0.0, -108.0, -14.0]],
+                [3.4, 11.0, 12.5],
+            ),
+            eye: [40.0, -290.0, 128.0],
+            mouth: [0.0, -20.0, -22.0],
+            whiskers: ([0.0, -45.0, 5.0], 0.045),
+            horn: breed.horns(bull),
+            ear_cup: [0.255, 2.15],
+            eye_radius: 0.0228,
+            deep: 0.52,
+            gaze: [0.90, 0.02, 0.43],
+            mass: b.mass,
+            lean: b.lean,
+            ribs: 13,
+            locks,
+            easy: [0.10, 0.04, -0.06],
+            high: [-0.10, -0.06, 0.12],
+            graze: [1.32, 0.40, -1.40],
+            bow: if name == "calf" { 1.10 } else { 0.90 },
+            flag: 0.5,
+            gaits: gaits(1.0, 0.94),
+            size: b.size,
+        };
         if name == "calf" {
             sheet.grow_down();
         }

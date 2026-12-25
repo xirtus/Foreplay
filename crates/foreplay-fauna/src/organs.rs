@@ -378,6 +378,59 @@ const DEER: Chart = Chart {
     weights: &[("heart", 9.0), ("liver", 17.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.5), ("left kidney", 1.5), ("brain", 3.0)],
 };
 
+/// Cattle and bison: a deer's four stomachs with a larger third one, a gall
+/// bladder, and kidneys in lobes.
+#[rustfmt::skip]
+const OX: Chart = Chart {
+    masses: &[
+        HEART,
+        HUNTER.masses[1],
+        HUNTER.masses[2],
+        DEER.masses[3],
+        DEER.masses[4],
+        ("omasum", Stomach, Belly, 0.8, &["rumen"], &[([9.2, -0.38, 0.40], [10.2, -0.42, 0.42], 0.25, 0.25)]),
+        DEER.masses[6],
+        DEER.masses[7],
+        DEER.masses[8],
+        DEER.masses[9],
+        DEER.masses[10],
+        DEER.masses[11],
+        DEER.masses[12],
+        ("gall bladder", Gall, Belly, 1.0, &[], &[([10.4, -0.74, 0.44], [11.2, -0.76, 0.32], 0.05, 0.08)]),
+    ],
+    grapes: true,
+    weights: &[("heart", 4.5), ("liver", 13.0), ("spleen", 1.7), ("pancreas", 0.8), ("right kidney", 1.0), ("left kidney", 1.0), ("brain", 0.8)],
+    ..DEER
+};
+
+const BUFFALO: Chart = Chart { grapes: false, ..OX };
+
+/// Pigs: one stomach like ours, and a colon wound into a cone that hangs in
+/// the left of the belly, down on the outside and up again inside.
+#[rustfmt::skip]
+const PIG: Chart = Chart {
+    count: [14.0, 6.0],
+    dome: [7.0, 8.4, 11.4, 14.2],
+    tubes: &[
+        HUNTER.tubes[0],
+        ("caecum", Colon, 0.150, 0.16, &[[16.4, 0.40, 0.66], [17.2, 0.46, 0.44], [17.8, 0.30, 0.20]]),
+        ("spiral colon", Colon, 0.098, 0.12, &[
+            [16.2, 0.36, 0.68], [14.6, 0.66, 0.66], [13.2, 0.36, 0.64], [14.4, 0.04, 0.60], [16.2, 0.32, 0.54],
+            [14.8, 0.62, 0.48], [13.4, 0.36, 0.44], [14.6, 0.10, 0.40], [15.9, 0.32, 0.34], [14.8, 0.54, 0.28],
+            [13.8, 0.34, 0.22], [14.8, 0.22, 0.16], [15.2, 0.32, 0.24], [14.6, 0.36, 0.40], [14.8, 0.34, 0.58],
+        ]),
+        ("colon", Colon, 0.080, 0.0, &[[14.8, 0.34, 0.62], [13.4, 0.00, 0.72], [14.6, -0.20, 0.78], [18.0, 0.10, 0.82], [20.0, 0.0, 0.90]]),
+    ],
+    coils: ([13.2, -0.70, 0.06], [18.6, 0.04, 0.50], 17, 0.066),
+    weights: &[("heart", 3.6), ("liver", 16.0), ("spleen", 1.5), ("pancreas", 1.0), ("right kidney", 1.5), ("left kidney", 1.5), ("brain", 0.7)],
+    ..HUNTER
+};
+
+const BOAR: Chart = Chart {
+    weights: &[("heart", 6.0), ("liver", 20.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.7), ("left kidney", 1.7), ("brain", 1.6)],
+    ..PIG
+};
+
 /// Name, tissue, on both sides, radius in hip heights at start and end, and
 /// the way: inside the trunk, or on a bone (how far along, and how far off it
 /// to the outside, up and ahead, in hip heights).
@@ -716,6 +769,11 @@ impl Plan {
         match self.sight {
             AnimalEye::Horse | AnimalEye::Camel => &HORSE,
             AnimalEye::Deer => &DEER,
+            // The African buffalo has smooth kidneys.
+            AnimalEye::Cow if self.name == "buffalo" => &BUFFALO,
+            AnimalEye::Cow => &OX,
+            AnimalEye::Pig if self.name == "boar" => &BOAR,
+            AnimalEye::Pig => &PIG,
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
             AnimalEye::Mouse => &MOUSE,
