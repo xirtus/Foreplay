@@ -385,7 +385,7 @@ pub fn guitar(s: &mut impl Build, at: Vec3, turn: Quat, strings: &[Option<(f32, 
             let wide = half(x) * (1.0 - 0.28 * heel * heel);
             (0..=20)
                 .map(|k| k as f32 / 20.0 * PI)
-                .map(|a| v(x, if a.sin() < 0.35 { half(x) } else { wide } * a.cos(), Guitar::BOARD - 0.0058 - deep * a.sin().powf(0.72)))
+                .map(|a| v(x, if a.sin() < 0.35 { half(x) } else { wide } * a.cos(), Guitar::BOARD - 0.0058 - deep * a.sin().max(0.0).powf(0.72)))
                 .collect()
         })
         .collect();
@@ -790,7 +790,11 @@ mod tests {
         fn add(&mut self, at: &[Vec3], normals: &[Vec3], colours: &[Vec3], tris: &[[u32; 3]], _: Stuff) {
             assert!(at.len() == normals.len() && at.len() == colours.len());
             assert!(tris.iter().flatten().all(|i| (*i as usize) < at.len()));
-            assert!(at.iter().chain(normals).chain(colours).all(|p| p.is_finite()));
+            for (what, all) in [("points", at), ("normals", normals), ("colours", colours)] {
+                if let Some(i) = all.iter().position(|p| !p.is_finite()) {
+                    panic!("{what} {i} of {}: {}, near {:?}", all.len(), all[i], at[i.saturating_sub(1)]);
+                }
+            }
             self.0.extend(at);
             self.1 = true;
         }
@@ -815,7 +819,11 @@ mod tests {
         let mut s = Points::default();
         drums(&mut s, &kit, &Struck { sway: [0.0; 9], pedals: [1.0, 1.0] });
         for p in kit.pieces.iter().filter(|p| !matches!(p.drum, Drum::Kick)) {
-            let on = s.0.iter().map(|q| *q - p.at).filter(|q| q.reject_from_normalized(p.up.normalize()).length() < 0.8 * p.radius).map(|q| q.dot(p.up.normalize()).abs()).fold(1.0, f32::min);
+            let up = p.up.normalize();
+            // Cymbals rise to their middle.
+            let dome = |far: f32| if p.drum.is_cymbal() { 0.075 * p.radius * (1.0 - (far / p.radius).powi(2)) } else { 0.0 };
+            let off = |q: Vec3| (q.reject_from_normalized(up).length(), q.dot(up));
+            let on = s.0.iter().map(|q| off(*q - p.at)).filter(|o| o.0 > 0.55 * p.radius && o.0 < 0.8 * p.radius).map(|o| (o.1 - dome(o.0)).abs()).fold(1.0, f32::min);
             assert!(on < 0.002, "{:?} {on}", p.drum);
         }
         let mut s = Points::default();
