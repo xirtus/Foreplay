@@ -305,13 +305,13 @@ fn spot(part: Part, p: Vec3) -> Place {
 }
 
 /// Height of the bare ground, in millimetres.
-fn high(x: f32, z: f32) -> f32 {
+pub fn high(x: f32, z: f32) -> f32 {
     let p = vec2(x, z);
     let far = smooth(260.0, 1500.0, p.length());
     (5.0 + 90.0 * far) * soft_noise(p / 420.0 + 3.0) + 2.2 * soft_noise(p / 90.0)
 }
 
-fn floor(tris: &mut Vec<Tri>, k: f32, rng: &mut Rng, fine: f32, free: &dyn Fn(Vec2) -> f32) {
+pub fn floor(tris: &mut Vec<Tri>, k: f32, rng: &mut Rng, fine: f32, free: &dyn Fn(Vec2) -> f32) {
     let place = |u: f32, v: f32| {
         let far = |t: f32| (t * 2.0 - 1.0) * (330.0 + 6000.0 * (t * 2.0 - 1.0).powi(4));
         vec2(far(u), far(v))

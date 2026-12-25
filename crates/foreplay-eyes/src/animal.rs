@@ -116,6 +116,12 @@ pub enum AnimalEye {
     Cobra,
     /// Dark brown, a round pupil in a thin gold ring.
     Garter,
+    /// The great eye of a jumping spider: blue green round a dark middle.
+    Jumper,
+    /// A plain eye of a spider: a dark bead.
+    Ocellus,
+    /// One with a mirror behind it, that looks like a dull pearl.
+    Pearl,
 }
 
 impl AnimalEye {
@@ -170,6 +176,9 @@ impl AnimalEye {
             Self::Python => 4.2,
             Self::Cobra => 2.4,
             Self::Garter => 2.2,
+            Self::Jumper => 0.55,
+            Self::Ocellus => 0.35,
+            Self::Pearl => 0.30,
         }
     }
 
@@ -302,6 +311,22 @@ impl AnimalEye {
                 zone: 0.09,
                 white: DARK,
                 ..look(0.92, 0.50, round, [0.36, 0.22, 0.07], [0.060, 0.026, 0.012], RUFF)
+            },
+            Self::Jumper => Look {
+                dome: 1.10,
+                zone: 0.30,
+                white: DARK,
+                ..look(0.94, 0.33, round, [0.004, 0.026, 0.050], [0.012, 0.082, 0.108], [0.002, 0.004, 0.007])
+            },
+            Self::Ocellus => Look {
+                dome: 1.10,
+                white: DARK,
+                ..look(0.94, 0.70, round, [0.020, 0.012, 0.009], [0.030, 0.017, 0.012], RUFF)
+            },
+            Self::Pearl => Look {
+                dome: 1.10,
+                white: DARK,
+                ..look(0.94, 0.30, round, [0.060, 0.050, 0.058], [0.100, 0.085, 0.092], [0.03, 0.02, 0.02])
             },
             Self::SeaLion => Look {
                 dome: 1.30,

@@ -87,6 +87,7 @@ pub mod shark;
 mod skeleton;
 pub mod skin;
 pub mod snake;
+pub mod spider;
 pub mod swim;
 pub mod tern;
 pub mod toucan;
