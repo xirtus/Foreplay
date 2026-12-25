@@ -499,6 +499,20 @@ impl Clay {
 }
 
 impl Clay {
+    /// Takes the seam out of the last sheet, whose first and last column lie on
+    /// each other.
+    pub(crate) fn close(&mut self, across: usize, rows: usize) {
+        let first = self.body.vertices.len() - (across + 1) * (rows + 1);
+        for j in 0..=rows {
+            let a = first + j * (across + 1);
+            let [p, q] = [a, a + across].map(|k| self.body.vertices[k].normal);
+            let n = (p + q).normalize_or(p);
+            for k in [a, a + across] {
+                self.body.vertices[k].normal = n;
+            }
+        }
+    }
+
     /// How many corners it has so far.
     #[must_use]
     pub fn count(&self) -> usize {

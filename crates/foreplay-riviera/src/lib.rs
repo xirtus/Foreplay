@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Riviera: the harbour town of Fernbank Island, built piece by piece.
+//!
+//! Every recipe here takes a spec and returns a [`BuildingModel`]: real pieces, each a closed solid
+//! of one stuff, that can be demolished like any Polymour landmark. [`kinds::stock`] puts them on
+//! Bouquet's shelf, so a level names a kind and its settings and never the shapes themselves.
+//! [`bake::bake`] turns a model into one mesh with the light that corners lose already in it.
+//!
+//! Units are metres, y is up, the front looks along +z, and the paving is height 0.
+
+pub mod bake;
+pub mod fountain;
+pub mod house;
+pub mod kinds;
+
+pub mod sculpt;
+
+pub use fountain::{Carrier, Fountain, FountainSpec, Pool, Stream, fountain};
+pub use foreplay_polyamour::building_model::{BuildingModel, Stuff};

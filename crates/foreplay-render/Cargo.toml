@@ -7,6 +7,7 @@ license = "MPL-2.0"
 description = "Godot-style RenderingServer RIDs over hardware wgpu 30 (Clustered Forward+ PBR, Compute Path-Tracer + SVGF, Zero-Copy egui-wgpu, 2D SDF Lights)"
 
 [dependencies]
+rayon = "1.12"
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }

@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What stands in the harbour and in the hill town, by its role.
+//!
+//! `data/riviera.json` names a builder from Bouquet's shelf and its settings for every role, such
+//! as "harbour.fountain". The level code only says where a role stands. So a newer builder or
+//! other settings take over by changing one line there, and nothing is modelled in this crate.
+
+use crate::mesh::{Mesh, Paint, mat};
+use bevy_math::{Mat4, Vec2, Vec3};
+use foreplay_bouquet::{Ask, Grown, Pick, Shelf, Value};
+use foreplay_riviera::bake::{Baked, bake};
+use foreplay_riviera::house::House;
+use foreplay_riviera::kinds::plain_colour;
+use foreplay_riviera::{BuildingModel, Fountain, Stuff};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap};
+use std::f32::consts::TAU;
+use std::sync::{Arc, LazyLock, Mutex};
+
+/// How far a piece can shade another, in metres.
+const SHADE_REACH: f32 = 1.2;
+
+#[derive(Clone, Debug, Deserialize)]
+struct Role {
+    seed: u64,
+    pick: Pick,
+}
+
+static ROLES: LazyLock<BTreeMap<String, Role>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/riviera.json")).expect("data/riviera.json"));
+
+/// The builders this level can name.
+static SHELF: LazyLock<Shelf> = LazyLock::new(|| {
+    let mut s = Shelf::default();
+    foreplay_riviera::kinds::stock(&mut s);
+    s
+});
+
+/// A role grown and made ready for the renderer, foot on the origin and front along +z.
+#[derive(Clone, Debug, Default)]
+pub struct Ready {
+    pub solid: Mesh,
+    /// Water, for the transparent pass.
+    pub water: Mesh,
+    /// Radius of the ground it takes.
+    pub foot: f32,
+}
+
+/// Grows a role; the second time it is only looked up.
+///
+/// # Panics
+/// When the data file names a role, kind or setting that does not exist: the tests grow them all.
+#[must_use]
+pub fn ready(role: &str) -> Arc<Ready> {
+    static KEPT: LazyLock<Mutex<HashMap<String, Arc<Ready>>>> = LazyLock::new(Mutex::default);
+    if let Some(r) = KEPT.lock().unwrap().get(role) {
+        return r.clone();
+    }
+    let t = std::time::Instant::now();
+    let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
+    let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
+    let grown = kind.grow(&Ask::new(&r.pick.settings, r.seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
+    let out = Arc::new(dress(&grown));
+    eprintln!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed());
+    KEPT.lock().unwrap().insert(role.into(), out.clone());
+    out
+}
+
+/// Puts a role at a place, its front turned by `yaw` about the vertical.
+pub fn place(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32) -> f32 {
+    let r = ready(role);
+    let xf = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
+    let first = solid.vertices.len();
+    solid.append(&r.solid, xf);
+    // worn stone wants to know where the ground is
+    for v in &mut solid.vertices[first..] {
+        if v.mat == mat::WORN_STONE {
+            v.color[3] = at.y;
+        }
+    }
+    water.append(&r.water, xf);
+    r.foot
+}
+
+fn dress(g: &Grown) -> Ready {
+    let mut out = Ready { foot: g.foot, ..Ready::default() };
+    let Some(native) = &g.native else { return out };
+    if let Some(f) = native.downcast_ref::<Fountain>() {
+        out.solid = solid(&f.model);
+        pour(&mut out.water, f);
+    } else if let Some(m) = native.downcast_ref::<BuildingModel>() {
+        out.solid = solid(m);
+    }
+    out
+}
+
+fn solid(m: &BuildingModel) -> Mesh {
+    let b = bake(m, SHADE_REACH);
+    let mut out = Mesh::new();
+    for p in &b.points {
+        let c = plain_colour(p.stuff, p.tint);
+        let (mat, aux) = match p.stuff {
+            Stuff::GlazedTile => (mat::GLOSS_PAINT, 0.0),
+            Stuff::Bronze | Stuff::Verdigris => (mat::COPPER, 0.72),
+            Stuff::Lead | Stuff::Steel | Stuff::Zinc => (mat::METAL, 0.0),
+            Stuff::WroughtIron | Stuff::CastIron => (mat::IRON, 0.0),
+            Stuff::Terracotta => (mat::TERRACOTTA, 0.0),
+            Stuff::PaintedWood => (mat::WOOD_PAINT, 0.0),
+            Stuff::Timber => (mat::WOOD_PLANK, 0.0),
+            Stuff::Cloth | Stuff::Rope => (mat::FABRIC, 0.0),
+            _ => (mat::WORN_STONE, p.own),
+        };
+        let shade = if p.stuff == Stuff::GlazedTile { 0.88 + 0.24 * p.own } else { 1.0 };
+        let paint = Paint { color: [c[0] * shade, c[1] * shade, c[2] * shade, 0.0], mat, aux, wind: 0.0, ao: p.open };
+        out.vertex(p.pos, p.normal, p.uv, &paint);
+    }
+    for v in &mut out.vertices {
+        if v.mat != mat::WORN_STONE {
+            v.color[3] = 1.0;
+        }
+    }
+    out.indices = b.indices;
+    out
+}
+
+/// What the level decides about a house; the rest comes from its role and its seed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lot {
+    pub wide: f32,
+    pub deep: f32,
+    pub floors: u32,
+    /// How far the walls go on under the floor.
+    pub sunk: f32,
+    /// Left, right and back stand free.
+    pub open: [bool; 3],
+    pub annex: bool,
+    /// Outside stair on the left side, or else the right, and the street at its foot over the floor.
+    pub stair: Option<(bool, f32)>,
+}
+
+/// Grows the house of a role for a lot.
+///
+/// # Panics
+/// When the data file names a builder that does not grow houses.
+#[must_use]
+pub fn house(role: &str, seed: u64, lot: &Lot) -> Arc<House> {
+    let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
+    let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
+    let mut settings = r.pick.settings.clone();
+    let mut say = |key: &str, v: Value| {
+        settings.0.insert(key.into(), v);
+    };
+    say("wide", Value::Number(lot.wide));
+    say("deep", Value::Number(lot.deep));
+    say("floors", Value::Number(lot.floors as f32));
+    say("sunk", Value::Number(lot.sunk));
+    for (key, on) in ["left", "right", "back"].into_iter().zip(lot.open) {
+        say(key, Value::Switch(on));
+    }
+    say("annex", Value::Switch(lot.annex));
+    if let Some((left, street)) = lot.stair {
+        say("stair", Value::Choice(if left { "left" } else { "right" }.into()));
+        say("street", Value::Number(street));
+    }
+    let grown = kind.grow(&Ask::new(&settings, r.seed ^ seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
+    grown.native.and_then(|n| n.downcast::<House>().ok()).unwrap_or_else(|| panic!("{} grows no houses", r.pick.kind))
+}
+
+/// Paints of a house.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    pub wall: Paint,
+    pub stone: [f32; 4],
+    pub shutter: [f32; 4],
+    pub door: [f32; 4],
+    pub frame: [f32; 4],
+    pub glass: [f32; 4],
+    pub cloth: [f32; 3],
+    pub tile: [f32; 3],
+}
+
+/// Puts a house in the static mesh, its floor at `at`, and leaves word where its roofs want tiles.
+pub fn raise(m: &mut Mesh, h: &House, look: &Look, at: Vec3, yaw: f32) {
+    let b: Baked = h.baked();
+    let xf = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
+    let eave = at.y + h.top as f32;
+    let white = look.wall.color[0].min(look.wall.color[2]) > 0.85;
+    let pale = if white { look.wall.color } else { [0.93, 0.89, 0.80, 1.0] };
+    // the stone of this house, a little warmer or greyer than the next
+    let quarry = plain_colour(Stuff::Limestone, 0.0);
+    let own: [f32; 3] = std::array::from_fn(|k| quarry[k] * look.stone[k] / [0.89, 0.85, 0.78][k]);
+    let solid = |c: [f32; 4], mat: u32, aux: f32| Paint { color: [c[0], c[1], c[2], 1.0], mat, aux, wind: 0.0, ao: 1.0 };
+    let base = m.vertices.len() as u32;
+    for p in &b.points {
+        let (pos, n) = (xf.transform_point3(p.pos), xf.transform_vector3(p.normal));
+        let mut uv = p.uv;
+        let grey = |c: [f32; 3], mat, aux| solid([c[0], c[1], c[2], 1.0], mat, aux);
+        let mut q = match p.stuff {
+            Stuff::Stucco if p.tint > 0.5 => crate::mesh::wall_paint(solid(pale, mat::PLASTER, 0.0), at.y, eave),
+            Stuff::Stucco => crate::mesh::wall_paint(look.wall, at.y, eave),
+            Stuff::PaintedWood => {
+                let c = if p.tint < 0.25 { look.shutter } else if p.tint < 0.55 { look.door } else { look.frame };
+                solid(c, mat::WOOD_PAINT, 0.0)
+            }
+            Stuff::Glass => solid(look.glass, mat::GLASS_DARK, 0.0),
+            // slabs of roof have no tint, cover tiles do
+            Stuff::Terracotta if p.tint == 0.0 && n.y > 0.3 => {
+                let u = Vec3::Y.cross(n).normalize_or(Vec3::X);
+                uv = Vec2::new(pos.dot(u), pos.dot(n.cross(u)));
+                grey(look.tile, mat::ROOF_TILE, 0.0)
+            }
+            Stuff::Terracotta if p.tint == 0.0 && n.y < -0.3 => grey([0.5, 0.42, 0.34], mat::WOOD_PLANK, 0.0),
+            Stuff::Terracotta => {
+                let w = 0.72 + 0.4 * p.tint;
+                grey([look.tile[0] * 0.80 * w, look.tile[1] * 0.42 * w, look.tile[2] * 0.26 * w], mat::TERRACOTTA, 0.0)
+            }
+            Stuff::Timber => grey([0.52, 0.42, 0.32], mat::WOOD_PLANK, 0.0),
+            Stuff::Cloth => grey(look.cloth, mat::FABRIC, 0.0),
+            Stuff::WroughtIron => grey([0.035, 0.035, 0.033], mat::IRON, 0.0),
+            Stuff::Verdigris | Stuff::Bronze => grey([1.0; 3], mat::COPPER, 0.72),
+            Stuff::Zinc => grey([0.42, 0.43, 0.42], mat::METAL, 0.0),
+            Stuff::Dark => grey([0.02; 3], mat::IRON, 0.0),
+            Stuff::Brick => grey([0.62, 0.34, 0.24], mat::TERRACOTTA, 0.0),
+            _ => Paint { color: [own[0], own[1], own[2], at.y - 0.12], mat: mat::WORN_STONE, aux: p.own, wind: 0.0, ao: 1.0 },
+        };
+        q.ao = p.open;
+        m.vertex(pos, n, uv, &q);
+    }
+    m.indices.extend(b.indices.iter().map(|i| i + base));
+    for r in &h.roofs {
+        let line: Vec<Vec3> = r.iter().map(|p| xf.transform_point3(p.as_vec3())).collect();
+        crate::rooftile::record(&line, look.tile);
+    }
+}
+
+/// Still water, the strands that fall into it, and the rings they make there. `aux` tells the
+/// shader which: 2 still water, 3 a strand (uv: round it, metres along it), 4 a ring (uv: -1 to 1).
+fn pour(m: &mut Mesh, f: &Fountain) {
+    let paint = |aux: f32, own: f32| Paint { color: [own, 0.0, 0.0, 1.0], mat: mat::GLASS_CLEAR, aux, wind: 0.0, ao: 1.0 };
+    for p in &f.pools {
+        let y = p.level as f32;
+        let n = p.outline.len();
+        let q = paint(2.0, 0.0);
+        let mid = m.vertex(Vec3::new(0.0, y, 0.0), Vec3::Y, Vec2::ZERO, &q);
+        for o in &p.outline {
+            let o = o.as_vec2();
+            m.vertex(Vec3::new(o.x, y, -o.y), Vec3::Y, o, &q);
+        }
+        for i in 0..n as u32 {
+            m.tri(mid, mid + 1 + i, mid + 1 + (i + 1) % n as u32);
+        }
+    }
+    const SIDES: u32 = 7;
+    for (k, s) in f.streams.iter().enumerate() {
+        let own = (k as f32 * 0.618_034).fract();
+        let q = paint(3.0, own);
+        let line: Vec<Vec3> = s.line.iter().map(|p| p.as_vec3()).collect();
+        let first = m.vertices.len() as u32;
+        let mut run = 0.0;
+        // water that falls faster is thinner
+        let speed = |i: usize| line[i.min(line.len() - 2) + 1].distance(line[i.min(line.len() - 2)]).max(1e-4);
+        for (i, p) in line.iter().enumerate() {
+            let along = (line[(i + 1).min(line.len() - 1)] - line[i.max(1) - 1]).normalize_or(Vec3::NEG_Y);
+            let side = along.any_orthonormal_vector();
+            let up = along.cross(side);
+            let r = s.radius as f32 * (speed(0) / speed(i)).sqrt().clamp(0.62, 1.0);
+            if i > 0 {
+                run += p.distance(line[i - 1]);
+            }
+            for j in 0..=SIDES {
+                let a = TAU * j as f32 / SIDES as f32;
+                let o = side * a.cos() + up * a.sin();
+                m.vertex(*p + o * r, o, Vec2::new(j as f32 / SIDES as f32, run), &q);
+            }
+        }
+        for i in 0..line.len() as u32 - 1 {
+            for j in 0..SIDES {
+                let a = first + i * (SIDES + 1) + j;
+                let b = a + SIDES + 1;
+                m.quad_idx(a, a + 1, b + 1, b);
+            }
+        }
+        // where it meets the water
+        let end = line[line.len() - 1] + Vec3::Y * 0.004;
+        let r = 0.05 + s.radius as f32 * 6.0;
+        let q = paint(4.0, own);
+        let c = [Vec2::new(-1.0, -1.0), Vec2::new(-1.0, 1.0), Vec2::ONE, Vec2::new(1.0, -1.0)];
+        let id = c.map(|c| m.vertex(end + Vec3::new(c.x, 0.0, c.y) * r, Vec3::Y, c, &q));
+        m.quad_idx(id[0], id[1], id[2], id[3]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_role_grows_from_the_shelf() {
+        for role in ROLES.keys().filter(|r| r.ends_with("fountain")) {
+            let r = ready(role);
+            assert!(r.foot > 0.2 && r.solid.triangle_count() > 100, "{role}");
+            let known = &SHELF.get(&ROLES[role].pick.kind).unwrap().settings();
+            for key in ROLES[role].pick.settings.0.keys() {
+                assert!(known.iter().any(|s| s.key == key), "{role} has no setting {key}");
+            }
+            assert!(r.solid.vertices.iter().all(|v| v.pos.iter().chain(&v.normal).all(|x| x.is_finite())), "{role}");
+        }
+    }
+
+    #[test]
+    fn a_house_keeps_to_its_lot_and_takes_its_tiles() {
+        for role in ["town.house", "harbour.house", "harbour.arcade", "white.house"] {
+            let lot = Lot { wide: 6.4, deep: 8.0, floors: 3, sunk: 1.2, open: [true, false, true], annex: false, stair: Some((true, -0.3)) };
+            let h = house(role, 7, &lot);
+            let look = Look { wall: Paint { color: [0.9, 0.7, 0.4, 1.0], mat: mat::PLASTER, aux: 0.0, wind: 0.0, ao: 1.0 }, stone: [0.9; 4], shutter: [0.1; 4], door: [0.1; 4], frame: [0.8; 4], glass: [1.0; 4], cloth: [0.5; 3], tile: [0.9; 3] };
+            let mut m = Mesh::new();
+            let ((), roofs) = crate::rooftile::collect(|| raise(&mut m, &h, &look, Vec3::new(5.0, 20.0, -3.0), 0.7));
+            assert_eq!(roofs.len(), h.roofs.len(), "{role}");
+            assert!((4_000..60_000).contains(&m.triangle_count()), "{role} {}", m.triangle_count());
+            assert!(m.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite()) && v.pos[1] > 17.5 && v.pos[1] < 40.0));
+        }
+    }
+}
