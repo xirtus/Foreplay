@@ -280,7 +280,7 @@ pub fn build() -> RockTextures {
     let s_dat = pack_data(&load(tex!("sandstone_blocks_04_nor_gl_1k.jpg")), &load(tex!("sandstone_blocks_04_rough_1k.jpg")), &s_diff);
     let f_diff = load(tex!("forrest_ground_01_diff_1k.jpg"));
     let f_dat = pack_data(&load(tex!("forrest_ground_01_nor_gl_1k.jpg")), &load(tex!("forrest_ground_01_rough_1k.jpg")), &f_diff);
-    eprintln!("[rocktex] synthesised in {:?}", t.elapsed());
+    crate::load_log::note(&format!("[rocktex] synthesised in {:?}", t.elapsed()));
     RockTextures { albedo: vec![r_alb, s_diff, f_diff], data: vec![r_dat, s_dat, f_dat] }
 }
 

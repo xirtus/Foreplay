@@ -1,0 +1,36 @@
+{
+  "id": "makeup",
+  "name": "Makeup: twenty styles, and who wears them",
+  "category": "character",
+  "summary": "Makeup as layers of pigment on any face: base, contour, blush, eyeshadow, winged liner, mascara, false lashes, brows, lipstick and gloss. Twenty named styles from barely there to goth, in shades that suit the skin, that wear off over a day and settle into the lines of old skin. Eris says which style each person has on and why (work, a date, a party, a hard night), in the shares real surveys report.",
+  "status": "experimental",
+  "crate": "foreplay-persona",
+  "paths": [
+    "crates/foreplay-persona/src/makeup",
+    "crates/foreplay-eris/src/living/makeup.rs"
+  ],
+  "entry": [
+    "makeup::Style",
+    "makeup::Makeup",
+    "makeup::STYLES"
+  ],
+  "used_by": [
+    "crates/foreplay-face-studio"
+  ],
+  "controls": {},
+  "depends": [
+    "persona",
+    "eris"
+  ],
+  "tags": [
+    "sandbox",
+    "character",
+    "people"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/people/makeup.md"
+  ],
+  "repo": "xirtus/Foreplay",
+  "notes": "One style on one person: example persona_face_portrait --cast Selene --makeup Smoky. A town's week: cargo run --release -p foreplay-eris --example makeup. face.makeup = Style::named(m.style).unwrap().on(face.melanin), with m from World::made_up(id, man)."
+}

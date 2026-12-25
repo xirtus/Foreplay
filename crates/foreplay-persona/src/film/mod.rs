@@ -30,6 +30,7 @@ use foreplay_eyes::{Eye, EyeLight, Surroundings};
 
 use crate::EyeGlobe;
 use crate::face_control::FaceControls;
+use crate::makeup::Finish;
 use crate::face_detail::{FaceLandmarks, RegionSample, SkinLook, detail_normal, skin_albedo, skin_cavity, skin_roughness};
 use crate::face_space::{FaceRig, IrisColour};
 use crate::mouth::MouthMaterial;
@@ -320,7 +321,7 @@ struct World<'a> {
     /// From the rest pose to the head as it stands.
     turn: Mat3,
     top: Vec3,
-    scalp: Vec3,
+    scalp: Option<&'a crate::scalp_hair::HairPaint>,
     lights: Vec<(Softbox, Vec3, Vec3, Vec3, f32)>,
     camera: Camera,
 }
@@ -471,7 +472,14 @@ impl World<'_> {
             let clear = SkinLook { freckles: 0.0, ..self.look };
             a = a.lerp(skin_albedo(at, &c.region(), &clear), 0.3);
         }
-        a.lerp(self.scalp, 0.7 * c.cover)
+        match self.scalp {
+            // Film grain hides single specks between hairs.
+            Some(hair) if c.head > 0.99 => {
+                let (colour, hidden) = hair.at(c.rest, 0.05);
+                a.lerp(colour, hidden)
+            }
+            _ => a,
+        }
     }
 
     /// Follows light that entered the skin at `p` until it comes out: the
@@ -591,8 +599,13 @@ impl World<'_> {
                     // Oil evens out the finest relief.
                     let gloss = n.lerp(nd, 0.85).normalize_or(n);
                     let gloss = if gloss.dot(v) < 0.05 { (gloss + v * (0.05 - gloss.dot(v))).normalize() } else { gloss };
-                    let rough = skin_roughness(&region, &self.look);
-                    let dull = 1.0 - (skin_cavity(c.rest, &region, &self.look) * 3.0).min(0.6);
+                    let on = if c.head > 0.99 {
+                        self.look.makeup.finish(c.rest, &region, &self.look, skin_roughness(&region, &self.look))
+                    } else {
+                        Finish { rough: skin_roughness(&region, &self.look), pearl: Vec3::ZERO, tilt: Vec3::ZERO, filled: 0.0 }
+                    };
+                    let rough = on.rough;
+                    let dull = 1.0 - (skin_cavity(c.rest, &region, &self.look) * 3.0).min(0.6) * (1.0 - on.filled);
                     // Seen edge on, rough skin mirrors far less than a smooth
                     // surface would, and more light comes from within.
                     let f = F0 + 0.4 * (1.0 - rough) * (1.0 - gloss.dot(v).clamp(0.0, 1.0)).powi(5);
@@ -602,6 +615,10 @@ impl World<'_> {
                         let (s, pdf) = shine(gloss, v, l, rough, F0, &SHINE);
                         if s > 0.0 && ng.dot(l) > 0.0 && self.open(o, l, far) {
                             sum += left * e * (s * dull * heed(odds, pdf * odds_shine));
+                            if on.pearl != Vec3::ZERO {
+                                let flake = (gloss + on.tilt).normalize_or(gloss);
+                                sum += left * e * on.pearl * shine(flake, v, l, 0.42, 0.9, &[(1.0, 1.0)]).0;
+                            }
                         }
                     }
                     if dice.f() < odds_shine {
@@ -982,7 +999,7 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
         creases: s.creases.as_ref(),
         turn: s.turn,
         top: s.top.unwrap_or(Vec3::splat(0.5)),
-        scalp: (s.params.hair_colour * 0.5).lerp(Vec3::new(0.06, 0.042, 0.034), 0.6),
+        scalp: s.hair_paint.as_ref(),
         lights,
         camera: Camera { eye: camera.eye - middle, ..camera },
         corners,
