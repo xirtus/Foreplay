@@ -24,8 +24,9 @@ use crate::gait::{Effort, Pose};
 use crate::garibaldi::{Line, along};
 use crate::lids::Eyeball;
 use crate::shape::{cut, egg, join, limb, nets, slope};
-use bevy_math::{Mat3, Quat, Vec3, vec3};
+use bevy_math::{Mat3, Quat, Vec2, Vec3, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::jets;
 use std::f32::consts::{PI, TAU};
 
 /// The head, the front of the mantle, its end, the siphon.
@@ -243,6 +244,40 @@ pub struct Hold {
     /// How much longer the tentacles are than at rest, see
     /// [`foreplay_motion::animal::arms::strike`].
     pub strike: f32,
+    /// How far the fins are wrapped about the mantle, 0 to 1.
+    pub wrap: f32,
+    /// How far all arms trail to its left, and how each arm and tentacle drifts of
+    /// its own to the left and up, in radians at its tip.
+    pub side: f32,
+    pub drift: [Vec2; 10],
+}
+
+impl Hold {
+    /// As Instinct moves it.
+    #[must_use]
+    pub fn of(live: &jets::Squid) -> Self {
+        let now = live.held();
+        let loose = Self::default();
+        let to = |a: f32, b: f32| a + (b - a) * now.tight;
+        Self {
+            turn: live.turn,
+            at: live.mouth(),
+            wave: now.wave,
+            beat: now.beat,
+            full: (now.wide - 1.0) / 0.06,
+            open: to(loose.open, 0.10) + 0.45 * now.flare,
+            close: to(loose.close, 0.17) - 0.25 * now.flare,
+            curl: to(loose.curl, 0.03),
+            sag: now.sag,
+            bend: 0.0,
+            nod: 0.3 * now.sag,
+            aim: Quat::from_rotation_x(now.aim),
+            strike: now.strike,
+            wrap: now.wrap,
+            side: now.side,
+            drift: now.drift,
+        }
+    }
 }
 
 impl Default for Hold {
@@ -261,6 +296,9 @@ impl Default for Hold {
             nod: 0.0,
             aim: Quat::IDENTITY,
             strike: -0.3,
+            wrap: 0.0,
+            side: 0.0,
+            drift: [Vec2::ZERO; 10],
         }
     }
 }
@@ -1445,7 +1483,7 @@ impl Squid {
                 let j = FINS + i + if side < 0.0 { RAYS } else { 0 };
                 // The wave runs from the front of the fin to its end.
                 let beat = hold.beat * ((hold.wave - 0.22 * i as f32) * TAU).sin();
-                let flap = Quat::from_rotation_y(-side * beat);
+                let flap = Quat::from_rotation_y(-side * (beat - 1.15 * hold.wrap));
                 let hinge = rest[TIP];
                 let t = smooth(BRIM + 0.32, BRIM + 0.72, rest[j].y / long);
                 let bent = Quat::IDENTITY.slerp(Quat::from_rotation_x(hold.bend), t);
@@ -1472,7 +1510,9 @@ impl Squid {
                 } else {
                     bow
                 };
-                let q = Quat::from_rotation_x(hold.sag * smooth(0.0, 0.7, a))
+                let own = hold.drift[k] * a * a;
+                let q = Quat::from_rotation_z(-hold.side * smooth(0.0, 0.9, a) - own.x)
+                    * Quat::from_rotation_x(hold.sag * smooth(0.0, 0.7, a) - own.y)
                     * Quat::from_axis_angle(axis, bow);
                 joints.push((turn * nod * q, front(p)));
                 thick.push([more.sqrt().recip(), more]);
@@ -1553,6 +1593,45 @@ impl Squid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Moved by Instinct, its joints go on without a jump and never leave it.
+    #[test]
+    fn they_swim_dash_turn_and_strike_smoothly() {
+        for plan in ALL {
+            let squid = plan.body(0.4);
+            let mut live = jets::Squid::new(plan.long, Vec3::ZERO, 0.0, 0.3);
+            let r = live.rates();
+            let dt = 0.004 / r.jets.max(r.fins);
+            let mut last: Option<(Vec3, Vec<(Quat, Vec3)>)> = None;
+            for i in 0..12_000 {
+                let (go, hurry) = match i / 2000 {
+                    0 | 5 => (Vec3::ZERO, false),
+                    1 => (Vec3::Z * 0.5 * r.turns_round, false),
+                    2 => (Vec3::X * 0.5 * r.turns_round, false),
+                    3 => (Vec3::NEG_Z * r.steady, false),
+                    _ => (Vec3::NEG_X * r.dash, true),
+                };
+                if i == 10_500 {
+                    assert!(live.strike());
+                }
+                live.go(dt, go, None, hurry);
+                let now = squid.posture(&Hold::of(&live)).pose.joints;
+                assert!(now.iter().all(|(q, p)| q.is_finite() && p.distance(live.at) < 6.0 * plan.long), "{} in step {i}", plan.name);
+                if let Some((at, then)) = &last {
+                    // The clubs of the tentacles go fastest: 0.99 of their length in 30 ms,
+                    // at most half as fast again on the way, and slower in a bigger one.
+                    let most = 50.0 * plan.reach(8).max(0.8) * dt / (plan.long / 0.15).sqrt();
+                    for (k, (a, b)) in then.iter().zip(&now).enumerate() {
+                        let by = ((a.1 - *at) - (b.1 - live.at)).length() / plan.long;
+                        assert!(by < most, "{}: joint {k} jumps by {by} in step {i}", plan.name);
+                        let turns = a.0.angle_between(b.0);
+                        assert!(turns < 0.25, "{}: joint {k} turns by {turns} in step {i}", plan.name);
+                    }
+                }
+                last = Some((live.at, now));
+            }
+        }
+    }
 
     #[test]
     fn they_hold_together() {

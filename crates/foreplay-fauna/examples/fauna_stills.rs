@@ -6,7 +6,7 @@ use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
 use foreplay_eyes::{Eye, EyeRecipe};
 use foreplay_fauna::{
-    Act, AnimalEye, Body, Creature, Effort, Head, Intent, Plan, Pose, Vertex, Walker, bone,
+    Act, AnimalEye, Body, Creature, Effort, Head, Intent, Part, Plan, Pose, Vertex, Walker, bone,
 };
 
 const SS: usize = 2;
@@ -678,37 +678,9 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
         .expect("the picture could not be saved");
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let get = |i: usize, or: &str| args.get(i).cloned().unwrap_or(or.into());
-    let (out, who, what) = (get(0, "fauna.png"), get(1, "deer"), get(2, "stand"));
-    if who == "game" {
-        return game(&get);
-    }
-    let frames: usize = get(3, "1").parse().unwrap_or(1);
-    let view = get(4, "side");
-    let seed = get(5, "3").parse().unwrap_or(3);
-    let it = match who.as_str() {
-        "condor" => Some(Creature::condor(seed)),
-        "flamingo" => Some(Creature::flamingo(seed)),
-        "hummingbird" => Some(Creature::hummingbird(seed)),
-        "macaw" => Some(Creature::macaw(seed)),
-        "toucan" => Some(Creature::toucan(seed)),
-        "sealion" => Some(Creature::sea_lion(seed)),
-        "otter" => Some(Creature::sea_otter(seed)),
-        "garibaldi" => Some(Creature::garibaldi(seed)),
-        "shark" => Some(Creature::leopard_shark(seed)),
-        "ray" => Some(Creature::bat_ray(seed)),
-        "bee" => Some(Creature::honey_bee(seed)),
-        "monarch" => Some(Creature::monarch(seed)),
-        "morpho" => Some(Creature::blue_morpho(seed)),
-        "jelly" => Some(Creature::moon_jelly(seed)),
-        _ => None,
-    };
-    if let Some(it) = it {
-        return creature(&it, &get);
-    }
-    let plan = match who.as_str() {
+/// The animal that goes by this name.
+fn named(who: &str, seed: u64) -> Plan {
+    match who {
         "buck" => Plan::buck(3),
         "horse" => Plan::horse(seed),
         "bear" => Plan::bear(seed),
@@ -743,13 +715,151 @@ fn main() {
         "tiger" => Plan::tiger(seed),
         "leopard" => Plan::leopard(seed),
         "bobcat" => Plan::bobcat(seed),
+        kind if let Some(b) = foreplay_fauna::house::ALL.iter().find(|b| b.name.replace(' ', "_") == kind) => Plan::house_cat(&b.into(), seed),
+        "cat" => Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), seed),
         "zebra" => Plan::zebra(seed),
         "hippo" => Plan::hippo(seed),
         "elephant" => Plan::elephant(seed),
         "crocodile" => Plan::crocodile(seed),
         "alligator" => Plan::alligator(seed),
         _ => Plan::deer(3),
+    }
+}
+
+/// One animal hunts another, from the leap to the meal:
+/// `OUT.png puma hunt 12 side 3 deer [from what second] [to]`.
+fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
+    let prey = named(&get(6, "deer"), 3);
+    let (from, to): (f32, f32) = (get(7, "0").parse().unwrap_or(0.0), get(8, "7").parse().unwrap_or(7.0));
+    let cell = |p: &Plan| 0.009 * (p.hip / 0.5).min(1.0);
+    let bodies = [cat.grow(cell(cat)), prey.grow(cell(&prey))];
+    let eyes = [cat, &prey].map(|p| {
+        let recipe = EyeRecipe::animal(p.sight, p.seed as u32);
+        Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera)
+    });
+    let ground = |_: Vec2| 0.0;
+    let mut a = Walker::new(cat, vec3(-0.75, 0.0, -1.0).normalize() * 9.0, 0.75f32.atan2(1.0));
+    let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+    // From behind and aside, low, then at a run.
+    let hit = cat.mass / (cat.mass + prey.mass);
+    let small = prey.mass < 0.3 * cat.mass;
+    let (w, h) = (640, 480);
+    let columns = frames.min(4);
+    let mut sheet = image::RgbImage::new((w * columns) as u32, (h * frames.div_ceil(columns)) as u32);
+    let (mut shown, mut struck, mut t) = (0, None::<f32>, 0.0f32);
+    let mut eats = false;
+    let dt = 0.005;
+    while shown < frames {
+        // Over the withers and round the shoulder, teeth in the nape; then the throat.
+        let near = -1.0;
+        let (paws, bite) = match b.upper().filter(|_| b.fallen() > 0.6) {
+            // Small prey is pinned under both paws and held by the nape.
+            Some(up) if small => ([b.on(Part::Shoulder, up), b.on(Part::Flank, up)], b.on(Part::Nape, up)),
+            Some(up) => ([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], b.on(Part::Throat, up)),
+            None => ([b.on(Part::Shoulder, near), b.on(Part::Withers, -near)], b.on(if prey.hip > 1.6 * cat.hip { Part::Neck } else { Part::Nape }, near)),
+        };
+        let mut want = Intent::go(if t < 0.6 { 1.0 } else { 9.0 }).head(Head::Look(b.on(Part::Nape, near)));
+        want.low = f32::from(u8::from(t < 0.6));
+        if a.leaping().is_none() && !a.holds() && struck.is_none() && a.reaches_in(paws).is_some_and(|s| s < 0.62) {
+            a.leap_on(paws);
+        }
+        let dead = struck.map_or(0.0, |s| t - s);
+        if dead > 4.5 {
+            let up = b.upper().unwrap_or(near);
+            let at = b.on(Part::Belly, up);
+            if !eats {
+                // It has walked round to the belly.
+                eats = true;
+                let out = (at - b.on(Part::Flank, up)).with_y(0.0).normalize();
+                a = Walker::new(cat, at + out * 0.75 * (cat.hip / 0.61), (-out.x).atan2(-out.z));
+            }
+            a.feeds(at);
+        } else if a.leaping().is_some() || a.holds() {
+            a.hold(paws, bite);
+            a.beside(b.trunk_of());
+        }
+        a.step(dt, &want, ground);
+        if get(9, "") == "say" && a.holds() && (t * 20.0).fract() < 0.1 {
+            println!("{t:.2} s: teeth {:.3} off, paws {:.3} {:.3}", a.bite_at().distance(bite), a.hooves()[0].distance(paws[0]), a.hooves()[1].distance(paws[1]));
+        }
+        if a.holds() && struck.is_none() {
+            struck = Some(t);
+            let falls = b.grabbed(a.at, hit * 7.0);
+            println!("hit at {t:.2} s, {:.1} m/s: {}", hit * 7.0, if falls { "it falls" } else { "it stays up" });
+        }
+        b.fights(1.0 - (dead - 1.0) / 2.5);
+        let mut flees = Intent::STAND;
+        flees.alarm = f32::from(u8::from(struck.is_some()));
+        b.step(dt, &flees, ground);
+        t += dt;
+        if t >= from + (to - from) * shown as f32 / (frames - 1).max(1) as f32 {
+            let c = b.on(Part::Withers, near).lerp(a.on(Part::Withers, 1.0), 0.5).with_y(0.55 * (cat.hip / 0.61));
+            let far = a.at.distance(b.at).max(1.5 * cat.hip / 0.61);
+            let way = match get(4, "side").as_str() {
+                "front" => vec3(0.2, 0.25, 1.0),
+                "far" => vec3(1.0, 0.25, 0.1),
+                _ => vec3(-0.75, 0.25, 1.0),
+            };
+            let camera = Camera::new(c + way.normalize() * 2.2 * far, c, 1.5);
+            let mut all: Option<Picture> = None;
+            for (k, w2) in [&a, &b].into_iter().enumerate() {
+                let pose = w2.pose();
+                let shape = layer(&bodies[k], None, None, false, &pose);
+                let pic = draw(&shape, &bodies[k], &eyes[k], (&pose, w2.at + Vec3::Y * 0.6), &camera, (w, h), &ground);
+                all = Some(match all {
+                    None => pic,
+                    Some(mut was) => {
+                        for i in 0..was.depth.len() {
+                            let (one, two) = (was.depth[i], pic.depth[i]);
+                            if two < one - 1e-4 || (two - one).abs() <= 1e-4 && pic.colour[i].length() < was.colour[i].length() {
+                                (was.depth[i], was.colour[i]) = (two, pic.colour[i]);
+                            }
+                        }
+                        was
+                    }
+                });
+            }
+            develop(&all.unwrap(), &mut sheet, (shown % columns * w, shown / columns * h), (w, h));
+            shown += 1;
+        }
+    }
+    sheet.save(get(0, "hunt.png")).expect("the picture could not be saved");
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let get = |i: usize, or: &str| args.get(i).cloned().unwrap_or(or.into());
+    let (out, who, what) = (get(0, "fauna.png"), get(1, "deer"), get(2, "stand"));
+    if who == "game" {
+        return game(&get);
+    }
+    let frames: usize = get(3, "1").parse().unwrap_or(1);
+    let view = get(4, "side");
+    let seed = get(5, "3").parse().unwrap_or(3);
+    let it = match who.as_str() {
+        "condor" => Some(Creature::condor(seed)),
+        "flamingo" => Some(Creature::flamingo(seed)),
+        "hummingbird" => Some(Creature::hummingbird(seed)),
+        "macaw" => Some(Creature::macaw(seed)),
+        "toucan" => Some(Creature::toucan(seed)),
+        "sealion" => Some(Creature::sea_lion(seed)),
+        "otter" => Some(Creature::sea_otter(seed)),
+        "garibaldi" => Some(Creature::garibaldi(seed)),
+        "shark" => Some(Creature::leopard_shark(seed)),
+        "ray" => Some(Creature::bat_ray(seed)),
+        "bee" => Some(Creature::honey_bee(seed)),
+        "monarch" => Some(Creature::monarch(seed)),
+        "morpho" => Some(Creature::blue_morpho(seed)),
+        "jelly" => Some(Creature::moon_jelly(seed)),
+        _ => None,
     };
+    if let Some(it) = it {
+        return creature(&it, &get);
+    }
+    let plan = named(&who, seed);
+    if what == "hunt" {
+        return hunt(&get, &plan, frames);
+    }
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     let cell = if frames > 1 { 0.009 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
     let body = plan.grow(get(7, "").parse().unwrap_or(cell));

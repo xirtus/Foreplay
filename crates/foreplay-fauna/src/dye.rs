@@ -219,8 +219,8 @@ impl Cells {
             let (far, a) = (off.length(), off.dot(y).atan2(off.dot(x)));
             // Each is drawn as wide as its own muscles pull.
             let wide = mood.wide(self.kind, c, q);
-            let r = (self.half[0] + (self.half[1] - self.half[0]) * wide)
-                * (1.0 + self.uneven * (2.0 * own(c, 67.0) - 1.0));
+            let size = 1.0 + self.uneven * (2.0 * own(c, 67.0) - 1.0);
+            let r = size * (self.half[0] + (self.half[1] - self.half[0]) * wide);
             let turn = own(c, 13.0) * TAU;
             let edge = r
                 * (1.0
@@ -236,7 +236,7 @@ impl Cells {
             }
             // The same dye in a wider bag is thinner.
             let half = 0.5 * (self.half[0] + self.half[1]);
-            let thick = (half / r).powf(1.4).clamp(0.62, 2.2);
+            let thick = (size * half / r).powf(1.4).clamp(0.62, 2.2);
             let soft = 0.030 + self.deep;
             let mut bag = smooth(edge + soft, edge - soft, far) * (0.88 + 0.12 * far / r);
             if gold {

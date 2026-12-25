@@ -4,7 +4,7 @@
 
 //! Instinct for animals. One way in for all of them ([`Animal`]), and one
 //! module for each way of getting about: [`water`], [`fins`], [`land`], [`steps`]
-//! (two feet), [`air`] and [`arms`].
+//! (two feet), [`air`], [`arms`] and [`jets`] (squids).
 //! [`rest`] lays the four-legged ones down and gets them up,
 //! [`graze`] crops. [`flock`] says who goes where in a flock or a school.
 //!
@@ -26,6 +26,7 @@ pub mod arms;
 pub mod fins;
 pub mod flock;
 pub mod graze;
+pub mod jets;
 pub mod land;
 pub mod pounce;
 pub mod rest;

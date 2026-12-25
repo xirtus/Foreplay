@@ -449,6 +449,8 @@ impl Plan {
                 || self.equine() && !matches!(f.bone, bone::HEAD | bone::NAPE);
             let soft = if short { 0.42 } else if hangs { 0.35 } else { 0.22 };
             let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
+            // A thin tail would be pinched where it bends on the rump.
+            let give = if cat && f.bone == bone::TAIL { give.max(0.022 * self.skin.size) } else { give };
             let w = (-(d - least) / give).exp();
             pull[f.bone] = pull[f.bone].max(w);
             if d < on.0 {
@@ -721,16 +723,21 @@ impl Plan {
             }
             if bowl {
                 let t = 1.0 - (1.0 - u).powf(1.7);
+                // They stand broad on the head.
+                let foot = 0.92;
                 let round = if self.name == "bobcat" {
                     // Drawn out to a point under the tuft.
                     1.0 - ((t - 0.25) / 0.75).max(0.0).powf(1.7)
+                } else if self.name == "house cat" {
+                    // A triangle with curved sides and a round tip.
+                    (1.0 - ((t - 0.08) / 0.92).max(0.0).powf(2.0)).powf(0.85)
                 } else {
                     (1.0 - ((t - 0.5) / 0.5).max(0.0).powi(2)).max(0.0).sqrt()
                 };
-                let half = self.ear[0] * tall * round * (0.80 + 0.20 * smooth(0.0, 0.5, t));
+                let half = self.ear[0] * tall * round * (foot + (1.0 - foot) * smooth(0.0, 0.5, t));
                 let deep = self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
                 // The outer edge turns in where it meets the head.
-                let turned = 0.5 * half * smooth(0.55, 1.0, v * side) * smooth(0.55, 0.15, t);
+                let turned = 0.62 * half * smooth(0.35, 1.0, v * side) * smooth(0.34, 0.0, t).powf(1.4);
                 return b.head + up * tall * t + across * (v * half - side * turned) + open * (turned - deep - thick);
             }
             let below = (rooted - u * (1.0 + rooted)).max(0.0);

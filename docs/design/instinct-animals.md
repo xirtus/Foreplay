@@ -26,6 +26,7 @@ others. The originals are not touched by it.
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
 | Octopus | `animal::arms` |
+| Market squid, Humboldt squid, Kraken | `animal::jets` |
 | Sardines, as a school | `animal::flock` says where, `animal::water` how |
 | Otter, jellyfish, crabs | their own code in Fauna |
 | Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, hyena, crocodile, alligator, cattle, buffaloes and wildebeest, gazelle, pigs | `animal::land`, a way for each kind |
@@ -370,6 +371,42 @@ before, a foot in the air could snap to its new place there.
 
 Look: `fauna_stills OUT.png puma creep|wait|pounce|leap 8`.
 
+### Taking hold and bringing down (`Walker::hold`, `Walker::grabbed`)
+
+A cat does not land on its prey: it hooks its forepaws into it, bites, and
+hangs on with its hind feet on the ground. The game says where; the walker moves
+the body so that it can be.
+
+```rust
+// Every step, `a` hunts `b`:
+let paws = [b.on(Part::Shoulder, near), b.on(Part::Withers, -near)]; // left, right
+if a.reaches_in(paws).is_some_and(|s| s < 0.6) { a.leap_on(paws); }
+if a.leaping().is_some() || a.holds() {
+    a.hold(paws, b.on(Part::Nape, near));
+    a.beside(b.trunk_of()); // its body stays out of the other
+}
+a.step(dt, &want, ground);
+if a.holds() && !had { b.grabbed(a.at, a_mass * speed / (a_mass + b_mass)); }
+```
+
+- `Walker::on(part, side)` is a place on the skin, wherever the animal goes or falls.
+- `grabbed` (one that holds on) and `struck` (a blow) say whether it falls. It falls when
+  the push carries its body further than it can put a foot: `v * sqrt(height / g)`.
+  So a puma pulls down a deer, and an elk stays on its feet and drags the puma along.
+- Down, `upper()` says which side is up. Go for the throat from there. `fights(1.0 .. 0.0)`
+  is how hard it still kicks.
+- `Walker::feeds(at)`: eat there, gnawing, and now and then pulling up and back.
+- Say `hold` every step. Not told for 0.1 s, it lets go and stands.
+
+Measured: the gallop's bend of the back, about 32 degrees from end to end, after a cheetah
+at 10 to 15 m/s (AcinoSet, Joska and others 2021, six cameras; four strides of one
+run, solved again from their marks). Guessed: how far a step to
+catch itself reaches, how the legs give, the kicks, how far behind its paws a cat hangs.
+
+Nobody gets up again after a fall yet.
+
+Look: `fauna_stills OUT.png puma hunt 12 side 3 deer 2.5 9`.
+
 ## Soft arms (`animal::arms`)
 
 `Octopus` has eight arms (or as many as it is built with) that point anywhere at
@@ -405,6 +442,36 @@ middle 0.26 of an arm over the ground (from photographs) and crawls at 0.20 (a
 guess). Neighbouring arms bow out of each other's way, so the web between them
 never pinches. Look: `portrait OUT.png octopus-crawl | octopus-swim |
 octopus-jet`, `STEPS` says how long it has been on its way.
+
+## Fins and jets (`animal::jets`)
+
+`Squid` is told a way to go in m/s: `go(dt, way, face, hurry)`. Slowly it goes
+either end first and turns its arms to what it looks at; fast it goes tail first,
+fins wrapped about the mantle; `hurry` jets away. `strike()` opens the arms and
+shoots the two tentacles. `rates()` says how fast one of its length can be, and
+all goes by the length of the mantle, as squids are measured.
+
+| Measured | There | Here |
+| --- | --- | --- |
+| Tilt of the mantle, arms and siphon (7 to 9 cm) | 23.3, 46.5 and 56.9 degrees at rest, less with speed | the same |
+| Tail first only, above | 9.0 to 15.3 cm/s | by its length |
+| Jets | 1.6 to 2.2 a second at 7 to 9 cm, breathes 0.33 at 80 cm | within 8 % |
+| Faster after a jet than before the next | some half as fast again | 1.4 to 2.8 times |
+| Keeps up, jets away (12 cm) | 0.4 m/s, 1.4 m/s | the same |
+| The mantle in a hard jet | from 32 to 19 mm, 30 at rest | the same shares |
+| Turns (7 cm) | 55 to 81 degrees a second | the same |
+| Tentacles | out in 20 to 40 ms | 30 ms at 15 cm |
+
+Guesses: how the arms drift when it waits, how they open before a strike, that a
+strike is slower by the root of the size, and everything about an animal of more
+than a metre, so all of the Kraken.
+
+Sources: Bartol and others 2001 and 2022, O'Dor 1988, Gilly and others 2012,
+Flaspohler and others 2019 (all in `jets.rs`), Kier and Van Leeuwen 1997.
+
+**On a body.** `squid::Hold::of(&live)` is how `Squid::posture` holds it. Look:
+`portrait OUT.png marketsquid-hover | -swim | -cruise | -dash | -turn | -strike`,
+also with `humboldtsquid` and `kraken`; `STEPS` counts tenths of a jet.
 
 ## Two feet (`animal::steps`)
 
