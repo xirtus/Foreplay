@@ -76,8 +76,9 @@ impl GamePerson {
 
     /// [`Self::named_in`], at another age.
     pub fn named_at(name: &str, years: f32, strands: usize, change: impl FnOnce(&mut Outfit)) -> Option<Self> {
-        let (mut person, mut looks) = Self::cast(name, change)?;
-        foreplay_persona::aging::grow_old(&mut person, &mut looks, years).ok()?;
+        let (young, _) = Self::cast(name, change)?;
+        let (mut person, looks) = foreplay_persona::aging::person_at(cast_member(name)?, years).ok()?;
+        person.set_outfit(Outfit { hair_color: person.outfit.hair_color, ..young.outfit });
         Self::dressed(person, &looks, strands)
     }
 

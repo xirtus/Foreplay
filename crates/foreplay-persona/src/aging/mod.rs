@@ -73,20 +73,24 @@ const fn row(name: &'static str, group: &'static str, ends: [&'static str; 2]) -
 }
 
 /// Every control. 1 is a strong case in the seventies.
-pub const AGE_CONTROLS: [AgeControl; 19] = [
+pub const AGE_CONTROLS: [AgeControl; 23] = [
     AgeControl { name: "age", group: "Age", low: 18.0, high: 95.0, ends: ["18", "95"] },
     row("lines", "Skin", ["smooth", "deeply lined"]),
     row("crepe", "Skin", ["firm", "thin and crinkled"]),
     row("sun", "Skin", ["never in the sun", "a life outdoors"]),
     row("spots", "Skin", ["none", "many age spots"]),
     row("veins", "Skin", ["none", "broken veins"]),
+    AgeControl { name: "weight", group: "Shape", low: -1.0, high: 1.5, ends: ["gaunt", "heavy"] },
     row("sag", "Shape", ["tight", "loose and low"]),
     row("hollow", "Shape", ["full", "hollow"]),
     row("bone", "Shape", ["as at 30", "drawn back"]),
     row("growth", "Shape", ["as at 30", "longer ears and nose"]),
     row("lips", "Shape", ["as at 30", "thin and long"]),
     row("neck", "Shape", ["smooth neck", "cords and rings"]),
+    row("eyes", "Eyes and teeth", ["clear", "small pupils, pale ring"]),
+    row("teeth", "Eyes and teeth", ["as at 30", "worn and dark"]),
     row("grey", "Hair", ["own colour", "white"]),
+    AgeControl { name: "hairloss", group: "Hair", low: 0.0, high: 2.0, ends: ["full head", "bald on top"] },
     row("smiles", "Habits", ["rarely smiles", "always smiled"]),
     row("frowns", "Habits", ["never frowns", "always frowned"]),
     row("raises", "Habits", ["still brows", "always raised brows"]),
@@ -95,16 +99,22 @@ pub const AGE_CONTROLS: [AgeControl; 19] = [
     row("pouts", "Habits", ["mouth at rest", "always turned down"]),
 ];
 
-/// Ready-made ways to age: name, and what differs from the natural course.
-pub const AGE_PRESETS: [(&str, &[(&str, f32)]); 8] = [
+/// Ready-made ways to age: name, and what differs from the natural course, as
+/// a factor. `weight` and `hairloss` say what is added by the seventies, for
+/// they can be nothing by nature. [`AgeControls::mix`] blends several.
+pub const AGE_PRESETS: [(&str, &[(&str, f32)]); 12] = [
     ("natural", &[]),
+    ("gets round", &[("weight", 0.95), ("hollow", 0.35), ("lines", 0.7), ("sag", 1.2), ("neck", 0.8)]),
+    ("gets thin and lined", &[("weight", -0.8), ("hollow", 1.35), ("lines", 1.25), ("neck", 1.3), ("crepe", 1.2)]),
+    ("keeps their looks", &[("lines", 0.55), ("sag", 0.55), ("hollow", 0.6), ("spots", 0.3), ("crepe", 0.6), ("neck", 0.6), ("lips", 0.7)]),
+    ("goes bald", &[("hairloss", 1.4)]),
     ("sheltered", &[("lines", 0.62), ("sun", 0.0), ("spots", 0.15), ("crepe", 0.7), ("veins", 0.3)]),
     ("outdoor worker", &[("lines", 1.3), ("sun", 2.2), ("spots", 1.5), ("crepe", 1.3), ("squints", 1.7), ("veins", 1.6)]),
     ("long-time smoker", &[("lines", 1.25), ("purses", 1.9), ("crepe", 1.35), ("hollow", 1.25), ("squints", 1.3)]),
     ("a life of laughter", &[("smiles", 1.7), ("squints", 1.3), ("frowns", 0.35), ("pouts", 0.3)]),
     ("a life of worry", &[("frowns", 1.7), ("raises", 1.6), ("pouts", 1.5), ("smiles", 0.5)]),
-    ("lost a lot of weight", &[("hollow", 1.5), ("sag", 1.5), ("neck", 1.4)]),
-    ("full face", &[("hollow", 0.35), ("lines", 0.75), ("sag", 1.15)]),
+    ("lost a lot of weight", &[("weight", -0.7), ("hollow", 1.4), ("sag", 1.5), ("neck", 1.4)]),
+    ("full face", &[("weight", 0.45), ("hollow", 0.35), ("lines", 0.75), ("sag", 1.15)]),
 ];
 
 /// How a face has aged, as numbers. 0 is a young adult.
@@ -116,13 +126,21 @@ pub struct FaceAge {
     pub sun: f32,
     pub spots: f32,
     pub veins: f32,
+    /// Fat on the face and neck against the one it was made with: -1 gaunt,
+    /// 0 the same, 1 heavy.
+    pub weight: f32,
     pub sag: f32,
     pub hollow: f32,
     pub bone: f32,
     pub growth: f32,
     pub lips: f32,
     pub neck: f32,
+    /// Smaller pupils, yellower whites, and the pale ring round the iris.
+    pub eyes: f32,
+    pub teeth: f32,
     pub grey: f32,
+    /// [`crate::scalp_hair::HairLoss::line`]; hair also thins by itself.
+    pub hairloss: f32,
     /// How much of their life went into each expression; 0.5 is ordinary.
     pub smiles: f32,
     pub frowns: f32,
@@ -146,7 +164,78 @@ pub(crate) fn luck(seed: u32, k: u32) -> f32 {
     ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
 }
 
+/// How far a hairline has gone back. Two men in three lose some by 60; most
+/// of these keep what grows on top, thinner. Women hardly lose the line.
+fn hair_lost(years: f32, sex: f32, luck: f32) -> f32 {
+    let pace = ramp(28.0, 74.0, years).powf(1.1).min(1.3);
+    let man = pace * (0.12 + 1.15 * (luck - 0.2).max(0.0));
+    // A bare crown is a choice (`goes bald`), never an accident.
+    (man * ((sex - 0.35) / 0.4).clamp(0.0, 1.0) + 0.14 * pace * luck * (1.0 - sex)).min(0.7)
+}
+
+/// How full a face is at an age, against the same face at about 30. Round
+/// cheeks slim down in the twenties, most people put weight on from their
+/// thirties to their sixties, and old age takes it off again. `gains` and
+/// `loses`, 0 .. 1, are how much of each this person gets.
+fn weight_at(years: f32, gains: f32, loses: f32) -> f32 {
+    let ease = |a: f32, b: f32| {
+        let t = ((years - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let young = 0.45 * (1.0 - ease(17.0, 28.0));
+    // One in seven or so stays as slim as they were.
+    let middle = (1.3 * gains - 0.12).max(0.0) * ease(29.0, 56.0);
+    let late = (0.25 + 0.75 * loses) * ease(66.0, 92.0);
+    young + middle - late
+}
+
 impl FaceAge {
+    /// Adds the years to an eyeball that already has its own look.
+    pub fn dress_eye(&self, eye: &mut crate::face_space::EyeGlobe) {
+        let old = self.eyes.max(0.0);
+        if old <= 0.0 {
+            return;
+        }
+        // 0.1 mm of radius in ten years, in ordinary room light.
+        eye.pupil_radius *= 1.0 - 0.24 * old.min(1.6);
+        let l = &mut eye.look;
+        l.white_age = (l.white_age + 0.62 * old).min(1.0);
+        l.veins = (l.veins + 0.2 * old).min(1.0);
+        l.redness = (l.redness + 0.06 * old).min(1.0);
+        // Half of the people past sixty have the ring, nearly all past ninety.
+        let ring = 1.5 * old - 0.75 - 0.9 * luck(self.seed, 24);
+        l.arcus = (l.arcus + ring.clamp(0.0, 1.0)).min(1.0);
+    }
+
+    /// Someone's teeth with the years on them: darker, yellower, worn at the
+    /// edges, with more of the neck showing.
+    #[must_use]
+    pub fn teeth(&self, mut t: crate::person_looks::TeethLook) -> crate::person_looks::TeethLook {
+        let old = self.teeth.max(0.0);
+        if old > 0.0 {
+            t.white = (t.white - 0.55 * old).max(-1.0);
+            t.warm = (t.warm + 0.25 * old).min(1.0);
+            t.worn = (t.worn + 0.55 * old).min(1.0);
+            t.length = (t.length + 0.25 * old).min(1.0);
+            t.crooked = (t.crooked + 0.16 * old).min(1.0);
+            t.spacing = (t.spacing + 0.08 * old).min(1.0);
+        }
+        t
+    }
+
+    /// Hair gone and grown finer.
+    #[must_use]
+    pub fn hair_loss(&self) -> crate::scalp_hair::HairLoss {
+        let old = ramp(45.0, 90.0, self.years).min(1.0);
+        crate::scalp_hair::HairLoss { line: self.hairloss.max(0.0), thin: 0.28 * old, fine: old }
+    }
+
+    /// Body weight at this age, from the weight the person was made with.
+    #[must_use]
+    pub fn body_kg(&self, kg: f32) -> f32 {
+        kg * (1.0 + if self.weight > 0.0 { 0.19 } else { 0.14 } * self.weight)
+    }
+
     /// The ordinary course of ageing for this person. Two people of one age
     /// differ, by their seed.
     #[must_use]
@@ -169,12 +258,16 @@ impl FaceAge {
             sun,
             spots: pace(42.0, 78.0, 1.2, years) * (0.4 + 0.9 * luck(seed, 4)) * light,
             veins: pace(40.0, 80.0, 1.2, years) * (0.2 + 0.8 * luck(seed, 5)) * light,
-            sag: pace(36.0, 77.0, 1.15, years) * own(6),
-            hollow: pace(38.0, 78.0, 1.15, years) * own(7),
+            weight: weight_at(years, luck(seed, 19), luck(seed, 20)),
+            sag: pace(33.0, 73.0, 1.1, years) * own(6),
+            hollow: pace(38.0, 76.0, 1.15, years) * own(7),
             bone: pace(40.0, 78.0, 1.2, years) * own(8),
             growth: pace(30.0, 75.0, 1.0, years) * own(9),
             lips: pace(33.0, 74.0, 1.15, years) * own(10),
-            neck: pace(42.0, 77.0, 1.3, years) * own(11),
+            neck: pace(40.0, 74.0, 1.2, years) * own(11),
+            eyes: pace(30.0, 78.0, 1.0, years) * own(21),
+            teeth: pace(30.0, 78.0, 1.0, years) * own(22),
+            hairloss: hair_lost(years, sex, luck(seed, 23)),
             grey: (ramp(34.0, 80.0, years).powf(1.8) * (0.7 + 0.6 * luck(seed, 12))).min(1.0),
             smiles: habit(13),
             frowns: habit(14),
@@ -195,13 +288,17 @@ impl FaceAge {
             "sun" => &mut self.sun,
             "spots" => &mut self.spots,
             "veins" => &mut self.veins,
+            "weight" => &mut self.weight,
             "sag" => &mut self.sag,
             "hollow" => &mut self.hollow,
             "bone" => &mut self.bone,
             "growth" => &mut self.growth,
             "lips" => &mut self.lips,
             "neck" => &mut self.neck,
+            "eyes" => &mut self.eyes,
+            "teeth" => &mut self.teeth,
             "grey" => &mut self.grey,
+            "hairloss" => &mut self.hairloss,
             "smiles" => &mut self.smiles,
             "frowns" => &mut self.frowns,
             "raises" => &mut self.raises,
@@ -273,10 +370,27 @@ impl AgeControls {
     /// A preset of [`AGE_PRESETS`] for someone of this age.
     #[must_use]
     pub fn preset(name: &str, natural: &FaceAge) -> Option<Self> {
-        let (_, changes) = AGE_PRESETS.iter().find(|p| p.0 == name)?;
+        Self::mix(&[(name, 1.0)], natural)
+    }
+
+    /// Several ways to age at once, each with its strength, 0 none .. 1 full:
+    /// a bit of a life outdoors in somebody who gets round. `None` for a name
+    /// that is not in [`AGE_PRESETS`].
+    #[must_use]
+    pub fn mix(ways: &[(&str, f32)], natural: &FaceAge) -> Option<Self> {
+        let grown = ramp(28.0, 72.0, natural.years).min(1.0);
+        let mut parts: BTreeMap<&str, f32> = BTreeMap::new();
+        for (name, share) in ways {
+            let (_, changes) = AGE_PRESETS.iter().find(|p| p.0 == *name)?;
+            for (part, by) in *changes {
+                let v = natural.get(part)?;
+                let more = if matches!(*part, "weight" | "hairloss") { by * grown } else { v * (by - 1.0) };
+                *parts.entry(part).or_insert(v) += share * more;
+            }
+        }
         let mut out = Self::default();
-        for (part, times) in *changes {
-            out.set(part, natural.get(part)? * times);
+        for (part, v) in parts {
+            out.set(part, v);
         }
         Some(out)
     }
@@ -430,6 +544,51 @@ pub fn grow_old(person: &mut foreplay_people::Person, looks: &mut FaceParams, ye
     person.outfit.hair_color = hair.to_array();
     looks.hair_colour = hair;
     Ok(())
+}
+
+/// The body of a cast member at another age: the weight that comes and goes
+/// with their face, the muscle, belly, seat and shoulders of those years.
+/// A build of their own is that of the age they were made at.
+#[must_use]
+pub fn body_at(who: &crate::face_cast::CastMember, years: f32) -> foreplay_people::PersonRecipe {
+    let mut looks = who.params();
+    let controls = looks.aging.get_or_insert_default().clone();
+    let life = |looks: &FaceParams| {
+        let age = controls.for_face(looks);
+        foreplay_people::Life {
+            age_years: age.years,
+            fitness: 0.5,
+            // A body of factor e^(0.42 w) in mass.
+            weight: age.body_kg(1.0).ln() / 0.42,
+        }
+    };
+    let mut body = crate::face_cast::cast_body(who);
+    // The usual build is that of a thirty-year-old.
+    let own = looks.age_years;
+    if who.groom.build <= 0.0 {
+        looks.age_years = own.min(30.0);
+    }
+    let now = life(&looks);
+    looks.age_years = years.clamp(18.0, 95.0);
+    let then = life(&looks);
+    // Only what lies between the two ages.
+    body.life = Some(now);
+    body.set_life(then);
+    body.body_fat = body.body_fat.clamp(0.05, 0.55);
+    body
+}
+
+/// A cast member at another age, face and body, with the looks to draw them
+/// with. Pass poses through [`foreplay_people::Life::stoop`] of the person's
+/// own [`life`](foreplay_people::PersonRecipe::life).
+///
+/// # Errors
+/// If the person cannot be built.
+pub fn person_at(who: &crate::face_cast::CastMember, years: f32) -> Result<(foreplay_people::Person, FaceParams), Box<dyn std::error::Error>> {
+    let mut looks = who.params();
+    let mut person = crate::face_cast::cast_person_with(who, &body_at(who, years), who.groom.eyes)?;
+    grow_old(&mut person, &mut looks, years)?;
+    Ok((person, looks))
 }
 
 #[cfg(test)]

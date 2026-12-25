@@ -82,8 +82,54 @@ pub struct HairParams {
     pub strands: usize,
     /// Dark natural roots under dyed hair, 0 .. 1.
     pub dark_roots: f32,
+    /// Hair lost with the years.
+    pub loss: HairLoss,
     /// Seed for roots, clumps and frizz.
     pub seed: u32,
+}
+
+/// Hair lost with the years. The default is a full head.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HairLoss {
+    /// How far the hairline has gone back: 1 leaves deep corners over the
+    /// temples, 2 a wreath round the sides and back.
+    pub line: f32,
+    /// Share of hairs gone everywhere, 0 .. 1.
+    pub thin: f32,
+    /// How much finer the others are, 0 .. 1.
+    pub fine: f32,
+}
+
+impl HairLoss {
+    /// Where the scalp has no hair left at a mean-mesh point (cm), 0 .. 1.
+    /// Hair that only got thinner still darkens the skin under it.
+    #[must_use]
+    pub fn bare(&self, p: Vec3) -> f32 {
+        Self { thin: 0.0, ..*self }.at(p)
+    }
+
+    /// The share of hairs gone at a mean-mesh point (cm).
+    #[must_use]
+    pub fn at(&self, p: Vec3) -> f32 {
+        if self.line <= 0.0 {
+            return self.thin.clamp(0.0, 1.0);
+        }
+        let (above, front) = above_hairline(p);
+        let ax = p.x.abs();
+        // The corners go first, a tongue in the middle stays longest. No line
+        // is even: single hairs hold out in front of it.
+        let corner = (-((ax - 4.4) / 1.9).powi(2)).exp();
+        let ragged = 0.5 * value_noise(p * 0.9, 0x10c5) + 0.3 * value_noise(p * 2.7, 0x10c6);
+        let back = self.line * (0.9 + 2.3 * corner) + ragged * self.line.min(1.0);
+        let side = 1.0 - smooth01((p.y - 163.5) / 3.0);
+        let gone = front * (1.0 - side) * (1.0 - smooth01((above - back) / 1.8 + 0.5)) * smooth01(self.line / 0.15);
+        // Then the crown, and in the end the whole top.
+        let crown = (self.line - 0.7).max(0.0);
+        let d = (p - Vec3::new(0.0, 174.5, -4.5)).length() + ragged;
+        let crown = smooth01((1.5 + 7.0 * crown - d) / 3.0) * smooth01(crown / 0.35);
+        let top = smooth01((self.line - 1.2) / 0.6) * smooth01((p.y + ragged - 168.0) / 3.0);
+        (1.0 - (1.0 - gone) * (1.0 - 0.9 * crown) * (1.0 - 0.97 * top) * (1.0 - self.thin)).clamp(0.0, 1.0)
+    }
 }
 
 impl Default for HairParams {
@@ -95,6 +141,7 @@ impl Default for HairParams {
             part: 0.25,
             strands: 40_000,
             dark_roots: 0.0,
+            loss: HairLoss::default(),
             seed: 5,
         }
     }
@@ -461,6 +508,9 @@ impl ScalpHair {
             if plan.as_ref().is_some_and(|c| rand01(params.seed ^ 0x9E, si as u32) >= c.grows(rc)) {
                 continue;
             }
+            if params.loss != HairLoss::default() && rand01(params.seed ^ 0xA6E, si as u32) < params.loss.at(rc) {
+                continue;
+            }
             let (gp, gpts, grc, gid) = &guides[nearest(p, rc)];
             let off = p - *gp;
             let m = gpts.len();
@@ -529,8 +579,8 @@ impl ScalpHair {
             out.push(GrownStrand {
                 strand: HairStrand {
                     points: pts,
-                    root_width: style.width,
-                    tip_width: style.width * 0.3,
+                    root_width: style.width * (1.0 - 0.35 * params.loss.fine),
+                    tip_width: style.width * 0.3 * (1.0 - 0.35 * params.loss.fine),
                 },
                 colour,
                 dark_roots: params.dark_roots * (0.7 + 0.3 * rnd(21)),

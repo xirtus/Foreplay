@@ -282,7 +282,7 @@ pub fn people_face_styled(
     let pos: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
     let mut eyes = rig.eyes(&pos, v3(look_at));
     for eye in &mut eyes {
-        eye.look = params.eye_look;
+        params.dress_eye(eye);
     }
     let normals = vertex_normals(&pos, &rig.skin_faces);
     let mut hairs: Vec<HairStrand> = rig
@@ -787,6 +787,7 @@ pub fn people_hair_styled(person: &Person, skin: &[[f32; 3]], strands: usize, lo
         grey: 0.0,
         dark_roots: look.dark_roots,
         part: hair_part(person),
+        loss: look.hair_loss(),
         strands,
         seed: person.recipe.seed as u32,
     };

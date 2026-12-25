@@ -352,13 +352,13 @@ fn aged_colour(p: Vec3, r: &RegionSample, look: &SkinLook) -> (f32, f32) {
     let up = smoothstep(151.0, 156.0, p.y);
     // Blotches: melanin gathers in some places and leaves others.
     let blotch = fbm(p * 0.8 + Vec3::splat(4.0), 3, look.seed ^ 0x5a01) + 0.5 * fbm(p * 2.6, 2, look.seed ^ 0x5a02);
-    let mut mel = a.sun * (0.05 + 0.24 * blotch) * place;
+    let mut mel = (a.sun * (0.05 + 0.26 * blotch) + a.spots * (0.10 * blotch).max(0.0)) * place;
     let mut blood = a.sun * place * (0.05 + 0.16 * fbm(p * 1.1, 2, look.seed ^ 0x5a03).max(0.0) + 0.08 * r.cheeks);
     // Age spots: flat, brown, ragged, a few large ones among many small.
     let side = smoothstep(2.0, 5.5, p.x.abs());
     let open = place * up * (0.25 + 0.75 * side + 0.35 * r.forehead) * (1.0 - 0.7 * r.nose);
     let rag = p + Vec3::new(fbm(p * 5.0, 3, look.seed ^ 0x5a04), fbm(p * 5.0, 3, look.seed ^ 0x5a05), 0.0) * 0.13;
-    for (size, k, salt) in [(1.15, 0.5, 0x5a10_u32), (0.5, 0.75, 0x5a20)] {
+    for (size, k, salt) in [(1.9, 0.42, 0x5a0f_u32), (1.15, 0.5, 0x5a10), (0.5, 0.75, 0x5a20)] {
         let (d, id) = worley(rag / size, look.seed ^ salt);
         let there = smoothstep(1.0 - k * a.spots * open, 1.03 - 0.8 * k * a.spots * open, id);
         let wide = 0.10 + 0.17 * (id * 19.0).fract();

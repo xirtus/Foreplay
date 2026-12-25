@@ -834,7 +834,7 @@ mod tests {
 pub fn grown_eye(eye: &EyeGlobe, iris: IrisColour, seed: u32) -> std::sync::Arc<foreplay_eyes::Eye> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
-    type Key = (u8, u32, u32, u32, u32, [u32; 13], bool);
+    type Key = (u8, u32, u32, u32, u32, [u32; 14], bool);
     static CACHE: OnceLock<Mutex<HashMap<Key, Arc<foreplay_eyes::Eye>>>> = OnceLock::new();
     let mm = |m: f32| (m * 1000.0 * 64.0).round() as u32;
     // The two sides are the same eye unless they were given other colours.

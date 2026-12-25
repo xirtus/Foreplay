@@ -538,7 +538,7 @@ fn main() {
         }
         let scale = height / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
         age_head(&mut head, &mean_cm, &sp.faces, &r.eyes, scale, &mut params);
-        let mut mouth = MouthRig::new(&mean_cm);
+        let mut mouth = MouthRig::with_teeth(&mean_cm, &params.teeth_now());
         let mut working = FaceMuscles::default();
         if let Some(m) = &act {
             mouth = mouth.seated(&mean_cm, &head);

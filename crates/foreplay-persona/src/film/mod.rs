@@ -881,13 +881,15 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
         }
     }
     let mut mouth = Vec::new();
+    let teeth = s.params.teeth_now();
+    let (enamel, gums) = (teeth.enamel(), teeth.gums());
     for (t, m) in s.mouth.indices.iter().zip(&s.mouth.material) {
         let n = t.iter().map(|&i| s.mouth.normals[i as usize]).sum::<Vec3>().normalize_or(Vec3::Z);
         others.push(Tri(t.map(|i| s.mouth.positions[i as usize] - middle)));
         other_kind.push((What::Mouth, mouth.len() as u32));
         mouth.push((n, match m {
-            MouthMaterial::Enamel => Vec3::new(0.72, 0.66, 0.55),
-            MouthMaterial::Gum => Vec3::new(0.45, 0.15, 0.14),
+            MouthMaterial::Enamel => Vec3::new(0.72, 0.66, 0.55) * enamel,
+            MouthMaterial::Gum => Vec3::new(0.45, 0.15, 0.14) * gums,
             MouthMaterial::Tongue => Vec3::new(0.42, 0.16, 0.14),
             MouthMaterial::Cavity => Vec3::new(0.2, 0.05, 0.045),
         }));

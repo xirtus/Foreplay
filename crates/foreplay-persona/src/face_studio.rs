@@ -787,7 +787,7 @@ impl FaceStudio {
         let Resolved { shift, mut params } = draft.resolve();
         let mut controls = shift.controls.clone();
         controls.add_from(&draft.controls, 1.0);
-        let teeth = params.teeth.shape_only();
+        let teeth = params.teeth_now().shape_only();
         if teeth != self.teeth {
             self.mouth = MouthRig::with_teeth(&self.mean_cm, &teeth);
             self.teeth = teeth;

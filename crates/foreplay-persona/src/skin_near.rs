@@ -41,6 +41,7 @@ pub fn skin_near(person: &Person, looks: &FaceParams, mesh: &PersonMesh) -> Opti
     let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
     let k = light(plain) / light(skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone).to_array());
     let shadow = hair_shadow(person);
+    let loss = looks.hair_loss();
     let fingers = fingers(person, mesh);
     Some(
         mesh.colors
@@ -55,7 +56,7 @@ pub fn skin_near(person: &Person, looks: &FaceParams, mesh: &PersonMesh) -> Opti
                 let r = RegionSample { lips: f.lips[v], lids: f.lids[v], nose: f.nose[v], cheeks: f.cheeks[v], forehead: f.forehead[v], beard: f.beard[v], ears: f.ears[v], face: f.face[v] };
                 let a = (skin_albedo(at, &r, &tone) * k).to_array();
                 let colour = if part == Region::Hair {
-                    let w = 0.85 * shadow(at);
+                    let w = 0.85 * shadow(at) * (1.0 - loss.bare(at));
                     [0, 1, 2].map(|k| a[k] * (1.0 - w) + person.outfit.hair_color[k] * w)
                 } else if part == Region::Skin {
                     // Blood shows at the knuckles and the finger tips.

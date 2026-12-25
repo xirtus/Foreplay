@@ -104,6 +104,8 @@ pub struct EyeLook {
     pub veins: f32,
     /// Bluish young white to yellowed old white.
     pub white_age: f32,
+    /// Pale ring at the edge of the iris, 0 .. 1.
+    pub arcus: f32,
 }
 
 impl EyeLook {
@@ -156,6 +158,7 @@ impl EyeLook {
         i.crypts = some(i.crypts, self.wells, 26.0);
         i.furrows = some(i.furrows, self.rings, 7.0);
         i.freckles = some(i.freckles, self.spots, 12.0);
+        i.arcus = self.arcus.clamp(0.0, 1.0);
         i.root_ring = (i.root_ring + self.rim * if self.rim < 0.0 { i.root_ring } else { 1.0 })
             .clamp(0.0, 2.0);
         let s = &mut r.sclera;
@@ -167,7 +170,7 @@ impl EyeLook {
     }
 
     /// For looking up eyes already grown.
-    pub(crate) fn key(&self) -> [u32; 13] {
+    pub(crate) fn key(&self) -> [u32; 14] {
         let c = |p: Option<&EyeColour>| {
             p.and_then(|p| EYE_COLOURS.iter().position(|e| e == p))
                 .map_or(0, |k| k as u32 + 1)
@@ -187,6 +190,7 @@ impl EyeLook {
             n(self.redness),
             n(self.veins),
             n(self.white_age),
+            n(self.arcus),
         ]
     }
 }
@@ -350,6 +354,7 @@ pub static LOOK_DIALS: &[LookDial] = dials! {
     "eye_wells" "Wells" Iris [-1.0, 1.0] "none" "many" eye_look.wells;
     "eye_rings" "Folds" Iris [-1.0, 1.0] "none" "many" eye_look.rings;
     "eye_spots" "Iris freckles" Iris [-1.0, 1.0] "none" "many" eye_look.spots;
+    "eye_arcus" "Pale ring of age" Iris [0.0, 1.0] "none" "strong" eye_look.arcus;
     "white_redness" "Redness" EyeWhites [-1.0, 1.0] "rested" "tired" eye_look.redness;
     "white_veins" "Fine veins" EyeWhites [-1.0, 1.0] "none" "many" eye_look.veins;
     "white_age" "White" EyeWhites [-1.0, 1.0] "bluish" "yellowed" eye_look.white_age;

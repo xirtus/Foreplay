@@ -499,6 +499,7 @@ impl EyeRecipe {
             Hue::Cells(c) => (Pigment::new(2.0, 1.0), Pigment::new(2.0, 1.0), Some(c)),
         };
         let iris = IrisRecipe {
+            arcus: 0.0,
             inner,
             outer,
             cells,
