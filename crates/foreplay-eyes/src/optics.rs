@@ -77,8 +77,10 @@ pub struct EyeSurface {
     /// How much the iris itself mirrors: the crystals in the eye of a fish.
     pub iris_sheen: f32,
     /// How much of its light the iris mirrors as polished foil does, in place
-    /// of scattering it. Such an eye shows its lens in the pupil as well.
+    /// of scattering it.
     pub iris_mirror: f32,
+    /// Whether the ball of the lens is seen in the pupil, as in a squid.
+    pub lens: bool,
     /// How far the pupil lies from the middle, to the nose and up, in shares of
     /// the radius of the iris. Its root stays where it is.
     pub iris_aside: [f32; 2],
@@ -100,6 +102,7 @@ impl Default for EyeSurface {
             halo: Vec3::ONE,
             iris_sheen: 0.0,
             iris_mirror: 0.0,
+            lens: false,
             iris_aside: [0.0, 0.0],
             catchlight: None,
         }

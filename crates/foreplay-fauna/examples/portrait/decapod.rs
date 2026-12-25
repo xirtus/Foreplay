@@ -719,11 +719,7 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot<'_>, (w, h): (usize, usi
         .collect();
     let sky = |d: Vec3| {
         if !lamps.is_empty() {
-            let water = vec3(0.020, 0.026, 0.040) * (1.2 + d.y);
-            return lamps.iter().fold(water, |sum, (way, wide, power)| {
-                let off = way.dot(d).clamp(-1.0, 1.0).acos() / wide;
-                sum + vec3(0.92, 0.98, 1.10) * *power * smooth(1.15, 0.75, off)
-            });
+            return vec3(0.020, 0.026, 0.040) * (1.2 + d.y);
         }
         if day {
             let cloud = soft_noise(vec2(d.x, d.y) * 1.7);
@@ -842,6 +838,10 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot<'_>, (w, h): (usize, usi
     };
     let sun = (to_sun.normalize(), sun.1, sun.2);
     let mut scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    scene.lamps = lamps
+        .iter()
+        .map(|(way, wide, power)| (*way, (0.95 * wide).cos(), vec3(0.92, 0.98, 1.10) * *power))
+        .collect();
     scene.under = home != Home::Shore && (!bare || !lamps.is_empty());
     let lens = Lens {
         eye,
