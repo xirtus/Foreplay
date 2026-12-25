@@ -15,6 +15,8 @@ let mesh = hero.mesh(&skin);                             // positions, normals, 
 Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -- OUT_DIR 10 7`
 (CPU only: a crowd idle and walking, and two faces through all expressions).
 
+A window to pick, mix and shape a whole person: [persona-tool.md](persona-tool.md).
+
 ## Body builds
 `cargo run --release -p foreplay-persona --example persona_body_sheet -- OUT_DIR a:build=Statue b:sex=0,waist=-2,hips=1`
 
@@ -28,6 +30,7 @@ Everyone has a natural [resting face](face-controls.md#at-rest) and blinks and l
 Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).
 Photoreal pictures of any head, and faces with ideal proportions: [photographs.md](photographs.md).
+Older faces, with wrinkles grown from their own muscles: [aging.md](aging.md).
 
 ## Under the skin
 `BodyScan::builtin().fit(..)` puts real bones, muscles and organs inside any person: [inner-body.md](inner-body.md).

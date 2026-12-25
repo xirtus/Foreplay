@@ -5,8 +5,8 @@ use super::hide::Hide;
 use super::{Fin, Plan, Seat, Teeth};
 use crate::coat::smooth;
 use crate::flesh::Body;
-use crate::lids::Eyeball;
 use crate::garibaldi::{along, hash, trail};
+use crate::lids::Eyeball;
 use crate::swim::{Swimmer, spine_held};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -692,7 +692,12 @@ impl Plan {
     #[must_use]
     pub fn swimmer(&self, at: Vec3, yaw: f32, time: f32) -> Swimmer {
         let rest = self.bones().into_iter().map(|p| p * 0.001).collect();
-        Swimmer::new(self.stroke, rest, at, yaw, time)
+        // In lengths from the snout to the end of the tail fin.
+        let tip = self.fins.iter().filter(|f| f.seat == Seat::Tail);
+        let tip = tip.flat_map(|f| f.rim).map(|p| p[0]).fold(1.0, f32::max);
+        let spine = JOINTS.map(|x| x / tip);
+        let long = self.long * 0.001 * tip;
+        Swimmer::new(self.stroke, rest, at, yaw, time).by(super::ways::of(self), long, &spine)
     }
 }
 

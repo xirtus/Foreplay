@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Mat3, Vec2, Vec3};
 use foreplay_eyes::{Eye, EyeLight, Surroundings};
 
 use crate::EyeGlobe;
@@ -140,6 +140,9 @@ fn smooth(x: f32) -> f32 {
 const F0: f32 = 0.028;
 /// Depth of pores and fine lines against the game renderer's.
 const RELIEF: f32 = 2.2;
+/// Wrinkles against their measured depth: light that wanders under the skin
+/// fills them in more here than it does in people.
+const FOLD: f32 = 1.45;
 /// Share of the broad and the tight shine of skin, and the tight one's
 /// roughness against the broad one's.
 const SHINE: [(f32, f32); 2] = [(0.75, 1.0), (0.25, 0.55)];
@@ -313,6 +316,9 @@ struct World<'a> {
     eyes: Vec<(EyeGlobe, std::sync::Arc<Eye>)>,
     look: SkinLook,
     marks: FaceLandmarks,
+    creases: Option<&'a crate::aging::Creases>,
+    /// From the rest pose to the head as it stands.
+    turn: Mat3,
     top: Vec3,
     scalp: Vec3,
     lights: Vec<(Softbox, Vec3, Vec3, Vec3, f32)>,
@@ -455,6 +461,11 @@ impl World<'_> {
     fn skin_colour(&self, c: &Corner) -> Vec3 {
         let at = if c.head > 0.99 { c.rest } else { c.p * 100.0 };
         let mut a = skin_albedo(at, &c.region(), &self.look);
+        if let (Some(k), true) = (self.creases, c.head > 0.99) {
+            // Blood shows more in the floor of a fold, and less light gets out.
+            let deep = (-k.relief(c.rest, self.turn.transpose() * c.n).0).clamp(0.0, 1.0);
+            a *= Vec3::ONE.lerp(Vec3::new(0.62, 0.46, 0.40), 0.55 * deep);
+        }
         if self.look.freckles > 0.0 {
             // The game washes freckles out a little; this light does not.
             let clear = SkinLook { freckles: 0.0, ..self.look };
@@ -574,7 +585,7 @@ impl World<'_> {
                         let fine = detail_normal(n, c.rest, x, y, &c.region(), &self.look, &self.marks);
                         // Drawn for the game's flatter light: here pores need
                         // their true depth.
-                        (n + (fine - n * fine.dot(n)) * RELIEF).normalize_or(n)
+                        (n + (fine - n * fine.dot(n)) * RELIEF - self.fold(c, n)).normalize_or(n)
                     };
                     let nd = fine(&c, n);
                     // Oil evens out the finest relief.
@@ -613,7 +624,7 @@ impl World<'_> {
                     let c = self.corner(&out);
                     let ng = self.facing(out.id);
                     // Relief shows less in light that comes from within.
-                    let n = c.n.lerp(fine(&c, c.n), 0.7).normalize_or(c.n);
+                    let n = c.n.lerp(fine(&c, c.n), if self.creases.is_some() { 0.85 } else { 0.7 }).normalize_or(c.n);
                     let Some((next, odds)) = matte(q, n, ng, left, &mut sum, dice) else { return sum };
                     (r, way.odds) = (next, odds);
                 }
@@ -626,7 +637,11 @@ impl World<'_> {
                     let h0 = stitches(c.rest);
                     let bump = |d: Vec3| (at(d) - h0) * 0.1 / e;
                     let n = (c.n - x * bump(x) - y * bump(y)).normalize_or(c.n);
-                    left *= self.top * (0.55 + 2.0 * h0).min(1.0);
+                    // Light off a neon top would tint the chin like a beard
+                    // shadow; photographers hold a white card there.
+                    let grey = Vec3::splat(self.top.dot(Vec3::new(0.21, 0.72, 0.07)));
+                    let top = if step == 0 { self.top } else { self.top.lerp(grey, 0.8) };
+                    left *= top * (0.55 + 2.0 * h0).min(1.0);
                     let Some((next, odds)) = matte(p, n, c.n, left, &mut sum, dice) else { return sum };
                     (r, way.odds) = (next, odds);
                 }
@@ -811,7 +826,7 @@ fn down(corners: &[Corner], tris: &[[u32; 3]], per_cm2: f32, seed: u32, out: &mu
 }
 
 /// Subtracts the head's middle so that small numbers stay exact.
-fn world<'a>(s: &Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut: f32) -> World<'a> {
+fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut: f32) -> World<'a> {
     let mut corners: Vec<Corner> = (0..s.pos.len())
         .map(|i| {
             let head = i < s.face_n;
@@ -835,6 +850,13 @@ fn world<'a>(s: &Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut: f
     let mut tris: Vec<[u32; 3]> = s.tris.iter().copied().filter(|t| t.iter().any(|&i| s.pos[i as usize].y > cut)).collect();
     for _ in 0..2 {
         tris = split(&mut corners, &tris);
+    }
+    if let Some(creases) = &s.creases {
+        // Wrinkles are part of the shape, so light falls into them. The normals
+        // stay those of the smooth face; see `World::fold`.
+        for c in corners.iter_mut().filter(|c| c.head > 0.99) {
+            c.p += c.n * creases.relief(c.rest, s.turn.transpose() * c.n).0 * 0.001 * FOLD;
+        }
     }
     let tri = |t: &[u32; 3]| Tri(t.map(|i| corners[i as usize].p));
     let skin = Bvh::new(&tris.iter().map(tri).collect::<Vec<_>>());
@@ -957,6 +979,8 @@ fn world<'a>(s: &Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut: f
         eyes,
         look: s.look(),
         marks: FaceLandmarks::default(),
+        creases: s.creases.as_ref(),
+        turn: s.turn,
         top: s.top.unwrap_or(Vec3::splat(0.5)),
         scalp: (s.params.hair_colour * 0.5).lerp(Vec3::new(0.06, 0.042, 0.034), 0.6),
         lights,
@@ -967,6 +991,12 @@ fn world<'a>(s: &Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut: f
 }
 
 impl World<'_> {
+    /// Slope of the wrinkles at a corner of the smooth skin.
+    fn fold(&self, c: &Corner, n: Vec3) -> Vec3 {
+        // mm per cm.
+        self.creases.map_or(Vec3::ZERO, |k| self.turn * k.relief(c.rest, self.turn.transpose() * n).1 * 0.1 * FOLD)
+    }
+
     fn shoot(&self, w: usize, h: usize, focus: f32) -> Vec<Vec3> {
         let next = AtomicUsize::new(0);
         let cam = &self.camera;

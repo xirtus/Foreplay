@@ -182,6 +182,14 @@ pub struct FaceParams {
     pub eye_shape: crate::lid_shape::EyeShape,
     /// Dark natural roots under dyed hair, 0 .. 1.
     pub dark_roots: f32,
+    /// Dye over grey hairs, 0 grown .. 1 fresh.
+    pub hair_dye: f32,
+    /// Changes to the irises and whites.
+    pub eye_look: crate::person_looks::EyeLook,
+    /// Teeth and gums.
+    pub teeth: crate::person_looks::TeethLook,
+    /// How the years show. `None` draws the plain lines of `age_years` only.
+    pub aging: Option<crate::aging::AgeControls>,
 }
 
 impl Default for FaceParams {
@@ -217,6 +225,10 @@ impl Default for FaceParams {
             eye_shape: crate::lid_shape::EyeShape::default(),
             natural_lashes: false,
             dark_roots: 0.0,
+            hair_dye: 0.0,
+            eye_look: Default::default(),
+            teeth: Default::default(),
+            aging: None,
         }
     }
 }
@@ -278,6 +290,8 @@ pub struct EyeGlobe {
     pub upper_margin: Vec<Vec3>,
     /// Lower lid margin polyline.
     pub lower_margin: Vec<Vec3>,
+    /// Changes to the iris and white.
+    pub look: crate::person_looks::EyeLook,
 }
 
 /// A hair strand (lash or brow) as a polyline in metres.
@@ -1612,6 +1626,7 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
         indices: idx,
         upper_margin: open.upper.iter().map(|&i| positions[i as usize]).collect(),
         lower_margin: open.lower.iter().map(|&i| positions[i as usize]).collect(),
+        look: Default::default(),
     }
 }
 

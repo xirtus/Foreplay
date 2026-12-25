@@ -23,6 +23,8 @@
 //! Where a paper's landmark is not one of our points (chin, jaw corner,
 //! tilt), the scans' average is moved by the difference the paper found.
 
+use std::sync::OnceLock;
+
 use bevy_math::Vec3;
 use foreplay_people::ScanFaces;
 use foreplay_people::basis::Basis;
@@ -103,42 +105,64 @@ impl FaceSizes {
     }
 }
 
-/// The likeliest real face near `start` with these sizes and equal sides.
-///
-/// `start` and the answer are numbers for [`ScanFaces`]. Sizes are met to a
-/// fraction of a millimetre unless they contradict each other.
-#[must_use]
-pub fn ideal_face(start: &[f32], sizes: &FaceSizes) -> [f32; IDENTITY] {
-    let (b, scan) = (Basis::builtin(), ScanFaces::builtin());
-    let mean_cm: Vec<Vec3> = b.base.iter().map(|&p| Vec3::from(p) * 100.0).collect();
-    // Only the named points are needed: where they are, and what each number
-    // of a face does to them.
-    let index: Vec<Vec3> = (0..mean_cm.len()).map(|i| Vec3::splat(i as f32)).collect();
-    let points: Vec<(&str, [usize; 2])> = handles()
-        .map(|n| (n, [Side::Left, Side::Right].map(|s| handle_position(n, s, &mean_cm, &index).expect("a point").x as usize)))
-        .collect();
-    let used: Vec<usize> = points.iter().flat_map(|p| p.1).collect();
-    let pick = |v: &[[f32; 3]]| used.iter().map(|&i| Vec3::from(v[i])).collect::<Vec<_>>();
-    let mut zero = b.base.clone();
-    scan.add_into(&mut zero, &[0.0; IDENTITY], 1.0);
-    let zero = pick(&zero);
-    let modes: Vec<Vec<Vec3>> = (0..IDENTITY)
-        .map(|k| {
-            let mut one = [0.0; IDENTITY];
-            one[k] = 1.0;
-            let mut v = vec![[0.0; 3]; b.base.len()];
-            scan.identity.add_into(&mut v, &one, 1.0);
-            pick(&v)
-        })
-        .collect();
-    let measure = |p: &[Vec3]| {
-        let mut out = FaceSizes::from_points(|name, side| {
-            let k = points.iter().position(|q| q.0 == name).expect("a point");
+/// The named points of a face: where they are when every number is 0, and what
+/// each number does to them.
+struct Points {
+    /// Their names; the lists below have the left and the right one of each.
+    named: Vec<&'static str>,
+    zero: Vec<Vec3>,
+    modes: Vec<Vec<Vec3>>,
+}
+
+impl Points {
+    fn get() -> &'static Self {
+        static P: OnceLock<Points> = OnceLock::new();
+        P.get_or_init(Self::new)
+    }
+
+    fn new() -> Self {
+        let (b, scan) = (Basis::builtin(), ScanFaces::builtin());
+        let mean_cm: Vec<Vec3> = b.base.iter().map(|&p| Vec3::from(p) * 100.0).collect();
+        let index: Vec<Vec3> = (0..mean_cm.len()).map(|i| Vec3::splat(i as f32)).collect();
+        let named: Vec<&str> = handles().collect();
+        let used: Vec<usize> = named
+            .iter()
+            .flat_map(|n| [Side::Left, Side::Right].map(|s| handle_position(n, s, &mean_cm, &index).expect("a point").x as usize))
+            .collect();
+        let pick = |v: &[[f32; 3]]| used.iter().map(|&i| Vec3::from(v[i])).collect::<Vec<_>>();
+        let mut zero = b.base.clone();
+        scan.add_into(&mut zero, &[0.0; IDENTITY], 1.0);
+        let modes = (0..IDENTITY)
+            .map(|k| {
+                let mut one = [0.0; IDENTITY];
+                one[k] = 1.0;
+                let mut v = vec![[0.0; 3]; b.base.len()];
+                scan.identity.add_into(&mut v, &one, 1.0);
+                pick(&v)
+            })
+            .collect();
+        Self { named, zero: pick(&zero), modes }
+    }
+
+    fn at(&self, face: &[f32]) -> Vec<Vec3> {
+        let mut at = self.zero.clone();
+        for (m, w) in self.modes.iter().zip(face) {
+            at.iter_mut().zip(m).for_each(|(p, d)| *p += *w * *d);
+        }
+        at
+    }
+
+    fn sizes(&self, p: &[Vec3]) -> FaceSizes {
+        FaceSizes::from_points(|name, side| {
+            let k = self.named.iter().position(|n| *n == name).expect("a point");
             p[2 * k + usize::from(side == Side::Right)]
         })
-        .0
-        .to_vec();
-        for (k, (name, _)) in points.iter().enumerate() {
+    }
+
+    /// The sizes, then, with `even`, how far apart the two sides are.
+    fn measure(&self, p: &[Vec3], even: bool) -> Vec<f32> {
+        let mut out = self.sizes(p).0.to_vec();
+        for (k, name) in self.named.iter().enumerate().filter(|_| even) {
             let (l, r) = (p[2 * k] * 1000.0, p[2 * k + 1] * 1000.0);
             if on_midline(name) {
                 out.push(l.x);
@@ -147,24 +171,55 @@ pub fn ideal_face(start: &[f32], sizes: &FaceSizes) -> [f32; IDENTITY] {
             }
         }
         out
-    };
+    }
+}
+
+/// The likeliest real face near `start` with these sizes and equal sides.
+///
+/// `start` and the answer are numbers for [`ScanFaces`]. Sizes are met to a
+/// fraction of a millimetre unless they contradict each other.
+#[must_use]
+pub fn ideal_face(start: &[f32], sizes: &FaceSizes) -> [f32; IDENTITY] {
+    nearest(start, sizes, true)
+}
+
+/// The face `start` with one of its sizes ([`SIZE_NAMES`]) changed by `more`
+/// millimetres (degrees for the tilt). The other sizes stay, and the rest of
+/// the face moves only as far as it must to join up. Takes a few milliseconds.
+///
+/// # Panics
+/// If there is no size number `size`.
+#[must_use]
+pub fn resize(start: &[f32], size: usize, more: f32) -> [f32; IDENTITY] {
+    let mut sizes = sizes_of(start);
+    sizes.0[size] += more;
+    nearest(start, &sizes, false)
+}
+
+/// The sizes of a face given by its [`ScanFaces`] numbers.
+#[must_use]
+pub fn sizes_of(face: &[f32]) -> FaceSizes {
+    let points = Points::get();
+    points.sizes(&points.at(face))
+}
+
+fn nearest(start: &[f32], sizes: &FaceSizes, even: bool) -> [f32; IDENTITY] {
+    let (points, scan) = (Points::get(), ScanFaces::builtin());
     let start: [f32; IDENTITY] = std::array::from_fn(|k| start.get(k).copied().unwrap_or(0.0));
     let mut c = start;
     for _ in 0..5 {
-        let mut at = zero.clone();
-        for (m, w) in modes.iter().zip(c) {
-            at.iter_mut().zip(m).for_each(|(p, d)| *p += w * *d);
-        }
-        let now = measure(&at);
+        let at = points.at(&c);
+        let now = points.measure(&at, even);
         let rows = now.len();
         // How each size answers to each number, in steps of real variety.
-        let slope: Vec<Vec<f32>> = modes
+        let slope: Vec<Vec<f32>> = points
+            .modes
             .iter()
             .zip(&scan.spread)
             .map(|(m, s)| {
                 let e = 0.05 * s.max(1e-4);
                 let moved: Vec<Vec3> = at.iter().zip(m).map(|(p, d)| *p + e * *d).collect();
-                measure(&moved).iter().zip(&now).map(|(a, b)| (a - b) / 0.05).collect()
+                points.measure(&moved, even).iter().zip(&now).map(|(a, b)| (a - b) / 0.05).collect()
             })
             .collect();
         let mut a = vec![vec![0.0f64; rows + 1]; rows];
@@ -240,6 +295,19 @@ mod tests {
                 for k in 0..SIZES {
                     assert!((got.0[k] - sizes.0[k]).abs() < 0.8, "{}: {} for {}", SIZE_NAMES[k], got.0[k], sizes.0[k]);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn one_size_changes_and_the_others_stay() {
+        let start = ScanFaces::builtin().random(4, 1.0, 0.8);
+        let was = sizes_of(&start);
+        for (size, more) in [(2, 5.0), (3, -4.0), (7, 6.0), (15, 4.0)] {
+            let got = sizes_of(&resize(&start, size, more));
+            for k in 0..SIZES {
+                let want = was.0[k] + if k == size { more } else { 0.0 };
+                assert!((got.0[k] - want).abs() < 0.8, "{} for {}: {} not {want}", SIZE_NAMES[k], SIZE_NAMES[size], got.0[k]);
             }
         }
     }

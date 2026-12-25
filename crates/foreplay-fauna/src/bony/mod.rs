@@ -20,6 +20,7 @@ pub mod rare;
 pub mod reef;
 pub mod trout;
 pub mod tuna;
+mod ways;
 pub mod west;
 
 pub use body::{Finlet, Near, Rod};
