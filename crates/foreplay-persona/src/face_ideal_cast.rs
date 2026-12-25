@@ -605,23 +605,23 @@ static HEADS: [ScanForm; 100] = [
     // Ximena
     ScanForm {
         scan: [
-            0.78, 0.08, 0.43, 0.10, -0.01, -0.39, -0.25, 0.52, -1.40, -0.40, 0.58, -1.43,
-            0.25, -0.46, -0.75, -0.25, 0.24, 2.04, -1.27, 0.36, -0.19, 1.17, -0.46, -0.19,
-            0.90, 0.60, -0.05, -0.11, 1.51, -0.12, -0.48, -0.53, -0.08, 0.18, 0.29, 1.44,
-            0.86, -0.80, -1.11, 1.17, -0.39, 1.24, 0.08, 0.03, -0.39, 1.59, -0.37, 0.20,
-            -0.01, -0.36, -0.93, -0.99, -0.03, -0.20, -0.81, -1.07, -0.24, 1.28, -0.40, -0.11,
-            -0.14, -1.66, 1.52, 1.43, 1.72, 1.42, -0.73, -0.75, -2.10, -1.22, -1.10, 1.40,
-            0.02, -1.87, 0.26, -1.02, -0.84, 2.76, 0.35, 1.34, -0.68, 0.11, -0.46, -0.21,
-            0.02, -0.99, -0.61, 1.76, -0.02, 0.89, -0.75, 2.13, -0.65, -0.52, 0.44, 0.78,
-            -0.42, 0.96, -1.46, -0.98, -0.04, 1.50, -0.31, -0.68, 0.91, 0.66, -0.54, 0.56,
-            1.40, -2.32, 1.87, 1.00, -0.80, -2.37, -0.45, -0.28, -0.44, 0.46, 1.79, 0.64,
-            0.32, -0.02, 0.58, -1.72, -1.32, -0.62, 0.83, 1.03, -0.11, -0.02, -2.03, 0.60,
-            2.52, 1.01, 0.01, 1.03, 0.63, 1.96, -1.83, 2.08, 0.64, 0.47, 0.27, 0.86,
-            0.02, 1.03, 1.52, -0.56, 0.04, 0.78, 0.62, 1.72, 1.68, 0.50, 1.58, -0.99,
-            -0.01, 0.69, -0.50, 1.14, 0.56, 0.68, 0.79, 1.04, 2.31, 0.55, 0.97, -1.24,
-            0.26, -0.45,
+            1.14, -0.02, 0.45, -0.06, -0.37, -0.28, -0.07, 0.20, -0.90, -0.34, 0.52, -1.37,
+            0.35, -0.80, -0.63, -0.65, 0.44, 1.65, -1.14, 0.42, 0.13, 0.64, -0.36, -0.42,
+            1.15, 0.34, 0.12, -0.11, 1.26, 0.04, -0.44, -0.31, -0.09, 0.31, 0.42, 0.88,
+            0.39, -0.57, -1.11, 1.33, -0.28, 0.70, 0.16, -0.05, -0.27, 1.33, -0.02, 0.11,
+            -0.10, -0.29, -0.60, -0.98, 0.02, -0.26, -0.58, -0.81, 0.28, 0.92, -0.09, 0.11,
+            -0.22, -0.80, 1.45, 1.09, 1.77, 1.69, -0.62, -0.86, -1.56, -1.02, -1.22, 1.16,
+            0.48, -1.46, 0.24, -1.48, -0.86, 2.47, 0.31, 0.72, -1.07, -0.01, -0.37, -0.10,
+            -0.08, -0.96, -0.48, 1.78, 0.11, 0.97, -0.55, 1.30, -0.52, -0.40, 0.24, 0.92,
+            -0.03, 1.37, -1.66, -0.84, 0.16, 1.02, -0.20, -0.26, 0.61, 0.84, -0.79, 0.91,
+            1.03, -1.32, 1.74, 0.88, -0.34, -1.67, 0.11, -0.09, -0.42, 1.18, 1.07, 0.88,
+            -0.20, -0.39, 0.57, -1.48, -1.20, -0.63, 1.11, 0.54, 0.04, 0.11, -1.86, 0.53,
+            2.52, 0.47, -0.18, 0.64, 0.70, 1.78, -1.55, 2.41, -0.50, 0.35, 0.75, 0.65,
+            0.51, 1.35, 1.18, -0.37, 0.98, 0.89, 1.32, 2.00, 1.55, -0.27, 1.63, -0.64,
+            0.08, 1.16, -0.66, 0.58, 0.37, 0.46, 0.71, 0.77, 1.69, 0.50, 0.69, -0.76,
+            -0.26, -0.30,
         ],
-        sliders: &[("ear_free", 1.0), ("neck_width", -0.10), ("cheekbone_width", 1.00), ("brow_ridge", 0.40), ("nose_bridge", 0.60), ("eye_open", 0.35), ("brow_height", 0.35)],
+        sliders: &[("ear_free", 1.0), ("neck_width", -0.10), ("cheekbone_width", 1.00), ("brow_ridge", -0.50), ("nose_bridge", 0.60), ("eye_open", 0.35), ("brow_height", 0.50), ("jaw_width", -0.30), ("jaw_corner", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.30)],
     },
     // Emeka
     ScanForm {
@@ -875,7 +875,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 0.15), ("jaw_angle", 1.04), ("jaw_width", 0.52), ("eye_bag", 0.94), ("smile_fold", 0.57), ("cheek_apple", 1.43), ("eye_open", 0.35), ("brow_height", 0.29)],
     },
-    // Leila
+    // Samira
     ScanForm {
         scan: [
             0.28, 2.04, -2.13, 0.68, -0.34, 0.81, -0.95, -0.90, 0.99, -0.17, -0.35, -0.62,
@@ -938,7 +938,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 1.06), ("lip_ledge", 0.68), ("upper_lip_out", 0.59), ("lower_lip_out", 0.59), ("face_length", 0.65), ("eye_open", 0.35), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.70), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
-    // Bruno
+    // Ruben
     ScanForm {
         scan: [
             -0.22, -1.19, -0.50, -0.49, 0.67, -1.38, 0.64, 0.69, 0.70, 0.58, 0.41, 0.89,
@@ -1169,7 +1169,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 0.08), ("eye_size", 0.86), ("eye_open", 0.35), ("eye_corner_lift", 0.99), ("cheekbone_height", 1.03), ("brow_height", 0.34), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
-    // Astrid
+    // Solveig
     ScanForm {
         scan: [
             0.84, -0.67, -0.41, 0.10, 0.30, -0.94, 1.49, -0.85, -0.46, -0.84, 0.74, -0.76,
@@ -1631,7 +1631,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 1.10), ("eye_corner_lift", -0.85), ("lip_ledge", 0.83), ("upper_lip_out", 0.73), ("lower_lip_out", 0.73), ("chin_projection", 0.99), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.35), ("brow_height", 0.56)],
     },
-    // Greta
+    // Walburga
     ScanForm {
         scan: [
             0.25, 0.51, 0.40, 1.59, 0.29, 0.85, -0.09, 0.14, -0.74, 0.20, -0.64, -0.02,
@@ -1673,7 +1673,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 0.08), ("cheekbone_width", 1.03), ("cheek_low", -0.95), ("eye_corner_lift", -0.82), ("temple", -1.06), ("cheek_mid", -0.63), ("eye_open", 0.27), ("brow_height", 0.34)],
     },
-    // Isolde
+    // Rosalind
     ScanForm {
         scan: [
             0.68, 0.14, -0.91, -0.93, -1.21, -1.30, -0.59, -0.80, -1.57, 0.27, 0.34, 1.10,
@@ -2893,7 +2893,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             freckles: 0.00,
             lids: 0.27,
             age: 33.0,
-            brow_shape: brows(1.25, 0.07, 0.20, 1.30, 1.05),
+            brow_shape: brows(1.25, 0.12, 0.20, 0.80, 0.75),
             eye_shade: 0.15,
             bare: 0.8,
             eyes: EyeShape::Round,
@@ -3239,7 +3239,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Leila",
+        name: "Samira",
         man: false,
         base: 0,
         shape: Shape::Scan(&HEADS[41]),
@@ -3262,7 +3262,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 35.0,
-            tall: 1.70,
+            tall: 1.53,
             ..BARE
         },
     },
@@ -3323,7 +3323,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Bruno",
+        name: "Ruben",
         man: true,
         base: 1,
         shape: Shape::Scan(&HEADS[44]),
@@ -3346,7 +3346,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 17.7,
-            tall: 1.78,
+            tall: 1.74,
             ..BARE_MAN
         },
     },
@@ -3631,7 +3631,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Astrid",
+        name: "Solveig",
         man: false,
         base: 0,
         shape: Shape::Scan(&HEADS[55]),
@@ -3654,7 +3654,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 23.9,
-            tall: 1.57,
+            tall: 1.63,
             ..BARE
         },
     },
@@ -4247,7 +4247,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Greta",
+        name: "Walburga",
         man: false,
         base: 0,
         shape: Shape::Scan(&HEADS[77]),
@@ -4270,7 +4270,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 27.1,
-            tall: 1.58,
+            tall: 1.51,
             ..BARE
         },
     },
@@ -4303,7 +4303,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Isolde",
+        name: "Rosalind",
         man: false,
         base: 0,
         shape: Shape::Scan(&HEADS[79]),
@@ -4326,7 +4326,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 17.5,
-            tall: 1.67,
+            tall: 1.65,
             ..BARE
         },
     },
@@ -4900,7 +4900,7 @@ pub(crate) const WORDS: [&[&str]; 100] = [
     &["European", "slim", "narrow nose", "close-set eyes", "slim jaw"],
     &["Middle Eastern", "slim", "narrow nose", "close-set eyes", "narrow face"],
     &["East Asian", "slim", "narrow nose", "close-set eyes", "slim jaw"],
-    &["Middle Eastern", "slim", "slim jaw", "narrow face", "narrow nose"],
+    &["Middle Eastern", "slim", "narrow face", "slim jaw", "narrow nose"],
     &["African", "slim"],
     &["East Asian", "slim", "slim jaw", "big eyes"],
     &["European", "slim", "narrow nose", "close-set eyes", "slim jaw"],
@@ -4913,7 +4913,7 @@ pub(crate) const WORDS: [&[&str]; 100] = [
     &["East Asian", "slim", "pointed chin"],
     &["European", "slim", "narrow nose", "close-set eyes", "slim jaw"],
     &["Middle Eastern", "very heavy", "thin lips", "narrow eyes"],
-    &["European", "very heavy", "short nose", "long chin", "broad chin"],
+    &["European", "very heavy", "short nose", "broad chin", "long chin"],
     &["European", "thin", "narrow face", "narrow nose", "slim jaw"],
     &["African", "very heavy", "wide mouth", "full lips", "wide-set eyes"],
     &["Middle Eastern", "slim", "long nose", "wide mouth", "close-set eyes"],
@@ -4927,7 +4927,7 @@ pub(crate) const WORDS: [&[&str]; 100] = [
     &["European", "thin", "pointed chin", "narrow face", "long nose"],
     &["mixed roots", "average build", "long nose", "close-set eyes", "narrow face"],
     &["European", "heavy", "short nose", "small mouth", "full lips"],
-    &["African", "slim", "full lips", "big eyes", "pointed chin"],
+    &["African", "slim", "big eyes", "full lips", "pointed chin"],
     &["mixed roots", "heavy", "pointed chin", "short chin", "big eyes"],
     &["European", "very heavy", "wide face", "strong jaw", "wide mouth"],
     &["East Asian", "heavy", "short nose", "wide face", "strong jaw"],
@@ -4982,7 +4982,7 @@ pub(crate) const WORDS: [&[&str]; 100] = [
     &["East Asian", "slim", "short nose", "wide face"],
     &["East Asian", "thin", "pointed chin", "long chin", "narrow eyes"],
     &["Middle Eastern", "average build", "wide mouth", "short nose"],
-    &["African", "average build", "wide-set eyes", "wide mouth", "wide face"],
+    &["African", "average build", "wide-set eyes", "wide mouth", "strong jaw"],
     &["African", "heavy", "close-set eyes", "full lips"],
     &["African", "thin", "close-set eyes", "pointed chin", "slim jaw"],
     &["European", "heavy", "long nose", "narrow eyes"],

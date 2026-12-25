@@ -6,6 +6,7 @@ use crate::coat::noise;
 use crate::flesh::{Body, Net, Vertex, field, slope};
 use crate::muscle::surface;
 use crate::plan::{Bone, Flesh, Plan, bone};
+use crate::wild_coat::Wild;
 use bevy_math::{IVec3, Vec3, vec3};
 use std::collections::HashMap;
 
@@ -84,26 +85,55 @@ impl Bones<'_> {
             .unwrap_or(p)
     }
 
+    /// The place so far along a curled tail, from 0 at its root to 1.
+    fn curled(&self, t: f32) -> Vec3 {
+        let flesh = || self.plan.flesh.iter().filter(|f| f.bone == bone::TAIL);
+        let mut left = t * flesh().map(|f| f.a.distance(f.b)).sum::<f32>();
+        let mut at = Vec3::ZERO;
+        for f in flesh() {
+            let long = f.a.distance(f.b);
+            at = f.a.lerp(f.b, (left / long.max(1e-9)).min(1.0));
+            if left <= long {
+                break;
+            }
+            left -= long;
+        }
+        at
+    }
+
     fn spine(&mut self) {
         use bone::*;
         let h = self.plan.hip;
+        let curls = self.plan.sight == foreplay_eyes::AnimalEye::Squirrel;
+        let tail = if curls {
+            20
+        } else if self.plan.tail_bones().is_empty() {
+            9
+        } else {
+            4
+        };
         for (id, count, r) in [
             (PELVIS, 5, 0.022),
             (LOIN, 6, 0.024),
             (CHEST, 11, 0.023),
             (NECK, 3, 0.034),
             (NAPE, 3, 0.032),
-            (TAIL, 9, 0.013),
+            (TAIL, tail, 0.013),
         ] {
             let Bone { head, tail, .. } = self.plan.bones[id];
             // The last of a tail is hair.
-            let long = if id == TAIL { 0.75 } else { 1.0 };
+            let more = self.plan.tail_bones();
+            let long = if id == TAIL && more.is_empty() { 0.75 } else { 1.0 };
             let step = (tail - head) * long / count as f32;
             for i in 0..count {
                 let a = head + step * (i as f32 + 0.12);
                 let b = head + step * (i as f32 + 0.88);
                 // A long tail bends more than one bone can say.
-                let (a, b) = if id == TAIL {
+                let (a, b) = if id == TAIL && curls {
+                    // Its tail is nearly all bone, in many small pieces.
+                    let t = |k: f32| self.curled((i as f32 + k) / count as f32);
+                    (t(0.08), t(0.92))
+                } else if id == TAIL {
                     (self.tail(a), self.tail(b))
                 } else {
                     (a, b)
@@ -140,6 +170,25 @@ impl Bones<'_> {
                     let out = mid + vec3(s * wing * h, -0.005 * h, 0.0);
                     self.put(id, mid, out, 0.010 * h, 0.007 * h, 1.0);
                 }
+            }
+        }
+    }
+
+    /// The bones of a long tail after its first: long and thin, each a little
+    /// smaller than the one before.
+    fn far_tail(&mut self) {
+        const EACH: usize = 4;
+        let h = self.plan.hip;
+        let ids = self.plan.tail_bones();
+        let count = (ids.len() * EACH) as f32;
+        for (k, id) in ids.enumerate() {
+            let Bone { head, tail, .. } = self.plan.bones[id];
+            for i in 0..EACH {
+                let at = |t: f32| head.lerp(tail, (i as f32 + t) / EACH as f32);
+                let r = 0.011 * h * (1.0 - 0.72 * (k * EACH + i) as f32 / count);
+                let (a, m, b) = (at(0.08), at(0.5), at(0.92));
+                self.put(id, a, m, r, r * 0.72, 1.0);
+                self.put(id, m, b, r * 0.72, r * 0.95, 1.0);
             }
         }
     }
@@ -337,6 +386,10 @@ impl Bones<'_> {
 
     fn skull(&mut self) {
         use bone::HEAD;
+        if let Some(Wild::Cat(who)) = self.plan.skin.wild {
+            self.all.extend(self.plan.cat_skull(who));
+            return;
+        }
         if self.river_horse() {
             for (a, b, [ra, rb], wide) in crate::hippo::skull() {
                 self.put(HEAD, a, b, ra, rb, wide);
@@ -363,7 +416,15 @@ impl Bones<'_> {
                 (None, true) => tall * 0.30,
                 _ => tall * 0.27,
             };
-            let wide = (side.x / r * 0.72).clamp(0.55, 1.15);
+            let mut wide = (side.x / r * 0.72).clamp(0.55, 1.15);
+            let (mut r, eye) = (r, self.plan.eyes[0]);
+            if self.plan.sight == foreplay_eyes::AnimalEye::Squirrel {
+                // Its eyes fill the sides of the skull from end to end.
+                r *= 0.86;
+                let far = ((eye - line(t)).dot(along) / self.plan.eye_radius).abs();
+                let room = (eye.x - 0.45 * self.plan.eye_radius) / r;
+                wide = wide.min(room + 0.5 * crate::coat::smooth(1.0, 2.6, far));
+            }
             let at = a - up * r;
             if let Some((p, q)) = last {
                 self.put(HEAD, p, at, q, r, wide);
@@ -472,7 +533,7 @@ impl Bones<'_> {
         let eye = self.plan.eyes[0];
         let at = (eye - head).dot(along) / long;
         // Gnawers have a gap where the others have their fangs.
-        let gnaws = self.plan.sight == foreplay_eyes::AnimalEye::Mouse;
+        let gnaws = matches!(self.plan.sight, foreplay_eyes::AnimalEye::Mouse | foreplay_eyes::AnimalEye::Hare | foreplay_eyes::AnimalEye::Squirrel);
         let r = 0.024 * long;
         // The ridge along the top of the skull, where the biting muscle holds.
         let ridge = |b: &Self, t: f32| b.within(&b.head, head.lerp(tail, t), up, 0.012 * long);
@@ -509,8 +570,8 @@ impl Bones<'_> {
             let corner = low(self, at * 0.42) + Vec3::X * s * 0.10 * long;
             let wing = out(self, at * 0.66, 0.62, 0.02);
             let bar = low(self, at * 0.85) + vec3(s * 0.085 * long, 0.0, 0.0);
-            for i in 0..=14 {
-                let k = i as f32 / 14.0;
+            for i in 0..=26 {
+                let k = i as f32 / 26.0;
                 self.put(
                     HEAD,
                     hinge.lerp(corner, k),
@@ -615,6 +676,7 @@ impl Plan {
             all: Vec::new(),
         };
         b.spine();
+        b.far_tail();
         b.ribs();
         b.hips();
         b.legs();

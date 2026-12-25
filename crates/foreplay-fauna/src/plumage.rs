@@ -126,6 +126,16 @@ impl Loft {
         self
     }
 
+    /// The same with so much more all round it, by the place along it.
+    #[must_use]
+    pub fn thicker(mut self, more: impl Fn(f32) -> f32) -> Self {
+        for (i, s) in self.slices.iter_mut().enumerate() {
+            let more = more(i as f32 - self.start);
+            (s.up, s.down, s.wide) = (s.up + more, s.down + more, s.wide + more);
+        }
+        self
+    }
+
     /// The slice at `a` along the spine.
     #[must_use]
     pub fn slice(&self, a: f32) -> Slice {

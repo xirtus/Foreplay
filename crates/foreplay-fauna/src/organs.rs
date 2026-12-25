@@ -289,6 +289,28 @@ const MOUSE: Chart = Chart {
     weights: &[("heart", 6.0), ("liver", 50.0), ("spleen", 3.5), ("pancreas", 7.0), ("right kidney", 7.2), ("left kidney", 6.8), ("brain", 20.0)],
 };
 
+/// A hare lives on what its caecum brews: the longest and widest part of the
+/// gut, wound through the whole belly. The heart is large for a runner.
+#[rustfmt::skip]
+const HARE: Chart = Chart {
+    tubes: &[
+        HUNTER.tubes[0],
+        ("caecum", Colon, 0.330, 0.10, &[[15.0, -0.52, 0.30], [17.4, -0.30, 0.20], [18.0, 0.26, 0.22], [15.8, 0.46, 0.26], [14.4, 0.10, 0.30], [16.4, -0.12, 0.44]]),
+        ("colon", Colon, 0.090, 0.20, &[[15.4, -0.46, 0.56], [14.0, -0.40, 0.70], [13.4, 0.20, 0.66], [15.0, 0.54, 0.70], [17.6, 0.36, 0.76], [19.2, 0.0, 0.88]]),
+    ],
+    weights: &[("heart", 8.5), ("liver", 30.0), ("spleen", 1.0), ("pancreas", 2.0), ("right kidney", 3.4), ("left kidney", 3.3), ("brain", 8.0)],
+    ..MOUSE
+};
+
+/// A mouse's plan with the large brain of a squirrel. Heart and liver are what
+/// a mammal of 230 g has by the general curves; nobody was found who weighed
+/// them in this species.
+#[rustfmt::skip]
+const SQUIRREL: Chart = Chart {
+    weights: &[("heart", 6.0), ("liver", 38.0), ("spleen", 2.0), ("pancreas", 4.0), ("right kidney", 3.4), ("left kidney", 3.3), ("brain", 17.0)],
+    ..MOUSE
+};
+
 /// The small stomach, the comma of the caecum and the doubled great colon. A
 /// horse has no gall bladder.
 #[rustfmt::skip]
@@ -813,7 +835,7 @@ impl Innards {
 impl Plan {
     fn chart(&self) -> &'static Chart {
         match self.sight {
-            AnimalEye::Horse | AnimalEye::Camel => &HORSE,
+            AnimalEye::Horse | AnimalEye::Zebra | AnimalEye::Camel => &HORSE,
             AnimalEye::Deer => &DEER,
             // The African buffalo has smooth kidneys.
             AnimalEye::Cow if self.name == "buffalo" => &BUFFALO,
@@ -824,7 +846,14 @@ impl Plan {
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
             AnimalEye::Mouse => &MOUSE,
-            AnimalEye::Lynx => &LYNX,
+            AnimalEye::Squirrel => &SQUIRREL,
+            AnimalEye::Hare => &HARE,
+            AnimalEye::Lynx
+            | AnimalEye::Puma
+            | AnimalEye::Lion
+            | AnimalEye::Tiger
+            | AnimalEye::Leopard
+            | AnimalEye::Bobcat => &LYNX,
             _ => &HUNTER,
         }
     }

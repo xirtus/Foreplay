@@ -116,6 +116,8 @@ pub struct Scene {
     pub creases: Option<crate::aging::Creases>,
     /// From the rest pose to the head as it stands ([`Scene::stage`] sets it).
     pub turn: Mat3,
+    /// The point it turned about.
+    pub turned_about: Vec3,
     /// Skin triangles to draw.
     pub tris: Vec<[u32; 3]>,
     /// Shade in the folds of the mouth, per mouth vertex.
@@ -683,6 +685,7 @@ impl Scene {
         // Yaw the body about the head centre (camera stays put).
         let rot = Mat3::from_rotation_y(shot.yaw.to_radians()) * Mat3::from_rotation_x(shot.pitch.to_radians());
         self.turn = rot * self.turn;
+        self.turned_about = head_c;
         for p in &mut self.pos {
             *p = rot * (*p - head_c) + head_c;
         }
@@ -741,7 +744,7 @@ impl Scene {
         }
         controls.apply_eyes(&mut eyes);
         for eye in &mut eyes {
-            eye.look = self.params.eye_look;
+            self.params.dress_eye(eye);
         }
         for (eye, [side, up]) in eyes.iter_mut().zip(self.look) {
             let turn = Mat3::from_rotation_y((side * 33.0).to_radians())
@@ -794,6 +797,7 @@ impl Scene {
             part: self.params.hair_part(),
             strands: shot.strands,
             dark_roots: self.params.dark_roots,
+            loss: self.params.hair_loss(),
             seed: self.params.seed,
         };
         self.hair_paint = Some(HairPaint::new(rest, &hp));
@@ -805,8 +809,18 @@ impl Scene {
                     *c = c.min(plan.shadow(*q));
                 }
             }
-            self.hair = scalp.grow(&self.pos, &self.nrm, &hp, height);
+            for (c, q) in self.hair_cover.iter_mut().zip(rest) {
+                *c *= 1.0 - hp.loss.bare(*q);
+            }
+            // Hair falls on a head that looks ahead, and then turns with it.
+            let (turn, about) = (self.turn, self.turned_about);
+            let ahead: Vec<Vec3> = self.pos.iter().map(|p| turn.transpose() * (*p - about) + about).collect();
+            let facing: Vec<Vec3> = self.nrm.iter().map(|n| turn.transpose() * *n).collect();
+            self.hair = scalp.grow(&ahead, &facing, &hp, height);
             for h in &mut self.hair {
+                for p in &mut h.strand.points {
+                    *p = turn * (*p - about) + about;
+                }
                 h.strand.root_width *= shot.hair_width;
                 h.strand.tip_width *= shot.hair_width;
             }
@@ -933,7 +947,8 @@ impl Scene {
     /// Colours every sample: skin, eyes and mouth, without hair.
     #[must_use]
     pub fn shade(&self, cam: &Camera, lights: &[SkinLight], shot: &Shot) -> (Vec<Vec3>, Vec<Sample>) {
-        let (enamel, gums) = (self.params.teeth.enamel(), self.params.teeth.gums());
+        let teeth = self.params.teeth_now();
+        let (enamel, gums) = (teeth.enamel(), teeth.gums());
         let (w, h, ss) = (shot.width, shot.height, shot.samples);
         let (gw, gh) = (w * ss, h * ss);
         let mut g = vec![

@@ -9,6 +9,7 @@
 use crate::mesh::{mat, Vertex};
 use bevy_math::Vec3;
 use foreplay_gameplay::{AnimState, AvatarMode};
+use foreplay_persona::aging::CreaseTable;
 use foreplay_people::living::{SkinControls, SkinVertex};
 use foreplay_people::{LivingSkin, Person, PersonMesh, Region};
 use foreplay_skin::wrinkle::Fold;
@@ -29,6 +30,16 @@ pub const REST: f32 = 2.6;
 
 /// A person's surface veins as the shader reads them ([`foreplay_skin::VeinMap::table`]).
 pub type VeinTable = Arc<Vec<[f32; 4]>>;
+
+/// Somebody's wrinkles in one frame.
+#[derive(Clone)]
+pub struct Wrinkled {
+    /// Their place in the renderer, 1 to [`crate::render::WRINKLED`].
+    pub who: usize,
+    pub table: Arc<CreaseTable>,
+    /// How the face folds them now ([`CreaseTable::face`]).
+    pub face: [[f32; 4]; 4],
+}
 
 /// The skin after one [`LivingSkin::settle`].
 #[derive(Default)]
@@ -234,6 +245,13 @@ impl SkinCoat {
             })
             .collect();
         Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, melanin }
+    }
+
+    /// Draws the wrinkles in place `who` ([`Wrinkled::who`]) on this skin; 0 for none.
+    pub fn wrinkle(&mut self, who: usize) {
+        for p in &mut self.fixed {
+            p.0[4] = p.0[4] & !0b11100 | (who as u32 & 7) << 2;
+        }
     }
 
     /// `m` ready for the shader, with what `skin` shows now. `indices` are the
