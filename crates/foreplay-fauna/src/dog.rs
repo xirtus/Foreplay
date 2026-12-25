@@ -501,7 +501,8 @@ fn sheet(d: &Dials) -> Sheet {
             on_neck(s.spine[i])
         };
     }
-    s.rump = put(s.rump);
+    // The pelvis ends inside the shorter rump of a dog.
+    s.rump = put([0.0, 0.676, -0.424]);
     // The shortest necks reach the ground only with the shoulders let down.
     s.bow += 1.5 * (-g("neck.long") - 0.5).max(0.0);
     // Lean below the elbow and the knee. Short hair hides no seam, so the
