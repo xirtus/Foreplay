@@ -514,7 +514,7 @@ impl Skin {
                 // Down in the cup it is dark, and earth and wax lie there.
                 let deep =
                     smooth(0.44, 0.22, up + 0.05 * self.tint) * smooth(0.55, 0.20, across.abs());
-                let thin = vec3(0.70, 0.400, 0.350).lerp(vec3(0.030, 0.016, 0.013), 0.95 * deep);
+                let thin = vec3(0.78, 0.500, 0.460).lerp(vec3(0.030, 0.016, 0.013), 0.95 * deep);
                 let c = match (dark, red) {
                     (true, _) => vec3(0.030, 0.026, 0.026),
                     (_, true) => vec3(0.230, 0.085, 0.040),

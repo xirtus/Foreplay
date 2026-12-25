@@ -696,10 +696,10 @@ impl Plan {
             // A short slit deep under the brow, with bare pink edges that run on
             // to a long tear corner.
             (AnimalEye::Pig, _) => Slit {
-                up: 0.62,
+                up: 0.50,
                 low: 0.54,
                 ends: [1.36, 1.10],
-                level: if self.name == "boar" { 1.0 } else { 0.88 },
+                level: if self.name == "boar" { 1.0 } else { 0.78 },
                 dark: [0.62, 1.00, 0.80],
                 dive: 0.36,
                 reach: 1.15,
