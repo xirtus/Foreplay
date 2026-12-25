@@ -4,17 +4,24 @@ use crate::eye::{self, AnimalEye};
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{save, smooth};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::primate::body::{self, Body, Frame, On, mirror};
-use foreplay_fauna::primate::coat::{self, Pelt, Tuft, tuft};
-use foreplay_fauna::primate::head::{GORILLA, Head};
+use foreplay_fauna::primate::body::{Body, Frame, On, mirror};
+use foreplay_fauna::primate::coat::{Pelt, Tuft, tuft};
+use foreplay_fauna::primate::head::Head;
+use foreplay_fauna::primate::{self, Kind};
 use foreplay_fauna::shape::{Skin, flow, hash, nets, noise};
+
+#[path = "primate_forest.rs"]
+mod forest;
+
+/// How far to the right of the camera, and how high, the sun stands.
+const SUN: (f32, f32) = (0.75, 0.62);
 
 const HAIR: u16 = 1;
 const HIDE: u16 = 2;
 const MM: f32 = 0.001;
 
 pub fn called(what: &str) -> bool {
-    what.starts_with("gorilla")
+    primate::called(what).is_some()
 }
 
 fn numbers(name: &str) -> Option<Vec<f32>> {
@@ -63,18 +70,19 @@ fn grow(far: &(dyn Fn(Vec3) -> f32 + Sync), pieces: &[Piece]) -> Vec<Skin> {
 fn faces(head: &Head, frame: Frame, cells: [f32; 2]) -> Vec<Piece> {
     let e = head.eye;
     let r = 2.3 * head.ball;
+    let k = head.scale;
     let mut out: Vec<Piece> = [1.0, -1.0]
         .map(|s| {
-            let at = vec3(e.x * s, e.y, e.z + 6.0);
-            Piece { frame, low: at - r, high: at + r, cell: cells[0] }
+            let at = vec3(e.x * s, e.y, e.z + 0.48 * head.ball);
+            Piece { frame, low: at - r, high: at + r, cell: cells[0] * (head.ball / 12.5) }
         })
         .into();
     let mouth = head.mouth;
     out.push(Piece {
         frame,
-        low: vec3(-2.1 * mouth[1].x, 1.5 * mouth[0].y, e.z - 40.0),
-        high: vec3(2.1 * mouth[1].x, 52.0, 95.0),
-        cell: cells[1],
+        low: vec3(-2.1 * mouth[1].x, 1.5 * mouth[0].y, e.z - 40.0 * k),
+        high: vec3(2.1 * mouth[1].x, 52.0 * k, (mouth[0].z + 26.0 * k).max(95.0 * k)),
+        cell: cells[1] * k.max(0.45),
     });
     out
 }
@@ -85,7 +93,7 @@ fn skins(head: &Head, cells: [f32; 3]) -> Vec<Skin> {
     let mut all = faces(head, still, [cells[0], cells[1]]);
     // `CELL` with a nought for the head: a close look at the eyes.
     if cells[2] > 0.0 {
-        all.push(Piece { frame: still, low: vec3(-160.0, -245.0, -270.0), high: vec3(160.0, 205.0, 95.0), cell: cells[2] });
+        all.push(Piece { frame: still, low: vec3(-200.0, -245.0, -270.0) * head.scale, high: vec3(200.0, 205.0, 160.0) * head.scale, cell: cells[2] * head.scale });
     }
     grow(&|p| head.far(p), &all)
 }
@@ -103,8 +111,8 @@ fn hide(body: &Body, cells: [f32; 4]) -> Vec<Skin> {
                 let q = frame.own(if side == 0 { p } else { mirror(p) });
                 (low, high) = (low.min(q), high.max(q));
             }
-            let heel = if on == On::Foot { vec3(0.0, 0.0, -90.0) } else { Vec3::ZERO };
-            all.push(Piece { frame, low: low.min(heel) - 28.0, high: high.max(Vec3::ZERO) + 28.0, cell: cells[2] });
+            let heel = if on == On::Foot { vec3(0.0, 0.0, -90.0 * body.build.size) } else { Vec3::ZERO };
+            all.push(Piece { frame, low: low.min(heel) - 34.0 * body.build.size.max(0.5), high: high.max(Vec3::ZERO) + 34.0 * body.build.size.max(0.5), cell: cells[2] * body.build.size.max(0.4) });
         }
     }
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -114,8 +122,12 @@ fn hide(body: &Body, cells: [f32; 4]) -> Vec<Skin> {
             (low, high) = (low.min(at), high.max(at));
         }
     }
+    let wide = 300.0 * body.build.size.max(0.4);
+    for (p, _) in &body.tail {
+        (low, high) = (low.min(*p), high.max(*p));
+    }
     let still = Frame { at: Vec3::ZERO, turn: Quat::IDENTITY };
-    all.push(Piece { frame: still, low: (low - 300.0).max(vec3(f32::MIN, -10.0, f32::MIN)), high: high + 300.0, cell: cells[3] });
+    all.push(Piece { frame: still, low: low - wide, high: high + wide, cell: cells[3] * body.build.size.max(0.35) });
     grow(&|p| body.far(p), &all)
 }
 
@@ -149,7 +161,7 @@ fn clay(out: &str, body: &Body, (w, h): (usize, usize), rays: usize) {
 /// it is. `fine` is the width of a pixel there, in millimetres.
 fn bare(p: Vec3, c: &Corner, fine: f32) -> Matter {
     let wet = c.uv.x;
-    let near = smooth(0.45, 0.10, fine) * (1.0 - wet);
+    let near = smooth(0.80, 0.22, fine) * (1.0 - wet);
     // Fine lines that cross, none of them straight or everywhere: some run
     // on for a while and make creases, the rest break the skin into grains.
     let w = flow(p * 0.35) * 0.9 + flow(p * 1.1) * 0.35;
@@ -170,7 +182,7 @@ fn bare(p: Vec3, c: &Corner, fine: f32) -> Matter {
     Matter {
         colour: c.colour * shade,
         through: Vec3::ZERO,
-        rough: 0.46 - 0.34 * wet + 0.06 * noise(p * 0.11),
+        rough: 0.50 - 0.38 * wet + 0.06 * noise(p * 0.11),
         gloss: 0.045,
         n: (c.n + (tilt * 0.17 + grain) * near).normalize(),
         film: Vec2::ZERO,
@@ -191,7 +203,7 @@ fn clearing(d: Vec3) -> Vec3 {
 
 /// The bare head, seen as one photograph sees it: `POSE` is a turn, where the
 /// middle of the eyes falls in the picture, and pixels a millimetre.
-fn study(out: &str, head: &Head, w: usize, rays: usize, grey: bool) {
+fn study(out: &str, head: &Head, who: AnimalEye, w: usize, rays: usize, grey: bool) {
     let pose = numbers("POSE").unwrap_or_else(|| vec![1., 0., 0., 0., 1., 0., 0., 0., 1., 280., 330., 2.1, 560., 800.]);
     let cells = numbers("CELL").unwrap_or_else(|| vec![0.8, 1.6, 2.4]);
     let turn = Mat3::from_cols_slice(&pose[..9]).transpose();
@@ -209,7 +221,7 @@ fn study(out: &str, head: &Head, w: usize, rays: usize, grey: bool) {
     println!("{} triangles", tris.len());
     for s in [1.0, -1.0] {
         let side = vec3(s, 1.0, 1.0);
-        eye::set(&mut tris, AnimalEye::Gorilla, head.eye * side, [head.gaze() * side, Vec3::NEG_X * s], [head.ball, 0.70 * head.ball], |p| turn * p * MM);
+        eye::set(&mut tris, who, head.eye * side, [head.gaze() * side, Vec3::NEG_X * s], [head.ball, 0.70 * head.ball], |p| turn * p * MM);
     }
     let back = turn.transpose();
     let matter = |_: u16, c: &Corner, _: bool, fine: f32| {
@@ -253,8 +265,8 @@ fn clothe(tris: &mut Vec<Tri>, body: &Body, pelt: Pelt, cells: [f32; 4], hairs: 
         let c = |i: usize| {
             let q = head.local(skull.own(s.p[i]));
             let wet = if (q - head.eye).length() < 2.0 * head.ball { smooth(1.12, 1.0, head.slit(q)) * smooth(head.ball + 2.4, head.ball + 1.2, (q - head.eye).length()) } else { 0.0 };
-            let fur = smooth(2.0, 14.0, coat[i].long) * coat[i].thick.min(1.0);
-            Corner { p: s.p[i] * MM, n: s.n[i], colour: coat[i].skin.lerp(coat[i].colour * 0.5, fur), uv: vec2(wet, fur) }
+            let fur = smooth(2.0, 2.0 + 12.0 * body.build.size.max(0.4), coat[i].long) * coat[i].thick.min(1.0);
+            Corner { p: s.p[i] * MM, n: s.n[i], colour: coat[i].skin.lerp(coat[i].colour.lerp(coat[i].pale, 0.5 * coat[i].silver) * 0.5, fur), uv: vec2(wet, fur) }
         };
         for t in &s.tris {
             tris.push(Tri { c: t.map(c), kind: HIDE });
@@ -289,7 +301,7 @@ fn clothe(tris: &mut Vec<Tri>, body: &Body, pelt: Pelt, cells: [f32; 4], hairs: 
                             let (s, coat) = (&grown[*k], &coats[*k]);
                             let mix = |f: &dyn Fn(usize) -> Vec3| -> Vec3 { (0..3).map(|j| f(t[j]) * w[j]).sum() };
                             let rest = mix(&|i| vec3(coat[i].long, coat[i].silver, 0.0));
-                            let own = Tuft { long: rest.x, silver: rest.y, lie: mix(&|i| coat[i].lie), colour: mix(&|i| coat[i].colour), ..coat[t[0]] };
+                            let own = Tuft { long: rest.x, silver: rest.y, lie: mix(&|i| coat[i].lie), colour: mix(&|i| coat[i].colour), pale: mix(&|i| coat[i].pale), ..coat[t[0]] };
                             hair(&mut out, mix(&|i| s.p[i]), mix(&|i| s.n[i]).normalize_or(Vec3::Y), &own, &mut rng);
                         }
                     }
@@ -336,7 +348,7 @@ fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Tuft, rng: &mut Rng) {
     let half = (0.075 + 0.05 * rng.next()) * (0.55 + 0.012 * long.min(70.0)) * thick();
     let pale = rng.next() < coat.silver;
     let shade = (0.75 + 0.5 * rng.next()) * (0.85 + 0.3 * lock.2);
-    let colour = if pale { Vec3::splat(0.30).lerp(vec3(0.42, 0.40, 0.37), rng.next()) } else { coat.colour };
+    let colour = if pale { coat.pale * (0.45 + 0.75 * rng.next()) } else { coat.colour };
     let roll = Quat::from_axis_angle(start, (rng.next() - 0.5) * 2.6);
     let side = roll * start.cross(n).normalize_or(Vec3::X);
     let face = side.cross(start);
@@ -365,41 +377,72 @@ fn thick() -> f32 {
 }
 
 /// The whole animal, alive.
-fn alive(out: &str, body: &Body, pelt: Pelt, who: AnimalEye, (w, h): (usize, usize), rays: usize) {
+fn alive(out: &str, body: &Body, kind: &Kind, who: AnimalEye, (w, h): (usize, usize), rays: usize) {
     let cells = numbers("CELL").unwrap_or_else(|| vec![0.5, 1.0, 1.5, 8.0]);
     let hairs = numbers("HAIRS").map_or(1_200_000, |v| v[0] as usize);
     let mut tris: Vec<Tri> = Vec::new();
-    clothe(&mut tris, body, pelt, [cells[0], cells[1], cells[2], cells[3]], hairs);
+    let (mut way, mut to, mut tall) = camera([35.0, 6.0, 0.0, 600.0, 450.0, 1500.0]);
     let head = body.build.head;
     let skull = body.bone(0, On::Head);
+    if let Some(pose) = numbers("POSE") {
+        // As one photograph sees the head.
+        let back = Mat3::from_cols_slice(&pose[..9]);
+        let (tx, ty, scale, pw, ph) = (pose[9], pose[10], pose[11], pose[12], pose[13]);
+        way = skull.turn * (back * Vec3::Z);
+        to = skull.put(back * vec3((0.5 * pw - tx) / scale, (ty - 0.5 * ph) / scale, 0.0)) * MM;
+        tall = ph / scale * MM;
+    }
+    let floor = forest::grow(&mut tris, body, way, kind);
+    clothe(&mut tris, body, kind.pelt, [cells[0], cells[1], cells[2], cells[3]], hairs);
     for s in [1.0, -1.0] {
         let side = vec3(s, 1.0, 1.0);
         eye::set(&mut tris, who, head.eye * side, [head.gaze() * side, Vec3::NEG_X * s], [head.ball, 0.70 * head.ball], |p| skull.put(p) * MM);
     }
     println!("{} triangles", tris.len());
     let matter = |kind: u16, c: &Corner, _: bool, fine: f32| {
+        if let Some(m) = forest::matter(kind, c, fine) {
+            return Some(m);
+        }
         if kind == HAIR {
             return Some(Matter { colour: c.colour, through: c.colour * 0.35, rough: 0.40, gloss: 0.046, n: c.n, film: Vec2::ZERO });
         }
         let back = skull.turn.inverse();
         let own = Corner { n: back * c.n, ..*c };
-        let m = bare(skull.own(c.p / MM), &own, fine / MM);
+        // Lines are finer on small faces.
+        let k = head.scale.sqrt();
+        let m = bare(skull.own(c.p / MM) / k, &own, fine / MM / k);
         Some(Matter { n: skull.turn * m.n, ..m })
     };
-    let behind = |_: Vec3| vec3(0.10, 0.14, 0.08);
-    let (way, to, tall) = camera([35.0, 6.0, 0.0, 600.0, 450.0, 1500.0]);
-    let scene = Scene::new(tris, &matter, &clearing, &behind, (way + vec3(0.7, 1.1, 0.0), vec3(3.6, 3.4, 3.1), 0.10));
+    let behind = |d: Vec3| forest::behind(d);
+    let scene = Scene::new(tris, &matter, &clearing, &behind, (way + way.cross(Vec3::Y) * SUN.0 + Vec3::Y * SUN.1, vec3(4.2, 3.9, 3.4), 0.14));
     let far = 7.0;
-    let lens = Lens { eye: to + way * far, to, view: tall / far, open: 0.0, focus: far };
+    let mut eye = to + way * far;
+    eye.y = eye.y.max(floor(eye.x, eye.z) + 0.25);
+    let lens = Lens { eye, to, view: tall / far, open: 0.022 * (tall / 0.6).clamp(0.4, 1.3), focus: (eye - skull.at * MM).dot(way) };
     save(out, &scene.picture(&lens, (w, h), rays), w, 1.0);
 }
 
 pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
-    if what.ends_with("-form") {
-        return clay(out, &Body::new(body::GORILLA, &body::gorilla_stands()), (w, h), rays);
+    let kind = primate::called(what).expect("a kind we have");
+    let who = match kind.name {
+        "chimpanzee" => AnimalEye::Chimpanzee,
+        "orangutan" => AnimalEye::Orangutan,
+        "gibbon" => AnimalEye::Gibbon,
+        "mandrill" => AnimalEye::Mandrill,
+        "macaque" => AnimalEye::Macaque,
+        "capuchin" => AnimalEye::Capuchin,
+        _ => AnimalEye::Gorilla,
+    };
+    let build = kind.shape.build();
+    if what == kind.name || what.ends_with("-form") {
+        let stance = (kind.stands)(&build);
+        let body = Body::new(build, &stance);
+        if what == kind.name {
+            alive(out, &body, kind, who, (w, h), rays);
+        } else {
+            clay(out, &body, (w, h), rays);
+        }
+    } else {
+        study(out, build.head, who, w, rays, what.ends_with("-clay"));
     }
-    if what == "gorilla" {
-        return alive(out, &Body::new(body::GORILLA, &body::gorilla_stands()), coat::gorilla, AnimalEye::Gorilla, (w, h), rays);
-    }
-    study(out, &GORILLA, w, rays, what.ends_with("-clay"));
 }

@@ -110,6 +110,18 @@ pub enum AnimalEye {
     Frigatebird,
     /// Amber brown in a dark ball: gorillas.
     Gorilla,
+    /// The same, redder: chimpanzees.
+    Chimpanzee,
+    /// Warm brown, small.
+    Orangutan,
+    /// Dark brown.
+    Gibbon,
+    /// Hazel under a dark brow.
+    Mandrill,
+    /// Pale amber with a dark edge.
+    Macaque,
+    /// Nearly black, big in a small face.
+    Capuchin,
 }
 
 impl AnimalEye {
@@ -161,6 +173,12 @@ impl AnimalEye {
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
             Self::Gorilla => 12.5,
+            Self::Chimpanzee => 10.8,
+            Self::Orangutan => 10.6,
+            Self::Gibbon => 8.4,
+            Self::Mandrill => 9.6,
+            Self::Macaque => 9.2,
+            Self::Capuchin => 8.0,
         }
     }
 
@@ -275,7 +293,43 @@ impl AnimalEye {
                 dome: 1.18,
                 white: Vec3::new(0.022, 0.012, 0.009),
                 zone: 0.30,
-                ..look(0.70, 0.36, round, [0.078, 0.030, 0.010], [0.036, 0.013, 0.005], [0.005, 0.003, 0.002])
+                ..look(0.70, 0.36, round, [0.066, 0.032, 0.011], [0.033, 0.014, 0.006], [0.005, 0.003, 0.002])
+            },
+            Self::Chimpanzee => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.36, round, [0.085, 0.034, 0.011], [0.044, 0.015, 0.006], [0.005, 0.003, 0.002])
+            },
+            Self::Orangutan => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.36, round, [0.105, 0.045, 0.014], [0.055, 0.020, 0.008], [0.005, 0.003, 0.002])
+            },
+            Self::Gibbon => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.42, round, [0.050, 0.024, 0.011], [0.028, 0.013, 0.007], [0.005, 0.003, 0.002])
+            },
+            Self::Mandrill => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.32, round, [0.130, 0.068, 0.020], [0.085, 0.040, 0.013], [0.005, 0.003, 0.002])
+            },
+            Self::Macaque => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.30, round, [0.105, 0.056, 0.018], [0.076, 0.038, 0.013], [0.005, 0.003, 0.002])
+            },
+            Self::Capuchin => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.48, round, [0.026, 0.014, 0.009], [0.017, 0.010, 0.007], [0.005, 0.003, 0.002])
             },
             Self::SeaLion => Look {
                 dome: 1.30,
