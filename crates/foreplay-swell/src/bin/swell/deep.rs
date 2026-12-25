@@ -50,6 +50,8 @@ pub struct Ask<'a> {
     pub strip: Option<&'a str>,
     /// How many seconds before the end the spear flies.
     pub hit: Option<&'a str>,
+    /// Millilitres of oil that come up over the diver, half a second apart.
+    pub oil: Option<&'a str>,
     /// Goes on for so many frames after that and says how long each one took.
     pub bench: Option<&'a str>,
     pub armed: bool,
@@ -148,6 +150,9 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
         if ask.shark && !ask.armed && (left - hit).abs() < 0.5 * STEP {
             d.bitten(d.diver.at + d.diver.turn * Vec3::new(0.2, 0.1, 0.1), aim.cross(Vec3::Y));
         }
+        if let Some(ml) = number(ask.oil).filter(|_| k % 60 == 0) {
+            d.spill(d.diver.at, ml * 1e-6);
+        }
         d.step(&hands, &Buttons { draw: ask.armed, fire: ask.shark && ask.armed && left < hit + 0.5 * STEP && d.stain().is_none(), ..Default::default() });
         if k % 2 == 0 {
             game = d.camera(ask.armed, 2.0 * STEP);
@@ -245,7 +250,7 @@ fn eye_of(d: &Dive, name: &str, game: Eye) -> Option<Eye> {
     } else if let Some(far) = name.strip_prefix("o-") {
         // over the oil on the surface, or under it
         let (at, far) = (d.film()?, far.parse::<f32>().ok()?);
-        (at + Vec3::new(0.75, 0.55, 0.5) * far, at, 45.0)
+        (at + Vec3::new(0.75, 0.30, 0.5) * far, at, 45.0)
     } else if let Some(a) = beside(d, name) {
         a
     } else if name == "s-wreck" {

@@ -641,6 +641,11 @@ impl Dive {
         self.blood.newest()
     }
 
+    /// `much` m³ of oil on the surface over `at`.
+    pub fn spill(&mut self, at: Vec3, much: f32) {
+        self.blood.spill(at, much);
+    }
+
     /// Where most of the oil on the surface is.
     #[must_use]
     pub fn film(&self) -> Option<Vec3> {

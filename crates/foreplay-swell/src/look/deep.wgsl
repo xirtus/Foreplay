@@ -640,11 +640,11 @@ struct Top { @builtin(position) clip: vec4<f32>, @location(0) at: vec3<f32> };
     let q = (mix(g, floor(g * 0.5) * 2.0, ease(0.72, 0.94, rim)) + mid) * cell;
     var o: Top; o.at = vec3(q.x, sea(q).x, q.y); o.clip = f.vp * vec4(o.at, 1.0); return o;
 }
-fn chop(p: vec2<f32>, far: f32) -> vec3<f32> {
+fn chop(p: vec2<f32>, far: f32, oil: f32) -> vec3<f32> {
     let t = d.light.w; let s = sea(p).yz;
     let a = textureSample(slope_t, linear, p * 0.125 + vec2(t * 0.020, t * 0.031)).rg;
     let b = textureSample(slope_t, linear, p.yx * vec2(0.41, -0.41) + vec2(-t * 0.05, t * 0.043)).rg;
-    let g = s * 1.2 + (a * 0.075 + vec2(-b.y, b.x) * 0.045) / (1.0 + far * 0.010);
+    let g = s * 1.2 + (a * 0.075 + vec2(-b.y, b.x) * 0.045) * (1.0 - 0.9 * oil) / (1.0 + far * 0.010); // oil takes the small ripples off the sea
     return normalize(vec3(-g.x, 1.0, -g.y));
 }
 // oil on the surface: what it mirrors, and how much of it is there; it lies in streaks and tongues, not in circles
@@ -655,12 +655,17 @@ fn film(p: vec2<f32>, facing: f32) -> vec4<f32> {
     let b = vec2(noise3(vec3(p * 5.1 + a * 3.0, t * 2.0)), noise3(vec3(p * 5.1 + 71.0 + a * 3.0, t * 2.0))) - 0.5;
     let c = vec2(noise3(vec3(p * 19.0 + b * 4.0, t * 4.0)), noise3(vec3(p * 19.0 + 13.0 + b * 4.0, t * 4.0))) - 0.5;
     let wide = min(d.film_at.z, 1.2);
-    return ombre_sheen(&all, p + (a * 0.9 + b * 0.30 + c * 0.05) * wide, facing);
+    // drawn out thin here, gathered there
+    let thin = exp2(clamp((a.x + a.y) * 5.0 + (b.x - b.y) * 4.0 + c.x * 1.5, -4.0, 1.5) - 1.0);
+    for (var k = 0; k < 32; k++) { all[k].w *= thin; }
+    let s = ombre_sheen(&all, p + (a * 0.9 + b * 0.30 + c * 0.05) * wide, facing);
+    // its colours a little stronger than they are, for a screen shows less between dark and light than an eye sees
+    let grey = dot(s.rgb, vec3(0.3333)); return vec4(max(grey * 1.3 + (s.rgb - grey) * 5.0, vec3(0.0)), s.a);
 }
 // from below: all of the sky squeezed into a round window, and round it the reef and the deep, mirrored
 @fragment fn top_under(i: Top) -> @location(0) vec4<f32> {
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
-    let n = -normalize(mix(chop(i.at.xz, far), vec3(0.0, 1.0, 0.0), 0.5 * film(i.at.xz, clamp(way.y, 0.02, 1.0)).a));
+    let n = -chop(i.at.xz, far, film(i.at.xz, clamp(way.y, 0.02, 1.0)).a);
     let back = reflect(way, n);
     let v = veil(i.at, normalize(vec3(back.x, min(back.y, -0.04), back.z)), 60.0);
     var c = v.c;
@@ -676,18 +681,16 @@ fn film(p: vec2<f32>, facing: f32) -> vec4<f32> {
 }
 @fragment fn top_over(i: Top) -> @location(0) vec4<f32> {
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
-    var n = chop(i.at.xz, far);
     let oil = film(i.at.xz, clamp(-way.y, 0.02, 1.0));
-    // it takes the small ripples off the sea
-    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.5 * oil.a));
+    let n = chop(i.at.xz, far, oil.a);
     let c = max(-dot(way, n), 0.02);
     let bare = mix(0.02 + 0.98 * pow(1.0 - c, 5.0), 0.02 + 0.5 * pow(1.0 - c, 3.0), ease(30.0, 300.0, far));
     let fr = mix(vec3(bare), oil.rgb, oil.a);
     let bent = refract(way, n, 1.0 / 1.333);
     let q = f.vp * vec4(i.at + bent * 0.8, 1.0);
-    // where that is off the picture it bends less and less, down to nothing at the edge
+    // where that is off the picture it bends less and less, down to nothing at the edge, and draws nothing out more than twice as long
     let here = i.clip.xy / f.size.xy; let off = q.xy / q.w * vec2(0.5, -0.5) + 0.5 - here;
-    let room = max(select(here, 1.0 - here, off > vec2(0.0)), vec2(1e-4));
+    let room = max(0.5 * select(here, 1.0 - here, off > vec2(0.0)), vec2(1e-4));
     let uv = clamp(here + sign(off) * room * (1.0 - exp(-abs(off) / room)), vec2(0.0), vec2(0.9999));
     var spx = vec2<i32>(uv * f.size.xy); var z = textureLoad(depth_t, spx, 0);
     if (z > i.clip.z) { spx = vec2<i32>(i.clip.xy); z = textureLoad(depth_t, spx, 0); }

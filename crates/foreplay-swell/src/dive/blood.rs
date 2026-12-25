@@ -146,6 +146,11 @@ impl Blood {
         self.slick.patches.clear();
     }
 
+    /// `much` m³ of oil come up at `at`.
+    pub fn spill(&mut self, at: Vec3, much: f32) {
+        self.slick.feed(at.xz(), much);
+    }
+
     /// The film of oil on the sea, patch by patch, as Ombre's sheen wants it.
     #[must_use]
     pub fn film(&self) -> [[f32; 4]; PATCHES] {
@@ -293,5 +298,11 @@ mod tests {
         assert!(blood.all.is_empty(), "still open");
         let b = Bodies { zoo: &d.zoo, fish: &[], sharks: &[], diver: [Vec3::ZERO; 3], lies: Quat::IDENTITY };
         assert!(blood.flows(&d.site, 100.0, dt, &b).is_empty(), "still in the water");
+        // it went into the liver, and by now that oil has come up
+        let film = blood.film();
+        let much: f32 = film.iter().filter(|p| p[3] > 0.0).map(|p| p[3] * std::f32::consts::PI / (p[2] * p[2]) * 0.5).sum();
+        assert!((2.0e-5..2.0e-4).contains(&much), "{much} m³ on the sea");
+        blood.clear();
+        assert!(blood.is_empty());
     }
 }
