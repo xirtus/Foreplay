@@ -2,10 +2,12 @@
 //! kerb, the slab or the step down is really there, and what the body does
 //! about it is its own doing.
 //!
-//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED`
+//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD`
 //! writes `OUT-000.ppm`, ... of FROM to TO seconds after it happened;
-//! WHAT is `kerb`, `slab` or `down`. With 0 rays it prints what happens when.
+//! WHAT is `kerb`, `slab` or `down`, MOOD `calm`, `happy`, `sad`, `angry` or
+//! `afraid` (which also sets their pace). With 0 rays it prints what happens when.
 use bevy_math::{Mat4, Quat, Vec3};
+use foreplay_motion::mood::Bearing;
 use foreplay_motion::own::Style;
 use foreplay_motion::reflex::{Startle, Wits};
 use foreplay_people::PoseSpec;
@@ -126,7 +128,9 @@ fn main() {
     let (from, to, every) = (num(4, -0.2), num(5, 1.4), num(6, 0.2));
     let (w, h, rays) = (num(7, 300.0) as usize, num(8, 380.0) as usize, num(9, 0.0) as u32);
     let wits = Wits { attention: num(14, 0.0), tired: num(15, 0.0) };
-    let speed = num(16, 1.35);
+    let felt = arg(17, "calm");
+    let mood: [f32; 7] = std::array::from_fn(|k| f32::from(u8::from(["happy", "sad", "angry", "afraid"].get(k) == Some(&felt.as_str()))));
+    let speed = num(16, 1.35) * Bearing::of(&mood).pace;
     let somebody = || GamePerson::named_in(&arg(2, "Zuri"), 60_000, |o| *o = o.base_body()).expect("nobody of that name");
     let mut one = somebody();
     let library = MotionLibrary::own(&Style::relaxed());
@@ -134,6 +138,7 @@ fn main() {
     let place = |t: f32| v(0.1, 0.0, -3.4 + speed * t);
     let walk = |one: &GamePerson, upto: f32, each: &mut dyn FnMut(f32, &mut Mover, Option<Startle>)| {
         let mut legs = Mover::new(&library, &one.person, place(0.0).to_array(), 0.0).expect("legs");
+        legs.carries_mood(mood);
         for i in 0..=(upto / DT) as usize {
             let t = i as f32 * DT;
             let p = place(t);
@@ -162,7 +167,7 @@ fn main() {
     let mut poses: Vec<(f32, PoseSpec, (Vec3, Quat), [f32; 7], Option<Startle>)> = vec![];
     // How the head is held follows from the face, so the face goes first.
     let feel = |one: &mut GamePerson, t: f32, feels: [f32; 7], hit: Option<Startle>| {
-        [one.feels.happy, one.feels.sad, one.feels.angry, one.feels.afraid, one.feels.disgusted, one.feels.surprised, one.feels.pain] = feels;
+        [one.feels.happy, one.feels.sad, one.feels.angry, one.feels.afraid, one.feels.disgusted, one.feels.surprised, one.feels.pain] = std::array::from_fn(|k| feels[k].max(0.7 * mood[k]));
         if let Some(s) = hit {
             one.caught(s.strength, s.toward(place(t), 0.0, v(0.0, 0.0, speed), 1.6));
         }
