@@ -1745,21 +1745,29 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
     let ahead = (to - eye).normalize();
-    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if farm && !beast::savanna(plan.name) {
+    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if plan.name == "bison" {
+        // The wood stands where the meadow ends, below the level of the eye.
+        let drop = eye.y / (40.0 + vec2(eye.x, eye.z).length());
+        let wood = snowed(ahead, false);
+        Box::new(move |d| wood(long_lens(d, ahead, view, drop)))
+    } else if farm && !beast::savanna(plan.name) {
         Box::new(move |d| pasture(d, ahead))
     } else if beast::savanna(plan.name) {
-        Box::new(dry_trees(ahead))
+        let trees = dry_trees(ahead);
+        Box::new(move |d| trees(long_lens(d, ahead, view, 0.0)))
     } else if summer {
         Box::new(mist(ahead))
     } else {
-        Box::new(snowed(ahead))
+        Box::new(snowed(ahead, true))
     };
     let backdrop = |d: Vec3| backdrop(d);
     // `CLOUDY=1`: the soft light of most photographs, to be compared with them.
     let cloudy = std::env::var_os("CLOUDY").is_some();
+    // A black animal wants a longer exposure.
+    let open_up = if matches!(plan.name, "bison" | "buffalo") { 1.55 } else { 1.15 };
     let sky = |d: Vec3| {
         if cloudy {
-            vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * 1.15
+            vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * open_up
         } else {
             sky(d)
         }
@@ -1794,6 +1802,15 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+/// A long lens keeps the trees behind an animal as small as they look beside it:
+/// the way `d` as a picture `view` wide sees it, `drop` below the level.
+fn long_lens(d: Vec3, ahead: Vec3, view: f32, drop: f32) -> Vec3 {
+    let level = vec3(ahead.x, 0.0, ahead.z).normalize();
+    let near = (0.55 / view).max(1.0);
+    let d = d / d.dot(level).max(0.05);
+    level + (d - level + Vec3::Y * drop) * near
 }
 
 /// Behind a meadow: a hedge with trees in it, a hill, and a summer sky.
@@ -2302,7 +2319,6 @@ fn mist(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     }
 }
 
-/// A wood of spruces under snow, far out of focus.
 /// Acacias on a hazy grassland, far out of focus.
 fn dry_trees(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     let right = ahead.cross(Vec3::Y).normalize();
@@ -2343,7 +2359,8 @@ fn dry_trees(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     }
 }
 
-fn snowed(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+/// A wood of spruces far out of focus, under snow or in summer.
+fn snowed(ahead: Vec3, white: bool) -> impl Fn(Vec3) -> Vec3 + Sync {
     let right = ahead.cross(Vec3::Y).normalize();
     let mut r = Rng(41);
     let mut trees: Vec<[f32; 5]> = (0..240).map(|_| [0; 5].map(|_| r.next())).collect();
@@ -2351,6 +2368,10 @@ fn snowed(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     let sharp = |x: f32, y: f32| {
         let n = |a: f32, b: f32| macaw::noise(vec2(a, b));
         let mut c = vec3(0.50, 0.56, 0.64) * (0.9 + 0.3 * smooth(0.0, 0.5, y));
+        if !white {
+            // More of the wood stands behind the first trees.
+            c = vec3(0.060, 0.085, 0.038) * (1.0 + 0.35 * n(x * 22.0, y * 6.0) + 0.25 * n(x * 90.0, y * 60.0));
+        }
         for [at, wide, tall, k, far] in &trees {
             let (at, foot) = ((at - 0.5) * 2.4, -0.02 - 0.03 * (1.0 - far));
             let tall = (0.10 + 0.13 * tall) * (1.35 - 0.8 * far);
@@ -2364,6 +2385,14 @@ fn snowed(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
                 (0.018 + 0.016 * wide) * (1.35 - 0.8 * far) * (1.02 - up) * (1.15 - 0.45 * tier);
             let on = smooth(1.30, 0.55, (x - at).abs() / half);
             let snow = smooth(0.55, 0.15, tier + 0.45 * n(x * 260.0, y * 200.0 + 7.0 * k));
+            if !white {
+                // Lit tips on dark boughs, yellower on the young trees.
+                let deep = vec3(0.026, 0.046, 0.018).lerp(vec3(0.060, 0.085, 0.026), *k);
+                let tips = vec3(0.130, 0.170, 0.050).lerp(vec3(0.215, 0.235, 0.075), *k);
+                let one = deep.lerp(tips, 0.75 * snow);
+                c = c.lerp(one.lerp(vec3(0.30, 0.36, 0.33), 0.35 * far), on);
+                continue;
+            }
             let green = vec3(0.020, 0.036, 0.028).lerp(vec3(0.050, 0.070, 0.052), *k);
             let one = green.lerp(vec3(0.52, 0.57, 0.65), 0.70 * snow);
             c = c.lerp(one.lerp(vec3(0.46, 0.52, 0.60), 0.62 * far), on);

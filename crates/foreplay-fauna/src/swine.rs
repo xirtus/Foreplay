@@ -19,7 +19,7 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
     let k = f32::from(u8::from(boar));
     let mut rows: Vec<Row> = vec![
         // The snout: a round beam on a deep face.
-        (Mid(HEAD), [0.0, -130.0, 56.0 - 4.0 * k], [0.0, 2.0 - 10.0 * k, 30.0 + 10.0 * k], 58.0 - 6.0 * k, 34.0 + 1.0 * k, 0.98, 20.0),
+        (Mid(HEAD), [0.0, -130.0, 56.0 - 4.0 * k], [0.0, 2.0 - 24.0 * k, 30.0 + 10.0 * k], 58.0 - 6.0 * k, 34.0 + 1.0 * k, 0.98, 20.0),
         (Mid(HEAD), [0.0, -130.0, 60.0], [0.0, -235.0, 98.0 - 8.0 * k], 60.0, 86.0, 1.0, 26.0),
         (Mid(HEAD), [0.0, -235.0, 108.0 - 8.0 * k], [0.0, -285.0, 118.0 - 6.0 * k], 82.0, 76.0, 1.0, 26.0),
         // Lower jaw and chin.
@@ -42,19 +42,22 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
             (Side(HEAD), [40.0, -258.0, 108.0], [48.0, -258.0, 114.0], 22.0, 14.0, 1.0, 30.0)
         },
         // Folds of skin over the disc.
-        (Mid(HEAD), [-24.0, 18.0 - 10.0 * k, 46.0 + 26.0 * k], [24.0, 18.0 - 10.0 * k, 46.0 + 26.0 * k], 7.0, 7.0, 1.0, 14.0),
-        (Mid(HEAD), [-22.0, -2.0 - 8.0 * k, 54.0 + 20.0 * k], [22.0, -2.0 - 8.0 * k, 54.0 + 20.0 * k], 6.0, 6.0, 1.0, 13.0),
+        (Mid(HEAD), [-24.0, 18.0 - 16.0 * k, 46.0 + 18.0 * k], [24.0, 18.0 - 16.0 * k, 46.0 + 18.0 * k], 7.0 - 1.5 * k, 7.0 - 1.5 * k, 1.0, 14.0),
+        (Mid(HEAD), [-22.0, -2.0 - 16.0 * k, 54.0 + 9.0 * k], [22.0, -2.0 - 16.0 * k, 54.0 + 9.0 * k], 6.0 - k, 6.0 - k, 1.0, 13.0),
     ];
     // The disc: a flat plate that leans back below, thicker at its rim, and
     // hardly wider than the snout behind it.
+    // A boar's is thin at the rim and sits close on a wide snout.
+    let rim = 7.9 - 2.3 * k;
+    let (neck, sunk, soft) = (0.90 - 0.06 * k, 17.0 - 6.0 * k, 9.0 + 5.0 * k);
     let k = 0.86 + 0.08 * k;
     let half = |u: f32| 47.0 * (1.0 - ((u - 37.0) / 45.0).powi(2)).max(0.0).sqrt();
-    let (on, low) = if boar { (18.0, 37.0) } else { (30.0, 16.0) };
+    let (on, low) = if boar { (9.0, 37.0) } else { (30.0, 16.0) };
     let at = |x: f32, u: f32| [x * k, on + 17.0 * (u / 78.0), low + (u - 37.0) * k];
     for i in 0..=16 {
         let u = 2.0 + 70.0 * i as f32 / 16.0;
         let w = (half(u) - 9.0).max(6.0);
-        rows.push((Mid(HEAD), at(-w, u), at(w, u), 7.2 * k, 7.2 * k, 1.0, 7.0));
+        rows.push((Mid(HEAD), at(-w, u), at(w, u), (rim - 0.7) * k, (rim - 0.7) * k, 1.0, 7.0));
     }
     for i in 0..40 {
         let p = |i: usize| {
@@ -63,11 +66,11 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
             let dip = 3.5 * (-(c * 4.0).powi(2)).exp() * f32::from(u8::from(s < 0.0));
             at(39.5 * c, 37.0 + (37.0 - dip) * s)
         };
-        rows.push((Mid(HEAD), p(i), p(i + 1), 7.9 * k, 7.9 * k, 1.0, 5.0));
+        rows.push((Mid(HEAD), p(i), p(i + 1), rim * k, rim * k, 1.0, 5.0));
         // It sits on the end of the beam.
-        let q = |i: usize| p(i).map(|v| v * 0.90);
-        let back = |[x, z, u]: [f32; 3]| [x, z - 17.0, u + 4.0];
-        rows.push((Mid(HEAD), back(q(i)), back(q(i + 1)), 8.4, 8.4, 1.0, 9.0));
+        let q = |i: usize| p(i).map(|v| v * neck);
+        let back = |[x, z, u]: [f32; 3]| [x, z - sunk, u + 4.0];
+        rows.push((Mid(HEAD), back(q(i)), back(q(i + 1)), 8.4, 8.4, 1.0, soft));
     }
     if boar {
         // The pouch that a tusk lifts.

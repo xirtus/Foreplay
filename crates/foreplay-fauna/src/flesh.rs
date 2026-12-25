@@ -661,8 +661,10 @@ impl Plan {
                 r *= 1.0 + 0.28 * low * smooth(-0.2, 1.0, v * side) - 0.10 * smooth(0.3, 1.0, -v * side);
                 let hang = smooth(0.0, 0.40, u) * smooth(1.0, 0.30, u);
                 // The stalk goes down into the head.
-                bend -= up * 0.26 * tall * smooth(0.16, 0.0, u);
-                bend -= up * 0.27 * tall * hang * smooth(0.0, 1.0, v * side);
+                bend -= up * 0.18 * tall * smooth(0.18, 0.0, u) + open * 0.16 * tall * smooth(0.24, 0.0, u);
+                // Round at its lowest: the very edge hangs no lower than the lobe.
+                let far = (v * side).max(0.0);
+                bend -= up * 0.20 * tall * hang * far * (2.0 - far);
                 let ridge = (v * 7.5 + 1.2 * u).cos() * smooth(0.85, 0.50, v.abs());
                 r *= 1.0 + 0.075 * ridge * smooth(0.04, 0.22, u) * smooth(0.85, 0.45, u);
             }
@@ -689,7 +691,7 @@ impl Plan {
                 };
                 let deep = out - wall.dot(open) + 0.005 * k;
                 if deep > 0.0 {
-                    v.pos -= open * deep * smooth(0.0, 0.10, u);
+                    v.pos -= open * deep * smooth(0.08, 0.24, u);
                     v.hair = 0.0;
                 }
             }

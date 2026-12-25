@@ -482,13 +482,18 @@ impl Skin {
             hair *= 1.0 - 0.6 * worn;
         }
         // The udder is bare, pink and soft, with a little down.
-        let milk = !bull && p.on == bone::PELVIS && q.x.abs() < 0.24 && q.z > -0.76 && q.z < -0.10;
+        let milk = !bull
+            && p.on == bone::PELVIS
+            && q.x.abs() < 0.24 + 0.04 * smooth(0.80, 0.74, q.y)
+            && q.z > -0.76
+            && q.z < -0.10;
         if milk {
             // Its edge climbs from the belly to the fold of the flank.
             let high = 0.63 + 0.21 * smooth(-0.12, -0.38, q.z);
             let bare = smooth(high + 0.02, high - 0.02, q.y + edge_of(p));
-            let teat = smooth(0.590, 0.570, q.y);
-            let skin = vec3(0.74, 0.52, 0.44).lerp(vec3(0.58, 0.30, 0.235), teat);
+            let floor = 0.65 - 0.131 * (1.28 - 0.52 * breed.beef());
+            let teat = smooth(floor + 0.005, floor - 0.015, q.y);
+            let skin = vec3(0.82, 0.63, 0.55).lerp(vec3(0.58, 0.30, 0.235), teat);
             blend(&mut c, skin * (1.0 + p.mottle), bare);
             hair *= 1.0 - 0.75 * bare - 0.25 * teat;
         }
@@ -613,7 +618,9 @@ impl Skin {
                 let thin = vec3(0.70, 0.300, 0.270)
                     .lerp(vec3(0.400, 0.125, 0.115), 0.75 * flush)
                     .lerp(vec3(0.300, 0.190, 0.140), dusk)
-                    .lerp(vec3(0.014, 0.008, 0.009), 0.98 * deep);
+                    .lerp(vec3(0.014, 0.008, 0.009), 0.98 * deep)
+                    // Skin like the head's where it grows out of it.
+                    .lerp(PINK, smooth(0.24, 0.08, up));
                 let c = match (dark, red) {
                     (true, _) => vec3(0.030, 0.026, 0.026),
                     (_, true) => vec3(0.230, 0.085, 0.040),
@@ -623,7 +630,7 @@ impl Skin {
                 return Spot {
                     colour: c,
                     hair: if inside {
-                        0.003 * (1.0 - deep) + 0.008 * rim
+                        0.003 * (1.0 - deep) + 0.008 * rim.max(smooth(0.24, 0.08, up))
                     } else {
                         0.010
                     } * self.size,
@@ -829,6 +836,9 @@ impl Skin {
                 0.78 * mask * (0.40 + 0.60 * salt),
             );
             blend(&mut c, dark, 0.80 * smooth(-110.0, -50.0, m.z + 12.0 * p.w));
+            // Brown skin shows through on the last of the snout.
+            let snout = smooth(-60.0, -18.0, m.z + 8.0 * p.w);
+            blend(&mut c, vec3(0.075, 0.052, 0.044), 0.65 * snout);
             let eye = m.distance(vec3(56.0, 106.0, -190.0));
             blend(&mut c, dark, 0.70 * smooth(34.0, 20.0, eye + 5.0 * p.w));
             let coat = hair;
@@ -836,7 +846,8 @@ impl Skin {
             // Nothing hangs over the eye.
             hair *= 0.35 + 0.65 * smooth(26.0, 60.0, eye);
             hair += (coat - hair) * smooth(-300.0, -410.0, m.z);
-            let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 37.0) - 8.0);
+            hair *= 1.0 - 0.70 * snout;
+            let disc = smooth(-5.0, 4.0, m.z - 0.22 * (m.y - 37.0) - 1.0);
             if disc > 0.0 {
                 let pore = cells(vec3(m.x, m.y, 0.0) / 3.4, self.seed);
                 let raw = vec3(0.042, 0.031, 0.028) * (0.75 + 0.35 * pore) * (1.0 + 1.5 * p.mottle);
