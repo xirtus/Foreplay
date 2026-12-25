@@ -77,7 +77,7 @@ const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER, 0);
 const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER, 0);
 const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5], 50_000);
 const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5], 42_000);
-const LYNX: Kind = kind(Species::Lynx, Plan::lynx, 0.007, [17.0, 0.9, 8.0], 36_000);
+const LYNX: Kind = kind(Species::Lynx, Plan::lynx, 0.007, [17.0, 0.79, 8.0], 36_000);
 const RACCOON: Kind = kind(
     Species::Raccoon,
     Plan::raccoon,
@@ -88,8 +88,13 @@ const RACCOON: Kind = kind(
 
 // In the ravine an animal runs about half as fast as the fastest of its kind in
 // the open (Garland 1983, J. Zool. 199: elk 72 km/h, coyote 65, red fox 72,
-// snowshoe hare 50, red squirrel 15). He has no mountain lion and no bobcat:
-// those, and all the walks and distances here, are guesses.
+// snowshoe hare 50, red squirrel 15). The mountain lion's 14 m/s is what collars
+// on two wild ones gave as they fled hounds through wooded hills, by a line drawn
+// from walks and runs of up to 2 m/s; over the ground the fastest of those four
+// flights was 5.5 m/s for a minute (Bryce, Wilmers and Williams 2017, PeerJ 5,
+// e3701). The lion's and the lynx's walks were filmed (Day and Jayne 2007, J. Exp.
+// Biol. 210: 0.75 and 0.79 m/s), and the bobcat has the lynx's. The runs of those
+// two, the other walks and all the distances are guesses.
 const ELK: Kind = kind(Species::Elk, Plan::elk, 0.010, [14.0, 1.3, 10.0], 40_000);
 const ELK_COW: Kind = kind(
     Species::Elk,
@@ -120,12 +125,12 @@ const COYOTE: Kind = kind(
     38_000,
 );
 const FOX: Kind = kind(Species::Fox, Plan::fox, 0.0042, [13.0, 0.95, 9.0], 34_000);
-const PUMA: Kind = kind(Species::Puma, Plan::puma, 0.007, [18.0, 1.0, 9.5], 42_000);
+const PUMA: Kind = kind(Species::Puma, Plan::puma, 0.007, [18.0, 0.75, 7.0], 42_000);
 const BOBCAT: Kind = kind(
     Species::Bobcat,
     Plan::bobcat,
     0.005,
-    [16.0, 0.8, 7.5],
+    [16.0, 0.79, 7.5],
     34_000,
 );
 

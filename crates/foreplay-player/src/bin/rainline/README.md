@@ -567,8 +567,12 @@ Once nothing is left and nobody looks, another animal comes in from far off. Whe
 creek is too deep for its legs, a small animal swims. Squirrels do not climb yet.
 
 They run about half as fast as the fastest of their kind in the open, which are from
-Garland 1983 (J. Zool. 199, 157-170); the lion's and the bobcat's speed, all walking
-speeds and how close they let you come are guesses.
+Garland 1983 (J. Zool. 199, 157-170). The mountain lion's 14 m/s comes from collars on
+two wild ones fleeing hounds (Bryce, Wilmers and Williams 2017, PeerJ 5, e3701); it is a
+short peak worked out from the collar's shaking, not timed. The lion's and the lynx's
+walks were filmed (Day and Jayne 2007, J. Exp. Biol. 210, 642-654), and the bobcat walks
+like the lynx. The runs of the bobcat and the lynx (no measured one was found), the other
+walks and how close they let you come are guesses.
 
 `flock.rs` adds a great horned owl and three crows. Eris drives them too: the owl
 sleeps on a branch by day and drops on mice from it at night, the crows go about on
