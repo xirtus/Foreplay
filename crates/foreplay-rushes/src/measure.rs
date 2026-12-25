@@ -6,7 +6,7 @@
 //! varies, how sure it is, and what a film cannot say.
 
 use crate::beat::{self, Line};
-use crate::bird::{self, Flight, Known};
+use crate::bird::{self, Flight, Known, Pose};
 use crate::film::Film;
 use crate::marks::{Kind, Marks};
 use crate::swimmer::{self, Wave};
@@ -33,13 +33,17 @@ pub struct Beating {
     pub down: f64,
     /// How far the line from shoulder to tip goes from top to bottom, degrees.
     pub range: f64,
+    pub range_off: f64,
     /// How much the beats differ in length: a share. Needs three.
     pub vary: Option<f64>,
     pub hand: Known,
     /// How far the points are off the fit, per cent of the span, by point.
     pub misses: Vec<(&'static str, f32)>,
     pub strain: f32,
+    /// Where it points, in degrees: 0 at the camera, 90 to the right. And how
+    /// well that is known.
     pub heading: f32,
+    pub turned: f32,
 }
 
 /// All that came out of one film.
@@ -149,13 +153,13 @@ fn rough(kind: Kind, tracks: &Tracks) -> Option<f64> {
     beat::length(&pairs.iter().map(apart).collect::<Vec<_>>())
 }
 
-/// A joint's name, its unit, and its value by picture.
-type Ask<'a> = (&'static str, &'static str, &'a dyn Fn(usize) -> Known);
+/// A joint's name, its unit, and its value in a picture.
+type Ask<'a> = (&'static str, &'static str, &'a dyn Fn(&Pose) -> Known);
 
 fn wings(all: &mut Measured, flight: &Flight, rough: f64) -> Result<(), String> {
     let poses = &flight.poses;
     // How high the line from shoulder to wingtip points.
-    let tip = |p: &bird::Pose| {
+    let tip = |p: &Pose| {
         let part = |b: [Known; 2], long: f32| {
             let (up, back) = (b[0].is.to_radians(), b[1].is.to_radians());
             [
@@ -178,20 +182,22 @@ fn wings(all: &mut Measured, flight: &Flight, rough: f64) -> Result<(), String> 
         return Err("no whole beat in this stretch, so none can be measured: it takes about one and a half; choose a longer one".into());
     }
     all.beat = beats.iter().sum::<f64>() / beats.len() as f64;
-    let fit = |of: &dyn Fn(usize) -> Known| {
-        let seen: Vec<_> = (0..poses.len()).map(|t| (phases[t], of(t))).collect();
+    let fit = |of: &dyn Fn(&Pose) -> Known, poses: &[Pose]| {
+        let seen: Vec<_> = phases.iter().zip(poses).map(|(t, p)| (*t, of(p))).collect();
         Line::of(&seen)
             .map(|l| (l, seen))
             .ok_or("too few pictures for one beat")
     };
-    let (line, _) = fit(&|t| Known {
-        is: tips[t] as f32,
+    let height = |p: &Pose| Known {
+        is: tip(p) as f32,
         off: 1.0,
-    })?;
+    };
+    let (line, _) = fit(&height, poses)?;
     let top = line.peak(true);
     let bottom = line.peak(false);
+    let range = |l: &Line| l.at(l.peak(true)) - l.at(l.peak(false));
     let longest = {
-        let (l, _) = fit(&|t| poses[t].reach)?;
+        let (l, _) = fit(&|p| p.reach, poses)?;
         l.at(l.peak(true)) as f32
     };
     let share = |k: Known| Known {
@@ -199,14 +205,28 @@ fn wings(all: &mut Measured, flight: &Flight, rough: f64) -> Result<(), String> 
         off: k.off / longest,
     };
     let asks: [Ask<'_>; 7] = [
-        ("arm up", "°", &|t| poses[t].arm[0]),
-        ("arm back", "°", &|t| poses[t].arm[1]),
-        ("reach", "of a straight arm", &|t| share(poses[t].reach)),
-        ("hand up", "°", &|t| poses[t].hand[0]),
-        ("hand back", "°", &|t| poses[t].hand[1]),
-        ("trunk nose up", "°", &|t| poses[t].pitch),
-        ("head up on the trunk", "arm lengths", &|t| poses[t].head),
+        ("arm up", "°", &|p| p.arm[0]),
+        ("arm back", "°", &|p| p.arm[1]),
+        ("reach", "of a straight arm", &|p| share(p.reach)),
+        ("hand up", "°", &|p| p.hand[0]),
+        ("hand back", "°", &|p| p.hand[1]),
+        ("trunk nose up", "°", &|p| p.pitch),
+        ("head up on the trunk", "arm lengths", &|p| p.head),
     ];
+    // What else could be true counts as error: how far it is from this, on
+    // average.
+    let count = (flight.others.len() + 1) as f64;
+    let mut range_off = 0.0;
+    for (_, other) in &flight.others {
+        range_off += (range(&fit(&height, other)?.0) - range(&line)).powi(2) / count;
+    }
+    let turned = (flight
+        .others
+        .iter()
+        .map(|o| f64::from(o.0).powi(2))
+        .sum::<f64>()
+        / count)
+        .sqrt();
     let mut joints = Vec::new();
     let marked = |s: usize| flight.misses[s].is_some();
     for (name, unit, of) in asks {
@@ -218,7 +238,18 @@ fn wings(all: &mut Measured, flight: &Flight, rough: f64) -> Result<(), String> 
                 .push(format!("\"{name}\": bill, eye or tail are not marked."));
             continue;
         }
-        let (line, seen) = fit(of)?;
+        let (mut line, seen) = fit(of, poses)?;
+        let mut apart = [0.0; 32];
+        for (_, other) in &flight.others {
+            let (l, _) = fit(of, other)?;
+            for (k, e) in apart.iter_mut().enumerate() {
+                let phase = k as f64 / 32.0;
+                *e += (l.at(phase) - line.at(phase)).powi(2) / count;
+            }
+        }
+        line.off = line
+            .off
+            .hypot(apart.iter().copied().fold(0.0, f64::max).sqrt());
         let seen = seen.into_iter().map(|(p, k)| (p - top, k)).collect();
         joints.push(Joint {
             name,
@@ -242,6 +273,11 @@ fn wings(all: &mut Measured, flight: &Flight, rough: f64) -> Result<(), String> 
         "How far the trunk rises and sinks: the picture mixes it with the camera's own shaking."
             .into(),
     );
+    if turned > 12.0 {
+        all.unknown.push(format!(
+            "Which way the bird points, closer than about {turned:.0}°: turned a little more or less it would look the same. This is in the errors, and most of them. A view from its front corner, about 45° off, tells it best."
+        ));
+    }
     let mean = all.beat;
     let vary = (beats.len() >= 3).then(|| {
         (beats.iter().map(|b| (b - mean).powi(2)).sum::<f64>() / (beats.len() - 1) as f64).sqrt()
@@ -255,7 +291,8 @@ fn wings(all: &mut Measured, flight: &Flight, rough: f64) -> Result<(), String> 
     all.wings = Some(Beating {
         joints,
         down: (bottom - top).rem_euclid(1.0),
-        range: line.at(top) - line.at(bottom),
+        range: range(&line),
+        range_off: range_off.sqrt(),
         vary,
         hand: flight.hand,
         misses: flight
@@ -269,6 +306,7 @@ fn wings(all: &mut Measured, flight: &Flight, rough: f64) -> Result<(), String> 
             .heading
             .is
             .rem_euclid(360.0),
+        turned: turned as f32,
     });
     Ok(())
 }

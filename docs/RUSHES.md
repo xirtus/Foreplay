@@ -42,7 +42,10 @@ many times slower than life the film plays; leave it out when nobody knows.
 ```
 
 Points of a bird: bill, eye, left and right shoulder, wrist and tip, tail. Points of a swimmer: snout, eye, chest, back,
-stock (the thin part), tail. Film a dolphin or whale from the side, a fish or shark from above, or the beat does not show.
+stock (the thin part), tail.
+**How to film.** A bird best from its front corner or its back corner, about 45° off, three beats or more, all of both wings
+in the picture, from far away with zoom, not from close by. Straight at the camera or straight from the side is the worst: then nobody can
+see how far the wings are turned, and the errors get wide. Film a dolphin or whale from the side, a fish or shark from above, or the beat does not show.
 
 `OUT` gets `report.html` (one file, film included), `seen.mp4`, `motion.json` and, for a bird, `film.rs`: a
 `foreplay_motion::animal::air::Film` with everything but the span, which a film does not show.
@@ -56,6 +59,8 @@ stock (the thin part), tail. Film a dolphin or whale from the side, a fish or sh
   keeps those pixels as its error on the way. Nothing is assumed about how good the tracker is.
 * **Depth from one camera.** Both wings do nearly the same, and they show from two sides: a second view for free. Bones
   keep their length. The whole stretch is solved at once, and every joint gets its error from the errors of the points.
+* **What else could be true.** The bird is turned on purpose by 10, 20 and 30° and solved again. Where that meets the points as
+  well, the difference goes into the errors, and the report says so.
 * **Taken for granted:** both wings beat alike, the line from wrist to wingtip does not change its length, the camera is far away.
   A camera on the bird breaks the last one. The report shows by how much the points miss the worked-out body; more than about 3% of
   the span says that something taken for granted is not true.

@@ -68,7 +68,7 @@ if (w) {
   fact(all.beats.length, "whole beats in the film");
   if (w.vary != null) fact(`±${(100 * w.vary).toFixed(0)}%`, "difference in length from beat to beat");
   fact(`${(100 * w.down).toFixed(0)}%`, "of the beat goes down");
-  fact(`${w.range.toFixed(0)}°`, "from top to bottom, shoulder to wingtip");
+  fact(`${w.range.toFixed(0)}° ±${Math.max(1, w.range_off).toFixed(0)}`, "from top to bottom, shoulder to wingtip");
   fact(`${Math.max(...w.misses.map(m => m[1])).toFixed(1)}%`, "of the span: how far the worst point lies off the worked-out body");
 }
 if (v) {

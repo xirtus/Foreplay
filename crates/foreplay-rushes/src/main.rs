@@ -85,9 +85,12 @@ fn measure(path: &Path, out: &Path) -> Result<(), String> {
             );
         }
         println!(
-            "  down {:.0}% of the beat, {:.0}° from top to bottom, strain {:.2}",
+            "  down {:.0}% of the beat, {:.0}° ±{:.0} from top to bottom, pointing {:.0}° ±{:.0}, strain {:.2}",
             100.0 * w.down,
             w.range,
+            w.range_off,
+            w.heading,
+            w.turned,
             w.strain
         );
     }

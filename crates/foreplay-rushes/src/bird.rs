@@ -87,6 +87,8 @@ pub struct Flight {
     /// The same against their own errors: 1 is as expected, far more says that
     /// something held to be so is not.
     pub strain: f32,
+    /// The bird turned by so many degrees, where that meets the points as well.
+    pub others: Vec<(f32, Vec<Pose>)>,
 }
 
 type V = [f64; 3];
@@ -146,13 +148,16 @@ pub fn solve(tracks: &Tracks, beat: f32) -> Result<Flight, String> {
         );
     }
     let at = |s: usize, t: usize| tracks[s][t].map(|p| p.at.map(f64::from));
-    // The size to begin with: the wing's longest look.
+    // The size to begin with: the wing's longest look, but for a few pictures
+    // where a point may be wrong.
     let long = |a: usize, b: usize| {
-        (0..n)
+        let mut all: Vec<f64> = (0..n)
             .filter_map(|t| Some((at(a, t)?[0] - at(b, t)?[0]).hypot(at(a, t)?[1] - at(b, t)?[1])))
-            .fold(1.0, f64::max)
+            .collect();
+        all.sort_by(f64::total_cmp);
+        all.get(all.len() * 9 / 10).copied().unwrap_or(1.0)
     };
-    let size = long(2, 3).max(long(5, 6));
+    let size = long(2, 3).max(long(5, 6)).max(1.0);
     let hand = long(3, 4).max(long(6, 7)) / size;
     let begin = |heading: f64| {
         let mut x = Vec::with_capacity(n * EACH + ALWAYS);
@@ -188,7 +193,31 @@ pub fn solve(tracks: &Tracks, beat: f32) -> Result<Flight, String> {
     let errors = fit
         .errors()
         .ok_or("the points do not settle where the bird is")?;
-    Ok(result(tracks, &fit.x, &errors))
+    let mut flight = result(tracks, &fit.x, &errors);
+    // One camera tells little about how far a bird is turned from it. So it is
+    // turned on purpose: what fits the points as well could be true too.
+    let best = fit.x.clone();
+    let told = fit.claims.len();
+    for turn in [-10.0f64, 10.0, -20.0, 20.0, -30.0, 30.0] {
+        fit.x.clone_from(&best);
+        fit.claims.truncate(told);
+        for t in 0..n {
+            let k = t * EACH + HEADING;
+            let is = best[k] + turn.to_radians();
+            fit.x[k] = is;
+            fit.claims.push(Claim {
+                of: vec![k],
+                say: Box::new(move |x, r| r.push((x[0] - is) / 0.01)),
+                tough: 0.0,
+            });
+        }
+        fit.run(60);
+        let other = result(tracks, &fit.x, &vec![0.0; fit.x.len()]);
+        if other.strain < 1.03 * flight.strain {
+            flight.others.push((turn as f32, other.poses));
+        }
+    }
+    Ok(flight)
 }
 
 fn claims(tracks: &Tracks, beat: f64, size: f64, hand: f64) -> Vec<Claim> {
@@ -224,6 +253,9 @@ fn claims(tracks: &Tracks, beat: f64, size: f64, hand: f64) -> Vec<Claim> {
     // A wing is at least as long as it ever looks, and in a whole beat it looks
     // nearly that long at some time. Said once for the whole film, and loosely.
     let loose = 0.25 * (n as f64).sqrt();
+    // What is usual for a bird counts as much as three pictures would, however
+    // long the film is: else it would pull the wings flat.
+    let few = (n as f64 / 3.0).sqrt();
     for t in 0..n {
         hold(t * EACH + LARGE, size.ln() + 0.15, loose);
         for (k, is, off) in [
@@ -236,7 +268,15 @@ fn claims(tracks: &Tracks, beat: f64, size: f64, hand: f64) -> Vec<Claim> {
             (ARM_LONG, 0.0, 0.12),
             (HEAD, 0.0, 0.1),
         ] {
-            hold(t * EACH + k, is, off);
+            hold(
+                t * EACH + k,
+                is,
+                match k {
+                    PITCH | ROLL => off * few * 0.2,
+                    ARM_LONG | HEAD => off,
+                    _ => off * few,
+                },
+            );
         }
     }
     for (k, is, off) in [
@@ -344,6 +384,7 @@ fn result(tracks: &Tracks, x: &[f64], errors: &[f64]) -> Flight {
         wide: known(WIDE),
         misses,
         strain: (strain.0 / strain.1.max(1) as f32).sqrt(),
+        others: Vec::new(),
     }
 }
 
