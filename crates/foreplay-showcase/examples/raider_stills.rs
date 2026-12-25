@@ -2,7 +2,11 @@
 //! the pilot finds the way, the Oxide body moves. Drawn on the CPU, with what
 //! it is thinking printed beside every frame.
 //!
-//!   cargo run --release -p foreplay-showcase --example raider_stills -- OUT_DIR roof|wall|shot|pool [FROM_S] [FRAMES] [FPS] [WIDTH]
+//!   cargo run --release -p foreplay-showcase --example raider_stills -- OUT_DIR roof|wall|shot|pool|feels [FROM_S] [FRAMES] [FPS] [WIDTH]
+//!
+//! `feels`: it spots you, fights, is hurt twice and sees you fall, seen from close to
+//! its face. `feels.txt` beside the frames says what it feels in each, for
+//! `foreplay-persona`'s `persona_face_sweep --feels`.
 use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::testworld::{Pool, SolidBox, TestWorld};
 use foreplay_showcase::mesh::{mat, Vertex};
@@ -65,8 +69,10 @@ fn main() {
         }
         _ => {}
     }
+    let feels = what == "feels";
     let mut e = Enemy::new(EnemyKind::Raider, Vec3::ZERO, 7);
-    e.alert = 8.0;
+    e.alert = if feels { 0.0 } else { 8.0 };
+    let mut felt = String::new();
     let mut people = Raiders::build(1, vec![0], 5);
     people.poll(true);
     let mut minds = Minds::default();
@@ -77,7 +83,10 @@ fn main() {
         let t = i as f32 * DT;
         let look = if what == "shot" { (e.pos - you).normalize_or(Vec3::NEG_Z) } else { Vec3::Z };
         let noise_radius = if what == "shot" && i % 60 == 30 { 90.0 } else { 0.0 };
-        let p = PlayerView { feet: you, chest: you + Vec3::Y * 1.3, vel: Vec3::ZERO, alive: true, noise_radius, look };
+        let p = PlayerView { feet: you, chest: you + Vec3::Y * 1.3, vel: Vec3::ZERO, alive: !feels || t < 11.0, noise_radius, look };
+        if feels && (i == 660 || i == 960) {
+            e.take_hit(0.42 * e.duel.max_hp as f32, 0.0, Vec3::NEG_Z);
+        }
         minds.think(std::slice::from_mut(&mut e), &land, &p, t);
         e.step(0, &land, &p, t);
         // Posed at the game's 60 frames a second.
@@ -105,12 +114,23 @@ fn main() {
             let reach = Vec3::new(3.0, 9.0, 9.0);
             block(b.min.max(e.pos - reach).with_y(0.0), b.max.min(e.pos + reach), &mut at, &mut tri, &mut col);
         }
-        let target = e.pos + Vec3::Y * 0.95;
-        let view = View { eye: target + Vec3::new(-3.9, 0.9, -1.6), target, fov_y: 0.62 };
+        let mut target = e.pos + Vec3::Y * 0.95;
+        let mut view = View { eye: target + Vec3::new(-3.9, 0.9, -1.6), target, fov_y: 0.62 };
+        if feels {
+            felt += &e.feels.all().map(|f| format!("{f:.3}")).join(" ");
+            felt.push('\n');
+            // The second mesh of a person is the eyes and brows.
+            let eyes = &draws[1];
+            target = eyes.mesh.vertices.iter().map(|v| eyes.model.transform_point3(v.pos.into())).sum::<Vec3>() / eyes.mesh.vertices.len() as f32 - Vec3::Y * 0.04;
+            view = View { eye: target + bevy_math::Quat::from_rotation_y(e.yaw + 0.3) * Vec3::Z * 1.2, target, fov_y: 0.3 };
+        }
         let mut rgb = vec![0u8; w * h * 3];
         render(&mut rgb, w, h, &view, &Actor { positions: &at, triangles: &tri, colors: &col }, &[]);
         let mut file = format!("P6\n{w} {h}\n255\n").into_bytes();
         file.extend(rgb);
         std::fs::write(dir.join(format!("f{n:05}.ppm")), file).unwrap();
+    }
+    if feels {
+        std::fs::write(dir.join("feels.txt"), felt).unwrap();
     }
 }

@@ -1,11 +1,19 @@
 //! How fish go: a wave that runs down the spine and grows towards the tail,
 //! breast fins that row and steer, and a body that has to turn before it can
 //! go another way.
+//!
+//! Dolphins, whales and sharks swim by Instinct ([`foreplay_motion::animal::water`]):
+//! measured midlines, and a speed that every beat has to earn. A kind gets it
+//! with [`Swimmer::by`], from its [`Way`], its length and where its spine
+//! bends; of its [`Stroke`] only `fast`, `slow`, `turn`, `row` and `rises`
+//! then count. A new shark takes [`water::REEF_SHARK`] or `WHITE_SHARK`.
 
 use crate::coat::smooth;
 use crate::gait::{Effort, Pose};
 use crate::wing::Held;
 use bevy_math::{Quat, Vec3, vec3};
+pub use foreplay_motion::animal::water::{self, Beat, Way};
+use foreplay_motion::animal::{Animal, Ask};
 use std::f32::consts::{PI, TAU};
 
 /// The way of a kind of fish.
@@ -47,9 +55,56 @@ pub struct Swimmer {
     drift: Vec3,
     pub(crate) time: f32,
     pub rest: Vec<Vec3>,
+    /// Out of the water it does not beat its tail.
+    pub aloft: bool,
+    /// How much larger than `rest` it is drawn, which its beats go by.
+    pub size: f32,
+    water: Option<Water>,
+}
+
+/// What one that swims by Instinct has besides.
+#[derive(Clone, Copy, Debug)]
+struct Water {
+    way: &'static Way,
+    beat: Beat,
+    /// Metres from its snout to the tip of its tail.
+    long: f32,
+    /// Where its spine bends, back from the snout, in lengths.
+    spine: &'static [f32],
+}
+
+impl Animal for Swimmer {
+    fn step(&mut self, dt: f32, ask: Ask) {
+        Self::step(self, dt, ask.place, ask.hurry);
+    }
+
+    fn joints(&self) -> Vec<(Quat, Vec3)> {
+        self.pose().joints
+    }
 }
 
 impl Swimmer {
+    /// Swims by Instinct, the way of its kind, `long` metres from snout to
+    /// tail tip and with joints at `spine` lengths back from the snout.
+    #[must_use]
+    pub fn by(mut self, way: &'static Way, long: f32, spine: &'static [f32]) -> Self {
+        debug_assert_eq!(spine.len() + 2, self.rest.len());
+        let beat = Beat::new(self.phase);
+        self.water = Some(Water {
+            way,
+            beat,
+            long,
+            spine,
+        });
+        self
+    }
+
+    /// Where it is in its beat, if it swims by Instinct.
+    #[must_use]
+    pub fn beat(&self) -> Option<&Beat> {
+        self.water.as_ref().map(|w| &w.beat)
+    }
+
     #[must_use]
     pub fn new(stroke: Stroke, rest: Vec<Vec3>, at: Vec3, yaw: f32, time: f32) -> Self {
         Self {
@@ -64,6 +119,9 @@ impl Swimmer {
             drift: Vec3::ZERO,
             time,
             rest,
+            aloft: false,
+            size: 1.0,
+            water: None,
         }
     }
 
@@ -86,15 +144,35 @@ impl Swimmer {
         let near = smooth(0.4 * slow, 1.5 * slow, far);
         // It looks where it goes; close to its place it only drifts there.
         let miss = (off.x.atan2(off.z) - self.yaw + PI).rem_euclid(TAU) - PI;
+        // Startled, one that swims by Instinct whips round.
+        let turn = match &self.water {
+            Some(w) if hurry => turn * (1.0 + (w.way.snap - 1.0) * smooth(0.6, 1.5, miss.abs())),
+            _ => turn,
+        };
         let quick = (miss * 2.2).clamp(-turn, turn) * smooth(0.10 * slow, 0.7 * slow, flat);
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
         self.bend += (quick - self.bend) * soft(5.0);
         self.yaw += self.bend * dt;
         let up = off.y.atan2(flat.max(0.3 * slow)).clamp(-0.7, 0.7);
+        let was = self.tilt;
         self.tilt += (up * near - self.tilt) * soft(1.6);
         let facing = self.ahead().dot(off.normalize_or(Vec3::Z)).max(0.0);
         let want = most * near * (0.25 + 0.75 * facing * facing);
-        self.speed += (want - self.speed) * soft(if want > self.speed { 2.4 } else { 0.9 });
+        if let Some(Water {
+            way, beat, long, ..
+        }) = &mut self.water
+        {
+            let long = *long * self.size;
+            let want = if self.aloft { 0.0 } else { want };
+            let next = beat.step(way, long, dt, self.speed, want, hurry);
+            if !self.aloft {
+                self.speed = next.min(1.1 * fast);
+            }
+            let climbs = (self.tilt - was) / dt.max(1e-4);
+            beat.bend(way, long, dt, self.speed, self.bend, climbs);
+        } else {
+            self.speed += (want - self.speed) * soft(if want > self.speed { 2.4 } else { 0.9 });
+        }
         let slip = off.clamp_length_max(0.25 * slow) * (1.0 - near);
         self.drift += (slip - self.drift) * soft(1.5);
         self.at += (self.ahead() * self.speed + self.drift) * dt;
@@ -105,6 +183,9 @@ impl Swimmer {
 
     #[must_use]
     pub fn pose(&self) -> Pose {
+        if let Some(w) = &self.water {
+            return self.by_instinct(w);
+        }
         let t = self.time;
         let Stroke {
             sweep, lag, slow, ..
@@ -155,6 +236,39 @@ impl Swimmer {
             joints.push((
                 (trunk * turn).normalize(),
                 self.at + trunk * (self.rest[k] - self.rest[0]),
+            ));
+        }
+        Pose {
+            joints,
+            stream: Vec3::ZERO,
+            effort: Effort::default(),
+        }
+    }
+}
+
+impl Swimmer {
+    fn by_instinct(&self, w: &Water) -> Pose {
+        let Water {
+            way,
+            beat,
+            long,
+            spine,
+        } = w;
+        let frame = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.tilt);
+        let speed = self.speed / self.size;
+        let mut joints = beat.spine(way, *long, speed, spine, &self.rest, frame, self.at);
+        let (trunk, at) = joints[0];
+        // Slow ones row a little with their breast fins.
+        let slow = self.stroke.row * (1.0 - smooth(0.6, 1.4, self.speed / self.stroke.slow));
+        for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            let r = (self.row + 0.08 * i as f32) * TAU;
+            let row = Quat::from_rotation_y(side * 0.35 * slow * r.sin())
+                * Quat::from_rotation_z(side * 0.45 * slow * (r + 0.6).cos())
+                * Quat::from_rotation_x(0.5 * slow * (r + 1.4).cos());
+            let turn = beat.fin_of_breast(way, side) * row;
+            joints.push((
+                (trunk * turn).normalize(),
+                at + trunk * (self.rest[spine.len() + i] - self.rest[0]),
             ));
         }
         Pose {
