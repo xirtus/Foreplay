@@ -98,6 +98,12 @@ impl Fine {
     /// One point for each cell (m) and part. Its two sides and its edges keep normals of their
     /// own but share the place, so that nothing opens up between them.
     pub fn thinned(&self, cell: f32) -> Self {
+        self.thinned_but(0, cell)
+    }
+
+    /// The same with the first `keep` points left where they are, for an edge that another
+    /// shape shares.
+    pub fn thinned_but(&self, keep: usize, cell: f32) -> Self {
         // what must not run together: another part, or another colour of a car's
         let own = |v: &ScatterVertex| match v.aux as u32 {
             k @ (0 | 1) => k,
@@ -105,6 +111,7 @@ impl Fine {
             k => k * 1_000_000 + ((v.uv[0] * 63.0) as u32 * 64 + (v.uv[1] * 63.0) as u32) * 64 + (v.aux.fract() * 63.0) as u32,
         };
         let mut places: HashMap<([i32; 3], u32), u32> = HashMap::new();
+        let mut kept: HashMap<[u32; 3], u32> = HashMap::new();
         let mut middle: Vec<(Vec3, f32)> = Vec::new();
         let mut points: HashMap<(u32, u8), u32> = HashMap::new();
         // place, normal, red, green, the rest, how many
@@ -112,12 +119,15 @@ impl Fine {
         let to: Vec<u32> = self
             .vertices
             .iter()
-            .map(|v| {
+            .enumerate()
+            .map(|(i, v)| {
                 let (q, n) = (Vec3::from(v.pos), Vec3::from(v.normal));
-                let place = *places.entry(((q / cell).floor().as_ivec3().to_array(), own(v))).or_insert_with(|| {
+                let place = if i < keep { kept.entry(v.pos.map(f32::to_bits)).or_insert(u32::MAX) } else { places.entry(((q / cell).floor().as_ivec3().to_array(), own(v))).or_insert(u32::MAX) };
+                if *place == u32::MAX {
+                    *place = middle.len() as u32;
                     middle.push((Vec3::ZERO, 0.0));
-                    middle.len() as u32 - 1
-                });
+                }
+                let place = *place;
                 let m = &mut middle[place as usize];
                 *m = (m.0 + q, m.1 + 1.0);
                 let a = n.abs();
