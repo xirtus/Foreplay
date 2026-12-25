@@ -514,6 +514,9 @@ impl Walker {
             return;
         }
         self.staggers(dt);
+        if self.fall.is_some_and(|f| f.falls) {
+            return;
+        }
         if self.grip.is_some() && self.leap.is_none() {
             self.grips(dt, want, &ground);
             return;
@@ -529,6 +532,7 @@ impl Walker {
         if self.rests || self.down() > 0.0 {
             (want.speed, want.turn) = (0.0, 0.0);
         }
+        self.bolts(&mut want);
         want.speed = want.speed.min(self.plan.top());
         let want = &want;
         let hurry = 2.5 + 5.0 * want.alarm;
@@ -861,7 +865,8 @@ impl Walker {
             *to += (low - *to) * throw;
         }
         let to = self.droops(to, ground);
-        let quick = (5.5 + 7.0 * want.alarm) / (self.plan.hip / 0.85).sqrt();
+        let w = self.writhes();
+        let quick = (5.5 + (7.0 * want.alarm).max(11.0 * w.fury)) / (self.plan.hip / 0.85).sqrt();
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
             // A spring that never swings past.
             let a = quick * quick * (to - *x) - 2.0 * quick * *v;
@@ -1172,10 +1177,12 @@ impl Walker {
         let arch = 0.02 + self.coil[0] + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1]) + 0.12));
         let breath = 0.004 * (self.time * (1.6 + 2.0 * self.gait)).sin();
 
+        let w = self.writhes();
+        let arch = arch + w.arch;
         let [fore, hind] = self.rest.ends;
         let kneel = ((fore - hind) * self.keel / (0.95 * h)).atan();
         let turn = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(self.pitch + rock - self.tips() + 0.13 * self.bow + kneel + self.tilt[0])
+            * Quat::from_rotation_x(self.pitch + w.pitch + rock - self.tips() + 0.13 * self.bow + kneel + self.tilt[0])
             * Quat::from_rotation_z(self.lean + sway * 0.8 + self.over());
         let pivot = vec3(0.0, 0.0, 0.0);
         let mid = vec3(0.0, 0.85 * h, -0.05 * h);
@@ -1187,14 +1194,14 @@ impl Walker {
         // The loin leads: chest and pelvis bend away from it.
         pose[bone::LOIN] = (turn, place(b[bone::LOIN].head));
         let hips = Quat::from_rotation_x(-arch)
-            * Quat::from_rotation_y(sway * 1.5 - 0.45 * self.curl[0])
+            * Quat::from_rotation_y(sway * 1.5 - 0.45 * self.curl[0] - 0.5 * w.curl)
             * Quat::from_rotation_z(sway * 1.6);
         pose[bone::PELVIS] = (turn * hips, place(b[bone::PELVIS].head));
         self.joint(
             pose,
             bone::CHEST,
             Quat::from_rotation_x(arch * 0.55 + breath)
-                * Quat::from_rotation_y(0.55 * self.curl[0] - sway),
+                * Quat::from_rotation_y(0.55 * self.curl[0] - sway + 0.5 * w.curl),
         );
     }
 
@@ -1207,7 +1214,7 @@ impl Walker {
         let bend = |down: f32, side: f32| Quat::from_rotation_y(side) * Quat::from_rotation_x(down);
         self.joint(pose, bone::NECK, bend(n[0] + nod, n[3] * 0.34));
         self.joint(pose, bone::NAPE, bend(n[1], n[3] * 0.30));
-        self.joint(pose, bone::HEAD, bend(n[2] - nod, n[3] * 0.36) * Quat::from_rotation_z(self.cocked));
+        self.joint(pose, bone::HEAD, bend(n[2] - nod, n[3] * 0.36) * Quat::from_rotation_z(self.cocked + self.writhes().roll));
     }
 
     /// The animal as it is now. See [`crate::Body::posed`].
@@ -1232,7 +1239,7 @@ impl Walker {
             // A cat's were measured as they stand when it looks at something.
             let aside = if self.plan.masked().is_some() { 0.0 } else { 1.0 };
             let turned = side * (0.55 * (own - 0.35) * flick + 0.25 * aside) * (1.0 - self.alarm);
-            let back = -0.55 * self.between(|g| g.rush);
+            let back = (-0.55 * self.between(|g| g.rush)).min(-0.8 * self.writhes().fury);
             // At ease most ears hang out to the sides; a squirrel's and a hare's stand.
             let hang = match self.plan.name {
                 "red squirrel" => 0.05,
@@ -1301,7 +1308,7 @@ impl Walker {
             let (turn, at) = pose[id];
             let end = at + turn * bone;
             let floor = self.at.y - self.pitch.tan() * (end - self.at).dot(ahead) + 0.045 * self.plan.hip;
-            pose[id].0 = hunt::lifted(turn, bone, floor - at.y, self.yaw);
+            pose[id].0 = hunt::lifted(turn, bone, floor - at.y, self.yaw, self.steers);
         }
         for i in 0..4 {
             self.leg(&mut pose, i);

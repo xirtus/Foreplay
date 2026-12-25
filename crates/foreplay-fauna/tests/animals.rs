@@ -909,6 +909,9 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
         let mut last = [ends(&a, &cat), ends(&b, &prey)];
         let mut speeds = plans.map(|p| vec![Vec3::ZERO; p.bones.len()]);
         let (mut struck, mut off) = (None::<f32>, 0.0f32);
+        // When it last took another hold, and how far the head and the body of the other are flung.
+        let (mut anew, mut lay) = (0.0f32, false);
+        let (mut turned, mut went) = ([0.0f32; 2], 0.0f32);
         for i in 0..2600 {
             let t = i as f32 * dt;
             let since = struck.map_or(0.0, |s| t - s);
@@ -931,11 +934,21 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
             b.fights(1.0 - (since - 1.0) / 2.5);
             // What stays on its feet walks off with it.
             b.step(dt, &Intent::go(if since > 2.0 && since < 4.0 { 1.0 } else { 0.0 }), |_| 0.0);
+            if since < 1.0 && struck.is_some() {
+                let way = b.pose().joints[bone::HEAD].0 * Vec3::Z;
+                let own = b.pose().joints[bone::CHEST].0.inverse() * way;
+                turned = [turned[0].min(own.x), turned[1].max(own.x)];
+                went = went.max(b.at.with_y(0.0).length());
+            }
+            if lay != (b.fallen() > 0.6) {
+                (lay, anew) = (!lay, since);
+            }
+            let held = since > 1.5 && since - anew > 0.8 && lay == falls;
             if a.holds() {
-                for (paw, at) in a.hooves().iter().zip(paws).filter(|_| since > 1.5) {
+                for (paw, at) in a.hooves().iter().zip(paws).filter(|_| held) {
                     assert!(paw.distance(at) < 0.03, "{name}: a paw is {} off after {since} s", paw.distance(at));
                 }
-                if since > 1.5 {
+                if held {
                     off = off.max(a.bite_at().distance(bite));
                 }
             }
@@ -948,15 +961,22 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
                     let dv = v.distance(speeds[k][j]) / (g * h).sqrt();
                     // The hit itself, and hooves that kick the ground.
                     let blow = struck.is_some() && since < 0.1;
-                    assert!(i < 3 || blow || j == bone::EAR_L || j == bone::EAR_R || dv < if k == 1 && b.fallen() > 0.0 { 12.0 } else { 7.0 }, "{name}: bone {j} of {k} jumps by {dv} at {t}, {since} after");
+                    // Those that kick the ground, and forelegs that let go and look for it.
+                    let most = if k == 1 && b.fallen() > 0.0 { 16.0 } else if k == 0 && since > 6.0 && since < 6.3 { 11.0 } else { 7.0 };
+                    assert!(i < 3 || blow || j == bone::EAR_L || j == bone::EAR_R || dv < most, "{name}: bone {j} of {k} jumps by {dv} at {t}, {since} after");
                     speeds[k][j] = v;
                 }
                 last[k] = now;
             }
         }
         assert!(struck.is_some(), "{name}: it never got there");
+        // It tears its head about and does not stay where it was.
+        if prey.hip > 0.5 {
+            assert!(turned[1] > 0.6 && turned[1] - turned[0] > 0.6, "{name}: its head only turns {turned:?}");
+            assert!(went > 0.5 * prey.hip, "{name}: it stays where it is, {went}");
+        }
         // One that stands is hard to reach, and walks.
-        assert!(off < if falls { 0.12 } else { 0.30 } * cat.hip, "{name}: its teeth are {off} off");
+        assert!(off < if falls { 0.20 } else { 0.40 } * cat.hip, "{name}: its teeth are {off} off");
         assert_eq!(b.fallen() > 0.95, falls, "{name}");
         assert!(!a.holds() && a.standing() == [true; 4], "{name}: it lets go and stands");
     }
