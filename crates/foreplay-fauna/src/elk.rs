@@ -37,7 +37,7 @@ pub(crate) const SKULL: Skull = Skull {
     (Side(HEAD), [22.0, -150.0, 18.0], [46.0, -292.0, 12.0], 38.0, 62.0, 1.0, 34.0),
     (Side(HEAD), [26.0, -120.0, 44.0], [50.0, -262.0, 58.0], 35.0, 50.0, 1.0, 30.0),
     // The orbit stands out from the skull like a bracket.
-    (Side(HEAD), [70.0, -222.0, 128.0], [82.0, -292.0, 142.0], 19.0, 24.0, 1.0, 22.0),
+    (Side(HEAD), [66.0, -232.0, 129.0], [82.0, -292.0, 142.0], 15.0, 24.0, 1.0, 22.0),
     (Side(HEAD), [54.0, -190.0, 78.0], [80.0, -302.0, 88.0], 23.0, 30.0, 1.0, 24.0),
     // The roots of ears and antlers.
     (Side(HEAD), [78.0, -385.0, 138.0], [102.0, -398.0, 150.0], 36.0, 31.0, 1.0, 20.0),
@@ -254,11 +254,11 @@ impl Plan {
         plan.carve(&skull);
 
         plan.sight = foreplay_eyes::AnimalEye::Elk;
-        plan.gaze = vec3(0.86, 0.04, 0.50);
+        plan.gaze = vec3(0.78, 0.04, 0.62);
         plan.eye_radius = 19.0 * MM;
         let out = plan.gaze.normalize();
         let eye =
-            surface(&skull, v(SKULL.at([78.0, -262.0, 117.0])), out) - out * 0.62 * plan.eye_radius;
+            surface(&skull, v(SKULL.at([78.0, -262.0, 117.0])), out) - out * 0.52 * plan.eye_radius;
         plan.eyes = [eye, mirror(eye)];
         plan.sockets();
         plan.antlers = if bull { antlers(seed) } else { Vec::new() };
@@ -340,7 +340,7 @@ impl Skin {
                 return Spot {
                     colour: black * (1.0 + 2.0 * p.mottle),
                     hair: 0.0,
-                    rough: 0.58,
+                    rough: 0.74,
                 };
             }
             hair = 0.006 + 0.004 * smooth(-60.0, -230.0, m.z);

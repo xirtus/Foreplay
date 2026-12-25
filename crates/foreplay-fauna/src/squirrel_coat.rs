@@ -16,8 +16,9 @@ impl Skin {
     pub(crate) fn squirrel_at(&self, p: &Place, n: Vec3, bones: &[Bone]) -> Spot {
         let at = p.q / MM;
         // Banded hair: ochre behind a black tip, in short streaks.
-        let streak = noise(p.q * vec3(95.0, 62.0, 34.0), self.seed + 3) * 0.6
-            + noise(p.q * vec3(190.0, 130.0, 80.0), self.seed + 5) * 0.4;
+        let fine = p.q * if p.on == bone::HEAD { 1.7 } else { 1.0 };
+        let streak = noise(fine * vec3(95.0, 62.0, 34.0), self.seed + 3) * 0.6
+            + noise(fine * vec3(190.0, 130.0, 80.0), self.seed + 5) * 0.4;
         let [pale, dark] = [smooth(0.05, 0.55, streak), smooth(-0.05, -0.55, streak)];
         let olive = vec3(0.172, 0.108, 0.050).lerp(vec3(0.196, 0.104, 0.040), self.tint);
         let ochre = vec3(0.380, 0.235, 0.100);
@@ -38,7 +39,7 @@ impl Skin {
                 };
             }
             hair = 1.1 + 2.3 * smooth(-7.0, -27.0, m.z);
-            hair += 3.6 * smooth(-28.0, -48.0, m.z) * smooth(24.0, 8.0, m.y);
+            hair += 3.6 * smooth(-28.0, -48.0, m.z) * smooth(17.0, 4.0, m.y);
             hair += 1.5 * smooth(2.0, -7.0, m.y) * smooth(-6.0, -20.0, m.z);
             // Rusty over the snout, darker on the crown.
             blend(
@@ -47,11 +48,11 @@ impl Skin {
                 smooth(-20.0, -6.0, m.z) * 0.50,
             );
             let crown = smooth(12.0, 4.0, out) * smooth(20.0, 25.0, m.y) * smooth(-9.0, -18.0, m.z);
-            blend(&mut c, olive * 0.52, crown * 0.65);
+            blend(&mut c, vec3(0.120, 0.058, 0.026), crown * 0.65);
             // A dark stripe down the bridge to the nose.
             let bridge =
-                smooth(3.6, 1.0, out + p.w) * smooth(-11.0, -3.0, m.z) * smooth(8.0, 12.0, m.y);
-            blend(&mut c, BLACK * 1.8, bridge * 0.80);
+                smooth(3.4, 1.4, out + p.w) * smooth(-14.0, -5.0, m.z) * smooth(8.0, 11.0, m.y);
+            blend(&mut c, BLACK * 1.4, bridge * 0.92);
             // Grey on the cheek, which runs out into the white of the throat.
             let cheek = smooth(-17.0, -26.0, m.z + p.w * 2.0) * smooth(18.0, 10.0, m.y);
             blend(&mut c, vec3(0.225, 0.190, 0.145), cheek * 0.85);
@@ -68,7 +69,7 @@ impl Skin {
             hair -= (hair - 0.9) * smooth(11.5, 7.0, far) * 0.85;
             // Buff sides of the nose, white lips and chin.
             let buff = smooth(-10.0, -3.5, m.z) * smooth(12.5, 8.5, m.y) * smooth(0.8, 2.2, out);
-            blend(&mut c, vec3(0.520, 0.350, 0.185), buff * 0.72);
+            blend(&mut c, vec3(0.560, 0.410, 0.245), buff * 0.85);
             let lip =
                 smooth(7.6, 5.0, m.y + p.w) * smooth(-14.0, -5.0, m.z) * smooth(1.2, 3.0, out)
                     + smooth(5.0, 2.8, m.y + p.w) * smooth(-14.0, -5.0, m.z);

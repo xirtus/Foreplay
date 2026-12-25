@@ -75,12 +75,12 @@ pub(crate) const SKULL: Skull = Skull {
     // A small chin well behind the lip, and a deep jaw.
     (Mid(HEAD), [0.0, -7.0, -1.0], [0.0, -18.0, -3.0], 3.1, 6.6, 1.35, 3.0),
     (Side(HEAD), [3.8, -17.0, 0.0], [7.6, -37.0, 0.5], 6.4, 10.4, 1.0, 5.0),
-    (Side(HEAD), [5.0, -24.0, 7.0], [8.4, -42.0, 8.0], 7.0, 10.2, 1.0, 5.0),
+    (Side(HEAD), [5.0, -24.0, 7.0], [7.8, -42.0, 7.6], 7.0, 9.4, 1.0, 5.0),
     // The rim of the orbit and the cheekbone under the eye.
-    (Side(HEAD), [7.2, -14.5, 19.6], [10.2, -27.0, 22.0], 2.7, 3.6, 1.0, 4.0),
+    (Side(HEAD), [6.4, -14.5, 19.6], [9.6, -27.0, 22.0], 2.3, 3.6, 1.0, 4.0),
     (Side(HEAD), [6.2, -12.0, 9.0], [11.0, -28.0, 8.6], 3.6, 5.0, 1.0, 4.0),
     // The fur of the cheeks and the throat.
-    (Side(HEAD), [9.8, -41.0, 4.5], [9.4, -48.0, 6.5], 10.0, 10.8, 1.0, 6.0),
+    (Side(HEAD), [8.8, -41.0, 3.2], [8.8, -48.0, 6.0], 9.6, 10.4, 1.0, 6.0),
     (Mid(HEAD), [0.0, -22.0, -2.0], [0.0, -40.0, -1.0], 8.5, 12.0, 1.20, 6.0),
     // The nose: a bare tip between two commas.
     (Mid(HEAD), [0.0, -1.2, 9.8], [0.0, 0.8, 8.8], 3.5, 2.9, 1.45, 2.0),
@@ -88,7 +88,7 @@ pub(crate) const SKULL: Skull = Skull {
 };
 
 /// The middle of the pupil on the skull, for the white ring of the coat.
-pub(crate) const PUPIL: Vec3 = Vec3::new(15.0, 16.4, -19.8);
+pub(crate) const PUPIL: Vec3 = Vec3::new(14.4, 16.4, -19.8);
 
 impl Plan {
     /// An American red squirrel.
@@ -108,8 +108,8 @@ impl Plan {
                     SKULL.at([0.0, 3.5, 9.0]),
                 ],
                 rump: at([0.0, 48.0, -61.0]),
-                ear: [SKULL.at([12.4, -46.0, 20.0]), SKULL.at([12.6, -51.0, 36.5])],
-                ear_cup: [0.40, 2.60],
+                ear: [SKULL.at([11.6, -46.0, 20.0]), SKULL.at([11.6, -51.0, 37.0])],
+                ear_cup: [0.36, 2.60],
                 tail: [at([0.0, 34.0, -66.0]), at([0.0, 127.0, -99.0])],
                 fore: [
                     at([7.0, 71.0, 13.0]),
@@ -146,12 +146,12 @@ impl Plan {
                 mouth: SKULL.at([0.0, -4.0, -1.5]),
                 nostril: (SKULL.at([2.3, 2.2, 8.4]), 0.62 * MM),
                 lips: (
-                    [SKULL.at([0.0, -7.0, 0.8]), SKULL.at([0.0, -11.5, 0.4])],
+                    [SKULL.at([0.0, -5.0, 0.8]), SKULL.at([0.0, -8.0, 0.6])],
                     0.24 * MM,
                 ),
-                eye: SKULL.at([9.0, -22.6, 15.9]),
-                eye_radius: 5.3 * MM,
-                gaze: [0.915, 0.10, 0.40],
+                eye: SKULL.at([9.8, -22.6, 15.9]),
+                eye_radius: 5.1 * MM,
+                gaze: [0.830, 0.10, 0.55],
                 // At the size it is drawn.
                 mass: 0.23 * 512.0,
                 lean: 0.0,

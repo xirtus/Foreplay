@@ -549,7 +549,7 @@ impl Plan {
             "pig" => (0.8, Some((0.58, 0.07))),
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
-            "red squirrel" => (1.0, None),
+            "red squirrel" => (1.8, None),
             // Nearly a disc.
             "house mouse" => (0.60, Some((0.50, 0.20))),
             "zebra" => (0.55, Some((0.36, 0.13))),
