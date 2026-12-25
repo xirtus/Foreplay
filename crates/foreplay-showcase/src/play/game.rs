@@ -1539,6 +1539,7 @@ impl IslandGame {
         });
         self.hero.set_look_at(self.combat.locked_target());
         self.hero.set_feels(self.combat.minds.yours());
+        self.hero.set_tired(1.0 - self.avatar.stamina);
         self.anim = anim;
     }
 

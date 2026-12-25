@@ -1,0 +1,705 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Feet that walk on the ground somebody believes is there, and meet the one
+//! that is.
+//!
+//! [`Reflex`] sits between a [`Matcher`] and the body. Whoever looks where
+//! they go lifts each foot over what is in its way and sets it down whole on
+//! one side of an edge. Whoever doesn't ([`Wits`]) swings it as if the ground
+//! went on, and if it does not, the toe really runs into the curb or the foot
+//! comes down on air. Nothing is played: [`crate::runout::Runout`] saves the
+//! body from the pose, speed and moment of the step it is in, over the ground
+//! there is, and hands it back to the matcher in stride.
+//!
+//! No dice are thrown in the open: the same person with the same steps misses
+//! the same curb.
+
+use crate::body::{heel_turn, heel_up};
+use crate::feeling::Feels;
+use crate::ik::two_bone;
+use crate::runout::{Runout, Trip};
+use crate::runtime::{Matcher, Output};
+use crate::skeleton::{Globals, Skeleton, yaw_quat};
+use bevy_math::{Quat, Vec3};
+use std::f32::consts::PI;
+
+/// How much somebody has their mind on their feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wits {
+    /// 1 sees every edge in time, 0 none: on the phone, in a talk, in tears.
+    pub attention: f32,
+    /// 0 fresh, 1 worn out: feet lift less and the saving step comes late.
+    pub tired: f32,
+}
+
+impl Default for Wits {
+    fn default() -> Self {
+        Self { attention: 1.0, tired: 0.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The sole brushed over something low.
+    Scuffed,
+    /// The toe ran into something and stopped.
+    Caught,
+    /// The ground was deeper than meant.
+    Dropped,
+}
+
+/// It happened: once, in the frame it does. Body, face and voice answer the
+/// same one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Startle {
+    pub kind: Kind,
+    /// How far it throws them, 0..1.
+    pub strength: f32,
+    /// 0 = left.
+    pub foot: usize,
+    /// How hard the toes hit, 0..1.
+    pub stubbed: f32,
+    /// What it happened on.
+    pub at: Vec3,
+}
+
+/// Toes in front of the ankle and heel behind it (`m`, body of 1.75 m).
+const TOES: f32 = 0.19;
+const HEEL: f32 = 0.055;
+/// A rise this high (`m`) within [`REACH`] is an edge, not a slope.
+const EDGE: f32 = 0.014;
+const REACH: f32 = 0.03;
+/// Least height of swinging toes over the ground they expect (`m`): people
+/// clear it by one to two centimetres.
+const BRUSH: f32 = 0.012;
+/// Room left between toes and what they are lifted over (`m`).
+const ROOM: f32 = 0.045;
+
+/// Ground of height `h` as walking feet at height `at` take it (`m`): higher
+/// than a knee is a wall, which nobody steps on or trips over, and further
+/// down than a tall step is for falling, not for reaching.
+#[must_use]
+pub fn within_reach(at: f32, h: f32) -> f32 {
+    if h - at > 0.45 { at } else { h.max(at - 0.45) }
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn chance(seed: u64, k: u64) -> f32 {
+    let mut z = seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 40) as f32 / (1_u64 << 24) as f32
+}
+
+/// One foot on its way over the ground.
+#[derive(Clone, Copy, Debug, Default)]
+struct Tread {
+    up: bool,
+    /// Ground it stands on, or that it thinks is below it.
+    level: f32,
+    /// The same without what tired legs leave out.
+    base: f32,
+    from: f32,
+    to: f32,
+    /// Extra lift over what is in the way, and what tired legs leave out.
+    lift: f32,
+    sag: f32,
+    /// Set down beside where the motion has it, to stand whole on one side.
+    shift: Vec3,
+    shifts: [Vec3; 2],
+    /// Along the slope (`rad`, toes up).
+    pitch: f32,
+    t: f32,
+    share: f32,
+    seen: bool,
+}
+
+/// The reactions of one walking body. Lengths are those of the matcher's
+/// skeleton.
+#[derive(Clone, Debug)]
+pub struct Reflex {
+    pub wits: Wits,
+    seed: u64,
+    steps: u64,
+    flat: Output,
+    feet: [Tread; 2],
+    /// Ground the body rides over, and how fast that rises.
+    level: f32,
+    rising: f32,
+    /// The last edge that was looked at, or missed.
+    edge: Option<(Vec3, bool)>,
+    run: Option<Runout>,
+    startle: Option<Startle>,
+    shown: Globals,
+    feels: Feels,
+    since: f32,
+    fresh: bool,
+}
+
+struct Around<'a> {
+    ground: &'a dyn Fn(Vec3) -> f32,
+    from: f32,
+}
+
+impl Around<'_> {
+    fn at(&self, p: Vec3) -> f32 {
+        (self.ground)(p.with_y(self.from))
+    }
+
+    /// The ground a flat foot finds with its ankle over `p`: height below the
+    /// ankle and slope. Over an edge it is the higher side that carries.
+    fn footing(&self, p: Vec3, ahead: Vec3) -> (f32, f32) {
+        let (heel, ball) = (self.at(p - ahead * HEEL), self.at(p + ahead * 0.13));
+        let steep = (ball - heel) / (0.13 + HEEL);
+        if steep.abs() > 0.6 {
+            return (heel.max(ball), 0.0);
+        }
+        (heel + steep * HEEL, steep.atan())
+    }
+
+    /// Is there an edge under a foot with its ankle over `p`?
+    fn broken(&self, p: Vec3, ahead: Vec3) -> bool {
+        let n = 8;
+        let h: Vec<f32> = (0..=n).map(|i| self.at(p + ahead * (-HEEL + (TOES + HEEL) * i as f32 / n as f32))).collect();
+        h.windows(2).any(|w| (w[1] - w[0]).abs() > 0.03)
+    }
+}
+
+impl Reflex {
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self {
+            wits: Wits::default(),
+            seed,
+            steps: 0,
+            flat: Output::default(),
+            feet: [Tread::default(); 2],
+            level: 0.0,
+            rising: 0.0,
+            edge: None,
+            run: None,
+            startle: None,
+            shown: Globals::default(),
+            feels: [0.0; 7],
+            since: 10.0,
+            fresh: true,
+        }
+    }
+
+    /// What happened in the last [`Self::follow`].
+    #[must_use]
+    pub fn startle(&self) -> Option<Startle> {
+        self.startle
+    }
+
+    /// Busy not falling?
+    #[must_use]
+    pub fn catching(&self) -> bool {
+        self.run.is_some()
+    }
+
+    /// What it does to the face, for [`crate::feeling::Heart::step`]: take the
+    /// larger of this and what they feel anyway, feeling by feeling.
+    #[must_use]
+    pub fn feels(&self) -> Feels {
+        self.feels
+    }
+
+    /// Ground the body rides over, and under each foot, for
+    /// [`crate::body::BodyDriver::drive_on`].
+    #[must_use]
+    pub fn floors(&self) -> (f32, [f32; 2]) {
+        (self.level, self.feet.map(|f| if f.up { f.base } else { f.level }))
+    }
+
+    /// Starts afresh at the next step: put somewhere else, or back from a
+    /// swim or a seat.
+    pub fn reset(&mut self) {
+        self.fresh = true;
+        self.run = None;
+    }
+
+    /// [`Matcher::follow`] on real ground: `ground` is its height below a
+    /// point. `out` is in the world, heights included.
+    pub fn follow(&mut self, m: &mut Matcher, pos: Vec3, yaw: f32, velocity: Vec3, ground: &dyn Fn(Vec3) -> f32, out: &mut Output) {
+        let dt = 1.0 / m.db.fps;
+        self.startle = None;
+        self.since += dt;
+        if self.shown.pos.first().is_some_and(|h| h.with_y(0.0).distance(pos.with_y(0.0)) > 2.0) {
+            self.reset();
+        }
+        if self.run.is_some() {
+            self.save(m, pos, velocity, ground, dt, out);
+        } else {
+            self.walk(m, pos, yaw, velocity, ground, dt, out);
+        }
+        let tip = self.run.as_ref().map_or(0.0, |r| (r.tip() / 0.35).clamp(0.0, 1.0));
+        self.feels[3] = if self.run.is_some() { tip } else { (self.feels[3] - 2.0 * dt).max(0.0) };
+        if self.since > 0.35 {
+            self.feels[5] = (self.feels[5] - 2.5 * dt).max(0.0);
+            self.feels[6] = (self.feels[6] - 0.9 * dt).max(0.0);
+        }
+    }
+
+    fn walk(&mut self, m: &mut Matcher, pos: Vec3, yaw: f32, velocity: Vec3, ground: &dyn Fn(Vec3) -> f32, dt: f32, out: &mut Output) {
+        let db = m.db.clone();
+        let (sk, legs) = (&db.skeleton, db.rig.legs);
+        let mut flat = std::mem::take(&mut self.flat);
+        m.follow(pos.with_y(0.0), yaw, velocity, &mut flat);
+        let ahead = yaw_quat(flat.yaw) * Vec3::Z;
+        if self.fresh {
+            let near = Around { ground, from: f32::MAX };
+            // A game may not know the ground from the sky down: start from
+            // the height it gives under the body.
+            let base = (near.ground)(flat.pos.with_y(pos.y + 1.0));
+            let near = Around { ground, from: base + 1.0 };
+            for (f, l) in self.feet.iter_mut().zip(&legs) {
+                let (level, pitch) = near.footing(flat.globals.pos[l.ankle], ahead);
+                *f = Tread { level, pitch, ..Tread::default() };
+            }
+            self.level = 0.5 * (self.feet[0].level + self.feet[1].level);
+            self.rising = 0.0;
+            self.edge = None;
+        }
+        let near = Around { ground, from: self.level + 1.0 };
+        let mut dropped = None;
+        for k in 0..2 {
+            let ankle = flat.globals.pos[legs[k].ankle];
+            let other = self.feet[1 - k];
+            let mut f = self.feet[k];
+            let (left, place) = if flat.contact[k] { (0.0, ankle) } else { m.landing(k).unwrap_or((0.3, ankle + velocity * 0.3)) };
+            // Hopping from one step to a like one can lift a foot for a frame.
+            if !flat.contact[k] && (f.up || left > 0.1) {
+                if !f.up {
+                    self.steps += 1;
+                    f = Tread { up: true, from: f.level, to: other.level, shifts: [f.shift, Vec3::ZERO], shift: f.shift, level: f.level, pitch: f.pitch, ..Tread::default() };
+                    let slack = chance(self.seed, self.steps);
+                    f.sag = self.wits.tired * (0.006 + 0.016 * slack);
+                    self.look(&near, &mut f, ankle, place, ahead);
+                } else if f.seen {
+                    f.to = near.footing(place + f.shifts[1], ahead).0;
+                }
+                f.t += dt;
+                f.share = (f.t / (f.t + left).max(1e-3)).clamp(f.share, 1.0);
+                let climb = if f.to > f.from { smooth(f.share * 1.9) } else { smooth(f.share * 1.6 - 0.6) };
+                let arc = (PI * f.share).sin();
+                f.base = f.from + (f.to - f.from) * climb + f.lift * arc;
+                f.level = f.base - f.sag * arc;
+                f.shift = f.shifts[0].lerp(f.shifts[1], smooth(f.share));
+                f.pitch *= 1.0 - (dt / 0.08).min(1.0);
+            } else {
+                let (real, pitch) = near.footing(ankle + f.shift, ahead);
+                if f.up {
+                    let deep = f.level - real;
+                    f.up = false;
+                    if !f.seen && deep > 0.04 && velocity.length() > 0.4 {
+                        dropped = Some((k, deep));
+                    } else if deep.abs() < 0.03 {
+                        f.level = real;
+                    }
+                }
+                let ease = 1.0 - (-dt / 0.03).exp();
+                if dropped.is_none() {
+                    f.level += (real - f.level) * ease;
+                }
+                f.pitch += (pitch - f.pitch) * ease;
+            }
+            self.feet[k] = f;
+        }
+        // The body rides over the feet that carry it.
+        let carry: Vec<f32> = (0..2).filter(|k| !self.feet[*k].up).map(|k| self.feet[k].level).collect();
+        if !carry.is_empty() {
+            let to = carry.iter().sum::<f32>() / carry.len() as f32;
+            let w = 11.0;
+            let (off, on) = (self.level - to, (-w * dt).exp());
+            let push = self.rising + w * off;
+            self.level = to + (off + push * dt) * on;
+            self.rising = (self.rising - w * push * dt) * on;
+        }
+        self.flat = flat;
+        self.stand(sk, legs, out);
+        if !std::mem::take(&mut self.fresh) {
+            if let Some((k, deep)) = dropped {
+                let strength = (0.25 + 3.0 * deep).min(1.0);
+                self.begin(m, out.globals.clone(), velocity, Startle { kind: Kind::Dropped, strength, foot: k, stubbed: 0.0, at: out.globals.pos[legs[k].ankle] - Vec3::Y * deep }, deep);
+            } else {
+                self.meet(m, &near, velocity, dt, out);
+            }
+        }
+        if self.run.is_some() {
+            self.save(m, pos, velocity, ground, dt, out);
+        }
+        self.shown.clone_from(&out.globals);
+    }
+
+    /// Before a foot goes: what is in its way, and is it noticed?
+    fn look(&mut self, near: &Around, f: &mut Tread, ankle: Vec3, place: Vec3, ahead: Vec3) {
+        let way = (place - ankle).with_y(0.0);
+        let long = way.length();
+        let n = ((long + TOES + HEEL) / REACH).ceil().max(4.0) as usize;
+        let start = ankle - ahead * HEEL;
+        let line = way + ahead * (TOES + HEEL);
+        let h: Vec<f32> = (0..=n).map(|i| near.at(start + line * (i as f32 / n as f32))).collect();
+        let steps = || h.windows(2).map(|w| (w[1] - w[0]).abs());
+        let mean = (h[n] - h[0]).abs() / n as f32;
+        let worst = steps().fold(0.0, f32::max);
+        f.seen = true;
+        if worst > EDGE && worst > 2.0 * mean {
+            let i = steps().position(|s| s == worst).unwrap_or(0);
+            let at = start + line * (i as f32 / n as f32);
+            // One look per edge, for both feet.
+            f.seen = match self.edge {
+                Some((was, seen)) if was.with_y(0.0).distance(at.with_y(0.0)) < 1.2 => seen,
+                _ => {
+                    let mind = self.wits.attention.clamp(0.0, 1.0) * (1.0 - 0.06 * self.wits.tired);
+                    let missed = (1.0 - mind).powf(if worst > 0.05 { 1.3 } else { 0.7 });
+                    chance(self.seed ^ 0xED6E, self.steps) >= missed
+                }
+            };
+            self.edge = Some((at, f.seen));
+        }
+        if !f.seen {
+            return;
+        }
+        // Whole on one side of an edge.
+        if long > 0.05 && near.broken(place, ahead) {
+            let by = (1..=9).flat_map(|i| [0.02 * i as f32, -0.02 * i as f32]).find(|by| !near.broken(place + ahead * *by, ahead));
+            f.shifts[1] = ahead * by.unwrap_or(0.0);
+        }
+        f.to = near.footing(place + f.shifts[1], ahead).0;
+        // High enough where it matters.
+        let toes = ankle + ahead * TOES;
+        let go = way + f.shifts[1];
+        for i in 1..20 {
+            let s = i as f32 / 20.0;
+            let p = toes + go * smooth(s);
+            let climb = if f.to > f.from { smooth(s * 1.9) } else { smooth(s * 1.6 - 0.6) };
+            let base = f.from + (f.to - f.from) * climb;
+            let top = [-0.24, -0.12, 0.0, 0.03].iter().map(|b| near.at(p + ahead * *b)).fold(f32::MIN, f32::max);
+            if top > base + 0.006 {
+                f.lift = f.lift.max((top + ROOM * (1.0 - 0.5 * self.wits.tired) - base) / (PI * s).sin().max(0.35));
+            }
+        }
+        f.lift = f.lift.min(0.32);
+    }
+
+    /// Puts the flat motion on the treads.
+    fn stand(&self, sk: &Skeleton, legs: [crate::skeleton::Leg; 2], out: &mut Output) {
+        let flat = &self.flat;
+        out.clone_from(flat);
+        out.root.y += self.level;
+        out.pos.y = self.level;
+        sk.fk(out.root, &out.rot, &mut out.globals);
+        let leg = sk.offsets[legs[0].knee].length() + sk.offsets[legs[0].ankle].length();
+        // A standing leg holds the hips no further than it is long.
+        let mut goals = [(Vec3::ZERO, Quat::IDENTITY); 2];
+        let mut low: f32 = 0.0;
+        for k in 0..2 {
+            let (l, f) = (legs[k], self.feet[k]);
+            let mut turn = flat.globals.rot[l.ankle];
+            if f.pitch.abs() > 1e-3 {
+                let side = turn * Vec3::X;
+                turn = Quat::from_axis_angle(side.with_y(0.0).normalize_or(Vec3::X), -f.pitch) * turn;
+            }
+            let mut at = flat.globals.pos[l.ankle] + f.shift + Vec3::Y * f.level;
+            let hip = out.globals.pos[l.hip];
+            if !f.up {
+                let ball = turn * sk.offsets[l.toe];
+                let raise = heel_turn(ball, heel_up(hip, at, ball, leg * 0.985));
+                at += ball - raise * ball;
+                turn = raise * turn;
+                let d = at - hip;
+                let (side, most) = (d.with_y(0.0).length(), leg * 0.996);
+                if d.length() > most && side < most {
+                    low = low.max(-d.y - (most * most - side * side).sqrt());
+                }
+            }
+            goals[k] = (at, turn);
+        }
+        out.root.y -= low.min(0.12);
+        sk.fk(out.root, &out.rot, &mut out.globals);
+        for (l, (at, turn)) in legs.iter().zip(goals) {
+            two_bone(sk, &mut out.rot, &mut out.globals, out.root, *l, at);
+            out.rot[l.ankle] = (out.globals.rot[l.knee].inverse() * turn).normalize();
+        }
+        sk.fk(out.root, &out.rot, &mut out.globals);
+    }
+
+    /// Does a swinging foot run into something on its way to this frame?
+    fn meet(&mut self, m: &Matcher, near: &Around, velocity: Vec3, dt: f32, out: &Output) {
+        let (sk, legs) = (&m.db.skeleton, m.db.rig.legs);
+        if velocity.length() < 0.4 {
+            return;
+        }
+        for k in 0..2 {
+            let f = self.feet[k];
+            if !f.up || f.seen {
+                continue;
+            }
+            let tip = sk.parents.iter().position(|p| *p == Some(legs[k].toe)).unwrap_or(legs[k].toe);
+            let (a, b) = (self.shown.pos[tip], out.globals.pos[tip]);
+            for i in 1..=12 {
+                let part = i as f32 / 12.0;
+                let p = a.lerp(b, part);
+                // The motion lets toes dip a little as they leave the ground;
+                // on flat ground they brush along it.
+                let deep = near.at(p) - p.y.max(f.base + BRUSH - 0.5 * f.sag);
+                if deep < 0.006 {
+                    continue;
+                }
+                let speed = (b - a).length() / dt;
+                let kind = if deep < 0.022 { Kind::Scuffed } else { Kind::Caught };
+                let (strength, stubbed) = match kind {
+                    Kind::Scuffed => (0.18 + 8.0 * deep, 0.0),
+                    _ => ((0.55 + 3.0 * deep).min(1.0), (speed / 8.0).min(1.0) * (deep / 0.06).min(1.0)),
+                };
+                // The moment it touches, between two frames.
+                let part = (i - 1) as f32 / 12.0;
+                let was = &self.shown;
+                let g = Globals {
+                    pos: was.pos.iter().zip(&out.globals.pos).map(|(a, b)| a.lerp(*b, part)).collect(),
+                    rot: was.rot.iter().zip(&out.globals.rot).map(|(a, b)| a.slerp(*b, part)).collect(),
+                };
+                let going = (out.globals.pos[0] - was.pos[0]) / dt;
+                self.begin(m, g, going, Startle { kind, strength, foot: k, stubbed, at: p }, 0.0);
+                return;
+            }
+        }
+    }
+
+    fn begin(&mut self, m: &Matcher, from: Globals, velocity: Vec3, s: Startle, drop: f32) {
+        let trip = Trip { foot: s.foot, progress: self.feet[s.foot].share, drop, strength: s.strength, weak: self.wits.tired, onward: velocity };
+        self.run = Runout::trip(&m.db.skeleton, &from, velocity, trip);
+        if self.run.is_none() {
+            return;
+        }
+        // Now they know it is there.
+        self.edge = Some((s.at, true));
+        self.startle = Some(s);
+        self.since = 0.0;
+        self.feels[5] = self.feels[5].max(if s.kind == Kind::Scuffed { 0.3 } else { 0.35 + 0.65 * s.strength });
+        self.feels[6] = self.feels[6].max(0.8 * s.stubbed);
+    }
+
+    fn save(&mut self, m: &mut Matcher, pos: Vec3, velocity: Vec3, ground: &dyn Fn(Vec3) -> f32, dt: f32, out: &mut Output) {
+        let Some(run) = &mut self.run else { return };
+        let legs = m.db.rig.legs;
+        // On to where the game has them.
+        let lag = (pos - run.hips()).with_y(0.0);
+        run.onward(velocity + (lag * 0.8).clamp_length_max(0.35 * velocity.length().max(0.6)));
+        for _ in 0..4 {
+            run.step(dt / 4.0, ground);
+        }
+        let g = run.pose();
+        let soles = run.soles();
+        out.contact = run.planted();
+        for (k, f) in self.feet.iter_mut().enumerate() {
+            let shown = g.pos[legs[k].ankle].y - 0.1;
+            *f = Tread { up: !out.contact[k], level: if out.contact[k] { soles[k] } else { f.level.min(shown) }, base: soles[k].min(shown), from: soles[k], to: soles[k], seen: true, ..Tread::default() };
+        }
+        out.root = g.pos[0];
+        out.rot = local(&m.db.skeleton, &g);
+        out.yaw = run.facing();
+        out.pos = g.pos[0].with_y(run.floor());
+        self.level = run.floor();
+        self.rising = 0.0;
+        out.clip.clear();
+        out.clip.push_str("stumble");
+        if let Some(down) = run.steady() {
+            // As if on a flat floor: each foot over its own ground.
+            let (sk, other) = (&m.db.skeleton, legs[1 - down]);
+            let lower = |g: &Globals| {
+                let mut low = Globals { pos: g.pos.iter().map(|p| *p - Vec3::Y * soles[down]).collect(), rot: g.rot.clone() };
+                let mut rot = local(sk, &low);
+                let (at, turn, root) = (g.pos[other.ankle] - Vec3::Y * soles[1 - down], g.rot[other.ankle], low.pos[0]);
+                two_bone(sk, &mut rot, &mut low, root, other, at);
+                rot[other.ankle] = (low.rot[other.knee].inverse() * turn).normalize();
+                sk.fk(root, &rot, &mut low);
+                low
+            };
+            let speed = run.velocity().with_y(0.0).length();
+            let clip = match speed {
+                v if v > 5.5 => "run_sprint",
+                v if v > 1.95 => "run",
+                v if v > 0.4 => "walk",
+                _ => "stand",
+            };
+            let (before, now) = (lower(&self.shown), lower(&g));
+            m.resume(clip, &before, &now, down, run.velocity().with_y(0.0));
+            self.level = soles[down];
+            self.run = None;
+        }
+        out.globals = g;
+        self.shown.clone_from(&out.globals);
+    }
+}
+
+fn local(sk: &Skeleton, g: &Globals) -> Vec<Quat> {
+    (0..sk.len()).map(|j| sk.parents[j].map_or(g.rot[j], |p| g.rot[p].inverse() * g.rot[j]).normalize()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::Database;
+    use crate::own::{self, Style};
+    use std::sync::{Arc, OnceLock};
+
+    fn db() -> Arc<Database> {
+        static DB: OnceLock<Arc<Database>> = OnceLock::new();
+        DB.get_or_init(|| Arc::new(own::database(&Style::default()))).clone()
+    }
+
+    const FAST: f32 = 1.35;
+    const LOST: Wits = Wits { attention: 0.0, tired: 0.0 };
+    const CAREFUL: Wits = Wits { attention: 1.0, tired: 0.0 };
+
+    struct Seen {
+        startles: Vec<(f32, Startle)>,
+        /// Deepest standing sole under the ground, fastest joint, furthest
+        /// slide of a standing foot in a frame, longest catch.
+        sunk: f32,
+        fastest: f32,
+        slid: f32,
+        caught_for: f32,
+        lag: f32,
+        catching: bool,
+        poses: Vec<Globals>,
+    }
+
+    fn walk(seed: u64, wits: Wits, speed: f32, seconds: f32, ground: &dyn Fn(Vec3) -> f32) -> Seen {
+        let db = db();
+        let dt = 1.0 / db.fps;
+        let legs = db.rig.legs;
+        let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
+        m.allowed = db.names.iter().map(|n| speed > 1.95 || !n.starts_with("run")).collect();
+        let mut r = Reflex::new(seed);
+        r.wits = wits;
+        let mut out = Output::default();
+        let mut s = Seen { startles: vec![], sunk: 0.0, fastest: 0.0, slid: 0.0, caught_for: 0.0, lag: 0.0, catching: false, poses: vec![] };
+        let mut stood = [false; 2];
+        let mut pos = Vec3::ZERO;
+        let mut run = 0.0;
+        for i in 0..(seconds / dt) as usize {
+            pos.z += speed * dt;
+            r.follow(&mut m, pos.with_y(ground(pos)), 0.0, Vec3::Z * speed, ground, &mut out);
+            s.startles.extend(r.startle().map(|s| (i as f32 * dt, s)));
+            run = if r.catching() { run + dt } else { 0.0 };
+            s.caught_for = s.caught_for.max(run);
+            let g = &out.globals;
+            assert!(g.pos.iter().all(|p| p.is_finite()));
+            for k in 0..2 {
+                let toe = g.pos[legs[k].toe];
+                if out.contact[k] {
+                    s.sunk = s.sunk.max(ground(toe) - toe.y);
+                }
+                if let Some(was) = s.poses.last().filter(|_| out.contact[k] && stood[k]) {
+                    s.slid = s.slid.max(was.pos[legs[k].toe].with_y(0.0).distance(toe.with_y(0.0)));
+                }
+                stood[k] = out.contact[k];
+            }
+            if let Some(was) = s.poses.last() {
+                let most = was.pos.iter().zip(&g.pos).map(|(a, b)| a.distance(*b) / dt).fold(0.0, f32::max);
+                s.fastest = s.fastest.max(most);
+            }
+            s.poses.push(g.clone());
+        }
+        s.lag = (out.globals.pos[0] - pos).with_y(0.0).length();
+        s.catching = r.catching();
+        s
+    }
+
+    fn curb(at: f32, high: f32) -> impl Fn(Vec3) -> f32 {
+        move |p| if p.z > at { high } else { 0.0 }
+    }
+
+    /// Slopes, hollows and stones, but no edge.
+    fn field(p: Vec3) -> f32 {
+        0.05 * p.z + 0.03 * (p.z * 1.7).sin() + 0.004 * (p.z * 9.0 + p.x * 5.0).sin()
+    }
+
+    #[test]
+    fn who_looks_never_stumbles() {
+        for high in [0.03, 0.08, 0.15, 0.19, -0.08, -0.17] {
+            for (speed, off) in [(FAST, 0.0), (FAST, 0.23), (FAST, 0.51), (0.9, 0.3), (3.6, 0.4)] {
+                let s = walk(3, CAREFUL, speed, 6.0, &curb(4.0 + off, high));
+                assert!(s.startles.is_empty(), "{high} at {speed}, {off}: {:?}", s.startles);
+            }
+        }
+    }
+
+    #[test]
+    fn ground_without_an_edge_trips_nobody() {
+        for wits in [LOST, Wits { attention: 0.0, tired: 1.0 }] {
+            for speed in [0.8, FAST, 3.6] {
+                for seed in 0..4 {
+                    for (what, ground) in [("flat", &(|_| 0.0_f32) as &dyn Fn(Vec3) -> f32), ("field", &field)] {
+                        let s = walk(seed, wits, speed, 8.0, ground);
+                        assert!(s.startles.is_empty(), "{what} at {speed}: {:?}", s.startles);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_missed_curb_is_met_once_and_walked_off() {
+        for i in 0..16 {
+            let off = i as f32 * 0.09;
+            let s = walk(i, LOST, FAST, 7.0, &curb(4.0 + off, 0.15));
+            assert_eq!(s.startles.len(), 1, "{off}: {:?}", s.startles);
+            let (_, hit) = s.startles[0];
+            assert_eq!(hit.kind, Kind::Caught, "{off}");
+            assert!((hit.at.z - 4.0 - off).abs() < 0.12, "toes meet the edge itself: {hit:?}");
+            assert!(!s.catching && s.caught_for < 2.0, "{off}: {} s", s.caught_for);
+            assert!(s.lag < 0.45, "{off}: {} m behind", s.lag);
+        }
+    }
+
+    #[test]
+    fn low_edges_scuff_and_missing_ground_drops() {
+        for i in 0..8 {
+            let off = i as f32 * 0.17;
+            let low = walk(i, LOST, FAST, 7.0, &curb(4.0 + off, 0.03));
+            assert!(low.startles.len() <= 1 && low.startles.iter().all(|s| s.1.kind == Kind::Scuffed), "{:?}", low.startles);
+            let down = walk(i, LOST, FAST, 7.0, &curb(4.0 + off, -0.15));
+            assert!(down.startles.len() == 1 && down.startles[0].1.kind == Kind::Dropped, "{:?}", down.startles);
+        }
+    }
+
+    #[test]
+    fn feet_stay_on_the_ground_and_nothing_jumps() {
+        let plain = walk(1, CAREFUL, FAST, 7.0, &|_| 0.0);
+        for (wits, high) in [(CAREFUL, 0.15), (CAREFUL, -0.15), (LOST, 0.15), (LOST, -0.15), (LOST, 0.03)] {
+            for i in 0..8 {
+                let s = walk(i, wits, FAST, 7.0, &curb(4.0 + i as f32 * 0.17, high));
+                let what = format!("{wits:?} {high} {i}");
+                assert!(s.fastest < plain.fastest.max(7.7) * 1.25, "{what}: {} m/s, plain {}", s.fastest, plain.fastest);
+                assert!(s.slid < plain.slid + 0.02, "{what}: slid {}, plain {}", s.slid, plain.slid);
+                assert!(s.sunk < plain.sunk + 0.02, "{what}: sunk {}, plain {}", s.sunk, plain.sunk);
+            }
+        }
+    }
+
+    #[test]
+    fn less_mind_more_stumbles() {
+        let count = |attention: f32| (0..40).filter(|i| !walk(*i, Wits { attention, tired: 0.0 }, FAST, 4.5, &curb(3.0, 0.15)).startles.is_empty()).count();
+        let (half, little) = (count(0.6), count(0.2));
+        assert!((4..=22).contains(&half), "{half}");
+        assert!(little > half && little >= 22, "{little}");
+    }
+
+    #[test]
+    fn the_same_steps_miss_the_same_curb() {
+        let ground = curb(4.0, 0.15);
+        let go = || walk(5, Wits { attention: 0.4, tired: 0.5 }, FAST, 6.0, &ground);
+        let (a, b) = (go(), go());
+        assert!(a.poses.iter().zip(&b.poses).all(|(a, b)| a.pos == b.pos));
+    }
+}

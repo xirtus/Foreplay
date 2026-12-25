@@ -16,6 +16,7 @@ use foreplay_motion::body::{BodyBone, BodyDriver, BodyPose, GENNY};
 use foreplay_motion::joints::Ankle;
 use foreplay_motion::database::Database;
 use foreplay_motion::own::{self, Style};
+use foreplay_motion::reflex::{Reflex, Startle, Wits, within_reach};
 use foreplay_motion::runtime::{Matcher, Output};
 use foreplay_motion::skeleton::{Globals, Skeleton};
 use std::sync::Arc;
@@ -62,6 +63,9 @@ pub struct Mover {
     clock: f32,
     /// Person size / library size.
     scale: f32,
+    reflex: Reflex,
+    /// On real ground: the height the pose is over.
+    level: Option<f32>,
 }
 
 /// A person's bones at rest, for a [`BodyDriver`].
@@ -114,6 +118,8 @@ impl Mover {
             curl: 0.35,
             clock: 0.0,
             scale,
+            reflex: Reflex::new(person.recipe.seed),
+            level: None,
         };
         mover.advance(flat, yaw, Vec3::ZERO);
         Some(mover)
@@ -136,7 +142,65 @@ impl Mover {
         }
     }
 
+    /// [`Self::follow`] on real ground, whose height below a point `ground`
+    /// gives, looking down from half a metre over `pos`: feet go over curbs, up steps and along slopes, and stumble when
+    /// `wits` are elsewhere. Pose with [`Self::pose`] at ground height 0: the
+    /// pose is in the world already. Returns what happened, if anything did.
+    ///
+    /// In a stumble the body is up to half a metre from `pos` for a second.
+    pub fn follow_on(&mut self, pos: [f32; 3], yaw: f32, velocity: [f32; 3], dt: f32, wits: Wits, ground: &dyn Fn([f32; 3]) -> f32) -> Option<Startle> {
+        let frame = 1.0 / self.library.db.fps;
+        self.clock = (self.clock + dt).min(0.25);
+        let (pos, vel) = (Vec3::from(pos), Vec3::new(velocity[0], 0.0, velocity[2]));
+        let k = self.scale;
+        self.reflex.wits = wits;
+        let mut happened = None;
+        if self.level.is_none() {
+            self.reflex.reset();
+            self.level = Some(pos.y);
+        }
+        while self.clock >= frame {
+            self.clock -= frame;
+            self.gait(vel);
+            let under = |p: Vec3| within_reach(pos.y, ground([p.x * k, pos.y + 0.5, p.z * k])) / k;
+            self.reflex.follow(&mut self.matcher, (pos - vel * self.clock) / k, yaw, vel / k, &under, &mut self.out);
+            happened = self.reflex.startle().map(|s| Startle { at: s.at * k, ..s }).or(happened);
+            let (level, feet) = self.reflex.floors();
+            self.drive(level * k, feet.map(|f| f * k));
+            self.level = Some(level * k);
+        }
+        happened
+    }
+
+    /// Was the last step [`Self::follow_on`]? Then poses are in the world,
+    /// height included.
+    #[must_use]
+    pub fn on_ground(&self) -> bool {
+        self.level.is_some()
+    }
+
+    /// What a stumble does to the face, for `feeling::Heart`.
+    #[must_use]
+    pub fn feels(&self) -> foreplay_motion::feeling::Feels {
+        self.reflex.feels()
+    }
+
+    /// Is this person catching their balance?
+    #[must_use]
+    pub fn catching(&self) -> bool {
+        self.reflex.catching()
+    }
+
     fn advance(&mut self, pos: Vec3, yaw: f32, vel: Vec3) {
+        let k = self.scale;
+        self.gait(vel);
+        self.matcher.follow(pos / k, yaw, vel / k, &mut self.out);
+        self.level = None;
+        self.drive(0.0, [0.0; 2]);
+    }
+
+    /// Which gaits go with this speed.
+    fn gait(&mut self, vel: Vec3) {
         let k = self.scale;
         let run = vel.length() / k > RUN_FROM;
         // Hands close over about a third of a second when a run starts.
@@ -146,25 +210,34 @@ impl Mover {
         self.matcher
             .allowed
             .extend(self.library.runs.iter().map(|r| run || !r));
-        self.matcher.follow(pos / k, yaw, vel / k, &mut self.out);
+    }
+
+    fn drive(&mut self, floor: f32, under: [f32; 2]) {
+        let k = self.scale;
         self.scaled.rot.clone_from(&self.out.globals.rot);
         self.scaled.pos.clear();
         self.scaled
             .pos
             .extend(self.out.globals.pos.iter().map(|p| *p * k));
-        self.driver.drive(
+        self.driver.drive_on(
             &self.scaled,
             self.out.contact,
-            0.0,
+            floor,
+            under,
             1.0 / self.library.db.fps,
             &mut self.pose,
         );
     }
 
+    /// What [`Self::follow_on`] stands on; 0 after [`Self::follow`].
+    fn raised(&self) -> f32 {
+        self.level.unwrap_or(0.0)
+    }
+
     /// The pose in the world: skin from it is already at the person's place
     /// and heading, on a floor at `ground` height.
     pub fn pose(&self, ground: f32) -> PoseSpec {
-        let mut spec = pose_spec(&self.driver, &self.pose, ground);
+        let mut spec = pose_spec(&self.driver, &self.pose, ground + self.raised());
         curl_fingers(&mut spec, self.curl);
         spec
     }
@@ -176,15 +249,16 @@ impl Mover {
         let turns: Vec<Quat> = (0..sk.names.len())
             .map(|j| sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j]))
             .collect();
-        sk.fk(g.pos[0] + Vec3::Y * ground, &turns, out);
+        sk.fk(g.pos[0] + Vec3::Y * (ground + self.raised()), &turns, out);
     }
 
-    /// Where the skull's joint is over a floor at 0, and its turn from rest:
+    /// Where the skull's joint is over a floor at 0 (in the world after
+    /// [`Self::follow_on`]), and its turn from rest:
     /// for eyes, hair and hats that ride on the head.
     pub fn skull(&self) -> (Vec3, Quat) {
         let bone = self.driver.bones.iter().position(|b| b.name == "skull");
         bone.map_or((Vec3::ZERO, Quat::IDENTITY), |i| {
-            (self.pose.pos[i], self.pose.world[i])
+            (self.pose.pos[i] + Vec3::Y * self.raised(), self.pose.world[i])
         })
     }
 
@@ -196,9 +270,10 @@ impl Mover {
     /// The feet over a floor at 0: left, right.
     pub fn feet(&self) -> [Foot; 2] {
         let legs = self.driver.legs();
+        let up = Vec3::Y * self.raised();
         [0, 1].map(|k| Foot {
-            ankle: self.pose.pos[legs[k].ankle].to_array(),
-            ball: self.pose.pos[legs[k].toe].to_array(),
+            ankle: (self.pose.pos[legs[k].ankle] + up).to_array(),
+            ball: (self.pose.pos[legs[k].toe] + up).to_array(),
             stands: self.out.contact[k],
         })
     }
