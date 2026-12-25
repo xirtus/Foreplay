@@ -22,7 +22,6 @@ const SPINE: [f32; 5] = [0.36, 0.53, 0.68, 0.81, 0.91];
 const NECK: [f32; 3] = [0.27, 0.17, 0.075];
 /// Its bones: the spine, the neck, then two in each flipper.
 const FORE: usize = 8;
-const HIND: usize = 12;
 /// Where the second bone of a flipper begins, in shares of its length.
 const BLADE: f32 = 0.42;
 
@@ -123,8 +122,8 @@ impl Frame {
         let plan = &self.plan;
         let size = self.long / 1.5;
         let mut c = Clay::default();
-        let roots = kind.roots();
-        let reach = kind.reach();
+        let roots = (kind.roots)();
+        let reach = kind.box_of_face();
         // Three patches of one skin: the face, the flippers, the rest.
         let low = reach[0] - vec3(0.0, 0.01, 0.0) * size;
         let high = reach[1];
@@ -180,12 +179,18 @@ impl Frame {
                 let (bones, weights) = self.held(p);
                 let bare = kind.bare(p);
                 let mut colour = coat.dye(kind, plan.rest(p));
-                colour = colour.lerp(vec3(0.030, 0.023, 0.019), 0.6 * dots(&roots, p));
+                for (o, b) in oars.iter().zip(&blades) {
+                    let e = o.local(p);
+                    let on = smooth(0.022 * size, 0.005 * size, b.far(e))
+                        * smooth(0.0, 0.55, e.x / b.long);
+                    colour = colour.lerp(coat.back * 0.34, 0.86 * on);
+                }
+                colour = colour.lerp(vec3(0.030, 0.023, 0.019), 0.6 * dots(&roots, p / kind.mm));
                 c.body.vertices.push(Vertex {
                     pos: self.set(p),
                     normal: turned(n),
                     colour,
-                    rough: 0.42 - 0.20 * bare,
+                    rough: 0.52 - 0.28 * bare,
                     hair: 0.0,
                     grain: turned(plan.lie(p)),
                     loose: 0.0,
@@ -207,8 +212,8 @@ impl Frame {
         for s in [-1.0f32, 1.0] {
             let sight = &kind.sight;
             let side = vec3(1.0, 1.0, s);
-            let at = self.set(sight.at * 0.001 * side);
-            let ball = sight.ball * 0.001;
+            let at = self.set(sight.at * kind.mm * side);
+            let ball = sight.ball * kind.mm;
             let from = c.body.indices.len();
             let grid: Vec<(Vec3, Vec3)> = (0..21 * 13)
                 .map(|k| {
@@ -289,7 +294,7 @@ impl Frame {
                     let w = (1.0 - 0.85 * v) * if k % 2 == 0 { 1.0 } else { -1.0 };
                     (
                         [a, b, d, e][k / 2] + side * w,
-                        vec3(0.62, 0.55, 0.44) * (0.72 + 0.28 * v),
+                        self.kind.bristle * (0.72 + 0.28 * v),
                     )
                 })
                 .collect();
@@ -610,22 +615,32 @@ impl Hauler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::elephant_seal::{BULL, COW, FAWN, PUP, SCARRED, SLEEK};
     use crate::seal::{HARBOUR, SILVER};
 
     #[test]
     fn its_body_is_whole() {
-        for (kind, coat) in [(HARBOUR, SILVER)] {
+        for (kind, coat) in [
+            (HARBOUR, SILVER),
+            (BULL, SCARRED),
+            (COW, FAWN),
+            (PUP, SLEEK),
+        ] {
             let frame = Frame::new(kind);
             let body = frame.grow(&coat);
             let pose = Diver::new(&frame, Vec3::ZERO, 0.0, 0.0).pose();
-            crate::swim::look_over(&body, &pose, frame.long + 0.12 + kind.hind.long * 0.95);
+            crate::swim::look_over(
+                &body,
+                &pose,
+                frame.long + kind.reach[1].x * kind.mm + kind.hind.long * 0.93,
+            );
             assert_eq!(body.eyes.len(), 2);
         }
     }
 
     #[test]
     fn it_swims_to_its_places() {
-        for kind in [HARBOUR] {
+        for kind in [HARBOUR, COW, BULL, PUP] {
             let frame = Frame::new(kind);
             let mut one = Diver::new(&frame, vec3(1.0, 0.0, 1.0), 2.0, 0.3);
             for place in [vec3(12.0, 1.0, 0.0), vec3(-9.0, -3.0, -11.0)] {
@@ -646,7 +661,7 @@ mod tests {
     #[test]
     fn it_humps_over_the_land_and_lies_on_it() {
         let ground = |p: Vec2| 0.10 * (0.7 * p.x).sin() + 0.08 * (0.9 * p.y).cos();
-        for kind in [HARBOUR] {
+        for kind in [HARBOUR, COW, BULL, PUP] {
             let frame = Frame::new(kind);
             let mut one = Hauler::new(&frame, vec2(0.0, 0.0), 1.0, 0.0);
             let place = vec2(-3.0, 5.0);

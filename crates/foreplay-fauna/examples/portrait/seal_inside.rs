@@ -56,7 +56,7 @@ impl Opened {
             long,
             k: long / 1500.0,
             deep,
-            skull: kind.sight.at.z / 37.4,
+            skull: kind.sight.at.z * kind.mm / 0.0374,
         };
         let mut tris = Vec::new();
         let mut c = Clay {
@@ -267,8 +267,8 @@ impl Plan {
         for s in [1.0f32, -1.0] {
             let at = |x: f32, y: f32, z: f32| v(x, y, z * s);
             let sight = self.kind.sight;
-            let ball = sight.ball;
-            let mid = sight.at;
+            let ball = sight.ball * self.kind.mm * 1000.0;
+            let mid = sight.at * self.kind.mm * 1000.0;
             // The drum of the ear, swollen, under the brain case.
             egg(
                 c,
@@ -430,6 +430,29 @@ impl Plan {
                     ],
                     6.2 * g,
                 );
+            }
+            if self.kind.reach[1].x > 200.0 {
+                // A bull's trunk: fans of muscle that swell it and lift it.
+                for k in 0..11 {
+                    let t = k as f32 / 10.0;
+                    let r = 0.30 + 2.5 * t;
+                    let ring = |x: f32, y: f32, wide: f32| {
+                        vec3(x, y + wide * r.cos(), 0.86 * wide * r.sin() * s)
+                            * self.kind.mm
+                            * 1000.0
+                    };
+                    c.meat(
+                        RED * tone(k),
+                        &[
+                            ring(58.0, -52.0, 50.0),
+                            ring(140.0, -88.0, 72.0),
+                            ring(212.0, -146.0, 70.0),
+                            ring(240.0, -196.0, 66.0),
+                            ring(222.0, -246.0, 40.0),
+                        ],
+                        20.0,
+                    );
+                }
             }
             for k in 0..3 {
                 let z = 5.0 + 7.0 * k as f32;

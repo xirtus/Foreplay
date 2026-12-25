@@ -49,6 +49,7 @@ mod flesh;
 pub mod frigatebird;
 pub mod fur;
 mod gait;
+pub mod elephant_seal;
 pub mod garibaldi;
 pub mod gull;
 mod hide;

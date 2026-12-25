@@ -13,14 +13,12 @@ use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 use std::f32::consts::PI;
 
-const MM: f32 = 0.001;
-
 /// Two smooth things, the larger, with a soft edge.
-fn within(a: f32, b: f32, k: f32) -> f32 {
+pub(crate) fn within(a: f32, b: f32, k: f32) -> f32 {
     -join(-a, -b, k)
 }
 
-fn bell(x: f32, wide: f32) -> f32 {
+pub(crate) fn bell(x: f32, wide: f32) -> f32 {
     (-(x / wide).powi(2)).exp()
 }
 
@@ -71,20 +69,21 @@ impl Sight {
         let out = self.out(e);
         let up = e.dot(self.axes()[1]);
         // They lie on the ball, whatever the bone does under them.
-        let shell = far - (self.ball + self.lid);
+        let k = self.ball / 19.0;
+        let shell = (far - (self.ball + self.lid)) / k;
         let near = smooth(2.7, 1.15, out) * smooth(34.0, 9.0, shell);
         let rim = self.at + e * ((self.ball + self.lid) / far.max(1e-3));
         let mut d = d - face(rim) * near;
         // The upper lid folds in under the brow; below there are two small
         // folds, and fine rings all round.
         let high = smooth(-3.0, 6.0, up);
-        d += 0.6 * bell(out - 1.70, 0.16) * high;
-        d += 0.45 * bell(out - 1.50, 0.09) * (1.0 - high);
-        d += 0.35 * bell(out - 1.95, 0.12) * (1.0 - high);
-        d += 0.16 * (out * 21.0).sin() * smooth(1.6, 1.9, out) * smooth(3.3, 2.3, out);
+        d += k * 0.6 * bell(out - 1.70, 0.16) * high;
+        d += k * 0.45 * bell(out - 1.50, 0.09) * (1.0 - high);
+        d += k * 0.35 * bell(out - 1.95, 0.12) * (1.0 - high);
+        d += k * 0.16 * (out * 21.0).sin() * smooth(1.6, 1.9, out) * smooth(3.3, 2.3, out);
         // A soft round edge that lies on the ball.
-        let slit = ((out - 1.0) * self.open.y * 0.92).max(shell - 4.0);
-        d = cut(d, slit, 1.7);
+        let slit = ((out - 1.0) * self.open.y * 0.92).max((shell - 4.0) * k);
+        d = cut(d, slit, 1.7 * k);
         d.max(self.ball + 0.05 - far)
     }
 }
@@ -202,6 +201,12 @@ impl Paddle {
 #[derive(Clone, Copy, Debug)]
 pub struct Kind {
     pub name: &'static str,
+    /// Its body against that of a harbour seal, and how far its head reaches.
+    pub size: f32,
+    pub head: f32,
+    /// Metres in one unit of its head: a head in millimetres serves smaller
+    /// and larger ones too.
+    pub mm: f32,
     pub sight: Sight,
     /// From between the eyes back along its line to the tail: how far, half
     /// its height, half its width, and how far below the eyes the line runs
@@ -213,6 +218,21 @@ pub struct Kind {
     pub face: fn(Vec3) -> f32,
     /// Height of the line of the mouth there, in millimetres.
     pub lips: fn(Vec3) -> f32,
+    /// 1 on the naked nose, and 1 inside the nostrils.
+    pub nose: fn(Vec3) -> f32,
+    pub hole: fn(Vec3) -> f32,
+    /// Where the whiskers of the +z side stand and how long each is.
+    pub roots: fn() -> Vec<(Vec3, f32)>,
+    /// Where those of the lip begin in front and end behind.
+    pub pads: [f32; 2],
+    pub bristle: Vec3,
+    /// What its skin does besides, out from it in metres: at how far back,
+    /// how far round from the spine, and where on the stretched one.
+    pub hide: fn(f32, f32, Vec3) -> f32,
+    /// How long its hair is against that of a harbour seal.
+    pub fur: f32,
+    /// The box round its face, in units of the head.
+    pub reach: [Vec3; 2],
     pub fore: Paddle,
     pub hind: Paddle,
     /// Kilograms.
@@ -293,7 +313,18 @@ fn harbour_face(q: Vec3) -> f32 {
         16.0,
     );
     d = join(d, egg(m - vec3(-12.0, 25.0, 25.0), Vec3::splat(9.0)), 14.0);
-    // Mouth: the lips roll in on each other.
+    nostrils(
+        mouth(d, q),
+        m,
+        vec3(107.0, -27.0, 7.2),
+        vec3(98.0, -11.0, 18.0),
+    )
+}
+
+/// The line of the mouth and the groove from the nose down to it: the lips
+/// roll in on each other.
+pub(crate) fn mouth(mut d: f32, q: Vec3) -> f32 {
+    let m = both(q);
     let lip = harbour_lips(q);
     let line = (q.y - lip).abs();
     let gap = (line - 0.45).max(33.0 - q.x);
@@ -306,8 +337,11 @@ fn harbour_face(q: Vec3) -> f32 {
         * smooth(lip - 2.0, lip + 3.0, q.y)
         * smooth(80.0, 92.0, q.x);
     d = cut(d, groove.max(-d - 5.0), 2.0);
-    // Nostrils: two slits in a V, half open.
-    let (low, high) = (vec3(107.0, -27.0, 7.2), vec3(98.0, -11.0, 18.0));
+    d
+}
+
+/// Nostrils: two slits in a V, half open.
+pub(crate) fn nostrils(mut d: f32, m: Vec3, low: Vec3, high: Vec3) -> f32 {
     let way = (high - low).normalize();
     let n = m - low;
     let t = (n.dot(way) / (high - low).length()).clamp(0.0, 1.0);
@@ -335,9 +369,85 @@ fn ear(e: Vec3, d: f32) -> f32 {
     cut(d, (oval - 2.3).max(-d - 11.0), 1.6)
 }
 
+/// The naked nose, 1 on it: the nostrils and the skin between them.
+fn harbour_nose(m: Vec3) -> f32 {
+    let d = limb(
+        m,
+        vec3(107.0, -27.0, 5.0),
+        vec3(98.0, -11.0, 17.0),
+        5.2,
+        6.0,
+    );
+    let mid = limb(
+        m,
+        vec3(107.0, -28.0, 0.0),
+        vec3(106.0, -18.0, 0.0),
+        3.6,
+        5.5,
+    );
+    smooth(4.0, -0.5, d.min(mid))
+}
+
+fn harbour_hole(m: Vec3) -> f32 {
+    let d = limb(
+        m,
+        vec3(103.0, -25.0, 7.0),
+        vec3(94.0, -12.0, 16.5),
+        2.6,
+        3.8,
+    );
+    smooth(0.8, -0.4, d)
+}
+
+/// Rows on the pad of the lip; the last few stand over the eye.
+pub(crate) fn harbour_roots(face: fn(Vec3) -> f32) -> Vec<(Vec3, f32)> {
+    let mut all = Vec::new();
+    for row in 0..7 {
+        let many = [4, 6, 7, 8, 8, 7, 5][row];
+        for k in 0..many {
+            let r = row as f32 / 6.0;
+            let t = (k as f32 + 0.5 * (row % 2) as f32) / 7.5;
+            let y = -31.0 - 35.0 * r - 3.0 * t * (1.0 - r);
+            let x = 100.0 - 46.0 * t - 6.0 * r * r;
+            let long = 14.0 + 98.0 * t.powf(1.2) * (1.0 - 0.45 * (r - 0.55).abs());
+            all.push((onto(face, vec3(x, y, 60.0), Vec3::Z), long));
+        }
+    }
+    for (x, z, long) in [
+        (-6.0, 24.0, 38.0),
+        (-14.0, 22.0, 46.0),
+        (-13.0, 30.0, 35.0),
+        (-21.0, 27.0, 31.0),
+        (-6.0, 31.0, 22.0),
+    ] {
+        all.push((onto(face, vec3(x, 60.0, z), Vec3::Y), long));
+    }
+    all
+}
+
+/// The place on the skin that is met from there, against `out`.
+pub(crate) fn onto(face: fn(Vec3) -> f32, mut p: Vec3, out: Vec3) -> Vec3 {
+    for _ in 0..60 {
+        p -= out * 0.6 * face(p).max(-4.0);
+    }
+    p
+}
+
+/// Loose skin lies in folds round the neck, no two alike.
+fn harbour_hide(s: f32, round: f32, p: Vec3) -> f32 {
+    let own = noise(vec3(s * 9.0, round * 1.3, 3.0));
+    let neck = smooth(0.13, 0.20, s) * smooth(0.50, 0.32, s);
+    let fold = (s * 150.0 + 3.5 * own + 0.8 * round.cos()).sin();
+    let fold = fold.abs().powf(0.6) * smooth(-0.3, 0.5, noise(vec3(s * 14.0, round * 1.9, 9.0)));
+    0.0022 * neck * fold - 0.0035 * noise(p * 7.0) * smooth(0.12, 0.3, s)
+}
+
 /// Harbour seal, grown.
 pub const HARBOUR: Kind = Kind {
     name: "harbour seal",
+    size: 1.0,
+    head: 1.0,
+    mm: 0.001,
     sight: Sight {
         who: AnimalEye::Seal,
         at: vec3(-9.0, -7.4, 37.4),
@@ -364,6 +474,14 @@ pub const HARBOUR: Kind = Kind {
     ear: vec3(-59.0, 0.0, 74.0),
     face: harbour_face,
     lips: harbour_lips,
+    nose: harbour_nose,
+    hole: harbour_hole,
+    roots: || harbour_roots(harbour_face),
+    pads: [100.0, 54.0],
+    bristle: vec3(0.66, 0.60, 0.50),
+    hide: harbour_hide,
+    fur: 1.0,
+    reach: [vec3(-85.0, -108.0, -105.0), vec3(120.0, 70.0, 105.0)],
     fore: Paddle {
         long: 0.170,
         wide: [0.042, 0.052],
@@ -507,6 +625,29 @@ impl Posture {
         Self::new(kind, (Quat::IDENTITY, Vec3::ZERO), &way, oars, None)
     }
 
+    /// The box round all of it.
+    #[must_use]
+    pub fn bounds(&self) -> [Vec3; 2] {
+        let k = &self.kind;
+        let wide = k.trunk.iter().map(|r| r[1].max(r[2])).fold(0.0, f32::max) * 1.12;
+        let head = k.reach.iter().map(|r| r.length()).fold(0.0, f32::max) * k.mm;
+        let mut low = self.head.1 - head;
+        let mut high = self.head.1 + head;
+        for p in &self.line {
+            low = low.min(*p - wide);
+            high = high.max(*p + wide);
+        }
+        for (i, o) in self.oars.iter().enumerate() {
+            let b = if i > 1 { &k.hind } else { &k.fore };
+            for y in [-1.3, 1.3] {
+                let p = o.place(vec3(1.08 * b.long, y * b.wide[1], 0.0));
+                low = low.min(p - 0.02);
+                high = high.max(p + 0.02);
+            }
+        }
+        [low, high]
+    }
+
     /// Where on its trunk a place is.
     #[must_use]
     pub fn spot(&self, p: Vec3) -> Spot {
@@ -551,32 +692,28 @@ impl Posture {
         let q = self.head.0.inverse() * (p - self.head.1);
         let s = self.spot(p);
         let plan = vec3(-s.s + s.off.x, s.off.y - self.kind.at(s.s)[2], s.off.z);
-        let on = smooth(0.20, 0.09, s.s) * smooth(0.32, 0.22, q.length());
+        let h = self.kind.head;
+        let on = smooth(0.34 * h, 0.10 * h, s.s) * smooth(0.40 * h, 0.16 * h, q.length());
         plan.lerp(q, on)
     }
 
     fn trunk(&self, p: Vec3) -> f32 {
         let mut s = self.spot(p);
         // It ends inside the head.
-        s.off.x += (NAPE - s.s).max(0.0);
-        s.s = s.s.max(NAPE);
+        let (nape, b) = (NAPE * self.kind.head, self.kind.size);
+        s.off.x += (nape - s.s).max(0.0);
+        s.s = s.s.max(nape);
         let [mut high, mut wide, _] = self.kind.at(s.s);
         if self.ground.is_some() {
             // Fat gives way and spreads on the rock.
-            wide *= 1.0 + 0.07 * smooth(0.25, 0.5, s.s);
+            wide *= 1.0 + 0.07 * smooth(0.25 * b, 0.5 * b, s.s);
             if s.off.y < 0.0 {
-                high *= 1.0 - 0.05 * smooth(0.25, 0.5, s.s);
+                high *= 1.0 - 0.05 * smooth(0.25 * b, 0.5 * b, s.s);
             }
         }
-        // Loose skin lies in folds round the neck, no two alike.
         let round = s.off.z.atan2(s.off.y);
-        let own = noise(vec3(s.s * 9.0, round * 1.3, 3.0));
-        let neck = smooth(0.13, 0.20, s.s) * smooth(0.50, 0.32, s.s);
-        let fold = (s.s * 150.0 + 3.5 * own + 0.8 * round.cos()).sin();
-        let fold =
-            fold.abs().powf(0.6) * smooth(-0.3, 0.5, noise(vec3(s.s * 14.0, round * 1.9, 9.0)));
-        egg(s.off, vec3(high.min(wide), high, wide)) - 0.0022 * neck * fold
-            + 0.0035 * noise(p * 7.0) * smooth(0.12, 0.3, s.s)
+        let plan = vec3(-s.s + s.off.x, s.off.y, s.off.z);
+        egg(s.off, vec3(high.min(wide), high, wide)) - (self.kind.hide)(s.s, round, plan)
     }
 
     /// Distance to its skin, the flippers left out where `bare`.
@@ -584,8 +721,9 @@ impl Posture {
     pub fn far(&self, p: Vec3) -> f32 {
         let mut d = self.trunk(p);
         let q = self.head.0.inverse() * (p - self.head.1);
-        if q.length() < 0.36 {
-            d = join(d, (self.kind.face)(q / MM) * MM, 0.055);
+        let (mm, h, b) = (self.kind.mm, self.kind.head, self.kind.size);
+        if q.length() < 0.36 * h {
+            d = join(d, (self.kind.face)(q / mm) * mm, 0.055 * h);
         }
         for (i, o) in self.oars.iter().enumerate() {
             let hind = i > 1;
@@ -595,7 +733,7 @@ impl Posture {
                 &self.kind.fore
             };
             let e = o.local(p);
-            if e.length() > 1.6 * paddle.long + 0.1 {
+            if e.length() > 1.6 * paddle.long + 0.1 * b {
                 continue;
             }
             // The arm comes out of the body in a sleeve of skin.
@@ -603,31 +741,31 @@ impl Posture {
             let sleeve = if hind {
                 limb(
                     p,
-                    o.root - o.way * 0.10,
-                    o.root + o.way * 0.05,
-                    0.036,
-                    0.018,
+                    o.root - o.way * 0.10 * b,
+                    o.root + o.way * 0.05 * b,
+                    0.036 * b,
+                    0.018 * b,
                 )
             } else {
                 limb(
                     p,
-                    o.root - o.way * 0.09 + o.lead * 0.008,
-                    o.root + o.way * 0.03,
-                    0.056,
+                    o.root + (o.lead * 0.008 - o.way * 0.09) * b,
+                    o.root + o.way * 0.03 * b,
+                    0.056 * b,
                     r * 1.35,
                 )
             };
-            let blade = join(sleeve, paddle.far(e), 0.024);
-            d = join(d, blade, if hind { 0.018 } else { 0.030 });
+            let blade = join(sleeve, paddle.far(e), 0.024 * b);
+            d = join(d, blade, if hind { 0.018 } else { 0.030 } * b);
         }
         if let Some(ground) = self.ground {
             let y = ground(vec2(p.x, p.z));
-            d = within(d, y + 0.001 - p.y, 0.030);
+            d = within(d, y + 0.001 - p.y, 0.030 * b);
         }
-        if q.length() < 0.16 {
-            let m = both(q) / MM;
-            d = ear(m - self.kind.ear, d / MM) * MM;
-            d = self.kind.sight.lids(m, d / MM, self.kind.face) * MM;
+        if q.length() < 0.16 * h {
+            let m = both(q) / mm;
+            d = ear(m - self.kind.ear, d / mm) * mm;
+            d = self.kind.sight.lids(m, d / mm, self.kind.face) * mm;
         }
         d
     }
@@ -647,8 +785,9 @@ impl Posture {
             let on = smooth(0.05, 0.02, paddle.far(e)) * smooth(-0.05, 0.02, e.x);
             way = way.lerp(o.way, on);
         }
-        let m = both(q) / MM;
-        let on = smooth(0.17, 0.10, q.length());
+        let m = both(q) / self.kind.mm;
+        let h = self.kind.head;
+        let on = smooth(0.17 * h, 0.10 * h, q.length());
         if on > 0.0 {
             // Away from the nose, and round the eyes.
             let mut face = (m - vec3(112.0, -14.0, 0.0)).normalize();
@@ -690,15 +829,15 @@ impl Kind {
 
     /// The box round its face, in metres.
     #[must_use]
-    pub fn reach(&self) -> [Vec3; 2] {
-        [vec3(-0.085, -0.108, -0.105), vec3(0.120, 0.070, 0.105)]
+    pub fn box_of_face(&self) -> [Vec3; 2] {
+        self.reach.map(|p| p * self.mm)
     }
 
     /// How bare its skin is there, `q` from between the eyes: the rims of the
     /// lids, the nose, inside the lips.
     #[must_use]
     pub fn bare(&self, q: Vec3) -> f32 {
-        let m = both(q) / MM;
+        let m = both(q) / self.mm;
         let e = m - self.sight.at;
         let lid = if e.length() < 1.6 * self.sight.ball {
             smooth(1.26, 1.05, self.sight.out(e))
@@ -706,7 +845,7 @@ impl Kind {
             0.0
         };
         let line = (m.y - (self.lips)(m)).abs();
-        let mouth = smooth(3.0, 1.2, line) * smooth(28.0, 38.0, m.x);
+        let mouth = smooth(3.0, 1.2, line) * smooth(28.0, 38.0, m.x / self.pads[1] * 54.0);
         let hole = m - self.ear;
         let hole = vec2(
             hole.x * 0.94 + hole.y * 0.35,
@@ -714,81 +853,21 @@ impl Kind {
         )
         .length();
         let ear = smooth(3.6, 2.2, hole);
-        lid.max(self.nose(m)).max(mouth).max(ear)
+        lid.max((self.nose)(m)).max(mouth).max(ear)
     }
 
     /// 1 inside its nostrils, where it is dark.
     #[must_use]
     pub fn within(&self, q: Vec3) -> f32 {
-        let m = both(q) / MM;
-        let d = limb(
-            m,
-            vec3(103.0, -25.0, 7.0),
-            vec3(94.0, -12.0, 16.5),
-            2.6,
-            3.8,
-        );
-        smooth(0.8, -0.4, d)
-    }
-
-    /// The naked nose, 1 on it: the nostrils and the skin between them.
-    fn nose(&self, m: Vec3) -> f32 {
-        let low = vec3(107.0, -27.0, 5.0);
-        let high = vec3(98.0, -11.0, 17.0);
-        let d = limb(m, low, high, 5.2, 6.0);
-        let mid = limb(
-            m,
-            vec3(107.0, -28.0, 0.0),
-            vec3(106.0, -18.0, 0.0),
-            3.6,
-            5.5,
-        );
-        smooth(4.0, -0.5, d.min(mid))
-    }
-
-    /// Where the whiskers of the +z side stand and how long each is, in mm;
-    /// the last few stand over the eye and one pair on the nose.
-    #[must_use]
-    pub fn roots(&self) -> Vec<(Vec3, f32)> {
-        let mut all = Vec::new();
-        for row in 0..7 {
-            let many = [4, 6, 7, 8, 8, 7, 5][row];
-            for k in 0..many {
-                let r = row as f32 / 6.0;
-                let t = (k as f32 + 0.5 * (row % 2) as f32) / 7.5;
-                let y = -31.0 - 35.0 * r - 3.0 * t * (1.0 - r);
-                let x = 100.0 - 46.0 * t - 6.0 * r * r;
-                // Out from the middle of the pad.
-                let mut p = vec3(x, y, 60.0);
-                for _ in 0..40 {
-                    p.z -= 0.6 * (self.face)(p).max(-4.0);
-                }
-                let long = 14.0 + 98.0 * t.powf(1.2) * (1.0 - 0.45 * (r - 0.55).abs());
-                all.push((p, long));
-            }
-        }
-        for (x, z, long) in [
-            (-6.0, 24.0, 38.0),
-            (-14.0, 22.0, 46.0),
-            (-13.0, 30.0, 35.0),
-            (-21.0, 27.0, 31.0),
-            (-6.0, 31.0, 22.0),
-        ] {
-            let mut p = vec3(x, 60.0, z);
-            for _ in 0..40 {
-                p.y -= 0.6 * (self.face)(p);
-            }
-            all.push((p, long));
-        }
-        all
+        (self.hole)(both(q) / self.mm)
     }
 
     /// Its whiskers, both sides: four points on each, and how thick it is.
     pub fn whiskers(&self, mut luck: impl FnMut() -> f32, mut put: impl FnMut([Vec3; 4], f32)) {
         let face = |p: Vec3| (self.face)(p);
         for s in [1.0f32, -1.0] {
-            let side = vec3(1.0, 1.0, s) * MM;
-            for (q, long) in self.roots() {
+            let side = vec3(1.0, 1.0, s) * self.mm;
+            for (q, long) in (self.roots)() {
                 let own = vec3(luck(), luck(), luck()) - 0.5;
                 let long = long * (0.82 + 0.36 * luck());
                 let n = slope(&face, q, 0.8);
@@ -796,7 +875,7 @@ impl Kind {
                 let way = if brow {
                     vec3(-0.35, 1.0, 0.25) + own * 0.7
                 } else {
-                    let t = smooth(100.0, 54.0, q.x);
+                    let t = smooth(self.pads[0], self.pads[1], q.x);
                     vec3(0.35 - 0.95 * t, -0.30 - 0.004 * (-31.0 - q.y), 0.55)
                         + n * 0.5
                         + own * 0.22
@@ -810,7 +889,7 @@ impl Kind {
                 };
                 let at = |t: f32| q + (way * t + pull * t * t * (0.7 + 0.6 * luck_of(q))) * long;
                 let pts = [q - n, at(0.34), at(0.67), at(1.0)];
-                put(pts.map(|p| p * side), (0.30 + 0.0052 * long) * MM);
+                put(pts.map(|p| p * side), (0.30 + 0.0052 * long) * self.mm);
             }
         }
     }
@@ -831,6 +910,8 @@ pub struct Coat {
     pub many: [f32; 2],
     /// Which one it is: every seal is marked in its own way.
     pub seed: f32,
+    /// One that is not spotted has its own way to be coloured.
+    pub own: Option<fn(&Kind, Vec3) -> Vec3>,
 }
 
 /// Silver white with black spots, as on the coast of California.
@@ -840,6 +921,7 @@ pub const SILVER: Coat = Coat {
     spot: vec3(0.022, 0.018, 0.016),
     many: [1.0, 0.52],
     seed: 3.0,
+    own: None,
 };
 
 impl Coat {
@@ -866,6 +948,9 @@ impl Coat {
     /// Its colour at a place on the one that is stretched out.
     #[must_use]
     pub fn dye(&self, kind: &Kind, p: Vec3) -> Vec3 {
+        if let Some(own) = self.own {
+            return own(kind, p);
+        }
         let q = p;
         let s = (-p.x).max(0.0);
         let [high, _, low] = kind.at(s);
@@ -897,7 +982,7 @@ impl Coat {
     /// Grey mask between the eyes and round them, pale over the eyes and on
     /// the pads, dots where the whiskers stand.
     fn face(&self, kind: &Kind, q: Vec3, mut c: Vec3, cloud: f32) -> Vec3 {
-        let m = both(q) / MM;
+        let m = both(q) / kind.mm;
         let e = m - kind.sight.at;
         let far = (e - kind.sight.gaze.normalize() * kind.sight.ball).length();
         let grey = self.back * 0.42;
@@ -921,10 +1006,11 @@ impl Coat {
     }
 }
 
-/// How dark the dots are in which the whiskers stand.
+/// How dark the dots are in which the whiskers stand, `q` in units of the
+/// head.
 #[must_use]
 pub fn dots(roots: &[(Vec3, f32)], q: Vec3) -> f32 {
-    let m = both(q) / MM;
+    let m = both(q);
     let near = roots
         .iter()
         .map(|r| r.0.distance_squared(m))
