@@ -560,11 +560,23 @@ impl Plan {
                 .normalize_or(normal);
             let bare = head(pos, normal);
             let mut skin = self.dress(pos, normal);
-            let [end, full] = slit.bare(a);
+            // A wolf's black runs down from its inner corner, and short hair
+            // stands right up to the rim.
+            let wolf = self.sight == AnimalEye::Wolf;
+            let sunk = if wolf {
+                0.38 * smooth(0.2, 0.9, a.cos())
+            } else {
+                0.0
+            };
+            let [end, full] = slit.bare(a + sunk);
             let dark = smooth(end, full, s);
             skin.colour = skin.colour.lerp(vec3(0.009, 0.007, 0.0065), dark);
             // Hair begins behind the rim and ends under the coat.
-            skin.hair *= smooth(0.08, 0.45, s);
+            skin.hair *= if wolf {
+                smooth(0.04, 0.26, s)
+            } else {
+                smooth(0.08, 0.45, s)
+            };
             skin.hair *= smooth(1.0, 0.95, s);
             skin.hair *= 1.0 - 0.85 * dark;
             skin.rough += (0.80 - skin.rough) * dark;
@@ -621,11 +633,11 @@ impl Plan {
             // fills it from lid to lid, the upper one cutting off its top;
             // black all round, and a long black corner towards the nose.
             (AnimalEye::Wolf, _) => Slit {
-                up: 0.49,
-                low: 0.72,
-                ends: [1.27, 1.12],
-                level: 0.48,
-                dark: [0.32, 1.70, 0.74],
+                up: 0.58,
+                low: 0.76,
+                ends: [1.30, 1.15],
+                level: 0.44,
+                dark: [0.33, 1.75, 0.80],
                 dive: 0.36,
                 reach: 0.62,
                 sink: 0.70,
@@ -692,6 +704,8 @@ impl Plan {
             (_, "dromedary") => [3.2, 2.1],
             (AnimalEye::Horse, _) => [1.0; 2],
             (AnimalEye::Deer, _) => [0.9, 1.0],
+            // Short, along the upper lid.
+            (AnimalEye::Wolf, _) => [0.8, 0.55],
             _ => [0.0; 2],
         }
     }

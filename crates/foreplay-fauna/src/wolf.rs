@@ -63,7 +63,7 @@ pub(crate) const SKULL: Skull = Skull {
     rows: &[
     // The brain case under the temple muscles, and the crest along it.
     (Mid(HEAD), [0.0, -215.0, 66.0], [0.0, -165.0, 70.0], 38.0, 36.0, 1.22, 30.0),
-    (Mid(HEAD), [0.0, -222.0, 100.0], [0.0, -168.0, 93.0], 20.0, 19.0, 1.90, 26.0),
+    (Mid(HEAD), [0.0, -222.0, 95.0], [0.0, -168.0, 90.0], 21.0, 20.0, 2.00, 26.0),
     // The forehead, broad and a little hollow along the middle, and the brows
     // that stand out over the eyes.
     (Mid(HEAD), [0.0, -166.0, 84.0], [0.0, -136.0, 73.0], 27.0, 22.0, 1.55, 24.0),
@@ -73,11 +73,13 @@ pub(crate) const SKULL: Skull = Skull {
     // The upper jaw, deep and blunt, that widens under the eyes.
     (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 29.0, 22.0, 1.45, 14.0),
     // Lips that hang a little, full where the whiskers grow.
-    (Side(HEAD), [19.0, -13.0, 5.0], [31.0, -58.0, 0.0], 17.0, 19.5, 1.0, 12.0),
-    (Side(HEAD), [31.0, -58.0, 0.0], [39.0, -118.0, 2.0], 19.5, 21.0, 1.0, 12.0),
+    (Side(HEAD), [16.5, -13.0, 9.0], [28.0, -58.0, 5.0], 15.5, 18.0, 1.0, 12.0),
+    (Side(HEAD), [28.0, -58.0, 5.0], [38.0, -118.0, 6.0], 18.0, 21.0, 1.0, 12.0),
+    // The loose fold of the upper lip before the corner of the mouth.
+    (Side(HEAD), [31.0, -66.0, -5.0], [37.0, -92.0, -7.0], 12.5, 13.5, 1.0, 9.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -22.0, -18.0], [0.0, -92.0, -28.0], 13.5, 20.0, 1.75, 5.0),
-    (Side(HEAD), [22.0, -84.0, -22.0], [42.0, -154.0, -18.0], 17.0, 25.0, 1.0, 22.0),
+    (Mid(HEAD), [0.0, -23.0, -13.5], [0.0, -92.0, -24.0], 12.5, 19.0, 1.75, 5.0),
+    (Side(HEAD), [20.0, -84.0, -20.0], [38.0, -152.0, -14.0], 15.0, 22.0, 1.0, 22.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
     (Side(HEAD), [43.0, -116.0, 27.0], [62.0, -152.0, 36.0], 11.0, 15.0, 1.0, 26.0),
@@ -87,12 +89,12 @@ pub(crate) const SKULL: Skull = Skull {
     // is 200 mm wide at the eyes and 240 mm at the cheeks, twice its skull
     // (from thirteen photographs, solved for one shape).
     (Side(HEAD), [45.0, -184.0, 78.0], [57.0, -222.0, 78.0], 31.0, 36.0, 1.0, 26.0),
-    (Side(HEAD), [62.0, -178.0, 30.0], [72.0, -222.0, 26.0], 33.0, 41.0, 1.0, 26.0),
-    (Side(HEAD), [62.0, -166.0, -16.0], [74.0, -210.0, -32.0], 33.0, 46.0, 1.0, 26.0),
-    (Mid(HEAD), [0.0, -120.0, -31.0], [0.0, -172.0, -54.0], 25.0, 48.0, 1.30, 26.0),
+    (Side(HEAD), [60.0, -180.0, 38.0], [74.0, -224.0, 40.0], 31.0, 42.0, 1.0, 26.0),
+    (Side(HEAD), [50.0, -172.0, -6.0], [68.0, -222.0, -10.0], 26.0, 40.0, 1.0, 26.0),
+    (Mid(HEAD), [0.0, -120.0, -24.0], [0.0, -178.0, -36.0], 20.0, 36.0, 1.25, 26.0),
     // The nose, broader than it is high.
-    (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 30.0], 10.6, 9.0, 1.78, 9.0),
-    (Mid(HEAD), [0.0, -12.0, 21.0], [0.0, -5.0, 20.0], 9.4, 8.2, 1.42, 6.0),
+    (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 9.0, 8.0, 2.20, 9.0),
+    (Mid(HEAD), [0.0, -12.0, 21.0], [0.0, -5.0, 20.5], 8.8, 7.6, 1.75, 6.0),
     ],
 };
 
@@ -115,10 +117,10 @@ impl Plan {
                 ],
                 rump: [0.0, 0.680, -0.450],
                 ear: [
-                    SKULL.at([59.0, -210.0, 104.0]),
+                    SKULL.at([60.0, -212.0, 112.0]),
                     SKULL.at([86.0, -217.0, 189.0]),
                 ],
-                ear_cup: [0.37, 2.35],
+                ear_cup: [0.40, 2.35],
                 tail: [[0.0, 0.680, -0.450], [0.0, 0.250, -0.570]],
                 fore: [
                     [0.040, 0.770, 0.140],
@@ -155,7 +157,7 @@ impl Plan {
                 mouth: SKULL.at([0.0, -10.0, -12.0]),
                 nostril: (SKULL.at([12.0, 4.0, 28.5]), 0.0054),
                 lips: (
-                    [SKULL.at([0.0, -20.0, -8.0]), SKULL.at([0.0, -78.0, -21.0])],
+                    [SKULL.at([0.0, -20.0, -8.0]), SKULL.at([0.0, -90.0, -15.0])],
                     0.0019,
                 ),
                 eye: SKULL.at([35.0, -138.0, 66.5]),

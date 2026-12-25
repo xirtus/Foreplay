@@ -223,7 +223,7 @@ impl Plan {
                 let mut from = front.lerp(corner, a.abs().powf(1.6));
                 // The upper lip hangs over the lower one on either side.
                 let hang = match s.sight {
-                    AnimalEye::Wolf => 0.0030,
+                    AnimalEye::Wolf => 0.0045,
                     AnimalEye::Lynx => 0.0100,
                     _ => 0.0,
                 };

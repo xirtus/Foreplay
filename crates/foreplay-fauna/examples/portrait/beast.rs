@@ -46,6 +46,8 @@ pub struct Beast {
     pub body: Vec3,
     /// Where its nose points.
     pub ahead: Vec3,
+    /// How the head is turned and where it begins, from the plan to here.
+    pub posed: (Quat, Vec3),
 }
 
 impl Beast {
@@ -154,7 +156,8 @@ impl Beast {
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
                 // Locks are laid as it stands, where the skin of the nape stretches too.
-                hair(&mut tris, (root, n, lie), root, long, colour, rng);
+                let mixed = if plan.name == "grey wolf" { 1.0 } else { 0.0 };
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), rng);
             }
         }
         snow(&mut tris, body, &prints);
@@ -164,6 +167,7 @@ impl Beast {
             head,
             body,
             ahead: ahead.normalize(),
+            posed: (turn, start - turn * plan.bones[bone::HEAD].head),
         }
     }
 
@@ -228,11 +232,11 @@ impl Beast {
 fn hair(
     tris: &mut Vec<Tri>,
     (root, n, lie): (Vec3, Vec3, Vec3),
-    q: Vec3,
     long: f32,
-    colour: Vec3,
+    (colour, mixed): (Vec3, f32),
     rng: &mut Rng,
 ) {
+    let q = root;
     let thick = smooth(0.008, 0.040, long);
     let size = 0.004 + 0.38 * long;
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
@@ -266,12 +270,22 @@ fn hair(
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);
+    // Pale hairs stand among the dark ones, and grey ones among the pale.
+    let stray = rng.next();
+    let other = if colour.max_element() > 0.30 {
+        vec3(0.150, 0.138, 0.124)
+    } else {
+        vec3(0.50, 0.47, 0.42)
+    };
+    // Black stays black.
+    let mixed = mixed * smooth(0.02, 0.09, colour.max_element());
+    let colour = colour.lerp(other, mixed * 0.55 * smooth(0.72, 1.0, stray));
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
     let dark = smooth(0.30, 0.05, light);
     let band = colour.lerp(vec3(0.44, 0.375, 0.295), 0.34 * dark * thick);
     let ink = if guard && rng.next() < 0.25 + 0.75 * dark {
-        0.95 * dark.max(0.35 * thick)
+        0.95 * dark.max((0.35 + 0.45 * mixed) * thick)
     } else {
         0.15 * dark
     };
