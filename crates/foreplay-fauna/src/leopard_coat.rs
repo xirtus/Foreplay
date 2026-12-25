@@ -205,7 +205,6 @@ impl Skin {
         let some = noise(own / 10.0, self.seed + 2);
         let ragged = p.w * 1.6 + some * 2.0;
         let buff = vec3(0.560, 0.345, 0.180).lerp(vec3(0.490, 0.310, 0.145), self.tint);
-        let pale = vec3(0.640, 0.515, 0.350);
         let mut c = buff * (1.0 + 0.4 * p.mottle + 0.10 * fine);
         let mut hair = 3.0 + 6.0 * smooth(-90.0, -260.0, m.y);
 
