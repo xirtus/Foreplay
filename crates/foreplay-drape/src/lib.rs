@@ -33,5 +33,5 @@ pub mod trim;
 
 pub use design::{Arms, Design, Elastic, Line, Lower, Top};
 pub use pattern::{Panel, Sewn, sew, sew_all};
-pub use solver::{Body, Cloth, Fabric};
+pub use solver::{Body, Cloth, Fabric, use_threads};
 pub use tailor::{Measures, Style, shirt, trousers, dress};

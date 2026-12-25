@@ -1,4 +1,4 @@
-//! Coats of the coyote and the red fox. The face is painted by places on the
+//! Coats of the coyote and the first fox. The face is painted by places on the
 //! skull, in its millimetres: out, up and ahead of the front teeth.
 
 use crate::coat::{Skin, Spot, noise, smooth};
@@ -6,10 +6,10 @@ use crate::plan::{Bone, bone};
 use crate::wild_coat::{BARE, Place, blend};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 
-const BLACK: Vec3 = vec3(0.022, 0.018, 0.016);
+pub(crate) const BLACK: Vec3 = vec3(0.022, 0.018, 0.016);
 
 /// How far `m` is from the way through `line`, by its height and place ahead.
-fn beside(m: Vec3, from: Vec2, to: Vec2) -> f32 {
+pub(crate) fn beside(m: Vec3, from: Vec2, to: Vec2) -> f32 {
     let (q, way) = (vec2(m.z, m.y), to - from);
     let t = ((q - from).dot(way) / way.length_squared()).clamp(0.0, 1.0);
     q.distance(from + way * t)
@@ -17,24 +17,24 @@ fn beside(m: Vec3, from: Vec2, to: Vec2) -> f32 {
 
 impl Skin {
     /// Black tips of the guard hairs lie in clumps that run down the flank.
-    fn tips(&self, q: Vec3) -> f32 {
+    pub(crate) fn tips(&self, q: Vec3) -> f32 {
         let t = noise(q * vec3(30.0, 13.0, 40.0), self.seed + 3) * 0.6
             + noise(q * vec3(70.0, 34.0, 95.0), self.seed + 5) * 0.4;
         smooth(-0.45, 0.55, t)
     }
 
     /// Pepper and salt in small tufts, -1 to 1.
-    fn pepper(&self, q: Vec3) -> f32 {
+    pub(crate) fn pepper(&self, q: Vec3) -> f32 {
         noise(q * vec3(300.0, 300.0, 170.0), self.seed + 11)
     }
 
     /// 1 on the crown, where the head goes over into the neck.
-    fn crown(m: Vec3) -> f32 {
+    pub(crate) fn crown(m: Vec3) -> f32 {
         smooth(-340.0, -235.0, m.z) * smooth(70.0, 100.0, m.y)
     }
 
     /// How long the fur of a dog's face is, but for its lips and nose.
-    fn face_hair(&self, p: &Place, m: Vec3) -> f32 {
+    pub(crate) fn face_hair(&self, p: &Place, m: Vec3) -> f32 {
         let side = smooth(0.8, 0.1, p.brow);
         let mut hair = 0.0064 - 0.0034 * smooth(-52.0, -14.0, m.z)
             + 0.005 * smooth(-104.0, -160.0, m.z)
@@ -57,7 +57,7 @@ impl Skin {
     }
 
     /// The bare edge of the lips, and dots where the whiskers grow.
-    fn lips(c: &mut Vec3, p: &Place, m: Vec3) {
+    pub(crate) fn lips(c: &mut Vec3, p: &Place, m: Vec3) {
         let (edge, wide) = Self::wolf_lip(m);
         let wide = wide * 0.85;
         blend(
@@ -195,9 +195,9 @@ impl Skin {
         }
     }
 
-    /// Orange with a white throat and tail tip, black stockings and ears.
-    pub(crate) fn fox_at(&self, p: &Place, bones: &[Bone]) -> Spot {
-        let m = crate::fox::SKULL.mm(p.q);
+    /// The first fox, left as it is: orange with a white throat and tail tip, black stockings and ears.
+    pub(crate) fn fox_cartoon_at(&self, p: &Place, bones: &[Bone]) -> Spot {
+        let m = crate::fox_cartoon::SKULL.mm(p.q);
         let bare = Self::dog_nose(p, m, 0.80);
         if let Some(nose) = (p.on == bone::HEAD && bare > 0.0).then(|| Self::leather(p)) {
             return nose;

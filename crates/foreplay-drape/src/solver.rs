@@ -8,6 +8,7 @@ use crate::near::{Tree, between_edges, on_triangle, pierces};
 use crate::pattern::Sewn;
 use bevy_math::{Vec2, Vec3};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What a cloth is like, in the units a cloth lab uses.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,22 +134,44 @@ pub struct Cloth {
     seen: Vec<Vec3>,
 }
 
-const THREADS: usize = 4;
 /// How far each point looks round, in edges.
 const SEE: f32 = 0.33;
 
+/// Most threads that cloth is worked out on; 0: one for each core.
+static THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// Lets cloth be worked out on at most `most` threads from now on, 0 for one on each core. A game
+/// that hangs clothes while it plays needs its cores for itself.
+pub fn use_threads(most: usize) {
+    THREADS.store(most, Ordering::Relaxed);
+}
+
 /// Runs `f` on parts of `n` items at once and joins what they return.
 fn split<T: Send>(n: usize, f: impl Fn(std::ops::Range<usize>, &mut Vec<T>) + Sync) -> Vec<Vec<T>> {
-    let threads = std::thread::available_parallelism().map_or(THREADS, usize::from).min(16);
-    if n < 4096 || threads < 2 {
+    let threads = match THREADS.load(Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map_or(4, usize::from).min(16),
+        most => most,
+    };
+    let work = |r: std::ops::Range<usize>| {
         let mut v = Vec::new();
-        f(0..n, &mut v);
-        return vec![v];
+        f(r, &mut v);
+        v
+    };
+    if n < 4096 || threads < 2 {
+        return vec![work(0..n)];
     }
     let part = n.div_ceil(threads);
+    let range = |k: usize| (k * part).min(n)..((k + 1) * part).min(n);
+    let (work, range) = (&work, &range);
     std::thread::scope(|s| {
-        let jobs: Vec<_> = (0..threads).map(|k| { let f = &f; s.spawn(move || { let mut v = Vec::new(); f((k * part).min(n)..((k + 1) * part).min(n), &mut v); v }) }).collect();
-        jobs.into_iter().map(|j| j.join().expect("cloth thread")).collect()
+        // No thread to be had, as in a program that is closing: then this one does that part too.
+        let jobs: Vec<_> = (1..threads).map(|k| std::thread::Builder::new().spawn_scoped(s, move || work(range(k))).map_err(|_| k)).collect();
+        let first = work(range(0));
+        let rest = jobs.into_iter().map(|j| match j {
+            Ok(j) => j.join().expect("cloth thread"),
+            Err(k) => work(range(k)),
+        });
+        std::iter::once(first).chain(rest).collect()
     })
 }
 

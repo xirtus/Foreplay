@@ -142,9 +142,16 @@ pub(crate) struct Sheet {
 impl Sheet {
     /// The same animal with a trunk `k` as long, on legs as long as before.
     /// Neck and head come back with the breast; the skull has its new place.
-    pub(crate) fn shorter(mut self, k: f32) -> Self {
-        const BREAST: f32 = 0.345;
-        let back = |z: f32| k * z.min(BREAST) + (z - BREAST).max(0.0);
+    pub(crate) fn shorter(self, k: f32) -> Self {
+        self.shorter_behind(0.345, k)
+    }
+
+    /// The same behind a place of one's own. Behind the shoulder blades it
+    /// leaves the front legs their full length, which a galloping mouse needs
+    /// to reach the ground.
+    #[must_use]
+    pub(crate) fn shorter_behind(mut self, breast: f32, k: f32) -> Self {
+        let back = |z: f32| k * z.min(breast) + (z - breast).max(0.0);
         let points = self.spine.iter_mut().chain([&mut self.rump]);
         let points = points.chain(&mut self.tail).chain(&mut self.fore).chain(&mut self.hind);
         for p in points {
@@ -241,7 +248,11 @@ impl Plan {
         let (hole, r) = (v(s.nostril.0), s.nostril.1);
         for hole in [hole, mirror(hole)] {
             // Round in front, with a slit that runs out to the side.
-            let slit = vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r;
+            let slit = if s.name == "male grey wolf" {
+                vec3(hole.x.signum() * 0.85, -0.50, -0.7) * r
+            } else {
+                vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
+            };
             carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
             carve(hole, hole + slit, 0.55 * r, 0.4 * r);
         }
@@ -254,7 +265,9 @@ impl Plan {
             })
             .collect();
         for w in cleft.windows(2) {
-            carve(w[0], w[1], 0.26 * r, 0.3 * r);
+            // On a fox it is a mere crease in the white.
+            let fine = if s.name == "red fox" { 0.09 } else { 0.26 };
+            carve(w[0], w[1], fine * r, 0.3 * r);
         }
         let ([front, corner], deep) = (s.lips.0.map(v), s.lips.1);
         let ahead = if s.dog.is_some() { Vec3::Z } else { (front - corner).normalize() };
@@ -287,7 +300,7 @@ impl Plan {
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             // A dog's runs out to a point at its corner.
-            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox") {
+            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox" | "cartoon fox") {
                 let (from, to, less) = if s.dog.is_some() { (0.15, 0.50, 0.94) } else { (0.70, 1.0, 0.72) };
                 1.0 - less * smooth(from, to, out)
             } else {
@@ -538,10 +551,11 @@ impl Plan {
                 Self::spike(body, id, 0.0065 * tall, fine * 0.3, 0.6, at, |_| ink);
             }
         }
-        let small = matches!(self.name, "coyote" | "red fox");
+        let small = matches!(self.name, "coyote" | "red fox" | "cartoon fox");
         // Those of a dog are fine, and few are seen.
         let (count, thin) = match self.sight {
             // Black and long on a fox and a coyote.
+            _ if self.name == "red fox" => (32, 0.0019),
             _ if small => (36, 0.0026),
             AnimalEye::Wolf => (24, 0.0016),
             AnimalEye::Raccoon | AnimalEye::Lynx => (30, 0.0020),
@@ -592,6 +606,13 @@ impl Plan {
                     (way - Vec3::Y * (0.10 + 0.30 * own(3))).normalize(),
                     far * (0.55 + 0.5 * own(3)),
                     if self.masked().is_some() { 0.16 } else { 0.30 },
+                )
+            } else if self.name == "red fox" {
+                // They leave the lip a little upwards, and hang at the end.
+                (
+                    (way + Vec3::Y * (0.05 + 0.16 * own(3))).normalize(),
+                    far * (0.6 + 0.5 * own(3)),
+                    0.34,
                 )
             } else {
                 (way, far, 0.16)

@@ -468,7 +468,7 @@ impl Plan {
         // Warts of three sizes. The great ones are leaves that hang over.
         let bend = vec3(mid, cloud(q * 0.070 + 21.0), cloud(q * 0.055 + 9.0)) * 5.0;
         let long = LEAN * (0.35 * sack * (q + bend).dot(LEAN));
-        let great = mounds((q + bend + long) / 25.0, [0.56, 0.30], 0.05);
+        let great = mounds((q + bend + long) / 23.0, [0.50, 0.20], 0.10);
         let middling = mounds((q + 0.4 * bend + 5.0) / 10.5, [0.60, 0.16], 0.30);
         let lesser = mounds((q + 0.4 * bend) / 5.6, [0.62, 0.10], 0.35);
         let fines = mounds(q / 2.3, [0.60, 0.05], 0.5);
@@ -502,8 +502,8 @@ impl Plan {
             * (1.0 - sack)
             * smooth(0.06, 0.03, p.y);
         let small = cloud(vec3(q.x, q.y * 0.6, q.z) * 0.55);
-        let lift = 0.0110 * leaf * (1.0 - 0.8 * shelf)
-            + 0.0080 * shelf
+        let lift = 0.0200 * leaf * leaf * (1.0 - 0.55 * shelf)
+            + 0.0095 * shelf
             + 0.0030 * wart * (1.0 - 0.7 * sack)
             + 0.0110 * spike
             + 0.00060 * grain
@@ -522,7 +522,7 @@ impl Plan {
         c = c.lerp(
             pale,
             (0.45 * smooth(0.55, 1.0, leaf) + 0.25 * smooth(0.55, 1.0, wart))
-                .max(0.80 * smooth(0.35, 0.95, shelf) * smooth(0.6, 1.5, round.abs())),
+                .max(0.88 * smooth(0.12, 0.70, shelf) * smooth(0.8, 1.7, round.abs())),
         );
         // Cloudy, cream and wine, over head and sack; tan round the eye.
         let above = smooth(0.040, 0.070, p.y);
@@ -982,6 +982,61 @@ impl Heap<'_> {
     }
 }
 
+/// Lays the joints of an arm along `path`, from where the first is. `rest` is
+/// where they were grown, and `own` how they were turned there. The arm draws
+/// out or in to end where the path does, by no less and no more than `give`,
+/// and is wrung by `roll` over its first half.
+/// Says how long it is now against rest.
+pub(crate) fn lay(
+    rest: &[Vec3],
+    own: Quat,
+    joints: &mut [(Quat, Vec3)],
+    path: &[Vec3],
+    give: [f32; 2],
+    roll: f32,
+) -> f32 {
+    let mut line = vec![joints[0].1];
+    line.extend(path);
+    // Round through its points.
+    let at = |t: f32| {
+        let i = (t as usize).min(line.len() - 2);
+        let p = |j: isize| line[(i as isize + j).clamp(0, line.len() as isize - 1) as usize];
+        let (a, b, c, d) = (p(-1), p(0), p(1), p(2));
+        let t = t - i as f32;
+        0.5 * (2.0 * b
+            + (c - a) * t
+            + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t
+            + (3.0 * b - a - 3.0 * c + d) * t * t * t)
+    };
+    let end = (line.len() - 1) as f32;
+    let whole: f32 = (0..100)
+        .map(|i| at(i as f32 * end * 0.01).distance(at((i + 1) as f32 * end * 0.01)))
+        .sum();
+    let grown: f32 = rest.windows(2).map(|r| r[0].distance(r[1])).sum();
+    let more = (whole / grown).clamp(give[0], give[1]);
+    let mut t = 0.0;
+    let mut turn = joints[0].0 * own;
+    let mut here = line[0];
+    for i in 0..joints.len() {
+        let next = rest.get(i + 1).map_or(here, |r| {
+            let gap = rest[i].distance(*r) * more;
+            while t < end && at(t).distance(here) < gap {
+                t += 0.004;
+            }
+            let way = (at(t.min(end)) - here).normalize_or(turn * Vec3::Z);
+            turn = Quat::from_rotation_arc(turn * Vec3::Z, way) * turn;
+            here + way * gap
+        });
+        let part = (2.0 * (i + 1) as f32 / joints.len() as f32).min(1.0);
+        joints[i] = (
+            turn * Quat::from_rotation_z(roll * part) * own.inverse(),
+            here,
+        );
+        here = next;
+    }
+    more
+}
+
 /// Blunt warts in cells of one: each reaches out `wide.0` from its middle and is
 /// at its height within `wide.1`. The lowest is `low` against the highest.
 fn mounds(q: Vec3, wide: [f32; 2], low: f32) -> f32 {
@@ -1059,6 +1114,22 @@ impl Octopus {
             },
             thick,
         }
+    }
+
+    /// Lays arm `k` of a posture along `path`, from its joint `from` on: it
+    /// keeps its length, and its back turns with it as little as it can.
+    pub fn lay(&self, now: &mut Posture, k: usize, from: usize, path: &[Vec3], roll: f32) {
+        let first = FIRST + k * JOINTS;
+        let part = first + from..first + JOINTS;
+        lay(
+            &self.body.rest[part.clone()],
+            self.turns[first],
+            &mut now.pose.joints[part.clone()],
+            path,
+            [1.0, 1.0],
+            roll,
+        );
+        now.thick[part].fill(1.0);
     }
 
     /// Its joints as `live` has it, breathing and jetting as that does.
