@@ -35,6 +35,11 @@ impl Skin {
 
     /// How long the fur of a dog's face is, but for its lips and nose.
     pub(crate) fn face_hair(&self, p: &Place, m: Vec3) -> f32 {
+        self.face_fur(p, m, Self::wolf_lip(m), Self::lip_line(m.z))
+    }
+
+    /// The same round lips whose edge is so far off and so broad, at that height.
+    pub(crate) fn face_fur(&self, p: &Place, m: Vec3, lip: (f32, f32), line: f32) -> f32 {
         let side = smooth(0.8, 0.1, p.brow);
         let mut hair = 0.0064 - 0.0034 * smooth(-52.0, -14.0, m.z)
             + 0.005 * smooth(-104.0, -160.0, m.z)
@@ -47,8 +52,8 @@ impl Skin {
         // Short round the eyes and along the lips, so that both show.
         let eye = m.distance(vec3(38.0, 66.0, -134.0));
         hair *= 0.55 + 0.45 * smooth(16.0, 34.0, eye);
-        let (edge, wide) = Self::wolf_lip(m);
-        let (least, by) = if m.y > Self::lip_line(m.z) {
+        let (edge, wide) = lip;
+        let (least, by) = if m.y > line {
             (0.50 - 0.35 * smooth(-32.0, -56.0, m.z), 3.0)
         } else {
             (0.25, 7.0)
@@ -58,7 +63,10 @@ impl Skin {
 
     /// The bare edge of the lips, and dots where the whiskers grow.
     pub(crate) fn lips(c: &mut Vec3, p: &Place, m: Vec3) {
-        let (edge, wide) = Self::wolf_lip(m);
+        Self::lips_at(c, p, m, Self::wolf_lip(m));
+    }
+
+    pub(crate) fn lips_at(c: &mut Vec3, p: &Place, m: Vec3, (edge, wide): (f32, f32)) {
         let wide = wide * 0.85;
         blend(
             c,

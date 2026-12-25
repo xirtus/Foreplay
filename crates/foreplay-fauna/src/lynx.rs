@@ -7,6 +7,7 @@ use crate::paws::{On, Paw, Row, Sheet, Skull};
 use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
+use bevy_math::Vec3;
 use foreplay_eyes::AnimalEye;
 
 /// Metres it is drawn at, for one real millimetre.
@@ -84,8 +85,6 @@ fn bare() -> Vec<Row> {
             continue;
         }
         let n = chain.len();
-        // The trunk has a joint every few centimetres as it is.
-        let pieces = if n > 4 { 3 } else { 6 };
         // Where it is, how thick and how broad, at every joint.
         let joint = |i: usize| {
             let (p, q) = (&chain[i.max(1) - 1], &chain[i.min(n - 1)]);
@@ -101,6 +100,8 @@ fn bare() -> Vec<Row> {
             })
         };
         for (i, row) in chain.iter().enumerate() {
+            let long = Vec3::from_array(row.1).distance(Vec3::from_array(row.2));
+            let pieces = (long / 15.0).ceil() as usize;
             for j in 0..pieces {
                 let [a, b] = [j, j + 1].map(|j| curve(i, j as f32 / pieces as f32));
                 // Below 0: it goes on from the piece before it.
@@ -129,7 +130,7 @@ impl Plan {
             nose: NOSE,
             lean: LEAN,
         };
-        let head = Worn::new(Cat::Lynx, &skull, BIG);
+        let head = Worn::new(Cat::Lynx, Cat::Lynx.face(), &skull, BIG);
         let back = skull.at(Self::poll(&LYNX));
         Self::pawed(
             seed,

@@ -70,6 +70,8 @@ pub(crate) struct Build {
     pub paw: f32,
     /// How much higher it stands behind.
     pub rump: f32,
+    /// How much of that is lost again on the way from the hips to the tail.
+    pub fall: f32,
     /// Where the back of the head is carried, up and ahead, and how far the
     /// nose points down.
     pub poll: [f32; 2],
@@ -179,6 +181,22 @@ pub(crate) const BOBCAT: Face = Face {
     ball: 11.5,
 };
 
+pub(crate) const HOUSE: Face = Face {
+    tip: [0.0, -1.0, 21.5],
+    nose: [[0.0, -1.5, 25.0], [0.0, -2.8, 12.5]],
+    wing: [7.5, -4.6, 18.0],
+    iris: [20.0, -23.5, 35.0],
+    lip: [0.0, -3.6, 4.9],
+    corner: [11.5, -12.0, 1.0],
+    chin: [0.0, -5.0, -8.0],
+    crown: [0.0, -42.0, 62.0],
+    pad: [17.5, -9.0, 9.0],
+    cheek: [43.0, -40.0, 21.0],
+    ear: [[29.0, -52.0, 50.0], [44.0, -56.0, 101.0]],
+    cup: [0.37, 0.55],
+    ball: 9.6,
+};
+
 pub(crate) const LYNX: Face = Face {
     tip: [0.0, 4.0, 29.0],
     nose: [[0.0, 0.5, 33.0], [0.0, 1.5, 15.0]],
@@ -204,10 +222,28 @@ const PUMA_BUILD: Build = Build {
     limb: 1.0,
     paw: 1.0,
     rump: 0.0,
-    poll: [0.804, 0.653],
+    fall: 0.0,
+    poll: [0.814, 0.592],
     lean: 0.14,
     slack: 1.0,
     tail: [0.84, 0.033],
+};
+
+/// A shorthaired cat, its head large for its body.
+pub(crate) const HOUSE_BUILD: Build = Build {
+    leg: 1.0,
+    long: 0.98,
+    deep: 1.02,
+    wide: 0.95,
+    neck: 1.04,
+    limb: 0.97,
+    paw: 0.92,
+    rump: 0.055,
+    fall: 0.7,
+    poll: [0.850, 0.560],
+    lean: 0.14,
+    slack: 0.7,
+    tail: [0.74, 0.030],
 };
 
 const LION_BUILD: Build = Build {
@@ -217,7 +253,8 @@ const LION_BUILD: Build = Build {
     limb: 1.12,
     paw: 1.18,
     rump: -0.03,
-    poll: [0.812, 0.640],
+    fall: 0.0,
+    poll: [0.818, 0.612],
     lean: 0.14,
     slack: 0.9,
     tail: [0.72, 0.020],
@@ -276,6 +313,7 @@ const BOBCAT_BUILD: Build = Build {
     limb: 1.0,
     paw: 1.05,
     rump: 0.05,
+    fall: 0.7,
     poll: [0.850, 0.560],
     lean: 0.14,
     slack: 0.7,
@@ -285,32 +323,34 @@ const BOBCAT_BUILD: Build = Build {
 /// Flesh of the trunk and the legs.
 #[rustfmt::skip]
 const FLESH: &[Row] = &[
-    (Mid(CHEST), [0.0, 0.510, 0.328], [0.0, 0.512, 0.034], 0.142, 0.150, 0.76, 0.08),
-    (Mid(CHEST), [0.0, 0.632, 0.260], [0.0, 0.632, 0.000], 0.056, 0.056, 0.95, 0.09),
-    (Mid(CHEST), [0.0, 0.512, 0.392], [0.0, 0.450, 0.237], 0.088, 0.088, 0.95, 0.10),
-    (Mid(LOIN), [0.0, 0.512, 0.034], [0.0, 0.565, -0.282], 0.150, 0.116, 0.82, 0.05),
-    (Mid(LOIN), [0.0, 0.630, 0.000], [0.0, 0.650, -0.282], 0.060, 0.066, 1.15, 0.08),
-    (Mid(PELVIS), [0.0, 0.565, -0.282], [0.0, 0.575, -0.446], 0.118, 0.104, 0.98, 0.05),
-    (Mid(PELVIS), [0.0, 0.640, -0.282], [0.0, 0.600, -0.469], 0.073, 0.066, 1.15, 0.08),
+    (Mid(CHEST), [0.0, 0.532, 0.330], [0.0, 0.512, 0.034], 0.136, 0.153, 0.76, 0.08),
+    (Mid(CHEST), [0.0, 0.624, 0.260], [0.0, 0.625, 0.000], 0.058, 0.051, 0.95, 0.09),
+    (Mid(CHEST), [0.0, 0.546, 0.380], [0.0, 0.479, 0.225], 0.086, 0.063, 0.95, 0.10),
+    (Mid(LOIN), [0.0, 0.525, 0.034], [0.0, 0.565, -0.282], 0.162, 0.128, 0.82, 0.02),
+    (Mid(LOIN), [0.0, 0.631, 0.000], [0.0, 0.617, -0.282], 0.035, 0.066, 1.15, 0.05),
+    (Mid(PELVIS), [0.0, 0.574, -0.282], [0.0, 0.557, -0.446], 0.116, 0.089, 0.98, 0.02),
+    (Mid(PELVIS), [0.0, 0.606, -0.282], [0.0, 0.596, -0.469], 0.093, 0.074, 1.15, 0.05),
     // Loose skin between the chest and the arm.
-    (Side(CHEST), [0.050, 0.462, 0.318], [0.070, 0.425, 0.225], 0.058, 0.058, 0.90, 0.10),
+    (Side(CHEST), [0.050, 0.480, 0.290], [0.070, 0.425, 0.225], 0.058, 0.058, 0.90, 0.10),
     // The muscles of the shoulder and the thigh, over the blade and the hip.
-    (Fore(0), [0.050, 0.645, 0.186], [0.082, 0.500, 0.339], 0.060, 0.072, 0.64, 0.045),
-    (Fore(0), [0.070, 0.545, 0.169], [0.092, 0.415, 0.254], 0.068, 0.060, 0.70, 0.045),
-    (Fore(1), [0.085, 0.490, 0.350], [0.093, 0.385, 0.282], 0.062, 0.055, 0.86, 0.045),
-    (Fore(2), [0.093, 0.395, 0.277], [0.090, 0.270, 0.316], 0.051, 0.039, 0.92, 0.06),
-    (Fore(2), [0.090, 0.270, 0.316], [0.086, 0.140, 0.339], 0.038, 0.030, 1.00, 0.01),
-    (Fore(3), [0.086, 0.140, 0.339], [0.084, 0.052, 0.364], 0.030, 0.029, 1.12, 0.01),
-    (Hind(1), [0.066, 0.563, -0.357], [0.084, 0.396, -0.360], 0.114, 0.062, 0.72, 0.07),
-    (Hind(1), [0.070, 0.557, -0.462], [0.092, 0.415, -0.468], 0.088, 0.052, 0.78, 0.065),
+    (Fore(0), [0.052, 0.635, 0.180], [0.084, 0.500, 0.345], 0.056, 0.074, 0.68, 0.040),
+    (Fore(0), [0.074, 0.545, 0.165], [0.090, 0.455, 0.235], 0.064, 0.054, 0.74, 0.035),
+    (Fore(1), [0.082, 0.480, 0.330], [0.091, 0.385, 0.282], 0.064, 0.061, 0.86, 0.020),
+    (Fore(2), [0.091, 0.370, 0.284], [0.087, 0.190, 0.326], 0.057, 0.042, 0.88, 0.008),
+    (Fore(2), [0.087, 0.190, 0.326], [0.086, 0.130, 0.339], 0.042, 0.038, 0.90, 0.002),
+    (Fore(3), [0.086, 0.135, 0.338], [0.084, 0.052, 0.362], 0.038, 0.036, 0.94, 0.002),
+    // The thigh runs flat into the flank in front and the rump behind.
+    (Hind(1), [0.056, 0.560, -0.365], [0.078, 0.385, -0.366], 0.116, 0.064, 0.70, 0.050),
+    (Hind(1), [0.066, 0.545, -0.455], [0.082, 0.375, -0.440], 0.082, 0.050, 0.78, 0.040),
     // The fold of skin from the flank to the knee.
-    (Hind(1), [0.066, 0.510, -0.262], [0.080, 0.420, -0.344], 0.044, 0.034, 0.60, 0.12),
+    (Hind(1), [0.056, 0.530, -0.240], [0.070, 0.400, -0.350], 0.050, 0.036, 0.62, 0.060),
     // The calf.
-    (Hind(2), [0.087, 0.362, -0.396], [0.088, 0.235, -0.490], 0.053, 0.027, 0.82, 0.10),
-    (Hind(2), [0.086, 0.365, -0.361], [0.088, 0.262, -0.458], 0.053, 0.029, 0.86, 0.10),
-    (Hind(2), [0.090, 0.285, -0.445], [0.088, 0.208, -0.505], 0.033, 0.024, 0.92, 0.02),
-    (Hind(3), [0.088, 0.216, -0.528], [0.086, 0.125, -0.504], 0.022, 0.022, 0.90, 0.02),
-    (Hind(3), [0.088, 0.204, -0.507], [0.086, 0.052, -0.476], 0.027, 0.026, 1.10, 0.02),
+    (Hind(2), [0.080, 0.365, -0.372], [0.087, 0.240, -0.468], 0.057, 0.040, 0.78, 0.010),
+    (Hind(2), [0.083, 0.350, -0.436], [0.088, 0.225, -0.494], 0.042, 0.030, 0.84, 0.014),
+    (Hind(2), [0.087, 0.240, -0.468], [0.088, 0.200, -0.496], 0.039, 0.033, 0.82, 0.006),
+    // The heel and the long foot.
+    (Hind(3), [0.088, 0.216, -0.528], [0.086, 0.130, -0.506], 0.022, 0.022, 0.90, 0.030),
+    (Hind(3), [0.088, 0.200, -0.500], [0.086, 0.052, -0.474], 0.034, 0.033, 0.96, 0.008),
 ];
 
 /// Lowest place of the trunk that legs may grow longer under.
@@ -324,7 +364,7 @@ impl Build {
         } else {
             ELBOW * self.leg + (y - ELBOW) * self.deep
         };
-        let behind = (0.5 - z * 1.6).clamp(0.0, 1.0);
+        let behind = (0.5 - z * 1.6).clamp(0.0, 1.0) * (1.0 - self.fall * crate::coat::smooth(-0.32, -0.50, z));
         [x * self.wide, y * (1.0 + self.rump * behind), z * self.long]
     }
 
@@ -383,8 +423,7 @@ pub(crate) struct Worn {
 
 impl Worn {
     /// `big` is its size over that of its marks.
-    pub(crate) fn new(who: Cat, skull: &Skull, big: f32) -> Self {
-        let f = who.face();
+    pub(crate) fn new(who: Cat, f: &Face, skull: &Skull, big: f32) -> Self {
         // Its face, one skin.
         let which = crate::mask::of(who);
         let mm = skull.big;
@@ -409,19 +448,22 @@ impl Worn {
         let hang = |row: &Row| {
             let mut row = *row;
             // Nor do the slits of the nostrils run out as far.
-            if row.2[0] == 38.0 && matches!(who, Cat::Tiger | Cat::Puma | Cat::Bobcat | Cat::Lynx | Cat::Leopard) {
+            if row.2[0] == 38.0 && matches!(who, Cat::Tiger | Cat::Puma | Cat::Bobcat | Cat::Lynx | Cat::House | Cat::Leopard) {
                 row.2 = [31.0, -2.0, 46.5];
                 row.4 = 1.6;
             }
             // The lips of the others close tightly.
             let shut = match who {
-                Cat::Bobcat | Cat::Lynx => 0.25,
-                Cat::Puma | Cat::Leopard | Cat::Tiger => 0.60,
+                Cat::Bobcat | Cat::Lynx | Cat::House => 0.25,
+                Cat::Puma | Cat::Tiger => 0.60,
+                Cat::Leopard => 0.38,
                 Cat::Lion | Cat::Lioness => 1.0,
             };
             if row.2[2] < 0.0 {
                 // Fur closes over the corner of a bobcat's.
-                let shut = if matches!(who, Cat::Bobcat | Cat::Lynx) && row.2[0] > 50.0 { 0.22 } else { shut };
+                let shut = if matches!(who, Cat::Bobcat | Cat::Lynx | Cat::House) && row.2[0] > 50.0 { 0.22 } else { shut };
+                // On a mountain lion the pads lie on the chin, but for the middle.
+                let shut = if who == Cat::Puma && row.2[0] > 20.0 { 0.35 * shut } else { shut };
                 row.3 *= shut;
                 row.4 *= shut;
             }
@@ -462,27 +504,27 @@ impl Worn {
                 0.0014 * big * f.iris[0] / 37.0,
             ),
             eye: skull.at(crate::mask::ball(which)),
-            whiskers: (skull.at([0.0, f.pad[1] + 8.0, f.pad[2]]), 3.0 * f.pad[0] * mm),
+            whiskers: (skull.at([0.0, f.pad[1] + 8.0, f.pad[2]]), if who == Cat::House { 4.2 } else { 3.0 } * f.pad[0] * mm),
         }
     }
 }
 
 /// What else tells one cat from another.
-struct Kind {
-    name: &'static str,
-    who: Cat,
-    sight: AnimalEye,
-    face: Face,
-    build: Build,
+pub(crate) struct Kind {
+    pub name: &'static str,
+    pub who: Cat,
+    pub sight: AnimalEye,
+    pub face: Face,
+    pub build: Build,
     /// Metres at the shoulder over what it is drawn at.
-    size: f32,
+    pub size: f32,
     /// How much larger its head is than its marks, which lack a scale: its
     /// length beside the height of the shoulder, from photographs of the side.
-    big: f32,
+    pub big: f32,
     /// Kilograms at that size.
-    mass: f32,
+    pub mass: f32,
     /// How clearly its muscles show.
-    lean: f32,
+    pub lean: f32,
 }
 
 impl Plan {
@@ -599,7 +641,7 @@ impl Plan {
         )
     }
 
-    fn cat(seed: u64, c: &Kind) -> Self {
+    pub(crate) fn cat(seed: u64, c: &Kind) -> Self {
         let (f, b) = (&c.face, &c.build);
         // The face in millimetres, carried by an animal drawn at one size.
         let mm = 0.001 * c.big / c.size;
@@ -688,17 +730,17 @@ impl Plan {
             }
         }
         // Loose skin under the belly.
-        let sag = 0.052 * b.slack * b.deep;
+        let sag = 0.046 * b.slack * b.deep;
         flesh.push((
             Mid(LOIN),
-            b.at([0.0, 0.418, -0.023]),
-            b.at([0.0, 0.452, -0.215]),
+            b.at([0.0, 0.419, -0.023]),
+            b.at([0.0, 0.461, -0.215]),
+            sag * 0.25,
             sag,
-            sag * 0.7,
             1.0,
             0.09,
         ));
-        let head = Worn::new(c.who, &skull, c.big / c.size);
+        let head = Worn::new(c.who, f, &skull, c.big / c.size);
         flesh.extend(&head.nose);
         let tail = b.tail();
         let gaze = [0.40, 0.05, 0.91];
@@ -726,14 +768,14 @@ impl Plan {
                     b.at([0.095, 0.370, 0.248]),
                     b.at([0.086, 0.140, 0.339]),
                     b.at([0.084, 0.046, 0.368]),
-                    b.at([0.084, 0.0, 0.452]),
+                    b.at([0.084, 0.0, 0.470]),
                 ],
                 hind: [
                     b.at([0.064, 0.590, -0.412]),
                     b.at([0.100, 0.368, -0.335]),
                     b.at([0.088, 0.208, -0.520]),
                     b.at([0.086, 0.044, -0.476]),
-                    b.at([0.086, 0.000, -0.392]),
+                    b.at([0.086, 0.000, -0.368]),
                 ],
                 sole: false,
                 paws: [
@@ -777,13 +819,13 @@ impl Plan {
         plan
     }
 
-    /// The bones and flesh of a tail that bends in more than one place. The
-    /// first bone is [`bone::TAIL`]; the others come after the legs.
     /// Where the neck takes hold of the head.
     pub(crate) fn poll(f: &Face) -> [f32; 3] {
         [0.0, f.crown[1] - 0.38 * f.iris[0], 0.55 * f.crown[2]]
     }
 
+    /// The bones and flesh of a tail that bends in more than one place. The
+    /// first bone is [`bone::TAIL`]; the others come after the legs.
     fn long_tail(&mut self, line: &[Vec3], root: f32) {
         let k = self.skin.size;
         let mut on = TAIL;
@@ -799,7 +841,8 @@ impl Plan {
                 on = self.bones.len() - 1;
             }
             // Four pieces to a bone, on a smooth bow through its joints.
-            let r = |t: f32| root * k * (1.0 - 0.36 * t / n as f32);
+            // Broad where it leaves the rump.
+            let r = |t: f32| root * k * (1.0 - 0.36 * t / n as f32) * (1.0 + 0.6 * (-2.6 * t).exp());
             let [p, q] = [line[i.saturating_sub(1)] * k, line[(i + 2).min(n)] * k];
             let bow = |t: f32| {
                 let c = 2.0 * p - 5.0 * a + 4.0 * b - q;
@@ -815,7 +858,8 @@ impl Plan {
                     ra,
                     rb,
                     wide: 1.0,
-                    soft: 0.02 * k,
+                    // Any more would swell where the pieces meet.
+                    soft: if on == TAIL && j == 0 { 0.03 } else { 0.002 } * k,
                 });
             }
         }
@@ -867,7 +911,7 @@ fn gaits() -> Vec<Gait> {
             lift: 0.20,
             bob: [0.045, 1.0, 0.34],
             rock: [0.080, 1.0, 0.10],
-            arch: [0.42, 0.93],
+            arch: [0.32, 0.93],
             sway: 0.0,
             rush: 0.8,
             stride: 1.0,
