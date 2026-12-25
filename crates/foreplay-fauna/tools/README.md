@@ -125,3 +125,13 @@ like a wavy back and like balls for knees. So:
    built, from so far away that nothing is foreshortened, and `chain.py lay` puts
    it over the photograph (write with 0 degrees for that). Correct, and again:
    the lynx took three passes.
+
+## Layers in their order: skull, muscle, fur
+
+A head is built around the bone. Lay a scanned skull (the scans stay outside the
+repository) into the side view of the reference and into ours, scaled and turned
+so that the middle of the eye and the tip of the nose lie on the same places.
+Bone that shows outside our outline is a fault: the male wolf's lower jaw was
+12 mm too thin and his forehead lay behind his eyes, which is why they seemed to
+stick out. Then the muscles over it, then the fur, as thick as the gap between
+the outline with and without a coat. On a wolf's throat that is about 50 mm.

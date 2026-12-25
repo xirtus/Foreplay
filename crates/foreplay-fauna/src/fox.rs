@@ -39,7 +39,7 @@ pub(crate) const SKULL: Skull = Skull {
     (Side(HEAD), [24.8, -66.0, -7.6], [29.6, -92.0, -4.9], 10.6, 9.2, 1.00, 9.0),
     // Lower jaw round the bone of a scanned skull, which is as deep as in the
     // photographs: the chin, set back under the lip, the body and its angle.
-    (Mid(HEAD), [0.0, -32.0, -14.4], [0.0, -52.0, -16.8], 5.4, 10.0, 1.40, 4.0),
+    (Mid(HEAD), [0.0, -27.0, -13.4], [0.0, -52.0, -16.8], 4.3, 10.0, 1.40, 4.0),
     (Mid(HEAD), [0.0, -52.0, -16.8], [0.0, -75.0, -17.5], 10.0, 12.5, 1.40, 0.6),
     (Mid(HEAD), [0.0, -75.0, -17.5], [0.0, -112.0, -18.0], 12.5, 14.0, 1.40, 0.6),
     (Side(HEAD), [16.0, -84.0, -13.2], [38.0, -152.0, -14.0], 10.3, 22.0, 1.00, 14.0),
@@ -148,7 +148,7 @@ impl Plan {
                 mouth: SKULL.at([0.0, -10.0, -10.0]),
                 nostril: (SKULL.at([11.0, 4.0, 28.5]), 0.0052),
                 lips: (
-                    [SKULL.at([0.0, -24.0, -12.5]), SKULL.at([0.0, -92.0, -16.5])],
+                    [SKULL.at([0.0, -31.0, -14.2]), SKULL.at([0.0, -92.0, -16.5])],
                     0.0008,
                 ),
                 eye: SKULL.at([40.3, -138.0, 65.0]),

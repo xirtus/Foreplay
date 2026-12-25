@@ -8,7 +8,7 @@ cargo test --release -p foreplay-powder -- --nocapture
 cargo run --release -p foreplay-showcase --example ski_stills -- out.ppm forest 4.6 480 560 6
 ```
 
-The scenes are `powder`, `moguls`, `groomed`, `fall`, `bowl` and `forest`. With 0 rays it prints what happens
+The scenes are `powder`, `moguls`, `groomed`, `fall`, `drop`, `bowl` and `forest`; `TRIP=1.3` throws the skier after 1.3 s. With 0 rays it prints what happens
 instead; `PLAIN=1` leaves the clothes off a grey base layer, which is much quicker.
 
 ## How it works
@@ -23,6 +23,13 @@ instead; `PLAIN=1` leaves the clothes off a grey base layer, which is much quick
   stretch to make up the difference. `Moguls::ride` skis them for characters.
 - **The body** (`rider::Rider`) is Instinct's: `foreplay_motion::ski::Downhill` puts a whole person over those
   two skis, with a quiet head, loose arms and pole plants.
+- **A flight** (`foreplay_motion::flight`) is taken from a filmed cliff drop, frame by frame: they see the edge
+  coming and crouch, spring with their arms wide, fold, one arm high and one leg trailing, and reach for the
+  snow. Short hops stay quiet.
+- **A fall** (`rider::Rider::trip`) hands the body to `foreplay_motion::tumble::Tumble`: every part has its weight,
+  the snow pushes back as hard as it can bear, and the bindings let go at what real ones are set to. When
+  nothing moves any more and both skis are still on, `foreplay_motion::rise::Rise` gets them up: across the
+  hill, a push off the uphill hand, and off again.
 - **Powder** (`spray::Spray`) is what the skis threw, in lumps, crumbs and dust. Much of it together takes the
   air along, so a plume hangs and drifts where a single flake would stop.
 - **The mountain** (`mountain::Mountain`) lays a winter over TerrainForge rock: it rounds what is small, fills
@@ -42,4 +49,6 @@ instead; `PLAIN=1` leaves the clothes off a grey base layer, which is much quick
 - The strength of snow lighter than 180 kg/m3: fitted by eye so that a standing skier sinks to the knee.
 - The size and spacing of the moguls: taken from our own xtricky, to be measured from film.
 - How much a deep hole holds the legs.
+- How long getting up takes, and by which way: no film we have shows it whole. A skier who has lost a ski
+  stays down for now, and falls start only when the caller says so.
 - Hits at the end of the legs' reach peak too high for an instant in some mogul runs (up to 14 body weights).

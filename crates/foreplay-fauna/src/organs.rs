@@ -448,7 +448,27 @@ const PIG: Chart = Chart {
     ..HUNTER
 };
 
+#[rustfmt::skip]
 const BOAR: Chart = Chart {
+    masses: &[
+        HUNTER.masses[0],
+        HUNTER.masses[1],
+        HUNTER.masses[2],
+        HUNTER.masses[3],
+        // A boar is as deep as a sow but flat: its liver reaches farther back.
+        ("liver", Liver, Belly, 1.0, &["stomach"], &[
+            ([8.4, 0.10, 0.44], [9.8, -0.16, 0.48], 0.78, 0.80),
+            ([8.8, 0.52, 0.36], [11.6, 0.70, 0.32], 0.66, 0.44),
+            ([8.8, -0.50, 0.44], [12.8, -0.70, 0.54], 0.74, 0.56),
+            ([10.6, -0.56, 0.76], [14.0, -0.50, 0.84], 0.44, 0.28),
+        ]),
+        HUNTER.masses[5],
+        HUNTER.masses[6],
+        HUNTER.masses[7],
+        HUNTER.masses[8],
+        HUNTER.masses[9],
+        HUNTER.masses[10],
+    ],
     weights: &[("heart", 6.0), ("liver", 20.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.7), ("left kidney", 1.7), ("brain", 1.6)],
     ..PIG
 };

@@ -12,6 +12,7 @@
 //! further than it. The hand on the side of the next turn sets its pole.
 
 use crate::duo::{Build, Fingers};
+use crate::flight::Flight;
 use crate::limbs::{One, Shaft, Trunk};
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
@@ -51,6 +52,8 @@ pub struct Ride {
     pub tuck: f32,
     /// Off the snow.
     pub flies: bool,
+    /// Seconds since they left it, and until they are back on it. Before a drop the first is below 0.
+    pub flight: [f32; 2],
     /// 1 is feet and knees together, 0 as wide as the hips and wider.
     pub close: f32,
 }
@@ -80,6 +83,26 @@ pub struct Skiing {
     pub poles: [Pole; 2],
 }
 
+impl Skiing {
+    /// `share` of how it was before, joint by joint.
+    pub fn fade(&mut self, build: &Build, was: &Self, share: f32) {
+        let sk = &build.sk;
+        let local = |g: &Globals, j: usize| sk.parents[j].map_or(g.rot[j], |p| g.rot[p].inverse() * g.rot[j]);
+        let rot: Vec<Quat> = (0..sk.names.len()).map(|j| local(&self.body, j).slerp(local(&was.body, j), share).normalize()).collect();
+        let root = self.body.pos[0].lerp(was.body.pos[0], share);
+        sk.fk(root, &rot, &mut self.body);
+        for k in 0..2 {
+            let (a, b) = (self.skis[k], was.skis[k]);
+            self.skis[k] = Ski { at: a.at.lerp(b.at, share), turn: a.turn.slerp(b.turn, share) };
+            let (a, b) = (self.poles[k], was.poles[k]);
+            let long = a.top.distance(a.tip);
+            let top = a.top.lerp(b.top, share);
+            let way = (a.tip - a.top).lerp(b.tip - b.top, share).normalize_or(Vec3::NEG_Y);
+            self.poles[k] = Pole { top, tip: top + way * long, set: a.set && share < 0.1 };
+        }
+    }
+}
+
 /// The body on the skis.
 #[derive(Clone)]
 pub struct Downhill {
@@ -103,6 +126,10 @@ pub struct Downhill {
     apart: f32,
     lead: f32,
     air: f32,
+    /// What the arms, the back and the legs do on a long flight, and how many there were.
+    soars: Flight,
+    split: f32,
+    flights: u32,
     eyes: Vec3,
     clock: f32,
 }
@@ -129,6 +156,9 @@ impl Downhill {
             apart: 0.14,
             lead: 0.0,
             air: 0.0,
+            soars: Flight { high: 1.0, ..Flight::default() },
+            split: 0.0,
+            flights: 0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
             clock: 0.0,
         }
@@ -160,6 +190,20 @@ impl Downhill {
         let ahead = left.cross(n);
         let flies = f32::from(u8::from(ride.flies));
         self.air += (flies - self.air) * near(if ride.flies { 5.0 } else { 14.0 });
+        // A long flight has its own movement. Which arm goes up changes from one to the next.
+        let [since, left_] = ride.flight;
+        let whole = since.max(0.0) + left_;
+        let big = if since > -0.16 && whole > 0.0 { ((whole - 0.45) / 0.45).clamp(0.0, 1.0) } else { 0.0 };
+        if big > 0.0 && self.soars.big < 0.05 {
+            self.flights += 1;
+            self.soars.high = if (self.flights + (size * 100.0) as u32).is_multiple_of(2) { 1.0 } else { -1.0 };
+        }
+        self.soars.big += (big - self.soars.big) * near(if big > self.soars.big { 14.0 } else { 7.0 });
+        if big > 0.0 {
+            self.soars.at = since / whole;
+        }
+        let film = self.soars.moment();
+        self.split += (film.split * self.soars.big * flies - self.split) * near(12.0);
         let apart = (0.060 + 0.022 * ride.edge.abs().min(1.0) - 0.02 * (ride.sunk / 0.3).min(1.0)) * (1.0 - 0.30 * ride.close) * size;
         self.apart += (apart - self.apart) * near(6.0);
         self.lead += (0.08 * ride.edge.sin() * size - self.lead) * near(8.0);
@@ -176,6 +220,11 @@ impl Downhill {
             let at = at + Vec3::Y * self.own[k];
             // In the air the tips hang back a little, and one more than the other.
             let turn = Quat::from_mat3(&Mat3::from_cols(left, n, ahead)) * Quat::from_rotation_z(-ride.edge) * Quat::from_rotation_x(-0.05 * self.air + 0.03 * s * self.air);
+            // On a long flight one foot goes ahead and the other trails, its tip down; the skis cross a little.
+            let first = s * self.soars.high < 0.0;
+            let (off, dips, swings) = if first { (ahead * 0.20 + n * 0.12, -0.10, 0.10) } else { (n * 0.10 - ahead * 0.32, 0.85, -0.16) };
+            let at = at + off * (self.split * size);
+            let turn = Quat::from_axis_angle(n, swings * s * self.split) * turn * Quat::from_rotation_x(dips * self.split);
             *ski = Ski { at, turn: turn.normalize() };
         }
         let soles = [0, 1].map(|k: usize| {
@@ -206,6 +255,7 @@ impl Downhill {
         // Trunk, head and arms are six tenths of them and lie so far above the hips; the thighs count too.
         let bow = (-0.62 * self.back / (0.6 * 0.42 * size)).clamp(0.20, 0.94).asin();
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
+        let bow = bow + (film.fold - bow) * self.soars.big;
         self.bow += (bow.min(1.30) - self.bow) * near(12.0);
 
         // Legs lean, the hips stay nearly level with the snow, so both knees bend about the same.
@@ -222,7 +272,9 @@ impl Downhill {
             }
         }
         let breath = (self.clock * TAU / 2.6).sin();
-        let bend = Vec3::new(0.55 * self.bow, 0.06 * side, 0.58 * counter);
+        // The shoulder of the high arm comes forward and up.
+        let twist = self.soars.high * self.soars.big * film.hands[0].y;
+        let bend = Vec3::new(0.55 * self.bow, 0.06 * side - 0.30 * twist, 0.58 * counter - 0.45 * twist);
         let c = Carriage { hips, turn, upper: Upper::standing(&self.style, breath), w: 0.0, bend, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
         let g = &mut now.body;
         self.one.carry(&c, g);
@@ -287,10 +339,12 @@ impl Downhill {
         let egg = Vec3::new(-0.10 * s, -0.12, 0.44);
         let reach = Vec3::new(0.12 * s, -0.24, 0.45);
         let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w);
+        let wild = self.soars.moment().hands[usize::from(s * self.soars.high < 0.0)];
+        let goal = goal.lerp(Vec3::new(wild.x * s, wild.y, wild.z), self.soars.big);
         // Arms are loose: a push from below sinks them, and they swing back.
         let goal = goal - Vec3::Y * (0.05 * (ride.load - 1.0).clamp(-1.0, 1.5));
         let [at, speed] = &mut self.hands[k];
-        let q = 13.0;
+        let q = 13.0 + 11.0 * self.soars.big;
         *speed = (*speed + (goal - *at) * (q * q * dt)) / (1.0 + q * dt).powi(2);
         *at += *speed * dt;
         let mut top = shoulder + heading * *at * size;
