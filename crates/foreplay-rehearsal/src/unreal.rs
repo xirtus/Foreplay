@@ -65,6 +65,8 @@ struct Export {
 
 struct Package<'a> {
     b: &'a [u8],
+    /// Unreal 4's count of file versions.
+    four: i32,
     /// Unreal 5's count of file versions; 0 for version 4.
     five: i32,
     names: Vec<String>,
@@ -182,7 +184,7 @@ impl<'a> Package<'a> {
             let class = if class < 0 { known.get(class.unsigned_abs() as usize - 1).cloned().unwrap_or_default() } else { String::new() };
             out.push(Export { class, at });
         }
-        Ok(Self { b, five, names, exports: out })
+        Ok(Self { b, four, five, names, exports: out })
     }
 
     fn name(&self, r: &mut Bytes) -> Res<String> {
@@ -238,13 +240,14 @@ impl<'a> Package<'a> {
                 r.u8()?;
             }
             "ByteProperty" | "EnumProperty" | "ArrayProperty" | "SetProperty" | "OptionalProperty" => of = self.name(r)?,
-            "MapProperty" => {
+            "MapProperty" if self.four >= 500 => {
                 of = self.name(r)?;
                 self.name(r)?;
             }
             _ => {}
         }
-        if r.u8()? != 0 {
+        // From 4.12 on a property may carry a mark of its own.
+        if self.four >= 503 && r.u8()? != 0 {
             r.take(16)?;
         }
         if self.five >= 1011 && r.u8()? & 2 != 0 {

@@ -9,7 +9,7 @@ use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::wing::{Clay, Held, settle};
-use bevy_math::{Vec2, Vec3, vec2, vec3};
+use bevy_math::{FloatExt, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 use std::cell::Cell;
 use std::f32::consts::PI;
@@ -18,11 +18,11 @@ type Line = [[f32; 2]];
 
 const BACK: &Line = &[
     [0.0, 0.0002],
-    [0.0008, 0.0050],
-    [0.0035, 0.0102],
-    [0.010, 0.0168],
-    [0.035, 0.030],
-    [0.075, 0.041],
+    [0.0008, 0.0052],
+    [0.0035, 0.0104],
+    [0.010, 0.0162],
+    [0.035, 0.0278],
+    [0.075, 0.0400],
     [0.13, 0.049],
     [0.20, 0.054],
     [0.29, 0.058],
@@ -38,11 +38,11 @@ const BACK: &Line = &[
 ];
 const BELLY: &Line = &[
     [0.0, -0.0002],
-    [0.0008, -0.0036],
-    [0.0040, -0.0078],
-    [0.014, -0.0140],
-    [0.040, -0.025],
-    [0.08, -0.034],
+    [0.0008, -0.0038],
+    [0.0040, -0.0074],
+    [0.014, -0.0120],
+    [0.040, -0.0205],
+    [0.08, -0.0310],
     [0.13, -0.041],
     [0.20, -0.047],
     [0.32, -0.050],
@@ -58,11 +58,11 @@ const BELLY: &Line = &[
 ];
 const WIDE: &Line = &[
     [0.0, 0.0002],
-    [0.0008, 0.0068],
-    [0.0030, 0.0125],
-    [0.008, 0.0195],
-    [0.025, 0.034],
-    [0.055, 0.047],
+    [0.0008, 0.0085],
+    [0.0030, 0.0158],
+    [0.008, 0.0242],
+    [0.025, 0.0385],
+    [0.055, 0.0490],
     [0.09, 0.053],
     [0.14, 0.055],
     [0.22, 0.054],
@@ -79,10 +79,10 @@ const WIDE: &Line = &[
 
 /// Saddles over the back: middle, half the width, how far down they reach.
 const SADDLES: [[f32; 3]; 19] = [
-    [0.063, 0.0022, 0.24],
+    [0.070, 0.0036, 0.30],
     [0.099, 0.0034, 0.34],
     [0.082, 0.0060, 0.42],
-    [0.116, 0.0110, 0.60],
+    [0.116, 0.0135, 0.62],
     [0.147, 0.0050, 0.34],
     [0.176, 0.0110, 0.58],
     [0.212, 0.0070, 0.46],
@@ -100,7 +100,10 @@ const SADDLES: [[f32; 3]; 19] = [
     [0.812, 0.0105, 0.80],
 ];
 /// Spots on the flank and the tail: place, how far down, size.
-const SPOTS: [[f32; 3]; 21] = [
+const SPOTS: [[f32; 3]; 24] = [
+    [0.090, 0.10, 0.0026],
+    [0.133, 0.47, 0.0036],
+    [0.131, 0.18, 0.0028],
     [0.145, 0.60, 0.0050],
     [0.196, 0.66, 0.0050],
     [0.232, 0.72, 0.0070],
@@ -124,8 +127,10 @@ const SPOTS: [[f32; 3]; 21] = [
     [0.968, 0.50, 0.0060],
 ];
 
-pub const LOOK: Vec2 = vec2(0.060, 0.0085);
+pub const LOOK: Vec2 = vec2(0.060, 0.0075);
 pub const BALL: f32 = 0.0088;
+/// Half the length of its opening, and how far that goes up and down.
+const OPEN: Vec3 = vec3(0.0074, 0.0030, 0.0046);
 
 fn mix(p: f32) -> f32 {
     noise(vec2(p * 311.0, 4.0))
@@ -133,26 +138,35 @@ fn mix(p: f32) -> f32 {
 
 /// Darkness of the pattern: saddles with pale hearts, and spots.
 fn pattern(x: f32, d: f32, side: f32) -> f32 {
-    let q = vec2(x * 90.0, d * 7.0 + side * 3.0);
-    let warp = 0.0032 * noise(q) + 0.0014 * noise(q * 2.9);
+    let deep = along(BACK, x) - along(BELLY, x);
+    let q = vec2(x * 62.0, d * deep * 62.0);
+    // Its two sides differ, but meet along the back.
+    let apart = side * smooth(0.02, 0.30, d);
+    let q = q + vec2(0.0, 3.0 * apart);
+    let head = smooth(0.150, 0.100, x);
+    let warp = 0.0030 * noise(q) + (0.0012 + 0.0002 * head) * noise(q * 2.7 + 8.0);
     let mut dark: f32 = 0.0;
     for [at, half, low] in SADDLES {
-        let own = mix(at + 0.01 * side);
-        let at = at + 0.004 * side * own;
+        let own = mix(at).lerp(mix(at + 0.01 * side), apart.abs());
+        let at = at + 0.004 * apart * own;
         let low = low * (1.0 + 0.10 * own);
-        // Narrow at the waist, a blot at its lower end.
-        let half = half * (0.80 + 0.32 * smooth(0.45, 0.85, d / low) - 0.10 * smooth(0.0, 0.3, d));
-        let e = (x - at + warp).abs() - half;
-        let e = e.max((d - low) * 0.045 + warp);
-        let on = smooth(0.0022, -0.0022, e);
-        let heart = smooth(-0.35 * half, -0.95 * half, e) * smooth(0.008, 0.014, half);
-        dark = dark.max(on * (1.0 - 0.42 * heart));
+        // Narrow at the waist, a blot at its lower end, and round there.
+        let half = half * (0.84 + 0.26 * smooth(0.45, 0.80, d / low) - 0.10 * smooth(0.0, 0.3, d));
+        // On the head they are bent, each its own way.
+        let sway = (d / low * 3.4 + 5.0 * mix(at + 0.3)).sin();
+        let lean = 0.0035 * own * (d / low) + 0.0066 * head * sway;
+        let r = 0.85 * half;
+        let e = vec2((x - at - lean).abs() - half + r, (d - low) * deep + r);
+        let e = e.max(Vec2::ZERO).length() + e.max_element().min(0.0) - r + warp;
+        let on = smooth(0.0016, -0.0018, e);
+        let heart = smooth(-0.30 * half, -0.90 * half, e) * smooth(0.005, 0.011, half);
+        dark = dark.max(on * (1.0 - 0.46 * heart));
     }
     for [at, down, r] in SPOTS {
         let at = at + 0.006 * side * mix(at * 1.7);
-        let deep = along(BACK, x) - along(BELLY, x);
-        let e = vec2(x - at + warp, (d - down) * deep * 1.15).length() - r;
-        dark = dark.max(0.95 * smooth(0.0022, -0.0022, e));
+        let e = vec2(x - at + warp, (d - down) * deep * 1.15 + 0.6 * warp).length() - r;
+        let heart = smooth(-0.3 * r, -0.9 * r, e) * smooth(0.005, 0.008, r);
+        dark = dark.max(0.95 * smooth(0.0016, -0.0018, e) * (1.0 - 0.38 * heart));
     }
     dark
 }
@@ -160,17 +174,18 @@ fn pattern(x: f32, d: f32, side: f32) -> f32 {
 /// Colour of the hide, `d` from the back 0 to the belly 1.
 fn hide(x: f32, d: f32, side: f32) -> Vec3 {
     let p = vec2(x * 60.0, d * 5.0 + 9.0 * side);
-    let grey = vec3(0.190, 0.166, 0.128) * (1.0 + 0.14 * noise(p) + 0.08 * noise(p * 4.0));
-    let silver = vec3(0.350, 0.322, 0.268);
-    let white = vec3(0.70, 0.68, 0.63);
-    let pale = d + 0.05 * noise(p * 1.4 + 4.0);
+    let grey = vec3(0.165, 0.158, 0.146) * (1.0 + 0.16 * noise(p) + 0.10 * noise(p * 4.0));
+    let silver = vec3(0.350, 0.338, 0.312);
+    let white = vec3(0.70, 0.69, 0.66);
+    let pale = d + 0.05 * noise(p * 1.4 + 4.0) - 0.07 * smooth(0.11, 0.05, x);
+    // The top of the snout is as dark as the back.
     let c = grey
-        .lerp(silver, smooth(0.30, 0.66, pale))
-        .lerp(white, smooth(0.66, 0.84, pale));
-    let ink = vec3(0.046, 0.037, 0.029);
+        .lerp(silver, smooth(0.30, 0.66, pale) * smooth(0.02, 0.10, x))
+        .lerp(white, smooth(0.68, 0.84, pale));
+    let ink = vec3(0.052, 0.045, 0.039);
     c.lerp(
         ink,
-        0.86 * pattern(x, d, side) * smooth(0.050, 0.068, x) * smooth(0.92, 0.80, d),
+        0.93 * pattern(x, d, side) * smooth(0.046, 0.066, x) * smooth(0.92, 0.80, d),
     )
 }
 
@@ -187,7 +202,7 @@ fn cleft(y: f32) -> f32 {
 
 /// How far the mouth runs back at a share of the width of the head.
 fn bow(out: f32) -> f32 {
-    0.026 * out.powf(1.8)
+    0.036 * out.min(0.76).powf(1.8)
 }
 
 /// The rows of corners from snout to tail: closer at the head, and closest
@@ -255,46 +270,69 @@ pub fn flank(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
                 - 0.0016 * (-((e - 0.0007) / 0.0007).powi(2)).exp());
         colour = colour.lerp(
             vec3(0.050, 0.030, 0.026),
-            0.55 * there * (-((e - 0.0007) / 0.0007).powi(2)).exp(),
+            0.45 * there * (-((e - 0.0007) / 0.0006).powi(2)).exp(),
         );
     }
     let q = vec2(x, y);
-    // The eye: long, with a fold under it, and the small hole behind.
-    let e = (q - LOOK) / vec2(1.0, 0.62);
-    let r = e.length();
-    lift += 0.0016 * (-((r - 0.0105) / 0.0028).powi(2)).exp();
-    lift -= 0.0075 * smooth(0.0086, 0.0066, r);
-    lift -= 0.0006 * (-((r - 0.0150) / 0.0014).powi(2)).exp() * smooth(0.0, -0.004, q.y - LOOK.y);
-    colour = colour.lerp(vec3(0.055, 0.047, 0.038), 0.8 * smooth(0.0105, 0.0085, r));
-    let hole = (q - LOOK - vec2(0.0195, 0.0005)).length();
-    lift -= 0.0030 * smooth(0.0022, 0.0010, hole);
-    colour = colour.lerp(Vec3::splat(0.02), smooth(0.0022, 0.0012, hole));
+    // The eye: a long opening, flat above and round below, under a shelf of a
+    // brow with a crease over it. Below lies the pocket of its lower lid, and
+    // a shallow furrow runs back to the slit of the spiracle.
+    let e = q - LOOK;
+    let high = if e.y > 0.0 { OPEN.y } else { OPEN.z };
+    let r = vec2(e.x / OPEN.x, e.y / high).length();
+    let (above, below) = (smooth(-0.001, 0.003, e.y), smooth(0.001, -0.003, e.y));
+    lift += 0.0012 * above * smooth(0.98, 1.10, r) * smooth(2.7, 1.3, r);
+    let crease = e.y - 0.0092 + 26.0 * e.x * e.x;
+    lift -= 0.0005 * (-(crease / 0.0007).powi(2)).exp() * smooth(0.0085, 0.0045, e.x.abs());
+    let pocket = (-((r - 1.62) / 0.30).powi(2)).exp() * below;
+    lift += 0.0004 * below * (-((r - 1.14) / 0.12).powi(2)).exp() - 0.0011 * pocket;
+    let back = e.y + 0.0012 + 0.10 * (e.x - 0.010);
+    let furrow = (-(back / 0.0016).powi(2)).exp()
+        * smooth(0.0075, 0.0105, e.x)
+        * smooth(0.0215, 0.0150, e.x);
+    lift -= 0.0006 * furrow;
+    let hole = vec2((e.x - 0.0205) / 0.0021, (back - 0.0002) / 0.0008).length();
+    lift -= 0.0030 * smooth(1.2, 0.5, hole);
+    lift -= 0.0085 * smooth(1.02, 0.90, r);
+    let dusk = vec3(0.062, 0.057, 0.050);
+    colour = colour.lerp(dusk, (0.70 * pocket).max(0.45 * furrow));
+    colour = colour.lerp(vec3(0.036, 0.032, 0.028), 0.75 * smooth(1.10, 1.02, r));
+    colour = colour.lerp(Vec3::splat(0.02), smooth(1.15, 0.7, hole));
     // Underneath: nostrils with a flap, and the mouth, a bow.
     if f < 0.0 {
         let m = LIP + bow(round);
         let e = x - m;
-        let there = smooth(0.93, 0.80, round) * smooth(0.10, 0.06, x);
+        let there = smooth(0.69, 0.57, round) * smooth(0.10, 0.06, x);
         lift -= 0.0045 * there * (-(e / 0.0014).powi(2)).exp();
         lift += 0.0010 * there * (-((e - 0.0050) / 0.0030).powi(2)).exp();
         colour = colour.lerp(
             vec3(0.10, 0.045, 0.040),
             0.85 * there * (-(e / 0.0013).powi(2)).exp(),
         );
-        let n = vec2(x - 0.027, z - 0.021);
-        lift -= 0.0035 * smooth(0.0042, 0.0022, n.length());
-        lift += 0.0016 * smooth(0.0030, 0.0012, (n - vec2(0.0024, -0.0012)).length());
-        colour = colour.lerp(Vec3::splat(0.03), 0.8 * smooth(0.0040, 0.0022, n.length()));
+        // The nostril is a slit aslant, and from its inner end a pale lobe
+        // hangs over it towards the mouth.
+        let n = Vec2::from_angle(-0.7).rotate(vec2(x - 0.0275, z - 0.0190));
+        let slit = vec2(n.x / 0.0014, n.y / 0.0042).length();
+        lift -= 0.0030 * smooth(1.2, 0.5, slit);
+        colour = colour.lerp(Vec3::splat(0.03), 0.8 * smooth(1.2, 0.6, slit));
+        let lobe = vec2((n.x - 0.0030) / 0.0026, (n.y + 0.0004) / 0.0040).length();
+        lift += 0.0022 * smooth(1.2, 0.2, lobe);
     }
-    // Pores round the snout: fine dark dots, no two rows alike.
-    let around = vec2(x, (a - 0.5) * 0.11) * 420.0;
+    // Pores under the snout and the eye: fine dark dots, strewn.
+    let around = vec2(x, (a - 0.5) * 0.11) * 460.0;
     let cell = around.floor();
-    let jump = vec2(noise(cell * 5.3 + 1.7), noise(cell * 2.9 + 4.0 + side));
-    let pore = (around - cell - 0.5 + 0.30 * jump).length();
-    let some = noise(cell * 1.7 + side) > 0.05 + 0.6 * smooth(0.05, 0.10, x);
-    if some && x < 0.10 {
-        let on = smooth(0.24, 0.12, pore) * smooth(0.10, 0.06, x);
-        lift -= 0.00022 * on;
-        colour *= 1.0 - 0.45 * on;
+    let jump = vec2(
+        mix(cell.x * 1.37 + cell.y * 7.1),
+        mix(cell.x * 5.3 - cell.y * 2.9 + side),
+    );
+    let pore = (around - cell - 0.5 + 0.38 * jump).length();
+    if x < 0.09 && mix(cell.x * 3.1 + cell.y * 4.7) > 0.1 {
+        let on = smooth(0.17, 0.08, pore)
+            * smooth(0.09, 0.05, x)
+            * smooth(0.012, 0.0, y)
+            * smooth(1.6, 2.0, r);
+        lift -= 0.00012 * on;
+        colour *= 1.0 - 0.40 * on;
     }
     // The line along its side.
     let line = d - 0.40 - 0.05 * smooth(0.3, 0.0, x);
@@ -356,6 +394,18 @@ impl Blade<'_> {
         (self.put)(q + vec2(fray, 0.0)) + self.out * side * (t + ray * smooth(1.0, 0.8, u))
     }
 
+    /// The colour of that place. Fins that lie flat are pale underneath.
+    #[must_use]
+    pub fn hue(&self, side: f32, u: f32, v: f32) -> Vec3 {
+        let q = self.drawn(u, v);
+        let c = (self.tint)(q, u);
+        if side < 0.0 && self.out.y > 0.5 {
+            let edge = smooth(0.80, 1.0, u.max(v)) + 0.15 * noise(q * 60.0);
+            return vec3(0.62, 0.61, 0.58).lerp(c, 0.12 + 0.5 * edge.clamp(0.0, 1.0));
+        }
+        c
+    }
+
     #[must_use]
     pub fn drawn(&self, u: f32, v: f32) -> Vec2 {
         curve(self.lead, v).lerp(curve(self.trail, v), u)
@@ -367,15 +417,15 @@ pub fn fins(mut put: impl FnMut(Option<f32>, &Blade)) {
     let hinge = Cell::new(None);
     let flat = |q: Vec2| vec3(q.x, q.y, 0.0);
     let dusk = |q: Vec2, u: f32| {
-        let c = vec3(0.250, 0.220, 0.172).lerp(
-            vec3(0.105, 0.092, 0.076),
+        let c = vec3(0.225, 0.213, 0.192).lerp(
+            vec3(0.090, 0.082, 0.073),
             0.75 * pattern(q.x - 0.5 * (q.y - 0.055).max(0.0), 0.1, 0.0),
         );
-        c.lerp(vec3(0.115, 0.100, 0.085), 0.6 * smooth(0.75, 1.0, u))
+        c.lerp(vec3(0.105, 0.098, 0.088), 0.6 * smooth(0.75, 1.0, u))
             * (1.0 + 0.10 * noise(q * 120.0))
     };
     let light = |q: Vec2, u: f32| {
-        vec3(0.40, 0.375, 0.32).lerp(vec3(0.17, 0.15, 0.125), 0.7 * smooth(0.6, 1.0, u))
+        vec3(0.40, 0.385, 0.355).lerp(vec3(0.17, 0.15, 0.125), 0.7 * smooth(0.6, 1.0, u))
             * (1.0 + 0.12 * noise(q * 90.0))
     };
     let mut add = |lead: &Line,
@@ -508,8 +558,8 @@ pub fn fins(mut put: impl FnMut(Option<f32>, &Blade)) {
         let up = vec3(0.0, 0.92, 0.38 * side).normalize();
         let top = |q: Vec2, u: f32| {
             let spot = smooth(0.30, 0.55, noise(q * 70.0 + 3.0));
-            let c = vec3(0.250, 0.220, 0.172).lerp(vec3(0.085, 0.075, 0.063), 0.65 * spot);
-            c.lerp(vec3(0.13, 0.112, 0.095), 0.6 * smooth(0.7, 1.0, u))
+            let c = vec3(0.225, 0.213, 0.192).lerp(vec3(0.110, 0.102, 0.090), 0.45 * spot);
+            c.lerp(vec3(0.125, 0.115, 0.102), 0.6 * smooth(0.7, 1.0, u))
                 .lerp(vec3(0.42, 0.40, 0.35), 0.25 * smooth(0.10, 0.0, q.y))
         };
         add(
@@ -578,7 +628,7 @@ pub fn eyes() -> [Vec3; 2] {
                 near = ((p.y - LOOK.y).abs(), vec3(LOOK.x, p.y, z * side));
             }
         }
-        near.1 - Vec3::Z * side * (BALL - 0.0008)
+        near.1 - Vec3::Z * side * (BALL - 0.0014)
     })
 }
 
@@ -659,7 +709,7 @@ pub fn grow() -> Body {
             let grid: Vec<(Vec3, Vec3)> = (0..(nu + 1) * (nv + 1))
                 .map(|k| {
                     let (u, v) = spot(k);
-                    (set(fin.at(side, u, v)), (fin.tint)(fin.drawn(u, v), u))
+                    (set(fin.at(side, u, v)), fin.hue(side, u, v))
                 })
                 .collect();
             let out = (set(fin.out * side) - start).normalize();
