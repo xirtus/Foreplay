@@ -319,10 +319,6 @@ impl Look {
                 ],
             ),
             line(
-                2.4,
-                &[[0.0, 6.0, 72.0], [0.0, 16.0, 88.0], [0.0, 34.0, 100.0]],
-            ),
-            line(
                 4.4,
                 &[
                     [10.0, 6.0, 78.0],
@@ -444,6 +440,8 @@ fn sheet(d: &Dials) -> Sheet {
         };
     }
     s.rump = put(s.rump);
+    // The shortest necks reach the ground only with the shoulders let down.
+    s.bow += 1.5 * (-g("neck.long") - 0.5).max(0.0);
     // Lean below the elbow and the knee. Short hair hides no seam, so the
     // thighs and shoulders run into the body more softly.
     let stout = |p: [f32; 3]| thick * (0.80 + 0.20 * smooth(0.22, 0.50, p[1]));
@@ -720,7 +718,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
                 7.0,
                 6.0,
                 1.0,
-                5.0,
+                12.0,
             ),
             (
                 Side(HEAD),
