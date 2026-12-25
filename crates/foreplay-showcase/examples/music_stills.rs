@@ -145,9 +145,54 @@ impl Press {
     }
 }
 
+/// Reads from the skin what the hands would really sound, and holds it
+/// against the notes.
+fn hear(person: &foreplay_people::Person, player: &mut Musician, tune: &foreplay_motion::music::Score) {
+    let (mut wrong, mut dull, mut extra, mut far) = (0, 0, 0, 0.0f32);
+    for n in &tune.notes {
+        // The string is let go at the note.
+        player.play(n.at);
+        let skin = person.pose(&player.pose()).unwrap();
+        let place = player.now().guitar;
+        let string = player.now().strings.iter().zip(Guitar::OPEN).position(|(s, open)| s.is_some_and(|s| s.0 < 0.002 && open + s.2 == n.key));
+        if let (Some((at, turn)), Some(s)) = (place, string) {
+            let off = |p: &[f32; 3]| {
+                let q = turn.inverse() * (Vec3::from(*p) - at);
+                if (0.05..0.22).contains(&q.x) { Vec3::new(0.0, q.y - Guitar::string(s, q.x), q.z).length() } else { f32::MAX }
+            };
+            far = far.max(skin.iter().map(off).fold(f32::MAX, f32::min));
+        }
+        // And while it sounds.
+        player.play(n.at + (0.4 * n.long).min(0.06));
+        let skin = person.pose(&player.pose()).unwrap();
+        let held = player.hears(person, &skin);
+        let ok = if place.is_some() {
+            let Some(s) = string else { println!("{:.2} key {}: no string", n.at, n.key); wrong += 1; continue };
+            dull += usize::from(held.damped[s]);
+            if held.damped[s] {
+                println!("{:.2} key {}: string {} is touched, {held:?}", n.at, n.key, s + 1);
+            }
+            Guitar::OPEN[s] + held.frets[s] == n.key
+        } else {
+            let t = n.at + (0.4 * n.long).min(0.06);
+            for k in held.keys.iter().filter(|k| !tune.notes.iter().any(|m| m.key == **k && m.at < t + 0.08 && m.end() > t - 0.12)) {
+                extra += 1;
+                println!("{:.2} key {k} goes down by mistake beside {}", n.at, n.key);
+            }
+            held.keys.contains(&n.key)
+        };
+        if !ok {
+            wrong += 1;
+            println!("{:.2} key {} {string:?}: {held:?}", n.at, n.key);
+        }
+    }
+    println!("{} notes: {wrong} wrong, {dull} dull, {extra} too many; plucking finger at most {:.1} mm from its string", tune.notes.len(), 1000.0 * far);
+}
+
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
     let notes = args.iter().position(|a| a == "--notes").map(|i| args.drain(i..=i + 1).nth(1).expect("a file"));
+    let heard = args.iter().position(|a| a == "--heard").map(|i| args.remove(i)).is_some();
     let arg = |i: usize, or: &str| args.get(i).cloned().unwrap_or(or.into());
     let num = |i: usize, or: f32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let (skill, tune) = match arg(3, "piano").as_str() {
@@ -174,6 +219,9 @@ fn main() {
     let clock = std::time::Instant::now();
     let mut one = GamePerson::named_in(&arg(2, "Selene"), 60_000, |o| *o = o.base_body()).expect("nobody of that name");
     let mut player = Musician::new(&one.person, skill, &tune).expect("hands");
+    if heard {
+        return hear(&one.person, &mut player, &tune);
+    }
     let man = one.person.recipe.sex > 0.5;
     let dye = |c: [f32; 3]| Some(c);
     let (set, shoes) = match skill {

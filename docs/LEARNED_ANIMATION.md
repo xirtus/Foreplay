@@ -325,7 +325,8 @@ cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 
 ### Making music (`music/`, `foreplay_people::Musician`)
 
 `music::Musician` plays the piano, a classical guitar or the drums from notes, and nothing but notes:
-a `Score` comes from a MIDI file (`Score::from_midi`), or from code (`tunes` has three). Every note is
+a `Score` comes from a MIDI file (`Score::from_midi`), or from code (`tunes` has three, and a waltz for all
+three players). Every note is
 given to a finger, string and fret, or stick before the piece starts, by looking for the easiest way
 through all of it, as somebody who practises does. Then the hands go where that asks at that very
 moment, so what is seen is what is heard. The same `Score` goes to whatever makes the sound
@@ -346,6 +347,13 @@ order.
 On real people use `foreplay_people::Musician`: it measures their own joints and fingertips. `face`
 goes with the music. The instruments are in `foreplay-showcase` (`play/instruments.rs`): keys, pedals,
 strings, sticks and cymbals move as `Played` says.
+
+**In the game** (`foreplay-showcase`, `play/band.rs`): piano, guitar and drums play `tunes::plaza_waltz`
+on the town plaza, with a free floor in front of them. The `Trio` is the one source: the hands follow
+its notes, the recordings in `assets/band` were made from the same notes (`IslandSoundscape::set_band`
+plays each from its own instrument), and its beat goes to the dancers through `Stands::music`. To look:
+`suprasurfer_island --play --spawn band`. Film-quality instruments become light enough for a game with
+`play/jointed.rs`, which keeps what moves.
 
 ```
 cargo test --release -p foreplay-motion --lib music -- --nocapture
@@ -603,8 +611,8 @@ It answers `Stay`, `Finish` or `Begin(kind)`; the kind's own part does the rest.
 
 In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, and dancing. Set
 `Stands::music` (a free floor and its radius, `beat::Beat` in game time, `dance::Style`) and two who want
-company come and dance on the next bar; clear it and they finish, bow and part. Nobody plays music in the
-town yet, so nobody dances there yet. The player still changes kind by the game's own modes.
+company come and dance on the next bar; clear it and they finish, bow and part. The band on
+the plaza sets it while it plays. The player still changes kind by the game's own modes.
 
 ### Measured on a Genny person
 

@@ -66,23 +66,37 @@ impl Guitar {
         (2.0 * u3 - 3.0 * u2 + 1.0) * a[1] + (u3 - 2.0 * u2 + u) * m0 + (3.0 * u2 - 2.0 * u3) * b[1] + (u3 - u2) * m1
     }
 
+    /// Where the pad of a finger goes. Fingers stand upright on the strings,
+    /// with the pad on the palm's side of them: the middle of the fingertip
+    /// is on the string then, and clear of the ones beside it.
     pub(crate) fn spot(s: usize, fret: u8) -> Vec3 {
         let (wire, before) = (Self::fret(fret), Self::fret(fret - 1));
         let x = wire + (0.42 * (before - wire)).min(0.010);
-        Vec3::new(x, Self::string(s, x), -0.0028)
+        Vec3::new(x, Self::string(s, x) - PW, -0.0028)
     }
 }
+
+/// From the middle of an upright fingertip to its pad.
+const PW: f32 = 0.0042;
 
 /// The fretting hand at ease over the strings, thumb first.
 const LEFT: [Bend; 5] = [
     [0.75, 0.25, 0.05, 0.05],
-    [0.16, 0.75, 1.10, 0.50],
-    [0.05, 0.75, 1.10, 0.50],
-    [-0.08, 0.75, 1.10, 0.50],
-    [-0.22, 0.70, 1.00, 0.45],
+    [0.16, 0.69, 1.14, 0.57],
+    [0.05, 0.69, 1.14, 0.57],
+    [-0.08, 0.69, 1.14, 0.57],
+    [-0.22, 0.64, 1.04, 0.52],
 ];
 /// The first finger laid flat over several strings.
-const BARRE: Bend = [0.10, 0.75, 0.12, 0.05];
+const BARRE: Bend = [-0.0181, 0.7125, 0.0315, 0.0094];
+/// The more strings, the flatter.
+fn lying(string: usize) -> Bend {
+    let mut b = BARRE;
+    b[1] -= 0.017 * (string as f32 - 2.0);
+    b
+}
+/// The others meanwhile, off the strings.
+const AWAY: Bend = [0.0, 0.3518, 0.20, 0.05];
 /// The plucking hand.
 const RIGHT: [Bend; 5] = [
     [0.30, 0.0, 0.05, 0.10],
@@ -100,6 +114,8 @@ struct Press {
     fret: u8,
     barre: bool,
     spot: Vec3,
+    /// It has to be off the string after this.
+    lifts: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -112,10 +128,14 @@ struct Pluck {
 #[derive(Clone, Copy, Debug)]
 struct Stop {
     at: f32,
+    /// The note before, which has to have sounded.
+    before: f32,
     free: f32,
     wrist: Vec3,
     /// What the thumb is against.
     behind: f32,
+    /// How much it has to say in where the hand goes.
+    thumb: f32,
 }
 
 /// A note with its place.
@@ -127,6 +147,8 @@ pub(crate) struct Placed {
     /// 1 to 4; 0 is an open string.
     pub(crate) finger: usize,
     pub(crate) barre: bool,
+    /// A finger that lies across does so as far as this string.
+    pub(crate) across: usize,
 }
 
 /// Both hands of somebody who plays a piece.
@@ -142,9 +164,14 @@ pub(crate) struct Frets {
 
 /// The way palm and fingers of each hand lie to the strings: along the
 /// fingers, out of the back of the hand.
-const LEFT_LIES: [Vec3; 2] = [Vec3::new(-0.10, 0.80, 0.55), Vec3::new(0.0, -0.55, 0.80)];
+const LEFT_LIES: [Vec3; 2] = [Vec3::new(0.0321, 0.80, 0.5547), Vec3::new(0.1118, -0.555, 0.80)];
+/// How much a finger lying across has to say in where the hand goes: more
+/// than the others, because only one place of the hand lets it lie.
+const LYING: f32 = 2.0;
 /// How much the thumb of the fretting hand has to say in where it goes.
 const THUMB: f32 = 0.3;
+/// And when a finger lies across.
+const THUMB_LOW: f32 = 0.0;
 const RIGHT_LIES: [Vec3; 2] = [Vec3::new(0.34, -0.92, -0.14), Vec3::new(-0.10, -0.14, 1.0)];
 
 /// The string of each finger of the plucking hand.
@@ -161,8 +188,12 @@ fn choose(chords: &[Vec<Note>]) -> Vec<Vec<Placed>> {
         /// String, fret and end for each finger; the first may lie across.
         last: [Option<(usize, u8, f32)>; 5],
         rings: [f32; 6],
+        /// The first finger lies flat, as far as this string.
+        flat: Option<usize>,
+        /// The highest string that sounded open since it is where it is.
+        open: usize,
     }
-    let start = State { cost: 0.0, from: 0, placed: vec![], hand: 1, at: -10.0, last: [None; 5], rings: [0.0; 6] };
+    let start = State { cost: 0.0, from: 0, placed: vec![], hand: 1, at: -10.0, last: [None; 5], rings: [0.0; 6], flat: None, open: 9 };
     let mut steps = vec![vec![start]];
     for chord in chords {
         let at = chord[0].at;
@@ -202,13 +233,13 @@ fn choose(chords: &[Vec<Note>]) -> Vec<Vec<Placed>> {
                         continue;
                     }
                     let mut placed: Vec<Placed> =
-                        way.iter().zip(chord).map(|(w, n)| Placed { note: *n, string: w.0, fret: w.1, finger: 0, barre: false }).collect();
-                    let mut cost = 0.45 * hurry * f32::from(hand.abs_diff(s.hand)) + if barre { 1.2 } else { 0.0 };
+                        way.iter().zip(chord).map(|(w, n)| Placed { note: *n, string: w.0, fret: w.1, finger: 0, barre: false, across: w.0 }).collect();
+                    let mut cost = 0.6 * hurry * f32::from(hand.abs_diff(s.hand)) + if barre { 0.3 } else { 0.0 };
                     let mut finger = 0;
                     let mut works = true;
                     for i in &down {
                         let fret = way[*i].1;
-                        cost += 0.25 + 0.03 * f32::from(fret);
+                        cost += 0.35 + 0.06 * f32::from(fret);
                         if barre && fret == hand {
                             finger = 1;
                             (placed[*i].finger, placed[*i].barre) = (1, true);
@@ -223,6 +254,8 @@ fn choose(chords: &[Vec<Note>]) -> Vec<Vec<Placed>> {
                             cost += 1.5;
                         }
                         cost += 0.8 * (finger - natural.min(4)) as f32 + [0.0, 0.0, 0.0, 0.1, 0.3][finger];
+                        // The little one is short.
+                        cost += if finger == 4 { 0.4 * way[*i].0 as f32 } else { 0.0 };
                         placed[*i].finger = finger;
                     }
                     if !works {
@@ -230,16 +263,33 @@ fn choose(chords: &[Vec<Note>]) -> Vec<Vec<Placed>> {
                     }
                     let mut last = s.last;
                     let mut rings = s.rings;
-                    for p in &placed {
+                    let (mut flat, mut open) = (s.flat, s.open);
+                    for p in &mut placed {
                         // A note that still sounds on that string is cut off.
                         if rings[p.string] > at + 0.03 {
-                            cost += 1.2;
+                            cost += 2.5;
                         }
                         rings[p.string] = p.note.end();
                         if p.finger == 0 {
+                            open = open.min(p.string);
+                            // Not under a finger that lies across.
+                            let held = s.last[1].is_some_and(|l| l.2 > at + 0.03);
+                            if flat.is_some_and(|f| p.string <= f) {
+                                cost += if held { 5.0 } else if s.last[1].is_some_and(|l| l.2 > at - 0.12) { 1.5 } else { 0.0 };
+                                flat = None;
+                            }
                             continue;
                         }
                         if let Some((string, fret, end)) = s.last[p.finger] {
+                            let stays = p.finger == 1 && fret == p.fret && end > at - 0.5 && (string == p.string || string.max(p.string) < open);
+                            if stays && !p.barre && (flat.is_some() || string != p.string) {
+                                // It lies down over both, and has from the start.
+                                cost += if flat.is_none_or(|f| p.string > f) { 0.2 } else { 0.0 };
+                                p.barre = true;
+                            }
+                            if p.finger == 1 && !stays {
+                                (flat, open) = (None, 9);
+                            }
                             let same = fret == p.fret && (string == p.string || p.barre);
                             if same {
                                 cost -= 0.4;
@@ -249,13 +299,18 @@ fn choose(chords: &[Vec<Note>]) -> Vec<Vec<Placed>> {
                                 cost += 0.5 * hurry;
                             }
                         }
-                        last[p.finger] = Some((p.string, p.fret, p.note.end()));
+                        if p.barre {
+                            flat = Some(flat.unwrap_or(0).max(p.string).max(s.last[1].filter(|l| l.1 == p.fret).map_or(0, |l| l.0)));
+                        }
+                        // Lying across it holds the longest of its notes.
+                        let longer = last[p.finger].filter(|l| p.barre && l.1 == p.fret).map_or(0.0, |l| l.2);
+                        last[p.finger] = Some((p.string, p.fret, p.note.end().max(longer)));
                     }
                     // Fingers that stay down hold the hand where it is.
                     if hand != s.hand && s.last.iter().enumerate().any(|(f, l)| last[f] == *l && l.is_some_and(|l| l.2 > at + 0.03)) {
                         cost += 2.0;
                     }
-                    next.push(State { cost: s.cost + cost, from, placed, hand, at, last, rings });
+                    next.push(State { cost: s.cost + cost, from, placed, hand, at, last, rings, flat, open });
                 }
             }
         }
@@ -265,7 +320,10 @@ fn choose(chords: &[Vec<Note>]) -> Vec<Vec<Placed>> {
             next = was.into_iter().enumerate().map(|(from, s)| State { from, placed: vec![], ..s }).collect();
         }
         next.sort_by(|a, b| a.cost.total_cmp(&b.cost));
-        next.truncate(48);
+        // Of hands that lie the same only the easiest way there.
+        let mut seen = std::collections::HashSet::new();
+        next.retain(|s| seen.insert((s.hand, s.flat, s.open, s.last.map(|l| l.filter(|l| l.2 > at + 0.03).map(|l| (l.0, l.1))), s.rings.map(|r| r > at + 0.03))));
+        next.truncate(160);
         steps.push(next);
     }
     let (mut out, mut k) = (vec![], 0);
@@ -274,7 +332,39 @@ fn choose(chords: &[Vec<Note>]) -> Vec<Vec<Placed>> {
         k = s[k].from;
     }
     out.reverse();
+    lie_down(&mut out);
     out
+}
+
+/// A first finger that is to lie across lies so from its first note on that
+/// fret to its last.
+fn lie_down(all: &mut [Vec<Placed>]) {
+    let mut run: Vec<(usize, usize)> = vec![];
+    let (mut fret, mut open) = (0, 9);
+    for i in 0..=all.len() {
+        for j in 0..all.get(i).map_or(1, Vec::len) {
+            let p = all.get(i).map(|c| c[j]);
+            let end = run.iter().map(|(i, j)| all[*i][*j].note.end()).fold(0.0, f32::max);
+            if let Some(p) = p.filter(|p| p.finger != 1) {
+                if p.finger == 0 {
+                    open = open.min(p.string);
+                }
+                continue;
+            }
+            // Not over a string that sounded open meanwhile.
+            let far = run.iter().map(|(i, j)| all[*i][*j].string).chain(p.map(|p| p.string)).max().unwrap_or(0);
+            let one = run.iter().all(|(i, j)| p.is_some_and(|p| all[*i][*j].string == p.string));
+            if p.is_none_or(|p| p.fret != fret || p.note.at > end + 0.5 || (far >= open && !one)) {
+                let flat = run.iter().any(|(i, j)| all[*i][*j].barre);
+                let across = run.iter().map(|(i, j)| all[*i][*j].string).max().unwrap_or(0);
+                run.drain(..).for_each(|(i, j)| (all[i][j].barre, all[i][j].across) = (flat, across));
+                (fret, open) = (p.map_or(0, |p| p.fret), 9);
+            }
+            if p.is_some() {
+                run.push((i, j));
+            }
+        }
+    }
 }
 
 impl Frets {
@@ -304,7 +394,7 @@ impl Frets {
                 let next = line[i];
                 let p = &mut line[i - 1];
                 let same = p.fret == next.fret && p.string == next.string && p.barre == next.barre;
-                if same && next.on - p.off < 0.5 {
+                if same && !p.lifts && next.on - p.off < 0.5 {
                     p.off = next.on;
                 } else {
                     p.off = p.off.min(next.on - 0.09).max(p.on + 0.02);
@@ -320,24 +410,42 @@ impl Frets {
     }
 
     fn fretted(&mut self, placed: &[Placed]) {
+        // A string that is to sound longer is let go first.
+        for p in placed {
+            for held in self.left.iter_mut().filter_map(|l| l.last_mut()).filter(|h| h.fret > p.fret && (h.string == p.string || h.barre && h.string > p.string)) {
+                (held.off, held.lifts) = (held.off.min(p.note.at - 0.05).max(held.on + 0.02), true);
+            }
+        }
         let down: Vec<&Placed> = placed.iter().filter(|p| p.finger > 0).collect();
         if down.is_empty() {
             return;
         }
         let at = down[0].note.at;
-        let mut goals: [Option<(Vec3, bool)>; 5] = [None; 5];
+        let mut goals: [Option<(Vec3, Option<usize>)>; 5] = [None; 5];
         for (f, goal) in goals.iter_mut().enumerate().skip(1) {
             let mine: Vec<&&Placed> = down.iter().filter(|p| p.finger == f).collect();
             if let Some(p) = mine.iter().max_by_key(|p| p.string) {
-                let mut spot = Guitar::spot(p.string, p.fret);
+                let string = if p.barre { p.across } else { p.string };
+                let mut spot = Guitar::spot(string, p.fret);
+                if f == 4 {
+                    // It leans, and is thin.
+                    spot.y += 0.0011;
+                    spot.z -= 0.0011;
+                }
+                if f == 3 {
+                    spot.z -= 0.0007;
+                }
                 if p.barre {
-                    spot += Vec3::new(0.0, 0.007, 0.0);
+                    // Its whole underside is on the strings, not the end.
+                    spot += Vec3::new(0.0, PW + 0.0044, 0.0007);
+                    let wire = Guitar::fret(p.fret);
+                    spot.x = wire + 0.62 * (Guitar::fret(p.fret - 1) - wire);
                 }
                 let off = mine.iter().map(|p| p.note.end()).fold(0.0, f32::max);
-                self.left[f].push(Press { on: at, off, string: p.string, fret: p.fret, barre: p.barre, spot });
-                *goal = Some((spot, p.barre));
+                self.left[f].push(Press { on: at, off, string, fret: p.fret, barre: p.barre, spot, lifts: false });
+                *goal = Some((spot, p.barre.then_some(string)));
             } else if let Some(p) = self.left[f].last().filter(|p| p.off > at - 0.02) {
-                *goal = Some((p.spot, p.barre));
+                *goal = Some((p.spot, p.barre.then_some(p.string)));
             }
         }
         // The hand where the fingers that press are at ease, and the others
@@ -350,32 +458,56 @@ impl Frets {
         let (mut sum, mut weight) = (Vec3::ZERO, 0.0);
         for f in 1..5 {
             let x = Guitar::SCALE * (-(first + f as f32) / 12.0).exp2();
-            let (to, w, flat) = goals[f].map_or((Vec3::new(x, across, 0.008), 0.15, false), |g| (g.0, 1.0, g.1));
-            let like = if flat { BARRE } else { LEFT[f] };
+            let (to, w, flat) = goals[f].map_or((Vec3::new(x, across, 0.008), 0.15, None), |g| (g.0, if g.1.is_some() { 40.0 } else { 1.0 }, g.1));
+            let like = flat.map_or(LEFT[f], lying);
             sum += (to - h * self.hands[0].pad(f, like)) * w;
             weight += w;
         }
         let behind = Guitar::SCALE * (-(first + 1.7) / 12.0).exp2();
-        let (mut tips, mut matters) = ([None; 5], [THUMB, 0.0, 0.0, 0.0, 0.0f32]);
+        let thumb = if goals.iter().flatten().any(|g| g.1.is_some()) { THUMB_LOW } else { THUMB };
+        let (mut tips, mut matters) = ([None; 5], [thumb, 0.0, 0.0, 0.0, 0.0f32]);
         tips[0] = Some(self.behind(behind));
         for (f, goal) in goals.iter().enumerate() {
             if let Some((at, flat)) = goal {
-                (tips[f], matters[f]) = (Some(Tip { at: *at, like: if *flat { BARRE } else { LEFT[f] } }), 1.0);
+                (tips[f], matters[f]) = (Some(Tip { at: *at, like: flat.map_or(LEFT[f], lying) }), if flat.is_some() { LYING } else { 1.0 });
             }
         }
         // A finger that was down stays only while the others get to theirs.
         let wrist = loop {
             let wrist = self.hands[0].settle(sum / weight, h, &tips, &matters);
             let worst = (1..5).filter_map(|f| Some(self.hands[0].short(f, wrist, h, &tips[f]?))).fold(0.0, f32::max);
-            let held = (1..5).find(|f| tips[*f].is_some() && down.iter().all(|p| p.finger != *f));
-            let Some(f) = held.filter(|_| worst > 0.002) else { break wrist };
+            // Nor does it stay when it has to lie down over other strings.
+            let lies = |f: usize| {
+                tips[f].is_some_and(|tip| {
+                    let to = Tip { at: h.inverse() * (tip.at - wrist), ..tip };
+                    let c = self.hands[0].chain(f, self.hands[0].reach(f, to));
+                    tip.like == LEFT[f] && (h * (c[3] - c[2])).normalize().z > -0.7
+                })
+            };
+            let mut held = (1..5).filter(|f| tips[*f].is_some() && down.iter().all(|p| p.finger != *f));
+            let Some(f) = held.find(|f| worst > 0.002 || lies(*f)) else { break wrist };
             (tips[f], matters[f]) = (None, 0.0);
             if let Some(p) = self.left[f].last_mut() {
-                p.off = p.off.min(at - 0.05).max(p.on + 0.02);
+                (p.off, p.lifts) = (p.off.min(at - 0.05).max(p.on + 0.02), true);
             }
         };
+        // The more a finger leans, the more of its pad and not its end is on
+        // the string.
+        for p in down.iter().filter(|p| !p.barre) {
+            let f = p.finger;
+            let Some(tip) = &mut tips[f] else { continue };
+            let to = Tip { at: h.inverse() * (tip.at - wrist), ..*tip };
+            let c = self.hands[0].chain(f, self.hands[0].reach(f, to));
+            let lean = 1.0 + (h * (c[3] - c[2])).normalize().z;
+            tip.at.y += (2.5 * lean).min(1.0) * PW;
+            if let Some(press) = self.left[f].last_mut() {
+                press.spot = tip.at;
+            }
+        }
+        let wrist = self.hands[0].settle(wrist, h, &tips, &matters);
         let free = known.iter().filter_map(|(f, _)| self.left[*f].last()).map(|p| p.off).fold(0.0, f32::max);
-        self.stops.push(Stop { at, free, wrist, behind });
+        let before = self.placed.iter().map(|p| p.note.at).filter(|t| *t < at - 0.01).fold(f32::MIN, f32::max);
+        self.stops.push(Stop { at, before, free, wrist, behind, thumb });
     }
 
     fn behind(&self, x: f32) -> Tip {
@@ -397,7 +529,7 @@ impl Frets {
         let far = a.wrist.distance(b.wrist);
         let need = (0.14 + 0.9 * far).min(b.at - a.at);
         let to = b.at - 0.05;
-        let from = a.free.min(to - need).max(a.at);
+        let from = a.free.min(to - need).max(a.at).max(b.before + 0.06);
         let u = ease((t - from) / (to - from).max(0.03));
         Some(Stop { wrist: a.wrist.lerp(b.wrist, u), behind: a.behind + (b.behind - a.behind) * u, ..a })
     }
@@ -422,24 +554,31 @@ impl Frets {
         if hand == 1 {
             return self.plucks(t, turn);
         }
-        let rest = Stop { at: 0.0, free: 0.0, wrist: Vec3::new(0.55, -0.12, 0.02), behind: 0.56 };
+        let rest = Stop { at: 0.0, before: 0.0, free: 0.0, wrist: Vec3::new(0.55, -0.12, 0.02), behind: 0.56, thumb: THUMB };
         let at = |t: f32| self.stop(t).unwrap_or(rest);
         let wrist = smooth(t, 0.05, |t| at(t).wrist);
         let behind = smooth(t, 0.12, |t| Vec3::X * at(t).behind).x;
-        let (mut tips, mut matters) = ([None; 5], [THUMB, 0.0, 0.0, 0.0, 0.0f32]);
+        let (mut tips, mut matters) = ([None; 5], [at(t).thumb, 0.0, 0.0, 0.0, 0.0f32]);
         // The thumb is against the back of the neck.
         tips[0] = Some(self.behind(behind));
         for (f, tip) in tips.iter_mut().enumerate().skip(1) {
             let easy = wrist + turn * self.hands[0].pad(f, LEFT[f]);
-            let mut now = easy.with_z(easy.z.clamp(0.007, 0.022));
-            let mut like = LEFT[f];
+            // From a low hand they stretch out over the strings.
+            let low = ease((0.004 - easy.z) / 0.016);
+            let mut like: Bend = std::array::from_fn(|i| LEFT[f][i] + (AWAY[i] - LEFT[f][i]) * low);
+            if f == 4 {
+                like[1] -= 0.1794 * low;
+            }
+            let mut now = easy.with_z(easy.z.clamp(0.007, 0.022)).lerp(wrist + turn * self.hands[0].pad(f, like), low);
             let line = &self.left[f];
             let n = line.partition_point(|p| p.on - 0.035 <= t);
             let mut go = |p: &Press, share: f32, up: f32| {
                 now = now.lerp(p.spot + Vec3::Z * up, share);
-                matters[f] = matters[f].max(ease((t - p.on + 0.10) / 0.07) * (1.0 - ease((t - p.off + 0.04) / 0.05)));
+                matters[f] = matters[f].max(if p.barre { LYING } else { 1.0 } * ease((t - p.on + 0.10) / 0.07) * (1.0 - ease((t - p.off + 0.04) / 0.05)));
                 if p.barre {
-                    like = std::array::from_fn(|i| like[i] + (BARRE[i] - like[i]) * share);
+                    like = std::array::from_fn(|i| like[i] + (lying(p.string)[i] - like[i]) * share);
+                } else {
+                    like = std::array::from_fn(|i| like[i] + (LEFT[f][i] - like[i]) * share);
                 }
             };
             if let Some(p) = n.checked_sub(1).map(|i| &line[i]) {
