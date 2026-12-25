@@ -112,7 +112,7 @@ impl Hippo {
             let bump = bump - c.n * bump.dot(c.n);
             let own = noise(q * 7.0) + 0.5 * noise(q * 17.0);
             let dips = smooth(0.62, 0.30, q.y + 0.10 * own);
-            let wet = (c.uv.x + 0.55 * dips + 0.22 * own).clamp(0.0, 1.0);
+            let wet = (c.uv.x + 0.30 * dips + 0.22 * own).clamp(0.0, 1.0);
             let dust = 1.0 + 0.12 * noise(q * 350.0) * near;
             let deep = (wrinkle(q) / 0.0008).clamp(-1.0, 0.0);
             Matter {
