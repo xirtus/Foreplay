@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 pub const BROW: Vec3 = vec3(0.0, 2.580, 1.915);
 /// The clear front of its left eye, and the ball behind it.
 pub const EYE: Vec3 = vec3(0.418, 0.0, 0.0);
-pub const BALL: f32 = 0.0215;
+pub const BALL: f32 = 0.0240;
 /// Out to here from the line it looks along, the ball is clear.
 pub const CLEAR: f32 = 0.72 * BALL;
 
@@ -87,20 +87,20 @@ pub fn slit(e: Vec3) -> f32 {
 
 /// Rolls and creases that run round the lids, more than 0 in a crease.
 fn rolls(e: Vec3) -> f32 {
-    let s = slit(e) + 0.0026 * noise(e * 42.0);
+    let s = slit(e) + 0.0060 * noise(e * 17.0) + 0.0022 * noise(e * 46.0);
     let a = e.y.atan2(e.x);
     let mut deep = 0.0;
     for (at, d, wide, turn) in [
-        (0.0150, 0.0052, 0.0026, 1.2f32),
-        (0.0235, 0.0044, 0.0026, 1.9),
-        (0.0330, 0.0044, 0.0030, 1.0),
-        (0.0430, 0.0036, 0.0030, 2.4),
-        (0.0540, 0.0034, 0.0034, 1.5),
-        (0.0660, 0.0028, 0.0036, 2.1),
-        (0.0790, 0.0022, 0.0038, 1.2),
+        (0.0150, 0.0050, 0.0030, 1.2f32),
+        (0.0260, 0.0034, 0.0034, 4.6),
+        (0.0400, 0.0040, 0.0040, 1.6),
+        (0.0580, 0.0030, 0.0044, 4.0),
+        (0.0790, 0.0022, 0.0056, 5.2),
     ] {
         let x = (s - at) / wide;
-        let part = 1.05 + 0.35 * (a - turn).cos();
+        // None runs all the way round.
+        let own = noise(vec3(3.0 * a.cos(), 3.0 * a.sin(), at * 900.0));
+        let part = (0.75 + 0.45 * (a - turn).cos() + 0.6 * own).max(0.0);
         deep += d * part * (-x * x).exp();
     }
     deep

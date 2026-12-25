@@ -691,7 +691,7 @@ impl Croc {
     pub fn slit(self, e: Vec3) -> f32 {
         // An almond: long, with a corner ahead that dips and one behind.
         let long = if self == Self::Alligator {
-            0.0368
+            0.0328
         } else {
             0.0350
         };
@@ -870,7 +870,7 @@ impl Croc {
             };
             62.0 * plates(p)
         };
-        let on = if gator { 0.26 } else { 0.80 };
+        let on = if gator { 0.05 } else { 0.80 };
         // Close to a crocodile's lips the pads round its teeth are the plates.
         let pads = if gator || s > 0.66 {
             0.0
@@ -905,7 +905,7 @@ impl Croc {
         } else {
             jaw.max(smooth(1.0, 0.9, s)) * (1.0 - 0.45 * smooth(0.40, 0.70, s))
         };
-        let size = if gator { 0.37 } else { 0.31 };
+        let size = if gator { 0.32 } else { 0.29 };
         let dot = smooth(size, size - if gator { 0.07 } else { 0.12 }, near)
             * jaw
             * smooth(0.92, 0.70, s);
@@ -1150,9 +1150,8 @@ impl Croc {
         }
         // Its smooth back of the nose shines under the sky.
         let mut wet = if gator {
-            0.08 + 0.20
-                * smooth(0.045, 0.090, lip)
-                * smooth(0.055, 0.075, self.from_eye(m).length())
+            0.34 + 0.12 * noise(q * 30.0)
+                + 0.16 * smooth(0.045, 0.090, lip) * smooth(0.055, 0.075, self.from_eye(m).length())
         } else {
             0.42
         };

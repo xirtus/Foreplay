@@ -150,10 +150,15 @@ impl Beast {
                 };
                 let bump = self.put.transform_vector3(bump);
                 let bump = bump - c.n * bump.dot(c.n);
-                let wet = c.uv.x;
+                // Its marks are finer than the net.
+                let (colour, wet) = if near > 0.0 {
+                    self.hide.dye(q)
+                } else {
+                    (c.colour, c.uv.x)
+                };
                 let dust = 1.0 + 0.16 * noise(q * 420.0) * near + 0.10 * noise(q * 90.0);
                 plain(
-                    c.colour * dust,
+                    colour * dust,
                     0.56 - 0.38 * wet + 0.07 * noise(q * 60.0),
                     0.038,
                     (c.n - bump * 0.9 * near + flow(q * 800.0) * 0.05 * near).normalize(),
