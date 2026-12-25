@@ -655,6 +655,8 @@ impl Plan {
             who: match self.name {
                 "male grey wolf" => AnimalEye::WolfMale,
                 "coyote" => AnimalEye::Coyote,
+                // As dark as an elk's.
+                "gazelle" => AnimalEye::Elk,
                 "red fox" => AnimalEye::FoxAmber,
                 "cartoon fox" => AnimalEye::Fox,
                 _ => self.skin.dog.map_or(self.sight, |d| d.iris),
@@ -796,7 +798,11 @@ impl Plan {
             // As pale as the hair round the eye, and a little darker.
             let coat = self.dress(at + (gaze + up * 1.6) * r, gaze).colour;
             let pale = if self.skin.sparse() { 1.05 } else { 0.6 };
-            (0.027, coat * pale + vec3(0.004, 0.003, 0.003))
+            (
+                0.027,
+                // A giraffe's are black whatever the lid is.
+                if self.name == "giraffe" { vec3(0.012, 0.009, 0.008) } else { coat * pale + vec3(0.004, 0.003, 0.003) },
+            )
         } else if self.equine() {
             // Of the coat round them, darker: black on a bay, straw on a pale one.
             let coat = self.dress(at + (gaze + up * 1.6) * r, gaze).colour;
@@ -920,6 +926,20 @@ impl Plan {
                 crease: 0.03,
                 ..round
             },
+            // Long and black-rimmed, half hidden by a heavy upper lid.
+            (_, "giraffe") => Slit {
+                up: 0.54,
+                low: 0.70,
+                ends: [1.48, 1.34],
+                level: 0.80,
+                dark: [0.50, 0.80, 0.70],
+                dive: 0.40,
+                thick: 0.095,
+                sharp: 0.34,
+                fold: 0.11,
+                crease: 0.02,
+                ..round
+            },
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
             (_, "bull elk" | "cow elk") => Slit {
@@ -964,6 +984,24 @@ impl Plan {
                 thick: 0.12,
                 sharp: 0.42,
                 fold: 0.04,
+                ..round
+            },
+            // Dark and round, under a level brow, with a black corner that runs
+            // down to the nose.
+            (_, "spotted hyena") => Slit {
+                up: 0.58,
+                low: 0.66,
+                ends: [1.36, 1.18],
+                level: 0.56,
+                dark: [0.34, 0.60, 0.36],
+                dive: 0.36,
+                reach: 0.64,
+                sink: 0.70,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.12,
+                sharp: 0.42,
+                fold: 0.06,
                 ..round
             },
             // Half shut: both lids cut the iris, and the corner at the nose
@@ -1327,6 +1365,7 @@ impl Plan {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
             (_, "dromedary") => [4.0, 2.1],
+            (_, "giraffe") => [4.0, 1.5],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],

@@ -414,6 +414,12 @@ impl Bones<'_> {
             }
             return;
         }
+        if self.plan.name == "elephant" {
+            for (a, b, [ra, rb], wide) in crate::elephant::skull() {
+                self.put(HEAD, a, b, ra, rb, wide);
+            }
+            return;
+        }
         let Bone { head, tail, .. } = self.plan.bones[HEAD];
         let along = (tail - head).normalize();
         let long = head.distance(tail);
