@@ -588,7 +588,8 @@ impl Kind {
                     * (0.42 + 0.58 * smooth(open, 2.2 * open, from));
                 // And short in the crook of the throat.
                 let near = near * (0.35 + 0.65 * smooth(0.10, 0.65, body.stretch(a, r).x));
-                let long = level(self.plumes, q) * (1.0 + if scaly { 0.0 } else { 0.35 * stiff }) * near;
+                let long =
+                    level(self.plumes, q) * (1.0 + if scaly { 0.0 } else { 0.35 * stiff }) * near;
                 let lance = self.shut.lance * stiff;
                 let slim = self.slim * (1.0 + 0.10 * smooth(0.5, 1.5, q)) * (1.0 - 0.38 * lance);
                 let mut f = vane(long * 1.2, long * slim, 0.9 - 0.45 * stiff);

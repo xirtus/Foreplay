@@ -15,11 +15,10 @@ mod butterfly_inside;
 mod camel;
 mod condor;
 mod condor_inside;
-mod tide;
-mod decapod;
-mod decapod_inside;
 mod crow;
 mod crow_inside;
+mod decapod;
+mod decapod_inside;
 mod dolphin;
 mod dolphin_inside;
 mod down;
@@ -47,6 +46,7 @@ mod seabird_inside;
 mod sealion;
 mod sealion_inside;
 mod shark;
+mod tide;
 mod toucan;
 mod toucan_inside;
 mod trace;
@@ -1487,6 +1487,12 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "head" => (0.0024, 3_200_000),
         _ if close => (0.0024, 1_800_000),
         _ => (0.005, 2_400_000),
+    };
+    // `DRAFT=1` for a quick look: a third of the hairs.
+    let hairs = if std::env::var_os("DRAFT").is_some() {
+        hairs / 3
+    } else {
+        hairs
     };
     let near = if view == "head" {
         skull.head.z - 1.3 * k

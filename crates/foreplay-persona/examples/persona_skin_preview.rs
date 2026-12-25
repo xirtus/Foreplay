@@ -380,6 +380,8 @@ fn main() {
                 ao: a,
                 cavity: (0.5 - pore).max(0.0) * 0.2 * (1.0 - nl),
                 thin: 0.25 * smooth01((0.04 * height - p.y) / (0.02 * height)),
+                pearl: Vec3::ZERO,
+                tilt: Vec3::ZERO,
             };
             img[i] = shade_skin(&sp, (eye - p).normalize(), &lights, studio_sky);
         });

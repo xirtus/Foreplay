@@ -98,8 +98,8 @@ const UNDER: Line = &[
 fn paint(s: Spot) -> Vec3 {
     let tone = 0.92 + 0.16 * s.own;
     // Old feathers are browner, and pale at the very tip.
-    let black = BLACK.lerp(vec3(0.042, 0.034, 0.030), 0.55 * s.own)
-        * (1.0 + 1.0 * smooth(0.55, 1.0, s.u));
+    let black =
+        BLACK.lerp(vec3(0.042, 0.034, 0.030), 0.55 * s.own) * (1.0 + 1.0 * smooth(0.55, 1.0, s.u));
     match s.kind {
         UPPER_COVERT => {
             let rear = smooth(-0.95, -0.99, s.r);
@@ -158,7 +158,10 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
     let c = c.lerp(pale, 0.92 * on);
     // Horn is thin and brown along the mouth.
     let lip = smooth(0.13, 0.03, h) * smooth(2.0, 12.0, q.z);
-    c.lerp(vec3(0.20, 0.155, 0.125), 0.6 * lip * if upper { 1.0 } else { 0.4 })
+    c.lerp(
+        vec3(0.20, 0.155, 0.125),
+        0.6 * lip * if upper { 1.0 } else { 0.4 },
+    )
 }
 
 /// Its horn grows in long plates that split at the root like old wood.
@@ -170,7 +173,11 @@ fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
     let edge = 0.28 * smooth(0.12, 0.0, h) * smooth(54.0, 40.0, q.z) + 0.06 * sheets(q);
     let hole = if upper {
         // The nostril is a slit at the end of the streak.
-        1.2 * smooth(1.0, 0.4, (vec2(q.z - 27.0, (q.y - 7.2) * 3.2) / 4.2).length())
+        1.2 * smooth(
+            1.0,
+            0.4,
+            (vec2(q.z - 27.0, (q.y - 7.2) * 3.2) / 4.2).length(),
+        )
     } else {
         0.0
     };
@@ -210,9 +217,10 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     let p = vec2(q.z, q.y);
     let eye = smooth(-1.0, 0.0, within(PINK, p));
     let grain = pebbles(p + 0.2 * spots(p), 0.75);
-    let pink = vec3(0.70, 0.300, 0.300)
-        .lerp(vec3(0.74, 0.44, 0.42), smooth(9.0, 6.5, vec2(q.z + 32.6, q.y - 2.4).length()))
-        * (0.90 + 0.12 * grain + 0.10 * clouds(p * 0.3));
+    let pink = vec3(0.70, 0.300, 0.300).lerp(
+        vec3(0.74, 0.44, 0.42),
+        smooth(9.0, 6.5, vec2(q.z + 32.6, q.y - 2.4).length()),
+    ) * (0.90 + 0.12 * grain + 0.10 * clouds(p * 0.3));
     let gape = vec3(0.42, 0.25, 0.23).lerp(BLACK, smooth(-9.0, -5.0, q.z));
     (gape.lerp(pink, eye), eye * 0.13 * grain)
 }
@@ -429,7 +437,16 @@ pub static AFRICAN: Kind = Kind {
         fat: 0.4,
         corners: [0.10, 0.12],
     },
-    plumes: &[[0.0, 3.6], [0.3, 6.0], [0.8, 10.0], [1.2, 15.0], [2.0, 17.0], [2.8, 17.0], [3.0, 16.0], [4.0, 15.0]],
+    plumes: &[
+        [0.0, 3.6],
+        [0.3, 6.0],
+        [0.8, 10.0],
+        [1.2, 15.0],
+        [2.0, 17.0],
+        [2.8, 17.0],
+        [3.0, 16.0],
+        [4.0, 15.0],
+    ],
     slim: 0.245,
     bare,
     crest: [0.0, 0.01, 0.0],

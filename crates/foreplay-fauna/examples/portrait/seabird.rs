@@ -409,7 +409,14 @@ impl Bird {
             let at = vec3(0.0, foot_.y, foot_.z + 0.25 * kind.legs.toe);
             let ground: Box<dyn Fn(Vec3) -> f32> = if kind.flipper.is_some() {
                 let far = -14.0 * foot_.y;
-                Box::new(crate::penguin::land(&mut bird.tris, LAND, kind.who, at, wide, far))
+                Box::new(crate::penguin::land(
+                    &mut bird.tris,
+                    LAND,
+                    kind.who,
+                    at,
+                    wide,
+                    far,
+                ))
             } else {
                 Box::new(piling(&mut bird.tris, at, wide))
             };
@@ -457,7 +464,10 @@ impl Bird {
             }
             t
         };
-        let other: Vec<Tri> = self.tris[from..].iter().map(|t| mirror(t.clone())).collect();
+        let other: Vec<Tri> = self.tris[from..]
+            .iter()
+            .map(|t| mirror(t.clone()))
+            .collect();
         self.tris.extend(other);
     }
 
@@ -496,13 +506,7 @@ impl Bird {
         for c in &mut grid {
             c.uv.x += (many / BANK) as f32 * ASIDE;
         }
-        quilt(
-            &mut self.tris,
-            grid,
-            8,
-            rows,
-            PLUME + (many % BANK) as u16,
-        );
+        quilt(&mut self.tris, grid, 8, rows, PLUME + (many % BANK) as u16);
         self.feathers.push(f);
     }
 
@@ -1036,7 +1040,11 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             )
         }
         "swim" | "turn" | "slide" => {
-            let mid = vec3(0.0, if part == "slide" { 0.80 } else { 1.0 } * feet, 0.12 * long);
+            let mid = vec3(
+                0.0,
+                if part == "slide" { 0.80 } else { 1.0 } * feet,
+                0.12 * long,
+            );
             let from = match part {
                 "swim" => vec3(2.9, 0.55, 2.0),
                 "turn" => vec3(1.6, -1.6, 2.6),
@@ -1086,7 +1094,11 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     };
     let sun = if wet {
         // From above, blue and soft after some metres of water.
-        (vec3(0.30, 0.93, 0.20), vec3(1.5, 2.5, 2.7) * PI * 0.50, 0.12)
+        (
+            vec3(0.30, 0.93, 0.20),
+            vec3(1.5, 2.5, 2.7) * PI * 0.50,
+            0.12,
+        )
     } else {
         (
             vec3(0.62, 0.78, 0.50),

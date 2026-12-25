@@ -687,7 +687,9 @@ impl Shape {
                     // The dark in it still shows as fine grain.
                     let own = 0.75 + 0.25 * s.colour.max_element() / f.plate.max_element();
                     let edge = 0.9 - 1.8 * much;
-                    s.colour = s.colour.lerp(pale * own.min(1.1), smooth(edge, edge + 0.14, on));
+                    s.colour = s
+                        .colour
+                        .lerp(pale * own.min(1.1), smooth(edge, edge + 0.14, on));
                 }
             }
         }

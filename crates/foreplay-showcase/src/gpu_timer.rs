@@ -13,6 +13,8 @@ pub struct GpuTimer {
     marks: Mutex<Vec<&'static str>>,
     slots: Mutex<[Slot; 2]>,
     seq: std::sync::atomic::AtomicU64,
+    /// Number and last timestamp of the frame read before.
+    before: Mutex<Option<(u64, u64)>>,
     period_ns: f32,
 }
 
@@ -45,6 +47,7 @@ impl GpuTimer {
                 seq: 0,
             })),
             seq: std::sync::atomic::AtomicU64::new(0),
+            before: Mutex::new(None),
             marks: Mutex::new(Vec::new()),
             period_ns: queue.get_timestamp_period(),
         })
@@ -92,7 +95,8 @@ impl GpuTimer {
         }
     }
 
-    /// The previous frame's spans, `name=ms ... total=ms` (read once a newer
+    /// The previous frame's spans, `total=ms between=ms name=ms ...`, where `between` is what lies
+    /// between the frame before and this one: uploads, the copy to the CPU, or nothing to do (read once a newer
     /// frame is submitted, so this never waits on the frame in flight).
     pub fn read(&self, device: &wgpu::Device) -> Option<String> {
         let mut slots = self.slots.lock().expect("timer slots");
@@ -102,6 +106,7 @@ impl GpuTimer {
         let slot = slots.iter_mut().filter(|s| s.index.is_some()).min_by_key(|s| s.seq)?;
         let index = slot.index.take()?;
         let marks = std::mem::take(&mut slot.marks);
+        let seq = slot.seq;
         let n = marks.len() as u64;
         let slice = slot.read.slice(0..n * 8);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -113,11 +118,15 @@ impl GpuTimer {
         let ts: Vec<u64> = bytemuck::cast_slice::<u8, u64>(&slice.get_mapped_range().expect("timestamps")).to_vec();
         slot.read.unmap();
         let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * self.period_ns as f64 / 1e6;
-        let mut out = String::new();
+        let last = ts[marks.len() - 1];
+        let mut out = format!("total={:.2} ", ms(ts[0], last));
+        if let Some((_, end)) = self.before.lock().expect("timer").replace((seq, last)).filter(|b| b.0 + 1 == seq) {
+            out.push_str(&format!("between={:.2} ", ms(end, ts[0])));
+        }
         for k in 1..marks.len() {
             out.push_str(&format!("{}={:.2} ", marks[k], ms(ts[k - 1], ts[k])));
         }
-        out.push_str(&format!("total={:.2}", ms(ts[0], ts[marks.len() - 1])));
+        out.pop();
         Some(out)
     }
 }

@@ -178,7 +178,7 @@ impl WaterRt {
         queue: &wgpu::Queue,
         terrain_pos: &[[f32; 3]],
         terrain_idx: &[u32],
-        meshes: &[&Mesh],
+        meshes: &[(&Mesh, &[u32])],
     ) -> Self {
         use wgpu::util::DeviceExt;
         // concatenated positions / indices / albedo; indices stay local to their geometry
@@ -211,16 +211,23 @@ impl WaterRt {
             idx.extend_from_slice(terrain_idx);
             parts.push((fv, terrain_pos.len() as u32, fi, terrain_idx.len() as u32));
         }
-        for m in meshes.iter().filter(|m| !m.indices.is_empty() && !m.vertices.is_empty()) {
+        for (m, picked) in meshes.iter().filter(|(_, picked)| !picked.is_empty()) {
             let fv = pos.len() as u32;
             let fi = idx.len() as u32;
-            for v in &m.vertices {
-                pos.push(v.pos);
-                let a = vertex_albedo(v.mat, v.color);
-                alb.push([a[0], a[1], a[2], 1.0]);
+            // only the vertices the picked triangles use
+            let mut at = vec![u32::MAX; m.vertices.len()];
+            for &i in *picked {
+                let slot = &mut at[i as usize];
+                if *slot == u32::MAX {
+                    *slot = pos.len() as u32 - fv;
+                    let v = &m.vertices[i as usize];
+                    pos.push(v.pos);
+                    let a = vertex_albedo(v.mat, v.color);
+                    alb.push([a[0], a[1], a[2], 1.0]);
+                }
+                idx.push(*slot);
             }
-            idx.extend_from_slice(&m.indices);
-            parts.push((fv, m.vertices.len() as u32, fi, m.indices.len() as u32));
+            parts.push((fv, pos.len() as u32 - fv, fi, picked.len() as u32));
         }
         parts.truncate(4);
 

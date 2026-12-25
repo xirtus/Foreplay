@@ -238,6 +238,57 @@ impl Dive {
         }
     }
 
+    /// Air dragged under: clouds of bubbles too fine to tell apart, which rise and thin out.
+    fn plume(&mut self, at: Vec3, vel: Vec3, n: usize) {
+        for k in 0..n {
+            let l = |n| luck(self.count as usize * 41 + k, n);
+            let out = Vec3::new(l(560) - 0.5, l(561) - 0.5, l(562) - 0.5);
+            let down = if vel.y < 0.0 { vel } else { vel.with_y(-0.5) * 0.3 };
+            self.speck(Speck { at: at + down * 0.30 * l(563) + out * 0.5 - Vec3::Y * 0.25, vel: down * 0.45 * l(563) + out * 0.9, age: 0.0, lasts: 1.6 + 1.8 * l(564), size: 0.10 + 0.20 * l(565), grows: 0.34, kind: 4.0, strength: 0.20, luck: l(566) });
+        }
+    }
+
+    /// White water thrown up at `at`, on along `way`.
+    fn spray(&mut self, at: Vec3, way: Vec3, n: usize, much: f32) {
+        for k in 0..n {
+            // a crown of drops: the fine ones fly far, the thick ones stay low
+            let l = |n| luck(self.count as usize * 131 + k, n);
+            let round = l(530) * std::f32::consts::TAU;
+            let out = Vec3::new(round.cos(), 0.0, round.sin());
+            let thick = k % 4 == 0;
+            let up = if thick { 0.8 + 2.2 * l(534) } else { 1.0 + 3.8 * l(534).powf(1.4) };
+            let vel = out * (0.3 + 1.5 * l(532)) + way * (0.12 + 0.40 * l(533)) + Vec3::Y * up * (0.45 + 0.55 * much);
+            let size = if thick { 0.12 + 0.16 * l(535) } else { 0.008 + 0.022 * l(531).powi(2) };
+            self.speck(Speck { at: at + out * 0.35 * l(536), vel, age: 0.0, lasts: 2.0, size, grows: if thick { 0.45 } else { 0.0 }, kind: 2.0, strength: if thick { 0.26 } else { 0.9 }, luck: l(537) });
+        }
+    }
+
+    /// A dolphin goes out of the water or comes in: spray and foam above, a plume of bubbles below.
+    fn splash(&mut self, s: life::Splash) {
+        let far = s.at.distance(self.diver.at);
+        self.cues.push(Cue::Splash((s.vel.length() * 0.14).min(1.0) / (1.0 + far * far / 90.0)));
+        if far > 45.0 {
+            return;
+        }
+        let (falls, way) = (s.vel.y < 0.0, s.vel.with_y(0.0));
+        let much = if falls { 1.0 } else { 0.45 };
+        self.spray(s.at, way, (100.0 * much) as usize, much);
+        for k in 0..(12.0 * much) as usize {
+            let l = |n| luck(self.count as usize * 31 + k, n);
+            let off = Vec3::new(l(540) - 0.5, 0.0, l(541) - 0.5) * 1.4 + way * 0.16 * l(542);
+            self.speck(Speck { at: s.at + off, vel: Vec3::ZERO, age: 0.0, lasts: 4.0 + 4.0 * l(543), size: 0.30 + 0.35 * l(544), grows: 0.28, kind: 3.0, strength: 0.5 + 0.35 * much, luck: l(545) });
+        }
+        // the air it takes down with it
+        self.plume(s.at, s.vel, (12.0 * much * much) as usize);
+        for k in 0..(110.0 * much) as usize {
+            let l = |n| luck(self.count as usize * 37 + k, n);
+            let (deep, out) = (l(550), Vec3::new(l(551) - 0.5, l(552) - 0.5, l(553) - 0.5));
+            let down = if falls { s.vel } else { way * 0.5 - Vec3::Y };
+            let at = s.at + down * 0.22 * deep + out * (0.7 - 0.3 * deep) - Vec3::Y * 0.12;
+            self.speck(Speck { at, vel: down * (0.2 + 0.5 * deep) + out, age: 0.0, lasts: 30.0, size: 0.003 + 0.016 * l(554).powi(3), grows: 0.0, kind: 0.0, strength: 1.0, luck: l(555) });
+        }
+    }
+
     fn cloud(&mut self, at: Vec3, with: Vec3, kind: f32, size: f32, strength: f32, lasts: f32) {
         let l = luck(self.count as usize + self.specks.len() * 7, 515);
         self.speck(Speck { at, vel: with, age: 0.0, lasts, size, grows: size * 1.4, kind, strength, luck: l });
@@ -514,6 +565,27 @@ impl Dive {
             // friends come when it gets bad
             self.life.call_dolphins(danger.unwrap_or(me));
         }
+        for s in std::mem::take(&mut self.life.splashes) {
+            self.splash(s);
+        }
+        // the water it drags up and pushes aside while its body goes through
+        let through: Vec<(Vec3, Vec3)> = self.life.all.iter().filter(|a| a.leaps()).filter_map(|a| {
+            let (p, (way, fast)) = (a.at(), a.mover.way());
+            let sea = self.site.sea(p.x, p.z, t);
+            let along = (sea - p.y) / way.y;
+            (along.abs() < 1.1 * a.size && p.distance(me) < 45.0).then(|| (p + way * along, way.with_y(0.0) * fast))
+        }).collect();
+        for (at, way) in through {
+            self.spray(at, way, 3, 0.25);
+        }
+        // it comes in with a coat of air, and sheds it on the way down
+        let coated: Vec<(Vec3, Vec3)> = self.life.all.iter().filter(|a| a.sheds()).map(|a| { let (way, fast) = a.mover.way(); (a.at() - way * a.size * (1.6 * luck(self.count as usize, 567) - 0.4), way * fast) }).collect();
+        for (at, vel) in coated {
+            if self.count % 3 == 0 {
+                self.plume(at, vel * 0.3, 1);
+            }
+            self.bubbles(at, vel * 0.3, 2, 0.8);
+        }
         let near = |a: &&Animal| a.at().distance(me) < 60.0;
         let food: Vec<(usize, Vec3)> = self.life.all.iter().enumerate().filter(|(_, a)| a.who.is_fish() && a.health < 12.0).map(|(k, a)| (k, a.at())).collect();
         let dolphins: Vec<Vec3> = self.life.all.iter().filter(near).filter(|a| a.who == Who::Dolphin).map(Animal::at).collect();
@@ -575,6 +647,25 @@ impl Dive {
                 if s.at.y > site.sea(s.at.x, s.at.z, t) - 0.02 {
                     s.lasts = 0.0;
                 }
+            } else if s.kind == 2.0 {
+                // drops fall, mist is held up by the air
+                s.vel.y -= 9.81 * dt;
+                s.vel *= (-dt * if s.grows > 0.0 { 2.2 } else { 0.4 }).exp();
+                s.size += s.grows * dt;
+                if s.vel.y < 0.0 && s.at.y < site.sea(s.at.x, s.at.z, t) {
+                    s.lasts = 0.0;
+                }
+            } else if s.kind == 4.0 {
+                s.vel += (flow + Vec3::Y * 0.32 - s.vel) * (1.0 - (-dt * 3.0).exp());
+                s.size += s.grows * dt * (-s.age * 0.8).exp();
+                if s.at.y + 0.5 * s.size > site.sea(s.at.x, s.at.z, t) {
+                    s.vel.y = s.vel.y.min(0.0);
+                }
+            } else if s.kind == 3.0 {
+                // foam rides on the sea
+                s.vel = flow.with_y(0.0);
+                s.size += s.grows * dt * (-s.age * 0.6).exp();
+                s.at.y = site.sea(s.at.x, s.at.z, t) + 0.04;
             } else {
                 s.vel += (flow - s.vel) * (1.0 - (-dt * 1.6).exp());
                 s.size += s.grows * dt * (-s.age * 0.55).exp();
@@ -706,9 +797,10 @@ impl Dive {
             }
         }
         self.motes.clear();
-        self.motes.extend(self.specks.iter().map(|s| {
+        // each side of the surface has its own
+        self.motes.extend(self.specks.iter().filter(|s| (s.kind == 2.0 || s.kind == 3.0) != eye.under).map(|s| {
             let left = (1.0 - s.age / s.lasts).clamp(0.0, 1.0);
-            Mote { at: s.at.to_array(), radius: s.size, kind: s.kind, strength: if s.kind == 0.0 { 1.0 } else { s.strength * left * ease(0.0, 0.15, s.age) }, luck: s.luck, flat: if s.kind == 0.0 { ease(0.004, 0.012, s.size) } else { 0.0 } }
+            Mote { at: s.at.to_array(), radius: s.size, kind: s.kind, strength: if s.kind == 0.0 { 1.0 } else { s.strength * left * ease(0.0, if s.kind == 2.0 { 0.04 } else { 0.15 }, s.age) }, luck: s.luck, flat: if s.kind == 0.0 { ease(0.004, 0.012, s.size) } else { 0.0 } }
         }));
         self.motes.sort_unstable_by(|a, b| Vec3::from(b.at).distance_squared(eye.at).total_cmp(&Vec3::from(a.at).distance_squared(eye.at)));
         let ends = self.figure.ends();

@@ -61,7 +61,8 @@ fn paint(s: Spot) -> Vec3 {
         UPPER_COVERT => {
             let rear = smooth(-0.93, -0.985, s.r);
             let scale = 0.85 + 0.35 * smooth(0.5, 0.95, s.u);
-            (vec3(0.031, 0.035, 0.046) * scale * tone).lerp(WHITE, 0.9 * rear * smooth(0.12, 0.3, s.q))
+            (vec3(0.031, 0.035, 0.046) * scale * tone)
+                .lerp(WHITE, 0.9 * rear * smooth(0.12, 0.3, s.q))
         }
         LINING => {
             let dark = smooth(0.70, 0.90, s.r + 0.25 * smooth(0.80, 1.0, s.q))
@@ -79,7 +80,10 @@ fn paint(s: Spot) -> Vec3 {
             let side = smooth(0.55, 0.95, s.r) * smooth(1.75, 1.32, s.r);
             let breast = smooth(1.25, 1.75, s.r);
             let mut pale = YELLOW.lerp(CREAM, smooth(0.03, 0.12, far));
-            pale = pale.lerp(ORANGE, side * smooth(0.105, 0.045, far + 0.02 * (s.own - 0.5)));
+            pale = pale.lerp(
+                ORANGE,
+                side * smooth(0.105, 0.045, far + 0.02 * (s.own - 0.5)),
+            );
             pale = pale.lerp(CREAM, breast * 0.75);
             let run = 0.6 * spots(vec2(s.q * 9.0, s.r * 7.0)) + 0.4 * s.own;
             pale = pale.lerp(WHITE, smooth(0.10, 0.42, far + 0.10 * run - 0.10 * breast));
@@ -99,7 +103,13 @@ fn paint(s: Spot) -> Vec3 {
 }
 
 /// Above this line the plate of its lower bill is pink, below violet.
-const VIOLET: &[[f32; 2]] = &[[-16.0, -13.0], [0.0, -11.2], [8.0, -9.6], [23.0, -6.4], [29.0, -4.0]];
+const VIOLET: &[[f32; 2]] = &[
+    [-16.0, -13.0],
+    [0.0, -11.2],
+    [8.0, -9.6],
+    [23.0, -6.4],
+    [29.0, -4.0],
+];
 
 fn plate(q: Vec3) -> Vec3 {
     let pink = vec3(0.74, 0.265, 0.215);
@@ -108,7 +118,10 @@ fn plate(q: Vec3) -> Vec3 {
     let wear = sheets(q);
     let line = level(VIOLET, q.z) + 0.5 * wear;
     let c = pink * (1.0 + 0.05 * wear);
-    let c = c.lerp(violet, smooth(line + 1.3, line - 1.3, q.y).max(smooth(23.0, 30.0, q.z + wear)));
+    let c = c.lerp(
+        violet,
+        smooth(line + 1.3, line - 1.3, q.y).max(smooth(23.0, 30.0, q.z + wear)),
+    );
     let c = c.lerp(grey, smooth(30.0, 40.0, q.z + 2.0 * wear));
     let c = c.lerp(BLACK * 1.6, smooth(52.0, 62.0, q.z));
     // Its end under the eye is amber.
@@ -122,14 +135,22 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
         let blue = vec3(0.030, 0.040, 0.120);
         let strip = smooth(0.42, 0.24, h) * smooth(24.0, 4.0, q.z);
         let scuff = smooth(0.45, 0.75, clouds(vec2(q.z * 0.30, q.y * 0.9)));
-        black.lerp(blue, 0.85 * strip).lerp(vec3(0.075, 0.074, 0.080), 0.35 * scuff)
+        black
+            .lerp(blue, 0.85 * strip)
+            .lerp(vec3(0.075, 0.074, 0.080), 0.35 * scuff)
     } else {
         plate(q) * (1.0 - 0.55 * smooth(0.10, 0.0, h))
     }
 }
 
 /// The nostril lies hidden in a groove along the side.
-const GROOVE: &[[f32; 2]] = &[[-6.0, 9.0], [5.0, 8.0], [20.0, 4.6], [36.0, -1.5], [52.0, -9.5]];
+const GROOVE: &[[f32; 2]] = &[
+    [-6.0, 9.0],
+    [5.0, 8.0],
+    [20.0, 4.6],
+    [36.0, -1.5],
+    [52.0, -9.5],
+];
 
 fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
     let edge = 0.30 * smooth(0.10, 0.0, h) * smooth(66.0, 50.0, q.z) + 0.05 * sheets(q);
@@ -162,7 +183,13 @@ const GAPE: &[[f32; 2]] = &[
     [-17.0, 1.4],
     [0.0, 0.5],
 ];
-const CHIN: &[[f32; 2]] = &[[-64.4, -13.2], [-41.8, -12.6], [-26.0, -12.4], [-10.8, -13.3], [0.0, -14.4]];
+const CHIN: &[[f32; 2]] = &[
+    [-64.4, -13.2],
+    [-41.8, -12.6],
+    [-26.0, -12.4],
+    [-10.8, -13.3],
+    [0.0, -14.4],
+];
 
 fn bare(_: Spot, _: Vec3) -> f32 {
     -1.0
@@ -360,7 +387,16 @@ pub static EMPEROR: Kind = Kind {
         fat: 0.2,
         corners: [0.34, 0.36],
     },
-    plumes: &[[0.0, 4.5], [0.3, 6.2], [0.8, 10.0], [1.2, 25.0], [2.0, 30.0], [2.8, 28.0], [3.0, 24.0], [4.0, 20.0]],
+    plumes: &[
+        [0.0, 4.5],
+        [0.3, 6.2],
+        [0.8, 10.0],
+        [1.2, 25.0],
+        [2.0, 30.0],
+        [2.8, 28.0],
+        [3.0, 24.0],
+        [4.0, 20.0],
+    ],
     slim: 0.235,
     bare,
     crest: [0.0, 0.01, 0.0],

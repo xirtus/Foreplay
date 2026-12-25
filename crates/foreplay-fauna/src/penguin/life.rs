@@ -265,11 +265,17 @@ impl Penguin {
             if s.is_finite() { s / (2.0 * half) } else { 0.0 }
         };
         // What it stands on, or what carries it.
-        let bed = if swims { water + self.rise - self.low } else { land };
+        let bed = if swims {
+            water + self.rise - self.low
+        } else {
+            land
+        };
         // Over an edge it falls.
         let floor = land.max(water) + self.tall.lerp(self.low, self.prone);
-        if matches!(self.doing, Doing::Upright | Doing::Flopping | Doing::Sliding)
-            && self.at.y > floor + 0.10 + 0.12 * self.high()
+        if matches!(
+            self.doing,
+            Doing::Upright | Doing::Flopping | Doing::Sliding
+        ) && self.at.y > floor + 0.10 + 0.12 * self.high()
         {
             self.fall = self.speed * self.nose.sin();
             self.begin(Doing::Leaping);
@@ -314,7 +320,10 @@ impl Penguin {
             Doing::Sliding => {
                 prone = Some(1.0);
                 let (far, right) = self.steer(dt, 1.1);
-                let on = matches!(self.wish, Wish::Slide { .. } | Wish::Dive { .. } | Wish::Float { .. });
+                let on = matches!(
+                    self.wish,
+                    Wish::Slide { .. } | Wish::Dive { .. } | Wish::Float { .. }
+                );
                 let steep = slope.atan();
                 // Shoves in time with its feet, against snow under its belly.
                 let shove = if on && far > 0.0 && self.speed < self.pace() * right.max(0.2) {
@@ -353,7 +362,11 @@ impl Penguin {
             Doing::Floating => {
                 prone = Some(1.0);
                 let (far, right) = self.steer(dt, 1.4);
-                let pace = if far > 0.0 { self.pace() * right.max(0.2) } else { 0.0 };
+                let pace = if far > 0.0 {
+                    self.pace() * right.max(0.2)
+                } else {
+                    0.0
+                };
                 self.speed += (pace - self.speed) * soft(1.8, dt);
                 self.settle(dt, water + self.rise, 6.0);
                 let d = ahead(self.yaw) * 0.3 * self.high();
@@ -391,7 +404,10 @@ impl Penguin {
         if let Some(to) = prone {
             self.prone += (to - self.prone) * soft(4.5, dt);
         }
-        let wet = f32::from(matches!(self.doing, Doing::Floating | Doing::Flying | Doing::Leaping));
+        let wet = f32::from(matches!(
+            self.doing,
+            Doing::Floating | Doing::Flying | Doing::Leaping
+        ));
         self.wet += (wet - self.wet) * soft(5.0, dt);
         if self.doing != Doing::Flying {
             self.dipping = 0.0;
@@ -479,7 +495,8 @@ impl Penguin {
         self.nose += self.dipping * dt;
         let pace = self.pace() * right.max(0.4) * if out { 1.25 } else { 1.0 };
         let pace = if far == 0.0 && !out { 0.5 } else { pace };
-        self.speed += (pace * (1.0 + 0.07 * (2.0 * self.phase * TAU).sin()) - self.speed) * soft(2.0, dt);
+        self.speed +=
+            (pace * (1.0 + 0.07 * (2.0 * self.phase * TAU).sin()) - self.speed) * soft(2.0, dt);
         self.at.y += self.speed * self.nose.sin() * dt;
         self.at.y = self.at.y.max(land + self.low);
         if water - land <= 0.55 * self.tall {
@@ -495,7 +512,9 @@ impl Penguin {
                 self.speed = self.speed.max(1.7);
             }
             self.begin(Doing::Leaping);
-        } else if self.at.y > water + self.rise - 0.02 && !out && !matches!(self.wish, Wish::Dive { .. })
+        } else if self.at.y > water + self.rise - 0.02
+            && !out
+            && !matches!(self.wish, Wish::Dive { .. })
         {
             self.begin(Doing::Floating);
         }
@@ -629,7 +648,11 @@ impl Penguin {
             } else {
                 let s = (t - DUTY) / (1.0 - DUTY);
                 let air = (s * PI).sin();
-                (-half + 2.0 * half * smooth(0.0, 1.0, s), 0.20 * long * air, air)
+                (
+                    -half + 2.0 * half * smooth(0.0, 1.0, s),
+                    0.20 * long * air,
+                    air,
+                )
             };
             let mut hip_at = hip + trunk * (hip_ - rest[0]);
             // The knee in the trunk takes part of every step.
@@ -713,11 +736,19 @@ mod tests {
 
     /// Ice that ends at a wall, and the sea before it.
     fn ice(p: Vec3) -> f32 {
-        if p.z < 12.0 { 0.15 * (0.4 * p.x).sin() * 0.2 } else { -7.0 }
+        if p.z < 12.0 {
+            0.15 * (0.4 * p.x).sin() * 0.2
+        } else {
+            -7.0
+        }
     }
 
     fn sea(p: Vec3) -> f32 {
-        if p.z < 12.0 { -9.0 } else { -0.35 + 0.05 * (p.x + p.z).sin() }
+        if p.z < 12.0 {
+            -9.0
+        } else {
+            -0.35 + 0.05 * (p.x + p.z).sin()
+        }
     }
 
     fn day(kind: &'static Kind) -> Vec<(Penguin, Pose)> {
@@ -725,12 +756,37 @@ mod tests {
         let mut all = Vec::new();
         let wishes = [
             (120, Wish::Stand),
-            (420, Wish::Walk { to: vec3(1.0, 0.0, 3.0) }),
-            (900, Wish::Slide { to: vec3(0.0, 0.0, 9.0) }),
+            (
+                420,
+                Wish::Walk {
+                    to: vec3(1.0, 0.0, 3.0),
+                },
+            ),
+            (
+                900,
+                Wish::Slide {
+                    to: vec3(0.0, 0.0, 9.0),
+                },
+            ),
             (240, Wish::Stand),
-            (900, Wish::Dive { to: vec3(3.0, -4.0, 26.0) }),
-            (400, Wish::Float { to: vec3(8.0, 0.0, 24.0) }),
-            (2000, Wish::Walk { to: vec3(6.0, 0.0, 6.0) }),
+            (
+                900,
+                Wish::Dive {
+                    to: vec3(3.0, -4.0, 26.0),
+                },
+            ),
+            (
+                400,
+                Wish::Float {
+                    to: vec3(8.0, 0.0, 24.0),
+                },
+            ),
+            (
+                2000,
+                Wish::Walk {
+                    to: vec3(6.0, 0.0, 6.0),
+                },
+            ),
         ];
         for (n, wish) in wishes {
             one.wish = wish;
@@ -762,13 +818,6 @@ mod tests {
                 );
             }
             // Out of the sea and back on its feet, where it wished to be.
-            if std::env::var("TRACE").is_ok() {
-                for (i, w) in all.windows(2).enumerate() {
-                    if w[0].0.doing != w[1].0.doing || i % 200 == 0 {
-                        println!("{i} {:?} {:?} v{:.2}", w[1].0.doing, w[1].0.at, w[1].0.speed);
-                    }
-                }
-            }
             let (last, _) = all.last().unwrap();
             assert_eq!(last.doing, Doing::Upright, "{}", kind.name);
             let off = (last.at - vec3(6.0, 0.0, 6.0)).with_y(0.0).length();
@@ -826,7 +875,9 @@ mod tests {
     fn a_foot_on_the_ground_stays_there() {
         for kind in [&EMPEROR, &KING, &AFRICAN] {
             let mut one = Penguin::new(kind, Vec3::ZERO, 0.0, 0.0);
-            one.wish = Wish::Walk { to: vec3(0.0, 0.0, 50.0) };
+            one.wish = Wish::Walk {
+                to: vec3(0.0, 0.0, 50.0),
+            };
             for _ in 0..240 {
                 one.step(DT, |_| 0.0, |_| -9.0);
             }
@@ -847,7 +898,9 @@ mod tests {
     fn its_belly_lies_on_the_snow() {
         for kind in [&EMPEROR, &KING, &AFRICAN] {
             let mut one = Penguin::new(kind, Vec3::ZERO, 0.0, 0.0);
-            one.wish = Wish::Slide { to: vec3(0.0, 0.0, 50.0) };
+            one.wish = Wish::Slide {
+                to: vec3(0.0, 0.0, 50.0),
+            };
             for _ in 0..200 {
                 one.step(DT, |_| 0.0, |_| -9.0);
             }

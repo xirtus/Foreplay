@@ -91,7 +91,8 @@ fn paint(s: Spot) -> Vec3 {
         UPPER_COVERT => {
             let rear = smooth(-0.93, -0.985, s.r);
             let scale = 0.80 + 0.45 * smooth(0.5, 0.95, s.u);
-            (vec3(0.058, 0.064, 0.080) * scale * tone).lerp(WHITE, 0.9 * rear * smooth(0.12, 0.3, s.q))
+            (vec3(0.058, 0.064, 0.080) * scale * tone)
+                .lerp(WHITE, 0.9 * rear * smooth(0.12, 0.3, s.q))
         }
         LINING => {
             let dark = smooth(0.74, 0.92, s.r + 0.30 * smooth(0.78, 1.0, s.q))
@@ -137,7 +138,10 @@ fn plate(q: Vec3) -> Vec3 {
     let gold = vec3(0.80, 0.400, 0.060).lerp(vec3(0.82, 0.235, 0.035), smooth(-46.0, -22.0, q.z));
     let c = gold * (1.0 + 0.05 * wear);
     let c = c.lerp(vec3(0.78, 0.30, 0.12), smooth(15.0, 36.0, q.z));
-    let c = c.lerp(vec3(0.17, 0.14, 0.33), smooth(36.0, 44.0, q.z + 0.8 * q.y + wear));
+    let c = c.lerp(
+        vec3(0.17, 0.14, 0.33),
+        smooth(36.0, 44.0, q.z + 0.8 * q.y + wear),
+    );
     c.lerp(BLACK * 1.8, smooth(43.0, 54.0, q.z + 0.8 * q.y + wear))
 }
 
@@ -146,7 +150,10 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
     if upper {
         let black = vec3(0.030, 0.029, 0.031) * (1.0 + 0.40 * wear);
         let scuff = smooth(0.35, 0.75, clouds(vec2(q.z * 0.22, q.y * 1.0)));
-        black.lerp(vec3(0.150, 0.150, 0.160), 0.35 * scuff * smooth(0.3, 0.8, h))
+        black.lerp(
+            vec3(0.150, 0.150, 0.160),
+            0.35 * scuff * smooth(0.3, 0.8, h),
+        )
     } else {
         // Dark along the chin, which the feathers leave last.
         let chin = smooth(0.80, 0.97, h) * smooth(-14.0, 10.0, q.z);
@@ -155,7 +162,13 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
 }
 
 /// The nostril lies hidden in a groove along the side.
-const GROOVE: &[[f32; 2]] = &[[0.0, 9.0], [17.0, 7.9], [40.0, 7.2], [61.0, 7.0], [80.0, 4.2]];
+const GROOVE: &[[f32; 2]] = &[
+    [0.0, 9.0],
+    [17.0, 7.9],
+    [40.0, 7.2],
+    [61.0, 7.0],
+    [80.0, 4.2],
+];
 
 fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
     let edge = 0.30 * smooth(0.10, 0.0, h) * smooth(92.0, 70.0, q.z) + 0.05 * sheets(q);
@@ -391,7 +404,16 @@ pub static KING: Kind = Kind {
         fat: 0.17,
         corners: [0.30, 0.34],
     },
-    plumes: &[[0.0, 4.2], [0.3, 5.8], [0.8, 10.0], [1.2, 21.0], [2.0, 26.0], [2.8, 23.0], [3.0, 22.0], [4.0, 20.0]],
+    plumes: &[
+        [0.0, 4.2],
+        [0.3, 5.8],
+        [0.8, 10.0],
+        [1.2, 21.0],
+        [2.0, 26.0],
+        [2.8, 23.0],
+        [3.0, 22.0],
+        [4.0, 20.0],
+    ],
     slim: 0.235,
     bare,
     crest: [0.0, 0.01, 0.0],

@@ -298,7 +298,7 @@ pub fn build_character(pre: &Preset, detail: Detail) -> (Skeleton, CharacterMesh
         }
         out.idx.extend(surf.idx.iter().map(|i| i + base));
         if std::env::var_os("HERO_BUILD_LOG").is_some() {
-            eprintln!("[hero] {name}: {} verts {} tris in {:?}", n, surf.idx.len() / 3, t.elapsed());
+            crate::load_log::note(&format!("[hero] {name}: {} verts {} tris in {:?}", n, surf.idx.len() / 3, t.elapsed()));
         }
     }
 

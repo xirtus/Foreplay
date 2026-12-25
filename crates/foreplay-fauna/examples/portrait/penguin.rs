@@ -126,11 +126,14 @@ pub fn flipper(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, side: f32, shoulde
         (wrist + 0.05 * hand, -0.40, 0.24, 0.09),
     ] {
         let d = r * 0.5 * long * 0.5;
-        slab(tris, &[
-            [s - d, x, w * 0.8, 0.30],
-            [s, x, w, 0.34],
-            [s + d, x, w * 0.7, 0.28],
-        ]);
+        slab(
+            tris,
+            &[
+                [s - d, x, w * 0.8, 0.30],
+                [s, x, w, 0.34],
+                [s + d, x, w * 0.7, 0.28],
+            ],
+        );
     }
     // The hand: three bones grown into one plate, then two rows of fingers.
     for (x, w, end) in [(0.20, 0.19, 0.47), (-0.20, 0.17, 0.50)] {
@@ -219,7 +222,12 @@ pub fn flipper(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, side: f32, shoulde
             .collect();
         c.rod(SOFT, colour, &way, |_| 0.15 * r);
     }
-    for (x, colour, thick) in [(-0.72, VEIN, 0.24), (-0.64, ARTERY, 0.17), (0.72, VEIN, 0.18), (-0.56, NERVE, 0.13)] {
+    for (x, colour, thick) in [
+        (-0.72, VEIN, 0.24),
+        (-0.64, ARTERY, 0.17),
+        (0.72, VEIN, 0.18),
+        (-0.56, NERVE, 0.13),
+    ] {
         let way: Vec<Vec3> = (0..=20)
             .map(|i| {
                 let t = i as f32 / 20.0;
@@ -283,7 +291,8 @@ fn soil(who: AnimalEye, p: Vec2) -> (f32, Vec3, f32) {
             let warp = w + 60.0 * noise(w * 0.004);
             let cut = noise(warp * vec2(0.0016, 0.0058));
             let lip = noise(warp * vec2(0.0042, 0.0150) + 9.0);
-            let high = 34.0 * smooth(-0.35, 0.55, cut) + 11.0 * smooth(-0.1, 0.35, lip)
+            let high = 34.0 * smooth(-0.35, 0.55, cut)
+                + 11.0 * smooth(-0.1, 0.35, lip)
                 + 2.4 * noise(p * 0.030)
                 + 0.9 * noise(p * 0.11)
                 + 0.45 * noise(p * 0.45);
@@ -326,12 +335,19 @@ fn soil(who: AnimalEye, p: Vec2) -> (f32, Vec3, f32) {
             let rough = noise(p * 0.018) + 0.5 * noise(p * 0.05) + 0.3 * noise(p * 0.13);
             let moss = noise(p * 0.0105 + 3.0) + 0.55 * noise(p * 0.045) + 0.30 * noise(p * 0.17);
             let crust = smooth(0.42, 0.62, moss);
-            let pale = smooth(0.40, 0.70, noise(p * 0.013 + 40.0) + 0.5 * noise(p * 0.07 + 8.0));
+            let pale = smooth(
+                0.40,
+                0.70,
+                noise(p * 0.013 + 40.0) + 0.5 * noise(p * 0.07 + 8.0),
+            );
             (
                 26.0 * noise(p * 0.0042) + 3.6 * rough + 0.7 * noise(p * 0.5) + 0.8 * crust,
                 (grain * (0.80 + 0.16 * rough))
                     .lerp(vec3(0.42, 0.42, 0.37), 0.7 * pale)
-                    .lerp(vec3(0.55, 0.27, 0.035) * (0.9 + 0.2 * noise(p * 0.3)), 0.85 * crust),
+                    .lerp(
+                        vec3(0.55, 0.27, 0.035) * (0.9 + 0.2 * noise(p * 0.3)),
+                        0.85 * crust,
+                    ),
                 0.70,
             )
         }
@@ -343,7 +359,11 @@ pub fn look(who: AnimalEye, p: Vec3, n: Vec3) -> Matter {
     let snow = who == AnimalEye::Emperor;
     Matter {
         colour,
-        through: if snow { vec3(0.05, 0.08, 0.11) } else { Vec3::ZERO },
+        through: if snow {
+            vec3(0.05, 0.08, 0.11)
+        } else {
+            Vec3::ZERO
+        },
         rough,
         gloss: if snow { 0.03 } else { 0.035 },
         n,
@@ -398,22 +418,33 @@ pub fn behind(who: AnimalEye, d: Vec3) -> Vec3 {
         AnimalEye::Emperor => {
             let sky = vec3(0.74, 0.80, 0.86).lerp(vec3(0.33, 0.50, 0.74), smooth(0.0, 0.55, el));
             // A shelf of ice with blue clefts.
-            let top = 0.075 + 0.018 * noise(vec2(a * 5.0, 1.0)) + 0.008 * noise(vec2(a * 19.0, 4.0));
+            let top =
+                0.075 + 0.018 * noise(vec2(a * 5.0, 1.0)) + 0.008 * noise(vec2(a * 19.0, 4.0));
             let cleft = noise(vec2(a * 26.0, el * 9.0)) + 0.5 * noise(vec2(a * 61.0, el * 14.0));
             let ice = vec3(0.66, 0.76, 0.85).lerp(vec3(0.34, 0.54, 0.72), smooth(-0.2, 1.0, cleft))
                 * (0.86 + 1.6 * el.max(0.0));
             let snow = vec3(0.80, 0.84, 0.88);
-            snow.lerp(ice.lerp(sky, soft(el - top, 0.006)), soft(el - 0.012, 0.006))
+            snow.lerp(
+                ice.lerp(sky, soft(el - top, 0.006)),
+                soft(el - 0.012, 0.006),
+            )
         }
         AnimalEye::King => {
             let sky = vec3(0.66, 0.71, 0.75).lerp(vec3(0.42, 0.52, 0.62), smooth(0.0, 0.6, el));
             let hill = |k: f32, base: f32, h: f32| {
                 base + h * (noise(vec2(a * 2.1 + k, k)) + 0.4 * noise(vec2(a * 6.3, k + 2.0)))
             };
-            let far = vec3(0.30, 0.36, 0.42)
-                .lerp(vec3(0.74, 0.77, 0.80), smooth(0.1, 0.6, noise(vec2(a * 17.0, el * 26.0)) + 6.0 * (el - 0.12)));
+            let far = vec3(0.30, 0.36, 0.42).lerp(
+                vec3(0.74, 0.77, 0.80),
+                smooth(
+                    0.1,
+                    0.6,
+                    noise(vec2(a * 17.0, el * 26.0)) + 6.0 * (el - 0.12),
+                ),
+            );
             let tuft = noise(vec2(a * 34.0, el * 70.0)) + 0.6 * noise(vec2(a * 12.0, el * 30.0));
-            let near = vec3(0.085, 0.105, 0.036).lerp(vec3(0.27, 0.255, 0.105), smooth(-0.8, 0.9, tuft));
+            let near =
+                vec3(0.085, 0.105, 0.036).lerp(vec3(0.27, 0.255, 0.105), smooth(-0.8, 0.9, tuft));
             let c = far.lerp(sky, soft(el - hill(3.0, 0.17, 0.06), 0.008));
             near.lerp(c, soft(el - hill(8.0, 0.045, 0.030), 0.007))
         }
@@ -421,9 +452,11 @@ pub fn behind(who: AnimalEye, d: Vec3) -> Vec3 {
             let sky = vec3(0.70, 0.76, 0.80).lerp(vec3(0.36, 0.54, 0.76), smooth(0.0, 0.6, el));
             let f = 1.0 / (0.02 - el.min(0.0));
             let swell = noise(vec2(a * 9.0, f * 1.3)) + 0.5 * noise(vec2(a * 23.0, f * 2.9));
-            let sea = vec3(0.055, 0.150, 0.180).lerp(vec3(0.16, 0.30, 0.33), smooth(-0.8, 1.0, swell));
+            let sea =
+                vec3(0.055, 0.150, 0.180).lerp(vec3(0.16, 0.30, 0.33), smooth(-0.8, 1.0, swell));
             let sea = sea.lerp(Vec3::splat(0.72), 0.7 * smooth(0.75, 1.15, swell));
-            let hill = 0.022 + 0.020 * (noise(vec2(a * 2.6, 6.0)) + 0.4 * noise(vec2(a * 9.0, 2.0)));
+            let hill =
+                0.022 + 0.020 * (noise(vec2(a * 2.6, 6.0)) + 0.4 * noise(vec2(a * 9.0, 2.0)));
             let c = vec3(0.36, 0.45, 0.55).lerp(sky, soft(el - hill, 0.004));
             sea.lerp(c, soft(el, 0.004))
         }
@@ -439,7 +472,9 @@ pub fn moment(kind: &'static Kind, i: usize, what: u8) -> Penguin {
     if what == 1 {
         one.at.y = -3.0;
         one.doing = Doing::Flying;
-        one.wish = Wish::Dive { to: to - Vec3::Y * 3.0 };
+        one.wish = Wish::Dive {
+            to: to - Vec3::Y * 3.0,
+        };
         for _ in 0..150 {
             one.step(dt, |_| -9.0, |_| 0.0);
         }
@@ -495,7 +530,9 @@ pub fn mover(kind: &'static Kind, part: &str) -> Option<Penguin> {
             one.at.y = foot;
             one.doing = Doing::Flying;
             let side = if part == "turn" { 90.0 } else { 0.0 };
-            one.wish = Wish::Dive { to: to + vec3(side, 0.0, 0.0) };
+            one.wish = Wish::Dive {
+                to: to + vec3(side, 0.0, 0.0),
+            };
             for _ in 0..if side > 0.0 { 40 } else { 150 } {
                 one.step(dt, |_| -9.0, |_| 9.0);
             }

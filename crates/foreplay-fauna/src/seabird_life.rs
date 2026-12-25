@@ -331,8 +331,9 @@ impl Perch {
         let off = to - self.at;
         let flat = off.with_y(0.0).length();
         if flat > 0.05 {
+            // No spinning over a place right below or above it.
             let turn = turned(self.yaw, off.x.atan2(off.z));
-            self.yaw += turn * soft(2.6, dt);
+            self.yaw += turn * soft(2.6 * smooth(0.05, 0.6, flat), dt);
         }
         let nose = off.y.atan2(flat.max(0.05)).clamp(-1.35, 1.35);
         self.nose += (nose - self.nose) * soft(4.0, dt);
@@ -902,7 +903,7 @@ impl Life {
                 // Back up first, whatever it wants next.
                 self.since = 0.0;
             }
-            None if self.sit.at.y > water - 0.10 => {
+            None if self.sit.at.y > water - 0.01 => {
                 self.sit.at.y = water;
                 self.begin(Doing::Sitting);
             }
@@ -940,7 +941,6 @@ impl Life {
                     let at = self.sit.at;
                     self.news.push(News::Splash { at, speed: 1.0 });
                     self.begin(Doing::Chasing);
-                    self.sit.at.y -= 0.05;
                     return;
                 }
                 go = true;
