@@ -2037,7 +2037,9 @@
       "beat::Beat",
       "foreplay_people::Mover",
       "foreplay_people::User",
-      "foreplay_people::playing::Player"
+      "foreplay_people::playing::Player",
+      "ice::Glider",
+      "ice::Runners"
     ],
     "used_by": [],
     "controls": {},
