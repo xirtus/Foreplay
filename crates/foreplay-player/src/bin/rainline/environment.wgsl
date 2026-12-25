@@ -354,6 +354,11 @@ fn masked(uv: vec2<f32>, surface: u32) -> bool {
             & vec3(1023u)) / 1023.0;
     } else if v.surface == 77u {
         wood_axis = v.hinge;
+    } else if v.surface == 78u {
+        // The outer colour of the iris, and the half axes of the pupil.
+        let c = vec3(v.hinge.x%256.0,floor(v.hinge.x/256.0)%256.0,floor(v.hinge.x/65536.0))/255.0;
+        wood_axis = c*c;
+        wood = v.hinge.yz;
     } else if v.surface == 76u || v.surface == 5u {
         wood = v.hinge.xy;
         wood_axis.x = select(wood_axis.x,v.hinge.z,v.surface == 5u);
@@ -411,6 +416,20 @@ fn sky_color(v: vec3<f32>) -> vec3<f32> {
     return mix(color,vec3(0.63,0.70,0.72),cloud*0.55)
         +vec3(0.79,0.56,0.35)*pow(light,15.0)*0.32
         +vec3(3.4,2.4,1.3)*smoothstep(0.9994,0.99981,light);
+}
+// An animal's iris and pupil, `blur` iris radii soft: one pixel at any distance.
+fn iris(v: Pixel, blur: f32) -> vec3<f32> {
+    let away = length(v.uv);
+    let soft = max(0.03,0.6*blur);
+    // A pupil is rounder than a box and fuller than an ellipse.
+    let q = pow(abs(v.uv)/max(v.wood_profile,vec2(0.02)),vec2(2.6));
+    let pupil = pow(q.x+q.y,1.0/2.6);
+    let edge = soft/max(0.05,min(v.wood_profile.x,v.wood_profile.y));
+    let inner_edge = min(v.wood_profile.x,0.85);
+    var c = mix(v.color,v.wood_axis,smoothstep(inner_edge,0.90,away));
+    c = mix(c,c*0.18,smoothstep(0.86-soft,0.97+soft,away));
+    c = mix(c,vec3(0.030,0.021,0.016),smoothstep(1.0-soft,1.05+soft,away));
+    return mix(vec3(0.002),c,smoothstep(1.0-edge,1.0+edge,pupil));
 }
 @fragment fn sky_fragment(v: SkyPixel) -> @location(0) vec4<f32> {
     let far = frame.inverse_view_projection*vec4(v.ndc,1.0,1.0);
@@ -1445,7 +1464,7 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
     } else if v.surface == 77u {
         m = coat_material(v,face,max(length(world_dx),length(world_dy)));
     } else if v.surface == 78u {
-        m = Material(v.color,face,0.07);
+        m = Material(iris(v,max(length(coord_dx),length(coord_dy))),face,0.07);
     } else if v.surface == 76u {
         m = granite(v,face,max(length(world_dx),length(world_dy)));
     } else if (v.surface >= 11u && v.surface <= 26u) || v.surface == 37u {
@@ -1570,7 +1589,8 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
         result += (m.color*0.5+0.02)*rim*(sky_bounce*openness*0.9+sun_light*0.24*sunlight);
     } else if v.surface == 78u {
         let fresnel = 0.03+0.97*pow(1.0-clamp(dot(n,to_eye),0.0,1.0),5.0);
-        result += sky_color(reflect(-to_eye,n))*fresnel*contact*1.4;
+        // Under the trees it mirrors more leaves than sky.
+        result += sky_color(reflect(-to_eye,n))*fresnel*contact*openness*0.8;
     }
     return Opaque(vec4(tone(fog(result,v.world,-to_eye,distance)),1.0),receiver_texel(n,face,v.surface));
 }
