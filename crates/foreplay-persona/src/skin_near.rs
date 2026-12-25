@@ -8,7 +8,7 @@
 
 use crate::face_detail::{RegionSample, SkinLook, skin_albedo};
 use crate::face_space::FaceParams;
-use crate::people_bridge::{face_rig, hair_shadow};
+use crate::people_bridge::{face_rig, people_scalp};
 use bevy_math::Vec3;
 use foreplay_people::basis::Basis;
 use foreplay_people::{PersonMesh, Person, Region};
@@ -40,7 +40,7 @@ pub fn skin_near(person: &Person, looks: &FaceParams, mesh: &PersonMesh) -> Opti
     // As light as the recipe asks: measured on the plain skin of the body.
     let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
     let k = light(plain) / light(skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone).to_array());
-    let shadow = hair_shadow(person);
+    let scalp = people_scalp(person);
     let fingers = fingers(person, mesh);
     Some(
         mesh.colors
@@ -55,8 +55,7 @@ pub fn skin_near(person: &Person, looks: &FaceParams, mesh: &PersonMesh) -> Opti
                 let r = RegionSample { lips: f.lips[v], lids: f.lids[v], nose: f.nose[v], cheeks: f.cheeks[v], forehead: f.forehead[v], beard: f.beard[v], ears: f.ears[v], face: f.face[v] };
                 let a = (skin_albedo(at, &r, &tone) * k).to_array();
                 let colour = if part == Region::Hair {
-                    let w = 0.85 * shadow(at);
-                    [0, 1, 2].map(|k| a[k] * (1.0 - w) + person.outfit.hair_color[k] * w)
+                    scalp.over(at, Vec3::from(a)).to_array()
                 } else if part == Region::Skin {
                     // Blood shows at the knuckles and the finger tips.
                     let fold = if along > 0.5 && along < 2.4 { 1.0 - 2.4 * (along - along.round()).abs() } else { 0.0 };
