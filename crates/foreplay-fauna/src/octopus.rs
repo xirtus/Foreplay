@@ -62,7 +62,7 @@ pub static GIANT: Plan = Plan {
     arms: [0.80, 0.80, 0.80, 0.72],
     thick: [0.0290, 0.0012],
     root: 0.045,
-    web: [0.225, 0.37],
+    web: [0.250, 0.38],
     row: 0.66,
     sucker: 0.90,
 };
@@ -333,11 +333,11 @@ impl Plan {
         let z = q.dot(LEAN);
         let up = vec3(0.0, -LEAN.z, LEAN.y);
         let (x, y) = (q.x, q.dot(up));
-        let local = vec3(x, y, z - 0.100);
+        let local = vec3(x, y + 0.006, z - 0.104);
         // Broad behind the middle, drawn to a soft point at the end.
         let t = (local.z / 0.112).clamp(-1.0, 1.0);
         let wide = 1.0 + 0.16 * t - 0.20 * t * t * t.max(0.0);
-        let d = egg(local / vec3(wide, wide, 1.0), vec3(0.077, 0.070, 0.110));
+        let d = egg(local / vec3(wide, wide, 1.0), vec3(0.086, 0.080, 0.118));
         let neck = limb(p, NECK - LEAN * 0.010, NECK + LEAN * 0.035, 0.036, 0.046);
         let d = join(d, neck, 0.030);
         // The rim of the sack stands off the neck below and at its sides.
@@ -498,6 +498,13 @@ impl Plan {
         // Loose skin lies in folds along the sack, and in wrinkles below.
         let round = p.x.atan2((p - NECK).dot(vec3(0.0, -LEAN.z, LEAN.y)));
         let folds = (round * 13.0 + 2.6 * mid + 1.4 * big).sin() * sack * bare;
+        // On its sides and below the folds stand up as shelves with a wavy,
+        // pale brim, each in lobes.
+        // They run level when the sack hangs, not along it.
+        let run = 7.0 * round.abs() + 45.0 * z + 1.3 * cloud(q * 0.022 + 5.0) + 0.55 * mid;
+        let brim = (0.5 + 0.5 * (run * TAU / 1.9).sin()).powi(4);
+        let lobe = 0.15 + 0.85 * smooth(-0.30, 0.30, cloud(q * 0.085 + 13.0));
+        let shelf = brim * lobe * sack * bare * smooth(0.50, 1.10, round.abs());
         // And in long ones out along the web and the arms.
         let turn = p.x.atan2(p.z);
         let wave =
@@ -508,8 +515,9 @@ impl Plan {
             * (1.0 - sack)
             * smooth(0.06, 0.03, p.y);
         let small = cloud(vec3(q.x, q.y * 0.6, q.z) * 0.55);
-        let lift = 0.0135 * leaf
-            + 0.0036 * wart
+        let lift = 0.0160 * leaf * (1.0 - 0.6 * shelf)
+            + 0.0088 * shelf
+            + 0.0030 * wart
             + 0.00060 * grain
             + 0.0017 * folds * folds.abs()
             + 0.0011 * ridges
@@ -522,19 +530,20 @@ impl Plan {
         c = c.lerp(rust, 0.7 * smooth(0.0, 0.5, -mid + 0.4 * big));
         let net = smooth(0.25, 0.0, lesser.max(middling)) * bare;
         c = c.lerp(wine * 0.6, 0.55 * net);
-        let pale = vec3(0.50, 0.260, 0.135);
+        let pale = vec3(0.50, 0.235, 0.095);
         c = c.lerp(
             pale,
-            0.70 * smooth(0.45, 0.90, leaf) + 0.40 * smooth(0.45, 1.0, wart),
+            (0.45 * smooth(0.55, 1.0, leaf) + 0.25 * smooth(0.55, 1.0, wart))
+                .max(0.85 * smooth(0.30, 0.85, shelf)),
         );
         // Cloudy, cream and wine, over head and sack; tan round the eye.
         let above = smooth(0.040, 0.070, p.y);
         let cloudy = cloud(vec3(q.x, q.y * 1.4, q.z) * 0.085 + 31.0) + 0.35 * fine;
         c = c.lerp(
             vec3(0.56, 0.360, 0.235),
-            0.55 * smooth(0.12, 0.45, cloudy)
-                * (0.35 + 0.65 * above)
-                * (1.0 - 0.55 * sack)
+            0.42 * smooth(0.15, 0.50, cloudy)
+                * (0.12 + 0.88 * above)
+                * (1.0 - 0.75 * sack)
                 * (1.0 - under),
         );
         c = c.lerp(wine, 0.60 * smooth(-0.08, -0.42, cloudy) * (1.0 - under));
@@ -553,8 +562,8 @@ impl Plan {
         let low = vec3(0.60, 0.215, 0.125).lerp(vec3(0.46, 0.130, 0.080), smooth(-0.2, 0.4, mid));
         c = c.lerp(low, under);
         // The brim of the lids is white.
-        let lid = smooth(BALL + 0.0018, BALL + 0.0010, e.length());
-        c = c.lerp(vec3(0.70, 0.52, 0.42), 0.8 * lid);
+        let lid = smooth(BALL + 0.0026, BALL + 0.0016, e.length());
+        c = c.lerp(vec3(0.78, 0.68, 0.58), 0.9 * lid);
         // So is the inside of the sack.
         let around = p.x.abs().atan2((p - NECK).dot(vec3(0.0, -LEAN.z, LEAN.y)));
         let slot = (z - 0.026 - 0.010 * around.cos()).abs() - 0.0026;
@@ -579,7 +588,7 @@ impl Plan {
             colour: c.max(Vec3::splat(0.004)),
             rough: 0.46 + 0.08 * leaf,
             lift,
-            hang: down * 0.70 * leaf,
+            hang: down * 0.70 * leaf - Vec3::Y * 0.35 * shelf,
         }
     }
 

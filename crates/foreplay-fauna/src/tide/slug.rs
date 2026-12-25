@@ -54,17 +54,17 @@ fn blunt(t: f32) -> f32 {
 }
 
 const SLIM: &Line = &[
-    [0.0, 3.0, 0.0],
-    [2.4, 5.4, 2.6],
-    [3.2, 6.6, 3.6],
-    [3.3, 7.0, 3.7],
-    [3.3, 7.0, 3.6],
-    [3.1, 6.6, 3.4],
-    [2.8, 5.8, 3.0],
-    [2.2, 4.4, 2.4],
-    [1.4, 2.8, 1.6],
-    [0.7, 1.5, 0.8],
-    [0.0, 0.6, 0.0],
+    [0.0, 2.6, 0.0],
+    [2.1, 4.4, 2.2],
+    [2.5, 5.0, 2.8],
+    [2.5, 5.2, 2.8],
+    [2.5, 5.2, 2.8],
+    [2.4, 4.9, 2.6],
+    [2.1, 4.3, 2.3],
+    [1.7, 3.4, 1.9],
+    [1.1, 2.3, 1.3],
+    [0.6, 1.3, 0.7],
+    [0.0, 0.5, 0.0],
 ];
 
 #[allow(clippy::too_many_lines)]
@@ -95,21 +95,21 @@ fn shawl(h: &mut Heap) {
             let own = [1.0, 2.0, 3.0, 4.0].map(|j| hash(k * 1.7 + j) - 0.5);
             // In clusters, with gaps between them.
             let group = (i / 12) as f32;
-            let t = 0.235 + 0.082 * group + 0.050 * ((i % 4) as f32 / 3.0) + 0.012 * own[0];
-            let u = side * (0.050 + 0.052 * ((i / 4) % 3) as f32 + 0.012 * own[1]);
+            let t = 0.215 + 0.086 * group + 0.046 * ((i % 4) as f32 / 3.0) + 0.012 * own[0];
+            let u = side * (0.105 + 0.035 * ((i / 4) % 3) as f32 + 0.012 * own[1]);
             let root = body(SLIM, 46.0, u, t);
             let out = vec3(
-                side * (0.55 + 0.35 * ((i / 4) % 3) as f32 + 0.4 * own[2]),
-                1.05 + 0.3 * own[3],
-                -0.42 + 0.9 * own[0],
+                side * (0.85 + 0.30 * ((i / 4) % 3) as f32 + 0.4 * own[2]),
+                0.80 + 0.35 * own[3],
+                -0.55 + 0.5 * own[0],
             )
             .normalize();
-            let long = (10.5 + 4.0 * own[1])
+            let long = (7.4 + 2.6 * own[1])
                 * (1.0 - 0.45 * smooth(0.60, 0.92, t))
                 * (0.75 + 0.25 * smooth(0.22, 0.34, t));
             let bend = vec3(0.35 * own[2], -0.12, -0.30 + 0.5 * own[3]) * long;
             let p = |t: f32| root - out * 0.5 + out * long * t + bend * t * t;
-            let fat = 0.82 * if step > 1 { 1.4 } else { 1.0 };
+            let fat = 0.60 * if step > 1 { 1.4 } else { 1.0 };
             h.limb(
                 &[p(0.0), p(0.35), p(0.7), p(1.0)],
                 [8.0, 9.0],
@@ -121,8 +121,8 @@ fn shawl(h: &mut Heap) {
                 },
                 |t, u| {
                     let c = vec3(0.45, 0.075, 0.30)
-                        .lerp(vec3(0.86, 0.150, 0.012), smooth(0.02, 0.16, t));
-                    let c = c.lerp(vec3(0.90, 0.270, 0.012), smooth(0.45, 1.0, t));
+                        .lerp(vec3(0.80, 0.130, 0.012), smooth(0.02, 0.16, t));
+                    let c = c.lerp(vec3(0.92, 0.420, 0.080), smooth(0.35, 1.0, t));
                     let core = 0.5 + 0.5 * (u * TAU * 2.0).cos();
                     c * (0.86 + 0.20 * core)
                 },
@@ -130,40 +130,40 @@ fn shawl(h: &mut Heap) {
         }
         // Its feelers: a long smooth pair at the mouth, and a pair with leaves
         // on its head that smells the water.
-        let root = vec3(side * 1.7, 2.6, 21.2);
+        let root = vec3(side * 1.4, 2.2, 21.2);
         let p = |x: f32, y: f32, z: f32| root + vec3(side * x, y, z);
         h.limb(
             &[
                 p(-0.5, 0.0, -1.0),
-                p(2.4, 0.8, 4.0),
-                p(5.4, 0.9, 7.2),
-                p(9.2, 2.4, 8.6),
+                p(3.0, 0.6, 4.4),
+                p(8.0, 0.8, 7.4),
+                p(14.0, 2.6, 6.2),
             ],
             [14.0, 18.0],
             [0.18, 0.35],
             |t, _| (1.15 - 0.80 * t) * (1.0 - t.powi(14)).max(0.0).sqrt(),
-            |t, _| violet.lerp(vec3(0.42, 0.30, 0.85), smooth(0.2, 1.0, t)),
+            |t, _| violet.lerp(vec3(0.50, 0.46, 0.88), smooth(0.2, 0.9, t)),
         );
-        let root = vec3(side * 1.35, 5.6, 17.4);
+        let root = vec3(side * 1.15, 4.4, 17.4);
         let p = |x: f32, y: f32, z: f32| root + vec3(side * x, y, z);
         h.limb(
             &[
                 p(-0.2, -0.6, 0.0),
-                p(0.7, 2.4, 0.5),
-                p(1.6, 5.2, 0.5),
-                p(2.3, 7.6, 0.1),
+                p(0.8, 2.3, 0.3),
+                p(1.8, 5.2, 0.0),
+                p(2.7, 7.8, -0.5),
             ],
             [14.0, 44.0],
             [0.22, 0.25],
             |t, _| {
                 let club = smooth(0.24, 0.40, t);
-                let leaf = 0.24 * club * (t * TAU * 15.0).sin().abs();
-                (0.62 + 0.20 * club + leaf)
+                let leaf = 0.18 * club * (t * TAU * 15.0).sin().abs();
+                (0.54 + 0.32 * club + leaf)
                     * (1.0 - 0.45 * smooth(0.55, 1.0, t))
                     * (1.0 - t.powi(12)).max(0.0).sqrt()
             },
             |t, _| {
-                violet.lerp(vec3(0.62, 0.022, 0.018), smooth(0.18, 0.34, t))
+                violet.lerp(vec3(0.74, 0.070, 0.012), smooth(0.18, 0.34, t))
                     * (0.75 + 0.4 * (t * TAU * 15.0).sin().abs())
             },
         );
@@ -172,31 +172,31 @@ fn shawl(h: &mut Heap) {
 
 const STOUT: &Line = &[
     [0.0, 3.0, 0.0],
-    [6.5, 6.5, 7.0],
-    [8.4, 9.6, 8.6],
-    [8.6, 12.4, 8.4],
-    [9.0, 14.4, 8.8],
-    [9.2, 15.0, 9.0],
-    [8.8, 14.4, 8.8],
-    [7.6, 12.4, 7.8],
-    [5.6, 8.8, 6.2],
-    [3.0, 4.8, 3.8],
+    [8.6, 7.6, 6.6],
+    [6.0, 10.2, 6.0],
+    [6.2, 11.6, 6.4],
+    [6.7, 12.6, 6.8],
+    [7.0, 13.0, 7.0],
+    [6.8, 12.4, 6.8],
+    [6.0, 10.6, 6.2],
+    [5.0, 8.0, 5.4],
+    [3.6, 5.0, 4.2],
     [0.0, 1.0, 0.0],
 ];
 
 fn clown(h: &mut Heap) {
-    let white = vec3(0.56, 0.58, 0.64);
-    let orange = vec3(0.86, 0.200, 0.010);
+    let white = vec3(0.60, 0.63, 0.68);
+    let orange = vec3(0.84, 0.105, 0.008);
     h.hide(
         [90.0, 180.0],
         [0.22, 0.30],
         |u, t| {
             let t = blunt(t);
             let p = body(STOUT, 64.0, u, t);
-            let (d, own) = grain(p * 0.27);
-            let mark = smooth(0.20 + 0.20 * own, 0.12 + 0.18 * own, d)
-                * smooth(0.25, 0.4, own)
-                * smooth(0.12, 0.30, p.y / 15.0);
+            let (d, own) = grain(p * 0.36);
+            let mark = smooth(0.17 + 0.18 * own, 0.12 + 0.16 * own, d)
+                * smooth(0.10, 0.22, p.y / 15.0)
+                * smooth(0.86, 0.74, t);
             let (e, _) = grain(p * 1.1);
             let mote = smooth(0.24, 0.10, e);
             let rim = smooth(0.955, 0.985, t);
@@ -223,7 +223,7 @@ fn clown(h: &mut Heap) {
             [10.0, 9.0],
             [0.22, 0.30],
             |t, u| {
-                fat * (1.0 - 0.42 * t + 0.16 * smooth(0.55, 0.8, t) * (1.0 + (u * TAU * 5.0).cos()))
+                fat * (1.0 - 0.42 * t + 0.05 * smooth(0.55, 0.8, t) * (1.0 + (u * TAU * 5.0).cos()))
                     * (1.0 - t.powi(9)).max(0.0).sqrt()
             },
             |t, _| white.lerp(orange, smooth(from, from + 0.25, t)),
@@ -232,24 +232,29 @@ fn clown(h: &mut Heap) {
     let step = if h.fine < 0.4 { 2 } else { 1 };
     // Fingers along the edge of its back, and branched ones round its brow.
     for side in [1.0f32, -1.0] {
-        for i in (0..16).step_by(step) {
+        for i in (0..9).step_by(step) {
             let own = hash(vec2(i as f32, side));
-            let t = 0.16 + 0.70 * i as f32 / 15.0;
-            let root = body(STOUT, 64.0, side * (0.185 + 0.02 * own), t);
+            let t = 0.20 + 0.52 * i as f32 / 8.0;
+            let root = body(
+                STOUT,
+                64.0,
+                side * (0.055 + 0.13 * own),
+                t + 0.03 * (own - 0.5),
+            );
             finger(
                 h,
                 root,
-                vec3(side, 0.55, 0.3 * (own - 0.5)),
-                2.2 + 1.8 * own,
-                0.80,
-                0.20,
+                vec3(0.7 * side, 1.0, 0.3 * (own - 0.5)),
+                1.5 + 1.6 * own,
+                1.15,
+                -0.05,
             );
         }
         for i in 0..9 {
             let own = hash(vec2(i as f32 + 40.0, side));
             let a = 0.10 + 0.20 * i as f32;
             let way = vec3(side * a.sin(), 0.12 + 0.2 * own, a.cos());
-            let root = vec3(way.x * 7.4, 4.0 + 0.6 * own, 26.0 + 5.0 * a.cos());
+            let root = vec3(way.x * 8.6, 4.0 + 0.6 * own, 26.0 + 5.0 * a.cos());
             finger(h, root, way, 3.4 + 1.2 * own, 0.72, 0.30);
             for b in [-0.7f32, 0.7] {
                 let fork = vec3(
@@ -261,7 +266,7 @@ fn clown(h: &mut Heap) {
             }
         }
         // The pair that smells, leaved, in a sheath.
-        let root = body(STOUT, 64.0, side * 0.085, 0.20);
+        let root = body(STOUT, 64.0, side * 0.085, 0.14);
         h.limb(
             &[
                 root - Vec3::Y * 0.8,
@@ -278,13 +283,13 @@ fn clown(h: &mut Heap) {
                     * (1.0 - t.powi(12)).max(0.0).sqrt()
             },
             |t, _| {
-                white.lerp(orange * vec3(0.9, 0.7, 1.0), smooth(0.22, 0.36, t))
+                white.lerp(orange, smooth(0.22, 0.36, t))
                     * (0.78 + 0.3 * (t * TAU * 13.0).sin().abs())
             },
         );
     }
     // Its gills stand in a plume of five on its back.
-    let hub = body(STOUT, 64.0, 0.0, 0.70);
+    let hub = body(STOUT, 64.0, 0.0, 0.60);
     for i in 0..5 {
         let a = i as f32 / 5.0 * TAU + 0.3;
         let out = vec3(a.sin(), 0.0, a.cos());
