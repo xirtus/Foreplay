@@ -149,6 +149,8 @@ impl Plan {
                 ],
                 flesh: FLESH,
                 head: SKULL.head(),
+                mask: None,
+                cuts: Vec::new(),
                 mouth: SKULL.at([0.0, -4.0, -3.0]),
                 nostril: (SKULL.at([3.4, 2.5, 12.6]), 0.75 * MM),
                 lips: (

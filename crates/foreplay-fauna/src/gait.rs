@@ -648,14 +648,16 @@ impl Walker {
                 beat.floor() as i64 as u64 + if side > 0.0 { 500 } else { 900 },
             );
             let flick = (beat.fract() * 7.0).min(1.0) * ((1.0 - beat.fract()) * 7.0).min(1.0);
-            let turned = side * (0.55 * (own - 0.35) * flick + 0.25) * (1.0 - self.alarm);
+            // A cat's were measured as they stand when it looks at something.
+            let aside = if self.plan.masked().is_some() { 0.0 } else { 1.0 };
+            let turned = side * (0.55 * (own - 0.35) * flick + 0.25 * aside) * (1.0 - self.alarm);
             let back = -0.55 * self.between(|g| g.rush);
             self.joint(
                 &mut pose,
                 id,
                 Quat::from_rotation_x(back)
                     * Quat::from_rotation_y(turned)
-                    * Quat::from_rotation_z(-side * 0.35 * (1.0 - self.alarm)),
+                    * Quat::from_rotation_z(-side * 0.35 * aside * (1.0 - self.alarm)),
             );
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.

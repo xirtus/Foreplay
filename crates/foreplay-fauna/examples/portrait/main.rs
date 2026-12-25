@@ -1586,6 +1586,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         _ => (0.005, 2_400_000),
     };
     // `DRAFT=1` for a quick look: a third of the hairs.
+    // His mane is long and thick.
+    let hairs = if plan.name == "lion" { hairs / 5 * if std::env::var_os("DRAFT").is_some() { 10 } else { 6 } } else { hairs };
     let hairs = if std::env::var_os("DRAFT").is_some() {
         hairs / 3
     } else {
@@ -1603,6 +1605,12 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         .iter()
         .any(|n| what.starts_with(n));
     let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
+    // Some were taken from below: the ground makes room.
+    if view == "like" {
+        for t in beast.tris.iter_mut().filter(|t| matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS)) {
+            t.c.iter_mut().for_each(|c| c.p.y -= 2.0);
+        }
+    }
     println!(
         "{} triangles, {:.1} s",
         beast.tris.len(),
@@ -1621,6 +1629,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let level = (beast.ahead * vec3(1.0, 0.0, 1.0)).normalize();
     let left = Vec3::Y.cross(level);
+    let view_is = view;
     let (eye, to, view, open) = match view {
         "front" | "face" => {
             let to = beast.head + (vec3(0.0, 0.01, 0.0) - level * 0.02) * k;
@@ -1672,9 +1681,16 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         Box::new(snowed(ahead))
     };
     let backdrop = |d: Vec3| backdrop(d);
+    // A photograph is mostly taken with the sun behind the camera.
+    let behind = (view_is == "like").then(|| {
+        let back = (eye - to).normalize();
+        (back + Vec3::Y * 0.75 + Vec3::Y.cross(back) * 0.25).normalize()
+    });
     // Lower without snow to light it from below.
     let sun = (
-        if summer {
+        if let Some(behind) = behind {
+            behind
+        } else if summer {
             vec3(0.78, 0.36, 0.66)
         } else {
             vec3(0.60, 0.52, 0.75)

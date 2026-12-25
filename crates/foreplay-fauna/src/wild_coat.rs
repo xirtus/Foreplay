@@ -130,20 +130,7 @@ impl Skin {
         spot
     }
 
-    /// The bare nose: `None` off it.
-    fn nose(&self, p: &Place, from: f32, half: f32) -> Option<Spot> {
-        let on = p.on == bone::HEAD
-            && p.down + p.w * 0.002 > from
-            && p.brow > -0.35
-            && p.q.x.abs() < half;
-        on.then(|| Spot {
-            colour: BARE * (1.0 + 2.0 * p.mottle),
-            hair: 0.0,
-            rough: 0.34,
-        })
-    }
-
-    /// The same on a head drawn on its skull, where `m` is the place on it: as
+    /// The bare nose of a head drawn on its skull, `None` off it, where `m` is the place on it: as
     /// far back, as low and as far out as this, in millimetres.
     fn pad(&self, p: &Place, m: Vec3, [back, low, half]: [f32; 3]) -> Option<Spot> {
         let round = 1.0 - 0.45 * smooth(low + 0.5 * half, low, m.y);

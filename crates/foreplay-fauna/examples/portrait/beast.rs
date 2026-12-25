@@ -13,14 +13,14 @@ use std::f32::consts::{PI, TAU};
 
 const HIDE: u16 = 0;
 const HAIR: u16 = 1;
-const SNOW: u16 = 2;
+pub const SNOW: u16 = 2;
 /// Left and right.
-const TRUNK: u16 = 5;
+pub const TRUNK: u16 = 5;
 
 /// Skin so thin that the sun comes through.
 const EAR: u16 = 8;
-const EARTH: u16 = 6;
-const GRASS: u16 = 7;
+pub const EARTH: u16 = 6;
+pub const GRASS: u16 = 7;
 
 /// How deep the snow lies.
 const DEEP: f32 = 0.030;
@@ -53,6 +53,8 @@ pub struct Beast {
     pub ahead: Vec3,
     /// How the head is turned and where it begins, from the plan to here.
     pub posed: (Quat, Vec3),
+    /// Whether light shines through long pale hair.
+    pub mane: bool,
 }
 
 impl Beast {
@@ -81,7 +83,7 @@ impl Beast {
         }
         let pose = walker.pose();
         let posed = grown.posed(&pose);
-        let mut tris = Vec::new();
+        let (mut tris, mut bits) = (Vec::new(), Vec::new());
         let balls: Vec<_> = grown.eyes.iter().map(|e| e.indices.clone()).collect();
         for (k, t) in grown.indices.chunks(3).enumerate() {
             let c = [t[0], t[1], t[2]].map(|i| {
@@ -89,11 +91,19 @@ impl Beast {
                 Corner {
                     p: posed[i as usize].0,
                     n: posed[i as usize].1,
-                    colour: v.colour * (1.0 - 0.72 * smooth(0.003, 0.016, v.hair)),
+                    colour: v.colour * (1.0 - if v.bones[0] as usize >= bone::EAR_L && v.bones[0] as usize <= bone::EAR_R && matches!(plan.name, "lion" | "lioness" | "leopard" | "tiger" | "mountain lion" | "bobcat") { 0.20 } else { 0.72 * (1.0 - 0.65 * smooth(0.35, 0.60, v.colour.min_element())) } * smooth(0.003, 0.016, v.hair)),
                     uv: vec2(v.rough, v.hair),
                 }
             });
             let ball = balls.iter().any(|b| b.contains(&(3 * k)));
+            // The leather of a nose is painted finer than the skin is.
+            let v = [t[0], t[1], t[2]].map(|i| &grown.vertices[i as usize]);
+            if !ball
+                && v.iter().all(|v| usize::from(v.bones[0]) == bone::HEAD && v.loose == 0.0)
+                && v.iter().any(|v| plan.painted(v.pos, v.normal).is_some_and(|s| s.1 < 0.002 || s.2 > 0.70))
+            {
+                finer(&mut bits, plan, v, c);
+            }
             // Ours take the place of the plain dark balls.
             tris.push(Tri {
                 c: if ball { [c[0]; 3] } else { c },
@@ -104,6 +114,8 @@ impl Beast {
                 },
             });
         }
+        // After all the others: hairs know their triangle by its number.
+        tris.append(&mut bits);
         let ahead = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
         let ahead = pose.joints[bone::HEAD].0 * ahead;
         for e in &grown.eyes {
@@ -131,14 +143,21 @@ impl Beast {
             _ => 1.0,
         };
         let male = plan.name == "male grey wolf";
+        let lion = plan.name == "lion";
+        let solved = lion || matches!(plan.name, "lioness" | "leopard" | "tiger" | "mountain lion" | "bobcat");
         let area = |t: &Tri| (t.c[1].p - t.c[0].p).cross(t.c[2].p - t.c[0].p).length() * 0.5;
         let skin: Vec<(usize, f32)> = grown
             .indices
             .chunks(3)
             .enumerate()
-            .filter(|(_, t)| t.iter().all(|&i| grown.vertices[i as usize].hair > 0.001 * fine))
+            .filter(|(_, t)| {
+                let furry = |i: &u32| grown.vertices[*i as usize].hair > 0.001 * fine;
+                // On a painted face every hair is asked by itself.
+                let v = &grown.vertices[t[0] as usize];
+                if solved && usize::from(v.bones[0]) == bone::HEAD && plan.painted(v.pos, v.normal).is_some() { t.iter().any(furry) } else { t.iter().all(furry) }
+            })
             .map(|(k, t)| {
-                let long = grown.vertices[t[0] as usize].hair;
+                let long = t.iter().map(|&i| grown.vertices[i as usize].hair).fold(0.0, f32::max);
                 // A tail that is all hair needs more of it.
                 let tail = usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::TAIL;
                 let more = if plume_of(plan) && tail { 7.0 } else { 1.0 };
@@ -146,6 +165,9 @@ impl Beast {
                 let eye = plan.eyes.map(|e| e.distance(grown.vertices[t[0] as usize].pos));
                 let near = smooth(0.060, 0.035, eye[0].min(eye[1]));
                 let more = if male { more * (1.0 + 1.6 * near) } else { more };
+                // The short fur of a lion's face, seen from close by.
+                let head = (0..3).all(|j| usize::from(grown.vertices[t[j] as usize].bones[0]) == bone::HEAD);
+                let more = if solved && head && (long < 0.020 || !lion) { 4.0 } else if lion && long > 0.05 || solved && matches!(usize::from(grown.vertices[t[0] as usize].bones[0]), bone::NECK | bone::NAPE) { 2.0 } else { more };
                 (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 4.5) * more)
             })
             .collect();
@@ -188,12 +210,21 @@ impl Beast {
                 let long = (0..3)
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
+                // Every hair of a painted face has the colour of its own place.
+                let on_skin = usize::from(grown.vertices[ids[0]].bones[0]) == bone::HEAD && !balls.iter().any(|b| b.contains(&(3 * k)));
+                let (colour, long) = match on_skin.then(|| plan.painted(mix(&|i| grown.vertices[i].pos), mix(&|i| grown.vertices[i].normal))) {
+                    Some(Some((c, l, _))) => (c, l),
+                    _ => (colour, long),
+                };
+                if long < 0.001 * fine {
+                    continue;
+                }
                 // Locks are laid as it stands, where the skin of the nape stretches too.
                 let mixed = if plan.name.ends_with("grey wolf") { 1.0 } else { 0.0 };
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, male), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male { 1.0 } else if solved { 0.6 } else { 0.0 }), rng);
             }
         }
         if savanna(plan.name) {
@@ -213,13 +244,14 @@ impl Beast {
             head,
             body,
             ahead: ahead.normalize(),
+            mane: lion,
             posed: (turn, start - turn * plan.bones[bone::HEAD].head),
         }
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         let (colour, through, rough, gloss, n) = match kind {
-            HAIR => (c.colour, c.colour * 0.35, 0.45, 0.022, c.n),
+            HAIR => (c.colour, c.colour * if self.mane { 0.55 } else { 0.35 }, 0.45, 0.022, c.n),
             HIDE | EAR => {
                 // Nose leather is cobbled.
                 let bare = smooth(0.003, 0.0, c.uv.y);
@@ -231,7 +263,7 @@ impl Beast {
                     if kind == EAR { c.colour * vec3(0.60, 0.42, 0.34) } else { Vec3::ZERO },
                     c.uv.x.max(0.25) + 0.10 * bare,
                     // Lids are matt beside the wet leather of the nose.
-                    0.040 - 0.030 * smooth(0.5, 0.75, c.uv.x),
+                    0.040 - 0.030 * smooth(0.5, 0.75, c.uv.x) - 0.010 * smooth(0.80, 0.95, c.uv.x),
                     (c.n + g).normalize(),
                 )
             }
@@ -282,6 +314,34 @@ impl Beast {
     }
 }
 
+/// A piece of skin in sixty-four, each painted by itself, a hair's breadth
+/// over the one it lies on.
+fn finer(tris: &mut Vec<Tri>, plan: &Plan, v: [&foreplay_fauna::Vertex; 3], c: [Corner; 3]) {
+    const N: usize = 8;
+    let at = |i: usize, j: usize| {
+        let (a, b) = (i as f32 / N as f32, j as f32 / N as f32);
+        let w = [1.0 - a - b, a, b];
+        let mix = |f: &dyn Fn(usize) -> Vec3| -> Vec3 { (0..3).map(|k| f(k) * w[k]).sum() };
+        let n = mix(&|k| c[k].n).normalize_or(Vec3::Y);
+        let (colour, hair, rough) = plan.painted(mix(&|k| v[k].pos), mix(&|k| v[k].normal)).unwrap_or((Vec3::ZERO, 0.01, 0.9));
+        Corner {
+            p: mix(&|k| c[k].p) + n * 0.000_12,
+            n,
+            // Between short hairs it is dark, or its edge would shine.
+            colour: colour * (1.0 - 0.90 * smooth(0.000_3, 0.002, hair)),
+            uv: vec2(rough, hair),
+        }
+    };
+    for i in 0..N {
+        for j in 0..N - i {
+            tris.push(Tri { c: [at(i, j), at(i + 1, j), at(i, j + 1)], kind: HIDE });
+            if i + j + 1 < N {
+                tris.push(Tri { c: [at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], kind: HIDE });
+            }
+        }
+    }
+}
+
 /// Whose tail is a plume of long banded hair.
 fn plume_of(plan: &Plan) -> bool {
     plan.name == "red squirrel"
@@ -299,7 +359,7 @@ fn hair(
     (root, n, lie): (Vec3, Vec3, Vec3),
     long: f32,
     (colour, mixed): (Vec3, f32),
-    (fine, plume, grey, male): (f32, bool, f32, bool),
+    (fine, plume, grey, own_shade): (f32, bool, f32, f32),
     rng: &mut Rng,
 ) {
     let q = root;
@@ -322,21 +382,27 @@ fn hair(
         } else {
             0.55 + 0.35 * rng.next()
         } * (0.82 + 0.36 * lock.2);
+    // The mane of a lion stands off, in locks that wave.
+    let mane = if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
     let to = lock.1 - q;
     let to = to - n * to.dot(n);
-    let swirl = flow(q * 7.0) * 0.22 + flow(lock.1 * 61.0) * 0.34 * thick;
+    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.30 * mane);
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     // The hair of a squirrel's tail stands off to all sides.
-    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() };
+    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.25 + 0.35 * lock.2) };
     let start = (way + n * stand + own * (0.12 + 0.12 * thick)).normalize();
-    let droop = Vec3::NEG_Y * 0.20 * thick - n * 0.16;
+    let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane) - n * 0.16;
+    let wave = flow(lock.1 * 37.0) * 0.24 * mane * long;
+    let turns = 5.0 + 3.0 * lock.2;
     let at =
-        |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (0.3 + 0.7 * thick);
-    let half = if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else { fine } * (0.8 + 0.4 * rng.next());
+        |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (0.3 + 0.7 * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
+    let half = if own_shade > 0.0 && own_shade < 1.0 && long < 0.012 { 0.65 } else { 1.0 } * if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else { fine } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);
+    // Dark between the locks of a mane.
+    let shade = shade * (1.0 - 0.36 * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
     // Pale hairs stand among the dark ones, and grey ones among the pale.
     let stray = rng.next();
     let other = if colour.max_element() > 0.30 {
@@ -349,12 +415,12 @@ fn hair(
     let colour = colour.lerp(other, mixed * 0.55 * smooth(0.72, 1.0, stray));
     // On a male wolf no hair is like the next, on the short face too, and
     // whole locks of the mane are darker.
-    let (colour, shade) = if male {
-        let salt = smooth(0.02, 0.09, colour.max_element());
+    let (colour, shade) = if own_shade > 0.0 {
+        let salt = own_shade * (1.0 - 0.75 * mane) * if own_shade < 1.0 { 0.78 + 0.22 * thick } else { 1.0 } * smooth(0.02, 0.09, colour.max_element()) * (1.0 - 0.5 * smooth(0.45, 0.65, colour.min_element()));
         let one = rng.next();
         let c = colour * (1.0 - 0.80 * salt * smooth(0.36, 0.16, one));
-        let c = (c * (1.0 + 0.85 * salt * smooth(0.70, 0.92, one))).min(Vec3::splat(0.66));
-        (c, shade * (1.0 + 0.90 * thick * (lock.2 - 0.62)))
+        let c = (c * (1.0 + 0.85 * salt * smooth(0.70, 0.92, one))).min(Vec3::splat(0.80));
+        (c, shade * (1.0 + 0.90 * own_shade * thick * (lock.2 - 0.62)))
     } else {
         (colour, shade)
     };
@@ -390,13 +456,13 @@ fn hair(
             let ink = k * tip * smooth(0.70, 0.86, t);
             return c.lerp(vec3(0.016, 0.013, 0.012), ink) * shade;
         }
-        let c = band * (0.42 + 0.68 * smooth(0.05, 0.55, t));
+        let c = band * (0.42 + 0.28 * mane + (0.68 - 0.28 * mane) * smooth(0.05, 0.55, t));
         c.lerp(
             vec3(0.014, 0.012, 0.012),
             ink * smooth(ends, ends + 0.22, t),
         ) * shade
     };
-    let steps = if plume { 9 } else if long > 0.014 { 5 } else { 3 };
+    let steps = if plume || mane > 0.5 { 9 } else if long > 0.014 { 5 } else { 3 };
     let turn = Quat::from_axis_angle(start, (rng.next() - 0.5) * PI);
     let across = turn * side;
     for i in 0..steps {
