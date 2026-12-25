@@ -18,7 +18,9 @@ use foreplay_eyes::AnimalEye;
 const HEAD_ROWS: &[Row] = &[
     // The long upper lip hangs over the lower one.
     (Mid(HEAD), [0.0, -39.0, -20.0], [0.0, -86.0, 20.0], 24.0, 36.0, 1.26, 12.0),
-    (Side(HEAD), [14.5, -42.0, -25.0], [23.5, -92.0, 6.0], 17.0, 27.0, 1.16, 12.0),
+    (Side(HEAD), [14.5, -42.0, -25.0], [25.5, -92.0, 6.0], 17.0, 28.0, 1.16, 12.0),
+    // The loose cheeks behind the corners of the mouth.
+    (Side(HEAD), [27.0, -104.0, 14.0], [33.0, -176.0, 36.0], 26.0, 30.0, 1.10, 20.0),
     // The nostril's soft side.
     (Side(HEAD), [20.0, -66.0, 38.0], [23.0, -104.0, 53.0], 17.0, 19.0, 1.26, 10.0),
     // Lower lip and chin.
@@ -31,10 +33,12 @@ const HEAD_ROWS: &[Row] = &[
     // The skull, wide over the eyes, and back to the neck.
     (Mid(HEAD), [0.0, -300.0, 146.0], [0.0, -396.0, 142.0], 72.0, 88.0, 1.04, 14.0),
     (Mid(HEAD), [0.0, -396.0, 142.0], [0.0, -520.0, 116.0], 88.0, 82.0, 1.09, 18.0),
+    // The crest at the back of the skull, behind the horns.
+    (Mid(HEAD), [0.0, -450.0, 196.0], [0.0, -558.0, 176.0], 44.0, 32.0, 1.30, 18.0),
     // The knob in the middle of the forehead.
     (Mid(HEAD), [0.0, -313.0, 212.0], [0.0, -350.0, 237.0], 29.0, 27.0, 1.25, 16.0),
     // Brow over the eye, cheekbone from under it to the ear.
-    (Side(HEAD), [79.0, -340.0, 151.0], [92.0, -404.0, 147.0], 22.0, 25.0, 1.14, 16.0),
+    (Side(HEAD), [79.0, -340.0, 151.0], [94.0, -404.0, 146.0], 20.0, 23.0, 1.14, 18.0),
     (Side(HEAD), [33.0, -200.0, 64.0], [73.0, -330.0, 84.0], 22.0, 24.0, 1.10, 24.0),
     (Side(HEAD), [73.0, -330.0, 84.0], [91.2, -440.0, 92.0], 24.0, 24.0, 1.14, 22.0),
     // The jaw to its corner.
@@ -43,10 +47,10 @@ const HEAD_ROWS: &[Row] = &[
     (Side(HEAD), [42.0, -290.0, 46.0], [66.1, -420.0, 52.0], 34.0, 42.0, 0.91, 30.0),
     // The horns: bone under skin and hair, thick where they start.
     (Side(HEAD), [48.8, -442.0, 186.0], [65.7, -470.0, 238.0], 46.0, 31.0, 0.92, 26.0),
-    (Side(HEAD), [65.7, -470.0, 238.0], [75.5, -500.0, 292.0], 31.0, 27.0, 0.94, 14.0),
-    (Side(HEAD), [75.5, -500.0, 292.0], [82.0, -520.0, 326.0], 28.0, 32.0, 0.96, 8.0),
+    (Side(HEAD), [65.7, -470.0, 238.0], [73.5, -494.0, 276.0], 30.0, 25.0, 0.94, 14.0),
+    (Side(HEAD), [73.5, -494.0, 276.0], [79.0, -511.0, 304.0], 26.0, 29.0, 0.96, 8.0),
     // Root of the ear.
-    (Side(HEAD), [90.0, -494.0, 106.0], [116.0, -508.0, 118.0], 31.0, 16.0, 1.10, 26.0),
+    (Side(HEAD), [84.0, -500.0, 104.0], [108.0, -516.0, 114.0], 26.0, 11.0, 1.10, 30.0),
 ];
 
 /// The trunk: short, very deep in front, and falling away behind.
@@ -65,11 +69,11 @@ const TRUNK: &[Row] = &[
     // The neck, a long wedge.
     (Mid(CHEST), [0.0, 2.250, 0.500], [0.0, 2.560, 0.750], 0.360, 0.250, 0.58, 0.16),
     (Mid(NECK), [0.0, 2.560, 0.750], [0.0, 2.860, 1.100], 0.250, 0.180, 0.64, 0.05),
-    (Mid(NECK), [0.0, 2.860, 1.100], [0.0, 3.170, 1.420], 0.180, 0.145, 0.72, 0.04),
-    (Mid(NAPE), [0.0, 3.170, 1.420], [0.0, 3.520, 1.620], 0.145, 0.118, 0.80, 0.04),
-    (Mid(NAPE), [0.0, 3.520, 1.620], [0.0, 3.630, 1.700], 0.118, 0.112, 0.84, 0.08),
+    (Mid(NECK), [0.0, 2.860, 1.100], [0.0, 3.170, 1.420], 0.180, 0.140, 0.72, 0.04),
+    (Mid(NAPE), [0.0, 3.170, 1.420], [0.0, 3.520, 1.620], 0.143, 0.111, 0.80, 0.04),
+    (Mid(NAPE), [0.0, 3.520, 1.620], [0.0, 3.640, 1.698], 0.111, 0.100, 0.84, 0.08),
     // The throat, where the jaw goes over into the neck.
-    (Mid(NAPE), [0.0, 3.360, 1.590], [0.0, 3.480, 1.760], 0.090, 0.072, 0.90, 0.09),
+    (Mid(NAPE), [0.0, 3.360, 1.585], [0.0, 3.500, 1.748], 0.086, 0.065, 0.90, 0.08),
     // The tail.
     (Mid(TAIL), [0.0, 1.900, -0.670], [0.0, 1.760, -0.765], 0.045, 0.032, 1.0, 0.05),
     (Mid(TAIL), [0.0, 1.760, -0.765], [0.0, 1.150, -0.800], 0.030, 0.015, 1.0, 0.03),
@@ -117,7 +121,7 @@ const HINDLEG: [[f32; 5]; 11] = [
 ];
 
 const TASSEL: u64 = 700;
-const MANE: u64 = 9500;
+const MANE: u64 = 15000;
 const TUFTS: u64 = 4200;
 
 /// Whether this lock stands in the rust-red mane; the others are black.
@@ -147,7 +151,7 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
     let poll = skull.at([0.0, -585.0, 160.0]);
     let ridge = [
         [poll[1], poll[2]],
-        [3.570, 1.512],
+        [3.570, 1.522],
         [3.258, 1.308],
         [2.985, 0.985],
         [2.740, 0.600],
@@ -178,19 +182,19 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
                     0.30 * stray(1) - 0.12,
                     0.30 * stray(2),
                 ),
-            long: (0.085 + 0.055 * own(150_000 + i)) * low,
-            wide: 0.0032,
+            long: (0.058 + 0.040 * own(150_000 + i)) * low,
+            wide: 0.0024,
         });
     }
     for i in 0..TUFTS {
         // A ring of black hair round the end of each horn.
         let side = if i % 2 == 0 { 1.0 } else { -1.0 };
         let (a, t) = (own(60_000 + i) * std::f32::consts::TAU, own(62_000 + i));
-        let r = 24.0 + 5.0 * t;
+        let r = 22.0 + 5.0 * t;
         let root = skull.at([
-            side * (77.5 + 4.0 * t + r * a.cos()),
-            -503.0 - 15.0 * t + r * a.sin(),
-            290.0 + 44.0 * t,
+            side * (75.0 + 4.0 * t + r * a.cos()),
+            -496.0 - 14.0 * t + r * a.sin(),
+            270.0 + 42.0 * t,
         ]);
         let (up, back) = (0.95, -0.42);
         all.push(Lock {
@@ -201,7 +205,7 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
                 up + 0.3 * (own(64_000 + i) - 0.5),
                 back + 0.36 * a.sin(),
             ),
-            long: 0.012 + 0.016 * own(66_000 + i),
+            long: 0.007 + 0.009 * own(66_000 + i),
             wide: 0.0024,
         });
     }
@@ -235,9 +239,14 @@ impl Plan {
     pub fn giraffe(seed: u64) -> Self {
         let skull = Skull {
             rows: HEAD_ROWS,
-            big: 0.00133,
+            // From the lips to the back of the skull 0.26 of the height at the
+            // withers, as on four photographs from the side. With `size` that
+            // makes a skull of 61 cm; a Masai cow's is 56 (FMNH 127880, figure
+            // 7 of https://doi.org/10.1371/journal.pone.0315043), a northern
+            // bull's 62 (MNHNL 132557).
+            big: 0.00119,
             tip: [-20.0, -7.0],
-            nose: [3.420, 2.300],
+            nose: [3.454, 2.233],
             lean: 0.21,
         };
         let sheet = Sheet {
@@ -297,10 +306,10 @@ impl Plan {
             ear: [[112.0, -506.0, 112.0], [256.0, -550.0, 208.0]],
             // A slit that it can close, high on the side of the muzzle.
             muzzle: Muzzle::Mirror([
-                ([21.0, -57.0, 27.0], 5.0),
-                ([26.5, -68.0, 42.0], 9.0),
-                ([29.0, -80.0, 54.0], 9.5),
-                ([30.0, -95.0, 63.0], 6.0),
+                ([21.0, -57.0, 27.0], 4.0),
+                ([26.5, -68.0, 42.0], 6.0),
+                ([29.0, -80.0, 54.0], 6.5),
+                ([30.0, -95.0, 63.0], 4.5),
             ]),
             lips: ([[0.0, -84.0, -40.0], [0.0, -150.0, -10.0]], [1.8, 6.0, 7.0]),
             eye: [40.0, -370.0, 116.0],
@@ -308,7 +317,7 @@ impl Plan {
             whiskers: ([0.0, -60.0, -10.0], 0.030),
             horn: Vec::new(),
             ear_cup: [0.30, 1.50],
-            eye_radius: 0.0300,
+            eye_radius: 0.0268,
             deep: 0.68,
             gaze: [0.93, 0.02, 0.34],
             mass: 830.0,
@@ -322,7 +331,7 @@ impl Plan {
             bow: 2.60,
             flag: 0.8,
             gaits: goes(),
-            size: 1.0,
+            size: 0.90,
         };
         Self::cloven(seed, sheet)
     }
