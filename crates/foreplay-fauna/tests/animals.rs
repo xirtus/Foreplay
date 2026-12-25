@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 21] {
+fn all(seed: u64) -> [Plan; 22] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -14,6 +14,7 @@ fn all(seed: u64) -> [Plan; 21] {
         Plan::hare(seed, 0.0),
         Plan::squirrel(seed),
         Plan::wolf(seed),
+        Plan::wolf_male(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
         Plan::puma(seed),
@@ -413,6 +414,8 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (6.0, 50.0),
         (8.5, 30.0),
         (6.0, 38.0),
+        (8.0, 30.0),
+        // The male as the female.
         (8.0, 30.0),
         (5.0, 25.0),
     ];
