@@ -10,7 +10,7 @@ use foreplay_fauna::Body;
 
 /// The kind of the first eye a picture knows; the others follow it. A quarter more is for one whose nose is to its right,
 /// a half more for a person's, of which only the open part is drawn.
-pub const EYE: f32 = 26.0;
+pub const EYE: f32 = 100.0;
 
 /// One of our eyes, number `n` of the picture. Its corners carry what the picture needs to see into
 /// it: for a colour the place in the eye's own frame, for a normal its up, a radius long, for a lie its gaze.

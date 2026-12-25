@@ -84,6 +84,10 @@ pub enum AnimalEye {
     Turtle,
     /// Dark blue, round. It looks black from afar.
     WhiteShark,
+    /// Small and black brown, a round pupil, no lid that shuts.
+    WhaleShark,
+    /// Small and dark, a thin blue rim, no lid that shuts.
+    GoblinShark,
     Hammerhead,
     ReefShark,
     /// Dark brown with a pale blue rim; a flap over the pupil.
@@ -196,6 +200,8 @@ impl AnimalEye {
             Self::Salmon => 9.0,
             Self::Turtle => 15.0,
             Self::WhiteShark => 21.0,
+            Self::WhaleShark => 27.0,
+            Self::GoblinShark => 17.0,
             Self::Hammerhead => 18.0,
             Self::ReefShark => 13.0,
             Self::Orca => 24.0,
@@ -272,6 +278,8 @@ impl AnimalEye {
             | Self::Moray => (0.22, Vec3::ONE, 0.20),
             Self::LeopardShark
             | Self::WhiteShark
+            | Self::WhaleShark
+            | Self::GoblinShark
             | Self::Hammerhead
             | Self::ReefShark
             | Self::BatRay => (0.35, Vec3::ONE, 0.03),
@@ -1078,6 +1086,30 @@ impl AnimalEye {
                     [0.005, 0.006, 0.008],
                     [0.006, 0.008, 0.011],
                     [0.020, 0.023, 0.027],
+                )
+            },
+            Self::GoblinShark => Look {
+                dome: 1.34,
+                white: Vec3::new(0.10, 0.13, 0.17),
+                ..look(
+                    0.88,
+                    0.60,
+                    round,
+                    [0.014, 0.013, 0.012],
+                    [0.013, 0.015, 0.019],
+                    [0.120, 0.170, 0.230],
+                )
+            },
+            Self::WhaleShark => Look {
+                dome: 1.32,
+                white: Vec3::new(0.030, 0.028, 0.027),
+                ..look(
+                    0.90,
+                    0.50,
+                    round,
+                    [0.028, 0.023, 0.018],
+                    [0.017, 0.014, 0.012],
+                    [0.060, 0.057, 0.052],
                 )
             },
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {

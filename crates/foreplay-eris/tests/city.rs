@@ -157,6 +157,7 @@ fn a_game_sees_who_is_on_the_street() {
     c.watch(Some((at, 200.0)));
     let mut last = HashMap::new();
     let (mut walked, mut drove, mut jumps, mut halts) = (0, 0, 0, 0);
+    let (mut women, mut men, mut all) = (0, 0, 0);
     // Two real minutes at 30 pictures a second.
     for _ in 0..3600 {
         c.frame(24.0 / 30.0);
@@ -164,6 +165,11 @@ fn a_game_sees_who_is_on_the_street() {
         let now: HashMap<_, _> = seen.iter().map(|s| ((s.quarter, s.id), *s)).collect();
         for (who, s) in &now {
             assert!(s.at.distance(at) <= 200.0);
+            let person = matches!(s.soul, Soul::Person(_));
+            assert!(person || s.made_up == [None; 2]);
+            all += i32::from(person);
+            women += i32::from(s.made_up[0].is_some());
+            men += i32::from(s.made_up[1].is_some());
             let Some(before) = last.get(who).map(|b: &Seen| b.at) else {
                 continue;
             };
@@ -182,6 +188,8 @@ fn a_game_sees_who_is_on_the_street() {
         last = now;
     }
     assert!(walked > 3000 && drove > 1000, "{walked} {drove}");
+    // Their makeup comes along: on many of them as women, on hardly any as men.
+    assert!(women * 8 > all && men * 30 < all, "{women} {men} of {all}");
     assert!(jumps * 200 < walked + drove, "{jumps} jumps");
     assert!(halts * 100 < walked, "{halts} halts in {walked}");
 }

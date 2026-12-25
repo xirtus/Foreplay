@@ -29,7 +29,7 @@ fn turned(q: vec4<f32>, p: vec3<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, 
     }
     var c = i.c;
     // of a person's eye only the gaze turns; what the lids leave open stays with the skull
-    if (i.kind > 25.9 && i.kind < 40.0 && fract(i.kind) > 0.4) { let q = f.bones[who * 16u + min(b[1], 15u)]; p = turned(q[0], i.p) + q[1].xyz; c = turned(q[0], i.c); }
+    if (i.kind > 99.9 && fract(i.kind) > 0.4) { let q = f.bones[who * 16u + min(b[1], 15u)]; p = turned(q[0], i.p) + q[1].xyz; c = turned(q[0], i.c); }
     var o: Out; o.at = p; o.n = n; o.c = c; o.kind = i.kind; o.rest = vec4(g, lie.w); o.clip = f.vp * vec4(p, 1.0); return o;
 }
 @vertex fn dark(i: In) -> @builtin(position) vec4<f32> { return f.shade * vec4(i.p, 1.0); }
@@ -42,7 +42,7 @@ fn turned(q: vec4<f32>, p: vec3<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, 
 // one with locks of hair
 @fragment fn locks(i: Out) -> @location(0) vec4<f32> {
     let wide = fwidth(i.rest.w);
-    if (i.kind > 69.0 && lock_of(i, wide) < 0.0) { discard; }
+    if (i.kind > 69.0 && i.kind < 99.0 && lock_of(i, wide) < 0.0) { discard; }
     return seen(i, wide);
 }
 fn seen(i: Out, wide: f32) -> vec4<f32> {
@@ -65,8 +65,8 @@ fn seen(i: Out, wide: f32) -> vec4<f32> {
         for (var k = 0; k < 9; k++) { s += textureSampleCompareLevel(shade_t, shade_s, uv + (vec2(f32(k % 3), f32(k / 3)) - 1.0) / 1100.0, q.z + 0.0016) / 9.0; }
     }
     let sun = f.sun_c.rgb * through(max(l.y - 0.1, 0.0) * 0.45) * s; // light also comes round through the thin lip and the open mouth
-    if (i.kind > 69.0) { return vec4(min(max(haze(hair_light(i, way, wide, sun, max(l.z, 0.45)), way, far), vec3(0.0)), vec3(40.0)), 1.0); }
-    if (i.kind > 25.9) { return vec4(min(max(haze(eye_light(i, way, length(ax), sun, max(l.z, 0.45)), way, far), vec3(0.0)), vec3(40.0)), 1.0); }
+    if (i.kind > 69.0 && i.kind < 99.0) { return vec4(min(max(haze(hair_light(i, way, wide, sun, max(l.z, 0.45)), way, far), vec3(0.0)), vec3(40.0)), 1.0); }
+    if (i.kind > 99.9) { return vec4(min(max(haze(eye_light(i, way, length(ax), sun, max(l.z, 0.45)), way, far), vec3(0.0)), vec3(40.0)), 1.0); }
     let nl = dot(n, f.sun.xyz);
     // light from the sky, and green light off the water below
     let dome = mix(sky(vec3(0.0, 1.0, 0.0)), sky(normalize(vec3(n.x, abs(n.y) + 0.25, n.z))), 0.5) * mix(0.35, 1.0, 0.5 + 0.5 * n.y) * max(l.z, 0.45)
