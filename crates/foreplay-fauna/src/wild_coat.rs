@@ -588,6 +588,15 @@ impl Skin {
     }
 
     fn wolf_at(&self, p: &Place, bones: &[Bone], male: bool) -> Spot {
+        // His coat is laid out on a muzzle as long as hers.
+        let short;
+        let p = if male && p.on == bone::HEAD {
+            let q = crate::wolf::undrawn(p.q);
+            short = Place { q, down: p.down - q.distance(p.q), ..*p };
+            &short
+        } else {
+            p
+        };
         let m = crate::wolf::SKULL.mm(p.q);
         // His nose sits lower, close over the lip.
         let bare = if male { Self::male_nose(p, m) } else { Self::dog_nose(p, m, 1.0) };
@@ -1018,7 +1027,7 @@ impl Skin {
     /// The hair of his head parts over the brow: out over the temples, and down
     /// over the cheeks into the ruff.
     pub(crate) fn wolf_hair(&self, pos: Vec3, way: Vec3) -> Vec3 {
-        let m = crate::wolf::MALE.mm(pos / self.size);
+        let m = crate::wolf::MALE.mm(crate::wolf::undrawn(pos / self.size));
         let at = Self::from_front(m);
         let long = way.length();
         let out = smooth(6.0, 52.0, at.x) * smooth(-58.0, -8.0, at.y);
@@ -1143,12 +1152,14 @@ impl Skin {
         // The bare lip shows from the front back to the corner of the mouth.
         let low = Self::MALE_LIP + 1.5;
         let (edge, wide) = Self::wolf_lip(m + Vec3::Y * low);
+        // A thin line to its end, not a wedge.
+        let wide = wide * (1.0 - 0.62 * smooth(-48.0, -80.0, m.z));
         blend(
             &mut c,
             black,
             smooth(wide + 1.0, wide - 1.4, edge + p.w * 2.0) * 0.92,
         );
-        blend(&mut c, black, Self::wolf_corner(m, true) * 0.95);
+        blend(&mut c, black, Self::wolf_corner(m, true) * 0.45);
         c
     }
 
