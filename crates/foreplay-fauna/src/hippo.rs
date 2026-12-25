@@ -958,7 +958,7 @@ fn folds(m: Vec3) -> f32 {
     let x = m.z + 0.385 + 0.75 * (m.y - 0.50) + wave;
     deep += 0.016 * line(x, 0.026) * smooth(0.32, 0.42, m.y) * smooth(0.86, 0.58, m.y);
     // Rings where the short legs bend.
-    if m.y < 0.55 && m.x > 0.10 {
+    if m.y < 0.55 && m.x > 0.10 && m.z < 1.2 {
         let ring = |at: f32, d: f32, lean: f32, ahead: f32| {
             let x = m.y - at - lean * (m.z - ahead) + 0.5 * wave;
             d * line(x, 0.012)
