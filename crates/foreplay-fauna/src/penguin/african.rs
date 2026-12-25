@@ -5,7 +5,7 @@ use super::at_edge;
 use crate::beak::{Lid, clouds, pebbles, sheets, stubs, within};
 use crate::coat::smooth;
 use crate::owl::{LINING, UPPER_COVERT};
-use crate::seabird::{Bill, Flipper, Hunt, Kind, Legs, Line, Shape, Spot, TAIL, THIGH, Tail};
+use crate::seabird::{Bill, Face, Flipper, Hunt, Kind, Legs, Line, Shape, Spot, TAIL, THIGH, Tail};
 use crate::shape::spots;
 use crate::webfoot::Foot;
 use crate::wing::{Arm, level};
@@ -423,6 +423,7 @@ pub static AFRICAN: Kind = Kind {
         cut,
         skin,
         clear: 0.12,
+        wear: 1.0,
     },
     ball: 9.4,
     open: 5.9,
@@ -501,6 +502,7 @@ pub static AFRICAN: Kind = Kind {
     manner: super::MANNER,
     hunt: Hunt::Chase,
     draft: 0.80,
+    face: Face::PLAIN,
     flipper: Some(&Flipper {
         root: vec2(196.0, 1.25),
         line: BLADE,

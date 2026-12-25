@@ -6,7 +6,7 @@
 use crate::game::Game;
 use bevy_math::Vec3;
 use foreplay_swell::look::Eye;
-use foreplay_swell::ride::State;
+use foreplay_swell::ride::{OUT, State};
 use foreplay_swell::surfer::Surfer;
 use foreplay_swell::wave::ease;
 
@@ -61,6 +61,8 @@ enum Place {
     Ride,
     Under,
     Top,
+    /// Paddling for the wave with this number.
+    Out(u32),
 }
 
 impl Camera {
@@ -81,17 +83,23 @@ impl Camera {
             State::Down if self.view == View::Follow && (r.under > 0.5 || self.place == Place::Under) => Place::Under,
             State::Swim => Place::Top,
             State::Down => self.place,
+            State::Paddle if r.held >= OUT => Place::Out(r.waves),
+            State::Paddle => Place::Top,
             _ => Place::Ride,
         };
-        if place != self.place {
+        // up on the feet the same view goes along
+        if place != self.place && !(place == Place::Ride && matches!(self.place, Place::Out(_))) {
             self.place = place;
             self.seat = None;
             self.wet = 1.0;
         }
+        self.place = place;
         let ((at, to), fov, soft) = match self.view {
             // off the board: from below against the light, then over the swimmer to the wave that goes on
             View::Follow if place == Place::Under => ((Vec3::new(-2.0, -0.9, -3.0), Vec3::new(0.3, 0.35, 0.0)), 66.0, 1.2),
             View::Follow if place == Place::Top => ((Vec3::new(-1.8, 1.35, -3.6), Vec3::new(0.9, 0.1, 0.4)), 56.0, 1.6),
+            // from the beach, the wave coming up behind them
+            View::Follow if matches!(place, Place::Out(_)) => ((Vec3::new(3.6, 0.9, 4.6), Vec3::new(-0.3, 0.75, -1.6)), 58.0, 1.4),
             View::Follow => {
                 let open = (Vec3::new(-5.6, 1.5 - 0.4 * air, 3.9), Vec3::new(4.5, 1.0 + 0.4 * air, -0.9));
                 let tube = (Vec3::new(4.4, 0.85, 2.5), Vec3::new(0.0, 0.85, 0.05));

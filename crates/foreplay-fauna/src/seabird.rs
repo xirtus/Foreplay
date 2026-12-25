@@ -177,6 +177,8 @@ pub struct Kind {
     /// How deep it lies in the water, as a share of its trunk; 0 for one that
     /// never sits on it.
     pub draft: f32,
+    /// The make of its face.
+    pub face: Face,
     /// A paddle in place of the wing, for one that flies under water only.
     pub flipper: Option<&'static Flipper>,
 }
@@ -196,6 +198,55 @@ pub struct Flipper {
     pub joints: [f32; 2],
     /// Length of its feathers.
     pub plume: f32,
+}
+
+/// A hair or bristle of a face, for one place of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Hair {
+    /// How many grow in a square millimetre.
+    pub many: f32,
+    pub long: f32,
+    /// Which way it lies, ahead and up, and how far it stands off the skin,
+    /// 0 flat to 1 upright.
+    pub way: Vec2,
+    pub stand: f32,
+    pub colour: Vec3,
+}
+
+/// What makes the face of one kind its own, beyond bill, eye and lids.
+#[derive(Debug)]
+pub struct Face {
+    /// How deep the middle of the ball lies under the skin, of its radius.
+    pub deep: f32,
+    /// The ridge of feathers over the eye, front to back, from the middle of
+    /// the eye: ahead, up, out of the skin, and its half height and depth.
+    pub shelf: &'static [[f32; 5]],
+    /// How far the feathers of the neck are lances that lie apart, 0..1.
+    pub hackle: f32,
+    /// How far the feathers behind a naked head rise round it, 0..1.
+    pub ruff: f32,
+    /// How they shine, 0..1.
+    pub sheen: f32,
+    /// Hollows and bulges of the head from the middle of the eye: ahead, up,
+    /// how far out and how wide.
+    pub mould: &'static [[f32; 4]],
+    /// Hairs by their place in the bill's frame.
+    pub hair: Option<fn(Vec3) -> Hair>,
+    /// Where one looks right through the bill, more than 0.
+    pub through: fn(Vec3) -> f32,
+}
+
+impl Face {
+    pub const PLAIN: Self = Self {
+        deep: 0.64,
+        shelf: &[],
+        hackle: 0.0,
+        ruff: 0.0,
+        sheen: 0.0,
+        mould: &[],
+        hair: None,
+        through: |_| -1.0,
+    };
 }
 
 /// Ahead and up on an eye that looks along `n`.
@@ -247,6 +298,7 @@ pub fn vane(long: f32, half: f32, loose: f32) -> Vane {
         loose,
         shaft: 0.09 + 0.005 * long,
         down: 0.2,
+        point: 0.0,
     }
 }
 
@@ -332,6 +384,20 @@ impl Kind {
                 vec3(side * 0.42, 0.05, 0.08) * self.open * self.brow,
                 1.15 * self.open,
             ));
+            for &[ahead, up, out, wide] in self.face.mould {
+                let at = eye + vec2(up, ahead);
+                // On the skin there, or it would push on nothing.
+                let near = (0..90)
+                    .flat_map(|i| (0..40).map(move |j| (i, j)))
+                    .map(|(i, j)| l.at(i as f32, 0.25 + 0.065 * j as f32))
+                    .min_by(|p, q| {
+                        let far = |p: &Vec3| vec2(p.y - at.x, p.z - at.y).length_squared();
+                        far(p).total_cmp(&far(q))
+                    })
+                    .unwrap_or(Vec3::ZERO);
+                l.swell
+                    .push((near * vec3(side, 1.0, 1.0), Vec3::X * side * out, wide));
+            }
         }
         if self.throat > 0.0 {
             let chin = turn * vec3(0.0, Bill::height(bill.under, 4.0), 4.0);
@@ -379,10 +445,8 @@ impl Kind {
         self.beak(flying, true, 0.5, 1.0).0
     }
 
-    /// Middle of its left ball, by the skin there, and where it looks.
-    #[must_use]
-    pub fn eye(&self, body: &Loft, flying: bool) -> (Vec3, Vec3) {
-        let want = self.sees(flying);
+    /// Where on the left of the head that height and that place ahead are.
+    fn beside(&self, body: &Loft, flying: bool, want: Vec2) -> Vec2 {
         let (mut best, mut spot) = (f32::MAX, Vec2::ZERO);
         let far = self.shape(flying).marks[0];
         for i in 0..200 {
@@ -395,6 +459,124 @@ impl Kind {
                 }
             }
         }
+        spot
+    }
+
+    /// The ridges over its eyes, left and right, if it has any.
+    #[must_use]
+    pub fn shelves(&self, body: &Loft, flying: bool) -> Vec<Loft> {
+        if self.face.shelf.is_empty() {
+            return Vec::new();
+        }
+        let turn = Quat::from_rotation_x(self.shape(flying).bow);
+        let eye = self.bill.eye;
+        let line: Vec<Slice> = self
+            .face
+            .shelf
+            .iter()
+            .map(|&[ahead, up, out, high, deep]| {
+                let p = turn * vec3(0.0, eye.x + up, eye.y + ahead);
+                let q = self.beside(body, flying, vec2(p.y, p.z));
+                Slice {
+                    at: body.at(q.x, q.y) + body.out(q.x, q.y) * out,
+                    up: high,
+                    down: 0.55 * high,
+                    wide: deep,
+                }
+            })
+            .collect();
+        [1.0f32, -1.0]
+            .into_iter()
+            .map(|side| {
+                let line: Vec<Slice> = line
+                    .iter()
+                    .map(|s| Slice {
+                        at: s.at * vec3(side, 1.0, 1.0),
+                        ..*s
+                    })
+                    .collect();
+                let run = (line[0].at - line[1].at).normalize();
+                Loft::new(&line, (Vec3::Y - run * run.y).normalize())
+            })
+            .collect()
+    }
+
+    /// The small feathers of one of those ridges.
+    #[must_use]
+    pub fn browed(&self, shelf: &Loft, seed: u64) -> Vec<Feather3> {
+        let long = shelf.long();
+        coat_by(shelf, seed, [0.2, long - 1.0], 0.35, |a, r, k| {
+            // What lies in the head grows nothing.
+            let long = (7.5 + 3.5 * own(k)).min(1.25 * (long - a) + 3.0);
+            let mut f = vane(long, 0.13 * long, 0.5);
+            f.point = 0.8;
+            f.tip = 1.0;
+            let mut one = plume(vec2(a, r), DOWNY, f, [0.15, 0.5], 1);
+            one.sunk = true;
+            Some(one)
+        })
+    }
+
+    /// The hairs of its face: each a line of four places, half its width at
+    /// the root, and its colour.
+    #[must_use]
+    pub fn hairs(&self, body: &Loft, flying: bool) -> Vec<([Vec3; 4], f32, Vec3)> {
+        let Some(hair) = self.face.hair else {
+            return Vec::new();
+        };
+        let shape = self.shape(flying);
+        let bow = Quat::from_rotation_x(shape.bow);
+        let eye = self.eye(body, flying);
+        let mut all = Vec::new();
+        let mut seed = 0u64;
+        let mut next = || {
+            seed += 1;
+            own(seed.wrapping_mul(0x5851_F42D_4C95_7F2D))
+        };
+        let (from, to) = (-body.start, 0.75 * shape.marks[0]);
+        let step = 1.0;
+        let mut a = from;
+        while a < to {
+            let mut r = -PI;
+            while r < PI {
+                let run = body.stretch(a, r);
+                let turn = (step / run.y).min(0.2);
+                let p = body.at(a, r);
+                let here = hair(self.unbowed(flying, p));
+                let many = here.many * step * run.x * turn * run.y;
+                let many = many as usize + usize::from(next() < many.fract());
+                for _ in 0..many {
+                    let q = vec2(a + step * next(), r + turn * next());
+                    let (root, _) = self.hide_at(body, flying, q.x, q.y);
+                    if Self::off(eye, root).length() < 1.12 * self.open {
+                        continue;
+                    }
+                    let n = body.out(q.x, q.y);
+                    let one = hair(self.unbowed(flying, root));
+                    let long = one.long * (0.55 + 0.9 * next());
+                    let bend = Vec2::from_angle(1.1 * (next() - 0.5)).rotate(one.way);
+                    let way = bow * vec3(0.0, bend.y, bend.x);
+                    let way = (way - n * way.dot(n)).normalize_or(Vec3::NEG_Z);
+                    let stand = (one.stand * (0.6 + 0.8 * next())).clamp(0.02, 1.0);
+                    let line = [0.0f32, 1.0, 2.0, 3.0].map(|k| {
+                        let t = k / 3.0;
+                        // It rises first and then lies over.
+                        let up = stand * (t - 0.35 * t * t);
+                        root + (way * t * (1.0 - 0.5 * stand) + n * up) * long
+                    });
+                    all.push((line, 0.030 + 0.012 * next(), one.colour * (0.7 + 0.6 * next())));
+                }
+                r += turn;
+            }
+            a += step;
+        }
+        all
+    }
+
+    /// Middle of its left ball, by the skin there, and where it looks.
+    #[must_use]
+    pub fn eye(&self, body: &Loft, flying: bool) -> (Vec3, Vec3) {
+        let spot = self.beside(body, flying, self.sees(flying));
         // Square to the skin all round it, so that the lids lie in it.
         let mid = body.at(spot.x, spot.y);
         let e = 1.3 * self.open;
@@ -405,7 +587,7 @@ impl Kind {
         if n.dot(body.out(spot.x, spot.y)) < 0.0 {
             n = -n;
         }
-        (mid - n * (self.ball * 0.64), n)
+        (mid - n * (self.ball * self.face.deep), n)
     }
 
     /// How far a place is from the middle of the eye on its side, as the lids
@@ -609,17 +791,27 @@ impl Kind {
                 let near = (0.34 + 0.66 * smooth(0.0, 1.7 * open, edge))
                     * (0.42 + 0.58 * smooth(open, 2.2 * open, from));
                 // And short in the crook of the throat.
-                let crook = 0.35 + 0.65 * smooth(0.10, 0.65, body.stretch(a, r).x);
+                let least = 0.35 + 0.40 * self.face.hackle;
+                let crook = least + (1.0 - least) * smooth(0.10, 0.65, body.stretch(a, r).x);
                 let near = near * (crook + (1.3 - crook) * if r.abs() > 2.0 { self.sleek } else { 0.0 });
+                // A ruff begins at once, and stands up round the head.
+                let ruff = self.face.ruff
+                    * smooth(0.10, 0.25, q)
+                    * smooth(42.0, 6.0, edge)
+                    * smooth(2.6, 1.9, r.abs());
+                let near = near + (0.80 - near).max(0.0) * ruff;
                 let long =
                     level(self.plumes, q) * (1.0 + if scaly { 0.0 } else { 0.35 * stiff }) * near;
                 let lance = self.shut.lance * stiff;
+                let hackle = self.face.hackle * smooth(0.10, 0.45, q) * smooth(1.7, 1.25, q);
                 let slim = self.slim * (1.0 + 0.10 * smooth(0.5, 1.5, q)) * (1.0 - 0.38 * lance);
+                let slim = slim * (1.0 - 0.45 * hackle);
                 let mut f = vane(long * 1.2, long * slim, 0.9 - 0.45 * stiff);
+                f.point = hackle;
                 f.long += more * crest * (0.6 + 0.8 * own(seed));
                 f.tip += 0.3 * lance;
                 let sleek = self.sleek * (1.0 - stiff);
-                f.loose *= 1.0 - 0.75 * sleek;
+                f.loose *= (1.0 - 0.75 * sleek) * (1.0 - 0.5 * hackle);
                 f.tip += 0.45 * sleek;
                 f.down *= 1.0 - 0.7 * sleek;
                 let [top, _] = self.edges(a - self.shut.bend);
@@ -644,12 +836,20 @@ impl Kind {
                     1,
                 );
                 one.sunk = true;
+                one.rise[1] += ruff * (2.0 + 6.0 * own(seed ^ 5));
+                // Hackles lie apart, each a little its own way.
+                one.dome += 0.30 * hackle;
+                one.rise[1] += hackle * near * (1.0 + 4.2 * own(seed ^ 77)) * long / 40.0;
                 // Away round the eye.
                 let up = if r.abs() < 1.3 { -1.0 } else { 1.0 };
-                one.aim = r.signum() * up * 0.5 * smooth(open + 6.5, open + 1.5, from);
+                one.aim = r.signum() * up * 0.5 * smooth(open + 6.5, open + 1.5, from)
+                    + (0.34 * hackle + 0.5 * ruff) * (own(seed ^ 991) - 0.5);
                 Some(one)
             },
         );
+        if self.face.ruff > 0.0 {
+            self.fringe(body, flying, &mut all);
+        }
         let t = &self.tail;
         for side in [1.0f32, -1.0] {
             for i in 0..t.pairs {
@@ -681,6 +881,39 @@ impl Kind {
             }
         }
         all
+    }
+
+    /// Rows of feathers that follow the border of a naked head.
+    fn fringe(&self, body: &Loft, flying: bool, all: &mut Vec<Feather3>) {
+        let neck = self.shape(flying).marks[0];
+        let edge = |a: f32, r: f32| -self.bill.naked(self.unbowed(flying, body.at(a, r)));
+        for row in 0..5u64 {
+            let mut r = -2.75f32;
+            let mut k = 0;
+            while r < 2.75 {
+                let seed = 31_000 + row * 977 + k;
+                let luck = own(seed);
+                // From behind, up to where the skin begins.
+                let mut a = neck;
+                while a > 0.0 && edge(a, r) > -0.6 + 1.9 * row as f32 + 1.5 * luck {
+                    a -= 0.5;
+                }
+                if a > 1.0 && a < neck {
+                    let long = (11.0 + 3.5 * row as f32) * (0.75 + 0.5 * luck);
+                    let mut f = vane(long, 0.15 * long, 0.5);
+                    f.point = self.face.hackle;
+                    f.tip = 1.0;
+                    let rise = [0.2, 0.8 + (0.6 + 0.5 * row as f32) * own(seed + 7)];
+                    let mut one = plume(vec2(a, r), DOWNY, f, rise, seed);
+                    one.sunk = true;
+                    one.dome = 0.3;
+                    one.aim = 0.6 * (own(seed + 3) - 0.5);
+                    all.push(one);
+                }
+                r += (1.9 + 0.3 * row as f32) / body.stretch(a.max(1.0), r).y;
+                k += 1;
+            }
+        }
     }
 
     /// The shut wing.
@@ -1416,7 +1649,15 @@ impl Kind {
             .clone()
             .thicker(|a| thick * smooth(1.0, 1.35, self.shape(flying).part(a)));
         coated(c, &skin, &[], [face - 1.0, end], size, hide, dye, &held);
-        feathered(c, body, &coat, dye, held);
+        feathered(c, body, &coat, dye, &held);
+        if few {
+            return;
+        }
+        for (i, shelf) in self.shelves(body, flying).iter().enumerate() {
+            let brow = thinned(self.browed(shelf, 170 + i as u64));
+            // All of it is head.
+            feathered(c, shelf, &brow, dye, |_, _| only(SKULL));
+        }
     }
 
     /// The body of one that flies, in metres. Draw both sides.

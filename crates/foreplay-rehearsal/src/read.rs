@@ -182,7 +182,8 @@ fn read_gltf(path: &Path) -> Result<Vec<Take>, String> {
     let mut out = vec![];
     for a in g.animations() {
         let mut tracks = vec![];
-        let mut end = 0.0f32;
+        // Many files put their clips one after another on one line of time.
+        let (mut begin, mut end) = (f32::MAX, 0.0f32);
         for c in a.channels() {
             let s = c.sampler();
             let how = match s.interpolation() {
@@ -206,17 +207,22 @@ fn read_gltf(path: &Path) -> Result<Vec<Take>, String> {
                 Track::Turn(t, v, _) => (v.len(), t.last().copied()),
             };
             if n < need || need == 0 { continue }
+            let (Track::Place(t, ..) | Track::Size(t, ..) | Track::Turn(t, ..)) = &track;
+            if t.len() > 1 {
+                begin = begin.min(t[0]);
+            }
             end = end.max(last.unwrap_or(0.0));
             tracks.push((node, track));
         }
         let turns = tracks.iter().filter(|t| matches!(t.1, Track::Turn(..))).count();
-        if turns < 10 || end < 0.1 || end > 600.0 {
+        let begin = if begin < end { begin.max(0.0) } else { 0.0 };
+        if turns < 10 || !(0.1..=600.0).contains(&(end - begin)) {
             continue;
         }
-        let n = (end * FPS).round() as usize + 1;
+        let n = ((end - begin) * FPS).round() as usize + 1;
         let mut frames = Vec::with_capacity(n);
         for i in 0..n {
-            let t = i as f32 / FPS;
+            let t = begin + i as f32 / FPS;
             let mut local = start.clone();
             for (node, track) in &tracks {
                 match track {

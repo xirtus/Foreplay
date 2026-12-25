@@ -12,6 +12,7 @@
 use crate::sheet::{LIP, TROUGH};
 use crate::wave::{Spot, Wave, ease};
 use bevy_math::{Quat, Vec3};
+use foreplay_motion::surf::{CLIMB, POP_UP};
 
 const GRAVITY: f32 = 9.81;
 /// The body is stepped this often.
@@ -54,6 +55,9 @@ impl Controls {
     /// from -1 to 1: up or down the face, faster or slower than the curl.
     #[must_use]
     pub fn hands(r: &Ride, w: &Wave, steer: f32, go: f32, tuck: bool, pop: bool, grab: bool) -> Self {
+        if r.state == State::Paddle {
+            return Self { steer: go, pop, ..Default::default() };
+        }
         if r.state != State::Water {
             return Self { spin: steer, steer, pop, grab, ..Default::default() };
         }
@@ -74,6 +78,8 @@ pub enum State {
     Down,
     /// Back at the surface, on the way to the board.
     Swim,
+    /// Lying on the board: getting on it, then paddling for the wave.
+    Paddle,
 }
 
 /// What just happened.
@@ -84,6 +90,8 @@ pub enum Event {
     /// A hard turn; how hard (m/s²).
     Snap(f32),
     TookOff,
+    /// The wave has the board: hands down and up on the feet.
+    Caught,
     /// Landed clean: seconds in the air, whole turns spun, held the rail.
     Landed { air: f32, turns: f32, grab: bool },
     Fell,
@@ -118,6 +126,13 @@ pub struct Ride {
     /// Turned in this flight (rad).
     pub spun: f32,
     pub grabbed: bool,
+    /// How far onto the board they have climbed, and how far up on their feet, 0 to 1.
+    pub on: f32,
+    pub rise: f32,
+    /// The water of the face beside the rider, at the height of the hips.
+    pub wall: Vec3,
+    /// Waves so far; one more and the ride goes on somewhere else.
+    pub waves: u32,
     bite: f32,
     snap: f32,
     drowned: f32,
@@ -128,6 +143,12 @@ pub struct Ride {
 
 /// Metres of leash between the ankle and the board.
 const LEASH: f32 = 2.6;
+/// Metres from the middle of the board to the hips of somebody who holds on to its tail.
+const TAIL: f32 = 1.02;
+/// Seconds on the belly before the next wave.
+const CATCH: f32 = 1.6;
+/// Seconds of [`State::Paddle`] after which the wave to catch is there.
+pub const OUT: f32 = CLIMB + CATCH;
 /// Seconds of getting the breath back before the swim to the board.
 pub const REST: f32 = 1.1;
 
@@ -154,6 +175,10 @@ impl Ride {
             push: 0.0,
             spun: 0.0,
             grabbed: false,
+            on: 1.0,
+            rise: 1.0,
+            wall: spot.at,
+            waves: 0,
             bite: 0.0,
             snap: 0.0,
             drowned: 0.0,
@@ -163,6 +188,23 @@ impl Ride {
             under: 0.0,
             loose: spot.at,
         }
+    }
+
+    /// Lying on the board in front of a wave that comes, paddling for the beach and a
+    /// little down the line.
+    #[must_use]
+    pub fn paddle(w: &Wave, t: f32) -> Self {
+        let mut r = Self::start(w, t, 46.0);
+        r.state = State::Paddle;
+        (r.rise, r.crouch, r.held) = (0.0, 1.0, OUT);
+        r.at.z = 13.5;
+        r.rung = w.nearest(r.at, t, None);
+        r.spot = w.spot(r.at.x, r.rung, t);
+        (r.at, r.up, r.loose) = (r.spot.at, r.spot.normal, r.spot.at);
+        let nose = Vec3::new(0.30, 0.0, 1.0);
+        r.nose = (nose - r.up * nose.dot(r.up)).normalize();
+        r.vel = r.spot.flow + r.nose * 1.6;
+        r
     }
 
     /// The rung a share of the way up the open face at `x`.
@@ -208,6 +250,8 @@ impl Ride {
             State::Water => self.slide(w, t, c, dt, &mut say),
             State::Air => self.fly(w, t, c, dt, &mut say),
             State::Down | State::Swim => self.swim(w, t, c, dt),
+            State::Paddle if self.on < 1.0 || self.held < OUT => self.climb(w, t, dt),
+            State::Paddle => self.lie(w, t, c, dt, &mut say),
         }
         // the tube counts while the roof is there; a gap of a moment does not end it
         if self.dry() && self.roofed(w, t) {
@@ -236,11 +280,16 @@ impl Ride {
         1.5 * w.tall.clamp(0.6, 2.0)
     }
 
+    /// How the wave goes on without somebody it let go: out of its foam and into the quiet water behind.
+    fn left(&self, w: &Wave) -> Vec3 {
+        Vec3::NEG_Z * w.pace() * 0.85 * ease(-24.0, -14.0, self.at.z)
+    }
+
     /// Rolled along by the broken water, let go, up to the surface, and to the board.
     fn swim(&mut self, w: &Wave, t: f32, c: &Controls, dt: f32) {
         let held = self.state == State::Down && self.held < Self::pinned(w);
         // the wave takes the body along while it holds it, and then goes on without it
-        let along = if held { Vec3::new(w.peel * 0.35, 0.0, 0.6) } else { Vec3::new(0.0, 0.0, -w.pace() * 0.30) };
+        let along = if held { Vec3::new(w.peel * 0.35, 0.0, 0.6) } else { self.left(w) };
         let to_board = (self.loose - self.at).with_y(0.0);
         let stroke = if self.state == State::Swim && self.held > REST { to_board.normalize_or_zero() * (to_board.length() - 0.3).clamp(0.0, 1.3) } else { Vec3::ZERO };
         self.vel += (along + stroke - self.vel) * dt * 1.8;
@@ -270,10 +319,54 @@ impl Ride {
         self.loose -= gone.normalize_or_zero() * (gone.length() - LEASH).max(0.0) * (dt * 8.0).min(1.0);
         let float = w.spot(self.loose.x, w.nearest(self.loose, t, None), t).at.y;
         self.loose.y += (float - self.loose.y) * (dt * 4.0).min(1.0);
-        let there = to_board.length() < 0.55 || self.held > 6.0;
-        if self.state == State::Swim && self.held > REST && (there || c.pop) {
-            // the next wave
-            *self = Self::start(w, t + dt, 11.0);
+        let there = to_board.length() < TAIL + 0.03 || self.held > 6.0;
+        if self.state == State::Swim && self.held > REST && there {
+            self.state = State::Paddle;
+            (self.held, self.on, self.rise) = (0.0, 0.0, 0.0);
+            self.at = self.loose;
+        }
+    }
+
+    /// Onto the board and a few strokes to get the breath back; then the next wave comes.
+    fn climb(&mut self, w: &Wave, t: f32, dt: f32) {
+        self.on = (self.held / CLIMB).min(1.0);
+        let along = self.left(w) + self.nose * 1.4 * ease(0.8, 1.0, self.on);
+        self.vel += (along - self.vel) * dt * 1.8;
+        self.at += self.vel * dt;
+        self.rung = w.nearest(self.at, t, None);
+        self.spot = w.spot(self.at.x, self.rung, t);
+        self.at.y += (self.spot.at.y - self.at.y) * (dt * 7.0).min(1.0);
+        self.vel.y = 0.0;
+        self.up = self.up.lerp(self.spot.normal, dt * 3.0).normalize_or(Vec3::Y);
+        self.nose = (self.nose - self.up * self.nose.dot(self.up)).normalize_or(self.nose);
+        self.loose = self.at;
+        if self.held + dt >= OUT {
+            let waves = self.waves + 1;
+            *self = Self::paddle(w, t + dt);
+            self.waves = waves;
+        }
+    }
+
+    /// Paddles for the wave. Its slope takes the board; then the hands go down.
+    fn lie(&mut self, w: &Wave, t: f32, c: &Controls, dt: f32, say: &mut impl FnMut(Event)) {
+        let long = (self.vel - self.spot.flow).dot(self.nose);
+        // arms make two metres a second and nothing above that
+        self.vel += self.nose * (1.9 * (1.0 - long / 2.3)).max(0.0) * dt;
+        let aim = Vec3::new(0.30 + 0.25 * c.steer.clamp(-1.0, 1.0), 0.0, 1.0);
+        let turn = self.nose.cross(aim).dot(self.up).clamp(-0.5, 0.5);
+        self.nose = Quat::from_axis_angle(self.up, turn * dt) * self.nose;
+        self.slide(w, t, &Controls::default(), dt, say);
+        self.crouch = 1.0;
+        let steep = 1.0 - self.up.y;
+        if self.state == State::Paddle && long > 3.2 && (steep > 0.10 || c.pop) {
+            self.state = State::Water;
+            self.held = 0.0;
+            say(Event::Caught);
+        } else if self.rung < crate::sheet::CREST as f32 + 6.0 {
+            // it went through under them: there is always another one
+            let waves = self.waves + 1;
+            *self = Self::paddle(w, t + dt);
+            self.waves = waves;
         }
     }
 
@@ -283,6 +376,7 @@ impl Ride {
             self.state = State::Down;
             self.held = 0.0;
             self.under = 0.0;
+            (self.on, self.rise) = (0.0, 0.0);
             self.loose = self.at;
             say(Event::Fell);
         }
@@ -291,6 +385,12 @@ impl Ride {
     fn slide(&mut self, w: &Wave, t: f32, c: &Controls, dt: f32, say: &mut impl FnMut(Event)) {
         let s = w.spot(self.at.x, self.rung, t);
         let n = s.normal;
+        if self.state == State::Water {
+            self.rise = (self.rise + dt / POP_UP).min(1.0);
+        }
+        // nobody turns before they stand, and then not at once
+        let stands = ease(0.60, 1.0, self.rise);
+        let c = &Controls { steer: c.steer * stands, pop: c.pop && self.rise >= 1.0, stall: c.stall * stands, pump: c.pump && self.rise >= 1.0, ..*c };
         let mut nose = (self.nose - n * self.nose.dot(n)).normalize_or(Vec3::X);
         let across = nose.cross(n);
         let through = self.vel - s.flow;
@@ -343,7 +443,7 @@ impl Ride {
         let off = (self.at - to.at).dot(to.normal);
         let suck = 9.0 + 26.0 * (1.0 - ease(0.35, 0.9, self.at.y / (self.top(w, t)).max(0.5))) + 12.0 * f32::from(u8::from(c.tuck));
         self.light = if hold < -suck && off > 0.0 && fast > 5.0 { self.light + dt } else { 0.0 };
-        let leaves = self.light > 0.04;
+        let leaves = self.light > 0.04 && self.rise >= 1.0;
         let jumps = c.pop && self.held > 0.35 && (next < LIP as f32 + 34.0 || slope > 0.35);
         if leaves || jumps {
             self.state = State::Air;
@@ -379,6 +479,13 @@ impl Ride {
         self.nose = (nose - to.normal * nose.dot(to.normal)).normalize_or(nose);
         self.up = to.normal;
         self.spot = to;
+        // the wall at hip height, a hand's reach behind the shoulder
+        let beside = |r: f32| w.spot(self.at.x - 0.15, r, t + dt).at;
+        let high = (1..60).map(|k| next - k as f32).take_while(|r| *r > LIP as f32).find(|r| beside(*r).y > self.at.y + 0.80);
+        self.wall = high.map_or(self.at + s.up * 9.0, |r| {
+            let (over, below) = (beside(r), beside(r + 1.0));
+            below.lerp(over, ((self.at.y + 0.80 - below.y) / (over.y - below.y).max(1e-3)).clamp(0.0, 1.0))
+        });
         // broken water takes the board away
         if to.white > 0.72 && self.held > 0.5 {
             self.drowned += dt;
@@ -451,6 +558,9 @@ pub struct Pilot {
 impl Pilot {
     #[must_use]
     pub fn steer(&self, r: &Ride, w: &Wave, t: f32) -> Controls {
+        if r.state == State::Paddle {
+            return Controls::default();
+        }
         if !r.dry() {
             return Controls { steer: 1.0, ..Default::default() };
         }
@@ -472,8 +582,10 @@ impl Pilot {
         let speed = w.peel - ((ahead - want) * 0.45).clamp(-3.0, 2.4);
         let slow = speed - r.vel.x;
         // which line on the face: low under the roof, up and down in front of it
-        let line = 151.0 - 9.0 * ease(0.0, 6.0, ahead) - play * 21.0 * (t * 1.9).sin() + slow.clamp(-1.0, 2.0) * 3.5;
+        let line = 151.0 - 9.0 * ease(0.0, 6.0, ahead) - play * 21.0 * ease(-1.0, 3.0, ahead) * (t * 1.9).sin() + slow.clamp(-1.0, 2.0) * 3.5;
         let climb = ((r.rung - line) * 0.34).clamp(-6.0, 6.0);
+        // under the roof the wall leads round and over: down again in time
+        let climb = climb - 7.0 * ease(0.0, 0.3, play) * ease(0.60, 0.2, r.up.y) * ease(3.0, 0.0, ahead);
         Controls {
             tuck: r.tube > 0.0 || (play < 0.3 && ahead < 1.0),
             ..Controls::line(r, speed, climb)
@@ -543,12 +655,12 @@ mod tests {
         let (mut t, mut r) = (10.0, Ride::start(&w, 10.0, 9.0));
         r.fall(&mut |_| {});
         let (mut seen, mut deepest) = (vec![r.state], 0.0f32);
-        for _ in 0..120 * 14 {
+        for _ in 0..120 * 24 {
             r.step(&w, t, &Controls { steer: 1.0, ..Default::default() }, |_| {});
             t += STEP;
             deepest = deepest.max(r.under);
             assert!(r.at.is_finite() && r.loose.is_finite());
-            if !r.dry() {
+            if matches!(r.state, State::Down | State::Swim) {
                 assert!(r.at.distance(r.loose) < 6.0, "the leash holds: {r:?}");
             }
             if seen.last() != Some(&r.state) {
@@ -558,8 +670,30 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(seen, [State::Down, State::Swim, State::Water]);
+        assert_eq!(seen, [State::Down, State::Swim, State::Paddle, State::Water]);
+        assert_eq!(r.waves, 1);
         assert!(deepest > 1.0, "{deepest}");
+    }
+
+    /// Paddles in at any moment of the wave, gets up, and the pilot has a ride.
+    #[test]
+    fn a_wave_is_caught_by_paddling_and_ridden() {
+        let w = Wave::default();
+        for start in [10.0, 13.7, 18.2, 24.9, 31.3] {
+            let (mut t, mut r, mut caught, mut said) = (start, Ride::paddle(&w, start), 0.0, Vec::new());
+            while t < start + 16.0 {
+                let c = Pilot::default().steer(&r, &w, t);
+                let was = r.at;
+                r.step(&w, t, &c, |e| said.push(e));
+                t += STEP;
+                assert!(r.at.distance(was) < 0.3, "{t} jumps {r:?}");
+                if r.state == State::Paddle {
+                    caught = t - start;
+                }
+            }
+            assert!((1.5..8.0).contains(&caught) && r.waves == 0, "caught after {caught}");
+            assert!(!said.contains(&Event::Fell) && r.rise >= 1.0, "{start}: {said:?}");
+        }
     }
 
     #[test]

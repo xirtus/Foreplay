@@ -15,7 +15,8 @@
 use super::court::Baller;
 use super::hero::build::Detail;
 use super::hero::Hero;
-use super::people::{GamePerson, FAR_HAIR, TOWN};
+use super::people::{Clothed, GamePerson, FAR_HAIR, TOWN};
+use super::wardrobe;
 use super::rpg::content::{roster, Place};
 use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
@@ -101,7 +102,9 @@ pub struct Crowd {
     pub walkers: Vec<Walker>,
     /// Persona people bodies (plugin `persona-people`), built on a worker.
     people: Vec<Option<PersonBody>>,
-    people_rx: Option<mpsc::Receiver<(usize, PersonBody)>>,
+    people_rx: Option<mpsc::Receiver<(usize, Comes)>>,
+    /// As long as this is here, somebody waits for clothes.
+    waits: Arc<()>,
     heroes: Vec<Option<Hero>>,
     lods: Vec<Option<Lod>>,
     rx: Option<mpsc::Receiver<(usize, Hero)>>,
@@ -197,32 +200,47 @@ impl Crowd {
             rx
         });
         let n = walkers.len();
-        Self { walkers, people: Vec::new(), people_rx: None, heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0 }
+        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0 }
     }
 
     /// Dress the passers-by as Persona people (`foreplay-people`: real
     /// scan-based bodies on Genny's skeleton) instead of the imported
-    /// townsfolk models. Bodies build on a worker thread (~0.1 s each).
+    /// townsfolk models. Bodies build on a worker thread (~0.1 s each), and then
+    /// their clothes.
     pub fn use_persona_people(&mut self, seed: u64) {
         let n = self.walkers.len();
         self.people = (0..n).map(|_| None).collect();
         let (tx, rx) = mpsc::channel();
+        let waits = Arc::downgrade(&self.waits);
         std::thread::Builder::new()
             .name("crowd-people".into())
             .spawn(move || {
+                let mut undressed = Vec::new();
                 // A few ways of walking, shared between people.
                 let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| MotionLibrary::own(&s));
                 for i in 0..n {
                     let body = match TOWN.get(i) {
-                        Some(name) => GamePerson::named(name, FAR_HAIR),
+                        Some(name) => GamePerson::named_in(name, FAR_HAIR, |o| wardrobe::painted(name, o)),
                         None => stranger(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)).and_then(|p| GamePerson::new(p, FAR_HAIR)),
                     };
                     let Some(body) = body else { continue };
                     let Some(mover) = Mover::new(&styles[i % styles.len()], &body.person, [0.0; 3], 0.0) else { continue };
                     let hands = Hands::new(&body, i as u32 + 5);
                     let ball = Baller::new(&body.person, &styles[i % styles.len()], i as u32 + 5);
-                    if tx.send((i, PersonBody { body, mover, hands, ball, last_t: None })).is_err() {
-                        break;
+                    undressed.extend(TOWN.get(i).map(|name| (i, *name, body.fitting())));
+                    if tx.send((i, Comes::Body(Box::new(PersonBody { body, mover, hands, ball, last_t: None })))).is_err() {
+                        return;
+                    }
+                }
+                // Tests have better things to do.
+                if cfg!(test) {
+                    return;
+                }
+                for (i, name, of) in undressed {
+                    if let Some(c) = wardrobe::clothes(name, name, &of, &|| waits.strong_count() > 0)
+                        && tx.send((i, Comes::Clothes(Box::new(c)))).is_err()
+                    {
+                        return;
                     }
                 }
             })
@@ -502,8 +520,18 @@ impl Crowd {
         if let Some(rx) = &self.people_rx {
             let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
             loop {
-                let got = if wait && self.people.iter().any(Option::is_none) { rx.recv().ok() } else { rx.try_recv().ok() };
+                // The worker hangs up once everyone is dressed.
+                let got = if wait { rx.recv().ok() } else { rx.try_recv().ok() };
                 let Some((i, p)) = got else { break };
+                let p = match p {
+                    Comes::Body(p) => *p,
+                    Comes::Clothes(c) => {
+                        if let Some(Some(p)) = self.people.get_mut(i) {
+                            p.body.change_into(*c);
+                        }
+                        continue;
+                    }
+                };
                 if let Some(slot) = self.people.get_mut(i) {
                     if let Some(l) = self.stands.cast.get_mut(self.walkers[i].who).life.as_mut() {
                         l.age = p.body.age();
@@ -565,28 +593,28 @@ impl Crowd {
                         pb.body.feels = Feels::CALM.over(pb.mover.feels());
                         pb.body.live(&FaceMuscles::default(), t);
                     }
-                    let Ok(mut skin) = pb.body.person.pose(&pose) else { continue };
                     let (skull, turn) = pb.mover.skull();
+<<<<<<< HEAD
                     let skull = skull - Vec3::Y * floor;
+=======
+                    let Some(mut laid) = pb.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { continue };
+>>>>>>> 9d0b9dabd10666db7e1412479508d8d26f3972ed
                     if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut pb.ball) {
-                        let world_skin: Vec<[f32; 3]> = skin.iter().map(|p| [p[0] + a.pos.x, p[1] + a.pos.y, p[2] + a.pos.z]).collect();
-                        let draws = ball.draws(&mut pb.body, t, (&world_skin, skull + Vec3::Y * a.pos.y, turn), d < 15.0);
+                        let draws = ball.draws(&mut pb.body, t, &laid.moved(Mat4::from_translation(a.pos)), d < 15.0);
                         out.extend(draws.iter().cloned());
                         self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                         continue;
                     }
                     if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands)) = (w.errand, &mut pb.hands) {
-                        let world_skin: Vec<[f32; 3]> = skin.iter().map(|p| [p[0] + a.pos.x, p[1] + a.pos.y, p[2] + a.pos.z]).collect();
-                        let draws = hands.draws(&mut pb.body, &self.stands, &spot, since, t, (&world_skin, skull + Vec3::Y * a.pos.y, turn), d < 15.0);
+                        let draws = hands.draws(&mut pb.body, &self.stands, &spot, since, t, &laid.moved(Mat4::from_translation(a.pos)), d < 15.0);
                         out.extend(draws.iter().cloned());
                         self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                         continue;
                     }
-                    let (at, to) = (skull - Vec3::new(a.pos.x, 0.0, a.pos.z), Mat4::from_translation(a.pos));
                     if d < 15.0 {
-                        pb.body.swing_cheeks(&mut skin, at, turn, to, t);
+                        pb.body.swing_cheeks(&mut laid.skin, laid.skull, laid.turn, Mat4::from_translation(a.pos), t);
                     }
-                    let draws = pb.body.draws(&skin, at, turn, to).to_vec();
+                    let draws = pb.body.wears(laid, t, Mat4::from_translation(a.pos));
                     out.extend(draws.iter().cloned());
                     self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                 } else if let Some(l) = &self.lods[i] {
@@ -618,6 +646,12 @@ impl Crowd {
         }
         (out, tex)
     }
+}
+
+/// What the worker sends.
+enum Comes {
+    Body(Box<PersonBody>),
+    Clothes(Box<Clothed>),
 }
 
 struct PersonBody {
@@ -733,7 +767,8 @@ mod tests {
         let rx = c.people_rx.take().unwrap();
         for _ in 0..CROWD {
             let (i, p) = rx.recv().unwrap();
-            c.people[i] = Some(p);
+            let Comes::Body(p) = p else { panic!("clothes first") };
+            c.people[i] = Some(*p);
         }
         for _ in 0..240 {
             c.step(1.0 / 120.0, &world, &[]);

@@ -18,11 +18,13 @@ use crate::whale::Swim;
 use crate::whale_inside::{Band, DEEP, IVORY, RED, SINEW, laid};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::dolphin::{Coat, FINS, Fin, Plan};
+use foreplay_fauna::dolphin::{Coat, Fin, PEGS, Plan};
 use foreplay_fauna::garibaldi::along;
 use std::f32::consts::{PI, TAU};
 
 const FAT: Vec3 = vec3(0.60, 0.47, 0.20);
+/// How far a sperm whale's jaw hangs open here, so that its teeth are seen.
+const GAPE: f32 = 0.15;
 const TOOTH: Vec3 = vec3(0.66, 0.60, 0.44);
 
 /// Numbers of the kind.
@@ -36,6 +38,10 @@ struct Kind {
     /// Half its brain.
     brain: Vec3,
 }
+
+/// Places along an orca and where they are in a sperm whale: the back of its
+/// skull, and the root of its tail.
+const HEAD: &[[f32; 2]] = &[[0.0, 0.0], [166.0, 262.0], [672.0, 690.0], [1000.0, 1000.0]];
 
 struct Frame<'a> {
     plan: &'a Plan,
@@ -63,6 +69,14 @@ pub fn build(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, deep: bool) {
             nape: 166.0,
             brain: vec3(9.0, 7.0, 10.0),
         },
+        // The bones of its neck stay apart; nine worn pegs above, eight below.
+        Coat::Beluga => Kind {
+            spine: [11, 9, 23],
+            teeth: 9,
+            tooth: (4.6, 1.35),
+            nape: 158.0,
+            brain: vec3(15.0, 13.0, 18.0),
+        },
         Coat::Dolphin => Kind {
             spine: [13, 17, 27],
             teeth: 23,
@@ -74,14 +88,18 @@ pub fn build(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, deep: bool) {
     let f = Frame { plan, swim, kind };
     let mut c = Clay { tris, mm: 0.001 };
     f.spine(&mut c);
-    f.melon(&mut c);
+    if plan.coat == Coat::Sperm {
+        f.nose(&mut c, deep);
+    } else {
+        f.melon(&mut c);
+    }
     for s in [1.0f32, -1.0] {
         let open = deep && s > 0.0;
         f.ribs(&mut c, s, open);
         f.skull(&mut c, s, open);
         f.muscles(&mut c, s, open);
     }
-    for fin in FINS {
+    for &fin in plan.blades() {
         f.fin(&mut c, fin, deep);
     }
     if deep {
@@ -93,17 +111,52 @@ pub fn build(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, deep: bool) {
 
 impl Frame<'_> {
     fn w(&self, x: f32, y: f32, z: f32) -> Vec3 {
-        self.swim.at(vec3(x, y, z) * 0.001) * 1000.0
+        self.swim.at(vec3(self.real(x), y, z) * 0.001) * 1000.0
+    }
+
+    /// Where along the body a place is that the plan of an orca has at `x`: a
+    /// quarter of a sperm whale is head, and its chest begins behind that.
+    fn real(&self, x: f32) -> f32 {
+        if self.plan.coat == Coat::Sperm {
+            along(HEAD, x)
+        } else {
+            x
+        }
+    }
+
+    /// The other way round.
+    fn home(&self, x: f32) -> f32 {
+        if self.plan.coat == Coat::Sperm {
+            let k = HEAD.windows(2).find(|w| x <= w[1][1]);
+            let [a, b] = k.map_or([HEAD[1], HEAD[2]], |w| [w[0], w[1]]);
+            a[0] + (x - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+        } else {
+            x
+        }
+    }
+
+    fn eye(&self) -> Vec3 {
+        let p = self.plan.eyes()[0] * 1000.0;
+        vec3(self.home(p.x), p.y, p.z)
+    }
+
+    fn arm(&self) -> Vec3 {
+        let p = self.plan.arm * 1000.0;
+        vec3(self.home(p.x), p.y, p.z)
+    }
+
+    fn hull(&self, x: f32, a: f32) -> Vec3 {
+        self.plan.hull((self.real(x) * 0.001).clamp(0.0, 1.0), a)
     }
 
     /// Top, bottom and half the width there.
     fn section(&self, x: f32) -> [f32; 3] {
-        let at = |a: f32| self.plan.hull((x * 0.001).clamp(0.0, 1.0), a) * 1000.0;
+        let at = |a: f32| self.hull(x, a) * 1000.0;
         [at(1.0).y, at(0.0).y, at(0.5).z]
     }
 
     fn wall(&self, x: f32, a: f32, deep: f32) -> Vec3 {
-        let p = self.plan.hull((x * 0.001).clamp(0.0, 1.0), a) * 1000.0;
+        let p = self.hull(x, a) * 1000.0;
         let [top, low, wide] = self.section(x);
         let (mid, half) = ((top + low) * 0.5, (top - low) * 0.5);
         let in_y = (1.0 - deep / half).max(0.45);
@@ -134,7 +187,14 @@ impl Frame<'_> {
 
     fn lip(&self, x: f32) -> f32 {
         let end = self.plan.lips[self.plan.lips.len() - 1][0];
-        along(self.plan.lips, (x * 0.001).min(end)) * 1000.0
+        // Bone lies deeper under the thick palate of a sperm whale.
+        // It does not rise with the front of the nose either.
+        let (deep, from) = if self.plan.coat == Coat::Sperm {
+            (12.0, 0.078)
+        } else {
+            (0.0, 0.0)
+        };
+        deep + along(self.plan.lips, (self.real(x) * 0.001).clamp(from, end)) * 1000.0
     }
 
     fn spine(&self, c: &mut Clay) {
@@ -305,21 +365,30 @@ impl Frame<'_> {
     fn skull(&self, c: &mut Clay, s: f32, open: bool) {
         let nape = self.kind.nape;
         let at = |x: f32, y: f32, z: f32| self.w(x, y, z * s);
-        let eye = self.plan.eyes()[0] * 1000.0;
+        let eye = self.eye();
         let crown = self.section(nape * 0.86)[0] - 15.0;
         let floor = self.lip(nape * 0.6);
         // The beak of bone, broad and flat, that runs back into the dish.
         let root = nape * 0.64;
-        let wide = |x: f32| self.plan.hull(x * 0.001, 0.52).z * 1000.0;
+        let wide = |x: f32| self.hull(x, 0.52).z * 1000.0;
+        // Under the great nose of a sperm whale it starts further back, and
+        // is a long wedge.
+        let sperm = self.plan.coat == Coat::Sperm;
+        let tip = if sperm { self.home(50.0) } else { 5.0 };
         let beak = |u: f32, v: f32| {
-            let x = 5.0 + (root - 5.0) * u;
+            let x = tip + (root - tip) * u;
+            let wedge = if sperm {
+                0.40 + 0.60 * u.powf(0.8)
+            } else {
+                1.0
+            };
             let (sa, ca) = (v * PI * 0.5).sin_cos();
-            let up = 4.0 + 13.0 * smooth(0.35, 1.0, u);
+            let up = if sperm { 7.0 } else { 4.0 } + 13.0 * smooth(0.35, 1.0, u);
             let up = up.min((self.section(x)[0] - self.lip(x) - 3.0) * 0.8);
             at(
                 x,
                 self.lip(x) + 2.0 + up * sa.max(0.0).powf(0.7),
-                (wide(x) * 0.80 - 1.0).max(1.0) * ca.max(0.0).powf(0.8),
+                (wide(x) * 0.80 * wedge - 1.0).max(1.0) * ca.max(0.0).powf(0.8),
             ) * 0.001
         };
         sheet(c.tris, BONE, 200, 60, |u, v| {
@@ -351,6 +420,22 @@ impl Frame<'_> {
             q.uv = vec2(v * 2.0, u * 90.0);
             q
         });
+        if sperm {
+            // Outside, the dish stands on a wall of bone.
+            let wall = |u: f32, v: f32| {
+                let top = dish(u, 0.97) * 1000.0;
+                let x = root * 0.80 + (nape * 0.90 - root * 0.80) * u;
+                let foot = at(x, floor + 2.0 - 8.0 * u, wide(x.min(eye.x)) * 0.74);
+                (top.lerp(foot, v) + self.swim.way(Vec3::Z * s) * 3.0 * (v * PI).sin()) * 0.001
+            };
+            sheet(c.tris, BONE, 90, 60, |u, v| {
+                let n = bent(wall, u.clamp(0.004, 0.996), v.clamp(0.01, 0.99));
+                let out = self.swim.way(Vec3::Z * s);
+                let mut q = corner(wall(u, v), if n.dot(out) < 0.0 { -n } else { n }, IVORY);
+                q.uv = vec2(v * 2.0, u * 60.0);
+                q
+            });
+        }
         // Its rim, thick over the cheek.
         let rim: Vec<Vec3> = [0.02f32, 0.25, 0.5, 0.75, 0.98]
             .map(|u| dish(u, 0.97) * 1000.0 - Vec3::Y * 1.5)
@@ -414,57 +499,10 @@ impl Frame<'_> {
             axes(5.5, 3.6, 3.6),
             0.12,
         );
-        // Lower jaw: thin in front, behind a tall hollow pan full of fat.
-        let end = nape * 0.82;
-        let jaw = |u: f32, v: f32| {
-            let x = 6.0 + (end - 6.0) * u;
-            let (sa, ca) = (v * TAU).sin_cos();
-            let tall = 3.6 + 10.5 * smooth(0.48, 0.90, u) - 5.0 * smooth(0.93, 1.0, u);
-            let round = (1.0 - (2.0 * u - 1.0).powi(20)).max(0.0).sqrt();
-            let lip = self.lip(x);
-            let y = lip - 3.4 - 0.62 * tall + 7.0 * smooth(0.85, 1.0, u);
-            let z = (self.plan.hull(x * 0.001, 0.46).z * 1000.0 * 0.86 - 3.0).max(1.4);
-            at(x, y + tall * ca * round, z + 2.3 * sa * round) * 0.001
-        };
-        sheet(c.tris, BONE, 200, 40, |u, v| {
-            let n = bent(jaw, u.clamp(0.003, 0.997), v);
-            let core = (jaw(u, 0.0) + jaw(u, 0.5)) * 0.5;
-            let n = if n.dot(jaw(u, v) - core) < 0.0 { -n } else { n };
-            let mut q = corner(jaw(u, v), n, IVORY);
-            q.uv = vec2(v * 2.0, u * end);
-            q
-        });
-        c.rod(
-            SOFT,
-            FAT,
-            &[
-                at(end * 0.62, floor - 8.0, eye.z * 0.62),
-                at(end * 0.85, floor - 6.0, eye.z * 0.74),
-                at(nape * 0.87, mid.y - brain.y - 14.0, eye.z * 0.58),
-            ],
-            |t| 5.5 * (t * PI).sin().max(0.10).sqrt(),
-        );
-        // Teeth, all alike: pegs that fit between each other.
-        let last = self.plan.lips[self.plan.lips.len() - 1][0] * 1000.0 - 6.0;
-        let (long, thick) = self.kind.tooth;
-        for i in 0..self.kind.teeth {
-            for (half, up) in [(0.0f32, -1.0f32), (0.5, 1.0)] {
-                let t = (i as f32 + 0.25 + half) / self.kind.teeth as f32;
-                let x = 9.0 + (last - 9.0) * t;
-                let z = (self.plan.hull(x * 0.001, 0.49).z * 1000.0 * 0.86 - 2.6).max(1.5);
-                let y = self.lip(x) - up * 2.4;
-                let size = 0.72 + 0.28 * (t * PI).sin();
-                c.rod(
-                    BONE,
-                    TOOTH,
-                    &[
-                        at(x, y - up * long * 0.2, z),
-                        at(x + 0.05 * long, y + up * long * 0.4, z + 0.3),
-                        at(x + 0.16 * long, y + up * long * size, z - 0.05 * long),
-                    ],
-                    |t| thick * (1.0 - t.powf(2.2)).max(0.03).sqrt(),
-                );
-            }
+        if sperm {
+            self.long_jaw(c, s, joint);
+        } else {
+            self.jaw(c, s, mid.y - brain.y);
         }
         // Bone of the tongue.
         c.rod(
@@ -515,23 +553,276 @@ impl Frame<'_> {
         }
     }
 
+    /// Lower jaw: thin in front, behind a tall hollow pan full of fat; and the
+    /// teeth of both jaws.
+    fn jaw(&self, c: &mut Clay, s: f32, ear: f32) {
+        let nape = self.kind.nape;
+        let at = |x: f32, y: f32, z: f32| self.w(x, y, z * s);
+        let eye = self.eye();
+        let floor = self.lip(nape * 0.6);
+        let end = nape * 0.82;
+        let jaw = |u: f32, v: f32| {
+            let x = 6.0 + (end - 6.0) * u;
+            let (sa, ca) = (v * TAU).sin_cos();
+            let tall = 3.6 + 10.5 * smooth(0.48, 0.90, u) - 5.0 * smooth(0.93, 1.0, u);
+            let round = (1.0 - (2.0 * u - 1.0).powi(20)).max(0.0).sqrt();
+            let lip = self.lip(x);
+            let y = lip - 3.4 - 0.62 * tall + 7.0 * smooth(0.85, 1.0, u);
+            let z = (self.hull(x, 0.46).z * 1000.0 * 0.86 - 3.0).max(1.4);
+            at(x, y + tall * ca * round, z + 2.3 * sa * round) * 0.001
+        };
+        sheet(c.tris, BONE, 200, 40, |u, v| {
+            let n = bent(jaw, u.clamp(0.003, 0.997), v);
+            let core = (jaw(u, 0.0) + jaw(u, 0.5)) * 0.5;
+            let n = if n.dot(jaw(u, v) - core) < 0.0 { -n } else { n };
+            let mut q = corner(jaw(u, v), n, IVORY);
+            q.uv = vec2(v * 2.0, u * end);
+            q
+        });
+        c.rod(
+            SOFT,
+            FAT,
+            &[
+                at(end * 0.62, floor - 8.0, eye.z * 0.62),
+                at(end * 0.85, floor - 6.0, eye.z * 0.74),
+                at(nape * 0.87, ear - 14.0, eye.z * 0.58),
+            ],
+            |t| 5.5 * (t * PI).sin().max(0.10).sqrt(),
+        );
+        // Teeth, all alike: pegs that fit between each other.
+        let last = self.home(self.plan.lips[self.plan.lips.len() - 1][0] * 1000.0) - 6.0;
+        let (long, thick) = self.kind.tooth;
+        for i in 0..self.kind.teeth {
+            for (half, up) in [(0.0f32, -1.0f32), (0.5, 1.0)] {
+                let t = (i as f32 + 0.25 + half) / self.kind.teeth as f32;
+                let x = 9.0 + (last - 9.0) * t;
+                let z = (self.hull(x, 0.49).z * 1000.0 * 0.86 - 2.6).max(1.5);
+                let y = self.lip(x) - up * 2.4;
+                let size = 0.72 + 0.28 * (t * PI).sin();
+                c.rod(
+                    BONE,
+                    TOOTH,
+                    &[
+                        at(x, y - up * long * 0.2, z),
+                        at(x + 0.05 * long, y + up * long * 0.4, z + 0.3),
+                        at(x + 0.16 * long, y + up * long * size, z - 0.05 * long),
+                    ],
+                    |t| thick * (1.0 - t.powf(2.2)).max(0.03).sqrt(),
+                );
+            }
+        }
+    }
+
+    /// The lower jaw of a sperm whale: grown together for most of its length
+    /// into one narrow bar, forked behind.
+    fn long_jaw(&self, c: &mut Clay, s: f32, joint: Vec3) {
+        let skin = |u: f32, v: f32| {
+            let p = Plan::jaw(u, v, GAPE).0;
+            vec3(p.x, p.y, p.z * s)
+        };
+        let bar = |u: f32, v: f32| {
+            let u = 0.02 + 0.62 * u;
+            let v = 0.5 * v;
+            let mid = (skin(u, 0.0) + skin(u, 0.5)) * 0.5;
+            let round = (1.0 - (2.0 * u / 0.66 - 1.0).powi(24)).max(0.0).sqrt();
+            self.swim
+                .at(mid.lerp(skin(u, v), 0.90 * round) - Vec3::Y * 0.0004)
+        };
+        sheet(c.tris, BONE, 200, 40, |u, v| {
+            let n = bent(bar, u.clamp(0.003, 0.997), v.clamp(0.01, 0.99));
+            let core = (bar(u, 0.0) + bar(u, 1.0)) * 0.5;
+            let out = bar(u, v) - core + self.swim.way(Vec3::Z * s) * 1e-5;
+            let mut q = corner(bar(u, v), if n.dot(out) < 0.0 { -n } else { n }, IVORY);
+            q.uv = vec2(v * 2.0, u * 120.0);
+            q
+        });
+        let to = |u: f32, r: f32| {
+            let p = skin(u, 0.25);
+            let mid = (skin(u, 0.0) + skin(u, 0.5)) * 0.5;
+            self.swim.at(vec3(mid.x, mid.y, p.z * r)) * 1000.0
+        };
+        let fork = [to(0.56, 0.45), to(0.70, 0.62), to(0.86, 0.80), joint];
+        c.rod(BONE, IVORY, &fork, |t| 3.4 + 4.2 * smooth(0.2, 0.8, t));
+        c.rod(
+            SOFT,
+            FAT,
+            &fork.map(|p| p - self.swim.way(Vec3::Z * s) * 5.0),
+            |t| 3.2 * (t * PI).sin().max(0.08).sqrt(),
+        );
+        for i in 0..PEGS {
+            let (a, b, thick) = Plan::peg(i, s, GAPE);
+            let root = a - (b - a) * 0.8;
+            c.rod(
+                BONE,
+                TOOTH,
+                &[root, a, b].map(|p| self.swim.at(p) * 1000.0),
+                |t| 1000.0 * thick * (1.0 - t.powf(3.0)).max(0.03).sqrt(),
+            );
+        }
+    }
+
+    /// The great nose of a sperm whale. Above lies the case, a barrel of oil;
+    /// under it the junk, fat parted by walls of gristle; the left airway runs
+    /// along the case to the blowhole, the right one flat between the two, from
+    /// the lips in front that make its clicks to the sac on the skull.
+    fn nose(&self, c: &mut Clay, open: bool) {
+        let at = |x: f32, y: f32, z: f32| self.w(self.home(x), y, z);
+        let palate = |x: f32| self.lip(self.home(x)) + 18.0;
+        // How high the case and the junk meet.
+        let seam = |x: f32| 22.0 - 8.0 * smooth(60.0, 200.0, x);
+        let roof = |x: f32| self.section(self.home(x))[0] - 9.0;
+        let half = |x: f32| self.section(self.home(x))[2];
+        let oil = vec3(0.56, 0.45, 0.25);
+        let case = |u: f32, v: f32| {
+            let x = 24.0 + 196.0 * u;
+            let (sa, ca) = (v * TAU).sin_cos();
+            let ends = (1.0 - (2.0 * u - 1.0).abs().powi(5)).max(0.0).sqrt();
+            let (top, low) = (roof(x), seam(x));
+            let grain = 0.35 * noise(vec2(u * 30.0, (v * 40.0).sin()));
+            at(
+                x,
+                (top + low) * 0.5 + (top - low) * 0.5 * ca * ends + grain,
+                (half(x) * 0.66) * sa * ends,
+            ) * 0.001
+        };
+        sheet(c.tris, SOFT, 160, 100, |u, v| {
+            let n = bent(case, u.clamp(0.004, 0.996), v);
+            let mid = (case(u, 0.0) + case(u, 0.5)) * 0.5;
+            let n = if n.dot(case(u, v) - mid) < 0.0 { -n } else { n };
+            // Its coat of gristle, woven slantwise.
+            let weave = (u * 150.0 + v * 26.0)
+                .sin()
+                .max((u * 150.0 - v * 26.0).sin());
+            let fibre = smooth(0.80, 1.0, weave);
+            let patch = noise(vec2(u * 9.0, v * 7.0));
+            corner(
+                case(u, v),
+                n,
+                oil.lerp(SINEW, 0.08 + 0.30 * fibre + 0.12 * patch),
+            )
+        });
+        // The junk: blocks of fat, each behind the last, with walls between.
+        let blocks = 13;
+        for i in 0..blocks {
+            let t = (i as f32 + 0.5) / blocks as f32;
+            let x = 24.0 + 172.0 * t;
+            let (top, low) = (
+                seam(x) - 3.0,
+                palate(x) - 6.0 + 26.0 * (0.06 - t).max(0.0) * 9.0,
+            );
+            let deep = (top - low) * 0.5;
+            let mid = low + deep;
+            let wide = half(x) * (0.60 - 0.12 * t);
+            let lean = vec3(-0.30 * deep, deep, 0.0);
+            c.egg(
+                SOFT,
+                (FAT * 1.12).lerp(oil, 0.30 + 0.10 * noise(vec2(t * 40.0, 2.0))),
+                at(x, mid, 0.0),
+                [Vec3::X * 7.6, lean, Vec3::Z * wide],
+                0.05,
+            );
+            c.egg(
+                SOFT,
+                SINEW * 0.92,
+                at(x + 6.6, mid, 0.0),
+                [Vec3::X * 1.4, lean * 1.05, Vec3::Z * wide * 1.03],
+                0.03,
+            );
+        }
+        // Lips that click, and the sac in front of them.
+        for up in [1.0f32, -1.0] {
+            c.egg(
+                SOFT,
+                vec3(0.050, 0.035, 0.036),
+                at(19.0, 56.0 + 3.2 * up, -6.0),
+                axes(4.2, 2.9, 15.0),
+                0.05,
+            );
+        }
+        let air = vec3(0.50, 0.24, 0.22);
+        c.egg(
+            SOFT,
+            air,
+            at(14.0, 40.0, 0.0),
+            [vec3(2.2, 0.6, 0.0), vec3(-3.0, 17.0, 0.0), Vec3::Z * 22.0],
+            0.08,
+        );
+        // The sac that lies on the crest of the skull like a mirror.
+        c.egg(
+            SOFT,
+            air,
+            at(224.0, 42.0, 0.0),
+            [vec3(2.6, 0.0, 0.0), vec3(5.0, 27.0, 0.0), Vec3::Z * 38.0],
+            0.06,
+        );
+        // Left airway, wide and round.
+        let left: Vec<Vec3> = [
+            (30.0, roof(30.0) + 6.0, 19.0),
+            (46.0, roof(46.0) - 10.0, 0.62 * half(46.0)),
+            (100.0, 40.0, 0.70 * half(100.0)),
+            (165.0, 28.0, 0.66 * half(165.0)),
+            (212.0, 2.0, 24.0),
+            (238.0, -12.0, 8.0),
+        ]
+        .map(|(x, y, z)| at(x, y, z))
+        .to_vec();
+        c.rod(SOFT, air * 1.1, &left, |t| {
+            4.6 + 1.2 * (t * PI).sin() + 0.25 * (t * 160.0).sin()
+        });
+        // Right airway, flat as a belt.
+        for k in 0..5 {
+            let z = -16.0 + 6.0 * k as f32;
+            c.rod(
+                SOFT,
+                air,
+                &[
+                    at(21.0, 52.0, z),
+                    at(60.0, seam(60.0) - 1.0, z),
+                    at(150.0, seam(150.0) - 1.0, z),
+                    at(222.0, 14.0, z * 0.8),
+                ],
+                |_| 3.4,
+            );
+        }
+        if !open {
+            // The muscle that draws the whole nose back: from the crest of the
+            // skull forward over the case, each cord ending in a sinew.
+            for s in [1.0f32, -1.0] {
+                self.fan(
+                    c,
+                    s,
+                    &|u| vec2(self.home(246.0 - 30.0 * u), 0.56 + 0.40 * u),
+                    &|u| vec2(self.home(38.0 + 10.0 * u), 0.66 + 0.28 * u),
+                    (4.5, 3.6, 11.0),
+                    RED * 1.10,
+                );
+            }
+        }
+    }
+
     /// The lens of fat that sends its clicks forward, and the air sacs that
     /// make them.
     fn melon(&self, c: &mut Clay) {
         let nape = self.kind.nape;
-        let blow = self.plan.blow * 1000.0;
-        let from = nape * if self.plan.crease > 0.0 { 0.34 } else { 0.085 };
+        let blow = self.home(self.plan.blow * 1000.0);
+        // It fills the whole round brow of a beluga.
+        let brow = self.plan.coat == Coat::Beluga;
+        let from = match self.plan.coat {
+            Coat::Beluga => 14.0,
+            _ if self.plan.crease > 0.0 => nape * 0.34,
+            _ => nape * 0.085,
+        };
         let to = blow - 7.0;
         let place = |u: f32, v: f32| {
             let x = from + (to - from) * u;
             // Across from one side over the top to the other.
             let r = 2.0 * v - 1.0;
             let a = 1.0 - 0.40 * r.abs();
-            let ends = 13.0 * (1.0 - (4.0 * u * (1.0 - u)).powf(0.45));
+            let ends = if brow { 7.0 } else { 13.0 } * (1.0 - (4.0 * u * (1.0 - u)).powf(0.45));
             let p = self.wall(x, a, 5.0 + 11.0 * r.abs().powi(4) + ends);
             // In front it runs down into the bone of the snout.
-            let nose = smooth(0.30, 0.0, u).powf(1.6);
-            let y = p.y + (self.lip(x) + 5.0 - p.y) * nose;
+            let nose = smooth(if brow { 0.12 } else { 0.30 }, 0.0, u).powf(1.6);
+            let y = p.y + (self.lip(x) + if brow { 13.0 } else { 5.0 } - p.y) * nose;
             self.w(p.x, y, p.z * r.signum() * (1.0 - 0.25 * nose)) * 0.001
         };
         sheet(c.tris, SOFT, 160, 120, |u, v| {
@@ -543,7 +834,7 @@ impl Frame<'_> {
             let strand = smooth(0.16, 0.02, lobe);
             corner(place(u, v), n, (FAT * 1.05).lerp(SINEW, 0.35 * strand))
         });
-        let blow = self.plan.blow * 1000.0;
+        let blow = self.home(self.plan.blow * 1000.0);
         let floor = self.lip(nape * 0.5) + 15.0;
         let up = self.section(blow)[0];
         for (dy, dx, wide) in [
@@ -703,8 +994,9 @@ impl Frame<'_> {
             (0.0, 0.12),
         );
         // Throat and breast.
+        let sperm = self.plan.coat == Coat::Sperm;
         band(
-            nape * 0.42,
+            nape * if sperm { 0.90 } else { 0.42 },
             292.0,
             &flat(0.004),
             &|x| 0.17 + 0.13 * smooth(nape * 0.45, nape * 1.05, x),
@@ -725,7 +1017,7 @@ impl Frame<'_> {
             (0.07, 0.05),
         );
         let on = |x: f32, a: f32, deep: f32| self.on(s, x, a, deep);
-        let arm = self.plan.arm.x * 1000.0;
+        let arm = self.arm().x;
         // The shoulder blade, and what lies on it.
         let (a, b, d) = (
             on(arm - 22.0, 0.63, 15.0),
@@ -770,7 +1062,12 @@ impl Frame<'_> {
         );
         // Temple, cheek, and the many small ones that shape the melon and
         // work the blowhole.
-        let eye = self.plan.eyes()[0] * 1000.0;
+        let eye = self.eye();
+        let fore = if self.plan.coat == Coat::Beluga {
+            0.20
+        } else {
+            0.36
+        };
         self.fan(
             c,
             s,
@@ -791,25 +1088,27 @@ impl Frame<'_> {
                 2.9,
             );
         }
-        self.fan(
-            c,
-            s,
-            &|u| vec2(nape * (0.36 + 0.50 * u), 0.585 + 0.03 * u),
-            &|u| vec2(nape * (0.46 + 0.31 * u), 0.985),
-            (6.5, 2.6, 13.0),
-            RED * 1.14,
-        );
-        // Lip and cheek, along the jaws.
-        let last = self.plan.lips[self.plan.lips.len() - 1][0] * 1000.0;
-        for (low, high, cords) in [(0.505f32, 0.60f32, 5.0f32), (0.30, 0.485, 6.0)] {
+        if !sperm {
             self.fan(
                 c,
                 s,
-                &|u| vec2(nape * 0.22, low + (high - low) * u),
-                &|u| vec2(last + 12.0, low + (high - low) * u),
-                (3.2, 1.6, cords),
-                DEEP * 1.9,
+                &|u| vec2(nape * (fore + (0.86 - fore) * u), 0.585 + 0.03 * u),
+                &|u| vec2(nape * (fore + 0.10 + (0.67 - fore) * u), 0.985),
+                (6.5, 2.6, 13.0),
+                RED * 1.14,
             );
+            // Lip and cheek, along the jaws.
+            let last = self.home(self.plan.lips[self.plan.lips.len() - 1][0] * 1000.0);
+            for (low, high, cords) in [(0.505f32, 0.60f32, 5.0f32), (0.30, 0.485, 6.0)] {
+                self.fan(
+                    c,
+                    s,
+                    &|u| vec2(nape * 0.22, low + (high - low) * u),
+                    &|u| vec2(last + 12.0, low + (high - low) * u),
+                    (3.2, 1.6, cords),
+                    DEEP * 1.9,
+                );
+            }
         }
         for k in 0..3 {
             let r = self.plan.ball * 1000.0 * (1.45 + 0.60 * k as f32);
@@ -834,7 +1133,7 @@ impl Frame<'_> {
         let on = |face: f32, u: f32, v: f32| self.swim.at(plan.fin(fin, face, u, v)) * 1000.0;
         let mid = |u: f32, v: f32| (on(1.0, u, v) + on(-1.0, u, v)) * 0.5;
         if let Fin::Flipper(side) = fin {
-            let arm = self.plan.arm * 1000.0;
+            let arm = self.arm();
             // Bones of a paddle are flat plates, narrow in the middle, that
             // together fill most of it. Each from one place to another in
             // the fin, half as wide as given at its ends.
@@ -1057,12 +1356,17 @@ impl Frame<'_> {
             ]
         };
         // Tongue.
-        let x = nape * 0.42;
+        // Short and far back in a sperm whale.
+        let (x, long) = if self.plan.coat == Coat::Sperm {
+            (nape * 0.72, 0.13)
+        } else {
+            (nape * 0.42, 0.26)
+        };
         c.egg(
             SOFT,
             vec3(0.52, 0.22, 0.20),
             self.w(x, self.lip(x) - 4.0, 0.0),
-            axes(nape * 0.26, 4.2, self.section(x)[2] * 0.52),
+            axes(nape * long, 4.2, self.section(x)[2] * 0.52),
             0.04,
         );
         // The voice box reaches up into the nose like the beak of a goose, so
@@ -1345,7 +1649,7 @@ impl Frame<'_> {
     fn vessels(&self, c: &mut Clay) {
         let p = |x: f32, h: f32, r: f32| self.within(x, h, r);
         let nape = self.kind.nape;
-        let eye = self.plan.eyes()[0] * 1000.0;
+        let eye = self.eye();
         let line = |dy: f32, from: f32, to: f32, z: f32| -> Vec<Vec3> {
             (0..=24)
                 .map(|i| {
@@ -1395,7 +1699,7 @@ impl Frame<'_> {
             ],
             |t| 5.4 - 2.2 * t,
         );
-        let arm = self.plan.arm * 1000.0;
+        let arm = self.arm();
         for s in [1.0f32, -1.0] {
             for (dy, colour, r) in [(0.0f32, ARTERY, 2.6f32), (-7.0, VEIN, 2.9)] {
                 let down = Vec3::Y * dy;
@@ -1501,7 +1805,7 @@ impl Frame<'_> {
         let half = self.kind.brain;
         let crown = self.section(nape * 0.86)[0] - 15.0;
         let mid = vec3(nape * 0.86, crown - half.y - 7.0, 0.0);
-        let eye = self.plan.eyes()[0] * 1000.0;
+        let eye = self.eye();
         let brain = vec3(0.64, 0.44, 0.38);
         for s in [1.0f32, -1.0] {
             let o = half.z * 0.46;
@@ -1583,7 +1887,7 @@ impl Frame<'_> {
                 ],
                 |t| 1.4 - 0.8 * t,
             );
-            let arm = self.plan.arm * 1000.0;
+            let arm = self.arm();
             for k in 0..5 {
                 let k = k as f32;
                 let x = nape + 8.0 + 5.5 * k;

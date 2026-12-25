@@ -353,6 +353,21 @@ impl Bones<'_> {
             }
             // Pastern bones, then what fills the hoof or paw.
             let toe = foot.tail + Vec3::Y * 0.022 * h;
+            if self.plan.skin.stock.is_some() {
+                // Two toes, each with its three bones.
+                let apart = 0.021 * h;
+                for m in [-1.0, 1.0] {
+                    let on = |t: f32| foot.head.lerp(toe, t) + Vec3::X * m * apart * (0.4 + 0.6 * t);
+                    for (a, b, ra, rb) in [
+                        (0.0, 0.45, 0.018, 0.014),
+                        (0.45, 0.64, 0.015, 0.015),
+                        (0.68, 0.92, 0.017, 0.011),
+                    ] {
+                        self.put(leg.foot, on(a), on(b), ra * h, rb * h, 1.0);
+                    }
+                }
+                continue;
+            }
             let a = foot.head.lerp(toe, 0.45);
             self.put(leg.foot, foot.head, a, 0.024 * h, 0.019 * h, 1.0);
             self.put(
@@ -505,17 +520,14 @@ impl Bones<'_> {
                 let (gum, crown) = (b.lerp(a, 0.20) + x * 0.9, b.lerp(a, 0.33) + x * 0.9);
                 self.put(HEAD, gum, crown, 0.027 * long, 0.024 * long, 0.65);
             }
-            // Incisors. Deer and elk have none above: they bite against a pad.
+            // Incisors. Deer, elk and cattle have none above: they bite against a pad.
             for i in 0..3 {
                 let a = (i as f32 + 0.5) * 0.42;
                 let way = Vec3::X * s * a.sin() + along * a.cos();
                 let bite = line(0.93) - up * 0.045 * long;
                 let out = bite + way * 0.050 * long;
-                let pad = matches!(
-                    self.plan.sight,
-                    foreplay_eyes::AnimalEye::Deer | foreplay_eyes::AnimalEye::Elk
-                );
-                if !pad {
+                use foreplay_eyes::AnimalEye::{Cow, Deer, Elk};
+                if !matches!(self.plan.sight, Deer | Elk | Cow) {
                     let root = out + (up * 0.055 - way * 0.022) * long;
                     self.put(HEAD, root, out, 0.013 * long, 0.012 * long, 1.0);
                 }
