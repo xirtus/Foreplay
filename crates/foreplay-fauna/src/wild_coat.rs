@@ -526,7 +526,7 @@ impl Skin {
             let (edge, wide) = Self::wolf_lip(vec3(m.x.abs(), m.y, m.z));
             // Only below: from above it hangs over them and half hides them.
             let (least, bare_by) = if m.y > Self::lip_line(m.z) {
-                (0.50 - 0.30 * smooth(-62.0, -84.0, m.z), 3.0)
+                (0.50 - 0.35 * smooth(-32.0, -56.0, m.z), 3.0)
             } else {
                 (0.25, 7.0)
             };
@@ -552,13 +552,13 @@ impl Skin {
         let past = (-97.0 - m.z).max(0.0) + (m.z + 12.0).max(0.0);
         (
             (m.y - Self::lip_line(m.z)).abs().hypot(past),
-            1.3 + 0.2 * smooth(-24.0, -14.0, m.z) + 5.6 * back,
+            1.3 + 0.2 * smooth(-24.0, -14.0, m.z) + 1.6 * smooth(-34.0, -58.0, m.z) + 2.4 * back,
         )
     }
 
     /// The loose black fold of the lip at the corner of the mouth.
     fn wolf_corner(m: Vec3) -> f32 {
-        let r = vec2((m.z + 82.0) / 19.0, (m.y + 13.0) / 10.5).length();
+        let r = vec2((m.z + 77.0) / 18.0, (m.y + 13.0) / 7.5).length();
         smooth(1.15, 0.65, r) * smooth(16.0, 24.0, m.x)
     }
 
@@ -592,13 +592,7 @@ impl Skin {
                 0.019,
                 up + w * 2.0 + 0.30 * (-0.012 - on).max(0.0) + 0.75 * (x - EYE.x - 0.009).max(0.0),
             );
-        blend(&mut c, black, cap * (0.34 + 0.46 * tips));
-        // Darkest along the middle of the forehead.
-        blend(
-            &mut c,
-            black,
-            smooth(0.0085, 0.0025, x + w) * smooth(0.010, 0.026, up) * 0.92,
-        );
+        blend(&mut c, black, cap * (0.18 + 0.40 * tips));
         // White only low down: along the lips and under the cheek, below a line
         // that climbs from there to the nose. Grey hairs run through its edge.
         let line = -0.030 + 0.20 * on.min(0.0) + 0.44 * on.clamp(0.0, 0.11);
@@ -619,7 +613,7 @@ impl Skin {
         let middle = smooth(0.038, 0.011, x + w) * smooth(-0.10, 0.45, p.brow);
         let above = smooth(2.0, 14.0, crate::wolf::SKULL.mm(p.q).y);
         let bridge = smooth(0.000, 0.060, on + w * 2.0) * middle * above;
-        let dust = tan.lerp(grey_brown(cream, black), 0.38);
+        let dust = tan.lerp(grey_brown(cream, black), 0.62);
         blend(&mut c, dust * (1.0 + 0.9 * p.mottle), bridge * 0.84);
         blend(&mut c, black, bridge * (0.05 + 0.22 * tips));
         // Rust beside the bridge, before the inner corner of the eye.
@@ -660,23 +654,6 @@ impl Skin {
             black,
             crease * smooth(0.001, 0.007, up) * beside * 0.85,
         );
-        // The black of the lids runs on from the inner corner down towards the
-        // nose, and as a thin line from the outer one up over the cheek.
-        let run = |at: Vec2, from: Vec2, to: Vec2, wide: f32| {
-            let (off, way) = (at - from, to - from);
-            let t = (off.dot(way) / way.length_squared()).clamp(0.0, 1.0);
-            let wide = wide * (1.0 - 0.60 * t);
-            smooth(wide * 1.5, wide * 0.6, off.distance(way * t) + w * 0.3) * (1.0 - 0.45 * t)
-        };
-        let tear = run(
-            vec2(x, up),
-            vec2(0.0315, -0.007),
-            vec2(0.0255, -0.0125),
-            0.0036,
-        );
-        let tail = run(vec2(x, up), vec2(0.050, 0.005), vec2(0.061, 0.009), 0.0022);
-        let near = smooth(0.002, 0.008, on) * smooth(0.036, 0.026, on);
-        blend(&mut c, black, (tear * near).max(tail * 0.8) * 0.95);
         // Black, bare lower lip, seen in front.
         let lip = 0.7316 + 0.128 * (0.7753 - p.q.z);
         let below = lip - p.q.y;
@@ -695,11 +672,11 @@ impl Skin {
             let r = vec2((m.z - at[0]) / size[0], (m.y - at[1]) / size[1]).length();
             smooth(1.25, 0.70, r + p.w * 0.25) * smooth(28.0, 38.0, m.x)
         };
-        let under = round([-139.0, 34.0], [21.0, 27.0]) * smooth(56.0, 46.0, m.y);
+        let under = round([-143.0, 34.0], [31.0, 32.0]) * smooth(56.0, 46.0, m.y);
         blend(
             &mut c,
             grey_brown(cream, black).lerp(tan, 0.25),
-            under * 0.85,
+            under * 0.70,
         );
         blend(&mut c, black, under * (0.26 + 0.45 * tips));
         blend(&mut c, white, round([-168.0, 2.0], [19.0, 26.0]) * 0.10);
@@ -712,6 +689,57 @@ impl Skin {
                 * smooth(62.0, 50.0, m.y)
                 * smooth(34.0, 42.0, m.x)
                 * 0.40,
+        );
+        // A dark triangle stands on its point between the eyes, with a black
+        // stripe along its middle.
+        let t = ((m.y - 90.0) / 34.0).clamp(0.0, 1.0);
+        let top = smooth(89.0, 97.0, m.y);
+        let wedge = smooth(3.0 + 23.0 * t, 1.0 + 10.0 * t, m.x + p.w * 3.0) * top;
+        blend(&mut c, black, wedge * (0.30 + 0.45 * tips));
+        let stripe = smooth(3.4 + 3.4 * t, 2.0 + 1.8 * t, m.x + p.w * 1.2) * top;
+        blend(&mut c, black, stripe * 0.96);
+        // Rust runs from the corner of the eye along the side of the bridge and
+        // goes over into dust before the white of the lips begins.
+        let along = vec2(m.x - 27.0, m.z - m.z.clamp(-106.0, -68.0)).length();
+        let rust = smooth(17.0, 2.0, along + p.w * 5.0) * smooth(28.0, 42.0, m.y);
+        let rust = rust * smooth(66.0, 54.0, m.y) * (1.0 - 0.6 * smooth(-94.0, -64.0, m.z));
+        blend(&mut c, tan * vec3(0.98, 0.95, 0.88), rust * 0.66);
+        let side = vec2((m.y - 34.0) / 10.0, (m.z + 78.0) / 26.0).length();
+        let side = smooth(1.3, 0.5, side + p.w * 0.3) * smooth(20.0, 25.0, m.x);
+        blend(&mut c, tan.lerp(cream, 0.30), side * (0.52 + 0.26 * tips));
+        // Grizzled under the eye.
+        let low = vec2((m.x - 41.0) / 15.0, (m.z + 114.0) / 16.0).length();
+        let low = smooth(1.3, 0.5, low + p.w * 0.3) * smooth(30.0, 40.0, m.y);
+        blend(&mut c, grey_brown(cream, black), low * (0.40 + 0.35 * tips));
+        // Under the cheekbone a dark hollow, over the outer end of the eye and
+        // behind it a dark smudge, and tan between the brows and the lid.
+        let patch = |at: [f32; 2], size: [f32; 2], lean: f32, least: f32| {
+            let (z, y) = (m.z - at[0], m.y - at[1]);
+            let r = vec2(z / size[0], (y + lean * z) / size[1]).length();
+            smooth(1.35, 0.45, r + p.w * 0.25) * smooth(least, least + 8.0, m.x)
+        };
+        let over = patch([-128.0, 88.0], [13.0, 11.0], 0.0, 26.0);
+        blend(&mut c, tan * (1.0 + 0.8 * p.mottle), over * 0.46);
+        blend(&mut c, black, over * 0.22 * tips);
+        let hollow = patch([-114.0, 39.0], [21.0, 8.0], 0.30, 36.0);
+        blend(&mut c, black, hollow * (0.62 + 0.34 * tips));
+        let smudge = patch([-141.0, 92.0], [11.0, 7.0], 0.0, 44.0).max(patch(
+            [-146.0, 60.0],
+            [12.0, 6.0],
+            0.3,
+            56.0,
+        ));
+        blend(&mut c, black, smudge * (0.35 + 0.50 * tips));
+        // The black of the nose fades out over the top of the muzzle.
+        let shade = smooth(-62.0, -20.0, m.z) * smooth(21.0, 9.0, m.x + p.w * 3.0);
+        let shade = shade * smooth(24.0, 32.0, m.y);
+        blend(&mut c, black, shade * shade.sqrt() * (0.34 + 0.24 * tips));
+        // The white of the lips is dusty in front.
+        let front = smooth(-88.0, -52.0, m.z) * smooth(24.0, 12.0, m.y);
+        blend(
+            &mut c,
+            grey_brown(cream, black),
+            front * (0.22 + 0.36 * tips),
         );
         // Rows of dark dots where the whiskers grow.
         let (row, along) = ((m.y - 3.0) / 6.0, (-m.z - 27.0) / 7.5);

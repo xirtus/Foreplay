@@ -465,11 +465,35 @@ impl Plan {
             });
             sum / all
         };
+        // The black round a wolf's eye runs out into two slanting points: a long
+        // one down along the nose, a thin one back over the cheek.
+        let points = |p: Vec3| {
+            if self.sight != AnimalEye::Wolf {
+                return 0.0;
+            }
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            let point = |from: Vec2, to: Vec2, wide: f32| {
+                let way = to - from;
+                let t = ((q - from).dot(way) / way.length_squared()).clamp(0.0, 1.0);
+                let half = 1.45 * wide * (1.0 - t) + 0.05;
+                smooth(half + 0.07, half - 0.05, q.distance(from + way * t))
+            };
+            point(vec2(0.85, -0.12), vec2(2.35, -0.82), 0.46).max(point(
+                vec2(-0.85, 0.08),
+                vec2(-2.10, -0.28),
+                0.34,
+            ))
+        };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
             let d = v.pos - at;
             let high = d.dot(gaze);
             let away = (d - gaze * high).length();
+            if high.abs() < 4.0 * r && away < 3.0 * r {
+                let dark = points(v.pos);
+                v.colour = v.colour.lerp(vec3(0.009, 0.007, 0.0065), dark);
+                v.hair *= 1.0 - 0.6 * dark;
+            }
             if high < -0.9 * r || high > 4.0 * r || away > 2.6 * r {
                 continue;
             }
@@ -560,16 +584,9 @@ impl Plan {
                 .normalize_or(normal);
             let bare = head(pos, normal);
             let mut skin = self.dress(pos, normal);
-            // A wolf's black runs down from its inner corner, and short hair
-            // stands right up to the rim.
             let wolf = self.sight == AnimalEye::Wolf;
-            let sunk = if wolf {
-                0.38 * smooth(0.2, 0.9, a.cos())
-            } else {
-                0.0
-            };
-            let [end, full] = slit.bare(a + sunk);
-            let dark = smooth(end, full, s);
+            let [end, full] = slit.bare(a);
+            let dark = smooth(end, full, s).max(points(pos));
             skin.colour = skin.colour.lerp(vec3(0.009, 0.007, 0.0065), dark);
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if wolf {
@@ -637,7 +654,7 @@ impl Plan {
                 low: 0.76,
                 ends: [1.30, 1.15],
                 level: 0.44,
-                dark: [0.33, 1.75, 0.80],
+                dark: [0.38, 0.46, 0.46],
                 dive: 0.36,
                 reach: 0.62,
                 sink: 0.70,

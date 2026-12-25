@@ -161,7 +161,7 @@ impl Plan {
                     0.0019,
                 ),
                 eye: SKULL.at([35.0, -138.0, 66.5]),
-                eye_radius: 0.0140,
+                eye_radius: 0.0124,
                 gaze: [0.57, 0.05, 0.82],
                 mass: 40.0,
                 lean: 0.10,
