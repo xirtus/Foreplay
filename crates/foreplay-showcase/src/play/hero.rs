@@ -283,6 +283,11 @@ impl Hero {
         }
     }
 
+    /// Whether the learned walking is loaded and in use.
+    pub fn moves_learned(&self) -> bool {
+        self.anim.learned_on
+    }
+
     /// 0 fresh, 1 worn out: tired feet lift less.
     pub fn set_tired(&mut self, tired: f32) {
         self.anim.tired = tired;
@@ -367,6 +372,12 @@ impl Hero {
     /// World point the head turns towards.
     pub fn set_look_at(&mut self, p: Option<Vec3>) {
         self.anim.look_at = p;
+    }
+
+    /// Which way the player looks: who runs one way and looks another does
+    /// not see the kerb.
+    pub fn set_gaze(&mut self, way: Option<Vec3>) {
+        self.anim.gaze = way;
     }
 
     /// Pose, skin and return the draws for this frame (body first, then props).
