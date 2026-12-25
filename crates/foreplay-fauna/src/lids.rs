@@ -802,7 +802,7 @@ impl Plan {
             // Two thick rows, against the sand.
             (_, "dromedary") => [3.2, 2.1],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [1.0; 2],
-            (AnimalEye::Deer, _) => [0.9, 1.0],
+            (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             // Short, along the upper lid.
             (AnimalEye::Wolf, _) => [0.8, 0.55],
             _ => [0.0; 2],
