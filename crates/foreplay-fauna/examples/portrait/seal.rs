@@ -604,7 +604,7 @@ fn bristle(tris: &mut Vec<Tri>, [a, b, c, d]: [Vec3; 4], thick: f32, colour: Vec
         corner(
             p + side * k * wide + up * s * wide * 0.62,
             (side * k * 0.62 + up * s).normalize(),
-            colour * (0.62 + 0.38 * smooth(0.0, 0.25, v)),
+            colour * (0.20 + 0.80 * smooth(0.02, 0.55, v)),
         )
     });
 }

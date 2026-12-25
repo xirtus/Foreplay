@@ -224,8 +224,8 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         })
     };
     // White hide would be burnt out by the threads of light.
-    let threads = 1.9 - 1.0 * smooth(0.35, 0.60, c.colour.x);
-    let lit = 0.55 + threads * web(c.p) * smooth(0.0, 0.9, c.n.y);
+    let threads = 1.2 - 0.3 * smooth(0.35, 0.60, c.colour.x);
+    let lit = 0.72 + threads * web(c.p) * smooth(0.0, 0.9, c.n.y);
     match kind {
         TOOTH => make(c.colour * (0.7 + 0.5 * lit), 0.25, 0.045, c.n),
         SKIN | FIN => {
