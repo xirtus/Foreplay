@@ -59,7 +59,11 @@ const JOG: f32 = 4.2;
 const DEEP: f32 = 1.35;
 /// Feet under the surface when swimming.
 const FLOAT: f32 = 1.42;
+/// Places a search looks at before it settles for the nearest it has come.
 const SEARCH: usize = 3500;
+/// Places a [`Pilot`] looks at in one tick. A long search goes on in the next ones, so that
+/// nobody's thinking holds up a frame.
+const PER_TICK: usize = 60;
 
 /// Stamina for climbing `rise` metres.
 #[must_use]
@@ -94,10 +98,10 @@ impl Eye<'_> {
         if g > y + STEP + 0.05 {
             return Spot::Shut;
         }
-        if let Some(w) = self.world.water_at(Vec3::new(q.x, g.max(y - 1.0) + 0.9, q.y), self.t)
-            && w.height - g >= DEEP
+        if let Some(level) = self.world.calm_water(Vec3::new(q.x, g.max(y - 1.0) + 0.9, q.y), self.t)
+            && level - g >= DEEP
         {
-            return Spot::Water(w.height - FLOAT);
+            return Spot::Water(level - FLOAT);
         }
         if self.world.blocked(Vec3::new(q.x, g + STEP, q.y), 0.36) {
             return Spot::Shut;
@@ -217,6 +221,7 @@ impl Eye<'_> {
     }
 }
 
+#[derive(Clone, Debug)]
 struct Seen {
     at: Vec3,
     wet: bool,
@@ -228,81 +233,130 @@ struct Seen {
     done: bool,
 }
 
+/// A search for a [`Route`] that can stop and go on later.
+#[derive(Clone, Debug)]
+struct Search {
+    to: Vec3,
+    stamina: f32,
+    shun: Vec<Vec3>,
+    t: f32,
+    seen: HashMap<Key, Seen>,
+    open: BinaryHeap<(Reverse<u32>, Key)>,
+    /// The nearest place so far.
+    best: (f32, Key),
+    looked: usize,
+    whole: bool,
+}
+
+fn guess(p: Vec3, to: Vec3) -> f32 {
+    p.distance(to) / JOG * 1.1
+}
+
+fn order(f: f32) -> Reverse<u32> {
+    Reverse((f * 1000.0) as u32)
+}
+
+impl Search {
+    fn new(world: &dyn WorldQuery, from: Vec3, to: Vec3, stamina: f32, shun: &[Vec3], t: f32) -> Result<Self, Route> {
+        let eye = Eye { world, t };
+        let wet = matches!(eye.spot(xz(from), from.y), Spot::Water(_));
+        let straight = if wet { None } else { eye.walk(from, xz(to)).filter(|y| (y - to.y).abs() < 1.5) };
+        if let (Some(y), true) = (straight, shun.is_empty()) {
+            let to = to.with_y(y);
+            return Err(Route { legs: vec![Leg { from, to, by: Move::Run }], time: from.distance(to) / JOG, effort: 0.0, whole: true });
+        }
+        let start = key(from);
+        let first = guess(from, to);
+        Ok(Self {
+            to,
+            stamina,
+            shun: shun.to_vec(),
+            t,
+            seen: HashMap::from([(start, Seen { at: from, wet, from: None, by: Move::Run, cost: 0.0, time: 0.0, effort: 0.0, done: false })]),
+            open: BinaryHeap::from([(order(first), start)]),
+            best: (first, start),
+            looked: 0,
+            whole: false,
+        })
+    }
+
+    /// Looks at up to `places` more of them. True when it is over.
+    fn go_on(&mut self, world: &dyn WorldQuery, places: usize) -> bool {
+        let eye = Eye { world, t: self.t };
+        let to = self.to;
+        // Being tired makes every effort dearer.
+        let price = 2.0 + 14.0 * (1.0 - self.stamina.clamp(0.0, 1.0)).powi(2);
+        let until = self.looked.saturating_add(places);
+        let mut next = Vec::new();
+        while self.looked < until {
+            let Some((_, k)) = self.open.pop() else { return true };
+            let s = self.seen.get_mut(&k).expect("opened");
+            if std::mem::replace(&mut s.done, true) {
+                continue;
+            }
+            let (at, wet, cost, time, effort) = (s.at, s.wet, s.cost, s.time, s.effort);
+            let left = guess(at, to);
+            if left < self.best.0 {
+                self.best = (left, k);
+            }
+            if xz(at).distance(xz(to)) < CELL * 0.8 && (at.y - to.y).abs() < 1.6 {
+                (self.best, self.whole) = ((0.0, k), true);
+                return true;
+            }
+            self.looked += 1;
+            if self.looked > SEARCH {
+                return true;
+            }
+            next.clear();
+            eye.moves(at, wet, &mut next);
+            for &(q, wet, by, sec, eff) in &next {
+                if eff > 0.0 && eff > self.stamina - 0.03 {
+                    continue;
+                }
+                let bad = self.shun.iter().any(|s| s.distance_squared(q) < 0.6);
+                let c = cost + sec + eff * price + if bad { 25.0 } else { 0.0 };
+                let kq = key(q);
+                if self.seen.get(&kq).is_some_and(|o| o.cost <= c) {
+                    continue;
+                }
+                self.seen.insert(kq, Seen { at: q, wet, from: Some(k), by, cost: c, time: time + sec, effort: effort + eff, done: false });
+                self.open.push((order(c + guess(q, to)), kq));
+            }
+        }
+        false
+    }
+
+    fn route(&self, world: &dyn WorldQuery) -> Route {
+        let end = &self.seen[&self.best.1];
+        let mut legs = Vec::new();
+        let mut k = self.best.1;
+        while let Some(from) = self.seen[&k].from {
+            legs.push(Leg { from: self.seen[&from].at, to: self.seen[&k].at, by: self.seen[&k].by });
+            k = from;
+        }
+        legs.reverse();
+        if self.whole
+            && let Some(l) = legs.last_mut()
+            && l.by == Move::Run
+        {
+            (l.to.x, l.to.z) = (self.to.x, self.to.z);
+        }
+        Route { legs: pull(&Eye { world, t: self.t }, legs), time: end.time, effort: end.effort, whole: self.whole }
+    }
+}
+
 impl Route {
     /// The best way from `from` to `to` for a body with this much `stamina`
     /// (0 to 1). `shun` holds spots where it got stuck before.
     #[must_use]
     pub fn find(world: &dyn WorldQuery, from: Vec3, to: Vec3, stamina: f32, shun: &[Vec3], t: f32) -> Self {
-        let eye = Eye { world, t };
-        let floats = |p: Vec3| matches!(eye.spot(xz(p), p.y), Spot::Water(_));
-        let wet = floats(from);
-        let straight = if wet { None } else { eye.walk(from, xz(to)).filter(|y| (y - to.y).abs() < 1.5) };
-        if let (Some(y), true) = (straight, shun.is_empty()) {
-            let to = to.with_y(y);
-            return Self { legs: vec![Leg { from, to, by: Move::Run }], time: from.distance(to) / JOG, effort: 0.0, whole: true };
+        match Search::new(world, from, to, stamina, shun, t) {
+            Ok(mut s) => {
+                while !s.go_on(world, SEARCH) {}
+                s.route(world)
+            }
+            Err(straight) => straight,
         }
-        // Being tired makes every effort dearer.
-        let price = 2.0 + 14.0 * (1.0 - stamina.clamp(0.0, 1.0)).powi(2);
-        let guess = |p: Vec3| p.distance(to) / JOG * 1.1;
-        let start = key(from);
-        let mut seen: HashMap<Key, Seen> = HashMap::new();
-        let mut open = BinaryHeap::new();
-        let order = |f: f32| Reverse((f * 1000.0) as u32);
-        seen.insert(start, Seen { at: from, wet, from: None, by: Move::Run, cost: 0.0, time: 0.0, effort: 0.0, done: false });
-        open.push((order(guess(from)), start));
-        let mut best = (guess(from), start);
-        let mut next = Vec::new();
-        let (mut looked, mut whole) = (0, false);
-        while let Some((_, k)) = open.pop() {
-            let s = seen.get_mut(&k).expect("opened");
-            if std::mem::replace(&mut s.done, true) {
-                continue;
-            }
-            let (at, wet, cost, time, effort) = (s.at, s.wet, s.cost, s.time, s.effort);
-            let left = guess(at);
-            if left < best.0 {
-                best = (left, k);
-            }
-            if xz(at).distance(xz(to)) < CELL * 0.8 && (at.y - to.y).abs() < 1.6 {
-                (best, whole) = ((0.0, k), true);
-                break;
-            }
-            looked += 1;
-            if looked > SEARCH {
-                break;
-            }
-            next.clear();
-            eye.moves(at, wet, &mut next);
-            for &(q, wet, by, sec, eff) in &next {
-                if eff > 0.0 && eff > stamina - 0.03 {
-                    continue;
-                }
-                let bad = shun.iter().any(|s| s.distance_squared(q) < 0.6);
-                let c = cost + sec + eff * price + if bad { 25.0 } else { 0.0 };
-                let kq = key(q);
-                if seen.get(&kq).is_some_and(|o| o.cost <= c) {
-                    continue;
-                }
-                seen.insert(kq, Seen { at: q, wet, from: Some(k), by, cost: c, time: time + sec, effort: effort + eff, done: false });
-                open.push((order(c + guess(q)), kq));
-            }
-        }
-        let end = &seen[&best.1];
-        let (time, effort) = (end.time, end.effort);
-        let mut legs = Vec::new();
-        let mut k = best.1;
-        while let Some(from) = seen[&k].from {
-            legs.push(Leg { from: seen[&from].at, to: seen[&k].at, by: seen[&k].by });
-            k = from;
-        }
-        legs.reverse();
-        if whole
-            && let Some(l) = legs.last_mut()
-            && l.by == Move::Run
-        {
-            (l.to.x, l.to.z) = (to.x, to.z);
-        }
-        Self { legs: pull(&eye, legs), time, effort, whole }
     }
 
     pub fn has(&self, by: Move) -> bool {
@@ -351,6 +405,10 @@ pub struct Want {
 #[derive(Clone, Debug, Default)]
 pub struct Pilot {
     route: Route,
+    /// The way it is still looking for; until then it keeps to the old one.
+    search: Option<Search>,
+    /// Searches in a row that found no way all the way.
+    failed: u32,
     at: usize,
     goal: Option<Vec3>,
     planned: f32,
@@ -393,7 +451,7 @@ impl Pilot {
         }
         self.winded = a.stamina < want.spare + if self.winded { 0.15 } else { 0.0 };
         let Some(go) = want.go else {
-            (self.goal, self.at) = (None, self.route.legs.len());
+            (self.goal, self.at, self.search) = (None, self.route.legs.len(), None);
             self.shun.clear();
             // Nobody stays hanging on a wall.
             out.crouch |= a.mode == AvatarMode::Climb && !was_jump;
@@ -483,7 +541,8 @@ impl Pilot {
                 self.near = (gap, t);
             }
         }
-        let stuck = self.leg().is_some() && t - self.near.1 > 1.5;
+        let looking = self.search.is_some();
+        let stuck = !looking && self.leg().is_some() && t - self.near.1 > 1.5;
         if stuck && let Some(leg) = self.leg().copied() {
             if self.shun.len() > 7 {
                 self.shun.remove(0);
@@ -495,12 +554,30 @@ impl Pilot {
         }
         let ended = self.leg().is_none() && far > 0.6 && t - self.planned > 1.0;
         let old = t - self.planned > 4.0 && self.leg().is_some_and(|l| l.by == Move::Run);
-        if stuck || (moved && t - self.planned > 0.25) || self.goal.is_none() || ended || old {
+        // Where there is no way it does not try again and again.
+        let rest = if self.failed == 0 { 0.25 } else { (0.5 * self.failed as f32).min(3.0) };
+        let rested = t - self.planned > rest;
+        if !looking && (stuck || self.goal.is_none() || rested && (moved || ended || old)) {
             if self.goal.is_none_or(|g| g.distance(go) > 6.0) {
                 self.shun.clear();
             }
-            self.route = Route::find(world, a.pos, go, a.stamina, &self.shun, t);
-            (self.at, self.goal, self.planned, self.near) = (0, Some(go), t, (f32::MAX, t));
+            (self.goal, self.planned) = (Some(go), t);
+            match Search::new(world, a.pos, go, a.stamina, &self.shun, t) {
+                Ok(s) => self.search = Some(s),
+                Err(straight) => self.take(straight, t),
+            }
         }
+        if let Some(s) = &mut self.search
+            && s.go_on(world, PER_TICK)
+        {
+            let route = s.route(world);
+            self.search = None;
+            self.take(route, t);
+        }
+    }
+
+    fn take(&mut self, route: Route, t: f32) {
+        self.failed = if route.whole { 0 } else { self.failed + 1 };
+        (self.route, self.at, self.near) = (route, 0, (f32::MAX, t));
     }
 }

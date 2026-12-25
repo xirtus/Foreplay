@@ -547,7 +547,7 @@ impl Crowd {
                     if d < 15.0 {
                         pb.body.live(&FaceMuscles::default(), t);
                     }
-                    let Ok(skin) = pb.body.person.pose(&pose) else { continue };
+                    let Ok(mut skin) = pb.body.person.pose(&pose) else { continue };
                     let (skull, turn) = pb.mover.skull();
                     if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut pb.ball) {
                         let world_skin: Vec<[f32; 3]> = skin.iter().map(|p| [p[0] + a.pos.x, p[1] + a.pos.y, p[2] + a.pos.z]).collect();
@@ -563,7 +563,11 @@ impl Crowd {
                         self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                         continue;
                     }
-                    let draws = pb.body.draws(&skin, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn, Mat4::from_translation(a.pos)).to_vec();
+                    let (at, to) = (skull - Vec3::new(a.pos.x, 0.0, a.pos.z), Mat4::from_translation(a.pos));
+                    if d < 15.0 {
+                        pb.body.swing_cheeks(&mut skin, at, turn, to, t);
+                    }
+                    let draws = pb.body.draws(&skin, at, turn, to).to_vec();
                     out.extend(draws.iter().cloned());
                     self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                 } else if let Some(l) = &self.lods[i] {
