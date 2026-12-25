@@ -167,6 +167,105 @@ fn colours_cuts_builds_and_presets_go_on() {
 }
 
 #[test]
+fn clothes_go_on_are_dyed_cut_and_taken_off() {
+    let mut h = Hand::new([1440.0, 900.0]);
+    open(&mut h, Page::Outfits);
+    h.press("occasion Work");
+    h.press("outfit office");
+    let names = |h: &Hand| -> Vec<&str> {
+        h.panel
+            .draft()
+            .wear
+            .pieces()
+            .iter()
+            .map(|p| p.name())
+            .collect()
+    };
+    assert_eq!(names(&h), ["dress shirt", "dress pants", "brown derbies"]);
+    h.press("dress taste");
+    assert!(!h.panel.draft().wear.is_empty());
+    h.press("dress surprise");
+    let was = h.panel.draft().clone();
+    h.press("dress surprise");
+    assert_ne!(*h.panel.draft(), was);
+    h.press("Undo");
+    assert_eq!(*h.panel.draft(), was);
+    h.press("dress plain");
+    assert!(h.panel.draft().wear.is_empty());
+    open(&mut h, Page::Pieces);
+    h.press("rack Bottoms");
+    h.press("piece jeans");
+    h.press("rack Tops");
+    h.press("piece t-shirt");
+    h.press("tucked in");
+    assert_eq!(h.panel.draft().wear.tucked(), Some(true));
+    h.press("rack Shoes");
+    h.press("piece canvas high tops");
+    assert_eq!(names(&h).len(), 3);
+    h.press("piece canvas high tops");
+    assert_eq!(names(&h).len(), 2);
+    h.press("worn t-shirt");
+    assert_eq!(h.panel.page(), Page::Tailor);
+    h.press("dye 18");
+    h.press("cloth linen");
+    h.press("print wide stripes");
+    h.press("second dye 3");
+    let p = h
+        .panel
+        .draft()
+        .wear
+        .pieces()
+        .iter()
+        .find(|p| p.name() == "t-shirt");
+    let p = p.unwrap().clone();
+    assert!(p.dye[0].is_some() && p.dye[1].is_some());
+    assert_eq!((p.cloth, p.print), (Some("linen"), Some("wide stripes")));
+    for own in ["dye own", "cloth own", "print own"] {
+        h.press(own);
+    }
+    h.press("piece plain");
+    assert!(h.panel.draft().wear.pieces().iter().all(|p| p.is_plain()));
+    h.press("piece off");
+    assert_eq!(names(&h), ["jeans"]);
+    // Kept when somebody else is picked.
+    h.press("keep Clothes");
+    open(&mut h, Page::Pick);
+    h.press("person Noor");
+    assert_eq!(names(&h), ["jeans"]);
+}
+
+#[test]
+fn every_dial_of_a_cut_turns() {
+    let mut h = Hand::new([1440.0, 900.0]);
+    // One for each kind of cut; that every piece has working dials is tested
+    // in foreplay_people::tailored.
+    for (rack, n) in [
+        ("Tops", "dress shirt"),
+        ("Tops", "camisole"),
+        ("Bottoms", "jeans"),
+        ("Dresses", "sun dress"),
+        ("Jackets", "denim jacket"),
+        ("Swimwear", "red one-piece"),
+        ("Sport and basics", "black leggings"),
+        ("Shoes", "runners"),
+    ] {
+        h.press("Start over");
+        open(&mut h, Page::Pieces);
+        h.press(&format!("rack {rack}"));
+        h.press(&format!("piece {n}"));
+        open(&mut h, Page::Tailor);
+        let own = h.panel.draft().wear.pieces()[0].clone();
+        for d in own.dials() {
+            let was = h.panel.draft().clone();
+            h.turn(&format!("cut {n} {}", d.name), 0.5, 0.8);
+            assert_ne!(*h.panel.draft(), was, "{n} {}", d.name);
+            h.press("Undo");
+            assert_eq!(*h.panel.draft(), was, "{n} {}", d.name);
+        }
+    }
+}
+
+#[test]
 fn the_search_finds_any_dial() {
     let mut h = Hand::new([1440.0, 900.0]);
     h.write("search", "canine");
@@ -175,6 +274,10 @@ fn the_search_finds_any_dial() {
     h.write("search", "waist");
     h.turn("dial body waist", 0.5, 0.2);
     assert!(h.panel.draft().body.get("waist")[0] < -1.0);
+    h.write("search", "jeans");
+    h.press("piece jeans");
+    h.turn("cut jeans legs", 0.5, 0.9);
+    assert!(h.panel.draft().wear.pieces()[0].get("legs") > 0.5);
 }
 
 #[test]

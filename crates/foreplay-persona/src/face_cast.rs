@@ -1417,7 +1417,12 @@ impl CastMember {
         }
         // The regular people age by the number of their years.
         if measured_cast().any(|c| c.name == self.name) {
-            params.aging = Some(crate::aging::AgeControls::default());
+            let mut aging = crate::aging::AgeControls::default();
+            // A build of their own already has their weight in it.
+            if self.groom.build > 0.0 {
+                aging.set("weight", 0.0);
+            }
+            params.aging = Some(aging);
         }
         params
     }
@@ -1510,6 +1515,14 @@ mod tests {
             Shape::Own(form) => form.sliders,
             Shape::Scan(form) => form.sliders,
             Shape::Form { .. } | Shape::Real { .. } => &[],
+        }
+    }
+
+    #[test]
+    fn no_two_people_share_a_name() {
+        // `cast_member` would find the first of them only.
+        for c in all_cast() {
+            assert!(std::ptr::eq(cast_member(c.name).unwrap(), c), "{} is somebody else too", c.name);
         }
     }
 

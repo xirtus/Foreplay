@@ -16,12 +16,22 @@ fn main() {
     let name = all.get(2).map_or("wolf", String::as_str);
     let cell = all.get(3).and_then(|c| c.parse().ok()).unwrap_or(0.0);
     let plan = match name {
+        "puma" => Plan::puma(1),
+        "lion" => Plan::lion(1),
+        "lioness" => Plan::lioness(1),
+        "tiger" => Plan::tiger(1),
+        "leopard" => Plan::leopard(1),
+        "bobcat" => Plan::bobcat(1),
         "lynx" => Plan::lynx(1),
         "bear" => Plan::bear(1),
         "deer" => Plan::deer(1),
         "horse" => Plan::horse(1),
+        "zebra" => Plan::zebra(1),
         "camel" => Plan::camel(1),
         "mouse" => Plan::mouse(1),
+        "hare" => Plan::hare(1, 0.0),
+        "squirrel" => Plan::squirrel(1),
+        "elk" => Plan::elk(1),
         "raccoon" => Plan::raccoon(1),
         _ => Plan::wolf(1),
     };

@@ -377,6 +377,7 @@ pub static ELEGANT: Kind = Kind {
             sole: vec3(0.300, 0.110, 0.022),
             joint: vec3(0.034, 0.030, 0.028),
             horn: [vec3(0.030, 0.026, 0.024), vec3(0.008, 0.008, 0.008)],
+            blot: (Vec3::ZERO, 0.0),
         },
         tucked: 215.0,
     },
@@ -393,4 +394,5 @@ pub static ELEGANT: Kind = Kind {
     },
     hunt: Hunt::Plunge(6.0),
     draft: 0.28,
+    flipper: None,
 };

@@ -5,6 +5,7 @@
 //! A finished person as plain shapes, for any renderer: skin with lips, lids,
 //! cheeks and moles, eyes that look, lashes, brows and strands of hair.
 
+use crate::aging::CreaseTable;
 use crate::face_detail::iris_colour;
 use crate::face_space::{EyeGlobe, FaceParams, HairStrand, vertex_normals};
 use crate::makeup::Makeup;
@@ -43,6 +44,8 @@ pub struct Finished {
     pub roots: Vec<u32>,
     pub globes: [EyeGlobe; 2],
     pub hair: Shape,
+    /// Their wrinkles, for a shader with [`crate::aging::CREASES_WGSL`]; `None` for people who do not age.
+    pub creases: Option<CreaseTable>,
     /// How the hair falls when the head is bent.
     pub fall: HairFall,
 }
@@ -200,16 +203,18 @@ impl Finished {
         roots.drain(..eye_points);
         let mut hair = Shape::default();
         let wide = (FULL_HAIR as f32 / strands.max(1) as f32).sqrt();
+        // Their own cut, in the colour they wear now.
+        let cut = FaceParams { hair_colour: person.outfit.hair_color.into(), ..looks.clone() };
         let mut fall = HairFall::new(centre, &pos);
         // A few long hairs of the temples may be combed right across the face.
         let eyes = (face.eyes[0].centre + face.eyes[1].centre) * 0.5;
-        let grown = people_hair_styled(person, &skin, strands, looks);
+        let grown = people_hair_styled(person, &skin, strands, &cut);
         for s in grown.iter().filter(|s| !across(&s.strand.points, eyes)) {
             fall.starts.push(hair.positions.len() as u32);
             ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
         fall.starts.push(hair.positions.len() as u32);
-        Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair, fall })
+        Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair, fall, creases: CreaseTable::new(person, looks) })
     }
 
     /// `makeup` as a layer of its own, to lay over a bare face that many share:
@@ -371,6 +376,30 @@ mod tests {
                 assert!((0.0022..0.0061).contains(&lid) && g.iris_radius > 0.0055, "{}: {lid}", who.name);
             }
         }
+    }
+
+    /// Game people wear few, wide hairs: one that lies across the forehead is a
+    /// black stroke through the face.
+    #[test]
+    fn no_hair_crosses_the_face() {
+        use crate::haircut::Haircut;
+        use crate::scalp_hair::HairStyle;
+        let mut bad = Vec::new();
+        // A bob with a fringe and curtain layers are meant to fall there.
+        let falls = |c: &crate::face_cast::CastMember| matches!(c.hair, HairStyle::Cut(Haircut::FringeBob | Haircut::CurtainLayers));
+        for c in crate::face_cast::GENNY.iter().filter(|c| !falls(c)) {
+            let person = crate::face_cast::cast_person(c).unwrap();
+            let f = Finished::new(&person, &c.params(), FULL_HAIR).unwrap();
+            let eye = f.globes[0].centre.midpoint(f.globes[1].centre);
+            let across = f.fall.starts.windows(2).filter(|s| {
+                f.hair.positions[s[0] as usize..s[1] as usize].iter().any(|p| {
+                    let d = *p - eye;
+                    d.x.abs() < 0.035 && (0.0..0.045).contains(&d.y) && d.z > -0.02
+                })
+            });
+            bad.push((c.name, across.count()));
+        }
+        assert!(bad.iter().all(|b| b.1 <= FULL_HAIR / 100), "{bad:?}");
     }
 
     /// Everybody keeps their own cut and skin: Zuri has a close buzz cut and

@@ -470,20 +470,23 @@ impl World<'_> {
         if let (Some(k), true) = (self.creases, c.head > 0.99) {
             // Blood shows more in the floor of a fold, and less light gets out.
             let deep = (-k.relief(c.rest, self.turn.transpose() * c.n).0).clamp(0.0, 1.0);
-            a *= Vec3::ONE.lerp(Vec3::new(0.62, 0.46, 0.40), 0.55 * deep);
+            a *= Vec3::ONE.lerp(Vec3::new(0.66, 0.52, 0.47), 0.45 * deep);
         }
         if self.look.freckles > 0.0 {
             // The game washes freckles out a little; this light does not.
             let clear = SkinLook { freckles: 0.0, ..self.look };
             a = a.lerp(skin_albedo(at, &c.region(), &clear), 0.3);
         }
+        a
+    }
+
+    /// The many short hairs that are not drawn: their colour, and how much of
+    /// the skin they hide.
+    fn under_hair(&self, c: &Corner) -> (Vec3, f32) {
         match self.scalp {
             // Film grain hides single specks between hairs.
-            Some(hair) if c.head > 0.99 => {
-                let (colour, hidden) = hair.at(c.rest, 0.05);
-                a.lerp(colour, hidden)
-            }
-            _ => a,
+            Some(hair) if c.head > 0.99 => hair.at(c.rest, 0.05),
+            _ => (Vec3::ZERO, 0.0),
         }
     }
 
@@ -581,7 +584,9 @@ impl World<'_> {
                     if ng.dot(v) < 0.0 {
                         (ng, n) = (-ng, -n);
                     }
-                    let colour = self.skin_colour(&c);
+                    let bare = self.skin_colour(&c);
+                    let (hair, hidden) = self.under_hair(&c);
+                    let colour = bare.lerp(hair, hidden);
                     if !near && way.depth > 2 {
                         left *= colour;
                         let Some((next, odds)) = matte(p, n, ng, left, &mut sum, dice) else { return sum };
@@ -641,7 +646,15 @@ impl World<'_> {
                     if step == 0 {
                         *first = First { before: Some(sum), hair: None, oil: true, eye: false, colour, facing: nd, place: p };
                     }
-                    let Some((out, q, kept)) = self.wander(p, ng, colour, left, dice) else { return sum };
+                    // Hair lies on top of the skin. Light that wandered through skin of its
+                    // colour would come out green: red goes furthest and gets lost.
+                    if hidden > 0.0 && dice.f() < hidden {
+                        left *= hair;
+                        let Some((next, odds)) = matte(p, nd, ng, left, &mut sum, dice) else { return sum };
+                        (r, way.odds) = (next, odds);
+                        continue;
+                    }
+                    let Some((out, q, kept)) = self.wander(p, ng, bare, left, dice) else { return sum };
                     left *= kept;
                     let c = self.corner(&out);
                     let ng = self.facing(out.id);
@@ -904,13 +917,15 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
         }
     }
     let mut mouth = Vec::new();
+    let teeth = s.params.teeth_now();
+    let (enamel, gums) = (teeth.enamel(), teeth.gums());
     for (t, m) in s.mouth.indices.iter().zip(&s.mouth.material) {
         let n = t.iter().map(|&i| s.mouth.normals[i as usize]).sum::<Vec3>().normalize_or(Vec3::Z);
         others.push(Tri(t.map(|i| s.mouth.positions[i as usize] - middle)));
         other_kind.push((What::Mouth, mouth.len() as u32));
         mouth.push((n, match m {
-            MouthMaterial::Enamel => Vec3::new(0.72, 0.66, 0.55),
-            MouthMaterial::Gum => Vec3::new(0.45, 0.15, 0.14),
+            MouthMaterial::Enamel => Vec3::new(0.72, 0.66, 0.55) * enamel,
+            MouthMaterial::Gum => Vec3::new(0.45, 0.15, 0.14) * gums,
             MouthMaterial::Tongue => Vec3::new(0.42, 0.16, 0.14),
             MouthMaterial::Cavity => Vec3::new(0.2, 0.05, 0.045),
         }));

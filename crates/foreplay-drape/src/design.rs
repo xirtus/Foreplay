@@ -150,7 +150,7 @@ impl Design {
                 Lower::Legs { close, ease, flare, .. } => {
                     // down under the seat and up again takes cloth that a flat leg lacks
                     let stretch = (-self.ease * 1.2).clamp(0.0, 0.05);
-                    let fork = Vec2::new(0.0, m.crotch - 0.055 * (1.0 - close) - 0.012 + stretch);
+                    let fork = Vec2::new(0.0, m.crotch - if hem > knee.y { 0.030 } else { 0.055 } * (1.0 - close) - 0.012 + stretch);
                     let first = fork.y - 0.045;
                     let thigh = m.leg(m.crotch - 0.05) / 2.0;
                     let seat = side(stop);
@@ -170,7 +170,9 @@ impl Design {
                     let outer = |y: f32| { let x = mid(y) + half(y); let t = ((stop - y) / 0.32).clamp(0.0, 1.0); seat.max(x) + (x - seat.max(x)) * t * t * (3.0 - 2.0 * t) };
                     out.push((false, std::iter::once(Vec2::new(seat, stop)).chain((0..steps).map(|k| Vec2::new(outer(at(k)), at(k)))).collect()));
                     out.push((true, vec![Vec2::new(outer(hem), hem)]));
-                    out.push((false, (1..=steps).rev().map(|k| Vec2::new((mid(at(k)) - half(at(k))).max(0.010), at(k))).collect()));
+                    // cloth goes under the seat, so short legs would hang higher inside than outside
+                    let drop = if hem > knee.y { 0.03 } else { 0.0 };
+                    out.push((false, (1..=steps).rev().map(|k| Vec2::new((mid(at(k)) - half(at(k))).max(0.010), at(k) - drop * k as f32 / steps as f32)).collect()));
                     out.push((false, vec![Vec2::new(0.016, first + 0.018), fork]));
                 }
             }
@@ -283,6 +285,32 @@ impl Design {
                     })
                 }).collect();
             }
+        }
+        if let Lower::Legs { .. } = self.lower {
+            // Flat on the table two legs lie side by side and push the thighs outwards; as cut
+            // the seam at the side runs straight, and the leg reaches in under the seat instead.
+            // Otherwise it stands off the thigh in a corner.
+            let outline: Vec<Vec2> = front.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+            let out = |y: f32| outline.windows(2).filter(|w| (w[0].y - y) * (w[1].y - y) <= 0.0 && w[0].y != w[1].y)
+                .map(|w| w[0].x + (w[1].x - w[0].x) * (y - w[0].y) / (w[1].y - w[0].y)).fold(0.0, f32::max);
+            let stop = hip.y - 0.02;
+            let fork = m.crotch - 0.03;
+            let (seat, end) = (side(stop), out(hem + 0.001));
+            // how far a spot of the left half moves in: above the fork less the nearer to the middle
+            let inward = |x: f32, y: f32| {
+                let wide = out(y.clamp(hem + 0.001, stop));
+                let down = ((stop - y) / (stop - hem).max(0.01)).clamp(0.0, 1.0);
+                let too_far = (wide - seat - (end - seat) * down).max(0.0);
+                let t = ((fork - y) / 0.08).clamp(0.0, 1.0);
+                let share = (x / wide).clamp(0.0, 1.0);
+                too_far * (share + (1.0 - share) * t * t * (3.0 - 2.0 * t))
+            };
+            s.rest = s.flat.iter().map(|q| {
+                let left = (q[0].x + q[1].x + q[2].x).signum();
+                q.map(|p| if p.y < stop {
+                    Vec2::new(p.x - left * inward(p.x * left, p.y), p.y)
+                } else { p })
+            }).collect();
         }
         self.draw_in(&mut s, m, [hem, band], cuffs);
         s

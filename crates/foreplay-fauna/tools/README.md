@@ -18,7 +18,12 @@ picture alone looked plausible. What worked is measuring:
 6. **Measure the finished picture.** Mark our own render the same way under
    `ours`; `photo_points.py miss` gives the error of every point in mm.
 7. **Cut it** beside a head we may measure: `--example net`, then `slices.py`.
-8. **Ask somebody who was not told** what animal it is, before it is shown.
+8. **Lay it over a photograph.** `CAMERA=$(photo_points.py camera marks/wolf.json
+   I 584 880 NOSE,LEAN,BIG,TIP)` and the example's view `wolf-like` draw ours
+   from exactly where photograph `I` was taken. Blend the two half and half: the
+   nose, lids, lips, ears and markings must fall on each other. This showed in
+   minutes what four rounds by eye had not.
+9. **Ask somebody who was not told** what animal it is, before it is shown.
 
 What the wolf taught:
 
@@ -27,6 +32,11 @@ What the wolf taught:
   as a weasel. Check the slices 20 to 60 mm behind the nose first.
 - Small eyes set close read as a mouse. Measure the slit, not only the ball.
 - The head is carried above the back with the nose tipped down 15 to 30 degrees.
+- A box of a face came from fur hanging under the cheeks and jaw. The face is
+  a wedge: widest beside the eyes, falling in to a slim muzzle.
+- No block of one colour with an edge: pale and dark hairs stand among each other.
+- Eyes: the opening nearly as high as the iris, a small pupil, and the black of
+  the inner corner running down towards the nose. A low, wide opening stares.
 - Markings carry as much as shape: the edge of the bridge, the pale brow spots,
   the grey under the eye with its dark line, the white cheek behind it.
 
