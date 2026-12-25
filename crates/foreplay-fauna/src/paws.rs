@@ -189,27 +189,31 @@ impl Plan {
         legs[2].sole = s.sole;
         legs[3].sole = s.sole;
         let mut flesh: Vec<Flesh> = s.mask.into_iter().collect();
-        for &(on, a, b, ra, rb, wide, soft) in s.flesh.iter().chain(&s.head) {
-            for side in 0..if matches!(on, On::Mid(_)) { 1 } else { 2 } {
-                let limb = |first: usize, k: usize| {
-                    let l = &legs[first + side];
-                    [l.blade.unwrap_or(l.upper), l.upper, l.lower, l.cannon][k]
-                };
-                let bone = match on {
-                    On::Mid(id) | On::Side(id) => id,
-                    On::Fore(k) => limb(0, k),
-                    On::Hind(k) => limb(2, k),
-                };
-                let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
-                flesh.push(Flesh {
-                    bone,
-                    a: at(a),
-                    b: at(b),
-                    ra,
-                    rb,
-                    wide,
-                    soft,
-                });
+        // Rows softer than 0 belong to the one before them, on either side.
+        let rows: Vec<Row> = s.flesh.iter().chain(&s.head).copied().collect();
+        for part in rows.chunk_by(|_, next| next.6 < 0.0) {
+            for side in 0..if matches!(part[0].0, On::Mid(_)) { 1 } else { 2 } {
+                for &(on, a, b, ra, rb, wide, soft) in part {
+                    let limb = |first: usize, k: usize| {
+                        let l = &legs[first + side];
+                        [l.blade.unwrap_or(l.upper), l.upper, l.lower, l.cannon][k]
+                    };
+                    let bone = match on {
+                        On::Mid(id) | On::Side(id) => id,
+                        On::Fore(k) => limb(0, k),
+                        On::Hind(k) => limb(2, k),
+                    };
+                    let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
+                    flesh.push(Flesh {
+                        bone,
+                        a: at(a),
+                        b: at(b),
+                        ra,
+                        rb,
+                        wide,
+                        soft,
+                    });
+                }
             }
         }
         // The ball sits in the skin, a little over half of it inside.

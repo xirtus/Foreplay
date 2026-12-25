@@ -331,7 +331,7 @@ fn coat(which: usize, v: Vec3) -> f32 {
     // On a caracal's skull, drawn as long as a lynx's, the cheekbones are 96
     // millimetres apart and the jaw under them narrows to 66: whatever is wider
     // on photographs, but for a finger of muscle and skin, is hair.
-    let cheek = (14.0 + 9.0 * smooth(0.10, -0.50, d.z)) * smooth(0.48, 0.96, d.x.abs()) * smooth(0.45, -0.10, d.y);
+    let cheek = (14.0 + 9.0 * smooth(0.10, -0.50, d.z)) * smooth(0.30, 1.00, d.x.abs()) * smooth(0.62, -0.20, d.y);
     cheek.max(8.0 * smooth(-0.35, -0.80, d.y))
 }
 

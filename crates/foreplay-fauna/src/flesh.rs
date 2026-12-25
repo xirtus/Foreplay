@@ -72,10 +72,25 @@ impl Flesh {
     }
 }
 
+/// How far a place is outside all of it. Pieces with a softness below 0 go on
+/// where the one before them ended: together they are one part, with no seam.
 pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
-    flesh
-        .iter()
-        .fold(1.0, |d, f| smin(d, f.distance(p), f.soft))
+    let mut all = 1.0;
+    let mut part = (1.0, 0.0);
+    let mut end = Vec3::NAN;
+    for f in flesh {
+        let d = f.distance(p);
+        if f.soft < 0.0 && f.a == end {
+            if d < part.0 {
+                part = (d, -f.soft);
+            }
+        } else {
+            all = smin(all, part.0, part.1);
+            part = (d, f.soft.abs());
+        }
+        end = f.b;
+    }
+    smin(all, part.0, part.1)
 }
 
 /// A hollow of this width is a fold in furred skin, not a mouth or a nostril:
@@ -159,7 +174,7 @@ impl Net {
         };
         let reach = cell * BLOCK as f32 * 0.5 * 3f32.sqrt() * 1.35;
         // Thin things blend less far.
-        let soft = flesh.iter().map(|f| f.soft).fold(0.0, f32::max);
+        let soft = flesh.iter().map(|f| f.soft.abs()).fold(0.0, f32::max);
         let slack = (0.015 + 3.0 * soft).min(0.07);
         let (mut near, mut cut) = (Vec::new(), Vec::new());
         for b in 0..blocks.element_product() {
@@ -173,7 +188,7 @@ impl Net {
             near.clear();
             cut.clear();
             if d.abs() < reach {
-                let close = |f: &&Flesh| f.distance(middle) < reach + f.soft + slack;
+                let close = |f: &&Flesh| f.distance(middle) < reach + f.soft.abs() + slack;
                 near.extend(flesh.iter().filter(close).copied());
                 cut.extend(hollows.iter().filter(close).copied());
             }
@@ -334,7 +349,7 @@ impl Plan {
             // Where many soft parts meet, the skin lies further out than any of
             // them: one left out would show as a step in it.
             let reach = field(&self.flesh, p) + if self.even() { 0.10 } else { 0.02 };
-            let close = |f: &&Flesh| f.distance(p) < reach + f.soft;
+            let close = |f: &&Flesh| f.distance(p) < reach + f.soft.abs();
             let near: Vec<Flesh> = self.flesh.iter().filter(close).copied().collect();
             let shape = |p: Vec3| carved(&near, &self.hollows, p);
             for _ in 0..2 {

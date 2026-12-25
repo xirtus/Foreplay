@@ -107,7 +107,9 @@ impl Skin {
 
         // Short on the face, long in the ruff.
         let ruff = smooth(0.0, 1.0, smooth(102.0, 130.0, m.x + 0.12 * (-150.0 - m.y).max(0.0) + ragged) * smooth(125.0, 80.0, m.z) + jaw * smooth(-120.0, -170.0, m.y));
-        let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 36.0 * ruff;
+        // Down the cheek it lengthens slowly: a sudden step would show as an edge.
+        let side = smooth(58.0, 124.0, m.x + ragged) * smooth(130.0, 90.0, m.z) * smooth(-95.0, -150.0, m.y);
+        let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 10.0 * side + 28.0 * ruff;
         hair += chin * 4.0 * smooth(-22.0, -48.0, m.z);
         hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
         // What the bare cheeks lack to those on photographs is hair.
@@ -134,7 +136,7 @@ impl Skin {
         let long = 44.0 + 26.0 * smooth(50.0, -20.0, m.z);
         // Behind the ears it goes over into the nape.
         let nape = 58.0 * smooth(-84.0, -112.0, m.y);
-        (long * smooth(23.0, 8.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm
+        (long * smooth(38.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm
     }
 
     /// Grizzled grey over brown, buff legs with faint spots, a pale belly, and

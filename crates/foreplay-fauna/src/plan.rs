@@ -23,7 +23,8 @@ pub struct Flesh {
     pub rb: f32,
     /// Width over depth: a deer's chest is much deeper than it is wide.
     pub wide: f32,
-    /// How softly it runs into its neighbours, in metres.
+    /// How softly it runs into its neighbours, in metres. Below 0 it goes on
+    /// where the piece before it ended, as one part with that.
     pub soft: f32,
 }
 

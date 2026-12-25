@@ -37,7 +37,7 @@ const BARE: &[Row] = &[
     (Side(CHEST), [17.0, 443.0, 110.0], [22.0, 435.0, 10.0], 13.0, 19.0, 1.00, 22.0),
     (Side(LOIN), [22.0, 435.0, 10.0], [24.0, 443.0, -175.0], 19.0, 21.0, 1.00, 22.0),
     // The neck, slim and round.
-    (Mid(CHEST), [0.0, 408.0, 185.0], [0.0, 440.0, 210.0], 60.0, 48.0, 0.72, 26.0),
+    (Mid(CHEST), [0.0, 408.0, 185.0], [0.0, 440.0, 210.0], 60.0, 48.0, 0.72, 16.0),
     (Mid(NECK), [0.0, 440.0, 210.0], [0.0, 490.0, 228.0], 48.0, 39.0, 0.90, 10.0),
     (Mid(NAPE), [0.0, 490.0, 228.0], [0.0, 562.0, 236.0], 39.0, 36.0, 0.96, 10.0),
     // The loose skin of its scruff.
@@ -73,8 +73,43 @@ fn set(p: [f32; 3]) -> [f32; 3] {
     p.map(|x| x * MM)
 }
 
-fn bare() -> impl Iterator<Item = Row> {
-    BARE.iter().map(|&(on, a, b, ra, rb, wide, soft)| (on, set(a), set(b), ra * MM, rb * MM, wide, soft * MM))
+/// Rows that go on where the last one ended are one muscle or limb. Each such
+/// chain is drawn as one smooth curve in short pieces.
+fn bare() -> Vec<Row> {
+    let drawn = |(on, a, b, ra, rb, wide, soft): Row| (on, set(a), set(b), ra * MM, rb * MM, wide, soft * MM);
+    let mut rows = Vec::new();
+    for chain in BARE.chunk_by(|p, q| p.2 == q.1) {
+        if chain.len() == 1 {
+            rows.push(drawn(chain[0]));
+            continue;
+        }
+        let n = chain.len();
+        // The trunk has a joint every few centimetres as it is.
+        let pieces = if n > 4 { 3 } else { 6 };
+        // Where it is, how thick and how broad, at every joint.
+        let joint = |i: usize| {
+            let (p, q) = (&chain[i.max(1) - 1], &chain[i.min(n - 1)]);
+            let at = if i == 0 { q.1 } else { p.2 };
+            [at[0], at[1], at[2], if i == 0 { q.3 } else { p.4 }, 0.5 * (p.5 + q.5)]
+        };
+        let curve = |i: usize, t: f32| {
+            let [p, a, b, q] = [joint(i.saturating_sub(1)), joint(i), joint(i + 1), joint((i + 2).min(n))];
+            std::array::from_fn::<f32, 5, _>(|k| {
+                let (from, to) = (0.5 * (b[k] - p[k]), 0.5 * (q[k] - a[k]));
+                let (t2, t3) = (t * t, t * t * t);
+                (2.0 * t3 - 3.0 * t2 + 1.0) * a[k] + (t3 - 2.0 * t2 + t) * from + (3.0 * t2 - 2.0 * t3) * b[k] + (t3 - t2) * to
+            })
+        };
+        for (i, row) in chain.iter().enumerate() {
+            for j in 0..pieces {
+                let [a, b] = [j, j + 1].map(|j| curve(i, j as f32 / pieces as f32));
+                // Below 0: it goes on from the piece before it.
+                let soft = if i + j == 0 { chain[0].6 } else { -chain[0].6 };
+                rows.push(drawn((row.0, [a[0], a[1], a[2]], [b[0], b[1], b[2]], a[3], b[3], 0.5 * (a[4] + b[4]), soft)));
+            }
+        }
+    }
+    rows
 }
 
 /// Its head on the body as that is drawn, how far the nose points down, and
@@ -147,7 +182,7 @@ impl Plan {
                     },
                 ],
                 flesh: &[],
-                head: bare().chain(head.nose).collect(),
+                head: bare().into_iter().chain(head.nose).collect(),
                 mask: Some(head.mask),
                 cuts: head.cuts,
                 mouth: skull.at([0.0, LYNX.lip[1] - 14.0, LYNX.lip[2] - 6.0]),
