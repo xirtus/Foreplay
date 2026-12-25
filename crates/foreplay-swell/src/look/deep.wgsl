@@ -391,7 +391,7 @@ fn hang(p0: vec3<f32>, n0: vec3<f32>, g0: vec3<f32>, b: vec4<u32>, w: vec4<f32>,
     let h = hang(i.p, i.n, lie.xyz, b, w, u32(who.x), who.y);
     var p = h.p; var c = i.c;
     // of a person's eye only the gaze turns; what the lids leave open stays with the skull
-    if (i.kind > 25.9 && i.kind < 40.0 && fract(i.kind) > 0.4) { let q = bones[u32(who.x) + b[1]]; p = turned(q[0], i.p * who.y) + q[1].xyz; c = turned(q[0], i.c); }
+    if (i.kind > 99.9 && fract(i.kind) > 0.4) { let q = bones[u32(who.x) + b[1]]; p = turned(q[0], i.p * who.y) + q[1].xyz; c = turned(q[0], i.c); }
     var o = put(p, h.n * who.y, c, i.kind, i.p * who.y, tint.rgb);
     o.rest = i.n; o.lie = lie.xyz; o.lies = h.g; o.across = lie.w; return o;
 }
@@ -450,7 +450,7 @@ fn person_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32, ax: vec3<f32>, ay:
 // an eye: `c` is the place in its own frame, `n` its up, a radius long, `lies` its gaze (dive/life.rs, set_eye)
 fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
     let some = fract(i.kind + 0.05); // a quarter: the nose is on its other side; a half: `c` is only near the surface, in the world's frame
-    let k = i32(i.kind - 25.95); let s = EYES[k];
+    let k = i32(i.kind - 99.95); let s = EYES[k];
     let ahead = normalize(i.lies); let side = normalize(cross(i.n, ahead)); let high = cross(ahead, side);
     let own = mat3x3(side * select(1.0, -1.0, some > 0.7 || some > 0.2 && some < 0.45), high, ahead); // from its frame to the world
     var p = i.c; if (some > 0.45) { p = eye_met(s, i.c * own, way * own); }
@@ -543,7 +543,7 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
 // animals, and the diver's hair and eyes
 fn alive(i: Out) -> vec3<f32> {
     let way = normalize(i.at - f.eye.xyz); let px = distance(i.at, f.eye.xyz) * f.size.z;
-    if (i.kind > 25.9 && i.kind < 40.0) { return eye_light(i, way, px); }
+    if (i.kind > 99.9) { return eye_light(i, way, px); }
     var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
     var s: Skin; s.colour = i.c; s.n = n; s.open = 1.0; s.glow = vec3(0.0); s.gloss = 0.02; s.rough = 0.5; s.thin = 0.25; // hair
     if (i.kind > 2.5) { s = hide_skin(i, n, way, px); }
@@ -553,7 +553,7 @@ fn alive(i: Out) -> vec3<f32> {
 // one with locks of fur
 @fragment fn furry_fs(i: Out) -> @location(0) vec4<f32> {
     let wide = fwidth(i.across); var c: vec3<f32>;
-    if (i.kind > 69.0) {
+    if (i.kind > 69.0 && i.kind < 99.0) {
         let way = normalize(i.at - f.eye.xyz); var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
         c = lit(lock_skin(i, n, way, wide), i.at, way);
     } else { c = alive(i); }
@@ -578,9 +578,19 @@ fn rooted(p: vec3<f32>, n: vec3<f32>, look: vec4<f32>, sway: vec4<f32>, hold: ve
     // tall ones feel the water where each part of them is
     let v = surge(own.xyz + vec3(0.0, max(0.15, p.y * more.x * 0.8), 0.0), deep) * gust;
     var w: SeaWater;
-    w.velocity = yawed(leant(v, up, -1.0), -own.w); w.acceleration = vec3(0.0); w.lift = sea(own.xz).x / max(more.x, 0.1); w.time = d.light.w + more.y * 9.0;
+    w.velocity = yawed(leant(v, up, -1.0), -own.w); w.acceleration = vec3(0.0); w.lift = 0.0; w.time = d.light.w + more.y * 9.0;
     let m = sea_sway(p, n, look, sway, hold, w);
-    return SeaMoved(own.xyz + leant(yawed(m.position * more.x, own.w), up, 1.0), leant(yawed(m.normal, own.w), up, 1.0));
+    var at = own.xyz + leant(yawed(m.position * more.x, own.w), up, 1.0);
+    // what floats rides the swell where it lies, not where its plant stands
+    let top = sea(at.xz).x; at.y += top * look.w;
+    var to = leant(yawed(m.normal, own.w), up, 1.0);
+    // in the air nothing holds a blade up: it falls flat on the water
+    let out = max(at.y - top - 0.02, 0.0);
+    if (out > 0.0) {
+        at.y = top + 0.02 + 0.07 * (1.0 - exp(-out * 3.0));
+        to = normalize(mix(to, vec3(0.0, select(-1.0, 1.0, to.y >= 0.0), 0.0), 0.8 * ease(0.0, 0.10, out)));
+    }
+    return SeaMoved(at, to);
 }
 @vertex fn plant_vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>, @location(3) look: vec4<f32>, @location(4) sway: vec4<f32>, @location(5) hold: vec4<f32>, @location(6) own: vec4<f32>, @location(7) more: vec4<f32>, @location(8) up: vec4<f32>) -> Leaf {
     let m = rooted(p, n, look, sway, hold, own, more, up.xyz);

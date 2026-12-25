@@ -12,7 +12,7 @@
 //! hard stare while it still circles, or with a push at the last moment.
 
 use super::garden::luck;
-use super::life::{Animal, Mover, ahead_of, stared};
+use super::life::{Animal, Mover, Who, ahead_of, stared};
 use super::site::Site;
 use crate::wave::ease;
 use bevy_math::Vec3;
@@ -192,6 +192,8 @@ pub struct Shark {
     bite: bool,
     /// A line in its flesh pulls it this way.
     pub tow: Vec3,
+    /// Where it goes about, and how far from there.
+    home: Vec3,
 }
 
 /// All sharks of the place.
@@ -221,6 +223,7 @@ impl Sharks {
                 think: 0.1 * k as f32,
                 bite: false,
                 tow: Vec3::ZERO,
+                home: body.at(),
                 body,
             })
             .collect();
@@ -280,8 +283,8 @@ impl Sharks {
         }
     }
 
-    /// `food`: small animals nearby that bleed or are dead, by number and place. `dolphins`: the nearest one.
-    pub fn step(&mut self, site: &Site, time: f32, dt: f32, prey: &Prey, food: &[(usize, Vec3)], dolphins: &[Vec3], long: f32, mut act: impl FnMut(Act)) {
+    /// `length`: how long one of a kind is, at size 1. `food`: small animals nearby that bleed or are dead, by number and place. `dolphins`: the nearest one.
+    pub fn step(&mut self, site: &Site, time: f32, dt: f32, prey: &Prey, food: &[(usize, Vec3)], dolphins: &[Vec3], length: impl Fn(Who) -> f32, mut act: impl FnMut(Act)) {
         let now = f64::from(time);
         for s in &mut self.scents {
             s.age += dt;
@@ -296,6 +299,7 @@ impl Sharks {
             let scents = &self.scents;
             let s = &mut self.all[k];
             let p = s.body.at();
+            let (who, long) = (s.body.who, length(s.body.who));
             if s.body.health <= 0.0 {
                 let down = if site.room(p).0 > 0.35 { -0.35 } else { 0.0 };
                 s.body.mover.put(p + (site.water(p, time) * 0.4 + Vec3::Y * down) * dt);
@@ -332,7 +336,15 @@ impl Sharks {
                 }
                 let mut look = b.look(now);
                 for t in [can.patrol, can.follow, can.circle, can.bump, can.rush, can.eat, can.flee] {
-                    look.offer(t, 0, &[]);
+                    // a grey reef shark comes for speared fish, and bites a person only in a frenzy; a hammerhead has a look
+                    let does = match who {
+                        Who::Hammerhead => t != can.bump && t != can.rush && t != can.eat && t != can.follow,
+                        Who::ReefShark => t != can.bump && t != can.rush || blood > 0.35 && prey.bleeds > 0.3,
+                        _ => true,
+                    };
+                    if does {
+                        look.offer(t, 0, &[]);
+                    }
                 }
                 if let Choice::Start(d) = look.choose() {
                     s.bite = false;
@@ -423,8 +435,15 @@ impl Sharks {
                 if s.place.distance(p) < 3.5 {
                     let j = (time * 3.0) as usize + k * 131;
                     let a = luck(j, 203) * TAU;
-                    let q = Vec3::new(75.0 * a.cos() * (0.35 + 0.65 * luck(j, 204)), -99.0, -22.0 + 62.0 * a.sin());
-                    s.place = site.over(q, 1.6 + 4.5 * luck(j, 205));
+                    let r = luck(j, 204).sqrt();
+                    let q = match who {
+                        // low over the sand, where the rays lie
+                        Who::Hammerhead => s.home + Vec3::new(a.cos(), 0.0, a.sin()) * 34.0 * r,
+                        // up and down along the edge of the wall
+                        Who::ReefShark => s.home + Vec3::new(a.cos() * 26.0, 0.0, a.sin() * 9.0) * r,
+                        _ => Vec3::new(75.0 * a.cos() * (0.35 + 0.65 * luck(j, 204)), -99.0, -22.0 + 62.0 * a.sin()),
+                    };
+                    s.place = site.over(q.with_y(-99.0), if who == Who::Hammerhead { 1.1 + 1.2 * luck(j, 205) } else { 1.6 + 4.5 * luck(j, 205) });
                     s.place.y = s.place.y.min(-1.6);
                 }
                 s.place
@@ -438,6 +457,8 @@ impl Sharks {
             let to = ahead_of(site, p, to + apart, 0.20 * long * s.body.size);
             if let Mover::Hunter(hunter) = &mut s.body.mover {
                 hunter.bite = bite;
+                // a great hammerhead swims on its side most of the time, held up by its tall back fin, now on the left, now on the right
+                hunter.way.lean = if who == Who::Hammerhead && task == can.patrol { 0.95 * ((time * 0.045 + s.own * TAU).sin() * 6.0).clamp(-1.0, 1.0) } else { 0.0 };
                 let m = &mut hunter.way;
                 m.size = s.body.size;
                 m.stroke.slow += (fast.min(2.2) - m.stroke.slow) * (1.0 - (-dt * 2.0).exp());
@@ -467,7 +488,6 @@ impl Sharks {
 mod tests {
     use super::*;
     use crate::dive::garden;
-    use crate::dive::life::Who;
 
     fn sharks(places: &[Vec3]) -> Sharks {
         Sharks::new(places.iter().enumerate().map(|(k, p)| Animal::new(Who::Shark, Mover::Hunter(Box::new(foreplay_fauna::shark::GREAT_WHITE.swimmer(*p, 0.0, 0.0))), 0.7, k)).collect())
@@ -484,7 +504,7 @@ mod tests {
         let (dt, mut t) = (1.0 / 60.0, 0.0f32);
         let mut bites = 0;
         while t < 25.0 {
-            pack.step(&site, t, dt, &calm, &[], &[], 4.6, |a| bites += u32::from(matches!(a, Act::Bites(..))));
+            pack.step(&site, t, dt, &calm, &[], &[], |_| 4.6, |a| bites += u32::from(matches!(a, Act::Bites(..))));
             t += dt;
         }
         assert_eq!(bites, 0);
@@ -493,7 +513,7 @@ mod tests {
         let (mut most, mut rushes) = (0, 0);
         while t < 100.0 && bites == 0 {
             pack.bleed(me, dt * 0.4);
-            pack.step(&site, t, dt, &hurt, &[], &[], 4.6, |a| match a {
+            pack.step(&site, t, dt, &hurt, &[], &[], |_| 4.6, |a| match a {
                 Act::Bites(..) => bites += 1,
                 Act::Rushes(..) => rushes += 1,
                 _ => {}
@@ -508,13 +528,45 @@ mod tests {
         }
         let end = t + 7.0;
         while t < end {
-            pack.step(&site, t, dt, &hurt, &[], &[], 4.6, |_| {});
+            pack.step(&site, t, dt, &hurt, &[], &[], |_| 4.6, |_| {});
             t += dt;
         }
         for (k, s) in pack.all.iter().enumerate() {
             assert!(s.body.at().distance(me) > 11.0, "shark {k} stayed at {} m: {}", s.body.at().distance(me), pack.doing(k));
         }
         assert!(!pack.why(0, f64::from(t)).is_empty());
+    }
+
+    /// Reef sharks and hammerheads go about without a jerk, off the rocks, and leave a calm diver alone; a hammerhead
+    /// swims on its side.
+    #[test]
+    fn the_shy_ones_swim_evenly_and_bite_nobody() {
+        use foreplay_fauna::{hammerhead::GREAT_HAMMERHEAD, reef_shark::GREY_REEF};
+        let mut site = Site::reef().expect("the reef");
+        garden::set_stones(&mut site);
+        let one = |who, plan: &'static foreplay_fauna::shark::Shark, x: f32, z: f32, k| Animal::new(who, Mover::Hunter(Box::new(plan.swimmer(site.over(Vec3::new(x, -99.0, z), 1.8), k as f32, k as f32))), 1.0, k);
+        let mut pack = Sharks::new(vec![one(Who::ReefShark, &GREY_REEF, 2.0, -50.0, 0), one(Who::ReefShark, &GREY_REEF, 9.0, -53.0, 1), one(Who::Hammerhead, &GREAT_HAMMERHEAD, 16.0, -6.0, 2), one(Who::Hammerhead, &GREAT_HAMMERHEAD, -34.0, 30.0, 3)]);
+        let me = site.over(Vec3::new(8.0, -9.0, -30.0), 2.0);
+        let prey = Prey { at: me, vel: Vec3::ZERO, eye: me, aim: Vec3::Z, bleeds: 0.0, alive: true };
+        let mut past = vec![crate::between::Jerks::default(); 4];
+        let (mut worst, mut leans, mut inside) = ([0.0f32; 4], 0, 0);
+        let dt = 1.0 / 60.0;
+        for n in 0..60 * 90 {
+            pack.step(&site, n as f32 * dt, dt, &prey, &[], &[], |w| if w == Who::Hammerhead { 3.6 } else { 1.7 }, |a| assert!(!matches!(a, Act::Bites(..) | Act::Nudges(..)), "{a:?}"));
+            for (k, s) in pack.all.iter().enumerate() {
+                let Mover::Hunter(h) = &s.body.mover else { continue };
+                let pose = h.pose();
+                let push = past[k].step(&pose, dt);
+                if n > 120 {
+                    worst[k] = worst[k].max(push);
+                }
+                inside += usize::from(site.room(s.body.at()).0 < 0.0);
+                leans += usize::from(k > 1 && (pose.joints[0].0 * Vec3::Y).y < 0.75);
+            }
+        }
+        println!("{worst:?}, {leans} on the side, {inside} inside");
+        assert!(worst.iter().all(|w| *w < 60.0), "{worst:?}");
+        assert!(leans > 60 * 45 && inside == 0, "{leans} {inside}");
     }
 
     #[test]
@@ -526,7 +578,7 @@ mod tests {
         let mut t = 0.0;
         for _ in 0..60 * 8 {
             let d = pack.all[0].body.at() + Vec3::X * 4.0 * (me - pack.all[0].body.at()).normalize_or(Vec3::X);
-            pack.step(&site, t, 1.0 / 60.0, &hurt, &[], &[d], 4.6, |a| assert!(!matches!(a, Act::Bites(..))));
+            pack.step(&site, t, 1.0 / 60.0, &hurt, &[], &[d], |_| 4.6, |a| assert!(!matches!(a, Act::Bites(..))));
             t += 1.0 / 60.0;
         }
         assert_eq!(pack.doing(0), "flee");
