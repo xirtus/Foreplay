@@ -988,6 +988,8 @@
       "crates/foreplay-showcase/src/trees.rs",
       "crates/foreplay-showcase/src/town_plants.rs",
       "crates/foreplay-showcase/src/rocks.rs",
+      "crates/foreplay-showcase/src/sea_life.rs",
+      "crates/foreplay-showcase/src/sea_plants.rs",
       "crates/foreplay-showcase/src/cliff.rs",
       "crates/foreplay-showcase/src/cascade.rs",
       "crates/foreplay-showcase/src/groundtex.rs",

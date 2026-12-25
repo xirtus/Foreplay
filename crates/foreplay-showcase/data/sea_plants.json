@@ -1,0 +1,12 @@
+{
+  "seagrass_a": { "plant": "turtle-grass", "seed": 95 },
+  "seagrass_b": { "plant": "manatee-grass", "seed": 96 },
+  "seagrass_c": { "plant": "turtle-grass", "seed": 97 },
+  "sea_halimeda": { "plant": "halimeda", "seed": 98 },
+  "sea_peacock": { "plant": "peacocks-tail", "seed": 99 },
+  "kelp_5": { "plant": "giant-kelp", "seed": 101, "deep": 5.5, "fronds": 6 },
+  "kelp_8": { "plant": "giant-kelp", "seed": 102, "deep": 8.0, "fronds": 7 },
+  "kelp_11": { "plant": "giant-kelp", "seed": 103, "deep": 11.5, "fronds": 8 },
+  "kelp_16": { "plant": "giant-kelp", "seed": 104, "deep": 16.0, "fronds": 8 },
+  "kelp_22": { "plant": "giant-kelp", "seed": 105, "deep": 22.0, "fronds": 8 }
+}
