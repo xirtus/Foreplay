@@ -137,6 +137,12 @@ impl Dressed {
 
     /// As [`Self::put_on`], for a [`Design`].
     pub fn wear(&mut self, design: &Design, fabric: &Fabric) {
+        self.wear_seen(design, fabric, &mut |_| true);
+    }
+
+    /// As [`Self::wear`]; `see` looks on after each step and may call it off with `false`. What
+    /// was called off (`false` comes back) is no good any more: go on from a copy made before.
+    pub fn wear_seen(&mut self, design: &Design, fabric: &Fabric, see: &mut dyn FnMut(&Self) -> bool) -> bool {
         // A shirt is tucked into what closes at the waist, and lies flat while a coat goes on.
         let waist = self.measures.waist;
         let tuck = matches!(design.top, Top::Waist { .. });
@@ -150,15 +156,28 @@ impl Dressed {
                 gathered = self.cloth.gather(0..self.cloth.tris.len(), |p| {
                     if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
                 });
-                (0..4).for_each(|_| self.cloth.step(&self.body, 1.0 / 60.0));
+                for _ in 0..4 {
+                    self.cloth.step(&self.body, 1.0 / 60.0);
+                    if !see(self) {
+                        return false;
+                    }
+                }
             }
         }
         self.wear_loose(design, fabric);
-        self.settle();
+        if !self.settle(see) {
+            return false;
+        }
         if need {
             self.cloth.undo(&gathered);
-            (0..10).for_each(|_| self.cloth.step(&self.body, 1.0 / 60.0));
+            for _ in 0..10 {
+                self.cloth.step(&self.body, 1.0 / 60.0);
+                if !see(self) {
+                    return false;
+                }
+            }
         }
+        true
     }
 
     #[must_use]
@@ -187,10 +206,10 @@ impl Dressed {
     /// before the first [`Self::step`], inner garments first.
     pub fn put_on(&mut self, cut: Cut, style: &Style, fabric: &Fabric) {
         self.put_on_loose(cut, style, fabric);
-        self.settle();
+        self.settle(&mut |_| true);
     }
 
-    fn settle(&mut self) {
+    fn settle(&mut self, see: &mut dyn FnMut(&Self) -> bool) -> bool {
         // Cloth taken off a hanger does not whip about.
         let drag = std::mem::replace(&mut self.cloth.drag, 9.0);
         // a bib would fall over and a tube slide down before anything held it
@@ -202,8 +221,49 @@ impl Dressed {
                 self.hold(self.worn.len() - 1);
             }
             self.cloth.step(&self.body, 1.0 / 60.0);
+            if !see(self) {
+                return false;
+            }
         }
         self.cloth.drag = drag;
+        true
+    }
+
+    /// The same clothes on another body of the same mesh, at once: each point goes where the
+    /// skin next to it went. For showing until they are cut and hung anew.
+    pub fn moved_onto(&mut self, skin: &[[f32; 3]]) {
+        let new = self.with_shoes(points(skin));
+        if new.len() != self.body.to.len() {
+            return;
+        }
+        const WIDE: f32 = 0.05;
+        let cell = |p: Vec3| (p / WIDE).floor().as_ivec3();
+        let mut near: std::collections::HashMap<_, Vec<usize>> = std::collections::HashMap::new();
+        for (i, p) in self.body.to.iter().enumerate() {
+            near.entry(cell(*p)).or_default().push(i);
+        }
+        let old = &self.body.to;
+        for p in &mut self.cloth.at {
+            let home = cell(*p);
+            for wide in 1..8 {
+                let (mut sum, mut by) = (0.0, Vec3::ZERO);
+                for k in 0..(2 * wide + 1_i32).pow(3) {
+                    let n = 2 * wide + 1;
+                    let c = home + bevy_math::IVec3::new(k % n, k / n % n, k / n / n) - wide;
+                    for i in near.get(&c).into_iter().flatten() {
+                        let w = 1.0 / (old[*i].distance_squared(*p) + 1e-6).powi(2);
+                        sum += w;
+                        by += (new[*i] - old[*i]) * w;
+                    }
+                }
+                if sum > 0.0 {
+                    *p += by / sum;
+                    break;
+                }
+            }
+        }
+        self.body.from.clone_from(&new);
+        self.body.to = new;
     }
 
     /// Trousers hang on their waistband, dungarees on their straps.

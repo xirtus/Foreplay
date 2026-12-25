@@ -438,7 +438,22 @@ impl Fitted {
     /// Where its points are on the posed `skin` (from [`Person::pose`]).
     #[must_use]
     pub fn on(&self, skin: &[Vec3]) -> Vec<Vec3> {
+        self.beneath(&[], skin)
+    }
+
+    /// As [`Self::on`], where stretch cloth `over` it presses it flat.
+    #[must_use]
+    pub fn beneath(&self, over: &[&Self], skin: &[Vec3]) -> Vec<Vec3> {
         let out = normals(skin, &self.skin_tris);
+        // 1 where something lies over it, and a little way past its hem
+        let mut flat: Vec<f32> = Vec::with_capacity(self.from.len());
+        for ([a, b], s) in &self.from {
+            let (i, j) = ((a & !MID) as usize, *b as usize);
+            let at = |k: usize| if a & MID != 0 { flat[k] } else { over.iter().map(|o| o.cover[k]).fold(-1.0, f32::max) };
+            flat.push(at(i) + (at(j) - at(i)) * s);
+        }
+        flat.iter_mut().for_each(|c| *c = smooth(-0.022, -0.006, *c));
+        let off: Vec<f32> = self.off.iter().zip(&flat).map(|(o, f)| o + (0.0004 - o) * f).collect();
         let mut p: Vec<Vec3> = Vec::with_capacity(self.from.len());
         let mut n: Vec<Vec3> = Vec::with_capacity(self.from.len());
         for ([a, b], s) in &self.from {
@@ -466,18 +481,18 @@ impl Fitted {
             self.rim.iter().zip(new).for_each(|((i, _), q)| p[*i as usize] = q);
         }
         let floor = p.clone();
-        let mut at: Vec<Vec3> = p.iter().zip(&n).zip(&self.off).map(|((p, n), o)| *p + *n * *o).collect();
+        let mut at: Vec<Vec3> = p.iter().zip(&n).zip(&off).map(|((p, n), o)| *p + *n * *o).collect();
         // stretched cloth is as short as it can be, but outside the skin
         for _ in 0..(self.firm * 110.0) as usize {
             let old = at.clone();
             for (i, near) in self.next.iter().enumerate() {
-                if near.len() < 4 || self.edge[i] <= 0.0 {
+                if near.len() < 4 || self.edge[i] <= 0.0 || flat[i] > 0.5 {
                     continue;
                 }
                 let mean = near.iter().map(|j| old[*j as usize]).sum::<Vec3>() / near.len() as f32;
                 let to = old[i].lerp(mean, 0.6);
                 // it slides nowhere: only off the skin or back to it
-                let up = (to - floor[i]).dot(n[i]).clamp(self.off[i], self.off[i] + 0.028);
+                let up = (to - floor[i]).dot(n[i]).clamp(off[i], off[i] + 0.028);
                 at[i] = floor[i] + n[i] * up;
             }
         }
