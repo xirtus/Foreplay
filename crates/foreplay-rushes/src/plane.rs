@@ -150,9 +150,15 @@ pub fn solve(
     if !clear {
         fit.x = flat.x;
     }
-    let slant_off = fit.errors().map_or(0.5, |e| {
-        (0..n).map(|t| e[2 * t + 1]).sum::<f64>() / n as f64
-    });
+    // Straight on, nothing in the film tells a small slant; a large one would
+    // have shown.
+    let (least, most) = if clear { (0.0, 1.0) } else { (0.1, 0.35) };
+    let slant_off = fit
+        .errors()
+        .map_or(0.5, |e| {
+            (0..n).map(|t| e[2 * t + 1]).sum::<f64>() / n as f64
+        })
+        .clamp(least, most);
     if off != 0.0 {
         let to = fit.x[n | 1] + off.to_radians();
         fit.claims.push(Claim {
