@@ -337,6 +337,7 @@ fn detail_views(lay: &Layout, out: &mut Vec<View>) {
     }
     if let Some(d) = lay.roads.iter().find(|r| r.closed && r.kind == crate::layout::RoadKind::Dirt) {
         on_road("55_shore_trail", road(d, d.pts.len() / 5), 0.0, 0.2, 1.7, 7.0, 66.0);
+        on_road("55b_shore_trail_above", road(d, d.pts.len() / 5), 14.0, 8.0, 14.0, 7.0, 66.0);
     }
     if let Some(l) = lay.roads.iter().find(|r| r.kind == crate::layout::RoadKind::Lane) {
         let n = l.pts.len();
