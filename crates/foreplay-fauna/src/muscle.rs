@@ -186,12 +186,14 @@ fn swell(u: f32) -> f32 {
 /// From inside the flesh outwards, to where the skin is.
 pub(crate) fn surface(flesh: &[Flesh], from: Vec3, way: Vec3) -> Vec3 {
     let mut p = from;
+    // Steps of two millimetres would carry a mouse's bones out of its skin.
+    let step = (-0.1 * field(flesh, from)).clamp(0.00005, 0.002);
     for _ in 0..60 {
         let d = field(flesh, p);
-        if d > -0.0005 {
+        if d > -0.25 * step {
             break;
         }
-        p += way * (-d).max(0.002);
+        p += way * (-d).max(step);
     }
     p
 }
