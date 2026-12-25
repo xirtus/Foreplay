@@ -8,6 +8,7 @@
 //! | Decisions | what to do next, and why | [`brain`] |
 //! | Characters | see, hear, remember, move, fight, hide, flee, follow, call for help | [`cast`] |
 //! | Drives | what runs down, what relieves it, and finding that out by oneself | [`drives`], first life in [`cradle`] |
+//! | Curiosity and play | look at what is new, circle, nudge, chase, roll, get bored | [`play`] |
 //! | Inner life | memories, hearsay, strain, habits that grow by themselves | [`inner`] |
 //! | Traffic | drivers with eyes, patience and bad days | [`living::street`] |
 //! | Living world | needs, money, jobs, friends, crime, police, wildlife, stories | [`living`] |
@@ -23,6 +24,7 @@ pub mod drives;
 pub mod hunt;
 pub mod inner;
 pub mod living;
+pub mod play;
 
 pub use foreplay_ai as toolkit;
 pub use foreplay_ai::brain;

@@ -323,6 +323,8 @@ impl Swimmer {
         } else {
             self.speed += (want - self.speed) * soft(if want > self.speed { 2.4 } else { 0.9 });
         }
+        // Its flippers stand across to stop it.
+        self.speed *= (-1.3 * self.hung * dt).exp();
         let slip = off.clamp_length_max(0.25 * slow) * (1.0 - near);
         self.drift += (slip - self.drift) * soft(1.5);
         self.at += (self.ahead() * self.speed + self.drift) * dt + self.ahead() * on;
