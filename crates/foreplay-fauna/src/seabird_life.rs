@@ -1012,14 +1012,16 @@ impl Life {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cormorant, frigatebird, gull, pelican, tern};
+    use crate::{cormorant, eagle, frigatebird, gull, pelican, tern, vulture};
 
-    const ALL: [&Kind; 5] = [
+    const ALL: [&Kind; 7] = [
         &gull::WESTERN,
         &pelican::CALIFORNIAN,
         &cormorant::DOUBLE_CRESTED,
         &tern::ELEGANT,
         &frigatebird::MAGNIFICENT,
+        &eagle::GOLDEN,
+        &vulture::TURKEY,
     ];
     const DT: f32 = 1.0 / 60.0;
 

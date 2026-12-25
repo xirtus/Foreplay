@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use foreplay_swell::between::Pace;
 use foreplay_swell::body::Body;
 use foreplay_swell::flock::Flock;
-use foreplay_swell::look::{AIR_EYES, Bone, Burst, EACH, Eye, Herd, Look, Moment, TRAIL, WAKE};
+use foreplay_swell::look::{AIR_EYES, Bone, Burst, Corner, EACH, Eye, Herd, Look, Moment, TRAIL, WAKE};
 use foreplay_swell::pod::Pod;
 use foreplay_swell::ride::{Controls, Event, Pilot, Ride, STEP, State};
 use foreplay_swell::surfer::Surfer;
@@ -64,6 +64,14 @@ impl Game {
         let off = self.ride.at - self.posed;
         // one who was put somewhere else is not drawn on the way there
         if off.length() < 0.5 { off + self.pace.vel * self.ahead } else { Vec3::ZERO }
+    }
+
+    /// Moves the surfer's body on to where the ride is now; their eyes and hair go there by themselves.
+    pub fn carries(&self, corners: &mut [Corner]) {
+        let gone = self.gone();
+        for c in corners {
+            c.at = (Vec3::from(c.at) + gone).to_array();
+        }
     }
 
     /// All the picture needs to know. The land goes by slower than the ride.

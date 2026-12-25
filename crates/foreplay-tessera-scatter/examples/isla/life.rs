@@ -31,9 +31,9 @@ const PEOPLE: usize = 72;
 const CARS: usize = 28;
 const ALIKE: usize = 8;
 
-const CAST: [&str; 10] = ["Nova", "Kwame", "Yuki", "Finn", "Amara", "Luca", "Sky", "Ren", "Juno", "Theo"];
+const CAST: [&str; 10] = ["Selene", "Tunde", "Hana", "Soren", "Imani", "Mateo", "Thalia", "Kenji", "Signe", "Leander"];
 /// Who drives them.
-const DRIVERS: [&str; 8] = ["Juno", "Luca", "Yuki", "Theo", "Amara", "Finn", "Sky", "Ren"];
+const DRIVERS: [&str; 8] = ["Signe", "Mateo", "Hana", "Leander", "Imani", "Soren", "Thalia", "Kenji"];
 const GARAGE: [&str; 8] = ["muslin", "cashmere", "chambray", "loden", "tweed-v2", "flannel-v2", "canvas-v2", "denim-v2"];
 
 type Made<T> = Result<(T, Scene), String>;
@@ -60,6 +60,8 @@ struct Shown {
     tilt: Vec2,
     /// Metres gone, for the steps and the wheels.
     gone: f32,
+    /// The shape of the makeup they left the house with.
+    makeup: Option<u32>,
     /// Eris's last word on them, and how long ago.
     seen: Seen,
     since: f32,
@@ -137,6 +139,11 @@ fn own((quarter, id): (u32, u32), k: u32) -> f32 {
     hash(quarter.wrapping_mul(9_973) ^ id.wrapping_mul(31).wrapping_add(k * 7_919))
 }
 
+/// How tall somebody is beside others with the same body.
+fn size(key: (u32, u32)) -> f32 {
+    0.95 + 0.09 * own(key, 5)
+}
+
 fn toward(from: f32, to: f32, part: f32) -> f32 {
     from + ((to - from + PI).rem_euclid(TAU) - PI) * part
 }
@@ -164,6 +171,7 @@ impl Life {
             f.walk += n;
             f.stand += n;
             f.head += n;
+            f.makeup.iter_mut().for_each(|m| m.1 += n);
             people.push(f);
         }
         let mut garage = Vec::new();
@@ -227,7 +235,8 @@ impl Life {
             let at = if !drives && s.from.distance(s.at) < 30.0 { s.from } else { s.at };
             let yaw = if s.way == Vec2::ZERO { own(key, 3) * TAU } else { s.way.x.atan2(s.way.y) };
             let up = isla.height(at.x, at.y) + 0.12;
-            self.shown.insert(key, Shown { look, drives, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: own(key, 4), seen: *s, since: 0.0 });
+            let makeup = (!drives).then(|| self.figures[look].wears(s)).flatten();
+            self.shown.insert(key, Shown { look, makeup, drives, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: own(key, 4), seen: *s, since: 0.0 });
         }
         walls.come_slowly(eye, 60.0);
         for b in self.shown.values_mut() {
@@ -269,7 +278,7 @@ impl Life {
                 continue;
             }
             let f = &self.figures[b.look];
-            let size = 0.95 + 0.09 * own(key, 5);
+            let size = size(key);
             let (body, head) = if b.speed > 0.25 {
                 let k = ((b.gone / (f.stride * size)).rem_euclid(1.0) * f.heads.len() as f32) as usize % f.heads.len();
                 (f.walk + k as u32, f.heads[k])
@@ -279,23 +288,57 @@ impl Life {
             };
             let m = Mat4::from_scale_rotation_translation(Vec3::splat(size), Quat::from_rotation_y(b.yaw), Vec3::new(b.at.x, b.up, b.at.y));
             self.instances.extend([instance(m, body, seed, 0.0), instance(m * Mat4::from(head), f.head, seed, 0.0)]);
+            self.instances.extend(b.makeup.map(|p| instance(m * Mat4::from(head), p, seed, 0.0)));
         }
-        let most = 2 * PEOPLE + 7 * CARS;
+        let most = 3 * PEOPLE + 7 * CARS;
         self.instances.resize(most, hidden);
     }
 
-    /// Somebody who walks into the light near a place, or a car on its way: the eyes in front of
+    /// Somebody who walks into the light near a place, made up if there is one, or a car on its way: the eyes in front of
     /// them, and what they look at.
     pub fn face(&self, near: Vec3, drives: bool, light: Vec3) -> Option<(Vec3, Vec3)> {
-        let cost = |b: &Shown| b.at.distance(near.xz()) - 60.0 * Vec2::new(b.yaw.sin(), b.yaw.cos()).dot(light.xz());
+        let cost = |b: &Shown| b.at.distance(near.xz()) - 60.0 * Vec2::new(b.yaw.sin(), b.yaw.cos()).dot(light.xz()) - if b.makeup.is_some() { 30.0 } else { 0.0 };
         let b = self.shown.values().filter(|b| b.drives == drives && b.speed > 0.8).min_by(|a, b| cost(a).total_cmp(&cost(b)))?;
         let at = Vec3::new(b.at.x, b.up, b.at.y);
         let way = Quat::from_rotation_y(b.yaw - 0.45) * Vec3::Z;
         Some(if drives { (at + way * 6.0 + Vec3::Y * 1.6, at + Vec3::Y * 0.7) } else { (at + way * 2.0 + Vec3::Y * 1.6, at + Vec3::Y * 1.35) })
     }
 
+    /// Lines up everybody who can wear makeup at `from`, facing the light, each in the next of
+    /// `styles`: the eyes in front of every face, and what they look at.
+    pub fn line_up(&mut self, from: Vec2, light: Vec3, isla: &Isla, styles: &[&str]) -> Vec<(Vec3, Vec3)> {
+        self.shown.clear();
+        let way = light.xz().normalize_or(Vec2::Y);
+        let wearers = (0..self.figures.len()).filter(|&i| styles.iter().any(|s| self.figures[i].wearing(s).is_some()));
+        let mut views = Vec::new();
+        for (k, look) in wearers.collect::<Vec<_>>().into_iter().enumerate() {
+            let f = &self.figures[look];
+            let at = from + way.perp() * 1.6 * k as f32;
+            let up = isla.height(at.x, at.y) + 0.12;
+            let yaw = way.x.atan2(way.y) + 0.5;
+            let key = (0, k as u32);
+            let to = Vec3::new(at.x, up + f.eyes * size(key) - 0.03, at.y);
+            views.push((to + Quat::from_rotation_y(yaw - 0.25) * Vec3::Z * 1.0, to));
+            let seen = Seen { quarter: 0, id: k as u32, soul: Soul::Person(0), how: How::Standing, at, way: Vec2::ZERO, from: at, to: at, feels: Default::default(), made_up: [None; 2] };
+            self.shown.insert(key, Shown { look, makeup: f.wearing(styles[k % styles.len()]), drives: false, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: 0.0, seen, since: 0.0 });
+        }
+        self.lay();
+        views
+    }
+
     pub fn instances(&self) -> &[ScatterInstance] {
         &self.instances
+    }
+}
+
+impl Figure {
+    /// The makeup that Eris says somebody with this body has on.
+    fn wears(&self, s: &Seen) -> Option<u32> {
+        self.wearing(s.made_up[usize::from(self.man)]?.style)
+    }
+
+    fn wearing(&self, style: &str) -> Option<u32> {
+        self.makeup.iter().find(|m| m.0 == style).map(|m| m.1)
     }
 }
 

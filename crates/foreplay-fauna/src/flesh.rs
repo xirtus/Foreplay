@@ -301,14 +301,14 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" => (0.70, 0.60),
+            "grey wolf" | "male grey wolf" => (0.70, 0.60),
             "lynx" => (0.66, 0.50),
             _ if self.skin.stock.is_some() => (0.48, 0.80),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
         let (full, thin) = match self.name {
-            "grey wolf" => (1.0, 0.0018),
+            "grey wolf" | "male grey wolf" => (1.0, 0.0018),
             "lynx" => (0.85, 0.0018),
             // A pig shows none: only the line between them.
             "pig" => (0.80, 0.0018),
@@ -535,7 +535,7 @@ impl Plan {
         // One that listens turns them to the front.
         let (out, own) = match self.name {
             // A wolf's is a triangle, broadest at its root.
-            "grey wolf" => (0.30, Some((0.45, 0.28))),
+            "grey wolf" | "male grey wolf" => (0.30, Some((0.45, 0.28))),
             "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
@@ -545,6 +545,8 @@ impl Plan {
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
             "red squirrel" => (1.0, None),
+            // Nearly a disc.
+            "house mouse" => (0.60, Some((0.50, 0.20))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
             _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),
@@ -584,7 +586,8 @@ impl Plan {
                     + open * 0.05 * tall * smooth(0.55, 1.0, u).powi(2);
                 // The outer half is the broader one, and hangs a little.
                 r *= 1.0 + 0.28 * low * smooth(-0.2, 1.0, v * side) - 0.10 * smooth(0.3, 1.0, -v * side);
-                bend -= up * 0.27 * tall * low * smooth(0.1, 1.0, v * side);
+                let hang = smooth(0.0, 0.40, u) * smooth(1.0, 0.30, u);
+                bend -= up * 0.27 * tall * hang * smooth(0.0, 1.0, v * side);
                 let ridge = (v * 7.5 + 1.2 * u).cos() * smooth(0.85, 0.50, v.abs());
                 r *= 1.0 + 0.075 * ridge * smooth(0.04, 0.22, u) * smooth(0.85, 0.45, u);
             }
@@ -727,6 +730,9 @@ impl Plan {
             side = lie(side, w);
             frames.push((side, w.cross(side)));
         }
+        if self.name == "bull elk" {
+            return self.grooved(body, path, &frames, fine);
+        }
         let rings = last.max(8) * if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 };
         let round = if self.skin.stock.is_some() { 30.0 } else { 12.0 };
         Self::sheet(body, (round * fine) as usize + 5, rings, false, |u, v| {
@@ -790,6 +796,60 @@ impl Plan {
             bones: [bone::HEAD as u8, 0, 0, 0],
             weights: [1.0, 0.0, 0.0, 0.0],
         }
+    }
+
+    /// One branch of a big antler: furrows where the blood once ran, beads
+    /// between them that are thickest at the burr, ivory tips.
+    fn grooved(
+        &self,
+        body: &mut Body,
+        path: &[(Vec3, f32)],
+        frames: &[(Vec3, Vec3)],
+        fine: f32,
+    ) {
+        let last = path.len() - 1;
+        let long: f32 = path.windows(2).map(|p| p[0].0.distance(p[1].0)).sum();
+        let at = |u: f32, v: f32| {
+            let f = v.clamp(0.0, 1.0) * last as f32;
+            let i = (f as usize).min(last - 1);
+            let t = f - i as f32;
+            let c = path[i].0.lerp(path[i + 1].0, t);
+            let r = path[i].1 + (path[i + 1].1 - path[i].1) * t;
+            let a = u * std::f32::consts::TAU;
+            let d = frames[i].0.lerp(frames[i + 1].0, t) * a.cos()
+                + frames[i].1.lerp(frames[i + 1].1, t) * a.sin();
+            let old = 1.0 - (0.0065 / r.max(0.001)).min(1.0);
+            let along = v * long;
+            let turn = d * 2.6;
+            let furrow = noise(turn + Vec3::Y * along * 3.5 + path[0].0 * 9.0, self.seed);
+            let furrow = 1.0 - smooth(0.0, 0.30, furrow.abs());
+            let bead = noise(turn * 3.2 + Vec3::Y * along * 95.0, self.seed + 5);
+            let lift = old * (0.0016 * bead.max(0.0) - 0.0024 * furrow) * smooth(0.0, 0.02, r);
+            let end = if v > 0.999 { 0.05 } else { 1.0 };
+            (c + d * (r * end + lift), d, old, furrow, bead)
+        };
+        let around = (30.0 * fine) as usize + 5;
+        let rings = ((long * 260.0 * fine) as usize).max(last * 2);
+        Self::sheet(body, around, rings, false, |u, v| {
+            let (pos, d, old, furrow, bead) = at(u, v);
+            let (du, dv) = (0.5 / around as f32, 0.5 / rings as f32);
+            let across = at(u + du, v).0 - at(u - du, v).0;
+            let along = at(u, (v + dv).min(0.998)).0 - at(u, (v - dv).max(0.0)).0;
+            let n = across.cross(along).normalize_or(d);
+            let n = if n.dot(d) < 0.0 { -n } else { n };
+            let bark = vec3(0.155, 0.088, 0.046) * (1.0 + 0.30 * bead - 0.55 * furrow);
+            Vertex {
+                pos,
+                normal: n,
+                colour: vec3(0.56, 0.46, 0.33).lerp(bark, (old * 1.9).clamp(0.0, 1.0)),
+                rough: 0.50 + 0.15 * old,
+                hair: 0.0,
+                grain: Vec3::Y,
+                loose: 0.0,
+                bones: [bone::HEAD as u8, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            }
+        });
     }
 }
 

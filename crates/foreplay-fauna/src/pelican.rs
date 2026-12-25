@@ -14,6 +14,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const WHITE: Vec3 = Vec3::new(0.78, 0.765, 0.72);
 const YELLOW: Vec3 = Vec3::new(0.78, 0.66, 0.31);
@@ -398,6 +399,7 @@ pub static CALIFORNIAN: Kind = Kind {
         bold: 0.25,
         fat: 0.34,
         corners: [0.05, 0.10],
+        shade: 0.035,
     },
     plumes: &[
         [0.0, 7.0],
@@ -412,6 +414,9 @@ pub static CALIFORNIAN: Kind = Kind {
     ],
     slim: 0.21,
     bare: |_, _| -1.0,
+    brow: 1.0,
+    throat: 0.0,
+    sleek: 0.0,
     crest: [0.40, 0.16, 26.0],
     shut: Shut {
         bend: 330.0,
@@ -427,6 +432,7 @@ pub static CALIFORNIAN: Kind = Kind {
         hand: 335.0,
         arm: 270.0,
         lance: 1.0,
+        small: 1.0,
     },
     arm: &ARM,
     reach: &[
@@ -446,6 +452,7 @@ pub static CALIFORNIAN: Kind = Kind {
         long: [132.0, 118.0],
         half: 17.0,
         fan: 0.45,
+        rest: 0.0,
     },
     legs: Legs {
         hip: vec3(40.0, -470.0, -205.0),
@@ -491,6 +498,7 @@ pub static CALIFORNIAN: Kind = Kind {
             deep: 1.18,
             claw: 2.0,
             comb: true,
+            grip: 0.0,
             plate: vec3(0.125, 0.125, 0.130),
             grain: vec3(0.098, 0.096, 0.100),
             line: vec3(0.030, 0.029, 0.031),
@@ -503,15 +511,15 @@ pub static CALIFORNIAN: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 440.0,
+        boots: false,
     },
     paint,
     manner: Manner {
         speed: 11.0,
-        rate: 2.2,
+        way: &air::PELICAN,
+        span: 2.06,
         busy: false,
         waves: 6.0,
-        sweep: 0.46,
-        fold: 0.42,
         bow: 0.0,
         gaze: 0.35,
     },

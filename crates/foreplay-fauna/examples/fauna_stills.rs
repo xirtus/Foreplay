@@ -720,6 +720,7 @@ fn main() {
         "elkcow" => Plan::elk_cow(seed),
         "snowhare" => Plan::hare(seed, 1.0),
         "wolf" => Plan::wolf(seed),
+        "wolf_male" => Plan::wolf_male(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
         "pig" => Plan::pig(seed),

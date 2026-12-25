@@ -520,14 +520,14 @@ impl Bones<'_> {
                 let (gum, crown) = (b.lerp(a, 0.20) + x * 0.9, b.lerp(a, 0.33) + x * 0.9);
                 self.put(HEAD, gum, crown, 0.027 * long, 0.024 * long, 0.65);
             }
-            // Incisors. A deer or a cow has none above: it bites against a pad.
+            // Incisors. Deer, elk and cattle have none above: they bite against a pad.
             for i in 0..3 {
                 let a = (i as f32 + 0.5) * 0.42;
                 let way = Vec3::X * s * a.sin() + along * a.cos();
                 let bite = line(0.93) - up * 0.045 * long;
                 let out = bite + way * 0.050 * long;
-                use foreplay_eyes::AnimalEye::{Cow, Deer};
-                if !matches!(self.plan.sight, Deer | Cow) {
+                use foreplay_eyes::AnimalEye::{Cow, Deer, Elk};
+                if !matches!(self.plan.sight, Deer | Elk | Cow) {
                     let root = out + (up * 0.055 - way * 0.022) * long;
                     self.put(HEAD, root, out, 0.013 * long, 0.012 * long, 1.0);
                 }

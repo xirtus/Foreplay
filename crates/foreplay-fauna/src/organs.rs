@@ -884,7 +884,7 @@ impl Plan {
     fn chart(&self) -> &'static Chart {
         match self.sight {
             AnimalEye::Horse | AnimalEye::Zebra | AnimalEye::Camel => &HORSE,
-            AnimalEye::Deer => &DEER,
+            AnimalEye::Deer | AnimalEye::Elk => &DEER,
             // The African buffalo has smooth kidneys.
             AnimalEye::Cow if self.name == "buffalo" => &BUFFALO,
             AnimalEye::Cow => &OX,

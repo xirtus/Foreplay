@@ -19,7 +19,7 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
     let k = f32::from(u8::from(boar));
     let mut rows: Vec<Row> = vec![
         // The snout: a round beam on a deep face.
-        (Mid(HEAD), [0.0, -130.0, 46.0 + 6.0 * k], [0.0, -8.0 + 8.0 * (1.0 - k), 24.0 + 16.0 * k], 58.0 - 6.0 * k, 34.0 + 5.0 * k, 0.98, 20.0),
+        (Mid(HEAD), [0.0, -130.0, 56.0 - 4.0 * k], [0.0, 2.0 - 10.0 * k, 30.0 + 10.0 * k], 58.0 - 6.0 * k, 34.0 + 5.0 * k, 0.98, 20.0),
         (Mid(HEAD), [0.0, -130.0, 60.0], [0.0, -235.0, 98.0 - 8.0 * k], 60.0, 86.0, 1.0, 26.0),
         (Mid(HEAD), [0.0, -235.0, 108.0 - 8.0 * k], [0.0, -285.0, 118.0 - 6.0 * k], 82.0, 76.0, 1.0, 26.0),
         // Lower jaw and chin.
@@ -42,7 +42,7 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
             (Side(HEAD), [40.0, -258.0, 108.0], [48.0, -258.0, 114.0], 22.0, 14.0, 1.0, 30.0)
         },
         // Folds of skin over the disc.
-        (Mid(HEAD), [-24.0, 18.0 - 10.0 * k, 50.0 + 22.0 * k], [24.0, 18.0 - 10.0 * k, 50.0 + 22.0 * k], 7.0, 7.0, 1.0, 14.0),
+        (Mid(HEAD), [-24.0, 18.0 - 10.0 * k, 46.0 + 26.0 * k], [24.0, 18.0 - 10.0 * k, 46.0 + 26.0 * k], 7.0, 7.0, 1.0, 14.0),
         (Mid(HEAD), [-22.0, -2.0 - 8.0 * k, 54.0 + 20.0 * k], [22.0, -2.0 - 8.0 * k, 54.0 + 20.0 * k], 6.0, 6.0, 1.0, 13.0),
     ];
     // The disc: a flat plate that leans back below, thicker at its rim, and
@@ -410,7 +410,7 @@ impl Plan {
                     if wild {
                         [17.0, 0.0, 42.0]
                     } else {
-                        [16.0, 12.0, 20.0]
+                        [16.0, 35.0, 20.0]
                     },
                     9.2,
                 ),
@@ -452,7 +452,7 @@ impl Plan {
                     if wild { 0.44 } else { 0.35 },
                     if wild { 1.75 } else { 1.45 },
                 ],
-                eye_radius: if wild { 0.0145 } else { 0.0148 },
+                eye_radius: if wild { 0.0145 } else { 0.0158 },
                 deep: 0.68,
                 gaze: [0.80, 0.10, 0.60],
                 mass: if wild { 110.0 } else { 210.0 },

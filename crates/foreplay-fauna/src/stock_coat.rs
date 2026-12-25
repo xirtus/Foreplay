@@ -881,7 +881,7 @@ impl Skin {
             smooth(0.34, 0.20, q.y + edge) * 0.5,
         );
         let spots = noise(q * 4.3 + 2.0, self.seed + 6) + 0.4 * noise(q * 11.0, self.seed + 7);
-        let mut hair = 0.022;
+        let mut hair = 0.018;
         let dark = match breed {
             Sty::LargeWhite => 0.0,
             Sty::OldSpot => smooth(0.60, 0.64, spots + edge),
