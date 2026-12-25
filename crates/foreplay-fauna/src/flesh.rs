@@ -402,9 +402,9 @@ impl Plan {
         let mut on = (f32::MAX, 0);
         let cat = matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(_)));
         for (f, &d) in self.flesh.iter().zip(&gaps) {
-            // The skin of a cat hangs loose at its throat, and between its chest
-            // and its arms.
-            let hangs = cat && ((bone::CHEST..=bone::HEAD).contains(&f.bone) || (bone::LEGS..bone::LEGS + 10).contains(&f.bone));
+            // The skin of a cat hangs loose at its throat, and between its trunk
+            // and its legs.
+            let hangs = cat && ((bone::CHEST..=bone::HEAD).contains(&f.bone) || (bone::LEGS..bone::LEGS + 20).contains(&f.bone));
             // Short hair hides no fold, so a dog's skin gives over a wider place.
             let short = self.skin.dog.is_some() && f.bone != bone::HEAD
                 || self.equine() && !matches!(f.bone, bone::HEAD | bone::NAPE);

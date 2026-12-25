@@ -156,6 +156,9 @@ const INSTANCE_FLAG_LEANS: u32 = 1u;
 const INSTANCE_FLAG_MOVING_CASTER: u32 = 2u;
 const INSTANCE_FLAG_CUTOUT_OMM: u32 = 4u;
 const INSTANCE_FLAG_GLASS_OR_WATER: u32 = 8u;
+const INSTANCE_FLAG_SUN_DYNAMIC: u32 = 16u;
+const SUN_DYNAMIC_FLAGS: u32 = 18u; // MOVING_CASTER | SUN_DYNAMIC: casters missing from the sun bake
+const TLAS_MASK_SUN_DYNAMIC: u32 = 2u;
 const INVALID_LIGHT_SLOT: u32 = 0xFFFFFFFFu;
 const LIGHT_TREE_POWER_SHARE: f32 = 0.125;
 const PI: f32 = 3.14159265359;
@@ -522,6 +525,9 @@ struct TraceHitInternal {
 "#;
 
 const WGSL_PIPE_CWBVH8_TRACE_FN: &str = r#"
+// Software stand-in for the TLAS cull mask: when set, only sun-dynamic instances are traced.
+var<private> g_only_sun_dynamic: bool = false;
+
 fn trace_cwbvh8(world_ro: vec3<f32>, world_rd: vec3<f32>, t_min: f32, t_max: f32, any_hit: bool) -> TraceHitInternal {
     var best = TraceHitInternal(-1.0, 0u, 0u, 0.0, 0.0, vec3<f32>(0.0, 1.0, 0.0), 0u, 0u, vec3<f32>(0.0), vec3<f32>(0.0), 0.5);
     var best_t = t_max;
@@ -533,6 +539,9 @@ fn trace_cwbvh8(world_ro: vec3<f32>, world_rd: vec3<f32>, t_min: f32, t_max: f32
     for (var ii: u32 = 0u; ii < inst_count; ii = ii + 1u) {
         let inst = instances[ii];
         if (inst.blas_node_count == 0u || inst.tri_count == 0u) {
+            continue;
+        }
+        if (g_only_sun_dynamic && (inst.flags & SUN_DYNAMIC_FLAGS) == 0u) {
             continue;
         }
         let local_ro = xf_point(inst.world_to_local, world_ro);
@@ -750,6 +759,22 @@ const WGSL_PIPE_M1_DIRECT_RQ: &str = r#"
 @group(0) @binding(7) var<storage, read_write> denoiser_in: array<DenoiserPixelInput>;
 "#;
 
+/// Static-sun tier lookup shared by M1 and M2: the pre-pass left baked sun visibility for
+/// static-on-static shadows; casters missing from the bake (moving or spawned later) still get
+/// one shadow ray, restricted to them, so they shadow baked receivers too.
+const WGSL_PIPE_SUN_BAKED_VIS: &str = r#"
+// Returns the sun visibility for a baked pixel, or -1 when the bake does not apply here.
+fn baked_sun_visibility(sun_pre: DenoiserPixelInput, light: RaysHouseLight, l_dir: vec3<f32>, ro: vec3<f32>, t_min: f32, t_max: f32) -> f32 {
+    if ((u.flags_and_bvh.x & 256u) == 0u || sun_pre.specular_rgb_reactive.w > -1.5) { return -1.0; }
+    if (u32(round(light.dir_kind.w)) != 1u || dot(l_dir, sun_pre.diffuse_rgb_refl_dist.xyz) <= 0.9995) { return -1.0; }
+    var vis = sun_pre.diffuse_rgb_refl_dist.w;
+    if (vis > 0.0 && (u.flags_and_bvh.x & 512u) != 0u && trace_shadow_sun_dynamic_occluded(ro, l_dir, t_min, t_max)) {
+        vis = 0.0;
+    }
+    return vis;
+}
+"#;
+
 const WGSL_PIPE_M1_DIRECT_BODY: &str = r#"
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -766,7 +791,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     // Static-sun tier (flag 256): the sun pre-pass left baked visibility for this pixel.
     let sun_pre = denoiser_in[tidx];
-    let sun_baked = (u.flags_and_bvh.x & 256u) != 0u && sun_pre.specular_rgb_reactive.w < -1.5;
 
     let fx = min((gid.x * fw) / max(tw, 1u), fw - 1u);
     let fy = min((gid.y * fh) / max(th, 1u), fh - 1u);
@@ -788,14 +812,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let le = eval_light_sample(lights[li], pos);
         let ndotl = dot(n, le.dir);
         if (ndotl > 0.0 && luma_rgb(le.rad) > 1e-6) {
-            var vis = 1.0;
-            let is_sun = u32(round(lights[li].dir_kind.w)) == 1u
-                && dot(le.dir, sun_pre.diffuse_rgb_refl_dist.xyz) > 0.9995;
-            if (sun_baked && is_sun) {
-                vis = sun_pre.diffuse_rgb_refl_dist.w;
-            } else {
-                let shadow_ro = pos + n * bias;
-                let shadow_tmax = max(le.dist - bias * 2.0, bias);
+            let shadow_ro = pos + n * bias;
+            let shadow_tmax = max(le.dist - bias * 2.0, bias);
+            var vis = baked_sun_visibility(sun_pre, lights[li], le.dir, shadow_ro, bias, shadow_tmax);
+            if (vis < 0.0) {
+                vis = 1.0;
                 if (trace_shadow_occluded(shadow_ro, le.dir, bias, shadow_tmax)) { vis = 0.0; }
             }
             if (vis > 0.0) {
@@ -978,6 +999,7 @@ const WGSL_PIPE_M2_VIS_CWBVH8: &str = r#"
 @group(0) @binding(5) var<storage, read> tris: array<GpuPathTriangle>;
 @group(0) @binding(6) var<storage, read> omm_masks: array<vec2<u32>>;
 @group(0) @binding(7) var<storage, read_write> curr_res: array<CompactRestirReservoir16>;
+@group(0) @binding(8) var<storage, read> denoiser_in: array<DenoiserPixelInput>;
 "#;
 
 const WGSL_PIPE_M2_VIS_RQ: &str = r#"
@@ -988,6 +1010,7 @@ const WGSL_PIPE_M2_VIS_RQ: &str = r#"
 @group(0) @binding(4) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(5) var<storage, read> raw_omm: array<vec2<u32>>;
 @group(0) @binding(6) var<storage, read_write> curr_res: array<CompactRestirReservoir16>;
+@group(0) @binding(7) var<storage, read> denoiser_in: array<DenoiserPixelInput>;
 "#;
 
 const WGSL_PIPE_M2_VIS_BODY: &str = r#"
@@ -1008,7 +1031,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let shadow_ro = surf.pos_depth.xyz + n * bias;
     let shadow_tmax = max(le.dist - bias * 2.0, bias);
 
-    if (trace_shadow_occluded(shadow_ro, le.dir, bias, shadow_tmax)) {
+    // Static-sun tier: baked visibility (soft, 0..1) replaces the sun shadow ray; casters
+    // missing from the bake are traced on top inside baked_sun_visibility.
+    let baked = baked_sun_visibility(denoiser_in[tidx], lights[res.light_idx], le.dir, shadow_ro, bias, shadow_tmax);
+    if (baked > 0.0 && baked < 1.0) {
+        res.weight = res.weight * baked;
+        curr_res[tidx] = res;
+        return;
+    }
+    if (baked >= 1.0) { return; }
+
+    if (baked == 0.0 || trace_shadow_occluded(shadow_ro, le.dir, bias, shadow_tmax)) {
         res.weight = 0.0;
         res.target_pdf = 0.0;
         // Moving caster invalidation (suppresses reset if surface itself leans in wind)
@@ -1529,12 +1562,29 @@ fn trace_shadow_occluded(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_max: f32) -
     let h = trace_cwbvh8(ro, rd, t_min, t_max, true);
     return h.t >= 0.0;
 }
+
+// Shadow ray against casters missing from the static-sun bake only.
+fn trace_shadow_sun_dynamic_occluded(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_max: f32) -> bool {
+    g_only_sun_dynamic = true;
+    let h = trace_cwbvh8(ro, rd, t_min, t_max, true);
+    g_only_sun_dynamic = false;
+    return h.t >= 0.0;
+}
 "#;
 
 const WGSL_PIPE_RQ_SHADOW_HELPER: &str = r#"
 fn trace_shadow_occluded(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_max: f32) -> bool {
+    return trace_shadow_occluded_mask(ro, rd, t_min, t_max, 0xFFu);
+}
+
+// Shadow ray against casters missing from the static-sun bake only (TLAS cull mask).
+fn trace_shadow_sun_dynamic_occluded(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_max: f32) -> bool {
+    return trace_shadow_occluded_mask(ro, rd, t_min, t_max, TLAS_MASK_SUN_DYNAMIC);
+}
+
+fn trace_shadow_occluded_mask(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_max: f32, cull_mask: u32) -> bool {
     var rq: ray_query;
-    rayQueryInitialize(&rq, tlas, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xFFu, t_min, t_max, ro, rd));
+    rayQueryInitialize(&rq, tlas, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, cull_mask, t_min, t_max, ro, rd));
     let total_omm = arrayLength(&raw_omm);
     while (rayQueryProceed(&rq)) {
         let cand = rayQueryGetCandidateIntersection(&rq);
@@ -2383,6 +2433,7 @@ impl RayPipelineGpuShaders {
                 CB::StorageRo,
                 CB::StorageRo,
                 CB::StorageRw,
+                CB::StorageRo,
             ],
         );
         let m2_vis_rq_bgl = bgl_custom(
@@ -2395,6 +2446,7 @@ impl RayPipelineGpuShaders {
                 bgl_buffer(4, cs, wgpu::BufferBindingType::Storage { read_only: true }),
                 bgl_buffer(5, cs, wgpu::BufferBindingType::Storage { read_only: true }),
                 bgl_buffer(6, cs, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buffer(7, cs, wgpu::BufferBindingType::Storage { read_only: true }),
             ],
         );
         let m2_spatial_bgl = create_compute_bgl(
@@ -2615,7 +2667,7 @@ impl RayPipelineGpuShaders {
             "rh_m1_cwbvh8",
             &m1_cwbvh8_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M1_DIRECT_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_M1_DIRECT_BODY}"
+                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M1_DIRECT_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M1_DIRECT_BODY}"
             ),
         );
         let light_leaves = make_pipe(
@@ -2637,7 +2689,7 @@ impl RayPipelineGpuShaders {
             "rh_m2_vis_cwbvh8",
             &m2_vis_cwbvh8_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M2_VIS_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_M2_VIS_BODY}"
+                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M2_VIS_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M2_VIS_BODY}"
             ),
         );
         let m2_spatial = make_pipe(
@@ -2724,14 +2776,14 @@ impl RayPipelineGpuShaders {
                     "rh_m1_rq",
                     &m1_rq_bgl,
                     &format!(
-                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M1_DIRECT_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_M1_DIRECT_BODY}"
+                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M1_DIRECT_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M1_DIRECT_BODY}"
                     ),
                 )),
                 Some(make_pipe(
                     "rh_m2_vis_rq",
                     &m2_vis_rq_bgl,
                     &format!(
-                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M2_VIS_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_M2_VIS_BODY}"
+                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M2_VIS_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M2_VIS_BODY}"
                     ),
                 )),
                 Some(make_pipe(
@@ -2870,6 +2922,10 @@ pub struct RayPipeline {
     sr_upscaler: Option<ForeplaySrUpscaler>,
     causal_matsynth: CausalMatsynthPipeline,
     static_sun: super::sun_time_bake::StaticSunTier,
+    /// Draw items (stable keys) that are inside the attached sun bake: the ones present and
+    /// still when the grid was attached, minus any that moved since. `None` = capture on the
+    /// next scene sync.
+    sun_baked_keys: Option<std::collections::HashSet<u64>>,
     combustion_light_ids: Vec<(LightId, RaysHouseLight)>,
     last_combustion_light_count: u32,
     relight_splats: Vec<RelightableCausalSplat48>,
@@ -2888,6 +2944,8 @@ pub struct RayPipeline {
     last_blas_rebuilt: bool,
     last_tlas_updated: bool,
     has_moving_caster: bool,
+    /// Some instance is missing from the static-sun bake (flag bit 512 in the uniforms).
+    has_sun_dynamic: bool,
     pg_cells_initialized: bool,
     light_tree_ready: bool,
     rc_dummy_initialized: bool,
@@ -2938,6 +2996,7 @@ impl RayPipeline {
             sr_upscaler: None,
             causal_matsynth: CausalMatsynthPipeline::new(),
             static_sun: super::sun_time_bake::StaticSunTier::default(),
+            sun_baked_keys: None,
             combustion_light_ids: Vec::new(),
             last_combustion_light_count: 0,
             relight_splats: Vec::new(),
@@ -2955,6 +3014,7 @@ impl RayPipeline {
             last_blas_rebuilt: false,
             last_tlas_updated: false,
             has_moving_caster: false,
+            has_sun_dynamic: false,
             pg_cells_initialized: false,
             light_tree_ready: false,
             rc_dummy_initialized: false,
@@ -3063,7 +3123,13 @@ impl RayPipeline {
     /// the M1 shadow pass; nearer pixels, moving-caster receivers and every other light keep
     /// exact shadow rays. `dec`/`hour` are the sun's declination and hour angle (radians); the
     /// scene's directional light must point along `-grid.sun_dir(dec, hour)` to use the bake.
-    /// Trade-off: moving casters do not shadow baked receivers.
+    ///
+    /// The draw items present (and not moving) at the next frame are taken to be the baked
+    /// geometry. Draw items added later, and baked ones once they move, become sun-dynamic
+    /// ([`super::INSTANCE_FLAG_SUN_DYNAMIC`]): they keep shadow rays as receivers and cast
+    /// shadows onto baked receivers through one extra shadow ray restricted to them (TLAS mask
+    /// [`super::TLAS_MASK_SUN_DYNAMIC`]). A baked caster that moves leaves its baked shadow
+    /// behind until the grid is re-baked. Works in M1 and in M2 (ReSTIR DI).
     pub fn set_static_sun_grid(
         &mut self,
         grid: super::sun_time_bake::StaticSunGrid,
@@ -3072,6 +3138,7 @@ impl RayPipeline {
         far_dist: f32,
     ) {
         self.static_sun.set(grid, dec, hour, far_dist);
+        self.sun_baked_keys = None;
     }
 
     /// Move the sun along its path (no re-bake).
@@ -3088,6 +3155,7 @@ impl RayPipeline {
     /// Drop the static-sun bake (back to shadow rays everywhere).
     pub fn clear_static_sun_grid(&mut self) {
         self.static_sun.clear();
+        self.sun_baked_keys = None;
     }
 
     pub fn clear_causal_matsynth_scene(&mut self) {
@@ -3237,6 +3305,12 @@ impl RayPipeline {
         let mut desired_instances: Vec<(u64, InstanceId)> =
             Vec::with_capacity(input.draw_items.len());
         let mut any_moving_caster = false;
+        let mut any_sun_dynamic = false;
+        let sun_active = self.static_sun.is_active();
+        let capture_sun_bake = sun_active && self.sun_baked_keys.is_none();
+        if capture_sun_bake {
+            self.sun_baked_keys = Some(std::collections::HashSet::new());
+        }
 
         for (idx, item) in input.draw_items.iter().enumerate() {
             if item.vertices.is_empty() || item.indices.len() < 3 {
@@ -3308,10 +3382,31 @@ impl RayPipeline {
                 }
             };
 
-            let mut flags = extra.instance_flags;
+            let mut flags = extra.instance_flags & !super::INSTANCE_FLAG_SUN_DYNAMIC;
             let moved_from_extra = extra
                 .prev_model_matrix
                 .is_some_and(|pm| pm != item.model_matrix);
+            let prev_l2w = self
+                .draw_instance_ids
+                .iter()
+                .find(|&&(k, _)| k == stable_key)
+                .and_then(|&(_, id)| self.contract.instance(id))
+                .map(|e| e.local_to_world);
+            if sun_active && (flags & INSTANCE_FLAG_LEANS) == 0 {
+                let moved = moved_from_extra
+                    || prev_l2w.is_some_and(|m| m != item.model_matrix)
+                    || (flags & GPU_INSTANCE_MOVING_CASTER) != 0;
+                let baked = self.sun_baked_keys.as_mut().expect("captured above");
+                if capture_sun_bake && !moved {
+                    baked.insert(stable_key);
+                } else if moved {
+                    baked.remove(&stable_key);
+                }
+                if !baked.contains(&stable_key) {
+                    flags |= super::INSTANCE_FLAG_SUN_DYNAMIC;
+                    any_sun_dynamic = true;
+                }
+            }
             let existing = self
                 .draw_instance_ids
                 .iter()
@@ -3567,6 +3662,7 @@ impl RayPipeline {
         }
         self.combustion_light_ids = new_comb_ids;
         self.has_moving_caster = any_moving_caster;
+        self.has_sun_dynamic = any_moving_caster || any_sun_dynamic;
 
         self.contract.versions()
     }
@@ -3966,7 +4062,8 @@ impl RayPipeline {
         // 4. Write per-frame uniforms
         let amb_c = input.config.scene.gi.ambient_color;
         let amb_e = input.config.scene.gi.ambient_energy;
-        let sun_bake_on = self.static_sun.is_active() && ray_cfg.enable_rt_shadows && !ray_cfg.enable_restir_di;
+        let sun_bake_on = self.static_sun.is_active()
+            && (ray_cfg.enable_rt_shadows || ray_cfg.enable_restir_di);
         let flags_mask = u32::from(ray_cfg.enable_rt_shadows)
             | (u32::from(ray_cfg.enable_restir_di) << 1)
             | (u32::from(ray_cfg.enable_rt_gi_bounce) << 2)
@@ -3975,7 +4072,8 @@ impl RayPipeline {
             | (u32::from(ray_cfg.enable_haar_nrc) << 5)
             | (u32::from(ray_cfg.enable_restir_pg) << 6)
             | (u32::from(!input.occluders.is_empty()) << 7)
-            | (u32::from(sun_bake_on) << 8);
+            | (u32::from(sun_bake_on) << 8)
+            | (u32::from(sun_bake_on && self.has_sun_dynamic) << 9);
 
         let pipe_u = RayPipelineUniforms {
             dims: [w, h, tw, th],
@@ -4395,6 +4493,9 @@ impl RayPipeline {
                 } else {
                     "bg_rh_m2_spat_b"
                 };
+                if sun_bake_on {
+                    self.static_sun.encode(&mut enc, &self.pool, tw, th);
+                }
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_m2_restir_di_pass"),
                     timestamp_writes: None,
@@ -5663,6 +5764,7 @@ impl RayPipeline {
                             "rh_lights",
                             "rh_raw_omm",
                             curr_r,
+                            "rh_denoiser_in",
                         ],
                         &[],
                         &[self.rq_tlas_gen],
@@ -5701,6 +5803,10 @@ impl RayPipeline {
                                     binding: 6,
                                     resource: v.buf(curr_r).as_entire_binding(),
                                 },
+                                wgpu::BindGroupEntry {
+                                    binding: 7,
+                                    resource: v.buf("rh_denoiser_in").as_entire_binding(),
+                                },
                             ],
                         })
                     });
@@ -5720,6 +5826,7 @@ impl RayPipeline {
                         "rh_cwbvh_tris",
                         "rh_cwbvh_omm",
                         curr_r,
+                        "rh_denoiser_in",
                     ],
                 );
             }

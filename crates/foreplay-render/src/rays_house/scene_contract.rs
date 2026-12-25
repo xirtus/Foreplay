@@ -27,7 +27,8 @@ use crate::sexos_gpu::{Aabb3, Cwbvh8, Cwbvh8Node, TlasBlasCache, TlasInstanceDes
 
 use super::{
     INSTANCE_FLAG_CUTOUT_OMM, INSTANCE_FLAG_GLASS_OR_WATER, INSTANCE_FLAG_LEANS,
-    INSTANCE_FLAG_MOVING_CASTER, INSTANCE_FLAG_NONE, RaysHouseLight,
+    INSTANCE_FLAG_MOVING_CASTER, INSTANCE_FLAG_NONE, INSTANCE_FLAG_SUN_DYNAMIC, RaysHouseLight,
+    TLAS_MASK_SUN_DYNAMIC, TLAS_MASK_SUN_STATIC,
 };
 
 /// Re-exported alias matching `rayengine` naming for wind-swaying foliage instances
@@ -1565,7 +1566,7 @@ impl GpuSceneContract {
             if slice.has_cutout_omm {
                 eff_flags |= INSTANCE_FLAG_CUTOUT_OMM;
             }
-            if eff_flags == INSTANCE_FLAG_NONE
+            if (eff_flags & !INSTANCE_FLAG_SUN_DYNAMIC) == INSTANCE_FLAG_NONE
                 && (snap.materials[material_slot as usize].pbr_params[3] > 0.0)
             {
                 eff_flags |= GPU_INSTANCE_GLASS_OR_WATER;
@@ -1603,7 +1604,13 @@ impl GpuSceneContract {
                 splat_or_prism_count: slice.splat_or_prism_count,
             });
             snap.instance_ids.push(inst_id);
-            snap.instance_cull_masks.push(inst.cull_mask);
+            let sun_dynamic =
+                eff_flags & (INSTANCE_FLAG_MOVING_CASTER | INSTANCE_FLAG_SUN_DYNAMIC) != 0;
+            snap.instance_cull_masks.push(if sun_dynamic {
+                inst.cull_mask & !TLAS_MASK_SUN_STATIC
+            } else {
+                inst.cull_mask & !TLAS_MASK_SUN_DYNAMIC
+            });
 
             if !mesh.triangles.is_empty() {
                 tlas_inputs.push((inst_slot, inst.mesh_id.0, inst.local_to_world));

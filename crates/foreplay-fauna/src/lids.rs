@@ -1078,12 +1078,12 @@ impl Plan {
             },
             // The big cats rest the upper lid on the iris. The outer corner lies
             // high; black rims, and a tear line down beside the nose.
-            (AnimalEye::Lion, _) => Slit {
-                up: 0.50,
+            (AnimalEye::Lion | AnimalEye::Lioness, _) => Slit {
+                up: if self.sight == AnimalEye::Lioness { 0.58 } else { 0.50 },
                 low: 0.66,
                 ends: [1.24, 1.02],
-                level: 0.74,
-                dark: [0.11, 0.40, 0.28],
+                level: 0.50,
+                dark: [if self.sight == AnimalEye::Lioness { 0.22 } else { 0.11 }, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
@@ -1098,7 +1098,7 @@ impl Plan {
                 up: 0.50,
                 low: 0.64,
                 ends: [1.36, 1.12],
-                level: 0.74,
+                level: 0.50,
                 dark: [0.20, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
@@ -1114,7 +1114,7 @@ impl Plan {
                 up: 0.29,
                 low: 0.52,
                 ends: [1.20, 1.04],
-                level: 0.74,
+                level: 0.58,
                 dark: [0.44, 0.58, 0.48],
                 dive: 0.34,
                 reach: 0.66,
@@ -1130,7 +1130,7 @@ impl Plan {
                 up: 0.31,
                 low: 0.52,
                 ends: [1.36, 1.12],
-                level: 0.74,
+                level: if self.sight == AnimalEye::Bobcat { 0.65 } else { 0.50 },
                 dark: [0.26, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
