@@ -210,15 +210,15 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         "face" => (vec3(-0.75, 0.35, 2.3), sight, 0.15 * (plan.head[0] / 0.09)),
         "top" => (vec3(0.0, 3.0, 0.05), mid, 0.52),
         "strike" => (vec3(-1.2, 0.3, 3.0), put(HEAD, Vec3::ZERO) * k, if plan.arms[0] > 1.0 { 1.5 } else { 1.0 }),
-        "hover" | "swim" | "cruise" | "dash" => (vec3(-0.6, 0.3, 3.0), put(MANTLE, vec3(0.0, 0.15, 0.0)) * k, if plan.arms[0] > 1.0 { 1.15 } else { 0.72 }),
-        "turn" => (vec3(-0.8, 2.4, 1.6), put(MANTLE, vec3(0.0, 0.15, 0.0)) * k, if plan.arms[0] > 1.0 { 1.15 } else { 0.72 }),
+        "hover" | "swim" | "cruise" | "dash" => (vec3(-0.6, 0.3, 3.0), put(MANTLE, vec3(0.0, 0.15, 0.0)) * k, if plan.arms[0] > 1.0 { 1.15 } else { dial("WIDE", 0.72) }),
+        "turn" => (vec3(-0.8, 2.4, 1.6), put(MANTLE, vec3(0.0, 0.15, 0.0)) * k, if plan.arms[0] > 1.0 { 1.15 } else { dial("WIDE", 0.72) }),
         "side" => (vec3(0.0, 0.15, 3.0), mid, 0.50),
         "arms" => (vec3(-2.4, 0.2, 1.2), put(HEAD, Vec3::ZERO) * k, 0.26),
         _ if plan.arms[0] > 1.0 => (vec3(-2.2, 0.45, 2.6), put(HEAD, Vec3::ZERO) * k, 1.0),
         _ => (vec3(-1.3, 0.75, 2.4), mid, 0.50),
     };
     // Looked at on its own body, not on the net: every cell keeps its edge.
-    let mood = dial("MOOD", 0.5);
+    let mood = living::mood();
     let living = living::skin(&grown.body.vertices, faces, plan.skin(), mood, 1.0, |i| {
         grown.dyed[i]
     });

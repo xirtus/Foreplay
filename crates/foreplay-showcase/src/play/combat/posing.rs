@@ -34,8 +34,8 @@ impl Default for EnemyMeshes {
             forearm: Arc::new(forearm),
             thigh: Arc::new(thigh),
             shin: Arc::new(shin),
-            rifle: Arc::new(meshes::rifle().0),
-            blade: Arc::new(meshes::blade()),
+            rifle: super::guns::made(super::weapons::WeaponKind::Rifle).world.clone(),
+            blade: super::guns::forged(foreplay_armory::Blade::Machete),
         }
     }
 }

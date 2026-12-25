@@ -29,6 +29,7 @@ foreplay-fps = { path = "../foreplay-fps" }
 foreplay-causeway = { path = "../foreplay-causeway" }
 foreplay-caves = { path = "../foreplay-caves" }
 foreplay-riviera = { path = "../foreplay-riviera" }
+foreplay-armory = { path = "../foreplay-armory" }
 foreplay-bouquet = { path = "../foreplay-bouquet" }
 foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-seaflora = { path = "../foreplay-seaflora" }
@@ -51,6 +52,12 @@ foreplay-tryst = { path = "../foreplay-tryst" }
 tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }
 iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
+
+[dev-dependencies]
+foreplay-powder = { path = "../foreplay-powder" }
+foreplay-snow = { path = "../foreplay-snow" }
+# Snow and ice for photographs.
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "43de6b6" }
 
 [lints]
 workspace = true
