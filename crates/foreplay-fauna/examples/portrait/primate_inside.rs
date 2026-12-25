@@ -19,7 +19,7 @@ const MEAT: Vec3 = vec3(0.25, 0.030, 0.022);
 const CORD: Vec3 = vec3(0.62, 0.55, 0.44);
 
 /// What the muscle of the nape stands for.
-const NAPE: [&str; 5] = ["descending part of", "splenius capitis", "semispinalis capitis", "longissimus capitis", "splenius cervicis"];
+const NAPE: [&str; 6] = ["rhomboid minor", "descending part of", "splenius capitis", "semispinalis capitis", "longissimus capitis", "splenius cervicis"];
 
 fn colour(t: Tissue) -> (Vec3, f32) {
     match t {
@@ -84,10 +84,12 @@ pub fn draw(out: &str, body: &Body, kind: &Kind, who: AnimalEye, what: &str, (w,
             t.iter().for_each(|&k| normal[k as usize] += x);
         }
         let (base, rough) = colour(tissue);
+        // Behind the shoulder flesh reaches the blade, no sheet of tendon.
+        let cord = if ["spinal part", "trapezius", "infraspinatus", "teres m", "latissimus", "rhomboid"].iter().any(|k| n.contains(k)) { 0.06 } else { 1.0 };
         let c = |k: u32| {
             let k = k as usize;
             let f = part.fibres.get(k).copied().unwrap_or_default();
-            Corner { p: at[k], n: normal[k].normalize_or(Vec3::Y), colour: if part.fibres.is_empty() { base } else { base.lerp(CORD, f.tendon) }, uv: if part.fibres.is_empty() { vec2(-1.0, rough) } else { vec2(1.0 + (f.grain[0] + 0.6 * f.grain[1]) * 1800.0 * 0.5, rough) } }
+            Corner { p: at[k], n: normal[k].normalize_or(Vec3::Y), colour: if part.fibres.is_empty() { base } else { base.lerp(CORD, f.tendon * cord) }, uv: if part.fibres.is_empty() { vec2(-1.0, rough) } else { vec2(1.0 + (f.grain[0] + 0.6 * f.grain[1]) * 1800.0 * 0.5, rough) } }
         };
         tris.extend(part.triangles.iter().map(|t| Tri { c: t.map(c), kind: TISSUE }));
     }

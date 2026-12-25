@@ -271,6 +271,17 @@ fn list(plant: LandPlant) -> Vec<Knob> {
                     part(D::Wind, "Windswept"),
                     part(D::Crooked, "Gnarled"),
                 ],
+                P::CoconutPalm => vec![
+                    height(12.0),
+                    hint(times(D::Fullness, "Leaves", [0.2, 1.6]), "how many leaves the crown has"),
+                    hint(times(D::Spread, "Crown width", [0.5, 1.5]), "how long its leaves are"),
+                    times(D::LeafSize, "Leaflet size", [0.4, 2.0]),
+                    times(D::Trunk, "Trunk thickness", [0.4, 2.5]),
+                    droop,
+                    leaning,
+                    part(D::Wind, "Windswept"),
+                    hint(part(D::Crooked, "Crooked"), "from straight to wavy"),
+                ],
                 P::Bamboo => vec![
                     knob(D::Height, "Height", "m", [2.0, 11.0, 24.0]),
                     count("Canes", [1.0, 5.0, 16.0]),
@@ -629,6 +640,19 @@ impl Style {
             Some(sp) => tree::grow(self, sp, seed, lod),
             None => small::grow(self, seed, lod),
         };
+        self.colour(&mut mesh);
+        mesh
+    }
+
+    /// Grows one tree with room for about `leaf_vertices` vertices of leaves, for a game that has
+    /// its own steps of detail. Fewer leaves are larger ones, so that the crown stays as full.
+    /// Plants without a recipe as a tree grow as [`Self::grow`] does.
+    #[must_use]
+    pub fn grow_within(&self, seed: u64, lod: LandLod, leaf_vertices: usize) -> LandMesh {
+        let Some(sp) = self.plant.species() else {
+            return self.grow(seed, lod);
+        };
+        let mut mesh = tree::grow_within(self, sp, seed, lod, leaf_vertices);
         self.colour(&mut mesh);
         mesh
     }

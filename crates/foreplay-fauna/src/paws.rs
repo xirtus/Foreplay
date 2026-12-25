@@ -2,7 +2,7 @@
 //! [`Plan`], and toes, claws and whiskers.
 
 use crate::coat::{Skin, smooth};
-use crate::flesh::{Body, Vertex, lie};
+use crate::flesh::{Body, FOLD, Vertex, field, lie};
 use crate::muscle::surface;
 use crate::plan::{Flesh, Gait, Limb, Plan, bone, dice, mirror};
 use crate::wild_coat::Wild;
@@ -109,6 +109,10 @@ pub(crate) struct Sheet {
     pub flesh: &'static [Row],
     /// More of it, where the head is drawn on a skull.
     pub head: Vec<Row>,
+    /// A head solved as one skin, and what is cut into it in place of the
+    /// nostrils and lips below.
+    pub mask: Option<Flesh>,
+    pub cuts: Vec<Row>,
     pub mouth: [f32; 3],
     /// The left nostril and its radius.
     pub nostril: ([f32; 3], f32),
@@ -177,7 +181,7 @@ impl Plan {
         );
         legs[2].sole = s.sole;
         legs[3].sole = s.sole;
-        let mut flesh = Vec::new();
+        let mut flesh: Vec<Flesh> = s.mask.into_iter().collect();
         for &(on, a, b, ra, rb, wide, soft) in s.flesh.iter().chain(&s.head) {
             for side in 0..if matches!(on, On::Mid(_)) { 1 } else { 2 } {
                 let limb = |first: usize, k: usize| {
@@ -216,7 +220,12 @@ impl Plan {
             AnimalEye::Hare | AnimalEye::Squirrel => 0.50,
             _ => 0.55,
         };
-        let eye = surface(&skull, v(s.eye), gaze) - gaze * deep * s.eye_radius;
+        // Measured on photographs with the rest of a face, it stays there.
+        let eye = if s.mask.is_some() {
+            v(s.eye)
+        } else {
+            surface(&skull, v(s.eye), gaze) - gaze * deep * s.eye_radius
+        };
         let mut hollows = Vec::new();
         let mut carve = |a: Vec3, b: Vec3, r: f32, soft: f32| {
             hollows.push(Flesh {
@@ -285,7 +294,86 @@ impl Plan {
                 1.0
             };
             let fine = if s.dog.is_some() { 0.55 } else { 1.0 };
+            // Under hanging lips its corner does not show.
+            if out > 0.18 && s.dog.is_some_and(|look| look.folds.is_some()) {
+                continue;
+            }
             carve(w[0], w[1], deep * thin * fine, deep);
+        }
+        if !s.cuts.is_empty() {
+            hollows.clear();
+        }
+        for &(on, a, b, ra, rb, wide, soft) in &s.cuts {
+            for side in 0..if matches!(on, On::Mid(_)) { 1 } else { 2 } {
+                let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
+                hollows.push(Flesh {
+                    bone: bone::HEAD,
+                    a: at(a),
+                    b: at(b),
+                    ra,
+                    rb,
+                    wide,
+                    soft,
+                });
+            }
+        }
+        // The creases of a wrinkled face, seen from inside the skull.
+        if let Some(look) = &s.dog {
+            let set = |p: Vec3| v(look.skull.at([p.x, p.z, p.y]));
+            let inside = look.inside();
+            let big = look.skull.big;
+            for (deep, line) in look.creases() {
+                let end = line.len() - 1;
+                let bed: Vec<(Vec3, Vec3, f32)> = (0..=end * 6)
+                    .map(|i| {
+                        // Bent smoothly through its points, and running out
+                        // to nothing.
+                        let (k, t) = ((i / 6).min(end - 1), i as f32 / 6.0);
+                        let t = t - k as f32;
+                        let [a, b, c, d] =
+                            [k.max(1) - 1, k, k + 1, (k + 2).min(end)].map(|k| line[k]);
+                        let p = b
+                            + ((c - a) + ((a * 2.0 - b * 5.0 + c * 4.0 - d) + (b * 3.0 - a - c * 3.0 + d) * t) * t)
+                                * (0.5 * t);
+                        let left = (end * 6 - i) as f32 / 6.0;
+                        let from = if line[0].x == 0.0 { 1.0 } else { smooth(-0.3, 1.0, i as f32 / 6.0) };
+                        let deep = deep * big * smooth(-0.3, 1.6, left) * from;
+                        let out = (set(p) - set(inside)).normalize();
+                        // Met from outside, as the throat within is hollow.
+                        let mut on = set(p) + out * 0.05;
+                        for _ in 0..80 {
+                            let d = field(&skull, on);
+                            if d < 0.0005 {
+                                break;
+                            }
+                            on -= out * (0.7 * d).max(0.0005);
+                        }
+                        (on, out, deep)
+                    })
+                    .collect();
+                // A furrow with rounded edges, and the slit at its bottom.
+                for (up, r, soft) in [(0.30, 0.75, 0.45), (-0.42, 0.40, 0.25)] {
+                    if up < 0.0 && deep < 5.0 {
+                        continue;
+                    }
+                    for w in bed.windows(2) {
+                        let [(a, ra), (b, rb)] =
+                            [w[0], w[1]].map(|(on, out, deep)| (on + out * up * deep, r * deep));
+                        let sides = if a.x + b.x == 0.0 { 1 } else { 2 };
+                        for (a, b) in [(a, b), (mirror(a), mirror(b))].into_iter().take(sides) {
+                            hollows.push(Flesh {
+                                bone: bone::HEAD,
+                                a,
+                                b,
+                                ra,
+                                rb,
+                                wide: FOLD,
+                                soft: soft * ra.min(rb) / r,
+                            });
+                        }
+                    }
+                }
+            }
         }
         let mut plan = Self {
             name: s.name,
@@ -461,6 +549,7 @@ impl Plan {
             AnimalEye::Squirrel => (36, 0.0012),
             AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
+            _ if self.masked().is_some() => (44, 0.001_5 / self.skin.size),
             _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),
             _ => (36, 0.0045),
         };
@@ -479,7 +568,11 @@ impl Plan {
             };
             let from = root + vec3(0.0, row * 0.05, -col * 0.13) * long * wide;
             let from = vec3(0.0, from.y, from.z);
-            let from = surface(&self.on(bone::HEAD), from, Vec3::X * s);
+            let from = if self.masked().is_some() {
+                self.dot(s, (i / 2 % 4) as f32 - 1.0, (i / 8) as f32 / 4.0)
+            } else {
+                surface(&self.on(bone::HEAD), from, Vec3::X * s)
+            };
             let far = long * (0.45 + 0.55 * col) * (0.8 + 0.3 * own(0));
             let way = vec3(
                 s * (0.9 + 0.2 * own(1)),
@@ -487,12 +580,18 @@ impl Plan {
                 0.30 - 0.75 * col,
             )
             .normalize();
+            // A lion's are swept back.
+            let way = if self.masked().is_some() {
+                vec3(s * 0.85, 0.42 * own(2) - 0.18 - 0.05 * row, -0.55 * col - 0.5 * own(1)).normalize()
+            } else {
+                way
+            };
             // A cat's droop, each in its own way.
             let (way, far, sag) = if self.sight.is_cat() {
                 (
                     (way - Vec3::Y * (0.10 + 0.30 * own(3))).normalize(),
                     far * (0.55 + 0.5 * own(3)),
-                    0.30,
+                    if self.masked().is_some() { 0.16 } else { 0.30 },
                 )
             } else {
                 (way, far, 0.16)

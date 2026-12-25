@@ -98,6 +98,10 @@ pub mod mat {
     /// Hair of people (`foreplay_persona::finished`), strips that each stand for a few hairs.
     /// uv, aux = which way it runs, below length 0.7 if it casts no shadow.
     pub const HAIR: u32 = 37;
+    /// A real leaf of a grown plant (`trees.rs`), its own outline, seen from both sides.
+    /// colour = leaf with the shade inside the crown; uv = across -1..1, stalk to tip 0..1;
+    /// aux = light it lets through 0..1, +2 when it is silvery beneath.
+    pub const LEAF: u32 = 38;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the
@@ -382,6 +386,9 @@ pub struct InstancedSet {
     pub instances: Vec<Instance>,
     /// Draw in the shadow pass.
     pub casts_shadow: bool,
+    /// Lighter meshes of the same thing, each from so many metres on, nearest first.
+    /// `mesh` is drawn before the first of them.
+    pub far: Vec<(f32, Mesh)>,
 }
 
 /// What every content module returns: merged static meshes + instanced sets.
