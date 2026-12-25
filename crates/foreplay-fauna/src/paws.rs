@@ -167,7 +167,11 @@ impl Plan {
         let lip: Vec<Vec3> = (-14..=14)
             .map(|i| {
                 let a = i as f32 / 14.0;
-                let from = front.lerp(corner, a.abs().powf(1.6));
+                let mut from = front.lerp(corner, a.abs().powf(1.6));
+                if s.sight == AnimalEye::Wolf {
+                    // Turned up at the corners.
+                    from.y += 0.0065 * smooth(0.72, 1.0, a.abs());
+                }
                 let round = (a * 5.0).clamp(-1.5, 1.5);
                 surface(&skull, from, Vec3::X * round.sin() + ahead * round.cos())
             })
@@ -175,7 +179,7 @@ impl Plan {
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             let thin = if s.sight == AnimalEye::Wolf {
-                1.0 - 0.72 * smooth(0.55, 1.0, out)
+                1.0 - 0.72 * smooth(0.70, 1.0, out)
             } else {
                 1.0
             };

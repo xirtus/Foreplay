@@ -9,8 +9,8 @@
 //! `cargo run --release -p foreplay-persona --example people_faces -- OUT.png [SEED]`
 
 use foreplay_people::{Expression, Motion, Person, PersonRecipe};
-use foreplay_persona::people_bridge::{people_face, people_hair, persona_person, shapely_person};
-use foreplay_persona::scalp_hair::{brow_colour, scalp_weight, shade_hair};
+use foreplay_persona::people_bridge::{people_face, people_hair, people_scalp, persona_person, shapely_person};
+use foreplay_persona::scalp_hair::{brow_colour, shade_hair};
 use bevy_math::Vec3;
 use foreplay_people::Region;
 use foreplay_persona::face_space::IrisColour;
@@ -290,14 +290,11 @@ fn main() {
                 // Under real hair the scalp shows skin, darkened by the hair roots.
                 // Only the real scalp (Persona's hairline) is tinted; ears, face
                 // and neck that the painted cap covered go back to skin.
-                let sk = p.skin_albedo();
+                let (sk, scalp) = (p.skin_albedo(), people_scalp(&p));
                 let base = &foreplay_people::basis::Basis::builtin().base;
                 for ((c, r), b) in cols.iter_mut().zip(p.regions()).zip(base) {
                     if *r == Region::Hair {
-                        let w = 0.5 * scalp_weight(Vec3::from(*b) * 100.0);
-                        for k in 0..3 {
-                            c[k] = sk[k] * (1.0 - w) + p.outfit.hair_color[k] * w;
-                        }
+                        *c = scalp.over(Vec3::from(*b) * 100.0, Vec3::from(sk)).to_array();
                     }
                 }
             }
