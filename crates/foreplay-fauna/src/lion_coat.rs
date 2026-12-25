@@ -138,7 +138,7 @@ pub(crate) fn droop(who: Cat, x: f32) -> f32 {
     let (lift, most) = match who {
         Cat::Tiger => (12.0, 19.0),
         Cat::Puma => (7.0, 5.0),
-        Cat::Bobcat => (4.0, 3.5),
+        Cat::Bobcat | Cat::Lynx => (4.0, 3.5),
         Cat::Lioness => (13.0, 5.5),
         Cat::Leopard => (7.5, 15.0),
         Cat::Lion => (9.0, 6.0),
@@ -162,7 +162,7 @@ pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] 
     let deep = near(at + Vec3::Y * 6.0, &line).min(near(at + Vec3::Y * 11.0, &line) + 1.0);
     let far = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(out, out + 6.0, m.x);
     let aside = smooth(10.0, 32.0, m.x);
-    let lips = smooth(5.2, 3.0, if who == Cat::Bobcat { 1.5 } else { 0.0 } + far + (0.5 + 1.3 * aside) * w + 0.05 * (m.x - 14.0).max(0.0)) * (1.0 - if who == Cat::Bobcat { 0.0 } else { 0.45 } * smooth(20.0, 46.0, m.x));
+    let lips = smooth(5.2, 3.0, if matches!(who, Cat::Bobcat | Cat::Lynx) { 1.5 } else { 0.0 } + far + (0.5 + 1.3 * aside) * w + 0.05 * (m.x - 14.0).max(0.0)) * (1.0 - if matches!(who, Cat::Bobcat | Cat::Lynx) { 0.0 } else { 0.45 } * smooth(20.0, 46.0, m.x));
     let below = -5.0 - at.z;
     // How deep it is in the middle, and how far out it runs.
     let (deep, wide) = match who {
@@ -181,7 +181,7 @@ pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] 
     // A mountain lion's and a bobcat's hardly show.
     let shy = match who {
         Cat::Puma => 0.8,
-        Cat::Bobcat => 0.65,
+        Cat::Bobcat | Cat::Lynx => 0.65,
         Cat::Lioness => 0.35,
         _ => 0.0,
     };
@@ -438,6 +438,7 @@ impl Skin {
         let m = crate::mask::as_lion(crate::mask::of(who), m);
         let mane = match who {
             Cat::Lion => smooth(0.90, 1.12, edge(m)),
+            Cat::Lynx => 0.85 * smooth(0.98, 1.16, edge(m)) * smooth(150.0, 90.0, m.z),
             Cat::Bobcat => 0.3 * smooth(0.92, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
             Cat::Tiger | Cat::Puma => 0.35 * smooth(0.95, 1.12, edge(m)) * smooth(150.0, 110.0, m.z),
             _ => 0.0,
@@ -468,6 +469,7 @@ mod tests {
             Plan::leopard(3),
             Plan::puma(3),
             Plan::bobcat(3),
+            Plan::lynx(3),
         ] {
             let who = plan.masked().unwrap();
             let size = plan.skin.size;

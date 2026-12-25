@@ -88,6 +88,7 @@ mod tiger_coat;
 mod lids;
 mod lion_coat;
 mod lynx;
+mod lynx_coat;
 pub mod macaw;
 pub mod manatee;
 pub mod manatee_life;

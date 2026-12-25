@@ -1,6 +1,8 @@
-//! The lynx: sixty-five centimetres at the shoulder and higher behind, with
+//! The lynx: fifty-two centimetres at the shoulder and higher behind, with
 //! feet like snowshoes, ear tufts, a ruff and hardly any tail.
 
+use crate::cat_coat::Cat;
+use crate::cats::{LYNX, Worn};
 use crate::paws::{On, Paw, Row, Sheet, Skull};
 use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
@@ -23,9 +25,9 @@ const FLESH: &[Row] = &[
     (Mid(PELVIS), [0.0, 0.464, -0.234], [0.0, 0.469, -0.263], 0.095, 0.080, 0.90, 0.020),
     (Mid(PELVIS), [0.0, 0.469, -0.263], [0.0, 0.470, -0.279], 0.080, 0.068, 0.94, 0.020),
     // The neck, as thick as the chest is deep, runs into the ruff.
-    (Mid(CHEST), [0.0, 0.458, 0.201], [0.0, 0.500, 0.250], 0.107, 0.097, 0.72, 0.030),
-    (Mid(NECK), [0.0, 0.500, 0.250], [0.0, 0.569, 0.276], 0.097, 0.086, 0.76, 0.030),
-    (Mid(NAPE), [0.0, 0.569, 0.276], [0.0, 0.647, 0.309], 0.086, 0.070, 0.84, 0.030),
+    (Mid(CHEST), [0.0, 0.458, 0.201], [0.0, 0.497, 0.251], 0.107, 0.097, 0.72, 0.030),
+    (Mid(NECK), [0.0, 0.497, 0.251], [0.0, 0.549, 0.295], 0.097, 0.086, 0.76, 0.030),
+    (Mid(NAPE), [0.0, 0.549, 0.295], [0.0, 0.602, 0.358], 0.086, 0.070, 0.84, 0.030),
     // Shoulder blade, upper arm and forearm.
     (Fore(0), [0.040, 0.536, 0.149], [0.060, 0.416, 0.231], 0.038, 0.042, 0.62, 0.060),
     (Fore(1), [0.058, 0.416, 0.231], [0.060, 0.322, 0.169], 0.042, 0.042, 0.64, 0.060),
@@ -34,78 +36,61 @@ const FLESH: &[Row] = &[
     (Fore(2), [0.060, 0.198, 0.186], [0.057, 0.101, 0.186], 0.033, 0.026, 0.96, 0.004),
     (Fore(3), [0.057, 0.101, 0.186], [0.056, 0.039, 0.194], 0.026, 0.026, 1.04, 0.004),
     // Thigh, shin and the long foot.
-    (Hind(1), [0.050, 0.471, -0.237], [0.068, 0.367, -0.189], 0.065, 0.047, 0.72, 0.070),
+    (Hind(1), [0.048, 0.450, -0.273], [0.062, 0.367, -0.189], 0.052, 0.047, 0.68, 0.060),
     (Hind(1), [0.050, 0.445, -0.279], [0.066, 0.319, -0.244], 0.055, 0.039, 0.74, 0.050),
-    (Hind(2), [0.070, 0.348, -0.172], [0.067, 0.260, -0.231], 0.038, 0.034, 0.80, 0.040),
-    (Hind(2), [0.067, 0.260, -0.231], [0.062, 0.189, -0.304], 0.035, 0.026, 0.88, 0.006),
+    (Hind(2), [0.063, 0.348, -0.172], [0.064, 0.260, -0.231], 0.036, 0.034, 0.76, 0.040),
+    (Hind(2), [0.064, 0.260, -0.231], [0.060, 0.189, -0.304], 0.035, 0.026, 0.86, 0.006),
     (Hind(3), [0.062, 0.182, -0.305], [0.060, 0.042, -0.279], 0.027, 0.025, 1.02, 0.006),
     // A stub of a tail.
     (Mid(TAIL), [0.0, 0.484, -0.326], [0.0, 0.419, -0.348], 0.023, 0.019, 1.00, 0.020),
 ];
 
-/// The head on the skull of a male Canada lynx: 118 mm long at the base, 92 mm
-/// across the cheekbones, 29 mm between the orbits, 58 mm across the brain case
-/// and 35 mm across the canines (means at zenodo.org/record/4616782).
+/// The skin under the ruff, in the face's millimetres: wide behind the cheeks,
+/// and drawn down to a point on either side of the throat.
 #[rustfmt::skip]
-pub(crate) const SKULL: Skull = Skull {
-    big: 0.00122,
-    tip: [8.0, 21.0],
-    nose: [0.637, 0.445],
-    lean: 0.48,
-    rows: &[
-    // A high round brain case and a forehead that falls evenly to the nose.
-    (Mid(HEAD), [0.0, -100.0, 34.0], [0.0, -66.0, 36.0], 26.0, 25.0, 1.15, 14.0),
-    (Mid(HEAD), [0.0, -66.0, 42.0], [0.0, -44.0, 37.0], 17.0, 14.0, 1.35, 14.0),
-    (Side(HEAD), [14.0, -38.0, 41.0], [26.0, -52.0, 43.0], 6.0, 7.0, 1.0, 10.0),
-    // The short bridge and the square muzzle.
-    (Mid(HEAD), [0.0, -36.0, 32.0], [0.0, -6.0, 17.5], 11.0, 8.5, 1.60, 8.0),
-    (Mid(HEAD), [0.0, -36.0, 14.0], [0.0, -10.0, 10.0], 17.0, 12.5, 1.30, 8.0),
-    // The pads that the whiskers grow from.
-    (Side(HEAD), [8.5, 0.0, 5.0], [18.0, -18.0, 4.0], 11.5, 13.5, 1.0, 6.0),
-    (Side(HEAD), [16.0, -20.0, 6.0], [24.0, -40.0, 10.0], 11.0, 11.5, 1.0, 7.0),
-    // A firm chin and the lower jaw.
-    (Mid(HEAD), [0.0, -5.0, -11.0], [0.0, -32.0, -13.0], 9.5, 12.0, 1.45, 3.0),
-    (Side(HEAD), [12.0, -30.0, -9.0], [27.0, -66.0, -4.0], 10.0, 13.0, 1.0, 14.0),
-    // Wide cheekbones and the jaw muscle.
-    (Side(HEAD), [26.0, -32.0, 24.0], [39.0, -54.0, 28.0], 8.0, 9.0, 1.0, 12.0),
-    (Side(HEAD), [39.0, -54.0, 28.0], [36.0, -78.0, 32.0], 9.0, 10.0, 1.0, 12.0),
-    (Side(HEAD), [32.0, -66.0, 16.0], [25.0, -46.0, 4.0], 17.0, 14.0, 0.95, 14.0),
-    // The fur that makes the face as broad as it looks: 125 mm at the eyes,
-    // two and three quarter times as far as from eye to eye, and the ruff
-    // that hangs from the jaw (from photographs).
-    (Mid(HEAD), [0.0, -92.0, 49.0], [0.0, -66.0, 47.0], 22.0, 20.0, 1.50, 16.0),
-    (Side(HEAD), [33.0, -70.0, 43.0], [41.0, -94.0, 41.0], 17.0, 22.0, 1.0, 16.0),
-    (Side(HEAD), [39.0, -57.0, 17.0], [48.0, -82.0, 12.0], 15.0, 24.0, 1.0, 16.0),
-    (Side(HEAD), [31.0, -56.0, -8.0], [40.0, -80.0, -24.0], 13.0, 21.0, 1.0, 16.0),
-    (Mid(HEAD), [0.0, -40.0, -13.0], [0.0, -76.0, -20.0], 13.0, 26.0, 1.30, 12.0),
-    // The nose.
-    (Mid(HEAD), [0.0, -4.0, 18.5], [0.0, 3.0, 15.5], 7.6, 6.0, 1.65, 5.0),
-    ],
-};
+const RUFF: &[Row] = &[
+    (Side(HEAD), [42.0, -100.0, 72.0], [50.0, -94.0, 44.0], 17.0, 20.0, 1.0, 16.0),
+    (Side(HEAD), [50.0, -94.0, 44.0], [53.0, -88.0, 6.0], 20.0, 21.0, 1.0, 14.0),
+    (Side(HEAD), [53.0, -88.0, 6.0], [49.0, -78.0, -34.0], 21.0, 14.0, 1.0, 12.0),
+    (Side(HEAD), [49.0, -78.0, -34.0], [45.0, -73.0, -62.0], 14.0, 5.0, 1.0, 10.0),
+];
+
+/// Its head on the body as that is drawn, how far the nose points down, and
+/// where the tip of the nose is carried, up and ahead.
+const BIG: f32 = 1.30;
+const LEAN: f32 = 0.26;
+const NOSE: [f32; 2] = [0.547, 0.483];
 
 impl Plan {
     /// A lynx, spotted red brown in summer light.
     pub fn lynx(seed: u64) -> Self {
+        // Its face is solved in its own millimetres; the body is drawn larger.
+        let skull = Skull {
+            rows: &[],
+            big: 0.001 * BIG,
+            tip: [LYNX.tip[1], LYNX.tip[2]],
+            nose: NOSE,
+            lean: LEAN,
+        };
+        let head = Worn::new(Cat::Lynx, &skull, BIG);
+        let back = skull.at(Self::poll(&LYNX));
         Self::pawed(
             seed,
             Sheet {
                 name: "lynx",
-                coat: Wild::Lynx,
+                coat: Wild::Cat(Cat::Lynx),
                 sight: AnimalEye::Lynx,
                 spine: [
                     [0.0, 0.539, -0.240],
                     [0.0, 0.536, -0.006],
                     [0.0, 0.484, 0.208],
-                    [0.0, 0.569, 0.273],
-                    [0.0, 0.660, 0.305],
-                    [0.0, 0.637, 0.445],
+                    [0.0, 0.550, 0.292],
+                    back,
+                    skull.at(LYNX.tip),
                 ],
                 rump: [0.0, 0.487, -0.326],
-                ear: [
-                    SKULL.at([39.0, -86.0, 62.0]),
-                    SKULL.at([54.0, -89.0, 113.0]),
-                ],
-                ear_cup: [0.38, 2.40],
+                ear: head.ear,
+                ear_cup: LYNX.cup,
                 tail: [[0.0, 0.484, -0.326], [0.0, 0.406, -0.351]],
                 fore: [
                     [0.036, 0.562, 0.140],
@@ -117,7 +102,7 @@ impl Plan {
                 ],
                 hind: [
                     [0.048, 0.497, -0.279],
-                    [0.074, 0.361, -0.136],
+                    [0.066, 0.361, -0.136],
                     [0.062, 0.182, -0.315],
                     [0.060, 0.028, -0.276],
                     [0.060, 0.0, -0.195],
@@ -138,22 +123,19 @@ impl Plan {
                     },
                 ],
                 flesh: FLESH,
-                head: SKULL.head(),
-                mask: None,
-                cuts: Vec::new(),
-                mouth: SKULL.at([0.0, -6.0, -4.0]),
-                nostril: (SKULL.at([4.4, 6.5, 13.0]), 0.0024),
-                lips: (
-                    [SKULL.at([0.0, -10.0, -3.5]), SKULL.at([0.0, -28.0, -7.0])],
-                    0.0011,
-                ),
-                eye: SKULL.at([23.0, -42.5, 32.0]),
-                eye_radius: 0.0112,
+                head: head.nose.into_iter().chain(skull.place(RUFF)).collect(),
+                mask: Some(head.mask),
+                cuts: head.cuts,
+                mouth: skull.at([0.0, LYNX.lip[1] - 14.0, LYNX.lip[2] - 6.0]),
+                nostril: head.nostril,
+                lips: head.lips,
+                eye: head.eye,
+                eye_radius: LYNX.ball * skull.big,
                 gaze: [0.40, 0.04, 0.92],
-                mass: 11.0,
+                mass: 16.0,
                 lean: 0.20,
                 ribs: 13,
-                whiskers: (SKULL.at([0.0, -14.0, 8.0]), 0.095),
+                whiskers: head.whiskers,
                 easy: [0.12, 0.06, -0.10],
                 graze: [1.30, 0.70, -1.00],
                 bow: 4.2,
@@ -203,7 +185,7 @@ impl Plan {
                         tip: 1.0,
                     },
                 ],
-                size: 1.0,
+                size: 0.88,
                 dog: None,
             },
         )
