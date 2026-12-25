@@ -26,6 +26,35 @@ pub enum Croc {
 
 type Line = [[f32; 2]];
 
+/// The edge of an alligator's lids, traced on a photograph: ahead and up from the
+/// middle of the ball. High behind the middle, both corners low.
+#[rustfmt::skip]
+const ALLIGATOR_LIDS: [[f32; 2]; 40] = [
+    [0.0366, -0.0074], [0.0340, -0.0051], [0.0297, -0.0025], [0.0256, 0.0008], [0.0215, 0.0043],
+    [0.0179, 0.0075], [0.0146, 0.0105], [0.0112, 0.0129], [0.0077, 0.0149], [0.0037, 0.0160],
+    [-0.0006, 0.0165], [-0.0047, 0.0164], [-0.0088, 0.0155], [-0.0130, 0.0139], [-0.0171, 0.0118],
+    [-0.0205, 0.0097], [-0.0239, 0.0072], [-0.0278, 0.0040], [-0.0315, 0.0006], [-0.0351, -0.0034],
+    [-0.0370, -0.0069], [-0.0347, -0.0086], [-0.0308, -0.0096], [-0.0274, -0.0106], [-0.0239, -0.0116],
+    [-0.0205, -0.0130], [-0.0171, -0.0146], [-0.0137, -0.0159], [-0.0102, -0.0169], [-0.0061, -0.0174],
+    [-0.0019, -0.0176], [0.0022, -0.0176], [0.0063, -0.0173], [0.0105, -0.0167], [0.0146, -0.0160],
+    [0.0187, -0.0152], [0.0228, -0.0142], [0.0271, -0.0127], [0.0311, -0.0110], [0.0348, -0.0093],
+];
+
+/// The edge of a crocodile's lids, traced in the same way: flat above, with a long
+/// corner that dips ahead.
+#[rustfmt::skip]
+const CROCODILE_LIDS: [[f32; 2]; 45] = [
+    [0.0457, -0.0120], [0.0444, -0.0092], [0.0406, -0.0055], [0.0370, -0.0022], [0.0348, 0.0001],
+    [0.0329, 0.0020], [0.0306, 0.0036], [0.0280, 0.0050], [0.0249, 0.0060], [0.0212, 0.0068],
+    [0.0164, 0.0074], [0.0109, 0.0078], [0.0054, 0.0081], [-0.0001, 0.0083], [-0.0056, 0.0085],
+    [-0.0104, 0.0085], [-0.0142, 0.0084], [-0.0173, 0.0081], [-0.0199, 0.0074], [-0.0219, 0.0064],
+    [-0.0235, 0.0050], [-0.0250, 0.0036], [-0.0268, 0.0022], [-0.0286, 0.0007], [-0.0294, -0.0008],
+    [-0.0286, -0.0023], [-0.0268, -0.0038], [-0.0250, -0.0054], [-0.0235, -0.0071], [-0.0219, -0.0088],
+    [-0.0199, -0.0106], [-0.0172, -0.0124], [-0.0140, -0.0142], [-0.0104, -0.0156], [-0.0066, -0.0167],
+    [-0.0024, -0.0174], [0.0022, -0.0177], [0.0074, -0.0173], [0.0129, -0.0165], [0.0180, -0.0156],
+    [0.0224, -0.0149], [0.0264, -0.0142], [0.0306, -0.0136], [0.0364, -0.0133], [0.0423, -0.0131],
+];
+
 /// The outlines of a head, over the way back from the tip of its snout.
 pub(crate) struct Form {
     /// Half its width.
@@ -308,11 +337,13 @@ const CHEEK: &Line = &[
 
 /// The edge of the flap over an alligator's ear.
 const FLAP: &Line = &[
-    [0.74, 0.088],
-    [0.78, 0.070],
-    [0.84, 0.052],
-    [0.90, 0.044],
-    [0.95, 0.060],
+    [0.74, 0.108],
+    [0.78, 0.090],
+    [0.84, 0.072],
+    [0.87, 0.065],
+    [0.90, 0.062],
+    [0.925, 0.065],
+    [0.95, 0.074],
 ];
 
 /// Where a crocodile's jaw ends behind, from its throat up.
@@ -586,11 +617,16 @@ impl Croc {
         // The brows stand up over the eyes, a dip lies between them.
         let e = m - f.eye;
         let brow = if croc {
-            egg(e - vec3(-0.022, 0.008, 0.036), vec3(0.046, 0.038, 0.108))
+            // Steep in front, highest there, and lower over the eye itself.
+            join(
+                egg(e - vec3(-0.022, 0.004, 0.020), vec3(0.046, 0.034, 0.090)),
+                egg(e - vec3(-0.024, 0.006, 0.070), vec3(0.042, 0.039, 0.052)),
+                0.045,
+            )
         } else {
             egg(e - vec3(-0.022, 0.012, 0.026), vec3(0.044, 0.026, 0.086))
         };
-        d = join(d, brow, if croc { 0.045 } else { 0.055 });
+        d = join(d, brow, if croc { 0.024 } else { 0.055 });
         if croc {
             // The lids end ahead in a knob of bone.
             d = join(
@@ -642,7 +678,7 @@ impl Croc {
             let sill = (-((over + 0.0125) / 0.0060).powi(2)).exp() * smooth(0.87, 0.82, s);
             d + on
                 * (0.0135 * (-(over / 0.0062).powi(2)).exp() * (1.0 + 0.5 * smooth(0.88, 0.78, s))
-                    - 0.0070 * cap
+                    - 0.0045 * cap
                     - 0.0035 * sill)
         };
         // The lips do not quite meet.
@@ -689,61 +725,53 @@ impl Croc {
     /// How far outside the opening between the lids a place is.
     #[must_use]
     pub fn slit(self, e: Vec3) -> f32 {
-        // An almond: long, with a corner ahead that dips and one behind.
-        // An alligator's opens far beyond the ball at both ends, and dips ahead.
-        let long = if self == Self::Alligator {
-            if e.x > 0.0010 { 0.0480 } else { 0.0370 }
-        } else {
-            0.0350
+        let p = vec2(e.x, e.y);
+        // Far from the eye only that it is far matters.
+        if p.length() > 0.095 {
+            return p.length() - 0.050;
+        }
+        let edge: &[[f32; 2]] = match self {
+            Self::Crocodile => &CROCODILE_LIDS,
+            Self::Alligator => &ALLIGATOR_LIDS,
         };
-        let dip = if self == Self::Alligator { -0.17 } else { 0.07 };
-        let p = vec2(e.x - 0.0010, e.y - dip * e.x);
-        // A crocodile looks out from under a lowered lid.
-        let above = if self == Self::Crocodile {
-            0.0100
-        } else {
-            0.0126
-        };
-        let below = if self == Self::Crocodile {
-            0.0140
-        } else {
-            0.0142
-        };
-        let tall = if p.y > 0.0 { above } else { below };
-        let t = p.x / long;
-        // A crocodile's is highest behind the middle and runs out long in front.
-        let t = if self == Self::Crocodile && t.abs() < 1.0 {
-            t + 0.24 * (1.0 - t * t)
-        } else {
-            t
-        };
-        let over = (p.x.abs() - long).max(0.0);
-        let k = t.abs().min(1.0);
-        // Rounder than a plain bow: the corners are blunt.
-        let n = match self {
-            // Ahead it narrows to a point at once.
-            Self::Alligator if t > 0.0 => 1.35,
-            Self::Alligator => 1.8,
-            Self::Crocodile => 2.5,
-        };
-        let edge = tall * (1.0 - k.powf(n));
-        let lean = n * tall * k.powf(n - 1.0) / long * (1.0 - k.powi(6));
-        let up = (p.y.abs() - edge) / (1.0 + lean * lean).sqrt();
-        up.max(0.0).hypot(over) + up.min(0.0)
+        let (mut near, mut inside) = (f32::MAX, false);
+        let mut a = Vec2::from(edge[edge.len() - 1]);
+        for &b in edge {
+            let b = Vec2::from(b);
+            let (way, to) = (b - a, p - a);
+            let t = (to.dot(way) / way.length_squared()).clamp(0.0, 1.0);
+            near = near.min((to - way * t).length_squared());
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / way.y * way.x {
+                inside = !inside;
+            }
+            a = b;
+        }
+        near.sqrt() * if inside { -1.0 } else { 1.0 }
     }
 
-    /// The part of an alligator's ball that its third lid leaves free: 1 on its
+    /// How high a place is over the line from corner to corner of the lids.
+    fn above(self, e: Vec3) -> f32 {
+        match self {
+            Self::Crocodile => e.y + 0.0052 + 0.149 * e.x,
+            Self::Alligator => e.y + 0.0072,
+        }
+    }
+
+    /// The part of the ball that its third lid leaves free: 1 on its
     /// edge, less inside.
     fn oval(self, e: Vec3) -> f32 {
-        let p = vec2(e.x - 0.0004, e.y + 0.0004);
-        vec2((p.x - 0.06 * p.y) / 0.0196, (p.y + 0.06 * p.x) / 0.0128).length()
+        let (at, half) = match self {
+            Self::Crocodile => (vec2(0.0040, -0.0045), vec2(0.0268, 0.0185)),
+            Self::Alligator => (vec2(-0.0026, -0.0018), vec2(0.0206, 0.0142)),
+        };
+        ((vec2(e.x, e.y) - at) / half).length()
     }
 
     /// The line on which an alligator's lids meet ahead of the opening: how
     /// much of it there is at a place from the ball.
     fn fold(self, e: Vec3) -> f32 {
-        let x = e.x - 0.045;
-        let line = e.y + 0.0084 + 0.30 * x + 3.0 * x.max(0.0).powi(2);
+        let x = e.x - 0.040;
+        let line = e.y + 0.0078 + 0.30 * x + 3.0 * x.max(0.0).powi(2);
         let wide = 0.0024 + 0.0034 * smooth(0.015, 0.030, x);
         smooth(0.0, 0.006, x) * smooth(0.036, 0.026, x) * (-(line / wide).powi(2)).exp()
     }
@@ -763,16 +791,17 @@ impl Croc {
         // upper one thick and stiff with a ledge along its edge.
         let s = self.slit(e);
         let gator = self == Self::Alligator;
-        let top = smooth(-0.003, 0.004, e.y - if gator { -0.17 } else { 0.07 } * e.x);
+        let top = smooth(-0.003, 0.004, self.above(e));
         let swell = egg(
             e - vec3(0.0, 0.002, 0.0),
             vec3(
-                if gator { 0.076 } else { 0.066 },
+                if gator { 0.076 } else { 0.056 },
                 0.039 + 0.006 * top,
-                BALL + 0.0062,
+                BALL + if gator { 0.0062 } else { 0.0100 },
             ),
         );
-        let mut d = join(d, swell, 0.026);
+        let mut // A crocodile's stands out of its head on its own.
+        d = join(d, swell, if gator { 0.026 } else { 0.013 });
         let hood = out - BALL - 0.0048;
         let on = smooth(0.0110, 0.0030, s) * smooth(0.042, 0.034, out) * smooth(0.0, 0.010, e.z);
         d += (hood - d) * on;
@@ -781,10 +810,10 @@ impl Croc {
         if self == Self::Crocodile {
             // Thick smooth lids: one deep crease round the upper one, one under
             // the lower, and a slit that runs on from the corner behind.
-            let up = smooth(-0.004, 0.006, e.y);
+            let up = smooth(-0.004, 0.006, self.above(e));
             let round = vec2(
-                e.x / if e.x > 0.0 { 0.0640 } else { 0.0500 },
-                (e.y - 0.07 * e.x) / (0.0255 + 0.0055 * up),
+                e.x / if e.x > 0.0 { 0.0660 } else { 0.0370 },
+                (e.y + 0.10 * e.x) / (0.0275 + 0.0035 * up),
             );
             let x = (round.length() - 1.0) * 0.030 / 0.0019;
             let own = noise(e * 48.0);
@@ -803,8 +832,8 @@ impl Croc {
             // The upper lid hangs over the ball like a visor.
             let visor = (s - 0.0028).hypot(out - BALL - 0.0030) - 0.0030;
             d = join(d, visor.max(-e.z) + 0.006 * (1.0 - up), 0.0040);
-            let back = -e.x - 0.034;
-            let line = e.y + 0.004 + 0.36 * back;
+            let back = -e.x - 0.029;
+            let line = e.y + 0.0005 + 0.295 * back;
             let on = smooth(-0.002, 0.004, back) * smooth(0.090, 0.055, back);
             let wide = 0.0050 - 0.0030 * smooth(0.0, 0.070, back);
             d += 0.0125 * on * (-(line / wide).powi(2)).exp() * smooth(0.012, 0.0, d.abs());
@@ -813,10 +842,12 @@ impl Croc {
             d += 0.0075 * self.fold(e) * smooth(0.010, 0.0, d.abs());
             // Folds that run along with the lids.
             let own = noise(e * 70.0);
-            for (at, deep, wide) in [(0.0150, 0.0135, 0.0034), (0.0245, 0.0034, 0.0024)] {
+            for (at, deep, wide) in [(0.0125, 0.0150, 0.0030), (0.0245, 0.0034, 0.0024)] {
                 let x = (s - at - 0.0022 * own) / wide;
                 // Deep above the ball, only a line below it.
-                let part = smooth(-0.9, 0.0, noise(e * 45.0 + at * 900.0)) * (0.25 + 0.75 * top);
+                let part = smooth(-0.9, 0.0, noise(e * 45.0 + at * 900.0))
+                    .max(0.7 * smooth(0.02, 0.01, at))
+                    * (0.25 + 0.75 * top);
                 d += deep
                     * part
                     * (-x * x).exp()
@@ -842,14 +873,11 @@ impl Croc {
                 vec3(0.066, 0.036, BALL * 0.86)
             },
         );
-        if self == Self::Alligator {
-            // Its third lid, folded back, leaves an oval of the ball free.
-            let free = (1.0 - self.oval(e)) * 0.0150;
-            let third = join_in(out - BALL * 1.11, free, 0.0010);
-            let corner = join_in(corner, free, 0.0010);
-            return join(d.min(corner), third, 0.0015).min(out - BALL * 0.80);
-        }
-        join(d.min(corner), out - BALL * 0.90, 0.001)
+        // The third lid, folded back, leaves an oval of the ball free.
+        let free = (1.0 - self.oval(e)) * 0.0150;
+        let third = join_in(out - BALL * 1.11, free, 0.0010);
+        let corner = join_in(corner, free, 0.0010);
+        join(d.min(corner), third, 0.0015).min(out - BALL * 0.80)
     }
 
     /// Where a crocodile has no plates but thin skin on rough bone: over a line
@@ -1239,7 +1267,7 @@ impl Croc {
         let e = self.from_eye(m);
         if e.length() < if gator { 0.13 } else { 0.09 } {
             let k = self.slit(e) + 0.0009 * noise(e * 260.0);
-            let low = smooth(0.002, -0.004, e.y);
+            let low = smooth(0.002, -0.003, self.above(e));
             let skin = if gator {
                 vec3(0.090, 0.088, 0.083)
             } else {
@@ -1266,7 +1294,7 @@ impl Croc {
             };
             c = c.lerp(
                 if gator {
-                    vec3(0.300, 0.190, 0.095).lerp(vec3(0.500, 0.400, 0.235), low)
+                    vec3(0.440, 0.310, 0.165).lerp(vec3(0.520, 0.420, 0.250), low)
                 } else {
                     pale * vec3(1.05, 1.0, 0.95)
                 },
@@ -1313,7 +1341,7 @@ impl Croc {
                 c = c.lerp(tone, 0.95 * third);
                 c *= 1.0 - 0.80 * smooth(1.12, 1.00, self.oval(e)) * smooth(0.0016, 0.0002, k);
                 // Tan plates in the strip that runs back under the flap of the ear.
-                let line = e.y + 0.017 - 0.44 * (e.x + 0.046);
+                let line = e.y + 0.008 - 0.44 * (e.x + 0.046);
                 let strip = (-(line / 0.0070).powi(2)).exp()
                     * smooth(-0.034, -0.044, e.x)
                     * smooth(-0.122, -0.085, e.x + 0.010 * noise(e * 80.0));
@@ -1326,14 +1354,24 @@ impl Croc {
                 c *= 1.0 - 0.8 * smooth(0.35, 0.8, fold);
             } else {
                 // So is the slit behind the corner.
-                let back = -e.x - 0.034;
-                let line = (e.y + 0.004 + 0.36 * back).abs();
+                let back = -e.x - 0.029;
+                let line = (e.y + 0.0005 + 0.295 * back).abs();
                 let on = smooth(-0.002, 0.004, back) * smooth(0.080, 0.045, back);
                 c *= 1.0 - 0.85 * on * smooth(0.0040, 0.0012, line);
                 let corner = smooth(0.020, 0.034, e.x.abs()) * smooth(0.0030, -0.0005, k);
                 c = c.lerp(vec3(0.145, 0.060, 0.034), 0.75 * corner);
-                let under = (-((k - 0.0125) / 0.0030).powi(2)).exp() * smooth(0.0, -0.008, e.y);
-                c *= 1.0 - 0.55 * under;
+                // Olive dirt lies in the groove under the pale lower lid.
+                let under =
+                    (-((k - 0.0130) / 0.0050).powi(2)).exp() * smooth(0.0, -0.006, self.above(e));
+                c = c.lerp(vec3(0.050, 0.032, 0.012), 0.92 * under);
+                // And in the crease round the hood of the upper one.
+                let round = vec2(
+                    e.x / if e.x > 0.0 { 0.0660 } else { 0.0370 },
+                    (e.y + 0.10 * e.x) / 0.0310,
+                );
+                let x = (round.length() - 1.0) * 0.030 / 0.0022 + 0.9 * noise(e * 48.0);
+                let part = smooth(0.0, 0.006, self.above(e)) * smooth(0.0, 0.010, e.z);
+                c = c.lerp(vec3(0.060, 0.038, 0.017), 0.80 * part * (-x * x).exp());
             }
             wet += if gator {
                 0.12 * smooth(0.0010, -0.0015, k)

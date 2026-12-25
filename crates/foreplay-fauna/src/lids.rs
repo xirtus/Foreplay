@@ -1348,7 +1348,7 @@ impl Plan {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
             (_, "dromedary") => [4.0, 2.1],
-            (_, "giraffe") => [4.0, 1.5],
+            (_, "giraffe") => [7.0, 2.3],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],

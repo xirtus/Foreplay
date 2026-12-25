@@ -1147,7 +1147,7 @@ impl Skin {
         let broad = noise(m * 0.022, self.seed + 5);
         let edge = 7.0 * p.w + 4.0 * grain;
         let along = -m.z;
-        let mut c = vec3(0.385, 0.315, 0.258) * (1.0 + 0.8 * p.mottle);
+        let mut c = vec3(0.375, 0.318, 0.272) * (1.0 + 0.8 * p.mottle);
         // The bridge and the brow are tan to rust, with a dark blaze down the middle.
         let top = 55.0 + 0.74 * (along - 64.0).clamp(0.0, 275.0);
         let dusk = smooth(104.0, 52.0, top - m.y + 1.3 * edge + 22.0 * broad) * smooth(560.0, 470.0, along);
@@ -1178,10 +1178,10 @@ impl Skin {
         // The bare lids are black, drawn out to the brow in front and to the
         // back; over them lies a white one.
         let (z, y) = (m.z + 362.0, m.y - 116.0);
-        let patch = vec2((z + 0.28 * y) / 37.0, (y - 0.26 * z) / if y > 0.26 * z { 10.5 } else { 12.0 }).length();
+        let patch = vec2((z + 0.28 * y) / 47.0, (y - 0.26 * z) / if y > 0.26 * z { 10.0 } else { 11.5 }).length();
         let near = smooth(1.75, 1.35, patch);
         blend(&mut c, vec3(0.052, 0.031, 0.026) * (0.7 + 0.7 * own), 0.96 * cheek * (1.0 - near) * smooth(0.06, 0.11, inside));
-        let over = vec2((z + 8.0) / 44.0, (y - 30.0) / 12.0).length();
+        let over = vec2((z + 4.0) / 31.0, (y - 23.0 - 0.26 * z) / 10.0).length();
         blend(&mut c, vec3(0.80, 0.77, 0.74), 0.88 * smooth(1.25, 0.70, over + 0.012 * edge));
         blend(&mut c, vec3(0.004, 0.0035, 0.0035), 0.99 * smooth(1.18, 0.92, patch + 0.010 * edge));
         // White at the root of the ear.
