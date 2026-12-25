@@ -51,7 +51,7 @@ fn ground(p: Vec2) -> f32 {
 
 /// Whether it lives on a meadow and not in the winter wood.
 pub fn grazes(name: &str) -> bool {
-    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle")
+    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle" | "giraffe")
 }
 
 pub struct Beast {
@@ -722,7 +722,7 @@ fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &m
 
 /// Who lives in the dry grass, not in the snow.
 pub fn savanna(name: &str) -> bool {
-    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "spotted hyena" | "wildebeest" | "gazelle")
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "spotted hyena" | "wildebeest" | "gazelle" | "giraffe")
 }
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,

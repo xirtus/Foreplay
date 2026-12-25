@@ -1577,6 +1577,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "buffalo" => Plan::buffalo(5),
         "wildebeest" => Plan::wildebeest(5),
         "gazelle" => Plan::gazelle(5),
+        "giraffe" => Plan::giraffe(5),
         "pig" => Plan::pig_of(5, foreplay_fauna::Sty::ALL[nth % 5]),
         "calf" => Plan::calf(5, breed),
         "bull" => Plan::bull(5, breed),
@@ -1798,10 +1799,6 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let sun = (
         if let Some(behind) = behind {
             behind
-        } else if what.ends_with("-like") {
-            // Over the photographer's shoulder, as in most photographs.
-            let back = (eye - to).normalize();
-            (back + 0.75 * Vec3::Y + 0.45 * Vec3::Y.cross(back)).normalize()
         } else if summer {
             vec3(0.78, 0.36, 0.66)
         } else {
@@ -3038,15 +3035,19 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
             * if d.y < 0.0 { vec3(0.38, 0.33, 0.24) } else { Vec3::ONE }
     };
     // Over the water: a bank of dry grass and acacias, or cypresses and moss.
+    // The photos were taken on bare light ground, which lights them from below.
+    let grown = if shot.is_empty() { green } else { 0.0 };
+    let glow = if shot.is_empty() { 1.0 } else { 1.7 };
     let land = |d: Vec3| {
         let a = d.x.atan2(d.z.abs());
         let wood = |k: f32, o: f32| hippo::hum(a * k, o);
         let hill = 0.028 + 0.010 * wood(5.0, 1.0);
-        let crown = hill + (0.060 + 0.26 * green) * (wood(9.0, 3.0) * 0.5 + 0.4 * wood(23.0, 7.0) + 0.35 + 0.5 * green).max(0.0);
+        let crown = hill + (0.060 + 0.26 * grown) * (wood(9.0, 3.0) * 0.5 + 0.4 * wood(23.0, 7.0) + 0.35 + 0.5 * grown).max(0.0);
         let far = sky(d);
-        let trees = vec3(0.115, 0.125, 0.060).lerp(vec3(0.062, 0.098, 0.036), green)
+        let trees = vec3(0.115, 0.125, 0.060).lerp(vec3(0.062, 0.098, 0.036), grown)
             * (1.0 + 0.7 * hippo::hum(a * 34.0, d.y * 40.0));
-        let grass = vec3(0.50, 0.37, 0.185).lerp(vec3(0.16, 0.22, 0.070), green)
+        let grass = vec3(0.50, 0.37, 0.185).lerp(vec3(0.16, 0.22, 0.070), grown)
+            * glow
             * (1.0 + 0.25 * hippo::hum(a * 30.0, d.y * 90.0));
         let c = far.lerp(trees.lerp(far, 0.14), smooth(crown + 0.015, crown - 0.015, d.y));
         c.lerp(grass, smooth(hill + 0.008, hill - 0.012, d.y))
@@ -3259,7 +3260,7 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         );
         c.lerp(grass, smooth(hill + 0.008, hill - 0.012, d.y))
     };
-    let high = if shot.is_empty() { vec3(0.45, 0.75, 0.55) } else { vec3(0.40, 0.40, 0.82) };
+    let high = if shot.is_empty() { vec3(0.45, 0.75, 0.55) } else { vec3(0.52, 0.42, 0.75) };
     let sun = (
         high,
         vec3(3.5, 3.0, 2.4) * PI * 0.72,

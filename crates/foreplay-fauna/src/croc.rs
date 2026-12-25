@@ -117,11 +117,11 @@ const NILE: Form = Form {
         [0.30, -0.161],
         [0.40, -0.179],
         [0.50, -0.191],
-        [0.60, -0.202],
-        [0.70, -0.231],
-        [0.80, -0.250],
-        [0.90, -0.256],
-        [1.00, -0.252],
+        [0.60, -0.208],
+        [0.70, -0.246],
+        [0.80, -0.272],
+        [0.90, -0.279],
+        [1.00, -0.270],
         [1.15, -0.252],
     ],
     roof: &[
@@ -242,7 +242,7 @@ const MISSISSIPPI: Form = Form {
         [0.94, 0.126],
     ],
     knob: [0.098, 0.066, 0.054],
-    brow: 0.146,
+    brow: 0.136,
     eye: vec3(0.097, 0.103, -0.706),
     teeth: &[
         [0.086, 0.030, 1.0],
@@ -393,7 +393,7 @@ impl Croc {
     pub fn eyed(self) -> f32 {
         match self {
             Self::Crocodile => 1.0,
-            Self::Alligator => 1.20,
+            Self::Alligator => 1.32,
         }
     }
 
@@ -551,7 +551,7 @@ impl Croc {
         let high = if croc {
             f.brow - 0.012 - 0.006 * smooth(0.72, 0.93, s)
         } else {
-            f.brow - 0.018 - 0.020 * smooth(0.72, 0.93, s)
+            f.brow + 0.004 - 0.020 * smooth(0.76, 0.95, s)
         };
         let side = m.x - r;
         let over = q.y - high + 0.10 * (m.x / 0.12).powi(2) * 0.02;
@@ -577,9 +577,17 @@ impl Croc {
         let brow = if croc {
             egg(e - vec3(-0.022, 0.008, 0.030), vec3(0.046, 0.041, 0.125))
         } else {
-            egg(e - vec3(-0.022, 0.011, 0.004), vec3(0.046, 0.041, 0.094))
+            egg(e - vec3(-0.022, 0.012, 0.020), vec3(0.044, 0.039, 0.072))
         };
         d = join(d, brow, if croc { 0.030 } else { 0.055 });
+        if croc {
+            // The lids end ahead in a knob of bone.
+            d = join(
+                d,
+                egg(e - vec3(0.002, 0.003, 0.060), vec3(0.018, 0.017, 0.014)),
+                0.010,
+            );
+        }
         d = cut(
             d,
             egg(
@@ -628,7 +636,10 @@ impl Croc {
             let cap = (-((over - 0.030) / 0.026).powi(2)).exp() * smooth(0.77, 0.85, s);
             // The flap stands over it, with a soft lower lip along its edge.
             let sill = (-((over + 0.0125) / 0.0060).powi(2)).exp() * smooth(0.87, 0.82, s);
-            d + on * (0.0135 * (-(over / 0.0048).powi(2)).exp() - 0.0070 * cap - 0.0035 * sill)
+            d + on
+                * (0.0135 * (-(over / 0.0062).powi(2)).exp() * (1.0 + 0.5 * smooth(0.88, 0.78, s))
+                    - 0.0070 * cap
+                    - 0.0035 * sill)
         };
         // The lips do not quite meet.
         let mut gap = self.mouth(q).abs() - if croc { 0.0016 } else { 0.0006 };
@@ -639,7 +650,7 @@ impl Croc {
         let mut deep = 0.020 * smooth(0.98, 0.90, s);
         if !croc {
             // At the very tip the lips are pressed shut: only a groove shows.
-            deep = 0.0025 + (deep - 0.0025) * smooth(0.075, 0.200, s);
+            deep = 0.0014 + (deep - 0.0014) * smooth(0.090, 0.200, s);
         }
         d = cut(d, gap.max(-d - deep), 0.0045);
         // Bulges over the roots of the great teeth.
@@ -675,21 +686,21 @@ impl Croc {
     pub fn slit(self, e: Vec3) -> f32 {
         // An almond: long, with a corner ahead that dips and one behind.
         let long = if self == Self::Alligator {
-            0.0450
+            0.0368
         } else {
             0.0350
         };
         let p = vec2(e.x - 0.0010, e.y - 0.07 * e.x);
         // A crocodile looks out from under a lowered lid.
         let above = if self == Self::Crocodile {
-            0.0118
+            0.0100
         } else {
-            0.0143 * (1.0 - 0.30 * (p.x / long).clamp(0.0, 1.0))
+            0.0122 * (1.0 - 0.24 * (p.x / long).clamp(0.0, 1.0))
         };
         let below = if self == Self::Crocodile {
             0.0140
         } else {
-            0.0200
+            0.0166
         };
         let tall = if p.y > 0.0 { above } else { below };
         let t = p.x / long;
@@ -757,7 +768,7 @@ impl Croc {
             // Deep under the brow and below the front corner, shallow elsewhere.
             let part = 0.62 + 0.38 * (e.y.atan2(e.x) * 2.0 - 1.3).cos();
             let crease = (-x * x).exp() * smooth(0.0, 0.010, e.z) * (1.5 - 0.5 * up) * part;
-            d += 0.0046 * crease * smooth(0.006, 0.0, d.abs());
+            d += 0.0078 * crease * smooth(0.006, 0.0, d.abs());
             // Thin wrinkles run along with the lids.
             let run = noise(vec3(s * 520.0, 4.0 * e.y.atan2(e.x), 2.0)) + 0.6 * own;
             d += 0.0009
@@ -778,10 +789,10 @@ impl Croc {
             d += 0.0075 * self.fold(e) * smooth(0.010, 0.0, d.abs());
             // Folds that run along with the lids.
             let own = noise(e * 70.0);
-            for (at, deep, wide) in [(0.0160, 0.0085, 0.0030), (0.0245, 0.0034, 0.0024)] {
+            for (at, deep, wide) in [(0.0150, 0.0135, 0.0034), (0.0245, 0.0034, 0.0024)] {
                 let x = (s - at - 0.0022 * own) / wide;
                 // Deep above the ball, only a line below it.
-                let part = smooth(-0.7, 0.2, noise(e * 45.0 + at * 900.0)) * (0.35 + 0.65 * top);
+                let part = smooth(-0.9, 0.0, noise(e * 45.0 + at * 900.0)) * (0.25 + 0.75 * top);
                 d += deep
                     * part
                     * (-x * x).exp()
@@ -804,10 +815,21 @@ impl Croc {
             if self == Self::Crocodile {
                 vec3(0.047, 0.030, BALL * 0.44)
             } else {
-                vec3(0.056, 0.036, BALL * 0.82)
+                vec3(0.050, 0.036, BALL * 0.80)
             },
         );
         join(d.min(corner), out - BALL * 0.90, 0.001)
+    }
+
+    /// Where a crocodile has no plates but thin skin on rough bone: over a line
+    /// that climbs from its snout to under the eye.
+    fn bony(self, q: Vec3) -> f32 {
+        if self == Self::Alligator {
+            return 0.0;
+        }
+        let s = -q.z;
+        let line = 0.053 + 0.145 * (s - 0.48).clamp(-0.20, 0.20) + 0.006 * noise(q * 24.0);
+        smooth(line - 0.006, line + 0.006, q.y) * smooth(0.36, 0.46, s) * smooth(0.98, 0.93, s)
     }
 
     /// Cracks between the large plates of its cheeks, and the small dark organs
@@ -835,7 +857,7 @@ impl Croc {
         } else {
             smooth(0.034, 0.022, self.mouth(q).abs())
         };
-        let crack = smooth(if gator { 0.085 } else { 0.060 }, 0.0, gap)
+        let crack = smooth(if gator { 0.085 } else { 0.052 }, 0.0, gap)
             * on
             * (0.35 + 0.65 * jaw)
             * (1.0 - pads);
@@ -848,8 +870,9 @@ impl Croc {
                 * (1.0
                     - 0.85 * (-roll * roll).exp() * smooth(0.70, 0.76, s) * smooth(0.93, 0.90, s))
         };
-        let crack = crack.max(0.35 * pads * self.seam(s, self.mouth(q) > 0.0));
-        let i = q * if gator { 100.0 } else { 104.0 };
+        let crack =
+            crack.max(0.35 * pads * self.seam(s, self.mouth(q) > 0.0)) * (1.0 - self.bony(q));
+        let i = q * if gator { 122.0 } else { 116.0 };
         let c = (i - 0.5).floor();
         let mut near = 9.0f32;
         for k in 0..8 {
@@ -862,7 +885,7 @@ impl Croc {
         } else {
             jaw.max(0.8 * smooth(1.0, 0.9, s))
         };
-        let size = if gator { 0.40 } else { 0.28 };
+        let size = if gator { 0.37 } else { 0.30 };
         let dot = smooth(size, size - if gator { 0.07 } else { 0.12 }, near)
             * jaw
             * smooth(0.92, 0.70, s);
@@ -870,7 +893,7 @@ impl Croc {
         let pillow = if gator {
             0.0
         } else {
-            smooth(-0.10, 0.24, gap) * (1.0 - pads) * (0.35 + 0.65 * jaw)
+            smooth(-0.10, 0.24, gap) * (1.0 - pads) * (0.35 + 0.65 * jaw) * (1.0 - self.bony(q))
         };
         if gator {
             return (crack, dot, pillow);
@@ -882,7 +905,7 @@ impl Croc {
     /// How far down on an alligator's throat a place is: 1 where it is scaled.
     fn under(self, q: Vec3) -> f32 {
         let s = -q.z;
-        let edge = along(self.form().chin, s.max(0.0)) + 0.052 + 0.006 * noise(q * 22.0);
+        let edge = along(self.form().chin, s.max(0.0)) + 0.036 + 0.006 * noise(q * 22.0);
         smooth(edge + 0.006, edge - 0.010, q.y) * smooth(0.06, 0.14, s)
     }
 
@@ -906,13 +929,13 @@ impl Croc {
             -0.0001
         };
         let mut up = if self == Self::Crocodile {
-            -0.0017
+            -0.0012
         } else {
             -0.0024
         } * crack
             * (1.0 - near)
             + pit * dot * (1.0 - near);
-        up += 0.0046 * pillow * (1.0 - near);
+        up += 0.0036 * pillow * (1.0 - near);
         let pits = if self == Self::Alligator {
             0.0004
         } else {
@@ -924,7 +947,7 @@ impl Croc {
             1.0
         };
         let coarse = if self == Self::Alligator {
-            0.0009
+            0.0015
         } else {
             0.0016
         };
@@ -932,6 +955,9 @@ impl Croc {
             bone * (coarse * calm * noise(v * 95.0) - pits * smooth(0.25, 0.55, noise(q * 110.0)));
         if self == Self::Crocodile {
             up += (1.0 - near) * (0.00026 * noise(q * 180.0) + 0.00020 * noise(q * 390.0));
+            // Dents and short ridges in the bone of the brow.
+            let rough = noise(q * vec3(70.0, 70.0, 45.0)) + 0.6 * noise(q * 150.0);
+            up += 0.0020 * self.bony(q) * (1.0 - near) * rough;
         }
         if self == Self::Alligator {
             // Fine wrinkles that run along its snout and cheeks.
@@ -942,8 +968,8 @@ impl Croc {
             up += 0.0006 * (1.0 - near) * (smooth(0.0, 0.40, grit) - 0.5);
             // Low bumps on the snout, large flat scales round the nostrils.
             let knob = smooth(0.20, 0.12, s) * smooth(0.040, 0.065, self.mouth(q));
-            up += 0.0060 * knob * (smooth(0.0, 0.34, cells(bent(q, 0.010, 20.0) * 29.0).0) - 0.6);
-            up += 0.0030
+            up += 0.0026 * knob * (smooth(0.0, 0.34, cells(bent(q, 0.010, 20.0) * 29.0).0) - 0.6);
+            up += 0.0044
                 * bone
                 * smooth(
                     0.10,
@@ -967,7 +993,7 @@ impl Croc {
         if near > 0.0 && self == Self::Alligator {
             // One row of beads edges the lids.
             let k = self.slit(e);
-            let turn = (e.y / 0.0170).atan2(e.x / 0.0350);
+            let turn = (e.y / 0.0170).atan2(e.x / 0.0300);
             let row = (-((k - 0.0050) / 0.0030).powi(2)).exp();
             up += 0.0026 * row * (turn * 27.0 + 2.0 * noise(e * 60.0)).cos();
             // Small flat scales on the lids, drawn out along them.
@@ -997,23 +1023,24 @@ impl Croc {
             (
                 vec3(0.088, 0.093, 0.097),
                 vec3(0.112, 0.114, 0.112),
-                vec3(0.580, 0.335, 0.155),
+                vec3(0.530, 0.335, 0.175),
                 vec3(0.016, 0.016, 0.016),
             )
         } else {
             (
-                vec3(0.190, 0.155, 0.090),
-                vec3(0.385, 0.305, 0.155),
+                vec3(0.150, 0.116, 0.064),
+                vec3(0.345, 0.270, 0.142),
                 vec3(0.520, 0.400, 0.180),
                 vec3(0.024, 0.019, 0.013),
             )
         };
         let b = along(self.form().chin, s.max(0.0));
         let y = q.y + 0.010 * blot;
-        let mut c = side.lerp(top, smooth(0.015, 0.075, y + 0.03 * blot));
+        let from = if gator { 0.015 } else { -0.004 };
+        let mut c = side.lerp(top, smooth(from, from + 0.060, y + 0.03 * blot));
         // Pale along the lips and under the jaw.
         let rim = smooth(
-            if gator && lip > 0.0 { 0.028 } else { 0.040 },
+            if gator && lip > 0.0 { 0.024 } else { 0.040 },
             0.010,
             lip.abs() + if gator { 0.004 } else { 0.012 } * blot,
         ) * smooth(0.86, 0.62, s);
@@ -1021,7 +1048,7 @@ impl Croc {
         let low = if gator {
             // Grey comes down over its cheeks and breaks up into flecks.
             let fleck = 0.6 * noise(q * 60.0) + 0.5 * noise(q * 140.0) + 0.3 * noise(q * 14.0);
-            let grey = smooth(0.30, 0.62, s) * smooth(b + 0.035, b + 0.085, q.y);
+            let grey = smooth(0.24, 0.50, s) * smooth(b + 0.040, b + 0.080, q.y);
             let under = smooth(0.004, -0.004, lip);
             low.max(smooth(0.62, 0.40, s))
                 * under
@@ -1048,7 +1075,7 @@ impl Croc {
         };
         c = c.lerp(dark, spot.min(1.0));
         let (crack, dot, _) = self.marks(q);
-        c *= 1.0 - if gator { 0.50 } else { 0.60 } * crack;
+        c *= 1.0 - if gator { 0.50 } else { 0.84 } * crack;
         c = c.lerp(dark, if gator { 0.92 } else { 0.80 } * dot);
         if !gator {
             // Mud and old skin pepper the top of its snout and its forehead.
@@ -1058,7 +1085,7 @@ impl Croc {
                 * smooth(0.98, 0.84, s);
             c = c.lerp(
                 vec3(0.070, 0.050, 0.024),
-                0.50 * up * smooth(0.25, 0.60, grain),
+                0.66 * up * smooth(0.15, 0.50, grain),
             );
             c = c.lerp(vec3(0.52, 0.44, 0.27), 0.12 * smooth(0.25, 0.80, -grain));
         }
@@ -1070,7 +1097,7 @@ impl Croc {
             c = c.lerp(vec3(0.235, 0.230, 0.215), 0.55 * line * own);
             c *= 1.0 + 0.28 * noise(q * 190.0) + 0.16 * noise(q * 420.0);
         }
-        let mut wet = if gator { 0.03 } else { 0.33 };
+        let mut wet = if gator { 0.03 } else { 0.20 };
         // Inside the lips.
         c = c.lerp(
             vec3(0.30, 0.13, 0.095),
@@ -1107,7 +1134,7 @@ impl Croc {
             let skin = if gator {
                 vec3(0.090, 0.088, 0.083)
             } else {
-                vec3(0.300, 0.242, 0.140)
+                vec3(0.205, 0.150, 0.084)
             };
             let fleck = smooth(
                 -0.02,
@@ -1124,7 +1151,7 @@ impl Croc {
             );
             c = c.lerp(
                 if gator {
-                    vec3(0.620, 0.440, 0.215)
+                    vec3(0.520, 0.420, 0.270)
                 } else {
                     pale * vec3(1.05, 1.0, 0.95)
                 },
@@ -1134,7 +1161,7 @@ impl Croc {
                     let gap = (turn * 27.0 + 2.0 * noise(e * 60.0)).cos();
                     (0.80 + 0.10 * low) * (0.20 + 0.80 * smooth(-0.8, 0.0, gap))
                 } else {
-                    0.30 + 0.35 * low
+                    0.04 + 0.12 * low
                 },
             );
             c *= 1.0 - 0.75 * smooth(0.0026, 0.0010, k) * smooth(-0.0060, -0.0010, k).max(0.6);
@@ -1142,7 +1169,10 @@ impl Croc {
                 // Outside the beads runs a dark brown furrow, and below the eye
                 // and behind it a row of yellow plates with black cracks.
                 let furrow = (-((k - 0.0125 + 0.0020 * low) / 0.0026).powi(2)).exp();
-                c = c.lerp(vec3(0.040, 0.025, 0.017), 0.80 * furrow);
+                c = c.lerp(
+                    vec3(0.040, 0.025, 0.017),
+                    (0.55 + 0.40 * (1.0 - low)) * furrow,
+                );
                 let ends = low.max(smooth(0.022, 0.034, e.x.abs()));
                 let plates = smooth(0.0110, 0.0130, k)
                     * smooth(0.0215, 0.0175, k + 0.003 * noise(e * 90.0))
@@ -1150,12 +1180,12 @@ impl Croc {
                 let gap = cells(bent(q, 0.004, 40.0) * 88.0).0;
                 let own = smooth(-0.35, 0.15, noise(e * 75.0));
                 c = c.lerp(
-                    vec3(0.440, 0.330, 0.175) * smooth(0.02, 0.15, gap),
+                    vec3(0.420, 0.355, 0.240) * smooth(0.02, 0.15, gap),
                     0.85 * plates * own,
                 );
                 // Between the lids and the ball it is dark.
                 let ball = vec2(e.x, e.y).length();
-                c = c.lerp(vec3(0.040, 0.035, 0.031), smooth(0.0016, 0.0002, k));
+                c = c.lerp(vec3(0.020, 0.015, 0.012), smooth(0.0016, 0.0002, k));
                 c *= 1.0 - 0.85 * smooth(0.0310, 0.0265, ball) * smooth(0.0016, 0.0002, k);
                 // Tan plates in the strip that runs back under the flap of the ear.
                 let line = e.y + 0.017 - 0.44 * (e.x + 0.046);
@@ -1206,7 +1236,7 @@ impl Croc {
 
     /// How much of a tooth's length stands clear of the lip.
     fn bare(self) -> f32 {
-        if self == Self::Crocodile { 1.20 } else { 1.12 }
+        if self == Self::Crocodile { 1.32 } else { 1.12 }
     }
 
     /// Its teeth that show: the root on the line of the lips, the tip, and how

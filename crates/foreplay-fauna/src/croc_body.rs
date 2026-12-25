@@ -364,7 +364,13 @@ pub(crate) fn grow(plan: &Plan, who: Croc, cell: f32) -> Body {
     for s in [1.0f32, -1.0] {
         let side = vec3(s, 1.0, 1.0);
         let at = hide.from_head(who.eye_at() * side);
-        crate::hippo::ball(&mut body, who.sight(), at, who.gaze() * side, BALL * who.eyed() * h);
+        crate::hippo::ball(
+            &mut body,
+            who.sight(),
+            at,
+            who.gaze() * side,
+            BALL * who.eyed() * h,
+        );
     }
     body
 }

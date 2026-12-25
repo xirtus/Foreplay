@@ -15,7 +15,7 @@ use crate::seabird::{
 use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner};
-use bevy_math::{Vec2, Vec3, vec2, vec3};
+use bevy_math::{Vec3, vec2, vec3};
 use foreplay_motion::animal::air;
 
 const DARK: Vec3 = Vec3::new(0.034, 0.024, 0.017);
@@ -81,9 +81,11 @@ fn paint(s: Spot) -> Vec3 {
             let c = if kind == MANTLE {
                 BROWN.lerp(SAND, 0.40 + 0.50 * old).lerp(CREAM, 0.60 * edge)
             } else {
-                SAND.lerp(CREAM, 0.35 + 0.65 * edge).lerp(BROWN, 0.30 * shaft)
+                SAND.lerp(CREAM, 0.35 + 0.65 * edge)
+                    .lerp(BROWN, 0.30 * shaft)
             };
-            let white = ruff.max(smooth(1.55, 1.80, s.q) * smooth(2.6, 2.3, s.q) * smooth(0.9, 0.5, s.r));
+            let white =
+                ruff.max(smooth(1.55, 1.80, s.q) * smooth(2.6, 2.3, s.q) * smooth(0.9, 0.5, s.r));
             c.lerp(vec3(0.700, 0.650, 0.565), 0.80 * white) * tone
         }
     }
@@ -95,29 +97,34 @@ fn thin(s: Spot, q: Vec3) -> f32 {
     if !(0.05..0.90).contains(&s.q) {
         return -1.0;
     }
-    let tufts = clouds(vec2(q.z + 0.8 * q.x, q.y) * 0.16) + 0.5 * spots(vec2(q.z + q.x, q.y) * 0.42);
+    let tufts =
+        0.7 * clouds(vec2(q.z + 0.8 * q.x, q.y) * 0.20) + 0.8 * spots(vec2(q.z + q.x, q.y) * 0.60);
     let front = smooth(0.6, 1.6, s.r);
     let ends = smooth(0.90, 0.80, s.q);
-    tufts - 0.95 + 1.30 * front * ends
+    (tufts - 0.42 + 0.60 * front * ends).max(-0.9)
 }
 
 const EYE: [f32; 2] = [-37.4, 22.0];
 /// Its nostril is a slanting slit.
-const HOLE: [[f32; 2]; 2] = [[7.0, 14.6], [-1.6, 8.0]];
+const HOLE: [[f32; 2]; 2] = [[4.4, 15.4], [-2.8, 9.6]];
 
 /// Black horn with a shine, the cere a little greyer, a pale seam between them.
 fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
     let wear = sheets(q);
     let c = vec3(0.024, 0.023, 0.025) * (1.0 + 0.25 * wear);
     let cere = smooth(1.0, -1.0, seam_way(q));
-    let c = if upper { c.lerp(vec3(0.036, 0.035, 0.039), cere) } else { c };
+    let c = if upper {
+        c.lerp(vec3(0.036, 0.035, 0.039), cere)
+    } else {
+        c
+    };
     let c = if upper {
         let line = seam(seam_way(q) - 0.8, 1.5).max(0.6 * seam(seam_way(q) - 3.6, 0.6));
         c.lerp(vec3(0.200, 0.185, 0.175), 0.75 * line)
     } else {
         c
     };
-    let c = c.lerp(Vec3::splat(0.004), slit(q, HOLE[0], HOLE[1], [1.5, 2.0]));
+    let c = c.lerp(Vec3::splat(0.004), slit(q, HOLE[0], HOLE[1], [1.1, 1.5]));
     c * (1.0 - 0.45 * smooth(0.10, 0.0, h))
 }
 
@@ -128,8 +135,12 @@ fn seam_way(q: Vec3) -> f32 {
 
 fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
     let way = seam_way(q);
-    let hole = slit(q, HOLE[0], HOLE[1], [1.5, 2.0]);
-    let step = if upper { 0.50 * seam(way, 1.0) + 1.6 * hole } else { 0.0 };
+    let hole = slit(q, HOLE[0], HOLE[1], [1.1, 1.5]);
+    let step = if upper {
+        0.50 * seam(way, 1.0) + 1.6 * hole
+    } else {
+        0.0
+    };
     0.20 * smooth(0.10, 0.0, h) + 0.010 * sheets(q) + step
 }
 
@@ -161,7 +172,8 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     let small = clouds(side * 0.55 + 4.0);
     let mut c = vec3(0.046, 0.043, 0.044) * (1.0 + 0.30 * cloud + 0.20 * small);
     // The bridge and the brow are smoother and greyer.
-    let smooth_ = smooth(24.0, 32.0, q.y - 0.10 * (q.z + 40.0)).max(smooth(-24.0, -12.0, q.z) * smooth(0.0, 6.0, q.y));
+    let smooth_ = smooth(24.0, 32.0, q.y - 0.10 * (q.z + 40.0))
+        .max(smooth(-24.0, -12.0, q.z) * smooth(0.0, 6.0, q.y));
     // Folds stand upright behind the eye and lean back to the throat below it.
     let lean = 0.16 + 0.75 * smooth(6.0, -14.0, q.y);
     let dir = vec2(1.0, lean).normalize();
@@ -180,7 +192,9 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     high -= 0.45 * rings;
     let pale = seam(bent - 8.2, 0.7) * smooth(0.25, -0.35, up);
     c = c.lerp(vec3(0.165, 0.155, 0.150), 0.65 * pale);
-    // Dark before the eye.
+    // Dark under the brow and before the eye.
+    let hood = seam(bent - 9.0, 3.4) * smooth(0.0, 0.5, up);
+    c *= 1.0 - 0.60 * hood;
     let pit = smooth(13.0, 5.0, side.distance(vec2(-25.0, 19.0)));
     c *= 1.0 - 0.50 * pit;
     // Flat and sunk where the horn begins.
@@ -195,10 +209,10 @@ pub static WHITE_BACKED: Kind = Kind {
     stand: Shape {
         line: &[
             [9.0, -38.0, 33.0, 28.0, 23.0],
-            [6.0, -54.0, 40.0, 34.0, 27.0],
-            [-1.0, -69.0, 45.0, 37.0, 30.0],
-            [-20.0, -84.0, 48.0, 38.0, 32.0],
-            [-60.0, -96.0, 48.0, 42.0, 35.0],
+            [6.0, -54.0, 40.0, 32.0, 27.0],
+            [-3.0, -68.5, 43.0, 33.5, 30.0],
+            [-23.0, -83.0, 45.0, 38.0, 32.0],
+            [-60.0, -99.0, 48.0, 43.0, 36.0],
             [-100.0, -116.0, 62.0, 60.0, 50.0],
             [-140.0, -150.0, 96.0, 98.0, 80.0],
             [-185.0, -206.0, 128.0, 126.0, 108.0],
@@ -346,13 +360,14 @@ pub static WHITE_BACKED: Kind = Kind {
         bold: 0.06,
         fat: 0.16,
         corners: [0.26, 0.12],
-        shade: 0.30,
+        shade: 0.42,
     },
     plumes: &[
-        [0.0, 5.0],
-        [0.4, 9.0],
-        [0.7, 14.0],
-        [0.88, 34.0],
+        [0.0, 3.4],
+        [0.4, 3.9],
+        [0.7, 5.0],
+        [0.86, 16.0],
+        [0.95, 48.0],
         [1.05, 74.0],
         [1.3, 82.0],
         [2.0, 88.0],
@@ -362,7 +377,7 @@ pub static WHITE_BACKED: Kind = Kind {
     slim: 0.30,
     bare: thin,
     brow: 1.0,
-    throat: 0.80,
+    throat: 0.0,
     sleek: 0.25,
     crest: [0.98, 0.16, 18.0],
     shut: Shut {
@@ -480,7 +495,11 @@ pub static WHITE_BACKED: Kind = Kind {
         ruff: 0.0,
         sheen: 0.15,
         // The orbit, the brow over it and the cheek under it.
-        mould: &[[13.0, -1.0, -2.2, 9.0], [2.0, 11.0, 2.4, 6.0]],
+        mould: &[
+            [13.0, -1.0, -2.6, 9.0],
+            [3.0, 10.0, 3.6, 5.5],
+            [-10.0, 9.0, 2.0, 6.0],
+        ],
         hair: Some(hair),
         ..Face::PLAIN
     },

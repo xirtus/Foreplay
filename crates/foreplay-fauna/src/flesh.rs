@@ -800,16 +800,18 @@ impl Plan {
         let stiff = self.name == "zebra" && lock.bone != bone::TAIL;
         // A hyena's mane stands half up and leans back.
         let half_up = self.name == "spotted hyena" && lock.bone != bone::TAIL;
+        // A giraffe's stands too, and so do the tufts on its horns.
+        let brush = self.name == "giraffe" && lock.bone != bone::TAIL;
         let mut path = vec![(p, Vec3::Y)];
         for i in 0..steps {
             let curl = vec3(own(1), 0.0, own(2)) * 0.35 * (i as f32 * 1.7 + own(3) * 9.0).sin();
             // A zebra's mane stands, but for a little nod at the ends.
-            let fall = if stiff { 0.02 } else if half_up { 0.09 } else { 0.42 };
-            way = (way + Vec3::NEG_Y * fall + curl * if stiff { 0.10 } else { 0.35 }).normalize();
+            let fall = if stiff || brush { 0.02 } else if half_up { 0.09 } else { 0.42 };
+            way = (way + Vec3::NEG_Y * fall + curl * if stiff || brush { 0.10 } else { 0.35 }).normalize();
             p += way * reach;
             let gap = field(&self.flesh, p) - 0.006 * (1.0 + own(4));
             let out = slope(&self.flesh, p).normalize_or(Vec3::Y);
-            if gap < 0.0 && lock.bone != bone::TAIL && !stiff {
+            if gap < 0.0 && lock.bone != bone::TAIL && !stiff && !brush {
                 p -= out * gap;
                 way = lie(way, out);
             }

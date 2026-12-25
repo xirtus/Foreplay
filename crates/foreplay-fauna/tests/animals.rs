@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 38] {
+fn all(seed: u64) -> [Plan; 39] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -33,6 +33,7 @@ fn all(seed: u64) -> [Plan; 38] {
         Plan::buffalo(seed),
         Plan::wildebeest(seed),
         Plan::gazelle(seed),
+        Plan::giraffe(seed),
         Plan::puma(seed),
         Plan::lion(seed),
         Plan::lioness(seed),
@@ -59,8 +60,9 @@ fn hills(p: Vec2) -> f32 {
 fn a_foot_on_the_ground_stays_there() {
     for plan in all(1).into_iter().chain([Plan::buck(2)]) {
         let k = pace(&plan);
-        // A hippopotamus trots with a foot down until it is fast.
-        let hoofed = plan.paws.is_none() && !plan.legs[0].sole && plan.name != "hippopotamus";
+        // A hippopotamus trots with a foot down until it is fast, and a grown
+        // giraffe gallops so.
+        let hoofed = plan.paws.is_none() && !plan.legs[0].sole && !matches!(plan.name, "hippopotamus" | "giraffe");
         for speed in [0.7, 1.3, 3.0, 5.5, 12.0] {
             let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
             let want = Intent {

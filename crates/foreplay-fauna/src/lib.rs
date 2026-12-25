@@ -61,6 +61,7 @@ pub mod fur;
 mod gait;
 pub mod elephant_seal;
 mod gazelle;
+mod giraffe;
 pub mod garibaldi;
 pub mod gull;
 mod hare;

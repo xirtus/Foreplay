@@ -912,7 +912,7 @@ impl Flight {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{condor, cormorant, crow, flamingo, frigatebird, gull, macaw, owl, pelican, tern};
+    use crate::{condor, cormorant, crow, flamingo, frigatebird, griffon, gull, macaw, owl, pelican, tern};
     use crate::{eagle, seabird::Kind, toucan, vulture};
 
     /// Every bird that flies this way, and its body.
@@ -926,6 +926,7 @@ mod tests {
             sea("tern", &tern::ELEGANT),
             sea("eagle", &eagle::GOLDEN),
             sea("vulture", &vulture::TURKEY),
+            sea("white-backed vulture", &griffon::WHITE_BACKED),
             sea("frigatebird", &frigatebird::MAGNIFICENT),
             ("condor", of(condor::flight), condor::grow()),
             ("crow", of(crow::flight), crow::grow()),

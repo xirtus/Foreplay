@@ -104,7 +104,7 @@ impl Beast {
                     let stain = 0.22 * noise(q * vec3(90.0, 30.0, 90.0));
                     let old = who == foreplay_fauna::croc::Croc::Crocodile;
                     let (base, point) = if old {
-                        (vec3(0.24, 0.105, 0.032), vec3(0.54, 0.37, 0.17))
+                        (vec3(0.20, 0.076, 0.022), vec3(0.50, 0.32, 0.135))
                     } else {
                         (vec3(0.50, 0.38, 0.22), vec3(0.72, 0.66, 0.52))
                     };
