@@ -550,7 +550,8 @@ impl Skin {
                 Cat::Lion => vec3(0.720, 0.410, 0.150),
                 Cat::Lioness => vec3(0.560, 0.390, 0.230),
                 Cat::Leopard => vec3(0.600, 0.430, 0.250),
-                Cat::Bobcat | Cat::Lynx => vec3(0.460, 0.400, 0.330),
+                Cat::Bobcat => vec3(0.460, 0.400, 0.330),
+                Cat::Lynx => vec3(0.330, 0.285, 0.240),
                 Cat::Puma => vec3(0.500, 0.440, 0.365),
                 Cat::House => self.house_ear().lerp(self.fur.unwrap_or(crate::house_coat::BROWN).white, 0.55),
                 _ => vec3(0.56, 0.47, 0.37),
@@ -571,7 +572,8 @@ impl Skin {
             let (from, to) = if matches!(who, Cat::Bobcat | Cat::Lynx) { (-0.45, 0.15) } else { (-0.15, 0.45) };
             let tuft = smooth(from, to, across) * smooth(0.80, 0.40, up);
             let white = match who {
-                Cat::Bobcat | Cat::Lynx => 0.85,
+                Cat::Bobcat => 0.85,
+                Cat::Lynx => 0.55,
                 Cat::Puma => 0.70,
                 Cat::Tiger => 0.90,
                 _ => 0.45,
@@ -588,6 +590,7 @@ impl Skin {
             };
             let rim = match who {
                 Cat::Tiger => BLACK * 1.8,
+                Cat::Lynx => vec3(0.340, 0.235, 0.150),
                 _ => hair.lerp(WHITE, 0.4),
             };
             let bare = smooth(0.70, 0.35, hollow) * if who == Cat::Tiger { 0.6 } else { 1.0 };

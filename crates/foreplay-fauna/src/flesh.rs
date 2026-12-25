@@ -757,7 +757,7 @@ impl Plan {
                     1.0 - ((t - 0.25) / 0.75).max(0.0).powf(1.7)
                 } else if self.name == "lynx" {
                     // Upright on the outer side, slanting to the point on the inner.
-                    1.0 - t.powi(4)
+                    (1.0 - 0.85 * ((t - 0.3) / 0.7).max(0.0).powf(1.35)) * (1.0 - t.powi(12)).max(0.0).sqrt()
                 } else if self.name == "house cat" {
                     // A triangle with curved sides and a round tip.
                     (1.0 - ((t - 0.08) / 0.92).max(0.0).powf(2.0)).powf(0.85)
