@@ -707,6 +707,11 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
     // Light falls into the opening.
     let to_sun = if opened {
         vec3(0.42, 0.86, 0.35)
+    } else if let Some(s) = std::env::var("SUN").ok().filter(|_| bare) {
+        // As the flash of the photograph.
+        let mut s = s.split(',').map(|v| v.parse().expect("a number"));
+        let mut next = || s.next().expect("three numbers");
+        vec3(next(), next(), next())
     } else {
         sun.0
     };

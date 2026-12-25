@@ -154,6 +154,14 @@ impl Stone {
                 0.25,
                 "",
             ),
+            dial(
+                "fine",
+                "Fineness",
+                "how small the grains of its shape are; finer takes longer",
+                [0.4, 1.6],
+                1.0,
+                "",
+            ),
         ];
         Self {
             card: Card {
@@ -195,6 +203,9 @@ impl Stone {
             s if s < 0.5 => 96,
             _ => 144,
         };
+        if !ask.draft {
+            spec.cells = (spec.cells as f32 * of("fine")).round() as u32;
+        }
         spec
     }
 }

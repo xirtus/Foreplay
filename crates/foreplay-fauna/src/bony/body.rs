@@ -59,7 +59,9 @@ impl Hide {
         let h = self.corner();
         let long = h.x - self.plan.mouth.tip.max(0.0);
         let back = vec2(p.x, p.y) - h;
-        let t = smooth(0.0, 0.45, (-back.x - 0.55 * back.y) / long);
+        // A deep chin or belly far below it stays where it is.
+        let t = smooth(0.0, 0.45, (-back.x - 0.55 * back.y) / long)
+            * smooth(3.2, 1.5, back.length() / long);
         let q = h + Vec2::from_angle(self.plan.mouth.gape * t).rotate(back);
         // The hinge itself lies deeper than the corner of the lips.
         vec3(q.x, q.y, p.z)

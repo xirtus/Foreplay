@@ -5,7 +5,7 @@
 //! Flat pieces of cloth, and sewing them together.
 
 use bevy_math::{Vec2, Vec3};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A flat piece: `x` to the wearer's left, `y` up, metres. The warp runs up.
 #[derive(Clone, Debug, Default)]
@@ -73,6 +73,7 @@ impl Panel {
                 }
             }
         }
+        let mut on: HashSet<[i32; 2]> = at.keys().copied().collect();
         let mut inside = HashMap::new();
         for j in ends[2]..=ends[3] {
             for i in ends[0]..=ends[1] {
@@ -85,6 +86,7 @@ impl Panel {
                 let (d, e, q, _) = self.edge(p, |_| true);
                 if d < 0.5 * edge {
                     at.insert(k, (q, !self.open[e]));
+                    on.insert(k);
                     inside.insert(k, true);
                 } else {
                     inside.insert(k, self.holds(p));
@@ -92,20 +94,41 @@ impl Panel {
                 }
             }
         }
-        let mut tris = Vec::new();
-        for j in ends[2]..ends[3] {
-            for i in ends[0]..ends[1] - 1 {
-                let o = j & 1;
-                for t in [[[i, j], [i + 1, j], [i + o, j + 1]], [[i + 1, j], [i + 1 + o, j + 1], [i + o, j + 1]]] {
-                    let p = t.map(|k| at[&k]);
-                    let wide = (p[1].0 - p[0].0).perp_dot(p[2].0 - p[0].0);
-                    if t.iter().all(|k| inside[k]) && wide > 0.05 * edge * edge && self.holds((p[0].0 + p[1].0 + p[2].0) / 3.0) && !p.iter().all(|p| p.1) {
-                        tris.push(t);
+        loop {
+            let mut tris = Vec::new();
+            for j in ends[2]..ends[3] {
+                for i in ends[0]..ends[1] - 1 {
+                    let o = j & 1;
+                    for t in [[[i, j], [i + 1, j], [i + o, j + 1]], [[i + 1, j], [i + 1 + o, j + 1], [i + o, j + 1]]] {
+                        let p = t.map(|k| at[&k]);
+                        let wide = (p[1].0 - p[0].0).perp_dot(p[2].0 - p[0].0);
+                        if t.iter().all(|k| inside[k]) && wide > 0.05 * edge * edge && self.holds((p[0].0 + p[1].0 + p[2].0) / 3.0) && !p.iter().all(|p| p.1) {
+                            tris.push(t);
+                        }
                     }
                 }
             }
+            // The cloth may end only on the outline. In a corner such as the armpit a spot
+            // can end up at the rim and yet short of the seam: a hole. Onto the seam with it.
+            let mut sides: HashMap<[[i32; 2]; 2], u32> = HashMap::new();
+            for t in &tris {
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    *sides.entry([a.min(b), a.max(b)]).or_default() += 1;
+                }
+            }
+            let mut short: Vec<[i32; 2]> = sides.iter().filter(|(_, n)| **n == 1).flat_map(|(e, _)| *e).filter(|k| !on.contains(k)).collect();
+            if short.is_empty() {
+                break (at, tris);
+            }
+            short.sort_unstable();
+            short.dedup();
+            for k in short {
+                let (_, e, q, _) = self.edge(at[&k].0, |_| true);
+                at.insert(k, (q, !self.open[e]));
+                on.insert(k);
+            }
         }
-        (at, tris)
     }
 }
 
@@ -132,6 +155,40 @@ pub struct Sewn {
 }
 
 impl Sewn {
+    /// Point `gone` falls together with point `to`.
+    fn join(&mut self, gone: u32, to: u32) {
+        let place = self.at[to as usize].truncate();
+        for (t, q) in self.tris.iter_mut().zip(&mut self.flat) {
+            for (i, p) in t.iter_mut().zip(q) {
+                if *i == gone {
+                    (*i, *p) = (to, place);
+                }
+            }
+        }
+        let whole: Vec<bool> = self.tris.iter().map(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).collect();
+        let keep = |k: &mut usize| { *k += 1; whole[*k - 1] };
+        let mut k = [0; 3];
+        self.tris.retain(|_| keep(&mut k[0]));
+        self.flat.retain(|_| keep(&mut k[1]));
+        self.back.retain(|_| keep(&mut k[2]));
+        self.at.remove(gone as usize);
+        self.edge.remove(gone as usize);
+        self.tris.iter_mut().flatten().filter(|i| **i > gone).for_each(|i| *i -= 1);
+    }
+
+    /// Edges with cloth on one side only that are not a hem, cuff or neck: none, if it is sewn well.
+    #[must_use]
+    pub fn holes(&self) -> usize {
+        let mut sides: HashMap<[u32; 2], u32> = HashMap::new();
+        for t in &self.tris {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *sides.entry([a.min(b), a.max(b)]).or_default() += 1;
+            }
+        }
+        sides.iter().filter(|(e, n)| **n == 1 && e.iter().all(|i| self.edge[*i as usize][0] > 0.004)).count()
+    }
+
     /// Where a spot of the pattern lies on the bolt: a sleeve is cut out along
     /// the arm. Also metres past the armhole (less than 0 on the body).
     #[must_use]
@@ -203,17 +260,58 @@ pub fn sew_all(fronts: &[Panel], back: &Panel, edge: f32, deep: f32, middle: &dy
     let mut s = Sewn::default();
     let mut joined: HashMap<[i32; 2], (u32, Vec2)> = HashMap::new();
     for (panel, behind) in fronts.iter().map(|f| (f, false)).chain([(back, true)]) {
-        let (at, tris) = panel.cut(edge);
+        let (mut at, tris) = panel.cut(edge);
         let mut own: HashMap<[i32; 2], u32> = HashMap::new();
+        if behind {
+            // The same spot on the same seam. Where a neck or lapel differs in front, the
+            // seam's last spots differ too: those go to the nearest that is left over.
+            let mut lone: Vec<[i32; 2]> = tris.iter().flatten().copied().filter(|k| at[k].1).collect();
+            lone.sort_unstable();
+            lone.dedup();
+            let mut left = joined.clone();
+            lone.retain(|k| {
+                let same = joined.get(k).is_some_and(|j| j.1.distance(at[k].0) < 1e-5);
+                if same {
+                    own.insert(*k, joined[k].0);
+                    left.remove(k);
+                }
+                !same
+            });
+            let mut pairs: Vec<(f32, [i32; 2], [i32; 2])> = lone.iter().flat_map(|k| left.iter().map(|(j, (_, q))| (q.distance(at[k].0), *k, *j)).collect::<Vec<_>>()).filter(|p| p.0 < 0.75 * edge).collect();
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+            for (_, k, j) in pairs {
+                if !own.contains_key(&k) && let Some((i, q)) = left.remove(&j) {
+                    own.insert(k, i);
+                    at.insert(k, (q, true));
+                }
+            }
+            // One too many on this side falls together with its neighbour.
+            for k in lone {
+                let near = joined.values().map(|(i, q)| (q.distance(at[&k].0), *i, *q)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                if !own.contains_key(&k) && let Some((d, i, q)) = near && d < 0.75 * edge {
+                    own.insert(k, i);
+                    at.insert(k, (q, true));
+                }
+            }
+            // And so does one too many in front.
+            let mut extra: Vec<(u32, Vec2)> = left.into_values().collect();
+            extra.sort_by_key(|e| std::cmp::Reverse(e.0));
+            for (gone, p) in extra {
+                let near = joined.values().filter(|(i, _)| own.values().any(|o| o == i)).map(|(i, q)| (q.distance(p), *i)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                if let Some((d, to)) = near && d < 0.75 * edge && to != gone {
+                    s.join(gone, to);
+                    let moved = |i: &mut u32| if *i == gone { *i = to - u32::from(to > gone) } else if *i > gone { *i -= 1 };
+                    joined.values_mut().for_each(|v| moved(&mut v.0));
+                    own.values_mut().for_each(moved);
+                }
+            }
+        }
         let mut seam = Vec::new();
-        let first = s.at.len();
+        let (first, sewn) = (s.at.len(), s.tris.len());
         for t in &tris {
             let ids = t.map(|k| {
                 *own.entry(k).or_insert_with(|| {
                     let (p, sewn) = at[&k];
-                    if behind && sewn && let Some((i, q)) = joined.get(&k) && q.distance(p) < 1e-5 {
-                        return *i;
-                    }
                     let i = s.at.len() as u32;
                     s.at.push(p.extend(0.0));
                     let (o, w) = (panel.edge(p, |o| o), panel.edge(p, |o| !o));
@@ -225,6 +323,9 @@ pub fn sew_all(fronts: &[Panel], back: &Panel, edge: f32, deep: f32, middle: &dy
                     i
                 })
             });
+            if ids[0] == ids[1] || ids[1] == ids[2] || ids[2] == ids[0] {
+                continue;
+            }
             let uv = t.map(|k| at[&k].0);
             // faces look out of the garment
             s.tris.push(if behind { [ids[0], ids[2], ids[1]] } else { ids });
@@ -234,7 +335,7 @@ pub fn sew_all(fronts: &[Panel], back: &Panel, edge: f32, deep: f32, middle: &dy
         // A bag of cloth is round where it is widest: height² solves a soap film.
         let own: Vec<(u32, bool)> = (first..s.at.len()).map(|i| (i as u32, seam[i - first])).collect();
         let mut near: Vec<Vec<u32>> = vec![Vec::new(); s.at.len()];
-        for t in &s.tris[s.tris.len() - tris.len()..] {
+        for t in &s.tris[sewn..] {
             for k in 0..3 {
                 near[t[k] as usize].extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
             }

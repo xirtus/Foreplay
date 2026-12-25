@@ -25,7 +25,7 @@ impl Skin {
         let fine = noise(m / 5.0, self.seed + 1);
         let some = noise(m / 14.0, self.seed + 2);
         let ragged = p.w * 2.0 + some * 3.0;
-        let tawny = vec3(0.360, 0.284, 0.218).lerp(vec3(0.340, 0.282, 0.228), self.tint);
+        let tawny = vec3(0.332, 0.276, 0.224).lerp(vec3(0.316, 0.272, 0.230), self.tint);
         let white = WHITE * 1.18;
         // Grizzled: grey and umber tufts among the tawny ones.
         let tuft = self.tufts(m, 3.2, 11.0, 21);
@@ -45,6 +45,17 @@ impl Skin {
         let short = near(vec3(m.x, 0.0, m.z), &[[37.0, 0.0, 150.0], [33.0, 0.0, 180.0]]);
         blend(&mut c, vec3(0.110, 0.075, 0.050), smooth(13.0, 3.0, short + 1.4 * ragged) * smooth(-190.0, -165.0, m.y) * (0.62 + 0.5 * tuft).clamp(0.2, 0.9));
 
+        // The ridges of the forehead are pale, frosted in tufts.
+        let ridge = near(m, &[[16.0, -138.0, 190.0], [22.0, -156.0, 204.0], [30.0, -170.0, 210.0]]);
+        blend(&mut c, vec3(0.520, 0.440, 0.360), smooth(20.0, 5.0, ridge + 1.6 * ragged) * (0.55 + 0.8 * tuft + 0.4 * clump).clamp(0.0, 0.85));
+        // The dark crease between the ridges, in two broken strokes.
+        let wave = 1.6 * noise(vec3(3.0, m.y / 16.0, m.z / 16.0), self.seed + 8);
+        let crease = near(vec3((m.x + wave).abs(), m.y, m.z), &[[0.0, -104.0, 167.0], [0.0, -140.0, 193.0]])
+            .min(near(vec3((m.x - wave).abs(), m.y, m.z), &[[0.0, -172.0, 212.0], [0.0, -196.0, 224.0]]) - 1.0);
+        blend(&mut c, vec3(0.060, 0.044, 0.034), smooth(5.0, 0.8, crease + 0.9 * ragged) * (0.62 + 0.5 * tuft).clamp(0.1, 0.85));
+        // A short dark stroke at the inner end of each brow.
+        let stroke = near(m, &[[43.0, -128.0, 168.0], [38.0, -140.0, 182.0]]);
+        blend(&mut c, vec3(0.085, 0.062, 0.045), smooth(6.5, 1.5, stroke + 1.1 * ragged) * (0.55 + 0.5 * tuft).clamp(0.0, 0.8));
         // Pale over the eyes and white under them.
         let over = near(m, &[[46.0, -120.0, 152.0], [62.0, -132.0, 160.0], [84.0, -150.0, 154.0]]);
         blend(&mut c, white * 0.92, smooth(24.0, 6.0, over + 1.3 * ragged) * (0.42 + 0.45 * tuft).clamp(0.1, 0.80));
@@ -70,17 +81,10 @@ impl Skin {
         let chin = smooth(14.0, 0.0, m.x - 46.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
         blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * smooth(52.0, 30.0, m.x) * 0.7));
         hair += chin * 5.0 * smooth(-22.0, -48.0, m.z);
-        let hung = crate::lion_coat::droop(crate::cat_coat::Cat::Puma, m.x);
-        // Black down to the floor of the slit as well.
-        let line = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]];
-        let at = m + Vec3::Z * hung;
-        let deep = near(at + Vec3::Y * 6.0, &line).min(near(at + Vec3::Y * 11.0, &line) + 1.0);
-        let lips = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(52.0, 58.0, m.x);
-        let lips = smooth(5.2, 3.0, lips + 0.5 * p.w + 0.08 * (m.x - 48.0).max(0.0));
-        blend(&mut c, BLACK * 1.2, lips);
-        hair *= 1.0 - 0.8 * smooth(0.55, 1.0, lips);
-        blend(&mut c, BLACK * 1.8, smooth(-1.6, -0.2, nose) * 0.90);
-        let groove = smooth(6.4, 4.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(34.0, 28.0, m.z) * smooth(-22.0, -12.0, m.y);
+        let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Puma, m, p.w, nose, 52.0);
+        blend(&mut c, BLACK, lips);
+        blend(&mut c, BLACK * 1.4, under);
+        hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips).max(under);
         blend(&mut c, BLACK, groove);
         hair *= 1.0 - 0.8 * groove;
         Spot {
