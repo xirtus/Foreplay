@@ -7,7 +7,7 @@
 //! has its back ahead, a foot its toes.
 
 use super::head::Head;
-use crate::shape::{egg, join, limb};
+use crate::shape::{egg, join, limb, noise};
 use bevy_math::{Mat3, Quat, Vec3, vec3};
 
 /// What flesh hangs on.
@@ -348,8 +348,17 @@ impl Body {
             one = join(one, limb(p, b, c, mid * 1.02, mid), 5.0 * k);
             one = join(one, limb(p, c, e, t1 * 1.02, t1 * 0.88), 4.0 * k);
             // Knuckles, and a pad under the tip.
-            one = join(one, (p - b).length() - t0 * 1.10, 7.0 * k);
-            one = join(one, (p - c).length() - mid * 1.08, 6.0 * k);
+            one = join(one, (p - b).length() - t0 * 1.03, 10.0 * k);
+            one = join(one, (p - c).length() - mid * 1.02, 9.0 * k);
+            // On their backs the skin lies in creases, none quite straight.
+            for (at, way, t) in [(b, c - a, t0), (c, e - b, mid)] {
+                let u = (p - at).dot(way.normalize_or(Vec3::Y)) / (0.26 * t);
+                if u.abs() < 2.6 && one < t {
+                    let u = u + 0.35 * noise(p / t * 1.3);
+                    let back = crate::coat::smooth(0.1, 0.8, (p - at).dot(r.back) / t);
+                    one += 0.040 * t * back * (0.7 + 0.6 * noise(p / t * 0.9 + 7.0)).clamp(0.0, 1.0) * (-0.35 * u * u).exp() * (0.5 + 0.5 * (std::f32::consts::TAU * u).cos());
+                }
+            }
             one = join(one, (p - c.lerp(e, 0.75) + r.back * t1 * 0.28).length() - t1 * 0.86, 4.0 * k);
             // The bed of the nail.
             let way = (e - c).normalize_or(Vec3::Y);
