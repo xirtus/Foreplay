@@ -15,10 +15,10 @@ const fn digger(root: [f32; 3], k: f32, foot: [f32; 2]) -> Leg {
     Leg {
         root,
         links: [
-            link(50.0 * k, 5.0, 8.6 * k),
-            link(23.0 * k, 4.8, 7.8 * k),
-            link(31.0 * k, 4.4, 7.2 * k),
-            link(35.0 * k, 3.4, 5.2 * k),
+            link(60.0 * k, 6.4 * k, 8.8 * k),
+            link(25.0 * k, 6.0 * k, 7.8 * k),
+            link(32.0 * k, 5.6 * k, 7.2 * k),
+            link(41.0 * k, 3.8 * k, 5.2 * k),
         ],
         foot,
         nip: false,
@@ -29,97 +29,102 @@ const fn digger(root: [f32; 3], k: f32, foot: [f32; 2]) -> Leg {
 pub static DUNGENESS: Plan = Plan {
     name: "dungeness",
     shell: &[
-        [-51.0, -2.0, 0.0, 0.0, 0.0],
-        [-51.0, -2.0, 30.0, 7.0, 12.0],
-        [-45.0, -1.0, 43.0, 15.0, 18.0],
-        [-31.0, 0.0, 62.0, 21.5, 21.0],
-        [-13.0, 0.0, 79.0, 24.5, 21.0],
-        [2.0, 0.0, 85.0, 24.0, 19.0],
-        [12.0, 0.0, 78.0, 22.5, 18.0],
-        [24.0, 0.0, 64.0, 20.0, 17.0],
-        [35.0, 0.0, 47.0, 16.5, 16.0],
-        [44.0, 0.0, 29.0, 12.0, 14.0],
-        [49.0, 0.0, 17.0, 7.0, 11.0],
-        [50.0, 0.0, 0.0, 0.0, 0.0],
+        [-58.0, -2.0, 0.0, 0.0, 0.0],
+        [-58.0, -2.0, 24.0, 5.0, 12.0],
+        [-51.0, -1.0, 36.0, 11.0, 19.0],
+        [-42.0, 0.0, 47.0, 15.0, 25.0],
+        [-30.0, 0.0, 62.0, 18.5, 28.0],
+        [-17.0, 0.0, 77.0, 21.0, 32.0],
+        [-7.0, 0.0, 85.5, 21.0, 32.0],
+        [3.0, 0.0, 87.5, 21.5, 32.0],
+        [14.0, 0.0, 84.5, 20.5, 32.0],
+        [24.0, 0.0, 78.5, 19.5, 32.0],
+        [33.0, 0.0, 70.0, 17.0, 32.0],
+        [42.0, 0.0, 57.0, 14.0, 31.0],
+        [48.0, 0.0, 43.0, 10.0, 26.0],
+        [52.0, 0.0, 30.0, 7.5, 21.0],
+        [54.5, 0.0, 17.0, 5.0, 14.0],
+        [55.5, 0.0, 0.0, 0.0, 0.0],
     ],
-    full: 1.12,
-    high: 32.0,
+    full: 1.28,
+    high: 37.0,
     nose: 0.10,
     thorns: &[
         // Ten teeth from the widest place to the eye.
-        thorn(0.455, 0.248, [1.0, 0.05, 0.28], 8.5, 4.2),
-        thorn(0.500, 0.247, [1.0, 0.05, 0.75], 5.5, 3.8),
-        thorn(0.540, 0.246, [0.9, 0.05, 0.80], 5.2, 3.7),
-        thorn(0.578, 0.245, [0.8, 0.05, 0.85], 5.0, 3.6),
-        thorn(0.614, 0.244, [0.8, 0.05, 0.90], 4.8, 3.5),
-        thorn(0.650, 0.243, [0.7, 0.05, 0.95], 4.6, 3.3),
-        thorn(0.686, 0.242, [0.6, 0.05, 1.0], 4.5, 3.1),
-        thorn(0.722, 0.241, [0.6, 0.05, 1.0], 4.4, 2.9),
-        thorn(0.760, 0.240, [0.5, 0.05, 1.0], 4.3, 2.7),
-        thorn(0.800, 0.238, [0.4, 0.05, 1.0], 4.2, 2.5),
-        thorn(0.860, 0.160, [0.2, 0.05, 1.0], 4.5, 2.0),
-        thorn(0.915, 0.070, [0.1, 0.05, 1.0], 4.0, 1.8),
-        thorn(0.915, 0.0, [0.0, 0.05, 1.0], 5.0, 1.8),
+        thorn(0.470, 0.247, [1.0, 0.05, 0.28], 6.0, 2.2),
+        thorn(0.520, 0.246, [1.0, 0.05, 0.6], 3.9, 2.4),
+        thorn(0.565, 0.245, [0.95, 0.05, 0.65], 3.7, 2.2),
+        thorn(0.607, 0.244, [0.9, 0.05, 0.7], 3.6, 2.2),
+        thorn(0.650, 0.243, [0.85, 0.05, 0.75], 3.4, 2.0),
+        thorn(0.690, 0.242, [0.75, 0.05, 0.8], 3.2, 1.9),
+        thorn(0.727, 0.241, [0.65, 0.05, 0.9], 3.1, 1.9),
+        thorn(0.765, 0.240, [0.55, 0.05, 1.0], 2.9, 1.7),
+        thorn(0.800, 0.239, [0.45, 0.05, 1.0], 2.7, 1.6),
+        thorn(0.835, 0.238, [0.35, 0.05, 1.0], 2.5, 1.4),
+        thorn(0.915, 0.170, [0.2, 0.15, 1.0], 2.2, 1.3),
+        thorn(0.950, 0.080, [0.1, 0.15, 1.0], 2.0, 1.2),
+        thorn(0.950, 0.0, [0.0, 0.15, 1.0], 2.6, 1.2),
     ],
     rough: (0, 0.0),
     tail: None,
     claw: Some(Claw {
-        root: [36.0, -9.0, 24.0],
+        root: [38.0, -15.0, 28.0],
         arm: [
             link(42.0, 9.0, 11.0),
-            link(25.0, 11.5, 12.0),
-            link(84.0, 10.5, 16.5),
+            link(31.0, 11.5, 13.0),
+            link(80.0, 9.6, 14.6),
         ],
         palm: 0.50,
-        ways: [[0.86, 0.10, 0.52], [0.25, -0.06, 1.0], [-0.82, -0.26, 0.62]],
+        ways: [[0.95, 0.12, 0.12], [0.42, -0.06, 1.0], [-0.48, -0.24, 0.90]],
         open: 0.32,
         other: 1.0,
         knobs: (8, 2.0),
         hook: 0.55,
     }),
     legs: &[
-        digger([45.0, -10.0, 14.0], 1.00, [128.0, 48.0]),
-        digger([49.0, -10.0, 0.0], 1.06, [142.0, 6.0]),
-        digger([46.0, -10.0, -15.0], 1.00, [132.0, -42.0]),
-        digger([37.0, -10.0, -29.0], 0.86, [100.0, -84.0]),
+        digger([44.0, -20.0, 18.0], 1.00, [182.0, 40.0]),
+        digger([47.0, -20.0, 0.0], 1.06, [195.0, -8.0]),
+        digger([44.0, -20.0, -19.0], 1.00, [178.0, -62.0]),
+        digger([35.0, -18.0, -35.0], 0.86, [136.0, -112.0]),
     ],
     feelers: &[
         Feeler {
-            root: [12.0, -1.0, 46.0],
-            base: [[4.0, 1.7], [3.0, 1.3], [3.0, 1.1]],
-            way: [0.35, 0.25, 1.0],
-            whip: [16.0, 0.55],
+            root: [11.6, -1.6, 53.0],
+            base: [[2.6, 1.5], [2.0, 1.1], [1.8, 0.8]],
+            way: [0.35, 0.45, 1.0],
+            whip: [9.0, 0.40],
             whips: 1,
             bend: [0.55, 0.30, 0.0],
         },
         Feeler {
-            root: [4.5, -1.0, 47.0],
-            base: [[3.0, 1.6], [2.5, 1.3], [2.5, 1.0]],
-            way: [0.25, 0.65, 1.0],
-            whip: [6.0, 0.6],
-            whips: 2,
-            bend: [0.30, 0.35, 0.0],
+            root: [5.0, 0.2, 53.6],
+            base: [[3.0, 1.7], [2.6, 1.3], [2.6, 0.95]],
+            way: [0.12, 1.0, 0.75],
+            whip: [9.0, 0.7],
+            whips: 1,
+            bend: [0.10, 0.15, 0.0],
         },
     ],
     eye: Eye {
-        root: [12.5, 4.0, 44.5],
+        root: [19.8, -1.5, 45.6],
         way: [0.30, 0.45, 1.0],
         stalk: 6.0,
-        ball: 2.7,
-        oval: 1.1,
+        ball: 4.5,
+        oval: 1.0,
     },
-    mouth: ([8.2, -9.5, 46.0], 21.0, 6.2),
+    mouth: ([13.0, -13.5, 45.0], 30.0, 6.2),
     doors: true,
     plates: &[
-        // Doors in two leaves, the rods beside them, the feet between, and
-        // the sill above.
-        plate(0, [5.4, -14.2, 43.4], [4.6, 6.4, 2.2], 0.62),
-        plate(0, [5.6, -5.6, 48.4], [4.4, 3.9, 2.0], 0.50),
-        plate(1, [10.9, -11.0, 44.6], [1.25, 9.6, 1.5], 0.60),
-        plate(2, [1.0, -4.6, 48.6], [1.1, 2.0, 1.2], 0.5),
-        plate(2, [0.9, -8.0, 47.2], [1.0, 1.9, 1.1], 0.6),
-        plate(2, [0.8, -11.2, 45.4], [0.8, 1.7, 1.0], 0.6),
-        plate(3, [0.0, -0.8, 48.8], [9.5, 1.3, 1.8], 0.0),
+        // Doors in two leaves, the rods beside them, the feet between, the
+        // lids beside the eyes, and the sill.
+        plate(0, [10.6, -13.0, 52.8], [6.7, 6.7, 2.7], 0.34).splayed(-0.30),
+        plate(0, [11.6, -23.6, 47.6], [8.2, 5.8, 2.4], 0.70).splayed(-0.42),
+        plate(1, [21.2, -19.6, 47.4], [2.5, 7.4, 2.4], 0.55).splayed(0.38),
+        plate(2, [2.7, -11.6, 54.4], [1.5, 2.5, 1.5], 0.2),
+        plate(2, [2.6, -16.2, 53.2], [1.45, 2.5, 1.5], 0.3),
+        plate(2, [2.4, -21.0, 51.0], [1.2, 2.7, 1.3], 0.5),
+        plate(4, [16.4, 1.0, 53.4], [3.2, 3.5, 2.6], 0.1).splayed(-0.35),
+        plate(3, [0.0, -5.4, 54.6], [4.4, 1.7, 1.5], 0.0),
     ],
     scale: [0.0, 0.0],
     hairy: 0.35,
@@ -139,7 +144,6 @@ fn dungeness(s: &Place) -> Look {
     let mid = cloud(p * 0.16);
     let fine = cloud(p * 0.9);
     let around = (s.u - s.u.round()).abs();
-    let cream = hue(0.52, 0.315, 0.150);
     let mut c = hue(0.60, 0.285, 0.105);
     c.colour *= 1.0 + 0.22 * mid + 0.12 * fine;
     // Grains stand on it like on fine leather.
@@ -150,11 +154,13 @@ fn dungeness(s: &Place) -> Look {
         Part::Shell => {
             let x = s.p.x.abs();
             let above = smooth(0.262, 0.236, around);
-            c = hue(0.165, 0.060, 0.045).over(plum, smooth(-0.2, 0.35, big));
-            c = c.over(
-                hue(0.24, 0.115, 0.062),
-                0.7 * smooth(0.45, 1.0, x / 84.0 + 0.25 * mid),
+            // Tan in the middle, dusky plum towards the rim.
+            let out = (x / 84.0).powi(2) + (s.p.z / 60.0).powi(2);
+            c = hue(0.250, 0.138, 0.096).over(
+                hue(0.150, 0.070, 0.074),
+                smooth(0.25, 0.95, out + 0.25 * big),
             );
+            c = c.over(plum, 0.45 * smooth(0.05, 0.6, big + 0.4 * mid));
             // Pale dots along the lines that part its lobes.
             let lobe = |cx: f32, cz: f32, rx: f32, rz: f32| {
                 let (dx, dz) = ((x - cx) / rx, (s.p.z - cz) / rz);
@@ -169,16 +175,27 @@ fn dungeness(s: &Place) -> Look {
                 lobe(0.0, -33.0, 17.0, 12.0),
             ];
             let near = mounds.iter().copied().fold(-1.0f32, f32::max);
-            c.lift += 2.0 * smooth(-0.15, 0.55, near);
             let seam = smooth(0.16, 0.02, near.abs());
-            c = c.over(hue(0.50, 0.300, 0.190), 0.28 * seam);
-            let (e, k) = dots(p * 0.36);
+            c.colour *= 1.0 - 0.10 * seam;
+            // A chain of cream spots bends over each shoulder.
+            let arc = (vec3(x - 33.0, 0.0, (s.p.z - 17.0) * 1.5).length() - 15.0).abs();
+            let (e, k) = dots(p * 0.30);
             c = c.over(
-                hue(0.74, 0.52, 0.36),
-                0.75 * smooth(0.30, 0.16, e) * smooth(0.45, 0.6, k) * smooth(0.1, 0.8, seam + 0.35),
+                hue(0.72, 0.56, 0.42),
+                0.85 * smooth(0.44, 0.32, e)
+                    * smooth(0.35, 0.5, k)
+                    * smooth(4.5, 2.0, arc)
+                    * smooth(8.0, 14.0, s.p.z),
             );
-            c.lift += 0.16 * grain * (0.5 + own);
+            // Fine dark grains all over, as if peppered.
+            let (g, own2) = dots(p * 1.7);
+            c = c.over(
+                hue(0.060, 0.028, 0.034),
+                0.70 * smooth(0.46, 0.26, g) * smooth(0.10, 0.4, own2),
+            );
+            c.lift += 0.05 * grain * (0.5 + own);
             c.colour *= 1.0 + 0.20 * mid + 0.10 * fine;
+            c.lift += 1.5 * smooth(-0.35, 0.65, near);
             // Silt has settled on the back.
             let silt =
                 smooth(0.05, 0.40, cloud(p * 0.09 + 8.0)) * smooth(60.0, 10.0, x + s.p.z.max(0.0));
@@ -188,39 +205,62 @@ fn dungeness(s: &Place) -> Look {
                     lift: c.lift + 0.15 * fine,
                     ..hue(0.27, 0.205, 0.135)
                 },
-                0.45 * silt,
+                0.25 * silt,
             );
-            let mut below = cream;
+            // The face is pale up to the brow, mottled with plum.
+            let brow = smooth(27.0, 22.0, x) * smooth(44.0, 48.0, s.p.z);
+            let above = above * (1.0 - brow * smooth(6.0, 4.4, s.p.y + 0.8 * mid));
+            let mut below = hue(0.70, 0.630, 0.490);
             below.colour *= 1.0 + 0.12 * mid;
-            below.lift = 0.12 * grain;
+            below.lift = 0.22 * grain * smooth(-0.1, 0.3, big);
+            below = below.over(
+                plum,
+                0.7 * brow * smooth(-3.5, -1.5, s.p.y) * smooth(0.05, 0.25, cloud(p * 0.45)),
+            );
             // The frame round the doors.
             let frame =
-                smooth(13.6, 12.8, x) * smooth(-0.5, -1.5, s.p.y) * smooth(34.0, 38.0, s.p.z);
-            below = below.over(hue(0.20, 0.105, 0.045), 0.8 * frame);
+                smooth(23.6, 22.6, x) * smooth(-0.5, -1.5, s.p.y) * smooth(39.0, 43.0, s.p.z);
+            below = below.over(hue(0.40, 0.270, 0.120), 0.8 * frame);
             below.lift -= 3.4 * frame;
-            let rim = smooth(0.9, 0.2, (x - 14.2).abs())
+            let rim = smooth(0.9, 0.2, (x - 24.3).abs())
                 * smooth(-0.5, -1.5, s.p.y)
-                * smooth(30.0, 36.0, s.p.z);
+                * smooth(35.0, 41.0, s.p.z);
             below.lift += 0.7 * rim;
             // Folds run out from it under the rim of the shell.
             let fold = (s.p.y + 5.0 - 0.055 * x + 0.5 * mid).abs();
-            below.lift -= 0.5 * smooth(0.8, 0.1, fold) * smooth(14.0, 17.0, x);
+            below.lift -= 0.5 * smooth(0.8, 0.1, fold) * smooth(24.0, 27.0, x);
             below = below.over(
-                hue(0.30, 0.150, 0.060),
-                0.55 * smooth(0.1, 0.4, cloud(p * vec3(0.07, 0.22, 0.12))),
+                hue(0.50, 0.390, 0.230),
+                0.40 * smooth(0.1, 0.4, cloud(p * vec3(0.07, 0.22, 0.12))),
             );
             c = below.over(c, above);
-            c.lift += hollow(s.p, [13.6, 5.0, 47.0], 4.6, 1.9);
+            // The eyes lie in china bowls, and the whole rim is beaded.
+            let bowl = vec3(x, s.p.y, s.p.z).distance(vec3(21.6, 1.5, 53.0)) / 7.2;
+            c = c.over(hue(0.36, 0.290, 0.215), smooth(1.04, 0.94, bowl));
+            let edge = smooth(0.010, 0.003, (around - 0.244).abs()).max(smooth(
+                0.09,
+                0.03,
+                (bowl - 1.06).abs(),
+            )) * smooth(-20.0, -5.0, s.p.z);
+            let (e, _) = dots(p * 0.85);
+            c = c.over(hue(0.42, 0.170, 0.075), 0.8 * edge * smooth(0.50, 0.30, e));
+            c.lift += 0.55 * edge * smooth(0.50, 0.15, e);
+            c.lift += hollow(s.p, [21.6, 1.5, 53.0], 7.2, 5.0);
             c.rough = 0.33;
         }
         Part::Arm | Part::Hand | Part::Finger => {
             let dark = smooth(0.24, 0.06, around + 0.12 * mid);
-            c = cream.over(hue(0.52, 0.200, 0.095), 0.7 * smooth(0.42, 0.18, around));
-            c = c.over(hue(0.250, 0.085, 0.110), 0.85 * dark);
+            c = hue(0.62, 0.44, 0.27)
+                .over(hue(0.60, 0.215, 0.070), 0.85 * smooth(0.42, 0.18, around));
+            // Plum grains, thick on the wrist and thin on the hand.
+            let (g, _) = dots(p * 0.75);
+            let net = smooth(0.62, 0.30, g);
+            let much = if s.part == Part::Arm { 0.95 } else { 0.55 };
+            c = c.over(hue(0.200, 0.060, 0.075), much * dark * (0.25 + 0.75 * net));
             // Ridges of grains run along the hand.
             let rows = ((around * 31.0).sin()).max(0.0).powi(4);
-            c.lift = 0.55 * rows * smooth(0.55, 0.2, d) + 0.12 * grain;
-            c = c.over(hue(0.70, 0.46, 0.32), 0.35 * rows);
+            c.lift = 0.85 * rows * smooth(0.55, 0.2, d) + 0.12 * grain;
+            c = c.over(hue(0.70, 0.46, 0.32), 0.55 * rows * smooth(0.55, 0.2, d));
             let white = if s.part == Part::Hand {
                 smooth(0.55, 0.72, s.t)
             } else if s.part == Part::Finger {
@@ -244,14 +284,16 @@ fn dungeness(s: &Place) -> Look {
             }
         }
         Part::Leg => {
-            c = cream.over(
-                hue(0.50, 0.150, 0.036),
-                smooth(0.46, 0.20, around + 0.08 * mid),
-            );
+            // Orange above in blots, cream on the flanks, plum along the ridges.
+            let blot = smooth(0.40, 0.10, around + 0.22 * mid + 0.10 * big);
+            c = hue(0.66, 0.520, 0.330).over(hue(0.60, 0.200, 0.055), 0.92 * blot);
+            let ridge = smooth(0.045, 0.012, (around - 0.13 + 0.02 * mid).abs());
             c = c.over(
-                hue(0.270, 0.095, 0.105),
-                0.75 * smooth(0.13, 0.03, around + 0.10 * mid) * f32::from(u8::from(s.seg < 3)),
+                hue(0.300, 0.070, 0.050),
+                0.65 * ridge * f32::from(u8::from(s.seg < 3)),
             );
+            let (e, _) = dots(p * 0.55);
+            c = c.over(hue(0.34, 0.085, 0.040), 0.5 * blot * smooth(0.45, 0.25, e));
             c.lift = 0.10 * grain;
             if s.seg == 3 {
                 // Grooves run to the point.
@@ -265,24 +307,46 @@ fn dungeness(s: &Place) -> Look {
             c.colour *= 1.0 + 0.10 * fine;
         }
         Part::Thorn => {
-            c = hue(0.60, 0.330, 0.200).over(hue(0.82, 0.66, 0.48), smooth(0.5, 0.95, s.t))
+            c = hue(0.42, 0.190, 0.100).over(hue(0.80, 0.66, 0.50), smooth(0.45, 0.80, s.t))
         }
         Part::Mouth => {
-            c = hue(0.44, 0.235, 0.085).over(cream, smooth(-0.1, 0.4, mid));
-            // Pale rims, and a groove down the leaf.
-            let rim = smooth(0.62, 0.88, (2.0 * s.t - 1.0).abs()).max(smooth(
-                0.10,
-                0.05,
+            // The leaves are china white, amber at their rims.
+            c = hue(0.60, 0.520, 0.370).over(hue(0.66, 0.60, 0.48), smooth(-0.2, 0.3, mid));
+            let top = smooth(0.80, 0.97, s.t);
+            let rim = smooth(0.70, 0.98, (2.0 * s.t - 1.0).abs()).max(smooth(
+                0.09,
+                0.02,
                 (around - 0.25).abs(),
             ));
-            c = c.over(hue(0.62, 0.44, 0.255), 0.75 * rim);
+            c = c.over(hue(0.54, 0.330, 0.120), 0.65 * rim);
+            let (e, _) = dots(p * 0.62);
             if s.nth == 0 {
-                c.lift = -0.45 * smooth(0.035, 0.008, (s.u - 0.035).abs().min((s.u - 0.965).abs()));
+                c = c.over(hue(0.20, 0.060, 0.035), 0.85 * top * smooth(0.40, 0.28, e));
             }
-            c.lift += 0.10 * grain;
+            if s.nth == 4 {
+                let blot = smooth(0.0, 0.16, cloud(p * 0.42 + 3.0));
+                c = c.over(hue(0.130, 0.040, 0.065), 0.9 * blot);
+            }
+            c.lift = 0.07 * grain + 0.10 * mid;
+            c.rough = 0.28;
         }
-        Part::Stalk => c = hue(0.42, 0.170, 0.110),
-        Part::Eye => c = night(s),
+        Part::Base | Part::Whip => {
+            // Pale rings with plum between.
+            let ring =
+                (s.t * std::f32::consts::TAU * if s.part == Part::Whip { 9.0 } else { 1.0 }).cos();
+            c = hue(0.60, 0.510, 0.400).over(
+                hue(0.170, 0.070, 0.090),
+                0.75 * smooth(0.3, 0.9, ring + 0.5 * fine),
+            );
+        }
+        Part::Stalk => c = hue(0.52, 0.360, 0.230).over(plum, 0.6 * smooth(0.1, 0.3, fine)),
+        Part::Eye => {
+            c = Look {
+                rough: 0.10,
+                ..hue(0.066, 0.072, 0.050)
+            }
+            .over(night(s), 0.3)
+        }
         Part::Hair => {
             c = Look {
                 rough: 0.6,
