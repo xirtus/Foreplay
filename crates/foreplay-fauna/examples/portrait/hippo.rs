@@ -83,7 +83,7 @@ impl Hippo {
             );
         }
         bristles(|line, thick| {
-            bristle(&mut tris, line.map(place), thick, vec3(0.16, 0.10, 0.07));
+            bristle(&mut tris, line.map(place), thick, vec3(0.050, 0.032, 0.022));
         });
         Self { tris, put }
     }
@@ -108,6 +108,19 @@ impl Hippo {
             let e = 0.000_35;
             let lean = |v: Vec3| wrinkle(q + v * e) - wrinkle(q - v * e);
             let bump = vec3(lean(Vec3::X), lean(Vec3::Y), lean(Vec3::Z)) / (2.0 * e);
+            // Where it is wet, water rounds the fine relief off and leaves pillows
+            // that shine one by one.
+            let on = to_head(q);
+            let soaked = smooth(0.45, 0.80, c.uv.x) * (0.25 + 0.75 * smooth(0.12, 0.22, on.z));
+            let e = 0.000_8;
+            let pad = |v: Vec3| {
+                let p = on + 0.004 * flow(on * 70.0);
+                noise((p + v) * 85.0) + 0.45 * noise((p + v) * 190.0)
+            };
+            let wide = |v: Vec3| (pad(v * e) - pad(v * -e)) / (2.0 * e);
+            let pads = vec3(wide(Vec3::X), wide(Vec3::Y), wide(Vec3::Z)) * 0.001_7;
+            let bump = bump * (1.0 - 0.45 * soaked)
+                + bevy_math::Quat::from_rotation_x(HANG) * pads * soaked;
             let bump = self.put.transform_vector3(bump);
             let bump = bump - c.n * bump.dot(c.n);
             let own = noise(q * 7.0) + 0.5 * noise(q * 17.0);
@@ -116,15 +129,39 @@ impl Hippo {
             let dust = 1.0 + 0.12 * noise(q * 350.0) * near;
             let deep = (wrinkle(q) / 0.0008).clamp(-1.0, 0.0);
             Matter {
-                colour: c.colour * (1.0 - 0.30 * dips) * dust * (1.0 + 0.35 * deep * near),
+                colour: c
+                    .colour
+                    .lerp(vec3(0.27, 0.215, 0.150), fibre(on) * (1.0 - soaked) * near)
+                    * (1.0 - 0.30 * dips)
+                    * dust
+                    * (1.0 + 0.35 * deep * near),
                 through: Vec3::ZERO,
-                rough: 0.46 - 0.30 * wet + 0.08 * noise(q * 60.0),
+                rough: 0.46 - 0.25 * wet + 0.08 * noise(q * 60.0),
                 gloss: 0.035,
-                n: (c.n - bump * 0.9 * near + flow(q * 700.0) * 0.05 * near).normalize(),
+                n: (c.n - bump * 0.9 * near + flow(q * 700.0) * 0.05 * near * (1.0 - 0.8 * soaked))
+                    .normalize(),
                 film: Vec2::ZERO,
             }
         })
     }
+}
+
+/// Thin pale threads of dried skin and sparse hair on its brow, bridge and
+/// temples, 0..1.
+fn fibre(q: Vec3) -> f32 {
+    let on = smooth(-0.10, -0.03, q.y + 0.25 * q.z)
+        * smooth(0.30, 0.20, q.z)
+        * smooth(-0.36, -0.28, q.z);
+    if on <= 0.0 {
+        return 0.0;
+    }
+    let bend = q + 0.004 * flow(q * 14.0) + 0.0005 * flow(q * 120.0);
+    let one = |o: f32, way: Vec3| {
+        let line = noise(bend * way + o).abs();
+        smooth(0.170, 0.030, line) * smooth(-0.15, 0.35, noise(q * 47.0 + o))
+    };
+    let two = one(3.0, vec3(180.0, 180.0, 18.0)).max(one(17.0, vec3(160.0, 22.0, 160.0)));
+    0.55 * on * two
 }
 
 /// Height of the river's bed and banks, seen from the camera: `side` to its
