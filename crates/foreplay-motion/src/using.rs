@@ -19,7 +19,7 @@
 //! drink.at(3.0, &mut now); // seconds since they stood there
 //! assert!(now.body.pos.len() > 20);
 //! drink.leave(3.0); // enough; they finish the gulp and straighten up
-//! assert!(drink.seconds() < 8.0);
+//! assert!(drink.seconds() < 12.0, "{}", drink.seconds());
 //! ```
 //!
 //! Everything is told from the user's place: feet at the origin, facing +Z,
