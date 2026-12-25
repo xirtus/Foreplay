@@ -24,6 +24,8 @@ use crate::{Cells, EyeAnatomy, EyeRecipe, EyeSurface, IrisRecipe, ScleraRecipe};
 pub enum AnimalEye {
     /// Dark brown, a wide bar.
     Horse,
+    /// Almost black brown, a pupil that lies.
+    Zebra,
     /// Nearly black, a wide bar.
     Deer,
     /// Small, dark brown, round.
@@ -36,6 +38,16 @@ pub enum AnimalEye {
     Wolf,
     /// Amber to tan, an upright oval.
     Lynx,
+    /// Grey green to amber, round. A cat this large has a round pupil.
+    Puma,
+    /// Amber, round.
+    Lion,
+    /// Yellow gold, round.
+    Tiger,
+    /// Between green and yellow, round.
+    Leopard,
+    /// Yellow, the pupil upright.
+    Bobcat,
     /// Blood red, round. Birds' eyes are nearly all iris and pupil.
     Condor,
     /// Pale yellow, a small round pupil.
@@ -142,12 +154,18 @@ impl AnimalEye {
     pub fn globe(self) -> f32 {
         match self {
             Self::Horse => 21.0,
+            Self::Zebra => 20.5,
             Self::Deer => 15.5,
             Self::Bear => 10.0,
             Self::Raccoon => 6.5,
             Self::Mouse => 1.6,
             Self::Wolf => 11.0,
             Self::Lynx => 11.5,
+            Self::Puma => 15.0,
+            Self::Lion => 20.0,
+            Self::Tiger => 21.0,
+            Self::Leopard => 16.5,
+            Self::Bobcat => 11.5,
             Self::Condor => 9.0,
             Self::Flamingo => 6.8,
             Self::Hummingbird => 1.7,
@@ -218,7 +236,7 @@ impl AnimalEye {
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
-            Self::Horse | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
+            Self::Horse | Self::Zebra | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
@@ -285,6 +303,11 @@ impl AnimalEye {
                     [0.066, 0.027, 0.011],
                     RUFF,
                 )
+            },
+            Self::Zebra => Look {
+                veil: 0.05,
+                fringe: 1.0,
+                ..look(0.80, 0.42, [1.60, 0.85], [0.017, 0.009, 0.006], [0.026, 0.013, 0.008], RUFF)
             },
             Self::Camel => Look {
                 veil: 0.24,
@@ -353,6 +376,31 @@ impl AnimalEye {
                 [0.29, 0.245, 0.150],
                 RUFF,
             ),
+            Self::Puma => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.36, round, [0.200, 0.165, 0.095], [0.215, 0.200, 0.140], RUFF)
+            },
+            Self::Lion => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.32, round, [0.190, 0.112, 0.048], [0.235, 0.155, 0.080], RUFF)
+            },
+            Self::Tiger => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.25, round, [0.330, 0.205, 0.066], [0.400, 0.340, 0.200], RUFF)
+            },
+            Self::Leopard => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.24, round, [0.270, 0.205, 0.090], [0.340, 0.300, 0.175], RUFF)
+            },
+            Self::Bobcat => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.40, [0.80, 1.18], [0.150, 0.112, 0.060], [0.175, 0.150, 0.092], RUFF)
+            },
             Self::Condor => Look {
                 white: Vec3::new(0.62, 0.025, 0.018),
                 ..look(
@@ -940,6 +988,10 @@ impl Look {
 }
 
 impl AnimalEye {
+    const fn is_cat(self) -> bool {
+        matches!(self, Self::Puma | Self::Lion | Self::Tiger | Self::Leopard | Self::Bobcat)
+    }
+
     /// Its colour from afar, for a plain ball in place of the grown eye:
     /// `out` from the line it looks along, 1 at the rim of the clear front,
     /// and `turn` round from the side of the nose.
@@ -1001,7 +1053,8 @@ impl EyeRecipe {
             furrows: 5,
             freckles: 0,
             root_ring: 1.0,
-            relief: 0.8,
+            // A cat's is smooth as velvet.
+            relief: if who.is_cat() { 0.30 } else { 0.8 },
             seed,
         };
         Self {
