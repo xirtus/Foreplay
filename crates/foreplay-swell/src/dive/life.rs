@@ -173,7 +173,13 @@ fn kind_of(body: &Body, k: f32, near: f32, cells: &[(f32, f32)]) -> Kind {
             let k = if k == hide(Cover::Barbs) && v.hair == 0.0 { hide(if v.rough < 0.36 { Cover::Horn } else { Cover::Scutes }) } else { k };
             // the plates of a turtle's shell are smooth and hard, the rest of it is leather
             let k = if k == hide(Cover::Leather) && v.rough < 0.34 { hide(Cover::Horn) } else { k };
-            Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: k }, bones: v.bones, weights: v.weights, grain: packed(v.grain) }
+            // teeth and the mouth of an eel are smooth
+            let eel = k == hide(Cover::Mottled) || k == hide(Cover::Slime);
+            let inside = eel && v.rough < 0.24;
+            // the ink of a wolf eel's hide makes its fins darker than they were dyed
+            let light = if k == hide(Cover::Mottled) && v.hair < 0.0 { 1.7 } else { 1.0 };
+            let k = if inside { hide(Cover::Wet) } else { k };
+            Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: (v.colour * light).to_array(), kind: k }, bones: v.bones, weights: v.weights, grain: packed(v.grain) }
         })
         .collect();
     let mut tris = body.indices.clone();
@@ -335,8 +341,8 @@ fn grow(who: Who) -> Kind {
         Who::Wrasse => fish(&bony::cortez::CORTEZ_RAINBOW, Cover::FineScales, [0.9, 3.0, 9.0]),
         Who::Grouper => fish(&bony::cortez::LEOPARD_GROUPER, Cover::FineScales, [4.0, 9.0, 24.0]),
         Who::BlueRock => fish(&bony::cortez::BLUE_ROCKFISH, Cover::FineScales, [2.0, 5.5, 16.0]),
-        Who::WolfEel => fish(&bony::eel::WOLF_EEL, Cover::Wet, [4.0, 9.0, 24.0]),
-        Who::Moray => fish(&bony::eel::GREEN_MORAY, Cover::Wet, [4.0, 9.0, 24.0]),
+        Who::WolfEel => fish(&bony::eel::WOLF_EEL, Cover::Mottled, [4.0, 9.0, 24.0]),
+        Who::Moray => fish(&bony::eel::GREEN_MORAY, Cover::Slime, [4.0, 9.0, 24.0]),
         Who::Hammerhead => kind_of(&hammerhead::GREAT_HAMMERHEAD.grow(), hide(Cover::Denticles), 10.0, &[(0.020, 24.0), (0.055, 90.0)]),
         Who::ReefShark => kind_of(&reef_shark::GREY_REEF.grow(), hide(Cover::Denticles), 6.0, &[(0.012, 16.0), (0.032, 70.0)]),
         Who::Garibaldi => kind_of(&garibaldi::grow(), hide(Cover::Scales), 1.6, &[(0.004, 4.0), (0.011, 11.0), (0.024, 60.0)]),

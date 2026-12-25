@@ -103,6 +103,7 @@ pub static WHALE_SHARK: Shark = Shark {
     mouth: Mouth {
         front: 0.0050,
         corner: vec2(0.0360, 0.4200),
+        bow: 1.9,
         gape: 0.0085,
         teeth: [22, 22],
         tall: 0.0011,

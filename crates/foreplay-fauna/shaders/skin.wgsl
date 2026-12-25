@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // The skin of animals up close: the same sums as src/skin.rs, which explains them.
-// Covers: 0 wet, 1 fine scales, 2 a shark's teeth, 3 barbs, 4 scutes, 5 leather, 6 paw, 7 scales, 8 fur.
+// Covers: 0 wet, 1 fine scales, 2 a shark's teeth, 3 barbs, 4 scutes, 5 leather, 6 paw, 7 scales, 8 horn, 9 fur, 10 a wolf eel's hide, 11 slime.
 struct PeltTouch {
     n: vec3<f32>, shade: f32,
     lie: vec3<f32>, nap: f32,
@@ -78,6 +78,15 @@ fn pelt_scratches(q: vec3<f32>, n: vec3<f32>, g: vec3<f32>, often: f32, wide: f3
     }
     return o;
 }
+fn pelt_strewn(q: vec3<f32>) -> vec2<f32> {
+    let c = vec3<i32>(floor(q)); var best = vec2(9.0, 0.0);
+    for (var k = 0; k < 27; k++) {
+        let i = c + pelt_near(k); let r = distance(q, vec3<f32>(i) + 0.5 + (pelt_three(i) - 0.5) * 0.8);
+        if (r < best.x) { best = vec2(r, pelt_hash(i, 4u)); }
+    }
+    return best;
+}
+fn pelt_bent(q: vec3<f32>, much: f32) -> vec3<f32> { return q + much * vec3(pelt_noise(q * 0.7), pelt_noise(q * 0.7 + 7.0), pelt_noise(q * 0.7 + 13.0)); }
 fn pelt_seen(px: f32, size: f32) -> f32 { return 1.0 - pelt_ease(0.22, 0.75, px / size); }
 // p in metres and n on the animal at rest, `grain` the way the skin lies, `px` metres of skin to a pixel
 fn pelt_touch(kind: u32, p: vec3<f32>, n: vec3<f32>, grain: vec3<f32>, px: f32) -> PeltTouch {
@@ -91,6 +100,35 @@ fn pelt_touch(kind: u32, p: vec3<f32>, n: vec3<f32>, grain: vec3<f32>, px: f32) 
         let k = pelt_seen(px, 0.0016);
         if (k > 0.0) { o.n = normalize(n - lie * (0.030 * k * pelt_lines(p / 0.006, lie, 4.0))); }
         if (px < 0.012) { o.scar = 0.45 * pelt_scratches(p / 0.16, n, lie, 0.10, 0.006, px / 0.16); }
+    } else if (kind == 10u) {
+        o.gloss = 0.030; o.rough = vec2(0.40, 0.44);
+        let w = pelt_bent(p / 0.0030, 1.3); let a = 0.48 * pelt_noise(w) + 0.32 * pelt_noise(w * 2.1 + 3.0) + 0.20 * pelt_noise(w * 4.9 + 9.0);
+        let soft = 0.060 + 0.25 * min(px / 0.0030, 1.0); let much = 0.34 * (pelt_noise(p * 62.0) - 0.5);
+        var ink = 0.46 + much + pelt_seen(px, 0.0030) * (0.94 * pelt_ease(0.5 - soft, 0.5 + soft, a + 0.35 * much) - 0.46 - much);
+        let e = pelt_strewn(p / 0.0125); let r = 0.12 + 0.26 * e.y * e.y;
+        ink = max(ink, pelt_seen(px, 0.007) * (1.0 - pelt_ease(r - 0.05, r + 0.05, e.x + 0.5 * (a - 0.5))));
+        let g2 = pelt_strewn(p / 0.046 + 5.0); let high = pelt_ease(0.05, 0.35, n.y) * pelt_ease(0.35, 0.40, g2.y) * pelt_seen(px, 0.03);
+        let d2 = g2.x + 0.25 * (a - 0.5); let r2 = 0.15 + 0.12 * g2.y;
+        ink *= 1.0 - high * 0.75 * (1.0 - pelt_ease(r2 + 0.06, r2 + 0.11, d2));
+        ink = max(ink, high * (1.0 - pelt_ease(r2 - 0.02, r2 + 0.03, d2)));
+        o.shade *= 1.0 - min(0.74 + 0.36 * pelt_noise(p * 260.0), 0.95) * ink;
+        let k = pelt_seen(px, 0.0016);
+        if (k > 0.0) { let t = pelt_lines(p / 0.0050, b, 3.0); o.n = normalize(n - b * (0.13 * k * t)); o.shade *= 1.0 - 0.16 * k * pelt_ease(0.3, 1.2, -t); }
+        let m = pelt_seen(px, 0.0011);
+        if (m > 0.0) { let t = pelt_cobbles(p / 0.0011, 0.5); o.n = normalize(o.n - (t.fall - n * dot(t.fall, n)) * (0.13 * m)); o.shade *= 1.0 + 0.4 * m * (t.open - 0.80); }
+    } else if (kind == 11u) {
+        o.gloss = 0.032; o.rough = vec2(0.36, 0.42);
+        let w = pelt_bent(p / 0.0050, 0.9); let a = 0.6 * pelt_noise(w) + 0.4 * pelt_noise(w * 2.3 + 3.0);
+        o.shade *= 1.0 + 0.9 * (pelt_noise(p * 55.0) - 0.5) + 0.9 * pelt_seen(px, 0.004) * (a - 0.5);
+        let k = pelt_seen(px, 0.0034);
+        if (k > 0.0) {
+            let t = pelt_lines(p / 0.0095, lie, 2.6); let u = pelt_lines(p / 0.0130, b, 3.0);
+            o.n = normalize(n - (lie * (0.17 * t) + b * (0.22 * u)) * k);
+            o.shade *= 1.0 - k * (0.20 * pelt_ease(0.2, 1.2, -t) + 0.30 * pelt_ease(0.4, 1.3, -u));
+        }
+        let m = pelt_seen(px, 0.00075);
+        if (m > 0.0) { let t = pelt_cobbles(p / 0.00075, 0.6); o.n = normalize(o.n - (t.fall - n * dot(t.fall, n)) * (0.16 * m)); o.shade *= 1.0 + 0.40 * m * (t.open * (0.80 + 0.40 * t.luck) - 0.80); }
+        let e = pelt_strewn(p / 0.0085); o.shade *= 1.0 + 1.1 * pelt_seen(px, 0.0014) * step(0.70, e.y) * (1.0 - pelt_ease(0.05, 0.10, e.x));
     } else if (kind == 2u) {
         o.gloss = 0.030; o.rough = vec2(0.36, 0.56); o.nap = 0.20;
         o.n = normalize(n - lie * 0.10);
