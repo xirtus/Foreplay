@@ -10,6 +10,8 @@ pub struct Clock {
     raw: wgpu::Buffer,
     read: wgpu::Buffer,
     names: RefCell<Vec<&'static str>>,
+    /// What the last frame was made of, in triangles.
+    pub drawn: Vec<(&'static str, u64)>,
     /// Nanoseconds a tick.
     tick: f32,
 }
@@ -28,6 +30,7 @@ impl Clock {
             raw: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
             read: buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST),
             names: RefCell::default(),
+            drawn: Vec::new(),
             tick: queue.get_timestamp_period(),
         })
     }

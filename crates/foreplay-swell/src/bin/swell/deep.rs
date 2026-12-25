@@ -207,6 +207,9 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
         all.sort_unstable_by(f32::total_cmp);
         println!("{w}x{h}, blood {}: {:.1} ms a frame in the middle, {:.1} for the slowest twentieth", d.stain().is_some(), all[all.len() / 2], all[all.len() * 19 / 20]);
         println!("  the processor: {:.1} ms to move, {:.1} to draw; the card: {}", own[0], own[1] - own[0], parts.iter().map(|(n, ms)| format!("{n} {ms:.1}")).collect::<Vec<_>>().join(", "));
+        if let Some(c) = &look.clock {
+            println!("  thousands of triangles: {}", c.drawn.iter().map(|(n, k)| format!("{n} {}", k / 1000)).collect::<Vec<_>>().join(", "));
+        }
         return Ok(());
     }
     for name in ask.view.unwrap_or("game").split(',') {

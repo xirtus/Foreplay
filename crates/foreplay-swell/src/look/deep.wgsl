@@ -350,7 +350,14 @@ fn put(p: vec3<f32>, n: vec3<f32>, c: vec3<f32>, kind: f32, own: vec3<f32>, tint
 // `rest`: the place on the body at rest in centimetres, lids; `zones`: lips, nose, cheeks, and 1 on the body to 2 on the face, 0 off it
 @vertex fn own_vs(i: In, @location(6) rest: vec4<f32>, @location(7) zones: vec4<f32>) -> Out {
     var o = put(i.p, i.n, i.c, i.kind, select(i.p, rest.xyz * 0.01, zones.w > 0.5), vec3(1.0));
-    o.rest = zones.xyz; o.lie = vec3(rest.w, zones.w - 1.0, 0.0); return o;
+    o.rest = zones.xyz; o.lie = vec3(rest.w, zones.w - 1.0, 0.0);
+    if (abs(i.kind - 10.0) < 0.5) { o.clip = vec4(0.0, 0.0, -1.0, 1.0); } // the glass of the mask comes later
+    return o;
+}
+@vertex fn glass_vs(i: In) -> Out {
+    var o = put(i.p, i.n, i.c, i.kind, i.p, vec3(1.0));
+    if (abs(i.kind - 10.0) > 0.5) { o.clip = vec4(0.0, 0.0, -1.0, 1.0); }
+    return o;
 }
 @vertex fn own_dark(i: In) -> @builtin(position) vec4<f32> { return f.shade * vec4(i.p, 1.0); }
 // sea fans (53) and plumes (57) give way to the water: `far` is the way from the root to the edge
@@ -455,12 +462,11 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
     c += mix(around * 1.5, above * (0.8 + 0.8 * r.y), eye_ease(-0.08, 0.20, r.y)) * fr * open;
     return c;
 }
+// Nothing here may `discard`: a card that sorts hidden pixels out by itself could not do so then.
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
-    let ax = dpdx(i.at); let ay = dpdy(i.at); let bx = dpdx(i.own); let by = dpdy(i.own); let wide = fwidth(i.across); let fx = dpdx(i.rest.y); let fy = dpdy(i.rest.y);
-    if (i.kind > 9.5 && i.kind < 10.5) { discard; }
+    let ax = dpdx(i.at); let ay = dpdy(i.at); let bx = dpdx(i.own); let by = dpdy(i.own); let fx = dpdx(i.rest.y); let fy = dpdy(i.rest.y);
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
     let px = far * f.size.z;
-    if (i.kind > 25.9 && i.kind < 40.0) { return vec4(min(max(eye_light(i, way, px), vec3(0.0)), vec3(40.0)), 1.0); }
     var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
     var s: Skin; s.colour = i.c; s.n = n; s.open = 1.0; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.03; s.rough = 0.45;
     // what grows on rock, coral, oak and iron
@@ -479,7 +485,6 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
     }
     else if (i.kind < 1.5) { s.gloss = 0.05; s.rough = 0.12; }                         // glassy
     else if (i.kind < 2.5) { s.gloss = 0.02; s.rough = 0.5; s.thin = 0.25; }           // hair
-    else if (i.kind < 3.5) { s = hide_skin(i, n, way, px); }                           // the skin of an animal
     else if (i.kind < 4.5) { s.gloss = 0.0; }
     else if (i.kind < 5.5) { s.gloss = 0.55; s.rough = 0.26; }                         // metal
     else if (i.kind < 6.5) {                                                           // foamed rubber, with a fine weave
@@ -501,7 +506,6 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
         s.colour = mix(s.colour, on.colour, ease(0.46, 0.60, noise3(i.own * 1.1 + 6.0) + 0.22 * n.y + 0.10 * (noise3(i.own * 8.0) - 0.5)));
         s.gloss = 0.01; s.rough = 0.75;
     }
-    else if (i.kind > 69.0) { s = lock_skin(i, n, way, wide); }                       // a lock of hair
     else if (i.kind > 40.0) {                                                          // RockForge's corals
         s = coral_skin(r, i.c, u32(i.kind - 39.5), i.tint);
     }
@@ -524,6 +528,26 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
         s.gloss = 0.02; s.rough = 0.8;
     }
     return vec4(min(max(lit(s, i.at, way), vec3(0.0)), vec3(40.0)), 1.0);
+}
+
+// animals, and the diver's hair and eyes
+fn alive(i: Out) -> vec3<f32> {
+    let way = normalize(i.at - f.eye.xyz); let px = distance(i.at, f.eye.xyz) * f.size.z;
+    if (i.kind > 25.9 && i.kind < 40.0) { return eye_light(i, way, px); }
+    var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
+    var s: Skin; s.colour = i.c; s.n = n; s.open = 1.0; s.glow = vec3(0.0); s.gloss = 0.02; s.rough = 0.5; s.thin = 0.25; // hair
+    if (i.kind > 2.5) { s = hide_skin(i, n, way, px); }
+    return lit(s, i.at, way);
+}
+@fragment fn beast_fs(i: Out) -> @location(0) vec4<f32> { return vec4(min(max(alive(i), vec3(0.0)), vec3(40.0)), 1.0); }
+// one with locks of fur
+@fragment fn furry_fs(i: Out) -> @location(0) vec4<f32> {
+    let wide = fwidth(i.across); var c: vec3<f32>;
+    if (i.kind > 69.0) {
+        let way = normalize(i.at - f.eye.xyz); var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
+        c = lit(lock_skin(i, n, way, wide), i.at, way);
+    } else { c = alive(i); }
+    return vec4(min(max(c, vec3(0.0)), vec3(40.0)), 1.0);
 }
 
 // plants of the sea (foreplay-seaflora): they bend with the surge and with whoever swims by
@@ -579,7 +603,6 @@ fn in_the_way(at: vec3<f32>) -> f32 {
 }
 // the glass of the diver's mask: clear, with the sky and the sun on it
 @fragment fn glass_fs(i: Out) -> @location(0) vec4<f32> {
-    if (abs(i.kind - 10.0) > 0.4) { discard; }
     let way = normalize(i.at - f.eye.xyz); var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
     let m = reflect(way, n); let fr = 0.06 + 0.94 * pow(1.0 - max(-dot(way, n), 0.0), 4.0);
     let up = ease(-0.2, 0.9, m.y);

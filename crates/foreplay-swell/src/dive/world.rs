@@ -214,8 +214,8 @@ impl Dive {
         }
         let (c, i) = self.figure.eyeballs();
         self.own_eyes = look.add_beast(&[(&c, &i, 60.0)]);
-        let (c, i) = self.figure.hair();
-        self.own_hair = look.add_beast(&[(&c, &i, 60.0)]);
+        let hair = self.figure.hair();
+        self.own_hair = look.add_beast(&hair.iter().map(|(c, i, far)| (&c[..], &i[..], *far)).collect::<Vec<_>>());
     }
 
     fn say(&mut self, words: impl Into<String>) {
