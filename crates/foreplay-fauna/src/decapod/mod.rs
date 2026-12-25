@@ -334,6 +334,16 @@ pub struct Plate {
     pub tone: usize,
     /// How far its lower end is swung back, in radians.
     pub lean: f32,
+    /// How far its lower end is swung outward.
+    pub splay: f32,
+}
+
+impl Plate {
+    #[must_use]
+    pub const fn splayed(mut self, by: f32) -> Self {
+        self.splay = by;
+        self
+    }
 }
 
 pub const fn plate(tone: usize, at: [f32; 3], size: [f32; 3], lean: f32) -> Plate {
@@ -342,6 +352,7 @@ pub const fn plate(tone: usize, at: [f32; 3], size: [f32; 3], lean: f32) -> Plat
         size,
         tone,
         lean,
+        splay: 0.0,
     }
 }
 
