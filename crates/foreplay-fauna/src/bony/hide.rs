@@ -33,6 +33,9 @@ pub struct Spot {
     pub row: Vec2,
     /// A number between 0 and 1 of its own.
     pub own: f32,
+    /// The body of a game: its [`Cover`](crate::skin::Cover) draws the small
+    /// marks, so they are left out here.
+    pub plain: bool,
 }
 
 /// What a rule of colour says of it.
@@ -237,6 +240,7 @@ impl Hide {
                 on,
                 row,
                 own: hash(row * vec2(1.0, 2.0) + 60.0),
+                plain: false,
             },
             high,
         )
@@ -250,9 +254,19 @@ impl Hide {
     /// The skin without its slope, and how far it stands up.
     #[must_use]
     pub fn look(&self, x: f32, a: f32) -> (Coat, f32) {
+        self.look_as(x, a, false)
+    }
+
+    /// The same, or `plain`: without the marks that a cover draws.
+    #[must_use]
+    pub fn look_as(&self, x: f32, a: f32, plain: bool) -> (Coat, f32) {
         let plan = self.plan;
-        let (s, high) = self.spot(x, a);
+        let (mut s, high) = self.spot(x, a);
+        s.plain = plain;
         let mut coat = (plan.paint)(&s);
+        if let Some(folds) = plan.dress.folds {
+            coat.colour *= 1.0 - 0.62 * folds(s.p, a)[1];
+        }
         let p = s.p;
         let mut lift = coat.lift;
         // At the root of the tail scales thin out over the skin of its fin.
@@ -347,7 +361,7 @@ impl Hide {
             coat.silver *= smooth(0.7, 1.1, d);
         }
         let socket = smooth(1.12, 1.0, s.eye / plan.eye.open);
-        coat.colour *= 1.0 - 0.6 * socket;
+        coat.colour *= 1.0 - if plan.dress.folds.is_some() { 0.2 } else { 0.6 } * socket;
         // All of the tip of the snout lies close together there.
         lift *= smooth(0.001, 0.012, x);
         (coat, lift)
