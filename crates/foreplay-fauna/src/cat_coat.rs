@@ -177,6 +177,17 @@ impl Skin {
             Cat::Lynx => self.lynx_at(p),
         };
         let t = on_head(p, m, f);
+        if who == Cat::Lynx {
+            let mut spot = match smooth(0.0, 1.0, t + p.w * (1.0 - t) * t) {
+                t if t <= 0.0 => body(),
+                t if t >= 1.0 => head(),
+                t => body().toward(head(), t),
+            };
+            if matches!(p.on, bone::HEAD | bone::NAPE | bone::NECK) {
+                spot.hair = spot.hair.max(Self::lynx_ruff(m));
+            }
+            return spot;
+        }
         if t >= 1.0 {
             return head();
         }
@@ -185,12 +196,7 @@ impl Skin {
         }
         // One coat goes over into the other in locks.
         let t = smooth(0.0, 1.0, t + 0.25 * p.w * (1.0 - t) * t * 4.0);
-        let (a, b) = (body(), head());
-        Spot {
-            colour: a.colour.lerp(b.colour, t),
-            hair: a.hair + (b.hair - a.hair) * t,
-            rough: a.rough + (b.rough - a.rough) * t,
-        }
+        body().toward(head(), t)
     }
 
     /// Tawny over white, no marks but a dark muzzle, ears and tip of the tail.

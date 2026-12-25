@@ -102,7 +102,7 @@ impl Skin {
 
         // Short on the face, long in the ruff.
         let ruff = smooth(0.0, 1.0, smooth(102.0, 130.0, m.x + 0.12 * (-150.0 - m.y).max(0.0) + ragged) * smooth(125.0, 80.0, m.z) + jaw * smooth(-120.0, -170.0, m.y));
-        let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 17.0 * ruff;
+        let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 36.0 * ruff;
         hair += chin * 4.0 * smooth(-22.0, -48.0, m.z);
         hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
         let [lips, groove, under] = crate::lion_coat::mouth(Cat::Lynx, m, p.w, nose, 33.0);
@@ -112,10 +112,22 @@ impl Skin {
         blend(&mut c, BLACK * 0.8, groove);
         hair *= 1.0 - 0.8 * groove;
         Spot {
-            colour: c * (1.0 - crate::lion_coat::under_jaw(m)),
+            colour: c * (1.0 - 0.4 * crate::lion_coat::under_jaw(m)),
             hair: hair * 0.001 * 1.3,
             rough: 0.62 + 0.38 * groove.max(lips).max(smooth(-9.0, -3.0, nose)),
         }
+    }
+
+    /// How long the ruff is, which hangs from behind the cheeks down to a point
+    /// on either side of the throat: hair alone, with no flesh under it. Its
+    /// length is that on photographs from the front, less the bare head.
+    pub(crate) fn lynx_ruff(m: Vec3) -> f32 {
+        const ROOT: [[f32; 3]; 5] = [[40.0, -98.0, 74.0], [48.0, -92.0, 44.0], [50.0, -84.0, 8.0], [44.0, -74.0, -24.0], [32.0, -68.0, -40.0]];
+        let mm = 0.001 / crate::lynx::SIZE;
+        let long = 44.0 + 26.0 * smooth(50.0, -20.0, m.z);
+        // Behind the ears it goes over into the nape.
+        let nape = 58.0 * smooth(-84.0, -112.0, m.y);
+        (long * smooth(30.0, 10.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm
     }
 
     /// Grizzled grey over brown, buff legs with faint spots, a pale belly, and
@@ -124,18 +136,24 @@ impl Skin {
         let q = p.q;
         let y = q.y + p.w * 0.012;
         let grit = noise(q / 0.0016, self.seed + 4);
-        let tuft = 0.42 * noise(vec3(q.x, q.y, 0.35 * q.z) * 170.0, self.seed + 3) + 0.10 * noise(q * 23.0, self.seed + 6);
+        let tuft = 0.16 * noise(vec3(q.x, q.y, 0.35 * q.z) * 170.0, self.seed + 3) + 0.10 * noise(q * 23.0, self.seed + 6);
         let mut c = self.frost(tuft, grit) * (1.0 + 0.25 * p.mottle);
         let limb = p.on >= bone::LEGS;
-        let buff = vec3(0.385, 0.300, 0.215);
+        let buff = vec3(0.410, 0.292, 0.190);
         let white = vec3(0.560, 0.500, 0.425);
-        let mut hair = if p.on == bone::NECK || p.on == bone::NAPE { 0.030 } else { 0.026 };
+        // Guard hairs measure 50 to 55 mm on the back and 60 to 70 on the belly
+        // (Adorjan and Kolenosky, in Alaska Fur ID); those of the neck and the
+        // legs are the outline of photographs less the bare body.
+        let mm = 0.001 / crate::lynx::SIZE;
+        let mut hair = if p.on == bone::NECK || p.on == bone::NAPE { 50.0 + 22.0 * smooth(0.2, -0.7, p.under) } else { 52.0 - 14.0 * smooth(0.215, 0.250, q.z) } * mm;
         if crate::cats::in_tail(p.on) {
             // Black from the middle to the end.
             blend(&mut c, buff, 0.5);
             blend(&mut c, BLACK * 1.3, smooth(0.462, 0.442, y));
-            return Spot { colour: c, hair: 0.022, rough: 0.66 };
+            return Spot { colour: c, hair: 34.0 * mm, rough: 0.66 };
         }
+        // Buff over the rump.
+        blend(&mut c, buff, 0.6 * smooth(-0.250, -0.315, q.z + 0.3 * p.w * 0.05));
         // Darker along the back.
         let dark = c * 0.62;
         blend(&mut c, dark, smooth(0.50, 0.58, y) * 0.55);
@@ -145,11 +163,11 @@ impl Skin {
             blend(&mut c, white, smooth(0.10, 0.70, p.inside) * smooth(0.06, 0.12, q.y) * smooth(0.42, 0.34, y) * 0.55);
             let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
-            hair = 0.022 - 0.010 * smooth(0.34, 0.14, q.y);
+            hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 8.0 * smooth(0.08, 0.02, q.y)) * mm;
         } else {
             blend(&mut c, white, smooth(0.345, 0.295, y) * 0.85);
-            blend(&mut c, white, smooth(0.20, 0.80, p.under) * smooth(0.10, 0.20, q.z) * 0.80);
-            hair += 0.012 * smooth(0.36, 0.30, q.y);
+            blend(&mut c, white, smooth(0.20, 0.80, p.under) * smooth(0.10, 0.20, q.z) * 0.45);
+            hair += 13.0 * mm * smooth(0.40, 0.34, q.y);
         }
         Spot { colour: c, hair, rough: 0.66 }
     }
