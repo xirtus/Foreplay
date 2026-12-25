@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rushes</title>
+<style>
+:root { --page: #f6f6f5; --surface: #fff; --ink: #191919; --soft: #666; --rule: #e3e3e1; --blue: #257de0; color-scheme: light dark }
+@media (prefers-color-scheme: dark) { :root { --page: #111; --surface: #191919; --ink: #efefef; --soft: #9c9c9c; --rule: #333; --blue: #338ced } }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif }
+main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; text-wrap: balance }
+h2 { font-size: 18px; margin: 40px 0 8px }
+p { margin: 0 0 12px; max-width: 70ch }
+.soft { color: var(--soft) }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin: 24px 0; padding: 0 }
+.facts div { border-top: 1px solid var(--rule); padding-top: 8px }
+.facts b { display: block; font-size: 24px; font-weight: 600; line-height: 1.25 }
+.top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px }
+video, canvas { width: 100%; display: block; background: var(--surface); border-radius: 6px }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px }
+figure { margin: 0; background: var(--surface); border-radius: 6px; padding: 12px; position: relative }
+figcaption { font-weight: 600 } figcaption span { font-weight: 400; color: var(--soft) }
+svg { width: 100%; display: block; touch-action: pan-y } svg text { fill: var(--soft); font-size: 11px }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--surface); padding: 4px 8px; border-radius: 4px; font-size: 12px; white-space: nowrap; display: none }
+.scroll { overflow-x: auto } table { border-collapse: collapse; font-variant-numeric: tabular-nums; background: var(--surface) }
+th, td { padding: 4px 12px; text-align: right; border-bottom: 1px solid var(--rule); white-space: nowrap } th:first-child, td:first-child { text-align: left }
+.says { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 32px } ul { margin: 0; padding-left: 18px } li { margin-bottom: 6px }
+pre { background: var(--surface); padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 12px }
+summary { cursor: pointer; margin: 16px 0 8px }
+@media (max-width: 700px) { .top { grid-template-columns: 1fr } }
+</style>
+<main>
+<h1 id="title"></h1>
+<p class="soft" id="where"></p>
+<div class="facts" id="facts"></div>
+<div class="top">
+  <div><video src="SEEN_FILM" controls loop muted autoplay playsinline></video>
+  <p class="soft">White lines: the body as it was worked out. Dots: followed points, full where a person marked them. The ring around a dot is its error.</p></div>
+  <div id="model"><canvas id="stick" width="640" height="720" role="img" aria-label="The measured beat from the front and from above"></canvas>
+  <p class="soft">The measured beat alone, from the front and from above.</p></div>
+</div>
+<section id="lines"><h2></h2><p class="soft"></p><div class="charts"></div></section>
+<details><summary>All numbers as tables</summary><div class="scroll" id="table"></div></details>
+<div class="says">
+  <section><h2>Held to be so, not measured</h2><ul id="held"></ul></section>
+  <section><h2>Not in this film</h2><ul id="unknown"></ul></section>
+  <section><h2>Mark these next</h2><ul id="next"></ul></section>
+</div>
+<section id="code"><h2>For Instinct</h2><pre></pre></section>
+</main>
+<script>
+const { all, code } = /*DATA*/null;
+const $ = q => document.querySelector(q);
+const make = (tag, text, to) => { const e = document.createElement(tag); if (text != null) e.textContent = text; to?.append(e); return e };
+const TAU = 2 * Math.PI;
+const at = (line, p) => line.terms.reduce((s, t, i) => s + t * (i == 0 ? 1 : i % 2 ? Math.sin(TAU * p * (i + 1) / 2) : Math.cos(TAU * p * i / 2)), 0);
+const places = u => u == "°" ? 1 : 3;
+const say = (v, u) => v.toFixed(places(u)) + (u == "°" ? "°" : "");
+
+$("#title").textContent = `${all.animal[0].toUpperCase()}${all.animal.slice(1)}: ${all.kind == "bird" ? "one wingbeat" : "one tail beat"}, measured`;
+$("#where").textContent = `${all.film}, pictures ${all.from} to ${all.to}, ${all.marked} of them marked by hand.`;
+const fact = (big, small) => { const d = make("div", null, $("#facts")); make("b", big, d); make("span", small, d).className = "soft" };
+fact(all.beat.toFixed(1), "pictures in one beat");
+if (all.a_second) fact(all.a_second.toFixed(2), "beats a second in life");
+const w = all.wings, v = all.wave;
+if (w) {
+  fact(all.beats.length, "whole beats in the film");
+  if (w.vary != null) fact(`±${(100 * w.vary).toFixed(0)}%`, "difference in length from beat to beat");
+  fact(`${(100 * w.down).toFixed(0)}%`, "of the beat goes down");
+  fact(`${w.range.toFixed(0)}°`, "from top to bottom, shoulder to wingtip");
+  fact(`${Math.max(...w.misses.map(m => m[1])).toFixed(1)}%`, "of the span: how far the worst point lies off the worked-out body");
+}
+if (v) {
+  fact(v.beats.toFixed(1), "beats in the film");
+  fact(v.stride.toFixed(2), "body lengths in one beat, if the camera stood still");
+  if (v.bend) fact(`${v.bend[0].toFixed(0)}° / ${v.bend[1].toFixed(0)}°`, "tail against chest, to either side");
+}
+for (const k of ["held", "unknown"]) all[k].forEach(t => make("li", t, $("#" + k)));
+all.next.forEach(([n, s]) => make("li", `Picture ${n}: ${s}`, $("#next")));
+if (!all.next.length) make("li", "Nothing: every point is known well in every picture.", $("#next"));
+if (code) $("#code pre").textContent = code; else $("#code").remove();
+
+const NS = "http://www.w3.org/2000/svg";
+const draw = (tag, a, to, text) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (text != null) e.textContent = text; to.append(e); return e };
+const step = r => { const p = 10 ** Math.floor(Math.log10(r / 3)); return [1, 2, 5, 10].map(k => k * p).find(s => r / s <= 4) };
+
+// One chart: `line(x)`, its error, dots, and what to say about a place.
+function chart(name, unit, { line, off, dots, ticks, low, high, tell }) {
+  const f = make("figure", null, $("#lines .charts"));
+  const cap = make("figcaption", name + " ", f); make("span", unit, cap);
+  const W = 340, H = 190, L = 40, R = 8, T = 10, B = 24;
+  const s = draw("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${name} over one beat` }, f);
+  const gap = step(high - low || 1); low = Math.floor(low / gap) * gap; high = Math.ceil(high / gap) * gap;
+  const X = x => L + x * (W - L - R), Y = y => H - B - (y - low) / (high - low) * (H - T - B);
+  for (let y = low; y <= high + gap / 2; y += gap) {
+    draw("line", { x1: L, x2: W - R, y1: Y(y), y2: Y(y), stroke: "var(--rule)" }, s);
+    draw("text", { x: L - 6, y: Y(y) + 4, "text-anchor": "end" }, s, +y.toFixed(3));
+  }
+  ticks.forEach(([x, t]) => draw("text", { x: X(x), y: H - 6, "text-anchor": x < .02 ? "start" : x > .98 ? "end" : "middle" }, s, t));
+  const xs = Array.from({ length: 101 }, (_, i) => i / 100);
+  const path = (q, up) => q.map((x, i) => `${i ? "L" : "M"}${X(x).toFixed(1)} ${Y(line(x) + up).toFixed(1)}`).join("");
+  draw("path", { d: path(xs, off) + path([...xs].reverse(), -off).replace("M", "L") + "Z", fill: "var(--blue)", opacity: .18 }, s);
+  dots.forEach(([x, y]) => draw("circle", { cx: X(x), cy: Y(y), r: 1.6, fill: "var(--soft)", opacity: .45 }, s));
+  draw("path", { d: path(xs, 0), fill: "none", stroke: "var(--blue)", "stroke-width": 2 }, s);
+  const cross = draw("line", { y1: T, y2: H - B, stroke: "var(--soft)", visibility: "hidden" }, s);
+  const dot = draw("circle", { r: 4, fill: "var(--blue)", stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden" }, s);
+  const tip = make("div", null, f); tip.className = "tip";
+  s.addEventListener("pointermove", e => {
+    const b = s.getBoundingClientRect(), k = W / b.width, x = Math.min(1, Math.max(0, ((e.clientX - b.left) * k - L) / (W - L - R)));
+    cross.setAttribute("x1", X(x)); cross.setAttribute("x2", X(x)); dot.setAttribute("cx", X(x)); dot.setAttribute("cy", Y(line(x)));
+    cross.setAttribute("visibility", "visible"); dot.setAttribute("visibility", "visible");
+    tip.textContent = tell(x); tip.style.display = "block";
+    tip.style.left = Math.min(X(x) / k + 20, f.clientWidth - tip.offsetWidth - 8) + "px"; tip.style.top = "36px";
+  });
+  s.addEventListener("pointerleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden") });
+}
+function table(head, rows) {
+  const t = make("table", null, $("#table")); const h = make("tr", null, make("thead", null, t)); head.forEach(c => make("th", c, h));
+  const b = make("tbody", null, t); rows.forEach(r => { const q = make("tr", null, b); r.forEach(c => make("td", c, q)) });
+}
+
+if (w) {
+  $("#lines h2").textContent = "Each joint over the beat";
+  $("#lines p").textContent = "Line: the beat. Band: its error, one standard deviation. Dots: every single picture. Angles are against the trunk.";
+  for (const j of w.joints) {
+    const xs = Array.from({ length: 101 }, (_, i) => at(j.line, i / 100));
+    const dots = j.seen.map(([p, k]) => [((p % 1) + 1) % 1, k.is]);
+    const ys = [...xs.map(y => y - j.line.off), ...xs.map(y => y + j.line.off), ...dots.map(d => d[1])];
+    chart(j.name, j.unit, { line: x => at(j.line, x), off: j.line.off, dots, low: Math.min(...ys), high: Math.max(...ys),
+      ticks: [[0, "top"], [w.down, "bottom"], [1, "top"]],
+      tell: x => `${(100 * x).toFixed(0)}% of the beat: ${say(at(j.line, x), j.unit)} ± ${say(j.line.off, j.unit)}` });
+  }
+  const tenths = [0, .1, .2, .3, .4, .5, .6, .7, .8, .9];
+  table(["Joint", "Error", ...tenths.map(t => `${100 * t}%`)], w.joints.map(j => [`${j.name} (${j.unit})`, "±" + say(j.line.off, j.unit), ...tenths.map(t => say(at(j.line, t), j.unit))]));
+} else if (v) {
+  $("#lines h2").textContent = "The wave along the body";
+  $("#lines p").textContent = "Line: from snout to tail, straight from point to point. Band: the largest error of the points. Dots: the points.";
+  v.stations.forEach(s => { s.ahead = -s.late || 0; s.ahead_off = s.late_off });
+  const along = k => x => { const s = v.stations, i = Math.max(1, s.findIndex(q => q.at >= x)), a = s[i - 1], b = s[i]; return a[k] + (b[k] - a[k]) * (x - a.at) / (b.at - a.at || 1) };
+  for (const [k, name, unit] of [["swing", "swing, top to bottom", "body lengths"], ["ahead", "how far ahead of the tail", "beats"]]) {
+    const ys = v.stations.map(s => s[k]), off = Math.max(...v.stations.map(s => s[k + "_off"]));
+    chart(name, unit, { line: along(k), off, dots: v.stations.map(s => [s.at, s[k]]), low: Math.min(0, ...ys.map(y => y - off)), high: Math.max(...ys) + off,
+      ticks: v.stations.filter((s, i, a) => i == 0 || i == a.length - 1 || (s.at > .15 && s.at < .85)).map(s => [s.at, s.name]),
+      tell: x => `${(100 * x).toFixed(0)}% along: ${along(k)(x).toFixed(3)} ± ${off.toFixed(3)}` });
+  }
+  table(["Point", "Along the body", "Swing", "±", "Ahead of the tail", "±"], v.stations.map(s => [s.name, s.at.toFixed(2), s.swing.toFixed(3), s.swing_off.toFixed(3), s.ahead.toFixed(3), s.late_off.toFixed(3)]));
+}
+
+if (w) {
+  const of = Object.fromEntries(w.joints.map(j => [j.name, j.line])), c = $("#stick"), g = c.getContext("2d");
+  const part = (up, back, long) => { up *= TAU / 360; back *= TAU / 360; return [long * Math.cos(up) * Math.cos(back), long * Math.sin(up) * Math.cos(back), -long * Math.sin(back)] };
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const frame = time => {
+    const css = getComputedStyle(document.documentElement), p = still ? 0 : time / 2000 % 1;
+    const a = part(at(of["arm up"], p), at(of["arm back"], p), at(of.reach, p)), h = part(at(of["hand up"], p), at(of["hand back"], p), w.hand.is);
+    const wrist = [a[0] + .2, a[1], a[2]], tip = wrist.map((q, i) => q + h[i]), k = 290 / (1.3 + w.hand.is);
+    g.clearRect(0, 0, 640, 720); g.lineCap = g.lineJoin = "round";
+    [[1, 190, -1, "from the front"], [2, 530, -1, "from above, flying up the page"]].forEach(([i, y, s, name]) => {
+      g.strokeStyle = css.getPropertyValue("--rule"); g.lineWidth = 2; g.beginPath(); g.moveTo(20, y); g.lineTo(620, y); g.stroke();
+      if (i == 2) { g.beginPath(); g.moveTo(320, y - .9 * k); g.lineTo(320, y + .9 * k); g.stroke() }
+      g.strokeStyle = css.getPropertyValue("--blue"); g.lineWidth = 6;
+      for (const side of [-1, 1]) { g.beginPath(); g.moveTo(320, y); [[.2, 0, 0], wrist, tip].forEach(q => g.lineTo(320 + side * k * q[0], y + s * k * q[i])); g.stroke() }
+      g.fillStyle = css.getPropertyValue("--soft"); g.font = "20px system-ui, sans-serif"; g.fillText(name, 16, i == 1 ? 28 : 372);
+    });
+    if (!still) requestAnimationFrame(frame);
+  };
+  frame(0);
+} else $("#model").remove();
+</script>
+</html>
