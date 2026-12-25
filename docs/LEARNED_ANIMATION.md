@@ -398,6 +398,28 @@ and strengths are scaled so that rare strong moments reach 0.85. Actors differ a
 These are feelings as acted, which are larger than felt ones: 0.5 is the
 everyday strength. Try it: add `--feel happy --strength 0.5`.
 
+### Faces that follow what is felt (`feeling::Heart`)
+
+`Heart::step(&feels, &talk, dt)` gives the face and the head's turn for this
+moment, silent or talking. `feels` is six numbers from 0 to 1: happy, sad, angry,
+afraid, disgusted, surprised. A face takes a feeling on in under half a second and
+lets go of it over one or two; with several at once the strongest has most of the
+face. The muscles are the ones of `Mood`; what a silent face adds (pressed lips in
+anger, a dropped jaw at a start) and the timing are guesses, marked in the code.
+
+Eris says what is felt, and nothing in it decides by the answer:
+
+- `Cast::feels(who)`: a start when an enemy turns up or a blow lands, then anger
+  or fear by nerve and wounds, fear while fleeing, relief when the enemy falls.
+- `World::feels(id)`: what just happened to them (`What::stirs`), gone after an
+  hour of the town's time or so, over how life has been lately. `City::seen`
+  hands it out with each person near the player.
+
+In a game: `person.feels = cast.feels(who)` on `play::people::GamePerson`, and its
+`live` shows it. The showcase does so for the raiders and the player. To look at it:
+`raider_stills OUT feels 0 312 24`, then `persona_face_sweep OUT --cast Selene
+--feels OUT/feels.txt --idle 0.041667`.
+
 ## Swimming
 
 `foreplay_motion::swim` makes front crawl, breaststroke, swimming under water,

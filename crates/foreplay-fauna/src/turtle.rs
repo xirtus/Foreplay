@@ -823,7 +823,7 @@ pub fn grow() -> Body {
             nv,
             &grid,
             |_| Vec3::NEG_Y,
-            [0.40, 0.0],
+            [0.32, 0.0],
             |_| two(0, 0, 0.0),
         );
         let (nu, nv) = (120usize, 220usize);

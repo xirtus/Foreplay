@@ -23,6 +23,7 @@ pub fn shelf() -> Shelf {
     animals::put(&mut s);
     foreplay_quarry::kinds::stock(&mut s);
     foreplay_reef::kinds::stock(&mut s);
+    foreplay_riviera::kinds::stock(&mut s);
     for k in foreplay_flora::garden::kinds().into_iter().chain(foreplay_seaflora::kinds::kinds()) {
         s.add_shared(k);
     }

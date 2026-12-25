@@ -656,7 +656,7 @@ pub fn grow() -> Body {
                 // Scales show by their colour, for the net is too wide for
                 // their edges.
                 let odd = colour / ORANGE;
-                let odd = vec3(odd.x.powf(1.9), odd.y.powf(1.6), odd.z);
+                let odd = vec3(odd.x.powf(0.8), odd.y, odd.z);
                 (set(p), ORANGE * vec3(1.0, 0.86, 0.8) * odd)
             })
             .collect();

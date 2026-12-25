@@ -13,6 +13,7 @@
 use crate::layout::Layout;
 use crate::mesh::{mat, wall_paint, Content, Instance, InstancedSet, Mesh, Paint, Rng};
 use crate::townlife::{Anchor, Kind};
+use foreplay_riviera::house::{Hole, MarkKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -203,16 +204,6 @@ fn facade(m: &mut Mesh, fr: &Fr, x0: f32, x1: f32, y0: f32, y1: f32, holes: &[[f
         }
         emit(m, cx, x1);
     }
-}
-
-/// The four reveal faces of a rectangular hole of depth `r` (frame z = 0 is the wall surface).
-fn reveal(m: &mut Mesh, fr: &Fr, h: [f32; 4], r: f32, p: &Paint, ao_in: f32) {
-    let [xa, xb, ya, yb] = h;
-    let (o, i) = (0.95, ao_in);
-    fr.quad(m, [[xa, ya, 0.0], [xa, ya, -r], [xa, yb, -r], [xa, yb, 0.0]], p, [o, i, i, o]);
-    fr.quad(m, [[xb, ya, -r], [xb, ya, 0.0], [xb, yb, 0.0], [xb, yb, -r]], p, [i, o, o, i]);
-    fr.quad(m, [[xa, yb, -r], [xb, yb, -r], [xb, yb, 0.0], [xa, yb, 0.0]], p, [i, i, o, o]);
-    fr.quad(m, [[xa, ya, 0.0], [xb, ya, 0.0], [xb, ya, -r], [xa, ya, -r]], p, [o, o, i, i]);
 }
 
 /// Angles 0..=a_end with `segs` steps plus extra breakpoints.
@@ -488,36 +479,6 @@ fn roof_gable(m: &mut Mesh, fr: &Fr, x0: f32, x1: f32, z0: f32, z1: f32, ye: f32
         }
     }
     cap_line(m, p(x0, yr, zr), p(x1, yr, zr), 0.16, 0.12, &rp.cap);
-    yr
-}
-
-/// Hipped roof over eave rectangle [x0,x1]x[z0,z1] (ridge along the longer side).
-#[allow(clippy::too_many_arguments)]
-fn roof_hip(m: &mut Mesh, fr: &Fr, x0: f32, x1: f32, z0: f32, z1: f32, ye: f32, tanp: f32, t: f32, rp: &RoofPaints) -> f32 {
-    if x1 - x0 < z1 - z0 {
-        let f2 = fr.sub(0.0, 0.0, 0.0, FRAC_PI_2);
-        // in f2: X' = -Z, Z' = X
-        return roof_hip(m, &f2, -z1, -z0, x0, x1, ye, tanp, t, rp);
-    }
-    let hr = 0.5 * (z1 - z0);
-    let zr = 0.5 * (z0 + z1);
-    let (xr0, xr1) = (x0 + hr, x1 - hr);
-    let yr = ye + hr * tanp;
-    let p = |x: f32, y: f32, z: f32| fr.p(x, y, z);
-    let ea = [0.88, 0.88, 1.0, 1.0];
-    roof_face(m, &[p(x0, ye, z1), p(x1, ye, z1), p(xr1, yr, zr), p(xr0, yr, zr)], t, &rp.tile, &rp.under, &ea);
-    roof_face(m, &[p(x1, ye, z0), p(x0, ye, z0), p(xr0, yr, zr), p(xr1, yr, zr)], t, &rp.tile, &rp.under, &ea);
-    roof_face(m, &[p(x1, ye, z1), p(x1, ye, z0), p(xr1, yr, zr)], t, &rp.tile, &rp.under, &[0.88, 0.88, 1.0]);
-    roof_face(m, &[p(x0, ye, z0), p(x0, ye, z1), p(xr0, yr, zr)], t, &rp.tile, &rp.under, &[0.88, 0.88, 1.0]);
-    let f = [0.7, 0.7, 0.9, 0.9];
-    fr.quad(m, [[x0, ye - t, z1], [x1, ye - t, z1], [x1, ye, z1], [x0, ye, z1]], &rp.cap, f);
-    fr.quad(m, [[x1, ye - t, z0], [x0, ye - t, z0], [x0, ye, z0], [x1, ye, z0]], &rp.cap, f);
-    fr.quad(m, [[x1, ye - t, z1], [x1, ye - t, z0], [x1, ye, z0], [x1, ye, z1]], &rp.cap, f);
-    fr.quad(m, [[x0, ye - t, z0], [x0, ye - t, z1], [x0, ye, z1], [x0, ye, z0]], &rp.cap, f);
-    cap_line(m, p(xr0, yr, zr), p(xr1, yr, zr), 0.16, 0.12, &rp.cap);
-    for (a, b) in [((x0, z1), (xr0, zr)), ((x1, z1), (xr1, zr)), ((x0, z0), (xr0, zr)), ((x1, z0), (xr1, zr))] {
-        cap_line(m, p(a.0, ye, a.1), p(b.0, yr, b.1), 0.13, 0.1, &rp.cap);
-    }
     yr
 }
 
@@ -1017,17 +978,6 @@ const SHUTTERS: [[f32; 3]; 10] = [
     [0.62, 0.60, 0.55], // weathered grey
 ];
 
-/// Terracotta tints: fresh orange, sun bleached, aged brown, lichen grey, deep red.
-const ROOF_TINTS: [[f32; 3]; 7] = [
-    [1.0, 0.96, 0.92],
-    [1.0, 0.96, 0.92],
-    [1.05, 1.0, 0.9],
-    [1.08, 1.02, 0.98],
-    [0.82, 0.72, 0.64],
-    [0.86, 0.84, 0.80],
-    [0.95, 0.80, 0.72],
-];
-
 const STONES: [[f32; 3]; 4] = [[0.92, 0.88, 0.80], [0.88, 0.83, 0.72], [0.84, 0.80, 0.74], [0.95, 0.92, 0.86]];
 
 const AWNINGS: [[f32; 3]; 6] = [[0.85, 0.80, 0.68], [0.12, 0.28, 0.16], [0.45, 0.08, 0.08], [0.10, 0.16, 0.35], [0.80, 0.55, 0.20], [0.70, 0.30, 0.20]];
@@ -1044,49 +994,13 @@ fn pick_weighted(rng: &mut Rng, w: &[f32]) -> usize {
     w.len() - 1
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RoofKind {
-    Hip,
-    Gable,
-    GableFront,
-    Terrace,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum OpKind {
-    Window,
-    Door,
-    Shop,
-    French,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Op {
-    xa: f32,
-    xb: f32,
-    ya: f32,
-    yb: f32,
-    kind: OpKind,
-    /// 0 none, 1 open, 2 closed, 3 one open one closed
-    shut: u8,
-    flower: bool,
-    awning: bool,
-    /// Round-headed (semicircular) opening: yb is the crown of the arch.
-    arch: bool,
-}
-
 struct Style {
     wall: Paint,
     stone: Paint,
-    stone_dark: Paint,
     shutter: Paint,
     door: Paint,
     frame: Paint,
     glass: Paint,
-    metal: Paint,
-    surrounds: bool,
-    quoins: bool,
-    plinth: bool,
     is_stone: bool,
 }
 
@@ -1161,7 +1075,6 @@ fn make_style_var(rng: &mut Rng, annex_of: Option<&Style>, var: HouseVariant) ->
             // harbour shutters: mostly green, some teal and blue
             let sh = *rng.pick(&[[0.10f32, 0.26, 0.14], [0.06, 0.20, 0.10], [0.08, 0.28, 0.28], [0.09, 0.21, 0.38], [0.10, 0.26, 0.14]]);
             st.shutter = paint(mat::LOUVRE, jitter(rng, sh, 0.12, 0.08));
-            st.surrounds = rng.f() < 0.55;
             st
         }
         HouseVariant::Cyclades => {
@@ -1172,15 +1085,10 @@ fn make_style_var(rng: &mut Rng, annex_of: Option<&Style>, var: HouseVariant) ->
                 wall: paint(mat::PLASTER, w),
                 // sills, copings and steps are whitewashed too
                 stone: paint(mat::PLASTER, mul3(w, 0.98)),
-                stone_dark: paint(mat::PLASTER, [0.80, 0.80, 0.78]),
                 shutter: paint(mat::LOUVRE, jitter(rng, c2, 0.1, 0.05)),
                 door: paint(mat::WOOD_PAINT, jitter(rng, c, 0.1, 0.05)),
                 frame: { let fc = if rng.f() < 0.7 { [0.92, 0.92, 0.9] } else { c }; paint(mat::WOOD_PAINT, jitter(rng, fc, 0.04, 0.02)) },
                 glass: paint(mat::GLASS_DARK, jitter(rng, [1.0, 1.0, 1.0], 0.1, 0.03)),
-                metal: paint(mat::IRON, [0.035, 0.035, 0.033]),
-                surrounds: false,
-                quoins: false,
-                plinth: rng.f() < 0.5,
                 is_stone: false,
             }
         }
@@ -1212,28 +1120,25 @@ fn make_style(rng: &mut Rng, annex_of: Option<&Style>) -> Style {
     Style {
         wall,
         stone: paint(mat::DRESSED_STONE, stone_c),
-        stone_dark: paint(mat::DRESSED_STONE, mul3(stone_c, 0.9)),
         shutter,
         door: paint(mat::WOOD_PAINT, door_c),
         frame: paint(mat::WOOD_PAINT, frame_c),
         glass: paint(mat::GLASS_DARK, jitter(rng, [1.0, 1.0, 1.0], 0.1, 0.03)),
-        metal: paint(mat::IRON, [0.035, 0.035, 0.033]),
-        surrounds: is_stone || rng.f() < 0.38,
-        quoins: !is_stone && rng.f() < 0.3,
-        plinth: rng.f() < 0.75,
         is_stone,
     }
 }
 
+/// A house from the shelf: `data/riviera.json` says which builder a kind of house comes from, this
+/// says where it stands, how big it is and which of its sides are free. Plants, washing and
+/// machines are hung on it afterwards.
 fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
     let mut rng = Rng::new(l.seed);
-    let m = &mut *sink.m;
     let fr = Fr::new(Vec3::new(l.c.x, 0.0, l.c.y), l.fwd);
     let (hw, hd) = (0.5 * l.w, 0.5 * l.d);
     let expo = exposure(plan, l);
-    let mut st = make_style_var(&mut rng, None, l.var);
+    let st = make_style_var(&mut rng, None, l.var);
+    let is_stone = st.is_stone;
     let cyc = l.var == HouseVariant::Cyclades;
-    let arcade = l.var == HouseVariant::Arcade && !l.annex;
 
     // ground
     let mut gmin = f32::MAX;
@@ -1241,302 +1146,65 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
         let q = fr.p(sx * hw, 0.0, sz * hd);
         gmin = gmin.min(lay.h(q.x, q.z));
     }
-    let gfront = {
-        let q = fr.p(0.0, 0.0, hd + 0.4);
-        let a = fr.p(-hw * 0.8, 0.0, hd + 0.4);
-        let b = fr.p(hw * 0.8, 0.0, hd + 0.4);
-        lay.h(q.x, q.z).max(lay.h(a.x, a.z)).max(lay.h(b.x, b.z))
-    };
+    let gfront = [-0.8, 0.0, 0.8].iter().map(|x| fr.p(hw * x, 0.0, hd + 0.4)).map(|q| lay.h(q.x, q.z)).fold(f32::MIN, f32::max);
     let y_f = if l.annex { lay.h(l.c.x, l.c.y) + 0.1 } else { gfront + 0.12 };
     let y_base = gmin.min(y_f) - 0.4;
-    let fh = rng.range(2.85, 3.2);
-    let shop_ok = !l.annex && (l.r < 60.0 || arcade);
-    let gf_h = if shop_ok { rng.range(3.3, 3.8) } else { rng.range(2.9, 3.3) };
-    let floors = l.floors.max(1);
-    let floor_y = |i: u32| if i == 0 { y_f } else { y_f + gf_h + (i - 1) as f32 * fh };
-    let roof_kind = {
-        let x = rng.f();
-        if cyc {
-            RoofKind::Terrace
-        } else if l.var != HouseVariant::Town && !l.annex {
-            if x < 0.45 {
-                RoofKind::Hip
-            } else if x < 0.75 {
-                RoofKind::Gable
-            } else if x < 0.9 {
-                RoofKind::GableFront
-            } else {
-                RoofKind::Terrace
-            }
-        } else if l.annex {
-            if x < 0.55 {
-                RoofKind::Terrace
-            } else if x < 0.8 {
-                RoofKind::Hip
-            } else {
-                RoofKind::Gable
-            }
-        } else if x < 0.50 {
-            RoofKind::Hip
-        } else if x < 0.80 {
-            RoofKind::Gable
-        } else if x < 0.91 {
-            RoofKind::GableFront
-        } else {
-            RoofKind::Terrace
-        }
-    };
-    let terrace = roof_kind == RoofKind::Terrace;
-    let ytop = floor_y(floors) + rng.range(0.1, 0.6);
-    let ywall = if terrace { ytop + 0.95 } else { ytop };
-    // weathering inputs: street level (rising damp, splash) and eave (drip streaks)
-    st.wall = wall_paint(st.wall, y_f, ywall);
-    st.stone = wall_paint(st.stone, y_f, ywall);
-    st.stone_dark = wall_paint(st.stone_dark, y_f, ywall);
-    let wall_p = st.wall;
 
-    let tall = floors >= 3;
-    let g_ao = if tall { 0.55 } else { 0.66 };
-    let top_ao = if terrace { 0.92 } else { 0.62 };
-    let aof = move |y: f32| {
-        let a = ((y - y_f + 0.3) / 2.6).clamp(0.0, 1.0);
-        let lo = g_ao + (1.0 - g_ao) * a;
-        let b = ((ywall - y) / 1.0).clamp(0.0, 1.0);
-        lo * (top_ao + (1.0 - top_ao) * b)
+    // an outside stair up a side lane
+    let mut sr = Rng::new(l.seed ^ 0x57A1_2);
+    let stair = if expo[0] { Some(true) } else if expo[1] { Some(false) } else { None };
+    let stair = stair.filter(|_| l.floors >= 2 && !l.annex && l.var != HouseVariant::Arcade && sr.f() < if cyc { 0.6 } else { 0.3 }).map(|left| {
+        let q = fr.p(if left { -hw - 0.5 } else { hw + 0.5 }, 0.0, hd - 0.8);
+        (left, lay.h(q.x, q.z) - y_f)
+    });
+    let role = match l.var {
+        HouseVariant::Town => "town.house",
+        HouseVariant::Harbour => "harbour.house",
+        HouseVariant::Arcade if l.annex => "harbour.house",
+        HouseVariant::Arcade => "harbour.arcade",
+        HouseVariant::Cyclades => "white.house",
     };
-
-    // ---------------- front openings
-    let mut ops: Vec<Op> = Vec::new();
-    if !l.annex {
-        let pitch = rng.range(1.9, 2.5);
-        let ncol = (((l.w - 0.9) / pitch).floor() as usize).clamp(1, 4);
-        let span = l.w - 0.9;
-        let cols: Vec<f32> = (0..ncol).map(|i| -0.5 * span + span * (i as f32 + 0.5) / ncol as f32).collect();
-        let ww = rng.range(0.82, 1.05);
-        let wh = rng.range(1.3, 1.6);
-        let door_col = (rng.next_u64() % ncol as u64) as usize;
-        let shop = shop_ok && ncol >= 2 && rng.f() < 0.55;
-        let shutter_mode = |rng: &mut Rng| -> u8 {
-            let x = rng.f();
-            if x < 0.52 {
-                1
-            } else if x < 0.80 {
-                2
-            } else if x < 0.92 {
-                3
-            } else {
-                0
+    let h = crate::riviera::house(role, l.seed, &crate::riviera::Lot { wide: l.w, deep: l.d, floors: l.floors.max(1), sunk: y_f - y_base, open: expo, annex: l.annex, stair });
+    let look = crate::riviera::Look { wall: st.wall, stone: st.stone.color, shutter: st.shutter.color, door: st.door.color, frame: st.frame.color, glass: st.glass.color, cloth: *rng.pick(&AWNINGS), tile: jitter(&mut rng, [0.95, 0.88, 0.82], 0.12, 0.05) };
+    let at = fr.p(0.0, y_f, 0.0);
+    let yaw = fr.z.x.atan2(fr.z.z);
+    crate::riviera::raise(sink.m, &h, &look, at, yaw);
+    for (k, r) in h.marks.iter().enumerate() {
+        let p = r.at.as_vec3();
+        let p = fr.p(p.x, y_f + p.y, p.z);
+        let turn = yaw + r.yaw as f32;
+        let out = Vec3::new(turn.sin(), 0.0, turn.cos());
+        let s = r.size.as_vec3();
+        let seed = l.seed ^ (k as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let on_ground = |p: Vec3| Vec3::new(p.x, lay.h(p.x, p.z), p.z);
+        let (kind, p, size) = match r.kind {
+            MarkKind::Lantern => {
+                sink.lanterns.push(Instance::new(p, turn, 1.0));
+                continue;
             }
+            MarkKind::SillBox => (Kind::WindowBox, p, s),
+            MarkKind::Balcony => (Kind::Balcony, p, Vec3::new((s.x / 1.8).clamp(0.7, 1.3), 1.0, (s.z / 0.85).min(1.0))),
+            MarkKind::Step => (Kind::Balcony, p, s),
+            MarkKind::Doorstep => (Kind::Doorstep, on_ground(p), Vec3::new(s.x / 0.75, 1.0, 1.0)),
+            MarkKind::Terrace => (Kind::Terrace, p, s),
+            MarkKind::Pergola => (Kind::PergolaTop, p, s),
+            MarkKind::Climber => (Kind::Bougainvillea, p, s),
         };
-        // ground floor
-        for (i, cx) in cols.iter().enumerate() {
-            let jit = rng.range(-0.12, 0.12);
-            if i == door_col {
-                let dw = rng.range(1.0, 1.3);
-                let dh = rng.range(2.25, 2.6).min(gf_h - 0.45);
-                // a third of the doors are round-headed under a stone arch
-                let arch = (l.seed >> 9) % 100 < 34 && dh + 0.4 < gf_h - 0.3;
-                let top = if arch { y_f + dh + 0.4 } else { y_f + dh };
-                ops.push(Op { xa: cx - dw * 0.5 + jit, xb: cx + dw * 0.5 + jit, ya: y_f, yb: top, kind: OpKind::Door, shut: 0, flower: false, awning: false, arch });
-            } else if shop {
-                let sw = ((span / ncol as f32) - 0.55).min(2.6).max(1.2);
-                ops.push(Op { xa: cx - sw * 0.5, xb: cx + sw * 0.5, ya: y_f + 0.12, yb: y_f + (gf_h - 0.6).min(2.7), kind: OpKind::Shop, shut: 0, flower: false, awning: rng.f() < 0.55, arch: false });
-            } else {
-                let w2 = ww * 0.9;
-                ops.push(Op { xa: cx - w2 * 0.5 + jit, xb: cx + w2 * 0.5 + jit, ya: y_f + 1.05, yb: y_f + 1.05 + wh * 0.85, kind: OpKind::Window, shut: if rng.f() < 0.5 { 2 } else { 0 }, flower: false, awning: false, arch: false });
-            }
-        }
-        // upper floors
-        let bal_floor = if floors >= 2 && rng.f() < 0.33 { 1 + (rng.next_u64() % (floors as u64 - 1).max(1)) as u32 } else { 99 };
-        let bal_col = (rng.next_u64() % ncol as u64) as usize;
-        let irregular = rng.f() < 0.2;
-        for fl in 1..floors {
-            let y0 = floor_y(fl);
-            let attic = fl == floors - 1 && floors >= 3 && rng.f() < 0.3;
-            for (i, cx) in cols.iter().enumerate() {
-                let jit = if irregular { rng.range(-0.25, 0.25) } else { 0.0 };
-                let cx = cx + jit;
-                if fl == bal_floor && i == bal_col {
-                    let fw = ww + 0.15;
-                    ops.push(Op { xa: cx - fw * 0.5, xb: cx + fw * 0.5, ya: y0 + 0.02, yb: y0 + 2.25, kind: OpKind::French, shut: 1, flower: false, awning: false, arch: false });
-                    continue;
-                }
-                let h = if attic { wh * 0.7 } else { wh };
-                let sill = y0 + if attic { 0.95 } else { 0.85 };
-                let sm = shutter_mode(&mut rng);
-                ops.push(Op { xa: cx - ww * 0.5, xb: cx + ww * 0.5, ya: sill, yb: sill + h, kind: OpKind::Window, shut: sm, flower: sm == 1 && rng.f() < 0.22, awning: false, arch: false });
-            }
-        }
+        sink.life.push(Anchor::new(kind, p, out, size, seed));
     }
 
-    // ---------------- walls
+    // openings in world heights, for what grows between them
+    struct Op {
+        xa: f32,
+        xb: f32,
+        kind: Hole,
+    }
+    let ops: Vec<Op> = h.openings.iter().map(|o| Op { xa: o.x[0] as f32, xb: o.x[1] as f32, kind: o.kind }).collect();
     let ff = fr.sub(0.0, 0.0, hd, 0.0);
-    // ground-floor arcade: the shop fronts sit `ad` back behind a row of arches
-    let (ad, wt) = (2.6f32, 0.45f32);
-    let yc = y_f + gf_h;
-    if arcade {
-        let (gops, uops): (Vec<Op>, Vec<Op>) = ops.iter().partition(|o| o.ya < yc - 0.3);
-        let fpb = fr.sub(0.0, 0.0, hd - ad, 0.0);
-        let gholes: Vec<[f32; 4]> = gops.iter().map(|o| [o.xa, o.xb, o.ya, o.yb]).collect();
-        facade(m, &fpb, -hw, hw, y_f - 0.05, yc, &gholes, &wall_p, &aof);
-        for op in &gops {
-            opening(m, &fpb, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns, sink.life, &aof);
-        }
-        // arches on piers along the front
-        let nb = ((l.w - 0.4) / 3.3).round().max(1.0) as usize;
-        let bay = l.w / nb as f32;
-        let rr = ((bay - 0.6) * 0.5).min((yc - 0.35 - y_f - 1.8).max(0.6));
-        let ys = yc - 0.32 - rr;
-        let mut holes: Vec<[f32; 4]> = uops.iter().map(|o| [o.xa, o.xb, o.ya, o.yb]).collect();
-        for b in 0..nb {
-            let cx = -hw + bay * (b as f32 + 0.5);
-            holes.push([cx - rr, cx + rr, y_f, ys + rr]);
-        }
-        facade(m, &ff, -hw, hw, y_base, ywall, &holes, &wall_p, &aof);
-        for b in 0..nb {
-            let cx = -hw + bay * (b as f32 + 0.5);
-            spandrel(m, &ff, cx, ys, rr, rr, 0.0, true, &wall_p, 10);
-            intrados(m, &ff, cx, ys, rr, -wt, 0.0, &wall_p, 10, 0.6);
-            ff.quad(m, [[cx - rr, y_f, 0.0], [cx - rr, y_f, -wt], [cx - rr, ys, -wt], [cx - rr, ys, 0.0]], &wall_p, [0.8, 0.6, 0.7, 0.9]);
-            ff.quad(m, [[cx + rr, y_f, -wt], [cx + rr, y_f, 0.0], [cx + rr, ys, 0.0], [cx + rr, ys, -wt]], &wall_p, [0.6, 0.8, 0.9, 0.7]);
-            // dressed impost blocks and a keystone
-            for x in [cx - rr, cx + rr] {
-                fbox(m, &ff, [x - 0.3, ys - 0.16, -wt - 0.03], [x + 0.3, ys, 0.04], &st.stone, PZ | NZ | PY | NY | PX | NX, 0.85, 1.0);
-            }
-            fbox(m, &ff, [cx - 0.12, ys + rr - 0.06, -0.02], [cx + 0.12, ys + rr + 0.26, 0.05], &st.stone, PZ | PY | PX | NX, 0.9, 1.0);
-            // a cafe table under some arches
-            if rng.f() < 0.55 && ad - wt > 1.9 {
-                let p = ff.p(cx + rng.range(-0.3, 0.3), y_f, -wt - (ad - wt) * 0.5);
-                cafe_table_opt(m, p, &mut rng, false);
-            }
-        }
-        for op in &uops {
-            opening(m, &ff, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns, sink.life, &aof);
-        }
-        // portico floor (stone flags), ceiling, a hanging lamp per bay
-        fr.poly(m, &[[-hw, y_f, hd - ad], [hw, y_f, hd - ad], [hw, y_f, hd - 0.02], [-hw, y_f, hd - 0.02]], [0.0, 1.0, 0.0], &paint(mat::FLAG_WASHED, [0.95, 0.92, 0.86]).aux(0.0), &[0.7]);
-        fr.poly(m, &[[-hw, yc, hd - ad], [hw, yc, hd - ad], [hw, yc, hd - wt], [-hw, yc, hd - wt]], [0.0, -1.0, 0.0], &wall_p, &[0.5]);
-    } else {
-        let holes: Vec<[f32; 4]> = ops.iter().map(|o| [o.xa, o.xb, o.ya, o.yb]).collect();
-        facade(m, &ff, -hw, hw, y_base, ywall, &holes, &wall_p, &aof);
-        for op in &ops {
-            opening(m, &ff, op, &st, &wall_p, &mut rng, lay, l, sink.lanterns, sink.life, &aof);
-        }
-    }
-    // back
-    let fb = fr.sub(0.0, 0.0, -hd, PI);
-    facade(m, &fb, -hw, hw, y_base, ywall, &[], &wall_p, &aof);
-    if expo[2] || l.annex {
-        let ncol = (((l.w - 0.8) / 2.4).floor() as usize).clamp(1, 3);
-        let span = l.w - 1.0;
-        for fl in 0..floors {
-            for i in 0..ncol {
-                if rng.f() < 0.25 {
-                    continue;
-                }
-                let cx = -0.5 * span + span * (i as f32 + 0.5) / ncol as f32 + rng.range(-0.2, 0.2);
-                let w = rng.range(0.7, 0.95);
-                let y0 = floor_y(fl);
-                if fl == 0 && i == 0 && rng.f() < 0.6 {
-                    applied_door(m, &fb, cx, w + 0.1, y0, 2.15, &st);
-                } else {
-                    applied_window(m, &fb, cx - w * 0.5, cx + w * 0.5, y0 + 0.95, y0 + 0.95 + rng.range(1.1, 1.4), &st, &mut rng);
-                }
-            }
-        }
-    }
-    // sides
-    for (k, sx) in [(0usize, -1.0f32), (1, 1.0)] {
-        let fs = fr.sub(sx * hw, 0.0, 0.0, sx * FRAC_PI_2);
-        if arcade {
-            // the portico runs through to the neighbours; an arch closes an exposed end
-            let (pa, pb) = if sx > 0.0 { (-hd, -hd + ad) } else { (hd - ad, hd) };
-            let (ga, gb) = if sx > 0.0 { (-hd + ad, hd) } else { (-hd, hd - ad) };
-            facade(m, &fs, -hd, hd, yc, ywall, &[], &wall_p, &aof);
-            facade(m, &fs, ga, gb, y_base, yc, &[], &wall_p, &aof);
-            if expo[k] {
-                let cx = 0.5 * (pa + pb) + if sx > 0.0 { wt * 0.5 } else { -wt * 0.5 };
-                let rr = ((ad - wt) * 0.5 - 0.3).max(0.5);
-                let ys = (yc - 0.32 - rr).max(y_f + 1.6);
-                facade(m, &fs, pa, pb, y_base, yc, &[[cx - rr, cx + rr, y_f, ys + rr]], &wall_p, &aof);
-                spandrel(m, &fs, cx, ys, rr, rr, 0.0, true, &wall_p, 8);
-                intrados(m, &fs, cx, ys, rr, -0.3, 0.0, &wall_p, 8, 0.6);
-            } else {
-                facade(m, &fs, pa, pb, y_base, y_f, &[], &wall_p, &aof);
-            }
-        } else {
-            facade(m, &fs, -hd, hd, y_base, ywall, &[], &wall_p, &aof);
-        }
-        if expo[k] {
-            let n = (((l.d - 1.5) / 3.0).floor() as usize).clamp(1, 3);
-            for fl in 0..floors {
-                for i in 0..n {
-                    if rng.f() < 0.35 {
-                        continue;
-                    }
-                    let cx = -0.5 * (l.d - 2.0) + (l.d - 2.0) * (i as f32 + 0.5) / n as f32;
-                    let w = rng.range(0.65, 0.9);
-                    let y0 = floor_y(fl);
-                    applied_window(m, &fs, cx - w * 0.5, cx + w * 0.5, y0 + 1.0, y0 + 1.0 + rng.range(1.0, 1.35), &st, &mut rng);
-                }
-            }
-        }
-    }
-
-    // ---------------- external stone stair up a side lane to a first-floor door
-    {
-        let mut sr = Rng::new(l.seed ^ 0x57A1_2);
-        let k = if expo[0] { Some(0usize) } else if expo[1] { Some(1) } else { None };
-        let p_stair = if cyc { 0.6 } else { 0.3 };
-        if let Some(k) = k.filter(|_| floors >= 2 && !l.annex && sr.f() < p_stair) {
-            let sx = if k == 0 { -1.0f32 } else { 1.0 };
-            let fs = fr.sub(sx * hw, 0.0, 0.0, sx * FRAC_PI_2);
-            let y1 = floor_y(1);
-            let g0 = {
-                let q = fs.p(-sx * (hd - 0.8), 0.0, 0.5);
-                lay.h(q.x, q.z)
-            };
-            let n = ((y1 - g0) / 0.18).ceil().max(2.0) as usize;
-            let rise = (y1 - g0) / n as f32;
-            let run = 0.28;
-            if (n as f32) * run + 1.6 < l.d - 1.2 {
-                let w = 0.95;
-                let tread = Paint { ..st.stone };
-                let x_at = |i: f32| -sx * (hd - 0.8) + sx * run * i;
-                for i in 0..n {
-                    let (xa, xb) = (x_at(i as f32), x_at(i as f32 + 1.0));
-                    let (lo, hi) = (xa.min(xb), xa.max(xb));
-                    let ytop_i = g0 + rise * (i as f32 + 1.0);
-                    // tread with a small nosing, riser, and the plastered solid flank
-                    fbox(&mut *m, &fs, [lo - 0.03, ytop_i - 0.06, 0.0], [hi, ytop_i, w + 0.03], &tread, PY | PZ | if sx > 0.0 { NX } else { PX }, 0.8, 1.0);
-                    fbox(&mut *m, &fs, [lo, y_base, 0.0], [hi, ytop_i - 0.06, w], &wall_p, PZ | if sx > 0.0 { NX } else { PX }, 0.6, 0.9);
-                }
-                // landing and door
-                let (la, lb) = (x_at(n as f32), x_at(n as f32) + sx * 1.3);
-                let (lo, hi) = (la.min(lb), la.max(lb));
-                fbox(&mut *m, &fs, [lo, y1 - 0.12, 0.0], [hi, y1, w + 0.05], &tread, PY | PZ | NY | NX | PX, 0.8, 1.0);
-                fbox(&mut *m, &fs, [lo, y_base, 0.0], [hi, y1 - 0.12, w], &wall_p, PZ | PX | NX, 0.6, 0.9);
-                applied_door(&mut *m, &fs, 0.5 * (lo + hi), 0.85, y1, 2.05, &st);
-                // low plastered parapet along the outer edge, stone coping
-                let ph = 0.75;
-                let (x0, x1) = (x_at(0.0), x_at(n as f32));
-                let pz = w - 0.12;
-                fs.poly(&mut *m, &[[x0, g0, w], [x1, y1, w], [x1, y1 + ph, w], [x0, g0 + ph, w]], [0.0, 0.0, 1.0], &wall_p, &[0.8, 0.8, 1.0, 1.0]);
-                fs.poly(&mut *m, &[[x0, g0, pz], [x1, y1, pz], [x1, y1 + ph, pz], [x0, g0 + ph, pz]], [0.0, 0.0, -1.0], &wall_p, &[0.7, 0.7, 0.9, 0.9]);
-                fs.poly(&mut *m, &[[x0, g0 + ph, pz - 0.03], [x1, y1 + ph, pz - 0.03], [x1, y1 + ph, w + 0.03], [x0, g0 + ph, w + 0.03]], [0.0, 1.0, 0.0], &st.stone, &[1.0]);
-                fs.poly(&mut *m, &[[x0, g0, pz], [x0, g0, w], [x0, g0 + ph, w], [x0, g0 + ph, pz]], [-sx, 0.0, 0.0], &wall_p, &[0.8]);
-                // pots up the steps
-                let mut i = 2;
-                while i + 1 < n {
-                    if sr.f() < 0.5 {
-                        let q = fs.p(0.5 * (x_at(i as f32) + x_at(i as f32 + 1.0)), g0 + rise * (i as f32 + 1.0), 0.18);
-                        sink.life.push(Anchor::new(Kind::Balcony, q, fs.x * -sx, Vec3::new(0.5, 1.0, 0.5), sr.next_u64()));
-                    }
-                    i += 3;
-                }
-            }
-        }
-    }
+    let ywall = y_f + h.top as f32;
+    let floors = l.floors.max(1);
+    let floor_y = |k: u32| y_f + h.model.storeys[k as usize].elevation as f32;
+    let m = &mut *sink.m;
 
     // ---------------- nature and street life: PCG anchors (townlife.rs)
     {
@@ -1546,7 +1214,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
             let q = f.p(x, 0.0, 0.12);
             lay.h(q.x, q.z)
         };
-        let doors: Vec<(f32, f32)> = ops.iter().filter(|o| matches!(o.kind, OpKind::Door | OpKind::Shop)).map(|o| (o.xa - 0.35, o.xb + 0.35)).collect();
+        let doors: Vec<(f32, f32)> = ops.iter().filter(|o| matches!(o.kind, Hole::Door | Hole::Shop)).map(|o| (o.xa - 0.35, o.xb + 0.35)).collect();
         // weeds, grass and the odd succulent in the joint between wall foot and paving
         let mut walls: Vec<(Fr, f32, bool)> = vec![(ff, hw, true)];
         for (k, sx) in [(0usize, -1.0f32), (1, 1.0)] {
@@ -1568,7 +1236,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
         }
         // bougainvillea trained up the front, often beside the door
         if !l.annex && lr.f() < if cyc { 0.42 } else { 0.26 } {
-            let x = match ops.iter().find(|o| o.kind == OpKind::Door) {
+            let x = match ops.iter().find(|o| o.kind == Hole::Door) {
                 Some(d) if lr.f() < 0.7 => {
                     if lr.f() < 0.5 { d.xa - 0.55 } else { d.xb + 0.55 }
                 }
@@ -1579,7 +1247,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
             life.push(Anchor::new(Kind::Bougainvillea, ff.p(x, gnd(&ff, x) - 0.05, 0.0), ff.z, Vec3::splat(h), lr.next_u64()));
         }
         // ivy up a side wall or a front corner (rare on fresh whitewash)
-        if lr.f() < if cyc { 0.06 } else if st.is_stone { 0.55 } else { 0.36 } {
+        if lr.f() < if cyc { 0.06 } else if is_stone { 0.55 } else { 0.36 } {
             // climbs from a corner where no door or window is in the way
             let (f, half, front) = if walls.len() > 1 && lr.f() < 0.7 { (walls[1].0, walls[1].1, false) } else { (ff, hw, true) };
             let x = if lr.f() < 0.5 { -half + 0.45 } else { half - 0.45 };
@@ -1604,7 +1272,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
         }
         // a big potted lemon or olive at the door of grander houses
         if !l.annex && l.w > 6.5 && lr.f() < 0.25 {
-            if let Some(d) = ops.iter().find(|o| o.kind == OpKind::Door) {
+            if let Some(d) = ops.iter().find(|o| o.kind == Hole::Door) {
                 let x = if lr.f() < 0.5 { d.xa - 0.75 } else { d.xb + 0.75 };
                 if x.abs() < hw - 0.4 {
                     life.push(Anchor::new(Kind::BigPot, ff.p(x, gnd(&ff, x), 0.45), ff.z, Vec3::ONE, lr.next_u64()));
@@ -1646,541 +1314,6 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
                 }
             }
         }
-    }
-
-    // ---------------- plinth
-    if st.plinth && !st.is_stone && !arcade {
-        let ph = y_f + rng.range(0.35, 0.75);
-        let o = 0.05;
-        let sp = &st.stone_dark;
-        // front, split around ground openings
-        let mut gaps: Vec<(f32, f32)> = ops.iter().filter(|o| o.ya < ph).map(|o| (o.xa, o.xb)).collect();
-        gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut x = -hw - o;
-        let mut segs = Vec::new();
-        for (a, b) in gaps {
-            if a > x + 0.05 {
-                segs.push((x, a));
-            }
-            x = x.max(b);
-        }
-        if hw + o > x + 0.05 {
-            segs.push((x, hw + o));
-        }
-        for (a, b) in segs {
-            fbox(m, &fr, [a, y_base, hd - 0.02], [b, ph, hd + o], sp, PZ | PY | PX | NX, 0.55, 0.8);
-        }
-        fbox(m, &fr, [-hw - o, y_base, -hd - o], [hw + o, ph, -hd + 0.02], sp, NZ | PY | PX | NX, 0.55, 0.8);
-        fbox(m, &fr, [hw - 0.02, y_base, -hd], [hw + o, ph, hd], sp, PX | PY, 0.55, 0.8);
-        fbox(m, &fr, [-hw - o, y_base, -hd], [-hw + 0.02, ph, hd], sp, NX | PY, 0.55, 0.8);
-    }
-
-    // ---------------- quoins at the front corners
-    if st.quoins && !l.annex {
-        let mut y = y_f + 0.5;
-        let bh = 0.42;
-        let mut k = 0;
-        while y + bh < ytop - 0.3 {
-            let (a, b) = if k % 2 == 0 { (0.55, 0.3) } else { (0.3, 0.55) };
-            for sx in [-1.0f32, 1.0] {
-                let (x0, x1) = if sx > 0.0 { (hw - a, hw + 0.035) } else { (-hw - 0.035, -hw + a) };
-                fbox(m, &fr, [x0, y, hd - 0.02], [x1, y + bh - 0.02, hd + 0.035], &st.stone, PZ | if sx > 0.0 { NX } else { PX }, 1.0, 1.0);
-                let (z0, z1) = (hd - b, hd + 0.035);
-                let (xa, xb) = if sx > 0.0 { (hw - 0.02, hw + 0.035) } else { (-hw - 0.035, -hw + 0.02) };
-                fbox(m, &fr, [xa, y, z0], [xb, y + bh - 0.02, z1], &st.stone, if sx > 0.0 { PX } else { NX } | NZ, 1.0, 1.0);
-            }
-            y += bh;
-            k += 1;
-        }
-    }
-
-    // ---------------- cornice
-    if !terrace {
-        let cp = if st.is_stone { st.stone } else if rng.f() < 0.5 { st.stone } else { wall_p };
-        let (c0, c1) = (ytop - 0.32, ytop);
-        let e = 0.12;
-        fbox(m, &fr, [-hw - e, c0, hd - 0.05], [hw + e, c1, hd + e], &cp, PZ | NY | PX | NX, 0.75, 0.6);
-        fbox(m, &fr, [-hw - e, c0, -hd - e], [hw + e, c1, -hd + 0.05], &cp, NZ | NY | PX | NX, 0.75, 0.6);
-    }
-
-    // ---------------- roof
-    let tanp = rng.range(0.36, 0.47); // 20 - 25 deg
-    let ov = rng.range(0.32, 0.55);
-    let roof_base = *rng.pick(&ROOF_TINTS);
-    let roof_c = jitter(&mut rng, roof_base, 0.14, 0.07);
-    let rp = RoofPaints {
-        tile: paint(mat::ROOF_TILE, roof_c),
-        cap: paint(mat::TERRACOTTA, [roof_c[0] * 0.78, roof_c[1] * 0.36, roof_c[2] * 0.2]),
-        under: paint(mat::WOOD_PLANK, [0.5, 0.42, 0.34]),
-        wall: wall_p,
-    };
-    let t = 0.14;
-    let ridge_y;
-    let mut gr = Rng::new(l.seed ^ 0x6077_E2);
-    match roof_kind {
-        RoofKind::Hip => {
-            let ye = ytop - ov * tanp + 0.07;
-            ridge_y = roof_hip(m, &fr, -hw - ov, hw + ov, -hd - ov, hd + ov, ye, tanp, t, &rp);
-            if gr.f() < 0.55 {
-                gutter(m, &fr, hw + ov, hd + ov, hw, hd, ye - t, y_f, &mut gr);
-            }
-        }
-        RoofKind::Gable => {
-            let ye = ytop - ov * tanp + 0.07;
-            ridge_y = roof_gable(m, &fr, -hw - 0.12, hw + 0.12, -hd - ov, hd + ov, ye, tanp, t, Some((-hw, hw, hd, ytop)), &rp, [true, true]);
-            if gr.f() < 0.55 {
-                gutter(m, &fr, hw + 0.12, hd + ov, hw, hd, ye - t, y_f, &mut gr);
-            }
-        }
-        RoofKind::GableFront => {
-            let f2 = fr.sub(0.0, 0.0, 0.0, FRAC_PI_2);
-            let ye = ytop - ov * tanp + 0.07;
-            ridge_y = roof_gable(m, &f2, -hd - 0.15, hd + 0.15, -hw - ov, hw + ov, ye, tanp, t, Some((-hd, hd, hw, ytop)), &rp, [true, true]);
-            // eave cornice on the sides
-        }
-        RoofKind::Terrace => {
-            ridge_y = ytop;
-            terrace_roof(m, &fr, hw, hd, ytop, ywall, &st, &mut rng, &rp, sink.life, cyc);
-        }
-    }
-
-    // chimney
-    if !terrace && rng.f() < 0.45 {
-        let cx = if rng.f() < 0.5 { -1.0 } else { 1.0 } * (hw - rng.range(0.7, 1.4)).max(0.0);
-        let cz = -hd * rng.range(0.15, 0.5);
-        let top = ridge_y + rng.range(0.4, 0.9);
-        let s = rng.range(0.25, 0.35);
-        fbox(m, &fr, [cx - s, ytop - 0.5, cz - s], [cx + s, top, cz + s], &wall_p, SIDES, 0.8, 1.0);
-        fbox(m, &fr, [cx - s - 0.08, top, cz - s - 0.08], [cx + s + 0.08, top + 0.08, cz + s + 0.08], &st.stone, ALL, 0.8, 1.0);
-        let cf = fr.sub(cx, 0.0, cz, 0.0);
-        roof_gable(m, &cf, -s - 0.1, s + 0.1, -s - 0.15, s + 0.15, top + 0.32, 0.7, 0.05, None, &rp, [true, true]);
-        // little posts holding the cap
-        for (px, pz) in [(-1.0f32, -1.0f32), (1.0, 1.0), (1.0, -1.0), (-1.0, 1.0)] {
-            fbox(m, &fr, [cx + px * s * 0.8 - 0.05, top + 0.08, cz + pz * s * 0.8 - 0.05], [cx + px * s * 0.8 + 0.05, top + 0.3, cz + pz * s * 0.8 + 0.05], &st.stone, SIDES, 0.7, 0.7);
-        }
-    }
-}
-
-/// Eaves gutter along the front eave (half-x `gx`, at z = `gz`) and a downpipe
-/// down one front corner of the wall (hw, hd) to a shoe above the street.
-#[allow(clippy::too_many_arguments)]
-fn gutter(m: &mut Mesh, fr: &Fr, gx: f32, gz: f32, hw: f32, hd: f32, y: f32, y_f: f32, rng: &mut Rng) {
-    let pm = if rng.f() < 0.4 { paint(mat::COPPER, [1.0, 1.0, 1.0]).aux(rng.range(0.5, 0.9)) } else { paint(mat::METAL, jitter(rng, [0.42, 0.43, 0.42], 0.15, 0.02)) };
-    let gz = gz + 0.07;
-    let along = Mat4::from_cols(fr.x.extend(0.0), Vec3::Y.extend(0.0), fr.z.extend(0.0), fr.p(-gx, y - 0.04, gz).extend(1.0)) * Mat4::from_rotation_z(-FRAC_PI_2);
-    m.cylinder(along, 0.065, 0.065, 2.0 * gx, 6, true, &pm);
-    let sx = if rng.f() < 0.5 { -1.0 } else { 1.0 };
-    let x = sx * (hw - 0.14);
-    let zw = hd + 0.075;
-    // swan neck from the gutter back to the wall
-    let top = fr.p(x, y - 0.06, gz);
-    let wall = fr.p(x, y - 0.45, zw);
-    let d = wall - top;
-    let neck = Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, d.normalize()), top);
-    m.cylinder(neck, 0.045, 0.045, d.length(), 6, false, &pm);
-    let bottom = y_f + 0.18;
-    m.cylinder(Mat4::from_translation(fr.p(x, bottom, zw)), 0.045, 0.045, (y - 0.45) - bottom, 6, false, &pm);
-    // brackets and the shoe
-    let mut yb = bottom + 0.6;
-    while yb < y - 0.6 {
-        fbox(m, fr, [x - 0.06, yb, hd], [x + 0.06, yb + 0.03, zw + 0.05], &pm, ALL, 1.0, 1.0);
-        yb += 1.8;
-    }
-    fbox(m, fr, [x - 0.05, bottom - 0.08, zw - 0.05], [x + 0.05, bottom, zw + 0.14], &pm, ALL, 0.8, 1.0);
-}
-
-/// One front opening: reveals, glazing, shutters, sill, surround, flower box, step, awning.
-#[allow(clippy::too_many_arguments)]
-fn opening(m: &mut Mesh, ff: &Fr, op: &Op, st: &Style, wall: &Paint, rng: &mut Rng, lay: &Layout, l: &HLot, lanterns: &mut Vec<Instance>, life: &mut Vec<Anchor>, aof: &dyn Fn(f32) -> f32) {
-    let (xa, xb, ya, yb) = (op.xa, op.xb, op.ya, op.yb);
-    let w = xb - xa;
-    let r = match op.kind {
-        OpKind::Window => 0.2,
-        OpKind::Door => 0.28,
-        OpKind::Shop => 0.3,
-        OpKind::French => 0.22,
-    };
-    if op.arch {
-        // reveal jambs to the springing, the arch soffit, and wall over the corners
-        let rr = 0.5 * w;
-        let ys = yb - rr;
-        let cx = 0.5 * (xa + xb);
-        ff.quad(m, [[xa, ya, 0.0], [xa, ya, -r], [xa, ys, -r], [xa, ys, 0.0]], wall, [0.95, 0.5, 0.5, 0.95]);
-        ff.quad(m, [[xb, ya, -r], [xb, ya, 0.0], [xb, ys, 0.0], [xb, ys, -r]], wall, [0.5, 0.95, 0.95, 0.5]);
-        intrados(m, ff, cx, ys, rr, -r, 0.0, wall, 10, 0.55);
-        spandrel(m, ff, cx, ys, rr, rr, 0.0, true, wall, 10);
-    } else {
-        reveal(m, ff, [xa, xb, ya, yb], r, wall, 0.5);
-    }
-    let ins = -r;
-    match op.kind {
-        OpKind::Window | OpKind::French => {
-            let closed_l = op.shut == 2;
-            let closed_r = op.shut == 2 || op.shut == 3;
-            // glass + frame
-            if !(closed_l && closed_r) {
-                ff.quad(m, [[xa, ya, ins], [xb, ya, ins], [xb, yb, ins], [xa, yb, ins]], &st.glass, [0.6, 0.6, 0.5, 0.5]);
-                let z = ins + 0.03;
-                let cx = 0.5 * (xa + xb);
-                ff.quad(m, [[cx - 0.03, ya, z], [cx + 0.03, ya, z], [cx + 0.03, yb, z], [cx - 0.03, yb, z]], &st.frame, [0.6; 4]);
-                let ty = if op.kind == OpKind::French { ya + 0.95 } else { ya + (yb - ya) * 0.68 };
-                ff.quad(m, [[xa, ty - 0.03, z], [xb, ty - 0.03, z], [xb, ty + 0.03, z], [xa, ty + 0.03, z]], &st.frame, [0.6; 4]);
-                // frame border
-                for (a, b, c, d) in [(xa, xa + 0.06, ya, yb), (xb - 0.06, xb, ya, yb), (xa, xb, yb - 0.06, yb), (xa, xb, ya, ya + 0.06)] {
-                    ff.quad(m, [[a, c, z], [b, c, z], [b, d, z], [a, d, z]], &st.frame, [0.55; 4]);
-                }
-                if op.kind == OpKind::French {
-                    ff.quad(m, [[xa, ya, z + 0.005], [xb, ya, z + 0.005], [xb, ty - 0.03, z + 0.005], [xa, ty - 0.03, z + 0.005]], &st.shutter, [0.55; 4]);
-                }
-            }
-            // louvred shutters: closed ones sit in the reveal, open ones hinge out
-            let cx = 0.5 * (xa + xb);
-            if op.shut != 0 {
-                if closed_l {
-                    shutter_leaf(m, ff, xa + 0.005, cx - 0.005, ya + 0.01, yb - 0.01, ins + 0.02, st);
-                }
-                if closed_r {
-                    shutter_leaf(m, ff, cx + 0.005, xb - 0.005, ya + 0.01, yb - 0.01, ins + 0.02, st);
-                }
-                open_shutters(m, ff, xa, xb, ya, yb, st, rng, [!closed_l, !closed_r]);
-            }
-            if op.kind == OpKind::Window {
-                fbox(m, ff, [xa - 0.08, ya - 0.07, -0.02], [xb + 0.08, ya, 0.075], &st.stone, PZ | PY | NY | PX | NX, 0.8, 1.0);
-                let mut sr = Rng::new(l.seed ^ (xa.to_bits() as u64) << 13 ^ (ya.to_bits() as u64) << 3);
-                if sr.f() < 0.72 {
-                    sill_streak(m, ff, xa, xb, ya - 0.07, wall, &mut sr, aof);
-                }
-            }
-            if st.surrounds {
-                let s = 0.14;
-                let z = 0.03;
-                let y0 = if op.kind == OpKind::Window { ya - 0.07 } else { ya };
-                fbox(m, ff, [xa - s, y0, -0.01], [xa, yb, z], &st.stone, PZ | NX, 0.9, 1.0);
-                fbox(m, ff, [xb, y0, -0.01], [xb + s, yb, z], &st.stone, PZ | PX, 0.9, 1.0);
-                fbox(m, ff, [xa - s, yb, -0.01], [xb + s, yb + s + 0.04, z], &st.stone, PZ | PY | PX | NX, 0.9, 1.0);
-            } else if rng.f() < 0.5 {
-                fbox(m, ff, [xa - 0.1, yb, -0.01], [xb + 0.1, yb + 0.16, 0.025], &st.stone, PZ | PY, 1.0, 1.0);
-            }
-            if op.flower {
-                // geraniums in a terracotta trough on the sill (PCG window_box assembly)
-                let seed = (xa.to_bits() as u64) << 20 ^ ya.to_bits() as u64 ^ l.seed;
-                life.push(Anchor::new(Kind::WindowBox, ff.p(0.5 * (xa + xb), ya, 0.0), ff.z, Vec3::new(w + 0.05, 1.0, 1.0), seed));
-            }
-            if op.kind == OpKind::French {
-                balcony(m, ff, xa, xb, ya, st, rng, life);
-            }
-        }
-        OpKind::Door if op.arch => {
-            let rr = 0.5 * w;
-            let ys = yb - rr;
-            let cx = 0.5 * (xa + xb);
-            // leaves up to the springing, a half-round fanlight with radiating glazing bars
-            ff.quad(m, [[xa, ya, ins], [xb, ya, ins], [xb, ys, ins], [xa, ys, ins]], &st.door, [0.45, 0.45, 0.55, 0.55]);
-            for (a, b) in [(xa + 0.1, cx - 0.05), (cx + 0.05, xb - 0.1)] {
-                fbox(m, ff, [a, ya + 0.2, ins], [b, ya + 0.95, ins + 0.03], &st.door, PZ | PY | PX | NX, 0.5, 0.55);
-                fbox(m, ff, [a, ya + 1.1, ins], [b, ys - 0.15, ins + 0.03], &st.door, PZ | PY | PX | NX, 0.55, 0.6);
-            }
-            fan(m, ff, cx, ys, rr, 0.0, PI, ins, &st.glass, 10);
-            fbox(m, ff, [xa, ys - 0.03, ins], [xb, ys + 0.03, ins + 0.04], &st.frame, PZ | PY | NY, 0.5, 0.5);
-            for k in 1..4 {
-                let a = PI * k as f32 / 4.0;
-                let d = Vec2::new(a.cos(), a.sin());
-                let n = Vec2::new(-d.y, d.x) * 0.018;
-                let (p0, p1) = (Vec2::new(cx, ys), Vec2::new(cx, ys) + d * rr);
-                ff.quad(m, [[p0.x - n.x, p0.y - n.y, ins + 0.02], [p1.x - n.x, p1.y - n.y, ins + 0.02], [p1.x + n.x, p1.y + n.y, ins + 0.02], [p0.x + n.x, p0.y + n.y, ins + 0.02]], &st.metal, [0.6; 4]);
-            }
-            // dressed jambs, voussoir ring and keystone
-            let s = 0.2;
-            fbox(m, ff, [xa - s, ya, -0.01], [xa, ys, 0.045], &st.stone, PZ | NX, 0.7, 1.0);
-            fbox(m, ff, [xb, ya, -0.01], [xb + s, ys, 0.045], &st.stone, PZ | PX, 0.7, 1.0);
-            fbox(m, ff, [xa - s - 0.03, ys - 0.12, -0.01], [xa + 0.02, ys, 0.06], &st.stone, PZ | PY | NX, 0.9, 1.0);
-            fbox(m, ff, [xb - 0.02, ys - 0.12, -0.01], [xb + s + 0.03, ys, 0.06], &st.stone, PZ | PY | PX, 0.9, 1.0);
-            ring_moulding(m, ff, cx, ys, rr, rr + s, 0.0, PI, 0.045, 0.055, &st.stone, 9);
-            fbox(m, ff, [cx - 0.11, yb - 0.04, -0.01], [cx + 0.11, yb + s + 0.06, 0.075], &st.stone, PZ | PY | PX | NX, 0.9, 1.0);
-            let q = ff.p(cx, 0.0, 0.45);
-            let g = lay.h(q.x, q.z);
-            fbox(m, ff, [xa - 0.15, g.min(ya) - 0.35, -0.02], [xb + 0.15, ya, 0.4], &st.stone_dark, PZ | PY | PX | NX, 0.55, 0.85);
-            let ds = l.seed ^ (xa.to_bits() as u64) << 7;
-            if !l.annex && (ds % 100) < 58 {
-                let w2 = (xb - xa) * 0.5 + 0.2;
-                life.push(Anchor::new(Kind::Doorstep, ff.p(cx, g, 0.42), ff.z, Vec3::new(w2 / 0.75, 1.0, 1.0), ds));
-            }
-            if rng.f() < 0.22 && !l.annex {
-                lanterns.push(Instance::new(ff.p(xb + 0.55, ya + 2.55, 0.0), ff.z.x.atan2(ff.z.z), 1.0));
-            }
-        }
-        OpKind::Door => {
-            let fan = yb - ya > 2.35;
-            let leaf_top = if fan { yb - 0.42 } else { yb };
-            ff.quad(m, [[xa, ya, ins], [xb, ya, ins], [xb, leaf_top, ins], [xa, leaf_top, ins]], &st.door, [0.45, 0.45, 0.55, 0.55]);
-            // raised panels
-            let cx = 0.5 * (xa + xb);
-            for (a, b) in [(xa + 0.1, cx - 0.05), (cx + 0.05, xb - 0.1)] {
-                fbox(m, ff, [a, ya + 0.2, ins], [b, ya + 0.95, ins + 0.03], &st.door, PZ | PY | PX | NX, 0.5, 0.55);
-                fbox(m, ff, [a, ya + 1.1, ins], [b, leaf_top - 0.15, ins + 0.03], &st.door, PZ | PY | PX | NX, 0.55, 0.6);
-            }
-            if fan {
-                ff.quad(m, [[xa, leaf_top, ins], [xb, leaf_top, ins], [xb, yb, ins], [xa, yb, ins]], &st.glass, [0.5; 4]);
-                fbox(m, ff, [xa, leaf_top, ins], [xb, leaf_top + 0.06, ins + 0.04], &st.frame, PZ | PY, 0.5, 0.5);
-            }
-            // stone surround
-            let s = 0.2;
-            fbox(m, ff, [xa - s, ya, -0.01], [xa, yb, 0.045], &st.stone, PZ | NX, 0.7, 1.0);
-            fbox(m, ff, [xb, ya, -0.01], [xb + s, yb, 0.045], &st.stone, PZ | PX, 0.7, 1.0);
-            fbox(m, ff, [xa - s - 0.04, yb, -0.01], [xb + s + 0.04, yb + 0.28, 0.06], &st.stone, PZ | PY | NY | PX | NX, 0.9, 1.0);
-            // step
-            let q = ff.p(0.5 * (xa + xb), 0.0, 0.45);
-            let g = lay.h(q.x, q.z);
-            fbox(m, ff, [xa - 0.15, g.min(ya) - 0.35, -0.02], [xb + 0.15, ya, 0.4], &st.stone_dark, PZ | PY | PX | NX, 0.55, 0.85);
-            // pots on the door step / either side of the door
-            let ds = l.seed ^ (xa.to_bits() as u64) << 7;
-            if !l.annex && (ds % 100) < 58 {
-                let w2 = (xb - xa) * 0.5 + 0.2;
-                life.push(Anchor::new(Kind::Doorstep, ff.p(0.5 * (xa + xb), g, 0.42), ff.z, Vec3::new(w2 / 0.75, 1.0, 1.0), ds));
-            }
-            // wall lantern next to some doors
-            if rng.f() < 0.22 && !l.annex {
-                let p = ff.p(xb + 0.55, ya + 2.55, 0.0);
-                let yaw = ff.z.x.atan2(ff.z.z);
-                lanterns.push(Instance::new(p, yaw, 1.0));
-            }
-        }
-        OpKind::Shop => {
-            ff.quad(m, [[xa, ya + 0.5, ins], [xb, ya + 0.5, ins], [xb, yb, ins], [xa, yb, ins]], &st.glass, [0.5; 4]);
-            fbox(m, ff, [xa, ya, ins], [xb, ya + 0.5, ins + 0.05], &st.door, PZ | PY, 0.5, 0.55);
-            let z = ins + 0.04;
-            let n = ((w / 0.9).round() as usize).max(2);
-            for i in 1..n {
-                let x = xa + w * i as f32 / n as f32;
-                ff.quad(m, [[x - 0.035, ya + 0.5, z], [x + 0.035, ya + 0.5, z], [x + 0.035, yb, z], [x - 0.035, yb, z]], &st.door, [0.55; 4]);
-            }
-            let ty = yb - 0.55;
-            ff.quad(m, [[xa, ty - 0.035, z], [xb, ty - 0.035, z], [xb, ty + 0.035, z], [xa, ty + 0.035, z]], &st.door, [0.55; 4]);
-            let s = 0.22;
-            fbox(m, ff, [xa - s, ya - 0.12, -0.01], [xa, yb, 0.05], &st.stone, PZ | NX, 0.7, 1.0);
-            fbox(m, ff, [xb, ya - 0.12, -0.01], [xb + s, yb, 0.05], &st.stone, PZ | PX, 0.7, 1.0);
-            fbox(m, ff, [xa - s - 0.03, yb, -0.01], [xb + s + 0.03, yb + 0.3, 0.07], &st.stone, PZ | PY | NY | PX | NX, 0.9, 1.0);
-            if op.awning {
-                let c0 = *rng.pick(&AWNINGS);
-                let c = jitter(rng, c0, 0.1, 0.05);
-                let fab = paint(mat::FABRIC, c);
-                let (y0, y1, dz) = (yb + 0.55, yb + 0.05, rng.range(0.9, 1.3));
-                let (a, b) = (xa - 0.2, xb + 0.2);
-                ff.poly(m, &[[a, y1, dz], [b, y1, dz], [b, y0, 0.05], [a, y0, 0.05]], [0.0, 1.0, 0.3], &fab, &[1.0]);
-                ff.poly(m, &[[a, y0, 0.05], [b, y0, 0.05], [b, y1, dz], [a, y1, dz]], [0.0, -1.0, -0.3], &fab, &[0.6]);
-                ff.poly(m, &[[a, y1 - 0.28, dz], [b, y1 - 0.28, dz], [b, y1, dz], [a, y1, dz]], [0.0, 0.0, 1.0], &fab, &[0.9]);
-                ff.poly(m, &[[b, y1 - 0.28, dz], [b, y1, dz], [b, y0, 0.05]], [1.0, 0.0, 0.0], &fab, &[0.9]);
-                ff.poly(m, &[[a, y1 - 0.28, dz], [a, y0, 0.05], [a, y1, dz]], [-1.0, 0.0, 0.0], &fab, &[0.9]);
-            }
-        }
-    }
-}
-
-/// Drip streaks under a window sill: a plaster strip 6 mm proud of the wall,
-/// shaded exactly like the wall behind it except that its weathering "eave"
-/// (colour alpha) is the sill in the middle and the real eave at its edges,
-/// so the eave-streak shading runs down from the sill and fades out sideways
-/// and at the foot. aux + 2000 flags it for the stronger sill runs.
-fn sill_streak(m: &mut Mesh, ff: &Fr, xa: f32, xb: f32, ys: f32, wall: &Paint, rng: &mut Rng, aof: &dyn Fn(f32) -> f32) {
-    if wall.aux < 500.0 || !matches!(wall.mat, mat::PLASTER | mat::ASHLAR) {
-        return;
-    }
-    let ground = wall.aux - 1000.0;
-    let eave = wall.color[3];
-    let len = rng.range(0.9, 2.6).min(ys - ground - 0.2);
-    if len < 0.4 || eave < ys + 0.3 {
-        return;
-    }
-    let xs = [xa - 0.3, xa + rng.range(0.0, 0.15), xb - rng.range(0.0, 0.15), xb + 0.3];
-    let ys_r = [ys, ys - len * rng.range(0.3, 0.55), ys - len];
-    let z = 0.006;
-    let base = m.vertices.len() as u32;
-    for (r, y) in ys_r.iter().enumerate() {
-        for (c, x) in xs.iter().enumerate() {
-            let mut p = *wall;
-            p.aux = wall.aux + 2000.0;
-            p.color[3] = if r < 2 && (c == 1 || c == 2) { ys } else { eave };
-            p.ao = wall.ao * aof(*y);
-            let q = ff.p(*x, *y, z);
-            m.vertex(q, ff.z, Vec2::new(q.dot(ff.x), q.y), &p);
-        }
-    }
-    for r in 0..2u32 {
-        for c in 0..3u32 {
-            let a = base + r * 4 + c;
-            // rows run downward: (r+1) is below r
-            m.quad_idx(a + 4, a + 5, a + 1, a);
-        }
-    }
-}
-
-/// One louvred shutter leaf in frame coordinates (x0..x1, ya..yb, front at z0 + 0.04):
-/// louvred panel between painted stiles and rails, visible from both sides.
-#[allow(clippy::too_many_arguments)]
-fn shutter_leaf(m: &mut Mesh, f: &Fr, x0: f32, x1: f32, ya: f32, yb: f32, z0: f32, st: &Style) {
-    let frame = Paint { mat: mat::WOOD_PAINT, ..st.shutter };
-    let s = 0.055;
-    let z1 = z0 + 0.04;
-    fbox(m, f, [x0 + s, ya + s, z0 + 0.008], [x1 - s, yb - s, z1 - 0.008], &st.shutter, PZ | NZ, 0.8, 0.95);
-    fbox(m, f, [x0, ya, z0], [x0 + s, yb, z1], &frame, PZ | NZ | NX | PX, 0.85, 1.0);
-    fbox(m, f, [x1 - s, ya, z0], [x1, yb, z1], &frame, PZ | NZ | PX | NX, 0.85, 1.0);
-    for (y0, y1) in [(ya, ya + s * 1.6), (0.5 * (ya + yb) - s * 0.5, 0.5 * (ya + yb) + s * 0.5), (yb - s, yb)] {
-        fbox(m, f, [x0 + s, y0, z0], [x1 - s, y1, z1], &frame, PZ | NZ | PY | NY, 0.85, 1.0);
-    }
-}
-
-/// Open leaves on both sides of a window: hinged at the reveal edge, either
-/// folded back against the wall or standing part-open at an angle.
-#[allow(clippy::too_many_arguments)]
-fn open_shutters(m: &mut Mesh, ff: &Fr, xa: f32, xb: f32, ya: f32, yb: f32, st: &Style, rng: &mut Rng, which: [bool; 2]) {
-    let pw = 0.5 * (xb - xa) + 0.02;
-    for (left, on) in [(true, which[0]), (false, which[1])] {
-        if !on {
-            continue;
-        }
-        let th = if rng.f() < 0.62 { rng.range(0.0, 0.1) } else { rng.range(0.45, 1.35) };
-        if left {
-            let f = ff.sub(xa - 0.035, 0.0, 0.0, th);
-            shutter_leaf(m, &f, -pw, 0.0, ya, yb, 0.01, st);
-        } else {
-            let f = ff.sub(xb + 0.035, 0.0, 0.0, -th);
-            shutter_leaf(m, &f, 0.0, pw, ya, yb, 0.01, st);
-        }
-    }
-}
-
-fn balcony(m: &mut Mesh, ff: &Fr, xa: f32, xb: f32, y: f32, st: &Style, rng: &mut Rng, life: &mut Vec<Anchor>) {
-    let (a, b) = (xa - 0.45, xb + 0.45);
-    let dz = rng.range(0.7, 0.95);
-    fbox(m, ff, [a, y - 0.16, 0.0], [b, y, dz], &st.stone, PZ | PY | NY | PX | NX, 0.75, 1.0);
-    for x in [a + 0.2, b - 0.2] {
-        fbox(m, ff, [x - 0.1, y - 0.5, 0.0], [x + 0.1, y - 0.16, dz * 0.8], &st.stone, PZ | NY | PX | NX, 0.7, 0.85);
-    }
-    let mp = &st.metal;
-    let top = y + 1.0;
-    fbox(m, ff, [a + 0.02, top - 0.05, dz - 0.07], [b - 0.02, top, dz - 0.02], mp, PZ | PY | NZ, 1.0, 1.0);
-    fbox(m, ff, [a + 0.02, top - 0.05, 0.0], [a + 0.07, top, dz - 0.02], mp, PX | NX | PY, 1.0, 1.0);
-    fbox(m, ff, [b - 0.07, top - 0.05, 0.0], [b - 0.02, top, dz - 0.02], mp, PX | NX | PY, 1.0, 1.0);
-    fbox(m, ff, [a + 0.02, y + 0.08, dz - 0.07], [b - 0.02, y + 0.12, dz - 0.03], mp, PZ | PY, 1.0, 1.0);
-    let n = ((b - a) / 0.16) as usize;
-    for i in 0..=n {
-        let x = a + 0.05 + (b - a - 0.1) * i as f32 / n as f32;
-        ff.quad(m, [[x - 0.012, y, dz - 0.045], [x + 0.012, y, dz - 0.045], [x + 0.012, top, dz - 0.045], [x - 0.012, top, dz - 0.045]], mp, [0.9; 4]);
-        ff.quad(m, [[x + 0.012, y, dz - 0.045], [x - 0.012, y, dz - 0.045], [x - 0.012, top, dz - 0.045], [x + 0.012, top, dz - 0.045]], mp, [0.8; 4]);
-    }
-    for (z0, x) in [(0.0, a + 0.045), (0.0, b - 0.045)] {
-        let n = 4;
-        for i in 1..n {
-            let z = z0 + (dz - 0.05) * i as f32 / n as f32;
-            for s in [1.0f32, -1.0] {
-                ff.poly(m, &[[x, y, z - 0.012], [x, y, z + 0.012], [x, top, z + 0.012], [x, top, z - 0.012]], [s, 0.0, 0.0], mp, &[0.9]);
-            }
-        }
-    }
-    // pots on the balcony slab (PCG balcony_pots assembly)
-    if rng.f() < 0.8 {
-        life.push(Anchor::new(Kind::Balcony, ff.p(0.5 * (a + b), y, 0.0), ff.z, Vec3::new(((b - a) / 1.8).clamp(0.7, 1.3), 1.0, (dz / 0.85).min(1.0)), rng.next_u64()));
-    }
-}
-
-fn applied_window(m: &mut Mesh, ff: &Fr, xa: f32, xb: f32, ya: f32, yb: f32, st: &Style, rng: &mut Rng) {
-    let z = 0.012;
-    let mode = rng.f();
-    if mode < 0.35 {
-        let cx = 0.5 * (xa + xb);
-        shutter_leaf(m, ff, xa, cx - 0.005, ya, yb, z - 0.02, st);
-        shutter_leaf(m, ff, cx + 0.005, xb, ya, yb, z - 0.02, st);
-    } else {
-        ff.quad(m, [[xa, ya, z], [xb, ya, z], [xb, yb, z], [xa, yb, z]], &st.glass, [0.7; 4]);
-        let cx = 0.5 * (xa + xb);
-        ff.quad(m, [[cx - 0.03, ya, z + 0.005], [cx + 0.03, ya, z + 0.005], [cx + 0.03, yb, z + 0.005], [cx - 0.03, yb, z + 0.005]], &st.frame, [0.7; 4]);
-        if mode < 0.75 {
-            open_shutters(m, ff, xa, xb, ya, yb, st, rng, [true, true]);
-        }
-    }
-    fbox(m, ff, [xa - 0.07, ya - 0.07, 0.0], [xb + 0.07, ya, 0.07], &st.stone, PZ | PY | PX | NX, 0.85, 1.0);
-}
-
-fn applied_door(m: &mut Mesh, ff: &Fr, cx: f32, w: f32, y0: f32, h: f32, st: &Style) {
-    let (xa, xb) = (cx - 0.5 * w, cx + 0.5 * w);
-    ff.quad(m, [[xa, y0, 0.015], [xb, y0, 0.015], [xb, y0 + h, 0.015], [xa, y0 + h, 0.015]], &st.door, [0.6, 0.6, 0.8, 0.8]);
-    fbox(m, ff, [xa - 0.15, y0, 0.0], [xa, y0 + h, 0.04], &st.stone, PZ | NX, 0.7, 1.0);
-    fbox(m, ff, [xb, y0, 0.0], [xb + 0.15, y0 + h, 0.04], &st.stone, PZ | PX, 0.7, 1.0);
-    fbox(m, ff, [xa - 0.15, y0 + h, 0.0], [xb + 0.15, y0 + h + 0.2, 0.05], &st.stone, PZ | PY | NY, 1.0, 1.0);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn terrace_roof(m: &mut Mesh, fr: &Fr, hw: f32, hd: f32, ytop: f32, ywall: f32, st: &Style, rng: &mut Rng, rp: &RoofPaints, life: &mut Vec<Anchor>, cyc: bool) {
-    let th = 0.22;
-    let floor = if cyc { paint(mat::FLAG_WASHED, [0.98, 0.97, 0.94]).aux(1.0) } else { paint(mat::STONE_BLOCK, mul3(st.stone.color[..3].try_into().unwrap_or([0.85; 3]), 0.95)) };
-    fr.quad(m, [[-hw + th, ytop, hd - th], [hw - th, ytop, hd - th], [hw - th, ytop, -hd + th], [-hw + th, ytop, -hd + th]], &floor, [0.75, 0.75, 0.75, 0.75]);
-    // inner parapet faces
-    let w = &st.wall;
-    let ai = [0.6, 0.6, 0.95, 0.95];
-    fr.quad(m, [[hw - th, ytop, hd - th], [-hw + th, ytop, hd - th], [-hw + th, ywall, hd - th], [hw - th, ywall, hd - th]], w, ai);
-    fr.quad(m, [[-hw + th, ytop, -hd + th], [hw - th, ytop, -hd + th], [hw - th, ywall, -hd + th], [-hw + th, ywall, -hd + th]], w, ai);
-    fr.quad(m, [[-hw + th, ytop, hd - th], [-hw + th, ytop, -hd + th], [-hw + th, ywall, -hd + th], [-hw + th, ywall, hd - th]], w, ai);
-    fr.quad(m, [[hw - th, ytop, -hd + th], [hw - th, ytop, hd - th], [hw - th, ywall, hd - th], [hw - th, ywall, -hd + th]], w, ai);
-    // coping
-    let c = &st.stone;
-    let e = 0.05;
-    let yc = ywall + 0.08;
-    fbox(m, fr, [-hw - e, ywall, hd - th - e], [hw + e, yc, hd + e], c, PY | PZ | NZ | PX | NX, 1.0, 1.0);
-    fbox(m, fr, [-hw - e, ywall, -hd - e], [hw + e, yc, -hd + th + e], c, PY | PZ | NZ | PX | NX, 1.0, 1.0);
-    fbox(m, fr, [-hw - e, ywall, -hd + th], [-hw + th + e, yc, hd - th], c, PY | PX | NX, 1.0, 1.0);
-    fbox(m, fr, [hw - th - e, ywall, -hd + th], [hw + e, yc, hd - th], c, PY | PX | NX, 1.0, 1.0);
-    // stair house with a shed roof
-    if rng.f() < 0.6 && hw > 1.8 && hd > 2.0 {
-        let sx = if rng.f() < 0.5 { -1.0 } else { 1.0 };
-        let (x0, x1) = if sx > 0.0 { (hw - th - 2.0, hw - th) } else { (-hw + th, -hw + th + 2.0) };
-        let (z0, z1) = (-hd + th, -hd + th + 2.4);
-        let yt = ytop + 2.4;
-        fbox(m, fr, [x0, ytop, z0], [x1, yt, z1], w, SIDES, 0.6, 1.0);
-        applied_door(m, &fr.sub(0.5 * (x0 + x1), 0.0, z1, 0.0), 0.0, 0.8, ytop, 1.95, st);
-        let f2 = fr.sub(0.5 * (x0 + x1), 0.0, 0.5 * (z0 + z1), 0.0);
-        let (hx, hz) = (0.5 * (x1 - x0) + 0.2, 0.5 * (z1 - z0) + 0.25);
-        let y0 = yt + 0.05;
-        let y1 = yt + 0.45;
-        if cyc {
-            // whitewashed flat lid with a rounded edge instead of tiles
-            fbox(m, &f2, [-hx + 0.12, yt, -hz + 0.17], [hx - 0.12, yt + 0.16, hz - 0.17], w, ALL, 0.9, 1.0);
-            fbox(m, &f2, [-hx + 0.17, yt + 0.16, -hz + 0.22], [hx - 0.17, yt + 0.22, hz - 0.22], w, ALL, 1.0, 1.0);
-        } else {
-            roof_face(m, &[f2.p(-hx, y0, hz), f2.p(hx, y0, hz), f2.p(hx, y1, -hz), f2.p(-hx, y1, -hz)], 0.1, &rp.tile, &rp.under, &[0.9, 0.9, 1.0, 1.0]);
-        }
-        if !cyc {
-        f2.poly(m, &[[-hx + 0.2, yt, hz - 0.25], [-hx + 0.2, yt, -hz + 0.25], [-hx + 0.2, y1 - 0.1, -hz + 0.25], [-hx + 0.2, y0 - 0.05, hz - 0.25]], [-1.0, 0.0, 0.0], w, &[0.8]);
-        f2.poly(m, &[[hx - 0.2, yt, hz - 0.25], [hx - 0.2, yt, -hz + 0.25], [hx - 0.2, y1 - 0.1, -hz + 0.25], [hx - 0.2, y0 - 0.05, hz - 0.25]], [1.0, 0.0, 0.0], w, &[0.8]);
-        f2.poly(m, &[[-hx + 0.2, yt, -hz + 0.25], [hx - 0.2, yt, -hz + 0.25], [hx - 0.2, y1 - 0.1, -hz + 0.25], [-hx + 0.2, y1 - 0.1, -hz + 0.25]], [0.0, 0.0, -1.0], w, &[0.8]);
-        }
-    }
-    // pergola
-    if rng.f() < 0.45 && hw > 2.0 && hd > 2.5 {
-        let wood = paint(mat::WOOD_PLANK, [0.55, 0.45, 0.35]);
-        let (x0, x1) = (-hw + th + 0.3, hw - th - 0.3);
-        let (z0, z1) = (0.0, hd - th - 0.3);
-        let yt = ytop + 2.3;
-        for (x, z) in [(x0, z0), (x1, z0), (x0, z1), (x1, z1)] {
-            fbox(m, fr, [x - 0.06, ytop, z - 0.06], [x + 0.06, yt, z + 0.06], &wood, SIDES, 0.7, 1.0);
-        }
-        for z in [z0, z1] {
-            fbox(m, fr, [x0 - 0.2, yt, z - 0.07], [x1 + 0.2, yt + 0.16, z + 0.07], &wood, ALL, 1.0, 1.0);
-        }
-        let n = ((x1 - x0) / 0.5) as usize;
-        for i in 0..=n {
-            let x = x0 + (x1 - x0) * i as f32 / n as f32;
-            fbox(m, fr, [x - 0.04, yt + 0.16, z0 - 0.3], [x + 0.04, yt + 0.26, z1 + 0.3], &wood, PY | PX | NX | NY, 1.0, 1.0);
-        }
-        // bougainvillea over the pergola: canopy on the rafters + the climber at a post
-        life.push(Anchor::new(Kind::PergolaTop, fr.p(0.5 * (x0 + x1), yt + 0.27, 0.5 * (z0 + z1)), fr.z, Vec3::new((x1 - x0) * rng.range(0.6, 1.0), 1.0, z1 - z0), rng.next_u64()));
-        life.push(Anchor::new(Kind::Bougainvillea, fr.p(x0 + 0.1, ytop, z1 - 0.1), fr.x * -1.0, Vec3::splat(yt - ytop + 0.4), rng.next_u64()));
-    }
-    // roof garden: lemon tree, agave, geraniums in pots (PCG terrace_garden)
-    let n = 1 + (rng.next_u64() % 2) as usize;
-    for k in 0..n {
-        let x = if k == 0 { -hw + th + 1.0 } else { hw - th - 1.2 };
-        let z = rng.range(-hd + th + 1.0, hd - th - 1.0);
-        life.push(Anchor::new(Kind::Terrace, fr.p(x, ytop, z), fr.z, Vec3::ONE, rng.next_u64()));
     }
 }
 
@@ -2692,19 +1825,7 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
     let m = &mut c.opaque;
     let stone = paint(mat::STONE_BLOCK, [0.92, 0.87, 0.78]);
     let stone2 = paint(mat::STONE_BLOCK, [0.84, 0.79, 0.70]);
-    let base = Vec3::new(pc.x, y, pc.z);
-    // fountain: stepped plinth, basin, central pedestal with upper bowl
-    lathe(m, base, &[(4.2, -0.6, 0.6), (4.2, 0.16, 0.85), (3.6, 0.16, 0.8)], 32, 0.0, TAU, &stone2, false);
-    lathe(m, base, &[(3.6, 0.1, 0.7), (3.6, 0.72, 0.95), (3.7, 0.74, 1.0), (3.7, 0.84, 1.0), (3.05, 0.84, 1.0), (3.05, 0.78, 0.9), (2.95, 0.7, 0.75), (2.95, 0.25, 0.5)], 32, 0.0, TAU, &stone, false);
-    lathe(m, base, &[(2.95, 0.25, 0.5), (0.0, 0.25, 0.4)], 32, 0.0, TAU, &stone2, false);
-    lathe(m, base, &[(0.62, 0.25, 0.5), (0.62, 0.45, 0.7), (0.45, 0.55, 0.8), (0.4, 1.6, 0.95), (0.3, 1.62, 0.9), (0.35, 1.7, 0.9), (1.25, 1.95, 1.0), (1.3, 2.05, 1.0), (1.15, 2.05, 1.0), (1.1, 1.98, 0.9)], 16, 0.0, TAU, &stone, true);
-    lathe(m, base, &[(0.16, 1.95, 0.8), (0.16, 2.75, 1.0), (0.3, 2.85, 1.0), (0.22, 3.05, 1.0), (0.0, 3.25, 1.0)], 10, 0.0, TAU, &stone, true);
-    // water
-    let water = paint(mat::GLASS_CLEAR, [0.55, 0.78, 0.82]);
-    lathe(&mut c.glass, base, &[(2.95, 0.66, 1.0), (0.4, 0.66, 1.0)], 32, 0.0, TAU, &water, false);
-    lathe(&mut c.glass, base, &[(1.1, 1.97, 1.0), (0.16, 1.97, 1.0)], 16, 0.0, TAU, &water, false);
-    lathe(&mut c.glass, base, &[(1.32, 0.66, 1.0), (1.32, 2.0, 1.0)], 16, 0.0, TAU, &water, false);
-    lathe(&mut c.glass, base, &[(1.32, 2.0, 1.0), (1.32, 0.66, 1.0)], 16, 0.0, TAU, &water, false);
+    crate::riviera::place(m, &mut c.glass, "town.fountain", Vec3::new(pc.x, y, pc.z), 0.0);
 
     // sectors between radial entrances
     let p2 = v2(pc);
@@ -3651,8 +2772,9 @@ mod tests {
         }
         assert!(h >= 250, "too few houses: {h}");
         // instanced dressing (PCG plants and props) is frustum / distance culled per view
-        // +100k over the first pass: ivy stems, damp-streak overlays, arcades
-        assert!(tot <= 1_200_000, "over budget: {tot}");
+        // Every house is a full riviera house (about 20k triangles near); the cluster DAG draws
+        // it simpler with distance, so this only guards memory: visbuf holds 2^24 vertices.
+        assert!(tot <= 9_000_000, "over budget: {tot}");
         let near: usize = c.instanced.iter().filter(|s| near_only(&s.name)).map(|s| s.instances.len()).sum();
         assert!(near <= 120_000, "too many near-only instances: {near}");
     }

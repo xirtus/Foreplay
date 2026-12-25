@@ -347,3 +347,63 @@ impl Habits {
         true
     }
 }
+
+/// What shows on a face, each from 0 to 1. All 0 is calm.
+///
+/// It is worked out when somebody looks, from what is remembered anyway, and is
+/// only for looking at: nothing that anybody does may depend on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Feels {
+    pub happy: f32,
+    pub sad: f32,
+    pub angry: f32,
+    pub afraid: f32,
+    pub disgusted: f32,
+    pub surprised: f32,
+}
+
+impl Feels {
+    pub const CALM: Self = Self {
+        happy: 0.0,
+        sad: 0.0,
+        angry: 0.0,
+        afraid: 0.0,
+        disgusted: 0.0,
+        surprised: 0.0,
+    };
+
+    /// In the order of the fields.
+    pub fn all(self) -> [f32; 6] {
+        [
+            self.happy,
+            self.sad,
+            self.angry,
+            self.afraid,
+            self.disgusted,
+            self.surprised,
+        ]
+    }
+
+    pub fn from_all([happy, sad, angry, afraid, disgusted, surprised]: [f32; 6]) -> Self {
+        Self {
+            happy,
+            sad,
+            angry,
+            afraid,
+            disgusted,
+            surprised,
+        }
+    }
+
+    /// So much of `other` on top. Never past 1.
+    pub fn and(self, other: Self, much: f32) -> Self {
+        let (a, b) = (self.all(), other.all());
+        Self::from_all(std::array::from_fn(|i| {
+            1.0 - (1.0 - a[i]) * (1.0 - (b[i] * much).clamp(0.0, 1.0))
+        }))
+    }
+
+    pub fn is_calm(self) -> bool {
+        self.all().iter().all(|f| *f < 0.02)
+    }
+}

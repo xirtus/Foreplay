@@ -7,18 +7,21 @@ use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_people::{FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
+use foreplay_eris::inner::Feels;
+use foreplay_motion::feeling::Heart;
 use foreplay_persona::face_cast::{cast_member, cast_person};
+use foreplay_persona::face_instinct_bridge::{face_muscles_to_instinct, instinct_to_face_muscles};
 use foreplay_persona::face_space::{EyeGlobe, FaceParams};
 use foreplay_persona::finished::{eye_colour, Finished, Shape};
 use foreplay_persona::people_bridge::people_params;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// Who the player is, by name in Persona's cast (newest `LIFELIKE` set).
-pub const PLAYER: &str = "Diego";
+/// Who the player is, by name in Persona's cast (newest set, `GENNY`).
+pub const PLAYER: &str = "Mateo";
 
-/// The people in town, by name (`LIFELIKE` + `V3` cast); walkers beyond these are random people.
-pub const TOWN: [&str; 8] = ["Elowen", "Lucia", "Maeve", "Oscar", "Astrid", "Stefan", "Sky v3", "Amara v3"];
+/// The people in town, by name (`GENNY` cast); walkers beyond these are random people.
+pub const TOWN: [&str; 8] = ["Selene", "Thalia", "Imani", "Leander", "Vesna", "Kenji", "Tunde", "Signe"];
 
 /// Hair strands on the player's head. Each is drawn wider than a real hair, so
 /// that a few thousand cover the scalp.
@@ -46,6 +49,13 @@ pub struct GamePerson {
     /// Loose clothes over the bare base body, with their colours; empty for
     /// people whose clothes are painted on.
     clothes: Vec<(LooseGarment, Vec3)>,
+    /// What they feel now, for [`Self::live`] to show: `foreplay_eris`'s
+    /// `Cast::feels` or `World::feels`. Calm until told.
+    pub feels: Feels,
+    heart: Heart,
+    lived: Option<f32>,
+    /// How the feeling holds the head, against the neck.
+    pub nod: Quat,
 }
 
 impl GamePerson {
@@ -121,13 +131,20 @@ impl GamePerson {
         let coat = SkinCoat::new(&person, &done.colours, looks.melanin);
         let eyes = (done.globes[0].centre + done.globes[1].centre) * 0.5;
         let parts = FaceParts { still: front.clone(), roots: done.roots, skin: person.rest_skin(), globes: done.globes, looks: looks.clone() };
-        Some(Self { clothes: Vec::new(), skin: None, coat, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        let heart = Heart::new(person.recipe.seed);
+        Some(Self { clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, coat, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// The face at game time `t`, before [`Person::pose`]: `meant` on top of
-    /// their own resting face, which blinks, looks around and breathes.
+    /// their own resting face, which blinks, looks around and breathes, and
+    /// what they feel over both.
     pub fn live(&mut self, meant: &FaceMuscles, t: f32) {
-        let m = self.person.live_face(meant, t);
+        let dt = self.lived.map_or(0.0, |l| t - l);
+        self.lived = Some(t);
+        let felt = self.heart.step(&self.feels.all(), &face_muscles_to_instinct(meant), dt);
+        let [down, left, lean] = felt.head.map(f32::to_radians);
+        self.nod = Quat::from_rotation_y(left) * Quat::from_rotation_x(down) * Quat::from_rotation_z(-lean);
+        let m = self.person.live_face(&instinct_to_face_muscles(&felt.face), t);
         let now = self.person.rest_skin();
         let (parts, face) = (&self.parts, Arc::make_mut(&mut self.face));
         let mut at = 0;

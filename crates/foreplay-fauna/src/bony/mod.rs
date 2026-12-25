@@ -10,16 +10,18 @@
 mod body;
 #[macro_use]
 mod photo;
+pub mod eel;
 mod hide;
 pub mod kelp;
 pub mod open;
 pub mod parrotfish;
+pub mod rare;
 pub mod reef;
 pub mod trout;
 pub mod tuna;
 pub mod west;
 
-pub use body::{Finlet, Near};
+pub use body::{Finlet, Near, Rod};
 pub use hide::{Coat, Hide, Spot, Texel, flecks, grains, past, soft_noise};
 
 use crate::garibaldi::{Line, along};
@@ -140,6 +142,44 @@ pub struct Finlets {
     pub colour: Vec3,
 }
 
+/// What stands out of its skin.
+#[derive(Clone, Copy, Debug)]
+pub struct Dress {
+    /// A sword before the upper jaw: its length and radius.
+    pub bill: [f32; 2],
+    pub bill_colour: Vec3,
+    pub quills: Option<Quills>,
+    pub flaps: &'static [Flap],
+}
+
+/// Spines all over the body, laid back while it is at ease.
+#[derive(Clone, Copy, Debug)]
+pub struct Quills {
+    /// On each side.
+    pub many: u32,
+    pub long: f32,
+    pub thick: f32,
+    pub colour: Vec3,
+}
+
+/// A rag of skin: over the eye, on the nose. One on each side.
+#[derive(Clone, Copy, Debug)]
+pub struct Flap {
+    pub at: [f32; 2],
+    /// Back, up and out.
+    pub way: [f32; 3],
+    pub long: f32,
+    pub thick: f32,
+    pub colour: Vec3,
+}
+
+const BARE: Dress = Dress {
+    bill: [0.0; 2],
+    bill_colour: Vec3::ZERO,
+    quills: None,
+    flaps: &[],
+};
+
 /// What lies under the skin and differs between kinds.
 #[derive(Clone, Copy, Debug)]
 pub struct Inside {
@@ -192,6 +232,7 @@ pub struct Plan {
     /// A keel at the root of the tail: where, how long, how far out.
     pub keel: [f32; 3],
     pub fins: &'static [Fin],
+    pub dress: Dress,
     pub finlets: Option<Finlets>,
     pub paint: fn(&Spot) -> Coat,
     pub inside: Inside,
@@ -305,6 +346,12 @@ pub static ALL: &[&Plan] = &[
     &open::ROOSTER,
     &open::DORADO,
     &open::SARDINE,
+    &rare::GREEN_JACK,
+    &rare::CABEZON,
+    &rare::BALLOONFISH,
+    &rare::SUNFISH,
+    &rare::MARLIN,
+    &eel::GREEN_MORAY,
 ];
 
 /// The kind of this name.

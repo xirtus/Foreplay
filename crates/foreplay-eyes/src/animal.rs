@@ -94,6 +94,8 @@ pub enum AnimalEye {
     Sheephead,
     /// Red piranha: pale silver with a dark bar.
     Piranha,
+    /// Green moray: a pale ring in a bright blue ball.
+    Moray,
     /// Olive brown, round.
     Gull,
     /// Pale blue grey, round.
@@ -147,6 +149,7 @@ impl AnimalEye {
             Self::Silverside => 6.5,
             Self::Sheephead => 8.0,
             Self::Piranha => 6.5,
+            Self::Moray => 6.8,
             Self::Gull => 8.4,
             Self::Pelican => 10.4,
             Self::Cormorant => 7.6,
@@ -183,7 +186,8 @@ impl AnimalEye {
             | Self::ReefGold
             | Self::Silverside
             | Self::Sheephead
-            | Self::Piranha => (0.22, Vec3::ONE, 0.20),
+            | Self::Piranha
+            | Self::Moray => (0.22, Vec3::ONE, 0.20),
             Self::LeopardShark | Self::WhiteShark | Self::BatRay => (0.35, Vec3::ONE, 0.03),
             _ => (0.30, Vec3::ONE, 0.0),
         };
@@ -334,8 +338,8 @@ impl AnimalEye {
                 drop: [0.0, 0.10],
                 zone: 0.02,
                 white: Vec3::new(0.30, 0.31, 0.31),
-                ..look(0.92, 0.47, round, [0.40, 0.37, 0.27], [0.12, 0.125, 0.12], [0.56, 0.50, 0.33])
-                    .foil([0.30, 0.30, 0.25], 0.42)
+                ..look(0.92, 0.47, round, [0.78, 0.74, 0.60], [0.42, 0.43, 0.41], [0.86, 0.80, 0.62])
+                    .foil([0.74, 0.74, 0.66], 0.60)
             },
             Self::Sheephead => Look {
                 dome: 1.38,
@@ -352,6 +356,14 @@ impl AnimalEye {
                 white: Vec3::new(0.40, 0.38, 0.30),
                 ..look(0.92, 0.42, round, [0.40, 0.34, 0.20], [0.16, 0.13, 0.075], [0.62, 0.50, 0.24])
                     .foil([0.21, 0.17, 0.095], 0.44)
+            },
+            Self::Moray => Look {
+                dome: 1.36,
+                drop: [0.0, 0.0],
+                zone: 0.03,
+                white: Vec3::new(0.13, 0.25, 0.46),
+                ..look(0.80, 0.44, round, [0.74, 0.58, 0.26], [0.085, 0.170, 0.36], [0.70, 0.64, 0.42])
+                    .foil([0.46, 0.40, 0.24], 0.30)
             },
             Self::LeopardShark => Look {
                 dome: 1.35,

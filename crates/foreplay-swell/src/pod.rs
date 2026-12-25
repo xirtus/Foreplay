@@ -104,6 +104,7 @@ impl Pod {
             d.way = d.way.lerp(way, 1.0 - (-dt * 9.0).exp());
             let to = d.way.normalize_or(Vec3::X);
             let s = &mut d.swimmer;
+            s.aloft = d.aloft;
             // Fauna's own step keeps the tail beating; the way is ours
             s.step(dt, s.at + to * 40.0, true);
             s.at = p;

@@ -900,9 +900,9 @@ mod tests {
     }
 
     #[test]
-    fn default_draft_opens_on_latest_lifelike_cast() {
+    fn default_draft_opens_on_the_newest_cast() {
         let (set_name, members) = crate::face_cast::latest_cast_set();
-        assert_eq!(set_name, "lifelike");
+        assert_eq!(set_name, "genny");
         let draft = FaceDraft::default();
         assert!(
             members.iter().any(|m| m.name == draft.cast),
