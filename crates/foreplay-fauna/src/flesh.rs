@@ -370,19 +370,33 @@ impl Plan {
         let gaps: Vec<f32> = self.flesh.iter().map(|f| f.distance(pos)).collect();
         let least = gaps.iter().copied().fold(f32::MAX, f32::min);
         let mut on = (f32::MAX, 0);
+        let cat = matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(_)));
         for (f, &d) in self.flesh.iter().zip(&gaps) {
-            let give = 0.004 * self.skin.size + 0.22 * f.ra.max(f.rb);
+            // The skin of a cat hangs loose at its throat, and between its chest
+            // and its arms.
+            let hangs = cat && ((bone::CHEST..=bone::HEAD).contains(&f.bone) || (bone::LEGS..bone::LEGS + 10).contains(&f.bone));
+            let soft = if hangs { 0.35 } else { 0.22 };
+            let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
             let w = (-(d - least) / give).exp();
             pull[f.bone] = pull[f.bone].max(w);
             if d < on.0 {
                 on = (d, f.bone);
             }
         }
+        // How far a place lies under the jaw, on the throat of a cat: 0 to 1.
+        let throat = if cat {
+            let b = self.bones[bone::HEAD];
+            let along = (b.tail - b.head).normalize();
+            let deep = -(pos - b.head).dot(lie(Vec3::Y, along)) / b.head.distance(b.tail);
+            smooth(0.42, 0.66, deep)
+        } else {
+            0.0
+        };
         // However thick a lion's neck is, his face belongs to his skull.
-        if matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) && matches!(on.1, bone::NAPE | bone::NECK) {
+        if cat && matches!(on.1, bone::NAPE | bone::NECK) {
             let b = self.bones[bone::HEAD];
             let along = b.tail - b.head;
-            if (pos - b.head).dot(along) > 0.25 * along.length_squared() {
+            if (pos - b.head).dot(along) > 0.25 * along.length_squared() && throat < 0.5 {
                 on.1 = bone::HEAD;
             }
         }
@@ -391,7 +405,7 @@ impl Plan {
             let b = self.bones[bone::HEAD];
             let along = b.tail - b.head;
             let t = (pos - b.head).dot(along) / along.length_squared();
-            let give = 1.0 - smooth(0.08, 0.32, t);
+            let give = (1.0 - smooth(0.08, 0.32, t)).max(throat);
             for (id, p) in pull.iter_mut().enumerate() {
                 *p *= if id == bone::HEAD { 1.0 } else { give };
             }
@@ -507,7 +521,7 @@ impl Plan {
         // One that listens turns them to the front.
         let (out, own) = match self.name {
             // A wolf's is a triangle, broadest at its root.
-            "grey wolf" => (0.30, Some((0.40, 0.33))),
+            "grey wolf" => (0.30, Some((0.45, 0.28))),
             "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),

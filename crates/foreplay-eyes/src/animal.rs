@@ -396,10 +396,10 @@ impl AnimalEye {
                 zone: 0.44,
                 ..look(
                     0.68,
-                    0.42,
+                    0.27,
                     round,
-                    [0.300, 0.180, 0.068],
-                    [0.150, 0.076, 0.026],
+                    [0.225, 0.196, 0.092],
+                    [0.160, 0.126, 0.054],
                     RUFF,
                 )
             },
@@ -1087,6 +1087,7 @@ impl EyeRecipe {
             Hue::Cells(c) => (Pigment::new(2.0, 1.0), Pigment::new(2.0, 1.0), Some(c)),
         };
         let iris = IrisRecipe {
+            arcus: 0.0,
             inner,
             outer,
             cells,
