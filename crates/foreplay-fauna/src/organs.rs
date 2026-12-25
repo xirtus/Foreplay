@@ -888,7 +888,7 @@ impl Plan {
             // The African buffalo has smooth kidneys.
             AnimalEye::Cow if self.name == "buffalo" => &BUFFALO,
             AnimalEye::Cow => &OX,
-            AnimalEye::Pig if self.name == "boar" => &BOAR,
+            AnimalEye::Boar => &BOAR,
             AnimalEye::Pig => &PIG,
             AnimalEye::Hippo => &HIPPO,
             AnimalEye::Crocodile | AnimalEye::Alligator => &CROC,

@@ -78,8 +78,10 @@ pub enum AnimalEye {
     Camel,
     /// Dark brown, a wide bar under a low fringe.
     Cow,
-    /// Small and brown with pale lashes; its white is pale too.
+    /// A pink pig's: small, dark plum, with pale lashes; its white is pale too.
     Pig,
+    /// Small and brown.
+    Boar,
     /// Bright yellow, round, very large.
     Owl,
     /// Dark brown, round.
@@ -223,7 +225,7 @@ impl AnimalEye {
             Self::Manta => 27.0,
             Self::Camel => 19.0,
             Self::Cow => 17.5,
-            Self::Pig => 12.0,
+            Self::Pig | Self::Boar => 12.0,
             Self::Owl => 19.0,
             Self::Crow => 6.6,
             Self::Salmon => 9.0,
@@ -408,7 +410,11 @@ impl AnimalEye {
             },
             Self::Pig => Look {
                 white: Vec3::new(0.30, 0.20, 0.16),
-                ..look(0.76, 0.40, [1.12, 0.94], [0.100, 0.074, 0.076], [0.165, 0.124, 0.124], RUFF)
+                ..look(0.90, 0.40, [1.12, 0.94], [0.062, 0.036, 0.046], [0.110, 0.066, 0.082], RUFF)
+            },
+            Self::Boar => Look {
+                white: Vec3::new(0.30, 0.20, 0.16),
+                ..look(0.76, 0.42, [1.12, 0.94], [0.042, 0.027, 0.018], [0.070, 0.047, 0.032], RUFF)
             },
             Self::Cow => Look {
                 veil: 0.12,

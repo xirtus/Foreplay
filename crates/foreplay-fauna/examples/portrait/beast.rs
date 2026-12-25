@@ -112,6 +112,19 @@ impl Beast {
                 pose.joints[id].0 = Quat::from_axis_angle(ahead, *lean) * pose.joints[id].0;
             }
         }
+        // `FEET=7,0,-1,-6`: degrees each leg swings back from its hip, to stand
+        // as the one on the photograph.
+        if let Ok(feet) = std::env::var("FEET") {
+            for (leg, by) in plan.legs.iter().zip(feet.split(',')) {
+                let by: f32 = by.parse().expect("FEET is four angles");
+                let by = Quat::from_rotation_x(by.to_radians());
+                let about = pose.joints[leg.upper].1;
+                for id in [leg.upper, leg.lower, leg.cannon, leg.foot] {
+                    let joint = &mut pose.joints[id];
+                    *joint = (by * joint.0, by * (joint.1 - about) + about);
+                }
+            }
+        }
         let posed = grown.posed(&pose);
         let sparse = plan.skin.sparse();
         let shade = if sparse { 0.0 } else { 0.72 };

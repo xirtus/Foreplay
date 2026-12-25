@@ -931,13 +931,13 @@ impl Skin {
                 )
             };
             let rubbed =
-                near(vec3(0.0, 0.50, 0.30), 0.19).max(0.7 * near(vec3(0.0, 0.42, -0.50), 0.17));
+                near(vec3(0.0, 0.45, 0.40), 0.27).max(0.7 * near(vec3(0.0, 0.42, -0.50), 0.17));
             let rubbed = rubbed
-                * smooth(0.10, 0.17, q.x.abs())
+                * smooth(0.07, 0.15, q.x.abs())
                 * (0.8 + 0.4 * noise(q * 26.0, self.seed + 82));
             blend(
                 &mut c,
-                vec3(0.420, 0.235, 0.130),
+                vec3(0.440, 0.220, 0.145),
                 0.85 * rubbed * (1.0 - dark),
             );
             hair *= 1.0 - 0.45 * rubbed;

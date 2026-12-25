@@ -343,7 +343,11 @@ impl Plan {
             seed,
             Sheet {
                 name,
-                sight: AnimalEye::Pig,
+                sight: if wild {
+                    AnimalEye::Boar
+                } else {
+                    AnimalEye::Pig
+                },
                 coat: Coat {
                     kind,
                     bull: false,
@@ -452,7 +456,7 @@ impl Plan {
                     if wild { 0.44 } else { 0.35 },
                     if wild { 1.75 } else { 1.45 },
                 ],
-                eye_radius: if wild { 0.0145 } else { 0.0158 },
+                eye_radius: if wild { 0.0145 } else { 0.0170 },
                 deep: 0.68,
                 gaze: [0.80, 0.10, 0.60],
                 mass: if wild { 110.0 } else { 210.0 },

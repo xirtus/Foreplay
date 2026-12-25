@@ -680,10 +680,13 @@ impl Plan {
                 let thin = 0.55 * smooth(0.62, 0.10, s) * self.skin.pale();
                 skin.colour = skin.colour.lerp(vec3(0.46, 0.265, 0.270), thin);
                 let q = vec2((pos - at).dot(nose), (pos - at).dot(up)) / r;
-                let bend = 1.24 - 0.10 * (q.y + 0.2) + 0.05 * (q.y * 5.0).sin();
-                let tear = smooth(0.20, 0.06, (q.x - bend).abs())
-                    * smooth(0.02, -0.20, q.y)
-                    * smooth(-2.0, -1.5, q.y);
+                let bend = 1.20 - 0.30 * q.y + 0.03 * (q.y * 5.0).sin();
+                let tear = smooth(0.13, 0.04, (q.x - bend).abs())
+                    * smooth(0.10, -0.05, q.y)
+                    * smooth(-1.40, -1.20, q.y);
+                // The wet edge itself is plum.
+                let edge = 0.8 * smooth(0.10, 0.02, s) * self.skin.pale();
+                skin.colour = skin.colour.lerp(vec3(0.130, 0.055, 0.065), edge);
                 skin.colour = skin.colour.lerp(vec3(0.085, 0.030, 0.022), 0.95 * tear);
                 skin.hair *= 1.0 - 0.8 * tear;
             }
@@ -705,7 +708,7 @@ impl Plan {
             skin
         });
         if self.name == "pig" {
-            self.brow(body, at, [nose, up, gaze], side, fine);
+            self.brow(body, at, gaze, side, fine);
         }
         // The third lid: a soft wet cushion in the corner at the nose.
         if let Some(haw) = slit.haw {
@@ -759,8 +762,13 @@ impl Plan {
 
     /// The bare, grey patch of fine folds that a pig has over each eye, where
     /// the brow wrinkles under the ear. Finer than the skin of the head can be.
-    fn brow(&self, body: &mut Body, at: Vec3, [nose, up, gaze]: [Vec3; 3], side: f32, fine: f32) {
+    fn brow(&self, body: &mut Body, at: Vec3, gaze: Vec3, side: f32, fine: f32) {
         let k = self.skin.size;
+        // It lies on the brow, whichever way the slit leans.
+        let b = self.bones[bone::HEAD];
+        let nose = lie((b.tail - b.head).normalize(), gaze);
+        let nose = lie(nose + Vec3::Y * 0.78, gaze);
+        let up = gaze.cross(nose) * -side;
         let mid = at + (up * 0.044 - nose * 0.012) * k;
         // Its long axis falls to the back.
         let long = (up * 0.76 + nose * 0.65).normalize();
@@ -801,7 +809,7 @@ impl Plan {
             skin.normal = normal;
             let grey = vec3(0.115, 0.090, 0.085).lerp(vec3(0.44, 0.345, 0.320), fold.min(1.0));
             let show = smooth(0.05, 0.75, edge + 0.25 * stain) * (0.35 + 0.65 * self.skin.pale());
-            skin.colour = skin.colour.lerp(grey, 0.62 * show);
+            skin.colour = skin.colour.lerp(grey, 0.80 * show);
             skin.hair *= 1.0 - smooth(0.15, 0.9, edge);
             skin.rough = 0.62;
             skin
@@ -903,11 +911,12 @@ impl Plan {
             },
             // A short slit deep under the brow, with bare pink edges that run on
             // to a long tear corner.
-            (AnimalEye::Pig, _) => Slit {
+            (AnimalEye::Pig | AnimalEye::Boar, _) => Slit {
                 up: if self.name == "boar" { 0.50 } else { 0.56 },
                 low: 0.54,
                 ends: if self.name == "boar" { [1.36, 1.10] } else { [1.22, 1.06] },
-                level: if self.name == "boar" { 1.0 } else { 0.78 },
+                level: if self.name == "boar" { 1.0 } else { 0.58 },
+                lift: if self.name == "boar" { 0.03 } else { 0.05 },
                 dark: if self.name == "boar" { [0.62, 1.00, 0.80] } else { [0.45, 0.85, 0.60] },
                 dive: 0.36,
                 reach: if self.name == "boar" { 1.15 } else { 1.70 },
@@ -1079,7 +1088,7 @@ impl Plan {
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [1.0; 2],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],
-            (AnimalEye::Pig, _) => [1.0, 1.75],
+            (AnimalEye::Pig | AnimalEye::Boar, _) => [1.0, 1.75],
             // Short, along the upper lid.
             (AnimalEye::Wolf, _) => [0.8, 0.55],
             _ => [0.0; 2],
