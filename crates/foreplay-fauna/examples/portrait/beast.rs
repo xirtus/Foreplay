@@ -734,18 +734,18 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, h
         }
         (best.0.sqrt() / size, best.1, best.2)
     };
-    let clump = nearest((0.42 + 0.22 * hang) * long + 0.002, 0.0);
+    let clump = nearest((0.42 - 0.16 * hang) * long + 0.002, 0.0);
     let lock = nearest(0.12 * long + 0.0015, 31.0);
     let flat = |v: Vec3| v - n * v.dot(n);
     let guard = rng.next() < 0.36;
     let long = long * (0.86 + 0.20 * clump.2 + 0.12 * lock.2) * if guard { 0.84 + 0.22 * rng.next() } else { 0.50 + 0.22 * rng.next() };
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
-    let lean = flow(clump.1 * 53.0) * (0.17 + 0.22 * hang) + flow(lock.1 * 190.0) * 0.20 + flow(root * 5.0) * 0.22;
+    let lean = flow(clump.1 * 53.0) * (0.17 + 0.12 * hang) + flow(lock.1 * 190.0) * 0.20 + flow(root * 5.0) * 0.22;
     let way = (lie + flat(lean) + flat(Vec3::NEG_Y) * 0.75 * hang).normalize_or(lie);
     let stand = stand + 0.30 * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 };
     let start = (way + n * stand + own * if guard { 0.16 } else { 0.42 }).normalize();
     let droop = Vec3::NEG_Y * (0.16 + 0.34 * hang) - n * if guard { 0.34 } else { 0.18 } + way * 0.16;
-    let close = flat(clump.1 - root) * (0.12 + 0.72 * hang) + flat(lock.1 - root) * 0.45;
+    let close = flat(clump.1 - root) * (0.12 + 0.50 * hang) + flat(lock.1 - root) * 0.45;
     // The underfur is crimped.
     let side = start.cross(n).normalize_or(Vec3::X);
     let turns = 9.0 + 5.0 * lock.2;
@@ -766,7 +766,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, h
     let frost = (1.0 - white) * (1.0 - black) * (1.0 - 0.75 * inky * (1.0 - hang)) * (0.35 + 0.65 * rng.next()) * where_pale;
     let ends = 0.76 + 0.12 * rng.next() + 0.24 * hang;
     // Dark in the partings between tresses.
-    let shade = shade * (1.0 - 0.45 * hang * smooth(0.25, 0.60, clump.0));
+    let shade = shade * (1.0 - 0.28 * hang * smooth(0.25, 0.60, clump.0));
     let paint = |t: f32| {
         let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t));
         if !guard {
