@@ -1,10 +1,12 @@
 //! Squids from [`foreplay_fauna::squid`]. Views `NAME`, `-face`, `-top`,
-//! `-side`, `-arms`; `-marks` and `-like` for `tools/lay_over.py`.
+//! `-side`, `-arms`, and moved: `-hover`, `-swim`, `-cruise`, `-dash`, `-turn`, `-strike`; `-marks` and `-like` for `tools/lay_over.py`.
 
 use crate::decapod::{ARMOUR, Home, Like, Shot, flesh, high, stage};
 use crate::eye;
 use crate::trace::Tri;
 use bevy_math::{Quat, Vec3, vec3};
+use foreplay_motion::animal::jets;
+use std::f32::consts::FRAC_PI_2;
 use foreplay_fauna::squid::{FIRST, HEAD, Hold, JOINTS, MANTLE, Plan, SIPHON, Squid, TIP};
 
 pub fn called(what: &str) -> Option<&'static Plan> {
@@ -14,6 +16,32 @@ pub fn called(what: &str) -> Option<&'static Plan> {
 /// From the environment, or as said.
 fn dial(name: &str, or: f32) -> f32 {
     std::env::var(name).map_or(or, |v| v.parse().expect("a number"))
+}
+
+/// Moved by Instinct for `STEPS` tenths of a jet: `-hover`, `-swim` (arms first),
+/// `-cruise` (tail first), `-dash`, `-turn`, `-strike`.
+fn moved(plan: &Plan, view: &str, still: &Hold) -> Option<Hold> {
+    let mut live = jets::Squid::new(plan.long, Vec3::ZERO, -FRAC_PI_2, 0.3);
+    let r = live.rates();
+    let (go, hurry) = match view {
+        "hover" | "strike" => (Vec3::ZERO, false),
+        "swim" => (Vec3::NEG_X * 0.5 * r.turns_round, false),
+        "cruise" => (Vec3::X * 0.8 * r.steady, false),
+        "dash" => (Vec3::X * r.dash, true),
+        "turn" => (Vec3::Z * 0.5 * r.turns_round, false),
+        _ => return None,
+    };
+    let dt = 0.01 / r.jets;
+    for i in 0..(60.0 + 10.0 * dial("STEPS", 0.0)) as usize * 10 {
+        if i == 600 && view == "strike" {
+            live.strike();
+        }
+        // Until then it waits; a turn starts there.
+        let early = i < 600 && view == "turn";
+        live.go(dt / 10.0, if early { Vec3::ZERO } else { go }, None, hurry);
+    }
+    let now = Hold::of(&live);
+    Some(Hold { at: still.at + (now.at - live.at) + Vec3::Y * 0.15 * plan.long, ..now })
 }
 
 pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize), rays: usize) {
@@ -58,7 +86,9 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         nod: dial("NOD", 0.0),
         aim: Quat::from_rotation_x(dial("AIM", 0.0)),
         strike: dial("STRIKE", still.strike),
+        ..still
     };
+    let hold = moved(plan, view, &hold).unwrap_or(hold);
     let now = grown.posture(&hold);
     let put = |j: usize, p: Vec3| {
         let (q, at) = now.pose.joints[j];
@@ -165,6 +195,8 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         "like" => like.as_ref().expect("a camera").lens(),
         "face" => (vec3(-0.75, 0.35, 2.3), sight, 0.15 * (plan.head[0] / 0.09)),
         "top" => (vec3(0.0, 3.0, 0.05), mid, 0.52),
+        "hover" | "swim" | "cruise" | "dash" | "strike" => (vec3(-0.6, 0.3, 3.0), Vec3::Y * mid.y, if plan.arms[0] > 1.0 { 1.15 } else { 0.62 }),
+        "turn" => (vec3(-0.8, 2.4, 1.6), Vec3::Y * mid.y, if plan.arms[0] > 1.0 { 1.15 } else { 0.62 }),
         "side" => (vec3(0.0, 0.15, 3.0), mid, 0.50),
         "arms" => (vec3(-2.4, 0.2, 1.2), put(HEAD, Vec3::ZERO) * k, 0.26),
         _ if plan.arms[0] > 1.0 => (vec3(-2.2, 0.45, 2.6), put(HEAD, Vec3::ZERO) * k, 1.0),
