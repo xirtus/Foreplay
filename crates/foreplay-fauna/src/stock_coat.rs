@@ -843,7 +843,7 @@ impl Skin {
         let mut hair = 0.042 + 0.022 * smooth(0.60, 0.85, q.y) * smooth(-0.35, 0.10, q.z);
         if limb {
             blend(&mut c, dark, 0.92 * smooth(0.42, 0.30, q.y + 0.03 * p.w));
-            hair *= 0.34 + 0.50 * smooth(0.26, 0.42, q.y);
+            hair *= 0.30 + 0.54 * smooth(0.24, 0.66, q.y);
             let toe = p.bones[p.on].tail / self.size;
             let high = 0.043 - 0.25 * (toe.z - 0.030 - q.z).max(0.0);
             let dew = q.y < 0.056 && q.z < toe.z - 0.080;
@@ -948,7 +948,9 @@ impl Skin {
             // The wool itself grows shorter little by little, or it would end in
             // a step.
             let wool = smooth(-0.34, 0.24, q.z + edge - 0.12 * (q.y - 1.0));
-            hair = 0.012 + 0.058 * wool;
+            // Over the hump it is short and crimped; it hangs only lower down.
+            let hump = smooth(0.95, 1.35, q.y + edge) * smooth(0.95, 0.60, q.z);
+            hair = 0.012 + (0.058 - 0.034 * hump) * wool;
             let clump = 0.5 + 0.5 * noise(q * vec3(13.0, 9.0, 13.0), self.seed + 5);
             let high = smooth(0.92, 1.30, q.y + edge) * smooth(0.95, 0.60, q.z);
             blend(&mut c, dark.lerp(cape, high) * (0.65 + 0.7 * clump), front);
