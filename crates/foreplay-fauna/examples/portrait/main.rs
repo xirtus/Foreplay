@@ -2900,9 +2900,11 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         let from = vec3(0.45, 1.0, 0.25).normalize() * 9.0;
         Lens { eye: to + from, to, view: 0.47 * long / 0.52, open: 0.0, focus: from.length() }
     } else {
-        let to = vec3(0.16, 0.30 * long, 0.20 * long);
+        // A long low picture for a long low animal.
+        h = w * 47 / 100;
+        let to = vec3(0.16, 0.34 * long, 0.27 * long);
         let from = vec3(0.92, 0.20, 0.90).normalize() * 6.0;
-        Lens { eye: to + from, to, view: 0.285 * long / 0.52, open: 0.012, focus: from.length() - 1.15 * long }
+        Lens { eye: to + from, to, view: 0.186 * long / 0.52, open: 0.012, focus: from.length() - 1.15 * long }
     };
     if let [_, _, _, s, x, y, tall] = shot[..] {
         // Dots to a head, and where the tip of its nose is.

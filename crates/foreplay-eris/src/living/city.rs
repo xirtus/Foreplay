@@ -17,6 +17,7 @@ use crate::inner::Feels;
 use crate::living::land::{Land, quarter_name};
 use crate::living::life::*;
 use crate::living::love::Kid;
+use crate::living::makeup::MadeUp;
 use crate::living::moving::Push;
 use crate::living::plan::Cut;
 use crate::living::rng::Rng;
@@ -290,6 +291,9 @@ pub struct Seen {
     pub to: Vec2,
     /// What shows on their face: see [`World::feels`].
     pub feels: Feels,
+    /// The makeup on it if they are a woman, and if they are a man: see
+    /// [`World::made_up`]. The game knows which, by the body it shows.
+    pub made_up: [Option<MadeUp>; 2],
 }
 
 /// Where the quarters stand.
@@ -533,6 +537,7 @@ impl City {
                     from: b.trip.as_ref().map_or(at, |t| t.from),
                     to: b.trip.as_ref().map_or(at, |t| t.to),
                     feels: w.feels(id),
+                    made_up: [false, true].map(|man| w.made_up(id, man)),
                 });
             }
         }

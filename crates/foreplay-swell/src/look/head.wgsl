@@ -8,7 +8,7 @@
 @group(1) @binding(5) var<uniform> EYES: array<EyeShape, 8>; // as many as SIGHTS in mod.rs
 fn eye_light(i: Out, way: vec3<f32>, px: f32, sun: vec3<f32>, open_sky: f32) -> vec3<f32> {
     let some = fract(i.kind + 0.05); // a quarter: the nose is on its other side; a half: `c` is only near the surface, in the world's frame
-    let k = i32(i.kind - 25.95); let s = EYES[k];
+    let k = i32(i.kind - 99.95); let s = EYES[k];
     let ahead = normalize(i.rest.xyz); let side = normalize(cross(i.n, ahead)); let high = cross(ahead, side);
     let own = mat3x3(side * select(1.0, -1.0, some > 0.7 || some > 0.2 && some < 0.45), high, ahead); // from its frame to the world
     var p = i.c; if (some > 0.45) { p = eye_met(s, i.c * own, way * own); }

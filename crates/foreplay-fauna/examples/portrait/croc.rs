@@ -100,8 +100,10 @@ impl Beast {
                     let r = thick * (1.0 - v).powf(0.62).max(0.02);
                     let bow = Vec3::NEG_X * 0.10 * long.length() * (v * v);
                     let q = root + long * v + bow + out * r;
-                    let c =
-                        vec3(0.60, 0.42, 0.20).lerp(vec3(0.80, 0.73, 0.56), smooth(0.0, 0.55, v));
+                    // Stained by old meat and mud, most at the root.
+                    let stain = 0.22 * noise(q * vec3(90.0, 30.0, 90.0));
+                    let c = vec3(0.34, 0.19, 0.075)
+                        .lerp(vec3(0.62, 0.50, 0.32), smooth(0.05, 0.75, v + stain));
                     let n = (out + long.normalize() * 0.25).normalize();
                     crate::corner(
                         place(q * side),

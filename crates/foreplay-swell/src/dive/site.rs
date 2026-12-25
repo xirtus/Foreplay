@@ -115,6 +115,46 @@ impl Site {
         h
     }
 
+    /// Height of the floor as it is drawn near the eye, sand ripples and all: `ground` and `ripples` of `look/deep.wgsl`,
+    /// at the corners of its finest grid and straight between them.
+    #[must_use]
+    pub fn sand(&self, x: f32, z: f32) -> f32 {
+        const CELL: f32 = 0.075;
+        let (u, w) = (x / CELL, z / CELL);
+        let (i, j) = (u.floor(), w.floor());
+        let (a, b) = (u - i, w - j);
+        let g = |di: f32, dj: f32| self.drawn((i + di) * CELL, (j + dj) * CELL, CELL);
+        (g(0.0, 0.0) * (1.0 - a) + g(1.0, 0.0) * a) * (1.0 - b) + (g(0.0, 1.0) * (1.0 - a) + g(1.0, 1.0) * a) * b
+    }
+
+    fn drawn(&self, x: f32, z: f32, px: f32) -> f32 {
+        let spline = |t: f32| {
+            let (t2, t3) = (t * t, t * t * t);
+            [1.0 - 3.0 * t + 3.0 * t2 - t3, 4.0 - 6.0 * t2 + 3.0 * t3, 1.0 + 3.0 * t + 3.0 * t2 - 3.0 * t3, t3].map(|v| v / 6.0)
+        };
+        let q = (Vec2::new(x, z) - self.from) / self.cell;
+        let i = q.floor();
+        let (a, b) = (spline(q.x - i.x), spline(q.y - i.y));
+        let most = self.n as i32 - 1;
+        let (mut h, mut reef) = (0.0, 0.0);
+        for (y, b) in b.iter().enumerate() {
+            for (x, a) in a.iter().enumerate() {
+                let at = (i.y as i32 + y as i32 - 1).clamp(0, most) as usize * self.n + (i.x as i32 + x as i32 - 1).clamp(0, most) as usize;
+                h += self.height[at] * a * b;
+                reef += self.reef[at] * a * b;
+            }
+        }
+        // holes that were dug
+        let y = h + self.floor(x, z) - self.sample(&self.height, x, z);
+        let v = Vec3::new;
+        let q = Vec2::new(x, z) + (Vec2::new(noise(v(x * 0.45, z * 0.45, 3.0)), noise(v(x * 0.45, z * 0.45, 9.0))) - 0.5) * 0.85;
+        let a = q.y * 17.0 + q.x * 2.2 + 2.6 * noise(v(x * 0.21, z * 0.21, 1.0));
+        let b = q.y * 41.0 - q.x * 9.0 + 5.0 * noise(v(x * 0.8, z * 0.8, 2.0));
+        let ridge = (0.5 + 0.5 * (a + 0.55 * (a + 0.8).sin()).sin()).powf(1.35);
+        let live = (0.35 + 0.65 * noise(v(x * 0.09, z * 0.09, 5.0))) * (1.0 - ease(0.02, 0.30, reef)) * (1.0 - 0.65 * ease(-15.0, -30.0, y));
+        y + (0.040 * (ridge - 0.5) * (1.0 - ease(0.10, 0.30, px)) + 0.006 * b.sin() * (1.0 - ease(0.03, 0.09, px))) * live
+    }
+
     /// 0 on sand, 1 on reef.
     #[must_use]
     pub fn rock(&self, x: f32, z: f32) -> f32 {
@@ -276,6 +316,24 @@ impl Site {
 
     /// Middle of the place, and how far out one may swim.
     pub const REACH: f32 = 132.0;
+}
+
+/// `noise3` of `look/common.wgsl`, number for number.
+fn noise(p: Vec3) -> f32 {
+    let i = p.floor();
+    let t = p - i;
+    let u = t * t * (Vec3::splat(3.0) - 2.0 * t);
+    let i = i.as_ivec3();
+    let at = |x: i32, y: i32, z: i32| {
+        let n = ((i.x + x) as u32).wrapping_mul(0x1f12_3bb5) ^ ((i.y + y) as u32).wrapping_mul(0x5f35_6495) ^ ((i.z + z) as u32).wrapping_mul(0x6c8e_9cf5);
+        let mut h = n.wrapping_mul(0x9E37_79B1);
+        h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+        h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+        ((h ^ (h >> 15)) >> 8) as f32 / 16_777_216.0
+    };
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let row = |y, z| mix(at(0, y, z), at(1, y, z), u.x);
+    mix(mix(row(0, 0), row(1, 0), u.y), mix(row(0, 1), row(1, 1), u.y), u.z)
 }
 
 #[cfg(test)]
