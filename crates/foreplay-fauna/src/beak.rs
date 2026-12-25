@@ -326,11 +326,13 @@ impl Lid {
     /// up, for one that is 1 wide.
     #[must_use]
     pub fn rim(&self, a: f32) -> f32 {
-        let peak = |at: f32| {
-            let d = ((a - at + PI).rem_euclid(TAU) - PI) / 0.42;
-            (-d * d).exp()
+        let peak = |at: f32, long: f32| {
+            // One far longer than high is an almond: its corners are broad.
+            let wide = 0.42 + 0.12 * smooth(0.5, 0.9, long);
+            let d = ((a - at + PI).rem_euclid(TAU) - PI) / wide;
+            long * (-d * d).exp()
         };
-        1.0 + self.corners[0] * peak(0.0) + self.corners[1] * peak(PI)
+        1.0 + peak(0.0, self.corners[0]) + peak(PI, self.corners[1])
             - self.shade * (a + 1.6 * (self.shade - 0.035)).sin().max(0.0).powi(2)
     }
 

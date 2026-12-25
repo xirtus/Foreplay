@@ -50,6 +50,9 @@
 //!   moved and turned by the game, cross-faded, like how our people move today.
 //! * [`joints`]: how far human ankles, toes and knees go; [`body`] keeps every
 //!   driven person inside that, whatever asked for the pose.
+//! * [`reflex`]: walking on the ground somebody believes is there. Where they
+//!   are wrong, the foot really meets the curb: scuffs, trips, missed steps,
+//!   and how they catch themselves; more of it when tired or not looking.
 //! * [`riding`]: astride a motorcycle or bicycle, from where its seat, grips
 //!   and pedals are.
 //! * [`using`]: a thing says how it is used, any body does it; [`knacks`] has a
@@ -109,6 +112,7 @@ pub mod metrics;
 pub mod mired;
 pub mod own;
 pub mod pack;
+pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
 pub mod runout;

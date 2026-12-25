@@ -487,6 +487,8 @@ impl Skin {
             // A narrow pale ring round the eye, and short hair that leaves it free.
             let far = m.distance(vec3(5.2, 2.8, -9.2));
             hair -= (hair - 0.008) * smooth(4.2, 2.4, far);
+            let before = m.distance(vec3(4.2, 2.8, -7.4));
+            hair *= 1.0 - 0.65 * smooth(2.8, 1.2, before);
             blend(
                 &mut c,
                 pale * 0.95,

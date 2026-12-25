@@ -431,6 +431,41 @@ itself, steps up over edges, brakes, and ends standing with both feet down. No c
 floor height function works. Skateboarders use it when the board hits something
 (`skate_film still OUT 1280 pad-hit SECONDS..`).
 
+### Real ground, and not minding it (`reflex.rs`)
+
+A walker has two grounds: the one they believe in and the one that is there. `Reflex` stands
+between the matcher and the body and walks on the first.
+
+* Somebody who looks (`Wits::attention` near 1) sees an edge once, lifts both feet over it and puts
+  each down whole on one side.
+* Somebody who doesn't swings the foot as if the ground went on. If the toe then really runs into
+  something, that is a trip (`Kind::Caught`), or a scuff when it was low (`Kind::Scuffed`); if there
+  is nothing under the foot, a missed step (`Kind::Dropped`). No clip is played and nothing is
+  rolled for in the open: the same person with the same steps misses the same kerb.
+* `Runout::trip` saves them from the pose, speed and moment they are in. Caught early in the swing
+  the foot is lifted over; caught late it goes down and the other one makes the long step, as people
+  do (Eng, Winter and Patla 1994). The trunk tips like a pole until the legs answer a tenth of a
+  second later, the arms fly up, the eyes go down to it. Then the matcher goes on in stride.
+* `Wits::tired` lifts feet less and makes the save later and weaker.
+* `Reflex::startle()` is there in the one frame it happens. Body, face and voice answer the same
+  one: `Reflex::feels()` for the fright, `Heart::caught(s.strength, s.toward(..))` for the look back.
+
+In a game:
+
+```rust
+let wits = Wits { attention: 0.7, tired: 0.0 };
+if let Some(s) = mover.follow_on(pos, yaw, velocity, dt, wits, &|p| world.ground_below(p.into())) {
+    person.caught(s.strength, s.toward(pos.into(), yaw, velocity.into(), 1.6));
+}
+let pose = mover.pose(0.0); // in the world already
+```
+
+The player and the passers-by of the showcase walk like this. The player minds their feet less in a
+talk, looking elsewhere, at a run or upset, and never trips in a fight (`Animator::wits`); the
+shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
+the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
+`cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured
