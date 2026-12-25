@@ -32,6 +32,13 @@ Cloths with holes (`loose knit`, `fishnet`) always go over another garment; silv
 
 `closet::neon(&outfit, seed)` dyes an outfit in the bright colours of `NEON`; `Garment::dyed(rgb)` does one piece.
 
+## Somebody's own version of a piece
+
+`tailored::Outfit` is what a person wears with everything they changed: colour, second colour, cloth, print and cut
+(`Own::dials()`, each from -1 to 1). It saves as one line of text and `layers(man)` turns it into garments to hang, with a
+plain layer under whatever would show. `hanger::Hanger` hangs them step by step, shows each step, can be called off, and
+keeps what was on already. Both are what the Persona window's Clothes pages use.
+
 ## Sewn clothes in a game
 
 Hanging an outfit takes a minute or two on a processor. Do it once, keep the result, and wear it:

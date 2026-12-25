@@ -96,6 +96,7 @@ pub mod skin_synthesis;
 pub mod skin_synthesis_matsynth;
 pub mod shape_layers;
 pub mod shape_space;
+pub mod hair_edit;
 pub mod haircut;
 pub mod scalp_hair;
 pub mod skin_shading;

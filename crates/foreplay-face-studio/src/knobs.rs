@@ -463,12 +463,13 @@ pub enum Area {
     Skin,
     Hair,
     Body,
+    Clothes,
     Age,
     Feelings,
 }
 
 impl Area {
-    pub const ALL: [Area; 9] = [
+    pub const ALL: [Area; 10] = [
         Area::People,
         Area::Face,
         Area::Eyes,
@@ -476,6 +477,7 @@ impl Area {
         Area::Skin,
         Area::Hair,
         Area::Body,
+        Area::Clothes,
         Area::Age,
         Area::Feelings,
     ];
@@ -509,12 +511,18 @@ pub enum Page {
     Skin,
     MakeUp,
     Hair,
+    HairCurl,
+    HairColour,
+    HairHand,
     Build,
     Sizes,
     BodyMuscles,
     BodyFat,
     Bones,
     Details,
+    Outfits,
+    Pieces,
+    Tailor,
     Age,
     AgeSigns,
     Habits,
@@ -524,7 +532,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 32] = [
+    pub const ALL: [Page; 38] = [
         Page::Pick,
         Page::Mix,
         Page::Surprise,
@@ -545,12 +553,18 @@ impl Page {
         Page::Skin,
         Page::MakeUp,
         Page::Hair,
+        Page::HairCurl,
+        Page::HairColour,
+        Page::HairHand,
         Page::Build,
         Page::Sizes,
         Page::BodyMuscles,
         Page::BodyFat,
         Page::Bones,
         Page::Details,
+        Page::Outfits,
+        Page::Pieces,
+        Page::Tailor,
         Page::Age,
         Page::AgeSigns,
         Page::Habits,
@@ -573,13 +587,14 @@ impl Page {
             Page::EyeShape | Page::EyeColour | Page::EyeWhites => Area::Eyes,
             Page::Lips | Page::Teeth | Page::Bite | Page::TeethShade => Area::Mouth,
             Page::Skin | Page::MakeUp => Area::Skin,
-            Page::Hair => Area::Hair,
+            Page::Hair | Page::HairCurl | Page::HairColour | Page::HairHand => Area::Hair,
             Page::Build
             | Page::Sizes
             | Page::BodyMuscles
             | Page::BodyFat
             | Page::Bones
             | Page::Details => Area::Body,
+            Page::Outfits | Page::Pieces | Page::Tailor => Area::Clothes,
             Page::Age | Page::AgeSigns | Page::Habits => Area::Age,
             Page::Expression | Page::FaceMuscles | Page::Alive => Area::Feelings,
         }
@@ -607,13 +622,19 @@ impl Page {
             Page::TeethShade => "Tooth shade",
             Page::Skin => "Skin",
             Page::MakeUp => "Make-up",
-            Page::Hair => "Hair",
+            Page::Hair => "Cut",
+            Page::HairCurl => "Volume and curl",
+            Page::HairColour => "Hair colour",
+            Page::HairHand => "By hand",
             Page::Build => "Build",
             Page::Sizes => "Sizes",
             Page::BodyMuscles => "Muscles",
             Page::BodyFat => "Fat",
             Page::Bones => "Bones",
             Page::Details => "Details",
+            Page::Outfits => "Outfits",
+            Page::Pieces => "Pieces",
+            Page::Tailor => "Colour and cut",
             Page::Age => "Age and hormones",
             Page::AgeSigns => "Lines and sagging",
             Page::Habits => "Habits",
@@ -662,7 +683,11 @@ impl Page {
             | Page::Age
             | Page::AgeSigns
             | Page::Habits
-            | Page::Hair => (0.88, 0.0),
+            | Page::Hair
+            | Page::HairCurl
+            | Page::HairColour => (0.88, 0.0),
+            // Room for long hair, and to turn the head beside it.
+            Page::HairHand => (0.72, -0.02),
             _ => return None,
         })
     }
@@ -717,7 +742,9 @@ impl Page {
                 LookArea::MakeUp => Page::MakeUp,
                 LookArea::BrowsLashes if d.name.starts_with("lash") => Page::EyeWhites,
                 LookArea::BrowsLashes => Page::Brows,
-                LookArea::Hair => Page::Hair,
+                LookArea::HairCut => Page::Hair,
+                LookArea::HairCurl => Page::HairCurl,
+                LookArea::Hair => Page::HairColour,
             },
             Knob::Body(d) => match d.group {
                 BodyGroup::Whole => Page::Build,
