@@ -25,7 +25,7 @@ use std::sync::{Arc, LazyLock};
 const NAME: &str = "car-";
 
 /// `FP_CACHE_DIR` names another folder; none is used without a home.
-fn folder() -> Option<PathBuf> {
+pub(in crate::play) fn folder() -> Option<PathBuf> {
     let var = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
     var("FP_CACHE_DIR").or_else(|| {
         let own = if cfg!(target_os = "macos") {
@@ -39,16 +39,16 @@ fn folder() -> Option<PathBuf> {
     })
 }
 
-/// Write beside the file and move it into place, so that nobody reads half a car.
-fn keep(dir: &Path, name: &str, file: &Path, p: &Pattern) -> std::io::Result<()> {
+/// Write beside the file and move it into place, so that nobody reads half of
+/// it. Older files whose names begin with `own` go.
+pub(in crate::play) fn keep(dir: &Path, own: &str, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let part = file.with_extension(format!("part{}", std::process::id()));
-    std::fs::write(&part, p.to_bytes())?;
+    std::fs::write(&part, bytes)?;
     std::fs::rename(&part, file)?;
     // the ones made by older code
-    let own = format!("{NAME}{name}-");
     for e in std::fs::read_dir(dir)?.flatten() {
-        if e.path() != file && e.path().extension().is_some_and(|x| x == "bin") && e.file_name().to_string_lossy().starts_with(&own) {
+        if e.path() != file && e.path().extension().is_some_and(|x| x == "bin") && e.file_name().to_string_lossy().starts_with(own) {
             std::fs::remove_file(e.path())?;
         }
     }
@@ -70,7 +70,7 @@ fn ready(k: usize) -> Pattern {
     }
     let p = Pattern::new(car);
     if let (Some(d), Some(f)) = (&dir, &file)
-        && let Err(e) = keep(d, car.name, f, &p)
+        && let Err(e) = keep(d, &format!("{NAME}{}-", car.name), f, &p.to_bytes())
     {
         eprintln!("parts: {} not kept in {}: {e}", car.name, f.display());
     }

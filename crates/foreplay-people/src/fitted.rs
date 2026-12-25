@@ -426,6 +426,19 @@ impl Fitted {
         }
     }
 
+    #[must_use]
+    pub fn points(&self) -> usize {
+        self.from.len() + self.cords.len()
+    }
+
+    /// Does point `i` lie on skin that is all `of` this kind?
+    pub(crate) fn lies_on(&self, i: u32, of: &[bool]) -> bool {
+        let Some(([a, b], _)) = self.from.get(i as usize) else {
+            return self.cords.get(i as usize - self.from.len()).is_some_and(|c| c.0.iter().all(|k| of[*k as usize]));
+        };
+        if a & MID != 0 { self.lies_on(a & !MID, of) && self.lies_on(*b, of) } else { of[*a as usize] && of[*b as usize] }
+    }
+
     /// Moves the posed skin a little in where cloth covers it, so that it never shows
     /// through. Do this after [`Self::on`].
     pub fn tuck(&self, skin: &mut [Vec3], under: f32) {
