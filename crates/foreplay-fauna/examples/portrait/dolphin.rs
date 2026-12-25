@@ -81,7 +81,7 @@ fn one(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, fine: usize) {
         }
     }
     if plan.coat == Coat::Sperm {
-        let gape = 0.07;
+        let gape = 0.0;
         let at = |u: f32, v: f32| swim.at(Plan::jaw(u, v, gape).0);
         sheet(tris, SKIN, fine, 160, |u, v| {
             let u = u * u * (1.5 - 0.5 * u);
