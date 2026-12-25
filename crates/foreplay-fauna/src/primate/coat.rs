@@ -504,7 +504,7 @@ pub fn macaque(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         // Brown ears, thinly haired.
         let ear = (vec3(q.x.abs(), q.y, q.z) - body.build.head.ear).length();
         own.skin = own.skin.lerp(vec3(0.150, 0.092, 0.066), smooth(27.0, 20.0, ear));
-        own.long *= 1.0 - 0.75 * smooth(46.0, 24.0, ear);
+        own.long *= 1.0 - 0.75 * smooth(46.0, 24.0, ear) * smooth(-12.0, 4.0, q.z - body.build.head.ear.z);
         if ear < 22.0 {
             own.long = own.long.max(3.5);
         }
