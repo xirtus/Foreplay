@@ -128,7 +128,7 @@ impl Stains {
             let lift = 0.004 + 0.0004 * far + 0.0006 * s.liquid as f32;
             let turn = Quat::from_rotation_arc(Vec3::Y, s.up) * Quat::from_rotation_y(s.yaw);
             let r = s.radius(self.time);
-            out.push(DynDraw { mesh: self.shapes[s.liquid * 3 + i % 3].clone(), model: Mat4::from_scale_rotation_translation(Vec3::new(r, 1.0, r), turn, s.at + s.up * lift) });
+            out.push(DynDraw { skin: None, mesh: self.shapes[s.liquid * 3 + i % 3].clone(), model: Mat4::from_scale_rotation_translation(Vec3::new(r, 1.0, r), turn, s.at + s.up * lift) });
         }
     }
 

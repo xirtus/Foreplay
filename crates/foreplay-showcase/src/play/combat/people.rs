@@ -74,7 +74,7 @@ impl Dropped {
         let z = (self.ends[1] - self.ends[0]).normalize_or(Vec3::Z);
         let x = self.side.reject_from(z).normalize_or(z.any_orthonormal_vector());
         let rot = Quat::from_mat3(&bevy_math::Mat3::from_cols(x, z.cross(x), z));
-        DynDraw { mesh: self.mesh.clone(), model: Mat4::from_rotation_translation(rot, self.ends[0] - z * ENDS[0]) }
+        DynDraw { skin: None, mesh: self.mesh.clone(), model: Mat4::from_rotation_translation(rot, self.ends[0] - z * ENDS[0]) }
     }
 }
 
@@ -154,7 +154,7 @@ impl Raiders {
         let busy = e.fight.cue.is_some() || e.ragdoll.is_some();
         if far > 30.0 && !busy && !r.draws.is_empty() && !(self.frame + i as u64).is_multiple_of(3) {
             let moved = place * r.at.inverse();
-            out.extend(r.draws.iter().map(|d| DynDraw { mesh: d.mesh.clone(), model: moved * d.model }));
+            out.extend(r.draws.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: moved * d.model }));
             return true;
         }
         let h = &mut r.hero;

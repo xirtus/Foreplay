@@ -313,7 +313,7 @@ impl Flora {
                 State::Felled { axis, angle, .. } | State::Folded { axis, angle, .. } => Quat::from_axis_angle(axis, angle),
             };
             let model = Mat4::from_translation(base) * Mat4::from_quat(tilt) * Mat4::from_translation(-base) * it.inst.matrix();
-            out.push(DynDraw { mesh: self.meshes[it.mesh].clone(), model });
+            out.push(DynDraw { skin: None, mesh: self.meshes[it.mesh].clone(), model });
         }
     }
 }

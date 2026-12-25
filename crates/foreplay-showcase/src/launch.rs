@@ -222,6 +222,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         eprintln!("[launch] {} shots in {:?}, mean frame {:.0} ms", shots.len(), t.elapsed(), shots.iter().map(|s| s.frame_ms).sum::<f32>() / n);
         if o.bench_frames > 0 {
             let t_end = script.ticks() as f32 / 120.0;
+            r.pipelined_readback = std::env::var("FP_READBACK_PIPELINE").is_ok_and(|v| v != "0");
             let ms = bench(&mut r, &mut game, t_end, o.bench_frames, w, h, o.render_scale);
             let med = |mut v: Vec<f32>| {
                 v.sort_by(f32::total_cmp);
