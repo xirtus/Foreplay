@@ -186,11 +186,18 @@ beats faster and wider. `Flight` in Fauna's `wing.rs` decides when it beats and
 where it goes, and draws the wing in to fall or sit.
 
 A `Film` is one beat of a real bird: how far arm and hand point up and back and
-how far the wrist is from the shoulder, each as a mean and two or three waves.
+how far the wrist is from the shoulder, and how far their front edges turn up,
+each as a mean and two or three waves.
+
+The wing shows as one curve. Skin holds its front edge straight from the
+shoulder to the wrist however the elbow bends, the feathers behind it slide over
+each other, and from the elbow to the middle of the hand they share the bend of
+the wrist between them. A `Limb` hands on whole turns, never angles about three
+axes: a gull's wrist comes near a right angle, where those jump.
 
 | Film | From | Used for |
 | --- | --- | --- |
-| Pelican | a Dalmatian pelican in slow motion, both wings traced in 14 pictures | brown pelican |
+| Pelican | a Dalmatian pelican in slow motion, two beats of both wings measured with Rushes, the turn of the front edges from how broad they look in 10 pictures | brown pelican |
 | Gull | Liu and others 2004 | gull, tern, frigatebird, crow, owl, macaw, toucan |
 | Crane | Liu and others 2004 | condor, eagle, vulture |
 | Goose | Liu and others 2004 | cormorant, flamingo |
@@ -211,8 +218,9 @@ The papers, and what was measured on which bird, are at the top of `air.rs`.
 Beats are measured or follow from the rules there. The way of the tips is the
 film's, made wider or narrower for the span as `reach` says. Guesses: that a bird
 nobody traced moves its joints as its film does, that three of the films bend
-the elbow as the pelican does, how far the hand twists and its tip bends, and
-how a glider holds its wings.
+the elbow and turn the front edges as the pelican does, how far an elbow is from
+straight at its longest, how far the fingertips bend, and how a glider holds its
+wings.
 
 A new bird: write it a `Way` (`air::beats` gives the beats from weight, span and
 wing area), and give it to its `Manner` with its span and where its wingtips are

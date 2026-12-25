@@ -32,9 +32,13 @@
 //! * the joints of a gull, a crane and a goose from in front, as two rods:
 //!   Liu, Kuykendoll, Rhew and Jones 2004, "Avian Wings", AIAA 2004-2186
 //!   (ntrs.nasa.gov/citations/20040075526).
-//! * the joints of a Dalmatian pelican: traced for this from a slow film, 14
-//!   pictures of one beat with both wings, two unknowns fewer than equations;
-//!   hand and arm came out equally long in all of them, to 7 and 12 %.
+//! * the joints of a Dalmatian pelican: measured for this with Rushes in a slow
+//!   film, two beats with both wings, arm to 3 to 6 degrees, hand to 5 to 7.
+//! * how its arm and hand turn their front edges: from how broad both wings look
+//!   in 10 pictures of one beat, solved together with its heading and its bank
+//!   of 10 degrees; the lines miss single pictures by up to 11 degrees at the
+//!   arm and 20 at the hand. They dip on the way down and turn up by 40 to 60
+//!   degrees as the wing starts to rise.
 //! * a pelican with a camera on its beak beats 3.0 times a second, 3.25 just
 //!   after it took off, and holds its head level all the time.
 //! * how much the beats of a kind differ, [`Way::vary`]: Pennycuick 1990.
@@ -63,6 +67,8 @@ pub struct Film {
     pub reach: &'static [f32],
     /// From wrist to wingtip, as the arm.
     pub hand: [&'static [f32]; 2],
+    /// How far the front edge of arm and hand is turned up.
+    pub turn: [&'static [f32]; 2],
     /// Where in its lines the wingtip is at the top, and how much of the beat
     /// is the way down from there.
     pub top: f32,
@@ -73,25 +79,35 @@ pub struct Film {
     pub span: f32,
 }
 
-const PELICAN_ARM_BACK: &[f32] = &[0.46, -0.71, 14.12, 2.48, -1.96];
-const PELICAN_REACH: &[f32] = &[0.853, 0.007, 0.066, -0.046, 0.022];
+const PELICAN_ARM_BACK: &[f32] = &[1.43, -3.62, 9.02, 0.88, 1.09, 0.65, -0.33];
+const PELICAN_TURN: [&[f32]; 2] = [
+    &[11.1, -16.4, 1.3, 6.3, -11.7],
+    &[11.5, -27.0, 5.5, 4.1, -17.7],
+];
+/// Feathers hide the elbow, so only the shape of this line is measured. That a
+/// wing at its longest reaches 0.965 of a straight one is a guess.
+const PELICAN_REACH: &[f32] = &[0.906, 0.061, 0.054, -0.025, 0.002];
 
 /// A Dalmatian pelican that flaps low over a lake.
 pub static PELICAN_FILM: Film = Film {
-    arm: [&[7.47, -7.62, 21.60, -1.01, -6.14], PELICAN_ARM_BACK],
+    arm: [
+        &[9.00, -10.35, 21.79, -2.58, -5.32, 0.35, 0.90],
+        PELICAN_ARM_BACK,
+    ],
     reach: PELICAN_REACH,
     hand: [
-        &[-8.82, 28.12, 29.12, -8.62, 5.22, -0.61, -0.48],
-        &[8.65, 5.60, 25.33, -12.91, 4.16, 0.41, -7.24],
+        &[-10.99, 26.09, 26.11, -5.97, 5.95, 0.09, 0.04],
+        &[6.50, 6.32, 18.58, -10.91, 2.92, -1.83, -1.59],
     ],
+    turn: PELICAN_TURN,
     top: 0.0,
     down: 0.59,
-    range: 56.6,
+    range: 54.7,
     span: 3.0,
 };
 
-/// A gull. In this and the next two the arm does not bend or sweep: that is
-/// the pelican's.
+/// A gull. In this and the next two the arm does not bend or sweep, and
+/// nothing turns: that is the pelican's.
 pub static GULL_FILM: Film = Film {
     arm: [&[8.465, -8.537, 17.880, 1.090, -4.588], PELICAN_ARM_BACK],
     reach: PELICAN_REACH,
@@ -99,6 +115,7 @@ pub static GULL_FILM: Film = Film {
         &[-8.843, 2.475, 27.493, -0.223, -1.570],
         &[38.418, -28.055, 0.766, -4.103, 3.013],
     ],
+    turn: PELICAN_TURN,
     top: 0.978,
     down: 0.486,
     range: 41.9,
@@ -113,6 +130,7 @@ pub static CRANE_FILM: Film = Film {
         &[-8.760, 12.889, 29.398, 1.894, 3.923],
         &[32.231, -8.600, -0.343, 15.221, 2.691],
     ],
+    turn: PELICAN_TURN,
     top: 0.008,
     down: 0.484,
     range: 51.7,
@@ -127,6 +145,7 @@ pub static GOOSE_FILM: Film = Film {
         &[-7.834, 14.966, 28.572, -1.990, 3.845],
         &[13.524, 4.749, 1.252, 4.314, -6.302],
     ],
+    turn: PELICAN_TURN,
     top: 0.016,
     down: 0.536,
     range: 51.1,
@@ -387,21 +406,20 @@ pub struct Wing {
     pub bones: [f32; 3],
 }
 
-/// One joint: how far it lifts what hangs on it, and how far it turns that
-/// back, in radians.
+/// One joint: how far it lifts what hangs on it, how far it turns that back,
+/// and how far it turns its front edge up, in radians.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bend {
     pub up: f32,
     pub back: f32,
+    pub roll: f32,
 }
 
 /// What a wing does at one moment.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Limb {
-    /// Shoulder, elbow and wrist.
-    pub joints: [Bend; 3],
-    /// How far the front edge of the hand is turned down.
-    pub twist: f32,
+    /// The turns of shoulder, elbow and wrist of a left wing.
+    pub joints: [Quat; 3],
     /// How far the air bends the fingertips up.
     pub tip: f32,
     /// How far the trunk is above its way, in metres, and how far its nose
@@ -416,12 +434,18 @@ impl Limb {
     pub fn places(&self, wing: Wing) -> [Vec3; 4] {
         let mut all = [Vec3::ZERO; 4];
         let mut turn = Quat::IDENTITY;
-        for (k, (bend, long)) in self.joints.iter().zip(wing.bones).enumerate() {
-            turn *= bend.turn(1.0);
+        for (k, (joint, long)) in self.joints.iter().zip(wing.bones).enumerate() {
+            turn *= *joint;
             all[k + 1] = all[k] + turn * Vec3::X * long;
         }
         all
     }
+}
+
+/// The same turn on the other wing.
+#[must_use]
+pub fn mirrored(turn: Quat) -> Quat {
+    Quat::from_xyzw(turn.x, -turn.y, -turn.z, turn.w)
 }
 
 impl Bend {
@@ -429,7 +453,9 @@ impl Bend {
     /// +x, and -1 on the right. Back is -z.
     #[must_use]
     pub fn turn(&self, side: f32) -> Quat {
-        Quat::from_rotation_z(self.up * side) * Quat::from_rotation_y(self.back * side)
+        Quat::from_rotation_z(self.up * side)
+            * Quat::from_rotation_y(self.back * side)
+            * Quat::from_rotation_x(-self.roll)
     }
 }
 
@@ -463,7 +489,7 @@ impl Way {
     }
 
     /// Its joints as filmed, at `phase` of a beat.
-    fn filmed(&self, wing: Wing, phase: f32, wide: f32) -> [Bend; 3] {
+    fn filmed(&self, wing: Wing, phase: f32, wide: f32) -> [Quat; 3] {
         let film = self.film;
         let p = phase + film.top;
         let up = |of| {
@@ -480,25 +506,23 @@ impl Way {
         // A triangle of shoulder, elbow and wrist, the elbow behind.
         let corner = |a: f32, b: f32, c: f32| ((a * a + b * b - c * c) / (2.0 * a * b)).acos();
         let at = [corner(upper, far, fore), corner(fore, far, upper)];
-        let arm = Bend {
-            up: up(film.arm[0]),
-            back: back(film.arm[1], 1.0) + at[0],
+        let turn = |of: [&'static [f32]; 2], roll, k| {
+            Bend {
+                up: up(of[0]),
+                back: back(of[1], k),
+                roll: back(roll, 1.0),
+            }
+            .turn(1.0)
         };
-        let elbow = Bend {
-            up: 0.0,
-            back: -at[0] - at[1],
-        };
-        // Which way the hand points, and what the wrist has to do for it.
-        let hand = Bend {
-            up: up(film.hand[0]),
-            back: back(film.hand[1], self.folds),
-        };
-        let to = (arm.turn(1.0) * elbow.turn(1.0)).inverse() * (hand.turn(1.0) * Vec3::X);
-        let wrist = Bend {
-            up: to.y.atan2(to.x),
-            back: (-to.z).clamp(-1.0, 1.0).asin(),
-        };
-        [arm, elbow, wrist]
+        // The arm turns as one, its elbow with it.
+        let arm = turn(film.arm, film.turn[0], 1.0);
+        let hand = turn(film.hand, film.turn[1], self.folds);
+        let fore = arm * Quat::from_rotation_y(-at[1]);
+        [
+            arm * Quat::from_rotation_y(at[0]),
+            Quat::from_rotation_y(-at[0] - at[1]),
+            fore.inverse() * hand,
+        ]
     }
 
     /// The wing at `phase` of a beat (0 at the top) that is so full, 0 on
@@ -506,15 +530,18 @@ impl Way {
     #[must_use]
     pub fn limb(&self, wing: Wing, phase: f32, full: f32, strain: f32) -> Limb {
         let [up, hand, bent] = self.still.map(f32::to_radians);
-        let still = [(up, 0), (0.0, 1), (hand, 2)].map(|(up, k)| Bend {
-            up,
-            back: FOLD[k] * bent / FOLD[2],
+        let still = [(up, 0), (0.0, 1), (hand, 2)].map(|(up, k)| {
+            Bend {
+                up,
+                back: FOLD[k] * bent / FOLD[2],
+                roll: 0.0,
+            }
+            .turn(1.0)
         });
         let beat = self.filmed(wing, phase, self.wider(strain));
         let mut joints = still;
         for (j, b) in joints.iter_mut().zip(beat) {
-            j.up = j.up.lerp(b.up, full);
-            j.back = j.back.lerp(b.back, full);
+            *j = j.slerp(b, full);
         }
         // 1 where a bird pushes hardest, half way down, and -1 on the way up.
         let push = |phase: f32| {
@@ -529,9 +556,6 @@ impl Way {
         let sway = ((phase - HIGHEST) * TAU).cos();
         Limb {
             joints,
-            // The hand pulls ahead on the way down and slips through on the
-            // way up: a guess.
-            twist: 0.20 * full * push(phase),
             tip: self.limp * full * (0.45 + 0.55 * push(phase + 0.04)),
             rise: 0.5 * full * self.shake * 9.81 / (round * round) * sway,
             nod: -NOD * full * sway,
