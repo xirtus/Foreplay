@@ -69,6 +69,7 @@
 //! * [`using`]: using things: an object says how it is used (where to stand,
 //!   what each hand, foot and the face do, and when) and any body follows it;
 //!   [`knacks`] has a drinking fountain, a bar and a smoke break.
+//! * [`music`]: playing piano, guitar and drums from the notes, any MIDI file.
 //! * [`speech`]: lips and jaw of a talking face, from words or from a voice,
 //!   learned from filmed people.
 //!
@@ -101,6 +102,7 @@ mod limbs;
 pub mod feeling;
 pub mod metrics;
 pub mod mired;
+pub mod music;
 pub mod own;
 pub mod pack;
 pub mod riding;
