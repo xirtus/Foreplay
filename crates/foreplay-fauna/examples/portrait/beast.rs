@@ -540,7 +540,7 @@ fn hair(
     // The fur of a male wolf stands in narrow tufts, dark between them.
     let (tufts, own_shade) = (own_shade > 1.5, own_shade.min(1.0));
     let thick = smooth(0.008, 0.040, long);
-    let size = if tufts { 0.0022 + 0.11 * long } else { 0.004 + 0.38 * long };
+    let size = if tufts { 0.0022 + 0.11 * long + 0.36 * (long - 0.016).max(0.0) } else { 0.004 + 0.38 * long };
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     let cell = (q / size).floor();
     for k in 0..27 {
@@ -571,7 +571,7 @@ fn hair(
     let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) };
     // The hairs of a tuft lie as one, each tuft in its own way.
     let (way, stray) = if tufts {
-        let own = flow(lock.1 * 190.0) * 0.42;
+        let own = flow(lock.1 * 190.0) * (0.42 + 0.50 * thick);
         ((way + own - n * own.dot(n)).normalize_or(way), 0.40)
     } else {
         (way, 1.0)
@@ -626,7 +626,9 @@ fn hair(
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
     let dark = smooth(0.30, 0.05, light);
-    let band = colour.lerp(vec3(0.44, 0.375, 0.295), grey.max(0.0) * dark * thick);
+    // But on a male wolf what is black stays so to the root.
+    let deep = if own_shade > 0.0 { smooth(0.020, 0.090, light) } else { 1.0 };
+    let band = colour.lerp(vec3(0.44, 0.375, 0.295), grey.max(0.0) * dark * thick * deep);
     let ink = if guard && rng.next() < 0.25 + 0.75 * dark {
         0.95 * dark.max((0.35 + 0.45 * mixed) * thick)
     } else {
