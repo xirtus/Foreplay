@@ -244,14 +244,14 @@ impl Beast {
             head,
             body,
             ahead: ahead.normalize(),
-            mane: lion,
+            mane: solved,
             posed: (turn, start - turn * plan.bones[bone::HEAD].head),
         }
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         let (colour, through, rough, gloss, n) = match kind {
-            HAIR => (c.colour, c.colour * if self.mane { 0.55 } else { 0.35 }, 0.45, 0.022, c.n),
+            HAIR => (c.colour, c.colour * if self.mane { 0.60 } else { 0.35 }, 0.45, 0.022, c.n),
             HIDE | EAR => {
                 // Nose leather is cobbled.
                 let bare = smooth(0.003, 0.0, c.uv.y);
