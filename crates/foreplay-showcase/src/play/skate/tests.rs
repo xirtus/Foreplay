@@ -385,8 +385,8 @@ fn island_grinds_a_bridge_parapet() {
     let (c, yaw, _span) = lay.bridges[0];
     let along = bevy_math::Quat::from_rotation_y(yaw) * Vec3::Z;
     let side = Vec3::new(along.z, 0.0, -along.x);
-    // on the deck 0.6 m in from the parapet, rolling along the bridge
-    let p = c + side * 3.6 - along * 12.0;
+    // on the deck as close to the parapet as the body fits, rolling along the bridge
+    let p = c + side * 3.58 - along * 12.0;
     let feet = Vec3::new(p.x, w.ground_below(p + Vec3::Y * 2.0), p.z);
     assert!((feet.y - c.y).abs() < 0.2, "on the deck ({} vs {})", feet.y, c.y);
     let mut r = Run::new(w, &spot, feet, along.x.atan2(along.z), 7.0);

@@ -47,5 +47,4 @@ held the board looks for a line low on the face, and a launch is steered to come
 
 - Frame times on a real graphics card: everything here was drawn by a processor.
 - More reefs (approach 9): slab, point, beach.
-- Paddling in and standing up; the ride starts on the face.
 - The open sea here is its own; joining Neptune's sea behind the reef is the next big step.
