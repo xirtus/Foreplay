@@ -35,6 +35,7 @@ pub mod crowd;
 pub mod stands;
 pub mod dancers;
 pub mod court;
+pub mod pitch;
 pub mod things;
 pub mod sports;
 pub mod bailout;

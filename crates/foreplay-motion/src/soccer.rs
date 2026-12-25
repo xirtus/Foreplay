@@ -33,7 +33,7 @@ use crate::duo::{Build, Fingers};
 use crate::limbs::One;
 use crate::skeleton::{Globals, wrap_pi};
 use crate::strides::{ANKLE, Act, Hold, Knot, Legs, Print, Sole};
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Quat, Vec2, Vec3};
 
 /// What somebody means to do.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -713,6 +713,9 @@ pub struct Kickabout {
     pub scored: u32,
     /// A fence round the field that a ball comes back from: middle and radius.
     pub fence: Option<(Vec3, f32)>,
+    /// Half as wide and long as the grass is mown round the origin: in the
+    /// tall grass past it a ball soon lies still.
+    pub mown: Option<Vec2>,
     /// Since it is theirs, and since they have it at their feet.
     held: f32,
     clock: f32,
@@ -720,6 +723,11 @@ pub struct Kickabout {
     n: u32,
     /// What the one who has it means to do.
     plan: Want,
+    /// Which of them does as they are told, and what: somebody with keys. The
+    /// steps to a ball beside them are done for them.
+    pub led: Option<(usize, Want)>,
+    /// How long the one who is led has left it lying.
+    idle: f32,
 }
 
 impl Kickabout {
@@ -727,7 +735,83 @@ impl Kickabout {
     pub fn new(players: Vec<Footballer>, ball: Ball, goals: Vec<Goal>, seed: u32) -> Self {
         let homes = players.iter().map(|p| p.place().0).collect();
         let now = vec![Playing::default(); players.len()];
-        Self { players, now, ball, goals, homes, turn: 0, scored: 0, fence: None, held: 0.0, clock: 0.0, seed, n: 0, plan: Want::Watch }
+        Self { players, now, ball, goals, homes, turn: 0, scored: 0, fence: None, mown: None, held: 0.0, clock: 0.0, seed, n: 0, plan: Want::Watch, led: None, idle: 0.0 }
+    }
+
+    /// One more plays, from where they stand; `home` is where they like to be.
+    /// Their number.
+    pub fn join(&mut self, who: Footballer, home: Vec3) -> usize {
+        self.players.push(who);
+        self.now.push(Playing::default());
+        self.homes.push(home);
+        self.players.len() - 1
+    }
+
+    /// Number `i` has had enough; the ones after them move up.
+    pub fn leave(&mut self, i: usize) -> Footballer {
+        let who = self.players.remove(i);
+        self.now.remove(i);
+        self.homes.remove(i);
+        if self.turn == i {
+            self.hand_over(self.nearest(self.ball.at, None));
+        } else if self.turn > i {
+            self.turn -= 1;
+        }
+        self.led = match self.led {
+            Some((k, w)) if k != i => Some((k - usize::from(k > i), w)),
+            _ => None,
+        };
+        who
+    }
+
+    fn hand_over(&mut self, to: usize) {
+        (self.turn, self.held, self.plan, self.idle) = (to, 0.0, Want::Watch, 0.0);
+    }
+
+    /// Whose ball it is, when one of them is led: they take one that is nearer
+    /// to them, and one that they leave lying is fetched by the others.
+    fn share(&mut self, dt: f32) {
+        let Some((me, want)) = self.led else { return };
+        let far = |i: usize| self.players[i].place().0.distance(self.ball.at.with_y(self.players[i].place().0.y));
+        let t = self.turn;
+        if t != me {
+            if far(me) < 1.3 && far(me) < far(t) && !self.players[t].busy() && want != Want::Watch {
+                self.hand_over(me);
+            }
+        } else if self.players[me].busy() || far(me) < 2.5 {
+            self.idle = 0.0;
+        } else {
+            self.idle += dt;
+            let other = self.nearest(self.ball.at, Some(me));
+            if self.idle > 1.5 && other != me && far(other) < 1.5 * far(me) {
+                self.hand_over(other);
+            }
+        }
+    }
+
+    /// What somebody does who is told `want`.
+    fn told(&mut self, me: usize, want: Want) -> Want {
+        let p = &self.players[me];
+        let (at, _, _) = p.place();
+        let away = (self.ball.at - at).with_y(0.0);
+        if self.turn != me {
+            return if let Want::Run(v) | Want::Dribble(v) = want { Want::Run(v) } else { Want::Watch };
+        }
+        if p.busy() && self.plan != Want::Watch {
+            return self.plan;
+        }
+        self.plan = Want::Watch;
+        let has = p.has(&self.ball);
+        match want {
+            Want::Pass(_) | Want::Shoot(_) if away.length() < 2.5 => {
+                self.plan = want;
+                want
+            }
+            Want::Run(v) | Want::Dribble(v) if has => Want::Dribble(v),
+            Want::Run(v) | Want::Dribble(v) if away.length() > 1.8 || v.dot(away) < 0.0 => Want::Run(v),
+            Want::Watch if away.length() > 2.5 => Want::Watch,
+            _ => Want::Take,
+        }
     }
 
     fn dice(&mut self) -> f32 {
@@ -743,23 +827,36 @@ impl Kickabout {
 
     pub fn step(&mut self, dt: f32) -> Touch {
         self.clock += dt;
+        self.share(dt);
         let t = self.turn;
+        let led = self.led.filter(|l| l.0 == t);
         let (at, _, _) = self.players[t].place();
         if self.players[t].has(&self.ball) {
             self.held += dt;
         } else if self.held > 0.0 && self.ball.at.distance(at) > 3.0 {
             self.held = 0.0;
         }
-        if self.held > 0.0 && self.plan == Want::Watch {
+        if self.held > 0.0 && self.plan == Want::Watch && led.is_none() {
             self.plan = self.decide(at);
         }
         let mut all = Touch::default();
         for i in 0..self.players.len() {
-            let want = if i == t { self.active(at) } else { self.off_the_ball(i) };
+            let want = match self.led {
+                Some((l, want)) if l == i => self.told(i, want),
+                _ if i == t => self.active(at),
+                _ => self.off_the_ball(i),
+            };
             // The one whose turn it is moves the ball, before the others look.
             let touch = self.players[i].step(dt, want, &mut self.ball, i == t, &self.goals, &mut self.now[i]);
             if i == t {
                 all |= touch;
+            }
+        }
+        if let Some(half) = self.mown {
+            let past = Vec2::new(self.ball.at.x, self.ball.at.z).abs() - half;
+            if past.max_element() > 0.0 && self.ball.at.y < 0.35 {
+                self.ball.velocity *= 1.0 - 3.5 * dt;
+                self.ball.spin *= 1.0 - 3.5 * dt;
             }
         }
         if let Some((middle, far)) = self.fence {
@@ -777,7 +874,7 @@ impl Kickabout {
                 Want::Pass(p) => self.nearest(p, Some(t)),
                 _ => self.nearest(self.ball.at + self.ball.velocity * 0.5, None),
             };
-            (self.turn, self.held, self.plan) = (to, 0.0, Want::Watch);
+            self.hand_over(to);
         }
         if all.contains(Touch::GOAL) {
             self.scored += 1;
@@ -957,5 +1054,53 @@ mod tests {
         }
         println!("{turns} turns, {kicks} kicks, {} goals, ball at most {out:.0} m off", game.scored);
         assert!(kicks > 11 && turns > 8 && game.scored > 1);
+    }
+
+    /// Somebody with keys joins two friends: they run to the ball, take it
+    /// along, pass and score; what they leave lying the others fetch; and when
+    /// they have had enough the game goes on.
+    #[test]
+    fn somebody_joins_in() {
+        let goal = Goal::small(Vec3::new(0.0, 0.0, -9.0), 0.0);
+        let friends = [Vec3::new(-3.0, 0.0, 2.0), Vec3::new(3.0, 0.0, 4.0)].into_iter().enumerate().map(|(i, p)| someone(p, 0.0, 0.8, i as u32 + 1)).collect();
+        let mut game = Kickabout::new(friends, Ball::of(Make::SOCCER, Vec3::new(0.0, 0.11, 1.0)), vec![goal], 3);
+        game.fence = Some((Vec3::ZERO, 12.0));
+        let me = game.join(someone(Vec3::new(0.0, 0.0, 9.0), 3.1, 0.9, 7), Vec3::new(0.0, 0.0, 7.0));
+        let (mut mine, mut passes, mut shots) = (0, 0, 0);
+        for i in 0..60 * 150 {
+            let at = game.players[me].place().0;
+            let ball = (game.ball.at - at).with_y(0.0);
+            let has = game.turn == me && game.players[me].has(&game.ball);
+            mine += usize::from(has);
+            let want = match i % 1200 {
+                // Stands and does nothing for a while.
+                900.. => Want::Watch,
+                _ if !has => Want::Run(ball.clamp_length_max(1.0) * 4.0),
+                k if k % 200 < 120 => Want::Run((goal.at - at).normalize() * 3.0),
+                k if k < 500 => Want::Pass(game.players[0].place().0),
+                _ => Want::Shoot(goal.mouth(0.4, 0.3)),
+            };
+            game.led = Some((me, want));
+            game.step(DT);
+            assert!(game.players[me].place().0.distance(at) < 0.15, "jumps at {i}");
+            if game.now[me].kicked {
+                match want {
+                    Want::Pass(_) => passes += 1,
+                    _ => shots += 1,
+                }
+            }
+        }
+        println!("had it {:.0} s, {passes} passes, {shots} shots, {} goals", mine as f32 * DT, game.scored);
+        assert!(mine > 600 && passes > 1 && shots > 1 && game.scored > 0);
+        // Somebody who stands far off with it: the others come for it.
+        game.led = Some((me, Want::Watch));
+        game.leave(me);
+        assert!(game.led.is_none() && game.turn < 2);
+        let mut kicks = 0;
+        for _ in 0..60 * 30 {
+            game.step(DT);
+            kicks += usize::from(game.now.iter().any(|n| n.kicked));
+        }
+        assert!(kicks > 2, "{kicks}");
     }
 }

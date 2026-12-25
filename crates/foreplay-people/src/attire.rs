@@ -25,7 +25,7 @@ use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 4;
+const MADE: u32 = 5;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -236,7 +236,8 @@ impl Attire {
         }
 
         let skin = person.skin(&now);
-        let hides = ready.covers(person, &skin);
+        let mut hides = ready.covers(person, &skin);
+        hides.iter_mut().zip(ready.hangs_over(person, &skin)).for_each(|(h, o)| *h |= o);
         let gives: Vec<(u32, f32)> = ready.lies_under(person, &skin, 0.055, 0.008).iter().zip(0..).filter(|(h, _)| **h > 0.0).map(|(h, i)| (i, gives_way(*h))).collect();
         let mut hidden: Vec<u32> = (0..hides.len() as u32).filter(|i| hides[*i as usize]).collect();
         // Inside a shoe there is no foot to be seen; above it the ankle is bare.

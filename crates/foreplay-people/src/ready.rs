@@ -328,6 +328,29 @@ impl Ready {
         self.lies_under(person, fitted_skin, 0.042, 0.002).iter().map(|h| *h >= 0.055).collect()
     }
 
+    /// The skin of the waist, the back and the chest that a wide cloth covers from further off:
+    /// when somebody bends deep, it would come through. Seen from the cloth, a point has to lie
+    /// well in from the hems.
+    #[must_use]
+    pub fn hangs_over(&self, person: &Person, fitted_skin: &[[f32; 3]]) -> Vec<bool> {
+        let trunk: Vec<bool> = (0..person.anatomy.bones().len())
+            .map(|i| person.anatomy.bone_name(i).is_some_and(|n| ["lumbar", "thoracic", "rib", "sternum"].iter().any(|t| n.starts_with(t))))
+            .collect();
+        let of_trunk = |j: usize| (0..4).map(|a| person.body.weights[j][a] * f32::from(trunk[person.body.bones[j][a] as usize])).sum::<f32>() > 0.5;
+        let cloth = || self.cloths.iter().flat_map(|c| c.fitted.iter().zip(&c.outs).zip(&c.hem)).filter(|(_, h)| **h > 0.05);
+        fitted_skin
+            .iter()
+            .enumerate()
+            .map(|(j, p)| {
+                of_trunk(j) && cloth().any(|((k, n), h)| {
+                    let to = *k - Vec3::from(*p);
+                    let off = to.dot(*n);
+                    off > -0.002 && to.length_squared() < 0.13 * 0.13 && h - (to - *n * off).length() > 0.04
+                })
+            })
+            .collect()
+    }
+
     /// How far in from the nearest hem cloth lies over each point of the skin, metres; 0 only
     /// where none does. Cloth counts when it is within `near` and no more than `inside` the skin.
     #[must_use]
