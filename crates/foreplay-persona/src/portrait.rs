@@ -116,6 +116,8 @@ pub struct Scene {
     pub creases: Option<crate::aging::Creases>,
     /// From the rest pose to the head as it stands ([`Scene::stage`] sets it).
     pub turn: Mat3,
+    /// The point it turned about.
+    pub turned_about: Vec3,
     /// Skin triangles to draw.
     pub tris: Vec<[u32; 3]>,
     /// Shade in the folds of the mouth, per mouth vertex.
@@ -683,6 +685,7 @@ impl Scene {
         // Yaw the body about the head centre (camera stays put).
         let rot = Mat3::from_rotation_y(shot.yaw.to_radians()) * Mat3::from_rotation_x(shot.pitch.to_radians());
         self.turn = rot * self.turn;
+        self.turned_about = head_c;
         for p in &mut self.pos {
             *p = rot * (*p - head_c) + head_c;
         }
@@ -809,8 +812,15 @@ impl Scene {
             for (c, q) in self.hair_cover.iter_mut().zip(rest) {
                 *c *= 1.0 - hp.loss.bare(*q);
             }
-            self.hair = scalp.grow(&self.pos, &self.nrm, &hp, height);
+            // Hair falls on a head that looks ahead, and then turns with it.
+            let (turn, about) = (self.turn, self.turned_about);
+            let ahead: Vec<Vec3> = self.pos.iter().map(|p| turn.transpose() * (*p - about) + about).collect();
+            let facing: Vec<Vec3> = self.nrm.iter().map(|n| turn.transpose() * *n).collect();
+            self.hair = scalp.grow(&ahead, &facing, &hp, height);
             for h in &mut self.hair {
+                for p in &mut h.strand.points {
+                    *p = turn * (*p - about) + about;
+                }
                 h.strand.root_width *= shot.hair_width;
                 h.strand.tip_width *= shot.hair_width;
             }
