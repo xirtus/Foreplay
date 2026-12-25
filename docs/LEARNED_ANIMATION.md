@@ -364,6 +364,12 @@ goals. The ball is only ever moved by the foot that meets it, the ground, the po
 inside, instep, outside and toe are chosen by which is easiest. `Kickabout` is a few friends with one
 ball and a goal or two.
 
+The hard shot and the pass follow real players: six shots and one pass from CMU's motion capture
+(subjects 10 and 11, free for any use), as the way of the ankle from the hips (`SHOT`, `PASS`). The
+foot leaves the ground a third of a second before the ball and never stops on the way, the hips
+stay open, the body leans back, and the shoulders stay behind when the leg goes through. The test
+`a_shot_goes_like_a_real_one` measures all of that on ours and compares it with the real ones.
+
 ### Hacky sack (`footbag.rs`)
 
 `footbag::Hacker` sees where the bag will come down and which kick reaches it there: inside, outside,
@@ -396,11 +402,22 @@ me.step(1.0 / 60.0, want, &mut puck, true, &[], &mut now); // now.body, now.stic
 cargo test --release -p foreplay-motion --lib hockey -- --nocapture   # also soccer, footbag, ice
 cargo run --release -p foreplay-motion --example play_sheet -- shinny 10 > frames.txt
 cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wrist 2.4 400 500 12
+```
+
+**In the game** (`foreplay-showcase`, `play/pitch.rs`; only Fernbank Island has the places): friends
+play soccer and ice hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
+the ice with its boards) and hacky sack on the harbour. They play by themselves for whoever is near.
+The player presses **E** beside them to join and again to stop: walking runs or skates with the ball,
+**fire** passes to whom one looks at, or shoots when one looks at a goal, **aim** and fire is a slap
+shot, and aim alone catches the footbag on the toes. On the ice the player wears skates. Play is
+reckoned in a flat field of its own (`grounds::Field`) that lies on the ground; `Kickabout::join`,
+`Circle::join` and `Shinny::join` with `led` are all that another game needs. To look:
+`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`).
 
 ### Dancing (`beat.rs`, `dance.rs`)
 
 `dance::Dance` lets two people dance together to music, without clips: `Style::Waltz`, `VienneseWaltz`,
-`Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha` and `Jive`. What a dance is, is a small table of
+`Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha`, `Jive` and `Salsa`. What a dance is, is a small table of
 figures (`figures.rs`): on which beat which foot goes where, how far the couple turns, when they rise
 and sink, how they hold each other. Everything else follows from the two bodies: how close they
 stand, how high the hand on the back lies, which way every elbow goes.
@@ -421,6 +438,13 @@ beats ahead: a foot looks for a place clear of the partner's feet, and swings ro
 instead of through it. Tests hold them to it: feet land within 8 mm of their count and stay there,
 hands stay where they hold, no joint past its range, nobody inside the other, no jumps, for couples
 of many heights and builds.
+
+Salsa was measured on a real couple: subjects 60 and 61 of the
+[Carnegie Mellon motion capture database](http://mocap.cs.cmu.edu), which may be used for anything.
+Its steps, turns, distances, the tilt of his and her hips and the bend of the free knee are medians
+over 15 takes (about 320 half bars), and a test keeps the dance to them. The files say 120 frames a
+second, but these takes only fit salsa music at 60. The data itself is not in this repository. The
+other dances follow the dance books, not measurements.
 
 On real people use `foreplay_people::Partner`, one for each. Not there yet: feet and shins still
 brush for a moment now and then (up to 1 part in 20 of the time for feet, 1 in 10 for shins), and in

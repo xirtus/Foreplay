@@ -36,6 +36,8 @@ pub struct Alive {
     pub audio: GameAudio,
     pub traffic: Traffic,
     pub crowd: Option<Crowd>,
+    /// Friends at soccer, hacky sack and hockey.
+    pub games: super::pitch::Games,
     /// Bodies for those who drive the traffic.
     pub riders: Option<Riders>,
     /// Those thrown out of their cars, and those who climbed out.
@@ -115,6 +117,7 @@ impl Alive {
         let world = IslandWorld::new(lay);
         // the crowd needs no bodies in unit tests (FP_NO_CROWD skips it entirely)
         let crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| Crowd::new(lay, &world, !cfg!(test)));
+        let games = crowd.as_ref().map(|c| super::pitch::Games::new(lay, &world, &c.stands));
         let bus = GameplayEventBus::default();
         let cursor = bus.subscribe();
         Self {
@@ -123,6 +126,7 @@ impl Alive {
             audio: GameAudio::new(),
             traffic: Traffic::new(lay),
             crowd,
+            games: games.unwrap_or_default(),
             riders: None,
             bailout: super::bailout::Bailout::default(),
             live: false,
@@ -202,13 +206,17 @@ impl Alive {
         a.traffic.spawn(&mut g.garage, &world, anim.pos);
         let walkers = a.crowd.as_ref().map(Crowd::positions).unwrap_or_default();
         let mut walk_avoid: Vec<Vec3> = walkers.clone();
+        let friends = a.games.positions();
+        walk_avoid.extend(&friends);
         walk_avoid.extend(player);
         walk_avoid.extend(a.bailout.positions());
         a.traffic.step(DT, &mut g.garage, &world, g.driving, a.eye, &walk_avoid);
         a.bailout.step(&mut g.garage, &mut a.traffic, a.riders.as_ref(), &world, a.eye, t);
+        a.games.step(DT, anim.pos, &world);
         if let Some(c) = a.crowd.as_mut() {
             let mut avoid: Vec<(Vec3, f32)> = g.garage.cars.iter().map(|c| (c.pos, 2.6)).collect();
             avoid.extend(player.map(|p| (p, 0.5)));
+            avoid.extend(friends.iter().map(|p| (*p, 0.8)));
             c.hour = a.weather.hour;
             // Music and dancers go by game time ([`super::dancers`]).
             c.stands.clock = f64::from(t - DT);
@@ -237,7 +245,7 @@ impl Alive {
                 }
             }
         };
-        let walking = matches!(anim.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) && anim.grounded && g.driving.is_none() && g.skate.is_none();
+        let walking = matches!(anim.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) && anim.grounded && g.driving.is_none() && g.skate.is_none() && !a.games.skating();
         // the gait phase is the hero's own; derive one from distance walked
         let stride = if anim.speed > 3.5 { 1.2 } else { 0.8 };
         let prev = a.gait;
@@ -475,6 +483,8 @@ impl Alive {
             frame.textured.extend(tx);
             frame.trample.extend(c.walkers.iter().filter(|w| w.pos.distance(eye) < 40.0).map(|w| (w.pos + Vec3::Y * 0.1, 0.3)));
         }
+        frame.draws.extend(a.games.draws(eye, t));
+        frame.trample.extend(a.games.positions().iter().filter(|p| p.distance(eye) < 40.0).map(|p| (*p + Vec3::Y * 0.1, 0.3)));
         if let Some(r) = a.riders.as_mut() {
             frame.draws.extend(r.draws(a.traffic.at_the_wheel(), &g.garage, eye, &world, t));
             frame.draws.extend(r.outside(&mut a.bailout.people, eye, &world, t));

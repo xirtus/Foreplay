@@ -345,6 +345,7 @@ impl Hero {
             self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
         }
         if let Some(p) = &mut self.person
+            && !p.body.keeps_on
             && let Some((rx, _)) = &self.clothes_rx
         {
             let wait = std::env::var_os("FP_WAIT_MODELS").is_some();

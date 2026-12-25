@@ -2603,6 +2603,14 @@ pub fn build(lay: &Layout) -> Content {
     let mut content = Content::default();
     stacks.indices.shrink_to_fit();
     content.opaque = stacks;
+    // The sun shines on those who play: tall trees keep off the pitch and leave light on the ice.
+    let tall = |n: &str| [&PALMS[..], &FIRS, &SCOTS, &STONE_PINES, &CYPRESSES, &OLIVES, &BROADLEAVES].concat().contains(&n);
+    for (f, off) in lay.pitch.iter().map(|f| (f, 10.0)).chain(lay.rink.iter().map(|f| (f, 4.0))) {
+        for s in &mut sets.list {
+            let off = if tall(&s.name) { off } else { 2.0 };
+            s.instances.retain(|i| f.past(Vec2::new(i.pos.x, i.pos.z)) > off);
+        }
+    }
     content.instanced = sets.list.into_iter().filter(|s| !s.instances.is_empty()).collect();
     content
 }
