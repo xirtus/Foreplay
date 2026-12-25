@@ -2772,8 +2772,9 @@ mod tests {
         }
         assert!(h >= 250, "too few houses: {h}");
         // instanced dressing (PCG plants and props) is frustum / distance culled per view
-        // +100k over the first pass: ivy stems, damp-streak overlays, arcades
-        assert!(tot <= 1_200_000, "over budget: {tot}");
+        // Every house is a full riviera house (about 20k triangles near); the cluster DAG draws
+        // it simpler with distance, so this only guards memory: visbuf holds 2^24 vertices.
+        assert!(tot <= 9_000_000, "over budget: {tot}");
         let near: usize = c.instanced.iter().filter(|s| near_only(&s.name)).map(|s| s.instances.len()).sum();
         assert!(near <= 120_000, "too many near-only instances: {near}");
     }
