@@ -728,7 +728,12 @@ impl Skin {
                 return Spot {
                     colour: c * shade,
                     hair: 0.030 * self.size,
-                    rough: 0.5,
+                    // Wool does not shine.
+                    rough: if matches!(kind, Kind::Bison) && !tail {
+                        0.85
+                    } else {
+                        0.5
+                    },
                 };
             }
         };
@@ -802,6 +807,16 @@ impl Skin {
     /// Whether its skin shows through a few thin hairs.
     pub fn sparse(&self) -> bool {
         matches!(self.stock.map(|c| c.kind), Some(Kind::Pig(_)))
+    }
+
+    /// What is left of the colour of a hair once it stands in its fur.
+    pub(crate) fn deep_fur(&self) -> f32 {
+        match self.stock.map(|c| c.kind) {
+            Some(Kind::Bison) => 0.17,
+            Some(Kind::Boar) => 0.27,
+            Some(Kind::Buffalo) => 0.50,
+            _ => 1.0,
+        }
     }
 
     /// How pale a pig's bare skin is: 1 pink, 0 black.
@@ -927,14 +942,17 @@ impl Skin {
             // The cape ends in a line behind the shoulder.
             let front = smooth(0.02, 0.16, q.z + edge - 0.12 * (q.y - 1.0));
             c = bare * (1.0 + 2.0 * p.mottle);
-            hair = 0.012 + 0.058 * front;
+            // The wool itself grows shorter little by little, or it would end in
+            // a step.
+            let wool = smooth(-0.34, 0.24, q.z + edge - 0.12 * (q.y - 1.0));
+            hair = 0.012 + 0.058 * wool;
             let clump = 0.5 + 0.5 * noise(q * vec3(13.0, 9.0, 13.0), self.seed + 5);
             let high = smooth(0.92, 1.30, q.y + edge) * smooth(0.95, 0.60, q.z);
             blend(&mut c, dark.lerp(cape, high) * (0.65 + 0.7 * clump), front);
             if limb {
                 blend(&mut c, dark, smooth(0.95, 0.75, q.y) * 0.8);
                 hair = if fore {
-                    0.026 + 0.110 * smooth(0.24, 0.50, q.y)
+                    0.026 + 0.104 * smooth(0.16, 0.62, q.y)
                 } else {
                     hair.clamp(0.018, 0.022)
                 };
@@ -1029,7 +1047,7 @@ impl Skin {
         Spot {
             colour: c,
             hair,
-            rough: 0.60,
+            rough: if bison { 0.85 } else { 0.60 },
         }
     }
 

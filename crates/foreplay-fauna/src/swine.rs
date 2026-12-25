@@ -91,6 +91,32 @@ fn stretch([x, z, y]: [f32; 3], long: f32) -> [f32; 3] {
     ]
 }
 
+/// Where the ridge of the back runs, every seven centimetres from the nape to
+/// the tail: height and place along the body. Worked out from the bodies below
+/// so that the skin over it is one even arch, without a wave where two of their
+/// parts meet.
+#[rustfmt::skip]
+const SOW_BACK: [[f32; 2]; 16] = [[0.579, 0.520], [0.597, 0.449], [0.600, 0.379], [0.616, 0.308], [0.657, 0.237], [0.705, 0.167], [0.716, 0.096], [0.734, 0.025], [0.754, -0.045], [0.769, -0.116], [0.781, -0.187], [0.791, -0.257], [0.785, -0.328], [0.752, -0.399], [0.700, -0.469], [0.662, -0.540]];
+#[rustfmt::skip]
+const BOAR_BACK: [[f32; 2]; 16] = [[0.683, 0.520], [0.733, 0.449], [0.779, 0.379], [0.786, 0.308], [0.806, 0.237], [0.820, 0.167], [0.820, 0.096], [0.812, 0.025], [0.808, -0.045], [0.812, -0.116], [0.821, -0.187], [0.830, -0.257], [0.829, -0.328], [0.793, -0.399], [0.714, -0.469], [0.626, -0.540]];
+
+/// The ridge of the back as one row of flesh.
+fn ridge(line: &[[f32; 2]], wide: f32) -> Vec<Row> {
+    let thick = |z: f32| 0.100 - 0.105 * (-0.400 - z).max(0.0);
+    line.windows(2)
+        .map(|p| {
+            let [[y, z], [to, end]] = [p[0], p[1]];
+            let on = match 0.5 * (z + end) {
+                z if z > 0.03 => CHEST,
+                z if z > -0.29 => LOIN,
+                _ => PELVIS,
+            };
+            let (a, b) = ([0.0, y, z], [0.0, to, end]);
+            (Mid(on), a, b, thick(z), thick(end), wide, 0.080)
+        })
+        .collect()
+}
+
 /// Trunk, shoulders and hams of a sow, laid over a photograph. Her arms and
 /// hams run upright and hardly taper, or their ends would show as creases on
 /// skin this smooth.
@@ -101,10 +127,7 @@ fn sow(tail: Vec<Row>) -> Vec<Row> {
         (Mid(CHEST), [0.000, 0.562, 0.300], [0.000, 0.592, 0.060], 0.224, 0.236, 0.880, 0.060),
         (Mid(LOIN), [0.000, 0.592, 0.060], [0.000, 0.612, -0.210], 0.236, 0.242, 0.960, 0.030),
         (Mid(PELVIS), [0.000, 0.612, -0.210], [0.000, 0.640, -0.430], 0.242, 0.215, 0.980, 0.030),
-        (Mid(PELVIS), [0.000, 0.670, -0.400], [0.000, 0.615, -0.575], 0.170, 0.120, 1.220, 0.090),
-        // The ridge of the back.
-        (Mid(CHEST), [0.000, 0.650, 0.260], [0.000, 0.742, 0.000], 0.105, 0.095, 0.950, 0.100),
-        (Mid(LOIN), [0.000, 0.742, 0.000], [0.000, 0.792, -0.290], 0.095, 0.100, 1.100, 0.100),
+        (Mid(PELVIS), [0.000, 0.582, -0.400], [0.000, 0.641, -0.575], 0.170, 0.120, 1.220, 0.090),
         // Belly.
         (Mid(LOIN), [0.000, 0.414, 0.130], [0.000, 0.430, -0.200], 0.118, 0.118, 1.300, 0.100),
         // Her milk glands, fuller towards the hams.
@@ -133,6 +156,7 @@ fn sow(tail: Vec<Row>) -> Vec<Row> {
         let z = 0.230 - 0.100 * i as f32;
         all.push((Side(if i < 2 { CHEST } else { LOIN }), [0.070, 0.315 - 0.004 * i as f32, z], [0.075, 0.293 - 0.006 * i as f32, z], 0.013, 0.0085, 1.0, 0.014));
     }
+    all.splice(4..4, ridge(&SOW_BACK, 1.0));
     all.extend(tail);
     all
 }
@@ -144,10 +168,7 @@ fn wild_boar(tail: Vec<Row>) -> Vec<Row> {
         (Mid(CHEST), [0.000, 0.650, 0.300], [0.000, 0.650, 0.060], 0.212, 0.210, 0.700, 0.060),
         (Mid(LOIN), [0.000, 0.650, 0.060], [0.000, 0.650, -0.210], 0.218, 0.200, 0.780, 0.030),
         (Mid(PELVIS), [0.000, 0.650, -0.210], [0.000, 0.665, -0.430], 0.200, 0.190, 0.780, 0.030),
-        (Mid(PELVIS), [0.000, 0.680, -0.400], [0.000, 0.650, -0.530], 0.165, 0.110, 0.976, 0.090),
-        // The ridge of the back; on a boar it climbs to the shoulders.
-        (Mid(CHEST), [0.000, 0.815, 0.260], [0.000, 0.802, 0.000], 0.110, 0.100, 0.760, 0.100),
-        (Mid(LOIN), [0.000, 0.802, 0.000], [0.000, 0.834, -0.330], 0.100, 0.098, 0.880, 0.100),
+        (Mid(PELVIS), [0.000, 0.614, -0.400], [0.000, 0.612, -0.530], 0.165, 0.110, 0.976, 0.090),
         // Belly.
         (Mid(LOIN), [0.000, 0.578, 0.120], [0.000, 0.585, -0.200], 0.126, 0.122, 1.040, 0.100),
         // Neck, as thick as the trunk.
@@ -164,6 +185,7 @@ fn wild_boar(tail: Vec<Row>) -> Vec<Row> {
         (Hind(2), [0.116, 0.320, -0.520], [0.114, 0.250, -0.582], 0.020, 0.018, 0.800, 0.030),
         (Hind(3), [0.114, 0.248, -0.580], [0.113, 0.190, -0.570], 0.022, 0.019, 0.900, 0.020),
     ];
+    all.splice(4..4, ridge(&BOAR_BACK, 0.84));
     all.extend(tail);
     all
 }
@@ -494,8 +516,8 @@ impl Plan {
             locks: if wild { bristles(seed) } else { Vec::new() },
             easy: [0.06, 0.04, 0.0],
             high: [-0.10, -0.06, 0.05],
-            graze: [0.80, 0.40, -0.90],
-            bow: 0.35,
+            graze: [if wild { 0.85 } else { 0.80 }, 0.40, -0.90],
+            bow: if wild { 0.38 } else { 0.35 },
             flag: 0.4,
             gaits: gaits(1.0, 0.88),
             size: 1.0 + 0.04 * boar,

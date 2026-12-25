@@ -166,7 +166,7 @@ impl Plan {
             },
         );
         let mut flesh = Vec::new();
-        let (mut trunk, mut pits) = (0, Vec::new());
+        let (mut trunk, mut pits) = (usize::MAX, Vec::new());
         for (n, &(on, a, b, ra, rb, wide, soft)) in
             s.flesh.iter().chain(&s.skull.head()).enumerate()
         {
@@ -199,9 +199,14 @@ impl Plan {
         }
         // Trunk, neck and back are one each, however many rows they take.
         let mut i = 0;
+        let trunk = trunk.min(flesh.len());
         while i < trunk {
             let mut end = i + 1;
-            while end < trunk && flesh[end].a == flesh[end - 1].b && flesh[end].a.x == 0.0 {
+            while end < trunk
+                && flesh[end].a == flesh[end - 1].b
+                && flesh[end].a.x == 0.0
+                && flesh[end].bone != bone::HEAD
+            {
                 end += 1;
             }
             let soft = flesh[i..end].iter().map(|f| f.soft).sum::<f32>() / (end - i) as f32;
@@ -458,5 +463,60 @@ impl Hoof {
             );
         }
         all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::flesh::field;
+    use crate::{Breed, Plan, bone};
+    use bevy_math::vec3;
+
+    /// How high the back is every two centimetres, from the withers to the
+    /// tail, in millimetres.
+    fn back(plan: &Plan) -> Vec<f32> {
+        let from = plan.bones[bone::TAIL].head.z + 0.10;
+        let to = plan.bones[bone::CHEST].tail.z - 0.10;
+        (0..=((to - from) / 0.02) as usize)
+            .map(|i| {
+                let z = from + 0.02 * i as f32;
+                let (mut low, mut high) = (0.9 * plan.hip, 2.4);
+                for _ in 0..24 {
+                    let y = 0.5 * (low + high);
+                    if field(&plan.flesh, vec3(0.0, y, z)) < 0.0 {
+                        low = y;
+                    } else {
+                        high = y;
+                    }
+                }
+                low * 1000.0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_back_does_not_run_in_waves() {
+        // The withers of a bull and the hump of a bison are lumps by right.
+        for (plan, most) in [
+            (Plan::cow(1), 25.0),
+            (Plan::bull(1, Breed::Holstein), 45.0),
+            (Plan::pig(1), 14.0),
+            (Plan::boar(1), 25.0),
+            (Plan::bison(1), 38.0),
+            (Plan::buffalo(1), 27.0),
+        ] {
+            let line = back(&plan);
+            // How much the back bends over sixteen centimetres, and how fast that
+            // changes: an even back bends slowly, a lumpy one to and fro.
+            let bend = |i: usize| line[i - 4] + line[i + 4] - 2.0 * line[i];
+            let worst = (9..line.len() - 15)
+                .map(|i| (bend(i + 6) - bend(i)).abs())
+                .fold(0.0, f32::max);
+            assert!(
+                worst < most,
+                "{} has a lump in its back: {worst} mm",
+                plan.name
+            );
+        }
     }
 }

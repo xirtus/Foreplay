@@ -576,7 +576,7 @@ impl Plan {
             let boar = self.name == "boar";
             let out = away / ((edge + reach(turn)) * r);
             // The brow of a boar comes down over the upper lid.
-            let over = if boar { smooth(0.0, 0.6, turn.sin()) } else { 0.0 };
+            let over = if boar { smooth(-0.15, 0.30, turn.sin()) } else { 0.0 };
             let bald = if boar { [0.66 - 0.20 * over, 0.80 - 0.22 * over] } else { [0.86, 1.0] };
             let dive = slit.dive - 0.36 * over;
             v.hair *= smooth(bald[0], bald[1], out);

@@ -73,7 +73,7 @@ impl Beast {
         let grown = {
             let mut p = plan.clone();
             p.flesh.retain(|f| f.a.z.min(f.b.z) > near);
-            p.grow(cell)
+            p.grow_traced(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
         // `TURN=yaw,nod`: it stands, with its head turned so, to be laid over a

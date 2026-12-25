@@ -300,6 +300,18 @@ impl Plan {
     /// Grow the animal. `cell` is the size of its smallest detail in metres:
     /// 0.005 for a close look, 0.02 for one across a meadow.
     pub fn grow(&self, cell: f32) -> Body {
+        let mut body = self.grow_traced(cell);
+        let deep = self.skin.deep_fur();
+        for v in body.vertices.iter_mut().filter(|v| v.hair > 0.0) {
+            v.colour *= deep;
+        }
+        body
+    }
+
+    /// The same for a picture that follows the light through every hair. Thick
+    /// fur drinks light between its hairs: such a picture finds that by itself,
+    /// a game has to be told.
+    pub fn grow_traced(&self, cell: f32) -> Body {
         // Every animal is grown at the size it was drawn, so that a mouse gets
         // the same care as a horse.
         let k = self.skin.size;
@@ -307,7 +319,7 @@ impl Plan {
             let mut drawn = self.clone();
             drawn.scale(1.0 / k);
             drawn.skin.size = 1.0;
-            let mut body = drawn.grow(cell / k);
+            let mut body = drawn.grow_traced(cell / k);
             body.scale(k);
             return body;
         }
@@ -497,7 +509,12 @@ impl Plan {
             let blunt = smooth(0.30, 0.75, normal.dot(ahead));
             // The brow of a boar stands up steeply: its hair goes the way of
             // the face, not of the neck behind it.
-            let face = if self.name == "boar" { smooth(0.05, 0.45, normal.dot(ahead)) } else { 0.0 };
+            let boar = self.name == "boar";
+            let face = if boar { smooth(0.05, 0.45, normal.dot(ahead)) } else { 0.0 };
+            // Over the crown it lies back along the skull. The way of the neck
+            // runs against that of the face, and would leave a star between.
+            let crown = if boar { smooth(-0.55, 0.0, normal.dot(ahead)) } else { 0.0 };
+            let way = way.lerp(-ahead * way.length().max(0.5), crown);
             let way = way.lerp((up * 0.9 - ahead).normalize() * way.length(), face);
             way + up * way.length() * blunt * (0.5 - 1.6 * under)
         } else {
