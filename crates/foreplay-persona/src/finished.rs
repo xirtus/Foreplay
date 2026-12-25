@@ -23,6 +23,10 @@ pub const FULL_HAIR: usize = 12_000;
 /// Use them with [`Shape::normals`] as they are, also on the back of a strip.
 pub const HAIR_WGSL: &str = include_str!("hair_light.wgsl");
 
+/// WGSL for skin where a game has no living skin of its own: `skin_sun` for a sun of 1, without a
+/// division by pi, and `skin_sky` for the light from everywhere else.
+pub const SKIN_WGSL: &str = include_str!("skin_light.wgsl");
+
 /// Points with normals and linear colours, and the triangles between them.
 #[derive(Clone, Debug, Default)]
 pub struct Shape {

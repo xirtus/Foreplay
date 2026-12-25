@@ -30,15 +30,17 @@ pub fn material(city: &str) -> String {
     let own = |text: &str, names: &[&str], with: &str| names.iter().fold(text.to_owned(), |t, n| t.replace(&format!("{n}("), &format!("{with}{n}(")));
     let hook = "fn close_up(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, dist: f32) {}";
     let side = "fn lit_side(s: ScatterSurface, n: vec3f) -> vec3f { return n; }";
+    let skin = ["fn skin_sun(dye: vec3f, n: vec3f, l: vec3f, open: f32) -> vec3f { return dye * max(dot(n, l), 0.0) * open; }", "fn skin_sky(dye: vec3f, sky: vec3f) -> vec3f { return dye * sky; }"];
     let hair = "fn hair_sun(dye: vec3f, n: vec3f, v: vec3f, l: vec3f, open: f32) -> vec3f { return dye * max(dot(n, l), 0.0) * open; }";
-    assert!(city.contains(hook) && city.contains(side) && city.contains(hair), "the city's material has lost its place for the near ground or for hair");
+    assert!(city.contains(hook) && city.contains(side) && city.contains(hair) && skin.iter().all(|f| city.contains(f)), "the city's material has lost its place for the near ground or for people");
     [
         &own(UNDERGROWTH_WGSL, &["vnoise3", "fbm3", "h1", "h3"], "plant_"),
         foreplay_soil::SOIL_LOOK_WGSL,
         &own(foreplay_soil::PIECE_LOOK_WGSL, &["bump"], "piece_"),
         foreplay_causeway::ROAD_STONE_WGSL,
         foreplay_persona::finished::HAIR_WGSL,
-        &city.replace(hook, "").replace(side, "").replace(hair, ""),
+        foreplay_persona::finished::SKIN_WGSL,
+        &city.replace(hook, "").replace(side, "").replace(hair, "").replace(skin[0], "").replace(skin[1], ""),
         include_str!("closeup.wgsl"),
     ]
     .join("\n")
