@@ -504,27 +504,28 @@ impl Skin {
     /// The same of a male wolf: broad and rounded above, narrow below, where it
     /// ends in a point over the lip.
     fn male_nose(p: &Place, m: Vec3) -> f32 {
-        const HALF: [(f32, f32); 9] = [
-            (-61.0, 2.0),
-            (-62.5, 9.5),
-            (-65.5, 15.0),
-            (-70.0, 19.6),
-            (-79.0, 20.4),
-            (-85.0, 19.0),
-            (-89.5, 14.5),
-            (-93.5, 6.5),
-            (-97.0, 0.9),
+        const HALF: [(f32, f32); 10] = [
+            (-62.0, 3.0),
+            (-63.0, 13.0),
+            (-68.0, 19.5),
+            (-74.0, 22.0),
+            (-84.0, 21.4),
+            (-91.0, 17.0),
+            (-95.0, 10.5),
+            (-97.5, 4.0),
+            (-99.5, 1.4),
+            (-101.0, 0.8),
         ];
         let at = Self::from_front(m);
         let half = HALF
             .windows(2)
             .find(|w| at.y <= w[0].0 && at.y > w[1].0)
-            .map_or(if at.y > -61.0 { 61.0 + at.y } else { 0.8 }, |w| {
+            .map_or(if at.y > -62.0 { 62.0 + at.y } else { 0.8 }, |w| {
                 let t = (w[0].0 - at.y) / (w[0].0 - w[1].0);
                 w[0].1 + (w[1].1 - w[0].1) * t
             });
-        let half = if at.y > -61.0 { -half.abs() } else { half };
-        (half - at.x - 0.3 * p.w).min(m.z + 26.0).min(2.0 * (at.y + 99.5))
+        let half = if at.y > -62.0 { -half.abs() } else { half };
+        (half - at.x - 0.3 * p.w).min(m.z + 26.0).min(2.0 * (at.y + 102.5))
     }
 
     /// Its coarse black skin.
@@ -604,9 +605,11 @@ impl Skin {
                 let grey = cream.lerp(black, 0.42).lerp(tan, 0.16) * (1.0 + p.mottle);
                 blend(&mut c, grey, crown * 0.94);
                 blend(&mut c, black, crown * (0.30 + 0.24 * pepper));
-                // The stripe of the forehead runs on over it.
-                let stripe = smooth(0.0070, 0.0035, p.q.x.abs() + p.w * 0.002);
-                blend(&mut c, black, stripe * crown * 0.60);
+                // The forehead runs on over it, without a step.
+                let brow = self.male_face(p, [cream, tan, black], tips);
+                blend(&mut c, brow, crown);
+                blend(&mut c, black, crown * (0.26 + 0.30 * pepper) * smooth(0.535, 0.480, z));
+                hair += (Self::male_crown(crate::wolf::MALE.mm(p.q)) - hair) * crown;
                 if p.on == bone::NECK || p.on == bone::NAPE || p.on == bone::CHEST {
                     // Shorter under the jaw, or it buries the mouth.
                     let jaw = smooth(0.49, 0.56, z) * smooth(0.77, 0.72, p.q.y);
@@ -622,19 +625,19 @@ impl Skin {
                     let shingle = (p.q.y * 26.0 + 0.9 * torn + 0.5 * tuft).rem_euclid(1.0);
                     // The ruff beside the cheeks stays long.
                     let ruff = smooth(0.36, 0.44, z) * smooth(0.70, 0.76, p.q.y);
-                    let long = 0.022 + 0.024 * shingle + 0.007 * tuft + 0.020 * ruff;
+                    let long = 0.017 + 0.015 * shingle + 0.006 * tuft + 0.008 * ruff;
                     hair += (long - hair) * mane * (1.0 - jaw);
-                    blend(&mut c, cream.lerp(black, 0.38), mane * 0.68);
+                    blend(&mut c, cream.lerp(black, 0.26).lerp(tan, 0.12), mane * 0.74);
                     blend(&mut c, cream, mane * smooth(-0.1, -0.6, layer) * 0.40);
                     blend(
                         &mut c,
                         tan.lerp(black, 0.80),
-                        mane * smooth(-0.10, 0.35, layer) * 0.48,
+                        mane * smooth(-0.10, 0.35, layer) * 0.38,
                     );
                     // Pale under the throat, where it hangs between the cheeks.
-                    let throat = smooth(0.095, 0.045, p.q.x.abs() + 0.016 * torn);
-                    let throat = throat * smooth(0.30, 0.40, z) * smooth(0.52, 0.62, p.q.y);
-                    blend(&mut c, cream.lerp(tan, 0.16) * 1.20, throat * 0.88);
+                    let throat = smooth(0.125, 0.060, p.q.x.abs() + 0.024 * torn);
+                    let throat = throat * smooth(0.30, 0.40, z) * smooth(0.50, 0.60, p.q.y);
+                    blend(&mut c, cream.lerp(tan, 0.16) * 1.35, throat * 0.90);
                 }
             }
         }
@@ -673,25 +676,30 @@ impl Skin {
             let least = if male { 0.55 } else { 0.18 };
             hair *= least + (1.0 - least) * smooth(0.018, 0.038, eye);
             // It is short along the lips, so that they show.
-            let (edge, wide) = Self::wolf_lip(vec3(m.x.abs(), m.y, m.z));
+            // His hang lower in front than hers.
+            let low = if male { Self::MALE_LIP * smooth(-95.0, -25.0, m.z) + 1.5 } else { 0.0 };
+            let (edge, wide) = Self::wolf_lip(vec3(m.x.abs(), m.y + low, m.z));
             // Only below: from above it hangs over them and half hides them.
-            let (least, bare_by) = if m.y > Self::lip_line(m.z) {
+            let (least, bare_by) = if m.y + low > Self::lip_line(m.z) {
                 (0.50 - 0.35 * smooth(-32.0, -56.0, m.z), 3.0)
             } else {
                 (0.25, 7.0)
             };
+            // In front his close over the edge.
+            let least = if male { least.max(0.85 * smooth(-60.0, -34.0, m.z)) } else { least };
             hair *= least + (1.0 - least) * smooth(wide * 0.5, wide + bare_by, edge);
             // As long as that of the crown where the two meet.
-            hair += if male {
-                0.017 * smooth(-150.0, -192.0, m.z)
+            if male {
+                let crown = smooth(-140.0, -172.0, m.z) * smooth(56.0, 72.0, m.y);
+                hair += (Self::male_crown(m) - hair) * crown;
             } else {
-                0.006 * smooth(-172.0, -205.0, m.z)
-            } * smooth(60.0, 80.0, m.y);
+                hair += 0.006 * smooth(-172.0, -205.0, m.z) * smooth(60.0, 80.0, m.y);
+            }
             hair *= 1.0 - 0.85 * Self::wolf_corner(vec3(m.x.abs(), m.y, m.z), male);
             if male {
                 hair += 0.016 * smooth(-160.0, -200.0, m.z) * smooth(66.0, 30.0, m.y);
                 // Long under the jaw, where it hangs over the throat.
-                hair += 0.026 * smooth(-112.0, -142.0, m.z) * smooth(-14.0, -34.0, m.y);
+                hair += 0.017 * smooth(-112.0, -142.0, m.z) * smooth(-14.0, -34.0, m.y);
                 hair += 0.012 * smooth(-46.0, -80.0, m.z) * smooth(-26.0, -36.0, m.y);
                 // A parting along the stripe of the forehead.
                 let parting = smooth(9.0, 4.0, m.x.abs()) * smooth(89.0, 97.0, m.y);
@@ -708,6 +716,9 @@ impl Skin {
         }
     }
 
+    /// How much lower the male's lip hangs under the nose, in millimetres.
+    const MALE_LIP: f32 = 3.4;
+
     /// How far a place on the skull is from the bare edge of the lips, and how
     /// broad that edge is there: a line in front, a loose fold at the corner.
     pub(crate) fn wolf_lip(m: Vec3) -> (f32, f32) {
@@ -722,7 +733,7 @@ impl Skin {
     /// The loose black fold of the lip at the corner of the mouth.
     fn wolf_corner(m: Vec3, male: bool) -> f32 {
         let ([z, y], [long, high]) = if male {
-            ([-84.0, -17.5], [13.0, 3.6])
+            ([-84.0, -20.0], [13.0, 3.6])
         } else {
             ([-77.0, -13.0], [18.0, 7.5])
         };
@@ -946,6 +957,11 @@ impl Skin {
         c
     }
 
+    /// How long the fur is over the top of the male's head and on to his nape.
+    fn male_crown(m: Vec3) -> f32 {
+        0.013 + 0.009 * smooth(-165.0, -235.0, m.z)
+    }
+
     /// The hair of his head parts over the brow: out over the temples, and down
     /// over the cheeks into the ruff.
     pub(crate) fn wolf_hair(&self, pos: Vec3, way: Vec3) -> Vec3 {
@@ -957,6 +973,13 @@ impl Skin {
         let out = out * smooth(-96.0, -118.0, m.z);
         let under = smooth(-14.0, -34.0, m.y) * smooth(-108.0, -130.0, m.z);
         let down = 1.5 * cheek.max(under) + 0.45 * out;
+        // Locks of the ruff and the neck swing this way and that.
+        // They fall outward from the middle of the throat.
+        let loose = smooth(-105.0, -150.0, m.z) * smooth(20.0, -40.0, m.y);
+        let swing = noise(pos * vec3(38.0, 17.0, 38.0), self.seed + 23) * 1.5;
+        let lift = noise(pos * vec3(31.0, 22.0, 31.0), self.seed + 29) * 0.5;
+        let fan = pos.x.signum() * 0.55 * smooth(4.0, 60.0, at.x);
+        let way = way + vec3(swing + fan, 0.0, lift) * loose * long;
         way * (1.0 - 0.6 * under) + vec3(pos.x.signum() * (1.25 * out + 0.55 * cheek), -down, 0.0) * long
     }
 
@@ -993,8 +1016,8 @@ impl Skin {
         blend(&mut c, cream.lerp(tan, 0.45), smooth(64.0, 96.0, at.x) * 0.56);
         blend(&mut c, ink, 0.24 * tips);
         // A thin dark stripe down the middle of the forehead.
-        blend(&mut c, ink, stroke(&[[0.0, 26.0], [0.0, 90.0]], 7.0, 11.0) * 0.44);
-        blend(&mut c, ink, stroke(&[[0.0, 34.0], [0.0, 90.0]], 1.4, 2.6) * 0.90);
+        blend(&mut c, ink, stroke(&[[0.0, 26.0], [0.0, 150.0]], 7.0, 11.0) * 0.44);
+        blend(&mut c, ink, stroke(&[[0.0, 34.0], [0.0, 150.0]], 1.4, 2.6) * 0.90);
         // The temples, and the band from the corner of the eye to the ruff.
         blend(&mut c, ink, stroke(&[[54.0, 14.0], [78.0, 24.0]], 10.0, 14.0) * 0.62);
         blend(
@@ -1022,9 +1045,9 @@ impl Skin {
             stroke(&[[54.0, -13.0], [51.0, -23.0], [40.0, -31.0]], 2.0, 7.0) * 0.52,
         );
         // White along the side of the muzzle and round the lips.
-        let side = stroke(&[[47.0, -46.0], [37.0, -59.0], [31.0, -68.0]], 7.0, 9.0);
-        blend(&mut c, white, side * front * 0.92 * smooth(-28.0, -50.0, at.y));
-        let lips = stroke(&[[30.0, -64.0], [27.0, -92.0], [0.0, -104.0]], 11.0, 8.0);
+        let side = stroke(&[[48.0, -44.0], [44.0, -54.0], [35.0, -68.0]], 8.0, 7.0);
+        blend(&mut c, white, side * front.max(0.75) * 0.96 * smooth(-24.0, -40.0, at.y));
+        let lips = stroke(&[[32.0, -64.0], [30.0, -94.0], [0.0, -110.0]], 11.0, 8.0);
         blend(&mut c, white, lips * front * 0.74);
         // Dark behind it, then the white of the cheek with a dark edge below.
         let cheek = 1.0 - smooth(-124.0, -110.0, m.z);
@@ -1033,7 +1056,7 @@ impl Skin {
             ink,
             stroke(&[[60.0, -30.0], [57.0, -46.0], [48.0, -64.0]], 3.0, 7.0) * cheek * 0.55,
         );
-        blend(&mut c, white, stroke(&[[76.0, -35.0], [72.0, -52.0]], 8.0, 10.0) * cheek * 0.90);
+        blend(&mut c, white, stroke(&[[78.0, -35.0], [71.0, -54.0]], 10.0, 9.0) * cheek * 0.95);
         blend(&mut c, ink, stroke(&[[74.0, -70.0], [94.0, -61.0]], 3.0, 8.0) * cheek * 0.50);
         blend(
             &mut c,
@@ -1041,11 +1064,11 @@ impl Skin {
             smooth(-66.0, -82.0, at.y) * smooth(88.0, 54.0, at.x + ragged) * cheek * 0.88,
         );
         // Dark along the mouth and up at its corners, dusky on the chin.
-        let mouth = stroke(&[[0.0, -101.0], [17.0, -101.0]], 1.2, 3.5);
-        blend(&mut c, ink, mouth * smooth(-40.0, -30.0, m.z) * 0.80);
-        blend(&mut c, ink, stroke(&[[0.0, -108.0], [9.0, -107.0]], 3.0, 6.0) * front * 0.36);
-        let corner = stroke(&[[38.5, -78.0], [37.5, -92.0]], 1.0, 3.0);
-        blend(&mut c, ink, corner * front * smooth(-44.0, -58.0, m.z) * 0.85);
+        let mouth = stroke(&[[0.0, -105.0], [21.0, -104.5]], 1.8, 3.0);
+        blend(&mut c, BARE * 0.12, mouth * smooth(-46.0, -34.0, m.z) * 0.96);
+        blend(&mut c, ink, stroke(&[[0.0, -112.0], [9.0, -111.0]], 3.0, 6.0) * front * 0.62);
+        let corner = stroke(&[[42.0, -78.0], [40.5, -92.0]], 1.2, 3.0);
+        blend(&mut c, ink, corner * front * smooth(-36.0, -48.0, m.z) * 0.90);
         // Rows of dark dots where the whiskers grow.
         let (row, along) = ((m.y - 1.0) / 6.0, (-m.z - 27.0) / 7.5);
         let along = along + 0.5 * row.round();
@@ -1057,7 +1080,8 @@ impl Skin {
             blend(&mut c, black, smooth(1.8, 0.5, dot.length()) * dark);
         }
         // The bare lip shows from the front back to the corner of the mouth.
-        let (edge, wide) = Self::wolf_lip(m);
+        let low = Self::MALE_LIP * smooth(-95.0, -25.0, m.z) + 1.5;
+        let (edge, wide) = Self::wolf_lip(m + Vec3::Y * low);
         blend(
             &mut c,
             black,

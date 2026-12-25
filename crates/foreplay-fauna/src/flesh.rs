@@ -484,7 +484,7 @@ impl Plan {
             && (on.1 == bone::HEAD || matches!(who, crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Bobcat) && matches!(on.1, bone::NAPE | bone::NECK))
         {
             self.skin.head_hair(who, pos, &self.bones)
-        } else if on.1 == bone::HEAD && self.name == "male grey wolf" {
+        } else if matches!(on.1, bone::HEAD | bone::NAPE | bone::NECK | bone::CHEST) && self.name == "male grey wolf" {
             self.skin.wolf_hair(pos, way)
         } else {
             way

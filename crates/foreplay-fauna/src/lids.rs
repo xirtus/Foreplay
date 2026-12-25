@@ -509,7 +509,14 @@ impl Plan {
                 let ring = vec2(q.x / 1.30, (q.y + 0.20) / 1.18).length();
                 // The others have a finer line round the eye.
                 let k = if self.name == "male grey wolf" { 0.46 } else { 0.55 };
-                return point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
+                let own = self.name == "male grey wolf";
+                let nose = if own {
+                    point(vec2(0.62, -0.42), vec2(1.56, -1.46), 0.42)
+                } else {
+                    point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
+                };
+                let ring = if own { vec2(q.x / 1.26, (q.y + 0.10) / 1.10).length() } else { ring };
+                return nose
                     .max(point(vec2(-0.85, 0.05), vec2(-1.95, -0.12), 0.36 * k))
                     .max(smooth(1.13, 0.86, ring / (0.60 + 0.40 * k)));
             }
@@ -926,10 +933,10 @@ impl Plan {
             },
             (_, "male grey wolf") => Slit {
                 up: 0.600,
-                low: 0.68,
-                ends: [1.26, 1.13],
-                level: 0.62,
-                dark: [0.36, 0.56, 0.46],
+                low: 0.66,
+                ends: [1.30, 1.22],
+                level: 0.88,
+                dark: [0.27, 0.50, 0.36],
                 dive: 0.36,
                 reach: 0.66,
                 sink: 0.70,

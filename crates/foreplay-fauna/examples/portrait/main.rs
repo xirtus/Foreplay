@@ -1792,7 +1792,11 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let sky = |d: Vec3| {
         if plain {
             // A studio: broad light from above and in front, a dark floor.
-            Vec3::splat(0.95 + 1.25 * smooth(-0.35, 0.65, d.y))
+            // A wide lamp over the camera lies as a pale sheet on eyes and nose.
+            let back = (eye - to).normalize();
+            let side = Vec3::Y.cross(back).normalize();
+            let lamp = smooth(0.42, 0.52, d.y) * smooth(0.86, 0.76, d.y) * smooth(0.50, 0.40, d.dot(side).abs()) * smooth(0.0, 0.1, d.dot(back));
+            Vec3::splat(0.95 + 1.25 * smooth(-0.35, 0.65, d.y)) + vec3(4.6, 4.9, 5.3) * lamp
         } else if cloudy {
             vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * 1.15
         } else {

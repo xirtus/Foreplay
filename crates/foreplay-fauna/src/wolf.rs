@@ -122,13 +122,13 @@ pub(crate) const MALE: Skull = Skull {
     // The upper jaw, deep and blunt, that widens under the eyes.
     (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 28.0, 22.0, 1.44, 12.0),
     // Lips that hang a little, full where the whiskers grow.
-    (Side(HEAD), [18.0, -13.0, 9.0], [27.0, -58.0, 4.5], 15.8, 17.4, 1.0, 10.0),
-    (Side(HEAD), [27.0, -58.0, 4.5], [35.0, -118.0, 7.0], 17.2, 18.5, 1.0, 10.0),
+    (Side(HEAD), [20.5, -13.0, 6.0], [31.0, -58.0, 1.0], 16.6, 18.2, 1.0, 10.0),
+    (Side(HEAD), [31.0, -58.0, 1.0], [36.5, -118.0, 6.0], 18.0, 18.8, 1.0, 10.0),
     // The loose fold of the upper lip before the corner of the mouth.
-    (Side(HEAD), [28.5, -64.0, -5.0], [32.0, -90.0, -8.0], 12.5, 13.0, 1.0, 8.0),
+    (Side(HEAD), [32.0, -62.0, -9.0], [34.0, -90.0, -10.0], 13.0, 13.2, 1.0, 8.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -25.0, -12.5], [0.0, -92.0, -25.0], 12.5, 18.0, 1.70, 5.0),
-    (Side(HEAD), [18.0, -84.0, -21.5], [36.0, -166.0, -16.0], 14.0, 18.0, 1.0, 12.0),
+    (Mid(HEAD), [0.0, -24.0, -19.0], [0.0, -92.0, -28.0], 13.4, 18.5, 1.70, 5.0),
+    (Side(HEAD), [19.0, -84.0, -24.5], [36.0, -166.0, -17.0], 14.0, 18.0, 1.0, 12.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
     (Side(HEAD), [42.0, -117.0, 32.0], [64.0, -154.0, 37.0], 11.0, 15.0, 1.0, 22.0),
@@ -149,10 +149,10 @@ pub(crate) const MALE: Skull = Skull {
     (Side(HEAD), [42.0, -182.0, -32.0], [58.0, -212.0, -54.0], 25.0, 34.0, 1.0, 28.0),
     (Mid(HEAD), [0.0, -158.0, -50.0], [0.0, -205.0, -72.0], 24.0, 36.0, 1.90, 26.0),
     // The nose, broader than it is high.
-    (Mid(HEAD), [0.0, -16.0, 27.0], [0.0, -3.5, 25.5], 9.2, 8.4, 2.32, 9.0),
-    (Mid(HEAD), [0.0, -12.0, 17.0], [0.0, -5.0, 16.5], 8.8, 7.8, 1.45, 8.0),
+    (Mid(HEAD), [0.0, -16.0, 26.0], [0.0, -3.5, 24.5], 9.2, 8.4, 2.55, 9.0),
+    (Mid(HEAD), [0.0, -12.0, 14.5], [0.0, -5.0, 14.0], 9.4, 8.2, 1.60, 8.0),
     // The wings of the nostrils.
-    (Side(HEAD), [13.5, -15.0, 20.0], [13.0, -5.5, 17.5], 4.6, 4.0, 1.0, 5.0),
+    (Side(HEAD), [15.0, -15.0, 18.0], [14.4, -5.5, 15.8], 5.0, 4.4, 1.0, 5.0),
     ],
 };
 
@@ -245,12 +245,12 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         head,
         mask: None,
         cuts: Vec::new(),
-        mouth: skull.at([0.0, -10.0, -12.0]),
-        nostril: (skull.at([if male { 10.2 } else { 12.0 }, 4.0, if male { 20.0 } else { 28.5 }]), if male { 0.0047 } else { 0.0054 }),
+        mouth: skull.at([0.0, -10.0, if male { -16.0 } else { -12.0 }]),
+        nostril: (skull.at([if male { 10.4 } else { 12.0 }, 4.0, if male { 21.6 } else { 28.5 }]), if male { 0.0055 } else { 0.0054 }),
         lips: (
             [
-                skull.at([0.0, -20.0, if male { -5.5 } else { -8.0 }]),
-                skull.at([0.0, -90.0, -15.0]),
+                skull.at([0.0, -20.0, if male { -9.6 } else { -8.0 }]),
+                skull.at([0.0, -90.0, if male { -17.0 } else { -15.0 }]),
             ],
             0.0019,
         ),
