@@ -1865,13 +1865,15 @@
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
-      "crates/foreplay-showcase/src/play/instruments.rs"
+      "crates/foreplay-showcase/src/play/instruments.rs",
+      "crates/foreplay-showcase/src/play/jointed.rs"
     ],
     "entry": [
       "instruments::piano",
       "instruments::guitar",
       "instruments::drums",
-      "instruments::stick"
+      "instruments::stick",
+      "jointed::Jointed"
     ],
     "used_by": [],
     "controls": {},
@@ -4070,20 +4072,22 @@
     "id": "town-things",
     "name": "Things to use in town",
     "category": "world",
-    "summary": "A bar with stools, a drinking fountain, an ashtray and a basketball hoop with a real ball that passers-by and the player really use. Eris sends whoever is thirsty, tired, alone or in the mood to play to what helps, one to a spot, adults only where it matters; Instinct does it with their own lips and hands. The player presses E, and moves to stop. New things are a knack, a model and one line.",
+    "summary": "A bar with stools, a drinking fountain, an ashtray and a basketball hoop with a real ball that passers-by and the player really use. Eris sends whoever is thirsty, tired, alone or in the mood to play to what helps, one to a spot, adults only where it matters; Instinct does it with their own lips and hands. The player presses E, and moves to stop. A band plays a waltz for whoever wants to dance. New things are a knack, a model and one line.",
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/play/stands.rs",
       "crates/foreplay-showcase/src/play/court.rs",
-      "crates/foreplay-showcase/src/play/things.rs"
+      "crates/foreplay-showcase/src/play/things.rs",
+      "crates/foreplay-showcase/src/play/band.rs"
     ],
     "entry": [
       "Stands",
       "Hands",
       "Court",
       "Baller",
-      "Build"
+      "Build",
+      "Band"
     ],
     "used_by": [],
     "controls": {},

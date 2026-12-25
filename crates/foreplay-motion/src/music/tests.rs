@@ -1,7 +1,16 @@
 use super::*;
 
-fn all() -> [(Skill, Score); 3] {
-    [(Skill::Piano, tunes::fur_elise().later(1.0)), (Skill::Guitar, tunes::romance().later(1.0)), (Skill::Drums, tunes::groove(8).later(1.0))]
+fn all() -> [(Skill, Score); 6] {
+    let band = tunes::plaza_waltz();
+    [
+        (Skill::Piano, tunes::fur_elise()),
+        (Skill::Guitar, tunes::romance()),
+        (Skill::Drums, tunes::groove(8)),
+        (Skill::Piano, band.piano),
+        (Skill::Guitar, band.guitar),
+        (Skill::Drums, band.drums),
+    ]
+    .map(|(skill, tune)| (skill, tune.later(1.0)))
 }
 
 #[test]
@@ -153,4 +162,46 @@ fn the_band_and_the_dancers_share_a_clock() {
     for beat in [1.0, 3.0] {
         assert!(on(clock.seconds(0, beat) as f32) && on(clock.seconds(4, beat) as f32), "beat {beat}");
     }
+}
+
+#[test]
+fn the_waltz_keeps_together() {
+    let band = tunes::plaza_waltz();
+    let long = [&band.piano, &band.guitar, &band.drums].map(Score::seconds);
+    assert!(long.iter().all(|s| (80.0..86.0).contains(s)), "{long:?}");
+    // The bass, the bass drum and whoever dances have the same one.
+    for bar in 0..40 {
+        let one = band.beat.seconds(bar, 0.0) as f32;
+        for (part, low) in [(&band.guitar, 52), (&band.drums, 36)] {
+            assert!(part.notes.iter().any(|n| (n.at - one).abs() < 0.002 && n.key <= low), "bar {bar}");
+        }
+    }
+}
+
+/// The upper arms start and stop softly: no twitch from one picture to the next.
+#[test]
+fn elbows_do_not_twitch() {
+    let mut worst = (0.0f32, String::new());
+    for (skill, tune) in all().into_iter().filter(|a| a.0 != Skill::Drums) {
+        for height in [1.62, 1.72, 1.8] {
+            let one = Musician::plain(skill, &tune, height);
+            let (mut now, dt) = (Played::default(), 1.0 / 120.0);
+            let shoulders = [0, 1].map(|h| one.one.joints.arms[h][1]);
+            let mut past: Vec<[Vec3; 2]> = vec![];
+            for i in 0..(tune.seconds() / dt) as usize {
+                one.at(i as f32 * dt, &mut now);
+                past.push(shoulders.map(|j| now.body.pos[j]));
+                if let [.., a, b, c] = past[..] {
+                    for h in 0..2 {
+                        let jerk = (c[h] + a[h] - 2.0 * b[h]).length() / dt;
+                        if jerk > worst.0 {
+                            worst = (jerk, format!("{skill:?} {height} m, hand {h} at {:.2} s", i as f32 * dt));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{worst:?}");
+    assert!(worst.0 < 0.25, "{worst:?}");
 }

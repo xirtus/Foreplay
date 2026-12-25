@@ -22,6 +22,7 @@
 //!   [`AudioStreamPlayer3D`] attenuation, equal-power panning and air
 //!   absorption; the master bus is NaN-safe and soft-limited below 0 dBFS.
 
+use crate::band_voice::{BandStem, BandVoice};
 use crate::fernbank_soundscape::{FernbankSoundscapeEngine, SoundscapeEnvState, SoundscapeEvent};
 use crate::physical_metasound::{ModalResonatorBank, SurfaceMaterialModalPreset};
 use crate::procedural_synth::SkateFoleySynth;
@@ -29,6 +30,7 @@ use crate::train_voice::{TrainTelemetry, TrainVoice};
 use crate::spatial3d::{AttenuationModel, AudioListener3D, AudioStreamPlayer3D};
 use bevy_math::Vec3;
 use std::f32::consts::TAU;
+use std::sync::Arc;
 
 /// Ground under a foot or a tyre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +183,7 @@ impl Svf {
 pub(crate) struct Place {
     pub(crate) l: f32,
     pub(crate) r: f32,
-    air_hz: f32,
+    pub(crate) air_hz: f32,
 }
 
 pub(crate) fn place(listener: &AudioListener3D, pos: Vec3, unit: f32, max_d: f32) -> Place {
@@ -272,6 +274,7 @@ pub struct IslandSoundscape {
     skate_pos: Option<Vec3>,
     skate_gain: f32,
     train: Option<TrainVoice>,
+    band: Option<BandVoice>,
     rng: Rng,
     bed_l: Vec<f32>,
     bed_r: Vec<f32>,
@@ -308,6 +311,7 @@ impl IslandSoundscape {
             skate_pos: None,
             skate_gain: 0.0,
             train: None,
+            band: None,
             rng: Rng(0x9e37_79b9_7f4a_7c15),
             bed_l: Vec::new(),
             bed_r: Vec::new(),
@@ -392,6 +396,12 @@ impl IslandSoundscape {
         if whistle {
             v.blow();
         }
+    }
+
+    /// People who play together, `t` seconds into their piece: each of `stems` is heard from its
+    /// place. It fades when not updated for a while.
+    pub fn set_band(&mut self, stems: &Arc<[BandStem]>, places: &[Vec3], t: f32) {
+        self.band.get_or_insert_with(|| BandVoice::new(stems, t)).tell(stems, places, t);
     }
 
     /// Start a one-shot.
@@ -504,6 +514,11 @@ impl IslandSoundscape {
             v.stale += 1;
         }
         self.train = self.train.filter(|v| v.stale < blocks_quarter_s || v.gain > 1e-3);
+        if let Some(v) = &mut self.band {
+            v.render(&listener, sr, out);
+            v.stale += 1;
+        }
+        self.band = self.band.take().filter(|v| v.stale < blocks_quarter_s || !v.silent());
         // skateboard
         if let Some(p) = self.skate_pos {
             self.skate_buf.resize(n, [0.0; 2]);
