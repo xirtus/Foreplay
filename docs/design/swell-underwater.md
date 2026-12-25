@@ -53,6 +53,14 @@ The sea otter wears about 90,000 locks grown by `foreplay_fauna::fur`, laid alon
 Under water and at the waterline the fur is dark and packed. Farther off, every third and then every ninth lock is drawn, and beyond that the skin with combed hair painted on it.
 Close views: `a-otter@0.35`, `a-otter@0.6`, `a-otter@0.4u`.
 
+## Blood
+
+`dive::blood` keeps the wounds: each sits on one corner of the skin where the spear or the teeth went in, beats and closes. `look::blood`
+mixes what flows out with `foreplay-ombre`, in at most two boxes of moving water that go with the wound; bodies near it stir the cloud.
+The water between eye and scene is drawn in parts, cut where a cloud lies, so blood keeps its colour before open water and fades behind it.
+It throws back a third of the light that Ombre reckons, or thin blood is pink before bright water. The sharks' noses still use `shark::Scent`.
+Close views: `b-1.4` (metres from the newest cloud) with `--dive --shark --hit 3`, and `--armed` to shoot instead of being bitten.
+
 ## People's skin
 
 `foreplay_persona::skin_near` gives the colour of every corner (lips, cheeks, knuckles) and its place at rest; `SKIN_NEAR_WGSL` draws pores,

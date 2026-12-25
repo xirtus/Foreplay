@@ -117,7 +117,7 @@ impl Riders {
             }
             let r = &self.bodies[&p.car];
             if r.out {
-                out.extend(r.seen.iter().map(|d| DynDraw { mesh: d.mesh.clone(), model: d.model }));
+                out.extend(r.seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: d.model }));
             }
         }
         out
@@ -173,11 +173,11 @@ impl Riders {
                 r.hero.set_seat(Some((seat, Quat::from_rotation_y(-yaw) * car.rot)));
                 let anim = AnimState { mode: AvatarMode::Driving, pos: car.pos + car.rot * c.hip, yaw, velocity: car.vel, action: -1.0, ..AnimState::default() };
                 let back = place.inverse();
-                r.seen = r.hero.pose(&anim, world, t).into_iter().map(|d| DynDraw { model: back * d.model, ..d }).collect();
+                r.seen = r.hero.pose(&anim, world, t).into_iter().map(|d| DynDraw { skin: None, model: back * d.model, ..d }).collect();
                 r.sits = Some(back * r.hero.model());
                 r.posed = self.frame;
             }
-            out.extend(r.seen.iter().map(|d| DynDraw { mesh: d.mesh.clone(), model: place * d.model }));
+            out.extend(r.seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: place * d.model }));
         }
         out
     }

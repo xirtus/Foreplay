@@ -137,6 +137,26 @@ pub struct Instance {
     /// Scene-space joint matrices of the last pose.
     pub globals: Vec<Mat4>,
     skin: Vec<Mat4>,
+    /// The last pose's skinning matrices for the GPU skinner (when it is on,
+    /// `meshes` stay in the bind pose).
+    gpu_mats: Option<Arc<Vec<Mat4>>>,
+    /// GPU skin sources of the skinned parts (by part index), made on first use.
+    gpu_parts: Vec<Option<Arc<dyn crate::gpu_skin::SkinSource>>>,
+}
+
+/// One skinned part of an imported character, as a GPU skin source.
+struct PartSkin {
+    asset: Arc<CharacterAsset>,
+    part: usize,
+}
+
+impl crate::gpu_skin::SkinSource for PartSkin {
+    fn vertices(&self) -> &[Vertex] {
+        &self.asset.model.parts[self.part].mesh.vertices
+    }
+    fn influences(&self) -> Vec<([u32; 4], [f32; 4])> {
+        self.asset.model.parts[self.part].weights.iter().map(|w| (w.j.map(u32::from), w.w)).collect()
+    }
 }
 
 impl std::fmt::Debug for Instance {
@@ -149,7 +169,7 @@ impl Instance {
     pub fn new(asset: Arc<CharacterAsset>) -> Self {
         let meshes = asset.model.parts.iter().map(|p| p.mesh.clone()).collect();
         let globals = asset.skel.rest_global.clone();
-        Self { asset, meshes, local: Vec::new(), globals, skin: Vec::new() }
+        Self { asset, meshes, local: Vec::new(), globals, skin: Vec::new(), gpu_mats: None, gpu_parts: Vec::new() }
     }
 
     pub fn skel(&self) -> &Skel {
@@ -164,6 +184,11 @@ impl Instance {
         sk.globals(&self.local, &mut self.globals);
         self.skin.clear();
         self.skin.extend(self.globals.iter().zip(&a.model.inv_bind).map(|(g, ib)| *g * *ib));
+        if crate::gpu_skin::enabled() {
+            self.gpu_mats = Some(Arc::new(self.skin.clone()));
+            return;
+        }
+        self.gpu_mats = None;
         for (k, part) in a.model.parts.iter().enumerate() {
             if part.weights.is_empty() {
                 continue;
@@ -177,10 +202,17 @@ impl Instance {
     }
 
     /// Textured draws of the last pose, placed by `model` (scene -> world).
-    pub fn draws(&self, model: Mat4, out: &mut Vec<TexturedDraw>) {
+    pub fn draws(&mut self, model: Mat4, out: &mut Vec<TexturedDraw>) {
+        if self.gpu_parts.len() != self.asset.model.parts.len() {
+            self.gpu_parts = (0..self.asset.model.parts.len())
+                .map(|k| (!self.asset.model.parts[k].weights.is_empty()).then(|| Arc::new(PartSkin { asset: self.asset.clone(), part: k }) as Arc<dyn crate::gpu_skin::SkinSource>))
+                .collect();
+        }
         for (k, part) in self.asset.model.parts.iter().enumerate() {
             let m = &self.asset.model.materials[part.material];
-            out.push(TexturedDraw { mesh: self.meshes[k].clone(), model, albedo: m.albedo.clone(), normal: m.normal.clone(), metal_rough: m.metal_rough.clone(), blend: m.blend, wet: 0.0 });
+            let skin = self.gpu_mats.as_ref().zip(self.gpu_parts[k].as_ref()).map(|(mats, src)| crate::gpu_skin::SkinRef { source: src.clone(), mats: mats.clone() });
+            let mesh = if skin.is_some() { part.mesh.clone() } else { self.meshes[k].clone() };
+            out.push(TexturedDraw { mesh, model, albedo: m.albedo.clone(), normal: m.normal.clone(), metal_rough: m.metal_rough.clone(), blend: m.blend, wet: 0.0, skin });
         }
     }
 

@@ -791,7 +791,7 @@ impl IslandTrain {
     pub fn draws(&self, eye: Vec3, alpha: f32, wind: Vec3, wait: bool, out: &mut Vec<TexturedDraw>) {
         let mut put = |p: &Part, l: &Look, model: Mat4| {
             let [albedo, bend, shine] = &l.pages[p.page as usize];
-            out.push(TexturedDraw { mesh: p.mesh.clone(), model, albedo: albedo.clone(), normal: Some(bend.clone()), metal_rough: Some(shine.clone()), blend: p.clear, wet: 0.0 });
+            out.push(TexturedDraw { skin: None, mesh: p.mesh.clone(), model, albedo: albedo.clone(), normal: Some(bend.clone()), metal_rough: Some(shine.clone()), blend: p.clear, wet: 0.0 });
         };
         if let Some((s, _)) = self.rail.beside(Vec2::new(eye.x, eye.z), NEAR) && !self.bays.is_empty() {
             for (v, at) in bays(&self.rail.track, &self.rail.line, s - NEAR, s + NEAR, VARIANTS) {
@@ -886,7 +886,7 @@ impl IslandTrain {
             m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
         }
         if !m.indices.is_empty() {
-            out.push(TexturedDraw { mesh: Arc::new(m), model: Mat4::IDENTITY, albedo: VAPOUR.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
+            out.push(TexturedDraw { skin: None, mesh: Arc::new(m), model: Mat4::IDENTITY, albedo: VAPOUR.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
         }
     }
 }

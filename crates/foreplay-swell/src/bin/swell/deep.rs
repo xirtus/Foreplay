@@ -48,6 +48,10 @@ pub struct Ask<'a> {
     pub effort: Option<&'a str>,
     /// Pictures of the last so many seconds, eight in a second.
     pub strip: Option<&'a str>,
+    /// How many seconds before the end the spear flies.
+    pub hit: Option<&'a str>,
+    /// Goes on for so many frames after that and says how long each one took.
+    pub bench: Option<&'a str>,
     pub armed: bool,
     pub lamp: bool,
     /// Puts a shark before the diver and lets it bite.
@@ -125,18 +129,26 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
     let effort = number(ask.effort).unwrap_or(1.0);
     let hands = Hands { go: Vec2::Y * effort.min(1.0), aim, sprint: effort > 1.0, ..Default::default() };
     let strip = number(ask.strip).unwrap_or(0.0);
+    let hit = number(ask.hit).unwrap_or(1.4);
     let steps = (time * 120.0) as usize;
     let mut game = Eye { at: Vec3::ZERO, to: Vec3::Z, up: Vec3::Y, fov: 60.0, wet: 0.0, under: true };
     let t0 = Instant::now();
     for k in 0..steps {
         let left = (steps - k) as f32 * STEP;
-        if ask.shark && left > 1.6 {
+        // it stays there until a spear has gone in; some glance off
+        if ask.shark && (left > hit + 0.2 || ask.armed && d.stain().is_none()) {
             let me = d.diver.at + aim * 5.0;
             d.sharks.all[0].body.mover.put(me);
         }
-        d.step(&hands, &Buttons { draw: ask.armed, fire: ask.shark && ask.armed && (left - 1.4).abs() < 0.5 * STEP, ..Default::default() });
+        if ask.shark && !ask.armed && (left - hit).abs() < 0.5 * STEP {
+            d.bitten(d.diver.at + d.diver.turn * Vec3::new(0.2, 0.1, 0.1), aim.cross(Vec3::Y));
+        }
+        d.step(&hands, &Buttons { draw: ask.armed, fire: ask.shark && ask.armed && left < hit + 0.5 * STEP && d.stain().is_none(), ..Default::default() });
         if k % 2 == 0 {
             game = d.camera(ask.armed, 2.0 * STEP);
+        }
+        if k % 4 == 3 {
+            d.mix(&mut look, 4.0 * STEP);
         }
         for c in d.cues.drain(..) {
             if !matches!(c, Cue::Bubbles(_) | Cue::Ping(_)) {
@@ -155,6 +167,36 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
     if strip > 0.0 {
         return Ok(());
     }
+    if let Some(frames) = number(ask.bench) {
+        // the size asked for, as the window would draw it
+        let tex = look.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("bench"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut all = Vec::new();
+        for _ in 0..frames as usize {
+            let t0 = Instant::now();
+            d.step(&hands, &Buttons::default());
+            d.step(&hands, &Buttons::default());
+            let eye = d.camera(false, 2.0 * STEP);
+            d.mix(&mut look, 2.0 * STEP);
+            d.draw(&mut look, &view, (w, h), eye, 2.0 * STEP);
+            look.device.poll(wgpu::PollType::wait_indefinitely())?;
+            all.push(t0.elapsed().as_secs_f32() * 1000.0);
+        }
+        // the first ones still make things ready
+        let mut all = all.split_off(all.len() / 4);
+        all.sort_unstable_by(f32::total_cmp);
+        println!("{w}x{h}, blood {}: {:.1} ms a frame in the middle, {:.1} for the slowest twentieth", d.stain().is_some(), all[all.len() / 2], all[all.len() * 19 / 20]);
+        return Ok(());
+    }
     for name in ask.view.unwrap_or("game").split(',') {
         let t0 = Instant::now();
         let eye = eye_of(&d, name, game).ok_or_else(|| format!("no view is called {name}"))?;
@@ -168,7 +210,12 @@ fn eye_of(d: &Dive, name: &str, game: Eye) -> Option<Eye> {
     if name == "game" {
         return Some(game);
     }
-    let (at, to, fov) = if let Some(a) = beside(d, name) {
+    let (at, to, fov) = if let Some(far) = name.strip_prefix("b-") {
+        // so many metres from the newest cloud of blood
+        let (at, far) = (d.stain()?, far.parse::<f32>().ok()?);
+        let side = (at - d.diver.at).cross(Vec3::Y).normalize_or(Vec3::X);
+        (at + (side + Vec3::Y * 0.12) * far, at, 45.0)
+    } else if let Some(a) = beside(d, name) {
         a
     } else if name == "s-wreck" {
         let m = wreck::middle(&d.site);
