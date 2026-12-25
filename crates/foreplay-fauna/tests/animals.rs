@@ -3,13 +3,16 @@ use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 18] {
+fn all(seed: u64) -> [Plan; 21] {
     [
         Plan::deer(seed),
+        Plan::elk(seed),
         Plan::horse(seed),
         Plan::bear(seed),
         Plan::raccoon(seed),
         Plan::mouse(seed),
+        Plan::hare(seed, 0.0),
+        Plan::squirrel(seed),
         Plan::wolf(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
@@ -194,7 +197,8 @@ fn small_animals_change_gait_sooner() {
 #[test]
 fn the_skin_is_closed_and_hangs_on_its_bones() {
     // The last three are laid in nets of several sizes, see below.
-    for plan in all(2).into_iter().take(15) {
+    let one = |p: &Plan| !["hippopotamus", "Nile crocodile", "American alligator"].contains(&p.name);
+    for plan in all(2).into_iter().filter(one) {
         closed(plan);
     }
 }
@@ -382,10 +386,14 @@ fn the_skeleton_lies_inside_the_skin() {
 fn organs_are_inside_and_weigh_what_they_should() {
     let published = [
         (9.0, 17.0),
+        // No table for elk: as for the deer.
+        (9.0, 17.0),
         (7.6, 10.5),
         (7.0, 22.0),
         (7.5, 33.0),
         (6.0, 50.0),
+        (8.5, 30.0),
+        (6.0, 38.0),
         (8.0, 30.0),
         (5.0, 25.0),
     ];

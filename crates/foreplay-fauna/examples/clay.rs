@@ -29,6 +29,9 @@ fn main() {
         "zebra" => Plan::zebra(1),
         "camel" => Plan::camel(1),
         "mouse" => Plan::mouse(1),
+        "hare" => Plan::hare(1, 0.0),
+        "squirrel" => Plan::squirrel(1),
+        "elk" => Plan::elk(1),
         "raccoon" => Plan::raccoon(1),
         _ => Plan::wolf(1),
     };

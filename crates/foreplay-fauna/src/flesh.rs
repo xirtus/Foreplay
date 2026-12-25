@@ -405,7 +405,12 @@ impl Plan {
         let way: Vec3 = bones
             .iter()
             .zip(weights)
-            .map(|(&b, w)| self.hair_way(b as usize) * w)
+            .map(|(&b, w)| {
+                // A tail that curls carries its hair along the curl.
+                let curl = b as usize == bone::TAIL && self.sight == foreplay_eyes::AnimalEye::Squirrel;
+                let way = if curl { self.curl(pos) } else { self.hair_way(b as usize) };
+                way * w
+            })
             .sum();
         let way = if on.1 == bone::HEAD {
             // Straight back it would burst from the front of lips and chin like
@@ -436,6 +441,13 @@ impl Plan {
             bones,
             weights,
         }
+    }
+
+    /// The way the tail runs beside a point.
+    fn curl(&self, pos: Vec3) -> Vec3 {
+        let near = |f: &&Flesh| 1.0 / (f.distance(pos).max(0.0) + 0.02 * self.hip).powi(4);
+        let tail = self.flesh.iter().filter(|f| f.bone == bone::TAIL);
+        tail.map(|f| (f.b - f.a).normalize_or_zero() * near(&f)).sum::<Vec3>().normalize_or(Vec3::Y)
     }
 
     /// Hair lies from the nose back, down the neck, and down the legs.
@@ -500,6 +512,9 @@ impl Plan {
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
             "brown bear" => (0.32, Some((0.38, 0.24))),
+            // A hare's face out to the sides.
+            "snowshoe hare" => (1.5, None),
+            "red squirrel" => (1.0, None),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
             _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),
@@ -513,7 +528,8 @@ impl Plan {
         let shut = 0.40 * (self.ear[1] - 2.35);
         // Broad ears are round at the tip.
         let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
-        let (blunt, root) = own.unwrap_or((blunt, 0.13));
+        let root = if self.name == "snowshoe hare" { 0.07 } else { 0.13 };
+        let (blunt, root) = own.unwrap_or((blunt, root));
         let place = |v: f32, u: f32, thick: f32| {
             let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
                 .sin()
