@@ -304,14 +304,14 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" | "male grey wolf" | "coyote" | "red fox" => (0.70, 0.60),
+            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => (0.70, 0.60),
             "lynx" => (0.66, 0.50),
             _ if self.skin.stock.is_some() => (0.48, 0.80),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
         let (full, thin) = match self.name {
-            "grey wolf" | "male grey wolf" | "coyote" | "red fox" => (1.0, 0.0018),
+            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => (1.0, 0.0018),
             "lynx" => (0.85, 0.0018),
             // A pig shows none: only the line between them.
             "pig" => (0.80, 0.0018),
@@ -384,7 +384,9 @@ impl Plan {
             // The skin of a cat hangs loose at its throat, and between its chest
             // and its arms.
             let hangs = cat && ((bone::CHEST..=bone::HEAD).contains(&f.bone) || (bone::LEGS..bone::LEGS + 10).contains(&f.bone));
-            let soft = if hangs { 0.35 } else { 0.22 };
+            // Short hair hides no fold, so a dog's skin gives over a wider place.
+            let short = self.skin.dog.is_some() && f.bone != bone::HEAD;
+            let soft = if short { 0.42 } else if hangs { 0.35 } else { 0.22 };
             let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
             let w = (-(d - least) / give).exp();
             pull[f.bone] = pull[f.bone].max(w);
@@ -538,7 +540,7 @@ impl Plan {
         // One that listens turns them to the front.
         let (out, own) = match self.name {
             // A wolf's is a triangle, broadest at its root.
-            "grey wolf" | "male grey wolf" => (0.30, Some((0.45, 0.28))),
+            "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "coyote" => (0.10, Some((0.62, 0.30))),
             "red fox" => (0.10, Some((0.54, 0.29))),
             "lynx" => (0.32, Some((0.52, 0.33))),
@@ -575,7 +577,58 @@ impl Plan {
             "coyote" | "red fox" => 0.34,
             _ => 0.0,
         };
+        // One that folds over: where its middle line runs, and how it has turned.
+        let fold = self.skin.dog.and_then(|d| d.fold);
+        let hung = fold.map(|f| {
+            let m = |v: Vec3| vec3(v.x * side, v.y, v.z);
+            let (first, last) = (m(f.up).normalize(), m(f.down).normalize());
+            let (axis, whole) = Quat::from_rotation_arc(first, last).to_axis_angle();
+            let turn = move |u: f32| {
+                Quat::from_axis_angle(axis, whole * smooth(f.at - f.soft, f.at + f.soft, u))
+            };
+            let mut line = vec![b.head];
+            for i in 0..60 {
+                let way = turn((i as f32 + 0.5) / 60.0) * first;
+                line.push(line[i] + way * f.long / 60.0);
+            }
+            // Which edge is the front one: that one hangs straight.
+            let open = lie(m(f.open), first);
+            let across = turn(1.0) * first.cross(open);
+            (f, first, open, turn, line, across.z.signum())
+        });
+        let k_size = k;
         let place = |v: f32, u: f32, thick: f32| {
+            if let Some((f, first, open, turn, line, front)) = &hung {
+                let k = (u * 60.0).clamp(0.0, 59.999);
+                let i = k as usize;
+                let mid = line[i].lerp(line[i + 1], k.fract());
+                let (up, open) = (turn(u) * *first, turn(u) * *open);
+                let across = up.cross(open);
+                // Broad soon after the root, then a triangle with a round tip.
+                let t = (u / 0.42).min(1.0);
+                let wide = (0.36 + 0.64 * t * (2.0 - t))
+                    * (1.0 - smooth(0.36, 1.08, u)).powf(0.85).max(0.0)
+                    * (1.0 - u.powi(14)).max(0.0).sqrt();
+                let half = f.half * f.long * wide + 0.0008;
+                // Rolled at the root, nearly flat where it hangs.
+                let first = 0.7 + 1.2 * smooth(0.1, 0.8, f.at);
+                let roll = first - (first - 0.45) * smooth(0.0, f.at + f.soft, u);
+                let a = v * roll;
+                let r = half / roll.min(1.57).sin();
+                let round = -open * a.cos() + across * a.sin();
+                let fore = across * *front * (f.half * f.long - half) * 0.62 * smooth(0.40, 0.80, u);
+                let mut p = mid + fore + open * r * roll.min(1.2).cos() + round * (r + thick);
+                // It lies on the cheek and the neck, never in them.
+                let clear = 0.0050 * k_size + thick;
+                let free = smooth(0.06, 0.30, u);
+                for _ in 0..5 {
+                    let gap = field(&self.flesh, p) - clear;
+                    if gap < 0.0 {
+                        p.x -= side * gap * free;
+                    }
+                }
+                return p;
+            }
             let below = (rooted - u * (1.0 + rooted)).max(0.0);
             let u = (u * (1.0 + rooted) - rooted).max(0.0);
             let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
@@ -653,6 +706,10 @@ impl Plan {
                     grain: {
                         // Long hair closes over the opening from both edges.
                         let over = if spot.hair > 0.02 * k { 2.2 } else { 1.0 };
+                        let up = match &hung {
+                            Some((_, first, _, turn, ..)) => turn(u) * *first,
+                            None => up,
+                        };
                         lie(if inside { up - across * v * over } else { up }, n)
                     },
                     loose: 0.0,

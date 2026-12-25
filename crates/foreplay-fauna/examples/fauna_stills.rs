@@ -721,6 +721,8 @@ fn main() {
         "snowhare" => Plan::hare(seed, 1.0),
         "wolf" => Plan::wolf(seed),
         "wolf_male" => Plan::wolf_male(seed),
+        "labrador" => Plan::labrador(seed),
+        "german_shepherd" => Plan::german_shepherd(seed),
         "coyote" => Plan::coyote(seed),
         "fox" => Plan::fox(seed),
         "lynx" => Plan::lynx(seed),

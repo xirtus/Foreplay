@@ -214,6 +214,7 @@ impl Plan {
                     },
                 ],
                 size: 0.001 / MM,
+                dog: None,
             },
         )
     }

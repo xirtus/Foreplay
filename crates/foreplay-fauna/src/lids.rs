@@ -478,7 +478,7 @@ impl Plan {
         // one down along the nose, a thin one back over the cheek.
         let points = |p: Vec3| {
             let cat = self.sight.is_cat();
-            if !cat && self.sight != AnimalEye::Wolf {
+            if self.skin.dog.is_some() || !cat && self.sight != AnimalEye::Wolf {
                 return 0.0;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
@@ -605,7 +605,7 @@ impl Plan {
                 "male grey wolf" => AnimalEye::WolfMale,
                 "coyote" => AnimalEye::Coyote,
                 "red fox" => AnimalEye::Fox,
-                _ => self.sight,
+                _ => self.skin.dog.map_or(self.sight, |d| d.iris),
             },
             bone: bone::HEAD,
             at,
@@ -912,6 +912,24 @@ impl Plan {
                 thick: 0.12,
                 sharp: 0.40,
                 fold: 0.26,
+                ..round
+            },
+            // Rounder and softer than a wolf's: more of the iris shows, the
+            // slit lies level, and the lower lid is a little loose.
+            (_, "dog") => Slit {
+                up: 0.62,
+                low: 0.68,
+                ends: [1.20, 1.12],
+                level: 1.32,
+                dark: [0.30, 0.42, 0.40],
+                dive: 0.36,
+                reach: 0.60,
+                sink: 0.75,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.11,
+                sharp: 0.24,
+                fold: 0.12,
                 ..round
             },
             (AnimalEye::Wolf, _) => Slit {

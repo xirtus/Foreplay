@@ -311,5 +311,6 @@ pub(crate) fn sheet(male: bool) -> Sheet {
             },
         ],
         size: if male { 1.07 } else { 1.0 },
+        dog: None,
     }
 }
