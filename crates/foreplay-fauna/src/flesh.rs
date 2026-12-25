@@ -156,6 +156,11 @@ pub(crate) struct Net {
 }
 
 impl Net {
+    /// A net over numbers that were measured elsewhere.
+    pub(crate) fn of(size: [usize; 3], low: Vec3, cell: f32, value: Vec<f32>) -> Self {
+        Self { size, low, cell, value }
+    }
+
     fn index(&self, x: usize, y: usize, z: usize) -> usize {
         x + self.size[0] * (y + self.size[1] * z)
     }
@@ -1175,7 +1180,7 @@ impl Plan {
 }
 
 /// The way each vertex of the skin faces, from the triangles round it.
-fn facing(at: &[Vec3], faces: &[u32]) -> Vec<Vec3> {
+pub(crate) fn facing(at: &[Vec3], faces: &[u32]) -> Vec<Vec3> {
     let mut sum = vec![Vec3::ZERO; at.len()];
     for t in faces.chunks(3) {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);

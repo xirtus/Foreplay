@@ -1,0 +1,328 @@
+//! An animal opened up, eaten or rotten: from its bare bones to a scene.
+
+use crate::macaw::noise;
+use crate::trace::{Corner, Lens, Matter, Scene, Tri};
+use crate::{save, smooth};
+use bevy_math::{Vec2, Vec3, vec2, vec3};
+use crate::beast::{self, Beast, ground};
+use crate::trace::Rng;
+
+use foreplay_fauna::unlace::{Bite, Layer, Opening, Place, Stuff};
+use foreplay_fauna::{Intent, Part, Plan, Pose, Walker, bone};
+use std::f32::consts::PI;
+
+const BONE: u16 = 40;
+const GRISTLE: u16 = 41;
+const MEAT: u16 = 42;
+const FAT: u16 = 43;
+const LINING: u16 = 44;
+const HIDE: u16 = 45;
+const ORGAN: u16 = 46;
+const GUT: u16 = 47;
+const COLON: u16 = 48;
+const VEIL: u16 = 49;
+const FLOOR: u16 = 60;
+
+fn kind(stuff: Stuff) -> u16 {
+    match stuff {
+        Stuff::Bone => BONE,
+        Stuff::Gristle => GRISTLE,
+        Stuff::Meat => MEAT,
+        Stuff::Fat => FAT,
+        Stuff::Lining => LINING,
+        Stuff::Hide => HIDE,
+        Stuff::Organ => ORGAN,
+        Stuff::Gut => GUT,
+        Stuff::Colon => COLON,
+        Stuff::Veil => VEIL,
+    }
+}
+
+/// Noise in space, about -1 to 1.
+fn cloud(p: Vec3) -> f32 {
+    (noise(vec2(p.x + 0.71 * p.y, p.z - 0.53 * p.y)) + noise(vec2(p.y + 0.37 * p.z + 9.0, p.x - 0.61 * p.z)) + noise(vec2(p.z * 0.83 + 0.45 * p.x - 5.0, p.y + 0.29 * p.x))) * 0.6
+}
+
+fn bump(p: Vec3, n: Vec3, k: f32, much: f32) -> Vec3 {
+    let e = 0.12 / k;
+    let h = |p: Vec3| cloud(p * k);
+    let g = vec3(h(p + Vec3::X * e) - h(p - Vec3::X * e), h(p + Vec3::Y * e) - h(p - Vec3::Y * e), h(p + Vec3::Z * e) - h(p - Vec3::Z * e)) / 0.24;
+    (n - (g - n * g.dot(n)) * much).normalize_or(n)
+}
+
+fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
+    let flat = Matter { colour: c.colour, through: Vec3::ZERO, rough: 0.5, gloss: 0.03, n: c.n, film: Vec2::ZERO };
+    Some(match kind {
+        BONE | GRISTLE => {
+            let close = smooth(0.0016, 0.0004, fine);
+            let n = bump(c.p, c.n, 260.0, 0.10 * close);
+            let n = bump(c.p, n, 60.0, 0.05);
+            Matter { colour: c.colour * (1.0 + 0.16 * cloud(c.p * 38.0) + 0.10 * cloud(c.p * 170.0)), n, rough: 0.55 - 0.27 * c.uv.y, ..flat }
+        }
+        MEAT => {
+            // Bundles of fibres, a few millimetres and then a third of one wide.
+            let close = smooth(0.0016, 0.0004, fine);
+            let n = bump(c.p, c.n, 150.0, 0.14);
+            let n = bump(c.p, n, 520.0, 0.12 * close);
+            Matter { colour: c.colour * (1.0 + 0.15 * cloud(c.p * 60.0) + 0.12 * cloud(c.p * 300.0) * close), n, rough: 0.30, gloss: 0.035, ..flat }
+        }
+        FAT => {
+            let n = bump(c.p, c.n, 190.0, 0.20);
+            Matter { colour: c.colour * (1.0 + 0.12 * cloud(c.p * 90.0)), n, rough: 0.36, gloss: 0.035, ..flat }
+        }
+        GUT | COLON => {
+            // Vessels come round it from the sheet that carries it, and branch.
+            let (much, _) = vessels(c.uv, if kind == GUT { [0.021, 0.0011, 0.020] } else { [0.052, 0.0019, 0.075] }, fine);
+            let n = bump(c.p, c.n, 85.0, 0.04);
+            let n = bump(c.p, n, 420.0, 0.03 * smooth(0.0016, 0.0004, fine));
+            let blush = vec3(0.30, 0.055, 0.045);
+            let k = c.colour * 0.72 * (1.0 + 0.16 * cloud(c.p * 45.0));
+            let k = k.lerp(blush, 0.30 * smooth(0.0, 0.7, cloud(c.p * 14.0 + 5.0))).lerp(vec3(0.16, 0.018, 0.022), 0.8 * much);
+            // Smeared with blood.
+            let run = smooth(0.30, 0.75, cloud(c.p * vec3(11.0, 4.0, 11.0) + 3.0) + 0.55 * cloud(c.p * 37.0));
+            let k = k.lerp(k * vec3(0.50, 0.075, 0.055), 0.60 * run);
+            Matter { colour: k, n, rough: 0.20, gloss: 0.035, ..flat }
+        }
+        LINING | ORGAN => {
+            let n = bump(c.p, c.n, 85.0, 0.045);
+            let spots = smooth(0.0, 0.7, cloud(c.p * 21.0)) - 0.4 + 0.5 * cloud(c.p * 140.0);
+            Matter { colour: c.colour * (1.0 + 0.35 * spots), n, rough: 0.16, gloss: 0.035, ..flat }
+        }
+        HIDE => Matter { colour: c.colour * (1.0 + 0.10 * cloud(c.p * 120.0)), n: bump(c.p, c.n, 210.0, 0.16), rough: 0.40, gloss: 0.035, ..flat },
+        VEIL => Matter { colour: c.colour * 0.7, through: c.colour * 0.5, rough: 0.22, gloss: 0.035, n: bump(c.p, c.n, 90.0, 0.06), ..flat },
+        FLOOR => Matter { colour: Vec3::splat(0.42), rough: 0.9, ..flat },
+        _ => flat,
+    })
+}
+
+fn tris(layers: &[Layer], place: impl Fn(Vec3) -> Vec3) -> Vec<Tri> {
+    let mut all = Vec::new();
+    for l in layers {
+        for t in l.faces.chunks(3) {
+            let c = [t[0], t[1], t[2]].map(|i| {
+                let p = &l.points[i as usize];
+                Corner { p: place(p.pos), n: p.normal, colour: p.colour, uv: p.on }
+            });
+            all.push(Tri { c, kind: kind(l.stuff) });
+        }
+    }
+    all
+}
+
+/// How much of a vessel is seen at a place of a gut: `uv` is how far along and
+/// the way round; the gut's vessels stand `gap` apart, `wide` at their root, on
+/// a gut of this radius.
+fn vessels(uv: Vec2, [gap, wide, r]: [f32; 3], fine: f32) -> (f32, f32) {
+    let around = (uv.y + PI).rem_euclid(2.0 * PI) - PI;
+    let t = around.abs() / PI;
+    let side = around.signum() * 37.0;
+    let mut most = 0.0f32;
+    for (k, (gap, wide, ends)) in [(gap, wide, 0.95), (0.43 * gap, 0.5 * wide, 1.0), (0.19 * gap, 0.24 * wide, 1.0)].into_iter().enumerate() {
+        let sway = gap * (0.55 * noise(vec2(around * 2.3 + side, uv.x * 9.0)) + 0.35 * noise(vec2(around * 7.0 + side, uv.x * 40.0 + 3.0)));
+        let u = (uv.x + sway) / gap + 0.31 * k as f32;
+        let i = u.floor();
+        let luck = noise(vec2(i * 1.7 + side, 4.0 + k as f32));
+        let off = (u - i - 0.5 - 0.2 * luck).abs() * gap;
+        let w = wide * (1.0 - 0.75 * t / ends).max(0.12) * (0.75 + 0.5 * luck);
+        let here = smooth(w + fine, (0.5 * w - fine).min(w), off) * (w / (w + fine));
+        most = most.max(here * [1.0, 0.75, 0.5][k]);
+    }
+    (most, r)
+}
+
+/// The layers of an animal in this pose, standing at `at`.
+fn posed(layers: &[Layer], rest: &[Vec3], pose: &Pose) -> Vec<Tri> {
+    let mut all = Vec::new();
+    for l in layers {
+        let points = l.posed(rest, pose);
+        for t in l.faces.chunks(3) {
+            let c = [t[0], t[1], t[2]].map(|i| {
+                let (p, n) = points[i as usize];
+                Corner { p, n, colour: l.points[i as usize].colour, uv: l.points[i as usize].on }
+            });
+            all.push(Tri { c, kind: kind(l.stuff) });
+        }
+    }
+    all
+}
+
+/// An animal brought down on its right or left side, and still.
+fn down(plan: &Plan, from: Vec3) -> Walker {
+    let mut b = Walker::new(plan, Vec3::ZERO, 0.0);
+    let _ = b.grabbed(from, 3.0);
+    b.fights(0.0);
+    for _ in 0..1400 {
+        b.step(0.005, &Intent::STAND, ground);
+    }
+    b
+}
+
+/// Opened behind the last rib and up the flank, the thigh begun.
+fn first_meal(plan: &Plan, up: f32, cell: f32) -> Opening {
+    let loin = plan.bones[bone::LOIN].head;
+    // Beside the edge of the opening, on top.
+    let out = vec3(up * 0.42 * plan.hip, loin.y - 0.62 * plan.hip, loin.z + 0.02);
+    let thigh = if up > 0.0 { 2 } else { 3 };
+    Opening {
+        bites: vec![
+            Bite { at: Place::Trunk([18.6, up * 1.0, 0.40]), half: [0.26, 0.27, 0.30], deep: 0.14 },
+            Bite { at: Place::Trunk([14.6, up * 1.0, 0.36]), half: [0.20, 0.20, 0.20], deep: 0.12 },
+            Bite { at: Place::Leg(thigh, 0.35, [0.10, 0.02]), half: [0.12, 0.20, 0.17], deep: 0.075 },
+        ],
+        gone: vec![],
+        // Loops of the small gut have come out with the great one.
+        dragged: vec![("small intestine", 0.30, out + vec3(0.04, 0.0, 0.10)), ("small intestine", 0.42, out + vec3(0.05, -0.12, -0.02)), ("small intestine", 0.55, out + vec3(0.03, -0.05, -0.12))],
+        down: Vec3::NEG_Y,
+        scraps: 0.012,
+        cell,
+    }
+}
+
+fn opened(what: Option<&str>, size: (usize, usize), rays: usize, out: &str) {
+    let plan = match what {
+        Some("horse") => Plan::horse(5),
+        _ => Plan::zebra(5),
+    };
+    let t0 = std::time::Instant::now();
+    let b = down(&plan, vec3(-1.0, 0.0, 0.3));
+    let up = b.upper().unwrap_or(1.0);
+    println!("fallen {:.2}, side up {up}, {:.1} s", b.fallen(), t0.elapsed().as_secs_f32());
+    let pose = b.pose();
+    let cell = std::env::var("CELL").map_or(0.006, |s| s.parse().expect("metres"));
+    let mut how = first_meal(&plan, up, cell);
+    let rest: Vec<Vec3> = plan.bones.iter().map(|b| b.head).collect();
+    let (turn, start) = pose.joints[bone::LOIN];
+    let loin = rest[bone::LOIN];
+    how.down = turn.inverse() * Vec3::NEG_Y;
+    let above = |p: Vec3| {
+        let q = start + turn * (p - loin);
+        q.y - ground(vec2(q.x, q.z))
+    };
+    let c = plan.unlaced(&how, &above);
+    println!("unlaced, {:.1} s", t0.elapsed().as_secs_f32());
+    for l in &c.layers {
+        println!("  {:?}: {} faces", l.stuff, l.faces.len() / 3);
+    }
+    let mut all = posed(&c.layers, &rest, &pose);
+    let mut rng = Rng(7);
+    if std::env::var_os("BARE").is_none() {
+        let hairs = std::env::var("HAIRS").map_or(400_000, |s| s.parse().expect("a number"));
+        all.extend(Beast::coated(&plan, &c.hide, &pose, hairs, &mut rng).0);
+    }
+    let ahead = (turn * Vec3::Z).with_y(0.0).normalize();
+    let out_way = (turn * Vec3::NEG_Y).with_y(0.0).normalize();
+    let mid = pose.joints[bone::LOIN].1;
+    beast::plain(&mut all, mid, &mut rng);
+    if let Ok(cats) = std::env::var("CATS") {
+        let back = -out_way;
+        let hairs: usize = std::env::var("CATHAIRS").map_or(600_000, |s| s.parse().expect("a number"));
+        for (i, name) in cats.split(',').enumerate() {
+            let cat = if name == "lion" { Plan::lion(7 + i as u64) } else { Plan::lioness(7 + i as u64) };
+            let (at, from, time) = [(b.on(Part::Flank, up) - back * 0.10 + ahead * -0.05, back * 0.85 - ahead * 0.10, 2.35), (b.on(Part::Rump, up) + out_way * 0.10 - ahead * 0.05, back * 0.25 - ahead * 0.9, 3.1)][i % 2];
+            cat_at(&cat, at, from, time, hairs, &mut all, &mut rng);
+        }
+    }
+    println!("{} triangles, {:.1} s, loin at {mid}", all.len(), t0.elapsed().as_secs_f32());
+    let belly = b.on(Part::Belly, up);
+    let look: Vec<f32> = std::env::var("LOOK").ok().map(|s| s.split(',').map(|v| v.parse().expect("a number")).collect()).unwrap_or(vec![2.0, 1.5, 0.6, 1.5]);
+    // Ahead of its belly, along it, and up; and how much height is seen.
+    let eye = belly + out_way * look[0] + ahead * look[2] + Vec3::Y * look[1];
+    // `AT=along,up,out` looks beside the belly.
+    let aim: Vec<f32> = std::env::var("AT").ok().map(|s| s.split(',').map(|v| v.parse().expect("a number")).collect()).unwrap_or(vec![0.0; 3]);
+    let to = belly + ahead * aim[0] + Vec3::Y * aim[1] + out_way * aim[2];
+    let far = eye.distance(to);
+    let lens = Lens { eye, to, view: look[3] / far, open: 0.0, focus: far };
+    let borrowed = Beast::shell(&plan);
+    let bare = |k: u16, c: &Corner, _: bool, fine: f32| if (40..60).contains(&k) { matter(k, c, fine) } else { borrowed.matter(k, c, fine) };
+    // Blood runs down and soaks into the ground under the opening and the throat.
+    let throat = b.on(Part::Throat, up);
+    let soaked = |p: Vec3| {
+        let one = |q: Vec3, r: f32| 1.0 - (vec2(p.x - q.x, p.z - q.z).length() / r).powi(2);
+        let at = one(belly + out_way * 0.25, 0.50).max(one(throat, 0.30));
+        let q = vec2(p.x, p.z);
+        smooth(0.05, 0.30, at + 0.55 * noise(q * 3.1) + 0.30 * noise(q * 9.0) + 0.15 * noise(q * 31.0) - 0.15)
+    };
+    let which = std::env::var_os("KINDS").is_some();
+    let m = |k: u16, c: &Corner, i: bool, fine: f32| {
+        if which && (40..60).contains(&k) {
+            let colour = [vec3(0.9, 0.9, 0.9), vec3(0.2, 0.8, 0.8), vec3(0.8, 0.05, 0.05), vec3(0.9, 0.7, 0.1), vec3(0.9, 0.3, 0.6), vec3(0.4, 0.25, 0.1), vec3(0.4, 0.1, 0.9), vec3(0.1, 0.8, 0.1), vec3(0.1, 0.3, 0.9), vec3(0.9, 0.5, 0.0)][k as usize - 40];
+            return Some(Matter { colour, through: Vec3::ZERO, rough: 0.8, gloss: 0.02, n: c.n, film: Vec2::ZERO });
+        }
+        let mut m = bare(k, c, i, fine)?;
+        if c.p.y < ground(vec2(c.p.x, c.p.z)) + 0.05 && !(40..60).contains(&k) {
+            let wet = soaked(c.p);
+            m.colour = m.colour.lerp(vec3(0.042, 0.0110, 0.0078) * (1.0 + 0.5 * noise(vec2(c.p.x, c.p.z) * 5.0)), 0.9 * wet);
+            m.rough += (0.42 - m.rough) * 0.7 * wet;
+            m.gloss += (0.03 - m.gloss) * wet;
+        }
+        Some(m)
+    };
+    save_scene(all, &m, (&lens, size, rays), (out_way, ahead), out);
+    println!("{:.1} s", t0.elapsed().as_secs_f32());
+}
+
+/// A cat that eats at `at`, come from the side of `from`, this long after it began.
+fn cat_at(cat: &Plan, at: Vec3, from: Vec3, time: f32, hairs: usize, all: &mut Vec<Tri>, rng: &mut Rng) {
+    let out = from.with_y(0.0).normalize();
+    let mut a = Walker::new(cat, (at + out * 0.78 * (cat.hip / 0.61)).with_y(0.0), (-out.x).atan2(-out.z));
+    for _ in 0..(time / 0.005) as usize {
+        a.feeds(at);
+        a.step(0.005, &Intent::STAND, ground);
+    }
+    let pose = a.pose();
+    println!("teeth {:.3} m from the meat", a.bite_at().distance(at));
+    let body = cat.grow_traced(0.005);
+    let mut skin = Beast::coated(cat, &body, &pose, hairs, rng).0;
+    // Blood on its muzzle, chin and paws.
+    let (mouth, paws) = (a.bite_at(), a.hooves());
+    for c in skin.iter_mut().filter(|t| matches!(t.kind, beast::HIDE | beast::HAIR)).flat_map(|t| &mut t.c) {
+        let d = c.p.distance(mouth);
+        let paw = paws[..2].iter().map(|q| c.p.distance(*q)).fold(1.0, f32::min);
+        if d > 0.32 && paw > 0.2 {
+            continue;
+        }
+        let ragged = 0.050 * cloud(c.p * 17.0) + 0.022 * cloud(c.p * 60.0);
+        let wet = (0.92 * smooth(0.19, 0.10, d + ragged)).max(0.7 * smooth(0.12, 0.05, paw + ragged));
+        c.colour = c.colour.lerp(c.colour * vec3(0.42, 0.045, 0.032) + vec3(0.008, 0.0005, 0.0004), wet);
+    }
+    all.extend(skin);
+}
+
+type Look<'a> = &'a (dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync);
+
+/// Late sun on the savanna.
+fn save_scene(all: Vec<Tri>, m: Look, (lens, size, rays): (&Lens, (usize, usize), usize), (out_way, ahead): (Vec3, Vec3), out: &str) {
+    let sky = |d: Vec3| vec3(0.45, 0.60, 0.86).lerp(vec3(0.86, 0.84, 0.80), (1.0 - d.y.max(0.0)).powi(4)) * 0.85;
+    let back = |d: Vec3| sky(d);
+    let sun = out_way * 0.35 + ahead * 0.75 + Vec3::Y * 0.7;
+    let scene = Scene::new(all, &m, &sky, &back, (sun, vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.012));
+    save(out, &scene.picture(lens, size, rays), size.0, 0.62);
+}
+
+pub fn draw(out: &str, what: &str, size: (usize, usize), rays: usize) {
+    let mut words = what.split('-');
+    let view = words.next().unwrap_or("bones");
+    if view == "meal" {
+        return opened(words.next(), size, rays, out);
+    }
+    let plan = match words.next() {
+        Some("horse") => Plan::horse(5),
+        Some("deer") => Plan::deer(5),
+        _ => Plan::zebra(5),
+    };
+    let mut all = tris(&plan.bare_bones(0.003), |p| p);
+    println!("{} triangles", all.len());
+    let q = |x: f32, z: f32| Corner { p: vec3(x, 0.0, z), n: Vec3::Y, colour: Vec3::ONE, uv: Vec2::ZERO };
+    all.push(Tri { c: [q(-20.0, -20.0), q(20.0, -20.0), q(20.0, 20.0)], kind: FLOOR });
+    all.push(Tri { c: [q(-20.0, -20.0), q(20.0, 20.0), q(-20.0, 20.0)], kind: FLOOR });
+    // `LOOK=ex,ey,ez,tx,ty,tz,height`.
+    let look: Vec<f32> = std::env::var("LOOK").ok().map(|s| s.split(',').map(|v| v.parse().expect("a number")).collect()).unwrap_or(vec![6.0, 1.6, 2.4, 0.0, 0.85, 0.15, 2.1]);
+    let (eye, to) = (vec3(look[0], look[1], look[2]), vec3(look[3], look[4], look[5]));
+    let far = eye.distance(to);
+    let lens = Lens { eye, to, view: look[6] / far, open: 0.0, focus: far };
+    let sky = |d: Vec3| vec3(0.62, 0.68, 0.76) * (0.7 + 0.5 * d.y.max(0.0));
+    let m = |k: u16, c: &Corner, _: bool, fine: f32| matter(k, c, fine);
+    let back = |_: Vec3| Vec3::splat(0.42);
+    let scene = Scene::new(all, &m, &sky, &back, (vec3(0.7, 0.8, 0.35), vec3(3.4, 3.1, 2.7) * PI * 0.5, 0.03));
+    save(out, &scene.picture(&lens, size, rays), size.0, 1.0);
+}

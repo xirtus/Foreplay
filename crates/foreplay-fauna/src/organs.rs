@@ -97,7 +97,7 @@ pub struct Innards {
 
 /// Vertebra counted from the first rib, side (1 the left wall, -1 the right),
 /// and height (0 the floor, 1 the spine).
-type Spot = [f32; 3];
+pub(crate) type Spot = [f32; 3];
 
 /// Part of an organ: from, to, and the radius at both ends in half chests.
 type Blob = (Spot, Spot, f32, f32);
@@ -610,7 +610,7 @@ const ROWS: usize = 90;
 const COLUMNS: usize = 20;
 
 /// The hollow of the trunk, measured from one plan.
-struct Trunkful<'a> {
+pub(crate) struct Trunkful<'a> {
     plan: &'a Plan,
     chart: &'a Chart,
     flesh: Vec<Flesh>,
@@ -654,8 +654,30 @@ impl Trunkful<'_> {
         new
     }
 
+    /// Ribs, and vertebrae of the loin.
+    pub(crate) fn count(&self) -> [f32; 2] {
+        self.chart.count
+    }
+
+    /// Where each gut runs at first.
+    pub(crate) fn gut_ways(&self) -> Vec<(&'static str, Vec<Vec3>)> {
+        let mut all: Vec<(&'static str, Vec<Vec3>)> = self.chart.tubes.iter().map(|t| (t.0, t.4.iter().map(|&s| self.at(s)).collect())).collect();
+        let (a, b, loops, _) = self.chart.coils;
+        let mut coil = Vec::new();
+        for i in 0..loops {
+            let u = (i as f32 + 0.5) / loops as f32;
+            let layer = ((i % 3) as f32 + 0.5) / 3.0;
+            for k in [0.1, 0.5, 0.9] {
+                let t = if i % 2 == 0 { k } else { 1.0 - k };
+                coil.push(self.at([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * layer]));
+            }
+        }
+        all.push(("small intestine", coil));
+        all
+    }
+
     /// How far along the animal a vertebra is.
-    fn z(&self, v: f32) -> f32 {
+    pub(crate) fn z(&self, v: f32) -> f32 {
         let ([ribs, loin], [a, b, c]) = (self.chart.count, self.marks);
         if v < ribs {
             a + (b - a) * (v - 1.0) / (ribs - 1.0)
@@ -664,7 +686,7 @@ impl Trunkful<'_> {
         }
     }
 
-    fn vertebra(&self, z: f32) -> f32 {
+    pub(crate) fn vertebra(&self, z: f32) -> f32 {
         let ([ribs, loin], [a, b, c]) = (self.chart.count, self.marks);
         if z > b {
             1.0 + (z - a) / (b - a) * (ribs - 1.0)
@@ -674,7 +696,7 @@ impl Trunkful<'_> {
     }
 
     /// Skin, muscle and ribs between the hollow and the outside.
-    fn thick(&self, z: f32) -> f32 {
+    pub(crate) fn thick(&self, z: f32) -> f32 {
         let last = self.marks[1];
         let k = ((z - last) / (0.25 * self.plan.hip) + 1.0).clamp(0.0, 1.0);
         (0.034 + 0.026 * k) * self.plan.hip
@@ -715,14 +737,14 @@ impl Trunkful<'_> {
     }
 
     /// Floor and roof of the hollow at `z`.
-    fn rise(&self, z: f32) -> [f32; 2] {
+    pub(crate) fn rise(&self, z: f32) -> [f32; 2] {
         let (i, t) = self.row(z);
         let (a, b) = (self.table[i].0, self.table[i + 1].0);
         [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
     }
 
     /// Half the width of the hollow at `z`, at a height from 0 to 1.
-    fn wall(&self, z: f32, high: f32) -> f32 {
+    pub(crate) fn wall(&self, z: f32, high: f32) -> f32 {
         let (i, t) = self.row(z);
         let f = high.clamp(0.0, 1.0) * (COLUMNS - 1) as f32;
         let j = (f as usize).min(COLUMNS - 2);
@@ -733,14 +755,14 @@ impl Trunkful<'_> {
         at(i) + (at(i + 1) - at(i)) * t
     }
 
-    fn at(&self, [v, x, y]: Spot) -> Vec3 {
+    pub(crate) fn at(&self, [v, x, y]: Spot) -> Vec3 {
         let z = self.z(v);
         let [low, top] = self.rise(z);
         vec3(x * self.wall(z, y), low + (top - low) * y, z)
     }
 
     /// How far back the diaphragm is at this side and height.
-    fn dome(&self, x: f32, y: f32) -> f32 {
+    pub(crate) fn dome(&self, x: f32, y: f32) -> f32 {
         let [cap, floor, side, roof] = self.chart.dome;
         let (x, y) = (x.clamp(-1.0, 1.0), (y * 2.0 - 1.0).clamp(-1.0, 1.0));
         let r = x.hypot(y).min(1.0);
@@ -921,6 +943,11 @@ impl Plan {
             | AnimalEye::CatCopper => &LYNX,
             _ => &HUNTER,
         }
+    }
+
+    /// The hollow of its trunk, at the size it was drawn.
+    pub(crate) fn hollow(&self) -> Trunkful<'_> {
+        Trunkful::new(self, self.chart())
     }
 
     /// Everything inside: organs, vessels and nerves. `cell` as in
