@@ -337,7 +337,8 @@ impl Hide {
         let on = plan.crisp * self.ridged(p) * (-(ridge / 0.0030).powi(2)).exp();
         coat.colour *= 1.0 - 0.22 * on;
         // Skins of the throat fold under the gill cover.
-        let low = smooth(throat[1] + 0.02, throat[1] - 0.01, p.y) * head;
+        let low = if plan.inside.throat == 0 { 0.0 } else { 1.0 };
+        let low = low * smooth(throat[1] + 0.02, throat[1] - 0.01, p.y) * head;
         lift += low * 0.0006 * (p.y * 900.0 + 3.0 * noise(p * 20.0)).sin();
         // Nostrils.
         for &[nx, ny, r] in plan.nostrils {

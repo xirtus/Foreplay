@@ -203,6 +203,7 @@ pub static SHEEPHEAD: Plan = {
                 ..SOFT
             },
         ],
+        dress: super::BARE,
         finlets: None,
         paint: sheephead,
         inside: Inside {
@@ -493,6 +494,7 @@ pub static KELP_BASS: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: kelp_bass,
     inside: Inside {
@@ -780,6 +782,7 @@ pub static LINGCOD: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: lingcod,
     inside: Inside {
@@ -1080,6 +1083,7 @@ pub static KING_SALMON: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: king_salmon,
     inside: Inside {
@@ -1343,6 +1347,7 @@ pub static PIRANHA: Plan = {
                 ..SOFT
             },
         ],
+        dress: super::BARE,
         finlets: None,
         paint: piranha,
         inside: Inside {

@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Renders photorealistic proof sheets of Persona's newest face set
-//! (`latest_cast()` — `"lifelike"`: Elowen, Lucia, Maeve, Diego) driven live by
+//! (`latest_cast()` — `"genny"`: Selene, Thalia, Mateo, ...) driven live by
 //! `foreplay-motion`'s `/rig/biped/face` `FaceInstinct` and `SpeechVisemeDriver`
 //! composited with `foreplay-people`'s unified One-Blink `RestingFace` +
 //! `MicroPulse` through `FaceStudio`'s real portrait renderer.

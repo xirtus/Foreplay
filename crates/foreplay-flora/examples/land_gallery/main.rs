@@ -5,7 +5,7 @@
 //!
 //! A row is one picture: plants side by side, joined by `+`, each a plant's name and what to
 //! change on it: `oak+oak,wind=0.9+oak,season=autumn,height=9`. Besides the sliders a plant takes
-//! `season=`, `material=`, `seed=`, and the colours `leaf=`, `flower=` and `wood=` as `0.1/0.2/0.6`.
+//! `season=`, `material=`, `seed=`, `lod=` (0 is the finest, 3 the coarsest), and the colours `leaf=`, `flower=` and `wood=` as `0.1/0.2/0.6`.
 //! `NAME:` in front of a row names its file, `NAME~0.5:` also moves closer.
 mod gpu;
 
@@ -16,6 +16,8 @@ use foreplay_flora::garden::{
 use foreplay_tessera_scatter::{ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
 
 type Error = Box<dyn std::error::Error>;
+/// A plant, its seed and how fine it is drawn.
+type Asked = (Style, u64, LandLod);
 
 #[derive(Debug)]
 pub struct Scene {
@@ -58,11 +60,11 @@ fn main() -> Result<(), Error> {
     Ok(())
 }
 
-fn parse(text: &str) -> Result<(Style, u64), Error> {
+fn parse(text: &str) -> Result<Asked, Error> {
     let mut words = text.split(',');
     let name = words.next().unwrap_or_default();
     let plant = LandPlant::from_slug(name).ok_or(format!("no plant called {name}"))?;
-    let (mut style, mut seed) = (Style::new(plant), 7);
+    let (mut style, mut seed, mut lod) = (Style::new(plant), 7, LandLod::Near);
     for w in words {
         let (key, to) = w.split_once('=').ok_or(format!("{w}: say height=8"))?;
         let colour = || -> Result<Option<[f32; 3]>, Error> {
@@ -73,6 +75,10 @@ fn parse(text: &str) -> Result<(Style, u64), Error> {
         };
         match key {
             "seed" => seed = to.parse()?,
+            "lod" => {
+                let found = LandLod::ALL.get(to.parse::<usize>()?);
+                lod = *found.ok_or("lod is 0 to 3")?;
+            }
             "leaf" => style.leaf_colour = colour()?,
             "flower" => style.flower_colour = colour()?,
             "wood" => style.wood_colour = colour()?,
@@ -91,7 +97,7 @@ fn parse(text: &str) -> Result<(Style, u64), Error> {
             }
         }
     }
-    Ok((style, seed))
+    Ok((style, seed, lod))
 }
 
 /// The ground: never flat, and level enough to compare plants on.
@@ -101,10 +107,10 @@ fn land(x: f32, z: f32, size: f32) -> f32 {
         + 0.012 * (u * 5.1 + v * 3.7).sin())
 }
 
-fn scene(plants: &[(Style, u64)], near: f32, aspect: f32) -> Scene {
+fn scene(plants: &[Asked], near: f32, aspect: f32) -> Scene {
     let grown: Vec<LandMesh> = plants
         .iter()
-        .map(|(s, seed)| s.grow(*seed, LandLod::Near))
+        .map(|(s, seed, lod)| s.grow(*seed, *lod))
         .collect();
     let boxes: Vec<[Vec3; 2]> = grown.iter().map(LandMesh::bounds).collect();
     let high = boxes.iter().map(|b| b[1].y).fold(0.0, f32::max).max(0.004);

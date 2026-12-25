@@ -437,7 +437,9 @@ fn leaves(
     let fine = room / 2 / cut.at.len();
     let shown = all.min((fine + (room - fine * cut.at.len()) / plain.at.len()) as f32);
     // fewer and larger ones cover as much
-    let most = 4.5 * style.at(Dial::Fullness).max(1.0).sqrt();
+    // from far away a leaf stands for a whole twig
+    let most =
+        if lod == LandLod::Distant { 9.0 } else { 5.5 } * style.at(Dial::Fullness).max(1.0).sqrt();
     let cover = (all / shown.max(1.0)).sqrt().min(most);
     let size = style.at(Dial::LeafSize) * small * grown * cover;
     let count = shown.round() as usize;
@@ -474,7 +476,9 @@ fn leaves(
         }
         normal = (normal - axis * axis.dot(normal)).normalize_or(axis.any_orthonormal_vector());
         let side = axis.cross(normal);
-        let long = leaf.size * size;
+        // where the crown is narrow a large leaf would stick out of it
+        let fits = field.size * (0.55 * foot.x.hypot(foot.z) + 0.012 * field.high);
+        let long = (leaf.size * size).min(fits.max(leaf.size * size / cover));
         let wide = long * ((leaf.wind >> 16) & 255) as f32 / 254.0;
         let curl = (leaf.wind >> 24) as f32 / 255.0;
         let ao = ((leaf.rank_ao >> 16) & 255) as f32 / 255.0;
