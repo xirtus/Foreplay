@@ -860,18 +860,18 @@ pub static SUNFISH: Plan = {
     Plan {
         name: "sunfish",
         long: 1700.0,
-        back: line![AT; [0.004, 0.022], [0.006, 0.040], [0.012, 0.058], [0.030, 0.088], [0.060, 0.120], [0.100, 0.148],
-            [0.160, 0.168], [0.250, 0.187], [0.350, 0.209], [0.450, 0.224], [0.560, 0.231], [0.660, 0.226], [0.760, 0.212],
+        back: line![AT; [0.004, 0.022], [0.006, 0.040], [0.012, 0.050], [0.030, 0.066], [0.060, 0.091], [0.100, 0.120],
+            [0.160, 0.151], [0.250, 0.174], [0.350, 0.200], [0.450, 0.219], [0.560, 0.231], [0.660, 0.226], [0.760, 0.212],
             [0.850, 0.180], [0.920, 0.142], [0.970, 0.105], [1.000, 0.080], [1.050, 0.060]],
-        belly: line![AT; [0.004, -0.004], [0.006, -0.012], [0.015, -0.034], [0.040, -0.078], [0.080, -0.122], [0.130, -0.168],
+        belly: line![AT; [0.004, -0.004], [0.006, -0.012], [0.015, -0.032], [0.040, -0.078], [0.080, -0.132], [0.130, -0.180],
             [0.200, -0.220], [0.280, -0.256], [0.380, -0.284], [0.500, -0.302], [0.620, -0.316], [0.720, -0.312],
             [0.800, -0.292], [0.870, -0.262], [0.930, -0.224], [0.980, -0.180], [1.050, -0.140]],
         wide: &[
             [0.0, 0.0],
-            [0.003, 0.018],
-            [0.012, 0.034],
-            [0.04, 0.060],
-            [0.09, 0.090],
+            [0.003, 0.017],
+            [0.012, 0.028],
+            [0.04, 0.048],
+            [0.09, 0.080],
             [0.16, 0.114],
             [0.26, 0.128],
             [0.40, 0.124],
@@ -886,9 +886,9 @@ pub static SUNFISH: Plan = {
         full: 1.10,
         mouth: Mouth {
             cleft: line![AT; [0.005, 0.010], [0.016, 0.006], [0.028, 0.000], [0.036, -0.005]],
-            gape: 0.30,
+            gape: 0.16,
             lip: 0.0130,
-            tip: 0.0,
+            tip: -0.003,
             strap: &[],
             strap_wide: 0.0,
             teeth: Teeth::Beak(0.0060),
@@ -897,12 +897,12 @@ pub static SUNFISH: Plan = {
         ridge: line![AT; [0.230, 0.020], [0.234, 0.000], [0.234, -0.020], [0.230, -0.040]],
         crisp: 0.5,
         eye: Eye {
-            kind: AnimalEye::ReefDark,
-            at: AT.at(0.131, 0.012),
-            open: 0.0145,
-            bulge: 0.25,
+            kind: AnimalEye::Silverside,
+            at: AT.at(0.131, 0.034),
+            open: 0.0205,
+            bulge: 0.22,
         },
-        nostrils: &[[0.078, 0.022, 0.0016], [0.086, 0.024, 0.0014]],
+        nostrils: &[[0.078, 0.038, 0.0016], [0.086, 0.041, 0.0014]],
         side: &[[0.45, 0.06], [0.70, 0.03], [1.0, 0.0]],
         scales: Scales {
             high: 0.0034,
@@ -915,7 +915,7 @@ pub static SUNFISH: Plan = {
         fins: &[
             Fin {
                 seat: Seat::Back(0.745, 0.950),
-                rim: line![AT; [0.840, 0.330], [0.920, 0.420], [1.000, 0.492], [1.055, 0.508], [1.082, 0.488], [1.080, 0.430],
+                rim: line![AT; [0.840, 0.330], [0.920, 0.420], [0.990, 0.490], [1.035, 0.512], [1.080, 0.504], [1.098, 0.450],
                     [1.050, 0.330], [1.010, 0.220], [0.970, 0.140]],
                 rays: 18.0,
                 bow: 0.03,
@@ -995,7 +995,7 @@ pub static SUNFISH: Plan = {
 fn slate(u: f32, v: f32, ray: f32) -> Film {
     let cloud = soft_noise(vec2(u * 5.0, v * 4.0));
     Film {
-        colour: vec3(0.220, 0.232, 0.226) * (1.0 + 0.30 * cloud + 0.03 * ray - 0.15 * v),
+        colour: vec3(0.120, 0.098, 0.078) * (1.0 + 0.30 * cloud + 0.015 * ray - 0.15 * v),
         clear: 0.02,
     }
 }
@@ -1011,9 +1011,41 @@ fn sunfish(s: &Spot) -> Coat {
         hue(vec3(0.150, 0.160, 0.158)),
         smooth(0.55, 0.90, s.up + 0.10 * big),
     );
+    // Brown above, in blotches with sharp borders like a map, white below.
+    let brown = smooth(0.34, 0.44, s.up + 0.16 * big + 0.05 * mid);
     c = c.over(
-        foil(vec3(0.47, 0.48, 0.45), 0.12),
-        0.80 * smooth(0.36, 0.08, s.up + 0.10 * big + 0.05 * mid),
+        hue(vec3(0.110, 0.074, 0.050) * (1.0 + 0.25 * mid)),
+        0.92 * brown,
+    );
+    let warp = vec3(mid, soft_noise(at * 21.0 + 7.0), 0.0) * 0.20;
+    let (d, own) = grains(q * 24.0 + 1.6 * warp);
+    let isle = smooth(0.50, 0.44, d) * smooth(0.30, 0.34, own + 0.20 * big);
+    c = c.over(
+        hue(vec3(0.290, 0.235, 0.175) * (1.0 + 0.30 * mid + 0.20 * (own - 0.6))),
+        0.80 * isle * smooth(0.98, 0.80, s.up) * smooth(0.26, 0.42, s.up + 0.1 * big),
+    );
+    c = c.over(
+        foil(vec3(0.62, 0.60, 0.55), 0.12),
+        0.92 * smooth(0.40, 0.24, s.up + 0.12 * big + 0.04 * mid),
+    );
+    // A pale ring round the eye, and white lips.
+    c = c.over(
+        hue(vec3(0.62, 0.62, 0.60)),
+        0.85 * smooth(1.55, 1.30, s.eye / 0.0205),
+    );
+    c = c.over(
+        hue(vec3(0.66, 0.65, 0.62)),
+        0.85 * smooth(0.034, 0.018, vec2(s.p.x, 0.8 * (s.p.y - 0.004)).length()),
+    );
+    // The hole that it breathes out of, before the breast fin.
+    let hole = ((s.p - vec2(0.292, -0.030)) * vec2(2.1, 1.0)).length();
+    c = c.over(
+        hue(vec3(0.50, 0.46, 0.42)),
+        0.8 * smooth(0.040, 0.034, hole),
+    );
+    c = c.over(
+        hue(vec3(0.030, 0.028, 0.030)),
+        0.92 * smooth(0.031, 0.027, hole),
     );
     // Torn pale clouds on the flank, and drops toward the rudder.
     let torn = smooth(
@@ -1023,7 +1055,7 @@ fn sunfish(s: &Spot) -> Coat {
     );
     c = c.over(
         hue(vec3(0.46, 0.47, 0.45)),
-        0.42 * torn * smooth(0.95, 0.70, s.up),
+        0.20 * torn * smooth(0.95, 0.70, s.up),
     );
     let (d, own) = grains(q * 30.0);
     let hind = smooth(0.62, 0.86, s.p.x);
@@ -1074,11 +1106,11 @@ pub static MARLIN: Plan = Plan {
     belly: &[
         [0.0, 0.004],
         [0.004, 0.000],
-        [0.020, -0.006],
-        [0.060, -0.020],
-        [0.110, -0.036],
-        [0.160, -0.049],
-        [0.220, -0.060],
+        [0.020, -0.004],
+        [0.060, -0.013],
+        [0.110, -0.026],
+        [0.160, -0.040],
+        [0.220, -0.055],
         [0.300, -0.068],
         [0.400, -0.072],
         [0.520, -0.071],
@@ -1114,11 +1146,11 @@ pub static MARLIN: Plan = Plan {
             [0.110, -0.004],
             [0.160, -0.014],
         ],
-        gape: 0.05,
-        lip: 0.0030,
+        gape: 0.012,
+        lip: 0.0016,
         tip: 0.0,
         strap: &[[0.120, 0.000], [0.145, -0.007], [0.168, -0.015]],
-        strap_wide: 0.0052,
+        strap_wide: 0.0026,
         teeth: Teeth::None,
     },
     cover: &[
@@ -1160,17 +1192,17 @@ pub static MARLIN: Plan = Plan {
     keel: [0.965, 0.022, 0.006],
     fins: &[
         Fin {
-            seat: Seat::Back(0.238, 0.790),
+            seat: Seat::Back(0.252, 0.790),
             rim: &[
-                [0.292, 0.215],
-                [0.326, 0.258],
-                [0.348, 0.262],
-                [0.360, 0.225],
-                [0.380, 0.180],
-                [0.410, 0.150],
-                [0.480, 0.132],
-                [0.560, 0.118],
-                [0.660, 0.100],
+                [0.319, 0.190],
+                [0.362, 0.234],
+                [0.398, 0.252],
+                [0.408, 0.226],
+                [0.420, 0.194],
+                [0.445, 0.174],
+                [0.500, 0.152],
+                [0.570, 0.132],
+                [0.660, 0.108],
                 [0.760, 0.076],
                 [0.808, 0.056],
             ],
@@ -1252,7 +1284,7 @@ pub static MARLIN: Plan = Plan {
                 at: vec2(0.284, -0.040),
                 base: 0.030,
                 off: 0.80,
-                hang: 0.55,
+                hang: 0.50,
                 twist: 0.35,
             },
             rim: &[
@@ -1267,7 +1299,7 @@ pub static MARLIN: Plan = Plan {
             wave: vec2(0.002, 3.0),
             dye: |u, _, ray| {
                 web(
-                    vec3(0.22, 0.38, 0.62).lerp(vec3(0.05, 0.09, 0.20), smooth(0.14, 0.0, u)),
+                    vec3(0.46, 0.56, 0.72).lerp(vec3(0.05, 0.09, 0.20), smooth(0.10, 0.0, u)),
                     0.08,
                     ray,
                 )
@@ -1309,22 +1341,26 @@ fn marlin(s: &Spot) -> Coat {
     let fine = soft_noise(p * 90.0);
     let up = s.up + 0.03 * cloud;
     let mut c = foil(vec3(0.62, 0.68, 0.72), 0.50);
-    let back = smooth(0.34, 0.60, up + 0.05 * mid);
+    let back = smooth(0.16, 0.36, up + 0.05 * mid);
     c = c.over(foil(vec3(0.006, 0.014, 0.046), 0.14), back);
     c = c.over(
         foil(vec3(0.018, 0.085, 0.240), 0.28),
-        0.55 * smooth(0.30, 0.44, up) * smooth(0.66, 0.50, up),
+        0.55 * smooth(0.12, 0.24, up) * smooth(0.44, 0.28, up),
     );
     // Bars of light, each a string of spots, brightest in the middle.
     let trunk = smooth(0.0, 0.02, s.cover) * smooth(0.96, 0.90, p.x);
-    let k = (p.x - 0.300 + 0.05 * (up - 0.5)) / 0.0590;
+    let k = (p.x - 0.300 - 0.012 * (up - 0.5)) / 0.0590;
     let off = (k - k.round()) * 0.0590;
-    let half = 0.0072 * (1.0 + 0.5 * mid + 0.35 * fine);
+    let half = 0.0044 * (1.0 + 0.5 * mid + 0.35 * fine);
     let bar = smooth(half + 0.0035, half - 0.0020, off.abs()) * smooth(-0.6, 0.0, k);
-    let reach = smooth(0.06, 0.24, up) * smooth(1.0, 0.86, up);
+    let reach = smooth(0.06, 0.24, up) * smooth(1.0, 0.92, up);
     c = c.over(
-        foil(vec3(0.26, 0.60, 0.92), 0.34),
-        0.95 * bar * reach * trunk * smooth(-0.75, -0.10, mid + 0.4 * fine),
+        foil(
+            vec3(0.20, 0.55, 0.98)
+                .lerp(vec3(0.62, 0.84, 0.98), smooth(0.55, 0.0, off.abs() / half)),
+            0.34,
+        ),
+        0.80 * bar * reach * trunk * smooth(-0.75, -0.10, mid + 0.4 * fine),
     );
     // The head is bronze over silver, dark along the brow.
     let head = smooth(0.292, 0.222, p.x - 0.35 * (p.y - 0.04) + 0.010 * mid);
@@ -1333,12 +1369,24 @@ fn marlin(s: &Spot) -> Coat {
         head * smooth(0.44, 0.60, up),
     );
     c = c.over(
-        foil(vec3(0.42, 0.50, 0.55), 0.55),
-        0.8 * head * smooth(0.50, 0.34, up),
+        foil(vec3(0.16, 0.46, 0.62), 0.55),
+        0.9 * head * smooth(0.62, 0.46, up) * smooth(0.10, 0.22, up),
     );
     c = c.over(
         hue(vec3(0.020, 0.030, 0.055)),
-        0.55 * smooth(0.030, 0.012, (p - vec2(0.149, 0.020)).length()),
+        0.75 * smooth(
+            0.034,
+            0.014,
+            ((p - vec2(0.152, 0.021)) * vec2(0.8, 1.1)).length(),
+        ),
+    );
+    // A dusky stroke stands along the cheek behind the eye.
+    let stroke =
+        ((p - vec2(0.210 - 0.10 * (p.y - 0.005).powi(2) / 0.03, 0.006)) * vec2(1.0, 0.0)).length();
+    c = c.over(
+        foil(vec3(0.010, 0.022, 0.050), 0.18),
+        0.9 * smooth(0.0085, 0.0045, stroke + 0.002 * mid)
+            * smooth(0.040, 0.026, (p.y - 0.006).abs()),
     );
     c.colour *= 1.0 + 0.08 * cloud + 0.06 * fine;
     c

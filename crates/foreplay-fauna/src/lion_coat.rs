@@ -54,11 +54,36 @@ pub(crate) fn droop(who: Cat, x: f32) -> f32 {
         Cat::Bobcat => 9.5,
         Cat::Lioness => 7.0,
         Cat::Leopard => 13.5,
-        Cat::Lion => 0.0,
+        Cat::Lion => 5.0,
     };
     // Steeply at first, then level: each pad is round below.
     let flat = (1.0 - x.abs() / 42.0).max(0.0);
     most * (1.0 - flat * flat)
+}
+
+/// The black of the closed mouth, of the groove over it and under the nostrils,
+/// where the pads hang over the lips, at `m` on the face, `nose` mm outside the
+/// leather. Under the nostrils it runs together to the groove, which narrows on
+/// its way down; below the middle of the line the lower lip shows, and to the
+/// sides fur closes over it, all of it from `out` on.
+pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] {
+    let line = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]];
+    let at = m + Vec3::Z * droop(who, m.x);
+    // Black down to the floor of the slit as well.
+    let deep = near(at + Vec3::Y * 6.0, &line).min(near(at + Vec3::Y * 11.0, &line) + 1.0);
+    let far = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(out, out + 6.0, m.x);
+    let aside = smooth(10.0, 32.0, m.x);
+    let lips = smooth(5.2, 3.0, far + (0.5 + 1.3 * aside) * w + 0.05 * (m.x - 14.0).max(0.0)) * (1.0 - if who == Cat::Bobcat { 0.0 } else { 0.45 } * smooth(20.0, 46.0, m.x));
+    let below = -5.0 - at.z;
+    let lower = smooth(1.5, -2.0, below - 8.5 * (1.0 - m.x / 25.0) + 1.6 * w) * smooth(-3.0, 0.0, below) * smooth(26.0, 18.0, m.x) * smooth(-25.0, -10.0, m.y);
+    // A lion's leather itself runs out to a long point.
+    let lion = who == Cat::Lion;
+    let half = if lion { 3.4 } else { 3.2 + 6.0 * smooth(10.0, 27.0, m.z) };
+    let groove = smooth(half + 1.0, half - 1.0, m.x + 0.4 * w.abs()) * smooth(-6.0, -3.0, m.z) * if lion { smooth(24.0, 18.0, m.z) } else { smooth(34.0, 28.0, m.z) } * smooth(-22.0, -12.0, m.y);
+    let under = smooth(-6.5, -2.5, nose + 0.8 * w) * smooth(47.0, 37.0, m.z) * smooth(-30.0, -18.0, m.y);
+    // A mountain lion's hardly shows.
+    let lips = lips * if who == Cat::Puma { 1.0 - 0.5 * smooth(8.0, 24.0, m.x) } else { 1.0 };
+    [lips.max(0.9 * lower), groove, under.max(0.9 * smooth(-1.6, -0.2, nose))]
 }
 
 /// Whether a place lies on the chin and the lower lip.
@@ -177,7 +202,7 @@ impl Skin {
         blend(&mut c, vec3(0.360, 0.165, 0.040), smooth(11.5, 4.5, brow + 0.9 * own + 0.25 * (172.0 - m.z).clamp(0.0, 20.0)) * 0.94);
         // The dark line up the middle of the forehead.
         let line = smooth(6.5, 2.4, (m.x * p.q.x.signum() - 3.4 * noise(vec3(3.0, 7.0, m.z / 26.0), self.seed + 8)).abs() + 1.8 * (0.5 + noise(vec3(9.0, 2.0, m.z / 9.0), self.seed + 8)).max(0.0) + 0.4 * own.abs()) * smooth(146.0, 176.0, m.z + 9.0 * p.w) * smooth(232.0, 205.0, m.z);
-        blend(&mut c, BLACK * 1.6, line * (0.86 + 0.4 * fine).clamp(0.4, 0.97));
+        blend(&mut c, BLACK * 1.6, line * if male { (0.86 + 0.4 * fine).clamp(0.4, 0.97) } else { (0.58 + 0.8 * fine + 0.3 * some).clamp(0.15, 0.85) });
         // Sooty under the eyes and down the hollow beside the bridge.
         let hollow = near(m, &[[56.0, -108.0, 96.0], [66.0, -108.0, 66.0], [72.0, -100.0, 34.0]]);
         blend(&mut c, soot * 1.25, smooth(40.0, 10.0, hollow + 2.4 * own) * (0.60 + 0.45 * fine + 0.35 * some).clamp(0.05, 0.92));
@@ -185,7 +210,7 @@ impl Skin {
         blend(&mut c, soot * 0.6, smooth(7.0, 1.5, crease + 0.6 * own) * if male { 0.62 } else { 0.85 });
         // White under the lower lid.
         let under = near(m, &[[48.0, -112.0, 112.0], [60.0, -124.0, 116.5], [73.0, -138.0, 123.0], [86.0, -153.0, 132.0]]);
-        blend(&mut c, vec3(0.72, 0.64, 0.54), smooth(10.5, 6.0, under + 0.5 * own) * smooth(41.0, 49.0, m.x) * 0.97);
+        blend(&mut c, vec3(0.72, 0.64, 0.54), smooth(10.5, if male { 6.0 } else { 4.0 }, under + 0.5 * own) * smooth(41.0, 49.0, m.x) * if male { 0.97 } else { 0.80 * smooth(86.0, 74.0, m.x) });
 
         // Patches of darker, greyer hair all over.
         let patch = noise(m / 21.0, self.seed + 5) + 0.6 * noise(m / 9.0, self.seed + 6);
@@ -213,9 +238,8 @@ impl Skin {
         hair += chin * (4.0 + 13.0 * smooth(-22.0, -48.0, m.z)) * (0.8 + 0.4 * p.w);
 
         // Black lips, a loose fold at the corner.
-        let hung = if male { 0.0 } else { droop(Cat::Lioness, m.x) };
-        let lips = near(m + Vec3::Z * hung, &[[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]]);
-        let lips = smooth(4.0, 1.8, lips + 0.3 * p.w);
+        let who = if male { Cat::Lion } else { Cat::Lioness };
+        let [lips, groove, _] = mouth(who, m, p.w, nose, 52.0);
         blend(&mut c, BLACK, lips);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips);
 
@@ -223,7 +247,6 @@ impl Skin {
         blend(&mut c, soot * 0.6, smooth(-3.0, -0.4, nose) * 0.75);
 
         // The groove from the nose to the lip.
-        let groove = smooth(4.6, 2.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * if male { smooth(24.0, 18.0, m.z) } else { smooth(34.0, 28.0, m.z) } * smooth(-10.0, 0.0, m.y);
         blend(&mut c, BLACK, groove);
         hair *= 1.0 - 0.8 * groove;
 
@@ -253,7 +276,7 @@ impl Skin {
         // It covers his ears from in front, but not from behind.
         let [root, tip] = f.ear.map(Vec3::from_array);
         let ear = smooth(20.0, 55.0, along(m, root, tip).0).max(smooth(-262.0, -240.0, m.y));
-        let long = 48.0 + 120.0 * smooth(1.10, 1.50, from) + 50.0 * smooth(-200.0, -330.0, m.y) + 20.0 * smooth(190.0, 215.0, m.z);
+        let long = 48.0 + 120.0 * smooth(1.10, 1.50, from) + 90.0 * smooth(-225.0, -300.0, m.y) + 20.0 * smooth(190.0, 215.0, m.z);
         hair += mane * long * (0.30 + 0.70 * ear);
         Spot {
             colour: c,
@@ -291,7 +314,7 @@ impl Skin {
         let face = vec3(0.35 * smooth(10.0, 60.0, m.x), -1.0, 0.25 * smooth(40.0, 90.0, m.z) - 0.9 * smooth(44.0, 10.0, m.z) * smooth(-75.0, -45.0, m.y));
         let long = out * vec3(0.95, 1.0, 0.8) + vec3(0.0, -0.55, -0.95 * fall);
         // On the crest it falls back.
-        let long = long - Vec3::Y * (0.45 + 0.85 * smooth(-235.0, -300.0, m.y)) * smooth(120.0, 200.0, m.z);
+        let long = long - Vec3::Y * (0.45 + 0.85 * smooth(-310.0, -390.0, m.y)) * smooth(120.0, 200.0, m.z);
         let way = face.normalize().lerp(long.normalize(), mane);
         let way = way.lerp(vec3(1.05 * m.x / 40.0, 0.55, -1.0), on_chin(m));
         Self::face_way(vec3(way.x * side, way.y, way.z), bones, f)

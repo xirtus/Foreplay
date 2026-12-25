@@ -20,6 +20,7 @@ use crate::person::Person;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_anatomy::pose::{PoseSpec, Side};
 use foreplay_motion::duo::Palm;
+use foreplay_motion::music::fingers::{Bend, Finger as Single, HandShape};
 use foreplay_motion::body::{BodyDriver, BodyPose};
 use std::collections::HashMap;
 
@@ -217,6 +218,35 @@ impl Hand {
         let (sum, n) = near.fold((0.0, 0.0), |(sum, n), p| (sum + p.y, n + 1.0));
         at.y = if n > 0.0 { sum / n } else { at.y - 0.015 };
         Palm { at: self.own * at, faces: self.own * Vec3::NEG_Y, fingers: self.own * Vec3::X * self.s }
+    }
+
+    /// Joints and fingertips, for hands that play an instrument. Its axes are
+    /// this hand's own; `own` leads to the rest axes.
+    #[must_use]
+    pub fn shape(&self) -> HandShape {
+        let mut all = [Single::default(); 5];
+        for (out, f) in all.iter_mut().zip(std::iter::once(&self.thumb).chain(&self.fingers)) {
+            let end = f.joints[2];
+            // What a finger touches with: the skin under its end, a little
+            // before the tip.
+            let way = (end - f.joints[1]).normalize();
+            let long = f.skin[2].iter().map(|p| (*p - end).dot(way)).fold(0.0, f32::max);
+            let under = Vec3::NEG_Y.reject_from_normalized(way).normalize();
+            let to = way * 0.80 + under * 0.60;
+            let pad = f.skin[2].iter().filter(|p| (**p - end).dot(way) > 0.5 * long).max_by(|a, b| a.dot(to).total_cmp(&b.dot(to)));
+            *out = Single { joints: f.joints, pad: pad.copied().unwrap_or(end + way * long) };
+        }
+        HandShape { side: self.s, own: self.own, fingers: all, rest: [[0.0; 4]; 5] }.rested()
+    }
+
+    /// Bends the fingers in a pose as `bends` of [`Self::shape`] says.
+    pub fn bend(&self, shape: &HandShape, bends: &[Bend; 5], pose: &mut PoseSpec) {
+        for (f, finger) in std::iter::once(&self.thumb).chain(&self.fingers).enumerate() {
+            for (bone, turn) in finger.bones.iter().zip(shape.turns(f, bends[f])) {
+                let (axis, angle) = (self.own * turn * self.own.inverse()).normalize().to_axis_angle();
+                pose.rotate(bone, axis.to_array(), angle.to_degrees());
+            }
+        }
     }
 
     /// The lean of a handle that runs `along`, as [`Self::hold`] has it. Past

@@ -14,7 +14,9 @@ measured but does not turn the camera. A crab or lobster
 needs `"start"`: about how it is turned to the lens, in degrees (way, tip,
 lean): [0, 0, 0] looks at the lens, [0, 90, 0] shows its back. `"hide": "limbs"` leaves out
 claws and legs that hold otherwise. `"day": true` lights ours as on land, for
-a photograph of one out of the water. Photographs stay out of the repository.
+a photograph of one out of the water. `"set": {"HIGH": 0.6}` puts it in the pose
+of the photograph by the dials that its example has, and `"SUN": "-0.4,0.1,1"`
+turns the light, seen from the lens. Photographs stay out of the repository.
 Needs numpy and Pillow.
 """
 import json
@@ -119,7 +121,8 @@ def show(marks, photo, program, out, *rest):
     rest = [float(v) for v in rest]
     width, rays = (int(v) for v in (rest[4:6] or (620, 10)))
     said = json.load(open(marks))
-    lines = subprocess.run([program, "-", said["kind"] + "-marks", "0", "0"], capture_output=True, text=True).stdout
+    dials = {**{k: str(v) for k, v in said.get("set", {}).items()}, **os.environ}
+    lines = subprocess.run([program, "-", said["kind"] + "-marks", "0", "0"], env=dials, capture_output=True, text=True).stdout
     places = {}
     for line in lines.splitlines():
         word = line.split()
@@ -148,7 +151,7 @@ def show(marks, photo, program, out, *rest):
         # The turn, pixels for a unit, where the middle is, how near the lens,
         # the piece, the middle and the unit in millimetres.
         like = [*turn(*cam[:3]).ravel(), big, cam[4], cam[5], np.exp(cam[6]), *part, *ours[held].mean(0), unit]
-    env = {**os.environ, "LIKE": ",".join(f"{v:.6f}" for v in like)}
+    env = {**dials, "LIKE": ",".join(f"{v:.6f}" for v in like)}
     if said.get("day"):
         env["DAY"] = "1"
     env["HIDE"] = said.get("hide", "")
