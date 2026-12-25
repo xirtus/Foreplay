@@ -496,8 +496,8 @@ let pose = mover.pose(0.0); // in the world already
 
 The player and the passers-by of the showcase walk like this. The player minds their feet less in a
 talk, looking elsewhere (the camera points another way than they run), at a run or upset, and never trips in a fight (`Animator::wits`); the
-shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
-the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
+shares are guesses. It moves the body only: the avatar goes on where the player steers it, unless they
+fall (next part). Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
 `cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
 
 ### Falling, and getting up again (`fall.rs`)
