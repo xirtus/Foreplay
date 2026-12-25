@@ -196,6 +196,7 @@ fn snow(p: Vec3, n: Vec3, c: Vec3, groomed: f32, px: f32) -> matsynth::snow::At 
         broken: c.y.clamp(0.0, 1.0),
         groomed: groomed * (1.0 - c.y).clamp(0.0, 1.0),
         thick: c.z.max(0.0),
+        under: (Vec3::new(0.15, 0.135, 0.125) * (0.45 + 0.55 * noise(p * 1.3) + 0.45 * noise(p * 6.0) + 0.30 * noise(p * 31.0))).into(),
         ..matsynth::snow::At::powder()
     }
 }
