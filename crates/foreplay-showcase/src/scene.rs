@@ -1,8 +1,8 @@
 //! Assembles the whole island: layout + every content module + road ribbons,
 //! inland water (lake, plunge pool, river) and the waterfall curtains.
 
-use crate::layout::{Layout, RoadKind, LAKE_LEVEL, POOL_LEVEL};
-use crate::mesh::{mat, Content, Mesh, Paint, Vertex};
+use crate::layout::{Layout, LAKE_LEVEL, POOL_LEVEL};
+use crate::mesh::{Content, Mesh, Vertex};
 use bevy_math::{Vec2, Vec3};
 
 /// Water surface kinds (stored in `Vertex::mat` of the water mesh).
@@ -74,7 +74,8 @@ impl Scene {
         crate::railway::clear(&layout, &mut content.instanced);
         content.merge(crate::railway::build(&layout));
         let atlas = crate::vegetation::foliage_atlas();
-        let roads = build_roads(&layout);
+        let mut roads = crate::road::mesh(&layout);
+        roads.append(&crate::road::dirt_mesh(&layout), bevy_math::Mat4::IDENTITY);
         let inland_water = build_inland_water(&layout);
         let inst: usize = content.instanced.iter().map(|s| s.mesh.triangle_count() * s.instances.len()).sum();
         crate::load_log::note(&format!(
@@ -87,103 +88,6 @@ impl Scene {
         ));
         Self { layout, content, roads, inland_water, atlas }
     }
-}
-
-/// The road without what lies on bridges, which bring their own. Each part, and whether it is a ring.
-fn off_bridges(lay: &Layout, road: &crate::layout::Road) -> Vec<(Vec<Vec3>, bool)> {
-    // where the walls of a bridge end, if the point lies between them
-    let on = |p: Vec3| {
-        lay.bridges.iter().find_map(|&(c, yaw, span)| {
-            let along = Vec3::new(yaw.sin(), 0.0, yaw.cos());
-            let d = (p - c).with_y(0.0);
-            let (t, half) = (d.dot(along), span * 0.5 + 5.9);
-            (t.abs() < half && (d - along * t).length() < 5.0).then_some((c, along * half))
-        })
-    };
-    let mut line = road.pts.clone();
-    if !line.iter().any(|p| on(*p).is_some()) {
-        return vec![(line, road.closed)];
-    }
-    if road.closed {
-        // a ring starts on a bridge, so that no part goes over its end
-        let k = line.iter().position(|p| on(*p).is_some()).unwrap_or(0);
-        line.rotate_left(k);
-        line.push(line[0]);
-    }
-    let mut out: Vec<Vec<Vec3>> = vec![Vec::new()];
-    let end = |(c, half): (Vec3, Vec3), p: Vec3| {
-        let q = if (p - c).dot(half) > 0.0 { c + half } else { c - half };
-        q - Vec3::Y * 0.10
-    };
-    let mut before: Option<(Vec3, Vec3)> = None;
-    for p in line {
-        let now = on(p);
-        let part = out.len() - 1;
-        match (before, now) {
-            (Some(b), None) => out.push(vec![end(b, p), p]),
-            (None, Some(b)) => {
-                if let Some(last) = out[part].last().copied() {
-                    out[part].push(end(b, last));
-                }
-            }
-            (None, None) => out[part].push(p),
-            (Some(_), Some(_)) => {}
-        }
-        before = now;
-    }
-    out.into_iter().filter(|p| p.len() > 1).map(|p| (p, false)).collect()
-}
-
-fn build_roads(lay: &Layout) -> Mesh {
-    let mut m = Mesh::new();
-    for (road, pts, closed) in lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt | RoadKind::Lane)).flat_map(|r| off_bridges(lay, r).into_iter().map(move |(p, c)| (r, p, c))) {
-        let kind_aux = match road.kind {
-            RoadKind::Asphalt => 0.0,
-            RoadKind::Lane => 1.0,
-            _ => continue,
-        };
-        let p = Paint::new(mat::ASPHALT, [1.0, 1.0, 1.0]).aux(kind_aux);
-        let n = pts.len();
-        if n < 2 {
-            continue;
-        }
-        let count = if closed { n + 1 } else { n };
-        let half = road.width * 0.5;
-        let mut arc = 0.0;
-        let mut prev_row: Option<(u32, u32, u32, u32)> = None;
-        for k in 0..count {
-            let i = k % n;
-            let c = pts[i];
-            let prev = if closed || i > 0 { pts[(i + n - 1) % n] } else { c };
-            let next = if closed || i + 1 < n { pts[(i + 1) % n] } else { c };
-            let dir = Vec2::new(next.x - prev.x, next.z - prev.z).normalize_or_zero();
-            let side = Vec3::new(-dir.y, 0.0, dir.x);
-            if k > 0 {
-                let pp = pts[(k - 1) % n];
-                arc += Vec2::new(c.x - pp.x, c.z - pp.z).length();
-            }
-            let y = c.y + 0.10;
-            // 4 vertices across: shoulder edge (dropped), edge, edge, shoulder edge
-            let l2 = Vec3::new(c.x, 0.0, c.z) - side * (half + 0.6);
-            let l1 = Vec3::new(c.x, 0.0, c.z) - side * half;
-            let r1 = Vec3::new(c.x, 0.0, c.z) + side * half;
-            let r2 = Vec3::new(c.x, 0.0, c.z) + side * (half + 0.6);
-            let ys = |q: Vec3| lay.h(q.x, q.z).min(y) - 0.05;
-            let up = Vec3::Y;
-            let a = m.vertex(Vec3::new(l2.x, ys(l2), l2.z), up, Vec2::new(-half - 0.6, arc), &p);
-            let b = m.vertex(Vec3::new(l1.x, y, l1.z), up, Vec2::new(-half, arc), &p);
-            let cc = m.vertex(Vec3::new(r1.x, y, r1.z), up, Vec2::new(half, arc), &p);
-            let d = m.vertex(Vec3::new(r2.x, ys(r2), r2.z), up, Vec2::new(half + 0.6, arc), &p);
-            if let Some((pa, pb, pc, pd)) = prev_row {
-                m.quad_idx(pa, a, b, pb);
-                m.quad_idx(pb, b, cc, pc);
-                m.quad_idx(pc, cc, d, pd);
-            }
-            prev_row = Some((a, b, cc, d));
-        }
-    }
-    m.recompute_normals();
-    m
 }
 
 fn water_vertex(m: &mut Mesh, pos: Vec3, kind: u32, flow: Vec2, foam: f32) -> u32 {
