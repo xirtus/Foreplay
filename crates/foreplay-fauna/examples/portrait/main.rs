@@ -3188,14 +3188,16 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     let land = |d: Vec3| {
         if !cloudy {
             land(d)
-        } else if d.y < 0.0 {
-            vec3(0.50, 0.44, 0.36)
         } else {
-            Vec3::splat(1.30) * (0.80 + 0.85 * d.y)
+            // No hard horizon: it would lie as a line across the eye. The sun
+            // behind the clouds is a wide pale patch.
+            let up = Vec3::splat(1.35) * (0.80 + 0.95 * d.y.max(0.0));
+            let patch = 2.4 * d.dot(high).max(0.0).powi(8);
+            vec3(0.50, 0.44, 0.36).lerp(up, smooth(-0.15, 0.45, d.y)) + Vec3::splat(patch)
         }
     };
     let sun = if cloudy {
-        (high, vec3(3.2, 3.0, 2.7) * PI * 0.32, 0.25)
+        (high, vec3(3.2, 3.0, 2.7) * PI * 0.04, 0.45)
     } else {
         (high, vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030)
     };
