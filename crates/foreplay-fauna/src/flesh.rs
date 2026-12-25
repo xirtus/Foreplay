@@ -289,6 +289,9 @@ impl Plan {
         if self.name == "hippopotamus" {
             return crate::hippo::grow(self, cell);
         }
+        if let Some(who) = crate::croc_body::who(self) {
+            return crate::croc_body::grow(self, who, cell);
+        }
         let mut body = Body {
             rest: self.bones.iter().map(|b| b.head).collect(),
             ..Default::default()
@@ -307,6 +310,8 @@ impl Plan {
         let (full, thin) = match self.name {
             "grey wolf" => (1.0, 0.0018),
             "lynx" => (0.85, 0.0018),
+            // A pig shows none: only the line between them.
+            "pig" => (0.80, 0.0018),
             _ => (0.92, 0.0068),
         };
         let lips = self.skin.wet();

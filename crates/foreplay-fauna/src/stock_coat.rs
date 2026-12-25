@@ -514,7 +514,7 @@ impl Skin {
                 // Down in the cup it is dark, and earth and wax lie there.
                 let deep =
                     smooth(0.50, 0.26, up + 0.05 * self.tint) * smooth(0.50, 0.16, across.abs());
-                let thin = vec3(0.84, 0.490, 0.450).lerp(vec3(0.030, 0.016, 0.013), 0.95 * deep);
+                let thin = vec3(0.84, 0.455, 0.420).lerp(vec3(0.030, 0.016, 0.013), 0.95 * deep);
                 let c = match (dark, red) {
                     (true, _) => vec3(0.030, 0.026, 0.026),
                     (_, true) => vec3(0.230, 0.085, 0.040),
@@ -651,7 +651,7 @@ impl Skin {
     /// The bare edge of the lids.
     pub(crate) fn lid(&self) -> Vec3 {
         match self.stock.map(|c| c.kind) {
-            Some(Kind::Pig(Sty::LargeWhite | Sty::OldSpot)) => vec3(0.68, 0.430, 0.390),
+            Some(Kind::Pig(Sty::LargeWhite | Sty::OldSpot)) => vec3(0.66, 0.430, 0.395),
             Some(Kind::Pig(Sty::Duroc)) => vec3(0.16, 0.070, 0.045),
             _ => vec3(0.009, 0.007, 0.0065),
         }
@@ -861,7 +861,7 @@ impl Skin {
             smooth(0.34, 0.20, q.y + edge) * 0.5,
         );
         let spots = noise(q * 4.3 + 2.0, self.seed + 6) + 0.4 * noise(q * 11.0, self.seed + 7);
-        let mut hair = 0.026;
+        let mut hair = 0.022;
         let dark = match breed {
             Sty::LargeWhite => 0.0,
             Sty::OldSpot => smooth(0.60, 0.64, spots + edge),
@@ -890,6 +890,11 @@ impl Skin {
             hair = 0.024;
         }
         blend(&mut c, black * (1.0 + 2.0 * p.mottle), dark);
+        // Dry earth and old skin, in soft patches on the flanks.
+        let dust = smooth(0.05, 0.75, noise(q * 4.5 + 9.0, self.seed + 8))
+            * smooth(0.86, 0.60, q.y)
+            * f32::from(u8::from(!face));
+        blend(&mut c, vec3(0.560, 0.390, 0.265), 0.45 * dust * (1.0 - dark));
         // It lies in the mud.
         let mud = smooth(0.30, 0.02, q.y + 0.06 * p.w) * 0.55
             + 0.25 * smooth(0.35, 0.7, noise(q * 6.0, self.seed + 14)) * smooth(0.62, 0.35, q.y);
@@ -910,9 +915,9 @@ impl Skin {
             );
             hair *= 1.0 - 0.6 * smooth(1.4, 0.7, eye);
             // Folds over the brow, with dust in them.
-            let (up, back) = (m.y - 140.0, m.z + 180.0);
-            let brow = smooth(1.0, 0.45, vec3(0.0, up / 16.0, back / 24.0).length())
-                * smooth(34.0, 48.0, m.x.abs());
+            let (up, back) = (m.y - 152.0, m.z + 188.0);
+            let brow = smooth(1.0, 0.45, vec3(0.0, up / 15.0, back / 22.0).length())
+                * smooth(30.0, 42.0, m.x.abs());
             let fold = smooth(0.1, 0.9, ((up + 0.35 * back) * 0.85 + 2.0 * p.w).sin());
             blend(
                 &mut c,

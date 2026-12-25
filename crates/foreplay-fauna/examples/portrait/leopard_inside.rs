@@ -15,8 +15,9 @@ use crate::garibaldi_inside::{Fillet, comb, fillet};
 use crate::hummingbird_inside::{BONE, Clay, DEEP, RED, SOFT};
 use crate::trace::Tri;
 use crate::{bent, corner, sheet, smooth};
-use bevy_math::{Vec3, vec3};
-use foreplay_fauna::garibaldi::along;
+use bevy_math::{Vec3, vec2, vec3};
+use foreplay_fauna::garibaldi::{along, noise};
+use foreplay_fauna::hammerhead::Hammer;
 use foreplay_fauna::leopard::{BALL, Blade, LOOK, fins, flank};
 use foreplay_fauna::shark::Shark;
 use std::f32::consts::{PI, TAU};
@@ -76,7 +77,12 @@ impl Kin {
                 let lobe = along(plan.lobe(), far) * 1000.0 - 14.0;
                 let mid = 0.5 * (top + low);
                 let up = (lobe - mid) * smooth(plan.end() - 0.075, plan.end() + 0.005, far);
-                [top + up, low + up, at(0.5).z.max(3.0)]
+                let wide = match plan.hammer {
+                    // Its skull and throat lie between the wings.
+                    Some(_) if x < 0.13 => along(plan.wide, x) * 1000.0,
+                    _ => at(0.5).z,
+                };
+                [top + up, low + up, wide.max(3.0)]
             })
             .collect();
         Self {
@@ -194,6 +200,9 @@ pub fn build(tris: &mut Vec<Tri>, kin: &Kin, deep: bool) {
         head(&mut c, kin, s, open);
         if let Some(plan) = kin.plan {
             jaws(&mut c.clay, kin, plan, s, open);
+            if let Some(h) = plan.hammer {
+                hammer(&mut c.clay, kin, plan, h, s);
+            }
         }
         if !open {
             let front =
@@ -292,6 +301,126 @@ fn jaws(c: &mut Clay, kin: &Kin, plan: &Shark, s: f32, open: bool) {
                 q(x + 0.006 * (1.0 - t), 0.30 - 0.03 * t, 0.007),
             ],
             m.tall * 640.0,
+        );
+    }
+}
+
+/// The skull of a hammerhead, drawn out to its eyes: a flat plate along the
+/// front edge to the cup of the nose, a bar behind it round the eye, and
+/// between them the nerves that smell and see and the canals that feel.
+fn hammer(c: &mut Clay, kin: &Kin, plan: &Shark, h: &Hammer, s: f32) {
+    // `k` from the front edge 0 to the rear edge 1, `z` out, `up` in shares of
+    // half its thickness.
+    let q = |k: f32, z: f32, up: f32| {
+        let lead = along(h.lead, z);
+        let rear = along(h.rear, z).min(0.072);
+        let y = along(h.high, z) + along(h.thick, z) * up;
+        (kin.swim)(vec3(lead + (rear - lead) * k, y, z * s)) * 1000.0
+    };
+    let nose = h.nose - 0.004;
+    let plate = |u: f32, v: f32| {
+        let z = 0.004 + (nose - 0.004) * u;
+        let a = v * TAU;
+        let ragged = 0.03 * noise(vec2(z * 160.0, 2.0));
+        let wide = 0.155 - 0.05 * (u * PI).sin() + ragged;
+        q(0.27 + wide * a.cos(), z, 0.10 + 0.46 * a.sin()) * 0.001
+    };
+    sheet(c.tris, BONE, 160, 60, |u, v| {
+        let n = bent(plate, u.clamp(0.004, 0.996), v);
+        let mid = q(0.27, 0.004 + (nose - 0.004) * u, 0.10) * 0.001;
+        let n = if n.dot(plate(u, v) - mid) < 0.0 {
+            -n
+        } else {
+            n
+        };
+        corner(plate(u, v), n, PEARL)
+    });
+    let bar: Vec<Vec3> = (0..=20)
+        .map(|i| {
+            let t = i as f32 / 20.0;
+            let round = smooth(0.74, 1.0, t);
+            q(
+                0.80 - 0.10 * (t * PI).sin() - 0.10 * round,
+                0.016 + 0.096 * t.powf(0.94),
+                0.10,
+            )
+        })
+        .collect();
+    c.rod(BONE, PEARL, &bar, |t| {
+        3.9 - 1.0 * t + 0.8 * smooth(0.85, 1.0, t)
+    });
+    for (z, thick) in [(0.030f32, 2.2f32), (0.060, 1.9), (nose - 0.003, 2.4)] {
+        c.rod(
+            BONE,
+            PEARL * 0.96,
+            &[q(0.40, z, 0.10), q(0.58, z + 0.002, 0.22), q(0.72, z, 0.10)],
+            |_| thick,
+        );
+    }
+    // The cup of the nose, with its leaves.
+    let cup = q(0.26, h.nose, -0.10);
+    c.egg(
+        BONE,
+        PEARL,
+        cup,
+        [Vec3::X * 7.5, Vec3::Y * 5.6, Vec3::Z * 8.5],
+        0.05,
+    );
+    // Smell and sight run home side by side.
+    for (k, up, colour, thick, end) in [
+        (0.47f32, 0.30f32, NERVE, 1.7f32, h.nose - 0.004),
+        (0.60, 0.34, NERVE * 0.94, 1.5, 0.114),
+        (0.54, -0.20, ARTERY, 1.0, 0.112),
+        (0.66, -0.16, VEIN, 1.1, 0.112),
+    ] {
+        let line: Vec<Vec3> = (0..=16)
+            .map(|i| {
+                let t = i as f32 / 16.0;
+                let sway = 0.02 * (t * 9.0 + k * 20.0).sin();
+                q(k + sway, 0.012 + (end - 0.012) * t, up)
+            })
+            .collect();
+        c.rod(SOFT, colour, &line, |_| thick);
+    }
+    // Straps from the eye to the skull behind it, which turn the eye.
+    let eye = plan.eyes()[0];
+    for i in 0..6 {
+        let a = i as f32 / 6.0 * TAU;
+        let rim = eye + vec3(a.cos(), a.sin(), -0.55) * plan.ball * 0.80;
+        let rim = (kin.swim)(rim * vec3(1.0, 1.0, s)) * 1000.0;
+        c.meat(
+            RED * 1.3,
+            &[
+                q(0.62, 0.103, 0.10),
+                rim.lerp(q(0.55, 0.108, 0.1), 0.4),
+                rim,
+            ],
+            1.7,
+        );
+    }
+    // Thin muscle over and under the rear half, spread like a fan.
+    for face in [1.0f32, -1.0] {
+        for i in 0..15 {
+            let t = i as f32 / 14.0;
+            let z = 0.030 + 0.080 * t;
+            let from = q(0.60 + 0.02 * face, 0.55 * z + 0.004, face * 0.62);
+            let mid = q(0.72, 0.80 * z + 0.002, face * 0.74);
+            let tint = if i % 3 == 1 { DEEP * 1.5 } else { RED * 1.3 };
+            c.meat(tint, &[from, mid, q(0.93, z, face * 0.42)], 2.1);
+        }
+    }
+    // Canals of clear jelly that feel the heartbeat of a ray under the sand.
+    for i in 0..46 {
+        let t = (i as f32 + 0.5) / 46.0;
+        let luck = noise(vec2(i as f32 * 3.7, 5.0));
+        let z = 0.010 + 0.098 * t;
+        let from = q(0.50, 0.86 * z, -0.45);
+        let to = q(0.17 + 0.10 * luck.abs(), z + 0.003 * luck, -0.60);
+        c.rod(
+            SOFT,
+            vec3(0.62, 0.66, 0.62),
+            &[from, from.lerp(to, 0.5), to],
+            |t| 0.75 - 0.3 * t,
         );
     }
 }
@@ -492,7 +621,9 @@ fn head(c: &mut Cut, kin: &Kin, s: f32, open: bool) {
         &[at(44.0, 4.0, 0.0), at(24.0, 2.0, 0.0), at(8.0, 3.0, 0.0)],
         |t| 2.6 - t,
     );
-    c.egg(BONE, PEARL, at(30.0, -2.0, 18.0), axes(9.0, 6.5, 8.0), 0.05);
+    if kin.plan.is_none_or(|p| p.hammer.is_none()) {
+        c.egg(BONE, PEARL, at(30.0, -2.0, 18.0), axes(9.0, 6.5, 8.0), 0.05);
+    }
     if kin.plan.is_none() {
         // Jaws hang free under the skull, on the bar behind them.
         c.rod(
@@ -548,8 +679,9 @@ fn head(c: &mut Cut, kin: &Kin, s: f32, open: bool) {
             }
         }
     }
-    // Eye muscles and its nerve.
-    for k in 0..4 {
+    // Eye muscles and its nerve; a hammerhead has them in its wings.
+    let plain = kin.plan.is_none_or(|p| p.hammer.is_none());
+    for k in 0..if plain { 4 } else { 0 } {
         let a = k as f32 / 4.0 * TAU + 0.6;
         let r = BALL * 1000.0 * 0.75;
         c.meat(
@@ -562,16 +694,18 @@ fn head(c: &mut Cut, kin: &Kin, s: f32, open: bool) {
             2.4,
         );
     }
-    c.rod(
-        SOFT,
-        NERVE,
-        &[
-            at(62.0, 9.0, 34.0),
-            at(72.0, 12.0, 20.0),
-            at(80.0, 17.0, 6.0),
-        ],
-        |_| 1.6,
-    );
+    if plain {
+        c.rod(
+            SOFT,
+            NERVE,
+            &[
+                at(62.0, 9.0, 34.0),
+                at(72.0, 12.0, 20.0),
+                at(80.0, 17.0, 6.0),
+            ],
+            |_| 1.6,
+        );
+    }
     if kin.plan.is_none() {
         // Shutters of the jaw.
         for k in 0..7 {

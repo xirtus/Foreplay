@@ -62,12 +62,12 @@ impl Bow {
         self.way[x as usize].lerp(self.way[x as usize + 1], x.fract())
     }
     /// Out of the nape at `t`.
-    fn back(&self, t: f32) -> Vec3 {
+    pub fn back(&self, t: f32) -> Vec3 {
         let run = self.at(t + 0.01) - self.at(t - 0.01);
         Vec3::X.cross(run).normalize_or(Vec3::Y)
     }
     /// A line beside it: `up` towards the nape, `x` to its left.
-    fn beside(&self, [from, to]: [f32; 2], up: f32, x: f32, n: usize) -> Vec<Vec3> {
+    pub fn beside(&self, [from, to]: [f32; 2], up: f32, x: f32, n: usize) -> Vec<Vec3> {
         (0..=n)
             .map(|i| {
                 let t = from + (to - from) * i as f32 / n as f32;

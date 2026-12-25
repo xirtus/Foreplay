@@ -16,6 +16,7 @@ use crate::scene::Scene;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use bevy_math::{Mat3, Mat4, Vec2, Vec3};
+use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
 pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -624,6 +625,9 @@ pub struct Renderer {
     /// The copy the next [`Self::render_play`] ends with, and the submission it went in.
     play_copy: Option<PlayCopy>,
     play_index: Option<wgpu::SubmissionIndex>,
+    /// Threads that choose what is in view, alive between frames: starting one per core in every
+    /// frame costs more than the work. `FP_CULL_THREADS` sets how many (1 = on the caller's thread).
+    cull_pool: Option<rayon::ThreadPool>,
     /// `FP_NUDGE=1`: an empty submission follows each frame, to see whether a driver starts
     /// the last submission only when another one comes.
     nudge: bool,
@@ -1244,7 +1248,7 @@ impl Renderer {
         let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
         let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_object_solid = mk_with(&[("CUTOUT", 0.0)], "object solid", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        // `FP_CUTOUT_Z=1`: leaves and grass first draw their depth, then only what is seen is shaded
+        // leaves and grass first draw their depth, then only what is seen is shaded
         let seen_only = wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Equal), ..depth_rev(false) };
         let p_cutout_z = {
             let buffers = [Some(vlayout()), Some(ilayout())];
@@ -1496,6 +1500,7 @@ impl Renderer {
             readback_early: false,
             play_copy: None,
             play_index: None,
+            cull_pool: cull_pool(),
             nudge: std::env::var("FP_NUDGE").is_ok_and(|v| v != "0"),
             last_gpu_times: None,
             last_tris: [0; 3],
@@ -1912,10 +1917,14 @@ impl Renderer {
         let ready = if self.pipelined_readback {
             // hand back the previous frame while this one renders (one frame of delay)
             match self.pending_read.replace(started) {
-                Some(prev) => prev,
-                None => self.pending_read.take().expect("just stored"),
+                Some(prev) if (prev.w, prev.h) == (width, height) => prev,
+                // The first frame at this size has none before it: read it a second time and
+                // leave its own copy pending. Taking that one instead would leave nothing for the
+                // next frame either, and every frame would wait for itself.
+                _ => self.readback_start(&out, width, height),
             }
         } else {
+            self.pending_read = None;
             started
         };
         let behind = self.pipelined_readback as u32;
@@ -2422,8 +2431,7 @@ impl Renderer {
         let sky_t = sky_t.elapsed();
         let hidden: [std::sync::atomic::AtomicUsize; 4] = Default::default();
         // Cull every set's instances on all cores: work items are chunks of
-        // instances, results are joined back per set in order. `FP_CULL_THREADS`
-        // sets the thread count (1 = on this thread).
+        // instances, results come back in order.
         const CHUNK: usize = 2048;
         let items: Vec<(usize, usize, usize)> = this
             .sets
@@ -2478,39 +2486,10 @@ impl Renderer {
             }
             [vis, shadow, near]
         };
-        let threads = std::env::var("FP_CULL_THREADS")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
-            .clamp(1, 16)
-            .min(items.len().max(1));
-        let mut culled: Vec<[Vec<InstanceRaw>; 3]> = Vec::with_capacity(items.len());
-        if threads <= 1 {
-            culled.extend(items.iter().map(cull_item));
-        } else {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let parts: Vec<Vec<(usize, [Vec<InstanceRaw>; 3])>> = std::thread::scope(|sc| {
-                let hs: Vec<_> = (0..threads)
-                    .map(|_| {
-                        sc.spawn(|| {
-                            let mut out = Vec::new();
-                            loop {
-                                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                let Some(it) = items.get(n) else { break };
-                                out.push((n, cull_item(it)));
-                            }
-                            out
-                        })
-                    })
-                    .collect();
-                hs.into_iter().map(|h| h.join().expect("cull thread")).collect()
-            });
-            let mut slots: Vec<Option<[Vec<InstanceRaw>; 3]>> = (0..items.len()).map(|_| None).collect();
-            for (n, r) in parts.into_iter().flatten() {
-                slots[n] = Some(r);
-            }
-            culled.extend(slots.into_iter().map(|r| r.expect("culled chunk")));
-        }
+        let culled: Vec<[Vec<InstanceRaw>; 3]> = match &this.cull_pool {
+            Some(pool) => pool.install(|| items.par_iter().map(cull_item).collect()),
+            None => items.iter().map(cull_item).collect(),
+        };
         let hidden = hidden.map(std::sync::atomic::AtomicUsize::into_inner);
         let mut culled = culled.into_iter().zip(items.iter()).peekable();
         for (k, _s) in this.sets.iter().enumerate() {
@@ -2753,8 +2732,9 @@ impl Renderer {
         // where they still show. `FP_SHADE_HIDDEN=1` keeps the old way, to compare: ground and
         // sky first, and every shader with its `discard`.
         let shade_hidden = std::env::var("FP_SHADE_HIDDEN").is_ok_and(|v| v != "0");
-        // leaves and grass: depth first, then shade only what is seen of them
-        let cutout_z = std::env::var("FP_CUTOUT_Z").is_ok_and(|v| v != "0");
+        // leaves and grass: depth first, then shade only what is seen of them (RTX 3070: 19 ms -> 2 ms);
+        // `FP_CUTOUT_Z=0` shades every layer, to compare
+        let cutout_z = std::env::var("FP_CUTOUT_Z").map_or(true, |v| v != "0");
         let terrain = |rp: &mut wgpu::RenderPass| {
             rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -3094,6 +3074,11 @@ impl Renderer {
         rp.set_vertex_buffer(0, self.terrain.vb.slice(..));
         rp.set_index_buffer(self.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
         rp.draw_indexed(0..self.terrain.count, 0, 0..1);
+    }
+
+    /// A frame is under way whose picture the next frame hands back (`pipelined_readback`).
+    pub fn reads_ahead(&self) -> bool {
+        self.pending_read.is_some()
     }
 
     fn readback(&mut self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {
@@ -3445,4 +3430,17 @@ fn tex_mips(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
         out.push(next);
     }
     out
+}
+
+/// See `Renderer::cull_pool`.
+fn cull_pool() -> Option<rayon::ThreadPool> {
+    let threads = std::env::var("FP_CULL_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(8))
+        .clamp(1, 16);
+    if threads < 2 {
+        return None;
+    }
+    rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|k| format!("cull-{k}")).build().ok()
 }

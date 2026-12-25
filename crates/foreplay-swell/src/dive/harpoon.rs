@@ -272,11 +272,12 @@ impl Harpoon {
     }
 
     /// Spear and line, when they are out of the gun.
-    pub fn draw(&self, out: &mut Shape, spear: &Shape) {
+    /// `off` is how far from where it was stepped its fish is drawn.
+    pub fn draw(&self, out: &mut Shape, spear: &Shape, off: Vec3) {
         if matches!(self.spear, Spear::Home(_)) {
             return;
         }
-        out.add(spear, self.at, facing(self.way));
+        out.add(spear, self.at + off, facing(self.way));
         let points: Vec<Vec3> = self.line.iter().map(|p| p.0).collect();
         out.sweep(&curve(&points, 66), 5, kind::PLAIN, |_| Vec3::Y, |_| Vec2::splat(0.0032), |_, _| Vec3::new(0.50, 1.0, 0.03));
     }

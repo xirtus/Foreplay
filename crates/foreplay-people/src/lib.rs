@@ -76,6 +76,8 @@ pub mod loose;
 pub mod choices;
 pub mod closet;
 pub mod fitted;
+pub mod hanger;
+pub mod tailored;
 pub mod wardrobe;
 mod measured;
 pub mod motion;

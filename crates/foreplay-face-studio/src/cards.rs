@@ -17,7 +17,7 @@ use foreplay_persona::person_looks::{LOOK_PRESETS, LookArea, hair_name, hair_sty
 pub const ROW: usize = 12;
 
 /// The sheets that come with the tool: kind, picture, names.
-const SHEETS: [(&str, &[u8], &str); 5] = [
+const SHEETS: [(&str, &[u8], &str); 8] = [
     (
         "person",
         include_bytes!("../assets/person.jpg"),
@@ -34,6 +34,11 @@ const SHEETS: [(&str, &[u8], &str); 5] = [
         include_str!("../assets/teeth.txt"),
     ),
     (
+        "make-up",
+        include_bytes!("../assets/make-up.jpg"),
+        include_str!("../assets/make-up.txt"),
+    ),
+    (
         "feeling",
         include_bytes!("../assets/feeling.jpg"),
         include_str!("../assets/feeling.txt"),
@@ -43,13 +48,24 @@ const SHEETS: [(&str, &[u8], &str); 5] = [
         include_bytes!("../assets/build.jpg"),
         include_str!("../assets/build.txt"),
     ),
+    (
+        "outfit",
+        include_bytes!("../assets/outfit.jpg"),
+        include_str!("../assets/outfit.txt"),
+    ),
+    (
+        "piece",
+        include_bytes!("../assets/piece.jpg"),
+        include_str!("../assets/piece.txt"),
+    ),
 ];
 
 /// Size of a cell of a sheet.
 #[must_use]
 pub fn cell(kind: &str) -> [usize; 2] {
     match kind {
-        "build" => [120, 240],
+        "build" | "outfit" => [120, 240],
+        "piece" => [150, 200],
         "teeth" => [180, 110],
         _ => [160, 200],
     }
@@ -72,11 +88,17 @@ pub fn shot(kind: &str) -> Look {
             muscles: Expression::BigSmile.muscles(),
             ..base
         },
+        // close enough to see the lids
+        "make-up" => Look {
+            zoom: 1.4,
+            aim: [0.0, -0.018],
+            ..base
+        },
         _ => base,
     }
 }
 
-/// What a picture of a face shows: everything but the builds.
+/// What a picture of a face shows: everything but builds and clothes.
 #[must_use]
 pub fn subject(kind: &str, name: &str) -> Option<(FaceDraft, FaceMuscles)> {
     let mut d = FaceDraft::default();
@@ -108,10 +130,17 @@ pub fn subject(kind: &str, name: &str) -> Option<(FaceDraft, FaceMuscles)> {
             }
             d.looks.hair = Some(style);
         }
-        "teeth" => LOOK_PRESETS
-            .iter()
-            .find(|p| p.area == LookArea::Teeth && p.name == name)?
-            .put_on(&mut d.looks),
+        "teeth" | "make-up" => {
+            let area = if kind == "teeth" {
+                LookArea::Teeth
+            } else {
+                LookArea::MakeUp
+            };
+            LOOK_PRESETS
+                .iter()
+                .find(|p| p.area == area && p.name == name)?
+                .put_on(&mut d.looks);
+        }
         "feeling" => {
             m = Expression::ALL
                 .into_iter()
