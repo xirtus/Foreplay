@@ -522,7 +522,12 @@ impl Croc {
         let jaw = low.max(smooth(0.055, 0.030, self.mouth(q).abs())) * smooth(1.02, 0.94, s);
         let many = if gator { 21.0 } else { 23.0 };
         let (gap, _) = cells(bent(q, 0.010, 14.0) * vec3(1.0, 1.0, 0.85) * many);
-        let on = if gator { 0.16 } else { 1.0 };
+        let on = if gator {
+            0.16
+        } else {
+            // Fainter over the round muscle of the jaw.
+            0.80 - 0.52 * smooth(0.70, 0.80, s)
+        };
         let crack = smooth(0.085, 0.0, gap) * on * (0.35 + 0.65 * jaw);
         let i = q * 62.0;
         let c = (i - 0.5).floor();
@@ -546,7 +551,7 @@ impl Croc {
         let v = q * vec3(1.0, 1.0, 0.5);
         let bone = smooth(0.0, 0.03, self.mouth(q)) * (1.0 - near);
         let mut up = -0.0024 * crack * (1.0 - near) + 0.0010 * dot * (1.0 - near);
-        up += bone * (0.0022 * noise(v * 95.0) - 0.0016 * smooth(0.12, 0.0, noise(v * 60.0).abs()));
+        up += bone * (0.0016 * noise(v * 95.0) - 0.0010 * smooth(0.25, 0.55, noise(q * 110.0)));
         // The throat and the skin round the eyes lie in small beads.
         let throat = smooth(0.84, 0.97, s);
         if throat > 0.0 {
@@ -608,7 +613,7 @@ impl Croc {
         // Inside the lips.
         c = c.lerp(
             vec3(0.30, 0.13, 0.095),
-            smooth(0.0045, 0.0015, lip.abs()) * 0.7 * smooth(0.86, 0.70, s),
+            smooth(0.0045, 0.0015, lip.abs()) * 0.32 * smooth(0.86, 0.70, s),
         );
         let e = self.from_eye(m);
         if e.length() < 0.09 {
@@ -676,7 +681,7 @@ impl Croc {
                 }
                 x -= d.max(0.0004) * 0.7;
             }
-            let thick = 0.17 * long + 0.0044;
+            let thick = 0.15 * long + 0.0036;
             let root = vec3(x - 0.30 * thick, y + from * 0.006, -s);
             let tip =
                 root + vec3(0.05 + 0.10 * own(1.0), -from, 0.10 + 0.25 * own(2.0)) * (long + 0.006);
