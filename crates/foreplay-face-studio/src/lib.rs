@@ -16,6 +16,7 @@ pub mod cards;
 pub mod chance;
 pub mod clothes;
 pub mod knobs;
+mod salon;
 mod shelf;
 mod stage;
 pub mod theme;
@@ -79,6 +80,7 @@ pub struct FaceStudioPanel {
     /// The person as they came, while the button is held.
     compare: bool,
     grab: Option<stage::Grab>,
+    salon: salon::Salon,
     worker: Option<StudioWorker>,
     asked: Option<(FaceDraft, Look)>,
     changed: Instant,
@@ -87,6 +89,8 @@ pub struct FaceStudioPanel {
     /// Size of a picture on the move, against the finished one.
     draft_size: f32,
     picture: Option<Picture>,
+    /// The finished picture that was asked for last has come.
+    arrived: bool,
     texture: Option<egui::TextureHandle>,
     body_worker: Option<BodyWorker>,
     body_asked: Option<(PersonDraft, BodyLook)>,
@@ -139,12 +143,14 @@ impl Default for FaceStudioPanel {
             show_points: true,
             compare: false,
             grab: None,
+            salon: salon::Salon::default(),
             worker: None,
             asked: None,
             changed: now,
             answered: now,
             draft_size: 0.5,
             picture: None,
+            arrived: false,
             texture: None,
             body_worker: None,
             body_asked: None,
@@ -183,6 +189,7 @@ impl FaceStudioPanel {
         }
         let p = self.picture.as_ref()?;
         (p.fine
+            && self.arrived
             && self
                 .asked
                 .as_ref()

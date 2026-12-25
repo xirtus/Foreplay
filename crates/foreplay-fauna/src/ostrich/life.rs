@@ -416,7 +416,7 @@ impl Strider {
             let soft = 0.040 * whole;
             let give = soft * (1.0 + ((to.length() - 0.950 * whole) / soft).exp()).ln();
             let knee_at = knee_at + to.normalize_or(Vec3::NEG_Y) * give;
-            let back = round * vec3(0.10 * s, 0.0, -1.0);
+            let back = (round, vec3(0.10 * s, 0.0, -1.0));
             let [drum, shank] = leg(bones, knee_at, ankle_at, back);
             all[k + 1] = drum;
             all[k + 2] = shank;

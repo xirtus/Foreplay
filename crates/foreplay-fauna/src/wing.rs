@@ -659,7 +659,8 @@ impl Flight {
         self.speed = way.length();
         if way.with_y(0.0).length() > 0.05 {
             let miss = (way.x.atan2(way.z) - self.yaw + PI).rem_euclid(TAU) - PI;
-            let turn = miss * soft(12.0);
+            // one that falls nearly straight down does not flip round when its way does
+            let turn = (miss * soft(12.0)).clamp(-4.0 * dt, 4.0 * dt);
             self.yaw += turn;
             let lean = (self.speed * turn / dt.max(1e-4) / 9.81).atan();
             self.bank += (lean.clamp(-0.9, 0.9) * (1.0 - settle) - self.bank) * soft(5.0);
@@ -693,7 +694,7 @@ impl Flight {
             );
         };
         // Its head stays level, and looks over the ground on the inside.
-        let look = 0.35 * sway(0.43, 1.0) + 0.25 * self.bank.signum();
+        let look = 0.35 * sway(0.43, 1.0) + 0.25 * (4.0 * self.bank).tanh();
         hang(
             usize::from(SKULL),
             0,

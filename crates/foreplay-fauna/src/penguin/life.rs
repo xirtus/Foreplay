@@ -685,7 +685,7 @@ impl Penguin {
                 [hip_, hock, sole],
                 hip_at,
                 sole_at,
-                trunk * Vec3::NEG_Z,
+                (trunk, Vec3::NEG_Z),
             ));
             let steps = Quat::from_rotation_x(0.55 * fold * go);
             let foot = steps.slerp(base * Quat::from_rotation_x(row.pitch), lifted);
