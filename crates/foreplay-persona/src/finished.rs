@@ -6,8 +6,9 @@
 //! cheeks and moles, eyes that look, lashes, brows and strands of hair.
 
 use crate::face_detail::iris_colour;
-use crate::face_space::{EyeGlobe, FaceParams, vertex_normals};
-use crate::people_bridge::{face_rig, people_face, people_hair};
+use crate::face_space::{EyeGlobe, FaceParams, HairStrand, vertex_normals};
+use crate::makeup::Makeup;
+use crate::people_bridge::{PeopleFace, face_rig, people_face, people_hair};
 use crate::scalp_hair::brow_colour;
 use crate::skin_near::skin_near;
 use bevy_math::{Quat, Vec3};
@@ -184,14 +185,16 @@ impl Finished {
         let eye_points = front.positions.len();
         follow(&front, Vec3::ZERO);
         let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
-        for l in &face.hairs[..face.lash_count] {
-            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, Vec3::new(0.012, 0.009, 0.007), centre);
-            follow(&front, l.points[0]);
-        }
         let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
         let normals = vertex_normals(&pos, person.triangles());
-        for l in face_rig().ok()?.brows(&pos, &normals, looks, &face.eyes) {
-            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, brow_colour(looks.hair_colour), centre);
+        let paint = looks.makeup.for_face(looks);
+        for (l, c) in lashes(&paint, &face, &normals, looks.seed)? {
+            ribbon(&mut front, &l.points, l.root_width * LASH, l.tip_width, c, centre);
+            follow(&front, l.points[0]);
+        }
+        let brow = paint.brow_paint(brow_colour(looks.hair_colour));
+        for l in face_rig().ok()?.brows(&pos, &normals, &paint.brow_params(looks), &face.eyes) {
+            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, brow, centre);
             follow(&front, l.points[0]);
         }
         roots.drain(..eye_points);
@@ -205,6 +208,57 @@ impl Finished {
         fall.starts.push(hair.positions.len() as u32);
         Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair, fall })
     }
+
+    /// `makeup` as a layer of its own, to lay over a bare face that many share:
+    /// the skin it colours, to be drawn a little off the face, and the lashes.
+    /// Like [`Self::face`] it rides on the skull. `self` is the bare face of `person`
+    /// with the same `looks`.
+    #[must_use]
+    pub fn layer(&self, person: &Person, looks: &FaceParams, makeup: Makeup) -> Option<Layer> {
+        let skin = person.pose(&PoseSpec::rest()).ok()?;
+        let rest = person.mesh(&skin);
+        let looks = FaceParams { makeup, ..looks.clone() };
+        let (made_up, _) = skin_near(person, &looks, &rest)?;
+        let mut to = vec![u32::MAX; made_up.len()];
+        let mut on = Shape::default();
+        let changed = |i: u32| Vec3::from(made_up[i as usize]).distance(self.colours[i as usize].into()) > 0.002;
+        for t in self.triangles.chunks_exact(3).filter(|t| t.iter().any(|i| changed(*i))) {
+            for &i in t {
+                let k = i as usize;
+                if to[k] == u32::MAX {
+                    to[k] = on.positions.len() as u32;
+                    on.push(rest.positions[k].into(), rest.normals[k].into(), made_up[k].into());
+                }
+                on.triangles.push(to[k]);
+            }
+        }
+        let face = people_face(person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
+        let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
+        let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
+        let mut hairs = Shape::default();
+        for (l, c) in lashes(&looks.makeup.for_face(&looks), &face, &vertex_normals(&pos, person.triangles()), looks.seed)? {
+            ribbon(&mut hairs, &l.points, l.root_width * LASH, l.tip_width, c, centre);
+        }
+        Some(Layer { skin: on, lashes: hairs })
+    }
+}
+
+/// Makeup without the face under it: see [`Finished::layer`].
+#[derive(Clone, Debug, Default)]
+pub struct Layer {
+    pub skin: Shape,
+    pub lashes: Shape,
+}
+
+/// How much wider than they are lashes are drawn, for a screen's few pixels.
+const LASH: f32 = 2.3;
+
+/// The lashes of a face with what is on them, and false ones.
+fn lashes(paint: &Makeup, face: &PeopleFace, normals: &[Vec3], seed: u32) -> Option<Vec<(HairStrand, Vec3)>> {
+    let own = face.hairs[..face.lash_count].to_vec();
+    let mut all = paint.lashes(own, Vec3::new(0.012, 0.009, 0.007), seed);
+    all.extend(paint.false_lashes(face_rig().ok()?, normals, &face.eyes, seed));
+    Some(all)
 }
 
 /// Pupil, iris, then the white, darker toward the corners and under the upper
@@ -253,6 +307,31 @@ fn ribbon(m: &mut Shape, points: &[Vec3], root: f32, tip: f32, colour: Vec3, cen
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::face_cast::{cast_member, cast_person};
+    use crate::makeup::Style;
+
+    /// Laid over a bare face, makeup covers what it colours and nothing else.
+    #[test]
+    fn a_layer_of_makeup_lies_on_the_face() {
+        let who = cast_member("Selene").unwrap();
+        let (person, looks) = (cast_person(who).unwrap(), who.params());
+        let bare = Finished::new(&person, &looks, 50).unwrap();
+        let top = person.rest_skin().iter().map(|p| p[1]).fold(0.0, f32::max);
+        let layer = |name: &str| bare.layer(&person, &looks, Style::named(name).unwrap().on(looks.melanin)).unwrap();
+        let (none, light, heavy) = (bare.layer(&person, &looks, Makeup::default()).unwrap(), layer("Barely there"), layer("Smoky"));
+        assert!(none.skin.triangles.is_empty());
+        assert!(!light.skin.triangles.is_empty() && !heavy.skin.triangles.is_empty());
+        for p in light.skin.positions.iter().chain(&heavy.skin.positions) {
+            assert!(p.y > top - 0.30 && p.z > -0.05, "makeup at {p}");
+        }
+        let dark = |l: &Layer| l.skin.colours.iter().map(|c| c.element_sum()).fold(f32::MAX, f32::min);
+        assert!(dark(&heavy) < 0.5 * dark(&light));
+        // Worn by one person alone it is the same without a layer.
+        let own = Finished::new(&person, &FaceParams { makeup: Style::named("Smoky").unwrap().on(looks.melanin), ..looks.clone() }, 50).unwrap();
+        assert_ne!(own.colours, bare.colours);
+        assert_eq!(own.triangles, bare.triangles);
+    }
+
 
     /// With the head bowed, long hair hangs down, no strand gets longer and
     /// none goes through the head.

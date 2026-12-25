@@ -90,6 +90,8 @@ pub struct SkinLook {
     pub wrinkles: Wrinkles,
     /// Aged skin ([`crate::aging`]).
     pub aged: crate::aging::AgedSkin,
+    /// The dark line that lash roots and their shadow draw along the lids, 0 .. 1.
+    pub lash_line: f32,
     /// Makeup on it, fitted with [`crate::makeup::Makeup::for_face`].
     pub makeup: crate::makeup::Makeup,
 }
@@ -726,6 +728,7 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     // Pores and fine furrows read slightly darker.
     c *= 1.0 - skin_cavity(p, r, look);
     c *= 1.0 + fbm(p * 6.0, 2, look.seed ^ 0x78) * 0.035;
+    c *= crate::makeup::lash_line(p, look.lash_line);
     look.makeup.colour(p, r, look, c)
 }
 

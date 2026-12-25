@@ -661,6 +661,7 @@ impl Scene {
                 frown: self.params.frown,
                 squint: self.params.squint,
             },
+            lash_line: if self.params.natural_lashes { 1.0 } else { 0.0 },
             makeup: self.params.makeup.for_face(&self.params),
             aged: self.params.aging.as_ref().map(|a| a.for_face(&self.params).skin()).unwrap_or_default(),
         }
@@ -751,9 +752,8 @@ impl Scene {
         let paint = self.params.makeup.for_face(&self.params);
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         if self.params.natural_lashes {
-            for l in r.natural_lashes(&self.nrm, &eyes, self.params.sex_spectrum, self.params.seed) {
-                strands.push(paint.lash(l, Vec3::new(0.032, 0.018, 0.012)));
-            }
+            let grown = r.natural_lashes(&self.nrm, &eyes, self.params.sex_spectrum, self.params.seed);
+            strands.extend(paint.lashes(grown, Vec3::new(0.032, 0.018, 0.012), self.params.seed));
             strands.extend(paint.false_lashes(r, &self.nrm, &eyes, self.params.seed));
         }
         for l in r.lashes(&self.pos, &self.nrm, &eyes, self.params.seed) {

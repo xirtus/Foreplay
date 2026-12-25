@@ -1243,9 +1243,10 @@ impl FaceRig {
         out
     }
 
-    /// Lashes as they grow: small clusters whose tips lean together, leaving
-    /// the lid forward and curling up at the ends, sparse and short toward the
-    /// inner corner.
+    /// Lashes as they grow: fine, each its own length and bend, longest and
+    /// densest past the middle of the lid, leaving it forward and curling up at
+    /// the ends. They come in order along each lid, so that mascara can join
+    /// neighbours ([`crate::makeup::Makeup::lashes`]).
     #[must_use]
     pub fn natural_lashes(
         &self,
@@ -1257,54 +1258,51 @@ impl FaceRig {
         let mut out = Vec::new();
         for (k, eye) in eyes.iter().enumerate() {
             for upper in [true, false] {
-                let (margin, ids, clusters, len) = if upper {
-                    (&eye.upper_margin, &self.eyes[k].upper, 44_u32, 0.0092)
+                let (margin, ids, count, len) = if upper {
+                    (&eye.upper_margin, &self.eyes[k].upper, 125_u32, 0.0098)
                 } else {
-                    (&eye.lower_margin, &self.eyes[k].lower, 34, 0.0052)
+                    (&eye.lower_margin, &self.eyes[k].lower, 62, 0.0056)
                 };
                 let len = len * (1.0 - 0.25 * sex.clamp(0.0, 1.0));
                 let cum = cumulative(margin);
                 let total = *cum.last().unwrap_or(&0.0);
                 let vert = if upper { Vec3::Y } else { -Vec3::Y };
                 let key = seed ^ (k as u32 * 131 + u32::from(upper) * 17);
-                for c in 0..clusters {
-                    let r = |s: u32| rand01(key ^ s, c);
-                    let mid = 0.17 + 0.81 * (c as f32 + 0.5 + 0.7 * (r(1) - 0.5)) / clusters as f32;
-                    let grown = 0.55 + 0.45 * smoothstep(0.17, 0.5, mid) - 0.2 * smoothstep(0.85, 1.0, mid);
-                    // Fans out from the middle of the lid.
-                    let lateral = Vec3::X * eye.side * ((mid - 0.42) * 1.1 + 0.55 * (r(2) - 0.5));
-                    let hairs = 1 + (r(3) * 3.5) as u32;
-                    for h in 0..hairs {
-                        let q = |s: u32| rand01(key ^ (s * 977), c * 8 + h);
-                        let off = (h as f32 + 0.5) / hairs as f32 - 0.5 + 0.2 * (q(4) - 0.5);
-                        let t = (mid + off * 0.03).clamp(0.0, 1.0);
-                        let (root, seg) = sample_polyline(margin, &cum, t * total);
-                        let nrm = (normals[ids[seg] as usize]
-                            + normals[ids[(seg + 1).min(ids.len() - 1)] as usize])
-                            .normalize_or(Vec3::Z);
-                        let away = (root - eye.centre).normalize_or(Vec3::Z);
-                        let l = len * grown * (0.7 + 0.4 * q(5));
-                        // Lean toward the cluster's middle.
-                        let lean = -Vec3::X * eye.side * off * 0.5;
-                        let droop = if upper { -0.12 } else { 0.4 };
-                        let mut d = (away * 0.8 + nrm * 0.25 + vert * droop + lateral * 0.35 + lean)
-                            .normalize_or(Vec3::Z);
-                        let curl = (vert + lateral * 0.25).normalize_or(vert)
-                            * if upper { 0.2 + 0.08 * q(6) } else { 0.13 };
-                        // They leave the skin side of the lid's edge, not the eyeball's.
-                        let mut p = root + vert * 0.0004 + away * 0.0001;
-                        let mut points = Vec::with_capacity(9);
-                        for s in 0..9 {
-                            points.push(p);
-                            p += d * (l / 8.0);
-                            d = (d + curl * (0.6 + 0.1 * s as f32)).normalize_or(d);
-                        }
-                        out.push(HairStrand {
-                            points,
-                            root_width: 0.00016,
-                            tip_width: 0.000015,
-                        });
+                for c in 0..count {
+                    let q = |s: u32| rand01(key ^ (s * 977), c);
+                    // Closer together toward the outer corner.
+                    let at = (c as f32 + 0.5 + 1.6 * (q(1) - 0.5)).max(0.0) / count as f32;
+                    let mid = (0.15 + 0.83 * at.min(1.0).powf(0.84)).clamp(0.0, 1.0);
+                    let grown = 0.42 + 0.58 * smoothstep(0.15, 0.72, mid) - 0.24 * smoothstep(0.86, 1.0, mid);
+                    // Always some that have only begun to grow.
+                    let own = if q(2) < 0.22 { 0.40 + 0.35 * q(5) } else { 0.74 + 0.32 * q(5) };
+                    let l = len * grown * own;
+                    let (root, seg) = sample_polyline(margin, &cum, mid * total);
+                    let nrm = (normals[ids[seg] as usize]
+                        + normals[ids[(seg + 1).min(ids.len() - 1)] as usize])
+                        .normalize_or(Vec3::Z);
+                    let away = (root - eye.centre).normalize_or(Vec3::Z);
+                    // They fan out from the middle of the lid, not quite in step.
+                    let wave = (c as f32 * 0.37 + 6.3 * rand01(key, 3)).sin() * 0.10;
+                    let lateral = Vec3::X * eye.side * ((mid - 0.42) * 1.25 + wave + 0.42 * (q(4) - 0.5));
+                    let droop = if upper { -0.28 + 0.26 * (q(7) - 0.5) } else { 0.42 + 0.3 * (q(7) - 0.5) };
+                    let mut d = (away * 0.8 + nrm * 0.25 + vert * droop + lateral * 0.42).normalize_or(Vec3::Z);
+                    let curl = (vert + lateral * 0.35).normalize_or(vert)
+                        * if upper { 0.13 + 0.12 * q(6) } else { 0.04 + 0.09 * q(6) };
+                    // They leave the skin side of the lid's edge, in two or three
+                    // rows, not the eyeball's.
+                    let mut p = root + vert * (0.0002 + 0.0007 * q(8)) + away * 0.0001;
+                    let mut points = Vec::with_capacity(9);
+                    for s in 0..9 {
+                        points.push(p);
+                        p += d * (l / 8.0);
+                        d = (d + curl * (0.35 + 0.2 * s as f32)).normalize_or(d);
                     }
+                    out.push(HairStrand {
+                        points,
+                        root_width: 0.000085 + 0.00003 * q(9),
+                        tip_width: 0.00001,
+                    });
                 }
             }
         }

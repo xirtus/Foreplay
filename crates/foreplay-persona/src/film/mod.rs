@@ -335,10 +335,15 @@ struct First {
     hair: Option<Vec3>,
     /// Whether skin came first, also when its oil mirrored the ray away.
     oil: bool,
+    /// It met an eyeball.
+    eye: bool,
     colour: Vec3,
     facing: Vec3,
     place: Vec3,
 }
+
+/// How many times the rays of other places an eye gets.
+const EYE_RAYS: u32 = 5;
 
 /// Light on its way: how it got here decides what may still be added.
 #[derive(Debug, Clone, Copy)]
@@ -634,7 +639,7 @@ impl World<'_> {
                     }
                     left *= (1.0 - f) / (1.0 - odds_shine);
                     if step == 0 {
-                        *first = First { before: Some(sum), hair: None, oil: true, colour, facing: nd, place: p };
+                        *first = First { before: Some(sum), hair: None, oil: true, eye: false, colour, facing: nd, place: p };
                     }
                     let Some((out, q, kept)) = self.wander(p, ng, colour, left, dice) else { return sum };
                     left *= kept;
@@ -670,6 +675,7 @@ impl World<'_> {
                     (r, way.odds) = (next, odds);
                 }
                 What::Eye(k) => {
+                    first.eye |= lens;
                     let e = &self.eyes[k as usize].0;
                     let n = (p - e.centre).normalize();
                     if way.depth <= 2 {
@@ -926,7 +932,7 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
         own.surface.cornea_roughness = 0.03;
         // Light under the lids is counted ray by ray, so the white of the eye
         // needs no help: it is a warm grey.
-        own.sclera.albedo.iter_mut().for_each(|a| *a *= Vec3::new(0.66, 0.61, 0.57));
+        own.sclera.albedo.iter_mut().for_each(|a| *a *= Vec3::new(0.66, 0.64, 0.62));
         // Real light shows how flat the fibres of the iris are drawn: more
         // contrast, and a warmer brown.
         let warm = if s.params.iris == IrisColour::Brown { Vec3::new(0.85, 0.52, 0.32) } else { Vec3::splat(0.55) };
@@ -958,7 +964,7 @@ fn world<'a>(s: &'a Scene, studio: &'a Studio, camera: Camera, middle: Vec3, cut
     for (h, c) in &s.strands {
         // Lashes are thicker than brow hairs.
         let lash = s.eyes.iter().any(|e| (h.points[0] - e.centre).length() < 1.35 * e.radius);
-        let (k, c) = if lash { (1.5, *c * 0.15) } else { (0.7, *c) };
+        let (k, c) = if lash { (1.1, *c * 0.3) } else { (0.7, *c) };
         grow(&mut hairs, &h.points, h.root_width * k, h.tip_width * k, &|_| c);
     }
     let short = hairs.len();
@@ -1028,7 +1034,11 @@ impl World<'_> {
                         return dot;
                     }
                     let mut dice = Dice::new((y * w + x) as u64 + 1);
-                    for _ in 0..self.studio.samples {
+                    // The eyes are what one looks at, and their light comes in
+                    // through a slit: they get more rays.
+                    let (mut taken, mut goal) = (0, self.studio.samples);
+                    while taken < goal {
+                        taken += 1;
                         let mut tent = || dice.f() + dice.f() - 1.0;
                         let (jx, jy) = (0.5 + 0.8 * tent(), 0.5 + 0.8 * tent());
                         let d = Vec3::new((x as f32 + jx - 0.5 * w as f32) / s, (0.5 * h as f32 - y as f32 - jy) / s, -1.0);
@@ -1037,6 +1047,9 @@ impl World<'_> {
                         let ray = Ray { o: cam.eye + cam.basis * lens, d: (cam.basis * (d * focus - lens)).normalize() };
                         let mut first = First::default();
                         let c = self.light_and(ray, Way { depth: 0, odds: f32::INFINITY, from_eye: false }, &mut dice, &mut first);
+                        if first.eye {
+                            goal = self.studio.samples * EYE_RAYS;
+                        }
                         if !c.is_finite() {
                             continue;
                         }
@@ -1061,7 +1074,7 @@ impl World<'_> {
                             dot.plain += tame(c);
                         }
                     }
-                    dot
+                    dot.of(self.studio.samples as f32 / taken.max(1) as f32)
                 })
                 .collect()
         };

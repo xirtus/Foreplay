@@ -105,3 +105,41 @@ fn eris_and_this_name_the_same_looks() {
     use foreplay_eris::living::makeup::LOOKS;
     assert!(LOOKS.into_iter().eq(STYLES.iter().map(|s| s.name)), "{LOOKS:?}");
 }
+
+/// Lashes in order along a lid: straight, forward and up, a third of a
+/// millimetre apart.
+fn lid_of_lashes() -> Vec<HairStrand> {
+    (0..40)
+        .map(|k| {
+            let root = Vec3::new(0.02 + 0.0003 * k as f32, 1.62, 0.1);
+            let points = (0..9).map(|s| root + Vec3::new(0.0, 0.0006, 0.0008) * s as f32).collect();
+            HairStrand { points, root_width: 0.0001, tip_width: 0.00001 }
+        })
+        .collect()
+}
+
+#[test]
+fn mascara_joins_lashes_in_small_groups() {
+    let gaps = |m: Makeup| -> Vec<f32> {
+        let on = m.lashes(lid_of_lashes(), Vec3::splat(0.02), 7);
+        assert_eq!(on.len(), 40);
+        on.windows(2).map(|w| (w[0].0.points[8] - w[1].0.points[8]).length()).collect()
+    };
+    let bare = gaps(Makeup::default());
+    assert!(bare.iter().all(|g| (g - 0.0003).abs() < 1e-5));
+    let made_up = gaps(Style::named("Smoky").unwrap().on(0.3));
+    let joined = made_up.iter().filter(|g| **g < 0.0002).count();
+    // Mostly closer to a neighbour, yet never one single clump.
+    assert!((18..36).contains(&joined), "{joined} of 39 stick together");
+    assert!(made_up.iter().any(|g| *g > 0.0004));
+}
+
+#[test]
+fn the_line_of_the_lashes_stops_at_the_corner() {
+    let on = |x: f32, y: f32| lash_line(Vec3::new(x, y, 11.0), 1.0).x;
+    assert!(on(3.41, 162.74) < 0.6);
+    assert!(on(-3.41, 162.74) < 0.6);
+    assert_eq!(on(4.62, 162.0), 1.0);
+    assert_eq!(on(3.3, 162.95), 1.0);
+    assert_eq!(lash_line(Vec3::new(3.41, 162.74, 11.0), 0.0), Vec3::ONE);
+}
