@@ -71,7 +71,7 @@ MUS = [("Head", "#e39a86", "masseter, temporalis, buccinator, zygomaticus, levat
 assert sum(m.count(",") + 1 for _, _, m in MUS) + 1 == 44  # "long and lateral triceps" are two
 muscles = "".join(f'<div><b><i style="background:{c}"></i>{n}</b>{m[0].upper() + m[1:]}.</div>' for n, c, m in MUS)
 
-WOLF = [("01", "The first head, judged by eye."), ("05", "Rebuilt on the proportions of a real skull."), ("11", "The male: a wedge of a face, solved from photographs."), ("17", "The lid runs on past the eye."), ("18", "Refused. Too much changed at once."), ("20", "Built around a real skull. Accepted for now. Other light, same face.")]
+WOLF = [("01", "The first head, judged by eye."), ("05", "Rebuilt on the proportions of a real skull."), ("11", "The male: a wedge of a face, solved from photographs."), ("17", "The lid runs on past the eye."), ("18", "Refused. Too much changed at once."), ("20", "Built around a real skull. Accepted for now. Drawn in plainer light.")]
 wolves = "".join(f'<figure><img src="{pic(f"wolf-{n}.jpg")}" alt="Our wolf, version {int(n)}" width="560" height="605"><figcaption><b>{int(n)}</b>{t}</figcaption></figure>' for n, t in WOLF)
 
 CHECKS = [

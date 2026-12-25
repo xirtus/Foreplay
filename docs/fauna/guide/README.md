@@ -401,7 +401,7 @@ We have drawn the wolf's face twenty times. The whole story, with every version,
 - **11:** The male: a wedge of a face, solved from photographs.
 - **17:** The lid runs on past the eye.
 - **18:** Refused. Too much changed at once.
-- **20:** Built around a real skull. Accepted for now. Other light, same face.
+- **20:** Built around a real skull. Accepted for now. Drawn in plainer light.
 
 Our own renders of one wolf.
 
