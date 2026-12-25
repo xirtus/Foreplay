@@ -135,11 +135,34 @@ pub struct Scene {
     pub sky: [Vec3; 2],
     /// What stands still from picture to picture of a film, ready already.
     pub still: Option<std::sync::Arc<Scene>>,
+    /// Things that stand in many places, each made once.
+    pub stands: Vec<Stand>,
+    yard: Vec<Node>,
     /// Less light that comes round by way of mirrors: fewer white dots.
     pub calm: bool,
     /// Some of it is see-through; [`Scene::ready`] looks.
     glass: bool,
 }
+
+/// One more of something, `ready` already, that stands elsewhere.
+#[derive(Clone)]
+pub struct Stand {
+    pub of: std::sync::Arc<Scene>,
+    pub at: Vec3,
+    pub turn: Quat,
+    pub size: f32,
+}
+
+impl Stand {
+    /// A ray as it goes past the thing itself.
+    fn past(&self, o: Vec3, d: Vec3) -> (Vec3, Vec3) {
+        let back = self.turn.inverse();
+        (back * (o - self.at) / self.size, back * d)
+    }
+}
+
+/// Of no [`Stand`].
+const OWN: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -152,6 +175,8 @@ struct Node {
 
 struct Hit {
     t: f32,
+    /// The thing it belongs to, or [`OWN`].
+    stand: u32,
     tri: u32,
     u: f32,
     v: f32,
@@ -226,23 +251,86 @@ impl Scene {
         build(tris, nodes, &mut order, &mut done);
         self.glass = tris.iter().any(|t| matches!(t.stuff, Stuff::Clear { .. }));
         self.tris = done.into_iter().map(|i| tris[i as usize]).collect();
+        // Boxes round what stands about, as triangles that fill them.
+        let boxes: Vec<Tri> = self
+            .stands
+            .iter()
+            .map(|s| {
+                let Node { lo, hi, .. } = s.of.nodes[0];
+                let corner = |k: u32| s.at + s.turn * Vec3::new([lo.x, hi.x][(k & 1) as usize], [lo.y, hi.y][(k >> 1 & 1) as usize], [lo.z, hi.z][(k >> 2) as usize]) * s.size;
+                let (a, b) = (0..8).map(corner).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(p), b.max(p)));
+                Tri { at: [a, b, a], n: [Vec3::Y; 3], c: [Vec3::ZERO; 3], stuff: Stuff::Solid { rough: 1.0, coat: 0.0 } }
+            })
+            .collect();
+        if !boxes.is_empty() {
+            let mut order: Vec<(Vec3, u32)> = boxes.iter().enumerate().map(|(i, t)| ((t.at[0] + t.at[1]) / 2.0, i as u32)).collect();
+            let mut done = vec![];
+            self.yard.clear();
+            build(&boxes, &mut self.yard, &mut order, &mut done);
+            self.stands = done.into_iter().map(|i| self.stands[i as usize].clone()).collect();
+        }
     }
 
     /// Triangles of what stands still are counted on from the others.
-    fn tri(&self, i: u32) -> &Tri {
+    fn tri(&self, h: &Hit) -> Tri {
+        if h.stand != OWN {
+            let s = &self.stands[h.stand as usize];
+            let mut t = s.of.tris[h.tri as usize];
+            t.at = t.at.map(|p| s.at + s.turn * p * s.size);
+            t.n = t.n.map(|n| s.turn * n);
+            return t;
+        }
         let own = self.tris.len() as u32;
         match &self.still {
-            Some(s) if i >= own => &s.tris[(i - own) as usize],
-            _ => &self.tris[i as usize],
+            Some(s) if h.tri >= own => s.tris[(h.tri - own) as usize],
+            _ => self.tris[h.tri as usize],
         }
     }
 
     fn hit(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
-        let near = self.first(o, d, most);
-        let Some(still) = &self.still else { return near };
-        let far = near.as_ref().map_or(most, |h| h.t);
-        let own = self.tris.len() as u32;
-        still.first(o, d, far).map(|h| Hit { tri: h.tri + own, ..h }).or(near)
+        let mut near = self.first(o, d, most);
+        if let Some(still) = &self.still {
+            let far = near.as_ref().map_or(most, |h| h.t);
+            let own = self.tris.len() as u32;
+            near = still.first(o, d, far).map(|h| Hit { tri: h.tri + own, ..h }).or(near);
+        }
+        self.yard(o, d, |k, s| {
+            let far = near.as_ref().map_or(most, |h| h.t);
+            let (o, d) = s.past(o, d);
+            if let Some(h) = s.of.first(o, d, far / s.size) {
+                near = Some(Hit { t: h.t * s.size, stand: k, ..h });
+            }
+            false
+        });
+        near
+    }
+
+    /// Asks `of` about everything that a ray may meet, until it says yes.
+    fn yard(&self, o: Vec3, d: Vec3, mut of: impl FnMut(u32, &Stand) -> bool) -> bool {
+        if self.stands.is_empty() {
+            return false;
+        }
+        let inv = d.recip();
+        let mut stack = [0u32; 64];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let at = stack[top] as usize;
+            let node = &self.yard[at];
+            if !meets(node, o, inv, 1e6) {
+                continue;
+            }
+            if node.count == 0 {
+                stack[top] = node.from;
+                stack[top + 1] = at as u32 + 1;
+                top += 2;
+                continue;
+            }
+            if (node.from..node.from + node.count).any(|i| of(i, &self.stands[i as usize])) {
+                return true;
+            }
+        }
+        false
     }
 
     fn first(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
@@ -289,7 +377,7 @@ impl Scene {
                 let k = e2.dot(q) / det;
                 if k > 1e-5 && k < far {
                     far = k;
-                    best = Some(Hit { t: k, tri: i, u, v });
+                    best = Some(Hit { t: k, stand: OWN, tri: i, u, v });
                 }
             }
         }
@@ -333,6 +421,10 @@ impl Scene {
             }
         }
         self.still.as_ref().is_some_and(|s| s.blocks(o, d, most))
+            || self.yard(o, d, |_, s| {
+                let (o, d) = s.past(o, d);
+                s.of.blocks(o, d, most / s.size)
+            })
     }
 
     /// How far it is along `d`.
@@ -354,7 +446,7 @@ impl Scene {
             let Some(h) = self.hit(o, d, most) else {
                 return through;
             };
-            let t = self.tri(h.tri);
+            let t = self.tri(&h);
             if !matches!(t.stuff, Stuff::Clear { .. }) {
                 return Vec3::ZERO;
             }
@@ -450,7 +542,7 @@ impl Scene {
             let Some(h) = hit else {
                 return sum + left * self.sky(d);
             };
-            let t = self.tri(h.tri);
+            let t = self.tri(&h);
             let w = [1.0 - h.u - h.v, h.u, h.v];
             let mix = |x: &[Vec3; 3]| x[0] * w[0] + x[1] * w[1] + x[2] * w[2];
             let p = o + d * h.t;
@@ -607,7 +699,7 @@ impl Scene {
                 let q = Vec2::new(((i % w) as f32 + a) / w as f32 * 2.0 - 1.0, 1.0 - ((i / w) as f32 + b) / h as f32 * 2.0);
                 let d = (ahead + right * (q.x * k * w as f32 / h as f32) + up * (q.y * k)).normalize();
                 if let Some(h) = self.hit(cam.eye, d, 1e6) {
-                    let t = self.tri(h.tri);
+                    let t = self.tri(&h);
                     let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
                     let way = m(&t.n).normalize_or(Vec3::Y);
                     c += m(&t.c).clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 0.25;

@@ -32,7 +32,7 @@ mod photo;
 mod set;
 #[path = "common/wear.rs"]
 mod wear;
-use photo::{Camera, Haze, Scene, Stuff, noise};
+use photo::{Camera, Haze, Scene, Stand, Stuff, noise};
 use set::*;
 use wear::Clothes;
 
@@ -108,9 +108,12 @@ struct Run {
 impl Run {
     fn new(scene: &str, me: &Athlete) -> Self {
         if scene == "forest" || scene == "bowl" {
-            let m = mountain();
-            let line = m.best(num("LONG", 220.0), num("STEEP", 0.52));
+            let mut m = mountain();
+            let mut line = m.best(num("LONG", 220.0), num("STEEP", 0.52));
             assert!(line.len() > 10, "no line on this mountain");
+            let start = line[0];
+            m.shift(-start);
+            line.iter_mut().for_each(|p| *p -= start);
             let way = line[3] - line[0];
             let yaw = way.x.atan2(way.z);
             let middle = line[line.len() / 2];
@@ -174,6 +177,10 @@ struct Kit {
     middle: Vec3,
     /// For each point of the skin: 1 on a left hand, 2 on a right one.
     hands: Vec<bool>,
+    /// How far a glove stands off each point of the skin.
+    padded: Vec<f32>,
+    /// Points of the drawn skin that clothes cover.
+    under: Vec<bool>,
     /// How high a collar is on somebody who stands.
     collar: f32,
     ski: SkiLook,
@@ -196,13 +203,19 @@ impl Kit {
         // Hair is pressed down to a few millimetres.
         let pad = 0.006;
         let head = Head { side: 0.5 * (hi.x - lo.x) + pad, top: hi.y - mid.y + pad, front: hi.z - mid.z + 0.002, back: mid.z - lo.z + pad, eyes: [eyes.y - mid.y, eyes.z - mid.z] };
-        let hands = body.bones.iter().map(|b| {
+        let hands: Vec<bool> = body.bones.iter().map(|b| {
             let n = name(b[0]);
             n.starts_with("finger") || n.starts_with("metacarpal") || n.starts_with("carpal") || n.starts_with("hand")
-        });
+        }).collect();
+        // At rest the arms point sideways. A glove goes on over the wrist.
+        let wrist = body.rest_positions.iter().zip(&hands).filter(|(_, h)| **h).map(|(p, _)| p[0].abs()).fold(f32::INFINITY, f32::min);
+        let hands: Vec<bool> = body.rest_positions.iter().zip(&hands).map(|(p, h)| *h || p[0].abs() > wrist - 0.075).collect();
+        let padded = body.rest_positions.iter().map(|p| 0.0042 + 0.007 * ((wrist + 0.02 - p[0].abs()) / 0.03).clamp(0.0, 1.0)).collect();
+        let collar = eyes.y - 0.21;
+        let under = front[0].mesh.vertices.iter().map(|q| q.pos[1] < collar - 0.05 && q.pos[0].abs() < wrist - 0.05).collect();
         let [ground, one_, two] = look.paint.map(Vec3::from);
         let ski = SkiLook { length: skis.length, waist: skis.waist, sidecut: skis.sidecut, rocker: if skis.waist > 0.1 { 0.30 } else { 0.14 }, paint: [ground, one_, two] };
-        Self { look, head, middle: mid - joint, hands: hands.collect(), collar: eyes.y - 0.21, ski }
+        Self { look, head, middle: mid - joint, hands, padded, under, collar, ski }
     }
 
     /// Where the head's middle is, and its turn.
@@ -249,8 +262,20 @@ struct Who {
     one: GamePerson,
     me: Athlete,
     kit: Kit,
-    clothes: Option<Clothes>,
+    /// The clothes, and where they were put on: they are worked out around that place.
+    clothes: Option<(Clothes, Vec3)>,
     pose: PoseSpec,
+}
+
+/// The same pose elsewhere.
+fn moved(pose: &PoseSpec, by: Vec3) -> PoseSpec {
+    let mut p = pose.clone();
+    p.root_translation = (Vec3::from(p.root_translation) + by).to_array();
+    p
+}
+
+fn shifted(skin: &[[f32; 3]], by: Vec3) -> Vec<[f32; 3]> {
+    skin.iter().map(|p| (Vec3::from(*p) + by).to_array()).collect()
 }
 
 fn main() {
@@ -294,8 +319,11 @@ fn main() {
             let skin = who.one.person.pose(&who.pose).unwrap();
             let skin = booted(&skin, &boots(&run.rider.now, &who.me, size), size, 0.078 * size);
             match &mut who.clothes {
-                Some(c) => c.step(&skin, DT),
-                None => who.clothes = Some(Clothes::new(&who.one.person, &[("ski pants", Some(look.wear[1])), ("ski jacket", Some(look.wear[0]))], "", &who.pose, num(12, 0.02))),
+                Some((c, at)) => c.step(&shifted(&skin, -*at), DT),
+                None => {
+                    let at = Vec3::from(who.pose.root_translation);
+                    who.clothes = Some((Clothes::new(&who.one.person, &[("ski pants", Some(look.wear[1])), ("ski jacket", Some(look.wear[0]))], "", &moved(&who.pose, -at), num(12, 0.02)), at));
+                }
             }
         }
         if made < frames && i as f32 >= ((t + made as f32 * gap) / DT).round() {
@@ -346,12 +374,134 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
     s.painted(n, n, false, &grid, Stuff::Solid { rough: 0.95, coat: 0.25 });
 }
 
-/// The forest: spruces and firs of the forest crate with snow on what looks up, every one whole near the
-/// camera and with fewer, larger needles far away.
+/// The green ends of boughs, with needles all round and the snow that lies on them.
+#[derive(Default)]
+struct Shoots {
+    at: Vec<Vec3>,
+    n: Vec<Vec3>,
+    c: Vec<Vec3>,
+    tris: Vec<[u32; 3]>,
+}
+
+impl Shoots {
+    fn put(&mut self, p: Vec3, n: Vec3, c: Vec3) -> u32 {
+        self.at.push(p);
+        self.n.push(n);
+        self.c.push(c);
+        self.at.len() as u32 - 1
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add(&mut self, at: Vec3, along: Vec3, up: Vec3, long: f32, broad: f32, green: Vec3, load: f32, needles: usize) {
+        let side = along.cross(up).normalize_or(Vec3::X);
+        let up = side.cross(along);
+        let wide = long * broad * 0.5;
+        let frost = v(0.80, 0.84, 0.90);
+        for k in 0..needles {
+            let e = k as f32 + 0.5;
+            let u = e / needles as f32;
+            // By the golden angle, few of them straight down, all leaning to the tip.
+            let round = e * 2.399_963;
+            let out = side * round.cos() + up * (0.62 * round.sin() + 0.18);
+            let way = (out * 0.86 + along * 0.62).normalize();
+            let size = (1.0 - 0.55 * u * u) * wide * 0.92;
+            let from = at + along * (long * u * 0.94);
+            let thick = (0.0012 + 0.030 * long / needles as f32) * (1.0 + 0.3 * (k % 3) as f32);
+            let flat = way.cross(up).normalize_or(side) * thick;
+            let n = up.lerp(out, 0.5).normalize_or(up);
+            let c = green.lerp(frost, 0.03 + 0.35 * load * f32::from(k % 4 == 0));
+            let b = self.put(from - flat, n, c);
+            self.put(from + flat, n, c);
+            self.put(from + way * size, n, c * 1.25);
+            self.tris.push([b, b + 1, b + 2]);
+        }
+        if needles == 0 {
+            let b = self.put(at, up, green);
+            self.put(at + along * long * 0.45 + side * wide * 0.7, up, green);
+            self.put(at + along * long, up, green);
+            self.put(at + along * long * 0.45 - side * wide * 0.7, up, green);
+            self.tris.extend([[b, b + 1, b + 2], [b, b + 2, b + 3]]);
+        } else {
+            // Its wood.
+            let wood = v(0.10, 0.062, 0.040);
+            for w in [side, up] {
+                let b = self.put(at - w * 0.0022, up, wood);
+                self.put(at + w * 0.0022, up, wood);
+                self.put(at + along * long, up, wood);
+                self.tris.push([b, b + 1, b + 2]);
+            }
+        }
+        if load < 0.12 {
+            return;
+        }
+        // A pillow: a ring round a ridge.
+        let (r, high) = (wide * (0.45 + 0.75 * load), long * (0.05 + 0.24 * load));
+        let foot = at + along * (long * 0.48) + up * (0.05 * long);
+        let ring = if needles > 10 { 9 } else { 5 };
+        let first = self.at.len() as u32;
+        for k in 0..ring {
+            let a = k as f32 / ring as f32 * TAU;
+            let bump = 0.82 + 0.36 * noise((at + along * a.cos() + side * a.sin()) * 23.0);
+            let out = along * (a.cos() * long * 0.56) + side * (a.sin() * r);
+            self.put(foot + out * bump, (out.normalize_or(up) + Vec3::Y * 0.35).normalize(), frost);
+        }
+        for k in 0..ring {
+            let a = k as f32 / ring as f32 * TAU;
+            let out = along * (a.cos() * long * 0.36) + side * (a.sin() * r * 0.62);
+            self.put(foot + out + Vec3::Y * (high * 0.78), (out.normalize_or(up) * 0.5 + Vec3::Y).normalize(), frost);
+        }
+        let top = self.put(foot + Vec3::Y * high, Vec3::Y, frost);
+        for k in 0..ring as u32 {
+            let l = (k + 1) % ring as u32;
+            let (a, b, c, d) = (first + k, first + l, first + ring as u32 + k, first + ring as u32 + l);
+            self.tris.extend([[a, b, d], [a, d, c], [c, d, top]]);
+        }
+    }
+}
+
+/// One tree of the forest crate with a winter's snow on it; near ones have every needle, far ones the
+/// outlines of their shoots.
+fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: usize) -> Scene {
+    let normal = |o: u32| {
+        let f = |x: u32| f32::from(x as u16 as i16) / 32767.0;
+        let (x, z) = (f(o), f(o >> 16));
+        let y = 1.0 - x.abs() - z.abs();
+        let q = if y < 0.0 { v((1.0 - z.abs()) * x.signum(), y, (1.0 - x.abs()) * z.signum()) } else { v(x, y, z) };
+        q.normalize_or(Vec3::Y)
+    };
+    let mut s = Scene::default();
+    let index = &m.bark_index[..m.bark_counts[near] as usize];
+    let p: Vec<Vec3> = m.bark.iter().map(|b| b.pos.into()).collect();
+    let nn: Vec<Vec3> = m.bark.iter().map(|b| normal(b.normal)).collect();
+    let c: Vec<Vec3> = p.iter().zip(&nn).map(|(q, n)| {
+        let bark = Vec3::from(sp.bark) * (0.6 + 0.8 * noise(*q * v(18.0, 4.0, 18.0)));
+        bark.lerp(v(0.80, 0.84, 0.90), ((n.y - 0.25) * 2.0).clamp(0.0, 1.0))
+    }).collect();
+    s.add(&p, &nn, &c, index.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |_| Stuff::Solid { rough: 0.9, coat: 0.2 });
+    let needles = [26, 8, 0][near];
+    let skip = [1, 1, 4][near];
+    let grow = (skip as f32).sqrt();
+    let mut shoots = Shoots::default();
+    for (i, l) in m.leaves.iter().enumerate().take(m.leaves.len() / skip) {
+        let n = normal(l.normal);
+        let n = if n.y < 0.0 { -n } else { n };
+        let at = Vec3::from(l.pos);
+        // A winter's load: thick where boughs are broad, gone where they hang.
+        let load = ((n.y - 0.34) * 1.7 + 1.5 * (noise(at * 1.3) - 0.52)).clamp(0.0, 1.0);
+        let green = Vec3::from(sp.leaf_summer) * (0.55 + 0.9 * noise(at * 7.0 + i as f32 * 0.37));
+        shoots.add(at, normal(l.axis), n, l.size * grow, sp.leaf_aspect, green, load, needles);
+    }
+    let Shoots { at, n, c, tris } = shoots;
+    s.add(&at, &n, &c, tris.into_iter(), |_| Stuff::Solid { rough: 0.8, coat: 0.25 });
+    s.ready();
+    s
+}
+
+/// The forest: spruces and firs, each kind made once.
 fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
     let kinds = [species::SPRUCE, species::FIR, species::SPRUCE, species::FIR];
     let grown: Vec<_> = kinds.iter().enumerate().map(|(i, sp)| grow::grow(sp, 31 + i as u64)).collect();
-    let mut drawn = 0;
+    let mut made: std::collections::HashMap<(usize, usize), Arc<Scene>> = std::collections::HashMap::new();
     for t in &run.trees {
         let off = t.at - eye;
         let far = off.length();
@@ -359,49 +509,12 @@ fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
         if far > 25.0 && off.normalize().dot(ahead) < 0.55 {
             continue;
         }
-        drawn += 1;
-        let (m, sp) = (&grown[t.kind as usize % 4], &kinds[t.kind as usize % 4]);
-        let turn = Quat::from_rotation_y(t.kind as f32 * 0.37);
-        let put = |p: [f32; 3]| t.at + turn * Vec3::from(p) * t.size;
-        let normal = |o: u32| {
-            let f = |x: u32| f32::from(x as u16 as i16) / 32767.0;
-            let (x, z) = (f(o), f(o >> 16));
-            let y = 1.0 - x.abs() - z.abs();
-            let q = if y < 0.0 { v((1.0 - z.abs()) * x.signum(), y, (1.0 - x.abs()) * z.signum()) } else { v(x, y, z) };
-            turn * q.normalize_or(Vec3::Y)
-        };
-        let lod = if far < 10.0 { 0 } else if far < 30.0 { 1 } else if far < 80.0 { 2 } else { 3 };
-        let index = &m.bark_index[..m.bark_counts[lod] as usize];
-        let p: Vec<Vec3> = m.bark.iter().map(|b| put(b.pos)).collect();
-        let nn: Vec<Vec3> = m.bark.iter().map(|b| normal(b.normal)).collect();
-        let c: Vec<Vec3> = p.iter().zip(&nn).map(|(q, n)| {
-            let bark = Vec3::from(sp.bark) * (0.6 + 0.8 * noise(*q * v(18.0, 4.0, 18.0)));
-            bark.lerp(v(0.80, 0.84, 0.90), ((n.y - 0.25) * 2.0).clamp(0.0, 1.0))
-        }).collect();
-        s.scene.add(&p, &nn, &c, index.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |_| Stuff::Solid { rough: 0.9, coat: 0.2 });
-        let skip = ((far / 14.0).powi(2) as usize).clamp(1, 40);
-        let grow = (skip as f32).sqrt();
-        let (mut lp, mut ln, mut lc, mut lt) = (vec![], vec![], vec![], vec![]);
-        for (i, l) in m.leaves.iter().enumerate().take(m.leaves.len() / skip) {
-            let n = normal(l.normal);
-            let along = normal(l.axis);
-            let side = along.cross(n).normalize_or(Vec3::X);
-            let long = l.size * t.size * grow.min(4.0);
-            let at = put(l.pos);
-            let wide = long * sp.leaf_aspect * 0.34;
-            // A winter's load: thick where boughs are broad, gone where they hang.
-            let load = ((n.y.abs() - 0.22) * 1.7 + 0.75 * (noise(at * 1.3) - 0.35)).clamp(0.0, 1.0);
-            let c = (Vec3::from(sp.leaf_summer) * (0.45 + 0.9 * noise(at * 7.0 + i as f32 * 0.37))).lerp(v(0.80, 0.84, 0.90), load);
-            let at = at + Vec3::Y * (0.03 * load);
-            let b = lp.len() as u32;
-            lp.extend([at, at + along * long * 0.45 + side * wide, at + along * long, at + along * long * 0.45 - side * wide]);
-            ln.extend([if n.y < 0.0 { -n } else { n }; 4]);
-            lc.extend([c; 4]);
-            lt.extend([[b, b + 1, b + 2], [b, b + 2, b + 3]]);
-        }
-        s.scene.add(&lp, &ln, &lc, lt.into_iter(), |_| Stuff::Solid { rough: 0.8, coat: 0.25 });
+        let kind = t.kind as usize % 4;
+        let near = if far < 13.0 { 0 } else if far < 45.0 { 1 } else { 2 };
+        let of = made.entry((kind, near)).or_insert_with(|| Arc::new(tree(&kinds[kind], &grown[kind], near))).clone();
+        s.scene.stands.push(Stand { of, at: t.at, turn: Quat::from_rotation_y(t.kind as f32 * 0.37), size: t.size });
     }
-    eprintln!("{drawn} trees, {} triangles", s.scene_len());
+    eprintln!("{} trees, {:?} leaves, {:?} triangles", s.scene.stands.len(), grown.iter().map(|m| m.leaves.len()).collect::<Vec<_>>(), made.iter().map(|(k, m)| (*k, m.len())).collect::<Vec<_>>());
 }
 
 /// Every crumb and lump has its own corners; what is finer is a cloud.
@@ -450,19 +563,23 @@ fn picture(run: &Run, who: &mut Who, camera: &Camera, (w, h, rays): (usize, usiz
     let tris = who.one.person.triangles().to_vec();
     let at: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
     let out = foreplay_drape::trim::normals(&at, &tris);
-    let glove: Vec<Vec3> = at.iter().zip(&out).map(|(p, n)| *p + *n * 0.0042).collect();
+    let glove: Vec<Vec3> = at.iter().zip(&out).zip(&kit.padded).map(|((p, n), by)| *p + *n * *by).collect();
     let on = |t: &[u32; 3]| t.iter().all(|i| kit.hands[*i as usize]);
     let glove_n = foreplay_drape::trim::normals(&glove, &tris);
     let dye: Vec<Vec3> = glove.iter().map(|p| v(0.030, 0.031, 0.036) * (0.8 + 0.4 * noise(*p * 260.0))).collect();
     s.scene.add(&glove, &glove_n, &dye, tris.iter().copied().filter(|t| on(t)), |_| Stuff::Solid { rough: 0.6, coat: 0.6 });
 
     let mut worn = vec![];
-    if let Some(clothes) = &mut who.clothes {
+    if let Some((clothes, put)) = &mut who.clothes {
+        let put = *put;
         let thick = booted(&skin, &feet, size, 0.078 * size);
         if fine {
-            clothes.finer(&thick);
+            clothes.finer(&shifted(&thick, -put));
         }
-        worn = clothes.draw(&who.one.person, &who.pose, &mut skin);
+        let mut near = shifted(&skin, -put);
+        worn = clothes.draw(&who.one.person, &moved(&who.pose, -put), &mut near);
+        worn.iter_mut().flat_map(|c| &mut c.at).for_each(|p| *p += put);
+        skin = shifted(&near, put);
     }
     // Feet are inside the boots.
     let mut skin = booted(&skin, &feet, size, 0.030);
@@ -495,6 +612,11 @@ fn picture(run: &Run, who: &mut Who, camera: &Camera, (w, h, rays): (usize, usiz
     }
     let _ = joint;
     if who.clothes.is_some() {
+        // Nobody sees a leg in trousers or a chest in a jacket, and cloth that lies on them is not
+        // looked through.
+        let mesh = Arc::make_mut(&mut draws[0].mesh);
+        assert_eq!(mesh.vertices.len(), kit.under.len(), "another skin");
+        mesh.indices = mesh.indices.chunks_exact(3).filter(|t| !t.iter().all(|i| kit.under.get(*i as usize).is_some_and(|u| *u))).flatten().copied().collect();
         s.person(&draws);
     } else {
         let rest = &who.one.person.body.rest_positions;
@@ -540,5 +662,11 @@ fn picture(run: &Run, who: &mut Who, camera: &Camera, (w, h, rays): (usize, usiz
     let clock = std::time::Instant::now();
     s.scene.ready();
     eprintln!("{} triangles sorted {:.1?}", s.scene_len(), clock.elapsed());
-    s.scene.photograph(camera, w, h, rays, 0.42)
+    // Beside the picture, what a denoiser wants to know: colours and ways out.
+    if let Ok(to) = std::env::var("GUIDES") {
+        for (name, g) in ["c", "n"].iter().zip(s.scene.guides(camera, w, h)) {
+            std::fs::write(format!("{to}.{name}"), g).expect("guides");
+        }
+    }
+    s.scene.photograph(camera, w, h, rays, num("LIGHT", 0.42))
 }

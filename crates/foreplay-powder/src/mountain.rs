@@ -82,6 +82,14 @@ fn even(of: &[f32], n: usize, r: usize) -> Vec<f32> {
 }
 
 impl Mountain {
+    /// Moves all of it. Numbers near nought are the most exact, so a run is best near there.
+    pub fn shift(&mut self, by: Vec3) {
+        self.from += Vec2::new(by.x, by.z);
+        for h in [&mut self.bed, &mut self.top, &mut self.broad] {
+            h.iter_mut().for_each(|h| *h += by.y);
+        }
+    }
+
     /// `rock` is row by row, X first.
     #[must_use]
     pub fn new(rock: Vec<f32>, n: usize, cell: f32, from: Vec2, winter: Winter) -> Self {
