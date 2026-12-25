@@ -129,6 +129,7 @@ pub mod rig_instinct;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;
+pub mod ski;
 pub mod soccer;
 pub mod speech;
 mod strides;

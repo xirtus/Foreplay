@@ -127,6 +127,8 @@ pub struct Skier {
     pub air: f32,
     /// The hardest push of the last landing, as a share of their weight.
     pub blow: f32,
+    /// How much they are at linked turns, 0 to 1.
+    works: f32,
 }
 
 fn wrap(a: f32) -> f32 {
@@ -168,6 +170,7 @@ impl Skier {
             buried: -legs,
             air: 0.0,
             blow: 0.0,
+            works: 0.0,
         }
     }
     #[must_use]
@@ -221,11 +224,15 @@ impl Skier {
     fn tick(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
         let (mass, size) = (self.build.mass, self.build.size);
         let weight = mass * GRAVITY;
-        let top = |x: f32, z: f32| cover.top(land, x, z);
+        // What carries them: a track and the fresh snow beside it are level there, however deep the track.
+        let firm = weight / self.skis.area() * 1e-3;
+        let top = |x: f32, z: f32| cover.column(land, x, z).under(firm);
         // The slope they feel, over the length of the skis.
         let (x, z) = (self.feet().x, self.feet().z);
         let (sin, cos) = self.yaw.sin_cos();
-        let (a, b) = (0.42 * self.skis.length, 0.30);
+        // 0 in fresh snow, 1 on what a machine has packed.
+        let stiff = ((cover.column(land, x + 0.7 * self.skis.length * sin, z + 0.7 * self.skis.length * cos).rho - 150.0) / 250.0).clamp(0.0, 1.0);
+        let (a, b) = (0.42 * self.skis.length, 0.65 - 0.35 * stiff);
         let rise = (top(x + a * sin, z + a * cos) - top(x - a * sin, z - a * cos)) / (2.0 * a);
         let over = (top(x + b * cos, z - b * sin) - top(x - b * cos, z + b * sin)) / (2.0 * b);
         let ahead = Vec3::new(sin, rise, cos);
@@ -239,7 +246,7 @@ impl Skier {
         } else {
             normal
         };
-        let quick = 1.0 - (-30.0 * dt).exp();
+        let quick = 1.0 - (-(8.0 + 22.0 * stiff) * dt).exp();
         self.ground = self.ground.lerp(normal, quick).normalize_or(Vec3::Y);
         let n = self.ground;
         let (_, left) = self.axes();
@@ -298,9 +305,14 @@ impl Skier {
             .max((0.45 * size + bump).min(0.80 * size));
         let up = self.up;
         let lean = up.dot(n).max(0.35);
+        // In linked turns they are low between two turns and long in the middle of one, so the hips go
+        // level while the skis swing out to the sides.
+        self.works += (wish.turn.abs().min(1.0) - self.works) * (1.0 - (-1.8 * dt).exp());
+        let level = (0.68 * size / lean).min(0.90 * size);
+        let rest = rest + (level.min(rest.max(level * (1.0 - wish.tuck))) - rest) * self.works;
         // In deep snow they stand on what they have packed.
         let lies = cover.column(land, x, z);
-        let below = land.column(x, z).top() - lies.under(weight / self.skis.area() * 1e-3);
+        let below = land.column(x, z).top() - lies.under(firm);
         let stands = (self.at - Vec3::new(self.at.x, h1 - below, self.at.z)).dot(calm);
         let climbs = self.velocity.dot(calm);
         let want = calm.y * GRAVITY + bends + 60.0 * (rest * lean - stands) - 13.0 * climbs
@@ -362,7 +374,7 @@ impl Skier {
         self.sunk += ((if floats { 0.0 } else { deep }) - self.sunk) * (1.0 - (-14.0 * dt).exp());
 
         // Turning. They ask for a curve; the edge gives what the snow can hold.
-        let tight = (13.0 / (flat * flat).max(9.0)).min(0.30);
+        let tight = ((9.0 + 4.0 * stiff) / (flat * flat).max(9.0)).min(0.14 + 0.16 * stiff);
         let curve = wish.turn.clamp(-1.0, 1.0) * tight * (1.0 - 0.6 * wish.tuck);
         let aside = GRAVITY * (Vec3::NEG_Y - n * Vec3::NEG_Y.dot(n)).dot(left);
         let slides = self.velocity.dot(left);
@@ -389,7 +401,7 @@ impl Skier {
         let set = (set + stop).clamp(-1.24, 1.24);
         self.edge += (set - self.edge) * (1.0 - (-11.0 * dt).exp());
         let packed = spots[2].rho.max(fresh.rho);
-        let banks = push * self.edge.abs().tan().min(3.0) * (self.sunk / 0.08).min(1.0);
+        let banks = push * self.edge.abs().tan().min(0.85) * (self.sunk / 0.08).min(1.0);
         let grip = holds(packed, self.edge, push, self.skis.length).max(banks) + 0.10 * push;
         // What scrapes already slows them, and cannot hold them as well.
         let holding =
