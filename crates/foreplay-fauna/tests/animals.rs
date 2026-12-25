@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 11] {
+fn all(seed: u64) -> [Plan; 12] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -16,6 +16,7 @@ fn all(seed: u64) -> [Plan; 11] {
         Plan::wolf(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
+        Plan::hippo(seed),
     ]
 }
 
@@ -186,9 +187,45 @@ fn small_animals_change_gait_sooner() {
 
 #[test]
 fn the_skin_is_closed_and_hangs_on_its_bones() {
-    for plan in all(2) {
+    // The hippopotamus is laid in nets of several sizes, see below.
+    for plan in all(2).into_iter().filter(|p| p.name != "hippopotamus") {
         closed(plan);
     }
+}
+
+#[test]
+fn a_hippopotamus_has_no_hole_in_its_skin() {
+    let plan = Plan::hippo(2);
+    let body = plan.grow(0.03);
+    for v in &body.vertices {
+        assert!((v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
+        assert!(v.normal.is_normalized() && v.pos.is_finite());
+    }
+    let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+    for t in body.indices.chunks(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+        }
+    }
+    // Where one net ends, another has to lie under its edge.
+    let mids: Vec<Vec3> = body
+        .indices
+        .chunks(3)
+        .map(|t| t.iter().map(|&i| body.vertices[i as usize].pos).sum::<Vec3>() / 3.0)
+        .collect();
+    let mut last = 0;
+    for (&(a, b), _) in edges.iter().filter(|(_, n)| **n != 0) {
+        let own = |t: &[u32]| t.contains(&a) || t.contains(&b);
+        let at = body.vertices[a as usize].pos;
+        let held = body
+            .indices
+            .chunks(3)
+            .zip(&mids)
+            .any(|(t, m)| m.distance_squared(at) < 0.03 * 0.03 && !own(t));
+        assert!(held, "the skin ends at {at}");
+        last += 1;
+    }
+    assert!(last > 0, "it is one net now: test it with the others");
 }
 
 fn closed(mut plan: Plan) {

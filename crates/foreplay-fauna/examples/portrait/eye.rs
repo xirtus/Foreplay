@@ -249,7 +249,10 @@ impl Sight {
         for _ in 0..NEAR {
             let q = p.truncate() + rng.disc() * 0.012 * a.limbus_radius;
             let (r, th) = (q.length(), q.y.atan2(q.x));
-            let s = self.eye.iris.sample(a.iris_rho(r, th), a.fibre_angle(r, th));
+            let s = self
+                .eye
+                .iris
+                .sample(a.iris_rho(r, th), a.fibre_angle(r, th));
             colour += s.albedo * (0.35 + 0.65 * s.cavity) * s.shade;
             grain += self.eye.iris_normal(r, th);
         }

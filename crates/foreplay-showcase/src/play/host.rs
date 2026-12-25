@@ -100,14 +100,19 @@ impl HostSession {
 
     /// Build from explicit options.
     pub fn with_options(opts: LaunchOptions) -> Result<Self, String> {
+        crate::load_log::begin();
         let scene = Arc::new(play_scene(&opts.level));
+        crate::load_log::note("[start] level built");
         let renderer = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
+        crate::load_log::note("[start] renderer ready");
         let mut game = island_game(scene.clone(), &opts);
+        crate::load_log::note("[start] game ready");
         // the host plays the sound: never open the machine's output device
         game.inner.alive.audio.use_virtual();
         let mut renderer = renderer;
         renderer.live_ocean = true;
         renderer.prepare_overlays(&mut game.overlays());
+        crate::load_log::note("[start] people, cars and train ready to draw");
         let mut input = InputState::new();
         input.panel = opts.live_panel()?;
         let (width, height) = (opts.width.unwrap_or(1280), opts.height.unwrap_or(720));
@@ -376,6 +381,40 @@ mod tests {
             println!("{far} of {} pixels differ", 640 * 360);
             assert!(far < 640 * 360 / 200, "{far} pixels differ");
         }
+    }
+
+    /// At another picture size the falls keep their spray: it is set up once, and looks like one that
+    /// is set up anew. `cargo test -p foreplay-showcase --release falls_keep -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn the_falls_keep_their_spray_at_another_size() {
+        let args: Vec<String> = ["--spawn", "falls", "--width", "640", "--height", "360", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        let set_up = || crate::load_log::take().iter().filter(|l| l.contains("falls fx prepare")).count();
+        for _ in 0..4 {
+            s.frame(1.0 / 60.0);
+        }
+        assert_eq!(set_up(), 1, "the falls are not in the picture");
+        s.opts.render_scale = 0.75;
+        for _ in 0..4 {
+            s.frame(0.0);
+        }
+        let kept = s.frame(0.0).clone();
+        assert_eq!(set_up(), 0, "set up again at another size");
+        // SAFETY: the renderer reads it on this thread.
+        unsafe { std::env::set_var("FP_FALLS_REBUILD", "1") };
+        for _ in 0..4 {
+            s.frame(0.0);
+        }
+        let anew = s.frame(0.0).clone();
+        assert!(set_up() > 0);
+        if let Some(d) = std::env::var_os("FP_SHOTS") {
+            kept.save(Path::new(&d).join("falls_kept.png")).expect("save");
+            anew.save(Path::new(&d).join("falls_anew.png")).expect("save");
+        }
+        let far = kept.pixels().zip(anew.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 40)).count();
+        println!("{far} of {} pixels differ", 640 * 360);
+        assert!(far < 640 * 360 / 50, "{far} pixels differ");
     }
 
     /// A frame turned by late look is much closer to the frame the turned camera

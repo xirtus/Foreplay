@@ -262,6 +262,7 @@ impl Walker {
         if self.rests || self.down > 0.0 {
             (want.speed, want.turn) = (0.0, 0.0);
         }
+        want.speed = want.speed.min(self.plan.top());
         let want = &want;
         let hurry = 2.5 + 5.0 * want.alarm;
         self.speed += (want.speed - self.speed).clamp(-hurry * 1.4 * dt, hurry * dt);

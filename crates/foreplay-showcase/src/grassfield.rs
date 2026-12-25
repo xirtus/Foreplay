@@ -274,7 +274,7 @@ impl GrassField {
                 });
             }
         });
-        eprintln!("[grass] cover field {nx}x{nz} in {:?} (occupancy {:?})", t0.elapsed(), t_occ);
+        crate::load_log::note(&format!("[grass] cover field {nx}x{nz} in {:?} (occupancy {:?})", t0.elapsed(), t_occ));
         Self { nx, nz, cover, height: lay.height.data.clone(), own_ferns: true }
     }
 

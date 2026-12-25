@@ -260,7 +260,7 @@ impl Cascade {
         let (cliff_mesh, protos) = wall::cut(self);
         let cliff = cliff_mesh.vertices.len();
         let mut stones = Mesh::new();
-        eprintln!("[cascade] cliff of {} triangles in {:?}", cliff_mesh.triangle_count(), t0.elapsed());
+        crate::load_log::note(&format!("[cascade] cliff of {} triangles in {:?}", cliff_mesh.triangle_count(), t0.elapsed()));
         for r in &self.rocks {
             stones.append(wall::proto(&protos, r), r.matrix());
         }
@@ -392,16 +392,16 @@ impl Cascade {
         self.lips = if fused.len() >= 8 { fused } else { raw };
         let flux_sum: f32 = self.lips.iter().map(|s| s.pos_q[3]).sum();
         let mean_tau = self.lips.iter().map(|s| s.vel_tau[3]).sum::<f32>() / self.lips.len().max(1) as f32;
-        eprintln!(
+        crate::load_log::note(&format!(
             "[cascade] {} rocks, {} lips fused from {} raw cells (flux_sum={flux_sum:.2} m^2/s, mean_tau={mean_tau:.3} s)",
             self.rocks.len(),
             self.lips.len(),
             self.raw_lips
-        );
+        ));
         for k in 0..TIERS {
             let ty = if k == 0 { CREST_SURFACE } else { TIER_Y[k] };
             let ws: Vec<f32> = self.lips.iter().filter(|l| (l.pos_q[1] - ty).abs() < 3.5).map(|l| l.outward_meta[2]).collect();
-            eprintln!("[cascade] tier {k}: {} chutes, widths {:.1?}", ws.len(), ws);
+            crate::load_log::note(&format!("[cascade] tier {k}: {} chutes, widths {:.1?}", ws.len(), ws));
         }
         self.field = WaterField { x0, z0, w, h: hh, cells, tier: tiers, surf: surfs };
 

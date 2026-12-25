@@ -61,7 +61,11 @@ impl Beast {
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
         let want = Intent::go(if matches!(plan.name, "snowshoe hare" | "red squirrel") { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
-        let want = if plan.name == "grey wolf" { want.head(Head::Up) } else { want };
+        let want = if plan.name == "grey wolf" {
+            want.head(Head::Up)
+        } else {
+            want
+        };
         let mut prints: Vec<Vec3> = Vec::new();
         for _ in 0..(time * 120.0) as usize {
             walker.step(1.0 / 120.0, &want, ground);
@@ -159,7 +163,9 @@ impl Beast {
                 let c = &tris[k].c;
                 let flat = (c[1].p - c[0].p).cross(c[2].p - c[0].p).normalize_or(n);
                 let flat = if flat.dot(n) < 0.0 { -flat } else { flat };
-                let n = n.lerp(flat, smooth(0.96, 0.80, flat.dot(n))).normalize_or(n);
+                let n = n
+                    .lerp(flat, smooth(0.96, 0.80, flat.dot(n)))
+                    .normalize_or(n);
                 let lie = (lie - n * lie.dot(n)).normalize_or(lie);
                 let colour = mix(&|i| grown.vertices[i].colour);
                 let long = (0..3)

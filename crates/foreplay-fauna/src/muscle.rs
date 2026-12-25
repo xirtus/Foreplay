@@ -12,6 +12,7 @@
 use crate::flesh::{Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::plan::{Bone, Flesh, Plan, bone};
+use foreplay_eyes::AnimalEye;
 use bevy_math::{Vec3, vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -219,6 +220,12 @@ impl Plan {
                 (Some(_), "temporalis") => 2.4,
                 (Some(_), "masseter") => 1.4,
                 _ => 1.0,
+            };
+            // A hippopotamus is thick with them, most of all at the jaw.
+            let bite = match (self.sight == AnimalEye::Hippo, name) {
+                (true, "temporalis" | "masseter") => 2.6,
+                (true, _) => 1.4,
+                _ => bite,
             };
             let leg = i % 2 + if front { 0 } else { 2 };
             self.lay(name, job, leg, [radius * bite * self.hip, wide], holds)
