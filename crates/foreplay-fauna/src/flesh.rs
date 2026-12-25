@@ -589,7 +589,7 @@ impl Plan {
             // A broad leaf with a blunt end.
             "white-tailed doe" | "white-tailed buck" => (0.55, Some((0.46, 0.17))),
             // Nearly a disc.
-            "house mouse" => (0.60, Some((0.40, 0.22))),
+            "house mouse" => (0.80, Some((0.40, 0.22))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
             _ if cat => (0.18, None),

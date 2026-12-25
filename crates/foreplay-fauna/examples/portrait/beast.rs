@@ -341,7 +341,7 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male { 1.0 } else if solved { 0.32 } else { 0.0 }, plan.name == "boar"), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male || matches!(plan.name, "raccoon" | "brown bear") { 1.0 } else if solved { 0.32 } else { 0.0 }, plan.name == "boar"), rng);
             }
         }
         if farm && !savanna(plan.name) {

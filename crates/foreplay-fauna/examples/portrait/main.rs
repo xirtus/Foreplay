@@ -1691,9 +1691,10 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let far = match plan.name {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
-        "house mouse" => 0.050,
+        "house mouse" => 0.064,
         "coyote" => 0.74,
         "red fox" => 0.52,
+        "raccoon" => 0.42,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         "dog" => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.52),
