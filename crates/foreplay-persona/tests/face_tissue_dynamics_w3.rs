@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use bevy_math::{Vec3, vec3};
 use foreplay_people::Expression;
-use foreplay_persona::face_cast::{cast_person, default_cast_member};
+use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_tissue_dynamics::{
     BiophysicalChromophores, BurleyDiffusionProfile, CORNEA_F0, CORNEA_IOR, CheekJiggleDynamics,
     KelvinletBrush, KelvinletKind, StrainSample, SurfaceStrainSolver, apply_kelvinlets_into,
@@ -210,8 +210,7 @@ fn surface_strain_analytical_rest_isotropic_and_uniaxial() {
 fn surface_strain_on_lifelike_elowen_head_big_smile_and_perf() {
     let space = shape_space();
     let rig = face_rig().expect("face_rig builds on builtin shape_space");
-    let cast = default_cast_member();
-    assert_eq!(cast.name, "Elowen");
+    let cast = cast_member("Elowen").expect("Elowen is in the cast");
 
     let mut elowen = cast_person(cast).expect("Elowen builds");
     elowen.set_face(&Expression::Neutral.muscles());
@@ -364,7 +363,7 @@ fn cheek_jiggle_recoil_decay_clamp_and_elowen_kelvinlets() {
     }
 
     // Apply live cheek/jowl Kelvinlets onto Elowen's real posed head vertices.
-    let cast = default_cast_member();
+    let cast = cast_member("Elowen").expect("Elowen is in the cast");
     let mut elowen = cast_person(cast).expect("Elowen builds");
     elowen.set_face(&Expression::BigSmile.muscles());
     let posed: Vec<Vec3> = elowen.rest_skin().into_iter().map(Vec3::from).collect();
@@ -498,7 +497,7 @@ fn biophysical_chromophores_fitzpatrick_vitals_burley_cornea_and_face_params() {
     assert!((cornea_fresnel_schlick(f32::NAN) - CORNEA_F0).abs() < 1e-7);
 
     // 5) Persona FaceParams integration: zero drift on round-trip & valid bounds on Elowen.
-    let mut elowen_params = default_cast_member().params();
+    let mut elowen_params = cast_member("Elowen").expect("Elowen is in the cast").params();
     let orig_mel = elowen_params.melanin;
     let orig_flush = elowen_params.flush;
     let elowen_bio = BiophysicalChromophores::from_persona_melanin(orig_mel, orig_flush);
