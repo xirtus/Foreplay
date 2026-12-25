@@ -26,8 +26,8 @@ use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Person, PersonRecipe, Style};
 use foreplay_eris::cast::Who;
-use foreplay_eris::inner::Feels;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_motion::mood::Bearing;
 use foreplay_motion::reflex::Wits;
 use std::sync::{mpsc, Arc};
 
@@ -350,7 +350,7 @@ impl Crowd {
                 }
             }
             dir = (dir + push * 1.5).normalize_or(dir);
-            let target_speed = if blocked_ahead { 0.0 } else { w.pace };
+            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace };
             w.speed += (target_speed - w.speed) * (1.0 - (-4.0 * dt).exp());
             let step = dir * w.speed * dt;
             let np = here + step;
@@ -575,6 +575,7 @@ impl Crowd {
                     let own = (i as f32 * 0.618_034).fract();
                     let wits = Wits { attention: 0.9 - 0.4 * own, tired: 0.0 };
                     let ground = |p: [f32; 3]| world.ground_below(p.into());
+                    pb.mover.carries_mood(self.stands.mood(w.who).all());
                     if let Some(s) = pb.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {
                         pb.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));
                     }
@@ -585,7 +586,7 @@ impl Crowd {
                 if self.lods[i].is_none() || (self.frame + i as u64) % every == 0 {
                     // From further off nobody sees a blink.
                     if d < 15.0 {
-                        pb.body.feels = Feels::CALM.over(pb.mover.feels());
+                        pb.body.feels = self.stands.mood(w.who).over(pb.mover.feels());
                         pb.body.live(&FaceMuscles::default(), t);
                         pb.mover.hold_head(pb.body.nod);
                     } else {

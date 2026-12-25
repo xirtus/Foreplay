@@ -176,6 +176,13 @@ impl Mover {
         happened
     }
 
+    /// What they feel (`foreplay_eris` feelings, in their order), as it shows
+    /// in how they carry themselves on [`Self::follow_on`]. Their pace is up to
+    /// the caller: [`foreplay_motion::mood::Bearing::pace`].
+    pub fn carries_mood(&mut self, feels: foreplay_motion::feeling::Feels) {
+        self.reflex.mood = feels;
+    }
+
     /// Was the last step [`Self::follow_on`]? Then poses are in the world,
     /// height included.
     #[must_use]
