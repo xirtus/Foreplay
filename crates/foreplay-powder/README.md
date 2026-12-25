@@ -1,11 +1,15 @@
 # Powder
 
 A mountain where the snow has weight, depth and a memory, and everybody on it skis because of what the snow
-does to them. This is the first part: the skis. There is no picture yet.
+does to them. It is not a game yet: this is the skiing, the mountain and the people, with offline pictures.
 
 ```
 cargo test --release -p foreplay-powder -- --nocapture
+cargo run --release -p foreplay-showcase --example ski_stills -- out.ppm forest 4.6 480 560 6
 ```
+
+The scenes are `powder`, `moguls`, `groomed`, `fall`, `bowl` and `forest`. With 0 rays it prints what happens
+instead; `PLAIN=1` leaves the clothes off a grey base layer, which is much quicker.
 
 ## How it works
 
@@ -17,6 +21,13 @@ cargo test --release -p foreplay-powder -- --nocapture
   and throw snow.
 - **Moguls** (`slope::Moguls`): the hips follow a smoothed line over the bumps, and the legs bend and
   stretch to make up the difference. `Moguls::ride` skis them for characters.
+- **The body** (`rider::Rider`) is Instinct's: `foreplay_motion::ski::Downhill` puts a whole person over those
+  two skis, with a quiet head, loose arms and pole plants.
+- **Powder** (`spray::Spray`) is what the skis threw, in lumps, crumbs and dust. Much of it together takes the
+  air along, so a plume hangs and drifts where a single flake would stop.
+- **The mountain** (`mountain::Mountain`) lays a winter over TerrainForge rock: it rounds what is small, fills
+  hollows, leaves steep faces bare, finds a line down and plants a forest beside it.
+- **The pilot** (`pilot::Pilot`) skis that line for characters, in linked turns, round the trunks.
 
 ## What it is held to
 

@@ -182,6 +182,13 @@ pub const CLOSET: [Garment; 58] = [
     made("corduroy shorts", bottom(-0.030, 0.6, 0.04, legs(1.24, 0.1, 0.08, 0.03)), Fabric::CORDUROY, "corduroy", [[0.025, 0.115, 0.075], [0.012, 0.055, 0.036]], &[Trim::Jeans], 0.4),
 ];
 
+/// Clothes for the snow: shells wide enough for what is worn under them. They are no everyday clothes, so
+/// they are not in [`CLOSET`]; [`garment`] finds them.
+pub const SNOW_WEAR: [Garment; 2] = [
+    made("ski pants", Design { elastic: Elastic { waist: 0.9, deep: 0.04, ..NONE }, ..bottom(0.02, 0.15, 0.09, legs(2.92, 0.05, 0.17, 0.05)) }, Fabric::TWILL, "canvas", same(NEON[1].1), &[Trim::Cargo], 0.2),
+    made("ski jacket", Design { elastic: Elastic { hem: 0.94, cuff: 0.70, deep: 0.045, ..NONE }, ..top(Top::Neck { line: Line::Round, wide: 0.088, front: 0.070, back: 0.012 }, sleeve(1.0, 0.16), 0.0, 0.27, hem(0.62, 0.02)) }, Fabric::TWILL, "canvas", same(NEON[3].1), &[Trim::Hood(0.24), Trim::Zip, Trim::SidePockets], 0.3),
+];
+
 /// A number from 0 to 1 out of three whole ones.
 fn chance(i: i32, j: i32, k: u32) -> f32 {
     let mut h = (i as u32).wrapping_mul(0x9E37_79B1) ^ (j as u32).wrapping_mul(0x85EB_CA77) ^ k.wrapping_mul(0xC2B2_AE3D);
@@ -302,7 +309,7 @@ impl Print {
 /// A garment by name.
 #[must_use]
 pub fn garment(name: &str) -> Option<&'static Garment> {
-    CLOSET.iter().find(|g| g.name == name)
+    CLOSET.iter().chain(&SNOW_WEAR).find(|g| g.name == name)
 }
 
 /// Something that sits on the skin: a cut of [`crate::fitted`] in a cloth and a colour.

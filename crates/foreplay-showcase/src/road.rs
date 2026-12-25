@@ -2,7 +2,7 @@
 //!
 //! [`strips`] is the one answer to "where is the road's surface": [`mesh`] draws it, the wheels'
 //! world and the feet's ground (`play::world`, `play::hero::ground`) ask [`Decks::top`].
-use crate::layout::{Layout, MOUTH, RoadKind, mouth_pull};
+use crate::layout::{Layout, MOUTH, RoadKind, mouth_pull, nearest_of, pull};
 use crate::mesh::{Mesh, Vertex, mat};
 use bevy_math::{Vec2, Vec3};
 use foreplay_causeway::ribbon::{Dirt, Meets, Point, Ribbon, fine_line};
@@ -147,6 +147,8 @@ enum Profile {
 
 #[derive(Debug)]
 struct Piece {
+    /// One over the square of its length.
+    per: f32,
     a: Vec3,
     b: Vec3,
     /// How much wider the road is at both ends.
@@ -166,6 +168,9 @@ pub struct Decks {
     profiles: Vec<Profile>,
     pieces: Vec<Piece>,
     coast: Vec<Coast>,
+    /// The pieces of the coast roads from which a lane's height is drawn there, by [`cell`]: the
+    /// road, and the number of its point.
+    mouths: HashMap<(i32, i32), Vec<(u32, u32)>>,
     cells: HashMap<(i32, i32), Vec<u32>>,
 }
 
@@ -214,6 +219,18 @@ impl Decks {
     #[must_use]
     pub fn new(lay: &Layout) -> Self {
         let mut o = Self { coast: coasts(lay), ..Self::default() };
+        for (r, c) in o.coast.iter().enumerate() {
+            let m = Vec2::splat(c.half + MOUTH);
+            for k in 0..c.pts.len() - usize::from(!c.closed) {
+                let (a, b) = (v2(c.pts[k]), v2(c.pts[(k + 1) % c.pts.len()]));
+                let (lo, hi) = (cell(a.min(b) - m), cell(a.max(b) + m));
+                for x in lo.0..=hi.0 {
+                    for z in lo.1..=hi.1 {
+                        o.mouths.entry((x, z)).or_default().push((r as u32, k as u32));
+                    }
+                }
+            }
+        }
         for s in strips(lay) {
             let bridges: Vec<bool> = s.line.iter().map(|p| on_bridge(lay, *p).is_some()).collect();
             let from = o.pieces.len();
@@ -248,7 +265,8 @@ impl Decks {
                 }
             }
             let road = self.profiles.len() as u32 - 1;
-            self.pieces.push(Piece { a, b, wider, mouth: false, road, ends: [!closed && k == 0, !closed && k + 1 == last], bridge: bridges[k] && bridges[j] });
+            let per = 1.0 / (v2(b) - v2(a)).length_squared().max(1e-6);
+            self.pieces.push(Piece { a, b, per, wider, mouth: false, road, ends: [!closed && k == 0, !closed && k + 1 == last], bridge: bridges[k] && bridges[j] });
         }
     }
 
@@ -261,19 +279,20 @@ impl Decks {
         // would make a stair of every slope
         let near = |p: &Piece| {
             let ab = v2(p.b) - v2(p.a);
-            let raw = (q - v2(p.a)).dot(ab) / ab.length_squared().max(1e-6);
+            let raw = (q - v2(p.a)).dot(ab) * p.per;
             if (p.ends[0] && raw < 0.0) || (p.ends[1] && raw > 1.0) {
                 return None;
             }
             let t = raw.clamp(0.0, 1.0);
             let off = q - (v2(p.a) + ab * t);
-            Some((off.length(), t, off.dot(Vec2::new(-ab.y, ab.x)).signum()))
+            Some((off.length_squared(), t, off, ab))
         };
         let (mut asphalt, mut beside): (Option<f32>, Option<f32>) = (None, None);
         let list = self.cells.get(&cell(q))?;
         // the pieces of one road follow each other
         for road in list.chunk_by(|a, b| self.pieces[*a as usize].road == self.pieces[*b as usize].road) {
-            let Some((p, (d, t, side))) = road.iter().map(|i| &self.pieces[*i as usize]).filter_map(|p| near(p).map(|n| (p, n))).min_by(|a, b| a.1.0.total_cmp(&b.1.0)) else { continue };
+            let Some((p, (d, t, off, ab))) = road.iter().map(|i| &self.pieces[*i as usize]).filter_map(|p| near(p).map(|n| (p, n))).min_by(|a, b| a.1.0.total_cmp(&b.1.0)) else { continue };
+            let (d, side) = (d.sqrt(), off.dot(Vec2::new(-ab.y, ab.x)).signum());
             let r = match self.profiles[p.road as usize] {
                 Profile::Asphalt(r) => r,
                 Profile::Dirt(dirt) => {
@@ -288,7 +307,7 @@ impl Decks {
             };
             let lat = side * d / (1.0 + (p.wider[0] + (p.wider[1] - p.wider[0]) * t) / r.half);
             let line = p.a.y + (p.b.y - p.a.y) * t;
-            let onto = if p.mouth { onto_coast(&self.coast, q) } else { [0.0; 2] };
+            let onto = if p.mouth { self.onto_coast(q) } else { [0.0; 2] };
             let line = line + onto[1] * (onto[0] - line);
             let (y, slot) = if lat.abs() <= r.half {
                 (line + if p.bridge { 0.0 } else { r.rise(lat, q.x, q.y) }, &mut asphalt)
@@ -302,6 +321,19 @@ impl Decks {
             }
         }
         asphalt.or(beside)
+    }
+
+    /// As [`onto_coast`], without a look at pieces too far away to draw anything.
+    fn onto_coast(&self, q: Vec2) -> [f32; 2] {
+        let Some(list) = self.mouths.get(&cell(q)) else { return [0.0; 2] };
+        list.chunk_by(|a, b| a.0 == b.0)
+            .map(|road| {
+                let c = &self.coast[road[0].0 as usize];
+                let pieces = road.iter().map(|(_, k)| (c.pts[*k as usize], c.pts[(*k as usize + 1) % c.pts.len()]));
+                pull(nearest_of(pieces, q), c.half)
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or([0.0; 2], |(y, k)| [y + LIFT - 0.03, k])
     }
 
     #[must_use]
@@ -404,6 +436,26 @@ pub fn mesh(lay: &Layout) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The short way to a lane's height in a mouth gives what the long one gives.
+    #[test]
+    fn mouths_are_found_by_place() {
+        let lay = Layout::new();
+        let decks = Decks::new(&lay);
+        let mut drawn = 0;
+        for p in decks.pieces.iter().filter(|p| p.mouth) {
+            for (x, z) in (0..81).map(|i| ((i % 9) as f32 * 2.3 - 9.2, (i / 9) as f32 * 2.3 - 9.2)) {
+                let q = v2(p.a) + Vec2::new(x, z);
+                let (long, short) = (onto_coast(&decks.coast, q), decks.onto_coast(q));
+                assert_eq!(long[1], short[1], "{q}");
+                if long[1] > 0.0 {
+                    assert_eq!(long[0], short[0], "{q}");
+                    drawn += 1;
+                }
+            }
+        }
+        assert!(drawn > 1000, "{drawn}");
+    }
 
     #[test]
     fn wheels_roll_on_what_is_drawn() {

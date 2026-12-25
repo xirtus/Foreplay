@@ -64,9 +64,10 @@ impl Scene {
         content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
         // tiered boulder cascade under the falls
         content.opaque.append(&crate::skatepark::mesh(&layout), bevy_math::Mat4::IDENTITY);
-        let rink = crate::rink::mesh(&layout);
-        content.opaque.append(&rink[0], bevy_math::Mat4::IDENTITY);
-        content.glass.append(&rink[1], bevy_math::Mat4::IDENTITY);
+        for rink in layout.rinks().map(crate::rink::mesh) {
+            content.opaque.append(&rink[0], bevy_math::Mat4::IDENTITY);
+            content.glass.append(&rink[1], bevy_math::Mat4::IDENTITY);
+        }
         content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
         // the limestone cave in the hillside, and the mine
         for &which in crate::cave::Which::all(&layout) {

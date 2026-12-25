@@ -1665,16 +1665,17 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.emissive = vec3f(0.03, 0.025, 0.02) * hash12(floor(p.xz * 0.5));
             s.emissive += alive_window_glow(p); // [alive] lit windows at night
         }
-        case 8u: { // roads: Causeway's asphalt, or its dirt where aux is below 0 (road.rs)
+        case 8u, 44u: { // roads: Causeway's asphalt, or its dirt where aux is below 0 (road.rs); a court of it (rink.rs)
+            let kind = select(i.aux, 5.0, i.mat == 44u);
             let da = length(duvx);
             let db = length(duvy);
             let rpx = max(max(min(da, db), 0.35 * max(da, db)), 0.0002);
-            let b = road_at(uv, rpx, i.color, i.aux);
+            let b = road_at(uv, rpx, i.color, kind);
             // past this width a pixel holds many stones, and one sample does
-            let far_px = select(0.006, 0.016, i.aux < 0.0);
+            let far_px = select(0.006, 0.016, kind < 0.0);
             if (rpx < far_px) {
                 let e = max(rpx, 0.0004);
-                let slope = vec2f(road_at(uv + vec2f(e, 0.0), rpx, i.color, i.aux).h, road_at(uv + vec2f(0.0, e), rpx, i.color, i.aux).h) - b.h;
+                let slope = vec2f(road_at(uv + vec2f(e, 0.0), rpx, i.color, kind).h, road_at(uv + vec2f(0.0, e), rpx, i.color, kind).h) - b.h;
                 // the chart's own directions in the world
                 let det = duvx.x * duvy.y - duvx.y * duvy.x;
                 let hand = select(-1.0, 1.0, det >= 0.0);
@@ -1684,6 +1685,20 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             }
             s.albedo = b.c;
             s.rough = b.rough;
+            if (i.mat == 44u) {
+                // rolled on by hand: lines waver a little, and wear off the stones that wheels touch
+                let q = uv + 0.008 * (vec2f(vnoise(uv * 3.1), vnoise(uv * 3.1 + 9.0)) - 0.5);
+                let soft = max(max(length(gx), length(gy)), 0.004);
+                let middle = 1.0 - smoothstep(0.075 - soft, 0.075 + soft, abs(q.y));
+                let ends = 1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(abs(q.y) - i.aux));
+                let ring = 1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(length(q) - 2.3));
+                let crease = max(1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(length(vec2f(q.x, abs(q.y) - i.aux)) - 1.4)), 0.0) * step(abs(q.y), i.aux);
+                let worn = smoothstep(0.30, 0.75, fbm2(uv * 1.7, 4) + 0.22 * vnoise(uv * 160.0) + 0.05);
+                let paint = 0.92 - 0.55 * worn;
+                s.albedo = mix(s.albedo, vec3f(0.70, 0.70, 0.67), max(ends, crease) * paint);
+                s.albedo = mix(s.albedo, vec3f(0.78, 0.20, 0.012), max(middle, ring) * paint);
+                s.rough = mix(s.rough, 0.62, max(max(middle, ends), max(ring, crease)) * paint);
+            }
             // light does not reach the bottom of gaps
             s.ao *= clamp(1.0 + b.h * 45.0, 0.45, 1.0);
         }

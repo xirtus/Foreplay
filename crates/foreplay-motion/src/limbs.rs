@@ -37,6 +37,18 @@ impl Aim {
     }
 }
 
+/// A round stick where a hand closes on it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shaft {
+    pub(crate) at: Vec3,
+    /// The way the thumb points along it.
+    pub(crate) thumb: Vec3,
+    pub(crate) radius: f32,
+}
+
+/// How far from square a shaft lies across a palm.
+const SLANT: f32 = 0.7;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Trunk {
     /// Off the place the move starts at: to the left, up, ahead.
@@ -360,6 +372,36 @@ impl One {
         }
     }
 
+    /// A hand round a shaft, its forearm coming from `elbow` and bending towards `pole`. It may turn round
+    /// the shaft by `roll` within `round`: it does so towards what is easier, a little at a time.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn grasp(&self, dt: f32, hand: usize, shaft: Shaft, (elbow, pole): (Vec3, Vec3), (roll, round): (&mut f32, (f32, f32)), g: &Globals, room: &mut Globals) -> Aim {
+        let (p, thumb, l) = (shaft.at, shaft.thumb, if hand == 0 { 1.0 } else { -1.0 });
+        let f = (p - elbow).reject_from_normalized(thumb).normalize_or(thumb.any_orthonormal_vector());
+        // The palm that goes with such fingers and thumb.
+        let n = if hand == 0 { f.cross(thumb) } else { thumb.cross(f) };
+        let aim = |roll: f32| {
+            let n = Quat::from_axis_angle(-thumb, roll) * n;
+            let f = if hand == 0 { thumb.cross(n) } else { n.cross(thumb) };
+            // The shaft lies across the palm at a slant, from the heel of
+            // the hand to the first finger, or no wrist could follow it.
+            let f = Quat::from_axis_angle(n, SLANT * l) * f;
+            self.palm_on(hand, p - n * shaft.radius, n, f, pole)
+        };
+        let [_, _, fore, wrist] = self.joints.arms[hand];
+        let fingers = self.build.palms[hand].fingers;
+        let cost = [-0.12, 0.0, 0.12].map(|d| {
+            let effort = self.effort(hand, aim(*roll + d), g, room);
+            // A straight wrist is the strong one.
+            let bend = (room.pos[wrist] - room.pos[fore]).angle_between(room.rot[wrist] * fingers);
+            effort + 0.8 * bend * bend
+        });
+        let slope = (cost[2] - cost[0]) / 0.24;
+        let curve = ((cost[2] + cost[0] - 2.0 * cost[1]) / 0.0144).max(4.0);
+        *roll = (*roll + (-slope / curve).clamp(-0.12, 0.12) * (1.0 - (-14.0 * dt).exp())).clamp(round.0, round.1);
+        aim(*roll)
+    }
+
     /// What it costs person `k` to have a hand at `aim`: strain, and what is
     /// missing to it. `now` is room to work in.
     pub(crate) fn effort(&self, hand: usize, aim: Aim, g: &Globals, now: &mut Globals) -> f32 {
@@ -448,10 +490,7 @@ impl One {
     /// It goes there in its joints: what is easy at both ends is easy between.
     pub(crate) fn arm_along(&self, hand: usize, way: &[(Aim, f32)], g: &mut Globals) {
         let arm = self.joints.arms[hand];
-        let sk = &self.build.sk;
-        let turns = |g: &Globals| {
-            arm.map(|j| sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j]))
-        };
+        let turns = |g: &Globals| self.turns(hand, g);
         let from = g.clone();
         let mut now: Option<[Quat; 4]> = None;
         for (i, (aim, share)) in way.iter().enumerate() {
@@ -476,10 +515,20 @@ impl One {
             }));
         }
         if let Some(now) = now {
-            for (j, turn) in arm.into_iter().zip(now) {
-                let up = sk.parents[j].map_or(Quat::IDENTITY, |up| g.rot[up]);
-                self.set(j, up * turn, g);
-            }
+            self.turn_arm(hand, now, g);
+        }
+    }
+
+    /// How each joint of an arm is turned on the one above it.
+    pub(crate) fn turns(&self, hand: usize, g: &Globals) -> [Quat; 4] {
+        self.joints.arms[hand].map(|j| self.build.sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j]))
+    }
+
+    /// Turns an arm like that.
+    pub(crate) fn turn_arm(&self, hand: usize, turns: [Quat; 4], g: &mut Globals) {
+        for (j, turn) in self.joints.arms[hand].into_iter().zip(turns) {
+            let up = self.build.sk.parents[j].map_or(Quat::IDENTITY, |up| g.rot[up]);
+            self.set(j, up * turn, g);
         }
     }
 

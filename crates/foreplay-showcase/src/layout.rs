@@ -234,6 +234,8 @@ pub struct Layout {
     pub pitch: Option<crate::grounds::Field>,
     /// The ice rink, likewise.
     pub rink: Option<crate::grounds::Field>,
+    /// The same on asphalt, for wheels.
+    pub court: Option<crate::grounds::Field>,
     /// The line round the coast (`railway.rs`); only Trail Island has one.
     pub railway: Option<std::sync::Arc<crate::railway::Railway>>,
 }
@@ -500,19 +502,21 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
     ((a + ab * t).distance(p), t)
 }
 
-/// The place on a road nearest to `p`: how far, and how high.
-fn nearest_on(line: &[Vec3], closed: bool, p: Vec2) -> (f32, f32) {
-    let n = line.len();
+/// The place nearest to `p` on these pieces of a road: how far, and how high.
+pub(crate) fn nearest_of(pieces: impl Iterator<Item = (Vec3, Vec3)>, p: Vec2) -> (f32, f32) {
     let mut best = (f32::MAX, 0.0);
-    for k in 0..if closed { n } else { n - 1 } {
-        let (a, b) = (line[k], line[(k + 1) % n]);
-        let (a2, b2) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
-        let (d, t) = seg_dist(p, a2, b2);
+    for (a, b) in pieces {
+        let (d, t) = seg_dist(p, Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
         if d < best.0 {
             best = (d, lerp(a.y, b.y, t));
         }
     }
     best
+}
+
+fn nearest_on(line: &[Vec3], closed: bool, p: Vec2) -> (f32, f32) {
+    let n = line.len();
+    nearest_of((0..if closed { n } else { n - 1 }).map(|k| (line[k], line[(k + 1) % n])), p)
 }
 
 /// How far from a road's edge a lane that opens into it begins to take its height (m).
@@ -521,7 +525,11 @@ pub(crate) const MOUTH: f32 = 9.0;
 /// The height of the road next to `p`, and how much a lane that opens into it is drawn to that
 /// height there: wholly at the edge of the road, which is `half` wide each way.
 pub(crate) fn mouth_pull(road: &[Vec3], closed: bool, half: f32, p: Vec2) -> (f32, f32) {
-    let (d, y) = nearest_on(road, closed, p);
+    pull(nearest_on(road, closed, p), half)
+}
+
+/// [`mouth_pull`] of a road whose nearest place is that far, and that high.
+pub(crate) fn pull((d, y): (f32, f32), half: f32) -> (f32, f32) {
     (y, 1.0 - smoothstep(0.0, MOUTH, d - half))
 }
 
@@ -531,6 +539,7 @@ impl Layout {
         lay.build_skatepark();
         lay.build_pitch();
         lay.build_rink();
+        lay.build_court();
         lay
     }
 
@@ -603,6 +612,7 @@ impl Layout {
             skatepark: None,
             pitch: None,
             rink: None,
+            court: None,
             railway: None,
         };
         lay.carve_lake_falls_river();
