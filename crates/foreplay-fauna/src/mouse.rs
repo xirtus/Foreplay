@@ -37,32 +37,43 @@ const FLESH: &[Row] = &[
     (Hind(2), [0.133, 0.130, -0.380], [0.130, 0.055, -0.480], 0.036, 0.024, 1.00, 0.02),
 ];
 
-/// The head in millimetres of the living mouse, from the tip of its nose, after
-/// photographs: a wedge as wide at the ears as a thumb, a narrow muzzle that is
-/// all lip and fur, and the eyes half way along it.
+/// The head in millimetres of a living mouse, from the tip of its nose: bare
+/// skin on the bone as a scan of a whole mouse of 28 g shows it (Digimouse,
+/// University of Southern California), and that skull laid over photographs of
+/// wild ones. The fur comes on top.
 #[rustfmt::skip]
 pub(crate) const SKULL: Skull = Skull {
     big: 0.016,
-    tip: [0.0, 0.0],
+    tip: [-0.70, 0.84],
     nose: [0.300, 0.881],
-    lean: 0.30,
+    lean: 0.495,
     rows: &[
-    // Brain case, forehead and a straight bridge.
-    (Mid(HEAD), [0.0, -20.0, 2.0], [0.0, -13.5, 2.3], 5.5, 4.6, 1.08, 3.0),
-    (Mid(HEAD), [0.0, -13.5, 2.0], [0.0, -7.0, 0.4], 4.4, 2.8, 1.12, 2.0),
-    (Mid(HEAD), [0.0, -7.0, 0.1], [0.0, -2.4, -0.45], 2.8, 1.9, 1.15, 1.0),
+    // Brain case under half a millimetre of skin, forehead and a straight bridge.
+    (Mid(HEAD), [0.0, -22.0, -1.6], [0.0, -14.5, -1.4], 5.7, 5.4, 1.12, 1.6),
+    (Mid(HEAD), [0.0, -14.5, -1.4], [0.0, -9.0, -1.1], 5.4, 4.1, 0.98, 1.3),
+    (Mid(HEAD), [0.0, -9.0, -0.9], [0.0, -4.0, -0.75], 3.9, 2.05, 0.92, 1.2),
     // The blunt end of the snout, furred all over.
-    (Mid(HEAD), [0.0, -2.4, -0.4], [0.0, -1.35, -0.35], 1.75, 1.25, 1.40, 0.7),
+    (Mid(HEAD), [0.0, -4.0, -0.7], [0.0, -1.7, -0.45], 2.05, 1.45, 1.30, 0.8),
     // The pads the whiskers grow from, and the lip under them.
-    (Side(HEAD), [1.35, -2.0, -1.1], [1.95, -4.7, -1.4], 1.25, 1.75, 1.0, 0.8),
-    (Side(HEAD), [1.4, -4.7, -0.9], [2.7, -9.0, -0.4], 1.70, 2.8, 1.0, 1.8),
+    (Side(HEAD), [1.3, -2.6, -1.3], [1.60, -6.0, -1.9], 1.10, 1.60, 1.0, 0.8),
+    (Side(HEAD), [1.55, -6.0, -1.5], [2.1, -11.0, -1.6], 1.55, 2.5, 1.0, 1.3),
     // Chin and lower jaw.
-    (Mid(HEAD), [0.0, -3.6, -2.7], [0.0, -14.0, -3.2], 0.85, 4.0, 1.15, 1.2),
-    // Round cheeks under the ears.
-    (Side(HEAD), [4.2, -8.8, -1.5], [5.3, -16.5, -1.6], 2.7, 4.8, 1.0, 2.6),
+    (Mid(HEAD), [0.0, -4.6, -2.9], [0.0, -13.0, -4.2], 0.85, 3.5, 1.00, 1.2),
+    (Mid(HEAD), [0.0, -13.0, -4.2], [0.0, -22.0, -5.0], 3.4, 4.2, 1.25, 1.6),
+    // The jaw muscle, over the cheekbone.
+    (Side(HEAD), [3.0, -12.5, -2.0], [4.0, -20.0, -2.2], 2.9, 3.7, 1.0, 1.7),
     // The small bare nose, low in the front of the snout.
-    (Mid(HEAD), [0.0, -1.0, -0.75], [0.0, -0.45, -0.78], 0.52, 0.42, 1.35, 0.3),
+    (Mid(HEAD), [0.0, -1.1, -0.70], [0.0, -0.45, -0.70], 0.62, 0.50, 1.35, 0.4),
     ],
+};
+
+/// The same head in the measure its colours were laid out in.
+pub(crate) const PAINT: Skull = Skull {
+    big: 0.02019,
+    tip: [0.0, 0.0],
+    nose: SKULL.nose,
+    lean: 0.30,
+    rows: &[],
 };
 
 impl Plan {
@@ -83,7 +94,10 @@ impl Plan {
                     [0.0, 0.300, 0.950],
                 ],
                 rump: [0.0, 0.385, -0.540],
-                ear: [SKULL.at([5.5, -17.6, 4.0]), SKULL.at([8.8, -22.0, 13.2])],
+                ear: [
+                    SKULL.at([6.94, -23.46, 1.48]),
+                    SKULL.at([11.10, -31.16, 11.79]),
+                ],
                 ear_cup: [0.43, 0.50],
                 tail: [[0.0, 0.350, -0.570], [0.0, 0.060, -2.150]],
                 fore: [
@@ -120,19 +134,22 @@ impl Plan {
                 head: SKULL.head(),
                 mask: None,
                 cuts: Vec::new(),
-                mouth: SKULL.at([0.0, -2.6, -2.7]),
-                nostril: (SKULL.at([0.42, -0.10, -0.75]), 0.0034),
+                mouth: SKULL.at([0.00, -3.26, -3.14]),
+                nostril: (SKULL.at([0.53, -0.64, -0.11]), 0.0034),
                 lips: (
-                    [SKULL.at([0.0, -2.4, -2.1]), SKULL.at([0.0, -5.6, -2.3])],
+                    [
+                        SKULL.at([0.00, -3.15, -2.35]),
+                        SKULL.at([0.00, -7.07, -3.38]),
+                    ],
                     0.0030,
                 ),
-                eye: SKULL.at([2.95, -9.1, 2.70]),
-                eye_radius: 0.0228,
+                eye: SKULL.at([4.30, -13.0, 1.90]),
+                eye_radius: 0.0265,
                 gaze: [0.88, 0.30, 0.37],
                 mass: 0.020 * 4096.0,
                 lean: 0.0,
                 ribs: 13,
-                whiskers: (SKULL.at([0.0, -3.4, -0.4]), 0.340),
+                whiskers: (SKULL.at([0.00, -4.81, -0.49]), 0.340),
                 easy: [0.05, 0.05, -0.04],
                 graze: [0.55, 0.35, -0.10],
                 bow: 0.35,

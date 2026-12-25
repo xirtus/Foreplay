@@ -274,7 +274,7 @@ impl Skin {
     }
 
     fn bear_at(&self, p: &Place) -> Spot {
-        let m = crate::bear::SKULL.mm(p.q);
+        let m = crate::bear::PAINT.mm(p.q);
         // A big black nose, wet, rounder below.
         let round = (m.x.abs() / 41.0).powf(2.6) + ((m.y - 50.0).abs() / 31.0).powf(2.6);
         if p.on == bone::HEAD && m.z > -17.0 && round < 1.0 {
@@ -312,8 +312,11 @@ impl Skin {
         if p.on == bone::HEAD {
             let short = smooth(-255.0, -120.0, m.z);
             // Longer and longer towards the neck, so that it flows into the ruff.
-            let back = smooth(-215.0, -330.0, m.z);
-            hair = 0.036 * (1.0 - short) + 0.006 + 0.034 * back;
+            let back = smooth(-190.0, -310.0, m.z);
+            // Full cheeks are all hair: the bone and the jaw muscle under them are
+            // slim.
+            let side = smooth(30.0, 85.0, m.x.abs()) * smooth(120.0, 60.0, m.y);
+            hair = 0.036 * (1.0 - short) + 0.006 + 0.030 * back + 0.030 * side * (1.0 - short);
             blend(&mut c, straw * 0.85, (0.30 + 0.20 * p.mottle) * (1.0 - 0.45 * back));
             // Darkest beside the muzzle, from the eye down over the cheek.
             let cheek = vec3(m.x.abs(), m.y * 0.75, m.z).distance(vec3(80.0, 45.0, -168.0));
@@ -468,7 +471,7 @@ impl Skin {
 
     fn mouse_at(&self, p: &Place, bones: &[Bone]) -> Spot {
         let pink = vec3(0.46, 0.235, 0.190);
-        let m = crate::mouse::SKULL.mm(p.q);
+        let m = crate::mouse::PAINT.mm(p.q);
         let m = vec3(m.x.abs(), m.y, m.z);
         // Only a speck low in the front of the snout is bare, cleft in the middle.
         let round = vec2(m.x / 0.80, (m.y + 0.80) / 0.50).length();
