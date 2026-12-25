@@ -904,7 +904,7 @@ impl School {
         for (k, a) in all.iter().enumerate() {
             flock.tell(k, a.at(), a.health > 0.0);
         }
-        flock.step(dt, &Haunt { centre: self.at, round: self.wide + 3.0, between: [self.at.y - 0.9, self.at.y + 0.9] }, &hunters);
+        flock.step(dt, &Haunt { centre: self.at, round: self.wide + 1.0, between: [self.at.y - 0.9, self.at.y + 0.9] }, &hunters);
         for (k, a) in all.iter_mut().enumerate() {
             let wish = flock.wish(k);
             a.place = a.at() + wish.normalize_or(Vec3::X) * wish.length().max(1.2);
@@ -1446,7 +1446,7 @@ impl Life {
     /// Where the school of `who` is, for tests and cameras.
     #[must_use]
     pub fn school(&self, who: Who) -> Option<Vec3> {
-        self.schools.iter().find(|s| s.who == who).map(|s| s.at)
+        self.schools.iter().find(|s| s.who == who).map(|s| s.flock.as_ref().map_or(s.at, |f| f.0.middle()))
     }
 }
 
@@ -1802,7 +1802,6 @@ mod tests {
                 n += 1.0;
             }
         }
-        println!("order {} gap {} far {far}", order / n, gap / n / 0.185);
         assert!(order / n > 0.75, "{} go one way", order / n);
         assert!((1.0..2.0).contains(&(gap / n / 0.185)), "{} lengths apart", gap / n / 0.185);
         assert!(far < 7.0, "one is {far} m off");
@@ -1812,7 +1811,6 @@ mod tests {
             l.step(&site, l.time + dt, dt, &news);
         }
         let near = fish(&l).iter().filter(|a| a.0.distance(news.diver) < 0.8).count();
-        println!("near {near}");
         assert!(near < 8, "{near} stay with the diver");
     }
 

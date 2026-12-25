@@ -29,7 +29,7 @@
 //!   side, and its wing tips follow the same path through the air (Portugal
 //!   2014, doi 10.1038/nature12939). See [`in_a_v`] and [`late`].
 //!
-//! Guesses: how hard they push apart, how soon a turn dies away, how much
+//! Guesses: that fish copy each other's way a little (Katz saw none of it), how hard they push apart, how soon a turn dies away, how much
 //! faster the frightened go, how many a fish
 //! heeds, and the shape of a school.
 

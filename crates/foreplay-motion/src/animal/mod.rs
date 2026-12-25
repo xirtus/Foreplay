@@ -4,7 +4,7 @@
 
 //! Instinct for animals. One way in for all of them ([`Animal`]), and one
 //! module for each way of getting about: [`water`], [`fins`], [`land`], [`steps`]
-//! (two feet) and [`air`].
+//! (two feet) and [`air`]. [`flock`] says who goes where in a flock or a school.
 //!
 //! What they share is only that way in. The numbers of a kind are constants
 //! of its own, its state lives in the animal itself, and nothing here is

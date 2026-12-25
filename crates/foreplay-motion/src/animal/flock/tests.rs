@@ -73,7 +73,6 @@ fn starlings_keep_as_measured() {
     let mut f = Flock::new(STARLING, 600, Vec3::ZERO, Vec3::X, 7);
     on(&mut f, 20.0);
     let ((mean, least), [thick, wide, long]) = (gaps(&f), sizes(&f));
-    println!("{mean} {least} {} {:?} {}", f.order(), sizes(&f), ahead(&f));
     assert!((0.68..1.51).contains(&mean), "{mean} m apart");
     assert!(least > 0.25, "two are {least} m apart");
     assert!(f.order() > 0.93, "{} go one way", f.order());
@@ -87,7 +86,6 @@ fn a_turn_runs_through_starlings() {
     let mut f = Flock::new(STARLING, 1500, Vec3::ZERO, Vec3::X, 7);
     on(&mut f, 8.0);
     let fast = runs(&f, |m| m.spin += Vec3::Y * 2.0, |a, b| a.vel.angle_between(b.vel) > 0.01);
-    println!("{fast}");
     assert!((20.0..40.0).contains(&fast), "{fast} m/s");
 }
 
@@ -97,7 +95,6 @@ fn a_fright_runs_through_fish() {
     let mut f = Flock::new(school(0.13, 0.3), 1200, Vec3::ZERO, Vec3::X, 7);
     on(&mut f, 8.0);
     let fast = runs(&f, |m| m.fright = 1.0, |a, _| a.fright > 0.5);
-    println!("{fast}");
     assert!((5.0..9.0).contains(&fast), "{fast} m/s");
 }
 
@@ -106,7 +103,6 @@ fn fish_keep_as_measured() {
     let mut f = Flock::new(school(0.13, 0.3), 400, Vec3::ZERO, Vec3::X, 7);
     on(&mut f, 20.0);
     let (mean, least) = gaps(&f);
-    println!("{} {} {} {:?}", mean / 0.13, least / 0.13, f.order(), sizes(&f));
     assert!((1.4..2.0).contains(&(mean / 0.13)), "{} lengths apart", mean / 0.13);
     assert!(least > 0.9 * 0.13, "two are {least} m apart");
     assert!(f.order() > 0.9, "{} go one way", f.order());
@@ -143,7 +139,6 @@ fn a_school_opens_for_a_hunter() {
     }
     assert!(wide > 1.3 * snug[1], "it opened to {wide} from {}", snug[1]);
     on(&mut f, 12.0);
-    println!("{near} {wide} {snug:?} {:?}", sizes(&f));
     assert!(near > 0.1, "he came within {near} m");
     assert!(sizes(&f)[2] < 1.5 * snug[2], "still open: {:?}", sizes(&f));
 }
