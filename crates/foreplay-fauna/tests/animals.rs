@@ -1,5 +1,5 @@
 use bevy_math::{Quat, Vec2, Vec3, vec3};
-use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone};
+use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Part, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
@@ -885,5 +885,77 @@ fn no_foot_snaps_as_it_stops() {
                 last = now;
             }
         }
+    }
+}
+
+#[test]
+fn a_hunter_holds_on_and_brings_down_what_it_can() {
+    let (dt, g) = (0.004, 9.81f32);
+    for (cat, prey, falls) in [
+        (Plan::puma(3), Plan::deer(3), true),
+        (Plan::lioness(3), Plan::zebra(3), true),
+        (Plan::bobcat(3), Plan::hare(3, 0.0), true),
+        (Plan::puma(3), Plan::elk(3), false),
+    ] {
+        let name = format!("{} and {}", cat.name, prey.name);
+        let mut a = Walker::new(&cat, vec3(-3.6, 0.0, -4.8) * (cat.hip / 0.61), 0.75f32.atan2(1.0));
+        let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+        let plans = [&cat, &prey];
+        let ends = |w: &Walker, plan: &Plan| -> Vec<Vec3> {
+            plan.bones.iter().zip(&w.pose().joints).map(|(b, (turn, at))| *at + *turn * (b.tail - b.head)).collect()
+        };
+        let mut last = [ends(&a, &cat), ends(&b, &prey)];
+        let mut speeds = plans.map(|p| vec![Vec3::ZERO; p.bones.len()]);
+        let (mut struck, mut off) = (None::<f32>, 0.0f32);
+        for i in 0..2600 {
+            let t = i as f32 * dt;
+            let since = struck.map_or(0.0, |s| t - s);
+            let (paws, bite) = match b.upper().filter(|_| b.fallen() > 0.6) {
+                Some(up) => ([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], b.on(Part::Throat, up)),
+                None => ([b.on(Part::Shoulder, -1.0), b.on(Part::Withers, 1.0)], b.on(if prey.hip > 1.6 * cat.hip { Part::Neck } else { Part::Nape }, -1.0)),
+            };
+            if struck.is_none() && a.leaping().is_none() && a.reaches_in(paws).is_some_and(|s| s < 0.62) {
+                a.leap_on(paws);
+            }
+            if a.leaping().is_some() || a.holds() && since < 6.0 {
+                a.hold(paws, bite);
+                a.beside(b.trunk_of());
+            }
+            a.step(dt, &Intent::go(if struck.is_none() { 9.0 * cat.hip.sqrt() } else { 0.0 }), |_| 0.0);
+            if a.holds() && struck.is_none() {
+                struck = Some(t);
+                assert_eq!(b.grabbed(a.at, 7.0 * cat.mass / (cat.mass + prey.mass)), falls, "{name}");
+            }
+            b.fights(1.0 - (since - 1.0) / 2.5);
+            // What stays on its feet walks off with it.
+            b.step(dt, &Intent::go(if since > 2.0 && since < 4.0 { 1.0 } else { 0.0 }), |_| 0.0);
+            if a.holds() {
+                for (paw, at) in a.hooves().iter().zip(paws).filter(|_| since > 1.5) {
+                    assert!(paw.distance(at) < 0.03, "{name}: a paw is {} off after {since} s", paw.distance(at));
+                }
+                if since > 1.5 {
+                    off = off.max(a.bite_at().distance(bite));
+                }
+            }
+            for (k, w) in [&a, &b].into_iter().enumerate() {
+                let now = ends(w, plans[k]);
+                let h = plans[k].hip;
+                for (j, p) in now.iter().enumerate() {
+                    assert!(p.y > -0.05 * h, "{name}: bone {j} of {k} is {} under the ground at {t}, {since}", -p.y);
+                    let v = (*p - last[k][j]) / dt;
+                    let dv = v.distance(speeds[k][j]) / (g * h).sqrt();
+                    // The hit itself, and hooves that kick the ground.
+                    let blow = struck.is_some() && since < 0.1;
+                    assert!(i < 3 || blow || j == bone::EAR_L || j == bone::EAR_R || dv < if k == 1 && b.fallen() > 0.0 { 12.0 } else { 7.0 }, "{name}: bone {j} of {k} jumps by {dv} at {t}, {since} after");
+                    speeds[k][j] = v;
+                }
+                last[k] = now;
+            }
+        }
+        assert!(struck.is_some(), "{name}: it never got there");
+        // One that stands is hard to reach, and walks.
+        assert!(off < if falls { 0.12 } else { 0.30 } * cat.hip, "{name}: its teeth are {off} off");
+        assert_eq!(b.fallen() > 0.95, falls, "{name}");
+        assert!(!a.holds() && a.standing() == [true; 4], "{name}: it lets go and stands");
     }
 }
