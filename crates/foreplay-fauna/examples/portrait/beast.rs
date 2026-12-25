@@ -248,6 +248,7 @@ impl Beast {
             "red squirrel" => 0.15,
             "house mouse" => 0.11,
             "coyote" => 0.86,
+            "house cat" => 0.62,
             "red fox" => 0.56,
             "cartoon fox" => 0.66,
             _ => 1.0,

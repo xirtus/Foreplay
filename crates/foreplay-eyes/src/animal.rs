@@ -62,6 +62,12 @@ pub enum AnimalEye {
     Leopard,
     /// Yellow, the pupil upright.
     Bobcat,
+    /// Gold green, the pupil upright.
+    HouseCat,
+    /// Blue, as cats with points have it.
+    CatBlue,
+    CatGreen,
+    CatCopper,
     /// Blood red, round. Birds' eyes are nearly all iris and pupil.
     Condor,
     /// Pale yellow, a small round pupil.
@@ -250,6 +256,7 @@ impl AnimalEye {
             Self::Tiger => 21.0,
             Self::Leopard => 16.5,
             Self::Bobcat => 11.5,
+            Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper => 10.9,
             Self::Condor => 9.0,
             Self::Flamingo => 6.8,
             Self::Hummingbird => 1.7,
@@ -679,6 +686,26 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper => {
+                let (inner, outer) = match self {
+                    Self::CatBlue => ([0.105, 0.205, 0.400], [0.060, 0.140, 0.330]),
+                    Self::CatGreen => ([0.200, 0.235, 0.085], [0.115, 0.215, 0.095]),
+                    Self::CatCopper => ([0.430, 0.190, 0.040], [0.330, 0.115, 0.022]),
+                    _ => ([0.260, 0.205, 0.050], [0.225, 0.230, 0.085]),
+                };
+                Look {
+                white: Vec3::new(0.055, 0.036, 0.026),
+                zone: 0.42,
+                ..look(
+                    0.78,
+                    0.30,
+                    [0.72, 1.24],
+                    inner,
+                    outer,
+                    RUFF,
+                )
+            }
+            }
             Self::Bobcat => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
@@ -1607,7 +1634,7 @@ impl AnimalEye {
     pub const fn is_cat(self) -> bool {
         matches!(
             self,
-            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::Lynx
+            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper | Self::Lynx
         )
     }
 
