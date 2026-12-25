@@ -201,6 +201,11 @@ impl GamePerson {
             .collect()
     }
 
+    /// Their age in years.
+    pub fn age(&self) -> f32 {
+        self.parts.looks.age_years
+    }
+
     /// Between the eyes, for a skull as in [`Self::draws`].
     pub fn eyes(&self, skull: Vec3, turn: Quat) -> Vec3 {
         skull + turn * (self.eyes - self.skull)

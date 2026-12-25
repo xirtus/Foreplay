@@ -8,7 +8,7 @@ use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 
-use foreplay_fauna::{Intent, Plan, Walker, bone};
+use foreplay_fauna::{Head, Intent, Plan, Walker, bone};
 use std::f32::consts::{PI, TAU};
 
 const HIDE: u16 = 0;
@@ -57,6 +57,12 @@ impl Beast {
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
         let want = Intent::go(1.05);
+        // A wolf looks where it goes.
+        let want = if plan.name == "grey wolf" {
+            want.head(Head::Up)
+        } else {
+            want
+        };
         let mut prints: Vec<Vec3> = Vec::new();
         for _ in 0..(time * 120.0) as usize {
             walker.step(1.0 / 120.0, &want, ground);
@@ -76,7 +82,7 @@ impl Beast {
                 Corner {
                     p: posed[i as usize].0,
                     n: posed[i as usize].1,
-                    colour: v.colour * (1.0 - 0.72 * smooth(0.0, 0.006, v.hair)),
+                    colour: v.colour * (1.0 - 0.72 * smooth(0.003, 0.016, v.hair)),
                     uv: vec2(v.rough, v.hair),
                 }
             });
@@ -114,7 +120,7 @@ impl Beast {
             .filter(|(_, t)| t.iter().all(|&i| grown.vertices[i as usize].hair > 0.001))
             .map(|(k, t)| {
                 let long = grown.vertices[t[0] as usize].hair;
-                (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 3.0))
+                (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 4.5))
             })
             .collect();
         let all: f32 = skin.iter().map(|s| s.1).sum();
@@ -134,12 +140,21 @@ impl Beast {
                 let root = mix(&|i| posed[i].0);
                 let n = mix(&|i| posed[i].1).normalize_or(Vec3::Y);
                 let lie = mix(&|i| posed[i].2);
+                // In a crease the skin has turned further than its normals: there
+                // the hair stands on the skin as it is, or it would grow inwards.
+                let c = &tris[k].c;
+                let flat = (c[1].p - c[0].p).cross(c[2].p - c[0].p).normalize_or(n);
+                let flat = if flat.dot(n) < 0.0 { -flat } else { flat };
+                let n = n
+                    .lerp(flat, smooth(0.96, 0.80, flat.dot(n)))
+                    .normalize_or(n);
+                let lie = (lie - n * lie.dot(n)).normalize_or(lie);
                 let colour = mix(&|i| grown.vertices[i].colour);
                 let long = (0..3)
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
-                let q = mix(&|i| grown.vertices[i].pos);
-                hair(&mut tris, (root, n, lie), q, long, colour, rng);
+                // Locks are laid as it stands, where the skin of the nape stretches too.
+                hair(&mut tris, (root, n, lie), root, long, colour, rng);
             }
         }
         snow(&mut tris, body, &prints);
@@ -218,7 +233,7 @@ fn hair(
     colour: Vec3,
     rng: &mut Rng,
 ) {
-    let thick = smooth(0.010, 0.040, long);
+    let thick = smooth(0.008, 0.040, long);
     let size = 0.004 + 0.38 * long;
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     let cell = (q / size).floor();
@@ -242,13 +257,14 @@ fn hair(
     let swirl = flow(q * 7.0) * 0.22 + flow(lock.1 * 61.0) * 0.34 * thick;
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
-    let start = (way + n * (0.16 + 0.26 * thick + 0.18 * rng.next()) + own * 0.24).normalize();
+    let start = (way + n * (0.16 + 0.26 * thick + 0.18 * rng.next()) + own * (0.12 + 0.12 * thick))
+        .normalize();
     let droop = Vec3::NEG_Y * 0.20 * thick - n * 0.16;
     let at =
         |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (0.3 + 0.7 * thick);
     let half = if guard { 0.000_21 } else { 0.000_15 } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
-    let face = (side.cross(start) * 0.5 + n + own * 0.8).normalize_or(n);
+    let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
