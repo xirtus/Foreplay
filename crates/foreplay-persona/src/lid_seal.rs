@@ -30,6 +30,8 @@ const UNDER: f32 = 0.38;
 /// Rise of the lower lid when the eye is shut: softly, and at most (shares of
 /// the opening's height).
 const RISE: [f32; 2] = [0.10, 0.42];
+/// How far from its edge a lid's inner rim counts: hardly, but it is not the edge.
+const RIM: f32 = 1e-4;
 /// Steps along the opening.
 const STEPS: usize = 32;
 
@@ -195,8 +197,14 @@ impl Eye {
                     if e.upper.contains(&vertex) { 0.0 } else { -0.0 }
                 } else if over > 0.0 {
                     over
-                } else {
+                } else if under > 0.0 {
                     -under
+                } else if over > under {
+                    // The inner rims of the lids lie between their edges, and
+                    // go with the nearer one.
+                    RIM
+                } else {
+                    -RIM
                 };
                 let near = off < OVER && off > -UNDER;
                 let beside = 1.0 - smooth01((-u).max(u - 1.0) / 0.35);
@@ -373,6 +381,33 @@ mod tests {
             // Near the lower lid, not down on the cheek.
             let mid = settled[eye.lower[eye.lower.len() / 2] as usize].y;
             assert!(mid >= at(&eye.rest[1], 0.5) - 0.02 * eye.width);
+        }
+    }
+
+    #[test]
+    fn the_inner_rim_goes_down_with_its_lid() {
+        let b = Basis::builtin();
+        let mut still: Vec<Vec3> = b.base.iter().map(|p| Vec3::from(*p)).collect();
+        let rig = crate::people_bridge::face_rig().expect("face rig");
+        // Upper edges a little higher than the rim behind them, as some have.
+        for &v in rig.eyes.iter().flat_map(|e| &e.upper) {
+            still[v as usize].y += 0.001;
+        }
+        for e in &rig.eyes {
+            let eye = Eye::new(e.clone(), &still).unwrap();
+            let mut posed = still.clone();
+            for k in [EXPR_BLINK_LEFT, EXPR_BLINK_RIGHT] {
+                for (&v, d) in b.expressions.index.iter().zip(&b.expressions.shapes[k]) {
+                    posed[v as usize] += Vec3::from(*d) * 1.3;
+                }
+            }
+            eye.settle(&mut posed, 0.0);
+            let rim: Vec<&Follower> = eye.followers.iter().filter(|f| f.off.abs() == RIM && (0.2..0.8).contains(&f.u)).collect();
+            assert!(!rim.is_empty());
+            for f in rim {
+                let line = 0.5 * (posed[e.lower[0] as usize].y + posed[e.lower[e.lower.len() - 1] as usize].y);
+                assert!(posed[f.vertex as usize].y < line + 0.08 * eye.width, "a rim stays up");
+            }
         }
     }
 

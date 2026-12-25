@@ -418,6 +418,7 @@ pub static WESTERN: Kind = Kind {
             sole: vec3(0.50, 0.200, 0.150),
             joint: vec3(0.56, 0.215, 0.185),
             horn: [vec3(0.050, 0.030, 0.026), vec3(0.010, 0.009, 0.009)],
+            blot: (Vec3::ZERO, 0.0),
         },
         tucked: 320.0,
     },
@@ -434,4 +435,5 @@ pub static WESTERN: Kind = Kind {
     },
     hunt: Hunt::Snatch,
     draft: 0.30,
+    flipper: None,
 };
