@@ -69,6 +69,8 @@ pub struct Foot {
     /// Swollen joints.
     pub joint: Vec3,
     pub horn: [Vec3; 2],
+    /// Skin without the dark in it, in blots, and how much of it, 0..1.
+    pub blot: (Vec3, f32),
 }
 
 /// How it holds a foot.
@@ -675,6 +677,21 @@ impl Shape {
             all.push(piece(Part::Toe, round(8), &rows, |u, v| {
                 self.free_at(way, v, (u * 2.0 - 1.0) * PI, fine)
             }));
+        }
+        let (pale, much) = f.blot;
+        if much > 0.0 {
+            for one in all.iter_mut().filter(|one| one.part != Part::Claw) {
+                for s in &mut one.skin {
+                    let q = vec2(s.p.x + 0.4 * s.p.y, s.p.z - 0.6 * s.p.y) / self.thick;
+                    let on = clouds(q * 0.62 + 3.0) + 0.25 * clouds(q * 2.3);
+                    // The dark in it still shows as fine grain.
+                    let own = 0.75 + 0.25 * s.colour.max_element() / f.plate.max_element();
+                    let edge = 0.9 - 1.8 * much;
+                    s.colour = s
+                        .colour
+                        .lerp(pale * own.min(1.1), smooth(edge, edge + 0.14, on));
+                }
+            }
         }
         all
     }

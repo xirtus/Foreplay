@@ -108,6 +108,14 @@ pub enum AnimalEye {
     Tern,
     /// Dark brown, a wide round pupil.
     Frigatebird,
+    /// Penguins: dark brown, round.
+    Emperor,
+    /// Brown; in the light its pupil is a pinhole.
+    King,
+    /// Nearly black, in a pink rim.
+    Jackass,
+    /// Dark brown, round, the largest of any bird.
+    Ostrich,
     /// Red brown under heavy round lids, a short lying bar.
     Hippo,
     /// Dark amber brown with a large round pupil, high on the side of the head.
@@ -164,6 +172,10 @@ impl AnimalEye {
             Self::Cormorant => 7.6,
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
+            Self::Emperor => 13.0,
+            Self::King => 12.6,
+            Self::Jackass => 9.4,
+            Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
             Self::Hare => 8.7,
             Self::Squirrel => 5.3,
@@ -452,6 +464,50 @@ impl AnimalEye {
             Self::Squirrel => Look {
                 white: DARK,
                 ..look(0.94, 0.70, round, [0.007, 0.004, 0.003], [0.012, 0.006, 0.004], RUFF)
+            },
+            Self::Emperor => Look {
+                white: DARK,
+                ..look(
+                    0.585,
+                    0.34,
+                    round,
+                    [0.034, 0.018, 0.011],
+                    [0.046, 0.024, 0.015],
+                    RUFF,
+                )
+            },
+            Self::King => Look {
+                white: DARK,
+                ..look(
+                    0.603,
+                    0.13,
+                    round,
+                    [0.080, 0.044, 0.023],
+                    [0.100, 0.056, 0.029],
+                    RUFF,
+                )
+            },
+            Self::Jackass => Look {
+                white: DARK,
+                ..look(
+                    0.628,
+                    0.36,
+                    round,
+                    [0.040, 0.024, 0.017],
+                    [0.052, 0.032, 0.021],
+                    RUFF,
+                )
+            },
+            Self::Ostrich => Look {
+                white: DARK,
+                ..look(
+                    0.640,
+                    0.40,
+                    round,
+                    [0.052, 0.027, 0.015],
+                    [0.075, 0.040, 0.022],
+                    RUFF,
+                )
             },
             Self::SeaLion => Look {
                 dome: 1.30,
