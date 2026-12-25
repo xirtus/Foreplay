@@ -508,6 +508,14 @@ impl Plan {
                 // broadest under the eye and goes over into the fur.
                 let ring = vec2(q.x / 1.30, (q.y + 0.20) / 1.18).length();
                 // The others have a finer line round the eye.
+                // A fox has the two corners only.
+                if self.name == "red fox" {
+                    return point(vec2(0.90, -0.10), vec2(1.72, -0.62), 0.27).max(point(
+                        vec2(-0.85, 0.12),
+                        vec2(-1.70, -0.30),
+                        0.17,
+                    ));
+                }
                 let k = if self.name == "male grey wolf" { 0.46 } else { 0.55 };
                 let own = self.name == "male grey wolf";
                 let nose = if own {
@@ -628,7 +636,8 @@ impl Plan {
             who: match self.name {
                 "male grey wolf" => AnimalEye::WolfMale,
                 "coyote" => AnimalEye::Coyote,
-                "red fox" => AnimalEye::Fox,
+                "red fox" => AnimalEye::FoxAmber,
+                "cartoon fox" => AnimalEye::Fox,
                 _ => self.skin.dog.map_or(self.sight, |d| d.iris),
             },
             bone: bone::HEAD,
@@ -894,7 +903,18 @@ impl Plan {
             },
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
-            (_, "bull elk" | "cow elk" | "white-tailed doe" | "white-tailed buck") => Slit {
+            (_, "bull elk" | "cow elk") => Slit {
+                up: 0.80,
+                low: 0.84,
+                ends: [1.62, 1.20],
+                level: 0.60,
+                dark: [0.30, 1.10, 0.50],
+                thick: 0.085,
+                sharp: 0.30,
+                fold: 0.09,
+                ..round
+            },
+            (_, "white-tailed doe" | "white-tailed buck") => Slit {
                 up: 0.68,
                 low: 0.76,
                 ends: [1.62, 1.20],
@@ -927,8 +947,26 @@ impl Plan {
                 fold: 0.04,
                 ..round
             },
-            // Long and slanting.
+            // Half shut: both lids cut the iris, and the corner at the nose
+            // hangs low.
             (_, "red fox") => Slit {
+                up: 0.38,
+                low: 0.41,
+                ends: [1.38, 1.14],
+                level: 0.50,
+                dark: [0.33, 0.52, 0.40],
+                dive: 0.36,
+                reach: 0.64,
+                sink: 0.70,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.12,
+                sharp: 0.50,
+                fold: 0.10,
+                ..round
+            },
+            // Long and slanting.
+            (_, "cartoon fox") => Slit {
                 up: 0.73,
                 low: 0.75,
                 ends: [1.34, 1.16],

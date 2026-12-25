@@ -218,6 +218,8 @@ pub enum AnimalEye {
     Coyote,
     /// Gold to orange, the pupil an upright slit in the light.
     Fox,
+    /// Dark amber under a heavy lid, as in the shade of its brow.
+    FoxAmber,
 }
 
 impl AnimalEye {
@@ -316,7 +318,7 @@ impl AnimalEye {
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
             Self::Coyote => 9.8,
-            Self::Fox => 8.4,
+            Self::Fox | Self::FoxAmber => 8.4,
         }
     }
 
@@ -412,7 +414,7 @@ impl AnimalEye {
             },
             Self::Elk => Look {
                 white: DARK,
-                hue: Hue::Melanin(Pigment::new(11.0, 7.0), Pigment::new(9.0, 7.0)),
+                hue: Hue::Melanin(Pigment::new(7.0, 5.0), Pigment::new(5.4, 5.0)),
                 ..look(0.86, 0.40, [1.65, 0.85], RUFF, RUFF, RUFF)
             },
             Self::Horse => Look {
@@ -921,6 +923,18 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::FoxAmber => Look {
+                white: Vec3::new(0.030, 0.018, 0.012),
+                zone: 0.44,
+                ..look(
+                    0.74,
+                    0.30,
+                    [0.80, 0.98],
+                    [0.140, 0.052, 0.017],
+                    [0.092, 0.033, 0.009],
+                    RUFF,
+                )
+            },
             Self::Vulture => Look {
                 white: DARK,
                 ..look(0.585, 0.44, round, [0.105, 0.088, 0.070], [0.085, 0.070, 0.056], RUFF)
@@ -1272,7 +1286,7 @@ impl AnimalEye {
                     [0.075, 0.095, 0.16],
                     [0.16, 0.18, 0.25],
                 )
-                .pearl([0.33, 0.365, 0.43], 0.95)
+                .pearl([0.27, 0.30, 0.36], 0.97)
             },
             Self::Sheephead => Look {
                 dome: 1.38,
