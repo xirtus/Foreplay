@@ -7,6 +7,7 @@
 //! two frames old, and lays it on the body it draws.
 
 use crate::mesh::{mat, Vertex};
+use crate::workers;
 use bevy_math::Vec3;
 use foreplay_gameplay::{AnimState, AvatarMode};
 use foreplay_persona::aging::CreaseTable;
@@ -259,21 +260,18 @@ impl SkinCoat {
     pub fn dress(&self, m: &PersonMesh, indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
         let place = |i: usize, p: &Packed| p.vertex(m.positions[i], m.normals[i]);
         let Some(now) = skin.map(|s| &s.now).filter(|n| !n.folds.is_empty()) else {
-            return (self.fixed.iter().enumerate().map(|(i, p)| place(i, p)).collect(), indices.to_vec());
+            return (workers::list(self.fixed.len(), |i| place(i, &self.fixed[i])), indices.to_vec());
         };
-        let looks: Vec<Packed> = now
-            .look
-            .iter()
-            .map(|f| {
-                // Pigment hides most of a flush.
-                let blood = if f.flush > 0.0 { 1.75 * (1.0 - 0.6 * self.melanin) * f.flush } else { 0.9 * f.flush };
-                let mut p = Packed::default();
-                p.look(blood + 0.7 * f.nip, f);
-                p
-            })
-            .collect();
+        let looks: Vec<Packed> = workers::list(now.look.len(), |i| {
+            let f = &now.look[i];
+            // Pigment hides most of a flush.
+            let blood = if f.flush > 0.0 { 1.75 * (1.0 - 0.6 * self.melanin) * f.flush } else { 0.9 * f.flush };
+            let mut p = Packed::default();
+            p.look(blood + 0.7 * f.nip, f);
+            p
+        });
         let live = |i: usize| self.fixed[i].and(&looks[m.source[i] as usize]);
-        let mut vertices: Vec<Vertex> = (0..m.positions.len()).map(|i| place(i, &live(i))).collect();
+        let mut vertices: Vec<Vertex> = workers::list(m.positions.len(), |i| place(i, &live(i)));
         let mut out = Vec::with_capacity(indices.len());
         for t in indices.chunks_exact(3) {
             let at = [0, 1, 2].map(|k| t[k] as usize);

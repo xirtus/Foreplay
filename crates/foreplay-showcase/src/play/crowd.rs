@@ -553,55 +553,37 @@ impl Crowd {
         self.frame += 1;
         let mut out = self.stands.draws(eye, &self.taken());
         let mut tex = Vec::new();
+        // everybody has a body of their own, so they can take their poses side by side
+        let (frame, stands) = (self.frame, &self.stands);
+        let mut posed: Vec<Vec<DynDraw>> = vec![Vec::new(); self.walkers.len()];
+        {
+            let jobs = self.walkers.iter().zip(&mut self.people).zip(&mut self.lods).zip(&mut posed).enumerate();
+            let jobs = jobs.filter_map(|(i, (((w, body), lod), out))| Some((i, w, body.as_mut()?, lod, out)));
+            let near = jobs.filter(|(_, w, ..)| w.pos.distance(eye) <= SEEN);
+            let work = |(i, w, body, lod, out): (usize, &Walker, &mut PersonBody, &mut Option<Lod>, &mut Vec<DynDraw>)| {
+                let d = w.pos.distance(eye);
+                *out = body.draws(w, d, (frame + i as u64) % every(d) == 0, lod, stands, t);
+            };
+            match crate::workers::pool() {
+                Some(p) => p.scope(|s| {
+                    for job in near {
+                        s.spawn(move |_| work(job));
+                    }
+                }),
+                None => near.for_each(work),
+            }
+        }
         for i in 0..self.walkers.len() {
             let w = &self.walkers[i];
             let d = w.pos.distance(eye);
-            if d > 110.0 {
+            if d > SEEN {
                 continue;
             }
-            let every = if d < 30.0 { 1 } else { 3 };
-            if let Some(Some(pb)) = self.people.get_mut(i) {
-                let a = w.anim();
-                let dt = pb.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 0.25));
-                pb.last_t = Some(t);
-                pb.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
-                let model = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
-                if self.lods[i].is_none() || (self.frame + i as u64) % every == 0 {
-                    // The pose is in the world; keep the mesh near its own origin.
-                    let mut pose = pb.mover.pose(0.0);
-                    pose.root_translation[0] -= a.pos.x;
-                    pose.root_translation[2] -= a.pos.z;
-                    // From further off nobody sees a blink.
-                    if d < 15.0 {
-                        pb.body.live(&FaceMuscles::default(), t);
-                    }
-                    let (skull, turn) = pb.mover.skull();
-                    let Some(mut laid) = pb.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { continue };
-                    if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut pb.ball) {
-                        let draws = ball.draws(&mut pb.body, t, &laid.moved(Mat4::from_translation(a.pos)), d < 15.0);
-                        out.extend(draws.iter().cloned());
-                        self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
-                        continue;
-                    }
-                    if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands)) = (w.errand, &mut pb.hands) {
-                        let draws = hands.draws(&mut pb.body, &self.stands, &spot, since, t, &laid.moved(Mat4::from_translation(a.pos)), d < 15.0);
-                        out.extend(draws.iter().cloned());
-                        self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
-                        continue;
-                    }
-                    if d < 15.0 {
-                        pb.body.swing_cheeks(&mut laid.skin, laid.skull, laid.turn, Mat4::from_translation(a.pos), t);
-                    }
-                    let draws = pb.body.wears(laid, t, Mat4::from_translation(a.pos));
-                    out.extend(draws.iter().cloned());
-                    self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
-                } else if let Some(l) = &self.lods[i] {
-                    let old = Mat4::from_rotation_translation(Quat::from_rotation_y(l.at.1), l.at.0);
-                    let dm = model * old.inverse();
-                    out.extend(l.draws.iter().map(|dd| DynDraw { skin: None, mesh: dd.mesh.clone(), model: dm * dd.model }));
-                }
+            if self.people.get(i).is_some_and(Option::is_some) {
+                out.append(&mut posed[i]);
                 continue;
             }
+            let every = every(d);
             if self.persona_people() {
                 // people still building: draw nobody rather than mix in the old models
                 continue;
@@ -626,6 +608,14 @@ impl Crowd {
     }
 }
 
+/// Nobody further off than this is drawn, metres.
+const SEEN: f32 = 110.0;
+
+/// Someone `d` metres off takes a new pose every so many frames.
+fn every(d: f32) -> u64 {
+    if d < 30.0 { 1 } else { 3 }
+}
+
 /// What the worker sends.
 enum Comes {
     Body(Box<PersonBody>),
@@ -638,6 +628,46 @@ struct PersonBody {
     hands: Option<Hands>,
     ball: Option<Baller>,
     last_t: Option<f32>,
+}
+
+impl PersonBody {
+    /// Walker `w`, `d` metres from the eye: in a `fresh` pose, or in the last one moved along.
+    fn draws(&mut self, w: &Walker, d: f32, fresh: bool, lod: &mut Option<Lod>, stands: &Stands, t: f32) -> Vec<DynDraw> {
+        let a = w.anim();
+        let dt = self.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 0.25));
+        self.last_t = Some(t);
+        self.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
+        if let (false, Some(l)) = (fresh, &*lod) {
+            let model = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
+            let old = Mat4::from_rotation_translation(Quat::from_rotation_y(l.at.1), l.at.0);
+            let dm = model * old.inverse();
+            return l.draws.iter().map(|dd| DynDraw { skin: None, mesh: dd.mesh.clone(), model: dm * dd.model }).collect();
+        }
+        // The pose is in the world; keep the mesh near its own origin.
+        let mut pose = self.mover.pose(0.0);
+        pose.root_translation[0] -= a.pos.x;
+        pose.root_translation[2] -= a.pos.z;
+        // From further off nobody sees a blink.
+        let close = d < 15.0;
+        if close {
+            self.body.live(&FaceMuscles::default(), t);
+        }
+        let (skull, turn) = self.mover.skull();
+        let Some(mut laid) = self.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { return Vec::new() };
+        let here = Mat4::from_translation(a.pos);
+        let draws = if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut self.ball) {
+            ball.draws(&mut self.body, t, &laid.moved(here), close)
+        } else if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands)) = (w.errand, &mut self.hands) {
+            hands.draws(&mut self.body, stands, &spot, since, t, &laid.moved(here), close)
+        } else {
+            if close {
+                self.body.swing_cheeks(&mut laid.skin, laid.skull, laid.turn, here, t);
+            }
+            self.body.wears(laid, t, here)
+        };
+        *lod = Some(Lod { draws: draws.clone(), textured: Vec::new(), at: (a.pos, a.yaw) });
+        draws
+    }
 }
 
 #[cfg(test)]
