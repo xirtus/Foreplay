@@ -6,13 +6,14 @@
 //! * who: `who=NAME` from the cast (the player if left out)
 //! * pose: `elbow`, `knee`, `hip`, `bow`, `turn`, `twist`, `wrist`, `raise`, `fore` in degrees
 //! * state: `run=MIN` at `speed=M/S`, `rest=MIN`, `cold=MIN` at `air=C`
+//! * face: `age=YEARS`, `smile`, `frown`, `brows` 0..1, `lines=0` without wrinkles
 //! * camera: `at=BONE`, `yaw`, `pitch`, `tall=METRES`, `up`, `side`, `size=W`, `ratio`, `sun=DEGREES` round the person
 //! * `old=1` draws plain fabric, as before living skin
 //! * a dial per reaction: `slide`, `wrinkles`, `flush`, `sweat`, `veins`, `goose`
 
 use bevy_math::{Mat3, Mat4, Quat, Vec3};
 use foreplay_people::basis::Basis;
-use foreplay_people::{Legs, Motion, PoseSpec, Region, Side, Sleeves};
+use foreplay_people::{FaceMuscles, Legs, Motion, Outfit, PoseSpec, Region, Side, Sleeves};
 use foreplay_persona::scalp_hair::scalp_weight;
 use foreplay_showcase::layout::Layout;
 use foreplay_showcase::mesh::{mat, Content, Mesh, Vertex};
@@ -46,7 +47,18 @@ fn main() {
 fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &str)], ground: Vec3) {
     let text = |k: &str| keys.iter().find(|p| p.0 == k).map(|p| p.1);
     let num = |k: &str, or: f32| text(k).map_or(or, |v| v.parse().expect("number"));
-    let mut who = GamePerson::named_in(text("who").unwrap_or(PLAYER), HAIR, |o| (o.sleeves, o.legs, o.barefoot) = (Sleeves::Short, Legs::Shorts, true)).expect("someone in the cast");
+    let name_of = text("who").unwrap_or(PLAYER);
+    let dress = |o: &mut Outfit| (o.sleeves, o.legs, o.barefoot) = (Sleeves::Short, Legs::Shorts, true);
+    let mut who = match text("age") {
+        Some(_) => GamePerson::named_at(name_of, num("age", 30.0), HAIR, dress),
+        None => GamePerson::named_in(name_of, HAIR, dress),
+    }
+    .expect("someone in the cast");
+    if num("lines", 1.0) > 0.0 {
+        who.wrinkle(1);
+    }
+    let both = |k: &str| [num(k, 0.0); 2];
+    who.live(&FaceMuscles { zygomaticus_major: both("smile"), cheek_raiser: both("smile"), corrugator: both("frown"), frontalis_inner: both("brows"), frontalis_outer: both("brows"), ..FaceMuscles::default() }, 0.0);
     let mut skin = GameSkin::new(&who.person);
     skin.in_step = true;
     let c = &mut skin.controls;
@@ -111,7 +123,7 @@ fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &st
     let width = num("size", 900.0) as u32;
     let height = (width as f32 * num("ratio", 1.0)) as u32;
     let view = View { name: name.into(), eye, target, fov_deg: 2.0 * (0.5 * tall / far).atan().to_degrees(), time: 15.5, shadow_center: target, shadow_radius: num("shade", 1.2), exposure: num("exposure", 0.62) };
-    let frame = PlayFrame { view, draws, hud: Vec::new(), rects: Vec::new(), textured: Vec::new(), trample: Vec::new(), env, ground_stamps: Vec::new(), veins };
+    let frame = PlayFrame { view, draws, hud: Vec::new(), rects: Vec::new(), textured: Vec::new(), trample: Vec::new(), env, ground_stamps: Vec::new(), veins, wrinkles: who.wrinkles.iter().cloned().collect() };
     let _ = r.render_play_image(&frame, &mut [], width, height, 2.0);
     let t0 = std::time::Instant::now();
     r.render_play_image(&frame, &mut [], width, height, 2.0).save(out.join(format!("{name}.png"))).expect("write picture");

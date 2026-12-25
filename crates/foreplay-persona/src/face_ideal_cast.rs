@@ -875,7 +875,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 0.15), ("jaw_angle", 1.04), ("jaw_width", 0.52), ("eye_bag", 0.94), ("smile_fold", 0.57), ("cheek_apple", 1.43), ("eye_open", 0.35), ("brow_height", 0.29)],
     },
-    // Leila
+    // Samira
     ScanForm {
         scan: [
             0.28, 2.04, -2.13, 0.68, -0.34, 0.81, -0.95, -0.90, 0.99, -0.17, -0.35, -0.62,
@@ -938,7 +938,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 1.06), ("lip_ledge", 0.68), ("upper_lip_out", 0.59), ("lower_lip_out", 0.59), ("face_length", 0.65), ("eye_open", 0.35), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("brow_height", 0.70), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("cheekbone_height", 0.30), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
-    // Bruno
+    // Ruben
     ScanForm {
         scan: [
             -0.22, -1.19, -0.50, -0.49, 0.67, -1.38, 0.64, 0.69, 0.70, 0.58, 0.41, 0.89,
@@ -1169,7 +1169,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 0.08), ("eye_size", 0.86), ("eye_open", 0.35), ("eye_corner_lift", 0.99), ("cheekbone_height", 1.03), ("brow_height", 0.34), ("jaw_corner", -0.80), ("jaw_width", -0.50), ("jaw_edge", -0.40), ("brow_ridge", -0.70), ("glabella", -0.50), ("chin_width", -0.40), ("lip_fullness", 0.40), ("nose_bridge_width", -0.40)],
     },
-    // Astrid
+    // Solveig
     ScanForm {
         scan: [
             0.84, -0.67, -0.41, 0.10, 0.30, -0.94, 1.49, -0.85, -0.46, -0.84, 0.74, -0.76,
@@ -1631,7 +1631,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 1.10), ("eye_corner_lift", -0.85), ("lip_ledge", 0.83), ("upper_lip_out", 0.73), ("lower_lip_out", 0.73), ("chin_projection", 0.99), ("jowl", 0.90), ("chin_under", 1.50), ("throat", 1.30), ("neck_front", 1.20), ("cheek_line", 0.50), ("jaw_back", 0.30), ("jaw_edge", 0.30), ("chin_side", 0.70), ("eye_open", 0.35), ("brow_height", 0.56)],
     },
-    // Greta
+    // Walburga
     ScanForm {
         scan: [
             0.25, 0.51, 0.40, 1.59, 0.29, 0.85, -0.09, 0.14, -0.74, 0.20, -0.64, -0.02,
@@ -1673,7 +1673,7 @@ static HEADS: [ScanForm; 100] = [
         ],
         sliders: &[("ear_free", 1.0), ("neck_width", 0.08), ("cheekbone_width", 1.03), ("cheek_low", -0.95), ("eye_corner_lift", -0.82), ("temple", -1.06), ("cheek_mid", -0.63), ("eye_open", 0.27), ("brow_height", 0.34)],
     },
-    // Isolde
+    // Rosalind
     ScanForm {
         scan: [
             0.68, 0.14, -0.91, -0.93, -1.21, -1.30, -0.59, -0.80, -1.57, 0.27, 0.34, 1.10,
@@ -3239,7 +3239,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Leila",
+        name: "Samira",
         man: false,
         base: 0,
         shape: Shape::Scan(&HEADS[41]),
@@ -3262,7 +3262,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 35.0,
-            tall: 1.70,
+            tall: 1.53,
             ..BARE
         },
     },
@@ -3323,7 +3323,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Bruno",
+        name: "Ruben",
         man: true,
         base: 1,
         shape: Shape::Scan(&HEADS[44]),
@@ -3346,7 +3346,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 17.7,
-            tall: 1.78,
+            tall: 1.74,
             ..BARE_MAN
         },
     },
@@ -3631,7 +3631,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Astrid",
+        name: "Solveig",
         man: false,
         base: 0,
         shape: Shape::Scan(&HEADS[55]),
@@ -3654,7 +3654,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 23.9,
-            tall: 1.57,
+            tall: 1.63,
             ..BARE
         },
     },
@@ -4247,7 +4247,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Greta",
+        name: "Walburga",
         man: false,
         base: 0,
         shape: Shape::Scan(&HEADS[77]),
@@ -4270,7 +4270,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 27.1,
-            tall: 1.58,
+            tall: 1.51,
             ..BARE
         },
     },
@@ -4303,7 +4303,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         },
     },
     CastMember {
-        name: "Isolde",
+        name: "Rosalind",
         man: false,
         base: 0,
         shape: Shape::Scan(&HEADS[79]),
@@ -4326,7 +4326,7 @@ pub const CHARACTERS: [CastMember; 82] = [
             bare: 0.8,
             eyes: EyeShape::Round,
             build: 17.5,
-            tall: 1.67,
+            tall: 1.65,
             ..BARE
         },
     },

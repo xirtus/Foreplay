@@ -202,6 +202,36 @@ impl FaceParams {
     }
 }
 
+impl FaceParams {
+    /// What the years add to eyes, teeth and hair; nothing for people without
+    /// [`FaceParams::aging`].
+    #[must_use]
+    pub fn age_now(&self) -> Option<crate::aging::FaceAge> {
+        self.aging.as_ref().map(|a| a.for_face(self))
+    }
+
+    /// Gives an eyeball this person's iris, white and pupil, as they are at
+    /// their age.
+    pub fn dress_eye(&self, eye: &mut EyeGlobe) {
+        eye.look = self.eye_look;
+        if let Some(age) = self.age_now() {
+            age.dress_eye(eye);
+        }
+    }
+
+    /// Their teeth at their age.
+    #[must_use]
+    pub fn teeth_now(&self) -> crate::person_looks::TeethLook {
+        self.age_now().map_or(self.teeth, |a| a.teeth(self.teeth))
+    }
+
+    /// How much hair they have lost.
+    #[must_use]
+    pub fn hair_loss(&self) -> crate::scalp_hair::HairLoss {
+        self.age_now().map_or_else(Default::default, |a| a.hair_loss())
+    }
+}
+
 impl Default for FaceParams {
     fn default() -> Self {
         Self {
