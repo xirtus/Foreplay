@@ -1,9 +1,51 @@
 //! The white-tailed deer.
 
 use crate::coat::Skin;
-use crate::plan::{Flesh, Gait, Limb, Plan, bone, dice};
+use crate::muscle::surface;
+use crate::paws::{On, Skull};
+use crate::plan::{Flesh, Gait, Limb, Plan, bone, bone::HEAD, dice, mirror};
+use On::{Mid, Side};
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
+
+const MM: f32 = 0.001;
+
+/// Places in millimetres: out from the middle, ahead of the front teeth, up.
+/// Solved from eight photographs of living deer (`tools/marks/deer.json`).
+#[rustfmt::skip]
+pub(crate) const SKULL: Skull = Skull {
+    big: MM,
+    tip: [18.0, 30.0],
+    nose: [1.195, 0.895],
+    lean: 0.38,
+    rows: &[
+    // The braincase, and the forehead between the eyes.
+    (Mid(HEAD), [0.0, -230.0, 84.0], [0.0, -184.0, 85.0], 41.0, 40.0, 1.04, 18.0),
+    (Mid(HEAD), [0.0, -196.0, 84.0], [0.0, -128.0, 67.0], 38.0, 31.0, 1.28, 18.0),
+    // The long bridge.
+    (Mid(HEAD), [0.0, -128.0, 66.0], [0.0, -40.0, 42.0], 31.0, 22.0, 0.98, 16.0),
+    (Mid(HEAD), [0.0, -52.0, 30.0], [0.0, -4.0, 28.0], 25.0, 20.0, 1.18, 14.0),
+    // Lips, wider than the bridge over them.
+    (Side(HEAD), [12.0, -5.0, 19.0], [18.0, -42.0, 13.0], 13.0, 18.0, 1.0, 10.0),
+    (Mid(HEAD), [0.0, -20.0, -5.0], [0.0, -48.0, -5.0], 10.0, 15.0, 1.45, 8.0),
+    // The jaw, deep at the back where the cheek teeth grind.
+    (Mid(HEAD), [0.0, -48.0, -4.0], [0.0, -138.0, -4.0], 16.0, 27.0, 1.00, 14.0),
+    (Side(HEAD), [11.0, -90.0, 10.0], [21.0, -177.0, 6.0], 21.0, 32.0, 1.0, 20.0),
+    (Side(HEAD), [14.0, -72.0, 28.0], [25.0, -157.0, 38.0], 20.0, 27.0, 1.0, 18.0),
+    // The orbit stands out from the skull like a bracket.
+    (Side(HEAD), [36.0, -140.0, 88.0], [44.0, -177.0, 94.0], 9.0, 13.0, 1.0, 13.0),
+    (Side(HEAD), [30.0, -116.0, 54.0], [42.0, -183.0, 60.0], 14.0, 17.0, 1.0, 14.0),
+    // The root of the ear.
+    (Side(HEAD), [46.0, -234.0, 96.0], [60.0, -246.0, 106.0], 21.0, 18.0, 1.0, 13.0),
+    // The fur of the throat.
+    (Mid(HEAD), [0.0, -156.0, -2.0], [0.0, -220.0, 16.0], 36.0, 46.0, 1.05, 20.0),
+    // The broad nose.
+    (Mid(HEAD), [0.0, 3.0, 38.0], [0.0, 5.0, 28.0], 13.0, 12.0, 1.85, 7.0),
+    ],
+};
+
+/// The middle of the pupil on the skull, for the coat round the eye.
+pub(crate) const PUPIL: Vec3 = Vec3::new(56.0, 80.0, -159.0);
 
 impl Plan {
     /// A white-tailed doe: about a metre at the shoulder. No two seeds are
@@ -41,14 +83,15 @@ impl Plan {
         };
         let neck = vec3(0.0, 0.845, 0.400);
         let nape = vec3(0.0, 1.075, 0.530);
-        let poll = vec3(0.0, 1.305, 0.645);
-        let nose = vec3(0.0, 1.195, 0.895);
+        let on = |p: [f32; 3]| Vec3::from_array(SKULL.at(p));
+        let poll = on([0.0, -242.0, 80.0]);
+        let nose = on([0.0, 18.0, 30.0]);
         let loin = vec3(0.0, 0.900, -0.300);
         let back = vec3(0.0, 0.895, 0.020);
         let (bones, legs) = Self::frame(
             [loin, back, neck, nape, poll, nose],
             vec3(0.0, 0.900, -0.550),
-            [vec3(0.052, 1.345, 0.625), vec3(0.150, 1.480, 0.590)],
+            [on([58.0, -246.0, 100.0]), on([166.0, -292.0, 186.0])],
             [vec3(0.0, 0.905, -0.590), vec3(0.0, 0.700, -0.675)],
             &front,
             &hind,
@@ -160,74 +203,25 @@ impl Plan {
             0.76,
             0.03,
         );
-        // The head: braincase, cheeks, a long narrow muzzle, the jaw below.
-        put(
-            HEAD,
-            vec3(0.0, 1.300, 0.640),
-            vec3(0.0, 1.292, 0.712),
-            0.056,
-            0.053,
-            0.98,
-            0.03,
-        );
-        put(
-            HEAD,
-            vec3(0.0, 1.292, 0.705),
-            vec3(0.0, 1.228, 0.842),
-            0.050,
-            0.027,
-            0.86,
-            0.025,
-        );
-        put(
-            HEAD,
-            vec3(0.0, 1.228, 0.842),
-            vec3(0.0, 1.206, 0.882),
-            0.027,
-            0.0205,
-            0.95,
-            0.012,
-        );
-        put(
-            HEAD,
-            vec3(0.0, 1.240, 0.655),
-            vec3(0.0, 1.196, 0.838),
-            0.050,
-            0.018,
-            0.92,
-            0.05,
-        );
-        for s in [1.0f32, -1.0] {
-            let v = |x: f32, y: f32, z: f32| vec3(x * s, y, z);
-            // Brow and cheekbone over the eye.
-            put(
-                HEAD,
-                v(0.036, 1.314, 0.696),
-                v(0.032, 1.292, 0.744),
-                0.018,
-                0.012,
-                1.0,
-                0.018,
-            );
-            put(
-                HEAD,
-                v(0.034, 1.262, 0.700),
-                v(0.020, 1.236, 0.790),
-                0.019,
-                0.014,
-                1.0,
-                0.02,
-            );
-            // The root of the ear.
-            put(
-                HEAD,
-                v(0.046, 1.332, 0.630),
-                v(0.060, 1.356, 0.622),
-                0.021,
-                0.016,
-                1.0,
-                0.015,
-            );
+        // The head, on the measured skull.
+        let mut skull = Vec::new();
+        for (on, a, b, ra, rb, wide, soft) in SKULL.head() {
+            for side in 0..=usize::from(matches!(on, Side(_))) {
+                let at = |p| {
+                    let p = Vec3::from_array(p);
+                    if side == 0 { p } else { mirror(p) }
+                };
+                put(HEAD, at(a), at(b), ra, rb, wide, soft);
+                skull.push(Flesh {
+                    bone: HEAD,
+                    a: at(a),
+                    b: at(b),
+                    ra,
+                    rb,
+                    wide,
+                    soft,
+                });
+            }
         }
         put(
             TAIL,
@@ -450,10 +444,10 @@ impl Plan {
             for s in [1.0f32, -1.0] {
                 let beam = |t: f32| {
                     vec3(
-                        s * (0.030 + 0.190 * (t * 2.0).min(1.0).powf(0.8)
+                        s * (0.038 + 0.190 * (t * 2.0).min(1.0).powf(0.8)
                             - 0.075 * (t - 0.5).max(0.0) * 2.0),
-                        1.345 + 0.190 * (t * 1.7).min(1.0).powf(0.7) + 0.015 * t,
-                        0.655 - 0.085 * (t * 3.1).min(1.57).sin() + 0.290 * t * t,
+                        1.362 + 0.190 * (t * 1.7).min(1.0).powf(0.7) + 0.015 * t,
+                        0.700 - 0.085 * (t * 3.1).min(1.57).sin() + 0.290 * t * t,
                     )
                 };
                 antlers.push(
@@ -501,16 +495,16 @@ impl Plan {
             legs,
             mass: 62.0,
             hip: 0.85,
-            mouth: vec3(0.0, 1.178, 0.872),
+            mouth: on([0.0, -18.0, -17.0]),
             eyes: [vec3(0.0385, 1.291, 0.7245), vec3(-0.0385, 1.291, 0.7245)],
             eye_radius: 0.0165,
             sight: AnimalEye::Deer,
-            gaze: vec3(0.88, 0.05, 0.47),
+            gaze: vec3(0.83, 0.05, 0.55),
             lean: 0.4,
             ribs: 13,
             antlers,
             locks: Vec::new(),
-            ear: [0.187, 2.35],
+            ear: [0.212, 2.35],
             easy: [0.22, 0.10, -0.22],
             high: [-0.06, -0.05, 0.06],
             graze: [1.40, 0.66, -1.12],
@@ -565,6 +559,16 @@ impl Plan {
             paws: None,
             whiskers: (Vec3::ZERO, 0.0),
         };
+        plan.carve(
+            &skull,
+            &SKULL,
+            [[15.0, 13.0, 34.0], [21.0, 3.0, 36.0], [28.0, -7.0, 41.0]],
+            [-13.0, -52.0, 3.0],
+            0.62,
+        );
+        let out = plan.gaze.normalize();
+        let eye = surface(&skull, on([42.0, -159.0, 79.0]), out) - out * 0.52 * plan.eye_radius;
+        plan.eyes = [eye, mirror(eye)];
         plan.sockets();
         plan.scale((if buck { 1.06 } else { 0.97 }) * (0.95 + 0.1 * dice(seed, 3)));
         plan
