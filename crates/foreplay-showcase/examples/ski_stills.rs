@@ -130,7 +130,7 @@ impl Run {
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
             "moguls" => (Slope::moguls(28.0), Skis::MOGUL, 6.0),
-            "fall" => (Slope { pit: Some([0.0, 6.0, 2.2, 4.2]), ..Slope::new(20.0, 1.4, 110.0) }, Skis::POWDER, 0.0),
+            "fall" => (Slope { pit: Some([0.0, 6.0, 2.2, 5.0]), ..Slope::new(20.0, 1.4, 110.0) }, Skis::POWDER, 0.0),
             _ => (Slope::new(num("FALL", 26.0), 2.4, num("RHO", 55.0)), Skis::POWDER, 7.0),
         };
         let cover = Cover::new(0.05);
@@ -155,6 +155,9 @@ impl Run {
         };
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
         self.spray.throw(&self.rider.skier, num("PUFF", 0.0003));
+        if self.rider.skier.buried > 0.0 {
+            self.cover.settle(&self.slope);
+        }
         let (cover, slope) = (&self.cover, &self.slope);
         self.spray.splash(&self.rider.skier, 0.0015, |x, z| cover.top(slope, x, z));
         let down = self.spray.step(DT, |x, z| cover.top(slope, x, z));
@@ -567,6 +570,8 @@ fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
 fn flying(s: &mut Set, run: &Run, near: Vec3) {
     const CELL: f32 = 0.055;
     let n = [130, 90, 170];
+    // Over the snow, also when they are deep in it.
+    let near = near.with_y(near.y.max(run.slope.column(near.x, near.z).top() + 0.8));
     let mut haze = Haze::new(near - v(n[0] as f32, 36.0, n[2] as f32) * v(0.5, 1.0, 0.62) * CELL, CELL, n);
     let (mut at, mut n, mut c, mut tris) = (vec![], vec![], vec![], vec![]);
     for (i, q) in run.spray.clumps.iter().enumerate() {

@@ -50,26 +50,42 @@ impl Air {
 
     #[must_use]
     pub fn at(&self, p: Vec3) -> Vec3 {
+        self.around(p, |_| 1.0)
+    }
+
+    /// Between the cells around a place, each as it weighs: dust in a jet goes with the jet, not with the
+    /// still air beside it.
+    fn around(&self, p: Vec3, weighs: impl Fn([i32; 3]) -> f32) -> Vec3 {
         let q = p / Self::CELL - 0.5;
         let f = q.floor();
         let (i, w) = (f.as_ivec3(), q - f);
-        let mut sum = Vec3::ZERO;
+        let (mut sum, mut all) = (Vec3::ZERO, 0.0);
         for k in 0..8 {
             let o = bevy_math::IVec3::new(k & 1, k >> 1 & 1, k >> 2);
             let share = Vec3::select(o.cmpeq(bevy_math::IVec3::ONE), w, 1.0 - w).element_product();
-            if let Some(v) = self.cells.get(&(i + o).to_array()) {
+            let cell = (i + o).to_array();
+            let share = share * weighs(cell);
+            all += share;
+            if let Some(v) = self.cells.get(&cell) {
                 sum += *v * share;
             }
         }
-        sum
+        sum / all.max(1e-9)
+    }
+
+    /// What the snow in each cell weighs (kg) and carries (kg m/s) becomes one with the air there. A cell
+    /// of air weighs 17 g; full of dust it is ten times as heavy, goes on as far and falls as fast.
+    fn load(&mut self, dt: f32, snow: &HashMap<[i32; 3], (f32, Vec3)>) {
+        let own = Self::RHO * Self::CELL.powi(3);
+        for (c, (kg, p)) in snow {
+            let v = self.cells.entry(*c).or_default();
+            *v = (*v * own + *p) / (own + kg) - Vec3::Y * (9.81 * dt * kg / (own + kg));
+        }
     }
 
     /// The air goes on where it was going, drags its neighbours along and tires.
-    fn step(&mut self, dt: f32, pushed: HashMap<[i32; 3], Vec3>) {
-        let volume = Self::RHO * Self::CELL.powi(3);
-        for (c, p) in pushed {
-            *self.cells.entry(c).or_default() += p / volume;
-        }
+    fn step(&mut self, dt: f32, snow: &HashMap<[i32; 3], (f32, Vec3)>) {
+        let own = Self::RHO * Self::CELL.powi(3);
         let was = std::mem::take(self);
         let mut to: HashMap<[i32; 3], Vec3> = HashMap::with_capacity(was.cells.len() * 2);
         let near = |c: [i32; 3]| (0..3).flat_map(move |a| [-1, 1].map(|d| { let mut n = c; n[a] += d; n }));
@@ -80,8 +96,9 @@ impl Air {
             let v = was.at(p - here * dt);
             let round = near(c).map(|n| was.cells.get(&n).copied().unwrap_or_default()).sum::<Vec3>() / 6.0;
             // Eddies mix over a tenth of a cell's width times the speed there.
-            let mix = (0.6 * (here.length() + round.length()) * dt / Self::CELL).min(0.5);
-            let v = v.lerp(round, mix) * (1.0 - 0.7 * dt);
+            let light = own / (own + snow.get(&c).map_or(0.0, |s| s.0));
+            let mix = (0.6 * (here.length() + round.length()) * dt / Self::CELL).min(0.5) * light;
+            let v = v.lerp(round, mix) * (1.0 - 0.7 * light * dt);
             if v.length_squared() > 0.0025 {
                 to.insert(c, v);
             }
@@ -166,19 +183,25 @@ impl Spray {
     /// `dt` seconds on; `ground` is how high the snow lies. Gives back what has landed.
     pub fn step(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Clump> {
         let mut down = vec![];
-        let mut pushed: HashMap<[i32; 3], Vec3> = HashMap::new();
         let mut clumps = std::mem::take(&mut self.clumps);
+        // The drag of a rough ball, and Stokes' for the finest: how much of its own way a bit loses in this step.
+        let drag = |c: &Clump, off: Vec3| 0.75 * 1.29 / (LUMP * c.size) * off.length() + 18.0 * 1.7e-5 / (LUMP * c.size * c.size);
+        let mut snow: HashMap<[i32; 3], (f32, Vec3)> = HashMap::new();
+        for c in &clumps {
+            let off = c.velocity - self.wind - self.air.at(c.at);
+            let k = drag(c, off) * dt;
+            let kg = c.mass * k / (1.0 + k);
+            let s = snow.entry(Air::cell(c.at)).or_default();
+            *s = (s.0 + kg, s.1 + (c.velocity - self.wind) * kg);
+        }
+        self.air.load(dt, &snow);
+        let own = Air::RHO * Air::CELL.powi(3);
         clumps.retain_mut(|c| {
-            let air = self.wind + self.air.at(c.at);
+            let air = self.wind + self.air.around(c.at, |i| own + snow.get(&i).map_or(0.0, |s| s.0));
             // Eddies smaller than a cell.
             let stir = Vec3::new(self.roll() - 0.5, self.roll() - 0.5, self.roll() - 0.5) * (1.2 * (air - self.wind).length());
             let off = c.velocity - air - stir;
-            // The drag of a rough ball, and Stokes' for the finest.
-            let k = 0.75 * 1.29 / (LUMP * c.size) * off.length() + 18.0 * 1.7e-5 / (LUMP * c.size * c.size);
-            let now = air + stir + (off - Vec3::Y * (9.81 * dt)) / (1.0 + k * dt);
-            // What the snow loses, the air gets.
-            *pushed.entry(Air::cell(c.at)).or_default() += (c.velocity - Vec3::Y * (9.81 * dt) - now) * c.mass;
-            c.velocity = now;
+            c.velocity = air + stir + (off - Vec3::Y * (9.81 * dt)) / (1.0 + drag(c, off) * dt);
             c.at += c.velocity * dt;
             let up = c.at.y > ground(c.at.x, c.at.z);
             if !up {
@@ -187,7 +210,7 @@ impl Spray {
             up
         });
         self.clumps = clumps;
-        self.air.step(dt, pushed);
+        self.air.step(dt, &snow);
         down
     }
 }
