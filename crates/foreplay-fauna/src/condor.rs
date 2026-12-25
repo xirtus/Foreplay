@@ -92,6 +92,7 @@ pub fn vane(long: f32, half: f32, loose: f32) -> Vane {
         loose,
         shaft: 0.25 + 0.0055 * long,
         down: 0.12,
+        point: 0.0,
     }
 }
 
@@ -710,6 +711,7 @@ pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
         speed: 12.5,
         way: &air::CONDOR,
         span: 3.03,
+        tip: [0.209, 0.151],
         busy: false,
         waves: 0.0,
         bow: 0.18,

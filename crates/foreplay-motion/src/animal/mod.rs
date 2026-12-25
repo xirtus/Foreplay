@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Instinct for animals. One way in for all of them ([`Animal`]), and one
-//! module for each way of getting about: [`water`], [`land`], [`steps`]
+//! module for each way of getting about: [`water`], [`fins`], [`land`], [`steps`]
 //! (two feet) and [`air`].
 //!
 //! What they share is only that way in. The numbers of a kind are constants
@@ -20,9 +20,11 @@
 //! answered with the strengths of the face's muscles.
 
 pub mod air;
+pub mod fins;
 pub mod land;
 pub mod steps;
 pub mod water;
+pub mod wind;
 
 use bevy_math::{Quat, Vec3};
 

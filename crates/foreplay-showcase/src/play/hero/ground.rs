@@ -2,89 +2,32 @@
 //!
 //! `IslandWorld::ground_below` answers with the gameplay floor (carved
 //! terrain, decks, walkable solids). The asphalt and lane ribbons are drawn
-//! on top of that floor (`scene::build_roads`: centre-line height + 0.10 m
+//! on top of that floor (`road::mesh`: about the centre-line height + 0.10 m
 //! over a carve 0.05-0.12 m deep: measured 0.20 m mean, 0.35 m max above
 //! `ground_below`), so feet planted on the gameplay floor
 //! sink into the visible road. [`FootGround`] adds the ribbon tops back for
 //! foot placement only; the simulation keeps its own floor.
 
-use crate::layout::{Layout, RoadKind};
+use crate::layout::Layout;
 use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::{Surface, WaterSample, WorldQuery};
-use std::collections::HashMap;
 
-/// Height of the drawn ribbon over its centre-line points (`scene::build_roads`).
-pub const RIBBON_LIFT: f32 = 0.10;
-const CELL: f32 = 8.0;
-
-/// Asphalt / lane ribbon segments bucketed on a coarse grid.
+/// The drawn asphalt, without the gravel beside it.
 #[derive(Debug, Default)]
-pub struct RoadIndex {
-    /// Both ends, half the width, and which road.
-    segs: Vec<(Vec3, Vec3, f32, u32)>,
-    cells: HashMap<(i32, i32), Vec<u32>>,
-}
+pub struct RoadIndex(crate::road::Decks);
 
 impl RoadIndex {
     pub fn new(lay: &Layout) -> Self {
-        let mut idx = RoadIndex::default();
-        for (r, road) in lay.roads.iter().enumerate() {
-            if !matches!(road.kind, RoadKind::Asphalt | RoadKind::Lane) || road.pts.len() < 2 {
-                continue;
-            }
-            let n = road.pts.len();
-            let segs = if road.closed { n } else { n - 1 };
-            for s in 0..segs {
-                let (a, b) = (road.pts[s], road.pts[(s + 1) % n]);
-                let half = road.width * 0.5;
-                let k = idx.segs.len() as u32;
-                idx.segs.push((a, b, half, r as u32));
-                let lo = Vec2::new(a.x.min(b.x), a.z.min(b.z)) - Vec2::splat(half);
-                let hi = Vec2::new(a.x.max(b.x), a.z.max(b.z)) + Vec2::splat(half);
-                for cx in (lo.x / CELL).floor() as i32..=(hi.x / CELL).floor() as i32 {
-                    for cz in (lo.y / CELL).floor() as i32..=(hi.y / CELL).floor() as i32 {
-                        idx.cells.entry((cx, cz)).or_default().push(k);
-                    }
-                }
-            }
-        }
-        idx
+        Self(crate::road::Decks::new(lay))
     }
 
-    /// Top of the drawn road ribbon at x, z (None off the asphalt).
+    /// Top of the drawn road at x, z (None off the asphalt).
     pub fn top(&self, x: f32, z: f32) -> Option<f32> {
-        let p = Vec2::new(x, z);
-        let list = self.cells.get(&((x / CELL).floor() as i32, (z / CELL).floor() as i32))?;
-        let mut best: Option<f32> = None;
-        // the nearest piece of each road, as `play::world` has it
-        let mut near: Option<(u32, f32, f32)> = None;
-        for &k in list {
-            let (a, b, half, road) = self.segs[k as usize];
-            let (a2, b2) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
-            let ab = b2 - a2;
-            let t = ((p - a2).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
-            let d = (a2 + ab * t).distance(p);
-            if d > half {
-                continue;
-            }
-            if let Some((r, _, y)) = near
-                && r != road
-            {
-                best = Some(best.map_or(y, |o: f32| o.max(y)));
-                near = None;
-            }
-            if near.is_none_or(|n| d < n.1) {
-                near = Some((road, d, a.y + (b.y - a.y) * t + RIBBON_LIFT));
-            }
-        }
-        if let Some((_, _, y)) = near {
-            best = Some(best.map_or(y, |o: f32| o.max(y)));
-        }
-        best
+        self.0.top(Vec2::new(x, z), 0.0, false, |_| true)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.segs.is_empty()
+        self.0.is_empty()
     }
 }
 
@@ -97,7 +40,7 @@ pub struct FootGround<'a> {
 
 impl std::fmt::Debug for FootGround<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FootGround").field("segments", &self.roads.segs.len()).finish()
+        f.debug_struct("FootGround").field("none", &self.roads.is_empty()).finish()
     }
 }
 
@@ -152,6 +95,7 @@ pub fn built_roads() -> Option<&'static RoadIndex> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::RoadKind;
     use crate::play::world::IslandWorld;
 
     /// How far the drawn asphalt sits above the gameplay floor (why feet sank
@@ -168,7 +112,7 @@ mod tests {
             for p in road.pts.iter().step_by(3) {
                 let q = Vec3::new(p.x, p.y + 0.4, p.z);
                 let floor = world.ground_below(q);
-                let top = p.y + RIBBON_LIFT;
+                let Some(top) = roads.top(p.x, p.z) else { continue };
                 if top - floor > 0.4 || top < floor {
                     continue; // bridge decks, tunnels
                 }
