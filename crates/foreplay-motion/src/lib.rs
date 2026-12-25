@@ -59,8 +59,13 @@
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
+//! * [`animal`]: every other body, each kind with numbers of its own: dolphins,
+//!   whales and sharks that earn their speed with every beat of the tail.
 //! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
 //!   arguing; hands land on the other body and do not pass through it.
+//! * [`using`]: using things: an object says how it is used (where to stand,
+//!   what each hand, foot and the face do, and when) and any body follows it;
+//!   [`knacks`] has a drinking fountain, a bar and a smoke break.
 //! * [`speech`]: lips and jaw of a talking face, from words or from a voice,
 //!   learned from filmed people.
 //!
@@ -68,6 +73,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod animal;
 pub mod balance;
 pub mod body;
 pub mod buried;
@@ -85,6 +91,8 @@ pub mod ik;
 pub mod inertia;
 pub mod instinct;
 pub mod joints;
+pub mod knacks;
+mod limbs;
 pub mod feeling;
 pub mod metrics;
 pub mod mired;
@@ -97,6 +105,7 @@ pub mod runtime;
 pub mod skeleton;
 pub mod speech;
 pub mod swim;
+pub mod using;
 
 pub use bevy_math::{Quat, Vec3};
 pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};

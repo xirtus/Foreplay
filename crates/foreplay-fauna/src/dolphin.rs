@@ -8,7 +8,7 @@ use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
-use crate::swim::{Stroke, Swimmer, spine_held};
+use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::whale::{Line, curve};
 use crate::wing::{Clay, Held, Seam, settle};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -1391,7 +1391,12 @@ impl Plan {
             },
         };
         let rest = self.bones().into_iter().map(|p| p * 0.001).collect();
-        Swimmer::new(stroke, rest, at, yaw, time)
+        let way = match self.coat {
+            Coat::Orca => &water::ORCA,
+            Coat::Sperm => &water::SPERM_WHALE,
+            Coat::Dolphin => &water::BOTTLENOSE,
+        };
+        Swimmer::new(stroke, rest, at, yaw, time).by(way, self.long * 0.001, &JOINTS)
     }
 }
 

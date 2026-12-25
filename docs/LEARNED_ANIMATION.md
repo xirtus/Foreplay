@@ -257,6 +257,31 @@ missing: chests and clothes do not give way, and nobody's face changes yet.
 cargo run --release -p foreplay-showcase --example together_stills -- OUT_DIR hug Dorian Alma 1.4
 ```
 
+### Using things (`using.rs`, `knacks.rs`, `foreplay_people::using`)
+
+A thing carries a `Knack`: where to stand, and beat by beat where hips, feet, palms, lips and eyes
+go. These are places on the thing, never joint angles, so one knack fits every body and a new thing
+is a page of numbers, not an animation. `knacks` has a drinking fountain, a bar with stools and a
+glass, and a smoke break (adults only: who may is for the game to say).
+
+`Using::new(knack, able, seed)` works out, for this body, the easiest way to do every beat: how far
+the back and the knees bow until the lips are at the water, how far to lean in for the glass, which
+way round it the hand goes, where the elbow is, and how far a hand goes round an edge. It takes a
+few milliseconds. `at(seconds, ..)` gives the body, the fingers, what is held, where the items are
+and a `Cue` (water runs, a swallow, smoke) for faces, sound, effects and needs. `stay` says for how
+long, `leave` ends it after the round they are in.
+
+On real people use `foreplay_people::User`: lips, palms and the place between two fingers are
+measured from their own skin, and the fingers close round the glass.
+
+```
+cargo run --release -p foreplay-motion --example using_study -- OUT.ppm bar 6 4,8.8 -60 zoom 1.2
+cargo run --release -p foreplay-showcase --example using_stills -- OUT.ppm bar Leander 8.8
+cargo test -p foreplay-motion --lib worst -- --ignored --nocapture   # what is still strained
+```
+
+The first draws quick stills for whoever writes a knack, the second photographs one of the cast.
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the
@@ -397,6 +422,28 @@ out, what the tracker mixes into a smile (lip raiser, dimple, lids) is taken out
 and strengths are scaled so that rare strong moments reach 0.85. Actors differ a lot; `person` picks one of their ways.
 These are feelings as acted, which are larger than felt ones: 0.5 is the
 everyday strength. Try it: add `--feel happy --strength 0.5`.
+
+### Faces that follow what is felt (`feeling::Heart`)
+
+`Heart::step(&feels, &talk, dt)` gives the face and the head's turn for this
+moment, silent or talking. `feels` is six numbers from 0 to 1: happy, sad, angry,
+afraid, disgusted, surprised. A face takes a feeling on in under half a second and
+lets go of it over one or two; with several at once the strongest has most of the
+face. The muscles are the ones of `Mood`; what a silent face adds (pressed lips in
+anger, a dropped jaw at a start) and the timing are guesses, marked in the code.
+
+Eris says what is felt, and nothing in it decides by the answer:
+
+- `Cast::feels(who)`: a start when an enemy turns up or a blow lands, then anger
+  or fear by nerve and wounds, fear while fleeing, relief when the enemy falls.
+- `World::feels(id)`: what just happened to them (`What::stirs`), gone after an
+  hour of the town's time or so, over how life has been lately. `City::seen`
+  hands it out with each person near the player.
+
+In a game: `person.feels = cast.feels(who)` on `play::people::GamePerson`, and its
+`live` shows it. The showcase does so for the raiders and the player. To look at it:
+`raider_stills OUT feels 0 312 24`, then `persona_face_sweep OUT --cast Selene
+--feels OUT/feels.txt --idle 0.041667`.
 
 ## Swimming
 

@@ -7,7 +7,7 @@ use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
-use crate::swim::{Stroke, Swimmer, spine_held};
+use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::wing::{Clay, Held, settle};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
@@ -711,7 +711,7 @@ pub fn swimmer(at: Vec3, yaw: f32, time: f32) -> Swimmer {
         rises: false,
     };
     let rest = bones().into_iter().map(|p| p * 0.001).collect();
-    Swimmer::new(stroke, rest, at, yaw, time)
+    Swimmer::new(stroke, rest, at, yaw, time).by(&water::LEOPARD_SHARK, LONG * 0.001, &JOINTS)
 }
 
 #[cfg(test)]

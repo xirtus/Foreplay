@@ -89,6 +89,7 @@ pub mod skin;
 pub mod swim;
 pub mod tern;
 pub mod toucan;
+pub mod tide;
 pub mod turtle;
 pub mod webfoot;
 pub mod whale;

@@ -8,9 +8,11 @@ mod bake;
 #[cfg(feature = "surfer")]
 mod blood;
 #[cfg(feature = "surfer")]
-pub use blood::Stain;
+pub use blood::{Leak, Stain};
+pub use clock::Clock;
 #[cfg(feature = "surfer")]
 mod deep;
+mod clock;
 #[cfg(feature = "surfer")]
 pub use deep::{Beast, EYES, Grove, Mote, Piece, Push, Under};
 
@@ -30,11 +32,56 @@ const CORNER: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32
 const PLACE: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4];
 const HUNG: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint8x4, 5 => Float32x4, 8 => Snorm8x4];
 /// Bones of all the animals together, and of one.
-pub const BONES: usize = 512;
+pub const BONES: usize = 640;
 pub const EACH: usize = 16;
 pub const TRAIL: usize = 96;
 /// Points of the board's wake that are drawn.
 pub const WAKE: usize = 64;
+
+/// How many kinds of eyes there is room for over the water: `SIGHTS` in eye.wgsl.
+const SIGHTS: usize = 8;
+
+/// Whose eyes the picture knows over the water, in the order of their kinds ([`crate::sight::EYE`] and on).
+/// The surfer's come after them.
+#[cfg(feature = "surfer")]
+pub const AIR_EYES: [foreplay_eyes::AnimalEye; 6] = {
+    use foreplay_eyes::AnimalEye::{Cormorant, Dolphin, Frigatebird, Gull, Pelican, Tern};
+    [Pelican, Gull, Tern, Frigatebird, Cormorant, Dolphin]
+};
+
+/// Pictures of the eyes of some animals and then of a person, iris and white of each, one after the other;
+/// and their shapes, `EyeShape` in Eyes' shader.
+#[cfg(feature = "surfer")]
+fn sights(device: &wgpu::Device, queue: &wgpu::Queue, animals: &[foreplay_eyes::AnimalEye], person: &foreplay_eyes::Eye) -> (wgpu::TextureView, Vec<[[f32; 4]; 4]>) {
+    let size = 256u32;
+    let eyes: Vec<foreplay_eyes::EyePicture> = std::thread::scope(|s| {
+        let mut all: Vec<_> = animals.iter().map(|who| s.spawn(|| foreplay_eyes::Eye::animal(*who, 3).picture(size))).collect();
+        all.push(s.spawn(|| person.picture(size)));
+        all.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    let t = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("eyes"),
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 2 * eyes.len() as u32 },
+        mip_level_count: full_mips(size),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (layer, mips) in eyes.iter().flat_map(|e| &e.layers).enumerate() {
+        for (k, m) in mips.iter().enumerate() {
+            let n = size >> k;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &t, mip_level: k as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
+                m,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) },
+                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            );
+        }
+    }
+    (t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }), eyes.iter().map(|e| e.shape).collect())
+}
 
 /// A corner of a solid thing.
 #[repr(C)]
@@ -171,6 +218,7 @@ struct Targets {
 }
 
 struct Solid {
+    furry: bool,
     corners: wgpu::Buffer,
     index: wgpu::Buffer,
     count: u32,
@@ -184,9 +232,13 @@ pub struct Look {
     pub wave: Wave,
     pub sun: Vec3,
     pub sun_colour: Vec3,
+    /// Set it to time what is drawn under water.
+    pub clock: Option<Clock>,
     frame: wgpu::Buffer,
     shared: wgpu::BindGroup,
     pass_layout: wgpu::BindGroupLayout,
+    /// Pictures and shapes of the eyes over the water.
+    sights: (wgpu::TextureView, wgpu::Buffer),
     shade: wgpu::TextureView,
     linear: wgpu::Sampler,
     grid: (wgpu::Buffer, wgpu::Buffer, u32),
@@ -196,6 +248,9 @@ pub struct Look {
     animal: wgpu::RenderPipeline,
     land: wgpu::RenderPipeline,
     dark: wgpu::RenderPipeline,
+    /// Animals with locks of hair, and the shadows of all animals.
+    locks: wgpu::RenderPipeline,
+    hung_dark: wgpu::RenderPipeline,
     spray: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
@@ -329,6 +384,8 @@ impl Look {
                 entry(1, tex(v2, wgpu::TextureSampleType::Depth)),
                 entry(2, tex(v2, wgpu::TextureSampleType::Depth)),
                 entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+                entry(4, tex(wgpu::TextureViewDimension::D2Array, soft)),
+                entry(5, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
             ],
         });
         let post_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &[entry(0, tex(v2, soft)), entry(1, tex(v2, soft))] });
@@ -364,6 +421,12 @@ impl Look {
         let near = "struct HumanTouch { fall: vec3<f32>, shade: f32, rough: f32, gloss: f32, fold: f32 };
             fn human_touch(p: vec3<f32>, zones: vec4<f32>, face: f32, px: f32) -> HumanTouch { return HumanTouch(vec3(0.0), 1.0, 0.44, 0.028, 0.0); }
             fn human_bent(n: vec3<f32>, ax: vec3<f32>, ay: vec3<f32>, gx: f32, gy: f32) -> vec3<f32> { return n; }";
+        #[cfg(feature = "surfer")]
+        let near = &format!("{near}\n{}\n{}", [foreplay_eyes::EYE_WGSL, foreplay_fauna::fur::FUR_WGSL, foreplay_matsynth::solid::TOOLS_WGSL, &foreplay_matsynth::pile::pile_wgsl()].join("\n"), text("head", include_str!("head.wgsl")));
+        #[cfg(not(feature = "surfer"))]
+        let near = &format!("{near}\nfn eye_light(i: Out, way: vec3<f32>, px: f32, sun: vec3<f32>, open: f32) -> vec3<f32> {{ return vec3(0.0); }}
+            fn lock_of(i: Out, wide: f32) -> f32 {{ return 1.0; }}
+            fn hair_light(i: Out, way: vec3<f32>, wide: f32, sun: vec3<f32>, open: f32) -> vec3<f32> {{ return vec3(0.0); }}");
         let solid_m = after("solid", include_str!("solid.wgsl"), near);
         let spray_m = module("spray", include_str!("spray.wgsl"));
         let post_m = module("finish", include_str!("finish.wgsl"));
@@ -395,6 +458,8 @@ impl Look {
         let solid = pipeline(&solid_m, "vs", Some("fs"), Some(&pass_layout), &[&corner_layout, &place_layout], HDR, Some(true), None);
         let hung_layout = wgpu::VertexBufferLayout { array_stride: size_of::<Hung>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &HUNG };
         let animal = pipeline(&solid_m, "hung", Some("fs"), Some(&pass_layout), &[&hung_layout], HDR, Some(true), None);
+        let locks = pipeline(&solid_m, "hung", Some("locks"), Some(&pass_layout), &[&hung_layout], HDR, Some(true), None);
+        let hung_dark = pipeline(&solid_m, "hung_dark", None, None, &[&hung_layout], HDR, Some(true), None);
         let land = pipeline(&solid_m, "coast", Some("fs"), Some(&pass_layout), &[&corner_layout], HDR, Some(true), None);
         let dark = pipeline(&solid_m, "dark", None, None, &[&corner_layout], HDR, Some(true), None);
         let spray = pipeline(&spray_m, "vs", Some("fs"), Some(&pass_layout), &[], HDR, Some(false), Some(premultiplied));
@@ -424,14 +489,21 @@ impl Look {
         let shade = view(&shade_t);
         let first = shared(&blank);
         let all = shared(&sky_t);
+        // no eyes yet
+        let sights = (
+            device.create_texture(&wgpu::TextureDescriptor { label: Some("no eyes"), size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 2 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
+            buffer("no eyes", &[0; 64 * SIGHTS], wgpu::BufferUsages::UNIFORM),
+        );
         let mut me = Self {
             wave,
             sun,
             // a warm sun not long after sunrise
             sun_colour: Vec3::new(1.0, 0.86, 0.66) * 5.2,
+            clock: None,
             frame,
             shared: first,
             pass_layout,
+            sights,
             shade,
             linear: less,
             grid,
@@ -441,6 +513,8 @@ impl Look {
             animal,
             land,
             dark,
+            locks,
+            hung_dark,
             spray,
             down,
             up,
@@ -527,7 +601,16 @@ impl Look {
 
     fn upload(&self, corners: &[Corner], index: &[u32]) -> Solid {
         let b = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("solid"), contents: data, usage: usage | wgpu::BufferUsages::COPY_DST });
-        Solid { corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 }
+        Solid { furry: false, corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 }
+    }
+
+    /// The eyes over the water: [`AIR_EYES`], and after them those of this person.
+    #[cfg(feature = "surfer")]
+    pub fn set_sight(&mut self, person: &foreplay_eyes::Eye) {
+        let (view, mut shapes) = sights(&self.device, &self.queue, &AIR_EYES, person);
+        shapes.resize(SIGHTS, Default::default());
+        self.sights = (view, self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("eyes"), contents: bytemuck::cast_slice(&shapes), usage: wgpu::BufferUsages::UNIFORM }));
+        self.targets = None;
     }
 
     /// The land behind it all.
@@ -539,7 +622,7 @@ impl Look {
     /// [`Moment::bones`] say how many there are and how they move.
     pub fn add_animal(&mut self, corners: &[Hung], index: &[u32]) -> usize {
         let b = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("animal"), contents: data, usage });
-        self.animals.push(Solid { corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 });
+        self.animals.push(Solid { furry: corners.iter().any(|c| c.skin.kind > 69.0), corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 });
         self.animals.len() - 1
     }
 
@@ -607,9 +690,9 @@ impl Look {
         let none = view(&make(1, 1, DEPTH, to));
         self.targets = Some(Targets {
             size,
-            solids: pass_group(&self.device, &self.pass_layout, [&blank, &none, &self.shade], &self.linear),
-            behind: pass_group(&self.device, &self.pass_layout, [&copy, &depth_copy, &self.shade], &self.linear),
-            drops: pass_group(&self.device, &self.pass_layout, [&copy, &depth_copy, &self.shade], &self.linear),
+            solids: pass_group(&self.device, &self.pass_layout, [&blank, &none, &self.shade], &self.linear, &self.sights),
+            behind: pass_group(&self.device, &self.pass_layout, [&copy, &depth_copy, &self.shade], &self.linear, &self.sights),
+            drops: pass_group(&self.device, &self.pass_layout, [&copy, &depth_copy, &self.shade], &self.linear, &self.sights),
             scene,
             scene_tex,
             copy_tex,
@@ -646,6 +729,17 @@ impl Look {
                 p.set_index_buffer(r.index.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..r.count, 0, 0..1);
             }
+            p.set_pipeline(&self.hung_dark);
+            p.set_bind_group(0, &self.shared, &[]);
+            let mut first = 0;
+            for h in m.herds {
+                let last = (first + h.many as u32).min((m.bones.len().min(BONES) / EACH) as u32);
+                let Some(s) = self.animals.get(h.skin) else { break };
+                p.set_vertex_buffer(0, s.corners.slice(..));
+                p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
+                p.draw_indexed(0..s.count, 0, first..last);
+                first = last;
+            }
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("solids"), color_attachments: &[colour(&t.scene, true)], depth_stencil_attachment: depth(&t.depth, true), ..Default::default() });
@@ -661,11 +755,11 @@ impl Look {
                 p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..s.count, 0, 0..1);
             }
-            p.set_pipeline(&self.animal);
             let mut first = 0;
             for h in m.herds {
                 let last = (first + h.many as u32).min((m.bones.len().min(BONES) / EACH) as u32);
                 let Some(s) = self.animals.get(h.skin) else { break };
+                p.set_pipeline(if s.furry { &self.locks } else { &self.animal });
                 p.set_vertex_buffer(0, s.corners.slice(..));
                 p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..s.count, 0, first..last);
@@ -699,7 +793,7 @@ impl Look {
     /// Glow round bright things and the tones of film, into `out`.
     fn last_look(&self, enc: &mut wgpu::CommandEncoder, t: &Targets, out: &wgpu::TextureView) {
         let mut post = |view: &wgpu::TextureView, pipe: &wgpu::RenderPipeline, group: &wgpu::BindGroup| {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), color_attachments: &[colour(view, true)], ..Default::default() });
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), timestamp_writes: self.clock.as_ref().and_then(|c| c.over("post")), color_attachments: &[colour(view, true)], ..Default::default() });
             p.set_pipeline(pipe);
             p.set_bind_group(0, &self.shared, &[]);
             p.set_bind_group(1, group, &[]);
@@ -715,9 +809,9 @@ impl Look {
     }
 }
 
-fn pass_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, [a, b, c]: [&wgpu::TextureView; 3], s: &wgpu::Sampler) -> wgpu::BindGroup {
+fn pass_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, [a, b, c]: [&wgpu::TextureView; 3], s: &wgpu::Sampler, eyes: &(wgpu::TextureView, wgpu::Buffer)) -> wgpu::BindGroup {
     let v = |binding, t| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(t) };
-    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("pass"), layout, entries: &[v(0, a), v(1, b), v(2, c), wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(s) }] })
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("pass"), layout, entries: &[v(0, a), v(1, b), v(2, c), wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(s) }, v(4, &eyes.0), wgpu::BindGroupEntry { binding: 5, resource: eyes.1.as_entire_binding() }] })
 }
 
 fn colour(view: &wgpu::TextureView, clear: bool) -> Option<wgpu::RenderPassColorAttachment<'_>> {

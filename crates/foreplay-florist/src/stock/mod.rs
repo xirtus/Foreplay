@@ -5,6 +5,7 @@ use bevy_math::Vec3;
 use foreplay_bouquet::{Ask, Card, Family, Grown, Habits, Kind, Lod, Setting, Settings, Shelf, Vertex};
 
 mod animals;
+pub mod areas;
 mod buildings;
 mod land;
 #[cfg(feature = "render")]
@@ -16,11 +17,13 @@ mod ways;
 pub fn shelf() -> Shelf {
     let mut s = Shelf::default();
     land::put(&mut s);
+    areas::put(&mut s);
     ways::put(&mut s);
     buildings::put(&mut s);
     animals::put(&mut s);
     foreplay_quarry::kinds::stock(&mut s);
     foreplay_reef::kinds::stock(&mut s);
+    foreplay_riviera::kinds::stock(&mut s);
     for k in foreplay_flora::garden::kinds().into_iter().chain(foreplay_seaflora::kinds::kinds()) {
         s.add_shared(k);
     }

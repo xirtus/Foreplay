@@ -7,7 +7,7 @@ use bevy_math::Vec3;
 use std::collections::VecDeque;
 use foreplay_swell::body::Body;
 use foreplay_swell::flock::Flock;
-use foreplay_swell::look::{Bone, Burst, EACH, Eye, Herd, Look, Moment, TRAIL, WAKE};
+use foreplay_swell::look::{AIR_EYES, Bone, Burst, EACH, Eye, Herd, Look, Moment, TRAIL, WAKE};
 use foreplay_swell::pod::Pod;
 use foreplay_swell::ride::{Controls, Event, Pilot, Ride, STEP, State};
 use foreplay_swell::surfer::Surfer;
@@ -41,16 +41,19 @@ impl Game {
     }
 
     /// Hands the skins of all animals to the picture, once.
-    pub fn dress(&self, look: &mut Look) {
+    pub fn dress(&self, look: &mut Look, surfer: &Surfer) {
+        look.set_sight(&surfer.sight.eye);
         let (skin, index) = self.pod.skin();
-        look.add_animal(&skin, index);
+        look.add_animal(&skin, &index);
         for (skin, index) in self.flock.skins() {
-            look.add_animal(&skin, index);
+            look.add_animal(&skin, &index);
         }
+        let (balls, index) = surfer.head(AIR_EYES.len());
+        look.add_animal(&balls, &index);
     }
 
     /// All the picture needs to know. The land goes by slower than the ride.
-    pub fn moment(&mut self, eye: Eye) -> Moment<'_> {
+    pub fn moment(&mut self, eye: Eye, surfer: &mut Surfer) -> Moment<'_> {
         self.foam.clear();
         self.foam.extend(self.wake.iter().map(|w| [w[0], w[1], w[2], self.time - w[3]]));
         self.bones = self.pod.bones();
@@ -58,6 +61,10 @@ impl Game {
         self.herds.push(Herd { skin: 0, many: self.bones.len() / EACH });
         self.flock.show(eye.at, 1, &mut self.bones, &mut self.herds);
         let r = &self.ride;
+        // the surfer watches the wall ahead
+        self.bones.extend(surfer.gaze(r.at + r.nose * 7.0 + Vec3::Y * 1.2, self.time));
+        self.bones.resize(self.bones.len() + EACH - 3, Bone::default());
+        self.herds.push(Herd { skin: 1 + self.flock.dresses(), many: 1 });
         Moment { time: self.time, eye, exposure: 1.0, rider: r.at + r.up * 0.8, trail: &self.trail, wake: &self.foam, bones: &self.bones, herds: &self.herds, coast: 0.75 * self.wave.peel * self.time }
     }
 

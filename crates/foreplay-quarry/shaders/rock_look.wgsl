@@ -43,28 +43,44 @@ fn rock_ss(a: f32, b: f32, x: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 // Gradient noise with its slope: xyz slope, w value about -1..1.
+// The eight corners of a cell are worked out four at a time and without arrays: many cards keep those in slow memory.
+fn rock_h4(z: u32, i: vec3u) -> vec4u {
+    let x = i.x * 0x8da6b343u + vec4u(0u, 0x8da6b343u, 0u, 0x8da6b343u);
+    var h = x + (i.y * 0xd8163841u + vec4u(0u, 0u, 0xd8163841u, 0xd8163841u)) + (i.z + z) * 0xcb1ab31fu;
+    h ^= h >> vec4u(15u); h *= 0x2c1b3c6du; h ^= h >> vec4u(12u); h *= 0x297a2d39u;
+    return h ^ (h >> vec4u(15u));
+}
+struct RockFour { x: vec4f, y: vec4f, z: vec4f, v: vec4f }; // slopes and values at the four corners of one side
+fn rock_four(z: u32, i: vec3u, f: vec3f) -> RockFour {
+    let h = rock_h4(z, i); let m = 2.8 / 1023.0;
+    var o: RockFour;
+    o.x = vec4f(h & vec4u(1023u)) * m - 1.4;
+    o.y = vec4f((h >> vec4u(10u)) & vec4u(1023u)) * m - 1.4;
+    o.z = vec4f((h >> vec4u(20u)) & vec4u(1023u)) * m - 1.4;
+    o.v = o.x * (f.x - vec4f(0.0, 1.0, 0.0, 1.0)) + o.y * (f.y - vec4f(0.0, 0.0, 1.0, 1.0)) + o.z * (f.z - f32(z));
+    return o;
+}
 fn rock_nd(p: vec3f) -> vec4f {
-    let i = vec3i(floor(p));
+    let i = vec3u(vec3i(floor(p)));
     let f = fract(p);
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     let d = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    var v: array<f32, 8>;
-    var g: array<vec3f, 8>;
-    for (var k = 0; k < 8; k++) {
-        let c = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-        let r = rock_f3(rock_h(i + c)) * 2.0 - 1.0;
-        g[k] = r * 1.4;
-        v[k] = dot(g[k], f - vec3f(c));
-    }
-    let a = mix(mix(v[0], v[1], u.x), mix(v[2], v[3], u.x), u.y);
-    let b = mix(mix(v[4], v[5], u.x), mix(v[6], v[7], u.x), u.y);
-    let ga = mix(mix(g[0], g[1], u.x), mix(g[2], g[3], u.x), u.y);
-    let gb = mix(mix(g[4], g[5], u.x), mix(g[6], g[7], u.x), u.y);
-    let sx = mix(mix(v[1] - v[0], v[3] - v[2], u.y), mix(v[5] - v[4], v[7] - v[6], u.y), u.z);
-    let sy = mix(mix(v[2] - v[0], v[3] - v[1], u.x), mix(v[6] - v[4], v[7] - v[5], u.x), u.z);
-    return vec4f(mix(ga, gb, u.z) + d * vec3f(sx, sy, b - a), mix(a, b, u.z));
+    let a = rock_four(0u, i, f); let b = rock_four(1u, i, f);
+    let wx = vec2f(1.0 - u.x, u.x); let wy = vec2f(1.0 - u.y, u.y);
+    let w = vec4f(wx * wy.x, wx * wy.y);
+    let v = mix(a.v, b.v, u.z);
+    let g = vec3f(dot(mix(a.x, b.x, u.z), w), dot(mix(a.y, b.y, u.z), w), dot(mix(a.z, b.z, u.z), w));
+    let s = vec3f(dot(v.yw - v.xz, wy), dot(v.zw - v.xy, wx), dot(b.v - a.v, w));
+    return vec4f(g + d * s, dot(v, w));
 }
-fn rock_n(p: vec3f) -> f32 { return rock_nd(p).w; }
+fn rock_n(p: vec3f) -> f32 {
+    let i = vec3u(vec3i(floor(p)));
+    let f = fract(p);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let v = mix(rock_four(0u, i, f).v, rock_four(1u, i, f).v, u.z);
+    let w = mix(v.xz, v.yw, u.x);
+    return mix(w.x, w.y, u.y);
+}
 fn rock_turn(p: vec3f) -> vec3f {
     return vec3f(1.6 * p.y + 1.2 * p.z, -1.6 * p.x + 0.72 * p.y - 0.96 * p.z,
                  -1.2 * p.x - 0.96 * p.y + 1.28 * p.z) + 17.3;
@@ -77,20 +93,35 @@ fn rock_fbm(p0: vec3f, octaves: i32) -> f32 {
 // Fades detail of wavelength `w` out before it gets finer than the pixels.
 fn rock_keep(w: f32, px: f32) -> f32 { return rock_ss(1.2, 3.5, w / px); }
 
+// The nearest and the next nearest of the points strewn one to a cell, each `from_ + span * random`
+// into its own; squares of how far they are, and the nearest one's number.
+struct RockNear { a: f32, b: f32, id: u32 };
+fn rock_near(i: vec3i, f: vec3f, from_: f32, span: f32) -> RockNear {
+    var o = RockNear(81.0, 81.0, 0u);
+    let hz = (vec3u(u32(i.z)) + vec3u(0xffffffffu, 0u, 1u)) * 0xcb1ab31fu;
+    let m = span / 1023.0;
+    for (var y = -1; y < 2; y++) {
+        for (var x = -1; x < 2; x++) {
+            // three cells at a time, one behind the other
+            var h = u32(i.x + x) * 0x8da6b343u + u32(i.y + y) * 0xd8163841u + hz;
+            h ^= h >> vec3u(15u); h *= 0x2c1b3c6du; h ^= h >> vec3u(12u); h *= 0x297a2d39u; h ^= h >> vec3u(15u);
+            let qx = f32(x) + from_ - f.x + m * vec3f(h & vec3u(1023u));
+            let qy = f32(y) + from_ - f.y + m * vec3f((h >> vec3u(10u)) & vec3u(1023u));
+            let qz = vec3f(-1.0, 0.0, 1.0) + from_ - f.z + m * vec3f((h >> vec3u(20u)) & vec3u(1023u));
+            let d = qx * qx + qy * qy + qz * qz;
+            if (d.x < o.a) { o = RockNear(d.x, o.a, h.x); } else { o.b = min(o.b, d.x); }
+            if (d.y < o.a) { o = RockNear(d.y, o.a, h.y); } else { o.b = min(o.b, d.y); }
+            if (d.z < o.a) { o = RockNear(d.z, o.a, h.z); } else { o.b = min(o.b, d.z); }
+        }
+    }
+    return o;
+}
+
 // Crystals packed tight: x distance to the nearest border (cells), y,z,w random per crystal.
 fn rock_grains(p: vec3f) -> vec4f {
-    let i = vec3i(floor(p));
-    let f = fract(p);
-    var a = 9.0; var b = 9.0; var id = 0u;
-    for (var k = 0; k < 27; k++) {
-        let c = vec3i(k % 3, (k / 3) % 3, k / 9) - 1;
-        let h = rock_h(i + c);
-        let q = vec3f(c) + rock_f3(h) - f;
-        let d = dot(q, q);
-        if (d < a) { b = a; a = d; id = h; } else if (d < b) { b = d; }
-    }
-    let r = rock_f3(id * 0x9e3779b1u ^ (id >> 13u));
-    return vec4f(sqrt(b) - sqrt(a), r);
+    let n = rock_near(vec3i(floor(p)), fract(p), 0.0, 1.0);
+    let r = rock_f3(n.id * 0x9e3779b1u ^ (n.id >> 13u));
+    return vec4f(sqrt(n.b) - sqrt(n.a), r);
 }
 
 // Crusts of lichen: round patches with a ragged lobed rim, older in the middle.

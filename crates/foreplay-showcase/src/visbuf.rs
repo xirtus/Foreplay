@@ -81,7 +81,16 @@ pub struct VisbufStatic {
     pub pixel_error: f32,
     pub lod: bool,
     pub hiz_on: bool,
+    /// The same shapes within [`NEAR_ERROR`], for the near shadow map.
+    pub coarse: Mesh,
+    /// Within [`WIDE_ERROR`], for the wide shadow map and ray-traced reflections.
+    pub rough: Mesh,
 }
+
+/// How far, in metres, the simpler shapes may stray from the real ones: about a texel of the
+/// shadow map that draws them.
+const NEAR_ERROR: f32 = 0.02;
+const WIDE_ERROR: f32 = 0.10;
 
 pub const ID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 
@@ -134,7 +143,7 @@ impl VisbufStatic {
         let t0 = std::time::Instant::now();
         // weld bit-identical vertices (lossless): generators emit split
         // vertices per quad / strip, which the DAG would see as locked seams
-        let welded = weld(m);
+        let mut welded = weld(m);
         let m = &welded;
         let (mut vis_idx, mut fwd_idx) = (Vec::new(), Vec::new());
         for t in m.indices.chunks_exact(3) {
@@ -160,19 +169,31 @@ impl VisbufStatic {
         let uvs: Vec<[f32; 2]> = m.vertices.iter().map(|v| v.uv).collect();
         // Nanite-style groups: halve each 8-cluster group and split it into
         // several parents, so locked borders don't stop the whole group
-        let levels = std::env::var("FP_VISBUF_LEVELS").ok().and_then(|s| s.parse().ok()).unwrap_or(12);
+        let levels = std::env::var("FP_VISBUF_LEVELS").ok().and_then(|s| s.parse().ok()).unwrap_or(16);
         let cfg = nc::ClusterBuildConfig { max_lod_levels: levels, parent_split: std::env::var("FP_VISBUF_SPLIT").map(|v| v != "0").unwrap_or(true),
             group_size: std::env::var("FP_VISBUF_GROUP").ok().and_then(|s| s.parse().ok()).unwrap_or(8),
             ..Default::default()
         };
-        let dag = match nc::ClusterDagBuilder::try_build_with_config(&cfg, &pos, &nrm, &uvs, &vis_idx) {
+        // material and rough colour: corners of one look may share a vertex on coarser levels
+        let looks: Vec<u32> = m.vertices.iter().map(|v| v.mat << 24 | (0..3).fold(0, |a, k| a << 8 | (v.color[k].clamp(0.0, 1.0) * 15.0) as u32)).collect();
+        let (dag, made) = match nc::ClusterDagBuilder::try_build_carrying(&cfg, &pos, &nrm, &uvs, &looks, &vis_idx) {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("[visbuf] cluster DAG build failed: {e}");
                 return None;
             }
         };
-        drop((pos, nrm, uvs));
+        drop((pos, nrm, uvs, looks));
+        welded.vertices.reserve(made.len());
+        for [place, skin] in &made {
+            let v = Vertex { pos: welded.vertices[*place as usize].pos, ..welded.vertices[*skin as usize] };
+            welded.vertices.push(v);
+        }
+        let m = &welded;
+        if m.vertices.len() > VB_CHUNKS << VB_CHUNK_SHIFT {
+            eprintln!("[visbuf] {} vertices with the coarser levels exceed the {} the resolve can address", m.vertices.len(), VB_CHUNKS << VB_CHUNK_SHIFT);
+            return None;
+        }
         // two-sided materials anywhere in a cluster (any LOD) disable its cone
         let mut gpu_clusters = dag.gpu_clusters.clone();
         for (gc, c) in gpu_clusters.iter_mut().zip(&dag.clusters) {
@@ -193,7 +214,21 @@ impl VisbufStatic {
                 }
             }
             eprintln!("[visbuf] LOD0 tris per material (total, without parent): {roots:?}");
+            for e in [0.002f32, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5] {
+                let mut by: std::collections::BTreeMap<u32, u32> = Default::default();
+                for c in dag.clusters.iter().filter(|c| c.self_error <= e && c.parent_error > e) {
+                    *by.entry(m.vertices[dag.indices[c.first_index as usize] as usize].mat).or_default() += c.index_count / 3;
+                }
+                eprintln!("[visbuf] {} tris at {e} m: {by:?}", by.values().sum::<u32>());
+            }
         }
+        // one cut through the DAG at a fixed error in metres: every group is taken whole at one level
+        let cut = |e: f32| {
+            let mine = dag.clusters.iter().filter(|c| c.self_error <= e && c.parent_error > e);
+            let idx = mine.flat_map(|c| &dag.indices[c.first_index as usize..(c.first_index + c.index_count) as usize]).chain(&fwd_idx);
+            picked(m, idx.copied())
+        };
+        let (coarse, rough) = (cut(NEAR_ERROR), cut(WIDE_ERROR));
         let n = gpu_clusters.len() as u32;
         let instances = [nc::GpuClusterInstance::new(Mat4::IDENTITY, [1.0; 4], 0, n, 0, 0)];
         let descs: Vec<nc::GpuClusterDrawDesc> = (0..n).map(|k| nc::GpuClusterDrawDesc { instance_index: 0, cluster_index: k, base_vertex: 0, draw_flags: 0 }).collect();
@@ -266,6 +301,7 @@ impl VisbufStatic {
             "[visbuf] static DAG: {} tris -> {} clusters, LOD tris {:?}, {} alpha-tested tris stay forward ({:.0} ms)",
             stats.lod0_tris, stats.clusters, stats.lod_tris, stats.forward_tris, stats.build_ms
         );
+        eprintln!("[visbuf] {} vertices were made for coarser levels; near shadows {} tris, wide shadows and reflections {} tris", made.len(), coarse.triangle_count(), rough.triangle_count());
         let env_f = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok());
         Some(Self {
             vb,
@@ -283,6 +319,8 @@ impl VisbufStatic {
             pixel_error: env_f("FP_VISBUF_PIXEL_ERROR").unwrap_or(1.0),
             lod: std::env::var("FP_VISBUF_LOD").map(|v| v != "0").unwrap_or(true),
             hiz_on: std::env::var("FP_VISBUF_HIZ").map(|v| v != "0").unwrap_or(true),
+            coarse,
+            rough,
         })
     }
 
@@ -415,6 +453,21 @@ impl VisbufStatic {
         let tris: u64 = draws.iter().map(|d| d.index_count as u64 / 3).sum();
         Some((s, hz, tris))
     }
+}
+
+/// Only these triangles, and only the vertices they use.
+fn picked(m: &Mesh, idx: impl Iterator<Item = u32>) -> Mesh {
+    let mut new = vec![u32::MAX; m.vertices.len()];
+    let mut out = Mesh::new();
+    for i in idx {
+        let k = &mut new[i as usize];
+        if *k == u32::MAX {
+            *k = out.vertices.len() as u32;
+            out.vertices.push(m.vertices[i as usize]);
+        }
+        out.indices.push(*k);
+    }
+    out
 }
 
 /// Merge vertices whose 64 bytes are identical; returns the welded mesh.

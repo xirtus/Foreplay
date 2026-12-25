@@ -2,7 +2,7 @@
   "id": "bouquet",
   "name": "Bouquet (one way for every builder to be placed)",
   "category": "world",
-  "summary": "The interface every builder plugs into so it can be painted on a map: a card, sliders, colours, materials, where it likes to grow, and a way to grow it. Fills areas, lines and spots with places that never shuffle when a slider moves; hand edits survive; one builder can be swapped for another in a finished map and every place stays. The plan is plain JSON.",
+  "summary": "The interface every builder plugs into so it can be painted on a map: a card, sliders, colours, materials, where it likes to grow, and a way to grow it. Fills areas, lines and spots with places that never shuffle when a slider moves; hand edits survive; one builder can be swapped for another in a finished map and every place stays. Rules of one's own as short formulas (slope < 20 and noise(30) > 0.4), and invisible areas (people relax here) that a game can ask about. The plan is plain JSON.",
   "status": "experimental",
   "crate": "foreplay-bouquet",
   "paths": [
@@ -14,6 +14,9 @@
     "Plan",
     "Pick::swap",
     "fill",
+    "fill_in",
+    "Formula",
+    "Areas",
     "why",
     "apply_edits"
   ],

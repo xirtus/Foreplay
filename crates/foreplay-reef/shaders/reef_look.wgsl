@@ -28,24 +28,20 @@ struct ReefSkin {
 
 // One layer of something that spreads over rock in patches: x cover, y way in from its rim,
 // z a random number for the patch.
-fn reef_patch(p: vec3f, size: f32, share: f32, seed: f32) -> vec3f {
+fn reef_patch(p: vec3f, size: f32, share: f32, seed: f32, px: f32) -> vec3f {
     if (share <= 0.0) { return vec3f(0.0); }
+    // too far to see one: as much of its colour as there is on the whole
+    let mean = vec3f(0.85 * min(share, 1.0), 0.15, 0.5);
+    let keep = rock_keep(size, px);
+    if (keep <= 0.0) { return mean; }
     let q = p / size + seed;
     let w = q + vec3f(rock_n(q * 1.7), rock_n(q * 1.7 + 40.0), rock_n(q * 1.7 + 80.0)) * 0.42
         + vec3f(rock_n(q * 5.0), rock_n(q * 5.0 + 40.0), rock_n(q * 5.0 + 80.0)) * 0.12;
-    let i = vec3i(floor(w));
-    let f = fract(w);
-    var a = 9.0; var b = 9.0; var id = 0u;
-    for (var k = 0; k < 27; k++) {
-        let c = vec3i(k % 3, (k / 3) % 3, k / 9) - 1;
-        let h = rock_h(i + c + 500);
-        let d = length(vec3f(c) + 0.15 + 0.7 * rock_f3(h) - f);
-        if (d < a) { b = a; a = d; id = h; } else if (d < b) { b = d; }
-    }
-    let r = rock_f3(id * 0x9e3779b1u ^ (id >> 13u));
-    let e = (b - a) * 0.5;
+    let c = rock_near(vec3i(floor(w)) + 500, fract(w), 0.15, 0.7);
+    let r = rock_f3(c.id * 0x9e3779b1u ^ (c.id >> 13u));
+    let e = (sqrt(c.b) - sqrt(c.a)) * 0.5;
     let on = select(0.0, 1.0, r.x < share);
-    return vec3f(on * rock_ss(0.0, 0.03, e), e, r.y);
+    return mix(mean, vec3f(on * rock_ss(0.0, 0.03, e), e, r.y), keep);
 }
 
 // Reef rock, kind 0, and rubble, kind 1.
@@ -99,7 +95,7 @@ fn reef_rock_look(a: ReefAt) -> ReefSkin {
     let want = a.life * rock_ss(0.10, 0.30, lit) * mix(1.0, 0.65, rock_ss(0.75, 1.0, lit)) * rock_ss(0.15, 0.55, a.open);
     for (var i = 0; i < 2; i++) {
         let size = select(0.034, 0.115, i == 0);
-        let m = reef_patch(p, size, 0.40 * want * (0.35 + 0.9 * rock_ss(-0.3, 0.4, rock_n(p * 2.7 + 50.0))), s.x * 40.0 + f32(i) * 9.0);
+        let m = reef_patch(p, size, 0.40 * want * (0.35 + 0.9 * rock_ss(-0.3, 0.4, rock_n(p * 2.7 + 50.0))), s.x * 40.0 + f32(i) * 9.0, a.px);
         if (m.x <= 0.0) { continue; }
         var pink = mix(vec3f(0.180, 0.072, 0.082), vec3f(0.112, 0.048, 0.066), m.z);
         pink = mix(pink, vec3f(0.225, 0.130, 0.105), rock_ss(0.75, 0.95, m.z));
@@ -118,7 +114,7 @@ fn reef_rock_look(a: ReefAt) -> ReefSkin {
         for (var i = 0; i < 2; i++) {
             let size = select(0.040, 0.21, i == 0);
             let where_ = rock_ss(-0.05, 0.40, rock_n(p * 2.1 + 12.0 + f32(i) * 7.0));
-            let m = reef_patch(p + 5.0, size, select(0.30, 0.42, i == 0) * shade * where_, s.y * 40.0 + f32(i) * 17.0);
+            let m = reef_patch(p + 5.0, size, select(0.30, 0.42, i == 0) * shade * where_, s.y * 40.0 + f32(i) * 17.0, a.px);
             if (m.x <= 0.0) { continue; }
             let kind = clamp(mix(rule, m.z, 0.30), 0.0, 1.0);
             var sp = vec3f(0.34, 0.088, 0.016);                                 // orange
@@ -143,12 +139,13 @@ fn reef_rock_look(a: ReefAt) -> ReefSkin {
     // Small stony corals spread flat over the rock, brown to green gold, studded with cups.
     let place = a.life * (1.0 - loose) * rock_ss(0.35, 0.65, lit) * rock_ss(0.55, 0.85, a.open);
     if (place > 0.0) {
-        let m = reef_patch(p + 11.0, 0.19, 0.09 * place, s.z * 40.0);
+        let m = reef_patch(p + 11.0, 0.19, 0.09 * place, s.z * 40.0, a.px);
         if (m.x > 0.0) {
             var cc = mix(vec3f(0.110, 0.062, 0.022), vec3f(0.092, 0.086, 0.026), rock_ss(0.3, 0.6, m.z));
             cc = mix(cc, vec3f(0.170, 0.108, 0.036), rock_ss(0.75, 0.9, m.z));
             let kp = rock_keep(0.0050, a.px);
-            let v = rock_grains(p / 0.0062);
+            var v = vec4f(0.2, 0.5, 0.5, 0.5);
+            if (kp > 0.0) { v = rock_grains(p / 0.0062); }
             cc *= mix(1.0, 0.62 + 0.75 * rock_ss(0.05, 0.42, v.x), kp);
             cc = mix(cc, vec3f(0.42, 0.36, 0.22), 0.5 * rock_ss(0.05, 0.0, m.y));
             c = mix(c, cc, m.x);
@@ -230,10 +227,14 @@ fn reef_coral_look(a: ReefAt) -> ReefSkin {
         // little cups stand out of the branches; the growing ends are pale and bare of colour
         let size = select(0.0030, 0.0042, a.kind == 10u);
         let k = rock_keep(size, a.px);
-        let g = rock_grains(p / size);
+        // the mean of them where they are too small to see
+        var g = vec4f(0.21, 0.5, 0.5, 0.5);
+        if (k > 0.0) { g = rock_grains(p / size); }
         let cup = rock_ss(0.04, 0.38, g.x);
         c *= mix(1.0, 0.52 + 0.80 * cup, k);
-        slope += (g.yzw - 0.5) * 0.85 * k + rock_nd(p / 0.0019).xyz * 0.20 * rock_keep(0.0019, a.px);
+        slope += (g.yzw - 0.5) * 0.85 * k;
+        let kf = rock_keep(0.0019, a.px);
+        if (kf > 0.0) { slope += rock_nd(p / 0.0019).xyz * 0.20 * kf; }
         let tip = rock_ss(0.80, 1.0, a.own + 0.05 * blot);
         let pale = mix(vec3f(0.62, 0.56, 0.46), vec3f(0.34, 0.33, 0.47), rock_ss(0.55, 0.75, s.z));
         let edge = select(rock_ss(0.86, 1.0, a.own), tip, a.kind == 10u);
@@ -243,8 +244,9 @@ fn reef_coral_look(a: ReefAt) -> ReefSkin {
     } else if (a.kind == 12u) {
         // broad ridges with a fine groove along them, and valleys where the mouths are
         let wave = mix(0.013, 0.021, s.z);
-        let r = reef_ripple(p, a.n, wave);
         let k = rock_keep(wave * 0.6, a.px);
+        var r = vec4f(0.0, 0.0, 0.0, 1.5707963);
+        if (k > 0.0) { r = reef_ripple(p, a.n, wave); }
         let h = cos(r.w);
         let ridge = rock_ss(-0.45, 0.35, h);
         let groove = rock_ss(0.955, 0.995, h) * rock_keep(wave * 0.12, a.px);
@@ -256,15 +258,18 @@ fn reef_coral_look(a: ReefAt) -> ReefSkin {
         slope += -r.xyz * sin(r.w) * 1.25 * k * rock_ss(1.0, 0.75, abs(h));
         // fine blades cross the ridges
         let kb = rock_keep(0.0016, a.px);
-        let b = rock_nd(p / 0.0021);
-        slope += b.xyz * 0.24 * kb;
-        c *= 1.0 + 0.22 * b.w * kb;
+        if (kb > 0.0) {
+            let b = rock_nd(p / 0.0021);
+            slope += b.xyz * 0.24 * kb;
+            c *= 1.0 + 0.22 * b.w * kb;
+        }
         dead = rock_ss(0.55, 0.30, a.own);
     } else if (a.kind >= 14u && a.kind <= 16u) {
         // small polyps set close, and folds that follow them
         let size = select(0.0024, 0.0052, a.kind == 16u);
         let k = rock_keep(size, a.px);
-        let g = rock_grains(p / size + 0.25 * rock_n(p / (size * 2.3)));
+        var g = vec4f(0.185, 0.5, 0.5, 0.5);
+        if (k > 0.0) { g = rock_grains(p / size + 0.25 * rock_n(p / (size * 2.3))); }
         let cup = rock_ss(0.03, 0.34, g.x);
         c = mix(vec3f(0.200, 0.145, 0.058), vec3f(0.128, 0.112, 0.052), rock_ss(0.4, 0.6, s.x));
         if (a.kind == 14u) { c = mix(c, vec3f(0.150, 0.098, 0.120), rock_ss(0.72, 0.78, s.x)); }
@@ -351,7 +356,7 @@ fn reef_cold_look(a: ReefAt) -> ReefSkin {
     // pink stony algae: wide plates that meet and grow over each other
     for (var i = 0; i < 2; i++) {
         let size = select(0.045, 0.16, i == 0);
-        let m = reef_patch(p, size, 0.72 * grown * rock_ss(-0.45, 0.25, rock_n(p * 1.7 + 50.0) + 0.25 * (0.6 - lit)), s.x * 40.0 + f32(i) * 9.0);
+        let m = reef_patch(p, size, 0.72 * grown * rock_ss(-0.45, 0.25, rock_n(p * 1.7 + 50.0) + 0.25 * (0.6 - lit)), s.x * 40.0 + f32(i) * 9.0, a.px);
         if (m.x <= 0.0) { continue; }
         var pink = mix(vec3f(0.235, 0.082, 0.112), vec3f(0.150, 0.050, 0.085), m.z);
         pink *= 1.0 + 0.30 * blot + 0.20 * g2.w * k2;
