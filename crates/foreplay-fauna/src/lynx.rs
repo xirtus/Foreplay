@@ -195,7 +195,8 @@ impl Plan {
                 eye: head.eye,
                 eye_radius: LYNX.ball * skull.big,
                 gaze: [0.40, 0.04, 0.92],
-                mass: 16.9,
+                // The mean of grown males from the Yukon.
+                mass: 12.2,
                 lean: 0.20,
                 ribs: 13,
                 whiskers: head.whiskers,
