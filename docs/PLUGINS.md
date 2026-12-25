@@ -10,8 +10,8 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **AI: GOAP, HTN, utility, crowds** `ai` | shipping (25039 lines) | GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps. | `crates/foreplay-ai` | `GoapWorldState`, `InfluenceMap2D` |
-| **Eris: the AI of every character, animal, enemy and driver** `eris` | experimental (26660 lines) | Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, spilled drinks, broken glass and lost purses that wait along the way and stick to shoes and paws, cats and dogs, streets people are afraid of, rents that follow, cities of a million people, berries and hunting, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. A person packs into under 1,000 bytes with their past. | `crates/foreplay-eris` | `brain::Brain`, `brain::Mind`, `cast::Cast`, `cast::Character`, `drives::Drives`, `drives::Lore`, `cradle::Cradle`, `clues::all`, `clues::ask`, `hunt::hunt`, `living::World`, `living::street::Driver`, `living::love::Close`, `living::estate::Estate`, `living::trust::Vow`, `living::ways::Party`, `living::circles::Circle`, `living::World::pack`, `living::stuff::Stuff`, `living::World::streets`, `living::city::City`, `living::plan::Plan`, `living::isla::plan`, `living::player::Do` |
+| **AI: GOAP, HTN, utility, crowds** `ai` | shipping (25039 lines) | GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps, and pulls: Gaussian splats that things lay over place, need and hour, and that draw people to them. | `crates/foreplay-ai` | `GoapWorldState`, `InfluenceMap2D`, `pulls::Field`, `pulls::Thing` |
+| **Eris: the AI of every character, animal, enemy and driver** `eris` | experimental (27041 lines) | Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They use what is around them, a fountain, a bar, a bench, by need, age, hour, place and habit. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, spilled drinks, broken glass and lost purses that wait along the way and stick to shoes and paws, cats and dogs, streets people are afraid of, rents that follow, cities of a million people, berries and hunting, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. A person packs into under 1,000 bytes with their past. | `crates/foreplay-eris` | `brain::Brain`, `brain::Mind`, `cast::Cast`, `cast::Character`, `cast::Life`, `drives::Drives`, `drives::Lore`, `cradle::Cradle`, `clues::all`, `clues::ask`, `hunt::hunt`, `living::World`, `living::street::Driver`, `living::love::Close`, `living::estate::Estate`, `living::trust::Vow`, `living::ways::Party`, `living::circles::Circle`, `living::World::pack`, `living::stuff::Stuff`, `living::World::streets`, `living::city::City`, `living::plan::Plan`, `living::isla::plan`, `living::player::Do` |
 
 ## audio
 
@@ -318,6 +318,8 @@ Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`
 
 ## Scan
 
+- ERROR `ai`: entry `pulls::Field` is not defined in its paths (renamed or moved?)
+- ERROR `ai`: entry `pulls::Thing` is not defined in its paths (renamed or moved?)
 - note `bouquet`: entry `Pick::swap` is not defined in its paths (renamed or moved?)
 - note `causeway-roads`: entry `render::Renderer` is not defined in its paths (renamed or moved?)
 - note `causeway-roads`: entry `wheel::Spray` is not defined in its paths (renamed or moved?)
@@ -345,6 +347,7 @@ Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`
 - note `eris`: entry `brain::Mind` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `cast::Cast` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `cast::Character` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `cast::Life` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `drives::Drives` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `drives::Lore` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `cradle::Cradle` is not defined in its paths (renamed or moved?)

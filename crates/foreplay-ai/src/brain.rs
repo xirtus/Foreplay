@@ -599,6 +599,7 @@ impl Brain {
             brain: self,
             now,
             best: None,
+            others: [None; OTHERS],
             current: None,
         }
     }
@@ -845,12 +846,17 @@ impl Brain {
     }
 }
 
+/// How many offers besides the best can be picked in [`Look::choose_among`].
+const OTHERS: usize = 5;
+
 /// One round of weighing. Offer everything that is possible, then choose.
 #[derive(Debug)]
 pub struct Look<'a> {
     brain: &'a mut Brain,
     now: f64,
     best: Option<(f32, TaskId, u32)>,
+    /// The strongest offers below the best, for [`Look::choose_among`].
+    others: [Option<(f32, TaskId, u32)>; OTHERS],
     /// What the task at hand is worth now, if it is still on offer.
     current: Option<f32>,
 }
@@ -866,14 +872,53 @@ impl Look<'_> {
         {
             self.current = Some(score);
         }
-        if score > 0.0
-            && self
-                .best
-                .is_none_or(|b| self.beats((score, task, target), b))
-        {
-            self.best = Some((score, task, target));
+        let offer = (score, task, target);
+        if score > 0.0 {
+            if self.best.is_none_or(|b| self.beats(offer, b)) {
+                let was = self.best.replace(offer);
+                self.runner_up(was);
+            } else {
+                self.runner_up(Some(offer));
+            }
         }
         score
+    }
+
+    fn runner_up(&mut self, mut offer: Option<(f32, TaskId, u32)>) {
+        for i in 0..OTHERS {
+            let Some(o) = offer else { return };
+            if self.others[i].is_none_or(|b| self.beats(o, b)) {
+                offer = self.others[i].replace(o);
+            }
+        }
+    }
+
+    /// One of the offers within `near` of the best.
+    fn loosely(&self, near: f32, dice: u32) -> Option<(f32, TaskId, u32)> {
+        let best = self.best?;
+        let rank = |t: TaskId| self.brain.mind.tasks[t.0 as usize].priority;
+        let doing = self.brain.doing.map(|d| (d.task, d.target));
+        let share = |o: &(f32, TaskId, u32)| {
+            // Straight down to nothing at the edge.
+            if rank(o.1) == rank(best.1) && Some((o.1, o.2)) != doing {
+                (1.0 - (best.0 - o.0) / near).max(0.0)
+            } else {
+                0.0
+            }
+        };
+        let all = || std::iter::once(best).chain(self.others.iter().flatten().copied());
+        let sum: f32 = all().map(|o| share(&o)).sum();
+        let mut x = (dice ^ self.brain.seed).wrapping_mul(0x9E37_79B1);
+        x = (x ^ (x >> 15)).wrapping_mul(0x85EB_CA6B);
+        x = (x ^ (x >> 13)).wrapping_mul(0xC2B2_AE35);
+        let mut left = (x ^ (x >> 16)) as f32 / u32::MAX as f32 * sum;
+        for o in all() {
+            left -= share(&o);
+            if left < 0.0 {
+                return Some(o);
+            }
+        }
+        Some(best)
     }
 
     fn beats(&self, a: (f32, TaskId, u32), b: (f32, TaskId, u32)) -> bool {
@@ -887,6 +932,15 @@ impl Look<'_> {
     }
 
     pub fn choose(self) -> Choice {
+        self.choose_among(0.0, 0)
+    }
+
+    /// Like [`Look::choose`], but what is up to `near` worse than the best has
+    /// a chance too, the better the likelier: people do not all walk to the
+    /// same bench. Only offers of the best one's priority count, and what the
+    /// being is doing holds on as ever. `dice` stands for who and when; the
+    /// same dice give the same choice.
+    pub fn choose_among(mut self, near: f32, dice: u32) -> Choice {
         let tasks = &self.brain.mind.tasks;
         if let Some(d) = self.brain.doing {
             let t = &tasks[d.task.0 as usize];
@@ -903,6 +957,9 @@ impl Look<'_> {
                     return Choice::Keep;
                 }
             }
+        }
+        if near > 0.0 {
+            self.best = self.loosely(near, dice);
         }
         self.brain.end(End::Replaced, self.now);
         let Some((score, task, target)) = self.best else {
@@ -925,6 +982,42 @@ impl Look<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn near_equals_share_and_the_rest_do_not() {
+        let mut m = Mind::new("walker");
+        let near = m.fact("near");
+        let sit = m.task(Task::new("sit").pull(1.0, near, Curve::LINE).holds(0.2));
+        let run = m.task(Task::new("run").pull(1.0, near, Curve::LINE).priority(3));
+        let m = Arc::new(m);
+        let mut times = [0; 4];
+        for who in 0..1000 {
+            let mut b = Brain::new(Arc::clone(&m), who);
+            let mut offer = |b: &mut Brain, dice| {
+                let mut look = b.look(0.0);
+                for (i, v) in [0.80, 0.75, 0.40].into_iter().enumerate() {
+                    look.offer(sit, i as u32, &[(near, v)]);
+                }
+                look.offer(run, 3, &[(near, 0.78)]);
+                look.choose_among(0.1, dice)
+            };
+            let Choice::Start(d) = offer(&mut b, 5) else {
+                panic!()
+            };
+            times[d.target as usize] += 1;
+            assert_eq!(
+                offer(&mut b, 6),
+                Choice::Keep,
+                "it holds on to what it has begun"
+            );
+        }
+        assert!(times[0] > 550 && times[1] > 250, "{times:?}");
+        assert_eq!(
+            [times[2], times[3]],
+            [0, 0],
+            "worse, or of another priority"
+        );
+    }
 
     fn pick(b: &mut Brain, now: f64, offers: &[(TaskId, u32)]) -> Choice {
         let mut look = b.look(now);
