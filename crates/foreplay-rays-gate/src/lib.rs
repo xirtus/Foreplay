@@ -3552,6 +3552,18 @@ mod tests {
     }
 
     #[test]
+    fn nrc_infer_unrolled_matches_arrayed() {
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if rd.device().is_none() {
+            return;
+        }
+        let r = frame_breakdown::nrc_infer_ab(&rd, 128, 128, 6).expect("ab ran");
+        println!("[rayshouse.breakdown] {}", r.line());
+        assert!(r.mean > 0.0);
+        assert!(r.rmse <= 1e-4 * r.mean.max(1e-3), "{}", r.line());
+    }
+
+    #[test]
     fn frame_breakdown_reports_rays_house_stages() {
         let rd = WgpuRenderDevice::new_or_fallback();
         if rd.device().is_none() {

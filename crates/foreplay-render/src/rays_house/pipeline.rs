@@ -2274,6 +2274,8 @@ struct RayPipelineGpuShaders {
     nrc_prep: wgpu::ComputePipeline,
     nrc_train: wgpu::ComputePipeline,
     nrc_infer: wgpu::ComputePipeline,
+    /// The arrayed (original) inference shader, kept for A/B checks.
+    nrc_infer_arrayed: wgpu::ComputePipeline,
     combine_gi: wgpu::ComputePipeline,
     denoiser_temp: wgpu::ComputePipeline,
     denoiser_unet: wgpu::ComputePipeline,
@@ -2722,7 +2724,16 @@ impl RayPipelineGpuShaders {
             &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_PREP_NRC_QUERIES}"),
         );
         let nrc_train = make_pipe("rh_nrc_train", &nrc_train_bgl, WGSL_HAAR_NRC_TRAIN_COMPUTE);
-        let nrc_infer = make_pipe("rh_nrc_infer", &nrc_infer_bgl, WGSL_HAAR_NRC_INFER_COMPUTE);
+        let nrc_infer = make_pipe(
+            "rh_nrc_infer",
+            &nrc_infer_bgl,
+            &super::haar_nrc::haar_nrc_infer_wgsl_unrolled(),
+        );
+        let nrc_infer_arrayed = make_pipe(
+            "rh_nrc_infer_arrayed",
+            &nrc_infer_bgl,
+            WGSL_HAAR_NRC_INFER_COMPUTE,
+        );
         let combine_gi = make_pipe(
             "rh_combine_gi",
             &combine_gi_bgl,
@@ -2853,6 +2864,7 @@ impl RayPipelineGpuShaders {
             nrc_prep,
             nrc_train,
             nrc_infer,
+            nrc_infer_arrayed,
             combine_gi,
             denoiser_temp,
             denoiser_unet,
@@ -2957,6 +2969,8 @@ pub struct RayPipeline {
     has_sun_dynamic: bool,
     /// Optional per-stage GPU timestamps (diagnostics; off by default).
     gpu_marks: Option<super::gpu_marks::RayGpuMarks>,
+    /// Use the arrayed Haar-NRC inference shader instead of the unrolled one (A/B checks).
+    nrc_infer_arrayed: bool,
     pg_cells_initialized: bool,
     light_tree_ready: bool,
     rc_dummy_initialized: bool,
@@ -3027,6 +3041,7 @@ impl RayPipeline {
             has_moving_caster: false,
             has_sun_dynamic: false,
             gpu_marks: None,
+            nrc_infer_arrayed: false,
             pg_cells_initialized: false,
             light_tree_ready: false,
             rc_dummy_initialized: false,
@@ -3174,6 +3189,12 @@ impl RayPipeline {
             self.gpu_marks = super::gpu_marks::RayGpuMarks::new(device);
         }
         self.gpu_marks.is_some()
+    }
+
+    /// Run Haar-NRC inference with the original arrayed shader (`true`) or the unrolled one
+    /// (`false`, default). Both compute the same values; this exists for A/B timing.
+    pub fn set_nrc_infer_arrayed(&mut self, arrayed: bool) {
+        self.nrc_infer_arrayed = arrayed;
     }
 
     /// Read the last frame's per-stage GPU times. Waits for the GPU.
@@ -4672,16 +4693,30 @@ impl RayPipeline {
                 pass.set_pipeline(&shaders.nrc_prep);
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_nrc_prep"), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
-
+                drop(pass);
+                rh_mark!(self, enc, "nrc_prep");
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_m3_haar_nrc_train_pass"),
+                    timestamp_writes: None,
+                });
                 pass.set_pipeline(&shaders.nrc_train);
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_nrc_train"), &[]);
                 pass.dispatch_workgroups(1, 1, 1);
-
-                pass.set_pipeline(&shaders.nrc_infer);
+                drop(pass);
+                rh_mark!(self, enc, "nrc_train");
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_m3_haar_nrc_infer_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(if self.nrc_infer_arrayed {
+                    &shaders.nrc_infer_arrayed
+                } else {
+                    &shaders.nrc_infer
+                });
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_nrc_infer"), &[]);
                 pass.dispatch_workgroups(n_wx, n_wy, 1);
                 drop(pass);
-                rh_mark!(self, enc, "haar_nrc");
+                rh_mark!(self, enc, "nrc_infer");
             }
 
             if let (Some(rc), Some(rc_bg)) = (&self.radiance_cascade, &self.rc_ext_bg) {
