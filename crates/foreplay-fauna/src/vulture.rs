@@ -104,6 +104,9 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
         0.35 * smooth(0.25, 0.8, clouds(vec2(q.z, q.y) * 0.35)),
     );
     let c = if upper { c } else { c * vec3(1.0, 0.90, 0.80) };
+    // Dark flesh lines it inside the nostrils.
+    let inside = slit(worn(q), HOLE[0], HOLE[1], [3.0, 4.2]);
+    let c = c.lerp(vec3(0.120, 0.014, 0.018), inside);
     c * (1.0 - 0.45 * smooth(0.10, 0.0, h))
 }
 
