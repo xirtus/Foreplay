@@ -77,10 +77,10 @@ pub fn called(name: &str) -> Option<&'static Plan> {
 /// The way the sack leans at rest, back from the head.
 const LEAN: Vec3 = Vec3::new(0.0, 0.64, -0.768);
 const NECK: Vec3 = Vec3::new(0.0, 0.088, -0.026);
-const EYE: Vec3 = Vec3::new(0.0410, 0.0985, 0.006);
+const EYE: Vec3 = Vec3::new(0.0410, 0.0945, 0.006);
 /// Its ball, and half the opening of the lids.
 const BALL: f32 = 0.0118;
-const OPEN: [f32; 2] = [0.0085, 0.0070];
+const OPEN: [f32; 2] = [0.0086, 0.0078];
 const SPOUT: Vec3 = Vec3::new(0.0, 0.066, -0.040);
 const JET: Vec3 = Vec3::new(0.0, -0.10, -1.0);
 
@@ -129,24 +129,24 @@ impl Plan {
         };
         [
             horn(
-                [0.033, 0.114, 0.006],
+                [0.033, 0.117, 0.008],
                 [0.30, 1.0, 0.12],
-                0.035,
-                0.0060,
-                0.0033,
+                0.036,
+                0.0076,
+                0.0044,
             ),
             horn(
                 [0.031, 0.110, 0.024],
                 [0.25, 0.75, 0.75],
-                0.017,
-                0.0046,
-                0.0026,
+                0.013,
+                0.0044,
+                0.0024,
             ),
             horn(
                 [0.031, 0.112, -0.013],
                 [0.30, 0.9, -0.45],
-                0.012,
-                0.0044,
+                0.010,
+                0.0042,
                 0.0022,
             ),
             horn(
@@ -333,16 +333,18 @@ impl Plan {
         let z = q.dot(LEAN);
         let up = vec3(0.0, -LEAN.z, LEAN.y);
         let (x, y) = (q.x, q.dot(up));
-        let local = vec3(x, y + 0.006, z - 0.104);
+        let local = vec3(x, y + 0.006, z - 0.114);
         // Broad behind the middle, drawn to a soft point at the end.
-        let t = (local.z / 0.112).clamp(-1.0, 1.0);
+        let t = (local.z / 0.125).clamp(-1.0, 1.0);
         let wide = 1.0 + 0.16 * t - 0.20 * t * t * t.max(0.0);
-        let d = egg(local / vec3(wide, wide, 1.0), vec3(0.086, 0.080, 0.118));
+        let d = egg(local / vec3(wide, wide, 1.0), vec3(0.092, 0.087, 0.132));
         let neck = limb(p, NECK - LEAN * 0.010, NECK + LEAN * 0.035, 0.036, 0.046);
         let d = join(d, neck, 0.030);
         // The rim of the sack stands off the neck below and at its sides.
         let round = x.abs().atan2(y);
-        let slot = (z - 0.026 - 0.010 * round.cos()).abs() - 0.0026;
+        let slot = (z - 0.026 - 0.010 * round.cos()).abs()
+            - 0.0026
+            - 0.0060 * smooth(1.3, 1.7, round) * smooth(2.6, 2.2, round);
         let deep = 0.030 - vec2(x, y).length();
         let below = 0.016 * (1.15 - round);
         cut(d, slot.max(deep).max(below), 0.005)
@@ -350,7 +352,7 @@ impl Plan {
 
     /// The hills that its eyes sit on, and the horns over them.
     fn sight(&self, q: Vec3) -> f32 {
-        let mut d = egg(q - vec3(0.033, 0.0985, 0.005), vec3(0.021, 0.021, 0.024));
+        let mut d = egg(q - vec3(0.033, 0.0955, 0.005), vec3(0.021, 0.021, 0.024));
         for [foot, tip, r] in Self::horns() {
             // Flat, like a leaf, and a little bent.
             let x = q - foot;
@@ -374,15 +376,15 @@ impl Plan {
         let up = (Vec3::Y - g * g.y).normalize();
         let side = up.cross(g);
         let (x, y, z) = (e.dot(side), e.dot(up), e.dot(g));
-        let out = (x / OPEN[0]).abs().powf(3.2) + (y / OPEN[1]).abs().powf(3.2);
-        let out = out.powf(1.0 / 3.2);
+        let out = (x / OPEN[0]).abs().powf(2.6) + (y / OPEN[1]).abs().powf(2.6);
+        let out = out.powf(1.0 / 2.6);
         let rim = smooth(2.3, 1.1, out) * smooth(0.0, 0.006, z);
-        let shell = far - BALL - 0.0024;
+        let shell = far - BALL - 0.0019;
         let mut d = d + (shell - d) * rim;
         // Rings of soft folds round the opening.
         d -= 0.0003 * (-((out - 1.25) / 0.14).powi(2)).exp() * rim;
         let slit = ((out - 1.0) * OPEN[1] * 0.9).max(-z);
-        cut(d, slit, 0.0026).max(BALL + 0.0001 - far)
+        cut(d, slit, 0.0016).max(BALL + 0.0001 - far)
     }
 
     /// The siphon it breathes out and jets with.
@@ -482,9 +484,9 @@ impl Plan {
             .fold(1.0, f32::min);
         let horn = smooth(0.005, 0.0, horn);
         // Warts of three sizes. The great ones are leaves that hang over.
-        let bend = vec3(mid, fine, cloud(q * 0.055 + 9.0)) * 5.0;
-        let long = LEAN * (0.8 * sack * (q + bend).dot(LEAN));
-        let great = mounds((q + bend + long) / 30.0, [0.60, 0.27], 0.15);
+        let bend = vec3(mid, cloud(q * 0.070 + 21.0), cloud(q * 0.055 + 9.0)) * 5.0;
+        let long = LEAN * (0.35 * sack * (q + bend).dot(LEAN));
+        let great = mounds((q + bend + long) / 25.0, [0.56, 0.30], 0.05);
         let middling = mounds((q + 0.4 * bend + 5.0) / 10.5, [0.60, 0.16], 0.30);
         let lesser = mounds((q + 0.4 * bend) / 5.6, [0.62, 0.10], 0.35);
         let fines = mounds(q / 2.3, [0.60, 0.05], 0.5);
@@ -494,6 +496,9 @@ impl Plan {
         let leaf = great * bare * (0.25 + 0.75 * sack) * (1.0 - 0.9 * arm);
         let much = bare * smooth(0.80, 0.08, out) * (1.0 - 0.35 * leaf);
         let wart = (lesser * 0.75).max(middling * (1.0 - 0.5 * arm)) * much;
+        // Small leaves stand on the arms and the web too, most over the arms.
+        let spike = mounds((q + 0.5 * bend + 11.0) / 14.0, [0.46, 0.16], 0.10);
+        let spike = spike * arm * much * (1.0 - 0.55 * smooth(0.25, 0.8, u));
         let grain = fines * bare * smooth(0.8, 0.3, out);
         // Loose skin lies in folds along the sack, and in wrinkles below.
         let round = p.x.atan2((p - NECK).dot(vec3(0.0, -LEAN.z, LEAN.y)));
@@ -502,9 +507,9 @@ impl Plan {
         // pale brim, each in lobes.
         // They run level when the sack hangs, not along it.
         let run = 7.0 * round.abs() + 45.0 * z + 1.3 * cloud(q * 0.022 + 5.0) + 0.55 * mid;
-        let brim = (0.5 + 0.5 * (run * TAU / 1.9).sin()).powi(4);
+        let brim = (0.5 + 0.5 * (run * TAU / 1.25).sin()).powf(2.2);
         let lobe = 0.15 + 0.85 * smooth(-0.30, 0.30, cloud(q * 0.085 + 13.0));
-        let shelf = brim * lobe * sack * bare * smooth(0.50, 1.10, round.abs());
+        let shelf = brim * lobe * sack * bare * smooth(0.30, 0.90, round.abs());
         // And in long ones out along the web and the arms.
         let turn = p.x.atan2(p.z);
         let wave =
@@ -515,11 +520,12 @@ impl Plan {
             * (1.0 - sack)
             * smooth(0.06, 0.03, p.y);
         let small = cloud(vec3(q.x, q.y * 0.6, q.z) * 0.55);
-        let lift = 0.0160 * leaf * (1.0 - 0.6 * shelf)
-            + 0.0088 * shelf
-            + 0.0030 * wart
+        let lift = 0.0110 * leaf * (1.0 - 0.8 * shelf)
+            + 0.0080 * shelf
+            + 0.0030 * wart * (1.0 - 0.7 * sack)
+            + 0.0110 * spike
             + 0.00060 * grain
-            + 0.0017 * folds * folds.abs()
+            + 0.0011 * folds * folds.abs()
             + 0.0011 * ridges
             - 0.00035 * smooth(0.18, 0.0, small.abs()) * (1.0 - bald);
         // Brick red with a dark net, pale points, and orange below.
@@ -534,7 +540,7 @@ impl Plan {
         c = c.lerp(
             pale,
             (0.45 * smooth(0.55, 1.0, leaf) + 0.25 * smooth(0.55, 1.0, wart))
-                .max(0.85 * smooth(0.30, 0.85, shelf)),
+                .max(0.80 * smooth(0.35, 0.95, shelf) * smooth(0.6, 1.5, round.abs())),
         );
         // Cloudy, cream and wine, over head and sack; tan round the eye.
         let above = smooth(0.040, 0.070, p.y);
@@ -562,13 +568,16 @@ impl Plan {
         let low = vec3(0.60, 0.215, 0.125).lerp(vec3(0.46, 0.130, 0.080), smooth(-0.2, 0.4, mid));
         c = c.lerp(low, under);
         // The brim of the lids is white.
-        let lid = smooth(BALL + 0.0026, BALL + 0.0016, e.length());
+        let lid = smooth(BALL + 0.0022, BALL + 0.0014, e.length());
         c = c.lerp(vec3(0.78, 0.68, 0.58), 0.9 * lid);
         // So is the inside of the sack.
         let around = p.x.abs().atan2((p - NECK).dot(vec3(0.0, -LEAN.z, LEAN.y)));
-        let slot = (z - 0.026 - 0.010 * around.cos()).abs() - 0.0026;
-        let inner =
-            smooth(0.0010, 0.0002, slot) * smooth(0.5, 0.9, n.dot(LEAN).abs()) * above.max(sack);
+        let slot = (z - 0.026 - 0.010 * around.cos()).abs()
+            - 0.0026
+            - 0.0060 * smooth(1.3, 1.7, around) * smooth(2.6, 2.2, around);
+        let inner = smooth(0.0010, 0.0002, slot)
+            * smooth(0.5, 0.9, n.dot(LEAN).abs()).max(smooth(0.0, -0.002, slot))
+            * above.max(sack);
         c = c.lerp(vec3(0.68, 0.60, 0.58), 0.85 * inner);
         // Along the arms it is darker above, lighter to the sides.
         c = c.lerp(
@@ -580,15 +589,17 @@ impl Plan {
             0.35 * smooth(0.4, 0.9, u) * smooth(0.3, 0.1, rho) * (1.0 - under) * arm,
         );
         c *= 1.0 + 0.22 * fine + 0.12 * small;
+        c *= 1.0 - (0.28 + 0.30 * smooth(-0.1, 0.4, mid + 0.4 * fine)) * arm * (1.0 - under);
         // Fine dots of colour.
         let dot = smooth(0.42, 0.20, dots(q / 0.62).0);
         c = (c * 1.10).lerp(c * vec3(0.62, 0.42, 0.36), 0.6 * dot * (1.0 - 0.6 * jet));
+        let outward = vec3(p.x, 0.0, p.z).normalize_or(Vec3::Z);
         let down = (LEAN - n * n.dot(LEAN)).normalize_or(Vec3::Z);
         Hide {
             colour: c.max(Vec3::splat(0.004)),
             rough: 0.46 + 0.08 * leaf,
             lift,
-            hang: down * 0.70 * leaf - Vec3::Y * 0.35 * shelf,
+            hang: down * 0.15 * leaf - Vec3::Y * 0.25 * shelf - outward * 0.55 * spike,
         }
     }
 

@@ -45,14 +45,14 @@ fn slice(y: f32, z: f32, up: f32, down: f32, wide: f32) -> Slice {
 pub fn trunk(flying: bool) -> Loft {
     let mut line = vec![
         slice(3.0, 3.0, 9.0, 10.0, 8.0),
-        slice(4.0, -4.0, 15.0, 15.0, 12.5),
-        slice(4.5, -15.0, 21.5, 22.0, 17.0),
+        slice(4.0, -4.0, 14.3, 15.0, 12.5),
+        slice(4.5, -15.0, 20.8, 22.0, 17.0),
         slice(3.0, -30.0, 27.0, 28.0, 20.0),
-        slice(-4.0, -46.0, 30.0, 35.0, 23.0),
-        slice(-18.0, -62.0, 31.0, 42.0, 28.5),
-        slice(-38.0, -80.0, 33.0, 47.0, 36.0),
-        slice(-62.0, -102.0, 36.0, 50.0, 43.0),
-        slice(-88.0, -130.0, 38.0, 50.0, 47.0),
+        slice(-4.0, -46.0, 32.5, 35.0, 23.0),
+        slice(-18.0, -62.0, 37.0, 42.0, 28.5),
+        slice(-38.0, -80.0, 41.0, 47.0, 36.0),
+        slice(-62.0, -102.0, 42.0, 50.0, 43.0),
+        slice(-88.0, -130.0, 40.0, 50.0, 47.0),
         slice(-112.0, -162.0, 37.0, 47.0, 46.0),
         slice(-132.0, -196.0, 32.0, 39.0, 39.0),
         slice(-147.0, -226.0, 24.0, 28.0, 30.0),
@@ -78,14 +78,14 @@ pub fn trunk(flying: bool) -> Loft {
 /// The ridge, the line of the mouth and the underside of the bill: ahead of
 /// its root, and up.
 pub const RIDGE: [[f32; 2]; 9] = [
-    [-6.0, 14.0],
-    [2.0, 13.4],
-    [9.0, 12.2],
-    [16.0, 10.6],
-    [24.0, 8.0],
-    [32.0, 4.8],
-    [39.0, 0.8],
-    [44.5, -4.0],
+    [-6.0, 12.9],
+    [2.0, 12.1],
+    [9.0, 11.0],
+    [16.0, 9.4],
+    [24.0, 7.0],
+    [32.0, 3.9],
+    [39.0, 0.2],
+    [44.5, -4.3],
     [48.0, -10.2],
 ];
 pub const MOUTH: [[f32; 2]; 9] = [
@@ -100,13 +100,13 @@ pub const MOUTH: [[f32; 2]; 9] = [
     [47.9, -10.0],
 ];
 pub const UNDER: [[f32; 2]; 9] = [
-    [-6.0, -7.5],
-    [2.0, -8.0],
-    [9.0, -8.8],
-    [16.0, -9.4],
-    [24.0, -9.8],
-    [31.0, -10.0],
-    [37.0, -9.9],
+    [-6.0, -6.9],
+    [2.0, -7.2],
+    [9.0, -7.8],
+    [16.0, -8.4],
+    [24.0, -9.0],
+    [31.0, -9.5],
+    [37.0, -9.7],
     [42.0, -9.4],
     [45.5, -9.1],
 ];
@@ -252,16 +252,20 @@ pub fn dress(body: &Loft, flying: bool) -> Vec<Feather3> {
         let body_ = smooth(62.0, 110.0, a);
         // The throat has long pointed ones.
         let throat = smooth(18.0, 50.0, a) * smooth(110.0, 80.0, a) * smooth(1.8, 2.4, r.abs());
-        let long = 5.0
-            + 6.0 * smooth(0.0, 50.0, a)
+        let long = 5.5
+            + 8.0 * smooth(0.0, 50.0, a)
             + 14.0 * body_
             + 7.0 * throat
             + 16.0 * smooth(268.0, 310.0, a);
         let shiny = back * body_ * smooth(290.0, 280.0, a);
         let kind = if shiny > 0.5 { MANTLE } else { DOWNY };
-        let long = long * (1.0 + 0.45 * shiny + 0.5 * throat);
-        let slim = 0.27 + 0.05 * body_ - 0.12 * throat;
-        let mut f = vane(long * 1.2, long * slim, 0.9 - 0.45 * shiny);
+        let long =
+            long * (1.0 + 0.45 * shiny + 0.5 * throat) * (0.45 + 0.55 * smooth(5.0, 13.0, from));
+        // Those of head and neck are narrow and lie as sleek as silk.
+        let silk = 1.0 - body_;
+        let slim = 0.27 + 0.05 * body_ - 0.12 * throat - 0.07 * silk * (1.0 - throat);
+        let mut f = vane(long * 1.2, long * slim, 0.9 - 0.45 * shiny.max(silk));
+        f.point = 0.6 * silk;
         let [top, _] = edges(a - BEND);
         let over = smooth(top + 0.30, top - 0.05, r.abs())
             * smooth(60.0, 88.0, a)
@@ -278,9 +282,11 @@ pub fn dress(body: &Loft, flying: bool) -> Vec<Feather3> {
             1,
         );
         one.sunk = true;
+        // Close to the lids they lie flat.
+        one.rise[1] *= smooth(4.0, 12.0, from);
         // Away round the eye.
         let up = if r.abs() < 1.3 { -1.0 } else { 1.0 };
-        one.aim = r.signum() * up * 0.5 * smooth(12.0, 7.0, from);
+        one.aim = r.signum() * up * 0.18 * smooth(12.0, 7.0, from);
         Some(one)
     });
     for side in [1.0f32, -1.0] {
@@ -441,7 +447,7 @@ pub fn tint(f: &Feather3, u: f32, v: f32) -> Vec3 {
             THIGH => black,
             _ => {
                 let head = smooth(70.0, 30.0, f.root.x);
-                black.lerp(blue.lerp(violet, 0.5), 0.45 + 0.2 * head)
+                1.25 * black.lerp(blue.lerp(violet, 0.5), 0.60 + 0.2 * head)
             }
         }
 }

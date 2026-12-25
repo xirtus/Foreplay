@@ -330,23 +330,31 @@ impl Ready {
 
     /// The skin of the waist, the back and the chest that a wide cloth covers from further off:
     /// when somebody bends deep, it would come through. Seen from the cloth, a point has to lie
-    /// well in from the hems.
+    /// well in from the hems; less so between two garments, as at the waist of trousers under a
+    /// sweater.
     #[must_use]
     pub fn hangs_over(&self, person: &Person, fitted_skin: &[[f32; 3]]) -> Vec<bool> {
-        let trunk: Vec<bool> = (0..person.anatomy.bones().len())
-            .map(|i| person.anatomy.bone_name(i).is_some_and(|n| ["lumbar", "thoracic", "rib", "sternum"].iter().any(|t| n.starts_with(t))))
-            .collect();
-        let of_trunk = |j: usize| (0..4).map(|a| person.body.weights[j][a] * f32::from(trunk[person.body.bones[j][a] as usize])).sum::<f32>() > 0.5;
-        let cloth = || self.cloths.iter().flat_map(|c| c.fitted.iter().zip(&c.outs).zip(&c.hem)).filter(|(_, h)| **h > 0.05);
+        let part = |names: &[&str]| -> Vec<bool> { (0..person.anatomy.bones().len()).map(|i| person.anatomy.bone_name(i).is_some_and(|n| names.iter().any(|t| n.starts_with(t)))).collect() };
+        let trunk = part(&["lumbar", "thoracic", "rib", "sternum"]);
+        let hips = part(&["pelvis", "sacrum", "coccyx", "ilium", "hip"]);
+        let share = |j: usize, of: &[bool]| (0..4).map(|a| person.body.weights[j][a] * f32::from(of[person.body.bones[j][a] as usize])).sum::<f32>();
+        let under = |c: &ReadyCloth, p: Vec3, far: f32, least: f32| {
+            c.fitted.iter().zip(&c.outs).zip(&c.hem).any(|((k, n), h)| {
+                let to = *k - p;
+                let off = to.dot(*n);
+                *h > least && off > -0.002 && to.length_squared() < far * far && h - (to - *n * off).length() > least
+            })
+        };
         fitted_skin
             .iter()
             .enumerate()
             .map(|(j, p)| {
-                of_trunk(j) && cloth().any(|((k, n), h)| {
-                    let to = *k - Vec3::from(*p);
-                    let off = to.dot(*n);
-                    off > -0.002 && to.length_squared() < 0.13 * 0.13 && h - (to - *n * off).length() > 0.04
-                })
+                let (p, trunk) = (Vec3::from(*p), share(j, &trunk));
+                if trunk + share(j, &hips) < 0.5 {
+                    return false;
+                }
+                let beside = |i: usize| self.cloths.iter().enumerate().any(|(k, c)| k != i && c.fitted.iter().any(|q| q.distance_squared(p) < 0.08 * 0.08));
+                self.cloths.iter().enumerate().any(|(i, c)| trunk > 0.5 && under(c, p, 0.13, 0.04) || under(c, p, 0.13, 0.008) && beside(i))
             })
             .collect()
     }

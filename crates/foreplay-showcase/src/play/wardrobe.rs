@@ -123,7 +123,7 @@ mod tests {
             let floor = rest.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
             let high = rest.iter().map(|p| p[1]).fold(f32::MIN, f32::max) - floor;
             // The trunk between the waist and the armpits.
-            let seen: Vec<usize> = (0..rest.len()).filter(|i| !hidden.contains(&(*i as u32)) && (0.60..0.74).contains(&((rest[*i][1] - floor) / high)) && rest[*i][0].abs() < 0.2).collect();
+            let seen: Vec<usize> = (0..rest.len()).filter(|i| !hidden.contains(&(*i as u32)) && (0.54..0.74).contains(&((rest[*i][1] - floor) / high)) && rest[*i][0].abs() < 0.2).collect();
             let (mut most, mut looks) = (0, 0);
             for i in 0..60 * 12 {
                 g.step(1.0 / 60.0);

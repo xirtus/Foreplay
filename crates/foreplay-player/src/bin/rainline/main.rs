@@ -645,7 +645,7 @@ fn capture(output: &Path, world: &World) -> Result<(), Box<dyn Error>> {
 
 /// The owl on its branch and in the air, the crows on the ground, at a carcass
 /// and up, and the salmon, each picture once one of them does it.
-fn capture_flock(output: &Path) -> Result<(), Box<dyn Error>> {
+fn capture_flock(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
     use foreplay_eris::living::life::Species;
     std::fs::create_dir_all(output)?;
     let world = World::build()?;
@@ -678,12 +678,21 @@ fn capture_flock(output: &Path) -> Result<(), Box<dyn Error>> {
         (Species::Crow, false, false, 3.2, 0.7, "crows"),
         (Species::Crow, true, false, 1.9, 0.9, "crow-flies"),
         (Species::Crow, false, true, 1.3, 0.8, "crow-branch"),
+        (Species::Eagle, true, false, 4.2, 0.8, "eagle-soars"),
+        (Species::Eagle, false, true, 2.2, 0.6, "eagle-branch"),
+        (Species::Vulture, true, false, 3.6, 0.9, "vulture-soars"),
+        (Species::Vulture, false, true, 1.9, 0.7, "vulture-branch"),
+        (Species::Vulture, false, false, 2.4, 0.8, "vulture-ground"),
     ];
+    wanted.retain(|w| only.is_empty() || only.iter().any(|o| o.to_str().is_some_and(|o| w.5.starts_with(o))));
     for (name, k, far, up) in [
         ("salmon", 0, 1.8, 2.4),
         ("salmon-near", 1, 1.1, 2.0),
         ("salmon-run", 2, 3.6, 1.1),
     ] {
+        if !only.is_empty() {
+            break;
+        }
         for _ in 0..200 {
             wild.frame(0.05, None);
         }
@@ -742,10 +751,12 @@ fn capture_flock(output: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 /// The animals at what they do, each picture once one of them does it. Then a deer
-/// that runs from somebody, and one that the wolves get.
-fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
+/// that runs from somebody, and what the hunters get. With names in `only`, just the
+/// pictures whose names begin so.
+fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
     use foreplay_eris::living::life::Species;
     use wildlife::Doing;
+    let wants = |name: &str| only.is_empty() || only.iter().any(|o| o.to_str().is_some_and(|o| name.starts_with(o)));
     std::fs::create_dir_all(output)?;
     let world = World::build()?;
     let mut wild = wildlife::Wildlife::new(&world)?;
@@ -761,6 +772,9 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
         ("condor-below", 0, Vec3::new(2.4, -4.2, 1.5)),
         ("condor-beat", 1, Vec3::new(-3.4, 1.7, -2.6)),
     ] {
+        if !wants(name) {
+            continue;
+        }
         let bird = wild.condors()[i].at;
         graphics.pose_wildlife(&wild.poses());
         let view = View {
@@ -781,6 +795,9 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
         ("hummingbird-flowers", 0, 1.5, 1.0),
         ("hummingbird-clump", 1, 3.6, 0.8),
     ] {
+        if !wants(name) {
+            continue;
+        }
         let drinks = |wild: &wildlife::Wildlife| wild.blossoms.birds().nth(i).is_some_and(|b| b.2);
         // To the start of the next drink, and well into it.
         for wanted in [false, true] {
@@ -808,6 +825,9 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
     }
     // And a monarch that sits, then one on its way.
     for (name, sits) in [("monarch", true), ("monarch-flies", false)] {
+        if !wants(name) {
+            continue;
+        }
         for _ in 0..4000 {
             wild.frame(1.0 / 60.0, None);
             if wild.blossoms.monarchs().any(|m| m.2 == sits) {
@@ -832,9 +852,17 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
     let mut time = 0.0;
     let mut shoot = |wild: &wildlife::Wildlife, i: usize, far: f32, name: &str, time: f32| {
         let (at, yaw, doing, who) = wild.herd().nth(i).ok_or("no such animal")?;
-        let side = Vec3::new((yaw + 1.1).sin(), 0.0, (yaw + 1.1).cos());
-        let eye = at + side * far;
-        let eye = eye.with_y((road::ground_height(eye.x, eye.z) + 0.28 * far).max(at.y + 0.4));
+        // From where it is seen best, close to the side of its face.
+        let sides = [1.1f32, 0.8, 1.4, -1.1, -0.8, -1.4, 0.5, -0.5, 1.9, -1.9];
+        let eyes = sides.map(|a| {
+            let side = Vec3::new((yaw + a).sin(), 0.0, (yaw + a).cos());
+            let eye = at + side * far;
+            let low = road::ground_height(eye.x, eye.z) + 0.28 * far;
+            eye.with_y(low.max(at.y + (0.2 * far).min(0.4)))
+        });
+        let hides = |e: &Vec3| wild.hides(*e, at + Vec3::Y * 0.12 * far);
+        let best = eyes.into_iter().min_by(|a, b| hides(a).total_cmp(&hides(b)));
+        let eye = best.unwrap_or(eyes[0]);
         graphics.pose_wildlife(&wild.poses());
         let target = at + Vec3::Y * 0.12 * far;
         println!("{name}: {who:?} {i} {doing:?} at {at:.1} after {time:.0} s");
@@ -862,7 +890,24 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
         (Species::Raccoon, Doing::Going, 1.9, "raccoon-walk"),
         (Species::Raccoon, Doing::Grazing, 1.9, "raccoon-forage"),
         (Species::Raccoon, Doing::Drinking, 1.9, "raccoon-drink"),
+        (Species::Elk, Doing::Going, 4.6, "elk-walk"),
+        (Species::Elk, Doing::Grazing, 4.6, "elk-graze"),
+        (Species::Elk, Doing::Drinking, 4.6, "elk-drink"),
+        (Species::Rabbit, Doing::Going, 0.85, "hare-hop"),
+        (Species::Rabbit, Doing::Grazing, 0.85, "hare-graze"),
+        (Species::Rabbit, Doing::Resting, 0.85, "hare-rest"),
+        (Species::Squirrel, Doing::Going, 0.5, "squirrel-hop"),
+        (Species::Squirrel, Doing::Grazing, 0.5, "squirrel-forage"),
+        (Species::Coyote, Doing::Going, 2.0, "coyote-walk"),
+        (Species::Coyote, Doing::Grazing, 2.0, "coyote-forage"),
+        (Species::Fox, Doing::Going, 1.6, "fox-walk"),
+        (Species::Fox, Doing::Standing, 1.6, "fox-listen"),
+        (Species::Puma, Doing::Going, 2.9, "puma-walk"),
+        (Species::Puma, Doing::Drinking, 2.9, "puma-drink"),
+        (Species::Bobcat, Doing::Going, 1.9, "bobcat-walk"),
+        (Species::Bobcat, Doing::Resting, 1.9, "bobcat-rest"),
     ];
+    wanted.retain(|w| wants(w.3));
     while !wanted.is_empty() && time < 5400.0 {
         for _ in 0..40 {
             wild.frame(0.05, None);
@@ -884,6 +929,69 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    for w in &wanted {
+        println!("never {}", w.3);
+    }
+    // Everybody who hunts gets something.
+    for (hunter, prey, far, name) in [
+        (Species::Puma, Species::Deer, 4.6, "hunt-puma-deer"),
+        (Species::Puma, Species::Elk, 5.5, "hunt-puma-elk"),
+        (Species::Coyote, Species::Rabbit, 2.5, "hunt-coyote-hare"),
+        (Species::Fox, Species::Rabbit, 2.1, "hunt-fox-hare"),
+        (Species::Bobcat, Species::Squirrel, 2.0, "hunt-bobcat-squirrel"),
+        (Species::Eagle, Species::Rabbit, 4.0, "hunt-eagle-hare"),
+    ] {
+        if !wants(name) {
+            continue;
+        }
+        let dead = |wild: &wildlife::Wildlife| {
+            let mut herd = wild.herd();
+            herd.position(|d| d.3 == prey && d.2 == Doing::Dead)
+        };
+        // Days on, until all that is left of the last one is gone.
+        while dead(&wild).is_some() {
+            wild.later(24.0);
+            wild.frame(0.05, None);
+        }
+        if !wild.hunt(hunter, prey) {
+            println!("never {name}");
+            continue;
+        }
+        let mut shots = 0;
+        // A bird comes from above the picture.
+        let close = if hunter == Species::Eagle { [3.0, 1.6] } else { [7.0, 2.5] };
+        for n in 0..1200 {
+            wild.frame(0.05, None);
+            time += 0.05;
+            if let Some(i) = dead(&wild) {
+                for _ in 0..120 {
+                    wild.frame(0.05, None);
+                }
+                shoot(&wild, i, far, &format!("{name}-caught"), time)?;
+                break;
+            }
+            let after = wild.herd().position(|d| d.3 == hunter && d.2 == Doing::Chasing);
+            // The bird from beside its way down, and the four-legged from theirs.
+            if let Some(near) = wild.chased(prey)
+                && (near < close[0] && shots == 0 || near < close[1] && shots == 1)
+            {
+                shots += 1;
+                let i = after.or_else(|| {
+                    let mut herd = wild.herd();
+                    herd.position(|d| d.3 == prey && d.2 == Doing::Fleeing)
+                });
+                if let Some(i) = i {
+                    shoot(&wild, i, far, &format!("{name}-{shots}"), time)?;
+                }
+            }
+            if n == 1199 {
+                println!("{name}: not caught");
+            }
+        }
+    }
+    if !wants("watch") {
+        return Ok(());
+    }
     // Somebody walks up to the deer.
     let at = wild.herd().next().ok_or("no deer")?.0;
     let from = at + Vec3::new(17.0, 1.6, 6.0);
@@ -900,7 +1008,7 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
     }
     shoot(&wild, 0, 5.0, "run", time)?;
     // And the wolves are hungry.
-    if wild.hunt() {
+    if wild.hunt(Species::Wolf, Species::Deer) {
         let of = |wild: &wildlife::Wildlife, what| wild.herd().position(|d| d.2 == what);
         for n in 0..900 {
             wild.frame(0.05, None);
@@ -1165,8 +1273,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             let review = foot_play_review::Review::new(phase, Path::new(output))?;
             graphics::windowed_foot_review(World::build()?, Path::new(directory), review)?;
         }
-                [flag, output] if flag == "--capture-flock" => capture_flock(Path::new(output))?,
-        [flag, output] if flag == "--capture-wildlife" => capture_wildlife(Path::new(output))?,
+                [flag, output, only @ ..] if flag == "--capture-flock" => capture_flock(Path::new(output), only)?,
+        [flag, output, only @ ..] if flag == "--capture-wildlife" => {
+            capture_wildlife(Path::new(output), only)?;
+        }
         [flag] if flag == "--live-authoring" => {
             let address = foreplay_polyamour::RAINLINE_AUTHORING_DEFAULT_ADDR.parse()?;
             graphics::windowed(World::live()?, false, Some(address))?;
