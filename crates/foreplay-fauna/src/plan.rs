@@ -92,6 +92,8 @@ pub struct Plan {
     pub ear: [f32; 2],
     /// Bends of neck, nape and head when it goes easy, and all the way down.
     pub easy: [f32; 3],
+    /// The same when it lifts its head and looks.
+    pub high: [f32; 3],
     pub graze: [f32; 3],
     /// How far it lets its shoulders down to graze.
     pub bow: f32,

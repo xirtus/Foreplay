@@ -242,13 +242,25 @@ impl Sight {
             .iris
             .sample(a.iris_rho(r, th), a.fibre_angle(r, th));
         let mut colour = s.albedo * (0.35 + 0.65 * s.cavity) * s.shade;
+        let mut grain = self.eye.iris_normal(r, th);
+        // Its finest threads are thinner than any lens draws them: a few places
+        // close by together, or they glitter.
+        const NEAR: usize = 7;
+        for _ in 0..NEAR {
+            let q = p.truncate() + rng.disc() * 0.012 * a.limbus_radius;
+            let (r, th) = (q.length(), q.y.atan2(q.x));
+            let s = self.eye.iris.sample(a.iris_rho(r, th), a.fibre_angle(r, th));
+            colour += s.albedo * (0.35 + 0.65 * s.cavity) * s.shade;
+            grain += self.eye.iris_normal(r, th);
+        }
+        colour /= (NEAR + 1) as f32;
         if a.fringe > 0.9 {
             // The grapes over the pupil are black.
             let grape =
                 smooth(-0.2, 0.5, a.flap(p.x, p.y)) * smooth(1.06, 0.98, r / a.pupil_edge(th));
             colour *= 1.0 - 0.8 * grape;
         }
-        let n = Vec3::Z.lerp(self.eye.iris_normal(r, th), 0.6).normalize();
+        let n = Vec3::Z.lerp(grain / (NEAR + 1) as f32, 0.6).normalize();
         let p = p + n * 0.02;
         let dome = vec3(0.0, 0.0, a.cornea_centre_z());
         // Out through the dome, along `w` within.

@@ -464,7 +464,7 @@ impl Plan {
             let d = v.pos - at;
             let high = d.dot(gaze);
             let away = (d - gaze * high).length();
-            if high < -0.9 * r || d.length() > 3.0 * r {
+            if high < -0.9 * r || high > 4.0 * r || away > 2.6 * r {
                 continue;
             }
             let turn = d.dot(up).atan2(d.dot(nose));
@@ -609,13 +609,13 @@ impl Plan {
             // what makes the look a calm one. The upper lid rests on the iris;
             // black from corner to corner, and a tear line towards the nose.
             (AnimalEye::Wolf, _) => Slit {
-                up: 0.55,
-                low: 0.60,
-                ends: [1.36, 1.26],
-                level: 0.44,
-                dark: [0.85, 1.60, 1.30],
-                dive: 0.20,
-                reach: 0.44,
+                up: 0.47,
+                low: 0.55,
+                ends: [1.34, 1.10],
+                level: 0.62,
+                dark: [0.46, 1.50, 1.00],
+                dive: 0.36,
+                reach: 0.58,
                 sink: 0.70,
                 nose: 1.0,
             },
