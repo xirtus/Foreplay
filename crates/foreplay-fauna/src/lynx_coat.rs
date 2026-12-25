@@ -65,13 +65,14 @@ impl Skin {
         // Darker over the forehead and up to the crown, in short dark tufts.
         let brow = smooth(74.0, 40.0, m.x + ragged) * smooth(118.0, 150.0, m.z + ragged);
         let row = noise(vec3(m.x / 3.8, (m.z - 0.5 * m.y) / 15.0, 3.0), self.seed + 24);
-        blend(&mut c, BLACK * 2.4, brow * smooth(-0.05, 0.22, row + 0.8 * tuft) * (0.26 + 0.50 * smooth(150.0, 190.0, m.z)));
+        blend(&mut c, BLACK * 2.4, brow * smooth(-0.05, 0.22, row + 0.8 * tuft) * (0.26 + 0.66 * smooth(150.0, 190.0, m.z)));
+        blend(&mut c, vec3(0.150, 0.115, 0.085) * (1.0 + 0.5 * grit), brow * 0.30);
         // Warm brown down the bridge to the nose.
         let bridge = smooth(38.0, 14.0, m.x + 2.0 * ragged) * smooth(-92.0, -56.0, m.y + 6.0 * some) * smooth(46.0, 60.0, m.z);
         blend(&mut c, vec3(0.235, 0.160, 0.102) * (1.0 + 0.5 * grit), bridge * 0.32);
         // The cheeks are paler than the rest.
-        let cheek = smooth(46.0, 66.0, m.x + ragged) * smooth(112.0, 92.0, m.z + ragged) * smooth(-60.0, -90.0, m.y);
-        blend(&mut c, vec3(0.430, 0.395, 0.350) * (1.0 + 0.3 * grit), cheek * smooth(0.34, -0.16, tuft) * 0.85);
+        let cheek = smooth(46.0, 66.0, m.x + ragged) * smooth(112.0, 92.0, m.z + ragged) * smooth(-46.0, -74.0, m.y);
+        blend(&mut c, vec3(0.470, 0.430, 0.385) * (1.0 + 0.3 * grit), cheek * smooth(0.46, -0.10, tuft) * 0.95);
 
         // White round the inner corner and over it, and a white line under the eye.
         let over = near(m, &[[36.0, -102.0, 118.0], [42.0, -110.0, 138.0]]);
@@ -81,7 +82,7 @@ impl Skin {
         let lid = near(vec3(own.x, 0.0, own.z), &[[15.5, 0.0, 49.0], [17.5, 0.0, 55.0], [22.0, 0.0, 58.0], [28.0, 0.0, 58.5]]);
         blend(&mut c, white, smooth(2.0, 0.6, lid + 0.35 * ragged + 0.10 * (own.x - 18.0).max(0.0)) * smooth(-62.0, -50.0, own.y) * 0.70);
         let below = near(m, &[[45.0, -108.0, 103.0], [54.0, -118.0, 104.0]]);
-        blend(&mut c, white, smooth(10.0, 5.0, below + 0.6 * ragged) * 0.75);
+        blend(&mut c, white, smooth(9.0, 2.0, below + 0.9 * ragged) * 0.35);
 
         // Pale pads with rows of dark dashes, and the lines of the face.
         let pads = smooth(-90.0, -60.0, m.y) * smooth(46.0, 20.0, m.z + 0.30 * m.x + 2.2 * ragged) * smooth(76.0, 42.0, m.x + 2.2 * ragged);
@@ -95,8 +96,8 @@ impl Skin {
 
         // White under the mouth and on both sides of the throat, where the ruff
         // hangs in two points with a black outer edge.
-        let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
-        blend(&mut c, vec3(0.640, 0.570, 0.475), chin * 0.95);
+        let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x) * smooth(27.0, 9.0, own.x + 1.6 * ragged);
+        blend(&mut c, vec3(0.640, 0.590, 0.520), chin * 0.95);
         // Its own millimetres: the ruff hangs where a lion has mane.
         let o = vec3(own.x.max(0.0), own.y, own.z) + vec3(0.0, 0.0, ragged);
         let jaw = smooth(9.0, -8.0, o.z + 0.12 * (o.x - 30.0)) * smooth(-24.0, -40.0, o.y) * smooth(-122.0, -100.0, o.y);
@@ -104,18 +105,19 @@ impl Skin {
         let pale = jaw * (0.30 + 0.70 * smooth(40.0, 24.0, o.x + 2.0 * ragged) * smooth(-80.0, -60.0, o.y));
         blend(&mut c, white * 0.96, pale * (1.0 - 0.4 * tuft.max(0.0)));
         // Brown under the middle of the mouth.
-        let lip = smooth(-19.0, -4.0, o.z + 1.2 * ragged) * smooth(3.0, 0.0, o.z) * smooth(17.0, 5.0, o.x + 1.6 * ragged) * smooth(-40.0, -26.0, o.y);
-        blend(&mut c, vec3(0.120, 0.070, 0.044) * (1.0 + 0.5 * grit), lip * 0.65);
+        let lip = smooth(-11.0, -3.0, o.z + 1.2 * ragged) * smooth(3.0, 0.0, o.z) * smooth(17.0, 5.0, o.x + 1.6 * ragged) * smooth(-40.0, -26.0, o.y);
+        blend(&mut c, vec3(0.120, 0.070, 0.044) * (1.0 + 0.5 * grit), lip * 0.50);
         
         // Short on the face, long in the ruff.
         let ruff = smooth(0.0, 1.0, smooth(102.0, 130.0, m.x + 0.12 * (-150.0 - m.y).max(0.0) + ragged) * smooth(125.0, 80.0, m.z) + jaw * smooth(-120.0, -170.0, m.y));
         // Down the cheek it lengthens slowly: a sudden step would show as an edge.
-        let side = smooth(58.0, 124.0, m.x + ragged) * smooth(130.0, 90.0, m.z) * smooth(-95.0, -150.0, m.y);
+        let side = smooth(78.0, 124.0, m.x + ragged) * smooth(130.0, 90.0, m.z) * smooth(-95.0, -150.0, m.y);
         let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 10.0 * side + 28.0 * ruff;
-        hair += chin * 4.0 * smooth(-22.0, -48.0, m.z);
+        hair += chin * 9.0 * smooth(-10.0, -40.0, m.z) * smooth(20.0, 6.0, own.x);
         hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
         // What the bare cheeks lack to those on photographs is hair.
-        hair += 1.5 * deep;
+        // The cheeks themselves are short-haired; behind them the ruff begins.
+        hair += deep * (0.7 + 0.8 * smooth(42.0, 56.0, own.x));
         // Between the ears it stands up: from the front the outline of the fur
         // is 57 millimetres over the eyes, that of the bare head 43.
         hair += 13.0 * smooth(68.0, 88.0, own.z) * smooth(52.0, 38.0, own.x);
@@ -138,25 +140,27 @@ impl Skin {
     /// streak in it that ends in the black point. Its length is that on
     /// photographs from the front, less the bare head.
     pub(crate) fn lynx_ruff(m: Vec3, ragged: f32, spot: &mut Spot) {
-        const ROOT: [[f32; 3]; 5] = [[44.0, -98.0, 74.0], [54.0, -92.0, 44.0], [54.0, -80.0, 8.0], [47.0, -62.0, -14.0], [36.0, -48.0, -24.0]];
-        const DARK: [[f32; 3]; 5] = [[62.0, -88.0, 48.0], [60.0, -84.0, 24.0], [56.0, -80.0, 4.0], [48.0, -64.0, -13.0], [37.0, -48.0, -24.0]];
+        const ROOT: [[f32; 3]; 5] = [[44.0, -98.0, 74.0], [54.0, -92.0, 44.0], [54.0, -80.0, 8.0], [50.0, -72.0, -14.0], [38.0, -50.0, -24.0]];
+        const DARK: [[f32; 3]; 5] = [[62.0, -88.0, 48.0], [60.0, -84.0, 24.0], [52.0, -74.0, 4.0], [43.0, -58.0, -12.0], [35.0, -47.0, -24.0]];
         const BIB: [[f32; 3]; 3] = [[21.0, -22.0, -17.0], [24.0, -34.0, -20.0], [24.0, -48.0, -26.0]];
         let m = mask::over(mask::LYNX, m).1;
         let mm = 0.001 / crate::lynx::SIZE;
         // The throat behind it is close-haired, or it would drown the ruff.
-        let throat = smooth(-8.0, -26.0, m.z) * smooth(-150.0, -110.0, m.z) * smooth(-150.0, -110.0, m.y);
+        let throat = smooth(-8.0, -26.0, m.z) * smooth(-150.0, -110.0, m.z) * smooth(-150.0, -110.0, m.y) * smooth(44.0, 32.0, m.x);
         spot.hair += (spot.hair.min(24.0 * mm) - spot.hair) * throat;
         let long = 56.0 - 4.0 * smooth(40.0, -20.0, m.z);
         // Behind the ears it goes over into the nape.
         let nape = 58.0 * smooth(-84.0, -112.0, m.y);
         spot.hair = spot.hair.max((long * smooth(38.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm);
-        let wide = 7.0 + 6.0 * smooth(30.0, -10.0, m.z);
-        let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.78 + 0.22 * smooth(26.0, -8.0, m.z));
+        let wide = 8.0 + 1.0 * smooth(30.0, -10.0, m.z);
+        let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.78 + 0.22 * smooth(26.0, -8.0, m.z)) * smooth(25.0, 32.0, m.x + 1.5 * ragged);
         // Inside each dark point hangs a white tuft, from under the jaw.
         let bib = smooth(17.0, 8.0, near(m, &BIB) + 3.0 * ragged) * smooth(5.0, 11.0, m.x + 3.0 * ragged);
         spot.hair = spot.hair.max(46.0 * mm * smooth(0.1, 0.9, bib) * smooth(-12.0, -26.0, m.y));
         blend(&mut spot.colour, vec3(0.660, 0.635, 0.600), bib * 0.95);
         blend(&mut spot.colour, BLACK * 1.4, dark);
+        // The dark streak lies on top of the grey beside it.
+        spot.hair = spot.hair.max(58.0 * mm * smooth(0.4, 0.9, dark) * smooth(10.0, -8.0, m.z));
     }
 
     /// Down from the cheeks the hair falls, and below them it runs together
@@ -164,13 +168,13 @@ impl Skin {
     pub(crate) fn lynx_way(m: Vec3, way: Vec3) -> Vec3 {
         let way = way.normalize_or(Vec3::NEG_Y);
         // Beside the face it hangs, a little outward.
-        let side = smooth(32.0, 52.0, m.x) * smooth(100.0, 60.0, m.z) * smooth(-30.0, -56.0, m.y) * smooth(-160.0, -120.0, m.y);
+        let side = smooth(36.0, 50.0, m.x) * smooth(100.0, 60.0, m.z) * smooth(-30.0, -56.0, m.y) * smooth(-160.0, -120.0, m.y);
         let way = way.lerp(vec3(0.78, -0.30, -0.68), side);
         // On the crown it stands, leaning back.
         let top = smooth(66.0, 88.0, m.z) * smooth(52.0, 38.0, m.x);
         let way = way.lerp(vec3(0.0, -0.62, 0.78), 0.7 * top);
         let point = vec3(22.0 + 10.0 * smooth(27.0, 37.0, m.x), -34.0, -74.0);
-        let low = smooth(-10.0, -26.0, m.y) * smooth(24.0, -6.0, m.z) * smooth(-150.0, -110.0, m.y) * smooth(4.0, 14.0, m.x);
+        let low = smooth(-10.0, -26.0, m.y) * smooth(24.0, -6.0, m.z) * smooth(-150.0, -110.0, m.y) * smooth(4.0, 14.0, m.x) * smooth(56.0, 46.0, m.x);
         way.lerp((point - m).normalize_or(Vec3::NEG_Z), low)
     }
 

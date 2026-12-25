@@ -456,7 +456,8 @@ impl Skin {
         // On the crest it falls back.
         let long = long - Vec3::Y * (0.45 + 0.85 * smooth(-310.0, -390.0, m.y)) * smooth(120.0, 200.0, m.z);
         let way = face.normalize().lerp(long.normalize(), mane);
-        let way = way.lerp(vec3(1.05 * m.x / 40.0, 0.55, -1.0), on_chin(m));
+        let out = if who == Cat::Lynx { 0.10 } else { 0.55 };
+        let way = way.lerp(vec3(1.05 * m.x / 40.0, out, -1.0), on_chin(m));
         let way = if who == Cat::Lynx { Self::lynx_way(own, way) } else { way };
         Self::face_way(vec3(way.x * side, way.y, way.z), bones, f)
     }
