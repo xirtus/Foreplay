@@ -311,7 +311,10 @@ pub fn hair_under_hair(q: Vec3, colour: Vec3, part: f32, seed: u32, px: f32) -> 
     let near = (0.05 / px.max(0.05)).min(1.0);
     let speck = smooth01((0.12 + 0.18 * parting - hairs) / 0.1) * near;
     // The paint starts behind the first real hairs, one hair at a time.
-    let behind = ((above_hairline(q).0 - 0.4) / 2.0).clamp(0.0, 1.0);
+    // Where a part meets the forehead nothing hangs over it, so there it
+    // starts at once, or a pale notch is left.
+    let mouth = 1.0 - smooth01((off.abs() - 0.5) / 1.2);
+    let behind = ((above_hairline(q).0 - 0.4 + 0.3 * mouth) / (2.0 - 1.2 * mouth)).clamp(0.0, 1.0);
     let edge = w * smooth01((behind * 1.8 - 0.9 * (1.0 - hairs)) / 0.9);
     // Light hair lets light through, so what lies below it is brighter.
     let pale = smooth01((colour.max_element() - 0.08) / 0.4);
