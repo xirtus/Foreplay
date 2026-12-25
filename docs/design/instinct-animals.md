@@ -339,7 +339,8 @@ gives turn, start and thickness of each joint; -Y is where the suckers are.
 | Squid tentacles | out in 20 to 40 ms at about 2 m/s | 30 ms, `strike` |
 
 Where the foot is along an arm, how the loose end curls, and that a bigger one
-is slower by the root of its size are guesses. 
+is slower by the root of its size are guesses.
+
 Sources: Levy and others 2015, Katija and others 2025, Huffard 2006 (crawling,
 swimming, jetting), Gutfreund and others 1996 and 1998, Hanassy and others 2015
 (reaching), Kazakidi and others 2015 (swimming), Kier and Van Leeuwen 1997 (squid).
