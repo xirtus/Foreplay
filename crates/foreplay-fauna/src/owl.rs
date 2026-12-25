@@ -42,7 +42,7 @@ pub const GREY: Vec3 = Vec3::new(0.215, 0.185, 0.155);
 /// the lids leave open.
 pub const EYE: Vec3 = Vec3::new(26.6, 0.0, -16.5);
 pub const BALL: f32 = 17.0;
-pub const OPEN: f32 = 11.4;
+pub const OPEN: f32 = 11.0;
 /// Where the head turns.
 pub const NECK: Vec3 = Vec3::new(0.0, -55.0, -66.0);
 
@@ -149,10 +149,10 @@ pub fn trunk(flying: bool) -> Loft {
 pub fn tuft(side: f32) -> Loft {
     let root = vec3(37.0, 21.0, -24.0);
     let ways = [
-        (0.0, 14.0, 9.0),
-        (12.0, 14.5, 8.0),
-        (26.0, 12.0, 5.5),
-        (40.0, 8.5, 3.5),
+        (0.0, 12.5, 8.5),
+        (12.0, 12.0, 7.5),
+        (26.0, 9.5, 5.2),
+        (40.0, 6.8, 3.4),
         (52.0, 3.5, 1.5),
     ];
     let line = ways.map(|(s, wide, thick)| {
@@ -207,7 +207,7 @@ pub fn aimed(body: &Loft, a: f32, r: f32, way: Vec3) -> f32 {
 /// Height of the brow over the eye, at `x` from the middle of the face.
 #[must_use]
 pub fn brow(x: f32) -> f32 {
-    1.0 + 0.56 * (x.abs() - 5.0).max(-2.0)
+    0.5 + 0.43 * (x.abs() - 5.0).max(-2.0)
 }
 
 /// How far out a place of the face is: 1 on the rim of the disc.
@@ -247,7 +247,7 @@ pub fn crown(l: &Loft) -> Vec<Feather3> {
         let p = l.at(a, r);
         let eye = vec2(p.x.abs() - EYE.x, p.y - EYE.y).length();
         // The bill comes out here.
-        if (p.z > -40.0 && eye < 12.2)
+        if (p.z > -40.0 && eye < 11.4)
             || (p.x.abs() < 4.5 && p.y < -9.0 && p.y > -30.0 && p.z > -9.0)
         {
             return None;
@@ -305,8 +305,10 @@ pub fn ear(l: &Loft, side: f32) -> Vec<Feather3> {
         l,
         if side > 0.0 { 41 } else { 43 },
         [0.0, 41.0],
-        |a, r, _| {
-            let long = 17.0 + 0.12 * a;
+        |a, r, own| {
+            // Shaggy: no two are as long, and each lies its own way.
+            let odd = |k: f32| luck(own as f32 * 0.013, k);
+            let long = (15.0 + 0.12 * a) * (0.75 + 0.8 * odd(4.0));
             let mut one = plume(
                 vec2(a, r),
                 TUFT,
@@ -315,6 +317,7 @@ pub fn ear(l: &Loft, side: f32) -> Vec<Feather3> {
                 1,
             );
             one.sunk = true;
+            one.aim += 0.55 * (odd(6.0) - 0.5);
             Some(one)
         },
     )
@@ -511,11 +514,13 @@ pub fn mask(p: Vec3) -> Vec3 {
     let far = eye.length();
     let wob = spots(vec2(p.x * 0.22, p.y * 0.22 + 5.0));
     // Warm cheeks, paler towards the lids.
-    let mut c = RUST.lerp(BUFF, 0.35 + 0.30 * wob);
+    let mut c = RUST
+        .lerp(BUFF * 1.05, 0.68 + 0.30 * wob)
+        .lerp(GREY * 1.7, 0.42);
     c = c.lerp(GREY * 1.3, smooth(19.0, 13.0, far) * smooth(-9.0, 2.0, p.y));
     // White whiskers between eye and bill, dark at the root of the bill.
-    let inner = smooth(27.0, 18.0, x + 0.45 * (p.y + 14.0)) * smooth(-33.0, -25.0, p.y + 0.15 * x);
-    c = c.lerp(WHITE * (0.72 + 0.22 * wob), inner);
+    let inner = smooth(29.0, 19.0, x + 0.45 * (p.y + 14.0)) * smooth(-33.0, -25.0, p.y + 0.15 * x);
+    c = c.lerp(WHITE * (0.80 + 0.24 * wob), inner);
     c = c.lerp(DARK, 0.75 * smooth(6.5, 4.0, x) * smooth(-10.0, -4.0, p.y));
     // A black patch from the inner corner of the eye up to the tuft.
     let top = p.y - brow(x);
@@ -529,8 +534,11 @@ pub fn mask(p: Vec3) -> Vec3 {
     );
     // Bristles of the chin, and the black rim.
     let chin = smooth(-25.0, -31.0, p.y - 0.10 * x + 2.0 * wob);
-    c = c.lerp(DARK.lerp(RUST, 0.60 + 0.45 * wob), chin * 0.60);
-    let rim = smooth(0.94, 0.985, disc(p) + 0.02 * wob) * smooth(24.0, 42.0, x);
+    c = c.lerp(DARK.lerp(BUFF * 0.8, 0.60 + 0.45 * wob), chin * 0.45);
+    // The rim is boldest at the side and is lost under the cheek.
+    let rim = smooth(0.955, 0.99, disc(p) + 0.03 * wob)
+        * smooth(24.0, 42.0, x)
+        * smooth(-37.0, -22.0, p.y);
     c.lerp(DARK * 0.55, rim)
 }
 
@@ -562,8 +570,8 @@ pub fn tint(f: &Feather3, [u, v, x, s]: [f32; 4], at: Vec3, run: f32) -> Vec3 {
         * match f.kind {
             DISC => mask(at + rays(at) * s * 0.8) * (0.72 + 0.45 * u),
             CROWN => {
-                if at.y < -37.0 && at.z > -60.0 && at.x.abs() < 40.0 {
-                    return WHITE * (0.75 + 0.3 * u);
+                if at.y < -40.0 + 3.0 * wob && at.z > -60.0 && at.x.abs() < 38.0 {
+                    return WHITE.lerp(BUFF, 0.25 + 0.5 * other) * (0.45 + 0.35 * u);
                 }
                 let rim = disc(at);
                 let front = at.z > -50.0;
@@ -586,12 +594,12 @@ pub fn tint(f: &Feather3, [u, v, x, s]: [f32; 4], at: Vec3, run: f32) -> Vec3 {
             }
             TUFT => {
                 let r = f.root.y.abs();
-                let inside = smooth(0.90, 0.45, r + 0.35 * (own - 0.5));
+                let inside = smooth(0.70, 0.30, r + 0.45 * (own - 0.5));
                 let c = DARK * 0.55;
                 let warm = smooth(0.35, 0.05, f.root.x / 50.0) * smooth(0.4, 0.8, other);
                 c.lerp(BUFF * 0.9, 0.8 * warm).lerp(
-                    WHITE.lerp(BUFF, 0.55 * other) * 0.9,
-                    inside * smooth(48.0, 34.0, f.root.x),
+                    GREY.lerp(BUFF, 0.35 + 0.5 * other) * 1.15,
+                    0.85 * inside * smooth(36.0, 14.0, f.root.x),
                 )
             }
             BELLY => {
@@ -604,10 +612,10 @@ pub fn tint(f: &Feather3, [u, v, x, s]: [f32; 4], at: Vec3, run: f32) -> Vec3 {
                 let base = ground.lerp(GREY * 0.7, smooth(0.35, 0.10, u));
                 // The white bib under the chin.
                 let bib = smooth(
-                    -67.0,
-                    -61.0,
+                    -60.0,
+                    -52.0,
                     at.y - 0.85 * s - 0.10 * at.x.abs() - 9.0 * other,
-                ) * smooth(54.0, 42.0, at.x.abs());
+                ) * smooth(44.0, 28.0, at.x.abs());
                 let upper = smooth(-150.0, -90.0, at.y + 26.0 * (own - 0.5));
                 let seam = smooth(24.0, 12.0, at.x.abs() + 10.0 * (other - 0.5));
                 let blot = smooth(0.30, 0.55, u + 0.12 * wob)
@@ -987,7 +995,7 @@ fn face(c: &mut Clay, flying: bool) {
             // The upper lid waits under the brow and turns down over the eye.
             let lid = |k: usize| {
                 let (u, v) = ((k % 13) as f32 / 12.0, (k / 13) as f32 / 8.0);
-                let (a, b) = ((u - 0.5) * 2.2, 0.62 + 1.5 * v);
+                let (a, b) = ((u - 0.5) * 2.2, 0.46 + 1.5 * v);
                 let d = x * a.sin() + (n * b.cos() + y * b.sin()) * a.cos();
                 (
                     at + d * (BALL + 0.7),

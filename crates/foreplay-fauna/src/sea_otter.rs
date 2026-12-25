@@ -34,17 +34,19 @@ const EAR: [Vec3; 2] = [vec3(-0.002, 0.006, 0.062), vec3(-0.019, 0.011, 0.0950)]
 /// Half the width of the bare nose at a height over its middle: a shield with
 /// a blunt top, its wings low, and a point down to the lip.
 fn nose(y: f32) -> f32 {
-    const HALF: [[f32; 2]; 8] = [
+    const HALF: [[f32; 2]; 10] = [
         [-0.0265, 0.0],
         [-0.0230, 0.0070],
         [-0.0150, 0.0190],
         [-0.0070, 0.0232],
         [-0.0005, 0.0208],
-        [0.0080, 0.0132],
-        [0.0140, 0.0098],
-        [0.0180, 0.0],
+        [0.0070, 0.0148],
+        [0.0120, 0.0112],
+        [0.0152, 0.0080],
+        [0.0172, 0.0045],
+        [0.0182, 0.0],
     ];
-    let k = HALF.partition_point(|h| h[0] < y).clamp(1, 7);
+    let k = HALF.partition_point(|h| h[0] < y).clamp(1, 9);
     let ([a, u], [b, v]) = (HALF[k - 1], HALF[k]);
     u + (v - u) * ((y - a) / (b - a)).clamp(0.0, 1.0)
 }

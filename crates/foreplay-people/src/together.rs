@@ -126,6 +126,12 @@ impl Partner {
         Some(at - Build::upright(&self.build.sk, self.build.size).pos[j])
     }
 
+    /// How a hand is turned from rest where the build's skeleton has it flat
+    /// and straight out. Only right after [`Self::new`].
+    pub(crate) fn palm_turn(&self, side: usize) -> Quat {
+        self.pose.world[self.driver.hand(side)]
+    }
+
     pub(crate) fn spec(&self) -> PoseSpec {
         pose_spec(&self.driver, &self.pose, 0.0)
     }

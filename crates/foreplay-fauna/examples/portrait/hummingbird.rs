@@ -15,6 +15,7 @@ use foreplay_fauna::{Feather3, Loft, Slice, coat};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const SKIN: u16 = 9;
+const LID: u16 = 30;
 const BILL: u16 = 2;
 const FOOT: u16 = 5;
 const TONGUE: u16 = 6;
@@ -68,7 +69,7 @@ impl Hummingbird {
             sheet(&mut tris, SKIN, 160, 260, |u, v| {
                 let (a, r) = (v * 60.0 * MM, u * TAU - PI);
                 let n = body.out(a, r);
-                let hole = smooth(2.2, 1.3, eyed(a / MM, r));
+                let hole = smooth(2.6, 1.7, eyed(a / MM, r));
                 let mut c = corner(body.at(a, r) - n * (0.10 + 0.75 * hole) * MM, n, Vec3::ZERO);
                 c.uv = vec2(a, r);
                 c
@@ -78,21 +79,21 @@ impl Hummingbird {
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let (a, r) = (EYE_AT.x * MM, side * EYE_AT.y);
             let n = (body.out(a, r) + Vec3::Z * 0.10).normalize();
-            let at = body.at(a, r) - n * (BALL - 0.42 * MM);
+            let at = body.at(a, r) - n * (BALL - 0.50 * MM);
             eye[i] = at;
             eye::set(
                 &mut tris,
                 AnimalEye::Hummingbird,
                 at,
                 [n, Vec3::Z],
-                [BALL, 0.78 * BALL],
+                [BALL, 0.82 * BALL],
                 |p| p,
             );
             // Lids: a thin dark rim, a little flat above.
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n) * -1.0;
             let y = if y.y < 0.0 { -y } else { y };
-            for (big, fat) in [(1.30, 0.13), (1.50, 0.17)] {
+            for (big, fat) in [(1.66, 0.12), (1.86, 0.16)] {
                 let way: Vec<Vec3> = (0..=32)
                     .map(|j| {
                         let t = j as f32 / 32.0 * TAU;
@@ -102,7 +103,7 @@ impl Hummingbird {
                             + n * ((BALL * BALL - b * b).max(0.0).sqrt() + 0.02 * MM)
                     })
                     .collect();
-                tube(&mut tris, SKIN, &way, |_| fat * MM, 10, 120);
+                tube(&mut tris, LID, &way, |_| fat * MM, 10, 120);
             }
         }
         // The bill: two half pipes, the upper over the lower, bent a trace.
@@ -285,9 +286,9 @@ impl Hummingbird {
             let film = if b.shaft > 0.0 { 0.0 } else { film };
             // The mirrors stand like blinds, tilted a fifth of a right angle.
             let own = hash(f.seed as f32 * 0.71 % 89.0, 2.0) - 0.5;
-            let red = film > 640.0;
+            let red = film > 600.0;
             let lean = if film > 0.0 {
-                vec2(0.10 * own, if red { 0.18 * own + 0.36 } else { 0.55 * own })
+                vec2(0.10 * own, if red { 0.42 * own + 0.34 } else { 0.55 * own })
             } else {
                 Vec2::ZERO
             } + b.lean;
@@ -319,7 +320,7 @@ impl Hummingbird {
                     (true, _) => 0.42,
                     (_, true) => {
                         if red {
-                            0.52
+                            0.40
                         } else {
                             0.50
                         }
@@ -333,9 +334,10 @@ impl Hummingbird {
                     if film == 0.0 || big {
                         0.0
                     } else if red {
-                        0.70
+                        // Each scale dims towards its rim.
+                        0.10 + 0.17 * smooth(1.0, 0.80, b.u.max(b.v.abs()))
                     } else {
-                        0.26
+                        0.17
                     },
                 ),
             });
@@ -361,6 +363,12 @@ impl Hummingbird {
                     vec3(0.020, 0.016, 0.015)
                 };
                 plain(colour, 0.7, 0.02, c.n)
+            }
+            // Grey, set with pale beads.
+            LID => {
+                let bead = smooth(0.0, 0.5, noise(vec2(c.uv.x * 14.0, c.uv.y * 9.0)));
+                let grey = vec3(0.045, 0.043, 0.046).lerp(vec3(0.17, 0.165, 0.17), bead);
+                plain(grey, 0.5, 0.03, c.n)
             }
             BILL => {
                 // Horn, with fine scratches along it.

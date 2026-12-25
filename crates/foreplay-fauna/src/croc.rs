@@ -66,8 +66,9 @@ const NILE: Form = Form {
         [1.15, 0.190],
     ],
     top: &[
-        [0.00, 0.020],
-        [0.05, 0.034],
+        [0.00, -0.030],
+        [0.02, 0.000],
+        [0.05, 0.026],
         [0.10, 0.044],
         [0.16, 0.044],
         [0.20, 0.046],
@@ -85,9 +86,9 @@ const NILE: Form = Form {
         [1.15, 0.086],
     ],
     lips: &[
-        [0.00, -0.030],
-        [0.05, -0.036],
-        [0.10, -0.052],
+        [0.00, -0.040],
+        [0.05, -0.044],
+        [0.10, -0.053],
         [0.14, -0.056],
         [0.17, -0.046],
         [0.205, -0.022],
@@ -624,11 +625,13 @@ impl Croc {
             d = cut(d, hole.max(-d - 0.016), 0.0030);
         }
         // The ear: a slit under the edge of the roof, closed by a long flap.
-        let at = vec3(along(f.roof, s) + 0.004, high - 0.026, 0.0);
-        let ear =
-            (vec2(m.x - at.x, (q.y - at.y) * 1.0).length() - 0.0055).max((s - 0.835).abs() - 0.065);
         d = if croc {
-            cut(d, ear, 0.010)
+            // Its flap is a thick rolled rim of the roof over a deep fold.
+            let over = q.y - (0.114 - 0.17 * (s - 0.775));
+            let on = smooth(0.755, 0.785, s) * smooth(0.905, 0.885, s) * smooth(0.03, 0.0, d.abs());
+            d + on
+                * (0.0095 * (-(over / 0.0050).powi(2)).exp()
+                    - 0.0095 * (-((over - 0.0145) / 0.0085).powi(2)).exp())
         } else {
             // An alligator's flap is long: the slit under it starts at the eye.
             let line = along(FLAP, s);
@@ -1151,7 +1154,7 @@ impl Croc {
                 * smooth(0.045, 0.090, lip)
                 * smooth(0.055, 0.075, self.from_eye(m).length())
         } else {
-            0.20
+            0.42
         };
         // Inside the lips.
         c = c.lerp(

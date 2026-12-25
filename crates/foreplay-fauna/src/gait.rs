@@ -430,7 +430,12 @@ impl Walker {
         let any_up = self.feet.iter().any(|f| f.air.is_some());
         let mut free = !any_up;
         for i in 0..4 {
-            let home = self.plan.bones[self.plan.legs[i].foot].tail;
+            let mut home = self.plan.bones[self.plan.legs[i].foot].tail;
+            if i >= 2 && matches!(self.plan.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) {
+                // A cat stands with its hocks behind it, and walks with its
+                // hind feet under its hips.
+                home.z += 0.12 * h * (self.speed / (0.6 * h)).min(1.0);
+            }
             let lands = self.between(|g| g.lands[i]);
             let part = (self.phase - lands).rem_euclid(1.0);
             let mut f = self.feet[i];

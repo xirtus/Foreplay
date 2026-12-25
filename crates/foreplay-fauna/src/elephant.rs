@@ -22,7 +22,7 @@ pub const BROW: Vec3 = vec3(0.0, 2.580, 1.915);
 pub const EYE: Vec3 = vec3(0.418, 0.0, 0.0);
 pub const BALL: f32 = 0.0215;
 /// Out to here from the line it looks along, the ball is clear.
-pub const CLEAR: f32 = 0.62 * BALL;
+pub const CLEAR: f32 = 0.72 * BALL;
 
 /// The same on both sides.
 #[must_use]
@@ -75,8 +75,8 @@ pub fn from_eye(m: Vec3) -> Vec3 {
 #[must_use]
 pub fn slit(e: Vec3) -> f32 {
     let p = vec2(e.x - 0.002, e.y + 0.24 * e.x);
-    let long = if p.x > 0.0 { 0.0315 } else { 0.0245 };
-    let tall = if p.y > 0.0 { 0.0118 } else { 0.0128 };
+    let long = if p.x > 0.0 { 0.0430 } else { 0.0340 };
+    let tall = if p.y > 0.0 { 0.0172 } else { 0.0180 };
     let t = (p.x.abs() / long).min(1.0);
     let edge = tall * (1.0 - t.powf(2.1));
     let lean = 2.1 * tall * t.powf(1.1) / long * (1.0 - t.powi(6));
@@ -91,14 +91,16 @@ fn rolls(e: Vec3) -> f32 {
     let a = e.y.atan2(e.x);
     let mut deep = 0.0;
     for (at, d, wide, turn) in [
-        (0.0175, 0.0048, 0.0028, 1.2f32),
-        (0.0300, 0.0032, 0.0030, 1.9),
-        (0.0430, 0.0024, 0.0034, 1.0),
-        (0.0590, 0.0020, 0.0040, 2.4),
-        (0.0760, 0.0016, 0.0044, 1.5),
+        (0.0150, 0.0052, 0.0026, 1.2f32),
+        (0.0235, 0.0044, 0.0026, 1.9),
+        (0.0330, 0.0044, 0.0030, 1.0),
+        (0.0430, 0.0036, 0.0030, 2.4),
+        (0.0540, 0.0034, 0.0034, 1.5),
+        (0.0660, 0.0028, 0.0036, 2.1),
+        (0.0790, 0.0022, 0.0038, 1.2),
     ] {
         let x = (s - at) / wide;
-        let part = 0.55 + 0.45 * (a - turn).cos();
+        let part = 1.05 + 0.35 * (a - turn).cos();
         deep += d * part * (-x * x).exp();
     }
     deep
@@ -111,7 +113,7 @@ fn socket(d: f32, m: Vec3) -> f32 {
     if out > 0.20 {
         return d;
     }
-    let mound = egg(e - vec3(0.0, 0.0, -0.095), vec3(0.120, 0.105, 0.110));
+    let mound = egg(e - vec3(0.0, 0.0, -0.095), vec3(0.140, 0.130, 0.110));
     // Right round the ball there is nothing but lid.
     let mut d = d + (mound - d) * smooth(0.130, 0.040, out);
     let front = smooth(-0.01, 0.014, e.z);
@@ -675,7 +677,9 @@ impl Plan {
                 put(leg.foot, out, out, [r, r], 1.0, 0.050);
             }
         }
-        let tip = from_head(vec3(0.0, tip[0] + tip[2], tip[1]));
+        // Where its trunk hangs lowest, just before the tip curls up.
+        let low = NOSE[NOSE.len() - 3];
+        let low = from_head(vec3(0.0, low[0] - low[2], low[1]));
         Self {
             name: "elephant",
             seed,
@@ -686,7 +690,7 @@ impl Plan {
             mass: 5500.0,
             hip: 2.030,
             // It picks its food with the end of its trunk.
-            mouth: tip,
+            mouth: low,
             eyes: [1.0, -1.0].map(|s| from_head(eye_at() * vec3(s, 1.0, 1.0))),
             eye_radius: BALL,
             sight: AnimalEye::Elephant,
@@ -698,7 +702,7 @@ impl Plan {
             ear: [0.9, 1.0],
             easy: [0.0, 0.02, 0.03],
             high: [-0.04, -0.05, -0.06],
-            graze: [0.21, 0.18, 0.15],
+            graze: [0.16, 0.14, 0.10],
             bow: 0.05,
             flag: 0.5,
             gaits: vec![
@@ -971,21 +975,42 @@ const WAYS: [[f32; 5]; 58] = [
     [-0.950, 0.500, 1.57, 0.55, 0.022],
 ];
 
-/// Texels of the map of its side, metres each, and where it begins.
-const STEP: f32 = 0.0036;
-const WIDE: usize = 1340;
-const HIGH: usize = 1030;
-const FROM: Vec2 = vec2(-1.90, -0.10);
+/// A map of its side: where it begins (ahead and up), the metres to a texel, and
+/// how many there are.
+struct Sheet {
+    from: Vec2,
+    step: f32,
+    wide: usize,
+    high: usize,
+}
+
+/// The whole animal, and its head in finer folds.
+const SHEETS: [Sheet; 2] = [
+    Sheet {
+        from: vec2(-1.90, -0.10),
+        step: 0.0036,
+        wide: 1340,
+        high: 1030,
+    },
+    Sheet {
+        from: vec2(0.95, 1.40),
+        step: 0.0023,
+        wide: 780,
+        high: 960,
+    },
+];
 
 /// The folds of its side, seen square on: long lines that follow [`WAYS`], the
 /// finer ones that cross them, and how strong both are there. Noise is smeared
 /// out along the way the hide is drawn, so that lines begin, end and fork.
-fn side() -> &'static [[f32; 3]] {
-    static MAP: OnceLock<Vec<[f32; 3]>> = OnceLock::new();
-    MAP.get_or_init(|| {
+fn side(which: usize) -> &'static [[f32; 3]] {
+    static MAPS: [OnceLock<Vec<[f32; 3]>>; 2] = [const { OnceLock::new() }; 2];
+    MAPS[which].get_or_init(|| {
+        let sheet = &SHEETS[which];
+        let (wide, many) = (sheet.wide, sheet.wide * sheet.high);
         // The way there, a unit step, and the strength.
-        let ways: Vec<Vec3> = crate::flesh::each(WIDE * HIGH, |k| {
-            let at = FROM + vec2((k % WIDE) as f32, (k / WIDE) as f32) * STEP;
+        let ways: Vec<Vec3> = crate::flesh::each(many, |k| {
+            let at = sheet.from + vec2((k % wide) as f32, (k / wide) as f32) * sheet.step;
             let mut sum = Vec3::ZERO;
             let mut all = 0.0;
             for &[z, y, a, s, _] in &WAYS {
@@ -998,24 +1023,23 @@ fn side() -> &'static [[f32; 3]] {
             vec3(a.sin(), a.cos(), sum.z / all)
         });
         let grain = |o: f32| -> Vec<f32> {
-            (0..WIDE * HIGH)
-                .map(|k| hash(vec3((k % WIDE) as f32, (k / WIDE) as f32, o)) - 0.5)
+            (0..many)
+                .map(|k| hash(vec3((k % wide) as f32, (k / wide) as f32, o)) - 0.5)
                 .collect()
         };
-        let long = streaks(&blur(&grain(1.0), 1), &ways, 56, false);
-        let over = streaks(&blur(&grain(2.0), 1), &ways, 18, true);
-        (0..WIDE * HIGH)
-            .map(|k| [long[k], over[k], ways[k].z])
-            .collect()
+        let long = streaks(sheet, &blur(sheet, &grain(1.0), 1), &ways, 56, false);
+        let over = streaks(sheet, &blur(sheet, &grain(2.0), 1), &ways, 18, true);
+        (0..many).map(|k| [long[k], over[k], ways[k].z]).collect()
     })
 }
 
 /// Noise smeared `far` texels either way along `ways`, or across them, without
 /// its slow part and one strong.
-fn streaks(grain: &[f32], ways: &[Vec3], far: usize, across: bool) -> Vec<f32> {
-    let id = |p: Vec2| (p.x as usize).min(WIDE - 1) + WIDE * (p.y as usize).min(HIGH - 1);
-    let run: Vec<f32> = crate::flesh::each(WIDE * HIGH, |k| {
-        let from = vec2((k % WIDE) as f32 + 0.5, (k / WIDE) as f32 + 0.5);
+fn streaks(sheet: &Sheet, grain: &[f32], ways: &[Vec3], far: usize, across: bool) -> Vec<f32> {
+    let (wide, high, many) = (sheet.wide, sheet.high, sheet.wide * sheet.high);
+    let id = |p: Vec2| (p.x as usize).min(wide - 1) + wide * (p.y as usize).min(high - 1);
+    let run: Vec<f32> = crate::flesh::each(many, |k| {
+        let from = vec2((k % wide) as f32 + 0.5, (k / wide) as f32 + 0.5);
         let way = |p: Vec2| {
             let w = ways[id(p)];
             if across {
@@ -1037,14 +1061,15 @@ fn streaks(grain: &[f32], ways: &[Vec3], far: usize, across: bool) -> Vec<f32> {
         }
         sum
     });
-    let slow = blur(&run, 4);
+    let slow = blur(sheet, &run, 4);
     let fine: Vec<f32> = run.iter().zip(&slow).map(|(a, b)| a - b).collect();
     let all = fine.iter().map(|v| v * v).sum::<f32>() / fine.len() as f32;
     fine.iter().map(|v| v / all.sqrt()).collect()
 }
 
 /// The mean over a square of `r` texels either way, laid on twice.
-fn blur(map: &[f32], r: usize) -> Vec<f32> {
+fn blur(sheet: &Sheet, map: &[f32], r: usize) -> Vec<f32> {
+    let (wide, high) = (sheet.wide, sheet.high);
     let pass = |map: &[f32], step: usize, many: usize| -> Vec<f32> {
         crate::flesh::each(map.len(), |k| {
             let i = (k / step) % many;
@@ -1055,7 +1080,7 @@ fn blur(map: &[f32], r: usize) -> Vec<f32> {
     };
     let mut map = map.to_vec();
     for _ in 0..2 {
-        map = pass(&pass(&map, 1, WIDE), WIDE, HIGH);
+        map = pass(&pass(&map, 1, wide), wide, high);
     }
     map
 }
@@ -1068,17 +1093,28 @@ fn ripples(p: Vec3) -> f32 {
     } else {
         Vec2::ZERO
     };
-    let at = (vec2(p.z, p.y) + bend - FROM) / STEP - 0.5;
-    let at = at.clamp(Vec2::ZERO, vec2(WIDE as f32 - 2.0, HIGH as f32 - 2.0));
-    let (i, f) = (at.floor(), at.fract());
-    let k = i.x as usize + WIDE * i.y as usize;
-    let map = side();
-    let own: [f32; 3] = std::array::from_fn(|n| {
-        let row = |k: usize| map[k][n] + (map[k + 1][n] - map[k][n]) * f.x;
-        row(k) + (row(k + WIDE) - row(k)) * f.y
-    });
+    let at = vec2(p.z, p.y) + bend;
+    let read = |which: usize| -> Vec3 {
+        let sheet = &SHEETS[which];
+        let at = (at - sheet.from) / sheet.step;
+        let last = vec2(sheet.wide as f32, sheet.high as f32) - 2.0;
+        let at = at.clamp(Vec2::ZERO, last);
+        let (i, f) = (at.floor(), at.fract());
+        let k = i.x as usize + sheet.wide * i.y as usize;
+        let map = side(which);
+        let row = |k: usize| Vec3::from(map[k]).lerp(Vec3::from(map[k + 1]), f.x);
+        row(k).lerp(row(k + sheet.wide), f.y)
+    };
+    let head = smooth(1.35, 1.52, at.x) * smooth(1.55, 1.75, at.y);
+    let mut own = Vec3::ZERO;
+    if head < 1.0 {
+        own += read(0) * (1.0 - head);
+    }
+    if head > 0.0 {
+        own += read(1) * vec3(1.0, 1.0, 0.85) * head;
+    }
     let patch = 0.85 + 0.45 * noise(p * 3.7) + 0.25 * noise(p * 9.0);
-    let fold = smooth(-0.3, 2.2, own[0]) + 0.40 * smooth(0.2, 2.4, own[1]);
+    let fold = smooth(-0.3, 2.2, own[0]) + 0.62 * smooth(0.1, 2.2, own[1]);
     0.0075 * own[2] * patch.max(0.25) * fold
 }
 
@@ -1094,8 +1130,8 @@ pub fn wrinkle(p: Vec3) -> f32 {
     } else {
         1.0
     };
-    let net = lines(own, Vec3::Y, 0.0135, 1.3, 0.24) * 0.000_9
-        + lines(own + 5.0, Vec3::Z, 0.0060, 1.2, 0.26) * 0.000_36;
+    let net = lines(own, Vec3::Y, 0.0135, 1.3, 0.24) * 0.000_35
+        + lines(own + 5.0, Vec3::Z, 0.0060, 1.2, 0.26) * 0.000_22;
     let mut up = -net * calm * (1.0 - 0.7 * near) + 0.000_18 * noise(p * 520.0);
     if near > 0.0 {
         let s = slit(e) + 0.0010 * noise(e * 240.0);
@@ -1145,6 +1181,9 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
     let top = smooth(1.9, 3.1, p.y + 0.25 * blot);
     let lies = smooth(-0.3, 0.6, noise(p * 3.1 + 9.0) + 0.5 * noise(p * 13.0));
     c = c.lerp(DUST, 0.42 * top * lies);
+    // Red earth on its forehead.
+    let brow = smooth(0.02, 0.22, q.y - 0.35 * (0.2 - q.z).max(0.0)) * smooth(-0.35, 0.05, q.z);
+    c = c.lerp(vec3(0.330, 0.232, 0.168), 0.45 * brow * lies);
     // Darker where it is damp under the belly and down the legs.
     c *= 1.0 - 0.16 * smooth(1.7, 1.0, p.y + 0.12 * blot);
     let e = from_ear(m);
@@ -1245,6 +1284,79 @@ pub fn tusk(
             put(k, i, q, n, ivory(q, t));
         }
     }
+}
+
+/// Pieces of its skull on the standing animal: two ends, their radii, and how
+/// wide each is for its depth. A tall braincase full of air, the two long
+/// sockets of the tusks before it, and a short deep jaw.
+pub(crate) fn skull() -> Vec<(Vec3, Vec3, [f32; 2], f32)> {
+    let mut all = Vec::new();
+    let mut put = |a: [f32; 3], b: [f32; 3], r: [f32; 2], wide: f32| {
+        all.push((from_head(a.into()), from_head(b.into()), r, wide));
+    };
+    put(
+        [0.0, 0.230, -0.130],
+        [0.0, 0.330, 0.090],
+        [0.290, 0.270],
+        1.05,
+    );
+    put(
+        [-0.150, 0.080, -0.270],
+        [0.150, 0.080, -0.270],
+        [0.170, 0.170],
+        1.0,
+    );
+    put(
+        [0.0, 0.250, 0.160],
+        [0.0, -0.060, 0.220],
+        [0.220, 0.170],
+        1.20,
+    );
+    for s in [1.0f32, -1.0] {
+        let mut on = |a: [f32; 3], b: [f32; 3], r: [f32; 2]| {
+            put([a[0] * s, a[1], a[2]], [b[0] * s, b[1], b[2]], r, 1.0);
+        };
+        // The socket of the tusk, down and out from beside the nose.
+        on(
+            [0.140, -0.050, 0.240],
+            [0.285, -0.590, 0.090],
+            [0.110, 0.092],
+        );
+        // Round the eye, and the cheekbone back from it.
+        on(
+            [0.270, 0.120, 0.100],
+            [0.300, 0.050, -0.090],
+            [0.045, 0.036],
+        );
+        on(
+            [0.265, -0.120, 0.110],
+            [0.280, -0.100, -0.260],
+            [0.048, 0.040],
+        );
+        // The great grinding teeth stand in this.
+        on(
+            [0.100, -0.230, 0.060],
+            [0.100, -0.280, -0.160],
+            [0.080, 0.080],
+        );
+        // The jaw.
+        on(
+            [0.225, -0.080, -0.250],
+            [0.180, -0.420, -0.200],
+            [0.062, 0.085],
+        );
+        on(
+            [0.180, -0.420, -0.200],
+            [0.050, -0.590, -0.020],
+            [0.088, 0.060],
+        );
+        on(
+            [0.050, -0.590, -0.020],
+            [0.0, -0.660, 0.030],
+            [0.058, 0.036],
+        );
+    }
+    all
 }
 
 /// The body of one, as a game needs it.

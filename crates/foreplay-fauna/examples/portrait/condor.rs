@@ -215,7 +215,7 @@ impl Condor {
             let along = c.n.cross(c.colour).normalize_or(Vec3::Y);
             let n = (c.n + c.colour * b.lean.x + along * b.lean.y).normalize();
             let (rough, gloss) = match f.kind {
-                RUFF => (0.36, 0.045),
+                RUFF => (0.50, 0.020),
                 DOWNY => (0.55, 0.025),
                 LINING => (0.60, 0.020),
                 _ => (0.42, 0.036),
@@ -234,7 +234,17 @@ impl Condor {
             HIDE => make(c.colour, c.colour * 0.1, 0.6, 0.03, c.n),
             FACE | SKIN => {
                 // Pores and small creases.
-                let bump = flow(q * 1.5) * 0.22 + flow(q * vec3(3.4, 5.2, 5.2)) * 0.16;
+                let fine = |p: Vec3| {
+                    let w = p + flow(p * 0.12) * 2.5;
+                    let line = |v: Vec3| (1.0 - 2.2 * noise(v).abs()).max(0.0);
+                    line(w * vec3(0.95, 0.25, 0.25)) + 0.7 * line(w * vec3(0.22, 0.80, 0.55) + 7.0)
+                };
+                let at = fine(q);
+                let step = |v: Vec3| (fine(q + v * 0.15) - at) / 0.15;
+                let wrinkle = vec3(step(Vec3::X), step(Vec3::Y), step(Vec3::Z));
+                let bump = flow(q * 1.5) * 0.12
+                    + flow(q * vec3(3.4, 5.2, 5.2)) * 0.12
+                    + wrinkle.clamp_length_max(2.0) * 0.30;
                 let scurf = smooth(0.42, 0.85, noise(q * 0.9) + 0.4 * noise(q * 2.7));
                 let colour = c.colour.lerp(vec3(0.62, 0.50, 0.44), 0.28 * scurf * near);
                 make(
@@ -248,10 +258,10 @@ impl Condor {
             HORN => {
                 let line = noise(vec3(q.x * 0.12, q.y * 0.9, q.z * 0.5));
                 let worn = noise(q * 0.35);
-                let colour = vec3(0.20, 0.185, 0.175)
+                let colour = vec3(0.085, 0.080, 0.066)
                     .lerp(
-                        vec3(0.50, 0.44, 0.36),
-                        smooth(70.0, 92.0, q.x - 0.4 * q.y - 8.0),
+                        vec3(0.36, 0.33, 0.25),
+                        smooth(88.0, 112.0, q.x - 0.4 * q.y + 4.0 * line),
                     )
                     .lerp(vec3(0.070, 0.068, 0.072), smooth(-0.1, 0.8, worn) * 0.6)
                     * (1.0 + 0.14 * line);
@@ -335,8 +345,8 @@ fn bill(tris: &mut Vec<Tri>, head: &Head, cell: f32) {
     let put =
         |q: Vec3, n: Vec3, colour: Vec3| corner(head.at + head.turn * q, head.turn * n, colour);
     let skin = nets(
-        vec3(38.0, -50.0, -24.0),
-        vec3(104.0, 18.0, 24.0),
+        vec3(38.0, -72.0, -24.0),
+        vec3(104.0, 0.0, 24.0),
         cell,
         &horn,
     );
@@ -350,7 +360,7 @@ fn bill(tris: &mut Vec<Tri>, head: &Head, cell: f32) {
             tris,
             AnimalEye::Condor,
             at,
-            [vec3(0.30, 0.03, 0.95 * side), Vec3::X],
+            [GAZE * vec3(1.0, 1.0, side), Vec3::X],
             [BALL, 0.84 * BALL],
             |p| head.at + head.turn * p,
         );

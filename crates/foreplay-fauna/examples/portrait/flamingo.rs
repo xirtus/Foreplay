@@ -255,7 +255,7 @@ pub struct Flamingo {
 fn bare(a: f32, r: f32, eye: Vec2) -> f32 {
     let r = r.abs();
     let lore = (a - 13.0 - 7.0 * smooth(0.9, 1.3, r) + 9.0 * smooth(1.9, 2.4, r)) / 5.0;
-    let ring = (vec2(a - eye.x, (r - eye.y) * 21.0).length() - 8.2) / 2.0;
+    let ring = (vec2(a - eye.x, (r - eye.y) * 21.0).length() - 6.9) / 1.6;
     lore.min(ring)
 }
 
@@ -513,9 +513,9 @@ impl Flamingo {
                 let tip = smooth(-1.2, 1.6, past);
                 let out = c.p.z - near(330.0, 160.0).z;
                 let white = vec3(0.68, 0.56, 0.48);
-                let rose = vec3(0.72, 0.30, 0.17);
+                let rose = vec3(0.76, 0.215, 0.075);
                 let base = if kind == LOWER {
-                    white.lerp(rose, smooth(4.0, 24.0, out) * 0.85)
+                    white.lerp(rose, smooth(6.0, 22.0, out) * 0.95)
                 } else {
                     white.lerp(rose, smooth(26.0, 50.0, out) * 0.45)
                 };

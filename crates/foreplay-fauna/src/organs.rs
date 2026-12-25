@@ -911,6 +911,7 @@ impl Plan {
             AnimalEye::Lynx
             | AnimalEye::Puma
             | AnimalEye::Lion
+            | AnimalEye::Lioness
             | AnimalEye::Tiger
             | AnimalEye::Leopard
             | AnimalEye::Bobcat => &LYNX,

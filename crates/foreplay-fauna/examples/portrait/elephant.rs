@@ -111,9 +111,9 @@ impl Elephant {
             for k in 0..70 {
                 let own = |o: f32| hash(vec3(k as f32 * 0.71 + o, s, o * 3.7));
                 let t = (k as f32 + own(1.0)) / 70.0;
-                let x = -0.022 + 0.046 * t;
+                let x = -0.027 + 0.056 * t;
                 let edge =
-                    0.0118 * (1.0 - ((x - 0.002).abs() / 0.030).min(1.0).powf(2.1)) - 0.24 * x;
+                    0.0172 * (1.0 - ((x - 0.002).abs() / 0.042).min(1.0).powf(2.1)) - 0.24 * x;
                 let v = |x: f32, y: f32, z: f32| out_of_eye(vec3(x, y, z)) * side;
                 let long = 0.030 + 0.022 * own(2.0);
                 let root = v(x, edge + 0.002 + 0.002 * own(3.0), BALL + 0.0055);
