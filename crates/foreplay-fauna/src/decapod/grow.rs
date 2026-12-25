@@ -54,6 +54,24 @@ const CRAB: [[f32; 2]; 13] = [
     [1.0, 0.0],
 ];
 
+/// The limb of a spider crab starts thin and ends in a cuff, in which the next
+/// one turns.
+const CUFF: [[f32; 2]; 13] = [
+    [0.0, 0.0],
+    [0.01, 0.40],
+    [0.05, 0.56],
+    [0.13, 0.70],
+    [0.28, 0.88],
+    [0.50, 0.98],
+    [0.72, 0.98],
+    [0.85, 1.02],
+    [0.925, 1.13],
+    [0.965, 1.16],
+    [0.985, 1.04],
+    [0.997, 0.62],
+    [1.0, 0.0],
+];
+
 /// The wrist of a great claw is a knuckle.
 const WRIST: [[f32; 2]; 13] = [
     [0.0, 0.0],
@@ -529,7 +547,25 @@ impl Plan {
                 )
             })
             .unzip();
-            h.put(Part::Mouth, [q.tone, k], 0.80, rows).up = lean * Vec3::Z;
+            let crusted = self.moss > 0;
+            let plate = h.put(
+                Part::Mouth,
+                [q.tone, k],
+                if crusted { 1.05 } else { 0.80 },
+                rows,
+            );
+            plate.up = lean * Vec3::Z;
+            let plate = plate.clone();
+            // Bristles stand along its edges.
+            for j in 0..if crusted { h.many(70.0) } else { 0 } {
+                let n = (97 * k + j) as f32;
+                let edge = if j % 2 == 0 { 0.25 } else { -0.25 };
+                let (at, out) =
+                    plate.form(edge + 0.03 * own(n, 1.0), 0.06 + 0.88 * (n * 0.618).fract());
+                let way =
+                    out + lean * Vec3::Z * 0.8 + 0.5 * vec3(own(n, 2.0), own(n, 3.0), own(n, 4.0));
+                h.hair(at - out * 0.3, way * (1.6 + 1.2 * own(n, 5.0)), 0.09);
+            }
         }
         let (root, long, thick) = self.mouth;
         let root = Vec3::from(root) * flip;
@@ -657,11 +693,21 @@ impl Plan {
         for k in 0..2 {
             h.bone = first + k;
             let rows = match (self.sideways, k) {
+                (true, 0) if self.moss > 0 => round(&CUFF, &c.arm[k]),
                 (true, 0) => round(&CRAB, &c.arm[k]),
                 (true, _) => round(&WRIST, &c.arm[k]),
                 _ => limb(&c.arm[k]),
             };
             let arm = h.put(Part::Arm, [k, k], 0.9, rows).clone();
+            // Pale knobs all over the arms of the crusted.
+            for j in 0..if self.moss > 0 { 26 } else { 0 } {
+                let n = (31 * k + j) as f32 + 400.0;
+                let t = 0.14 + 0.72 * (n * 0.754_878).fract();
+                let (at, out) = arm.form((n * 0.569_84).fract(), t);
+                let size = 1.3 + 1.1 * own(n, 1.0);
+                let rows = spine(at - out * 0.6, out, size + 1.2, size);
+                h.put(Part::Thorn, [300 + j, 0], 1.0, rows);
+            }
             h.thorny(
                 &arm,
                 1.0,
@@ -757,7 +803,9 @@ impl Plan {
     fn put_legs(&self, h: &mut Heap, i: usize) {
         let leg = |l: &Link| {
             // Those of the shore crab are leaves.
-            if self.sideways && l.high < 1.9 * l.wide {
+            if self.moss > 0 {
+                round(&CUFF, l)
+            } else if self.sideways && l.high < 1.9 * l.wide {
                 round(&CRAB, l)
             } else {
                 limb(l)
