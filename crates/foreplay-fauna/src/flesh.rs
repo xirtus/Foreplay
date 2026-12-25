@@ -375,7 +375,9 @@ impl Plan {
             // The skin of a cat hangs loose at its throat, and between its chest
             // and its arms.
             let hangs = cat && ((bone::CHEST..=bone::HEAD).contains(&f.bone) || (bone::LEGS..bone::LEGS + 10).contains(&f.bone));
-            let soft = if hangs { 0.35 } else { 0.22 };
+            // Short hair hides no fold, so a dog's skin gives over a wider place.
+            let short = self.skin.dog.is_some() && f.bone != bone::HEAD;
+            let soft = if short { 0.42 } else if hangs { 0.35 } else { 0.22 };
             let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
             let w = (-(d - least) / give).exp();
             pull[f.bone] = pull[f.bone].max(w);

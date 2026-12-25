@@ -44,6 +44,17 @@ impl Skin {
             );
             hair *= 0.55 + 0.45 * smooth(0.22, 0.46, p.q.y);
         }
+        if let Some(black) = look.saddle {
+            if p.on == bone::TAIL {
+                blend(&mut c, black, smooth(-0.75, -0.10, up + p.w * 0.5) * 0.92);
+            } else if p.on != bone::HEAD {
+                // It hangs over the back like a blanket, lowest behind the
+                // shoulders, and runs up the neck.
+                let low = 0.50 + 0.07 * smooth(0.05, -0.30, p.q.z) + 0.10 * smooth(0.18, 0.34, p.q.z);
+                let edge = smooth(low, low + 0.075, p.q.y + 0.030 * p.w);
+                blend(&mut c, black, edge * smooth(0.75, 0.10, p.under) * 0.96);
+            }
+        }
         if p.on == bone::TAIL {
             hair *= 1.25;
         }
@@ -68,6 +79,20 @@ impl Skin {
                 (m.y - look.eye.y - 19.0) / 9.0,
             );
             blend(&mut c, pale * 1.05, smooth(1.4, 0.4, brow.length()) * 0.6);
+            if let Some(black) = look.saddle {
+                // The mask: the muzzle to under the eyes, a wedge up the
+                // middle of the forehead, and the crown between the ears.
+                let muzzle = smooth(look.eye.z + 14.0, look.eye.z + 48.0, m.z + 9.0 * p.w - 0.35 * m.x);
+                blend(&mut c, black, muzzle * 0.94);
+                let bridge = smooth(17.0, 6.0, m.x + 4.0 * p.w) * smooth(look.eye.y - 34.0, look.eye.y - 10.0, m.y);
+                blend(&mut c, black * 2.0, bridge * 0.72);
+                let high = smooth(look.eye.y + 15.0, look.eye.y + 25.0, m.y + 6.0 * p.w + 0.35 * (24.0 - m.x).max(0.0) * -1.0);
+                blend(&mut c, black * 1.4, high * 0.80);
+                // Black lines from the corners of the eyes to the ears.
+                let line = (d.y - 0.10 * (m.x - look.eye.x) + 1.0).abs();
+                let out = smooth(6.0, 18.0, m.x - look.eye.x + 0.3 * (look.eye.z - m.z));
+                blend(&mut c, black * 1.5, smooth(13.0, 4.0, line + 5.0 * p.w) * out * 0.7);
+            }
             // Dark skin shows through round the eyes, most at the inner corner.
             let ring = vec2(d.x / 1.25, if d.y > 0.0 { d.y * 1.5 } else { d.y })
                 .length()
@@ -83,6 +108,8 @@ impl Skin {
                 look.bare * 2.5,
                 smooth(16.0, 4.0, tear + 3.0 * p.w) * 0.26,
             );
+            // The rim of the nose is dark skin under the last short hairs.
+            blend(&mut c, look.bare * 1.8, smooth(-5.0, -0.5, bare) * 0.92);
             // Dusky round the nose and on the lips and the chin.
             let nose = vec3(m.x, m.y - 24.0, m.z + 8.0).length();
             blend(

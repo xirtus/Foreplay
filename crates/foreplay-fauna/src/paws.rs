@@ -216,7 +216,7 @@ impl Plan {
         }
         // The cleft from the nose down to the lip.
         let from = vec3(0.0, hole.y - r, hole.z - 4.0 * r);
-        let cleft: Vec<Vec3> = (0..=6)
+        let cleft: Vec<Vec3> = (0..=if s.dog.is_some() { 5 } else { 6 })
             .map(|i| {
                 let a = 0.10 + 0.17 * i as f32;
                 surface(&skull, from, vec3(0.0, -a.sin(), a.cos()))
@@ -226,7 +226,7 @@ impl Plan {
             carve(w[0], w[1], 0.26 * r, 0.3 * r);
         }
         let ([front, corner], deep) = (s.lips.0.map(v), s.lips.1);
-        let ahead = (front - corner).normalize();
+        let ahead = if s.dog.is_some() { Vec3::Z } else { (front - corner).normalize() };
         let lip: Vec<Vec3> = (-14..=14)
             .map(|i| {
                 let a = i as f32 / 14.0;
@@ -256,7 +256,7 @@ impl Plan {
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             let thin = if s.sight == AnimalEye::Wolf {
-                let (from, to, less) = if s.dog.is_some() { (0.30, 0.75, 0.92) } else { (0.70, 1.0, 0.72) };
+                let (from, to, less) = if s.dog.is_some() { (0.15, 0.50, 0.94) } else { (0.70, 1.0, 0.72) };
                 1.0 - less * smooth(from, to, out)
             } else {
                 1.0

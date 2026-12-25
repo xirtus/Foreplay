@@ -31,8 +31,32 @@ pub const LABRADOR: Breed = Breed {
     picks: &[("coat.colour", "yellow")],
 };
 
+pub const GERMAN_SHEPHERD: Breed = Breed {
+    name: "German shepherd",
+    dials: &[
+        ("size.height", 0.63),
+        ("body.long", 0.4),
+        ("body.tuck", 0.1),
+        ("body.deep", 0.35),
+        ("leg.long", -0.06),
+        ("neck.thick", 0.55),
+        ("head.wide", -0.12),
+        ("head.stop", -0.4),
+        ("muzzle.long", 0.25),
+        ("muzzle.wide", -0.25),
+        ("lip.hang", -0.7),
+        ("ear.hang", -1.0),
+        ("ear.long", 0.05),
+        ("tail.long", 0.2),
+        ("tail.thick", 0.9),
+        ("tail.high", -0.35),
+        ("coat.long", 0.2),
+    ],
+    picks: &[("coat.colour", "tan"), ("coat.pattern", "saddle")],
+};
+
 /// Every breed that has been laid over photographs.
-pub const ALL: &[Breed] = &[LABRADOR];
+pub const ALL: &[Breed] = &[LABRADOR, GERMAN_SHEPHERD];
 
 /// How an ear leaves the head and where it falls. The leaf turns over between
 /// `at - soft` and `at + soft` of its length.
@@ -68,6 +92,8 @@ pub(crate) struct Look {
     pub back: Vec3,
     pub pale: Vec3,
     pub ears: Vec3,
+    /// A black saddle, mask and ears over the rest, and their colour.
+    pub saddle: Option<Vec3>,
     /// Nose, lips and rims of the eyes.
     pub bare: Vec3,
     pub iris: AnimalEye,
@@ -84,6 +110,10 @@ impl Plan {
     /// A dog of these dials.
     pub fn dog(dials: &Dials, seed: u64) -> Self {
         Self::pawed(seed, sheet(dials))
+    }
+
+    pub fn german_shepherd(seed: u64) -> Self {
+        Self::dog(&(&GERMAN_SHEPHERD).into(), seed)
     }
 
     pub fn labrador(seed: u64) -> Self {
@@ -213,7 +243,7 @@ fn sheet(d: &Dials) -> Sheet {
                     ra * k(a[2]),
                     rb * k(b[2]),
                     w * wide / k(b[2]).sqrt(),
-                    soft,
+                    soft.max(0.035),
                 )
             }
             Side(_) => (on, put(a), put(b), ra, rb, w, soft),
@@ -375,8 +405,8 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     // The ear. A hanging one leaves the head outward and folds near its root.
     let falls = smooth(-0.9, 0.5, g("ear.hang"));
     let tall = big * span(g("ear.long"), 62.0, 128.0, 215.0);
-    let root = Vec3::from_array(skull.at([47.0 * c, b(72.0), 67.0]));
-    let up = vec3(0.62, 0.78, -0.10)
+    let root = Vec3::from_array(skull.at([(38.0 + 9.0 * falls) * c, b(72.0), 80.0 - 13.0 * falls]));
+    let up = vec3(0.40, 0.92, -0.05)
         .lerp(vec3(0.99, -0.04, -0.03), falls)
         .normalize();
     let down = vec3(0.27, -0.95, 0.14).normalize();
@@ -395,6 +425,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         None => root + up * tall,
     };
     s.ear = [root.to_array(), tip.to_array()];
+    s.ear_cup = [0.27 * span(g("ear.wide"), 0.75, 1.0, 1.35), 2.35];
 
     let [back, pale, ears] = match d.picked("coat.colour") {
         Some("black") => [[0.016, 0.015, 0.015]; 3],
@@ -402,6 +433,11 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
             [0.060, 0.026, 0.013],
             [0.075, 0.034, 0.018],
             [0.050, 0.021, 0.011],
+        ],
+        Some("tan") => [
+            [0.36, 0.190, 0.080],
+            [0.50, 0.330, 0.175],
+            [0.022, 0.017, 0.014],
         ],
         // Yellow, deeper on the ears and along the back.
         _ => [
@@ -422,6 +458,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         back,
         pale,
         ears,
+        saddle: (d.picked("coat.pattern") == Some("saddle")).then_some(vec3(0.020, 0.016, 0.014)),
         bare: vec3(0.020, 0.016, 0.015),
         iris: AnimalEye::Dog,
     });

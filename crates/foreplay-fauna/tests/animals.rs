@@ -418,6 +418,8 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (8.0, 30.0),
         // The male as the female.
         (8.0, 30.0),
+        // Dogs, Brown and others 1997.
+        (7.8, 33.0),
         (5.0, 25.0),
     ];
     let known = all(9).into_iter().zip(published);
