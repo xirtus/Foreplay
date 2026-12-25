@@ -1417,7 +1417,12 @@ impl CastMember {
         }
         // The regular people age by the number of their years.
         if measured_cast().any(|c| c.name == self.name) {
-            params.aging = Some(crate::aging::AgeControls::default());
+            let mut aging = crate::aging::AgeControls::default();
+            // A build of their own already has their weight in it.
+            if self.groom.build > 0.0 {
+                aging.set("weight", 0.0);
+            }
+            params.aging = Some(aging);
         }
         params
     }

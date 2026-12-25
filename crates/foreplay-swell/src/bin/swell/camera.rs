@@ -70,6 +70,7 @@ impl Camera {
 
     pub fn look(&mut self, g: &Game, surfer: &mut Surfer, dt: f32) -> Eye {
         let r = &g.ride;
+        let (here, time) = (r.at + g.pace.vel * g.ahead, g.time + g.ahead);
         let goal = if r.tube > 0.35 { 1.0 } else { 0.0 };
         self.in_tube += (goal - self.in_tube) * (1.0 - (-dt * 1.7).exp());
         let k = ease(0.0, 1.0, self.in_tube);
@@ -100,7 +101,7 @@ impl Camera {
             }
             View::Eyes => {
                 let (head, _) = surfer.eyes();
-                let (at, way) = (head - r.at + r.nose * 0.26 + r.up * 0.05, (r.nose + Vec3::X * 1.3).normalize());
+                let (at, way) = (head + g.gone() - here + r.nose * 0.26 + r.up * 0.05, (r.nose + Vec3::X * 1.3).normalize());
                 ((at, at + way * 4.0 - Vec3::Y * 0.8), 84.0, 26.0)
             }
             View::Drone => ((Vec3::new(5.0, 6.2, 11.5), Vec3::new(0.5, 0.8, -1.5)), 50.0, 2.0),
@@ -110,10 +111,10 @@ impl Camera {
         let pull = 1.0 - (-dt * soft).exp();
         s.0 = s.0.lerp(at, pull);
         s.1 = s.1.lerp(to, pull);
-        let (mut at, to) = (s.0 + r.at, s.1 + r.at);
+        let (mut at, to) = (s.0 + here, s.1 + here);
         // never under water
-        let rung = g.wave.nearest(at, g.time, None);
-        let skin = g.wave.spot(at.x, rung, g.time);
+        let rung = g.wave.nearest(at, time, None);
+        let skin = g.wave.spot(at.x, rung, time);
         let over = (at - skin.at).dot(skin.normal);
         let keep = if self.view == View::Eyes { 0.12 } else { 0.35 };
         if place == Place::Under {

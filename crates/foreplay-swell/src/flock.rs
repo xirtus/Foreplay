@@ -7,6 +7,7 @@
 //! others sit on the water until the surfer comes too near. The birds and how
 //! they fly are Fauna's; only what they want is chosen here.
 
+use crate::between::Between;
 use crate::look::{AIR_EYES, Bone, Corner, EACH, Herd, Hung, packed};
 use crate::sight::see;
 use crate::pod::Splash;
@@ -40,6 +41,7 @@ struct Bird {
     kind: usize,
     /// When it does the next thing.
     next: f32,
+    seen: Between,
 }
 
 /// One kind of bird: flying and sitting, each from near and from far.
@@ -102,7 +104,7 @@ impl Flock {
             for k in 0..many {
                 let own = luck(kind as f32 + 1.0, all.len() as f32 + 1.0);
                 let part = if let Part::Line(_) = part { Part::Line(k) } else { part };
-                let mut b = Bird { life: Life::new(kinds()[kind], Vec3::Y * 9.0, std::f32::consts::FRAC_PI_2, own), part, own, kind, next: 0.0 };
+                let mut b = Bird { life: Life::new(kinds()[kind], Vec3::Y * 9.0, std::f32::consts::FRAC_PI_2, own), part, own, kind, next: 0.0, seen: Between::default() };
                 b.enter(w, t, all.len() as f32, true);
                 all.push(b);
             }
@@ -122,6 +124,7 @@ impl Flock {
             };
             if gone {
                 b.enter(w, t, k as f32, false);
+                b.keep(&self.dress);
                 continue;
             }
             match b.part {
@@ -152,6 +155,7 @@ impl Flock {
                 }
             }
             b.life.step(dt, |_| -100.0, |p| w.height(p.x, p.z, t));
+            b.keep(&self.dress);
             for n in b.life.news() {
                 if let News::Splash { at, speed } = n {
                     splash(Splash { at, vel: Vec3::new(0.0, 0.32 * speed, 0.0) });
@@ -186,13 +190,13 @@ impl Flock {
     }
 
     /// Adds where their bones are now. `first` is the number of the first of [`Self::skins`].
-    pub fn show(&self, eye: Vec3, first: usize, bones: &mut Vec<Bone>, herds: &mut Vec<Herd>) {
-        let which = |b: &Bird| 4 * b.kind + if b.life.winged() { 0 } else { 2 } + usize::from(b.life.at().distance(eye) > FAR);
+    /// They are drawn `t` of the way from the step before the last to the last.
+    pub fn show(&self, eye: Vec3, t: f32, first: usize, bones: &mut Vec<Bone>, herds: &mut Vec<Herd>) {
+        let which = |b: &Bird| 4 * b.kind + b.seen.body() + usize::from(b.life.at().distance(eye) > FAR);
         for look in 0..4 * self.dress.len() {
             let from = bones.len();
             for b in self.all.iter().filter(|b| which(b) == look) {
-                let rest = &self.dress[b.kind].bodies[look % 4].rest;
-                crate::pod::hang(&b.life.pose(), rest, bones);
+                b.seen.show(t, bones);
             }
             let many = (bones.len() - from) / EACH;
             if many > 0 {
@@ -203,6 +207,14 @@ impl Flock {
 }
 
 impl Bird {
+    /// Keeps the step it has just made, to be drawn. Near and far bodies have the same bones.
+    fn keep(&mut self, dress: &[Dress]) {
+        let body = if self.life.winged() { 0 } else { 2 };
+        if let Some(d) = dress.get(self.kind) {
+            self.seen.step(self.life.at(), body, |out| crate::pod::hang(&self.life.pose(), &d.bodies[body].rest, out));
+        }
+    }
+
     /// Comes into the bay: at the start anywhere, later from where nobody looks.
     fn enter(&mut self, w: &Wave, t: f32, k: f32, first: bool) {
         let curl = w.peel * t;
@@ -264,5 +276,34 @@ mod tests {
         }
         assert!(splashes >= 4, "{splashes} splashes");
         assert!(near > 7 * 3600 * 6 / 10, "the line kept to the crest {near} times");
+    }
+
+    /// No bone of a bird or of a dolphin beside the wave is thrown from one step to the next.
+    #[test]
+    fn nobody_jerks() {
+        use crate::between::Jerks;
+        let (w, dt) = (Wave::default(), 1.0 / 60.0);
+        let mut f = Flock { all: Flock::birds(&w, 10.0), dress: Vec::new() };
+        let mut pod = crate::pod::Pod::new(4, 2);
+        let mut past = vec![Jerks::default(); f.all.len()];
+        let mut wet = vec![Jerks::default(); 6];
+        for n in 0..3000 {
+            let t = 10.0 + n as f32 * dt;
+            let was: Vec<bool> = f.all.iter().map(|b| b.life.winged()).collect();
+            f.step(&w, Vec3::new(w.peel * t + 5.0, 1.0, 1.0), t, dt, |_| ());
+            pod.step(&w, w.peel * t - 4.0, t, dt, |_| ());
+            for ((b, past), was) in f.all.iter().zip(&mut past).zip(was) {
+                if was != b.life.winged() {
+                    *past = Jerks::default();
+                }
+                let push = past.step(&b.life.pose(), dt);
+                assert!(push < 220.0, "{:?} {:?} jerks with {push} m/s2 at {t}", b.part, b.life.doing);
+            }
+            for (k, (p, past)) in pod.poses().iter().zip(&mut wet).enumerate() {
+                let push = past.step(p, dt);
+                // those that leap are out of the water at once, and nothing holds their tails
+                assert!(push < if k < 4 { 50.0 } else { 150.0 }, "dolphin {k} jerks with {push} m/s2 at {t}");
+            }
+        }
     }
 }

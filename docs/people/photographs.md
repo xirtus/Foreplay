@@ -50,7 +50,7 @@ let face = ideal_face(&start, &IDEAL_WOMAN);          // numbers for Person::wit
 
 ![The Genny set, photographed](genny-set.jpg)
 
-![Twenty of the characters](genny-characters.jpg)
+![All 82 characters](genny-characters.jpg)
 
 ## As presets
 

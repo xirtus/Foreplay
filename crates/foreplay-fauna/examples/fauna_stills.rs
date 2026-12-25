@@ -1,8 +1,8 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|graze|alert|lie [frames] [side|front|back|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones|organs]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones|organs]`
 
-use bevy_math::{Vec2, Vec3, vec2, vec3};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
 use foreplay_eyes::{Eye, EyeRecipe};
 use foreplay_fauna::{
@@ -730,6 +730,8 @@ fn main() {
         "bobcat" => Plan::bobcat(seed),
         "zebra" => Plan::zebra(seed),
         "hippo" => Plan::hippo(seed),
+        "crocodile" => Plan::crocodile(seed),
+        "alligator" => Plan::alligator(seed),
         _ => Plan::deer(3),
     };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
@@ -742,7 +744,15 @@ fn main() {
         body.indices.len() / 3
     );
     let depth = get(6, "skin");
-    let bones = (depth != "skin").then(|| plan.skeleton(if get(4, "side") == "head" { 0.003 } else { 0.007 } * plan.hip));
+    let bones = (depth != "skin").then(|| {
+        plan.skeleton(
+            if get(4, "side") == "head" {
+                0.003
+            } else {
+                0.007
+            } * plan.hip,
+        )
+    });
     let inside = (depth == "organs").then(|| {
         let all = plan.innards(0.006 * plan.hip);
         for o in all.organs.iter().filter(|o| o.litres > 0.0) {
@@ -763,14 +773,15 @@ fn main() {
     let pace = (plan.hip / 0.85).min(1.0).sqrt();
     let (speed, head) = match what.as_str() {
         "walk" => (1.25, Head::Easy),
-        "trot" => (3.2, Head::Easy),
+        "trot" | "turn" => (3.2, Head::Easy),
+        "start" | "stop" => (8.0, Head::Easy),
         "canter" => (6.0, Head::Easy),
         "gallop" => (if who == "horse" { 13.0 } else { 9.5 }, Head::Easy),
         "graze" => (0.0, Head::Ground),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
         _ => (0.0, Head::Easy),
     };
-    let speed = speed * pace;
+    let speed = (speed * pace).min(plan.top());
     let alarm = if what == "alert" {
         0.6
     } else if what == "gallop" {
@@ -778,9 +789,14 @@ fn main() {
     } else {
         0.0
     };
-    let want = Intent {
+    let turn = match what.as_str() {
+        "turn" => 1.3 / pace,
+        "spin" => 1.0 / pace,
+        _ => 0.0,
+    };
+    let mut want = Intent {
         speed,
-        turn: 0.0,
+        turn,
         head,
         alarm,
     };
@@ -794,6 +810,12 @@ fn main() {
     while speed > 0.0 && walker.phase > 0.02 {
         walker.step(0.001, &want, ground);
     }
+    if what == "start" {
+        walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+        walker.step(0.005, &Intent::STAND, ground);
+    } else if what == "stop" {
+        want.speed = 0.0;
+    }
     let lies = what == "lie";
     walker.rest(lies);
     if lies && frames == 1 {
@@ -805,9 +827,16 @@ fn main() {
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
     for f in 0..frames {
-        let long = plan.bones[5].tail.z - plan.bones[0].head.z;
-        let k = (plan.hip / 0.85).max(long / 1.75);
-        let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, 0.05 * k);
+        // With all of its tail in the picture, if it has one worth the name.
+        let nose = plan.bones[5].tail.z;
+        let end = plan.bones.iter().map(|b| b.tail.z).fold(f32::MAX, f32::min);
+        let tailed = nose - end > 5.0 * plan.hip;
+        let long = nose - if tailed { end } else { plan.bones[0].head.z };
+        let k = (plan.hip / 0.85).max(long / if tailed { 2.35 } else { 1.75 });
+        let mid = if tailed { 0.5 * (nose + end) } else { 0.05 * k };
+        let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, mid);
+        // The camera goes round with an animal that turns.
+        let turned = Quat::from_rotation_y(walker.yaw);
         let mut camera = match view.as_str() {
             "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
             "back" => Camera::new(c + vec3(2.2, 0.7, -3.4) * k, c, 1.9),
@@ -828,13 +857,14 @@ fn main() {
                 let from = turn * vec3(0.0, 0.10, 1.0) + vec3(0.0, 0.0, 0.25);
                 Camera::new(at + from * 0.45 * k, at, 3.4)
             }
+            "top" => Camera::new(c + turned * vec3(1.2, 4.0, 0.2) * k, c, 2.0),
             "legs" => Camera::new(
                 c + vec3(2.6, -0.2, 0.9) * k,
                 c + vec3(0.0, -0.40, 0.0) * k,
                 2.2,
             ),
             _ => Camera::new(
-                c + vec3(4.2, 0.25, 0.6) * k,
+                c + turned * vec3(4.2, 0.25, 0.6) * k,
                 c,
                 if speed > 5.0 { 1.75 } else { 2.1 },
             ),
@@ -860,7 +890,11 @@ fn main() {
             )
         };
         develop(&pic, &mut sheet, (f % columns * w, f / columns * h), (w, h));
-        if speed > 0.0 {
+        if what == "start" || what == "stop" || what == "spin" {
+            for _ in 0..30 {
+                walker.step(0.004 * pace, &want, ground);
+            }
+        } else if speed > 0.0 {
             let t = walker.stride() / speed / frames as f32;
             for _ in 0..100 {
                 walker.step(t / 100.0, &want, ground);

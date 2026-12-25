@@ -162,14 +162,14 @@ impl Skin {
             // White lips and chin, and the black patch where the whiskers end.
             let white = smooth(21.0, 12.0, m.z - 0.45 * m.y.min(8.0) + p.w * 2.0) * smooth(-54.0, -36.0, m.y);
             blend(&mut c, WHITE, white);
-            blend(&mut c, WHITE, smooth(-8.0, -20.0, m.z + p.w * 2.0) * smooth(-150.0, -90.0, m.y) * 0.85);
+            blend(&mut c, WHITE, smooth(-8.0, -20.0, m.z + p.w * 2.0) * 0.80);
             let knee = vec3(36.0, -14.0, 17.0);
             let (high, t) = along(m, vec3(21.0, -12.0, 29.0), knee);
             let low = along(m, knee, vec3(46.0, -30.0, -8.0)).0;
             blend(&mut c, BLACK * 2.2, smooth(11.0, 4.0, high + p.w * 2.0) * (0.60 + 0.25 * t));
             blend(&mut c, BLACK * 1.8, smooth(10.0, 4.0, low + p.w * 2.0) * 0.85);
             // The cheek behind it goes over into the tawny of the neck.
-            let cheek = smooth(-50.0, -80.0, m.y) * smooth(26.0, 0.0, m.z);
+            let cheek = smooth(-50.0, -80.0, m.y) * smooth(26.0, 0.0, m.z) * smooth(-50.0, -10.0, m.z);
             blend(&mut c, pale, cheek * 0.70);
         } else {
             // Darker and redder along the back, white below.
@@ -181,9 +181,10 @@ impl Skin {
                 blend(&mut c, WHITE, smooth(0.15, 0.80, p.inside) * smooth(0.12, 0.30, y) * 0.60);
                 blend(&mut c, pale, smooth(0.26, 0.05, y) * 0.40);
             } else if p.on == bone::NECK || p.on == bone::NAPE {
-                blend(&mut c, WHITE, smooth(0.30, 0.90, p.under) * 0.60);
                 hair = crest;
                 blend(&mut c, tawny * vec3(0.84, 0.87, 0.92), ash);
+                let breast = smooth(0.40, 0.54, p.q.z + 0.02 * p.w);
+                blend(&mut c, WHITE, smooth(0.15, 0.85, p.under + 0.10 * p.w) * breast * 0.70);
             } else {
                 blend(&mut c, WHITE, low * 0.85);
                 hair += 0.012 * low;
