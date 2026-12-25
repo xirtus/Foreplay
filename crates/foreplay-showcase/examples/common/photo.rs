@@ -5,25 +5,7 @@ use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Stuff {
-    /// Colour from the corners; how rough, and how much of a clear coat.
-    Solid {
-        rough: f32,
-        coat: f32,
-    },
-    Skin,
-    Metal {
-        rough: f32,
-    },
-    /// Clear with this index; the colour is what a centimetre lets through.
-    Clear {
-        index: f32,
-    },
-    /// Boards or stone: the colour changes along the grain, by place.
-    Wood,
-    Stone,
-}
+pub use foreplay_showcase::play::things::{Stuff, noise};
 
 #[derive(Clone, Copy)]
 struct Tri {
@@ -86,28 +68,6 @@ impl Dice {
         let w = ((self.0 >> ((self.0 >> 28) + 4)) ^ self.0).wrapping_mul(277_803_737);
         ((w >> 22) ^ w) as f32 / 4_294_967_296.0
     }
-}
-
-fn hash(p: bevy_math::IVec3) -> f32 {
-    let mut x = (p.x as u32).wrapping_mul(0x9E37_79B9)
-        ^ (p.y as u32).wrapping_mul(0x85EB_CA6B)
-        ^ (p.z as u32).wrapping_mul(0xC2B2_AE35);
-    x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
-    ((x ^ (x >> 13)) & 0xFFFF) as f32 / 65535.0
-}
-
-/// Smooth noise, 0..1.
-pub fn noise(p: Vec3) -> f32 {
-    let (i, f) = (p.floor().as_ivec3(), p - p.floor());
-    let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
-    let at = |x, y, z| hash(i + bevy_math::IVec3::new(x, y, z));
-    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let row = |y, z| mix(at(0, y, z), at(1, y, z), f.x);
-    mix(
-        mix(row(0, 0), row(1, 0), f.y),
-        mix(row(0, 1), row(1, 1), f.y),
-        f.z,
-    )
 }
 
 fn frame(n: Vec3) -> (Vec3, Vec3) {

@@ -209,6 +209,7 @@ impl Alive {
         if let Some(c) = a.crowd.as_mut() {
             let mut avoid: Vec<(Vec3, f32)> = g.garage.cars.iter().map(|c| (c.pos, 2.6)).collect();
             avoid.extend(player.map(|p| (p, 0.5)));
+            c.hour = a.weather.hour;
             c.step(DT, &world, &avoid);
         }
 

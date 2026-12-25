@@ -40,6 +40,8 @@ const ROOM_FOV: f32 = 86.0;
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
+/// Beside one of the things in town that people use ([`super::stands`]).
+pub const THING_SPAWNS: [&str; 3] = ["bar", "fountain", "smoke"];
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
 /// (before one of its mouths).
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
@@ -324,6 +326,15 @@ pub fn capsule_body() -> Mesh {
     m
 }
 
+/// The player on the way to a thing or at it.
+struct AtThing {
+    spot: super::stands::Spot,
+    since: f32,
+    /// Since when they use it, and until when.
+    at_it: Option<(f32, f32)>,
+    going: bool,
+}
+
 /// Game-convention yaw (0 = -Z, + toward +X) to animation yaw (0 = +Z, + toward +X).
 pub fn to_anim_yaw(facing: f32) -> f32 {
     wrap_pi(std::f32::consts::PI - facing)
@@ -397,6 +408,11 @@ pub struct IslandGame {
     chase: Option<(Vec3, Vec3)>,
     last_frame_t: Option<f32>,
     prev_input: PlayInput,
+    /// What the player uses or walks up to.
+    at_thing: Option<AtThing>,
+    own_hands: Option<super::stands::Hands>,
+    /// The thing whose hint has been shown.
+    hinted: Option<usize>,
     stats: Option<(f32, f32, f32)>,
     pub ticks: u64,
     wake_timer: f32,
@@ -774,7 +790,7 @@ impl IslandGame {
         if let Some(s) = &skate {
             anim = s.anim(0.0);
         }
-        Self {
+        let mut me = Self {
             avatar,
             hero: Hero::andreas(),
             garage,
@@ -805,6 +821,9 @@ impl IslandGame {
             chase: None,
             last_frame_t: None,
             prev_input: PlayInput::default(),
+            at_thing: None,
+            own_hands: None,
+            hinted: None,
             stats: None,
             ticks: 0,
             wake_timer: 0.0,
@@ -820,6 +839,24 @@ impl IslandGame {
             phys_control: 1.0,
             phys_push: Vec3::ZERO,
             scene,
+        };
+        if THING_SPAWNS.contains(&spawn) {
+            me.stand_beside(spawn);
+        }
+        me
+    }
+
+    /// Puts the player a step away from the thing whose name has `name` in it.
+    pub fn stand_beside(&mut self, name: &str) {
+        let Some(c) = &self.alive.crowd else { return };
+        let Some(i) = c.stands.stands.iter().position(|s| s.knack.id.contains(name)) else { return };
+        let s = &c.stands.stands[i];
+        let spot = c.stands.near(s.at, 9.0, &[]).filter(|p| p.stand == i).or_else(|| c.stands.near(s.at, 9.0, &[]));
+        if let Some(spot) = spot {
+            let back = Vec3::new(spot.yaw.sin(), 0.0, spot.yaw.cos()) * -1.1;
+            self.avatar.place(spot.enter + back, spot.yaw);
+            self.anim = self.avatar.anim();
+            self.cam_yaw = to_anim_yaw(spot.yaw);
         }
     }
 
@@ -854,6 +891,82 @@ impl IslandGame {
         self.free_pos += v.clamp_length_max(1.0) * speed * DT;
         let ground = self.scene.layout.h(self.free_pos.x, self.free_pos.z).max(0.0);
         self.free_pos.y = self.free_pos.y.max(ground + 0.5);
+    }
+
+    /// The player and the things in town ([`super::stands`]): `key` walks up to
+    /// the nearest and uses it, `key` again or walking off stops. The wish to
+    /// walk that comes out.
+    fn use_things(&mut self, key: bool, jump: bool, wish: Vec3) -> Vec3 {
+        let Some(stands) = self.alive.crowd.as_mut().map(|c| &mut c.stands) else { return wish };
+        let moves = wish.length() > 0.3 || jump;
+        let feet = self.avatar.pos;
+        let Some(u) = &mut self.at_thing else {
+            if !self.avatar.grounded || !matches!(self.avatar.mode, AvatarMode::Walk) {
+                return wish;
+            }
+            let near = stands.near(feet, 1.7, &[]);
+            let hint = near.map(|s| s.stand);
+            let mut say = None;
+            if key && self.hero.person.is_some() && let Some(spot) = stands.taken_by_player(feet, 2.0) {
+                self.at_thing = Some(AtThing { spot, since: 0.0, at_it: None, going: false });
+            } else if hint != self.hinted && let Some(i) = hint {
+                say = Some(match stands.stands[i].knack.id.as_str() {
+                    "bar" => "E: sit at the bar",
+                    "drinking fountain" => "E: drink",
+                    "smoke break" => "E: have a smoke",
+                    _ => "E: use it",
+                });
+            }
+            self.hinted = hint;
+            if let Some(s) = say {
+                self.toast(s);
+            }
+            return wish;
+        };
+        u.since += DT;
+        let done = match &mut u.at_it {
+            None => {
+                let off = (u.spot.enter - feet).with_y(0.0);
+                let turn = wrap_pi(u.spot.yaw - self.avatar.yaw);
+                if moves || u.since > 5.0 {
+                    true
+                } else if off.length() > 0.10 {
+                    return off.normalize() * (0.15 + 0.5 * off.length()).min(0.5);
+                } else {
+                    // Turns on the spot, then begins.
+                    self.avatar.vel = Vec3::ZERO;
+                    self.avatar.pos += off * (8.0 * DT);
+                    self.avatar.yaw = wrap_pi(self.avatar.yaw + turn.clamp(-4.0 * DT, 4.0 * DT));
+                    if turn.abs() < 0.03 && off.length() < 0.02 {
+                        self.avatar.place(u.spot.enter, u.spot.yaw);
+                        if self.own_hands.is_none() {
+                            self.own_hands = self.hero.person.as_ref().and_then(|p| super::stands::Hands::new(&p.body, 1));
+                        }
+                        match &mut self.own_hands {
+                            Some(h) => u.at_it = Some((0.0, h.start(stands, &u.spot, 600.0))),
+                            None => return Vec3::ZERO,
+                        }
+                    }
+                    return Vec3::ZERO;
+                }
+            }
+            Some((t, long)) => {
+                *t += DT;
+                if (moves || key) && !u.going && *t > 0.5 {
+                    u.going = true;
+                    if let Some(h) = &mut self.own_hands {
+                        *long = h.hurry(*t);
+                    }
+                }
+                *t >= *long
+            }
+        };
+        if done {
+            stands.left(&u.spot);
+            self.at_thing = None;
+            return wish;
+        }
+        Vec3::ZERO
     }
 
     fn toast(&mut self, s: impl Into<String>) {
@@ -1143,6 +1256,7 @@ impl IslandGame {
         } else {
             let (f, r) = yaw_axes(self.cam_yaw);
             let wish = (r * inp.mv.x + f * inp.mv.y).clamp_length_max(1.0) * self.phys_control * if self.combat.fight.acting() { 0.0 } else { 1.0 };
+            let wish = self.use_things(inp.interact && !self.prev_input.interact, inp.jump, wish);
             let ai = AvatarInput {
                 mv: Vec2::new(wish.x, wish.z),
                 jump: inp.jump,
@@ -1158,6 +1272,7 @@ impl IslandGame {
             let indoors = self.in_train();
             let ai = if indoors { ai } else { self.traverse.pre_step(ai, &mut self.avatar, &world) };
             match &mut self.survival {
+                _ if self.at_thing.as_ref().is_some_and(|u| u.at_it.is_some()) => {}
                 Some(s) => s.step(&mut self.avatar, &mut self.combat, &ai, &world, t),
                 None => self.avatar.step_120hz(&ai, &world, t),
             }
@@ -1724,6 +1839,13 @@ impl Game for IslandGame {
             Some((perch, Mat4::from_rotation_translation(car.rot, car.pos)))
         });
         let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
+        let body = match (&self.at_thing, &mut self.own_hands, &self.alive.crowd) {
+            (Some(AtThing { spot, at_it: Some((since, _)), .. }), Some(hands), Some(crowd)) => {
+                let model = self.hero.model();
+                self.hero.person.as_mut().map(|p| p.uses(hands, &crowd.stands, spot, *since, model, t)).unwrap_or(body)
+            }
+            _ => body,
+        };
         // a carriage is too narrow for a camera behind one's back
         let seen = if self.view_mode == ViewMode::Third && self.in_train() { ViewMode::First } else { self.view_mode };
         let first = seen == ViewMode::First && self.driving.is_none();
@@ -1791,7 +1913,8 @@ impl Game for IslandGame {
                     (e + thrown * 4.0, tg + thrown * 1.5, c.fov_deg)
                 }
                 (ViewMode::First, None) => {
-                    let e = self.hero.head_pos() + look * 0.1;
+                    let own = self.at_thing.as_ref().filter(|u| u.at_it.is_some()).and(self.own_hands.as_ref()).and_then(|h| h.eyes());
+                    let e = own.unwrap_or_else(|| self.hero.head_pos()) + look * 0.1;
                     // a carriage is narrow: a wider lens, bent so that its sides are not stretched
                     (e, e + look, if self.in_train() { ROOM_FOV } else { 74.0 })
                 }
@@ -2084,6 +2207,34 @@ mod tests {
         let b = play();
         assert_eq!(a.4, b.4, "simulation is not deterministic");
         assert_eq!(a.5, b.5);
+    }
+
+    /// E beside the bar: they walk to the stool, sit until they move, and
+    /// stand free again.
+    #[test]
+    fn the_player_sits_at_the_bar() {
+        let mut g = IslandGame::new(scene(), "bar");
+        let mut t = 0.0;
+        let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
+        g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
+        assert!(g.hero.person.is_some());
+        let from = g.avatar.pos;
+        run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
+        assert!(g.at_thing.is_some(), "nothing near {from}");
+        run(&mut g, 6.0, PlayInput::default(), &mut t);
+        let there = g.at_thing.as_ref().expect("still there");
+        assert!(there.at_it.is_some_and(|a| a.0 > 2.0), "sits after {:?}", there.at_it);
+        assert!(g.avatar.pos.distance(there.spot.enter) < 0.01);
+        let frame = g.frame(0.0, t);
+        assert!(frame.draws.iter().any(|d| d.mesh.vertices.len() > 5_000));
+        let mut long = 0.0;
+        while g.at_thing.is_some() && long < 14.0 {
+            run(&mut g, 0.1, PlayInput { mv: Vec2::new(0.0, -1.0), ..Default::default() }, &mut t);
+            long += 0.1;
+        }
+        assert!(long < 13.0, "up after {long} s");
+        run(&mut g, 1.0, PlayInput { mv: Vec2::new(0.0, -1.0), ..Default::default() }, &mut t);
+        assert!(g.avatar.pos.distance(from) > 0.8, "walks off");
     }
 
     #[test]

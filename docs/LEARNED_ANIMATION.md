@@ -273,7 +273,8 @@ doi 10.7717/peerj.16571), so elbows go out and shoulders stay down. A hand tilts
 a glass as real ones do, which lets the elbow hang below the shoulder. The test `arms_are_at_ease`
 checks every beat of every knack on small and tall people; `One::splay` and `One::shrug` measure it. `at(seconds, ..)` gives the body, the fingers, what is held, where the items are
 and a `Cue` (water runs, a swallow, smoke) for faces, sound, effects and needs. `stay` says for how
-long, `leave` ends it after the round they are in.
+long, `leave` ends it after the round they are in, `hurry` at once: the glass goes down, then they
+get up. `Knack::enter` is where they stand before and after, beside a stool and not in it.
 
 On real people use `foreplay_people::User`: lips, palms and the place between two fingers are
 measured from their own skin, and the fingers close round the glass.
@@ -287,6 +288,14 @@ cargo test -p foreplay-motion --lib worst -- --ignored --nocapture   # what is s
 The first draws quick stills for whoever writes a knack, the second photographs one of the cast. It
 sews clothes from the closet and lets them move all the way through what they do; hair hangs with
 `HairFall`, however the head is held.
+
+**In the game** (`foreplay-showcase`, `play/stands.rs`): a bar with stools, a drinking fountain and an
+ashtray stand round the town plaza. Passers-by get thirsty, tired and lonely; Eris sends them to what
+helps when they are near enough, one to a spot, nobody under 21 to the bar or the ashtray, and they
+walk on afterwards. The player uses the same things: **E** walks up and begins, moving or E again
+stops. A new thing is a knack, a model in `play/things.rs` and one `put(..)` line in
+`Stands::in_town`. The picture tools photograph the same models. To look: `suprasurfer_island --play
+--spawn bar` (or `fountain`, `smoke`).
 
 ### Basketball (`ball.rs`, `hoops.rs`, `foreplay_people::playing`)
 
