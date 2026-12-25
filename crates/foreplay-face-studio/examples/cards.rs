@@ -29,6 +29,11 @@ fn names(kind: &str) -> Vec<String> {
             .filter(|p| p.area == LookArea::Teeth)
             .map(|p| p.name)
             .collect(),
+        "make-up" => LOOK_PRESETS
+            .iter()
+            .filter(|p| p.area == LookArea::MakeUp)
+            .map(|p| p.name)
+            .collect(),
         "feeling" => Expression::ALL.into_iter().map(Expression::name).collect(),
         _ => BODY_TYPES.iter().map(|b| b.name).collect(),
     };
@@ -124,7 +129,7 @@ fn main() {
         args[1..].iter().map(String::as_str).collect()
     } else {
         vec![
-            "person", "hair", "teeth", "feeling", "build", "outfit", "piece",
+            "person", "hair", "teeth", "make-up", "feeling", "build", "outfit", "piece",
         ]
     };
     let space = std::fs::read("assets/persona/mhr_lod0_face.pssp")
