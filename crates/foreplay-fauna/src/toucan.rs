@@ -26,7 +26,7 @@ pub const TAIL: u8 = 4;
 pub const THIGH: u8 = 5;
 
 pub const BLACK: Vec3 = Vec3::new(0.0085, 0.0085, 0.0100);
-pub const YELLOW: Vec3 = Vec3::new(0.76, 0.655, 0.065);
+pub const YELLOW: Vec3 = Vec3::new(0.80, 0.720, 0.210);
 pub const RED: Vec3 = Vec3::new(0.42, 0.010, 0.008);
 
 /// The photograph the head was measured on: dots to a millimetre, and where
@@ -80,7 +80,12 @@ pub fn trunk(flying: bool) -> Loft {
             line[i].down = line[i].down.min(47.0);
         }
     }
-    Loft::new(&line, Vec3::Y)
+    let mut l = Loft::new(&line, Vec3::Y);
+    if !flying {
+        // From the bill the bib falls straight down to the breast.
+        l.throat = Some((vec3(0.0, -25.0, 2.0), vec3(0.0, -118.0, -8.0), 0.9));
+    }
+    l
 }
 
 /// Along a line of points, smoothly.
@@ -177,8 +182,9 @@ pub fn horn(q: Vec2, upper: bool, h: f32) -> Vec3 {
     let wob = spots(vec2(x * 0.045, y * 0.09)) + 0.5 * spots(vec2(x * 0.13, y * 0.2));
     let streak = spots(vec2(x * 0.012, y * 0.55)) + 0.6 * spots(vec2(x * 0.03 + 5.0, y * 1.6));
     let lime = vec3(0.265, 0.520, 0.030) * (1.0 + 0.10 * streak + 0.09 * wob);
-    let wine = vec3(0.130, 0.009, 0.017)
-        .lerp(vec3(0.215, 0.060, 0.100), smooth(0.35, 0.9, h) * 0.45)
+    let wine = vec3(0.210, 0.006, 0.028)
+        .lerp(vec3(0.260, 0.050, 0.100), smooth(0.35, 0.9, h) * 0.35)
+        .lerp(vec3(0.480, 0.012, 0.010), smooth(985.0, 1050.0, x))
         * (1.0 + 0.22 * streak);
     let tip = 872.0
         + 0.24 * (y - 140.0)
@@ -230,7 +236,7 @@ pub fn horn(q: Vec2, upper: bool, h: f32) -> Vec3 {
             smooth(6.0, 1.5, mouth - y) * smooth(600.0, 660.0, x),
         );
     } else {
-        let blue = vec3(0.075, 0.400, 0.610) * (1.0 + 0.10 * streak);
+        let blue = vec3(0.055, 0.330, 0.700) * (1.0 + 0.10 * streak);
         let g = ((x - 622.0) / 134.0).powi(2) + ((y - 270.0) / 43.0).powi(2) + 0.10 * wob;
         c = blue.lerp(lime * vec3(0.85, 0.92, 1.0), smooth(1.35, 0.35, g));
         for (i, at) in [630.0, 655.0, 683.0, 722.0, 765.0, 795.0, 826.0, 870.0]
@@ -297,7 +303,7 @@ pub fn dye(a: f32, r: f32, kind: u8) -> Vec3 {
     // Red only along the lower edge.
     let edge = smooth(-8.5, -6.0, d) * smooth(92.0, 112.0, a) * smooth(0.95, 1.25, r);
     c = c.lerp(RED, edge);
-    let green = smooth(38.0, 6.0, a) * 0.55;
+    let green = smooth(36.0, 6.0, a) * 0.70;
     c.lerp(
         YELLOW.lerp(vec3(0.46, 0.64, 0.030), green),
         smooth(-1.0, 1.0, d),
@@ -351,7 +357,7 @@ pub fn covered(a: f32, r: f32) -> bool {
 pub fn dress(body: &Loft, eye: Vec3, flying: bool) -> Vec<Feather3> {
     let mut all = coat(body, 21, [-1.0, 268.0], |a, r, _| {
         let from = eyed(body, a, r, eye);
-        if (a < 40.0 && from < 10.6 + 0.9 * spots(vec2(a, r * 20.0))) || (!flying && covered(a, r))
+        if (a < 40.0 && from < 11.8 + 0.9 * spots(vec2(a, r * 20.0))) || (!flying && covered(a, r))
         {
             return None;
         }
@@ -758,8 +764,8 @@ pub fn grow() -> Body {
         } else {
             99.0
         };
-        let ring = smooth(12.5, 11.0, d);
-        let lime = vec3(0.23, 0.50, 0.045).lerp(vec3(0.44, 0.62, 0.050), smooth(8.0, 12.0, d));
+        let ring = smooth(13.7, 12.2, d);
+        let lime = vec3(0.25, 0.54, 0.030).lerp(vec3(0.44, 0.62, 0.050), smooth(8.0, 12.0, d));
         let lime = lime * (1.0 - 0.8 * smooth(6.4, 5.4, d));
         let sink = 0.5 * (1.0 - ring) + 2.4 * smooth(6.4, 4.6, d);
         (

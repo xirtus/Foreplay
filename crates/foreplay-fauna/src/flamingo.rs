@@ -88,7 +88,7 @@ const BALL: f32 = 7.6;
 pub fn bare(a: f32, r: f32) -> f32 {
     let r = r.abs();
     let lore = (a - 13.0 - 7.0 * smooth(0.9, 1.3, r) + 9.0 * smooth(1.9, 2.4, r)) / 5.0;
-    let ring = (vec2(a - EYE_AT.x, (r - EYE_AT.y) * 21.0).length() - 8.2) / 2.0;
+    let ring = (vec2(a - EYE_AT.x, (r - EYE_AT.y) * 21.0).length() - 6.9) / 1.6;
     lore.min(ring)
 }
 
@@ -431,7 +431,7 @@ fn beak(c: &mut Clay) {
             let tip = smooth(-1.5, 1.8, (p - a).dot(vec3(0.0, e.z, -e.y)));
             let out = smooth(0.12, 0.45, s / long);
             let rose = if lower { 0.85 } else { 0.45 };
-            let base = vec3(0.68, 0.56, 0.48).lerp(vec3(0.72, 0.30, 0.17), out * rose);
+            let base = vec3(0.68, 0.56, 0.48).lerp(vec3(0.76, 0.215, 0.075), out * rose);
             (p, base.lerp(Vec3::splat(0.012), tip))
         };
         let grid: Vec<_> = (0..21 * 33).map(paint).collect();

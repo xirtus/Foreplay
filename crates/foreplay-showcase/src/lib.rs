@@ -46,5 +46,6 @@ pub mod settings;
 pub mod wild;
 pub mod views;
 pub mod water_rt;
+pub mod workers;
 pub mod tryst;
 pub mod tryst_floor;

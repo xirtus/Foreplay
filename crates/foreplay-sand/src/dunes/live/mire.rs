@@ -927,9 +927,9 @@ impl Quagmire {
             let h = self.saddle_at();
             let d = hyp(h, at);
             let a = turn_to(facing, (h[1] - at[1]).atan2(h[0] - at[0]));
-            Intent { speed: if d > 5.0 { 1.0 } else { 0.0 }, turn: if d > 5.0 { -a.clamp(-0.6, 0.6) } else { 0.0 }, head: Head::Easy, alarm: 0.2 }
+            Intent { speed: if d > 5.0 { 1.0 } else { 0.0 }, turn: if d > 5.0 { -a.clamp(-0.6, 0.6) } else { 0.0 }, head: Head::Easy, alarm: 0.2, low: 0.0 }
         } else {
-            Intent { speed: 0.55 * fights + self.stuck.speed[0].min(0.8) * 0.8, turn: 0.0, head: if fights > 0.3 { Head::Up } else { Head::Easy }, alarm: 0.3 + 0.7 * fights }
+            Intent { speed: 0.55 * fights + self.stuck.speed[0].min(0.8) * 0.8, turn: 0.0, head: if fights > 0.3 { Head::Up } else { Head::Easy }, alarm: 0.3 + 0.7 * fights, low: 0.0 }
         };
         let (land, soak) = (&self.land, &self.soak);
         self.stuck.walker.step(dt, &want, |p: Vec2| land.height([p.x, p.y]) + soak.fine([p.x, p.y]) - feet);
@@ -1063,7 +1063,7 @@ impl Quagmire {
         let turn = if works { -turn_to(facing, out).clamp(-0.5, 0.5) } else { 0.0 };
         let hard = self.tension / 2600.0;
         let (land, soak, marks) = (&self.land, &self.soak, &self.marks);
-        w.step(dt, &Intent { speed, turn, head: if hard > 0.3 { Head::Ground } else { Head::Easy }, alarm: 0.25 * hard }, |p: Vec2| {
+        w.step(dt, &Intent { speed, turn, head: if hard > 0.3 { Head::Ground } else { Head::Easy }, alarm: 0.25 * hard, low: 0.0 }, |p: Vec2| {
             let p = [p.x, p.y];
             land.height(p) + soak.fine(p) + if marks.holds(p) { marks.height(p).min(0.0) } else { 0.0 }
         });

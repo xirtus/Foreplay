@@ -759,3 +759,111 @@ fn a_grazing_animal_crops_and_goes_on() {
         assert!(aside > 0.08 * plan.hip && gone > 2.0, "{} {aside} {gone}", plan.name);
     }
 }
+
+/// Low, a cat's hips come down as measured, its steps come evenly, its belly
+/// stays off the ground and its feet stay where they stand.
+#[test]
+fn a_cat_creeps_low_and_even() {
+    for plan in [Plan::puma(3), Plan::bobcat(3), Plan::lynx(3), Plan::lion(3)] {
+        let h = plan.hip;
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+        let hips = |w: &Walker| w.pose().joints[bone::PELVIS].1.y;
+        let go = Intent::go(0.7 * h.sqrt());
+        for _ in 0..2000 {
+            w.step(0.005, &go, |_| 0.0);
+        }
+        let mut mean = |low: f32| {
+            for _ in 0..600 {
+                w.step(0.005, &go.low(low), |_| 0.0);
+            }
+            let (mut sum, mut landed, mut was) = (0.0, [None; 4], w.standing());
+            for i in 0..800 {
+                w.step(0.005, &go.low(low), |_| 0.0);
+                sum += hips(&w) / 800.0;
+                let now = w.standing();
+                for k in 0..4 {
+                    if now[k] && !was[k] && (k > 1 || landed[k + 2].is_some()) && landed[k].is_none() {
+                        landed[k] = Some(i as f32 * 0.005);
+                    }
+                }
+                was = now;
+            }
+            let stride = w.stride() / w.speed;
+            (sum, (landed[0].unwrap() - landed[2].unwrap()) / stride)
+        };
+        let (tall, low) = (mean(0.0), mean(1.0));
+        let down = 1.0 - low.0 / tall.0;
+        assert!((0.20..0.33).contains(&down), "{} goes down by {down}", plan.name);
+        assert!((0.14..0.25).contains(&tall.1) && (0.26..0.34).contains(&low.1), "{}: {} {}", plan.name, tall.1, low.1);
+    }
+}
+
+/// It leaves the ground, lands with its forefeet where it was told, without a
+/// jolt anywhere, and goes on.
+#[test]
+fn a_cat_leaps_where_it_means_to() {
+    for plan in [Plan::puma(3), Plan::bobcat(3), Plan::lynx(3), Plan::lion(3), Plan::fox(3)] {
+        let (g, h) = (9.81f32, plan.hip);
+        for (speed, low, part) in [(0.0, 1.0, 0.9), (0.0, 0.0, 0.6), (0.7, 1.0, 0.8), (2.2, 0.0, 0.9)] {
+            let name = format!("{} at {speed}, {low}, {part}", plan.name);
+            let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let go = Intent::go(speed * (g * h).sqrt()).low(low);
+            let dt = 0.004;
+            for _ in 0..2500 {
+                w.step(dt, &go, |_| 0.0);
+            }
+            assert!(!w.leap(w.at + Vec3::Z * 1.3 * w.spring()), "{name}: too far");
+            let to = w.at + Vec3::Z * part * w.spring() + Vec3::X * 0.1 * h;
+            assert!(w.leap(to), "{name}");
+            let (mut last, mut struck, mut aloft): (Option<(Vec<Vec3>, Vec<Vec3>)>, _, _) = (None, false, 0);
+            for i in 0..900 {
+                let was = w.leaping();
+                w.step(dt, &go, |_| 0.0);
+                if let (Some(a), Some(b)) = (was, w.leaping()) {
+                    assert!(b >= a - 0.35, "{name}: {a} {b}");
+                }
+                if w.standing() == [false; 4] && w.leaping().is_some() {
+                    aloft += 1;
+                }
+                if w.strikes() && !struck {
+                    struck = true;
+                    let mid = 0.5 * (w.hooves()[0] + w.hooves()[1]);
+                    assert!(mid.distance(to) < 0.06 * h, "{name}: lands {} beside", mid - to);
+                }
+                let ends: Vec<Vec3> = plan.bones.iter().zip(&w.pose().joints).map(|(b, (turn, at))| *at + *turn * (b.tail - b.head)).collect();
+                let mut now = vec![Vec3::ZERO; ends.len()];
+                if let Some((was, before)) = &last {
+                    let legs = plan.legs.iter().flat_map(|l| [l.upper, l.lower, l.cannon, l.foot]);
+                    for k in legs.chain([bone::LOIN, bone::PELVIS, bone::CHEST, bone::HEAD]) {
+                        now[k] = (ends[k] - was[k]) / dt;
+                        // No more than in the gallop it lands in.
+                        let dv = now[k].distance(before[k]) / (g * h).sqrt();
+                        assert!(i < 3 || dv < 7.0, "{name}: bone {k} jumps by {dv} in step {i}, {:?}", w.leaping());
+                    }
+                }
+                last = Some((ends, now));
+            }
+            assert!(struck && w.leaping().is_none() && aloft > 10, "{name}: {struck} {aloft}");
+        }
+    }
+}
+
+#[test]
+fn no_foot_snaps_as_it_stops() {
+    for plan in [Plan::puma(3), Plan::fox(3), Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::lion(3), Plan::mouse(3)] {
+        for k in 0..40 {
+            let speed = 1.0 + 0.1 * k as f32;
+            let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let mut last = w.hooves();
+            for i in 0..2000 {
+                w.step(0.004, &Intent::go(if i < 1000 + 7 * k { speed } else { 0.0 }), |_| 0.0);
+                let now = w.hooves();
+                for (a, b) in now.iter().zip(&last) {
+                    let fast = a.distance(*b) / 0.004;
+                    assert!(fast < 12.0 * speed, "{} at {speed}: a foot goes {fast} m/s in step {i}", plan.name);
+                }
+                last = now;
+            }
+        }
+    }
+}

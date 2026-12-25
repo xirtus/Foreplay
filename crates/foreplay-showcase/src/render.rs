@@ -655,9 +655,6 @@ pub struct Renderer {
     /// The copy the next [`Self::render_play`] ends with, and the submission it went in.
     play_copy: Option<PlayCopy>,
     play_index: Option<wgpu::SubmissionIndex>,
-    /// Threads that choose what is in view, alive between frames: starting one per core in every
-    /// frame costs more than the work. `FP_CULL_THREADS` sets how many (1 = on the caller's thread).
-    cull_pool: Option<rayon::ThreadPool>,
     /// `FP_NUDGE=1`: an empty submission follows each frame, to see whether a driver starts
     /// the last submission only when another one comes.
     nudge: bool,
@@ -1541,7 +1538,6 @@ impl Renderer {
             readback_early: false,
             play_copy: None,
             play_index: None,
-            cull_pool: cull_pool(),
             nudge: std::env::var("FP_NUDGE").is_ok_and(|v| v != "0"),
             last_gpu_times: None,
             last_tris: [0; 3],
@@ -2546,7 +2542,7 @@ impl Renderer {
             [vis, shadow, near]
         };
         steps::at(Step::Choose);
-        let culled: Vec<[Vec<InstanceRaw>; 3]> = match &this.cull_pool {
+        let culled: Vec<[Vec<InstanceRaw>; 3]> = match crate::workers::pool() {
             Some(pool) => pool.install(|| items.par_iter().map(cull_item).collect()),
             None => items.iter().map(cull_item).collect(),
         };
@@ -3502,17 +3498,4 @@ fn tex_mips(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
         out.push(next);
     }
     out
-}
-
-/// See `Renderer::cull_pool`.
-fn cull_pool() -> Option<rayon::ThreadPool> {
-    let threads = std::env::var("FP_CULL_THREADS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(8))
-        .clamp(1, 16);
-    if threads < 2 {
-        return None;
-    }
-    rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|k| format!("cull-{k}")).build().ok()
 }
