@@ -77,7 +77,7 @@ pub(crate) const SKULL: Skull = Skull {
     (Side(HEAD), [3.8, -17.0, 0.0], [7.6, -37.0, 0.5], 6.4, 10.4, 1.0, 5.0),
     (Side(HEAD), [5.0, -24.0, 7.0], [7.8, -42.0, 7.6], 7.0, 9.4, 1.0, 5.0),
     // The rim of the orbit and the cheekbone under the eye.
-    (Side(HEAD), [6.4, -14.5, 19.6], [9.6, -27.0, 22.0], 2.3, 3.6, 1.0, 4.0),
+    (Side(HEAD), [6.0, -14.5, 19.2], [9.6, -27.0, 21.8], 2.0, 3.6, 1.0, 4.0),
     (Side(HEAD), [6.2, -12.0, 9.0], [11.0, -28.0, 8.6], 3.6, 5.0, 1.0, 4.0),
     // The fur of the cheeks and the throat.
     (Side(HEAD), [8.8, -41.0, 3.2], [8.8, -48.0, 6.0], 9.6, 10.4, 1.0, 6.0),
@@ -88,7 +88,7 @@ pub(crate) const SKULL: Skull = Skull {
 };
 
 /// The middle of the pupil on the skull, for the white ring of the coat.
-pub(crate) const PUPIL: Vec3 = Vec3::new(14.4, 16.4, -19.8);
+pub(crate) const PUPIL: Vec3 = Vec3::new(15.1, 16.4, -19.6);
 
 impl Plan {
     /// An American red squirrel.
@@ -149,7 +149,7 @@ impl Plan {
                     [SKULL.at([0.0, -5.0, 0.8]), SKULL.at([0.0, -8.0, 0.6])],
                     0.24 * MM,
                 ),
-                eye: SKULL.at([9.8, -22.6, 15.9]),
+                eye: SKULL.at([10.6, -22.4, 15.9]),
                 eye_radius: 5.1 * MM,
                 gaze: [0.830, 0.10, 0.55],
                 // At the size it is drawn.

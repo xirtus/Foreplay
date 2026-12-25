@@ -66,7 +66,7 @@ impl Skin {
             let ring = smooth(8.1, 7.1, far + 0.3 * p.w + 1.1 * corner);
             blend(&mut c, WHITE * 1.05, ring * 0.94);
             grizzle = 0.85 * (1.0 - ring);
-            hair -= (hair - 0.9) * smooth(11.5, 7.0, far) * 0.85;
+            hair -= (hair - 0.8) * smooth(12.5, 7.5, far) * 0.95;
             // Buff sides of the nose, white lips and chin.
             let buff = smooth(-10.0, -3.5, m.z) * smooth(12.5, 8.5, m.y) * smooth(0.8, 2.2, out);
             blend(&mut c, vec3(0.560, 0.410, 0.245), buff * 0.85);
