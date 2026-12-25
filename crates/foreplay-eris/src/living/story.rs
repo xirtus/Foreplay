@@ -582,13 +582,14 @@ impl What {
             // What went well.
             Hired | FoundHome | Reopened | BoughtCar | Released | Recovered | Fish | MetAtWater
             | FellInLove | FoundFaith | Founded | Joined | KeptFind | TookPet | Gathered
-            | ShotGame | RaiseWon | Feast | SworeOff | CameOff | WonBig | Partied | Adopted
+            | ShotGame | RaiseWon | Feast | SworeOff | CameOff | Partied | Adopted
             | BoughtHouse | BoughtToLet | Finished | TookStudio | Graduated | Confided => {
                 [GLAD, NONE, NONE]
             }
             Friends | MadePeace | MadeUp | Dating | FirstKiss | MovedIn | KeptWord | CameAlong
             | Married | ChildBorn | Expecting | PaidBack | Gave | Lent | RentCovered | TookIn
             | Helped | Alms | WalkedHome | Apologised | Comforted | Flirted => [GLAD, GLAD, NONE],
+            WonBig => [DELIGHT, NONE, NONE],
             GaveBack => [GLAD, DELIGHT, NONE],
             // One wins, the other does not.
             Elected => [DELIGHT, SAD, NONE],
