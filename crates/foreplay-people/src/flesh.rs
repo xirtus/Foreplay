@@ -24,7 +24,8 @@
 //!     let mats = hero.bone_matrices(&Motion::Run.pose(&hero.anatomy, t)).unwrap();
 //!     let place = Affine3A::from_translation([0.0, 0.0, 3.0 * t].into());
 //!     let mut skin = hero.skin(&mats);
-//!     for (p, d) in skin.iter_mut().zip(flesh.step(&mats, &skin.clone(), &place, &FleshDrive::default(), dt)) {
+//!     let moved = flesh.step(&mats, &skin, &place, &FleshDrive::default(), dt);
+//!     for (p, d) in skin.iter_mut().zip(moved) {
 //!         *p = (bevy_math::Vec3::from(*p) + *d).to_array(); // then draw it
 //!     }
 //! }
