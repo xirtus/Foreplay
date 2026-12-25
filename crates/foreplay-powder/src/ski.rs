@@ -494,7 +494,7 @@ impl Skier {
             let f = self.feet();
             let part = 1.0 / (1.0 + 2.0 * self.edge.abs());
             for s in [1.0f32, -1.0] {
-                let gap = 0.16 * size * s;
+                let gap = 0.12 * size * s;
                 let p = Plank {
                     x: f.x + cos * gap,
                     z: f.z - sin * gap,
@@ -506,14 +506,18 @@ impl Skier {
                 // Scraped off sideways, and thrown out of a fast curve in soft snow.
                 let far = self.skid * dt;
                 let soft = (1.0 - packed / 700.0).max(0.05);
+                // Of the snow they go through, this much flies: a quarter of it on a straight run, most of it
+                // in a fast turn. By eye from film. Even that takes less than a fifth of what the hill gives them.
+                let flies = ((0.25 + 5.0 * curve.abs().min(0.13)) * (flat / 9.0).min(1.5).powi(2) * soft).min(0.8);
+                let plume = flies * self.sunk * flat * dt / (0.94 * self.skis.length) * fresh.rho / packed;
                 let cut = (0.10 * soft * self.edge.abs().sin() * self.load * far
-                    + 0.12 * self.sunk * flat * dt * curve.abs().min(0.2) * part)
+                    + plume * part)
                     .min(0.05);
                 if cut > 1e-5 {
                     let out = if self.skid > 0.5 {
                         -across.signum()
                     } else {
-                        -wish.turn.signum()
+                        s
                     };
                     let kg = cover.scrape(
                         land,
@@ -523,8 +527,10 @@ impl Skier {
                         0.35 + 0.4 * (1.0 - packed / 700.0).max(0.0),
                     );
                     self.spray.0 += kg;
+                    // It is carried along with them, up, and out of the turn.
+                    let wide = if self.skid > 0.5 { out } else { -(curve / 0.10).clamp(-1.0, 1.0) };
                     self.spray.1 =
-                        left * out * (0.35 * flat) + self.velocity * 0.45 + n * (0.22 * flat);
+                        left * wide * (0.33 * flat) + self.velocity * 0.55 + n * ((0.22 + 0.36 * soft) * flat);
                 }
             }
         }

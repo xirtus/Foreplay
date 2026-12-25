@@ -193,7 +193,7 @@ impl Downhill {
         let back = shin * lean.sin() - (thigh * thigh - up_thigh * up_thigh).sqrt() - 0.03 * size;
         self.back += (back - self.back) * near(25.0);
         // Trunk, head and arms are six tenths of them and lie so far above the hips; the thighs count too.
-        let bow = (-0.80 * self.back / (0.6 * 0.42 * size)).clamp(0.20, 0.98).asin();
+        let bow = (-0.62 * self.back / (0.6 * 0.42 * size)).clamp(0.20, 0.94).asin();
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
         self.bow += (bow.min(1.30) - self.bow) * near(12.0);
 
@@ -243,7 +243,7 @@ impl Downhill {
                 let way = ride.velocity.normalize_or(ahead);
                 let out = Vec3::Y.cross(way).normalize_or(left);
                 let p = foot + ride.velocity * REACH + way * (0.42 * size) + out * (0.38 * side * size);
-                self.plant[k] = Some((0.0, p.with_y(snow(p.x, p.z) - 0.04)));
+                self.plant[k] = Some((0.0, p.with_y(snow(p.x, p.z) - 0.04 - (0.9 * ride.sunk).min(0.4 * size))));
             }
         }
         for k in 0..2 {
@@ -270,7 +270,7 @@ impl Downhill {
         let heading = Quat::from_rotation_y(self.face);
         let (w, tuck, air) = (smooth(self.weight[k]), ride.tuck, self.air);
         // Before them and apart, where they can see both; wider the less there is to stand on.
-        let quiet = Vec3::new(0.13 * s, -0.31, 0.36);
+        let quiet = Vec3::new(0.14 * s, -0.35, 0.33);
         let open = Vec3::new(0.30 * s, -0.20, 0.30);
         let egg = Vec3::new(-0.10 * s, -0.12, 0.44);
         let reach = Vec3::new(0.12 * s, -0.24, 0.45);

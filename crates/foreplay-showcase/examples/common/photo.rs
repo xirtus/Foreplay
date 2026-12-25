@@ -35,8 +35,97 @@ pub struct Camera {
     pub lens: f32,
 }
 
+/// A white cloud, as snow dust or mist: how thick it is in each cell of a box, 1/m. Light goes on in it
+/// from bit to bit, mostly forward.
+#[derive(Clone, Default)]
+pub struct Haze {
+    pub from: Vec3,
+    pub cell: f32,
+    pub n: [usize; 3],
+    pub thick: Vec<f32>,
+    /// The thickest cell; [`Scene::ready`] finds it.
+    pub most: f32,
+}
+
+/// Of the light that meets a bit of ice, how much goes on, and how straight.
+const WHITE: f32 = 0.995;
+const FORWARD: f32 = 0.55;
+
+impl Haze {
+    #[allow(dead_code)] // only some pictures have a cloud
+    pub fn new(from: Vec3, cell: f32, n: [usize; 3]) -> Self {
+        Self { from, cell, n, thick: vec![0.0; n[0] * n[1] * n[2]], most: 0.0 }
+    }
+
+    /// Puts something with a shadow of so many m2 there.
+    #[allow(dead_code)]
+    pub fn put(&mut self, p: Vec3, shadow: f32) {
+        let q = (p - self.from) / self.cell - 0.5;
+        let (f, w) = (q.floor(), q - q.floor());
+        for k in 0..8usize {
+            let o = [k & 1, k >> 1 & 1, k >> 2];
+            let at: [i64; 3] = std::array::from_fn(|a| f[a] as i64 + o[a] as i64);
+            if (0..3).all(|a| at[a] >= 0 && at[a] < self.n[a] as i64) {
+                let share: f32 = (0..3).map(|a| if o[a] == 1 { w[a] } else { 1.0 - w[a] }).product();
+                let i = at[0] as usize + self.n[0] * (at[1] as usize + self.n[1] * at[2] as usize);
+                self.thick[i] += shadow * share / self.cell.powi(3);
+            }
+        }
+    }
+
+    fn at(&self, p: Vec3) -> f32 {
+        let q = (p - self.from) / self.cell;
+        if q.min_element() < 0.0 || (0..3).any(|a| q[a] >= self.n[a] as f32) {
+            return 0.0;
+        }
+        self.thick[q.x as usize + self.n[0] * (q.y as usize + self.n[1] * q.z as usize)]
+    }
+
+    /// Where a ray is inside the box.
+    fn span(&self, o: Vec3, d: Vec3, far: f32) -> Option<(f32, f32)> {
+        let to = self.from + Vec3::from(self.n.map(|n| n as f32)) * self.cell;
+        let inv = d.recip();
+        let (a, b) = ((self.from - o) * inv, (to - o) * inv);
+        let (near, end) = (a.min(b).max_element().max(0.0), a.max(b).min_element().min(far));
+        (near < end).then_some((near, end))
+    }
+
+    /// The first bit in the way of a ray.
+    fn meet(&self, o: Vec3, d: Vec3, far: f32, dice: &mut Dice) -> Option<f32> {
+        if self.most <= 0.0 {
+            return None;
+        }
+        let (mut t, end) = self.span(o, d, far)?;
+        loop {
+            t -= (1.0 - dice.roll()).max(1e-9).ln() / self.most;
+            if t >= end {
+                return None;
+            }
+            if dice.roll() * self.most < self.at(o + d * t) {
+                return Some(t);
+            }
+        }
+    }
+
+    /// Light that gets through.
+    fn open(&self, o: Vec3, d: Vec3, far: f32) -> f32 {
+        let Some((near, end)) = self.span(o, d, far) else { return 1.0 };
+        let step = self.cell;
+        let n = ((end - near) / step).ceil();
+        let sum: f32 = (0..n as usize).map(|i| self.at(o + d * (near + (i as f32 + 0.5) * (end - near) / n))).sum();
+        (-sum * (end - near) / n).exp()
+    }
+}
+
+/// How much light goes on by an angle of this cosine, per steradian.
+fn onward(cos: f32) -> f32 {
+    let g = FORWARD;
+    (1.0 - g * g) / (4.0 * PI * (1.0 + g * g - 2.0 * g * cos).powf(1.5))
+}
+
 #[derive(Clone, Default)]
 pub struct Scene {
+    pub haze: Option<Haze>,
     tris: Vec<Tri>,
     nodes: Vec<Node>,
     pub lamps: Vec<Lamp>,
@@ -120,6 +209,9 @@ impl Scene {
 
     /// Call once, when everything is there.
     pub fn ready(&mut self) {
+        if let Some(h) = &mut self.haze {
+            h.most = h.thick.iter().fold(0.0, |a, b| b.max(a));
+        }
         let mut order: Vec<(Vec3, u32)> = self
             .tris
             .iter()
@@ -254,7 +346,7 @@ impl Scene {
         if self.blocks(o, d, most) {
             return Vec3::ZERO;
         }
-        let mut through = Vec3::ONE;
+        let mut through = Vec3::splat(self.haze.as_ref().map_or(1.0, |f| f.open(o, d, most)));
         if !self.glass && self.still.as_ref().is_none_or(|s| !s.glass) {
             return through;
         }
@@ -314,8 +406,31 @@ impl Scene {
         // Lamps are seen straight and in mirrors; else they are sampled.
         let mut sharp = true;
         let mut round = false;
+        let mut bits = 0;
         for bounce in 0..9 {
-            let hit = self.hit(o, d, 1e6);
+            let mut hit = self.hit(o, d, 1e6);
+            if let Some(haze) = &self.haze {
+                while let Some(t) = haze.meet(o, d, hit.as_ref().map_or(1e6, |h| h.t), dice) {
+                    bits += 1;
+                    if bits > 60 {
+                        return sum;
+                    }
+                    o += d * t;
+                    left *= WHITE;
+                    if let Some((to, light, _)) = self.sun {
+                        sum += left * light * onward(d.dot(to)) * self.open(o, to, 1e6);
+                    }
+                    // On in another direction.
+                    let g = FORWARD;
+                    let k = (1.0 - g * g) / (1.0 - g + 2.0 * g * dice.roll());
+                    let cos = ((1.0 + g * g - k * k) / (2.0 * g)).clamp(-1.0, 1.0);
+                    let (a, b) = frame(d);
+                    let (sin, turn) = ((1.0 - cos * cos).sqrt(), dice.roll() * TAU);
+                    d = (d * cos + a * (sin * turn.cos()) + b * (sin * turn.sin())).normalize();
+                    (sharp, round) = (false, true);
+                    hit = self.hit(o, d, 1e6);
+                }
+            }
             let far = hit.as_ref().map_or(1e6, |h| h.t);
             if sharp {
                 for l in &self.lamps {
