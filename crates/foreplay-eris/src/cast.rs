@@ -26,6 +26,7 @@
 //! ```
 
 use crate::brain::{Brain, Choice, Curve, End, FactId, Is, Mind, Reason, Task, TaskId, Watch};
+use crate::inner::Feels;
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use foreplay_ai::{
     CombatAttackTokenPool, CombatRoleToken, CrowdAgent, CrowdAvoidance, CrowdConfig, EntityId,
@@ -204,6 +205,9 @@ pub struct Character {
     /// What it runs from, when it is not one enemy.
     danger: Option<(Vec3, f64)>,
     hurt_at: f64,
+    /// When it last made out an enemy it did not know of, and last saw one fall.
+    met_at: f64,
+    won_at: f64,
     last_health: f32,
     leg: usize,
     cover: Option<Vec3>,
@@ -254,6 +258,8 @@ impl Character {
             heard: None,
             danger: None,
             hurt_at: f64::MIN,
+            met_at: f64::MIN,
+            won_at: f64::MIN,
             last_health: 1.0,
             leg: 0,
             cover: None,
@@ -408,6 +414,67 @@ impl Cast {
         c.next = now;
     }
 
+    /// What shows on its face: a start when an enemy turns up or a blow lands,
+    /// then anger or fear, by how bold it is, how badly hurt and who it is; relief
+    /// when the enemy falls. For whoever draws it: nothing here decides by it.
+    pub fn feels(&self, who: Who) -> Feels {
+        let c = &self.all[who as usize];
+        if c.health <= 0.0 {
+            return Feels::CALM;
+        }
+        let since = |when: f64| (self.now - when) as f32;
+        // Full for `hold` seconds, then fading.
+        let fades = |when: f64, hold: f32, over: f32| (-(since(when) - hold).max(0.0) / over).exp();
+        let pain = fades(c.hurt_at, 0.6, 2.5);
+        let threat = if c.role == Role::Player {
+            // Nobody thinks for the player: as much as it is hunted.
+            self.all
+                .iter()
+                .filter_map(|o| {
+                    o.foe
+                        .filter(|f| f.who == who && f.seen_now && o.health > 0.0)
+                })
+                .map(|f| f.sure)
+                .fold(0.0, f32::max)
+        } else {
+            let foe = c
+                .foe
+                .map_or(0.0, |f| f.sure * if f.seen_now { 1.0 } else { 0.7 });
+            let danger = c.danger.map_or(0.0, |d| fades(d.1, 4.0, 6.0));
+            foe.max(0.8 * danger)
+        };
+        let armed = matches!(
+            c.role,
+            Role::Player | Role::Fighter | Role::Companion | Role::Hunter
+        );
+        let nerve = if armed {
+            0.55 + 0.45 * c.bold
+        } else {
+            0.25 * c.bold
+        };
+        let weak = 1.0 - c.health;
+        // Whoever runs has stopped being angry.
+        let runs = matches!(c.order.deed, Deed::Flee);
+        let dread = (1.0 - nerve + 0.6 * weak * weak + if runs { 0.4 } else { 0.0 }).min(1.0);
+        let bereft = c.leader.is_some_and(|l| self.all[l as usize].health <= 0.0);
+        Feels {
+            happy: 0.45 * fades(c.won_at, 1.0, 3.0) * c.health * (1.0 - threat),
+            sad: 0.35 * weak * weak + if bereft { 0.5 } else { 0.0 },
+            angry: threat * (1.0 - dread) * (0.85 + 0.15 * pain),
+            afraid: threat * dread,
+            disgusted: 0.0,
+            surprised: (0.9 * fades(c.met_at, 0.25, 0.4)).max(0.6 * fades(c.hurt_at, 0.1, 0.25)),
+        }
+        .and(
+            Feels {
+                angry: 0.5 * nerve,
+                afraid: 0.5 * (1.0 - nerve),
+                ..Feels::CALM
+            },
+            pain,
+        )
+    }
+
     /// What it is doing and what moved it to, in a few words: the task, then
     /// the facts that weighed most.
     pub fn thought(&self, who: Who) -> String {
@@ -477,6 +544,10 @@ impl Cast {
         for i in 0..self.all.len() {
             let c = &mut self.all[i];
             if c.role == Role::Player {
+                if c.health < c.last_health - 0.001 {
+                    c.hurt_at = self.now;
+                }
+                c.last_health = c.health;
                 continue;
             }
             if c.health <= 0.0 {
@@ -665,11 +736,20 @@ impl Cast {
         let gone = |f: &Foe| {
             f.sure <= 0.0 || self.all[f.who as usize].health <= 0.0 && f.at.distance(c.at) < 30.0
         };
+        let sure = |f: Option<Foe>| f.is_some_and(|f| f.sure >= 0.6);
+        let met = !sure(c.foe) && sure(foe);
+        let won = sure(c.foe) && foe.is_some_and(|f| f.sure > 0.0 && gone(&f));
         foe = foe.filter(|f| !gone(f));
         heard = heard.filter(|h| now - h.1 < 20.0);
         danger = danger.filter(|d| now - d.1 < 25.0);
         let c = &mut self.all[me as usize];
         (c.foe, c.heard, c.danger, c.thought) = (foe, heard, danger, now);
+        if met {
+            c.met_at = now;
+        }
+        if won {
+            c.won_at = now;
+        }
     }
 
     fn think(&mut self, me: Who, ground: &impl Ground) {

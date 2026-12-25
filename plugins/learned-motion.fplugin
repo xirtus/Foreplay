@@ -31,6 +31,7 @@
     "own::database",
     "speech::Talk",
     "feeling::Mood",
+    "feeling::Heart",
     "foreplay_people::Mover"
   ],
   "used_by": [],

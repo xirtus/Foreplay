@@ -13,6 +13,7 @@
 //! than two days behind. Whoever comes near finds them up to date, with
 //! everything that happened in between, for nothing is made up afterwards.
 
+use crate::inner::Feels;
 use crate::living::land::{Land, quarter_name};
 use crate::living::life::*;
 use crate::living::love::Kid;
@@ -287,6 +288,8 @@ pub struct Seen {
     /// The doors it came out of and will go in at.
     pub from: Vec2,
     pub to: Vec2,
+    /// What shows on their face: see [`World::feels`].
+    pub feels: Feels,
 }
 
 /// Where the quarters stand.
@@ -529,6 +532,7 @@ impl City {
                     way,
                     from: b.trip.as_ref().map_or(at, |t| t.from),
                     to: b.trip.as_ref().map_or(at, |t| t.to),
+                    feels: w.feels(id),
                 });
             }
         }
