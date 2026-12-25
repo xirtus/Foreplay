@@ -3274,7 +3274,7 @@
     "id": "rushes",
     "name": "Rushes (motion from video)",
     "category": "character",
-    "summary": "Turns a video of an animal into its measured motion. Click a few points in a few pictures; it follows them through the film (our own Rust version of the BootsTAPIR point tracker), works out a bird's wing joints in 3D from both wings at once or a swimmer's wave along its body, finds the beat and how much it varies, and gives every number its error. A report shows the film with the lines on it, what was measured, what was taken for granted and what is not known. Writes a Film for Instinct's animal::air.",
+    "summary": "Turns a video of an animal into its measured motion. Click a few points in a few pictures; it follows them through the film (our own Rust version of the BootsTAPIR point tracker), works out a bird's wing joints in 3D from both wings at once or a swimmer's wave along its body (also when it turns and comes closer), finds the beat and how much it varies, and gives every number its error. A report shows the film with the lines on it, what was measured, what was taken for granted and what is not known. Writes a Film for Instinct's animal::air, or the Marks of a midline for animal::water.",
     "status": "experimental",
     "crate": "foreplay-rushes",
     "paths": [

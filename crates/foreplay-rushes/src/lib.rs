@@ -10,6 +10,7 @@ pub mod film;
 pub mod fit;
 pub mod marks;
 pub mod measure;
+pub mod plane;
 pub mod report;
 pub mod swimmer;
 pub mod tapir;
@@ -72,6 +73,7 @@ pub fn run(
         .ok()
         .and_then(|b| serde_json::from_slice::<(marks::Marks, track::Tracks)>(&b).ok())
         && (&m.marks, m.from, m.to, m.kind) == (&marks.marks, marks.from, marks.to, marks.kind)
+        && tracks.len() == marks.kind.spots().len()
     {
         return measure::measure(film, marks, tracks);
     }

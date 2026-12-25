@@ -25,6 +25,7 @@ others. The originals are not touched by it.
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
+| Octopus (its body is on the way) | `animal::arms` |
 | Sardines, as a school | `animal::flock` says where, `animal::water` how |
 | Otter, jellyfish, crabs | their own code in Fauna |
 | Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, cattle and buffaloes, pigs | `animal::land`, a way for each kind |
@@ -75,16 +76,18 @@ beats more slowly (`Swimmer::size`).
 
 ### A dolphin at its ease
 
-Traced from a film of a bottlenose that swam past a reef (`Way::loose`):
+Measured with Rushes in a film of a bottlenose that swam past a reef, two kicks,
+with how far it was turned away from the camera taken out (`Way::loose`). An
+earlier tracing by hand had not done that, and moved the trunk twice as far:
 
 | | Filmed | Here |
 | --- | --- | --- |
-| One kick | 1.76 s | 1.75 s |
-| Chest, up and down | 15° and 14° | 15° and 13° |
-| Body bends, to its belly and to its back | 52° and 27° | 48° and 29° |
-| Tail off the line of the chest, down and up | 0.29 and 0.25 lengths | 0.31 and 0.19 |
-| Tail hangs slack right after the kick | 0.17 lengths | 0.14 |
-| Trunk rises and sinks | about 0.05 lengths | 0.05 |
+| One kick | 1.65 s | 1.7 s |
+| Chest, up and down | 10° and 12° | 11° and 9° |
+| Body bends, to its belly and to its back | 42° and 25° | 40° and 19° |
+| Tail off the line of the chest, down and up | 0.32 and 0.18 lengths | 0.26 and 0.12 |
+| Tail hangs slack right after the kick (by hand) | 0.17 lengths | 0.16 |
+| Trunk rises and sinks, from top to bottom | 0.06 lengths | 0.06 |
 | Glide after it | about 3.5 s | two thirds of the time |
 
 The whole body goes along with the kick: the chest dips as the tail comes up,
@@ -274,6 +277,52 @@ The surf game's sardines swim by it (`School::drives` in `dive/life.rs`).
 Sources: Ballerini and others 2008 (two papers), Cavagna and others 2010,
 Attanasi and others 2014 (starlings), Katz and others 2011 (shiners), Gerlotto
 and others 2006 (anchovies), Portugal and others 2014 (ibis).
+
+## Lying down and getting up (`animal::rest`)
+
+`Walker::rest(true)` lays a four-legged animal down, `rest(false)` gets it up.
+Each kind has a `Lies`: how far its front and hind end are down at which second.
+Fauna picks it in `ways.rs`. A bigger one takes longer, by the root of its size,
+and one that is afraid or wants to run is up about three times as fast.
+
+| Kind | Down | Up | From |
+| --- | --- | --- | --- |
+| Cattle | knees, then hind end, 5.6 s | hind end first, 8.3 s with 4 s on the knees | measured on dairy cows in stalls |
+| Pig | knees, shoulder, hind end, 18.7 s | sits, then stands, 9.8 s | measured on sows |
+| Dogs, cats, bears | both ends, 1.3 s | front end first, 1.14 s | time from greyhounds, order from Nickel |
+| Horse, zebra | knees first, 3.4 s | legs out ahead, sits, throws its head, 3.0 s | order described, seconds guessed |
+| Deer, elk, camel | as cattle | as cattle, without the wait | order known, seconds guessed |
+| Hippopotamus | as a pig | as a pig | guessed |
+
+Sources and all guesses are at the top of `rest.rs`. Look at it with
+`fauna_stills OUT.png horse rise 8`.
+
+## Soft arms (`animal::arms`)
+
+`Octopus` has eight arms (or as many as it is built with) that point anywhere at
+every place along them, and grow longer and thinner. Ask it for a place: it
+crawls there, swims when the place is up in the water, and jets when it must
+hurry. `reach(k, place)` sends one arm out to hold on to something. `arm(k)`
+gives turn, start and thickness of each joint; -Y is where the suckers are.
+
+| Measured | There | Here |
+| --- | --- | --- |
+| Crawls | 0.62 body lengths a second | within 15 % |
+| Arms on the ground | 3, give or take 1, no rhythm | 2 to 4 on average |
+| Front pair on the ground | less than the others | less than 0.8 of the others |
+| A reach of 30 cm, the bend at its fastest | 5 to 50 cm/s, late in the reach | 50 cm/s, at 0.7 of the time |
+| The arm grows in a reach | 0.57, give or take 0.41 | as far as it must, up to 0.98 |
+| Swims, jets | 1.27, 1.73 body lengths a second | within 15 % |
+| A stroke, and how long the arms close | 1.32 s, 0.44 s | the same |
+| Squid tentacles | out in 20 to 40 ms at about 2 m/s | 30 ms, `strike` |
+
+Where the foot is along an arm, how the loose end curls, and that a bigger one
+is slower by the root of its size are guesses. No body uses it yet: the octopus
+is being built.
+
+Sources: Levy and others 2015, Katija and others 2025, Huffard 2006 (crawling,
+swimming, jetting), Gutfreund and others 1996 and 1998, Hanassy and others 2015
+(reaching), Kazakidi and others 2015 (swimming), Kier and Van Leeuwen 1997 (squid).
 
 ## Two feet (`animal::steps`)
 
