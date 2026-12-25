@@ -1,10 +1,10 @@
 //! Where people play in the meadow beside the skate park: a mown soccer pitch
-//! and an ice rink ([`crate::rink`] is its model).
+//! an ice rink and an asphalt court for roller hockey ([`crate::rink`] is the model of both).
 //!
 //! The ground is graded, not levelled: the pitch lies on the plane that fits
 //! the meadow best, with the small bumps every lawn has, and runs out into the
 //! land around it. The game itself ([`crate::play::pitch`]) is played on that
-//! plane. The rink stands level on a pad of its own.
+//! plane. The rinks stand level on pads of their own.
 
 use crate::layout::{Grid, Layout};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
@@ -19,6 +19,9 @@ pub const HALF: Vec2 = Vec2::new(6.5, 10.5);
 /// The same of the rink, with the radius of its corners.
 const RINK_AT: Vec2 = Vec2::new(-218.0, 112.0);
 const RINK_YAW: f32 = 2.094;
+/// Where the court on asphalt is; it is as large as the rink.
+const COURT_AT: Vec2 = Vec2::new(-168.0, 136.0);
+const COURT_YAW: f32 = 1.047;
 pub const RINK: Vec2 = Vec2::new(7.0, 12.0);
 pub const CORNER: f32 = 3.5;
 /// The ice lies this far over the grass round it (m).
@@ -37,6 +40,15 @@ pub struct Field {
     pub half: Vec2,
     /// How round its corners are.
     pub corner: f32,
+    pub floor: Floor,
+}
+
+/// What one plays on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Floor {
+    Grass,
+    Ice,
+    Asphalt,
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -63,7 +75,7 @@ impl Field {
         }
         let slope = rise / spread;
         let up = Vec3::new(-slope.x, 1.0, -slope.y).normalize();
-        Self { at: Vec3::new(at.x, sum / n, at.y), turn: q * Quat::from_rotation_arc(Vec3::Y, up), half, corner: 0.0 }
+        Self { at: Vec3::new(at.x, sum / n, at.y), turn: q * Quat::from_rotation_arc(Vec3::Y, up), half, corner: 0.0, floor: Floor::Grass }
     }
 
     /// From the field to the world.
@@ -126,17 +138,31 @@ impl Layout {
     #[must_use]
     pub fn mown(&self, p: Vec2) -> f32 {
         let pitch = self.pitch.as_ref().map_or(0.0, |f| f.mown(p));
-        let rink = self.rink.as_ref().map_or(0.0, |f| f.mown(p) * smooth(0.0, 0.3, f.past(p)));
+        let rink = self.rinks().map(|f| f.mown(p) * smooth(0.0, 0.3, f.past(p))).fold(0.0, f32::max);
         pitch.max(rink)
+    }
+
+    /// The rink of ice and the one of asphalt.
+    pub fn rinks(&self) -> impl Iterator<Item = &Field> {
+        self.rink.iter().chain(&self.court)
     }
 
     /// Levels a place for the rink.
     pub(crate) fn build_rink(&mut self) {
-        let mut f = Field::fit(&self.height, RINK_AT, RINK_YAW, RINK);
-        (f.turn, f.corner) = (Quat::from_rotation_y(RINK_YAW), CORNER);
+        self.rink = Some(self.level(RINK_AT, RINK_YAW, Floor::Ice));
+    }
+
+    /// The same for the court.
+    pub(crate) fn build_court(&mut self) {
+        self.court = Some(self.level(COURT_AT, COURT_YAW, Floor::Asphalt));
+    }
+
+    fn level(&mut self, at: Vec2, yaw: f32, floor: Floor) -> Field {
+        let mut f = Field::fit(&self.height, at, yaw, RINK);
+        (f.turn, f.corner, f.floor) = (Quat::from_rotation_y(yaw), CORNER, floor);
         f.at.y += OVER + 0.04;
         let reach = Vec2::splat(RINK.length() + MOWN + RUNS_OUT + 2.0);
-        let (lo, hi) = (RINK_AT - reach, RINK_AT + reach);
+        let (lo, hi) = (at - reach, at + reach);
         self.edit(lo, hi, |old, p| {
             let t = smooth(MOWN + 0.6, MOWN + RUNS_OUT + 1.0, f.past(p));
             (f.at.y - OVER) * (1.0 - t) + old * t
@@ -147,7 +173,7 @@ impl Layout {
             mask[3] *= 1.0 - m;
             mask[2] *= 1.0 - m;
         });
-        self.rink = Some(f);
+        f
     }
 
     /// Grades and mows the pitch.
@@ -203,31 +229,33 @@ mod tests {
         }
         println!("worst {worst:?}");
         assert!(worst.0.abs() < 0.05);
-        // The ice is level, over the ground, and the boards have one gate.
-        let r = lay.rink.expect("a rink");
-        for x in -13..=13 {
-            for z in -23..=23 {
-                let l = Vec3::new(x as f32 * 0.5, 0.0, z as f32 * 0.5);
-                let w = r.at + r.turn * l;
-                let goal = r.hockey_goals().iter().any(|g| g.local(l).z < 0.3 && g.local(l).z > -1.5);
-                if r.past(Vec2::new(w.x, w.z)) < -0.4 {
-                    assert!((world.ground_below(w + Vec3::Y * 0.5) - r.at.y).abs() < 0.01 && lay.h(w.x, w.z) < r.at.y - 0.05, "{l}");
-                    assert!(goal || !world.blocked(w, 0.2), "something stands on the ice at {l}");
+        // Both rinks are level, over the ground, and their boards have one gate.
+        assert_eq!(lay.rinks().count(), 2);
+        for r in lay.rinks() {
+            for x in -13..=13 {
+                for z in -23..=23 {
+                    let l = Vec3::new(x as f32 * 0.5, 0.0, z as f32 * 0.5);
+                    let w = r.at + r.turn * l;
+                    let goal = r.hockey_goals().iter().any(|g| g.local(l).z < 0.3 && g.local(l).z > -1.5);
+                    if r.past(Vec2::new(w.x, w.z)) < -0.4 {
+                        assert!((world.ground_below(w + Vec3::Y * 0.5) - r.at.y).abs() < 0.01 && lay.h(w.x, w.z) < r.at.y - 0.05, "{l}");
+                        assert!(goal || !world.blocked(w, 0.2), "something stands on the ice at {l}");
+                    }
                 }
             }
+            let open = (0..400).filter(|i| {
+                let p = crate::rink::round(*i as f32 / 400.0, 0.04).0;
+                let w = r.at + r.turn * Vec3::new(p.x, 0.0, p.y);
+                !world.blocked(w, 0.3)
+            });
+            let open: Vec<_> = open.collect();
+            assert!((3..14).contains(&open.len()), "open at {open:?}");
         }
-        let open = (0..400).filter(|i| {
-            let p = crate::rink::round(*i as f32 / 400.0, 0.04).0;
-            let w = r.at + r.turn * Vec3::new(p.x, 0.0, p.y);
-            !world.blocked(w, 0.3)
-        });
-        let open: Vec<_> = open.collect();
-        assert!((3..14).contains(&open.len()), "open at {open:?}");
         // They stay off the skate park.
         let park = lay.skatepark.as_ref().unwrap();
         for i in 0..64 {
             let d = Vec2::from_angle(i as f32 * 0.0982) * (HALF.length() + MOWN + RUNS_OUT);
-            assert!(park.lip(f.at.x + d.x, f.at.z + d.y).is_none() && park.lip(r.at.x + d.x, r.at.z + d.y).is_none());
+            assert!(lay.rinks().chain([&f]).all(|r| park.lip(r.at.x + d.x, r.at.z + d.y).is_none()));
         }
     }
 }

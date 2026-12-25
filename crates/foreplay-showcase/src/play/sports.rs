@@ -7,7 +7,7 @@ use super::things::{Build, Stuff, noise, rough};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_motion::ball::{Goal, Make};
 use foreplay_motion::hockey::Stick;
-use foreplay_motion::ice::BLADE;
+use foreplay_motion::ice::{BLADE, Runners};
 use std::f32::consts::{PI, TAU};
 
 const fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -257,6 +257,125 @@ pub fn runner(s: &mut impl Build, size: f32) {
     }
 }
 
+/// A thing turned on a lathe round X, through the middle `at`: `line` is its
+/// outline as (along X, out from the axle), with a colour.
+fn turned(s: &mut impl Build, at: Vec3, cols: usize, line: &[(f32, f32, Vec3)], stuff: Stuff) {
+    let all: Vec<_> = line
+        .iter()
+        .flat_map(|(x, r, c)| {
+            (0..cols).map(move |k| {
+                let a = k as f32 / cols as f32 * TAU;
+                let p = v(*x, r * a.cos(), r * a.sin());
+                // Street dust, in the grain of rolling.
+                (at + p, *c * (0.86 + 0.22 * noise(p * v(500.0, 60.0, 60.0))))
+            })
+        })
+        .collect();
+    s.painted(line.len(), cols, true, &all, stuff);
+}
+
+/// A box with soft edges from `lo` to `hi`, narrower by `slim` at the bottom.
+fn block(s: &mut impl Build, lo: Vec3, hi: Vec3, slim: Vec2, c: Vec3, stuff: Stuff) {
+    let (rows, cols) = (16, 40);
+    let (mid, half) = (0.5 * (lo + hi), 0.5 * (hi - lo));
+    let all: Vec<_> = (0..rows * cols)
+        .map(|i| {
+            let (u, a) = ((i / cols) as f32 / (rows - 1) as f32, (i % cols) as f32 / cols as f32 * TAU);
+            let n = |c: f32| c.signum() * c.abs().powf(0.24);
+            let up = -(u * PI).cos();
+            let shut = (1.0 - up.powi(8)).max(0.0).powf(0.2) * if i / cols == 0 || i / cols == rows - 1 { 0.0 } else { 1.0 };
+            let less = Vec2::ONE - slim * (0.5 - 0.5 * up);
+            let p = mid + v(half.x * n(a.cos()) * shut * less.x, half.y * n(up), half.z * n(a.sin()) * shut * less.y);
+            (p, c * (0.88 + 0.18 * noise(p * v(60.0, 260.0, 60.0))))
+        })
+        .collect();
+    s.painted(rows, cols, true, &all, stuff);
+}
+
+/// One wheel of urethane round a hub, `r` high and `wide`, on bearings.
+fn wheel(s: &mut impl Build, at: Vec3, r: f32, wide: f32, round: f32, c: Vec3) {
+    let w = 0.5 * wide;
+    let hub = r * 0.56;
+    let mut line = vec![(-0.80 * w, hub, c * 0.8)];
+    // The tread: round for a row of wheels, flat for two and two.
+    line.extend((0..=22).map(|i| {
+        let a = (i as f32 / 22.0 - 0.5) * PI;
+        let (x, y) = (a.sin(), a.cos());
+        let x = x.signum() * x.abs().powf(1.0 - 0.3 * (1.0 - round));
+        let worn = 1.0 - 0.35 * y.powi(6);
+        (w * x, r - (r - hub) * 0.55 * round * (1.0 - y) - 0.10 * r * (1.0 - round) * x.abs().powi(8), c * worn)
+    }));
+    line.push((0.80 * w, hub, c * 0.8));
+    turned(s, at, 72, &line, solid(0.34, 0.7));
+    let grey = v(0.52, 0.52, 0.50);
+    let steel = v(0.50, 0.51, 0.53);
+    turned(s, at, 48, &[(-0.76 * w, 0.0, grey), (-0.76 * w, 0.33 * r, grey * 0.5), (-0.80 * w, 0.36 * r, grey), (-0.66 * w, 0.48 * r, grey * 0.8), (-0.82 * w, hub * 1.01, grey), (0.82 * w, hub * 1.01, grey), (0.66 * w, 0.48 * r, grey * 0.8), (0.80 * w, 0.36 * r, grey), (0.76 * w, 0.33 * r, grey * 0.5), (0.76 * w, 0.0, grey)], solid(0.4, 0.6));
+    let nut = 0.0042;
+    turned(s, at, 6, &[(-w - 0.004, 0.0, steel), (-w - 0.004, nut, steel), (w + 0.004, nut, steel), (w + 0.004, 0.0, steel)], Stuff::Metal { rough: 0.30 });
+}
+
+/// What is under the boot, whatever it is: see [`runner`]. `c` is the colour
+/// of the wheels.
+pub fn under(s: &mut impl Build, size: f32, on: Runners, c: Vec3) {
+    let sole = on.stand() - 0.006;
+    let (alloy, dark) = (v(0.42, 0.43, 0.45), v(0.035, 0.036, 0.040));
+    match on {
+        Runners::Blades => runner(s, size),
+        Runners::Inline => {
+            // Four in a row, 74 mm high.
+            let r = 0.037;
+            let at = [-1.5f32, -0.5, 0.5, 1.5].map(|k| v(0.0, r, 0.040 * size + 0.079 * k));
+            for w in at {
+                wheel(s, w, r, 0.024, 1.0, c);
+            }
+            let (back, front) = (at[0].z - 0.010, at[3].z + 0.010);
+            for side in [1.0f32, -1.0] {
+                // A cheek of the frame: deep between the wheels, cut out over them.
+                let (rows, cols) = (56, 14);
+                let all: Vec<_> = (0..rows * cols)
+                    .map(|i| {
+                        let (u, a) = ((i / cols) as f32 / (rows - 1) as f32, (i % cols) as f32 / cols as f32 * TAU);
+                        let z = mix(back, front, u);
+                        let axle = at.iter().map(|w| (z - w.z).abs()).fold(1.0, f32::min);
+                        let low = r - 0.008 + 0.014 * soft(0.012, 0.036, axle);
+                        let ends = ((u - 0.5).abs() * 2.0).powi(6);
+                        let high = mix(sole - 0.010, r + 0.010, ends);
+                        let shut = if i / cols == 0 || i / cols == rows - 1 { 0.0 } else { 1.0 };
+                        let n = |c: f32| c.signum() * c.abs().powf(0.5);
+                        let y = mix(low, high, 0.5 + 0.5 * n(a.sin()) * shut);
+                        // It leans out up to the sole.
+                        let x = side * (0.0165 + 0.010 * soft(r + 0.012, sole, y)) + 0.0014 * n(a.cos()) * shut;
+                        (v(x, y, z), alloy * (0.82 + 0.25 * noise(v(x, y, z) * v(30.0, 500.0, 30.0))))
+                    })
+                    .collect();
+                s.painted(rows, cols, true, &all, Stuff::Metal { rough: 0.34 });
+            }
+            for (z, long) in [(-0.045, 0.034), (0.112, 0.040)] {
+                block(s, v(-0.030 * size, sole - 0.014, (z - long) * size), v(0.030 * size, sole, (z + long) * size), Vec2::new(0.1, 0.1), alloy * 0.9, Stuff::Metal { rough: 0.38 });
+            }
+        }
+        Runners::Quads => {
+            // Two and two, 62 mm high, on trucks that steer as they lean.
+            let r = 0.031;
+            let plate = sole - 0.011;
+            block(s, v(-0.021, plate, -0.082 * size), v(0.021, sole, 0.150 * size), Vec2::ZERO, dark, solid(0.45, 0.6));
+            for z in [-0.045f32, 0.115].map(|z| z * size) {
+                for side in [1.0, -1.0] {
+                    wheel(s, v(0.044 * side, r, z), r, 0.032, 0.0, c);
+                }
+                turned(s, v(0.0, r, z), 20, &[(-0.030, 0.0, alloy), (-0.030, 0.0075, alloy), (-0.012, 0.0105, alloy), (0.012, 0.0105, alloy), (0.030, 0.0075, alloy), (0.030, 0.0, alloy)], Stuff::Metal { rough: 0.36 });
+                block(s, v(-0.011, r, z - 0.013), v(0.011, plate + 0.002, z + 0.013), Vec2::new(-0.4, -0.3), alloy, Stuff::Metal { rough: 0.36 });
+                // The cushion of the truck.
+                block(s, v(-0.012, 0.5 * (r + plate) - 0.006, z - 0.016), v(0.012, 0.5 * (r + plate) + 0.006, z + 0.016), Vec2::ZERO, c, solid(0.4, 0.5));
+            }
+            // The stopper under the toes, on a slant.
+            let first = v(0.0, plate - 0.016, 0.158 * size);
+            block(s, first - v(0.019, 0.014, 0.014), first + v(0.019, 0.016, 0.014), Vec2::new(-0.25, -0.25), c, solid(0.6, 0.3));
+            block(s, v(-0.008, plate - 0.004, 0.130 * size), v(0.008, sole - 0.002, 0.166 * size), Vec2::ZERO, dark, solid(0.45, 0.5));
+        }
+    }
+}
+
 /// A cord along points, thin enough to need few sides.
 fn cord(s: &mut impl Build, way: &[Vec3], r: f32, c: Vec3, stuff: Stuff) {
     let n = way.len();
@@ -429,6 +548,10 @@ mod tests {
         assert!((hi.y - lo.y - 2.0 * Make::PUCK_HIGH).abs() < 1e-4 && (hi.x - Make::PUCK.radius).abs() < 1e-3);
         let (_, lo, hi) = made(|m| runner(m, 1.0));
         assert!(lo.y.abs() < 0.002 && hi.y < BLADE && hi.y > BLADE - 0.012);
+        for on in [Runners::Inline, Runners::Quads] {
+            let (_, lo, hi) = made(|m| under(m, 1.0, on, Vec3::ONE));
+            assert!(lo.y.abs() < 0.001 && (hi.y - on.stand() + 0.006).abs() < 0.002, "{on:?}: {lo} {hi}");
+        }
         let (_, _, hi) = made(|m| stick(m, 1.0, 1));
         assert!((hi.y - Stick::long(1.0)).abs() < 0.01);
         let g = Goal::hockey(Vec3::ZERO, 0.0);
