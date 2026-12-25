@@ -221,6 +221,51 @@ pub struct Clay {
     pub body: Body,
 }
 
+/// Moves the corners of a sheet onto the borders of its pattern, so that these
+/// do not run in steps from corner to corner. `at` holds the places of the
+/// corners on the hide, `across` + 1 to a row; its edges stay where they are.
+/// Gives the colour of each corner: on a border, that between its two sides.
+pub(crate) fn settle(across: usize, at: &mut [Vec2], colour: impl Fn(Vec2) -> Vec3) -> Vec<Vec3> {
+    let light = |q: Vec2| colour(q).element_sum().max(0.0).sqrt();
+    let old = at.to_vec();
+    let hue: Vec<Vec3> = old.iter().map(|q| colour(*q)).collect();
+    let mut all = hue.clone();
+    let tone: Vec<f32> = hue
+        .iter()
+        .map(|c| c.element_sum().max(0.0).sqrt())
+        .collect();
+    let row = across + 1;
+    for k in row..old.len().saturating_sub(row) {
+        if k % row == 0 || k % row == across {
+            continue;
+        }
+        let mut best = (0.5, k);
+        for n in [k - 1, k + 1, k - row, k + row] {
+            if (tone[n] - tone[k]).abs() < 0.25 {
+                continue;
+            }
+            let half = 0.5 * (tone[n] + tone[k]);
+            let (mut low, mut high) = (0.0, 1.0);
+            for _ in 0..6 {
+                let t = 0.5 * (low + high);
+                if (light(old[k].lerp(old[n], t)) < half) == (tone[k] < half) {
+                    low = t;
+                } else {
+                    high = t;
+                }
+            }
+            if high < best.0 {
+                best = (high, n);
+            }
+        }
+        if best.1 != k {
+            at[k] = old[k].lerp(old[best.1], best.0);
+            all[k] = 0.5 * (hue[k] + hue[best.1]);
+        }
+    }
+    all
+}
+
 impl Clay {
     /// An eye on one bone. `gaze` is as long as the ball `at` is thick, `nose`
     /// is roughly where the nose is, and `open` is how much of the ball is
@@ -296,9 +341,14 @@ impl Clay {
         for j in 0..rows {
             for i in 0..across {
                 let [a, b, c, d] = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
-                self.body
-                    .indices
-                    .extend([a, b, c, b, d, c].map(|k| first + k as u32));
+                // Cut along a border of the pattern, not across it.
+                let step = |p: usize, q: usize| grid[p].1.distance_squared(grid[q].1);
+                let faces = if step(a, d) + 0.01 < step(b, c) {
+                    [a, b, d, a, d, c]
+                } else {
+                    [a, b, c, b, d, c]
+                };
+                self.body.indices.extend(faces.map(|k| first + k as u32));
             }
         }
     }

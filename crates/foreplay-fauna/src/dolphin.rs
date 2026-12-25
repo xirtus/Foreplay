@@ -10,7 +10,7 @@ use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held};
 use crate::whale::{Line, curve};
-use crate::wing::{Clay, Held};
+use crate::wing::{Clay, Held, settle};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
@@ -1228,17 +1228,21 @@ impl Plan {
     #[must_use]
     pub fn grow(&self) -> Body {
         let mut c = Clay::default();
-        let (across, rows) = (110usize, 330usize);
+        let (across, rows) = (120usize, 360usize);
         for side in [1.0f32, -1.0] {
-            let spot = |k: usize| {
-                let (i, j) = (k % (across + 1), k / (across + 1));
-                ((j as f32 / rows as f32).powf(1.6), i as f32 / across as f32)
-            };
+            let mut spots: Vec<Vec2> = (0..(across + 1) * (rows + 1))
+                .map(|k| {
+                    let (i, j) = (k % (across + 1), k / (across + 1));
+                    vec2((j as f32 / rows as f32).powf(1.6), i as f32 / across as f32)
+                })
+                .collect();
+            let hues = settle(across, &mut spots, |q| self.flank(q.x, q.y, side).1);
+            let spot = |k: usize| (spots[k].x, spots[k].y);
             let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
                 .map(|k| {
                     let (x, a) = spot(k);
-                    let (p, colour) = self.flank(x, a, side);
-                    (self.set(p), colour)
+                    let p = self.flank(x, a, side).0;
+                    (self.set(p), hues[k])
                 })
                 .collect();
             let out = |k: usize| {
@@ -1322,7 +1326,8 @@ impl Plan {
                 clear: 0.74,
                 open: vec2(0.92, 0.70),
                 oval: false,
-                reach: 1.00,
+                // Short of the white patch over an orca's eye.
+                reach: if self.coat == Coat::Orca { 0.62 } else { 1.00 },
                 dark: 0.30,
                 edge: Vec3::splat(0.012),
             }
