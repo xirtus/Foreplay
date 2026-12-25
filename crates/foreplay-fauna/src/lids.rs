@@ -519,7 +519,7 @@ impl Plan {
                 let k = if self.name == "male grey wolf" { 0.46 } else { 0.55 };
                 let own = self.name == "male grey wolf";
                 let nose = if own {
-                    point(vec2(0.62, -0.42), vec2(1.56, -1.46), 0.42)
+                    point(vec2(0.44, -0.42), vec2(1.26, -1.36), 0.43)
                 } else {
                     point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
                 };
@@ -534,28 +534,47 @@ impl Plan {
                 0.34,
             ))
         };
-        // Over his eye a brown fold runs from the inner corner to the outer
-        // one, with tan between it and the lid.
+        // His upper lid goes on past the outer corner in a dark line, level over
+        // the cheek. A brown fold runs over it from the inner corner, meets it
+        // at its end, and between the two lies pale tan.
+        let along = |q: Vec2, line: &[[f32; 2]]| -> (f32, f32) {
+            line.windows(2).fold((f32::MAX, 0.0), |near, w| {
+                let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
+                let t = ((q - a).dot(b - a) / a.distance_squared(b)).clamp(0.0, 1.0);
+                let on = a.lerp(b, t);
+                let away = q.distance(on);
+                if away < near.0 { (away, on.y) } else { near }
+            })
+        };
         let brow = |p: Vec3, colour: Vec3| {
             if self.name != "male grey wolf" {
                 return colour;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
-            let out = vec2(q.x / 1.85, (q.y + 0.10) / 1.50).length();
-            let over = smooth(-0.10, 0.25, q.y);
-            let own = 0.05 * noise(p * 900.0, self.seed);
-            let tan = smooth(1.06, 0.92, out + own) * over;
-            let line = smooth(0.150, 0.050, (out + own - 1.0).abs()) * over;
+            let own = 0.07 * noise(p * 900.0, self.seed);
+            let (fold, high) = along(
+                q,
+                &[[1.30, 0.48], [0.95, 0.92], [0.27, 1.28], [-0.84, 1.34], [-2.05, 1.14], [-2.95, 0.56]],
+            );
+            let (wing, low) = along(q, &[[-0.90, 0.42], [-1.55, 0.39], [-2.75, 0.42], [-3.40, 0.33]]);
+            let far = smooth(-3.5, -1.6, q.x);
+            let tan = smooth(0.06, -0.10, q.y + own - high)
+                * smooth(-0.10, 0.06, q.y + own - if q.x < -0.9 { low } else { 0.0 })
+                * smooth(-3.0, -1.5, q.x)
+                * smooth(1.5, 1.1, q.x);
+            let line = smooth(0.20, 0.05, fold + own) * (0.62 + 0.20 * smooth(-0.4, -2.2, q.x));
+            let wing = smooth(0.10 + 0.16 * far, 0.02 + 0.08 * far, wing + 0.6 * own);
             colour
-                .lerp(vec3(0.440, 0.350, 0.250), 0.72 * tan)
-                .lerp(vec3(0.060, 0.040, 0.026), 0.50 * line)
+                .lerp(vec3(0.430, 0.365, 0.290), 0.74 * tan)
+                .lerp(vec3(0.060, 0.040, 0.026), line)
+                .lerp(vec3(0.020, 0.014, 0.011), (0.45 + 0.50 * far) * wing)
         };
         // Its hair is short, so that the fold shows.
         let short = |p: Vec3| {
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
-            let out = vec2(q.x / 1.85, (q.y + 0.10) / 1.50).length();
-            let k = smooth(1.35, 1.05, out) * smooth(-0.10, 0.25, q.y);
-            1.0 - if male { 0.10 * k } else { 0.0 }
+            let out = vec2((q.x + 0.7) / 2.40, (q.y - 0.10) / 1.10).length();
+            let k = smooth(1.25, 0.95, out);
+            1.0 - if male { 0.30 * k } else { 0.0 }
         };
         // It lies along the lids, from the nose backwards.
         let comb = |p: Vec3, grain: Vec3, normal: Vec3| {
@@ -576,7 +595,7 @@ impl Plan {
             let d = v.pos - at;
             let high = d.dot(gaze);
             let away = (d - gaze * high).length();
-            if high.abs() < 4.0 * r && away < 3.0 * r {
+            if high.abs() < 5.0 * r && away < 4.0 * r {
                 let dark = points(v.pos);
                 v.grain = comb(v.pos, v.grain, v.normal);
                 v.colour = brow(v.pos, v.colour).lerp(vec3(0.009, 0.007, 0.0065), dark);
@@ -1021,10 +1040,10 @@ impl Plan {
                 ..round
             },
             (_, "male grey wolf") => Slit {
-                up: 0.600,
-                low: 0.66,
-                ends: [1.30, 1.22],
-                level: 0.88,
+                up: 0.560,
+                low: 0.62,
+                ends: [1.38, 1.24],
+                level: 0.98,
                 dark: [0.27, 0.50, 0.36],
                 dive: 0.36,
                 reach: 0.66,

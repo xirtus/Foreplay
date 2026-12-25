@@ -140,6 +140,11 @@ pub enum AnimalEye {
     ReefGold,
     /// Sardine, roosterfish, dorado: bright silver.
     Silverside,
+    /// Anchovies: white silver, bluish grey at its edge.
+    Anchovy,
+    /// Halibut: a ball of speckled skin, a dark pupil in a gold rim with a flap
+    /// over it.
+    Halibut,
     /// Giant Pacific octopus: copper on white, with a level bar for a pupil.
     Octopus,
     /// Squids: mother of pearl, with a small round pupil.
@@ -284,6 +289,8 @@ impl AnimalEye {
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
             Self::Silverside => 6.5,
+            Self::Anchovy => 5.0,
+            Self::Halibut => 9.0,
             Self::Octopus => 12.0,
             Self::Squid => 8.0,
             Self::Kraken => 460.0,
@@ -362,6 +369,8 @@ impl AnimalEye {
             | Self::ReefDark
             | Self::ReefGold
             | Self::Silverside
+            | Self::Anchovy
+            | Self::Halibut
             | Self::Octopus
             | Self::Squid
             | Self::Kraken
@@ -581,12 +590,12 @@ impl AnimalEye {
             Self::WolfMale => {
                 let mut its = Self::Wolf.look();
                 if let Hue::Cells(c) = &mut its.hue {
-                    c.outer = Vec3::new(0.460, 0.345, 0.165);
+                    c.outer = Vec3::new(0.465, 0.328, 0.138);
                     c.low = Some(Vec3::new(0.480, 0.320, 0.130));
                     c.rim = Vec3::new(0.060, 0.038, 0.018);
                 }
-                its.open = 0.300;
-                its.shape = [0.98, 1.12];
+                its.open = 0.275;
+                its.shape = [1.04, 0.96];
                 its
             }
             Self::Lynx => look(
@@ -1251,6 +1260,36 @@ impl AnimalEye {
                     [0.72, 0.58, 0.48],
                 )
                 .foil([0.56, 0.47, 0.41], 0.50)
+            },
+            Self::Anchovy => Look {
+                dome: 1.38,
+                drop: [0.0, 0.0],
+                zone: 0.02,
+                white: Vec3::new(0.16, 0.16, 0.17),
+                ..look(
+                    0.92,
+                    0.56,
+                    round,
+                    [0.86, 0.82, 0.76],
+                    [0.17, 0.19, 0.24],
+                    [0.84, 0.80, 0.74],
+                )
+                .foil([0.60, 0.60, 0.62], 0.55)
+            },
+            Self::Halibut => Look {
+                veil: 0.34,
+                dome: 1.08,
+                zone: 0.05,
+                white: Vec3::new(0.24, 0.20, 0.135),
+                ..look(
+                    0.92,
+                    0.33,
+                    [1.08, 1.0],
+                    [0.78, 0.60, 0.28],
+                    [0.045, 0.032, 0.020],
+                    [0.22, 0.18, 0.12],
+                )
+                .dots([0.36, 0.30, 0.205], 0.46)
             },
             // A bar bent up at its ends.
             Self::Octopus => Look {

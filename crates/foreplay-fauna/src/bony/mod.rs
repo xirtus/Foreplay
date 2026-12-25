@@ -7,11 +7,13 @@
 //! One unit is the length from the snout to the root of the tail; `x` runs
 //! back from the snout, `y` up and `z` to its left.
 
+pub mod anchovy;
 mod body;
 #[macro_use]
 mod photo;
 pub mod cortez;
 pub mod eel;
+pub mod flat;
 mod hide;
 pub mod kelp;
 pub mod open;
@@ -158,6 +160,21 @@ pub struct Dress {
     /// from the belly 0 to the back 1, how far it stands out there and how
     /// deep in a crease that is, 0 to 1.
     pub folds: Option<fn(Vec2, f32) -> [f32; 2]>,
+    /// For one that lies on its right side.
+    pub flat: Option<Flat>,
+}
+
+/// A flatfish: one eye has moved over to the other, and the side it lies on is
+/// blind and pale.
+#[derive(Clone, Copy, Debug)]
+pub struct Flat {
+    /// Where the eye lies that has moved.
+    pub eye: Vec2,
+    /// How high the skin rises round both, against their opening.
+    pub rise: f32,
+    /// How thick the blind side is against the other.
+    pub under: f32,
+    pub paint: fn(&Spot) -> Coat,
 }
 
 /// Spines all over the body, laid back while it is at ease.
@@ -187,6 +204,7 @@ const BARE: Dress = Dress {
     quills: None,
     flaps: &[],
     folds: None,
+    flat: None,
 };
 
 /// What lies under the skin and differs between kinds.
@@ -355,6 +373,8 @@ pub static ALL: &[&Plan] = &[
     &open::ROOSTER,
     &open::DORADO,
     &open::SARDINE,
+    &anchovy::NORTHERN,
+    &flat::HALIBUT,
     &rare::GREEN_JACK,
     &rare::CABEZON,
     &rare::BALLOONFISH,
