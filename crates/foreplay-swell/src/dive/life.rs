@@ -1423,9 +1423,11 @@ mod tests {
                         let to_and_fro = o[0].dot(o[1]) < 0.0 && o[1].dot(o[2]) < 0.0;
                         if to_and_fro { o.iter().fold(f32::MAX, |a, o| a.min(o.length())) } else { 0.0 }
                     };
-                    // when all are under way: a millimetre, or a tenth of a degree
+                    // when all are under way: a millimetre, or a tenth of a degree. One that sprints surges with
+                    // every stroke, so for it a hundredth of its way from picture to picture
                     let (step, turn) = (there(|p| p.0), there(|p| p.1));
-                    if k > 240 && (step > 1e-3 || turn > 2e-3) {
+                    let much = (v[3].0.distance(v[1].0) * 0.005).max(1e-3);
+                    if k > 240 && (step > much || turn > 2e-3) {
                         shakes[i].0 += 1;
                         shakes[i].1 = shakes[i].1.max(step);
                     }
