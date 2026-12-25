@@ -529,6 +529,11 @@ impl Crowd {
         w.body.step(&Senses { wish: if wants { doing } else { Move::Walk }, danger, ..Senses::default() }, false, dt)
     }
 
+    /// How walker `i` is built, once they have a body.
+    fn build(&self, i: usize) -> Option<foreplay_motion::duo::Build> {
+        self.people.get(i)?.as_ref()?.partner.as_ref().map(|p| p.build.clone())
+    }
+
     /// While there is music, two who want company and have nothing better to do
     /// go and dance.
     fn pair_up(&mut self, dt: f32) {
@@ -539,11 +544,12 @@ impl Crowd {
         let lonely = |w: &Walker| self.stands.cast.get(w.who).life.as_ref().is_some_and(|l| l.age >= 16.0 && l.needs[COMPANY as usize] > 0.35);
         let mut free: Vec<(f32, usize)> = (0..self.walkers.len())
             .map(|i| (self.walkers[i].pos.distance(music.floor), i))
-            .filter(|(d, i)| *d < 45.0 && self.walkers[*i].errand.is_none() && self.walkers[*i].game.is_none() && lonely(&self.walkers[*i]))
+            // Not before both have a body to dance with.
+            .filter(|(d, i)| *d < 45.0 && (self.people.is_empty() || self.build(*i).is_some()) && self.walkers[*i].errand.is_none() && self.walkers[*i].game.is_none() && lonely(&self.walkers[*i]))
             .collect();
         free.sort_by(|a, b| a.0.total_cmp(&b.0));
         let [(_, a), (_, b), ..] = free[..] else { return };
-        let couple = Couple::new([a, b], music.floor);
+        let couple = Couple::new([a, b], &music, self.build(a).zip(self.build(b)).map(|(a, b)| [a, b]));
         for (k, i) in [a, b].into_iter().enumerate() {
             let w = &mut self.walkers[i];
             let to = couple.place(k).0;
@@ -601,7 +607,7 @@ impl Crowd {
         let other = &self.walkers[c.who[1 - k]];
         let (at, facing) = c.place(1 - k);
         if there && other.pos.with_y(at.y).distance(at) < 0.04 && wrap_pi(other.yaw - facing).abs() < 0.03 && let Some(m) = &self.stands.music {
-            let mut of = |k: usize| self.people.get(c.who[k])?.as_ref()?.partner.as_ref().map(|p| p.build.clone());
+            let of = |k: usize| self.people.get(c.who[k])?.as_ref()?.partner.as_ref().map(|p| p.build.clone());
             let builds = of(0).zip(of(1)).map(|(a, b)| [a, b]);
             let (enough, seed) = (45.0 + 60.0 * self.walkers[i].rand(), self.walkers[i].rng as u32);
             c.begin(m, builds, clock, enough, seed);

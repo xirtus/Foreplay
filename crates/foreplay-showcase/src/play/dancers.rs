@@ -32,6 +32,12 @@ pub struct Music {
 }
 
 impl Music {
+    /// The floor, round its own middle.
+    fn room(&self) -> Floor {
+        let wide = 2.0 * self.radius.max(ROOM);
+        Floor::room(wide, wide)
+    }
+
     /// Its beat for a clock that starts at `now`, from the next bar on.
     fn from(&self, now: f64) -> Beat {
         let bar = self.beat.at(now).bar.max(-1) + 1;
@@ -44,6 +50,8 @@ pub struct Couple {
     /// Leader and follower, as the crowd counts.
     pub who: [usize; 2],
     pub floor: Vec3,
+    /// Where each stands before it begins (on the floor), and faces.
+    starts: [(Vec3, f32); 2],
     /// Seconds since they said yes.
     pub since: f32,
     begun: Option<Begun>,
@@ -59,14 +67,22 @@ struct Begun {
 }
 
 impl Couple {
-    pub fn new(who: [usize; 2], floor: Vec3) -> Self {
-        Self { who, floor, since: 0.0, begun: None }
+    /// `builds` is `None` only without bodies (tests).
+    pub fn new(who: [usize; 2], music: &Music, builds: Option<[Build; 2]>) -> Self {
+        let mut starts = [(Vec3::Z * -0.62, 0.0), (Vec3::Z * 0.62, std::f32::consts::PI)];
+        if let Some(b) = builds {
+            // Where the dance itself has them at first, so nobody jumps.
+            let mut now = Together::default();
+            Dance::new(music.style, b, music.room(), music.beat, 0).at(0.0, &mut now);
+            starts = [0, 1].map(|k| (now.bodies[k].pos[0].with_y(0.0), foreplay_motion::skeleton::yaw_of(now.bodies[k].rot[0])));
+        }
+        Self { who, floor: music.floor, starts, since: 0.0, begun: None }
     }
 
     /// Where partner `k` stands before it begins, and which way they look.
     pub fn place(&self, k: usize) -> (Vec3, f32) {
-        let (side, yaw) = if k == 0 { (-0.62, 0.0) } else { (0.62, std::f32::consts::PI) };
-        (self.floor + Vec3::Z * side, yaw)
+        let (at, yaw) = self.starts[k];
+        (self.floor + at, yaw)
     }
 
     pub fn dances(&self) -> bool {
@@ -76,9 +92,7 @@ impl Couple {
     /// Both are there: they begin, and stop after `enough` seconds.
     pub fn begin(&mut self, music: &Music, builds: Option<[Build; 2]>, now: f64, enough: f32, seed: u32) {
         let beat = music.from(now);
-        let wide = 2.0 * music.radius.max(ROOM);
-        let room = Floor::room(wide, wide);
-        let dance = builds.map(|b| Dance::new(music.style, b, room, beat, seed));
+        let dance = builds.map(|b| Dance::new(music.style, b, music.room(), beat, seed));
         self.begun = Some(Begun { dance, at: now, enough, ends: None, now: Together::default() });
     }
 
@@ -148,6 +162,26 @@ mod tests {
             let on = m.beat.at(now + b.start);
             assert_eq!(on.beat, 0);
             assert!(on.phase < 1e-6);
+        }
+    }
+
+    #[test]
+    fn nobody_jumps_as_it_begins() {
+        for style in [Style::Waltz, Style::Tango] {
+            for radius in [2.0, 3.0, 4.5] {
+                let m = Music { floor: Vec3::new(5.0, 1.0, -3.0), radius, beat: style.beat(), style };
+                let builds = || Some([Build::plain(1.83), Build::plain(1.66)]);
+                let mut c = Couple::new([0, 1], &m, builds());
+                let before = [0, 1].map(|k| c.place(k));
+                c.begin(&m, builds(), 12.3, 60.0, 7);
+                for i in 0..10 {
+                    let at = c.step(12.3 + f64::from(i) / 120.0, true).unwrap();
+                    for k in 0..2 {
+                        assert!(at[k].distance(before[k].0) < 0.06, "{style:?} {radius}: {} from {}", at[k], before[k].0);
+                        assert!((c.yaw(k) - before[k].1).sin().abs() < 0.1, "{style:?} {radius}: turns");
+                    }
+                }
+            }
         }
     }
 }
