@@ -447,13 +447,17 @@ impl Croc {
     #[must_use]
     pub fn slit(self, e: Vec3) -> f32 {
         // An almond: long, with a corner ahead that dips and one behind.
-        let long = 0.0350;
+        let long = if self == Self::Alligator {
+            0.0405
+        } else {
+            0.0350
+        };
         let p = vec2(e.x - 0.0010, e.y - 0.07 * e.x);
         // A crocodile looks out from under a lowered lid.
         let above = if self == Self::Crocodile {
             0.0128
         } else {
-            0.0158
+            0.0150
         };
         let tall = if p.y > 0.0 { above } else { 0.0166 };
         let t = p.x / long;
@@ -503,8 +507,10 @@ impl Croc {
             .max(-0.0010 - s)
             .max(-e.z);
         d = join(d, lap, 0.0010);
-        // What lies behind the ball is filled.
-        join(d, out - BALL * 0.90, 0.001)
+        // What lies behind the ball is filled, and so are the corners: dark skin
+        // that meets the ball where its clear part ends.
+        let corner = egg(e, vec3(0.047, 0.030, BALL * 0.70));
+        join(d.min(corner), out - BALL * 0.90, 0.001)
     }
 
     /// Cracks between the large plates of its cheeks, and the small dark organs
@@ -632,9 +638,13 @@ impl Croc {
             );
             c = c.lerp(
                 pale * vec3(1.05, 1.0, 0.95),
-                edge * (0.38 + 0.42 * low) * if gator { 1.0 } else { 0.55 },
+                edge * if gator {
+                    0.72 + 0.12 * low
+                } else {
+                    0.21 + 0.23 * low
+                },
             );
-            c *= 1.0 - 0.75 * smooth(0.0026, 0.0010, k);
+            c *= 1.0 - 0.75 * smooth(0.0026, 0.0010, k) * smooth(-0.0060, -0.0010, k).max(0.6);
             wet += 0.6 * smooth(0.0050, 0.0015, k);
         }
         (c, wet)
@@ -670,7 +680,7 @@ impl Croc {
                 }
                 x -= d.max(0.0004) * 0.7;
             }
-            let thick = 0.17 * long + 0.0022;
+            let thick = 0.17 * long + 0.0044;
             let root = vec3(x - 0.30 * thick, y + from * 0.006, -s);
             let tip =
                 root + vec3(0.05 + 0.10 * own(1.0), -from, 0.10 + 0.25 * own(2.0)) * (long + 0.006);
