@@ -92,6 +92,8 @@ pub mod shape;
 pub mod shark;
 mod skeleton;
 pub mod skin;
+pub mod snake;
+pub mod spider;
 mod squirrel;
 mod squirrel_coat;
 pub mod swim;
