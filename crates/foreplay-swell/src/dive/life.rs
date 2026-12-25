@@ -490,6 +490,12 @@ pub struct Animal {
 }
 
 impl Animal {
+    /// Its middle, its head and its tail, for something as long as a dolphin.
+    fn along(&self) -> [Vec3; 3] {
+        let (at, way) = (self.at(), self.mover.way().0 * self.size);
+        [at, at + way * 0.65, at - way * 1.1]
+    }
+
     /// What it would like to do goes into the moves of its body. Gives where it turns to.
     fn acts(&mut self, to: Vec3) -> Vec3 {
         let (p, w, own) = (self.at(), self.wish, self.own);
@@ -836,6 +842,7 @@ impl Life {
         }
         self.romp(site, time, news);
         let speed = news.vel.length();
+        let pod: Vec<(usize, [Vec3; 3])> = self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Dolphin).map(|(k, a)| (k, a.along())).collect();
         let Self { all, schools, .. } = self;
         for (k, a) in all.iter_mut().enumerate() {
             let s = &schools[a.school];
@@ -900,6 +907,7 @@ impl Life {
                 // an arm's length from the diver
                 let off = q - news.diver;
                 shove += off.normalize_or(Vec3::Y) * (2.0 * (2.0 - off.length())).clamp(0.0, 3.0);
+                shove += off_the_others(k, &pod);
             }
             let top = site.sea(q.x, q.z, time) - if a.who == Who::Dolphin { 0.35 } else { 0.25 };
             shove.y -= (4.0 * (q.y + 0.25 - top)).clamp(0.0, 6.0);
@@ -1161,6 +1169,24 @@ fn want(a: &Animal, k: usize, s: &School, site: &Site, t: f32) -> Vec3 {
     }
 }
 
+/// How a dolphin gives way to the others of its `pod`, so that none swims through another: they may touch.
+fn off_the_others(k: usize, pod: &[(usize, [Vec3; 3])]) -> Vec3 {
+    let line = |l: &[Vec3; 3], p: Vec3| {
+        let d = l[1] - l[2];
+        l[2] + d * ((p - l[2]).dot(d) / d.length_squared().max(0.01)).clamp(0.0, 1.0)
+    };
+    let Some((_, me)) = pod.iter().find(|o| o.0 == k) else { return Vec3::ZERO };
+    pod.iter()
+        .filter(|o| o.0 != k && o.1[0].distance(me[0]) < 4.0)
+        .map(|(_, other)| {
+            // from where they are nearest
+            let pairs = me.iter().map(|p| *p - line(other, *p)).chain(other.iter().map(|p| line(me, *p) - *p));
+            let off = pairs.min_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec3::Y);
+            off.normalize_or(Vec3::Y) * (3.0 * (0.85 - off.length())).clamp(0.0, 2.5)
+        })
+        .sum()
+}
+
 /// The way to `to` for something broad: up and over what stands before it.
 #[must_use]
 pub fn ahead_of(site: &Site, p: Vec3, to: Vec3, wide: f32) -> Vec3 {
@@ -1290,7 +1316,7 @@ mod tests {
         let news = News { diver: me, vel: Vec3::ZERO, aim: Vec3::X, danger: None };
         let (dt, mut t) = (1.0 / 30.0, 0.0f32);
         let mut did: std::collections::BTreeMap<(usize, String), f32> = std::collections::BTreeMap::new();
-        let (mut near, mut shakes) = (f32::MAX, 0);
+        let (mut near, mut shakes, mut touch) = (f32::MAX, 0, 0.0);
         let mut turns = std::collections::BTreeMap::new();
         while t < 240.0 {
             if (t % 4.0) < dt {
@@ -1298,6 +1324,8 @@ mod tests {
             }
             l.step(&site, t, dt, &news);
             t += dt;
+            let pod: Vec<[Vec3; 3]> = l.all.iter().filter(|a| a.who == Who::Dolphin).map(Animal::along).collect();
+            touch += dt * f32::from(u8::from((0..pod.len()).any(|i| (0..i).any(|j| pod[i].iter().any(|p| pod[j].iter().any(|q| p.distance(*q) < 0.35))))));
             for (k, a) in l.all.iter().enumerate().filter(|(_, a)| a.who == Who::Dolphin) {
                 *did.entry((k, format!("{:?}", a.wish().act))).or_default() += dt;
                 near = near.min(a.at().distance(me));
@@ -1311,7 +1339,8 @@ mod tests {
                 *e = (way, turn);
             }
         }
-        println!("{did:?} as near as {near} m, {shakes} shakes");
+        assert!(touch < t * 0.02, "two of them were in one place for {touch} s");
+        println!("{did:?} as near as {near} m, {shakes} shakes, {touch} s");
         let all = |act: &str| did.iter().filter(|d| d.0.1 == act).map(|d| d.1).sum::<f32>();
         for act in ["Come", "Circle", "Inspect", "Chase", "Lead", "Roll"] {
             assert!(all(act) > 4.0, "{act}: {} s", all(act));

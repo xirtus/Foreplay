@@ -1471,7 +1471,11 @@ mod tests {
             fish.step(dt, vec3(0.0, 0.0, 900.0), false);
         }
         let nose = (fish.pose().joints[0].0 * Vec3::Z).y;
-        assert!(fish.speed < 0.2 && nose > 0.35, "{} m/s, {nose}", fish.speed);
+        assert!(
+            fish.speed < 0.2 && nose > 0.35,
+            "{} m/s, {nose}",
+            fish.speed
+        );
     }
 
     #[test]

@@ -239,6 +239,14 @@ impl Swimmer {
         w.beat.spin = -(self.leaned + round + loll);
         w.beat.nod = nod;
         w.beat.hang = self.hung;
+        // The water moves one that hangs, and it rights itself.
+        let t = self.time * quick;
+        let sway = vec3(
+            (t * 0.71 + w.own).sin(),
+            0.8 * (t * 0.93 + 2.0 * w.own).sin(),
+            (t * 0.58 + 3.0 * w.own).sin(),
+        );
+        self.at += sway * 0.035 * long * self.hung * dt;
         on * long * dt
     }
 
