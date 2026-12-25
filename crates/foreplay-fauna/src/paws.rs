@@ -260,7 +260,8 @@ impl Plan {
             } else {
                 1.0
             };
-            carve(w[0], w[1], deep * thin, deep);
+            let fine = if s.dog.is_some() { 0.55 } else { 1.0 };
+            carve(w[0], w[1], deep * thin * fine, deep);
         }
         let mut plan = Self {
             name: s.name,

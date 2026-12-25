@@ -69,7 +69,7 @@ impl Skin {
             let t = (m.z / z).clamp(0.0, 1.0);
             let line = -5.0 + (y + 5.0) * t.max(look.flews * 1.25 * smooth(2.0, 22.0, m.x));
             let near = (m.y - line + 3.0).abs();
-            blend(&mut c, look.bare * 1.5, smooth(4.5, 1.0, near + 2.0 * p.w) * smooth(z - 4.0, z + 6.0, m.z) * 0.75);
+            blend(&mut c, look.bare * 1.5, smooth(4.5, 1.0, near + 2.0 * p.w) * smooth(z - 4.0, z + 6.0, m.z) * 0.45);
             hair *= 0.45 + 0.55 * smooth(1.5, 7.0, near);
             // The short hair thins out over the edge of the nose.
             hair *= 0.30 + 0.70 * smooth(0.0, -6.0, bare);

@@ -140,3 +140,4 @@ pub use plan::{Bone, Flesh, Gait, Leg, Lock, Plan, bone};
 pub use plumage::{Barb, Feather3, Loft, Slice, Vane, coat};
 pub use scales::{Speck, WingSkin};
 pub use wild_coat::Wild;
+#[cfg(test)] mod dbg_tmp;

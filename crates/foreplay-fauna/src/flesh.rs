@@ -565,6 +565,7 @@ impl Plan {
             let across = turn(1.0) * first.cross(open);
             (f, first, open, turn, line, across.z.signum())
         });
+        let k_size = k;
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
                 let k = (u * 60.0).clamp(0.0, 59.999);
@@ -585,7 +586,17 @@ impl Plan {
                 let r = half / roll.min(1.57).sin();
                 let round = -open * a.cos() + across * a.sin();
                 let fore = across * *front * (f.half * f.long - half) * 0.62 * smooth(0.40, 0.80, u);
-                return mid + fore + open * r * roll.min(1.2).cos() + round * (r + thick);
+                let mut p = mid + fore + open * r * roll.min(1.2).cos() + round * (r + thick);
+                // It lies on the cheek and the neck, never in them.
+                let clear = 0.0050 * k_size + thick;
+                let free = smooth(0.06, 0.30, u);
+                for _ in 0..5 {
+                    let gap = field(&self.flesh, p) - clear;
+                    if gap < 0.0 {
+                        p.x -= side * gap * free;
+                    }
+                }
+                return p;
             }
             let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
                 .sin()

@@ -135,7 +135,6 @@ fn sheet(d: &Dials) -> Sheet {
         [q[0], nape[1] + (c * y + s * z) * reach, nape[2] + (c * z - s * y) * reach]
     };
     let poll = on_neck(s.spine[4]);
-    let throat = on_neck([0.0, 0.7760, 0.5650]);
     for i in 0..5 {
         s.spine[i] = if i < 3 { put(s.spine[i]) } else { on_neck(s.spine[i]) };
     }
@@ -147,6 +146,8 @@ fn sheet(d: &Dials) -> Sheet {
             Hind(_) => (on, limb(a, back), limb(b, back), ra * thick, rb * thick, w, soft),
             Mid(TAIL) => continue,
             Mid(NECK) => (on, on_neck(a), on_neck(b), ra * neck, rb * neck, w * 1.02, soft),
+            // The throat is laid with the head.
+            Mid(NAPE) if b[2] < a[2] => continue,
             Mid(NAPE) => (on, on_neck(a), on_neck(b), ra * neck, rb * neck * 1.02, w * 1.0, 0.03),
             // The ruff stays with the wolf.
             Mid(CHEST) if b[1] > 0.68 && b[2] > 0.3 => {
@@ -195,7 +196,7 @@ fn sheet(d: &Dials) -> Sheet {
     // Small dogs have large heads.
     let real = 0.00108 * (height / 0.57).powf(0.72) * span(g("head.big"), 0.78, 1.0, 1.25);
     let big = real / s.size;
-    head(d, &mut s, &mut rows, big, poll, throat);
+    head(d, &mut s, &mut rows, big, poll);
 
     for (paw, k) in s.paws.iter_mut().zip([thick, thick]) {
         paw.wide *= k * 0.92;
@@ -212,7 +213,7 @@ fn sheet(d: &Dials) -> Sheet {
 }
 
 /// The skull with its flesh, in millimetres of a dog 57 cm high.
-fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3], throat: [f32; 3]) {
+fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3]) {
     let g = |name: &str| d.get(name);
     // From the front teeth to the iris, and what else the dials say.
     let l = span(g("muzzle.long"), 26.0, 112.0, 158.0);
@@ -243,10 +244,10 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
     let (v, f) = (w * h, fine);
     let bone: Vec<Row> = vec![
         // The brain case under its muscles, and the bump behind.
-        (Mid(HEAD), [0.0, b(84.0), 56.0], [0.0, b(28.0), 56.0 + crown], 30.0, 29.0, 2.20 * c, 28.0),
+        (Mid(HEAD), [0.0, b(84.0), 56.0], [0.0, b(28.0), 57.0 + crown], 28.0, 27.0, 2.55 * c, 28.0),
         (Mid(HEAD), [0.0, b(98.0), 68.0], [0.0, b(60.0), 68.0], 17.0, 18.0, 2.2, 24.0),
         // The forehead with its furrow, over the stop, and the brows.
-        (Mid(HEAD), [0.0, b(44.0), 68.0 + crown], [0.0, b(8.0), 67.0 + crown], 25.0, 20.0, 2.0 * c, 16.0),
+        (Mid(HEAD), [0.0, b(44.0), 68.0 + crown], [0.0, b(8.0), 67.0 + crown], 24.0, 20.0, 2.2 * c, 16.0),
         (Side(HEAD), [25.0 * c, b(0.0), 76.5], [47.0 * c, b(21.0), 69.5], 10.5, 13.0, 1.0, 20.0),
         // The bridge, flat on top.
         (Mid(HEAD), [0.0, b(-10.0), 37.0], [0.0, -20.0, 27.5], 16.0, 15.0 * f, 1.62 * w, 14.0),
@@ -257,7 +258,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
         (Side(HEAD), [28.0 * w, z(0.52), 2.0], [38.0 * w, z(0.98), 4.0], 20.0 * v, 22.0 * v, 1.0, 12.0),
         (Side(HEAD), [24.0 * w, z(0.21), -3.0 - 5.5 * hang], [33.0 * w, z(0.68), -7.0 - 9.0 * hang], 13.0, 15.5, 1.0, 10.0),
         // The lower jaw.
-        (Mid(HEAD), [0.0, -31.0, -17.0], [0.0, z(0.85), -25.0], 11.0, 17.0, 1.15 * w, 5.0),
+        (Mid(HEAD), [0.0, -34.0, -18.0], [0.0, z(0.85), -25.0], 10.0, 17.0, 0.95 * w, 5.0),
         (Side(HEAD), [17.0 * w, z(0.75), -22.0], [37.0 * c, b(38.0), -9.0], 14.0, 22.0, 1.0, 22.0),
         // Cheekbones, and the muscle that shuts the jaw.
         (Side(HEAD), [42.0 * c, b(-2.0), 28.0], [52.0 * c, b(40.0), 38.0], 12.0, 18.0, 1.0, 26.0),
@@ -270,8 +271,9 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
     ];
     rows.extend(skull.lay(&bone));
     // From under the jaw down to the breast.
-    let under = skull.at([0.0, b(60.0), -20.0]);
-    rows.push((Mid(NAPE), under, throat, 37.0 * big, 50.0 * big, 1.2, 0.06));
+    let under = skull.at([0.0, b(66.0), -20.0]);
+    let throat = skull.at([0.0, b(120.0), -72.0]);
+    rows.push((Mid(NAPE), under, throat, 33.0 * big, 52.0 * big, 1.2, 0.05));
 
     let eye = [38.0 * c.sqrt(), b(-3.0), 63.0];
     s.mouth = skull.at([0.0, -10.0, -14.0]);
@@ -287,10 +289,10 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
 
     // The ear. A hanging one leaves the head outward and folds near its root.
     let falls = smooth(-0.9, 0.5, g("ear.hang"));
-    let tall = big * span(g("ear.long"), 62.0, 134.0, 215.0);
-    let root = Vec3::from_array(skull.at([48.0 * c, b(60.0), 75.0]));
+    let tall = big * span(g("ear.long"), 62.0, 128.0, 215.0);
+    let root = Vec3::from_array(skull.at([47.0 * c, b(72.0), 71.0]));
     let up = vec3(0.62, 0.78, -0.10).lerp(vec3(0.99, -0.04, -0.03), falls).normalize();
-    let down = vec3(0.25, -0.95, 0.10).normalize();
+    let down = vec3(0.27, -0.95, 0.14).normalize();
     let fold = Fold {
         up,
         down,
