@@ -76,6 +76,12 @@ pub enum AnimalEye {
     Manta,
     /// Dark red brown, a lying bar under a heavy fringe.
     Camel,
+    /// Dark brown, a wide bar under a low fringe.
+    Cow,
+    /// A pink pig's: small, dark plum, with pale lashes; its white is pale too.
+    Pig,
+    /// Small and brown.
+    Boar,
     /// Bright yellow, round, very large.
     Owl,
     /// Dark brown, round.
@@ -222,6 +228,8 @@ impl AnimalEye {
             Self::BatRay => 11.2,
             Self::Manta => 27.0,
             Self::Camel => 19.0,
+            Self::Cow => 17.5,
+            Self::Pig | Self::Boar => 12.0,
             Self::Owl => 19.0,
             Self::Crow => 6.6,
             Self::Salmon => 9.0,
@@ -300,7 +308,7 @@ impl AnimalEye {
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
-            Self::Horse | Self::Zebra | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
+            Self::Horse | Self::Zebra | Self::Camel | Self::Cow => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
             Self::Crocodile | Self::Alligator => (0.30, Vec3::new(1.2, 1.2, 1.2), 0.10),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
@@ -405,6 +413,19 @@ impl AnimalEye {
                     [0.085, 0.024, 0.010],
                     RUFF,
                 )
+            },
+            Self::Pig => Look {
+                white: Vec3::new(0.30, 0.20, 0.16),
+                ..look(0.90, 0.40, [1.12, 0.94], [0.062, 0.036, 0.046], [0.110, 0.066, 0.082], RUFF)
+            },
+            Self::Boar => Look {
+                white: Vec3::new(0.30, 0.20, 0.16),
+                ..look(0.76, 0.42, [1.12, 0.94], [0.042, 0.027, 0.018], [0.070, 0.047, 0.032], RUFF)
+            },
+            Self::Cow => Look {
+                veil: 0.12,
+                fringe: 0.45,
+                ..look(0.80, 0.36, [1.70, 0.84], [0.0085, 0.0045, 0.0030], [0.0130, 0.0062, 0.0038], RUFF)
             },
             Self::Hippo => Look {
                 white: Vec3::new(0.33, 0.185, 0.135),

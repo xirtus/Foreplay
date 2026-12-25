@@ -23,6 +23,11 @@ picture alone looked plausible. What worked is measuring:
    from exactly where photograph `I` was taken. Blend the two half and half: the
    nose, lids, lips, ears and markings must fall on each other. This showed in
    minutes what four rounds by eye had not.
+   For the whole animal use the view `NAME-whole`; `TURN=yaw,nod,left,right`
+   stands it still with head and ears turned as in the photograph, an eleventh
+   number in `CAMERA` is how far away the photographer stood, and `CLOUDY=1` is
+   the soft light most photographs have. Trace the outline of the photograph
+   first and count what differs: the pig went from 23 to 8 percent that way.
 9. **Ask somebody who was not told** what animal it is, before it is shown.
 
 What the wolf taught:

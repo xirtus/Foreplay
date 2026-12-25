@@ -127,6 +127,24 @@ pub const HIPPO: Way = Way {
     squats: 0.18,
 };
 
+/// Heglund and Taylor's rule for 600 kg; a heavy trunk that hardly bends and a
+/// slow start are guesses.
+pub const OX: Way = Way {
+    stride: [[0.80, 1.25], [1.23, 0.95]],
+    stands: [[0.460, 0.220], [0.398, 0.126]],
+    bends: 0.26,
+    squats: 0.24,
+};
+
+/// The same rule for 200 kg: long strides for its short legs. How far a stiff,
+/// round trunk bends is a guess.
+pub const PIG: Way = Way {
+    stride: [[0.90, 1.50], [1.25, 1.35]],
+    stands: [[0.460, 0.210], [0.398, 0.126]],
+    bends: 0.30,
+    squats: 0.24,
+};
+
 /// Below this speed it takes shorter strides, not slower ones.
 const CREEP: f32 = 0.16;
 
@@ -212,6 +230,8 @@ mod tests {
             (DOG, 44.7, 0.65),
             (BEAR, 212.4, 0.73),
             (HORSE, 538.5, 1.26),
+            (OX, 600.0, 1.25),
+            (PIG, 200.0, 0.62),
         ] {
             let (v, beats) = (1.09 * mass.powf(0.222), 3.35 * mass.powf(-0.130));
             let ours = v / (way.stride(own(v, hip)) * hip);
