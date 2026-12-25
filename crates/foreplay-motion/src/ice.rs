@@ -115,12 +115,13 @@ impl Runners {
         }
     }
 
-    /// From the middle to the front of what touches the ground.
+    /// How far ahead of the ankle's middle what touches the ground ends: the
+    /// axle of the front wheels, or where steel turns up.
     fn front(self) -> f32 {
         match self {
             Self::Blades => 0.11,
-            Self::Inline => 0.122,
-            Self::Quads => 0.075,
+            Self::Inline => 0.158,
+            Self::Quads => 0.115,
         }
     }
 
