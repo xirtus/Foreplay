@@ -98,6 +98,16 @@ pub const CAMEL: Way = Way {
     squats: 0.22,
 };
 
+/// After 32 filmed hippos (Hutchinson and Pringle 2024): 1.2 strides a second
+/// when a foot stands for 0.65 of the stride, 2.2 at 0.42. Nobody has measured
+/// how fast they went then; that is taken from how long the feet stand.
+pub const HIPPO: Way = Way {
+    stride: [[0.88, 0.91], [0.88, 0.91]],
+    stands: [[0.500, 0.210], [0.398, 0.126]],
+    bends: 0.25,
+    squats: 0.18,
+};
+
 /// Below this speed it takes shorter strides, not slower ones.
 const CREEP: f32 = 0.16;
 

@@ -8,7 +8,6 @@ use crate::plan::{Flesh, Gait, Limb, Plan, bone, dice, mirror};
 use crate::wild_coat::Wild;
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
-use foreplay_motion::animal::land::Way;
 
 /// One paw, in metres as the animal is drawn.
 #[derive(Clone, Copy, Debug)]
@@ -123,7 +122,6 @@ pub(crate) struct Sheet {
     pub graze: [f32; 3],
     pub bow: f32,
     pub flag: f32,
-    pub way: Way,
     pub gaits: Vec<Gait>,
     /// Real size over the size it is drawn at.
     pub size: f32,
@@ -274,7 +272,6 @@ impl Plan {
             graze: s.graze,
             bow: s.bow,
             flag: s.flag,
-            way: s.way,
             gaits: s.gaits,
             skin: Skin::wild(seed, s.coat),
             paws: Some(s.paws),

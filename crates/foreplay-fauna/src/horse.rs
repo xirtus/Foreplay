@@ -6,7 +6,6 @@ use crate::muscle::surface;
 use crate::plan::{Flesh, Gait, Limb, Lock, Plan, bone, dice};
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
-use foreplay_motion::animal::land;
 
 /// A leg from the elbow or stifle down: x, y, z, radius, and how wide it is
 /// for its depth. The knee or hock is point 3 to 4, the fetlock point 8.
@@ -770,30 +769,33 @@ impl Plan {
             graze: [1.25, 0.70, -1.30],
             bow: 0.35,
             flag: 0.55,
-            way: land::HORSE,
             gaits: vec![
                 Gait {
                     name: "walk",
                     from: 0.0,
                     lands: [0.25, 0.75, 0.0, 0.5],
+                    duty: 0.63,
                     lift: 0.07,
                     bob: [0.009, 2.0, 0.32],
                     rock: [-0.012, 2.0, 0.05],
                     arch: [0.0, 0.0],
                     sway: 0.022,
                     rush: 0.0,
+                    stride: 1.0,
                     tip: 1.0,
                 },
                 Gait {
                     name: "trot",
                     from: 0.50,
                     lands: [0.5, 1.0, 0.0, 0.5],
+                    duty: 0.42,
                     lift: 0.15,
                     bob: [0.028, 2.0, 0.21],
                     rock: [0.0, 2.0, 0.0],
                     arch: [0.0, 0.0],
                     sway: 0.0,
                     rush: 0.0,
+                    stride: 1.0,
                     tip: 1.0,
                 },
                 // Three beats: a hind foot, a pair, and the leading forefoot.
@@ -801,12 +803,14 @@ impl Plan {
                     name: "canter",
                     from: 2.1,
                     lands: [0.56, 0.30, 0.28, 0.0],
+                    duty: 0.33,
                     lift: 0.15,
                     bob: [0.034, 1.0, 0.42],
                     rock: [0.075, 1.0, 0.10],
                     arch: [0.07, 0.95],
                     sway: 0.0,
                     rush: 0.25,
+                    stride: 1.0,
                     tip: 1.0,
                 },
                 // Four beats, then all of it in the air, gathered.
@@ -814,12 +818,14 @@ impl Plan {
                     name: "gallop",
                     from: 4.0,
                     lands: [0.50, 0.37, 0.13, 0.0],
+                    duty: 0.215,
                     lift: 0.19,
                     bob: [0.026, 1.0, 0.34],
                     rock: [0.055, 1.0, 0.10],
                     arch: [0.11, 0.93],
                     sway: 0.0,
                     rush: 1.0,
+                    stride: 1.0,
                     tip: 1.0,
                 },
             ],

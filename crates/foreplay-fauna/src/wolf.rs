@@ -6,7 +6,6 @@ use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
 use foreplay_eyes::AnimalEye;
-use foreplay_motion::animal::land;
 
 #[rustfmt::skip]
 const FLESH: &[Row] = &[
@@ -170,42 +169,47 @@ impl Plan {
                 graze: [1.12, 0.60, -0.92],
                 bow: 2.4,
                 flag: 0.70,
-                way: land::DOG,
                 gaits: vec![
                     Gait {
                         name: "walk",
                         from: 0.0,
                         lands: [0.20, 0.70, 0.0, 0.5],
+                        duty: 0.62,
                         lift: 0.08,
                         bob: [0.009, 2.0, 0.32],
                         rock: [-0.012, 2.0, 0.05],
                         arch: [0.0, 0.0],
                         sway: 0.022,
                         rush: 0.0,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                     Gait {
                         name: "trot",
                         from: 0.48,
                         lands: [0.5, 1.0, 0.0, 0.5],
+                        duty: 0.42,
                         lift: 0.13,
                         bob: [0.022, 2.0, 0.21],
                         rock: [0.0, 2.0, 0.0],
                         arch: [0.0, 0.0],
                         sway: 0.0,
                         rush: 0.05,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                     Gait {
                         name: "canter",
                         from: 2.6,
                         lands: [0.56, 0.36, 0.24, 0.0],
+                        duty: 0.33,
                         lift: 0.16,
                         bob: [0.034, 1.0, 0.42],
                         rock: [0.075, 1.0, 0.10],
                         arch: [0.14, 0.95],
                         sway: 0.0,
                         rush: 0.3,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                     // Round the four feet in a circle, twice in the air.
@@ -213,12 +217,14 @@ impl Plan {
                         name: "gallop",
                         from: 4.5,
                         lands: [0.46, 0.60, 0.12, 0.0],
+                        duty: 0.20,
                         lift: 0.20,
                         bob: [0.032, 1.0, 0.34],
                         rock: [0.065, 1.0, 0.10],
                         arch: [0.30, 0.93],
                         sway: 0.0,
                         rush: 1.0,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                 ],

@@ -7,6 +7,7 @@
 
 use crate::plan::{Gait, Leg, Plan, bone, dice};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_motion::animal::land::Way;
 use std::f32::consts::{PI, TAU};
 
 /// What the head is doing.
@@ -73,6 +74,8 @@ struct Foot {
 #[derive(Clone, Debug)]
 pub struct Walker {
     plan: Plan,
+    /// How long its strides are and how its body leads.
+    way: Option<Way>,
     /// The ground under the middle of the animal.
     pub at: Vec3,
     pub yaw: f32,
@@ -166,6 +169,7 @@ impl Walker {
         plan.flesh.clear();
         plan.antlers.clear();
         Self {
+            way: crate::ways::of(plan.name),
             plan,
             at,
             yaw,
@@ -203,14 +207,24 @@ impl Walker {
 
     /// Length of one stride at this speed.
     pub fn stride(&self) -> f32 {
-        self.plan.hip * self.plan.way.stride(self.pace())
+        let h = self.plan.hip;
+        if let Some(way) = &self.way {
+            return h * way.stride(self.pace());
+        }
+        let froude = self.speed * self.speed / (9.81 * h);
+        (2.4 * h * froude.powf(0.34)).max(0.55 * h) * self.between(|g| g.stride)
+    }
+
+    /// How far a start tips its nose up, in radians; a stop tips it down.
+    fn tips(&self) -> f32 {
+        self.way.map_or(0.0, |w| w.squats) * self.push
     }
 
     /// How far a body with this much weight bends into a turn, in radians.
     fn bent(&self, turn: f32) -> f32 {
         let h = self.plan.hip;
         let bent = 1.2 * h * turn / self.speed.hypot(0.5 * (9.81 * h).sqrt());
-        self.plan.way.bends * bent.tanh()
+        self.way.map_or(0.0, |w| w.bends) * bent.tanh()
     }
 
     /// Let it lie down, or get up again. It gets up by itself before it goes
@@ -353,7 +367,10 @@ impl Walker {
     fn walk(&mut self, dt: f32, rate: f32, moving: bool, turn: f32, ground: &impl Fn(Vec2) -> f32) {
         let h = self.plan.hip;
         let quick = (0.85 / h).max(1.0).sqrt();
-        let mut duty = self.plan.way.stands(self.pace());
+        let mut duty = match &self.way {
+            Some(way) => way.stands(self.pace()),
+            None => self.between(|g| g.duty),
+        };
         if self.plan.paws.is_some() && moving {
             // No stance is longer than the front legs reach ahead and back.
             let b = &self.plan.bones;
@@ -378,6 +395,7 @@ impl Walker {
             let part = (self.phase - lands).rem_euclid(1.0);
             let mut f = self.feet[i];
             // Where the foot belongs `ahead` of here, and `soon` along the turn.
+            let turn = if self.way.is_some() { turn } else { 0.0 };
             let under = |ahead: f32, soon: f32| {
                 let p = flat(self.yaw + turn * soon, home.x, home.z)
                     + flat(self.yaw + 0.5 * turn * soon, 0.0, ahead)
@@ -493,7 +511,7 @@ impl Walker {
         if matches!(want.head, Head::Easy | Head::Up) {
             to[3] += lead;
             // The head stays level while the body tips under it.
-            to[1] += 0.6 * self.plan.way.squats * self.push;
+            to[1] += 0.6 * self.tips();
         }
         let quick = (5.5 + 7.0 * want.alarm) / (self.plan.hip / 0.85).sqrt();
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
@@ -571,9 +589,7 @@ impl Walker {
         let [fore, hind] = self.sunk();
         let kneel = ((fore - hind) * self.keel / (0.95 * h)).atan();
         let turn = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(
-                self.pitch + rock - self.plan.way.squats * self.push + 0.13 * self.bow + kneel,
-            )
+            * Quat::from_rotation_x(self.pitch + rock - self.tips() + 0.13 * self.bow + kneel)
             * Quat::from_rotation_z(self.lean + sway * 0.8);
         let pivot = vec3(0.0, 0.0, 0.0);
         let mid = vec3(0.0, 0.85 * h, -0.05 * h);

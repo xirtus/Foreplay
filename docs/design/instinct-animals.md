@@ -25,7 +25,7 @@ others. The originals are not touched by it.
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Bat ray, turtle, sea lion, otter, jellyfish, crabs | their own code in Fauna |
-| Deer, horse, bear, raccoon, mouse, wolf, lynx, camel | `animal::land`, a way for each kind |
+| Deer, horse, bear, raccoon, mouse, wolf, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
 | Birds and insects | `foreplay_fauna::wing` and their own code |
 
 Next, one kind at a time: birds, then the ray, the turtle and the sea lion.
@@ -117,6 +117,7 @@ feet stays in Fauna (`Gait`), and so does the reach of the legs (`Walker`).
 | Dog, time a leg swings, at any speed | 0.27 s | 0.23 to 0.31 s |
 | Horse, strides a second at 4.4, 9 and 17 m/s | 1.48, 2.02, 2.41 | within 9 % |
 | Horse, a foot stands at 9 and 17 m/s | 0.28, 0.20 | within 0.03 |
+| Hippo, strides a second when a foot stands 0.65 and 0.42 | 1.2, 2.2 | 1.2, 2.1 |
 | Mouse to horse, strides at an easy trot | 3.35 M^-0.13 a second | within 15 % |
 
 Before this a stride was up to a quarter too long, so a run looked like slow
@@ -127,11 +128,13 @@ where the body will be along the curve. At a start the weight goes back on the
 haunches, at a stop onto the front legs, while the head stays level.
 
 Sources: Maes and others 2008 (dogs), Bullimore and Burn 2006 and Witte and
-others 2006 (horses), Heglund and Taylor 1988 (mouse to horse). Guesses: how
+others 2006 (horses), Hutchinson and Pringle 2024 (hippos, which trot even when
+they walk), Heglund and Taylor 1988 (mouse to horse). Guesses: how
 far each back bends and tips, and all of the deer beyond the rule for its size;
 the cat takes the dog's strides; the bear's longer stance.
 
-A new animal: `way: land::Way { .. }` of its own in its `Plan`. Look at it with
+A new animal: write it a `Way` here and name it in Fauna's `ways.rs`. Until then
+it goes by the `duty` and `stride` of its `Gait`, as before. Look at it with
 `--example fauna_stills -- OUT.png wolf turn 8 top` (also `start`, `stop`, `spin`).
 
 ## Nothing shakes

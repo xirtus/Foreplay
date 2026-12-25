@@ -9,7 +9,6 @@ use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
 use foreplay_eyes::AnimalEye;
-use foreplay_motion::animal::land;
 
 #[rustfmt::skip]
 const FLESH: &[Row] = &[
@@ -144,54 +143,61 @@ impl Plan {
                 graze: [1.00, 0.63, -0.65],
                 bow: 1.5,
                 flag: 0.0,
-                way: land::BEAR,
                 gaits: vec![
                     Gait {
                         name: "walk",
                         from: 0.0,
                         lands: [0.18, 0.68, 0.0, 0.5],
+                        duty: 0.68,
                         lift: 0.09,
                         bob: [0.012, 2.0, 0.30],
                         rock: [-0.012, 2.0, 0.05],
                         arch: [0.0, 0.0],
                         sway: 0.050,
                         rush: 0.0,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                     Gait {
                         name: "running walk",
                         from: 0.60,
                         lands: [0.24, 0.74, 0.0, 0.5],
+                        duty: 0.55,
                         lift: 0.13,
                         bob: [0.018, 2.0, 0.26],
                         rock: [-0.012, 2.0, 0.05],
                         arch: [0.0, 0.0],
                         sway: 0.030,
                         rush: 0.1,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                     Gait {
                         name: "canter",
                         from: 1.35,
                         lands: [0.56, 0.32, 0.28, 0.0],
+                        duty: 0.37,
                         lift: 0.17,
                         bob: [0.040, 1.0, 0.42],
                         rock: [0.085, 1.0, 0.10],
                         arch: [0.12, 0.95],
                         sway: 0.0,
                         rush: 0.3,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                     Gait {
                         name: "gallop",
                         from: 3.0,
                         lands: [0.50, 0.37, 0.10, 0.0],
+                        duty: 0.24,
                         lift: 0.21,
                         bob: [0.040, 1.0, 0.34],
                         rock: [0.075, 1.0, 0.10],
                         arch: [0.24, 0.93],
                         sway: 0.0,
                         rush: 0.8,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                 ],

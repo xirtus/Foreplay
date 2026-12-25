@@ -8,7 +8,6 @@ use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
 use foreplay_eyes::AnimalEye;
-use foreplay_motion::animal::land;
 
 #[rustfmt::skip]
 const FLESH: &[Row] = &[
@@ -141,42 +140,47 @@ impl Plan {
                 graze: [1.10, 0.63, -0.70],
                 bow: 2.0,
                 flag: 0.35,
-                way: land::RACCOON,
                 gaits: vec![
                     Gait {
                         name: "walk",
                         from: 0.0,
                         lands: [0.05, 0.55, 0.0, 0.5],
+                        duty: 0.64,
                         lift: 0.10,
                         bob: [0.014, 2.0, 0.30],
                         rock: [-0.012, 2.0, 0.05],
                         arch: [0.0, 0.0],
                         sway: 0.055,
                         rush: 0.0,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                     Gait {
                         name: "trot",
                         from: 0.60,
                         lands: [0.5, 1.0, 0.0, 0.5],
+                        duty: 0.46,
                         lift: 0.15,
                         bob: [0.030, 2.0, 0.22],
                         rock: [0.0, 2.0, 0.0],
                         arch: [0.0, 0.0],
                         sway: 0.015,
                         rush: 0.1,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                     Gait {
                         name: "bound",
                         from: 1.90,
                         lands: [0.50, 0.40, 0.05, 0.0],
+                        duty: 0.27,
                         lift: 0.22,
                         bob: [0.050, 1.0, 0.34],
                         rock: [0.100, 1.0, 0.10],
                         arch: [0.32, 0.93],
                         sway: 0.0,
                         rush: 0.7,
+                        stride: 1.0,
                         tip: 1.0,
                     },
                 ],

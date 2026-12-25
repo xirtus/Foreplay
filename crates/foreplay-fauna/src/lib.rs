@@ -75,6 +75,7 @@ mod parts;
 mod paws;
 pub mod pelican;
 mod plan;
+mod ways;
 mod plumage;
 mod raccoon;
 mod scales;
