@@ -4,7 +4,7 @@ use crate::cats::{Face, in_tail};
 use crate::coat::{Skin, Spot, noise, smooth};
 use crate::plan::{Bone, bone, dice};
 use crate::wild_coat::{Place, blend};
-use bevy_math::{Vec3, vec3};
+use bevy_math::{Vec2, vec2, Vec3, vec3};
 
 /// Which cat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,13 +58,49 @@ pub(crate) fn cell(q: Vec3, size: f32, seed: u64) -> (f32, f32, f32) {
     best
 }
 
-/// Whether a place wears the coat of the head: that runs on over the crown,
-/// where the skin already moves with the neck.
-fn on_head(p: &Place, m: Vec3, f: &Face) -> bool {
-    matches!(p.on, bone::HEAD | bone::EAR_L | bone::EAR_R)
-        || matches!(p.on, bone::NAPE | bone::NECK)
-            && m.y > f.crown[1] - 1.1 * f.iris[0]
-            && m.z > 0.2 * f.crown[2]
+/// How far a place wears the coat of the head: that runs on over the crown,
+/// where the skin already moves with the neck, and ends down the neck.
+fn on_head(p: &Place, m: Vec3, f: &Face) -> f32 {
+    if matches!(p.on, bone::EAR_L | bone::EAR_R) {
+        return 1.0;
+    }
+    if !matches!(p.on, bone::HEAD | bone::NAPE | bone::NECK) {
+        return 0.0;
+    }
+    let from = f.crown[1] - 1.1 * f.iris[0];
+    let along = smooth(from - 2.6 * f.iris[0], from, m.y);
+    if p.on == bone::HEAD {
+        along
+    } else {
+        along * smooth(-0.15, 0.30, m.z / f.crown[2])
+    }
+}
+
+/// How far outside the nearest blot a place of the body is, in steps from blot
+/// to blot: uneven rounds and ovals that lie any way.
+fn blots(at: Vec2, seed: u64) -> f32 {
+    let mut best = f32::MAX;
+    let home = at.floor();
+    for i in 0..25 {
+        let n = home + vec2((i % 5) as f32, (i / 5) as f32) - Vec2::splat(2.0);
+        let key = (n.x as i64 as u64).wrapping_mul(73_856_093)
+            ^ (n.y as i64 as u64).wrapping_mul(19_349_663);
+        let own = |j: u64| dice(seed + j, key);
+        let aside = if n.y.rem_euclid(2.0) < 1.0 { 0.0 } else { 0.5 };
+        let off = at - n - vec2(aside + 0.55 * own(1), 0.55 * own(2));
+        let way = Vec2::from_angle(std::f32::consts::PI * own(3));
+        let (along, across) = (off.dot(way), off.perp_dot(way));
+        let size = 0.17 + 0.13 * own(4);
+        best = best.min((along * (0.66 + 0.34 * own(5))).hypot(across) - size);
+    }
+    best
+}
+
+/// A place laid flat: along the animal, and up its side, over the back to the
+/// one hand and under the belly to the other.
+fn flat(q: Vec3) -> Vec2 {
+    let round = 0.9 * (0.11 - q.x.abs()).max(0.0);
+    vec2(q.z, q.y + round * (2.0 * smooth(0.48, 0.60, q.y) - 1.0) * smooth(0.36, 0.42, q.y))
 }
 
 /// How far from the middle of the nearest spot a place is.
@@ -122,21 +158,34 @@ impl Skin {
         // Out, ahead, up; the paint is the same on both sides.
         let m = Self::face_mm(p.q, bones, self.size, f);
         let m = vec3(m.x.abs(), m.y, m.z);
-        if on_head(p, m, f) {
-            return match who {
-                Cat::Lion | Cat::Lioness => self.lion_head(p, m, f, who == Cat::Lion),
-                Cat::Leopard => self.leopard_head(p, m),
-                Cat::Tiger => self.tiger_head(p, m),
-                Cat::Puma => self.puma_head(p, m),
-                Cat::Bobcat => self.bobcat_head(p, m),
-            };
-        }
-        match who {
+        let head = || match who {
+            Cat::Lion | Cat::Lioness => self.lion_head(p, m, f, who == Cat::Lion),
+            Cat::Leopard => self.leopard_head(p, m),
+            Cat::Tiger => self.tiger_head(p, m),
+            Cat::Puma => self.puma_head(p, m),
+            Cat::Bobcat => self.bobcat_head(p, m),
+        };
+        let body = || match who {
             Cat::Puma => self.puma_at(p, m, f),
             Cat::Lion | Cat::Lioness => self.lion_at(p, m, f, who == Cat::Lion),
             Cat::Tiger => self.tiger_at(p),
             Cat::Leopard => self.leopard_at(p),
             Cat::Bobcat => self.bobcat_at(p),
+        };
+        let t = on_head(p, m, f);
+        if t >= 1.0 {
+            return head();
+        }
+        if t <= 0.0 {
+            return body();
+        }
+        // One coat goes over into the other in locks.
+        let t = smooth(0.0, 1.0, t + 0.25 * p.w * (1.0 - t) * t * 4.0);
+        let (a, b) = (body(), head());
+        Spot {
+            colour: a.colour.lerp(b.colour, t),
+            hair: a.hair + (b.hair - a.hair) * t,
+            rough: a.rough + (b.rough - a.rough) * t,
         }
     }
 
@@ -145,7 +194,7 @@ impl Skin {
         // In steps of which 37 are from the middle to the eye.
         let k = f.iris[0] / 37.0;
         let m = m / k;
-        let tawny = vec3(0.400, 0.292, 0.200).lerp(vec3(0.365, 0.288, 0.215), self.tint);
+        let tawny = vec3(0.400, 0.272, 0.172).lerp(vec3(0.365, 0.270, 0.190), self.tint);
         let pale = vec3(0.50, 0.385, 0.265);
         let mut c = tawny * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.017;
@@ -201,8 +250,8 @@ impl Skin {
     /// nearly black behind and below.
     fn lion_at(&self, p: &Place, m: Vec3, f: &Face, male: bool) -> Spot {
         let k = f.iris[0] / 37.0;
-        let sand = vec3(0.440, 0.310, 0.190).lerp(vec3(0.400, 0.300, 0.200), self.tint);
-        let pale = vec3(0.52, 0.41, 0.28);
+        let sand = vec3(0.440, 0.285, 0.155).lerp(vec3(0.400, 0.275, 0.165), self.tint);
+        let pale = vec3(0.560, 0.430, 0.290);
         let mut c = sand * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.009;
         let y = p.q.y + p.w * 0.012;
@@ -229,9 +278,9 @@ impl Skin {
         }
         if male && !in_tail(p.on) {
             let end = smooth(
-                0.13,
-                0.25,
-                p.q.z + 0.35 * (0.52 - p.q.y).max(-0.12) + p.w * 0.03,
+                0.06,
+                0.26,
+                p.q.z + 0.16 * (0.52 - p.q.y).max(-0.12) + p.w * 0.05,
             );
             let mane = if p.on >= bone::LEGS {
                 end * smooth(0.40, 0.50, p.q.y)
@@ -277,8 +326,9 @@ impl Skin {
         };
         if in_tail(p.on) {
             blend(&mut c, white, smooth(0.2, -0.6, p.top) * 0.8);
-            let run = q.z - 0.55 * q.y;
-            let tip = smooth(-0.97, -1.02, run);
+            // It hangs down and runs on behind.
+            let run = q.z + 0.9 * q.y;
+            let tip = smooth(-0.74, -0.79, run);
             blend(&mut c, BLACK, stripe(run / 0.062, 0.24, 0.0).max(tip));
         } else {
             let limb = p.on >= bone::LEGS;
@@ -289,7 +339,7 @@ impl Skin {
                 if limb {
                     0.0
                 } else {
-                    smooth(0.460, 0.400, y) * 0.95
+                    smooth(0.450, 0.385, y + 0.05 * noise(q * 22.0, self.seed + 12)) * 0.92
                 },
             );
             if limb {
@@ -308,18 +358,17 @@ impl Skin {
                 0.0
             };
             let wave =
-                0.020 * noise(vec3(q.z * 9.0, q.y * 7.0, 0.3), self.seed + 2) + 0.05 * (q.y - 0.55);
+                0.026 * noise(vec3(q.z * 9.0, q.y * 7.0, 0.3), self.seed + 2) + 0.16 * (q.y - 0.55) * smooth(-0.30, -0.10, q.z);
             let run = q.z - turn - lower + wave;
             let broken = noise(vec3(q.z * 16.0, q.y * 9.0, q.x.abs() * 9.0), self.seed + 3);
-            let mut wide = 0.165 + 0.09 * broken;
+            let mut wide = 0.115 + 0.12 * broken;
             // The shoulder and the outside of the foreleg are nearly plain.
             let plain = smooth(0.12, 0.24, q.z) * smooth(0.62, 0.54, q.y) * smooth(0.42, 0.30, q.z);
-            wide *= 1.0 - 0.9 * plain;
+            wide *= 1.0 - 0.62 * plain;
             if limb && q.z > -0.10 {
                 wide *= 0.15 + 0.85 * smooth(0.10, 0.60, p.inside);
             }
-            wide += 0.05 * smooth(0.30, 0.42, q.z);
-            let step = 0.054 + 0.010 * fore;
+            let step = 0.050 + 0.012 * fore;
             blend(&mut c, BLACK, stripe(run / step, wide, q.y * 5.0));
         }
         Spot {
@@ -339,15 +388,15 @@ impl Skin {
         let y = q.y + p.w * 0.012;
         if in_tail(p.on) {
             blend(&mut c, white, smooth(0.1, -0.6, p.top) * 0.8);
-            let spots = smooth(0.42, 0.34, spots(q, 0.036, self.seed + 3));
-            let run = q.z - 0.55 * q.y;
+            let spots = smooth(0.44, 0.36, spots(q, 0.030, self.seed + 3));
+            let run = q.z + 0.9 * q.y;
             let rings = smooth(0.30, 0.20, (run / 0.07 - (run / 0.07).round()).abs())
-                * smooth(-0.78, -0.86, run)
+                * smooth(-0.42, -0.52, run)
                 * smooth(-0.5, 0.0, p.top);
             blend(
                 &mut c,
                 BLACK * 1.2,
-                spots.max(rings).max(smooth(-1.07, -1.11, run)),
+                spots.max(rings).max(smooth(-0.92, -0.96, run)),
             );
         } else {
             let limb = p.on >= bone::LEGS;
@@ -355,6 +404,7 @@ impl Skin {
             if limb {
                 hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y);
                 blend(&mut c, white, smooth(0.10, 0.70, p.inside) * 0.9);
+                blend(&mut c, white, smooth(0.36, 0.14, q.y) * 0.60);
             } else {
                 blend(&mut c, white, low * 0.95);
             }
@@ -362,32 +412,21 @@ impl Skin {
             if neck {
                 blend(&mut c, white, smooth(-0.20, 0.40, p.under) * 0.9);
             }
-            // Solid spots down the legs, on the neck and under the belly.
-            let solid = smooth(0.455, 0.435, q.y)
-                .max(smooth(0.37, 0.39, q.z))
-                .max(smooth(0.660, 0.680, q.y));
-            let pitch = 0.040 - 0.012 * smooth(0.40, 0.15, q.y);
-            let dots = smooth(
-                0.47,
-                0.39,
-                spots(q, pitch - if neck { 0.006 } else { 0.0 }, self.seed + 5) + 0.04 * p.w,
-            );
-            // Rosettes, laid out along the body and round it.
-            let round = vec3(q.z, q.x.abs().atan2(q.y - 0.53) * 0.155, 0.0);
-            let (d, way, own) = cell(round, 0.056, self.seed + 6);
-            let broken = noise(
-                vec3(way.cos() * 1.35, way.sin() * 1.35, own * 40.0),
-                self.seed + 7,
-            );
-            let ring =
-                smooth(0.14, 0.08, (d - 0.31 - 0.05 * p.w).abs()) * smooth(-0.22, -0.08, broken);
+            // Small black blots all over; on the flank they stand in rings round
+            // a darker middle, down the legs they grow round and solid.
+            let at = flat(q) + 0.0035 * vec2(noise(q * 38.0, self.seed + 2), noise(q * 38.0, self.seed + 4));
+            let flank = smooth(0.36, 0.30, q.z) * smooth(0.455, 0.490, q.y) * smooth(0.690, 0.665, q.y);
+            let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.22, 0.30, q.y);
+            let blot = blots(at / 0.0265 + 300.5, self.seed + 5) + 0.05 * p.w;
+            let (d, _, _) = cell(vec3(at.x, at.y * 1.1, 0.0), 0.060, self.seed + 6);
+            let middle = flank * smooth(0.27, 0.17, d + 0.03 * p.w);
             blend(
                 &mut c,
-                buff * vec3(0.72, 0.62, 0.52),
-                smooth(0.36, 0.27, d) * (1.0 - solid) * 0.85,
+                buff * vec3(0.74, 0.62, 0.48),
+                flank * smooth(0.40, 0.26, d) * (1.0 - low) * 0.75,
             );
-            blend(&mut c, BLACK, ring * (1.0 - solid));
-            blend(&mut c, BLACK, dots * solid);
+            let grown = 0.055 + 0.050 * thigh + 0.03 * flank - 0.07 * smooth(0.20, 0.06, q.y);
+            blend(&mut c, BLACK, smooth(0.07, -0.05, blot - grown) * (1.0 - middle));
         }
         Spot {
             colour: c,
@@ -399,7 +438,7 @@ impl Skin {
     /// Grey brown with small dark spots, striped cheeks and forehead, black
     /// bars inside the legs, and a short tail that is white below.
     fn bobcat_at(&self, p: &Place) -> Spot {
-        let brown = vec3(0.370, 0.262, 0.160).lerp(vec3(0.335, 0.262, 0.185), self.tint);
+        let brown = vec3(0.325, 0.258, 0.192).lerp(vec3(0.300, 0.255, 0.205), self.tint);
         let mut c = brown * (1.0 + 0.9 * p.mottle);
         let neck = p.on == bone::NECK || p.on == bone::NAPE;
         let mut hair = if neck { 0.026 } else { 0.019 };
@@ -437,11 +476,12 @@ impl Skin {
             // The ruff goes over into the neck.
             if neck {
                 let tuft = noise(vec3(q.x * 70.0, q.y * 24.0, q.z * 70.0), self.seed + 21);
-                let buff = vec3(0.470, 0.340, 0.205) * (1.0 + 0.9 * tuft);
+                let buff = vec3(0.400, 0.325, 0.240) * (1.0 + 0.9 * tuft);
                 blend(&mut c, buff, 0.80 * smooth(0.9, 0.2, p.under));
             }
-            let clear = (0.65 + 0.30 * smooth(0.50, 0.36, q.y)) * if neck { 0.25 } else { 1.0 };
-            let dots = smooth(0.40, 0.26, spots(q, 0.034, self.seed + 5) + 0.05 * p.w);
+            let clear = (0.38 + 0.57 * smooth(0.56, 0.44, q.y)) * if neck { 0.25 } else { 1.0 };
+            let at = flat(q);
+            let dots = smooth(0.13, -0.03, blots(at / 0.032 + 300.5, self.seed + 5) + 0.06 * p.w);
             blend(&mut c, BLACK * 1.8, dots * clear);
         }
         Spot {
@@ -452,7 +492,12 @@ impl Skin {
     }
 
     pub(crate) fn cat_ear(&self, who: Cat, across: f32, up: f32, inside: bool) -> Spot {
-        let edge = smooth(0.72, 0.95, across.abs()).max(smooth(0.85, 1.0, up));
+        let edge = if who == Cat::Tiger && inside {
+            // Black runs far in from the outer edge and the tip.
+            smooth(-0.35, -0.70, across).max(smooth(0.66, 0.88, up))
+        } else {
+            smooth(0.72, 0.95, across.abs()).max(smooth(0.85, 1.0, up))
+        };
         let sand = vec3(0.29, 0.195, 0.115);
         let band = |from: f32, to: f32| {
             smooth(from - 0.06, from + 0.06, up) * smooth(to + 0.06, to - 0.06, up)
@@ -461,33 +506,45 @@ impl Skin {
             let hair = match who {
                 Cat::Lion => vec3(0.720, 0.410, 0.150),
                 Cat::Lioness => vec3(0.560, 0.390, 0.230),
-                Cat::Leopard => vec3(0.660, 0.540, 0.390),
-                Cat::Bobcat => vec3(0.620, 0.440, 0.250),
+                Cat::Leopard => vec3(0.600, 0.430, 0.250),
+                Cat::Bobcat => vec3(0.460, 0.400, 0.330),
+                Cat::Puma => vec3(0.500, 0.440, 0.365),
                 _ => vec3(0.56, 0.47, 0.37),
             };
             // Bare and dark only in the hollow, low and to the outside; long
             // pale hair grows at the inner edge and lies towards it.
             let hollow = (across + 0.36).hypot(1.15 * (up - 0.30));
             let skin = match who {
-                Cat::Puma | Cat::Bobcat => vec3(0.130, 0.058, 0.036),
+                Cat::Puma => vec3(0.130, 0.058, 0.036),
+                Cat::Bobcat => vec3(0.115, 0.066, 0.050),
                 Cat::Lioness => vec3(0.150, 0.085, 0.045),
                 _ => vec3(0.045, 0.026, 0.018),
             };
-            let tuft = smooth(-0.15, 0.45, across) * smooth(0.80, 0.40, up);
+            // The hollow of a tiger's and a leopard's shows further out.
+            let wide = if matches!(who, Cat::Tiger | Cat::Leopard) { 0.20 } else { 0.0 };
+            // A bobcat's white hair reaches across most of the ear.
+            let (from, to) = if who == Cat::Bobcat { (-0.45, 0.15) } else { (-0.15, 0.45) };
+            let tuft = smooth(from, to, across) * smooth(0.80, 0.40, up);
+            let white = match who {
+                Cat::Bobcat => 0.85,
+                Cat::Puma => 0.70,
+                Cat::Tiger => 0.90,
+                _ => 0.45,
+            };
             let c = hair
-                .lerp(WHITE, 0.45 * tuft)
-                .lerp(skin, 0.90 * smooth(0.62, 0.22, hollow));
+                .lerp(WHITE, white * tuft)
+                .lerp(skin, 0.90 * smooth(0.62 + wide, 0.22 + wide, hollow));
             let long = match who {
                 Cat::Lion => 0.030,
                 Cat::Lioness => 0.040,
-                Cat::Bobcat => 0.030,
+                Cat::Bobcat => 0.042,
                 _ => 0.028,
             };
             let rim = match who {
                 Cat::Tiger => BLACK * 1.8,
                 _ => hair.lerp(WHITE, 0.4),
             };
-            let bare = smooth(0.70, 0.35, hollow);
+            let bare = smooth(0.70, 0.35, hollow) * if who == Cat::Tiger { 0.6 } else { 1.0 };
             (c, rim, (0.006 + long * tuft) * (1.0 - 0.9 * bare))
         } else {
             let dark = BLACK * 1.8;

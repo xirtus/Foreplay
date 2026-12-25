@@ -54,6 +54,8 @@ pub enum AnimalEye {
     Puma,
     /// Amber, round.
     Lion,
+    /// A young lioness, browner than an old lion's.
+    Lioness,
     /// Yellow gold, round.
     Tiger,
     /// Between green and yellow, round.
@@ -229,7 +231,7 @@ impl AnimalEye {
             Self::WolfMale | Self::Dog | Self::DogBlue | Self::DogBrown | Self::DogWarm | Self::DogHeavy => 11.0,
             Self::Lynx => 11.5,
             Self::Puma => 15.0,
-            Self::Lion => 20.0,
+            Self::Lion | Self::Lioness => 20.0,
             Self::Tiger => 21.0,
             Self::Leopard => 16.5,
             Self::Bobcat => 11.5,
@@ -600,6 +602,18 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::Lioness => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(
+                    0.66,
+                    0.25,
+                    round,
+                    [0.062, 0.032, 0.012],
+                    [0.128, 0.066, 0.024],
+                    RUFF,
+                )
+            },
             Self::Tiger => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
@@ -607,8 +621,8 @@ impl AnimalEye {
                     0.74,
                     0.22,
                     round,
-                    [0.110, 0.068, 0.026],
-                    [0.175, 0.125, 0.055],
+                    [0.135, 0.070, 0.022],
+                    [0.205, 0.122, 0.042],
                     RUFF,
                 )
             },
@@ -1443,7 +1457,7 @@ impl AnimalEye {
     pub const fn is_cat(self) -> bool {
         matches!(
             self,
-            Self::Puma | Self::Lion | Self::Tiger | Self::Leopard | Self::Bobcat
+            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat
         )
     }
 
