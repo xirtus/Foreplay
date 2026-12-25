@@ -315,6 +315,13 @@ fn harbour_views(lay: &Layout, out: &mut Vec<View>) {
     let eye = mid + back * 6.0 + Vec3::new(0.0, 1.7, 0.0);
     let eye = Vec3::new(eye.x, lay.h(eye.x, eye.z).max(1.7) + 1.7, eye.z);
     out.push(v("23_harbour_piazza", eye, pl + Vec3::new(0.0, 4.0, 0.0), 70.0, pl, 70.0));
+    // the fountain on it from a cafe chair, and close by
+    let side = Vec3::new(-back.z, 0.0, back.x);
+    let g = Vec3::new(pl.x, lay.h(pl.x, pl.z), pl.z);
+    let eye = g - back * 6.6 + side * 2.6 + Vec3::new(0.0, 1.75, 0.0);
+    out.push(v("35_harbour_fountain", eye, g + Vec3::new(0.0, 1.25, 0.0), 60.0, pl, 40.0));
+    let eye = g - back * 3.3 + side * 1.0 + Vec3::new(0.0, 1.55, 0.0);
+    out.push(v("36_harbour_dolphins", eye, g + Vec3::new(0.0, 0.85, 0.0), 58.0, pl, 40.0));
 }
 
 /// Street-level town close-ups (facade at ~4 m, an alley, the plaza edge,
@@ -371,6 +378,8 @@ fn town_closeups(lay: &Layout, out: &mut Vec<View>) {
     let d = (Vec3::new(edge.x - t.x, 0.0, edge.z - t.z)).normalize_or_zero();
     let eye = t + d * (lay.town.plaza_radius * 0.35) + Vec3::new(0.0, 1.7, 0.0);
     out.push(v("19_town_plaza", eye, edge + d * 8.0 + Vec3::new(0.0, 4.0, 0.0), 72.0, edge, 90.0));
+    let eye = t + d * 9.5 + Vec3::new(0.0, 1.7, 0.0);
+    out.push(v("37_town_fountain", eye, t + Vec3::new(0.0, 1.6, 0.0), 60.0, t, 60.0));
 }
 
 /// Ground foliage close-ups picked from the cover rules (`grassfield`): a

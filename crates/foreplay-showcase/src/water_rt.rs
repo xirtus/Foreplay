@@ -132,6 +132,7 @@ fn vertex_albedo(m: u32, c: [f32; 4]) -> [f32; 3] {
     let mul = |b: [f32; 3]| [b[0] * tint[0], b[1] * tint[1], b[2] * tint[2]];
     let paint = |k: f32| [tint[0] * k, tint[1] * k, tint[2] * k];
     let a = match m {
+        mat::WORN_STONE => paint(0.95),
         mat::PLASTER | mat::ASHLAR | mat::DRESSED_STONE => mul([0.78, 0.74, 0.66]),
         mat::ROOF_TILE => mul([0.55, 0.27, 0.16]),
         mat::STONE_BLOCK | mat::COBBLE => mul([0.58, 0.54, 0.46]),

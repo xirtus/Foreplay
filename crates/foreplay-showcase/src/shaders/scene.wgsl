@@ -1099,6 +1099,44 @@ fn plaster_wall(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux_in: f32, ca: f32
 
 // Dressed limestone: ashlar walls (CC0 sandstone_blocks_04 scan, rock layer 1)
 // or plain dressed trims (aux2 < 0.5: no joints, chisel texture).
+// Carved limestone out of doors for centuries: every block a little different, small pits and
+// fossils, grey crust on top, dark in the hollows, and green damp at the foot.
+fn worn_stone(p: vec3f, n: vec3f, base: vec3f, own: f32, ground: f32, ao: f32, dist: f32, px: f32) -> Surface {
+    var s: Surface;
+    let q = p + own * 17.0;
+    let cloud = fbm3(q * 1.7, 3);
+    // detail goes before it would shimmer
+    let fine = 1.0 - smoothstep(0.004, 0.016, px);
+    let grain = mix(0.5, vnoise3(q * 95.0), fine);
+    let bed = vnoise3(vec3f(q.x * 2.0, q.y * 21.0, q.z * 2.0));
+    var c = base * (0.84 + 0.28 * own) * (0.80 + 0.28 * cloud + 0.10 * bed + 0.08 * grain);
+    c = mix(c, c * vec3f(1.10, 0.96, 0.78), smoothstep(0.45, 0.75, vnoise3(q * 3.1)) * 0.45);
+    let pits = smoothstep(0.70, 0.80, vnoise3(q * vec3f(46.0, 70.0, 46.0))) * smoothstep(0.45, 0.65, cloud) * fine;
+    c *= 1.0 - 0.45 * pits;
+    // what rain leaves behind where it cannot wash
+    let hollow = smoothstep(0.80, 0.35, ao);
+    c = mix(c, c * vec3f(0.46, 0.42, 0.35), hollow * 0.75);
+    let up = smoothstep(0.55, 0.95, n.y);
+    let crust = smoothstep(0.55, 0.72, fbm3(q * 5.3, 3)) * mix(0.18, 0.65, up);
+    c = mix(c, vec3f(0.30, 0.30, 0.27) * (0.8 + 0.4 * grain), crust * 0.55);
+    let gold = smoothstep(0.62, 0.70, vnoise3(q * 9.0 + 4.0)) * smoothstep(0.45, 0.6, vnoise3(q * 41.0)) * smoothstep(0.5, 0.65, cloud) * up;
+    c = mix(c, vec3f(0.55, 0.40, 0.13), gold * 0.35);
+    let damp = 1.0 - smoothstep(0.02, 0.24, p.y - ground + (cloud - 0.5) * 0.25);
+    c = mix(c, c * vec3f(0.52, 0.56, 0.42), damp * 0.7);
+    s.albedo = c;
+    let e = 0.006;
+    let h0 = vnoise3(q * 62.0);
+    let bump = vec3f(vnoise3((q + vec3f(e, 0.0, 0.0)) * 62.0) - h0, vnoise3((q + vec3f(0.0, e, 0.0)) * 62.0) - h0, vnoise3((q + vec3f(0.0, 0.0, e)) * 62.0) - h0);
+    s.n = normalize(n - (bump - n * dot(bump, n)) * 0.15 * fine);
+    s.rough = clamp(0.80 + 0.10 * grain - damp * 0.18, 0.4, 1.0);
+    s.metal = 0.0;
+    s.ao = ao * (1.0 - 0.35 * pits);
+    s.transl = 0.0;
+    s.emissive = vec3f(0.0);
+    s.spec = 0.6;
+    return s;
+}
+
 fn dressed_stone(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, ao: f32, dist: f32, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f, ashlar: bool) -> Surface {
     var s: Surface;
     let hw = wall_heights(p, aux, ca);
@@ -1545,6 +1583,9 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         case 32u: { // RockForge granite (the cliff under the falls), Rainline's wet look
             let wet = 1.0 - clamp(i.color.a, 0.0, 1.0);
             s = stone_surface(p, n, i.uv, i.aux, wet, max(length(gx), length(gy)), dist, gx, gy);
+        }
+        case 36u: { // carved limestone (riviera.rs)
+            s = worn_stone(p, n, base, i.aux, i.color.a, i.ao, dist, max(length(gx), length(gy)));
         }
         case 14u: { // skin (fish, sharks, rays)
             let top = smoothstep(-0.3, 0.6, n.y);

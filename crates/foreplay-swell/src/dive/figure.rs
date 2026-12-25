@@ -8,6 +8,7 @@
 
 use super::shape::{Shape, curve, kind};
 use super::swim::Diver;
+use super::life::Cut;
 use super::{garden, life};
 use crate::look::{Bone, Corner, EYES, Hung, Place, packed};
 use crate::surfer::Finished;
@@ -355,9 +356,44 @@ impl Figure {
     }
 
     /// The hair, lashes and brows at rest, for `Look::add_beast`, on one bone: the last of [`Figure::looks_at`].
+    /// Hair by hair up close; further away one stands for several, and is as much wider.
     #[must_use]
-    pub fn hair(&self) -> (Vec<Hung>, Vec<u32>) {
-        (self.head.iter().map(|c| Hung { skin: *c, bones: [0; 4], weights: [1.0, 0.0, 0.0, 0.0], grain: packed(Vec3::Y) }).collect(), self.head_tris.clone())
+    pub fn hair(&self) -> Vec<Cut> {
+        // each hair is a ribbon: two corners side by side at every step, two triangles between steps
+        let mut hairs: Vec<(usize, usize)> = Vec::new();
+        for t in self.head_tris.chunks_exact(6) {
+            let (a, b) = (t[0] as usize, t[5] as usize + 1);
+            match hairs.last_mut() {
+                Some(h) if h.1 == a + 2 => h.1 = b,
+                _ => hairs.push((a, b)),
+            }
+        }
+        [(1usize, 1usize, 0.75), (3, 1, 2.2), (9, 2, 5.5), (30, 3, 60.0)]
+            .map(|(n, stride, far)| {
+                let (mut out, mut tris) = (Vec::new(), Vec::new());
+                for (id, (from, to)) in hairs.iter().copied().enumerate() {
+                    // brows and lashes are short, and lose their shape sooner
+                    let long = Vec3::from(self.head[from].at).distance(Vec3::from(self.head[to - 1].at));
+                    let n = if long < 0.022 { n.div_ceil(6) } else { n };
+                    if id % n != 0 {
+                        continue;
+                    }
+                    let wide = (n as f32).powf(0.75);
+                    let last = (to - from) / 2 - 1;
+                    let steps = (0..last).step_by(stride).chain([last]);
+                    for (i, k) in steps.enumerate() {
+                        let pair = [self.head[from + 2 * k], self.head[from + 2 * k + 1]];
+                        let mid = (Vec3::from(pair[0].at) + Vec3::from(pair[1].at)) * 0.5;
+                        let a = out.len() as u32;
+                        out.extend(pair.map(|c| Hung { skin: Corner { at: (mid + (Vec3::from(c.at) - mid) * wide).to_array(), ..c }, bones: [0; 4], weights: [1.0, 0.0, 0.0, 0.0], grain: packed(Vec3::Y) }));
+                        if i > 0 {
+                            tris.extend([a - 2, a - 1, a, a, a - 1, a + 1]);
+                        }
+                    }
+                }
+                (out, tris, far)
+            })
+            .into()
     }
 
     /// Both eyeballs at rest, for `Look::add_beast`: a bone each, and one for the white in the corners.

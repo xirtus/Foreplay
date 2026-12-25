@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: MPL-2.0
+//! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
+//!
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+
+use bevy_math::{DVec3, Vec3};
+use foreplay_polyamour::building_model::{BuildingModel, Stuff};
+use foreplay_riviera::bake::{Tree, bake};
+use foreplay_riviera::house::{HouseSpec, Style, house};
+use foreplay_riviera::{Fountain, FountainSpec, fountain};
+use rayon::prelude::*;
+
+fn color(s: Stuff, tint: f32, paint: &foreplay_riviera::house::Paints) -> (Vec3, f32) {
+    match s {
+        Stuff::Stucco => (Vec3::from(if tint > 0.5 { paint.pale } else { paint.wall }), 0.02),
+        Stuff::PaintedWood => (Vec3::from(if tint < 0.25 { paint.shutter } else if tint < 0.55 { paint.door } else { paint.frame }), 0.15),
+        Stuff::Glass => (Vec3::new(0.02, 0.03, 0.04), 0.9),
+        Stuff::Terracotta => (Vec3::new(0.42, 0.17, 0.08) * (0.8 + 0.4 * tint), 0.03),
+        Stuff::WroughtIron | Stuff::Dark => (Vec3::splat(0.02), 0.2),
+        Stuff::Timber => (Vec3::new(0.16, 0.10, 0.06), 0.05),
+        Stuff::Zinc => (Vec3::new(0.25, 0.27, 0.28), 0.3),
+        Stuff::Verdigris => (Vec3::new(0.17, 0.33, 0.27), 0.2),
+        Stuff::Brick => (Vec3::new(0.33, 0.13, 0.07), 0.03),
+        Stuff::Cloth => (Vec3::new(0.55, 0.12, 0.08), 0.02),
+        Stuff::GlazedTile => {
+            let c = [Vec3::new(0.012, 0.06, 0.16), Vec3::new(0.02, 0.22, 0.32), Vec3::new(0.12, 0.42, 0.44), Vec3::new(0.72, 0.70, 0.62)];
+            (c[((tint * 4.0) as usize).min(3)], 0.5)
+        }
+        Stuff::Bronze => (Vec3::new(0.10, 0.16, 0.12), 0.35),
+        Stuff::Lead => (Vec3::new(0.16, 0.17, 0.18), 0.3),
+        Stuff::Travertine => (Vec3::new(0.36, 0.31, 0.25), 0.03),
+        Stuff::Mortar => (Vec3::new(0.35, 0.33, 0.29), 0.02),
+        _ => (Vec3::new(0.56, 0.49, 0.39), 0.05),
+    }
+}
+
+fn hash(p: Vec3) -> f32 {
+    let q = p.floor().as_ivec3();
+    let mut h = (q.x.wrapping_mul(73_856_093) ^ q.y.wrapping_mul(19_349_663) ^ q.z.wrapping_mul(83_492_791)) as u32;
+    h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
+    (h ^ (h >> 15)) as f32 / u32::MAX as f32
+}
+
+fn noise(p: Vec3) -> f32 {
+    let (i, f) = (p.floor(), p - p.floor());
+    let f = f * f * (3.0 - 2.0 * f);
+    let mut s = 0.0;
+    for k in 0..8 {
+        let c = Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32);
+        let w = c * f + (1.0 - c) * (1.0 - f);
+        s += w.x * w.y * w.z * hash(i + c + 0.5);
+    }
+    s
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+    let list = |k: &str, d: [f32; 3]| get(k).map_or(d, |s| {
+        let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect();
+        [v[0], v[1], v[2]]
+    });
+    let what = get("--what").unwrap_or_else(|| "harbour".into());
+    let seed: u64 = get("--seed").map_or(1, |s| s.parse().unwrap());
+    let plot = list("--plot", [7.0, 8.0, 3.0]);
+    let built = std::cell::RefCell::new(None);
+    let grow = |style| {
+        let s = HouseSpec::new(style, f64::from(plot[0]), f64::from(plot[1]), plot[2] as u32, seed);
+        println!("{s:?}");
+        let h = house(&s);
+        let model = h.model.clone();
+        built.replace(Some(h));
+        Fountain { model, ..Fountain::default() }
+    };
+    let t = std::time::Instant::now();
+    let f = match what.as_str() {
+        "town" => fountain(&FountainSpec::hill_town()),
+        "harbour" => fountain(&FountainSpec::harbour()),
+        "hill" => grow(Style::Hill),
+        "front" => grow(Style::Harbour),
+        "arcade" => grow(Style::Arcade),
+        _ => grow(Style::White),
+    };
+    let b = if let Some(h) = &built.take() { h.baked() } else { bake(&f.model, 1.2) };
+    let paint = foreplay_riviera::house::paints(if what == "white" { Style::White } else { Style::Harbour }, seed);
+    println!("{} pieces, {} triangles, {:.1} s", f.model.pieces.len(), b.indices.len() / 3, t.elapsed().as_secs_f32());
+    if get("--count").is_some() {
+        let mut by = std::collections::BTreeMap::new();
+        for t in b.indices.chunks_exact(3) {
+            let p = &b.points[t[0] as usize];
+            *by.entry(format!("{:?} {:.1}", p.stuff, if p.stuff == Stuff::Terracotta { 0.0 } else { p.tint })).or_insert(0usize) += 1;
+        }
+        println!("{by:?}");
+        return;
+    }
+    let tree = Tree::new(b.triangles());
+    // the tree sorted its triangles: find each one's corners again by position
+    let mut find = std::collections::HashMap::new();
+    let key = |t: &[Vec3; 3]| t.map(|p| p.to_array().map(f32::to_bits));
+    for (i, t) in b.triangles().iter().enumerate() {
+        find.insert(key(t), i);
+    }
+    let mut water = BuildingModel::default();
+    for s in &f.streams {
+        let mut line = s.line.clone();
+        line.truncate(line.len());
+        water.once(foreplay_polyamour::building_trim::tube(&line, s.radius, 8), Stuff::Glass);
+    }
+    let wet = Tree::new(bake(&water, 0.0).triangles());
+    let (w, h) = get("--size").map_or((1100usize, 800usize), |s| {
+        let v: Vec<usize> = s.split('x').map(|x| x.parse().unwrap()).collect();
+        (v[0], v[1])
+    });
+    let at = Vec3::from(list("--at", [0.0, 1.2, 0.0]));
+    let [yaw, pitch, far] = list("--from", [30.0, 14.0, 8.5]);
+    let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
+    let back = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
+    let eye = at + back * far;
+    let right = Vec3::Y.cross(back).normalize();
+    let up = back.cross(right);
+    let zoom = get("--lens").map_or(45.0, |s| s.parse::<f32>().unwrap()) / 18.0;
+    let sun = Vec3::from(list("--sun", [-0.62, 0.55, 0.52])).normalize();
+    let sky = |d: Vec3| Vec3::new(0.38, 0.55, 0.85).lerp(Vec3::new(0.80, 0.84, 0.88), (1.0 - d.y.max(0.0)).powi(4)) * 0.95;
+    let lit = |p: Vec3, n: Vec3| if n.dot(sun) > 0.0 && tree.hit(p + n * 0.003, sun, 50.0, true).is_none() { n.dot(sun) } else { 0.0 };
+    let pool = |p: Vec3, y: f32| f.pools.iter().any(|q| {
+        (q.level as f32 - y).abs() < 1e-4 && {
+            let k = q.outline.len();
+            let z = DVec3::new(f64::from(p.x), f64::from(-p.z), 0.0).truncate();
+            let mut inside = false;
+            for i in 0..k {
+                let (a, c) = (q.outline[i], q.outline[(i + 1) % k]);
+                if (a.y > z.y) != (c.y > z.y) && z.x < (c.x - a.x) * (z.y - a.y) / (c.y - a.y) + a.x {
+                    inside = !inside;
+                }
+            }
+            inside
+        }
+    });
+    let solid = |from: Vec3, d: Vec3| -> (f32, Vec3) {
+        let ground = if d.y < 0.0 { -from.y / d.y } else { f32::MAX };
+        let hit = tree.hit(from, d, ground.min(200.0), false);
+        if let Some((t, k)) = hit {
+            let p = from + d * t;
+            let tri = tree.triangle(k);
+            let i = find[&key(&tri)];
+            let c = [0, 1, 2].map(|j| b.points[b.indices[i * 3 + j] as usize]);
+            let area = |a: Vec3, b: Vec3, c: Vec3| (b - a).cross(c - a).length();
+            let q = [area(p, tri[1], tri[2]), area(tri[0], p, tri[2]), area(tri[0], tri[1], p)];
+            let all = (q[0] + q[1] + q[2]).max(1e-12);
+            let mut n = Vec3::ZERO;
+            let mut open = 0.0;
+            for j in 0..3 {
+                n += c[j].normal * (q[j] / all);
+                open += c[j].open * (q[j] / all);
+            }
+            let n = n.normalize_or(Vec3::Y);
+            let (mut a, shine) = color(c[0].stuff, c[0].tint, &paint);
+            let rough = noise(p * 9.0) * 0.5 + noise(p * 38.0) * 0.3 + noise(p * 160.0) * 0.2;
+            a *= (0.80 + 0.40 * rough) * (0.92 + 0.16 * c[0].own);
+            // dirt where the light is low, damp near the water
+            if shine < 0.1 {
+                a = a.lerp(a * Vec3::new(0.55, 0.50, 0.42), ((0.75 - open) * 1.3).clamp(0.0, 0.8));
+            }
+            let s = lit(p, n);
+            let amb = sky(n) * open * (0.6 + 0.4 * n.y) * 0.55 + Vec3::new(0.30, 0.25, 0.19) * open * (0.5 - 0.5 * n.y) * 0.6;
+            let hv = (sun - d).normalize();
+            let spec = shine * s.signum().max(0.0) * n.dot(hv).max(0.0).powf(60.0) * 3.0;
+            return (t, a * (Vec3::new(2.5, 2.25, 1.9) * s + amb * 1.25) + spec);
+        }
+        if ground < 200.0 {
+            let p = from + d * ground;
+            // dark and light pebbles set on edge
+            let r = Vec3::new(p.x, 0.0, p.z).length();
+            let g = Vec3::new(0.34, 0.30, 0.25) * (0.7 + 0.5 * hash(Vec3::new(p.x * 28.0, 0.0, p.z * 28.0)));
+            let g = if r > f.reach as f32 { g } else { g * 0.6 };
+            let s = lit(p, Vec3::Y);
+            return (ground, g * (Vec3::new(2.5, 2.25, 1.9) * s + sky(Vec3::Y) * 0.6));
+        }
+        (f32::MAX, sky(d))
+    };
+    let shade = |from: Vec3, d: Vec3| -> Vec3 {
+        let (t, mut c) = solid(from, d);
+        let mut near = t;
+        for q in &f.pools {
+            let y = q.level as f32;
+            let k = (y - from.y) / d.y;
+            if d.y < 0.0 && k > 0.0 && k < near && pool(from + d * k, y) {
+                let p = from + d * k;
+                let e = 0.03;
+                let hgt = |p: Vec3| noise(p * 13.0) * 0.02 + noise(p * 31.0) * 0.006;
+                let n = Vec3::new(hgt(p) - hgt(p + Vec3::X * e), e * 1.8, hgt(p) - hgt(p + Vec3::Z * e)).normalize();
+                let into = (d * 0.75 - n * 0.35).normalize();
+                let (deep, under) = solid(p, into);
+                let r = d - 2.0 * d.dot(n) * n;
+                let (_, mirror) = solid(p + Vec3::Y * 0.002, r.with_y(r.y.max(0.02)));
+                let fres = 0.02 + 0.98 * (1.0 + d.dot(n)).clamp(0.0, 1.0).powi(5);
+                let fade = Vec3::new(-1.5, -0.35, -0.25) * deep.min(3.0);
+                c = under * Vec3::new(fade.x.exp(), fade.y.exp(), fade.z.exp()) * (1.0 - fres) + mirror * fres;
+                near = k;
+            }
+        }
+        if let Some((k, _)) = wet.hit(from, d, near, false) {
+            let p = from + d * k;
+            let s = noise(p * Vec3::new(90.0, 14.0, 90.0));
+            c = c.lerp(Vec3::splat(1.15), 0.25 + 0.5 * s);
+        }
+        c
+    };
+    let n = get("--aa").map_or(2usize, |s| s.parse().unwrap());
+    let px: Vec<[u8; 3]> = (0..w * h)
+        .into_par_iter()
+        .map(|i| {
+            let mut c = Vec3::ZERO;
+            for k in 0..n * n {
+                let x = (i % w) as f32 + ((k % n) as f32 + 0.5) / n as f32;
+                let y = (i / w) as f32 + ((k / n) as f32 + 0.5) / n as f32;
+                let d = (right * ((x / w as f32 - 0.5) * 2.0) + up * ((0.5 - y / h as f32) * 2.0 * h as f32 / w as f32) - back * zoom).normalize();
+                let v = shade(eye, d);
+                c += v / (v + 0.65) * 1.25;
+            }
+            (c / (n * n) as f32).to_array().map(|v| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8)
+        })
+        .collect();
+    let out = args.first().expect("a file to write");
+    image::save_buffer(out, px.as_flattened(), w as u32, h as u32, image::ColorType::Rgb8).unwrap();
+}
