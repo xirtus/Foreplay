@@ -491,7 +491,8 @@ impl Skin {
                 smooth(-6.2, -1.2, m.z + p.w * 0.6) * 0.62,
             );
             // The bridge is darker, the cheek under the eye warmer, and lips
-            // and chin are pale.
+            // and chin are pale. It all runs out before the neck.
+            let cheek = smooth(-17.5, -9.5, m.z + p.w * 1.5);
             blend(
                 &mut c,
                 brown * 0.62,
@@ -500,12 +501,14 @@ impl Skin {
             blend(
                 &mut c,
                 vec3(0.300, 0.200, 0.110),
-                smooth(2.0, -0.6, m.y + p.w) * smooth(-4.0, -9.0, m.z) * 0.55,
+                smooth(2.0, -0.6, m.y + p.w) * smooth(-4.0, -9.0, m.z) * cheek * 0.45,
             );
             blend(
                 &mut c,
                 pale,
-                smooth(-0.6, -2.4, m.y + p.w * 0.5 + 0.10 * (m.z + 4.0)) * 0.85,
+                smooth(-0.6, -2.4, m.y + p.w * 0.5 + 0.10 * (m.z + 4.0))
+                    * cheek.max(smooth(-4.0, -6.5, m.y))
+                    * 0.85,
             );
             // A narrow pale ring round the eye, and short hair that leaves it free.
             let far = m.distance(vec3(4.0, 2.9, -9.0));
