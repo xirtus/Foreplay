@@ -30,7 +30,7 @@
 
 use crate::ball::{Ball, GRAVITY, Goal, Make, Touch};
 use crate::duo::{Build, Fingers};
-use crate::ice::{BLADE, Edge, Skates};
+use crate::ice::{Edge, Runners, Skates};
 use crate::limbs::{One, ease};
 use crate::own::smooth;
 use crate::skeleton::{Globals, wrap_pi};
@@ -227,6 +227,19 @@ impl Skater {
             shots: 0,
             rest: 0.0,
         }
+    }
+
+    /// Changes what is under the boots: wheels for roller hockey.
+    #[must_use]
+    pub fn on(mut self, runners: Runners) -> Self {
+        self.legs.put_on(runners);
+        self
+    }
+
+    /// What they skate on.
+    #[must_use]
+    pub fn runners(&self) -> Runners {
+        self.legs.runners()
     }
 
     #[must_use]
@@ -633,11 +646,12 @@ impl Skater {
         let turn = Quat::from_rotation_y(yaw);
         let s = self.side();
         let top = 1 - self.low;
+        let stand = self.legs.runners().stand();
         let toe = turn * Quat::from_rotation_y(self.toe) * Vec3::Z;
         // The upper hand is by the hip on the other side, further out for
         // what is further away.
         let swing = if let Do::Send(d) = self.now { smooth((d.t + 0.35) / 0.2) * (1.0 - smooth((d.t - 0.2) / 0.3)) } else { 0.0 };
-        let near = Vec3::new(-0.19 * s, 0.84 + BLADE / size, 0.24 + 0.18 * swing) * size;
+        let near = Vec3::new(-0.19 * s, 0.84 + stand / size, 0.24 + 0.18 * swing) * size;
         // In one hand it is as high as the hips, and drawn back up to the chest
         // when the other arm comes ahead: from film.
         let back = self.legs.pumped(self.low);
@@ -650,10 +664,10 @@ impl Skater {
         near.z = near.z.max(0.27 * size);
         // Wound up, it is before the chest.
         let wound = if let Do::Send(d) = self.now { if d.slap { smooth((d.t + WIND + SLAP) / 0.35) * (1.0 - smooth((d.t + SLAP) / 0.16)) } else { 0.0 } } else { 0.0 };
-        let near = near.lerp(Vec3::new(0.06 * s, 1.06 + BLADE / size, 0.46) * size, wound);
+        let near = near.lerp(Vec3::new(0.06 * s, 1.06 + stand / size, 0.46) * size, wound);
         // And after the puck the arms reach out behind it.
         let after = if let Do::Send(d) = self.now { smooth(d.t / 0.10) * (1.0 - smooth((d.t - AFTER + 0.22) / 0.20)) } else { 0.0 };
-        let near = near.lerp(Vec3::new(-0.08 * s, 0.98 + BLADE / size, 0.44) * size, after);
+        let near = near.lerp(Vec3::new(-0.08 * s, 0.98 + stand / size, 0.44) * size, after);
         self.hands += (near - self.hands) * (1.0 - (-16.0 * dt).exp());
         let heel = blade - toe * Stick::HALF;
         // It is as far from the blade as the shaft is long, so it comes up when

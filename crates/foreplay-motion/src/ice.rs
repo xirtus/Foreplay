@@ -10,8 +10,10 @@
 //! which is the push. The faster they are, the less it has to be turned out.
 //! In a curve they lean into it and cross the outer foot over the inner one.
 //! Only a hockey stop goes sideways, and throws up snow.
-//! [`crate::hockey`] plays on it.
+//! [`crate::hockey`] plays on it. On wheels ([`Runners`]) the stride is the
+//! same, but nothing scrapes: one foot drags behind the other to stop.
 
+use crate::duo::{Build, Fingers};
 use crate::limbs::{One, Trunk};
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
@@ -90,6 +92,52 @@ fn track(p: f32, n: usize, t: impl Fn(usize) -> f32, of: impl Fn(usize) -> Vec3)
     at
 }
 
+/// What they skate on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Runners {
+    /// Steel, on ice.
+    #[default]
+    Blades,
+    /// Four wheels in a row, on asphalt or a smooth floor.
+    Inline,
+    /// Two and two wheels: roller skates.
+    Quads,
+}
+
+impl Runners {
+    /// From the ground up to the sole of the boot, for somebody of 1.75 m.
+    #[must_use]
+    pub fn stand(self) -> f32 {
+        match self {
+            Self::Blades => BLADE,
+            Self::Inline => 0.098,
+            Self::Quads => 0.090,
+        }
+    }
+
+    /// From the middle to the front of what touches the ground.
+    fn front(self) -> f32 {
+        match self {
+            Self::Blades => 0.11,
+            Self::Inline => 0.122,
+            Self::Quads => 0.075,
+        }
+    }
+
+    #[must_use]
+    pub fn wheels(self) -> bool {
+        self != Self::Blades
+    }
+
+    /// The hardest stop, m/s². Wheels do not scrape sideways as steel does:
+    /// one foot drags behind the other. Half of 335 skaters on a trail took
+    /// 9.6 m or less to stop and one in seven 4.6 m, from about 4.4 m/s
+    /// (Pernia, Florida Department of Transportation): 1.0 and 2.1 m/s².
+    fn halts(self) -> f32 {
+        if self.wheels() { 2.1 } else { 7.7 }
+    }
+}
+
 /// One skate.
 #[derive(Clone, Copy, Debug)]
 pub struct Edge {
@@ -102,20 +150,22 @@ pub struct Edge {
     /// The heel comes up over the toe.
     pub pitch: f32,
     pub on: bool,
-    /// How fast it scrapes sideways: snow.
+    /// How fast it scrapes sideways: snow, or wheels that drag.
     pub scrape: f32,
+    pub runners: Runners,
 }
 
 impl Edge {
     /// Where the skate is, for somebody `size` times 1.75 m: the middle of
     /// the blade as it lies flat, and its turn. Y is up out of the ice and Z
-    /// to the toes; the sole of the boot is [`BLADE`] above.
+    /// to the toes; the sole of the boot is
+    /// [`Runners::stand`] above.
     #[must_use]
     pub fn frame(&self, size: f32) -> (Vec3, Quat) {
         let flat = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_z(self.roll);
         let turn = flat * Quat::from_rotation_x(self.pitch);
         // Pitched, it stands on the front of the blade.
-        let front = Vec3::new(0.0, 0.0, 0.11 * size);
+        let front = Vec3::new(0.0, 0.0, self.runners.front() * size);
         (self.at + flat * front - turn * front, turn)
     }
 }
@@ -170,7 +220,7 @@ impl Skates {
 
     pub(crate) fn new(at: Vec3, yaw: f32, size: f32) -> Self {
         let q = Quat::from_rotation_y(yaw);
-        let edges = [1.0, -1.0].map(|s| Edge { at: at + q * Vec3::X * (0.12 * s * size), yaw: yaw + 0.10 * s, roll: 0.0, pitch: 0.0, on: true, scrape: 0.0 });
+        let edges = [1.0, -1.0].map(|s| Edge { at: at + q * Vec3::X * (0.12 * s * size), yaw: yaw + 0.10 * s, roll: 0.0, pitch: 0.0, on: true, scrape: 0.0, runners: Runners::Blades });
         Self {
             size,
             at,
@@ -221,6 +271,17 @@ impl Skates {
         smooth(self.effort)
     }
 
+    /// Changes what is under the boots.
+    pub(crate) fn put_on(&mut self, runners: Runners) {
+        for e in &mut self.edges {
+            e.runners = runners;
+        }
+    }
+
+    pub(crate) fn runners(&self) -> Runners {
+        self.edges[0].runners
+    }
+
     pub(crate) fn edges(&self) -> [Edge; 2] {
         self.edges
     }
@@ -263,6 +324,7 @@ impl Skates {
         let off = wrap_pi(to - self.heading);
         let ahead = Quat::from_rotation_y(self.heading) * Vec3::Z;
         // Who wants to stand, or to go back, stops first.
+        let wheels = self.runners().wheels();
         let shuffles = want > 0.1 && want < Self::SHUFFLE && fast < Self::SHUFFLE + 0.2 && face.is_some();
         let halt = (want < 0.15 || (off.abs() > 2.0 && fast > 0.25)) && self.brace.0 < 0.5 && !shuffles;
         let hard = halt && fast > 1.0 && (self.stop > 0.0 || fast > 2.4);
@@ -270,13 +332,16 @@ impl Skates {
             self.side = if off.abs() > 0.3 { off.signum() } else if self.cross < 0.0 { -1.0 } else { 1.0 };
         }
         let goal = if hard { 1.0 } else { 0.0 };
-        self.stop += (goal - self.stop).clamp(-dt / 0.40, dt / 0.22);
+        let quick = if wheels { 0.45 } else { 0.22 };
+        self.stop += (goal - self.stop).clamp(-dt / 0.40, dt / quick);
         let mut pushes = 0.0;
         let mut turned = 0.0;
         if shuffles {
             self.velocity += (wish - self.velocity).clamp_length_max(1.8 * dt);
         } else if halt {
-            let slow = 0.9 + 6.8 * smooth(self.stop) * (0.25 + 0.75 * smooth(fast / 1.6));
+            // The last bit is slow; wheels just drag until they stand.
+            let last = if wheels { 1.0 } else { 0.25 + 0.75 * smooth(fast / 1.6) };
+            let slow = 0.9 + (self.runners().halts() - 0.9) * smooth(self.stop) * last;
             self.velocity = ahead * (fast - slow * dt).max(0.0);
         } else {
             let along = want * off.cos().max(0.0);
@@ -301,7 +366,8 @@ impl Skates {
         self.cross += (side - self.cross).clamp(-dt / 0.45, dt / 0.45);
         // They face where they go, but in a stop across it.
         let still = smooth((0.9 - fast) / 0.6);
-        let faces = self.heading + 1.30 * self.side * smooth(self.stop);
+        let across = if wheels { 0.20 } else { 1.30 };
+        let faces = self.heading + across * self.side * smooth(self.stop);
         let faces = faces + wrap_pi(face.filter(|_| want < 0.15 || self.brace.0 > 0.5 || shuffles).unwrap_or(to) - faces) * if shuffles { 1.0 } else { still.max(self.braced * 0.7) };
         // Hips only turn so far from blades that glide on.
         let most = if shuffles { 4.0 } else { 0.65 + 0.8 * smooth(self.stop) + 3.0 * still };
@@ -332,17 +398,29 @@ impl Skates {
         let c = smooth(self.cross.abs());
         let over = track(p, CROSS.len(), |i| CROSS[i], |i| if (self.cross > 0.0) == (k == 0) { UNDER[i] } else { OVER[i] });
         let mut stride = plain.lerp(over, c);
-        stride.x *= wide;
+        // But as wide as ever: 1.2 m from foot to foot at 4.4 m/s on trails.
+        stride.x *= 0.70 + 0.34 * smooth(fast / 3.6);
         stride.z *= wide;
         // At ease: one foot a little ahead.
         let rest = Vec3::new(0.115, 0.0, 0.055 * s);
         let ahead = if k == self.brace.1 { 0.27 } else { -0.24 };
         let rest = rest.lerp(Vec3::new(0.20, 0.0, ahead), smooth(self.braced));
-        let rest = rest.lerp(Vec3::new(0.19, 0.0, 0.07 * s * self.side), smooth(self.stop));
+        let stops = if self.runners().wheels() {
+            // The foot that drags is behind the heel of the one that rolls.
+            if self.drags(k) { Vec3::new(0.02, 0.0, -0.30) } else { Vec3::new(0.05, 0.0, 0.13) }
+        } else {
+            Vec3::new(0.19, 0.0, 0.07 * s * self.side)
+        };
+        let rest = rest.lerp(stops, smooth(self.stop));
         let mut at = rest.lerp(stride, e);
         at.x *= s;
         // Feet lag behind who speeds up, and are thrown ahead in a stop.
         self.at + self.velocity * after + Quat::from_rotation_y(self.yaw) * at * self.size - self.lean * (0.55 * self.size)
+    }
+
+    /// This foot is the one that drags in a stop on wheels.
+    fn drags(&self, k: usize) -> bool {
+        self.runners().wheels() && (self.side > 0.0) == (k == 0)
     }
 
     fn glide(&mut self, k: usize, dt: f32, still: f32) {
@@ -352,6 +430,7 @@ impl Skates {
         let past = self.place(k, -dt);
         let up = now.y - self.at.y;
         let (yaw, stop, size, floor, fast) = (self.yaw, smooth(self.stop), self.size, self.at.y, self.velocity.length());
+        let (wheels, drags, stand) = (self.runners().wheels(), self.drags(k), self.runners().stand());
         let e = &mut self.edges[k];
         let to = (then - e.at).with_y(0.0);
         // The blade points where the foot is to go, as far as a hip turns.
@@ -359,7 +438,8 @@ impl Skates {
         // Backwards the blade is the same.
         let along = if wrap_pi(along - yaw).abs() > 1.9 { along + std::f32::consts::PI } else { along };
         let turn = (wrap_pi(along - yaw) * s).clamp(-0.45, 0.95) * s;
-        let turn = turn * (1.0 - stop);
+        // Wheels that drag stand across the way.
+        let turn = turn * (1.0 - stop) + if drags { 1.35 * s * stop } else { 0.0 };
         e.on = up < 0.004;
         if e.on {
             e.yaw = wrap_pi(e.yaw + wrap_pi(yaw + turn - e.yaw).clamp(-9.0 * dt, 9.0 * dt));
@@ -368,7 +448,7 @@ impl Skates {
             // Along itself; sideways only when it scrapes, or when somebody
             // who stands sets a foot right.
             let across = go - way * go.dot(way);
-            let give = stop.max(0.6 * still * dt);
+            let give = if wheels && !drags { 0.0 } else { stop }.max(0.6 * still * dt);
             e.at += way * go.dot(way) + across * give;
             e.at.y = floor;
             e.scrape = across.length() * stop / dt.max(1e-4);
@@ -377,7 +457,7 @@ impl Skates {
             let left = ((1.0 - share) / (1.0 - OFF)).clamp(0.0, 1.0);
             // The heel comes up over the toes, and takes the ankle along: it is
             // the ankle that belongs there.
-            let heel = Vec3::new(0.0, ANKLE + BLADE / size, -0.145) * size;
+            let heel = Vec3::new(0.0, ANKLE + stand / size, -0.145) * size;
             let gone = Quat::from_rotation_x(e.pitch) * heel - heel;
             let gone = Quat::from_rotation_y(e.yaw) * gone;
             let (now, past) = ((now - gone).with_y((now.y - gone.y).max(floor)), past - gone);
@@ -401,7 +481,7 @@ impl Skates {
     /// The foot in the boot of a skate.
     pub(crate) fn sole(&self, k: usize) -> Sole {
         let (at, turn) = self.edges[k].frame(self.size);
-        let ankle = at + turn * Vec3::new(0.0, ANKLE * self.size + BLADE, -0.035 * self.size);
+        let ankle = at + turn * Vec3::new(0.0, ANKLE * self.size + self.runners().stand(), -0.035 * self.size);
         Sole { ankle, turn, toe: 0.0 }
     }
 
@@ -417,17 +497,19 @@ impl Skates {
         let sway = 0.075 * e * (1.0 - 0.6 * cross) * (w - 0.35).cos();
         // The faster, the lower: at 7 to 8 m/s the hips are only 0.6 leg lengths
         // over the ankles that glide.
-        let race = smooth(fast / 7.5);
+        // On wheels the knees bend 7.5 % less (de Boer 1987).
+        let wheels = self.runners().wheels();
+        let race = smooth(fast / 7.5) * if wheels { 0.78 } else { 1.0 };
         let ahead = 0.10 * self.shift * brace;
         let bow = 0.36 + (0.16 + 0.24 * race) * e + 0.10 * brace - 0.10 * stop;
-        let low = 0.075 + (0.055 + 0.15 * race) * e + 0.05 * brace + 0.09 * stop + 0.05 * cross + self.low + 0.012 * e * (2.0 * w).cos();
+        let low = 0.075 + (0.055 + 0.15 * race) * e + 0.05 * brace + 0.09 * stop * if wheels { 0.6 } else { 1.0 } + 0.05 * cross + self.low + 0.012 * e * (2.0 * w).cos();
         let mut hips = self.at + self.lean * (0.30 * size) + yaw * Vec3::new(sway, 0.0, ahead - 0.10 - 0.05 * e) * size;
         let tilt = yaw.inverse() * self.lean;
         let turn = yaw
             * Quat::from_rotation_z(-(tilt.x * 0.80).clamp(-0.55, 0.55) - 0.5 * sway)
             * Quat::from_rotation_x((tilt.z * 0.45).clamp(-0.40, 0.25))
-            * Quat::from_rotation_y(-0.10 * e * w.cos() - 0.35 * stop * self.side);
-        let want = self.at.y + (0.955 - low) * size + BLADE;
+            * Quat::from_rotation_y(-0.10 * e * w.cos() - if wheels { 0.0 } else { 0.35 } * stop * self.side);
+        let want = self.at.y + (0.955 - low) * size + self.runners().stand();
         hips.y = want;
         let soles = [self.sole(0), self.sole(1)];
         let mut top = want;
@@ -444,7 +526,7 @@ impl Skates {
         self.height += self.sink * dt;
         hips.y = self.at.y + self.height;
         let breath = (self.clock * TAU / 3.4).sin();
-        let bend = self.bend + Vec3::new(bow, 0.35 * sway + tilt.x * 0.25, 0.12 * e * w.cos() + 0.45 * stop * self.side);
+        let bend = self.bend + Vec3::new(bow, 0.35 * sway + tilt.x * 0.25, 0.12 * e * w.cos() + if wheels { 0.10 } else { 0.45 } * stop * self.side);
         // A free arm swings with the other leg: up behind, nearly straight, as
         // the foot on its own side lands, and folded before the chest as that
         // foot leaves the ice (the film of [`TRACK`]).
@@ -459,6 +541,68 @@ impl Skates {
     }
 }
 
+/// Somebody who skates, at this moment.
+#[derive(Clone, Debug, Default)]
+pub struct Gliding {
+    pub body: Globals,
+    pub fingers: [Fingers; 2],
+    pub edges: Option<[Edge; 2]>,
+}
+
+/// Somebody who skates for its own sake: on ice, or on wheels along a road.
+///
+/// ```
+/// use foreplay_motion::ice::{Glider, Gliding, Runners};
+/// # use foreplay_motion::duo::Build;
+/// # use bevy_math::Vec3;
+/// # fn skates(build: Build) {
+/// let mut me = Glider::new(build, Vec3::ZERO, 0.0).on(Runners::Quads);
+/// let mut now = Gliding::default();
+/// me.step(1.0 / 60.0, Vec3::Z * 4.0, &mut now);
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct Glider {
+    one: One,
+    legs: Skates,
+    /// Where they look, if not where they go.
+    pub gaze: Option<Vec3>,
+}
+
+impl Glider {
+    #[must_use]
+    pub fn new(build: Build, at: Vec3, yaw: f32) -> Self {
+        let mut one = One::new(build);
+        one.calm = true;
+        let legs = Skates::new(at, yaw, one.build.size);
+        Self { one, legs, gaze: None }
+    }
+
+    /// Changes what is under the boots.
+    #[must_use]
+    pub fn on(mut self, runners: Runners) -> Self {
+        self.legs.put_on(runners);
+        self
+    }
+
+    /// Where they are on the ground, the way they face, and their velocity.
+    #[must_use]
+    pub fn place(&self) -> (Vec3, f32, Vec3) {
+        (self.legs.at, self.legs.yaw, self.legs.velocity)
+    }
+
+    /// `dt` seconds later, towards the velocity `wish`.
+    pub fn step(&mut self, dt: f32, wish: Vec3, out: &mut Gliding) {
+        let l = &mut self.legs;
+        l.gaze = self.gaze.unwrap_or(l.at + Quat::from_rotation_y(l.yaw) * Vec3::new(0.0, 1.45, 6.0) * l.size);
+        l.step(dt, wish, None);
+        l.pump = [1.0; 2];
+        l.pose(dt, &self.one, &mut out.body);
+        out.fingers = [Fingers { curl: 0.42, ..Fingers::default() }; 2];
+        out.edges = Some(l.edges());
+    }
+}
+
 /// How far an angle is turned from another, at most a quarter turn: a blade
 /// has no front.
 #[cfg(test)]
@@ -470,7 +614,6 @@ fn aside(a: f32, b: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duo::Build;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -565,6 +708,50 @@ mod tests {
         let (high, knee, trunk) = (-mean(&|r| r.1.y), mean(&|r| r.2), mean(&|r| r.3));
         println!("hips {high:.2}, knee {knee:.0}, trunk {trunk:.0}");
         assert!((0.55..0.72).contains(&high) && (85.0..112.0).contains(&knee) && (28.0..46.0).contains(&trunk));
+    }
+
+    /// On wheels: the way of the feet is as wide as that of 698 skaters filmed
+    /// on trails (15 to 85 of 100 take 0.91 to 1.54 m), a stop as long as
+    /// theirs, and only the foot that drags in a stop goes sideways.
+    #[test]
+    fn wheels_roll_like_real_ones() {
+        for on in [Runners::Inline, Runners::Quads] {
+            let mut me = Glider::new(Build::plain(1.75), Vec3::ZERO, 0.0).on(on);
+            let mut now = Gliding::default();
+            let (mut wide, mut worst, mut off) = ([9.0f32, -9.0f32], 0.0f32, 0.0f32);
+            let (mut from, mut fast) = (0.0, 0.0);
+            let mut was: Option<[Edge; 2]> = None;
+            for i in 0..60 * 22 {
+                let t = i as f32 * DT;
+                me.step(DT, if t < 10.0 { Vec3::Z * 4.4 } else { Vec3::ZERO }, &mut now);
+                let (at, _, v) = me.place();
+                let edges = now.edges.unwrap();
+                if (7.0..10.0).contains(&t) {
+                    for e in &edges {
+                        wide = [wide[0].min(e.at.x), wide[1].max(e.at.x)];
+                    }
+                    (from, fast) = (at.z, v.length());
+                }
+                for k in 0..2 {
+                    off = off.max(now.body.pos[me.one.joints.legs[k][2]].distance(me.legs.sole(k).ankle));
+                    if let Some(old) = &was
+                        && old[k].on
+                        && edges[k].on
+                        && v.length() > 0.9
+                        && !(me.legs.stop > 0.0 && me.legs.drags(k))
+                    {
+                        let go = (edges[k].at - old[k].at).with_y(0.0) / DT;
+                        worst = worst.max(go.length() * aside(go.x.atan2(go.z), edges[k].yaw).sin());
+                    }
+                }
+                was = Some(edges);
+            }
+            let (at, _, v) = me.place();
+            // From the outside of one boot to that of the other.
+            let (wide, stop) = (wide[1] - wide[0] + 0.10, at.z - from);
+            println!("{on:?}: {fast:.1} m/s, {wide:.2} m wide, stops in {stop:.1} m, sideways {worst:.3}, foot off {off:.3}");
+            assert!(v.length() < 0.05 && (0.91..1.54).contains(&wide) && (4.6..9.6).contains(&stop) && worst < 0.05 && off < 0.05);
+        }
     }
 
     /// Between two places in a stride.
