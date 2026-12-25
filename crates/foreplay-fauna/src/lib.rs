@@ -136,6 +136,7 @@ pub mod spider;
 mod squirrel;
 mod squirrel_coat;
 pub mod stingray;
+mod ridge;
 mod stock;
 mod stock_coat;
 mod swine;
