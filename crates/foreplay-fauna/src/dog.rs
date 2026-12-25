@@ -848,7 +848,10 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         .normalize();
     // One that only tips over falls outward and back, not onto the cheek.
     let down = vec3(0.80, -0.42, -0.42)
-        .lerp(vec3(0.27, -0.95, 0.14 - 0.20 * g("head.dome")), smooth(0.5, 0.95, falls))
+        .lerp(
+            vec3(0.27, -0.95, 0.14 - 0.20 * g("head.dome")),
+            smooth(0.5, 0.95, falls),
+        )
         .normalize();
     let fold = Fold {
         up,
