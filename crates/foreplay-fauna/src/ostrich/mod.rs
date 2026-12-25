@@ -585,28 +585,31 @@ pub fn horn(q: Vec3) -> f32 {
 pub fn dye(part: Part, p: Vec3) -> Vec3 {
     let blot = 0.6 * noise(p * 0.05) + 0.4 * noise(p * 0.16);
     let grey = vec3(0.165, 0.134, 0.120) * (1.0 + 0.18 * blot);
-    let pink = vec3(0.375, 0.135, 0.105) * (1.0 + 0.22 * blot + 0.12 * noise(p * 0.6));
+    let pink = vec3(0.400, 0.125, 0.125) * (1.0 + 0.22 * blot + 0.12 * noise(p * 0.6));
     match part {
         Part::Head => {
             let q = p - BROW;
             let m = both(q);
-            // He reddens from the bill back past the corner of the mouth.
-            let c = vec2(q.z - 34.0, (q.y + 20.0) * 1.35).length();
-            let mut skin = grey.lerp(pink, 0.85 * smooth(62.0, 26.0, c + 14.0 * blot));
+            // Pink round the bill and along the mouth to its corner, no further.
+            let c = (q.y - lips(q.z)).abs() * 1.6 + 1.2 * (58.0 - q.z).max(0.0) * 0.35;
+            let mut skin = grey.lerp(pink, 0.85 * smooth(34.0, 14.0, c + 8.0 * blot));
             let o = off(m);
             let s = slit(o);
             if o.z > 0.0 {
-                // Pale lids with a dark wet rim.
-                skin = skin.lerp(vec3(0.30, 0.225, 0.165), 0.8 * smooth(9.0, 5.0, s));
+                // Slate lids with a dark wet rim.
+                skin = skin.lerp(vec3(0.125, 0.105, 0.100), 0.8 * smooth(9.0, 5.0, s));
                 skin = skin.lerp(vec3(0.030, 0.020, 0.017), smooth(1.4, 0.4, s));
             }
-            let mut bill = pink.lerp(vec3(0.30, 0.190, 0.150), 0.5);
+            let mut bill = pink.lerp(vec3(0.30, 0.170, 0.155), 0.4);
             let run = noise(vec3(q.x * 0.35, q.y * 0.35, q.z * 0.05));
             bill *= 1.0 + 0.22 * run;
             // Slate on the shield, dark at the nail.
             let shield = smooth(13.8, 12.0, m.x) * smooth(-13.0, -8.0, q.y);
-            bill = bill.lerp(vec3(0.20, 0.165, 0.160), 0.75 * shield);
-            bill = bill.lerp(vec3(0.085, 0.066, 0.062), 0.8 * smooth(100.0, 118.0, q.z));
+            bill = bill.lerp(
+                vec3(0.130, 0.118, 0.130),
+                0.75 * shield * smooth(78.0, 98.0, q.z),
+            );
+            bill = bill.lerp(vec3(0.060, 0.056, 0.064), 0.88 * smooth(98.0, 108.0, q.z));
             let mut c = skin.lerp(bill, horn(q));
             // Inside of nose, mouth and ear.
             let n = (m - NOSTRIL) / vec3(20.0, 4.8, 11.4);
@@ -690,6 +693,7 @@ pub fn down(part: Part, p: Vec3) -> Down {
     let wild = 0.5 + 0.5 * noise(p * 0.11);
     let tan = vec3(0.36, 0.295, 0.235);
     let brown = vec3(0.115, 0.080, 0.058);
+    let ash = vec3(0.235, 0.215, 0.205);
     let none = Down {
         many: 0.0,
         long: 1.0,
@@ -718,8 +722,10 @@ pub fn down(part: Part, p: Vec3) -> Down {
             if on_head > 0.0 {
                 // Up and back over the crown, out behind the ear.
                 let crown = smooth(4.0, 22.0, q.y) * smooth(66.0, 44.0, q.z);
+                // Now and then a stiff bristle stands far out of the rest.
+                let stiff = crown * smooth(0.85, 0.89, luck(q.x * 7.0 + q.z, q.y * 5.0));
                 let nape = smooth(-28.0, -60.0, q.z);
-                let chin = smooth(-34.0, -46.0, q.y) * smooth(60.0, 20.0, q.z);
+                let chin = smooth(-34.0, -46.0, q.y) * smooth(92.0, 60.0, q.z);
                 let bare = horn(q).max(smooth(58.0, 48.0, q.z) - 1.0);
                 let o = off(m);
                 let lids = if o.z > 0.0 {
@@ -730,15 +736,15 @@ pub fn down(part: Part, p: Vec3) -> Down {
                 let nose = smooth(17.0, 24.0, (m - NOSTRIL).length());
                 let ear = 0.5 + 0.5 * smooth(6.0, 9.0, (m - vec3(38.0, -14.0, -47.0)).length());
                 let on = lids * nose * ear * (1.0 - bare) * smooth(76.0, 60.0, q.z);
-                let many = 0.10 + 0.34 * crown + 0.16 * nape + 0.16 * chin;
+                let many = 0.30 + 0.10 * crown + 0.06 * nape + 0.10 * chin;
                 let head = Down {
                     many: many * on,
-                    long: 7.0 + (11.0 + 9.0 * wild) * crown + 9.0 * nape + 11.0 * chin,
-                    fat: 0.09 + 0.05 * crown,
+                    long: 10.0 + 4.0 * crown + 17.0 * stiff + 6.0 * nape + 13.0 * chin,
+                    fat: 0.09 + 0.05 * stiff,
                     way: vec3(0.35 * q.x.signum() * smooth(4.0, 24.0, m.x), 0.0, -1.0)
                         .lerp(vec3(0.25 * q.x.signum(), -0.7, -0.5), chin),
-                    up: 0.38 + 0.30 * crown + 0.08 * chin,
-                    colour: tan.lerp(brown, 0.85 * crown),
+                    up: 0.34 + 0.12 * crown + 0.35 * stiff + 0.08 * chin,
+                    colour: ash.lerp(brown, 0.35 * crown).lerp(tan, stiff),
                 };
                 d = Down {
                     many: d.many + (head.many - d.many) * on_head,

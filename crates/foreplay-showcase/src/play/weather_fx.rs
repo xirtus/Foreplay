@@ -478,7 +478,7 @@ impl Alive {
         if let Some(c) = a.crowd.as_mut() {
             // Feet on what is drawn, like the hero's.
             let seen = crate::play::hero::ground::built_roads().map(|roads| crate::play::hero::ground::FootGround { world: &world, roads });
-            let (d, tx) = c.draws(eye, seen.as_ref().map_or(&world as &dyn foreplay_gameplay::WorldQuery, |s| s), t);
+            let (d, tx) = c.draws(eye, seen.as_ref().map_or(&world as &(dyn foreplay_gameplay::WorldQuery + Sync), |s| s), t);
             frame.draws.extend(d);
             frame.textured.extend(tx);
             frame.trample.extend(c.walkers.iter().filter(|w| w.pos.distance(eye) < 40.0).map(|w| (w.pos + Vec3::Y * 0.1, 0.3)));

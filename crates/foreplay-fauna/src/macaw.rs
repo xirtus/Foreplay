@@ -51,13 +51,13 @@ const fn slice(y: f32, z: f32, up: f32, down: f32, wide: f32) -> Slice {
 #[must_use]
 pub fn trunk(flying: bool) -> Loft {
     let mut line = vec![
-        slice(3.0, 5.0, 21.5, 26.0, 16.4),
-        slice(3.0, -7.0, 27.0, 30.0, 20.5),
-        slice(3.0, -24.0, 28.0, 33.0, 24.5),
-        slice(0.0, -42.0, 28.5, 33.0, 26.5),
-        slice(-10.0, -60.0, 28.0, 33.0, 28.5),
-        slice(-30.0, -77.0, 29.0, 35.0, 33.0),
-        slice(-60.0, -92.0, 32.0, 45.0, 42.0),
+        slice(3.0, 5.0, 24.0, 15.0, 17.2),
+        slice(3.0, -7.0, 28.0, 16.0, 20.5),
+        slice(3.0, -24.0, 28.0, 29.0, 24.5),
+        slice(0.0, -42.0, 28.5, 36.0, 26.5),
+        slice(-10.0, -60.0, 28.0, 36.0, 28.5),
+        slice(-30.0, -77.0, 29.0, 38.0, 33.0),
+        slice(-60.0, -92.0, 32.0, 46.0, 42.0),
         slice(-100.0, -108.0, 35.0, 54.0, 50.0),
         slice(-145.0, -126.0, 35.0, 55.0, 51.0),
         slice(-190.0, -144.0, 31.0, 47.0, 45.0),
@@ -79,8 +79,23 @@ pub fn trunk(flying: bool) -> Loft {
             line[i].at = vec3(0.0, y, ahead.z - was[i].distance(was[i - 1]));
         }
     }
-    Loft::new(&line, Vec3::Y)
+    // Ahead of 0 the forehead leans out over the root of the bill.
+    let mut all = vec![
+        // and ends in a steep front that closes on the horn.
+        slice(3.0, 27.2, 1.5, 1.0, 3.0),
+        slice(3.0, 26.5, 8.5, 1.0, 8.5),
+        slice(3.0, 25.0, 13.5, 1.0, 10.0),
+        slice(3.0, 20.5, 18.5, 1.0, 12.5),
+        slice(3.0, 13.0, 22.0, 4.0, 15.6),
+    ];
+    all.append(&mut line);
+    let mut l = Loft::new(&all, Vec3::Y);
+    l.start = FOREHEAD;
+    l
 }
+
+/// How far the forehead reaches ahead of 0 along the spine.
+pub const FOREHEAD: f32 = 22.2;
 
 pub const EYE_AT: Vec2 = Vec2::new(27.0, 1.06);
 
@@ -91,7 +106,7 @@ pub fn bare(a: f32, r: f32) -> f32 {
     let back = 50.0 + 9.0 * smooth(1.2, 1.9, r)
         - 14.0 * smooth(1.15, 0.7, r)
         - 16.0 * smooth(2.05, 2.5, r);
-    let top = 0.74 + 0.10 * smooth(22.0, 4.0, a);
+    let top = 0.70 + 0.12 * smooth(26.0, 42.0, a) + 0.95 * smooth(16.0, 9.0, a);
     let low = 2.52;
     ((a - back) / 14.0)
         .max((top - r) / 0.28)
@@ -158,10 +173,11 @@ pub fn covered(a: f32, r: f32) -> bool {
 #[must_use]
 pub fn dress(body: &Loft, flying: bool) -> Vec<Feather3> {
     // The small feathers of head, neck, breast and back.
-    let mut all = coat(body, 11, [-3.0, 262.0], |a, r, _| {
+    let mut all = coat(body, 11, [-FOREHEAD, 262.0], |a, r, own| {
         if (a < 70.0 && bare(a, r) < 0.0)
             || (!flying && covered(a, r))
-            || (a < 8.0 && r.abs() > 2.2)
+            || (a < 13.0 && r.abs() > 1.35 + 0.4 * smooth(-12.0, 6.0, a))
+            || (a < 36.0 && r.abs() > 2.2)
         {
             return None;
         }
@@ -206,6 +222,17 @@ pub fn dress(body: &Loft, flying: bool) -> Vec<Feather3> {
         // Away from the bare face and round the bill.
         let up = if r.abs() < 1.2 { -1.0 } else { 1.0 };
         one.aim = r.signum() * up * 0.35 * smooth(0.9, 0.0, bare(a, r)) * smooth(75.0, 40.0, a);
+        // On the forehead they part: those ahead stand out over the nostrils.
+        let ahead = smooth(-11.0, -17.0, a);
+        if a < 0.0 {
+            let odd = luck(own as f32 * 0.017, 5.0) - 0.5;
+            // Straight down over the horn in the middle, outwards at the sides.
+            one.aim = r.signum() * (3.1 - 1.0 * smooth(0.1, 0.9, r.abs())) * ahead + 0.8 * odd;
+            one.vane.half = one.vane.half.map(|h| 0.85 * h);
+            one.vane.long *= 0.78 + 0.3 * odd;
+            one.vane.point = 0.6;
+            one.rise[1] += 0.5 + 0.6 * odd;
+        }
         Some(one)
     });
     // Tail coverts, over and under, light blue.
@@ -390,9 +417,14 @@ pub fn dye(f: &Feather3, u: f32, v: f32) -> (Vec3, f32) {
     let c = match f.kind {
         BODY => {
             // Orange behind the crown and the face, scarlet everywhere else.
-            let nape = smooth(28.0, 48.0, a) * smooth(112.0, 70.0, a) * smooth(1.9, 0.9, r);
-            let c = SCARLET.lerp(vec3(0.72, 0.105, 0.010), nape * (0.35 + 0.65 * u));
-            c.lerp(vec3(0.36, 0.008, 0.008), smooth(34.0, 4.0, a) * 0.75)
+            let nape = smooth(-6.0, 26.0, a) * smooth(112.0, 70.0, a) * smooth(1.9, 0.9, r);
+            let c = SCARLET.lerp(vec3(0.70, 0.072, 0.009), nape * (0.35 + 0.65 * u));
+            // Dark as velvet where the forehead hangs over the bill.
+            let c = c.lerp(vec3(0.33, 0.009, 0.006), smooth(12.0, -6.0, a) * 0.8);
+            c.lerp(
+                vec3(0.120, 0.004, 0.006),
+                smooth(18.0, 8.0, a) * smooth(0.75, 1.45, r) * 0.9,
+            )
         }
         THIGH => SCARLET * 0.85,
         LESSER => {
@@ -437,26 +469,47 @@ pub fn dye(f: &Feather3, u: f32, v: f32) -> (Vec3, f32) {
 
 /// The upper half of the bill, hooked, from its root.
 pub const UPPER_BILL: &[Slice] = &[
-    slice(3.0, -6.0, 20.0, 23.0, 15.8),
-    slice(2.5, 6.0, 21.5, 23.0, 16.2),
-    slice(-1.0, 17.0, 21.5, 20.0, 15.4),
-    slice(-9.0, 26.5, 19.0, 15.5, 13.2),
-    slice(-20.0, 33.0, 14.5, 11.0, 10.2),
-    slice(-32.0, 36.0, 9.6, 7.0, 7.0),
-    slice(-43.0, 36.0, 5.4, 3.8, 4.1),
-    slice(-53.0, 33.6, 2.2, 1.3, 1.7),
-    slice(-57.0, 32.0, 0.5, 0.4, 0.5),
+    slice(4.0, -8.0, 12.5, 11.5, 14.6),
+    slice(1.5, 0.0, 14.7, 14.7, 15.6),
+    slice(-4.4, 9.5, 16.4, 16.4, 15.6),
+    slice(-13.3, 14.6, 15.7, 15.7, 13.6),
+    slice(-20.5, 17.8, 11.8, 11.8, 11.0),
+    slice(-29.6, 18.6, 8.5, 8.5, 8.0),
+    slice(-37.6, 16.6, 5.1, 5.1, 5.0),
+    slice(-45.3, 12.8, 2.8, 2.6, 2.7),
+    slice(-50.7, 8.7, 1.2, 1.1, 1.2),
+    slice(-53.0, 6.3, 0.4, 0.4, 0.4),
 ];
+
+/// Colour of the upper bill at `v` of its length and `r` round it: horn, with
+/// the black patch down its side and a dark tip.
+#[must_use]
+pub fn horn(v: f32, r: f32) -> Vec3 {
+    let edge = level(
+        &[
+            [0.0, 0.6],
+            [0.11, 0.35],
+            [0.27, -0.38],
+            [0.40, -0.86],
+            [0.50, -1.3],
+        ],
+        v,
+    );
+    let black = smooth(edge + 0.10, edge - 0.10, r.cos()).max(smooth(0.60, 0.88, v) * 0.85);
+    vec3(0.56, 0.445, 0.355)
+        .lerp(vec3(0.40, 0.31, 0.235), smooth(0.45, 0.85, v) * 0.7)
+        .lerp(vec3(0.020, 0.019, 0.020), black)
+}
 
 /// The scoop under it.
 pub const LOWER_BILL: &[Slice] = &[
-    slice(-16.0, -34.0, 8.0, 6.0, 9.0),
-    slice(-21.0, -16.0, 12.0, 10.0, 14.0),
-    slice(-25.0, -2.0, 14.0, 16.0, 16.4),
-    slice(-27.0, 9.0, 13.0, 17.0, 15.6),
-    slice(-27.0, 18.0, 10.0, 14.0, 12.8),
-    slice(-23.5, 25.0, 5.0, 8.0, 8.6),
-    slice(-19.0, 28.0, 0.8, 1.4, 5.0),
+    slice(-35.0, -29.5, 2.0, 4.0, 8.0),
+    slice(-32.5, -22.0, 9.5, 9.5, 14.5),
+    slice(-28.5, -12.0, 14.0, 14.0, 16.4),
+    slice(-26.5, -3.0, 14.0, 13.5, 15.8),
+    slice(-28.0, 4.0, 9.0, 9.0, 13.0),
+    slice(-30.5, 9.0, 3.6, 3.6, 9.4),
+    slice(-31.0, 11.0, 0.8, 0.8, 6.0),
 ];
 
 /// Feathers of the open wing.
@@ -703,7 +756,7 @@ pub fn grow() -> Body {
         let face = smooth(0.25, -0.05, bare(a, r)) * smooth(74.0, 70.0, a);
         let sink = 0.6 * (1.0 - face) + 2.6 * smooth(9.0, 4.0, e);
         let fold = 0.92 + 0.10 * spots(vec2(a * 0.45, r * 14.0));
-        let pale = vec3(0.56, 0.455, 0.40) * fold;
+        let pale = vec3(0.60, 0.505, 0.460) * fold;
         let pale = pale.lerp(vec3(0.05, 0.04, 0.04), smooth(7.4, 5.6, e) * 0.8);
         let colour = (SCARLET * 0.7).lerp(pale, face);
         (body.at(a, r) - body.out(a, r) * sink, colour)
@@ -751,13 +804,12 @@ pub fn grow() -> Body {
         let paint = |k: usize| {
             let (a, r) = spot(k);
             let v = a / long;
-            let round = if r > PI { TAU - r } else { r };
-            let low = smooth(1.05, 1.35, round - 1.3 * (v - 0.10));
-            let black = (low * smooth(0.46, 0.34, v)).max(smooth(0.80, 0.97, v) * 0.85);
-            let horn =
-                vec3(0.56, 0.465, 0.32).lerp(vec3(0.38, 0.28, 0.17), smooth(0.35, 0.85, v) * 0.6);
-            let black = if square > 0.83 { black } else { 1.0 };
-            (l.at(a, r), horn.lerp(Vec3::splat(0.022), black))
+            let colour = if square > 0.83 {
+                horn(v, r)
+            } else {
+                Vec3::splat(0.022)
+            };
+            (l.at(a, r), colour)
         };
         let grid: Vec<_> = (0..21 * 21).map(paint).collect();
         let out = |k: usize| {
