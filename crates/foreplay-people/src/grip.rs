@@ -80,6 +80,9 @@ fn axes(z: Vec3, y: Vec3) -> Quat {
     Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z))
 }
 
+/// Handles thicker than this (radius) are held like a glass, not in a fist.
+const WIDE: f32 = 0.0275;
+
 /// Keeps one point of every 2.5 mm.
 fn thin(skin: &mut Vec<Vec3>) {
     let mut seen = std::collections::HashSet::new();
@@ -281,6 +284,27 @@ impl Hand {
     fn wrapped(&self, f: &Finger, at: Vec3, along: Vec3, radius: f32) -> [Quat; 3] {
         let mut turns = [Quat::IDENTITY; 3];
         let bend = |deg: f32| Quat::from_rotation_z(-deg.to_radians() * self.s);
+        if radius > WIDE {
+            // Round a glass the knuckle goes only part of the way, so that
+            // the next joints can close too.
+            let room = |p: Vec3| off_line(p, at, along) - radius + SOFT;
+            let mut best = f32::INFINITY;
+            for knuckle in [10.0f32, 18.0, 26.0, 34.0, 42.0, 50.0, 58.0] {
+                let mut now = [Quat::IDENTITY; 3];
+                f.close(&mut now, 0, knuckle, bend, room);
+                f.close(&mut now, 1, BEND[1], bend, room);
+                f.close(&mut now, 2, BEND[2], bend, room);
+                let chain = f.chain(now);
+                let gap: f32 = (0..3).map(|k| f.skin[k].iter().map(|p| room(chain[k].1 + chain[k].0 * (*p - f.joints[k]))).fold(f32::INFINITY, f32::min).max(0.0)).sum();
+                let bent = now.map(|q| q.angle_between(Quat::IDENTITY));
+                // The last joint never bends more than the middle one.
+                let cost = gap + 0.012 * (bent[2] - 0.7 * bent[1]).max(0.0);
+                if cost < best {
+                    (best, turns) = (cost, now);
+                }
+            }
+            return turns;
+        }
         for (k, most) in BEND.into_iter().enumerate() {
             f.close(&mut turns, k, most, bend, |p| off_line(p, at, along) - radius + SOFT);
         }
@@ -308,8 +332,11 @@ impl Hand {
         };
         let bend = |deg: f32| Quat::from_rotation_y(deg.to_radians() * self.s);
         let mut best = (f32::INFINITY, [Quat::IDENTITY; 3]);
-        for under in [-20.0f32, -10.0, 0.0, 12.0, 24.0, 36.0, 48.0] {
-            for across in [-25.0f32, -10.0, 5.0, 20.0, 35.0] {
+        let wide = radius > WIDE;
+        let unders: &[f32] = if wide { &[0.0, 12.0, 24.0, 36.0, 48.0, 60.0, 72.0, 84.0] } else { &[-20.0, -10.0, 0.0, 12.0, 24.0, 36.0, 48.0] };
+        let acrosses: &[f32] = if wide { &[-55.0, -40.0, -25.0, -10.0, 5.0, 20.0, 35.0] } else { &[-25.0, -10.0, 5.0, 20.0, 35.0] };
+        for &under in unders {
+            for &across in acrosses {
                 let mut turns = [Quat::from_rotation_x(under.to_radians()) * bend(across), Quat::IDENTITY, Quat::IDENTITY];
                 if self.thumb.least(turns, 0, room) < -0.002 {
                     continue;
@@ -324,7 +351,12 @@ impl Hand {
                 let chain = self.thumb.chain(turns);
                 let pad = self.thumb.skin[2].iter().copied().sum::<Vec3>() / self.thumb.skin[2].len().max(1) as f32;
                 let short = (chain[2].1 + chain[2].0 * (pad - self.thumb.joints[2]) - at).y.max(-0.5 * radius) + 0.5 * radius;
-                let cost = left + 0.5 * mid + 0.4 * short + 0.00004 * (under.abs() + across.abs());
+                let mut cost = left + 0.5 * mid + 0.4 * short + 0.00004 * (under.abs() + across.abs());
+                if wide {
+                    // Round it, not up along it.
+                    let way = (chain[2].1 - chain[1].1).normalize_or(Vec3::X);
+                    cost += 0.03 * way.dot(along).abs();
+                }
                 if cost < best.0 {
                     best = (cost, turns);
                 }

@@ -85,6 +85,8 @@ pub mod ik;
 pub mod inertia;
 pub mod instinct;
 pub mod joints;
+pub mod knacks;
+mod limbs;
 pub mod feeling;
 pub mod metrics;
 pub mod mired;
@@ -97,6 +99,7 @@ pub mod runtime;
 pub mod skeleton;
 pub mod speech;
 pub mod swim;
+pub mod using;
 
 pub use bevy_math::{Quat, Vec3};
 pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};
