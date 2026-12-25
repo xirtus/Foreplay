@@ -2,9 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! A real basketball: it flies, spins, bounces off the floor, the backboard
-//! and the rim, and drops through the net. Nothing here knows whether a shot
-//! should go in.
+//! Real balls: they fly, spin, roll, bounce off the floor, the backboard, the
+//! rim and goal posts, and end in a net. Nothing here knows whether a shot
+//! should go in. A [`Ball`] is a basketball unless it is [`Ball::of`] another
+//! [`Make`].
 //!
 //! ```
 //! use bevy_math::Vec3;
@@ -22,7 +23,6 @@ use bevy_math::{Quat, Vec3};
 
 /// Metres, of a size 7 ball.
 pub const RADIUS: f32 = 0.1195;
-const MASS: f32 = 0.62;
 pub const GRAVITY: f32 = 9.81;
 /// A leather ball keeps this much of its speed on wood: dropped from 1.8 m
 /// it comes back to about 1.2 m.
@@ -30,13 +30,48 @@ pub const BOUNCE: f32 = 0.80;
 const GLASS: f32 = 0.74;
 const RIM: f32 = 0.56;
 const RUB: f32 = 0.55;
-/// Half the air's density times the ball's cross section times its drag,
-/// over its mass.
-const DRAG: f32 = 0.5 * 1.2 * 0.0449 * 0.5 / MASS;
-/// Lift of a spinning ball, per spin and speed.
-const LIFT: f32 = 0.5 * 1.2 * 0.0449 * RADIUS / MASS;
 /// Seconds of one small step.
 const STEP: f32 = 1.0 / 480.0;
+
+/// What a ball is made like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Make {
+    /// Metres and kilograms.
+    pub radius: f32,
+    pub mass: f32,
+    /// Its cross section, square metres.
+    pub area: f32,
+    /// How much of its speed it keeps when it bounces off the floor.
+    pub bounce: f32,
+    /// How much the air holds it back: 0.5 for a rough ball.
+    pub drag: f32,
+    /// How fast the floor slows it as it rolls, m/s², and how much more for
+    /// each m/s it is fast.
+    pub roll: f32,
+    pub creep: f32,
+    /// It slides and does not roll: a puck.
+    pub slides: bool,
+}
+
+impl Make {
+    pub const BASKETBALL: Self = Self { radius: RADIUS, mass: 0.62, area: 0.0449, bounce: BOUNCE, drag: 0.5, roll: 0.0, creep: 0.25, slides: false };
+    /// Size 5, on short grass.
+    pub const SOCCER: Self = Self { radius: 0.110, mass: 0.43, area: 0.0380, bounce: 0.64, drag: 0.22, roll: 0.65, creep: 0.07, slides: false };
+    /// Two inches of suede and sand: it hardly bounces and does not roll off.
+    pub const FOOTBAG: Self = Self { radius: 0.027, mass: 0.045, area: 0.00229, bounce: 0.10, drag: 0.5, roll: 5.0, creep: 0.25, slides: false };
+    /// Vulcanised rubber on ice. Its middle is [`Make::PUCK_HIGH`] up when it
+    /// lies flat, which is less than its radius: see [`Ball::step_among`].
+    pub const PUCK: Self = Self { radius: 0.038, mass: 0.165, area: 0.00454, bounce: 0.30, drag: 0.6, roll: 0.75, creep: 0.03, slides: true };
+    pub const PUCK_HIGH: f32 = 0.0127;
+
+    /// How the air holds it back, per speed squared, and lifts it, per spin
+    /// and speed: half the air's density times the cross section, over the
+    /// mass.
+    fn air(&self) -> (f32, f32) {
+        let half = 0.5 * 1.2 * self.area;
+        (half * self.drag / self.mass, half * self.radius / self.mass)
+    }
+}
 
 /// What a ball touched.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,6 +83,10 @@ impl Touch {
     pub const RIM: Self = Self(4);
     /// Down through the ring: it counts.
     pub const NET: Self = Self(8);
+    /// A post or the bar of a [`Goal`].
+    pub const POST: Self = Self(16);
+    /// All of it over the line, between the posts.
+    pub const GOAL: Self = Self(32);
 
     #[must_use]
     pub fn contains(self, other: Self) -> bool {
@@ -117,6 +156,112 @@ impl Hoop {
     }
 }
 
+/// A goal: two posts, a bar and a net.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Goal {
+    /// The middle of the line, on the ground.
+    pub at: Vec3,
+    /// The way it looks, into the field.
+    pub out: Vec3,
+    /// Between the posts, under the bar, and from the line to the net.
+    pub wide: f32,
+    pub high: f32,
+    pub deep: f32,
+    /// Radius of a post.
+    pub post: f32,
+}
+
+impl Goal {
+    #[must_use]
+    pub fn soccer(at: Vec3, yaw: f32) -> Self {
+        Self { at, out: Quat::from_rotation_y(yaw) * Vec3::Z, wide: 7.32, high: 2.44, deep: 1.9, post: 0.06 }
+    }
+
+    /// A small one, for a few friends on a lawn.
+    #[must_use]
+    pub fn small(at: Vec3, yaw: f32) -> Self {
+        Self { wide: 3.0, high: 2.0, deep: 1.0, post: 0.045, ..Self::soccer(at, yaw) }
+    }
+
+    #[must_use]
+    pub fn hockey(at: Vec3, yaw: f32) -> Self {
+        Self { wide: 1.83, high: 1.22, deep: 0.95, post: 0.030, ..Self::soccer(at, yaw) }
+    }
+
+    /// Left as it looks, up, out.
+    #[must_use]
+    pub fn local(&self, p: Vec3) -> Vec3 {
+        let d = p - self.at;
+        Vec3::new(d.dot(Vec3::Y.cross(self.out)), d.y, d.dot(self.out))
+    }
+
+    fn world(&self, d: Vec3) -> Vec3 {
+        Vec3::Y.cross(self.out) * d.x + Vec3::Y * d.y + self.out * d.z
+    }
+
+    /// A place in its mouth: `side` -1 to 1 from post to post, `up` 0 to 1.
+    #[must_use]
+    pub fn mouth(&self, side: f32, up: f32) -> Vec3 {
+        self.at + self.world(Vec3::new(0.5 * self.wide * side, self.high * up, 0.0))
+    }
+
+    /// Stops what flies into it: something `radius` thick that was at `was`
+    /// and is at `at` now, `dt` later.
+    pub fn meet(&self, was: Vec3, at: &mut Vec3, velocity: &mut Vec3, radius: f32, dt: f32) -> Touch {
+        let mut touch = Touch::default();
+        if at.distance_squared(self.at) > (self.wide + self.deep + 2.0).powi(2) {
+            return touch;
+        }
+        let (a, mut p, mut v) = (self.local(was), self.local(*at), self.local(*velocity + self.at));
+        let half = 0.5 * self.wide + self.post;
+        let (top, thick) = (self.high + self.post, radius + self.post);
+        for s in [1.0, -1.0] {
+            let on = Vec3::new(half * s, p.y.clamp(0.0, top), 0.0);
+            touch |= off(&mut p, &mut v, on, thick);
+        }
+        let on = Vec3::new(p.x.clamp(-half, half), top, 0.0);
+        touch |= off(&mut p, &mut v, on, thick);
+        let within = |q: Vec3, r: f32| q.x.abs() < half - r && q.y < top - r;
+        if a.z > -radius && p.z <= -radius && within(p, 0.0) && v.z < 0.0 {
+            touch |= Touch::GOAL;
+        }
+        // The net gives, and takes the speed out of it.
+        if within(a, 0.0) && a.z < 0.0 && a.z > -self.deep - 0.8 {
+            let past = Vec3::new((p.x.abs() - half + radius).max(0.0) * p.x.signum(), (p.y - top + radius).max(0.0), -(-self.deep - p.z + radius).max(0.0));
+            let deep = past.length();
+            if deep > 0.0 {
+                let n = past / deep;
+                let out = v.dot(n);
+                // It hangs loose: hardly anything comes back.
+                v -= n * ((if out > 0.0 { 34.0 } else { 6.0 } * out + 90.0 * deep) * dt);
+                v *= 1.0 - 5.0 * dt;
+                // At its end it holds.
+                p -= n * (deep - 0.35).max(0.0);
+            }
+        }
+        *at = self.at + self.world(p);
+        *velocity = self.world(v);
+        touch
+    }
+}
+
+/// Off a round post at `on`.
+fn off(p: &mut Vec3, v: &mut Vec3, on: Vec3, thick: f32) -> Touch {
+    let d = *p - on;
+    let l = d.length();
+    if l >= thick || l < 1e-6 {
+        return Touch::default();
+    }
+    let n = d / l;
+    *p = on + n * thick;
+    let into = v.dot(n);
+    if into >= 0.0 {
+        return Touch::default();
+    }
+    *v -= n * (1.62 * into);
+    Touch::POST
+}
+
 /// A ball in the air or rolling. In a hand, the hand moves it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ball {
@@ -125,9 +270,16 @@ pub struct Ball {
     /// Radians a second about each axis of the world.
     pub spin: Vec3,
     pub turn: Quat,
+    pub make: Make,
 }
 
 impl Ball {
+    /// Another kind of ball.
+    #[must_use]
+    pub fn of(make: Make, at: Vec3) -> Self {
+        Self { make, ..Self::at(at) }
+    }
+
     #[must_use]
     pub fn at(at: Vec3) -> Self {
         Self {
@@ -135,7 +287,22 @@ impl Ball {
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             turn: Quat::IDENTITY,
+            make: Make::BASKETBALL,
         }
+    }
+
+    /// The same on a field with goals.
+    pub fn step_among(&mut self, dt: f32, floor: f32, goals: &[Goal]) -> Touch {
+        let mut touch = Touch::default();
+        let n = (dt / STEP).ceil().max(1.0);
+        for _ in 0..n as usize {
+            let was = self.at;
+            touch |= self.small(dt / n, floor, None);
+            for g in goals {
+                touch |= g.meet(was, &mut self.at, &mut self.velocity, self.make.radius, dt / n);
+            }
+        }
+        touch
     }
 
     /// Flies on for `dt` seconds over a floor at height `floor`.
@@ -150,22 +317,28 @@ impl Ball {
 
     fn small(&mut self, dt: f32, floor: f32, hoop: Option<&Hoop>) -> Touch {
         let mut touch = Touch::default();
+        let r = self.make.radius;
+        // How high its middle lies.
+        let lies = if self.make.slides { Make::PUCK_HIGH } else { r };
         let v = self.velocity;
         let was = self.at;
-        let pull = Vec3::NEG_Y * GRAVITY - v * (v.length() * DRAG) + self.spin.cross(v) * LIFT;
+        let (drag, lift) = self.make.air();
+        let pull = Vec3::NEG_Y * GRAVITY - v * (v.length() * drag) + self.spin.cross(v) * lift;
         self.velocity += pull * dt;
         self.at += 0.5 * (v + self.velocity) * dt;
         self.spin *= 1.0 - 0.05 * dt;
         self.turn = (Quat::from_scaled_axis(self.spin * dt) * self.turn).normalize();
-        if self.at.y < floor + RADIUS {
-            self.at.y = floor + RADIUS;
+        if self.at.y < floor + lies {
+            self.at.y = floor + lies;
             touch |= Touch::FLOOR;
             // Slow bounces die, then it rolls.
-            let rest = if self.velocity.y > -0.35 { 0.0 } else { BOUNCE };
+            let rest = if self.velocity.y > -0.35 { 0.0 } else { self.make.bounce };
             self.hit(Vec3::Y, rest);
             if rest == 0.0 {
-                self.velocity *= 1.0 - 0.25 * dt;
-                self.spin *= 1.0 - 0.25 * dt;
+                let slow = self.velocity.length();
+                let keep = (1.0 - self.make.creep * dt) * if slow > 0.0 { (1.0 - self.make.roll * dt / slow).max(0.0) } else { 1.0 };
+                self.velocity *= keep;
+                self.spin *= keep;
             }
         }
         let Some(h) = hoop else { return touch };
@@ -175,9 +348,9 @@ impl Ball {
         for (p, what, back, bar) in h.nearest(self.at) {
             let d = self.at - p;
             let l = d.length();
-            if l < RADIUS + bar && l > 1e-6 {
+            if l < r + bar && l > 1e-6 {
                 let out = d / l;
-                self.at = p + out * (RADIUS + bar);
+                self.at = p + out * (r + bar);
                 if self.velocity.dot(out) < 0.0 {
                     touch |= what;
                     self.hit(out, back);
@@ -201,15 +374,26 @@ impl Ball {
 
     /// Thrown back along `out`, with friction that trades speed for spin.
     fn hit(&mut self, out: Vec3, back: f32) {
+        let r = self.make.radius;
         let into = self.velocity.dot(out).min(0.0);
         let push = -(1.0 + back) * into;
+        if self.make.slides {
+            // Smooth on smooth: hardly any friction, and it falls flat.
+            self.velocity += out * push;
+            if out.y > 0.9 {
+                self.spin = self.spin.with_x(0.0).with_z(0.0);
+                let ahead = (self.turn * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+                self.turn = self.turn.slerp(Quat::from_rotation_y(ahead.x.atan2(ahead.z)), 0.02);
+            }
+            return;
+        }
         // What slides over the surface there.
-        let slip = self.velocity - out * self.velocity.dot(out) + self.spin.cross(-out * RADIUS);
+        let slip = self.velocity - out * self.velocity.dot(out) + self.spin.cross(-out * r);
         // A hollow ball: two thirds of m r².
         let grip = (slip.length() / 2.5).min(RUB * push);
         let rub = -slip.normalize_or_zero() * grip;
         self.velocity += out * push + rub;
-        self.spin += (-out).cross(rub) / (RADIUS * 2.0 / 3.0);
+        self.spin += (-out).cross(rub) / (r * 2.0 / 3.0);
     }
 
     /// Where it will be `after` seconds if nothing is in its way.

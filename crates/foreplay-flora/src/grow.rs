@@ -316,6 +316,11 @@ fn inside_crown(
             let s = 1.0 - 0.32 * q.y;
             (q.x * q.x + q.z * q.z) / (s * s) + q.y * q.y < w
         }
+        Crown::Column => q.length_squared() < w,
+        Crown::Parasol => {
+            let y = (q.y + 1.0) * 0.5;
+            y > 0.0 && q.x * q.x + q.z * q.z + y.powf(2.4) < w
+        }
     }
 }
 
@@ -614,6 +619,7 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
     let crown_y = h * sp.crown_base;
     let r_max = sp.crown_radius * h;
     let pine = sp.crown == Crown::Umbrella;
+    let column = sp.crown == Crown::Column;
     let mut y = if pine { h * 0.25 } else { 0.8 };
     let mut az = rng.range(0.0, std::f32::consts::TAU);
     while y < h - 0.25 {
@@ -624,10 +630,19 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
         } else if sp.crown == Crown::Ovoid {
             // columnar (redwood): short limbs all the way, rounded top
             (1.0 - t * t).max(0.0).sqrt() * (0.8 + 0.2 * (t * 7.0).sin())
+        } else if column {
+            // a flame: full from the knee up, drawn to a point
+            (1.0 - t).powf(0.62) * (0.62 + 0.38 * (t * 6.0).min(1.0)) * (1.0 + 0.10 * (t * 23.0).sin())
         } else {
             (1.0 - t).powf(0.95) * (0.85 + 0.15 * (t * 9.0).sin())
         };
         let mut len = (r_max * profile + 0.35) * rng.range(0.8, 1.1);
+        // limbs of a column climb this steeply, and none passes the top
+        let climb = 2.6;
+        if column {
+            len = (r_max * profile * (1.0_f32 + climb * climb).sqrt() * rng.range(0.8, 1.12))
+                .min((h - y) * 1.04 + 0.1);
+        }
         let n_br = if redwood && !below {
             // an open crown: some tiers are missing, the rest hold a few uneven limbs
             if rng.f() < 0.28 {
@@ -675,6 +690,8 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
             }
             let rise = if pine {
                 rng.range(0.25, 0.6)
+            } else if column {
+                climb * rng.range(0.85, 1.25)
             } else if redwood {
                 // low limbs leave the bole pointing down, high ones level or a little up
                 rng.range(-0.12, 0.12) - 0.45 * (1.0 - t) + 0.25 * t
@@ -707,10 +724,15 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
                         if rng.f() < 0.15 {
                             continue;
                         }
-                        let sl = (len * (1.0 - f) * 0.45 + 0.15) * rng.range(0.7, 1.1);
+                        let mut sl = (len * (1.0 - f) * 0.45 + 0.15) * rng.range(0.7, 1.1);
+                        if column {
+                            sl = sl.min(rng.range(0.28, 0.5));
+                        }
                         // a redwood's sprays hang from the limb in flat curtains
                         let hang = if pine {
                             0.3
+                        } else if column {
+                            0.7
                         } else if redwood {
                             -0.5
                         } else {
@@ -774,7 +796,9 @@ fn assign_radii(sk: &mut Skeleton, sp: &Species) {
             .fold(0.0, f32::max)
             .max(1e-3);
         let stems = sk.nodes.iter().filter(|n| n.parent < 0).count().max(1) as f32;
-        let target = h * 0.017 * (sp.crown_radius / 0.3).sqrt() / stems.sqrt();
+        // shrubs were written down before this counted for them
+        let girth = if sp.form == Form::Broadleaf { sp.girth } else { 1.0 };
+        let target = h * 0.017 * girth * (sp.crown_radius / 0.3).sqrt() / stems.sqrt();
         let scale = (target / raw).max(1.0);
         for n in &mut sk.nodes {
             let w = (n.radius / raw).clamp(0.0, 1.0).powf(0.35);

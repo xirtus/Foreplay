@@ -813,7 +813,7 @@ impl Croc {
         let corner = egg(
             e,
             if self == Self::Crocodile {
-                vec3(0.047, 0.030, BALL * 0.44)
+                vec3(0.047, 0.030, BALL * 0.74)
             } else {
                 vec3(0.050, 0.036, BALL * 0.80)
             },
