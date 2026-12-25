@@ -1367,96 +1367,6 @@ fn kelp(seed: u64, sections: usize) -> Mesh {
 }
 
 
-/// Boulder: a fractured block, unit size (radius ~1). A lumpy geosphere is
-/// split by `cuts` fracture planes (one optionally near-horizontal, for slabs),
-/// then the sharp edges where two fractures meet are chipped by small chamfer
-/// planes, and the facets get only a whisper of noise so they stay flat with
-/// crisp creases (crease-split normals).
-fn boulder(seed: u64, freq: usize, stretch: Vec3, cuts: usize) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let (verts, tris) = geosphere(freq);
-    let waves: Vec<(Vec3, f32, f32)> = (0..9)
-        .map(|i| {
-            let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::X);
-            (d * rng.range(1.5, 4.0) * (1.0 + i as f32 * 0.9), rng.f() * TAU, 0.12 / (1.0 + i as f32 * 0.6))
-        })
-        .collect();
-    // primary fractures: spread over the sphere (rejecting near-duplicates)
-    let mut planes: Vec<(Vec3, f32)> = Vec::new();
-    let mut tries = 0;
-    while planes.len() < cuts && tries < 400 {
-        tries += 1;
-        let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.5, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y);
-        if planes.iter().any(|(n, _)| n.dot(d) > 0.8) {
-            continue;
-        }
-        let depth = if planes.is_empty() && stretch.y < 0.8 { rng.range(0.38, 0.5) } else { rng.range(0.5, 0.82) };
-        let d = if planes.is_empty() && stretch.y < 0.8 { (Vec3::Y + d * 0.15).normalize() } else { d };
-        planes.push((d, depth));
-    }
-    let mut pts: Vec<Vec3> = verts
-        .iter()
-        .map(|p| {
-            let mut r = 1.0;
-            for (k, ph, a) in &waves {
-                r += (p.dot(*k) + ph).sin() * a;
-            }
-            *p * r
-        })
-        .collect();
-    let cut = |pts: &mut Vec<Vec3>, n: Vec3, d: f32| {
-        for q in pts.iter_mut() {
-            let e = q.dot(n) - d;
-            if e > 0.0 {
-                *q -= n * e;
-            }
-        }
-    };
-    for (n, d) in &planes {
-        cut(&mut pts, *n, *d);
-    }
-    // chipped edges: chamfer where two fracture faces meet at a sharp angle
-    let support = |pts: &Vec<Vec3>, n: Vec3| pts.iter().map(|q| q.dot(n)).fold(f32::MIN, f32::max);
-    let mut chips = Vec::new();
-    for i in 0..planes.len() {
-        for j in i + 1..planes.len() {
-            let (a, b) = (planes[i].0, planes[j].0);
-            if a.dot(b) < 0.35 && a.dot(b) > -0.6 && rng.f() < 0.6 {
-                chips.push(((a + b).normalize(), rng.range(0.03, 0.11)));
-            }
-        }
-    }
-    for (n, depth) in chips {
-        let s = support(&pts, n);
-        cut(&mut pts, n, s - depth);
-    }
-    let mut m = Mesh::new();
-    for (p, q) in verts.iter().zip(pts.iter()) {
-        // faint grain on the facets so they are not perfectly planar
-        let mut q = *q + *p * ((p.x * 23.0 + p.y * 17.0).sin() * (p.z * 19.0 - p.x * 7.0).cos()) * 0.008;
-        // flattened bottom (buried)
-        if q.y < -0.55 {
-            q.y = -0.55 + (q.y + 0.55) * 0.3;
-        }
-        let q = q * stretch;
-        let ao = 0.45 + 0.55 * smoothstep(-0.6 * stretch.y, 0.5 * stretch.y, q.y);
-        vtx(&mut m, q, *p, Vec2::new(q.x + q.z, q.y), crate::cliff::GRANITE, mat::ROCK, 0.0, 0.0, ao);
-    }
-    for t in tris {
-        m.tri(t[0], t[2], t[1]);
-    }
-    // orientation check: make sure triangles face outward
-    let v = &m.vertices;
-    let t = &m.indices;
-    let (a, b, c) = (Vec3::from(v[t[0] as usize].pos), Vec3::from(v[t[1] as usize].pos), Vec3::from(v[t[2] as usize].pos));
-    if (b - a).cross(c - a).dot(a + b + c) < 0.0 {
-        for tri in m.indices.chunks_exact_mut(3) {
-            tri.swap(1, 2);
-        }
-    }
-    crease_normals(&m, 0.8)
-}
-
 /// Un-index a mesh and give each corner the average normal of the adjacent
 /// faces within the crease angle (flat fracture facets, soft elsewhere).
 fn crease_normals(m: &Mesh, cos_limit: f32) -> Mesh {
@@ -1854,16 +1764,9 @@ fn make_prototypes(s: &mut Sets) {
     s.proto("kelp_a", kelp(97, 5), true);
     s.proto("kelp_b", kelp(98, 4), true);
     s.tree("cliff_vines", crate::town_plants::cliff_vines(99, Vec2::new(4.0, 8.0)));
-    s.proto("boulder_round", boulder(101, 5, Vec3::new(1.0, 0.85, 1.0), 7), true);
-    s.proto("boulder_slab", boulder(102, 5, Vec3::new(1.35, 0.55, 1.0), 9), true);
-    s.proto("boulder_block", boulder(103, 6, Vec3::new(0.9, 1.15, 0.95), 10), true);
-    s.proto("boulder_long", boulder(104, 5, Vec3::new(1.5, 0.7, 0.8), 8), true);
-    s.proto("boulder_shard", boulder(105, 5, Vec3::new(0.75, 1.4, 0.9), 11), true);
-    s.proto("boulder_flat", boulder(106, 5, Vec3::new(1.4, 0.42, 1.2), 9), true);
-    s.proto("boulder_cube", boulder(107, 6, Vec3::new(1.0, 0.95, 1.05), 12), true);
-    s.proto("boulder_pebble_a", boulder(108, 3, Vec3::new(1.0, 0.7, 0.9), 8), true);
-    s.proto("boulder_pebble_b", boulder(109, 3, Vec3::new(1.2, 0.5, 1.0), 7), true);
-    s.proto("boulder_pebble_c", boulder(110, 3, Vec3::new(0.9, 0.95, 1.0), 9), true);
+    for (name, steps) in crate::rocks::all() {
+        s.tree(&name, steps);
+    }
     s.proto("basalt_columns_a", basalt_columns(111, 10, 3, 0.55), true);
     s.proto("basalt_columns_b", basalt_columns(112, 8, 3, 0.7), true);
 }

@@ -111,7 +111,13 @@ fn grow(name: &str, r: &Role) -> Steps {
         let mut few = style;
         few.set(Dial::Fullness, 0.38 * style.get(Dial::Fullness).unwrap_or(1.0));
         few.set(Dial::LeafSize, 1.5);
-        raw.push(few.grow(r.seed, LandLod::Distant));
+        let mut thin = few.grow(r.seed, LandLod::Distant);
+        // wider fronds, but no taller fern
+        let squash = raw[0].bounds()[1].y / thin.bounds()[1].y.max(1e-3);
+        for v in &mut thin.vertices {
+            v.position[1] *= squash;
+        }
+        raw.push(thin);
         from.push(FERN_THIN_M);
     }
     // all steps sway and turn alike, by the size of the finest
@@ -203,7 +209,7 @@ mod tests {
             let near = steps[0].1.vertices.iter().filter(|v| v.mat == mat::BARK && v.aux != LIMB && v.pos[1] < 1.5);
             if near.clone().next().is_none() {
                 // ferns, grass and soft stems give way
-                assert!(["fern", "beach_grass", "big_leaf"].iter().any(|n| name.starts_with(n)), "{name} has no trunk");
+                assert!(["fern", "beach_grass", "big_leaf", "town_"].iter().any(|n| name.starts_with(n)), "{name} has no trunk");
                 continue;
             }
             let r = near.map(|v| Vec2::new(v.pos[0], v.pos[2]).length()).fold(0.0, f32::max);

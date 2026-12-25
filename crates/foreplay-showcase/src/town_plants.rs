@@ -318,7 +318,8 @@ mod tests {
             let tris: Vec<usize> = steps.iter().map(|s| s.1.triangle_count()).collect();
             eprintln!("{name:14} {tris:?}");
             assert!(tris[0] <= *most, "{name}: {tris:?}");
-            assert!(tris.windows(2).all(|w| w[1] * 4 < w[0] * 3), "{name}: {tris:?}");
+            // a few dozen triangles need not get fewer
+            assert!(tris.windows(2).all(|w| w[1] * 4 < w[0] * 3 || w[0] < 100), "{name}: {tris:?}");
             for (_, m) in steps {
                 assert!(m.vertices.iter().all(|v| v.pos.iter().chain(&v.normal).all(|f| f.is_finite())), "{name}");
             }

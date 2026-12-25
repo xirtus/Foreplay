@@ -32,6 +32,7 @@ pub mod railway;
 pub mod render;
 pub mod riviera;
 pub mod road;
+pub mod rocks;
 pub mod rocktex;
 pub mod groundtex;
 pub mod grassfield;
