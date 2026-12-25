@@ -26,7 +26,7 @@
   "shrub_olive": { "plant": "mastic", "seed": 73, "dials": { "height": 1.3, "colourful": 0.6, "brightness": 1.25 }, "silver": true },
   "shrub_bougainvillea_a": { "plant": "bougainvillea", "seed": 74, "dials": { "height": 2.0, "opening": 1.3 } },
   "shrub_bougainvillea_b": { "plant": "bougainvillea", "seed": 75, "dials": { "height": 1.5, "opening": 1.0 } },
-  "shrub_hibiscus": { "plant": "hibiscus", "seed": 76, "dials": { "height": 1.8 } },
+  "shrub_hibiscus": { "plant": "hibiscus", "seed": 76, "dials": { "height": 1.8, "opening": 2.0 } },
   "big_leaf_plant": { "plant": "banana", "seed": 77, "dials": { "height": 2.0, "stems": 3 } },
   "big_leaf_plant_tall": { "plant": "banana", "seed": 78, "dials": { "height": 3.2, "stems": 4 } },
   "fern_a": { "plant": "wood_fern", "seed": 81, "dials": { "height": 85, "spread": 1.2 } },

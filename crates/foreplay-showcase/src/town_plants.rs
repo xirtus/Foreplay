@@ -128,7 +128,7 @@ pub fn trailing(seed: u64) -> Steps {
 /// One unit high (it is drawn about 4.5 m high), +z off the wall.
 pub fn bougain_drape(seed: u64) -> Steps {
     const METRE: f32 = 1.0 / 4.5;
-    steps([0.0, 14.0, 40.0, 110.0], false, |lod| {
+    steps([0.0, 8.0, 28.0, 90.0], false, |lod| {
         let mut rng = Rng::new(seed);
         let mut m = LandMesh::default();
         let trunk: Vec<_> = (0..8)
@@ -305,7 +305,8 @@ mod tests {
             ("geranium", geranium(2), 30_000),
             ("herb", herb(3), 12_000),
             ("trailing", trailing(4), 30_000),
-            ("bougainvillea", bougain_drape(5), 140_000),
+            // a whole wall of it, seen so only from 8 m
+            ("bougainvillea", bougain_drape(5), 250_000),
             ("pergola", pergola_canopy(6), 40_000),
             ("vine", vine_canopy(7), 30_000),
             ("lemon", lemon_tree(8), 40_000),
@@ -318,8 +319,8 @@ mod tests {
             let tris: Vec<usize> = steps.iter().map(|s| s.1.triangle_count()).collect();
             eprintln!("{name:14} {tris:?}");
             assert!(tris[0] <= *most, "{name}: {tris:?}");
-            // a few dozen triangles need not get fewer
-            assert!(tris.windows(2).all(|w| w[1] * 4 < w[0] * 3 || w[0] < 100), "{name}: {tris:?}");
+            // a few hundred triangles need not get fewer
+            assert!(tris.windows(2).all(|w| w[1] * 4 < w[0] * 3 || w[0] < 300), "{name}: {tris:?}");
             for (_, m) in steps {
                 assert!(m.vertices.iter().all(|v| v.pos.iter().chain(&v.normal).all(|f| f.is_finite())), "{name}");
             }

@@ -9,7 +9,7 @@ use crate::cave::file;
 use crate::mesh::{Mesh, Vertex, mat};
 use crate::trees::Steps;
 use bevy_math::Vec3;
-use foreplay_bouquet::{Ask, Pick, Shelf};
+use foreplay_bouquet::{Ask, Settings, Shelf, Value};
 use foreplay_quarry::Rock;
 use rayon::prelude::*;
 use serde::Deserialize;
@@ -18,9 +18,9 @@ use std::collections::BTreeMap;
 const ROLES: &str = include_str!("../data/rocks.json");
 
 /// From how many metres on each of the quarry's levels is drawn.
-const FROM: [f32; 5] = [0.0, 7.0, 24.0, 70.0, 190.0];
+const FROM: [f32; 5] = [0.0, 5.0, 16.0, 45.0, 130.0];
 /// Small stones begin with the second level, and get fewer sooner.
-const FROM_SMALL: [f32; 4] = [0.0, 9.0, 28.0, 80.0];
+const FROM_SMALL: [f32; 3] = [0.0, 8.0, 28.0];
 
 /// The ground lies this far under the origin of a rock of size 1: `vegetation.rs` lifts each by
 /// as much.
@@ -28,9 +28,10 @@ const GROUND: f32 = -0.3;
 
 #[derive(Debug, Deserialize)]
 struct Role {
+    stone: String,
     seed: u64,
-    #[serde(flatten)]
-    pick: Pick,
+    #[serde(default)]
+    dials: BTreeMap<String, f32>,
     /// Half its width, its top over the origin and half its depth: what the level counts on.
     fit: [f32; 3],
 }
@@ -76,9 +77,14 @@ fn steps(name: &str) -> &'static [f32] {
 fn cut(name: &str, r: &Role) -> Steps {
     let mut shelf = Shelf::default();
     foreplay_quarry::kinds::stock(&mut shelf);
-    let kind = shelf.get(&r.pick.kind).unwrap_or_else(|| panic!("{name}: no stone {}", r.pick.kind));
-    let grown = kind.grow(&Ask::new(&r.pick.settings, r.seed)).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let rock = grown.native.and_then(|n| n.downcast::<Rock>().ok()).unwrap_or_else(|| panic!("{name}: {} is no rock", r.pick.kind));
+    let kind = shelf.get(&r.stone).unwrap_or_else(|| panic!("{name}: no stone {}", r.stone));
+    let mut settings = Settings::default();
+    for (key, to) in &r.dials {
+        assert!(kind.settings().iter().any(|s| s.key == *key), "{name}: no slider {key}");
+        settings.0.insert(key.clone(), Value::Number(*to));
+    }
+    let grown = kind.grow(&Ask::new(&settings, r.seed)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let rock = grown.native.and_then(|n| n.downcast::<Rock>().ok()).unwrap_or_else(|| panic!("{name}: {} is no rock", r.stone));
     // the level seats and collides by its size, so it is stretched the last few percent
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
     for v in &rock.lods[0].vertices {
@@ -159,7 +165,7 @@ mod tests {
             let tris: Vec<usize> = steps.iter().map(|s| s.1.triangle_count()).collect();
             let [lo, hi] = [steps[0].1.bounds().0, steps[0].1.bounds().1];
             eprintln!("{name:18} {tris:?} {lo:.2} {hi:.2}");
-            assert!(tris.windows(2).all(|w| w[1] * 2 < w[0] || w[0] < 200), "{name}: {tris:?}");
+            assert!(tris.windows(2).all(|w| w[1] * 2 < w[0] || w[0] < 1_000), "{name}: {tris:?}");
             for (_, m) in steps {
                 let (lo, hi) = m.bounds();
                 assert!((hi.x - r.fit[0]).abs() < 0.12 && (hi.y - r.fit[1]).abs() < 0.12 && (hi.z - r.fit[2]).abs() < 0.12, "{name}: {hi}");

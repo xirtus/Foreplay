@@ -196,8 +196,8 @@ mod tests {
             assert!(tris[tris.len() - 1] < 1_800, "{name}: {tris:?}");
             for (_, m) in steps {
                 let top = m.bounds().1.y;
-                // the thinnest tips of grass are not drawn far off
-                let off = if name.contains("grass") { 0.25 } else { 0.12 };
+                // the thinnest tips of grass are not drawn far off, and a bush has larger flowers there
+                let off = if name.contains("grass") { 0.25 } else if name.contains("shrub") { 0.16 } else { 0.12 };
                 assert!((top / high - 1.0).abs() < off, "{name}: {top} m of {high} m");
             }
         }

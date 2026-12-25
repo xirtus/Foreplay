@@ -1,12 +1,12 @@
 {
-  "boulder_round": { "seed": 101, "kind": "rock.granite", "settings": { "size": 2.0, "round": 0.72, "tall": 0.95, "deep": 1.0, "sunk": 0.34, "steps": 1 }, "fit": [1.0, 0.72, 1.0] },
-  "boulder_slab": { "seed": 102, "kind": "rock.granite", "settings": { "size": 2.7, "round": 0.4, "tall": 0.42, "deep": 0.75, "sunk": 0.32 }, "fit": [1.35, 0.42, 1.0] },
-  "boulder_block": { "seed": 103, "kind": "rock.granite", "settings": { "size": 1.9, "round": 0.28, "tall": 1.15, "deep": 1.0, "sunk": 0.3, "steps": 3, "cracks": 2 }, "fit": [0.9, 0.9, 0.95] },
-  "boulder_long": { "seed": 104, "kind": "rock.granite", "settings": { "size": 3.0, "round": 0.5, "tall": 0.46, "deep": 0.55, "sunk": 0.32 }, "fit": [1.5, 0.5, 0.8] },
-  "boulder_shard": { "seed": 105, "kind": "rock.gneiss", "settings": { "size": 1.8, "round": 0.2, "tall": 1.45, "deep": 0.85, "sunk": 0.28, "steps": 2, "cracks": 2 }, "fit": [0.78, 1.1, 0.85] },
-  "boulder_flat": { "seed": 106, "kind": "rock.gneiss", "settings": { "size": 2.8, "round": 0.22, "tall": 0.38, "deep": 0.86, "sunk": 0.34, "steps": 1 }, "fit": [1.4, 0.42, 1.2] },
-  "boulder_cube": { "seed": 107, "kind": "rock.granite", "settings": { "size": 2.1, "round": 0.45, "tall": 0.95, "deep": 1.0, "sunk": 0.32, "steps": 3 }, "fit": [1.0, 0.76, 1.05] },
-  "boulder_pebble_a": { "seed": 108, "kind": "rock.granite", "settings": { "size": 2.0, "round": 0.6, "tall": 0.75, "deep": 0.9, "sunk": 0.34 }, "fit": [1.0, 0.55, 0.9] },
-  "boulder_pebble_b": { "seed": 109, "kind": "rock.gneiss", "settings": { "size": 2.4, "round": 0.4, "tall": 0.5, "deep": 0.84, "sunk": 0.34 }, "fit": [1.2, 0.4, 1.0] },
-  "boulder_pebble_c": { "seed": 110, "kind": "rock.granite", "settings": { "size": 1.9, "round": 0.3, "tall": 1.0, "deep": 1.0, "sunk": 0.32 }, "fit": [0.9, 0.72, 1.0] }
+  "boulder_round": { "seed": 101, "stone": "rock.granite", "dials": { "fine": 0.72, "size": 2.0, "round": 0.72, "tall": 0.95, "deep": 1.0, "sunk": 0.34, "steps": 1 }, "fit": [1.0, 0.72, 1.0] },
+  "boulder_slab": { "seed": 102, "stone": "rock.granite", "dials": { "fine": 0.72, "size": 2.7, "round": 0.4, "tall": 0.42, "deep": 0.75, "sunk": 0.32 }, "fit": [1.35, 0.42, 1.0] },
+  "boulder_block": { "seed": 103, "stone": "rock.granite", "dials": { "fine": 0.72, "size": 1.9, "round": 0.28, "tall": 1.15, "deep": 1.0, "sunk": 0.3, "steps": 3, "cracks": 2 }, "fit": [0.9, 0.9, 0.95] },
+  "boulder_long": { "seed": 104, "stone": "rock.granite", "dials": { "fine": 0.72, "size": 3.0, "round": 0.5, "tall": 0.46, "deep": 0.55, "sunk": 0.32 }, "fit": [1.5, 0.5, 0.8] },
+  "boulder_shard": { "seed": 105, "stone": "rock.gneiss", "dials": { "fine": 0.72, "size": 1.8, "round": 0.2, "tall": 1.45, "deep": 0.85, "sunk": 0.28, "steps": 2, "cracks": 2 }, "fit": [0.78, 1.1, 0.85] },
+  "boulder_flat": { "seed": 106, "stone": "rock.gneiss", "dials": { "fine": 0.72, "size": 2.8, "round": 0.22, "tall": 0.38, "deep": 0.86, "sunk": 0.34, "steps": 1 }, "fit": [1.4, 0.42, 1.2] },
+  "boulder_cube": { "seed": 107, "stone": "rock.granite", "dials": { "fine": 0.72, "size": 2.1, "round": 0.45, "tall": 0.95, "deep": 1.0, "sunk": 0.32, "steps": 3 }, "fit": [1.0, 0.76, 1.05] },
+  "boulder_pebble_a": { "seed": 108, "stone": "rock.granite", "dials": { "fine": 0.7, "size": 0.48, "round": 0.6, "tall": 0.75, "deep": 0.9, "sunk": 0.34 }, "fit": [1.0, 0.55, 0.9] },
+  "boulder_pebble_b": { "seed": 109, "stone": "rock.gneiss", "dials": { "fine": 0.7, "size": 0.48, "round": 0.4, "tall": 0.5, "deep": 0.84, "sunk": 0.34 }, "fit": [1.2, 0.4, 1.0] },
+  "boulder_pebble_c": { "seed": 110, "stone": "rock.granite", "dials": { "fine": 0.7, "size": 0.48, "round": 0.3, "tall": 1.0, "deep": 1.0, "sunk": 0.32 }, "fit": [0.9, 0.72, 1.0] }
 }
