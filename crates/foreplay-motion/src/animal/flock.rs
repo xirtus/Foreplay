@@ -108,6 +108,7 @@ pub struct Mate {
     hears: f32,
     /// A push of its own (m/s2) that comes and goes.
     whim: Vec3,
+    here: bool,
 }
 
 /// Where they stay: a ball they turn back into, and the heights they keep to.
@@ -158,7 +159,7 @@ impl Flock {
             let p = f.dice();
             if p.length() < 1.0 {
                 let at = at + f.out(p * half);
-                f.mates.push(Mate { at, vel: to * way.speed[0], spin: Vec3::ZERO, fright: 0.0, hears: f32::MAX, whim: Vec3::ZERO });
+                f.mates.push(Mate { at, vel: to * way.speed[0], spin: Vec3::ZERO, fright: 0.0, hears: f32::MAX, whim: Vec3::ZERO, here: true });
             }
         }
         f
@@ -195,7 +196,8 @@ impl Flock {
     /// The middle of them.
     #[must_use]
     pub fn middle(&self) -> Vec3 {
-        self.mates.iter().map(|m| m.at).sum::<Vec3>() / self.mates.len().max(1) as f32
+        let (sum, many) = self.mates.iter().filter(|m| m.here).fold((Vec3::ZERO, 0.0), |s, m| (s.0 + m.at, s.1 + 1.0f32));
+        sum / many.max(1.0)
     }
 
     /// How much they go one way, from 0 to 1.
@@ -210,15 +212,17 @@ impl Flock {
         self.mates[k].vel
     }
 
-    /// Where the body of the `k`th got to. Without this it goes as wished.
-    pub fn tell(&mut self, k: usize, at: Vec3, vel: Vec3) {
+    /// Where the body of the `k`th got to, and whether it still belongs to
+    /// them (one that was caught does not). Without this it goes as wished.
+    pub fn tell(&mut self, k: usize, at: Vec3, here: bool) {
         self.mates[k].at = at;
-        self.mates[k].vel = vel;
+        self.mates[k].here = here;
     }
 
     /// On by `dt`. `hunters` are what they flee.
     pub fn step(&mut self, dt: f32, haunt: &Haunt, hunters: &[Vec3]) {
-        let many = (dt / STEP).ceil().max(1.0);
+        // only what birds carry on is that stiff
+        let many = (dt / if self.way.carries { STEP } else { 2.0 * STEP } - 0.01).ceil().max(1.0);
         for _ in 0..many as u32 {
             self.once(dt / many, haunt, hunters);
         }
@@ -329,7 +333,7 @@ impl Flock {
     fn look(&mut self) {
         let cell = 1.8 * self.way.apart;
         let place = |p: Vec3| (p / cell).floor().as_ivec3().to_array();
-        let mut order: Vec<([i32; 3], u32)> = self.mates.iter().enumerate().map(|(k, m)| (place(m.at), k as u32)).collect();
+        let mut order: Vec<([i32; 3], u32)> = self.mates.iter().enumerate().filter(|(_, m)| m.here).map(|(k, m)| (place(m.at), k as u32)).collect();
         order.sort_unstable();
         self.heeded.resize(self.mates.len(), Vec::new());
         let mut near: Vec<(f32, u32)> = Vec::new();
