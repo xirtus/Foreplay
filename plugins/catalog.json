@@ -1261,7 +1261,8 @@
     "entry": [
       "Snow",
       "Detail",
-      "Play"
+      "Play",
+      "cover::Cover"
     ],
     "used_by": [],
     "controls": {
@@ -1284,7 +1285,7 @@
       "crates/foreplay-snow/README.md"
     ],
     "repo": "",
-    "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. A sand version is planned for sandcastles."
+    "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. cover::Cover is the same snow over a whole mountain, kept only where somebody has been (skis, boots). A sand version is planned for sandcastles."
   },
   {
     "id": "foreplay-soil",
@@ -2922,6 +2923,40 @@
     ],
     "repo": "https://github.com/xirtus/polymour",
     "notes": "Build level geometry, props and breakables as SopDag recipes instead of hand meshes: chain SopOp nodes (PolyBevel, PolyExtrude, Remesh, RbdMaterialFracture...) and cook; CookReport.trace says what each node cost. Each op's study card is in docs/design/polymour-overhaul/rea/. Standalone app repo xirtus/polymour (formerly polyamour)."
+  },
+  {
+    "id": "powder",
+    "name": "Powder: skis on snow with depth and a memory",
+    "category": "gameplay",
+    "summary": "The ski showcase, first part: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink to the knee when they stand in fresh snow and rise when they are fast, carve and skid by what the snow can hold, stop across the hill, swallow moguls with their knees while the hips go nearly straight, and fall through a soft hollow to the rock.",
+    "status": "experimental",
+    "crate": "foreplay-powder",
+    "paths": [
+      "crates/foreplay-powder"
+    ],
+    "entry": [
+      "ski::Skier",
+      "ski::Wish",
+      "ski::Skis",
+      "slope::Slope",
+      "slope::Moguls"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "foreplay-snow"
+    ],
+    "tags": [
+      "physics",
+      "snow",
+      "sports"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-powder/README.md"
+    ],
+    "repo": "",
+    "notes": "No picture yet. Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The snow is foreplay_snow::cover."
   },
   {
     "id": "ragdoll",
