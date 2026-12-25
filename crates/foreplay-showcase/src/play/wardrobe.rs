@@ -16,18 +16,18 @@ type Wears = (&'static str, &'static str, [[f32; 3]; 3]);
 
 /// Everyone in bright colours, no two next to each other the same (`Clothes::Colorful`).
 const COLORFUL: [Wears; 12] = [
-    ("Mateo", "jeans (colour=0.008 0.095 0.800), t-shirt (colour=0.013 0.530 0.580), runners (colour=0.950 0.240 0.004)", [[0.013, 0.530, 0.580], [0.008, 0.095, 0.800], [0.950, 0.240, 0.004]]),
-    ("Selene", "capris (colour=0.181 0.014 0.700), tank top (colour=0.860 0.006 0.250), canvas high tops (colour=0.900 0.700 0.015)", [[0.860, 0.006, 0.250], [0.181, 0.014, 0.700], [0.900, 0.700, 0.015]]),
+    ("Mateo", "jeans (colour=0.018 0.170 0.620), t-shirt (colour=0.013 0.530 0.580), runners (colour=0.950 0.240 0.004)", [[0.013, 0.530, 0.580], [0.018, 0.170, 0.620], [0.950, 0.240, 0.004]]),
+    ("Selene", "capris (colour=0.170 0.040 0.530), tank top (colour=0.860 0.006 0.250), canvas high tops (colour=0.900 0.700 0.015)", [[0.860, 0.006, 0.250], [0.170, 0.040, 0.530], [0.900, 0.700, 0.015]]),
     ("Thalia", "sun dress (colour=0.950 0.240 0.004; second=0.900 0.700 0.015; length=0.45), ballet flats (colour=0.860 0.006 0.250)", [[0.950, 0.240, 0.004], [0.950, 0.240, 0.004], [0.860, 0.006, 0.250]]),
     ("Imani", "capris (colour=0.013 0.530 0.580), boxy t-shirt (colour=0.900 0.700 0.015), court sneakers (colour=0.860 0.006 0.250)", [[0.900, 0.700, 0.015], [0.013, 0.530, 0.580], [0.860, 0.006, 0.250]]),
-    ("Leander", "dress pants (colour=0.008 0.095 0.800), dress shirt (colour=0.950 0.085 0.075), loafers (colour=0.900 0.700 0.015)", [[0.950, 0.085, 0.075], [0.008, 0.095, 0.800], [0.900, 0.700, 0.015]]),
-    ("Vesna", "skater skirt (colour=0.860 0.006 0.250; length=0.3), baby tee (colour=0.181 0.014 0.700), combat boots (colour=0.013 0.530 0.580)", [[0.181, 0.014, 0.700], [0.860, 0.006, 0.250], [0.013, 0.530, 0.580]]),
-    ("Kenji", "cords (colour=0.181 0.014 0.700; legs=0.4), t-shirt (colour=0.290 0.760 0.010), runners (colour=0.008 0.095 0.800)", [[0.290, 0.760, 0.010], [0.181, 0.014, 0.700], [0.008, 0.095, 0.800]]),
+    ("Leander", "dress pants (colour=0.018 0.170 0.620), dress shirt (colour=0.950 0.085 0.075), loafers (colour=0.900 0.700 0.015)", [[0.950, 0.085, 0.075], [0.018, 0.170, 0.620], [0.900, 0.700, 0.015]]),
+    ("Vesna", "skater skirt (colour=0.860 0.006 0.250; length=0.3), baby tee (colour=0.170 0.040 0.530), combat boots (colour=0.013 0.530 0.580)", [[0.170, 0.040, 0.530], [0.860, 0.006, 0.250], [0.013, 0.530, 0.580]]),
+    ("Kenji", "cords (colour=0.170 0.040 0.530; legs=0.4), t-shirt (colour=0.290 0.760 0.010), runners (colour=0.018 0.170 0.620)", [[0.290, 0.760, 0.010], [0.170, 0.040, 0.530], [0.018, 0.170, 0.620]]),
     ("Tunde", "cords (colour=0.860 0.006 0.250), hawaiian shirt (colour=0.013 0.530 0.580; second=0.860 0.006 0.250), canvas high tops (colour=0.290 0.760 0.010)", [[0.013, 0.530, 0.580], [0.860, 0.006, 0.250], [0.290, 0.760, 0.010]]),
-    ("Signe", "denim shorts (colour=0.013 0.530 0.580), blouse (colour=0.950 0.085 0.075), canvas high tops (colour=0.181 0.014 0.700)", [[0.950, 0.085, 0.075], [0.013, 0.530, 0.580], [0.181, 0.014, 0.700]]),
-    (FIGHTERS[0], "cords (colour=0.013 0.530 0.580), t-shirt (colour=0.860 0.006 0.250), combat boots (colour=0.181 0.014 0.700)", [[0.860, 0.006, 0.250], [0.013, 0.530, 0.580], [0.181, 0.014, 0.700]]),
-    (FIGHTERS[1], "jeans (colour=0.181 0.014 0.700), t-shirt (colour=0.950 0.240 0.004), work boots (colour=0.900 0.700 0.015)", [[0.950, 0.240, 0.004], [0.181, 0.014, 0.700], [0.900, 0.700, 0.015]]),
-    (FIGHTERS[2], "cords (colour=0.008 0.095 0.800), boxy t-shirt (colour=0.290 0.760 0.010), combat boots (colour=0.860 0.006 0.250)", [[0.290, 0.760, 0.010], [0.008, 0.095, 0.800], [0.860, 0.006, 0.250]]),
+    ("Signe", "denim shorts (colour=0.013 0.530 0.580), blouse (colour=0.950 0.085 0.075), canvas high tops (colour=0.170 0.040 0.530)", [[0.950, 0.085, 0.075], [0.013, 0.530, 0.580], [0.170, 0.040, 0.530]]),
+    (FIGHTERS[0], "cords (colour=0.013 0.530 0.580), t-shirt (colour=0.860 0.006 0.250), combat boots (colour=0.170 0.040 0.530)", [[0.860, 0.006, 0.250], [0.013, 0.530, 0.580], [0.170, 0.040, 0.530]]),
+    (FIGHTERS[1], "jeans (colour=0.170 0.040 0.530), t-shirt (colour=0.950 0.240 0.004), work boots (colour=0.900 0.700 0.015)", [[0.950, 0.240, 0.004], [0.170, 0.040, 0.530], [0.900, 0.700, 0.015]]),
+    (FIGHTERS[2], "cords (colour=0.018 0.170 0.620), boxy t-shirt (colour=0.290 0.760 0.010), combat boots (colour=0.860 0.006 0.250)", [[0.290, 0.760, 0.010], [0.018, 0.170, 0.620], [0.860, 0.006, 0.250]]),
 ];
 
 /// The quieter set (`Clothes::Dark`).
@@ -167,7 +167,8 @@ mod tests {
         let mut tops = Vec::new();
         keep_dressed(&[((), "Thalia", "test".into(), p.fitting())], &|| true, |(), c| {
             p.change_into(c);
-            tops.push(p.attire().unwrap().draws()[0].colours[0]);
+            let laid = p.lay(&Attire::stands(&p.person), bevy_math::Vec3::Y * 1.5, bevy_math::Quat::IDENTITY).unwrap();
+            tops.push(p.wears(laid, 0.0, bevy_math::Mat4::IDENTITY)[0].mesh.vertices[0].color);
             choose(Clothes::Dark);
             tops.len() < 2
         });
