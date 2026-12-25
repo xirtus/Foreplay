@@ -76,7 +76,9 @@ impl Skin {
         // Its wings are broader further back.
         let half = half + 1.5 * smooth(-8.0, -15.0, m.z);
         let x = m.x.abs() + p.w * 0.4;
-        (half - x).min(m.z + 19.0 - 3.0 * (x / 18.0).powi(2))
+        (half - x)
+            .min(m.z + 19.0 - 3.0 * (x / 18.0).powi(2))
+            .min(m.y - 4.0)
     }
 
     /// Orange over a white throat and tail tip, black stockings and ears.
@@ -172,10 +174,10 @@ impl Skin {
         const LINE: [[f32; 2]; 8] = [
             [-12.0, -8.0],
             [-20.0, -8.0],
-            [-30.0, -11.5],
-            [-45.0, -15.5],
-            [-72.0, -16.5],
-            [-95.0, -13.5],
+            [-30.0, -11.0],
+            [-45.0, -13.5],
+            [-72.0, -15.5],
+            [-92.0, -14.5],
             [-118.0, -11.0],
             [-130.0, -10.5],
         ];

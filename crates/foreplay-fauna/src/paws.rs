@@ -258,7 +258,7 @@ impl Plan {
         }
         // The cleft from the nose down to the lip.
         let from = vec3(0.0, hole.y - r, hole.z - 4.0 * r);
-        let cleft: Vec<Vec3> = (0..=if s.dog.is_some() { 5 } else { 6 })
+        let cleft: Vec<Vec3> = (0..=if s.name == "red fox" { 4 } else if s.dog.is_some() { 5 } else { 6 })
             .map(|i| {
                 let a = 0.10 + 0.17 * i as f32;
                 surface(&skull, from, vec3(0.0, -a.sin(), a.cos()))

@@ -38,12 +38,14 @@ pub(crate) const SKULL: Skull = Skull {
     // The loose fold of the upper lip before the corner of the mouth.
     (Side(HEAD), [24.8, -66.0, -5.0], [29.6, -92.0, -4.6], 10.8, 9.2, 1.00, 9.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -23.0, -8.9], [0.0, -92.0, -16.6], 8.8, 14.0, 1.40, 5.0),
+    (Mid(HEAD), [0.0, -21.0, -12.5], [0.0, -92.0, -16.6], 9.4, 14.0, 1.40, 5.0),
     (Side(HEAD), [16.0, -84.0, -13.2], [38.0, -152.0, -14.0], 10.3, 22.0, 1.00, 22.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
     (Side(HEAD), [37.2, -116.0, 27.0], [62.0, -152.0, 36.0], 10.0, 15.0, 1.00, 26.0),
     (Side(HEAD), [52.0, -174.0, 24.0], [43.8, -138.0, 0.0], 28.0, 24.2, 0.95, 24.0),
+    // The cheek goes up to the lower lid without a hollow.
+    (Side(HEAD), [35.0, -120.0, 43.0], [50.0, -147.0, 45.0], 9.0, 11.0, 1.00, 16.0),
     // The fur that makes the head as broad as it looks: over the temples to
     // the ears, on the cheeks, and the ruff that hangs from them. A wolf's head
     // is 200 mm wide at the eyes and 240 mm at the cheeks, twice its skull
@@ -143,7 +145,7 @@ impl Plan {
                 mouth: SKULL.at([0.0, -10.0, -10.0]),
                 nostril: (SKULL.at([11.0, 4.0, 28.5]), 0.0052),
                 lips: (
-                    [SKULL.at([0.0, -20.0, -4.0]), SKULL.at([0.0, -90.0, -15.0])],
+                    [SKULL.at([0.0, -20.0, -6.5]), SKULL.at([0.0, -90.0, -15.5])],
                     0.0019,
                 ),
                 eye: SKULL.at([40.3, -138.0, 65.0]),
