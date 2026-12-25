@@ -45,12 +45,12 @@ pub fn from_head(q: Vec3) -> Vec3 {
 /// Where its left eye looks: out, down and a little ahead.
 #[must_use]
 pub fn gaze() -> Vec3 {
-    vec3(0.90, -0.14, 0.40).normalize()
+    vec3(0.82, -0.14, 0.55).normalize()
 }
 
 /// The way the opening of its lids faces.
 fn look() -> Vec3 {
-    vec3(0.93, -0.02, 0.36).normalize()
+    vec3(0.84, -0.03, 0.54).normalize()
 }
 
 /// The middle of the ball of its left eye.
@@ -177,6 +177,12 @@ const NOSE: [[f32; 3]; 15] = [
 /// How many bones it bends by.
 pub(crate) const NOSE_BONES: usize = 6;
 
+/// Seen from ahead the trunk is narrower than it is deep, down to where it curls:
+/// 0.35 metres under the tusks where its depth is 0.46.
+fn slim(along: f32) -> f32 {
+    0.76 + 0.24 * smooth(0.40, 0.75, along)
+}
+
 /// The nearest place on the line of its nose: how far along it is, 0..1, and
 /// how far off that line.
 fn nose(q: Vec3) -> (f32, f32, Vec3) {
@@ -187,10 +193,13 @@ fn nose(q: Vec3) -> (f32, f32, Vec3) {
         let ab = b - a;
         let t = ((q - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
         let r = w[0][2] + (w[1][2] - w[0][2]) * t;
-        let off = q - a - ab * t;
-        let far = off.length() - r;
+        let along = (i as f32 + t) / last;
+        let thin = slim(along);
+        let mut off = q - a - ab * t;
+        off.x /= thin;
+        let far = (off.length() - r) * (0.4 + 0.6 * thin);
         if far < best.1 {
-            best = ((i as f32 + t) / last, far, off);
+            best = (along, far, off);
         }
     }
     best
@@ -294,7 +303,7 @@ fn ear(m: Vec3) -> f32 {
 fn head(q: Vec3) -> f32 {
     let m = both(q);
     // The high dome, full of air.
-    let mut d = egg(q - vec3(0.0, 0.250, 0.040), vec3(0.385, 0.520, 0.500));
+    let mut d = egg(q - vec3(0.0, 0.250, 0.040), vec3(0.430, 0.520, 0.500));
     d = join(
         d,
         egg(q - vec3(0.0, 0.420, -0.330), vec3(0.330, 0.400, 0.420)),
@@ -304,7 +313,7 @@ fn head(q: Vec3) -> f32 {
     d = join(
         d,
         limb(
-            q * vec3(0.93, 1.0, 1.0),
+            q * vec3(1.20, 1.0, 1.0),
             vec3(0.0, 0.020, 0.170),
             vec3(0.0, -0.480, 0.395),
             0.415,
@@ -315,24 +324,43 @@ fn head(q: Vec3) -> f32 {
     // The ridge over the eye, the cheekbone behind it.
     d = join(
         d,
-        egg(m - vec3(0.345, 0.085, 0.075), vec3(0.075, 0.060, 0.120)),
-        0.090,
+        limb(
+            m,
+            vec3(0.270, 0.150, 0.270),
+            vec3(0.372, 0.100, 0.085),
+            0.070,
+            0.058,
+        ),
+        0.070,
     );
     d = join(
         d,
-        egg(m - vec3(0.345, -0.085, -0.120), vec3(0.105, 0.120, 0.230)),
+        egg(m - vec3(0.335, -0.070, -0.140), vec3(0.105, 0.110, 0.220)),
         0.100,
     );
     // Between dome and brow the temple is hollow.
     d = cut(
         d,
-        egg(m - vec3(0.470, 0.250, 0.010), vec3(0.125, 0.150, 0.170)),
+        egg(m - vec3(0.470, 0.250, 0.010), vec3(0.110, 0.140, 0.170)),
+        0.120,
+    );
+    // From ahead that hollow climbs from the brow up beside the forehead, whose
+    // middle stands proud like a shield.
+    d = cut(
+        d,
+        limb(
+            m,
+            vec3(0.450, 0.235, 0.250),
+            vec3(0.330, 0.520, 0.440),
+            0.088,
+            0.094,
+        ),
         0.120,
     );
     // The muscle that chews, and the jaw in it.
     d = join(
         d,
-        egg(m - vec3(0.235, -0.270, -0.150), vec3(0.165, 0.300, 0.235)),
+        egg(m - vec3(0.225, -0.270, -0.150), vec3(0.140, 0.300, 0.235)),
         0.110,
     );
     let jaw = limb(
@@ -353,10 +381,10 @@ fn head(q: Vec3) -> f32 {
     // The upper lip runs down the root of each tusk like a sleeve.
     let sleeve = limb(
         m,
-        vec3(0.255, -0.260, 0.230),
-        vec3(0.296, -0.610, 0.075),
-        0.158,
-        0.122,
+        vec3(0.215, -0.240, 0.240),
+        vec3(0.290, -0.600, 0.080),
+        0.148,
+        0.118,
     );
     d = join(d, sleeve, 0.070);
     // The corner of the mouth, a deep dark fold behind it.
@@ -365,9 +393,9 @@ fn head(q: Vec3) -> f32 {
         limb(
             m,
             vec3(0.375, -0.640, -0.075),
-            vec3(0.300, -0.440, -0.095),
+            vec3(0.330, -0.400, -0.080),
             0.026,
-            0.008,
+            0.018,
         ),
         0.030,
     );
@@ -571,7 +599,7 @@ impl Plan {
                 h(0.0, a[0], a[1]),
                 h(0.0, b[0], b[1]),
                 [a[2], b[2]],
-                1.0 + 0.08 * t,
+                slim(t) + 0.08 * t,
                 0.012,
             );
         }
@@ -1088,12 +1116,15 @@ fn blur(sheet: &Sheet, map: &[f32], r: usize) -> Vec<f32> {
 /// Folds that run the way the hide is drawn, in metres.
 fn ripples(p: Vec3) -> f32 {
     // Its right side is not the mirror of its left.
-    let bend = if p.x < 0.0 {
-        vec2(noise(p * 2.0 + 5.0), noise(p * 2.0 + 9.0)) * 0.05
-    } else {
-        Vec2::ZERO
-    };
-    let at = vec2(p.z, p.y) + bend;
+    let bend = vec2(noise(p * 2.0 + 5.0), noise(p * 2.0 + 9.0)) * 0.05;
+    let bend = bend * smooth(0.06, -0.14, p.x);
+    // The side map runs on round the front of the face, and sags in the middle.
+    let q = to_head(p);
+    let front = smooth(0.10, 0.30, q.z) * smooth(-0.75, -0.55, q.y);
+    let round = (0.36 - q.x.hypot(0.05)).max(0.0) * front;
+    let sag = 0.26 * smooth(0.12, -0.10, q.y);
+    let own = vec2(noise(p * 7.0 + 2.0), noise(p * 7.0 + 6.0)) * 0.022 * front;
+    let at = vec2(p.z - 0.9 * round, p.y + sag * round) + bend + own;
     let read = |which: usize| -> Vec3 {
         let sheet = &SHEETS[which];
         let at = (at - sheet.from) / sheet.step;
@@ -1115,7 +1146,9 @@ fn ripples(p: Vec3) -> f32 {
     }
     let patch = 0.85 + 0.45 * noise(p * 3.7) + 0.25 * noise(p * 9.0);
     let fold = smooth(-0.3, 2.2, own[0]) + 0.62 * smooth(0.1, 2.2, own[1]);
-    0.0075 * own[2] * patch.max(0.25) * fold
+    // The forehead is drawn tight.
+    let tight = 1.0 - 0.55 * front * smooth(0.0, 0.15, q.y);
+    0.0075 * own[2] * patch.max(0.25) * fold * tight
 }
 
 /// Fine relief of its skin, in metres: small cells between fine cracks.
