@@ -46,7 +46,7 @@ pub mod crow;
 pub mod decapod;
 mod deer;
 pub mod dog;
-mod dog_coat;
+mod breed_coat;
 pub mod dolphin;
 pub mod eagle;
 mod elk;
