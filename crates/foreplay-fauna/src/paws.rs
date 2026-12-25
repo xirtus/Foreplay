@@ -286,7 +286,7 @@ impl Plan {
             };
             let fine = if s.dog.is_some() { 0.55 } else { 1.0 };
             // Under hanging lips its corner does not show.
-            if out > 0.25 && s.dog.is_some_and(|look| look.folds.is_some()) {
+            if out > 0.18 && s.dog.is_some_and(|look| look.folds.is_some()) {
                 continue;
             }
             carve(w[0], w[1], deep * thin * fine, deep);

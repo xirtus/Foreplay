@@ -20,7 +20,7 @@ impl Skin {
             .min(m.y - low + 9.0 * smooth(3.0, 1.0, x));
         // On a short face it is broad and round, and lies back.
         let bare = if look.folds.is_some() {
-            let round = vec2(x / (half * 0.98), (m.y - 27.0) / 17.5).length();
+            let round = vec2(x / (half * 0.98), (m.y - 28.5) / 20.0).length();
             (14.0 * (1.0 - round))
                 .max((2.2 - x).min(m.y + 4.0).min(27.0 - m.y))
                 .min(m.z + 26.0)
@@ -29,9 +29,11 @@ impl Skin {
         };
         if p.on == bone::HEAD && bare > 0.0 && m.y < top + 8.0 {
             return Spot {
-                colour: look.bare * (1.0 + 1.5 * p.mottle),
+                colour: look.bare
+                    * (1.0 + 1.5 * p.mottle)
+                    * if look.folds.is_some() { 0.45 } else { 1.0 },
                 hair: 0.0,
-                rough: if look.folds.is_some() { 0.42 } else { 0.30 },
+                rough: if look.folds.is_some() { 0.44 } else { 0.30 },
             };
         }
         let fleck = noise(p.q * vec3(150.0, 150.0, 90.0), self.seed + 5);

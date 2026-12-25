@@ -297,7 +297,7 @@ impl Look {
         };
         vec![
             line(
-                8.5,
+                10.0,
                 &[
                     [0.0, -1.0, 56.0],
                     [13.0, -1.0, 52.0],
@@ -311,20 +311,30 @@ impl Look {
             line(
                 7.0,
                 &[
-                    [0.0, -21.0, 48.0],
-                    [16.0, -20.0, 45.0],
-                    [27.0, -15.0, 32.0],
+                    [0.0, -15.0, 53.0],
+                    [16.0, -15.0, 50.0],
+                    [28.0, -13.0, 35.0],
                     [35.0, -12.0, 14.0],
                     [40.0, -11.0, -4.0],
                 ],
             ),
             line(
-                4.4,
+                6.5,
                 &[
-                    [10.0, 6.0, 78.0],
-                    [22.0, 5.0, 89.0],
-                    [36.0, 12.0, 91.0],
-                    [50.0, 24.0, 84.0],
+                    [5.0, 5.0, 74.0],
+                    [12.0, 5.0, 85.0],
+                    [26.0, 7.0, 91.0],
+                    [40.0, 14.0, 90.0],
+                    [54.0, 26.0, 82.0],
+                ],
+            ),
+            line(
+                5.0,
+                &[
+                    [6.0, 14.0, 92.0],
+                    [18.0, 16.0, 97.0],
+                    [32.0, 22.0, 97.0],
+                    [46.0, 34.0, 90.0],
                 ],
             ),
             line(
@@ -643,7 +653,8 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     s.spine[5] = [0.0, skull.nose[0], skull.nose[1]];
 
     // The nose does not grow as wide as the jaws.
-    let pad = if w > 1.0 { w.powf(0.4) } else { w };
+    let short = smooth(75.0, 55.0, l);
+    let pad = if w > 1.0 { w.powf(0.4) } else { w } * (1.0 + 0.16 * short);
     let z = |t: f32| -l * t;
     let b = |back: f32| -l - back;
     // Muzzles longer than wide are finer in front.
@@ -675,7 +686,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         // Skin under the jaw.
         (Mid(HEAD), [0.0, b(0.0), -17.0], [0.0, b(64.0), -26.0], 19.0, 31.0, 1.20, 26.0),
         // The nose.
-        (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 10.5, 9.5, 2.20 * pad, 9.0),
+        (Mid(HEAD), [0.0, -16.0, 31.0 + 2.5 * short], [0.0, -3.5, 29.5 + 1.5 * short], 10.5 + 2.5 * short, 9.5 + 2.5 * short, 2.20 * pad, 9.0),
         (Mid(HEAD), [0.0, -12.0, 19.0], [0.0, -5.0, 18.5], 9.5, 8.2, 1.95 * pad, 6.0),
     ];
     rows.extend(skull.place(&bone));
@@ -794,7 +805,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         1.7 * big,
     );
     s.eye = skull.at(eye);
-    s.eye_radius = 10.6 * big;
+    s.eye_radius = 10.6 * big * (1.0 - 0.11 * short);
     s.gaze = [0.46, 0.03, 0.88];
     s.whiskers = (skull.at([0.0, -38.0, 13.0]), 62.0 * big);
 
