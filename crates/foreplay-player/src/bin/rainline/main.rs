@@ -755,6 +755,7 @@ fn capture_flock(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Box<d
 /// pictures whose names begin so.
 fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
     use foreplay_eris::living::life::Species;
+    use foreplay_eris::living::stalk::Move;
     use wildlife::Doing;
     let wants = |name: &str| only.is_empty() || only.iter().any(|o| o.to_str().is_some_and(|o| name.starts_with(o)));
     std::fs::create_dir_all(output)?;
@@ -939,6 +940,8 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
         (Species::Coyote, Species::Rabbit, 2.5, "hunt-coyote-hare"),
         (Species::Fox, Species::Rabbit, 2.1, "hunt-fox-hare"),
         (Species::Bobcat, Species::Squirrel, 2.0, "hunt-bobcat-squirrel"),
+        (Species::Bobcat, Species::Rabbit, 2.4, "hunt-bobcat-hare"),
+        (Species::Lynx, Species::Rabbit, 2.8, "hunt-lynx-hare"),
         (Species::Eagle, Species::Rabbit, 4.0, "hunt-eagle-hare"),
     ] {
         if !wants(name) {
@@ -960,9 +963,32 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
         let mut shots = 0;
         // A bird comes from above the picture.
         let close = if hunter == Species::Eagle { [3.0, 1.6] } else { [7.0, 2.5] };
-        for n in 0..1200 {
+        // A cat takes its time: four minutes and more.
+        let (mut crept, mut waited, mut leapt) = (0, 0, 0);
+        for n in 0..6000 {
             wild.frame(0.05, None);
             time += 0.05;
+            // What it does step by step, and its leap from take-off to landing.
+            if let Some((k, now, leap)) = wild.stalker() {
+                let part = match (now, leap) {
+                    (_, Some(t)) if t >= [0.15, 0.35, 0.55, 0.80, 9.0][leapt] => {
+                        leapt += 1;
+                        Some(format!("{name}-leap-{leapt}"))
+                    }
+                    (Move::Creep, _) => {
+                        crept += 1;
+                        (crept == 60).then(|| format!("{name}-creep"))
+                    }
+                    (Move::Wait, _) => {
+                        waited += 1;
+                        (waited == 25).then(|| format!("{name}-wait"))
+                    }
+                    _ => None,
+                };
+                if let Some(part) = part {
+                    shoot(&wild, k, far, &part, time)?;
+                }
+            }
             if let Some(i) = dead(&wild) {
                 for _ in 0..120 {
                     wild.frame(0.05, None);
@@ -984,7 +1010,7 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
                     shoot(&wild, i, far, &format!("{name}-{shots}"), time)?;
                 }
             }
-            if n == 1199 {
+            if n == 5999 {
                 println!("{name}: not caught");
             }
         }

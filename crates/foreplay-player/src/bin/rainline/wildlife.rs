@@ -631,6 +631,8 @@ struct Beast {
     hunter: Option<Hunter>,
     /// Whom it stalks, how that goes, and for how long.
     hunt: Option<(usize, Hunt, f32)>,
+    /// Where it leaps to, until its forefeet come down there.
+    leaps: Option<Vec3>,
     /// Seconds before it takes another order.
     busy: f32,
     id: Id,
@@ -682,6 +684,23 @@ impl Beast {
 
     fn at(&self) -> Vec2 {
         Vec2::new(self.walker.at.x, self.walker.at.z)
+    }
+
+    /// Where it will be in `t` seconds if it runs on at up to `most`.
+    fn soon(&self, t: f32, most: f32) -> Vec2 {
+        // It gets up to speed as a frightened one does in `Walker`.
+        let short = (most - self.walker.speed).max(0.0);
+        let gains = (short / 7.5).min(t);
+        let mut far = most * t - short * gains + 0.5 * 7.5 * gains * gains;
+        let mut at = self.at();
+        for &next in &self.way {
+            let step = at.distance(next);
+            if step > far {
+                return at.lerp(next, far / step);
+            }
+            (at, far) = (next, far - step);
+        }
+        at
     }
 }
 
@@ -781,6 +800,7 @@ impl Wildlife {
                 reach: REACH * size,
                 hunter: None,
                 hunt: None,
+                leaps: None,
                 busy: 0.0,
                 id,
                 walker: Walker::new(&plan, Vec3::new(at.x, 0.0, at.y), i as f32 * 1.9),
@@ -1125,6 +1145,14 @@ impl Wildlife {
         Some(at.distance(d.walker.at))
     }
 
+    /// The cat that hunts, what it does, and how far through its leap it is.
+    pub(super) fn stalker(&self) -> Option<(usize, Move, Option<f32>)> {
+        self.herd.iter().enumerate().find_map(|(k, h)| {
+            let (_, hunt, _) = h.hunt?;
+            Some((k, hunt.now, h.walker.leaping()))
+        })
+    }
+
     /// This hunter gets the nearest of that kind, for pictures and tests. Whether it
     /// does is up to Eris otherwise.
     pub(super) fn hunt(&mut self, hunter: Species, prey: Species) -> bool {
@@ -1265,21 +1293,83 @@ impl Wildlife {
             if h.doing != doing {
                 (h.doing, h.since) = (doing, 0.0);
             }
-            let started = !quick || h.since > STARTLED;
+            // One that is leapt upon at once never gets up.
+            let started = !quick || h.since > STARTLED && !(hunt.wins() && h.leaps.is_some());
             if hunt.known(gap) && !runs && started && now != Move::Quit {
                 self.bolt(i, at);
             }
-            let h = &mut self.herd[k];
             if now == Move::Quit {
-                h.hunt = None;
-                h.way.clear();
-                (h.doing, h.since, h.busy) = (Doing::Standing, 0.0, 12.0);
-                h.face = Some(heading(prey - at));
-                self.herd[i].hunter = None;
+                self.lets_go(k, i);
             } else if !quick {
                 self.after(k, prey, dt);
             }
         }
+    }
+
+    /// The one at `k` has given up on the one at `i`, and looks after it.
+    fn lets_go(&mut self, k: usize, i: usize) {
+        let to = self.herd[i].at() - self.herd[k].at();
+        let h = &mut self.herd[k];
+        (h.hunt, h.leaps) = (None, None);
+        h.way.clear();
+        (h.doing, h.since, h.busy) = (Doing::Standing, 0.0, 12.0);
+        h.face = Some(heading(to));
+        self.herd[i].hunter = None;
+    }
+
+    /// How fast this one runs at most. One that will be caught is slower than it
+    /// should be, and one that was crept up on is off its feet for a moment.
+    fn runs(&self, i: usize) -> f32 {
+        let run = self.herd[i].kind.run;
+        match self.herd[i].hunter {
+            None => run,
+            Some(Hunter::Bird) => 0.7 * run,
+            Some(Hunter::Beast(k)) => match self.herd[k].hunt {
+                None => 0.7 * run,
+                Some((_, hunt, _)) if hunt.wins() => (0.7 * run).min(0.5 * self.herd[k].kind.run),
+                Some(_) => run,
+            },
+        }
+    }
+
+    /// A cat that rushes leaps as soon as it can reach the other one: where that
+    /// will be, if it gets it, or where it is, and so too short. None if it runs
+    /// still, else where its forefeet have just come down, if they have.
+    fn leap(&mut self, k: usize, i: usize) -> Option<Option<Vec2>> {
+        let (_, hunt, _) = self.herd[k].hunt?;
+        if let Some(to) = self.herd[k].leaps {
+            let h = &mut self.herd[k];
+            let down = h.walker.strikes() || h.walker.leaping().is_none();
+            if down {
+                h.leaps = None;
+            }
+            return Some(down.then_some(Vec2::new(to.x, to.z)));
+        }
+        let (h, d) = (&self.herd[k], &self.herd[i]);
+        // One it will not get has seen it first, and runs before it can leap.
+        let flees = d.doing == Doing::Fleeing;
+        if h.walker.leaping().is_some() || !flees && !hunt.wins() {
+            return None;
+        }
+        // At its back, or on it where it is small.
+        let up = if d.plan.hip > 0.6 * h.plan.hip {
+            0.6 * d.plan.hip
+        } else {
+            0.0
+        };
+        let place = |p: Vec2| Vec3::new(p.x, self.ground.at(p) + up, p.y);
+        let mut to = place(d.at());
+        if hunt.wins() {
+            let most = if flees { self.runs(i) } else { d.walker.speed };
+            for _ in 0..4 {
+                to = place(d.soon(h.walker.lands_in(to)?, most));
+            }
+        }
+        let h = &mut self.herd[k];
+        h.walker.leap(to).then(|| {
+            h.leaps = Some(to);
+            None
+        })
     }
 
     /// The one at `k` heads for `prey`, round what stands in between.
@@ -1319,14 +1409,25 @@ impl Wildlife {
                 // It creeps still.
                 continue;
             }
-            if self.herd[k].hunt.is_some_and(|(_, h, _)| !h.wins()) {
-                self.after(k, self.herd[i].at(), dt);
+            let wins = self.herd[k].hunt.is_none_or(|(_, h, _)| h.wins());
+            let struck = match self.leap(k, i) {
+                Some(None) => continue,
+                Some(at) => at,
+                None => None,
+            };
+            if !wins {
+                // It came down where the other one was. That is all a bobcat tries.
+                if struck.is_some() && self.herd[k].kind.species == Species::Bobcat {
+                    self.lets_go(k, i);
+                } else {
+                    self.after(k, self.herd[i].at(), dt);
+                }
                 continue;
             }
             let (prey, at) = (self.herd[i].at(), self.herd[k].at());
             let near = 0.7 + 0.6 * self.herd[k].size;
             let late = self.herd[k].since > 40.0;
-            if prey.distance(at) < near || late {
+            if prey.distance(struck.unwrap_or(at)) < near || late {
                 self.herd[i].hunter = None;
                 self.herd[i].fall();
                 let h = &mut self.herd[k];
@@ -1436,7 +1537,12 @@ impl Wildlife {
     fn fears(&mut self, player: Option<Vec2>) {
         // One that is stalked does not know it, and has eyes for the others.
         let creeps = |h: Option<Hunter>| match h {
-            Some(Hunter::Beast(k)) => self.herd[k].hunt.is_some(),
+            // Nor does one that is leapt upon where it stands.
+            Some(Hunter::Beast(k)) => {
+                let h = &self.herd[k];
+                h.hunt
+                    .is_some_and(|(_, hunt, _)| !hunt.wins() || h.leaps.is_none())
+            }
             Some(Hunter::Bird) => false,
             None => true,
         };
@@ -1600,11 +1706,7 @@ impl Wildlife {
             let p = &self.herd[p];
             p.walker.at + Vec3::Y * 0.9 * p.plan.hip
         });
-        let slow = match self.herd[i].hunter {
-            Some(Hunter::Beast(k)) => self.herd[k].hunt.is_none_or(|(_, h, _)| h.wins()),
-            Some(Hunter::Bird) => true,
-            None => false,
-        };
+        let run = self.runs(i);
         let ground = &self.ground;
         let d = &mut self.herd[i];
         d.since += dt;
@@ -1659,8 +1761,7 @@ impl Wildlife {
                 (0.55 + 0.45 * turned + at.distance(next) / 8.0).clamp(0.4, 1.0)
             });
             want.speed = if runs {
-                // The one that will be caught is a little slower than it should be.
-                let most = d.kind.run * corner * if slow { 0.7 } else { 1.0 };
+                let most = run * corner;
                 let slows = if chases { f32::MAX } else { far };
                 most.min(1.0 + (2.0 * 2.6 * slows).sqrt()) * on
             } else {
@@ -1674,8 +1775,11 @@ impl Wildlife {
                 want.head = Head::Look(prey);
                 match hunt.now {
                     Move::Near => {}
-                    Move::Creep => want.speed = want.speed.min(hunt.stalk.creep),
-                    _ => (want.speed, want.turn) = (0.0, 0.0),
+                    Move::Creep => {
+                        want.speed = want.speed.min(hunt.stalk.creep);
+                        want.low = 1.0;
+                    }
+                    _ => (want.speed, want.turn, want.low) = (0.0, 0.0, 1.0),
                 }
             }
         } else {

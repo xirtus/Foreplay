@@ -172,6 +172,8 @@ At `pace` 24 a game minute is 2.5 seconds of play, so spread the step over frame
 
 **Animals** (`animal.rs`): deer, rabbits, raccoons, coyotes, a puma, hawks, owls and crows, each with its own hours, all at one waterhole. Prey remembers where it was frightened and stays away for a while. Hunters go where prey must come. Raccoons know when the diner shuts.
 
+**How cats hunt** (`stalk.rs`): `World` settles who gets whom. Where somebody watches, a `Hunt` plays it out: tell it how far the prey is and whether it looks up, and do what it says: walk up, creep, wait, rush or give up. Puma, lynx and bobcat, from field studies; what is a guess says so.
+
 **What they carry inside** (`inner.rs`): events are remembered by how they felt, and color the mood. Whoever stands by knows what somebody did, tells it, and sometimes blames the wrong one, which is logged. What did somebody good at this hour and place becomes a habit, and friends copy it.
 
 **Drivers** (`street.rs`) are people with somewhere to go. Near the player they follow, stop at lights, give way, get distracted, react late when tired or drunk, honk and go round. Out of sight a drive is one alarm with a small risk that grows with drink, tiredness, dark and temper (`Rules::mishaps` scales it).
