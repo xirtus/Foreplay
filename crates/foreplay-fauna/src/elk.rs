@@ -251,7 +251,14 @@ impl Plan {
             .filter(|f| f.bone == bone::HEAD)
             .copied()
             .collect();
-        plan.carve(&skull);
+        plan.hollows.clear();
+        plan.carve(
+            &skull,
+            &SKULL,
+            [[24.0, 22.0, 58.0], [33.0, 4.0, 60.0], [44.0, -12.0, 68.0]],
+            [-20.0, -85.0, 7.0],
+            1.0,
+        );
 
         plan.sight = foreplay_eyes::AnimalEye::Elk;
         plan.gaze = vec3(0.78, 0.04, 0.62);
@@ -274,9 +281,17 @@ impl Plan {
         plan
     }
 
-    /// Nostrils like commas, and the long line of the mouth.
-    fn carve(&mut self, skull: &[Flesh]) {
-        let v = Vec3::from_array;
+    /// Nostrils like commas, and the long line of the mouth: where that
+    /// begins, how far back it runs, and its height. `k` is one for an elk.
+    pub(crate) fn carve(
+        &mut self,
+        flesh: &[Flesh],
+        skull: &Skull,
+        nostril: [[f32; 3]; 3],
+        [from, back, high]: [f32; 3],
+        k: f32,
+    ) {
+        let on = |p| Vec3::from_array(skull.at(p));
         let mut cut = |a: Vec3, b: Vec3, r: f32| {
             for side in 0..2 {
                 let [a, b] = [a, b].map(|p| if side == 0 { p } else { mirror(p) });
@@ -284,29 +299,22 @@ impl Plan {
                     bone: HEAD,
                     a,
                     b,
-                    ra: r,
-                    rb: r * 0.7,
+                    ra: r * k,
+                    rb: r * k * 0.7,
                     wide: 1.0,
-                    soft: 0.6 * r,
+                    soft: 0.6 * r * k,
                 });
             }
         };
-        cut(
-            v(SKULL.at([24.0, 22.0, 58.0])),
-            v(SKULL.at([33.0, 4.0, 60.0])),
-            9.0 * MM,
-        );
-        cut(
-            v(SKULL.at([33.0, 4.0, 60.0])),
-            v(SKULL.at([44.0, -12.0, 68.0])),
-            6.0 * MM,
-        );
+        let nostril = nostril.map(on);
+        cut(nostril[0], nostril[1], 9.0 * MM);
+        cut(nostril[1], nostril[2], 6.0 * MM);
         let lip: Vec<Vec3> = (0..=16)
             .map(|i| {
                 let t = i as f32 / 16.0;
-                let from = v(SKULL.at([0.0, -20.0 - 85.0 * t * t, 7.0 - 3.0 * t]));
+                let from = on([0.0, from + back * t * t, high - 3.0 * k * t]);
                 let a = 1.5 * (1.8 * t).min(1.0);
-                surface(skull, from, vec3(a.sin(), -0.30 * a.cos(), a.cos()))
+                surface(flesh, from, vec3(a.sin(), -0.30 * a.cos(), a.cos()))
             })
             .collect();
         for w in lip.windows(2) {
