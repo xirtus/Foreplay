@@ -451,8 +451,12 @@ pub struct Animal {
 impl Animal {
     /// `id` is its luck: light or dark, bold or shy.
     #[must_use]
-    pub fn new(who: Who, mover: Mover, size: f32, id: usize) -> Self {
+    pub fn new(who: Who, mut mover: Mover, size: f32, id: usize) -> Self {
         let place = mover.at();
+        if let Mover::Fish(s) = &mut mover {
+            // a larger one beats its tail more slowly
+            s.size = size;
+        }
         Self {
             who,
             mover,

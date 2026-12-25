@@ -439,6 +439,7 @@ impl Sharks {
             if let Mover::Hunter(hunter) = &mut s.body.mover {
                 hunter.bite = bite;
                 let m = &mut hunter.way;
+                m.size = s.body.size;
                 m.stroke.slow += (fast.min(2.2) - m.stroke.slow) * (1.0 - (-dt * 2.0).exp());
                 m.stroke.fast = fast.max(3.0);
                 m.stroke.rate = 0.75 + 0.22 * fast;
