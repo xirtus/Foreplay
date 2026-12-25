@@ -425,7 +425,7 @@ impl Kind {
 }
 
 /// One that flies through the water on its wings, gliding now and then.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Ray {
     kind: &'static Kind,
     pub way: Swimmer,
