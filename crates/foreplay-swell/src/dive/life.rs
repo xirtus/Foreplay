@@ -16,6 +16,7 @@ use crate::wave::ease;
 use bevy_math::{IVec3, Quat, Vec2, Vec3};
 use foreplay_eris::play::{self, Act, Around, Play, Sight, Sort, Spirit};
 use foreplay_fauna::moon_jelly::Pulse;
+use foreplay_motion::animal::flock::{self, Flock, Haunt, Hunter};
 use foreplay_fauna::swim::{Move, Swimmer};
 use foreplay_fauna::seabird_life::{self, Doing, Wish};
 use foreplay_fauna::decapod::{self, Crawler};
@@ -596,6 +597,8 @@ pub struct Animal {
     school: usize,
     place: Vec3,
     think: f32,
+    /// Fleeing with the others of its school.
+    darts: bool,
     /// Seconds it can stay under, for those that breathe air.
     lungs: f32,
     /// How fast rocks and the surface ease it out of their way, in metres a second.
@@ -749,6 +752,7 @@ impl Animal {
             school: 0,
             place,
             think: luck(id, 97) * 0.5,
+            darts: false,
             lungs: 25.0 + 70.0 * luck(id, 98),
             shove: Vec3::ZERO,
             heads: Vec3::ZERO,
@@ -875,6 +879,38 @@ struct School {
     wait: f32,
     wide: f32,
     luck: usize,
+    /// Those that go by each other and not by a place of their own, and the first of them in `all`.
+    flock: Option<(Box<Flock>, usize)>,
+}
+
+impl School {
+    /// `long` is how long one of them is (m), `speed` how fast they go at their ease.
+    fn flocks(&mut self, l: &[Animal], first: usize, long: f32, speed: f32) {
+        let mut f = Flock::new(flock::school(long, speed), l.len() - first, self.at, Vec3::X, self.luck as u64);
+        for (k, a) in l[first..].iter().enumerate() {
+            f.tell(k, a.at(), true);
+        }
+        self.flock = Some((Box::new(f), first));
+    }
+
+    /// Says each of them where to go. `diver` and how near it may come, and what else they fear.
+    fn drives(&mut self, all: &mut [Animal], dt: f32, diver: Hunter, danger: Option<Vec3>) {
+        let Some((flock, first)) = &mut self.flock else { return };
+        let all = &mut all[*first..*first + flock.mates.len()];
+        let mut hunters = vec![diver];
+        hunters.extend(danger.map(|at| Hunter { at, sees: 4.0 }));
+        // a bang or a bite that one of them has just felt
+        hunters.extend(all.iter().filter(|a| a.fear > 0.6).max_by(|a, b| a.fear.total_cmp(&b.fear)).map(|a| Hunter { at: a.from, sees: 1.5 }));
+        for (k, a) in all.iter().enumerate() {
+            flock.tell(k, a.at(), a.health > 0.0);
+        }
+        flock.step(dt, &Haunt { centre: self.at, round: self.wide + 3.0, between: [self.at.y - 0.9, self.at.y + 0.9] }, &hunters);
+        for (k, a) in all.iter_mut().enumerate() {
+            let wish = flock.wish(k);
+            a.place = a.at() + wish.normalize_or(Vec3::X) * wish.length().max(1.2);
+            a.darts = flock.fright(k) > 0.35;
+        }
+    }
 }
 
 /// Numbers of what the dolphins may look at: animals have their own, from 0.
@@ -921,7 +957,7 @@ impl Life {
         };
         for s in 0..count(9.0) {
             let at = if s == 0 { Vec3::new(-3.0, site.floor(-3.0, 9.0) + 1.6, 9.0) } else { reef(s) };
-            l.schools.push(School { who: Who::Garibaldi, at, to: at, wait: 5.0 * luck(s, 73), wide: 1.1 + 1.2 * luck(s, 74), luck: s });
+            l.schools.push(School { who: Who::Garibaldi, at, to: at, wait: 5.0 * luck(s, 73), wide: 1.1 + 1.2 * luck(s, 74), luck: s, flock: None });
             for k in 0..(6 + (luck(s, 75) * 12.0) as usize) {
                 let id = s * 64 + k;
                 let p = at + Vec3::new(luck(id, 76) - 0.5, luck(id, 77) * 0.6, luck(id, 78) - 0.5) * 3.0;
@@ -950,7 +986,7 @@ impl Life {
                 // none of these likes cold water
                 (0..40).map(|j| reef(40 + n + 60 * j)).find(|p| Site::cold(p.x, p.z) < 0.05).unwrap_or_else(|| reef(40 + n))
             };
-            l.schools.push(School { who, at, to: at, wait: 3.0 * luck(n, 141), wide: if who == Who::Grouper { 2.2 } else { 1.3 }, luck: 700 + n });
+            l.schools.push(School { who, at, to: at, wait: 3.0 * luck(n, 141), wide: if who == Who::Grouper { 2.2 } else { 1.3 }, luck: 700 + n, flock: None });
             for k in 0..count(many) {
                 let id = 1600 + 32 * n + k;
                 let p = at + Vec3::new(luck(id, 142) - 0.5, luck(id, 143) * 0.5, luck(id, 144) - 0.5) * 3.0;
@@ -960,12 +996,16 @@ impl Life {
         // a ball of sardines over the reef, and jacks that turn as a tower before the wall
         for (who, plan, at, many, wide) in [(Who::Sardine, &bony::open::SARDINE, Vec3::new(-13.0, -5.2, 22.0), 380.0, 1.9), (Who::Jack, &bony::rare::GREEN_JACK, Vec3::new(9.0, -9.5, -52.0), 70.0, 4.2)] {
             let at = site.over(at, 2.6);
-            l.schools.push(School { who, at, to: at, wait: 4.0, wide, luck: 720 + many as usize });
+            l.schools.push(School { who, at, to: at, wait: 4.0, wide, luck: 720 + many as usize, flock: None });
+            let first = l.all.len();
             for k in 0..count(many) {
                 let id = 2000 + 512 * usize::from(who == Who::Jack) + k;
                 let a = luck(id, 96) * TAU + k as f32 * 2.4;
                 let p = at + Vec3::new(a.cos(), (luck(id, 143) - 0.5) * 0.9, a.sin()) * wide * (0.5 + 0.5 * luck(id, 142));
                 l.add(who, Mover::Fish(plan.swimmer(p, -a, luck(id, 146) * 9.0)), 0.85 + 0.3 * luck(id, 147), l.schools.len() - 1, id);
+            }
+            if who == Who::Sardine && let Some(s) = l.schools.last_mut() {
+                s.flocks(&l.all, first, plan.long * 0.001, 0.6);
             }
         }
         // spiny lobsters by the rocks of the reef, crabs on the cold sand
@@ -984,7 +1024,7 @@ impl Life {
                 let Some((x, z, y)) = found else { continue };
                 let c = Crawler::new(plan, Vec3::new(x, y, z), luck(id, 153) * TAU, luck(id, 154) * 9.0);
                 let pose = c.pose(&|x, z| site.floor(x, z));
-                l.schools.push(School { who, at: c.at, to: c.at, wait: 1e9, wide: if who == Who::Hermit { 0.16 } else { 0.45 }, luck: id });
+                l.schools.push(School { who, at: c.at, to: c.at, wait: 1e9, wide: if who == Who::Hermit { 0.16 } else { 0.45 }, luck: id, flock: None });
                 l.add(who, Mover::Floor(Box::new((c, pose))), 1.0, l.schools.len() - 1, id);
             }
         }
@@ -999,7 +1039,7 @@ impl Life {
                 let at = snout - way * long * 0.36;
                 let (yaw, tilt) = (way.x.atan2(way.z), way.y.asin());
                 let body = plan.swimmer(at, yaw, luck(id, 162) * 9.0);
-                l.schools.push(School { who, at, to: at, wait: 1e9, wide: 0.0, luck: id });
+                l.schools.push(School { who, at, to: at, wait: 1e9, wide: 0.0, luck: id, flock: None });
                 l.add(who, Mover::Den(Box::new(Den { body, at, yaw, tilt, slide: 0.16, back: 0.3, time: luck(id, 163) * 50.0 })), size, l.schools.len() - 1, id);
             }
         }
@@ -1007,7 +1047,7 @@ impl Life {
         for s in 0..3 {
             let c = Vec2::from_angle(s as f32 * 2.1) * 9.0 + Site::COVE;
             let at = site.over(Vec3::new(c.x, -4.6, c.y), 1.6);
-            l.schools.push(School { who: Who::BlueRock, at, to: at, wait: 4.0 * luck(s, 164), wide: 1.9, luck: 740 + s });
+            l.schools.push(School { who: Who::BlueRock, at, to: at, wait: 4.0 * luck(s, 164), wide: 1.9, luck: 740 + s, flock: None });
             for k in 0..count(13.0) {
                 let id = 3000 + 32 * s + k;
                 let p = at + Vec3::new(luck(id, 165) - 0.5, (luck(id, 166) - 0.5) * 0.7, luck(id, 167) - 0.5) * 3.4;
@@ -1018,7 +1058,7 @@ impl Life {
         for s in 0..2 {
             // rays in a line over the sand
             let at = site.over(Vec3::new(12.0 - 50.0 * s as f32, 0.0, 4.0 + 30.0 * s as f32).with_y(-90.0), 1.4);
-            l.schools.push(School { who: Who::Ray, at, to: at, wait: 0.0, wide: 2.6, luck: 100 + s });
+            l.schools.push(School { who: Who::Ray, at, to: at, wait: 0.0, wide: 2.6, luck: 100 + s, flock: None });
             for k in 0..count(4.0) {
                 let id = 900 + s * 16 + k;
                 l.add(Who::Ray, Mover::Ray(batray::Ray::new(at + Vec3::new(k as f32 * 1.7, 0.0, k as f32), 1.0, luck(id, 82) * 5.0)), 1.0 + 0.5 * luck(id, 83), first + s, id);
@@ -1027,39 +1067,39 @@ impl Life {
         for k in 0..count(3.0) {
             let id = 1000 + k;
             let at = reef(300 + k) + Vec3::Y * 1.5;
-            l.schools.push(School { who: Who::Turtle, at, to: at, wait: 0.0, wide: 0.0, luck: 200 + k });
+            l.schools.push(School { who: Who::Turtle, at, to: at, wait: 0.0, wide: 0.0, luck: 200 + k, flock: None });
             l.add(Who::Turtle, Mover::Turtle(turtle::Rower::new(at, luck(id, 84) * TAU, luck(id, 85) * 7.0)), 0.9 + 0.3 * luck(id, 86), l.schools.len() - 1, id);
         }
         // jellies hang in the blue before the wall
         let at = Vec3::new(4.0, -9.0, -86.0);
-        l.schools.push(School { who: Who::Jelly, at, to: at, wait: 1e9, wide: 13.0, luck: 300 });
+        l.schools.push(School { who: Who::Jelly, at, to: at, wait: 1e9, wide: 13.0, luck: 300, flock: None });
         for k in 0..count(22.0) {
             let id = 1100 + k;
             let p = at + Vec3::new(luck(id, 87) - 0.5, (luck(id, 88) - 0.5) * 0.6, luck(id, 89) - 0.5) * 26.0;
             l.add(Who::Jelly, Mover::Jelly(Pulse::new(p, Quat::from_rotation_x(0.3), luck(id, 90) * 20.0)), 1.0 + 1.0 * luck(id, 91), l.schools.len() - 1, id);
         }
         let at = Vec3::new(40.0, -5.0, -30.0);
-        l.schools.push(School { who: Who::Dolphin, at, to: at, wait: 0.0, wide: 2.4, luck: 400 });
+        l.schools.push(School { who: Who::Dolphin, at, to: at, wait: 0.0, wide: 2.4, luck: 400, flock: None });
         for k in 0..count(5.0) {
             let id = 1200 + k;
             l.add(Who::Dolphin, Mover::Fish(dolphin::BOTTLENOSE.swimmer(at + Vec3::new(k as f32 * 2.0, luck(id, 92), k as f32), 1.0, luck(id, 93) * 5.0)), 0.92 + 0.12 * luck(id, 94), l.schools.len() - 1, id);
         }
         // the kelp forest: salmon between the stems, otters asleep in its roof
         let c = Vec3::new(Site::COVE.x, -5.0, Site::COVE.y);
-        l.schools.push(School { who: Who::Salmon, at: c, to: c, wait: 0.0, wide: 2.2, luck: 600 });
+        l.schools.push(School { who: Who::Salmon, at: c, to: c, wait: 0.0, wide: 2.2, luck: 600, flock: None });
         for k in 0..count(18.0) {
             let id = 1400 + k;
             let p = c + Vec3::new(luck(id, 111) - 0.5, (luck(id, 112) - 0.5) * 0.4, luck(id, 113) - 0.5) * 7.0;
             l.add(Who::Salmon, Mover::Fish(salmon::swimmer(p, 1.0, luck(id, 114) * 7.0)), 0.85 + 0.35 * luck(id, 115), l.schools.len() - 1, id);
         }
-        l.schools.push(School { who: Who::Otter, at: c.with_y(0.0), to: c.with_y(0.0), wait: 1e9, wide: 3.0, luck: 601 });
+        l.schools.push(School { who: Who::Otter, at: c.with_y(0.0), to: c.with_y(0.0), wait: 1e9, wide: 3.0, luck: 601, flock: None });
         for k in 0..count(4.0) {
             let id = 1450 + k;
             let a = k as f32 * 1.7;
             l.add(Who::Otter, Mover::Raft(sea_otter::Raft::new(c.with_y(0.0) + Vec3::new(a.cos(), 0.0, a.sin()) * 2.6, a, luck(id, 116) * 20.0)), 0.95 + 0.15 * luck(id, 117), l.schools.len() - 1, id);
         }
         // leopard sharks on the sand under the kelp, harmless to all but crabs
-        l.schools.push(School { who: Who::Leopard, at: c, to: c, wait: 0.0, wide: 2.0, luck: 610 });
+        l.schools.push(School { who: Who::Leopard, at: c, to: c, wait: 0.0, wide: 2.0, luck: 610, flock: None });
         for k in 0..count(5.0) {
             let id = 1500 + k;
             let p = site.over(c + Vec3::new(luck(id, 131) - 0.5, -9.0, luck(id, 132) - 0.5) * 9.0, 0.6);
@@ -1067,7 +1107,7 @@ impl Life {
         }
         // cormorants fish over the reef and at the edge of the kelp
         for (n, home) in [Vec3::new(4.0, 0.0, 6.0), Vec3::new(82.0, 0.0, 50.0)].into_iter().enumerate() {
-            l.schools.push(School { who: Who::Cormorant, at: home, to: home, wait: 1e9, wide: 9.0, luck: 602 + n });
+            l.schools.push(School { who: Who::Cormorant, at: home, to: home, wait: 1e9, wide: 9.0, luck: 602 + n, flock: None });
             for k in 0..count(3.0) {
                 let id = 1470 + 10 * n + k;
                 let p = home + Vec3::new(luck(id, 121) - 0.5, 0.0, luck(id, 122) - 0.5) * 12.0;
@@ -1078,7 +1118,7 @@ impl Life {
         }
         // a blue whale and her calf, far out
         let at = Vec3::new(-150.0, -15.0, DEEP_LANE);
-        l.schools.push(School { who: Who::Whale, at, to: at, wait: 0.0, wide: 0.0, luck: 500 });
+        l.schools.push(School { who: Who::Whale, at, to: at, wait: 0.0, wide: 0.0, luck: 500, flock: None });
         let s = l.schools.len() - 1;
         l.add(Who::Whale, Mover::Fish(whale::swimmer(false, at, 1.57, 0.0)), 1.0, s, 1300);
         l.add(Who::Calf, Mover::Fish(whale::swimmer(true, at + Vec3::new(-4.0, 3.0, 11.0), 1.57, 2.0)), 1.0, s, 1301);
@@ -1102,6 +1142,9 @@ impl Life {
         let pod: Vec<(usize, [Vec3; 3])> = self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Dolphin).map(|(k, a)| (k, a.along())).collect();
         let raft: Vec<(usize, Vec3)> = self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Otter).map(|(k, a)| (k, a.at())).collect();
         let Self { all, schools, splashes, .. } = self;
+        for s in schools.iter_mut() {
+            s.drives(all, dt, Hunter { at: news.diver, sees: 1.7 + speed * 0.8 }, news.danger);
+        }
         for (k, a) in all.iter_mut().enumerate() {
             let s = &schools[a.school];
             let p = a.at();
@@ -1139,11 +1182,11 @@ impl Life {
                 a.scare(1.0, d);
             }
             a.think -= dt;
-            if a.think <= 0.0 {
+            if a.think <= 0.0 && s.flock.is_none() {
                 a.think = 0.25 + 0.6 * a.own;
                 a.place = want(a, k, s, site, time);
             }
-            let flees = a.fear > 0.12;
+            let flees = a.fear > 0.12 && s.flock.is_none();
             let to = if flees { p + ((p - a.from).normalize_or(Vec3::X) + Vec3::Y * 0.12) * 4.0 } else { a.place };
             let small = a.who.on_reef() || a.who.mills() || a.who.walks() || a.who.dens() || matches!(a.who, Who::Jelly | Who::Otter | Who::BlueRock);
             let to = if !small {
@@ -1157,7 +1200,7 @@ impl Life {
             } else {
                 to
             };
-            let hurry = a.fear > 0.35 || a.who == Who::Dolphin && (p.distance(to) > 24.0 || a.wish.hurry);
+            let hurry = a.darts || a.fear > 0.35 && s.flock.is_none() || a.who == Who::Dolphin && (p.distance(to) > 24.0 || a.wish.hurry);
             let to = a.acts(to);
             let to = to.with_y(to.y.min(site.sea(to.x, to.z, time) - 0.5));
             // near by, whoever walks stands on every ripple of the sand
@@ -1411,10 +1454,12 @@ impl Life {
 fn want(a: &Animal, k: usize, s: &School, site: &Site, t: f32) -> Vec3 {
     let o = a.own * TAU + k as f32 * 2.4;
     match a.who {
-        Who::Sardine | Who::Jack => {
+        // its school says where: see `School::drives`
+        Who::Sardine => a.place,
+        Who::Jack => {
             // each on its own ring, a little ahead of where it is on it, high and low rings leaning over each other
             let (r, h) = (0.45 + 0.55 * luck(k, 142).sqrt(), luck(k, 143) - 0.5);
-            let tall = if a.who == Who::Jack { 1.5 } else { 0.95 };
+            let tall = 1.5;
             let wide = s.wide * r * (1.0 - 1.1 * h * h) * (1.0 + 0.10 * (t * 0.23 + h * 5.0).sin());
             let off = a.at() - s.at;
             let ahead = off.z.atan2(off.x) + (0.9 / wide.max(0.6)).min(0.9);
@@ -1733,6 +1778,42 @@ mod tests {
             let near = (0..raft.len()).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| (raft[i] - raft[j]).with_y(0.0).length()).fold(f32::MAX, f32::min);
             assert!(n < 300 || near > 0.95, "two of them are {near} m apart after {} s", n / 60);
         }
+    }
+
+    /// The sardines are one school that goes one way, about as close as measured, and opens for a diver.
+    #[test]
+    fn sardines_keep_together() {
+        let mut site = Site::reef().expect("the reef");
+        garden::set_stones(&mut site);
+        let mut l = Life::new(&site, 1.0);
+        let dt = 1.0 / 60.0;
+        let fish = |l: &Life| l.all.iter().filter(|a| a.who == Who::Sardine).map(|a| (a.at(), a.mover.way().0)).collect::<Vec<_>>();
+        let mut news = News { diver: Vec3::new(0.0, -5.0, 200.0), vel: Vec3::ZERO, aim: Vec3::Z, danger: None };
+        let (mut order, mut gap, mut far, mut n) = (0.0, 0.0, 0.0f32, 0.0);
+        for k in 0..60 * 40 {
+            l.step(&site, l.time + dt, dt, &news);
+            if k > 600 && k % 60 == 0 {
+                let all = fish(&l);
+                let many = all.len() as f32;
+                let mid = all.iter().map(|a| a.0).sum::<Vec3>() / many;
+                order += (all.iter().map(|a| a.1).sum::<Vec3>() / many).length();
+                gap += all.iter().enumerate().map(|(i, a)| all.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, b)| a.0.distance(b.0)).fold(f32::MAX, f32::min)).sum::<f32>() / many;
+                far = far.max(all.iter().map(|a| a.0.distance(mid)).fold(0.0, f32::max));
+                n += 1.0;
+            }
+        }
+        println!("order {} gap {} far {far}", order / n, gap / n / 0.185);
+        assert!(order / n > 0.75, "{} go one way", order / n);
+        assert!((1.0..2.0).contains(&(gap / n / 0.185)), "{} lengths apart", gap / n / 0.185);
+        assert!(far < 7.0, "one is {far} m off");
+        let all = fish(&l);
+        news.diver = all.iter().map(|a| a.0).sum::<Vec3>() / all.len() as f32;
+        for _ in 0..90 {
+            l.step(&site, l.time + dt, dt, &news);
+        }
+        let near = fish(&l).iter().filter(|a| a.0.distance(news.diver) < 0.8).count();
+        println!("near {near}");
+        assert!(near < 8, "{near} stay with the diver");
     }
 
     /// No bone of any animal is thrown from one step to the next: a tail that stops dead or a head that snaps

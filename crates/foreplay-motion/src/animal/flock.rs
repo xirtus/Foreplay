@@ -30,7 +30,7 @@
 //!   2014, doi 10.1038/nature12939). See [`in_a_v`] and [`late`].
 //!
 //! Guesses: how hard they push apart, how soon a turn dies away, how much
-//! faster the frightened go, how far off they see a hunter, how many a fish
+//! faster the frightened go, how many a fish
 //! heeds, and the shape of a school.
 
 use bevy_math::Vec3;
@@ -54,12 +54,10 @@ pub struct Way {
     pub room: [f32; 2],
     /// How thick, wide and long all of them are together.
     pub shape: [f32; 3],
-    /// From how far off they flee (m).
-    pub sees: f32,
     /// How much each goes its own way, against `push`.
     pub whim: f32,
-    /// The hardest they turn or speed up (m/s2).
-    pub push: f32,
+    /// The hardest they turn or speed up in their own time, and in fright (m/s2).
+    pub push: [f32; 2],
 }
 
 /// Starlings over their roost.
@@ -72,9 +70,8 @@ pub const STARLING: Way = Way {
     carries: true,
     room: [2.0, 1.0],
     shape: [1.0, 2.8, 5.6],
-    sees: 14.0,
     whim: 0.12,
-    push: 20.0,
+    push: [20.0, 20.0],
 };
 
 /// A school of fish `length` long that swims at `speed`.
@@ -89,9 +86,8 @@ pub const fn school(length: f32, speed: f32) -> Way {
         carries: false,
         room: [1.15, 1.3],
         shape: [1.0, 1.7, 2.6],
-        sees: 14.0 * length,
         whim: 0.04,
-        push: 12.0 * speed,
+        push: [3.0 * speed, 14.0 * speed],
     }
 }
 
@@ -118,6 +114,13 @@ pub struct Haunt {
     pub round: f32,
     /// Lowest and highest (m).
     pub between: [f32; 2],
+}
+
+/// Something they flee, once it is within `sees` (m) of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hunter {
+    pub at: Vec3,
+    pub sees: f32,
 }
 
 /// Many of a kind, together.
@@ -219,8 +222,14 @@ impl Flock {
         self.mates[k].here = here;
     }
 
+    /// How frightened the `k`th is, from 0 to 1.
+    #[must_use]
+    pub fn fright(&self, k: usize) -> f32 {
+        self.mates[k].fright
+    }
+
     /// On by `dt`. `hunters` are what they flee.
-    pub fn step(&mut self, dt: f32, haunt: &Haunt, hunters: &[Vec3]) {
+    pub fn step(&mut self, dt: f32, haunt: &Haunt, hunters: &[Hunter]) {
         // only what birds carry on is that stiff
         let many = (dt / if self.way.carries { STEP } else { 2.0 * STEP } - 0.01).ceil().max(1.0);
         for _ in 0..many as u32 {
@@ -228,7 +237,7 @@ impl Flock {
         }
     }
 
-    fn once(&mut self, dt: f32, haunt: &Haunt, hunters: &[Vec3]) {
+    fn once(&mut self, dt: f32, haunt: &Haunt, hunters: &[Hunter]) {
         if self.mates.is_empty() {
             return;
         }
@@ -241,6 +250,7 @@ impl Flock {
         let was = self.mates.clone();
         for k in 0..was.len() {
             let me = was[k];
+            let strong = way.push[0] + (way.push[1] - way.push[0]) * me.fright;
             let speed = me.vel.length().max(1e-3);
             let ahead = me.vel / speed;
             let heeded = &self.heeded[k];
@@ -269,12 +279,12 @@ impl Flock {
                     hears = hears.min(gap / way.news);
                 }
             }
-            push *= 0.5 * way.push;
+            push *= 0.5 * strong;
             // back in when it strays from the flock
             let p = self.within(me.at - middle);
             let out = (p / half).length();
             if out > 1.0 {
-                push -= self.out(p / half).normalize_or_zero() * way.push * (1.5 * (out - 1.0)).min(0.6);
+                push -= self.out(p / half).normalize_or_zero() * strong * (1.5 * (out - 1.0)).min(0.6);
             }
             // back when it leaves the haunt: only those who do, the rest follow them
             let home = haunt.centre - me.at;
@@ -291,11 +301,11 @@ impl Flock {
             // away from a hunter
             let mut fright = me.fright * (-dt / CALMS).exp();
             for h in hunters {
-                let from = me.at - *h;
+                let from = me.at - h.at;
                 let gap = from.length();
-                if gap < way.sees {
+                if gap < h.sees {
                     fright = 1.0;
-                    push += from / gap.max(0.1) * way.push * (1.0 - gap / way.sees);
+                    push += from / gap.max(0.1) * way.push[1] * (1.0 - gap / h.sees);
                 }
             }
             if hears <= 0.0 {
@@ -304,7 +314,7 @@ impl Flock {
             }
             let want = way.speed[0] + (way.speed[1] - way.speed[0]) * fright;
             push += ahead * (want - speed) * 1.5 + same * 2.0;
-            let push = (push + me.whim).clamp_length_max(way.push);
+            let push = (push + me.whim).clamp_length_max(strong);
             let m = &mut self.mates[k];
             // a turn runs on: the stiffness that makes it go as fast as measured
             if way.carries {
@@ -312,7 +322,7 @@ impl Flock {
                 m.spin += dt * (ahead.cross(turn * stiff + bend * 6.0 + me.whim * WHIRLS) - m.spin / CARRIES);
                 // a climb or a dive dies sooner than a turn on the level
                 m.spin -= dt * 2.0 * (m.spin - Vec3::Y * m.spin.y);
-                m.spin = (m.spin - ahead * m.spin.dot(ahead)).clamp_length_max(way.push / speed);
+                m.spin = (m.spin - ahead * m.spin.dot(ahead)).clamp_length_max(strong / speed);
             } else {
                 m.spin = ahead.cross(bend) * 1.5;
             }
@@ -321,7 +331,7 @@ impl Flock {
             m.at += dt * m.vel;
             (m.fright, m.hears) = (fright, hears);
         }
-        let jog = way.whim * way.push * (6.0 * dt / WHIMS).sqrt();
+        let jog = way.whim * way.push[0] * (6.0 * dt / WHIMS).sqrt();
         for k in 0..self.mates.len() {
             let d = self.dice() * jog;
             let whim = &mut self.mates[k].whim;

@@ -137,7 +137,7 @@ fn a_school_opens_for_a_hunter() {
     let (mut near, mut wide) = (f32::MAX, 0.0f32);
     for n in 0..480 {
         let hunter = from + Vec3::Z * n as f32 / 60.0 * 1.5 + Vec3::X * n as f32 / 60.0 * 0.3;
-        f.step(1.0 / 60.0, &WIDE, &[hunter]);
+        f.step(1.0 / 60.0, &WIDE, &[Hunter { at: hunter, sees: 1.8 }]);
         near = f.mates.iter().map(|m| m.at.distance(hunter)).fold(near, f32::min);
         wide = wide.max(sizes(&f)[1]);
     }
