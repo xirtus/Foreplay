@@ -423,13 +423,6 @@ impl Plan {
             .max(y - BRIM - 0.060)
             .max(brim - 0.02 - y);
         let mantle = cut(skin, room, 0.006);
-        // The siphon lies free under the head.
-        let [foot, end] = Self::spout();
-        let way = (end - foot).normalize();
-        let tube = limb(p, foot, end, 0.050, 0.0260);
-        let tube = cut(tube, (end - p).dot(way), 0.008);
-        let hole = limb(p, foot, end + way * 0.03, 0.040, 0.0165);
-        let d = join(d, cut(tube, hole, 0.004), 0.005);
         let mut d = self.lids(q, d);
         if self.rugged > 0.0 {
             // A ridge of gristle hangs over the eye, low in front, and runs back
@@ -510,24 +503,13 @@ impl Plan {
 
     /// Which joints hold a place of the head and mantle at rest.
     fn held(&self, p: Vec3) -> ([u8; 4], [f32; 4]) {
-        let [foot, end] = Self::spout();
-        let way = (end - foot).normalize();
-        let on = (p - foot).dot(way);
-        let off = (p - foot - way * on).length();
-        let jet =
-            smooth(0.010, 0.045, on) * smooth(0.060, 0.052, off) * smooth(-0.050, -0.058, p.z);
         let [head, mantle] = self.parts(p);
         let sack = if mantle < head { 1.0 } else { 0.0 };
         let tip = smooth(BRIM + 0.32, BRIM + 0.72, p.y);
         let head = 1.0 - sack;
         (
             [HEAD as u8, MANTLE as u8, TIP as u8, SIPHON as u8],
-            [
-                head * (1.0 - jet),
-                sack * (1.0 - tip),
-                sack * tip,
-                head * jet,
-            ],
+            [head, sack * (1.0 - tip), sack * tip, 0.0],
         )
     }
 
@@ -748,6 +730,7 @@ impl Plan {
             indices: Vec::new(),
         };
         heap.trunk(fine);
+        heap.siphon(fine);
         for side in [1.0, -1.0] {
             heap.fin(side, fine);
         }
@@ -905,6 +888,65 @@ impl Heap {
             self.indices.extend(t.map(|i| (from + i) as u32));
         }
         self.smooths(from, first);
+    }
+
+    /// The siphon lies free under the head: a wide bell out of the mantle, a
+    /// narrow throat and a soft lip that hangs a little.
+    fn siphon(&mut self, fine: f32) {
+        let plan = self.plan;
+        let [foot, end] = Plan::spout();
+        let nu = ((22.0 * fine.sqrt()) as usize).max(12) * sharp(fine).min(2);
+        let nv = ((26.0 * fine.sqrt()) as usize).max(14) * sharp(fine).min(2);
+        let glass = match plan.dress {
+            Dress::Opal => vec3(0.40, 0.42, 0.47),
+            Dress::Wine => vec3(0.30, 0.10, 0.075),
+            Dress::Abyss => vec3(0.17, 0.060, 0.050),
+        };
+        let grid: Vec<(usize, usize)> = (0..=nv)
+            .flat_map(|j| (0..nu).map(move |i| (j, i)))
+            .collect();
+        let line = |t: f32| foot.lerp(end, t) - Vec3::Z * 0.012 * smooth(0.45, 1.0, t) * t;
+        let made = crate::octopus::spread(&grid, |&(j, i)| {
+            // Out along it, over the lip, and back in.
+            let t = j as f32 / nv as f32 * 1.35;
+            let back = (t - 1.0).max(0.0);
+            let out = t.min(1.0) - back;
+            let way = (line(out + 0.01) - line(out - 0.01)).normalize();
+            let y = way.cross(Vec3::X).normalize();
+            let (s, c) = (i as f32 / nu as f32 * TAU).sin_cos();
+            let n = Vec3::X * c + y * s;
+            let r = 0.052 - 0.029 * smooth(0.05, 0.72, out) + 0.0060 * smooth(0.80, 1.0, out)
+                - 0.0055 * smooth(0.0, 0.06, back);
+            // Soft: it lies in shallow folds.
+            let fold = 0.0016 * (3.0 * (i as f32 / nu as f32 * TAU) + 5.0 * out).sin()
+                + 0.0016 * cloud(vec3(c, s, out * 3.0) * 1.7);
+            let p = line(out) + n * (r + fold * smooth(1.05, 0.6, t));
+            let mut h = plan.hide(p, n, 0.0, 1.0);
+            let few = if plan.dress == Dress::Opal {
+                0.72
+            } else {
+                0.45
+            };
+            h.colour = h
+                .colour
+                .lerp(glass, few + (0.95 - few) * smooth(0.0, 0.08, back));
+            h.colour = h.colour.lerp(glass * 1.3, 0.6 * smooth(0.96, 1.0, out));
+            let p = p + n * h.lift * smooth(1.0, 0.8, t);
+            let free = smooth(0.10, 0.55, out);
+            (
+                p,
+                h,
+                (
+                    [HEAD as u8, SIPHON as u8, 0, 0],
+                    [1.0 - free, free, 0.0, 0.0],
+                ),
+            )
+        });
+        let from = self.vertices.len();
+        for (p, h, held) in made {
+            self.put(p, h.colour, h.rough, held);
+        }
+        self.hoops(from, nv + 1, nu);
     }
 
     /// A fin: two skins that meet in a sharp hem.
