@@ -15,6 +15,8 @@ struct Deep {
     push: array<vec4<f32>, 16>,  // swimmers: where, how wide
     shove: array<vec4<f32>, 16>, // and the water they drag along (m/s)
     cuts: vec4<f32>,     // how far away the clouds of blood are, farthest first; how many
+    film: array<vec4<f32>, 32>, // patches of oil on the surface
+    film_at: vec4<f32>,  // round what they all lie (x, z), how far they reach; whether there are any
 };
 @group(1) @binding(0) var scene_t: texture_2d<f32>;
 @group(1) @binding(1) var depth_t: texture_depth_2d;
@@ -305,8 +307,11 @@ fn sand_skin(p: vec3<f32>, n: vec3<f32>, px: f32) -> Skin {
         let k = 1.0 - ease(0.004, 0.03, px);
         let g = noise3(p * 170.0); let h = noise3(p * 63.0 + 5.0);
         c *= mix(1.0, 0.72 + 0.56 * g, k * 0.75);
-        c = mix(c, vec3(0.90, 0.87, 0.80), k * ease(0.79, 0.84, h));         // bits of shell
-        c = mix(c, vec3(0.62, 0.22, 0.22), k * ease(0.80, 0.84, noise3(p * 58.0 + 40.0)) * 0.8);
+        // bits of shell and of red skeletons, a few millimetres each and seldom two alike
+        let crumb = 1.0 - ease(0.0015, 0.006, px); let few = ease(0.35, 0.75, mid);
+        c = mix(c, vec3(0.86, 0.82, 0.74), 0.55 * crumb * few * ease(0.80, 0.90, noise3(p * vec3(310.0, 260.0, 190.0) + 5.0)));
+        c = mix(c, vec3(0.55, 0.30, 0.26), 0.45 * crumb * few * ease(0.82, 0.92, noise3(p * vec3(230.0, 280.0, 340.0) + 40.0)));
+        c *= 1.0 + 0.10 * k * (h - 0.5);
     }
     s.colour = c; return s;
 }
@@ -350,7 +355,14 @@ fn put(p: vec3<f32>, n: vec3<f32>, c: vec3<f32>, kind: f32, own: vec3<f32>, tint
 // `rest`: the place on the body at rest in centimetres, lids; `zones`: lips, nose, cheeks, and 1 on the body to 2 on the face, 0 off it
 @vertex fn own_vs(i: In, @location(6) rest: vec4<f32>, @location(7) zones: vec4<f32>) -> Out {
     var o = put(i.p, i.n, i.c, i.kind, select(i.p, rest.xyz * 0.01, zones.w > 0.5), vec3(1.0));
-    o.rest = zones.xyz; o.lie = vec3(rest.w, zones.w - 1.0, 0.0); return o;
+    o.rest = zones.xyz; o.lie = vec3(rest.w, zones.w - 1.0, 0.0);
+    if (abs(i.kind - 10.0) < 0.5) { o.clip = vec4(0.0, 0.0, -1.0, 1.0); } // the glass of the mask comes later
+    return o;
+}
+@vertex fn glass_vs(i: In) -> Out {
+    var o = put(i.p, i.n, i.c, i.kind, i.p, vec3(1.0));
+    if (abs(i.kind - 10.0) > 0.5) { o.clip = vec4(0.0, 0.0, -1.0, 1.0); }
+    return o;
 }
 @vertex fn own_dark(i: In) -> @builtin(position) vec4<f32> { return f.shade * vec4(i.p, 1.0); }
 // sea fans (53) and plumes (57) give way to the water: `far` is the way from the root to the edge
@@ -455,12 +467,11 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
     c += mix(around * 1.5, above * (0.8 + 0.8 * r.y), eye_ease(-0.08, 0.20, r.y)) * fr * open;
     return c;
 }
+// Nothing here may `discard`: a card that sorts hidden pixels out by itself could not do so then.
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
-    let ax = dpdx(i.at); let ay = dpdy(i.at); let bx = dpdx(i.own); let by = dpdy(i.own); let wide = fwidth(i.across); let fx = dpdx(i.rest.y); let fy = dpdy(i.rest.y);
-    if (i.kind > 9.5 && i.kind < 10.5) { discard; }
+    let ax = dpdx(i.at); let ay = dpdy(i.at); let bx = dpdx(i.own); let by = dpdy(i.own); let fx = dpdx(i.rest.y); let fy = dpdy(i.rest.y);
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
     let px = far * f.size.z;
-    if (i.kind > 25.9 && i.kind < 40.0) { return vec4(min(max(eye_light(i, way, px), vec3(0.0)), vec3(40.0)), 1.0); }
     var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
     var s: Skin; s.colour = i.c; s.n = n; s.open = 1.0; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.03; s.rough = 0.45;
     // what grows on rock, coral, oak and iron
@@ -479,7 +490,6 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
     }
     else if (i.kind < 1.5) { s.gloss = 0.05; s.rough = 0.12; }                         // glassy
     else if (i.kind < 2.5) { s.gloss = 0.02; s.rough = 0.5; s.thin = 0.25; }           // hair
-    else if (i.kind < 3.5) { s = hide_skin(i, n, way, px); }                           // the skin of an animal
     else if (i.kind < 4.5) { s.gloss = 0.0; }
     else if (i.kind < 5.5) { s.gloss = 0.55; s.rough = 0.26; }                         // metal
     else if (i.kind < 6.5) {                                                           // foamed rubber, with a fine weave
@@ -501,7 +511,6 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
         s.colour = mix(s.colour, on.colour, ease(0.46, 0.60, noise3(i.own * 1.1 + 6.0) + 0.22 * n.y + 0.10 * (noise3(i.own * 8.0) - 0.5)));
         s.gloss = 0.01; s.rough = 0.75;
     }
-    else if (i.kind > 69.0) { s = lock_skin(i, n, way, wide); }                       // a lock of hair
     else if (i.kind > 40.0) {                                                          // RockForge's corals
         s = coral_skin(r, i.c, u32(i.kind - 39.5), i.tint);
     }
@@ -524,6 +533,26 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
         s.gloss = 0.02; s.rough = 0.8;
     }
     return vec4(min(max(lit(s, i.at, way), vec3(0.0)), vec3(40.0)), 1.0);
+}
+
+// animals, and the diver's hair and eyes
+fn alive(i: Out) -> vec3<f32> {
+    let way = normalize(i.at - f.eye.xyz); let px = distance(i.at, f.eye.xyz) * f.size.z;
+    if (i.kind > 25.9 && i.kind < 40.0) { return eye_light(i, way, px); }
+    var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
+    var s: Skin; s.colour = i.c; s.n = n; s.open = 1.0; s.glow = vec3(0.0); s.gloss = 0.02; s.rough = 0.5; s.thin = 0.25; // hair
+    if (i.kind > 2.5) { s = hide_skin(i, n, way, px); }
+    return lit(s, i.at, way);
+}
+@fragment fn beast_fs(i: Out) -> @location(0) vec4<f32> { return vec4(min(max(alive(i), vec3(0.0)), vec3(40.0)), 1.0); }
+// one with locks of fur
+@fragment fn furry_fs(i: Out) -> @location(0) vec4<f32> {
+    let wide = fwidth(i.across); var c: vec3<f32>;
+    if (i.kind > 69.0) {
+        let way = normalize(i.at - f.eye.xyz); var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
+        c = lit(lock_skin(i, n, way, wide), i.at, way);
+    } else { c = alive(i); }
+    return vec4(min(max(c, vec3(0.0)), vec3(40.0)), 1.0);
 }
 
 // plants of the sea (foreplay-seaflora): they bend with the surge and with whoever swims by
@@ -579,7 +608,6 @@ fn in_the_way(at: vec3<f32>) -> f32 {
 }
 // the glass of the diver's mask: clear, with the sky and the sun on it
 @fragment fn glass_fs(i: Out) -> @location(0) vec4<f32> {
-    if (abs(i.kind - 10.0) > 0.4) { discard; }
     let way = normalize(i.at - f.eye.xyz); var n = normalize(i.n); if (dot(n, way) > 0.0) { n = -n; }
     let m = reflect(way, n); let fr = 0.06 + 0.94 * pow(1.0 - max(-dot(way, n), 0.0), 4.0);
     let up = ease(-0.2, 0.9, m.y);
@@ -615,17 +643,32 @@ struct Top { @builtin(position) clip: vec4<f32>, @location(0) at: vec3<f32> };
     let q = (mix(g, floor(g * 0.5) * 2.0, ease(0.72, 0.94, rim)) + mid) * cell;
     var o: Top; o.at = vec3(q.x, sea(q).x, q.y); o.clip = f.vp * vec4(o.at, 1.0); return o;
 }
-fn chop(p: vec2<f32>, far: f32) -> vec3<f32> {
+fn chop(p: vec2<f32>, far: f32, oil: f32) -> vec3<f32> {
     let t = d.light.w; let s = sea(p).yz;
     let a = textureSample(slope_t, linear, p * 0.125 + vec2(t * 0.020, t * 0.031)).rg;
     let b = textureSample(slope_t, linear, p.yx * vec2(0.41, -0.41) + vec2(-t * 0.05, t * 0.043)).rg;
-    let g = s * 1.2 + (a * 0.075 + vec2(-b.y, b.x) * 0.045) / (1.0 + far * 0.010);
+    let g = s * 1.2 + (a * 0.075 + vec2(-b.y, b.x) * 0.045) * (1.0 - 0.9 * oil) / (1.0 + far * 0.010); // oil takes the small ripples off the sea
     return normalize(vec3(-g.x, 1.0, -g.y));
+}
+// oil on the surface: what it mirrors, and how much of it is there; it lies in streaks and tongues, not in circles
+fn film(p: vec2<f32>, facing: f32) -> vec4<f32> {
+    if (d.film_at.w < 0.5 || distance(p, d.film_at.xy) > d.film_at.z + 0.6) { return vec4(0.0); }
+    var all = d.film; let t = d.light.w * 0.03;
+    let a = vec2(noise3(vec3(p * 1.3, t)), noise3(vec3(p * 1.3 + 37.0, t))) - 0.5;
+    let b = vec2(noise3(vec3(p * 5.1 + a * 3.0, t * 2.0)), noise3(vec3(p * 5.1 + 71.0 + a * 3.0, t * 2.0))) - 0.5;
+    let c = vec2(noise3(vec3(p * 19.0 + b * 4.0, t * 4.0)), noise3(vec3(p * 19.0 + 13.0 + b * 4.0, t * 4.0))) - 0.5;
+    let wide = min(d.film_at.z, 1.2);
+    // drawn out thin here, gathered there
+    let thin = exp2(clamp((a.x + a.y) * 5.0 + (b.x - b.y) * 4.0 + c.x * 1.5, -4.0, 1.5) - 1.0);
+    for (var k = 0; k < 32; k++) { all[k].w *= thin; }
+    let s = ombre_sheen(&all, p + (a * 0.9 + b * 0.30 + c * 0.05) * wide, facing);
+    // its colours a little stronger than they are, for a screen shows less between dark and light than an eye sees
+    let grey = dot(s.rgb, vec3(0.3333)); return vec4(max(grey * 1.3 + (s.rgb - grey) * 5.0, vec3(0.0)), s.a);
 }
 // from below: all of the sky squeezed into a round window, and round it the reef and the deep, mirrored
 @fragment fn top_under(i: Top) -> @location(0) vec4<f32> {
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
-    let n = -chop(i.at.xz, far);
+    let n = -chop(i.at.xz, far, film(i.at.xz, clamp(way.y, 0.02, 1.0)).a);
     let back = reflect(way, n);
     let v = veil(i.at, normalize(vec3(back.x, min(back.y, -0.04), back.z)), 60.0);
     var c = v.c;
@@ -641,14 +684,16 @@ fn chop(p: vec2<f32>, far: f32) -> vec3<f32> {
 }
 @fragment fn top_over(i: Top) -> @location(0) vec4<f32> {
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
-    let n = chop(i.at.xz, far);
+    let oil = film(i.at.xz, clamp(-way.y, 0.02, 1.0));
+    let n = chop(i.at.xz, far, oil.a);
     let c = max(-dot(way, n), 0.02);
-    let fr = mix(0.02 + 0.98 * pow(1.0 - c, 5.0), 0.02 + 0.5 * pow(1.0 - c, 3.0), ease(30.0, 300.0, far));
+    let bare = mix(0.02 + 0.98 * pow(1.0 - c, 5.0), 0.02 + 0.5 * pow(1.0 - c, 3.0), ease(30.0, 300.0, far));
+    let fr = mix(vec3(bare), oil.rgb, oil.a);
     let bent = refract(way, n, 1.0 / 1.333);
     let q = f.vp * vec4(i.at + bent * 0.8, 1.0);
-    // where that is off the picture it bends less and less, down to nothing at the edge
+    // where that is off the picture it bends less and less, down to nothing at the edge, and draws nothing out more than twice as long
     let here = i.clip.xy / f.size.xy; let off = q.xy / q.w * vec2(0.5, -0.5) + 0.5 - here;
-    let room = max(select(here, 1.0 - here, off > vec2(0.0)), vec2(1e-4));
+    let room = max(0.5 * select(here, 1.0 - here, off > vec2(0.0)), vec2(1e-4));
     let uv = clamp(here + sign(off) * room * (1.0 - exp(-abs(off) / room)), vec2(0.0), vec2(0.9999));
     var spx = vec2<i32>(uv * f.size.xy); var z = textureLoad(depth_t, spx, 0);
     if (z > i.clip.z) { spx = vec2<i32>(i.clip.xy); z = textureLoad(depth_t, spx, 0); }
@@ -708,7 +753,7 @@ fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
             if (q.z > 0.01 && q.z < 1.0 && all(uv > vec2(0.0)) && all(uv < vec2(1.0))) { s = textureSampleCompareLevel(shade_t, shade_s, uv, q.z + 0.001); }
             got += weight * mix(1.0, c * c * 0.75 + c * 0.25, 0.80) * mix(0.16, 1.0, s);
         }
-        beam += lamp(p).w * exp(-take() * t) * dt;
+        if (d.lamp.w > 0.0) { beam += lamp(p).w * exp(-take() * t) * dt; }
     }
     return vec4(min(beam, vec3(20.0)), min(got / max(could, 1e-4), 6.0));
 }
@@ -723,9 +768,11 @@ fn metres_at(px: vec2<i32>, uv: vec2<f32>) -> vec4<f32> {
     let v = veil(f.eye.xyz + r.xyz * from_, r.xyz, to - from_);
     // smoothed, but not across edges
     var got = vec4(0.0); var all_w = 0.0; let top = vec2<i32>(textureDimensions(shafts_t)) - 1;
+    // one way through all of them: what lies along it is as far as its depth is small
+    let w1 = f.back * vec4(i.uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.01, 1.0); let near = length(w1.xyz / w1.w - f.eye.xyz) * 0.01; let rim = vec2<i32>(f.size.xy) - 1;
     for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
         let h = clamp(px / 2 + vec2(x, y), vec2(0), top);
-        let z = metres_at(h * 2, i.uv).w;
+        let z = min(near / max(textureLoad(depth_t, clamp(h * 2, vec2(0), rim), 0), 1e-6), 90.0);
         let w = exp(-abs(z - r.w) * 6.0 / (0.4 + r.w)) / (1.0 + 0.35 * f32(x * x + y * y)) + 1e-4;
         got += textureLoad(shafts_t, h, 0) * w; all_w += w;
     } }
