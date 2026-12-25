@@ -764,9 +764,10 @@ impl Croc {
             d += 0.0075 * self.fold(e) * smooth(0.010, 0.0, d.abs());
             // Folds that run along with the lids.
             let own = noise(e * 70.0);
-            for (at, deep, wide) in [(0.0125, 0.0050, 0.0021), (0.0215, 0.0026, 0.0022)] {
+            for (at, deep, wide) in [(0.0160, 0.0085, 0.0030), (0.0245, 0.0034, 0.0024)] {
                 let x = (s - at - 0.0022 * own) / wide;
-                let part = smooth(-0.5, 0.4, noise(e * 45.0 + at * 900.0));
+                // Deep above the ball, only a line below it.
+                let part = smooth(-0.7, 0.2, noise(e * 45.0 + at * 900.0)) * (0.35 + 0.65 * top);
                 d += deep
                     * part
                     * (-x * x).exp()

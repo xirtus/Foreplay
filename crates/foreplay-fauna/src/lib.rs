@@ -93,6 +93,7 @@ mod mould;
 mod mouse;
 mod muscle;
 mod organs;
+pub mod octopus;
 pub mod ostrich;
 pub mod owl;
 mod parts;

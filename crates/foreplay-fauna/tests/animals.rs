@@ -1,9 +1,9 @@
-use bevy_math::{Vec2, Vec3, vec3};
+use bevy_math::{Quat, Vec2, Vec3, vec3};
 use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 36] {
+fn all(seed: u64) -> [Plan; 38] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -20,6 +20,7 @@ fn all(seed: u64) -> [Plan; 36] {
         Plan::husky(seed),
         Plan::dachshund(seed),
         Plan::greyhound(seed),
+        Plan::bulldog(seed),
         Plan::coyote(seed),
         Plan::hyena(seed),
         Plan::fox(seed),
@@ -435,7 +436,8 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (8.0, 30.0),
         // The male as the female.
         (8.0, 30.0),
-        // Five dogs, Brown and others 1997.
+        // Six dogs, Brown and others 1997.
+        (7.8, 33.0),
         (7.8, 33.0),
         (7.8, 33.0),
         (7.8, 33.0),
@@ -503,7 +505,7 @@ fn a_horse_has_the_head_of_a_horse() {
     let on: Vec<(f32, f32, f32)> = body
         .vertices
         .iter()
-        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.6 && v.hair > 0.001)
+        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.5 && v.hair > 0.001)
         .map(|v| {
             let d = v.pos - head.head;
             (v.pos.x.abs(), d.dot(down), d.dot(up))
@@ -729,5 +731,35 @@ fn lying_down_and_getting_up_never_jerks() {
         }
         assert!(w.down() == 0.0);
         assert!(w.standing() == [true; 4], "{} stands", plan.name);
+    }
+}
+
+/// Its lips keep to the grass from bite to bite, lift a little to tear it off,
+/// and go on with it a step at a time.
+#[test]
+fn a_grazing_animal_crops_and_goes_on() {
+    for plan in [Plan::cow(5), Plan::horse(5), Plan::deer(5), Plan::zebra(5)] {
+        let mut w = Walker::new(&plan, Vec3::ZERO, 1.0);
+        let slow = 0.35 * plan.hip;
+        let (mut last, mut low, mut high) = (Vec3::ZERO, f32::MAX, f32::MIN);
+        let mut aside = 0.0f32;
+        for i in 0..24_000 {
+            let speed = if w.moves_on() { slow } else { 0.0 };
+            w.step(0.005, &Intent::go(speed).head(Head::Graze), |_| 0.0);
+            let (turn, start) = w.pose().joints[bone::HEAD];
+            let mouth = start + turn * (plan.mouth - plan.bones[bone::HEAD].head);
+            if i > 1000 {
+                let fast = mouth.distance(last) / 0.005;
+                assert!(fast < 1.5 * plan.hip.max(0.8), "{}: lips at {fast} m/s", plan.name);
+                (low, high) = (low.min(mouth.y), high.max(mouth.y));
+                let off = Quat::from_rotation_y(-w.yaw) * (mouth - w.at);
+                aside = aside.max(off.x.abs());
+            }
+            last = mouth;
+        }
+        let gone = w.at.length();
+        println!("{} {low:.3} {high:.3} {aside:.2} {gone:.1}", plan.name);
+        assert!(low > -0.03 * plan.hip && high < 0.22 * plan.hip, "{} {low} {high}", plan.name);
+        assert!(aside > 0.08 * plan.hip && gone > 2.0, "{} {aside} {gone}", plan.name);
     }
 }
