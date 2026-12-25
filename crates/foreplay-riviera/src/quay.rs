@@ -208,11 +208,11 @@ fn weed(g: &mut Gear, long: f64, foot: f64, tide: f64, at: &dyn Fn(f64, f64, f64
             let thick = g.r.span(0.006, 0.013);
             // left, ridge and right at three heights, then the tip
             let line = [(0.0, 0.45, 0.35), (0.35, 1.0, 1.0), (0.72, 0.8, 0.8)].map(|(t, w, h)| {
-                let (x, y) = (here + lean * t * t, root - tall * t);
+                let (x, y) = ((here + lean * t * t).clamp(0.0, long), root - tall * t);
                 let base = 0.054 + 0.016 * t + 0.0015 * f64::from(row);
                 [at((x - wide * w).max(0.0), y, base - 0.004), at(x, y, base + thick * h), at((x + wide * w).min(long), y, base - 0.004)]
             });
-            let tip = at(here + lean, (root - tall).max(foot), 0.066);
+            let tip = at((here + lean).clamp(0.0, long), (root - tall).max(foot), 0.066);
             for w in line.windows(2) {
                 for i in 0..2 {
                     face_marked(&mut tufts, &[w[1][i], w[1][i + 1], w[0][i + 1], w[0][i]], SEEN);
