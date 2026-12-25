@@ -444,6 +444,16 @@ impl Fall {
             }
             hips.y += (low.y - hips.y) * k.knee;
         }
+        // Up again with a foot on either side of a kerb: no higher than the
+        // leg on the lower one reaches.
+        let top = (0..2)
+            .map(|s| {
+                let hip = rot[0] * sk.offsets[self.legs[s].hip];
+                let gap = (hips + hip - feet[s].0).with_y(0.0).length_squared();
+                feet[s].0.y + ((0.995 * leg).powi(2) - gap).max(0.0).sqrt() - hip.y
+            })
+            .fold(f32::MAX, f32::min);
+        hips.y += (hips.y.min(top) - hips.y) * smooth(self.getting_up() / 0.4) * (1.0 - k.knee);
         if t < self.lands {
             // Held for a moment, then falling.
             let u = ((t - HELD).max(0.0) / (self.lands - HELD)).powi(2);
@@ -577,7 +587,11 @@ mod tests {
                 let least = elbows.iter().copied().fold(f32::MAX, f32::min);
                 assert!((52.0..100.0).contains(&least), "{what}: elbows give to {least}");
                 let (_, end) = all.last().unwrap();
-                let high = end.pos[0].y - 0.5 * f.soles().iter().sum::<f32>();
+                for (l, sole) in f.legs.iter().zip(f.soles()) {
+                    let over = end.pos[l.ankle].y - sole;
+                    assert!(over < 0.12, "{what}: a foot hangs {over} up");
+                }
+                let high = end.pos[0].y - f.soles()[0].min(f.soles()[1]);
                 assert!((0.90..1.0).contains(&high), "{what}: stands {high} high");
                 assert!(end.pos[0].xz().distance(f.at()) < 0.02);
             }

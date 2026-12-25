@@ -138,11 +138,13 @@ impl Learned {
     pub fn new(db: Arc<Database>, sk: &Skeleton) -> Option<Self> {
         let scale = driver(&db.skeleton, sk)?.leg_ratio;
         let driver = driver(&db.skeleton.scaled(scale), sk)?;
+        let mut reflex = Reflex::new(u64::from(scale.to_bits()));
+        reflex.may_fall = true;
         Some(Self {
             runs: db.names.iter().map(|n| n.starts_with("run")).collect(),
             matcher: Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0),
             db,
-            reflex: Reflex { may_fall: true, ..Reflex::new(u64::from(scale.to_bits())) },
+            reflex,
             lying: Default::default(),
             wits: Wits::default(),
             mood: [0.0; 7],

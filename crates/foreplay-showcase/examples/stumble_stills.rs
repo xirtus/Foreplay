@@ -2,11 +2,11 @@
 //! kerb, the slab or the step down is really there, and what the body does
 //! about it is its own doing.
 //!
-//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD FALLS`
+//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD FALLS TOP`
 //! writes `OUT-000.ppm`, ... of FROM to TO seconds after it happened;
 //! WHAT is `kerb`, `slab` or `down`, MOOD `calm`, `happy`, `sad`, `angry` or
-//! `afraid` (which also sets their pace); with `falls` last they
-//! may end up on the ground. With 0 rays it prints what happens when.
+//! `afraid` (which also sets their pace); with `falls` they
+//! may end up on the ground; TOP is what they wear above the trousers. With 0 rays it prints what happens when.
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::mood::Bearing;
 use foreplay_motion::own::Style;
@@ -29,7 +29,7 @@ use wear::Clothes;
 
 /// People move in 30 poses a second; cloth needs smaller steps.
 const DT: f32 = 1.0 / 30.0;
-const THREADS: usize = 5;
+const THREADS: usize = 12;
 /// Slabs across and along.
 const SLAB: [f32; 2] = [0.60, 0.40];
 const KERB: f32 = 0.14;
@@ -178,7 +178,8 @@ fn main() {
     }
 
     let man = one.person.recipe.sex > 0.5;
-    let set = [(if man { "t-shirt" } else { "sweatshirt" }, Some([0.30, 0.075, 0.050])), ("sweatpants", Some([0.055, 0.060, 0.072]))];
+    let top = arg(19, if man { "t-shirt" } else { "sweatshirt" });
+    let set = [(top.as_str(), Some([0.30, 0.075, 0.050])), ("sweatpants", Some([0.055, 0.060, 0.072]))];
     let mut poses: Vec<(f32, Vec3, PoseSpec, (Vec3, Quat), [f32; 7], Option<Startle>)> = vec![];
     // How the head is held follows from the face, so the face goes first.
     let feel = |one: &mut GamePerson, t: f32, p: Vec3, feels: [f32; 7], hit: Option<Startle>| {

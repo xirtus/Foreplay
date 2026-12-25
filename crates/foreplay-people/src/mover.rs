@@ -269,7 +269,8 @@ impl Mover {
         } else {
             pose_spec(&self.driver, &self.nodding(), ground + self.raised())
         };
-        curl_fingers(&mut spec, self.curl);
+        // A hand that catches a fall opens.
+        curl_fingers(&mut spec, self.curl * (1.0 - 0.85 * self.reflex.hands()));
         spec
     }
 
