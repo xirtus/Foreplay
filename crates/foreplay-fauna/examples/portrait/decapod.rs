@@ -12,7 +12,7 @@ use foreplay_fauna::bony::soft_noise;
 use foreplay_fauna::decapod::{Look, Part, Piece, Plan, dots, stand::Stance};
 use std::f32::consts::{PI, TAU};
 
-const ARMOUR: u16 = 1100;
+pub const ARMOUR: u16 = 1100;
 const GROUND: u16 = 1101;
 const WEED: u16 = 1102;
 const INNER: u16 = 1103;
@@ -27,7 +27,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Home {
+pub enum Home {
     /// Rock with pink crust and turf.
     Reef,
     /// Rippled sand with shell grit.
@@ -37,7 +37,7 @@ enum Home {
 }
 
 /// Height of the ground, in millimetres.
-fn high(home: Home, x: f32, z: f32) -> f32 {
+pub fn high(home: Home, x: f32, z: f32) -> f32 {
     let p = vec2(x, z);
     let far = smooth(90.0, 420.0, p.length());
     match home {
@@ -66,7 +66,15 @@ fn high(home: Home, x: f32, z: f32) -> f32 {
     }
 }
 
-fn floor(tris: &mut Vec<Tri>, home: Home, k: f32, rng: &mut Rng, fine: f32, clear: [Vec3; 2]) {
+fn floor(
+    tris: &mut Vec<Tri>,
+    home: Home,
+    k: f32,
+    rng: &mut Rng,
+    fine: f32,
+    clear: [Vec3; 2],
+    bare: f32,
+) {
     let place = |u: f32, v: f32| {
         let far = |t: f32| (t * 2.0 - 1.0) * (170.0 + 1500.0 * (t * 2.0 - 1.0).powi(4));
         vec2(far(u), far(v) - 40.0)
@@ -144,7 +152,7 @@ fn floor(tris: &mut Vec<Tri>, home: Home, k: f32, rng: &mut Rng, fine: f32, clea
         for _ in 0..2600 {
             let at = place(rng.next(), rng.next());
             let there = soft_noise(at / 70.0 + 5.0);
-            if there < 0.05 || (at.length() < 120.0 && there < 0.3) {
+            if at.length() < bare || there < 0.05 || (at.length() < 120.0 && there < 0.3) {
                 continue;
             }
             // None grows between the lens and the animal.
@@ -243,7 +251,6 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         3.0 * front
     };
     let k = 1.0 / unit;
-    let mut rng = Rng(5);
     let mut tris = Vec::new();
     let ground = |x: f32, z: f32| high(home, x, z);
     let stance = Stance {
@@ -337,7 +344,56 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             if plan.sideways { 0.40 } else { 0.47 },
         ),
     };
-    floor(&mut tris, home, k, &mut rng, fine, [to + from, to]);
+    let shot = Shot {
+        home,
+        k,
+        from,
+        to,
+        wide,
+        close,
+        opened: opened.is_some(),
+        clear: 0.0,
+    };
+    stage(out, tris, &shot, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+}
+
+/// Where it is and how it is looked at.
+pub struct Shot {
+    pub home: Home,
+    /// One millimetre in the scene.
+    pub k: f32,
+    pub from: Vec3,
+    pub to: Vec3,
+    pub wide: f32,
+    pub close: bool,
+    pub opened: bool,
+    /// No weed grows this near, in millimetres.
+    pub clear: f32,
+}
+
+/// One corner of an animal for [`stage`].
+pub fn flesh(p: Vec3, n: Vec3, colour: Vec3, [rough, clear]: [f32; 2]) -> Corner {
+    let mut c = corner(p, n, colour);
+    c.uv = vec2(rough, clear);
+    c
+}
+
+/// Puts `tris` on the ground of its home and draws it.
+pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize), rays: usize) {
+    let &Shot {
+        home,
+        k,
+        from,
+        to,
+        wide,
+        close,
+        opened,
+        clear,
+    } = shot;
+    let fine = (w as f32 / 1400.0).clamp(0.3, 1.0);
+    let mut rng = Rng(5);
+    floor(&mut tris, home, k, &mut rng, fine, [to + from, to], clear);
     let (up, level, down) = match home {
         Home::Reef => (
             vec3(0.60, 0.95, 1.05) * 1.25,
@@ -443,7 +499,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         ),
     };
     // Light falls into the opening.
-    let to_sun = if opened.is_some() {
+    let to_sun = if opened {
         vec3(0.42, 0.86, 0.35)
     } else {
         sun.0
@@ -458,6 +514,5 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         focus: near - 0.05,
     };
     let pic = scene.picture(&lens, (w, h), rays);
-    println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, if home == Home::Shore { 0.56 } else { 0.66 });
 }

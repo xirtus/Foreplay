@@ -100,14 +100,14 @@ pub static GREEN_MORAY: Plan = Plan {
         [0.121, -0.002],
         [0.120, -0.006],
     ],
-    crisp: 0.6,
+    crisp: 0.0,
     eye: Eye {
         kind: AnimalEye::Moray,
         at: vec2(0.0400, 0.0120),
         open: 0.0058,
         bulge: 0.22,
     },
-    nostrils: &[[0.0335, 0.0205, 0.0011]],
+    nostrils: &[[0.0335, 0.0205, 0.0011], [0.1430, 0.0, 0.0034]],
     side: &[[0.15, 0.006], [0.40, 0.003], [0.70, 0.001], [1.00, 0.000]],
     scales: Scales {
         high: 0.0030,
@@ -234,8 +234,11 @@ fn moray(s: &Spot) -> Coat {
         0.60 * smooth(0.36, 0.05, s.up + 0.10 * mid),
     );
     // A fine net of brown, and a dust of pale flecks.
-    let (d, own) = grains(q * 330.0);
-    c.colour *= 1.0 - 0.36 * smooth(0.36, 0.60, d);
+    let bent = q + vec3(mid, big, fine) * 0.0022;
+    let (d, own) = grains(bent * 330.0);
+    c.colour *= 1.0 - 0.24 * smooth(0.30, 0.66, d + 0.12 * fine);
+    let (d, _) = grains(bent * 760.0);
+    c.colour *= 1.0 - 0.22 * smooth(0.35, 0.60, d);
     let (e, _) = grains(q * 210.0);
     c = c.over(
         slime(vec3(0.50, 0.50, 0.24)),
@@ -257,7 +260,7 @@ fn moray(s: &Spot) -> Coat {
     let hole = ((s.p - vec2(0.1430, 0.0)) * vec2(1.0, 0.75)).length();
     c = c.over(
         slime(vec3(0.020, 0.016, 0.008)),
-        0.92 * smooth(0.0068, 0.0036, hole),
+        0.85 * smooth(0.0062, 0.0022, hole),
     );
     c.colour *= 1.0 + 0.14 * fine;
     c
