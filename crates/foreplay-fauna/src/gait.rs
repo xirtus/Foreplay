@@ -868,6 +868,17 @@ impl Walker {
             *v += a * dt;
             *x += *v * dt;
         }
+        // The body can sink faster than the neck follows: lips never go into the ground.
+        if matches!(want.head, Head::Ground | Head::Graze) {
+            let bends = self.neck.map(|n| n.0);
+            let m = self.mouth(bends);
+            let under = ground(vec2(m.x, m.z)) - 0.010 * self.plan.hip - m.y;
+            if under > 0.0 {
+                let root = self.plan.bones[bone::NECK].head.z;
+                let arm = vec2(m.x - self.at.x, m.z - self.at.z).length() - root;
+                self.neck[0].0 -= under / arm.max(0.2 * self.plan.hip);
+            }
+        }
     }
 
     /// How far the neck has to go for the mouth to be at the ground.
