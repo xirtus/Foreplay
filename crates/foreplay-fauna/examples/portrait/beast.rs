@@ -195,6 +195,8 @@ impl Beast {
             let v = [t[0], t[1], t[2]].map(|i| &grown.vertices[i as usize]);
             if !ball
                 && v.iter().all(|v| usize::from(v.bones[0]) == bone::HEAD && v.loose == 0.0)
+                // Whiskers have a colour of their own.
+                && !v.iter().all(|v| v.hair == 0.0 && v.rough == 0.5)
                 && v.iter().any(|v| plan.painted(v.pos, v.normal).is_some_and(|s| s.1 < 0.002 || s.2 > 0.70))
             {
                 finer(&mut bits, plan, v, c);
