@@ -356,8 +356,9 @@ impl Heart {
         let own = 0.8 + 0.4 * random(self.person, 10);
         let feels = feels.map(|w| if w.is_finite() { w.clamp(0.0, 1.0) } else { 0.0 });
         for (k, &want) in feels.iter().enumerate() {
-            let quick = if matches!(k, SURPRISED | PAIN) { 0.55 } else { 1.0 };
-            let pace = |up: bool| own * quick * if up { 0.13 } else { 0.55 };
+            // Those two are over soon, and what comes after them waits.
+            let paces = if matches!(k, SURPRISED | PAIN) { [0.0715, 0.18] } else { [0.13, 0.55] };
+            let pace = |up: bool| own * paces[usize::from(!up)];
             let ease = |from: f32, to: f32| from + (to - from) * (1.0 - (-dt / pace(to > from)).exp());
             self.rising[k] = ease(self.rising[k], want);
             self.shown[k] = ease(self.shown[k], self.rising[k]);
@@ -588,7 +589,7 @@ mod tests {
                 assert!(now > was + 0.6 * (full - was), "channel {k}: {was} {now} {full}");
             }
             // It hands the face over again: to fear, when she runs.
-            let runs = after([0.0, 0.3, 0.4, 1.0, 0.0, 0.0, 0.4], 0.6, &mut h);
+            let runs = after([0.0, 0.3, 0.4, 1.0, 0.0, 0.0, 0.4], 0.4, &mut h);
             assert!(runs.face.values[6] > runs.face.values[10], "eyes wide, not shut");
         }
     }
