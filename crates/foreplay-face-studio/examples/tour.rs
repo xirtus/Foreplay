@@ -163,7 +163,7 @@ fn main() {
     let dir = Path::new(args.first().map_or("tour", String::as_str));
     std::fs::create_dir_all(dir).expect("make the folder");
     let mut s = Screen::new();
-    let stops: [(&str, &[&str]); 13] = [
+    let stops: [(&str, &[&str]); 16] = [
         ("people", &[]),
         (
             "mix",
@@ -208,6 +208,41 @@ fn main() {
         (
             "feelings",
             &["person Hana", "area Feelings", "feeling big_smile"],
+        ),
+        (
+            "outfits",
+            &["person Mateo", "area Clothes", "outfit hawaii"],
+        ),
+        (
+            "pieces",
+            &[
+                "person Imani",
+                "area Clothes",
+                "page Pieces",
+                "piece nordic sweater",
+                "rack Bottoms",
+                "piece jeans",
+                "rack Shoes",
+                "piece runners",
+                "view Whole body",
+            ],
+        ),
+        (
+            "tailor",
+            &[
+                "person Selene",
+                "area Clothes",
+                "page Pieces",
+                "rack Dresses",
+                "piece sun dress",
+                "rack Shoes",
+                "piece canvas high tops",
+                "page Colour and cut",
+                "worn sun dress",
+                "dye 9",
+                "print hibiscus",
+                "view Whole body",
+            ],
         ),
     ];
     for (name, clicks) in stops {
