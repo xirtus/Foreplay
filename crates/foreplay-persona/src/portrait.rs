@@ -799,6 +799,7 @@ impl Scene {
             dark_roots: self.params.dark_roots,
             loss: self.params.hair_loss(),
             seed: self.params.seed,
+            edit: self.params.hair_edit.clone(),
         };
         self.hair_paint = Some(HairPaint::new(rest, &hp));
         if !self.hair_kept {
