@@ -22,6 +22,7 @@ pub(crate) fn of(name: &str) -> Option<Way> {
         "red squirrel" => land::SQUIRREL,
         "dromedary" => land::CAMEL,
         "hippopotamus" => land::HIPPO,
+        "elephant" => land::ELEPHANT,
         "Nile crocodile" => land::CROCODILE,
         "American alligator" => land::ALLIGATOR,
         "cow" | "calf" | "bull" | "bison" | "buffalo" | "wildebeest" => land::OX,
@@ -38,7 +39,7 @@ pub(crate) fn lies(name: &str) -> &'static Lies {
         "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "gazelle" => &rest::DEER,
         "dromedary" => &rest::CAMEL,
         "cow" | "calf" | "bull" | "bison" | "buffalo" | "wildebeest" | "giraffe" => &rest::CATTLE,
-        "pig" | "boar" | "hippopotamus" => &rest::PIG,
+        "pig" | "boar" | "hippopotamus" | "elephant" => &rest::PIG,
         _ if name.contains("croc") || name.contains("alligator") => &rest::SPRAWLS,
         _ => &rest::PAWS,
     }

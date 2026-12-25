@@ -97,7 +97,7 @@ impl Beast {
                 crate::sheet(&mut tris, TOOTH, 14, 10, |u, v| {
                     let a = u * TAU;
                     let out = x * a.cos() + y * a.sin();
-                    let r = thick * (1.0 - v).powf(0.62).max(0.02);
+                    let r = thick * (1.0 - v).powf(0.5).max(0.02);
                     let bow = Vec3::NEG_X * 0.10 * long.length() * (v * v);
                     let q = root + long * v + bow + out * r;
                     // Stained by old meat and mud, most at the root.
@@ -106,10 +106,16 @@ impl Beast {
                     let (base, point) = if old {
                         (vec3(0.20, 0.076, 0.022), vec3(0.50, 0.32, 0.135))
                     } else {
-                        (vec3(0.50, 0.38, 0.22), vec3(0.72, 0.66, 0.52))
+                        {
+                            // Those behind are yellow, the great ones in front white.
+                            let old = smooth(-0.34, -0.46, root.z);
+                            (
+                                vec3(0.50, 0.38, 0.22).lerp(vec3(0.36, 0.20, 0.07), old),
+                                vec3(0.72, 0.66, 0.52).lerp(vec3(0.56, 0.40, 0.19), old),
+                            )
+                        }
                     };
-                    let c = base
-                        .lerp(point, smooth(0.25, 1.05, v + stain));
+                    let c = base.lerp(point, smooth(0.25, 1.05, v + stain));
                     let n = (out + long.normalize() * 0.25).normalize();
                     crate::corner(
                         place(q * side),

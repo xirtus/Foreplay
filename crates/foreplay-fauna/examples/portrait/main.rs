@@ -54,6 +54,7 @@ mod salmon_inside;
 mod seabird;
 mod seabird_inside;
 mod croc;
+mod elephant;
 mod hippo;
 mod seal;
 mod seal_inside;
@@ -443,6 +444,9 @@ fn main() {
     }
     if what.starts_with("crocodile") || what.starts_with("alligator") {
         return bank(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("savanna-elephant") {
+        return dry_land(&out, &what, (w, h), rays);
     }
     if what.starts_with("hippo") {
         return river(&out, &what, (w, h), rays);
@@ -3071,7 +3075,22 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     };
     // From a photo's camera the light comes from beside the camera.
     let high = if shot.is_empty() { vec3(0.50, 0.72, 0.42) } else { vec3(-0.40, 0.42, 0.85) };
-    let sun = (high, vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030);
+    // `CLOUDY=1`: the soft white light of most photographs.
+    let cloudy = std::env::var_os("CLOUDY").is_some();
+    let land = |d: Vec3| {
+        if !cloudy {
+            land(d)
+        } else if d.y < 0.0 {
+            vec3(0.50, 0.44, 0.36)
+        } else {
+            Vec3::splat(1.30) * (0.80 + 0.85 * d.y)
+        }
+    };
+    let sun = if cloudy {
+        (high, vec3(3.2, 3.0, 2.7) * PI * 0.32, 0.25)
+    } else {
+        (high, vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030)
+    };
     let long = who.long();
     let mut lens = if head || near {
         let to = beast.hide.from_head(vec3(0.0, -0.02, -0.50));
@@ -3227,6 +3246,63 @@ fn veld(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+/// An elephant in dry bush, under a white sky.
+fn dry_land(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let shot: Vec<f32> = std::env::var("LAID")
+        .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_default();
+    let turn = if let [y, q, r, ..] = shot[..] {
+        Mat3::from_rotation_z(r) * Mat3::from_rotation_x(q) * Mat3::from_rotation_y(y)
+    } else {
+        Mat3::IDENTITY
+    };
+    let put = if shot.is_empty() {
+        bevy_math::Affine3A::IDENTITY
+    } else {
+        bevy_math::Affine3A::from_mat3(turn)
+            * bevy_math::Affine3A::from_translation(-elephant::BROW)
+    };
+    let cells = match what {
+        "savanna-elephant-eye" => [0.0007, 0.0040, 0.0],
+        "savanna-elephant-head" => [0.0016, 0.0050, 0.0150],
+        "savanna-elephant-rough" => [0.0060, 0.0170, 0.0240],
+        _ => [0.0026, 0.0060, 0.0065],
+    };
+    let mut beast = elephant::Elephant::new(cells, put);
+    println!("{} triangles", beast.tris.len());
+    let sky = |d: Vec3| {
+        if d.y < 0.0 {
+            vec3(0.36, 0.28, 0.19)
+        } else {
+            vec3(1.0, 1.0, 1.0) * (0.85 + 0.75 * d.y)
+        }
+    };
+    let mut lens = {
+        let to = vec3(0.0, 1.62, 0.42);
+        let from = vec3(1.0, 0.02, 0.42).normalize() * 24.0;
+        Lens { eye: to + from, to, view: 0.170, open: 0.06, focus: from.length() - 0.8 }
+    };
+    if let [_, _, _, s, x, y, tall] = shot[..] {
+        // Dots to a metre, and where the middle between its eyes is.
+        h = tall as usize;
+        let to = vec3((w as f32 / 2.0 - x) / s, (y - h as f32 / 2.0) / s, 0.0);
+        lens = Lens { eye: to + Vec3::Z * 60.0, to, view: h as f32 / s / 60.0, open: 0.0, focus: 60.0 };
+    }
+    if what != "savanna-elephant-head" && what != "savanna-elephant-eye" {
+        let ground = turn * Vec3::Y;
+        elephant::ground(&mut beast.tris, put, ground, &mut Rng(7));
+    }
+    let backdrop = dry_trees((lens.to - lens.eye).normalize());
+    let sun = (vec3(0.30, 0.90, 0.45), vec3(3.2, 3.0, 2.7) * PI * 0.22, 0.25);
+    let tris = std::mem::take(&mut beast.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.70);
 }
 
 /// A hippopotamus on the bank of a river, late in the day.

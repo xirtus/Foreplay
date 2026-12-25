@@ -744,7 +744,12 @@ impl Walker {
             let was = self.plan.bones[rest.parent.unwrap_or(id)];
             let fall = |b: crate::plan::Bone| (b.head.y - b.tail.y).atan2(b.head.z - b.tail.z);
             // Out of the bend it has at rest.
-            let level = run * 0.75 * (fall(was) - fall(rest));
+            // A trunk hangs whatever the pace.
+            let level = if rest.parent.is_some_and(|p| p < bone::LEGS && p != bone::TAIL) || self.plan.name == "elephant" {
+                0.0
+            } else {
+                run * 0.75 * (fall(was) - fall(rest))
+            };
             self.joint(
                 &mut pose,
                 id,

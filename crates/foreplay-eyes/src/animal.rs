@@ -194,6 +194,8 @@ pub enum AnimalEye {
     Ostrich,
     /// Red brown under heavy round lids, a short lying bar.
     Hippo,
+    /// Gold brown with a small round pupil, deep in dark lids.
+    Elephant,
     /// Green gold, an upright slit; it fills the whole opening.
     Crocodile,
     /// Brown to silver, an upright slit.
@@ -302,6 +304,7 @@ impl AnimalEye {
             Self::Jackass => 9.4,
             Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
+            Self::Elephant => 19.0,
             Self::Crocodile => 14.5,
             Self::Alligator => 13.0,
             Self::Hare => 8.7,
@@ -334,7 +337,7 @@ impl AnimalEye {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
             Self::Horse | Self::Zebra | Self::Camel | Self::Cow => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
-            Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
+            Self::Hippo | Self::Elephant => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
             Self::Crocodile => (0.30, Vec3::new(1.2, 1.2, 1.2), 0.10),
             // Seen in daylight its eye is one dark brown.
             Self::Alligator => (0.20, Vec3::new(1.0, 1.0, 1.0), 0.03),
@@ -458,6 +461,13 @@ impl AnimalEye {
                 fringe: 0.45,
                 ..look(0.80, 0.36, [1.70, 0.84], [0.0085, 0.0045, 0.0030], [0.0130, 0.0062, 0.0038], RUFF)
             },
+            Self::Elephant => Look {
+                white: Vec3::new(0.16, 0.085, 0.055),
+                ..look(
+                    0.60, 0.26, [1.05, 1.0], [0.120, 0.058, 0.020], [0.300, 0.150, 0.050],
+                    RUFF,
+                )
+            },
             Self::Hippo => Look {
                 white: Vec3::new(0.50, 0.310, 0.235),
                 ..look(
@@ -468,7 +478,7 @@ impl AnimalEye {
             Self::Crocodile => Look {
                 white: Vec3::new(0.062, 0.048, 0.031),
                 ..look(
-                    0.90, 0.37, [0.09, 1.60], [0.015, 0.0115, 0.007], [0.024, 0.0185, 0.0115],
+                    0.90, 0.37, [0.09, 1.60], [0.050, 0.035, 0.018], [0.076, 0.054, 0.028],
                     RUFF,
                 )
             },
@@ -476,8 +486,8 @@ impl AnimalEye {
                 white: Vec3::new(0.013, 0.011, 0.009),
                 ..look(
                     0.90, 0.37, [0.52, 1.35],
-                    [0.0024, 0.0013, 0.0008],
-                    [0.0042, 0.0023, 0.0013],
+                    [0.0085, 0.0055, 0.0034],
+                    [0.0125, 0.0080, 0.0050],
                     RUFF,
                 )
             },

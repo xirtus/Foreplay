@@ -499,6 +499,16 @@ const HIPPO: Chart = Chart {
     weights: &[("heart", 4.0), ("left lung", 21.0), ("right lung", 25.0), ("liver", 13.0), ("spleen", 1.6), ("pancreas", 1.0), ("right kidney", 1.3), ("left kidney", 1.3), ("brain", 0.40)],
 };
 
+/// An elephant ferments its food behind the stomach, as a horse does, in a
+/// great caecum and colon. Its brain is the heaviest of any land animal, 4.8 kg;
+/// heart and liver after Shoshani 1982, the others a guess.
+#[rustfmt::skip]
+const ELEPHANT: Chart = Chart {
+    count: [20.0, 3.0],
+    weights: &[("heart", 4.6), ("stomach", 12.0), ("liver", 16.0), ("spleen", 1.6), ("pancreas", 0.6), ("right kidney", 1.6), ("left kidney", 1.6), ("brain", 0.87)],
+    ..HORSE
+};
+
 /// A crocodile's heart has four rooms, like a mammal's, and lies between the
 /// lungs in front of the liver. No diaphragm: a sheet behind the lungs is
 /// pulled back with the liver by a muscle from the hips, and that is how it
@@ -891,6 +901,7 @@ impl Plan {
             AnimalEye::Boar => &BOAR,
             AnimalEye::Pig => &PIG,
             AnimalEye::Hippo => &HIPPO,
+            AnimalEye::Elephant => &ELEPHANT,
             AnimalEye::Crocodile | AnimalEye::Alligator => &CROC,
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,

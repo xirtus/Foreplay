@@ -26,6 +26,7 @@ pub enum Wild {
     /// The spotted hyena.
     Hyena,
     Hippo,
+    Elephant,
     Croc(crate::croc::Croc),
     /// How much of the winter coat is through, in hundredths.
     Hare {
@@ -115,6 +116,13 @@ impl Skin {
                 hair: 0.0,
                 rough: 0.40,
             },
+            Wild::Elephant => {
+                return Spot {
+                    colour: crate::elephant::dye(q).0,
+                    hair: 0.0,
+                    rough: 0.78,
+                };
+            }
             Wild::Croc(who) => {
                 return Spot {
                     colour: crate::croc_body::hide(who).dye(q).0,
@@ -1154,7 +1162,7 @@ impl Skin {
                 (c, edge, hair)
             }
             // Their ears are part of the skin.
-            Wild::Hippo | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
+            Wild::Hippo | Wild::Elephant | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
             Wild::Camel => {
                 let c = if inside { 0.62 } else { 1.0 };
                 (

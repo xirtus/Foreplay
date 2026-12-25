@@ -65,6 +65,7 @@ pub fn put(shelf: &mut Shelf) {
         beast("bison", "American bison", "buffalo prairie herd", 7.0, Home::Land, Walks(Plan::bison)),
         beast("buffalo", "African buffalo", "savanna herd horns", 7.0, Home::Land, Walks(Plan::buffalo)),
         beast("gazelle", "Gazelle", "savanna antelope thomson herd", 2.5, Home::Land, Walks(Plan::gazelle)),
+        beast("elephant", "African elephant", "savanna bull tusks trunk herd", 12.0, Home::Land, Walks(Plan::elephant)),
         beast("giraffe", "Masai giraffe", "savanna tall neck spots browser", 14.0, Home::Land, Walks(Plan::giraffe)),
         beast("wildebeest", "Wildebeest", "savanna gnu herd horns antelope", 6.0, Home::Land, Walks(Plan::wildebeest)),
         beast("camel", "Camel", "desert", 7.0, Home::Land, Walks(Plan::camel)),

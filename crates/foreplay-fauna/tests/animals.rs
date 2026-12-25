@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 39] {
+fn all(seed: u64) -> [Plan; 40] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -42,6 +42,7 @@ fn all(seed: u64) -> [Plan; 39] {
         Plan::bobcat(seed),
         Plan::zebra(seed),
         Plan::hippo(seed),
+        Plan::elephant(seed),
         Plan::crocodile(seed),
         Plan::alligator(seed),
     ]
@@ -62,7 +63,7 @@ fn a_foot_on_the_ground_stays_there() {
         let k = pace(&plan);
         // A hippopotamus trots with a foot down until it is fast, and a grown
         // giraffe gallops so.
-        let hoofed = plan.paws.is_none() && !plan.legs[0].sole && !matches!(plan.name, "hippopotamus" | "giraffe");
+        let hoofed = plan.paws.is_none() && !plan.legs[0].sole && !matches!(plan.name, "hippopotamus" | "elephant" | "giraffe");
         for speed in [0.7, 1.3, 3.0, 5.5, 12.0] {
             let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
             let want = Intent {
@@ -90,7 +91,8 @@ fn a_foot_on_the_ground_stays_there() {
             if hoofed || !(1.0..=9.0).contains(&speed) {
                 assert_eq!(
                     air > 0,
-                    speed > 2.0,
+                    // An elephant never leaves the ground.
+                    speed > 2.0 && plan.name != "elephant",
                     "{air} steps of the {} in the air at {speed} m/s",
                     plan.name
                 );
@@ -218,7 +220,7 @@ fn small_animals_change_gait_sooner() {
 fn the_skin_is_closed_and_hangs_on_its_bones() {
     // The last three are laid in nets of several sizes, see below.
     let one =
-        |p: &Plan| !["hippopotamus", "Nile crocodile", "American alligator"].contains(&p.name);
+        |p: &Plan| !["hippopotamus", "elephant", "Nile crocodile", "American alligator"].contains(&p.name);
     for plan in all(2).into_iter().filter(one) {
         closed(plan);
     }
@@ -227,8 +229,9 @@ fn the_skin_is_closed_and_hangs_on_its_bones() {
 }
 
 #[test]
-fn a_hippopotamus_has_no_hole_in_its_skin() {
+fn a_hippopotamus_and_an_elephant_have_no_hole_in_their_skin() {
     held(&Plan::hippo(2), 0.03);
+    held(&Plan::elephant(2), 0.05);
 }
 
 #[test]
@@ -466,7 +469,8 @@ fn organs_are_inside_and_weigh_what_they_should() {
     ];
     let known = all(9).into_iter().zip(published);
     let crocs = [Plan::crocodile(9), Plan::alligator(9)].map(|p| (p, (1.8, 11.0)));
-    for (plan, (heart, liver)) in known.chain(crocs).filter(|k| k.1.0.is_finite()) {
+    let elephant = [(Plan::elephant(9), (4.6, 16.0))];
+    for (plan, (heart, liver)) in known.chain(crocs).chain(elephant).filter(|k| k.1.0.is_finite()) {
         let inside = plan.innards(0.010 * plan.hip);
         for (name, share) in [("heart", heart), ("liver", liver)] {
             let organ = inside.organs.iter().find(|o| o.name == name);
@@ -673,8 +677,9 @@ fn the_body_leads_its_way() {
             plan.name
         );
         assert!(on[0].abs() < 0.03 && on[1].abs() < 0.03 && after[1].abs() < 0.03);
-        // One with hardly a neck turns nearly in one piece.
-        let ahead = if plan.name == "hippopotamus" {
+        // One with hardly a neck turns nearly in one piece, and a giraffe's long
+        // one is slow to come round.
+        let ahead = if matches!(plan.name, "hippopotamus" | "elephant" | "giraffe") {
             1.2
         } else {
             1.8

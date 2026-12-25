@@ -14,6 +14,7 @@ use crate::plan::Flesh;
 use crate::shape::{cut, egg, flow, hash, join, limb, noise};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Croc {
@@ -71,11 +72,11 @@ const NILE: Form = Form {
         [0.16, 0.044],
         [0.20, 0.046],
         [0.25, 0.042],
-        [0.30, 0.048],
-        [0.35, 0.059],
+        [0.30, 0.056],
+        [0.35, 0.060],
         [0.40, 0.075],
         [0.45, 0.089],
-        [0.50, 0.104],
+        [0.50, 0.108],
         [0.60, 0.113],
         [0.70, 0.108],
         [0.80, 0.102],
@@ -184,10 +185,10 @@ const MISSISSIPPI: Form = Form {
         [0.30, 0.031],
         [0.40, 0.040],
         [0.45, 0.052],
-        [0.50, 0.065],
-        [0.55, 0.076],
-        [0.60, 0.090],
-        [0.70, 0.090],
+        [0.50, 0.069],
+        [0.55, 0.088],
+        [0.60, 0.103],
+        [0.70, 0.096],
         [0.80, 0.092],
         [0.90, 0.093],
         [1.00, 0.088],
@@ -302,6 +303,15 @@ const CHEEK: &Line = &[
     [0.854, -0.041],
     [0.917, -0.030],
     [0.965, -0.026],
+];
+
+/// The edge of the flap over an alligator's ear.
+const FLAP: &Line = &[
+    [0.74, 0.088],
+    [0.78, 0.070],
+    [0.84, 0.052],
+    [0.90, 0.044],
+    [0.95, 0.060],
 ];
 
 /// Where a crocodile's jaw ends behind, from its throat up.
@@ -551,7 +561,7 @@ impl Croc {
         let high = if croc {
             f.brow - 0.012 - 0.006 * smooth(0.72, 0.93, s)
         } else {
-            f.brow + 0.004 - 0.020 * smooth(0.76, 0.95, s)
+            f.brow - 0.007 - 0.010 * smooth(0.80, 0.95, s)
         };
         let side = m.x - r;
         let over = q.y - high + 0.10 * (m.x / 0.12).powi(2) * 0.02;
@@ -575,11 +585,11 @@ impl Croc {
         // The brows stand up over the eyes, a dip lies between them.
         let e = m - f.eye;
         let brow = if croc {
-            egg(e - vec3(-0.022, 0.008, 0.030), vec3(0.046, 0.041, 0.125))
+            egg(e - vec3(-0.022, 0.008, 0.036), vec3(0.046, 0.038, 0.108))
         } else {
-            egg(e - vec3(-0.022, 0.012, 0.020), vec3(0.044, 0.039, 0.072))
+            egg(e - vec3(-0.022, 0.012, 0.026), vec3(0.044, 0.026, 0.086))
         };
-        d = join(d, brow, if croc { 0.030 } else { 0.055 });
+        d = join(d, brow, if croc { 0.045 } else { 0.055 });
         if croc {
             // The lids end ahead in a knob of bone.
             d = join(
@@ -621,16 +631,7 @@ impl Croc {
             cut(d, ear, 0.010)
         } else {
             // An alligator's flap is long: the slit under it starts at the eye.
-            let line = along(
-                &[
-                    [0.74, 0.088],
-                    [0.78, 0.070],
-                    [0.84, 0.052],
-                    [0.90, 0.044],
-                    [0.95, 0.060],
-                ],
-                s,
-            );
+            let line = along(FLAP, s);
             let on = smooth(0.735, 0.755, s) * smooth(0.965, 0.93, s) * smooth(0.03, 0.0, d.abs());
             let over = q.y - line;
             let cap = (-((over - 0.030) / 0.026).powi(2)).exp() * smooth(0.77, 0.85, s);
@@ -650,7 +651,8 @@ impl Croc {
         let mut deep = 0.020 * smooth(0.98, 0.90, s);
         if !croc {
             // At the very tip the lips are pressed shut: only a groove shows.
-            deep = 0.0014 + (deep - 0.0014) * smooth(0.090, 0.200, s);
+            // And behind the last tooth.
+            deep = 0.0014 + (deep - 0.0014) * smooth(0.090, 0.200, s) * smooth(0.670, 0.620, s);
         }
         d = cut(d, gap.max(-d - deep), 0.0045);
         // Bulges over the roots of the great teeth.
@@ -849,7 +851,22 @@ impl Croc {
         } else {
             31.0
         };
-        let (gap, _) = cells(bent(q, 0.010, 14.0) * vec3(1.0, 1.0, 0.85) * many);
+        let gap = if gator {
+            cells(bent(q, 0.010, 14.0) * vec3(1.0, 1.0, 0.85) * many).0
+        } else {
+            // Laid over the skin, not through it: down the side, then on over
+            // the snout or under the chin.
+            let over = 0.8 * (along(self.form().wide, s) - q.x.abs() - 0.040).max(0.0);
+            let v = if lip > 0.0 { q.y + over } else { q.y - over };
+            // Its other side is not the mirror of this one.
+            let p = if q.x > 0.0 {
+                vec2(q.z, v)
+            } else {
+                let q = bent(q, 0.022, 9.0);
+                vec2(q.z + 0.013, v + 0.011)
+            };
+            62.0 * plates(p)
+        };
         let on = if gator { 0.26 } else { 0.80 };
         // Close to a crocodile's lips the pads round its teeth are the plates.
         let pads = if gator || s > 0.66 {
@@ -857,7 +874,7 @@ impl Croc {
         } else {
             smooth(0.034, 0.022, self.mouth(q).abs())
         };
-        let crack = smooth(if gator { 0.085 } else { 0.052 }, 0.0, gap)
+        let crack = smooth(if gator { 0.085 } else { 0.075 }, 0.0, gap)
             * on
             * (0.35 + 0.65 * jaw)
             * (1.0 - pads);
@@ -883,9 +900,9 @@ impl Croc {
         let jaw = if gator {
             jaw
         } else {
-            jaw.max(0.8 * smooth(1.0, 0.9, s))
+            jaw.max(smooth(1.0, 0.9, s)) * (1.0 - 0.45 * smooth(0.40, 0.70, s))
         };
-        let size = if gator { 0.37 } else { 0.30 };
+        let size = if gator { 0.37 } else { 0.31 };
         let dot = smooth(size, size - if gator { 0.07 } else { 0.12 }, near)
             * jaw
             * smooth(0.92, 0.70, s);
@@ -893,7 +910,7 @@ impl Croc {
         let pillow = if gator {
             0.0
         } else {
-            smooth(-0.10, 0.24, gap) * (1.0 - pads) * (0.35 + 0.65 * jaw) * (1.0 - self.bony(q))
+            smooth(-0.06, 0.36, gap) * (1.0 - pads) * (0.35 + 0.65 * jaw) * (1.0 - self.bony(q))
         };
         if gator {
             return (crack, dot, pillow);
@@ -935,7 +952,7 @@ impl Croc {
         } * crack
             * (1.0 - near)
             + pit * dot * (1.0 - near);
-        up += 0.0036 * pillow * (1.0 - near);
+        up += 0.0052 * pillow * (1.0 - near);
         let pits = if self == Self::Alligator {
             0.0004
         } else {
@@ -947,7 +964,7 @@ impl Croc {
             1.0
         };
         let coarse = if self == Self::Alligator {
-            0.0015
+            0.0006
         } else {
             0.0016
         };
@@ -962,20 +979,21 @@ impl Croc {
         if self == Self::Alligator {
             // Fine wrinkles that run along its snout and cheeks.
             let w = bent(q, 0.012, 11.0) * vec3(1.0, 1.0, 0.22);
-            up += 0.0004 * (1.0 - near) * noise(w * 130.0) + 0.0004 * noise(q * 260.0);
-            // And everywhere scales so small that they only take off the shine.
+            up += 0.0002 * (1.0 - near) * noise(w * 130.0) + 0.0001 * noise(q * 260.0);
+            // And here and there scales so small that they only take off the shine.
             let grit = cells(bent(q, 0.003, 60.0) * 190.0).0;
-            up += 0.0006 * (1.0 - near) * (smooth(0.0, 0.40, grit) - 0.5);
+            let some = smooth(-0.1, 0.4, noise(q * 17.0));
+            up += 0.0002 * some * (1.0 - near) * (smooth(0.0, 0.40, grit) - 0.5);
             // Low bumps on the snout, large flat scales round the nostrils.
             let knob = smooth(0.20, 0.12, s) * smooth(0.040, 0.065, self.mouth(q));
             up += 0.0026 * knob * (smooth(0.0, 0.34, cells(bent(q, 0.010, 20.0) * 29.0).0) - 0.6);
-            up += 0.0044
-                * bone
-                * smooth(
-                    0.10,
-                    0.45,
-                    noise(bent(q, 0.010, 12.0) * vec3(36.0, 36.0, 24.0)),
-                );
+            // Soft oval pads, some proud and some hardly there.
+            let pad = cells(bent(q, 0.010, 12.0) * vec3(38.0, 38.0, 21.0)).0;
+            let own = smooth(-0.25, 0.45, noise(q * 26.0));
+            up += 0.0034 * bone * own * smooth(0.0, 0.50, pad);
+            // Thick knobbly scales sit on its brow.
+            let brow = smooth(0.026, 0.044, e.y) * smooth(0.115, 0.075, e.length());
+            up += 0.0075 * brow * (smooth(0.0, 0.42, cells(bent(q, 0.006, 20.0) * 44.0).0) - 0.4);
             up += 0.0050 * self.under(q) * (smooth(0.0, 0.30, self.shield(q)) - 0.6);
             // The skin over the muscle that shuts the jaws hangs in soft folds
             // that run back and down from the corner of the mouth.
@@ -1005,7 +1023,7 @@ impl Croc {
             up += 0.0005 * near * noise(e * 330.0);
             // The front of the brow is knobbly.
             let brow = (vec2(e.x - 0.050, e.y - 0.044) / vec2(0.050, 0.026)).length();
-            up += 0.0075
+            up += 0.0120
                 * smooth(1.0, 0.4, brow)
                 * (smooth(0.0, 0.45, cells(bent(q, 0.008, 30.0) * 46.0).0) - 0.4);
         }
@@ -1028,9 +1046,9 @@ impl Croc {
             )
         } else {
             (
-                vec3(0.150, 0.116, 0.064),
-                vec3(0.345, 0.270, 0.142),
-                vec3(0.520, 0.400, 0.180),
+                vec3(0.290, 0.205, 0.095),
+                vec3(0.405, 0.308, 0.160),
+                vec3(0.575, 0.435, 0.200),
                 vec3(0.024, 0.019, 0.013),
             )
         };
@@ -1039,11 +1057,20 @@ impl Croc {
         let from = if gator { 0.015 } else { -0.004 };
         let mut c = side.lerp(top, smooth(from, from + 0.060, y + 0.03 * blot));
         // Pale along the lips and under the jaw.
-        let rim = smooth(
-            if gator && lip > 0.0 { 0.024 } else { 0.040 },
-            0.010,
-            lip.abs() + if gator { 0.004 } else { 0.012 } * blot,
-        ) * smooth(0.86, 0.62, s);
+        let fade = 0.007 * noise(q * 60.0) + 0.006 * noise(q * 140.0);
+        let rim = if gator && lip > 0.0 {
+            smooth(0.036, 0.004, lip + 0.007 * blot + fade)
+        } else {
+            smooth(
+                0.040,
+                0.010,
+                lip.abs() + if gator { 0.004 } else { 0.012 } * blot,
+            )
+        } * if gator {
+            1.0 - 0.75 * smooth(0.60, 0.74, s) - 0.25 * smooth(0.74, 0.86, s)
+        } else {
+            smooth(0.86, 0.62, s)
+        };
         let low = smooth(b + 0.125, b + 0.045, q.y + 0.010 * blot);
         let low = if gator {
             // Grey comes down over its cheeks and breaks up into flecks.
@@ -1052,16 +1079,26 @@ impl Croc {
             let under = smooth(0.004, -0.004, lip);
             low.max(smooth(0.62, 0.40, s))
                 * under
-                * (1.0 - smooth(-0.25, 0.25, grey - 0.45 + 0.7 * fleck))
+                * (1.0 - smooth(-0.60, 0.50, grey - 0.45 + 0.6 * fleck))
         } else {
             low
         };
+        // The plates over its upper teeth are paler and greyer.
+        let pale = if gator {
+            pale
+        } else {
+            pale.lerp(vec3(0.480, 0.396, 0.250), smooth(-0.004, 0.010, lip))
+        };
+        if gator {
+            // The grey of its lower jaw is a warm one.
+            c = c.lerp(vec3(0.165, 0.142, 0.112), 0.7 * smooth(0.0, -0.030, lip));
+        }
         c = c.lerp(pale, rim.max(low) * if gator { 0.88 } else { 0.70 });
         if !gator {
             // Old water and iron stain the lower jaw orange.
             let rust = smooth(0.004, -0.012, lip) * smooth(0.92, 0.45, s) * smooth(-0.03, 0.03, s);
             let own = smooth(-0.45, 0.45, noise(q * 9.0 + 5.0) + 0.6 * noise(q * 27.0));
-            c = c.lerp(vec3(0.46, 0.190, 0.045), 0.85 * rust * own);
+            c = c.lerp(vec3(0.56, 0.235, 0.040), 0.80 * rust * own);
         }
         // Dark blotches.
         let spot = smooth(0.12, 0.42, noise(q * 17.0 + 3.0) + 0.5 * noise(q * 41.0));
@@ -1075,8 +1112,19 @@ impl Croc {
         };
         c = c.lerp(dark, spot.min(1.0));
         let (crack, dot, _) = self.marks(q);
-        c *= 1.0 - if gator { 0.50 } else { 0.84 } * crack;
-        c = c.lerp(dark, if gator { 0.92 } else { 0.80 } * dot);
+        c *= if gator {
+            Vec3::splat(1.0 - 0.50 * crack)
+        } else {
+            // Olive dirt lies in them.
+            Vec3::ONE - crack * vec3(0.66, 0.70, 0.80)
+        };
+        // On its grey skin they hardly show.
+        let much = if gator {
+            0.40 + 0.52 * rim.max(low)
+        } else {
+            0.92
+        };
+        c = c.lerp(dark, much * dot);
         if !gator {
             // Mud and old skin pepper the top of its snout and its forehead.
             let grain = noise(q * 210.0) + 0.7 * noise(q * 420.0) + 0.5 * noise(q * 60.0);
@@ -1085,7 +1133,7 @@ impl Croc {
                 * smooth(0.98, 0.84, s);
             c = c.lerp(
                 vec3(0.070, 0.050, 0.024),
-                0.66 * up * smooth(0.15, 0.50, grain),
+                0.70 * up * smooth(0.22, 0.50, grain),
             );
             c = c.lerp(vec3(0.52, 0.44, 0.27), 0.12 * smooth(0.25, 0.80, -grain));
         }
@@ -1095,19 +1143,32 @@ impl Croc {
             let line = 1.0 - smooth(0.0, 0.10, noise(v * 150.0).abs());
             let own = smooth(0.05, 0.45, noise(q * 38.0 + 4.0));
             c = c.lerp(vec3(0.235, 0.230, 0.215), 0.55 * line * own);
-            c *= 1.0 + 0.28 * noise(q * 190.0) + 0.16 * noise(q * 420.0);
+            c *= 1.0 + 0.12 * noise(q * 190.0) + 0.07 * noise(q * 420.0);
         }
-        let mut wet = if gator { 0.03 } else { 0.20 };
+        // Its smooth back of the nose shines under the sky.
+        let mut wet = if gator {
+            0.08 + 0.20
+                * smooth(0.045, 0.090, lip)
+                * smooth(0.055, 0.075, self.from_eye(m).length())
+        } else {
+            0.20
+        };
         // Inside the lips.
         c = c.lerp(
             vec3(0.30, 0.13, 0.095),
-            smooth(0.0045, 0.0015, lip.abs()) * 0.32 * smooth(0.86, 0.70, s),
+            smooth(0.0045, 0.0015, lip.abs())
+                * if gator { 0.32 } else { 0.16 }
+                * if gator {
+                    smooth(0.66, 0.56, s)
+                } else {
+                    smooth(0.86, 0.70, s)
+                },
         );
         if !gator {
             // Dark in the hollows between them.
             c = c.lerp(
                 vec3(0.045, 0.026, 0.016),
-                0.85 * smooth(0.0022, 0.0004, lip.abs()) * smooth(0.90, 0.70, s),
+                0.60 * smooth(0.0020, 0.0004, lip.abs()) * smooth(0.90, 0.70, s),
             );
         }
         if gator {
@@ -1119,6 +1180,12 @@ impl Croc {
                 plate.lerp(vec3(0.050, 0.040, 0.020), 0.88 * gap),
                 0.90 * under,
             );
+            // No light comes in under the flap of its ear.
+            let over = q.y - along(FLAP, s) - 0.002;
+            let on =
+                smooth(0.735, 0.755, s) * smooth(0.965, 0.93, s) * smooth(0.0, 0.03, m.x - 0.06);
+            let wide = 0.0085 - 0.0045 * smooth(0.80, 0.92, s);
+            c *= 1.0 - 0.90 * on * (-(over / wide).powi(2)).exp();
             // Its nostrils are black inside.
             let n = vec2(m.x - 0.045, q.z + 0.104).length();
             c *= 1.0 - 0.93 * smooth(0.021, 0.013, n) * smooth(0.0575, 0.0530, q.y + 0.10 * n);
@@ -1151,7 +1218,7 @@ impl Croc {
             );
             c = c.lerp(
                 if gator {
-                    vec3(0.520, 0.420, 0.270)
+                    vec3(0.250, 0.150, 0.075).lerp(vec3(0.500, 0.400, 0.255), low)
                 } else {
                     pale * vec3(1.05, 1.0, 0.95)
                 },
@@ -1173,7 +1240,7 @@ impl Croc {
                     vec3(0.040, 0.025, 0.017),
                     (0.55 + 0.40 * (1.0 - low)) * furrow,
                 );
-                let ends = low.max(smooth(0.022, 0.034, e.x.abs()));
+                let ends = low.max(smooth(0.022, 0.034, -e.x));
                 let plates = smooth(0.0110, 0.0130, k)
                     * smooth(0.0215, 0.0175, k + 0.003 * noise(e * 90.0))
                     * ends;
@@ -1181,7 +1248,7 @@ impl Croc {
                 let own = smooth(-0.35, 0.15, noise(e * 75.0));
                 c = c.lerp(
                     vec3(0.420, 0.355, 0.240) * smooth(0.02, 0.15, gap),
-                    0.85 * plates * own,
+                    (0.85 - 0.50 * low) * plates * own,
                 );
                 // Between the lids and the ball it is dark.
                 let ball = vec2(e.x, e.y).length();
@@ -1194,13 +1261,13 @@ impl Croc {
                     * smooth(-0.090, -0.074, e.x);
                 let gap = cells(bent(q, 0.004, 40.0) * 75.0).0;
                 c = c.lerp(
-                    vec3(0.400, 0.310, 0.200) * (0.35 + 0.65 * smooth(0.02, 0.16, gap)),
+                    vec3(0.190, 0.155, 0.110) * (0.25 + 0.75 * smooth(0.02, 0.16, gap)),
                     0.80 * strip,
                 );
                 let fold = self.fold(e);
                 let beads = smooth(0.02, 0.10, self.fold(e * vec3(1.0, 0.55, 1.0)));
                 let own = smooth(-0.15, 0.25, noise(e * 230.0));
-                c = c.lerp(pale, 0.34 * beads * own * (1.0 - fold));
+                c = c.lerp(pale, 0.12 * beads * own * (1.0 - fold));
                 c *= 1.0 - 0.8 * smooth(0.35, 0.8, fold);
             } else {
                 // So is the slit behind the corner.
@@ -1264,7 +1331,7 @@ impl Croc {
             let thick = if self == Self::Crocodile {
                 0.25 * long + 0.0074
             } else {
-                0.26 * long + 0.0040
+                0.26 * long + 0.0040 + 0.0025 * smooth(0.40, 0.48, s)
             };
             // Its root is inside the gum. It comes out from under the edge of
             // the lip and lies on the skin across from it.
@@ -1307,6 +1374,469 @@ pub fn cells(p: Vec3) -> (f32, f32) {
         }
     }
     (two.sqrt() - one.sqrt(), own)
+}
+
+/// The middles of the plates on the cheek and jaws of one Nile crocodile, seen
+/// from its side in a photograph: ahead and up, one head long.
+const PLATES: [[f32; 2]; 394] = [
+    [-0.959, 0.190],
+    [-1.006, 0.188],
+    [-1.083, 0.184],
+    [-0.946, 0.155],
+    [-1.062, 0.130],
+    [-1.034, 0.130],
+    [-1.018, 0.123],
+    [-1.038, 0.104],
+    [-0.978, 0.114],
+    [-1.058, 0.105],
+    [-1.008, 0.104],
+    [-0.962, 0.097],
+    [-1.080, 0.081],
+    [-0.901, 0.085],
+    [-0.876, 0.084],
+    [-0.848, 0.084],
+    [-0.991, 0.077],
+    [-0.735, 0.082],
+    [-0.950, 0.075],
+    [-1.051, 0.071],
+    [-0.921, 0.076],
+    [-0.757, 0.080],
+    [-1.031, 0.071],
+    [-0.630, 0.076],
+    [-0.649, 0.068],
+    [-0.705, 0.072],
+    [-1.080, 0.060],
+    [-0.593, 0.075],
+    [-0.972, 0.064],
+    [-0.998, 0.061],
+    [-0.573, 0.072],
+    [-0.857, 0.064],
+    [-0.772, 0.062],
+    [-0.949, 0.056],
+    [-0.750, 0.061],
+    [-0.804, 0.060],
+    [-0.896, 0.057],
+    [-0.912, 0.054],
+    [-1.027, 0.050],
+    [-0.601, 0.052],
+    [-0.677, 0.057],
+    [-0.981, 0.044],
+    [-1.067, 0.038],
+    [-0.627, 0.051],
+    [-0.997, 0.038],
+    [-0.455, 0.054],
+    [-0.703, 0.044],
+    [-0.477, 0.049],
+    [-0.433, 0.049],
+    [-0.520, 0.046],
+    [-0.781, 0.040],
+    [-1.016, 0.026],
+    [-0.817, 0.038],
+    [-0.853, 0.034],
+    [-0.932, 0.032],
+    [-0.652, 0.036],
+    [-0.745, 0.033],
+    [-0.874, 0.029],
+    [-0.997, 0.022],
+    [-1.037, 0.019],
+    [-0.393, 0.038],
+    [-0.730, 0.029],
+    [-0.686, 0.030],
+    [-0.360, 0.038],
+    [-0.567, 0.032],
+    [-0.901, 0.021],
+    [-1.054, 0.012],
+    [-0.956, 0.012],
+    [-0.238, 0.031],
+    [-0.808, 0.013],
+    [-0.717, 0.014],
+    [-0.504, 0.020],
+    [-0.623, 0.016],
+    [-0.782, 0.012],
+    [-0.322, 0.024],
+    [-0.672, 0.014],
+    [-0.139, 0.029],
+    [-0.868, 0.007],
+    [-0.270, 0.023],
+    [-0.650, 0.012],
+    [-0.597, 0.013],
+    [-0.845, 0.005],
+    [-0.532, 0.012],
+    [-0.932, 0.000],
+    [-0.977, -0.002],
+    [-0.458, 0.012],
+    [-0.092, 0.025],
+    [-0.702, 0.005],
+    [-0.822, 0.001],
+    [-1.008, -0.006],
+    [-0.892, -0.002],
+    [-0.198, 0.017],
+    [-0.757, 0.001],
+    [-1.027, -0.009],
+    [-0.476, 0.007],
+    [-0.168, 0.017],
+    [-0.501, 0.003],
+    [-0.031, 0.022],
+    [-1.078, -0.014],
+    [-1.046, -0.013],
+    [-0.669, -0.001],
+    [-0.568, 0.001],
+    [-0.373, 0.006],
+    [-0.865, -0.009],
+    [-0.410, 0.002],
+    [-0.810, -0.009],
+    [-0.839, -0.013],
+    [-0.745, -0.011],
+    [-0.790, -0.013],
+    [-0.954, -0.018],
+    [-0.700, -0.013],
+    [-0.684, -0.013],
+    [-0.631, -0.014],
+    [-0.897, -0.020],
+    [-0.299, -0.004],
+    [-0.775, -0.018],
+    [-0.880, -0.023],
+    [-0.587, -0.020],
+    [-0.524, -0.017],
+    [-0.814, -0.026],
+    [-0.185, -0.008],
+    [-0.442, -0.019],
+    [-0.101, -0.007],
+    [-0.745, -0.028],
+    [-0.835, -0.030],
+    [-1.006, -0.037],
+    [-0.666, -0.027],
+    [-0.246, -0.016],
+    [-0.490, -0.024],
+    [-1.022, -0.041],
+    [-0.274, -0.018],
+    [-0.716, -0.032],
+    [-0.768, -0.033],
+    [-0.785, -0.033],
+    [-0.329, -0.022],
+    [-0.955, -0.041],
+    [-0.040, -0.013],
+    [-1.052, -0.049],
+    [-0.979, -0.047],
+    [-0.163, -0.023],
+    [-0.919, -0.045],
+    [-0.701, -0.040],
+    [-0.535, -0.042],
+    [-0.609, -0.041],
+    [-0.734, -0.044],
+    [-0.876, -0.049],
+    [-0.638, -0.043],
+    [-0.128, -0.027],
+    [-0.404, -0.038],
+    [-1.067, -0.059],
+    [-0.655, -0.048],
+    [-0.459, -0.042],
+    [-0.812, -0.052],
+    [-0.946, -0.058],
+    [-0.571, -0.048],
+    [-0.685, -0.051],
+    [-0.966, -0.060],
+    [-0.992, -0.061],
+    [-0.197, -0.046],
+    [-0.764, -0.055],
+    [-0.837, -0.057],
+    [-1.009, -0.065],
+    [-0.436, -0.048],
+    [-0.022, -0.034],
+    [-0.254, -0.043],
+    [-0.478, -0.052],
+    [-0.093, -0.041],
+    [-0.171, -0.054],
+    [-0.924, -0.067],
+    [-0.716, -0.063],
+    [-0.335, -0.052],
+    [-1.031, -0.074],
+    [-0.674, -0.063],
+    [-0.821, -0.067],
+    [-0.289, -0.053],
+    [-0.599, -0.065],
+    [-0.803, -0.070],
+    [-0.220, -0.054],
+    [-0.885, -0.075],
+    [-1.051, -0.082],
+    [-0.626, -0.074],
+    [-0.371, -0.062],
+    [-0.463, -0.065],
+    [-0.496, -0.067],
+    [-0.970, -0.081],
+    [-0.520, -0.069],
+    [-1.076, -0.087],
+    [-0.660, -0.073],
+    [-0.132, -0.057],
+    [-0.780, -0.077],
+    [-0.558, -0.072],
+    [-0.580, -0.073],
+    [-0.932, -0.083],
+    [-0.095, -0.067],
+    [-0.745, -0.079],
+    [-0.913, -0.083],
+    [-0.402, -0.070],
+    [-0.833, -0.082],
+    [-0.233, -0.066],
+    [-0.984, -0.090],
+    [-0.690, -0.082],
+    [-0.250, -0.070],
+    [-0.596, -0.080],
+    [-0.860, -0.087],
+    [-0.206, -0.069],
+    [-0.541, -0.082],
+    [-0.038, -0.066],
+    [-0.882, -0.092],
+    [-1.006, -0.099],
+    [-0.427, -0.082],
+    [-0.810, -0.092],
+    [-0.069, -0.070],
+    [-0.479, -0.085],
+    [-0.282, -0.081],
+    [-0.130, -0.078],
+    [-0.165, -0.081],
+    [-0.233, -0.084],
+    [-0.401, -0.099],
+    [-0.922, -0.104],
+    [-0.681, -0.098],
+    [-0.959, -0.107],
+    [-0.266, -0.088],
+    [-0.519, -0.096],
+    [-0.708, -0.101],
+    [-0.317, -0.090],
+    [-1.026, -0.113],
+    [-0.054, -0.083],
+    [-0.727, -0.105],
+    [-0.648, -0.103],
+    [-0.765, -0.106],
+    [-0.619, -0.103],
+    [-0.208, -0.092],
+    [-1.049, -0.119],
+    [-0.337, -0.097],
+    [-0.152, -0.092],
+    [-0.584, -0.108],
+    [-0.787, -0.114],
+    [-0.368, -0.103],
+    [-0.971, -0.122],
+    [-0.566, -0.111],
+    [-0.492, -0.110],
+    [-0.084, -0.096],
+    [-0.546, -0.113],
+    [-0.849, -0.122],
+    [-1.075, -0.131],
+    [-0.299, -0.107],
+    [-0.811, -0.121],
+    [-0.946, -0.127],
+    [-0.137, -0.102],
+    [-0.114, -0.102],
+    [-0.177, -0.105],
+    [-0.993, -0.131],
+    [-0.742, -0.123],
+    [-0.269, -0.110],
+    [-0.454, -0.116],
+    [-0.895, -0.128],
+    [-0.607, -0.121],
+    [-0.347, -0.114],
+    [-0.707, -0.125],
+    [-0.677, -0.124],
+    [-0.647, -0.124],
+    [-0.214, -0.112],
+    [-0.631, -0.125],
+    [-0.239, -0.115],
+    [-1.026, -0.140],
+    [-0.926, -0.137],
+    [-0.766, -0.134],
+    [-0.572, -0.130],
+    [-0.520, -0.131],
+    [-0.275, -0.127],
+    [-0.538, -0.136],
+    [-1.046, -0.152],
+    [-0.612, -0.138],
+    [-0.644, -0.140],
+    [-0.446, -0.134],
+    [-0.349, -0.132],
+    [-0.809, -0.146],
+    [-0.959, -0.152],
+    [-1.074, -0.157],
+    [-0.937, -0.152],
+    [-0.872, -0.151],
+    [-0.465, -0.141],
+    [-0.259, -0.135],
+    [-0.990, -0.158],
+    [-0.320, -0.138],
+    [-0.775, -0.154],
+    [-0.481, -0.151],
+    [-0.557, -0.147],
+    [-0.841, -0.154],
+    [-0.574, -0.148],
+    [-1.022, -0.163],
+    [-0.912, -0.159],
+    [-0.513, -0.149],
+    [-0.294, -0.143],
+    [-0.721, -0.155],
+    [-0.396, -0.146],
+    [-0.656, -0.155],
+    [-0.367, -0.149],
+    [-0.165, -0.141],
+    [-0.201, -0.144],
+    [-0.418, -0.152],
+    [-0.685, -0.160],
+    [-0.454, -0.156],
+    [-0.782, -0.174],
+    [-1.044, -0.179],
+    [-0.543, -0.164],
+    [-0.559, -0.165],
+    [-0.595, -0.166],
+    [-0.808, -0.172],
+    [-0.240, -0.158],
+    [-0.926, -0.178],
+    [-0.902, -0.177],
+    [-0.315, -0.161],
+    [-0.858, -0.177],
+    [-0.950, -0.182],
+    [-0.333, -0.165],
+    [-0.638, -0.174],
+    [-1.018, -0.187],
+    [-0.468, -0.172],
+    [-1.062, -0.190],
+    [-0.442, -0.171],
+    [-0.981, -0.187],
+    [-0.366, -0.170],
+    [-0.511, -0.175],
+    [-0.744, -0.190],
+    [-0.671, -0.180],
+    [-0.703, -0.182],
+    [-0.419, -0.179],
+    [-0.865, -0.192],
+    [-1.040, -0.200],
+    [-0.455, -0.185],
+    [-0.893, -0.197],
+    [-0.922, -0.202],
+    [-0.543, -0.194],
+    [-0.945, -0.210],
+    [-0.474, -0.206],
+    [-0.676, -0.200],
+    [-1.012, -0.211],
+    [-0.384, -0.193],
+    [-0.851, -0.206],
+    [-0.834, -0.207],
+    [-0.983, -0.213],
+    [-0.598, -0.202],
+    [-0.717, -0.205],
+    [-0.816, -0.208],
+    [-0.647, -0.204],
+    [-0.772, -0.207],
+    [-0.571, -0.205],
+    [-1.049, -0.220],
+    [-1.073, -0.223],
+    [-0.621, -0.209],
+    [-0.872, -0.215],
+    [-0.494, -0.206],
+    [-0.698, -0.213],
+    [-0.792, -0.217],
+    [-0.551, -0.212],
+    [-0.901, -0.223],
+    [-0.855, -0.225],
+    [-1.010, -0.240],
+    [-0.740, -0.223],
+    [-0.815, -0.225],
+    [-0.603, -0.220],
+    [-0.674, -0.222],
+    [-0.653, -0.224],
+    [-0.940, -0.233],
+    [-0.966, -0.236],
+    [-0.867, -0.235],
+    [-0.988, -0.240],
+    [-1.072, -0.247],
+    [-0.837, -0.238],
+    [-1.023, -0.255],
+    [-1.046, -0.248],
+    [-0.821, -0.247],
+    [-0.909, -0.252],
+    [-0.858, -0.253],
+    [-0.945, -0.256],
+    [-0.969, -0.259],
+    [-0.792, -0.254],
+    [-0.994, -0.262],
+    [-0.731, -0.255],
+    [-0.751, -0.257],
+    [-0.704, -0.257],
+    [-0.875, -0.262],
+    [-0.837, -0.263],
+    [-0.898, -0.265],
+    [-1.048, -0.272],
+    [-1.071, -0.273],
+    [-1.002, -0.277],
+    [-0.872, -0.280],
+    [-0.766, -0.281],
+    [-0.804, -0.282],
+    [-0.911, -0.286],
+    [-0.959, -0.288],
+    [-0.839, -0.288],
+];
+
+/// How far a place on the side of a crocodile's head is from the nearest crack
+/// between its plates, in heads; every corner is rounded off. Where the
+/// photograph shows none, plates of the same size go on.
+fn plates(p: Vec2) -> f32 {
+    const CELL: f32 = 0.030;
+    const WIDE: i32 = 48;
+    const HIGH: i32 = 40;
+    static MIDDLES: OnceLock<Vec<Vec<Vec2>>> = OnceLock::new();
+    let slot = |p: Vec2| {
+        let c = ((p + vec2(1.30, 0.80)) / CELL).floor();
+        (c.x as i32, c.y as i32)
+    };
+    let map = MIDDLES.get_or_init(|| {
+        let mut all: Vec<Vec2> = PLATES.iter().map(|&p| p.into()).collect();
+        for i in -45..4 {
+            for j in -28..14 {
+                let id = vec3(i as f32, j as f32, 3.0);
+                let own = vec2(hash(id), hash(id + 13.1)) - 0.5;
+                let at = vec2(i as f32 + 0.5 * (j & 1) as f32, 0.9 * j as f32) + 0.55 * own;
+                let at = at * 0.029;
+                if all.iter().all(|o| o.distance(at) > 0.027) {
+                    all.push(at);
+                }
+            }
+        }
+        let mut map = vec![Vec::new(); (WIDE * HIGH) as usize];
+        for p in all {
+            let (x, y) = slot(p);
+            if (0..WIDE).contains(&x) && (0..HIGH).contains(&y) {
+                map[(y * WIDE + x) as usize].push(p);
+            }
+        }
+        map
+    });
+    let (x, y) = slot(p);
+    let mut near = [Vec2::splat(9.0); 24];
+    let mut count = 0;
+    for j in (y - 2).max(0)..=(y + 2).min(HIGH - 1) {
+        for i in (x - 2).max(0)..=(x + 2).min(WIDE - 1) {
+            for &m in &map[(j * WIDE + i) as usize] {
+                if count < near.len() && m.distance_squared(p) < 0.0036 {
+                    near[count] = m;
+                    count += 1;
+                }
+            }
+        }
+    }
+    let near = &near[..count];
+    let Some(&own) = near
+        .iter()
+        .min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
+    else {
+        return 0.03;
+    };
+    let mut edge = 0.03f32;
+    for &m in near {
+        let way = m - own;
+        if way.length_squared() > 1e-7 {
+            edge = join(edge, (0.5 * (own + m) - p).dot(way.normalize()), 0.0030);
+        }
+    }
+    edge.max(0.0)
 }
 
 /// The same for pads laid in staggered rows, no two quite alike.
@@ -1792,8 +2322,10 @@ impl Hide {
         shield(1.335, 0.048, 0.055, 0.045, big);
         shield(1.450, 0.046, 0.054, 0.043, big);
         shield(1.375, 0.140, 0.050, 0.038, big * 0.8);
-        shield(1.125, 0.045, 0.028, 0.026, 0.020);
-        shield(1.135, 0.110, 0.028, 0.026, 0.020);
+        let small = if gator { 0.020 } else { 0.034 };
+        let at = if gator { 1.125 } else { 1.075 };
+        shield(at, 0.045, 0.030, 0.026, small);
+        shield(at + 0.010, 0.110, 0.030, 0.026, small);
         p
     }
 
@@ -1946,6 +2478,10 @@ impl Hide {
                 vec3(0.022, 0.020, 0.013),
             )
         };
+        // The neck of a Nile crocodile is as golden as its cheeks.
+        let gold = if gator { 0.0 } else { smooth(1.85, 1.20, at.s) };
+        let back = back.lerp(vec3(0.330, 0.245, 0.130), gold);
+        let flank = flank.lerp(vec3(0.480, 0.375, 0.185), gold);
         // Up on the body, 0 the belly and 1 the ridge.
         let on_head = if gator {
             smooth(1.02, 0.96, at.s)
@@ -1988,7 +2524,10 @@ impl Hide {
         let much = if gator { 0.35 } else { 0.55 };
         c = c.lerp(
             dark,
-            much * smooth(0.08, 0.45, spot) * smooth(0.16, 0.36, up) * (1.0 - 0.6 * on_head),
+            much * (1.0 - 0.75 * gold)
+                * smooth(0.08, 0.45, spot)
+                * smooth(0.16, 0.36, up)
+                * (1.0 - 0.6 * on_head),
         );
         if !gator && at.s < 1.5 {
             // The stain runs on over its throat.
@@ -2086,7 +2625,7 @@ impl Hide {
             d -= self.who.cheek(q) * h * smooth(0.05, 0.10, q.x.abs());
             // The skin folds where the jaws end and the neck begins.
             let line = self.who.behind(q);
-            let on = smooth(-0.24, -0.17, q.y) * smooth(0.10, 0.04, q.y);
+            let on = smooth(-0.24, -0.17, q.y) * smooth(0.04, -0.06, q.y);
             d += 0.0085 * h * on * (-(line / 0.007).powi(2)).exp();
             d -= 0.0050 * h * on * (-((line + 0.024) / 0.018).powi(2)).exp();
         }

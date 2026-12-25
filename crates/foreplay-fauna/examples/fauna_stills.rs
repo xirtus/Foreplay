@@ -744,6 +744,7 @@ fn main() {
         "bobcat" => Plan::bobcat(seed),
         "zebra" => Plan::zebra(seed),
         "hippo" => Plan::hippo(seed),
+        "elephant" => Plan::elephant(seed),
         "crocodile" => Plan::crocodile(seed),
         "alligator" => Plan::alligator(seed),
         _ => Plan::deer(3),

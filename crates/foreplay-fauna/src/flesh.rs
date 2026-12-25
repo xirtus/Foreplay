@@ -296,6 +296,9 @@ impl Plan {
         if self.name == "hippopotamus" {
             return crate::hippo::grow(self, cell);
         }
+        if self.name == "elephant" {
+            return crate::elephant::grow(self, cell);
+        }
         if let Some(who) = crate::croc_body::who(self) {
             return crate::croc_body::grow(self, who, cell);
         }

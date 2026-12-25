@@ -59,6 +59,7 @@ mod flesh;
 pub mod frigatebird;
 pub mod fur;
 mod gait;
+pub mod elephant;
 pub mod elephant_seal;
 mod gazelle;
 mod giraffe;

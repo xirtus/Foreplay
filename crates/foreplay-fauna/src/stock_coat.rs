@@ -1026,7 +1026,7 @@ impl Skin {
         blend(&mut c, vec3(0.185, 0.125, 0.092), 0.75 * nose);
         // Rust on the lips and the chin.
         let lip = smooth(78.0, 40.0, along + 0.75 * m.y.max(0.0) + edge).max(smooth(-8.0, -20.0, m.y + 0.5 * edge) * smooth(165.0, 120.0, along + edge));
-        blend(&mut c, vec3(0.430, 0.205, 0.098) * (1.0 + 0.5 * grain), 0.90 * lip);
+        blend(&mut c, vec3(0.370, 0.172, 0.082) * (1.0 + 0.8 * grain), 0.88 * lip);
         // Loose skin over the cheek teeth lies in long folds with dark lines.
         let run = vec3(m.x * 0.02, (m.y - 0.36 * (along - 130.0)) * 0.105, along * 0.011);
         let fold = smooth(0.02, 0.26, noise(run, self.seed + 7) + 0.25 * grain);
@@ -1046,7 +1046,7 @@ impl Skin {
         blend(&mut c, vec3(0.052, 0.031, 0.026) * (0.7 + 0.7 * own), 0.96 * cheek * (1.0 - near) * smooth(0.06, 0.11, inside));
         let over = vec2((z + 8.0) / 44.0, (y - 30.0) / 12.0).length();
         blend(&mut c, vec3(0.80, 0.77, 0.74), 0.88 * smooth(1.25, 0.70, over + 0.012 * edge));
-        blend(&mut c, vec3(0.009, 0.008, 0.008), 0.99 * smooth(1.18, 0.92, patch + 0.010 * edge));
+        blend(&mut c, vec3(0.004, 0.0035, 0.0035), 0.99 * smooth(1.18, 0.92, patch + 0.010 * edge));
         // White at the root of the ear.
         blend(&mut c, vec3(0.72, 0.67, 0.62), 0.85 * smooth(70.0, 40.0, vec3(m.x - 100.0, m.y - 105.0, m.z + 500.0).length() + edge));
         // A pale swollen rim round the nostril.
@@ -1059,7 +1059,7 @@ impl Skin {
         blend(&mut c, vec3(0.020, 0.016, 0.015), smooth(278.0, 300.0, m.y + edge) * horn);
         blend(&mut c, vec3(0.030, 0.022, 0.019), 0.85 * smooth(228.0, 240.0, m.y + 0.6 * edge) * smooth(395.0, 380.0, along));
         // Short on the muzzle, longer behind.
-        let hair = (0.0045 + 0.0060 * smooth(120.0, 380.0, along)) * (0.06 + 0.94 * smooth(0.95, 1.3, patch)) + 0.010 * smooth(262.0, 290.0, m.y) * horn;
+        let hair = (0.0045 + 0.0060 * smooth(120.0, 380.0, along)) * (0.40 + 0.60 * smooth(0.95, 1.3, patch)) + 0.010 * smooth(262.0, 290.0, m.y) * horn;
         Spot { colour: c, hair, rough: 0.58 }
     }
 
