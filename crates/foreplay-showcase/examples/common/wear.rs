@@ -12,6 +12,7 @@ pub struct Clothes {
     dressed: Dressed,
     set: Vec<Garment>,
     shoes: Option<&'static Footwear>,
+    /// As they stand while they are dressed.
     before: PoseSpec,
 }
 
@@ -49,7 +50,7 @@ impl Clothes {
             let pose = Dressed::towards(first, s * s * (3.0 - 2.0 * s));
             dressed.step(&person.pose(&pose).expect("pose"), 1.0 / 60.0);
         }
-        Self { dressed, set, shoes, before: first.clone() }
+        Self { dressed, set, shoes, before: Dressed::towards(first, 0.0) }
     }
 
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
@@ -111,7 +112,7 @@ impl Clothes {
         let Some(f) = self.shoes else {
             return all;
         };
-        // Made for the feet as they stood at first; they walk along from there.
+        // Made for feet that stand still and point ahead; they walk along from there.
         let first = person.bone_matrices(&self.before).expect("pose");
         let stood: Vec<Vec3> = person.skin(&first).iter().map(|p| Vec3::from(*p)).collect();
         let ankles = ["talus.L", "talus.R"].map(|n| {

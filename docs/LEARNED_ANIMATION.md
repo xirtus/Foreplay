@@ -288,6 +288,25 @@ The first draws quick stills for whoever writes a knack, the second photographs 
 sews clothes from the closet and lets them move all the way through what they do; hair hangs with
 `HairFall`, however the head is held.
 
+### Basketball (`ball.rs`, `hoops.rs`, `foreplay_people::playing`)
+
+`ball::Ball` is a real ball: it bounces as high as the rules ask, spins, rolls, and comes off the
+board and the ring of a `Hoop`. `hoops::Hooper` plays with it, without clips. Say what is wanted
+(`Want::Dribble(hand)`, `Shoot`, `Hold`, `Get`) and step it with the ball; it pushes the ball down so
+that it comes back to where the hand will be, takes it in both hands, rises and shoots on the arc
+that goes in, as well as `skill` allows, and picks up a ball that rolled away. Legs may come from
+`Mover`: the hands and the ball go with the hips as they really move, and the ball keeps clear of
+trunk, thighs, head and forearms.
+
+On real people use `foreplay_people::playing::Player`: their own palms are on the ball and each
+finger bends until it lies on it. `Practice` is somebody alone on a court, for tests and for
+passers-by: spot after spot, a few dribbles, a shot, the rebound.
+
+```
+cargo test --release -p foreplay-people --lib playing -- --nocapture
+cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 4.2 400 500 12
+```
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the
