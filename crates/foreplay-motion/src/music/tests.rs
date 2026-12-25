@@ -1,7 +1,16 @@
 use super::*;
 
-fn all() -> [(Skill, Score); 3] {
-    [(Skill::Piano, tunes::fur_elise().later(1.0)), (Skill::Guitar, tunes::romance().later(1.0)), (Skill::Drums, tunes::groove(8).later(1.0))]
+fn all() -> [(Skill, Score); 6] {
+    let band = tunes::plaza_waltz();
+    [
+        (Skill::Piano, tunes::fur_elise()),
+        (Skill::Guitar, tunes::romance()),
+        (Skill::Drums, tunes::groove(8)),
+        (Skill::Piano, band.piano),
+        (Skill::Guitar, band.guitar),
+        (Skill::Drums, band.drums),
+    ]
+    .map(|(skill, tune)| (skill, tune.later(1.0)))
 }
 
 #[test]
@@ -152,5 +161,19 @@ fn the_band_and_the_dancers_share_a_clock() {
     let on = |t: f32| tune.notes.iter().any(|n| n.key == 38 && (n.at - t).abs() < 0.02);
     for beat in [1.0, 3.0] {
         assert!(on(clock.seconds(0, beat) as f32) && on(clock.seconds(4, beat) as f32), "beat {beat}");
+    }
+}
+
+#[test]
+fn the_waltz_keeps_together() {
+    let band = tunes::plaza_waltz();
+    let long = [&band.piano, &band.guitar, &band.drums].map(Score::seconds);
+    assert!(long.iter().all(|s| (80.0..86.0).contains(s)), "{long:?}");
+    // The bass, the bass drum and whoever dances have the same one.
+    for bar in 0..40 {
+        let one = band.beat.seconds(bar, 0.0) as f32;
+        for (part, low) in [(&band.guitar, 52), (&band.drums, 36)] {
+            assert!(part.notes.iter().any(|n| (n.at - one).abs() < 0.002 && n.key <= low), "bar {bar}");
+        }
     }
 }

@@ -12,8 +12,9 @@
 //! built on a worker thread; distant walkers are posed less often (every
 //! frame within 30 m, every third to 80 m, hidden beyond 110 m).
 
+use super::band;
 use super::court::Baller;
-use super::dancers::{self, Couple};
+use super::dancers::Couple;
 use super::hero::build::Detail;
 use super::hero::Hero;
 use super::people::{Clothed, GamePerson, FAR_HAIR, TOWN};
@@ -182,7 +183,7 @@ impl Crowd {
         let nav = NavGraph::build(lay);
         let places = Places::new(lay);
         let defs = roster();
-        let mut stands = Stands::in_town(&places, world, &streets(lay));
+        let mut stands = Stands::in_town(&places, world, &streets(lay), &crate::town::plaza_furniture(lay));
         let mut walkers = Vec::new();
         for i in 0..CROWD {
             let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None };
@@ -242,6 +243,9 @@ impl Crowd {
     pub fn use_persona_people(&mut self, seed: u64) {
         let n = self.walkers.len();
         self.people = (0..n).map(|_| None).collect();
+        if let Some(b) = &mut self.stands.band {
+            b.hire(!cfg!(test));
+        }
         let (tx, rx) = mpsc::channel();
         let waits = Arc::downgrade(&self.waits);
         std::thread::Builder::new()
@@ -366,6 +370,19 @@ impl Crowd {
                 let l = d.length();
                 if l < 1.4 && l > 1e-3 {
                     push += d / l * (1.4 - l);
+                }
+            }
+            // Not through the band; who wanted to go there goes elsewhere.
+            if let Some(b) = &self.stands.band {
+                let to = Vec2::new(b.at.x, b.at.z);
+                let d = here - to;
+                let l = d.length();
+                if goal.distance(to) < band::WIDE && l < band::WIDE + 1.5 {
+                    w.leg += 1;
+                    continue;
+                }
+                if l < band::WIDE + 0.6 && l > 1e-3 {
+                    push += d / l * (band::WIDE + 0.6 - l);
                 }
             }
             for s in &self.stands.stands {
@@ -699,6 +716,9 @@ impl Crowd {
         self.poll();
         self.frame += 1;
         let mut out = self.stands.draws(eye, &self.taken());
+        if let Some(b) = &mut self.stands.band {
+            out.extend(b.draws(eye, self.stands.clock, t));
+        }
         let mut tex = Vec::new();
         // everybody has a body of their own, so they can take their poses side by side
         let (frame, stands, couple) = (self.frame, &self.stands, self.couple.as_ref().filter(|c| c.dances()));
@@ -863,6 +883,7 @@ impl PersonBody {
 mod tests {
     use super::*;
     use bevy_math::Vec3Swizzles;
+    use crate::play::dancers;
     use crate::play::world::{test_layout, IslandWorld};
 
     #[test]
@@ -932,6 +953,7 @@ mod tests {
         let (plaza, _) = c.places.resolve(Place::Plaza(0.0, 0.35));
         let style = foreplay_motion::dance::Style::Waltz;
         let floor = Vec3::new(plaza.x, world.height(plaza.x, plaza.y), plaza.y);
+        c.stands.band = None;
         c.stands.music = Some(dancers::Music { floor, radius: 3.0, beat: style.beat(), style });
         let dances = |c: &Crowd| c.couple.as_ref().is_some_and(Couple::dances);
         let steps = |c: &mut Crowd, secs: f32, until: &dyn Fn(&Crowd) -> bool| {

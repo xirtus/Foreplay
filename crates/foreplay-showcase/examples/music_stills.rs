@@ -152,6 +152,9 @@ fn main() {
     let num = |i: usize, or: f32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let (skill, tune) = match arg(3, "piano").as_str() {
         "drums" => (Skill::Drums, tunes::groove(8)),
+        "waltz-piano" => (Skill::Piano, tunes::plaza_waltz().piano),
+        "waltz-guitar" => (Skill::Guitar, tunes::plaza_waltz().guitar),
+        "waltz-drums" => (Skill::Drums, tunes::plaza_waltz().drums),
         "guitar" => (Skill::Guitar, tunes::romance()),
         _ => (Skill::Piano, tunes::fur_elise()),
     };

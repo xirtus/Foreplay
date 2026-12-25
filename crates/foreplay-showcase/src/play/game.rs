@@ -43,7 +43,7 @@ const ROOM_FOV: f32 = 86.0;
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
 /// Beside one of the things in town that people use ([`super::stands`]).
-pub const THING_SPAWNS: [&str; 7] = ["bar", "fountain", "smoke", "court", "soccer", "hacky", "hockey"];
+pub const THING_SPAWNS: [&str; 8] = ["bar", "fountain", "smoke", "court", "band", "soccer", "hacky", "hockey"];
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
 /// (before one of its mouths).
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
@@ -881,6 +881,18 @@ impl IslandGame {
             let to = g.field.at - at;
             let yaw = to.x.atan2(to.z);
             self.avatar.place(at.with_y(IslandWorld::new(&self.scene.layout).ground_below(at + Vec3::Y * 0.8)), yaw);
+            self.anim = self.avatar.anim();
+            self.cam_yaw = to_anim_yaw(yaw);
+            return;
+        }
+        if let (Some(band), "band") = (&c.stands.band, name) {
+            // Beside the dance floor, looking over it at the three.
+            let ahead = Quat::from_rotation_y(band.yaw) * Vec3::Z;
+            let aside = Vec3::Y.cross(ahead);
+            let to = band.floor + aside * (band.radius * 0.75) - ahead * (band.radius * 0.25);
+            let look = band.at - to;
+            let yaw = look.x.atan2(look.z);
+            self.avatar.place(to, yaw);
             self.anim = self.avatar.anim();
             self.cam_yaw = to_anim_yaw(yaw);
             return;
