@@ -434,6 +434,12 @@ pub struct Ray {
     work: f32,
 }
 
+impl std::fmt::Debug for Ray {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ray").field("way", &self.way).field("beat", &self.beat).field("work", &self.work).finish_non_exhaustive()
+    }
+}
+
 impl Ray {
     /// A bat ray.
     #[must_use]
