@@ -358,7 +358,7 @@ pub fn mandrill(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
             let ridge = smooth(9.5, 6.0, m.x - 2.0 * smooth(-10.0, -60.0, m.y)) * smooth(4.0, -8.0, m.y) * smooth(-88.0, -78.0, m.y);
             let pad = egg_at(m, vec3(0.0, -75.0, 72.0), vec3(29.0, 18.5, 26.0));
             let red = ridge.max(smooth(1.12, 0.95, pad)) * (1.0 - there * smooth(9.0, 12.0, m.x));
-            skin = skin.lerp(vec3(0.47, 0.022, 0.028) * (1.0 + 0.15 * wild), red);
+            skin = skin.lerp(vec3(0.36, 0.030, 0.032) * (1.0 + 0.22 * wild + 0.18 * noise(q * 0.5)) * smooth(11.5, 8.0, if pad < 1.12 { 0.0 } else { m.x }), red);
         }
         let mut own = face(body, &FACE, q, skin, DARK).0;
         let y = q.y / k;

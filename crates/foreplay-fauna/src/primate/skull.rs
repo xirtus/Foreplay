@@ -214,7 +214,9 @@ impl Head {
         let arch = -2.4 * self.ball;
         let behind = self.forms[0][0].z - 0.62 * self.forms[0][1].z - m.z;
         let place = overlap(overlap(m.z - self.eye.z + 15.0 * k, behind, 8.0 * k), overlap(arch - m.y, 3.0 * k - m.x, 3.0 * k), 6.0 * k);
-        overlap(self.bulk(m) + 7.0 * k, place, 6.0 * k)
+        // No thicker than it is, whatever pads the cheeks carry.
+        let thick = overlap(self.bulk(m) + 7.0 * k, self.skull(p) - 24.0 * k, 8.0 * k);
+        overlap(thick, place, 6.0 * k)
     }
 
     /// The one from the arch to the angle of the jaw.

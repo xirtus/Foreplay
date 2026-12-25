@@ -2096,6 +2096,7 @@ dependencies = [
  "bevy_math",
  "foreplay-eyes",
  "foreplay-motion",
+ "foreplay-people",
  "image",
  "naga",
 ]

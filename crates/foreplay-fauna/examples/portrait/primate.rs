@@ -347,7 +347,7 @@ fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Tuft, rng: &mut Rng) {
     let hang = down * (long / 130.0).min(0.9) * 0.75 - n * 0.16;
     let bow = flow(lock.1 * 0.2 + 9.0) * 0.12 + own * 0.12;
     let at = |t: f32| root + (start * t + hang * t * t + bow * (t * 3.0).sin() * t * 0.4) * long + to * 0.55 * t;
-    let half = (0.075 + 0.05 * rng.next()) * (0.55 + 0.012 * long.min(70.0)) * thick();
+    let half = (0.075 + 0.05 * rng.next()) * (0.55 + 0.012 * long.min(70.0)) * thick() * if long < 5.0 { 0.45 } else { 1.0 };
     let pale = rng.next() < coat.silver;
     let shade = (0.75 + 0.5 * rng.next()) * (0.85 + 0.3 * lock.2);
     let colour = if pale { coat.pale * (0.45 + 0.75 * rng.next()) } else { coat.colour };

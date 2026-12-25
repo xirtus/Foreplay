@@ -64,7 +64,8 @@ pub fn draw(out: &str, body: &Body, kind: &Kind, who: AnimalEye, what: &str, (w,
             Tissue::Muscle | Tissue::Fascia => muscles,
             _ => organs,
         };
-        if !shown || scan.in_head(&fit, i) || (bony && toes) {
+        // The sheet in the skin of the neck comes away with the skin.
+        if !shown || n.contains("platysma") || scan.in_head(&fit, i) || (bony && toes) {
             continue;
         }
         let at = &fit.positions[i];

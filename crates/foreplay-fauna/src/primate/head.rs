@@ -480,8 +480,8 @@ pub const MANDRILL: Head = Head {
     open: [4.6, 4.4],
     corners: [vec2(12.0, -2.5), vec2(30.0, 0.3)],
     brow: [vec3(0.0, 13.0, -5.0), vec3(22.0, 15.0, -3.0), vec3(40.0, 10.0, -11.0)],
-    brow_thick: [5.8, 5.6, 5.4],
-    brow_soft: 7.0,
+    brow_thick: [4.8, 4.9, 4.4],
+    brow_soft: 10.0,
     bridge: [vec3(0.0, 0.0, -9.0), vec3(0.0, -58.0, 66.0)],
     bridge_thick: [8.0, 10.0],
     nose: [

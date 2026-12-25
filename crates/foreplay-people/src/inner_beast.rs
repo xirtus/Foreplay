@@ -70,8 +70,22 @@ impl BodyScan {
         let own = |s: &str| Some(*self.joints.get(&format!("{s}_epicondyle_in"))? - *self.joints.get(&format!("{s}_epicondyle_out"))?);
         let from = segments(&self.joints, [own("l")?, own("r")?])?;
         let to = segments(&beast.joints, beast.elbows)?;
-        let Heard { names, seg_of, trees, weights, guide } = self.listen()?;
+        let Heard { names, seg_of, trees, mut weights, guide } = self.listen()?;
         let girdle = names.len() - 4;
+        // What lies on the chest does not swing with the arm: an arm that points
+        // forward would carry the muscle of the breast across the body.
+        for (part, held) in self.parts.iter().zip(&mut weights) {
+            for (&p, w) in part.positions.iter().zip(held.iter_mut()).filter(|_| !matches!(part.tissue, Tissue::Guide)) {
+                for x in w.iter_mut().filter(|x| x.1 > 0.0) {
+                    let n = &names[x.0 as usize];
+                    let s = &from[x.0 as usize];
+                    let t = ((p - s.a).dot(s.b - s.a) / s.a.distance_squared(s.b)).clamp(0.0, 1.0);
+                    if n.ends_with("_arm") && p.x.abs() < s.a.x.abs() && p.distance(s.a.lerp(s.b, t)) > 0.055 {
+                        x.0 = (girdle..names.len()).find(|&g| names[g][..1] == n[..1]).unwrap_or(0) as u8;
+                    }
+                }
+            }
+        }
         let twist = |s: usize| !names[s].ends_with("ulna");
         let skin_of: Vec<usize> = weights[guide].iter().map(|w| w[0].0 as usize).map(|s| if s >= girdle { 0 } else { s }).collect();
         let ids: Vec<usize> = (0..names.len()).collect();
