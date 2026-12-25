@@ -839,7 +839,8 @@ impl Plan {
             skin: self.skin.lid(),
             haw: None,
         };
-        match (self.sight, self.name) {
+        let sight = self.skin.dog.map_or(self.sight, |d| d.iris);
+        match (sight, self.name) {
             // A heavy upper lid, against the sand.
             (_, "dromedary") => Slit {
                 up: 0.42,
@@ -912,6 +913,24 @@ impl Plan {
                 thick: 0.12,
                 sharp: 0.40,
                 fold: 0.26,
+                ..round
+            },
+            // Of the dogs with standing ears, nearer to a wolf's: almonds that
+            // slant, with a black rim.
+            (AnimalEye::DogBlue | AnimalEye::DogBrown, _) => Slit {
+                up: if sight == AnimalEye::DogBlue { 0.52 } else { 0.58 },
+                low: 0.66,
+                ends: [1.30, 1.17],
+                level: if sight == AnimalEye::DogBlue { 0.56 } else { 0.86 },
+                dark: [0.52, 0.74, 0.62],
+                dive: 0.36,
+                reach: 0.62,
+                sink: 0.72,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.12,
+                sharp: 0.42,
+                fold: 0.18,
                 ..round
             },
             // Rounder and softer than a wolf's: more of the iris shows, the
