@@ -253,20 +253,14 @@ fn cortez_angel(s: &Spot) -> Coat {
         ],
         p,
     ) + rag;
-    // Each scale bears an upright line on its hem, broken here and there; so
-    // the flank is laced from back to belly.
-    let wander = 0.20 * noise(s.p * 48.0) + 0.26 * (s.own - 0.5);
-    let thick = 0.05 * noise(s.p * 21.0 + 3.0) + 0.04 * (s.own * 7.0).sin();
+    // Fine upright lines wander over the flank from back to belly.
     let aft = smooth(0.18, 0.40, bar + 0.35 * (p.y - 0.10).abs())
         * smooth(0.02, 0.12, (p.y + 0.02).abs());
-    let thick = thick - 0.075 * aft;
-    let line = smooth(0.27 + wander - thick, 0.40 + wander - thick, s.on.x)
-        * smooth(0.86 + wander + thick, 0.70 + wander + thick, s.on.x)
-        * smooth(
-            0.53,
-            0.37,
-            s.on.y.abs() + 0.22 * ((s.own * 13.0).fract() - 0.5),
-        );
+    // They follow the bar and spread behind it, joining here and there.
+    let line = worms(
+        bar * 82.0 + 0.3 * (s.own - 0.5),
+        vec2(p.x * 62.0, p.y * 24.0),
+    );
     let mid = smooth(0.09, 0.19, bar) * smooth(0.46, 0.26, bar);
     let cream = vec3(0.34, 0.335, 0.215);
     let sea = vec3(0.155, 0.330, 0.245);
@@ -279,11 +273,13 @@ fn cortez_angel(s: &Spot) -> Coat {
     );
     // The yellow bar, of broken strokes, and thin gold in the dark before it.
     let gold = vec3(0.70, 0.490, 0.022);
-    let stroke =
-        smooth(0.12, 0.24, s.on.x) * smooth(0.98, 0.86, s.on.x) * smooth(0.52, 0.42, s.on.y.abs());
+    // Whole in its middle, with dark islands towards its ragged edges.
+    let from = (bar + 0.004).abs();
+    let isle = worms(p.y * 70.0 + 30.0 * bar, vec2(p.x * 55.0, p.y * 50.0));
+    let stroke = isle.max(smooth(0.034, 0.018, from + 1.4 * rag));
     c = c.over(
         hue(gold * (0.85 + 0.4 * s.own)),
-        0.95 * smooth(0.040, 0.026, (bar + 0.004).abs() + 0.012 * (s.own - 0.5)) * stroke,
+        0.95 * smooth(0.050, 0.038, from + 1.4 * rag) * stroke,
     );
     let fore = smooth(-0.035, -0.060, bar);
     c = c.over(hue(night.lerp(vec3(0.42, 0.29, 0.030), 0.55 * line)), fore);

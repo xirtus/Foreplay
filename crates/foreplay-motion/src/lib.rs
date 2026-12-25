@@ -58,6 +58,8 @@
 //! * [`using`]: a thing says how it is used, any body does it; [`knacks`] has a
 //!   few.
 //! * [`hoops`]: basketball with a real [`ball`].
+//! * [`soccer`], [`footbag`] (hacky sack) and [`hockey`] on [`ice`]: footsteps
+//!   and blades planned so that a foot or a stick meets the ball on its way.
 //! * [`comfort`]: which poses are easy and which hurt, per joint, as data for
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
 //! * [`instinct`]: a small network that fills in the body between hands, feet
@@ -101,11 +103,14 @@ pub mod duo;
 pub mod face_dynamics;
 pub mod face_instinct;
 pub mod face_jepa;
+pub mod footbag;
 pub mod grow;
+pub mod hockey;
 pub mod hoops;
 pub mod ik;
 pub mod inertia;
 pub mod instinct;
+pub mod ice;
 pub mod joints;
 pub mod knacks;
 mod limbs;
@@ -123,7 +128,9 @@ pub mod rig_instinct;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;
+pub mod soccer;
 pub mod speech;
+mod strides;
 pub mod surf;
 pub mod swim;
 pub mod using;
