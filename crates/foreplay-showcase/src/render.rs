@@ -1242,7 +1242,7 @@ impl Renderer {
         let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
         let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_object_solid = mk_with(&[("CUTOUT", 0.0)], "object solid", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
-        // `FP_CUTOUT_Z=1`: leaves and grass first draw their depth, then only what is seen is shaded
+        // leaves and grass first draw their depth, then only what is seen is shaded
         let seen_only = wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Equal), ..depth_rev(false) };
         let p_cutout_z = {
             let buffers = [Some(vlayout()), Some(ilayout())];
@@ -2712,8 +2712,9 @@ impl Renderer {
         // where they still show. `FP_SHADE_HIDDEN=1` keeps the old way, to compare: ground and
         // sky first, and every shader with its `discard`.
         let shade_hidden = std::env::var("FP_SHADE_HIDDEN").is_ok_and(|v| v != "0");
-        // leaves and grass: depth first, then shade only what is seen of them
-        let cutout_z = std::env::var("FP_CUTOUT_Z").is_ok_and(|v| v != "0");
+        // leaves and grass: depth first, then shade only what is seen of them (RTX 3070: 19 ms -> 2 ms);
+        // `FP_CUTOUT_Z=0` shades every layer, to compare
+        let cutout_z = std::env::var("FP_CUTOUT_Z").map_or(true, |v| v != "0");
         let terrain = |rp: &mut wgpu::RenderPass| {
             rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
