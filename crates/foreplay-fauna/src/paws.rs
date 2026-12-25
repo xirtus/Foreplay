@@ -132,6 +132,28 @@ pub(crate) struct Sheet {
     pub size: f32,
 }
 
+impl Sheet {
+    /// The same animal with a trunk `k` as long, on legs as long as before.
+    /// Neck and head come back with the breast; the skull has its new place.
+    pub(crate) fn shorter(mut self, k: f32) -> Self {
+        const BREAST: f32 = 0.345;
+        let back = |z: f32| k * z.min(BREAST) + (z - BREAST).max(0.0);
+        let points = self.spine.iter_mut().chain([&mut self.rump]);
+        let points = points.chain(&mut self.tail).chain(&mut self.fore).chain(&mut self.hind);
+        for p in points {
+            p[2] = back(p[2]);
+        }
+        let trunk = self.flesh.iter().map(|&(on, mut a, mut b, ra, rb, wide, soft)| {
+            a[2] = back(a[2]);
+            b[2] = back(b[2]);
+            (on, a, b, ra, rb, wide, soft)
+        });
+        self.head = trunk.chain(self.head).collect();
+        self.flesh = &[];
+        self
+    }
+}
+
 impl Plan {
     pub(crate) fn pawed(seed: u64, s: Sheet) -> Self {
         let v = Vec3::from_array;

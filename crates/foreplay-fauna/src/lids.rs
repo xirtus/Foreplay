@@ -456,7 +456,7 @@ impl Plan {
         let [nose, up, gaze] = self.eye_axes(side);
         let round = |a: f32| nose * a.cos() + up * a.sin();
         let mut slit = self.slit();
-        let male = self.name == "male grey wolf";
+        let male = self.drawn_lids();
         slit.dive += (0.46 - slit.dive).max(0.0) * (1.0 - fine);
         slit.reach += (REACH - slit.reach) * (1.0 - fine);
         let reach = |a: f32| slit.reach * (1.0 + (slit.nose - 1.0) * smooth(-0.3, 0.8, a.cos()));
@@ -505,9 +505,11 @@ impl Plan {
                 // A broad dark corner at the nose, and a dark rim that is
                 // broadest under the eye and goes over into the fur.
                 let ring = vec2(q.x / 1.30, (q.y + 0.20) / 1.18).length();
-                return point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56)
-                    .max(point(vec2(-0.85, 0.05), vec2(-1.95, -0.12), 0.36))
-                    .max(smooth(1.13, 0.86, ring));
+                // The others have a finer line round the eye.
+                let k = if self.name == "male grey wolf" { 1.0 } else { 0.55 };
+                return point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
+                    .max(point(vec2(-0.85, 0.05), vec2(-1.95, -0.12), 0.36 * k))
+                    .max(smooth(1.13, 0.86, ring / (0.60 + 0.40 * k)));
             }
             point(vec2(0.85, -0.12), vec2(2.35, -0.82), 0.46).max(point(
                 vec2(-0.85, 0.08),
@@ -518,7 +520,7 @@ impl Plan {
         // Over his eye a brown fold runs from the inner corner to the outer
         // one, with tan between it and the lid.
         let brow = |p: Vec3, colour: Vec3| {
-            if !male {
+            if self.name != "male grey wolf" {
                 return colour;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
@@ -599,10 +601,11 @@ impl Plan {
             head(at + d * r, d)
         });
         body.eyes.push(Eyeball {
-            who: if male {
-                AnimalEye::WolfMale
-            } else {
-                self.sight
+            who: match self.name {
+                "male grey wolf" => AnimalEye::WolfMale,
+                "coyote" => AnimalEye::Coyote,
+                "red fox" => AnimalEye::Fox,
+                _ => self.sight,
             },
             bone: bone::HEAD,
             at,
@@ -861,6 +864,40 @@ impl Plan {
             // fills it from lid to lid, the upper one cutting off its top;
             // black all round, and a long black corner towards the nose.
             // His lids cut off more of the iris, and lie closer to the level.
+            // Rounder and more open than a wolf's, and more level.
+            (_, "coyote") => Slit {
+                up: 0.60,
+                low: 0.76,
+                ends: [1.26, 1.13],
+                level: 0.52,
+                dark: [0.30, 0.38, 0.32],
+                dive: 0.36,
+                reach: 0.64,
+                sink: 0.70,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.12,
+                sharp: 0.42,
+                fold: 0.04,
+                ..round
+            },
+            // Long and slanting.
+            (_, "red fox") => Slit {
+                up: 0.54,
+                low: 0.68,
+                ends: [1.34, 1.16],
+                level: 0.62,
+                dark: [0.26, 0.34, 0.28],
+                dive: 0.36,
+                reach: 0.64,
+                sink: 0.70,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.12,
+                sharp: 0.42,
+                fold: 0.04,
+                ..round
+            },
             (_, "male grey wolf") => Slit {
                 up: 0.505,
                 low: 0.68,

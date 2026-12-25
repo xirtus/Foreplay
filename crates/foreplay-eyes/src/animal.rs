@@ -190,6 +190,10 @@ pub enum AnimalEye {
     Elk,
     /// Grey-brown and mild in naked red skin.
     Vulture,
+    /// Yellow to amber, round.
+    Coyote,
+    /// Gold to orange, the pupil an upright slit in the light.
+    Fox,
 }
 
 impl AnimalEye {
@@ -281,6 +285,8 @@ impl AnimalEye {
             Self::Eagle => 13.5,
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
+            Self::Coyote => 9.8,
+            Self::Fox => 8.4,
         }
     }
 
@@ -803,6 +809,28 @@ impl AnimalEye {
             Self::Eagle => Look {
                 white: DARK,
                 ..look(0.585, 0.44, round, [0.255, 0.115, 0.026], [0.200, 0.085, 0.020], RUFF)
+            },
+            Self::Coyote => {
+                let mut its = Self::Wolf.look();
+                if let Hue::Cells(c) = &mut its.hue {
+                    c.inner = Vec3::new(0.145, 0.080, 0.029);
+                    c.outer = Vec3::new(0.105, 0.056, 0.021);
+                    c.low = Some(Vec3::new(0.140, 0.068, 0.021));
+                }
+                its.open = 0.26;
+                its
+            }
+            Self::Fox => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.44,
+                ..look(
+                    0.72,
+                    0.30,
+                    [0.42, 1.30],
+                    [0.215, 0.130, 0.040],
+                    [0.190, 0.092, 0.024],
+                    RUFF,
+                )
             },
             Self::Vulture => Look {
                 white: DARK,

@@ -15,6 +15,8 @@ pub enum Wild {
     Wolf {
         male: bool,
     },
+    Coyote,
+    Fox,
     Lynx,
     Camel,
     /// Any cat but the lynx.
@@ -63,7 +65,7 @@ fn grey_brown(pale: Vec3, dark: Vec3) -> Vec3 {
 /// The eye of a wolf, for its mask.
 const EYE: Vec3 = vec3(0.0448, 0.8190, 0.6400);
 
-const BARE: Vec3 = vec3(0.020, 0.017, 0.016);
+pub(crate) const BARE: Vec3 = vec3(0.020, 0.017, 0.016);
 
 impl Skin {
     pub(crate) fn wild(seed: u64, who: Wild) -> Self {
@@ -97,6 +99,8 @@ impl Skin {
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
             Wild::Wolf { male } => self.wolf_at(&place, bones, male),
+            Wild::Coyote => self.coyote_at(&place, bones),
+            Wild::Fox => self.fox_at(&place, bones),
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
             Wild::Cat(cat) => self.cat_at(cat, &place, bones),
@@ -493,23 +497,32 @@ impl Skin {
         }
     }
 
-    fn wolf_at(&self, p: &Place, bones: &[Bone], male: bool) -> Spot {
-        // Bare down to the lip, with a coarse skin: round at the top, narrower
-        // below, and drawn into the cleft.
-        let m = crate::wolf::SKULL.mm(p.q);
+    /// How far inside the bare nose of a dog a place of its skull is: down to
+    /// the lip, round at the top, narrower below, and drawn into the cleft.
+    pub(crate) fn dog_nose(p: &Place, m: Vec3, wide: f32) -> f32 {
         let x = m.x.abs() + p.w * 0.5;
         let half = 8.5 + 12.5 * smooth(11.0, 23.0, m.y);
-        let half = half.max(2.6 * smooth(2.0, 4.0, m.y)) * if male { 1.05 } else { 1.0 };
+        let half = half.max(2.6 * smooth(2.0, 4.0, m.y)) * wide;
         let top = m.z + 20.0 - 6.0 * (x / 20.0).powi(2);
-        let bare = (half - x)
+        (half - x)
             .min(top)
-            .min(m.y - 13.0 + 12.0 * smooth(3.0, 1.0, x));
+            .min(m.y - 13.0 + 12.0 * smooth(3.0, 1.0, x))
+    }
+
+    /// Its coarse black skin.
+    pub(crate) fn leather(p: &Place) -> Spot {
+        Spot {
+            colour: BARE * 0.45 * (1.0 + 1.5 * p.mottle),
+            hair: 0.0,
+            rough: 0.27,
+        }
+    }
+
+    fn wolf_at(&self, p: &Place, bones: &[Bone], male: bool) -> Spot {
+        let m = crate::wolf::SKULL.mm(p.q);
+        let bare = Self::dog_nose(p, m, if male { 1.05 } else { 1.0 });
         if p.on == bone::HEAD && bare > 0.0 {
-            return Spot {
-                colour: BARE * 0.45 * (1.0 + 1.5 * p.mottle),
-                hair: 0.0,
-                rough: 0.27,
-            };
+            return Self::leather(p);
         }
         // From pale to black by the wolf; most are grey over cream.
         let dark = smooth(0.80, 0.95, self.tint);
@@ -662,7 +675,7 @@ impl Skin {
 
     /// How far a place on the skull is from the bare edge of the lips, and how
     /// broad that edge is there: a line in front, a loose fold at the corner.
-    fn wolf_lip(m: Vec3) -> (f32, f32) {
+    pub(crate) fn wolf_lip(m: Vec3) -> (f32, f32) {
         let back = smooth(-50.0, -90.0, m.z);
         let past = (-97.0 - m.z).max(0.0) + (m.z + 12.0).max(0.0);
         (
@@ -684,7 +697,7 @@ impl Skin {
 
     /// How high the upper lip's edge runs, by the place along the muzzle: down
     /// from the cleft, then nearly straight back, and drooping at the corner.
-    fn lip_line(z: f32) -> f32 {
+    pub(crate) fn lip_line(z: f32) -> f32 {
         let back = ((-20.0 - z) / 70.0).clamp(0.0, 1.1);
         -8.0 - 7.0 * back - 4.0 * (back.min(1.0) * std::f32::consts::PI).sin()
     }
@@ -1054,7 +1067,7 @@ impl Skin {
             Wild::Cat(cat) => return self.cat_ear(cat, across, up, inside),
             _ => {}
         }
-        let rim = if matches!(who, Wild::Wolf { .. }) && inside {
+        let rim = if matches!(who, Wild::Wolf { .. } | Wild::Coyote | Wild::Fox) && inside {
             smooth(0.90, 1.0, across.abs()).max(smooth(0.90, 1.0, up))
         } else {
             smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up))
@@ -1093,6 +1106,35 @@ impl Skin {
                     (vec3(0.135, 0.102, 0.074), 0.012)
                 };
                 (c, vec3(0.070, 0.050, 0.038), hair)
+            }
+            Wild::Coyote | Wild::Fox => {
+                // Long pale hair over the opening. Behind, a coyote's are rust
+                // and a fox's black.
+                let fox = who == Wild::Fox;
+                let (c, hair) = if inside {
+                    // The bare hollow lies towards the outer edge.
+                    let deep = smooth(0.42, 0.10, (across + 0.12).abs())
+                        * smooth(0.80, 0.45, up)
+                        * if fox { 0.80 } else { 0.12 };
+                    let c = if fox {
+                        vec3(0.62, 0.49, 0.32)
+                    } else {
+                        vec3(0.62, 0.57, 0.50)
+                    };
+                    let c = c.lerp(vec3(0.070, 0.052, 0.045), deep);
+                    (c, (0.030 - 0.014 * up) * (1.0 - 0.45 * deep))
+                } else if fox {
+                    let c = vec3(0.30, 0.125, 0.042);
+                    (c.lerp(vec3(0.020, 0.016, 0.015), smooth(0.22, 0.46, up)), 0.011)
+                } else {
+                    (vec3(0.270, 0.140, 0.062), 0.012)
+                };
+                let edge = if fox {
+                    vec3(0.030, 0.022, 0.019)
+                } else {
+                    vec3(0.190, 0.098, 0.046)
+                };
+                (c, edge, hair)
             }
             // Their ears are part of the skin.
             Wild::Hippo | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
@@ -1138,7 +1180,7 @@ impl Skin {
     }
 
     pub(crate) fn whisker(&self) -> Vec3 {
-        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Squirrel)) {
+        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::Squirrel)) {
             Vec3::splat(0.018)
         } else if matches!(self.wild, Some(Wild::Bear)) {
             Vec3::splat(0.03)

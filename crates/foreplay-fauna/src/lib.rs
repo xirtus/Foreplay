@@ -134,6 +134,9 @@ pub mod primate;
 mod zebra;
 pub mod wing;
 mod wolf;
+mod coyote;
+mod dog_coat;
+mod fox;
 
 pub use cat_coat::Cat;
 pub use coat::Skin;

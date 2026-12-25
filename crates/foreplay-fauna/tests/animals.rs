@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 27] {
+fn all(seed: u64) -> [Plan; 29] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -15,6 +15,8 @@ fn all(seed: u64) -> [Plan; 27] {
         Plan::squirrel(seed),
         Plan::wolf(seed),
         Plan::wolf_male(seed),
+        Plan::coyote(seed),
+        Plan::fox(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
         Plan::cow(seed),
@@ -422,7 +424,9 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (8.5, 30.0),
         (6.0, 38.0),
         (8.0, 30.0),
-        // The male as the female.
+        // The male as the female, and its small cousins as the wolf.
+        (8.0, 30.0),
+        (8.0, 30.0),
         (8.0, 30.0),
         (5.0, 25.0),
         // The camel is not compared; then cow, pig, boar and the buffaloes.
@@ -584,12 +588,7 @@ fn fur_grows_on_the_skin_and_goes_with_it() {
 #[test]
 fn the_body_leads_its_way() {
     // These have no way of their own yet.
-    let led = |p: &Plan| {
-        !matches!(
-            p.name,
-            "snowshoe hare" | "red squirrel" | "Nile crocodile" | "American alligator"
-        )
-    };
+    let led = |p: &Plan| !matches!(p.name, "Nile crocodile" | "American alligator");
     for plan in all(4).into_iter().filter(led) {
         let k = pace(&plan);
         let dt = 0.004 * k;

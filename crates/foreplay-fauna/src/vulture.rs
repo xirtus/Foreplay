@@ -7,12 +7,13 @@ use crate::beak::{Bill, Lid, clouds, pebbles, seam, sheets, slit, stubs};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
-    COVERT, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
+    COVERT, Face, Hair, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH,
+    Tail,
 };
 use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner};
-use bevy_math::{Vec3, vec2, vec3};
+use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_motion::animal::air;
 
 const BLACK: Vec3 = Vec3::new(0.014, 0.013, 0.014);
@@ -102,69 +103,162 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
         vec3(0.50, 0.40, 0.28),
         0.35 * smooth(0.25, 0.8, clouds(vec2(q.z, q.y) * 0.35)),
     );
-    let c = if upper { c } else { c * vec3(0.90, 0.84, 0.78) };
+    let c = if upper { c } else { c * vec3(1.0, 0.90, 0.80) };
+    // Dark flesh lines it inside the nostrils.
+    let inside = slit(worn(q), HOLE[0], HOLE[1], [3.0, 4.2]);
+    let c = c.lerp(vec3(0.120, 0.014, 0.018), inside);
     c * (1.0 - 0.45 * smooth(0.10, 0.0, h))
 }
 
 fn cut(q: Vec3, h: f32, _upper: bool) -> f32 {
-    0.20 * smooth(0.10, 0.0, h) + 0.05 * sheets(q)
+    0.20 * smooth(0.10, 0.0, h) + 0.010 * sheets(q)
 }
 
-/// Naked skin: smooth and red over the bill, in folds round the back of the
-/// head, with stubble on the crown and white warts before the eye.
+/// No nostril has an even rim.
+fn worn(q: Vec3) -> Vec3 {
+    let off = vec2(q.z, q.y) * 0.24;
+    q + vec3(0.0, 0.5 * clouds(off), 0.5 * clouds(off + 5.0))
+}
+
+/// One sees the sky through its nostrils: more than 0 where.
+fn through(q: Vec3) -> f32 {
+    slit(worn(q), HOLE[0], HOLE[1], [1.4, 2.9]) - 0.6
+}
+
+/// The crown and the warts carry black bristles, sparse and short.
+fn hair(q: Vec3) -> Hair {
+    let side = vec2(q.z, q.y);
+    let patch = clouds(side * 0.22);
+    let crown = smooth(22.0, 31.0, q.y + 4.0 * patch) * smooth(0.0, -16.0, q.z);
+    let mark = mark(side);
+    let lores = smooth(1.45, 1.0, mark);
+    let cheek = smooth(12.0, 7.0, q.y) * smooth(-22.0, -34.0, q.z) * 0.10;
+    let back = smooth(-52.0, -66.0, q.z);
+    Hair {
+        many: 1.5 * crown * (1.0 - 0.6 * back) + 1.1 * lores * smooth(0.7, 1.0, mark) + cheek,
+        long: 1.5 + 2.4 * crown * smooth(30.0, 38.0, q.y) + 0.4 * lores,
+        way: vec2(-1.0, 0.25 + 0.5 * patch),
+        stand: 0.45,
+        colour: vec3(0.012, 0.010, 0.010),
+    }
+}
+
+/// How far from the middle of the patch of warts before the eye: 1 at its rim.
+fn mark(side: Vec2) -> f32 {
+    let at = (side - vec2(-23.0, 16.5)) / vec2(5.8, 8.2);
+    at.length() + 0.24 * clouds(side * 0.42)
+}
+
+/// A fold of skin by its place across, one apart: round on top with a narrow
+/// crease between two.
+fn fold(x: f32) -> f32 {
+    let t = (x.rem_euclid(1.0) - 0.5).abs() * 2.0;
+    1.0 - t.powf(3.2)
+}
+
+/// Naked skin: smooth, thin and red over the bill, in uneven folds round the
+/// back of the head, with stubble on the crown and white warts before the eye.
 fn skin(q: Vec3) -> (Vec3, f32) {
     let side = vec2(q.z, q.y);
     let eye = side - vec2(EYE[0], EYE[1]);
     let far = eye.length();
-    let grain = pebbles(vec2(q.z + 0.4 * q.x, q.y), 0.85);
-    let cloud = clouds(side * 0.16);
-    let mut c = vec3(0.40, 0.034, 0.034) * (1.0 + 0.22 * cloud);
-    // Rose over the nose.
-    c = c.lerp(vec3(0.46, 0.070, 0.075), 0.7 * smooth(-22.0, -4.0, q.z));
-    // Folds lie in rings round the eye, over the crown and behind the ear.
-    let behind = smooth(6.0, -8.0, eye.x + 0.35 * eye.y.min(0.0)) * smooth(9.0, 14.0, far);
-    let wave = far + 0.9 * clouds(side * 0.13 + 7.0) + 0.5 * spots(side * 0.25);
-    let ring = 0.5 + 0.5 * (wave * 2.35).cos();
-    let nape = smooth(13.0, 27.0, -eye.x + 0.25 * eye.y);
-    c = c.lerp(vec3(0.170, 0.062, 0.085), 0.85 * nape);
-    c *= 1.0 - 0.66 * behind * (1.0 - ring).powi(2);
-    c = c.lerp(vec3(0.46, 0.30, 0.33), 0.30 * nape * ring.powi(3));
-    let mut high = 0.85 * behind * (ring - 0.5) + 0.10 * grain;
-    // Black stubble on the crown and round the warts.
-    let crown = smooth(21.0, 30.0, q.y + 3.5 * cloud) * smooth(-6.0, -20.0, q.z);
-    let mark = (side - vec2(-22.5, 18.5)) / vec2(7.0, 8.0);
-    let mark = mark.length() + 0.22 * clouds(side * 0.5);
-    let stubble = (0.92 * crown).max(0.9 * smooth(1.35, 0.95, mark));
-    let below = smooth(12.0, 8.5, far) * smooth(-3.0, -7.0, eye.y);
-    let stubble = stubble.max(0.45 * below);
-    c = c.lerp(
-        vec3(0.030, 0.020, 0.018),
-        stubble * (0.80 + 0.20 * stubs(side, 0.8)),
+    let cloud = clouds(side * 0.13);
+    let small = clouds(side * 0.55 + 4.0);
+    let fine = spots(side * 2.3) + 0.6 * spots(side * 5.1 + 3.0);
+    let mut c = vec3(0.385, 0.040, 0.045)
+        .lerp(vec3(0.46, 0.105, 0.110), smooth(0.0, 0.8, cloud))
+        .lerp(vec3(0.27, 0.022, 0.030), 0.75 * smooth(0.0, 0.8, small));
+    // Rose and shining over the nose.
+    let nose = smooth(-20.0, -6.0, q.z);
+    c = c.lerp(vec3(0.47, 0.075, 0.085) * (1.0 + 0.12 * cloud), 0.75 * nose);
+    // Folds lie round the back of the head and over the crown. They run into
+    // one another, fade and come again, and no two are as wide.
+    let behind = smooth(
+        4.0,
+        -9.0,
+        eye.x + 0.45 * eye.y.min(0.0) - 0.15 * eye.y.max(0.0),
     );
-    let wart = smooth(0.92, 0.60, mark + 0.25 * spots(side * 0.9));
-    let bead = pebbles(side, 1.5);
-    c = c.lerp(vec3(0.68, 0.66, 0.52) * (0.35 + 0.65 * bead), wart);
-    high += 0.55 * wart * bead;
-    // Bright round the eye, and a white fold under it.
+    let behind = behind * smooth(8.5, 15.0, far);
+    let angle = eye.y.atan2(-eye.x);
+    let wave = far
+        + 3.2 * clouds(side * 0.055 + 7.0)
+        + 0.9 * clouds(vec2(angle * 1.7, far * 0.10))
+        + 0.28 * clouds(side * 0.40);
+    let nape = smooth(11.0, 25.0, -eye.x + 0.25 * eye.y + 3.0 * cloud);
+    let broad = fold(wave / (2.25 - 0.5 * nape));
+    let deep = smooth(-0.5, 0.6, clouds(vec2(angle * 2.1 + 3.0, far * 0.24)));
+    let thin = fold((wave + 0.35 * small) / 0.92 + 0.3);
+    let beads = spots(vec2(angle * far * 0.9, wave * 0.6));
+    // Mauve and grey towards the nape.
+    let grey = vec3(0.135, 0.062, 0.098).lerp(vec3(0.055, 0.040, 0.066), smooth(-0.3, 0.6, cloud));
+    c = c.lerp(grey, 0.88 * nape);
     c = c.lerp(
-        vec3(0.60, 0.050, 0.030),
-        0.75 * smooth(11.0, 6.5, far) * (1.0 - wart),
+        vec3(0.38, 0.25, 0.32),
+        0.34 * nape * broad * smooth(-0.2, 0.6, beads),
     );
-    let fold = seam(far - 7.9, 0.75) * smooth(-0.15, -0.5, eye.y / far.max(0.1));
-    c = c.lerp(vec3(0.62, 0.58, 0.58), 0.85 * fold);
-    high += 0.45 * fold;
+    let crease = behind * (1.0 - broad).powf(1.3) * (0.35 + 0.65 * deep);
+    c *= 1.0 - 0.90 * crease;
+    c *= 1.0 - 0.22 * behind * (1.0 - thin);
+    let mut high = behind * (1.20 * (broad - 0.6) * (0.35 + 0.65 * deep) + 0.10 * thin)
+        + 0.14 * behind * broad * beads;
+    // Elsewhere it is crossed by fine wrinkles.
+    let turn = 1.4 * clouds(side * 0.10 + 2.0);
+    let line = vec2(turn.cos(), turn.sin());
+    let along = vec2(line.dot(side), line.perp_dot(side));
+    let web = spots(vec2(along.x * 0.55, along.y * 1.9)).abs();
+    let web = smooth(0.30, 0.0, web) * (1.0 - behind) * (1.0 - 0.75 * nose);
+    c *= 1.0 - 0.20 * web;
+    high += 0.025 * fine * (1.0 - 0.6 * nose) - 0.09 * web;
+    // Scurf and black stubble on the crown, and dark skin round the warts.
+    let crown = smooth(21.0, 31.0, q.y + 5.0 * small + 2.0 * cloud) * smooth(-4.0, -18.0, q.z);
+    let mark = mark(side);
+    let below = smooth(13.0, 9.5, far) * smooth(-2.0, -8.0, eye.y) * smooth(-0.4, 0.4, small);
+    c = c.lerp(vec3(0.095, 0.045, 0.058), 0.70 * crown);
+    let stubble = (0.60 * crown)
+        .max(0.94 * smooth(1.75, 1.05, mark))
+        .max(0.55 * below);
+    c = c.lerp(
+        vec3(0.040, 0.026, 0.025),
+        stubble * (0.75 + 0.25 * stubs(side, 0.7)),
+    );
+    // The warts: a heap of grains of every size.
+    let wart = smooth(1.02, 0.72, mark + 0.20 * spots(side * 0.8));
+    let big = pebbles(side + 0.3 * small, 1.75);
+    let tiny = pebbles(side, 0.8);
+    let bead = big + (tiny - big) * smooth(-0.1, 0.3, cloud + small);
+    let bead = bead * (0.65 + 0.35 * smooth(-0.6, 0.2, clouds(side * 0.7)));
+    let pale = vec3(0.60, 0.56, 0.42).lerp(vec3(0.50, 0.48, 0.30), smooth(-0.3, 0.5, small));
+    c = c.lerp(pale * (0.16 + 0.84 * bead.powf(0.7)), wart);
+    high += wart * (0.35 + 0.75 * bead * (0.7 + 0.5 * small));
+    // Bright round the eye, where the lids fold in rings.
+    let round = smooth(13.0, 7.0, far) * (1.0 - wart) * (1.0 - 0.6 * below);
+    c = c.lerp(vec3(0.50, 0.050, 0.038), 0.75 * round);
+    let up = eye.y / far.max(0.1);
+    let bent = far + 0.5 * clouds(side * 0.35) + 0.5 * up;
+    let lids = (seam(bent - 7.3, 0.45).max(0.8 * seam(bent - 8.9, 0.5)) * smooth(-0.5, 0.1, up))
+        .max(0.6 * seam(bent - 9.4, 0.5));
+    c *= 1.0 - 0.50 * lids * (1.0 - wart);
+    high -= 0.36 * lids;
+    // The lower lid ends in a thin pale fold.
+    let pale = seam(far - 7.0 - 0.3 * small, 0.55) * smooth(0.05, -0.35, up);
+    c = c.lerp(vec3(0.50, 0.43, 0.47), 0.62 * pale);
+    high += 0.30 * pale;
     // Wrinkles along the cheek, over the corner of the mouth.
-    let cheek = smooth(9.0, 4.0, q.y) * smooth(-8.0, -20.0, q.z);
-    let line = 0.5 + 0.5 * ((q.y + 0.12 * q.z + 0.6 * cloud) * 3.6).sin();
-    c *= 1.0 - 0.32 * cheek * (1.0 - line);
-    high += 0.28 * cheek * line;
-    // The rim of the nostril stands up round a dark hole.
-    let lip = slit(q, HOLE[0], HOLE[1], [4.3, 5.0]);
-    let hole = slit(q, HOLE[0], HOLE[1], [2.0, 2.9]);
-    high += 0.55 * lip - 3.6 * hole;
-    c = c.lerp(vec3(0.52, 0.075, 0.085), 0.5 * lip);
-    let deep = smooth(5.5, -1.0, q.z);
-    c = c.lerp(vec3(0.20, 0.018, 0.018) * (1.0 - 0.9 * deep), hole);
+    let cheek = smooth(9.0, 4.0, q.y) * smooth(-6.0, -20.0, q.z) * (1.0 - behind);
+    let line = fold((q.y + 0.16 * q.z + 1.1 * cloud + 0.3 * small) / 1.7);
+    c *= 1.0 - 0.40 * cheek * (1.0 - line);
+    high += 0.34 * cheek * (line - 0.6);
+    // The rim of the nostril stands up round the hole.
+    let lip = slit(worn(worn(q)), HOLE[0], HOLE[1], [4.6, 6.2]);
+    let wall = slit(worn(q), HOLE[0], HOLE[1], [1.85, 3.5]);
+    high += 0.75 * lip * (1.0 - wall) - 3.2 * wall;
+    c = c.lerp(vec3(0.50, 0.080, 0.090), 0.5 * lip);
+    c = c.lerp(vec3(0.24, 0.020, 0.024), wall);
+    // Veins shine through.
+    c = c.lerp(
+        vec3(0.25, 0.035, 0.085),
+        0.25 * nose * smooth(0.12, 0.0, clouds(side * 0.3).abs()),
+    );
     (c, high)
 }
 
@@ -224,9 +318,11 @@ pub static TURKEY: Kind = Kind {
             [27.6, 8.1],
             [30.0, 4.7],
             [31.5, -0.1],
-            [31.6, -3.7],
-            [30.5, -7.9],
-            [28.7, -11.8],
+            [31.6, -3.2],
+            [31.1, -5.8],
+            [30.0, -8.3],
+            [28.6, -10.7],
+            [27.0, -12.8],
         ],
         mouth: &[
             [-17.0, 2.3],
@@ -237,8 +333,8 @@ pub static TURKEY: Kind = Kind {
             [16.8, -1.1],
             [21.6, -3.2],
             [25.8, -5.7],
-            [27.6, -8.4],
-            [28.6, -11.8],
+            [27.2, -8.4],
+            [26.9, -12.8],
         ],
         lip: &[
             [-17.0, 1.9],
@@ -296,7 +392,8 @@ pub static TURKEY: Kind = Kind {
             [8.0, 8.3],
             [16.0, 6.6],
             [25.0, 4.8],
-            [31.6, 3.0],
+            [29.0, 3.6],
+            [31.6, 2.0],
         ],
         eye: vec2(17.2, -37.9),
         jaw: 10.0,
@@ -304,6 +401,7 @@ pub static TURKEY: Kind = Kind {
         cut,
         skin,
         clear: 0.10,
+        wear: 0.10,
     },
     ball: 8.6,
     open: 5.1,
@@ -311,13 +409,13 @@ pub static TURKEY: Kind = Kind {
     pupil: 0.46,
     fleck: (vec3(0.045, 0.036, 0.030), 0.35),
     lid: Lid {
-        ring: vec3(0.300, 0.035, 0.028),
-        bead: vec3(0.42, 0.080, 0.065),
-        beads: 44.0,
-        bold: 0.25,
-        fat: 0.18,
+        ring: vec3(0.230, 0.050, 0.055),
+        bead: vec3(0.33, 0.115, 0.125),
+        beads: 70.0,
+        bold: 0.06,
+        fat: 0.16,
         corners: [0.26, 0.12],
-        shade: 0.10,
+        shade: 0.13,
     },
     plumes: &[
         [0.0, 9.0],
@@ -332,7 +430,7 @@ pub static TURKEY: Kind = Kind {
     slim: 0.30,
     bare: |_, _| -1.0,
     brow: 0.6,
-    throat: 0.32,
+    throat: 0.80,
     sleek: 0.7,
     crest: [0.62, 0.25, 6.0],
     shut: Shut {
@@ -443,5 +541,16 @@ pub static TURKEY: Kind = Kind {
     // It comes down to what lies dead.
     hunt: Hunt::Snatch,
     draft: 0.0,
+    face: Face {
+        deep: 0.76,
+        hackle: 0.75,
+        ruff: 1.0,
+        sheen: 0.60,
+        // The orbit, the brow over it and the cheek under it.
+        mould: &[[10.0, -1.0, -1.6, 7.0], [1.0, 9.5, 1.3, 4.5]],
+        hair: Some(hair),
+        through,
+        ..Face::PLAIN
+    },
     flipper: None,
 };

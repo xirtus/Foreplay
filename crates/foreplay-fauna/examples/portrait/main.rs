@@ -1566,6 +1566,8 @@ fn beast_of(what: &str) -> Option<Plan> {
         "bull" => Plan::bull(5, breed),
         "wolf" | "wolf_female" => Plan::wolf_female(3),
         "wolf_male" => Plan::wolf_male(3),
+        "coyote" => Plan::coyote(3),
+        "fox" => Plan::fox(3),
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
@@ -1617,8 +1619,6 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let skull = plan.bones[foreplay_fauna::bone::HEAD];
     let k = skull.head.distance(skull.tail) / 0.29;
     let farm = beast::grazes(plan.name);
-    // A big one is looked at from further off.
-    let far = (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.62).max(1.0);
     let close = matches!(view, "head" | "front" | "face" | "lids");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
@@ -1646,7 +1646,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let summer = ["hare", "squirrel", "elk", "mouse"]
         .iter()
         .any(|n| what.starts_with(n));
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, (summer, view == "side"), &mut Rng(3));
     println!(
         "{} triangles, {:.1} s",
         beast.tris.len(),
@@ -1658,6 +1658,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
         "house mouse" => 0.050,
+        "coyote" => 0.74,
+        "red fox" => 0.52,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         // Any other big one from further off.
@@ -1673,7 +1675,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let way = (left + level * 0.42 + Vec3::Y * 0.06).normalize();
             (to + way * 0.62 * k, to, 0.17, 0.0015 * k)
         }
-        "side" => (
+        "side" if farm => (
             at + left * 4.4 * g + (beast.head - at) * vec3(0.40, 0.0, 0.40),
             at + (beast.head - at) * vec3(0.40, 0.0, 0.40) - Vec3::Y * 0.12 * g,
             0.40,
@@ -1693,6 +1695,13 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             beast.head + vec3(0.0, -0.07, -0.06) * k,
             0.36,
             0.010 * k,
+        ),
+        // From the side, far off, to lay over a photograph.
+        "side" => (
+            at + vec3(9.0, 0.0, 0.10) * far,
+            at + vec3(0.0, -0.14, 0.10) * far,
+            0.165,
+            0.0,
         ),
         _ if farm => (
             at + vec3(2.9, -0.06, 1.95) * g,
