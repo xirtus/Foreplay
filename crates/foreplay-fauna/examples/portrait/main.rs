@@ -1461,7 +1461,18 @@ fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 /// The four-legged ones that share one way of standing for their picture.
 fn beast_of(what: &str) -> Option<Plan> {
+    use foreplay_fauna::Breed;
+    // `BREED=3` for the fourth one.
+    let nth = std::env::var("BREED").ok().and_then(|b| b.parse().ok()).unwrap_or(0usize);
+    let breed = Breed::ALL[nth % Breed::ALL.len()];
     Some(match what.split('-').next()? {
+        "cow" => Plan::cow_of(5, breed),
+        "boar" => Plan::boar(5),
+        "bison" => Plan::bison(5),
+        "buffalo" => Plan::buffalo(5),
+        "pig" => Plan::pig_of(5, foreplay_fauna::Sty::ALL[nth % 5]),
+        "calf" => Plan::calf(5, breed),
+        "bull" => Plan::bull(5, breed),
         "wolf" => Plan::wolf(3),
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
@@ -1480,10 +1491,12 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // As many times as long as the head of the wolf as its own is.
     let skull = plan.bones[foreplay_fauna::bone::HEAD];
     let k = skull.head.distance(skull.tail) / 0.29;
-    let close = matches!(view, "head" | "front" | "face");
+    let farm = beast::grazes(plan.name);
+    let close = matches!(view, "head" | "front" | "face" | "lids");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
         "head" => (0.0024, 3_200_000),
+        "lids" => (0.0013, 2_400_000),
         _ if close => (0.0024, 1_800_000),
         _ => (0.005, 2_400_000),
     };
@@ -1509,7 +1522,20 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let at = beast.body;
     let level = (beast.ahead * vec3(1.0, 0.0, 1.0)).normalize();
     let left = Vec3::Y.cross(level);
+    // How big the whole animal is beside a wolf.
+    let g = if farm { plan.hip / 0.72 } else { 1.0 };
     let (eye, to, view, open) = match view {
+        "lids" => {
+            let to = beast.eye;
+            let way = (left + level * 0.42 + Vec3::Y * 0.06).normalize();
+            (to + way * 0.62 * k, to, 0.17, 0.0015 * k)
+        }
+        "side" => (
+            at + left * 4.4 * g + (beast.head - at) * vec3(0.40, 0.0, 0.40),
+            at + (beast.head - at) * vec3(0.40, 0.0, 0.40) - Vec3::Y * 0.12 * g,
+            0.40,
+            0.010,
+        ),
         "front" | "face" => {
             let to = beast.head + (vec3(0.0, 0.01, 0.0) - level * 0.02) * k;
             let way = if view == "front" { level } else { left };
@@ -1522,9 +1548,13 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.010 * k,
         ),
         _ => (
-            at + vec3(2.9, -0.06, 1.95),
-            at + vec3(0.0, -0.20, 0.27),
-            0.41,
+            at + vec3(2.9, -0.06, 1.95) * g,
+            if farm {
+                at + (beast.head - at) * vec3(0.45, 0.0, 0.45) - Vec3::Y * 0.16 * g
+            } else {
+                at + vec3(0.0, -0.20, 0.27)
+            },
+            if farm { 0.47 } else { 0.41 },
             0.020,
         ),
     };
@@ -1533,7 +1563,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let c = vec3(0.60, 0.66, 0.74).lerp(vec3(0.30, 0.42, 0.62), 1.0 - (-2.5 * up).exp());
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
-    let backdrop = snowed((to - eye).normalize());
+    let white = snowed((to - eye).normalize());
+    let level = (to - eye).normalize();
+    let backdrop = |d: Vec3| if farm { pasture(d, level) } else { white(d) };
     let sun = (
         vec3(0.60, 0.52, 0.75),
         vec3(3.5, 3.0, 2.35) * PI * 0.55,
@@ -1552,6 +1584,25 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+/// Behind a meadow: a hedge with trees in it, a hill, and a summer sky.
+fn pasture(d: Vec3, level: Vec3) -> Vec3 {
+    let along = d.x.atan2(d.z) - level.x.atan2(level.z);
+    let up = d.y;
+    let p = vec2(along * 9.0, 3.0);
+    let hill = 0.050 + 0.022 * macaw::noise(p * 0.45) + 0.008 * macaw::noise(p * 1.7);
+    let crown = 0.052 + 0.030 * macaw::noise(p * 1.1 + 7.0) + 0.016 * macaw::noise(p * 3.7) + 0.006 * macaw::noise(p * 11.0);
+    let sky = vec3(0.70, 0.78, 0.86).lerp(vec3(0.27, 0.46, 0.78), smooth(0.0, 0.55, up));
+    let cloud = macaw::noise(vec2(along * 3.0, up * 11.0)) + 0.5 * macaw::noise(vec2(along * 8.0, up * 26.0) + 4.0);
+    let mut c = sky.lerp(vec3(0.95, 0.95, 0.94), 0.75 * smooth(0.05, 0.75, cloud));
+    let q = vec2(along * 60.0, up * 80.0);
+    let far = vec3(0.17, 0.24, 0.13) * (1.0 + 0.25 * macaw::noise(q * 0.3));
+    c = c.lerp(far.lerp(sky, 0.30), smooth(hill + 0.004, hill - 0.004, up));
+    let leaf = 0.55 + 0.45 * macaw::noise(q * 0.8) + 0.35 * macaw::noise(q * 2.1);
+    let tree = vec3(0.045, 0.080, 0.022) * (0.75 + leaf) * (0.7 + 6.0 * up.max(0.0));
+    c = c.lerp(tree, smooth(crown + 0.005, crown - 0.005, up));
+    c.lerp(vec3(0.15, 0.22, 0.055), smooth(0.004, -0.006, up)) * 1.05
 }
 
 fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {

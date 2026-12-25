@@ -65,6 +65,13 @@ struct Slit {
     /// How far the lids reach over the head on the side of the nose, where it
     /// falls away, as a share of the rest.
     nose: f32,
+    /// How much thicker the lids are than a thin skin, in eye radii, and how
+    /// deep the crease is where the upper one slides under the brow.
+    thick: f32,
+    fold: f32,
+    /// Bare skin of the lids, and the third lid in the corner at the nose.
+    skin: Vec3,
+    haw: Option<Vec3>,
 }
 
 impl Slit {
@@ -514,10 +521,10 @@ impl Plan {
             let edge = slit.rim(a);
             if v < RIM {
                 let d = round(a) * edge.sin() + gaze * edge.cos();
-                return at + d * r * (0.95 + 0.115 * v / RIM);
+                return at + d * r * (0.95 + (0.115 + slit.thick) * v / RIM);
             }
             let s = (v - RIM) / (1.0 - RIM);
-            let base = at + round(a) * r * (1.065 * edge.sin() + reach(a) * s);
+            let base = at + round(a) * r * ((1.065 + slit.thick) * edge.sin() + reach(a) * s);
             // Where the skin of the head is, straight out from there.
             let mut skin = base + gaze * r;
             for _ in 0..10 {
@@ -527,9 +534,9 @@ impl Plan {
             let far = (skin - base).dot(gaze)
                 + lift(skin)
                 + r * (0.03 - 0.022 * smooth(0.45, 0.85, s) - 0.10 * smooth(slit.sink, 1.0, s));
-            let near = 1.065 * r * edge.cos();
+            let near = (1.065 + slit.thick) * r * edge.cos();
             // A soft fold where the lid slides under the brow.
-            let fold = 0.035 * r * (-((s - 0.30) / 0.06).powi(2)).exp() * a.sin().max(0.0);
+            let fold = slit.fold * r * (-((s - 0.30) / 0.06).powi(2)).exp() * a.sin().max(0.0);
             base + gaze * (near + (far - near) * smooth(0.0, 0.50, s) - fold)
         };
         let (n, out) = ((64.0 * fine) as usize + 12, (20.0 * fine) as usize + 6);
@@ -556,16 +563,48 @@ impl Plan {
             let mut skin = self.dress(pos, normal);
             let [end, full] = slit.bare(a);
             let dark = smooth(end, full, s);
-            skin.colour = skin.colour.lerp(vec3(0.009, 0.007, 0.0065), dark);
+            skin.colour = skin.colour.lerp(slit.skin, dark);
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= smooth(0.08, 0.45, s);
             skin.hair *= smooth(1.0, 0.95, s);
             skin.hair *= 1.0 - 0.85 * dark;
             skin.rough += (0.80 - skin.rough) * dark;
+            if slit.thick > 0.0 {
+                // The edge that touches the ball is wet.
+                skin.rough += (0.16 - skin.rough) * smooth(0.95 * RIM, 0.45 * RIM, v);
+            }
             (skin.bones, skin.weights) = (bare.bones, bare.weights);
             skin
         });
+        // The third lid: a soft wet cushion in the corner at the nose.
+        if let Some(haw) = slit.haw {
+            let mid = slit.ends[0] - 0.06;
+            let half = [0.30, 0.34];
+            let swell = |u: f32, v: f32| {
+                let (a, k) = (u * TAU, v);
+                let out = mid + half[0] * k * a.cos();
+                let turn = half[1] * k * a.sin();
+                let d = (round(turn) * out.sin() + gaze * out.cos()).normalize();
+                at + d * r * (0.97 + 0.095 * (1.0 - k * k))
+            };
+            Self::sheet(body, 20, 8, side < 0.0, |u, v| {
+                let pos = swell(u, v);
+                let n = (pos - at).normalize();
+                let away = swell(u, 1.0) - swell(0.0, 0.0);
+                let mut skin = head(pos, (n + away.normalize_or_zero() * 0.5 * v).normalize());
+                skin.colour = haw * (1.0 - 0.45 * v);
+                skin.rough = 0.13;
+                skin
+            });
+        }
         // Lashes: out from the upper lid, and drooping.
+        let (thin, tint) = if slit.thick > 0.0 {
+            // As pale as the hair round the eye, and a little darker.
+            let coat = self.dress(at + (gaze + up * 1.6) * r, gaze).colour;
+            (0.027, coat * 0.6 + vec3(0.004, 0.003, 0.003))
+        } else {
+            (0.014, vec3(0.012, 0.007, 0.004))
+        };
         let count = (self.lash()[0] * 46.0 * fine) as u64;
         for i in 0..count {
             let own = |k: u64| dice(self.seed + 31, i * 4 + k) - 0.5;
@@ -576,10 +615,11 @@ impl Plan {
             Self::sheet(body, 1, 5, false, |u, v| {
                 let bend = Vec3::NEG_Y * 0.55 * v * v;
                 let along = (way + bend * 1.6).normalize();
-                let half = 0.014 * r * (1.0 - 0.8 * v) * (u * 2.0 - 1.0);
+                let half = thin * r * (1.0 - 0.8 * v) * (u * 2.0 - 1.0);
                 let pos = root + (way * v + bend) * long + along.cross(gaze) * half;
                 let mut hair = head(pos, along.cross(along.cross(gaze)).normalize_or(gaze));
                 hair.rough = 0.5;
+                hair.colour = tint;
                 hair
             });
         }
@@ -597,6 +637,10 @@ impl Plan {
             reach: REACH,
             sink: 0.88,
             nose: 1.0,
+            thick: 0.0,
+            fold: 0.035,
+            skin: self.skin.lid(),
+            haw: None,
         };
         match (self.sight, self.name) {
             // A heavy upper lid, against the sand.
@@ -617,7 +661,39 @@ impl Plan {
                 dive: 0.36,
                 reach: 0.58,
                 sink: 0.70,
-                nose: 1.0,
+                ..round
+            },
+            // Nearly round, drawn out to a wet corner at the nose, with a thick
+            // edge and a heavy fold over the upper lid.
+            (AnimalEye::Cow, _) => Slit {
+                up: 0.52,
+                low: 0.72,
+                ends: [1.36, 1.14],
+                level: 0.66,
+                dark: [0.24, 0.62, 0.34],
+                dive: 0.40,
+                reach: 0.66,
+                sink: 0.72,
+                thick: 0.07,
+                fold: 0.085,
+                haw: Some(vec3(0.085, 0.038, 0.030)),
+                ..round
+            },
+            // A short slit deep under the brow, with bare pink edges that run on
+            // to a long tear corner.
+            (AnimalEye::Pig, _) => Slit {
+                up: 0.44,
+                low: 0.54,
+                ends: [1.30, 1.02],
+                level: 0.80,
+                dark: [0.30, 0.95, 0.40],
+                dive: 0.36,
+                reach: 0.80,
+                sink: 0.74,
+                thick: 0.12,
+                fold: 0.13,
+                haw: Some(vec3(0.30, 0.120, 0.095)),
+                ..round
             },
             _ => round,
         }
@@ -630,6 +706,8 @@ impl Plan {
             (_, "dromedary") => [3.2, 2.1],
             (AnimalEye::Horse, _) => [1.0; 2],
             (AnimalEye::Deer, _) => [0.9, 1.0],
+            (AnimalEye::Cow, _) => [2.0, 1.45],
+            (AnimalEye::Pig, _) => [1.1, 1.35],
             _ => [0.0; 2],
         }
     }

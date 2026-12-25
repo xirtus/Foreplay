@@ -14,6 +14,10 @@ use std::f32::consts::{PI, TAU};
 const HIDE: u16 = 0;
 const HAIR: u16 = 1;
 const SNOW: u16 = 2;
+const GRASS: u16 = 3;
+const SOIL: u16 = 4;
+/// An ear: light comes through it.
+const THIN: u16 = 6;
 /// Left and right.
 const TRUNK: u16 = 5;
 
@@ -40,10 +44,17 @@ fn ground(p: Vec2) -> f32 {
     0.045 * noise(p * 0.55) + 0.016 * noise(p * 1.7 + 3.0)
 }
 
+/// Whether it lives on a meadow and not in the winter wood.
+pub fn grazes(name: &str) -> bool {
+    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo")
+}
+
 pub struct Beast {
     pub tris: Vec<Tri>,
     pub head: Vec3,
     pub body: Vec3,
+    /// The left eye.
+    pub eye: Vec3,
     /// Where its nose points.
     pub ahead: Vec3,
 }
@@ -68,8 +79,11 @@ impl Beast {
                 }
             }
         }
+        let farm = grazes(plan.name);
         let pose = walker.pose();
         let posed = grown.posed(&pose);
+        let sparse = plan.skin.sparse();
+        let shade = if sparse { 0.0 } else { 0.72 };
         let mut tris = Vec::new();
         let balls: Vec<_> = grown.eyes.iter().map(|e| e.indices.clone()).collect();
         for (k, t) in grown.indices.chunks(3).enumerate() {
@@ -78,15 +92,16 @@ impl Beast {
                 Corner {
                     p: posed[i as usize].0,
                     n: posed[i as usize].1,
-                    colour: v.colour * (1.0 - 0.72 * smooth(0.003, 0.016, v.hair)),
+                    colour: v.colour * (1.0 - shade * smooth(0.003, 0.016, v.hair)),
                     uv: vec2(v.rough, v.hair),
                 }
             });
             let ball = balls.iter().any(|b| b.contains(&(3 * k)));
+            let ear = [bone::EAR_L, bone::EAR_R].contains(&(grown.vertices[t[0] as usize].bones[0] as usize));
             // Ours take the place of the plain dark balls.
             tris.push(Tri {
                 c: if ball { [c[0]; 3] } else { c },
-                kind: HIDE,
+                kind: if farm && ear { THIN } else { HIDE },
             });
         }
         let ahead = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
@@ -122,7 +137,7 @@ impl Beast {
         let all: f32 = skin.iter().map(|s| s.1).sum();
         let mut due = 0.0;
         for (k, a) in skin {
-            due += a / all * hairs as f32;
+            due += a / all * hairs as f32 * if sparse { 0.10 } else { 1.0 };
             while due >= 1.0 {
                 due -= 1.0;
                 let (mut u, mut v) = (rng.next(), rng.next());
@@ -148,22 +163,47 @@ impl Beast {
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
                 // Locks are laid as it stands, where the skin of the nape stretches too.
-                hair(&mut tris, (root, n, lie), root, long, colour, rng);
+                hair(&mut tris, (root, n, lie), root, (long, !farm), if sparse { colour.lerp(vec3(0.72, 0.66, 0.58), 0.7 * smooth(0.15, 0.4, colour.max_element())) } else { colour }, rng);
             }
         }
-        snow(&mut tris, body, &prints);
-        woods(&mut tris, body, rng);
+        if farm {
+            let from = if near > -5.0 { 700_000 } else { 1_600_000 };
+            meadow(&mut tris, body, &walker.hooves(), from, rng);
+        } else {
+            snow(&mut tris, body, &prints);
+            woods(&mut tris, body, rng);
+        }
+        let e = &grown.eyes[0];
+        let eye = e.posed(&grown.rest, &pose).0;
         Self {
             tris,
             head,
             body,
+            eye,
             ahead: ahead.normalize(),
         }
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         let (colour, through, rough, gloss, n) = match kind {
+            GRASS => (c.colour, c.colour * vec3(0.75, 0.85, 0.35), 0.42, 0.030, c.n),
+            SOIL => {
+                let p = vec2(c.p.x, c.p.z);
+                let c0 = vec3(0.075, 0.056, 0.036).lerp(vec3(0.050, 0.075, 0.020), smooth(-0.3, 0.4, noise(p * 5.0)));
+                // Far off only the grass is seen.
+                let sward = vec3(0.080, 0.150, 0.024) * (1.0 + 0.35 * noise(p * 0.9) + 0.25 * noise(p * vec2(4.0, 1.5)));
+                let c0 = c0.lerp(sward, smooth(0.004, 0.012, fine));
+                let g = vec3(noise(p * 160.0), 0.0, noise(p * 160.0 + 9.0)) * 0.3;
+                (c0 * (1.0 + 0.4 * noise(p * 60.0)), Vec3::ZERO, 0.9, 0.02, (c.n + g).normalize())
+            }
             HAIR => (c.colour, c.colour * 0.35, 0.45, 0.022, c.n),
+            THIN => (
+                c.colour,
+                vec3(0.46, 0.165, 0.110) * smooth(0.02, 0.30, c.colour.max_element()),
+                c.uv.x.max(0.4),
+                0.03,
+                c.n,
+            ),
             HIDE => {
                 // Nose leather is cobbled.
                 let bare = smooth(0.003, 0.0, c.uv.y);
@@ -223,7 +263,7 @@ fn hair(
     tris: &mut Vec<Tri>,
     (root, n, lie): (Vec3, Vec3, Vec3),
     q: Vec3,
-    long: f32,
+    (long, banded): (f32, bool),
     colour: Vec3,
     rng: &mut Rng,
 ) {
@@ -262,7 +302,7 @@ fn hair(
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
     let dark = smooth(0.30, 0.05, light);
-    let band = colour.lerp(vec3(0.44, 0.375, 0.295), 0.34 * dark * thick);
+    let band = colour.lerp(vec3(0.44, 0.375, 0.295), 0.34 * dark * thick * f32::from(u8::from(banded)));
     let ink = if guard && rng.next() < 0.25 + 0.75 * dark {
         0.95 * dark.max(0.35 * thick)
     } else {
@@ -338,6 +378,72 @@ fn snow(tris: &mut Vec<Tri>, body: Vec3, prints: &[Vec3]) {
             Vec3::ZERO,
         )
     });
+}
+
+/// A pasture: uneven ground, grass that was grazed in tufts, clover between.
+fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &mut Rng) {
+    let mid = vec2(body.x, body.z);
+    let far = |t: f32| (2.0 * t - 1.0).signum() * (2.0 * t - 1.0).abs().powf(2.1) * 60.0;
+    let soil = |p: Vec2| ground(p) + 0.004 * noise(p * 14.0);
+    sheet(tris, SOIL, 700, 700, |u, v| {
+        let p = mid + vec2(far(u), far(v));
+        let e = 0.01;
+        let lean = vec2(
+            soil(p + Vec2::X * e) - soil(p - Vec2::X * e),
+            soil(p + Vec2::Y * e) - soil(p - Vec2::Y * e),
+        ) / (2.0 * e);
+        corner(
+            vec3(p.x, soil(p), p.y),
+            vec3(-lean.x, 1.0, -lean.y).normalize(),
+            Vec3::ZERO,
+        )
+    });
+    for _ in 0..blades {
+        // Closer near the animal, thinner and wider far off.
+        let (a, r) = (rng.next() * TAU, rng.next().powf(0.72));
+        let away = 19.0 * r;
+        let p = mid + vec2(a.cos(), a.sin()) * away;
+        let tuft = smooth(-0.55, 0.55, noise(p * 1.9 + 5.0) + 0.5 * noise(p * 6.5));
+        let near = feet
+            .iter()
+            .map(|f| vec2(f.x, f.z + 0.02).distance(p))
+            .fold(9.0, f32::min);
+        if near < 0.075 {
+            continue;
+        }
+        let far = 1.0 + 0.10 * away;
+        let long = (0.035 + 0.085 * tuft) * (0.6 + 0.8 * rng.next()) * smooth(0.02, 0.18, near).max(0.45);
+        let b = rng.next() * TAU;
+        let way = vec3(b.cos(), 0.0, b.sin());
+        let bend = 0.25 + 0.75 * rng.next();
+        let side = vec3(-way.z, 0.0, way.x) * 0.0017 * (0.7 + 0.7 * rng.next()) * far;
+        let root = vec3(p.x, soil(p) - 0.004, p.y);
+        let dry = rng.next();
+        let green = vec3(0.075, 0.165, 0.022)
+            .lerp(vec3(0.150, 0.230, 0.040), rng.next())
+            .lerp(vec3(0.42, 0.34, 0.16), if dry < 0.07 { 0.85 } else { 0.0 });
+        let at = |t: f32| root + (Vec3::Y * (t - 0.30 * bend * t * t) + way * bend * 0.62 * t * t) * long;
+        let n = (Vec3::Y * 0.7 + way * 0.5 * (rng.next() - 0.5) + side.normalize() * (rng.next() - 0.5)).normalize();
+        for i in 0..3 {
+            let [t, e] = [i, i + 1].map(|i| i as f32 / 3.0);
+            let c = |t: f32, x: f32| Corner {
+                p: at(t) + side * x * (1.0 - t * t),
+                n,
+                colour: green * (0.45 + 0.65 * t),
+                uv: Vec2::ZERO,
+            };
+            tris.push(Tri {
+                c: [c(t, -1.0), c(t, 1.0), c(e, -1.0)],
+                kind: GRASS,
+            });
+            if i < 2 {
+                tris.push(Tri {
+                    c: [c(t, 1.0), c(e, 1.0), c(e, -1.0)],
+                    kind: GRASS,
+                });
+            }
+        }
+    }
 }
 
 /// Trunks of a winter wood, behind the animal.

@@ -1,0 +1,750 @@
+//! Coats, bare noses and horns of cattle, pigs and their wild kin.
+
+use crate::coat::{Skin, Spot, noise, smooth};
+use crate::plan::{Bone, bone, dice};
+use bevy_math::{Vec3, vec3};
+
+/// Breeds of cow, by their coat and their build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Breed {
+    /// Black and white, the milk cow. No two have the same marks.
+    Holstein,
+    /// Small and fawn, dark in the face, with a pale ring round the muzzle.
+    Jersey,
+    /// Mouse brown with a pale muzzle and pale ears.
+    BrownSwiss,
+    /// Red with a white face, white feet and a white belly.
+    Hereford,
+    /// All black, without horns.
+    Angus,
+    /// Red and white, with a white face.
+    Simmental,
+    /// Long red hair, a fringe over the eyes and wide horns.
+    Highland,
+}
+
+impl Breed {
+    pub const ALL: [Self; 7] = [
+        Self::Holstein,
+        Self::Jersey,
+        Self::BrownSwiss,
+        Self::Hereford,
+        Self::Angus,
+        Self::Simmental,
+        Self::Highland,
+    ];
+
+    /// The breed this seed was born in; most are black and white.
+    pub fn pick(seed: u64) -> Self {
+        let own = dice(seed, 60);
+        if own < 0.40 {
+            Self::Holstein
+        } else {
+            Self::ALL[1 + ((own - 0.40) / 0.60 * 6.0) as usize % 6]
+        }
+    }
+
+    /// 0 is bred for milk, 1 for meat.
+    pub(crate) fn beef(self) -> f32 {
+        match self {
+            Self::Holstein | Self::Jersey => 0.0,
+            Self::BrownSwiss => 0.25,
+            Self::Simmental => 0.60,
+            Self::Highland => 0.70,
+            Self::Hereford | Self::Angus => 1.0,
+        }
+    }
+
+    pub(crate) fn size(self) -> f32 {
+        match self {
+            Self::Holstein | Self::BrownSwiss => 1.0,
+            Self::Simmental => 0.98,
+            Self::Hereford | Self::Angus => 0.93,
+            Self::Jersey => 0.86,
+            Self::Highland => 0.80,
+        }
+    }
+
+    /// Curls on the poll, and how long they are.
+    pub(crate) fn curls(self) -> u64 {
+        match self {
+            Self::Highland => 260,
+            Self::Angus | Self::Hereford | Self::Simmental => 90,
+            _ => 60,
+        }
+    }
+
+    pub(crate) fn fringe(self) -> f32 {
+        if self == Self::Highland { 0.24 } else { 0.040 }
+    }
+
+    /// In millimetres of the skull. Most farm cows have none.
+    pub(crate) fn horns(self, bull: bool) -> Vec<([f32; 3], f32)> {
+        let k = if bull { 1.35 } else { 1.0 };
+        let path: &[([f32; 3], f32)] = match self {
+            Self::Hereford => &[
+                ([78.0, -448.0, 168.0], 30.0),
+                ([128.0, -452.0, 172.0], 28.0),
+                ([185.0, -440.0, 168.0], 25.0),
+                ([235.0, -405.0, 162.0], 20.0),
+                ([262.0, -355.0, 168.0], 14.0),
+                ([268.0, -305.0, 184.0], 8.0),
+                ([264.0, -272.0, 200.0], 2.0),
+            ],
+            Self::Highland => &[
+                ([78.0, -448.0, 168.0], 34.0),
+                ([150.0, -458.0, 176.0], 33.0),
+                ([250.0, -450.0, 172.0], 30.0),
+                ([350.0, -420.0, 190.0], 27.0),
+                ([430.0, -400.0, 250.0], 22.0),
+                ([475.0, -410.0, 340.0], 16.0),
+                ([500.0, -440.0, 420.0], 9.0),
+                ([515.0, -470.0, 480.0], 2.5),
+            ],
+            _ => &[],
+        };
+        path.iter().map(|&(p, r)| (p, r * k)).collect()
+    }
+}
+
+/// Breeds of pig, by colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sty {
+    /// Pink, with ears that stand.
+    LargeWhite,
+    /// Pink with a few black spots and ears over its eyes.
+    OldSpot,
+    /// Black with a pink band over the shoulders.
+    Saddleback,
+    /// Rust red.
+    Duroc,
+    /// Black with white feet and a white nose.
+    Berkshire,
+}
+
+impl Sty {
+    pub const ALL: [Self; 5] = [
+        Self::LargeWhite,
+        Self::OldSpot,
+        Self::Saddleback,
+        Self::Duroc,
+        Self::Berkshire,
+    ];
+
+    /// The breed this seed was born in; half are pink.
+    pub fn pick(seed: u64) -> Self {
+        let own = dice(seed, 61);
+        if own < 0.5 {
+            Self::LargeWhite
+        } else {
+            Self::ALL[1 + ((own - 0.5) * 8.0) as usize % 4]
+        }
+    }
+
+    pub(crate) fn lop(self) -> bool {
+        matches!(self, Self::OldSpot | Self::Saddleback)
+    }
+}
+
+/// Whose coat it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Cow(Breed),
+    Pig(Sty),
+    Boar,
+    /// The American one, with a cape and a beard.
+    Bison,
+    /// The African one, under a helmet of horn.
+    Buffalo,
+}
+
+/// The coat of one of them, and where its poll and its nose are on the skull.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Coat {
+    pub kind: Kind,
+    pub bull: bool,
+    pub poll: [f32; 2],
+    pub nose: [f32; 2],
+}
+
+const WHITE: Vec3 = vec3(0.70, 0.655, 0.58);
+const PINK: Vec3 = vec3(0.660, 0.415, 0.345);
+const BLACK: Vec3 = vec3(0.0135, 0.0110, 0.0100);
+
+fn blend(c: &mut Vec3, to: Vec3, k: f32) {
+    *c = c.lerp(to, k.clamp(0.0, 1.0));
+}
+
+/// Where a point is, with the numbers a coat is painted by.
+struct Place<'a> {
+    q: Vec3,
+    n: Vec3,
+    on: usize,
+    /// On the skull, in millimetres: out, up, ahead. Out is never less than 0.
+    m: Vec3,
+    /// Wobble, so that no border is a clean line, and a mottle.
+    w: f32,
+    mottle: f32,
+    bones: &'a [Bone],
+}
+
+impl Coat {
+    /// From the head as it is carried to millimetres of the skull.
+    fn mm(&self, q: Vec3, head: Bone, size: f32) -> Vec3 {
+        let (a, b) = (head.head / size, head.tail / size);
+        let was = (self.nose[0] - self.poll[0], self.nose[1] - self.poll[1]);
+        let k = was.0.hypot(was.1) / a.distance(b);
+        let turn = was.1.atan2(was.0) - (b.y - a.y).atan2(b.z - a.z);
+        let (s, c) = turn.sin_cos();
+        let (z, y) = ((q.z - a.z) * k, (q.y - a.y) * k);
+        vec3(
+            (q.x * k).abs(),
+            self.poll[1] + s * z + c * y,
+            self.poll[0] + c * z - s * y,
+        )
+    }
+}
+
+impl Skin {
+    pub(crate) fn stock(seed: u64, coat: Coat) -> Self {
+        Self {
+            stock: Some(coat),
+            ..Self::white_tail(seed)
+        }
+    }
+
+    pub(crate) fn stock_at(&self, coat: &Coat, q: Vec3, n: Vec3, on: usize, bones: &[Bone]) -> Spot {
+        let place = Place {
+            q,
+            n,
+            on,
+            m: coat.mm(q, bones[bone::HEAD], self.size),
+            w: noise(q * 16.0, self.seed + 1),
+            mottle: noise(q * 7.0, self.seed) * 0.08 + noise(q * 30.0, self.seed) * 0.07,
+            bones,
+        };
+        let mut spot = match coat.kind {
+            Kind::Cow(breed) => self.cow_at(breed, coat.bull, &place),
+            Kind::Pig(breed) => self.pig_at(breed, &place),
+            Kind::Boar => self.boar_at(&place),
+            Kind::Bison | Kind::Buffalo => self.wild_ox_at(coat.kind == Kind::Bison, &place),
+        };
+        spot.colour = spot.colour.max(Vec3::ZERO);
+        spot.hair *= self.size;
+        spot
+    }
+
+    /// Whether a breed is white here, 0 to 1.
+    fn white(&self, breed: Breed, p: &Place) -> f32 {
+        let (q, m) = (p.q, p.m);
+        let own = |k: u64| dice(self.seed, 80 + k);
+        let edge = p.w * 0.018 + noise(q * 60.0, self.seed + 4) * 0.006;
+        let limb = p.on >= bone::LEGS;
+        let face = p.on == bone::HEAD;
+        // Great patches, drawn out of round by a second noise.
+        let lump = q + vec3(0.0, noise(q * 3.1, self.seed + 8), noise(q * 3.3, self.seed + 9)) * 0.16;
+        let sum = noise(lump * 2.3 + 3.0, self.seed + 6)
+            + 0.60 * noise(lump * vec3(5.6, 5.0, 6.2), self.seed + 7)
+            + 0.20 * noise(q * 13.0, self.seed + 10)
+            + 1.6 * edge;
+        let patch = |least: f32| smooth(least - 0.022, least + 0.022, sum);
+        match breed {
+            Breed::Holstein => {
+                let more = 0.36 * (own(0) - 0.5);
+                let mut white = patch(0.02 + more);
+                if face {
+                    // A dark head with a star that may run down into a blaze.
+                    let long = 60.0 + 330.0 * own(1);
+                    let wide = 17.0 + 26.0 * own(2);
+                    let down = smooth(-400.0, -372.0, m.z) * smooth(-372.0 + long, -392.0 + long, m.z);
+                    let half = wide * (1.0 + 0.7 * smooth(-280.0, -350.0, m.z)) + 9.0 * p.w;
+                    white = down * smooth(half + 3.0, half - 3.0, m.x) * smooth(0.0, 0.25, p.n.z.max(p.n.y));
+                } else if p.on == bone::NAPE {
+                    white *= smooth(1.13, 0.99, q.z + edge * 3.0);
+                }
+                // White below the knees and under the belly.
+                if limb {
+                    let high = if q.z > -0.1 { 0.52 } else { 0.60 } + 0.20 * noise(vec3(q.x.signum(), q.z.signum(), 0.0) * 7.7, self.seed + 2);
+                    white = white.max(smooth(high + 0.012, high - 0.012, q.y + edge * 2.0));
+                }
+                white.max(smooth(0.700, 0.672, q.y + edge * 2.0 + 0.10 * noise(q * 4.0, self.seed + 3)))
+            }
+            Breed::Simmental => {
+                let mut white = patch(0.20) * smooth(1.25, 1.10, q.y + edge);
+                if face {
+                    // Red round the eye now and then.
+                    let eye = m.distance(vec3(100.0, 128.0, -285.0));
+                    white = smooth(-440.0, -425.0, m.z + 8.0 * p.w) * smooth(38.0 * own(3) - 4.0, 38.0 * own(3) + 4.0, eye + 6.0 * p.w);
+                }
+                if limb {
+                    white = white.max(smooth(0.50, 0.47, q.y + edge * 2.0));
+                }
+                white.max(smooth(0.71, 0.68, q.y + edge * 2.0))
+            }
+            Breed::Hereford => {
+                let mut white = 0.0f32;
+                if face {
+                    white = smooth(-470.0, -440.0, m.z + 10.0 * p.w).min(smooth(-60.0, -30.0, m.y + 0.18 * (m.z + 400.0) + 60.0));
+                }
+                if p.on == bone::NAPE || p.on == bone::NECK || p.on == bone::CHEST {
+                    // Down the throat to the brisket, and a line on the withers.
+                    let throat = smooth(0.30, 0.65, p.n.y * -0.6 + p.n.z * 0.6 + p.w * 0.15) * smooth(0.50, 0.60, q.z);
+                    let crest = smooth(0.055, 0.035, q.x.abs() + edge) * smooth(0.55, 0.85, p.n.y) * smooth(0.45, 0.55, q.z);
+                    white = throat.max(crest);
+                }
+                if limb {
+                    white = white.max(smooth(0.42, 0.38, q.y + edge * 2.0));
+                }
+                white.max(smooth(0.72, 0.69, q.y + edge * 2.0))
+            }
+            _ => 0.0,
+        }
+    }
+
+    fn cow_at(&self, breed: Breed, bull: bool, p: &Place) -> Spot {
+        let (q, m) = (p.q, p.m);
+        let limb = p.on >= bone::LEGS;
+        let face = p.on == bone::HEAD;
+        let base = match breed {
+            Breed::Holstein | Breed::Angus => BLACK,
+            Breed::Jersey => vec3(0.300, 0.150, 0.066),
+            Breed::BrownSwiss => vec3(0.215, 0.148, 0.094),
+            Breed::Hereford => vec3(0.165, 0.046, 0.018),
+            Breed::Simmental => vec3(0.290, 0.105, 0.036),
+            Breed::Highland => vec3(0.270, 0.098, 0.030),
+        } * (0.88 + 0.26 * self.tint);
+        let bright = base.max_element() > 0.05;
+        let mut c = base * (1.0 + p.mottle);
+        let mut hair = match breed {
+            Breed::Highland => 0.085,
+            Breed::Hereford | Breed::Angus => 0.013,
+            _ => 0.0095,
+        };
+        if bright && !face {
+            // Darker on the neck and the shoulder, paler under and inside.
+            let front = smooth(0.35, 0.95, q.z) * if bull { 0.8 } else { 0.35 };
+            blend(&mut c, base * 0.38, front * f32::from(u8::from(p.on <= bone::NAPE || q.y > 0.7)));
+            blend(&mut c, base * 1.5 + 0.03, smooth(0.86, 0.68, q.y + p.w * 0.02) * 0.55);
+        }
+        if breed == Breed::Jersey || breed == Breed::BrownSwiss {
+            if limb {
+                let inside = smooth(0.15, 0.75, -p.n.x * q.x.signum());
+                blend(&mut c, base * 1.7 + 0.08, inside * 0.7);
+                if breed == Breed::Jersey {
+                    blend(&mut c, base * 0.30, smooth(0.52, 0.38, q.y) * smooth(0.0, 0.6, p.n.z) * 0.7);
+                }
+            }
+            if face {
+                let dark = smooth(95.0, 45.0, m.x + p.w * 8.0) * smooth(-330.0, -150.0, m.z);
+                blend(&mut c, base * 0.42, dark * 0.75);
+                let eye = m.distance(vec3(102.0, 128.0, -288.0));
+                blend(&mut c, base * 1.7 + 0.08, smooth(56.0, 34.0, eye + p.w * 6.0) * 0.8);
+            }
+        }
+        let white = self.white(breed, p);
+        let clean = WHITE * (1.0 + 0.6 * p.mottle);
+        blend(&mut c, clean, white);
+        if limb || p.on <= bone::PELVIS {
+            // What a meadow leaves on her legs.
+            blend(&mut c, vec3(0.20, 0.145, 0.085), smooth(0.34, 0.06, q.y + p.w * 0.05) * 0.30);
+        }
+        if limb {
+            hair *= 1.0 - 0.45 * smooth(0.75, 0.45, q.y);
+        }
+        // The udder is bare, pink and soft, with a little down.
+        let milk = !bull && p.on == bone::PELVIS && q.x.abs() < 0.20 && q.z > -0.76 && q.z < -0.16;
+        if milk {
+            let bare = smooth(0.760, 0.715, q.y + 0.09 * smooth(-0.35, -0.20, q.z));
+            let teat = smooth(0.590, 0.570, q.y);
+            let skin = vec3(0.56, 0.335, 0.265).lerp(vec3(0.52, 0.26, 0.20), teat);
+            blend(&mut c, skin * (1.0 + p.mottle), bare);
+            hair *= 1.0 - 0.75 * bare - 0.25 * teat;
+        }
+        if p.on == bone::TAIL {
+            hair *= 1.1;
+        }
+        let pale_nose = matches!(breed, Breed::Hereford | Breed::Simmental | Breed::Highland);
+        if face {
+            hair *= 1.0 - 0.45 * smooth(-430.0, -300.0, m.z);
+            hair += 0.018 * smooth(-395.0, -440.0, m.z) * smooth(110.0, 170.0, m.y);
+            // A pale band round the muzzle.
+            if matches!(breed, Breed::Jersey | Breed::BrownSwiss) {
+                let band = smooth(-104.0, -74.0, m.z + p.w * 8.0);
+                blend(&mut c, vec3(0.66, 0.60, 0.51), band * 0.92);
+            }
+            hair *= 1.0 - 0.55 * smooth(-110.0, -40.0, m.z);
+            let bare = mirror(m, p.w);
+            if bare > 0.0 {
+                // Fine plates with wet furrows between them.
+                let plate = cells(m / 5.2, self.seed);
+                let dark = vec3(0.020, 0.017, 0.017);
+                let pink = vec3(0.47, 0.245, 0.195);
+                let spot = smooth(0.18, 0.30, noise(m * 0.07, self.seed + 12) + 0.3 * noise(m * 0.2, self.seed + 13));
+                let own = if pale_nose { pink } else if breed == Breed::Holstein && white > 0.5 { pink.lerp(dark, spot) } else { dark };
+                let skin = own * (0.72 + 0.50 * plate);
+                blend(&mut c, skin, bare);
+                hair *= 1.0 - bare;
+                return Spot { colour: c, hair, rough: 0.62 - 0.36 * bare };
+            }
+        }
+        if let Some(horn) = self.hoof(p, white > 0.5 || pale_nose) {
+            return horn;
+        }
+        Spot { colour: c, hair, rough: 0.62 }
+    }
+
+    /// The horn of a hoof with its rings: `None` above it.
+    fn hoof(&self, p: &Place, pale: bool) -> Option<Spot> {
+        if p.on < bone::LEGS {
+            return None;
+        }
+        let foot = p.bones[p.on];
+        let toe = foot.tail / self.size;
+        let q = p.q;
+        // The edge of the hair slants down from the front to the heel.
+        let edge = 0.082 - 0.30 * (toe.z - 0.060 - q.z).max(0.0);
+        let dew = q.y < 0.117 && q.z < toe.z - 0.151 + 0.35 * (q.y - 0.105);
+        if q.y > edge + p.w * 0.004 && !dew {
+            return None;
+        }
+        let horn = if pale { vec3(0.200, 0.140, 0.092) } else { vec3(0.045, 0.036, 0.031) };
+        let ring = 1.0 + 0.22 * noise(vec3(q.x * 9.0, q.y * 170.0 + q.z * 30.0, 0.0), self.seed);
+        let mud = smooth(0.030, 0.004, q.y + p.w * 0.01);
+        Some(Spot {
+            colour: (horn * ring).lerp(vec3(0.10, 0.072, 0.045), 0.6 * mud),
+            hair: 0.0,
+            rough: 0.46 + 0.3 * mud,
+        })
+    }
+
+    pub(crate) fn stock_ear(&self, coat: &Coat, across: f32, up: f32, inside: bool) -> Spot {
+        let rim = smooth(0.62, 0.95, across.abs()).max(smooth(0.78, 0.98, up));
+        let breed = match coat.kind {
+            Kind::Cow(breed) => breed,
+            Kind::Boar | Kind::Bison | Kind::Buffalo => {
+                let (back, front, long) = match coat.kind {
+                    Kind::Boar => (vec3(0.026, 0.020, 0.015), vec3(0.075, 0.054, 0.040), 0.040),
+                    Kind::Bison => (vec3(0.022, 0.013, 0.009), vec3(0.030, 0.019, 0.013), 0.060),
+                    _ => (vec3(0.028, 0.024, 0.021), vec3(0.120, 0.082, 0.066), 0.050),
+                };
+                return Spot {
+                    colour: if inside { front.lerp(back, 0.6 * rim) } else { back },
+                    hair: long * (0.25 + 0.75 * rim) * self.size,
+                    rough: 0.60,
+                };
+            }
+            Kind::Pig(breed) => {
+                let dark = matches!(breed, Sty::Saddleback | Sty::Berkshire);
+                let red = breed == Sty::Duroc;
+                let thin = vec3(0.60, 0.270, 0.205);
+                let c = match (dark, red) {
+                    (true, _) => vec3(0.030, 0.026, 0.026),
+                    (_, true) => vec3(0.230, 0.085, 0.040),
+                    _ if inside => thin,
+                    _ => PINK,
+                };
+                return Spot {
+                    colour: c,
+                    hair: if inside { 0.004 } else { 0.010 } * self.size,
+                    rough: 0.50,
+                };
+            }
+        };
+        let base = match breed {
+            Breed::Holstein | Breed::Angus => BLACK,
+            Breed::Jersey => vec3(0.200, 0.100, 0.046),
+            Breed::BrownSwiss => vec3(0.180, 0.124, 0.080),
+            Breed::Hereford => vec3(0.165, 0.046, 0.018),
+            Breed::Simmental => vec3(0.290, 0.105, 0.036),
+            Breed::Highland => vec3(0.270, 0.098, 0.030),
+        };
+        let pink = vec3(0.40, 0.20, 0.155);
+        let pale = match breed {
+            Breed::BrownSwiss | Breed::Jersey => vec3(0.60, 0.52, 0.42),
+            Breed::Holstein | Breed::Angus => BLACK * 2.5,
+            _ => base * 1.3,
+        };
+        let c = if inside { pink.lerp(pale, 0.45 + 0.5 * rim) } else { base };
+        let long = if breed == Breed::Highland { 0.10 } else { 0.026 };
+        Spot {
+            colour: c,
+            hair: if inside { long * (0.35 + 0.65 * rim) } else { 0.010 + 0.35 * long * rim } * self.size,
+            rough: 0.62,
+        }
+    }
+
+    /// The colour of one lock on the tail or the poll.
+    pub(crate) fn stock_lock(&self, coat: &Coat, tail: bool, id: u64) -> Spot {
+        let shade = 0.80 + 0.45 * dice(self.seed + 21, id);
+        let breed = match coat.kind {
+            Kind::Cow(breed) => breed,
+            kind => {
+                let own = dice(self.seed + 22, id);
+                let c = match kind {
+                    Kind::Boar => vec3(0.020, 0.016, 0.013).lerp(vec3(0.110, 0.080, 0.052), 0.5 * own * own),
+                    Kind::Bison if !tail => vec3(0.018, 0.010, 0.007).lerp(vec3(0.075, 0.032, 0.015), own * own),
+                    _ => vec3(0.014, 0.011, 0.010),
+                };
+                return Spot { colour: c * shade, hair: 0.030 * self.size, rough: 0.5 };
+            }
+        };
+        let c = match (breed, tail) {
+            (Breed::Holstein | Breed::Simmental | Breed::Hereford, true) | (Breed::Hereford | Breed::Simmental, false) => WHITE * 0.9,
+            (Breed::Angus | Breed::Holstein, _) => BLACK * 1.5,
+            (Breed::Jersey, true) => BLACK * 2.0,
+            (Breed::Jersey, false) => vec3(0.150, 0.075, 0.035),
+            (Breed::BrownSwiss, _) => vec3(0.110, 0.075, 0.048),
+            (Breed::Highland, _) => vec3(0.330, 0.130, 0.042),
+        };
+        Spot { colour: c * shade, hair: 0.030 * self.size, rough: 0.5 }
+    }
+
+    /// Colours of a horn at its root, along it and at its tip.
+    pub(crate) fn horn(&self) -> [Vec3; 3] {
+        match self.stock.map(|c| c.kind) {
+            Some(Kind::Boar) => [vec3(0.30, 0.215, 0.120), vec3(0.62, 0.54, 0.40), vec3(0.66, 0.60, 0.48)],
+            Some(Kind::Bison) => [vec3(0.100, 0.086, 0.074), vec3(0.120, 0.108, 0.096), vec3(0.022, 0.019, 0.018)],
+            Some(Kind::Buffalo) => [vec3(0.170, 0.140, 0.112), vec3(0.130, 0.110, 0.092), vec3(0.020, 0.018, 0.017)],
+            _ => [vec3(0.30, 0.235, 0.155), vec3(0.50, 0.42, 0.30), vec3(0.030, 0.024, 0.020)],
+        }
+    }
+
+    /// The moist skin along the lips and in the nostrils.
+    pub(crate) fn wet(&self) -> Vec3 {
+        let dark = vec3(0.021, 0.017, 0.017);
+        match self.stock.map(|c| c.kind) {
+            Some(Kind::Cow(Breed::Hereford | Breed::Simmental | Breed::Highland)) => vec3(0.36, 0.17, 0.135),
+            Some(Kind::Pig(b)) if !matches!(b, Sty::Saddleback | Sty::Berkshire) => vec3(0.42, 0.185, 0.145),
+            _ => dark,
+        }
+    }
+
+    /// The bare edge of the lids.
+    pub(crate) fn lid(&self) -> Vec3 {
+        match self.stock.map(|c| c.kind) {
+            Some(Kind::Pig(Sty::LargeWhite | Sty::OldSpot)) => vec3(0.46, 0.195, 0.150),
+            Some(Kind::Pig(Sty::Duroc)) => vec3(0.16, 0.070, 0.045),
+            _ => vec3(0.009, 0.007, 0.0065),
+        }
+    }
+
+    /// Whether its skin shows through a few thin hairs.
+    pub fn sparse(&self) -> bool {
+        matches!(self.stock.map(|c| c.kind), Some(Kind::Pig(_)))
+    }
+
+    /// Grizzled bristles: black at the root, straw at the tip.
+    fn boar_at(&self, p: &Place) -> Spot {
+        let (q, m) = (p.q, p.m);
+        let face = p.on == bone::HEAD;
+        let limb = p.on >= bone::LEGS;
+        let dark = vec3(0.020, 0.016, 0.013);
+        let straw = vec3(0.150, 0.108, 0.070) * (0.8 + 0.4 * self.tint);
+        let salt = 0.5 + 0.5 * noise(q * vec3(90.0, 60.0, 40.0), self.seed + 6);
+        let mut c = dark.lerp(straw, 0.12 + 0.62 * salt * salt) * (1.0 + 2.0 * p.mottle);
+        // Darker along the ridge, paler low on the flank.
+        blend(&mut c, dark, 0.65 * smooth(0.70, 0.90, q.y + 0.03 * p.w));
+        let mut hair = 0.042 + 0.022 * smooth(0.60, 0.85, q.y) * smooth(-0.35, 0.10, q.z);
+        if limb {
+            blend(&mut c, dark, 0.92 * smooth(0.42, 0.30, q.y + 0.03 * p.w));
+            hair *= 0.34 + 0.50 * smooth(0.26, 0.42, q.y);
+            let toe = p.bones[p.on].tail / self.size;
+            let high = 0.043 - 0.25 * (toe.z - 0.030 - q.z).max(0.0);
+            let dew = q.y < 0.056 && q.z < toe.z - 0.080;
+            if q.y < high + 0.002 * p.w || dew {
+                let mud = smooth(0.030, 0.0, q.y + 0.01 * p.w);
+                return Spot { colour: vec3(0.038, 0.032, 0.028).lerp(vec3(0.10, 0.072, 0.045), 0.6 * mud), hair: 0.0, rough: 0.55 };
+            }
+        }
+        if p.on == bone::TAIL {
+            hair = 0.014;
+        }
+        if face {
+            // Pale from the corner of the mouth back over the cheek; the
+            // snout, the brow and round the eye are nearly black.
+            let cheek = smooth(-90.0, -150.0, m.z + 14.0 * p.w) * smooth(100.0, 60.0, m.y + 12.0 * p.w) * smooth(-330.0, -270.0, m.z);
+            blend(&mut c, vec3(0.200, 0.160, 0.115), 0.50 * cheek * (0.5 + 0.5 * salt));
+            let top = smooth(50.0, 26.0, m.x) * smooth(-60.0, -130.0, m.z) * smooth(-250.0, -200.0, m.z);
+            blend(&mut c, straw * 1.1, 0.45 * top * salt);
+            blend(&mut c, dark, 0.80 * smooth(-110.0, -50.0, m.z + 12.0 * p.w));
+            let eye = m.distance(vec3(56.0, 106.0, -190.0));
+            blend(&mut c, dark, 0.75 * smooth(48.0, 26.0, eye + 6.0 * p.w));
+            hair = 0.009 + 0.030 * smooth(-130.0, -290.0, m.z) + 0.016 * cheek;
+            let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 37.0) - 8.0);
+            if disc > 0.0 {
+                let pore = cells(vec3(m.x, m.y, 0.0) / 3.4, self.seed);
+                let raw = vec3(0.105, 0.070, 0.060) * (0.75 + 0.35 * pore) * (1.0 + 1.5 * p.mottle);
+                blend(&mut c, raw, disc);
+                let soil = smooth(0.10, 0.55, noise(m * 0.09, self.seed + 15) + 0.4 * noise(m * 0.35, self.seed + 16));
+                blend(&mut c, vec3(0.085, 0.060, 0.040), soil * 0.5 * disc);
+                hair *= 1.0 - disc;
+                return Spot { colour: c, hair, rough: 0.60 - 0.22 * disc * (1.0 - soil) };
+            }
+        }
+        Spot { colour: c, hair, rough: 0.50 }
+    }
+
+    /// The two buffaloes. `bison` has a woolly front and a short-haired back;
+    /// the other a thin black coat with old mud in it.
+    fn wild_ox_at(&self, bison: bool, p: &Place) -> Spot {
+        let (q, m) = (p.q, p.m);
+        let face = p.on == bone::HEAD;
+        let limb = p.on >= bone::LEGS;
+        let fore = limb && q.z > 0.0;
+        let edge = 0.05 * p.w + 0.02 * noise(q * 50.0, self.seed + 4);
+        let (mut c, mut hair);
+        if bison {
+            let bare = vec3(0.046, 0.028, 0.019);
+            let dark = vec3(0.019, 0.011, 0.008);
+            let cape = vec3(0.170, 0.083, 0.036) * (0.75 + 0.5 * self.tint);
+            // The cape ends in a line behind the shoulder.
+            let front = smooth(0.02, 0.16, q.z + edge - 0.12 * (q.y - 1.0));
+            c = bare * (1.0 + 2.0 * p.mottle);
+            hair = 0.012 + 0.058 * front;
+            let clump = 0.5 + 0.5 * noise(q * vec3(13.0, 9.0, 13.0), self.seed + 5);
+            let high = smooth(0.92, 1.30, q.y + edge) * smooth(0.95, 0.60, q.z);
+            blend(&mut c, dark.lerp(cape, high) * (0.65 + 0.7 * clump), front);
+            if limb {
+                blend(&mut c, dark, smooth(0.95, 0.75, q.y) * 0.8);
+                hair = if fore { 0.012 + 0.085 * smooth(0.40, 0.56, q.y) } else { hair.min(0.014) };
+            }
+            if face || p.on == bone::NAPE {
+                c = dark.lerp(vec3(0.055, 0.025, 0.013), smooth(120.0, 230.0, m.y) * clump);
+                hair = 0.030 + 0.045 * smooth(-190.0, -350.0, m.z);
+                hair *= 0.25 + 0.75 * smooth(-60.0, -170.0, m.z);
+                let eye = m.distance(vec3(112.0, 126.0, -285.0));
+                hair *= 0.25 + 0.75 * smooth(24.0, 60.0, eye);
+            }
+        } else {
+            c = vec3(0.032, 0.026, 0.022) * (1.0 + 2.5 * p.mottle);
+            hair = 0.012;
+            // Dust and dry mud, thickest on the back and the flank.
+            let cake = noise(q * 3.2, self.seed + 14) + 0.5 * noise(q * 9.0, self.seed + 15) + 0.25 * noise(q * 31.0, self.seed + 16);
+            let mud = smooth(-0.05, 0.45, cake + 0.25 * smooth(0.9, 1.35, q.y));
+            blend(&mut c, vec3(0.150, 0.118, 0.088), mud * if face { 0.18 } else { 0.42 });
+            if face {
+                hair = 0.008;
+                let eye = m.distance(vec3(106.0, 126.0, -285.0));
+                blend(&mut c, vec3(0.075, 0.060, 0.050), 0.6 * smooth(60.0, 36.0, eye + 6.0 * p.w));
+                // Hair hangs from the jaw.
+                hair += 0.035 * smooth(-20.0, -70.0, m.y);
+            } else if p.on <= bone::NAPE && p.n.y < -0.3 {
+                hair = 0.020;
+            }
+        }
+        if p.on == bone::TAIL {
+            hair = 0.012;
+        }
+        if limb {
+            blend(&mut c, vec3(0.120, 0.092, 0.064), smooth(0.30, 0.05, q.y + 0.05 * p.w) * 0.35);
+            if let Some(horn) = self.hoof(p, false) {
+                return horn;
+            }
+        }
+        if face {
+            let bare = mirror(m, p.w);
+            if bare > 0.0 {
+                let plate = cells(m / 5.2, self.seed);
+                blend(&mut c, vec3(0.022, 0.018, 0.018) * (0.7 + 0.6 * plate), bare);
+                hair *= 1.0 - bare;
+                return Spot { colour: c, hair, rough: 0.62 - 0.34 * bare };
+            }
+        }
+        Spot { colour: c, hair, rough: 0.60 }
+    }
+
+    /// Skin with a thin coat over it. The hair lets most of it be seen.
+    fn pig_at(&self, breed: Sty, p: &Place) -> Spot {
+        let (q, m) = (p.q, p.m);
+        let face = p.on == bone::HEAD;
+        let limb = p.on >= bone::LEGS;
+        let edge = 0.03 * p.w + 0.010 * noise(q * 45.0, self.seed + 4);
+        let black = vec3(0.024, 0.021, 0.021);
+        // Blood near the skin: redder where it is thin, folds or lies on the ground.
+        let mut skin = PINK * (1.0 + 0.8 * p.mottle);
+        let flush = 0.35 * smooth(-0.2, 0.6, noise(q * 5.0, self.seed + 5));
+        blend(&mut skin, vec3(0.60, 0.270, 0.205), flush);
+        blend(&mut skin, vec3(0.56, 0.250, 0.190), smooth(0.34, 0.26, q.y + edge) * 0.6);
+        let spots = noise(q * 4.3 + 2.0, self.seed + 6) + 0.4 * noise(q * 11.0, self.seed + 7);
+        let mut hair = 0.020;
+        let dark = match breed {
+            Sty::LargeWhite => 0.0,
+            Sty::OldSpot => smooth(0.60, 0.64, spots + edge),
+            Sty::Saddleback => {
+                let band = smooth(0.135, 0.105, (q.z - 0.285 + 0.5 * edge).abs());
+                1.0 - band.max(f32::from(u8::from(limb && q.z > 0.0)))
+            }
+            Sty::Duroc => 0.0,
+            Sty::Berkshire => {
+                let sock = smooth(0.17, 0.15, q.y + edge);
+                let nose = if face { smooth(-60.0, -40.0, m.z + 14.0 * p.w) } else { 0.0 };
+                1.0 - sock.max(nose)
+            }
+        };
+        let mut c = skin;
+        if breed == Sty::Duroc {
+            blend(&mut c, vec3(0.200, 0.070, 0.030) * (1.0 + 2.0 * p.mottle), 0.88);
+            hair = 0.024;
+        }
+        blend(&mut c, black * (1.0 + 2.0 * p.mottle), dark);
+        // It lies in the mud.
+        let mud = smooth(0.30, 0.02, q.y + 0.06 * p.w) * 0.55 + 0.25 * smooth(0.35, 0.7, noise(q * 6.0, self.seed + 14)) * smooth(0.62, 0.35, q.y);
+        blend(&mut c, vec3(0.120, 0.082, 0.052), mud * if limb { 0.8 } else { 0.5 });
+        if face {
+            hair = 0.010 + 0.012 * smooth(-150.0, -240.0, m.z);
+            let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 37.0) - 16.0);
+            if disc > 0.0 {
+                let pore = cells(vec3(m.x, m.y, 0.0) / 3.4, self.seed);
+                let raw = vec3(0.60, 0.285, 0.225).lerp(black, dark);
+                let raw = raw * (0.80 + 0.28 * pore) * (1.0 + 1.2 * p.mottle);
+                blend(&mut c, raw, disc);
+                // Earth on it from the last thing it dug for.
+                let soil = smooth(0.15, 0.55, noise(m * 0.09, self.seed + 15) + 0.4 * noise(m * 0.35, self.seed + 16));
+                blend(&mut c, vec3(0.095, 0.065, 0.042), soil * 0.45 * disc);
+                hair *= 1.0 - disc;
+                return Spot { colour: c, hair, rough: 0.60 - 0.24 * disc * (1.0 - soil) };
+            }
+        }
+        if limb {
+            hair *= 0.7;
+            let toe = p.bones[p.on].tail / self.size;
+            let high = 0.043 - 0.25 * (toe.z - 0.030 - q.z).max(0.0);
+            let dew = q.y < 0.056 && q.z < toe.z - 0.080;
+            if q.y < high + 0.002 * p.w || dew {
+                let horn = if dark > 0.5 { vec3(0.040, 0.034, 0.030) } else { vec3(0.260, 0.185, 0.125) };
+                let ring = 1.0 + 0.2 * noise(vec3(q.x * 12.0, q.y * 260.0, 0.0), self.seed);
+                let mud = smooth(0.030, 0.0, q.y + 0.01 * p.w);
+                return Spot { colour: (horn * ring).lerp(vec3(0.10, 0.072, 0.045), 0.7 * mud), hair: 0.0, rough: 0.55 };
+            }
+        }
+        Spot { colour: c, hair, rough: 0.52 }
+    }
+}
+
+/// The wet mirror of a cow, 1 inside it: from the lip up between the nostrils.
+fn mirror(m: Vec3, w: f32) -> f32 {
+    let half = 37.0 + 22.0 * smooth(70.0, 50.0, m.y) - 14.0 * smooth(38.0, 6.0, m.y);
+    let top = 79.0 - 9.0 * (m.x / 40.0).powi(2);
+    let to = (half - m.x).min(top - m.y).min(m.y - 1.0).min(m.z + 46.0) + w * 1.6;
+    smooth(-1.0, 1.2, to)
+}
+
+/// 0 on the furrows between small plates, 1 in the middle of one.
+fn cells(p: Vec3, seed: u64) -> f32 {
+    let c = p.floor();
+    let (mut a, mut b) = (9.0f32, 9.0f32);
+    for i in 0..27 {
+        let o = c + vec3((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32) - 1.0;
+        let id = o.to_array().iter().fold(7u64, |id, &n| {
+            id.wrapping_mul(1031).wrapping_add((n as i64 + 512) as u64)
+        });
+        let at = o + 0.15 + 0.7 * vec3(dice(seed, 3 * id), dice(seed, 3 * id + 1), dice(seed, 3 * id + 2));
+        let d = p.distance(at);
+        if d < a {
+            (a, b) = (d, a);
+        } else {
+            b = b.min(d);
+        }
+    }
+    smooth(0.02, 0.35, b - a)
+}

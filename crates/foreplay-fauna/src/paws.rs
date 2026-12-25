@@ -66,9 +66,14 @@ impl Skull {
     }
 
     pub fn head(&self) -> Vec<Row> {
+        self.place(self.rows)
+    }
+
+    /// Rows drawn on the skull, where the head is carried.
+    pub fn place(&self, rows: &[Row]) -> Vec<Row> {
         let k = self.big;
         let set = |&(on, a, b, ra, rb, wide, soft): &Row| (on, self.at(a), self.at(b), ra * k, rb * k, wide, soft * k);
-        self.rows.iter().map(set).collect()
+        rows.iter().map(set).collect()
     }
 }
 

@@ -286,6 +286,7 @@ impl Plan {
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
             "grey wolf" => (0.70, 0.90),
+            _ if self.skin.stock.is_some() => (0.48, 0.80),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
@@ -294,6 +295,7 @@ impl Plan {
         } else {
             (0.92, 0.0068)
         };
+        let lips = self.skin.wet();
         body.vertices = each(points.len(), |i| {
             let mut p = points[i];
             let mut n = Vec3::Y;
@@ -306,7 +308,7 @@ impl Plan {
             // Bare, wet skin in the nostrils and between the lips.
             let deep = -field(&self.flesh, p);
             let bare = smooth(0.0006, 0.0025, deep);
-            let inner = vec3(0.016, 0.009, 0.009) * smooth(0.016, 0.001, deep);
+            let inner = (vec3(0.016, 0.009, 0.009) + lips * 0.12) * smooth(0.016, 0.001, deep);
             v.colour = v.colour.lerp(inner, bare);
             // Dark, moist skin along the lips and the rims of the nostrils.
             let rim = |h: &Flesh| {
@@ -316,7 +318,7 @@ impl Plan {
             let wet = self.hollows.iter().map(rim).fold(bare, f32::max);
             v.colour = v
                 .colour
-                .lerp(vec3(0.021, 0.017, 0.017), wet * (1.0 - bare) * full);
+                .lerp(lips, wet * (1.0 - bare) * full);
             v.hair *= 1.0 - wet;
             v.rough += (moist - v.rough) * wet;
             v
@@ -525,9 +527,12 @@ impl Plan {
             }
             path.push((p, out));
         }
-        let look = &self.skin.lock(id);
-        let root = self.dress(lock.root, Vec3::Y);
         let tail = lock.bone == bone::TAIL;
+        let look = &match &self.skin.stock {
+            Some(coat) => self.skin.stock_lock(coat, tail, id),
+            None => self.skin.lock(id),
+        };
+        let root = self.dress(lock.root, Vec3::Y);
         Self::sheet(body, 2, steps, false, |u, v| {
             let i = (v * steps as f32).round() as usize;
             let (c, out) = path[i];
@@ -582,6 +587,9 @@ impl Plan {
             let a = u * std::f32::consts::TAU;
             let d = frames[i].0.lerp(frames[i + 1].0, t) * a.cos()
                 + frames[i].1.lerp(frames[i + 1].1, t) * a.sin();
+            if self.skin.stock.is_some() {
+                return self.horn_at(c, d, r, v);
+            }
             // Beaded and grooved, worn smooth and pale at the tips.
             let old = 1.0 - (0.0055 / r.max(0.001)).min(1.0);
             let bump = noise(c * 160.0 + d * 2.0, self.seed) * old;
@@ -600,6 +608,31 @@ impl Plan {
                 weights: [1.0, 0.0, 0.0, 0.0],
             }
         });
+    }
+}
+
+impl Plan {
+    /// A spot on a horn: rings of growth near its root, smooth at the tip.
+    fn horn_at(&self, c: Vec3, d: Vec3, r: f32, v: f32) -> Vertex {
+        let old = smooth(0.62, 0.05, v);
+        let k = 1.0 / self.skin.size;
+        let ring = noise(vec3(v * 46.0, 0.0, 0.0) + d * 0.35, self.seed + 51);
+        let fine = noise(c * k * vec3(300.0, 300.0, 300.0), self.seed + 52);
+        let [root, middle, tip] = self.skin.horn();
+        let colour = root
+            .lerp(middle, smooth(0.0, 0.40, v))
+            .lerp(tip, smooth(0.66, 0.90, v + 0.05 * ring));
+        Vertex {
+            pos: c + d * r * (1.0 + 0.045 * ring * old) * if v > 0.999 { 0.05 } else { 1.0 },
+            normal: d.normalize_or(Vec3::Y),
+            colour: colour * (1.0 + (0.20 * ring + 0.12 * fine) * (0.35 + 0.65 * old)),
+            rough: 0.36 + 0.25 * old,
+            hair: 0.0,
+            grain: Vec3::Y,
+            loose: 0.0,
+            bones: [bone::HEAD as u8, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        }
     }
 }
 
