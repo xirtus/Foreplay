@@ -1681,6 +1681,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             t.c.iter_mut().for_each(|c| c.p.y -= 2.0);
         }
     }
+    if std::env::var_os("PLAIN").is_some() {
+        beast.tris.retain(|t| !matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS));
+    }
     println!(
         "{} triangles, {:.1} s",
         beast.tris.len(),
@@ -1787,7 +1790,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         Box::new(snowed(ahead, true))
     };
-    let backdrop = |d: Vec3| backdrop(d);
+    // `PLAIN=1`: before a pale wall.
+    let plain = std::env::var_os("PLAIN").is_some();
+    let backdrop = |d: Vec3| if plain { Vec3::splat(0.68) } else { backdrop(d) };
     // A photograph is mostly taken with the sun behind the camera.
     let behind = (view_is == "like").then(|| {
         let back = (eye - to).normalize();
@@ -1798,7 +1803,14 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // A black animal wants a longer exposure.
     let open_up = if matches!(plan.name, "bison" | "buffalo") { 1.55 } else { 1.15 };
     let sky = |d: Vec3| {
-        if cloudy {
+        if plain {
+            // A studio: broad light from above and in front, a dark floor.
+            // A wide lamp over the camera lies as a pale sheet on eyes and nose.
+            let back = (eye - to).normalize();
+            let side = Vec3::Y.cross(back).normalize();
+            let lamp = smooth(0.42, 0.52, d.y) * smooth(0.86, 0.76, d.y) * smooth(0.50, 0.40, d.dot(side).abs()) * smooth(0.0, 0.1, d.dot(back));
+            Vec3::splat(0.95 + 1.25 * smooth(-0.35, 0.65, d.y)) + vec3(4.6, 4.9, 5.3) * lamp
+        } else if cloudy {
             vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * open_up
         } else {
             sky(d)
@@ -2985,7 +2997,7 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "bee-inside" => 2,
         _ => 0,
     };
-    let cell = if what == "bee-head" { 0.018 } else { 0.026 };
+    let cell = if matches!(what, "bee-head" | "bee-face") { 0.018 } else { 0.026 };
     let mut bee = bee::Bee::new(cell, open, vec3(1.6, 6.2, 0.6), turn, &mut rng);
     let mut tris = std::mem::take(&mut bee.tris);
     flower(&mut tris, &mut rng);
@@ -3024,6 +3036,18 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.108,
             0.45,
         ),
+        "bee-side" => (
+            turn * vec3(8.0, 6.0, 100.0),
+            bee.put(vec3(-1.7, -0.9, 0.0)),
+            0.125,
+            0.60,
+        ),
+        "bee-face" => (
+            turn * (foreplay_fauna::honey_bee::turned() * vec3(72.0, 40.0, 11.0)),
+            bee.put(vec3(2.9, -0.9, 0.0)),
+            0.075,
+            0.60,
+        ),
         "bee-wing" => (
             vec3(-12.0, 78.0, 44.0),
             bee.put(vec3(-4.6, 0.8, 2.6)),
@@ -3043,7 +3067,12 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let backdrop = garden(23, -from.normalize());
     let sun = (
-        vec3(0.50, 0.70, 0.52),
+        // Its face looks down, so the sun stands behind the camera for it.
+        if what == "bee-face" {
+            from.normalize() + Vec3::Y * 0.55 + Vec3::X * 0.35
+        } else {
+            vec3(0.50, 0.70, 0.52)
+        },
         vec3(3.3, 3.0, 2.5) * PI * 0.85,
         0.02,
     );

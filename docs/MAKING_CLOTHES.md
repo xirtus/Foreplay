@@ -55,6 +55,7 @@ Give the person bare skin (`Outfit::base_body`) and leave out skin triangles who
 About 0.6 ms a frame for a dress and 1.6 ms for jeans, shirt and sneakers, and up to twice that at a run. The island dresses its people like this:
 `foreplay-showcase` `play/wardrobe.rs` says who wears what, and
 `cargo run --release -p foreplay-showcase --example clothes_stills -- out.ppm sit Mateo,Selene` shows them.
+There are two sets, bright colours (what everyone wears) and a dark one: **Clothes** in the settings (P), `--set clothes=dark`, or `dark` as the last argument of the example.
 `dash` instead of `sit` runs them at 7 m/s as the game does, and says how much skin comes out of the clothes on the way.
 
 Underneath is `Ready`, for one's own way of drawing. Hanging an outfit takes a minute or two on a processor. Do it once, keep the result, and wear it:
