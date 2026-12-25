@@ -44,7 +44,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     };
     let floor = |v: bevy_math::Vec2| ground(v.x, v.y);
     let mut live = grown.moves(
-        vec3(0.0, ground(0.0, 0.0) + dial("HIGH", 0.21), 0.0),
+        vec3(0.0, ground(0.0, 0.0) + dial("HIGH", 0.34), 0.0),
         0.0,
         dial("OWN", 0.62),
     );
@@ -73,7 +73,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     } else {
         let aim =
             Quat::from_rotation_y(dial("AIM", -1.15)) * Quat::from_rotation_x(dial("DIP", 0.0));
-        grown.posture(&live, dial("LEAN", 1.0), 0.6, aim)
+        grown.posture(&live, dial("LEAN", 1.35), 0.6, aim)
     };
     let all = grown.posed(&now);
     let joint = |j: usize| now.pose.joints[j];
