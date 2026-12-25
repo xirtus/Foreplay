@@ -609,6 +609,9 @@ pub struct Flight {
     /// What the gusts do to it.
     pub buffet: Buffet,
     time: f32,
+    /// How hard its beats are, and that the last one is over.
+    work: f32,
+    ends: bool,
     /// How hard it would work, which it takes up softly.
     strains: f32,
     /// How many beats it has done.
@@ -637,6 +640,8 @@ impl Flight {
             wind: wind::CALM,
             buffet: Buffet::default(),
             time,
+            work: 0.0,
+            ends: true,
             count: 0,
             own: time,
             rest: bones.iter().map(|&p| p * 0.001).collect(),
@@ -664,8 +669,7 @@ impl Flight {
         } else {
             0.0
         };
-        let quick = 0.86 * self.manner.way.beats[0];
-        self.beat += (work - self.beat) * (1.0 - (-quick * dt).exp());
+        self.works(dt, work, 1.6 * self.manner.way.beats[0]);
         let turning = (self.speed / round * smooth(1.5, 0.3, (far - round).abs() / round)
             + 0.6 * miss)
             .clamp(-0.75, 0.75);
@@ -709,10 +713,29 @@ impl Flight {
         self.pitch += (nose - self.pitch) * soft(6.0);
         self.at = at;
         self.settle = settle;
-        self.beat += (work - self.beat) * soft(8.0);
+        self.works(dt, work, (4.0 * self.manner.way.beats[0]).min(14.0));
         // Slow flight is hard work, and so is the way up.
         let slow = smooth(0.75, 0.35, self.speed / self.manner.speed);
         self.beats(dt, slow.max(way.y / 2.5).max(1.6 * settle));
+    }
+
+    /// Beats so hard, or stops: from a glide down at once, and back into one on
+    /// the way up.
+    fn works(&mut self, dt: f32, work: f32, quick: f32) {
+        let way = self.manner.way;
+        if work < 0.05 {
+            let step = dt * way.rate(self.strain);
+            let free = self.settle.max(self.tuck) > 0.02;
+            self.ends |= free || way.ends(self.phase, step);
+        } else {
+            if self.beat < 0.03 {
+                self.phase = way.starts();
+            }
+            self.ends = false;
+            self.work = work;
+        }
+        let to = if self.ends { 0.0 } else { self.work };
+        self.beat += (to - self.beat) * (1.0 - (-quick * dt).exp());
     }
 
     /// The gusts at both wings.
@@ -768,7 +791,10 @@ impl Flight {
     #[must_use]
     pub fn pose(&self) -> Pose {
         let t = self.time;
-        let lean = self.bank + self.buffet.roll();
+        let open = 1.0 - self.settle.max(self.tuck).clamp(0.0, 1.0);
+        let float = self.manner.way.floats(t, self.own);
+        let rolls = self.buffet.roll() + open * float.roll;
+        let lean = self.bank + rolls;
         let rears = 0.95 * smooth(0.0, 0.7, self.settle);
         let calm = 1.0 - self.beat;
         let sway = |speed: f32, k: f32| (t * speed + k).sin();
@@ -788,7 +814,7 @@ impl Flight {
             self.strain,
         );
         let trunk = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(-0.05 + 0.02 * sway(0.7, 0.0) - self.pitch - rears - limb.nod)
+            * Quat::from_rotation_x(-0.05 - open * float.nod - self.pitch - rears - limb.nod)
             * Quat::from_rotation_z(-lean);
         let mut joints = vec![(trunk, self.at); self.rest.len()];
         let hang = |joints: &mut [(Quat, Vec3)], bone: usize, on: usize, turn: Quat| {
@@ -804,13 +830,14 @@ impl Flight {
             &mut joints,
             usize::from(SKULL),
             0,
-            Quat::from_rotation_z(self.bank * 0.85 + self.buffet.roll())
+            Quat::from_rotation_z(self.bank * 0.85 + rolls)
                 * Quat::from_rotation_y(look * self.manner.gaze)
                 * Quat::from_rotation_x(
                     self.manner.bow
                         + 0.15 * calm * sway(0.31, 2.0)
                         + 0.7 * self.pitch * (1.0 - self.tuck)
                         + limb.nod
+                        + open * float.nod
                         + rears,
                 ),
         );
@@ -819,27 +846,30 @@ impl Flight {
             &mut joints,
             usize::from(RUDDER),
             0,
-            Quat::from_rotation_z(
-                0.25 * sway(0.9, 0.5) - 0.3 * self.bank - 0.8 * self.buffet.roll(),
-            ) * Quat::from_rotation_x(0.06 * sway(1.3, 0.0)),
+            Quat::from_rotation_z(0.25 * sway(0.9, 0.5) - 0.3 * self.bank - 0.8 * rolls)
+                * Quat::from_rotation_x(0.06 * sway(1.3, 0.0)),
         );
         // How much of its hand lies beyond where the fingers bend.
         let free = 1.0 - (self.rest[6].x - self.rest[5].x) / made[2].x;
         for (s, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let k = usize::from(ARMS[s]);
-            let flutter = 0.012 * sway(3.1, side) + 0.008 * sway(7.3, side * 2.0);
+            // It never lies still on the air; a beat hides some of that.
+            let some = open * (1.0 - 0.5 * full);
+            let [arm, hand] = [float.arms[s], float.hands[s]].map(|a| a * some);
             let lift = self.buffet.lifts()[s];
             // Gliding, it bends its wings more the harder it blows.
-            let bend = (1.0 - full) * way.tucks.to_radians() * self.wind.mean(self.at.y).length();
+            let bend = (1.0 - full)
+                * (way.tucks.to_radians() * self.wind.mean(self.at.y).length()
+                    + open * float.draws);
             // How much further up and back than Instinct has each joint: the
             // wing gives in the wind, and is drawn in to fall or to sit.
             let more = [
                 (
-                    flutter + lift,
+                    arm + lift,
                     0.61 * bend + 1.2 * laid + 0.25 * bent + 1.25 * gone,
                 ),
-                (flutter, -bend - 0.55 * bent),
-                (0.0, 2.26 * bend + 1.25 * bent + 0.2 * gone),
+                (0.0, -bend - 0.55 * bent),
+                (hand, 2.26 * bend + 1.25 * bent + 0.2 * gone),
             ];
             // Which way each part of the wing points, and the bone in it.
             let (mut points, mut was) = (Quat::IDENTITY, Quat::IDENTITY);
@@ -888,7 +918,7 @@ impl Flight {
             }
             joints[k + 1].1 = wrist - joints[k + 1].0 * fore.1;
             // Fingers bend up while they carry.
-            let tip = 0.10 * (1.0 - full) + 0.04 * sway(5.7, side) + limb.tip;
+            let tip = 0.10 * (1.0 - full) + hand + limb.tip;
             hang(&mut joints, k + 3, k + 2, Quat::from_rotation_z(tip * side));
         }
         // The trunk goes up as the wings come down; the neck takes most of it
@@ -899,7 +929,8 @@ impl Flight {
             } else {
                 1.0
             };
-            at.y += part * limb.rise + self.buffet.heave();
+            at.y +=
+                part * (limb.rise + open * float.heave * self.manner.span) + self.buffet.heave();
         }
         Pose {
             joints,
@@ -975,6 +1006,30 @@ mod tests {
             // As far up as down as in the films, but for a few degrees.
             assert!((0.5 * (high + low)).abs() < 8.0, "{name}");
         }
+    }
+
+    /// A gliding pelican holds its arms up and its hands down as filmed, on
+    /// average over a minute.
+    #[test]
+    fn a_pelican_glides_on_the_wings_of_the_film() {
+        let k = &pelican::CALIFORNIAN;
+        let mut fly = k.flight(Vec3::ZERO, 0.0, 0.0);
+        let body = k.grow();
+        let far = |i: &usize| ordered(body.vertices[*i].pos.x);
+        let last = (0..body.vertices.len()).max_by_key(far).expect("a body");
+        let deg = |v: Vec3| v.y.atan2(v.with_y(0.0).length()).to_degrees();
+        let mut mean = [0.0f32; 2];
+        for i in 0..60 {
+            fly.time = i as f32;
+            let pose = fly.pose();
+            let level = pose.joints[0].0.inverse();
+            let tip = body.posed(&pose)[last].0;
+            let [shoulder, wrist] = [0, 2].map(|j| pose.joints[usize::from(ARMS[0]) + j].1);
+            mean[0] += deg(level * (wrist - shoulder)) / 60.0;
+            mean[1] += deg(level * (tip - wrist)) / 60.0;
+        }
+        println!("arms {:.1}, hands {:.1}", mean[0], mean[1]);
+        assert!((5.0..8.0).contains(&mean[0]) && (-7.0..-2.0).contains(&mean[1]));
     }
 
     fn ordered(x: f32) -> i32 {

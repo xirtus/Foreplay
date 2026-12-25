@@ -136,7 +136,7 @@ pub struct Oars {
 /// degrees up and 12 down, and the piece before the peduncle 32 up and 36 down.
 /// The film has the middle of the flukes; from there to their tip the line goes
 /// on as it came, which is a guess. That gives a swing of 0.28; with joints as
-/// stiff as ours it takes 0.335 to bend the body and throw the tail as far.
+/// stiff as ours it takes 0.375 to bend the body and throw the tail as far.
 const DOLPHIN_EASE: &[Mark] = &[
     (0.0, 0.497, -39.6),
     (0.325, 0.218, -74.9),
@@ -196,9 +196,9 @@ pub const BOTTLENOSE: Way = Way {
     oars: None,
     loose: Some(Loose {
         beats: 0.59,
-        swing: 0.335,
+        swing: 0.375,
         line: DOLPHIN_EASE,
-        arch: 0.38,
+        arch: 0.36,
         again: 0.88,
     }),
 };
@@ -766,6 +766,17 @@ impl Way {
         b[k].x + (b[k + 1].x - b[k].x) * (rate - b[k].y) / (b[k + 1].y - b[k].y)
     }
 
+    /// How hard it brakes when it is so much `over` the speed it wants. One
+    /// that kicks and glides lets it run out, unless it has to stop there.
+    fn stops(&self, want: f32, over: f32, long: f32) -> f32 {
+        let much = smooth(0.0, 0.5 * want.max(0.12 * long), over);
+        if self.glides {
+            0.6 * much * smooth(0.40, 0.15, want / long)
+        } else {
+            much
+        }
+    }
+
     /// The swing of the midline at `x` as a turning arrow, against the tail
     /// tip's, when it works as hard as `hard`.
     /// `ease` is how much of it is a kick at its ease.
@@ -905,7 +916,7 @@ impl Beat {
         }
         let over = speed - 1.15 * want;
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
-        self.stops += (smooth(0.0, 0.5 * want.max(0.12 * long), over) - self.stops) * soft(10.0);
+        self.stops += (way.stops(want, over, long) - self.stops) * soft(10.0);
         self.brake += (self.stops - self.brake) * soft(10.0);
 
         // How fast would the water have to be left behind to gain what is
@@ -1019,7 +1030,7 @@ impl Beat {
     ) -> f32 {
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
         let over = speed - 1.25 * want;
-        self.stops += (smooth(0.0, 0.5 * want.max(0.12 * long), over) - self.stops) * soft(10.0);
+        self.stops += (way.stops(want, over, long) - self.stops) * soft(10.0);
         self.brake += (self.stops - self.brake) * soft(10.0);
         // No two kicks are alike. Where the last one stopped tells the next.
         let luck = |k: f32| {
@@ -1132,7 +1143,11 @@ impl Beat {
                 * (phase * TAU + mid.to_angle()).cos()
                 * smooth(0.0, 0.16, swing)
         };
-        self.both().map(one).iter().sum()
+        let feathers: f32 = self.both().map(one).iter().sum();
+        // In a kick at its ease the film shows the way of the tail itself: it
+        // is thrown on in line with the peduncle, up as well as down.
+        let thrown = (self.off(way, root) - self.off(way, 1.0)).atan2(1.0 - root);
+        feathers.lerp(thrown, self.ease)
     }
 
     /// Lays the joints of a spine on the midline.

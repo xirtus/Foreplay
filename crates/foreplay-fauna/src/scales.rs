@@ -422,7 +422,7 @@ impl WingSkin {
         let cloud = noise(vec3(at.x, at.y, 7.0) * 0.35, 21);
         let edge = -b.edge.at(at);
         let vein = b.veins.at(at);
-        let brown = vec3(0.030, 0.0145, 0.0095) * (1.0 + 0.5 * cloud);
+        let brown = vec3(0.0150, 0.0095, 0.0085) * (1.0 + 0.5 * cloud);
         let cream = vec3(0.62, 0.50, 0.36);
         if under {
             return self.morpho_under(wing, at, edge, vein, [d(11), d(12)]);

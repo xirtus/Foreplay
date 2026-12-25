@@ -341,7 +341,7 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male { 1.0 } else if solved { 0.6 } else { 0.0 }, plan.name == "boar"), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male { 1.0 } else if solved { 0.32 } else { 0.0 }, plan.name == "boar"), rng);
             }
         }
         if farm && !savanna(plan.name) {
@@ -535,16 +535,16 @@ fn hair(
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     // The hair of a squirrel's tail stands off to all sides.
-    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.25 + 0.35 * lock.2) };
-    let start = (way + n * stand + own * (0.12 + 0.12 * thick) * (1.0 - 0.6 * mane)).normalize();
+    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) };
+    let start = (way + n * stand + own * (0.12 + 0.12 * thick) * (1.0 - 0.85 * mane)).normalize();
     let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane) - n * 0.16;
     let wave = flow(lock.1 * 37.0) * 0.15 * mane * long;
     let turns = 5.0 + 3.0 * lock.2;
     // Short fur on a cat's face is close: it does not part between locks.
     let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else { 0.3 };
     let at =
-        |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
-    let half = if own_shade > 0.0 && own_shade < 1.0 && long < 0.012 { 0.65 } else { 1.0 } * if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else if bristly { 1.6 * fine } else { fine } * (0.8 + 0.4 * rng.next());
+        |t: f32| root + (start * t + droop * t * t) * long + to * (0.75 + 0.20 * mane) * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
+    let half = if own_shade > 0.0 && own_shade < 1.0 && long < 0.012 { 0.65 } else { 1.0 } * if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else if bristly { 1.6 * fine } else { fine * (1.0 + 0.3 * mane) } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);

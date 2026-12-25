@@ -41,6 +41,7 @@ mod manatee;
 mod manatee_inside;
 mod macaw_inside;
 mod octopus;
+mod squid;
 mod ostrich;
 mod ostrich_inside;
 mod otter;
@@ -399,6 +400,9 @@ fn main() {
     }
     if seal::called(&what) {
         return seal::picture(&out, &what, (w, h), rays);
+    }
+    if let Some(plan) = squid::called(&what) {
+        return squid::picture(&out, &what, plan, (w, h), rays);
     }
     if let Some(plan) = octopus::called(&what) {
         return octopus::picture(&out, &what, plan, (w, h), rays);
@@ -2997,7 +3001,7 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "bee-inside" => 2,
         _ => 0,
     };
-    let cell = if what == "bee-head" { 0.018 } else { 0.026 };
+    let cell = if matches!(what, "bee-head" | "bee-face") { 0.018 } else { 0.026 };
     let mut bee = bee::Bee::new(cell, open, vec3(1.6, 6.2, 0.6), turn, &mut rng);
     let mut tris = std::mem::take(&mut bee.tris);
     flower(&mut tris, &mut rng);
@@ -3036,6 +3040,18 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.108,
             0.45,
         ),
+        "bee-side" => (
+            turn * vec3(8.0, 6.0, 100.0),
+            bee.put(vec3(-1.7, -0.9, 0.0)),
+            0.125,
+            0.60,
+        ),
+        "bee-face" => (
+            turn * (foreplay_fauna::honey_bee::turned() * vec3(72.0, 40.0, 11.0)),
+            bee.put(vec3(2.9, -0.9, 0.0)),
+            0.075,
+            0.60,
+        ),
         "bee-wing" => (
             vec3(-12.0, 78.0, 44.0),
             bee.put(vec3(-4.6, 0.8, 2.6)),
@@ -3055,7 +3071,12 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let backdrop = garden(23, -from.normalize());
     let sun = (
-        vec3(0.50, 0.70, 0.52),
+        // Its face looks down, so the sun stands behind the camera for it.
+        if what == "bee-face" {
+            from.normalize() + Vec3::Y * 0.55 + Vec3::X * 0.35
+        } else {
+            vec3(0.50, 0.70, 0.52)
+        },
         vec3(3.3, 3.0, 2.5) * PI * 0.85,
         0.02,
     );
