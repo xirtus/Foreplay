@@ -70,6 +70,8 @@ pub(crate) struct Build {
     pub paw: f32,
     /// How much higher it stands behind.
     pub rump: f32,
+    /// How much of that is lost again on the way from the hips to the tail.
+    pub fall: f32,
     /// Where the back of the head is carried, up and ahead, and how far the
     /// nose points down.
     pub poll: [f32; 2],
@@ -179,6 +181,22 @@ pub(crate) const BOBCAT: Face = Face {
     ball: 11.5,
 };
 
+pub(crate) const HOUSE: Face = Face {
+    tip: [0.0, -1.0, 21.5],
+    nose: [[0.0, -1.5, 25.0], [0.0, -2.8, 12.5]],
+    wing: [7.5, -4.6, 18.0],
+    iris: [20.0, -23.5, 35.0],
+    lip: [0.0, -3.6, 4.9],
+    corner: [11.5, -12.0, 1.0],
+    chin: [0.0, -5.0, -8.0],
+    crown: [0.0, -42.0, 62.0],
+    pad: [17.5, -9.0, 9.0],
+    cheek: [43.0, -40.0, 21.0],
+    ear: [[29.0, -52.0, 50.0], [44.0, -56.0, 101.0]],
+    cup: [0.37, 0.55],
+    ball: 9.6,
+};
+
 const PUMA_BUILD: Build = Build {
     leg: 1.0,
     long: 0.90,
@@ -188,10 +206,28 @@ const PUMA_BUILD: Build = Build {
     limb: 1.0,
     paw: 1.0,
     rump: 0.0,
+    fall: 0.0,
     poll: [0.814, 0.592],
     lean: 0.14,
     slack: 1.0,
     tail: [0.84, 0.033],
+};
+
+/// A shorthaired cat, its head large for its body.
+pub(crate) const HOUSE_BUILD: Build = Build {
+    leg: 1.0,
+    long: 0.98,
+    deep: 1.02,
+    wide: 0.95,
+    neck: 1.04,
+    limb: 0.97,
+    paw: 0.92,
+    rump: 0.055,
+    fall: 0.7,
+    poll: [0.850, 0.560],
+    lean: 0.14,
+    slack: 0.7,
+    tail: [0.74, 0.030],
 };
 
 const LION_BUILD: Build = Build {
@@ -201,6 +237,7 @@ const LION_BUILD: Build = Build {
     limb: 1.12,
     paw: 1.18,
     rump: -0.03,
+    fall: 0.0,
     poll: [0.818, 0.612],
     lean: 0.14,
     slack: 0.9,
@@ -260,6 +297,7 @@ const BOBCAT_BUILD: Build = Build {
     limb: 1.0,
     paw: 1.05,
     rump: 0.05,
+    fall: 0.7,
     poll: [0.850, 0.560],
     lean: 0.14,
     slack: 0.7,
@@ -310,7 +348,7 @@ impl Build {
         } else {
             ELBOW * self.leg + (y - ELBOW) * self.deep
         };
-        let behind = (0.5 - z * 1.6).clamp(0.0, 1.0);
+        let behind = (0.5 - z * 1.6).clamp(0.0, 1.0) * (1.0 - self.fall * crate::coat::smooth(-0.32, -0.50, z));
         [x * self.wide, y * (1.0 + self.rump * behind), z * self.long]
     }
 
@@ -356,21 +394,21 @@ impl Build {
 }
 
 /// What else tells one cat from another.
-struct Kind {
-    name: &'static str,
-    who: Cat,
-    sight: AnimalEye,
-    face: Face,
-    build: Build,
+pub(crate) struct Kind {
+    pub name: &'static str,
+    pub who: Cat,
+    pub sight: AnimalEye,
+    pub face: Face,
+    pub build: Build,
     /// Metres at the shoulder over what it is drawn at.
-    size: f32,
+    pub size: f32,
     /// How much larger its head is than its marks, which lack a scale: its
     /// length beside the height of the shoulder, from photographs of the side.
-    big: f32,
+    pub big: f32,
     /// Kilograms at that size.
-    mass: f32,
+    pub mass: f32,
     /// How clearly its muscles show.
-    lean: f32,
+    pub lean: f32,
 }
 
 impl Plan {
@@ -487,7 +525,7 @@ impl Plan {
         )
     }
 
-    fn cat(seed: u64, c: &Kind) -> Self {
+    pub(crate) fn cat(seed: u64, c: &Kind) -> Self {
         let (f, b) = (&c.face, &c.build);
         // Its face, solved from photographs as one skin.
         let which = crate::mask::of(c.who);
@@ -611,19 +649,22 @@ impl Plan {
         let hang = |row: &Row| {
             let mut row = *row;
             // Nor do the slits of the nostrils run out as far.
-            if row.2[0] == 38.0 && matches!(c.who, Cat::Tiger | Cat::Puma | Cat::Bobcat | Cat::Leopard) {
+            if row.2[0] == 38.0 && matches!(c.who, Cat::Tiger | Cat::Puma | Cat::Bobcat | Cat::House | Cat::Leopard) {
                 row.2 = [31.0, -2.0, 46.5];
                 row.4 = 1.6;
             }
             // The lips of the others close tightly.
             let shut = match c.who {
-                Cat::Bobcat => 0.25,
-                Cat::Puma | Cat::Leopard | Cat::Tiger => 0.60,
+                Cat::Bobcat | Cat::House => 0.25,
+                Cat::Puma | Cat::Tiger => 0.60,
+                Cat::Leopard => 0.38,
                 Cat::Lion | Cat::Lioness => 1.0,
             };
             if row.2[2] < 0.0 {
                 // Fur closes over the corner of a bobcat's.
-                let shut = if c.who == Cat::Bobcat && row.2[0] > 50.0 { 0.22 } else { shut };
+                let shut = if matches!(c.who, Cat::Bobcat | Cat::House) && row.2[0] > 50.0 { 0.22 } else { shut };
+                // On a mountain lion the pads lie on the chin, but for the middle.
+                let shut = if c.who == Cat::Puma && row.2[0] > 20.0 { 0.35 * shut } else { shut };
                 row.3 *= shut;
                 row.4 *= shut;
             }
@@ -722,7 +763,7 @@ impl Plan {
                 ribs: 13,
                 whiskers: (
                     skull.at([0.0, f.pad[1] + 8.0, f.pad[2]]),
-                    3.0 * f.pad[0] * mm,
+                    if c.who == Cat::House { 4.2 } else { 3.0 } * f.pad[0] * mm,
                 ),
                 easy: [0.16, 0.06, -0.12],
                 graze: [1.10, 0.60, -0.70],

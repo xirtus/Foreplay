@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 35] {
+fn all(seed: u64) -> [Plan; 37] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -36,6 +36,8 @@ fn all(seed: u64) -> [Plan; 35] {
         Plan::tiger(seed),
         Plan::leopard(seed),
         Plan::bobcat(seed),
+        Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), seed),
+        Plan::house_cat(&(&foreplay_fauna::house::MAINE_COON).into(), seed),
         Plan::zebra(seed),
         Plan::hippo(seed),
         Plan::crocodile(seed),
@@ -764,7 +766,7 @@ fn a_grazing_animal_crops_and_goes_on() {
 /// stays off the ground and its feet stay where they stand.
 #[test]
 fn a_cat_creeps_low_and_even() {
-    for plan in [Plan::puma(3), Plan::bobcat(3), Plan::lynx(3), Plan::lion(3)] {
+    for plan in [Plan::puma(3), Plan::bobcat(3), Plan::lynx(3), Plan::lion(3), Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), 3)] {
         let h = plan.hip;
         let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
         let hips = |w: &Walker| w.pose().joints[bone::PELVIS].1.y;

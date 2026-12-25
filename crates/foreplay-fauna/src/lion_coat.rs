@@ -139,6 +139,7 @@ pub(crate) fn droop(who: Cat, x: f32) -> f32 {
         Cat::Tiger => (12.0, 19.0),
         Cat::Puma => (7.0, 5.0),
         Cat::Bobcat => (4.0, 3.5),
+        Cat::House => (4.0, 10.0),
         Cat::Lioness => (13.0, 5.5),
         Cat::Leopard => (7.5, 15.0),
         Cat::Lion => (9.0, 6.0),
@@ -162,12 +163,12 @@ pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] 
     let deep = near(at + Vec3::Y * 6.0, &line).min(near(at + Vec3::Y * 11.0, &line) + 1.0);
     let far = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(out, out + 6.0, m.x);
     let aside = smooth(10.0, 32.0, m.x);
-    let lips = smooth(5.2, 3.0, if who == Cat::Bobcat { 1.5 } else { 0.0 } + far + (0.5 + 1.3 * aside) * w + 0.05 * (m.x - 14.0).max(0.0)) * (1.0 - if who == Cat::Bobcat { 0.0 } else { 0.45 } * smooth(20.0, 46.0, m.x));
+    let lips = smooth(5.2, 3.0, if matches!(who, Cat::Bobcat | Cat::House) { 1.5 } else { 0.0 } + far + (0.5 + 1.3 * aside) * w + 0.05 * (m.x - 14.0).max(0.0)) * (1.0 - if matches!(who, Cat::Bobcat | Cat::House) { 0.0 } else { 0.45 } * smooth(20.0, 46.0, m.x));
     let below = -5.0 - at.z;
     // How deep it is in the middle, and how far out it runs.
     let (deep, wide) = match who {
         Cat::Tiger => (19.0, 44.0),
-        Cat::Leopard => (13.0, 30.0),
+        Cat::Leopard => (3.0, 20.0),
         _ => (8.5, 25.0),
     };
     let lower = smooth(1.5, -2.0, below - deep * (1.0 - m.x / wide) + 1.6 * w) * smooth(-3.0, 0.0, below) * smooth(wide + 1.0, wide - 7.0, m.x) * smooth(-25.0, -10.0, m.y);
@@ -182,6 +183,7 @@ pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] 
     let shy = match who {
         Cat::Puma => 0.8,
         Cat::Bobcat => 0.65,
+        Cat::House => 0.80,
         Cat::Lioness => 0.35,
         _ => 0.0,
     };
@@ -258,7 +260,8 @@ impl crate::plan::Plan {
             return None;
         }
         let s = self.skin.at(pos, normal, bone::HEAD, &self.bones);
-        Some((s.colour, s.hair * self.skin.size, s.rough))
+        // (A small cat's hair is not made shorter than it is.)
+        Some((s.colour, s.hair * self.skin.size.max(1.0), s.rough))
     }
 }
 

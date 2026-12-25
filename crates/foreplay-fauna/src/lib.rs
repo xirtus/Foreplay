@@ -82,6 +82,8 @@ mod jelly;
 pub mod leopard;
 mod leopard_coat;
 mod bobcat_coat;
+pub mod house;
+mod house_coat;
 mod puma_coat;
 mod strokes;
 mod tiger_coat;

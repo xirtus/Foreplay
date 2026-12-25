@@ -15,6 +15,7 @@ pub enum Cat {
     Tiger,
     Leopard,
     Bobcat,
+    House,
 }
 
 pub(crate) const BLACK: Vec3 = vec3(0.016, 0.013, 0.012);
@@ -118,6 +119,7 @@ impl Cat {
             Self::Tiger => &crate::cats::TIGER,
             Self::Leopard => &crate::cats::LEOPARD,
             Self::Bobcat => &crate::cats::BOBCAT,
+            Self::House => &crate::cats::HOUSE,
         }
     }
 }
@@ -164,6 +166,7 @@ impl Skin {
             Cat::Tiger => self.tiger_head(p, m),
             Cat::Puma => self.puma_head(p, m),
             Cat::Bobcat => self.bobcat_head(p, m),
+            Cat::House => self.house_head(p, m),
         };
         let body = || match who {
             Cat::Puma => self.puma_at(p, m, f),
@@ -171,6 +174,7 @@ impl Skin {
             Cat::Tiger => self.tiger_at(p),
             Cat::Leopard => self.leopard_at(p),
             Cat::Bobcat => self.bobcat_at(p),
+            Cat::House => self.house_at(p),
         };
         let t = on_head(p, m, f);
         if t >= 1.0 {
@@ -280,7 +284,6 @@ impl Skin {
     /// Sand with a paler belly. The male has a mane, blond round the face and
     /// nearly black behind and below.
     fn lion_at(&self, p: &Place, m: Vec3, f: &Face, male: bool) -> Spot {
-        let k = f.iris[0] / 37.0;
         let sand = vec3(0.440, 0.285, 0.155).lerp(vec3(0.400, 0.275, 0.165), self.tint);
         let pale = vec3(0.620, 0.510, 0.375);
         let mut c = sand * (1.0 + 0.5 * p.mottle);
@@ -397,7 +400,7 @@ impl Skin {
 
     /// Rosettes on the body, spots on the head, the legs and the belly.
     fn leopard_at(&self, p: &Place) -> Spot {
-        let buff = vec3(0.480, 0.310, 0.145).lerp(vec3(0.450, 0.305, 0.165), self.tint);
+        let buff = vec3(0.500, 0.345, 0.185).lerp(vec3(0.480, 0.345, 0.205), self.tint);
         let white = vec3(0.66, 0.59, 0.48);
         let mut c = buff * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.010;
@@ -435,15 +438,25 @@ impl Skin {
             let flank = smooth(0.36, 0.30, q.z) * smooth(0.455, 0.490, q.y) * smooth(0.690, 0.665, q.y);
             let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.22, 0.30, q.y);
             let blot = blots(at / 0.0265 + 300.5, self.seed + 5) + 0.05 * p.w;
-            let (d, _, _) = cell(vec3(at.x, at.y * 1.1, 0.0), 0.060, self.seed + 6);
-            let middle = flank * smooth(0.27, 0.17, d + 0.03 * p.w);
+            // A rose: four to six blots of their own sizes round a darker middle.
+            let (d, way, own) = cell(vec3(at.x, at.y * 1.05, 0.0), 0.054, self.seed + 6);
+            let full = std::f32::consts::TAU;
+            let n = 4.0 + (own * 2.99).floor();
+            let a = (way + own * 17.0).rem_euclid(full) * n / full;
+            let k = a.round().rem_euclid(n);
+            let one = noise(vec3(k * 3.1, own * 97.0, 0.5), self.seed + 7);
+            let ring = 0.33 + 0.03 * one;
+            let aside = (a - a.round()) * full / n;
+            let to = (d * d + ring * ring - 2.0 * d * ring * aside.cos()).max(0.0).sqrt();
+            let rose = to - (0.145 + 0.045 * one) + 0.02 * p.w;
             blend(
                 &mut c,
-                buff * vec3(0.74, 0.62, 0.48),
-                flank * smooth(0.40, 0.26, d) * (1.0 - low) * 0.75,
+                buff * vec3(0.74, 0.60, 0.44),
+                flank * smooth(0.36, 0.24, d) * (1.0 - low) * 0.80,
             );
-            let grown = 0.055 + 0.050 * thigh + 0.03 * flank - 0.07 * smooth(0.20, 0.06, q.y);
-            blend(&mut c, BLACK, smooth(0.07, -0.05, blot - grown) * (1.0 - middle));
+            let grown = 0.055 + 0.050 * thigh - 0.07 * smooth(0.20, 0.06, q.y);
+            let solid = smooth(0.07, -0.05, blot - grown);
+            blend(&mut c, BLACK, solid + (smooth(0.035, -0.025, rose) - solid) * flank);
         }
         Spot {
             colour: c,
@@ -529,6 +542,7 @@ impl Skin {
                 Cat::Leopard => vec3(0.600, 0.430, 0.250),
                 Cat::Bobcat => vec3(0.460, 0.400, 0.330),
                 Cat::Puma => vec3(0.500, 0.440, 0.365),
+                Cat::House => self.house_ear().lerp(self.fur.unwrap_or(crate::house_coat::BROWN).white, 0.55),
                 _ => vec3(0.56, 0.47, 0.37),
             };
             // Bare and dark only in the hollow, low and to the outside; long
@@ -537,6 +551,7 @@ impl Skin {
             let skin = match who {
                 Cat::Puma => vec3(0.130, 0.058, 0.036),
                 Cat::Bobcat => vec3(0.115, 0.066, 0.050),
+                Cat::House => vec3(0.400, 0.255, 0.215),
                 Cat::Lioness => vec3(0.150, 0.085, 0.045),
                 _ => vec3(0.045, 0.026, 0.018),
             };
@@ -558,6 +573,7 @@ impl Skin {
                 Cat::Lion => 0.030,
                 Cat::Lioness => 0.040,
                 Cat::Bobcat => 0.042,
+                Cat::House => 0.040,
                 _ => 0.028,
             };
             let rim = match who {
@@ -577,6 +593,7 @@ impl Skin {
                 Cat::Tiger => dark.lerp(WHITE, band(0.40, 0.70) * smooth(0.75, 0.45, across.abs())),
                 Cat::Leopard => dark.lerp(vec3(0.52, 0.42, 0.29), band(0.45, 0.72)),
                 Cat::Bobcat => dark.lerp(WHITE * 0.85, band(0.35, 0.66)),
+                Cat::House => self.house_ear().lerp(dark, smooth(0.55, 0.95, up)),
             };
             let rim = if who == Cat::Tiger || who == Cat::Bobcat {
                 dark

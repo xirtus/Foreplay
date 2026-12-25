@@ -1602,6 +1602,8 @@ fn beast_of(what: &str) -> Option<Plan> {
         "tiger" => Plan::tiger(3),
         "leopard" => Plan::leopard(3),
         "bobcat" => Plan::bobcat(3),
+        "house" => Plan::house_cat(&(&foreplay_fauna::house::SILVER_TABBY).into(), 3),
+        what if let Some(b) = foreplay_fauna::house::ALL.iter().find(|b| b.name.replace(' ', "_") == what) => Plan::house_cat(&b.into(), 3),
         "mouse" => Plan::mouse(3),
         "horse" => Plan::horse(3),
         "zebra" => Plan::zebra(3),
@@ -1656,6 +1658,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         _ => (0.005, 2_400_000),
     };
     // `DRAFT=1` for a quick look: a third of the hairs.
+    // Its head is a small part of it, and the net is laid through all of it.
+    let cell = if plan.name == "house cat" { 1.5 * cell } else { cell };
     // His mane is long and thick.
     let hairs = if plan.name == "lion" { hairs / 5 * if std::env::var_os("DRAFT").is_some() { 10 } else { 6 } } else { hairs };
     let hairs = if std::env::var_os("DRAFT").is_some() {
@@ -1673,8 +1677,10 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // The brown hare has the forest floor under it, not snow.
     let summer = ["hare", "squirrel", "elk", "mouse"]
         .iter()
-        .any(|n| what.starts_with(n));
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, (summer, view == "side"), &mut Rng(3));
+        .any(|n| what.starts_with(n)) || plan.name == "house cat";
+    // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.
+    let walk = std::env::var("WALK").ok().map(|t| t.parse().expect("WALK is seconds"));
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, walk.unwrap_or(3.62), (summer, view == "side" && walk.is_none()), &mut Rng(3));
     // Some were taken from below: the ground makes room.
     if view == "like" {
         for t in beast.tris.iter_mut().filter(|t| matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS)) {
@@ -1694,6 +1700,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "house mouse" => 0.050,
         "coyote" => 0.74,
         "red fox" => 0.52,
+        "house cat" => 0.40 * plan.skin.size / 0.36,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         "dog" => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.52),
