@@ -641,6 +641,8 @@ pub struct Circle {
     /// Which of them does as they are told, and what: somebody with keys. The
     /// steps under the bag are done for them.
     pub led: Option<(usize, Want)>,
+    /// So many kicks since they had it.
+    without: u32,
 }
 
 /// Where `n` friends stand: arm's length apart and a bit, so that nobody
@@ -670,7 +672,7 @@ impl Circle {
             p.give();
         }
         let now = vec![Playing::default(); players.len()];
-        let mut it = Self { players, now, bag, homes, middle, turn: 0, rally: 0, want: Want::Watch, own: 0, seed, n: 0, led: None };
+        let mut it = Self { players, now, bag, homes, middle, turn: 0, rally: 0, want: Want::Watch, own: 0, seed, n: 0, led: None, without: 0 };
         it.want = Want::Serve(it.other());
         it
     }
@@ -748,6 +750,10 @@ impl Circle {
         if n < 2 {
             return self.players.first().map_or(self.middle, |p| p.place().0);
         }
+        // Who has keys is not left out for long.
+        if let Some((l, _)) = self.led.filter(|l| l.0 != self.turn && self.without > 2) {
+            return self.players[l].place().0;
+        }
         let k = (self.turn + 1 + (self.dice() * (n - 1) as f32) as usize) % n;
         self.players[k].place().0
     }
@@ -799,6 +805,7 @@ impl Circle {
             let to = near.unwrap_or(t);
             self.own = if to == t { self.own + 1 } else { 0 };
             self.turn = to;
+            self.without = if self.led.is_some_and(|l| l.0 == to) { 0 } else { self.without + 1 };
             self.next();
         }
         if all.contains(Touch::FLOOR) && !matches!(self.want, Want::Serve(_)) {

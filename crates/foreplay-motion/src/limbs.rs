@@ -490,10 +490,7 @@ impl One {
     /// It goes there in its joints: what is easy at both ends is easy between.
     pub(crate) fn arm_along(&self, hand: usize, way: &[(Aim, f32)], g: &mut Globals) {
         let arm = self.joints.arms[hand];
-        let sk = &self.build.sk;
-        let turns = |g: &Globals| {
-            arm.map(|j| sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j]))
-        };
+        let turns = |g: &Globals| self.turns(hand, g);
         let from = g.clone();
         let mut now: Option<[Quat; 4]> = None;
         for (i, (aim, share)) in way.iter().enumerate() {
@@ -518,10 +515,20 @@ impl One {
             }));
         }
         if let Some(now) = now {
-            for (j, turn) in arm.into_iter().zip(now) {
-                let up = sk.parents[j].map_or(Quat::IDENTITY, |up| g.rot[up]);
-                self.set(j, up * turn, g);
-            }
+            self.turn_arm(hand, now, g);
+        }
+    }
+
+    /// How each joint of an arm is turned on the one above it.
+    pub(crate) fn turns(&self, hand: usize, g: &Globals) -> [Quat; 4] {
+        self.joints.arms[hand].map(|j| self.build.sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j]))
+    }
+
+    /// Turns an arm like that.
+    pub(crate) fn turn_arm(&self, hand: usize, turns: [Quat; 4], g: &mut Globals) {
+        for (j, turn) in self.joints.arms[hand].into_iter().zip(turns) {
+            let up = self.build.sk.parents[j].map_or(Quat::IDENTITY, |up| g.rot[up]);
+            self.set(j, up * turn, g);
         }
     }
 

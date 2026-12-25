@@ -2077,7 +2077,9 @@
       "beat::Beat",
       "foreplay_people::Mover",
       "foreplay_people::User",
-      "foreplay_people::playing::Player"
+      "foreplay_people::playing::Player",
+      "ice::Glider",
+      "ice::Runners"
     ],
     "used_by": [],
     "controls": {},
@@ -2564,9 +2566,9 @@
   },
   {
     "id": "outdoor-games",
-    "name": "Soccer, hacky sack and ice hockey among friends",
+    "name": "Soccer, hacky sack, ice hockey and roller hockey among friends",
     "category": "world",
-    "summary": "Friends who play soccer on a mown pitch, hacky sack on the harbour and hockey on an ice rink with boards, by themselves and with the player: E joins and leaves, walking runs or skates with the ball, fire passes or shoots. The balls and the puck move by physics alone, feet and blades by Instinct. The land is levelled for them, and skates are laced for the player.",
+    "summary": "Friends who play soccer on a mown pitch, hacky sack on the harbour hockey on an ice rink with boards and roller hockey on an asphalt court, by themselves and with the player: E joins and leaves, walking runs or skates with the ball, fire passes or shoots. The balls and the puck move by physics alone, feet and blades by Instinct. The land is levelled for them, and skates are laced for the player.",
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
@@ -2968,7 +2970,7 @@
     "id": "powder",
     "name": "Powder: skis on snow with depth and a memory",
     "category": "gameplay",
-    "summary": "The ski showcase, first part: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink to the knee when they stand in fresh snow and rise when they are fast, carve and skid by what the snow can hold, stop across the hill, swallow moguls with their knees while the hips go nearly straight, and fall through a soft hollow to the rock.",
+    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees and throw powder that carries its own wind. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
     "status": "experimental",
     "crate": "foreplay-powder",
     "paths": [
@@ -2978,13 +2980,18 @@
       "ski::Skier",
       "ski::Wish",
       "ski::Skis",
+      "rider::Rider",
+      "pilot::Pilot",
+      "mountain::Mountain",
+      "spray::Spray",
       "slope::Slope",
       "slope::Moguls"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
-      "foreplay-snow"
+      "foreplay-snow",
+      "learned-motion"
     ],
     "tags": [
       "physics",
@@ -2996,7 +3003,7 @@
       "crates/foreplay-powder/README.md"
     ],
     "repo": "",
-    "notes": "No picture yet. Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The snow is foreplay_snow::cover."
+    "notes": "Pictures: cargo run --release -p foreplay-showcase --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, bowl, forest). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
   },
   {
     "id": "ragdoll",

@@ -55,6 +55,8 @@ pub struct HostSession {
     fps_ema: f32,
     image: image::RgbaImage,
     /// Pointer position of the last motion the host passed on, see [`Self::late_pointer`].
+    /// What the last frame's game steps and its people and things took, ms.
+    game_ms: [f32; 2],
     late_base: Option<Vec2>,
 }
 
@@ -134,6 +136,7 @@ impl HostSession {
             fps_ema: 60.0,
             image: image::RgbaImage::new(1, 1),
             late_base: None,
+            game_ms: [0.0; 2],
         })
     }
 
@@ -227,6 +230,7 @@ impl HostSession {
         self.acc += dt;
         let mut ticks = 0;
         steps::at(Step::Game);
+        let began = std::time::Instant::now();
         while self.acc >= TICK && ticks < MAX_TICKS {
             let input = self.input.take_tick();
             self.t += TICK;
@@ -234,6 +238,7 @@ impl HostSession {
             self.acc -= TICK;
             ticks += 1;
         }
+        self.game_ms[0] = began.elapsed().as_secs_f32() * 1000.0;
         if ticks == MAX_TICKS {
             self.acc = self.acc.min(TICK);
         }
@@ -250,7 +255,9 @@ impl HostSession {
         self.game.frame_stats(self.fps_ema, ms, scale);
         let alpha = (self.acc / TICK) as f32;
         steps::at(Step::Scene);
+        let began = std::time::Instant::now();
         let mut frame = self.game.frame(alpha, self.t as f32);
+        self.game_ms[1] = began.elapsed().as_secs_f32() * 1000.0;
         self.input.panel.draw(&mut frame);
         self.renderer.set_graphics(self.input.panel.settings);
         let mouse = self.late_base.map(|base| LateMouse { base, owed: self.input.pending_look(), sensitivity: self.input.sensitivity });
@@ -279,7 +286,9 @@ impl HostSession {
         let (wait, copy) = self.renderer.last_readback_ms;
         let ([ocean, cull, falls, rest, submit, prep, hud], falls_on) = self.renderer.last_encode_ms;
         format!(
-            "encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
+            "ticks_ms={:.1} scene_ms={:.1} encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
+            self.game_ms[0],
+            self.game_ms[1],
             s.cpu_ms,
             if falls_on { "" } else { ",off" },
             self.renderer.water_rt_on() as u8,
