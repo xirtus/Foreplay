@@ -7,6 +7,7 @@ license = "MPL-2.0"
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-bouquet = { path = "../foreplay-bouquet" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
@@ -32,3 +33,4 @@ workspace = true
 
 [dev-dependencies]
 naga = { version = "30.0.2", features = ["wgsl-in"] }
+foreplay-soil = { path = "../foreplay-soil" }

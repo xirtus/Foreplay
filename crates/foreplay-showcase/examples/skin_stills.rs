@@ -100,7 +100,7 @@ fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &st
             *c = [0, 1, 2].map(|k| p.skin_albedo()[k] * (1.0 - w) + p.outfit.hair_color[k] * w);
         }
         let vertices = (0..m.positions.len()).map(|i| Vertex { pos: m.positions[i], normal: m.normals[i], uv: m.uvs[i], color: [m.colors[i][0], m.colors[i][1], m.colors[i][2], 1.0], mat: mat::FABRIC, aux: 0.0, wind: 0.0, ao: 1.0 }).collect();
-        draws[0] = DynDraw { mesh: Arc::new(Mesh { vertices, indices: m.indices }), model };
+        draws[0] = DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices: m.indices }), model };
     }
     let (yaw, pitch) = (num("yaw", 0.0).to_radians(), num("pitch", 5.0).to_radians());
     let dir = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());

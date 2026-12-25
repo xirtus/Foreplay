@@ -436,6 +436,9 @@ impl Plan {
                 let out = (d - gaze * high) / away.max(1e-6);
                 v.pos = at + out * away.min(0.8 * r) + gaze * (high - 0.35 * r).min(-0.25 * r);
                 v.hair = 0.0;
+                if away < edge * r {
+                    v.colour = Vec3::splat(0.006);
+                }
             }
         }
 
@@ -518,7 +521,8 @@ impl Plan {
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= smooth(0.08, 0.45, s);
             skin.hair *= smooth(1.0, 0.95, s);
-            skin.rough += (0.66 - skin.rough) * dark;
+            skin.hair *= 1.0 - 0.85 * dark;
+            skin.rough += (0.80 - skin.rough) * dark;
             (skin.bones, skin.weights) = (bare.bones, bare.weights);
             skin
         });
@@ -564,14 +568,14 @@ impl Plan {
             // Slanting, the lids cut into the iris; black from corner to corner,
             // and a tear line towards the nose.
             (AnimalEye::Wolf, _) => Slit {
-                up: 0.68,
-                low: 0.74,
-                ends: [1.46, 1.26],
-                level: 0.24,
-                dark: [0.50, 1.30, 0.85],
-                dive: 0.50,
-                sink: 0.95,
-                nose: 0.78,
+                up: 0.42,
+                low: 0.64,
+                ends: [1.44, 1.26],
+                level: 0.50,
+                dark: [0.66, 1.45, 1.00],
+                dive: 0.46,
+                sink: 0.80,
+                nose: 0.92,
             },
             _ => round,
         }

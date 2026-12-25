@@ -8,7 +8,7 @@ use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held};
-use crate::wing::{Clay, Held};
+use crate::wing::{Clay, Held, settle};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 use std::cell::Cell;
@@ -18,7 +18,9 @@ type Line = [[f32; 2]];
 
 const BACK: &Line = &[
     [0.0, 0.0002],
-    [0.010, 0.017],
+    [0.0008, 0.0050],
+    [0.0035, 0.0102],
+    [0.010, 0.0168],
     [0.035, 0.030],
     [0.075, 0.041],
     [0.13, 0.049],
@@ -36,7 +38,9 @@ const BACK: &Line = &[
 ];
 const BELLY: &Line = &[
     [0.0, -0.0002],
-    [0.014, -0.014],
+    [0.0008, -0.0036],
+    [0.0040, -0.0078],
+    [0.014, -0.0140],
     [0.040, -0.025],
     [0.08, -0.034],
     [0.13, -0.041],
@@ -54,7 +58,9 @@ const BELLY: &Line = &[
 ];
 const WIDE: &Line = &[
     [0.0, 0.0002],
-    [0.008, 0.019],
+    [0.0008, 0.0068],
+    [0.0030, 0.0125],
+    [0.008, 0.0195],
     [0.025, 0.034],
     [0.055, 0.047],
     [0.09, 0.053],
@@ -72,7 +78,9 @@ const WIDE: &Line = &[
 ];
 
 /// Saddles over the back: middle, half the width, how far down they reach.
-const SADDLES: [[f32; 3]; 17] = [
+const SADDLES: [[f32; 3]; 19] = [
+    [0.063, 0.0022, 0.24],
+    [0.099, 0.0034, 0.34],
     [0.082, 0.0060, 0.42],
     [0.116, 0.0110, 0.60],
     [0.147, 0.0050, 0.34],
@@ -152,8 +160,8 @@ fn pattern(x: f32, d: f32, side: f32) -> f32 {
 /// Colour of the hide, `d` from the back 0 to the belly 1.
 fn hide(x: f32, d: f32, side: f32) -> Vec3 {
     let p = vec2(x * 60.0, d * 5.0 + 9.0 * side);
-    let grey = vec3(0.215, 0.180, 0.128) * (1.0 + 0.14 * noise(p) + 0.08 * noise(p * 4.0));
-    let silver = vec3(0.375, 0.335, 0.265);
+    let grey = vec3(0.190, 0.166, 0.128) * (1.0 + 0.14 * noise(p) + 0.08 * noise(p * 4.0));
+    let silver = vec3(0.350, 0.322, 0.268);
     let white = vec3(0.70, 0.68, 0.63);
     let pale = d + 0.05 * noise(p * 1.4 + 4.0);
     let c = grey
@@ -162,8 +170,63 @@ fn hide(x: f32, d: f32, side: f32) -> Vec3 {
     let ink = vec3(0.046, 0.037, 0.029);
     c.lerp(
         ink,
-        0.86 * pattern(x, d, side) * smooth(0.055, 0.085, x) * smooth(0.92, 0.80, d),
+        0.86 * pattern(x, d, side) * smooth(0.050, 0.068, x) * smooth(0.92, 0.80, d),
     )
+}
+
+/// The first gill slit, and from one to the next.
+const GILL: f32 = 0.142;
+const GAP: f32 = 0.0092;
+/// Where the mouth is at the middle line.
+const LIP: f32 = 0.046;
+
+/// How far a gill slit is bent forward at the height `y`.
+fn cleft(y: f32) -> f32 {
+    -5.0 * (y + 0.012).powi(2)
+}
+
+/// How far the mouth runs back at a share of the width of the head.
+fn bow(out: f32) -> f32 {
+    0.026 * out.powf(1.8)
+}
+
+/// The rows of corners from snout to tail: closer at the head, and closest
+/// along the mouth and each gill slit.
+fn rows() -> Vec<f32> {
+    const FINE: usize = 6000;
+    let count = |x: f32| {
+        let gills: f32 = (0..5)
+            .map(|k| 9.0 * smooth(-0.0014, 0.0026, x - GILL - GAP * k as f32))
+            .sum();
+        400.0 * x.powf(1.0 / 1.35) + gills + 14.0 * smooth(-0.0034, 0.0044, x - LIP)
+    };
+    let mut all = vec![0.0];
+    for i in 1..=FINE {
+        let x = i as f32 / FINE as f32;
+        if count(x) >= all.len() as f32 {
+            all.push(x);
+        }
+    }
+    *all.last_mut().expect("it has rows") = 1.0;
+    all
+}
+
+/// Bends a row so that it runs along the mouth and the gill slits.
+fn bent(x: f32, a: f32) -> f32 {
+    let last = GILL + 4.0 * GAP;
+    let gills = smooth(GILL - 0.035, GILL, x) * smooth(last + 0.035, last, x);
+    let mouth = smooth(0.0, LIP, x) * smooth(LIP + 0.058, LIP, x) * smooth(0.64, 0.50, a);
+    let mut put = x;
+    if gills > 0.0 {
+        for _ in 0..3 {
+            let y = flank(put, a, 1.0).0.y;
+            put = x + gills * cleft(y.clamp(-0.045, 0.030));
+        }
+    } else if mouth > 0.0 {
+        let round = ((a - 0.5) * PI).cos().max(0.0).powf(0.58);
+        put = x + mouth * bow(if a < 0.5 { round } else { 1.0 });
+    }
+    put
 }
 
 /// The hide with its lifts, `a` from belly 0 to back 1.
@@ -185,15 +248,14 @@ pub fn flank(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
     // Five gill slits, the last two over the root of the breast fin.
     for i in 0..5 {
         let k = i as f32;
-        let at = 0.142 + 0.0092 * k - 5.0 * (y + 0.012).powi(2);
-        let e = x - at - 0.0004 * noise(vec2(y * 160.0, 3.0 * k));
+        let e = x - GILL - GAP * k - cleft(y) - 0.0004 * noise(vec2(y * 160.0, 3.0 * k));
         let there = smooth(0.004 - 0.001 * k, -0.002, y) * smooth(-0.031 + 0.0012 * k, -0.025, y);
         lift += there
             * (0.0011 * smooth(-0.008, -0.0006, e) * smooth(0.0002, -0.0004, e)
                 - 0.0016 * (-((e - 0.0007) / 0.0007).powi(2)).exp());
         colour = colour.lerp(
             vec3(0.050, 0.030, 0.026),
-            0.65 * there * (-((e - 0.0007) / 0.0008).powi(2)).exp(),
+            0.55 * there * (-((e - 0.0007) / 0.0007).powi(2)).exp(),
         );
     }
     let q = vec2(x, y);
@@ -209,7 +271,7 @@ pub fn flank(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
     colour = colour.lerp(Vec3::splat(0.02), smooth(0.0022, 0.0012, hole));
     // Underneath: nostrils with a flap, and the mouth, a bow.
     if f < 0.0 {
-        let m = 0.046 + 0.026 * (z / wide.max(1e-4)).powf(1.8);
+        let m = LIP + bow(round);
         let e = x - m;
         let there = smooth(0.93, 0.80, round) * smooth(0.10, 0.06, x);
         lift -= 0.0045 * there * (-(e / 0.0014).powi(2)).exp();
@@ -223,13 +285,16 @@ pub fn flank(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
         lift += 0.0016 * smooth(0.0030, 0.0012, (n - vec2(0.0024, -0.0012)).length());
         colour = colour.lerp(Vec3::splat(0.03), 0.8 * smooth(0.0040, 0.0022, n.length()));
     }
-    // Pores round the snout.
-    let p = vec2(x, y) * 330.0;
-    let pore = (p - p.floor() - 0.5).length();
-    let some = noise(p.floor() * 1.7) > 0.45;
-    if some && x < 0.09 {
-        lift -= 0.0004 * smooth(0.22, 0.10, pore);
-        colour *= 1.0 - 0.35 * smooth(0.22, 0.10, pore);
+    // Pores round the snout: fine dark dots, no two rows alike.
+    let around = vec2(x, (a - 0.5) * 0.11) * 420.0;
+    let cell = around.floor();
+    let jump = vec2(noise(cell * 5.3 + 1.7), noise(cell * 2.9 + 4.0 + side));
+    let pore = (around - cell - 0.5 + 0.30 * jump).length();
+    let some = noise(cell * 1.7 + side) > 0.05 + 0.6 * smooth(0.05, 0.10, x);
+    if some && x < 0.10 {
+        let on = smooth(0.24, 0.12, pore) * smooth(0.10, 0.06, x);
+        lift -= 0.00022 * on;
+        colour *= 1.0 - 0.45 * on;
     }
     // The line along its side.
     let line = d - 0.40 - 0.05 * smooth(0.3, 0.0, x);
@@ -556,21 +621,22 @@ fn lone(b: usize) -> Held {
 #[must_use]
 pub fn grow() -> Body {
     let mut c = Clay::default();
-    let (across, rows) = (60usize, 380usize);
+    let lines = rows();
+    let (across, rows) = (96usize, lines.len() - 1);
     for side in [1.0f32, -1.0] {
-        let spot = |k: usize| {
-            let (i, j) = (k % (across + 1), k / (across + 1));
-            // Closer at the head, for its eyes, gills and nostrils.
-            (
-                (j as f32 / rows as f32).powf(1.35),
-                i as f32 / across as f32,
-            )
-        };
+        let mut spots: Vec<Vec2> = (0..(across + 1) * (rows + 1))
+            .map(|k| {
+                let a = (k % (across + 1)) as f32 / across as f32;
+                vec2(bent(lines[k / (across + 1)], a), a)
+            })
+            .collect();
+        let hues = settle(across, &mut spots, |q| flank(q.x, q.y, side).1);
+        let spot = |k: usize| (spots[k].x, spots[k].y);
         let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
             .map(|k| {
                 let (x, a) = spot(k);
-                let (p, colour) = flank(x, a, side);
-                (set(p), colour)
+                let p = flank(x, a, side).0;
+                (set(p), hues[k])
             })
             .collect();
         let out = |k: usize| {
@@ -620,11 +686,11 @@ pub fn grow() -> Body {
             gaze: far(gaze),
             nose: far(Vec3::NEG_X),
             clear: 0.82,
-            open: vec2(0.96, 0.60),
+            open: vec2(0.96, 0.47),
             oval: false,
             reach: 0.80,
-            dark: 0.10,
-            edge: Vec3::splat(0.012),
+            dark: 0.08,
+            edge: vec3(0.030, 0.026, 0.022),
         }
         .fit(&mut c);
     }

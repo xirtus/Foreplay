@@ -226,6 +226,7 @@ impl Run {
         let Some(t) = frame(&self.surface, &self.device, &self.config) else { return };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let d = self.dive.as_mut().expect("the dive that was stepped");
+        d.mix(&mut self.look, dt);
         d.draw(&mut self.look, &view, inner(size, self.share), eye, dt);
         self.hud.draw(&self.device, &self.queue, &view, size, &Say::Dive(words));
         self.window.pre_present_notify();

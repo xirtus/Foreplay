@@ -69,9 +69,12 @@ impl HostSession {
     /// `--fixed-res`, `--time`, `--weather` ...) plus `--project
     /// Game.fpproject`, whose launch block and plugin list apply first.
     pub fn new(args: &[String]) -> Result<Self, String> {
+        crate::gpu_skin::enable_from_env();
         let mut s = Self::new_inner(args)?;
         // weather flags from this list, not the host process's own arguments
         s.game.inner.alive.weather = super::weather::WeatherSystem::from_arg_list(args);
+        // frames come back one late while the next renders (`FP_READBACK_SYNC=1`: wait for each)
+        s.renderer.pipelined_readback = std::env::var("FP_READBACK_SYNC").map_or(true, |v| v == "0");
         Ok(s)
     }
 
@@ -135,12 +138,20 @@ impl HostSession {
     /// newest mouse sample as the last thing the GPU does on it. Returns the 4 KiB
     /// input page the host (or its driver) keeps writing, `None` where the GPU
     /// cannot read memory the CPU still writes. `FP_LATE_LOOK=0` keeps it off.
+    ///
+    /// Each picture is then handed out as soon as it is done instead of one frame
+    /// later: the mouse in it would age by that whole frame (47.6 against 1.7 ms in
+    /// Fernbank on an RTX 3070, at the same frame time). `FP_READBACK_SYNC=0` keeps
+    /// the queued frame.
     pub fn late_look(&mut self) -> Option<*mut u8> {
         if std::env::var("FP_LATE_LOOK").is_ok_and(|v| v == "0") {
             return None;
         }
         if self.renderer.late_look.is_none() {
             self.renderer.late_look = LateLook::new(&self.renderer.device);
+            if self.renderer.late_look.is_some() {
+                self.renderer.pipelined_readback = std::env::var("FP_READBACK_SYNC").is_ok_and(|v| v == "0");
+            }
         }
         self.renderer.late_look.as_ref().map(LateLook::page)
     }
@@ -157,10 +168,31 @@ impl HostSession {
         &self.image
     }
 
+    /// How many frames the returned picture is behind the one just encoded.
+    pub fn frames_behind(&self) -> u32 {
+        self.renderer.pipelined_readback as u32
+    }
+
     /// What the frame [`Self::frame`] returned last took from the page.
     pub fn late_taken(&self) -> Option<Taken> {
+        self.late_record(self.frames_behind())
+    }
+
+    /// The same for the frame encoded `behind` frames before the last one; `None`
+    /// while the GPU has not reached its late look yet.
+    pub fn late_record(&self, behind: u32) -> Option<Taken> {
         let l = self.renderer.late_look.as_ref()?;
-        l.taken(l.frame())
+        l.taken(l.frame().wrapping_sub(behind))
+    }
+
+    /// Whether the picture's late look was over before we began to wait for the picture.
+    pub fn late_early(&self) -> bool {
+        self.renderer.late_early
+    }
+
+    /// Whether the whole picture was complete by then.
+    pub fn picture_early(&self) -> bool {
+        self.renderer.readback_early
     }
 
     /// The host's window changed size (pixels).
@@ -227,6 +259,41 @@ impl HostSession {
     }
 
     /// Sample rate of [`Self::audio`] (Hz).
+    /// Where the last [`Self::frame`] spent its render time, one line:
+    /// `encode_ms= wait_ms= copy_ms= (submit= prep= cull= falls= ocean= rest= hud=) rt= sv= up= draws= internal=WxH`
+    /// (encode = CPU encode and submit, split by stage, wait = until the GPU finished the frame and the readback, copy =
+    /// reading the mapped pixels).
+    pub fn timing(&self) -> String {
+        let s = self.renderer.last_play_stats;
+        let (wait, copy) = self.renderer.last_readback_ms;
+        let ([ocean, cull, falls, rest, submit, prep, hud], falls_on) = self.renderer.last_encode_ms;
+        format!(
+            "encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
+            s.cpu_ms,
+            if falls_on { "" } else { ",off" },
+            self.renderer.water_rt_on() as u8,
+            s.streamed_vertices,
+            s.uploads,
+            s.draws,
+            s.internal.0,
+            s.internal.1,
+        )
+    }
+
+    /// Skip the pixel copy out of the readback buffer (still submit and wait):
+    /// [`Self::frame`] then returns a black image.
+    /// GPU time per pass of the last frame (`FP_GPU_TIMES=1`) and the
+    /// triangles it drew: `gpu: skin= grass= shadow= ... total= tris main= shadow= near=`.
+    pub fn gpu_times(&self) -> String {
+        let [m, sh, ne] = self.renderer.last_tris;
+        let t = self.renderer.last_gpu_times.as_deref().unwrap_or("(timestamps off: FP_GPU_TIMES=1)");
+        format!("{t} tris main={m} shadow={sh} near={ne}")
+    }
+
+    pub fn set_skip_readback_copy(&mut self, skip: bool) {
+        self.renderer.skip_readback_copy = skip;
+    }
+
     /// One line on the GPU for a host's log: the features the
     /// device was made with, e.g. `ray_query=1` when the water is ray traced.
     pub fn gpu_summary(&self) -> String {

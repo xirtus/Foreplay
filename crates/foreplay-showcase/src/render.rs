@@ -449,6 +449,8 @@ pub struct PlayStats {
 enum DynSrc {
     Cached(usize),
     Stream { first: u32, count: u32, base: i32 },
+    /// Posed on the GPU: the bind mesh's index buffer over the skinner's vertices at `base`.
+    Skinned { key: usize, base: i32 },
 }
 
 struct DynItem {
@@ -483,6 +485,8 @@ struct DynCache {
     uploads: u32,
     /// Texture bind group of each textured item (by item order), this frame.
     tex_groups: Vec<Option<Arc<wgpu::BindGroup>>>,
+    /// The GPU skinner's posed vertices this frame.
+    skin_vb: Option<wgpu::Buffer>,
 }
 
 /// One imported texture on the GPU (keyed by `Arc` pointer).
@@ -575,6 +579,13 @@ pub struct Renderer {
     graphics: crate::settings::GraphicsSettings,
     tryst_ground: iguazu::HeightField,
     tryst_common: String,
+    /// Live play keeps the falls particles across frames, keyed by the render
+    /// targets they were built for (`FP_FALLS_REBUILD=1` rebuilds every frame).
+    falls_live: Option<(usize, crate::falls_fx::FallsFrame)>,
+    /// Live play: per set, the visible / shadow / near-shadow instance buffers,
+    /// reused across frames (rewritten with `write_buffer`, grown when short)
+    /// instead of three new buffers per set every frame.
+    inst_pool: Vec<[Option<wgpu::Buffer>; 3]>,
     pool_center: Vec3,
     bg_ocean: wgpu::BindGroup,
     post_mod: wgpu::ShaderModule,
@@ -586,6 +597,26 @@ pub struct Renderer {
     dyn_cache: DynCache,
     /// Turns the finished frame to the newest mouse sample; `None` until a host asks.
     pub late_look: Option<crate::late_look::LateLook>,
+    skinner: crate::gpu_skin::GpuSkinner,
+    /// GPU timestamps between passes (`FP_GPU_TIMES=1`).
+    gpu_timer: Option<crate::gpu_timer::GpuTimer>,
+    /// The picture handed out last had taken its mouse sample before the wait for it began.
+    pub late_early: bool,
+    /// That picture was already complete when the wait for it would have begun.
+    pub readback_early: bool,
+    /// The copy the next [`Self::render_play`] ends with, and the submission it went in.
+    play_copy: Option<PlayCopy>,
+    play_index: Option<wgpu::SubmissionIndex>,
+    /// `name=ms` per GPU span of the last read frame.
+    pub last_gpu_times: Option<String>,
+    /// Triangles submitted last live frame: main view, shadow, near shadow
+    /// (instanced sets and dynamic draws; static meshes not counted).
+    pub last_tris: [u64; 3],
+    /// Live play: the wide shadow map's centre, sun and radius when it was
+    /// last drawn, and how many frames ago. It is reused (not redrawn) for up
+    /// to `FP_SHADOW_EVERY` frames (default 4) while the sun and the centre
+    /// barely move; the near cascade still redraws every frame.
+    shadow_cache: Option<(Vec3, Vec3, f32, u32)>,
     hud: Option<crate::play::hud::HudRenderer>,
     tex_bgl: wgpu::BindGroupLayout,
     tex_cache: TexCache,
@@ -602,6 +633,23 @@ pub struct Renderer {
     pub live_ocean: bool,
     /// Stats of the last `render_play` call.
     pub last_play_stats: PlayStats,
+    /// Where the last `render_play_image` spent its time (ms): waiting for the GPU
+    /// to finish the frame and the readback copy, and copying the pixels out.
+    pub last_readback_ms: (f32, f32),
+    /// Skip the pixel copy in `render_play_image` (still submit and wait), to test
+    /// whether reading the mapped buffer is what costs the time.
+    pub skip_readback_copy: bool,
+    /// `render_play_image` returns the previous frame's pixels while this
+    /// frame renders (one frame of latency, CPU and GPU overlap). Live hosts
+    /// turn it on; captures keep it off.
+    pub pipelined_readback: bool,
+    /// Copy the picture out in a submission of its own (`FP_READBACK_SPLIT=1`).
+    readback_split: bool,
+    pending_read: Option<PendingRead>,
+    /// Where the last live `encode_frame` spent its CPU time (ms): ocean + sea,
+    /// culling, falls particles (0 when off or far), everything else, and the
+    /// `queue.submit` of the frame; plus whether the falls ran.
+    pub last_encode_ms: ([f32; 7], bool),
     /// Per-blade ground foliage (None with `GRASS_OFF`).
     grass: Option<GrassPass>,
     /// Trample spheres `(centre, radius)` bending the grass this frame
@@ -832,7 +880,8 @@ impl Renderer {
         limits.max_storage_buffers_per_shader_stage = limits.max_storage_buffers_per_shader_stage.max(al.max_storage_buffers_per_shader_stage.min(visbuf::STORAGE_PER_STAGE));
         limits.max_texture_dimension_2d = al.max_texture_dimension_2d.min(16384);
         // the indexed visibility-buffer raster (FP_VISBUF + FP_VISBUF_INDEXED=1)
-        let mut required_features = if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
+        let mut required_features = if crate::gpu_timer::GpuTimer::wanted(adapter.features()) { crate::gpu_timer::GpuTimer::FEATURES } else { wgpu::Features::empty() };
+        required_features |= if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
         // Hardware ray queries (Metal, VK_KHR_ray_query, DXR 1.1) light the water's reflections.
         let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) && crate::water_rt::wanted();
         if ray_query {
@@ -1341,6 +1390,8 @@ impl Renderer {
             graphics: crate::settings::GraphicsSettings::default(),
             tryst_ground,
             tryst_common: shader_src("common", lay),
+            falls_live: None,
+            inst_pool: Vec::new(),
             pool_center: lay.pool_center,
             bg_ocean,
             post_mod,
@@ -1351,6 +1402,15 @@ impl Renderer {
             sea_cache: None,
             dyn_cache: DynCache::default(),
             late_look: None,
+            skinner: crate::gpu_skin::GpuSkinner::new(&device),
+            gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
+            late_early: false,
+            readback_early: false,
+            play_copy: None,
+            play_index: None,
+            last_gpu_times: None,
+            last_tris: [0; 3],
+            shadow_cache: None,
             hud: None,
             tex_bgl,
             tex_cache: TexCache::default(),
@@ -1362,6 +1422,12 @@ impl Renderer {
             p_tex_blend,
             live_ocean: true,
             last_play_stats: PlayStats::default(),
+            last_readback_ms: (0.0, 0.0),
+            skip_readback_copy: false,
+            pipelined_readback: false,
+            readback_split: std::env::var("FP_READBACK_SPLIT").is_ok_and(|v| v != "0"),
+            pending_read: None,
+            last_encode_ms: ([0.0; 7], false),
             grass,
             trample: Vec::new(),
             env: Env::default(),
@@ -1472,6 +1538,8 @@ impl Renderer {
             t.borrow_mut().choose(want.falls, want.spray);
         }
         if let Some(fx) = &mut self.falls_fx {
+            // the kept particles were made for the old choice
+            self.falls_live = None;
             fx.set_spray(want.spray);
             fx.set_clear(matches!(want.falls, Falls::Clear | Falls::Threads), want.falls == Falls::Threads);
             if want.falls == Falls::Threads {
@@ -1626,6 +1694,11 @@ impl Renderer {
         self.ocean.step(&self.device, &self.queue, dt);
     }
 
+    /// Whether the water is drawn with ray-query reflections (the BVH was built).
+    pub fn water_rt_on(&self) -> bool {
+        self.water_rt.is_some()
+    }
+
     /// Prepare a game's overlay passes once (call when play mode starts).
     pub fn prepare_overlays(&self, overlays: &mut [&mut dyn OverlayPass]) {
         for o in overlays.iter_mut() {
@@ -1655,6 +1728,16 @@ impl Renderer {
             self.veins = Some(v.clone());
         }
         self.ground_stamps.clone_from(&frame.ground_stamps);
+        let mut skin_enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gpu skin") });
+        if let Some(gt) = &self.gpu_timer {
+            gt.begin(&mut skin_enc);
+        }
+        self.skinner.encode(&self.device, &self.queue, &mut skin_enc);
+        if let Some(gt) = &self.gpu_timer {
+            gt.mark(&mut skin_enc, "skin");
+        }
+        self.dyn_cache.skin_vb = self.skinner.out_buffer().cloned();
+        let prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
         // late look: draw a little wider, turn the result to the newest mouse sample
         let late = self.late_look.as_mut().filter(|l| l.view.is_some()).map(|l| l.color(&self.device, target.width, target.height, target.format));
         let mut view = frame.view.clone();
@@ -1678,9 +1761,25 @@ impl Renderer {
                 l.encode(&self.device, &self.queue, &mut enc, &shot);
             }
         }
+        let th = std::time::Instant::now();
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
-        self.queue.submit([enc.finish()]);
+        self.last_encode_ms.0[5] = prep_ms;
+        self.last_encode_ms.0[6] = th.elapsed().as_secs_f32() * 1000.0;
+        if let Some(gt) = &self.gpu_timer {
+            gt.mark(&mut enc, "hud");
+            gt.finish(&mut enc);
+        }
+        if let Some(c) = self.play_copy.take() {
+            c.encode(&mut enc);
+        }
+        let ts = std::time::Instant::now();
+        let index = self.queue.submit([skin_enc.finish(), enc.finish()]);
+        self.play_index = Some(index.clone());
+        if let Some(gt) = &self.gpu_timer {
+            gt.submitted(index);
+        }
+        self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
         let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
         self.last_play_stats = stats;
         stats
@@ -1690,8 +1789,36 @@ impl Renderer {
     pub fn render_play_image(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], width: u32, height: u32, render_scale: f32) -> image::RgbaImage {
         let out = self.out_texture(width, height);
         let view = out.create_view(&Default::default());
-        self.render_play(frame, overlays, &PlayTarget { view: &view, format: OUT, width, height, render_scale });
-        self.readback(&out, width, height)
+        let target = PlayTarget { view: &view, format: OUT, width, height, render_scale };
+        // The copy to the CPU is part of the frame's own submission: as a second one it was
+        // done a whole frame late on SexOS. `FP_READBACK_SPLIT=1` brings that back to compare.
+        let started = if self.readback_split {
+            self.render_play(frame, overlays, &target);
+            self.readback_start(&out, width, height)
+        } else {
+            let copy = self.play_copy(&out, width, height);
+            self.play_copy = Some(copy.clone());
+            self.render_play(frame, overlays, &target);
+            copy.start(self.play_index.take().expect("submitted"))
+        };
+        let ready = if self.pipelined_readback {
+            // hand back the previous frame while this one renders (one frame of delay)
+            match self.pending_read.replace(started) {
+                Some(prev) => prev,
+                None => self.pending_read.take().expect("just stored"),
+            }
+        } else {
+            started
+        };
+        let behind = self.pipelined_readback as u32;
+        self.late_early = self.late_look.as_ref().is_some_and(|l| l.taken(l.frame().wrapping_sub(behind)).is_some());
+        let img = self.readback_finish(ready);
+        if let Some(gt) = &self.gpu_timer {
+            if let Some(t) = gt.read(&self.device) {
+                self.last_gpu_times = Some(t);
+            }
+        }
+        img
     }
 
     /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for two
@@ -1708,14 +1835,17 @@ impl Renderer {
         c.items.clear();
         c.streamed_vertices = 0;
         c.uploads = 0;
-        let mut sv: Vec<Vertex> = Vec::new();
-        let mut si: Vec<u32> = Vec::new();
+        // streamed meshes are copied once, straight into the staging memory of
+        // the stream buffers (no intermediate Vec)
+        let mut streamed: Vec<Arc<Mesh>> = Vec::new();
+        let (mut nv, mut ni) = (0usize, 0usize);
         let mut inst: Vec<InstanceRaw> = Vec::new();
         c.tex_groups.clear();
-        let all = draws.iter().map(|d| (&d.mesh, d.model, None)).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k))));
+        self.skinner.begin();
+        let all = draws.iter().map(|d| (&d.mesh, d.model, None, d.skin.as_ref())).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k), d.skin.as_ref())));
         // textured draws carry their wetness in the instance's spare `tint.w`
-        for (mesh, model, tex) in all {
-            let d = DynDraw { mesh: mesh.clone(), model };
+        for (mesh, model, tex, skin) in all {
+            let d = DynDraw { skin: None, mesh: mesh.clone(), model };
             if tex.is_some_and(|k| groups[k].is_none()) {
                 continue;
             }
@@ -1734,17 +1864,20 @@ impl Renderer {
             }
             e.last = frame;
             // a whole model coming into view at once would swell the stream buffers for good
-            if e.gpu.is_none() && (e.streak >= 2 || sv.len() + d.mesh.vertices.len() > STREAM_VERTICES) {
+            if e.gpu.is_none() && (e.streak >= 2 || skin.is_some() || nv + d.mesh.vertices.len() > STREAM_VERTICES) {
                 e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
                 c.uploads += 1;
             }
-            let src = if e.gpu.is_some() {
+            let src = if let Some(sk) = skin {
+                DynSrc::Skinned { key, base: self.skinner.add(&self.device, sk) as i32 }
+            } else if e.gpu.is_some() {
                 DynSrc::Cached(key)
             } else {
-                let base = sv.len() as i32;
-                let first = si.len() as u32;
-                sv.extend_from_slice(&d.mesh.vertices);
-                si.extend_from_slice(&d.mesh.indices);
+                let base = nv as i32;
+                let first = ni as u32;
+                nv += d.mesh.vertices.len();
+                ni += d.mesh.indices.len();
+                streamed.push(d.mesh.clone());
                 c.streamed_vertices += d.mesh.vertices.len() as u32;
                 DynSrc::Stream { first, count: d.mesh.indices.len() as u32, base }
             };
@@ -1768,8 +1901,33 @@ impl Renderer {
             }
             q.write_buffer(&slot.as_ref().expect("dyn buffer").0, 0, bytes);
         };
-        grow(&mut c.stream_vb, bytemuck::cast_slice(&sv), wgpu::BufferUsages::VERTEX, "dyn stream vb");
-        grow(&mut c.stream_ib, bytemuck::cast_slice(&si), wgpu::BufferUsages::INDEX, "dyn stream ib");
+        let stream = |slot: &mut Option<(wgpu::Buffer, u64)>, need: u64, usage: wgpu::BufferUsages, label: &str, fill: &dyn Fn(&mut wgpu::QueueWriteBufferView)| {
+            let Some(size) = wgpu::BufferSize::new(need) else { return };
+            if slot.as_ref().is_none_or(|(_, cap)| *cap < need) {
+                let cap = need.next_power_of_two().max(65536);
+                *slot = Some((dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: cap, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), cap));
+            }
+            if let Some(mut view) = q.write_buffer_with(&slot.as_ref().expect("dyn buffer").0, 0, size) {
+                fill(&mut view);
+            }
+        };
+        let vsz = std::mem::size_of::<Vertex>();
+        stream(&mut c.stream_vb, (nv * vsz) as u64, wgpu::BufferUsages::VERTEX, "dyn stream vb", &|out: &mut wgpu::QueueWriteBufferView| {
+            let mut at = 0;
+            for m in &streamed {
+                let b: &[u8] = bytemuck::cast_slice(&m.vertices);
+                out.slice(at..at + b.len()).copy_from_slice(b);
+                at += b.len();
+            }
+        });
+        stream(&mut c.stream_ib, (ni * 4) as u64, wgpu::BufferUsages::INDEX, "dyn stream ib", &|out: &mut wgpu::QueueWriteBufferView| {
+            let mut at = 0;
+            for m in &streamed {
+                let b: &[u8] = bytemuck::cast_slice(&m.indices);
+                out.slice(at..at + b.len()).copy_from_slice(b);
+                at += b.len();
+            }
+        });
         grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
         c.items.len() as u32
     }
@@ -1816,6 +1974,12 @@ impl Renderer {
                 rp.set_vertex_buffer(0, m.vb.slice(..));
                 rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..m.count, 0, k..k + 1);
+            }
+            DynSrc::Skinned { key, base } => {
+                let (Some(vb), Some(m)) = (&c.skin_vb, c.meshes.get(&key).and_then(|e| e.gpu.as_ref())) else { return };
+                rp.set_vertex_buffer(0, vb.slice(..));
+                rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..m.count, base, k..k + 1);
             }
             DynSrc::Stream { first, count, base } => {
                 let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { return };
@@ -2035,6 +2199,24 @@ impl Renderer {
                 None => [0.0, 0.0, 0.0, 0.0],
             }
         };
+        let mut falls_cache = if live { self.falls_live.take() } else { None };
+        // wide shadow map: reuse last frame's while the light barely moved
+        let (shadow_c, reuse_shadow) = {
+            let sun = self.env.sun_dir.normalize_or(sun_dir());
+            let r = view.shadow_radius;
+            let every = std::env::var("FP_SHADOW_EVERY").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(4).max(1);
+            match self.shadow_cache {
+                Some((c, s, cr, age)) if live && age + 1 < every && cr == r && s.dot(sun) > 0.999_99 && c.distance(view.shadow_center) < r * 0.04 => {
+                    self.shadow_cache = Some((c, s, cr, age + 1));
+                    (c, true)
+                }
+                _ => {
+                    self.shadow_cache = live.then_some((view.shadow_center, sun, r, 0));
+                    (view.shadow_center, false)
+                }
+            }
+        };
+        let mut inst_pool = if live { std::mem::take(&mut self.inst_pool) } else { Vec::new() };
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
             Some(m) => m,
@@ -2051,7 +2233,7 @@ impl Renderer {
         let env = this.env;
         let sun = env.sun_dir.normalize_or(sun_dir());
         let r = view.shadow_radius;
-        let light_view = Mat4::look_at_rh(view.shadow_center + sun * r * 3.0, view.shadow_center, Vec3::Y);
+        let light_view = Mat4::look_at_rh(shadow_c + sun * r * 3.0, shadow_c, Vec3::Y);
         let light_proj = Mat4::orthographic_rh(-r, r, -r, r, 0.0, r * 6.0);
         let shadow_mat = light_proj * light_view;
         // near cascade: a tight map in front of the camera (close-ups get
@@ -2130,51 +2312,128 @@ impl Renderer {
         let sky_t = std::time::Instant::now();
         let skyline = if this.skyline { foreplay_tryst::skyline::Skyline::look(view.eye, 2600.0, |x, z| this.ground.low(x, z)) } else { Default::default() };
         let sky_t = sky_t.elapsed();
-        let mut hidden = [0usize; 4];
-        for (k, s) in this.sets.iter().enumerate() {
-            let mut vis: Vec<InstanceRaw> = Vec::new();
-            let mut shadow: Vec<InstanceRaw> = Vec::new();
-            let mut near: Vec<InstanceRaw> = Vec::new();
-            for (ii, inst) in s.instances.iter().enumerate() {
+        let hidden: [std::sync::atomic::AtomicUsize; 4] = Default::default();
+        // Cull every set's instances on all cores: work items are chunks of
+        // instances, results are joined back per set in order. `FP_CULL_THREADS`
+        // sets the thread count (1 = on this thread).
+        const CHUNK: usize = 2048;
+        let items: Vec<(usize, usize, usize)> = this
+            .sets
+            .iter()
+            .enumerate()
+            .flat_map(|(k, s)| (0..s.instances.len().div_ceil(CHUNK)).map(move |c| (k, c * CHUNK, ((c + 1) * CHUNK).min(s.instances.len()))))
+            .collect();
+        let (sets, sea) = (&this.sets, this.sea);
+        let cull_item = |&(k, a, b): &(usize, usize, usize)| -> [Vec<InstanceRaw>; 3] {
+            let s = &sets[k];
+            let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
+            for ii in a..b {
+                let inst = &s.instances[ii];
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
                 let dist = d.length();
-                let raw = match s.float {
-                    Some(half) if dist < 2500.0 => InstanceRaw::from(&float_on_sea(this.sea, inst, half, view.time)),
-                    _ => InstanceRaw::from(inst),
-                };
                 let in_view = match &s.foliage {
                     Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
                     None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),
                 };
+                let in_shadow = !reuse_shadow && s.casts_shadow && Vec2::new(inst.pos.x - shadow_c.x, inst.pos.z - shadow_c.z).length() < r + rad && dist < s.max_dist.min(r * 2.5);
+                let in_near = near_on && s.casts_shadow && dist < s.max_dist + rad && {
+                    let q = shadow_near.project_point3(inst.pos);
+                    let m = 1.0 + rad / near_r;
+                    q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back
+                };
+                if !(in_view || in_shadow || in_near) {
+                    continue;
+                }
+                // the instance matrix only for instances that are drawn somewhere
+                let raw = match s.float {
+                    Some(half) if dist < 2500.0 => InstanceRaw::from(&float_on_sea(sea, inst, half, view.time)),
+                    _ => InstanceRaw::from(inst),
+                };
                 if in_view {
-                    hidden[0] += 1;
-                    hidden[1] += s.mesh.count as usize / 3;
+                    let count = |k: usize, n: usize| hidden[k].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                    count(0, 1);
+                    count(1, s.mesh.count as usize / 3);
                     if skyline.hides(inst.pos, rad) {
-                        hidden[2] += 1;
-                        hidden[3] += s.mesh.count as usize / 3;
+                        count(2, 1);
+                        count(3, s.mesh.count as usize / 3);
                     } else {
                         vis.push(raw);
                     }
                 }
-                if s.casts_shadow && Vec2::new(inst.pos.x - view.shadow_center.x, inst.pos.z - view.shadow_center.z).length() < r + rad && dist < s.max_dist.min(r * 2.5) {
+                if in_shadow {
                     shadow.push(raw);
                 }
-                if near_on && s.casts_shadow && dist < s.max_dist + rad {
-                    let q = shadow_near.project_point3(inst.pos);
-                    let m = 1.0 + rad / near_r;
-                    if q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back {
-                        near.push(raw);
-                    }
+                if in_near {
+                    near.push(raw);
                 }
             }
-            let mk = |v: &Vec<InstanceRaw>| {
+            [vis, shadow, near]
+        };
+        let threads = std::env::var("FP_CULL_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+            .clamp(1, 16)
+            .min(items.len().max(1));
+        let mut culled: Vec<[Vec<InstanceRaw>; 3]> = Vec::with_capacity(items.len());
+        if threads <= 1 {
+            culled.extend(items.iter().map(cull_item));
+        } else {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let parts: Vec<Vec<(usize, [Vec<InstanceRaw>; 3])>> = std::thread::scope(|sc| {
+                let hs: Vec<_> = (0..threads)
+                    .map(|_| {
+                        sc.spawn(|| {
+                            let mut out = Vec::new();
+                            loop {
+                                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let Some(it) = items.get(n) else { break };
+                                out.push((n, cull_item(it)));
+                            }
+                            out
+                        })
+                    })
+                    .collect();
+                hs.into_iter().map(|h| h.join().expect("cull thread")).collect()
+            });
+            let mut slots: Vec<Option<[Vec<InstanceRaw>; 3]>> = (0..items.len()).map(|_| None).collect();
+            for (n, r) in parts.into_iter().flatten() {
+                slots[n] = Some(r);
+            }
+            culled.extend(slots.into_iter().map(|r| r.expect("culled chunk")));
+        }
+        let hidden = hidden.map(std::sync::atomic::AtomicUsize::into_inner);
+        let mut culled = culled.into_iter().zip(items.iter()).peekable();
+        for (k, _s) in this.sets.iter().enumerate() {
+            let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
+            while let Some(([v, sh, ne], _)) = culled.next_if(|(_, it)| it.0 == k) {
+                if vis.is_empty() { vis = v; } else { vis.extend(v); }
+                if shadow.is_empty() { shadow = sh; } else { shadow.extend(sh); }
+                if near.is_empty() { near = ne; } else { near.extend(ne); }
+            }
+            if live && inst_pool.len() <= k {
+                inst_pool.resize_with(k + 1, Default::default);
+            }
+            let mut mk = |slot: usize, v: &Vec<InstanceRaw>| -> wgpu::Buffer {
                 let data: &[InstanceRaw] = if v.is_empty() { std::slice::from_ref(&IDENT) } else { v };
-                this.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::VERTEX })
+                let bytes: &[u8] = bytemuck::cast_slice(data);
+                if !live {
+                    return this.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytes, usage: wgpu::BufferUsages::VERTEX });
+                }
+                let entry = &mut inst_pool[k][slot];
+                if entry.as_ref().is_none_or(|b| b.size() < bytes.len() as u64) {
+                    let size = (bytes.len() as u64).next_power_of_two().max(256);
+                    *entry = Some(this.device.create_buffer(&wgpu::BufferDescriptor { label: Some("live instances"), size, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
+                }
+                let b = entry.as_ref().expect("pooled instance buffer").clone();
+                this.queue.write_buffer(&b, 0, bytes);
+                b
             };
-            inst_bufs.push((k, mk(&vis), vis.len() as u32, mk(&shadow), shadow.len() as u32));
+            let (vb, sb) = (mk(0, &vis), mk(1, &shadow));
+            inst_bufs.push((k, vb, vis.len() as u32, sb, shadow.len() as u32));
             if !near.is_empty() {
-                near_bufs.push((k, mk(&near), near.len() as u32));
+                near_bufs.push((k, mk(2, &near), near.len() as u32));
             }
         }
 
@@ -2182,18 +2441,46 @@ impl Renderer {
             eprintln!("[skyline] {}: {} of {} things hidden, {} of {} triangles, skyline {sky_t:?}", view.name, hidden[2], hidden[0], hidden[3], hidden[1]);
         }
         let t_cull = tp.elapsed();
+        let tris = {
+            let set_tris = |k: usize| this.sets[k].mesh.count as u64 / 3;
+            let dyn_tris: u64 = this
+                .dyn_cache
+                .items
+                .iter()
+                .map(|it| match it.src {
+                    DynSrc::Stream { count, .. } => count as u64 / 3,
+                    DynSrc::Cached(key) | DynSrc::Skinned { key, .. } => this.dyn_cache.meshes.get(&key).and_then(|e| e.gpu.as_ref()).map_or(0, |m| m.count as u64 / 3),
+                })
+                .sum();
+            [
+                inst_bufs.iter().map(|b| b.2 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris,
+                inst_bufs.iter().map(|b| b.4 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris,
+                near_bufs.iter().map(|b| b.2 as u64 * set_tris(b.0)).sum::<u64>(),
+            ]
+        };
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
-        // FALLS_DRY leaves the water out, to look at the rock behind it
-        let falls_near = (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS) && std::env::var_os("FALLS_DRY").is_none();
+        // `FP_FALLS=0` turns them off; FALLS_DRY leaves the water out, to look at the rock behind it
+        let falls_on = std::env::var("FP_FALLS").map_or(true, |v| v != "0") && std::env::var_os("FALLS_DRY").is_none();
+        let falls_near = falls_on && (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS);
+        let falls_key = Arc::as_ptr(&t) as usize;
+        let falls_rebuild = std::env::var_os("FP_FALLS_REBUILD").is_some();
         let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && !this.graphics.falls.neptune());
         let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near && new_falls.is_none()).map(|fx| {
             let t0 = std::time::Instant::now();
-            let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
-            if !live {
-                eprintln!("[render] falls fx prepare {:?}", t0.elapsed());
-            }
+            let ff = match falls_cache.take().filter(|(k, _)| live && !falls_rebuild && *k == falls_key) {
+                Some((_, mut ff)) => {
+                    fx.update_live(&mut ff, &this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, shadow_mat);
+                    ff
+                }
+                None => {
+                    let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
+                    eprintln!("[render] falls fx prepare {:?}", t0.elapsed());
+                    ff
+                }
+            };
             (fx, ff)
         });
+        let t_falls = tp.elapsed();
         let mut enc = this.device.create_command_encoder(&Default::default());
         let clear_drops = match this.graphics.falls {
             crate::settings::Falls::Clear => this.clear_drops.as_ref(),
@@ -2231,6 +2518,10 @@ impl Renderer {
                 eprintln!("[tryst] {} things on the forest floor", fl.count());
             }
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "pre_frame");
+        }
+
         if let Some(gr) = &this.grass {
             let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
@@ -2239,8 +2530,11 @@ impl Renderer {
             gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, wind, view.time, sun, key, 0.3 * env.ambient, false);
             gr.gpu.encode_cull(&this.queue, &mut enc, &fr, view.eye, wind, view.time, crate::grassfield::GRASS_LODS);
         }
-        // ---- shadow
-        {
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "grass");
+        }
+        // ---- shadow (skipped while the cached wide map still holds)
+        if !reuse_shadow {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
@@ -2272,14 +2566,17 @@ impl Renderer {
                 }
             }
             if has_dyn {
-                let c = view.shadow_center;
+                let c = shadow_c;
                 this.draw_dyn(&mut rp, |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
             }
             if has_tex {
-                let c = view.shadow_center;
+                let c = shadow_c;
                 rp.set_pipeline(&this.p_tex_shadow);
                 this.draw_tex(&mut rp, textured, Some(false), |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
             }
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "shadow");
         }
         // ---- near shadow cascade
         {
@@ -2327,6 +2624,9 @@ impl Renderer {
                     fl.borrow().draw_shadow(&mut rp);
                 }
             }
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "near_shadow");
         }
         // ---- opaque
         let sky_terrain = |rp: &mut wgpu::RenderPass| {
@@ -2391,9 +2691,15 @@ impl Renderer {
                 this.draw_tex(&mut rp, textured, Some(false), in_view);
             }
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "opaque");
+        }
         copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
         copy_tex(&mut enc, &t.depth, &t.scene_d, iw, ih);
         copy_tex(&mut enc, &t.depth, &t.opaque_d, iw, ih);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "copies");
+        }
         // ---- glass, falls, mist
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2418,6 +2724,9 @@ impl Renderer {
                 rp.set_pipeline(&this.p_tex_blend);
                 this.draw_tex(&mut rp, textured, Some(true), |_| true);
             }
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "transparent");
         }
         copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
         {
@@ -2445,6 +2754,9 @@ impl Renderer {
             draw1(&mut rp, sea_gpu);
             draw1(&mut rp, &this.inland_water);
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "water");
+        }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
         if let Some((fx, ff)) = &falls_frame {
@@ -2453,12 +2765,21 @@ impl Renderer {
             fx.encode_nappe(ff, &this.device, &this.queue, &mut enc, &t.v_scene_c, &t.v_hdr);
             fx.encode_spray(ff, &this.device, &this.queue, &mut enc, &t.v_hdr);
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "falls");
+        }
         // ---- play overlays (Gaussian causal fields, muzzle flashes): lit HDR + depth
         for o in overlays.iter_mut() {
             o.record(&this.device, &this.queue, &mut enc, &t.v_hdr, &t.v_depth, vp, view.eye, view.time);
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "overlays");
+        }
         // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
         fullscreen(&mut enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "ao");
+        }
         // Tryst's falls go in after the occlusion pass: it reads the rock behind the water, and
         // would draw that rock's creases on top of the spray
         if let Some(ts) = new_falls {
@@ -2469,19 +2790,36 @@ impl Renderer {
         }
         // ---- underwater medium: hdr2 -> hdr
         fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "medium");
+        }
         // ---- bloom
         fullscreen(&mut enc, &t.v_b1, &this.p_bright, &t.bg_main, &t.bg_br);
         fullscreen(&mut enc, &t.v_b2, &this.p_blur_h, &t.bg_main, &t.bg_h);
         fullscreen(&mut enc, &t.v_b1, &this.p_blur_v, &t.bg_main, &t.bg_v);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "bloom");
+        }
         // ---- Fernbank grade (AgX, CAS, aerial perspective, god rays, lens)
         fullscreen(&mut enc, out_view, final_pipe, &t.bg_main, &t.bg_f);
-        drop(falls_frame);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "grade");
+        }
+        let falls_keep = falls_frame.map(|(_, ff)| (falls_key, ff));
         if let Some(n) = std::env::var("FP_BENCH_STATIC").ok().and_then(|s| s.parse::<u32>().ok()).filter(|_| !live) {
             let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             this.bench_statics(&t, vp, proj, &frustum_vp, view.eye, near, n);
         }
         if prof {
             eprintln!("[play] encode: ocean+sea {:?}, culling {:?}, falls {}, total {:?}", t_ocean, t_cull - t_ocean, falls_near, tp.elapsed());
+        }
+        if live {
+            self.falls_live = falls_keep;
+            self.inst_pool = inst_pool;
+            self.last_tris = tris;
+            let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
+            let total = tp.elapsed();
+            self.last_encode_ms = ([ms(t_ocean), ms(t_cull - t_ocean), ms(t_falls - t_cull), ms(total - t_falls), 0.0, 0.0, 0.0], falls_near);
         }
         enc
     }
@@ -2550,7 +2888,20 @@ impl Renderer {
         rp.draw_indexed(0..self.terrain.count, 0, 0..1);
     }
 
-    fn readback(&self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {
+    fn readback(&mut self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {
+        let p = self.readback_start(tex, w, h);
+        self.readback_finish(p)
+    }
+
+    /// Copy `tex` into a fresh mappable buffer and ask for the mapping.
+    fn readback_start(&self, tex: &wgpu::Texture, w: u32, h: u32) -> PendingRead {
+        let copy = self.play_copy(tex, w, h);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        copy.encode(&mut enc);
+        copy.start(self.queue.submit([enc.finish()]))
+    }
+
+    fn play_copy(&self, tex: &wgpu::Texture, w: u32, h: u32) -> PlayCopy {
         let bpr = (w * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
@@ -2558,30 +2909,76 @@ impl Renderer {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            tex.as_image_copy(),
-            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        self.queue.submit([enc.finish()]);
+        PlayCopy { tex: tex.clone(), buf, w, h, bpr }
+    }
+
+    /// Wait for a started readback (only its own submission) and copy the pixels out.
+    fn readback_finish(&mut self, p: PendingRead) -> image::RgbaImage {
+        let PendingRead { buf, rx, index, w, h, bpr } = p;
+        let t_wait = std::time::Instant::now();
+        let rx = rx.into_inner().expect("readback");
+        // look before waiting: the picture may be long done
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.readback_early = rx.try_recv().is_ok();
+        if !self.readback_early {
+            let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
+            let _ = rx.recv();
+        }
+        let t_copy = std::time::Instant::now();
         let slice = buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
-        let _ = rx.recv();
         let data = slice.get_mapped_range().expect("map");
         let mut img = image::RgbaImage::new(w, h);
-        for y in 0..h {
-            let row = &data[(y * bpr) as usize..(y * bpr + w * 4) as usize];
-            img.as_mut()[(y * w * 4) as usize..((y + 1) * w * 4) as usize].copy_from_slice(row);
+        if !self.skip_readback_copy {
+            for y in 0..h {
+                let row = &data[(y * bpr) as usize..(y * bpr + w * 4) as usize];
+                img.as_mut()[(y * w * 4) as usize..((y + 1) * w * 4) as usize].copy_from_slice(row);
+            }
         }
         drop(data);
         buf.unmap();
+        let done = std::time::Instant::now();
+        self.last_readback_ms = ((t_copy - t_wait).as_secs_f32() * 1000.0, (done - t_copy).as_secs_f32() * 1000.0);
         img
     }
+}
+
+/// A frame's copy into a buffer the CPU can read.
+#[derive(Clone)]
+struct PlayCopy {
+    tex: wgpu::Texture,
+    buf: wgpu::Buffer,
+    w: u32,
+    h: u32,
+    bpr: u32,
+}
+
+impl PlayCopy {
+    fn encode(&self, enc: &mut wgpu::CommandEncoder) {
+        enc.copy_texture_to_buffer(
+            self.tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &self.buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(self.bpr), rows_per_image: Some(self.h) } },
+            wgpu::Extent3d { width: self.w, height: self.h, depth_or_array_layers: 1 },
+        );
+    }
+
+    /// Ask for the pixels once submission `index`, which holds the copy, is done.
+    fn start(self, index: wgpu::SubmissionIndex) -> PendingRead {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        PendingRead { buf: self.buf, rx: std::sync::Mutex::new(rx), index, w: self.w, h: self.h, bpr: self.bpr }
+    }
+}
+
+/// A readback in flight (see `Renderer::pipelined_readback`).
+struct PendingRead {
+    buf: wgpu::Buffer,
+    rx: std::sync::Mutex<std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
+    index: wgpu::SubmissionIndex,
+    w: u32,
+    h: u32,
+    bpr: u32,
 }
 
 const IDENT: InstanceRaw = InstanceRaw {
