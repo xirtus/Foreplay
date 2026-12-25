@@ -2870,6 +2870,7 @@ dependencies = [
  "foreplay-rpg",
  "foreplay-skate",
  "foreplay-skin",
+ "foreplay-soil",
  "foreplay-terrain",
  "foreplay-tessera-scatter",
  "foreplay-tryst",
