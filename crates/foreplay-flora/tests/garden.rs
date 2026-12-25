@@ -26,6 +26,19 @@ fn sound(m: &LandMesh, what: &str) {
         );
         assert!((0.0..=1.0).contains(&v.glow), "{what}: glow {}", v.glow);
     }
+    // wood is closed: seen from behind it would be lit from the wrong side
+    let (mut inside_out, mut wood) = (0, 0);
+    for t in m.indices.chunks_exact(3) {
+        let v = [t[0], t[1], t[2]].map(|i| &m.vertices[i as usize]);
+        if v.iter().any(|v| v.tissue != Tissue::Wood) {
+            continue;
+        }
+        let [a, b, c] = v.map(|v| Vec3::from(v.position));
+        let n: Vec3 = v.iter().map(|v| Vec3::from(v.normal)).sum();
+        wood += 1;
+        inside_out += usize::from((b - a).cross(c - a).dot(n) < 0.0);
+    }
+    assert!(inside_out * 20 <= wood, "{what}: {inside_out} of {wood}");
 }
 
 fn area(m: &LandMesh) -> f32 {

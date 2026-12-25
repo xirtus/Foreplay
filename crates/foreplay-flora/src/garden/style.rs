@@ -662,6 +662,7 @@ impl Style {
             Some(sp) => tree::grow(self, sp, seed, lod),
             None => small::grow(self, seed, lod),
         };
+        mesh.turn_wood_out();
         self.colour(&mut mesh);
         mesh
     }
@@ -675,6 +676,7 @@ impl Style {
             return self.grow(seed, lod);
         };
         let mut mesh = tree::grow_within(self, sp, seed, lod, leaf_vertices);
+        mesh.turn_wood_out();
         self.colour(&mut mesh);
         mesh
     }

@@ -130,7 +130,7 @@ fn trunk(out: &mut LandMesh, rng: &mut Rng, f: &Fine, top: f32, thick: f32) -> V
     for i in 0..rings as u32 {
         for s in 0..f.sides as u32 {
             let a = first + i * row + s;
-            out.indices.extend([a, a + row, a + 1, a + 1, a + row, a + row + 1]);
+            out.indices.extend([a, a + 1, a + row, a + 1, a + row + 1, a + row]);
         }
     }
     at(top)
@@ -221,7 +221,7 @@ pub(super) fn tube(out: &mut LandMesh, pts: &[(Vec3, f32)], sides: usize, colour
     for i in 0..pts.len() as u32 - 1 {
         for s in 0..sides as u32 {
             let a = first + i * row + s;
-            out.indices.extend([a, a + row, a + 1, a + 1, a + row, a + row + 1]);
+            out.indices.extend([a, a + 1, a + row, a + 1, a + row + 1, a + row]);
         }
     }
 }
