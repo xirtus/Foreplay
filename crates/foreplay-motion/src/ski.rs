@@ -126,7 +126,7 @@ impl Downhill {
             side: 0.0,
             plant: [None; 2],
             weight: [0.0; 2],
-            apart: 0.11,
+            apart: 0.14,
             lead: 0.0,
             air: 0.0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
@@ -160,9 +160,9 @@ impl Downhill {
         let ahead = left.cross(n);
         let flies = f32::from(u8::from(ride.flies));
         self.air += (flies - self.air) * near(if ride.flies { 5.0 } else { 14.0 });
-        let apart = (0.105 + 0.05 * ride.edge.abs().min(1.0) - 0.02 * (ride.sunk / 0.3).min(1.0)) * (1.0 - 0.42 * ride.close) * size;
+        let apart = (0.060 + 0.022 * ride.edge.abs().min(1.0) - 0.02 * (ride.sunk / 0.3).min(1.0)) * (1.0 - 0.30 * ride.close) * size;
         self.apart += (apart - self.apart) * near(6.0);
-        self.lead += (0.11 * ride.edge.sin() * size - self.lead) * near(8.0);
+        self.lead += (0.08 * ride.edge.sin() * size - self.lead) * near(8.0);
         let foot = ride.at - ride.up * ride.legs;
         let level = snow(foot.x, foot.z);
         for (k, ski) in now.skis.iter_mut().enumerate() {
@@ -171,7 +171,7 @@ impl Downhill {
             // Each on its own piece of the slope.
             let own = (snow(at.x, at.z) - level) - (at.y - foot.y);
             // In deep snow both stand on what they have packed, and the wall of the trench is no slope.
-            let own = own.clamp(-0.12, 0.12) * (1.0 - 0.3 * ride.close) * size * (1.0 - self.air) * (1.3 - ride.sunk / 0.15).clamp(0.0, 1.0);
+            let own = own.clamp(-0.12, 0.12) * (1.0 - 0.7 * ride.close) * size * (1.0 - self.air) * (1.3 - ride.sunk / 0.15).clamp(0.0, 1.0);
             self.own[k] += (own - self.own[k]) * near(35.0);
             let at = at + Vec3::Y * self.own[k];
             // In the air the tips hang back a little, and one more than the other.
@@ -208,12 +208,12 @@ impl Downhill {
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
         self.bow += (bow.min(1.30) - self.bow) * near(12.0);
 
-        // Legs lean further than the chest.
+        // Legs lean, the hips stay nearly level with the snow, so both knees bend about the same.
         let turned = Quat::from_rotation_y(ride.yaw + 0.42 * counter);
         let side = (ride.up.dot(left)).clamp(-1.0, 1.0).asin();
         let over = ride.up.dot(ahead).clamp(-1.0, 1.0).asin();
         let pitch = n.dot(turned * Vec3::Z).clamp(-1.0, 1.0).asin();
-        let turn = turned * Quat::from_rotation_x((0.6 * pitch + 0.4 * over).clamp(-0.6, 0.6)) * Quat::from_rotation_z(-0.72 * side) * Quat::from_rotation_x(0.45 * self.bow);
+        let turn = turned * Quat::from_rotation_x((0.6 * pitch + 0.4 * over).clamp(-0.6, 0.6)) * Quat::from_rotation_z(0.62 * left.y.clamp(-0.7, 0.7).asin() - 0.12 * side) * Quat::from_rotation_x(0.45 * self.bow);
         let mut hips = ride.at + ahead * self.back;
         for _ in 0..2 {
             for (k, s) in soles.iter().enumerate() {
@@ -222,7 +222,7 @@ impl Downhill {
             }
         }
         let breath = (self.clock * TAU / 2.6).sin();
-        let bend = Vec3::new(0.55 * self.bow, -0.40 * side, 0.58 * counter);
+        let bend = Vec3::new(0.55 * self.bow, 0.06 * side, 0.58 * counter);
         let c = Carriage { hips, turn, upper: Upper::standing(&self.style, breath), w: 0.0, bend, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
         let g = &mut now.body;
         self.one.carry(&c, g);

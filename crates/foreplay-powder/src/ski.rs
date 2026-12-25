@@ -152,7 +152,7 @@ impl Skier {
     pub fn new(land: &impl Land, cover: &Cover, x: f32, z: f32, yaw: f32) -> Self {
         let build = Build::default();
         let top = cover.top(land, x, z);
-        let legs = 0.86 * build.size;
+        let legs = 0.94 * build.size;
         Self {
             build,
             skis: Skis::POWDER,
@@ -182,14 +182,14 @@ impl Skier {
     /// Shortest and longest the legs get, soles to hips.
     #[must_use]
     pub fn reach(&self) -> (f32, f32) {
-        (0.42 * self.build.size, 0.93 * self.build.size)
+        (0.50 * self.build.size, 1.01 * self.build.size)
     }
     /// How far the knees are bent, radians.
     #[must_use]
     pub fn knees(&self) -> f32 {
         // Ankle to hip over a thigh and a shin of the same length; the hips fold with them.
         let part = 0.43 * self.build.size;
-        let far = (self.legs - 0.09 * self.build.size).clamp(0.1, 2.0 * part);
+        let far = (self.legs - 0.17 * self.build.size).clamp(0.1, 2.0 * part);
         std::f32::consts::PI - 2.0 * (far / (2.0 * part)).asin()
     }
     /// The middle between the boots.
@@ -298,17 +298,17 @@ impl Skier {
         let bends = ((h2 - 2.0 * h1 + h0) / (d * d)).clamp(-0.5, 0.5) * flat * flat * calm.y;
 
         // Legs: rest longer or shorter, swallow what comes, and push only as hard as legs can.
-        let rest = (0.80 - 0.17 * wish.tuck - 0.06 * wish.brake + 0.13 * wish.pop) * size;
+        let rest = (0.88 - 0.17 * wish.tuck - 0.06 * wish.brake + 0.13 * wish.pop) * size;
         // Bumps ahead: they stand low enough to follow the hollows and high enough to swallow the tops.
         let rest = rest
-            .min(0.90 * size - dip)
-            .max((0.45 * size + bump).min(0.80 * size));
+            .min(0.98 * size - dip)
+            .max((0.53 * size + bump).min(0.88 * size));
         let up = self.up;
         let lean = up.dot(n).max(0.35);
         // In linked turns they are low between two turns and long in the middle of one, so the hips go
         // level while the skis swing out to the sides.
         self.works += (wish.turn.abs().min(1.0) - self.works) * (1.0 - (-1.8 * dt).exp());
-        let level = (0.68 * size / lean).min(0.90 * size);
+        let level = (0.76 * size / lean).min(0.98 * size);
         let rest = rest + (level.min(rest.max(level * (1.0 - wish.tuck))) - rest) * self.works;
         // In deep snow they stand on what they have packed.
         let lies = cover.column(land, x, z);
@@ -361,7 +361,7 @@ impl Skier {
         let floats = push < 1.0;
         self.air = if floats { self.air + dt } else { 0.0 };
         if floats {
-            legs = self.legs + (0.72 * size - self.legs) * (1.0 - (-4.0 * dt).exp());
+            legs = self.legs + (0.80 * size - self.legs) * (1.0 - (-4.0 * dt).exp());
             legs = legs.min(height(under(0.0))).clamp(short, long);
         }
         let most = 9.0 * dt;

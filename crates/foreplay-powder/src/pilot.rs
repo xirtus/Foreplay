@@ -53,22 +53,27 @@ impl Pilot {
         let to = Vec2::new(goal.x, goal.z) - at;
         let mut home = to.x.atan2(to.y);
         let way = if speed > 0.5 { flat.x.atan2(flat.y) } else { s.yaw };
-        // Round the nearest thing they would hit, on the side where there is more room.
+        // How far they could go one way before they hit something, up to where they look.
+        let look = 1.2 * speed + 1.5;
+        let clear = |to: f32| {
+            let dir = Vec2::new(to.sin(), to.cos());
+            self.shun
+                .iter()
+                .filter_map(|t| {
+                    let q = Vec2::new(t.x, t.y) - at;
+                    let (far, off) = (q.dot(dir), q.perp_dot(dir));
+                    (far > 0.0 && off.abs() < t.z).then_some(far)
+                })
+                .fold(look, f32::min)
+        };
+        // Something in the way: of all the ways past it, the one nearest to their line.
         let mut hurry = false;
-        let dir = if speed > 0.5 { flat / speed } else { to.normalize_or(Vec2::Y) };
-        let near = self
-            .shun
-            .iter()
-            .filter_map(|t| {
-                let q = Vec2::new(t.x, t.y) - at;
-                let (far, off) = (q.dot(dir), q.perp_dot(dir));
-                (far > 0.0 && far < 1.2 * speed + 1.5 && off.abs() < t.z).then_some((far, off, t.z))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((far, off, wide)) = near {
-            // Left is +x where +z is ahead; `off` is above 0 for what stands on the left.
-            let turn = ((wide - off.abs()) / far.max(1.0)).atan() + 0.25;
-            home = way - off.signum() * turn;
+        if clear(way) < look {
+            let cost = |to: f32| 4.0 * (1.0 - clear(to) / look) + wrap(to - home).abs() + 0.5 * wrap(to - way).abs();
+            let best = (-16..=16)
+                .map(|i| way + 0.075 * i as f32)
+                .min_by(|a, b| cost(*a).total_cmp(&cost(*b)));
+            home = best.unwrap_or(home);
             hurry = true;
         }
         // Too fast: further across the hill, too slow: straight down.
@@ -86,12 +91,12 @@ impl Pilot {
         if hurry {
             let turn = (2.6 * wrap(home - way)).clamp(-1.0, 1.0);
             self.side = if turn == 0.0 { self.side } else { turn.signum() };
-            return Wish { turn, ..Wish::default() };
+            return Wish { turn, brake: (speed / self.fast - 1.15).clamp(0.0, 0.6), ..Wish::default() };
         }
         let ease = (self.phase / (0.22 * self.beat)).min(1.0);
         let pull = (0.9 * (self.side * swing - off) * self.side).clamp(0.15, 1.0);
         // Late in a turn is where speed is lost.
-        let brake = if far > 0.5 * swing { (1.2 * (speed / self.fast - 1.15)).clamp(0.0, 0.45) } else { 0.0 };
+        let brake = if far > 0.35 * swing { (2.0 * (speed / self.fast - 1.1)).clamp(0.0, 0.8) } else { 0.0 };
         Wish { turn: self.side * ease * (0.35 + 0.65 * pull), brake, ..Wish::default() }
     }
 }

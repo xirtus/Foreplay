@@ -20,7 +20,7 @@ impl Rider {
     pub fn new(build: Build, skis: Skis, land: &impl Land, cover: &Cover, (x, z): (f32, f32), yaw: f32) -> Self {
         let own = crate::ski::Build { size: build.size, ..Default::default() };
         let mut skier = Skier::new(land, cover, x, z, yaw).with(own, skis);
-        skier.legs = 0.86 * own.size;
+        skier.legs = 0.94 * own.size;
         skier.at.y = cover.top(land, x, z) + skier.legs;
         let mut rider = Self { skier, body: Downhill::new(build, yaw), now: Skiing::default() };
         rider.show(1.0 / 60.0, &Wish::default(), land, cover);
