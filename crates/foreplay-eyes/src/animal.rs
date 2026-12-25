@@ -387,17 +387,14 @@ impl AnimalEye {
             | Self::BatRay => (0.35, Vec3::ONE, 0.03),
             _ => (0.30, Vec3::ONE, 0.0),
         };
+        let look = self.look();
         EyeSurface {
             rim_haze,
             halo,
             iris_sheen,
-            iris_mirror: match self {
-                Self::Squid => 0.72,
-                Self::Kraken => 0.45,
-                Self::Octopus => 0.20,
-                _ => 0.0,
-            },
-            iris_aside: if self == Self::Squid { [-0.20, 0.19] } else { [0.0, 0.0] },
+            iris_mirror: look.mirror,
+            iris_aside: look.aside,
+            lens: look.lens,
             ..EyeSurface::default()
         }
     }
@@ -414,8 +411,12 @@ impl AnimalEye {
             open,
             shape,
             drop: [0.0, 0.0],
+            bite: [0.0, 0.0],
+            aside: [0.0, 0.0],
             veil: 0.0,
             fringe: 0.0,
+            mirror: 0.0,
+            lens: false,
             zone: 0.22,
             hue: Hue::Cells(Cells {
                 low: None,
@@ -1301,6 +1302,8 @@ impl AnimalEye {
             },
             // A bar bent up at its ends.
             Self::Octopus => Look {
+                mirror: 0.20,
+                lens: true,
                 veil: 0.30,
                 dome: 1.35,
                 zone: 0.16,
@@ -1316,6 +1319,8 @@ impl AnimalEye {
                 .dots([0.76, 0.62, 0.50], 0.58)
             },
             Self::Kraken => Look {
+                mirror: 0.45,
+                lens: true,
                 veil: 0.22,
                 dome: 1.35,
                 zone: 0.10,
@@ -1332,6 +1337,10 @@ impl AnimalEye {
                 .folds(0.6)
             },
             Self::Squid => Look {
+                mirror: 0.72,
+                lens: true,
+                bite: [0.26, 0.20],
+                aside: [-0.20, 0.19],
                 dome: 1.22,
                 drop: [-0.16, 0.50],
                 zone: 0.03,
@@ -1552,8 +1561,17 @@ struct Look {
     open: f32,
     shape: [f32; 2],
     drop: [f32; 2],
+    /// A tongue of iris that reaches into it, which way and how far, and how
+    /// far the pupil lies aside, to the nose and up.
+    bite: [f32; 2],
+    aside: [f32; 2],
     veil: f32,
     fringe: f32,
+    /// How much of its light the iris mirrors as foil does: what shines in the
+    /// eye of a fish, a crocodile or a snake.
+    mirror: f32,
+    /// Whether the ball of the lens is seen in the pupil, as under water.
+    lens: bool,
     /// How far out the colour round the pupil reaches.
     zone: f32,
     hue: Hue,
@@ -1644,7 +1662,7 @@ impl EyeRecipe {
             pupil_radius: look.open * limbus_radius,
             pupil_shape: look.shape,
             pupil_drop: look.drop,
-            pupil_bite: if who == AnimalEye::Squid { [0.26, 0.20] } else { [0.0, 0.0] },
+            pupil_bite: look.bite,
             veil: look.veil,
             fringe: look.fringe,
             ..man

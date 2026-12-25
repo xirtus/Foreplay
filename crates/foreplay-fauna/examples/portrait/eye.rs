@@ -275,7 +275,7 @@ impl Sight {
         let (r, th) = polar(p.truncate());
         let mirror = self.eye.surface.iris_mirror;
         let lens = a.is_open(r, th);
-        if lens && mirror <= 0.0 {
+        if lens && !self.eye.surface.lens {
             return none;
         }
         let s = self

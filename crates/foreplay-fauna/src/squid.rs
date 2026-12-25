@@ -587,9 +587,9 @@ impl Plan {
         let dye;
         let (colour, rough) = match self.dress {
             Dress::Opal => {
-                let milk = vec3(0.52, 0.56, 0.65);
-                let blue = vec3(0.29, 0.34, 0.62);
-                let violet = vec3(0.53, 0.49, 0.65);
+                let milk = vec3(0.34, 0.41, 0.52);
+                let blue = vec3(0.15, 0.20, 0.36);
+                let violet = vec3(0.29, 0.28, 0.44);
                 let mut c = milk.lerp(blue, 0.55 * smooth(0.0, 0.5, big + 0.3 * mid));
                 c = c.lerp(violet, 0.45 * smooth(0.1, 0.5, -big + 0.3 * mid));
                 // Gold where the back shines.
@@ -645,7 +645,10 @@ impl Plan {
                     * arm
                     * smooth(0.0, 0.4, cloud(q * vec3(0.4, 0.05, 0.4)));
                 c = c.lerp(vec3(0.50, 0.030, 0.110), 0.65 * stripe);
-                (c * (1.0 + 0.10 * fine), 0.27 + 0.2 * lid + 0.10 * arm)
+                (
+                    c * (1.0 + 0.10 * fine),
+                    0.27 + 0.10 * smooth(-0.3, 0.3, big + 0.4 * mid) + 0.1 * lid,
+                )
             }
             Dress::Wine => {
                 let wine = vec3(0.115, 0.014, 0.013);
@@ -721,7 +724,7 @@ impl Plan {
             * smooth(BRIM - 0.02, BRIM - 0.04, p.y)
             * smooth(-0.01, 0.02, p.y);
         let glass = match self.dress {
-            Dress::Opal => vec3(0.42, 0.45, 0.50),
+            Dress::Opal => vec3(0.24, 0.28, 0.33),
             Dress::Wine => vec3(0.50, 0.34, 0.31),
             Dress::Abyss => vec3(0.24, 0.11, 0.095),
         };
@@ -970,7 +973,7 @@ impl Heap {
         let nu = ((22.0 * fine.sqrt()) as usize).max(12) * sharp(fine).min(2);
         let nv = ((26.0 * fine.sqrt()) as usize).max(14) * sharp(fine).min(2);
         let glass = match plan.dress {
-            Dress::Opal => vec3(0.40, 0.42, 0.47),
+            Dress::Opal => vec3(0.22, 0.25, 0.30),
             Dress::Wine => vec3(0.30, 0.10, 0.075),
             Dress::Abyss => vec3(0.17, 0.060, 0.050),
         };
@@ -992,7 +995,8 @@ impl Heap {
             } else {
                 (0.029, 0.0060)
             };
-            let r = 0.052 - waist * smooth(0.05, 0.72, out) + lip * (smooth(0.70, 0.93, out) - 0.55 * smooth(0.92, 1.0, out))
+            let r = 0.052 - waist * smooth(0.05, 0.72, out)
+                + lip * (smooth(0.70, 0.93, out) - 0.55 * smooth(0.92, 1.0, out))
                 - 0.0055 * smooth(0.0, 0.06, back);
             // Soft: it lies in shallow folds.
             let fold = 0.0016 * (3.0 * (i as f32 / nu as f32 * TAU) + 5.0 * out).sin()

@@ -14,6 +14,14 @@ pub fn number(t: usize) -> Vec3 {
     vec3((t / 4096) as f32, (t % 4096) as f32, 0.0)
 }
 
+/// Soft waves without a period one could see, about -1 to 1.
+fn own_wave(p: Vec3) -> f32 {
+    let a = (p.x + 1.7 * (0.61 * p.y).sin() + 0.4 * p.z).sin();
+    let b = (0.83 * p.y + 1.3 * (0.57 * p.z + 1.0).sin() - 0.5 * p.x).sin();
+    let c = (0.91 * p.z + 1.5 * (0.47 * p.x + 2.0).sin()).sin();
+    (a + b + c) / 2.2
+}
+
 /// What the skin over the net `faces` looks like. `dyed` says for a vertex how
 /// many cells lie there and how close, `mood` how wide they are drawn, and `bare`
 /// how much brighter than its vertices the flesh is under them.
@@ -43,7 +51,10 @@ pub fn skin<'a>(
         let s = dye.seen(q, own, mood, more.x);
         m.colour *= s.through;
         m.film = s.film;
-        m.n = (n + s.lean).normalize();
+        // Flesh under tension is never quite even: broad dents bend its gleam.
+        let dent = |k: f32| (own_wave(q * 0.21 + k) + 0.4 * own_wave(q * 0.55 + 2.0 * k)) * 0.10;
+        let dent = vec3(dent(3.0), dent(11.0), dent(23.0)) * more.x.clamp(0.4, 1.0);
+        m.n = (n + s.lean + dent).normalize();
         // Some of the light goes on through the flesh.
         m.through = m.colour * 0.39;
         m.colour *= 0.82;

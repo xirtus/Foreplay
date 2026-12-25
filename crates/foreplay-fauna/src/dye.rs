@@ -31,8 +31,10 @@ pub struct Cells {
     pub half: [f32; 2],
     /// How far they are from round.
     pub ragged: f32,
-    /// How many of the places hold one.
-    pub many: f32,
+    /// Which of the places hold one, from and to a share of all. Layers whose
+    /// cells are `apart` alike lie on the same places, so shares that do not
+    /// meet keep them from lying over each other.
+    pub share: [f32; 2],
     /// How blurred they are by the skin above them, against how far they are
     /// apart.
     pub deep: f32,
@@ -48,6 +50,8 @@ pub struct Plates {
     /// How strongly, and how many of the plates lie open.
     pub shine: f32,
     pub open: f32,
+    /// How much of the light the whole layer throws back as silver does.
+    pub silver: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -61,7 +65,8 @@ pub struct Skin {
 pub struct Seen {
     /// How much of each colour goes through the dye.
     pub through: Vec3,
-    /// The colour the plates mirror, in nanometres, and how strongly.
+    /// The colour the plates mirror, in nanometres, and how strongly; or how
+    /// far the silver turns blue aslant, and less than 0 how much there is.
     pub film: Vec2,
     /// How far a plate leans from the skin.
     pub lean: Vec3,
@@ -91,8 +96,10 @@ impl Cells {
         let x = Vec3::Y.cross(n).normalize_or(Vec3::X);
         let y = n.cross(x);
         let (mut held, mut dye) = (0.0f32, self.dye);
-        for (c, off) in near(p, n, 0.70) {
-            if own(c, 5.3) > self.many * many {
+        for (c, off) in near(p, n, 0.55) {
+            let [from, to] = self.share;
+            let which = own(c, 5.3);
+            if which < from || which > from + (to - from) * many.min(1.2) {
                 continue;
             }
             let (far, a) = (off.length(), off.dot(y).atan2(off.dot(x)));
@@ -148,57 +155,67 @@ impl Skin {
         let (far, patch, _) = pick(g.size[0], 3.0);
         let (_, one, lean) = pick(g.size[1], 31.0);
         let there = smooth(0.62, 0.35, far + 0.35 * (patch - 0.5));
-        let open = if one < g.open { 1.0 } else { 0.12 };
+        let open = one < g.open && there > 0.0;
         Seen {
             through,
-            film: vec2(
-                g.peak[0] + (g.peak[1] - g.peak[0]) * (0.75 * patch + 0.25 * (one * 7.0).fract()),
-                // Dye above dims it on the way in and out.
-                g.shine * there * open * through.y,
-            ),
-            lean: 0.55 * lean * there * if one < g.open { 1.0 } else { 0.0 },
+            // Dye above dims both on the way in and out. Where no plate lies
+            // open the layer is silver, and a little blue aslant.
+            film: if open {
+                vec2(
+                    g.peak[0]
+                        + (g.peak[1] - g.peak[0]) * (0.75 * patch + 0.25 * (one * 7.0).fract()),
+                    g.shine * there * through.y,
+                )
+            } else {
+                vec2(0.30, -g.silver * through.y)
+            },
+            lean: if open {
+                0.55 * lean * there
+            } else {
+                Vec3::ZERO
+            },
         }
     }
 }
 
 /// The market squid of California: near black and maroon cells, golden ones
-/// with torn edges between them, and grey ones deep in the skin.
+/// between them, and grey ones deep in the skin.
 pub static OPAL: Skin = Skin {
     cells: &[
         Cells {
-            apart: 1.02,
-            dye: Vec3::new(0.02, 0.72, 4.20),
-            other: Vec3::new(0.04, 1.75, 4.60),
-            half: [0.12, 0.48],
-            ragged: 0.42,
-            many: 0.80,
+            apart: 1.05,
+            dye: Vec3::new(0.0, 0.40, 4.20),
+            other: Vec3::new(0.0, 1.30, 4.60),
+            half: [0.16, 0.50],
+            ragged: 0.22,
+            share: [0.40, 0.82],
             deep: 0.0,
         },
         Cells {
-            apart: 2.30,
+            apart: 2.3,
             dye: Vec3::new(0.42, 0.40, 0.30),
             other: Vec3::new(0.70, 0.62, 0.42),
-            half: [0.10, 0.26],
+            half: [0.10, 0.24],
             ragged: 0.15,
-            many: 0.32,
+            share: [0.0, 0.25],
             deep: 0.16,
         },
         Cells {
-            apart: 2.05,
+            apart: 1.05,
             dye: Vec3::new(1.70, 4.00, 3.40),
             other: Vec3::new(0.60, 2.60, 3.60),
-            half: [0.08, 0.22],
-            ragged: 0.20,
-            many: 0.28,
+            half: [0.12, 0.38],
+            ragged: 0.12,
+            share: [0.82, 0.90],
             deep: 0.0,
         },
         Cells {
-            apart: 1.42,
+            apart: 1.05,
             dye: Vec3::new(4.10, 4.50, 3.60),
             other: Vec3::new(2.90, 4.40, 3.40),
-            half: [0.09, 0.36],
+            half: [0.09, 0.47],
             ragged: 0.09,
-            many: 0.80,
+            share: [0.0, 0.40],
             deep: 0.0,
         },
     ],
@@ -207,6 +224,7 @@ pub static OPAL: Skin = Skin {
         peak: [450.0, 650.0],
         shine: 0.34,
         open: 0.10,
+        silver: 0.85,
     },
 };
 
@@ -219,7 +237,7 @@ pub static WINE: Skin = Skin {
             other: Vec3::new(0.20, 0.70, 1.20),
             half: [0.20, 0.56],
             ragged: 0.25,
-            many: 0.95,
+            share: [0.0, 0.95],
             deep: 0.06,
         },
         Cells {
@@ -228,7 +246,7 @@ pub static WINE: Skin = Skin {
             other: Vec3::new(1.60, 1.80, 1.40),
             half: [0.14, 0.46],
             ragged: 0.18,
-            many: 0.92,
+            share: [0.0, 0.92],
             deep: 0.0,
         },
     ],
@@ -237,6 +255,7 @@ pub static WINE: Skin = Skin {
         peak: [560.0, 660.0],
         shine: 0.05,
         open: 0.08,
+        silver: 0.18,
     },
 };
 
@@ -249,7 +268,7 @@ pub static BRICK: Skin = Skin {
             other: Vec3::new(0.05, 0.70, 1.00),
             half: [0.16, 0.56],
             ragged: 0.30,
-            many: 0.90,
+            share: [0.0, 0.90],
             deep: 0.10,
         },
         Cells {
@@ -258,7 +277,7 @@ pub static BRICK: Skin = Skin {
             other: Vec3::new(0.25, 0.95, 1.00),
             half: [0.12, 0.44],
             ragged: 0.16,
-            many: 0.88,
+            share: [0.0, 0.88],
             deep: 0.0,
         },
     ],
@@ -267,6 +286,7 @@ pub static BRICK: Skin = Skin {
         peak: [470.0, 560.0],
         shine: 0.03,
         open: 0.08,
+        silver: 0.05,
     },
 };
 
@@ -280,7 +300,7 @@ pub static ABYSS: Skin = Skin {
             other: Vec3::new(0.40, 1.10, 0.90),
             half: [0.18, 0.54],
             ragged: 0.30,
-            many: 0.85,
+            share: [0.0, 0.85],
             deep: 0.10,
         },
         Cells {
@@ -289,7 +309,7 @@ pub static ABYSS: Skin = Skin {
             other: Vec3::new(0.50, 1.30, 1.10),
             half: [0.12, 0.42],
             ragged: 0.18,
-            many: 0.80,
+            share: [0.0, 0.80],
             deep: 0.0,
         },
     ],
@@ -298,6 +318,7 @@ pub static ABYSS: Skin = Skin {
         peak: [440.0, 540.0],
         shine: 0.16,
         open: 0.10,
+        silver: 0.12,
     },
 };
 
