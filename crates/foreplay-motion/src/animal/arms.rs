@@ -21,7 +21,7 @@
 //! - It crawls at 0.62 body lengths a second (at most 1.94), swims at 1.27 and
 //!   jets at 1.73 (at most 3.29) (Huffard 2006, doi 10.1242/jeb.02435).
 //! - Swimming, the arms open from along its way to nearly across it and close in
-//!   0.44 s; all of it takes 1.32 s (Zabulis 2015, ICRA).
+//!   0.44 s; all of it takes 1.32 s (Kazakidi 2015, ICRA).
 //! - A squid's two tentacles strike in 20 to 40 ms at some 2 m/s and grow by 0.43
 //!   to 0.80 (Kier and Van Leeuwen 1997, J Exp Biol 200:41). See [`strike`].
 //!

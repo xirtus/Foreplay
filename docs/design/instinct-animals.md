@@ -301,7 +301,7 @@ is being built.
 
 Sources: Levy and others 2015, Katija and others 2025, Huffard 2006 (crawling,
 swimming, jetting), Gutfreund and others 1996 and 1998, Hanassy and others 2015
-(reaching), Zabulis and others 2015 (swimming), Kier and Van Leeuwen 1997 (squid).
+(reaching), Kazakidi and others 2015 (swimming), Kier and Van Leeuwen 1997 (squid).
 
 ## Two feet (`animal::steps`)
 
