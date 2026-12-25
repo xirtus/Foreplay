@@ -1342,6 +1342,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// Copies `src` into `dst`, 16 bytes per thread (as many as both hold). 256 threads per
+/// workgroup, workgroups laid out by `compute_2d_dispatch_dims`.
+const WGSL_PIPE_COPY_VEC4: &str = r#"
+@group(0) @binding(0) var<storage, read> src: array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read_write> dst: array<vec4<u32>>;
+
+@compute @workgroup_size(256, 1, 1)
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let i = (wg.y * nwg.x + wg.x) * 256u + lid.x;
+    if (i < arrayLength(&src) && i < arrayLength(&dst)) {
+        dst[i] = src[i];
+    }
+}
+"#;
+
 const WGSL_PIPE_PREP_NRC_QUERIES: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
 @group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
@@ -2247,6 +2266,7 @@ struct RayPipelineGpuLayouts {
     denoiser_temp_bgl: wgpu::BindGroupLayout,
     denoiser_unet_bgl: wgpu::BindGroupLayout,
     resolve_hdr_bgl: wgpu::BindGroupLayout,
+    copy_vec4_bgl: wgpu::BindGroupLayout,
     blit_final_bgl: wgpu::BindGroupLayout,
     relight_splat_direct_bgl: wgpu::BindGroupLayout,
     relight_splat_bounce_bgl: wgpu::BindGroupLayout,
@@ -2274,6 +2294,7 @@ struct RayPipelineGpuShaders {
     nrc_prep: wgpu::ComputePipeline,
     nrc_train: wgpu::ComputePipeline,
     nrc_infer: wgpu::ComputePipeline,
+    copy_vec4: wgpu::ComputePipeline,
     /// The arrayed (original) inference shader, kept for A/B checks.
     nrc_infer_arrayed: wgpu::ComputePipeline,
     /// Unrolled with `vec4` weights (A/B candidate).
@@ -2525,6 +2546,8 @@ impl RayPipelineGpuShaders {
                 bgl_buffer(7, cs, wgpu::BufferBindingType::Storage { read_only: false }),
             ],
         );
+        let copy_vec4_bgl =
+            create_compute_bgl(device, "rh_copy_vec4_bgl", &[CB::StorageRo, CB::StorageRw]);
         let nrc_prep_bgl = create_compute_bgl(
             device,
             "rh_nrc_prep_bgl",
@@ -2731,6 +2754,7 @@ impl RayPipelineGpuShaders {
             &nrc_infer_bgl,
             &super::haar_nrc::haar_nrc_infer_wgsl_unrolled(),
         );
+        let copy_vec4 = make_pipe("rh_copy_vec4", &copy_vec4_bgl, WGSL_PIPE_COPY_VEC4);
         let nrc_infer_vec4 = make_pipe(
             "rh_nrc_infer_vec4",
             &nrc_infer_bgl,
@@ -2848,6 +2872,7 @@ impl RayPipelineGpuShaders {
                 denoiser_temp_bgl,
                 denoiser_unet_bgl,
                 resolve_hdr_bgl,
+                copy_vec4_bgl,
                 blit_final_bgl,
                 relight_splat_direct_bgl,
                 relight_splat_bounce_bgl,
@@ -2871,6 +2896,7 @@ impl RayPipelineGpuShaders {
             nrc_prep,
             nrc_train,
             nrc_infer,
+            copy_vec4,
             nrc_infer_arrayed,
             nrc_infer_vec4,
             combine_gi,
@@ -4870,13 +4896,17 @@ impl RayPipeline {
                 rh_mark!(self, enc, "matsynth_feedback");
             }
             if need_m2 {
-                enc.copy_buffer_to_buffer(
-                    self.pool.buffer("rh_trace_surf"),
-                    0,
-                    self.pool.buffer("rh_prev_surf"),
-                    0,
-                    surf_bytes,
-                );
+                // A compute copy: on NVK (x17 RTX) copy_buffer_to_buffer of these 33 MB took
+                // 0.95 ms at 1080p, about a tenth of the memory bandwidth.
+                let (cx, cy) = compute_2d_dispatch_dims((surf_bytes / 16) as u32, 256);
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_copy_prev_surf_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&shaders.copy_vec4);
+                pass.set_bind_group(0, self.pool.bind_group("bg_rh_copy_prev_surf"), &[]);
+                pass.dispatch_workgroups(cx, cy, 1);
+                drop(pass);
                 rh_mark!(self, enc, "copy_prev_surface");
             }
             queue.submit(Some(enc.finish()));
@@ -6372,6 +6402,18 @@ impl RayPipeline {
                     cm,
                     "rh_denoised_fp16",
                 ],
+            );
+        }
+
+        // Copy of this frame's surfaces for next frame's M2 reuse (compute copy; see
+        // WGSL_PIPE_COPY_VEC4). Used only when M2 runs.
+        {
+            let copy_bgl = &self.shaders.as_ref().unwrap().layouts.copy_vec4_bgl;
+            let _ = self.pool.ensure_buffer_bind_group(
+                device,
+                "bg_rh_copy_prev_surf",
+                copy_bgl,
+                &["rh_trace_surf", "rh_prev_surf"],
             );
         }
 
