@@ -207,7 +207,7 @@ pub fn build(tris: &mut Vec<Tri>, kin: &Kin, deep: bool) {
                         let [top, low, _] = cut(&kin.shape[1], x);
                         top - low
                     },
-                    swim: kin.swim,
+                    swim: &kin.swim,
                     from: &|s| along(kin.parts(), front(s)),
                     to: kin.plan.map_or(972.0, |p| p.end() * 1000.0 - 14.0),
                     step: 9.2,

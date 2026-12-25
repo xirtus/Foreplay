@@ -14,7 +14,7 @@ use std::f32::consts::{PI, TAU};
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
 const ROCK: u16 = 4;
-const WEED: u16 = 5;
+pub const WEED: u16 = 5;
 
 /// Swimming: its rear sweeps aside.
 pub fn swim(p: Vec3) -> Vec3 {
@@ -164,7 +164,7 @@ pub fn ripple(p: Vec3) -> f32 {
 }
 
 /// Rock under a crust of pink algae, with tufts and blades of weed.
-fn reef(tris: &mut Vec<Tri>, rng: &mut Rng) {
+pub fn reef(tris: &mut Vec<Tri>, rng: &mut Rng) {
     let high = |p: Vec2| {
         let mut y =
             -0.86 + 0.20 * noise(p * 0.9 + 3.0) + 0.12 * noise(p * 2.3) + 0.055 * noise(p * 5.9);

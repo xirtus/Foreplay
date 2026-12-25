@@ -16,7 +16,7 @@ use std::f32::consts::{PI, TAU};
 const SKIN: u16 = 1;
 const FIN: u16 = 2;
 const ROCK: u16 = 3;
-const WEED: u16 = 4;
+pub const WEED: u16 = 4;
 const TOOTH: u16 = 5;
 const GUM: u16 = 6;
 const JAW: u16 = 7;
@@ -239,7 +239,7 @@ fn floor(p: Vec2) -> f32 {
 }
 
 /// The bed of the river: cobbles, worn round, of many rocks, in gravel.
-fn bed(tris: &mut Vec<Tri>, rng: &mut Rng) {
+pub fn bed(tris: &mut Vec<Tri>, rng: &mut Rng) {
     let far = |t: f32| (t * 2.0 - 1.0) * (1.1 + 4.2 * (t * 2.0 - 1.0).powi(2));
     let place = |u: f32, v: f32| vec2(0.5 + far(u), -1.6 + far(v));
     sheet(tris, ROCK, 500, 500, |u, v| {
