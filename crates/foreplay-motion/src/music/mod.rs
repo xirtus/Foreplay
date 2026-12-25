@@ -431,10 +431,9 @@ impl Musician {
                 self.one.arm(h, aim, &mut out.body);
                 let real = self.wrist(h, out).1;
                 let to = wrist + turn * pivot - real * pivot;
+                // As often every time: each round takes the shoulder along a
+                // little more, so one fewer would be a twitch of the elbow.
                 (out.hands[h].wrist, out.hands[h].turn) = (to, real);
-                if to.distance(hand.wrist) < 3e-4 {
-                    break;
-                }
             }
         }
     }

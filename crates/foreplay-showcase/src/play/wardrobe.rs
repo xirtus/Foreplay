@@ -17,7 +17,7 @@ use std::time::Instant;
 type Wears = (&'static str, &'static str, [[f32; 3]; 3]);
 
 /// Everyone in bright colours, no two next to each other the same (`Clothes::Colorful`).
-const COLORFUL: [Wears; 22] = [
+const COLORFUL: [Wears; 25] = [
     ("Mateo", "jeans (colour=0.018 0.170 0.620), t-shirt (colour=0.013 0.530 0.580), runners (colour=0.950 0.240 0.004)", [[0.013, 0.530, 0.580], [0.018, 0.170, 0.620], [0.950, 0.240, 0.004]]),
     ("Selene", "capris (colour=0.170 0.040 0.530), tank top (colour=0.860 0.006 0.250), canvas high tops (colour=0.900 0.700 0.015)", [[0.860, 0.006, 0.250], [0.170, 0.040, 0.530], [0.900, 0.700, 0.015]]),
     ("Thalia", "sun dress (colour=0.950 0.240 0.004; second=0.900 0.700 0.015; length=0.45), ballet flats (colour=0.860 0.006 0.250)", [[0.950, 0.240, 0.004], [0.950, 0.240, 0.004], [0.860, 0.006, 0.250]]),
@@ -36,6 +36,9 @@ const COLORFUL: [Wears; 22] = [
     ("Viggo", "cords (colour=0.018 0.170 0.620), fisherman sweater (colour=0.950 0.240 0.004), hockey skates (colour=0.290 0.760 0.010)", [[0.950, 0.240, 0.004], [0.018, 0.170, 0.620], [0.290, 0.760, 0.010]]),
     ("Elke", "jeans (colour=0.170 0.040 0.530), fisherman sweater (colour=0.013 0.530 0.580), hockey skates (colour=0.860 0.006 0.250)", [[0.013, 0.530, 0.580], [0.170, 0.040, 0.530], [0.860, 0.006, 0.250]]),
     ("Tomas", "cords (colour=0.950 0.085 0.075), hoodie (colour=0.290 0.760 0.010), hockey skates (colour=0.018 0.170 0.620)", [[0.290, 0.760, 0.010], [0.950, 0.085, 0.075], [0.018, 0.170, 0.620]]),
+    ("Paloma", "capris (colour=0.018 0.170 0.620), blouse (colour=0.900 0.700 0.015), ballet flats (colour=0.860 0.006 0.250)", [[0.900, 0.700, 0.015], [0.018, 0.170, 0.620], [0.860, 0.006, 0.250]]),
+    ("Soren", "jeans (colour=0.013 0.530 0.580), t-shirt (colour=0.950 0.085 0.075), runners (colour=0.900 0.700 0.015)", [[0.950, 0.085, 0.075], [0.013, 0.530, 0.580], [0.900, 0.700, 0.015]]),
+    ("Noor", "cords (colour=0.170 0.040 0.530), t-shirt (colour=0.290 0.760 0.010), canvas high tops (colour=0.950 0.240 0.004)", [[0.290, 0.760, 0.010], [0.170, 0.040, 0.530], [0.950, 0.240, 0.004]]),
     (ON_SKATES, "jeans (colour=0.018 0.170 0.620), t-shirt (colour=0.013 0.530 0.580), hockey skates (colour=0.950 0.240 0.004)", [[0.013, 0.530, 0.580], [0.018, 0.170, 0.620], [0.950, 0.240, 0.004]]),
     (FIGHTERS[0], "cords (colour=0.013 0.530 0.580), t-shirt (colour=0.860 0.006 0.250), combat boots (colour=0.170 0.040 0.530)", [[0.860, 0.006, 0.250], [0.013, 0.530, 0.580], [0.170, 0.040, 0.530]]),
     (FIGHTERS[1], "jeans (colour=0.170 0.040 0.530), t-shirt (colour=0.950 0.240 0.004), work boots (colour=0.900 0.700 0.015)", [[0.950, 0.240, 0.004], [0.170, 0.040, 0.530], [0.900, 0.700, 0.015]]),
@@ -43,7 +46,7 @@ const COLORFUL: [Wears; 22] = [
 ];
 
 /// The quieter set (`Clothes::Dark`).
-const DARK: [Wears; 22] = [
+const DARK: [Wears; 25] = [
     ("Mateo", "jeans (colour=0.030 0.038 0.060), black t-shirt, skate shoes", [[0.022, 0.022, 0.024], [0.030, 0.038, 0.060], [0.03, 0.03, 0.03]]),
     ("Selene", "capris (colour=0.022 0.023 0.028), tank top (colour=0.010 0.105 0.115), canvas high tops", [[0.010, 0.105, 0.115], [0.022, 0.023, 0.028], [0.014, 0.014, 0.016]]),
     ("Thalia", "sun dress (colour=0.120 0.012 0.030; second=0.120 0.012 0.030; length=0.45), ballet flats", [[0.120, 0.012, 0.030], [0.120, 0.012, 0.030], [0.02, 0.02, 0.02]]),
@@ -63,6 +66,9 @@ const DARK: [Wears; 22] = [
     ("Elke", "jeans (colour=0.050 0.085 0.165), nordic sweater, hockey skates", [[0.10, 0.12, 0.18], [0.050, 0.085, 0.165], [0.020, 0.021, 0.024]]),
     ("Tomas", "cords (colour=0.060 0.045 0.028), hoodie (colour=0.018 0.060 0.115), hockey skates", [[0.018, 0.060, 0.115], [0.060, 0.045, 0.028], [0.020, 0.021, 0.024]]),
     (ON_SKATES, "jeans (colour=0.030 0.038 0.060), black t-shirt, hockey skates", [[0.022, 0.022, 0.024], [0.030, 0.038, 0.060], [0.020, 0.021, 0.024]]),
+    ("Paloma", "cords (colour=0.020 0.018 0.022), fisherman sweater (colour=0.20 0.055 0.040), loafers", [[0.20, 0.055, 0.040], [0.020, 0.018, 0.022], [0.03, 0.015, 0.01]]),
+    ("Soren", "cords (colour=0.050 0.034 0.022), t-shirt (colour=0.12 0.19 0.29), chelsea boots", [[0.12, 0.19, 0.29], [0.050, 0.034, 0.022], [0.03, 0.02, 0.012]]),
+    ("Noor", "jeans (colour=0.022 0.024 0.030), t-shirt (colour=0.36 0.30 0.20), canvas high tops", [[0.36, 0.30, 0.20], [0.022, 0.024, 0.030], [0.014, 0.014, 0.016]]),
     (FIGHTERS[0], "cords (colour=0.030 0.032 0.030), black t-shirt, combat boots", [[0.022, 0.022, 0.024], [0.030, 0.032, 0.030], [0.015, 0.015, 0.015]]),
     (FIGHTERS[1], "jeans (colour=0.030 0.038 0.060), t-shirt (colour=0.060 0.075 0.050), work boots", [[0.060, 0.075, 0.050], [0.030, 0.038, 0.060], [0.05, 0.03, 0.02]]),
     (FIGHTERS[2], "cords (colour=0.024 0.024 0.028), boxy t-shirt (colour=0.16 0.020 0.025), combat boots", [[0.16, 0.020, 0.025], [0.024, 0.024, 0.028], [0.015, 0.015, 0.015]]),
@@ -167,6 +173,7 @@ pub fn keep_dressed<T: Copy>(who: &[(T, &str, String, Fitting)], wanted: &dyn Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play::band::PLAYERS;
     use crate::play::people::{PLAYER, TOWN};
     use crate::play::pitch::{FOOTBALLERS, HACKERS, SKATERS};
 
@@ -174,7 +181,7 @@ mod tests {
     fn everyone_has_clothes_of_their_own() {
         for set in [Clothes::Colorful, Clothes::Dark] {
             let mut seen = std::collections::HashSet::new();
-            for name in TOWN.iter().chain([&PLAYER]).chain(&FIGHTERS).chain(&FOOTBALLERS).chain(&HACKERS).chain(&SKATERS).chain([&ON_SKATES]) {
+            for name in TOWN.iter().chain([&PLAYER]).chain(&FIGHTERS).chain(&FOOTBALLERS).chain(&HACKERS).chain(&SKATERS).chain([&ON_SKATES]).chain(PLAYERS.iter().map(|p| &p.0)) {
                 let (_, text, _) = worn(set, name).unwrap_or_else(|| panic!("{name} has nothing to wear"));
                 let o = tailored::Outfit::parse(text).unwrap();
                 assert_eq!(o.to_string().split(", ").count(), text.split(", ").count(), "{name}: a piece is not in the closet");

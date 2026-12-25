@@ -1,0 +1,383 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Somebody on two skis.
+//!
+//! Whatever moves them says where their weight is, how long the legs are and
+//! how the skis stand ([`Ride`]); this is the body that does it. A ski boot
+//! holds the shin, so how deep they bend says how far the hips go back, and
+//! the chest comes forward by as much as keeps the weight over the boots.
+//! The legs turn under a chest that goes on looking down the hill, and lean
+//! further than it. The hand on the side of the next turn sets its pole.
+
+use crate::duo::{Build, Fingers};
+use crate::limbs::{One, Shaft, Trunk};
+use crate::own::{Style, Upper, smooth};
+use crate::skeleton::{Globals, wrap_pi};
+use crate::strides::{ANKLE, Carriage, Sole};
+use bevy_math::{Mat3, Quat, Vec3};
+use std::f32::consts::TAU;
+
+/// From the snow under a ski up to the sole in the boot: ski, binding, boot board.
+pub const STACK: f32 = 0.075;
+/// The radius of a pole where the hand holds it.
+pub const GRIP: f32 = 0.016;
+/// Seconds a pole takes to its spot, and back from it.
+const REACH: f32 = 0.15;
+const LEAVE: f32 = 0.24;
+
+/// How they ride just now.
+#[derive(Clone, Copy, Debug)]
+pub struct Ride {
+    /// Their weight, at the hips.
+    pub at: Vec3,
+    /// From between the boots to there.
+    pub up: Vec3,
+    pub legs: f32,
+    pub velocity: Vec3,
+    /// The slope under them.
+    pub ground: Vec3,
+    /// The way the skis point.
+    pub yaw: f32,
+    /// How far they are tilted, to the left above 0.
+    pub edge: f32,
+    /// What the snow pushes with, as a share of their weight.
+    pub load: f32,
+    /// How deep the skis are in the snow.
+    pub sunk: f32,
+    /// The turn they are after: -1 to the right, 1 to the left.
+    pub turn: f32,
+    pub tuck: f32,
+    /// Off the snow.
+    pub flies: bool,
+    /// 1 is feet and knees together, 0 as wide as the hips and wider.
+    pub close: f32,
+}
+
+/// A ski, by the spot under the boot: Z to the tip, Y up out of it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ski {
+    pub at: Vec3,
+    pub turn: Quat,
+}
+
+/// A pole from the top of its grip to its tip.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pole {
+    pub top: Vec3,
+    pub tip: Vec3,
+    /// The tip stands in the snow.
+    pub set: bool,
+}
+
+/// Somebody at this moment. Left, right.
+#[derive(Clone, Debug, Default)]
+pub struct Skiing {
+    pub body: Globals,
+    pub fingers: [Fingers; 2],
+    pub skis: [Ski; 2],
+    pub poles: [Pole; 2],
+}
+
+/// The body on the skis.
+#[derive(Clone)]
+pub struct Downhill {
+    one: One,
+    style: Style,
+    /// The way the chest faces.
+    face: f32,
+    bow: f32,
+    back: f32,
+    /// Hands as seen from their shoulders, and how fast they move.
+    hands: [[Vec3; 2]; 2],
+    roll: [f32; 2],
+    /// The way each pole points, from the hand down.
+    down: [Vec3; 2],
+    /// How much higher or lower than the middle each ski is.
+    own: [f32; 2],
+    /// Which turn it was, and the pole that goes with it: whose, since when, where.
+    side: f32,
+    plant: [Option<(f32, Vec3)>; 2],
+    weight: [f32; 2],
+    apart: f32,
+    lead: f32,
+    air: f32,
+    eyes: Vec3,
+    clock: f32,
+}
+
+impl Downhill {
+    #[must_use]
+    pub fn new(build: Build, yaw: f32) -> Self {
+        let mut one = One::new(build);
+        one.calm = true;
+        let rest = |s: f32| [Vec3::new(0.15 * s, -0.33, 0.33), Vec3::ZERO];
+        Self {
+            one,
+            style: Style::default(),
+            face: yaw,
+            bow: 0.4,
+            back: 0.0,
+            hands: [rest(1.0), rest(-1.0)],
+            roll: [0.0; 2],
+            down: [Quat::from_rotation_y(yaw) * Vec3::new(0.0, -0.8, -0.6); 2],
+            own: [0.0; 2],
+            side: 0.0,
+            plant: [None; 2],
+            weight: [0.0; 2],
+            apart: 0.14,
+            lead: 0.0,
+            air: 0.0,
+            eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
+            clock: 0.0,
+        }
+    }
+
+    #[must_use]
+    pub fn build(&self) -> &Build {
+        &self.one.build
+    }
+
+    /// How long their poles are: held upright on the snow, the elbow is square.
+    #[must_use]
+    pub fn pole(&self) -> f32 {
+        1.19 * self.one.build.size
+    }
+
+    /// Everything on the snow `dt` seconds later. `snow` is how high it lies.
+    pub fn step(&mut self, dt: f32, ride: &Ride, snow: impl Fn(f32, f32) -> f32, now: &mut Skiing) {
+        self.clock += dt;
+        let size = self.one.build.size;
+        let near = |rate: f32| 1.0 - (-rate * dt).exp();
+        let flat = ride.velocity.with_y(0.0);
+        let fast = flat.length();
+
+        // The skis. The inner one goes ahead in a curve, and is drawn up as far as the slope is up there.
+        let ahead = Quat::from_rotation_y(ride.yaw) * Vec3::Z;
+        let n = ride.ground;
+        let left = n.cross(ahead).normalize_or(Vec3::X);
+        let ahead = left.cross(n);
+        let flies = f32::from(u8::from(ride.flies));
+        self.air += (flies - self.air) * near(if ride.flies { 5.0 } else { 14.0 });
+        let apart = (0.060 + 0.022 * ride.edge.abs().min(1.0) - 0.02 * (ride.sunk / 0.3).min(1.0)) * (1.0 - 0.30 * ride.close) * size;
+        self.apart += (apart - self.apart) * near(6.0);
+        self.lead += (0.08 * ride.edge.sin() * size - self.lead) * near(8.0);
+        let foot = ride.at - ride.up * ride.legs;
+        let level = snow(foot.x, foot.z);
+        for (k, ski) in now.skis.iter_mut().enumerate() {
+            let s = if k == 0 { 1.0 } else { -1.0 };
+            let at = foot + left * (s * self.apart) + ahead * (s * self.lead);
+            // Each on its own piece of the slope.
+            let own = (snow(at.x, at.z) - level) - (at.y - foot.y);
+            // In deep snow both stand on what they have packed, and the wall of the trench is no slope.
+            let own = own.clamp(-0.12, 0.12) * (1.0 - 0.7 * ride.close) * size * (1.0 - self.air) * (1.3 - ride.sunk / 0.15).clamp(0.0, 1.0);
+            self.own[k] += (own - self.own[k]) * near(35.0);
+            let at = at + Vec3::Y * self.own[k];
+            // In the air the tips hang back a little, and one more than the other.
+            let turn = Quat::from_mat3(&Mat3::from_cols(left, n, ahead)) * Quat::from_rotation_z(-ride.edge) * Quat::from_rotation_x(-0.05 * self.air + 0.03 * s * self.air);
+            *ski = Ski { at, turn: turn.normalize() };
+        }
+        let soles = [0, 1].map(|k: usize| {
+            let Ski { at, turn } = now.skis[k];
+            Sole { ankle: at + turn * Vec3::new(0.0, STACK + ANKLE * size, -0.03 * size), turn, toe: 0.0 }
+        });
+
+        // The chest goes where they go, not where the skis are turned to.
+        if fast > 0.8 {
+            let to = flat.x.atan2(flat.z);
+            self.face = wrap_pi(self.face + wrap_pi(to - self.face) * near(2.6));
+        } else {
+            self.face = wrap_pi(self.face + wrap_pi(ride.yaw - self.face) * near(3.0));
+        }
+        let counter = wrap_pi(self.face - ride.yaw).clamp(-1.15, 1.15);
+        self.face = wrap_pi(ride.yaw + counter);
+
+        // What a boot lets them do: the shin leans ahead so much and no further.
+        let sk = &self.one.build.sk;
+        let [_, shin, ankle] = self.one.joints.legs[0];
+        let (thigh, shin) = (sk.offsets[shin].length(), sk.offsets[ankle].length());
+        let high = (ride.legs - STACK - ANKLE * size - 0.05 * size).max(0.15 * size);
+        let bent = (1.0 - high / (thigh + shin)).clamp(0.0, 1.0);
+        let lean = 0.20 + 0.28 * (bent / 0.40).min(1.0);
+        let up_thigh = (high - shin * lean.cos()).clamp(-0.6 * thigh, 0.99 * thigh);
+        let back = shin * lean.sin() - (thigh * thigh - up_thigh * up_thigh).sqrt() - 0.03 * size;
+        self.back += (back - self.back) * near(25.0);
+        // Trunk, head and arms are six tenths of them and lie so far above the hips; the thighs count too.
+        let bow = (-0.62 * self.back / (0.6 * 0.42 * size)).clamp(0.20, 0.94).asin();
+        let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
+        self.bow += (bow.min(1.30) - self.bow) * near(12.0);
+
+        // Legs lean, the hips stay nearly level with the snow, so both knees bend about the same.
+        let turned = Quat::from_rotation_y(ride.yaw + 0.42 * counter);
+        let side = (ride.up.dot(left)).clamp(-1.0, 1.0).asin();
+        let over = ride.up.dot(ahead).clamp(-1.0, 1.0).asin();
+        let pitch = n.dot(turned * Vec3::Z).clamp(-1.0, 1.0).asin();
+        let turn = turned * Quat::from_rotation_x((0.6 * pitch + 0.4 * over).clamp(-0.6, 0.6)) * Quat::from_rotation_z(0.62 * left.y.clamp(-0.7, 0.7).asin() - 0.12 * side) * Quat::from_rotation_x(0.45 * self.bow);
+        let mut hips = ride.at + ahead * self.back;
+        for _ in 0..2 {
+            for (k, s) in soles.iter().enumerate() {
+                let top = self.one.hips_over(k, hips, turn, s.ankle);
+                hips.y = hips.y.min(top);
+            }
+        }
+        let breath = (self.clock * TAU / 2.6).sin();
+        let bend = Vec3::new(0.55 * self.bow, 0.06 * side, 0.58 * counter);
+        let c = Carriage { hips, turn, upper: Upper::standing(&self.style, breath), w: 0.0, bend, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
+        let g = &mut now.body;
+        self.one.carry(&c, g);
+
+        // Eyes a few turns ahead, on the snow.
+        let way = if fast > 1.0 { flat / fast } else { ahead.with_y(0.0).normalize_or(Vec3::Z) };
+        let far = 5.0 + 1.1 * fast;
+        let spot = ride.at + way * far;
+        let spot = spot.with_y(snow(spot.x, spot.z)) - ride.at;
+        self.eyes += (spot - self.eyes) * near(5.0);
+        self.one.look(Quat::from_rotation_y(self.face), &Trunk { look: Vec3::ONE, ..Trunk::default() }, ride.at + self.eyes, g);
+
+        self.plants(dt, ride, foot, (ahead, left), fast, &snow);
+        for k in 0..2 {
+            now.poles[k] = self.arm(dt, k, ride, fast, &snow, g);
+            now.fingers[k] = Fingers { curl: 0.92, ..Fingers::default() };
+        }
+    }
+
+    /// A new turn begins with the pole on its side.
+    fn plants(&mut self, dt: f32, ride: &Ride, foot: Vec3, (ahead, left): (Vec3, Vec3), fast: f32, snow: &impl Fn(f32, f32) -> f32) {
+        let size = self.one.build.size;
+        let side = if ride.turn.abs() > 0.2 { ride.turn.signum() } else { self.side };
+        if side != self.side {
+            self.side = side;
+            let k = usize::from(side < 0.0);
+            if fast > 1.5 && !ride.flies && ride.tuck < 0.3 && self.plant[k].is_none() {
+                // Where the boots will be, a little down the hill from there.
+                let way = ride.velocity.normalize_or(ahead);
+                let out = Vec3::Y.cross(way).normalize_or(left);
+                let p = foot + ride.velocity * REACH + way * (0.42 * size) + out * (0.38 * side * size);
+                self.plant[k] = Some((0.0, p.with_y(snow(p.x, p.z) - 0.04 - (0.9 * ride.sunk).min(0.4 * size))));
+            }
+        }
+        for k in 0..2 {
+            let mut to = 0.0;
+            if let Some((t, spot)) = &mut self.plant[k] {
+                *t += dt;
+                to = 1.0;
+                // Past them, or too long: it comes out.
+                let gone = (foot - *spot).dot(ride.velocity.normalize_or(ahead));
+                if gone > 0.12 * size || *t > 0.7 || ride.flies {
+                    self.plant[k] = None;
+                }
+            }
+            let rate = if to > 0.5 { dt / REACH } else { dt / LEAVE };
+            self.weight[k] += (to - self.weight[k]).clamp(-rate, rate);
+        }
+    }
+
+    fn arm(&mut self, dt: f32, k: usize, ride: &Ride, fast: f32, snow: &impl Fn(f32, f32) -> f32, g: &mut Globals) -> Pole {
+        let size = self.one.build.size;
+        let long = self.pole();
+        let near = |rate: f32| 1.0 - (-rate * dt).exp();
+        let s = if k == 0 { 1.0 } else { -1.0 };
+        let shoulder = g.pos[self.one.joints.arms[k][1]];
+        let heading = Quat::from_rotation_y(self.face);
+        let (w, tuck, air) = (smooth(self.weight[k]), ride.tuck, self.air);
+        // Before them and apart, where they can see both; wider the less there is to stand on.
+        let quiet = Vec3::new(0.14 * s, -0.35, 0.33);
+        let open = Vec3::new(0.30 * s, -0.20, 0.30);
+        let egg = Vec3::new(-0.10 * s, -0.12, 0.44);
+        let reach = Vec3::new(0.12 * s, -0.24, 0.45);
+        let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w);
+        // Arms are loose: a push from below sinks them, and they swing back.
+        let goal = goal - Vec3::Y * (0.05 * (ride.load - 1.0).clamp(-1.0, 1.5));
+        let [at, speed] = &mut self.hands[k];
+        let q = 13.0;
+        *speed = (*speed + (goal - *at) * (q * q * dt)) / (1.0 + q * dt).powi(2);
+        *at += *speed * dt;
+        let mut top = shoulder + heading * *at * size;
+        // Free, the pole trails back and out; in a tuck it lies under the arm.
+        let trail = Vec3::new(0.20 * s, -0.62, -0.30 - 0.45 * (fast / 9.0).min(1.0)).lerp(Vec3::new(0.10 * s, -0.12, -1.0), tuck);
+        let mut down = (heading * trail).normalize();
+        let mut set = false;
+        // The hand holds the shaft a little under its top.
+        if let Some((_, spot)) = &mut self.plant[k] {
+            let to = (*spot - top).normalize_or(down);
+            // Once the tip stands, it is the hand that goes round it. In soft snow the tip sinks further
+            // before the hand goes up to the shoulder.
+            let mut held = *spot - to * long;
+            let high = (held.y - (shoulder.y - 0.16 * size)).clamp(0.0, 1.4 * ride.sunk);
+            held.y -= high;
+            spot.y -= high * near(20.0);
+            let spot = *spot;
+            let hand = shoulder + (held - shoulder).clamp_length_max(0.56 * size);
+            top = top.lerp(hand, w * w);
+            down = down.lerp((spot - top).normalize_or(down), w).normalize_or(down);
+            set = w > 0.97 && (top + down * long).distance(spot) < 0.08;
+            // From where it is now it goes on when the tip comes out.
+            let (was, local) = (*at, heading.inverse() * (top - shoulder) / size);
+            *at = local;
+            *speed = speed.lerp(((local - was) / dt).clamp_length_max(2.5), 0.3);
+        } else if w > 0.0 {
+            // Out of the snow behind them, tip last.
+            down = down.lerp(heading * Vec3::new(0.12 * s, -0.75, -0.62), w).normalize_or(down);
+        }
+        // A pole swings, it does not jump.
+        down = self.down[k].lerp(down, near(16.0 + 60.0 * w * f32::from(u8::from(self.plant[k].is_some())))).normalize_or(down);
+        if !set {
+            // It never goes through the snow.
+            for _ in 0..3 {
+                let tip = top + down * long;
+                let deep = snow(tip.x, tip.z) + 0.02 - tip.y;
+                if deep > 0.0 {
+                    down = (down * long + Vec3::Y * deep + heading * Vec3::new(0.0, 0.0, -0.3 * deep)).normalize();
+                }
+            }
+        }
+        self.down[k] = down;
+        let thumb = -down;
+        let grip = top + down * (0.06 * size);
+        let elbow = shoulder.lerp(grip, 0.45) + heading * Vec3::new(0.13 * s, -0.20, -0.10) * size;
+        let pole = (elbow - shoulder.lerp(grip, 0.5)).normalize_or(Vec3::NEG_Y);
+        let mut room = Globals::default();
+        let aim = self.one.grasp(dt, k, Shaft { at: grip, thumb, radius: GRIP }, (elbow, pole), (&mut self.roll[k], (-1.2, 1.6)), g, &mut room);
+        self.one.arm_along(k, &[(aim, 1.0)], g);
+        // The pole is where the hand really got to.
+        let palm = &self.one.build.palms[k];
+        let wrist = self.one.joints.arms[k][3];
+        let is = g.pos[wrist] + g.rot[wrist] * (palm.at + palm.faces.normalize() * GRIP);
+        let top = is - down * (0.06 * size);
+        Pole { top, tip: top + down * long, set }
+    }
+
+    /// Strain of the joint that hurts most, where 1 is the end of its range, and its name.
+    #[must_use]
+    pub fn strain(&self, now: &Skiing) -> (f32, String) {
+        let j = &self.one.joints;
+        let legs = j.legs.iter().flat_map(|l| &l[..2]);
+        legs.chain(j.arms.iter().flatten())
+            .chain(&j.trunk[1..])
+            .chain(&j.neck)
+            .map(|i| (self.one.rules.pain(&now.body, *i), self.one.build.sk.names[*i].clone()))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap_or_default()
+    }
+
+    /// How far each ankle is from where its boot holds it, and each wrist from its pole.
+    #[must_use]
+    pub fn misses(&self, now: &Skiing) -> [f32; 2] {
+        let size = self.one.build.size;
+        [0, 1].map(|k| {
+            let Ski { at, turn } = now.skis[k];
+            let boot = at + turn * Vec3::new(0.0, STACK + ANKLE * size, -0.03 * size);
+            boot.distance(now.body.pos[self.one.joints.legs[k][2]])
+        })
+    }
+
+    /// The bend of each knee, radians.
+    #[must_use]
+    pub fn knees(&self, now: &Skiing) -> [f32; 2] {
+        self.one.joints.legs.map(|[a, b, c]| {
+            let p = &now.body.pos;
+            (p[b] - p[a]).angle_between(p[c] - p[b])
+        })
+    }
+}

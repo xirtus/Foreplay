@@ -8,6 +8,7 @@ license = "MPL-2.0"
 
 [dependencies]
 bevy_math = { workspace = true }
+foreplay-motion = { path = "../foreplay-motion" }
 foreplay-snow = { path = "../foreplay-snow" }
 
 [lints]
