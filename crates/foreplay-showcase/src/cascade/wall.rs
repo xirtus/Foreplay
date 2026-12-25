@@ -10,7 +10,8 @@
 use super::{Cascade, Rock, BRINK_DZ, TIERS, TIER_V};
 use crate::cave::file;
 use crate::layout::{LAKE_LEVEL, POOL_LEVEL};
-use crate::mesh::{mat, Mesh, Vertex};
+use crate::mesh::{Mesh, Vertex};
+use crate::rocks::{pack, unpack, vertex};
 use bevy_math::{Vec2, Vec3};
 use foreplay_quarry::grid::Grid;
 use foreplay_quarry::noise::{cell, fbm, noise, smooth, Rng};
@@ -265,10 +266,6 @@ fn used(m: Mesh) -> Mesh {
     out
 }
 
-fn vertex(p: Vec3, n: Vec3, uv: [f32; 2], open: f32) -> Vertex {
-    Vertex { pos: p.to_array(), normal: n.to_array(), uv, color: [1.0; 4], mat: mat::STONE, aux: open, wind: 0.0, ao: open }
-}
-
 /// RockForge's granite boulders, about 1 m in half-size, for the brinks, the ledges and the pool:
 /// (fine, coarse).
 pub(super) fn boulders() -> Vec<[Mesh; 2]> {
@@ -328,42 +325,15 @@ pub(super) fn cut(c: &Cascade) -> (Mesh, Vec<[Mesh; 2]>) {
     }
 }
 
-/// Every mesh: its number of vertices and indices, then the vertices as nine numbers, then the
-/// indices. The cliff comes first.
+/// The cliff comes first.
 fn to_bytes((cliff, stones): &(Mesh, Vec<[Mesh; 2]>)) -> Vec<u8> {
-    let mut out = Vec::new();
-    for m in std::iter::once(cliff).chain(stones.iter().flatten()) {
-        out.extend_from_slice(bytemuck::cast_slice(&[m.vertices.len() as u32, m.indices.len() as u32]));
-        for v in &m.vertices {
-            let [x, y, z] = v.pos;
-            let [a, b, c] = v.normal;
-            out.extend_from_slice(bytemuck::cast_slice(&[x, y, z, a, b, c, v.uv[0], v.uv[1], v.aux]));
-        }
-        out.extend_from_slice(bytemuck::cast_slice(&m.indices));
-    }
-    out
+    pack(&std::iter::once(cliff).chain(stones.iter().flatten()).collect::<Vec<_>>())
 }
 
 fn from_bytes(b: &[u8]) -> Option<(Mesh, Vec<[Mesh; 2]>)> {
-    let mut words = b.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().unwrap()));
-    let mut one = || {
-        let (nv, ni) = (words.next()? as usize, words.next()? as usize);
-        if (nv * 9 + ni) * 4 > b.len() {
-            return None;
-        }
-        let mut m = Mesh::new();
-        for _ in 0..nv {
-            let mut f = [0.0f32; 9];
-            for f in &mut f {
-                *f = f32::from_bits(words.next()?);
-            }
-            m.vertices.push(vertex(Vec3::new(f[0], f[1], f[2]), Vec3::new(f[3], f[4], f[5]), [f[6], f[7]], f[8]));
-        }
-        m.indices = words.by_ref().take(ni).collect();
-        (m.indices.len() == ni && m.indices.iter().all(|i| (*i as usize) < nv)).then_some(m)
-    };
-    let cliff = one()?;
-    let stones = (0..super::PROTOS).map(|_| Some([one()?, one()?])).collect::<Option<Vec<_>>>()?;
+    let mut all = unpack(b, vertex)?.into_iter();
+    let cliff = all.next()?;
+    let stones = (0..super::PROTOS).map(|_| Some([all.next()?, all.next()?])).collect::<Option<Vec<_>>>()?;
     Some((cliff, stones))
 }
 

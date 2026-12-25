@@ -26,6 +26,19 @@ fn sound(m: &LandMesh, what: &str) {
         );
         assert!((0.0..=1.0).contains(&v.glow), "{what}: glow {}", v.glow);
     }
+    // wood is closed: seen from behind it would be lit from the wrong side
+    let (mut inside_out, mut wood) = (0, 0);
+    for t in m.indices.chunks_exact(3) {
+        let v = [t[0], t[1], t[2]].map(|i| &m.vertices[i as usize]);
+        if v.iter().any(|v| v.tissue != Tissue::Wood) {
+            continue;
+        }
+        let [a, b, c] = v.map(|v| Vec3::from(v.position));
+        let n: Vec3 = v.iter().map(|v| Vec3::from(v.normal)).sum();
+        wood += 1;
+        inside_out += usize::from((b - a).cross(c - a).dot(n) < 0.0);
+    }
+    assert!(inside_out * 20 <= wood, "{what}: {inside_out} of {wood}");
 }
 
 fn area(m: &LandMesh) -> f32 {
@@ -34,6 +47,16 @@ fn area(m: &LandMesh) -> f32 {
     tris.map(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length())
         .sum::<f32>()
         .max(1e-9)
+}
+
+/// The same of its petals only.
+fn petals(m: &LandMesh) -> f32 {
+    let petal = |t: &&[u32]| m.vertices[t[0] as usize].tissue == Tissue::Petal;
+    let indices = m.indices.chunks_exact(3).filter(petal).flatten().copied();
+    area(&LandMesh {
+        vertices: m.vertices.clone(),
+        indices: indices.collect(),
+    })
 }
 
 /// How far apart two plants are: in shape, in amount, in colour.
@@ -104,7 +127,11 @@ fn every_slider_works_at_both_ends() {
                 assert_eq!(s.set(k.dial, end), Some(end), "{what}");
                 let m = s.grow(7, lod);
                 sound(&m, &what);
-                let d = differ(usual, &m);
+                let mut d = differ(usual, &m);
+                if k.dial == Dial::FlowerSize {
+                    // a few flowers are little of a whole bush: look at them alone
+                    d = d.max((petals(usual) / petals(&m) - 1.0).abs() * 0.1);
+                }
                 if d <= 0.012 {
                     bad.push(format!("{what} ({d})"));
                 }
