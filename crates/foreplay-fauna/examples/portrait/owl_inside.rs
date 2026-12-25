@@ -296,6 +296,7 @@ pub fn build(tris: &mut Vec<Tri>, legs: [[Vec3; 2]; 2], deep: bool) {
         k: 1.20,
         front: 1.0,
         wings: None,
+        paddles: false,
         neck: 14,
     };
     if deep {

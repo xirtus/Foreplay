@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 11] {
+fn all(seed: u64) -> [Plan; 18] {
     [
         Plan::deer(seed),
         Plan::horse(seed),
@@ -13,6 +13,13 @@ fn all(seed: u64) -> [Plan; 11] {
         Plan::wolf(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
+        Plan::puma(seed),
+        Plan::lion(seed),
+        Plan::lioness(seed),
+        Plan::tiger(seed),
+        Plan::leopard(seed),
+        Plan::bobcat(seed),
+        Plan::zebra(seed),
         Plan::hippo(seed),
         Plan::crocodile(seed),
         Plan::alligator(seed),
@@ -187,7 +194,7 @@ fn small_animals_change_gait_sooner() {
 #[test]
 fn the_skin_is_closed_and_hangs_on_its_bones() {
     // The last three are laid in nets of several sizes, see below.
-    for plan in all(2).into_iter().take(8) {
+    for plan in all(2).into_iter().take(15) {
         closed(plan);
     }
 }

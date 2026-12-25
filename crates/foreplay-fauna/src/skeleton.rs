@@ -6,6 +6,7 @@ use crate::coat::noise;
 use crate::flesh::{Body, Net, Vertex, field, slope};
 use crate::muscle::surface;
 use crate::plan::{Bone, Flesh, Plan, bone};
+use crate::wild_coat::Wild;
 use bevy_math::{IVec3, Vec3, vec3};
 use std::collections::HashMap;
 
@@ -101,14 +102,15 @@ impl Bones<'_> {
             (CHEST, 11, 0.023),
             (NECK, 3, 0.034),
             (NAPE, 3, 0.032),
-            (TAIL, 9, 0.013),
+            (TAIL, if self.plan.tail_bones().is_empty() { 9 } else { 4 }, 0.013),
         ] {
             if id == TAIL && self.croc().is_some() {
                 continue;
             }
             let Bone { head, tail, .. } = self.plan.bones[id];
             // The last of a tail is hair.
-            let long = if id == TAIL { 0.75 } else { 1.0 };
+            let more = self.plan.tail_bones();
+            let long = if id == TAIL && more.is_empty() { 0.75 } else { 1.0 };
             let step = (tail - head) * long / count as f32;
             for i in 0..count {
                 let a = head + step * (i as f32 + 0.12);
@@ -151,6 +153,25 @@ impl Bones<'_> {
                     let out = mid + vec3(s * wing * h, -0.005 * h, 0.0);
                     self.put(id, mid, out, 0.010 * h, 0.007 * h, 1.0);
                 }
+            }
+        }
+    }
+
+    /// The bones of a long tail after its first: long and thin, each a little
+    /// smaller than the one before.
+    fn far_tail(&mut self) {
+        const EACH: usize = 4;
+        let h = self.plan.hip;
+        let ids = self.plan.tail_bones();
+        let count = (ids.len() * EACH) as f32;
+        for (k, id) in ids.enumerate() {
+            let Bone { head, tail, .. } = self.plan.bones[id];
+            for i in 0..EACH {
+                let at = |t: f32| head.lerp(tail, (i as f32 + t) / EACH as f32);
+                let r = 0.011 * h * (1.0 - 0.72 * (k * EACH + i) as f32 / count);
+                let (a, m, b) = (at(0.08), at(0.5), at(0.92));
+                self.put(id, a, m, r, r * 0.72, 1.0);
+                self.put(id, m, b, r * 0.72, r * 0.95, 1.0);
             }
         }
     }
@@ -340,6 +361,10 @@ impl Bones<'_> {
 
     fn skull(&mut self) {
         use bone::HEAD;
+        if let Some(Wild::Cat(who)) = self.plan.skin.wild {
+            self.all.extend(self.plan.cat_skull(who));
+            return;
+        }
         if self.river_horse() {
             for (a, b, [ra, rb], wide) in crate::hippo::skull() {
                 self.put(HEAD, a, b, ra, rb, wide);
@@ -626,6 +651,7 @@ impl Plan {
                 b.put(id, from, to, r[0], r[1], wide);
             }
         } else {
+            b.far_tail();
             b.skull();
         }
         let bones = b.all;

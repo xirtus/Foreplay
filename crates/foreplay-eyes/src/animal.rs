@@ -24,6 +24,8 @@ use crate::{Cells, EyeAnatomy, EyeRecipe, EyeSurface, IrisRecipe, ScleraRecipe};
 pub enum AnimalEye {
     /// Dark brown, a wide bar.
     Horse,
+    /// Almost black brown, a pupil that lies.
+    Zebra,
     /// Nearly black, a wide bar.
     Deer,
     /// Small, dark brown, round.
@@ -36,6 +38,16 @@ pub enum AnimalEye {
     Wolf,
     /// Amber to tan, an upright oval.
     Lynx,
+    /// Grey green to amber, round. A cat this large has a round pupil.
+    Puma,
+    /// Amber, round.
+    Lion,
+    /// Yellow gold, round.
+    Tiger,
+    /// Between green and yellow, round.
+    Leopard,
+    /// Yellow, the pupil upright.
+    Bobcat,
     /// Blood red, round. Birds' eyes are nearly all iris and pupil.
     Condor,
     /// Pale yellow, a small round pupil.
@@ -108,6 +120,28 @@ pub enum AnimalEye {
     Tern,
     /// Dark brown, a wide round pupil.
     Frigatebird,
+    /// Sand and grey, freckled, an upright slit; no lids, a clear scale over it.
+    Rattlesnake,
+    /// Dark bronze, freckled, an upright slit.
+    Python,
+    /// Nearly black, round.
+    Cobra,
+    /// Dark brown, a round pupil in a thin gold ring.
+    Garter,
+    /// The great eye of a jumping spider: blue green round a dark middle.
+    Jumper,
+    /// A plain eye of a spider: a dark bead.
+    Ocellus,
+    /// One with a mirror behind it, that looks like a dull pearl.
+    Pearl,
+    /// Penguins: dark brown, round.
+    Emperor,
+    /// Brown; in the light its pupil is a pinhole.
+    King,
+    /// Nearly black, in a pink rim.
+    Jackass,
+    /// Dark brown, round, the largest of any bird.
+    Ostrich,
     /// Red brown under heavy round lids, a short lying bar.
     Hippo,
     /// Green gold, an upright slit; it fills the whole opening.
@@ -122,12 +156,18 @@ impl AnimalEye {
     pub fn globe(self) -> f32 {
         match self {
             Self::Horse => 21.0,
+            Self::Zebra => 20.5,
             Self::Deer => 15.5,
             Self::Bear => 10.0,
             Self::Raccoon => 6.5,
             Self::Mouse => 1.6,
             Self::Wolf => 11.0,
             Self::Lynx => 11.5,
+            Self::Puma => 15.0,
+            Self::Lion => 20.0,
+            Self::Tiger => 21.0,
+            Self::Leopard => 16.5,
+            Self::Bobcat => 11.5,
             Self::Condor => 9.0,
             Self::Flamingo => 6.8,
             Self::Hummingbird => 1.7,
@@ -164,6 +204,17 @@ impl AnimalEye {
             Self::Cormorant => 7.6,
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
+            Self::Rattlesnake => 2.9,
+            Self::Python => 4.2,
+            Self::Cobra => 2.4,
+            Self::Garter => 2.2,
+            Self::Jumper => 0.55,
+            Self::Ocellus => 0.35,
+            Self::Pearl => 0.30,
+            Self::Emperor => 13.0,
+            Self::King => 12.6,
+            Self::Jackass => 9.4,
+            Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
             Self::Crocodile => 14.5,
             Self::Alligator => 13.0,
@@ -188,7 +239,7 @@ impl AnimalEye {
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
-            Self::Horse | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
+            Self::Horse | Self::Zebra | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
             Self::Crocodile | Self::Alligator => (0.30, Vec3::new(1.2, 1.2, 1.2), 0.10),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
@@ -206,7 +257,12 @@ impl AnimalEye {
             Self::LeopardShark | Self::WhiteShark | Self::BatRay => (0.35, Vec3::ONE, 0.03),
             _ => (0.30, Vec3::ONE, 0.0),
         };
-        EyeSurface { rim_haze, halo, iris_sheen, ..EyeSurface::default() }
+        EyeSurface {
+            rim_haze,
+            halo,
+            iris_sheen,
+            ..EyeSurface::default()
+        }
     }
 
     /// The proportions of its eye and the colours in its iris.
@@ -224,7 +280,13 @@ impl AnimalEye {
             veil: 0.0,
             fringe: 0.0,
             zone: 0.22,
-            hue: Hue::Cells(Cells { inner: inner.into(), outer: outer.into(), rim: rim.into(), foil: Vec3::ONE, bare: 0.0 }),
+            hue: Hue::Cells(Cells {
+                inner: inner.into(),
+                outer: outer.into(),
+                rim: rim.into(),
+                foil: Vec3::ONE,
+                bare: 0.0,
+            }),
             // The brown behind the lids.
             white: Vec3::new(0.20, 0.12, 0.08),
         };
@@ -237,79 +299,388 @@ impl AnimalEye {
             Self::Horse => Look {
                 veil: 0.17,
                 fringe: 1.0,
-                ..look(0.80, 0.34, [1.75, 0.80], [0.040, 0.016, 0.007], [0.066, 0.027, 0.011], RUFF)
+                ..look(
+                    0.80,
+                    0.34,
+                    [1.75, 0.80],
+                    [0.040, 0.016, 0.007],
+                    [0.066, 0.027, 0.011],
+                    RUFF,
+                )
+            },
+            Self::Zebra => Look {
+                veil: 0.05,
+                fringe: 1.0,
+                ..look(0.80, 0.42, [1.60, 0.85], [0.017, 0.009, 0.006], [0.026, 0.013, 0.008], RUFF)
             },
             Self::Camel => Look {
                 veil: 0.24,
                 fringe: 1.0,
-                ..look(0.80, 0.32, [1.65, 0.85], [0.050, 0.014, 0.007], [0.085, 0.024, 0.010], RUFF)
+                ..look(
+                    0.80,
+                    0.32,
+                    [1.65, 0.85],
+                    [0.050, 0.014, 0.007],
+                    [0.085, 0.024, 0.010],
+                    RUFF,
+                )
             },
             Self::Hippo => Look {
                 white: Vec3::new(0.33, 0.185, 0.135),
-                ..look(0.70, 0.40, [1.30, 0.88], [0.026, 0.0085, 0.0050], [0.044, 0.0145, 0.0075], RUFF)
+                ..look(
+                    0.70,
+                    0.40,
+                    [1.30, 0.88],
+                    [0.026, 0.0085, 0.0050],
+                    [0.044, 0.0145, 0.0075],
+                    RUFF,
+                )
             },
             Self::Crocodile => Look {
                 white: Vec3::new(0.10, 0.070, 0.040),
-                ..look(0.82, 0.40, [0.21, 1.55], [0.056, 0.050, 0.014], [0.098, 0.092, 0.028], RUFF)
+                ..look(
+                    0.82,
+                    0.40,
+                    [0.21, 1.55],
+                    [0.056, 0.050, 0.014],
+                    [0.098, 0.092, 0.028],
+                    RUFF,
+                )
             },
             Self::Alligator => Look {
                 white: Vec3::new(0.080, 0.052, 0.034),
-                ..look(0.82, 0.40, [0.21, 1.55], [0.038, 0.025, 0.014], [0.078, 0.054, 0.033], RUFF)
+                ..look(
+                    0.82,
+                    0.40,
+                    [0.21, 1.55],
+                    [0.038, 0.025, 0.014],
+                    [0.078, 0.054, 0.033],
+                    RUFF,
+                )
             },
-            Self::Bear => look(0.76, 0.36, round, [0.110, 0.036, 0.018], [0.075, 0.024, 0.013], RUFF),
-            Self::Raccoon => look(0.84, 0.50, round, [0.024, 0.013, 0.008], [0.019, 0.011, 0.007], RUFF),
-            Self::Mouse => look(0.92, 0.80, round, [0.010, 0.007, 0.006], [0.010, 0.007, 0.006], RUFF),
+            Self::Bear => look(
+                0.76,
+                0.42,
+                round,
+                [0.062, 0.032, 0.016],
+                [0.044, 0.022, 0.012],
+                RUFF,
+            ),
+            Self::Raccoon => look(
+                0.84,
+                0.58,
+                round,
+                [0.020, 0.012, 0.008],
+                [0.016, 0.010, 0.007],
+                RUFF,
+            ),
+            Self::Mouse => look(
+                0.92,
+                0.80,
+                round,
+                [0.010, 0.007, 0.006],
+                [0.010, 0.007, 0.006],
+                RUFF,
+            ),
             Self::Wolf => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.44,
-                ..look(0.68, 0.32, round, [0.215, 0.158, 0.066], [0.150, 0.090, 0.034], RUFF)
+                ..look(
+                    0.68,
+                    0.42,
+                    round,
+                    [0.300, 0.180, 0.068],
+                    [0.150, 0.076, 0.026],
+                    RUFF,
+                )
             },
-            Self::Lynx => look(0.82, 0.27, [0.78, 1.22], [0.42, 0.24, 0.09], [0.50, 0.28, 0.10], RUFF),
+            Self::Lynx => look(
+                0.82,
+                0.27,
+                [0.78, 1.22],
+                [0.30, 0.275, 0.20],
+                [0.29, 0.245, 0.150],
+                RUFF,
+            ),
+            Self::Puma => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.36, round, [0.200, 0.165, 0.095], [0.215, 0.200, 0.140], RUFF)
+            },
+            Self::Lion => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.32, round, [0.190, 0.112, 0.048], [0.235, 0.155, 0.080], RUFF)
+            },
+            Self::Tiger => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.25, round, [0.330, 0.205, 0.066], [0.400, 0.340, 0.200], RUFF)
+            },
+            Self::Leopard => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.24, round, [0.270, 0.205, 0.090], [0.340, 0.300, 0.175], RUFF)
+            },
+            Self::Bobcat => Look {
+                white: Vec3::new(0.045, 0.030, 0.022),
+                zone: 0.40,
+                ..look(0.80, 0.40, [0.80, 1.18], [0.150, 0.112, 0.060], [0.175, 0.150, 0.092], RUFF)
+            },
             Self::Condor => Look {
                 white: Vec3::new(0.62, 0.025, 0.018),
-                ..look(0.76, 0.37, round, [0.20, 0.010, 0.006], [0.32, 0.013, 0.008], RUFF)
+                ..look(
+                    0.76,
+                    0.37,
+                    round,
+                    [0.20, 0.010, 0.006],
+                    [0.32, 0.013, 0.008],
+                    RUFF,
+                )
             },
-            Self::Flamingo => look(0.78, 0.24, round, [0.74, 0.66, 0.13], [0.68, 0.64, 0.17], RUFF),
-            Self::Hummingbird => {
-                look(0.90, 0.72, round, [0.022, 0.011, 0.008], [0.020, 0.010, 0.007], RUFF)
-            }
-            Self::Macaw => look(0.78, 0.38, round, [0.46, 0.44, 0.25], [0.66, 0.62, 0.27], RUFF),
-            Self::Toucan => look(0.80, 0.38, round, [0.030, 0.021, 0.005], [0.100, 0.098, 0.009], RUFF),
+            Self::Flamingo => look(
+                0.78,
+                0.24,
+                round,
+                [0.74, 0.66, 0.13],
+                [0.68, 0.64, 0.17],
+                RUFF,
+            ),
+            Self::Hummingbird => look(
+                0.90,
+                0.72,
+                round,
+                [0.022, 0.011, 0.008],
+                [0.020, 0.010, 0.007],
+                RUFF,
+            ),
+            Self::Macaw => look(
+                0.78,
+                0.38,
+                round,
+                [0.46, 0.44, 0.25],
+                [0.66, 0.62, 0.27],
+                RUFF,
+            ),
+            Self::Toucan => look(
+                0.80,
+                0.38,
+                round,
+                [0.030, 0.021, 0.005],
+                [0.100, 0.098, 0.009],
+                RUFF,
+            ),
             Self::Owl => Look {
                 dome: 1.06,
                 white: DARK,
-                ..look(0.86, 0.42, round, [0.86, 0.50, 0.012], [0.88, 0.62, 0.020], RUFF)
+                ..look(
+                    0.86,
+                    0.42,
+                    round,
+                    [0.86, 0.50, 0.012],
+                    [0.88, 0.62, 0.020],
+                    RUFF,
+                )
             },
             Self::Crow => Look {
                 white: DARK,
-                ..look(0.80, 0.42, round, [0.090, 0.025, 0.011], [0.120, 0.034, 0.014], RUFF)
+                ..look(
+                    0.80,
+                    0.42,
+                    round,
+                    [0.090, 0.025, 0.011],
+                    [0.120, 0.034, 0.014],
+                    RUFF,
+                )
             },
             // The birds of the sea, measured on photographs.
-            Self::Gull => Look { white: DARK, ..look(0.631, 0.45, round, [0.128, 0.084, 0.038], [0.160, 0.104, 0.047], RUFF) },
-            Self::Pelican => Look { white: DARK, ..look(0.663, 0.42, round, [0.183, 0.213, 0.281], [0.230, 0.267, 0.353], RUFF) },
-            Self::Cormorant => Look { white: DARK, ..look(0.697, 0.21, round, [0.009, 0.150, 0.098], [0.013, 0.200, 0.132], RUFF) },
-            Self::Tern => Look { white: DARK, ..look(0.741, 0.60, round, [0.020, 0.012, 0.009], [0.021, 0.013, 0.010], RUFF) },
-            Self::Frigatebird => Look { white: DARK, ..look(0.719, 0.62, round, [0.026, 0.015, 0.010], [0.028, 0.016, 0.011], RUFF) },
+            Self::Rattlesnake => Look {
+                dome: 1.20,
+                zone: 0.10,
+                white: Vec3::new(0.10, 0.075, 0.050),
+                ..look(0.92, 0.42, [0.22, 1.95], [0.40, 0.31, 0.19], [0.150, 0.118, 0.080], [0.10, 0.075, 0.05])
+            },
+            Self::Python => Look {
+                dome: 1.20,
+                zone: 0.10,
+                white: DARK,
+                ..look(0.92, 0.46, [0.34, 1.70], [0.105, 0.066, 0.030], [0.030, 0.020, 0.012], [0.10, 0.075, 0.05])
+            },
+            Self::Cobra => Look {
+                dome: 1.20,
+                zone: 0.08,
+                white: DARK,
+                ..look(0.92, 0.52, round, [0.050, 0.028, 0.012], [0.020, 0.012, 0.007], RUFF)
+            },
+            Self::Garter => Look {
+                dome: 1.20,
+                zone: 0.09,
+                white: DARK,
+                ..look(0.92, 0.50, round, [0.36, 0.22, 0.07], [0.060, 0.026, 0.012], RUFF)
+            },
+            Self::Jumper => Look {
+                dome: 1.10,
+                zone: 0.30,
+                white: DARK,
+                ..look(0.94, 0.36, round, [0.010, 0.066, 0.088], [0.003, 0.020, 0.040], [0.0008, 0.0015, 0.003])
+            },
+            Self::Ocellus => Look {
+                dome: 1.10,
+                white: DARK,
+                ..look(0.94, 0.70, round, [0.020, 0.012, 0.009], [0.030, 0.017, 0.012], RUFF)
+            },
+            Self::Pearl => Look {
+                dome: 1.10,
+                white: DARK,
+                ..look(0.94, 0.30, round, [0.060, 0.050, 0.058], [0.100, 0.085, 0.092], [0.03, 0.02, 0.02])
+            },
+            Self::Gull => Look {
+                white: DARK,
+                ..look(
+                    0.631,
+                    0.45,
+                    round,
+                    [0.128, 0.084, 0.038],
+                    [0.160, 0.104, 0.047],
+                    RUFF,
+                )
+            },
+            Self::Pelican => Look {
+                white: DARK,
+                ..look(
+                    0.663,
+                    0.42,
+                    round,
+                    [0.183, 0.213, 0.281],
+                    [0.230, 0.267, 0.353],
+                    RUFF,
+                )
+            },
+            Self::Cormorant => Look {
+                white: DARK,
+                ..look(
+                    0.697,
+                    0.21,
+                    round,
+                    [0.009, 0.150, 0.098],
+                    [0.013, 0.200, 0.132],
+                    RUFF,
+                )
+            },
+            Self::Tern => Look {
+                white: DARK,
+                ..look(
+                    0.741,
+                    0.60,
+                    round,
+                    [0.020, 0.012, 0.009],
+                    [0.021, 0.013, 0.010],
+                    RUFF,
+                )
+            },
+            Self::Frigatebird => Look {
+                white: DARK,
+                ..look(
+                    0.719,
+                    0.62,
+                    round,
+                    [0.026, 0.015, 0.010],
+                    [0.028, 0.016, 0.011],
+                    RUFF,
+                )
+            },
+            Self::Emperor => Look {
+                white: DARK,
+                ..look(
+                    0.585,
+                    0.34,
+                    round,
+                    [0.034, 0.018, 0.011],
+                    [0.046, 0.024, 0.015],
+                    RUFF,
+                )
+            },
+            Self::King => Look {
+                white: DARK,
+                ..look(
+                    0.603,
+                    0.13,
+                    round,
+                    [0.080, 0.044, 0.023],
+                    [0.100, 0.056, 0.029],
+                    RUFF,
+                )
+            },
+            Self::Jackass => Look {
+                white: DARK,
+                ..look(
+                    0.628,
+                    0.36,
+                    round,
+                    [0.040, 0.024, 0.017],
+                    [0.052, 0.032, 0.021],
+                    RUFF,
+                )
+            },
+            Self::Ostrich => Look {
+                white: DARK,
+                ..look(
+                    0.640,
+                    0.40,
+                    round,
+                    [0.052, 0.027, 0.015],
+                    [0.075, 0.040, 0.022],
+                    RUFF,
+                )
+            },
             Self::SeaLion => Look {
                 dome: 1.30,
                 drop: [-std::f32::consts::FRAC_PI_2, 0.30],
-                ..look(0.86, 0.34, [0.55, 1.25], [0.062, 0.026, 0.017], [0.105, 0.045, 0.030], RUFF)
+                ..look(
+                    0.86,
+                    0.34,
+                    [0.55, 1.25],
+                    [0.062, 0.026, 0.017],
+                    [0.105, 0.045, 0.030],
+                    RUFF,
+                )
             },
             Self::SeaOtter => Look {
                 dome: 1.25,
-                ..look(0.84, 0.42, [1.25, 0.80], [0.012, 0.007, 0.005], [0.018, 0.010, 0.007], [0.008, 0.005, 0.004])
+                ..look(
+                    0.84,
+                    0.42,
+                    [1.25, 0.80],
+                    [0.012, 0.007, 0.005],
+                    [0.018, 0.010, 0.007],
+                    [0.008, 0.005, 0.004],
+                )
             },
             Self::Garibaldi => Look {
                 dome: 1.35,
                 drop: [0.0, 0.24],
                 white: Vec3::new(0.75, 0.25, 0.02),
-                ..look(0.90, 0.47, round, [0.30, 0.42, 0.62], [0.075, 0.15, 0.32], [0.90, 0.88, 0.76])
+                ..look(
+                    0.90,
+                    0.47,
+                    round,
+                    [0.30, 0.42, 0.62],
+                    [0.075, 0.15, 0.32],
+                    [0.90, 0.88, 0.76],
+                )
             },
             Self::Salmon => Look {
                 dome: 1.35,
                 drop: [0.0, 0.20],
                 white: Vec3::new(0.22, 0.20, 0.12),
-                ..look(0.88, 0.50, round, [0.66, 0.44, 0.17], [0.36, 0.20, 0.060], [0.85, 0.70, 0.36])
+                ..look(
+                    0.88,
+                    0.50,
+                    round,
+                    [0.66, 0.44, 0.17],
+                    [0.36, 0.20, 0.060],
+                    [0.85, 0.70, 0.36],
+                )
             },
             // Dark, flecked with gold, a thin bright ring round the pupil.
             Self::Trout => Look {
@@ -317,111 +688,216 @@ impl AnimalEye {
                 drop: [0.0, 0.24],
                 zone: -0.02,
                 white: Vec3::new(0.07, 0.06, 0.03),
-                ..look(0.90, 0.47, round, [0.58, 0.40, 0.13], [0.030, 0.032, 0.022], [0.70, 0.50, 0.17])
-                    .foil([0.42, 0.33, 0.12], 0.42)
+                ..look(
+                    0.90,
+                    0.47,
+                    round,
+                    [0.58, 0.40, 0.13],
+                    [0.030, 0.032, 0.022],
+                    [0.70, 0.50, 0.17],
+                )
+                .foil([0.42, 0.33, 0.12], 0.42)
             },
             Self::Parrotfish => Look {
                 dome: 1.35,
                 drop: [0.0, 0.10],
                 zone: 0.04,
                 white: Vec3::new(0.40, 0.12, 0.10),
-                ..look(0.90, 0.42, round, [0.66, 0.42, 0.11], [0.42, 0.095, 0.022], [0.80, 0.62, 0.25])
-                    .foil([0.50, 0.20, 0.06], 0.42)
+                ..look(
+                    0.90,
+                    0.42,
+                    round,
+                    [0.66, 0.42, 0.11],
+                    [0.42, 0.095, 0.022],
+                    [0.80, 0.62, 0.25],
+                )
+                .foil([0.50, 0.20, 0.06], 0.42)
             },
             Self::Wrasse => Look {
                 dome: 1.35,
                 drop: [0.0, 0.08],
                 zone: 0.17,
                 white: Vec3::new(0.03, 0.16, 0.13),
-                ..look(0.92, 0.40, round, [0.66, 0.24, 0.12], [0.022, 0.125, 0.100], [0.05, 0.30, 0.22])
-                    .foil([0.045, 0.200, 0.150], 0.22)
+                ..look(
+                    0.92,
+                    0.40,
+                    round,
+                    [0.66, 0.24, 0.12],
+                    [0.022, 0.125, 0.100],
+                    [0.05, 0.30, 0.22],
+                )
+                .foil([0.045, 0.200, 0.150], 0.22)
             },
             Self::Tuna => Look {
                 dome: 1.42,
                 drop: [0.0, 0.10],
                 zone: -0.03,
                 white: Vec3::new(0.14, 0.15, 0.16),
-                ..look(0.90, 0.55, round, [0.30, 0.30, 0.27], [0.040, 0.047, 0.055], [0.38, 0.38, 0.36])
-                    .foil([0.20, 0.21, 0.20], 0.45)
+                ..look(
+                    0.90,
+                    0.55,
+                    round,
+                    [0.30, 0.30, 0.27],
+                    [0.040, 0.047, 0.055],
+                    [0.38, 0.38, 0.36],
+                )
+                .foil([0.20, 0.21, 0.20], 0.45)
             },
             Self::Rockfish => Look {
                 dome: 1.35,
                 drop: [0.0, 0.12],
                 zone: -0.02,
                 white: Vec3::new(0.12, 0.05, 0.03),
-                ..look(0.92, 0.52, round, [0.62, 0.36, 0.10], [0.085, 0.036, 0.018], [0.70, 0.46, 0.16])
-                    .foil([0.46, 0.19, 0.055], 0.46)
+                ..look(
+                    0.92,
+                    0.52,
+                    round,
+                    [0.62, 0.36, 0.10],
+                    [0.085, 0.036, 0.018],
+                    [0.70, 0.46, 0.16],
+                )
+                .foil([0.46, 0.19, 0.055], 0.46)
             },
             Self::ReefDark => Look {
                 dome: 1.35,
                 drop: [0.0, 0.08],
                 zone: -0.04,
                 white: Vec3::new(0.04, 0.035, 0.035),
-                ..look(0.92, 0.50, round, [0.30, 0.20, 0.07], [0.022, 0.017, 0.016], [0.45, 0.32, 0.12])
-                    .foil([0.12, 0.085, 0.050], 0.36)
+                ..look(
+                    0.92,
+                    0.50,
+                    round,
+                    [0.30, 0.20, 0.07],
+                    [0.022, 0.017, 0.016],
+                    [0.45, 0.32, 0.12],
+                )
+                .foil([0.12, 0.085, 0.050], 0.36)
             },
             Self::ReefGold => Look {
                 dome: 1.35,
                 drop: [0.0, 0.08],
                 zone: 0.02,
                 white: Vec3::new(0.30, 0.22, 0.04),
-                ..look(0.92, 0.46, round, [0.78, 0.60, 0.16], [0.30, 0.21, 0.040], [0.80, 0.64, 0.24])
-                    .foil([0.62, 0.46, 0.10], 0.52)
+                ..look(
+                    0.92,
+                    0.46,
+                    round,
+                    [0.78, 0.60, 0.16],
+                    [0.30, 0.21, 0.040],
+                    [0.80, 0.64, 0.24],
+                )
+                .foil([0.62, 0.46, 0.10], 0.52)
             },
             Self::Silverside => Look {
                 dome: 1.38,
                 drop: [0.0, 0.10],
                 zone: 0.02,
                 white: Vec3::new(0.30, 0.31, 0.31),
-                ..look(0.92, 0.47, round, [0.78, 0.74, 0.60], [0.42, 0.43, 0.41], [0.86, 0.80, 0.62])
-                    .foil([0.74, 0.74, 0.66], 0.60)
+                ..look(
+                    0.92,
+                    0.47,
+                    round,
+                    [0.78, 0.74, 0.60],
+                    [0.42, 0.43, 0.41],
+                    [0.86, 0.80, 0.62],
+                )
+                .foil([0.74, 0.74, 0.66], 0.60)
             },
             Self::Sheephead => Look {
                 dome: 1.38,
                 drop: [0.0, 0.08],
                 zone: -0.02,
                 white: Vec3::new(0.34, 0.045, 0.045),
-                ..look(0.90, 0.50, round, [0.36, 0.085, 0.060], [0.20, 0.018, 0.018], [0.58, 0.28, 0.14])
-                    .foil([0.17, 0.018, 0.020], 0.40)
+                ..look(
+                    0.90,
+                    0.50,
+                    round,
+                    [0.36, 0.085, 0.060],
+                    [0.20, 0.018, 0.018],
+                    [0.58, 0.28, 0.14],
+                )
+                .foil([0.17, 0.018, 0.020], 0.40)
             },
             Self::Piranha => Look {
                 dome: 1.36,
                 drop: [0.0, 0.0],
                 zone: 0.03,
                 white: Vec3::new(0.40, 0.38, 0.30),
-                ..look(0.92, 0.42, round, [0.40, 0.34, 0.20], [0.16, 0.13, 0.075], [0.62, 0.50, 0.24])
-                    .foil([0.21, 0.17, 0.095], 0.44)
+                ..look(
+                    0.92,
+                    0.42,
+                    round,
+                    [0.40, 0.34, 0.20],
+                    [0.16, 0.13, 0.075],
+                    [0.62, 0.50, 0.24],
+                )
+                .foil([0.21, 0.17, 0.095], 0.44)
             },
             Self::Moray => Look {
                 dome: 1.36,
                 drop: [0.0, 0.0],
                 zone: 0.03,
                 white: Vec3::new(0.13, 0.25, 0.46),
-                ..look(0.80, 0.44, round, [0.74, 0.58, 0.26], [0.085, 0.170, 0.36], [0.70, 0.64, 0.42])
-                    .foil([0.46, 0.40, 0.24], 0.30)
+                ..look(
+                    0.80,
+                    0.44,
+                    round,
+                    [0.74, 0.58, 0.26],
+                    [0.085, 0.170, 0.36],
+                    [0.70, 0.64, 0.42],
+                )
+                .foil([0.46, 0.40, 0.24], 0.30)
             },
             Self::LeopardShark => Look {
                 dome: 1.35,
                 white: Vec3::new(0.42, 0.42, 0.36),
-                ..look(0.86, 0.40, [1.55, 0.52], [0.21, 0.20, 0.12], [0.13, 0.13, 0.085], [0.24, 0.23, 0.16])
+                ..look(
+                    0.86,
+                    0.40,
+                    [1.55, 0.52],
+                    [0.21, 0.20, 0.12],
+                    [0.13, 0.13, 0.085],
+                    [0.24, 0.23, 0.16],
+                )
             },
             Self::BatRay => Look {
                 dome: 1.35,
                 veil: 0.62,
                 fringe: 0.35,
                 white: Vec3::new(0.36, 0.33, 0.26),
-                ..look(0.88, 0.50, [1.30, 0.95], [0.055, 0.042, 0.024], [0.04, 0.03, 0.018], [0.12, 0.09, 0.045])
+                ..look(
+                    0.88,
+                    0.50,
+                    [1.30, 0.95],
+                    [0.055, 0.042, 0.024],
+                    [0.04, 0.03, 0.018],
+                    [0.12, 0.09, 0.045],
+                )
             },
             Self::Turtle => Look {
                 dome: 1.40,
                 white: DARK,
-                ..look(0.80, 0.46, round, [0.034, 0.022, 0.017], [0.022, 0.013, 0.010], [0.26, 0.31, 0.30])
+                ..look(
+                    0.80,
+                    0.46,
+                    round,
+                    [0.034, 0.022, 0.017],
+                    [0.022, 0.013, 0.010],
+                    [0.26, 0.31, 0.30],
+                )
             },
             // Black to the lids; a paler thread where the iris ends.
             Self::WhiteShark => Look {
                 dome: 1.30,
                 white: Vec3::new(0.012, 0.011, 0.011),
-                ..look(0.92, 0.58, [0.96, 1.05], [0.005, 0.006, 0.008], [0.006, 0.008, 0.011], [0.020, 0.023, 0.027])
+                ..look(
+                    0.92,
+                    0.58,
+                    [0.96, 1.05],
+                    [0.005, 0.006, 0.008],
+                    [0.006, 0.008, 0.011],
+                    [0.020, 0.023, 0.027],
+                )
             },
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 let (inner, outer) = match self {
@@ -477,6 +953,10 @@ impl Look {
 }
 
 impl AnimalEye {
+    const fn is_cat(self) -> bool {
+        matches!(self, Self::Puma | Self::Lion | Self::Tiger | Self::Leopard | Self::Bobcat)
+    }
+
     /// Its colour from afar, for a plain ball in place of the grown eye:
     /// `out` from the line it looks along, 1 at the rim of the clear front,
     /// and `turn` round from the side of the nose.
@@ -493,7 +973,10 @@ impl AnimalEye {
         match look.hue {
             Hue::Melanin(..) => Vec3::new(0.030, 0.018, 0.012),
             Hue::Cells(c) if out > 0.93 => c.rim,
-            Hue::Cells(c) => c.inner.lerp(c.outer, ((out - look.open) / (0.9 - look.open)).clamp(0.0, 1.0)),
+            Hue::Cells(c) => c.inner.lerp(
+                c.outer,
+                ((out - look.open) / (0.9 - look.open)).clamp(0.0, 1.0),
+            ),
         }
     }
 }
@@ -516,7 +999,11 @@ impl EyeRecipe {
             fringe: look.fringe,
             ..man
         };
-        let sclera = ScleraRecipe { tint: look.white, seed: seed ^ 0xa11, ..ScleraRecipe::default() };
+        let sclera = ScleraRecipe {
+            tint: look.white,
+            seed: seed ^ 0xa11,
+            ..ScleraRecipe::default()
+        };
         let (inner, outer, cells) = match look.hue {
             Hue::Melanin(a, b) => (a, b, None),
             Hue::Cells(c) => (Pigment::new(2.0, 1.0), Pigment::new(2.0, 1.0), Some(c)),
@@ -531,10 +1018,15 @@ impl EyeRecipe {
             furrows: 5,
             freckles: 0,
             root_ring: 1.0,
-            relief: 0.8,
+            // A cat's is smooth as velvet.
+            relief: if who.is_cat() { 0.30 } else { 0.8 },
             seed,
         };
-        Self { anatomy, iris, sclera }
+        Self {
+            anatomy,
+            iris,
+            sclera,
+        }
     }
 }
 
@@ -550,7 +1042,10 @@ mod tests {
         assert!(horse.pupil_edge(0.0) < horse.iris_radius());
         let lynx = EyeRecipe::animal(AnimalEye::Lynx, 1).anatomy;
         assert!(lynx.pupil_edge(up) > 1.5 * lynx.pupil_edge(0.0));
-        assert!((EyeAnatomy::default().pupil_edge(0.7) - EyeAnatomy::default().pupil_radius).abs() < 1e-6);
+        assert!(
+            (EyeAnatomy::default().pupil_edge(0.7) - EyeAnatomy::default().pupil_radius).abs()
+                < 1e-6
+        );
     }
 
     #[test]
@@ -560,7 +1055,10 @@ mod tests {
         let (a, b) = (orca.pupil_edge(0.0), orca.pupil_edge(up));
         assert!(!orca.is_open(0.0, 0.0), "covered in the middle");
         assert!(orca.is_open(0.8 * b, -up), "open below");
-        assert!(orca.is_open(0.93 * a, 0.0) && orca.is_open(0.93 * a, 2.0 * up), "and at both ends");
+        assert!(
+            orca.is_open(0.93 * a, 0.0) && orca.is_open(0.93 * a, 2.0 * up),
+            "and at both ends"
+        );
         // No seam where the flap meets the rest of the iris.
         let (low, high) = (orca.iris_rho(0.999 * b, up), orca.iris_rho(1.001 * b, up));
         assert!((low - high).abs() < 0.01 && low > 0.2, "{low} {high}");

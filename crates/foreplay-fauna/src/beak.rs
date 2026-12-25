@@ -195,7 +195,8 @@ impl Bill {
         let side = vec2(q.z, q.y);
         let front = self.bare_front();
         let bare = if q.z > front {
-            q.z - front
+            // All horn, up to where the feathers end.
+            near(self.bare, side) + self.ragged(side)
         } else {
             self.outline(side)
         };
@@ -226,8 +227,11 @@ impl Bill {
         all[n + 1] = [front, self.bare[0][1]];
         let inside = within(&all[..n + 2], q);
         // How near the open end is does not count.
-        let ragged = 0.075 * level(self.wide, 0.0) * clouds(q * 0.55);
-        inside.signum() * near(self.bare, q) + ragged
+        inside.signum() * near(self.bare, q) + self.ragged(q)
+    }
+
+    fn ragged(&self, q: Vec2) -> f32 {
+        0.075 * level(self.wide, 0.0) * clouds(q * 0.55)
     }
 
     fn bare_front(&self) -> f32 {
