@@ -121,6 +121,8 @@ pub struct Skier {
     pub skid: f32,
     /// Snow thrown up in the last step, kg, and the way it goes.
     pub spray: (f32, Vec3),
+    /// Snow that bursts out all round where they come down into it, kg, and how fast, m/s.
+    pub burst: (f32, f32),
     /// How deep the hips are under the snow around them; above 0 they are in it.
     pub buried: f32,
     /// Seconds since the skis last carried anything.
@@ -167,6 +169,7 @@ impl Skier {
             ground: Vec3::Y,
             skid: 0.0,
             spray: (0.0, Vec3::ZERO),
+            burst: (0.0, 0.0),
             buried: -legs,
             air: 0.0,
             blow: 0.0,
@@ -212,12 +215,15 @@ impl Skier {
     pub fn step(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
         let n = (dt / STEP).ceil().max(1.0);
         let (mut kg, mut way) = (0.0, Vec3::ZERO);
+        let mut burst = (0.0, 0.0f32);
         self.blow = 0.0;
         for _ in 0..n as usize {
             self.tick(dt / n, wish, land, cover);
             kg += self.spray.0;
             way += self.spray.1 * self.spray.0;
+            burst = (burst.0 + self.burst.0, burst.1.max(self.burst.1));
         }
+        self.burst = burst;
         self.spray = (kg, way / kg.max(1e-6));
     }
 
@@ -447,7 +453,9 @@ impl Skier {
         let wind = 0.5 * AIR * speed * speed * (0.52 - 0.33 * wish.tuck) * size * size;
         // Whoever is in it to the hips wades.
         let body = cover.column(land, self.at.x, self.at.z);
-        self.buried = body.top() - self.at.y;
+        // Beside them, for right under them is the hole they made.
+        let beside = [1.0, -1.0].map(|k| cover.column(land, self.at.x + cos * 0.45 * k, self.at.z - sin * 0.45 * k).top());
+        self.buried = beside[0].min(beside[1]).max(body.top()) - self.at.y;
         let inside = if self.sunk + self.buried > 0.0 || body.rho < 200.0 {
             ((self.buried + 0.45 * size) / (1.1 * size)).clamp(0.0, 1.0)
         } else {
@@ -486,6 +494,41 @@ impl Skier {
             .up
             .lerp(to, 1.0 - (-(if floats { 1.5 } else { 7.0 }) * dt).exp())
             .normalize_or(Vec3::Y);
+
+        // Coming down hard they push the snow out of the way, all round: it goes nearly as fast as they
+        // come, and most of it only gets out while the hole is shallow.
+        self.burst = (0.0, 0.0);
+        let falls = -self.velocity.dot(n);
+        let feet = self.feet();
+        let there = cover.column(land, feet.x, feet.z);
+        let brim = land.column(feet.x, feet.z).top();
+        if falls > 1.2 && feet.y < there.top() + 0.02 && there.depth > 0.05 {
+            let flies = 0.9 * (-(brim - feet.y).max(0.0) / 1.2).exp() * ((falls - 1.2) / 4.0).min(1.0) * (1.0 - there.rho / 450.0).max(0.0);
+            let cut = (flies * falls * dt).min(0.05);
+            // Piece by piece along the skis, no two alike, so that the hole is ragged.
+            let mut kg = 0.0;
+            for k in -3..=3 {
+                let along = k as f32 * 0.115 * self.skis.length;
+                let odd = |a: f32| ((k as f32 * a + feet.x * 1.3).sin() * 43.7).fract();
+                let aside = 0.09 * odd(12.9);
+                let wide = (0.27 + 0.10 * odd(78.2)) * (1.0 - (k as f32 / 4.6).powi(2));
+                let p = Plank { x: feet.x + sin * along + cos * aside, z: feet.z + cos * along - sin * aside, along: (sin, cos), half: 0.075 * self.skis.length, wide };
+                kg += cover.scrape(land, &p, cut, 1.0, 1.0);
+            }
+            self.burst = (kg, 0.8 * falls);
+            // The rim breaks and slides in after them.
+            let rim = Plank { x: feet.x, z: feet.z, along: (sin, cos), half: 0.52 * self.skis.length, wide: 0.46 };
+            cover.loosen(land, &rim, 0.7);
+        }
+        // The body leaves a hole as wide as it is.
+        let seat = self.at.y - 0.12 * size;
+        if self.buried > 0.12 * size {
+            let c = cover.column(land, self.at.x, self.at.z);
+            if c.top() > seat && seat > c.bed + 0.1 {
+                let p = Plank { x: self.at.x, z: self.at.z, along: (cos, -sin), half: 0.24 * size, wide: 0.17 * size };
+                cover.press(land, &p, c.push(seat));
+            }
+        }
 
         // What stays behind in the snow.
         self.skid = if floats { 0.0 } else { slips * flat };
@@ -749,7 +792,7 @@ mod tests {
         let deep = |pit: bool| {
             let mut slope = Slope::new(20.0, 1.4, 110.0);
             if pit {
-                slope.pit = Some([0.0, 6.0, 2.2, 4.2]);
+                slope.pit = Some([0.0, 6.0, 2.2, 5.0]);
             }
             let mut r = Run::new(slope, Skis::POWDER, 0.0);
             r.skier.at = Vec3::new(0.0, slope.column(0.0, 6.0).top() + 5.0, 4.6);
@@ -761,7 +804,8 @@ mod tests {
         };
         let (pit, beside) = (deep(true), deep(false));
         println!("in the hollow {pit:.2?}, beside it {beside:.2?}");
-        assert!(pit.0 > 3.0 && pit.2 > 1.5, "{pit:?}");
+        // Fifteen feet are 4.6 m.
+        assert!(pit.0 > 4.4 && pit.1 < 2.0 && pit.2 > 1.5, "{pit:?}");
         assert!(beside.0 < 1.4, "{beside:?}");
     }
 

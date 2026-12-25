@@ -140,6 +140,8 @@ pub struct Scene {
     yard: Vec<Node>,
     /// Less light that comes round by way of mirrors: fewer white dots.
     pub calm: bool,
+    /// Width of a picture dot a metre away, for what is drawn as fine as it is seen.
+    pub dot: f32,
     /// Some of it is see-through; [`Scene::ready`] looks.
     glass: bool,
 }
@@ -180,6 +182,30 @@ struct Hit {
     tri: u32,
     u: f32,
     v: f32,
+}
+
+/// Matsynth's snow at a place on a triangle, with the way out of it. `c` as [`Stuff::Snow`] says.
+fn snow(p: Vec3, n: Vec3, c: Vec3, groomed: f32, px: f32) -> matsynth::snow::At {
+    let rho = 1000.0 * c.x;
+    matsynth::snow::At {
+        p: p.into(),
+        n: n.into(),
+        px,
+        rho,
+        grain: 0.0001 + 0.0002 * (rho / 450.0).min(2.0),
+        broken: c.y.clamp(0.0, 1.0),
+        groomed: groomed * (1.0 - c.y).clamp(0.0, 1.0),
+        thick: c.z.max(0.0),
+        ..matsynth::snow::At::powder()
+    }
+}
+
+/// Its fine relief on top of what the triangles show already: they are laid by the same snow, as fine as they are.
+fn relief(a: &matsynth::snow::At, t: &Tri) -> (matsynth::snow::Look, Vec3) {
+    let l = matsynth::snow::look(a);
+    let laid = matsynth::snow::look(&matsynth::snow::At { px: (t.at[1] - t.at[0]).length().max(a.px), ..*a });
+    let n = Vec3::from(a.n) + Vec3::from(l.normal) - Vec3::from(laid.normal);
+    (l, n.normalize_or(a.n.into()))
 }
 
 struct Dice(u32);
@@ -613,6 +639,79 @@ impl Scene {
                         - if speck < 0.22 { 0.30 } else { 0.0 };
                     rough = 0.7;
                 }
+                Stuff::Snow { groomed } => {
+                    // As fine as the lens sees it; light that comes round needs no detail.
+                    let px = if bounce == 0 { (h.t * self.dot).max(3e-4) } else { 0.06 };
+                    let a = snow(p, n, c, groomed, px);
+                    let l = if bounce == 0 {
+                        let (l, fine) = relief(&a, &t);
+                        n = fine;
+                        l
+                    } else {
+                        matsynth::snow::look(&a)
+                    };
+                    (c, rough, coat) = (l.albedo.into(), l.rough, 0.45);
+                    if bounce == 0 && a.thick > 0.05 {
+                        if let Some((to, light, _)) = self.sun {
+                            let half = (to - d).normalize();
+                            let spark = matsynth::snow::glint(p.into(), half.into(), px, l.glint);
+                            if spark > 0.0 && face.dot(to) > 0.0 {
+                                sum += left * light * (0.5 * spark / PI).min(6.0) * self.open(p + face * 2e-4, to, 1e6);
+                            }
+                        }
+                        // The light that comes back has gone in somewhere beside: from grain to grain,
+                        // until it finds a way out. That softens the snow and makes its holes blue.
+                        let see = 0.04 * coat + (1.0 - 0.04 * coat) * (1.0 + n.dot(d)).clamp(0.0, 1.0).powi(5) * 0.3;
+                        if dice.roll() > see {
+                            let (_, _, turns) = matsynth::snow::optics(a.rho, a.grain);
+                            let eats = Vec3::from(matsynth::snow::SWALLOWS) * (1.6 * a.rho / matsynth::snow::ICE);
+                            let any = |dice: &mut Dice| {
+                                let (z, w) = (2.0 * dice.roll() - 1.0, dice.roll() * TAU);
+                                let r = (1.0 - z * z).max(0.0).sqrt();
+                                Vec3::new(r * w.cos(), z, r * w.sin())
+                            };
+                            let mut q = p - face * 2e-4;
+                            let mut to = (any(dice) - n).normalize_or(-n);
+                            if to.dot(face) > -0.02 {
+                                to = -face;
+                            }
+                            let (mut way, mut out) = (0.0, None);
+                            for _ in 0..90 {
+                                let step = -(1.0 - dice.roll()).max(1e-9).ln() / turns;
+                                if let Some(h) = self.hit(q, to, step) {
+                                    way += h.t;
+                                    let t = self.tri(&h);
+                                    if matches!(t.stuff, Stuff::Snow { .. }) {
+                                        out = Some((q + to * h.t, h, t));
+                                    }
+                                    break;
+                                }
+                                way += step;
+                                q += to * step;
+                                to = any(dice);
+                            }
+                            left *= (-eats * way).exp();
+                            // Whoever is lost that deep comes out about where it went in.
+                            let (at, up, plain) = out.map_or((p, n, face), |(at, h, t)| {
+                                let w = [1.0 - h.u - h.v, h.u, h.v];
+                                let mix = |x: &[Vec3; 3]| x[0] * w[0] + x[1] * w[1] + x[2] * w[2];
+                                let face = (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).normalize();
+                                let n = mix(&t.n).normalize_or(face);
+                                let (_, fine) = relief(&snow(at, n, mix(&t.c), groomed, px), &t);
+                                (at, fine, if face.dot(n) < 0.0 { -face } else { face })
+                            });
+                            let white = |to: Vec3| Vec3::splat(up.dot(to).max(0.0) / PI);
+                            sum += (left * self.direct(at, up, dice, &white)).min(Vec3::splat(40.0));
+                            let (tx, ty) = frame(up);
+                            let (r1, r2) = (dice.roll(), dice.roll() * TAU);
+                            let r = r1.sqrt();
+                            d = (tx * (r * r2.cos()) + ty * (r * r2.sin()) + up * (1.0 - r1).sqrt()).normalize();
+                            (sharp, round) = (false, true);
+                            o = at + plain * 2e-4;
+                            continue;
+                        }
+                    }
+                }
             }
             if n.dot(d) > -0.01 {
                 n = (n - d * (n.dot(d) + 0.02)).normalize();
@@ -701,8 +800,13 @@ impl Scene {
                 if let Some(h) = self.hit(cam.eye, d, 1e6) {
                     let t = self.tri(&h);
                     let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
-                    let way = m(&t.n).normalize_or(Vec3::Y);
-                    c += m(&t.c).clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 0.25;
+                    let mut way = m(&t.n).normalize_or(Vec3::Y);
+                    let mut dye = m(&t.c);
+                    if let Stuff::Snow { groomed } = t.stuff {
+                        let (l, fine) = relief(&snow(cam.eye + d * h.t, way, dye, groomed, (h.t * self.dot).max(3e-4)), &t);
+                        (dye, way) = (l.albedo.into(), fine);
+                    }
+                    c += dye.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 0.25;
                     n += if way.dot(d) > 0.0 { -way } else { way } * 0.25;
                 }
             }
