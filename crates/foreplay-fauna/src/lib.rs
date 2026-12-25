@@ -35,6 +35,7 @@ pub mod bony;
 pub mod butterfly;
 mod camel;
 mod cat_coat;
+mod cat_skull;
 mod cats;
 mod coat;
 pub mod condor;

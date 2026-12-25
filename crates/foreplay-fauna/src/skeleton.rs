@@ -6,6 +6,7 @@ use crate::coat::noise;
 use crate::flesh::{Body, Net, Vertex, field, slope};
 use crate::muscle::surface;
 use crate::plan::{Bone, Flesh, Plan, bone};
+use crate::wild_coat::Wild;
 use bevy_math::{IVec3, Vec3, vec3};
 use std::collections::HashMap;
 
@@ -322,6 +323,10 @@ impl Bones<'_> {
 
     fn skull(&mut self) {
         use bone::HEAD;
+        if let Some(Wild::Cat(who)) = self.plan.skin.wild {
+            self.all.extend(self.plan.cat_skull(who));
+            return;
+        }
         let Bone { head, tail, .. } = self.plan.bones[HEAD];
         let along = (tail - head).normalize();
         let long = head.distance(tail);

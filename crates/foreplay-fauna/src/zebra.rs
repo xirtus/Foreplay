@@ -89,7 +89,7 @@ impl Plan {
                 bone: on,
                 root: root + vec3(0.030 * across, 0.0, 0.0) - up * 0.018,
                 way: up + vec3(0.30 * across, 0.0, 0.0) + along * (0.25 * (own(26_100 + i) - 0.4)),
-                long: (0.105 + 0.030 * own(37_100 + i)) * (1.0 - 0.65 * smooth(3.2, 4.0, u)) * (0.8 + 0.2 * smooth(0.0, 0.6, u)) + 0.018,
+                long: (0.138 + 0.034 * own(37_100 + i)) * (1.0 - 0.65 * smooth(3.2, 4.0, u)) * (0.8 + 0.2 * smooth(0.0, 0.6, u)) + 0.018,
                 wide: 0.006,
             });
         }
@@ -134,8 +134,9 @@ impl Skin {
             let (t, u, x) = (from.dot(along), from.dot(brow), from.x.abs());
             // Narrow lines down the forehead run together over the nose; the
             // cheek has broad arcs round the corner of the mouth.
-            let half = 0.090 - 0.120 * (t - 0.10).max(0.0);
-            let lines = band(x / half.max(0.03) * 3.4 + 0.18 * w + 0.5, 0.50);
+            // They bow out round the forehead and close again at its top.
+            let half = 0.030 + 0.052 * (-((t - 0.170) / 0.135).powi(2)).exp();
+            let lines = band(x / half * 3.4 + 0.18 * w + 0.5, 0.50);
             let r = ((t - 0.500).powi(2) + 1.35 * (u + 0.030).powi(2)).sqrt();
             let arcs = band((r + 0.010 * w + 0.004 * fine) / 0.040, 0.52);
             let top = smooth(0.008, 0.024, u + 0.003 * w);
@@ -204,7 +205,7 @@ impl Skin {
     pub(crate) fn zebra_ear(&self, across: f32, up: f32, inside: bool) -> Spot {
         let edge = smooth(0.78, 0.96, across.abs());
         let c = if inside {
-            vec3(0.300, 0.265, 0.225).lerp(BLACK * 3.0, edge.max(smooth(0.90, 1.0, up)) * 0.8)
+            vec3(0.440, 0.390, 0.330).lerp(BLACK * 3.0, edge.max(smooth(0.90, 1.0, up)) * 0.7)
         } else {
             let dark = smooth(0.74, 0.80, up).max(smooth(0.16, 0.22, up) * smooth(0.42, 0.36, up));
             WHITE.lerp(BLACK * 1.3, dark)

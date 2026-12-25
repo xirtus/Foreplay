@@ -65,7 +65,7 @@ fn spots(q: Vec3, size: f32, seed: u64) -> f32 {
 }
 
 impl Cat {
-    fn face(self) -> &'static Face {
+    pub(crate) fn face(self) -> &'static Face {
         match self {
             Self::Puma => &crate::cats::PUMA,
             Self::Lion => &crate::cats::LION,
