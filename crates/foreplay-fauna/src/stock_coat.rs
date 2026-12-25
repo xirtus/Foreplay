@@ -698,7 +698,9 @@ impl Skin {
             blend(&mut c, dark, 0.80 * smooth(-110.0, -50.0, m.z + 12.0 * p.w));
             let eye = m.distance(vec3(56.0, 106.0, -190.0));
             blend(&mut c, dark, 0.75 * smooth(48.0, 26.0, eye + 6.0 * p.w));
-            hair = 0.009 + 0.030 * smooth(-130.0, -290.0, m.z) + 0.016 * cheek;
+            hair = 0.009 + 0.017 * smooth(-215.0, -310.0, m.z) + 0.016 * cheek;
+            // Nothing hangs over the eye.
+            hair *= 0.22 + 0.78 * smooth(26.0, 70.0, eye);
             let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 37.0) - 8.0);
             if disc > 0.0 {
                 let pore = cells(vec3(m.x, m.y, 0.0) / 3.4, self.seed);

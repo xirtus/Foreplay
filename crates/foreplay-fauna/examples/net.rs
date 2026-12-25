@@ -24,8 +24,16 @@ fn main() -> std::io::Result<()> {
     let mut out = std::io::BufWriter::new(std::fs::File::create(&all[1])?);
     out.write_all(&(body.vertices.len() as u32).to_le_bytes())?;
     for v in &body.vertices {
-        let row = [v.pos / k, v.normal, v.grain].map(|p| p.to_array()).concat();
-        let more = [v.hair / k, f32::from(v.bones[0]), v.colour.x, v.colour.y, v.colour.z];
+        let row = [v.pos / k, v.normal, v.grain]
+            .map(|p| p.to_array())
+            .concat();
+        let more = [
+            v.hair / k,
+            f32::from(v.bones[0]),
+            v.colour.x,
+            v.colour.y,
+            v.colour.z,
+        ];
         for x in row.into_iter().chain(more) {
             out.write_all(&x.to_le_bytes())?;
         }
