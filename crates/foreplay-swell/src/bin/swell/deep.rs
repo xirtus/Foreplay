@@ -127,6 +127,15 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
     Some((at + side * far * 0.85 + way * far * 0.45 + Vec3::Y * far * 0.12, at, 50.0))
 }
 
+/// From the side of a dolphin that begins to leap: over the water, or under it.
+fn leap_eye(d: &Dive, under: bool) -> Option<Eye> {
+    let a = d.life.all.iter().filter(|a| a.leaps()).min_by(|a, b| a.at().distance(d.diver.at).total_cmp(&b.at().distance(d.diver.at)))?;
+    let way = a.mover.way().0.with_y(0.0).normalize_or(Vec3::X);
+    let mid = (a.at() + way * 8.0).with_y(d.site.sea(a.at().x, a.at().z, d.time));
+    let at = mid + Vec3::Y.cross(way) * 7.0 + Vec3::Y * if under { -2.2 } else { 1.0 };
+    Some(Eye { at, to: mid + Vec3::Y * if under { -1.0 } else { 0.5 }, up: Vec3::Y, fov: 50.0, wet: 0.0, under })
+}
+
 pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
     std::fs::create_dir_all(dir)?;
     let (device, queue) = shots::device()?;
@@ -147,6 +156,9 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
     let steps = (time * 120.0) as usize;
     let mut game = Eye { at: Vec3::ZERO, to: Vec3::Z, up: Vec3::Y, fov: 60.0, wet: 0.0, under: true };
     let t0 = Instant::now();
+    // `--view leap` or `leap-under` waits for the first leap near the diver and shows it as a strip
+    let leap = ask.view.filter(|v| v.starts_with("leap"));
+    let mut seen: Option<(Eye, usize)> = None;
     for k in 0..steps {
         let left = (steps - k) as f32 * STEP;
         // it stays there until a spear has gone in; some glance off
@@ -172,7 +184,19 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
                 println!("{:.2} {c:?}", d.time);
             }
         }
-        if left < strip && k % 15 == 0 {
+        if let Some(name) = leap {
+            if seen.is_none() {
+                seen = leap_eye(&d, name.ends_with("under")).filter(|e| e.at.distance(d.diver.at) < 30.0).map(|e| (e, k));
+            }
+            if let Some((eye, from)) = seen {
+                if (k - from) % 24 == 0 {
+                    save(&mut look, &mut d, eye, (w, h), false, &format!("{dir}/{name}-{:03}.png", (k - from) * 100 / 120))?;
+                }
+                if k - from > 288 {
+                    return Ok(());
+                }
+            }
+        } else if left < strip && k % 15 == 0 {
             for name in ask.view.unwrap_or("game").split(',') {
                 let eye = eye_of(&d, name, game).ok_or_else(|| format!("no view is called {name}"))?;
                 save(&mut look, &mut d, eye, (w, h), ask.hud && name == "game", &format!("{dir}/{name}-{:06.2}.png", time - left))?;

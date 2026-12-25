@@ -34,7 +34,7 @@ pub struct SkinPlace {
 #[must_use]
 pub fn skin_near(person: &Person, looks: &FaceParams, mesh: &PersonMesh) -> Option<(Vec<[f32; 3]>, Vec<SkinPlace>)> {
     let f = &face_rig().ok()?.regions;
-    let tone = SkinLook { age_years: looks.age_years, sex_spectrum: looks.sex_spectrum, melanin: looks.melanin, seed: looks.seed, lip_colour: looks.lip_colour, bare: looks.bare, eye_shade: looks.eye_shade, uneven: looks.uneven, ..SkinLook::default() };
+    let tone = SkinLook { age_years: looks.age_years, sex_spectrum: looks.sex_spectrum, melanin: looks.melanin, seed: looks.seed, lip_colour: looks.lip_colour, bare: looks.bare, eye_shade: looks.eye_shade, uneven: looks.uneven, makeup: looks.makeup.for_face(looks), ..SkinLook::default() };
     let base = &Basis::builtin().base;
     let plain = person.skin_albedo();
     let scalp = people_scalp_styled(person, looks);

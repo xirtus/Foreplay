@@ -328,6 +328,9 @@ impl Swimmer {
             }
             let climbs = (self.tilt - was) / dt.max(1e-4);
             beat.bend(way, long, dt, self.speed, self.bend, climbs);
+            if self.aloft {
+                beat.flies(long, dt, self.speed, self.tilt);
+            }
         } else {
             self.speed += (want - self.speed) * soft(if want > self.speed { 2.4 } else { 0.9 });
         }

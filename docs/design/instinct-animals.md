@@ -93,6 +93,11 @@ Eris picks what a dolphin would like (`foreplay_eris::play`), the swimmer does i
 | `hang = Some(up)` | brakes and hangs in the water with its nose so far up |
 | `playing()` | what runs now; `play` says no while one runs |
 
+In a leap the game moves it and sets `aloft`, `tilt` along the path and the real
+`speed`. The body lies along that path by itself (`Beat::flies`): straight as it
+leaves, round over the top, in snout first with the flukes following, as wild
+dolphins did on film.
+
 ## Nothing shakes
 
 `nobody_shakes` in `foreplay-swell` steps the whole reef and fails when an

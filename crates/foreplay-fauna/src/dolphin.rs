@@ -1478,6 +1478,40 @@ mod tests {
         );
     }
 
+    /// Over the top of a leap its back is round and its tail beats no more.
+    #[test]
+    fn it_lies_along_its_leap() {
+        let mut fish = BOTTLENOSE.swimmer(Vec3::ZERO, 0.0, 0.3);
+        let dt = 1.0 / 120.0;
+        for _ in 0..240 {
+            fish.step(dt, vec3(0.0, 0.0, 900.0), true);
+        }
+        let (mut at, mut way) = (fish.at, vec3(0.0, 3.6, 5.6));
+        let bent = |f: &Swimmer| {
+            let j = f.pose().joints;
+            let along = |k: usize| (j[k].0 * Vec3::Z).normalize();
+            let (head, tail) = (along(0), along(JOINTS.len() - 2));
+            tail.y.asin() - head.y.asin()
+        };
+        let (mut top, mut was) = (0.0f32, bent(&fish));
+        while at.y >= 0.0 {
+            fish.aloft = true;
+            fish.step(dt, at + way, true);
+            way.y -= 9.81 * dt;
+            at += way * dt;
+            (fish.at, fish.speed) = (at, way.length());
+            fish.tilt = way.y.atan2(way.z);
+            let now = bent(&fish);
+            assert!((now - was).abs() < 0.12, "it snaps by {}", now - was);
+            was = now;
+            if way.y.abs() < 0.1 {
+                top = now;
+            }
+        }
+        assert!((0.3..1.2).contains(&top), "bent {top} over the top");
+        assert!(was > 0.2, "its flukes follow it in: {was}");
+    }
+
     #[test]
     fn an_orca_is_white_where_it_should_be() {
         let colour =
