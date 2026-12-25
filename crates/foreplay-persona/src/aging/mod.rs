@@ -182,7 +182,7 @@ fn weight_at(years: f32, gains: f32, loses: f32) -> f32 {
         let t = ((years - a) / (b - a)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    let young = 0.45 * (1.0 - ease(17.0, 28.0));
+    let young = 0.45 * (1.0 - ease(17.0, 24.0));
     // One in seven or so stays as slim as they were.
     let middle = (1.3 * gains - 0.12).max(0.0) * ease(29.0, 56.0);
     let late = (0.25 + 0.75 * loses) * ease(66.0, 92.0);
@@ -227,7 +227,7 @@ impl FaceAge {
     #[must_use]
     pub fn hair_loss(&self) -> crate::scalp_hair::HairLoss {
         let old = ramp(45.0, 90.0, self.years).min(1.0);
-        crate::scalp_hair::HairLoss { line: self.hairloss.max(0.0), thin: 0.28 * old, fine: old }
+        crate::scalp_hair::HairLoss { line: self.hairloss.max(0.0), thin: 0.55 * old, fine: old }
     }
 
     /// Body weight at this age, from the weight the person was made with.

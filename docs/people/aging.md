@@ -27,18 +27,39 @@ The regular Genny set ages by `age_years` by itself. The caveman pack keeps its 
 
 ## Controls
 
-`AGE_CONTROLS` lists all 19 with their range and what both ends look like. What nobody set follows the age.
+`AGE_CONTROLS` lists all 23 with their range and what both ends look like. What nobody set follows the age.
 
 | Group | Controls |
 |---|---|
 | Age | `age` |
 | Skin | `lines`, `crepe`, `sun`, `spots`, `veins` |
-| Shape | `sag`, `hollow`, `bone`, `growth` (ears and nose), `lips`, `neck` |
-| Hair | `grey` |
+| Shape | `weight`, `sag`, `hollow`, `bone`, `growth` (ears and nose), `lips`, `neck` |
+| Eyes and teeth | `eyes`, `teeth` |
+| Hair | `grey`, `hairloss` |
 | Habits | `smiles`, `frowns`, `raises`, `squints`, `purses`, `pouts` |
 
-`AGE_PRESETS`: natural, sheltered, outdoor worker, long-time smoker, a life of laughter, a life of worry, lost a lot of
-weight, full face. A preset multiplies what is natural for that person, so it works at any age.
+`AGE_PRESETS`: natural, gets round, gets thin and lined, keeps their looks, goes bald, sheltered, outdoor worker,
+long-time smoker, a life of laughter, a life of worry, lost a lot of weight, full face. A preset multiplies what is
+natural for that person, so it works at any age. They mix like characters do:
+
+```rust
+let age = AgeControls::mix(&[("gets round", 0.6), ("outdoor worker", 0.4)], &natural);
+```
+
+## One person, a whole life
+
+Ageing is not one blend from young to old. Every part has its own path:
+
+- **Weight** goes both ways: baby fat until the early twenties, more weight from about 30 to 60, less after 70. How much
+  is the person's own.
+- **Nose and ears** only grow, **lips** only thin, and **skin** loosens slowly until 50 and faster after.
+- **Past 62** more happens: lids hang over the eyes, the mouth sinks in, the chin comes up, folds get heavy.
+- **Hair** goes grey, finer and thinner. A man's temples may go back; a bare crown only comes with `goes bald` or
+  `hairloss` above 0.7.
+- **Eyes**: smaller pupils, yellower whites, for many a pale ring round the iris. **Teeth**: darker and worn.
+
+`aging::person_at(cast_member, years)` makes the whole game person at that age, face and body: weight, belly, seat, arms
+and legs. `Life::stoop` gives their poses the rounder back.
 
 ## How wrinkles grow
 
@@ -71,6 +92,30 @@ women and men ([doi](https://doi.org/10.1111/dsu.12377)), and smoking, sun and t
 ([doi](https://doi.org/10.1016/j.jid.2017.04.002)). The spread over the face and the growth between the measured ages
 are set by eye.
 
+For great old age, twelve published pairs of portraits of the same person at about 20 and past 100 were measured, with
+the distance between the eyes as the ruler. Only the average change was used; no photograph or face is in the engine.
+
+| Change, mm | Twelve people, 22 to 101 | Viggo, 28 to 94 |
+|---|---|---|
+| Chin below the eyes | -3.9 | -3.3 |
+| Nose width | +2.2 | +1.3 |
+| Nose tip, lower | +3.6 | +1.5 |
+| Upper lip | -1.3 | -2.4 |
+| Lower lip | -2.6 | -4.8 |
+| Eye opening, height | -1.1 | -1.6 |
+| Face width | -4.9 | -1.3 |
+
+From PubMed: weight over ten years ([doi](https://doi.org/10.1186/s12937-015-0078-0),
+[doi](https://doi.org/10.1017/S000711452100012X)), hair loss
+([doi](https://doi.org/10.1046/j.1365-2133.2001.04289.x)), the ring round the iris
+([doi](https://doi.org/10.3109/09286586.2014.949782)), tooth colour ([doi](https://doi.org/10.1111/idj.12176)), and the
+pupil (Winn 1994, PMID 8125724).
+
+## In a game
+
+`CreaseTable` holds one person's wrinkles as a small texture, and `shaders/creases.wgsl` folds them by the muscles that
+pull at that moment. The showcase draws its people with it.
+
 ## The body
 
 `PersonRecipe::set_life` changes the body's shape. [Jiggle](jiggle.md) follows it: `JiggleControls::slack` is 0 at 30
@@ -79,6 +124,7 @@ belly goes 37 mm after a sudden stop instead of 26, and needs 6 frames more to s
 
 ## Not yet
 
-- Wrinkles show in `portrait` and `film` pictures. The game's own skin shader still draws its older lines.
-- Eyes and teeth do not age, and hair does not thin out.
+- Height loss: about 5 cm in men and 8 cm in women by 80 ([doi](https://doi.org/10.1093/oxfordjournals.aje.a010106)).
+  Only the part that comes from the rounder back is there.
+- Someone with a build of their own (the characters set) keeps their weight at every age unless `weight` is set.
 - Wrinkles come from the average face's muscles; only their number, place along the line and depth are the person's own.

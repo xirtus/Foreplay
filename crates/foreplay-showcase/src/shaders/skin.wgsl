@@ -277,13 +277,14 @@ fn skin_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, a: SkinAt) -> vec4f {
         let k = max(1.0, 0.00012 / px);
         let hx = mix(h0, skin_relief(a, vec2f(k, 0.0), deep, px), 1.0 / k);
         let hy = mix(h0, skin_relief(a, vec2f(0.0, k), deep, px), 1.0 / k);
-        // Wrinkles know their own slope: millimetres to a centimetre, at rest.
+        // Wrinkles know their own slope: millimetres to a centimetre, at rest. The bend
+        // below makes every relief 2.5 times as strong, this one is meant 1.3 times.
         skin_who = u32(i.local.x + 0.5);
         var line = vec4f(0.0);
         if (skin_who > 0u && px < 0.004) {
             line = crease_relief(a.rest * 100.0, normalize(cross(a.rx, a.ry)), px * 100.0);
         }
-        let slope = 0.1 * vec2f(dot(line.xyz, a.rx), dot(line.xyz, a.ry));
+        let slope = 0.052 * vec2f(dot(line.xyz, a.rx), dot(line.xyz, a.ry));
         let nd = skin_bend(n, gx, gy, vec2f(hx.x, hy.x) - h0.x + slope, 2.5);
         film = smoothstep(1.0, 26.0, water);
         inside = h0.z;

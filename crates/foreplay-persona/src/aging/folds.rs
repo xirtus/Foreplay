@@ -141,25 +141,27 @@ fn move_at(q: Vec3, a: &FaceAge, own: &[f32; 10]) -> (f32, Vec3) {
     // The nose itself holds still.
     let nose = 1.0 - smooth((1.95 - q.x) / 0.35) * smooth((q.y - 158.2) / 0.5);
     let k = sag * own[0] * along(t, 0.16, 0.3) * front * nose;
-    let heavy = 1.0 + 0.7 * late + 0.35 * a.weight.max(0.0);
-    out += k * heavy * (0.26 * bell(d - 0.78, 0.68) - 0.055 * bell(d + 0.02, 0.34) - 0.035 * (-d.abs() / 0.10).exp());
+    let heavy = 1.0 + 0.4 * late + 0.35 * a.weight.max(0.0);
+    // Fuller and rounder the more there is of it: loose skin rolls, it does not
+    // stand at the edge of a ditch.
+    out += k * heavy * (0.255 * bell(d - 1.02, 0.92) - 0.05 * bell(d + 0.05, 0.5) - 0.016 * bell(d, 0.16));
     free += Vec3::new(-0.10, -0.13, 0.02) * k * bell(d - 0.55, 0.6);
 
     // From the mouth corner down.
     let (d, t) = beside(MOUTH_FOLD, q.x, q.y);
     let k = sag * own[1] * along(t, 0.2, 0.35) * front;
-    out += k * heavy * (0.15 * bell(d - 0.75, 0.6) - 0.05 * bell(d, 0.36) - 0.028 * (-d.abs() / 0.10).exp());
+    out += k * heavy * (0.13 * bell(d - 0.95, 0.8) - 0.045 * bell(d, 0.48) - 0.014 * bell(d, 0.16));
 
     // Jowl, and the notch in front of it where the jaw holds the skin.
     // It stops where the ligament behind it holds.
     let k = 1.35 * (1.0 - (-sag / 1.35).exp()) * own[2] * 1.25;
-    let jowl = blob(q, [4.6, 152.0, 8.8], [1.8, 1.7, 2.8]);
-    out += (0.32 + 0.16 * a.weight.max(0.0)) * k * jowl - 0.07 * k * blob(q, [2.95, 151.6, 10.8], [1.1, 1.3, 1.8]);
-    free += Vec3::new(0.02, -0.34, 0.0) * k * jowl;
+    let jowl = blob(q, [4.5, 152.5, 8.8], [2.1, 2.3, 3.3]);
+    out += (0.27 + 0.16 * a.weight.max(0.0)) * k * jowl - 0.07 * k * blob(q, [2.95, 151.6, 10.8], [1.1, 1.3, 1.8]);
+    free += Vec3::new(0.0, -0.20, 0.0) * k * jowl;
 
     // Skin does not end at the jaw: what comes down fills the corner below it, so
     // the edge between face and neck goes soft.
-    out += 0.42 * k * blob(q, [4.3, 150.3, 6.6], [2.2, 1.5, 3.2]);
+    out += 0.46 * k * blob(q, [4.4, 150.0, 6.2], [2.6, 2.0, 3.8]);
 
     // Under the chin it hangs forward, and the angle to the neck opens.
     let k = a.neck.max(0.0) * own[9];

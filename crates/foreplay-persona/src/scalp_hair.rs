@@ -111,8 +111,11 @@ impl HairLoss {
     /// The share of hairs gone at a mean-mesh point (cm).
     #[must_use]
     pub fn at(&self, p: Vec3) -> f32 {
+        // Round the parting there is little to spare: thin hair is thinner in its
+        // lengths, and the scalp stays covered.
+        let thin = self.thin.clamp(0.0, 1.0) * (1.0 - 0.8 * smooth01((p.y - 168.0) / 4.0));
         if self.line <= 0.0 {
-            return self.thin.clamp(0.0, 1.0);
+            return thin;
         }
         let (above, front) = above_hairline(p);
         let ax = p.x.abs();
@@ -128,7 +131,7 @@ impl HairLoss {
         let d = (p - Vec3::new(0.0, 174.5, -4.5)).length() + ragged;
         let crown = smooth01((1.5 + 7.0 * crown - d) / 3.0) * smooth01(crown / 0.35);
         let top = smooth01((self.line - 1.2) / 0.6) * smooth01((p.y + ragged - 168.0) / 3.0);
-        (1.0 - (1.0 - gone) * (1.0 - 0.9 * crown) * (1.0 - 0.97 * top) * (1.0 - self.thin)).clamp(0.0, 1.0)
+        (1.0 - (1.0 - gone) * (1.0 - 0.9 * crown) * (1.0 - 0.97 * top) * (1.0 - thin)).clamp(0.0, 1.0)
     }
 }
 
@@ -579,8 +582,8 @@ impl ScalpHair {
             out.push(GrownStrand {
                 strand: HairStrand {
                     points: pts,
-                    root_width: style.width * (1.0 - 0.35 * params.loss.fine),
-                    tip_width: style.width * 0.3 * (1.0 - 0.35 * params.loss.fine),
+                    root_width: style.width * (1.0 - 0.45 * params.loss.fine),
+                    tip_width: style.width * 0.3 * (1.0 - 0.45 * params.loss.fine),
                 },
                 colour,
                 dark_roots: params.dark_roots * (0.7 + 0.3 * rnd(21)),

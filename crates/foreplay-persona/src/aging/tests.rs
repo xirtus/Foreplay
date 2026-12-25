@@ -65,6 +65,55 @@ fn a_young_face_keeps_its_shape() {
 }
 
 #[test]
+fn weight_comes_and_goes() {
+    let at = |y: f32| average(y, 0.5).weight;
+    // Round cheeks at 18, slim at 28, heaviest around 60, thin at last.
+    assert!(at(18.0) > 0.3 && at(28.0).abs() < 0.02);
+    let years = [42.0, 58.0, 80.0, 92.0].map(at);
+    assert!(years[1] > 0.4 && years[1] > years[0] && years[2] < years[1] - 0.2 && years[3] < 0.05, "{years:?}");
+    let wide = |a: &FaceAge| {
+        let (_, _, now) = moved(a);
+        // The widest place between the mouth and the chin.
+        now.iter().filter(|p| (1.52..1.56).contains(&p.y) && p.z > 0.0).fold(0.0_f32, |w, p| w.max(p.x))
+    };
+    let slim = average(28.0, 0.5);
+    assert!(wide(&FaceAge { weight: 1.0, ..slim }) > wide(&slim) + 0.003);
+}
+
+#[test]
+fn the_body_ages_with_the_face() {
+    let who = crate::face_cast::cast_member("Viggo").unwrap();
+    let [young, middle, old] = [28.0, 58.0, 85.0].map(|y| body_at(who, y));
+    let kg = |r: &foreplay_people::PersonRecipe| r.mass_kg.unwrap();
+    assert!(kg(&middle) > kg(&young) + 4.0 && kg(&old) < kg(&middle), "{} {} {}", kg(&young), kg(&middle), kg(&old));
+    assert!(old.muscle < young.muscle && old.body_fat > young.body_fat);
+}
+
+#[test]
+fn nobody_goes_bald_by_accident() {
+    for seed in 0..300 {
+        for years in [25.0, 40.0, 60.0, 80.0, 95.0] {
+            for sex in [0.0, 1.0] {
+                let loss = FaceAge::natural(years, sex, 0.3, seed).hair_loss();
+                // The crown and the parting on top.
+                for p in [Vec3::new(0.0, 174.5, -4.5), Vec3::new(2.0, 175.5, 0.0)] {
+                    assert!(loss.bare(p) < 0.05, "{years} {sex} {seed} {}", loss.bare(p));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ways_of_ageing_mix() {
+    let natural = FaceAge::natural(60.0, 0.0, 0.3, 4);
+    let round = AgeControls::mix(&[("gets round", 1.0)], &natural).unwrap();
+    let half = AgeControls::mix(&[("gets round", 0.5), ("outdoor worker", 0.5)], &natural).unwrap();
+    let weight = |c: &AgeControls| c.get("weight").unwrap_or(natural.weight);
+    assert!(weight(&round) > weight(&half) && weight(&half) > natural.weight);
+}
+
+#[test]
 fn an_old_face_measures_as_people_do() {
     let (old, young) = (average(69.0, 0.0), average(30.0, 0.0));
     let size = |a: &FaceAge| {
