@@ -125,6 +125,7 @@ pub static DUNGENESS: Plan = Plan {
     hairy: 0.35,
     paint: dungeness,
     sideways: true,
+    house: None,
 };
 
 fn dungeness(s: &Place) -> Look {
@@ -388,6 +389,7 @@ pub static SALLY: Plan = Plan {
     hairy: 0.45,
     paint: sally,
     sideways: true,
+    house: None,
 };
 
 fn sally(s: &Place) -> Look {

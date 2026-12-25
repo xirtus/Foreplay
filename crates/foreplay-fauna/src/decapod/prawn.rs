@@ -109,6 +109,7 @@ pub static SPOT: Plan = Plan {
     hairy: 0.5,
     paint: spot,
     sideways: false,
+    house: None,
 };
 
 fn spot(s: &Place) -> Look {
