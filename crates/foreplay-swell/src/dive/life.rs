@@ -900,8 +900,7 @@ impl Life {
             // eased, not knocked: it feels a wall before it is there
             let mut shove = Vec3::ZERO;
             if !matches!(a.who, Who::Whale | Who::Calf) {
-                let (room, out) = site.room(q);
-                shove = out * (3.0 * (body + 0.12 - room)).clamp(0.0, 2.5);
+                shove = (site.press(q, body + 0.12) * 3.0).clamp_length_max(2.5);
             }
             if a.who == Who::Dolphin {
                 // an arm's length from the diver
@@ -937,7 +936,8 @@ impl Life {
             Who::Salmon => (1.1, 0.0),
             Who::Leopard => (0.45, 0.0),
             Who::Turtle => (0.6, 0.0),
-            Who::Dolphin => (3.2, 0.0),
+            // as fast as they swim at their ease, or they would sprint after it all day
+            Who::Dolphin => (1.7, 0.0),
             Who::Whale => (1.9, 0.0),
             _ => return,
         };
@@ -1301,8 +1301,8 @@ mod tests {
             }
             let mut worst: Vec<_> = shakes.iter().zip(&l.all).filter(|(s, _)| s.0 > 0).map(|(s, a)| (s.0, s.1, a.who)).collect();
             worst.sort_by(|a, b| b.0.cmp(&a.0));
-            // one picture in a hundred, for one that squeezes between two rocks
-            assert!(worst.iter().all(|w| w.0 <= 9), "{name}: {:?}", worst[0]);
+            // a stroke or a turn may look like it once in a while; more is a shake
+            assert!(worst.iter().all(|w| w.0 <= 4), "{name}: {:?}", worst[0]);
         }
     }
 

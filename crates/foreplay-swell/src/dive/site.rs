@@ -171,6 +171,30 @@ impl Site {
     #[must_use]
     pub fn stone(&self, p: Vec3) -> (f32, Vec3) {
         let mut best = (1.0f32, Vec3::Y);
+        self.stones_by(p, 1.0, |d, out| {
+            best = (d, out);
+            d
+        });
+        best
+    }
+
+    /// The push off everything hard that is nearer than `body`, all of it together: between two rocks the two
+    /// pushes meet and hold, where the nearest alone would knock from one to the other.
+    #[must_use]
+    pub fn press(&self, p: Vec3, body: f32) -> Vec3 {
+        let n = self.normal(p.x, p.z);
+        let ground = (p.y - self.floor(p.x, p.z)) * n.y - self.lump(p.x, p.z);
+        let mut push = n * (body - ground).max(0.0);
+        self.stones_by(p, body, |d, out| {
+            push += out * (body - d);
+            body
+        });
+        push
+    }
+
+    /// Tells `see` of the rocks and timbers nearer to `p` than `far`: how near, and the way out. It answers how near
+    /// the next must be.
+    fn stones_by(&self, p: Vec3, mut far: f32, mut see: impl FnMut(f32, Vec3) -> f32) {
         let key = ((p.x / TILE).floor() as i32, (p.z / TILE).floor() as i32);
         for k in self.near.get(&key).into_iter().flatten() {
             let s = &self.stones[*k as usize];
@@ -180,10 +204,10 @@ impl Site {
             }
             let q = s.turn.inverse() * (p - s.at) / s.size;
             let d = shape.far(q) * s.size;
-            if d < best.0 {
+            if d < far {
                 let e = 0.12;
                 let g = |v: Vec3| shape.far(q + v * e) - shape.far(q - v * e);
-                best = (d, s.turn * Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(Vec3::Y));
+                far = see(d, s.turn * Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(Vec3::Y));
             }
         }
         if p.distance_squared(self.hull.0) < self.hull.1.powi(2) {
@@ -192,12 +216,11 @@ impl Site {
                 let t = ((p - b.a).dot(along) / along.length_squared().max(1e-6)).clamp(0.0, 1.0);
                 let off = p - b.a - along * t;
                 let d = off.length() - b.r;
-                if d < best.0 {
-                    best = (d, off.normalize_or(Vec3::Y));
+                if d < far {
+                    far = see(d, off.normalize_or(Vec3::Y));
                 }
             }
         }
-        best
     }
 
     /// Water between `p` and anything hard, up to a metre or so, and the way out of the nearest.
