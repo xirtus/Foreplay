@@ -39,6 +39,7 @@ mod otter;
 mod otter_inside;
 mod owl;
 mod owl_inside;
+mod primate;
 mod salmon;
 mod salmon_inside;
 mod seabird;
@@ -377,6 +378,9 @@ fn main() {
     }
     if let Some(plan) = bony::called(&what) {
         return bony::picture(&out, &what, plan, (w, h), rays);
+    }
+    if primate::called(&what) {
+        return primate::picture(&out, &what, (w, h), rays);
     }
     if what.starts_with("camel") {
         return desert(&out, &what, (w, h), rays);

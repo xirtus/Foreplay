@@ -94,6 +94,7 @@ pub mod turtle;
 pub mod webfoot;
 pub mod whale;
 mod wild_coat;
+pub mod primate;
 pub mod wing;
 mod wolf;
 

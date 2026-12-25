@@ -108,6 +108,8 @@ pub enum AnimalEye {
     Tern,
     /// Dark brown, a wide round pupil.
     Frigatebird,
+    /// Amber brown in a dark ball: gorillas.
+    Gorilla,
 }
 
 impl AnimalEye {
@@ -158,6 +160,7 @@ impl AnimalEye {
             Self::Cormorant => 7.6,
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
+            Self::Gorilla => 12.5,
         }
     }
 
@@ -267,6 +270,13 @@ impl AnimalEye {
             Self::Cormorant => Look { white: DARK, ..look(0.697, 0.21, round, [0.009, 0.150, 0.098], [0.013, 0.200, 0.132], RUFF) },
             Self::Tern => Look { white: DARK, ..look(0.741, 0.60, round, [0.020, 0.012, 0.009], [0.021, 0.013, 0.010], RUFF) },
             Self::Frigatebird => Look { white: DARK, ..look(0.719, 0.62, round, [0.026, 0.015, 0.010], [0.028, 0.016, 0.011], RUFF) },
+            // Apes, measured on photographs: the white is dark too.
+            Self::Gorilla => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.36, round, [0.078, 0.030, 0.010], [0.036, 0.013, 0.005], [0.005, 0.003, 0.002])
+            },
             Self::SeaLion => Look {
                 dome: 1.30,
                 drop: [-std::f32::consts::FRAC_PI_2, 0.30],
