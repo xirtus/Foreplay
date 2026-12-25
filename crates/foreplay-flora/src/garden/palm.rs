@@ -55,7 +55,7 @@ const fn fine(lod: LandLod) -> Fine {
     }
 }
 
-fn put(out: &mut LandMesh, at: Vec3, normal: Vec3, c: Vec3, leaf: [f32; 2], tissue: Tissue) -> u32 {
+pub(super) fn put(out: &mut LandMesh, at: Vec3, normal: Vec3, c: Vec3, leaf: [f32; 2], tissue: Tissue) -> u32 {
     let glow = if matches!(tissue, Tissue::Leaf) {
         0.45
     } else {
@@ -130,7 +130,7 @@ fn trunk(out: &mut LandMesh, rng: &mut Rng, f: &Fine, top: f32, thick: f32) -> V
     for i in 0..rings as u32 {
         for s in 0..f.sides as u32 {
             let a = first + i * row + s;
-            out.indices.extend([a, a + row, a + 1, a + 1, a + row, a + row + 1]);
+            out.indices.extend([a, a + 1, a + row, a + 1, a + row + 1, a + row]);
         }
     }
     at(top)
@@ -180,7 +180,7 @@ fn crown(out: &mut LandMesh, rng: &mut Rng, f: &Fine, heart: Vec3, long: f32, ag
     }
 }
 
-fn nut(out: &mut LandMesh, at: Vec3, r: f32, tip: Vec3, c: Vec3, sides: usize) {
+pub(super) fn nut(out: &mut LandMesh, at: Vec3, r: f32, tip: Vec3, c: Vec3, sides: usize) {
     let turn = Quat::from_rotation_arc(Vec3::Y, tip);
     let first = out.vertices.len() as u32;
     let rows = sides / 2 + 1;
@@ -205,7 +205,7 @@ fn nut(out: &mut LandMesh, at: Vec3, r: f32, tip: Vec3, c: Vec3, sides: usize) {
     }
 }
 
-fn tube(out: &mut LandMesh, pts: &[(Vec3, f32)], sides: usize, colour: impl Fn(f32) -> Vec3, tissue: Tissue) {
+pub(super) fn tube(out: &mut LandMesh, pts: &[(Vec3, f32)], sides: usize, colour: impl Fn(f32) -> Vec3, tissue: Tissue) {
     let first = out.vertices.len() as u32;
     for (i, &(p, r)) in pts.iter().enumerate() {
         let along = (pts[(i + 1).min(pts.len() - 1)].0 - pts[i.saturating_sub(1)].0).normalize_or(Vec3::Y);
@@ -221,7 +221,7 @@ fn tube(out: &mut LandMesh, pts: &[(Vec3, f32)], sides: usize, colour: impl Fn(f
     for i in 0..pts.len() as u32 - 1 {
         for s in 0..sides as u32 {
             let a = first + i * row + s;
-            out.indices.extend([a, a + row, a + 1, a + 1, a + row, a + row + 1]);
+            out.indices.extend([a, a + 1, a + row, a + 1, a + row + 1, a + row]);
         }
     }
 }

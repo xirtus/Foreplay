@@ -53,7 +53,7 @@ fn pick(style: &Style, sp: &Species) -> (Asked, Species, f32) {
     let height = style.at(Dial::Height);
     // a small tree is a young one, not a grown one seen through a lens
     let young =
-        height < middle(sp) * 0.5 && !matches!(plant, LandPlant::Hazel | LandPlant::Hornbeam);
+        height < middle(sp) * 0.5 && sp.form != Form::Shrub && plant != LandPlant::Hornbeam;
     let sp = if young { sapling(sp) } else { *sp };
     let ask = Asked {
         plant,
@@ -121,7 +121,9 @@ pub(super) fn grow_within(
     let tree = model(style, sp, seed);
     let m = &tree.model;
     let (_, sp, size) = pick(style, sp);
-    let trunk = if sp.evergreen {
+    // a bush has no trunk to stand round
+    let bush = sp.form == Form::Shrub;
+    let trunk = if sp.evergreen && !bush {
         trunk(&tree)
     } else {
         [Vec3::ZERO; 17]
@@ -130,7 +132,7 @@ pub(super) fn grow_within(
         size,
         trunk,
         spread: style.at(Dial::Spread),
-        lumps: if sp.evergreen { 0.3 } else { 0.55 },
+        lumps: if sp.evergreen && !bush { 0.3 } else { 0.55 },
         bare: if style.plain(Dial::Bare) {
             [0.0; 2]
         } else {
@@ -141,6 +143,7 @@ pub(super) fn grow_within(
     let mut out = LandMesh::default();
     let few = (room < ROOM[3]).then_some(room / 6);
     bark(&mut out, &tree, &sp, style, &field, lod, few);
+    let room = super::bloom::grow(&mut out, m, style, &field, lod, room);
     leaves(&mut out, m, &sp, style, &field, lod, room);
     out
 }
@@ -247,6 +250,8 @@ fn bark(
     // from a tree without fine wood on that level, take what there is
     let count = m.bark_counts[level..].iter().fold(0, |a, b| a.max(*b)) as usize;
     let thin;
+    // thin rods are too fine for a far level: then their largest few
+    let few = few.or((count == 0).then_some(240));
     let wood = if let Some(few) = few {
         thin = sparse(tree, few);
         thin.as_slice()
@@ -559,6 +564,7 @@ fn leaves(
     let centre = Vec3::Y * (base + field.high) * 0.5;
     let half = Vec3::new(field.wide, (field.high - base) * 0.5, field.wide);
     let still = field.still();
+    let needles = sp.evergreen && sp.form != Form::Shrub;
     out.vertices.reserve(count * cut.at.len());
     out.indices.reserve(count * cut.tris.len() * 3);
     // leaves are sorted so that any first part of them is spread over the whole crown
@@ -571,8 +577,8 @@ fn leaves(
             let a = (leaf.rank_ao & 0xFFFF) as f32 * 0.37 + round * 2.4;
             let shoot = (axis * 0.8 + axis.cross(normal) * a.sin() + normal * a.cos() * 0.6)
                 .normalize_or(axis);
-            foot += shoot * leaf.size * if sp.evergreen { 0.45 } else { 1.7 };
-            axis = (shoot + axis * 0.5 - Vec3::Y * if sp.evergreen { 0.5 } else { 0.2 })
+            foot += shoot * leaf.size * if needles { 0.45 } else { 1.7 };
+            axis = (shoot + axis * 0.5 - Vec3::Y * if needles { 0.5 } else { 0.2 })
                 .normalize_or(axis);
             normal = Quat::from_axis_angle(axis, a.sin() * 0.7) * normal;
         }
