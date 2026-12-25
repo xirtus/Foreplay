@@ -389,7 +389,7 @@ fn teeth(hide: &Hide, body: &mut Body, root: f32) {
                     body.vertices.push(Vertex {
                         pos: a.lerp(b, v) + out * wide,
                         normal: (out + way * 0.25).normalize(),
-                        colour: vec3(0.55, 0.40, 0.20).lerp(vec3(0.76, 0.69, 0.53), v),
+                        colour: vec3(0.34, 0.19, 0.075).lerp(vec3(0.62, 0.50, 0.32), v),
                         rough: 0.28,
                         hair: 0.0,
                         grain: way,

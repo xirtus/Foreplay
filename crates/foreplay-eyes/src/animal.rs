@@ -36,6 +36,8 @@ pub enum AnimalEye {
     Mouse,
     /// Amber to yellow, round.
     Wolf,
+    /// The same, a little greener, and orange below the pupil.
+    WolfMale,
     /// Amber to tan, an upright oval.
     Lynx,
     /// Grey green to amber, round. A cat this large has a round pupil.
@@ -82,6 +84,10 @@ pub enum AnimalEye {
     Turtle,
     /// Dark blue, round. It looks black from afar.
     WhiteShark,
+    /// Small and black brown, a round pupil, no lid that shuts.
+    WhaleShark,
+    /// Small and dark, a thin blue rim, no lid that shuts.
+    GoblinShark,
     Hammerhead,
     ReefShark,
     /// Dark brown with a pale blue rim; a flap over the pupil.
@@ -124,6 +130,20 @@ pub enum AnimalEye {
     Tern,
     /// Dark brown, a wide round pupil.
     Frigatebird,
+    /// Amber brown in a dark ball: gorillas.
+    Gorilla,
+    /// The same, redder: chimpanzees.
+    Chimpanzee,
+    /// Warm brown, small.
+    Orangutan,
+    /// Dark brown.
+    Gibbon,
+    /// Hazel under a dark brow.
+    Mandrill,
+    /// Pale amber with a dark edge.
+    Macaque,
+    /// Nearly black, big in a small face.
+    Capuchin,
     /// Sand and grey, freckled, an upright slit; no lids, a clear scale over it.
     Rattlesnake,
     /// Dark bronze, freckled, an upright slit.
@@ -156,6 +176,12 @@ pub enum AnimalEye {
     Hare,
     /// So dark that iris and pupil are one, round.
     Squirrel,
+    /// Amber under a hard brow, round.
+    Eagle,
+    /// A deer's, larger and nearly black.
+    Elk,
+    /// Grey-brown and mild in naked red skin.
+    Vulture,
 }
 
 impl AnimalEye {
@@ -170,6 +196,7 @@ impl AnimalEye {
             Self::Raccoon => 6.5,
             Self::Mouse => 1.6,
             Self::Wolf => 11.0,
+            Self::WolfMale => 11.0,
             Self::Lynx => 11.5,
             Self::Puma => 15.0,
             Self::Lion => 20.0,
@@ -193,6 +220,8 @@ impl AnimalEye {
             Self::Salmon => 9.0,
             Self::Turtle => 15.0,
             Self::WhiteShark => 21.0,
+            Self::WhaleShark => 27.0,
+            Self::GoblinShark => 17.0,
             Self::Hammerhead => 18.0,
             Self::ReefShark => 13.0,
             Self::Orca => 24.0,
@@ -215,6 +244,13 @@ impl AnimalEye {
             Self::Cormorant => 7.6,
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
+            Self::Gorilla => 12.5,
+            Self::Chimpanzee => 10.8,
+            Self::Orangutan => 10.6,
+            Self::Gibbon => 8.4,
+            Self::Mandrill => 9.6,
+            Self::Macaque => 9.2,
+            Self::Capuchin => 8.0,
             Self::Rattlesnake => 2.9,
             Self::Python => 4.2,
             Self::Cobra => 2.4,
@@ -231,6 +267,9 @@ impl AnimalEye {
             Self::Alligator => 13.0,
             Self::Hare => 8.7,
             Self::Squirrel => 5.3,
+            Self::Eagle => 13.5,
+            Self::Elk => 19.0,
+            Self::Vulture => 8.6,
         }
     }
 
@@ -269,6 +308,8 @@ impl AnimalEye {
             | Self::Moray => (0.22, Vec3::ONE, 0.20),
             Self::LeopardShark
             | Self::WhiteShark
+            | Self::WhaleShark
+            | Self::GoblinShark
             | Self::Hammerhead
             | Self::ReefShark
             | Self::BatRay => (0.35, Vec3::ONE, 0.03),
@@ -298,6 +339,7 @@ impl AnimalEye {
             fringe: 0.0,
             zone: 0.22,
             hue: Hue::Cells(Cells {
+                low: None,
                 inner: inner.into(),
                 outer: outer.into(),
                 rim: rim.into(),
@@ -312,6 +354,11 @@ impl AnimalEye {
             Self::Deer => Look {
                 hue: Hue::Melanin(Pigment::new(7.5, 5.0), Pigment::new(6.0, 5.0)),
                 ..look(0.80, 0.36, [1.65, 0.85], RUFF, RUFF, RUFF)
+            },
+            Self::Elk => Look {
+                white: DARK,
+                hue: Hue::Melanin(Pigment::new(11.0, 7.0), Pigment::new(9.0, 7.0)),
+                ..look(0.86, 0.40, [1.65, 0.85], RUFF, RUFF, RUFF)
             },
             Self::Horse => Look {
                 veil: 0.17,
@@ -418,6 +465,15 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::WolfMale => {
+                let mut its = Self::Wolf.look();
+                if let Hue::Cells(c) = &mut its.hue {
+                    c.outer = Vec3::new(0.200, 0.190, 0.100);
+                    c.low = Some(Vec3::new(0.300, 0.150, 0.030));
+                }
+                its.open = 0.255;
+                its
+            }
             Self::Lynx => look(
                 0.82,
                 0.27,
@@ -719,6 +775,14 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::Eagle => Look {
+                white: DARK,
+                ..look(0.585, 0.44, round, [0.255, 0.115, 0.026], [0.200, 0.085, 0.020], RUFF)
+            },
+            Self::Vulture => Look {
+                white: DARK,
+                ..look(0.585, 0.44, round, [0.105, 0.088, 0.070], [0.085, 0.070, 0.056], RUFF)
+            },
             Self::Emperor => Look {
                 white: DARK,
                 ..look(
@@ -762,6 +826,49 @@ impl AnimalEye {
                     [0.044, 0.024, 0.014],
                     RUFF,
                 )
+            },
+            // Apes, measured on photographs: the white is dark too.
+            Self::Gorilla => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.36, round, [0.066, 0.032, 0.011], [0.033, 0.014, 0.006], [0.005, 0.003, 0.002])
+            },
+            Self::Chimpanzee => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.36, round, [0.085, 0.034, 0.011], [0.044, 0.015, 0.006], [0.005, 0.003, 0.002])
+            },
+            Self::Orangutan => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.36, round, [0.105, 0.045, 0.014], [0.055, 0.020, 0.008], [0.005, 0.003, 0.002])
+            },
+            Self::Gibbon => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.42, round, [0.032, 0.017, 0.010], [0.020, 0.011, 0.007], [0.005, 0.003, 0.002])
+            },
+            Self::Mandrill => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.32, round, [0.130, 0.068, 0.020], [0.085, 0.040, 0.013], [0.005, 0.003, 0.002])
+            },
+            Self::Macaque => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.30, round, [0.092, 0.044, 0.015], [0.062, 0.028, 0.010], [0.005, 0.003, 0.002])
+            },
+            Self::Capuchin => Look {
+                dome: 1.18,
+                white: Vec3::new(0.022, 0.012, 0.009),
+                zone: 0.30,
+                ..look(0.70, 0.48, round, [0.026, 0.014, 0.009], [0.017, 0.010, 0.007], [0.005, 0.003, 0.002])
             },
             Self::SeaLion => Look {
                 dome: 1.30,
@@ -1065,6 +1172,30 @@ impl AnimalEye {
                     [0.005, 0.006, 0.008],
                     [0.006, 0.008, 0.011],
                     [0.020, 0.023, 0.027],
+                )
+            },
+            Self::GoblinShark => Look {
+                dome: 1.34,
+                white: Vec3::new(0.10, 0.13, 0.17),
+                ..look(
+                    0.88,
+                    0.60,
+                    round,
+                    [0.014, 0.013, 0.012],
+                    [0.013, 0.015, 0.019],
+                    [0.120, 0.170, 0.230],
+                )
+            },
+            Self::WhaleShark => Look {
+                dome: 1.32,
+                white: Vec3::new(0.030, 0.028, 0.027),
+                ..look(
+                    0.90,
+                    0.50,
+                    round,
+                    [0.028, 0.023, 0.018],
+                    [0.017, 0.014, 0.012],
+                    [0.060, 0.057, 0.052],
                 )
             },
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {

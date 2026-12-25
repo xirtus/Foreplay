@@ -284,6 +284,7 @@ pub static ELEGANT: Kind = Kind {
         bold: 0.5,
         fat: 0.17,
         corners: [0.06, 0.06],
+        shade: 0.035,
     },
     plumes: &[
         [0.0, 3.5],
@@ -297,6 +298,9 @@ pub static ELEGANT: Kind = Kind {
     ],
     slim: 0.27,
     bare: |_, _| -1.0,
+    brow: 1.0,
+    throat: 0.0,
+    sleek: 0.0,
     crest: [0.62, 0.2, 15.0],
     shut: Shut {
         bend: 112.0,
@@ -312,6 +316,7 @@ pub static ELEGANT: Kind = Kind {
         hand: 268.0,
         arm: 135.0,
         lance: 0.1,
+        small: 1.0,
     },
     arm: &ARM,
     reach: &[
@@ -331,6 +336,7 @@ pub static ELEGANT: Kind = Kind {
         long: [84.0, 152.0],
         half: 11.0,
         fan: 0.22,
+        rest: 0.0,
     },
     legs: Legs {
         hip: vec3(13.0, -172.0, -112.0),
@@ -369,6 +375,7 @@ pub static ELEGANT: Kind = Kind {
             deep: 1.05,
             claw: 2.8,
             comb: false,
+            grip: 0.0,
             plate: vec3(0.026, 0.024, 0.024),
             grain: vec3(0.020, 0.018, 0.018),
             line: vec3(0.005, 0.005, 0.005),
@@ -381,6 +388,7 @@ pub static ELEGANT: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 215.0,
+        boots: false,
     },
     paint,
     manner: Manner {

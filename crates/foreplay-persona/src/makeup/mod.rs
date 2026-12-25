@@ -235,6 +235,26 @@ fn along(line: &[[f32; 2]], p: Vec2) -> (f32, f32) {
     best
 }
 
+/// What the lash roots and their shadow leave of the skin's light at rest point
+/// `p` (cm).
+pub(crate) fn lash_line(p: Vec3, amount: f32) -> Vec3 {
+    let q = Vec2::new(p.x.abs(), p.y);
+    if amount <= 0.0 || p.z < 4.0 || !(1.9..4.8).contains(&q.x) || !(161.6..163.0).contains(&q.y) {
+        return Vec3::ONE;
+    }
+    let (du, tu) = along(&UPPER, q);
+    let (dl, tl) = along(&LOWER, q);
+    let up = smoothstep(0.085, 0.02, du) * smoothstep(0.02, 0.2, tu) * past_corner(q, tu);
+    let low = 0.35 * smoothstep(0.06, 0.01, dl) * smoothstep(0.2, 0.6, tl);
+    Vec3::ONE.lerp(Vec3::new(0.40, 0.30, 0.27), amount * up.max(low))
+}
+
+/// What is left of a line along the upper lid at `p`, `t` of the way along it:
+/// it must not curl round the outer corner to the lower lid.
+fn past_corner(p: Vec2, t: f32) -> f32 {
+    if t < 0.985 { 1.0 } else { smoothstep(-0.035, 0.01, p.y - UPPER[UPPER.len() - 1][1]) }
+}
+
 /// Distance to the segment from `a` to `b`, and the place on it, 0 .. 1.
 fn stroke(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
     let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-9)).clamp(0.0, 1.0);
@@ -341,9 +361,9 @@ impl Makeup {
         let line = |d: f32, half: f32| smoothstep(half + edge, (half - edge * 0.6).max(0.0), d + shaky);
         if e.liner.amount > 0.0 {
             let full = e.thick * 0.1 * (1.0 + 0.12 * hand(1));
-            if over || du < 0.03 {
+            if over || du < 0.08 {
                 let half = full * (0.22 + 0.78 * smoothstep(0.1, 0.95, tu));
-                z.liner = line(du, half) * smoothstep(0.02, 0.16, tu);
+                z.liner = line(du, half) * smoothstep(0.02, 0.16, tu) * past_corner(p, tu);
             }
             if e.wing > 0.0 {
                 let long = e.wing * 0.1 * (1.0 + 0.10 * hand(2));
@@ -586,6 +606,38 @@ impl Makeup {
         hair.root_width *= 1.0 + 0.55 * m;
         hair.tip_width = hair.tip_width.max(0.00002) * (1.0 + 1.1 * m);
         (hair, colour.lerp(self.hairs.lash_colour, m.min(1.0)))
+    }
+
+    /// Puts mascara on all lashes, given in order along the lids: neighbours
+    /// stick together toward their tips, two to five at a time.
+    #[must_use]
+    pub fn lashes(&self, hairs: Vec<HairStrand>, colour: Vec3, seed: u32) -> Vec<(HairStrand, Vec3)> {
+        let m = self.hairs.mascara * self.eye().min(1.5);
+        let mut out: Vec<_> = hairs.into_iter().map(|h| self.lash(h, colour)).collect();
+        if self.is_none() || m <= 0.0 {
+            return out;
+        }
+        let root = |h: &(HairStrand, Vec3)| h.0.points.first().copied().unwrap_or_default();
+        let rises = |h: &(HairStrand, Vec3)| h.0.points.last().is_some_and(|p| p.y > root(h).y);
+        let mut from = 0;
+        while from < out.len() {
+            let most = 2 + (value_noise(Vec3::new(from as f32 * 5.3, 1.5, 2.5), seed ^ 0x3a5c) * 3.99) as usize;
+            let (first, up) = (root(&out[from]), rises(&out[from]));
+            // Never across the gap to the other lid or the other eye.
+            let n = out[from..].iter().take(most).take_while(|h| rises(h) == up && root(h).distance(first) < 0.0012).count().max(1);
+            let group = &mut out[from..from + n];
+            let len = group.iter().map(|h| h.0.points.len()).min().unwrap_or(0);
+            for k in 1..len {
+                let middle = group.iter().map(|h| h.0.points[k]).sum::<Vec3>() / n as f32;
+                let held = (0.62 * m).min(0.85) * (k as f32 / len as f32).powf(1.3);
+                for h in group.iter_mut() {
+                    let p = &mut h.0.points[k];
+                    *p = p.lerp(middle, held);
+                }
+            }
+            from += n;
+        }
+        out
     }
 }
 
