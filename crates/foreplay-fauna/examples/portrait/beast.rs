@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    name == "brown bear"
+    matches!(name, "brown bear" | "house mouse")
 }
 
 pub struct Beast {
@@ -385,13 +385,20 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                if layered(plan.name) && long > if plan.name == "brown bear" { 0.005 } else { 0.013 } {
+                if layered(plan.name) && long > if plan.name == "brown bear" { 0.005 } else { 0.013 * fine } {
                     // A ruff hangs; it does not bristle.
                     let on = usize::from(grown.vertices[ids[0]].bones[0]);
                     let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
                     // A bear's is long enough to fall under its own weight.
-                    let (stand, hang) = if plan.name == "brown bear" { (0.62, smooth(0.030, 0.075, long)) } else { (stand, 0.0) };
-                    pelt(&mut tris, (root, n, lie), (long, stand, hang), colour, rng);
+                    let (stand, hang) = if plan.name == "brown bear" {
+                        // On crown and cheeks it stands out, and closes the
+                        // step to the ruff behind.
+                        let rim = if on == bone::HEAD { smooth(0.030, 0.060, long) } else { 0.0 };
+                        (0.62 + 0.95 * rim, smooth(0.030, 0.075, long) * (1.0 - 0.65 * rim))
+                    } else {
+                        (stand, 0.0)
+                    };
+                    pelt(&mut tris, (root, n, lie), (long, stand, hang), colour, fine, rng);
                     continue;
                 }
                 hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || plan.name == "brown bear" { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft), rng);
@@ -720,7 +727,7 @@ fn hair(
 /// black tips. Both gather in locks which close towards their ends, and part
 /// where the skin bends. `hang` is how far its weight pulls it down, 0 to 1:
 /// such a coat falls in long tapering tresses.
-fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, hang): (f32, f32, f32), colour: Vec3, rng: &mut Rng) {
+fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, hang): (f32, f32, f32), colour: Vec3, fine: f32, rng: &mut Rng) {
     // Broad clumps, and the narrow locks they fall into.
     let nearest = |size: f32, seed: f32| {
         let cell = (root / size).floor();
@@ -735,8 +742,8 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, h
         }
         (best.0.sqrt() / size, best.1, best.2)
     };
-    let clump = nearest((0.42 - 0.16 * hang) * long + 0.002, 0.0);
-    let lock = nearest(0.12 * long + 0.0015, 31.0);
+    let clump = nearest((0.42 - 0.16 * hang) * long + 0.002 * fine, 0.0);
+    let lock = nearest(0.12 * long + 0.0015 * fine, 31.0);
     let flat = |v: Vec3| v - n * v.dot(n);
     let guard = rng.next() < 0.36;
     let long = long * (0.86 + 0.20 * clump.2 + 0.12 * lock.2) * if guard { 0.84 + 0.22 * rng.next() } else { 0.50 + 0.22 * rng.next() };
@@ -753,7 +760,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, h
     let phase = 6.0 * rng.next();
     let crimp = if guard { 0.0 } else { 0.022 * long };
     let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t.sqrt() + side * crimp * ((turns * t + phase).sin() - phase.sin());
-    let half = if guard { 0.000_17 } else { 0.000_12 } * (0.8 + 0.4 * rng.next());
+    let half = if guard { 0.000_17 } else { 0.000_12 } * fine * (0.8 + 0.4 * rng.next());
     let face = (side.cross(start) * 0.5 + n + own * 0.7).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.86 + 0.28 * lock.2) * (0.94 + 0.12 * clump.2);
     // A hair on a white place is white to its end.
