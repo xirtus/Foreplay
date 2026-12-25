@@ -65,8 +65,8 @@
     "entry": [
       "GoapWorldState",
       "InfluenceMap2D",
-      "pulls::Field",
-      "pulls::Thing"
+      "Field",
+      "Thing"
     ],
     "used_by": [],
     "controls": {},
