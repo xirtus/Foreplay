@@ -948,6 +948,7 @@ impl Life {
         self.romp(site, time, news);
         let speed = news.vel.length();
         let pod: Vec<(usize, [Vec3; 3])> = self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Dolphin).map(|(k, a)| (k, a.along())).collect();
+        let raft: Vec<(usize, Vec3)> = self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Otter).map(|(k, a)| (k, a.at())).collect();
         let Self { all, schools, splashes, .. } = self;
         for (k, a) in all.iter_mut().enumerate() {
             let s = &schools[a.school];
@@ -1003,6 +1004,13 @@ impl Life {
             let to = a.acts(to);
             let to = to.with_y(to.y.min(site.sea(to.x, to.z, time) - 0.5));
             a.mover.step(dt, to, hurry, |p| site.sea(p.x, p.y, time), |p| site.floor(p.x, p.y));
+            if a.who == Who::Otter {
+                // side by side, not on top of each other
+                let off = |q: Vec3| (p - q).with_y(0.0);
+                let shove: Vec3 = raft.iter().filter(|o| o.0 != k).map(|o| off(o.1).normalize_or(Vec3::X) * (1.65 - off(o.1).length()).clamp(0.0, 0.8)).sum();
+                a.shove += (shove - a.shove) * (1.0 - (-1.5 * dt).exp());
+                a.mover.put(a.mover.at() + a.shove * dt);
+            }
             if a.who.walks() || matches!(a.who, Who::Otter | Who::Cormorant) {
                 continue;
             }
@@ -1276,7 +1284,8 @@ fn want(a: &Animal, k: usize, s: &School, site: &Site, t: f32) -> Vec3 {
             let off = (p - a.at()).with_y(0.0).clamp_length_max(9.0);
             if round.fract() < 0.5 { site.over(a.at().with_y(-2.0 - 4.5 * luck(n, 127)) + off, 0.4) } else { a.at().with_y(0.0) }
         }
-        Who::Otter => s.at + Vec3::new(o.cos(), 0.0, o.sin()) * s.wide * (0.6 + 0.6 * a.own) + Vec3::new((t * 0.05 + o).cos(), 0.0, (t * 0.04).sin()) * 0.6,
+        // round the middle of the raft, each on its own side
+        Who::Otter => s.at + Vec3::new((k as f32 * 1.7).cos(), 0.0, (k as f32 * 1.7).sin()) * s.wide * (0.5 + 0.4 * a.own) + Vec3::new((t * 0.05 + o).cos(), 0.0, (t * 0.04).sin()) * 0.6,
         Who::Ray => {
             // side by side and a little behind, as they fly
             let to = (s.to - s.at).normalize_or(Vec3::X);
@@ -1514,6 +1523,21 @@ mod tests {
         let last = &zoo.lods.last().expect("one").0;
         let long = last.iter().map(|c| c.skin.at[2]).fold(f32::MIN, f32::max) - last.iter().map(|c| c.skin.at[2]).fold(f32::MAX, f32::min);
         assert!((long / zoo.long - 1.0).abs() < 0.15);
+    }
+
+    /// Otters rest side by side: they do not drift into one another.
+    #[test]
+    fn otters_keep_apart() {
+        let site = Site::reef().expect("the reef");
+        let mut l = Life::new(&site, 1.0);
+        let news = News { diver: Vec3::new(0.0, -5.0, 0.0), vel: Vec3::ZERO, aim: Vec3::X, danger: None };
+        for n in 0..120 * 60 {
+            l.step(&site, l.time + 1.0 / 60.0, 1.0 / 60.0, &news);
+            let raft: Vec<Vec3> = l.all.iter().filter(|a| a.who == Who::Otter).map(Animal::at).collect();
+            assert!(raft.len() > 2);
+            let near = (0..raft.len()).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| (raft[i] - raft[j]).with_y(0.0).length()).fold(f32::MAX, f32::min);
+            assert!(n < 300 || near > 0.95, "two of them are {near} m apart after {} s", n / 60);
+        }
     }
 
     /// No bone of any animal is thrown from one step to the next: a tail that stops dead or a head that snaps
