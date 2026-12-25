@@ -499,6 +499,7 @@ impl Beat {
     /// as a whole points (+z ahead, +y up) and `at` where its first joint
     /// would be if it did not swing.
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn spine(
         &self,
         way: &Way,
