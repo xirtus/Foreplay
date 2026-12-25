@@ -7,7 +7,8 @@
 //! `--view lots` writes the list of buildings and streets, `crates/foreplay-isla/data/town.json`;
 //! run it after every change to the layout.
 //!
-//! `--view faces` lines up the islanders, each with another look; `ONLY=none` leaves out the city.
+//! `--view faces` lines up the islanders, each with another look; `ONLY=none` leaves out the city,
+//! and `FACE=3` draws the fourth alone, where memory is short.
 //!
 //! `--view life` shows people and cars in a street of the first district in `ONLY`.
 //! It takes 11 GB on a software GPU; on Linux `MALLOC_MMAP_THRESHOLD_=262144` keeps it from more.
@@ -109,7 +110,8 @@ fn faces(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, opt: &O
     let mut shown = s.instances.clone();
     shown[life.first..].copy_from_slice(life.instances());
     r.instances(life.first, life.instances())?;
-    for (k, (eye, to)) in views.into_iter().enumerate() {
+    let one: Option<usize> = std::env::var("FACE").ok().and_then(|k| k.parse().ok());
+    for (k, (eye, to)) in views.into_iter().enumerate().filter(|(k, _)| one.is_none_or(|o| o == *k)) {
         let v = View { name: "faces", cam: look(opt.size, eye.to_array(), to.to_array(), 20.0, 0.0, 0.1, 30_000.0), sun: (to.to_array(), 20.0), reach: 1500.0, exposure: 0.50 };
         let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
         img.save(opt.out.join(format!("face-{k}.png")))?;
