@@ -134,7 +134,9 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
         all.push(Lock {
             bone: TAIL,
             root: vec3(
-                a.cos() * 0.014, 0.970 - 0.340 * t, -0.606 - 0.022 * t + a.sin() * 0.012,
+                a.cos() * 0.014,
+                0.970 - 0.340 * t,
+                -0.606 - 0.022 * t + a.sin() * 0.012,
             ),
             way: vec3(a.cos() * 0.34, -1.0, a.sin() * 0.34 - 0.08),
             long: 0.22 + 0.30 * own(1000 + i),
@@ -186,7 +188,9 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
         let chin = i < CHIN;
         let (bone, root) = if chin {
             let p = [
-                x * (40.0 + 4.0 * back), -66.0 - 190.0 * back, -44.0 - 2.0 * back,
+                x * (50.0 + 2.0 * back),
+                -66.0 - 190.0 * back,
+                -44.0 - 2.0 * back,
             ];
             (HEAD, skull.at(p))
         } else {
@@ -200,12 +204,13 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
             bone,
             root: root.into(),
             way: vec3(
-                0.42 * x + 0.36 * (own(16_000 + i) - 0.5),
+                0.62 * x + 0.50 * (own(16_000 + i) - 0.5),
                 -1.0,
                 -0.10 + 0.40 * (own(18_000 + i) - 0.5),
             ),
             // Longest under the chin, with single locks that hang out of it.
-            long: (0.04 + 0.14 * own(20_000 + i).powf(1.4)) * if chin { 1.15 - 0.45 * back } else { 0.95 },
+            long: (0.04 + 0.14 * own(20_000 + i).powf(1.4))
+                * if chin { 1.15 - 0.45 * back } else { 0.95 },
             wide: 0.0030,
         });
     }
@@ -291,7 +296,9 @@ impl Plan {
             whiskers: ([0.0, -45.0, 5.0], 0.045),
             // Out and a little down from the brow, then up, and in at the tips.
             horn: vec![
-                ([4.0, -462.0, 162.0], 22.0), ([30.0, -474.0, 200.0], 33.0), ([72.0, -482.0, 190.0], 38.0),
+                ([4.0, -462.0, 162.0], 22.0),
+                ([30.0, -474.0, 200.0], 33.0),
+                ([72.0, -482.0, 190.0], 38.0),
                 ([126.0, -492.0, 154.0], 35.0),
                 ([188.0, -506.0, 124.0], 28.0),
                 ([242.0, -532.0, 134.0], 24.0),
@@ -312,7 +319,7 @@ impl Plan {
             easy: [0.05, 0.03, 0.0],
             high: [-0.16, -0.10, 0.16],
             graze: [1.17, 0.42, -1.32],
-            bow: 0.80,
+            bow: 1.60,
             flag: 0.6,
             gaits: gaits(1.0, 0.94),
             size: 1.0,

@@ -3061,7 +3061,12 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         if shot.is_empty() {
             land(d)
         } else if green > 0.5 {
-            land(vec3(9.0 * d.x, 7.0 * d.y + 0.07, d.z))
+            // Dry earth and flattened straw, out of focus.
+            let (x, y) = (d.x / d.z.abs(), d.y / d.z.abs());
+            let soft = hippo::hum(x * 260.0 + 3.0 * hippo::hum(y * 300.0, 2.0), 5.0)
+                * 0.5
+                + hippo::hum(y * 620.0 + 2.0 * hippo::hum(x * 190.0, 9.0), 7.0);
+            vec3(0.36, 0.285, 0.195) * (1.0 + 0.22 * soft)
         } else {
             open_water(d, vec3(0.50, 0.46, 0.42))
         }

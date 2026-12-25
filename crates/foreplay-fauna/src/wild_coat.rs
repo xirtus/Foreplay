@@ -1107,10 +1107,10 @@ impl Skin {
             }
             Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Hyena => {
-                // Thin black fur in a deep cup, a pale fringe along the edges.
-                let deep = smooth(1.0, 0.78, across.abs()) * smooth(1.0, 0.82, up);
+                // Thin grey fur, black only down in the cup, a pale fringe along the edges.
+                let deep = smooth(0.80, 0.25, across.abs()) * smooth(0.80, 0.25, up);
                 let c = if inside {
-                    vec3(0.230, 0.200, 0.165).lerp(vec3(0.022, 0.018, 0.017), deep)
+                    vec3(0.250, 0.230, 0.205).lerp(vec3(0.030, 0.025, 0.023), deep)
                 } else {
                     vec3(0.105, 0.080, 0.062)
                 };

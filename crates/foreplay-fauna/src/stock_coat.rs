@@ -1081,21 +1081,23 @@ impl Skin {
         if face {
             let edge = 9.0 * p.w + 5.0 * noise(q * 70.0, self.seed + 4);
             let cheek = vec3(0.340, 0.208, 0.120) * (1.0 + 1.2 * p.mottle);
-            let mask = vec3(0.0135, 0.0120, 0.0125) * (1.0 + 2.0 * p.mottle);
+            // Long hair in wet looking strands, slate where it catches the light.
+            let strand = noise(m * vec3(0.16, 0.16, 0.022), self.seed + 31) + 0.5 * noise(m * vec3(0.40, 0.40, 0.05), self.seed + 32);
+            let mask = vec3(0.0120, 0.0115, 0.0135) * (1.0 + 2.0 * p.mottle) * (1.0 + 1.1 * smooth(-0.1, 0.5, strand));
             // Black down the whole front of the face, brown behind the mouth
             // and on the cheek.
             let low = m.y - (30.0 + 0.27 * (-m.z - 120.0).max(0.0));
             let front = smooth(-26.0, 22.0, low + edge).max(smooth(-215.0, -120.0, m.z + edge));
             c = cheek.lerp(mask, 0.94 * front);
             // Rust over the brow, between the eyes and the horns.
-            blend(&mut c, vec3(0.135, 0.070, 0.041), 0.75 * smooth(-300.0, -385.0, m.z + edge) * smooth(90.0, 30.0, m.x));
+            blend(&mut c, vec3(0.135, 0.070, 0.041), 0.70 * smooth(-335.0, -430.0, m.z + edge + 24.0 * strand) * smooth(90.0, 30.0, m.x));
             // Paler hair around the eye.
             let eye = m.distance(vec3(80.0, 140.0, -339.0));
             blend(&mut c, vec3(0.120, 0.082, 0.056), 0.45 * smooth(46.0, 30.0, eye + 5.0 * p.w) * smooth(16.0, 24.0, eye));
             // Fox red hair along the edge of the jaw, that stands out beside the mask.
             let jaw = smooth(26.0, -6.0, m.y + edge) * smooth(-70.0, -105.0, m.z) * smooth(-330.0, -260.0, m.z);
             blend(&mut c, vec3(0.360, 0.175, 0.078) * (1.0 + 1.5 * p.mottle), 0.75 * jaw);
-            hair = 0.014 + 0.020 * jaw + 0.042 * smooth(-90.0, -330.0, m.z) * smooth(50.0, 120.0, m.y) * smooth(72.0, 30.0, m.x);
+            hair = 0.017 + 0.010 * smooth(-0.3, 0.5, strand) * smooth(-90.0, -150.0, m.z) + 0.020 * jaw + 0.042 * smooth(-90.0, -330.0, m.z) * smooth(50.0, 120.0, m.y) * smooth(72.0, 30.0, m.x);
             hair *= 0.45 + 0.55 * smooth(18.0, 48.0, eye);
             // Only a rim around the nostrils and the lips is bare.
             let bare = smooth(-26.0, -8.0, m.z + 3.0 * p.w) * smooth(-22.0, -6.0, m.y);

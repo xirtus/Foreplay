@@ -6,10 +6,10 @@
 //! beside the body, 296 mm from nose to crown, is measured on one photograph from
 //! the side and is the weakest number here.
 
-use crate::paws::{On, Paw, Row, Sheet, Skull};
-use crate::plan::{Bone, Lock, Plan, bone::*, dice};
 use crate::cat_coat::cell;
 use crate::coat::{Skin, Spot, noise, smooth};
+use crate::paws::{On, Paw, Row, Sheet, Skull};
+use crate::plan::{Bone, Lock, Plan, bone::*, dice};
 use crate::wild_coat::{BARE, Place, Wild, blend};
 use On::{Fore, Hind, Mid, Side};
 use bevy_math::{Vec3, vec2, vec3};
@@ -32,16 +32,16 @@ pub(crate) const SKULL: Skull = Skull {
     (Mid(HEAD), [0.0, -70.0, 58.0], [0.0, -8.0, 33.0], 26.0, 19.0, 1.30, 16.0),
     // The muzzle: short, blunt and as deep as it is broad.
     (Mid(HEAD), [0.0, -75.0, 30.0], [0.0, -12.0, 18.0], 33.0, 25.0, 1.08, 16.0),
-    (Side(HEAD), [14.0, -10.0, 12.0], [24.0, -50.0, 5.0], 17.0, 20.0, 1.00, 12.0),
-    (Side(HEAD), [24.0, -50.0, 5.0], [34.0, -92.0, 8.0], 19.0, 20.0, 1.00, 12.0),
+    (Side(HEAD), [12.0, -10.0, 12.0], [18.0, -50.0, 6.0], 16.0, 18.0, 1.00, 12.0),
+    (Side(HEAD), [18.0, -50.0, 6.0], [27.0, -92.0, 9.0], 18.0, 19.0, 1.00, 12.0),
     // Lower jaw: a strong chin, the body, the angle.
     (Mid(HEAD), [0.0, -24.0, -10.0], [0.0, -80.0, -14.0], 14.0, 18.0, 1.50, 6.0),
-    (Side(HEAD), [18.0, -70.0, -8.0], [38.0, -130.0, 0.0], 14.0, 23.0, 1.00, 22.0),
+    (Side(HEAD), [13.0, -70.0, -8.0], [28.0, -130.0, 0.0], 13.0, 20.0, 1.00, 22.0),
     // Cheekbones, the muscle that shuts the jaw, and the temples.
     (Side(HEAD), [42.0, -75.0, 38.0], [62.0, -130.0, 50.0], 14.0, 24.0, 1.00, 26.0),
-    (Side(HEAD), [41.0, -138.0, 28.0], [45.0, -180.0, 36.0], 29.0, 36.0, 1.00, 26.0),
+    (Side(HEAD), [37.0, -138.0, 34.0], [42.0, -180.0, 38.0], 26.0, 34.0, 1.00, 26.0),
     (Side(HEAD), [38.0, -140.0, 85.0], [46.0, -185.0, 85.0], 34.0, 38.0, 1.00, 28.0),
-    (Side(HEAD), [46.0, -190.0, 34.0], [50.0, -225.0, 22.0], 34.0, 40.0, 1.00, 28.0),
+    (Side(HEAD), [40.0, -190.0, 34.0], [44.0, -225.0, 22.0], 33.0, 38.0, 1.00, 28.0),
     // Root of the ear, and the throat.
     (Side(HEAD), [52.0, -172.0, 100.0], [62.0, -182.0, 112.0], 24.0, 18.0, 1.00, 22.0),
     (Mid(HEAD), [0.0, -95.0, -14.0], [0.0, -170.0, -20.0], 24.0, 42.0, 1.10, 26.0),
@@ -56,10 +56,10 @@ pub(crate) const SKULL: Skull = Skull {
 const FLESH: &[Row] = &[
     // A deep keg of a chest, its belly hardly tucked, on small hips.
     (Mid(CHEST), [0.0, 0.610, 0.350], [0.0, 0.580, 0.200], 0.140, 0.188, 0.76, 0.05),
-    (Mid(CHEST), [0.0, 0.580, 0.200], [0.0, 0.562, 0.030], 0.188, 0.186, 0.80, 0.008),
-    (Mid(LOIN), [0.0, 0.562, 0.030], [0.0, 0.550, -0.170], 0.186, 0.168, 0.86, 0.008),
-    (Mid(PELVIS), [0.0, 0.550, -0.170], [0.0, 0.558, -0.320], 0.168, 0.130, 0.90, 0.008),
-    (Mid(PELVIS), [0.0, 0.558, -0.320], [0.0, 0.560, -0.410], 0.130, 0.088, 0.98, 0.008),
+    (Mid(CHEST), [0.0, 0.580, 0.200], [0.0, 0.562, 0.030], 0.188, 0.186, 0.80, 0.03),
+    (Mid(LOIN), [0.0, 0.562, 0.030], [0.0, 0.550, -0.170], 0.186, 0.168, 0.86, 0.03),
+    (Mid(PELVIS), [0.0, 0.550, -0.170], [0.0, 0.558, -0.320], 0.168, 0.130, 0.90, 0.03),
+    (Mid(PELVIS), [0.0, 0.558, -0.320], [0.0, 0.560, -0.410], 0.130, 0.088, 0.98, 0.03),
     (Mid(PELVIS), [0.0, 0.480, -0.120], [0.0, 0.460, -0.280], 0.076, 0.072, 1.30, 0.07),
     // The withers, and the back that falls from them.
     (Mid(CHEST), [0.0, 0.715, 0.230], [0.0, 0.685, 0.020], 0.082, 0.078, 0.95, 0.07),
@@ -68,9 +68,9 @@ const FLESH: &[Row] = &[
     (Mid(TAIL), [0.0, 0.612, -0.415], [0.0, 0.470, -0.485], 0.030, 0.022, 1.00, 0.05),
     (Mid(TAIL), [0.0, 0.470, -0.485], [0.0, 0.330, -0.505], 0.022, 0.010, 1.00, 0.004),
     // The neck, thick to the back of the skull.
-    (Mid(CHEST), [0.0, 0.640, 0.240], [0.0, 0.690, 0.350], 0.170, 0.142, 0.70, 0.03),
-    (Mid(NECK), [0.0, 0.690, 0.350], [0.0, 0.730, 0.430], 0.140, 0.112, 0.70, 0.010),
-    (Mid(NAPE), [0.0, 0.730, 0.430], [0.0, 0.758, 0.500], 0.112, 0.090, 0.84, 0.010),
+    (Mid(CHEST), [0.0, 0.640, 0.240], [0.0, 0.690, 0.350], 0.170, 0.142, 0.70, 0.06),
+    (Mid(NECK), [0.0, 0.690, 0.350], [0.0, 0.724, 0.410], 0.140, 0.112, 0.70, 0.04),
+    (Mid(NAPE), [0.0, 0.724, 0.410], [0.0, 0.714, 0.462], 0.112, 0.086, 0.84, 0.03),
     (Mid(NAPE), [0.0, 0.690, 0.510], [0.0, 0.660, 0.420], 0.062, 0.086, 1.05, 0.05),
     // Long strong forelegs under a heavy shoulder.
     (Fore(0), [0.056, 0.720, 0.180], [0.084, 0.590, 0.275], 0.090, 0.088, 0.62, 0.11),
@@ -106,7 +106,11 @@ fn hair(seed: u64) -> Vec<Lock> {
         let (a, t) = (own(i) * std::f32::consts::TAU, own(1000 + i));
         all.push(Lock {
             bone: TAIL,
-            root: vec3(a.cos() * 0.012, 0.500 - 0.170 * t, -0.474 - 0.030 * t + a.sin() * 0.010),
+            root: vec3(
+                a.cos() * 0.012,
+                0.500 - 0.170 * t,
+                -0.474 - 0.030 * t + a.sin() * 0.010,
+            ),
             way: vec3(a.cos() * 0.40, -1.0, a.sin() * 0.40 - 0.10),
             long: 0.08 + 0.10 * own(2000 + i),
             wide: 0.004,
@@ -114,7 +118,14 @@ fn hair(seed: u64) -> Vec<Lock> {
     }
     // Height and place of the ridge it grows on.
     let crown = SKULL.at([0.0, -196.0, 134.0]);
-    let ridge = [[crown[1], crown[2]], [0.838, 0.455], [0.822, 0.380], [0.805, 0.300], [0.790, 0.210], [0.768, 0.100]];
+    let ridge = [
+        [crown[1], crown[2]],
+        [0.838, 0.455],
+        [0.822, 0.380],
+        [0.805, 0.300],
+        [0.790, 0.210],
+        [0.768, 0.100],
+    ];
     for i in 0..MANE {
         let u = i as f32 / MANE as f32;
         let t = u * (ridge.len() - 1) as f32;
@@ -130,8 +141,8 @@ fn hair(seed: u64) -> Vec<Lock> {
         all.push(Lock {
             bone,
             root: vec3(x * 0.050, at(0) - 0.012 - 0.35 * (x * 0.050).abs(), at(1)),
-            way: vec3(0.55 * x + 0.3 * (own(6000 + i) - 0.5), 0.62, -0.80),
-            long: (0.066 + 0.064 * (1.0 - (2.0 * u - 1.0).powi(2))) * (0.6 + 0.7 * own(8000 + i)),
+            way: vec3(0.55 * x + 0.7 * (own(6000 + i) - 0.5), 0.62, -0.80),
+            long: (0.080 + 0.070 * (1.0 - (2.0 * u - 1.0).powi(2))) * (0.6 + 0.7 * own(8000 + i)),
             wide: 0.0032,
         });
     }
@@ -157,8 +168,11 @@ impl Plan {
                     [0.0, SKULL.nose[0], SKULL.nose[1]],
                 ],
                 rump: [0.0, 0.600, -0.410],
-                ear: [SKULL.at([58.0, -178.0, 92.0]), SKULL.at([92.0, -186.0, 198.0])],
-                ear_cup: [0.40, 1.75],
+                ear: [
+                    SKULL.at([58.0, -178.0, 92.0]),
+                    SKULL.at([87.0, -186.0, 184.0]),
+                ],
+                ear_cup: [0.42, 1.30],
                 tail: [[0.0, 0.612, -0.415], [0.0, 0.330, -0.505]],
                 fore: [
                     [0.044, 0.785, 0.150],
@@ -176,17 +190,32 @@ impl Plan {
                     [0.080, 0.0, -0.345],
                 ],
                 paws: [
-                    Paw { toes: 4, wide: 0.096, toe: 0.0145, claw: 0.020 },
-                    Paw { toes: 4, wide: 0.082, toe: 0.0130, claw: 0.018 },
+                    Paw {
+                        toes: 4,
+                        wide: 0.096,
+                        toe: 0.0145,
+                        claw: 0.020,
+                    },
+                    Paw {
+                        toes: 4,
+                        wide: 0.082,
+                        toe: 0.0130,
+                        claw: 0.018,
+                    },
                 ],
                 flesh: FLESH,
                 head: SKULL.head(),
                 mouth: SKULL.at([0.0, -10.0, -4.0]),
                 nostril: (SKULL.at([12.0, 5.5, 26.0]), 0.0098),
-                lips: ([SKULL.at([0.0, -20.0, -4.0]), SKULL.at([0.0, -78.0, -6.0])], 0.0020),
+                lips: (
+                    [SKULL.at([0.0, -20.0, -4.0]), SKULL.at([0.0, -78.0, -6.0])],
+                    0.0020,
+                ),
                 eye: SKULL.at([40.0, -80.0, 66.0]),
                 eye_radius: 0.0205,
                 gaze: [0.60, 0.04, 0.80],
+                // Its short neck reaches the ground only when the forelegs bend.
+                bow: 4.0,
                 mass: 60.0,
                 ribs: 15,
                 whiskers: (SKULL.at([0.0, -34.0, 14.0]), 0.085),
@@ -208,75 +237,147 @@ impl Skin {
         let bare = Self::hyena_nose(p, m);
         if p.on == HEAD && bare > 0.0 {
             let mut nose = Self::leather(p);
-            nose.rough = 0.42;
+            nose.rough = 0.55;
             return nose;
         }
-        let sand = vec3(0.320, 0.258, 0.188).lerp(vec3(0.290, 0.222, 0.150), self.tint);
-        let pale = vec3(0.520, 0.440, 0.335);
-        let soot = vec3(0.030, 0.023, 0.020);
+        let sand = vec3(0.262, 0.212, 0.154).lerp(vec3(0.236, 0.182, 0.124), self.tint);
+        let pale = vec3(0.440, 0.374, 0.288);
+        let soot = vec3(0.030, 0.027, 0.028);
         let brown = vec3(0.060, 0.038, 0.026);
         let mut c = sand * (1.0 + p.mottle);
-        let mut hair = 0.015;
+        let mut hair = 0.026;
         let (y, z) = (p.q.y, p.q.z);
         if p.on == HEAD {
             let w = 5.0 * p.w + 2.0 * noise(p.q * 160.0, self.seed + 4);
-            let grey = vec3(0.155, 0.124, 0.094) * (1.0 + p.mottle);
+            let grey = vec3(0.215, 0.176, 0.134) * (1.0 + p.mottle);
             c = grey;
             // Grizzled brow, warmer to the crown.
             let up = smooth(-95.0, -170.0, m.z + w) * smooth(70.0, 105.0, m.y + w);
-            blend(&mut c, vec3(0.270, 0.150, 0.075), 0.70 * up * smooth(60.0, 25.0, m.x));
+            blend(
+                &mut c,
+                vec3(0.270, 0.150, 0.075),
+                0.70 * up * smooth(60.0, 25.0, m.x),
+            );
             // Paler cheeks and the side of the neck.
-            blend(&mut c, vec3(0.260, 0.212, 0.160), 0.70 * smooth(-95.0, -150.0, m.z + w) * smooth(60.0, 20.0, m.y));
+            blend(
+                &mut c,
+                vec3(0.330, 0.272, 0.204),
+                0.70 * smooth(-95.0, -150.0, m.z + w) * smooth(60.0, 20.0, m.y),
+            );
             // The dark mask: all of the muzzle, up between the eyes and round them.
             let front = smooth(-84.0, -52.0, m.z + 0.35 * m.x - 0.10 * (m.y - 40.0) + w);
             let eye = m.distance(vec3(42.0, 66.0, -78.0));
             let ring = smooth(31.0, 15.0, eye + 0.5 * w);
-            blend(&mut c, soot * (1.0 + 2.0 * p.mottle), 0.92 * front.max(0.95 * ring));
+            blend(
+                &mut c,
+                soot * (1.0 + 2.0 * p.mottle),
+                0.92 * front.max(0.95 * ring),
+            );
             // A pale fleck over the inner half of the brow.
             let fleck = vec2((m.x - 42.0) / 24.0, (m.y - 92.0) / 8.0).length();
-            blend(&mut c, vec3(0.290, 0.250, 0.205), 0.45 * smooth(1.2, 0.4, fleck + 0.06 * w));
+            blend(
+                &mut c,
+                vec3(0.290, 0.250, 0.205),
+                0.45 * smooth(1.2, 0.4, fleck + 0.06 * w),
+            );
             let salt = noise(p.q * vec3(300.0, 300.0, 170.0), self.seed + 11);
             c *= 1.0 + 0.45 * salt * (1.0 - front);
-            hair = 0.0040 + 0.009 * smooth(-60.0, -170.0, m.z) + 0.005 * smooth(-165.0, -215.0, m.z);
+            hair =
+                0.0040 + 0.009 * smooth(-60.0, -170.0, m.z) + 0.005 * smooth(-165.0, -215.0, m.z);
             hair *= 0.50 + 0.50 * smooth(14.0, 34.0, eye);
             hair *= 0.35 + 0.65 * smooth(0.0, -5.0, bare);
             // The lips are black.
             let lip = (m.y + 6.0 + 0.02 * m.z).abs();
-            blend(&mut c, BARE * 0.8, 0.9 * smooth(5.0, 2.0, lip) * smooth(-92.0, -82.0, m.z));
-            return Spot { colour: c, hair, rough: 0.60 };
+            blend(
+                &mut c,
+                BARE * 0.8,
+                0.9 * smooth(5.0, 2.0, lip) * smooth(-92.0, -82.0, m.z),
+            );
+            return Spot {
+                colour: c,
+                hair,
+                rough: 0.60,
+            };
         }
         let limb = p.on >= LEGS;
         // The crown runs on over the poll without an edge.
-        let crown = if limb { 0.0 } else { smooth(-262.0, -205.0, m.z) * smooth(40.0, 80.0, m.y) };
-        blend(&mut c, vec3(0.165, 0.120, 0.082) * (1.0 + p.mottle), 0.90 * crown);
+        let crown = if limb {
+            0.0
+        } else {
+            smooth(-262.0, -205.0, m.z) * smooth(40.0, 80.0, m.y)
+        };
+        blend(
+            &mut c,
+            vec3(0.165, 0.120, 0.082) * (1.0 + p.mottle),
+            0.90 * crown,
+        );
         hair -= 0.004 * crown;
-        blend(&mut c, pale, 0.45 * smooth(-0.20, 0.45, p.under) * f32::from(u8::from(!limb)));
+        blend(
+            &mut c,
+            pale,
+            0.45 * smooth(-0.20, 0.45, p.under) * f32::from(u8::from(!limb)),
+        );
         // Rust along the back.
-        blend(&mut c, vec3(0.300, 0.175, 0.090), 0.45 * smooth(0.55, 0.95, p.top) * f32::from(u8::from(!limb)));
+        blend(
+            &mut c,
+            vec3(0.300, 0.175, 0.090),
+            0.45 * smooth(0.55, 0.95, p.top) * f32::from(u8::from(!limb)),
+        );
         // Spots, each with its own outline, in loose rows; none on the throat.
-        let bent = p.q + 0.010 * vec3(noise(p.q * 22.0, 5), noise(p.q * 22.0, 6), noise(p.q * 22.0, 7));
-        let (far, _, own) = cell(vec3(bent.x.abs(), bent.y * 0.86, bent.z + 1e-6), 0.056, self.seed + 3);
-        let size = 0.36 + 0.14 * own;
+        let bent = p.q
+            + 0.019
+                * vec3(
+                    noise(p.q * 22.0, 5),
+                    noise(p.q * 22.0, 6),
+                    noise(p.q * 22.0, 7),
+                );
+        let (far, _, own) = cell(
+            vec3(bent.x.abs(), bent.y * 0.86, bent.z + 1e-6),
+            0.056,
+            self.seed + 3,
+        );
+        let size = 0.30 + 0.18 * own;
         let on = smooth(0.42, 0.34, z) * (0.35 + 0.65 * smooth(0.16, 0.42, y));
-        let edge = 0.05 * noise(p.q * 130.0, self.seed + 8);
-        blend(&mut c, brown * (0.45 + 0.6 * own), 0.96 * smooth(size, size - 0.10, far + edge) * smooth(0.10, 0.45, on + 0.3 * (own - 0.5)));
+        let edge =
+            0.10 * noise(p.q * 70.0, self.seed + 8) + 0.07 * noise(p.q * 190.0, self.seed + 9);
+        blend(
+            &mut c,
+            brown * (0.45 + 0.6 * own),
+            0.96 * smooth(size + 0.04, size - 0.13, far + edge)
+                * smooth(0.10, 0.45, on + 0.3 * (own - 0.5)),
+        );
         if limb {
             // Grey brown below, dark on the feet.
-            blend(&mut c, vec3(0.200, 0.150, 0.105) * (1.0 + p.mottle), 0.70 * smooth(0.34, 0.16, y));
-            blend(&mut c, vec3(0.065, 0.047, 0.036), 0.75 * smooth(0.12, 0.03, y));
+            blend(
+                &mut c,
+                vec3(0.200, 0.150, 0.105) * (1.0 + p.mottle),
+                0.70 * smooth(0.34, 0.16, y),
+            );
+            blend(
+                &mut c,
+                vec3(0.065, 0.047, 0.036),
+                0.75 * smooth(0.12, 0.03, y),
+            );
             hair = 0.009 + 0.010 * smooth(0.22, 0.50, y);
         }
         if p.on == TAIL {
             blend(&mut c, soot, smooth(0.20, 0.45, self.tail_way(p, bones)));
             hair = 0.020;
         }
-        Spot { colour: c, hair, rough: 0.66 }
+        Spot {
+            colour: c,
+            hair,
+            rough: 0.66,
+        }
     }
 
     /// More than nothing on the bare skin of the nose, in millimetres.
     fn hyena_nose(p: &Place, m: Vec3) -> f32 {
         let half = 11.0 + 9.5 * smooth(12.0, 26.0, m.y);
-        (half - m.x - 0.5 * p.w).min(m.z + 9.0 - 5.0 * (m.x / 20.0).powi(2)).min(m.y - 10.0)
+        (half - m.x - 0.5 * p.w)
+            .min(m.z + 9.0 - 5.0 * (m.x / 20.0).powi(2))
+            .min(m.y - 10.0)
+            .min(37.0 - m.y + 0.5 * p.w)
     }
 
     /// The black brush, and the mane that is rust at the neck and browner behind.
@@ -290,6 +391,10 @@ impl Skin {
                 .lerp(vec3(0.130, 0.080, 0.048), smooth(0.2, 0.9, u))
                 .lerp(vec3(0.060, 0.038, 0.026), 0.55 * own * own)
         };
-        Spot { colour, hair: 0.02, rough: 0.55 }
+        Spot {
+            colour,
+            hair: 0.02,
+            rough: 0.55,
+        }
     }
 }
