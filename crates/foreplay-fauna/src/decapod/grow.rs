@@ -37,6 +37,51 @@ const LEAF: [f32; 13] = [
     0.0, 0.30, 0.46, 0.62, 0.84, 1.0, 0.98, 0.88, 0.78, 0.72, 0.60, 0.38, 0.0,
 ];
 
+/// The limb of a crab widens to the knee.
+const CRAB: [[f32; 2]; 13] = [
+    [0.0, 0.0],
+    [0.005, 0.42],
+    [0.02, 0.62],
+    [0.07, 0.70],
+    [0.17, 0.78],
+    [0.32, 0.90],
+    [0.52, 0.99],
+    [0.70, 1.03],
+    [0.86, 1.03],
+    [0.955, 0.98],
+    [0.985, 0.80],
+    [0.997, 0.45],
+    [1.0, 0.0],
+];
+
+/// The wrist of a great claw is a knuckle.
+const WRIST: [[f32; 2]; 13] = [
+    [0.0, 0.0],
+    [0.01, 0.30],
+    [0.05, 0.60],
+    [0.12, 0.74],
+    [0.24, 0.92],
+    [0.38, 1.0],
+    [0.54, 1.04],
+    [0.70, 1.04],
+    [0.82, 0.98],
+    [0.91, 0.82],
+    [0.965, 0.56],
+    [0.992, 0.22],
+    [1.0, 0.0],
+];
+
+fn round(form: &[[f32; 2]; 13], l: &Link) -> Rows {
+    form.iter()
+        .map(|&[t, r]| {
+            (
+                vec3(0.0, 0.0, t * l.long),
+                vec3(l.wide * r, l.high * r, l.high * r),
+            )
+        })
+        .unzip()
+}
+
 fn limb(l: &Link) -> Rows {
     let flat = l.high > 1.55 * l.wide;
     LIMB.iter()
@@ -231,13 +276,17 @@ impl Plan {
             let t = 0.14 + 0.72 * ((n * 0.618_034).fract() + 0.02 * own(n, 1.0));
             let u = 0.30 * (2.0 * (n + 0.5) / many as f32 - 1.0) + 0.01 * own(n, 2.0);
             let (at, out) = shell.form(u, t);
+            // The face has none but those named.
+            if at.z > 0.62 * self.shell[self.shell.len() - 1][0] {
+                continue;
+            }
             let size = long * (0.45 + 0.75 * t + 0.4 * own(n, 3.0));
             h.side = u.signum();
             h.put(
                 Part::Thorn,
                 [100 + i as usize, 0],
                 1.0,
-                spike(at, out * 0.55 + Vec3::Z * 0.9, size, 0.52 * size),
+                spike(at, out * 0.42 + Vec3::Z, size, 0.42 * size),
             );
             // Bristles stand before each.
             for k in 0..h.many(7.0) {
@@ -392,7 +441,7 @@ impl Plan {
                 continue;
             }
             let [x, y, z] = q.size;
-            let lean = Quat::from_rotation_x(q.lean);
+            let lean = Quat::from_rotation_z(q.splay * h.side) * Quat::from_rotation_x(q.lean);
             let rows = [
                 [-1.0f32, 0.0],
                 [-0.97, 0.45],
@@ -539,7 +588,12 @@ impl Plan {
         let stout = if i == 0 { 1.0 } else { c.other };
         for k in 0..2 {
             h.bone = first + k;
-            let arm = h.put(Part::Arm, [k, k], 0.9, limb(&c.arm[k])).clone();
+            let rows = match (self.sideways, k) {
+                (true, 0) => round(&CRAB, &c.arm[k]),
+                (true, _) => round(&WRIST, &c.arm[k]),
+                _ => limb(&c.arm[k]),
+            };
+            let arm = h.put(Part::Arm, [k, k], 0.9, rows).clone();
             h.thorny(
                 &arm,
                 1.0,
@@ -633,6 +687,14 @@ impl Plan {
     }
 
     fn put_legs(&self, h: &mut Heap, i: usize) {
+        let leg = |l: &Link| {
+            // Those of the shore crab are leaves.
+            if self.sideways && l.high < 1.9 * l.wide {
+                round(&CRAB, l)
+            } else {
+                limb(l)
+            }
+        };
         for (k, l) in self.legs.iter().enumerate() {
             let b = self.bones().leg + 6 * k + 3 * i;
             let [thigh, wrist, shin, claw] = l.links;
@@ -648,7 +710,7 @@ impl Plan {
                 [k, 0],
                 1.0,
                 turned(
-                    limb(&hip),
+                    leg(&hip),
                     Quat::IDENTITY,
                     vec3(0.0, 0.0, -0.10 * thigh.long),
                 ),
@@ -662,7 +724,7 @@ impl Plan {
                 [k, 0],
                 0.95,
                 turned(
-                    limb(&long),
+                    leg(&long),
                     Quat::IDENTITY,
                     vec3(0.0, 0.0, 0.14 * thigh.long),
                 ),
@@ -673,7 +735,7 @@ impl Plan {
                 [k, 1],
                 0.95,
                 turned(
-                    limb(&Link {
+                    leg(&Link {
                         long: wrist.long + 0.75 * wrist.wide,
                         ..wrist
                     }),
@@ -686,7 +748,7 @@ impl Plan {
                 [k, 2],
                 0.95,
                 turned(
-                    limb(&Link {
+                    leg(&Link {
                         long: shin.long + 0.95 * shin.wide,
                         ..shin
                     }),

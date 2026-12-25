@@ -195,7 +195,7 @@ pub fn far(p: Vec3, up: f32, rim: f32) -> f32 {
     d = join(d, head, 0.022);
     // The big breathing hole behind the eye.
     d = cut(d, limb(m, HOLE[0], HOLE[1], 0.0125, 0.0080), 0.009);
-    d = cut(d, egg(m - LOOK, Vec3::splat(BALL * 1.02)), 0.003);
+    d = lidded(d, m, &BAT_RAY, rim);
     // Shoulders of muscle along the back.
     d = join(
         d,
@@ -227,6 +227,29 @@ pub fn far(p: Vec3, up: f32, rim: f32) -> f32 {
     );
     let lean = vec3(m.x - 0.612 - 0.7 * (m.y - 0.02), m.y - 0.024, m.z);
     join(d, egg(lean, vec3(0.022, 0.024, 0.0045)), 0.008)
+}
+
+/// The skin `d` closed over the left eye down to an almond that points
+/// forward. A game's coarse skin leaves the lids to its own.
+pub(crate) fn lidded(d: f32, m: Vec3, kind: &Kind, rim: f32) -> f32 {
+    let q = m - kind.look;
+    let ball = kind.ball;
+    if rim > 0.003 {
+        return cut(d, egg(q, Vec3::splat(ball * 1.02)), 0.003);
+    }
+    if q.length() > 3.0 * ball {
+        return d;
+    }
+    let gaze = kind.gaze.normalize();
+    let fore = (Vec3::NEG_X + gaze * gaze.x).normalize();
+    let high = gaze.cross(fore) * gaze.cross(fore).y.signum();
+    let (a, u, out) = (q.dot(fore) / ball, q.dot(high) / ball, q.dot(gaze) / ball);
+    let d = join(d, q.length() - 1.17 * ball, 0.35 * ball);
+    // Flat above, where the brow hangs over it.
+    let tall = if u > 0.0 { 0.50 } else { 0.62 };
+    let open = vec2(a / 0.90, u / tall).length() + 0.10 * a.abs();
+    let hole = ((open - 1.0) * 0.55).max(0.2 - out) * ball;
+    cut(d, hole, 0.24 * ball)
 }
 
 /// Colour of its hide: dark above, white below, with a sharp border.

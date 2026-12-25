@@ -96,7 +96,7 @@ impl Batray {
                 film: Vec2::ZERO,
             })
         };
-        let net = 0.62 + 0.85 * ripple(c.p * 2.2) * smooth(-0.1, 0.8, c.n.y);
+        let net = 0.80 + 0.42 * ripple(c.p * 2.2) * smooth(-0.1, 0.8, c.n.y);
         match kind {
             SAND | GRASS => ground(kind, c, fine),
             BONE..=SOFT => {
