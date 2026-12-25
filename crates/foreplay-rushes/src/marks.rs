@@ -89,8 +89,12 @@ pub const BIRD: [Spot; 9] = [
     spot("tail", "the end of the tail", None, [255, 120, 220]),
 ];
 
-/// The points of a swimmer, from front to back along its middle.
-pub const SWIMMER: [Spot; 6] = [
+/// The points of a swimmer along its middle, from front to back, by their
+/// numbers in [`SWIMMER`].
+pub const MIDDLE: [usize; 7] = [0, 1, 2, 3, 6, 4, 5];
+
+/// The points of a swimmer.
+pub const SWIMMER: [Spot; 10] = [
     spot("snout", "tip of the snout", Some(1), [255, 70, 60]),
     spot(
         "eye",
@@ -121,6 +125,32 @@ pub const SWIMMER: [Spot; 6] = [
         "middle of the tail, where it forks",
         Some(4),
         [150, 110, 255],
+    ),
+    // These help, but are not needed: with the last two it is known best how
+    // far the animal is turned away.
+    spot(
+        "loin",
+        "middle of the body, halfway from the back fin to the thin part",
+        Some(3),
+        [255, 120, 220],
+    ),
+    spot(
+        "fin tip",
+        "tip of the back fin; from above, leave it out",
+        Some(8),
+        [200, 200, 200],
+    ),
+    spot(
+        "fin foot",
+        "where the front edge of the back fin meets the back",
+        Some(3),
+        [190, 140, 90],
+    ),
+    spot(
+        "belly",
+        "edge of the belly, straight across the body from the fin foot",
+        Some(3),
+        [120, 255, 200],
     ),
 ];
 

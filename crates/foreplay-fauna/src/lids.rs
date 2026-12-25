@@ -866,8 +866,8 @@ impl Plan {
             // His lids cut off more of the iris, and lie closer to the level.
             // Rounder and more open than a wolf's, and more level.
             (_, "coyote") => Slit {
-                up: 0.60,
-                low: 0.76,
+                up: 0.68,
+                low: 0.80,
                 ends: [1.26, 1.13],
                 level: 0.52,
                 dark: [0.30, 0.38, 0.32],
@@ -883,10 +883,10 @@ impl Plan {
             },
             // Long and slanting.
             (_, "red fox") => Slit {
-                up: 0.54,
-                low: 0.68,
+                up: 0.73,
+                low: 0.75,
                 ends: [1.34, 1.16],
-                level: 0.62,
+                level: 0.56,
                 dark: [0.26, 0.34, 0.28],
                 dive: 0.36,
                 reach: 0.64,
