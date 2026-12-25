@@ -37,6 +37,7 @@ pub mod face_form;
 pub mod face_instinct_bridge;
 pub mod face_ideal;
 mod face_ideal_cast;
+pub mod face_presets;
 pub mod face_lifelike;
 pub mod face_build;
 pub mod face_control;
