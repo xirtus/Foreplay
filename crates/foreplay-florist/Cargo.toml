@@ -1,0 +1,59 @@
+[package]
+name = "foreplay-florist"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Pick any builder Foreplay has, paint it on a map, and change it with sliders and colours: the placing tool, its picture, and the kinds of trees, plants, houses, landmarks, land, roads, walls and animals it offers"
+
+[features]
+default = []
+# The picture: the map and everything on it, through Tessera scatter.
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:foreplay-soil"]
+# The tool itself, for a window, an editor pane or a test.
+tool = ["render", "dep:egui", "dep:egui-wgpu", "dep:serde_json", "dep:serde"]
+# Its window, the program `florist`.
+app = ["tool", "dep:winit", "dep:egui-winit"]
+
+[[bin]]
+name = "florist"
+path = "src/bin/florist.rs"
+required-features = ["tool"]
+
+[dependencies]
+foreplay-bouquet = { path = "../foreplay-bouquet" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+foreplay-flora = { path = "../foreplay-flora" }
+foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-homestead = { path = "../foreplay-homestead" }
+foreplay-fauna = { path = "../foreplay-fauna" }
+foreplay-riviera = { path = "../foreplay-riviera" }
+foreplay-reef = { path = "../foreplay-reef" }
+foreplay-soil = { path = "../foreplay-soil", optional = true }
+foreplay-seaflora = { path = "../foreplay-seaflora" }
+bevy_math = { workspace = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+egui-winit = { version = "0.36", optional = true }
+image = { workspace = true }
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[[example]]
+name = "sizes"
+
+[[example]]
+name = "shot"
+required-features = ["tool"]
+
+[lints]
+workspace = true

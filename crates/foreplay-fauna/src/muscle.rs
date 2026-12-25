@@ -212,21 +212,17 @@ impl Node {
 impl Plan {
     /// Every muscle, laid under the skin of this animal.
     pub fn muscles(&self) -> Vec<Muscle> {
-        let mut all = Vec::new();
-        for &(name, job, front, radius, wide, holds) in MUSCLES {
+        crate::flesh::each(MUSCLES.len() * 2, |i| {
+            let (name, job, front, radius, wide, holds) = MUSCLES[i / 2];
             // Hunters bite with a temporal muscle that covers the skull.
             let bite = match (self.paws, name) {
                 (Some(_), "temporalis") => 2.4,
                 (Some(_), "masseter") => 1.4,
                 _ => 1.0,
             };
-            let radius = radius * bite;
-            for side in 0..2 {
-                let leg = side + if front { 0 } else { 2 };
-                all.push(self.lay(name, job, leg, [radius * self.hip, wide], holds));
-            }
-        }
-        all
+            let leg = i % 2 + if front { 0 } else { 2 };
+            self.lay(name, job, leg, [radius * bite * self.hip, wide], holds)
+        })
     }
 
     fn lay(

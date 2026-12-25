@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What a person drew. The only thing that is saved.
 
-use crate::Settings;
+use crate::{Habits, Settings, Shelf};
 use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -216,6 +216,13 @@ pub struct Pick {
     /// the usual spacing of the kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell: Option<f32>,
+    /// What it took over when it was swapped, which keeps every place where it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places_of: Option<PlacesOf>,
+    /// [`crate::Kind::edition`] when somebody last looked at it. A newer builder grows it anew
+    /// from the same settings; this only tells that it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<u32>,
 }
 
 impl Pick {
@@ -226,7 +233,80 @@ impl Pick {
             settings: Settings::default(),
             share: 1.0,
             cell: None,
+            places_of: None,
+            edition: None,
         }
+    }
+
+    /// The name its places are found by: its own, or the one it took over.
+    #[must_use]
+    pub fn places_name(&self) -> &str {
+        self.places_of.as_ref().map_or(&self.kind, |p| &p.kind)
+    }
+
+    /// Puts another kind in its place. Everything stands where it stood, and settings that both
+    /// kinds have, such as height or colour, are taken along.
+    pub fn swap(&mut self, shelf: &Shelf, to: &str) -> bool {
+        let Some(new) = shelf.get(to) else { return false };
+        let old = shelf.get(&self.kind);
+        let old_settings = old.map_or(&[][..], |k| k.settings());
+        let old = old.map(|k| k.habits(&self.settings));
+        if self.cell.is_none() {
+            self.cell = old.as_ref().map(|h| h.spacing);
+        }
+        if self.places_of.is_none() {
+            let h = old.unwrap_or_else(|| new.habits(&Settings::default()));
+            self.places_of = Some(PlacesOf {
+                kind: self.kind.clone(),
+                spacing: h.spacing,
+                size: h.size,
+                clump: h.clump,
+                rank: h.rank,
+            });
+        }
+        let mut settings = Settings::default();
+        for s in new.settings() {
+            // a size means the same for both only in the same unit and when it fits
+            let same = old_settings.iter().any(|o| o.key == s.key && o.unit() == s.unit());
+            if let Some(v) = self.settings.0.get(s.key).filter(|v| same && s.fit(v) == **v) {
+                settings.set(s, v);
+            }
+        }
+        self.kind.clone_from(&new.card().id);
+        self.settings = settings;
+        self.edition = Some(new.edition());
+        true
+    }
+}
+
+/// How the first kind of a swapped pick stood on the map.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlacesOf {
+    pub kind: String,
+    pub spacing: f32,
+    pub size: [f32; 2],
+    pub clump: f32,
+    pub rank: i32,
+}
+
+/// Something that needs more than this many times the room of what it replaces takes that room,
+/// and some places are lost: an oak wood in place of a poppy field.
+const FITS: f32 = 2.0;
+
+impl Pick {
+    /// The habits it is placed by: its own, or after a swap those of what stood there before.
+    #[must_use]
+    pub fn placed_by(&self, own: &Habits) -> Habits {
+        let mut h = own.clone();
+        if let Some(p) = &self.places_of {
+            h.size = p.size;
+            h.clump = p.clump;
+            h.rank = p.rank;
+            if own.spacing < FITS * p.spacing {
+                h.spacing = p.spacing;
+            }
+        }
+        h
     }
 }
 
@@ -288,6 +368,8 @@ pub struct Rules {
     pub clump: Option<f32>,
     /// 0 stands straight up, 1 square on the slope. `None` is the kind's own way.
     pub tilt: Option<f32>,
+    /// All look this way, in degrees, as trees bent by one wind. `None` is the kind's own way.
+    pub facing: Option<f32>,
     /// Metres over which it thins out towards the edge.
     pub soft_edge: f32,
     /// Ignore steepness, water and kind of ground.
@@ -306,6 +388,7 @@ impl Default for Rules {
             vary: 1.0,
             clump: None,
             tilt: None,
+            facing: None,
             soft_edge: 1.0,
             anywhere: false,
             thick_follows: Vec::new(),
@@ -390,5 +473,42 @@ impl Plan {
     }
     pub fn get_mut(&mut self, id: PatchId) -> Option<&mut Patch> {
         self.patches.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Swaps a kind for another everywhere on the map, also where it was picked by hand. Every
+    /// place, every size and every change by hand stays. Returns how many patches it was in.
+    pub fn swap(&mut self, shelf: &Shelf, from: &str, to: &str) -> usize {
+        let mut count = 0;
+        for p in &mut self.patches {
+            let picks = p.mix.iter_mut().chain(p.edits.values_mut().filter_map(|e| e.pick.as_mut()));
+            let mut hit = false;
+            for k in picks.filter(|k| k.kind == from) {
+                hit |= k.swap(shelf, to);
+            }
+            count += usize::from(hit);
+        }
+        count
+    }
+
+    /// Kinds on this map whose builder is newer now than when the map was last looked at.
+    #[must_use]
+    pub fn renewed(&self, shelf: &Shelf) -> Vec<String> {
+        let mut all: Vec<String> = self
+            .patches
+            .iter()
+            .flat_map(|p| &p.mix)
+            .filter(|k| k.edition.is_some_and(|e| shelf.get(&k.kind).is_some_and(|n| n.edition() > e)))
+            .map(|k| k.kind.clone())
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// Writes down that somebody has seen the map with the builders of today.
+    pub fn seen(&mut self, shelf: &Shelf) {
+        for k in self.patches.iter_mut().flat_map(|p| &mut p.mix) {
+            k.edition = shelf.get(&k.kind).map(|n| n.edition()).or(k.edition);
+        }
     }
 }

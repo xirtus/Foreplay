@@ -27,10 +27,10 @@ pub use fill::{Place, Why, Window, apply_edits, fill, why};
 pub use ground::{Flat, Ground, Matter};
 pub use kind::{
     Ask, Card, Draw, Family, FootGrid, Grown, Habits, Kind, LandChange, Lod, OnLine, Part, Seat,
-    Shelf, Skin, Turn, Vertex,
+    Shelf, Skin, Turn, Vertex, grain,
 };
 pub use plan::{
-    Edit, Follow, FollowWhat, Patch, PatchId, Pick, Plan, Rules, Shape, SlotKey, Spot, Stroke,
+    Edit, Follow, FollowWhat, Patch, PatchId, Pick, PlacesOf, Plan, Rules, Shape, SlotKey, Spot, Stroke,
 };
 pub use setting::{Changes, Dial, Setting, SettingKind, Settings, Value};
 

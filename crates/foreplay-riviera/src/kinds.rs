@@ -3,9 +3,9 @@
 //! better builder behind the same card changes every place that uses it.
 
 use crate::sculpt::Relief;
-use crate::house::{House, HouseSpec, Roof, Stair, Style, Trim, house};
+use crate::house::{HouseSpec, Roof, Stair, Style, Trim, house};
 use crate::{BuildingModel, Carrier, FountainSpec, Stuff, fountain};
-use foreplay_bouquet::{Ask, Card, Draw, Family, Grown, Habits, Kind, Lod, Part, Seat, Setting, Settings, Shelf, Skin, Vertex};
+use foreplay_bouquet::{Ask, Card, Draw, Family, Grown, Habits, Kind, Lod, OnLine, Part, Seat, Setting, Settings, Shelf, Skin, Turn, Vertex};
 use std::sync::Arc;
 
 /// Puts the whole set on a shelf.
@@ -133,11 +133,12 @@ impl Kind for FountainKind {
     fn habits(&self, settings: &Settings) -> Habits {
         Habits {
             draws: &[Draw::Spot],
-            slope: [0.0, 4.0],
+            slope: [0.0, 12.0],
             spacing: 6.0 * settings.number(&self.settings, "radius"),
+            levels: true,
             size: [1.0, 1.0],
             variants: 1,
-            rank: 60,
+            rank: 700,
             ..Habits::default()
         }
     }
@@ -173,7 +174,7 @@ impl HouseKind {
             Setting::choice("stair", "Outside stair", "up to a door on the first floor", &[("none", "None"), ("left", "Left"), ("right", "Right")], "none"),
             dial("street", "Street", "height of the street at the foot of that stair", [-6.0, 1.0], -0.17, "m"),
         ];
-        let card = Card { id: "riviera.house".into(), name: "Coast house".into(), family: Family::Things, words: "building home villa shutters balcony arcade shop harbour town italy greece white".into() };
+        let card = Card { id: "riviera.house".into(), name: "Coast house".into(), family: Family::Buildings, words: "building home villa shutters balcony arcade shop harbour town italy greece white".into() };
         Self { card, settings }
     }
     fn spec(&self, ask: &Ask<'_>) -> HouseSpec {
@@ -219,12 +220,16 @@ impl Kind for HouseKind {
     }
     fn habits(&self, settings: &Settings) -> Habits {
         Habits {
-            draws: &[Draw::Spot],
-            slope: [0.0, 12.0],
+            draws: &[Draw::Spot, Draw::Line, Draw::Area],
+            on_line: OnLine::Row,
+            slope: [0.0, 24.0],
             spacing: settings.number(&self.settings, "wide") + 1.0,
             size: [1.0, 1.0],
-            variants: 1,
-            rank: 70,
+            turn: Turn::ToWay,
+            clump: 0.0,
+            variants: 4,
+            rank: 800,
+            levels: true,
             ..Habits::default()
         }
     }
@@ -240,7 +245,7 @@ impl Kind for HouseKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Fountain;
+    use crate::{Fountain, house::House};
     use foreplay_bouquet::{SettingKind, Value};
 
     #[test]
