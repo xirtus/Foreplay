@@ -390,8 +390,12 @@ impl Heart {
     /// Feelings share a face, but the strongest has most of it: brows that
     /// anger lowers and fear lifts equally would say nothing.
     fn shares(&self) -> (Feels, f32) {
-        // A blow or a start takes the face from whatever was on it.
-        let taken = [SURPRISED, PAIN].map(|k| 1.0 - 0.9 * self.shown[k].min(1.0));
+        // A fresh blow or start takes the face from whatever was on it, and
+        // gives it back as it fades.
+        let taken = [SURPRISED, PAIN].map(|k| {
+            let fresh = ((self.shown[k] - 0.3) / 0.5).clamp(0.0, 1.0);
+            1.0 - 0.9 * fresh * fresh * (3.0 - 2.0 * fresh)
+        });
         let left: Feels = std::array::from_fn(|k| {
             self.shown[k] * if k == PAIN { 1.0 } else { taken[1] } * if k == SURPRISED || k == PAIN { 1.0 } else { taken[0] }
         });
@@ -586,6 +590,9 @@ mod tests {
                 let (was, now, full) = (glare.face.values[k], hit.face.values[k], hurt.face.values[k]);
                 assert!(now > was + 0.6 * (full - was), "channel {k}: {was} {now} {full}");
             }
+            // It hands the face over again: to fear, when she runs.
+            let runs = after([0.0, 0.3, 0.4, 1.0, 0.0, 0.0, 0.4], 0.6, &mut h);
+            assert!(runs.face.values[6] > runs.face.values[10], "eyes wide, not shut");
         }
     }
 
