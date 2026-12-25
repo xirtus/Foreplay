@@ -274,6 +274,14 @@ impl Flipper {
     pub fn long(&self) -> f32 {
         self.line[self.line.len() - 1][0]
     }
+
+    /// Its front and rear edge and half its thickness at `s` along it.
+    fn at(&self, s: f32) -> [f32; 3] {
+        let i = self.line.partition_point(|l| l[0] < s).clamp(1, self.line.len() - 1);
+        let (a, b) = (self.line[i - 1], self.line[i]);
+        let t = ((s - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0);
+        [1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * t)
+    }
 }
 
 impl Kind {
@@ -405,7 +413,10 @@ impl Kind {
         if n.dot(body.out(spot.x, spot.y)) < 0.0 {
             n = -n;
         }
-        (mid - n * (self.ball * 0.64), n)
+        // Behind lids as long as an almond the ball lies deeper: their
+        // corners would stand out from the head else.
+        let deep = 0.64 + 0.17 * smooth(0.3, 0.8, self.lid.corners[0]);
+        (mid - n * (self.ball * deep), n)
     }
 
     /// How far a place is from the middle of the eye on its side, as the lids
@@ -601,7 +612,12 @@ impl Kind {
                 let stiff = back * smooth(0.92, 1.12, q) * smooth(2.9, 2.6, q);
                 // All the feathers of a penguin are short, stiff and alike.
                 let scaly = self.flipper.is_some();
-                let stiff = if scaly { 1.0 } else { stiff };
+                let stiff = if scaly {
+                    // On head, neck and breast they are as fine as fur.
+                    smooth(1.55, 1.25, r.abs()) * smooth(0.80, 1.10, q)
+                } else {
+                    stiff
+                };
                 let kind = if stiff > 0.5 { MANTLE } else { DOWNY };
                 let [at, wide, more] = self.crest;
                 let crest = smooth(wide, 0.3 * wide, (q - at).abs()) * smooth(1.0, 0.5, r.abs());
@@ -615,7 +631,9 @@ impl Kind {
                     level(self.plumes, q) * (1.0 + if scaly { 0.0 } else { 0.35 * stiff }) * near;
                 let lance = self.shut.lance * stiff;
                 let slim = self.slim * (1.0 + 0.10 * smooth(0.5, 1.5, q)) * (1.0 - 0.38 * lance);
-                let mut f = vane(long * 1.2, long * slim, 0.9 - 0.45 * stiff);
+                // The close coat of a penguin has no gaps.
+                let loose = if scaly { 0.25 } else { 0.9 - 0.45 * stiff };
+                let mut f = vane(long * 1.2, long * slim, loose);
                 f.long += more * crest * (0.6 + 0.8 * own(seed));
                 f.tip += 0.3 * lance;
                 let sleek = self.sleek * (1.0 - stiff);
@@ -639,7 +657,9 @@ impl Kind {
                     f,
                     [
                         0.2 * near + 4.0 * s * lift,
-                        0.6 * near + 0.045 * long + 0.8 * more * crest,
+                        // Those of a penguin lie as close as scales.
+                        if scaly { 0.15 * near + 0.012 * long } else { 0.6 * near + 0.045 * long }
+                            + 0.8 * more * crest,
                     ],
                     1,
                 );
@@ -967,10 +987,17 @@ impl Kind {
         let long = level(self.plumes, 1.8) * 0.75;
         let scaly = self.flipper.is_some();
         let boots = self.legs.boots;
-        let end = if scaly || boots { 0.93 } else { 0.68 };
+        // A warm water penguin is bare from the hock down.
+        let bare = scaly && !boots;
+        let end = match (scaly || boots, bare) {
+            (true, false) => 0.93,
+            (true, true) => 0.76,
+            _ => 0.68,
+        };
         coat(l, seed, [2.0, end * l.long()], |a, r, _| {
             let low = if scaly { 0.35 } else { 1.0 } * smooth(0.45, 0.95, a / l.long());
-            let long = long * (1.0 - if boots { 0.72 } else { 0.55 } * low);
+            let trim = if boots && !scaly || bare { 0.72 } else { 0.55 };
+            let long = long * (1.0 - trim * low);
             let mut one = plume(
                 vec2(a, r),
                 THIGH,
@@ -1387,9 +1414,10 @@ impl Kind {
             .map(|k| {
                 let (a, r) = place(k);
                 let (p, bare) = self.hide_at(body, flying, a, r);
-                let near = Self::off(eye, p).length();
+                let d = Self::off(eye, p);
+                let near = d.length() / self.lid.rim(d.y.atan2(d.x)).max(1.0);
                 // It makes room for the ball.
-                let sink = 0.45 * self.ball * smooth(self.open * 1.25, self.open * 0.8, near);
+                let sink = 0.45 * self.ball * smooth(self.open * (1.25 - 0.13 * self.lid.corners[0]), self.open * 0.8, near);
                 let flesh = bare.or_else(|| hide(p, a, r)).unwrap_or(Vec3::splat(0.02));
                 (p - body.out(a, r) * sink, flesh)
             })
@@ -1680,25 +1708,42 @@ impl Kind {
                 .map_or(0.0, |q| q.x)
         };
         let from = root.x - 0.5 * f.line[0][3];
-        // Straight down and out, just so far that it touches nowhere.
-        let slope = f
-            .line
-            .iter()
-            .filter(|l| l[0] > 0.2 * f.long())
-            .flat_map(|&[s, lead, trail, thick]| {
-                [lead, trail, 0.0].map(|e| {
-                    let p = root + run * s + ahead * e * 0.8;
-                    (out(p) + thick + 0.02 * f.long() - from) / s
-                })
-            })
-            .fold(0.0, f32::max);
-        let way = (run + Vec3::X * slope).normalize();
+        // How far out it must be at a place along it to touch nowhere.
+        let mut need = vec![Vec2::ZERO];
+        need.extend((3..=40).map(|i| {
+            let s = f.long() * i as f32 / 40.0;
+            let [lead, trail, thick] = f.at(s);
+            let far = [lead, trail, 0.0]
+                .map(|e| out(root + run * s + ahead * e * 0.8))
+                .into_iter()
+                .fold(f32::MIN, f32::max);
+            vec2(s, far + thick + 0.012 * f.long() - from)
+        }));
+        // It hangs down over the flank in one bow, as a cord laid over it.
+        let bow = |s: f32| {
+            let s = s.clamp(0.0, f.long());
+            let mut most = f32::MIN;
+            for (i, a) in need.iter().enumerate() {
+                for b in &need[i..] {
+                    if a.x <= s && s <= b.x {
+                        let t = (s - a.x) / (b.x - a.x).max(1e-3);
+                        most = most.max(a.y + (b.y - a.y) * t);
+                    }
+                }
+            }
+            most
+        };
+        let eased = |s: f32| {
+            let far = |k: i32| (0.02 * k as f32 * f.long()).min(s.max(0.0)).min((f.long() - s).max(0.0));
+            (-6..=6).map(|k: i32| bow(s + far(k.abs()) * k.signum() as f32)).sum::<f32>() / 13.0
+        };
+        let way = run;
         let face = (Vec3::X - way * way.x).normalize();
         let ahead = way.cross(face);
         // It comes out of the shoulder in a curve, under the coat of the body.
         let at = |s: f32, lead: f32, trail: f32| {
             let deep = 0.075 * f.long() * smooth(0.20, -0.10, s / f.long());
-            root.with_x(from - deep) + way * s + ahead * 0.5 * (lead + trail)
+            root.with_x(from - deep + eased(s)) + way * s + ahead * 0.5 * (lead + trail)
         };
         let [_, lead, trail, thick] = f.line[0];
         let mut line = vec![Slice {

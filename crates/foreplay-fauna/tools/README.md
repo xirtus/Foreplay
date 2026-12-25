@@ -23,6 +23,15 @@ picture alone looked plausible. What worked is measuring:
    from exactly where photograph `I` was taken. Blend the two half and half: the
    nose, lids, lips, ears and markings must fall on each other. This showed in
    minutes what four rounds by eye had not.
+   For any other animal of the portraits, birds too, use `overlay.py`: write
+   every triangle once with `DUMP=ours.f32 portrait x.png NAME-side 500 1`,
+   read a few places off `overlay.py views`, mark the same places on the
+   photograph, then `overlay.py lay` draws photograph with our outline, ours,
+   and half of each. `overlay.py from` prints `FROM=`, the photograph's camera
+   for `portrait`, so the finished picture can be cut beside the photograph.
+   `BARE=1` draws colours without light, quickly. Trace the outline of a whole
+   side view, not only the head: necks, bellies and legs were off by more than
+   faces.
 9. **Ask somebody who was not told** what animal it is, before it is shown.
 
 What the wolf taught:

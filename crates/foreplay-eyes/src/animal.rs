@@ -261,8 +261,8 @@ impl AnimalEye {
             Self::Jumper => 0.55,
             Self::Ocellus => 0.35,
             Self::Pearl => 0.30,
-            Self::Emperor => 13.0,
-            Self::King => 12.6,
+            Self::Emperor => 16.0,
+            Self::King => 14.0,
             Self::Jackass => 9.4,
             Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
@@ -787,25 +787,29 @@ impl AnimalEye {
                 white: DARK,
                 ..look(0.585, 0.44, round, [0.105, 0.088, 0.070], [0.085, 0.070, 0.056], RUFF)
             },
+            // Nearly all that shows is cornea, and that is flat, as it does
+            // little under water. The iris is so dark that no edge is seen.
             Self::Emperor => Look {
                 white: DARK,
+                dome: 1.5,
                 ..look(
-                    0.585,
+                    0.64,
                     0.34,
                     round,
-                    [0.034, 0.018, 0.011],
-                    [0.046, 0.024, 0.015],
+                    [0.017, 0.010, 0.008],
+                    [0.021, 0.013, 0.010],
                     RUFF,
                 )
             },
             Self::King => Look {
                 white: DARK,
+                dome: 1.4,
                 ..look(
                     0.603,
                     0.13,
                     round,
-                    [0.080, 0.044, 0.023],
-                    [0.100, 0.056, 0.029],
+                    [0.050, 0.027, 0.015],
+                    [0.064, 0.035, 0.019],
                     RUFF,
                 )
             },
@@ -815,8 +819,8 @@ impl AnimalEye {
                     0.628,
                     0.36,
                     round,
-                    [0.040, 0.024, 0.017],
-                    [0.052, 0.032, 0.021],
+                    [0.024, 0.014, 0.011],
+                    [0.031, 0.019, 0.013],
                     RUFF,
                 )
             },

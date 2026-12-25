@@ -1,7 +1,7 @@
 //! The emperor penguin of the Antarctic ice. Its outline, bill, eye and pattern are measured from
 //! photographs in the public domain (iNaturalist 769846210, 775406732, 351615740 and 768714601, CC0). Nothing of the pictures is in here but the measures.
 
-use super::{at_edge, fringe};
+use super::fringe;
 use crate::beak::{Lid, clouds, seam, sheets};
 use crate::coat::smooth;
 use crate::owl::{LINING, UPPER_COVERT};
@@ -11,48 +11,52 @@ use crate::webfoot::Foot;
 use crate::wing::{Arm, level};
 use bevy_math::{Vec3, vec2, vec3};
 
-const BLACK: Vec3 = Vec3::new(0.012, 0.011, 0.012);
-const SLATE: Vec3 = Vec3::new(0.030, 0.032, 0.040);
-const WHITE: Vec3 = Vec3::new(0.80, 0.79, 0.755);
-const CREAM: Vec3 = Vec3::new(0.80, 0.71, 0.44);
-const YELLOW: Vec3 = Vec3::new(0.84, 0.56, 0.09);
-const ORANGE: Vec3 = Vec3::new(0.80, 0.29, 0.010);
+const BLACK: Vec3 = Vec3::new(0.0125, 0.0105, 0.0095);
+const SLATE: Vec3 = Vec3::new(0.029, 0.030, 0.034);
+const WHITE: Vec3 = Vec3::new(0.83, 0.81, 0.74);
+const CREAM: Vec3 = Vec3::new(0.85, 0.74, 0.42);
+const BUTTER: Vec3 = Vec3::new(0.80, 0.63, 0.31);
+const YELLOW: Vec3 = Vec3::new(0.88, 0.50, 0.035);
+const ORANGE: Vec3 = Vec3::new(0.86, 0.33, 0.006);
 
 /// How far back the black of its head reaches, by the place round it.
 const HOOD: Line = &[
-    [0.0, 0.680],
-    [0.6, 0.668],
-    [1.07, 0.663],
-    [1.20, 0.700],
-    [1.27, 0.790],
-    [1.36, 0.860],
-    [1.66, 0.868],
-    [2.10, 0.878],
-    [std::f32::consts::PI, 0.975],
+    [0.000, 0.665],
+    [0.180, 0.650],
+    [0.480, 0.630],
+    [0.700, 0.612],
+    [0.930, 0.608],
+    [1.050, 0.622],
+    [1.220, 0.655],
+    [1.320, 0.700],
+    [1.370, 0.735],
+    [1.420, 0.758],
+    [1.500, 0.768],
+    [1.650, 0.772],
+    [2.000, 0.782],
+    [2.400, 0.800],
+    [3.200, 0.820],
 ];
 
 /// How far round the dark of its back reaches, along the body.
 const BACK: Line = &[
-    [0.905, 0.62],
-    [0.925, 1.12],
-    [0.955, 1.28],
-    [1.010, 1.46],
-    [1.057, 1.45],
-    [1.112, 1.37],
-    [1.165, 1.34],
-    [1.215, 1.18],
-    [1.375, 1.14],
-    [1.480, 1.18],
-    [1.600, 1.23],
-    [1.725, 1.28],
-    [1.958, 1.32],
-    [1.985, 1.26],
-    [2.010, 0.86],
-    [2.060, 0.62],
-    [2.420, 0.44],
-    [2.800, 0.72],
-    [2.910, 1.31],
-    [2.960, 3.20],
+    [0.750, 1.500],
+    [0.780, 1.650],
+    [0.880, 1.664],
+    [1.012, 1.630],
+    [1.110, 1.570],
+    [1.214, 1.560],
+    [1.327, 1.490],
+    [1.470, 1.400],
+    [1.650, 1.270],
+    [1.811, 1.180],
+    [1.843, 1.249],
+    [1.881, 1.390],
+    [1.922, 1.553],
+    [1.956, 1.738],
+    [1.967, 1.911],
+    [1.976, 2.210],
+    [2.000, 3.200],
 ];
 
 fn paint(s: Spot) -> Vec3 {
@@ -61,7 +65,8 @@ fn paint(s: Spot) -> Vec3 {
         UPPER_COVERT => {
             let rear = smooth(-0.93, -0.985, s.r);
             let scale = 0.85 + 0.35 * smooth(0.5, 0.95, s.u);
-            (vec3(0.031, 0.035, 0.046) * scale * tone)
+            // Its front edge is black, as the stripe above it.
+            (vec3(0.052, 0.055, 0.064).lerp(BLACK, 0.9 * smooth(0.80, 0.95, s.r)) * scale * tone)
                 .lerp(WHITE, 0.9 * rear * smooth(0.12, 0.3, s.q))
         }
         LINING => {
@@ -74,55 +79,64 @@ fn paint(s: Spot) -> Vec3 {
         THIGH => WHITE * tone,
         _ => {
             let far = s.q - level(HOOD, s.r);
-            let hood = smooth(0.006, -0.006, far + 0.010 * (s.own - 0.5));
-            // Behind it orange runs out into yellow, cream and the white of
-            // the breast.
-            let side = smooth(0.55, 0.95, s.r) * smooth(1.75, 1.32, s.r);
-            let breast = smooth(1.25, 1.75, s.r);
-            let mut pale = YELLOW.lerp(CREAM, smooth(0.03, 0.12, far));
-            pale = pale.lerp(
-                ORANGE,
-                side * smooth(0.105, 0.045, far + 0.02 * (s.own - 0.5)),
-            );
-            pale = pale.lerp(CREAM, breast * 0.75);
+            let hood = smooth(0.004, -0.004, far + 0.004 * (s.own - 0.5));
+            // Behind it, on the side of the neck, a clear yellow that runs out
+            // into cream after two centimetres. Under the chin the breast is
+            // the colour of butter, and white from the shoulders down.
+            let side = smooth(0.30, 0.50, s.r) * smooth(1.52, 1.36, s.r);
+            let breast = smooth(1.20, 1.55, s.r);
+            let reach = 0.02 + 0.055 * smooth(0.45, 1.0, s.r);
             let run = 0.6 * spots(vec2(s.q * 9.0, s.r * 7.0)) + 0.4 * s.own;
-            pale = pale.lerp(WHITE, smooth(0.10, 0.42, far + 0.10 * run - 0.10 * breast));
-            // The nape is dark, and greys into the back.
-            let nape = smooth(0.42, 0.24, s.r + 0.10 * (s.own - 0.5));
-            let grey = smooth(0.74, 0.98, s.q) * smooth(1.05, 0.35, s.r);
-            pale = pale.lerp(fringe(SLATE, 0.30, s), (0.85 * grey).max(nape));
+            let warm = smooth(0.30, 0.0, far + 0.06 * run);
+            let mut pale = CREAM.lerp(BUTTER, breast * warm);
+            let gold = YELLOW.lerp(ORANGE, smooth(reach + 0.01, 0.4 * reach, far));
+            pale = pale.lerp(
+                gold,
+                side * smooth(0.075, 0.0, far - reach + 0.02 * (s.own - 0.5)),
+            );
+            pale = pale.lerp(WHITE, smooth(1.0, 1.35, s.q + 0.06 * run));
+            // The nape is dark, and what is pale greys into the back.
+            let nape = smooth(0.30, 0.13, s.r + 0.08 * (s.own - 0.5));
+            let from = 0.72 + 0.11 * smooth(0.2, 1.1, s.r);
+            let grey = smooth(from, from + 0.16, s.q + 0.05 * (s.own - 0.5));
+            pale = pale.lerp(fringe(SLATE, 0.20, s), nape);
             // Back, with a black stripe along its edge.
-            let edge = at_edge(BACK, s);
-            let on = smooth(0.012, -0.012, edge) * smooth(0.895, 0.925, s.q);
-            let stripe = smooth(-0.46, -0.32, edge) * smooth(1.55, 1.25, s.q);
-            let back = fringe(SLATE, 0.24, s).lerp(BLACK, stripe);
-            let c = pale.lerp(back, on);
-            c.lerp(BLACK * (1.0 + 0.6 * s.u), hood) * tone
+            let edge = s.r - level(BACK, s.q) + 0.014 * (s.own - 0.5);
+            let on = smooth(0.012, -0.012, edge);
+            let stripe = smooth(-0.30, -0.22, edge)
+                * smooth(1.55, 1.25, s.q)
+                * smooth(0.0, 0.012, s.q - level(TOP, s.r));
+            let c = pale.lerp(fringe(SLATE, 0.15, s), on * grey);
+            let c = c.lerp(BLACK, on * stripe);
+            c.lerp(BLACK * (0.55 + 0.3 * s.u), hood) * tone
         }
     }
 }
+
+/// Where the black stripe begins on the neck, by the place round it.
+const TOP: Line = &[[1.28, 0.82], [1.40, 0.79], [1.50, 0.782], [1.65, 0.778]];
 
 /// Above this line the plate of its lower bill is pink, below violet.
 const VIOLET: &[[f32; 2]] = &[
     [-16.0, -13.0],
     [0.0, -11.2],
-    [8.0, -9.6],
-    [23.0, -6.4],
-    [29.0, -4.0],
+    [8.0, -11.2],
+    [23.0, -10.4],
+    [31.0, -8.0],
 ];
 
 fn plate(q: Vec3) -> Vec3 {
-    let pink = vec3(0.74, 0.265, 0.215);
-    let violet = vec3(0.085, 0.075, 0.260);
+    let pink = vec3(0.90, 0.33, 0.155);
+    let violet = vec3(0.120, 0.080, 0.215);
     let grey = vec3(0.060, 0.070, 0.088);
     let wear = sheets(q);
     let line = level(VIOLET, q.z) + 0.5 * wear;
     let c = pink * (1.0 + 0.05 * wear);
     let c = c.lerp(
         violet,
-        smooth(line + 1.3, line - 1.3, q.y).max(smooth(23.0, 30.0, q.z + wear)),
+        smooth(line + 1.3, line - 1.3, q.y).max(smooth(26.0, 36.0, q.z + wear)),
     );
-    let c = c.lerp(grey, smooth(30.0, 40.0, q.z + 2.0 * wear));
+    let c = c.lerp(grey, smooth(36.0, 46.0, q.z + 2.0 * wear));
     let c = c.lerp(BLACK * 1.6, smooth(52.0, 62.0, q.z));
     // Its end under the eye is amber.
     c.lerp(vec3(0.62, 0.36, 0.13), smooth(-57.0, -64.0, q.z))
@@ -136,8 +150,8 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
         let strip = smooth(0.42, 0.24, h) * smooth(24.0, 4.0, q.z);
         let scuff = smooth(0.45, 0.75, clouds(vec2(q.z * 0.30, q.y * 0.9)));
         black
-            .lerp(blue, 0.85 * strip)
-            .lerp(vec3(0.075, 0.074, 0.080), 0.35 * scuff)
+            .lerp(blue, 0.22 * strip)
+            .lerp(vec3(0.075, 0.074, 0.080), 0.15 * scuff)
     } else {
         plate(q) * (1.0 - 0.55 * smooth(0.10, 0.0, h))
     }
@@ -178,19 +192,20 @@ fn skin(q: Vec3) -> (Vec3, f32) {
 }
 
 const GAPE: &[[f32; 2]] = &[
-    [-64.4, -12.9],
-    [-57.3, -7.7],
-    [-44.9, -2.8],
-    [-32.5, 0.3],
-    [-17.0, 1.4],
-    [0.0, 0.5],
+    [-60.0, -10.2],
+    [-46.0, -4.8],
+    [-34.0, -1.9],
+    [-22.0, -0.5],
+    [-10.0, -0.5],
+    [0.0, 0.3],
 ];
 const CHIN: &[[f32; 2]] = &[
-    [-64.4, -13.2],
-    [-41.8, -12.6],
-    [-26.0, -12.4],
-    [-10.8, -13.3],
-    [0.0, -14.4],
+    [-60.0, -10.4],
+    [-47.0, -9.4],
+    [-35.5, -9.4],
+    [-24.0, -10.2],
+    [-12.7, -11.3],
+    [0.0, -13.6],
 ];
 
 fn bare(_: Spot, _: Vec3) -> f32 {
@@ -198,81 +213,82 @@ fn bare(_: Spot, _: Vec3) -> f32 {
 }
 
 const LINE: &[[f32; 5]] = &[
-    [2.4, -22.3, 19.3, 26.6, 26.0],
-    [3.0, -35.6, 24.6, 35.0, 33.5],
-    [2.7, -51.5, 34.1, 42.9, 41.2],
-    [0.1, -69.6, 47.8, 49.0, 47.5],
-    [-6.3, -88.5, 71.0, 52.2, 51.0],
-    [-18.0, -106.7, 93.3, 53.3, 52.1],
-    [-35.1, -122.3, 108.9, 52.1, 53.8],
-    [-57.0, -133.7, 74.7, 51.2, 55.8],
-    [-82.7, -139.6, 68.1, 80.0, 69.6],
-    [-110.1, -140.1, 66.1, 97.5, 85.1],
-    [-139.0, -137.7, 70.1, 117.3, 100.6],
-    [-168.6, -134.1, 78.2, 135.4, 116.3],
-    [-199.5, -129.5, 90.0, 151.5, 124.8],
-    [-231.8, -124.0, 104.0, 166.3, 133.7],
-    [-264.5, -118.2, 117.5, 178.5, 139.9],
-    [-298.8, -112.7, 128.8, 189.6, 145.4],
-    [-334.2, -107.7, 137.1, 201.0, 151.1],
-    [-370.6, -103.6, 142.9, 207.2, 156.9],
-    [-408.1, -100.5, 146.0, 207.0, 162.9],
-    [-446.7, -98.1, 146.2, 206.0, 168.4],
-    [-485.8, -96.8, 145.2, 205.4, 170.5],
-    [-526.3, -97.2, 142.1, 204.9, 170.7],
-    [-567.3, -100.1, 136.0, 205.9, 166.8],
-    [-609.5, -105.7, 126.3, 207.5, 162.0],
-    [-651.1, -114.4, 112.1, 208.1, 157.1],
-    [-693.1, -127.8, 89.3, 191.9, 152.2],
-    [-732.9, -147.9, 61.8, 102.6, 118.8],
-    [-767.5, -177.4, 16.5, 38.6, 82.1],
-    [-794.3, -215.0, 4.8, 24.0, 54.7],
-    [-811.9, -257.5, 5.0, 5.0, 48.0],
+    [-2.2, -23.9, 17.0, 28.2, 26.4],
+    [-1.3, -39.4, 20.4, 45.0, 31.8],
+    [-0.6, -58.8, 27.2, 51.0, 38.9],
+    [-1.9, -73.3, 35.0, 50.0, 43.3],
+    [-6.2, -87.2, 44.8, 49.0, 46.8],
+    [-13.4, -99.8, 51.0, 49.0, 49.7],
+    [-23.2, -110.5, 56.2, 49.0, 51.7],
+    [-35.1, -118.9, 64.6, 51.0, 52.5],
+    [-48.5, -124.6, 74.5, 56.0, 56.2],
+    [-62.7, -127.6, 87.5, 70.0, 56.9],
+    [-82.0, -129.9, 96.9, 103.4, 61.2],
+    [-106.1, -132.7, 105.2, 120.1, 77.2],
+    [-130.2, -135.7, 113.3, 128.0, 97.8],
+    [-154.3, -138.8, 122.2, 135.5, 114.2],
+    [-183.2, -142.6, 133.8, 144.0, 129.0],
+    [-221.7, -147.4, 145.4, 153.7, 141.1],
+    [-260.3, -151.8, 153.4, 161.2, 149.9],
+    [-308.7, -156.2, 158.6, 167.8, 158.8],
+    [-357.1, -159.4, 160.5, 171.5, 165.6],
+    [-405.6, -161.6, 159.8, 169.6, 169.6],
+    [-454.1, -163.1, 157.2, 165.6, 170.9],
+    [-502.7, -164.6, 150.8, 160.3, 168.2],
+    [-551.2, -167.1, 142.6, 154.2, 162.5],
+    [-599.5, -171.9, 132.0, 148.1, 157.2],
+    [-647.2, -180.7, 118.1, 144.9, 156.3],
+    [-684.4, -192.0, 106.5, 140.3, 151.9],
+    [-719.4, -208.7, 91.2, 110.0, 139.6],
+    [-750.3, -232.1, 65.5, 76.8, 119.7],
+    [-769.6, -253.9, 37.6, 61.7, 101.5],
+    [-785.4, -278.3, 29.1, 48.4, 81.1],
+    [-800.1, -308.9, 21.1, 39.5, 63.3],
+    [-812.2, -340.7, 12.0, 29.0, 53.9],
 ];
 
-static ARM: Arm = super::arm(360.0);
+static ARM: Arm = super::arm(373.0);
 
 static BLADE: &[[f32; 4]] = &[
-    [0.0, 9.6, -44.7, 15.0],
-    [31.9, 8.3, -37.7, 12.0],
-    [54.3, 12.8, -44.7, 10.8],
-    [79.9, 19.2, -47.9, 9.5],
-    [121.4, 30.4, -47.9, 8.5],
-    [153.4, 36.1, -32.6, 7.5],
-    [191.7, 40.9, -22.4, 6.3],
-    [233.2, 43.1, -8.0, 5.5],
-    [271.6, 40.6, -1.9, 4.8],
-    [319.5, 31.9, 0.0, 3.4],
-    [341.9, 24.6, 1.9, 2.7],
-    [354.6, 17.3, 3.8, 1.8],
-    [360.4, 11.5, 7.0, 1.3],
+    [0.0, 24.0, -16.0, 14.0],
+    [22.0, 38.0, -28.0, 13.5],
+    [45.0, 43.0, -38.0, 12.5],
+    [80.0, 42.0, -48.0, 11.0],
+    [130.0, 42.0, -52.0, 9.5],
+    [183.0, 45.0, -42.0, 8.0],
+    [235.0, 44.0, -33.0, 6.6],
+    [288.0, 38.0, -27.0, 5.4],
+    [320.0, 28.0, -28.0, 4.4],
+    [345.0, 13.0, -31.0, 3.2],
+    [362.0, 0.0, -31.0, 2.0],
+    [373.0, -12.0, -29.0, 1.4],
 ];
 pub static EMPEROR: Kind = Kind {
     name: "emperor penguin",
     who: foreplay_eyes::AnimalEye::Emperor,
     stand: Shape {
         line: LINE,
-        marks: [205.0, 805.0, 950.0],
-        bow: 0.0,
+        marks: [205.0, 868.0, 925.0],
+        bow: -0.175,
     },
     fly: Shape {
         line: LINE,
-        marks: [205.0, 805.0, 950.0],
-        bow: 0.0,
+        marks: [205.0, 868.0, 925.0],
+        bow: -0.175,
     },
     bill: Bill {
         ridge: &[
-            [-12.4, 18.9],
-            [-6.2, 16.7],
-            [0.0, 14.9],
-            [6.2, 13.6],
-            [12.4, 12.4],
-            [20.1, 10.5],
-            [27.9, 8.4],
-            [35.6, 5.6],
-            [41.8, 2.8],
-            [48.0, -0.6],
-            [52.6, -3.7],
+            [-12.4, 16.6],
+            [-6.2, 14.6],
+            [0.0, 13.0],
+            [6.2, 11.9],
+            [12.4, 10.8],
+            [20.1, 9.0],
+            [27.9, 7.0],
+            [35.6, 4.4],
+            [41.8, 1.8],
+            [48.0, -1.4],
+            [52.6, -4.4],
             [57.3, -7.4],
             [61.0, -11.1],
             [64.7, -15.2],
@@ -334,28 +350,27 @@ pub static EMPEROR: Kind = Kind {
             [66.3, -22.3],
         ],
         gape: &[
-            [-64.4, -12.8],
-            [-57.3, -7.7],
-            [-44.9, -2.8],
-            [-32.5, 0.0],
-            [-15.5, 1.2],
+            [-60.0, -10.2],
+            [-46.0, -4.8],
+            [-34.0, -1.9],
+            [-22.0, -0.5],
+            [-10.0, -0.3],
             [0.0, 0.6],
         ],
         bare: &[
             [7.7, 14.2],
             [6.5, 9.0],
             [-4.6, 7.1],
-            [-12.4, 4.6],
-            [-17.0, 2.2],
-            [-32.5, 0.3],
-            [-44.9, -2.8],
-            [-57.3, -7.7],
-            [-64.4, -13.0],
-            [-57.3, -13.6],
-            [-41.8, -12.5],
-            [-26.3, -12.4],
-            [-10.8, -13.3],
-            [0.0, -14.4],
+            [-12.4, 4.0],
+            [-17.0, 1.4],
+            [-34.0, -1.6],
+            [-46.0, -4.6],
+            [-60.0, -10.3],
+            [-47.0, -9.6],
+            [-35.5, -9.6],
+            [-24.0, -10.4],
+            [-10.8, -12.0],
+            [0.0, -13.8],
             [7.7, -14.7],
         ],
         wide: &[
@@ -376,37 +391,37 @@ pub static EMPEROR: Kind = Kind {
         skin,
         clear: 0.18,
     },
-    ball: 13.0,
-    open: 7.6,
-    iris: vec3(0.022, 0.013, 0.010),
+    ball: 16.0,
+    open: 5.8,
+    iris: vec3(0.012, 0.008, 0.007),
     pupil: 0.34,
     fleck: (vec3(0.020, 0.011, 0.008), 0.4),
     lid: Lid {
-        ring: vec3(0.016, 0.015, 0.017),
-        bead: vec3(0.030, 0.028, 0.030),
-        beads: 60.0,
-        bold: 0.15,
-        fat: 0.2,
-        corners: [0.34, 0.36],
+        ring: vec3(0.042, 0.042, 0.049),
+        bead: vec3(0.085, 0.087, 0.098),
+        beads: 84.0,
+        bold: 0.45,
+        fat: 0.29,
+        corners: [0.92, 0.92],
         shade: 0.035,
     },
     plumes: &[
         [0.0, 4.5],
         [0.3, 6.2],
         [0.8, 10.0],
-        [1.2, 25.0],
-        [2.0, 30.0],
-        [2.8, 28.0],
-        [3.0, 24.0],
+        [1.2, 20.0],
+        [2.0, 24.0],
+        [2.8, 24.0],
+        [3.0, 22.0],
         [4.0, 20.0],
     ],
-    slim: 0.235,
+    slim: 0.145,
     bare,
     brow: 1.0,
     throat: 0.0,
     sleek: 0.0,
     crest: [0.0, 0.01, 0.0],
-    shut: super::shut(360.0),
+    shut: super::shut(373.0),
     arm: &ARM,
     reach: &[[0.0, 1.0], [1.0, 1.0]],
     hand: &[0.0],
@@ -414,15 +429,15 @@ pub static EMPEROR: Kind = Kind {
     fingers: 0.0,
     tail: Tail {
         pairs: 10,
-        long: [78.0, 58.0],
+        long: [118.0, 80.0],
         half: 5.5,
         fan: 0.2,
         rest: 0.0,
     },
     legs: Legs {
-        hip: vec3(74.0, -690.0, -70.0),
-        hock: vec3(64.0, -806.0, -80.0),
-        foot: vec3(62.0, -847.9, -48.0),
+        hip: vec3(74.0, -690.0, -168.0),
+        hock: vec3(64.0, -800.0, -178.0),
+        foot: vec3(62.0, -840.0, -150.0),
         thick: 15.5,
         toe: 104.0,
         make: &Foot {
@@ -447,17 +462,17 @@ pub static EMPEROR: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 300.0,
-        boots: false,
+        boots: true,
     },
     paint,
     manner: super::MANNER,
     hunt: Hunt::Chase,
     draft: 0.80,
     flipper: Some(&Flipper {
-        root: vec2(395.0, 0.98),
+        root: vec2(360.0, 1.24),
         line: BLADE,
         lean: -0.02,
-        joints: [121.0, 235.0],
+        joints: [125.0, 244.0],
         plume: 11.0,
     }),
 };
