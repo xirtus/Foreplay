@@ -362,7 +362,7 @@ impl HairPaint {
         let ways = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
         let around = (own + ways.iter().map(|d| self.at(q + *d * 0.6, 0.5).1).sum::<f32>()) / 7.0;
         let hidden = own + (around - own) * above_hairline(q).1 * (1.0 - smooth01((q.x.abs() - 5.5) / 1.5));
-        skin.lerp(colour, hidden.max(0.93 * own * smooth01((own - 0.65) / 0.25)))
+        skin.lerp(colour, hidden.max(own * smooth01((own - 0.65) / 0.25)))
     }
 }
 
