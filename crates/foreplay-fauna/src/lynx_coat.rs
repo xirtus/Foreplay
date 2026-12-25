@@ -96,7 +96,7 @@ impl Skin {
         let edge = smooth(-24.0, -46.0, o.z) * smooth(36.0, 52.0, o.x + ragged) * smooth(-52.0, -66.0, o.y);
         blend(&mut c, BLACK * 1.8, edge * (0.90 + 0.5 * tuft).clamp(0.3, 0.95));
         // Brown under the middle of the mouth.
-        let lip = smooth(-19.0, -7.0, o.z) * smooth(3.0, 0.0, o.z) * smooth(25.0, 13.0, o.x + 0.8 * ragged) * smooth(-40.0, -26.0, o.y);
+        let lip = smooth(-19.0, -4.0, o.z + 1.2 * ragged) * smooth(3.0, 0.0, o.z) * smooth(27.0, 8.0, o.x + 1.6 * ragged) * smooth(-40.0, -26.0, o.y);
         blend(&mut c, vec3(0.120, 0.070, 0.044) * (1.0 + 0.5 * grit), lip * 0.85);
         c *= 1.0 - 0.35 * crate::lion_coat::chin_fold(m, 48.0);
 
