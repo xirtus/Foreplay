@@ -96,13 +96,13 @@ impl Skin {
 
         // White under the mouth and on both sides of the throat, where the ruff
         // hangs in two points with a black outer edge.
-        let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x) * smooth(27.0, 9.0, own.x + 1.6 * ragged);
-        blend(&mut c, vec3(0.600, 0.545, 0.470), chin * 0.92);
+        let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x) * smooth(22.0, 5.0, own.x + 2.2 * ragged);
+        blend(&mut c, vec3(0.620, 0.575, 0.515), chin * 0.90);
         // Its own millimetres: the ruff hangs where a lion has mane.
         let o = vec3(own.x.max(0.0), own.y, own.z) + vec3(0.0, 0.0, ragged);
         let jaw = smooth(9.0, -8.0, o.z + 0.12 * (o.x - 30.0)) * smooth(-24.0, -40.0, o.y) * smooth(-122.0, -100.0, o.y);
         // Pure white hangs under the chin; the cheek behind it is grizzled.
-        let pale = jaw * (0.30 + 0.70 * smooth(40.0, 24.0, o.x + 2.0 * ragged) * smooth(-80.0, -60.0, o.y));
+        let pale = jaw * (0.62 + 0.38 * smooth(40.0, 24.0, o.x + 2.0 * ragged) * smooth(-80.0, -60.0, o.y));
         blend(&mut c, white * 0.96, pale * (1.0 - 0.4 * tuft.max(0.0)));
         // Brown under the middle of the mouth.
         let lip = smooth(-11.0, -3.0, o.z + 1.2 * ragged) * smooth(3.0, 0.0, o.z) * smooth(17.0, 5.0, o.x + 1.6 * ragged) * smooth(-40.0, -26.0, o.y);
@@ -113,7 +113,7 @@ impl Skin {
         // Down the cheek it lengthens slowly: a sudden step would show as an edge.
         let side = smooth(78.0, 124.0, m.x + ragged) * smooth(130.0, 90.0, m.z) * smooth(-95.0, -150.0, m.y);
         let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 10.0 * side + 28.0 * ruff;
-        hair += chin * 6.0 * smooth(-10.0, -40.0, m.z) * smooth(20.0, 6.0, own.x);
+        hair += chin * 8.0 * smooth(-10.0, -40.0, m.z) * smooth(20.0, 6.0, own.x);
         hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
         // What the bare cheeks lack to those on photographs is hair.
         // The cheeks themselves are short-haired; behind them the ruff begins.
@@ -123,7 +123,7 @@ impl Skin {
         hair += 13.0 * smooth(68.0, 88.0, own.z) * smooth(52.0, 38.0, own.x);
         let [lips, groove, under] = crate::lion_coat::mouth(Cat::Lynx, m, p.w, nose, 33.0);
         // The line fades towards its ends.
-        blend(&mut c, BLACK * 0.8, lips * (0.35 + 0.65 * smooth(27.0, 9.0, own.x)));
+        blend(&mut c, BLACK * 0.8, lips * (0.08 + 0.92 * smooth(22.0, 7.0, own.x)));
         blend(&mut c, BLACK * 0.7, under);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips).max(under);
         blend(&mut c, BLACK * 0.8, groove);
@@ -151,7 +151,8 @@ impl Skin {
         let long = 56.0 - 4.0 * smooth(40.0, -20.0, m.z);
         // Behind the ears it goes over into the nape.
         let nape = 34.0 * smooth(-84.0, -112.0, m.y);
-        spot.hair = spot.hair.max((long * smooth(28.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm);
+        let sides = 44.0 * smooth(-70.0, -105.0, m.y) * smooth(-70.0, -20.0, m.z);
+        spot.hair = spot.hair.max((long * smooth(28.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)).max(sides) * mm);
         let wide = 9.0 + 2.0 * smooth(30.0, -10.0, m.z);
         let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.78 + 0.22 * smooth(26.0, -8.0, m.z)) * smooth(25.0, 32.0, m.x + 1.5 * ragged);
         // Inside each dark point hangs a white tuft, from under the jaw.
@@ -213,12 +214,12 @@ impl Skin {
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
             hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 6.0 * smooth(0.09, 0.05, q.y) - 13.0 * smooth(0.045, 0.012, q.y)) * mm;
             // Long behind the knee and down to the hock.
-            hair += 12.0 * mm * smooth(0.13, 0.19, q.y) * smooth(0.36, 0.28, q.y) * smooth(-0.19, -0.23, q.z);
+            hair += 12.0 * mm * smooth(0.165, 0.215, q.y) * smooth(0.36, 0.28, q.y) * smooth(-0.19, -0.23, q.z);
         } else {
             blend(&mut c, white, smooth(0.345, 0.295, y) * 0.85);
             blend(&mut c, white, smooth(0.20, 0.80, p.under) * smooth(0.10, 0.20, q.z) * 0.45);
             hair += 13.0 * mm * smooth(0.40, 0.34, q.y);
         }
-        Spot { colour: c, hair, rough: 0.66 }
+        Spot { colour: c * vec3(0.88, 0.83, 0.77), hair, rough: 0.66 }
     }
 }
