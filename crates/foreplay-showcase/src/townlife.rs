@@ -14,10 +14,12 @@
 //! instanced draws.
 
 use crate::mesh::{mat, Instance, InstancedSet, Mesh, Paint, Rng};
-use crate::vegetation::{bark, card, cell, leaf_tint, shrub, tube, tuft, Crown};
+use crate::town_plants;
+use crate::trees::{Steps, grow_one, split};
+use crate::vegetation::{bark, tube};
 use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use foreplay_core::{expand_nanite_assemblies, AssemblyExpansionConfig, AssemblyScatterPlacement, AssemblyTransform, NaniteAssemblyCatalog, NaniteAssemblyPart, NaniteAssemblyPrefab, PcgPoint};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 /// Kinds of scatter anchor the house builder emits. Local frame of an anchor:
 /// origin on the surface it belongs to, +Z away from the wall (outward),
@@ -90,7 +92,6 @@ mod g {
     pub const WINDOW_BOX: u32 = 5;
     pub const BOX_FLOWERS: u32 = 6;
     pub const BOUGAIN_DRAPE: u32 = 7;
-    pub const IVY_MAT: u32 = 8;
     pub const WEEDS: u32 = 9;
     pub const GRASS_TUFT: u32 = 10;
     pub const AC_UNIT: u32 = 11;
@@ -130,157 +131,12 @@ fn window_box() -> Mesh {
     m
 }
 
-/// A row of geranium / petunia cards along a 1 m box, spilling over the front.
-fn box_flowers(seed: u64) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    let crown = Crown { c: Vec3::new(0.0, 0.25, 0.12), r: Vec3::new(0.6, 0.22, 0.2) };
-    for k in 0..9 {
-        let x = -0.45 + 0.9 * (k as f32 + rng.f()) / 9.0;
-        let c = Vec3::new(x, rng.range(0.22, 0.34), rng.range(0.08, 0.2));
-        let facing = Vec3::new(rng.range(-0.5, 0.5), rng.range(0.1, 0.6), 1.0).normalize();
-        let id = [cell::HIBISCUS, cell::BROADLEAF_B, cell::BOUGAINVILLEA][(k + seed as usize) % 3];
-        card(&mut m, c, facing, Vec3::Y, rng.range(0.26, 0.36), rng.range(0.26, 0.34), id, leaf_tint(&mut rng, 0.12), (0.2, 0.6), Some(&crown));
-    }
-    // trailing stems over the front edge
-    for _ in 0..4 {
-        let x = rng.range(-0.45, 0.45);
-        let c = Vec3::new(x, rng.range(0.02, 0.12), 0.23);
-        card(&mut m, c, Vec3::Z, Vec3::new(rng.range(-0.3, 0.3), 1.0, 0.0), 0.22, 0.34, cell::HIBISCUS, leaf_tint(&mut rng, 0.1), (0.5, 0.2), None);
-    }
-    m
-}
 
-fn geranium(seed: u64) -> Mesh {
-    let mut m = shrub(seed, 0.2, 0.32, cell::HIBISCUS, 9);
-    for v in &mut m.vertices {
-        if v.mat == mat::FOLIAGE {
-            v.color = [v.color[0] * 1.05, v.color[1] * 0.95, v.color[2] * 0.95, 1.0];
-        }
-    }
-    m
-}
 
-fn trailing(seed: u64) -> Mesh {
-    // trailing geranium / petunia that spills over a balcony slab or pot edge
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    for k in 0..6 {
-        let a = k as f32 / 6.0 * TAU + rng.f();
-        let c = Vec3::new(a.cos() * 0.15, rng.range(-0.15, 0.12), a.sin() * 0.15 + 0.05);
-        card(&mut m, c, Vec3::new(a.cos(), 0.2, a.sin() + 0.6).normalize(), Vec3::Y, 0.3, 0.42, cell::HIBISCUS, leaf_tint(&mut rng, 0.12), (0.3, 0.7), None);
-    }
-    m
-}
 
-/// Agave: a rosette of thick, pointed blue-green leaves (real geometry).
-fn agave(seed: u64, leaves: usize, len: f32) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    for k in 0..leaves {
-        let ring = (k as f32 / leaves as f32).sqrt();
-        let az = k as f32 * 2.399_963 + rng.range(-0.15, 0.15);
-        let el = 1.35 - ring * 0.95 + rng.range(-0.1, 0.1);
-        let l = len * (0.55 + 0.45 * ring) * rng.range(0.85, 1.1);
-        let w = l * 0.16;
-        let d = Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos());
-        let side = Vec3::new(-az.sin(), 0.0, az.cos());
-        let up = side.cross(d).normalize();
-        let col = [0.30 + rng.range(-0.03, 0.03), 0.42 + rng.range(-0.04, 0.03), 0.34 + rng.range(-0.03, 0.04)];
-        let pa = p(mat::FABRIC, col).ao(0.6 + 0.4 * ring);
-        // three-row leaf: base, belly, tip; a keel gives it thickness
-        let segs = [(0.0, 1.0, 0.0), (0.45, 1.0, 0.012), (1.0, 0.0, 0.0)];
-        let mut prev: Option<[u32; 3]> = None;
-        for (t, wf, droop) in segs {
-            let c = d * l * t - Vec3::Y * droop * l * 4.0 * t * t;
-            let a = m.vertex(c - side * w * wf * 0.5, up, Vec2::new(0.0, t * l), &pa);
-            let b = m.vertex(c + up * w * 0.18 * wf, up, Vec2::new(0.5, t * l), &pa.ao(pa.ao * 1.05));
-            let e = m.vertex(c + side * w * wf * 0.5, up, Vec2::new(1.0, t * l), &pa);
-            if let Some([pa0, pb0, pe0]) = prev {
-                m.quad_idx(pa0, pb0, b, a);
-                m.quad_idx(pb0, pe0, e, b);
-            }
-            prev = Some([a, b, e]);
-        }
-    }
-    m.recompute_normals();
-    m
-}
 
-/// Echeveria-like succulent rosette for steps and wall tops.
-fn succulent(seed: u64) -> Mesh {
-    let mut m = agave(seed, 14, 0.12);
-    for v in &mut m.vertices {
-        v.color = [0.42, 0.52, 0.42, 1.0];
-    }
-    m
-}
 
-/// Bougainvillea trained up a wall: a twisted woody trunk from the foot, a
-/// canopy mat hugging the wall at the top that spills over and hangs down in
-/// tresses. Unit height (scaled by the anchor's size.y), +Z off the wall.
-fn bougain_drape(seed: u64) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    // trunk and two leaders
-    let wood = [0.33, 0.27, 0.2];
-    let pts: Vec<Vec3> = (0..6).map(|i| {
-        let t = i as f32 / 5.0;
-        Vec3::new(0.025 * (t * 7.0).sin(), t * 0.55, 0.03 + 0.01 * (t * 5.0).cos())
-    }).collect();
-    tube(&mut m, &pts, &[0.014, 0.012, 0.011, 0.01, 0.009, 0.008], 6, wood, bark::OLIVE, &[0.0; 6], &[0.5, 0.6, 0.7, 0.7, 0.7, 0.7], 0.3, seed as u32);
-    for s in [-1.0f32, 1.0] {
-        let lp: Vec<Vec3> = (0..5).map(|i| {
-            let t = i as f32 / 4.0;
-            Vec3::new(s * t * 0.3, 0.5 + t * 0.45, 0.03)
-        }).collect();
-        tube(&mut m, &lp, &[0.008, 0.007, 0.006, 0.005, 0.004], 5, wood, bark::OLIVE, &[0.0, 0.05, 0.1, 0.15, 0.2], &[0.7; 5], 0.2, seed as u32 + 3);
-    }
-    // canopy mat on the wall: the top 45 % of the height, ~0.9 units wide
-    // (uniform scale = the climber's height; z is metres / height too)
-    let crown = Crown { c: Vec3::new(0.0, 0.8, 0.08), r: Vec3::new(0.55, 0.3, 0.12) };
-    for _ in 0..34 {
-        let x = rng.range(-0.46, 0.46);
-        let y = rng.range(0.6, 1.02) - 0.4 * (x * x);
-        let z = rng.range(0.02, 0.12);
-        let c = Vec3::new(x, y, z);
-        let facing = (Vec3::new(rng.range(-0.4, 0.4), rng.range(-0.1, 0.5), 1.0)).normalize();
-        let sz = rng.range(0.16, 0.26);
-        card(&mut m, c, facing, Vec3::Y, sz, sz, cell::BOUGAINVILLEA, leaf_tint(&mut rng, 0.1), (0.3, 0.8), Some(&crown));
-    }
-    // hanging tresses
-    for _ in 0..9 {
-        let x = rng.range(-0.45, 0.45);
-        let top = rng.range(0.62, 0.8);
-        let len = rng.range(0.15, 0.3);
-        let c = Vec3::new(x, top - len * 0.5, rng.range(0.05, 0.12));
-        card(&mut m, c, Vec3::new(rng.range(-0.3, 0.3), 0.0, 1.0).normalize(), Vec3::Y, rng.range(0.12, 0.16), len, cell::BOUGAINVILLEA, leaf_tint(&mut rng, 0.1), (0.4, 0.9), None);
-    }
-    m
-}
 
-/// Climbing ivy mat flat on the wall: unit height, ragged top, wider at the foot.
-fn ivy_mat(seed: u64) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    for _ in 0..26 {
-        let y = rng.f().powf(0.8);
-        let half_w = 0.55 * (1.0 - 0.6 * y) + 0.1;
-        let x = rng.range(-half_w, half_w);
-        let c = Vec3::new(x, y * 0.95 + 0.05, 0.03 + rng.range(0.0, 0.07));
-        let facing = Vec3::new(rng.range(-0.25, 0.25), rng.range(-0.1, 0.25), 1.0).normalize();
-        let sz = rng.range(0.28, 0.42) * (1.0 - 0.3 * y);
-        card(&mut m, c, facing, Vec3::new(rng.range(-0.4, 0.4), 1.0, 0.0), sz, sz, cell::IVY, leaf_tint(&mut rng, 0.12), (0.0, 0.15), None);
-    }
-    // a few stems at the foot
-    let wood = [0.28, 0.24, 0.2];
-    for k in 0..3 {
-        let x0 = (k as f32 - 1.0) * 0.12;
-        let pts = [Vec3::new(x0, 0.0, 0.03), Vec3::new(x0 * 1.5, 0.12, 0.03), Vec3::new(x0 * 2.0 + rng.range(-0.1, 0.1), 0.3, 0.03)];
-        tube(&mut m, &pts, &[0.012, 0.008, 0.005], 4, wood, bark::SMOOTH, &[0.0; 3], &[0.5, 0.6, 0.7], 0.0, 1);
-    }
-    m
-}
 
 /// Air-conditioning outdoor unit on wall brackets with a condensate pipe.
 fn ac_unit() -> Mesh {
@@ -313,104 +169,31 @@ fn ac_unit() -> Mesh {
     m
 }
 
-/// Flowering canopy lying on pergola rafters: unit square, tresses at the edges.
-fn pergola_canopy(seed: u64) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    let crown = Crown { c: Vec3::new(0.0, 0.0, 0.0), r: Vec3::new(0.6, 0.2, 0.6) };
-    for _ in 0..22 {
-        let c = Vec3::new(rng.range(-0.5, 0.5), rng.range(0.0, 0.12), rng.range(-0.5, 0.5));
-        let facing = Vec3::new(rng.range(-0.4, 0.4), 1.0, rng.range(-0.4, 0.4)).normalize();
-        card(&mut m, c, facing, Vec3::new(rng.range(-1.0, 1.0), 0.0, 1.0), 0.42, 0.42, cell::BOUGAINVILLEA, leaf_tint(&mut rng, 0.1), (0.4, 0.8), Some(&crown));
-    }
-    for _ in 0..8 {
-        let e: f32 = if rng.f() < 0.5 { -0.5 } else { 0.5 };
-        let along = rng.range(-0.5, 0.5);
-        let (x, z, f) = if rng.f() < 0.5 { (e, along, Vec3::X * e.signum()) } else { (along, e, Vec3::Z * e.signum()) };
-        let len = rng.range(0.25, 0.5);
-        card(&mut m, Vec3::new(x, -len * 0.5, z), f, Vec3::Y, 0.25, len, cell::BOUGAINVILLEA, leaf_tint(&mut rng, 0.1), (0.5, 0.9), None);
-    }
-    m
-}
 
-/// Grapevine over a pergola (1 x 1 m tile, origin at rafter top): a mat of
-/// lobed leaves, a few trailing tendrils and hanging bunches of grapes.
-fn vine_canopy(seed: u64) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    let crown = Crown { c: Vec3::new(0.0, 0.0, 0.0), r: Vec3::new(0.6, 0.18, 0.6) };
-    for _ in 0..30 {
-        let c = Vec3::new(rng.range(-0.55, 0.55), rng.range(-0.02, 0.12), rng.range(-0.55, 0.55));
-        let facing = Vec3::new(rng.range(-0.5, 0.5), 1.0, rng.range(-0.5, 0.5)).normalize();
-        card(&mut m, c, facing, Vec3::new(rng.range(-1.0, 1.0), 0.0, 1.0), 0.3, 0.3, cell::IVY, leaf_tint(&mut rng, 0.12), (0.4, 0.8), Some(&crown));
-    }
-    for _ in 0..6 {
-        let c = Vec3::new(rng.range(-0.5, 0.5), -0.12, rng.range(-0.5, 0.5));
-        let f = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)).normalize_or(Vec3::X);
-        card(&mut m, c, f, Vec3::Y, 0.22, 0.26, cell::IVY, leaf_tint(&mut rng, 0.12), (0.5, 0.9), None);
-    }
-    // bunches: tapered clusters of berries
-    let grape = p(mat::GLOSS_PAINT, [0.20, 0.06, 0.16]);
-    for _ in 0..3 {
-        let top = Vec3::new(rng.range(-0.4, 0.4), -0.04, rng.range(-0.4, 0.4));
-        for k in 0..14 {
-            let t = k as f32 / 14.0;
-            let r = 0.045 * (1.0 - t * 0.7);
-            let a = k as f32 * 2.4;
-            let q = top + Vec3::new(a.cos() * r, -0.02 - t * 0.17, a.sin() * r);
-            m.cuboid(Mat4::from_translation(q), Vec3::splat(0.014), &grape);
-        }
-    }
-    m
-}
 
-/// Potted citrus: short trunk, dense rounded crown of glossy leaf cards, fruit.
-fn lemon_tree(seed: u64) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    let wood = [0.36, 0.31, 0.25];
-    let pts = [Vec3::ZERO, Vec3::new(0.03, 0.4, 0.0), Vec3::new(-0.02, 0.8, 0.02), Vec3::new(0.0, 1.05, 0.0)];
-    tube(&mut m, &pts, &[0.05, 0.04, 0.035, 0.03], 6, wood, bark::SMOOTH, &[0.0, 0.0, 0.05, 0.1], &[0.5, 0.6, 0.6, 0.6], 0.1, seed as u32);
-    let crown = Crown { c: Vec3::new(0.0, 1.45, 0.0), r: Vec3::new(0.62, 0.55, 0.62) };
-    for k in 0..34 {
-        let y = 1.0 - 2.0 * (k as f32 + 0.5) / 34.0;
-        let rr = (1.0 - y * y).sqrt();
-        let a = k as f32 * 2.399_963;
-        let unit = Vec3::new(rr * a.cos(), y, rr * a.sin());
-        let c = crown.c + unit * crown.r * rng.range(0.6, 0.95);
-        let facing = (unit + Vec3::new(rng.range(-0.3, 0.3), 0.2, rng.range(-0.3, 0.3))).normalize();
-        card(&mut m, c, facing, (unit * 0.5 + Vec3::Y).normalize(), 0.5, 0.5, cell::BROADLEAF_B, leaf_tint(&mut rng, 0.1), (0.3, 0.7), Some(&crown));
-    }
-    let fruit = p(mat::GLOSS_PAINT, [0.85, 0.66, 0.06]);
-    for _ in 0..16 {
-        let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.7, 0.6), rng.range(-1.0, 1.0)).normalize();
-        let q = crown.c + d * crown.r * rng.range(0.85, 1.02);
-        m.cuboid(Mat4::from_scale_rotation_translation(Vec3::new(0.04, 0.055, 0.04), Quat::from_rotation_y(rng.f() * TAU), q), Vec3::ONE, &fruit);
-    }
-    m
-}
 
-fn proto_mesh(k: u32) -> (Mesh, bool) {
+
+/// The meshes of a draw group from near to far, and whether it throws a shadow.
+fn proto_steps(k: u32) -> (Steps, bool) {
+    let one = |m: Mesh| vec![(0.0, m)];
     match k {
-        g::POT_SMALL => (pot(0.1, 0.15, 0.24), true),
-        g::POT_LARGE => (pot(0.2, 0.3, 0.5), true),
-        g::GERANIUM => (geranium(7101), true),
-        g::HERB => (tuft(7102, 4, 0.3, 0.32, 0.1, cell::WEEDS, 0.5), false),
-        g::AGAVE => (agave(7103, 22, 0.55), true),
-        g::WINDOW_BOX => (window_box(), true),
-        g::BOX_FLOWERS => (box_flowers(7104), true),
-        g::BOUGAIN_DRAPE => (bougain_drape(7105), true),
-        g::IVY_MAT => (ivy_mat(7106), true),
-        g::WEEDS => (tuft(7107, 3, 0.22, 0.2, 0.25, cell::WEEDS, 0.45), false),
-        g::GRASS_TUFT => (tuft(7108, 3, 0.18, 0.26, 0.3, cell::GRASS, 0.45), false),
-        g::AC_UNIT => (ac_unit(), true),
-        g::LEMON => (lemon_tree(7109), true),
-        // grown in steps: see `populate`
-        g::OLIVE => (Mesh::new(), true),
-        g::TRAILING => (trailing(7111), true),
-        g::CANOPY => (pergola_canopy(7113), true),
-        g::VINE => (vine_canopy(7114), true),
-        _ => (succulent(7112), true),
+        g::POT_SMALL => (one(pot(0.1, 0.15, 0.24)), true),
+        g::POT_LARGE => (one(pot(0.2, 0.3, 0.5)), true),
+        g::GERANIUM => (town_plants::geranium(7101), true),
+        g::HERB => (town_plants::herb(7102), false),
+        g::AGAVE => (town_plants::agave(7103), true),
+        g::WINDOW_BOX => (one(window_box()), true),
+        g::BOX_FLOWERS => (town_plants::box_flowers(7104), true),
+        g::BOUGAIN_DRAPE => (town_plants::bougain_drape(7105), true),
+        g::WEEDS => (grow_one("town_weeds"), false),
+        g::GRASS_TUFT => (grow_one("town_grass"), false),
+        g::AC_UNIT => (one(ac_unit()), true),
+        g::LEMON => (town_plants::lemon_tree(7109), true),
+        g::OLIVE => (grow_one("town_olive"), true),
+        g::TRAILING => (town_plants::trailing(7111), true),
+        g::CANOPY => (town_plants::pergola_canopy(7113), true),
+        g::VINE => (town_plants::vine_canopy(7114), true),
+        _ => (town_plants::succulent(7112), true),
     }
 }
 
@@ -488,8 +271,7 @@ pub fn catalog() -> NaniteAssemblyCatalog {
         ],
     ));
     c.register(prefab("bougainvillea", 220.0, vec![leaf("drape", g::BOUGAIN_DRAPE, tr(0.0, 0.0, 0.0, 0.0, 1.0), 0.0, 1.0, 0.0, [0.9, 1.1])]));
-    c.register(prefab("ivy", 160.0, vec![leaf("mat", g::IVY_MAT, tr(0.0, 0.0, 0.0, 0.0, 1.0), 0.0, 1.0, 0.0, [0.9, 1.1])]));
-    c.register(prefab(
+        c.register(prefab(
         "wall_weeds",
         45.0,
         vec![
@@ -530,11 +312,8 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
     let batch = expand_nanite_assemblies(&placements, &cat, &AssemblyExpansionConfig { max_total_instances: 60_000, ..Default::default() });
     let mut sets = Vec::new();
     for (gid, bucket) in &batch.buckets {
-        let (mut mesh, shadow) = proto_mesh(*gid);
-        let mut far = Vec::new();
-        if *gid == g::OLIVE {
-            (mesh, far) = crate::trees::split(crate::trees::grow_one("town_olive"));
-        }
+        let (steps, shadow) = proto_steps(*gid);
+        let (mesh, far) = split(steps);
         let mut rng = Rng::new(0x70_11fe ^ *gid as u64);
         let instances: Vec<Instance> = bucket
             .instances
@@ -557,45 +336,14 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
         }
         for (k, inst) in leaves.into_iter().enumerate() {
             if !inst.is_empty() {
-                sets.push(InstancedSet { name: format!("town_pcg_ivy_leaf_{k}"), mesh: ivy_leaf(k), instances: inst, casts_shadow: true, far: Vec::new() });
+                let (mesh, far) = split(town_plants::ivy_leaf(k == 1));
+                sets.push(InstancedSet { name: format!("town_pcg_ivy_leaf_{k}"), mesh, instances: inst, casts_shadow: true, far });
             }
         }
     }
     sets
 }
 
-/// One ivy leaf, unit size (scaled ~0.05 - 0.12 m by the instance): a short
-/// petiole from the stem (origin) out along +Z, then a blade cupped and
-/// folded along the midrib, tip toward +Y, mapped onto the atlas ivy leaf.
-fn ivy_leaf(variant: usize) -> Mesh {
-    let mut m = Mesh::new();
-    let (cup, fold, lift) = if variant == 0 { (0.16, 0.22, 0.32) } else { (0.08, 0.12, 0.42) };
-    let n = 4usize;
-    let base = m.vertices.len() as u32;
-    let tint = if variant == 0 { [1.0, 1.0, 1.0] } else { [1.08, 1.12, 0.95] };
-    for j in 0..n {
-        for i in 0..n {
-            let bx = i as f32 / (n - 1) as f32 - 0.5;
-            let by = j as f32 / (n - 1) as f32 - 0.5;
-            // the joint (atlas uv 0.5, 0.6) sits at local (0, 0, lift)
-            let z = lift - cup * (bx * bx + by * by) * 2.0 - fold * bx.abs() + 0.06 * by;
-            let p = Vec3::new(bx, by + 0.1, z);
-            let nn = Vec3::new(fold * bx.signum() * 0.8 + cup * bx * 2.0, cup * by * 2.0 - 0.06, 1.0).normalize();
-            let pa = Paint::new(mat::FOLIAGE, tint).aux(crate::vegetation::cell::IVY as f32).ao(0.85 + 0.15 * (by + 0.5)).wind(0.15);
-            m.vertex(p, nn, Vec2::new(bx + 0.5, 0.5 - by), &pa);
-        }
-    }
-    for j in 0..n as u32 - 1 {
-        for i in 0..n as u32 - 1 {
-            let a = base + j * n as u32 + i;
-            m.quad_idx(a, a + 1, a + 1 + n as u32, a + n as u32);
-        }
-    }
-    // petiole
-    let pts = [Vec3::ZERO, Vec3::new(0.0, -0.02, lift * 0.55), Vec3::new(0.0, 0.0, lift)];
-    tube(&mut m, &pts, &[0.022, 0.018, 0.015], 3, [0.30, 0.34, 0.16], bark::SMOOTH, &[0.0, 0.08, 0.15], &[0.7, 0.8, 0.85], 0.0, 1);
-    m
-}
 
 /// Grow one ivy plant up a wall from its anchor: a few rooted leaders that
 /// wander upward over the wall surface and branch sideways, woody and thick

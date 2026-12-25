@@ -984,6 +984,9 @@
       "crates/foreplay-showcase/src/harbor.rs",
       "crates/foreplay-showcase/src/marine.rs",
       "crates/foreplay-showcase/src/vegetation.rs",
+      "crates/foreplay-showcase/src/trees.rs",
+      "crates/foreplay-showcase/src/town_plants.rs",
+      "crates/foreplay-showcase/src/rocks.rs",
       "crates/foreplay-showcase/src/cliff.rs",
       "crates/foreplay-showcase/src/cascade.rs",
       "crates/foreplay-showcase/src/groundtex.rs",
@@ -1076,7 +1079,7 @@
     "id": "flora",
     "name": "Flora forests",
     "category": "vegetation",
-    "summary": "Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. 50 land plants (trees, ferns, grasses, flowers, moss, mushrooms, litter) have sliders, colours, materials and seasons, and can be drawn on a map with Bouquet.",
+    "summary": "Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. 54 land plants (trees, ferns, grasses, flowers, moss, mushrooms, litter) have sliders, colours, materials and seasons, and can be drawn on a map with Bouquet.",
     "status": "experimental",
     "crate": "foreplay-flora",
     "paths": [
@@ -1091,6 +1094,9 @@
       "crates/foreplay-flora/src/garden/style.rs",
       "crates/foreplay-flora/src/garden/tree.rs",
       "crates/foreplay-flora/src/garden/palm.rs",
+      "crates/foreplay-flora/src/garden/banana.rs",
+      "crates/foreplay-flora/src/garden/bloom.rs",
+      "crates/foreplay-flora/src/garden/spray.rs",
       "crates/foreplay-flora/src/garden/small.rs",
       "crates/foreplay-flora/src/garden/kinds.rs"
     ],
@@ -1812,6 +1818,38 @@
     ]
   },
   {
+    "id": "instruments",
+    "name": "Instruments to play",
+    "category": "character",
+    "summary": "An upright piano, a classical guitar and a five-piece drum kit with four cymbals, with bench, stool and footstool. Keys, pedals, strings, sticks, beater and cymbals move with the notes, just where Instinct's musicians have their fingers.",
+    "status": "experimental",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/instruments.rs"
+    ],
+    "entry": [
+      "instruments::piano",
+      "instruments::guitar",
+      "instruments::drums",
+      "instruments::stick"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "learned-motion"
+    ],
+    "tags": [
+      "character",
+      "props"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/LEARNED_ANIMATION.md"
+    ],
+    "repo": "",
+    "notes": "Pictures: cargo run --release -p foreplay-showcase --example music_stills -- OUT.rgb Signe piano 5.6 1 640 480 12 (raw rgb24 frames; more in docs/LEARNED_ANIMATION.md)"
+  },
+  {
     "id": "isla",
     "name": "Isla: the shared island with its valley city",
     "category": "world",
@@ -1955,7 +1993,7 @@
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
-    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), feet that meet the real ground (reflex::Reflex: over kerbs and along slopes when somebody looks, a real trip, scuff or missed step when they don't, by attention and tiredness, one Startle for body and face), moods in the walk (mood::Carriage: sad and happy as measured on people), one chooser for which kind of movement a body is in and when it may change (choice::Chooser), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), couples who dance to the beat of the music (dance::Dance: waltz, Viennese waltz, foxtrot, quickstep, tango, rumba, cha-cha, jive; beat::Beat is the music clock), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), feet that meet the real ground (reflex::Reflex: over kerbs and along slopes when somebody looks, a real trip, scuff or missed step when they don't, by attention and tiredness, one Startle for body and face), moods in the walk (mood::Carriage: sad and happy as measured on people), one chooser for which kind of movement a body is in and when it may change (choice::Chooser), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), couples who dance to the beat of the music (dance::Dance: waltz, Viennese waltz, foxtrot, quickstep, tango, rumba, cha-cha, jive; beat::Beat is the music clock), making music from any notes (music::Musician: piano, guitar and drums, every fingertip and stick where the note is), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [

@@ -5,10 +5,12 @@
 use super::skin::{GameSkin, SkinCoat, Wrinkled};
 use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
+use crate::workers;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::{affine_mul, Affine};
 use foreplay_people::attire::Attire;
 use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
+use foreplay_people::face::FACE_SHAPES;
 use foreplay_eris::inner::Feels;
 use foreplay_motion::feeling::{Heart, Manner};
 use foreplay_persona::face_cast::{cast_member, cast_person};
@@ -71,6 +73,8 @@ pub struct GamePerson {
     cheeks: Option<Cheeks>,
     swung: Option<f32>,
     smile: f32,
+    /// [`Person::rest_skin`] from [`Self::live`], and the face it is for, until [`Self::lay`].
+    now: Option<([f32; FACE_SHAPES], Vec<[f32; 3]>)>,
 }
 
 /// A body as a pose has it.
@@ -230,7 +234,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { attire: None, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { now: None, attire: None, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -255,9 +259,13 @@ impl GamePerson {
             w.face = CreaseTable::face(&m);
         }
         let now = self.person.rest_skin();
-        for (v, (at, c)) in Arc::make_mut(&mut self.face).vertices.iter_mut().zip(self.parts.with(&now, &m)) {
+        let point = self.parts.with(&now, &m);
+        workers::fill(&mut Arc::make_mut(&mut self.face).vertices, |i, v| {
+            let (at, c) = point(i);
             (v.pos, v.color) = (at.into(), [c.x, c.y, c.z, 1.0]);
-        }
+        });
+        drop(point);
+        self.now = Some((*self.person.face_weights(), now));
     }
 
     /// They have just stumbled or the like: see [`Heart::caught`].
@@ -279,8 +287,8 @@ impl GamePerson {
     /// Draws the person with `skin` from [`Person::pose`], the skull's joint at
     /// `skull` turned by `turn` from rest; everything placed by `model`.
     pub fn draws(&self, skin: &[[f32; 3]], skull: Vec3, turn: Quat, model: Mat4) -> [DynDraw; 3] {
-        let m = self.person.mesh(skin);
-        let (vertices, indices) = self.coat.dress(&m, &self.indices, self.skin.as_ref());
+        let at = workers::run(|| self.person.surface(skin));
+        let (vertices, indices) = self.coat.dress((&at.0, &at.1), &self.indices, self.skin.as_ref());
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
         let head = |m: &Arc<Mesh>| DynDraw { skin: None, mesh: m.clone(), model: model * head };
         [DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair)]
@@ -305,27 +313,36 @@ impl GamePerson {
         self.attire.is_some()
     }
 
+    /// The real clothes, once they hang.
+    pub fn attire(&self) -> Option<&Attire> {
+        self.attire.as_ref().map(|a| &a.0)
+    }
+
     /// The body in a pose, with the skull there.
-    pub fn lay(&self, pose: &PoseSpec, skull: Vec3, turn: Quat) -> Option<Laid> {
+    pub fn lay(&mut self, pose: &PoseSpec, skull: Vec3, turn: Quat) -> Option<Laid> {
         let mats = self.person.bone_matrices(pose).ok()?;
-        Some(Laid { skin: self.person.skin(&mats), mats, skull, turn })
+        let rest = self.now.take().filter(|(face, _)| face == self.person.face_weights()).map_or_else(|| self.person.rest_skin(), |(_, skin)| skin);
+        Some(Laid { skin: self.person.body.skin_from(rest, &mats), mats, skull, turn })
     }
 
     /// [`Self::draws`] with their clothes, which follow the body from the last call. `t`: game
     /// time.
     pub fn wears(&mut self, mut laid: Laid, t: f32, model: Mat4) -> Vec<DynDraw> {
-        let mut out = Vec::new();
         if let Some((attire, last)) = &mut self.attire {
             let dt = last.map_or(0.0, |l| t - l);
             *last = Some(t);
             // Not seen for a while: at rest.
             attire.step(&laid.mats, &mut laid.skin, if dt > 0.25 { 0.0 } else { dt });
-            out.extend(attire.draws().iter().map(|d| {
+        }
+        let clothes = || {
+            let Some((attire, _)) = &self.attire else { return Vec::new() };
+            attire.draws().iter().map(|d| {
                 let vertices = (0..d.at.len()).map(|i| vertex(d.at[i], d.normals[i], d.colours[i].into(), if d.shiny[i] == 1 { mat::GLOSS_PAINT } else { mat::FABRIC })).collect();
                 DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices: d.tris.as_flattened().to_vec() }), model }
-            }));
-        }
-        out.extend(self.draws(&laid.skin, laid.skull, laid.turn, model));
+            }).collect()
+        };
+        let (mut out, body) = workers::both(clothes, || self.draws(&laid.skin, laid.skull, laid.turn, model));
+        out.extend(body);
         out
     }
 

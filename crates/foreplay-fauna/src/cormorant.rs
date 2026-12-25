@@ -33,7 +33,10 @@ fn paint(s: Spot) -> Vec3 {
         LINING => BLACK * 1.5 * tone,
         _ => {
             let neck = smooth(1.2, 0.7, s.q);
+            // Silver flecks where the tips catch the light.
+            let fleck = smooth(0.55, 0.95, s.u) * smooth(0.5, 0.1, s.v.abs());
             BLACK.lerp(green, 0.6) * tone * (1.0 + 0.25 * neck)
+                + vec3(0.110, 0.108, 0.100) * fleck * (0.4 + 0.9 * s.own)
         }
     }
 }
@@ -47,7 +50,7 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
     let peel = peeled(q);
     let c = if upper {
         let above = q.y - level(PLATE, q.z);
-        let side = vec3(0.225, 0.180, 0.120)
+        let side = vec3(0.340, 0.295, 0.245)
             .lerp(vec3(0.105, 0.110, 0.115), smooth(-0.2, 0.7, cloud))
             .lerp(
                 vec3(0.42, 0.27, 0.13),
@@ -139,7 +142,7 @@ fn skin(q: Vec3) -> (Vec3, f32) {
             q.z,
         ),
     );
-    let brown = vec3(0.155, 0.070, 0.022) * (0.55 + 0.6 * grain);
+    let brown = vec3(0.115, 0.080, 0.062) * (0.55 + 0.6 * grain);
     // Black, close stubs all round the eye but ahead of it.
     let eye = p - vec2(-32.4, 11.7);
     let round = smooth(-0.8, 0.6, 8.2 - eye.length() + 1.2 * clouds(p * 0.4))
@@ -369,10 +372,10 @@ pub static DOUBLE_CRESTED: Kind = Kind {
             [-49.0, -1.2],
             [-52.7, -5.3],
             [-50.2, -7.8],
-            [-48.1, -12.8],
-            [-46.9, -16.9],
-            [-49.0, -20.4],
-            [-44.8, -21.9],
+            [-49.0, -13.0],
+            [-47.0, -19.0],
+            [-43.5, -25.0],
+            [-38.0, -28.5],
         ],
         root: &[
             [-99.0, -11.0],
@@ -399,7 +402,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         wear: 1.0,
     },
     ball: 7.6,
-    open: 5.3,
+    open: 4.9,
     iris: vec3(0.020, 0.245, 0.170),
     pupil: 0.21,
     fleck: (vec3(0.055, 0.36, 0.27), 0.55),
@@ -426,7 +429,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
     bare: |_, _| -1.0,
     brow: 1.0,
     throat: 0.0,
-    sleek: 0.0,
+    sleek: 0.8,
     crest: [0.0, 0.01, 0.0],
     shut: Shut {
         bend: 232.0,
@@ -536,6 +539,11 @@ pub static DOUBLE_CRESTED: Kind = Kind {
     },
     hunt: Hunt::Chase,
     draft: 0.60,
-    face: Face::PLAIN,
+    face: Face {
+        deep: 0.80,
+        hackle: 0.45,
+        sheen: 1.0,
+        ..Face::PLAIN
+    },
     flipper: None,
 };

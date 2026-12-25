@@ -1,7 +1,7 @@
 # Land plants with sliders
 
-`foreplay_flora::garden` gives every land plant of Flora one interface: 17 trees and shrubs (with stone pine, cypress, olive and
-coconut palm for a warm coast), 6 ferns,
+`foreplay_flora::garden` gives every land plant of Flora one interface: 21 trees and shrubs (with stone pine, cypress, olive,
+coconut palm, mastic, bougainvillea, hibiscus and banana for a warm coast), 6 ferns,
 5 grasses, 15 flowers, wood sorrel, ribwort, moss, mushrooms, fallen leaves and twigs. A plant has 8 to
 15 sliders, and a colour or two that a person can pick. Trees that shed have seasons, leaves can be made
 of something else (waxy, velvet, dry paper, white edges, pale spots, red edges, frost).
@@ -43,10 +43,18 @@ without growing anything again. `Grown::native` holds a `LandGrown` with the sty
 
 `Style::grow_within(seed, lod, leaf_vertices)` grows a tree to a budget of your own. Under Flora's
 smallest one the wood is thinned to its largest branches too, about 600 triangles for a whole tree on a
-far hill. Fernbank Island draws all its 6,200 trees this way, in five steps of detail
+far hill. Fernbank Island draws all its 6,200 trees and its bushes this way, in five steps of detail
 (`crates/foreplay-showcase/src/trees.rs`; which plant and sliders each name has is in `data/trees.json`).
 
 `Near` is for a tree right at the camera. For whole forests use Flora's own renderer.
+
+## Plants that follow a shape
+
+A window box, a pot, a pergola or a wall with a climber is not a plant of one size. `garden::spray`
+has the pieces: a `Patch` says where leaves may be and which way is out, a `Sprig` which plant
+they belong to (bougainvillea, geranium, petunia, ivy, vine, citrus, herb), and `stem`, `leaf`, `fruit`
+and `rosette` make the rest. `crates/foreplay-showcase/src/town_plants.rs` builds the plants of the
+island's towns from them.
 
 ## Pictures
 
