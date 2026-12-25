@@ -24,13 +24,14 @@ others. The originals are not touched by it.
 | Bottlenose dolphin, orca, sperm whale, blue whale and calf | `animal::water` |
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
-| Bat ray, turtle, sea lion, otter, jellyfish, crabs | their own code in Fauna |
+| Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
+| Otter, jellyfish, crabs | their own code in Fauna |
 | Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
 | Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
 | Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
 | Hummingbird, insects, snakes, spiders, crocodile, alligator | their own code in Fauna |
 
-Next, one kind at a time: the ray, the turtle and the sea lion.
+Next, one kind at a time: crocodile and alligator.
 
 ## Swimming (`animal::water`)
 
@@ -131,13 +132,38 @@ haunches, at a stop onto the front legs, while the head stays level.
 
 Sources: Maes and others 2008 (dogs), Bullimore and Burn 2006 and Witte and
 others 2006 (horses), Hutchinson and Pringle 2024 (hippos, which trot even when
-they walk), Heglund and Taylor 1988 (mouse to horse). Guesses: how
+they walk), Heglund and Taylor 1988 (mouse to horse; hare
+and squirrel by the same rule). Guesses: how
 far each back bends and tips, and all of the deer beyond the rule for its size;
 the cat takes the dog's strides; the bear's longer stance.
 
 A new animal: write it a `Way` here and name it in Fauna's `ways.rs`. Until then
 it goes by the `duty` and `stride` of its `Gait`, as before. Look at it with
 `--example fauna_stills -- OUT.png wolf turn 8 top` (also `start`, `stop`, `spin`).
+
+## Wings, rims and flippers under water (`animal::fins`)
+
+Three kinds of stroke: `Wing` (manta, bat ray), a `Rim` that waves from front
+to rear (stingray), and an `Oar` (turtle, sea lion). Each stroke throws the
+body on and lifts it a little; between strokes it slows and sinks (`Ride`).
+
+| | Measured | Here |
+| --- | --- | --- |
+| Manta, beats a second at 1 body length/s | 0.41 | 0.41 |
+| Manta, way down of the wing | 0.43 of a beat | 0.43 |
+| River stingray, waves a second at 1.5 and 2.5 lengths/s | 2.5, 3.8 | within 12 % |
+| Stingray, rim from top to bottom | 0.13 of its width | 0.15 of its length |
+| Green turtle, one beat | 4.2 s | by its speed, 0.2 a second when grown |
+| Green turtle, twist of the flipper down and up | 72°, -28° | within 6° |
+| Sea lion, pulls a second on the way up from a dive | 0.42 | 0.42 |
+
+The papers are at the top of `fins.rs`. Guesses: the bat ray's beat, which
+nobody has counted (it lies between cownose ray and manta), how often each
+kind glides, and the path of the sea lion's flipper, from pictures.
+
+A new ray: give its `batray::Kind` a `goes`, `Goes::Wings(&fins::…)` or
+`Goes::Rim(&fins::…, rows)` with nine places along its rim. The test
+`nothing_jerks` in Fauna sends one round corners, in a hurry and to a halt.
 
 ## Wings (`animal::air`)
 

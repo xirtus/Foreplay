@@ -9,6 +9,7 @@ use crate::gait::Pose;
 use crate::seal_life::{BLADE, Chain, FORE, Frame, turn, turned};
 use crate::swim::{Stroke, Swimmer};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_motion::animal::fins::{self, Oar, Ride};
 use std::f32::consts::{PI, TAU};
 
 /// The turn that brings a flipper from how it is in the plan to one that
@@ -27,17 +28,26 @@ fn rests(frame: &Frame) -> [[Vec3; 2]; 4] {
     frame.plan.oars.map(|o| [turned(o.way), turned(o.lead)])
 }
 
-/// One in the water.
+/// How it pulls.
+const OAR: Oar = fins::SEA_LION;
+
+/// One in the water: a pull with both fore flippers, then a glide.
 #[derive(Clone, Debug)]
 pub struct Glider {
     pub way: Swimmer,
     rests: [[Vec3; 2]; 4],
-    /// Where in a pull its flippers are.
+    /// From its nose to its tail, in metres.
+    long: f32,
+    /// How far it is with its pull, 1 when that is done, and beyond that
+    /// while it glides.
     pull: f32,
-    /// How much it pulls, and does not just steer.
+    /// How far its flippers go, and does not just steer.
     work: f32,
+    /// How much its flippers are spread in a glide.
+    spread: f32,
     nose: f32,
     was: f32,
+    ride: Ride,
 }
 
 impl Glider {
@@ -56,39 +66,58 @@ impl Glider {
         Self {
             way: Swimmer::new(stroke, frame.rest.clone(), at, yaw, time),
             rests: rests(frame),
-            pull: time.fract(),
-            work: 1.0,
+            long: frame.long,
+            pull: 1.0 + time.fract(),
+            work: 0.8,
+            spread: 0.0,
             nose: 0.0,
             was: 0.0,
+            ride: Ride::default(),
         }
     }
 
     pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
         self.way.step(dt, place, hurry);
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
-        let go = (self.way.speed / self.way.stroke.slow).clamp(0.0, 3.0);
-        self.pull = (self.pull + dt * (0.32 + 0.24 * go)).fract();
-        let work = smooth(0.15, 0.7, go);
+        let quick = self.way.speed / self.long;
+        let takes = OAR.takes.unwrap_or(1.0);
+        // From a standstill, or in a hurry, it pulls at once.
+        let starts = hurry && self.way.speed < 0.6 * self.way.stroke.fast;
+        let glide = if starts { 0.05 } else { OAR.glide(quick) };
+        self.pull += dt / takes;
+        if self.pull > 1.0 + OAR_LATE + glide / takes {
+            self.pull = 0.0;
+        }
+        // The faster, the further its flippers go.
+        let work = smooth(0.0, 0.35, quick) * (0.84 + 0.16 * smooth(0.5, 2.0, quick));
         self.work += (work - self.work) * soft(2.0);
+        // Banked in a turn it glides on spread flippers.
+        let spread = smooth(0.35, 1.3, self.way.bend.abs()).max(1.0 - smooth(0.0, 0.3, quick));
+        self.spread += (spread - self.spread) * soft(3.0);
         let bend = (self.way.tilt - self.was) / dt.max(1e-4);
         self.was = self.way.tilt;
         self.nose += (bend.clamp(-1.5, 1.5) - self.nose) * soft(4.0);
+        let at = self.pull.min(1.0);
+        let high = (OAR.at(at).x - OAR.at(0.0).x) * self.work;
+        self.ride
+            .step(dt, OAR.push(at), OAR.usual(quick), high, 1.0 / takes);
+        let on = self.ride.surge() * OAR.ride[0] * self.work * self.way.speed * dt;
+        self.way.at += self.way.ahead() * on;
     }
 
-    /// Lift, sweep back and twist of the left fore flipper at `phase`.
-    fn oar(phase: f32) -> Vec3 {
-        // Held along the body; out and up; down hard; back to the belly.
-        const KEYS: [(f32, Vec3); 6] = [
-            (0.00, vec3(-0.42, 0.62, 0.10)),
-            (0.16, vec3(0.20, 0.10, -0.25)),
-            (0.27, vec3(0.62, -0.12, -0.10)),
-            (0.42, vec3(-0.20, 0.10, 0.60)),
-            (0.56, vec3(-0.82, 0.60, 0.45)),
-            (1.00, vec3(-0.42, 0.62, 0.10)),
-        ];
-        let k = KEYS.iter().rposition(|k| k.0 <= phase).unwrap_or(0).min(4);
-        let ((a, from), (b, to)) = (KEYS[k], KEYS[k + 1]);
-        from.lerp(to, smooth(0.0, 1.0, (phase - a) / (b - a)))
+    /// Lift, sweep back and twist of the left fore flipper, or of the right
+    /// one with `s` -1, `late` after the arm.
+    fn oar(&self, s: f32, late: f32) -> Vec3 {
+        let bend = self.way.lies;
+        let still = OAR.at(0.0);
+        let key = still.lerp(OAR.at((self.pull - late).max(0.0)), self.work);
+        let steers = vec3(-0.06 + 0.05 * (self.way.time * 1.3).sin(), 0.16, 0.0);
+        // How far it is into a pull: only a glide is steered with them.
+        let glide = 1.0 - (key - still).length().min(0.8) / 0.8;
+        key.lerp(
+            steers + vec3(-0.12 * bend * s, 0.0, 0.14 * bend * s),
+            self.spread * glide * glide * (3.0 - 2.0 * glide),
+        )
     }
 
     #[must_use]
@@ -97,36 +126,34 @@ impl Glider {
             at,
             yaw,
             tilt,
-            bend,
+            lies: bend,
             time,
             ref rest,
             ..
         } = self.way;
-        // The body answers each pull with a slow wave.
-        let wave = |late: f32| (self.pull * TAU - late).sin();
+        let nod = self.ride.nod();
         let trunk = Quat::from_rotation_y(yaw)
-            * turn(tilt - 0.05 * self.work * wave(2.2), 0.0)
+            * turn(tilt + 0.16 * nod, 0.0)
             * Quat::from_rotation_z((-0.42 * bend).clamp(-1.1, 1.1) + 0.05 * (time * 0.7).sin());
+        let lift = OAR.ride[1] * self.long * self.ride.up();
         let mut c = Chain {
             rest,
-            joints: vec![(trunk, at + Vec3::Y * 0.02 * self.work * wave(1.0))],
+            joints: vec![(trunk, at + Vec3::Y * lift)],
         };
         for k in 1..5 {
-            // Rear parts lag behind in a turn and in a dive.
-            let up = -0.045 * self.work * wave(2.2 + 0.7 * k as f32) - 0.08 * self.nose;
+            // Rear parts lag behind in a turn, in a dive and in each pull.
+            let up = -0.07 * nod - 0.08 * self.nose;
             c.hang(k - 1, turn(up, -0.10 * bend));
         }
         for k in 0..3 {
             let look = 0.06 * (time * 0.9 + 0.8 * k as f32).sin();
-            let up = 0.13 * self.nose + 0.025 * self.work * wave(1.2) + 0.02;
+            // The head stays level while the chest nods.
+            let up = 0.13 * self.nose - 0.045 * nod + 0.02;
             c.hang(if k == 0 { 0 } else { 4 + k }, turn(up, 0.16 * bend + look));
         }
         for (i, s) in [1.0f32, -1.0].into_iter().enumerate() {
-            let key = Self::oar(self.pull);
-            // At rest they are spread and steer.
-            let still = vec3(-0.08 + 0.06 * (time * 1.3).sin(), 0.12, 0.0);
-            let own = still.lerp(key, self.work) + vec3(-0.12 * bend * s, 0.0, 0.10 * bend * s);
-            let after = still.lerp(Self::oar((self.pull - 0.07).rem_euclid(1.0)), self.work);
+            let own = self.oar(s, 0.0);
+            let after = self.oar(s, OAR_LATE);
             let way = vec3(0.85 * s, -0.14, -0.50);
             let flat = aim(self.rests[i], way, vec3(0.50 * s, 0.0, 0.85));
             let up = Quat::from_rotation_z(s * own.x)
@@ -134,23 +161,26 @@ impl Glider {
                 * Quat::from_axis_angle(way.normalize() * s, own.z);
             c.hang(0, up * flat);
             // The blade bends after the arm.
-            let late = (after.x - key.x * self.work - still.x * (1.0 - self.work)) * 0.9;
+            let late = (after.x - own.x) * 0.9;
             let bend = flat.inverse() * Quat::from_rotation_z(s * late) * flat;
             c.hang(c.joints.len() - 1, bend);
         }
         for (i, s) in [1.0f32, -1.0].into_iter().enumerate() {
             let way = vec3(0.16 * s, 0.0, -1.0);
             let flat = aim(self.rests[2 + i], way, vec3(-0.45 * s, 0.89, 0.0));
-            let up = -0.10 * self.work * wave(5.0) - 0.16 * self.nose;
+            let up = -0.14 * nod - 0.16 * self.nose;
             let steer = -0.16 * bend + s * 0.05 * (time * 0.8).sin();
             c.hang(4, turn(up, steer) * flat);
-            let up = -0.12 * self.work * wave(5.8) - 0.10 * self.nose;
+            let up = -0.18 * nod - 0.10 * self.nose;
             let bend = flat.inverse() * turn(up, 0.6 * steer) * flat;
             c.hang(c.joints.len() - 1, bend);
         }
         c.done()
     }
 }
+
+/// How much of a pull the blade comes after the arm.
+const OAR_LATE: f32 = 0.06;
 
 /// A flipper that stands on the ground or is on its way to its next place.
 #[derive(Clone, Copy, Debug)]
@@ -460,5 +490,15 @@ mod tests {
             }
             assert!(one.at.distance(place) < 0.5, "it came to {}", one.at);
         }
+    }
+
+    #[test]
+    fn nothing_jerks() {
+        let frame = Frame::new(LION);
+        let mut one = Glider::new(&frame, Vec3::ZERO, 0.0, 0.3);
+        crate::swim::no_jerks("sea lion", frame.long, 0.25, |dt, place, hurry| {
+            one.step(dt, place, hurry);
+            (one.way.at, one.pose())
+        });
     }
 }
