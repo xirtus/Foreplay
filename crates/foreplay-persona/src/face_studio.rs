@@ -15,6 +15,7 @@ use bevy_math::Vec3;
 use foreplay_people::{FaceMuscles, MicroPulse};
 use foreplay_people::basis::head_size_offset;
 
+use crate::aging::{age_head, creases_of};
 use crate::face_anthropometry::{FluctuatingAsymmetry, NaturalHairTone};
 use crate::face_build::{FaceBuild, FaceShift};
 use crate::face_cast::{CastMember, cast_member, default_cast_member};
@@ -477,6 +478,7 @@ impl FaceStudio {
             pos: head,
             nrm,
             regions: Some(sitter.rig.regions.clone()),
+            creases: creases_of(&params, m),
             params,
             top: Some(Vec3::from(sitter.who.top)),
             ambient: 1.0,
@@ -595,7 +597,10 @@ impl FaceStudio {
         if self.calm.as_ref().is_some_and(|c| c.draft == *draft) {
             return;
         }
-        let shift = sitter.build.shift_to(&draft.build);
+        // People with `aging` carry their years there, not in their build.
+        let ages = sitter.params.aging.is_some();
+        let age_years = if ages { sitter.build.age_years } else { draft.build.age_years };
+        let shift = sitter.build.shift_to(&FaceBuild { age_years, ..draft.build });
         let mut controls = shift.controls.clone();
         controls.add_from(&draft.controls, 1.0);
         let mut params = sitter.params.clone();
@@ -623,6 +628,11 @@ impl FaceStudio {
         });
         for (p, d) in head.iter_mut().zip(moves) {
             *p += d;
+        }
+        if ages {
+            params.age_years = draft.build.age_years;
+            let scale = sitter.height / MEAN_HEIGHT_CM;
+            age_head(&mut head, &self.mean_cm, &self.space.faces, &sitter.rig.eyes, scale, &mut params);
         }
         self.calm = Some(Calm {
             draft: draft.clone(),

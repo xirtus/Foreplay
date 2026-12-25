@@ -32,6 +32,7 @@ use std::io::Write as _;
 use bevy_math::Vec3;
 use foreplay_people::basis::head_size_offset;
 use foreplay_people::{Expression, FaceMuscles, Motion, Person, PersonRecipe, ScanExpression};
+use foreplay_persona::aging::{AgeControls, age_head, creases_of};
 use foreplay_persona::detail_mesh::PersonaDetailMesh;
 use foreplay_persona::face_build::{FaceBuild, FaceShift};
 use foreplay_persona::face_cast::{CastMember, cast_member, default_cast_member};
@@ -95,6 +96,8 @@ fn main() {
     let mut window = [0.0, 0.0, 1.0, 1.0];
     let mut build: Vec<(String, f32)> = Vec::new();
     let mut act: Option<FaceMuscles> = None;
+    let mut aging: Option<AgeControls> = None;
+    let mut age_preset: Option<String> = None;
     // Seconds into the resting face; `--rest off` shows the plain shape.
     let mut rest = Some(0.0_f32);
     let mut tissue: Option<String> = None;
@@ -173,6 +176,10 @@ fn main() {
                     build.push((name.to_string(), value.parse().expect("number")));
                 }
             }
+            // How the years show: `age=70,smiles=1`, see `aging`. A preset by
+            // name with `--age-preset "a life of laughter"`.
+            "--aging" => aging = Some(AgeControls::parse(&v).expect("age controls")),
+            "--age-preset" => age_preset = Some(v.clone()),
             // Any face control, dragged point or pin: see `face_control`.
             "--sides" => {
                 let (seed, amount) = v.split_once(',').unwrap_or((&v, "1"));
@@ -387,6 +394,23 @@ fn main() {
             params.sculpt = Default::default();
         }
     }
+    // People who age by `aging` leave the years out of their build.
+    let mut years: Option<f32> = None;
+    if params.aging.is_some() || aging.is_some() || age_preset.is_some() {
+        years = build.iter().rev().find(|b| b.0 == "age").map(|b| b.1);
+        build.retain(|b| b.0 != "age");
+        if let Some(own) = aging {
+            params.aging = Some(own);
+        }
+        params.age_years = years.unwrap_or(params.age_years);
+        let own = params.aging.get_or_insert_default();
+        params.age_years = own.get("age").unwrap_or(params.age_years);
+        if let Some(name) = &age_preset {
+            let natural = AgeControls::default().for_face(&params);
+            params.aging = Some(AgeControls::preset(name, &natural).expect("age preset"));
+        }
+        years = Some(params.age_years);
+    }
     let (built, shift) = {
         let mut from = FaceBuild::typical(params.sex_spectrum);
         from.age_years = params.age_years;
@@ -401,7 +425,9 @@ fn main() {
                 _ => panic!("no such build value: {name}"),
             }
         }
-        (to, from.shift_to(&to))
+        let shift = from.shift_to(&to);
+        to.age_years = years.unwrap_or(to.age_years);
+        (to, shift)
     };
     // The bones stay those of the face as it was made.
     let born = params.sex_spectrum;
@@ -510,7 +536,10 @@ fn main() {
         for (p, d) in head.iter_mut().zip(moves) {
             *p += d;
         }
+        let scale = height / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
+        age_head(&mut head, &mean_cm, &sp.faces, &r.eyes, scale, &mut params);
         let mut mouth = MouthRig::new(&mean_cm);
+        let mut working = FaceMuscles::default();
         if let Some(m) = &act {
             mouth = mouth.seated(&mean_cm, &head);
             let own = match tissue.as_deref() {
@@ -518,6 +547,7 @@ fn main() {
                 Some(seed) => FaceTissue::of(seed.parse().expect("seed"), built),
                 None => FaceTissue::of(u64::from(params.seed), built),
             };
+            working = own.act(m);
             head = HeadActor::new(sp, own.clone(), &head, height).pose(m);
             let m = own.act(m);
             let both = |v: [f32; 2]| 0.5 * (v[0] + v[1]).min(2.0);
@@ -551,6 +581,7 @@ fn main() {
             nrm,
             regions: Some(r.regions.clone()),
             params: params.clone(),
+            creases: creases_of(&params, &working),
             top,
             mouth,
             ambient: 1.0,

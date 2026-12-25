@@ -28,6 +28,7 @@ Everyone has a natural [resting face](face-controls.md#at-rest) and blinks and l
 Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).
 Photoreal pictures of any head, and faces with ideal proportions: [photographs.md](photographs.md).
+Older faces, with wrinkles grown from their own muscles: [aging.md](aging.md).
 
 ## Under the skin
 `BodyScan::builtin().fit(..)` puts real bones, muscles and organs inside any person: [inner-body.md](inner-body.md).
