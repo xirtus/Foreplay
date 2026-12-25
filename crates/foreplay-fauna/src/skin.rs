@@ -44,6 +44,10 @@ pub enum Cover {
     Horn = 8,
     /// The skin between the locks of a coat ([`crate::fur`]): hairs combed flat, side by side.
     Fur = 9,
+    /// The thick loose hide of a wolf eel: pale, with an ink of dark squiggles and spots all over it.
+    Mottled = 10,
+    /// Bare hide under slime: a moray. Pebbled like fine leather, crimped, with specks.
+    Slime = 11,
 }
 
 /// Where on the animal, at rest.
@@ -104,6 +108,10 @@ fn noise(p: Vec3) -> f32 {
         o += hash(c + d, 7) * w.x * w.y * w.z;
     }
     o
+}
+
+fn step(x: f32, edge: f32) -> f32 {
+    f32::from(u8::from(x >= edge))
 }
 
 /// Tiles that lie over each other along `g`, a unit apart: the slope of the
@@ -201,6 +209,21 @@ fn scratches(q: Vec3, n: Vec3, g: Vec3, often: f32, wide: f32, px: f32) -> f32 {
     o
 }
 
+/// Spots strewn about, one to a unit: how far off the nearest is, and its luck.
+fn strewn(q: Vec3) -> [f32; 2] {
+    let c = q.floor().as_ivec3();
+    let mut best = [9.0, 0.0];
+    for k in 0..27 {
+        let i = c + IVec3::new(k % 3 - 1, (k / 3) % 3 - 1, k / 9 - 1);
+        let stray = vec3(hash(i, 1), hash(i, 2), hash(i, 3)) - 0.5;
+        let r = q.distance(i.as_vec3() + 0.5 + stray * 0.8);
+        if r < best[0] {
+            best = [r, hash(i, 4)];
+        }
+    }
+    best
+}
+
 /// How the skin looks at a spot.
 #[must_use]
 pub fn touch(cover: Cover, s: &Spot) -> Touch {
@@ -259,6 +282,69 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
                     o.shade *= 1.0 + 0.5 * deep * k * t;
                 }
             }
+        }
+        Cover::Mottled => {
+            o.gloss = 0.030;
+            o.rough = vec2(0.40, 0.44);
+            // Squiggles a few millimetres wide, with ragged edges.
+            let q = s.p / 0.0030;
+            let w = q + 1.3 * vec3(noise(q * 0.7), noise(q * 0.7 + 7.0), noise(q * 0.7 + 13.0));
+            let a = 0.48 * noise(w) + 0.32 * noise(w * 2.1 + 3.0) + 0.20 * noise(w * 4.9 + 9.0);
+            // Thicker here and thinner there.
+            let much = 0.34 * (noise(s.p * 62.0) - 0.5);
+            let k = seen(0.0030);
+            let soft = 0.060 + 0.25 * (s.px / 0.0030).min(1.0);
+            let mut ink = 0.46 + much + k * (0.94 * ease(0.5 - soft, 0.5 + soft, a + 0.35 * much) - 0.46 - much);
+            // Spots among them, few of them large.
+            let [d, luck] = strewn(s.p / 0.0125);
+            let r = 0.12 + 0.26 * luck * luck;
+            ink = ink.max(seen(0.007) * (1.0 - ease(r - 0.05, r + 0.05, d + 0.5 * (a - 0.5))));
+            // On the back large ones, each in a pale ring.
+            let [d, luck] = strewn(s.p / 0.046 + 5.0);
+            let high = ease(0.05, 0.35, n.y) * ease(0.35, 0.40, luck) * seen(0.03);
+            let d = d + 0.25 * (a - 0.5);
+            let r = 0.15 + 0.12 * luck;
+            ink *= 1.0 - high * 0.75 * (1.0 - ease(r + 0.06, r + 0.11, d));
+            ink = ink.max(high * (1.0 - ease(r - 0.02, r + 0.03, d)));
+            // Blotches where it lies thin show the hide through it.
+            o.shade *= 1.0 - (0.74 + 0.36 * noise(s.p * 260.0)).min(0.95) * ink;
+            let k = seen(0.0016);
+            if k > 0.0 {
+                let t = lines(s.p / 0.0050, b, 3.0);
+                o.n = (n - b * (0.13 * k * t)).normalize();
+                o.shade *= 1.0 - 0.16 * k * ease(0.3, 1.2, -t);
+            }
+            let k = seen(0.0011);
+            if k > 0.0 {
+                let (fall, open, _) = cobbles(s.p / 0.0011, 0.5);
+                o.n = (o.n - (fall - n * fall.dot(n)) * (0.13 * k)).normalize();
+                o.shade *= 1.0 + 0.4 * k * (open - 0.80);
+            }
+        }
+        Cover::Slime => {
+            o.gloss = 0.032;
+            o.rough = vec2(0.36, 0.42);
+            // Clouds, and a net of darker grains.
+            let q = s.p / 0.0050;
+            let w = q + 0.9 * vec3(noise(q * 0.7), noise(q * 0.7 + 7.0), noise(q * 0.7 + 13.0));
+            let a = 0.6 * noise(w) + 0.4 * noise(w * 2.3 + 3.0);
+            o.shade *= 1.0 + 0.9 * (noise(s.p * 55.0) - 0.5) + 0.9 * seen(0.004) * (a - 0.5);
+            // Crimped across, creased along.
+            let k = seen(0.0034);
+            if k > 0.0 {
+                let t = lines(s.p / 0.0095, lie, 2.6);
+                let u = lines(s.p / 0.0130, b, 3.0);
+                o.n = (n - (lie * (0.17 * t) + b * (0.22 * u)) * k).normalize();
+                o.shade *= 1.0 - k * (0.20 * ease(0.2, 1.2, -t) + 0.30 * ease(0.4, 1.3, -u));
+            }
+            let k = seen(0.00075);
+            if k > 0.0 {
+                let (fall, open, luck) = cobbles(s.p / 0.00075, 0.6);
+                o.n = (o.n - (fall - n * fall.dot(n)) * (0.16 * k)).normalize();
+                o.shade *= 1.0 + 0.40 * k * (open * (0.80 + 0.40 * luck) - 0.80);
+            }
+            let [d, luck] = strewn(s.p / 0.0085);
+            o.shade *= 1.0 + 1.1 * seen(0.0014) * step(luck, 0.70) * (1.0 - ease(0.05, 0.10, d));
         }
         Cover::Denticles => {
             o.gloss = 0.030;
@@ -374,7 +460,7 @@ impl Touch {
 mod tests {
     use super::*;
 
-    const ALL: [Cover; 10] = [
+    const ALL: [Cover; 12] = [
         Cover::Wet,
         Cover::FineScales,
         Cover::Denticles,
@@ -385,6 +471,8 @@ mod tests {
         Cover::Fur,
         Cover::Scales,
         Cover::Horn,
+        Cover::Mottled,
+        Cover::Slime,
     ];
 
     fn spot(k: usize, px: f32) -> Spot {
@@ -407,7 +495,9 @@ mod tests {
                     let s = spot(k, px);
                     let t = touch(c, &s);
                     assert!(t.n.is_normalized() && t.n.dot(s.n) > 0.2, "{c:?} {px} {}", t.n.dot(s.n));
-                    assert!(t.shade > 0.3 && t.shade < 1.4, "{c:?} {px} {}", t.shade);
+                    // what has a pattern of its own is darker in it, and has bright specks
+                    let most = if matches!(c, Cover::Mottled | Cover::Slime) { 0.04..3.5 } else { 0.3..1.4 };
+                    assert!(most.contains(&t.shade), "{c:?} {px} {}", t.shade);
                     assert!((0.0..=1.0).contains(&t.scar));
                     let got = t.light(vec3(0.3, 0.9, 0.1).normalize(), s.n);
                     assert!(got.is_finite() && got.min_element() >= 0.0);

@@ -58,6 +58,8 @@ pub enum Teeth {
     Cones(u32, f32),
     /// Three-cornered blades that shut like a trap.
     Blades(u32, f32),
+    /// Strong pegs in the front of the jaws, that crush.
+    Pegs(u32, f32),
     /// Teeth grown together to a beak, this high.
     Beak(f32),
 }
@@ -152,6 +154,10 @@ pub struct Dress {
     pub bill_colour: Vec3,
     pub quills: Option<Quills>,
     pub flaps: &'static [Flap],
+    /// How its hide hangs in folds, if it is loose: seen from the side, and
+    /// from the belly 0 to the back 1, how far it stands out there and how
+    /// deep in a crease that is, 0 to 1.
+    pub folds: Option<fn(Vec2, f32) -> [f32; 2]>,
 }
 
 /// Spines all over the body, laid back while it is at ease.
@@ -180,6 +186,7 @@ const BARE: Dress = Dress {
     bill_colour: Vec3::ZERO,
     quills: None,
     flaps: &[],
+    folds: None,
 };
 
 /// What lies under the skin and differs between kinds.

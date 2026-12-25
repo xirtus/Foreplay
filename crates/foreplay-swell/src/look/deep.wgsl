@@ -103,6 +103,7 @@ fn lamp(p: vec3<f32>) -> vec4<f32> {
 }
 struct Skin { colour: vec3<f32>, n: vec3<f32>, rough: f32, gloss: f32, open: f32, thin: f32, glow: vec3<f32>, lie: vec3<f32>, across: f32, nap: f32,
     fur: f32, // 0 none, 1 dry hair to 2 wet
+    slime: f32, // how thick: light goes a little way round in it and comes out milky at the edge
 };
 // a coat of hair: Matsynth's light in fibres, which lie along `s.lie`; `s.fur` is 1 dry to 2 wet
 fn fur_lit(s: Skin, sun: vec3<f32>, white: vec3<f32>, to: vec3<f32>, dome: vec3<f32>, above: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
@@ -120,7 +121,7 @@ fn lit(s: Skin, p: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
     let shade = shaded(p + n * 0.03, 2.2 + min(-p.y, 20.0) * 0.12);
     let sun = sunlit(p.y) * shade * net(p, max(log2(distance(p, f.eye.xyz) * f.size.z * 1.6 * 512.0 / 3.3), 0.0));
     let nl = dot(n, d.sun.xyz);
-    let front = max(nl, 0.0); let back = max(-nl, 0.0);
+    let soft = 0.38 * s.slime; let front = max((nl + soft) / (1.0 + soft), 0.0) * mix(1.0, max((nl + soft) / (1.0 + soft), 0.0), soft); let back = max(-nl, 0.0);
     // the whole sea glows: most from above, a little from the sides, and light off the sand below
     let above = sky_down(p.y); let around = d.light.rgb * exp(DOWN * min(p.y, 0.0) * 1.3) * vec3(0.05, 0.10, 0.12);
     let hold = (0.5 + 0.5 * n.y);
@@ -146,6 +147,11 @@ fn lit(s: Skin, p: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
     }
     let fr = s.gloss + (1.0 - s.gloss) * pow(1.0 - max(dot(v, n), 0.0), 5.0) * (1.0 - s.rough) * step(0.001, s.gloss);
     c += above * fr * (0.35 + 0.65 * max(reflect(way, n).y, 0.0)) * s.open;
+    if (s.slime > 0.0) {
+        // a wet film over it, and the pale veil it makes where one looks along it
+        let edge = pow(1.0 - max(dot(v, n), 0.0), 2.5);
+        c += s.slime * edge * (0.10 * (dome + sun * front * 0.5) + 0.5 * s.colour * dome) * (vec3(0.8, 1.0, 0.95) + s.colour);
+    }
     return c + s.glow;
 }
 // the glow of `far` metres of water towards `way`, and what is left of what stands behind it
@@ -436,7 +442,8 @@ fn hide_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32) -> Skin {
     if (abs(i.kind - 3.2) < 0.02) { s.open = ease(0.05, 0.60, -dot(n, way)); }
     s.n = normalize(n * dot(t.n, rest) + lie * dot(t.n, t.lie) + b * dot(t.n, own));
     if (dot(s.n, way) > -0.05) { s.n = normalize(s.n - way * (dot(s.n, way) + 0.05)); }
-    if (i.kind > 3.425) { s.fur = 1.0 + soaked(i.at); s.open = 0.75; }
+    if (abs(i.kind - 3.45) < 0.02) { s.fur = 1.0 + soaked(i.at); s.open = 0.75; }
+    if (i.kind > 3.475) { s.slime = 1.0; s.thin = 0.12; }
     s.lie = lie; s.nap = t.nap; s.rough = t.rough.x; s.across = t.rough.y; s.gloss = t.gloss;
     s.colour = mix(i.c * i.tint * t.shade, vec3(0.60, 0.60, 0.57), t.scar) * max(1.0 + t.nap * dot(way, lie), 0.3);
     return s;
