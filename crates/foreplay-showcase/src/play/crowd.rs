@@ -12,6 +12,7 @@
 //! built on a worker thread; distant walkers are posed less often (every
 //! frame within 30 m, every third to 80 m, hidden beyond 110 m).
 
+use super::court::Baller;
 use super::hero::build::Detail;
 use super::hero::Hero;
 use super::people::{GamePerson, FAR_HAIR, TOWN};
@@ -20,7 +21,7 @@ use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
 use super::stands::{Hands, Spot, Stands};
 use super::{DynDraw, TexturedDraw};
-use crate::layout::Layout;
+use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Person, PersonRecipe, Style};
 use foreplay_eris::cast::Who;
@@ -58,6 +59,13 @@ pub struct Walker {
     who: Who,
     /// The thing they are on their way to or at.
     errand: Option<Errand>,
+    /// On the way to a game of basketball, or in it: since when, how long.
+    game: Option<Game>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Game {
+    at_it: Option<(f32, f32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -114,6 +122,18 @@ fn wrap_pi(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
+/// Where cars and boards go: places along the roads, and the skate spot.
+pub(super) fn streets(lay: &Layout) -> Vec<(Vec3, f32)> {
+    let spot = super::world::skate_spot(lay);
+    let roads = lay.roads.iter().filter(|r| r.kind != RoadKind::Dirt).flat_map(|r| {
+        r.pts.windows(2).flat_map(|w| {
+            let n = (w[0].distance(w[1]) / 2.0).ceil().max(1.0) as usize;
+            (0..n).map(move |k| w[0].lerp(w[1], k as f32 / n as f32))
+        }).map(|p| (p, 0.5 * r.width + 0.5))
+    });
+    std::iter::once((spot.center, 9.0)).chain(roads).collect()
+}
+
 /// Someone who is not one of the named townsfolk, with a face from real scans.
 pub(super) fn stranger(seed: u64) -> Option<Person> {
     Person::new(&PersonRecipe::random_scanned(seed)).ok()
@@ -125,10 +145,10 @@ impl Crowd {
         let nav = NavGraph::build(lay);
         let places = Places::new(lay);
         let defs = roster();
-        let mut stands = Stands::in_town(&places, world);
+        let mut stands = Stands::in_town(&places, world, &streets(lay));
         let mut walkers = Vec::new();
         for i in 0..CROWD {
-            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None };
+            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None };
             let start = Self::destination(&places, &mut w);
             let p = start + Vec2::new(w.rand() - 0.5, w.rand() - 0.5) * 6.0;
             w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -198,7 +218,8 @@ impl Crowd {
                     let Some(body) = body else { continue };
                     let Some(mover) = Mover::new(&styles[i % styles.len()], &body.person, [0.0; 3], 0.0) else { continue };
                     let hands = Hands::new(&body, i as u32 + 5);
-                    if tx.send((i, PersonBody { body, mover, hands, last_t: None })).is_err() {
+                    let ball = Baller::new(&body.person, &styles[i % styles.len()], i as u32 + 5);
+                    if tx.send((i, PersonBody { body, mover, hands, ball, last_t: None })).is_err() {
                         break;
                     }
                 }
@@ -239,8 +260,11 @@ impl Crowd {
             self.stands.cast.get_mut(w.who).at = w.pos;
         }
         self.stands.step(dt, self.hour);
+        if let Some(c) = &mut self.stands.court {
+            c.step(dt, world);
+        }
         for i in 0..n {
-            if self.errand(i, dt, world) {
+            if self.plays(i, dt, world) || self.errand(i, dt, world) {
                 continue;
             }
             let places = &self.places;
@@ -276,6 +300,14 @@ impl Crowd {
                     if l < 1.2 && l > 1e-3 {
                         push += d / l * (1.2 - l);
                     }
+                }
+            }
+            // The post of the basket.
+            if let Some(c) = &self.stands.court {
+                let d = here - Vec2::new(c.at.x, c.at.z) + Vec2::new(c.hoop.out.x, c.hoop.out.z) * 1.4;
+                let l = d.length();
+                if l < 1.4 && l > 1e-3 {
+                    push += d / l * (1.4 - l);
                 }
             }
             for s in &self.stands.stands {
@@ -314,6 +346,62 @@ impl Crowd {
             let dy = wrap_pi(want - w.yaw);
             w.yaw = wrap_pi(w.yaw + dy.clamp(-4.0 * dt, 4.0 * dt));
         }
+    }
+
+    /// Basketball, when Eris has walker `i` in the mood for it. True when that
+    /// takes care of this step.
+    fn plays(&mut self, i: usize, dt: f32, world: &dyn WorldQuery) -> bool {
+        let sent = self.stands.plays(self.walkers[i].who);
+        let (w, Some(court)) = (&mut self.walkers[i], &mut self.stands.court) else { return false };
+        let body = self.people.get_mut(i).and_then(|p| p.as_mut());
+        let mut baller = body.and_then(|p| p.ball.as_mut().map(|b| (b, &p.body.person)));
+        if let Some(Game { at_it: Some((t, long)) }) = &mut w.game {
+            *t += dt;
+            let enough = !sent || t >= long;
+            let on = match &mut baller {
+                Some((b, _)) => {
+                    if enough {
+                        b.leave();
+                    }
+                    let on = b.step(dt, court, world, None);
+                    let (at, yaw, v) = b.place();
+                    (w.pos, w.yaw, w.speed) = (at, yaw, v.length());
+                    on
+                }
+                None => !enough,
+            };
+            if !on {
+                court.busy = false;
+                w.game = None;
+                w.linger = 0.6;
+                w.route.clear();
+                self.stands.cast.used(w.who, 0.5);
+            }
+            return true;
+        }
+        if !sent || court.busy {
+            if w.game.take().is_some() {
+                w.route.clear();
+                w.linger = 0.5;
+            }
+            return false;
+        }
+        let (here, line) = (Vec2::new(w.pos.x, w.pos.z), court.line());
+        if w.game.is_none() {
+            w.game = Some(Game { at_it: None });
+            w.route = self.nav.route(here, Vec2::new(line.x, line.z));
+            w.leg = 1;
+            w.linger = 0.0;
+        }
+        if here.distance(Vec2::new(line.x, line.z)) > 2.5 && w.leg < w.route.len() {
+            return false;
+        }
+        w.game = Some(Game { at_it: Some((0.0, 40.0 + 50.0 * w.rand())) });
+        court.busy = true;
+        if let Some((b, person)) = baller {
+            b.begin(person, w.pos.with_y(court.at.y), w.yaw, w.rng as u32);
+        }
+        true
     }
 
     /// What Eris has walker `i` do with the things around. True when that
@@ -380,6 +468,29 @@ impl Crowd {
         true
     }
 
+    /// A spot within `reach` of `at` for the player, until [`Stands::left`].
+    /// Whoever is at one, or about to sit down, keeps it; one who has only set
+    /// off towards it looks for another.
+    pub fn spot_for_player(&mut self, at: Vec3, reach: f32) -> Option<Spot> {
+        if let Some(s) = self.stands.taken_by_player(at, reach) {
+            return Some(s);
+        }
+        for w in &mut self.walkers {
+            let Some(Errand { spot, at_it: None }) = w.errand else { continue };
+            if spot.enter.distance(at) > reach || w.pos.distance(spot.enter) < 1.5 {
+                continue;
+            }
+            self.stands.cast.makes_way(w.who);
+            w.errand = None;
+            w.route.clear();
+            w.linger = 0.5;
+            if let Some(s) = self.stands.taken_by_player(at, reach) {
+                return Some(s);
+            }
+        }
+        None
+    }
+
     /// The spots that somebody is at now.
     fn taken(&self) -> Vec<Spot> {
         self.walkers.iter().filter_map(|w| w.errand.filter(|e| e.at_it.is_some()).map(|e| e.spot)).collect()
@@ -438,6 +549,13 @@ impl Crowd {
                     }
                     let Ok(skin) = pb.body.person.pose(&pose) else { continue };
                     let (skull, turn) = pb.mover.skull();
+                    if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut pb.ball) {
+                        let world_skin: Vec<[f32; 3]> = skin.iter().map(|p| [p[0] + a.pos.x, p[1] + a.pos.y, p[2] + a.pos.z]).collect();
+                        let draws = ball.draws(&mut pb.body, t, (&world_skin, skull + Vec3::Y * a.pos.y, turn), d < 15.0);
+                        out.extend(draws.iter().cloned());
+                        self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
+                        continue;
+                    }
                     if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands)) = (w.errand, &mut pb.hands) {
                         let world_skin: Vec<[f32; 3]> = skin.iter().map(|p| [p[0] + a.pos.x, p[1] + a.pos.y, p[2] + a.pos.z]).collect();
                         let draws = hands.draws(&mut pb.body, &self.stands, &spot, since, t, (&world_skin, skull + Vec3::Y * a.pos.y, turn), d < 15.0);
@@ -483,6 +601,7 @@ struct PersonBody {
     body: GamePerson,
     mover: Mover,
     hands: Option<Hands>,
+    ball: Option<Baller>,
     last_t: Option<f32>,
 }
 
@@ -521,13 +640,17 @@ mod tests {
         c.hour = 20.0;
         let names: Vec<String> = c.stands.stands.iter().map(|s| s.knack.id.clone()).collect();
         assert_eq!(names, ["bar", "drinking fountain", "smoke break"]);
-        let mut used = [0; 3];
+        let (mut used, mut games) = ([0; 3], 0);
         let mut walked = 0.0;
         for _ in 0..(30 * 60 * 30) {
             let was = c.positions();
             let before = c.taken();
+            let players = |c: &Crowd| c.walkers.iter().filter(|w| w.game.is_some_and(|g| g.at_it.is_some())).count();
+            let played = players(&c);
             c.step(1.0 / 30.0, &world, &[]);
             let now = c.taken();
+            assert!(players(&c) < 2, "two with one ball");
+            games += usize::from(players(&c) > played);
             for (k, s) in now.iter().enumerate() {
                 assert!(!now[..k].contains(s), "two at one spot");
                 if !before.contains(s) {
@@ -540,9 +663,41 @@ mod tests {
                 walked += d;
             }
         }
-        println!("{used:?} uses, {:.0} m walked each", walked / CROWD as f32);
-        assert!(used.iter().all(|u| *u > 1), "{used:?}");
+        println!("{used:?} uses, {games} games, {:.0} m walked each", walked / CROWD as f32);
+        assert!(used.iter().all(|u| *u > 1) && games > 1, "{used:?} {games}");
         assert!(walked / CROWD as f32 > 400.0, "they still walk about: {walked}");
+    }
+
+    /// Whoever has only set off for the ashtray leaves it to the player beside
+    /// it; whoever smokes there does not.
+    #[test]
+    fn the_player_comes_first_when_nobody_is_there_yet() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let smoke = c.stands.stands.iter().position(|s| s.knack.id == "smoke break").unwrap();
+        let at = c.stands.stands[smoke].spot(smoke, 0).enter;
+        let (mut on_the_way, mut there) = (0, 0);
+        for _ in 0..(20 * 60 * 30) {
+            c.step(1.0 / 30.0, &world, &[]);
+            let w = c.walkers.iter().position(|w| w.errand.is_some_and(|e| e.spot.stand == smoke));
+            let Some(i) = w else { continue };
+            let sits = c.walkers[i].errand.is_some_and(|e| e.at_it.is_some());
+            let far = c.walkers[i].pos.distance(at);
+            if sits && there < 3 {
+                assert!(c.spot_for_player(at, 2.0).is_none(), "two at one spot");
+                there += 1;
+            } else if !sits && far > 3.0 && on_the_way < 3 && there > 0 {
+                let spot = c.spot_for_player(at, 2.0).expect("nobody is there yet");
+                for _ in 0..300 {
+                    c.step(1.0 / 30.0, &world, &[]);
+                    assert!(c.walkers.iter().all(|w| w.errand.is_none_or(|e| e.spot != spot)), "still comes");
+                }
+                c.stands.left(&spot);
+                on_the_way += 1;
+            }
+        }
+        assert!(on_the_way > 0 && there > 0, "{on_the_way} {there}");
     }
 
     #[test]

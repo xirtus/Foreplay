@@ -281,6 +281,14 @@ impl Hooper {
         self.phase = Phase::Hold;
     }
 
+    /// Opens the hands: the ball falls, and the arms go back to what the body
+    /// does. A shot that has begun is finished first.
+    pub fn let_go(&mut self) {
+        if !self.shooting() {
+            self.phase = Phase::Free;
+        }
+    }
+
     /// `dt` seconds later. The ball flies by itself or goes with the hands:
     /// do not step it elsewhere while this is called with it. `ours` is
     /// `false` when somebody else has it.
