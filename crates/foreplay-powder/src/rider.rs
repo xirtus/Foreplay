@@ -312,7 +312,7 @@ mod tests {
                         quick = (v, sk.names[k].clone(), i as f32 * DT);
                     }
                 }
-                if i % 4 == 0 || (20..32).contains(&i) {
+                if i % 4 == 0 {
                     println!("{:.2} sunk {:.2} at {:.2} v {:.1} load {:.2} air {:.2} lands {:.2} leaves {:.2} legs {:.2} hands {:.2?} hurts {:.1} {}", i as f32 * DT, s.sunk, s.at.y, s.velocity.y, s.load, s.air, s.lands, s.leaves, s.legs, hands, hurts.0, hurts.1);
                 }
             }

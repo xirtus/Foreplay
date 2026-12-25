@@ -222,7 +222,7 @@ impl Downhill {
             let turn = Quat::from_mat3(&Mat3::from_cols(left, n, ahead)) * Quat::from_rotation_z(-ride.edge) * Quat::from_rotation_x(-0.05 * self.air + 0.03 * s * self.air);
             // On a long flight one foot goes ahead and the other trails, its tip down; the skis cross a little.
             let first = s * self.soars.high < 0.0;
-            let (off, dips, swings) = if first { (ahead * 0.13 + n * 0.05, -0.12, 0.10) } else { (n * 0.05 - ahead * 0.24, 0.62, -0.16) };
+            let (off, dips, swings) = if first { (ahead * 0.20 + n * 0.12, -0.10, 0.10) } else { (n * 0.10 - ahead * 0.32, 0.85, -0.16) };
             let at = at + off * (self.split * size);
             let turn = Quat::from_axis_angle(n, swings * s * self.split) * turn * Quat::from_rotation_x(dips * self.split);
             *ski = Ski { at, turn: turn.normalize() };

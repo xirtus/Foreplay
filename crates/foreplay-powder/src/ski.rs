@@ -284,6 +284,16 @@ impl Skier {
             normal
         };
         let quick = 1.0 - (-(8.0 + 22.0 * stiff) * dt).exp();
+        // Off the snow they turn the skis to the slope they will land on, not to the wall they fly past.
+        let (normal, quick) = if self.air > 0.1 && self.lands > 0.0 {
+            let t = self.lands;
+            let (x, z) = (x + self.velocity.x * t, z + self.velocity.z * t);
+            let top = |dx: f32, dz: f32| land.column(x + dx, z + dz).top();
+            let there = Vec3::new(top(-0.8, 0.0) - top(0.8, 0.0), 1.6, top(0.0, -0.8) - top(0.0, 0.8)).normalize();
+            (there, 1.0 - (-2.5 * dt / t.max(0.12)).exp())
+        } else {
+            (normal, quick)
+        };
         self.ground = self.ground.lerp(normal, quick).normalize_or(Vec3::Y);
         let n = self.ground;
         let (_, left) = self.axes();

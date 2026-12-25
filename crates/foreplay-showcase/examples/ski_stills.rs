@@ -430,7 +430,12 @@ fn main() {
             eye.y = eye.y.max(run.cover.top(&run.slope, eye.x, eye.z) + 0.25);
             eprintln!("moved and dressed {:.1?}: {}", clock.elapsed(), run.note());
             let camera = Camera { eye, target, fov: num(9, 0.50), lens: 0.006 };
-            let bytes = picture(&run, &mut crew, &camera, (w, h, rays), frames == 1);
+            let bytes = picture(&run, &mut crew, &camera, (w, h, rays), frames == 1 || rays > 6);
+            if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
+                for name in ["c", "n"] {
+                    std::fs::rename(format!("{to}.{name}"), format!("{to}_{made:03}.{name}")).expect("guides");
+                }
+            }
             eprintln!("drawn {:.1?}", clock.elapsed());
             let mut file = format!("P6\n{w} {h}\n255\n").into_bytes();
             file.extend(bytes);
@@ -639,9 +644,16 @@ fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
 /// Granite of RockForge along the edge of a rock band, with the snow that holds on it.
 fn crag(s: &mut Set, slope: &Slope) {
     let Some([edge, high]) = slope.cliff else { return };
-    let kinds: Vec<Arc<Scene>> = std::thread::scope(|on| {
-        let all: Vec<_> = (0..6u64).map(|k| on.spawn(move || Arc::new(boulder(k, high)))).collect();
-        all.into_iter().map(|t| t.join().expect("a rock")).collect()
+    // The same rocks in every picture of a row; `ROCKS=0` leaves them out, to look at movement alone.
+    if num("ROCKS", 1.0) == 0.0 {
+        return;
+    }
+    static KINDS: std::sync::OnceLock<Vec<Arc<Scene>>> = std::sync::OnceLock::new();
+    let kinds = KINDS.get_or_init(|| {
+        std::thread::scope(|on| {
+            let all: Vec<_> = (0..6u64).map(|k| on.spawn(move || Arc::new(boulder(k, high)))).collect();
+            all.into_iter().map(|t| t.join().expect("a rock")).collect()
+        })
     });
     // Big ones carry the edge, small ones lie at the foot and stick out above.
     let mut x = -34.0;
