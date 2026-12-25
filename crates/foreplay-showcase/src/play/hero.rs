@@ -216,7 +216,7 @@ impl Hero {
             .name("hero-person".into())
             .spawn(move || {
                 if let Some(mut b) = crate::play::people::GamePerson::named(name, crate::play::people::HAIR).and_then(person::PersonBody::new) {
-                    
+                    b.0.body.wrinkle(1);
                     b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
                     tx.send(b).ok();
                 }
@@ -288,6 +288,11 @@ impl Hero {
     /// The veins under the hero's living skin.
     pub fn veins(&self) -> Option<crate::play::skin::VeinTable> {
         Some(self.person.as_ref()?.body.skin.as_ref()?.veins.clone())
+    }
+
+    /// The hero's wrinkles as their face folds them now.
+    pub fn wrinkles(&self) -> Option<crate::play::skin::Wrinkled> {
+        self.person.as_ref()?.body.wrinkles.clone()
     }
 
     /// Bodies and motions that finished building move in.

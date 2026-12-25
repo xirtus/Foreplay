@@ -414,6 +414,7 @@ impl Kind {
         };
         let ground = Pigment::new(0.35 + 5.2 * dark, 2.4 - 1.6 * dark);
         let iris = IrisRecipe {
+            arcus: 0.0,
             inner: ground.scaled(1.25),
             outer: ground,
             cells: None,
