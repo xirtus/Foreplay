@@ -173,6 +173,10 @@ impl Plan {
     pub fn top(&self) -> f32 {
         match self.sight {
             AnimalEye::Hippo => 8.3 * (self.hip / 0.92).sqrt(),
+            // Freshwater crocodiles were timed at up to 4.7 (Webb and Gans
+            // 1982); for these two it is a guess.
+            AnimalEye::Crocodile => 3.9 * (self.hip / 0.29).sqrt(),
+            AnimalEye::Alligator => 3.0 * (self.hip / 0.24).sqrt(),
             _ => f32::INFINITY,
         }
     }

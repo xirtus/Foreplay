@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [seal|seal-head|seal-face|seal-front|seal-eye|seal-muscles|seal-inside|elephant-bull|elephant-cow|elephant-pup|whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|hammer|hammer-head|hammer-near|hammer-under|hammer-above|hammer-face|hammer-muscles|hammer-inside|game-hammer|reef|reef-head|reef-near|reef-under|reef-face|reef-muscles|reef-inside|game-reef|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-front|sealion-face|sealion-eye|sealion-bare|game-sealion|game-sealion-land|game-sealion-land-fast|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|ostrich|ostrich-run|ostrich-front-on|ostrich-face|ostrich-head|ostrich-front|ostrich-eye|ostrich-toes|ostrich-hock|ostrich-bones|ostrich-skull|ostrich-muscles|ostrich-inside|ostrich-heart|game-ostrich|game-ostrich-run|game-ostrich-turn|game-ostrich-graze|game-ostrich-side|game-ostrich-far|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [crocodile|crocodile-head|crocodile-eye|crocodile-top|alligator|alligator-head|alligator-eye|alligator-top|seal|seal-head|seal-face|seal-front|seal-eye|seal-muscles|seal-inside|elephant-bull|elephant-cow|elephant-pup|whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|hammer|hammer-head|hammer-near|hammer-under|hammer-above|hammer-face|hammer-muscles|hammer-inside|game-hammer|reef|reef-head|reef-near|reef-under|reef-face|reef-muscles|reef-inside|game-reef|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-front|sealion-face|sealion-eye|sealion-bare|game-sealion|game-sealion-land|game-sealion-land-fast|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|ostrich|ostrich-run|ostrich-front-on|ostrich-face|ostrich-head|ostrich-front|ostrich-eye|ostrich-toes|ostrich-hock|ostrich-bones|ostrich-skull|ostrich-muscles|ostrich-inside|ostrich-heart|game-ostrich|game-ostrich-run|game-ostrich-turn|game-ostrich-graze|game-ostrich-side|game-ostrich-far|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
 //! cormorant, tern or frigatebird for BIRD, and wolf, bear, raccoon, lynx, mouse,
 //! horse or deer for BEAST. `NAME-eye` is one eye of any of them from close by.
 //! Snakes and spiders: see [`snake`] and [`spider`], or the crate's README.
@@ -29,7 +29,6 @@ mod flamingo_inside;
 mod floor;
 mod garibaldi;
 mod garibaldi_inside;
-mod hippo;
 mod hummingbird;
 mod hummingbird_inside;
 mod jelly;
@@ -48,6 +47,8 @@ mod salmon;
 mod salmon_inside;
 mod seabird;
 mod seabird_inside;
+mod croc;
+mod hippo;
 mod seal;
 mod seal_inside;
 mod sealion;
@@ -426,6 +427,9 @@ fn main() {
     }
     if what.starts_with("bee") {
         return garden_bee(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("crocodile") || what.starts_with("alligator") {
+        return bank(&out, &what, (w, h), rays);
     }
     if what.starts_with("hippo") {
         return river(&out, &what, (w, h), rays);
@@ -2812,6 +2816,92 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         open,
         focus: from.length() - 1.6,
     };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+/// A crocodile or an alligator that suns itself on a bank of mud.
+fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
+    use foreplay_fauna::croc::{Croc, Stance};
+    let start = std::time::Instant::now();
+    let (who, green) = if what.starts_with("croc") {
+        (Croc::Crocodile, 0.0)
+    } else {
+        (Croc::Alligator, 1.0)
+    };
+    let head = what.contains("-head");
+    let near = what.contains("-eye") || eye::ALONE.load(std::sync::atomic::Ordering::Relaxed);
+    let cells = if near {
+        [0.00035, 0.0016, 0.0]
+    } else if head {
+        [0.0005, 0.0012, 0.0032]
+    } else {
+        [0.0008, 0.0020, 0.0028]
+    };
+    // For looking at it beside a photograph: turned as its camera was found.
+    let shot: Vec<f32> = std::env::var("SHOT")
+        .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_default();
+    let put = if let [y, q, r, ..] = shot[..] {
+        let hide = foreplay_fauna::croc::Hide::new(who, Stance::Lying);
+        let tip = hide.from_head(Vec3::ZERO);
+        let axis = |a: Vec3| (hide.from_head(a) - tip).normalize();
+        let head = Mat3::from_cols(axis(Vec3::X), axis(Vec3::Y), axis(Vec3::Z)).transpose();
+        bevy_math::Affine3A::from_mat3(
+            Mat3::from_rotation_z(r) * Mat3::from_rotation_x(q) * Mat3::from_rotation_y(y) * head,
+        ) * bevy_math::Affine3A::from_translation(-tip)
+    } else {
+        bevy_math::Affine3A::IDENTITY
+    };
+    let mut beast = croc::Beast::new(who, Stance::Lying, cells, put);
+    println!("{} triangles", beast.tris.len());
+    let sky = |d: Vec3| {
+        let up = d.y.max(0.0);
+        vec3(1.00, 0.92, 0.80).lerp(vec3(0.26, 0.42, 0.66), 1.0 - (-3.6 * up).exp())
+            * if d.y < 0.0 { vec3(0.38, 0.33, 0.24) } else { Vec3::ONE }
+    };
+    // Over the water: a bank of dry grass and acacias, or cypresses and moss.
+    let land = |d: Vec3| {
+        let a = d.x.atan2(d.z);
+        let wood = |k: f32, o: f32| hippo::hum(a * k, o);
+        let hill = 0.028 + 0.010 * wood(5.0, 1.0);
+        let crown = hill + (0.060 + 0.26 * green) * (wood(9.0, 3.0) * 0.5 + 0.4 * wood(23.0, 7.0) + 0.35 + 0.5 * green).max(0.0);
+        let far = sky(d);
+        let trees = vec3(0.115, 0.125, 0.060).lerp(vec3(0.062, 0.098, 0.036), green)
+            * (1.0 + 0.7 * hippo::hum(a * 34.0, d.y * 40.0));
+        let grass = vec3(0.50, 0.37, 0.185).lerp(vec3(0.16, 0.22, 0.070), green)
+            * (1.0 + 0.25 * hippo::hum(a * 30.0, d.y * 90.0));
+        let c = far.lerp(trees.lerp(far, 0.14), smooth(crown + 0.015, crown - 0.015, d.y));
+        c.lerp(grass, smooth(hill + 0.008, hill - 0.012, d.y))
+    };
+    let sun = (vec3(0.50, 0.72, 0.42), vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030);
+    let long = who.long();
+    let mut lens = if head || near {
+        let to = beast.hide.from_head(vec3(0.0, -0.02, -0.50));
+        let from = vec3(1.0, 0.20, 0.52).normalize() * 4.4;
+        Lens { eye: to + from, to, view: 1.02 * long / 4.4, open: 0.011, focus: from.length() - 0.18 * long }
+    } else if what.ends_with("-top") {
+        let to = vec3(0.0, 0.05, -1.15 * long);
+        let from = vec3(0.45, 1.0, 0.25).normalize() * 9.0;
+        Lens { eye: to + from, to, view: 0.47 * long / 0.52, open: 0.0, focus: from.length() }
+    } else {
+        let to = vec3(0.16, 0.30 * long, 0.20 * long);
+        let from = vec3(0.92, 0.20, 0.90).normalize() * 6.0;
+        Lens { eye: to + from, to, view: 0.285 * long / 0.52, open: 0.012, focus: from.length() - 1.15 * long }
+    };
+    if let [_, _, _, s, x, y, tall] = shot[..] {
+        // Dots to a head, and where the tip of its nose is.
+        h = tall as usize;
+        let dots = s / long;
+        let to = vec3((w as f32 / 2.0 - x) / dots, (y - h as f32 / 2.0) / dots, 0.0);
+        lens = Lens { eye: to + Vec3::Z * 30.0, to, view: h as f32 / dots / 30.0, open: 0.0, focus: 30.0 };
+    } else {
+        croc::setting(&mut beast.tris, lens.to - lens.eye, 1.15, green, &mut Rng(5));
+    }
+    let tris = std::mem::take(&mut beast.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
+    let scene = Scene::new(tris, &matter, &land, &land, sun);
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
