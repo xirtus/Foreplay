@@ -21,6 +21,7 @@ use crate::hanger::{Hanger, finish};
 use crate::motion::Motion;
 use crate::person::{Person, PersonError};
 use crate::ready::{Kept, Ready, Rider};
+use crate::share::each;
 use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
@@ -305,23 +306,25 @@ impl Attire {
     /// Everything to draw after [`Self::step`].
     #[must_use]
     pub fn draws(&self) -> Vec<Draw<'_>> {
-        let mut out = Vec::new();
-        for (c, dyed) in self.ready.cloths.iter().zip(&self.sewn) {
-            let (at, normals) = c.mesh();
-            out.push(dyed.draw(at, normals));
-        }
-        for (r, dyed) in &self.shoes {
-            let at = r.on(&self.mats);
-            let n = normals(&at, &dyed.tris);
-            out.push(dyed.draw(at, n));
-        }
-        for (i, c) in self.close.iter().enumerate() {
+        let (sewn, shoes) = (self.ready.cloths.len().min(self.sewn.len()), self.shoes.len());
+        let all: Vec<usize> = (0..sewn + shoes + self.close.len()).collect();
+        each(&all, |&k| {
+            if k < sewn {
+                let (at, normals) = self.ready.cloths[k].mesh();
+                return self.sewn[k].draw(at, normals);
+            }
+            if let Some((r, dyed)) = self.shoes.get(k - sewn) {
+                let at = r.on(&self.mats);
+                let n = normals(&at, &dyed.tris);
+                return dyed.draw(at, n);
+            }
+            let i = k - sewn - shoes;
+            let c = &self.close[i];
             let over: Vec<&Fitted> = self.close[i + 1..].iter().map(|c| &c.fitted).collect();
             let at = c.fitted.beneath(&over, &self.skin);
             let n = normals(&at, &c.fitted.tris);
-            out.push(c.dyed.draw(at, n));
-        }
-        out
+            c.dyed.draw(at, n)
+        })
     }
 
     /// Skin points well under the clothes: triangles between only these need not be drawn, and

@@ -22,6 +22,31 @@ pub fn pool() -> Option<&'static ThreadPool> {
     .as_ref()
 }
 
+/// `f` on the shared threads, so that what it hands out goes to them.
+pub fn run<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    match pool() {
+        Some(p) => p.install(f),
+        None => f(),
+    }
+}
+
+/// Both results, side by side where there are threads for it.
+pub fn both<A: Send, B: Send>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B + Send) -> (A, B) {
+    match pool() {
+        Some(p) => p.install(|| rayon::join(a, b)),
+        None => (a(), b()),
+    }
+}
+
+/// `f` of every item, in order; each item is worth handing over.
+pub fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    use rayon::prelude::*;
+    match pool() {
+        Some(p) if items.len() > 1 => p.install(|| items.par_iter().with_max_len(1).map(&f).collect()),
+        _ => items.iter().map(f).collect(),
+    }
+}
+
 /// Writes `make(i)` to each place `i` of `out`, on the shared threads where there are any.
 pub fn fill<T: Send>(out: &mut [T], make: impl Fn(usize, &mut T) + Sync) {
     /// Enough of them to be worth handing over.

@@ -287,8 +287,8 @@ impl GamePerson {
     /// Draws the person with `skin` from [`Person::pose`], the skull's joint at
     /// `skull` turned by `turn` from rest; everything placed by `model`.
     pub fn draws(&self, skin: &[[f32; 3]], skull: Vec3, turn: Quat, model: Mat4) -> [DynDraw; 3] {
-        let m = self.person.mesh(skin);
-        let (vertices, indices) = self.coat.dress(&m, &self.indices, self.skin.as_ref());
+        let at = workers::run(|| self.person.surface(skin));
+        let (vertices, indices) = self.coat.dress((&at.0, &at.1), &self.indices, self.skin.as_ref());
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
         let head = |m: &Arc<Mesh>| DynDraw { skin: None, mesh: m.clone(), model: model * head };
         [DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair)]
@@ -323,18 +323,21 @@ impl GamePerson {
     /// [`Self::draws`] with their clothes, which follow the body from the last call. `t`: game
     /// time.
     pub fn wears(&mut self, mut laid: Laid, t: f32, model: Mat4) -> Vec<DynDraw> {
-        let mut out = Vec::new();
         if let Some((attire, last)) = &mut self.attire {
             let dt = last.map_or(0.0, |l| t - l);
             *last = Some(t);
             // Not seen for a while: at rest.
             attire.step(&laid.mats, &mut laid.skin, if dt > 0.25 { 0.0 } else { dt });
-            out.extend(attire.draws().iter().map(|d| {
+        }
+        let clothes = || {
+            let Some((attire, _)) = &self.attire else { return Vec::new() };
+            attire.draws().iter().map(|d| {
                 let vertices = (0..d.at.len()).map(|i| vertex(d.at[i], d.normals[i], d.colours[i].into(), if d.shiny[i] == 1 { mat::GLOSS_PAINT } else { mat::FABRIC })).collect();
                 DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices: d.tris.as_flattened().to_vec() }), model }
-            }));
-        }
-        out.extend(self.draws(&laid.skin, laid.skull, laid.turn, model));
+            }).collect()
+        };
+        let (mut out, body) = workers::both(clothes, || self.draws(&laid.skin, laid.skull, laid.turn, model));
+        out.extend(body);
         out
     }
 

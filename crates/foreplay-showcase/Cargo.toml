@@ -33,7 +33,7 @@ foreplay-bouquet = { path = "../foreplay-bouquet" }
 foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-motion = { path = "../foreplay-motion" }
-foreplay-people = { path = "../foreplay-people" }
+foreplay-people = { path = "../foreplay-people", features = ["parallel"] }
 foreplay-drape = { path = "../foreplay-drape" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-skate = { path = "../foreplay-skate" }

@@ -72,6 +72,7 @@ pub mod inner_rig;
 pub mod cheeks;
 pub mod jiggle;
 pub mod life;
+mod share;
 mod limb_form;
 pub mod living;
 pub mod loose;
