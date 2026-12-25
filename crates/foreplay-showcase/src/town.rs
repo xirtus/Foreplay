@@ -1474,10 +1474,12 @@ mod tests {
         C.get_or_init(|| build(lay()))
     }
 
+    /// Trees count at their furthest step: few are near at once, and `trees` budgets every step.
     fn total_tris(c: &Content) -> usize {
+        let of = |s: &crate::mesh::InstancedSet| s.far.last().map_or(&s.mesh, |f| &f.1).triangle_count() * s.instances.len();
         c.opaque.triangle_count()
             + c.glass.triangle_count()
-            + c.instanced.iter().filter(|s| !near_only(&s.name)).map(|s| s.mesh.triangle_count() * s.instances.len()).sum::<usize>()
+            + c.instanced.iter().filter(|s| !near_only(&s.name)).map(of).sum::<usize>()
     }
 
     /// Sets that only draw within a few tens of metres (modelled roof tiles,
