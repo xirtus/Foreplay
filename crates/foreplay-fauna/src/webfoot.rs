@@ -56,6 +56,9 @@ pub struct Foot {
     /// whether the middle one carries a comb.
     pub claw: f32,
     pub comb: bool,
+    /// How high it holds the ends of its toes over long claws: 0 flat, 1 with
+    /// only the points of the claws on the ground.
+    pub grip: f32,
     /// Plates on top, small scales at the sides, the lines between them, and
     /// their worn edges.
     pub plate: Vec3,
@@ -183,6 +186,21 @@ impl Shape {
         })
     }
 
+    /// Length of the claw of toe `i`.
+    fn claw(&self, i: usize) -> f32 {
+        let f = self.make;
+        // The middle one is the longest, the outermost the shortest.
+        let share = if i == f.middle {
+            1.0
+        } else if i + 1 == f.toes.len() {
+            0.74
+        } else {
+            0.84
+        };
+        // Those that kill are longer on stronger toes.
+        f.claw * self.thick * (f.toes[i].fat / 1.05).max(1.0) * share
+    }
+
     /// How near a joint that place is, 0..1.
     fn knuckle(&self, i: usize, t: f32) -> f32 {
         let long = self.make.toes[i].long * self.toe;
@@ -213,6 +231,8 @@ impl Shape {
         // Down from the joint on to its pads.
         let floor = -self.high() + 0.86 * self.slim(i, t.min(1.0));
         y += floor * smooth(-0.02, 0.22, t);
+        // Long claws carry the end of the toe.
+        y += self.make.grip * 0.58 * self.claw(i) * smooth(0.30, 1.0, t);
         let bend = self.hold.curl;
         let (ahead, down) = if bend.abs() > 1e-3 {
             let turn = bend * t;
@@ -296,17 +316,7 @@ impl Shape {
         let f = self.make;
         let (at, [x, y, run]) = self.frame(i, 0.985);
         let base = self.slim(i, 1.0);
-        // The middle one is the longest, the outermost the shortest.
-        let outer = i + 1 == f.toes.len();
-        let long = f.claw
-            * self.thick
-            * if i == f.middle {
-                1.0
-            } else if outer {
-                0.74
-            } else {
-                0.84
-            };
+        let long = self.claw(i);
         let bend = 1.35;
         let (sin, cos) = (bend * t).sin_cos();
         let way = run * (sin / bend * long) - y * ((1.0 - cos) / bend * long)
