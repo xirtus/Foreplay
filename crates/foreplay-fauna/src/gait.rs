@@ -650,12 +650,14 @@ impl Walker {
             let flick = (beat.fract() * 7.0).min(1.0) * ((1.0 - beat.fract()) * 7.0).min(1.0);
             let turned = side * (0.55 * (own - 0.35) * flick + 0.25) * (1.0 - self.alarm);
             let back = -0.55 * self.between(|g| g.rush);
+            // At ease most ears hang out to the sides; a squirrel's stand.
+            let hang = if self.plan.name == "red squirrel" { 0.05 } else { 0.35 };
             self.joint(
                 &mut pose,
                 id,
                 Quat::from_rotation_x(back)
                     * Quat::from_rotation_y(turned)
-                    * Quat::from_rotation_z(-side * 0.35 * (1.0 - self.alarm)),
+                    * Quat::from_rotation_z(-side * hang * (1.0 - self.alarm)),
             );
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.

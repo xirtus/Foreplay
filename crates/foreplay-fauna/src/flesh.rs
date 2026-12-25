@@ -201,10 +201,13 @@ impl Net {
         let (mut points, mut indices) = (Vec::new(), Vec::new());
         // Nothing passes near most of the cells.
         let far = 5.0 * self.cell;
+        // But a block that was not measured holds one number, and the skin may
+        // pass just over its last cells.
+        let brink = |x: usize, y: usize, z: usize| [x, y, z].iter().any(|n| n % BLOCK == BLOCK - 1);
         for z in 0..nz - 1 {
             for y in 0..ny - 1 {
                 for x in 0..nx - 1 {
-                    if self.value[self.index(x, y, z)].abs() > far {
+                    if self.value[self.index(x, y, z)].abs() > far && !brink(x, y, z) {
                         continue;
                     }
                     let corner = |k: usize| {
@@ -238,7 +241,7 @@ impl Net {
             for y in 1..ny - 1 {
                 for x in 1..nx - 1 {
                     let i = self.index(x, y, z);
-                    if self.value[i].abs() > far {
+                    if self.value[i].abs() > far && !brink(x, y, z) {
                         continue;
                     }
                     let inside = self.value[i] < 0.0;
@@ -566,7 +569,15 @@ impl Plan {
         let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
         let root = if self.name == "snowshoe hare" { 0.07 } else { 0.13 };
         let (blunt, root) = own.unwrap_or((blunt, root));
+        // The ears of a coyote and a fox go on down into the fur of the cheek,
+        // narrower and narrower, so that no edge is left where they begin.
+        let rooted = match self.name {
+            "coyote" | "red fox" => 0.34,
+            _ => 0.0,
+        };
         let place = |v: f32, u: f32, thick: f32| {
+            let below = (rooted - u * (1.0 + rooted)).max(0.0);
+            let u = (u * (1.0 + rooted) - rooted).max(0.0);
             let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
                 .sin()
                 .max(0.0)
@@ -577,7 +588,7 @@ impl Plan {
             let round = if self.name == "pig" { 1.45 } else { self.ear[1] };
             let a = v * (round + (1.15 - round) * over);
             let mut bend = open * (-0.012 * k * u * u);
-            let mut r = r;
+            let mut r = r * (1.0 - 5.0 * below * below);
             if self.name == "pig" {
                 // Its rim rolls back, low on the outside most, the tip nods
                 // forward, and ridges run up the inside.
@@ -594,7 +605,7 @@ impl Plan {
                 r *= 1.0 + 0.075 * ridge * smooth(0.04, 0.22, u) * smooth(0.85, 0.45, u);
             }
             let round = -open * a.cos() + across * a.sin();
-            b.head + up * tall * (u - sunk) + bend + open * r * 0.6 + round * (r + thick * leaf)
+            b.head + up * tall * (u - sunk - below) + bend + open * r * 0.6 + round * (r + thick * leaf)
         };
         if self.name == "pig" {
             // The head makes room for the cup: skin that would stand in it goes
@@ -631,6 +642,7 @@ impl Plan {
                 let du = place(v, (u + e).min(1.0), thick) - place(v, (u - e).max(0.0), thick);
                 let dv = place(v + e, u, thick) - place(v - e, u, thick);
                 let n = du.cross(dv).normalize_or(-open) * if inside { -1.0 } else { 1.0 };
+                let u = u * (1.0 + rooted) - rooted;
                 let spot = self.skin.ear(-v * side, u, inside);
                 Vertex {
                     pos,
@@ -646,7 +658,7 @@ impl Plan {
                     loose: 0.0,
                     bones: [id as u8, bone::HEAD as u8, 0, 0],
                     weights: if u < 0.1 {
-                        [0.5 + u * 5.0, 0.5 - u * 5.0, 0.0, 0.0]
+                        [(0.5 + u * 5.0).max(0.0), (0.5 - u * 5.0).min(1.0), 0.0, 0.0]
                     } else {
                         [1.0, 0.0, 0.0, 0.0]
                     },
@@ -839,7 +851,9 @@ impl Plan {
             let along = at(u, (v + dv).min(0.998)).0 - at(u, (v - dv).max(0.0)).0;
             let n = across.cross(along).normalize_or(d);
             let n = if n.dot(d) < 0.0 { -n } else { n };
-            let bark = vec3(0.155, 0.088, 0.046) * (1.0 + 0.30 * bead - 0.55 * furrow);
+            let bark = vec3(0.072, 0.048, 0.034) * (1.0 + 0.30 * bead - 0.55 * furrow);
+            // Rubbed on trees: ivory towards every point.
+            let old = old * (1.0 - 0.85 * smooth(0.45, 0.88, v));
             Vertex {
                 pos,
                 normal: n,
@@ -952,5 +966,32 @@ impl Body {
             (v.0, v.1) = (p, n);
         }
         all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever the size of the cells, the skin closes over the borders of the
+    /// blocks it is measured in.
+    #[test]
+    fn a_skin_of_any_fineness_closes() {
+        let mut squirrel = Plan::squirrel(3);
+        squirrel.scale(1.0 / squirrel.skin.size);
+        let squirrel = &squirrel;
+        std::thread::scope(|all| {
+            for i in 0..12 {
+                all.spawn(move || {
+                    let cell = 0.0032 * (1.0 + 0.035 * i as f32);
+                    let net = Net::sample(&squirrel.flesh, &squirrel.hollows, cell);
+                    let (points, faces) = net.skin();
+                    assert!(
+                        faces.iter().all(|&f| (f as usize) < points.len()),
+                        "a hole at {cell}"
+                    );
+                });
+            }
+        });
     }
 }

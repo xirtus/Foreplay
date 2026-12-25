@@ -37,14 +37,14 @@ impl Skin {
                     rough: 0.40,
                 };
             }
-            hair = 1.7 + 1.9 * smooth(-5.0, -20.0, m.z);
+            hair = 1.1 + 2.3 * smooth(-7.0, -27.0, m.z);
             hair += 3.6 * smooth(-28.0, -48.0, m.z) * smooth(24.0, 8.0, m.y);
             hair += 1.5 * smooth(2.0, -7.0, m.y) * smooth(-6.0, -20.0, m.z);
             // Rusty over the snout, darker on the crown.
             blend(
                 &mut c,
                 vec3(0.262, 0.140, 0.050),
-                smooth(-24.0, -8.0, m.z) * 0.60,
+                smooth(-20.0, -6.0, m.z) * 0.50,
             );
             let crown = smooth(12.0, 4.0, out) * smooth(20.0, 25.0, m.y) * smooth(-9.0, -18.0, m.z);
             blend(&mut c, olive * 0.52, crown * 0.65);
@@ -54,20 +54,26 @@ impl Skin {
             blend(&mut c, BLACK * 1.8, bridge * 0.80);
             // Grey on the cheek, which runs out into the white of the throat.
             let cheek = smooth(-17.0, -26.0, m.z + p.w * 2.0) * smooth(18.0, 10.0, m.y);
-            blend(&mut c, vec3(0.225, 0.175, 0.115), cheek * 0.80);
-            // The ring round the eye: white, broken at both corners.
+            blend(&mut c, vec3(0.225, 0.190, 0.145), cheek * 0.85);
+            // Paler still under the eye, where it is seen from in front.
+            let below = smooth(12.0, 5.0, m.y + p.w * 2.0) * smooth(7.0, 12.0, out);
+            blend(&mut c, vec3(0.420, 0.370, 0.295), below * 0.70);
+            // The ring round the eye: white, broken only at the front corner.
             let d = m - PUPIL;
             let far = vec3(d.x * 0.5, d.y * 1.06, d.z).length();
-            let corner = smooth(3.2, 5.4, d.z.abs()) * smooth(2.6, 0.8, (d.y - 0.18 * d.z).abs());
-            let ring = smooth(7.5, 6.6, far + 0.3 * p.w + 1.1 * corner);
+            let corner = smooth(3.2, 5.4, d.z) * smooth(2.6, 0.8, (d.y - 0.18 * d.z).abs());
+            let ring = smooth(8.1, 7.1, far + 0.3 * p.w + 1.1 * corner);
             blend(&mut c, WHITE * 1.05, ring * 0.94);
             grizzle = 0.85 * (1.0 - ring);
-            hair -= (hair - 1.5) * smooth(9.0, 6.0, far) * 0.8;
+            hair -= (hair - 0.9) * smooth(11.5, 7.0, far) * 0.85;
             // Buff sides of the nose, white lips and chin.
             let buff = smooth(-10.0, -3.5, m.z) * smooth(12.5, 8.5, m.y) * smooth(0.8, 2.2, out);
             blend(&mut c, vec3(0.520, 0.350, 0.185), buff * 0.72);
-            let lip = smooth(5.6, 2.8, m.y + p.w) * smooth(-14.0, -5.0, m.z);
-            let chin = smooth(1.6, -3.4, m.y + p.w * 1.6 - 0.10 * m.z.min(0.0) - 2.2);
+            let lip =
+                smooth(7.6, 5.0, m.y + p.w) * smooth(-14.0, -5.0, m.z) * smooth(1.2, 3.0, out)
+                    + smooth(5.0, 2.8, m.y + p.w) * smooth(-14.0, -5.0, m.z);
+            let lip = lip.min(1.0);
+            let chin = smooth(1.6, -3.4, m.y + p.w * 1.6 - 0.10 * m.z.min(0.0) - 5.0);
             let white = lip.max(chin);
             blend(&mut c, WHITE, white * 0.92);
             grizzle *= (1.0 - white) * (1.0 - 0.6 * buff);
@@ -136,7 +142,7 @@ impl Skin {
             blend(
                 &mut c,
                 WHITE,
-                under.max(breast * smooth(12.0, 7.0, at.x.abs())),
+                under.max(breast * smooth(18.0, 11.0, at.x.abs())),
             );
             grizzle = (1.0 - under) * (1.0 - stripe) * (1.0 - breast);
             hair -= 1.5 * smooth(20.0, 38.0, at.z);

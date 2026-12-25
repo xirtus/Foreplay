@@ -31,7 +31,7 @@ pub(crate) const SKULL: Skull = Skull {
     (Mid(HEAD), [0.0, -90.0, 48.0], [0.0, -5.0, 46.0], 46.0, 36.0, 1.16, 24.0),
     // Lips, wider than the bridge over them.
     (Side(HEAD), [20.0, -8.0, 33.0], [29.0, -70.0, 22.0], 23.0, 30.0, 1.0, 16.0),
-    (Mid(HEAD), [0.0, -32.0, -10.0], [0.0, -78.0, -6.0], 20.0, 27.0, 1.35, 12.0),
+    (Mid(HEAD), [0.0, -33.0, -3.0], [0.0, -78.0, -3.0], 17.0, 26.0, 1.40, 14.0),
     // The jaw, deep at the back where the cheek teeth grind.
     (Mid(HEAD), [0.0, -78.0, -4.0], [0.0, -225.0, -2.0], 27.0, 46.0, 1.00, 24.0),
     (Side(HEAD), [22.0, -150.0, 18.0], [46.0, -292.0, 12.0], 38.0, 62.0, 1.0, 34.0),
@@ -112,15 +112,15 @@ pub(crate) fn curve(p: &[([f32; 3], f32)], n: usize) -> Vec<(Vec3, f32)> {
 fn antlers(seed: u64) -> Vec<Vec<(Vec3, f32)>> {
     #[rustfmt::skip]
     const BEAM: &[([f32; 3], f32)] = &[
-        ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.030, 0.045, 0.000], 0.029), ([0.120, 0.150, -0.080], 0.027),
-        ([0.245, 0.285, -0.215], 0.025), ([0.345, 0.480, -0.335], 0.023), ([0.405, 0.700, -0.400], 0.020),
-        ([0.400, 0.910, -0.440], 0.013), ([0.360, 1.080, -0.500], 0.004),
+        ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.036, 0.040, 0.000], 0.029), ([0.155, 0.128, -0.080], 0.027),
+        ([0.305, 0.248, -0.215], 0.025), ([0.420, 0.440, -0.335], 0.023), ([0.485, 0.665, -0.400], 0.020),
+        ([0.480, 0.880, -0.440], 0.013), ([0.430, 1.050, -0.500], 0.004),
     ];
     // Where on the beam each begins, then where it goes from there.
     #[rustfmt::skip]
     const TINES: &[(f32, [[f32; 3]; 3], f32)] = &[
-        (4.00, [[0.050, -0.010, 0.150], [0.095, 0.020, 0.280], [0.105, 0.140, 0.370]], 0.018),
-        (4.55, [[0.070, 0.010, 0.130], [0.120, 0.060, 0.250], [0.130, 0.190, 0.320]], 0.017),
+        (4.00, [[0.070, -0.010, 0.145], [0.135, 0.020, 0.270], [0.150, 0.140, 0.355]], 0.018),
+        (4.55, [[0.095, 0.010, 0.120], [0.165, 0.060, 0.235], [0.185, 0.190, 0.300]], 0.017),
         (6.10, [[0.055, 0.050, 0.110], [0.070, 0.150, 0.185], [0.045, 0.280, 0.200]], 0.015),
         (7.60, [[0.060, 0.090, 0.095], [0.075, 0.240, 0.150], [0.030, 0.430, 0.140]], 0.017),
         (8.70, [[0.035, 0.080, 0.070], [0.030, 0.180, 0.100], [0.000, 0.290, 0.090]], 0.013),
@@ -140,7 +140,9 @@ fn antlers(seed: u64) -> Vec<Vec<(Vec3, f32)>> {
             let i = (from * 8.0) as usize;
             let a = beam[i].0;
             let long = 1.0 + 0.24 * own(10 + k as u64);
-            let mut line = vec![(a.to_array(), r)];
+            // A tine flares out where it leaves the beam.
+            let near = a + Vec3::from_array(to[0]) * long * 0.22;
+            let mut line = vec![(a.to_array(), 1.45 * r), (near.to_array(), 1.12 * r)];
             for (j, p) in to.iter().enumerate() {
                 let q = a + Vec3::from_array(*p) * long;
                 line.push((q.to_array(), r * [0.92, 0.72, 0.18][j]));
@@ -346,14 +348,16 @@ impl Skin {
                 * smooth(-215.0, -320.0, m.z)
                 * smooth(40.0, -40.0, m.y)
                 * if bull { 1.0 } else { 0.35 };
+            // Short before the eye, or it could not see ahead.
+            hair *= 1.0 - 0.70 * smooth(58.0, 26.0, (m - PUPIL - vec3(0.0, 0.0, 14.0)).length());
             // Curls between the antlers.
             hair += 0.018 * smooth(-270.0, -340.0, m.z) * smooth(140.0, 190.0, m.y);
-            c = vec3(0.105, 0.057, 0.030) * (1.0 + p.mottle + 0.12 * stroke);
+            c = vec3(0.066, 0.043, 0.031) * (1.0 + p.mottle + 0.12 * stroke);
             // Dusky grey down the bridge, and dark lips.
             let bridge = smooth(66.0, 34.0, m.x) * smooth(50.0, 80.0, m.y + 0.32 * m.z);
             blend(
                 &mut c,
-                vec3(0.092, 0.066, 0.052),
+                vec3(0.046, 0.034, 0.029),
                 bridge * smooth(-300.0, -230.0, m.z) * 0.75,
             );
             blend(&mut c, brown * 0.75, smooth(-70.0, -25.0, m.z) * 0.70);
@@ -362,8 +366,8 @@ impl Skin {
             let far = vec3(d.x * 0.5, d.y, d.z).length();
             blend(
                 &mut c,
-                vec3(0.215, 0.125, 0.065),
-                smooth(62.0, 34.0, far + 160.0 * w) * 0.72,
+                vec3(0.160, 0.096, 0.055),
+                smooth(62.0, 34.0, far + 160.0 * w) * 0.62,
             );
             let tear = smooth(6.5, 2.5, (d.y + 0.62 * d.z.max(0.0) + 6.0).abs())
                 * smooth(20.0, 30.0, d.z)
@@ -371,7 +375,7 @@ impl Skin {
             blend(&mut c, black, tear * 0.90);
             // The pale chin.
             let chin = smooth(2.0, -10.0, m.y) * smooth(-105.0, -70.0, m.z);
-            blend(&mut c, vec3(0.420, 0.290, 0.165), chin * 0.85);
+            blend(&mut c, vec3(0.210, 0.145, 0.095), chin * 0.75);
             blend(
                 &mut c,
                 brown * 0.8,
@@ -418,7 +422,7 @@ impl Skin {
             let edge = q.z - 0.34 * (q.y - 1.18) + 3.0 * w + 0.07 * stroke;
             let from = if bull { 0.520 } else { 0.68 };
             let mane = smooth(from - 0.20, from + 0.16, edge + 0.12 * stroke);
-            let deep = if bull { brown * 0.72 } else { brown * 1.5 };
+            let deep = if bull { brown * 0.56 } else { brown * 1.5 };
             // Browner along the nape than under the throat.
             let nape = smooth(0.1, 0.7, n.y - 0.3 * n.z);
             blend(
@@ -428,7 +432,7 @@ impl Skin {
                 mane * 0.95,
             );
             let long = if bull {
-                0.055 + 0.050 * smooth(0.2, -0.7, n.y)
+                0.066 + 0.064 * smooth(0.2, -0.7, n.y)
             } else {
                 0.022
             };

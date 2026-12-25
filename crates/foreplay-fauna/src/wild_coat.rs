@@ -1117,17 +1117,24 @@ impl Skin {
                         * smooth(0.80, 0.45, up)
                         * if fox { 0.80 } else { 0.12 };
                     let c = if fox {
-                        vec3(0.62, 0.49, 0.32)
+                        vec3(0.66, 0.58, 0.44)
                     } else {
-                        vec3(0.62, 0.57, 0.50)
+                        vec3(0.66, 0.62, 0.56)
                     };
                     let c = c.lerp(vec3(0.070, 0.052, 0.045), deep);
-                    (c, (0.030 - 0.014 * up) * (1.0 - 0.45 * deep))
-                } else if fox {
-                    let c = vec3(0.30, 0.125, 0.042);
-                    (c.lerp(vec3(0.020, 0.016, 0.015), smooth(0.22, 0.46, up)), 0.011)
+                    let root = 0.010 * smooth(0.25, -0.10, up);
+                    (c, (0.032 - 0.014 * up.max(0.0) + root) * (1.0 - 0.45 * deep))
                 } else {
-                    (vec3(0.270, 0.140, 0.062), 0.012)
+                    // Down where it goes into the cheek it has the fur of the cheek.
+                    let root = smooth(0.24, -0.02, up);
+                    let c = if fox {
+                        vec3(0.30, 0.125, 0.042)
+                            .lerp(vec3(0.020, 0.016, 0.015), smooth(0.22, 0.46, up))
+                            .lerp(vec3(0.420, 0.215, 0.085), root)
+                    } else {
+                        vec3(0.270, 0.140, 0.062).lerp(vec3(0.300, 0.220, 0.145), root)
+                    };
+                    (c, 0.012 + 0.018 * root)
                 };
                 let edge = if fox {
                     vec3(0.030, 0.022, 0.019)
