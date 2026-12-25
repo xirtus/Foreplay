@@ -325,7 +325,7 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
                 Instance { pos: w.translation, yaw, scale: w.scale, tilt: Vec2::new(tx, tz), tint: [k * (1.0 + rng.range(-0.04, 0.04)), k, k * (1.0 + rng.range(-0.04, 0.04))], phase: rng.f() }
             })
             .collect();
-        sets.push(InstancedSet { name: format!("town_pcg_{}", PROTOS[*gid as usize]), mesh, instances, casts_shadow: shadow, far });
+        sets.push(InstancedSet { name: format!("town_pcg_{}", PROTOS[*gid as usize]), mesh, instances, casts_shadow: shadow, far, ..InstancedSet::default() });
     }
     // ivy grows as real stems on the wall with 3D leaf instances
     let ivy: Vec<&Anchor> = anchors.iter().filter(|a| a.kind == Kind::Ivy).collect();
@@ -337,7 +337,7 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
         for (k, inst) in leaves.into_iter().enumerate() {
             if !inst.is_empty() {
                 let (mesh, far) = split(town_plants::ivy_leaf(k == 1));
-                sets.push(InstancedSet { name: format!("town_pcg_ivy_leaf_{k}"), mesh, instances: inst, casts_shadow: true, far });
+                sets.push(InstancedSet { name: format!("town_pcg_ivy_leaf_{k}"), mesh, instances: inst, casts_shadow: true, far, ..InstancedSet::default() });
             }
         }
     }
