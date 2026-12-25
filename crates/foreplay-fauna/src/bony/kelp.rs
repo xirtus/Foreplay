@@ -139,6 +139,7 @@ pub static GARIBALDI: Plan = {
                 ..SOFT
             },
         ],
+        dress: super::BARE,
         finlets: None,
         paint: |s| {
             let cloud = soft_noise(s.p * 8.0);
@@ -322,6 +323,7 @@ pub static VERMILION: Plan = {
                 ..SOFT
             },
         ],
+        dress: super::BARE,
         finlets: None,
         paint: vermilion,
         inside: Inside {
