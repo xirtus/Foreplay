@@ -2885,6 +2885,15 @@ impl std::fmt::Debug for RqBlasEntry {
 // ============================================================================
 
 /// Persistent GPU-resident Rays House M1–M3 pipeline owned by `UnifiedSceneRenderer`.
+/// Write a Rays House GPU timestamp mark when marks are switched on.
+macro_rules! rh_mark {
+    ($self:ident, $enc:ident, $name:expr) => {
+        if let Some(m) = $self.gpu_marks.as_mut() {
+            m.mark(&mut $enc, $name);
+        }
+    };
+}
+
 #[derive(Debug)]
 pub struct RayPipeline {
     contract: GpuSceneContract,
@@ -2946,6 +2955,8 @@ pub struct RayPipeline {
     has_moving_caster: bool,
     /// Some instance is missing from the static-sun bake (flag bit 512 in the uniforms).
     has_sun_dynamic: bool,
+    /// Optional per-stage GPU timestamps (diagnostics; off by default).
+    gpu_marks: Option<super::gpu_marks::RayGpuMarks>,
     pg_cells_initialized: bool,
     light_tree_ready: bool,
     rc_dummy_initialized: bool,
@@ -3015,6 +3026,7 @@ impl RayPipeline {
             last_tlas_updated: false,
             has_moving_caster: false,
             has_sun_dynamic: false,
+            gpu_marks: None,
             pg_cells_initialized: false,
             light_tree_ready: false,
             rc_dummy_initialized: false,
@@ -3153,6 +3165,26 @@ impl RayPipeline {
     }
 
     /// Drop the static-sun bake (back to shadow rays everywhere).
+    /// Switch per-stage GPU timestamps on or off. Returns whether they are on (they stay
+    /// off when the device lacks `TIMESTAMP_QUERY_INSIDE_ENCODERS`).
+    pub fn set_gpu_marks(&mut self, device: &wgpu::Device, on: bool) -> bool {
+        if !on {
+            self.gpu_marks = None;
+        } else if self.gpu_marks.is_none() {
+            self.gpu_marks = super::gpu_marks::RayGpuMarks::new(device);
+        }
+        self.gpu_marks.is_some()
+    }
+
+    /// Read the last frame's per-stage GPU times. Waits for the GPU.
+    pub fn read_gpu_marks(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<super::gpu_marks::RayGpuFrameMarks> {
+        self.gpu_marks.as_mut()?.read(device, queue)
+    }
+
     pub fn clear_static_sun_grid(&mut self) {
         self.static_sun.clear();
         self.sun_baked_keys = None;
@@ -4062,8 +4094,8 @@ impl RayPipeline {
         // 4. Write per-frame uniforms
         let amb_c = input.config.scene.gi.ambient_color;
         let amb_e = input.config.scene.gi.ambient_energy;
-        let sun_bake_on = self.static_sun.is_active()
-            && (ray_cfg.enable_rt_shadows || ray_cfg.enable_restir_di);
+        let sun_bake_on =
+            self.static_sun.is_active() && (ray_cfg.enable_rt_shadows || ray_cfg.enable_restir_di);
         let flags_mask = u32::from(ray_cfg.enable_rt_shadows)
             | (u32::from(ray_cfg.enable_restir_di) << 1)
             | (u32::from(ray_cfg.enable_rt_gi_bounce) << 2)
@@ -4339,7 +4371,14 @@ impl RayPipeline {
             self.ray_frame_index,
         );
         if sun_bake_on {
-            self.static_sun.prepare_frame(device, queue, &mut self.pool, tw, th, active_cam.position);
+            self.static_sun.prepare_frame(
+                device,
+                queue,
+                &mut self.pool,
+                tw,
+                th,
+                active_cam.position,
+            );
         }
 
         let has_relight_splats =
@@ -4441,6 +4480,10 @@ impl RayPipeline {
             let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("rh_m1_m2_encoder"),
             });
+            if let Some(m) = self.gpu_marks.as_mut() {
+                m.begin_frame();
+            }
+            rh_mark!(self, enc, "frame_start");
             {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_prep_guide_pass"),
@@ -4455,10 +4498,12 @@ impl RayPipeline {
                 }
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             }
+            rh_mark!(self, enc, "prep_primary");
 
             if self.causal_matsynth.is_active() {
                 self.causal_matsynth
                     .encode_eval_pass(&mut enc, &self.pool, tw, th);
+                rh_mark!(self, enc, "matsynth_eval");
             }
 
             if need_den {
@@ -4469,6 +4514,8 @@ impl RayPipeline {
                 pass.set_pipeline(&shaders.build_guide);
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_guide"), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
+                drop(pass);
+                rh_mark!(self, enc, "guide");
             }
 
             if ray_cfg.enable_restir_di {
@@ -4495,6 +4542,7 @@ impl RayPipeline {
                 };
                 if sun_bake_on {
                     self.static_sun.encode(&mut enc, &self.pool, tw, th);
+                    rh_mark!(self, enc, "sun_prepass");
                 }
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_m2_restir_di_pass"),
@@ -4503,7 +4551,12 @@ impl RayPipeline {
                 pass.set_pipeline(&shaders.m2_init);
                 pass.set_bind_group(0, self.pool.bind_group(bg_init_key), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
-
+                drop(pass);
+                rh_mark!(self, enc, "m2_init");
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_m2_vis_pass"),
+                    timestamp_writes: None,
+                });
                 if use_rq {
                     pass.set_pipeline(shaders.m2_vis_rq.as_ref().unwrap());
                 } else {
@@ -4511,13 +4564,21 @@ impl RayPipeline {
                 }
                 pass.set_bind_group(0, self.pool.bind_group(bg_vis_key), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
-
+                drop(pass);
+                rh_mark!(self, enc, "m2_visibility");
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_m2_spatial_pass"),
+                    timestamp_writes: None,
+                });
                 pass.set_pipeline(&shaders.m2_spatial);
                 pass.set_bind_group(0, self.pool.bind_group(bg_spat_key), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
+                drop(pass);
+                rh_mark!(self, enc, "m2_spatial_shade");
             } else if ray_cfg.enable_rt_shadows {
                 if sun_bake_on {
                     self.static_sun.encode(&mut enc, &self.pool, tw, th);
+                    rh_mark!(self, enc, "sun_prepass");
                 }
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_m1_rt_shadows_pass"),
@@ -4531,6 +4592,8 @@ impl RayPipeline {
                     pass.set_bind_group(0, self.pool.bind_group("bg_rh_m1_cwbvh8"), &[]);
                 }
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
+                drop(pass);
+                rh_mark!(self, enc, "m1_shadows");
             } else {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_seed_denoiser_pass"),
@@ -4548,6 +4611,8 @@ impl RayPipeline {
                 pass.set_pipeline(&shaders.relight_splat_direct);
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_splat_direct"), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
+                drop(pass);
+                rh_mark!(self, enc, "splat_direct");
             }
             queue.submit(Some(enc.finish()));
             if let Some(err) = pollster::block_on(scope.pop()) {
@@ -4567,6 +4632,7 @@ impl RayPipeline {
             let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("rh_m3_gi_encoder"),
             });
+            rh_mark!(self, enc, "gap_before_gi");
             {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_m3_bounce_shade_pass"),
@@ -4580,7 +4646,12 @@ impl RayPipeline {
                     pass.set_bind_group(0, self.pool.bind_group("bg_rh_m3_bounce_cwbvh8"), &[]);
                 }
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
-
+                drop(pass);
+                rh_mark!(self, enc, "m3_bounce_trace");
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_m3_shade_pass"),
+                    timestamp_writes: None,
+                });
                 if use_rq {
                     pass.set_pipeline(shaders.m3_shade_rq.as_ref().unwrap());
                     pass.set_bind_group(0, self.pool.bind_group("bg_rh_m3_shade_rq"), &[]);
@@ -4590,6 +4661,7 @@ impl RayPipeline {
                 }
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             }
+            rh_mark!(self, enc, "m3_bounce_shade");
 
             if ray_cfg.enable_haar_nrc {
                 let (n_wx, n_wy) = compute_2d_dispatch_dims(trace_pixels as u32, 64);
@@ -4608,6 +4680,8 @@ impl RayPipeline {
                 pass.set_pipeline(&shaders.nrc_infer);
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_nrc_infer"), &[]);
                 pass.dispatch_workgroups(n_wx, n_wy, 1);
+                drop(pass);
+                rh_mark!(self, enc, "haar_nrc");
             }
 
             if let (Some(rc), Some(rc_bg)) = (&self.radiance_cascade, &self.rc_ext_bg) {
@@ -4627,6 +4701,7 @@ impl RayPipeline {
                     u64::from(self.ray_frame_index),
                     0,
                 );
+                rh_mark!(self, enc, "radiance_cascade");
             }
             if !input.occluders.is_empty()
                 && let (Some(cs_pass), Some(cs_bg)) = (&self.contact_shadow, &self.cs_ext_bg)
@@ -4647,6 +4722,7 @@ impl RayPipeline {
                     input.occluders.len().min(64) as u32,
                     8,
                 );
+                rh_mark!(self, enc, "contact_shadows");
             }
 
             if has_relight_splats {
@@ -4657,6 +4733,8 @@ impl RayPipeline {
                 pass.set_pipeline(&shaders.relight_splat_bounce);
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_splat_bounce"), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
+                drop(pass);
+                rh_mark!(self, enc, "splat_bounce");
             }
 
             {
@@ -4668,6 +4746,7 @@ impl RayPipeline {
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_combine_gi"), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             }
+            rh_mark!(self, enc, "combine_gi");
             queue.submit(Some(enc.finish()));
             if let Some(err) = pollster::block_on(scope.pop()) {
                 return Err(RenderHardwareError::Execution(format!(
@@ -4684,9 +4763,11 @@ impl RayPipeline {
             let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("rh_denoise_resolve_encoder"),
             });
+            rh_mark!(self, enc, "gap_before_denoise");
             if self.causal_matsynth.is_active() {
                 self.causal_matsynth
                     .encode_shade_pass(&mut enc, &self.pool, tw, th);
+                rh_mark!(self, enc, "matsynth_shade");
             }
             if ray_cfg.enable_foreplay_denoiser {
                 let bg_dt = if even {
@@ -4706,10 +4787,17 @@ impl RayPipeline {
                 pass.set_pipeline(&shaders.denoiser_temp);
                 pass.set_bind_group(0, self.pool.bind_group(bg_dt), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
-
+                drop(pass);
+                rh_mark!(self, enc, "denoiser_temporal");
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_foreplay_denoiser_unet_pass"),
+                    timestamp_writes: None,
+                });
                 pass.set_pipeline(&shaders.denoiser_unet);
                 pass.set_bind_group(0, self.pool.bind_group(bg_du), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
+                drop(pass);
+                rh_mark!(self, enc, "denoiser_unet");
             }
             {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -4720,9 +4808,11 @@ impl RayPipeline {
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_resolve_hdr"), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             }
+            rh_mark!(self, enc, "resolve_trace_hdr");
             if self.causal_matsynth.is_active() {
                 self.causal_matsynth
                     .encode_radiative_feedback_pass(&mut enc, &self.pool, tw, th);
+                rh_mark!(self, enc, "matsynth_feedback");
             }
             if need_m2 {
                 enc.copy_buffer_to_buffer(
@@ -4732,6 +4822,7 @@ impl RayPipeline {
                     0,
                     surf_bytes,
                 );
+                rh_mark!(self, enc, "copy_prev_surface");
             }
             queue.submit(Some(enc.finish()));
             if let Some(err) = pollster::block_on(scope.pop()) {
@@ -4832,6 +4923,7 @@ impl RayPipeline {
             let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("rh_blit_final_encoder"),
             });
+            rh_mark!(self, enc, "upscale_sr_and_gap");
             {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_blit_final_pass"),
@@ -4841,6 +4933,7 @@ impl RayPipeline {
                 pass.set_bind_group(0, self.pool.bind_group(blit_key), &[]);
                 pass.dispatch_workgroups(full_wg_x, full_wg_y, 1);
             }
+            rh_mark!(self, enc, "blit_final");
             queue.submit(Some(enc.finish()));
         }
 

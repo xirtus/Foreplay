@@ -32,6 +32,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod frame_breakdown;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -129,9 +131,16 @@ pub const REQUIRED_UE5_P95_SPEEDUP_PCT: f64 = 20.0;
 #[must_use]
 pub fn is_software_adapter(adapter_name: &str) -> bool {
     let n = adapter_name.to_ascii_lowercase();
-    ["llvmpipe", "lavapipe", "swiftshader", "softpipe", "microsoft basic render", "warp"]
-        .iter()
-        .any(|k| n.contains(k))
+    [
+        "llvmpipe",
+        "lavapipe",
+        "swiftshader",
+        "softpipe",
+        "microsoft basic render",
+        "warp",
+    ]
+    .iter()
+    .any(|k| n.contains(k))
 }
 
 // ============================================================================
@@ -3119,7 +3128,10 @@ fn verify_moonshot4_splats_in_unified_bvh8_shadows_and_reflections(
     // Diffuse floor: the old near-mirror floor (rough 0.08, metal 0.85) has almost no diffuse
     // term, so the canopy's shadow could not show in the lit render. The reflection check below
     // traces its ray directly and does not depend on the floor material.
-    scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.9, 0.0));
+    scene.upsert_material(
+        floor_mat,
+        GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.9, 0.0),
+    );
     scene.upsert_mesh(ContractMeshAsset::from_triangles(
         floor_mesh,
         make_quad_tris(8.0, 0.0, [0.0, 1.0, 0.0]),
@@ -3532,6 +3544,46 @@ pub fn verify_moonshot_supremacy_gate(rd: &WgpuRenderDevice) -> MoonshotSupremac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn host_ms() -> f64 {
+        use std::sync::OnceLock;
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+    }
+
+    #[test]
+    fn frame_breakdown_reports_rays_house_stages() {
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if rd.device().is_none() {
+            return;
+        }
+        let w = std::env::var("RH_BREAKDOWN_W")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(256);
+        let h = std::env::var("RH_BREAKDOWN_H")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(256);
+        let r = frame_breakdown::rays_house_frame_breakdown(&rd, w, h, 3, 0, host_ms);
+        for l in r.lines() {
+            println!("[rayshouse.breakdown] {l}");
+        }
+        if r.marks_available {
+            let names: Vec<&str> = r.rays_stages.iter().map(|s| s.name.as_str()).collect();
+            for want in [
+                "m2_visibility",
+                "m3_bounce_trace",
+                "denoiser_unet",
+                "blit_final",
+            ] {
+                assert!(names.contains(&want), "missing stage {want}: {names:?}");
+            }
+            assert!(r.rays_gpu_total.p50_ms > 0.0);
+            let sum: f64 = r.rays_stages.iter().map(|s| s.p50_ms).sum();
+            assert!(sum > 0.0);
+        }
+    }
 
     #[test]
     fn rays_house_proptest_invariants_pass() {
