@@ -65,6 +65,9 @@ struct Slit {
     /// How far the lids reach over the head on the side of the nose, where it
     /// falls away, as a share of the rest.
     nose: f32,
+    /// How far they lie over it, in eye radii: more over a head of coarser
+    /// make.
+    lift: f32,
     /// How far their edge stands off the ball, in eye radii.
     thick: f32,
     /// How much of the dark skin is quite dark, before it runs out.
@@ -556,7 +559,7 @@ impl Plan {
             }
             let far = (skin - base).dot(gaze)
                 + lift(skin)
-                + r * (0.03 - 0.022 * smooth(0.45, 0.85, s) - 0.10 * smooth(slit.sink, 1.0, s));
+                + r * (slit.lift - 0.022 * smooth(0.45, 0.85, s) - (slit.lift + 0.07) * smooth(slit.sink, 1.0, s));
             let near = (1.0 + slit.thick) * r * edge.cos();
             // A soft fold where the lid slides under the brow.
             let fold = slit.fold * r * (-((s - 0.30) / 0.06).powi(2)).exp() * a.sin().max(0.0);
@@ -634,6 +637,7 @@ impl Plan {
             reach: REACH,
             sink: 0.88,
             nose: 1.0,
+            lift: 0.03,
             thick: 0.065,
             sharp: 0.18,
             fold: 0.035,
@@ -659,9 +663,44 @@ impl Plan {
                 reach: 0.62,
                 sink: 0.70,
                 nose: 1.0,
+                lift: 0.03,
                 thick: 0.11,
                 sharp: 0.45,
                 fold: 0.16,
+            },
+            // A straight upper lid under long lashes.
+            (AnimalEye::Zebra, _) => Slit { up: 0.60, low: 0.72, ..round },
+            // The big cats rest the upper lid on the iris. The outer corner lies
+            // high; black rims, and a tear line down beside the nose.
+            (AnimalEye::Lion | AnimalEye::Tiger, _) => Slit {
+                up: 0.43,
+                low: 0.50,
+                ends: [1.36, 1.12],
+                level: 0.60,
+                dark: [0.24, 1.00, 0.46],
+                dive: 0.34,
+                reach: 0.66,
+                sink: 0.58,
+                nose: 1.0,
+                lift: 0.075,
+                thick: 0.10,
+                sharp: 0.45,
+                fold: 0.12,
+            },
+            (AnimalEye::Puma | AnimalEye::Leopard | AnimalEye::Bobcat, _) => Slit {
+                up: 0.46,
+                low: 0.52,
+                ends: [1.36, 1.12],
+                level: 0.60,
+                dark: [0.24, 1.00, 0.46],
+                dive: 0.34,
+                reach: 0.66,
+                sink: 0.58,
+                nose: 1.0,
+                lift: 0.075,
+                thick: 0.10,
+                sharp: 0.45,
+                fold: 0.12,
             },
             // A dark bead in a dark mask: nearly round, with a short point
             // towards the nose and a thin wet edge below.
@@ -675,6 +714,7 @@ impl Plan {
                 reach: 0.66,
                 sink: 0.74,
                 nose: 1.0,
+                lift: 0.03,
                 thick: 0.085,
                 sharp: 0.35,
                 fold: 0.08,
@@ -691,6 +731,7 @@ impl Plan {
                 reach: 0.64,
                 sink: 0.72,
                 nose: 1.0,
+                lift: 0.03,
                 thick: 0.10,
                 sharp: 0.45,
                 fold: 0.12,
@@ -706,6 +747,7 @@ impl Plan {
                 reach: 0.74,
                 sink: 0.80,
                 nose: 1.0,
+                lift: 0.03,
                 thick: 0.10,
                 sharp: 0.40,
                 fold: 0.14,
@@ -719,7 +761,7 @@ impl Plan {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
             (_, "dromedary") => [3.2, 2.1],
-            (AnimalEye::Horse, _) => [1.0; 2],
+            (AnimalEye::Horse | AnimalEye::Zebra, _) => [1.0; 2],
             (AnimalEye::Deer, _) => [0.9, 1.0],
             // Short, along the upper lid.
             (AnimalEye::Wolf, _) => [0.8, 0.55],

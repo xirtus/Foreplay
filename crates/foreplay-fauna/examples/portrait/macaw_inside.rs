@@ -29,6 +29,8 @@ pub struct Frame<'a> {
     pub front: f32,
     /// Elbow, wrist and fingertip of either open wing; shut without.
     pub wings: Option<[[Vec3; 3]; 2]>,
+    /// Whether those are flippers, which are drawn elsewhere.
+    pub paddles: bool,
     /// Bones of the neck.
     pub neck: usize,
 }
@@ -64,6 +66,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         k: 1.0,
         front: 1.0,
         wings: None,
+        paddles: false,
         neck: 12,
     };
     let b = |a: f32, back: f32, side: f32| frame.at(a, back, side);
@@ -499,7 +502,9 @@ pub fn below(
         let open = frame.wings.map(|w| w[i].map(|p| p / k));
         let shut = [b(178.0, 0.14, 0.80 * side), b(94.0, -0.16, 0.90 * side)];
         let [elbow, wrist] = open.map_or(shut, |w| [w[0], w[1]]);
-        if let Some([.., tip]) = open {
+        if frame.paddles {
+            // Nothing but what moves them is in the body.
+        } else if let Some([.., tip]) = open {
             spread(&mut c, [shoulder, elbow, wrist, tip]);
         } else {
             folded(&mut c, &b, side, [shoulder, elbow, wrist]);
