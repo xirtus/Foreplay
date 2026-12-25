@@ -227,7 +227,7 @@ fn tarantula_fur(a: &Spot, sort: usize) -> Fur {
             let rim = smooth(0.42, 0.52, low);
             Fur {
                 many: 26.0,
-                long: 0.95 + 1.2 * rim,
+                long: 1.05 + 1.5 * rim,
                 wide: 0.022,
                 rise: -0.10,
                 colour: tan.lerp(ash, 0.8 * rim) * (1.0 - 0.35 * furrows(a.p, -2.0, 9.0).min(1.0)),
@@ -453,7 +453,7 @@ fn chalk(a: &Spot) -> f32 {
 fn jumper(a: &Spot) -> Look {
     let black = Look {
         rough: 0.62,
-        ..hue(0.016, 0.013, 0.014)
+        ..hue(0.010, 0.0085, 0.009)
     };
     match a.part {
         Part::Jaw => {
@@ -499,13 +499,13 @@ fn jumper_fur(a: &Spot, sort: usize) -> Fur {
             let back = smooth(-1.6, -2.4, a.p.z);
             Fur {
                 many: 150.0,
-                long: 0.26 + 0.16 * side,
-                wide: 0.0075,
-                rise: -0.12,
+                long: 0.30 + 0.16 * side,
+                wide: 0.0085,
+                rise: -0.24,
                 colour: ink
                     .lerp(
                         grey,
-                        0.75 * smooth(0.52, 0.60, 0.5 + 0.5 * cloud(a.p * 14.0)),
+                        0.85 * smooth(0.40, 0.52, 0.5 + 0.5 * cloud(a.p * 14.0)),
                     )
                     .lerp(white, 0.85 * side.max(back)),
             }

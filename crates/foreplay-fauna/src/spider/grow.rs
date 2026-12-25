@@ -43,7 +43,20 @@ impl Bit {
     #[must_use]
     pub fn skin(&self, plan: &Plan, u: f32, t: f32) -> (Vec3, Look) {
         let (p, out) = self.body.form(u, t);
-        let look = (plan.paint)(&self.spot(u, t));
+        let mut look = (plan.paint)(&self.spot(u, t));
+        if matches!(self.part, Part::Shell | Part::Hump) {
+            // The shell rises to a rim that holds each eye.
+            for e in &plan.eyes {
+                let gaze = Vec3::from(e.gaze).normalize();
+                if out.dot(gaze * vec3(p.x.signum(), 1.0, 1.0)) < 0.2 {
+                    continue;
+                }
+                let d = vec3(p.x.abs(), p.y, p.z) - Vec3::from(e.at);
+                let r = (d - gaze * d.dot(gaze)).length() / e.size;
+                look.lift += 0.24 * e.size * smooth(0.92, 1.06, r) * smooth(1.42, 1.12, r);
+                look.colour *= 1.0 - 0.6 * smooth(1.30, 1.10, r);
+            }
+        }
         let ends = smooth(0.0, 0.03, t) * smooth(1.0, 0.97, t);
         (p + out * look.lift * ends, look)
     }
