@@ -1509,9 +1509,18 @@ impl Layout {
 
     /// Claim the Greek village plot on the plateau (`greek.rs`): no forest
     /// on the built-up plateau, paved masks under the lanes and the square.
-    /// Terrain heights are left alone (the lanes step with the ground).
+    /// The square is levelled, all but a little fall for the rain; elsewhere the lanes step with
+    /// the ground.
     fn paint_greek_village(&mut self) {
         let plan = crate::greek::plan();
+        let (mid, wide) = (plan.square.0, plan.square.1 + 1.0);
+        let ring: Vec<Vec2> = (0..48).map(|k| Vec2::from_angle(k as f32 * 0.55) * wide * (k as f32 / 48.0).sqrt()).collect();
+        let at = |d: &Vec2| self.h(mid.x + d.x, mid.y + d.y);
+        let high = ring.iter().map(at).sum::<f32>() / 48.0;
+        let fall = ring.iter().map(|d| *d * (at(d) - high)).sum::<Vec2>() / ring.iter().map(|d| d.length_squared() * 0.5).sum::<f32>();
+        let fall = fall.clamp_length_max(0.025);
+        let far = Vec2::splat(wide + 6.0);
+        self.edit(mid - far, mid + far, |old, p| lerp(high + fall.dot(p - mid), old, smoothstep(wide, wide + 5.5, p.distance(mid))));
         let (lo, hi) = (crate::greek::AREA_LO, crate::greek::AREA_HI);
         let h = self.height.clone();
         self.paint(lo - Vec2::splat(4.0), hi + Vec2::splat(4.0), |m, c, p| {

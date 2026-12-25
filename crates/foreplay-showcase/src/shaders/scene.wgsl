@@ -759,6 +759,12 @@ fn animate(i: VIn) -> vec3f {
         // swim: lateral wave from head (wind 0) to tail (wind 1), local +X is lateral
         lp.x += i.wind * i.wind * 0.18 * sin(t * 7.0 + phase * 6.28 - i.pos.z * 2.5);
     }
+    if (i.mat == 40u) {
+        // one beat of its swimming, as Instinct had it (sea_life.rs); no two in time
+        let beat = 6.2831853 * (t * abs(i.aux) * (0.92 + 0.16 * fract(phase * 5.17)) + fract(phase * 3.71));
+        let off = i.uv.x * cos(beat) + i.uv.y * sin(beat);
+        if (i.aux < 0.0) { lp.y += off; } else { lp.x += off; }
+    }
     return lp;
 }
 
@@ -923,6 +929,11 @@ fn transform(i: VIn) -> VOut {
     o.ao = i.ao;
     o.local = i.pos;
     if (i.mat == 30u) { o.local.x = i.wind; } // the cave's lamp light
+    if (i.mat == 39u) { // which way it stands, for a look that knows only the piece's own space
+        o.upper = normalize(i.m0.xyz);
+        o.lower = normalize(i.m2.xyz);
+        o.color.a = i.color.a + 0.02 + floor(fract(i.tint.w * 1.37) * 200.0) / 250.0;
+    }
     if (i.mat == 37u) { o.local = nmat * vec3f(i.uv, i.aux); } // which way the hair runs
     if (i.mat == 31u) {
         let c = skin_carried(i);
@@ -1198,6 +1209,87 @@ fn worn_stone(p: vec3f, n: vec3f, base: vec3f, own: f32, ground: f32, ao: f32, d
     s.ao = ao * (1.0 - 0.35 * pits);
     s.transl = 0.0;
     s.emissive = vec3f(0.0);
+    s.spec = 0.6;
+    return s;
+}
+
+// Split schist underfoot: it breaks along its layers, so its face is a stack of thin sheets with
+// ragged rims. x = height in metres, y = which sheet, z = how close to a rim.
+fn split_face(q: vec2f, fine: f32) -> vec3f {
+    let bent = q + 0.09 * (vec2f(vnoise(q * 5.0), vnoise(q * 5.0 + 9.0)) - 0.5);
+    let f = (fbm2(bent * vec2f(2.3, 3.4), 4) + 0.07 * (vnoise(q * 31.0) - 0.5)) * 8.5;
+    let sheet = floor(f);
+    let part = f - sheet;
+    // here a sharp step, there worn to nothing
+    let worn = smoothstep(0.38, 0.62, vnoise(q * 3.3 + 40.0));
+    let rise = smoothstep(mix(0.25, 0.80, worn), 1.0, part);
+    let waves = 0.0016 * fbm2(q * vec2f(9.0, 21.0), 3);
+    let grain = 0.0005 * vnoise(q * 210.0) * fine;
+    return vec3f((sheet + rise) * 0.0017 + waves + grain, sheet + rise, 4.0 * rise * (1.0 - rise) * worn);
+}
+
+fn flag_stone(uv: vec2f, n: vec3f, base: vec3f, own: f32, ao: f32, px: f32) -> Surface {
+    var s: Surface;
+    s.metal = 0.0;
+    s.transl = 0.0;
+    s.emissive = vec3f(0.0);
+    if (own < 0.0) {
+        // the lime between them: brushed on thick, trodden grey, cracked fine
+        let e = max(0.003, px);
+        let l = vec3f(fbm2(uv * 31.0, 3), fbm2((uv + vec2f(e, 0.0)) * 31.0, 3), fbm2((uv + vec2f(0.0, e)) * 31.0, 3));
+        let feet = smoothstep(0.34, 0.72, fbm2(uv * 1.3, 4));
+        let dirt = smoothstep(0.35, 0.75, fbm2(uv * 11.0 + 5.0, 3));
+        var c = vec3f(0.70, 0.69, 0.655) * (0.86 + 0.22 * l.x);
+        c = mix(c, vec3f(0.36, 0.335, 0.29), 0.20 * feet + 0.42 * dirt * mix(0.35, 1.0, feet));
+        let crack = 1.0 - smoothstep(0.0, 0.012, abs(fbm2(uv * 9.0 + 21.0, 4) - 0.5));
+        c *= 1.0 - 0.20 * crack * (1.0 - smoothstep(0.002, 0.008, px));
+        s.albedo = c;
+        s.n = normalize(n - vec3f(l.y - l.x, 0.0, l.z - l.x) / e * 0.004);
+        s.rough = 0.88;
+        s.ao = ao;
+        s.spec = 0.4;
+        return s;
+    }
+    let a = own * 6.2832 * 7.0;
+    let r = vec2f(cos(a), sin(a));
+    let q = vec2f(dot(uv, r), dot(uv, vec2f(-r.y, r.x))) + own * 61.0;
+    let fine = 1.0 - smoothstep(0.0015, 0.006, px);
+    let near = 1.0 - smoothstep(0.012, 0.05, px);
+    let h = split_face(q, fine);
+    let e = max(0.0025, px);
+    let hx = (split_face(q + vec2f(e, 0.0), fine).x - h.x) / e;
+    let hy = (split_face(q + vec2f(0.0, e), fine).x - h.x) / e;
+    // from one quarry, but from many beds of it: grey green, blue grey, silver, brown, rust
+    let pick = fract(own * 97.31);
+    var tone = vec3f(0.96, 1.0, 0.93);
+    if (pick > 0.30) { tone = vec3f(0.95, 0.98, 1.02); }
+    if (pick > 0.55) { tone = vec3f(1.24, 1.22, 1.17); }
+    if (pick > 0.82) { tone = vec3f(1.16, 1.06, 0.92); }
+    if (pick > 0.95) { tone = vec3f(1.12, 0.94, 0.78); }
+    let low = floor(h.y);
+    let number = floor(own * 4096.0);
+    let sheet = mix(hash12(vec2f(low, number)), hash12(vec2f(low + 1.0, number)), h.y - low);
+    var c = base * tone * (0.84 + 0.32 * fract(own * 31.7)) * (0.88 + 0.24 * sheet);
+    // veins and clouds of the stone itself, drawn out along its grain
+    c *= 0.74 + 0.52 * fbm2(q * vec2f(3.0, 13.0), 4);
+    c *= mix(1.0, 0.72 + 0.56 * vnoise(q * vec2f(120.0, 260.0)), fine);
+    // the soles of a hundred years
+    let trodden = smoothstep(0.35, 0.70, fbm2(uv * 0.9 + 3.0, 3));
+    c = mix(c, vec3f(luminance(c)) * vec3f(1.16, 1.13, 1.06), 0.35 * trodden);
+    let mica = smoothstep(0.80, 0.94, vnoise(q * 330.0)) * fine;
+    c = mix(c, vec3f(0.62, 0.62, 0.58), mica * 0.35);
+    // iron has bled from the rims, and dirt sits under them
+    let iron = smoothstep(0.52, 0.74, fbm2(q * 2.7 + 13.0, 3));
+    c = mix(c, c * vec3f(1.40, 1.02, 0.68), iron * 0.40);
+    c *= 1.0 - 0.06 * h.z * near;
+    // splashes of last spring's lime, trodden thin
+    let lime = smoothstep(0.60, 0.80, fbm2(uv * 4.3, 4)) * (0.35 + 0.65 * vnoise(uv * 70.0));
+    c = mix(c, vec3f(0.70, 0.69, 0.65), lime * 0.42);
+    s.albedo = c;
+    let t = r * hx + vec2f(-r.y, r.x) * hy;
+    s.n = normalize(n - vec3f(t.x, 0.0, t.y) * 1.25 * near);
+    s.rough = clamp(0.62 + 0.22 * vnoise(q * 17.0) + 0.12 * lime - 0.22 * mica - 0.10 * trodden, 0.3, 1.0);
+    s.ao = ao * (1.0 - 0.10 * h.z * near);
     s.spec = 0.6;
     return s;
 }
@@ -1735,6 +1827,26 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.spec = 0.3;
             s.transl = 0.6;
         }
+        case 39u: { // coral, sponge and reef rock (sea_life.rs)
+            let ax = normalize(i.upper);
+            let az = normalize(i.lower);
+            let turn = mat3x3f(ax, cross(az, ax), az);
+            let seed = u32((fract(i.color.a) - 0.02) * 250.0 + 0.5);
+            let k = reef_look(ReefAt(i.local, normalize(n * turn), vec3f(0.0, 1.0, 0.0) * turn, uv.x, uv.y, i.aux,
+                u32(i.color.a), seed, max(max(length(gx), length(gy)), 1e-4), 1.0, vec3f(0.42, 0.36, 0.26)));
+            s.albedo = k.albedo * base;
+            s.n = normalize(turn * k.normal);
+            s.rough = k.rough;
+            s.spec = 0.4;
+            s.transl = 0.15;
+        }
+        case 40u: { // fish, sharks and rays in their own colours (sea_life.rs)
+            let close = 1.0 - smoothstep(1.5, 5.0, dist);
+            let grain = vnoise3(i.local * 420.0) - 0.5;
+            s.albedo = base * (1.0 + 0.12 * close * grain);
+            s.rough = clamp(i.color.a, 0.18, 0.95);
+            s.spec = 1.0;
+        }
         case 18u: { // coral
             let bumps = vnoise3(p * 6.0 + i.aux);
             s.albedo = base * (0.7 + 0.5 * bumps);
@@ -1833,6 +1945,9 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.ao = i.ao * mix(0.7, 1.0, bevel);
             s.rough = mix(0.72, 0.9, joint);
         }
+        case 41u: { // split stone underfoot
+            s = flag_stone(uv, n, base, i.aux, i.ao, max(length(duvx), length(duvy)));
+        }
         case 21u: { // concrete
             let c = fbm2(uv * 2.0, 4);
             let pores = step(0.92, vnoise(uv * 40.0));
@@ -1861,7 +1976,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         sh = 0.0;
     }
     var col = shade(s, p, v, sh);
-    if ((i.mat == 9u || i.mat == 24u || i.mat == 38u) && p.y > -0.3) {
+    if (((i.mat == 9u || i.mat == 24u) && p.y > -0.3) || (i.mat == 38u && i.aux > 0.0)) {
         // thin-leaf subsurface: warm-green light through leaves facing away
         // from the sun, strongest looking toward it (forward scattering)
         let l = sun_dir();

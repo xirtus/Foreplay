@@ -86,6 +86,8 @@ pub fn plain_colour(s: Stuff, tint: f32) -> [f32; 3] {
         Stuff::Glass if tint == GLOW => [1.0, 0.86, 0.55],
         Stuff::Verdigris => [0.17, 0.33, 0.27],
         Stuff::Granite => [0.36, 0.34, 0.31],
+        Stuff::Paving => [0.33, 0.33, 0.31],
+        Stuff::Plaster => [0.70, 0.69, 0.655],
         Stuff::Glass => [0.03, 0.04, 0.05],
         Stuff::Terracotta => [0.42, 0.17, 0.08],
         Stuff::WroughtIron | Stuff::Dark => [0.02; 3],

@@ -229,6 +229,8 @@ fn solid(b: Baked) -> Mesh {
             Stuff::Cloth | Stuff::Rope => (mat::FABRIC, 0.0),
             Stuff::Stucco if p.tint == foreplay_riviera::chapel::BLUE => (mat::GLOSS_PAINT, 0.0),
             Stuff::Stucco => (mat::PLASTER, 0.0),
+            Stuff::Paving => (mat::FLAGSTONE, p.own),
+            Stuff::Plaster => (mat::FLAGSTONE, -1.0),
             _ => (mat::WORN_STONE, p.own),
         };
         let shade = match p.stuff {
