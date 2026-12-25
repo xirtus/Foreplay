@@ -792,6 +792,25 @@ fn cut_to_sleeves(m: &mut Mesh, model: Mat4, arms: &[[Vec3; 3]], from: f32) {
         }
     }
     m.indices = m.indices.chunks_exact(3).filter(|t| sleeve[root(&mut piece, t[0]) as usize]).flatten().copied().collect();
+    // A short one ends above the elbow: before the eyes that is only a torn hem. Beside the
+    // forearm hangs the shirt too, but only a sleeve goes all the way round it.
+    let long = arms.iter().any(|[_, elbow, wrist]| {
+        let d = *wrist - *elbow;
+        let (u, v) = d.normalize_or(Vec3::Y).any_orthonormal_pair();
+        let mut round = 0u8;
+        for i in &m.indices {
+            let p = at[*i as usize] - *elbow;
+            let k = p.dot(d) / d.length_squared().max(1e-6);
+            let off = p - d * k;
+            if (0.35..0.8).contains(&k) && off.length() < 0.09 {
+                round |= 1 << ((off.dot(v).atan2(off.dot(u)) / std::f32::consts::TAU + 0.5) * 7.99) as u8;
+            }
+        }
+        round == u8::MAX
+    });
+    if !long {
+        m.indices.clear();
+    }
 }
 
 /// `props/simple_surf_board.glb` as an island mesh: deck up at y = 0, nose

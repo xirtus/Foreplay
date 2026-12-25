@@ -878,7 +878,7 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
         ("tunnel_saddles", "tube.saddle", [16.0, 50.0], sets.saddles),
     ] {
         let grown = |fine: f32| crate::riviera::ready_with(role, &[("size", k), ("fine", fine)]).solid.clone();
-        c.instanced.push(InstancedSet { far: vec![(from[0], grown(1.0)), (from[1], grown(0.0))], ..mk(name, grown(2.0), instances) });
+        c.instanced.push(InstancedSet { far: vec![(from[0], grown(1.0)), (from[1], grown(0.0)), (70.0, crate::sea_life::thinned(&grown(0.0), 0.3, 0))], ..mk(name, grown(2.0), instances) });
     }
     for (name, role, instances) in [("tunnel_footings", "tube.footing", sets.footings), ("tunnel_pillars", "tube.pillar", sets.pillars)] {
         c.instanced.push(mk(name, crate::riviera::ready_with(role, &[("size", k)]).solid.clone(), instances));
@@ -1937,7 +1937,8 @@ fn build_buoys(c: &mut Content, lay: &Layout, site: &Site) {
     }
     for (name, role, instances) in [("buoy_red", "buoy.port", red), ("buoy_green", "buoy.starboard", green), ("buoy_tunnel_marker", "buoy.special", marks)] {
         let mesh = crate::riviera::ready(role).solid.clone();
-        c.instanced.push(InstancedSet { name: name.into(), mesh, instances, casts_shadow: true, ..InstancedSet::default() });
+        let far = [(25.0, 0.05), (70.0, 0.14), (200.0, 0.4)].map(|(from, cell)| (from, crate::sea_life::thinned(&mesh, cell, 0))).into();
+        c.instanced.push(InstancedSet { name: name.into(), mesh, far, instances, casts_shadow: true, ..InstancedSet::default() });
     }
 }
 
