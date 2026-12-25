@@ -848,10 +848,11 @@ mod tests {
                     }
                 }
                 let g = k.grow(&Ask::new(&s, 5)).unwrap();
-                assert!(g.foot > 0.5 && g.height > 1.0 && g.reach.is_finite());
+                // the smallest is a path wall half a metre long
+                assert!(g.foot >= 0.25 && g.height > 1.0 && g.reach.is_finite(), "{} foot {} height {} reach {}", k.card().id, g.foot, g.height, g.reach);
                 let native = g.native.unwrap();
                 let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).or_else(|| native.downcast_ref::<Structure>().map(|c| &c.model)).or_else(|| native.downcast_ref::<BuildingModel>()).unwrap();
-                assert!(model.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())));
+                assert!(model.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())), "{} at its {} end", k.card().id, if high { "high" } else { "low" });
             }
         }
     }

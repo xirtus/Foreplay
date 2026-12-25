@@ -46,7 +46,8 @@ pub fn spire(s: &SpireSpec) -> Structure {
     // storeys get lower and slimmer on the way up
     let share: Vec<f64> = (0..n).map(|k| 1.25 - 0.5 * f64::from(k) / f64::from(n)).collect();
     let sum: f64 = share.iter().sum();
-    let radius = |t: f64| 0.52 + (s.radius - 0.52) * (1.0 - t).powf(1.35);
+    // rounding may carry the top a hair past 1
+    let radius = |t: f64| 0.52 + (s.radius - 0.52) * (1.0 - t).max(0.0).powf(1.35);
     let mut foot = PLINTH;
     for (k, q) in share.iter().enumerate() {
         let top = foot + s.high * q / sum;

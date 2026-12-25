@@ -424,8 +424,9 @@ mod tests {
         let g = build(&lay);
         let tris = g.content.opaque.triangle_count();
         println!("greek opaque {tris} tris, {} sets, {} foundations", g.content.instanced.len(), g.foundations.len());
-        // 55 full riviera houses at about 8k triangles; the cluster DAG thins them with distance
-        assert!(tris < 600_000, "greek opaque {tris}");
+        // 55 full riviera houses at about 8k triangles, and the windmills, taverna terrace and
+        // path wall (606k together); the cluster DAG thins them with distance
+        assert!(tris < 650_000, "greek opaque {tris}");
         assert_eq!(g.foundations.len(), lots.len() + 1 + plan.windmills.len());
         for (pts, bottom) in &g.foundations {
             for q in pts {
