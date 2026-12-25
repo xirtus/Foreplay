@@ -1109,15 +1109,16 @@ impl Life {
                 s.taken = now.iter().filter(|o| o.1.to == Some(s.id)).count() as u8;
             }
             // too far from the pod: back to it first
-            let far = self.schools.iter().any(|s| s.who == Who::Dolphin && s.at.distance(*p) > 26.0);
+            let strays = |p: Vec3| self.schools.iter().any(|s| s.who == Who::Dolphin && s.at.distance(p) > 26.0);
+            let (far, on) = (strays(*p), *p + self.all[*k].mover.way().0 * 14.0);
             if far {
                 sights.clear();
             }
             // it leaps where there is room to dive for it
             let sea = site.sea(p.x, p.z, time);
-            let roof = (!far && site.floor(p.x, p.z) < -5.5 && p.y > sea - 6.0).then_some(sea);
+            let roof = (!strays(on) && site.floor(p.x, p.z) < -5.5 && p.y > sea - 6.0).then_some(sea);
             let pace = self.all[*k].mover.way().1 / 5.0;
-            let around = Around { deep: true, roof, pace, fear: if time < self.called { 1.0 } else { 0.0 } };
+            let around = Around { deep: true, roof, pace, fear: if time < self.called { 1.0 } else if far { 0.5 } else { 0.0 } };
             let a = &mut self.all[*k];
             let ahead = a.mover.way().0;
             if let Some(play) = &mut a.play {

@@ -342,7 +342,8 @@ impl Play {
             self.looked(s.id, quick * dt, now);
         }
         // Over, gone, or no time for it.
-        let gone = self.at_it().is_some() && find(self.at_it()).is_none();
+        let gone = self.at_it().is_some() && find(self.at_it()).is_none()
+            || act == Act::Leap && around.roof.is_none();
         if gone || around.fear > 0.4 && act != Act::Roam {
             self.brain.end(End::Failed, now);
             self.next = now;

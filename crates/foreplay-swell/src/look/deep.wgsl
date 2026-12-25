@@ -847,7 +847,7 @@ fn sheet_at(p: vec3<f32>, q: vec2<f32>, r: f32) -> vec4<f32> {
         // white water in the air, and foam on the sea
         let torn = noise3(vec3(i.q * 2.3 + i.c.y * 50.0, i.c.y * 11.0)) * 0.55 + noise3(vec3(i.q * 7.0 + i.c.y * 90.0, 3.0)) * 0.45;
         let foam = step(3.5, i.kind);
-        let body = mix(ease(1.0, 0.1, r2 + 0.7 * (0.5 - torn)), ease(0.50, 0.72, torn + 0.35 * (0.6 - r2)) * ease(1.0, 0.6, r2), foam);
+        let body = mix(ease(1.0, 0.1, r2 + 0.7 * (0.5 - torn)), ease(0.46, 0.88, torn + 0.35 * (0.6 - r2)) * ease(1.0, 0.6, r2), foam);
         let glow = pow(max(dot(way, d.sun.xyz), 0.0), 6.0) * (1.0 - foam);
         let c = vec3(0.93, 0.97, 1.0) * (sunlit(0.0) * (0.34 + 0.8 * glow) + sky_down(0.0) * 0.75);
         let a = i.c.x * body;
