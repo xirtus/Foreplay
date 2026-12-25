@@ -18,7 +18,7 @@ pub(crate) const SKULL: Skull = Skull {
     rows: &[
     // The brain case under the temple muscles, and the crest along it.
     (Mid(HEAD), [0.0, -215.0, 66.0], [0.0, -165.0, 70.0], 38.0, 36.0, 1.22, 30.0),
-    (Mid(HEAD), [0.0, -222.0, 95.0], [0.0, -168.0, 90.0], 21.0, 20.0, 2.00, 26.0),
+    (Mid(HEAD), [0.0, -226.0, 101.0], [0.0, -168.0, 91.0], 22.0, 20.0, 2.00, 26.0),
     // The forehead, broad and a little hollow along the middle, and the brows
     // that stand out over the eyes.
     (Mid(HEAD), [0.0, -166.0, 82.0], [0.0, -134.0, 67.0], 27.0, 21.0, 1.55, 26.0),
@@ -43,8 +43,8 @@ pub(crate) const SKULL: Skull = Skull {
     // the ears, on the cheeks, and the ruff that hangs from them. A wolf's head
     // is 200 mm wide at the eyes and 240 mm at the cheeks, twice its skull
     // (from thirteen photographs, solved for one shape).
-    (Side(HEAD), [45.0, -184.0, 78.0], [57.0, -222.0, 78.0], 31.0, 36.0, 1.00, 26.0),
-    (Side(HEAD), [68.0, -180.0, 34.0], [84.0, -224.0, 34.0], 33.0, 46.0, 1.00, 26.0),
+    (Side(HEAD), [42.0, -184.0, 78.0], [52.0, -222.0, 78.0], 30.0, 33.0, 1.00, 26.0),
+    (Side(HEAD), [66.0, -180.0, 26.0], [84.0, -224.0, 20.0], 33.0, 44.0, 1.00, 26.0),
     (Side(HEAD), [56.0, -172.0, -6.0], [78.0, -222.0, -12.0], 28.0, 44.0, 1.00, 26.0),
     (Mid(HEAD), [0.0, -120.0, -19.1], [0.0, -178.0, -36.0], 16.1, 36.0, 1.00, 26.0),
     // The nose, broader than it is high.
@@ -110,8 +110,8 @@ impl Plan {
                 coat: Wild::Fox,
                 spine,
                 ear: [
-                    SKULL.at([62.0, -220.0, 110.0]),
-                    SKULL.at([82.0, -232.0, 224.0]),
+                    SKULL.at([62.0, -242.0, 112.0]),
+                    SKULL.at([82.0, -262.0, 228.0]),
                 ],
                 ear_cup: [0.40, 2.05],
                 tail: [[0.0, 0.680, -0.450], [0.0, 0.120, -0.600]],

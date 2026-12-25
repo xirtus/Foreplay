@@ -522,7 +522,8 @@ impl Plan {
         let (out, own) = match self.name {
             // A wolf's is a triangle, broadest at its root.
             "grey wolf" | "male grey wolf" => (0.30, Some((0.45, 0.28))),
-            "coyote" | "red fox" => (0.10, Some((0.62, 0.30))),
+            "coyote" => (0.10, Some((0.62, 0.30))),
+            "red fox" => (0.10, Some((0.54, 0.29))),
             "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),

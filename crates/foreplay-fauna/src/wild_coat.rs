@@ -1113,7 +1113,7 @@ impl Skin {
                 let fox = who == Wild::Fox;
                 let (c, hair) = if inside {
                     // The bare hollow lies towards the outer edge.
-                    let deep = smooth(0.42, 0.10, (across + 0.30).abs())
+                    let deep = smooth(0.42, 0.10, (across + 0.12).abs())
                         * smooth(0.80, 0.45, up)
                         * if fox { 0.80 } else { 0.12 };
                     let c = if fox {

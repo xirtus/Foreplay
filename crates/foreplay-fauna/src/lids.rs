@@ -506,7 +506,7 @@ impl Plan {
         // Over his eye a brown fold runs from the inner corner to the outer
         // one, with tan between it and the lid.
         let brow = |p: Vec3, colour: Vec3| {
-            if !male {
+            if self.name != "male grey wolf" {
                 return colour;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
@@ -752,7 +752,7 @@ impl Plan {
                 lift: 0.03,
                 thick: 0.12,
                 sharp: 0.42,
-                fold: 0.10,
+                fold: 0.04,
             },
             // Long and slanting.
             (_, "red fox") => Slit {
@@ -768,7 +768,7 @@ impl Plan {
                 lift: 0.03,
                 thick: 0.12,
                 sharp: 0.42,
-                fold: 0.10,
+                fold: 0.04,
             },
             (_, "male grey wolf") => Slit {
                 up: 0.505,

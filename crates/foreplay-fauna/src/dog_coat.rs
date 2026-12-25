@@ -106,7 +106,11 @@ impl Skin {
             // The tips hang in ragged rows, one over the next.
             let torn = noise(p.q * vec3(26.0, 9.0, 26.0), self.seed + 17);
             let layer = (p.q.y * 95.0 + 25.0 * z + 2.8 * torn).sin() * 0.5 + 0.5;
-            blend(&mut c, BLACK, saddle * (0.04 + 0.48 * tips + 0.46 * layer * layer));
+            blend(
+                &mut c,
+                BLACK,
+                saddle * (0.04 + 0.48 * tips + 0.46 * layer * layer),
+            );
             blend(
                 &mut c,
                 BLACK,
@@ -115,7 +119,11 @@ impl Skin {
             blend(&mut c, cream, smooth(0.47, 0.41, up) * 0.80);
             hair += 0.020 * smooth(-0.10, 0.25, z) * smooth(0.52, 0.66, p.q.y);
             let crown = Self::crown(m);
-            blend(&mut c, grey.lerp(rust, 0.30) * (1.0 + p.mottle), crown * 0.8);
+            blend(
+                &mut c,
+                grey.lerp(rust, 0.30) * (1.0 + p.mottle),
+                crown * 0.8,
+            );
             hair += (0.020 - hair) * crown;
         }
         if p.on >= bone::LEGS {
@@ -131,7 +139,7 @@ impl Skin {
             blend(
                 &mut c,
                 BLACK,
-                0.45 * tips + smooth(0.84, 0.94, t + p.w * 0.03),
+                0.45 * tips + smooth(0.78, 0.90, t + p.w * 0.03),
             );
             hair = 0.056;
         }
@@ -140,7 +148,8 @@ impl Skin {
             let w = p.w * 5.0;
             c = grey.lerp(cream, 0.18) * (1.0 + p.mottle);
             // White along the lips, under the cheek and down the throat.
-            let line = 27.0 - 4.0 * smooth(-20.0, -50.0, m.z) + 5.0 * smooth(-50.0, -90.0, m.z) - 34.0 * smooth(-120.0, -190.0, m.z);
+            let line = 27.0 - 4.0 * smooth(-20.0, -50.0, m.z) + 5.0 * smooth(-50.0, -90.0, m.z)
+                - 34.0 * smooth(-120.0, -190.0, m.z);
             let low = smooth(line + 9.0, line - 9.0, m.y + w);
             // Rust over the whole bridge, going out on the forehead.
             let far = smooth(-150.0, -112.0, m.z);
@@ -220,6 +229,7 @@ impl Skin {
             c = red * vec3(0.92, 0.85, 0.80) * (1.0 + p.mottle);
             // Black in front, rust left behind the hock and inside.
             let front = smooth(-0.045, 0.0, z - bones[p.on].tail.z / self.size);
+            let front = front.max(smooth(0.14, 0.08, p.q.y));
             let sock = smooth(0.42, 0.24, p.q.y + p.w * 0.05);
             blend(&mut c, BLACK, sock * (0.55 + 0.45 * front) * 0.97);
             hair = 0.034 - 0.024 * smooth(0.46, 0.26, p.q.y);

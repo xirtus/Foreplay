@@ -346,15 +346,21 @@ fn hair(
     } else {
         vec3(0.50, 0.47, 0.42)
     };
+    // White fur is clean on a coyote and a fox.
+    let clean = if male && fine < 1.0 {
+        1.0 - 0.80 * smooth(0.30, 0.55, colour.min_element())
+    } else {
+        1.0
+    };
     // Black stays black.
-    let mixed = mixed * smooth(0.02, 0.09, colour.max_element());
+    let mixed = clean * mixed * smooth(0.02, 0.09, colour.max_element());
     let colour = colour.lerp(other, mixed * 0.55 * smooth(0.72, 1.0, stray));
     // On a male wolf no hair is like the next, on the short face too, and
     // whole locks of the mane are darker.
     let (colour, shade) = if male {
         let salt = smooth(0.02, 0.09, colour.max_element());
         let one = rng.next();
-        let c = colour * (1.0 - 0.80 * salt * smooth(0.36, 0.16, one));
+        let c = colour * (1.0 - 0.80 * clean * salt * smooth(0.36, 0.16, one));
         let c = (c * (1.0 + 0.85 * salt * smooth(0.70, 0.92, one))).min(Vec3::splat(0.66));
         (c, shade * (1.0 + 0.90 * thick * (lock.2 - 0.62)))
     } else {
