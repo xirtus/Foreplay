@@ -459,6 +459,8 @@ impl Plan {
             (Mid(CHEST), b.at([0.0, 0.555, 0.282]), nape(0.30, -0.024), 0.122, 0.106, 0.78, 0.08),
             (Mid(NECK), nape(0.28, -0.024), nape(0.62, -0.026), 0.104, 0.090, 0.78, 0.06),
             (Mid(NAPE), nape(0.62, -0.026), nape(0.98, -0.034), 0.090, 0.066, 0.90, 0.05),
+            // The throat, down from the jaw to the breast.
+            (Mid(NECK), nape(0.40, -0.066), nape(0.88, -0.078), 0.078, 0.056, 0.84, 0.07),
         ] {
             flesh.push((on, p, q, ra * b.neck, rb * b.neck, wide, soft));
         }
