@@ -155,7 +155,7 @@ impl Crow {
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n);
             // The rim of the lids, set with small pale beads.
-            for (big, fat, beads) in [(OPEN - 0.5, 0.32, 0.0f32), (OPEN, 0.40, 0.25)] {
+            for (big, fat, beads) in [(OPEN - 0.5, 0.32, 0.0f32), (OPEN, 0.34, 0.16)] {
                 let way: Vec<Vec3> = (0..=48)
                     .map(|j| {
                         let a = j as f32 / 48.0 * TAU;
@@ -270,7 +270,7 @@ impl Crow {
             let (rough, gloss) = match f.kind {
                 QUILL | TAIL => (0.34, 0.045),
                 COVERT | MANTLE => (0.46, 0.032),
-                _ => (0.55, 0.022),
+                _ => (0.50, 0.026),
             };
             return make(colour, colour * 0.4, rough, gloss, n);
         }
@@ -284,7 +284,7 @@ impl Crow {
             SKIN => plain(Vec3::splat(0.007), 0.8, 0.008, c.n),
             LID => {
                 let bead = (c.uv.y * 9.0).sin();
-                plain(Vec3::splat(0.020 + 0.010 * bead), 0.4, 0.03, c.n)
+                plain(Vec3::splat(0.017 + 0.007 * bead), 0.4, 0.03, c.n)
             }
             UPPER | LOWER => {
                 let p = c.colour;

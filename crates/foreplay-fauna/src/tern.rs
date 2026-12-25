@@ -50,7 +50,7 @@ fn paint(s: Spot) -> Vec3 {
             // The cap goes from the bill through the eye into the crest.
             let low = 1.22 + 0.22 * smooth(0.10, 0.30, s.q) - 0.45 * smooth(0.5, 0.85, s.q);
             let cap =
-                smooth(0.06, -0.06, s.r - low + 0.10 * (s.own - 0.5)) * smooth(0.92, 0.80, s.q);
+                smooth(0.06, -0.06, s.r - low + 0.10 * (s.own - 0.5)) * smooth(0.63, 0.55, s.q);
             (WHITE * tone).lerp(BLACK * (1.0 + 0.4 * s.own), cap)
         }
     }
@@ -59,17 +59,17 @@ fn paint(s: Spot) -> Vec3 {
 /// Orange, paler and yellower to the tip.
 fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
     let wear = sheets(q);
-    let red = vec3(0.74, 0.180, 0.020) * (1.0 + 0.10 * wear);
+    let red = vec3(0.68, 0.075, 0.014) * (1.0 + 0.10 * wear);
     let mut c = red
         .lerp(
-            vec3(0.80, 0.330, 0.040),
-            smooth(16.0, 40.0, q.z + 3.0 * wear),
+            vec3(0.74, 0.140, 0.018),
+            smooth(18.0, 46.0, q.z + 3.0 * wear),
         )
-        .lerp(vec3(0.76, 0.560, 0.200), smooth(50.0, 62.0, q.z));
+        .lerp(vec3(0.78, 0.480, 0.110), smooth(50.0, 62.0, q.z));
     // Thin horn shows the light along the ridge.
-    c = c.lerp(vec3(0.80, 0.36, 0.09), 0.4 * smooth(0.6, 1.0, h));
+    c = c.lerp(vec3(0.80, 0.24, 0.05), 0.4 * smooth(0.6, 1.0, h));
     let scratch = smooth(0.30, 0.62, clouds(vec2(q.z * 0.16, q.y * 1.5)));
-    c = c.lerp(vec3(0.80, 0.55, 0.33), 0.30 * scratch);
+    c = c.lerp(vec3(0.80, 0.42, 0.20), 0.18 * scratch);
     if upper {
         c *= 1.0 - 0.95 * slit(q, HOLE[0], HOLE[1], [0.85, 0.45]);
     }
@@ -301,8 +301,8 @@ pub static ELEGANT: Kind = Kind {
     bare: |_, _| -1.0,
     brow: 1.0,
     throat: 0.0,
-    sleek: 0.0,
-    crest: [0.62, 0.2, 15.0],
+    sleek: 1.0,
+    crest: [0.44, 0.17, 30.0],
     shut: Shut {
         bend: 112.0,
         long: 320.0,
@@ -404,6 +404,11 @@ pub static ELEGANT: Kind = Kind {
     },
     hunt: Hunt::Plunge(6.0),
     draft: 0.28,
-    face: Face::PLAIN,
+    face: Face {
+        deep: 0.80,
+        hackle: 1.0,
+        sheen: 0.35,
+        ..Face::PLAIN
+    },
     flipper: None,
 };
