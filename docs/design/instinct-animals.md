@@ -51,6 +51,11 @@ caught up, then the swing falls back to about a fifth of its length.
 | White shark, cruising beat | 0.4 Hz | 0.42 Hz |
 | White shark, fastest beat | 2.5 Hz | 2.6 Hz |
 | Blue whale, cruising beat | 0.18 Hz | 0.18 Hz |
+| Orca at sea, 1.4 m/s | 0.43 Hz | 0.43 Hz |
+| Sperm whale at 1.6 m/s | 0.20 Hz | 0.20 Hz |
+| Humpback at 2.6 m/s | 0.25 Hz, swing 2.6 m | 0.25 Hz, 2.5 m |
+| Whale shark, cruising | 0.13 to 0.15 Hz | 0.14 Hz |
+| Great hammerhead, lies on its side | 50° to 75°, up to 0.9 of the time | 62°, 0.9 |
 | Trout of 25 cm at 2 lengths/s | 3.5 Hz, swing 0.16 | 3.5 Hz, 0.15 |
 | Yellowfin tuna of 53 cm at 1 m/s | 3.2 Hz, swing 0.17 to 0.20 | 3.0 Hz, 0.17 |
 | Eel of 21 cm at 1.4 lengths/s | 3.1 Hz, swing 0.14 | 3.1 Hz, 0.14 |
@@ -60,7 +65,7 @@ caught up, then the swing falls back to about a fifth of its length.
 
 The sprint was measured on a Pacific white-sided dolphin of 2.1 m, ours is a
 bottlenose. The papers are named at the top of `water.rs`. Guesses:
-most of the sperm whale, the white shark's midline in a sprint, how
+a sperm whale in haste, the whale shark's midline, how long a hammerhead stays on one side, the white shark's midline in a sprint, how
 far a startled turn whips round.
 
 Dolphins kick and glide below their cruising speed, brake with their flippers,
@@ -86,7 +91,7 @@ the back arches in one round curve, the trunk rises and sinks. It never swims
 along a string: it wanders to both sides and up and down on its way, and lolls.
 The arch is all behind the chest, so the nose keeps its line. The test
 `a_kick_is_the_one_on_film` holds these numbers.
-The orca does the same more slowly; its numbers are a guess.
+The orca does the same as often as it was tagged at sea; how it kicks is a guess.
 
 ### Play
 
@@ -121,6 +126,10 @@ feet stays in Fauna (`Gait`), and so does the reach of the legs (`Walker`).
 | Horse, strides a second at 4.4, 9 and 17 m/s | 1.48, 2.02, 2.41 | within 9 % |
 | Horse, a foot stands at 9 and 17 m/s | 0.28, 0.20 | within 0.03 |
 | Hippo, strides a second when a foot stands 0.65 and 0.42 | 1.2, 2.2 | 1.2, 2.1 |
+| Lion, tiger, cougar, lynx, cheetah at a walk, stride in hip heights | 1.64 to 1.80 | within 10 % |
+| The same, a foot stands | 0.65 to 0.68 | within 0.06 |
+| Elephant, stride at any speed | 2.0 u^0.35 hip heights | within 7 % |
+| Elephant, a foot stands | 0.53 - 0.32 log u | within 0.02 |
 | Mouse to horse, strides at an easy trot | 3.35 M^-0.13 a second | within 15 % |
 
 Before this a stride was up to a quarter too long, so a run looked like slow
@@ -131,11 +140,12 @@ where the body will be along the curve. At a start the weight goes back on the
 haunches, at a stop onto the front legs, while the head stays level.
 
 Sources: Maes and others 2008 (dogs), Bullimore and Burn 2006 and Witte and
-others 2006 (horses), Hutchinson and Pringle 2024 (hippos, which trot even when
-they walk), Heglund and Taylor 1988 (mouse to horse; hare
+others 2006 (horses), Day and Jayne 2007 (cats), Hutchinson and others 2006
+(elephants; no animal here goes by it yet), Hutchinson and Pringle 2024 (hippos,
+which trot even when they walk), Heglund and Taylor 1988 (mouse to horse; hare
 and squirrel by the same rule). Guesses: how
 far each back bends and tips, and all of the deer beyond the rule for its size;
-the cat takes the dog's strides; the bear's longer stance.
+how much longer than a dog's a cat's strides are beyond a walk; the bear's longer stance.
 
 A new animal: write it a `Way` here and name it in Fauna's `ways.rs`. Until then
 it goes by the `duty` and `stride` of its `Gait`, as before. Look at it with
@@ -281,6 +291,17 @@ Guesses: the change of gait of the bass, how far the sunfish swings, all of the
 balloonfish's tail, how stiff a marlin is, that tangs fly like wrasses, the
 sardine's glide. The sunfish's fins have no bones of their own, so its rump
 carries them. A kind that is not on the list gets its way from its `Stroke`.
+
+## Artists' clips as teachers
+
+Clips we own were measured with `rehearse FOLDER --swimmers` and `--animals`
+(`docs/REHEARSAL.md`) before anything was taken from them. Nearly all of them
+are timed for a game, not after an animal: whales, dolphins and sharks of one
+pack all beat at 0.30 Hz and swing their tails 0.4 to 0.8 lengths, against 0.2
+in nature; seven kinds of land animal walk at one second a stride, whatever
+their size. So rates, swings and stances come from papers, never from a clip.
+A clip may teach what no paper has: a pose, a manner, getting up and lying
+down. Measure it first.
 
 ## Moving a kind over
 
