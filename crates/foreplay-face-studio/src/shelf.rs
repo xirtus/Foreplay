@@ -11,6 +11,7 @@ use foreplay_persona::face_cast::{
 use foreplay_persona::face_space::IrisColour;
 use foreplay_persona::lid_shape::EyeShape;
 use foreplay_persona::person_draft::{PersonDraft, can_mix};
+use foreplay_persona::hair_edit::{Touch, Work};
 use foreplay_persona::person_looks::{
     EYE_COLOURS, HAIR_COLOURS, LOOK_PRESETS, LookArea, hair_name, hair_styles,
 };
@@ -141,7 +142,9 @@ impl FaceStudioPanel {
             Page::Pick => self.pick(ui),
             Page::Mix => self.mix(ui),
             Page::Surprise => self.surprise(ui),
-            Page::Hair => self.hair(ui),
+            Page::Hair => self.haircuts(ui),
+            Page::HairColour => self.hair_colours(ui),
+            Page::HairHand => self.salon_page(ui),
             Page::Build => self.build(ui),
             Page::Expression => self.expressions(ui),
             Page::Alive => self.director(ui),
@@ -190,7 +193,11 @@ impl FaceStudioPanel {
                 &mut on,
                 format!(
                     "Keep {} {what} when I pick or shuffle",
-                    if matches!(area, Area::Eyes | Area::Clothes) { "these" } else { "this" }
+                    if matches!(area, Area::Eyes | Area::Clothes) {
+                        "these"
+                    } else {
+                        "this"
+                    }
                 ),
             )
             .on_hover_text("A green dot marks what is kept.");
@@ -265,7 +272,11 @@ impl FaceStudioPanel {
         }
         ui.horizontal_wrapped(|ui| {
             for name in std::iter::once(usual).chain(beside) {
-                let title = if name == usual { "Faces".into() } else { words(name) };
+                let title = if name == usual {
+                    "Faces".into()
+                } else {
+                    words(name)
+                };
                 let r = chip(ui, self.chosen().0 == name, &title);
                 self.name(format!("set {name}"), r.rect);
                 if r.clicked() {
@@ -708,15 +719,16 @@ impl FaceStudioPanel {
             }
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            for p in all {
-                let r = chip(ui, p.is_on(&self.draft.face.looks), p.name);
-                self.name(format!("make-up {}", p.name), r.rect);
-                if r.clicked() {
-                    self.edit(|d| p.put_on(&mut d.face.looks));
-                }
-            }
-        });
+        let names: Vec<(&str, String)> = all.iter().map(|p| (p.name, p.name.to_owned())).collect();
+        let on = all
+            .iter()
+            .find(|p| p.is_on(&self.draft.face.looks))
+            .map(|p| p.name);
+        if let Some(name) = self.grid(ui, "make-up", &names, 4, 1.25, None, |n| Some(n) == on)
+            && let Some(p) = all.iter().find(|p| p.name == name)
+        {
+            self.edit(|d| p.put_on(&mut d.face.looks));
+        }
     }
 
     fn eye_colours(&mut self, ui: &mut Ui) {
@@ -812,7 +824,10 @@ impl FaceStudioPanel {
 
     fn ages_too(&mut self, ui: &mut Ui) {
         if self.draft.face.member().params().aging.is_none() {
-            hint(ui, "This person is from an earlier set and has plain wrinkles only. Pick someone from the newest one.");
+            hint(
+                ui,
+                "This person is from an earlier set and has plain wrinkles only. Pick someone from the newest one.",
+            );
         } else {
             hint(ui, "These follow the age until you turn them.");
         }
@@ -875,8 +890,7 @@ impl FaceStudioPanel {
         });
     }
 
-    fn hair(&mut self, ui: &mut Ui) {
-        heading(ui, "Cut");
+    fn haircuts(&mut self, ui: &mut Ui) {
         let own = self.draft.face.member().hair;
         let now = hair_name(self.draft.face.looks.hair.unwrap_or(own));
         let names: Vec<(&str, String)> = hair_styles()
@@ -884,10 +898,17 @@ impl FaceStudioPanel {
             .collect();
         if let Some(name) = self.grid(ui, "hair", &names, 4, 1.25, None, |n| n == now) {
             let style = hair_styles().find(|h| hair_name(*h) == name);
-            self.edit(|d| d.face.looks.hair = style.filter(|s| *s != own));
+            self.edit(|d| {
+                d.face.looks.hair = style.filter(|s| *s != own);
+                // A new haircut starts uncut; only the dye stays.
+                let dye = |t: &Touch| matches!(t.work, Work::Dye(..));
+                d.face.looks.touches.retain(dye);
+            });
         }
+    }
+
+    fn hair_colours(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            heading(ui, "Colour");
             let r = chip(ui, self.draft.face.looks.hair_colour.is_none(), "Their own");
             self.name("hair colour own", r.rect);
             if r.clicked() {

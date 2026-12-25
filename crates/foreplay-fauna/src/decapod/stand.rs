@@ -106,6 +106,20 @@ impl Plan {
             while hang(bend, &mut all) < 0.0 && bend > -1.4 {
                 bend -= 0.1;
             }
+            // As far as it goes, to a hair: it must not hop from one tenth to
+            // the next while it walks.
+            if bend < 1.0 {
+                let (mut free, mut under) = (bend, bend + 0.1);
+                for _ in 0..7 {
+                    let mid = 0.5 * (free + under);
+                    if hang(mid, &mut all) < 0.0 {
+                        under = mid;
+                    } else {
+                        free = mid;
+                    }
+                }
+                hang(free, &mut all);
+            }
         }
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let flip = vec3(side, 1.0, 1.0);
@@ -144,7 +158,7 @@ impl Plan {
                     (0.5 - t / 0.65, 0.0)
                 } else {
                     let f = (t - 0.65) / 0.35;
-                    (smooth(0.0, 1.0, f) - 0.5, (f * PI).sin())
+                    (smooth(0.0, 1.0, f) - 0.5, (f * PI).sin().powi(2))
                 };
                 let (x, z) = (
                     side * l.foot[0] + go * s.step[0],
@@ -159,15 +173,25 @@ impl Plan {
                 let end = foot - tip * claw;
                 let (a, c) = (thigh, wrist + shin);
                 let far = end - root;
-                let d = far.length().clamp((a - c).abs() + 0.1, (a + c) * 0.998);
+                // A knee that is pulled straight would snap: the last bit of
+                // its reach it gives up slowly.
+                let (tight, most) = (0.93 * (a + c), 0.998 * (a + c));
+                let d = far.length().max((a - c).abs() + 0.1);
+                let d = if d > tight {
+                    most - (most - tight) * ((tight - d) / (most - tight)).exp()
+                } else {
+                    d
+                };
                 let way = far.normalize_or(flat);
                 let rise = (Vec3::Y - way * way.y).normalize_or(flat);
                 let cos = ((a * a + d * d - c * c) / (2.0 * a * d)).clamp(-1.0, 1.0);
                 let knee = root + (way * cos + rise * (1.0 - cos * cos).sqrt()) * a;
-                let hint = Vec3::Y + flat * 0.3;
-                all[b] = (along(knee - root, hint), root);
-                all[b + 1] = (along(end - knee, hint), knee);
-                all[b + 2] = (along(foot - end, flat), root + way * d);
+                // All of a leg bends about one axis, however steep it stands.
+                let axle = Vec3::Y.cross(flat);
+                let piece = |way: Vec3| along(way, way.cross(axle));
+                all[b] = (piece(knee - root), root);
+                all[b + 1] = (piece(end - knee), knee);
+                all[b + 2] = (piece(foot - end), root + way * d);
             }
             for (k, f) in self.feelers.iter().enumerate() {
                 let sway = vec3(

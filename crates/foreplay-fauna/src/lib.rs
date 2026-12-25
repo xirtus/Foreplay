@@ -88,6 +88,7 @@ mod paws;
 pub mod pelican;
 pub mod penguin;
 mod plan;
+mod ways;
 mod plumage;
 mod raccoon;
 pub mod reef_shark;

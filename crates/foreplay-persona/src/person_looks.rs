@@ -17,6 +17,7 @@ use foreplay_eyes::pigment::{Pigment, stroma_albedo};
 use foreplay_eyes::{EyeRecipe, IrisPreset, IrisRecipe};
 
 use crate::face_space::{FaceParams, IrisColour};
+use crate::hair_edit::{MOST_TOUCHES, Touch};
 use crate::lid_shape::EyeShape;
 use crate::makeup::Style;
 use crate::scalp_hair::HairStyle;
@@ -286,11 +287,15 @@ pub enum LookArea {
     Skin,
     MakeUp,
     BrowsLashes,
+    /// Length and fall of the hair.
+    HairCut,
+    /// Straight, wavy or curly, and how neat.
+    HairCurl,
     Hair,
 }
 
 impl LookArea {
-    pub const ALL: [LookArea; 9] = [
+    pub const ALL: [LookArea; 11] = [
         LookArea::Iris,
         LookArea::EyeWhites,
         LookArea::Teeth,
@@ -299,6 +304,8 @@ impl LookArea {
         LookArea::Skin,
         LookArea::MakeUp,
         LookArea::BrowsLashes,
+        LookArea::HairCut,
+        LookArea::HairCurl,
         LookArea::Hair,
     ];
 }
@@ -395,6 +402,23 @@ pub static LOOK_DIALS: &[LookDial] = dials! {
     "makeup_worn" "Worn off" MakeUp [0.0, 1.0] "just put on" "end of the day" makeup.worn;
     "brow_fullness" "Brow fullness" BrowsLashes [0.0, 1.0] "as grown" "strong" brow_fullness;
     "lash_fullness" "Lashes" BrowsLashes [0.0, 1.0] "as grown" "dense" lash_fullness;
+    "hair_length" "Length" HairCut [-1.0, 1.0] "shorter" "longer" hair_edit.length;
+    "hair_fringe" "Fringe" HairCut [-1.0, 1.0] "shorter" "longer" hair_edit.fringe;
+    "hair_top" "Top" HairCut [-1.0, 1.0] "shorter" "longer" hair_edit.top;
+    "hair_sides" "Sides" HairCut [-1.0, 1.0] "shorter" "longer" hair_edit.sides;
+    "hair_back" "Back" HairCut [-1.0, 1.0] "shorter" "longer" hair_edit.back;
+    "hair_layers" "Layers" HairCut [-1.0, 1.0] "one length" "choppy" hair_edit.layers;
+    "hair_part" "Parting" HairCut [-1.0, 1.0] "their right" "their left" hair_edit.part;
+    "hair_fade" "Clipped sides" HairCut [-1.0, 1.0] "grown" "high fade" hair_edit.fade;
+    "hair_line" "Hairline" HairCut [0.0, 1.0] "full" "gone back" hair_edit.hairline;
+    "hair_volume" "Volume" HairCurl [-1.0, 1.0] "flat" "big" hair_edit.volume;
+    "hair_thickness" "Thickness" HairCurl [-1.0, 1.0] "fine" "thick" hair_edit.thickness;
+    "hair_curl" "Curl" HairCurl [-1.0, 1.0] "straight" "curly" hair_edit.curl;
+    "hair_curl_size" "Size of the curls" HairCurl [-1.0, 1.0] "tight" "wide" hair_edit.curl_size;
+    "hair_locks" "Locks" HairCurl [-1.0, 1.0] "loose hairs" "thick locks" hair_edit.locks;
+    "hair_mess" "Tousled" HairCurl [-1.0, 1.0] "combed" "wild" hair_edit.mess;
+    "hair_frizz" "Frizz" HairCurl [-1.0, 1.0] "sleek" "frizzy" hair_edit.frizz;
+    "hair_ends" "Ends" Hair [-1.0, 1.0] "darker" "lighter" hair_edit.ends;
     "dark_roots" "Dark roots" Hair [0.0, 1.0] "none" "grown out" dark_roots;
     "hair_dye" "Dye over grey" Hair [0.0, 1.0] "grown" "fresh" hair_dye;
 };
@@ -606,6 +630,8 @@ pub struct Looks {
     pub makeup: Option<&'static Style>,
     /// Which teeth stand out of line.
     pub teeth_seed: u32,
+    /// Hair that was cut, combed or dyed by hand, the oldest first.
+    pub touches: Vec<Touch>,
 }
 
 impl Looks {
@@ -664,6 +690,7 @@ impl Looks {
             p.eye_shape = e;
         }
         p.teeth.seed = self.teeth_seed;
+        p.hair_edit.touches = self.touches.as_slice().into();
     }
 
     /// Reads what [`std::fmt::Display`] writes.
@@ -682,6 +709,11 @@ impl Looks {
                 "hair" => out.hair = Some(HairStyle::parse(v).ok_or_else(bad)?),
                 "eye_shape" => out.eye_shape = Some(EyeShape::parse(v).ok_or_else(bad)?),
                 "makeup" => out.makeup = Some(Style::named(v).ok_or_else(bad)?),
+                "hand" => {
+                    if out.touches.len() < MOST_TOUCHES {
+                        out.touches.push(v.parse().map_err(|()| bad())?);
+                    }
+                }
                 "teeth_seed" => out.teeth_seed = v.parse().map_err(|_| bad())?,
                 "hair_colour" => {
                     let c: Vec<f32> = v
@@ -757,6 +789,7 @@ impl std::fmt::Display for Looks {
         if self.teeth_seed != 0 {
             parts.push(format!("teeth_seed={}", self.teeth_seed));
         }
+        parts.extend(self.touches.iter().map(|t| format!("hand={t}")));
         f.write_str(&parts.join(","))
     }
 }
