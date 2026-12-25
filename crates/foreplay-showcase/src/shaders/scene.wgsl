@@ -535,11 +535,18 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
             }
         }
         // bare earth: litter scan desaturated toward red-brown laterite (also paths)
-        let path = clamp(m.b, 0.0, 1.0);
+        // the painted masks are smooth; trodden ground and thrown gravel end in tongues and specks
+        var path = clamp(m.b, 0.0, 1.0);
+        var verge = clamp(m.r, 0.0, 1.0);
+        if ((path > 0.01 && path < 0.99) || (verge > 0.01 && verge < 0.99)) {
+            let torn = (vnoise(xz * 0.7) - 0.5) * 0.7 + (vnoise(xz * 2.9 + 7.0) - 0.5) * 0.5 + (gm.h - 0.5) * 0.5;
+            path = smoothstep(0.42, 0.78, path + torn * 4.0 * path * (1.0 - path));
+            verge = smoothstep(0.42, 0.78, verge + torn * 4.0 * verge * (1.0 - verge));
+        }
         var dirt_c = vec3f(0.3, 0.22, 0.15);
         if ((wd0 > 0.01 && open) || path > 0.01) {
             let fd = land_layer(1, 2, p * 1.3 + 17.0, n, 2.0, gx * 1.3, gy * 1.3, 3.1);
-            dirt_c = mix(vec3f(luminance(fd.alb)), fd.alb, 0.3) * vec3f(1.25, 0.92, 0.66) * (0.85 + 0.3 * micro);
+            dirt_c = mix(vec3f(luminance(fd.alb)), fd.alb, 0.3) * vec3f(1.14, 0.90, 0.68) * (0.85 + 0.3 * micro);
             let wd2 = smoothstep(0.0, 1.0, clamp(wd0 + (fd.h - gm.h) * 0.5 * wd0 * (1.0 - wd0) * 4.0, 0.0, 1.0));
             albedo = mix(albedo, dirt_c, wd2);
             gm = gs_mix(gm, fd, wd2);
@@ -575,9 +582,9 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
             spec = mix(spec, 0.5, rocky);
         }
         // painted paths: packed earth
-        albedo = mix(albedo, dirt_c * vec3f(1.15, 1.05, 0.95), path);
+        albedo = mix(albedo, dirt_c, path);
         // road shoulders (gravel)
-        albedo = mix(albedo, vec3f(0.22, 0.2, 0.18) * (0.8 + 0.4 * micro) * (0.7 + 0.6 * gm.h), clamp(m.r, 0.0, 1.0));
+        albedo = mix(albedo, vec3f(0.172, 0.146, 0.112) * (0.8 + 0.4 * micro) * (0.7 + 0.6 * gm.h), verge);
         // paving: worn limestone flags (groundtex layer 3); steep ground
         // stays earth and grass, the edge frays into packed dirt
         let pav = clamp(m.g, 0.0, 1.0) * (1.0 - smoothstep(0.07, 0.15, slope));
@@ -1307,6 +1314,12 @@ fn cave_shade(i: VOut, n: vec3f, v: vec3f, dist: f32, px: f32, gx: vec3f, gy: ve
     return vec4f(apply_fog(col, p), 1.0);
 }
 
+// A road's surface at a place on its chart; `look` is what road.rs gave its corners.
+fn road_at(p: vec2f, px: f32, look: vec4f, aux: f32) -> Bed {
+    if (aux < 0.0) { return live_dirt(p, px, look.x, look.y, look.z, u32(0.5 - aux)); }
+    return live_road(p, px, LiveRoad(look.x, look.y, look.z, look.w, u32(aux + 0.5)));
+}
+
 fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f) -> vec4f {
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
@@ -1461,28 +1474,27 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.emissive = vec3f(0.03, 0.025, 0.02) * hash12(floor(p.xz * 0.5));
             s.emissive += alive_window_glow(p); // [alive] lit windows at night
         }
-        case 8u: { // asphalt road
-            let lat = uv.x;
-            let along = uv.y;
-            let half = 4.25 - i.aux * 1.0;
-            var c = vec3f(0.055, 0.055, 0.058) * (0.8 + 0.35 * fbm2(vec2f(along, lat) * 0.6, 3) + 0.2 * vnoise(p.xz * 9.0));
-            // tyre wear tracks
-            let track = exp(-pow((abs(lat) - half * 0.5) / 0.5, 2.0));
-            c *= 1.0 - 0.18 * track;
-            // markings
-            let edge_line = smoothstep(0.08, 0.0, abs(abs(lat) - (half - 0.35)) - 0.06);
-            var centre = 0.0;
-            if (i.aux < 0.5) {
-                let dash = step(0.45, fract(along / 9.0));
-                centre = smoothstep(0.08, 0.0, abs(lat) - 0.07) * dash;
+        case 8u: { // roads: Causeway's asphalt, or its dirt where aux is below 0 (road.rs)
+            let da = length(duvx);
+            let db = length(duvy);
+            let rpx = max(max(min(da, db), 0.35 * max(da, db)), 0.0002);
+            let b = road_at(uv, rpx, i.color, i.aux);
+            // past this width a pixel holds many stones, and one sample does
+            let far_px = select(0.006, 0.016, i.aux < 0.0);
+            if (rpx < far_px) {
+                let e = max(rpx, 0.0004);
+                let slope = vec2f(road_at(uv + vec2f(e, 0.0), rpx, i.color, i.aux).h, road_at(uv + vec2f(0.0, e), rpx, i.color, i.aux).h) - b.h;
+                // the chart's own directions in the world
+                let det = duvx.x * duvy.y - duvx.y * duvy.x;
+                let hand = select(-1.0, 1.0, det >= 0.0);
+                let across = normalize((gx * duvy.y - gy * duvx.y) * hand + vec3f(1e-7, 0.0, 0.0));
+                let onward = normalize((gy * duvx.x - gx * duvy.x) * hand + vec3f(0.0, 0.0, 1e-7));
+                s.n = normalize(n - (across * slope.x + onward * slope.y) / e * smoothstep(far_px, 0.7 * far_px, rpx));
             }
-            let wornm = 0.75 + 0.25 * vnoise(vec2f(along * 0.8, lat * 3.0));
-            c = mix(c, vec3f(0.85, 0.84, 0.80), edge_line * wornm);
-            c = mix(c, vec3f(0.85, 0.62, 0.12), centre * wornm);
-            // shoulder blends into gravel
-            c = mix(c, vec3f(0.2, 0.18, 0.15), smoothstep(half, half + 0.5, abs(lat)));
-            s.albedo = c;
-            s.rough = 0.8;
+            s.albedo = b.c;
+            s.rough = b.rough;
+            // light does not reach the bottom of gaps
+            s.ao *= clamp(1.0 + b.h * 45.0, 0.45, 1.0);
         }
         case 9u: { // foliage
             let auv = atlas_uv(uv, i.aux);

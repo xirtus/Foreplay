@@ -295,15 +295,40 @@ fn detail_views(lay: &Layout, out: &mut Vec<View>) {
         out.push(v(name, eye.with_y(lay.h(eye.x, eye.z) + off.y), c.with_y(lay.h(c.x, c.z) + up), fov, c, 50.0));
     };
     stand("47_steel_door", lay.bunker_door, Vec3::new(-9.0, 3.0, 26.0), 5.2, 58.0);
-    // from where the ground is about as high as at its foot
+    // from where the ground is about as high as at its foot, clear of trees
     let level = |k: &i32| {
         let p = lay.spire + Vec3::new((*k as f32 * 0.4).sin(), 0.0, (*k as f32 * 0.4).cos()) * 30.0;
-        ((lay.h(p.x, p.z) - lay.spire.y).abs() * 100.0) as i32
+        ((lay.h(p.x, p.z) - lay.spire.y).abs() * 100.0) as i32 + (lay.masks(p.x, p.z).forest * 1000.0) as i32
     };
     let turn = (0..16).min_by_key(level).unwrap_or(0) as f32 * 0.4;
     let near_mast = Vec3::new(turn.sin(), 0.0, turn.cos()) * 30.0;
     stand("48_mast", lay.spire, near_mast.with_y(2.2), 17.0, 74.0);
     stand("49_lookout", lay.lookout, Vec3::new(16.0, 2.2, 20.0), 11.0, 74.0);
+    // 50 to 53. the coast road from a walker's eye, its surface close by, a bend, and a lane's mouth
+    let road = |r: &crate::layout::Road, k: usize| (r.pts[k % r.pts.len()], r.pts[(k + 1) % r.pts.len()]);
+    let along = |a: Vec3, b: Vec3| (b - a).with_y(0.0).normalize_or(Vec3::X);
+    let mut on_road = |name: &'static str, (a, b): (Vec3, Vec3), back: f32, aside: f32, up: f32, ahead: f32, fov: f32| {
+        let d = along(a, b);
+        let eye = a - d * back + d.cross(Vec3::Y) * aside + Vec3::Y * up;
+        out.push(v(name, eye, a + d * ahead, fov, a, 20.0));
+    };
+    let coast = lay.roads.iter().filter(|r| r.kind == crate::layout::RoadKind::Asphalt).max_by_key(|r| r.pts.len());
+    if let Some(c) = coast {
+        let k = c.pts.len() / 3;
+        on_road("50_coast_road", road(c, k), 0.0, 1.0, 1.7, 14.0, 66.0);
+        on_road("51_road_close", road(c, k), 0.0, 2.6, 1.0, 1.6, 50.0);
+    }
+    if let Some(d) = lay.roads.iter().filter(|r| r.kind == crate::layout::RoadKind::Dirt && r.width > 3.0).max_by_key(|r| r.pts.len()) {
+        on_road("54_dirt_lane", road(d, d.pts.len() / 2), 0.0, 0.4, 1.7, 9.0, 66.0);
+    }
+    if let Some(d) = lay.roads.iter().find(|r| r.closed && r.kind == crate::layout::RoadKind::Dirt) {
+        on_road("55_shore_trail", road(d, d.pts.len() / 5), 0.0, 0.2, 1.7, 7.0, 66.0);
+    }
+    if let Some(l) = lay.roads.iter().find(|r| r.kind == crate::layout::RoadKind::Lane) {
+        let n = l.pts.len();
+        on_road("52_lane", road(l, n / 2), 0.0, 0.8, 1.7, 12.0, 66.0);
+        on_road("53_lane_mouth", road(l, n.saturating_sub(8)), 0.0, 0.5, 3.0, 22.0, 66.0);
+    }
     let white = crate::greek::plan().church;
     near("41_white_chapel", white.0, white.1, out);
     let (pl, bay) = (lay.harbor.plaza, lay.harbor.bay_center);
