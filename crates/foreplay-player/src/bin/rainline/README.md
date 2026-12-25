@@ -563,6 +563,12 @@ They watch you from 27 m. A deer runs at 12 m, a wolf at 15 m, a bear at 7 m, al
 them sooner if you run. Prey also runs from whoever hunts it. The mountain lion hunts
 deer and elk, the coyote, fox, lynx and bobcat hares and squirrels. When Eris says that a hunt
 succeeds, the hunter runs its prey down and eats, and others come to what is left.
+The three cats do not run their prey down. They creep up while it feeds, belly to the
+ground, crouch and wait while its head is up, rush the last few metres and leap, on the
+back of a deer or an elk (`living/stalk.rs` in Eris says when, `Walker::leap` in Fauna how).
+From the start of its rush to the end of its leap a mountain lion covers 10 m or less, as
+measured (Laundré and Hernández 2003). One that is seen too soon gives up: the
+lynx after 24 m, the bobcat after a jump that missed.
 Once nothing is left and nobody looks, another animal comes in from far off. Where the
 creek is too deep for its legs, a small animal swims. Squirrels do not climb yet.
 

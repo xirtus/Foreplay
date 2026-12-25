@@ -10,6 +10,7 @@
     clippy::approx_constant // 6.283 and the like are the browser version's own numbers, checked bit for bit
 )]
 
+pub mod cover;
 pub mod debris;
 pub mod field;
 pub mod melt;

@@ -12,7 +12,8 @@
   "entry": [
     "Snow",
     "Detail",
-    "Play"
+    "Play",
+    "cover::Cover"
   ],
   "used_by": [],
   "controls": {
@@ -35,5 +36,5 @@
     "crates/foreplay-snow/README.md"
   ],
   "repo": "",
-  "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. A sand version is planned for sandcastles."
+  "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. cover::Cover is the same snow over a whole mountain, kept only where somebody has been (skis, boots). A sand version is planned for sandcastles."
 }

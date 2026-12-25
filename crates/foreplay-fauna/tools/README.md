@@ -104,3 +104,24 @@ What the sea animals taught: a mouth that climbs at its corner smiles, so follow
 the line on a true side view; the white of an eye hardly ever shows; an iris is
 darker than it seems; lids lie on the ball; whiskers are dark at the root and
 half of them are short.
+
+## A body without lumps: one chain, read off a side photograph
+
+Where two parts of the flesh lie equally near, the blend between them pushes the
+skin out by about a quarter of its softness. A few big parts with a softness of
+0.05 to 0.09 make a bump of one or two centimetres at every joint, which looks
+like a wavy back and like balls for knees. So:
+
+1. `chain.py grid PHOTO X0 Y0 X1 Y1 STEP OUT` cuts out an animal that stands,
+   seen from the side. Compare its length with its height before anything else.
+2. Write `marks/body/NAME.py` like the lynx's: at a dozen places along the trunk
+   the top and the bottom of the outline, less the hair. The middle is a ball's
+   centre, half the height its radius, and neighbours are joined with a softness
+   of 0.02. Along a limb 0.004 to 0.02 is enough; 0.05 to 0.07 only where it
+   grows into the trunk, and there it has to be thinner, since the blend adds.
+3. `chain.py write marks/body/NAME.py ../src/NAME.rs 20`. The walker carries the
+   head as it likes, so draw the neck about where it will hold it.
+4. `fauna_stills OURS.png NAME drawn 1 flat | tee LOG` draws the body as it was
+   built, from so far away that nothing is foreshortened, and `chain.py lay` puts
+   it over the photograph (write with 0 degrees for that). Correct, and again:
+   the lynx took three passes.
