@@ -1736,7 +1736,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
     let ahead = (to - eye).normalize();
-    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if farm {
+    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if farm && !beast::savanna(plan.name) {
         Box::new(move |d| pasture(d, ahead))
     } else if beast::savanna(plan.name) {
         Box::new(dry_trees(ahead))
@@ -1755,9 +1755,16 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             sky(d)
         }
     };
+    // `SUN=x,y,z`: from where it shines on the photograph.
+    let from = std::env::var("SUN").ok().map(|s| {
+        let n: Vec<f32> = s.split(',').map(|v| v.parse().expect("SUN is three numbers")).collect();
+        vec3(n[0], n[1], n[2]).normalize()
+    });
     // Lower without snow to light it from below.
     let sun = (
-        if summer {
+        if let Some(from) = from {
+            from
+        } else if summer {
             vec3(0.78, 0.36, 0.66)
         } else {
             vec3(0.60, 0.52, 0.75)

@@ -571,7 +571,11 @@ impl Plan {
             let turn = d.dot(up).atan2(d.dot(nose));
             let edge = slit.rim(turn).sin();
             // No hair of its own under a lid: it would come out in the slit.
-            v.hair *= smooth(0.86, 1.0, away / ((edge + reach(turn)) * r));
+            let clear = smooth(0.86, 1.0, away / ((edge + reach(turn)) * r));
+            v.hair *= clear;
+            if self.name == "boar" {
+                v.colour *= 0.12 + 0.88 * smooth(0.90, 1.30, away / ((edge + reach(turn)) * r));
+            }
             // Dark as far as the slit may show it.
             let seen = smooth(edge + slit.dive + 0.20, edge + slit.dive, away / r);
             v.colour = v.colour.lerp(Vec3::splat(0.006), seen);
@@ -693,10 +697,15 @@ impl Plan {
                 skin.colour = skin.colour.lerp(vec3(0.085, 0.030, 0.022), 0.95 * tear);
                 skin.hair *= 1.0 - 0.8 * tear;
             }
+            let boar = self.name == "boar";
+            if boar {
+                // Black skin shows where the bristles thin out round the eye.
+                skin.colour *= 0.12 + 0.88 * smooth(0.45, 1.0, s);
+            }
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if male {
                 smooth(0.02, 0.12, s)
-            } else if wolf {
+            } else if wolf || boar {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
@@ -949,15 +958,15 @@ impl Plan {
             // A short slit deep under the brow, with bare pink edges that run on
             // to a long tear corner.
             (AnimalEye::Pig | AnimalEye::Boar, _) => Slit {
-                up: if self.name == "boar" { 0.50 } else { 0.56 },
-                low: 0.54,
+                up: if self.name == "boar" { 0.50 } else { 0.38 },
+                low: if self.name == "boar" { 0.54 } else { 0.47 },
                 ends: if self.name == "boar" { [1.36, 1.10] } else { [1.22, 1.06] },
                 level: if self.name == "boar" { 1.0 } else { 0.58 },
-                lift: if self.name == "boar" { 0.03 } else { 0.05 },
+                lift: if self.name == "boar" { 0.13 } else { 0.05 },
                 dark: if self.name == "boar" { [0.62, 1.00, 0.80] } else { [0.45, 0.85, 0.60] },
                 dive: 0.36,
                 reach: if self.name == "boar" { 1.15 } else { 1.70 },
-                sink: if self.name == "boar" { 0.74 } else { 0.82 },
+                sink: if self.name == "boar" { 0.88 } else { 0.82 },
                 thick: 0.145,
                 fold: 0.15,
                 crease: if self.name == "boar" { 0.085 } else { 0.13 },

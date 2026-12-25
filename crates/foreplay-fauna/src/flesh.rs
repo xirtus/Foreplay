@@ -440,7 +440,8 @@ impl Plan {
                 way * w
             })
             .sum();
-        let way = if on.1 == bone::HEAD {
+        let brow = on.1 == bone::NAPE && self.skin.stock.is_some();
+        let way = if on.1 == bone::HEAD || brow {
             // Straight back it would burst from the front of lips and chin like
             // a star: under the nose it hangs, over it it stands up.
             let head = self.bones[bone::HEAD];
@@ -449,6 +450,10 @@ impl Plan {
             let up = lie(Vec3::Y, ahead);
             let under = smooth(0.02, -0.06, (pos - head.tail).dot(up) / long);
             let blunt = smooth(0.30, 0.75, normal.dot(ahead));
+            // The brow of a boar stands up steeply: its hair goes the way of
+            // the face, not of the neck behind it.
+            let face = if self.name == "boar" { smooth(0.05, 0.45, normal.dot(ahead)) } else { 0.0 };
+            let way = way.lerp((up * 0.9 - ahead).normalize() * way.length(), face);
             way + up * way.length() * blunt * (0.5 - 1.6 * under)
         } else {
             way
@@ -543,7 +548,7 @@ impl Plan {
             "raccoon" => (0.28, Some((0.36, 0.24))),
             "brown bear" => (0.32, Some((0.38, 0.24))),
             // A broad leaf on a short stalk, with a soft point.
-            "pig" => (0.8, Some((0.58, 0.07))),
+            "pig" => (0.35, Some((0.64, 0.08))),
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
             "red squirrel" => (1.0, None),
@@ -559,7 +564,7 @@ impl Plan {
         let across = up.cross(open);
         let k = self.skin.size;
         // A pig's cup is open above the skin, on a stalk.
-        let sunk = if self.name == "pig" { -0.12 } else { 0.06 };
+        let sunk = if self.name == "pig" { -0.20 } else { 0.06 };
         // A horse's is a tube for its first part.
         let shut = 0.40 * (self.ear[1] - 2.35);
         // Broad ears are round at the tip.
@@ -574,7 +579,7 @@ impl Plan {
             let r = self.ear[0] * tall * leaf + 0.0012 * k;
             let over = ((u - shut) / (1.0 - shut)).max(0.0);
             // A pig's stands open down to its root.
-            let round = if self.name == "pig" { 1.45 } else { self.ear[1] };
+            let round = if self.name == "pig" { 1.85 } else { self.ear[1] };
             let a = v * (round + (1.15 - round) * over);
             let mut bend = open * (-0.012 * k * u * u);
             let mut r = r;
@@ -582,6 +587,7 @@ impl Plan {
                 // Its rim rolls back, low on the outside most, the tip nods
                 // forward, and ridges run up the inside.
                 let edge = smooth(0.62, 1.0, v.abs());
+                r *= (1.0 - 0.16 * smooth(0.50, 0.95, u)) * (0.58 + 0.42 * smooth(0.02, 0.38, u));
                 let low = smooth(0.12, 0.34, u) * smooth(1.0, 0.62, u);
                 bend += -open * edge * low * 0.13 * tall
                     + across * v.signum() * edge * low * 0.07 * tall
@@ -589,6 +595,8 @@ impl Plan {
                 // The outer half is the broader one, and hangs a little.
                 r *= 1.0 + 0.28 * low * smooth(-0.2, 1.0, v * side) - 0.10 * smooth(0.3, 1.0, -v * side);
                 let hang = smooth(0.0, 0.40, u) * smooth(1.0, 0.30, u);
+                // The stalk goes down into the head.
+                bend -= up * 0.26 * tall * smooth(0.16, 0.0, u);
                 bend -= up * 0.27 * tall * hang * smooth(0.0, 1.0, v * side);
                 let ridge = (v * 7.5 + 1.2 * u).cos() * smooth(0.85, 0.50, v.abs());
                 r *= 1.0 + 0.075 * ridge * smooth(0.04, 0.22, u) * smooth(0.85, 0.45, u);

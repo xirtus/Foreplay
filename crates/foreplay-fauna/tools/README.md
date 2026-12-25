@@ -24,10 +24,16 @@ picture alone looked plausible. What worked is measuring:
    nose, lids, lips, ears and markings must fall on each other. This showed in
    minutes what four rounds by eye had not.
    For the whole animal use the view `NAME-whole`; `TURN=yaw,nod,left,right`
-   stands it still with head and ears turned as in the photograph, an eleventh
-   number in `CAMERA` is how far away the photographer stood, and `CLOUDY=1` is
-   the soft light most photographs have. Trace the outline of the photograph
+   stands it still with head and ears turned as in the photograph (a fifth
+   number is the share the neck takes, 0.65 if left out; the next two turn each
+   ear on its own root, the last two swing each ear towards the face).
+   `FEET=a,b,c,d` swings each leg back by so many degrees (fore left, fore
+   right, hind left, hind right). An eleventh number in `CAMERA` is how far away
+   the photographer stood. `CLOUDY=1` is the soft light most photographs have,
+   `SUN=x,y,z` says where the sun stood. Trace the outline of the photograph
    first and count what differs: the pig went from 23 to 8 percent that way.
+   An outline can agree while the head looks the wrong way: check the turn on
+   the nose and both eyes before changing any bone.
 9. **Ask somebody who was not told** what animal it is, before it is shown.
 
 What the wolf taught:

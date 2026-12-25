@@ -75,10 +75,11 @@ impl Beast {
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
         // `TURN=yaw,nod`: it stands, with its head turned so, to be laid over a
         // photograph (see `tools/README.md`); two more numbers lean its left and
-        // its right ear, round the way it looks.
+        // its right ear, round the way it looks, and a fifth is how much of the
+        // turn the neck takes.
         let turn: Option<Vec<f32>> = std::env::var("TURN")
             .ok()
-            .map(|t| t.split(',').map(|v| v.parse().expect("TURN is two or four angles")).collect());
+            .map(|t| t.split(',').map(|v| v.parse().expect("TURN is two to five numbers")).collect());
         let stands = still || turn.is_some() || matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse");
         let want = Intent::go(if stands { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
@@ -99,17 +100,43 @@ impl Beast {
         let farm = grazes(plan.name);
         let mut pose = walker.pose();
         if let Some(t) = turn {
-            for (first, share) in [(bone::NECK, 0.35), (bone::NAPE, 0.30), (bone::HEAD, 0.35)] {
-                let by = Quat::from_rotation_y(t[0] * share) * Quat::from_rotation_x(t[1] * share);
+            let neck = t.get(4).copied().unwrap_or(0.65);
+            // Cattle nod in the plane they look along, however far they turn.
+            let cattle = farm && !matches!(plan.name, "pig" | "boar");
+            let turned = |share: f32| Quat::from_rotation_y(t[0] * share) * Quat::from_rotation_x(t[1] * share);
+            let mut sum = 0.0;
+            for (first, share) in [(bone::NECK, 0.54 * neck), (bone::NAPE, 0.46 * neck), (bone::HEAD, 1.0 - neck)] {
+                let by = if cattle {
+                    turned(sum + share) * turned(sum).inverse()
+                } else {
+                    turned(share)
+                };
+                sum += share;
                 let about = pose.joints[first].1;
                 for joint in &mut pose.joints[first..=bone::EAR_R] {
                     *joint = (by * joint.0, by * (joint.1 - about) + about);
                 }
             }
             let skull = plan.bones[bone::HEAD];
-            let ahead = (pose.joints[bone::HEAD].0 * (skull.tail - skull.head)).normalize();
+            let along = (skull.tail - skull.head).normalize();
+            // Cattle look out over their nose, which hangs.
+            let looks = if cattle { Quat::from_rotation_x(0.38) * along.cross(Vec3::X) } else { along };
+            let ahead = pose.joints[bone::HEAD].0 * looks;
             for (id, lean) in [bone::EAR_L, bone::EAR_R].into_iter().zip(t.iter().skip(2)) {
                 pose.joints[id].0 = Quat::from_axis_angle(ahead, *lean) * pose.joints[id].0;
+            }
+            // An ear that listens behind is turned on its own root.
+            for (id, twist) in [bone::EAR_L, bone::EAR_R].into_iter().zip(t.iter().skip(5)) {
+                let ear = plan.bones[id];
+                let axis = pose.joints[id].0 * (ear.tail - ear.head).normalize();
+                pose.joints[id].0 = Quat::from_axis_angle(axis, *twist) * pose.joints[id].0;
+            }
+            // And one that listens in front is swung towards the face.
+            for (id, swing) in [bone::EAR_L, bone::EAR_R].into_iter().zip(t.iter().skip(7)) {
+                let ear = plan.bones[id];
+                let axis = pose.joints[id].0 * (ear.tail - ear.head).normalize();
+                let about = axis.cross(ahead).normalize_or(Vec3::Y);
+                pose.joints[id].0 = Quat::from_axis_angle(about, *swing) * pose.joints[id].0;
             }
         }
         // `FEET=7,0,-1,-6`: degrees each leg swings back from its hip, to stand
@@ -251,10 +278,10 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, male), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, male, plan.name == "boar"), rng);
             }
         }
-        if farm {
+        if farm && !savanna(plan.name) {
             let from = if near > -5.0 { 700_000 } else { 1_600_000 };
             meadow(&mut tris, body, &walker.hooves(), from, rng);
         } else if savanna(plan.name) {
@@ -380,7 +407,7 @@ fn hair(
     (root, n, lie): (Vec3, Vec3, Vec3),
     long: f32,
     (colour, mixed): (Vec3, f32),
-    (fine, plume, grey, male): (f32, bool, f32, bool),
+    (fine, plume, grey, male, bristly): (f32, bool, f32, bool, bool),
     rng: &mut Rng,
 ) {
     let q = root;
@@ -406,6 +433,8 @@ fn hair(
     let to = lock.1 - q;
     let to = to - n * to.dot(n);
     let swirl = flow(q * 7.0) * 0.22 + flow(lock.1 * 61.0) * 0.34 * thick;
+    // The bristles of a boar are straight, thick and each its own shade.
+    let swirl = if bristly { swirl * 0.45 } else { swirl };
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     // The hair of a squirrel's tail stands off to all sides.
@@ -414,7 +443,7 @@ fn hair(
     let droop = Vec3::NEG_Y * 0.20 * thick - n * 0.16;
     let at =
         |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (0.3 + 0.7 * thick);
-    let half = if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else { fine } * (0.8 + 0.4 * rng.next());
+    let half = if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else if bristly { 1.6 * fine } else { fine } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);
@@ -444,6 +473,11 @@ fn hair(
         (c, shade * (1.0 + 0.90 * thick * (lock.2 - 0.62)))
     } else {
         (colour, shade)
+    };
+    let shade = if bristly {
+        shade * if rng.next() < 0.45 { 0.30 } else { 1.0 + 0.9 * rng.next() }
+    } else {
+        shade
     };
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
@@ -616,7 +650,7 @@ fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &m
 
 /// Who lives in the dry grass, not in the snow.
 pub fn savanna(name: &str) -> bool {
-    matches!(name, "lion" | "lioness" | "leopard" | "zebra")
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo")
 }
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,
