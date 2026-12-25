@@ -373,21 +373,32 @@ impl Walker {
     /// False when it is too far for this animal, too far aside, or when it lies or
     /// leaps already.
     pub fn leap(&mut self, to: Vec3) -> bool {
+        let Some((gathers, _)) = self.leaps_to(to) else { return false };
+        self.leap = Some(Leap { to, time: 0.0, gathers, speed: self.speed, flight: None, last: None, free: [(Vec3::ZERO, Vec3::ZERO); 4], plants: [None; 4], gone: [false; 4] });
+        true
+    }
+
+    /// Seconds until its forefeet would come down at `to` if it leapt now; none if
+    /// it cannot. For one that leaps at somebody who runs.
+    pub fn lands_in(&self, to: Vec3) -> Option<f32> {
+        self.leaps_to(to).map(|l| l.1)
+    }
+
+    /// How long it would gather itself for a leap to there, and how long all of it
+    /// takes up to the landing.
+    fn leaps_to(&self, to: Vec3) -> Option<(f32, f32)> {
         let h = self.plan.hip;
         let off = Quat::from_rotation_y(-self.yaw) * (to - self.at);
         let far = off.with_y(0.0).length() - self.ahead();
         if self.leap.is_some() || self.rests || self.down() > 0.0 || off.x.atan2(off.z).abs() > 0.8 || far < 0.3 * h {
-            return false;
+            return None;
         }
         let springs = pounce::Springs::of(h);
         // What it has not gathered yet it does on the way.
         let gathers = (0.10 + 0.22 * (1.0 - self.creep)) * (h / 0.75).sqrt() / (1.0 + self.speed / springs.push);
         let flies = far - self.speed * gathers - self.speed * self.pushes(springs);
-        if flies < 0.2 * h || !springs.can(springs.flight(flies, off.y, self.speed), self.speed) {
-            return false;
-        }
-        self.leap = Some(Leap { to, time: 0.0, gathers, speed: self.speed, flight: None, last: None, free: [(Vec3::ZERO, Vec3::ZERO); 4], plants: [None; 4], gone: [false; 4] });
-        true
+        let flight = springs.flight(flies, off.y, self.speed);
+        (flies >= 0.2 * h && springs.can(flight, self.speed)).then(|| (gathers, gathers + self.pushes(springs) + flight.time))
     }
 
     /// How far before it, from its nose-end feet, it can leap at its present speed (m).
