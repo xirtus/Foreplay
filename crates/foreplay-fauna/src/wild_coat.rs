@@ -575,12 +575,18 @@ impl Skin {
                     let mane = smooth(0.18, 0.36, z) * (1.0 - crown) * (1.0 - jaw);
                     hair -= 0.024 * jaw;
                     hair += 0.020 * mane;
+                    // Its colour breaks into layers, one hanging over the next,
+                    // also where it is short.
+                    let mane = smooth(0.18, 0.36, z) * (1.0 - crown);
                     let tuft = noise(p.q * vec3(34.0, 16.0, 34.0), self.seed + 13);
-                    blend(&mut c, cream, mane * smooth(0.0, -0.5, tuft) * 0.40);
+                    let torn = noise(p.q * vec3(26.0, 9.0, 26.0), self.seed + 17);
+                    let layer = (p.q.y * 105.0 + 2.6 * torn).sin() * 0.5 + 0.35 * tuft;
+                    blend(&mut c, grey_brown(cream, black), mane * 0.45);
+                    blend(&mut c, cream, mane * smooth(-0.1, -0.6, layer) * 0.40);
                     blend(
                         &mut c,
-                        tan.lerp(black, 0.55),
-                        mane * smooth(-0.1, 0.5, tuft) * 0.70,
+                        tan.lerp(black, 0.80),
+                        mane * smooth(-0.10, 0.35, layer) * 0.92,
                     );
                 }
             }
@@ -612,7 +618,9 @@ impl Skin {
             // The ruff hangs from the back of the cheeks and hides the neck.
             hair += 0.022 * smooth(-168.0, -205.0, m.z) * smooth(50.0, 10.0, m.y);
             let eye = vec3(p.q.x.abs(), p.q.y, p.q.z).distance(EYE);
-            hair *= 0.18 + 0.82 * smooth(0.018, 0.038, eye);
+            // The male's runs over the lid as well.
+            let least = if male { 0.55 } else { 0.18 };
+            hair *= least + (1.0 - least) * smooth(0.018, 0.038, eye);
             // It is short along the lips, so that they show.
             let (edge, wide) = Self::wolf_lip(vec3(m.x.abs(), m.y, m.z));
             // Only below: from above it hangs over them and half hides them.

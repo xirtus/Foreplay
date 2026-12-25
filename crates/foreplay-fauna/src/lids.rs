@@ -522,7 +522,21 @@ impl Plan {
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
             let out = vec2(q.x / 1.85, (q.y + 0.10) / 1.50).length();
             let k = smooth(1.35, 1.05, out) * smooth(-0.10, 0.25, q.y);
-            1.0 - if male { 0.25 * k } else { 0.0 }
+            1.0 - if male { 0.10 * k } else { 0.0 }
+        };
+        // It lies along the lids, from the nose backwards.
+        let comb = |p: Vec3, grain: Vec3, normal: Vec3| {
+            if !male {
+                return grain;
+            }
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            let away = q.length().max(1e-3);
+            let side = if q.y < 0.0 { -1.0 } else { 1.0 };
+            let round = (up * q.x - nose * q.y) / away * side;
+            let on = smooth(3.4, 1.7, away) * smooth(-0.1, 0.5, q.y - 0.5 * (q.x - 0.7).max(0.0));
+            let turn = smooth(-1.2, 0.6, q.x);
+            let way = (-nose * (1.0 - 0.6 * turn) + round * turn + up * 0.15 * side).normalize();
+            lie(grain.lerp(way, 0.85 * on), normal)
         };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
@@ -531,6 +545,7 @@ impl Plan {
             let away = (d - gaze * high).length();
             if high.abs() < 4.0 * r && away < 3.0 * r {
                 let dark = points(v.pos);
+                v.grain = comb(v.pos, v.grain, v.normal);
                 v.colour = brow(v.pos, v.colour).lerp(vec3(0.009, 0.007, 0.0065), dark);
                 v.hair *= (1.0 - 0.6 * dark) * short(v.pos);
             }
@@ -580,7 +595,7 @@ impl Plan {
             // It looks up from under its brow: the pupil lies close below the
             // upper lid.
             gaze: if male {
-                (gaze + up * 0.13).normalize()
+                (gaze + up * 0.16).normalize()
             } else {
                 gaze
             },
@@ -639,9 +654,12 @@ impl Plan {
             let wolf = self.sight == AnimalEye::Wolf;
             let [end, full] = slit.bare(a);
             let dark = smooth(end, full, s).max(points(pos));
+            skin.grain = comb(pos, skin.grain, normal);
             skin.colour = brow(pos, skin.colour).lerp(vec3(0.009, 0.007, 0.0065), dark);
             // Hair begins behind the rim and ends under the coat.
-            skin.hair *= if wolf {
+            skin.hair *= if male {
+                smooth(0.02, 0.12, s)
+            } else if wolf {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
@@ -718,7 +736,7 @@ impl Plan {
             // black all round, and a long black corner towards the nose.
             // His lids cut off more of the iris, and lie closer to the level.
             (_, "male grey wolf") => Slit {
-                up: 0.55,
+                up: 0.505,
                 low: 0.68,
                 ends: [1.26, 1.13],
                 level: 0.62,
