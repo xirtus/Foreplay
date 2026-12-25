@@ -39,6 +39,8 @@ pub struct Make {
     /// Metres and kilograms.
     pub radius: f32,
     pub mass: f32,
+    /// Its cross section, square metres.
+    pub area: f32,
     /// How much of its speed it keeps when it bounces off the floor.
     pub bounce: f32,
     /// How much the air holds it back: 0.5 for a rough ball.
@@ -52,19 +54,22 @@ pub struct Make {
 }
 
 impl Make {
-    pub const BASKETBALL: Self = Self { radius: RADIUS, mass: 0.62, bounce: BOUNCE, drag: 0.5, roll: 0.0, creep: 0.25, slides: false };
+    pub const BASKETBALL: Self = Self { radius: RADIUS, mass: 0.62, area: 0.0449, bounce: BOUNCE, drag: 0.5, roll: 0.0, creep: 0.25, slides: false };
     /// Size 5, on short grass.
-    pub const SOCCER: Self = Self { radius: 0.110, mass: 0.43, bounce: 0.64, drag: 0.22, roll: 0.65, creep: 0.07, slides: false };
+    pub const SOCCER: Self = Self { radius: 0.110, mass: 0.43, area: 0.0380, bounce: 0.64, drag: 0.22, roll: 0.65, creep: 0.07, slides: false };
     /// Two inches of suede and sand: it hardly bounces and does not roll off.
-    pub const FOOTBAG: Self = Self { radius: 0.027, mass: 0.045, bounce: 0.10, drag: 0.5, roll: 5.0, creep: 0.25, slides: false };
+    pub const FOOTBAG: Self = Self { radius: 0.027, mass: 0.045, area: 0.00229, bounce: 0.10, drag: 0.5, roll: 5.0, creep: 0.25, slides: false };
     /// Vulcanised rubber on ice. Its middle is [`Make::PUCK_HIGH`] up when it
     /// lies flat, which is less than its radius: see [`Ball::step_among`].
-    pub const PUCK: Self = Self { radius: 0.038, mass: 0.165, bounce: 0.30, drag: 0.6, roll: 0.75, creep: 0.03, slides: true };
+    pub const PUCK: Self = Self { radius: 0.038, mass: 0.165, area: 0.00454, bounce: 0.30, drag: 0.6, roll: 0.75, creep: 0.03, slides: true };
     pub const PUCK_HIGH: f32 = 0.0127;
 
-    /// Half the air's density times the cross section, over the mass.
-    fn air(&self) -> f32 {
-        0.5 * 1.2 * std::f32::consts::PI * self.radius * self.radius / self.mass
+    /// How the air holds it back, per speed squared, and lifts it, per spin
+    /// and speed: half the air's density times the cross section, over the
+    /// mass.
+    fn air(&self) -> (f32, f32) {
+        let half = 0.5 * 1.2 * self.area;
+        (half * self.drag / self.mass, half * self.radius / self.mass)
     }
 }
 
@@ -317,7 +322,8 @@ impl Ball {
         let lies = if self.make.slides { Make::PUCK_HIGH } else { r };
         let v = self.velocity;
         let was = self.at;
-        let pull = Vec3::NEG_Y * GRAVITY - v * (v.length() * self.make.air() * self.make.drag) + self.spin.cross(v) * (self.make.air() * r);
+        let (drag, lift) = self.make.air();
+        let pull = Vec3::NEG_Y * GRAVITY - v * (v.length() * drag) + self.spin.cross(v) * lift;
         self.velocity += pull * dt;
         self.at += 0.5 * (v + self.velocity) * dt;
         self.spin *= 1.0 - 0.05 * dt;

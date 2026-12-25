@@ -73,6 +73,8 @@ impl Stick {
     /// Half the blade, for somebody of any size.
     pub const HALF: f32 = 0.15;
     pub const THICK: f32 = 0.0135;
+    /// The shaft, as a hand closes round it.
+    pub const SHAFT: f32 = 0.0145;
 
     #[must_use]
     pub fn heel(&self) -> Vec3 {
@@ -599,8 +601,19 @@ impl Skater {
         let near = near.lerp(Vec3::new(0.06 * s, 1.06 + BLADE / size, 0.46) * size, wound);
         self.hands += (near - self.hands) * (1.0 - (-16.0 * dt).exp());
         let heel = blade - toe * Stick::HALF;
-        let up = (at + turn * self.hands - heel).normalize_or(Vec3::Y);
-        // Not steeper than the blade allows.
+        // It is as far from the blade as the shaft is long, so it comes up when
+        // the blade is near; never into the chest.
+        let mut from = turn.inverse() * (heel - at);
+        // Up in the air it is the blade that goes further out.
+        from = from.lerp(self.hands + (from - self.hands).normalize_or(Vec3::NEG_Y) * (LONG * size), wound);
+        let heel = at + turn * from;
+        let blade = heel + toe * Stick::HALF;
+        let mut hand = self.hands;
+        for _ in 0..4 {
+            hand = from + (hand - from).normalize_or(Vec3::Y) * (LONG * size);
+            hand.z = hand.z.max(0.27 * size);
+        }
+        let up = (turn * (hand - from)).normalize_or(Vec3::Y);
         let hand = heel + up * (LONG * size);
         // The lower hand slides up when the blade is too far away for it.
         let shoulder = g.pos[self.one.joints.arms[self.low][1]];
@@ -1103,7 +1116,7 @@ mod tests {
         }
         for w in &w {
             println!("{}", w.say());
-            assert!(w.off < 0.25 && w.slip < 0.1 && w.foot < 0.25);
+            assert!(w.off < 0.16 && w.slip < 0.1 && w.foot < 0.08 && w.pain < 2.5);
         }
         println!("{sent} sent, {turns} turns, {} goals, nearest {near:.2}", game.scored);
         assert!(sent > 12 && turns > 6 && game.scored > 1);

@@ -98,6 +98,20 @@ pub struct Edge {
     pub scrape: f32,
 }
 
+impl Edge {
+    /// Where the skate is, for somebody `size` times 1.75 m: the middle of
+    /// the blade as it lies flat, and its turn. Y is up out of the ice and Z
+    /// to the toes; the sole of the boot is [`BLADE`] above.
+    #[must_use]
+    pub fn frame(&self, size: f32) -> (Vec3, Quat) {
+        let flat = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_z(self.roll);
+        let turn = flat * Quat::from_rotation_x(self.pitch);
+        // Pitched, it stands on the front of the blade.
+        let front = Vec3::new(0.0, 0.0, 0.11 * size);
+        (self.at + flat * front - turn * front, turn)
+    }
+}
+
 /// Somebody's legs on the ice, and all that rests on them.
 #[derive(Clone)]
 pub(crate) struct Skates {
@@ -129,6 +143,8 @@ pub(crate) struct Skates {
     lean: Vec3,
     braced: f32,
     height: f32,
+    /// How fast the hips come up.
+    sink: f32,
     eyes: Vec3,
     clock: f32,
     was: Vec3,
@@ -166,6 +182,7 @@ impl Skates {
             lean: Vec3::ZERO,
             braced: 0.0,
             height: 0.86 * size,
+            sink: 0.0,
             eyes: q * Vec3::Z * 4.0 + Vec3::Y,
             clock: 0.0,
             was: Vec3::ZERO,
@@ -217,13 +234,16 @@ impl Skates {
         let (fast, want) = (self.velocity.length(), wish.length());
         if fast > 0.25 {
             self.heading = self.velocity.x.atan2(self.velocity.z);
+        } else if want > 0.15 && self.stop < 0.02 {
+            // Who stands goes off where they face, and turns there first.
+            self.heading = self.yaw;
         }
         let to = if want > 0.15 { wish.x.atan2(wish.z) } else { self.heading };
         let off = wrap_pi(to - self.heading);
         let ahead = Quat::from_rotation_y(self.heading) * Vec3::Z;
         // Who wants to stand, or to go back, stops first.
         let shuffles = want > 0.1 && want < Self::SHUFFLE && fast < Self::SHUFFLE + 0.2 && face.is_some();
-        let halt = (want < 0.15 || off.abs() > 2.0) && self.brace.0 < 0.5 && !shuffles;
+        let halt = (want < 0.15 || (off.abs() > 2.0 && fast > 0.25)) && self.brace.0 < 0.5 && !shuffles;
         let hard = halt && fast > 1.0 && (self.stop > 0.0 || fast > 2.4);
         if hard && self.stop <= 0.02 {
             self.side = if off.abs() > 0.3 { off.signum() } else if self.cross < 0.0 { -1.0 } else { 1.0 };
@@ -246,7 +266,8 @@ impl Skates {
             let most = (5.6 / fast.max(0.6)).min(self.nimble.min(3.4));
             turned = (off * 2.8).clamp(-most, most) * (1.0 - self.brace.0);
             let way = Quat::from_rotation_y(turned * dt) * if fast > 0.25 { ahead } else { Quat::from_rotation_y(self.yaw) * Vec3::Z };
-            self.velocity = way * (fast + gain * dt).max(0.0);
+            let next = way * (fast + gain * dt).max(0.0);
+            self.velocity = if fast > 0.25 { next } else { self.velocity + (next - self.velocity).clamp_length_max(5.0 * dt) };
         }
         self.turned = turned;
         self.at += self.velocity * dt;
@@ -261,6 +282,9 @@ impl Skates {
         let still = smooth((0.9 - fast) / 0.6);
         let faces = self.heading + 1.30 * self.side * smooth(self.stop);
         let faces = faces + wrap_pi(face.filter(|_| want < 0.15 || self.brace.0 > 0.5 || shuffles).unwrap_or(to) - faces) * if shuffles { 1.0 } else { still.max(self.braced * 0.7) };
+        // Hips only turn so far from blades that glide on.
+        let most = if shuffles { 4.0 } else { 0.65 + 0.8 * smooth(self.stop) + 3.0 * still };
+        let faces = self.heading + wrap_pi(faces - self.heading).clamp(-most, most);
         let rate = (wrap_pi(faces - self.yaw) * 9.0).clamp(-self.nimble, self.nimble);
         self.spun = rate;
         self.yaw = wrap_pi(self.yaw + rate * dt);
@@ -348,12 +372,8 @@ impl Skates {
 
     /// The foot in the boot of a skate.
     pub(crate) fn sole(&self, k: usize) -> Sole {
-        let e = &self.edges[k];
-        let flat = Quat::from_rotation_y(e.yaw) * Quat::from_rotation_z(e.roll);
-        let turn = flat * Quat::from_rotation_x(e.pitch);
-        // Pitched, it stands on the front of the blade.
-        let front = Vec3::new(0.0, 0.0, 0.11 * self.size);
-        let ankle = e.at + flat * front + turn * (Vec3::new(0.0, ANKLE * self.size + BLADE, -0.035 * self.size) - front);
+        let (at, turn) = self.edges[k].frame(self.size);
+        let ankle = at + turn * Vec3::new(0.0, ANKLE * self.size + BLADE, -0.035 * self.size);
         Sole { ankle, turn, toe: 0.0 }
     }
 
@@ -388,7 +408,9 @@ impl Skates {
         }
         let goal = (top - self.at.y).max(0.55 * size);
         let quick = if goal < self.height { 26.0 } else { 7.0 };
-        self.height += (goal - self.height) * (1.0 - (-quick * dt).exp());
+        let sink = (goal - self.height) * (1.0 - (-quick * dt).exp()) / dt.max(1e-4);
+        self.sink += (sink - self.sink).clamp(-70.0 * dt, 40.0 * dt);
+        self.height += self.sink * dt;
         hips.y = self.at.y + self.height;
         let breath = (self.clock * TAU / 3.4).sin();
         let bend = self.bend + Vec3::new(bow, 0.35 * sway + tilt.x * 0.25, 0.12 * e * w.cos() + 0.45 * stop * self.side);
