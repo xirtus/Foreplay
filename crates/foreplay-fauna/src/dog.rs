@@ -22,10 +22,13 @@ pub const LABRADOR: Breed = Breed {
     dials: &[
         ("size.height", 0.47),
         ("body.wide", 0.35),
-        ("body.tuck", -0.5),
+        ("body.tuck", 0.0),
         ("leg.thick", 0.2),
+        // High and round over the eyes, on a side photograph.
+        ("head.dome", 1.0),
         ("ear.hang", 0.8),
-        ("tail.thick", 0.5),
+        ("ear.long", -0.15),
+        ("tail.thick", 0.3),
         ("coat.long", -0.55),
     ],
     picks: &[("coat.colour", "yellow")],
@@ -388,6 +391,53 @@ impl Plan {
     }
 }
 
+/// The trunk of a dog of middling build and that of a sighthound: height, place
+/// along the body, radius, and width over depth. Read off side photographs of
+/// standing dogs, less the hair, and as even as they are.
+#[rustfmt::skip]
+const TRUNK: [(usize, [[f32; 4]; 2]); 14] = [
+    (CHEST, [[0.547, 0.320, 0.117, 0.800], [0.575, 0.286, 0.073, 0.660]]),
+    (CHEST, [[0.577, 0.271, 0.165, 0.700], [0.554, 0.239, 0.126, 0.580]]),
+    (CHEST, [[0.586, 0.222, 0.182, 0.660], [0.566, 0.197, 0.174, 0.520]]),
+    (CHEST, [[0.588, 0.178, 0.181, 0.650], [0.575, 0.179, 0.190, 0.500]]),
+    (CHEST, [[0.592, 0.129, 0.174, 0.660], [0.575, 0.130, 0.190, 0.500]]),
+    (CHEST, [[0.603, 0.069, 0.165, 0.680], [0.581, 0.084, 0.184, 0.510]]),
+    (LOIN, [[0.614, 0.009, 0.160, 0.700], [0.596, 0.037, 0.170, 0.530]]),
+    (LOIN, [[0.627, -0.051, 0.152, 0.720], [0.622, -0.021, 0.148, 0.570]]),
+    (LOIN, [[0.639, -0.111, 0.146, 0.750], [0.641, -0.079, 0.132, 0.630]]),
+    (PELVIS, [[0.651, -0.171, 0.136, 0.790], [0.658, -0.137, 0.112, 0.720]]),
+    (PELVIS, [[0.660, -0.231, 0.125, 0.820], [0.665, -0.207, 0.095, 0.820]]),
+    (PELVIS, [[0.665, -0.285, 0.104, 0.840], [0.655, -0.276, 0.085, 0.880]]),
+    (PELVIS, [[0.665, -0.334, 0.078, 0.860], [0.636, -0.341, 0.066, 0.920]]),
+    (PELVIS, [[0.660, -0.373, 0.051, 0.880], [0.616, -0.378, 0.041, 0.900]]),
+];
+
+/// The body of a dog of middling build, before its dials.
+#[rustfmt::skip]
+const FLESH: &[Row] = &[
+    // The neck grows out of the breast.
+    (Mid(CHEST), [0.0, 0.630, 0.190], [0.0, 0.685, 0.300], 0.134, 0.126, 0.72, 0.055),
+    (Mid(NECK), [0.0, 0.688, 0.322], [0.0, 0.762, 0.430], 0.134, 0.112, 0.88, 0.045),
+    (Mid(NAPE), [0.0, 0.762, 0.430], [0.0, 0.826, 0.540], 0.112, 0.078, 0.95, 0.020),
+    // Shoulder, upper arm and forearm.
+    (Fore(0), [0.052, 0.665, 0.165], [0.074, 0.570, 0.245], 0.076, 0.066, 0.60, 0.090),
+    (Fore(1), [0.074, 0.570, 0.250], [0.084, 0.450, 0.200], 0.066, 0.058, 0.70, 0.080),
+    (Fore(1), [0.066, 0.600, 0.150], [0.082, 0.470, 0.190], 0.070, 0.056, 0.62, 0.080),
+    (Fore(2), [0.084, 0.450, 0.195], [0.080, 0.310, 0.215], 0.054, 0.040, 0.84, 0.020),
+    (Fore(2), [0.080, 0.310, 0.215], [0.077, 0.175, 0.232], 0.040, 0.032, 0.92, 0.004),
+    (Fore(3), [0.077, 0.175, 0.232], [0.076, 0.050, 0.255], 0.031, 0.029, 1.00, 0.006),
+    // The thigh tapers evenly into the shin.
+    (Hind(1), [0.046, 0.620, -0.335], [0.066, 0.480, -0.305], 0.108, 0.082, 0.50, 0.080),
+    (Hind(1), [0.056, 0.560, -0.365], [0.074, 0.430, -0.345], 0.074, 0.044, 0.54, 0.070),
+    (Hind(2), [0.070, 0.480, -0.305], [0.080, 0.350, -0.375], 0.078, 0.052, 0.66, 0.050),
+    (Hind(2), [0.080, 0.350, -0.375], [0.080, 0.215, -0.462], 0.051, 0.031, 0.82, 0.020),
+    (Hind(2), [0.083, 0.350, -0.430], [0.080, 0.225, -0.488], 0.016, 0.016, 0.80, 0.030),
+    (Hind(3), [0.080, 0.222, -0.478], [0.078, 0.120, -0.452], 0.026, 0.025, 0.90, 0.020),
+    (Hind(3), [0.080, 0.215, -0.464], [0.078, 0.050, -0.425], 0.029, 0.027, 1.00, 0.006),
+    // The fold of the flank, from the belly to the knee.
+    (Hind(1), [0.036, 0.575, -0.170], [0.056, 0.480, -0.262], 0.034, 0.036, 0.70, 0.100),
+];
+
 /// The height of a wolf's withers on its sheet.
 const WITHERS: f32 = 0.775;
 /// Under this height it is all leg.
@@ -430,6 +480,8 @@ fn sheet(d: &Dials) -> Sheet {
     s.fore = s.fore.map(|p| limb(p, front));
     s.hind = s.hind.map(|p| limb(p, back));
     // Without its ruff the neck stands up more steeply than a wolf's.
+    // A sighthound's grows out higher, close over its shoulders.
+    let sight = tuck.max(0.0);
     let nape = put(s.spine[2]);
     let on_neck = |p: [f32; 3]| {
         let q = put(p);
@@ -437,8 +489,8 @@ fn sheet(d: &Dials) -> Sheet {
         let (s, c) = 0.30f32.sin_cos();
         [
             q[0],
-            nape[1] + (c * y + s * z) * reach,
-            nape[2] + (c * z - s * y) * reach,
+            nape[1] + (c * y + s * z) * reach + 0.030 * sight,
+            nape[2] + (c * z - s * y) * reach - 0.030 * sight,
         ]
     };
     let poll = on_neck(s.spine[4]);
@@ -464,12 +516,12 @@ fn sheet(d: &Dials) -> Sheet {
         let waist = smooth(from, -0.18, p[2]) * smooth(-0.46, -0.32, p[2]);
         let up = 0.105 * tuck.max(0.0) * waist * smooth(0.68, 0.64, p[1]);
         // And the ribs reach down to the elbows.
-        let keel = 0.20 * (deep - 1.0).max(0.0);
+        let keel = 0.05 * (deep - 1.0).max(0.0);
         let down = keel * smooth(-0.12, 0.05, p[2]) * smooth(0.40, 0.25, p[2]);
         [p[0], p[1] + up - down * smooth(0.68, 0.64, p[1]), p[2]]
     };
     let mut rows: Vec<Row> = Vec::new();
-    for &(on, a, b, ra, rb, w, soft) in s.flesh {
+    for &(on, a, b, ra, rb, w, soft) in FLESH {
         rows.push(match on {
             Fore(_) => (
                 on,
@@ -510,57 +562,34 @@ fn sheet(d: &Dials) -> Sheet {
                 w * 1.0,
                 0.03,
             ),
-            // The ruff stays with the wolf.
-            Mid(CHEST) if b[1] > 0.68 && b[2] > 0.3 => {
-                let b = [b[0], b[1], b[2] - 0.035];
-                (on, put(a), put(b), ra * 0.86, rb * base, w * wide, soft)
-            }
-            // The skin between the thighs and the belly goes up with the waist.
-            Mid(PELVIS) if b[1] < 0.52 => {
-                let up = |p: [f32; 3]| [p[0], p[1] + 0.130 * tuck.max(0.0), p[2]];
-                let thin = 1.0 - 0.35 * tuck.max(0.0);
-                (
-                    on,
-                    put(up(a)),
-                    put(up(b)),
-                    ra * thin,
-                    rb * thin,
-                    w * wide,
-                    soft,
-                )
-            }
+            // The breast.
             Mid(_) => {
-                // The waist goes up, the breast down.
-                let waist =
-                    |z: f32| 1.0 - (0.16 + 0.34 * tuck.max(0.0)) * tuck * smooth(from, -0.20, z);
-                let k = |z: f32| waist(z) * (1.0 + (deep - 1.0) * smooth(-0.25, 0.05, z));
-                (
-                    on,
-                    put(tucked(a)),
-                    put(tucked(b)),
-                    ra * k(a[2]),
-                    rb * k(b[2]),
-                    w * wide / k(b[2]).sqrt(),
-                    soft.max(0.035),
-                )
+                let back = |p: [f32; 3]| put([p[0], p[1] + 0.025 * sight, p[2] - 0.010 * sight]);
+                let k = 1.0 - 0.42 * sight;
+                (on, back(a), back(b), ra * k, rb * k, w * wide, soft)
             }
             Side(_) => (on, put(a), put(b), ra, rb, w, soft),
         });
     }
 
-    // Short hair shows the back as it is: level from the withers to the rump.
-    rows.push((
-        Mid(LOIN),
-        put([0.0, 0.700, 0.060]),
-        put([0.0, 0.704, -0.260]),
-        0.070,
-        0.066,
-        1.15 * wide,
-        0.05,
-    ));
+    // The trunk; the belly of a stout dog hangs, the ribs of a deep one reach
+    // down to the elbows.
+    let station = |i: usize| {
+        let (on, [a, b]) = TRUNK[i];
+        let [y, z, r, w] = [0, 1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * sight);
+        let more = (deep - 1.0) * (1.0 - sight) * smooth(-0.25, 0.05, z);
+        let waist = -0.16 * tuck.min(0.0) * smooth(from, -0.20, z);
+        let k = (1.0 + more) * (1.0 + waist);
+        let y = y - r * more;
+        (on, put([0.0, y, z]), r * k, w * wide / (1.0 + waist).sqrt())
+    };
+    for i in 1..TRUNK.len() {
+        let ((on, a, ra, wa), (_, b, rb, wb)) = (station(i - 1), station(i));
+        rows.push((Mid(on), a, b, ra, rb, 0.5 * (wa + wb), 0.02));
+    }
 
     // The tail: straight, or up and over the back.
-    let root = put([0.0, 0.728, -0.428]);
+    let root = put([0.0, 0.708, -0.385]);
     let far = 0.62 * span(g("tail.long"), 0.25, 1.0, 1.35);
     let fat = 0.032 * span(g("tail.thick"), 0.55, 1.0, 1.75);
     let curl = g("tail.curl").max(0.0);
@@ -587,7 +616,7 @@ fn sheet(d: &Dials) -> Sheet {
             round(i),
             round(i + 1),
             1.0,
-            if i == 0 { 0.05 } else { 0.004 },
+            if i == 0 { 0.05 } else { 0.001 },
         ));
     }
     s.tail = [
@@ -637,6 +666,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     let c = span(g("head.wide"), 0.74, 1.0, 1.30);
     let stop = g("head.stop");
     let hang = 1.0 + g("lip.hang");
+    let dome = g("head.dome");
     let crown = 6.0 * stop;
     let brow = 5.0 * (stop + 0.5).min(0.0);
     let lean = 0.10f32;
@@ -663,13 +693,13 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     #[rustfmt::skip]
     let bone: Vec<Row> = vec![
         // The brain case under its muscles, and the bump behind.
-        (Mid(HEAD), [0.0, b(84.0), 56.0], [0.0, b(28.0), 57.0 + crown], 28.0, 27.0, 2.55 * c, 28.0),
+        (Mid(HEAD), [0.0, b(84.0), 56.0 + 5.0 * dome], [0.0, b(28.0), 57.0 + crown + 10.0 * dome], 28.0, 27.0, 2.55 * c, 28.0),
         (Mid(HEAD), [0.0, b(98.0), 68.0], [0.0, b(60.0), 68.0], 17.0, 18.0, 2.2, 24.0),
         // The forehead with its furrow, over the stop, and the brows.
-        (Mid(HEAD), [0.0, b(44.0), 68.0 + crown], [0.0, b(8.0), 67.0 + crown], 24.0, 20.0, 2.2 * c, 16.0),
-        (Side(HEAD), [25.0 * c, b(1.0), 78.0 + brow], [47.0 * c, b(22.0), 68.5 + 0.5 * brow], 10.0, 13.0, 1.0, 20.0),
+        (Mid(HEAD), [0.0, b(44.0), 68.0 + crown + 14.0 * dome], [0.0, b(10.0 + 8.0 * dome), 67.0 + crown + 13.0 * dome], 24.0, 20.0, 2.2 * c, 16.0),
+        (Side(HEAD), [25.0 * c, b(1.0 + 7.0 * dome), 78.0 + brow - 2.0 * dome], [47.0 * c, b(22.0), 68.5 + 0.5 * brow + 5.0 * dome], 10.0, 13.0, 1.0, 20.0),
         // The bridge, flat on top.
-        (Mid(HEAD), [0.0, b(-10.0), 37.0], [0.0, -20.0, 27.5], 16.0, 15.0 * f, 1.62 * w, 14.0),
+        (Mid(HEAD), [0.0, b(-10.0 - 2.0 * dome), 37.0 + 10.0 * dome], [0.0, -20.0, 27.5], 16.0, 15.0 * f, 1.62 * w, 14.0),
         // The upper jaw, square in front.
         (Mid(HEAD), [0.0, b(-10.0), 20.0], [0.0, -24.0, 13.0], 31.0 * h, 24.5 * h * f, 1.30 * w, 14.0),
         // Full lips, and the flews that hang from them.
@@ -679,12 +709,12 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         // The lower jaw.
         (Mid(HEAD), [0.0, -34.0, -16.5], [0.0, z(0.85), -25.0], 9.0, 17.0, 0.95 * w, 5.0),
         (Mid(HEAD), [0.0, -32.0, -14.5], [0.0, z(0.55), -18.0], 8.5, 11.0, 2.0 * w, 8.0),
-        (Side(HEAD), [17.0 * w, z(0.75), -22.0], [37.0 * c, b(38.0), -9.0], 14.0, 22.0, 1.0, 22.0),
+        (Side(HEAD), [17.0 * w, z(0.75), -22.0], [37.0 * c, b(38.0), -9.0 + 5.0 * dome], 14.0, 22.0, 1.0, 22.0),
         // Cheekbones, and the muscle that shuts the jaw.
         (Side(HEAD), [42.0 * c, b(-2.0), 28.0], [52.0 * c, b(40.0), 38.0], 12.0, 18.0, 1.0, 26.0),
-        (Side(HEAD), [41.0 * c, b(62.0), 22.0], [38.0 * c, b(24.0), 2.0], 29.0, 26.0, 0.95, 24.0),
+        (Side(HEAD), [41.0 * c, b(62.0), 22.0], [38.0 * c, b(24.0), 2.0 + 7.0 * dome], 29.0, 26.0 - 2.0 * dome, 0.95, 24.0),
         // Skin under the jaw.
-        (Mid(HEAD), [0.0, b(0.0), -17.0], [0.0, b(64.0), -26.0], 19.0, 31.0, 1.20, 26.0),
+        (Mid(HEAD), [0.0, b(0.0), -17.0 + 7.0 * dome], [0.0, b(64.0), -26.0 + 6.0 * dome], 19.0, 31.0, 1.20, 26.0),
         // The nose.
         (Mid(HEAD), [0.0, -16.0, 31.0 + 2.5 * short], [0.0, -3.5, 29.5 + 1.5 * short], 10.5 + 2.5 * short, 9.5 + 2.5 * short, 2.20 * pad, 9.0),
         (Mid(HEAD), [0.0, -12.0, 19.0], [0.0, -5.0, 18.5], 9.5, 8.2, 1.95 * pad, 6.0),
@@ -818,7 +848,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         .normalize();
     // One that only tips over falls outward and back, not onto the cheek.
     let down = vec3(0.80, -0.42, -0.42)
-        .lerp(vec3(0.27, -0.95, 0.14), smooth(0.5, 0.95, falls))
+        .lerp(vec3(0.27, -0.95, 0.14 - 0.20 * g("head.dome")), smooth(0.5, 0.95, falls))
         .normalize();
     let fold = Fold {
         up,
