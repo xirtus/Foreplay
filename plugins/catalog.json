@@ -3267,6 +3267,41 @@
     "notes": "A model of your own that is not a BuildingModel: fill a foreplay_rumple::Mesh, make one Rumple for the whole object and bend every part with it, so parts that touch stay together."
   },
   {
+    "id": "rushes",
+    "name": "Rushes (motion from video)",
+    "category": "character",
+    "summary": "Turns a video of an animal into its measured motion. Click a few points in a few pictures; it follows them through the film (our own Rust version of the BootsTAPIR point tracker), works out a bird's wing joints in 3D from both wings at once or a swimmer's wave along its body, finds the beat and how much it varies, and gives every number its error. A report shows the film with the lines on it, what was measured, what was taken for granted and what is not known. Writes a Film for Instinct's animal::air.",
+    "status": "experimental",
+    "crate": "foreplay-rushes",
+    "paths": [
+      "crates/foreplay-rushes"
+    ],
+    "entry": [
+      "Work::go",
+      "marks::Marks",
+      "bird::solve",
+      "swimmer::solve",
+      "measure::Measured",
+      "report::write"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "learned-motion"
+    ],
+    "tags": [
+      "character",
+      "animation",
+      "tool"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/RUSHES.md"
+    ],
+    "repo": "",
+    "notes": "Window: cargo run --release -p foreplay-rushes --features app -- FILM. Needs ffmpeg; fetches the tracker's weights (210 MB, Apache 2.0) on first use. Keep clips that are not ours out of the repository."
+  },
+  {
     "id": "seaflora",
     "name": "Flora under water",
     "category": "vegetation",

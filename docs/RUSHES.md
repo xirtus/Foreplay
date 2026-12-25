@@ -62,5 +62,6 @@ stock (the thin part), tail. Film a dolphin or whale from the side, a fish or sh
 * **Not to be had this way:** the elbow (feathers cover it), the twist of the hand, metres, and beats a second when the
   film was slowed down.
 
-Tests: a made-up bird seen at a slant, with noise, a wing shoulder that never shows and a tip that gets lost, comes back within 2° (root
-mean square) in every joint, and nine of ten values lie within twice their stated error. A made-up swimmer gives back its wave.
+Tests: a made-up bird seen at a slant, with noise, a shoulder that never shows and a wingtip that gets lost, comes back within 2° (root
+mean square) in every joint, and nine of ten values lie within twice their stated error. A made-up swimmer gives back its
+wave.
