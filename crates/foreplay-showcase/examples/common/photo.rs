@@ -409,21 +409,28 @@ impl Scene {
         rays: u32,
         exposure: f32,
     ) -> Vec<u8> {
+        self.photograph_part(cam, w, h, rays, exposure, [0, w, 0, h])
+    }
+
+    /// The same, of which only the dots from column `part[0]` to `part[1]` and
+    /// from row `part[2]` to `part[3]` are taken; the others stay black.
+    #[allow(dead_code)] // for clips only
+    pub fn photograph_part(&self, cam: &Camera, w: usize, h: usize, rays: u32, exposure: f32, part: [usize; 4]) -> Vec<u8> {
         let ahead = (cam.target - cam.eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
         let up = right.cross(ahead);
         let sharp_at = cam.eye.distance(cam.target);
         let k = (cam.fov * 0.5).tan();
-        let next = AtomicUsize::new(0);
+        let next = AtomicUsize::new(part[2]);
         let rows: Vec<(usize, Vec<Vec3>)> = std::thread::scope(|s| {
             let work = || {
                 let mut mine = Vec::new();
                 loop {
                     let y = next.fetch_add(1, Ordering::Relaxed);
-                    if y >= h {
+                    if y >= part[3] {
                         return mine;
                     }
-                    let row = (0..w)
+                    let row = (part[0]..part[1])
                         .map(|x| {
                             let mut dice = Dice((y * w + x) as u32 ^ 0x5bd1_e995);
                             for _ in 0..3 {
@@ -468,7 +475,7 @@ impl Scene {
                 // A film's shoulder.
                 let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
                 let c = c.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0 + 0.5;
-                out[(y * w + x) * 3..][..3].copy_from_slice(&c.to_array().map(|v| v as u8));
+                out[(y * w + x + part[0]) * 3..][..3].copy_from_slice(&c.to_array().map(|v| v as u8));
             }
         }
         out

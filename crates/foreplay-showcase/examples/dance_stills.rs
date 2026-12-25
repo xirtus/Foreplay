@@ -4,8 +4,11 @@
 //!   cargo run --release -p foreplay-showcase --example dance_stills -- OUT waltz Cyrus Signe TIME[,TIME..] [WIDTH HEIGHT RAYS] [DEGREES[,DEGREES..]] [HEIGHT_LOOKED_AT] [FIELD] [EDGE]
 //!
 //! Times are seconds into the music. `FROM..TO@FPS` instead of times makes the
-//! frames of a clip, with a camera that stands still in the room and follows
-//! them; `OUT` gets the number and `.ppm`.
+//! frames of a clip, taken from one spot in the room by a camera that turns
+//! after them; `OUT` gets the number and `.ppm`. The empty room is then
+//! photographed once, very wide, as `OUTroom.ppm`, and used again when it is
+//! there already, so that its grain can be cleaned in between; each frame only
+//! takes the couple and the floor around them.
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::dance::{Dance, Floor, Style};
 use foreplay_motion::duo::Together;
@@ -208,6 +211,69 @@ impl Home {
     }
 }
 
+/// The empty room from one spot, much wider than a picture.
+struct Backdrop {
+    cam: Camera,
+    size: [usize; 2],
+    dots: Vec<u8>,
+}
+
+/// Right, up and ahead of a camera, and half the height it sees a metre away.
+fn sight(cam: &Camera) -> (Vec3, Vec3, Vec3, f32) {
+    let ahead = (cam.target - cam.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    (right, right.cross(ahead), ahead, (cam.fov * 0.5).tan())
+}
+
+/// Where a camera sees something `to` away from it: 0 to 1 across and down.
+fn seen(cam: &Camera, wide: f32, to: Vec3) -> [f32; 2] {
+    let (right, up, ahead, k) = sight(cam);
+    let far = to.dot(ahead).max(1e-3) * k;
+    [0.5 + 0.5 * to.dot(right) / (far * wide), 0.5 - 0.5 * to.dot(up) / far]
+}
+
+impl Backdrop {
+    fn new(scene: &Scene, cam: Camera, file: &str) -> Self {
+        let size = [1500, 900];
+        let dots = std::fs::read(file).map(|b| b[b.len() - size[0] * size[1] * 3..].to_vec()).unwrap_or_else(|_| {
+            let dots = scene.photograph(&cam, size[0], size[1], 24, EXPOSURE);
+            save(file, size, &dots);
+            dots
+        });
+        Self { cam, size, dots }
+    }
+
+    /// What `cam`, on the same spot, sees of it.
+    fn through(&self, cam: &Camera, w: usize, h: usize) -> Vec<u8> {
+        let (right, up, ahead, k) = sight(cam);
+        let [sw, sh] = self.size;
+        let mut out = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let at = |i: usize, n: usize| (i as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                let to = ahead + right * (at(x, w) * k * w as f32 / h as f32) - up * (at(y, h) * k);
+                let [u, v] = seen(&self.cam, sw as f32 / sh as f32, to);
+                let (u, v) = ((u * sw as f32 - 0.5).clamp(0.0, sw as f32 - 1.01), (v * sh as f32 - 0.5).clamp(0.0, sh as f32 - 1.01));
+                let (i, j) = (u as usize, v as usize);
+                let dot = |i: usize, j: usize, c: usize| f32::from(self.dots[(j * sw + i) * 3 + c]);
+                for c in 0..3 {
+                    let row = |j: usize| dot(i, j, c) + (dot(i + 1, j, c) - dot(i, j, c)) * u.fract();
+                    out.push((row(j) + (row(j + 1) - row(j)) * v.fract() + 0.5) as u8);
+                }
+            }
+        }
+        out
+    }
+}
+
+const EXPOSURE: f32 = 1.15;
+
+fn save(file: &str, [w, h]: [usize; 2], dots: &[u8]) {
+    let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+    out.extend(dots);
+    std::fs::write(file, out).unwrap();
+}
+
 /// What they wear, inner first, and their shoes.
 type Look = (Vec<(&'static str, Option<[f32; 3]>)>, &'static str);
 
@@ -266,6 +332,24 @@ fn main() {
     let empty = room.scene;
     let ways: Vec<f32> = arg(9, "60").split(',').filter_map(|a| a.parse::<f32>().ok()).map(f32::to_radians).collect();
     let high = num(10, 0.92);
+    // From one spot for a clip, looking calmly after them.
+    let spot = v(ways[0].sin() * (HALF.x - 0.7), 1.45, ways[0].cos() * (HALF.z - 0.7));
+    let fov = num(11, 0.62);
+    let mut paths = vec![];
+    let mut backdrop = None;
+    if clip.is_some() {
+        let mut then = Together::default();
+        let mut ahead = Dance::new(style, [two[0].build.clone(), two[1].build.clone()], Floor::room(7.6, 5.6), style.beat(), 7);
+        for i in 0..times.len() + 60 {
+            ahead.at((times[0] - 1.0 + i as f32 * (times[1] - times[0])).max(0.0), &mut then);
+            paths.push(then.bodies[0].pos[0].midpoint(then.bodies[1].pos[0]).with_y(high));
+        }
+        let middle = paths.iter().sum::<Vec3>() / paths.len() as f32;
+        let mut empty = empty.clone();
+        empty.ready();
+        backdrop = Some(Backdrop::new(&empty, Camera { eye: spot, target: middle, fov: 1.25, lens: 0.0 }, &format!("{}room.ppm", arg(1, "/tmp/dance"))));
+        println!("room after {:.0} s", clock.elapsed().as_secs_f32());
+    }
     for (i, &until) in times.iter().enumerate() {
         while t < until - 1e-4 {
             t = (t + DT).min(until);
@@ -307,19 +391,40 @@ fn main() {
         room.scene.ready();
         let couple = heads[0].midpoint(heads[1]).with_y(high);
         for (n, way) in ways.iter().enumerate() {
-            let (sin, cos) = way.sin_cos();
-            let eye = if clip.is_some() {
-                v(sin * (HALF.x - 0.7), 1.45, cos * (HALF.z - 0.7))
-            } else {
-                // Beside them, never behind a wall.
-                let eye = couple + v(sin * 3.4, 0.40, cos * 3.4);
-                v(eye.x.clamp(-HALF.x + 0.4, HALF.x - 0.4), eye.y, eye.z.clamp(-HALF.z + 0.4, HALF.z - 0.4))
-            };
-            let bytes = room.scene.photograph(&Camera { eye, target: couple, fov: num(11, 0.62), lens: 0.010 }, w, h, rays, 1.15);
-            let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
-            out.extend(bytes);
             let name = if times.len() * ways.len() == 1 { arg(1, "/tmp/dance.ppm") } else { format!("{}{:04}.ppm", arg(1, "/tmp/dance"), i * ways.len() + n) };
-            std::fs::write(name, out).unwrap();
+            if let Some(b) = &backdrop {
+                let near = &paths[i..i + 60];
+                let target = near.iter().sum::<Vec3>() / near.len() as f32;
+                let cam = Camera { eye: spot, target, fov, lens: 0.0 };
+                let mut part = [1.0f32, 0.0, 1.0, 0.0];
+                for p in now.bodies.iter().flat_map(|b| &b.pos).flat_map(|p| [*p, p.with_y(0.0)]) {
+                    let [x, y] = seen(&cam, w as f32 / h as f32, p - spot);
+                    part = [part[0].min(x), part[1].max(x), part[2].min(y), part[3].max(y)];
+                }
+                // Room for hair, hands and hems, and for shadows on the floor.
+                let dots = |x: f32, n: usize| (x * n as f32).clamp(0.0, n as f32) as usize;
+                let part = [dots(part[0] - 0.13, w), dots(part[1] + 0.13, w), dots(part[2] - 0.08, h), dots(part[3] + 0.09, h)];
+                let mut all = b.through(&cam, w, h);
+                let fresh = room.scene.photograph_part(&cam, w, h, rays, EXPOSURE, part);
+                for y in part[2]..part[3] {
+                    for x in part[0]..part[1] {
+                        // Its edge fades into the room, except at the picture's own.
+                        let edge = |i: usize, lo: usize, hi: usize, n: usize| (if lo == 0 { n } else { i - lo }).min(if hi == n { n } else { hi - 1 - i });
+                        let share = (edge(x, part[0], part[1], w).min(edge(y, part[2], part[3], h)) as f32 / (0.05 * h as f32)).min(1.0);
+                        for c in (y * w + x) * 3..(y * w + x) * 3 + 3 {
+                            all[c] = (f32::from(all[c]) + (f32::from(fresh[c]) - f32::from(all[c])) * share + 0.5) as u8;
+                        }
+                    }
+                }
+                save(&name, [w, h], &all);
+                continue;
+            }
+            let (sin, cos) = way.sin_cos();
+            // Beside them, never behind a wall.
+            let eye = couple + v(sin * 3.4, 0.40, cos * 3.4);
+            let eye = v(eye.x.clamp(-HALF.x + 0.4, HALF.x - 0.4), eye.y, eye.z.clamp(-HALF.z + 0.4, HALF.z - 0.4));
+            let dots = room.scene.photograph(&Camera { eye, target: couple, fov, lens: 0.010 }, w, h, rays, EXPOSURE);
+            save(&name, [w, h], &dots);
         }
         println!("{t:.2} s after {:.0} s", clock.elapsed().as_secs_f32());
     }
