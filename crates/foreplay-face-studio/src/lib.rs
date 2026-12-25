@@ -169,7 +169,9 @@ impl FaceStudioPanel {
     pub fn finished(&self) -> Option<(usize, usize, &[u8])> {
         if self.whole_body {
             let (p, _) = self.body.as_ref()?;
-            return (p.fine && self.body_asked.as_ref().is_some_and(|a| a.0 == self.draft))
+            return (p.fine
+                && p.dressed >= 1.0
+                && self.body_asked.as_ref().is_some_and(|a| a.0 == self.draft))
                 .then_some((p.width, p.height, &p.rgb));
         }
         let p = self.picture.as_ref()?;

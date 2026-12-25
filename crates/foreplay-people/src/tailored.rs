@@ -533,6 +533,19 @@ impl Outfit {
         self.pieces.iter_mut().find(|p| p.name == name)
     }
 
+    /// Only the pieces whose name fits.
+    #[must_use]
+    pub fn only(&self, fits: impl Fn(&str) -> bool) -> Self {
+        Self {
+            pieces: self
+                .pieces
+                .iter()
+                .filter(|p| fits(p.name))
+                .cloned()
+                .collect(),
+        }
+    }
+
     /// Puts it on in place of what is worn there.
     pub fn put_on(&mut self, own: Own) {
         let s = own.slot();

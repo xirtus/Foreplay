@@ -391,60 +391,102 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
 
 /// The same, with clothes on.
 pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
+    shoot_set(s, shot, garb, &Set::up(s, shot, garb, None, true))
+}
+
+/// Everything about a [`Subject`] in clothes that is the same from every side, so that
+/// turning them round costs little. Eyes that look at the camera keep looking there.
+pub struct Set {
+    face: PeopleFace,
+    fine: Fine,
+    worn: Vec<Fine>,
+    /// Light from all round, skin first, and where each garment begins in it.
+    ao: Vec<f32>,
+    first: Vec<usize>,
+    params: foreplay_persona::face_space::FaceParams,
+    pub hair: std::sync::Arc<Vec<GrownStrand>>,
+    /// The middle of them all, and how far they reach.
+    round: (Vec3, f32),
+    /// Finished shadows, or quick ones.
+    sharp: bool,
+}
+
+impl Set {
+    /// `hair` as it was before, if it is known to lie the same.
+    pub fn up(s: &Subject, shot: &Shot, garb: &[Garb], hair: Option<std::sync::Arc<Vec<GrownStrand>>>, sharp: bool) -> Self {
+        let skin: Vec<[f32; 3]> = s.skin.iter().map(|p| p.to_array()).collect();
+        let look_at = s.look_at.unwrap_or(shot.camera.eye).to_array();
+        let face: PeopleFace = match &s.look {
+            Some(p) => people_face_styled(s.person, &skin, look_at, p),
+            None => people_face(s.person, &skin, look_at),
+        }
+        .expect("face");
+        let tris = &face.skin_triangles;
+        let nrm = vertex_normals(&s.skin, &s.living.mesh.triangles);
+        let mesh = &s.living.mesh;
+        let bulk = s.folded;
+        let fine = refine(&s.skin, &nrm, tris, shot.split, |ti, b| {
+            if !bulk {
+                return 0.0;
+            }
+            let t = tris[ti as usize];
+            let p = (0..3).map(|k| Vec3::from(mesh.rest[t[k] as usize]) * b[k]).sum::<Vec3>();
+            s.living.folds.relief(mesh, t, b.to_array(), p.to_array()).height * s.uncovered(t, b)
+        });
+        let normals: Vec<Vec<Vec3>> = garb.iter().map(|g| vertex_normals(g.at, g.tris)).collect();
+        let worn: Vec<Fine> = garb.iter().zip(&normals).map(|(g, n)| refine(g.at, n, g.tris, if g.tris.len() > 60_000 { 2 } else { 3 }, |_, _| 0.0)).collect();
+        let (lo, hi) = s.skin.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+        let (mid, half) = ((lo + hi) * 0.5, (hi - lo).max_element() * 0.56);
+        let (mut all, mut all_n, mut all_t) = (s.skin.clone(), nrm, tris.clone());
+        let mut first = vec![];
+        for (g, n) in garb.iter().zip(&normals) {
+            let k = all.len() as u32;
+            first.push(k as usize);
+            all.extend(g.at);
+            all_n.extend(n);
+            all_t.extend(g.tris.iter().map(|t| t.map(|i| i + k)));
+        }
+        let (rays, res) = if sharp { (40, 1024) } else { (14, 512) };
+        let ao = ambient_occlusion(&all, &all_n, &all_t, mid, half, &vec![true; all.len()], rays, res);
+        let params = s.look.clone().unwrap_or_else(|| people_params(s.person));
+        let hair = hair.unwrap_or_else(|| {
+            std::sync::Arc::new(if s.hair_strands > 0 { people_hair_styled(s.person, &skin, s.hair_strands, &params) } else { Vec::new() })
+        });
+        Self { face, fine, worn, ao, first, params, hair, round: (mid, half), sharp }
+    }
+}
+
+/// `s` in `garb` as [`Set::up`] has them.
+pub fn shoot_set(s: &Subject, shot: &Shot, garb: &[Garb], set: &Set) -> Vec<u8> {
     let (w, h) = (shot.width * shot.samples, shot.height * shot.samples);
     let cam = shot.camera;
-    let skin: Vec<[f32; 3]> = s.skin.iter().map(|p| p.to_array()).collect();
-    let look_at = s.look_at.unwrap_or(cam.eye).to_array();
-    let face: PeopleFace = match &s.look {
-        Some(p) => people_face_styled(s.person, &skin, look_at, p),
-        None => people_face(s.person, &skin, look_at),
-    }
-    .expect("face");
+    let Set { face, fine, worn, ao, first, params, hair, round: (mid, half), sharp } = set;
     let tris = &face.skin_triangles;
-    let nrm = vertex_normals(&s.skin, &s.living.mesh.triangles);
-    let mesh = &s.living.mesh;
-    let bulk = s.folded;
-    let fine = refine(&s.skin, &nrm, tris, shot.split, |ti, b| {
-        if !bulk {
-            return 0.0;
-        }
-        let t = tris[ti as usize];
-        let p = (0..3).map(|k| Vec3::from(mesh.rest[t[k] as usize]) * b[k]).sum::<Vec3>();
-        s.living.folds.relief(mesh, t, b.to_array(), p.to_array()).height * s.uncovered(t, b)
-    });
-    let worn: Vec<(Fine, Vec<Vec3>)> = garb.iter().map(|g| { let n = vertex_normals(g.at, g.tris); (refine(g.at, &n, g.tris, if g.tris.len() > 60_000 { 2 } else { 3 }, |_, _| 0.0), n) }).collect();
     // Lights and shade.
-    let (lo, hi) = s.skin.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
-    let (mid, half) = ((lo + hi) * 0.5, (hi - lo).max_element() * 0.56);
+    let res = if *sharp { 3072 } else { 1536 };
     let mut lights = studio_lights();
-    for l in &mut lights {
-        l.dir = bevy_math::Quat::from_rotation_y(shot.light_yaw) * l.dir;
-        let mut map = DepthMap::build(&s.skin, tris, l.dir, mid, half, 3072);
-        worn.iter().zip(garb).filter(|(_, g)| !g.sheer).for_each(|((f, _), _)| map.raster(&f.pos, &f.tris));
-        l.shadow = Some(map);
-    }
-    let (mut all, mut all_n, mut all_t) = (s.skin.clone(), nrm.clone(), tris.clone());
-    let mut first = vec![];
-    for (g, (_, n)) in garb.iter().zip(&worn) {
-        let k = all.len() as u32;
-        first.push(k as usize);
-        all.extend(g.at);
-        all_n.extend(n);
-        all_t.extend(g.tris.iter().map(|t| t.map(|i| i + k)));
-    }
-    let ao = ambient_occlusion(&all, &all_n, &all_t, mid, half, &vec![true; all.len()], 40, 1024);
-    let params = s.look.clone().unwrap_or_else(|| people_params(s.person));
-    let hair: Vec<GrownStrand> = if s.hair_strands > 0 {
-        people_hair_styled(s.person, &skin, s.hair_strands, &params)
-    } else {
-        Vec::new()
-    };
+    std::thread::scope(|sc| {
+        for l in &mut lights {
+            sc.spawn(|| {
+                l.dir = bevy_math::Quat::from_rotation_y(shot.light_yaw) * l.dir;
+                let mut map = DepthMap::build(&s.skin, tris, l.dir, *mid, *half, res);
+                worn.iter().zip(garb).filter(|(_, g)| !g.sheer).for_each(|(f, _)| map.raster(&f.pos, &f.tris));
+                l.shadow = Some(map);
+            });
+        }
+    });
     // How much light the hair lets through, from the main light and from above.
     let hair_shade = (!hair.is_empty()).then(|| {
         let crown = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::new(0.0, 0.1, 0.06);
         let (half, k) = (0.4, 100_000.0 / hair.len() as f32);
         let dense = |res: usize| 0.000_07 * 1.5 * k * res as f32 / (2.0 * half);
-        [(lights[0].dir, 1024), (Vec3::new(0.15, 1.0, 0.35).normalize(), 512)].map(|(d, res)| HairOpacityMap::build(&hair, d, crown, half, res, dense(res)))
+        let map = |d: Vec3, res: usize| HairOpacityMap::build(hair, d, crown, half, res, dense(res));
+        let less = if *sharp { 1 } else { 2 };
+        std::thread::scope(|sc| {
+            let key = sc.spawn(|| map(lights[0].dir, 1024 / less));
+            let sky = map(Vec3::new(0.15, 1.0, 0.35).normalize(), 512 / less);
+            [key.join().expect("shade"), sky]
+        })
     });
     let mats = Mats {
         s,
@@ -463,7 +505,7 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
         faces: &face_rig().expect("face rig").regions,
         mean: &Basis::builtin().base,
         seed: params.seed,
-        hair: people_scalp_styled(s.person, &params),
+        hair: people_scalp_styled(s.person, params),
     };
     let pr: Vec<_> = fine.pos.iter().map(|&p| cam.project(p, w, h)).collect();
     let eyes: Vec<(Vec<Option<Vec3>>, Vec<[u32; 3]>)> = face
@@ -476,7 +518,7 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
             )
         })
         .collect();
-    let worn_pr: Vec<Vec<_>> = worn.iter().map(|(f, _)| f.pos.iter().map(|&p| cam.project(p, w, h)).collect()).collect();
+    let worn_pr: Vec<Vec<_>> = worn.iter().map(|f| f.pos.iter().map(|&p| cam.project(p, w, h)).collect()).collect();
     let band = h.div_ceil(16);
     let mut img = vec![Vec3::ZERO; w * h];
     let mut hits = vec![
@@ -502,14 +544,14 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
                     for (k, (p, t)) in eyes.iter().enumerate() {
                         raster(g, w, y0, y1, p, t, 2 + k as u16);
                     }
-                    for (k, ((f, _), p)) in worn.iter().zip(&worn_pr).enumerate() {
+                    for (k, (f, p)) in worn.iter().zip(&worn_pr).enumerate() {
                         if !garb[k].sheer {
                             raster(g, w, y0, y1, p, &f.tris, GARB + k as u16);
                         }
                     }
                     // What one sees through lies in front, a layer to each piece.
                     let mut over = Vec::new();
-                    for (k, ((f, _), p)) in worn.iter().zip(&worn_pr).enumerate() {
+                    for (k, (f, p)) in worn.iter().zip(&worn_pr).enumerate() {
                         if garb[k].sheer {
                             let mut own: Vec<Hit> = g.iter().map(|h| Hit { kind: 0, ..*h }).collect();
                             raster(&mut own, w, y0, y1, p, &f.tris, GARB + k as u16);
@@ -521,22 +563,22 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
                         *c = match hit.kind {
                             0 => backdrop(x as f32 / w as f32, y as f32 / h as f32),
                             1 => {
-                                let c = skin_pixel(&mats, &fine, tris, hit, &cam, &lights, &ao, hit.z / (cam.focal * h as f32));
+                                let c = skin_pixel(&mats, fine, tris, hit, &cam, &lights, ao, hit.z / (cam.focal * h as f32));
                                 let p = (0..3).map(|k| fine.pos[fine.tris[hit.tri as usize][k] as usize] * hit.b[k]).sum::<Vec3>();
                                 let [key, sky] = hair_shade.as_ref().map_or([1.0; 2], |m| [m[0].soft_transmittance(p, 0.35), m[1].soft_transmittance(p, 0.6)]);
                                 c * (0.25 + 0.5 * key + 0.25 * sky)
                             }
                             k if k >= GARB => {
                                 let k = (k - GARB) as usize;
-                                garb_pixel(&garb[k], &worn[k].0, hit, &cam, &lights, &ao[first[k]..], hit.z / (cam.focal * h as f32)).0
+                                garb_pixel(&garb[k], &worn[k], hit, &cam, &lights, &ao[first[k]..], hit.z / (cam.focal * h as f32)).0
                             }
-                            k => eye_pixel(&face.eyes[k as usize - 2], &eyes[k as usize - 2].1, hit, &cam, &lights, &params),
+                            k => eye_pixel(&face.eyes[k as usize - 2], &eyes[k as usize - 2].1, hit, &cam, &lights, params),
                         };
                         let mut front: Vec<Hit> = over.iter().map(|o| o[i]).filter(|h| h.kind != 0).collect();
                         front.sort_by(|a, b| b.z.total_cmp(&a.z));
                         for hit in front {
                             let k = (hit.kind - GARB) as usize;
-                            let (own, cover) = garb_pixel(&garb[k], &worn[k].0, &hit, &cam, &lights, &ao[first[k]..], hit.z / (cam.focal * h as f32));
+                            let (own, cover) = garb_pixel(&garb[k], &worn[k], &hit, &cam, &lights, &ao[first[k]..], hit.z / (cam.focal * h as f32));
                             // what lies under a net is a little in its shade
                             *c = (*c * (0.80 + 0.20 * (1.0 - cover))).lerp(own, cover);
                         }
@@ -557,22 +599,43 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
         }
     }
     order.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let scene = (&hits[..], (w, h), &cam, &lights[..]);
-    for (_, i, k) in order {
-        let g = &hair[i as usize];
-        let (pts, k) = (&g.strand.points, k as usize);
-        // Real dye is never as pure as a light bulb.
-        let c = g.colour_at(pts[k].distance(pts[0]));
-        let c = c.lerp(Vec3::splat(c.element_sum() / 3.0), 0.12) * 0.5;
-        // No two hairs lie quite alike, which breaks up the shine.
-        let twist = (Vec3::new(rand(i * 3), rand(i * 3 + 1), rand(i * 3 + 2)) - 0.5) * 0.22;
-        hair_piece(&mut img, scene, hair_shade.as_ref(), pts, k, [g.strand.root_width, g.strand.tip_width], c, twist);
-    }
+    // What each piece looks like, then all of them in bands down the picture.
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    let light = (&cam, &lights[..], (w, h));
+    let shaded = |list: &[(f32, u32, u32)]| -> Vec<Option<Shaded>> {
+        list.iter()
+            .map(|&(_, i, k)| {
+                let g = &hair[i as usize];
+                let (pts, k) = (&g.strand.points, k as usize);
+                // Real dye is never as pure as a light bulb.
+                let c = g.colour_at(pts[k].distance(pts[0]));
+                let c = c.lerp(Vec3::splat(c.element_sum() / 3.0), 0.12) * 0.5;
+                // No two hairs lie quite alike, which breaks up the shine.
+                let twist = (Vec3::new(rand(i * 3), rand(i * 3 + 1), rand(i * 3 + 2)) - 0.5) * 0.22;
+                hair_piece(light, hair_shade.as_ref(), pts, k, [g.strand.root_width, g.strand.tip_width], c, twist)
+            })
+            .collect()
+    };
+    let mut pieces: Vec<Option<Shaded>> = std::thread::scope(|sc| {
+        let jobs: Vec<_> = order.chunks(order.len().div_ceil(threads).max(1)).map(|c| sc.spawn(|| shaded(c))).collect();
+        jobs.into_iter().flat_map(|j| j.join().expect("hair")).collect()
+    });
     for (pts, wide, thin, c) in hairs {
-        for k in 0..pts.len().saturating_sub(1) {
-            hair_piece(&mut img, scene, None, pts, k, [wide, thin], c, Vec3::ZERO);
-        }
+        pieces.extend((0..pts.len().saturating_sub(1)).map(|k| hair_piece(light, None, pts, k, [wide, thin], c, Vec3::ZERO)));
     }
+    let jobs = std::sync::Mutex::new(img.chunks_mut(band * w).zip(hits.chunks(band * w)).enumerate());
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| {
+                loop {
+                    let Some((k, (px, g))) = jobs.lock().expect("jobs").next() else {
+                        break;
+                    };
+                    pieces.iter().flatten().for_each(|p| p.draw(px, g, w, k * band));
+                }
+            });
+        }
+    });
     let n = shot.samples;
     let mut out = Vec::with_capacity(shot.width * shot.height * 3);
     for y in 0..shot.height {
@@ -796,25 +859,48 @@ fn under_hair(shade: Option<&[HairOpacityMap; 2]>, p: Vec3) -> [f32; 2] {
     shade.map_or([1.0; 2], |m| [m[0].transmittance(p), m[1].transmittance(p)])
 }
 
-/// Piece `k` of a hair, over what is already drawn.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn hair_piece(
-    img: &mut [Vec3],
-    (hits, (w, h), cam, lights): (&[Hit], (usize, usize), &Camera, &[SkinLight]),
-    shade: Option<&[HairOpacityMap; 2]>,
-    pts: &[Vec3],
-    k: usize,
-    [wide, thin]: [f32; 2],
+/// A piece of a hair on the picture.
+struct Shaded {
+    a: Vec3,
+    b: Vec3,
+    /// Width at both ends, pixels.
+    wide: [f32; 2],
     colour: Vec3,
-    twist: Vec3,
-) {
+    /// Columns and rows it touches.
+    x: [usize; 2],
+    y: [usize; 2],
+}
+
+impl Shaded {
+    /// Over what is already drawn on the rows from `top` on.
+    fn draw(&self, img: &mut [Vec3], hits: &[Hit], w: usize, top: usize) {
+        let (a, d, [wa, wb]) = (self.a, self.b - self.a, self.wide);
+        let l2 = (d.x * d.x + d.y * d.y).max(1e-6);
+        let rows = img.len() / w;
+        for y in self.y[0].max(top)..(self.y[1] + 1).min(top + rows) {
+            for x in self.x[0]..=self.x[1] {
+                let (px, py) = (x as f32 + 0.5 - a.x, y as f32 + 0.5 - a.y);
+                let t = ((px * d.x + py * d.y) / l2).clamp(0.0, 1.0);
+                let dist = ((px - d.x * t).powi(2) + (py - d.y * t).powi(2)).sqrt();
+                let hw = (wa + (wb - wa) * t) * 0.5;
+                let cov = if hw < 0.5 { 2.0 * hw * (1.0 - dist.min(1.0)) } else { (hw + 0.5 - dist).clamp(0.0, 1.0) };
+                let i = (y - top) * w + x;
+                if cov > 0.0 && (a.z + d.z * t) < hits[i].z + 0.0012 {
+                    img[i] = img[i].lerp(self.colour, (cov * 0.9).min(0.95));
+                }
+            }
+        }
+    }
+}
+
+/// Piece `k` of a hair; `None` if it is not on the picture.
+#[allow(clippy::type_complexity)]
+fn hair_piece((cam, lights, (w, h)): (&Camera, &[SkinLight], (usize, usize)), shade: Option<&[HairOpacityMap; 2]>, pts: &[Vec3], k: usize, [wide, thin]: [f32; 2], colour: Vec3, twist: Vec3) -> Option<Shaded> {
     let pxs = cam.focal * h as f32;
     let n = pts.len();
-    let (Some(a), Some(b)) = (cam.project(pts[k], w, h), cam.project(pts[k + 1], w, h)) else {
-        return;
-    };
+    let (a, b) = (cam.project(pts[k], w, h)?, cam.project(pts[k + 1], w, h)?);
     if a.x.max(b.x) < 0.0 || a.y.max(b.y) < 0.0 || a.x.min(b.x) > w as f32 || a.y.min(b.y) > h as f32 {
-        return;
+        return None;
     }
     let pm = (pts[k] + pts[k + 1]) * 0.5;
     let tang = ((pts[k + 1] - pts[k]).normalize_or(Vec3::Y) + twist).normalize_or(Vec3::Y);
@@ -829,25 +915,14 @@ fn hair_piece(
     let wd = |k: usize| (wide + (thin - wide) * k as f32 / (n - 1) as f32) * pxs / a.z;
     let (wa, wb) = (wd(k), wd(k + 1));
     let r = wa.max(wb) + 1.5;
-    let x0 = (a.x.min(b.x) - r).max(0.0) as usize;
-    let x1 = ((a.x.max(b.x) + r).max(0.0) as usize).min(w - 1);
-    let y0 = (a.y.min(b.y) - r).max(0.0) as usize;
-    let y1 = ((a.y.max(b.y) + r).max(0.0) as usize).min(h - 1);
-    let d = b - a;
-    let l2 = (d.x * d.x + d.y * d.y).max(1e-6);
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let (px, py) = (x as f32 + 0.5 - a.x, y as f32 + 0.5 - a.y);
-            let t = ((px * d.x + py * d.y) / l2).clamp(0.0, 1.0);
-            let dist = ((px - d.x * t).powi(2) + (py - d.y * t).powi(2)).sqrt();
-            let hw = (wa + (wb - wa) * t) * 0.5;
-            let cov = if hw < 0.5 { 2.0 * hw * (1.0 - dist.min(1.0)) } else { (hw + 0.5 - dist).clamp(0.0, 1.0) };
-            let i = y * w + x;
-            if cov > 0.0 && (a.z + d.z * t) < hits[i].z + 0.0012 {
-                img[i] = img[i].lerp(c, (cov * 0.9).min(0.95));
-            }
-        }
-    }
+    Some(Shaded {
+        a,
+        b,
+        wide: [wa, wb],
+        colour: c,
+        x: [(a.x.min(b.x) - r).max(0.0) as usize, ((a.x.max(b.x) + r).max(0.0) as usize).min(w - 1)],
+        y: [(a.y.min(b.y) - r).max(0.0) as usize, ((a.y.max(b.y) + r).max(0.0) as usize).min(h - 1)],
+    })
 }
 
 /// Above 0 where fitted sportswear covers the rest skin: shorts for all, a

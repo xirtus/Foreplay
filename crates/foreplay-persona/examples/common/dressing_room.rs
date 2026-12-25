@@ -18,7 +18,7 @@ use matsynth::cloth::{Cloth, Spot, cloth, look};
 use matsynth::hide::{Hide, hide};
 use matsynth::pile::{Pile, pile};
 
-use super::studio::{Garb, Shot, Subject, Woven, shoot_dressed};
+use super::studio::{Garb, Set, Shot, Subject, Woven, shoot_dressed, shoot_set};
 
 /// Threads of a garment and all that goes with them.
 pub struct Bolt {
@@ -440,6 +440,8 @@ pub struct Clothed {
     pub skin: Vec<Vec3>,
     /// Grey clay instead of cloth.
     pub clay: bool,
+    /// Garments that are not drawn, by their place in `sewn`.
+    pub hidden: Vec<usize>,
 }
 
 impl Clothed {
@@ -475,11 +477,21 @@ impl Clothed {
         // a game leaves this skin out
         skin.iter_mut().zip(&out).zip(covered).for_each(|((p, n), c)| *p -= *n * if *c { 0.014 } else { 0.0 });
         fits.iter().for_each(|f| f.0.tuck(&mut skin, 0.0045));
-        Ok(Self { dressed, sewn, bolts, rows, trims, fits, fit_at, shod, skin, clay: false })
+        Ok(Self { dressed, sewn, bolts, rows, trims, fits, fit_at, shod, skin, clay: false, hidden: vec![] })
     }
 
     /// `subject` in these clothes; its skin should be [`Self::skin`].
     pub fn shoot(&self, subject: &Subject, shot: &Shot) -> Vec<u8> {
+        self.garb(|g| shoot_dressed(subject, shot, g))
+    }
+
+    /// As [`Self::shoot`], with what [`Self::garb`] gave [`Set::up`].
+    pub fn shoot_set(&self, subject: &Subject, shot: &Shot, set: &Set) -> Vec<u8> {
+        self.garb(|g| shoot_set(subject, shot, g, set))
+    }
+
+    /// Does something with all that is worn.
+    pub fn garb<T>(&self, with: impl FnOnce(&[Garb]) -> T) -> T {
         let d = &self.dressed;
         let clay = self.clay;
         let grey = Woven { albedo: Vec3::splat(0.45), rough: 0.7, open: 1.0, ..Woven::default() };
@@ -580,9 +592,10 @@ impl Clothed {
             }
         }).collect();
         let mut garb: Vec<Garb> = self.fits.iter().zip(&self.fit_at).zip(&fit_looks).map(|(((f, ..), at), l)| Garb { at, tris: &f.tris, flat: &f.flat, look: l, sheer: false }).collect();
-        garb.extend(d.worn.iter().zip(&looks).zip(&self.bolts).map(|((w, l), b)| Garb { at: &d.cloth.at[w.point..w.point + w.sewn.at.len()], tris: &w.sewn.tris, flat: &w.sewn.flat, look: l, sheer: !clay && b.cloth.cover_open() }));
-        garb.extend(self.trims.iter().zip(&trim_looks).map(|((_, p), l)| Garb { at: &p.at, tris: &p.tris, flat: &p.flat, look: l, sheer: false }));
+        let drawn = |i: &usize| !self.hidden.contains(i);
+        garb.extend(d.worn.iter().zip(&looks).zip(&self.bolts).enumerate().filter(|(i, _)| drawn(i)).map(|(_, ((w, l), b))| Garb { at: &d.cloth.at[w.point..w.point + w.sewn.at.len()], tris: &w.sewn.tris, flat: &w.sewn.flat, look: l, sheer: !clay && b.cloth.cover_open() }));
+        garb.extend(self.trims.iter().zip(&trim_looks).filter(|((i, _), _)| drawn(i)).map(|((_, p), l)| Garb { at: &p.at, tris: &p.tris, flat: &p.flat, look: l, sheer: false }));
         garb.extend(shoe_parts.iter().map(|(p, l)| Garb { at: &p.at, tris: &p.tris, flat: &p.flat, look: &**l, sheer: false }));
-        shoot_dressed(subject, shot, &garb)
+        with(&garb)
     }
 }

@@ -2078,6 +2078,8 @@ dependencies = [
  "eframe",
  "egui",
  "egui-wgpu",
+ "foreplay-anatomy",
+ "foreplay-drape",
  "foreplay-eyes",
  "foreplay-motion",
  "foreplay-people",
