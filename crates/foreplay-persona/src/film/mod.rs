@@ -644,7 +644,11 @@ impl World<'_> {
                     let h0 = stitches(c.rest);
                     let bump = |d: Vec3| (at(d) - h0) * 0.1 / e;
                     let n = (c.n - x * bump(x) - y * bump(y)).normalize_or(c.n);
-                    left *= self.top * (0.55 + 2.0 * h0).min(1.0);
+                    // Light off a neon top would tint the chin like a beard
+                    // shadow; photographers hold a white card there.
+                    let grey = Vec3::splat(self.top.dot(Vec3::new(0.21, 0.72, 0.07)));
+                    let top = if step == 0 { self.top } else { self.top.lerp(grey, 0.8) };
+                    left *= top * (0.55 + 2.0 * h0).min(1.0);
                     let Some((next, odds)) = matte(p, n, c.n, left, &mut sum, dice) else { return sum };
                     (r, way.odds) = (next, odds);
                 }
