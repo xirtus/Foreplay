@@ -6,11 +6,32 @@
 
 use super::drive::parts::{folder, keep};
 use super::people::{Clothed, Fitting};
+use crate::settings::Clothes;
 use foreplay_people::attire::Attire;
 use foreplay_people::{tailored, Outfit};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// Who wears what, and the colours to paint on until it hangs: above, below and shoes.
-const WARDROBE: [(&str, &str, [[f32; 3]; 3]); 12] = [
+type Wears = (&'static str, &'static str, [[f32; 3]; 3]);
+
+/// Everyone in bright colours, no two next to each other the same (`Clothes::Colorful`).
+const COLORFUL: [Wears; 12] = [
+    ("Mateo", "jeans (colour=0.008 0.095 0.800), t-shirt (colour=0.013 0.530 0.580), runners (colour=0.950 0.240 0.004)", [[0.013, 0.530, 0.580], [0.008, 0.095, 0.800], [0.950, 0.240, 0.004]]),
+    ("Selene", "capris (colour=0.181 0.014 0.700), tank top (colour=0.860 0.006 0.250), canvas high tops (colour=0.900 0.700 0.015)", [[0.860, 0.006, 0.250], [0.181, 0.014, 0.700], [0.900, 0.700, 0.015]]),
+    ("Thalia", "sun dress (colour=0.950 0.240 0.004; second=0.900 0.700 0.015; length=0.45), ballet flats (colour=0.860 0.006 0.250)", [[0.950, 0.240, 0.004], [0.950, 0.240, 0.004], [0.860, 0.006, 0.250]]),
+    ("Imani", "capris (colour=0.013 0.530 0.580), boxy t-shirt (colour=0.900 0.700 0.015), court sneakers (colour=0.860 0.006 0.250)", [[0.900, 0.700, 0.015], [0.013, 0.530, 0.580], [0.860, 0.006, 0.250]]),
+    ("Leander", "dress pants (colour=0.008 0.095 0.800), dress shirt (colour=0.950 0.085 0.075), loafers (colour=0.900 0.700 0.015)", [[0.950, 0.085, 0.075], [0.008, 0.095, 0.800], [0.900, 0.700, 0.015]]),
+    ("Vesna", "skater skirt (colour=0.860 0.006 0.250; length=0.3), baby tee (colour=0.181 0.014 0.700), combat boots (colour=0.013 0.530 0.580)", [[0.181, 0.014, 0.700], [0.860, 0.006, 0.250], [0.013, 0.530, 0.580]]),
+    ("Kenji", "cords (colour=0.181 0.014 0.700; legs=0.4), t-shirt (colour=0.290 0.760 0.010), runners (colour=0.008 0.095 0.800)", [[0.290, 0.760, 0.010], [0.181, 0.014, 0.700], [0.008, 0.095, 0.800]]),
+    ("Tunde", "cords (colour=0.860 0.006 0.250), hawaiian shirt (colour=0.013 0.530 0.580; second=0.860 0.006 0.250), canvas high tops (colour=0.290 0.760 0.010)", [[0.013, 0.530, 0.580], [0.860, 0.006, 0.250], [0.290, 0.760, 0.010]]),
+    ("Signe", "denim shorts (colour=0.013 0.530 0.580), blouse (colour=0.950 0.085 0.075), canvas high tops (colour=0.181 0.014 0.700)", [[0.950, 0.085, 0.075], [0.013, 0.530, 0.580], [0.181, 0.014, 0.700]]),
+    (FIGHTERS[0], "cords (colour=0.013 0.530 0.580), t-shirt (colour=0.860 0.006 0.250), combat boots (colour=0.181 0.014 0.700)", [[0.860, 0.006, 0.250], [0.013, 0.530, 0.580], [0.181, 0.014, 0.700]]),
+    (FIGHTERS[1], "jeans (colour=0.181 0.014 0.700), t-shirt (colour=0.950 0.240 0.004), work boots (colour=0.900 0.700 0.015)", [[0.950, 0.240, 0.004], [0.181, 0.014, 0.700], [0.900, 0.700, 0.015]]),
+    (FIGHTERS[2], "cords (colour=0.008 0.095 0.800), boxy t-shirt (colour=0.290 0.760 0.010), combat boots (colour=0.860 0.006 0.250)", [[0.290, 0.760, 0.010], [0.008, 0.095, 0.800], [0.860, 0.006, 0.250]]),
+];
+
+/// The quieter set (`Clothes::Dark`).
+const DARK: [Wears; 12] = [
     ("Mateo", "jeans (colour=0.030 0.038 0.060), black t-shirt, skate shoes", [[0.022, 0.022, 0.024], [0.030, 0.038, 0.060], [0.03, 0.03, 0.03]]),
     ("Selene", "capris (colour=0.022 0.023 0.028), tank top (colour=0.010 0.105 0.115), canvas high tops", [[0.010, 0.105, 0.115], [0.022, 0.023, 0.028], [0.014, 0.014, 0.016]]),
     ("Thalia", "sun dress (colour=0.120 0.012 0.030; second=0.120 0.012 0.030; length=0.45), ballet flats", [[0.120, 0.012, 0.030], [0.120, 0.012, 0.030], [0.02, 0.02, 0.02]]),
@@ -26,29 +47,47 @@ const WARDROBE: [(&str, &str, [[f32; 3]; 3]); 12] = [
 ];
 
 /// What fighters wear, for many of them each.
-pub const FIGHTERS: [&str; 3] = ["fighter in black", "fighter in olive", "fighter in red"];
+pub const FIGHTERS: [&str; 3] = ["first fighter", "second fighter", "third fighter"];
+
+/// The set people wear now, a [`Clothes`].
+static CHOSEN: AtomicU8 = AtomicU8::new(Clothes::Colorful as u8);
+
+/// Which set everyone wears from now on. [`keep_dressed`] changes them.
+pub fn choose(set: Clothes) {
+    CHOSEN.store(set as u8, Relaxed);
+}
+
+fn chosen() -> Clothes {
+    if CHOSEN.load(Relaxed) == Clothes::Dark as u8 { Clothes::Dark } else { Clothes::Colorful }
+}
 
 /// How coarse the cloth is cut, metres.
 const EDGE: f32 = 0.028;
 
-fn worn(name: &str) -> Option<&'static (&'static str, &'static str, [[f32; 3]; 3])> {
-    WARDROBE.iter().find(|w| w.0 == name)
+fn worn(set: Clothes, name: &str) -> Option<&'static Wears> {
+    match set {
+        Clothes::Colorful => &COLORFUL,
+        Clothes::Dark => &DARK,
+    }
+    .iter()
+    .find(|w| w.0 == name)
 }
 
 /// Paints the colours of their clothes on `o`.
 pub fn painted(name: &str, o: &mut Outfit) {
-    if let Some((.., [top, bottom, shoes])) = worn(name) {
+    if let Some((.., [top, bottom, shoes])) = worn(chosen(), name) {
         (o.top, o.bottom, o.shoes) = (*top, *bottom, *shoes);
     }
 }
 
 /// The clothes of `name`, cut for `of`: out of the file, or hung now, for as long as they are
-/// `wanted`. `who` names the file: of all that begin so, only the newest is kept.
+/// `wanted`. `who` names the file: of all that begin so, only the newest of each set is kept.
 pub fn clothes(name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -> Option<Clothed> {
-    let outfit = tailored::Outfit::parse(worn(name)?.1).ok()?;
+    let set = chosen();
+    let outfit = tailored::Outfit::parse(worn(set, name)?.1).ok()?;
     // Tests leave nothing behind.
     let dir = folder().filter(|_| !cfg!(test));
-    let kind = format!("clothes-{who}-");
+    let kind = format!("clothes-{who}-{set:?}-");
     let file = dir.as_ref().map(|d| d.join(format!("{kind}{:016x}.bin", Attire::key(&of.person, &outfit, EDGE, false))));
     let kept = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| Attire::from_bytes(&b, &of.person, &outfit));
     let attire = match kept {
@@ -66,6 +105,33 @@ pub fn clothes(name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -
     of.put_on(attire)
 }
 
+/// Dresses everybody of `who` (what `put` knows them by, their name, the name of their file, their
+/// body), and again whenever another set is chosen, until they are no longer `wanted` or `put`
+/// says no. For a worker thread.
+pub fn keep_dressed<T: Copy>(who: &[(T, &str, String, Fitting)], wanted: &dyn Fn() -> bool, mut put: impl FnMut(T, Clothed) -> bool) {
+    loop {
+        let set = chosen();
+        for (id, name, file, of) in who {
+            if chosen() != set {
+                break;
+            }
+            if clothes(name, file, of, wanted).is_some_and(|c| !put(*id, c)) {
+                return;
+            }
+        }
+        // Pictures wait for this to end.
+        if std::env::var_os("FP_WAIT_MODELS").is_some() {
+            return;
+        }
+        while chosen() == set {
+            if !wanted() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,13 +139,40 @@ mod tests {
 
     #[test]
     fn everyone_has_clothes_of_their_own() {
-        let mut seen = std::collections::HashSet::new();
-        for name in TOWN.iter().chain([&PLAYER]).chain(&FIGHTERS) {
-            let (_, text, _) = worn(name).unwrap_or_else(|| panic!("{name} has nothing to wear"));
-            let o = tailored::Outfit::parse(text).unwrap();
-            assert_eq!(o.to_string().split(", ").count(), text.split(", ").count(), "{name}: a piece is not in the closet");
-            assert!(seen.insert(o.to_string()), "{name} wears what somebody else has on");
+        for set in [Clothes::Colorful, Clothes::Dark] {
+            let mut seen = std::collections::HashSet::new();
+            for name in TOWN.iter().chain([&PLAYER]).chain(&FIGHTERS) {
+                let (_, text, _) = worn(set, name).unwrap_or_else(|| panic!("{name} has nothing to wear"));
+                let o = tailored::Outfit::parse(text).unwrap();
+                assert_eq!(o.to_string().split(", ").count(), text.split(", ").count(), "{name}: a piece is not in the closet");
+                assert!(seen.insert(o.to_string()), "{name} wears what somebody else has on");
+            }
         }
+    }
+
+    #[test]
+    fn colorful_is_what_people_wear() {
+        assert_eq!(crate::settings::GraphicsSettings::default().clothes, Clothes::Colorful);
+        for (name, _, colours) in &COLORFUL {
+            for [r, g, b] in colours {
+                let (most, least) = (r.max(*g).max(*b), r.min(*g).min(*b));
+                assert!(most > 0.5 && least < 0.1 * most, "{name} wears something dull");
+            }
+        }
+    }
+
+    #[test]
+    fn another_choice_changes_their_clothes() {
+        let mut p = crate::play::people::GamePerson::named_in("Thalia", 50, |_| {}).unwrap();
+        let mut tops = Vec::new();
+        keep_dressed(&[((), "Thalia", "test".into(), p.fitting())], &|| true, |(), c| {
+            p.change_into(c);
+            tops.push(p.attire().unwrap().draws()[0].colours[0]);
+            choose(Clothes::Dark);
+            tops.len() < 2
+        });
+        choose(Clothes::Colorful);
+        assert!(tops[0] != tops[1], "{tops:?}");
     }
 
     /// Put on in a game: covered skin is no longer drawn, the clothes go where the body goes, and
