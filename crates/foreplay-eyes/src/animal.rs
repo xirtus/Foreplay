@@ -146,6 +146,10 @@ pub enum AnimalEye {
     Ostrich,
     /// Red brown under heavy round lids, a short lying bar.
     Hippo,
+    /// Dark amber brown with a large round pupil, high on the side of the head.
+    Hare,
+    /// So dark that iris and pupil are one, round.
+    Squirrel,
 }
 
 impl AnimalEye {
@@ -215,6 +219,8 @@ impl AnimalEye {
             Self::Jackass => 9.4,
             Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
+            Self::Hare => 8.7,
+            Self::Squirrel => 5.3,
         }
     }
 
@@ -611,6 +617,14 @@ impl AnimalEye {
                     [0.028, 0.016, 0.011],
                     RUFF,
                 )
+            },
+            Self::Hare => Look {
+                white: Vec3::new(0.030, 0.018, 0.012),
+                ..look(0.92, 0.62, round, [0.014, 0.007, 0.004], [0.032, 0.014, 0.007], RUFF)
+            },
+            Self::Squirrel => Look {
+                white: DARK,
+                ..look(0.94, 0.70, round, [0.007, 0.004, 0.003], [0.012, 0.006, 0.004], RUFF)
             },
             Self::Emperor => Look {
                 white: DARK,
