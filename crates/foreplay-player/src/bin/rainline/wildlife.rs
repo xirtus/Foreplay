@@ -1400,7 +1400,14 @@ impl Wildlife {
                 // The last steps down to the water.
                 want.speed = 0.4 * d.size.min(1.0);
             } else if matches!(d.doing, Doing::Grazing | Doing::Drinking) && d.beat.1 && facing {
-                want.head = Head::Ground;
+                want.head = if d.doing == Doing::Grazing {
+                    if d.walker.moves_on() && ground.straight(at, at + ahead * 1.2) {
+                        want.speed = 0.35 * d.size;
+                    }
+                    Head::Graze
+                } else {
+                    Head::Ground
+                };
             }
         }
         if d.doing == Doing::Dead {

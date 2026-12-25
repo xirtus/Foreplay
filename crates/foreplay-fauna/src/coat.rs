@@ -166,71 +166,91 @@ impl Skin {
             blend(&mut c, white, throat);
         }
         if on == bone::HEAD {
-            let axis = bones[bone::HEAD];
-            let along = (axis.tail - axis.head).normalize_or_zero();
-            let t = (p - axis.head).dot(along) / self.size;
-            let up = n.dot(vec3(0.0, along.z, -along.y));
-            hair *= 1.0 - 0.72 * smooth(0.02, 0.18, t);
-            // Dark forehead, grey cheeks, white chin and rings.
-            blend(
-                &mut c,
-                base * 0.62,
-                smooth(0.35, 0.8, up) * smooth(0.20, 0.10, t) * 0.8,
-            );
-            blend(
-                &mut c,
-                vec3(0.20, 0.145, 0.10),
-                smooth(0.6, -0.1, up) * smooth(0.02, 0.10, t) * 0.45,
-            );
-            blend(
-                &mut c,
-                white,
-                smooth(-0.55, -0.85, up + w * 5.0) * smooth(0.0, 0.06, t),
-            );
-            // A pale ring, open in front, and the dark rim of the lid.
-            let to = vec3(q.x.abs(), q.y, q.z) - vec3(0.0360, 1.291, 0.724);
-            let d = to.length();
-            let back = smooth(0.012, -0.004, to.z + to.y * 0.5);
-            blend(
-                &mut c,
-                white * 0.6,
-                smooth(0.031, 0.024, d + w * 0.4) * (0.25 + 0.55 * back),
-            );
-            blend(&mut c, dark, smooth(0.0235, 0.0205, d));
-            // The tear line that runs down from its corner.
-            let line = (to.y + to.z * 0.75).abs();
-            blend(
-                &mut c,
-                dark * 2.5,
-                smooth(0.005, 0.002, line)
-                    * smooth(0.0, 0.01, to.z)
-                    * smooth(0.036, 0.024, to.z)
-                    * 0.8,
-            );
-            // White band, then the black nose.
-            blend(
-                &mut c,
-                white * 0.95,
-                smooth(0.202, 0.222, t + w * 0.4) * smooth(0.95, 0.45, up),
-            );
-            // The nose is bare and black, with a nostril on each side.
-            let pad = smooth(0.236, 0.243, t + w * 0.15)
-                * smooth(-0.15, 0.10, up)
-                * smooth(0.021, 0.017, q.x.abs());
-            blend(&mut c, dark * 1.4, pad);
-            if pad > 0.5 {
-                let hole = vec3(q.x.abs() - 0.0125, 0.0, (t - 0.253) * 0.7).length();
-                return Spot {
-                    colour: dark * (0.55 - 0.5 * smooth(0.006, 0.003, hole)),
-                    hair: 0.0,
-                    rough: 0.45,
-                };
-            }
+            return self.deer_face(q, base, mottle, w / 0.012);
         }
         Spot {
             colour: c.max(Vec3::ZERO),
             hair: hair * self.size,
             rough: 0.72,
+        }
+    }
+
+    /// The face of a white-tailed deer: a rufous cap, a dusky bridge, white
+    /// round the eye, behind the nose and on chin and throat.
+    fn deer_face(&self, q: Vec3, base: Vec3, mottle: f32, w: f32) -> Spot {
+        use crate::deer::{PUPIL, SKULL};
+        let blend = |c: &mut Vec3, to: Vec3, k: f32| *c = c.lerp(to, k.clamp(0.0, 1.0));
+        let white = vec3(0.62, 0.56, 0.48);
+        let dark = vec3(0.018, 0.015, 0.014);
+        let m = SKULL.mm(q);
+        let m = vec3(m.x.abs(), m.y, m.z);
+        let stroke = noise(q * vec3(60.0, 46.0, 18.0), self.seed + 3);
+        let fleck = 1.0 + mottle + 0.14 * stroke;
+        // The bare nose reaches back over the nostrils, highest in the middle.
+        let edge = 6.0 - 0.55 * (m.y - 26.0).max(0.0) - 0.30 * (m.x - 12.0).max(0.0);
+        let pad = m.z - edge;
+        if pad > 0.0 && m.y > 13.0 && m.x < 31.0 {
+            return Spot {
+                colour: dark * (1.0 + 2.0 * mottle),
+                hair: 0.0,
+                rough: 0.42,
+            };
+        }
+        let mut hair = 0.0032 + 0.0050 * smooth(-60.0, -200.0, m.z);
+        // Brown cheeks, paler and greyer towards the nose.
+        let mut c = base.lerp(vec3(0.225, 0.165, 0.115), 0.45) * fleck;
+        blend(
+            &mut c,
+            vec3(0.260, 0.205, 0.155) * fleck,
+            smooth(-150.0, -50.0, m.z) * 0.55,
+        );
+        // The bridge, dusky, broad between the eyes and narrow at the nose.
+        let half = 14.0 + 11.0 * smooth(-60.0, -150.0, m.z);
+        let above = m.y - (34.0 - 0.27 * m.z);
+        let bridge = smooth(half + 8.0, half - 6.0, m.x + 3.0 * w) * smooth(-14.0, 2.0, above);
+        blend(
+            &mut c,
+            vec3(0.085, 0.064, 0.052) * fleck,
+            bridge * smooth(-196.0, -160.0, m.z + 5.0 * w) * 0.78,
+        );
+        // The cap of the forehead, with dark hairs in it.
+        let cap = smooth(-150.0, -176.0, m.z + 5.0 * w) * smooth(84.0, 102.0, m.y + 0.10 * m.x);
+        blend(
+            &mut c,
+            base * vec3(0.92, 0.88, 0.86) * (1.0 + 1.6 * mottle + 0.35 * stroke),
+            cap * 0.85,
+        );
+        hair += 0.004 * cap;
+        // White round the eye, most above and before it, and a black rim.
+        let d = m - PUPIL;
+        let ring = vec3(d.x * 0.5, d.y, d.z * 0.72).length() + 2.5 * w;
+        blend(&mut c, white * 0.92, smooth(33.0, 20.0, ring) * 0.84);
+        blend(&mut c, dark, smooth(16.5, 13.5, ring) * 0.85);
+        // The gland before the eye, where the tears run.
+        let tear = smooth(4.0, 1.5, (d.y + 0.50 * d.z.max(0.0) + 2.0).abs())
+            * smooth(16.0, 21.0, d.z)
+            * smooth(40.0, 32.0, d.z);
+        blend(&mut c, dark * 2.0, tear * 0.85);
+        // The white band behind the nose, broken by black on top.
+        let band = smooth(-19.0, -9.0, pad + 3.0 * w) * smooth(48.0, 38.0, m.y);
+        blend(&mut c, white, band * 0.92);
+        let rim = smooth(-9.0, -2.0, pad + 2.0 * w) * smooth(32.0, 42.0, m.y);
+        blend(&mut c, dark * 2.0, rim * 0.8);
+        // White chin, jaw and throat, and a black mark on the lower lip.
+        let chin = smooth(3.0, -5.0, m.y + 2.0 * w) * smooth(-120.0, -60.0, m.z);
+        blend(&mut c, white, chin * 0.95);
+        let mark = vec3((m.x - 19.0) / 9.0, (m.y + 2.0) / 8.0, (m.z + 40.0) / 9.0).length();
+        blend(&mut c, dark * 2.0, smooth(1.2, 0.6, mark + 0.2 * w) * 0.8);
+        let throat = smooth(-12.0, -26.0, m.y + 4.0 * w) * smooth(-105.0, -140.0, m.z);
+        blend(&mut c, white, throat * 0.85);
+        hair += 0.008 * throat;
+        // Short before the eye, or it could not see ahead.
+        let clear = (d - vec3(0.0, 0.0, 8.0)).length();
+        hair *= 1.0 - 0.75 * smooth(36.0, 17.0, clear);
+        Spot {
+            colour: c.max(Vec3::ZERO),
+            hair: hair * self.size,
+            rough: 0.68,
         }
     }
 
@@ -247,9 +267,11 @@ impl Skin {
         }
         let base =
             vec3(0.235, 0.098, 0.040).lerp(vec3(0.135, 0.100, 0.075), 0.35 + 0.65 * self.winter);
-        let rim = smooth(0.72, 0.95, across.abs()).max(smooth(0.80, 0.98, up));
+        let rim = smooth(0.80, 0.97, across.abs()).max(smooth(0.88, 0.99, up));
         let c = if inside {
-            vec3(0.55, 0.45, 0.38)
+            // Long white hair off both edges, thin skin showing between.
+            let thin = smooth(0.62, 0.10, (across + 0.12).abs()) * smooth(0.02, 0.30, up);
+            vec3(0.56, 0.49, 0.42).lerp(vec3(0.250, 0.150, 0.105), 0.62 * thin)
         } else {
             base * 0.85
         };
