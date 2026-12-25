@@ -134,6 +134,8 @@ sea.pillar_coral
 sea.sea_plume
 sea.tube_sponge
 sea.barrel_sponge
+riviera.fountain
+riviera.house
 tree.oak
 tree.beech
 tree.birch
