@@ -17,11 +17,17 @@ pub struct Beast {
     pub neck: Vec<usize>,
     pub head: usize,
     pub legs: [[usize; 5]; 4],
+    /// Where the height of the hips is measured.
+    pub hips: [usize; 2],
 }
 
 impl Beast {
     /// `None` when it is no animal whose joints we know.
     pub fn of(t: &Take) -> Option<Self> {
+        Self::auto_rig(t).or_else(|| Self::biped(t))
+    }
+
+    fn auto_rig(t: &Take) -> Option<Self> {
         let at = |n: &str| t.joints.iter().position(|j| j.eq_ignore_ascii_case(n));
         // Auto-Rig Pro: front legs are copies of the hind ones.
         let leg = |front: &str, side: &str| -> Option<[usize; 5]> {
@@ -30,7 +36,34 @@ impl Beast {
         };
         let f = "_dupli_001";
         let neck = ["c_subneck_1_x", "c_subneck_2_x", "c_subneck_3_x", "neck_x"].iter().filter_map(|n| at(n)).collect();
-        Some(Self { pelvis: at("root_x")?, chest: at("spine_03_x")?, neck, head: at("head_x")?, legs: [leg(f, "_l")?, leg(f, "_r")?, leg("", "_l")?, leg("", "_r")?] })
+        let legs = [leg(f, "_l")?, leg(f, "_r")?, leg("", "_l")?, leg("", "_r")?];
+        Some(Self { pelvis: at("root_x")?, chest: at("spine_03_x")?, neck, head: at("head_x")?, legs, hips: [legs[2][1], legs[3][1]] })
+    }
+
+    /// 3ds Max's Biped on four feet: "wolf_-l-upperarm", "Bip01 L UpperArm".
+    fn biped(t: &Take) -> Option<Self> {
+        let plain: Vec<String> = t.joints.iter().map(|j| j.to_lowercase().replace([' ', '_'], "-")).collect();
+        let at = |n: &str| plain.iter().position(|j| j.strip_suffix(n).is_some_and(|before| before.ends_with('-')));
+        let leg = |s: &str, names: [&[&str]; 5]| -> Option<[usize; 5]> {
+            let mut out = [0; 5];
+            for (o, any) in out.iter_mut().zip(names) {
+                *o = any.iter().find_map(|n| at(&format!("{s}-{n}")))?;
+            }
+            Some(out)
+        };
+        // An elephant has no toes to move, and no link above its foot.
+        let front = |s| leg(s, [&["clavicle"], &["upperarm"], &["forearm"], &["hand"], &["finger0", "hand"]]);
+        let hind = |s| leg(s, [&["thigh"], &["calf"], &["horselink", "foot"], &["foot"], &["toe0", "foot"]]);
+        let legs = [front("l")?, front("r")?, hind("l")?, hind("r")?];
+        // On two feet it is a person.
+        let low = |j: usize| t.frames[0].pos[j].y;
+        let (hand, foot, hip) = (low(legs[0][3]), low(legs[2][3]), low(legs[2][0]));
+        if (hand - foot).abs() > 0.3 * (hip - foot).abs() {
+            return None;
+        }
+        let neck = ["neck", "neck1", "neck2", "neck3"].iter().filter_map(|n| at(n)).collect();
+        let chest = ["spine2", "spine1", "spine"].iter().find_map(|n| at(n))?;
+        Some(Self { pelvis: at("pelvis")?, chest, neck, head: at("head")?, legs, hips: [legs[2][0], legs[3][0]] })
     }
 }
 
@@ -82,7 +115,7 @@ pub fn way(t: &Take, b: &Beast) -> Option<Way> {
     let ahead = Vec3::new(ahead.x, 0.0, ahead.z).try_normalize()?;
     let up = Vec3::Y;
     let floor = b.legs.iter().map(|l| (0..n).map(|i| g[i].pos[l[4]].y).fold(f32::MAX, f32::min)).sum::<f32>() / 4.0;
-    let hip = mean(&|i| (g[i].pos[b.legs[2][1]] + g[i].pos[b.legs[3][1]]) * 0.5).y - floor;
+    let hip = mean(&|i| (g[i].pos[b.hips[0]] + g[i].pos[b.hips[1]]) * 0.5).y - floor;
     let body = |i: usize| (g[i].pos[b.pelvis] + g[i].pos[b.chest]) * 0.5;
     // Where the feet go, seen from a body that keeps its pace.
     let home = mean(&body);
