@@ -12,6 +12,7 @@ pub mod falls_fx;
 pub mod gpu_skin;
 pub mod gpu_timer;
 pub mod late_look;
+mod light_book;
 pub mod launch;
 pub mod ledge;
 pub mod layout;

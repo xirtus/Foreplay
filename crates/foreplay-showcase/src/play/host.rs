@@ -356,21 +356,26 @@ mod tests {
             s.frame(1.0 / 60.0);
         }
         let mut shots = Vec::new();
-        for way in ["0", "1"] {
-            // SAFETY: the renderer reads it on this thread.
-            unsafe { std::env::set_var("FP_SHADE_HIDDEN", way) };
+        for (hidden, cutouts) in [("1", "0"), ("0", "0"), ("0", "1")] {
+            // SAFETY: the renderer reads them on this thread.
+            unsafe {
+                std::env::set_var("FP_SHADE_HIDDEN", hidden);
+                std::env::set_var("FP_CUTOUT_Z", cutouts);
+            }
             for _ in 0..5 {
                 s.frame(0.0);
             }
             shots.push(s.frame(0.0).clone());
-            println!("FP_SHADE_HIDDEN={way}: {}", s.renderer.last_gpu_times.as_deref().unwrap_or("no timestamps"));
+            println!("FP_SHADE_HIDDEN={hidden} FP_CUTOUT_Z={cutouts}: {}", s.renderer.last_gpu_times.as_deref().unwrap_or("no timestamps"));
             if let Some(d) = std::env::var_os("FP_SHOTS") {
-                shots.last().expect("shot").save(Path::new(&d).join(format!("hidden{way}.png"))).expect("save");
+                shots.last().expect("shot").save(Path::new(&d).join(format!("hidden{hidden}{cutouts}.png"))).expect("save");
             }
         }
-        let far = shots[0].pixels().zip(shots[1].pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 8)).count();
-        println!("{far} of {} pixels differ", 640 * 360);
-        assert!(far < 640 * 360 / 200, "{far} pixels differ");
+        for shot in &shots[1..] {
+            let far = shots[0].pixels().zip(shot.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 8)).count();
+            println!("{far} of {} pixels differ", 640 * 360);
+            assert!(far < 640 * 360 / 200, "{far} pixels differ");
+        }
     }
 
     /// A frame turned by late look is much closer to the frame the turned camera

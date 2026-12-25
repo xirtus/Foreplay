@@ -542,6 +542,8 @@ pub struct Renderer {
     p_object: wgpu::RenderPipeline,
     /// `p_object` for meshes that throw no fragment away, so that hidden ones are never shaded.
     p_object_solid: wgpu::RenderPipeline,
+    /// Cutouts' depth alone, then the shading of what is seen of them.
+    p_cutout_z: [wgpu::RenderPipeline; 2],
     p_object_shadow: wgpu::RenderPipeline,
     p_object_shadow_solid: wgpu::RenderPipeline,
     /// The sea only (the same reason as `p_object_solid`).
@@ -688,6 +690,8 @@ struct GrassPass {
     field: crate::grassfield::GrassField,
     stream: crate::grassfield::GrassStream,
     pipeline: wgpu::RenderPipeline,
+    /// The blades' depth alone, then the shading of what is seen (see `p_cutout_z`).
+    seen: [wgpu::RenderPipeline; 2],
     /// Resident instances per species after the last stream update.
     resident: [u32; 4],
 }
@@ -1229,6 +1233,15 @@ impl Renderer {
         let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
         let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_object_solid = mk_with(&[("CUTOUT", 0.0)], "object solid", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
+        // `FP_CUTOUT_Z=1`: leaves and grass first draw their depth, then only what is seen is shaded
+        let seen_only = wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Equal), ..depth_rev(false) };
+        let p_cutout_z = {
+            let buffers = [Some(vlayout()), Some(ilayout())];
+            [
+                mk("cutout depth", &pl_main, &scene_mod, "vs_object", Some("fs_cutout_depth"), &buffers, None, None, Some(depth_rev(true))),
+                mk_with(&[("CUTOUT", 0.0)], "cutout seen", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &buffers, Some(HDR), None, Some(seen_only.clone())),
+            ]
+        };
         let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_object_shadow_solid = mk("object shadow solid", &pl_main, &scene_mod, "vs_object_shadow", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
@@ -1270,7 +1283,12 @@ impl Renderer {
             }
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("grass"), bind_group_layouts: &[Some(&bgl), Some(gpu.frame_bind_group_layout()), Some(gpu.species_bind_group_layout())], immediate_size: 0 });
             let pipeline = mk("grass", &pl, &scene_mod, "vs_grass", Some("fs_grass"), &[Some(GroundFoliageVertex::LAYOUT)], Some(HDR), None, Some(depth_rev(true)));
-            Some(GrassPass { gpu, field, stream: crate::grassfield::GrassStream::new(), pipeline, resident: [0; 4] })
+            let blades = [Some(GroundFoliageVertex::LAYOUT)];
+            let seen = [
+                mk("grass depth", &pl, &scene_mod, "vs_grass", None, &blades, None, None, Some(depth_rev(true))),
+                mk("grass seen", &pl, &scene_mod, "vs_grass", Some("fs_grass"), &blades, Some(HDR), None, Some(seen_only.clone())),
+            ];
+            Some(GrassPass { gpu, field, stream: crate::grassfield::GrassStream::new(), pipeline, seen, resident: [0; 4] })
         });
         let tiny = |label: &str, px: [u8; 4]| {
             device
@@ -1527,6 +1545,7 @@ impl Renderer {
             p_terrain_shadow,
             p_object,
             p_object_solid,
+            p_cutout_z,
             p_object_shadow,
             p_object_shadow_solid,
             p_sea,
@@ -2705,6 +2724,8 @@ impl Renderer {
         // where they still show. `FP_SHADE_HIDDEN=1` keeps the old way, to compare: ground and
         // sky first, and every shader with its `discard`.
         let shade_hidden = std::env::var("FP_SHADE_HIDDEN").is_ok_and(|v| v != "0");
+        // leaves and grass: depth first, then shade only what is seen of them
+        let cutout_z = std::env::var("FP_CUTOUT_Z").is_ok_and(|v| v != "0");
         let terrain = |rp: &mut wgpu::RenderPass| {
             rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -2768,29 +2789,61 @@ impl Renderer {
                 let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
                 this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &frustum_vp, view.eye);
             }
-            if let Some(gt) = &this.gpu_timer {
-                // timed apart from the rest: one pass more, only while timing
-                drop(rp);
-                gt.mark(&mut enc, "static");
-                rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, false, "opaque things");
-                rp.set_bind_group(0, &t.bg_main, &[]);
+            // while timing, every part is a pass of its own
+            macro_rules! timed {
+                ($name:literal) => {
+                    if let Some(gt) = &this.gpu_timer {
+                        drop(rp);
+                        gt.mark(&mut enc, $name);
+                        rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, false, "opaque things");
+                        rp.set_bind_group(0, &t.bg_main, &[]);
+                    }
+                };
             }
-            for cutout in [false, true] {
-                rp.set_pipeline(if cutout || shade_hidden { &this.p_object } else { &this.p_object_solid });
+            timed!("static");
+            let instanced = |rp: &mut wgpu::RenderPass, cutout: bool| {
                 for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
-                    draw(&mut rp, m, &this.identity_inst, 1);
+                    draw(rp, m, &this.identity_inst, 1);
                 }
                 for (k, buf, n, _, _) in &inst_bufs {
                     if *n > 0 && this.sets[*k].mesh.cutout == cutout {
-                        draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+                        draw(rp, &this.sets[*k].mesh, buf, *n);
                     }
                 }
-            }
-            if let Some(gr) = &this.grass {
-                rp.set_pipeline(&gr.pipeline);
-                gr.gpu.draw_with_host_pipeline(&mut rp, 1, 2);
+            };
+            rp.set_pipeline(if shade_hidden { &this.p_object } else { &this.p_object_solid });
+            instanced(&mut rp, false);
+            timed!("solids");
+            if cutout_z {
+                let [depth, seen] = &this.p_cutout_z;
+                drop(rp);
+                {
+                    let mut rp = depth_pass(&mut enc, &t.v_depth, "cutout depth");
+                    rp.set_bind_group(0, &t.bg_main, &[]);
+                    rp.set_pipeline(depth);
+                    instanced(&mut rp, true);
+                    if let Some(gr) = &this.grass {
+                        rp.set_pipeline(&gr.seen[0]);
+                        gr.gpu.draw_with_host_pipeline(&mut rp, 1, 2);
+                    }
+                }
+                if let Some(gt) = &this.gpu_timer {
+                    gt.mark(&mut enc, "cutout_z");
+                }
+                rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, false, "opaque things");
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                rp.set_pipeline(seen);
+            } else {
                 rp.set_pipeline(&this.p_object);
             }
+            instanced(&mut rp, true);
+            timed!("cutouts");
+            if let Some(gr) = &this.grass {
+                rp.set_pipeline(if cutout_z { &gr.seen[1] } else { &gr.pipeline });
+                gr.gpu.draw_with_host_pipeline(&mut rp, 1, 2);
+            }
+            timed!("blades");
+            rp.set_pipeline(&this.p_object);
             if let Some(fl) = full_floor {
                 fl.borrow().draw(&mut rp, &t.bg_main);
                 rp.set_bind_group(0, &t.bg_main, &[]);
@@ -3224,6 +3277,20 @@ impl StaticClusters {
 }
 
 /// `clear` is for the colour: the ground's depth is already there.
+/// Draws depth alone, onto what is there.
+fn depth_pass<'e>(enc: &'e mut wgpu::CommandEncoder, dv: &wgpu::TextureView, label: &'static str) -> wgpu::RenderPass<'e> {
+    enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: dv,
+            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
+}
+
 fn opaque_pass<'e>(enc: &'e mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, dv: &wgpu::TextureView, clear: bool, label: &'static str) -> wgpu::RenderPass<'e> {
     enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),

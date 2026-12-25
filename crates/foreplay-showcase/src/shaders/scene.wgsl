@@ -674,7 +674,7 @@ struct VIn {
 }
 
 struct VOut {
-    @builtin(position) pos: vec4f,
+    @builtin(position) @invariant pos: vec4f, // cutouts may be drawn twice: depth, then colour
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
@@ -1172,6 +1172,20 @@ fn dressed_stone(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, 
     s.emissive = vec3f(0.0);
     s.spec = 0.7;
     return s;
+}
+
+// Only the holes that `object_shade` cuts (its `CUTOUT` tests), for a depth pass before it: then
+// every pixel of the leaves is shaded once, not once for each leaf behind another.
+@fragment
+fn fs_cutout_depth(i: VOut) {
+    let auv = atlas_uv(i.uv, i.aux);
+    let a = textureSample(t_atlas, s_linear, auv).a;
+    let fw = max(length(dpdx(auv)), length(dpdy(auv))) * 2048.0;
+    let wide = smoothstep(1.0, 8.0, fw);
+    let grain = ign(i.pos.xy);
+    if (i.mat == 9u && a < mix(0.5, 0.36, wide) + (grain - 0.5) * 0.16) { discard; }
+    if (i.mat == 24u && a < mix(0.5, 0.33, wide) + (grain - 0.5) * 0.14) { discard; }
+    if (i.mat == 28u && grain < smoothstep(32.0, 42.0, length(g.cam_pos.xyz - i.world))) { discard; }
 }
 
 @fragment

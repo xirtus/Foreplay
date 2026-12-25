@@ -33,15 +33,32 @@ impl Scene {
         let t = std::time::Instant::now();
         let layout = crate::launch::level_layout(level);
         eprintln!("[scene] layout {:?}", t.elapsed());
-        let mut content = Content::default();
         let t = std::time::Instant::now();
-        content.merge(crate::town::build(&layout));
-        eprintln!("[scene] town {:?}", t.elapsed());
-        content.merge(crate::harbor::build(&layout));
-        content.merge(crate::marine::build(&layout));
-        eprintln!("[scene] harbour+marine {:?}", t.elapsed());
-        content.merge(crate::vegetation::build(&layout));
-        eprintln!("[scene] vegetation {:?}", t.elapsed());
+        let mut content = Content::default();
+        crate::light_book::open();
+        // the parts know nothing of each other; plain threads, as some wait for a lock while others
+        // share their work out
+        type Part = fn(&Layout) -> Content;
+        let parts: [(&str, Part); 4] = [("town", crate::town::build), ("harbour", crate::harbor::build), ("marine", crate::marine::build), ("vegetation", crate::vegetation::build)];
+        std::thread::scope(|s| {
+            let part = |name: &str| std::thread::Builder::new().name(name.into()).stack_size(8 << 20);
+            let caves = part("caves").spawn_scoped(s, || crate::cave::IslandCave::all(&layout)).expect("a thread");
+            let made = parts.map(|(name, make)| {
+                let layout = &layout;
+                let run = move || {
+                    let made = make(layout);
+                    eprintln!("[scene] {name} {:?}", t.elapsed());
+                    made
+                };
+                part(name).spawn_scoped(s, run).expect("a thread")
+            });
+            for m in made {
+                content.merge(m.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+            }
+            caves.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        });
+        crate::light_book::save();
+        eprintln!("[scene] all parts {:?}", t.elapsed());
         // high-detail escarpment rock over the stretched heightfield cliff band
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
         content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
@@ -290,4 +307,44 @@ pub fn side_falls(lay: &Layout) -> Vec<crate::layout::Waterfall> {
         out.push(crate::layout::Waterfall { lip: Vec3::new(x, top + 0.15, lip_z), width: w, foot: Vec3::new(x, foot_y, fz) });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Vertex;
+
+    /// Built twice, everything is the same to the last bit; else the files that keep what took
+    /// long to build are never found again.
+    #[test]
+    #[ignore = "builds the island's parts twice, takes minutes"]
+    fn the_island_comes_out_the_same_twice() {
+        let mut all_same = true;
+        let mut same = |name: &str, a: &Mesh, b: &Mesh| {
+            let bits = |v: &Vertex| bytemuck::cast::<Vertex, [u32; 16]>(*v);
+            let other: Vec<usize> = (0..a.vertices.len().min(b.vertices.len())).filter(|&i| bits(&a.vertices[i]) != bits(&b.vertices[i])).collect();
+            if a.vertices.len() != b.vertices.len() || a.indices != b.indices || !other.is_empty() {
+                all_same = false;
+                eprintln!("{name}: {} and {} vertices, {} of them differ, indices alike: {}", a.vertices.len(), b.vertices.len(), other.len(), a.indices == b.indices);
+                for &i in other.iter().step_by(other.len() / 4 + 1) {
+                    eprintln!("  {i}: {:?}\n  {i}: {:?}", a.vertices[i], b.vertices[i]);
+                }
+            }
+        };
+        for role in ["town.fountain", "harbour.fountain"] {
+            same(role, &crate::riviera::fresh(role).solid, &crate::riviera::fresh(role).solid);
+        }
+        let layouts = [0, 1].map(|_| crate::launch::level_layout(crate::launch::LEVELS[0]));
+        let [a, b] = &layouts;
+        same("cascade", &a.cascade.mesh, &b.cascade.mesh);
+        same("cliff", &a.cliff.mesh(a), &b.cliff.mesh(b));
+        same("ledges", &crate::ledge::mesh(&a.shelves), &crate::ledge::mesh(&b.shelves));
+        same("skatepark", &crate::skatepark::mesh(a), &crate::skatepark::mesh(b));
+        type Part = fn(&Layout) -> Content;
+        let parts: [(&str, Part); 5] = [("town", crate::town::build), ("harbour", crate::harbor::build), ("marine", crate::marine::build), ("vegetation", crate::vegetation::build), ("railway", crate::railway::build)];
+        for (name, part) in parts {
+            same(name, &part(a).opaque, &part(b).opaque);
+        }
+        assert!(all_same);
+    }
 }

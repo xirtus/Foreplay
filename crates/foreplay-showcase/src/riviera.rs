@@ -55,13 +55,18 @@ pub fn ready(role: &str) -> Arc<Ready> {
     if let Some(r) = KEPT.lock().unwrap().get(role) {
         return r.clone();
     }
+    let out = Arc::new(fresh(role));
+    KEPT.lock().unwrap().insert(role.into(), out.clone());
+    out
+}
+
+pub(crate) fn fresh(role: &str) -> Ready {
     let t = std::time::Instant::now();
     let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
     let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
     let grown = kind.grow(&Ask::new(&r.pick.settings, r.seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
-    let out = Arc::new(dress(&grown));
+    let out = dress(&grown);
     eprintln!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed());
-    KEPT.lock().unwrap().insert(role.into(), out.clone());
     out
 }
 
