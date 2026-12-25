@@ -740,6 +740,7 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
     let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
     // From behind and aside, low, then at a run.
     let hit = cat.mass / (cat.mass + prey.mass);
+    let small = prey.mass < 0.3 * cat.mass;
     let (w, h) = (640, 480);
     let columns = frames.min(4);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * frames.div_ceil(columns)) as u32);
@@ -750,6 +751,8 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
         // Over the withers and round the shoulder, teeth in the nape; then the throat.
         let near = -1.0;
         let (paws, bite) = match b.upper().filter(|_| b.fallen() > 0.6) {
+            // Small prey is pinned under both paws and held by the nape.
+            Some(up) if small => ([b.on(Part::Shoulder, up), b.on(Part::Flank, up)], b.on(Part::Nape, up)),
             Some(up) => ([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], b.on(Part::Throat, up)),
             None => ([b.on(Part::Shoulder, near), b.on(Part::Withers, -near)], b.on(if prey.hip > 1.6 * cat.hip { Part::Neck } else { Part::Nape }, near)),
         };
@@ -766,7 +769,7 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
                 // It has walked round to the belly.
                 eats = true;
                 let out = (at - b.on(Part::Flank, up)).with_y(0.0).normalize();
-                a = Walker::new(cat, at + out * 0.75, (-out.x).atan2(-out.z));
+                a = Walker::new(cat, at + out * 0.75 * (cat.hip / 0.61), (-out.x).atan2(-out.z));
             }
             a.feeds(at);
         } else if a.leaping().is_some() || a.holds() {
@@ -788,8 +791,8 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
         b.step(dt, &flees, ground);
         t += dt;
         if t >= from + (to - from) * shown as f32 / (frames - 1).max(1) as f32 {
-            let c = b.on(Part::Withers, near).lerp(a.on(Part::Withers, 1.0), 0.5).with_y(0.55);
-            let far = a.at.distance(b.at).max(1.5);
+            let c = b.on(Part::Withers, near).lerp(a.on(Part::Withers, 1.0), 0.5).with_y(0.55 * (cat.hip / 0.61));
+            let far = a.at.distance(b.at).max(1.5 * cat.hip / 0.61);
             let way = match get(4, "side").as_str() {
                 "front" => vec3(0.2, 0.25, 1.0),
                 "far" => vec3(1.0, 0.25, 0.1),
