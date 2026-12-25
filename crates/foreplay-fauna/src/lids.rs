@@ -847,8 +847,19 @@ impl Plan {
         match (sight, self.name) {
             // A heavy upper lid, against the sand.
             (_, "dromedary") => Slit {
-                up: 0.42,
-                low: 0.664,
+                up: 0.32,
+                low: 0.58,
+                ends: [1.62, 1.26],
+                level: 0.70,
+                dark: [0.70, 1.0, 0.75],
+                dive: 0.36,
+                reach: 0.66,
+                sink: 0.58,
+                lift: 0.075,
+                thick: 0.10,
+                sharp: 0.40,
+                fold: 0.12,
+                crease: 0.03,
                 ..round
             },
             // A long inner corner that runs down into the tear groove, under a
@@ -1193,7 +1204,7 @@ impl Plan {
     fn lash(&self) -> [f32; 2] {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
-            (_, "dromedary") => [3.2, 2.1],
+            (_, "dromedary") => [4.0, 2.1],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],

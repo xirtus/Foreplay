@@ -119,7 +119,7 @@ pub static YELLOWFIN: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::Tuna,
         at: vec2(0.082, 0.045),
-        open: 0.0205,
+        open: 0.0230,
         bulge: 0.02,
     },
     nostrils: &[[0.044, 0.053, 0.0014]],
@@ -164,8 +164,8 @@ pub static YELLOWFIN: Plan = Plan {
         Fin {
             seat: Seat::Back(0.568, 0.648),
             rim: &[
-                [0.716, 0.258],
-                [0.703, 0.222],
+                [0.735, 0.240],
+                [0.716, 0.208],
                 [0.684, 0.180],
                 [0.672, 0.150],
                 [0.674, 0.122],
@@ -241,15 +241,15 @@ pub static YELLOWFIN: Plan = Plan {
                 at: vec2(0.246, 0.030),
                 base: 0.032,
                 off: 0.34,
-                hang: 0.20,
+                hang: 0.02,
                 twist: 0.40,
             },
             rim: &[
-                [0.275, -0.052],
-                [0.240, -0.050],
-                [0.190, -0.047],
-                [0.130, -0.044],
-                [0.070, -0.040],
+                [0.330, -0.016],
+                [0.285, -0.028],
+                [0.220, -0.038],
+                [0.150, -0.043],
+                [0.075, -0.040],
             ],
             rays: 30.0,
             spines: 0.0,
@@ -352,12 +352,12 @@ fn paint(s: &Spot) -> Coat {
     let gold = smooth(edge - 0.052, edge - 0.020, p.y) * smooth(0.05, 0.12, p.x);
     c = c.over(silver(vec3(0.78, 0.47, 0.045), 0.50), 0.80 * gold);
     let green = smooth(edge - 0.014, edge - 0.002, p.y);
-    c = c.over(silver(vec3(0.080, 0.26, 0.31), 0.60), 0.9 * green);
+    c = c.over(silver(vec3(0.110, 0.17, 0.13), 0.55), 0.8 * green);
     let back = smooth(edge - 0.004, edge + 0.012, p.y);
     c = c.over(
         Coat {
-            colour: vec3(0.016, 0.034, 0.075),
-            silver: 0.42,
+            colour: vec3(0.009, 0.019, 0.040),
+            silver: 0.32,
             play: 0.5,
             rough: 0.24,
             lift: 0.0,
@@ -374,10 +374,10 @@ fn paint(s: &Spot) -> Coat {
         );
         let brass = smooth(0.030, 0.062, p.y) * smooth(0.10, 0.13, p.x);
         h = h.over(silver(vec3(0.58, 0.46, 0.12), 0.60), 0.6 * brass);
-        let top = 0.066 + 0.16 * (p.x - 0.05);
+        let top = 0.060 + 0.10 * (p.x - 0.05);
         h = h.over(
             Coat {
-                colour: vec3(0.014, 0.024, 0.045),
+                colour: vec3(0.009, 0.015, 0.028),
                 silver: 0.30,
                 play: 0.4,
                 rough: 0.25,
