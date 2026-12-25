@@ -1616,7 +1616,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "house mouse" => 0.050,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
-        _ => 1.0,
+        // Any other big one from further off.
+        _ => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.8),
     };
     let level = (beast.ahead * vec3(1.0, 0.0, 1.0)).normalize();
     let left = Vec3::Y.cross(level);
