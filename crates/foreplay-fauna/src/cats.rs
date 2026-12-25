@@ -625,6 +625,9 @@ impl Plan {
                 row.3 *= shut;
                 row.4 *= shut;
             }
+            if row.1[0] == 0.0 && row.2[0] == 0.0 {
+                row.2[2] -= crate::lion_coat::droop(c.who, 0.0);
+            }
             if row.1[2] < 0.0 && row.2[2] < 0.0 {
                 for p in [&mut row.1, &mut row.2] {
                     p[2] -= crate::lion_coat::droop(c.who, p[0]);

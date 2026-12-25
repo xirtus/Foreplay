@@ -194,14 +194,14 @@ impl Skin {
         // In steps of which 37 are from the middle to the eye.
         let k = f.iris[0] / 37.0;
         let m = m / k;
-        let tawny = vec3(0.400, 0.272, 0.172).lerp(vec3(0.365, 0.270, 0.190), self.tint);
+        let tawny = vec3(0.360, 0.262, 0.182).lerp(vec3(0.365, 0.270, 0.190), self.tint);
         let pale = vec3(0.50, 0.385, 0.265);
         let mut c = tawny * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.017;
         let y = p.q.y + p.w * 0.012;
         // The head's short grey coat goes over into the neck's by degrees.
         let crest = 0.0045 + 0.009 * smooth(-85.0, -230.0, m.y);
-        let ash = 0.70 * smooth(-240.0, -130.0, m.y);
+        let ash = 0.75 * smooth(-420.0, -170.0, m.y);
         if in_tail(p.on) {
             let tip = smooth(-0.86, -0.94, p.q.z - 0.6 * (p.q.y - 0.10) + p.w * 0.02);
             blend(&mut c, tawny * 0.62, smooth(0.0, 0.8, p.top) * 0.6);
