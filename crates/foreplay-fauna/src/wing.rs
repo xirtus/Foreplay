@@ -8,6 +8,7 @@ use crate::lids::Eyeball;
 use crate::plumage::Feather3;
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::{AnimalEye, EyeRecipe};
+use foreplay_motion::animal::air::{self, Way};
 use std::f32::consts::{PI, TAU};
 
 pub const TRUNK: u8 = 0;
@@ -544,18 +545,17 @@ impl Clay {
 /// How a kind of bird flies.
 #[derive(Clone, Copy, Debug)]
 pub struct Manner {
-    /// Metres a second, and beats a second.
+    /// Metres a second.
     pub speed: f32,
-    pub rate: f32,
+    /// How it beats its wings, by Instinct, and from tip to tip of them in
+    /// metres.
+    pub way: &'static Way,
+    pub span: f32,
     /// It beats all the time but for a short glide.
     pub busy: bool,
     /// Seconds from one burst of beats to the next with a glide between, for
     /// one that goes up and down in waves; else 0.
     pub waves: f32,
-    /// How far up and down its arms go, and how far it folds them on the way
-    /// up.
-    pub sweep: f32,
-    pub fold: f32,
     /// How far down it looks, and how much it turns its head to look about.
     pub bow: f32,
     pub gaze: f32,
@@ -573,9 +573,12 @@ pub struct Flight {
     pub speed: f32,
     /// How far it leans to its left.
     pub bank: f32,
-    /// How hard it beats, 0 on still wings.
+    /// How full its beats are, 0 on still wings.
     pub beat: f32,
-    /// Where in a beat it is: 0 at the top, 0.45 at the bottom.
+    /// How hard it works, 0 on its way and 1 as it takes off, climbs or comes
+    /// in: it beats faster and wider then.
+    pub strain: f32,
+    /// Where in a beat it is: 0 at the top, and at [`Way::down`] at the bottom.
     pub phase: f32,
     /// How far its nose points up.
     pub pitch: f32,
@@ -586,6 +589,8 @@ pub struct Flight {
     /// bent, at 1 they lie back along its sides.
     pub tuck: f32,
     time: f32,
+    /// How hard it would work, which it takes up softly.
+    strains: f32,
     pub rest: Vec<Vec3>,
 }
 
@@ -599,7 +604,10 @@ impl Flight {
             speed: manner.speed,
             bank: 0.0,
             beat: 0.0,
-            phase: 0.0,
+            strain: 0.0,
+            strains: 0.0,
+            // No two of a flock beat together.
+            phase: (0.37 * time).rem_euclid(1.0),
             pitch: 0.0,
             settle: 0.0,
             tuck: 0.0,
@@ -629,7 +637,7 @@ impl Flight {
         } else {
             0.0
         };
-        let quick = 0.86 * self.manner.rate;
+        let quick = 0.86 * self.manner.way.beats[0];
         self.beat += (work - self.beat) * (1.0 - (-quick * dt).exp());
         let turning = (self.speed / round * smooth(1.5, 0.3, (far - round).abs() / round)
             + 0.6 * miss)
@@ -646,7 +654,7 @@ impl Flight {
                 0.0
             };
         self.at += (vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed + Vec3::Y * climb) * dt;
-        self.phase = (self.phase + dt * self.manner.rate * smooth(0.02, 0.2, self.beat)).fract();
+        self.beats(dt, climb / 3.0);
     }
 
     /// On by `dt` seconds to `at`, on a way that somebody else has laid. `work`
@@ -672,8 +680,26 @@ impl Flight {
         self.at = at;
         self.settle = settle;
         self.beat += (work - self.beat) * soft(8.0);
-        let beats = smooth(0.02, 0.2, self.beat);
-        self.phase = (self.phase + dt * self.manner.rate * beats).fract();
+        // Slow flight is hard work, and so is the way up.
+        let slow = smooth(0.75, 0.35, self.speed / self.manner.speed);
+        self.beats(dt, slow.max(way.y / 2.5).max(1.6 * settle));
+    }
+
+    /// On in its beat by `dt` seconds, when it has to work so hard.
+    fn beats(&mut self, dt: f32, strain: f32) {
+        let soft = 1.0 - (-5.0 * dt).exp();
+        self.strains += (strain.clamp(0.0, 1.0) - self.strains) * soft;
+        self.strain += (self.strains - self.strain) * soft;
+        let rate = self.manner.way.rate(self.strain) * smooth(0.02, 0.2, self.beat);
+        self.phase = (self.phase + dt * rate).fract();
+    }
+
+    /// Its wing from shoulder to tip.
+    fn wing(&self) -> air::Wing {
+        let at = |k: usize| self.rest[usize::from(ARMS[0]) + k].x;
+        air::Wing {
+            bones: [at(1) - at(0), at(2) - at(1), 0.5 * self.manner.span - at(2)],
+        }
     }
 
     #[must_use]
@@ -714,56 +740,180 @@ impl Flight {
             Quat::from_rotation_z(0.25 * sway(0.9, 0.5) - 0.3 * self.bank)
                 * Quat::from_rotation_x(0.06 * sway(1.3, 0.0)),
         );
-        // Down is quicker than up; the hand comes after the arm.
-        let stroke = |late: f32| {
-            let p = (self.phase - late).rem_euclid(1.0);
-            let p = if p < 0.45 {
-                p / 0.45 * 0.5
-            } else {
-                0.5 + (p - 0.45) / 0.55 * 0.5
-            };
-            (p * TAU).cos()
-        };
-        let Manner { sweep, fold, .. } = self.manner;
-        // On the way up the wing is drawn in: elbow ahead, wrist back.
+        // Drawn in, it does not beat.
         let laid = smooth(0.6, 1.0, self.settle);
-        let shut =
-            fold * self.beat * smooth(0.40, 0.65, self.phase) * smooth(1.0, 0.80, self.phase);
         // Bent like a W first, then straight back.
         let bent = smooth(0.0, 0.55, self.tuck) * smooth(1.0, 0.60, self.tuck);
         let gone = smooth(0.60, 1.0, self.tuck);
+        let full = self.beat * (1.0 - laid) * (1.0 - bent.max(gone));
+        let way = self.manner.way;
+        let limb = way.limb(self.wing(), self.phase, full, self.strain);
+        // Its body is made with wings that arch a bit; a beat starts from
+        // straight ones.
+        let arch = {
+            let at = |k: usize| self.rest[usize::from(ARMS[0]) + k];
+            let slope = |k: usize| {
+                let d = at(k + 1) - at(k);
+                d.y.atan2(d.x)
+            };
+            [slope(0), slope(1) - slope(0), slope(2) - slope(1)].map(|a| full * a)
+        };
         for (s, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let k = usize::from(ARMS[s]);
-            let lift = |a: f32| Quat::from_rotation_z(a * side);
             let flutter = 0.012 * sway(3.1, side) + 0.008 * sway(7.3, side * 2.0);
-            let arm = 0.02 + flutter + self.beat * (0.08 + sweep * stroke(0.0));
-            let fore = -0.02 + flutter + self.beat * (0.38 * sweep * stroke(0.09) - 0.06);
-            let hand = 0.03 * calm + self.beat * (0.81 * sweep * stroke(0.17) - 0.05);
-            let twist = Quat::from_rotation_x(0.16 * self.beat * stroke(0.25));
+            // How much further up and back than Instinct has each joint: the
+            // wing gives in the wind, and is drawn in to fall or to sit.
+            let more = [
+                (flutter, 1.2 * laid + 0.25 * bent + 1.25 * gone),
+                (flutter, -0.55 * bent),
+                (0.0, 1.25 * bent + 0.2 * gone),
+            ];
+            for (j, (up, back)) in more.into_iter().enumerate() {
+                let own = 1.0 - bent.max(gone).max(laid);
+                let mut bend = limb.joints[j];
+                bend.up = (bend.up + up) * (1.0 - laid);
+                bend.back = bend.back * own + back;
+                let mut turn = bend.turn(side);
+                let mut down = arch[j];
+                if j == 2 {
+                    turn *= Quat::from_rotation_x(limb.twist);
+                    down += limb.hang;
+                }
+                turn *= Quat::from_rotation_z(-down * side);
+                hang(k + j, if j == 0 { 0 } else { k + j - 1 }, turn);
+            }
             // Fingers bend up while they carry.
-            let tip = 0.10 + 0.04 * sway(5.7, side) + self.beat * 0.28 * stroke(0.22);
-            let back = Quat::from_rotation_y(
-                (0.35 * shut + 1.2 * laid + 0.25 * bent + 1.25 * gone) * side,
-            );
-            hang(k, 0, lift(arm * (1.0 - laid)) * back);
-            hang(
-                k + 1,
-                k,
-                lift(fore) * Quat::from_rotation_y((-0.6 * shut - 0.55 * bent) * side),
-            );
-            hang(
-                k + 2,
-                k + 1,
-                lift(hand)
-                    * twist
-                    * Quat::from_rotation_y((1.4 * shut + 1.25 * bent + 0.2 * gone) * side),
-            );
-            hang(k + 3, k + 2, lift(tip));
+            let tip = 0.10 * (1.0 - full) + 0.04 * sway(5.7, side) + limb.tip;
+            hang(k + 3, k + 2, Quat::from_rotation_z(tip * side));
+        }
+        // The trunk goes up as the wings come down; the neck takes most of it
+        // away from the head.
+        for (k, (_, at)) in joints.iter_mut().enumerate() {
+            let part = if k == usize::from(SKULL) {
+                air::HEAD
+            } else {
+                1.0
+            };
+            at.y += part * limb.rise;
         }
         Pose {
             joints,
             stream: Vec3::ZERO,
             effort: Effort::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{condor, cormorant, crow, flamingo, frigatebird, gull, macaw, owl, pelican, tern};
+    use crate::{eagle, seabird::Kind, toucan, vulture};
+
+    /// Every bird that flies this way, and its body.
+    fn all() -> Vec<(&'static str, Flight, Body)> {
+        let sea = |name, k: &'static Kind| (name, k.flight(Vec3::ZERO, 0.0, 0.0), k.grow());
+        let of = |f: fn(Vec3, f32, f32) -> Flight| f(Vec3::ZERO, 0.0, 0.0);
+        vec![
+            sea("gull", &gull::WESTERN),
+            sea("pelican", &pelican::CALIFORNIAN),
+            sea("cormorant", &cormorant::DOUBLE_CRESTED),
+            sea("tern", &tern::ELEGANT),
+            sea("eagle", &eagle::GOLDEN),
+            sea("vulture", &vulture::TURKEY),
+            sea("frigatebird", &frigatebird::MAGNIFICENT),
+            ("condor", of(condor::flight), condor::grow()),
+            ("crow", of(crow::flight), crow::grow()),
+            ("owl", of(owl::flight), owl::grow()),
+            ("flamingo", of(flamingo::flight), flamingo::grow()),
+            ("macaw", of(macaw::flight), macaw::grow()),
+            ("toucan", of(toucan::flight), toucan::grow()),
+        ]
+    }
+
+    /// The tips of the wings it really has go as far as Instinct says.
+    #[test]
+    fn the_tips_of_every_bird_go_as_far_as_measured() {
+        for (name, mut fly, body) in all() {
+            let far = |v: &&Vertex| ordered(v.pos.x);
+            let tip = body.vertices.iter().max_by_key(far).expect("a body").pos.x;
+            let span = fly.manner.span;
+            assert!(
+                (2.0 * tip / span - 1.0).abs() < 0.03,
+                "{name}: {tip} of {span}"
+            );
+            fly.beat = 1.0;
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            for i in 0..200 {
+                fly.phase = i as f32 / 200.0;
+                let pose = fly.pose();
+                let (trunk, at) = pose.joints[0];
+                let last = body.posed(&pose);
+                let k = body
+                    .vertices
+                    .iter()
+                    .position(|v| v.pos.x == tip)
+                    .unwrap_or(0);
+                let shoulder = pose.joints[usize::from(ARMS[0])].1;
+                let d = trunk.inverse() * (last[k].0 - shoulder);
+                let up = d.y.atan2(d.with_y(0.0).length()).to_degrees();
+                (low, high) = (low.min(up), high.max(up));
+                assert!(at.is_finite());
+            }
+            let wants = fly.manner.way.stroke[0];
+            println!("{name}: {low:.0} to {high:.0}, wants {wants}");
+            assert!(((high - low) / wants - 1.0).abs() < 0.15, "{name}");
+            // And as far down as a wing goes whose middle is a bit above level.
+            let middle = 0.5 * (low + high) - fly.manner.way.high;
+            assert!(middle.abs() < 10.0, "{name}: {middle}");
+        }
+    }
+
+    fn ordered(x: f32) -> i32 {
+        (x * 1e5) as i32
+    }
+
+    /// From beats to a glide, up, down and round, no bone is thrown.
+    #[test]
+    fn nothing_jerks() {
+        for (name, mut fly, _) in all() {
+            let dt = 1.0 / 60.0;
+            let speed = fly.manner.speed;
+            let (mut at, mut was): (Vec3, Vec<Vec<Vec3>>) = (Vec3::ZERO, Vec::new());
+            for i in 0..1200 {
+                let t = i as f32 * dt;
+                let slow = 1.0 - 0.6 * smooth(12.0, 15.0, t);
+                let climb = 2.0 * (0.7 * t).sin();
+                let yaw = 0.8 * (0.5 * t).sin();
+                at += (vec3(yaw.sin(), 0.0, yaw.cos()) * speed * slow + Vec3::Y * climb) * dt;
+                let work = f32::from((t / 3.0).fract() < 0.6);
+                fly.carry(dt, at, work, smooth(17.0, 19.0, t));
+                let pose = fly.pose();
+                // Each bone's start against the trunk's, its own wing long.
+                was.push(
+                    (0..11)
+                        .map(|k| (pose.joints[k].1 - fly.at) / fly.manner.span)
+                        .collect(),
+                );
+            }
+            // What the hardest beat asks of a wrist, and half as much again.
+            let round = fly.manner.way.beats[1] * TAU;
+            let mut worst = (0.0f32, 0, 0);
+            for (i, w) in was.windows(3).enumerate().skip(60) {
+                for k in 0..11 {
+                    let a = (w[2][k] - 2.0 * w[1][k] + w[0][k]).length() / (dt * dt);
+                    if a > worst.0 {
+                        worst = (a, i, k);
+                    }
+                }
+            }
+            println!(
+                "{name}: {:.2} at {} of {}",
+                worst.0 / round / round,
+                worst.1,
+                worst.2
+            );
+            assert!(worst.0 < 0.8 * round * round, "{name}");
         }
     }
 }
