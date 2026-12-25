@@ -76,12 +76,12 @@ const NILE: Form = Form {
         [0.40, 0.086],
         [0.45, 0.101],
         [0.50, 0.116],
-        [0.60, 0.120],
-        [0.70, 0.106],
-        [0.80, 0.092],
-        [0.90, 0.080],
-        [1.00, 0.070],
-        [1.15, 0.070],
+        [0.60, 0.128],
+        [0.70, 0.126],
+        [0.80, 0.120],
+        [0.90, 0.108],
+        [1.00, 0.088],
+        [1.15, 0.080],
     ],
     lips: &[
         [0.00, -0.030],
@@ -116,11 +116,11 @@ const NILE: Form = Form {
         [0.25, -0.127],
         [0.30, -0.139],
         [0.40, -0.151],
-        [0.50, -0.160],
-        [0.60, -0.172],
-        [0.70, -0.188],
-        [0.80, -0.196],
-        [0.90, -0.190],
+        [0.50, -0.168],
+        [0.60, -0.188],
+        [0.70, -0.206],
+        [0.80, -0.212],
+        [0.90, -0.202],
         [1.00, -0.180],
         [1.15, -0.180],
     ],
@@ -133,7 +133,7 @@ const NILE: Form = Form {
         [0.91, 0.126],
         [0.94, 0.120],
     ],
-    knob: [0.105, 0.080, 0.036],
+    knob: [0.105, 0.078, 0.046],
     brow: 0.176,
     eye: vec3(0.092, 0.121, -0.675),
     teeth: &[
@@ -185,12 +185,12 @@ const MISSISSIPPI: Form = Form {
         [0.45, 0.064],
         [0.50, 0.082],
         [0.55, 0.098],
-        [0.60, 0.106],
-        [0.70, 0.098],
-        [0.80, 0.086],
-        [0.90, 0.076],
-        [1.00, 0.066],
-        [1.15, 0.060],
+        [0.60, 0.112],
+        [0.70, 0.112],
+        [0.80, 0.108],
+        [0.90, 0.098],
+        [1.00, 0.080],
+        [1.15, 0.070],
     ],
     lips: &[
         [0.00, -0.058],
@@ -223,11 +223,11 @@ const MISSISSIPPI: Form = Form {
         [0.20, -0.158],
         [0.30, -0.172],
         [0.40, -0.186],
-        [0.50, -0.197],
-        [0.60, -0.209],
-        [0.70, -0.220],
-        [0.80, -0.219],
-        [0.90, -0.205],
+        [0.50, -0.204],
+        [0.60, -0.224],
+        [0.70, -0.240],
+        [0.80, -0.240],
+        [0.90, -0.222],
         [1.00, -0.195],
         [1.15, -0.195],
     ],
@@ -383,7 +383,13 @@ impl Croc {
         let over = q.y - high + 0.10 * (m.x / 0.12).powi(2) * 0.02;
         let ends = (s - 0.925 - 0.02 * (m.x / 0.12)).max(0.60 - s);
         let roof = -join(-join_in(side, over, 0.014), -ends, 0.030);
-        d = join(d, roof.max(high - 0.060 - q.y), 0.030);
+        d = join(d, roof.max(high - 0.060 - q.y), 0.040);
+        // The great muscle that shuts the jaws swells behind their corner.
+        let bite = egg(
+            m - vec3(along(f.wide, 0.84) - 0.052, -0.088, -0.845),
+            vec3(0.074, 0.098, 0.150),
+        );
+        d = join(d, bite, 0.030);
         // The brows stand up over the eyes, a dip lies between them.
         let e = m - f.eye;
         let brow = egg(e - vec3(-0.020, 0.013, 0.022), vec3(0.046, 0.043, 0.105));
@@ -427,15 +433,17 @@ impl Croc {
     /// How far outside the opening between the lids a place is.
     #[must_use]
     pub fn slit(self, e: Vec3) -> f32 {
-        // Long, drawn out to a corner ahead that dips and to one behind.
-        let p = vec2(e.x, e.y - 0.05 * e.x);
-        let tall = if p.y > 0.0 { 0.0152 } else { 0.0168 };
-        let r = vec2(0.0285, tall);
-        let (a, b) = ((p / r).length(), (p / (r * r)).length());
-        if b < 1e-4 {
-            return -tall;
-        }
-        a * (a - 1.0) / b
+        // An almond: long, with a corner ahead that dips and one behind.
+        let long = 0.0350;
+        let p = vec2(e.x - 0.0010, e.y - 0.07 * e.x);
+        let tall = if p.y > 0.0 { 0.0172 } else { 0.0166 };
+        let t = p.x / long;
+        let over = (p.x.abs() - long).max(0.0);
+        let k = t.abs().min(1.0);
+        let edge = tall * (1.0 - k * k);
+        let lean = 2.0 * tall * k / long * (1.0 - k.powi(6));
+        let up = (p.y.abs() - edge) / (1.0 + lean * lean).sqrt();
+        up.max(0.0).hypot(over) + up.min(0.0)
     }
 
     fn socket(self, d: f32, m: Vec3) -> f32 {
@@ -444,20 +452,26 @@ impl Croc {
         if out > 0.11 {
             return d;
         }
-        // The lids lie over the ball as two hoods, the upper one thick and
-        // stiff with a ledge along its edge.
-        let hood = out - BALL - 0.0062;
-        let mut d = d + (join(d, hood, 0.016) - d) * smooth(0.085, 0.050, out);
-        d += (hood - d) * smooth(0.052, 0.030, out);
+        // The lids lie over the ball as two hoods in one long swelling, the
+        // upper one thick and stiff with a ledge along its edge.
         let s = self.slit(e);
-        let top = smooth(-0.003, 0.004, e.y - 0.05 * e.x);
-        let ledge = (s - 0.0062).hypot(out - BALL - 0.0040) - 0.0052;
-        d = join(d, ledge.max(-e.z) + 0.0030 * (1.0 - top), 0.0035);
+        let top = smooth(-0.003, 0.004, e.y - 0.07 * e.x);
+        let swell = egg(
+            e - vec3(0.0, 0.002, 0.0),
+            vec3(0.066, 0.039 + 0.006 * top, BALL + 0.0062),
+        );
+        let mut d = join(d, swell, 0.026);
+        let hood = out - BALL - 0.0048;
+        let on = smooth(0.0110, 0.0030, s) * smooth(0.042, 0.034, out) * smooth(0.0, 0.010, e.z);
+        d += (hood - d) * on;
+        let ledge = (s - 0.0055).hypot(out - BALL - 0.0030) - 0.0050;
+        d = join(d, ledge.max(-e.z) + 0.0016 * (1.0 - top), 0.0045);
         // Folds that run along with the lids.
-        let own = noise(e * 90.0);
-        for (at, deep, wide) in [(0.0135, 0.0026, 0.0018), (0.0215, 0.0022, 0.0022), (0.0310, 0.0018, 0.0026)] {
-            let x = (s - at - 0.0014 * own) / wide;
-            d += deep * (-x * x).exp() * smooth(0.0, 0.010, e.z) * smooth(0.006, 0.0, d.abs());
+        let own = noise(e * 70.0);
+        for (at, deep, wide) in [(0.0135, 0.0022, 0.0016), (0.0225, 0.0016, 0.0020)] {
+            let x = (s - at - 0.0022 * own) / wide;
+            let part = smooth(-0.5, 0.4, noise(e * 45.0 + at * 900.0));
+            d += deep * part * (-x * x).exp() * smooth(0.0, 0.010, e.z) * smooth(0.006, 0.0, d.abs());
         }
         let hole = s - 0.0004 - 0.35 * (out - BALL).clamp(0.0, 0.005);
         d = cut(d, hole.max(-e.z), 0.0014);
@@ -497,7 +511,7 @@ impl Croc {
     fn relief(self, q: Vec3) -> f32 {
         let (crack, dot) = self.marks(q);
         let e = self.from_eye(both(q));
-        let near = smooth(0.085, 0.050, e.length());
+        let near = smooth(0.030, 0.016, self.slit(e)) * smooth(-0.010, 0.006, e.z);
         let s = -q.z;
         // Bone under thin skin: pits and short ridges that run along.
         let v = q * vec3(1.0, 1.0, 0.5);
@@ -505,15 +519,20 @@ impl Croc {
         let mut up = -0.0024 * crack * (1.0 - near) + 0.0010 * dot * (1.0 - near);
         up += bone * (0.0022 * noise(v * 95.0) - 0.0016 * smooth(0.12, 0.0, noise(v * 60.0).abs()));
         // The throat and the skin round the eyes lie in small beads.
-        let beads = cells(q * 58.0).0;
-        let soft = near.max(smooth(0.84, 0.97, s));
-        up += 0.0016 * soft * (smooth(0.0, 0.40, beads) - 0.5);
+        let throat = smooth(0.84, 0.97, s);
+        if throat > 0.0 {
+            up += 0.0016 * throat * (smooth(0.0, 0.40, cells(q * 58.0).0) - 0.5);
+        }
         if near > 0.0 {
             // One row of beads edges the lids.
             let k = self.slit(e);
-            let turn = (e.y / 0.0160).atan2(e.x / 0.0285);
-            let row = (-((k - 0.0052) / 0.0026).powi(2)).exp();
-            up += 0.0011 * row * (turn * 30.0).cos();
+            let turn = (e.y / 0.0170).atan2(e.x / 0.0350);
+            let row = (-((k - 0.0050) / 0.0024).powi(2)).exp();
+            up += 0.0009 * row * (turn * 27.0 + 2.0 * noise(e * 60.0)).cos();
+            // Small flat scales on the lids, drawn out along them.
+            let flat = vec3(e.x * 0.62, k, e.z * 0.5) * 165.0;
+            up += 0.0007 * near * smooth(0.0065, 0.0095, k) * (smooth(0.0, 0.55, cells(bent(flat, 0.35, 0.6)).0) - 0.5);
+            up += 0.0005 * near * noise(e * 330.0);
         }
         up
     }
@@ -528,17 +547,17 @@ impl Croc {
         let (top, side, pale, dark) = if gator {
             (vec3(0.052, 0.053, 0.050), vec3(0.075, 0.072, 0.062), vec3(0.46, 0.33, 0.15), vec3(0.016, 0.016, 0.016))
         } else {
-            (vec3(0.170, 0.140, 0.075), vec3(0.300, 0.245, 0.125), vec3(0.52, 0.42, 0.22), vec3(0.030, 0.026, 0.018))
+            (vec3(0.090, 0.074, 0.038), vec3(0.205, 0.172, 0.088), vec3(0.46, 0.39, 0.22), vec3(0.026, 0.022, 0.014))
         };
         let b = along(self.form().chin, s.max(0.0));
         let y = q.y + 0.010 * blot;
         let mut c = side.lerp(top, smooth(0.015, 0.075, y + 0.03 * blot));
         // Pale along the lips and under the jaw.
         let rim = smooth(0.040, 0.012, lip.abs() + 0.012 * blot) * smooth(0.86, 0.62, s);
-        let low = smooth(b + 0.075, b + 0.015, q.y + 0.010 * blot);
+        let low = smooth(b + 0.125, b + 0.045, q.y + 0.010 * blot);
         c = c.lerp(pale, rim.max(low) * if gator { 0.88 } else { 0.70 });
         // Dark blotches.
-        let spot = smooth(0.35, 0.80, noise(q * 17.0 + 3.0) + 0.5 * noise(q * 41.0));
+        let spot = smooth(0.12, 0.42, noise(q * 17.0 + 3.0) + 0.5 * noise(q * 41.0));
         c = c.lerp(dark, spot * if gator { 0.62 } else { 0.50 });
         let (crack, dot) = self.marks(q);
         c *= 1.0 - 0.50 * crack;
@@ -551,12 +570,12 @@ impl Croc {
             let k = self.slit(e) + 0.0009 * noise(e * 260.0);
             let low = smooth(0.002, -0.004, e.y);
             let skin = if gator { vec3(0.050, 0.047, 0.042) } else { vec3(0.235, 0.185, 0.080) };
-            let fleck = smooth(0.15, 0.45, noise(e * 170.0));
+            let fleck = smooth(-0.02, 0.18, noise(vec3(e.x * 0.6, k, e.z) * 150.0) + 0.3 * noise(e * 60.0));
             let lid = skin.lerp(dark, if gator { 0.3 } else { 0.75 } * fleck);
             c = c.lerp(lid, smooth(0.034, 0.018, k));
             // The beaded edge is pale, the lower more than the upper.
-            let edge = smooth(0.0100 + 0.0075 * low, 0.0070, k + 0.0016 * noise(e * 120.0));
-            c = c.lerp(pale * vec3(1.05, 1.0, 0.95), edge * (0.55 + 0.30 * low));
+            let edge = smooth(0.0075 + 0.0075 * low, 0.0050 + 0.0020 * low, k + 0.0022 * noise(e * 120.0));
+            c = c.lerp(pale * vec3(1.05, 1.0, 0.95), edge * (0.38 + 0.42 * low));
             c *= 1.0 - 0.75 * smooth(0.0026, 0.0010, k);
             wet += 0.6 * smooth(0.0050, 0.0015, k);
         }
@@ -581,7 +600,7 @@ impl Croc {
                 }
                 x -= d.max(0.0004) * 0.7;
             }
-            let thick = 0.15 * long + 0.0020;
+            let thick = 0.17 * long + 0.0022;
             let root = vec3(x - 0.30 * thick, y + from * 0.006, -s);
             let tip = root
                 + vec3(0.05 + 0.10 * own(1.0), -from, 0.10 + 0.25 * own(2.0)) * (long + 0.006);
@@ -793,8 +812,8 @@ impl Hide {
     /// How high the tip of the snout is held.
     fn held(&self) -> f32 {
         match (self.stance, self.who) {
-            (Stance::Lying, Croc::Crocodile) => 0.204,
-            (Stance::Lying, Croc::Alligator) => 0.226,
+            (Stance::Lying, Croc::Crocodile) => 0.206,
+            (Stance::Lying, Croc::Alligator) => 0.234,
             (Stance::High, _) => 0.625,
         }
     }
@@ -1144,7 +1163,7 @@ impl Hide {
         let (back, flank, belly, dark) = if gator {
             (vec3(0.050, 0.050, 0.046), vec3(0.080, 0.074, 0.058), vec3(0.43, 0.35, 0.19), vec3(0.018, 0.018, 0.017))
         } else {
-            (vec3(0.150, 0.125, 0.066), vec3(0.265, 0.215, 0.105), vec3(0.50, 0.43, 0.25), vec3(0.030, 0.027, 0.018))
+            (vec3(0.098, 0.082, 0.043), vec3(0.215, 0.178, 0.088), vec3(0.47, 0.40, 0.23), vec3(0.022, 0.020, 0.013))
         };
         // Up on the body, 0 the belly and 1 the ridge.
         let on_head = smooth(1.02, 0.96, at.s);
@@ -1155,7 +1174,8 @@ impl Hide {
         };
         let up = ((at.y - b) / (t - b)) * (1.0 - on_head) + line * on_head;
         let up = up + 0.08 * blot;
-        let mut c = belly.lerp(flank, smooth(0.12, 0.36, up)).lerp(back, smooth(0.45, 0.80, up));
+        let neck = 0.20 * smooth(1.7, 1.2, at.s) * (1.0 - on_head);
+        let mut c = belly.lerp(flank, smooth(0.12 + neck, 0.36 + neck, up)).lerp(back, smooth(0.45 + 0.6 * neck, 0.80, up));
         let plate = if at.s > 1.02 && up > 0.35 { self.plate(at, w) } else { Plate::default() };
         let (_, seam, own) = if at.s > 0.98 { self.scale(p, at) } else { (0.0, 0.0, 0.5) };
         let (seam, own) = if plate.up > 0.0 { (plate.seam, plate.own) } else { (seam, own) };
@@ -1164,7 +1184,7 @@ impl Hide {
         let band = (at.s * 11.0 + 1.4 * noise(g * 2.6)).sin();
         let spot = noise(g * 8.0 + own * 0.9) + 0.45 * band;
         let much = if gator { 0.35 } else { 0.80 };
-        c = c.lerp(dark, much * smooth(0.30, 0.75, spot) * smooth(0.16, 0.36, up) * (1.0 - 0.6 * on_head));
+        c = c.lerp(dark, much * smooth(0.08, 0.45, spot) * smooth(0.16, 0.36, up) * (1.0 - 0.6 * on_head));
         // Dirt in the seams, keels rubbed pale.
         c *= 1.0 - 0.55 * seam;
         c = c.lerp(flank * 1.25, 0.45 * smooth(0.016, 0.034, plate.up));
@@ -1190,10 +1210,10 @@ impl Hide {
         let h = self.long();
         let q = self.to_head(p);
         let g = p / h;
-        let fine = -0.0004 * smooth(0.10, 0.0, cells(g * 150.0).0);
         if q.z > -0.99 {
-            return h * self.who.relief(q) + fine;
+            return h * self.who.relief(q) + 0.000_10 * noise(p * 700.0);
         }
+        let fine = -0.0002 * smooth(0.10, 0.0, cells(g * 120.0).0);
         // Horn grows in ridges.
         fine + 0.0005 * noise(g * vec3(130.0, 60.0, 40.0)) + 0.0004 * noise(g * 210.0)
     }
