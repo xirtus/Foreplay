@@ -410,7 +410,7 @@ run, solved again from their marks). Guessed: how far a step to
 catch itself reaches, how the legs give, the kicks, how far behind its paws a cat hangs,
 and the whole struggle: how long it keeps its feet, how fast and how far neck and trunk
 twist. No measurement of it was found; collars on pumas only show that the wrestling with
-a grown deer takes minutes (Williams and others, Movement Ecology 2015).
+a grown deer takes minutes (Wang and others, Movement Ecology 2015).
 
 Nobody gets up again after a fall yet.
 
