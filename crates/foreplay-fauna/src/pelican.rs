@@ -14,6 +14,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const WHITE: Vec3 = Vec3::new(0.78, 0.765, 0.72);
 const YELLOW: Vec3 = Vec3::new(0.78, 0.66, 0.31);
@@ -516,11 +517,10 @@ pub static CALIFORNIAN: Kind = Kind {
     paint,
     manner: Manner {
         speed: 11.0,
-        rate: 2.2,
+        way: &air::PELICAN,
+        span: 2.06,
         busy: false,
         waves: 6.0,
-        sweep: 0.46,
-        fold: 0.42,
         bow: 0.0,
         gaze: 0.35,
     },

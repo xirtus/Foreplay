@@ -13,6 +13,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const BLACK: Vec3 = Vec3::new(0.0135, 0.0130, 0.0135);
 const BRONZE: Vec3 = Vec3::new(0.056, 0.049, 0.039);
@@ -525,11 +526,10 @@ pub static DOUBLE_CRESTED: Kind = Kind {
     paint,
     manner: Manner {
         speed: 14.0,
-        rate: 4.6,
+        way: &air::CORMORANT,
+        span: 1.14,
         busy: true,
         waves: 0.0,
-        sweep: 0.5,
-        fold: 0.45,
         bow: 0.0,
         gaze: 0.35,
     },

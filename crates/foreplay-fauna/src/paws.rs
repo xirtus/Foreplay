@@ -432,7 +432,7 @@ impl Plan {
             AnimalEye::Hare | AnimalEye::Squirrel => (36, 0.0022),
             AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
-            _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0023),
+            _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),
             _ => (36, 0.0045),
         };
         for i in 0..count {
@@ -456,7 +456,17 @@ impl Plan {
                 0.30 - 0.75 * col,
             )
             .normalize();
-            let at = move |t: f32| from + (way * t + vec3(0.0, -0.16, -0.14) * t * t) * far;
+            // A cat's droop, each in its own way.
+            let (way, far, sag) = if self.sight.is_cat() {
+                (
+                    (way - Vec3::Y * (0.10 + 0.30 * own(3))).normalize(),
+                    far * (0.55 + 0.5 * own(3)),
+                    0.30,
+                )
+            } else {
+                (way, far, 0.16)
+            };
+            let at = move |t: f32| from + (way * t + vec3(0.0, -sag, -0.14) * t * t) * far;
             let tint = self.skin.whisker();
             Self::spike(body, bone::HEAD, thin * long, fine * 0.4, 0.5, at, |_| tint);
         }

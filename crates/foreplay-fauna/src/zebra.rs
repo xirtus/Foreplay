@@ -33,7 +33,13 @@ impl Plan {
             let q = vec3(q.x, q.y - 0.055 * smooth(0.30, 1.05, q.y), q.z * 0.97);
             q + (to - poll) * up_neck(q) * f32::from(u8::from(q.z > 0.3 && q.y > 1.0))
         };
-        let grown = |on: usize| if on == HEAD || ears.contains(&on) { BIG } else { 1.0 };
+        let grown = |on: usize| {
+            if on == HEAD || ears.contains(&on) {
+                BIG
+            } else {
+                1.0
+            }
+        };
         for f in p.flesh.iter_mut().chain(&mut p.hollows) {
             (f.a, f.b) = (place(f.bone, f.a), place(f.bone, f.b));
             let k = match f.bone {
@@ -47,7 +53,10 @@ impl Plan {
         }
         for (i, b) in p.bones.iter_mut().enumerate() {
             // The neck's last bone ends where the head begins.
-            (b.head, b.tail) = (place(i, b.head), if i == NAPE { to } else { place(i, b.tail) });
+            (b.head, b.tail) = (
+                place(i, b.head),
+                if i == NAPE { to } else { place(i, b.tail) },
+            );
         }
         for id in ears {
             // Longer and rounder, and a little further apart.
@@ -81,7 +90,8 @@ impl Plan {
             let u = (i as f32 + own(100 + i)) / count as f32 * 4.0;
             let k = (u as usize).min(3);
             let on = crest[k].0;
-            let root = place(on, crest[k].1).lerp(place(crest[k + 1].0, crest[k + 1].1), u - k as f32);
+            let root =
+                place(on, crest[k].1).lerp(place(crest[k + 1].0, crest[k + 1].1), u - k as f32);
             let along = (crest[k].1 - crest[k + 1].1).normalize();
             let up = vec3(0.0, along.z, -along.y);
             let across = own(15_100 + i) - 0.5;
@@ -89,7 +99,10 @@ impl Plan {
                 bone: on,
                 root: root + vec3(0.030 * across, 0.0, 0.0) - up * 0.018,
                 way: up + vec3(0.30 * across, 0.0, 0.0) + along * (0.25 * (own(26_100 + i) - 0.4)),
-                long: (0.138 + 0.034 * own(37_100 + i)) * (1.0 - 0.65 * smooth(3.2, 4.0, u)) * (0.8 + 0.2 * smooth(0.0, 0.6, u)) + 0.018,
+                long: (0.138 + 0.034 * own(37_100 + i))
+                    * (1.0 - 0.65 * smooth(3.2, 4.0, u))
+                    * (0.8 + 0.2 * smooth(0.0, 0.6, u))
+                    + 0.018,
                 wide: 0.006,
             });
         }
@@ -144,13 +157,22 @@ impl Skin {
             c = c.lerp(BLACK, black);
             // The dark muzzle, with a rusty edge.
             let nose = t - 0.05 * u + 0.012 * w;
-            c = c.lerp(vec3(0.125, 0.052, 0.026), smooth(0.335, 0.395, nose) * (0.35 + 0.65 * black));
+            let rust = smooth(0.335, 0.395, nose)
+                .max(0.8 * smooth(0.290, 0.350, nose) * smooth(0.040, 0.010, x) * top);
+            c = c.lerp(vec3(0.170, 0.066, 0.028), rust * (0.55 + 0.45 * black));
             let velvet = smooth(0.385, 0.430, nose);
             c = c.lerp(vec3(0.026, 0.021, 0.020) * (1.0 + 4.0 * mottle), velvet);
             hair *= 1.0 - 0.72 * velvet;
             let eye = vec3(x, t, u) - vec3(0.0935, 0.178, 0.018);
-            c = c.lerp(BLACK * 1.3, smooth(0.040, 0.029, eye.length() + 0.004 * fine));
-            return Spot { colour: c * (1.0 + mottle), hair: hair * self.size, rough: 0.62 };
+            c = c.lerp(
+                BLACK * 1.3,
+                smooth(0.040, 0.029, eye.length() + 0.004 * fine),
+            );
+            return Spot {
+                colour: c * (1.0 + mottle),
+                hair: hair * self.size,
+                rough: 0.62,
+            };
         }
         // The flank's stripes stand; behind it they fan round this point and
         // come down on the hind legs as rings.
@@ -162,7 +184,11 @@ impl Skin {
         let wave = if on == bone::TAIL {
             q.y / 0.035
         } else if hind {
-            let angle = if d.y < 0.0 { std::f32::consts::FRAC_PI_2 } else { (-d.z).max(0.0).atan2(d.y) };
+            let angle = if d.y < 0.0 {
+                std::f32::consts::FRAC_PI_2
+            } else {
+                (-d.z).max(0.0).atan2(d.y)
+            };
             let turn = angle * 0.40 / STEP * smooth(0.0, 0.34, d.z.hypot(d.y));
             let down = (-d.y).max(0.0);
             -turn - 9.0 * down - 13.0 * down * down
@@ -171,12 +197,20 @@ impl Skin {
             let neck = q - vec3(0.0, 1.22, 0.46);
             let high = neck.dot(vec3(0.0, 0.74, 0.67)).max(0.0);
             let body = d.z.min(0.72 + 0.35 * (q.y - 1.2).clamp(-0.4, 0.3));
-            let leg = if on >= bone::LEGS { (0.98 - q.y).max(0.0) } else { 0.0 };
+            let leg = if on >= bone::LEGS {
+                (0.98 - q.y).max(0.0)
+            } else {
+                0.0
+            };
             let flat = smooth(0.0, 0.20, leg);
             (body * (1.0 - 0.75 * flat)) / STEP + 0.92 * high / STEP + leg / RING
         };
         let leg = on >= bone::LEGS && q.y < 0.90;
-        let warp = if leg { 0.16 * w + 0.10 * fine } else { 0.20 * w + 0.06 * fine };
+        let warp = if leg {
+            0.16 * w + 0.10 * fine
+        } else {
+            0.20 * w + 0.06 * fine
+        };
         let low = smooth(0.92, 0.80, q.y) * f32::from(u8::from(!leg));
         let wide = if leg { 0.50 } else { 0.58 - 0.38 * low };
         // Now and then a stripe forks: a thin white line in a broad one.
@@ -187,18 +221,34 @@ impl Skin {
             on_it *= 1.0 - open * band(wave + warp, 0.16);
         }
         // Pale inside the legs and under the belly, dark along the spine.
-        let inside = if on >= bone::LEGS { smooth(0.2, 0.8, -n.x * q.x.signum()) } else { 0.0 };
-        black = (on_it * (1.0 - 0.55 * inside)).max(smooth(0.022, 0.012, q.x.abs()) * smooth(0.7, 0.95, n.y) * f32::from(u8::from(on <= bone::CHEST)));
+        let inside = if on >= bone::LEGS {
+            smooth(0.2, 0.8, -n.x * q.x.signum())
+        } else {
+            0.0
+        };
+        black = (on_it * (1.0 - 0.55 * inside)).max(
+            smooth(0.022, 0.012, q.x.abs())
+                * smooth(0.7, 0.95, n.y)
+                * f32::from(u8::from(on <= bone::CHEST)),
+        );
         c = c.lerp(BLACK, black);
         if on >= bone::LEGS {
             let slant = q.y - 0.10 + (if q.z > -0.1 { q.z - 0.519 } else { q.z + 0.739 }) * -0.16;
             c = c.lerp(BLACK * 1.4, smooth(0.075, 0.030, slant));
             if slant < 0.0 {
                 let ring = 1.0 + 0.16 * noise(vec3(q.x * 9.0, q.y * 190.0, q.z * 9.0), self.seed);
-                return Spot { colour: vec3(0.052, 0.046, 0.042) * ring, hair: 0.0, rough: 0.42 };
+                return Spot {
+                    colour: vec3(0.052, 0.046, 0.042) * ring,
+                    hair: 0.0,
+                    rough: 0.42,
+                };
             }
         }
-        Spot { colour: c * (1.0 + mottle), hair: hair * self.size, rough: 0.62 }
+        Spot {
+            colour: c * (1.0 + mottle),
+            hair: hair * self.size,
+            rough: 0.62,
+        }
     }
 
     /// White behind with a black tip and a black band, grey fur inside.
@@ -210,6 +260,10 @@ impl Skin {
             let dark = smooth(0.74, 0.80, up).max(smooth(0.16, 0.22, up) * smooth(0.42, 0.36, up));
             WHITE.lerp(BLACK * 1.3, dark)
         };
-        Spot { colour: c, hair: if inside { 0.017 } else { 0.004 } * self.size, rough: 0.62 }
+        Spot {
+            colour: c,
+            hair: if inside { 0.017 } else { 0.004 } * self.size,
+            rough: 0.62,
+        }
     }
 }

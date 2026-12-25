@@ -15,13 +15,13 @@ use crate::hummingbird_inside::{BONE, Clay, DEEP, MEAT, RED, SOFT};
 use crate::trace::Tri;
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Vec3, vec2, vec3};
-use foreplay_fauna::batray::{BALL, LOOK, edges, far, lift, whip};
+use foreplay_fauna::batray::{BALL, BAT_RAY, Kind, LOOK, edges, whip};
 use std::f32::consts::{PI, TAU};
 
 /// Gristle: cool and milky.
 const PEARL: Vec3 = vec3(0.50, 0.53, 0.50);
 const RODS: usize = 72;
-const NX: usize = 340;
+const NX: usize = 560;
 const NZ: usize = 260;
 
 fn axes(x: f32, y: f32, z: f32) -> [Vec3; 3] {
@@ -34,16 +34,16 @@ struct Skin {
 }
 
 impl Skin {
-    fn new() -> Self {
+    fn new(kind: &Kind) -> Self {
         let mut high = Vec::with_capacity((NX + 1) * (NZ + 1));
         for j in 0..=NZ {
             for i in 0..=NX {
                 let (x, z) = (i as f32 * 0.002, j as f32 * 0.002);
-                let mid = lift(x, z.min(0.5), 1.0);
+                let mid = (kind.lift)(x, z.min(0.5), 1.0);
                 let find = |from: f32, way: f32| {
                     let mut y = from;
                     for _ in 0..160 {
-                        let d = far(vec3(x, y, z), 1.0, 0.0026);
+                        let d = (kind.far)(vec3(x, y, z), 1.0, 0.0026);
                         if d < 2e-4 {
                             return y;
                         }
@@ -142,10 +142,11 @@ impl Sail {
     }
 }
 
-pub fn build(tris: &mut Vec<Tri>, deep: bool) {
+pub fn build(tris: &mut Vec<Tri>, kind: &'static Kind, deep: bool) {
+    let from = tris.len();
     let mut c = Clay { tris, mm: 0.001 };
     let sail = Sail {
-        skin: Skin::new(),
+        skin: Skin::new(&BAT_RAY),
         bar: Bow::new(&BAR.map(|[x, z]| vec3(x, 0.0, z))),
     };
     skeleton(&mut c, &sail);
@@ -161,6 +162,185 @@ pub fn build(tris: &mut Vec<Tri>, deep: bool) {
     }
     if deep {
         organs(&mut c, &sail);
+    }
+    if !std::ptr::eq(kind, &BAT_RAY) {
+        let horned = std::ptr::eq(kind, &foreplay_fauna::manta::MANTA);
+        let fit = Fit {
+            own: sail.skin,
+            other: Skin::new(kind),
+            kind,
+            table: if horned { MANTA } else { STINGRAY },
+        };
+        fit.all(&mut tris[from..]);
+        if horned {
+            horns(tris, kind);
+        } else {
+            brow(tris, kind, &fit.other, deep);
+        }
+    }
+}
+
+/// Carries what lies in a bat ray over into another ray: rods to rods, gills
+/// to gills, and everything as deep under the skin as it was.
+struct Fit {
+    own: Skin,
+    other: Skin,
+    kind: &'static Kind,
+    table: Table,
+}
+
+/// Way out from the middle, and back from the head: here, and in the other.
+struct Table {
+    across: [[f32; 2]; 7],
+    along: [[f32; 2]; 11],
+}
+
+const MANTA: Table = Table {
+    across: [
+        [0.0, 0.0],
+        [0.030, 0.052],
+        [0.0835, 0.127],
+        [0.118, 0.142],
+        [0.200, 0.215],
+        [0.350, 0.355],
+        [0.500, 0.500],
+    ],
+    along: [
+        [0.020, 0.010],
+        [0.046, 0.026],
+        [0.092, 0.046],
+        [0.138, 0.082],
+        [0.172, 0.112],
+        [0.270, 0.246],
+        [0.400, 0.330],
+        [0.530, 0.396],
+        [0.650, 0.468],
+        [0.900, 0.590],
+        [1.640, 0.890],
+    ],
+};
+const STINGRAY: Table = Table {
+    across: [
+        [0.0, 0.0],
+        [0.030, 0.034],
+        [0.0835, 0.090],
+        [0.118, 0.130],
+        [0.200, 0.215],
+        [0.350, 0.355],
+        [0.500, 0.500],
+    ],
+    along: [
+        [0.020, 0.150],
+        [0.046, 0.176],
+        [0.092, 0.247],
+        [0.138, 0.300],
+        [0.172, 0.345],
+        [0.270, 0.480],
+        [0.400, 0.650],
+        [0.530, 0.830],
+        [0.650, 0.950],
+        [0.900, 1.300],
+        [1.640, 2.270],
+    ],
+};
+
+fn table(of: &[[f32; 2]], x: f32) -> f32 {
+    let i = of.partition_point(|p| p[0] < x).clamp(1, of.len() - 1);
+    let (a, b) = (of[i - 1], of[i]);
+    a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])
+}
+
+impl Fit {
+    fn place(&self, p: Vec3) -> Vec3 {
+        let s = p.z.abs();
+        let out = table(&self.table.across, s.min(0.5));
+        // The wings go by their edges, the body by its own parts.
+        let ([a, b], [c, d]) = (edges(s.min(0.499)), (self.kind.edges)(out.min(0.499)));
+        let wing = c + (d - c) * (p.x - a) / (b - a).max(0.01);
+        let on = smooth(0.10, 0.20, s);
+        let x = table(&self.table.along, p.x) * (1.0 - on) + wing * on;
+        let tall = |of: &Skin, x: f32, z: f32| of.at(x * 1000.0, z * 1000.0).map(|v| v * 0.001);
+        let ([top, low], [high, deep]) = (tall(&self.own, p.x, s), tall(&self.other, x, out));
+        let far = smooth(0.0, 0.012, (p.y - top).max(low - p.y));
+        let k = (p.y - low) / (top - low).max(0.004);
+        let y = deep + (high - deep) * k.clamp(-0.05, 1.05);
+        // The whip lies free of any skin.
+        let free = smooth(0.60, 0.68, p.x).max(far * smooth(0.55, 0.60, p.x));
+        let t = ((p.x - 0.655) / 0.98).clamp(0.0, 1.0);
+        let line = |f: fn(usize, usize, f32) -> Vec3| f((t * 480.0) as usize, 480, 1.0);
+        let (was, is) = (line(whip), line(self.kind.whip));
+        let thin = 0.55;
+        let y = y + (is.y + (p.y - was.y) * thin - y) * free;
+        let z = out * p.z.signum();
+        vec3(x, y, z + (is.z + (p.z - was.z) * thin - z) * free)
+    }
+
+    fn all(&self, tris: &mut [Tri]) {
+        for c in tris.iter_mut().flat_map(|t| &mut t.c) {
+            // Two short steps along the surface turn its normal too.
+            let a = c.n.any_orthonormal_vector();
+            let b = c.n.cross(a);
+            let e = 0.0006;
+            let p = self.place(c.p);
+            let [a, b] = [a, b].map(|d| self.place(c.p + d * e) - p);
+            let n = a.cross(b).normalize_or(c.n);
+            c.n = if n.is_finite() { n } else { c.n };
+            c.p = p;
+        }
+    }
+}
+
+/// The front of a stingray's disc, which goes round its head: more rods, and
+/// muscle over them.
+fn brow(tris: &mut Vec<Tri>, kind: &Kind, skin: &Skin, deep: bool) {
+    let mut c = Clay { tris, mm: 0.001 };
+    let count = 30;
+    for s in [1.0f32, -1.0] {
+        for k in 0..count {
+            let t = k as f32 / (count - 1) as f32;
+            let end = 0.006 + 0.160 * t;
+            let (a, b) = (
+                vec2(158.0 + 118.0 * t, 46.0 + 78.0 * t.powf(0.8)),
+                vec2((kind.edges)(end)[0] * 1000.0 + 5.0, end * 1000.0),
+            );
+            let line = |high: f32| -> Vec<Vec3> {
+                (0..=8)
+                    .map(|i| {
+                        let q = i as f32 / 8.0;
+                        let bow = 16.0 * (q * PI).sin() * (0.3 + t);
+                        let p = a.lerp(b, q) + vec2(-0.2 * bow, bow * 0.5);
+                        let p = skin.place(p.x, p.y, high);
+                        vec3(p.x, p.y, p.z * s)
+                    })
+                    .collect()
+            };
+            c.rod(BONE, PEARL, &line(0.5), |q| 1.5 - 0.9 * q);
+            if !deep || s < 0.0 {
+                c.rod(MEAT, RED * 1.05, &line(0.72)[..8], |q| 3.0 - 2.0 * q);
+            }
+        }
+    }
+}
+
+/// The gristle of a manta's two horns: rods side by side from the bar beside
+/// its head, and the muscle that rolls them up.
+fn horns(tris: &mut Vec<Tri>, kind: &Kind) {
+    let mut c = Clay { tris, mm: 0.001 };
+    for s in [1.0f32, -1.0] {
+        let root = kind.look * 1000.0 + vec3(14.0, -4.0, -14.0);
+        for k in 0..13 {
+            let t = k as f32 / 12.0 - 0.5;
+            let line = [
+                vec3(root.x, root.y - 6.0 + 14.0 * t, root.z),
+                vec3(-4.0, -11.0 + 28.0 * t, 101.0),
+                vec3(-40.0, -24.0 + 26.0 * t, 96.5),
+                vec3(-77.0 + 9.0 * t.abs(), -36.0 + 15.0 * t, 86.5),
+            ]
+            .map(|p| vec3(p.x, p.y, p.z * s));
+            c.rod(BONE, PEARL, &line, |t| 1.15 - 0.7 * t);
+            let line = line.map(|p| p + vec3(0.0, 1.1, -2.6 * s));
+            c.rod(MEAT, RED * 1.1, &line[..3], |t| 1.9 - 1.3 * t);
+        }
     }
 }
 

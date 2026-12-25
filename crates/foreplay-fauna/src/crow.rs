@@ -14,6 +14,7 @@ use crate::wing::{
 use crate::{Body, Effort, Pose};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::air;
 use std::f32::consts::{PI, TAU};
 
 // Numbered as the owl's, which lays its coat the same way.
@@ -858,11 +859,10 @@ fn bones() -> Vec<Vec3> {
 pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
     let manner = Manner {
         speed: 11.0,
-        rate: 3.9,
+        way: &air::CROW,
+        span: 0.88,
         busy: true,
         waves: 0.0,
-        sweep: 0.60,
-        fold: 0.55,
         bow: 0.06,
         gaze: 0.8,
     };
