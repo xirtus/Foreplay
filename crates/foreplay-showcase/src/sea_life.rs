@@ -345,7 +345,7 @@ fn hung(body: &Body, k: usize, pose: &Pose) -> (Vec3, Quat) {
 
 /// Fewer triangles for far off: what lies within a cell of `cell` metres and faces the same way
 /// along the axis `thin` becomes one corner.
-fn thinned(m: &Mesh, cell: f32, thin: usize) -> Mesh {
+pub fn thinned(m: &Mesh, cell: f32, thin: usize) -> Mesh {
     let mut of: HashMap<[i32; 4], u32> = HashMap::new();
     let mut out = Mesh::new();
     let mut count: Vec<f32> = Vec::new();

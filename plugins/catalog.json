@@ -118,6 +118,42 @@
     "notes": "Air::at(place) gives m/s; Air::on_body(body, dt) gives N s and takes it from the gust; Air::stir leaves the wake of a moving body; Air::near(box) picks puffs for a shader or a gas solver. Blast fronts (front = 1) push gas and cloth only: give bodies the impulse. Tests: cargo test -p foreplay-ground."
   },
   {
+    "id": "armory",
+    "name": "Armory",
+    "category": "gameplay",
+    "summary": "Weapons grown from code, part by part, of our own design: carbine with a see-through reflex sight, pistol, pump shotgun, marksman rifle with a hollow scope, coil gun, seven blades and poles, and gloved hands for a first-person view. Each gun comes with its muzzle, sight, ejection port and left-hand point, all in one grip frame. Fernbank's player and raiders carry them, and in first person the player's own arms hold them.",
+    "status": "shipping",
+    "crate": "foreplay-armory",
+    "paths": [
+      "crates/foreplay-armory",
+      "crates/foreplay-showcase/src/play/combat/guns.rs"
+    ],
+    "entry": [
+      "gun",
+      "blade",
+      "colour",
+      "hands"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase"
+    ],
+    "controls": {},
+    "depends": [
+      "polyamour"
+    ],
+    "tags": [
+      "sandbox",
+      "combat",
+      "weapons"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-armory/README.md"
+    ],
+    "repo": "",
+    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns (or blades, hands)."
+  },
+  {
     "id": "athenaion-level",
     "name": "Athenaion open world",
     "category": "world",
@@ -1829,13 +1865,15 @@
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
-      "crates/foreplay-showcase/src/play/instruments.rs"
+      "crates/foreplay-showcase/src/play/instruments.rs",
+      "crates/foreplay-showcase/src/play/jointed.rs"
     ],
     "entry": [
       "instruments::piano",
       "instruments::guitar",
       "instruments::drums",
-      "instruments::stick"
+      "instruments::stick",
+      "jointed::Jointed"
     ],
     "used_by": [],
     "controls": {},
@@ -3158,7 +3196,7 @@
     "id": "riviera",
     "name": "Riviera harbour set",
     "category": "world",
-    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water; houses, churches, windmills, lighthouse and walls; boats from a rowing boat to a motor yacht, jetties, a boathouse, a stone quay in bays that bend along any shore, squares and stepped lanes, a surf hut, a watchtower and beach things. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
+    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water; houses, churches, windmills, lighthouse and walls; boats from a rowing boat to a motor yacht, jetties, a boathouse, a stone quay in bays that bend along any shore, squares and stepped lanes, a surf hut, a watchtower and beach things; harbour buoys; and the frames, benches, collars and pillars of a glass tunnel under the sea. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
     "status": "shipping",
     "crate": "foreplay-riviera",
     "paths": [
@@ -4027,20 +4065,22 @@
     "id": "town-things",
     "name": "Things to use in town",
     "category": "world",
-    "summary": "A bar with stools, a drinking fountain, an ashtray and a basketball hoop with a real ball that passers-by and the player really use. Eris sends whoever is thirsty, tired, alone or in the mood to play to what helps, one to a spot, adults only where it matters; Instinct does it with their own lips and hands. The player presses E, and moves to stop. New things are a knack, a model and one line.",
+    "summary": "A bar with stools, a drinking fountain, an ashtray and a basketball hoop with a real ball that passers-by and the player really use. Eris sends whoever is thirsty, tired, alone or in the mood to play to what helps, one to a spot, adults only where it matters; Instinct does it with their own lips and hands. The player presses E, and moves to stop. A band plays a waltz for whoever wants to dance. New things are a knack, a model and one line.",
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/play/stands.rs",
       "crates/foreplay-showcase/src/play/court.rs",
-      "crates/foreplay-showcase/src/play/things.rs"
+      "crates/foreplay-showcase/src/play/things.rs",
+      "crates/foreplay-showcase/src/play/band.rs"
     ],
     "entry": [
       "Stands",
       "Hands",
       "Court",
       "Baller",
-      "Build"
+      "Build",
+      "Band"
     ],
     "used_by": [],
     "controls": {},

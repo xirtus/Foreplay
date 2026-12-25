@@ -23,29 +23,32 @@ pub(crate) const SKULL: Skull = Skull {
     (Mid(HEAD), [0.0, -226.0, 101.0], [0.0, -168.0, 91.0], 22.0, 20.0, 2.00, 26.0),
     // The forehead with its fur, which rises steeply from the stop (three
     // photographs from the side agree to 6 mm), and the brows over the eyes.
-    (Mid(HEAD), [0.0, -160.0, 100.0], [0.0, -124.0, 83.0], 27.0, 20.0, 1.55, 26.0),
+    (Mid(HEAD), [0.0, -166.0, 105.0], [0.0, -138.0, 95.0], 28.0, 23.0, 1.50, 28.0),
     (Side(HEAD), [22.2, -125.0, 75.0], [47.0, -148.0, 81.5], 8.8, 11.4, 1.00, 20.0),
     // The bridge of the muzzle: flat on top, from the stop to the nose.
     (Mid(HEAD), [0.0, -122.0, 65.0], [0.0, -66.0, 45.0], 17.0, 14.6, 1.40, 16.0),
     (Mid(HEAD), [0.0, -66.0, 45.0], [0.0, -20.0, 28.5], 14.6, 13.0, 1.40, 3.0),
     // The stop, filled with short fur.
-    (Mid(HEAD), [0.0, -124.0, 80.0], [0.0, -97.0, 63.0], 18.0, 11.0, 1.50, 18.0),
+    (Mid(HEAD), [0.0, -122.0, 77.0], [0.0, -88.0, 56.0], 17.0, 12.0, 1.50, 24.0),
     // The upper jaw, deep and blunt, that widens under the eyes.
-    (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 29.0, 22.0, 1.16, 14.0),
+    (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -27.0, 15.0], 29.0, 20.5, 1.16, 14.0),
     // Lips that hang a little, full where the whiskers grow.
-    (Side(HEAD), [13.2, -13.0, 9.0], [22.4, -58.0, 5.0], 13.3, 15.5, 1.00, 12.0),
-    (Side(HEAD), [22.4, -58.0, 5.0], [33.1, -118.0, 6.0], 15.5, 19.1, 1.00, 12.0),
+    (Side(HEAD), [12.6, -20.0, 3.5], [22.4, -58.0, 1.5], 12.5, 15.8, 1.00, 12.0),
+    (Side(HEAD), [22.4, -58.0, 1.5], [33.1, -118.0, 6.0], 15.8, 19.1, 1.00, 12.0),
     // The loose fold of the upper lip before the corner of the mouth.
-    (Side(HEAD), [24.8, -66.0, -5.0], [29.6, -92.0, -4.6], 10.8, 9.2, 1.00, 9.0),
-    // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -21.0, -12.5], [0.0, -92.0, -16.6], 9.4, 14.0, 1.40, 5.0),
-    (Side(HEAD), [16.0, -84.0, -13.2], [38.0, -152.0, -14.0], 10.3, 22.0, 1.00, 22.0),
+    (Side(HEAD), [24.8, -66.0, -7.6], [29.6, -92.0, -4.9], 10.6, 9.2, 1.00, 9.0),
+    // Lower jaw round the bone of a scanned skull, which is as deep as in the
+    // photographs: the chin, set back under the lip, the body and its angle.
+    (Mid(HEAD), [0.0, -32.0, -14.4], [0.0, -52.0, -16.8], 5.4, 10.0, 1.40, 4.0),
+    (Mid(HEAD), [0.0, -52.0, -16.8], [0.0, -75.0, -17.5], 10.0, 12.5, 1.40, 0.6),
+    (Mid(HEAD), [0.0, -75.0, -17.5], [0.0, -112.0, -18.0], 12.5, 14.0, 1.40, 0.6),
+    (Side(HEAD), [16.0, -84.0, -13.2], [38.0, -152.0, -14.0], 10.3, 22.0, 1.00, 14.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
-    (Side(HEAD), [37.2, -116.0, 27.0], [62.0, -152.0, 36.0], 10.0, 15.0, 1.00, 26.0),
+    (Side(HEAD), [31.0, -98.0, 28.0], [63.0, -156.0, 33.0], 11.5, 21.0, 1.00, 30.0),
     (Side(HEAD), [52.0, -174.0, 24.0], [43.8, -138.0, 0.0], 28.0, 24.2, 0.95, 24.0),
     // The cheek goes up to the lower lid without a hollow.
-    (Side(HEAD), [35.0, -120.0, 43.0], [50.0, -147.0, 45.0], 9.0, 11.0, 1.00, 16.0),
+    (Side(HEAD), [31.0, -112.0, 41.0], [50.0, -147.0, 45.0], 9.5, 12.0, 1.00, 22.0),
     // The fur that makes the head as broad as it looks: over the temples to
     // the ears, on the cheeks, and the ruff that hangs from them. A wolf's head
     // is 200 mm wide at the eyes and 240 mm at the cheeks, twice its skull
@@ -57,7 +60,7 @@ pub(crate) const SKULL: Skull = Skull {
     (Mid(HEAD), [0.0, -196.0, 114.0], [0.0, -262.0, 118.0], 27.0, 32.0, 2.00, 30.0),
     // Between cheek and ear, so that the ear grows out of the fur.
     (Side(HEAD), [72.0, -226.0, 50.0], [82.0, -252.0, 82.0], 36.0, 26.0, 1.00, 26.0),
-    (Mid(HEAD), [0.0, -120.0, -19.1], [0.0, -178.0, -36.0], 16.1, 36.0, 1.00, 26.0),
+    (Mid(HEAD), [0.0, -128.0, -18.0], [0.0, -178.0, -36.0], 16.1, 36.0, 1.00, 26.0),
     // The nose, broader than it is high.
     (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 9.0, 8.0, 1.76, 9.0),
     (Mid(HEAD), [0.0, -12.0, 21.0], [0.0, -5.0, 20.5], 8.8, 7.6, 1.40, 6.0),
@@ -121,8 +124,8 @@ impl Plan {
                 coat: Wild::Fox,
                 spine,
                 ear: [
-                    SKULL.at([66.0, -240.0, 108.0]),
-                    SKULL.at([102.0, -262.0, 210.0]),
+                    SKULL.at([66.0, -250.0, 106.0]),
+                    SKULL.at([102.0, -230.0, 225.0]),
                 ],
                 ear_cup: [0.47, 1.90],
                 tail: [[0.0, 0.680, -0.450], [0.0, 0.120, -0.600]],
@@ -145,8 +148,8 @@ impl Plan {
                 mouth: SKULL.at([0.0, -10.0, -10.0]),
                 nostril: (SKULL.at([11.0, 4.0, 28.5]), 0.0052),
                 lips: (
-                    [SKULL.at([0.0, -20.0, -6.5]), SKULL.at([0.0, -90.0, -15.5])],
-                    0.0013,
+                    [SKULL.at([0.0, -24.0, -12.5]), SKULL.at([0.0, -92.0, -16.5])],
+                    0.0008,
                 ),
                 eye: SKULL.at([40.3, -138.0, 65.0]),
                 eye_radius: 0.0189,
