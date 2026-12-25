@@ -137,8 +137,8 @@ impl Screen {
     }
 }
 
-/// Waits for the finished person and keeps the window.
-fn keep(h: &mut Hand, s: &mut Screen, dir: &Path, name: &str) {
+/// Waits for the finished person.
+fn settle(h: &mut Hand, name: &str) {
     // The mouse goes away, so that nothing is lit up.
     let away = egui::pos2(POINTS[0] * 0.4, 3.0);
     let t = Instant::now();
@@ -153,6 +153,11 @@ fn keep(h: &mut Hand, s: &mut Screen, dir: &Path, name: &str) {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+/// Waits for the finished person and keeps the window.
+fn keep(h: &mut Hand, s: &mut Screen, dir: &Path, name: &str) {
+    settle(h, name);
     h.frame(Vec::new());
     let full = h.frame(Vec::new());
     s.draw(h, full, &dir.join(format!("{name}.png")));
@@ -163,7 +168,7 @@ fn main() {
     let dir = Path::new(args.first().map_or("tour", String::as_str));
     std::fs::create_dir_all(dir).expect("make the folder");
     let mut s = Screen::new();
-    let stops: [(&str, &[&str]); 13] = [
+    let stops: [(&str, &[&str]); 17] = [
         ("people", &[]),
         (
             "mix",
@@ -198,16 +203,79 @@ fn main() {
                 "person Vesna",
                 "area Hair",
                 "hair pixie",
+                "page Hair colour",
                 "hair colour Copper",
+            ],
+        ),
+        (
+            "by hand",
+            &[
+                "person Selene",
+                "area Hair",
+                "page By hand",
+                "brush 0.25 0.72 0.8 0.72",
+                "tool Dye",
+                "brush 0.27 0.36 0.25 0.60",
             ],
         ),
         ("body", &["person Zuri", "area Body"]),
         ("sizes", &["person Soren", "area Body", "page Sizes"]),
-        ("age", &["person Leander", "area Age", "age 70", "aged outdoor worker"]),
-        ("signs", &["person Selene", "area Age", "age 60", "page Lines and sagging"]),
+        (
+            "age",
+            &[
+                "person Leander",
+                "area Age",
+                "age 70",
+                "aged outdoor worker",
+            ],
+        ),
+        (
+            "signs",
+            &[
+                "person Selene",
+                "area Age",
+                "age 60",
+                "page Lines and sagging",
+            ],
+        ),
         (
             "feelings",
             &["person Hana", "area Feelings", "feeling big_smile"],
+        ),
+        (
+            "outfits",
+            &["person Mateo", "area Clothes", "outfit hawaii"],
+        ),
+        (
+            "pieces",
+            &[
+                "person Imani",
+                "area Clothes",
+                "page Pieces",
+                "piece nordic sweater",
+                "rack Bottoms",
+                "piece jeans",
+                "rack Shoes",
+                "piece runners",
+                "view Whole body",
+            ],
+        ),
+        (
+            "tailor",
+            &[
+                "person Selene",
+                "area Clothes",
+                "page Pieces",
+                "rack Dresses",
+                "piece sun dress",
+                "rack Shoes",
+                "piece canvas high tops",
+                "page Colour and cut",
+                "worn sun dress",
+                "dye 9",
+                "print hibiscus",
+                "view Whole body",
+            ],
         ),
     ];
     for (name, clicks) in stops {
@@ -228,6 +296,15 @@ fn main() {
                     let by = egui::vec2(x.parse().expect("number"), y.parse().expect("number"))
                         * r.width();
                     h.drag(r.center(), r.center() + by);
+                }
+                ["brush", x, y, to_x, to_y] => {
+                    settle(&mut h, c);
+                    let r = h.reach("stage");
+                    let at = |x: &str, y: &str| {
+                        let v = |s: &str| s.parse::<f32>().expect("number");
+                        r.min + egui::vec2(v(x), v(y)) * r.size()
+                    };
+                    h.drag(at(x, y), at(to_x, to_y));
                 }
                 ["dial", id, a, b] => h.turn(
                     &format!("dial {id}"),

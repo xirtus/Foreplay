@@ -408,6 +408,7 @@ impl Plan {
             AnimalEye::Wolf => (24, 0.0016),
             AnimalEye::Raccoon | AnimalEye::Lynx => (30, 0.0020),
             AnimalEye::Hare | AnimalEye::Squirrel => (36, 0.0022),
+            AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
             _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),
             _ => (36, 0.0045),
