@@ -370,6 +370,42 @@ before, a foot in the air could snap to its new place there.
 
 Look: `fauna_stills OUT.png puma creep|wait|pounce|leap 8`.
 
+### Taking hold and bringing down (`Walker::hold`, `Walker::grabbed`)
+
+A cat does not land on its prey: it hooks its forepaws into it, bites, and
+hangs on with its hind feet on the ground. The game says where; the walker moves
+the body so that it can be.
+
+```rust
+// Every step, `a` hunts `b`:
+let paws = [b.on(Part::Shoulder, near), b.on(Part::Withers, -near)]; // left, right
+if a.reaches_in(paws).is_some_and(|s| s < 0.6) { a.leap_on(paws); }
+if a.leaping().is_some() || a.holds() {
+    a.hold(paws, b.on(Part::Nape, near));
+    a.beside(b.trunk_of()); // its body stays out of the other
+}
+a.step(dt, &want, ground);
+if a.holds() && !had { b.grabbed(a.at, a_mass * speed / (a_mass + b_mass)); }
+```
+
+- `Walker::on(part, side)` is a place on the skin, wherever the animal goes or falls.
+- `grabbed` (one that holds on) and `struck` (a blow) say whether it falls. It falls when
+  the push carries its body further than it can put a foot: `v * sqrt(height / g)`.
+  So a puma pulls down a deer, and an elk stays on its feet and drags the puma along.
+- Down, `upper()` says which side is up. Go for the throat from there. `fights(1.0 .. 0.0)`
+  is how hard it still kicks.
+- `Walker::feeds(at)`: eat there, gnawing, and now and then pulling up and back.
+- Say `hold` every step. Not told for 0.1 s, it lets go and stands.
+
+Measured: the gallop's bend of the back, about 32 degrees from end to end, after a cheetah
+at 10 to 15 m/s (AcinoSet, Joska and others 2021, six cameras; four strides of one
+run, solved again from their marks). Guessed: how far a step to
+catch itself reaches, how the legs give, the kicks, how far behind its paws a cat hangs.
+
+Nobody gets up again after a fall yet.
+
+Look: `fauna_stills OUT.png puma hunt 12 side 3 deer 2.5 9`.
+
 ## Soft arms (`animal::arms`)
 
 `Octopus` has eight arms (or as many as it is built with) that point anywhere at
