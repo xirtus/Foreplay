@@ -41,6 +41,7 @@ pub static SPINY: Plan = Plan {
     full: 0.88,
     high: 45.0,
     nose: 0.08,
+    fork: None,
     thorns: &[
         // Two great horns between the eyes, and those behind them.
         thorn(0.745, 0.036, [-0.06, 0.50, 1.0], 21.0, 4.3),
@@ -116,6 +117,7 @@ pub static SPINY: Plan = Plan {
     ],
     scale: [0.0, 0.0],
     hairy: 1.0,
+    moss: 0,
     paint: spiny,
     sideways: false,
     house: None,
@@ -447,6 +449,7 @@ pub static CLAWED: Plan = Plan {
     full: 0.95,
     high: 38.0,
     nose: 0.07,
+    fork: None,
     thorns: &[
         // The beak between its eyes, and the teeth beside.
         thorn(0.820, 0.0, [0.0, 0.10, 1.0], 27.0, 4.6),
@@ -525,6 +528,7 @@ pub static CLAWED: Plan = Plan {
     ],
     scale: [17.0, 4.2],
     hairy: 0.8,
+    moss: 0,
     paint: clawed,
     sideways: false,
     house: None,

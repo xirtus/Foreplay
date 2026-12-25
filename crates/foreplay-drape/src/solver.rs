@@ -6,7 +6,7 @@
 
 use crate::near::{Tree, between_edges, on_triangle, pierces};
 use crate::pattern::Sewn;
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Mat3, Quat, Vec2, Vec3};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -272,6 +272,17 @@ impl Cloth {
                 let q = body.tris[t as usize].map(|i| body.from[i as usize]);
                 self.held.push((i, t, on_triangle(p, q[0], q[1], q[2]).0, 0.0025));
             }
+        }
+    }
+
+    /// The same for cloth that is strapped or snapped on over other clothes: it stays as far off the body as it is.
+    pub fn strap(&mut self, points: impl Iterator<Item = u32>, body: &Body) {
+        let from = self.held.len();
+        self.hold(points, body);
+        for (i, t, w, off) in &mut self.held[from..] {
+            let q = body.tris[*t as usize].map(|i| body.from[i as usize]);
+            let out = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(Vec3::Y);
+            *off = (self.at[*i as usize] - blend(q, *w)).dot(out).clamp(0.0025, 0.05);
         }
     }
 
@@ -714,13 +725,33 @@ impl Cloth {
 }
 
 /// How a wearer goes as a whole in one small step: along, and round the
-/// upright. Without the turn, layers that touch in the crook of an arm would
+/// upright; round every axis when somebody goes head over heels. Without the turn, layers that touch in the crook of an arm would
 /// be left behind by somebody who spins, and the sleeve would come off.
 struct Whole {
     middle: [Vec3; 2],
     along: Vec3,
     /// Sine and cosine less one of the turn.
     turn: [f32; 2],
+    /// Head over heels: this instead.
+    over: Option<Quat>,
+}
+
+/// The turn that takes `from` to `to` best, each seen from its middle, for turns of less than half a radian.
+fn turned(body: &Body, middle: [Vec3; 2]) -> Vec3 {
+    let mut whole = Quat::IDENTITY;
+    for _ in 0..3 {
+        let (mut m, mut l) = (Mat3::ZERO, Vec3::ZERO);
+        for (a, b) in body.from.iter().zip(&body.to) {
+            let (a, b) = (whole * (*a - middle[0]), *b - middle[1]);
+            l += a.cross(b);
+            m += Mat3::from_diagonal(Vec3::splat(a.length_squared())) - Mat3::from_cols(a * a.x, a * a.y, a * a.z);
+        }
+        if m.determinant().abs() < 1e-9 {
+            break;
+        }
+        whole = (Quat::from_scaled_axis(m.inverse() * l) * whole).normalize();
+    }
+    whole.to_scaled_axis()
 }
 
 impl Whole {
@@ -734,13 +765,20 @@ impl Whole {
             same += a.x * b.x + a.z * b.z;
         }
         let turn = if same > 0.0 || across != 0.0 { across.atan2(same) } else { 0.0 } / steps as f32;
-        Self { middle, along: (middle[1] - middle[0]) / steps as f32, turn: [turn.sin(), turn.cos() - 1.0] }
+        // Whoever bends keeps their clothes hanging; past two radians a second (of 60 pictures) they go along.
+        let all = turned(body, middle);
+        let tips = all.with_y(0.0).length();
+        let over = (tips > 0.033).then(|| Quat::from_scaled_axis((all.with_y(0.0) * ((tips - 0.033) / 0.033).min(1.0) + Vec3::Y * all.y) / steps as f32));
+        Self { middle, along: (middle[1] - middle[0]) / steps as f32, turn: [turn.sin(), turn.cos() - 1.0], over }
     }
 
     /// Where a point that goes with them gets to from `p`, `s` of the way
     /// through the step.
     fn way(&self, p: Vec3, s: f32) -> Vec3 {
         let r = p - self.middle[0].lerp(self.middle[1], s);
+        if let Some(q) = self.over {
+            return self.along + q * r - r;
+        }
         let [sin, cos] = self.turn;
         self.along + Vec3::new(r.x * cos + r.z * sin, 0.0, r.z * cos - r.x * sin)
     }
@@ -844,6 +882,21 @@ mod tests {
                 p += whole.way(p, k as f32 / 20.0);
             }
             assert!(p.distance(end) < 1e-3, "{p} instead of {end}");
+        }
+    }
+
+    #[test]
+    fn clothes_go_head_over_heels_with_their_wearer() {
+        let from = vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 1.0, 0.0), Vec3::new(0.0, 2.0, 0.5), Vec3::new(0.2, 1.0, -0.5)];
+        let (turn, go) = (Quat::from_rotation_x(0.16) * Quat::from_rotation_y(0.05), Vec3::new(0.1, -0.1, 0.2));
+        let to: Vec<Vec3> = from.iter().map(|p| turn * *p + go).collect();
+        let body = Body { from: from.clone(), to: to.clone(), tris: vec![] };
+        let whole = Whole::new(&body, 20);
+        for (mut p, end) in from.into_iter().zip(to) {
+            for k in 0..20 {
+                p += whole.way(p, k as f32 / 20.0);
+            }
+            assert!(p.distance(end) < 2e-2, "{p} instead of {end}");
         }
     }
 
