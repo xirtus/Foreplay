@@ -583,16 +583,19 @@ impl Crowd {
                 let floor = if pb.mover.on_ground() { a.pos.y } else { 0.0 };
                 let model = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
                 if self.lods[i].is_none() || (self.frame + i as u64) % every == 0 {
+                    // From further off nobody sees a blink.
+                    if d < 15.0 {
+                        pb.body.feels = Feels::CALM.over(pb.mover.feels());
+                        pb.body.live(&FaceMuscles::default(), t);
+                        pb.mover.hold_head(pb.body.nod);
+                    } else {
+                        pb.mover.hold_head(Quat::IDENTITY);
+                    }
                     // The pose is in the world; keep the mesh near its own origin.
                     let mut pose = pb.mover.pose(0.0);
                     pose.root_translation[0] -= a.pos.x;
                     pose.root_translation[1] -= floor;
                     pose.root_translation[2] -= a.pos.z;
-                    // From further off nobody sees a blink.
-                    if d < 15.0 {
-                        pb.body.feels = Feels::CALM.over(pb.mover.feels());
-                        pb.body.live(&FaceMuscles::default(), t);
-                    }
                     let (skull, turn) = pb.mover.skull();
                     let skull = skull - Vec3::Y * floor;
                     let Some(mut laid) = pb.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { continue };
