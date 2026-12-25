@@ -394,6 +394,8 @@ impl Plan {
             ([284.0, -418.0, 352.0], 2.0),
         ];
         sheet.eye = [46.0, -274.0, 124.0];
+        // Its mouth hangs less low than a bison's: it bows deeper to the grass.
+        (sheet.graze, sheet.bow) = ([1.34, 0.40, -1.45], 0.95);
         sheet.mass = 760.0;
         sheet.size = 1.05;
         Self::cloven(seed, sheet)
