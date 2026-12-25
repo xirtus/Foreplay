@@ -356,7 +356,7 @@ impl AnimalEye {
             }
             Self::Horse | Self::Zebra | Self::Camel | Self::Cow => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Hippo | Self::Elephant => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
-            Self::Crocodile => (0.35, Vec3::new(1.1, 1.1, 1.1), 0.10),
+            Self::Crocodile => (0.35, Vec3::new(1.1, 1.1, 1.1), 0.05),
             // Seen in daylight its eye is one dark brown.
             Self::Alligator => (0.55, Vec3::new(1.0, 1.0, 1.0), 0.0),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
@@ -511,7 +511,7 @@ impl AnimalEye {
                 white: Vec3::new(0.062, 0.048, 0.031),
                 ..look(
                     // Its slit too closes to a hair by day.
-                    0.90, 0.004, [1.0, 1.0], [0.078, 0.062, 0.034], [0.100, 0.080, 0.044],
+                    0.90, 0.004, [1.0, 1.0], [0.054, 0.044, 0.023], [0.070, 0.057, 0.031],
                     RUFF,
                 )
             },
