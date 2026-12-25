@@ -350,26 +350,8 @@ impl FallsFx {
         rev_depth_view: &wgpu::TextureView,
         shadow: (&wgpu::TextureView, &wgpu::Sampler, Mat4),
     ) -> FallsFrame {
-        let std_depth = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("falls std depth"),
-            size: wgpu::Extent3d { width: iw, height: ih, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let std_depth_view = std_depth.create_view(&Default::default());
+        let (std_depth, std_depth_view, convert_bg) = self.depth_copy(device, iw, ih, rev_depth_view);
         queue.write_buffer(&self.convert_ubo, 0, bytemuck::cast_slice(&[near_rev, STD_NEAR, STD_FAR, 0.0f32]));
-        let convert_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.convert_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.convert_ubo.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(rev_depth_view) },
-            ],
-        });
 
         // ---- particles, warmed for this view's time
         let p_cfg = FluidParticlesConfig {
@@ -393,6 +375,37 @@ impl FallsFx {
         spray.set_shadow_map(device, &std_depth_view, shadow.0, shadow.1, shadow.2.to_cols_array_2d());
         let (spray_frame, cam) = self.view_frame(&mut spray, view, fov_deg, eye, time, iw, ih, shadow.2);
         FallsFrame { _std_depth: std_depth, std_depth_view, spray: (particles, spray, spray_frame), cam, convert_bg, sim_time: time }
+    }
+
+    /// The falls' own copy of the scene's depth for one picture size.
+    fn depth_copy(&self, device: &wgpu::Device, iw: u32, ih: u32, rev_depth_view: &wgpu::TextureView) -> (wgpu::Texture, wgpu::TextureView, wgpu::BindGroup) {
+        let std_depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("falls std depth"),
+            size: wgpu::Extent3d { width: iw, height: ih, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let std_depth_view = std_depth.create_view(&Default::default());
+        let convert_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.convert_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.convert_ubo.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(rev_depth_view) },
+            ],
+        });
+        (std_depth, std_depth_view, convert_bg)
+    }
+
+    /// Live play: `f` goes on at another picture size. Its drops keep flying and nothing is compiled
+    /// again; [`Self::prepare`] took 5 s of an RTX 3070's driver at every step of the resolution.
+    pub fn resize(&self, f: &mut FallsFrame, device: &wgpu::Device, iw: u32, ih: u32, rev_depth_view: &wgpu::TextureView) {
+        (f._std_depth, f.std_depth_view, f.convert_bg) = self.depth_copy(device, iw, ih, rev_depth_view);
+        f.spray.1.resize(device, iw, ih, &f.std_depth_view);
     }
 
     /// Live play: reuse `f` (built by [`Self::prepare`] for the same render size)

@@ -65,6 +65,7 @@ struct Fold {
     markets: Vec<Market>,
     hens: Vec<u32>,
     wild: Vec<Vec<u32>>,
+    carries: Vec<Vec<u32>>,
     next_hour: Time,
     player: Option<Id>,
     along: Option<(Id, Time)>,
@@ -153,6 +154,7 @@ impl World {
             markets: self.markets,
             hens: self.hens,
             wild: self.wild.iter().map(|w| w.to_vec()).collect(),
+            carries: self.carries.iter().map(|w| w.to_vec()).collect(),
             next_hour: self.next_hour,
             player: self.player,
             along: self.along,
@@ -193,6 +195,9 @@ impl World {
             .map(|(at, id)| Reverse((f.now + at, 0, id)))
             .collect();
         for (to, from) in w.wild.iter_mut().zip(&f.wild) {
+            to.copy_from_slice(from);
+        }
+        for (to, from) in w.carries.iter_mut().zip(&f.carries) {
             to.copy_from_slice(from);
         }
         w.firms = f.firms;

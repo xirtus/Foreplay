@@ -31,6 +31,7 @@ Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).
 Photoreal pictures of any head, and faces with ideal proportions: [photographs.md](photographs.md).
 Older faces, with wrinkles grown from their own muscles: [aging.md](aging.md).
+Makeup, twenty styles and who wears them: [makeup.md](makeup.md).
 
 ## Under the skin
 `BodyScan::builtin().fit(..)` puts real bones, muscles and organs inside any person: [inner-body.md](inner-body.md).
@@ -131,6 +132,17 @@ The fingers bend with Genny's finger bones: every built-in motion has relaxed ha
 `motion::curl_fingers(&mut pose, amount)` closes them (1 = a loose fist). They come from
 Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
+
+## No bald spots
+
+Nobody may look as if they were going bald unless they are meant to. Strands alone never cover a head, so every
+renderer paints the scalp below them with `people_bridge::people_scalp(&person)` (`HairPaint`): `at(q, px)` for
+renderers that shade pixels, `over(q, skin)` for those that colour corners. It follows the person's cut, parting, grey,
+dye and fades. `ScalpHair::grow` adds hairs along partings and behind the crown by itself.
+
+`cargo test --release -p foreplay-persona --test no_bald_spots` dyes all 100 people, mixes of them and every cut black,
+looks from the front, above, both sides, behind and above behind, and fails where skin shows through. For people of your
+own, call `bald::bare_scalp`.
 
 ## Known gaps
 - Against the survey, very heavy women are still about 2 cm narrow at the shoulders and 4 cm thin at the neck.

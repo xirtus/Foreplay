@@ -21,11 +21,14 @@
 //! instanced sets keep their forward passes. Shadow maps still draw the full
 //! static mesh (unchanged).
 
+#[path = "visbuf_cook.rs"]
+mod cook;
+
 use crate::mesh::{mat, Mesh, Vertex};
-use super::VERTEX_ATTRS;
 use bevy_math::{Mat4, Vec3};
 use foreplay_render::nanite_cluster_gpu as nc;
 use wgpu::util::DeviceExt;
+use cook::Cooked;
 
 /// Is the visibility-buffer path on? Default yes: at today's density it
 /// renders the same image (pixel diff in the commit notes) and no frame got
@@ -61,7 +64,7 @@ pub struct BuildStats {
 
 #[allow(missing_debug_implementations)]
 pub struct VisbufStatic {
-    /// Static vertices as a storage buffer (also bound as the forward VB).
+    /// Static vertices ([`Packed`]) as a storage buffer.
     vb: wgpu::Buffer,
     ib: wgpu::Buffer,
     culler: nc::NaniteClusterCullerGpu,
@@ -74,8 +77,8 @@ pub struct VisbufStatic {
     p_resolve: wgpu::RenderPipeline,
     /// Per-size id buffer and its resolve bind group.
     targets: Vec<(u32, u32, wgpu::Texture, wgpu::TextureView, wgpu::BindGroup)>,
-    /// Alpha-tested static triangles drawn forward (indices into `vb`).
-    pub forward_ib: Option<(wgpu::Buffer, u32)>,
+    /// Alpha-tested static triangles drawn forward: vertices, indices and how many.
+    pub forward: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
     pub stats: BuildStats,
     /// Screen-space error budget (px) of the DAG cut; `FP_VISBUF_LOD=0` forces LOD0.
     pub pixel_error: f32,
@@ -100,11 +103,54 @@ pub const ID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 /// outweighs the vertex-cache reuse (measured slower at 15M triangles).
 pub const INDEXED_FEATURES: wgpu::Features = wgpu::Features::PRIMITIVE_INDEX.union(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT).union(wgpu::Features::INDIRECT_FIRST_INSTANCE);
 
+/// A [`Vertex`] in 40 bytes for the graphics card, 24 fewer: read by `vb_unpack` (visbuf.wgsl).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    pos: [f32; 3],
+    /// Octahedral, 12 bits each, and the wind weight in the top 8.
+    normal_wind: u32,
+    uv: [f32; 2],
+    /// Red and green as half floats.
+    rg: u32,
+    /// Blue as a half float, ambient occlusion in 8 bits, material in 8.
+    b_ao_mat: u32,
+    /// Often a height in metres, so whole.
+    alpha: f32,
+    aux: f32,
+}
+
+/// Attributes of [`Packed`] for `visbuf_indexed.wgsl`.
+const PACKED_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32, 2 => Float32x2, 3 => Uint32, 4 => Uint32, 5 => Float32, 6 => Float32];
+
+impl Packed {
+    fn new(v: &Vertex) -> Self {
+        let n = Vec3::from(v.normal);
+        let n = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-9);
+        let flip = |a: f32, b: f32| (1.0 - b.abs()) * if a >= 0.0 { 1.0 } else { -1.0 };
+        let (x, y) = if n.z >= 0.0 { (n.x, n.y) } else { (flip(n.x, n.y), flip(n.y, n.x)) };
+        let oct = |a: f32| ((a.clamp(-1.0, 1.0) * 0.5 + 0.5) * 4094.0).round() as u32;
+        let byte = |a: f32| (a.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let half = |a: f32| u32::from(half::f16::from_f32(a.clamp(-65000.0, 65000.0)).to_bits());
+        debug_assert!(v.mat < 256, "material {} needs more than 8 bits", v.mat);
+        Self {
+            pos: v.pos,
+            normal_wind: oct(x) | oct(y) << 12 | byte(v.wind) << 24,
+            uv: v.uv,
+            rg: half(v.color[0]) | half(v.color[1]) << 16,
+            b_ao_mat: half(v.color[2]) | byte(v.ao) << 16 | v.mat << 24,
+            alpha: v.color[3],
+            // a ground level (plus 1000) seeds the look of a wall: see `wall_heights`
+            aux: if v.aux > 500.0 { ((v.aux * 64.0).floor() + 0.5) / 64.0 } else { v.aux },
+        }
+    }
+}
+
 /// Storage bindings are capped at 128 MiB (llvmpipe, wgpu default): the
-/// vertex buffer is bound as `VB_CHUNKS` ranges of 2^21 vertices (64 B each)
+/// vertex buffer is bound as `VB_CHUNKS` ranges of `VB_CHUNK` vertices (40 B each)
 /// and the index buffer as `IX_CHUNKS` ranges of 2^25 indices (visbuf.wgsl).
-const VB_CHUNK_SHIFT: usize = 21;
-const _: () = assert!(std::mem::size_of::<Vertex>() == 64, "visbuf.wgsl reads mesh::Vertex as 16 words");
+const VB_CHUNK: usize = 3_276_800;
+const _: () = assert!(std::mem::size_of::<Packed>() == 40 && VB_CHUNK * 40 <= 128 << 20 && (VB_CHUNK * 40).is_multiple_of(256), "visbuf.wgsl reads Packed as 10 words");
 const VB_CHUNKS: usize = 8;
 const IX_CHUNK_SHIFT: usize = 25;
 const IX_CHUNKS: usize = 4;
@@ -122,7 +168,7 @@ fn chunk_binding(buf: &wgpu::Buffer, k: usize, chunk: u64) -> wgpu::BindingResou
 }
 
 fn geo_entries<'a>(vb: &'a wgpu::Buffer, ib: &'a wgpu::Buffer) -> Vec<wgpu::BindGroupEntry<'a>> {
-    let vchunk = (std::mem::size_of::<Vertex>() as u64) << VB_CHUNK_SHIFT;
+    let vchunk = (std::mem::size_of::<Packed>() * VB_CHUNK) as u64;
     let ichunk = 4u64 << IX_CHUNK_SHIFT;
     let mut e: Vec<wgpu::BindGroupEntry> = (0..VB_CHUNKS).map(|k| wgpu::BindGroupEntry { binding: GEO_BINDINGS[k], resource: chunk_binding(vb, k, vchunk) }).collect();
     e.extend((0..IX_CHUNKS).map(|k| wgpu::BindGroupEntry { binding: GEO_BINDINGS[VB_CHUNKS + k], resource: chunk_binding(ib, k, ichunk) }));
@@ -141,91 +187,56 @@ impl VisbufStatic {
         depth: wgpu::TextureFormat,
     ) -> Option<Self> {
         let t0 = std::time::Instant::now();
-        // weld bit-identical vertices (lossless): generators emit split
-        // vertices per quad / strip, which the DAG would see as locked seams
-        let mut welded = weld(m);
-        let m = &welded;
-        let (mut vis_idx, mut fwd_idx) = (Vec::new(), Vec::new());
-        for t in m.indices.chunks_exact(3) {
-            if forward_only(m.vertices[t[0] as usize].mat) {
-                fwd_idx.extend_from_slice(t);
-            } else {
-                vis_idx.extend_from_slice(t);
-            }
-        }
-        if vis_idx.is_empty() {
-            return None;
-        }
         if device.limits().max_storage_buffers_per_shader_stage < STORAGE_PER_STAGE {
-            eprintln!("[visbuf] needs {STORAGE_PER_STAGE} storage buffers per stage, device has {}", device.limits().max_storage_buffers_per_shader_stage);
+            crate::load_log::note(&format!("[visbuf] needs {STORAGE_PER_STAGE} storage buffers per stage, device has {}", device.limits().max_storage_buffers_per_shader_stage));
             return None;
         }
-        if m.vertices.len() > VB_CHUNKS << VB_CHUNK_SHIFT {
-            eprintln!("[visbuf] {} static vertices exceed the {} the resolve can address", m.vertices.len(), VB_CHUNKS << VB_CHUNK_SHIFT);
-            return None;
-        }
-        let pos: Vec<[f32; 3]> = m.vertices.iter().map(|v| v.pos).collect();
-        let nrm: Vec<[f32; 3]> = m.vertices.iter().map(|v| v.normal).collect();
-        let uvs: Vec<[f32; 2]> = m.vertices.iter().map(|v| v.uv).collect();
-        // Nanite-style groups: halve each 8-cluster group and split it into
-        // several parents, so locked borders don't stop the whole group
-        let levels = std::env::var("FP_VISBUF_LEVELS").ok().and_then(|s| s.parse().ok()).unwrap_or(16);
-        let cfg = nc::ClusterBuildConfig { max_lod_levels: levels, parent_split: std::env::var("FP_VISBUF_SPLIT").map(|v| v != "0").unwrap_or(true),
-            group_size: std::env::var("FP_VISBUF_GROUP").ok().and_then(|s| s.parse().ok()).unwrap_or(8),
-            ..Default::default()
+        let welded;
+        let Cooked { made, forward: fwd_idx, clusters: mut gpu_clusters, indices: dag_indices, lod_tris, .. } = {
+            let c = Cooked::of(m)?;
+            welded = Mesh { vertices: c.vertices(m), indices: Vec::new() };
+            c
         };
-        // material and rough colour: corners of one look may share a vertex on coarser levels
-        let looks: Vec<u32> = m.vertices.iter().map(|v| v.mat << 24 | (0..3).fold(0, |a, k| a << 8 | (v.color[k].clamp(0.0, 1.0) * 15.0) as u32)).collect();
-        let (dag, made) = match nc::ClusterDagBuilder::try_build_carrying(&cfg, &pos, &nrm, &uvs, &looks, &vis_idx) {
-            Ok(d) => d,
-            Err(e) => {
-                eprintln!("[visbuf] cluster DAG build failed: {e}");
-                return None;
-            }
-        };
-        drop((pos, nrm, uvs, looks));
-        welded.vertices.reserve(made.len());
-        for [place, skin] in &made {
-            let v = Vertex { pos: welded.vertices[*place as usize].pos, ..welded.vertices[*skin as usize] };
-            welded.vertices.push(v);
-        }
         let m = &welded;
-        if m.vertices.len() > VB_CHUNKS << VB_CHUNK_SHIFT {
-            eprintln!("[visbuf] {} vertices with the coarser levels exceed the {} the resolve can address", m.vertices.len(), VB_CHUNKS << VB_CHUNK_SHIFT);
+        if m.vertices.len() > VB_CHUNKS * VB_CHUNK {
+            crate::load_log::note(&format!("[visbuf] {} vertices with the coarser levels exceed the {} the resolve can address", m.vertices.len(), VB_CHUNKS * VB_CHUNK));
             return None;
         }
         // two-sided materials anywhere in a cluster (any LOD) disable its cone
-        let mut gpu_clusters = dag.gpu_clusters.clone();
-        for (gc, c) in gpu_clusters.iter_mut().zip(&dag.clusters) {
-            let r = c.first_index as usize..(c.first_index + c.index_count) as usize;
-            if dag.indices[r].iter().any(|&i| two_sided(m.vertices[i as usize].mat)) {
+        for gc in &mut gpu_clusters {
+            if dag_indices[cook::range(gc)].iter().any(|&i| two_sided(m.vertices[i as usize].mat)) {
                 gc.normal_cone[3] = 2.0;
             }
         }
+        // whether a cut at an error of `e` metres takes this cluster
+        let at = |c: &nc::GpuClusterBounds, e: f32| {
+            let [own, parents] = cook::errors(c);
+            own <= e && parents > e
+        };
         if std::env::var("FP_VISBUF_DEBUG").is_ok() {
             // LOD0 triangles that never got a parent, per material
             let mut roots: std::collections::BTreeMap<u32, (u64, u64)> = Default::default();
-            for c in dag.clusters.iter().filter(|c| c.lod_level == 0) {
-                let mt = m.vertices[dag.indices[c.first_index as usize] as usize].mat;
-                let e = roots.entry(mt).or_default();
-                e.0 += c.index_count as u64 / 3;
-                if c.parent_error > 1e20 {
-                    e.1 += c.index_count as u64 / 3;
+            for c in gpu_clusters.iter().filter(|c| cook::level(c) == 0) {
+                let r = cook::range(c);
+                let e = roots.entry(m.vertices[dag_indices[r.start] as usize].mat).or_default();
+                e.0 += r.len() as u64 / 3;
+                if cook::errors(c)[1] > 1e20 {
+                    e.1 += r.len() as u64 / 3;
                 }
             }
-            eprintln!("[visbuf] LOD0 tris per material (total, without parent): {roots:?}");
+            crate::load_log::note(&format!("[visbuf] LOD0 tris per material (total, without parent): {roots:?}"));
             for e in [0.002f32, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5] {
                 let mut by: std::collections::BTreeMap<u32, u32> = Default::default();
-                for c in dag.clusters.iter().filter(|c| c.self_error <= e && c.parent_error > e) {
-                    *by.entry(m.vertices[dag.indices[c.first_index as usize] as usize].mat).or_default() += c.index_count / 3;
+                for c in gpu_clusters.iter().filter(|c| at(c, e)) {
+                    let r = cook::range(c);
+                    *by.entry(m.vertices[dag_indices[r.start] as usize].mat).or_default() += r.len() as u32 / 3;
                 }
-                eprintln!("[visbuf] {} tris at {e} m: {by:?}", by.values().sum::<u32>());
+                crate::load_log::note(&format!("[visbuf] {} tris at {e} m: {by:?}", by.values().sum::<u32>()));
             }
         }
         // one cut through the DAG at a fixed error in metres: every group is taken whole at one level
         let cut = |e: f32| {
-            let mine = dag.clusters.iter().filter(|c| c.self_error <= e && c.parent_error > e);
-            let idx = mine.flat_map(|c| &dag.indices[c.first_index as usize..(c.first_index + c.index_count) as usize]).chain(&fwd_idx);
+            let idx = gpu_clusters.iter().filter(|c| at(c, e)).flat_map(|c| &dag_indices[cook::range(c)]).chain(&fwd_idx);
             picked(m, idx.copied())
         };
         let (coarse, rough) = (cut(NEAR_ERROR), cut(WIDE_ERROR));
@@ -235,19 +246,25 @@ impl VisbufStatic {
         let culler = match nc::NaniteClusterCullerGpu::new(device, &gpu_clusters, &instances, &descs) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("[visbuf] culler unavailable: {e}");
+                crate::load_log::note(&format!("[visbuf] culler unavailable: {e}"));
                 return None;
             }
         };
         let storage = |label: &str, bytes: &[u8], extra: wgpu::BufferUsages| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytes, usage: wgpu::BufferUsages::STORAGE | extra });
-        let vb = storage("visbuf vertices", bytemuck::cast_slice::<Vertex, u8>(&m.vertices), wgpu::BufferUsages::VERTEX);
-        if dag.indices.len() > IX_CHUNKS << IX_CHUNK_SHIFT {
-            eprintln!("[visbuf] {} DAG indices exceed the {} the resolve can address", dag.indices.len(), IX_CHUNKS << IX_CHUNK_SHIFT);
+        let packed: Vec<Packed> = m.vertices.iter().map(Packed::new).collect();
+        let vb = storage("visbuf vertices", bytemuck::cast_slice::<Packed, u8>(&packed), wgpu::BufferUsages::VERTEX);
+        drop(packed);
+        if dag_indices.len() > IX_CHUNKS << IX_CHUNK_SHIFT {
+            crate::load_log::note(&format!("[visbuf] {} DAG indices exceed the {} the resolve can address", dag_indices.len(), IX_CHUNKS << IX_CHUNK_SHIFT));
             return None;
         }
-        let ib = storage("visbuf dag indices", bytemuck::cast_slice(&dag.indices), wgpu::BufferUsages::INDEX);
-        let forward_ib = (!fwd_idx.is_empty()).then(|| {
-            (device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("visbuf forward rest"), contents: bytemuck::cast_slice(&fwd_idx), usage: wgpu::BufferUsages::INDEX }), fwd_idx.len() as u32)
+        let ib = storage("visbuf dag indices", bytemuck::cast_slice(&dag_indices), wgpu::BufferUsages::INDEX);
+        let forward = (!fwd_idx.is_empty()).then(|| {
+            // drawn like any other object, so with whole vertices of its own
+            let f = picked(m, fwd_idx.iter().copied());
+            let buf = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+            let vb = buf("visbuf forward vertices", bytemuck::cast_slice::<Vertex, u8>(&f.vertices), wgpu::BufferUsages::VERTEX);
+            (vb, buf("visbuf forward rest", bytemuck::cast_slice(&f.indices), wgpu::BufferUsages::INDEX), f.indices.len() as u32)
         });
 
         use wgpu::{BindGroupLayoutEntry as E, BindingType as B, ShaderStages as S};
@@ -282,26 +299,26 @@ impl VisbufStatic {
                 layout: &bgl,
                 entries: &[wgpu::BindGroupEntry { binding: 2, resource: culler.visible_draws_buffer().as_entire_binding() }],
             });
-            let vl = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &VERTEX_ATTRS };
+            let vl = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Packed>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &PACKED_ATTRS };
             let p = pipe_with(im, &[Some(vl)], "visbuf raster indexed", &pl(&bgl), "vs_visbuf_indexed", "fs_visbuf_indexed", ID_FORMAT, ds(true, wgpu::CompareFunction::GreaterEqual));
             (p, bg)
         });
-        eprintln!("[visbuf] id raster: {}", if indexed.is_some() { "indexed multi-draw-indirect-count + primitive_index" } else { "vertex pulling, one draw_indirect" });
+        crate::load_log::note(&format!("[visbuf] id raster: {}", if indexed.is_some() { "indexed multi-draw-indirect-count + primitive_index" } else { "vertex pulling, one draw_indirect" }));
         let p_raster = pipe("visbuf raster", &pl(&bgl_raster), "vs_visbuf", "fs_visbuf", ID_FORMAT, ds(true, wgpu::CompareFunction::GreaterEqual));
         let p_resolve = pipe("visbuf resolve", &pl(&bgl_resolve), "vs_fullscreen", "fs_visbuf_resolve", hdr, ds(false, wgpu::CompareFunction::Always));
 
         let stats = BuildStats {
-            lod0_tris: dag.lod0_triangle_count(),
+            lod0_tris: lod_tris.first().copied().unwrap_or(0),
             forward_tris: (fwd_idx.len() / 3) as u32,
             clusters: n,
-            lod_tris: dag.lod_triangle_counts.clone(),
+            lod_tris,
             build_ms: t0.elapsed().as_secs_f32() * 1000.0,
         };
-        eprintln!(
+        crate::load_log::note(&format!(
             "[visbuf] static DAG: {} tris -> {} clusters, LOD tris {:?}, {} alpha-tested tris stay forward ({:.0} ms)",
             stats.lod0_tris, stats.clusters, stats.lod_tris, stats.forward_tris, stats.build_ms
-        );
-        eprintln!("[visbuf] {} vertices were made for coarser levels; near shadows {} tris, wide shadows and reflections {} tris", made.len(), coarse.triangle_count(), rough.triangle_count());
+        ));
+        crate::load_log::note(&format!("[visbuf] {} vertices were made for coarser levels; near shadows {} tris, wide shadows and reflections {} tris", made.len(), coarse.triangle_count(), rough.triangle_count()));
         let env_f = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok());
         Some(Self {
             vb,
@@ -314,7 +331,7 @@ impl VisbufStatic {
             indexed,
             p_resolve,
             targets: Vec::new(),
-            forward_ib,
+            forward,
             stats,
             pixel_error: env_f("FP_VISBUF_PIXEL_ERROR").unwrap_or(1.0),
             lod: std::env::var("FP_VISBUF_LOD").map(|v| v != "0").unwrap_or(true),
@@ -322,11 +339,6 @@ impl VisbufStatic {
             coarse,
             rough,
         })
-    }
-
-    /// The vertex buffer the forward remainder (and shadows) can share.
-    pub fn vertex_buffer(&self) -> &wgpu::Buffer {
-        &self.vb
     }
 
     fn target(&mut self, device: &wgpu::Device, w: u32, h: u32) -> usize {
@@ -435,10 +447,10 @@ impl VisbufStatic {
         rp.draw(0..3, 0..1);
     }
 
-    /// Alpha-tested static triangles (forward, shares the static vertex buffer).
+    /// Alpha-tested static triangles (forward, with vertices of their own).
     pub fn draw_forward_rest(&self, rp: &mut wgpu::RenderPass, inst: &wgpu::Buffer) {
-        if let Some((ib, n)) = &self.forward_ib {
-            rp.set_vertex_buffer(0, self.vb.slice(..));
+        if let Some((vb, ib, n)) = &self.forward {
+            rp.set_vertex_buffer(0, vb.slice(..));
             rp.set_vertex_buffer(1, inst.slice(..));
             rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             rp.draw_indexed(0..*n, 0, 0..1);
@@ -467,31 +479,6 @@ fn picked(m: &Mesh, idx: impl Iterator<Item = u32>) -> Mesh {
         }
         out.indices.push(*k);
     }
-    out
-}
-
-/// Merge vertices whose 64 bytes are identical; returns the welded mesh.
-fn weld(m: &Mesh) -> Mesh {
-    use std::collections::HashMap;
-    let mut map: HashMap<[u32; 16], u32> = HashMap::with_capacity(m.vertices.len());
-    let mut out = Mesh::new();
-    let mut remap = Vec::with_capacity(m.vertices.len());
-    for v in &m.vertices {
-        let mut key: [u32; 16] = bytemuck::cast(*v);
-        // -0.0 == 0.0
-        for k in key.iter_mut() {
-            if *k == 0x8000_0000 {
-                *k = 0;
-            }
-        }
-        let id = *map.entry(key).or_insert_with(|| {
-            out.vertices.push(*v);
-            (out.vertices.len() - 1) as u32
-        });
-        remap.push(id);
-    }
-    out.indices = m.indices.iter().map(|&i| remap[i as usize]).collect();
-    eprintln!("[visbuf] weld: {} -> {} vertices", m.vertices.len(), out.vertices.len());
     out
 }
 
@@ -574,6 +561,11 @@ pub fn densify(m: &Mesh, levels: u32) -> Mesh {
 mod tests {
     use super::*;
 
+    fn weld(m: &Mesh) -> Mesh {
+        let (kept, indices) = cook::weld(m);
+        Mesh { vertices: cook::only(m, &kept), indices }
+    }
+
     fn quad(m: &mut Mesh, mt: u32, x: f32) {
         let v = |px: f32, pz: f32| Vertex { pos: [px, 0.0, pz], normal: [0.0, 1.0, 0.0], uv: [px, pz], color: [1.0; 4], mat: mt, aux: 0.0, wind: 0.0, ao: 1.0 };
         // split vertices per triangle, like the generators emit
@@ -581,6 +573,25 @@ mod tests {
             let b = m.vertices.len() as u32;
             m.vertices.extend_from_slice(&t);
             m.indices.extend_from_slice(&[b, b + 1, b + 2]);
+        }
+    }
+
+    #[test]
+    fn packing_keeps_what_the_eye_sees() {
+        for n in [Vec3::X, Vec3::NEG_Z, Vec3::new(0.3, -0.8, -0.5).normalize(), Vec3::new(-0.6, 0.1, 0.7).normalize()] {
+            let v = Vertex { pos: [1.0, 2.0, 3.0], normal: n.to_array(), uv: [4.5, -6.0], color: [0.2, 14.0, 0.013, 45.3], mat: 36, aux: 1045.271, wind: 1.0, ao: 0.4 };
+            let p = Packed::new(&v);
+            let e = [p.normal_wind & 4095, p.normal_wind >> 12 & 4095].map(|k| k as f32 / 2047.0 - 1.0);
+            let z = 1.0 - e[0].abs() - e[1].abs();
+            let t = (-z).max(0.0);
+            let back = Vec3::new(e[0] - t.copysign(e[0]), e[1] - t.copysign(e[1]), z).normalize();
+            assert!(back.dot(n) > 0.99999, "{n} became {back}");
+            let half = |b: u32| half::f16::from_bits((b & 0xffff) as u16).to_f32();
+            for (a, b) in [(half(p.rg), 0.2), (half(p.rg >> 16), 14.0), (half(p.b_ao_mat), 0.013)] {
+                assert!((a - b).abs() < 0.001 * b, "{a} {b}");
+            }
+            assert_eq!((p.b_ao_mat >> 24, p.b_ao_mat >> 16 & 255, p.normal_wind >> 24, p.alpha), (36, 102, 255, 45.3));
+            assert!((p.aux - v.aux).abs() < 0.01 && (p.aux * 64.0).fract() == 0.5);
         }
     }
 

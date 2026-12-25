@@ -278,6 +278,9 @@ impl Plan {
             body.scale(k);
             return body;
         }
+        if self.name == "hippopotamus" {
+            return crate::hippo::grow(self, cell);
+        }
         let mut body = Body {
             rest: self.bones.iter().map(|b| b.head).collect(),
             ..Default::default()
@@ -657,7 +660,7 @@ fn swell(at: &mut [Vec3], normals: &mut [Vec3], by: &[f32], faces: &[u32]) {
 
 impl Body {
     /// Raise the skin at rest.
-    fn raise(&mut self, by: &[f32]) {
+    pub(crate) fn raise(&mut self, by: &[f32]) {
         let mut at: Vec<Vec3> = self.vertices.iter().map(|v| v.pos).collect();
         let mut normals: Vec<Vec3> = self.vertices.iter().map(|v| v.normal).collect();
         swell(&mut at, &mut normals, by, &self.indices);

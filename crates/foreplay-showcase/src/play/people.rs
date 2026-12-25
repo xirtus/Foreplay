@@ -12,7 +12,7 @@ use foreplay_motion::feeling::Heart;
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_instinct_bridge::{face_muscles_to_instinct, instinct_to_face_muscles};
 use foreplay_persona::face_space::{EyeGlobe, FaceParams};
-use foreplay_persona::finished::{eye_colour, Finished, Shape};
+use foreplay_persona::finished::{eye_colour, Finished, HairFall, Shape};
 use foreplay_persona::people_bridge::people_params;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -32,8 +32,11 @@ pub const FAR_HAIR: usize = 1_800;
 /// One person, ready to draw.
 pub struct GamePerson {
     pub person: Person,
-    /// Hair at rest.
+    /// Hair as it hangs now, seen from the skull.
     hair: Arc<Mesh>,
+    /// Its points with the head upright.
+    combed: Vec<Vec3>,
+    fall: HairFall,
     /// Eyes, lashes and brows as they are now.
     face: Arc<Mesh>,
     parts: FaceParts,
@@ -132,7 +135,7 @@ impl GamePerson {
         let eyes = (done.globes[0].centre + done.globes[1].centre) * 0.5;
         let parts = FaceParts { still: front.clone(), roots: done.roots, skin: person.rest_skin(), globes: done.globes, looks: looks.clone() };
         let heart = Heart::new(person.recipe.seed);
-        Some(Self { clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, coat, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// The face at game time `t`, before [`Person::pose`]: `meant` on top of
@@ -172,6 +175,16 @@ impl GamePerson {
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
         let head = |m: &Arc<Mesh>| DynDraw { skin: None, mesh: m.clone(), model: model * head };
         [DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair)]
+    }
+
+    /// Lets the hair hang down from a skull turned by `turn` from rest, for
+    /// the next [`Self::draws`].
+    pub fn let_hair_fall(&mut self, turn: Quat) {
+        let fallen = self.fall.hang(&self.combed, turn);
+        let hair = Arc::make_mut(&mut self.hair);
+        for (v, p) in hair.vertices.iter_mut().zip(fallen.as_ref().unwrap_or(&self.combed)) {
+            v.pos = p.to_array();
+        }
     }
 
     /// The loose clothes `dt` seconds later on a body with `skin`, as in
