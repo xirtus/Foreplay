@@ -26,6 +26,7 @@ pub mod harbor;
 pub mod marine;
 pub mod skatepark;
 pub mod town;
+pub mod trees;
 pub mod vegetation;
 pub mod railway;
 pub mod render;

@@ -1140,7 +1140,7 @@ fn build_props(sets: &[InstancedSet]) -> Props {
             hi = hi.max(p);
             if v.mat == mat::BARK {
                 bark_top = bark_top.max(p.y);
-                if p.y < 1.5 {
+                if p.y < 1.5 && v.aux != crate::trees::LIMB {
                     trunk_r = trunk_r.max(Vec2::new(p.x, p.z).length());
                 }
             }
