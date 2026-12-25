@@ -11,8 +11,8 @@
   "entry": [
     "GoapWorldState",
     "InfluenceMap2D",
-    "pulls::Field",
-    "pulls::Thing"
+    "Splat",
+    "Taste"
   ],
   "used_by": [],
   "controls": {},
