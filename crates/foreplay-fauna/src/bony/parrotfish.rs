@@ -262,6 +262,7 @@ pub static BLUEBARRED: Plan = Plan {
             },
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint,
     inside: Inside {

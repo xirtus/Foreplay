@@ -263,6 +263,7 @@ pub static YELLOWFIN: Plan = Plan {
             },
         },
     ],
+    dress: super::BARE,
     finlets: Some(Finlets {
         above: (9, 0.700, 0.948),
         below: (9, 0.722, 0.950),
