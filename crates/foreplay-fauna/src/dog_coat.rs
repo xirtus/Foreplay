@@ -37,7 +37,11 @@ impl Skin {
             blend(&mut c, pale, smooth(-0.30, 0.55, p.under) * 0.45);
         }
         if p.on >= bone::LEGS {
-            blend(&mut c, pale, 0.35 + 0.45 * smooth(0.0, 0.7, p.inside));
+            blend(
+                &mut c,
+                pale,
+                (0.35 + 0.45 * smooth(0.0, 0.7, p.inside)) * smooth(0.60, 0.42, p.q.y),
+            );
             hair *= 0.55 + 0.45 * smooth(0.22, 0.46, p.q.y);
         }
         if p.on == bone::TAIL {
@@ -54,22 +58,47 @@ impl Skin {
             // Pale over the eyes and on the cheeks and lips, deeper along the
             // middle of the forehead and on the bridge.
             let side = smooth(10.0, 40.0, m.x);
-            blend(&mut c, pale, (0.45 + 0.35 * side) * (1.0 - 0.8 * smooth(0.45, 1.0, back)));
-            let brow = vec2((m.x - look.eye.x + 6.0) / 17.0, (m.y - look.eye.y - 19.0) / 9.0);
+            blend(
+                &mut c,
+                pale,
+                (0.45 + 0.35 * side) * (1.0 - 0.8 * smooth(0.45, 1.0, back)),
+            );
+            let brow = vec2(
+                (m.x - look.eye.x + 6.0) / 17.0,
+                (m.y - look.eye.y - 19.0) / 9.0,
+            );
             blend(&mut c, pale * 1.05, smooth(1.4, 0.4, brow.length()) * 0.6);
             // Dark skin shows through round the eyes, most at the inner corner.
-            let ring = vec2(d.x / 1.25, if d.y > 0.0 { d.y * 1.5 } else { d.y }).length().max(0.35 * d.z.abs());
-            blend(&mut c, look.bare * 2.0, smooth(19.0, 10.0, ring + 5.0 * p.w) * 0.55);
+            let ring = vec2(d.x / 1.25, if d.y > 0.0 { d.y * 1.5 } else { d.y })
+                .length()
+                .max(0.35 * d.z.abs());
+            blend(
+                &mut c,
+                look.bare * 2.0,
+                smooth(19.0, 10.0, ring + 5.0 * p.w) * 0.55,
+            );
             let tear = vec2(d.x + 13.0, d.y + 18.0).length();
-            blend(&mut c, look.bare * 2.5, smooth(16.0, 4.0, tear + 3.0 * p.w) * 0.26);
+            blend(
+                &mut c,
+                look.bare * 2.5,
+                smooth(16.0, 4.0, tear + 3.0 * p.w) * 0.26,
+            );
             // Dusky round the nose and on the lips and the chin.
             let nose = vec3(m.x, m.y - 24.0, m.z + 8.0).length();
-            blend(&mut c, look.bare * 2.5, smooth(40.0, 25.0, nose + 8.0 * p.w) * 0.35);
+            blend(
+                &mut c,
+                look.bare * 2.5,
+                smooth(40.0, 25.0, nose + 8.0 * p.w) * 0.35,
+            );
             let [z, y] = look.corner;
             let t = (m.z / z).clamp(0.0, 1.0);
             let line = -5.0 + (y + 5.0) * t.max(look.flews * 1.25 * smooth(2.0, 22.0, m.x));
             let near = (m.y - line + 3.0).abs();
-            blend(&mut c, look.bare * 1.5, smooth(4.5, 1.0, near + 2.0 * p.w) * smooth(z, z * 0.4, m.z) * 0.45);
+            blend(
+                &mut c,
+                look.bare * 1.5,
+                smooth(4.5, 1.0, near + 2.0 * p.w) * smooth(z, z * 0.4, m.z) * 0.45,
+            );
             hair *= 0.45 + 0.55 * smooth(1.5, 7.0, near);
             // The short hair thins out over the edge of the nose.
             hair *= 0.30 + 0.70 * smooth(0.0, -6.0, bare);
@@ -78,7 +107,11 @@ impl Skin {
             let along = along + 0.5 * row.round();
             let off = vec2((row - row.round()) * 7.0, (along - along.round()) * 8.5);
             if (0.0..=2.0).contains(&row.round()) && (0.0..=4.0).contains(&along.round()) {
-                blend(&mut c, look.bare * 2.0, smooth(1.9, 0.5, off.length()) * 0.35);
+                blend(
+                    &mut c,
+                    look.bare * 2.0,
+                    smooth(1.9, 0.5, off.length()) * 0.35,
+                );
             }
         }
         Spot {
@@ -92,7 +125,8 @@ impl Skin {
     pub(crate) fn dog_ear(&self, look: &Look, across: f32, up: f32, inside: bool) -> Spot {
         let rim = smooth(0.86, 1.0, across.abs()).max(smooth(0.93, 1.0, up));
         let (c, hair) = if inside {
-            let skin = vec3(0.42, 0.235, 0.175).lerp(look.bare, smooth(0.25, 0.04, look.back.max_element()));
+            let skin = vec3(0.42, 0.235, 0.175)
+                .lerp(look.bare, smooth(0.25, 0.04, look.back.max_element()));
             (skin.lerp(look.pale, 0.35 + 0.4 * rim), 0.0012)
         } else {
             let c = look.ears.lerp(look.back, 0.35 * smooth(0.35, 0.0, up));

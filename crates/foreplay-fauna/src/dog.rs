@@ -105,7 +105,7 @@ fn sheet(d: &Dials) -> Sheet {
     // The trunk and the legs.
     let leg = span(g("leg.long"), 0.38, 0.90, 1.12);
     let thick = span(g("leg.thick"), 0.72, 1.12, 1.50);
-    let long = span(g("body.long"), 0.84, 0.92, 1.15);
+    let long = span(g("body.long"), 0.86, 0.96, 1.18);
     let deep = span(g("body.deep"), 0.85, 1.0, 1.18);
     let wide = span(g("body.wide"), 0.80, 1.08, 1.45);
     let tuck = g("body.tuck");
@@ -113,7 +113,11 @@ fn sheet(d: &Dials) -> Sheet {
     let reach = span(g("neck.long"), 0.75, 1.16, 1.40);
     let drop = ELBOW * (1.0 - leg);
     let put = |p: [f32; 3]| {
-        let y = if p[1] < ELBOW { p[1] * leg } else { p[1] - drop };
+        let y = if p[1] < ELBOW {
+            p[1] * leg
+        } else {
+            p[1] - drop
+        };
         [p[0], y, p[2] * long]
     };
     // Paws keep their length however short the leg is.
@@ -132,23 +136,67 @@ fn sheet(d: &Dials) -> Sheet {
         let q = put(p);
         let (y, z) = (q[1] - nape[1], q[2] - nape[2]);
         let (s, c) = 0.30f32.sin_cos();
-        [q[0], nape[1] + (c * y + s * z) * reach, nape[2] + (c * z - s * y) * reach]
+        [
+            q[0],
+            nape[1] + (c * y + s * z) * reach,
+            nape[2] + (c * z - s * y) * reach,
+        ]
     };
     let poll = on_neck(s.spine[4]);
     for i in 0..5 {
-        s.spine[i] = if i < 3 { put(s.spine[i]) } else { on_neck(s.spine[i]) };
+        s.spine[i] = if i < 3 {
+            put(s.spine[i])
+        } else {
+            on_neck(s.spine[i])
+        };
     }
     s.rump = put(s.rump);
+    // Lean below the elbow and the knee. Short hair hides no seam, so the
+    // thighs and shoulders run into the body more softly.
+    let stout = |p: [f32; 3]| thick * (0.80 + 0.20 * smooth(0.22, 0.50, p[1]));
+    let near = |p: [f32; 3]| 1.0 + 0.15 * smooth(0.36, 0.44, p[1]);
     let mut rows: Vec<Row> = Vec::new();
     for &(on, a, b, ra, rb, w, soft) in s.flesh {
         rows.push(match on {
-            Fore(_) => (on, limb(a, front), limb(b, front), ra * thick, rb * thick, w, soft),
-            Hind(_) => (on, limb(a, back), limb(b, back), ra * thick, rb * thick, w, soft),
+            Fore(_) => (
+                on,
+                limb(a, front),
+                limb(b, front),
+                ra * stout(a),
+                rb * stout(b),
+                w,
+                near(b) * soft,
+            ),
+            Hind(_) => (
+                on,
+                limb(a, back),
+                limb(b, back),
+                ra * stout(a),
+                rb * stout(b),
+                w,
+                near(b) * soft,
+            ),
             Mid(TAIL) => continue,
-            Mid(NECK) => (on, on_neck(a), on_neck(b), ra * neck, rb * neck, w * 1.02, soft),
+            Mid(NECK) => (
+                on,
+                on_neck(a),
+                on_neck(b),
+                ra * neck,
+                rb * neck,
+                w * 1.02,
+                soft,
+            ),
             // The throat is laid with the head.
             Mid(NAPE) if b[2] < a[2] => continue,
-            Mid(NAPE) => (on, on_neck(a), on_neck(b), ra * neck, rb * neck * 1.02, w * 1.0, 0.03),
+            Mid(NAPE) => (
+                on,
+                on_neck(a),
+                on_neck(b),
+                ra * neck,
+                rb * neck * 1.02,
+                w * 1.0,
+                0.03,
+            ),
             // The ruff stays with the wolf.
             Mid(CHEST) if b[1] > 0.68 && b[2] > 0.3 => {
                 let b = [b[0], b[1], b[2] - 0.035];
@@ -158,16 +206,35 @@ fn sheet(d: &Dials) -> Sheet {
                 // The waist goes up, the breast down.
                 let waist = |z: f32| 1.0 - 0.16 * tuck * smooth(0.02, -0.20, z);
                 let k = |z: f32| waist(z) * (1.0 + (deep - 1.0) * smooth(-0.25, 0.05, z));
-                (on, put(a), put(b), ra * k(a[2]), rb * k(b[2]), w * wide / k(b[2]).sqrt(), soft)
+                (
+                    on,
+                    put(a),
+                    put(b),
+                    ra * k(a[2]),
+                    rb * k(b[2]),
+                    w * wide / k(b[2]).sqrt(),
+                    soft,
+                )
             }
             Side(_) => (on, put(a), put(b), ra, rb, w, soft),
         });
     }
 
+    // Short hair shows the back as it is: level from the withers to the rump.
+    rows.push((
+        Mid(LOIN),
+        put([0.0, 0.700, 0.060]),
+        put([0.0, 0.704, -0.260]),
+        0.070,
+        0.066,
+        1.15 * wide,
+        0.05,
+    ));
+
     // The tail: straight, or up and over the back.
-    let root = put([0.0, 0.680, -0.450]);
+    let root = put([0.0, 0.728, -0.428]);
     let far = 0.62 * span(g("tail.long"), 0.25, 1.0, 1.35);
-    let fat = 0.035 * span(g("tail.thick"), 0.55, 1.0, 1.75);
+    let fat = 0.032 * span(g("tail.thick"), 0.55, 1.0, 1.75);
     let curl = g("tail.curl").max(0.0);
     let mut way = 0.80 - 1.1 * g("tail.high");
     let mut at = Vec3::from_array(root);
@@ -181,13 +248,28 @@ fn sheet(d: &Dials) -> Sheet {
     }
     let round = |i: usize| {
         let t = i as f32 / steps as f32;
-        fat * (0.75 + 0.45 * (std::f32::consts::PI * (t * 0.8 + 0.12)).sin()) * (1.0 - 0.75 * t * t)
+        fat * (1.12 - 0.42 * t) * (1.0 - 0.72 * t.powi(3))
     };
     for i in 0..steps {
         let (a, b) = (line[i].to_array(), line[i + 1].to_array());
-        rows.push((Mid(TAIL), a, b, round(i), round(i + 1), 1.0, if i == 0 { 0.05 } else { 0.004 }));
+        rows.push((
+            Mid(TAIL),
+            a,
+            b,
+            round(i),
+            round(i + 1),
+            1.0,
+            if i == 0 { 0.05 } else { 0.004 },
+        ));
     }
-    s.tail = [root, if curl > 0.3 { line[3].to_array() } else { line[steps].to_array() }];
+    s.tail = [
+        root,
+        if curl > 0.3 {
+            line[3].to_array()
+        } else {
+            line[steps].to_array()
+        },
+    ];
     s.flesh = &[];
 
     // How large it is drawn: at the height the wolf's body has now.
@@ -199,8 +281,8 @@ fn sheet(d: &Dials) -> Sheet {
     head(d, &mut s, &mut rows, big, poll);
 
     for (paw, k) in s.paws.iter_mut().zip([thick, thick]) {
-        paw.wide *= k * 0.92;
-        paw.toe *= k * 0.95;
+        paw.wide *= k * 0.94;
+        paw.toe *= k * 1.05;
         paw.claw *= 0.8;
     }
     s.head = rows;
@@ -235,13 +317,13 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     let hung = skull.at([0.0, -l - 86.0, 62.0]);
     skull.nose = [poll[1] - hung[1], poll[2] - hung[2]];
     s.spine[5] = [0.0, skull.nose[0], skull.nose[1]];
-    if std::env::var_os("SKULL").is_some() { println!("skull {:?} {:?} {lean} {big} size {}", skull.nose[0], skull.nose[1], s.size); }
 
     let z = |t: f32| -l * t;
     let b = |back: f32| -l - back;
     // Muzzles longer than wide are finer in front.
     let fine = 1.0 - 0.10 * g("muzzle.long").max(0.0);
     let (v, f) = (w * h, fine);
+    #[rustfmt::skip]
     let bone: Vec<Row> = vec![
         // The brain case under its muscles, and the bump behind.
         (Mid(HEAD), [0.0, b(84.0), 56.0], [0.0, b(28.0), 57.0 + crown], 28.0, 27.0, 2.55 * c, 28.0),
@@ -279,7 +361,10 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     s.mouth = skull.at([0.0, -10.0, -14.0]);
     s.nostril = (skull.at([12.5 * w, 4.0, 28.0]), 5.4 * big);
     s.lips = (
-        [skull.at([0.0, -20.0, -5.0]), skull.at([0.0, z(0.84), -34.0 - 5.0 * hang])],
+        [
+            skull.at([0.0, -20.0, -5.0]),
+            skull.at([0.0, z(0.84), -34.0 - 5.0 * hang]),
+        ],
         1.7 * big,
     );
     s.eye = skull.at(eye);
@@ -291,7 +376,9 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     let falls = smooth(-0.9, 0.5, g("ear.hang"));
     let tall = big * span(g("ear.long"), 62.0, 128.0, 215.0);
     let root = Vec3::from_array(skull.at([47.0 * c, b(72.0), 67.0]));
-    let up = vec3(0.62, 0.78, -0.10).lerp(vec3(0.99, -0.04, -0.03), falls).normalize();
+    let up = vec3(0.62, 0.78, -0.10)
+        .lerp(vec3(0.99, -0.04, -0.03), falls)
+        .normalize();
     let down = vec3(0.27, -0.95, 0.14).normalize();
     let fold = Fold {
         up,
@@ -311,9 +398,17 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
 
     let [back, pale, ears] = match d.picked("coat.colour") {
         Some("black") => [[0.016, 0.015, 0.015]; 3],
-        Some("chocolate") => [[0.060, 0.026, 0.013], [0.075, 0.034, 0.018], [0.050, 0.021, 0.011]],
+        Some("chocolate") => [
+            [0.060, 0.026, 0.013],
+            [0.075, 0.034, 0.018],
+            [0.050, 0.021, 0.011],
+        ],
         // Yellow, deeper on the ears and along the back.
-        _ => [[0.62, 0.470, 0.290], [0.76, 0.640, 0.460], [0.54, 0.355, 0.185]],
+        _ => [
+            [0.62, 0.470, 0.290],
+            [0.76, 0.640, 0.460],
+            [0.54, 0.355, 0.185],
+        ],
     }
     .map(Vec3::from_array);
     s.dog = Some(Look {

@@ -76,7 +76,9 @@ impl Dials {
             all.turn(name, sum / whole(name).max(1e-6));
         }
         for name in parents.iter().flat_map(|p| p.0.picked.keys()) {
-            let key = name.bytes().fold(7u64, |k, b| k * 31 % 1_000_003 + u64::from(b));
+            let key = name
+                .bytes()
+                .fold(7u64, |k, b| k * 31 % 1_000_003 + u64::from(b));
             let mut left = dice(seed, key) * whole(name);
             for (i, p) in parents.iter().enumerate() {
                 left -= share(name, i);
