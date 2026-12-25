@@ -15,6 +15,8 @@ pub enum Wild {
     Wolf {
         male: bool,
     },
+    /// Any dog: its breed is in the skin's `dog`.
+    Dog,
     Lynx,
     Camel,
     /// Any cat but the lynx.
@@ -97,6 +99,7 @@ impl Skin {
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
             Wild::Wolf { male } => self.wolf_at(&place, bones, male),
+            Wild::Dog => self.dog_at(&place, &self.dog.expect("a dog has a look")),
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
             Wild::Cat(cat) => self.cat_at(cat, &place, bones),
@@ -1051,6 +1054,10 @@ impl Skin {
             }
             Wild::Elk { .. } => return self.elk_ear(across, up, inside),
             Wild::Squirrel => return self.squirrel_ear(across, up, inside),
+            Wild::Dog => {
+                let look = self.dog.expect("a dog has a look");
+                return self.dog_ear(&look, across, up, inside);
+            }
             Wild::Cat(cat) => return self.cat_ear(cat, across, up, inside),
             _ => {}
         }
@@ -1105,7 +1112,7 @@ impl Skin {
                 )
             }
             // Dealt with above.
-            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } | Wild::Dog => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Lynx => {
                 let back = up > 0.62;
                 let c = match (inside, back) {
@@ -1138,7 +1145,7 @@ impl Skin {
     }
 
     pub(crate) fn whisker(&self) -> Vec3 {
-        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Squirrel)) {
+        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Squirrel | Wild::Dog)) {
             Vec3::splat(0.018)
         } else if matches!(self.wild, Some(Wild::Bear)) {
             Vec3::splat(0.03)

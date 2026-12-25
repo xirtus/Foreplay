@@ -545,6 +545,7 @@ impl Plan {
                 flag: 0.35,
                 gaits: gaits(),
                 size: c.size,
+                dog: None,
             },
         );
         plan.long_tail(&tail, b.tail[1]);

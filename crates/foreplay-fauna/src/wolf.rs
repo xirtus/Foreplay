@@ -172,13 +172,17 @@ impl Plan {
     }
 
     fn either_wolf(seed: u64, male: bool) -> Self {
+        Self::pawed(seed, sheet(male))
+    }
+}
+
+/// All the measures of a wolf. A dog starts from hers.
+pub(crate) fn sheet(male: bool) -> Sheet {
         let skull = if male { &MALE } else { &SKULL };
         let mut head = skull.head();
         if male {
             head.extend_from_slice(MANE);
         }
-        Self::pawed(
-            seed,
             Sheet {
                 name: if male { "male grey wolf" } else { "grey wolf" },
                 coat: Wild::Wolf { male },
@@ -307,7 +311,6 @@ impl Plan {
                     },
                 ],
                 size: if male { 1.07 } else { 1.0 },
-            },
-        )
-    }
+                dog: None,
+            }
 }

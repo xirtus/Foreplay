@@ -1501,6 +1501,7 @@ fn beast_of(what: &str) -> Option<Plan> {
     Some(match what.split('-').next()? {
         "wolf" | "wolf_female" => Plan::wolf_female(3),
         "wolf_male" => Plan::wolf_male(3),
+        "labrador" => Plan::labrador(3),
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),

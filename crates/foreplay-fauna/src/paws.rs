@@ -23,7 +23,7 @@ pub struct Paw {
 
 /// Which bone a piece of flesh lies on. All but `Mid` are drawn on the left
 /// and mirrored.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum On {
     Mid(usize),
     Side(usize),
@@ -38,6 +38,7 @@ pub(crate) type Row = (On, [f32; 3], [f32; 3], f32, f32, f32, f32);
 
 /// A head, drawn on its skull and in the skull's own millimetres: out from the
 /// middle, ahead of the front teeth and up from the line of the teeth.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Skull {
     pub rows: &'static [Row],
     /// The animal's lengths in one millimetre of skull.
@@ -73,11 +74,16 @@ impl Skull {
     }
 
     pub fn head(&self) -> Vec<Row> {
+        self.lay(self.rows)
+    }
+
+    /// Rows in millimetres of this skull, on the head as it is carried.
+    pub fn lay(&self, rows: &[Row]) -> Vec<Row> {
         let k = self.big;
         let set = |&(on, a, b, ra, rb, wide, soft): &Row| {
             (on, self.at(a), self.at(b), ra * k, rb * k, wide, soft * k)
         };
-        self.rows.iter().map(set).collect()
+        rows.iter().map(set).collect()
     }
 }
 
@@ -125,6 +131,8 @@ pub(crate) struct Sheet {
     pub gaits: Vec<Gait>,
     /// Real size over the size it is drawn at.
     pub size: f32,
+    /// What a dog of its breed wears.
+    pub dog: Option<crate::dog::Look>,
 }
 
 impl Plan {
@@ -274,7 +282,10 @@ impl Plan {
             bow: s.bow,
             flag: s.flag,
             gaits: s.gaits,
-            skin: Skin::wild(seed, s.coat),
+            skin: Skin {
+                dog: s.dog,
+                ..Skin::wild(seed, s.coat)
+            },
             paws: Some(s.paws),
             whiskers: (v(s.whiskers.0), s.whiskers.1),
         };

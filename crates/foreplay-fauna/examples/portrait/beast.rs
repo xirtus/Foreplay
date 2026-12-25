@@ -89,7 +89,7 @@ impl Beast {
                 Corner {
                     p: posed[i as usize].0,
                     n: posed[i as usize].1,
-                    colour: v.colour * (1.0 - 0.72 * smooth(0.003, 0.016, v.hair)),
+                    colour: v.colour * (1.0 - if plan.name == "dog" { 0.30 } else { 0.72 } * smooth(0.003, 0.016, v.hair)),
                     uv: vec2(v.rough, v.hair),
                 }
             });
@@ -153,7 +153,7 @@ impl Beast {
         let mut due = 0.0;
         // The dark hairs of a cat, or a zebra, are dark to the root, and so is
         // the mane of an elk; a wolf's coat is banded.
-        let grey = if matches!(plan.skin.wild, Some(Wild::Cat(_))) || plan.name == "zebra" {
+        let grey = if matches!(plan.skin.wild, Some(Wild::Cat(_))) || matches!(plan.name, "zebra" | "dog") {
             0.0
         } else if plan.name.ends_with("elk") {
             0.04

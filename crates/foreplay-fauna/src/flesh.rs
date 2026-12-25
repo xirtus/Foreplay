@@ -301,13 +301,13 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" | "male grey wolf" => (0.70, 0.60),
+            "grey wolf" | "male grey wolf" | "dog" => (0.70, 0.60),
             "lynx" => (0.66, 0.50),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
         let (full, thin) = match self.name {
-            "grey wolf" | "male grey wolf" => (1.0, 0.0018),
+            "grey wolf" | "male grey wolf" | "dog" => (1.0, 0.0018),
             "lynx" => (0.85, 0.0018),
             _ => (0.92, 0.0068),
         };
@@ -521,7 +521,7 @@ impl Plan {
         // One that listens turns them to the front.
         let (out, own) = match self.name {
             // A wolf's is a triangle, broadest at its root.
-            "grey wolf" | "male grey wolf" => (0.30, Some((0.45, 0.28))),
+            "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
@@ -546,7 +546,42 @@ impl Plan {
         let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
         let root = if self.name == "snowshoe hare" { 0.07 } else { 0.13 };
         let (blunt, root) = own.unwrap_or((blunt, root));
+        // One that folds over: where its middle line runs, and how it has turned.
+        let fold = self.skin.dog.and_then(|d| d.fold);
+        let hung = fold.map(|f| {
+            let m = |v: Vec3| vec3(v.x * side, v.y, v.z);
+            let (first, last) = (m(f.up).normalize(), m(f.down).normalize());
+            let (axis, whole) = Quat::from_rotation_arc(first, last).to_axis_angle();
+            let turn = move |u: f32| {
+                Quat::from_axis_angle(axis, whole * smooth(f.at - f.soft, f.at + f.soft, u))
+            };
+            let mut line = vec![b.head];
+            for i in 0..60 {
+                let way = turn((i as f32 + 0.5) / 60.0) * first;
+                line.push(line[i] + way * f.long / 60.0);
+            }
+            (f, first, lie(m(f.open), first), turn, line)
+        });
         let place = |v: f32, u: f32, thick: f32| {
+            if let Some((f, first, open, turn, line)) = &hung {
+                let k = (u * 60.0).clamp(0.0, 59.999);
+                let i = k as usize;
+                let mid = line[i].lerp(line[i + 1], k.fract());
+                let (up, open) = (turn(u) * *first, turn(u) * *open);
+                let across = up.cross(open);
+                // Broad soon after the root, then a triangle with a round tip.
+                let t = (u / 0.42).min(1.0);
+                let wide = (0.50 + 0.50 * t * (2.0 - t))
+                    * (1.0 - smooth(0.36, 1.12, u)).powf(0.80).max(0.0)
+                    * (1.0 - u.powi(14)).max(0.0).sqrt();
+                let half = f.half * f.long * wide + 0.0008;
+                // Rolled at the root, nearly flat where it hangs.
+                let roll = 1.9 - 1.45 * smooth(0.0, f.at + f.soft, u);
+                let a = v * roll;
+                let r = half / roll.min(1.57).sin();
+                let round = -open * a.cos() + across * a.sin();
+                return mid + open * r * roll.min(1.2).cos() + round * (r + thick);
+            }
             let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
                 .sin()
                 .max(0.0)
@@ -577,6 +612,10 @@ impl Plan {
                     grain: {
                         // Long hair closes over the opening from both edges.
                         let over = if spot.hair > 0.02 * k { 2.2 } else { 1.0 };
+                        let up = match &hung {
+                            Some((_, first, _, turn, _)) => turn(u) * *first,
+                            None => up,
+                        };
                         lie(if inside { up - across * v * over } else { up }, n)
                     },
                     loose: 0.0,

@@ -15,6 +15,8 @@ pub struct Skin {
     pub horse: Option<Paint>,
     /// Whose it is if it has paws.
     pub wild: Option<Wild>,
+    /// What it wears if it is a dog.
+    pub(crate) dog: Option<crate::dog::Look>,
     /// Its size beside the plan's sheet.
     pub size: f32,
     pub(crate) tint: f32,
@@ -64,6 +66,7 @@ impl Skin {
             winter: 0.0,
             horse: None,
             wild: None,
+            dog: None,
             size: 1.0,
             tint: dice(seed, 4),
         }
