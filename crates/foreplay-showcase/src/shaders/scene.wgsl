@@ -1833,6 +1833,42 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.ao = i.ao * mix(0.7, 1.0, bevel);
             s.rough = mix(0.72, 0.9, joint);
         }
+        case 39u: { // the rink's ice (rink.rs)
+            let px = max(length(gx), length(gy));
+            // painted white under two fingers of ice, with its lines
+            var c = vec3f(0.62, 0.68, 0.72) * (0.93 + 0.10 * fbm2(uv * 0.7, 3));
+            let soft = max(px, 0.012);
+            let middle = 1.0 - smoothstep(0.15 - soft, 0.15 + soft, abs(uv.y));
+            let ends = 1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(abs(uv.y) - i.aux));
+            let blue = 1.0 - smoothstep(0.13 - soft, 0.13 + soft, abs(abs(uv.y) - 0.42 * i.aux));
+            let ring = 1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(length(uv) - 2.3));
+            c = mix(c, vec3f(0.42, 0.030, 0.035), max(max(middle, ends), ring) * 0.85);
+            c = mix(c, vec3f(0.030, 0.085, 0.36), blue * 0.85);
+            // every cut is a wide round, as an edge leaves it; far off they are a haze
+            var cuts = 0.0;
+            for (var k = 0u; k < 5u; k++) {
+                let kk = f32(k);
+                let turn = 0.7 + kk * 1.9;
+                let q = vec2f(uv.x * cos(turn) - uv.y * sin(turn), uv.x * sin(turn) + uv.y * cos(turn)) / (1.7 + 0.45 * kk) + kk * 7.3;
+                let cell = floor(q);
+                let f = q - cell - 0.5;
+                let h = fract(sin(vec2f(dot(cell, vec2f(127.1, 311.7)), dot(cell, vec2f(269.5, 183.3))) + kk) * 43758.5453);
+                let r = 1.2 + 4.0 * h.x;
+                let off = abs(length(f - vec2f(cos(h.y * 6.28), sin(h.y * 6.28)) * r) - r + 0.3 * (h.x - 0.5)) * (1.7 + 0.45 * kk);
+                let wide = 0.0022;
+                let line = saturate(1.0 - off / max(wide, px)) * min(wide / max(px, 1e-5), 1.0);
+                let ends_soft = smoothstep(0.5, 0.36, abs(f.x)) * smoothstep(0.5, 0.36, abs(f.y));
+                cuts = max(cuts, line * ends_soft);
+            }
+            // what blades scrape off lies about, most of it along the boards
+            let shut = 1.0 - i.color.a;
+            let snow = smoothstep(0.62, 1.05, fbm2(uv * vec2f(1.1, 0.6) + 4.0, 4) + 0.55 * shut * shut + 0.12 * vnoise(uv * 23.0));
+            s.albedo = mix(c, vec3f(0.80, 0.84, 0.87), max(0.75 * cuts, 0.85 * snow));
+            s.rough = mix(0.16, 0.85, max(0.5 * cuts, snow));
+            s.spec = 1.0;
+            let sway = vec2f(vnoise(uv * 0.9 + 3.0), vnoise(uv * 0.9 + 17.0)) - 0.5;
+            s.n = normalize(n + vec3f(sway.x, 0.0, sway.y) * 0.012);
+        }
         case 21u: { // concrete
             let c = fbm2(uv * 2.0, 4);
             let pores = step(0.92, vnoise(uv * 40.0));

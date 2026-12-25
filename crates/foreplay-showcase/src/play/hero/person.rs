@@ -8,6 +8,7 @@
 use super::rig::{self, Globals, Pose, Proportions, Skeleton, HIPS, NJ, PARENT};
 use crate::play::people::{GamePerson, Laid};
 use crate::play::court::Baller;
+use crate::play::pitch::Games;
 use crate::play::stands::{Hands as Hands2, Spot, Stands};
 use crate::play::DynDraw;
 use bevy_math::{Mat4, Quat, Vec3};
@@ -252,6 +253,11 @@ impl PersonBody {
     /// The same, playing basketball.
     pub fn plays(&mut self, ball: &mut Baller, model: Mat4, t: f32) -> Vec<DynDraw> {
         ball.draws(&mut self.body, t, &self.laid.moved(model), true)
+    }
+
+    /// The same, in a game among friends.
+    pub fn joins(&mut self, games: &mut Games, model: Mat4, t: f32) -> Option<Vec<DynDraw>> {
+        games.guest_draws(&mut self.body, &self.laid.moved(model), t)
     }
 
     /// Where the thing in the hands is, in character space.
