@@ -15,6 +15,7 @@ use bytemuck::{Pod, Zeroable};
 use std::collections::BTreeMap;
 use foreplay_eyes::{AnimalEye, Eye as Eyes, EyePicture};
 use foreplay_ombre::picture::Shot;
+use foreplay_ombre::trail::{PATCHES, SHEEN_WGSL};
 use foreplay_seaflora::{SeaMesh, SeaVertex};
 use wgpu::util::DeviceExt;
 
@@ -133,6 +134,8 @@ pub struct Under<'a> {
     pub bones: &'a [Bone],
     /// Farthest first.
     pub motes: &'a [Mote],
+    /// Oil on the surface, as `Slick::raw` has it.
+    pub film: [[f32; 4]; PATCHES],
     pub push: &'a [Push],
 }
 
@@ -149,6 +152,8 @@ struct Deep {
     push: [[f32; 4]; PUSHES],
     shove: [[f32; 4]; PUSHES],
     cuts: [f32; 4],
+    film: [[f32; 4]; PATCHES],
+    film_at: [f32; 4],
 }
 
 /// A thing in the sizes it is drawn in: each up to so far away (m, for a thing of size 1).
@@ -303,7 +308,7 @@ impl Look {
         let group = deep_group(&device, &layout, &params, &floor_v, &net_v, &bones, &eyes_v);
 
         let read = |name: &str, own: &str| std::env::var("SWELL_SHADERS").ok().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.wgsl")).ok()).unwrap_or_else(|| own.to_owned());
-        let source = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, foreplay_quarry::ROCK_LOOK_WGSL, foreplay_reef::REEF_LOOK_WGSL, foreplay_fauna::skin::SKIN_WGSL, &[foreplay_eyes::EYE_WGSL, foreplay_persona::skin_near::SKIN_NEAR_WGSL, foreplay_fauna::fur::FUR_WGSL, foreplay_matsynth::solid::TOOLS_WGSL, &foreplay_matsynth::pile::pile_wgsl()].join("\n"), shapes, read("deep", include_str!("deep.wgsl")));
+        let source = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, foreplay_quarry::ROCK_LOOK_WGSL, foreplay_reef::REEF_LOOK_WGSL, foreplay_fauna::skin::SKIN_WGSL, &[foreplay_eyes::EYE_WGSL, foreplay_persona::skin_near::SKIN_NEAR_WGSL, foreplay_fauna::fur::FUR_WGSL, foreplay_matsynth::solid::TOOLS_WGSL, SHEEN_WGSL, &foreplay_matsynth::pile::pile_wgsl()].join("\n"), shapes, read("deep", include_str!("deep.wgsl")));
         let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("deep"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let shared_layout = self.water.get_bind_group_layout(0);
         let lay = |label, groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: groups, immediate_size: 0 });
@@ -490,7 +495,15 @@ impl Look {
             push: [[0.0; 4]; PUSHES],
             shove: [[0.0; 4]; PUSHES],
             cuts: [0.0; 4],
+            film: m.film,
+            film_at: [0.0; 4],
         };
+        let oil: Vec<_> = m.film.iter().filter(|p| p[3] > 0.0).map(|p| (Vec3::new(p[0], 0.0, p[1]), 1.0 / p[2])).collect();
+        if !oil.is_empty() {
+            let middle = oil.iter().map(|p| p.0).sum::<Vec3>() / oil.len() as f32;
+            let reach = oil.iter().map(|p| p.0.distance(middle) + p.1).fold(0.0, f32::max);
+            d.film_at = [middle.x, middle.z, reach + 0.5, 1.0];
+        }
         let stains = reef.blood.as_ref().map_or(Vec::new(), |b| b.there(m.eye.at));
         for (to, s) in d.cuts.iter_mut().zip(&stains) {
             *to = s.0;

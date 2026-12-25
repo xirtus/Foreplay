@@ -30,6 +30,10 @@ pub struct Beads {
     pub tint: Vec3,
     /// How far behind the drops the scene is that they show upside down, m.
     pub behind: f32,
+    /// How fast a drop that has come up to the surface goes over into the film there, radii a second; 0: it stays a drop.
+    pub spreads: f32,
+    /// 0, or up to 1 for drops that are not seen any more.
+    pub fades: f32,
     most: u32,
     slot: u32,
     dice: u32,
@@ -69,11 +73,18 @@ impl Beads {
         let lay = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ombre beads"), bind_group_layouts: &[Some(cloud.flow_layout()), Some(&layout)], immediate_size: 0 });
         let lines = ["float_", "meet", "join", "leave"]
             .map(|entry| dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&lay), module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None }));
-        Self { oil, tint: Vec3::new(18.0, 85.0, 450.0), behind: 0.2, most, slot: most, dice: 0x2545_F491, left: 0.0, fresh: Vec::new(), all, numbers, look, group, lines }
+        Self { oil, tint: Vec3::new(18.0, 85.0, 450.0), behind: 0.2, spreads: 0.0, fades: 0.0, most, slot: most, dice: 0x2545_F491, left: 0.0, fresh: Vec::new(), all, numbers, look, group, lines }
     }
 
     fn luck(&mut self) -> f32 {
         crate::cloud::roll(&mut self.dice)
+    }
+
+    /// No drops any more.
+    pub fn forget(&mut self, queue: &wgpu::Queue) {
+        (self.left, self.slot) = (0.0, self.most);
+        self.fresh.clear();
+        queue.write_buffer(&self.all, 0, &vec![0; self.all.size() as usize]);
     }
 
     /// One drop.
@@ -109,7 +120,7 @@ impl Beads {
         }
         let w = cloud.water();
         let o = self.oil;
-        let n: [[f32; 4]; 2] = [[0.0, o.tension / w.density, 0.0, 1.0 - o.density / w.density], [surface, o.viscosity / o.density, dt, 0.0]];
+        let n: [[f32; 4]; 2] = [[0.0, o.tension / w.density, 0.0, 1.0 - o.density / w.density], [surface, o.viscosity / o.density, dt, self.spreads]];
         queue.write_buffer(&self.numbers, 0, bytemuck::cast_slice(&n));
         queue.write_buffer(&self.numbers, 32, bytemuck::cast_slice(&[self.most, 0, 0, 0]));
         let mut enc = dev.create_command_encoder(&Default::default());
@@ -126,7 +137,7 @@ impl Beads {
     }
 
     pub(crate) fn tell(&self, queue: &wgpu::Queue, behind: bool) {
-        let n = [self.tint.extend(self.oil.index / 1.339).to_array(), [self.behind, f32::from(u8::from(behind)), 0.0, 0.0]];
+        let n = [self.tint.extend(self.oil.index / 1.339).to_array(), [self.behind, f32::from(u8::from(behind)), self.fades, 0.0]];
         queue.write_buffer(&self.look, 0, bytemuck::cast_slice(&n));
     }
 

@@ -242,6 +242,10 @@ fn eye_of(d: &Dive, name: &str, game: Eye) -> Option<Eye> {
         let (at, far) = (d.stain()?, far.parse::<f32>().ok()?);
         let side = (at - d.diver.at).cross(Vec3::Y).normalize_or(Vec3::X);
         (at + (side + Vec3::Y * 0.12) * far, at, 45.0)
+    } else if let Some(far) = name.strip_prefix("o-") {
+        // over the oil on the surface, or under it
+        let (at, far) = (d.film()?, far.parse::<f32>().ok()?);
+        (at + Vec3::new(0.75, 0.55, 0.5) * far, at, 45.0)
     } else if let Some(a) = beside(d, name) {
         a
     } else if name == "s-wreck" {

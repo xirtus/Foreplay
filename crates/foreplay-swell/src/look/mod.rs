@@ -8,7 +8,7 @@ mod bake;
 #[cfg(feature = "surfer")]
 mod blood;
 #[cfg(feature = "surfer")]
-pub use blood::Stain;
+pub use blood::{Leak, Stain};
 pub use clock::Clock;
 #[cfg(feature = "surfer")]
 mod deep;

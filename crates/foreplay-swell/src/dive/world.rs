@@ -641,6 +641,12 @@ impl Dive {
         self.blood.newest()
     }
 
+    /// Where most of the oil on the surface is.
+    #[must_use]
+    pub fn film(&self) -> Option<Vec3> {
+        self.blood.film().into_iter().filter(|p| p[3] > 0.0).max_by(|a, b| (a[3] / (a[2] * a[2])).total_cmp(&(b[3] / (b[2] * b[2])))).map(|p| Vec3::new(p[0], 0.0, p[1]))
+    }
+
     /// Moves the blood in the water on by `dt` seconds; once a picture, before [`Dive::draw`].
     pub fn mix(&mut self, look: &mut Look, dt: f32) {
         if self.blood.is_empty() {
@@ -724,6 +730,7 @@ impl Dive {
                 beasts: &self.beasts,
                 bones: &self.bones,
                 motes: &self.motes,
+                film: self.blood.film(),
                 push: &push,
             },
         );

@@ -15,6 +15,8 @@ struct Deep {
     push: array<vec4<f32>, 16>,  // swimmers: where, how wide
     shove: array<vec4<f32>, 16>, // and the water they drag along (m/s)
     cuts: vec4<f32>,     // how far away the clouds of blood are, farthest first; how many
+    film: array<vec4<f32>, 32>, // patches of oil on the surface
+    film_at: vec4<f32>,  // round what they all lie (x, z), how far they reach; whether there are any
 };
 @group(1) @binding(0) var scene_t: texture_2d<f32>;
 @group(1) @binding(1) var depth_t: texture_depth_2d;
@@ -645,10 +647,20 @@ fn chop(p: vec2<f32>, far: f32) -> vec3<f32> {
     let g = s * 1.2 + (a * 0.075 + vec2(-b.y, b.x) * 0.045) / (1.0 + far * 0.010);
     return normalize(vec3(-g.x, 1.0, -g.y));
 }
+// oil on the surface: what it mirrors, and how much of it is there; it lies in streaks and tongues, not in circles
+fn film(p: vec2<f32>, facing: f32) -> vec4<f32> {
+    if (d.film_at.w < 0.5 || distance(p, d.film_at.xy) > d.film_at.z + 0.6) { return vec4(0.0); }
+    var all = d.film; let t = d.light.w * 0.03;
+    let a = vec2(noise3(vec3(p * 1.3, t)), noise3(vec3(p * 1.3 + 37.0, t))) - 0.5;
+    let b = vec2(noise3(vec3(p * 5.1 + a * 3.0, t * 2.0)), noise3(vec3(p * 5.1 + 71.0 + a * 3.0, t * 2.0))) - 0.5;
+    let c = vec2(noise3(vec3(p * 19.0 + b * 4.0, t * 4.0)), noise3(vec3(p * 19.0 + 13.0 + b * 4.0, t * 4.0))) - 0.5;
+    let wide = min(d.film_at.z, 1.2);
+    return ombre_sheen(&all, p + (a * 0.9 + b * 0.30 + c * 0.05) * wide, facing);
+}
 // from below: all of the sky squeezed into a round window, and round it the reef and the deep, mirrored
 @fragment fn top_under(i: Top) -> @location(0) vec4<f32> {
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
-    let n = -chop(i.at.xz, far);
+    let n = -normalize(mix(chop(i.at.xz, far), vec3(0.0, 1.0, 0.0), 0.5 * film(i.at.xz, clamp(way.y, 0.02, 1.0)).a));
     let back = reflect(way, n);
     let v = veil(i.at, normalize(vec3(back.x, min(back.y, -0.04), back.z)), 60.0);
     var c = v.c;
@@ -664,9 +676,13 @@ fn chop(p: vec2<f32>, far: f32) -> vec3<f32> {
 }
 @fragment fn top_over(i: Top) -> @location(0) vec4<f32> {
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
-    let n = chop(i.at.xz, far);
+    var n = chop(i.at.xz, far);
+    let oil = film(i.at.xz, clamp(-way.y, 0.02, 1.0));
+    // it takes the small ripples off the sea
+    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.5 * oil.a));
     let c = max(-dot(way, n), 0.02);
-    let fr = mix(0.02 + 0.98 * pow(1.0 - c, 5.0), 0.02 + 0.5 * pow(1.0 - c, 3.0), ease(30.0, 300.0, far));
+    let bare = mix(0.02 + 0.98 * pow(1.0 - c, 5.0), 0.02 + 0.5 * pow(1.0 - c, 3.0), ease(30.0, 300.0, far));
+    let fr = mix(vec3(bare), oil.rgb, oil.a);
     let bent = refract(way, n, 1.0 / 1.333);
     let q = f.vp * vec4(i.at + bent * 0.8, 1.0);
     // where that is off the picture it bends less and less, down to nothing at the edge

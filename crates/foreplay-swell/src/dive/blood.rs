@@ -8,10 +8,13 @@
 
 use super::life::{Animal, Zoo};
 use super::site::Site;
-use crate::look::Stain;
+use crate::look::{Leak, Stain};
 use crate::wave::ease;
-use bevy_math::{Mat3, Quat, Vec3};
+use bevy_math::{Mat3, Quat, Vec2, Vec3, Vec3Swizzles};
 use foreplay_ombre::cloud::{Mover, Spring};
+use foreplay_ombre::fat::{Oil, rise};
+use foreplay_ombre::stuff::Water;
+use foreplay_ombre::trail::{PATCHES, Slick};
 use std::collections::HashMap;
 
 /// A second in which hearts beat this often (1/s), in radians.
@@ -44,6 +47,8 @@ struct Wound {
     hole: f32,
     /// How hard it squirts, m/s.
     hard: f32,
+    /// Oil at first, m³/s: a shark's liver fills most of its belly, and a good half of it is oil.
+    oil: f32,
     last: Option<Vec3>,
     stain: u32,
 }
@@ -59,7 +64,7 @@ pub struct Bodies<'a> {
     pub lies: Quat,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Blood {
     all: Vec<Wound>,
     stains: Vec<Stain>,
@@ -68,6 +73,20 @@ pub struct Blood {
     before: HashMap<usize, Vec<Vec3>>,
     count: u32,
     time: f32,
+    /// Oil on its way up: when it is there, where, how much.
+    rising: Vec<(f32, Vec2, f32)>,
+    /// And the film it makes.
+    slick: Slick,
+}
+
+/// Radius of the hole the oil runs out of (m), and of a middling drop.
+const SEEP: (f32, f32) = (0.0021, 0.0032);
+
+impl Default for Blood {
+    fn default() -> Self {
+        let slick = Slick::new(Oil::LIVER, Water::SEA);
+        Self { all: Vec::new(), stains: Vec::new(), until: HashMap::new(), before: HashMap::new(), count: 0, time: 0.0, rising: Vec::new(), slick }
+    }
 }
 
 impl Blood {
@@ -90,9 +109,13 @@ impl Blood {
     pub fn pierced(&mut self, zoo: &Zoo, who: &Animal, shark: bool, id: usize, at: Vec3, way: Vec3) {
         let corner = who.entry(zoo, at, way);
         let w = if shark {
-            Wound { of: Of::Shark(id, corner), age: 0.0, lasts: 16.0, flow: 2.0e-4, hole: 0.008, hard: 0.9, last: None, stain: 0 }
+            // the liver lies from the gills to the belly fins
+            let (front, back) = (who.spot(zoo, 0.24), who.spot(zoo, 0.52));
+            let along = ((at - front).dot(back - front) / (back - front).length_squared()).clamp(0.0, 1.0);
+            let deep = at.distance(front.lerp(back, along)) < 0.13 * zoo.kind(who.who).long * who.size;
+            Wound { of: Of::Shark(id, corner), age: 0.0, lasts: 16.0, flow: 2.0e-4, hole: 0.008, hard: 0.9, oil: if deep { 1.4e-5 } else { 0.0 }, last: None, stain: 0 }
         } else {
-            Wound { of: Of::Fish(id, corner), age: 0.0, lasts: 7.0, flow: 1.4e-5, hole: 0.004, hard: 0.35, last: None, stain: 0 }
+            Wound { of: Of::Fish(id, corner), age: 0.0, lasts: 7.0, flow: 1.4e-5, hole: 0.004, hard: 0.35, oil: 0.0, last: None, stain: 0 }
         };
         self.open(at, w);
     }
@@ -102,13 +125,13 @@ impl Blood {
         let out = (lies.inverse() * (at - chest)).with_z(0.0).normalize_or(Vec3::Y);
         for k in [-1.0, 0.0, 1.0] {
             let of = Of::Diver(out * 0.155 + Vec3::new(0.0, 0.0, 0.07 * k - 0.10));
-            self.open(at, Wound { of, age: 0.0, lasts: 34.0, flow: 3.0e-5, hole: 0.007, hard: 0.35, last: None, stain: 0 });
+            self.open(at, Wound { of, age: 0.0, lasts: 34.0, flow: 3.0e-5, hole: 0.007, hard: 0.35, oil: 0.0, last: None, stain: 0 });
         }
     }
 
     /// Something small was eaten at `at`.
     pub fn eaten(&mut self, at: Vec3) {
-        self.open(at, Wound { of: Of::Sea(at), age: 0.0, lasts: 0.9, flow: 7.0e-5, hole: 0.035, hard: 0.5, last: None, stain: 0 });
+        self.open(at, Wound { of: Of::Sea(at), age: 0.0, lasts: 0.9, flow: 7.0e-5, hole: 0.035, hard: 0.5, oil: 0.0, last: None, stain: 0 });
     }
 
     /// The small animal `id` is somebody else from now on.
@@ -119,11 +142,19 @@ impl Blood {
     pub fn clear(&mut self) {
         self.all.clear();
         self.stains.clear();
+        self.rising.clear();
+        self.slick.patches.clear();
+    }
+
+    /// The film of oil on the sea, patch by patch, as Ombre's sheen wants it.
+    #[must_use]
+    pub fn film(&self) -> [[f32; 4]; PATCHES] {
+        self.slick.raw()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.stains.is_empty()
+        self.stains.is_empty() && self.rising.is_empty() && self.slick.patches.is_empty()
     }
 
     #[must_use]
@@ -137,6 +168,7 @@ impl Blood {
         for s in &mut self.stains {
             s.springs.clear();
             s.movers.clear();
+            s.leaks.clear();
         }
         for w in &mut self.all {
             w.age += dt;
@@ -158,7 +190,24 @@ impl Blood {
             let beat = 0.35 + 1.3 * (0.5 + 0.5 * (w.age * HEART).sin()).powi(3);
             s.springs.push(Spring { at: at + out * 0.012, velocity: out * w.hard * beat * (0.3 + 0.7 * left), radius: w.hole, flow: w.flow * left * beat, stuff: usize::from(matches!(w.of, Of::Diver(_))), going });
             s.centre = at;
+            if w.oil > 0.0 {
+                let flow = w.oil * left;
+                s.leaks.push(Leak { at: at + out * 0.01, velocity: going * 0.6 + out * 0.25, radius: SEEP.0, flow });
+                let there = time + (-at.y).max(0.0) / rise(SEEP.1, &Water::SEA, &Oil::LIVER);
+                match self.rising.last_mut().filter(|r| there - r.0 < 0.4 && r.1.distance(at.xz()) < 0.3) {
+                    Some(r) => r.2 += flow * dt,
+                    None => self.rising.push((there, at.xz(), flow * dt)),
+                }
+            }
         }
+        let slick = &mut self.slick;
+        self.rising.retain(|(there, at, much)| {
+            if *there <= time {
+                slick.feed(*at, *much);
+            }
+            *there > time
+        });
+        slick.step(dt, |_| Vec2::new(0.035, 0.015));
         self.all.retain(|w| w.age < w.lasts);
 
         // bodies: a row of balls each, and how fast every one of them goes
@@ -196,6 +245,7 @@ impl Blood {
             let at = |v: Vec3| site.water(s.centre + v, time);
             s.drift = at(Vec3::ZERO);
             s.turn = Mat3::from_cols(at(Vec3::X) - s.drift, at(Vec3::Y) - s.drift, at(Vec3::Z) - s.drift);
+            s.top = -0.01;
             s.floor = site.over(s.centre, 0.0).y;
             s.fades = ease(14.0, 0.0, self.until[&s.id] - time);
         }
