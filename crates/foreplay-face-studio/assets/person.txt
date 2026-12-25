@@ -39,10 +39,10 @@ Sunniva
 Omar
 Aiko
 Kwabena
-Leila
+Samira
 Anders
 Amina
-Bruno
+Ruben
 Karim
 Takumi
 Abena
@@ -53,7 +53,7 @@ Ingrid
 Yasmin
 Chidi
 Linh
-Astrid
+Solveig
 Ayo
 Minh
 Bao
@@ -75,9 +75,9 @@ Farah
 Florian
 Fiona
 Rohan
-Greta
+Walburga
 Obi
-Isolde
+Rosalind
 Kai
 Livia
 Sekou
