@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The island's loose rocks, cut by RockForge (`foreplay-quarry`).
+//!
+//! `data/rocks.json` names a stone of the quarry, a seed and its sliders for every name that
+//! `vegetation.rs` strews, so another stone or a newer cutter takes over by changing one line
+//! there. Each comes in steps of detail: [`InstancedSet::far`](crate::mesh::InstancedSet).
+
+use crate::cave::file;
+use crate::mesh::{Mesh, Vertex, mat};
+use crate::trees::Steps;
+use bevy_math::Vec3;
+use foreplay_bouquet::{Ask, Settings, Shelf, Value};
+use foreplay_quarry::Rock;
+use rayon::prelude::*;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+const ROLES: &str = include_str!("../data/rocks.json");
+
+/// From how many metres on each of the quarry's levels is drawn.
+const FROM: [f32; 5] = [0.0, 5.0, 16.0, 45.0, 130.0];
+/// Small stones begin with the second level, and get fewer sooner.
+const FROM_SMALL: [f32; 3] = [0.0, 8.0, 28.0];
+
+/// The ground lies this far under the origin of a rock of size 1: `vegetation.rs` lifts each by
+/// as much.
+const GROUND: f32 = -0.3;
+
+#[derive(Debug, Deserialize)]
+struct Role {
+    stone: String,
+    seed: u64,
+    #[serde(default)]
+    dials: BTreeMap<String, f32>,
+    /// Half its width, its top over the origin and half its depth: what the level counts on.
+    fit: [f32; 3],
+}
+
+fn roles() -> BTreeMap<String, Role> {
+    serde_json::from_str(ROLES).expect("data/rocks.json")
+}
+
+/// Every rock by its name in `data/rocks.json`, finest first, each from so many metres on. Cutting
+/// them takes seconds, so they are kept in a file whose name changes with the code and the data.
+#[must_use]
+pub fn all() -> BTreeMap<String, Steps> {
+    const NAME: &str = "island-rocks-";
+    let names: Vec<String> = roles().into_keys().collect();
+    let mut key = file::hash(foreplay_quarry::cook_id(), include_bytes!("rocks.rs"));
+    key = file::hash(key, ROLES.as_bytes());
+    let path = file::folder().map(|d| d.join(format!("{NAME}{key:016x}.bin")));
+    let kept = path.as_deref().and_then(file::read).and_then(|b| unpack(&b, vertex));
+    if let Some(all) = kept.and_then(|m| deal(&names, m)) {
+        return all;
+    }
+    let t = std::time::Instant::now();
+    let out: BTreeMap<String, Steps> = roles().into_par_iter().map(|(name, r)| { let s = cut(&name, &r); (name, s) }).collect();
+    crate::load_log::note(&format!("[rocks] {} cut in {:?}", out.len(), t.elapsed()));
+    let meshes: Vec<&Mesh> = out.values().flatten().map(|s| &s.1).collect();
+    if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &pack(&meshes))) {
+        crate::load_log::note(&format!("[rocks] not kept: {e}"));
+    }
+    out
+}
+
+/// The meshes of a file under their names again. How many a rock has follows from its name.
+fn deal(names: &[String], meshes: Vec<Mesh>) -> Option<BTreeMap<String, Steps>> {
+    let mut meshes = meshes.into_iter();
+    let all = names.iter().map(|n| Some((n.clone(), steps(n).iter().map(|d| Some((*d, meshes.next()?))).collect::<Option<Steps>>()?))).collect::<Option<_>>()?;
+    meshes.next().is_none().then_some(all)
+}
+
+fn steps(name: &str) -> &'static [f32] {
+    if name.contains("pebble") { &FROM_SMALL } else { &FROM }
+}
+
+fn cut(name: &str, r: &Role) -> Steps {
+    let mut shelf = Shelf::default();
+    foreplay_quarry::kinds::stock(&mut shelf);
+    let kind = shelf.get(&r.stone).unwrap_or_else(|| panic!("{name}: no stone {}", r.stone));
+    let mut settings = Settings::default();
+    for (key, to) in &r.dials {
+        assert!(kind.settings().iter().any(|s| s.key == *key), "{name}: no slider {key}");
+        settings.0.insert(key.clone(), Value::Number(*to));
+    }
+    let grown = kind.grow(&Ask::new(&settings, r.seed)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let rock = grown.native.and_then(|n| n.downcast::<Rock>().ok()).unwrap_or_else(|| panic!("{name}: {} is no rock", r.stone));
+    // the level seats and collides by its size, so it is stretched the last few percent
+    let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+    for v in &rock.lods[0].vertices {
+        lo = lo.min(v.pos.into());
+        hi = hi.max(v.pos.into());
+    }
+    let mid = ((lo + hi) * 0.5).with_y(0.0);
+    let by = Vec3::new(2.0 * r.fit[0] / (hi.x - lo.x), (r.fit[1] - GROUND) / hi.y, 2.0 * r.fit[2] / (hi.z - lo.z));
+    let skip = usize::from(name.contains("pebble"));
+    let last = rock.lods.len() - 1;
+    let step = |(k, from): (usize, &f32)| {
+        let l = &rock.lods[(k + skip).min(last)];
+        let vertices = l.vertices.iter().map(|v| {
+            let p = (Vec3::from(v.pos) - mid) * by + Vec3::Y * GROUND;
+            vertex(p, (Vec3::from(v.normal) / by).normalize_or(Vec3::Y), v.uv, v.aux)
+        });
+        (*from, Mesh { vertices: vertices.collect(), indices: l.indices.clone() })
+    };
+    steps(name).iter().enumerate().map(step).collect()
+}
+
+/// A corner of [`mat::STONE`].
+pub(crate) fn vertex(p: Vec3, n: Vec3, uv: [f32; 2], open: f32) -> Vertex {
+    Vertex { pos: p.to_array(), normal: n.to_array(), uv, color: [1.0; 4], mat: mat::STONE, aux: open, wind: 0.0, ao: open }
+}
+
+/// Every mesh for a file: its number of vertices and indices, then the vertices as nine numbers
+/// (place, normal, uv, aux), then the indices.
+pub(crate) fn pack(meshes: &[&Mesh]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for m in meshes {
+        out.extend_from_slice(bytemuck::cast_slice(&[m.vertices.len() as u32, m.indices.len() as u32]));
+        for v in &m.vertices {
+            let [x, y, z] = v.pos;
+            let [a, b, c] = v.normal;
+            out.extend_from_slice(bytemuck::cast_slice(&[x, y, z, a, b, c, v.uv[0], v.uv[1], v.aux]));
+        }
+        out.extend_from_slice(bytemuck::cast_slice(&m.indices));
+    }
+    out
+}
+
+/// The meshes of [`pack`]; `None` if the file is damaged.
+pub(crate) fn unpack(b: &[u8], vertex: impl Fn(Vec3, Vec3, [f32; 2], f32) -> Vertex) -> Option<Vec<Mesh>> {
+    let mut words = b.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).peekable();
+    let mut out = Vec::new();
+    while words.peek().is_some() {
+        let (nv, ni) = (words.next()? as usize, words.next()? as usize);
+        if (nv * 9 + ni) * 4 > b.len() {
+            return None;
+        }
+        let mut m = Mesh::new();
+        for _ in 0..nv {
+            let mut f = [0.0f32; 9];
+            for f in &mut f {
+                *f = f32::from_bits(words.next()?);
+            }
+            m.vertices.push(vertex(Vec3::new(f[0], f[1], f[2]), Vec3::new(f[3], f[4], f[5]), [f[6], f[7]], f[8]));
+        }
+        m.indices = words.by_ref().take(ni).collect();
+        if m.indices.len() != ni || m.indices.iter().any(|i| *i as usize >= nv) {
+            return None;
+        }
+        out.push(m);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rocks_fit_their_places_and_come_back_from_their_file() {
+        let rocks = all();
+        for (name, r) in &roles() {
+            let steps = &rocks[name];
+            let tris: Vec<usize> = steps.iter().map(|s| s.1.triangle_count()).collect();
+            let [lo, hi] = [steps[0].1.bounds().0, steps[0].1.bounds().1];
+            eprintln!("{name:18} {tris:?} {lo:.2} {hi:.2}");
+            assert!(tris.windows(2).all(|w| w[1] * 2 < w[0] || w[0] < 1_000), "{name}: {tris:?}");
+            for (_, m) in steps {
+                let (lo, hi) = m.bounds();
+                assert!((hi.x - r.fit[0]).abs() < 0.12 && (hi.y - r.fit[1]).abs() < 0.12 && (hi.z - r.fit[2]).abs() < 0.12, "{name}: {hi}");
+                // it goes on under the ground, for a slope to show no gap
+                assert!(lo.y < GROUND - 0.15, "{name}: its foot is at {}", lo.y);
+            }
+        }
+        let meshes: Vec<&Mesh> = rocks.values().flatten().map(|s| &s.1).collect();
+        let names: Vec<String> = rocks.keys().cloned().collect();
+        let bytes = pack(&meshes);
+        let back = unpack(&bytes, vertex).and_then(|m| deal(&names, m)).expect("the same rocks");
+        assert_eq!(pack(&back.values().flatten().map(|s| &s.1).collect::<Vec<_>>()), bytes);
+        assert!(unpack(&bytes[..bytes.len() - 8], vertex).is_none());
+    }
+}

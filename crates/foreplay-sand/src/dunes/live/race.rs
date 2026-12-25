@@ -342,7 +342,7 @@ impl Race {
             Head::Easy
         };
         let stood = r.walker.standing();
-        r.walker.step(dt, &Intent { speed: r.speed, turn: -go, head, alarm: 0.0 }, |p: Vec2| land.height([p.x, p.y]) - down + if marks.holds([p.x, p.y]) { 0.3 * marks.height([p.x, p.y]).min(0.0) } else { 0.0 });
+        r.walker.step(dt, &Intent { speed: r.speed, turn: -go, head, alarm: 0.0, low: 0.0 }, |p: Vec2| land.height([p.x, p.y]) - down + if marks.holds([p.x, p.y]) { 0.3 * marks.height([p.x, p.y]).min(0.0) } else { 0.0 });
         // on a loose face the sand goes, and the camel with it
         let slip = bed.loose * (grade[0].hypot(grade[1]) - 0.30).max(0.0) * 2.4;
         r.walker.at.x -= grade[0] * slip * dt;

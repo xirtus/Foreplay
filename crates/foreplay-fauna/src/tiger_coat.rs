@@ -103,28 +103,22 @@ impl Skin {
 
         // The stripes.
         let wobble = 1.0 * p.w + 1.7 * noise(own / 8.0, self.seed + 11) + 1.0 * noise(own / 3.0, self.seed + 12);
-        blend(&mut c, BLACK * 1.3, smooth(-0.8, 0.9, STROKES.inside(own, wobble)) * smooth(-2.0, 2.0, own.y + 400.0) * 0.96);
+        let stripe = smooth(-0.8, 0.9, STROKES.inside(own, wobble)) * smooth(-2.0, 2.0, own.y + 400.0) * 0.96;
+        blend(&mut c, BLACK * 1.3, stripe);
         let tear = near(vec3(m.x, 0.0, m.z), &[[43.0, 0.0, 114.0], [40.0, 0.0, 102.0], [41.0, 0.0, 88.0]]);
         blend(&mut c, BLACK * 1.6, smooth(7.0, 2.0, tear + 0.6 * ragged) * smooth(82.0, 104.0, m.z) * 0.85);
 
         // White below, black at the corner of the mouth.
         let chin = smooth(12.0, 0.0, m.x - 58.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
-        blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * 0.8));
+        blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * 0.8 * (1.0 - stripe)));
         let corner = near(m, &[[60.0, -56.0, -24.0], [66.0, -80.0, -28.0]]);
         blend(&mut c, BLACK * 1.2, smooth(10.0, 5.0, corner + 1.5 * ragged) * 0.92);
         hair += chin * (3.0 + 11.0 * smooth(-22.0, -48.0, m.z));
 
-        let hung = crate::lion_coat::droop(crate::cat_coat::Cat::Tiger, m.x);
-        // Black down to the floor of the slit as well.
-        let line = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]];
-        let at = m + Vec3::Z * hung;
-        let deep = near(at + Vec3::Y * 6.0, &line).min(near(at + Vec3::Y * 11.0, &line) + 1.0);
-        let lips = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(52.0, 58.0, m.x);
-        let lips = smooth(5.2, 3.0, lips + 0.5 * p.w + 0.08 * (m.x - 48.0).max(0.0));
+        let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Tiger, m, p.w, nose, 52.0);
         blend(&mut c, BLACK, lips);
-        hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips);
-        blend(&mut c, BLACK * 1.8, smooth(-1.6, -0.2, nose) * 0.90);
-        let groove = smooth(6.4, 4.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(34.0, 28.0, m.z) * smooth(-22.0, -12.0, m.y);
+        blend(&mut c, BLACK * 1.4, under);
+        hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips).max(under);
         blend(&mut c, BLACK, groove);
         hair *= 1.0 - 0.8 * groove;
         Spot {

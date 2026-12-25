@@ -87,7 +87,8 @@ impl PlantKind {
         }
         let mushrooms = plant == LandPlant::Mushrooms;
         let leafy = plant.leafy();
-        if sort == Sort::Flower || mushrooms {
+        let blooms = matches!(plant, LandPlant::Bougainvillea | LandPlant::Hibiscus);
+        if sort == Sort::Flower || mushrooms || blooms {
             let [name, hint] = if mushrooms {
                 ["Cap colour", "give the caps any colour you like"]
             } else {
@@ -100,7 +101,8 @@ impl PlantKind {
             s.front = sort != Sort::Flower;
             front.push(s);
         }
-        if matches!(sort, Sort::Tree | Sort::Shrub) || plant == LandPlant::Twigs {
+        let woody = matches!(sort, Sort::Tree | Sort::Shrub) && plant != LandPlant::Banana;
+        if woody || plant == LandPlant::Twigs {
             let name = if plant == LandPlant::Bamboo {
                 "Cane colour"
             } else {

@@ -253,7 +253,9 @@ fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Coat, rng: &mut Rng) {
     let long = coat.long
         * (1.0 + 0.45 * coat.wet)
         * (0.80 + 0.40 * lock.2)
-        * (0.62 + 0.38 * rng.next().sqrt());
+        * (0.62 + 0.38 * rng.next().sqrt())
+        // The middle of a tuft reaches furthest: it ends in a point.
+        * (1.0 - 0.55 * tuft * (to.length() / size).min(1.0));
     let pull = 0.30 + 0.62 * coat.wet;
     let down = Vec3::NEG_Y * 0.14 - n * 0.30;
     let at = |t: f32| root + (start * t + down * t * t) * long + to * pull * t.powf(0.75);

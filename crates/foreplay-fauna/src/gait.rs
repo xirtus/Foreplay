@@ -9,6 +9,7 @@ use crate::plan::{Gait, Leg, Plan, bone, dice};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_motion::animal::graze::{Grazer, Grazes};
 use foreplay_motion::animal::land::Way;
+use foreplay_motion::animal::pounce;
 use foreplay_motion::animal::rest::{Lies, Rest};
 use std::f32::consts::{PI, TAU};
 
@@ -37,6 +38,9 @@ pub struct Intent {
     pub head: Head,
     /// 0 calm, 1 alarmed: ears, tail and stiffness show it.
     pub alarm: f32,
+    /// 0 upright, 1 creeping: belly near the ground, head low and level, steps
+    /// even in time. Also while it stands and waits.
+    pub low: f32,
 }
 
 impl Intent {
@@ -45,6 +49,7 @@ impl Intent {
         turn: 0.0,
         head: Head::Easy,
         alarm: 0.0,
+        low: 0.0,
     };
 
     pub fn go(speed: f32) -> Self {
@@ -56,6 +61,10 @@ impl Intent {
 
     pub fn head(self, head: Head) -> Self {
         Self { head, ..self }
+    }
+
+    pub fn low(self, low: f32) -> Self {
+        Self { low, ..self }
     }
 }
 
@@ -72,6 +81,29 @@ struct Foot {
     /// How hard its leg pushes, and how hard it swings.
     hold: f32,
     swing: f32,
+    /// How far through its swing the leg gives in, 0..1.
+    loose: f32,
+    /// Where it was seen last, and how fast it went.
+    seen: (Vec3, Vec3),
+    /// What is left of a leap or a walk in what comes after it.
+    late: Late,
+}
+
+/// How far a foot still is from where its stride has it, and how fast that shrinks:
+/// a leap ends anywhere in a stride, and a walk may stop there. The feet find into it like something with weight.
+#[derive(Clone, Copy, Debug, Default)]
+struct Late {
+    off: [Vec3; 2],
+    loose: [f32; 2],
+    /// Where it was and how fast it went, and then the length of a step, until the walk's own speed is known.
+    was: Option<(Vec3, Vec3, Option<f32>)>,
+}
+
+impl Foot {
+    /// Where the tip of the hoof is seen.
+    fn shown(&self) -> Vec3 {
+        self.toe + self.late.off[0]
+    }
 }
 
 /// One moving animal.
@@ -111,6 +143,22 @@ pub struct Walker {
     /// Whether its folded feet were set out ahead for getting up.
     set: bool,
     keel: f32,
+    /// How low it creeps, eased, and the leap it is in.
+    creep: f32,
+    /// How evenly its feet come down for it. That changes no faster than it steps.
+    even: f32,
+    /// Whether it was walking in the last step.
+    walks: bool,
+    leap: Option<Leap>,
+    /// How high it is off its legs' usual height, with its speed: up in a leap,
+    /// down as it lands.
+    dip: (f32, f32),
+    /// Nose down by this much, and the back bent by that, in a leap. Each with
+    /// where it is on its way to.
+    tilt: [f32; 2],
+    coil: [f32; 2],
+    /// How much its strides are stilled.
+    hush: f32,
     /// Bones of a heavy tail, and how low the middle of each may come.
     tail: Vec<(usize, f32)>,
     /// Where long hair blows, with its speed.
@@ -155,6 +203,53 @@ fn flat(yaw: f32, x: f32, z: f32) -> Vec2 {
 
 type Joint = (Quat, Vec3);
 
+/// How high the body still is when the forefeet touch, in hip heights.
+const LANDS: f32 = 0.10;
+
+/// A leap that was begun.
+#[derive(Clone, Copy, Debug)]
+struct Leap {
+    /// Where the forefeet land.
+    to: Vec3,
+    time: f32,
+    /// How long it gathers itself, and the speed it has then.
+    gathers: f32,
+    speed: f32,
+    flight: Option<Flown>,
+    /// Where its feet were a moment ago.
+    last: Option<[Vec3; 4]>,
+    /// Feet off the ground: where they are from the body, and their speed.
+    free: [(Vec3, Vec3); 4],
+    /// Where the hind feet push off.
+    plants: [Option<Vec3>; 4],
+    /// Which of them have left the ground.
+    gone: [bool; 4],
+}
+
+/// The part of it that is settled once it pushes off.
+#[derive(Clone, Copy, Debug)]
+struct Flown {
+    air: pounce::Flight,
+    push: f32,
+    way: Vec3,
+    from: Vec3,
+    speed: f32,
+    turn: f32,
+    /// From the forefeet to all four.
+    lands: f32,
+}
+
+impl Leap {
+    fn ends(&self) -> f32 {
+        self.gathers + self.flight.map_or(1.0, |f| f.push + f.air.time + f.lands)
+    }
+}
+
+/// How high the top of a leg stands.
+fn hip_high(plan: &Plan, i: usize) -> f32 {
+    plan.bones[plan.legs[i].upper].head.y
+}
+
 impl Walker {
     pub fn new(plan: &Plan, at: Vec3, yaw: f32) -> Self {
         let feet = [0, 1, 2, 3].map(|i| {
@@ -168,6 +263,9 @@ impl Walker {
                 roll: 0.0,
                 hold: 0.2,
                 swing: 0.0,
+                loose: 0.0,
+                seen: (toe, Vec3::ZERO),
+                late: Late::default(),
             }
         });
         let keel = plan
@@ -206,6 +304,14 @@ impl Walker {
             grazer: Grazer::new(yaw.to_bits() ^ at.x.to_bits() ^ 0x5bd1_e995),
             set: false,
             keel,
+            creep: 0.0,
+            even: 0.0,
+            walks: false,
+            leap: None,
+            dip: (0.0, 0.0),
+            tilt: [0.0; 2],
+            coil: [0.0; 2],
+            hush: 0.0,
             tail,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
@@ -263,6 +369,53 @@ impl Walker {
         self.rest = Rest::settled();
     }
 
+    /// Leap so that the forefeet land at `to`, from a crouch, a walk or a run.
+    /// False when it is too far for this animal, too far aside, or when it lies or
+    /// leaps already.
+    pub fn leap(&mut self, to: Vec3) -> bool {
+        let h = self.plan.hip;
+        let off = Quat::from_rotation_y(-self.yaw) * (to - self.at);
+        let far = off.with_y(0.0).length() - self.ahead();
+        if self.leap.is_some() || self.rests || self.down() > 0.0 || off.x.atan2(off.z).abs() > 0.8 || far < 0.3 * h {
+            return false;
+        }
+        let springs = pounce::Springs::of(h);
+        // What it has not gathered yet it does on the way.
+        let gathers = (0.10 + 0.22 * (1.0 - self.creep)) * (h / 0.75).sqrt() / (1.0 + self.speed / springs.push);
+        let flies = far - self.speed * gathers - self.speed * self.pushes(springs);
+        if flies < 0.2 * h || !springs.can(springs.flight(flies, off.y, self.speed), self.speed) {
+            return false;
+        }
+        self.leap = Some(Leap { to, time: 0.0, gathers, speed: self.speed, flight: None, last: None, free: [(Vec3::ZERO, Vec3::ZERO); 4], plants: [None; 4], gone: [false; 4] });
+        true
+    }
+
+    /// How far before it, from its nose-end feet, it can leap at its present speed (m).
+    pub fn spring(&self) -> f32 {
+        let springs = pounce::Springs::of(self.plan.hip);
+        springs.reach(self.speed) + self.speed * self.pushes(springs) + self.ahead()
+    }
+
+    /// 0 to 1 through a leap, from gathering itself to standing on all feet again.
+    pub fn leaping(&self) -> Option<f32> {
+        self.leap.map(|l| (l.time / l.ends()).min(1.0))
+    }
+
+    /// Whether it leaps and its forefeet have come down on what it leapt at.
+    pub fn strikes(&self) -> bool {
+        self.leap.is_some_and(|l| l.flight.is_some_and(|f| l.time >= l.gathers + f.push + f.air.time))
+    }
+
+    /// How long the push takes: in a run its feet have less time on the ground.
+    fn pushes(&self, springs: pounce::Springs) -> f32 {
+        springs.takes / (1.0 + self.speed / springs.push)
+    }
+
+    /// How far before its middle the forefeet land.
+    fn ahead(&self) -> f32 {
+        self.plan.bones[self.plan.legs[0].foot].tail.z + 0.22 * self.plan.hip
+    }
+
     /// Whether it has cropped what is before it and wants to take a step on.
     /// Give it a slow `speed` while this is so; its head may stay down.
     pub fn moves_on(&self) -> bool {
@@ -271,12 +424,12 @@ impl Walker {
 
     /// Which feet carry weight: left front, right front, left hind, right hind.
     pub fn standing(&self) -> [bool; 4] {
-        self.feet.map(|f| f.air.is_none())
+        self.feet.map(|f| f.air.is_none() && f.late.off[0] == Vec3::ZERO)
     }
 
     /// Where the tips of the hooves are.
     pub fn hooves(&self) -> [Vec3; 4] {
-        self.feet.map(|f| f.toe)
+        self.feet.map(|f| f.shown())
     }
 
     /// Move on by `dt`. `ground` gives the height of the ground at x, z.
@@ -287,6 +440,8 @@ impl Walker {
         for f in &mut self.feet {
             f.toe = to + q * (f.toe - was);
             f.from = to + q * (f.from - was);
+            f.late.off = f.late.off.map(|v| q * v);
+            f.seen = (to + q * (f.seen.0 - was), q * f.seen.1);
         }
         self.at = to;
         self.yaw += turn;
@@ -298,6 +453,7 @@ impl Walker {
             self.at.y = ground(vec2(self.at.x, self.at.z));
             for f in &mut self.feet {
                 f.toe.y = ground(vec2(f.toe.x, f.toe.z));
+                f.seen.0 = f.toe;
             }
         }
         self.time += dt;
@@ -324,12 +480,26 @@ impl Walker {
             self.set = self.down() > 0.0;
         }
         let mut want = *want;
+        if let Some(leap) = &mut self.leap {
+            leap.time += dt;
+            // It gathers itself in its stride, low, and looks where it goes.
+            (want.speed, want.turn, want.low) = (leap.speed, 0.0, 1.0);
+            want.head = Head::Look(leap.to);
+        }
         if self.rests || self.down() > 0.0 {
             (want.speed, want.turn) = (0.0, 0.0);
         }
         want.speed = want.speed.min(self.plan.top());
         let want = &want;
         let hurry = 2.5 + 5.0 * want.alarm;
+        self.creep = toward(self.creep, want.low.clamp(0.0, 1.0), if self.leap.is_some() { 14.0 } else { 4.5 }, dt);
+        if self.leap.is_some_and(|l| l.time >= l.gathers) {
+            self.flies(dt, want, &ground);
+            return;
+        }
+        if let Some(leap) = &mut self.leap {
+            leap.last = Some(self.feet.map(|f| f.shown()));
+        }
         let was = self.speed;
         self.speed += (want.speed - self.speed).clamp(-hurry * 1.4 * dt, hurry * dt);
         let gain = (self.speed - was) / (9.81 * dt.max(1e-6));
@@ -352,10 +522,14 @@ impl Walker {
         let rate = self.speed / self.stride();
         self.gait += (gait - self.gait).clamp(-1.6 * rate * dt, 1.6 * rate * dt);
         let moving = self.speed > 0.094 * h;
+        let turns = std::mem::replace(&mut self.walks, moving) != moving;
         if moving {
             self.phase = (self.phase + rate * dt).fract();
+            let even = self.creep * (1.0 - self.gait).max(0.0);
+            self.even += (even - self.even).clamp(-1.6 * rate * dt, 1.6 * rate * dt);
         }
         self.walk(dt, rate, moving, want.turn, &ground);
+        self.finds(dt, turns, &ground);
 
         // The body follows the ground under the feet.
         let high = |z: f32| {
@@ -378,7 +552,7 @@ impl Walker {
         self.curl[1] = toward(self.curl[1], self.bent(want.turn), 4.0 * quick, dt);
         self.curl[0] = toward(self.curl[0], self.curl[1], 4.0 * quick, dt);
         // Down as soon as a leg needs it; up again without haste when it goes slow.
-        let need = self.short();
+        let need = self.short().max(self.deep());
         let rises = if need < self.drop { (self.speed / (0.8 * h)).clamp(0.2, 1.0) } else { 1.0 };
         self.drop = toward(self.drop, need, 32.0 * rises * quick, dt);
         let bow = if matches!(want.head, Head::Ground | Head::Graze) {
@@ -390,7 +564,13 @@ impl Walker {
         let crops = want.head == Head::Graze && self.down() == 0.0;
         self.grazer.step(dt, self.grazes, crops, self.speed * dt / h);
         self.carry(dt, want, &ground);
+        self.settles(dt);
+        self.blows(dt, rate);
+    }
 
+    fn blows(&mut self, dt: f32, rate: f32) {
+        let h = self.plan.hip;
+        let way = flat(self.yaw, 0.0, 1.0);
         // Long hair trails behind the speed, and swings against every stride.
         let bob =
             self.between(|g| g.bob[0] * (TAU * g.bob[1] * (self.phase - g.bob[2] - 0.12)).cos());
@@ -402,6 +582,58 @@ impl Walker {
         let (x, v) = &mut self.stream;
         *v += (110.0 * (to - *x) - 11.0 * *v) * dt;
         *x += *v * dt;
+    }
+
+    /// The feet find into their stride after a leap, or as it sets off or stops.
+    fn finds(&mut self, dt: f32, turns: bool, ground: &impl Fn(Vec2) -> f32) {
+        let w = 16.0 * (0.85 / self.plan.hip).max(1.0).sqrt();
+        let fold = self.folds();
+        for f in &mut self.feet {
+            let up = f.air.map_or(0.0, &fold);
+            if turns && f.late.was.is_none() {
+                f.late.was = Some((f.seen.0, f.seen.1, None));
+            }
+            let late = &mut f.late;
+            match late.was {
+                Some((shown, speed, None)) => {
+                    late.off = [shown + speed * dt - f.toe, Vec3::ZERO];
+                    late.loose = [f.loose - up, 0.0];
+                    late.was = Some((f.toe, speed, Some(dt)));
+                }
+                Some((toe, speed, Some(before))) => {
+                    // Now it shows how fast the stride itself takes the foot along.
+                    let own = (f.toe - toe) / before.max(1e-6);
+                    late.off[1] = speed - own;
+                    late.off[0] += late.off[1] * dt;
+                    late.was = None;
+                }
+                None if late.off != [Vec3::ZERO; 2] || late.loose != [0.0; 2] => {
+                    let [x, v] = &mut late.off;
+                    *v += (-w * w * *x - 2.0 * w * *v) * dt;
+                    *x += *v * dt;
+                    let [y, u] = &mut late.loose;
+                    *u += (-w * w * *y - 2.0 * w * *u) * dt;
+                    *y += *u * dt;
+                    if x.length() < 1e-4 && v.length() < 1e-3 && y.abs() < 1e-3 {
+                        *late = Late::default();
+                    }
+                }
+                None => {}
+            }
+            if f.late.off[0] != Vec3::ZERO {
+                let at = f.shown();
+                f.late.off[0].y += (ground(vec2(at.x, at.z)) - at.y).max(0.0);
+            }
+            f.loose = (up + f.late.loose[0]).clamp(0.0, 1.0);
+            let now = f.shown();
+            f.seen = (now, (now - f.seen.0) / dt.max(1e-6));
+        }
+    }
+
+    /// How far a front leg gives in, by how far through its swing it is.
+    fn folds(&self) -> impl Fn(f32) -> f32 + use<> {
+        let slow = if self.plan.paws.is_some() { 0.4 } else { 0.25 };
+        move |s| (s / slow).min((1.0 - s) / slow).min(1.0)
     }
 
     fn walk(&mut self, dt: f32, rate: f32, moving: bool, turn: f32, ground: &impl Fn(Vec2) -> f32) {
@@ -430,8 +662,19 @@ impl Walker {
         let any_up = self.feet.iter().any(|f| f.air.is_some());
         let mut free = !any_up;
         for i in 0..4 {
-            let home = self.plan.bones[self.plan.legs[i].foot].tail;
-            let lands = self.between(|g| g.lands[i]);
+            let mut home = self.plan.bones[self.plan.legs[i].foot].tail;
+            if i >= 2 && matches!(self.plan.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) {
+                // A cat stands with its hocks behind it, and walks with its
+                // hind feet under its hips.
+                home.z += 0.12 * h * (self.speed / (0.6 * h)).min(1.0);
+            }
+            let mut lands = self.between(|g| g.lands[i]);
+            if i < 2 && self.even > 0.0 {
+                // Creeping, its steps come evenly.
+                let walk = &self.plan.gaits[0].lands;
+                let after = (walk[i] - walk[i + 2]).rem_euclid(1.0);
+                lands += (pounce::EVEN - after) * self.even;
+            }
             let part = (self.phase - lands).rem_euclid(1.0);
             let mut f = self.feet[i];
             // Where the foot belongs `ahead` of here, and `soon` along the turn.
@@ -447,6 +690,11 @@ impl Walker {
             let mut land = under(ahead, 0.0);
             if moving {
                 f.air = (part >= duty).then(|| (part - duty) / (1.0 - duty));
+                // Slowing down, its stride can go back a little. Then the foot waits.
+                let step = 3.0 * rate * dt / (1.0 - duty);
+                if let Some(s) = was.filter(|&s| s + step < 1.0 && f.air.is_none_or(|now| now < s)) {
+                    f.air = Some(s);
+                }
                 // Halfway through its next stance the foot is under the body.
                 let left = f.air.map_or(0.0, |s| (1.0 - s) * (1.0 - duty) / rate);
                 let soon = left + 0.5 * duty / rate;
@@ -462,6 +710,9 @@ impl Walker {
                 Some(s) => {
                     if was.is_none() {
                         f.from = f.toe;
+                    }
+                    if was.is_some() && matches!(f.late.was, Some((.., None))) {
+                        f.from = under(-0.5 * duty / rate * self.speed, 0.0);
                     }
                     let s = s.min(1.0);
                     let flying = if moving { lift } else { 0.05 * h };
@@ -484,7 +735,10 @@ impl Walker {
                     f.roll = toward(f.roll, roll, rate * quick, dt);
                 }
                 None => {
-                    if was.is_some() {
+                    if moving && matches!(f.late.was, Some((.., None))) {
+                        // Down since a part of its stride ago.
+                        f.toe = under(self.speed * (0.5 * duty - part) / rate, 0.0);
+                    } else if was.is_some() {
                         f.toe = land;
                         f.toe.y = ground(vec2(land.x, land.z));
                     }
@@ -534,12 +788,23 @@ impl Walker {
             Head::Ground | Head::Graze => self.reach(self.low(ground)),
             Head::Look(p) => {
                 let d = Quat::from_rotation_y(-self.yaw) * (p - self.at)
-                    - vec3(0.0, 1.4, 0.47) * self.plan.hip;
+                    - vec3(0.0, 1.4 - 0.7 * self.creep, 0.47) * self.plan.hip
+                    - Vec3::Y * self.dip.0;
                 let side = d.x.atan2(d.z).clamp(-2.0, 2.0);
                 let up = (d.y / d.length().max(0.1)).asin().clamp(-0.7, 0.6);
                 [high[0], high[1], high[2] - up, side]
             }
         };
+        if self.creep > 0.0 && matches!(want.head, Head::Easy | Head::Up | Head::Look(_)) {
+            // Out ahead at the height of its back, and level.
+            let level = high[2] + high[0] + high[1] - to[..3].iter().sum::<f32>();
+            let look = if matches!(want.head, Head::Look(_)) { level } else { 0.0 };
+            let (one, two) = (easy[0] + 0.50, easy[1] + 0.12);
+            let all: f32 = easy[..3].iter().sum::<f32>() - 0.28;
+            for (to, low) in to.iter_mut().zip([one, two, all - one - two - look]) {
+                *to += (low - *to) * self.creep;
+            }
+        }
         if matches!(want.head, Head::Easy | Head::Up) {
             to[3] += lead;
             // The head stays level while the body tips under it.
@@ -603,9 +868,9 @@ impl Walker {
             // On its sole, a leg reaches for the ankle, behind the toes.
             let (last, toe) = if leg.sole {
                 let back = flat(self.yaw, 0.0, b[leg.foot].tail.z - b[leg.cannon].head.z);
-                (leg.cannon, vec2(f.toe.x, f.toe.z) - back)
+                (leg.cannon, vec2(f.shown().x, f.shown().z) - back)
             } else {
-                (leg.foot, vec2(f.toe.x, f.toe.z))
+                (leg.foot, vec2(f.shown().x, f.shown().z))
             };
             let bones = [leg.upper, leg.lower, leg.cannon];
             let reach = bones[..if leg.sole { 2 } else { 3 }]
@@ -615,10 +880,216 @@ impl Walker {
                 * if leg.sole { 0.93 } else { 0.965 }
                 + b[last].head.y;
             let out = p.distance(toe) * if leg.front { 0.72 } else { 0.9 };
-            let can = f.toe.y + (reach * reach - out * out).max(0.0).sqrt();
-            need = need.max(self.at.y + top.y - can);
+            let can = f.shown().y + (reach * reach - out * out).max(0.0).sqrt();
+            // One that is still on its way down asks for less.
+            let there = 1.0 - (f.late.off[0].length() / (0.15 * self.plan.hip)).min(1.0);
+            need = need.max((self.at.y + top.y - can) * there);
         }
         need.clamp(0.0, 0.3 * self.plan.hip)
+    }
+
+    /// How far it lets itself down to creep, and further to wait.
+    fn deep(&self) -> f32 {
+        if self.creep == 0.0 {
+            return 0.0;
+        }
+        let h = self.plan.hip;
+        let goes = (self.speed / (0.3 * h)).min(1.0);
+        let down = pounce::WAITS + (pounce::CREEPS - pounce::WAITS) * goes;
+        // Its belly stays off the ground.
+        self.creep * (down * h).min(self.keel - 0.07 * h).max(0.0)
+    }
+
+    /// What a leap left behind dies away.
+    fn settles(&mut self, dt: f32) {
+        if self.dip == (0.0, 0.0) && self.hush == 0.0 {
+            return;
+        }
+        let h = self.plan.hip;
+        let quick = (0.85 / h).max(1.0).sqrt();
+        let w = 9.0 * quick;
+        self.dip.1 += (-w * w * self.dip.0 - 2.0 * w * self.dip.1) * dt;
+        self.dip.0 += self.dip.1 * dt;
+        self.tilts(dt, 0.0, 0.0);
+        self.hush = toward(self.hush, 0.0, 6.0 * quick, dt);
+        if self.dip.0.abs() + self.dip.1.abs() + self.hush + self.tilt[0].abs() + self.coil[0].abs() < 1e-3 {
+            (self.dip, self.hush, self.tilt, self.coil) = ((0.0, 0.0), 0.0, [0.0; 2], [0.0; 2]);
+        }
+    }
+
+    fn tilts(&mut self, dt: f32, tilt: f32, coil: f32) {
+        let quick = 16.0 * (0.75 / self.plan.hip).max(1.0).sqrt();
+        for (it, to) in [(&mut self.tilt, tilt), (&mut self.coil, coil)] {
+            it[1] = toward(it[1], to, quick, dt);
+            it[0] = toward(it[0], it[1], quick, dt);
+        }
+    }
+
+    /// Push, flight and landing.
+    fn flies(&mut self, dt: f32, want: &Intent, ground: &impl Fn(Vec2) -> f32) {
+        let Some(mut leap) = self.leap else { return };
+        let h = self.plan.hip;
+        let under = |p: Vec3| ground(vec2(p.x, p.z));
+        let homes = [0, 1, 2, 3].map(|i| self.plan.bones[self.plan.legs[i].foot].tail);
+        let quick = (0.85 / h).max(1.0).sqrt();
+        let body = |w: &Self| w.at + Vec3::Y * w.dip.0;
+        let flight = *leap.flight.get_or_insert_with(|| {
+            // From here it is settled where it goes.
+            let springs = pounce::Springs::of(h);
+            let push = self.pushes(springs);
+            let off = (leap.to - self.at).with_y(0.0);
+            let way = off.normalize_or(Vec3::Z);
+            let total = (off.length() - self.ahead()).max(0.2 * h);
+            let rises = leap.to.y - self.at.y + LANDS * h;
+            let mut air = springs.flight(total, rises, self.speed);
+            for _ in 0..12 {
+                let far = (total - 0.5 * (self.speed + air.along) * push).max(0.1 * h);
+                air = springs.flight(far, rises - 0.5 * air.up * push, self.speed);
+            }
+            let miss = (way.x.atan2(way.z) - self.yaw + PI).rem_euclid(TAU) - PI;
+            Flown { air, push, way, from: self.at, speed: self.speed, turn: miss, lands: 0.30 * (h / 0.75).sqrt() / (1.0 + 0.5 * air.along / springs.push) }
+        });
+        let t = leap.time - leap.gathers;
+        let (air, push) = (flight.air, flight.push);
+        let was = body(self);
+        // Along and up.
+        let up_at = push + air.time;
+        let steep = air.up.atan2(air.along);
+        let (along, high) = if t < push {
+            (flight.speed * t + 0.5 * (air.along - flight.speed) * t * t / push, 0.5 * air.up * t * t / push)
+        } else {
+            let (x, y) = air.at((t - push).min(air.time));
+            let on = (t - up_at).max(0.0);
+            // The landing takes some of its speed.
+            let slows = (1.0 - pounce::KEEPS) * air.along / flight.lands;
+            (0.5 * (flight.speed + air.along) * push + x + air.along * on - 0.5 * slows * on * on, 0.5 * air.up * push + y)
+        };
+        let yaw = self.yaw;
+        self.yaw += flight.turn * dt / up_at * f32::from(u8::from(t < up_at));
+        let place = flight.from + flight.way * along;
+        (self.at.x, self.at.z) = (place.x, place.z);
+        self.at.y = toward(self.at.y, under(self.at), 9.0 * quick, dt);
+        if t < up_at {
+            let now = flight.from.y + high - self.at.y;
+            self.dip = (now, (now - self.dip.0) / dt.max(1e-6));
+            let s = (t / up_at).min(1.0);
+            self.speed = flight.speed + (air.along - flight.speed) * (t / push).min(1.0);
+            // Nose up as it leaves, and down to meet the ground.
+            let nose = if t < push { -0.55 * steep } else { -0.55 * steep + (0.55 * steep + 0.34) * ease((t - push) / air.time) };
+            // Gathered, stretched out, and gathered again.
+            let bent = if t < 0.4 * push { 0.22 } else { -0.24 + 0.50 * ease(((s - 0.45) / 0.55).clamp(0.0, 1.0)) };
+            self.tilts(dt, nose, bent);
+        } else {
+            let on = (t - up_at) / flight.lands;
+            self.speed = air.along * (1.0 - (1.0 - pounce::KEEPS) * on);
+            let w = 9.0 * quick;
+            self.dip.1 += (-w * w * self.dip.0 - 2.0 * w * self.dip.1) * dt;
+            self.dip.0 += self.dip.1 * dt;
+            self.tilts(dt, 0.22 * (1.0 - on), 0.30 * (1.0 - on));
+        }
+        self.hush = toward(self.hush, 1.0, 14.0 * quick, dt);
+        // Its legs come straight as it pushes, and give as it lands.
+        let deep = if t < up_at { self.deep() * (1.0 - ease((t / push).min(1.0))) } else { self.short() };
+        self.drop = toward(self.drop, deep, 24.0 * quick, dt);
+        self.creep = toward(self.creep, 0.0, 10.0, dt);
+
+        let now = body(self);
+        let moves = (now - was) / dt.max(1e-6);
+        let spin = Quat::from_rotation_y(self.yaw - yaw);
+        let mid = vec3(0.0, 0.85 * h, -0.05 * h);
+        let lean = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.tilt[0]);
+        // Where it stands when it is all down.
+        let slows = 0.5 * (1.0 + pounce::KEEPS) * air.along * flight.lands;
+        let touch = flight.from + flight.way * (0.5 * (flight.speed + air.along) * push + air.along * air.time);
+        let end = Quat::from_rotation_y(flight.way.x.atan2(flight.way.z));
+        let fold = self.folds();
+        let shown = self.feet.map(|f| f.shown());
+        for i in 0..4 {
+            let mut f = self.feet[i];
+            let front = i < 2;
+            let home = homes[i];
+            // One forefoot comes down a little before the other.
+            let first = if i % 2 == 0 { 0.05 } else { -0.05 };
+            let (goal, target, from, to) = if front {
+                let s = ((t - push) / air.time).clamp(0.0, 1.0);
+                let goal = if t > up_at { vec3(home.x, 0.14 * h, home.z - 0.1 * h) } else { vec3(home.x, (0.36 + 0.10 * s) * h, home.z + (0.12 + 0.30 * s) * h) };
+                let to = leap.to + end * vec3(home.x, 0.0, first * h);
+                (goal, to, push + 0.55 * air.time, up_at)
+            } else if t < push && !leap.gone[i] {
+                // Under its hips, to push.
+                let goal = vec3(home.x, 0.06 * h, home.z + 0.10 * h);
+                let to = *leap.plants[i].get_or_insert_with(|| if f.air.is_none() { f.toe } else { flight.from + flight.way * (0.45 * push * self.speed) + end * vec3(home.x, 0.0, home.z + 0.10 * h) });
+                (goal, to, 0.0, 0.35 * push)
+            } else {
+                let s = ((t - push) / air.time).clamp(0.0, 1.0);
+                // Trailing, then drawn up under the belly.
+                let goal = vec3(home.x, (-0.10 + 0.52 * ease(s)) * h, home.z + (-1.35 + 1.60 * ease(((s - 0.2) / 0.8).max(0.0))) * h);
+                let to = touch + flight.way * slows + end * vec3(home.x, 0.0, home.z + (0.14 + first) * h);
+                (goal, to, up_at - 0.05 * air.time, up_at + (0.72 - 2.0 * first) * flight.lands)
+            };
+            let target = target.with_y(under(target));
+            let goal = lean * (goal - mid) + Vec3::Y * mid.y + end * vec3(0.0, 0.0, mid.z);
+            let (rel, vel) = &mut leap.free[i];
+            if t - dt < 0.0 {
+                (f.toe, f.late) = (f.shown(), Late::default());
+                // What it was doing goes on.
+                let before = leap.last.map_or(f.toe, |l| l[i]);
+                *rel = f.toe - was;
+                *vel = if f.air.is_some() { (f.toe - before) / dt.max(1e-6) - moves } else { -moves };
+                f.air = f.air.or(if front { Some(0.0) } else { None });
+            }
+            let hip = now + lean * (self.plan.bones[self.plan.legs[i].upper].head - mid) + Vec3::Y * mid.y;
+            let stands = f.air.is_none();
+            // Landed at a run, it lifts them again as it passes over them.
+            let passed = front && t > up_at && (hip - f.toe).dot(flight.way) > 0.62 * h;
+            let lets_go = passed && stands || !front && t < up_at && (t >= push || (f.toe + Vec3::ZERO).distance(hip) > 1.25 * hip_high(&self.plan, i)) && stands;
+            if stands && !lets_go {
+                *rel = f.toe - now;
+                *vel = -moves;
+                f.roll = toward(f.roll, if !front && t < push { 0.9 * t / push } else { 0.0 }, 30.0 * quick, dt);
+                (f.hold, f.swing) = (toward(f.hold, 1.0, 22.0 * quick, dt), toward(f.swing, 0.0, 22.0 * quick, dt));
+                self.feet[i] = f;
+                continue;
+            }
+            if lets_go {
+                f.air = Some(0.0);
+                leap.gone[i] = true;
+            }
+            // It swings like something with weight, seen from the body.
+            let w = 17.0 * quick;
+            *rel = spin * *rel;
+            *vel += ((goal - *rel) * w * w - *vel * 2.0 * w) * dt;
+            *rel += *vel * dt;
+            let part = ((t - from) / (to - from).max(1e-3)).clamp(0.0, 1.0);
+            let comes = !leap.gone[i] || !front && t >= push && !lets_go;
+            let part = if comes { ease(part) } else { 0.0 };
+            f.toe = (now + *rel).lerp(target, part);
+            let least = under(f.toe);
+            f.toe.y = f.toe.y.max(least);
+            // Its joints let go little by little, and lock again as it lands.
+            let s = f.air.unwrap_or(0.0);
+            let s = s + (0.5 - s).clamp(-4.0 * quick * dt, 4.0 * quick * dt);
+            f.air = (part < 1.0).then(|| s + (1.0 - s) * part);
+            f.loose = f.air.map_or(0.0, &fold);
+            f.roll = toward(f.roll, 0.75 * (1.0 - part) * (2.0 * s).min(1.0) - 0.10 * part, 24.0 * quick, dt);
+            (f.hold, f.swing) = (toward(f.hold, 0.0, 22.0 * quick, dt), toward(f.swing, 0.7, 22.0 * quick, dt));
+            self.feet[i] = f;
+        }
+        self.carry(dt, want, ground);
+        self.blows(dt, 0.0);
+        leap.flight = Some(flight);
+        if t >= up_at + flight.lands {
+            self.leap = None;
+            // It goes on from the feet that came down last.
+            let on = if self.feet[0].air.is_some() || self.feet[1].air.is_some() { 2 } else { 0 };
+            self.phase = (self.between(|g| g.lands[on]) + 0.03).rem_euclid(1.0);
+            for (f, was) in self.feet.iter_mut().zip(shown) {
+                let speed = (f.toe - was) / dt.max(1e-6);
+                f.late.was = Some((f.toe, speed, None));
+            }
+        } else {
+            self.leap = Some(leap);
+        }
     }
 
     fn joint(&self, pose: &mut [Joint], id: usize, bend: Quat) {
@@ -631,23 +1102,23 @@ impl Walker {
     fn trunk(&self, pose: &mut [Joint]) {
         let h = self.plan.hip;
         let ph = self.phase;
-        let go = (self.speed / (0.6 * h)).min(1.0);
+        let go = (self.speed / (0.6 * h)).min(1.0) * (1.0 - self.hush);
         let wave = |k: f32, at: f32| (TAU * k * (ph - at)).cos();
         // Lowest when the legs are loaded, highest in the air.
         let bob = -go * self.between(|g| g.bob[0] * wave(g.bob[1], g.bob[2]));
         let rock = -go * self.between(|g| g.rock[0] * wave(g.rock[1], g.rock[2]));
         let sway = go * self.between(|g| g.sway) * wave(1.0, 0.32);
-        let arch = 0.02 + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1]) + 0.12));
+        let arch = 0.02 + self.coil[0] + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1]) + 0.12));
         let breath = 0.004 * (self.time * (1.6 + 2.0 * self.gait)).sin();
 
         let [fore, hind] = self.rest.ends;
         let kneel = ((fore - hind) * self.keel / (0.95 * h)).atan();
         let turn = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(self.pitch + rock - self.tips() + 0.13 * self.bow + kneel)
+            * Quat::from_rotation_x(self.pitch + rock - self.tips() + 0.13 * self.bow + kneel + self.tilt[0])
             * Quat::from_rotation_z(self.lean + sway * 0.8);
         let pivot = vec3(0.0, 0.0, 0.0);
         let mid = vec3(0.0, 0.85 * h, -0.05 * h);
-        let lift = vec3(0.0, (bob - 0.045 * self.bow) * h - self.drop, 0.0)
+        let lift = vec3(0.0, (bob - 0.045 * self.bow) * h - self.drop + self.dip.0, 0.0)
             - Vec3::Y * (0.5 * (fore + hind) * (self.keel - 0.012 * h));
         let still = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
         let place = |p: Vec3| self.at + lift + still * (mid - pivot) + turn * (p - mid);
@@ -667,7 +1138,7 @@ impl Walker {
     }
 
     fn head(&self, pose: &mut [Joint], n: [f32; 4]) {
-        let go = (self.speed / (0.6 * self.plan.hip)).min(1.0);
+        let go = (self.speed / (0.6 * self.plan.hip)).min(1.0) * (1.0 - self.hush);
         let walk = (1.0 - self.gait).max(0.0) * go;
         let run = self.between(|g| g.rush) * go;
         let nod = 0.045 * walk * (TAU * (2.0 * self.phase - 0.35)).cos()
@@ -725,7 +1196,10 @@ impl Walker {
         self.joint(
             &mut pose,
             bone::TAIL,
-            Quat::from_rotation_z(wag) * Quat::from_rotation_x(0.05 + self.plan.flag * self.alarm),
+            Quat::from_rotation_z(wag)
+                // A creeping cat keeps its long tail off the ground, out behind,
+                // and a fox's brush trails after it through the air.
+                * Quat::from_rotation_x(0.05 + self.plan.flag * self.alarm + if self.plan.tail_bones().is_empty() { 0.4 * self.creep + 0.9 * self.hush } else { 0.42 * self.creep }),
         );
         if !self.tail.is_empty() {
             self.drag(&mut pose);
@@ -734,7 +1208,7 @@ impl Walker {
         // and in a run it stretches out behind.
         let long = self.plan.tail_bones();
         let count = long.len() as f32;
-        let run = self.between(|g| g.rush).min(1.0);
+        let run = self.between(|g| g.rush).min(1.0).max(self.creep);
         for (i, id) in long.enumerate().filter(|_| self.tail.is_empty()) {
             let t = (i as f32 + 1.0) / count;
             let swing =
@@ -770,7 +1244,7 @@ impl Walker {
     /// little later than the one before it, and never sinks into the ground.
     fn drag(&self, pose: &mut [Joint]) {
         let b = &self.plan.bones;
-        let go = (self.speed / (0.6 * self.plan.hip)).min(1.0);
+        let go = (self.speed / (0.6 * self.plan.hip)).min(1.0) * (1.0 - self.hush);
         let body = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
         let up =
             |p: Vec3| p.y - (self.at.y - self.pitch.tan() * (body.inverse() * (p - self.at)).z);
@@ -807,7 +1281,7 @@ impl Walker {
         // A sole peels off the ground from the heel, over toes that stay.
         let bent = if leg.sole { 0.4 * foot.roll } else { foot.roll };
         let hoof = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(bent);
-        let knuckle = foot.toe - hoof * (b[leg.foot].tail - b[leg.foot].head);
+        let knuckle = foot.shown() - hoof * (b[leg.foot].tail - b[leg.foot].head);
         let heel = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(foot.roll);
         let ankle = if leg.sole {
             knuckle - heel * (b[leg.cannon].tail - b[leg.cannon].head)
@@ -839,6 +1313,10 @@ impl Walker {
             // Lying, it has let go of its shoulder blades.
             let lets = 1.0 - self.rest.ends[usize::from(!leg.front)];
             self.joint(pose, blade, Quat::from_rotation_x(-ease * lets));
+            // Creeping, the chest hangs low between the shoulder blades, and the
+            // one that carries stands out most.
+            let bears = 0.02 + 0.035 * foot.hold;
+            pose[blade].1 += base.0 * Vec3::Y * (bears * self.creep * self.plan.hip);
         }
         self.joint(pose, leg.upper, Quat::IDENTITY);
         let start = pose[leg.upper].1;
@@ -919,10 +1397,7 @@ impl Walker {
         } else if leg.front {
             // It breaks as the hoof leaves the ground and is straight again
             // before it lands, and an animal on its way down is on its knees.
-            let slow = if self.plan.paws.is_some() { 0.4 } else { 0.25 };
-            let up = foot
-                .air
-                .map_or(0.0, |s| (s / slow).min((1.0 - s) / slow).min(1.0));
+            let up = foot.loose;
             let locked = (1.0 - up * up * (3.0 - 2.0 * up)) * (1.0 - self.rest.ends[0]).powi(4);
             let mut to = to;
             if self.plan.paws.is_some() {

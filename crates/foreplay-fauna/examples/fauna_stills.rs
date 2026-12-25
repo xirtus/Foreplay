@@ -791,6 +791,9 @@ fn main() {
         "canter" => (6.0, Head::Easy),
         "gallop" => (if who == "horse" { 13.0 } else { 9.5 }, Head::Easy),
         "graze" => (0.0, Head::Graze),
+        "creep" => (0.7, Head::Look(vec3(0.0, 0.5, 40.0))),
+        "wait" | "pounce" => (0.0, Head::Look(vec3(0.0, 0.5, 8.0))),
+        "leap" => (7.0, Head::Easy),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
         _ => (0.0, Head::Easy),
     };
@@ -812,6 +815,10 @@ fn main() {
         turn,
         head,
         alarm,
+        low: match what.as_str() {
+            "creep" | "wait" | "pounce" => 1.0,
+            _ => 0.0,
+        },
     };
     let mut walker = Walker::new(&plan, Vec3::ZERO, 0.0);
     while walker.speed < speed - 0.01 || walker.gait.fract() != 0.0 {
@@ -828,6 +835,12 @@ fn main() {
         walker.step(0.005, &Intent::STAND, ground);
     } else if what == "stop" {
         want.speed = 0.0;
+    }
+    let leaps = matches!(what.as_str(), "leap" | "pounce");
+    if leaps {
+        let far = 0.9 * walker.spring();
+        assert!(walker.leap(walker.at + Vec3::Z * far), "it leaps {far} m");
+        println!("{who} leaps {far:.1} m");
     }
     let lies = what == "lie";
     walker.rest(lies || what == "rise");
@@ -853,6 +866,15 @@ fn main() {
         }
         println!("{who} takes {takes:.1} s");
     }
+    if leaps {
+        let mut first = walker.clone();
+        takes = 0.0;
+        while first.leaping().is_some() {
+            first.step(0.005, &want, ground);
+            takes += 0.005;
+        }
+        println!("in {takes:.2} s");
+    }
     let (w, h) = if frames > 1 { (430, 400) } else { (1200, 900) };
     let columns = frames.min(4);
     let rows = frames.div_ceil(columns);
@@ -866,6 +888,9 @@ fn main() {
         let k = (plan.hip / 0.85).max(long / if tailed { 2.35 } else { 1.75 });
         let mid = if tailed { 0.5 * (nose + end) } else { 0.05 * k };
         let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, mid);
+        // It looks up after one that leaps, but keeps the ground in sight.
+        let up = walker.pose().joints[0].1.y - walker.at.y - plan.hip;
+        let c = if leaps { c + Vec3::Y * 0.6 * up.max(0.0) } else { c };
         // The camera goes round with an animal that turns.
         let turned = Quat::from_rotation_y(walker.yaw);
         let mut camera = match view.as_str() {
@@ -897,7 +922,7 @@ fn main() {
             _ => Camera::new(
                 c + turned * vec3(4.2, 0.25, 0.6) * k,
                 c,
-                if speed > 5.0 { 1.75 } else { 2.1 },
+                if leaps { 1.35 } else if speed > 5.0 { 1.75 } else { 2.1 },
             ),
         };
         camera.fine = (plan.hip / 0.6).min(1.0);
@@ -924,6 +949,10 @@ fn main() {
         if what == "start" || what == "stop" || what == "spin" {
             for _ in 0..30 {
                 walker.step(0.004 * pace, &want, ground);
+            }
+        } else if leaps {
+            for _ in 0..50 {
+                walker.step(takes / (frames - 1).max(1) as f32 / 50.0, &want, ground);
             }
         } else if speed > 0.0 {
             let t = walker.stride() / speed / frames as f32;

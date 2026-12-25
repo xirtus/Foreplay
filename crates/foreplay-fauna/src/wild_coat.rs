@@ -587,13 +587,19 @@ impl Skin {
                     let jaw = smooth(0.49, 0.56, z) * smooth(0.77, 0.72, p.q.y);
                     let mane = smooth(0.18, 0.36, z) * (1.0 - crown) * (1.0 - jaw);
                     hair -= 0.024 * jaw;
-                    hair += 0.020 * mane;
                     // Its colour breaks into layers, one hanging over the next,
                     // also where it is short.
                     let mane = smooth(0.18, 0.36, z) * (1.0 - crown);
                     let tuft = noise(p.q * vec3(34.0, 16.0, 34.0), self.seed + 13);
                     let torn = noise(p.q * vec3(26.0, 9.0, 26.0), self.seed + 17);
                     let layer = (p.q.y * 105.0 + 2.6 * torn).sin() * 0.5 + 0.35 * tuft;
+                    // Each layer is short at its lower edge and long above, so
+                    // that its ends hang free over the next.
+                    let shingle = (p.q.y * 26.0 + 0.9 * torn + 0.5 * tuft).rem_euclid(1.0);
+                    // The ruff beside the cheeks stays long.
+                    let ruff = smooth(0.36, 0.44, z) * smooth(0.70, 0.76, p.q.y);
+                    let long = 0.028 + 0.028 * shingle + 0.007 * tuft + 0.020 * ruff;
+                    hair += (long - hair) * mane * (1.0 - jaw);
                     blend(&mut c, grey_brown(cream, black), mane * 0.45);
                     blend(&mut c, cream, mane * smooth(-0.1, -0.6, layer) * 0.40);
                     blend(
