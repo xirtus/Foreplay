@@ -2804,7 +2804,7 @@ fn garden_bee(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 }
 
 /// A crocodile or an alligator that suns itself on a bank of mud.
-fn bank(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     use foreplay_fauna::croc::{Croc, Stance};
     let start = std::time::Instant::now();
     let (who, green) = if what.starts_with("croc") {
@@ -2821,7 +2821,22 @@ fn bank(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         [0.0008, 0.0020, 0.0028]
     };
-    let mut beast = croc::Beast::new(who, Stance::Lying, cells, bevy_math::Affine3A::IDENTITY);
+    // For looking at it beside a photograph: turned as its camera was found.
+    let shot: Vec<f32> = std::env::var("SHOT")
+        .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_default();
+    let put = if let [y, q, r, ..] = shot[..] {
+        let hide = foreplay_fauna::croc::Hide::new(who, Stance::Lying);
+        let tip = hide.from_head(Vec3::ZERO);
+        let axis = |a: Vec3| (hide.from_head(a) - tip).normalize();
+        let head = Mat3::from_cols(axis(Vec3::X), axis(Vec3::Y), axis(Vec3::Z)).transpose();
+        bevy_math::Affine3A::from_mat3(
+            Mat3::from_rotation_z(r) * Mat3::from_rotation_x(q) * Mat3::from_rotation_y(y) * head,
+        ) * bevy_math::Affine3A::from_translation(-tip)
+    } else {
+        bevy_math::Affine3A::IDENTITY
+    };
+    let mut beast = croc::Beast::new(who, Stance::Lying, cells, put);
     println!("{} triangles", beast.tris.len());
     let sky = |d: Vec3| {
         let up = d.y.max(0.0);
@@ -2844,7 +2859,7 @@ fn bank(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let sun = (vec3(0.50, 0.72, 0.42), vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030);
     let long = who.long();
-    let lens = if head || near {
+    let mut lens = if head || near {
         let to = beast.hide.from_head(vec3(0.0, -0.02, -0.50));
         let from = vec3(1.0, 0.20, 0.52).normalize() * 4.4;
         Lens { eye: to + from, to, view: 1.02 * long / 4.4, open: 0.011, focus: from.length() - 0.18 * long }
@@ -2857,7 +2872,15 @@ fn bank(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let from = vec3(0.92, 0.20, 0.90).normalize() * 6.0;
         Lens { eye: to + from, to, view: 0.285 * long / 0.52, open: 0.012, focus: from.length() - 1.15 * long }
     };
-    croc::setting(&mut beast.tris, lens.to - lens.eye, 1.15, green, &mut Rng(5));
+    if let [_, _, _, s, x, y, tall] = shot[..] {
+        // Dots to a head, and where the tip of its nose is.
+        h = tall as usize;
+        let dots = s / long;
+        let to = vec3((w as f32 / 2.0 - x) / dots, (y - h as f32 / 2.0) / dots, 0.0);
+        lens = Lens { eye: to + Vec3::Z * 30.0, to, view: h as f32 / dots / 30.0, open: 0.0, focus: 30.0 };
+    } else {
+        croc::setting(&mut beast.tris, lens.to - lens.eye, 1.15, green, &mut Rng(5));
+    }
     let tris = std::mem::take(&mut beast.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
     let scene = Scene::new(tris, &matter, &land, &land, sun);
