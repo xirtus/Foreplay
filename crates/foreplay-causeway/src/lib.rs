@@ -22,6 +22,7 @@ pub mod lie;
 pub mod pieces;
 #[cfg(feature = "render")]
 pub mod render;
+pub mod ribbon;
 pub mod road;
 #[cfg(feature = "iguazu")]
 pub mod wheel;
@@ -37,6 +38,13 @@ pub const ROAD_SURFACE_WGSL: &str = include_str!("../shaders/road_surface.wgsl")
 
 /// WGSL: crushed stone (`stone_colour`) and layers of it (`asphalt`, `gravel_bed`); no bindings.
 pub const ROAD_STONE_WGSL: &str = include_str!("../shaders/road_stone.wgsl");
+/// WGSL: a finished old asphalt road for live renderers (`live_road`), with all it needs but
+/// `foreplay_quarry::ROCK_LOOK_WGSL`; no bindings. Its mesh and chart are [`ribbon::Ribbon`].
+pub const ROAD_LIVE_WGSL: &str = concat!(
+    include_str!("../../foreplay-soil/shaders/piece_look.wgsl"),
+    include_str!("../shaders/road_stone.wgsl"),
+    include_str!("../shaders/road_live.wgsl")
+);
 /// WGSL: finds the road with a ray and lights it. For [`render`].
 pub const ROAD_LIGHT_WGSL: &str = include_str!("../shaders/road_light.wgsl");
 
