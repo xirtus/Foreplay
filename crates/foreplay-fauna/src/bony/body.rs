@@ -62,7 +62,7 @@ impl Hide {
         // A deep chin or belly far below it stays where it is.
         let t = smooth(0.0, 0.45, (-back.x - 0.55 * back.y) / long)
             * smooth(3.2, 1.5, back.length() / long);
-        let q = h + Vec2::from_angle(self.plan.mouth.gape * t).rotate(back);
+        let q = h + Vec2::from_angle(self.gape * t).rotate(back);
         // The hinge itself lies deeper than the corner of the lips.
         vec3(q.x, q.y, p.z)
     }
@@ -80,7 +80,7 @@ impl Hide {
         } else if a < 0.015 {
             out = Vec2::NEG_X;
         }
-        let mut lift = self.relief(x, q.x) * smooth(0.0, 0.012, x);
+        let mut lift = self.relief(x, q.x, side) * smooth(0.0, 0.012, x);
         if let Some(folds) = plan.dress.folds {
             lift += folds(vec2(x, q.x), a)[0] * smooth(0.0, 0.010, x);
         }
@@ -99,7 +99,7 @@ impl Hide {
                     blunt * plan.crisp * 0.17 * r * (-((far - 2.7 * r) / (0.5 * r)).powi(2)).exp();
             }
         }
-        let z = (q.y + lift * out.y).max(0.0);
+        let z = (q.y * plan.thick(side) + lift * out.y).max(0.0);
         let p = vec3(x, q.x + lift * out.x * smooth(0.0, 0.03, x), z * side);
         if upper { p } else { self.gaping(p) }
     }
@@ -301,12 +301,16 @@ impl Hide {
     #[must_use]
     pub fn eyes(&self) -> [(Vec3, Vec3, f32); 2] {
         let eye = &self.plan.eye;
-        let a = self.plan.height_at(eye.at.x, eye.at.y);
         let r = eye.open * 1.14;
-        [1.0f32, -1.0].map(|side| {
+        let flat = self.plan.dress.flat;
+        // Both of a flatfish look out of its left side.
+        let other = flat.map_or((eye.at, -1.0f32), |f| (f.eye, 1.0));
+        let rise = flat.map_or(0.0, |f| f.rise);
+        [(eye.at, 1.0f32), other].map(|(place, side)| {
+            let a = self.plan.height_at(place.x, place.y);
             let at = |dx: f32, da: f32| {
-                let q = self.plan.flat(eye.at.x + dx, a + da);
-                vec3(eye.at.x + dx, q.x, q.y * side)
+                let q = self.plan.flat(place.x + dx, a + da);
+                vec3(place.x + dx, q.x, q.y * side)
             };
             let n = (at(0.01, 0.0) - at(-0.01, 0.0))
                 .cross(at(0.0, 0.02) - at(0.0, -0.02))
@@ -314,8 +318,13 @@ impl Hide {
                 * side;
             // It looks out to its side, and a little less aslant than the
             // skin round it.
-            let gaze = (n + Vec3::Z * side * 0.6).normalize();
-            let sunk = (r * r - eye.open * eye.open).sqrt() - eye.bulge * eye.open;
+            let gaze = if flat.is_some() {
+                // Ahead, and each away from the other.
+                (n + vec3(-0.10, 0.10 * (place.y - 0.01).signum(), 0.0)).normalize()
+            } else {
+                (n + Vec3::Z * side * 0.6).normalize()
+            };
+            let sunk = (r * r - eye.open * eye.open).sqrt() - (eye.bulge + rise) * eye.open;
             (at(0.0, 0.0) - gaze * sunk, gaze, r)
         })
     }
@@ -366,7 +375,11 @@ impl Fin {
             return None;
         };
         let a = plan.height_at(at.x, at.y);
-        let hinge = vec3(at.x, at.y, side * (plan.flat(at.x, a).y - 0.004));
+        let hinge = vec3(
+            at.x,
+            at.y,
+            side * (plan.flat(at.x, a).y * plan.thick(side) - 0.004),
+        );
         let along = vec3(
             off.cos() * hang.cos(),
             -hang.sin(),
@@ -474,6 +487,13 @@ pub enum Near {
 }
 
 impl Plan {
+    /// How thick this side is against the other.
+    fn thick(&self, side: f32) -> f32 {
+        self.dress
+            .flat
+            .map_or(1.0, |f| if side < 0.0 { f.under } else { 1.0 })
+    }
+
     /// From the plan into the space of a game: ahead is +z, left +x.
     fn set(&self, p: Vec3) -> Vec3 {
         vec3(p.z, p.y, JOINTS[0] - p.x) * self.long
@@ -521,7 +541,9 @@ impl Plan {
             Near::Close => 5usize,
             _ => 7,
         };
+        let under = self.dress.flat.map(|_| Hide::under(self));
         for side in [1.0f32, -1.0] {
+            let look = under.as_ref().filter(|_| side < 0.0).unwrap_or(&hide);
             for upper in [true, false] {
                 let from = hide.front(upper);
                 let spot = |k: usize| {
@@ -549,7 +571,7 @@ impl Plan {
                         let mut colour = Vec3::ZERO;
                         for i in 0..taps * taps {
                             let at = |n: usize| (n as f32 + 0.5) / taps as f32 - 0.5;
-                            let t = hide.look_as(
+                            let t = look.look_as(
                                 (x + dx * at(i % taps)).clamp(0.0, END),
                                 (a + da * at(i / taps)).clamp(0.0, 1.0),
                                 self.dress.folds.is_some(),
