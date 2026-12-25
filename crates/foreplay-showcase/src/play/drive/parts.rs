@@ -691,6 +691,8 @@ mod tests {
         use rayon::prelude::*;
         let lay = crate::play::world::test_layout();
         let shell = shell_named("poplin");
+        // The island first: built inside the loop, its own threads would wait for the loop's.
+        drop(crate::play::world::IslandWorld::new(lay));
         let r: Vec<(f32, f32, f32, f32)> = (0..12).into_par_iter().with_max_len(1).map(|k| {
             let kmh = 62.0 + 4.0 * k as f32;
             let world = crate::play::world::IslandWorld::new(lay);
