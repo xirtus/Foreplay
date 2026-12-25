@@ -7,6 +7,7 @@
 
 use super::rig::{self, Globals, Pose, Proportions, Skeleton, HIPS, NJ, PARENT};
 use crate::play::people::GamePerson;
+use crate::play::stands::{Hands as Hands2, Spot, Stands};
 use crate::play::DynDraw;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_people::{FaceMuscles, Side};
@@ -126,6 +127,8 @@ pub struct PersonBody {
     holds: Option<Grasp>,
     /// Optional separate left-hand weapon (dual blades), in character space.
     off_holds: Option<Grasp>,
+    /// The skin of the last pose, in character space.
+    laid: Vec<[f32; 3]>,
 }
 
 impl std::fmt::Debug for PersonBody {
@@ -157,7 +160,7 @@ impl PersonBody {
         let hands = Hands::new(&body.person);
         let skater = SkaterBody::new(&body.person);
         let astride = AstrideBody::new(&body.person);
-        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None }, sk))
+        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None, laid: Vec::new() }, sk))
     }
 
     /// Leg length over the motion skeleton's, for [`Rider::new`].
@@ -227,12 +230,21 @@ impl PersonBody {
                 if let Some(s) = self.body.skin.as_mut() {
                     s.lay(&mut skin, t);
                 }
+                self.laid.clone_from(&skin);
                 let mut all: Vec<DynDraw> = self.body.draws(&skin, self.pose.pos[self.skull], self.pose.world[self.skull], model).into();
                 all.extend(self.body.clothes(&skin, dt, model));
                 all
             }
             Err(_) => Vec::new(),
         }
+    }
+
+    /// After [`Self::draw`]: the same person using something instead.
+    pub fn uses(&mut self, hands: &mut Hands2, stands: &Stands, spot: &Spot, since: f32, model: Mat4, t: f32) -> Vec<DynDraw> {
+        let walk: Vec<[f32; 3]> = self.laid.iter().map(|p| model.transform_point3(Vec3::from(*p)).to_array()).collect();
+        let (_, turn, _) = model.to_scale_rotation_translation();
+        let skull = (model.transform_point3(self.pose.pos[self.skull]), turn * self.pose.world[self.skull]);
+        hands.draws(&mut self.body, stands, spot, since, t, (&walk, skull.0, skull.1), true)
     }
 
     /// Where the thing in the hands is, in character space.

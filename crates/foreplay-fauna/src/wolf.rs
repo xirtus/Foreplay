@@ -1,7 +1,7 @@
 //! The grey wolf: eighty centimetres at the shoulder, on its toes, made to
 //! trot all night.
 
-use crate::paws::{On, Paw, Row, Sheet};
+use crate::paws::{On, Paw, Row, Sheet, Skull};
 use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
@@ -26,25 +26,10 @@ const FLESH: &[Row] = &[
     (Mid(TAIL), [0.0, 0.380, -0.562], [0.0, 0.235, -0.572], 0.050, 0.014, 1.00, 0.004),
     // A thick ruff, as wide as the head.
     (Mid(CHEST), [0.0, 0.640, 0.220], [0.0, 0.690, 0.330], 0.158, 0.144, 0.80, 0.03),
-    (Mid(NECK), [0.0, 0.690, 0.330], [0.0, 0.770, 0.430], 0.144, 0.126, 0.88, 0.010),
-    (Mid(NAPE), [0.0, 0.770, 0.430], [0.0, 0.838, 0.520], 0.126, 0.100, 1.02, 0.010),
-    // The throat, full of fur, comes down from under the jaw.
-    (Mid(NAPE), [0.0, 0.7780, 0.5682], [0.0, 0.7433, 0.4469], 0.058, 0.090, 1.1, 0.05),
-    // Broad skull under a full brow, that drops to the bridge in a stop.
-    (Mid(HEAD), [0.0, 0.8694, 0.5186], [0.0, 0.8501, 0.5859], 0.06, 0.058, 1.1, 0.03),
-    (Mid(HEAD), [0.0, 0.8589, 0.5846], [0.0, 0.8395, 0.6288], 0.05, 0.039, 1.1, 0.025),
-    // The muzzle: long, level and deep, blunt in front, with lips that hang.
-    (Mid(HEAD), [0.0, 0.8059, 0.6453], [0.0, 0.7677, 0.7570], 0.034, 0.0285, 1.0, 0.025),
-    (Mid(HEAD), [0.0, 0.7815, 0.5903], [0.0, 0.7400, 0.6873], 0.042, 0.027, 1.0, 0.03),
-    (Mid(HEAD), [0.0, 0.7420, 0.6873], [0.0, 0.7385, 0.7418], 0.027, 0.0160, 1.2, 0.012),
-    (Side(HEAD), [0.012, 0.7536, 0.7567], [0.018, 0.7646, 0.6762], 0.0195, 0.024, 1.0, 0.014),
-    // The nose: two wings with a cleft between, narrower below.
-    (Side(HEAD), [0.0066, 0.7814, 0.7680], [0.0068, 0.7758, 0.7806], 0.0098, 0.0084, 1.0, 0.0035),
-    (Mid(HEAD), [0.0, 0.7728, 0.7647], [0.0, 0.7664, 0.7774], 0.0108, 0.0076, 1.0, 0.005),
-    // Brows, wide cheekbones, and the jaw muscles under them.
-    (Side(HEAD), [0.03, 0.8652, 0.6307], [0.027, 0.8443, 0.6534], 0.016, 0.011, 1.0, 0.022),
-    (Side(HEAD), [0.042, 0.8337, 0.5912], [0.034, 0.8046, 0.6428], 0.032, 0.02, 1.0, 0.03),
-    (Side(HEAD), [0.042, 0.8127, 0.5583], [0.033, 0.7735, 0.6088], 0.042, 0.03, 0.9, 0.04),
+    (Mid(NECK), [0.0, 0.690, 0.330], [0.0, 0.762, 0.430], 0.144, 0.112, 0.88, 0.010),
+    (Mid(NAPE), [0.0, 0.762, 0.430], [0.0, 0.826, 0.540], 0.112, 0.074, 0.95, 0.010),
+    // The throat comes down from under the jaw.
+    (Mid(NAPE), [0.0, 0.7760, 0.5650], [0.0, 0.7433, 0.4469], 0.046, 0.080, 1.1, 0.04),
     // Long straight legs, close together under a narrow chest.
     (Fore(0), [0.052, 0.700, 0.170], [0.074, 0.580, 0.260], 0.080, 0.078, 0.62, 0.11),
     (Fore(0), [0.066, 0.620, 0.150], [0.082, 0.470, 0.195], 0.080, 0.064, 0.66, 0.10),
@@ -62,6 +47,54 @@ const FLESH: &[Row] = &[
     (Hind(3), [0.080, 0.222, -0.482], [0.078, 0.120, -0.452], 0.027, 0.025, 0.90, 0.02),
     (Hind(3), [0.080, 0.215, -0.464], [0.078, 0.050, -0.425], 0.029, 0.026, 1.00, 0.006),
 ];
+
+/// The head, drawn on a skull: in its own millimetres, out from the middle,
+/// ahead of the front teeth and up from the line of the teeth. The places are
+/// those of male wolves 235 mm long from the teeth to the back of the head,
+/// 135 mm across the cheekbones, 48 mm across the canines, 60 mm across the
+/// brows and with 39 mm between the first molar and the orbit (means of Arctic
+/// wolves, Government of Nunavut 2011), with flesh and lips laid on.
+#[rustfmt::skip]
+pub(crate) const SKULL: Skull = Skull {
+    big: 0.00112,
+    tip: [8.0, 31.0],
+    nose: [0.7698, 0.7914],
+    lean: 0.0698,
+    rows: &[
+    // The brain case under the temple muscles, and the crest along it.
+    (Mid(HEAD), [0.0, -215.0, 66.0], [0.0, -165.0, 70.0], 38.0, 36.0, 1.22, 30.0),
+    (Mid(HEAD), [0.0, -222.0, 100.0], [0.0, -168.0, 93.0], 20.0, 19.0, 1.90, 26.0),
+    // The forehead, broad and a little hollow along the middle, and the brows
+    // that stand out over the eyes.
+    (Mid(HEAD), [0.0, -166.0, 84.0], [0.0, -136.0, 73.0], 27.0, 22.0, 1.55, 24.0),
+    (Side(HEAD), [24.0, -125.0, 75.0], [46.0, -148.0, 81.5], 9.5, 11.5, 1.0, 20.0),
+    // The bridge of the muzzle: flat on top, from the stop to the nose.
+    (Mid(HEAD), [0.0, -122.0, 54.0], [0.0, -20.0, 28.0], 18.0, 13.0, 1.75, 14.0),
+    // The upper jaw, deep and blunt, that widens under the eyes.
+    (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 29.0, 22.0, 1.45, 14.0),
+    // Lips that hang a little, full where the whiskers grow.
+    (Side(HEAD), [19.0, -13.0, 5.0], [31.0, -58.0, 0.0], 17.0, 19.5, 1.0, 12.0),
+    (Side(HEAD), [31.0, -58.0, 0.0], [39.0, -118.0, 2.0], 19.5, 21.0, 1.0, 12.0),
+    // Lower jaw: the chin, the body and its angle.
+    (Mid(HEAD), [0.0, -22.0, -18.0], [0.0, -92.0, -28.0], 13.5, 20.0, 1.75, 5.0),
+    (Side(HEAD), [22.0, -84.0, -22.0], [42.0, -154.0, -18.0], 17.0, 25.0, 1.0, 22.0),
+    // Cheekbones from under the eye to the ear, and the muscle that shuts the
+    // jaw, which fills the cheek between them.
+    (Side(HEAD), [43.0, -116.0, 27.0], [62.0, -152.0, 36.0], 11.0, 15.0, 1.0, 26.0),
+    (Side(HEAD), [52.0, -174.0, 24.0], [46.0, -138.0, 0.0], 28.0, 25.0, 0.95, 24.0),
+    // The fur that makes the head as broad as it looks: over the temples to
+    // the ears, on the cheeks, and the ruff that hangs from them. A wolf's head
+    // is 200 mm wide at the eyes and 240 mm at the cheeks, twice its skull
+    // (from thirteen photographs, solved for one shape).
+    (Side(HEAD), [45.0, -184.0, 78.0], [57.0, -222.0, 78.0], 31.0, 36.0, 1.0, 26.0),
+    (Side(HEAD), [62.0, -178.0, 30.0], [72.0, -222.0, 26.0], 33.0, 41.0, 1.0, 26.0),
+    (Side(HEAD), [62.0, -166.0, -16.0], [74.0, -210.0, -32.0], 33.0, 46.0, 1.0, 26.0),
+    (Mid(HEAD), [0.0, -120.0, -31.0], [0.0, -172.0, -54.0], 25.0, 48.0, 1.30, 26.0),
+    // The nose, broader than it is high.
+    (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 30.0], 10.6, 9.0, 1.78, 9.0),
+    (Mid(HEAD), [0.0, -12.0, 21.0], [0.0, -5.0, 20.0], 9.4, 8.2, 1.42, 6.0),
+    ],
+};
 
 impl Plan {
     /// A grey wolf, from nearly white to nearly black.
@@ -81,8 +114,11 @@ impl Plan {
                     [0.0, 0.7698, 0.7914],
                 ],
                 rump: [0.0, 0.680, -0.450],
-                ear: [[0.060, 0.9030, 0.5530], [0.098, 0.9850, 0.5650]],
-                ear_cup: [0.40, 2.35],
+                ear: [
+                    SKULL.at([59.0, -210.0, 104.0]),
+                    SKULL.at([86.0, -217.0, 189.0]),
+                ],
+                ear_cup: [0.37, 2.35],
                 tail: [[0.0, 0.680, -0.450], [0.0, 0.250, -0.570]],
                 fore: [
                     [0.040, 0.770, 0.140],
@@ -115,16 +151,20 @@ impl Plan {
                     },
                 ],
                 flesh: FLESH,
-                mouth: [0.0, 0.7212, 0.7464],
-                nostril: ([0.0084, 0.7716, 0.7868], 0.0041),
-                lips: ([[0.0, 0.7424, 0.7515], [0.0, 0.7462, 0.6680]], 0.0026),
-                eye: [0.028, 0.8401, 0.6269],
-                eye_radius: 0.0142,
-                gaze: [0.55, 0.04, 0.83],
+                head: SKULL.head(),
+                mouth: SKULL.at([0.0, -10.0, -12.0]),
+                nostril: (SKULL.at([12.0, 4.0, 28.5]), 0.0054),
+                lips: (
+                    [SKULL.at([0.0, -20.0, -8.0]), SKULL.at([0.0, -78.0, -21.0])],
+                    0.0019,
+                ),
+                eye: SKULL.at([35.0, -138.0, 66.5]),
+                eye_radius: 0.0140,
+                gaze: [0.57, 0.05, 0.82],
                 mass: 40.0,
                 lean: 0.10,
                 ribs: 13,
-                whiskers: ([0.0, 0.7761, 0.7388], 0.070),
+                whiskers: (SKULL.at([0.0, -38.0, 15.0]), 0.070),
                 easy: [0.30, 0.10, -0.24],
                 graze: [1.12, 0.60, -0.92],
                 bow: 2.4,

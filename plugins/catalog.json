@@ -3836,6 +3836,36 @@
     "notes": ""
   },
   {
+    "id": "town-things",
+    "name": "Things to use in town",
+    "category": "world",
+    "summary": "A bar with stools, a drinking fountain and an ashtray round the plaza that passers-by and the player really use. Eris sends whoever is thirsty, tired or alone to what helps, one to a spot, adults only where it matters; Instinct does it with their own lips and hands. The player presses E, and moves to stop. New things are a knack, a model and one line.",
+    "status": "experimental",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/stands.rs",
+      "crates/foreplay-showcase/src/play/things.rs"
+    ],
+    "entry": [
+      "Stands::in_town",
+      "Hands",
+      "things::Build"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "npc"
+    ],
+    "license": "",
+    "docs": [
+      "docs/LEARNED_ANIMATION.md"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
