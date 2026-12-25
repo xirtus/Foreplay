@@ -199,9 +199,9 @@ fn a_dolphin_kicks_and_glides() {
     assert!((s.mean(0, 10.0) / 2.0 - 1.0).abs() < 0.12);
 }
 
-/// What was traced from the film: one kick swings the tail over a third of a
-/// length against the way it goes, tips the chest 15 degrees up and 14 down,
-/// lifts and drops the trunk by a tenth of a length, and is over in under two
+/// What was measured on the film: one kick swings the tail over a quarter of a
+/// length against the way it goes, tips the chest 10 degrees up and 12 down,
+/// lifts and drops the trunk by 0.06 of a length, and is over in under two
 /// seconds. Then it glides for longer than it kicked.
 #[test]
 fn a_dolphin_at_ease_moves_as_filmed() {
@@ -239,8 +239,8 @@ fn a_dolphin_at_ease_moves_as_filmed() {
     println!(
         "chest {chest:.0?} degrees, trunk {heave:.3?} L, tail {tail:.3?} L, {kicks:.0} s of kicks and {glides:.0} of gliding, {fast:.2?} m/s"
     );
-    assert!(chest[0] < -10.0 && chest[0] > -26.0 && (8.0..20.0).contains(&chest[1]));
-    assert!((0.06..0.16).contains(&(heave[1] - heave[0])));
+    assert!((-15.0..-8.0).contains(&chest[0]) && (7.0..14.0).contains(&chest[1]));
+    assert!((0.04..0.08).contains(&(heave[1] - heave[0])));
     assert!((0.27..0.46).contains(&(tail[1] - tail[0])));
     assert!(glides > kicks * 0.8);
 }
@@ -297,7 +297,7 @@ fn a_kick_is_the_one_on_film() {
         }
     }
     println!("{seen:.2?}, slack {slack:.2}");
-    let film = [[-14.2, 15.0, 4.0], [-27.3, 51.6, 7.0], [-0.29, 0.25, 0.08]];
+    let film = [[-12.0, 10.0, 4.0], [-25.0, 42.0, 7.0], [-0.32, 0.18, 0.08]];
     for (s, [low, high, near]) in seen.iter().zip(film) {
         assert!((s[0] - low).abs() < near, "{} on film {low}", s[0]);
         assert!((s[1] - high).abs() < near, "{} on film {high}", s[1]);

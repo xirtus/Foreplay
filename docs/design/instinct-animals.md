@@ -75,16 +75,18 @@ beats more slowly (`Swimmer::size`).
 
 ### A dolphin at its ease
 
-Traced from a film of a bottlenose that swam past a reef (`Way::loose`):
+Measured with Rushes in a film of a bottlenose that swam past a reef, two kicks,
+with how far it was turned away from the camera taken out (`Way::loose`). An
+earlier tracing by hand had not done that, and moved the trunk twice as far:
 
 | | Filmed | Here |
 | --- | --- | --- |
-| One kick | 1.76 s | 1.75 s |
-| Chest, up and down | 15° and 14° | 15° and 13° |
-| Body bends, to its belly and to its back | 52° and 27° | 48° and 29° |
-| Tail off the line of the chest, down and up | 0.29 and 0.25 lengths | 0.31 and 0.19 |
-| Tail hangs slack right after the kick | 0.17 lengths | 0.14 |
-| Trunk rises and sinks | about 0.05 lengths | 0.05 |
+| One kick | 1.65 s | 1.7 s |
+| Chest, up and down | 10° and 12° | 11° and 9° |
+| Body bends, to its belly and to its back | 42° and 25° | 40° and 19° |
+| Tail off the line of the chest, down and up | 0.32 and 0.18 lengths | 0.26 and 0.12 |
+| Tail hangs slack right after the kick (by hand) | 0.17 lengths | 0.16 |
+| Trunk rises and sinks, from top to bottom | 0.06 lengths | 0.06 |
 | Glide after it | about 3.5 s | two thirds of the time |
 
 The whole body goes along with the kick: the chest dips as the tail comes up,
