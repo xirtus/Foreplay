@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 29] {
+fn all(seed: u64) -> [Plan; 31] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -15,6 +15,8 @@ fn all(seed: u64) -> [Plan; 29] {
         Plan::squirrel(seed),
         Plan::wolf(seed),
         Plan::wolf_male(seed),
+        Plan::labrador(seed),
+        Plan::german_shepherd(seed),
         Plan::coyote(seed),
         Plan::fox(seed),
         Plan::lynx(seed),
@@ -428,6 +430,9 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (8.0, 30.0),
         (8.0, 30.0),
         (8.0, 30.0),
+        // Dogs, Brown and others 1997.
+        (7.8, 33.0),
+        (7.8, 33.0),
         (5.0, 25.0),
         // The camel is not compared; then cow, pig, boar and the buffaloes.
         (f32::NAN, f32::NAN),
