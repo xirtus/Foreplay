@@ -251,7 +251,7 @@ pub fn tile_sets(faces: &[RoofFace]) -> Vec<InstancedSet> {
             if inst.is_empty() {
                 continue;
             }
-            out.push(InstancedSet { name: format!("rooftile_{np}p_{var}_near"), mesh: segment(np, 0x7A1E ^ (np as u64 * 131 + var as u64 * 7)), instances: inst, casts_shadow: true, far: Vec::new() });
+            out.push(InstancedSet { name: format!("rooftile_{np}p_{var}_near"), mesh: segment(np, 0x7A1E ^ (np as u64 * 131 + var as u64 * 7)), instances: inst, casts_shadow: true, ..InstancedSet::default() });
         }
     }
     out
