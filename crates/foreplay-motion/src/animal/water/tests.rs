@@ -38,6 +38,10 @@ fn steady_swimming_is_as_measured() {
         ("blacktip", REEF_SHARK, 1.6, 1.2, 0.82, 0.24, 0.12),
         ("leopard shark", LEOPARD_SHARK, 1.2, 1.2, 1.13, 0.20, 0.10),
         ("blue whale", BLUE_WHALE, 22.4, 2.2, 0.18, 0.20, 0.10),
+        ("orca at sea", ORCA, 5.6, 1.4, 0.43, 0.20, 0.10),
+        ("sperm whale", SPERM_WHALE, 11.5, 1.6, 0.20, 0.20, 0.10),
+        ("humpback", HUMPBACK, 11.1, 2.61, 0.25, 0.237, 0.10),
+        ("whale shark", WHALE_SHARK, 7.0, 1.0, 0.14, 0.22, 0.10),
         ("trout", TROUT, 0.25, 0.5, 3.48, 0.156, 0.10),
         ("yellowfin", TUNA, 0.53, 1.0, 3.18, 0.18, 0.10),
         ("eel", EEL, 0.208, 0.285, 3.11, 0.139, 0.10),
@@ -47,6 +51,7 @@ fn steady_swimming_is_as_measured() {
         // At a steady pace: no kick and glide.
         let way = Way {
             glides: false,
+            loose: None,
             ..way
         };
         let s = swim(&way, long, u, u, false, 60.0);

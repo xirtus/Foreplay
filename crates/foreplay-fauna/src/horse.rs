@@ -41,7 +41,7 @@ const HINDLEG: Leg = [
 
 /// Short pieces of a smooth curve through the points of a leg, each with
 /// where along the leg it starts.
-fn curve(leg: &Leg) -> impl Iterator<Item = ([f32; 5], [f32; 5], f32)> + '_ {
+pub(crate) fn curve(leg: &[[f32; 5]]) -> impl Iterator<Item = ([f32; 5], [f32; 5], f32)> + '_ {
     const PIECES: usize = 4;
     let last = leg.len() - 1;
     let at = move |i: usize| {

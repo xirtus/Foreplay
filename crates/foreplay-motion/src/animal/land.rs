@@ -37,10 +37,14 @@ pub const DOG: Way = Way {
     squats: 0.42,
 };
 
-/// A cat's back gives more than a dog's. Stride and stance after the dog's.
+/// Lion, tiger, cougar, lynx, leopard and cheetah at a walk (Day and Jayne
+/// 2007): long strides for their bent legs. Faster than a trot a cat goes like
+/// a dog here, only longer; that is a guess, but the cheetah too takes longer
+/// strides than a greyhound (Hudson and others 2012). Its back gives more than
+/// a dog's.
 pub const CAT: Way = Way {
-    stride: [[0.80, 1.19], [0.80, 1.19]],
-    stands: [[0.470, 0.210], [0.398, 0.126]],
+    stride: [[0.91, 2.27], [1.76, 1.19]],
+    stands: [[0.456, 0.179], [0.398, 0.126]],
     bends: 0.75,
     squats: 0.50,
 };
@@ -125,6 +129,33 @@ pub const HIPPO: Way = Way {
     stands: [[0.500, 0.210], [0.398, 0.126]],
     bends: 0.25,
     squats: 0.18,
+};
+
+/// African elephants from a walk to their fastest (Hutchinson and others 2006). A
+/// foot stands long, and they never leave the ground.
+pub const ELEPHANT: Way = Way {
+    stride: [[0.80, 1.60], [1.23, 0.73]],
+    stands: [[0.530, 0.139], [0.530, 0.139]],
+    bends: 0.16,
+    squats: 0.12,
+};
+
+/// Heglund and Taylor's rule for 600 kg; a heavy trunk that hardly bends and a
+/// slow start are guesses.
+pub const OX: Way = Way {
+    stride: [[0.80, 1.25], [1.23, 0.95]],
+    stands: [[0.460, 0.220], [0.398, 0.126]],
+    bends: 0.26,
+    squats: 0.24,
+};
+
+/// The same rule for 200 kg: long strides for its short legs. How far a stiff,
+/// round trunk bends is a guess.
+pub const PIG: Way = Way {
+    stride: [[0.90, 1.50], [1.25, 1.35]],
+    stands: [[0.460, 0.210], [0.398, 0.126]],
+    bends: 0.30,
+    squats: 0.24,
 };
 
 /// Below this speed it takes shorter strides, not slower ones.
@@ -212,6 +243,8 @@ mod tests {
             (DOG, 44.7, 0.65),
             (BEAR, 212.4, 0.73),
             (HORSE, 538.5, 1.26),
+            (OX, 600.0, 1.25),
+            (PIG, 200.0, 0.62),
         ] {
             let (v, beats) = (1.09 * mass.powf(0.222), 3.35 * mass.powf(-0.130));
             let ours = v / (way.stride(own(v, hip)) * hip);
@@ -219,6 +252,32 @@ mod tests {
                 (ours / beats - 1.0).abs() < 0.15,
                 "{mass} kg: {ours}, measured {beats}"
             );
+        }
+    }
+
+    /// Stride in hip heights and how long a foot stands, at a walk.
+    #[test]
+    fn cats_walk_as_filmed() {
+        for (name, u, stride, stands) in [
+            ("lion", 0.316f32, 1.65, 0.66),
+            ("tiger", 0.300, 1.65, 0.665),
+            ("cougar", 0.332, 1.64, 0.665),
+            ("lynx", 0.400, 1.67, 0.675),
+            ("cheetah", 0.400, 1.80, 0.645),
+        ] {
+            let (s, d) = (CAT.stride(u), CAT.stands(u));
+            assert!((s / stride - 1.0).abs() < 0.10, "{name} {s}, filmed {stride}");
+            assert!((d - stands).abs() < 0.06, "{name} {d}, filmed {stands}");
+        }
+    }
+
+    /// Their curves: a stride of 2.0 u^0.35, a foot stands 0.53 - 0.32 log u.
+    #[test]
+    fn an_elephant_goes_as_measured() {
+        for u in [0.2f32, 0.3, 0.5, 0.8, 1.1, 1.5] {
+            let (s, d) = (ELEPHANT.stride(u), ELEPHANT.stands(u));
+            assert!((s / (2.0 * u.powf(0.35)) - 1.0).abs() < 0.07, "at {u}: {s}");
+            assert!((d - (0.53 - 0.32 * u.log10())).abs() < 0.02, "at {u}: {d}");
         }
     }
 }
