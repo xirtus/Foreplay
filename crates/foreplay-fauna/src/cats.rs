@@ -483,7 +483,7 @@ impl Plan {
         // The fur of the tip was measured with the ear.
         let tall = match c.who {
             Cat::Puma => 0.92,
-            Cat::Bobcat => 0.78,
+            Cat::Bobcat => 0.66,
             _ => 0.86,
         };
         let tail = b.tail();

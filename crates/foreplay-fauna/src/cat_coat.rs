@@ -218,7 +218,7 @@ impl Skin {
             blend(&mut c, pale, smooth(15.0, 7.0, over + p.w * 2.0) * 0.8);
             blend(&mut c, vec3(0.20, 0.105, 0.050), smooth(6.5, 3.0, over + p.w) * 0.6);
             let (d, _) = along(m, vec3(0.70 * eye, deep + 22.0 * k, level - 17.0 * k), vec3(1.28 * eye, deep - 18.0 * k, level - 13.0 * k));
-            blend(&mut c, WHITE, smooth(10.0, 4.0, d / k + p.w * 2.0) * 0.70);
+            blend(&mut c, pale.lerp(WHITE, 0.5), smooth(17.0, 1.0, d / k + p.w * 4.0) * 0.55);
             self.muzzle(&mut c, p, m, f, pale, 0.85);
             blend(&mut c, WHITE, smooth(f.corner[2], f.corner[2] - 14.0 * k, m.z) * 0.75);
         } else {
@@ -367,11 +367,11 @@ impl Skin {
             blend(&mut c, white, smooth(14.0, 6.0, over + p.w * 2.0) * 0.6);
             blend(&mut c, white, smooth(f.corner[2] + 8.0 * k, f.corner[2] - 10.0 * k, m.z) * 0.9);
             // The bridge is plain and grey.
-            let bridge = smooth(23.0 * k, 15.0 * k, m.x) * smooth(deep - 14.0 * k, deep + 8.0 * k, m.y);
+            let bridge = smooth(23.0 * k, 15.0 * k, m.x) * smooth(deep + 4.0 * k, deep + 30.0 * k, m.y + p.w * 4.0 * k);
             blend(&mut c, vec3(0.255, 0.185, 0.115), bridge * 0.8);
             let eyes = m.distance(Vec3::from_array(f.iris)) / k;
             let pads = smooth(30.0, 38.0, m.distance(vec3(0.6 * f.pad[0], f.pad[1], f.pad[2])) / k);
-            let size = 7.6 * k + 3.4 * k * smooth(-60.0 * k, -150.0 * k, m.y);
+            let size = 6.4 * k + 4.4 * k * smooth(-60.0 * k, -150.0 * k, m.y);
             let marks = smooth(0.50, 0.40, spots(m, size, self.seed + 3) + 0.05 * p.w);
             blend(&mut c, BLACK, marks * (1.0 - bridge) * pads * smooth(17.0, 22.0, eyes));
             self.muzzle(&mut c, p, m, f, white, 1.0);
@@ -424,8 +424,9 @@ impl Skin {
             let [eye, deep, level] = f.iris;
             let up = (0.80 * (m.z - level) - 0.60 * (m.y - deep)) / k;
             // Lines from the eyes back over the forehead.
-            let line = (m.x / k + 1.5 * noise(m / (18.0 * k), self.seed + 4)) / 10.0;
-            let lines = smooth(0.32, 0.18, (line - line.round()).abs()) * smooth(1.35 * eye, 1.0 * eye, m.x);
+            let line = (m.x / k + 5.0 * noise(m / (15.0 * k), self.seed + 4) + 2.0 * noise(m / (6.0 * k), self.seed + 5)) / 10.0;
+            let torn = smooth(-0.45, 0.15, noise(m / (9.0 * k), self.seed + 8));
+            let lines = torn * smooth(0.30, 0.10, (line - line.round()).abs()) * smooth(1.35 * eye, 1.0 * eye, m.x);
             blend(&mut c, BLACK * 2.0, lines * smooth(20.0, 27.0, up) * 0.85);
             // White rings over and under the eyes.
             for (up, share) in [(20.0, 0.85), (-19.0, 0.9)] {
@@ -517,6 +518,6 @@ fn cat_nose(who: Cat, p: &Place, m: Vec3, f: &Face) -> Option<Spot> {
         let hole = vec3(0.56 * f.wing[0], m.y, 0.45 * f.wing[2] + 0.55 * low);
         let comma = along(m, hole, hole + vec3(0.50, 0.0, 0.32) * f.wing[0]).0 / f.wing[0];
         let rim = rim.max(smooth(0.30, 0.12, comma)).max(0.6 * smooth(0.30, 0.0, up));
-        Spot { colour: (pink * (1.0 + 2.0 * p.mottle)).lerp(BLACK * 1.3, 0.12 + 0.75 * rim), hair: 0.0, rough: 0.36 }
+        Spot { colour: (pink * (1.0 + 0.7 * p.mottle)).lerp(BLACK * 1.3, 0.12 + 0.75 * rim), hair: 0.0, rough: 0.50 }
     })
 }
