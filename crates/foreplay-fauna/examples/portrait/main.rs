@@ -40,6 +40,7 @@ mod macaw;
 mod manatee;
 mod manatee_inside;
 mod macaw_inside;
+mod living;
 mod octopus;
 mod squid;
 mod ostrich;

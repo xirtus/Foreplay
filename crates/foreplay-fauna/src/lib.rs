@@ -46,6 +46,7 @@ pub mod cormorant;
 mod creature;
 pub mod crow;
 pub mod decapod;
+pub mod dye;
 mod deer;
 pub mod dog;
 mod breed_coat;
