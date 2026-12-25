@@ -601,7 +601,7 @@ impl Plan {
             // A broad leaf with a blunt end.
             "white-tailed doe" | "white-tailed buck" => (0.55, Some((0.46, 0.17))),
             // Nearly a disc.
-            "house mouse" => (0.80, Some((0.40, 0.22))),
+            "house mouse" => (0.55, Some((0.40, 0.22))),
             // A broad leaf, open to the front.
             "wildebeest" => (0.10, Some((0.55, 0.15))),
             "zebra" => (0.55, Some((0.36, 0.13))),
@@ -650,6 +650,7 @@ impl Plan {
         let k_size = k;
         // Measured on photographs: a round, shallow bowl that faces the front.
         let bowl = self.masked().is_some();
+        let shell = matches!(self.name, "house mouse" | "brown bear");
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
                 let k = (u * 60.0).clamp(0.0, 59.999);
@@ -695,6 +696,31 @@ impl Plan {
                 // The outer edge turns in where it meets the head.
                 let turned = 0.5 * half * smooth(0.55, 1.0, v * side) * smooth(0.55, 0.15, t);
                 return b.head + up * tall * t + across * (v * half - side * turned) + open * (turned - deep - thick);
+            }
+            if shell {
+                // A round shell on a narrow foot. Its rim is rolled in at the
+                // foot, and folds of gristle stand round the hole inside.
+                let t = u - sunk * (1.0 - u);
+                let high = 0.54;
+                let round = if t > high {
+                    (1.0 - ((t - high) / (1.0 - high)).powi(2)).max(0.0).sqrt()
+                } else {
+                    (1.0 - (0.80 * (1.0 - t / high)).powi(2)).max(0.0).sqrt()
+                };
+                let half = self.ear[0] * tall * round + 0.0008 * k;
+                let low = smooth(0.55, 0.0, t);
+                let deep = self.ear[1] * self.ear[0] * tall * (1.0 - v * v) * (0.55 + 0.85 * low) * round;
+                let rolled = smooth(0.70, 1.0, v.abs()) * (0.10 + 0.42 * low) * half;
+                let fold = if thick == 0.0 {
+                    let about = (v * 0.9).hypot((t - 0.30) * 2.1);
+                    let ring = (-((about - 0.52) / 0.10).powi(2)).exp() * smooth(0.95, 0.75, about);
+                    let spine = (-((v * side - 0.12) / 0.13).powi(2)).exp() * smooth(0.02, 0.12, t) * smooth(0.42, 0.26, t);
+                    let ripple = (t * 46.0 + 2.5 * v * v).sin() * smooth(0.50, 0.66, t) * smooth(0.95, 0.80, t) * smooth(0.8, 0.4, v.abs());
+                    self.ear[0] * tall * (0.15 * ring + 0.22 * spine + 0.018 * ripple)
+                } else {
+                    0.0
+                };
+                return b.head + up * tall * t + across * (v * half - v.signum() * rolled * 0.75) + open * (rolled + fold - deep - thick);
             }
             let below = (rooted - u * (1.0 + rooted)).max(0.0);
             let u = (u * (1.0 + rooted) - rooted).max(0.0);
