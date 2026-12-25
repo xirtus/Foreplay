@@ -92,6 +92,15 @@ fn things_make_room_and_a_house_stands_level() {
     assert!(map.matter(0.0, 12.0) == Matter::Soil, "the map itself is not touched");
 }
 
+#[test]
+fn all_can_face_one_way() {
+    let mut plan = Plan::default();
+    plan.add("flowers", painted([0.0, 0.0], 3.0), vec![Pick::new("plant.daffodil")]);
+    plan.patches[0].rules.facing = Some(90.0);
+    let w = grow(&mut Grower::new(shelf()), &plan, &hills());
+    assert!(w.planted[0].stands.iter().all(|s| (s.place.turn * bevy_math::Vec3::Z).x > 0.9));
+}
+
 /// The ends of every dial, each choice and each switch, quickly grown.
 fn try_all(family: Family, both: bool) {
     let shelf = shelf();

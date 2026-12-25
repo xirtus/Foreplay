@@ -165,10 +165,9 @@ pub fn run(o: &Options, dir: &Path) {
     h.stroke(&[v(0.12, 0.62), v(0.30, 0.58), v(0.50, 0.55), v(0.70, 0.52), v(0.92, 0.48)]);
     h.pick("family", "house.family");
     let at = h.on_map(0.52, 0.47);
-    let count = h.tool.world().count();
     h.click(at);
     h.settle();
-    assert_eq!(h.tool.world().count(), count + 1, "a click with a house picked puts one house there");
+    assert_eq!(h.tool.world().planted.last().map(|p| p.stands.len()), Some(1), "a click with a house picked puts one house there");
     h.keep(dir, "4-place");
 
     // a swap keeps every place

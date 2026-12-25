@@ -25,7 +25,7 @@ fn clump(sp: GrassSpecies, seed: u64) -> Grown {
         let mut out = Lod::default();
         for i in 0..(tufts as f32 * share).ceil() as u32 {
             let own = seed.wrapping_add(u64::from(i) * 7919);
-            let (a, r) = (chance(i, own) * 6.283, 0.27 * wide * chance(i + 50, own).sqrt() * f32::from(u8::from(i > 0)));
+            let (a, r) = (chance(i, own) * std::f32::consts::TAU, 0.27 * wide * chance(i + 50, own).sqrt() * f32::from(u8::from(i > 0)));
             let at = Vec3::new(a.cos() * r, 0.0, a.sin() * r);
             let k = tall * (0.75 + 0.5 * chance(i + 90, own));
             let straw = (dry + 0.35 * (chance(i + 130, own) - 0.5) * (dry * 4.0).min(1.0)).clamp(0.0, 1.0);

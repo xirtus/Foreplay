@@ -82,7 +82,7 @@ fn alone(grower: &mut Grower, kind: &dyn Kind) -> (World, Vec3, Vec3) {
             for seat in &q.seats {
                 let [x, y, z] = seat.m.map(Vec4::from);
                 let m = at * Mat4::from_cols(x, y, z, Vec4::W).transpose();
-                for v in q.lods.iter().rev().find(|l| !l.indices.is_empty()).into_iter().flat_map(|l| &l.vertices) {
+                for v in q.lods.iter().find(|l| !l.indices.is_empty()).into_iter().flat_map(|l| &l.vertices) {
                     let x = m.transform_point3(v.pos.into());
                     (lo, hi) = (lo.min(x), hi.max(x));
                 }

@@ -705,7 +705,7 @@ impl Painter {
                     tones.push(q(s.colour[0]) | q(s.colour[1]) << 8 | q(s.colour[2]) << 16);
                     let up = foreplay_bouquet::Ground::normal(&**map, p.x, p.y);
                     let turn = bevy_math::Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(up, 0.6).normalize())
-                        * bevy_math::Quat::from_rotation_y(c(4) * 6.283);
+                        * bevy_math::Quat::from_rotation_y(c(4) * std::f32::consts::TAU);
                     planted.stands.push(crate::world::Stand {
                         model: (c(5) * self.turf_kinds.len() as f32) as u32,
                         place: foreplay_bouquet::Place {
