@@ -412,7 +412,14 @@ fn mouth(tris: &mut Vec<Tri>) {
     }
     honey_bee::mouth(|line, size, [around, rows], _| {
         let line: Vec<Vec3> = line.iter().map(|&q| skull(q)).collect();
+        let from = tris.len();
         tube(tris, LIMB, &line, size, around, rows);
+        if rows == 60 {
+            // The tongue is red horn that light shines through.
+            tris[from..]
+                .iter_mut()
+                .for_each(|t| t.c.iter_mut().for_each(|c| c.colour = honey_bee::TONGUE));
+        }
     });
     for q in SPARKS {
         sheet(tris, DROP, 20, 14, |u, v| {
