@@ -625,7 +625,7 @@ impl Plan {
             "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "coyote" => (0.10, Some((0.62, 0.30))),
             // Round as a plate, turned to the front.
-            "spotted hyena" => (0.45, Some((0.30, 0.16))),
+            "spotted hyena" => (0.75, None),
             "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
@@ -688,7 +688,7 @@ impl Plan {
         });
         let k_size = k;
         // Measured on photographs: a round, shallow bowl that faces the front.
-        let bowl = self.masked().is_some();
+        let bowl = self.masked().is_some() || self.name == "spotted hyena";
         let shell = matches!(self.name, "house mouse" | "brown bear");
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
@@ -725,7 +725,7 @@ impl Plan {
             if bowl {
                 let t = 1.0 - (1.0 - u).powf(1.7);
                 // They stand broad on the head.
-                let foot = 0.92;
+                let foot = if self.name == "spotted hyena" { 0.62 } else { 0.92 };
                 let round = if self.name == "bobcat" {
                     // Drawn out to a point under the tuft.
                     1.0 - ((t - 0.25) / 0.75).max(0.0).powf(1.7)
@@ -739,7 +739,12 @@ impl Plan {
                 let deep = self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
                 // The outer edge turns in where it meets the head.
                 let turned = 0.62 * half * smooth(0.35, 1.0, v * side) * smooth(0.34, 0.0, t).powf(1.4);
-                return b.head + up * tall * t + across * (v * half - side * turned) + open * (turned - deep - thick);
+                // A hyena's goes down into the fur of the cheek without an end.
+                let down = if self.name == "spotted hyena" { smooth(0.30, 0.0, t) } else { 0.0 };
+                return b.head
+                    + up * tall * (t - 0.10 * down)
+                    + across * (v * half * (1.0 - 0.45 * down) - side * turned)
+                    + open * (turned - deep - thick - 0.10 * tall * down);
             }
             if shell {
                 // A round shell on a narrow foot. Its rim is rolled in at the

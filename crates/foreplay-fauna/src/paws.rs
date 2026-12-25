@@ -252,12 +252,18 @@ impl Plan {
             // Round in front, with a slit that runs out to the side.
             let slit = if s.name == "male grey wolf" {
                 vec3(hole.x.signum() * 0.85, -0.50, -0.7) * r
+            } else if s.sight == AnimalEye::Hyena {
+                vec3(hole.x.signum() * 1.15, -0.45, -0.35) * r
             } else {
                 vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
             };
             carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
             // A bear's runs out as wide as it begins.
-            let open = if s.sight == AnimalEye::Bear { 0.85 } else { 0.55 };
+            let open = match s.sight {
+                AnimalEye::Bear => 0.85,
+                AnimalEye::Hyena => 0.62,
+                _ => 0.55,
+            };
             carve(hole, hole + slit, open * r, 0.4 * r);
         }
         // The cleft from the nose down to the lip.
