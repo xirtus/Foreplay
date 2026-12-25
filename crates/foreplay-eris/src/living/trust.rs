@@ -5,7 +5,7 @@
 //! Trust is not liking. It grows slowly out of kept promises and falls fast
 //! with a broken one, so somebody can love a person they do not trust.
 
-use crate::inner::Mark;
+use crate::inner::{Feels, Mark, Source};
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::{Event, EventId, What};
@@ -605,6 +605,67 @@ impl World {
             i64::from(feel > 0.0),
         );
         self.who_mut(id).memories.keep(e, feel, now);
+    }
+
+    /// What shows on their face now. What just happened shows strongest and is
+    /// gone after an hour or so (minutes for the player, days being short), over
+    /// how life has been lately. An animal's is calm.
+    ///
+    /// For whoever draws them. Nothing here may decide by it.
+    pub fn feels(&self, id: Id) -> Feels {
+        let b = &self.beings[id as usize];
+        if !b.alive || !self.is_person(id) || b.act == Act::Sleep {
+            return Feels::CALM;
+        }
+        let (now, p) = (self.now as f64, self.who(id));
+        // A fright is over long before the fear is.
+        let fresh = |f: Feels, when: f64| {
+            let ago = (now - when).max(0.0) as f32 / 60.0;
+            let slow = (-ago / 25.0).exp();
+            let quick = (-ago / 2.5).exp();
+            Feels {
+                surprised: f.surprised * quick,
+                ..Feels::from_all(f.all().map(|x| x * slow))
+            }
+        };
+        let recent = |when: f64| now - when < 2.5 * HOUR as f64;
+        let mut all = Feels::CALM;
+        for m in p.memories.list.iter().filter(|m| recent(m.when)) {
+            let e = self.book.events[m.event as usize];
+            let [mine, theirs, seen] = e.what.stirs();
+            let what = match () {
+                // What came back feels as it did.
+                () if e.what == What::Relived && e.n > 0 => Feels {
+                    happy: 1.0,
+                    ..Feels::CALM
+                },
+                () if e.who == id => mine,
+                () if e.other == Some(id) => theirs,
+                () => seen,
+            };
+            all = all.and(fresh(what, m.when), (1.2 * m.feel.abs()).min(1.0));
+        }
+        // What they saw others do.
+        for w in &p.hearsay.list {
+            let e = self.book.events[w.event as usize];
+            if w.source == Source::Saw && recent(w.when) && e.who != id && e.other != Some(id) {
+                all = all.and(fresh(e.what.stirs()[2], w.when), 0.8 * w.worth.abs());
+            }
+        }
+        let mood = p.memories.mood(now);
+        let worn = (p.strain.0 - 0.35).max(0.0);
+        let sad = matches!(b.act, Act::Mourn(_));
+        let glad = matches!(b.act, Act::Date(_) | Act::Party(_));
+        let beneath = Feels {
+            happy: 0.25 * mood.max(0.0) + if glad { 0.35 } else { 0.0 },
+            sad: 0.25 * (-mood).max(0.0)
+                + 0.4 * worn * (1.0 - p.nature.hot)
+                + if sad { 0.6 } else { 0.0 }
+                + 0.3 * (0.4 - b.health).max(0.0),
+            angry: 0.4 * worn * p.nature.hot,
+            ..Feels::CALM
+        };
+        all.and(beneath, 1.0)
     }
 
     pub(crate) fn inner_hour(&mut self) {

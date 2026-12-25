@@ -4,6 +4,7 @@
 //! pointers back from an arrest gives the robbery, the empty pocket, the
 //! refused job and the crash that started it all.
 
+use crate::inner::Feels;
 use crate::living::land::PlaceId;
 use crate::living::life::{DAY, HOUR, Id, Time};
 
@@ -536,6 +537,99 @@ impl What {
             TookStudio => (0.4, 0.0),
             Graduated => (0.8, 0.0),
             _ => (0.0, 0.0),
+        }
+    }
+
+    /// What it stirs in the one it is about, in the other one in it, and in
+    /// whoever sees it or loses somebody by it. Only faces show it.
+    pub fn stirs(self) -> [Feels; 3] {
+        use What::*;
+        const NONE: Feels = Feels::CALM;
+        const GLAD: Feels = Feels { happy: 1.0, ..NONE };
+        const SAD: Feels = Feels { sad: 1.0, ..NONE };
+        const ANGRY: Feels = Feels { angry: 1.0, ..NONE };
+        const AFRAID: Feels = Feels {
+            afraid: 1.0,
+            ..NONE
+        };
+        const SICKENED: Feels = Feels {
+            disgusted: 1.0,
+            ..NONE
+        };
+        const STARTLED: Feels = Feels {
+            surprised: 1.0,
+            ..NONE
+        };
+        const SHOCK: Feels = Feels {
+            surprised: 1.0,
+            ..AFRAID
+        };
+        const HURT: Feels = Feels { sad: 0.6, ..ANGRY };
+        const THREAT: Feels = Feels {
+            angry: 0.3,
+            ..AFRAID
+        };
+        const ROBBED: Feels = Feels {
+            afraid: 0.5,
+            ..ANGRY
+        };
+        const LOST: Feels = Feels { afraid: 0.5, ..SAD };
+        const DELIGHT: Feels = Feels {
+            surprised: 0.8,
+            ..GLAD
+        };
+        match self {
+            // What went well.
+            Hired | FoundHome | Reopened | BoughtCar | Released | Recovered | Fish | MetAtWater
+            | FellInLove | FoundFaith | Founded | Joined | KeptFind | TookPet | Gathered
+            | ShotGame | RaiseWon | Feast | SworeOff | CameOff | WonBig | Partied | Adopted
+            | BoughtHouse | BoughtToLet | Finished | TookStudio | Graduated | Confided => {
+                [GLAD, NONE, NONE]
+            }
+            Friends | MadePeace | MadeUp | Dating | FirstKiss | MovedIn | KeptWord | CameAlong
+            | Married | ChildBorn | Expecting | PaidBack | Gave | Lent | RentCovered | TookIn
+            | Helped | Alms | WalkedHome | Apologised | Comforted | Flirted => [GLAD, GLAD, NONE],
+            GaveBack => [GLAD, DELIGHT, NONE],
+            // One wins, the other does not.
+            Elected => [DELIGHT, SAD, NONE],
+            StrikeLost => [SAD, GLAD, NONE],
+            FoughtOffMugger => [ROBBED, THREAT, AFRAID],
+            // What makes them cross.
+            RefusedRecord | RefusedDislike => [HURT, NONE, NONE],
+            Fired => [HURT, NONE, NONE],
+            RentRaised | Snapped => [ANGRY, NONE, NONE],
+            WouldNotLend => [NONE, ANGRY, NONE],
+            FellOut | Argued => [ANGRY, ANGRY, NONE],
+            Fought => [ANGRY, ROBBED, AFRAID],
+            StoodUp => [HURT, NONE, NONE],
+            Jealous => [HURT, NONE, NONE],
+            BrokeWord => [NONE, HURT, NONE],
+            Betrayed => [NONE, HURT, SICKENED],
+            Burgled => [NONE, ROBBED, AFRAID],
+            CaughtBurglar => [ROBBED, SHOCK, NONE],
+            Smashed => [NONE, ROBBED, AFRAID],
+            Blackmailed => [NONE, ROBBED, NONE],
+            Exposed => [NONE, LOST, SICKENED],
+            Bribed | LaidBait => [NONE, NONE, SICKENED],
+            // What frightens them.
+            Mugged | Threatened | Extorted => [NONE, THREAT, AFRAID],
+            Mauled => [NONE, SHOCK, SHOCK],
+            Scared => [SHOCK, NONE, NONE],
+            Crashed | ShotByMistake => [SHOCK, SHOCK, SHOCK],
+            CrashedAlone | HitAnimal | LeftLying => [SHOCK, NONE, SHOCK],
+            Arrested => [LOST, NONE, NONE],
+            Relived => [AFRAID, NONE, NONE],
+            Evicted | FellIll | Injured => [LOST, NONE, NONE],
+            // What they mourn or miss.
+            Died => [NONE, NONE, SAD],
+            PetDied => [NONE, SAD, NONE],
+            BrokeUp => [SAD, SAD, NONE],
+            TurnedDown | NotYet => [NONE, SAD, NONE],
+            RefusedFull | RefusedSkill | LaidOff | SoldCar | WentHungry | Buried | LeftOut
+            | NobodyCame | LostBig | LostPurse | Relapsed | Hooked | Maimed | LostFaith
+            | Foreclosed | WentUnder | GaveUp => [SAD, NONE, NONE],
+            Slipped | Cut | Spilled => [STARTLED, NONE, NONE],
+            _ => [NONE; 3],
         }
     }
 

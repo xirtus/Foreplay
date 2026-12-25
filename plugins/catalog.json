@@ -762,6 +762,9 @@
       "brain::Mind",
       "cast::Cast",
       "cast::Character",
+      "cast::Cast::feels",
+      "inner::Feels",
+      "living::World::feels",
       "drives::Drives",
       "drives::Lore",
       "cradle::Cradle",
@@ -1921,6 +1924,7 @@
       "own::database",
       "speech::Talk",
       "feeling::Mood",
+      "feeling::Heart",
       "foreplay_people::Mover"
     ],
     "used_by": [],
