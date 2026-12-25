@@ -105,6 +105,9 @@ pub mod mat {
     /// The ice of the rink (`rink.rs`), white and cut by skates. uv = metres across and along it;
     /// aux = from its middle to the goal lines; colour alpha = metres to the boards, 4 at most, / 4.
     pub const ICE: u32 = 39;
+    /// The asphalt of the street hockey court (`rink.rs`) with its lines. uv = metres across and
+    /// along it; colour as for `ASPHALT`; aux = from its middle to the goal lines.
+    pub const COURT: u32 = 40;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

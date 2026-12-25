@@ -502,8 +502,8 @@ fn build_statics(lay: &Layout) -> Statics {
             solids.push(solid(Shape::Capsule { a, b, r: 0.05 }, f.at.y - 0.6, f.at.y + g.high, false));
         }
     }
-    // --- the rink: ice to stand on, boards with a gate, a ramp up to it, and its goals
-    if let Some(f) = &lay.rink {
+    // --- the rinks: ice or asphalt to stand on, boards with a gate, a ramp up to it, and goals
+    for f in lay.rinks() {
         let at = |p: Vec2| v2(f.at + f.turn * Vec3::new(p.x, 0.0, p.y));
         let (half, r) = (f.half, f.corner);
         let ice = |z0: f32, z1: f32, hw: f32| Deck { a: at(Vec2::new(0.0, z0)), b: at(Vec2::new(0.0, z1)), hw, y0: f.at.y, y1: f.at.y, surface: Surface::Asphalt };
@@ -1311,7 +1311,7 @@ impl WorldQuery for IslandWorld<'_> {
     fn surface(&self, x: f32, z: f32) -> Surface {
         let q = Vec2::new(x, z);
         // Nobody leaves prints on ice.
-        if self.lay.rink.as_ref().is_some_and(|f| f.past(q) < 0.0) {
+        if self.lay.rinks().any(|f| f.past(q) < 0.0) {
             return Surface::Asphalt;
         }
         for &i in self.st.deck_cells.at(q) {

@@ -1,12 +1,11 @@
-//! The ice rink in the meadow, as a model: ice on a low pad, boards all round
-//! with a gate and a ramp, and clear panes behind the goals. Where it stands
-//! is [`crate::grounds`]'.
+//! The rinks in the meadow, as models: ice, or asphalt for wheels, on a low
+//! pad, boards all round with a gate and a ramp, and behind the goals clear
+//! panes or a chain-link fence. Where they stand is [`crate::grounds`]'.
 
-use crate::grounds::{CORNER, OVER, RINK};
-use crate::layout::Layout;
+use crate::grounds::{Field, Floor, CORNER, OVER, RINK};
 use crate::mesh::{mat, Mesh, Vertex};
 use crate::play::things::{noise, Build, Stuff};
-use bevy_math::{Mat4, Vec2, Vec3};
+use bevy_math::{Vec2, Vec3};
 use std::f32::consts::FRAC_PI_2;
 
 /// How high the boards are, how wide the gate and how long the ramp (m).
@@ -124,7 +123,7 @@ fn bar(m: &mut Mesh, a: Vec3, b: Vec3, up: Vec3, (wide, thick): (f32, f32), c: V
     }
 }
 
-fn ice(m: &mut Mesh, line: f32) {
+fn floor(m: &mut Mesh, line: f32, of: Floor) {
     // Rings from the middle outwards: the way round, drawn in.
     let (rings, n) = (14u32, 144u32);
     let first = m.vertices.len() as u32;
@@ -135,7 +134,12 @@ fn ice(m: &mut Mesh, line: f32) {
             let p = edge * k;
             let q = p.abs() - RINK + CORNER;
             let inside = CORNER - q.max(Vec2::ZERO).length() - q.max_element().min(0.0);
-            let v = Vertex { pos: [p.x, 0.0, p.y], normal: [0.0, 1.0, 0.0], uv: [p.x, p.y], color: [1.0, 1.0, 1.0, (inside / 4.0).clamp(0.0, 1.0)], mat: mat::ICE, aux: line, wind: 0.0, ao: 1.0 };
+            let (color, mat) = match of {
+                // No edge and no lanes near; a little tired.
+                Floor::Asphalt => ([40.0, 0.0, 0.0, 0.35], mat::COURT),
+                _ => ([1.0, 1.0, 1.0, (inside / 4.0).clamp(0.0, 1.0)], mat::ICE),
+            };
+            let v = Vertex { pos: [p.x, 0.0, p.y], normal: [0.0, 1.0, 0.0], uv: [p.x, p.y], color, mat, aux: line, wind: 0.0, ao: 1.0 };
             m.vertices.push(v);
             if r > 0 {
                 let (a, b) = (first + (r - 1) * n + i, first + (r - 1) * n + (i + 1) % n);
@@ -145,14 +149,51 @@ fn ice(m: &mut Mesh, line: f32) {
     }
 }
 
-/// What is solid, and what is glass; empty where there is no rink.
+/// Chain link over the boards from `t0` to `t1`: wires that slant both ways
+/// from a pipe below to one above.
+fn fence(m: &mut Mesh, (t0, t1): (f32, f32)) {
+    let zinc = Stuff::Metal { rough: 0.45 };
+    let at = |t: f32, up: f32, out: f32| {
+        let (p, _) = round(t, 0.5 * THICK + out);
+        Vec3::new(p.x, HIGH + 0.06 + up * (PANE - 0.06), p.y)
+    };
+    let long = (t1 - t0) * whole();
+    let bend = (long / 0.35).ceil() as usize;
+    for up in [0.0, 1.0] {
+        for i in 0..bend {
+            let t = |i: usize| t0 + (t1 - t0) * i as f32 / bend as f32;
+            bar(m, at(t(i), up, 0.0), at(t(i + 1), up, 0.0), Vec3::Y, (0.030, 0.030), Vec3::splat(0.32), zinc);
+        }
+    }
+    // One wire to every seven centimetres, over and under the others.
+    let (gap, parts) = (0.07, 4);
+    let lean = PANE / whole();
+    for k in 0..((long + PANE) / gap) as usize {
+        let foot = t0 + k as f32 * gap / whole();
+        for way in [-1.0f32, 1.0] {
+            let place = |j: usize| {
+                let up = j as f32 / parts as f32;
+                (if way < 0.0 { foot - lean * up } else { foot - lean * (1.0 - up) }, up)
+            };
+            for j in 0..parts {
+                let ((a, u), (b, w)) = (place(j), place(j + 1));
+                if a.min(b) >= t0 && a.max(b) <= t1 {
+                    bar(m, at(a, u, 0.0015 * way), at(b, w, 0.0015 * way), Vec3::Y, (0.0035, 0.0035), Vec3::splat(0.36), zinc);
+                }
+            }
+        }
+    }
+}
+
+/// What is solid, and what is glass.
 #[must_use]
-pub fn mesh(lay: &Layout) -> [Mesh; 2] {
+pub fn mesh(f: &Field) -> [Mesh; 2] {
     let (mut solid, mut glass) = (Mesh::default(), Mesh::default());
-    let Some(f) = &lay.rink else { return [solid, glass] };
-    ice(&mut solid, f.half.y - 2.6);
+    let wheels = f.floor == Floor::Asphalt;
+    floor(&mut solid, f.half.y - 2.6, f.floor);
     let g = 0.5 * GATE / whole();
     let (white, kick, rail, back) = (Vec3::new(0.66, 0.67, 0.66), Vec3::new(0.62, 0.42, 0.035), Vec3::new(0.035, 0.10, 0.30), Vec3::new(0.30, 0.20, 0.105));
+    let (kick, rail) = if wheels { (Vec3::new(0.018, 0.17, 0.56), Vec3::new(0.70, 0.17, 0.01)) } else { (kick, rail) };
     let paint = Stuff::Solid { rough: 0.35, coat: 0.6 };
     let foot = -OVER - 0.25;
     let all = (g, 1.0 - g);
@@ -194,12 +235,15 @@ pub fn mesh(lay: &Layout) -> [Mesh; 2] {
             let (p, _) = round(from + wide * i as f32 / n, 0.5 * THICK);
             let at = Vec3::new(p.x, HIGH + 0.04, p.y);
             bar(&mut solid, at, at + Vec3::Y * PANE, Vec3::X, (0.035, 0.035), Vec3::splat(0.32), Stuff::Metal { rough: 0.4 });
-            if i > 0 {
+            if i > 0 && !wheels {
                 let c = Vec3::new(0.80, 0.90, 0.88);
                 let pane = (from + wide * (i as f32 - 1.0) / n + 0.02 / whole(), from + wide * i as f32 / n - 0.02 / whole());
                 let up = HIGH + 0.05;
                 band(&mut glass, pane, &[(0.03, up, c), (0.03, up + PANE - 0.05, c), (0.042, up + PANE - 0.05, c), (0.042, up, c)], Stuff::Clear { index: 1.05 });
             }
+        }
+        if wheels {
+            fence(&mut solid, (from, from + wide));
         }
     }
     let to = f.frame();
@@ -208,12 +252,6 @@ pub fn mesh(lay: &Layout) -> [Mesh; 2] {
         out.append(&m, to);
         out
     })
-}
-
-/// Where a frame puts what is drawn on the ice.
-#[must_use]
-pub fn frame(lay: &Layout) -> Option<Mat4> {
-    lay.rink.as_ref().map(|f| f.frame())
 }
 
 #[cfg(test)]

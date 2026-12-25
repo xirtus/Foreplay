@@ -417,14 +417,14 @@ cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wris
 ```
 
 **In the game** (`foreplay-showcase`, `play/pitch.rs`; only Fernbank Island has the places): friends
-play soccer and ice hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
+play soccer, ice hockey and roller hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
 the ice with its boards) and hacky sack on the harbour. They play by themselves for whoever is near.
 The player presses **E** beside them to join and again to stop: walking runs or skates with the ball,
 **fire** passes to whom one looks at, or shoots when one looks at a goal, **aim** and fire is a slap
 shot, and aim alone catches the footbag on the toes. On the ice the player wears skates. Play is
 reckoned in a flat field of its own (`grounds::Field`) that lies on the ground; `Kickabout::join`,
 `Circle::join` and `Shinny::join` with `led` are all that another game needs. To look:
-`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`).
+`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`, `roller`).
 
 ### Dancing (`beat.rs`, `dance.rs`)
 

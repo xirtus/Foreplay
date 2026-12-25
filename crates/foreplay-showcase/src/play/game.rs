@@ -43,7 +43,7 @@ const ROOM_FOV: f32 = 86.0;
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
 /// Beside one of the things in town that people use ([`super::stands`]).
-pub const THING_SPAWNS: [&str; 7] = ["bar", "fountain", "smoke", "court", "soccer", "hacky", "hockey"];
+pub const THING_SPAWNS: [&str; 8] = ["bar", "fountain", "smoke", "court", "soccer", "hacky", "hockey", "roller"];
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
 /// (before one of its mouths).
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
@@ -877,7 +877,7 @@ impl IslandGame {
             return;
         }
         if let Some(g) = self.alive.games.all.iter().find(|g| g.name.starts_with(name)) {
-            let at = g.field.at + Quat::from_rotation_y(g.field.heading()) * Vec3::X * (g.field.half.x + if name == "hockey" { -0.9 } else { 1.2 });
+            let at = g.field.at + Quat::from_rotation_y(g.field.heading()) * Vec3::X * (g.field.half.x + if g.field.floor == crate::grounds::Floor::Grass { 1.2 } else { -0.9 });
             let to = g.field.at - at;
             let yaw = to.x.atan2(to.z);
             self.avatar.place(at.with_y(IslandWorld::new(&self.scene.layout).ground_below(at + Vec3::Y * 0.8)), yaw);
@@ -1016,10 +1016,10 @@ impl IslandGame {
         if key {
             let joins = self.hero.person.as_mut().is_some_and(|p| games.enter(&mut p.body, self.avatar.pos, self.avatar.yaw));
             self.toast(match name {
-                _ if !joins && name == "hockey" => "One moment, your skates are being laced",
+                _ if !joins && name.contains("hockey") => "One moment, your skates are being laced",
                 _ if !joins => "One moment",
                 "soccer" => "Walk with the ball, fire to pass or shoot, E to stop",
-                "hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "hockey" | "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
                 _ => "Fire to kick it on, aim to catch it on your foot, E to stop",
             });
             return joins;
@@ -2559,7 +2559,7 @@ mod tests {
     /// bag, sends it on, and leaves with E.
     #[test]
     fn the_player_joins_friends() {
-        for spawn in ["soccer", "hacky", "hockey"] {
+        for spawn in ["soccer", "hacky", "hockey", "roller"] {
             let mut g = IslandGame::new(scene(), spawn);
             assert!(g.alive.games.all.iter().any(|g| g.name.starts_with(spawn)), "no place for {spawn}");
             let mut t = 0.0;

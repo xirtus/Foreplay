@@ -234,6 +234,8 @@ pub struct Layout {
     pub pitch: Option<crate::grounds::Field>,
     /// The ice rink, likewise.
     pub rink: Option<crate::grounds::Field>,
+    /// The same on asphalt, for wheels.
+    pub court: Option<crate::grounds::Field>,
     /// The line round the coast (`railway.rs`); only Trail Island has one.
     pub railway: Option<std::sync::Arc<crate::railway::Railway>>,
 }
@@ -531,6 +533,7 @@ impl Layout {
         lay.build_skatepark();
         lay.build_pitch();
         lay.build_rink();
+        lay.build_court();
         lay
     }
 
@@ -603,6 +606,7 @@ impl Layout {
             skatepark: None,
             pitch: None,
             rink: None,
+            court: None,
             railway: None,
         };
         lay.carve_lake_falls_river();
