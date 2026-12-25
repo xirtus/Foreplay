@@ -6,11 +6,48 @@
 
 use crate::flesh::Vertex;
 use crate::plan::Plan;
-use bevy_math::{Vec2, vec2};
+use bevy_math::{Vec2, Vec3, vec2};
 
 /// A line under the skin: its points (height, forward), how far it stands out
 /// in millimetres (less than nothing is a groove), and how wide it is in metres.
 pub(crate) type Ridge = (Vec<[f32; 2]>, f32, f32);
+
+/// A pad of fat or loose skin that hangs from the bones and lags behind them.
+/// At rest it is already in the skin; this says where, for whoever moves it.
+#[derive(Clone, Copy, Debug)]
+pub struct Pad {
+    pub name: &'static str,
+    /// The bone it hangs from, and the next one, which it reaches.
+    pub bones: [usize; 2],
+    /// There is another on the other side of the animal, at minus x.
+    pub both_sides: bool,
+    /// Its middle, in metres of the standing animal.
+    pub centre: Vec3,
+    /// The way it runs.
+    pub along: Vec3,
+    /// Half its length, height and thickness.
+    pub half: Vec3,
+    /// How deep the soft part is, in metres.
+    pub deep: f32,
+}
+
+impl Plan {
+    /// The pads of fat under its skin. Only a sow has hers written down so far.
+    pub fn soft_parts(&self) -> Vec<Pad> {
+        match self.name {
+            "pig" => crate::swine::pads()
+                .into_iter()
+                .map(|p| Pad {
+                    centre: p.centre * self.skin.size,
+                    half: p.half * self.skin.size,
+                    deep: p.deep * self.skin.size,
+                    ..p
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
 
 /// How far each place of the skin is lifted.
 pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {

@@ -655,7 +655,7 @@ impl Plan {
         let across = up.cross(open);
         let k = self.skin.size;
         // A pig's cup is open above the skin, on a stalk.
-        let sunk = if self.name == "pig" { -0.20 } else { 0.06 };
+        let sunk = if self.name == "pig" { -0.05 } else { 0.06 };
         // A horse's is a tube for its first part.
         let shut = 0.40 * (self.ear[1] - 2.35);
         // Broad ears are round at the tip.
@@ -800,7 +800,7 @@ impl Plan {
                 // The outer half hangs a little.
                 let hang = smooth(0.0, 0.40, u) * smooth(1.0, 0.30, u);
                 // The stalk goes down into the head.
-                bend -= up * 0.18 * tall * smooth(0.18, 0.0, u) + open * 0.16 * tall * smooth(0.24, 0.0, u);
+                bend -= up * 0.06 * tall * smooth(0.18, 0.0, u) + open * 0.05 * tall * smooth(0.24, 0.0, u);
                 // Round at its lowest: the very edge hangs no lower than the lobe.
                 let far = (v * side).max(0.0);
                 bend -= up * 0.33 * tall * hang * far * (2.0 - far);
@@ -828,10 +828,18 @@ impl Plan {
                 let Some(wall) = wall.filter(|w| (w.dot(across) - side).abs() < 0.006 * k) else {
                     continue;
                 };
-                let deep = out - wall.dot(open) + 0.005 * k;
+                let deep = out - wall.dot(open) + 0.009 * k;
                 if deep > 0.0 {
-                    v.pos -= open * deep * smooth(0.08, 0.24, u);
+                    let with = smooth(0.0, 0.08, u);
+                    v.pos -= open * deep * with;
                     v.hair = 0.0;
+                    // The floor of the cup is as pink as its walls.
+                    v.colour = v.colour.lerp(self.skin.ear(0.7, 0.30, true).colour, 0.85 * smooth(-0.02, 0.10, u));
+                    // It turns with the ear, or it would come through again.
+                    if with > 0.5 || usize::from(v.bones[0]) == bone::HEAD {
+                        v.bones = [id as u8, bone::HEAD as u8, 0, 0];
+                        v.weights = [with, 1.0 - with, 0.0, 0.0];
+                    }
                 }
             }
         }
@@ -1073,8 +1081,8 @@ fn lobe(u: f32, outer: f32) -> f32 {
         let ([a, p], [b, q]) = (t[i - 1], t[i]);
         p + (q - p) * smooth(a, b, u)
     };
-    let front = at(&[[0.0, 0.52], [0.24, 0.84], [0.50, 1.02], [0.62, 0.98], [0.78, 0.56], [1.0, 0.40]]);
-    let back = at(&[[0.0, 0.52], [0.20, 1.00], [0.42, 1.20], [0.60, 0.90], [0.82, 0.48], [1.0, 0.36]]);
+    let front = at(&[[0.0, 0.80], [0.24, 0.92], [0.50, 1.02], [0.62, 0.98], [0.78, 0.56], [1.0, 0.40]]);
+    let back = at(&[[0.0, 0.82], [0.20, 1.04], [0.42, 1.20], [0.60, 0.90], [0.82, 0.48], [1.0, 0.36]]);
     let tip = ((u - 0.86) / 0.14).clamp(0.0, 1.0);
     (front + (back - front) * outer) * (1.0 - tip * tip).sqrt()
 }

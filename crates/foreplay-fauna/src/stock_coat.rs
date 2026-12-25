@@ -319,7 +319,10 @@ impl Skin {
                 near = near.min(d.length() + over);
             }
         }
-        smooth(1.03, 0.97, near + 3.0 * edge)
+        // Its border is ragged: tongues of hair reach over from both sides.
+        let rag = 0.036 * noise(q * vec3(34.0, 34.0, 60.0), self.seed + 91)
+            + 0.035 * noise(q * vec3(90.0, 90.0, 150.0), self.seed + 92);
+        smooth(1.015, 0.985, near + 3.0 * edge + rag)
     }
 
     /// Whether a breed is white here, 0 to 1.
@@ -515,7 +518,7 @@ impl Skin {
             let bare = smooth(high + 0.02, high - 0.02, q.y + edge_of(p));
             let floor = 0.65 - 0.131 * (1.28 - 0.52 * breed.beef());
             let teat = smooth(floor + 0.005, floor - 0.015, q.y);
-            let skin = vec3(0.82, 0.63, 0.55).lerp(vec3(0.58, 0.30, 0.235), teat);
+            let skin = vec3(0.80, 0.675, 0.60).lerp(vec3(0.60, 0.36, 0.30), teat);
             blend(&mut c, skin * (1.0 + p.mottle), bare);
             hair *= 1.0 - 0.75 * bare - 0.25 * teat;
         }
@@ -1536,7 +1539,7 @@ impl Skin {
             blend(
                 &mut c,
                 vec3(0.440, 0.220, 0.145),
-                0.85 * rubbed * (1.0 - dark),
+                0.55 * rubbed * (1.0 - dark),
             );
             hair *= 1.0 - 0.45 * rubbed;
         }
@@ -1586,7 +1589,7 @@ impl Skin {
         if matches!(p.on, bone::HEAD | bone::NAPE) {
             let fold = ((m.z + 292.0 + 0.25 * (m.y - 60.0)) / 20.0).powi(2);
             let long = smooth(-40.0, 10.0, m.y) * smooth(160.0, 110.0, m.y);
-            let fold = 0.85 * (-fold).exp() * long * (1.0 - dark);
+            let fold = 0.30 * (-fold).exp() * long * (1.0 - dark);
             blend(&mut c, vec3(0.62, 0.310, 0.275), fold);
             hair *= 1.0 - 0.5 * fold;
         }
