@@ -295,7 +295,7 @@ helps when they are near enough, one to a spot, nobody under 21 to the bar or th
 walk on afterwards. The player uses the same things: **E** walks up and begins, moving or E again
 stops. A new thing is a knack, a model in `play/things.rs` and one `put(..)` line in
 `Stands::in_town`. The picture tools photograph the same models. To look: `suprasurfer_island --play
---spawn bar` (or `fountain`, `smoke`).
+--spawn bar` (or `fountain`, `smoke`, `court`).
 
 ### Basketball (`ball.rs`, `hoops.rs`, `foreplay_people::playing`)
 
@@ -310,6 +310,12 @@ trunk, thighs, head and forearms.
 On real people use `foreplay_people::playing::Player`: their own palms are on the ball and each
 finger bends until it lies on it. `Practice` is somebody alone on a court, for tests and for
 passers-by: spot after spot, a few dribbles, a shot, the rebound.
+
+**In the game** (`foreplay-showcase`, `play/court.rs`): a basket and one ball stand in town where half
+a court fits. Passers-by who feel like playing are sent there by Eris, one at a time, and shoot hoops
+for about a minute (`Baller` with `Practice`). The player presses **E** beside the ball: walking
+dribbles, standing holds it, **fire** turns to the ring and shoots, E lets the ball go. To look:
+`suprasurfer_island --play --spawn court`.
 
 ```
 cargo test --release -p foreplay-people --lib playing -- --nocapture
