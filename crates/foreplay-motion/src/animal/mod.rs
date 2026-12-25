@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Instinct for animals. One way in for all of them ([`Animal`]), and one
-//! module for each way of getting about: [`water`] and [`land`].
+//! module for each way of getting about: [`water`], [`land`] and [`air`].
 //!
 //! What they share is only that way in. The numbers of a kind are constants
 //! of its own, its state lives in the animal itself, and nothing here is
@@ -18,6 +18,7 @@
 //! from 0 to 1 (happy, sad, angry, afraid, disgusted, surprised, in pain),
 //! answered with the strengths of the face's muscles.
 
+pub mod air;
 pub mod land;
 pub mod water;
 

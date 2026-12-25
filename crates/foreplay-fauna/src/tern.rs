@@ -13,6 +13,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const WHITE: Vec3 = Vec3::new(0.80, 0.80, 0.795);
 const PEARL: Vec3 = Vec3::new(0.435, 0.460, 0.490);
@@ -384,11 +385,10 @@ pub static ELEGANT: Kind = Kind {
     paint,
     manner: Manner {
         speed: 11.0,
-        rate: 3.4,
+        way: &air::TERN,
+        span: 1.01,
         busy: true,
         waves: 0.0,
-        sweep: 0.58,
-        fold: 0.5,
         bow: 0.0,
         gaze: 0.8,
     },

@@ -13,6 +13,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const WHITE: Vec3 = Vec3::new(0.80, 0.80, 0.79);
 const SLATE: Vec3 = Vec3::new(0.088, 0.092, 0.104);
@@ -425,11 +426,10 @@ pub static WESTERN: Kind = Kind {
     paint,
     manner: Manner {
         speed: 10.5,
-        rate: 2.8,
+        way: &air::WESTERN_GULL,
+        span: 1.34,
         busy: false,
         waves: 0.0,
-        sweep: 0.52,
-        fold: 0.50,
         bow: 0.0,
         gaze: 0.9,
     },
