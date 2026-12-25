@@ -18,6 +18,9 @@ const BONE: Vec3 = vec3(0.60, 0.50, 0.36);
 const MEAT: Vec3 = vec3(0.25, 0.030, 0.022);
 const CORD: Vec3 = vec3(0.62, 0.55, 0.44);
 
+/// What the muscle of the nape stands for.
+const NAPE: [&str; 5] = ["descending part of", "splenius capitis", "semispinalis capitis", "longissimus capitis", "splenius cervicis"];
+
 fn colour(t: Tissue) -> (Vec3, f32) {
     match t {
         Tissue::Muscle => (MEAT, 0.36),
@@ -65,7 +68,7 @@ pub fn draw(out: &str, body: &Body, kind: &Kind, who: AnimalEye, what: &str, (w,
             _ => organs,
         };
         // The sheet in the skin of the neck comes away with the skin.
-        if !shown || n.contains("platysma") || scan.in_head(&fit, i) || (bony && toes) {
+        if !shown || (muscles && NAPE.iter().any(|k| n.contains(k))) || n.contains("platysma") || scan.in_head(&fit, i) || (bony && toes) {
             continue;
         }
         let at = &fit.positions[i];
@@ -92,32 +95,38 @@ pub fn draw(out: &str, body: &Body, kind: &Kind, who: AnimalEye, what: &str, (w,
     let head = body.build.head;
     let k = head.scale;
     let bone = body.bone(0, On::Head);
-    let mut own = |low: Vec3, high: Vec3, cell: f32, tint: Vec3, rough: f32, far: &(dyn Fn(Vec3) -> f32 + Sync), put: &dyn Fn(Vec3) -> Vec3| {
+    let mut own = |low: Vec3, high: Vec3, cell: f32, tint: Vec3, rough: f32, far: &(dyn Fn(Vec3) -> f32 + Sync), put: &dyn Fn(Vec3) -> Vec3, grain: &dyn Fn(Vec3) -> f32| {
         let s = nets(low, high, cell, far);
         let e = 0.5;
         let c = |i: usize| {
             let p = put(s.p[i]);
             let n = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| put(s.p[i] + a * e) - p);
-            Corner { p: p * MM, n: (n[0] * s.n[i].x + n[1] * s.n[i].y + n[2] * s.n[i].z).normalize_or(Vec3::Y), colour: tint, uv: vec2(-1.0, rough) }
+            Corner { p: p * MM, n: (n[0] * s.n[i].x + n[1] * s.n[i].y + n[2] * s.n[i].z).normalize_or(Vec3::Y), colour: tint, uv: vec2(grain(s.p[i]), rough) }
         };
         tris.extend(s.tris.iter().map(|t| Tri { c: t.map(c), kind: TISSUE }));
     };
     let face = |p: Vec3| bone.put(p);
+    let smooth_on = |_: Vec3| -1.0;
     let (low, high) = (vec3(-140.0, -240.0, -270.0) * k, vec3(140.0, 205.0, 160.0) * k);
     let teeth = head.teeth();
-    own(low, high, 1.5 * k, BONE, 0.5, &|p| head.skull(p), &face);
-    own(low, high, 1.5 * k, BONE, 0.5, &|p| head.jaw(p), &face);
-    own(low, high, 0.9 * k, vec3(0.70, 0.63, 0.48), 0.2, &|p| head.bite(p, &teeth), &face);
+    own(low, high, 1.5 * k, BONE, 0.5, &|p| head.skull(p), &face, &smooth_on);
+    own(low, high, 1.5 * k, BONE, 0.5, &|p| head.jaw(p), &face, &smooth_on);
+    own(low, high, 0.9 * k, vec3(0.70, 0.63, 0.48), 0.2, &|p| head.bite(p, &teeth), &face, &smooth_on);
     if muscles {
-        own(low, high, 1.5 * k, MEAT, 0.36, &|p| head.temple(p).max(1.0 - head.skull(p)), &face);
-        own(low, high, 1.5 * k, MEAT, 0.36, &|p| head.chew(p).max(1.0 - head.skull(p)), &face);
+        own(low, high, 1.5 * k, MEAT, 0.36, &|p| head.temple(p).max(1.0 - head.skull(p)), &face, &smooth_on);
+        own(low, high, 1.5 * k, MEAT, 0.36, &|p| head.chew(p).max(1.0 - head.skull(p)), &face, &smooth_on);
+        // The nape: a person's muscles end at a person's skull, far below the
+        // crest of an ape.
+        let nape = inside::Nape::new(body);
+        let (low, high) = nape.bounds();
+        own(low, high, 4.0 * body.build.size, MEAT, 0.36, &|p| nape.far(body, p), &|p| p, &|p| nape.grain(p));
     }
     for side in 0..2 {
         let turn = |p: Vec3| if side == 0 { p } else { mirror(p) };
         let joints: Vec<Vec3> = body.rays[side][1].iter().flat_map(|r| r.joints).chain([body.bone(side, On::Foot).put(vec3(0.0, 0.0, -body.build.heel * 1.2))]).map(turn).collect();
         let low = joints.iter().copied().fold(Vec3::MAX, Vec3::min) - body.build.heel;
         let high = joints.iter().copied().fold(Vec3::MIN, Vec3::max) + body.build.heel;
-        own(low, high, 2.0 * body.build.size, BONE, 0.5, &|p| inside::foot_bones(body, side, turn(p)), &|p| p);
+        own(low, high, 2.0 * body.build.size, BONE, 0.5, &|p| inside::foot_bones(body, side, turn(p)), &|p| p, &smooth_on);
     }
     if muscles {
         for s in [1.0, -1.0] {
