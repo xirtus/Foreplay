@@ -27,13 +27,12 @@
 //! Units: metres, seconds, radians. The middle between the two is the
 //! origin; the floor is y = 0.
 
-use crate::comfort::Body;
+use crate::limbs::{Aim, One, SIGNS, STAND, Sign, Tread, Trunk, ease};
 use crate::own;
-use crate::skeleton::{Globals, Skeleton, wrap_pi};
-use bevy_math::{Mat3, Quat, Vec3};
+use crate::skeleton::{Globals, Skeleton};
+use bevy_math::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 
-const ANKLE: f32 = 0.08;
 /// How far skin gives where two bodies press on each other.
 const PRESS: f32 = 0.004;
 const SPOKES: usize = 24;
@@ -248,11 +247,8 @@ impl Build {
 /// Seconds into a hug when the first pat on the back starts.
 const PAT: f32 = 0.35;
 
-/// Height of the hips, a little less than the legs are long.
-const STAND: f32 = 0.955;
-
 /// Where somebody stands when a move starts.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place {
     pub at: Vec3,
     /// 0 faces +Z.
@@ -282,45 +278,10 @@ pub struct Together {
     pub speaks: Option<usize>,
 }
 
-/// Where a hand should be.
-#[derive(Clone, Copy, Debug)]
-struct Aim {
-    wrist: Vec3,
-    turn: Quat,
-    /// The way the elbow points.
-    pole: Vec3,
-    /// How much the middle of the palm matters rather than the wrist, when
-    /// the hand cannot turn all the way.
-    palm: f32,
-}
-
-impl Aim {
-    fn toward(self, to: Self, share: f32) -> Self {
-        Self { wrist: self.wrist.lerp(to.wrist, share), turn: self.turn.slerp(to.turn, share), pole: self.pole.lerp(to.pole, share), palm: self.palm + (to.palm - self.palm) * share }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Trunk {
-    /// Off the place the move starts at: to the left, up, ahead.
-    shift: Vec3,
-    /// Bow, lean to the left, turn to the left.
-    bend: Vec3,
-    /// Where the eyes go and how far the head follows.
-    look: Vec3,
-    /// The head leans to the left.
-    tilt: f32,
-}
-
-/// A foot over its spot while standing: ahead, to the left, off the floor.
-type Tread = [f32; 3];
-
 /// A move for two, ready to play.
 pub struct Duo {
     pub kind: Kind,
-    builds: [Build; 2],
-    rules: [Body; 2],
-    joints: [Joints; 2],
+    ones: [One; 2],
     seed: u32,
     /// Seconds until they are together, that they stay so, and to part.
     touch: f32,
@@ -350,28 +311,6 @@ pub struct Duo {
     held: [f32; 2],
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Joints {
-    trunk: [usize; 4],
-    neck: [usize; 3],
-    /// Collar bone, upper arm, forearm, hand.
-    arms: [[usize; 4]; 2],
-    legs: [[usize; 3]; 2],
-}
-
-impl Joints {
-    fn of(sk: &Skeleton) -> Self {
-        let f = |n: &str| sk.find(&[n]).expect("our own skeleton");
-        let side = |s: &str, n: &str| f(&format!("{s}{n}"));
-        Self {
-            trunk: ["Hips", "Spine1", "Spine2", "Chest"].map(f),
-            neck: ["Neck1", "Neck2", "Head"].map(f),
-            arms: ["Left", "Right"].map(|s| ["Shoulder", "Arm", "ForeArm", "Hand"].map(|n| side(s, n))),
-            legs: ["Left", "Right"].map(|s| ["Leg", "Shin", "Foot"].map(|n| side(s, n))),
-        }
-    }
-}
-
 impl Duo {
     /// `builds` stand on our own skeleton ([`own::skeleton`]) at any size.
     /// `seed` decides who starts and what the hands say.
@@ -386,10 +325,8 @@ impl Duo {
             Kind::Talk => (1.15 * size, 0.6, 9.0, 0.6),
             Kind::Argue => (1.05 * size, 0.7, 9.0, 0.7),
         };
-        let rules = [0, 1].map(|k| Body::human(&builds[k].sk));
-        let joints = [0, 1].map(|k| Joints::of(&builds[k].sk));
         let mut duo = Self {
-            kind, builds, rules, joints, seed, touch, stay, part, from,
+            kind, ones: builds.map(One::new), seed, touch, stay, part, from,
             close: from, side: 0.0, round: [[2.8, -2.75]; 2], level: [[0.52, 0.36]; 2], slant: [[-0.7, 0.2]; 2], cup: [[0.0; 2]; 2], lay: [[0.1; 2]; 2], swing: [[0.0; 2]; 2],
             habits: [[[0.0; SIGNS]; 2]; 2], held: [0.0; 2],
         };
@@ -456,11 +393,11 @@ impl Duo {
         let trunks = [0, 1].map(|k| self.trunk(k, t));
         // Eyes go to eyes, so both trunks come first.
         for k in 0..2 {
-            self.stand(k, &trunks[k], self.feet(k, t), &mut out.bodies[k]);
+            self.ones[k].stand(self.place(k), &trunks[k], self.feet(k, t), &mut out.bodies[k]);
         }
-        let eyes = [0, 1].map(|k| self.eyes(k, &out.bodies[k]));
+        let eyes = [0, 1].map(|k| self.ones[k].eyes(&out.bodies[k]));
         for k in 0..2 {
-            self.look(k, &trunks[k], eyes[1 - k], &mut out.bodies[k]);
+            self.ones[k].look(self.place(k).1, &trunks[k], eyes[1 - k], &mut out.bodies[k]);
         }
         let still = out.bodies.clone();
         for k in 0..2 {
@@ -468,7 +405,7 @@ impl Duo {
                 let (way, fingers, on) = self.hand(k, hand, t, &still);
                 out.fingers[k][hand] = fingers;
                 out.touching[k][hand] = on;
-                self.arm_along(k, hand, &way, &mut out.bodies[k]);
+                self.ones[k].arm_along(hand, &way, &mut out.bodies[k]);
                 if self.kind == Kind::Hug {
                     self.stay_out(k, hand, &still[1 - k], &mut out.bodies[k]);
                 }
@@ -557,59 +494,6 @@ impl Duo {
         [step(0.05, 0.50, far + 0.03), step(0.45, 0.92, far - 0.15)]
     }
 
-    /// Trunk and legs.
-    fn stand(&self, k: usize, m: &Trunk, feet: [Tread; 2], g: &mut Globals) {
-        let (b, j) = (&self.builds[k], &self.joints[k]);
-        let (at, yaw) = self.place(k);
-        let mut rot = vec![Quat::IDENTITY; b.sk.names.len()];
-        // Mostly from the hips, the rest up the back.
-        for (i, share) in j.trunk.into_iter().zip([0.34, 0.20, 0.22, 0.24]) {
-            let v = m.bend * share;
-            rot[i] = Quat::from_rotation_y(v.z) * Quat::from_rotation_z(-v.y) * Quat::from_rotation_x(v.x);
-        }
-        rot[j.trunk[0]] = yaw * rot[j.trunk[0]];
-        // Hips go back as the chest goes forward.
-        let back = Vec3::Z * (-0.16 * m.bend.x * b.size);
-        // Never higher than the legs reach.
-        let apart = 0.5 * (feet[0][0] - feet[1][0]).abs();
-        let leg = 0.835 * b.size;
-        let drop = leg - (leg * leg - apart * apart).sqrt();
-        b.sk.fk(at + yaw * (m.shift + back) + Vec3::Y * (STAND * b.size - drop), &rot, g);
-        for (leg, tread) in j.legs.iter().zip(feet) {
-            let s = if leg == &j.legs[0] { 1.0 } else { -1.0 };
-            let turn = yaw * Quat::from_rotation_y(0.14 * s) * Quat::from_rotation_x(5.0 * tread[2]);
-            let spot = Vec3::new(0.10 * s * b.size + tread[1], ANKLE * b.size + tread[2], tread[0]);
-            self.limb(k, *leg, at + yaw * spot, turn * Vec3::Z, Vec3::NEG_Y, Vec3::Z, g);
-            self.set(k, leg[2], turn, g);
-        }
-    }
-
-    fn set(&self, k: usize, j: usize, turn: Quat, g: &mut Globals) {
-        let q = turn * g.rot[j].inverse();
-        self.rules[k].spin(g, j, q);
-    }
-
-    fn eyes(&self, k: usize, g: &Globals) -> Vec3 {
-        let head = self.joints[k].neck[2];
-        g.pos[head] + g.rot[head] * Vec3::new(0.0, 0.08, 0.09) * self.builds[k].size
-    }
-
-    fn look(&self, k: usize, m: &Trunk, other: Vec3, g: &mut Globals) {
-        let j = &self.joints[k];
-        let (_, yaw) = self.place(k);
-        let to = (yaw.inverse() * (other - self.eyes(k, g))).normalize_or(Vec3::Z);
-        // `look` 1 is straight at them, 0 straight ahead; more is a nod or a
-        // shake of the head on top.
-        let whole = m.look.z;
-        let side = (to.x.atan2(to.z).clamp(-1.0, 1.0) * whole) + (m.look.x - whole);
-        let down = (-to.y.asin()).clamp(-0.45, 0.55) * whole - (m.look.y - whole);
-        let want = yaw * Quat::from_rotation_y(side) * Quat::from_rotation_z(-m.tilt) * Quat::from_rotation_x(down);
-        for (i, share) in j.neck.into_iter().zip([0.35, 0.5, 1.0]) {
-            let q = want * g.rot[i].inverse();
-            self.rules[k].spin(g, i, Quat::IDENTITY.slerp(q, share));
-        }
-    }
-
     /// A hand's way (see [`Self::arm_along`]), its fingers, and whether it
     /// rests on the partner.
     fn hand(&self, k: usize, hand: usize, t: f32, g: &[Globals; 2]) -> (Vec<(Aim, f32)>, Fingers, bool) {
@@ -632,7 +516,7 @@ impl Duo {
                 let since = t - self.touch;
                 let shake = if since > 0.0 { 0.035 * (since * TAU * 2.3).sin() * (-1.3 * since).exp() * ease(since / 0.15) } else { 0.0 };
                 let (_, yaw) = self.place(k);
-                let aim = self.swung(k, hand, self.shaking(k, g, shake), self.held[k], &g[k]);
+                let aim = self.ones[k].swung(hand, self.shaking(k, g, shake), self.held[k], &g[k]);
                 // It comes from below on its own side.
                 let swing = yaw * Vec3::new(-0.05, -0.02, 0.0) * (4.0 * s * (1.0 - s));
                 let aim = Aim { wrist: aim.wrist + swing, ..aim };
@@ -641,7 +525,7 @@ impl Duo {
             (Kind::Hug, _) => self.embrace(k, hand, t, g, rest),
             (Kind::HoldHands, _) if hand == k => {
                 let s = self.share(t, 0.0, 1.0);
-                let aim = self.swung(k, hand, self.clasped(k, g), self.held[k], &g[k]);
+                let aim = self.ones[k].swung(hand, self.clasped(k, g), self.held[k], &g[k]);
                 (vec![(rest, 1.0), (aim, s)], Fingers { curl: 0.28 * (1.0 - s), clasp: self.share(t, 0.85, 1.0), ..easy }, on(s))
             }
             (Kind::Talk | Kind::Argue, _) => {
@@ -655,19 +539,10 @@ impl Duo {
 
     /// Palm to palm, thumbs up, fingers a little down.
     fn shaking(&self, k: usize, g: &[Globals; 2], shake: f32) -> Aim {
-        let chest = |k: usize| g[k].pos[self.joints[k].arms[1][1]].y;
-        let up = 0.5 * (chest(0) + chest(1)) - 0.38 * 0.5 * (self.builds[0].size + self.builds[1].size) + shake;
+        let chest = |k: usize| g[k].pos[self.ones[k].joints.arms[1][1]].y;
+        let up = 0.5 * (chest(0) + chest(1)) - 0.38 * 0.5 * (self.ones[0].build.size + self.ones[1].build.size) + shake;
         let (_, yaw) = self.place(k);
-        self.palm_on(k, 1, Vec3::Y * up, yaw * Vec3::X, yaw * Vec3::new(0.0, -0.22, 1.0), yaw * Vec3::new(-0.45, -1.0, -0.3))
-    }
-
-    /// Wrist and hand that lay the palm on `point`, facing `faces`.
-    fn palm_on(&self, k: usize, hand: usize, point: Vec3, faces: Vec3, fingers: Vec3, pole: Vec3) -> Aim {
-        let p = self.builds[k].palms[hand];
-        let square = |a: Vec3, b: Vec3| b.reject_from_normalized(a).normalize_or(a.any_orthonormal_vector());
-        let (f, rf) = (faces.normalize(), p.faces.normalize());
-        let turn = basis(rf, square(rf, p.fingers), f, square(f, fingers));
-        Aim { wrist: point - turn * p.at, turn, pole, palm: 1.0 }
+        self.ones[k].palm_on(1, Vec3::Y * up, yaw * Vec3::X, yaw * Vec3::new(0.0, -0.22, 1.0), yaw * Vec3::new(-0.45, -1.0, -0.3))
     }
 
     // ---- hug ----------------------------------------------------------
@@ -696,21 +571,21 @@ impl Duo {
         // Round the partner in one curve: over the shoulder or past the side,
         // then in from behind.
         let o = 1 - k;
-        let size = self.builds[o].size;
+        let size = self.ones[o].build.size;
         let past = if over {
-            g[o].pos[self.joints[o].arms[0][1]] + Vec3::Y * 0.20 * size
+            g[o].pos[self.ones[o].joints.arms[0][1]] + Vec3::Y * 0.20 * size
         } else {
-            let (p, out) = self.builds[o].shape.point(&g[o], self.level[k][1], -1.4);
+            let (p, out) = self.ones[o].build.shape.point(&g[o], self.level[k][1], -1.4);
             p + out * 0.13 * size
         };
         let behind = there.wrist + (out * 0.13 + Vec3::Y * if over { 0.08 } else { 0.0 }) * size;
         // The arm goes from open to round in its joints, so nothing twists on
         // the way; the curve only tells the wrist where to pass.
         let mut now = g[k].clone();
-        self.arm_along(k, hand, &[(rest, 1.0), (wide, open)], &mut now);
-        let [_, arm, fore, wrist] = self.joints[k].arms[hand];
+        self.ones[k].arm_along(hand, &[(rest, 1.0), (wide, open)], &mut now);
+        let [_, arm, fore, wrist] = self.ones[k].joints.arms[hand];
         let from = now.pos[wrist];
-        self.arm_along(k, hand, &[(rest, 1.0), (wide, open), (there, round)], &mut now);
+        self.ones[k].arm_along(hand, &[(rest, 1.0), (wide, open), (there, round)], &mut now);
         let (a, b) = (1.0 - round, round);
         let path = from * (a * a * a) + past * (3.0 * a * a * b) + behind * (3.0 * a * b * b) + there.wrist * (b * b * b);
         let elbow = (now.pos[fore] - now.pos[arm].midpoint(now.pos[wrist])).normalize_or(there.pole);
@@ -721,9 +596,9 @@ impl Duo {
 
     /// Brings a palm that got into the partner back onto the skin.
     fn stay_out(&self, k: usize, hand: usize, other: &Globals, g: &mut Globals) {
-        let shape = &self.builds[1 - k].shape;
-        let [collar, arm, fore, wrist] = self.joints[k].arms[hand];
-        let at = self.builds[k].palms[hand].at;
+        let shape = &self.ones[1 - k].build.shape;
+        let [collar, arm, fore, wrist] = self.ones[k].joints.arms[hand];
+        let at = self.ones[k].build.palms[hand].at;
         for _ in 0..4 {
             let p = g.pos[wrist] + g.rot[wrist] * at;
             let gap = shape.gap(other, p);
@@ -733,10 +608,10 @@ impl Duo {
             let e = 0.01;
             let out = Vec3::from([Vec3::X, Vec3::Y, Vec3::Z].map(|d| shape.gap(other, p + d * e) - shape.gap(other, p - d * e)));
             let to = g.pos[wrist] + out.normalize_or(Vec3::Y) * (-0.5 * PRESS - gap);
-            self.rules[k].reach(g, &[collar, arm, fore], wrist, to, &[]);
-            if let Some(rule) = &self.rules[k].rules[wrist] {
+            self.ones[k].rules.reach(g, &[collar, arm, fore], wrist, to, &[]);
+            if let Some(rule) = &self.ones[k].rules.rules[wrist] {
                 let q = g.rot[fore] * rule.ease(g.rot[fore].inverse() * g.rot[wrist]);
-                self.set(k, wrist, q, g);
+                self.ones[k].set(wrist, q, g);
             }
         }
     }
@@ -744,61 +619,43 @@ impl Duo {
     /// A hand on the partner's back, and the way out of the skin there.
     fn wrap(&self, k: usize, over: bool, g: &[Globals; 2]) -> (Aim, Vec3) {
         let (o, n, hand) = (1 - k, usize::from(!over), usize::from(over));
-        let (p, out) = self.builds[o].shape.point(&g[o], self.level[k][n], self.round[k][n]);
+        let (p, out) = self.ones[o].build.shape.point(&g[o], self.level[k][n], self.round[k][n]);
         let (_, yaw) = self.place(k);
         let along = out.cross(Vec3::Y).normalize_or(Vec3::X) * if over { -1.0 } else { 1.0 };
         let (up, on) = self.slant[k][n].sin_cos();
         let pole = yaw * if over { Vec3::new(-1.0, 0.15, -0.2) } else { Vec3::new(1.0, -0.55, -0.2) };
         let fingers = (along * on + Vec3::Y * up).reject_from_normalized(out).normalize_or(along);
         let faces = Quat::from_axis_angle(fingers, self.cup[k][n]) * -out;
-        let aim = self.palm_on(k, hand, p - out * PRESS * 0.25, faces, fingers, pole);
-        (self.swung(k, hand, aim, self.swing[k][n], &g[k]), out)
+        let aim = self.ones[k].palm_on(hand, p - out * PRESS * 0.25, faces, fingers, pole);
+        (self.ones[k].swung(hand, aim, self.swing[k][n], &g[k]), out)
     }
 
     /// How far the tip of the middle finger is off the partner's skin with
     /// the fingers bent so far.
     fn tip_gap(&self, k: usize, hand: usize, curl: f32, g: &Globals, other: &Globals) -> f32 {
-        let p = self.builds[k].palms[hand];
-        let wrist = self.joints[k].arms[hand][3];
-        let mut at = p.at + p.fingers * 0.035 * self.builds[k].size - p.faces * 0.012;
+        let p = self.ones[k].build.palms[hand];
+        let wrist = self.ones[k].joints.arms[hand][3];
+        let mut at = p.at + p.fingers * 0.035 * self.ones[k].build.size - p.faces * 0.012;
         let mut turn = 0.0f32;
         for (long, bend) in [(0.045, 59.0f32), (0.028, 74.0), (0.022, 43.0)] {
             turn += (bend * curl).to_radians();
-            at += (p.fingers * turn.cos() + p.faces * turn.sin()) * long * self.builds[k].size;
+            at += (p.fingers * turn.cos() + p.faces * turn.sin()) * long * self.ones[k].build.size;
         }
-        self.builds[1 - k].shape.gap(other, g.pos[wrist] + g.rot[wrist] * at) - 0.007
-    }
-
-    /// What it costs person `k` to have a hand at `aim`: strain, and what is
-    /// missing to it. `now` is room to work in.
-    fn effort(&self, k: usize, hand: usize, aim: Aim, g: &Globals, now: &mut Globals) -> f32 {
-        now.clone_from(g);
-        self.arm(k, hand, aim, now);
-        let j = self.joints[k].arms[hand];
-        let strain: f32 = j.iter().map(|j| self.rules[k].pain(now, *j)).map(|p| p + p * p).sum();
-        strain + 2.0 * now.rot[j[3]].angle_between(aim.turn) + 20.0 * now.pos[j[3]].distance(aim.wrist)
-    }
-
-    /// How far to swing the elbow out of `aim`'s way so that the arm is at
-    /// ease.
-    fn easiest(&self, k: usize, hand: usize, aim: Aim, g: &Globals) -> f32 {
-        let mut now = g.clone();
-        let mut cost = |swing: f32| self.effort(k, hand, self.swung(k, hand, aim, swing, g), g, &mut now) + 0.12 * swing.abs();
-        (-8..=8).map(|i| i as f32 * 0.2).map(|s| (cost(s), s)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default().1
+        self.ones[1 - k].build.shape.gap(other, g.pos[wrist] + g.rot[wrist] * at) - 0.007
     }
 
     fn fit_elbows(&mut self) {
         let mut now = Together::default();
         for k in 0..2 {
             let m = Trunk::default();
-            self.stand(k, &m, [[0.0; 3]; 2], &mut now.bodies[k]);
+            self.ones[k].stand(self.place(k), &m, [[0.0; 3]; 2], &mut now.bodies[k]);
         }
         let g = &now.bodies;
         for k in 0..2 {
             for hand in 0..2 {
                 for sign in Sign::ALL {
                     let aim = self.gesture(k, hand, sign, g);
-                    self.habits[k][hand][sign as usize] = self.easiest(k, hand, aim, &g[k]);
+                    self.habits[k][hand][sign as usize] = self.ones[k].easiest(hand, aim, &g[k]);
                 }
             }
             let aim = match self.kind {
@@ -806,38 +663,32 @@ impl Duo {
                 Kind::Handshake => (1, self.shaking(k, g, 0.0)),
                 _ => continue,
             };
-            self.held[k] = self.easiest(k, aim.0, aim.1, &g[k]);
+            self.held[k] = self.ones[k].easiest(aim.0, aim.1, &g[k]);
         }
-    }
-
-    /// The elbow swung by `swing` about the line from shoulder to wrist.
-    fn swung(&self, k: usize, hand: usize, aim: Aim, swing: f32, g: &Globals) -> Aim {
-        let line = (aim.wrist - g.pos[self.joints[k].arms[hand][1]]).normalize_or(Vec3::Z);
-        Aim { pole: Quat::from_axis_angle(line, swing) * aim.pole, ..aim }
     }
 
     /// How close they come, how far aside, how far round the hands get and
     /// where the elbows go, so that nothing meets that should not.
     fn fit_hug(&mut self) {
         let t = self.touch;
-        let size = 0.5 * (self.builds[0].size + self.builds[1].size);
+        let size = 0.5 * (self.ones[0].build.size + self.ones[1].build.size);
         let mut now = Together::default();
         let trunks = |duo: &Self, now: &mut Together| {
             for k in 0..2 {
                 let m = duo.trunk(k, t);
-                duo.stand(k, &m, duo.feet(k, t), &mut now.bodies[k]);
+                duo.ones[k].stand(duo.place(k), &m, duo.feet(k, t), &mut now.bodies[k]);
             }
             for k in 0..2 {
-                duo.look(k, &duo.trunk(k, t), Vec3::ZERO, &mut now.bodies[k]);
+                duo.ones[k].look(duo.place(k).1, &duo.trunk(k, t), Vec3::ZERO, &mut now.bodies[k]);
             }
         };
-        let heads = [0, 1].map(|k| self.joints[k].neck[1]);
+        let heads = [0, 1].map(|k| self.ones[k].joints.neck[1]);
         let room = |duo: &Self, now: &Together, head: bool| {
             let g = &now.bodies;
             (0..2).flat_map(|k| {
                 let neck = g[k].pos[heads[k]].y;
-                let other = &duo.builds[1 - k].shape;
-                duo.builds[k].shape.skin(&g[k]).filter(move |p| (p.y > neck) == head).map(move |p| other.gap(&g[1 - k], p))
+                let other = &duo.ones[1 - k].build.shape;
+                duo.ones[k].build.shape.skin(&g[k]).filter(move |p| (p.y > neck) == head).map(move |p| other.gap(&g[1 - k], p))
             }).fold(f32::INFINITY, f32::min)
         };
         for aside in 0..10 {
@@ -856,12 +707,12 @@ impl Duo {
         }
         for k in 0..2 {
             for (n, over) in [(0, true), (1, false)] {
-                let [_, arm, fore, hand] = self.joints[k].arms[usize::from(over)];
+                let [_, arm, fore, hand] = self.ones[k].joints.arms[usize::from(over)];
                 let shoulder = now.bodies[k].pos[arm];
                 // Where the arm comes down: shoulder blades, or the waist.
-                let want = shoulder.y - if over { 0.10 } else { 0.24 } * self.builds[k].size;
+                let want = shoulder.y - if over { 0.10 } else { 0.24 } * self.ones[k].build.size;
                 let (least, most) = if over { (0.42, 0.60) } else { (0.26, 0.46) };
-                let height = |up: f32| self.builds[1 - k].shape.point(&now.bodies[1 - k], up, PI).0.y;
+                let height = |up: f32| self.ones[1 - k].build.shape.point(&now.bodies[1 - k], up, PI).0.y;
                 self.level[k][n] = (0..=10).map(|i| least + (most - least) * 0.1 * i as f32).min_by(|a, b| (height(*a) - want).abs().total_cmp(&(height(*b) - want).abs())).unwrap_or(least);
                 // Where a hand likes to lie: how far round, how its fingers
                 // slant, how far it cups, and the elbow. From there each in
@@ -871,12 +722,12 @@ impl Duo {
                 let mut cost = |duo: &mut Self, v: [f32; 4]| {
                     (duo.round[k][n], duo.slant[k][n], duo.cup[k][n], duo.swing[k][n]) = (v[0], v[1], v[2], v[3]);
                     let aim = duo.wrap(k, over, &now.bodies).0;
-                    let effort = duo.effort(k, usize::from(over), aim, &now.bodies[k], &mut now_k);
+                    let effort = duo.ones[k].effort(usize::from(over), aim, &now.bodies[k], &mut now_k);
                     let mut inside = 0.0;
                     for (a, b, thick) in [(arm, fore, 0.046), (fore, hand, 0.034)] {
                         for i in 1..8 {
                             let p = now_k.pos[a].lerp(now_k.pos[b], i as f32 / 8.0);
-                            inside += (thick * duo.builds[k].size - SOFT - duo.builds[1 - k].shape.gap(&now.bodies[1 - k], p)).max(0.0);
+                            inside += (thick * duo.ones[k].build.size - SOFT - duo.ones[1 - k].build.shape.gap(&now.bodies[1 - k], p)).max(0.0);
                         }
                     }
                     // Fingers lie on the back too, they do not stick out.
@@ -912,10 +763,10 @@ impl Duo {
     // ---- holding hands ------------------------------------------------
 
     fn clasped(&self, k: usize, g: &[Globals; 2]) -> Aim {
-        let shoulder = |k: usize| g[k].pos[self.joints[k].arms[k][1]];
+        let shoulder = |k: usize| g[k].pos[self.ones[k].joints.arms[k][1]];
         let mut at = 0.5 * (shoulder(0) + shoulder(1));
         // As low as the longer way down allows; the other bends the elbow.
-        at.y = (0..2).map(|k| shoulder(k).y - 0.57 * self.builds[k].size).fold(f32::MIN, f32::max);
+        at.y = (0..2).map(|k| shoulder(k).y - 0.57 * self.ones[k].build.size).fold(f32::MIN, f32::max);
         let (_, yaw) = self.place(k);
         self.clasp_at(k, at + yaw * Vec3::Z * 0.03, yaw)
     }
@@ -924,7 +775,7 @@ impl Duo {
     /// behind it, palm ahead; the hands cross.
     fn clasp_at(&self, k: usize, at: Vec3, yaw: Quat) -> Aim {
         let s = if k == 0 { 1.0 } else { -1.0 };
-        self.palm_on(k, k, at, yaw * Vec3::new(-0.5, 0.0, -0.85) * s, yaw * Vec3::new(0.35 * s, -1.0, 0.12), yaw * Vec3::new(0.35 * s, 0.0, -1.0))
+        self.ones[k].palm_on(k, at, yaw * Vec3::new(-0.5, 0.0, -0.85) * s, yaw * Vec3::new(0.35 * s, -1.0, 0.12), yaw * Vec3::new(0.35 * s, 0.0, -1.0))
     }
 
     // ---- words --------------------------------------------------------
@@ -1025,107 +876,7 @@ impl Duo {
     }
 
     fn gesture(&self, k: usize, hand: usize, sign: Sign, g: &[Globals; 2]) -> Aim {
-        let j = &self.joints[k];
-        let s = if hand == 0 { 1.0 } else { -1.0 };
-        let chest = g[k].rot[j.trunk[3]];
-        let v = |a: [f32; 3]| chest * Vec3::new(a[0] * s, a[1], a[2]);
-        let (at, fingers, palm, pole) = sign.shape();
-        let b = &self.builds[k];
-        let r = b.palms[hand];
-        let square = |a: Vec3, b: Vec3| b.reject_from_normalized(a).normalize_or(a.any_orthonormal_vector());
-        let (f, rf) = (v(fingers).normalize(), r.fingers.normalize());
-        let turn = basis(rf, square(rf, r.faces), f, square(f, v(palm)));
-        let aim = Aim { wrist: g[k].pos[j.arms[hand][1]] + v(at) * b.size, turn, pole: v(pole), palm: 0.0 };
-        self.swung(k, hand, aim, self.habits[k][hand][sign as usize], &g[k])
-    }
-
-    // ---- arms and legs ------------------------------------------------
-
-    /// The arm at the first aim, then so much of the way to each of the next.
-    /// It goes there in its joints: what is easy at both ends is easy between.
-    fn arm_along(&self, k: usize, hand: usize, way: &[(Aim, f32)], g: &mut Globals) {
-        let arm = self.joints[k].arms[hand];
-        let sk = &self.builds[k].sk;
-        let turns = |g: &Globals| arm.map(|j| sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j]));
-        let from = g.clone();
-        let mut now: Option<[Quat; 4]> = None;
-        for (i, (aim, share)) in way.iter().enumerate() {
-            // Nothing is worked out that does not show.
-            if way[i + 1..].iter().any(|w| w.1 >= 1.0) || (i > 0 && *share <= 0.0) {
-                continue;
-            }
-            g.clone_from(&from);
-            self.arm(k, hand, *aim, g);
-            let there = turns(g);
-            now = Some(now.map_or(there, |was| std::array::from_fn(|i| match &self.rules[k].rules[arm[i]] {
-                // Elbow and wrist by fold, lean and twist: those have ends.
-                Some(rule) if i > 1 => {
-                    let (a, b) = (rule.read(was[i]), rule.read(there[i]));
-                    rule.write(std::array::from_fn(|n| a[n] + (b[n] - a[n]) * share.min(1.0)))
-                }
-                _ => was[i].slerp(there[i], share.min(1.0)),
-            })));
-        }
-        if let Some(now) = now {
-            for (j, turn) in arm.into_iter().zip(now) {
-                let up = sk.parents[j].map_or(Quat::IDENTITY, |up| g.rot[up]);
-                self.set(k, j, up * turn, g);
-            }
-        }
-    }
-
-    fn arm(&self, k: usize, hand: usize, aim: Aim, g: &mut Globals) {
-        let s = if hand == 0 { 1.0 } else { -1.0 };
-        let [collar, arm, fore, wrist] = self.joints[k].arms[hand];
-        let rules = &self.rules[k];
-        let ease = |j: usize, q: Quat| rules.rules[j].map_or(q, |r| r.ease(q));
-        let palm = self.builds[k].palms[hand].at * aim.palm;
-        let spot = aim.wrist + aim.turn * palm;
-        let mut to = aim.wrist;
-        for _ in 0..5 {
-            self.limb(k, [arm, fore, wrist], to, aim.pole, Vec3::X * s, Vec3::NEG_Z, g);
-            // The collar bone helps, and what hurts gives way.
-            rules.reach(g, &[collar, arm, fore], wrist, to, &[]);
-            // The forearm turns with the hand, as far as it goes, and the
-            // wrist does the rest, as far as it goes.
-            let twist = turn_about(g.rot[fore].inverse() * aim.turn, Vec3::X);
-            let q = g.rot[arm] * ease(fore, g.rot[arm].inverse() * g.rot[fore] * Quat::from_rotation_x(twist));
-            self.set(k, fore, q, g);
-            let q = g.rot[fore] * ease(wrist, g.rot[fore].inverse() * aim.turn);
-            self.set(k, wrist, q, g);
-            // The palm stays where it should be.
-            to = spot - g.rot[wrist] * palm;
-            if to.distance(g.pos[wrist]) < 5e-4 {
-                break;
-            }
-        }
-        let keep = to - g.pos[wrist];
-        if keep.length() > 5e-4 {
-            rules.reach(g, &[collar, arm, fore], wrist, to, &[]);
-            let q = g.rot[fore] * ease(wrist, g.rot[fore].inverse() * aim.turn);
-            self.set(k, wrist, q, g);
-        }
-    }
-
-    /// Two bones to `target`, the middle joint towards `pole`. `bone` is the
-    /// way they point at rest, `out` the side the middle joint is on. The
-    /// last bit of reach is eased into, so nothing snaps straight.
-    #[allow(clippy::too_many_arguments)]
-    fn limb(&self, k: usize, [a, b, c]: [usize; 3], target: Vec3, pole: Vec3, bone: Vec3, out: Vec3, g: &mut Globals) {
-        let sk = &self.builds[k].sk;
-        let (la, lb) = (sk.offsets[b].length(), sk.offsets[c].length());
-        let to = target - g.pos[a];
-        let d = to.length().max(1e-3);
-        let (soft, rest) = ((la + lb) * 0.975, (la + lb) * 0.024);
-        let long = if d > soft { soft + rest * (1.0 - (-(d - soft) / rest).exp()) } else { d.max((la - lb).abs() + 0.05) };
-        let dir = to / d;
-        let side = pole.reject_from_normalized(dir).normalize_or(dir.any_orthonormal_vector());
-        let cos = ((la * la + long * long - lb * lb) / (2.0 * la * long)).clamp(-1.0, 1.0);
-        let mid = dir * (la * cos) + side * (la * (1.0 - cos * cos).sqrt());
-        let (up, low) = (mid.normalize(), (dir * long - mid).normalize());
-        let away = |d: Vec3| side.reject_from_normalized(d).normalize_or(d.any_orthonormal_vector());
-        self.set(k, a, basis(bone, out, up, away(up)), g);
-        self.set(k, b, basis(bone, out, low, away(low)), g);
+        self.ones[k].gesture(hand, sign, self.habits[k][hand][sign as usize], &g[k])
     }
 }
 
@@ -1137,106 +888,21 @@ impl Duo {
 pub fn join_hands(duo: &Duo, bodies: &mut [Globals; 2], yaw: f32, share: f32) -> Fingers {
     let share = ease(share);
     let yaw = Quat::from_rotation_y(yaw);
-    let shoulder = |k: usize| bodies[k].pos[duo.joints[k].arms[k][1]];
-    let ahead = |k: usize| (yaw.inverse() * (bodies[k].pos[duo.joints[k].arms[k][3]] - shoulder(k))).z;
+    let shoulder = |k: usize| bodies[k].pos[duo.ones[k].joints.arms[k][1]];
+    let ahead = |k: usize| (yaw.inverse() * (bodies[k].pos[duo.ones[k].joints.arms[k][3]] - shoulder(k))).z;
     let mut at = 0.5 * (shoulder(0) + shoulder(1));
     let swing = (0.5 * (ahead(0) + ahead(1))).clamp(-0.12, 0.22);
-    at.y = (0..2).map(|k| shoulder(k).y - (0.57 - swing * swing) * duo.builds[k].size).fold(f32::MIN, f32::max);
+    at.y = (0..2).map(|k| shoulder(k).y - (0.57 - swing * swing) * duo.ones[k].build.size).fold(f32::MIN, f32::max);
     let at = at + yaw * Vec3::Z * (0.03 + swing);
     for k in 0..2 {
-        let [_, arm, fore, hand] = duo.joints[k].arms[k];
+        let [_, arm, fore, hand] = duo.ones[k].joints.arms[k];
         let g = &mut bodies[k];
         let mid = g.pos[arm].midpoint(g.pos[hand]);
         let now = Aim { wrist: g.pos[hand], turn: g.rot[hand], pole: (g.pos[fore] - mid).normalize_or(yaw * Vec3::NEG_Z), palm: 0.0 };
-        let held = duo.swung(k, k, duo.clasp_at(k, at, yaw), duo.held[k], g);
-        duo.arm(k, k, now.toward(held, share), g);
+        let held = duo.ones[k].swung(k, duo.clasp_at(k, at, yaw), duo.held[k], g);
+        duo.ones[k].arm(k, now.toward(held, share), g);
     }
     Fingers { curl: 0.28 * (1.0 - share), point: 0.0, clasp: ease((share - 0.8) / 0.2) }
-}
-
-/// What a hand says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sign {
-    Rest,
-    Hello,
-    /// Palm up, in front.
-    Offer,
-    /// Both sides of a thing.
-    Chop,
-    /// Out and open.
-    Open,
-    /// A finger at somebody.
-    Jab,
-    /// Hands thrown up.
-    Thrown,
-    /// Out of my sight.
-    Away,
-    Shrug,
-    /// Arms open for a hug: round the waist, over the shoulder.
-    Wide,
-    High,
-}
-
-const SIGNS: usize = 11;
-
-impl Sign {
-    const ALL: [Self; SIGNS] = [Self::Rest, Self::Hello, Self::Offer, Self::Chop, Self::Open, Self::Jab, Self::Thrown, Self::Away, Self::Shrug, Self::Wide, Self::High];
-
-    /// Wrist from the shoulder, way of the fingers, way of the palm, way of
-    /// the elbow: out to the hand's own side, up, ahead.
-    fn shape(self) -> ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) {
-        match self {
-            Self::Rest => ([0.075, -0.515, 0.045], [-0.05, -1.0, 0.16], [-1.0, 0.0, -0.25], [0.35, 0.0, -1.0]),
-            Self::Hello => ([0.15, 0.13, 0.20], [0.10, 1.0, 0.05], [0.0, -0.05, 1.0], [0.75, -1.0, -0.1]),
-            Self::Offer => ([-0.01, -0.26, 0.33], [0.05, 0.12, 1.0], [-0.35, 1.0, 0.0], [0.5, -1.0, -0.5]),
-            Self::Chop => ([-0.02, -0.20, 0.34], [-0.10, 0.20, 1.0], [-1.0, 0.15, 0.0], [0.6, -1.0, -0.4]),
-            Self::Open => ([0.13, -0.24, 0.29], [0.45, 0.15, 1.0], [-0.35, 1.0, 0.15], [0.6, -1.0, -0.5]),
-            Self::Jab => ([-0.06, -0.10, 0.40], [-0.08, 0.10, 1.0], [-0.45, -1.0, 0.0], [0.8, -1.0, -0.2]),
-            Self::Thrown => ([0.20, 0.02, 0.30], [0.35, 0.85, 0.55], [-0.35, 0.45, -0.6], [0.6, -1.0, -0.3]),
-            Self::Away => ([0.24, -0.08, 0.34], [0.75, 0.10, 0.75], [0.4, -1.0, 0.2], [0.7, -1.0, -0.3]),
-            Self::Shrug => ([0.17, -0.27, 0.25], [0.75, 0.05, 0.75], [-0.15, 1.0, 0.2], [0.35, -1.0, -0.8]),
-            Self::Wide => ([0.17, -0.27, 0.34], [0.15, 0.05, 1.0], [-1.0, 0.25, 0.1], [1.0, -0.6, -0.3]),
-            Self::High => ([0.13, 0.03, 0.42], [0.10, 0.30, 1.0], [-1.0, -0.35, 0.1], [1.0, -0.5, -0.2]),
-        }
-    }
-
-    fn fingers(self) -> Fingers {
-        let (curl, point) = match self {
-            Self::Rest => (0.28, 0.0),
-            Self::Hello => (0.08, 0.0),
-            Self::Jab => (0.85, 1.0),
-            Self::Thrown | Self::Open | Self::Shrug => (0.15, 0.0),
-            _ => (0.2, 0.0),
-        };
-        Fingers { curl, point, clasp: 0.0 }
-    }
-
-    /// How much it moves with the words.
-    fn live(self) -> f32 {
-        match self {
-            Self::Rest => 0.0,
-            Self::Shrug | Self::Away => 0.3,
-            Self::Jab => 1.2,
-            _ => 1.0,
-        }
-    }
-}
-
-/// 0 to 1 without a jolt at either end.
-fn ease(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
-}
-
-/// The turn that takes two directions at right angles to two others.
-fn basis(a: Vec3, b: Vec3, to_a: Vec3, to_b: Vec3) -> Quat {
-    let m = Mat3::from_cols(a, b, a.cross(b));
-    Quat::from_mat3(&(Mat3::from_cols(to_a, to_b, to_a.cross(to_b)) * m.transpose())).normalize()
-}
-
-/// How far a turn goes about one axis.
-fn turn_about(q: Quat, axis: Vec3) -> f32 {
-    wrap_pi(2.0 * q.xyz().dot(axis).atan2(q.w))
 }
 
 #[cfg(test)]
@@ -1287,10 +953,10 @@ mod tests {
                 for k in 0..2 {
                     for (j, (a, b)) in was.bodies[k].pos.iter().zip(&now.bodies[k].pos).enumerate() {
                         let v = a.distance(*b) * 30.0;
-                        bad.over(v, 4.5, t, || format!("{:?} speed of {}", duo.kind, duo.builds[k].sk.names[j]));
+                        bad.over(v, 4.5, t, || format!("{:?} speed of {}", duo.kind, duo.ones[k].build.sk.names[j]));
                     }
                     if duo.kind != Kind::Hug {
-                        for leg in duo.joints[k].legs {
+                        for leg in duo.ones[k].joints.legs {
                             assert!(was.bodies[k].pos[leg[2]].distance(now.bodies[k].pos[leg[2]]) < 2e-3, "{:?} a foot slides at {t}", duo.kind);
                         }
                     }
@@ -1306,9 +972,9 @@ mod tests {
         let mut bad = Worst::default();
         each(|duo, t, now| {
             for k in 0..2 {
-                for j in 0..duo.builds[k].sk.names.len() {
-                    let p = duo.rules[k].pain(&now.bodies[k], j);
-                    bad.over(p, 0.6, t, || format!("{:?} strain of {}", duo.kind, duo.builds[k].sk.names[j]));
+                for j in 0..duo.ones[k].build.sk.names.len() {
+                    let p = duo.ones[k].rules.pain(&now.bodies[k], j);
+                    bad.over(p, 0.6, t, || format!("{:?} strain of {}", duo.kind, duo.ones[k].build.sk.names[j]));
                 }
             }
         });
@@ -1320,12 +986,12 @@ mod tests {
         let mut bad = Worst::default();
         each(|duo, t, now| {
             let palm = |k: usize, h: usize| {
-                let w = duo.joints[k].arms[h][3];
-                now.bodies[k].pos[w] + now.bodies[k].rot[w] * duo.builds[k].palms[h].at
+                let w = duo.ones[k].joints.arms[h][3];
+                now.bodies[k].pos[w] + now.bodies[k].rot[w] * duo.ones[k].build.palms[h].at
             };
             for k in 0..2 {
                 for h in 0..2 {
-                    let gap = duo.builds[1 - k].shape.gap(&now.bodies[1 - k], palm(k, h));
+                    let gap = duo.ones[1 - k].build.shape.gap(&now.bodies[1 - k], palm(k, h));
                     bad.over(-gap, 0.010, t, || format!("{:?} hand {k}{h} inside", duo.kind));
                     if now.touching[k][h] {
                         let off = match duo.kind {
@@ -1349,8 +1015,8 @@ mod tests {
             let mut least = f32::INFINITY;
             for n in 0..(duo.seconds() * 20.0) as usize {
                 duo.at(n as f32 / 20.0, &mut now);
-                for p in duo.builds[0].shape.skin(&now.bodies[0]) {
-                    least = least.min(duo.builds[1].shape.gap(&now.bodies[1], p));
+                for p in duo.ones[0].build.shape.skin(&now.bodies[0]) {
+                    least = least.min(duo.ones[1].build.shape.gap(&now.bodies[1], p));
                 }
             }
             assert!((-0.015..0.01).contains(&least), "{pair:?}: {least}");
@@ -1393,8 +1059,8 @@ mod tests {
         let f = join_hands(&duo, &mut g, 0.0, 1.0);
         assert!(f.clasp > 0.99);
         let palm = |k: usize| {
-            let w = duo.joints[k].arms[k][3];
-            g[k].pos[w] + g[k].rot[w] * duo.builds[k].palms[k].at
+            let w = duo.ones[k].joints.arms[k][3];
+            g[k].pos[w] + g[k].rot[w] * duo.ones[k].build.palms[k].at
         };
         assert!(palm(0).distance(palm(1)) < 0.015);
     }

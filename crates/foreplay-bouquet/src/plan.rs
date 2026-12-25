@@ -376,6 +376,40 @@ pub struct Rules {
     pub anywhere: bool,
     pub thick_follows: Vec<Follow>,
     pub size_follows: Vec<Follow>,
+    #[serde(skip_serializing_if = "Own::is_empty")]
+    pub own: Own,
+}
+
+/// Rules somebody wrote as a [`crate::Formula`]. An empty one does nothing, and so does one that
+/// cannot be read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own {
+    /// Times as many, such as `slope < 20 and noise(30) > 0.4`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thick: String,
+    /// Times as large, up to [`Own::LARGEST`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub size: String,
+    /// Degrees it faces, such as `to_road + 90`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub facing: String,
+}
+
+impl Own {
+    pub const LARGEST: f32 = 5.0;
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.thick.is_empty() && self.size.is_empty() && self.facing.is_empty()
+    }
+
+    /// The names of the other patches these rules ask about.
+    #[must_use]
+    pub fn patches(&self) -> Vec<String> {
+        let all = [&self.thick, &self.size, &self.facing].map(|t| crate::Formula::read(t).ok().flatten());
+        all.iter().flatten().flat_map(|f| f.patches()).map(String::from).collect()
+    }
 }
 
 impl Default for Rules {
@@ -393,6 +427,7 @@ impl Default for Rules {
             anywhere: false,
             thick_follows: Vec::new(),
             size_follows: Vec::new(),
+            own: Own::default(),
         }
     }
 }

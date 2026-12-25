@@ -18,9 +18,28 @@ use std::rc::Rc;
 use bevy_math::{Mat3, Quat, Vec2, Vec3};
 
 use crate::plan::{smooth_line, to_segment};
+use crate::formula::Read;
 use crate::{
-    Edit, Follow, FollowWhat, Ground, Habits, Matter, OnLine, Patch, Shape, SlotKey, Turn,
+    Edit, Follow, FollowWhat, Formula, Ground, Habits, Matter, OnLine, Own, Patch, Shape, SlotKey,
+    Turn,
 };
+
+/// Everything a patch stands among.
+#[derive(Clone, Copy)]
+pub struct Around<'a> {
+    pub ground: &'a dyn Ground,
+    /// Metres to the nearest thing that is in the way, such as what an earlier patch put down,
+    /// below zero inside it.
+    pub clear: &'a (dyn Fn(Vec2) -> f32 + Sync),
+    /// The patches a formula may ask about by name.
+    pub others: &'a [Patch],
+}
+
+impl std::fmt::Debug for Around<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Around").field("others", &self.others.len()).finish_non_exhaustive()
+    }
+}
 
 /// A box seen from above. A place on its lower side is in, on its upper side out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +49,8 @@ pub struct Window {
 }
 
 impl Window {
+    pub const EVERYWHERE: Self = Self { min: Vec2::splat(-1.0e9), max: Vec2::splat(1.0e9) };
+
     #[must_use]
     pub fn holds(&self, p: Vec2) -> bool {
         p.cmpge(self.min).all() && p.cmplt(self.max).all()
@@ -97,48 +118,55 @@ impl Why {
 
 /// Find the places of a patch, before the changes by hand: see [`apply_edits`].
 ///
-/// `habits` are those of the mix, in its order, each through [`crate::Pick::placed_by`]. `clear` gives the metres to the nearest thing that
-/// is in the way, such as what an earlier patch put down, below zero inside it. With a `window`,
-/// only the places in it, and just the same ones. Picks that follow a line themselves
+/// `habits` are those of the mix, in its order, each through [`crate::Pick::placed_by`]. With a
+/// `window`, only the places in it, and just the same ones. Picks that follow a line themselves
 /// ([`OnLine::Along`]) get no places on a line.
 #[must_use]
 pub fn fill(
     patch: &Patch,
     habits: &[Habits],
     ground: &dyn Ground,
-    clear: &dyn Fn(Vec2) -> f32,
+    clear: &(dyn Fn(Vec2) -> f32 + Sync),
     window: Option<Window>,
 ) -> Vec<Place> {
-    let work = Work::new(patch, habits, ground, clear);
-    let inside = |p: Vec2| window.is_none_or(|w| w.holds(p));
+    let windows = vec![vec![window.unwrap_or(Window::EVERYWHERE)]; habits.len()];
+    fill_in(patch, habits, Around { ground, clear, others: &[] }, &windows)
+}
+
+/// The same as [`fill`], for a patch among others, and with windows for each pick of the mix that
+/// do not overlap: grass is only needed near by, and oaks as far as one can see.
+#[must_use]
+pub fn fill_in(patch: &Patch, habits: &[Habits], around: Around<'_>, windows: &[Vec<Window>]) -> Vec<Place> {
+    let work = Work::new(patch, habits, around);
+    let inside = |pick: usize, p: Vec2| windows.get(pick).is_some_and(|w| w.iter().any(|w| w.holds(p)));
     if let Shape::Spots(spots) = &patch.shape {
         return (0..spots.len())
-            .filter(|i| inside(spots[*i].at))
             .filter_map(|i| work.spot(i))
+            .filter(|p| inside(p.pick, Vec2::new(p.at.x, p.at.z)))
             .collect();
     }
     let mut out: Vec<Place> = work
         .rows
         .iter()
-        .filter(|p| inside(p.spot))
+        .filter(|p| inside(p.pick, p.spot))
         .filter_map(|p| p.place)
         .collect();
-    let Some((mut lo, mut hi)) = work.drawn.bounds else {
+    let Some((lo, hi)) = work.drawn.bounds else {
         return out;
     };
-    if let Some(w) = window {
-        (lo, hi) = (lo.max(w.min), hi.min(w.max));
-    }
-    if !lo.cmple(hi).all() {
-        return out;
-    }
     for &s in &work.order {
-        let (a, b) = (work.cell_of(s, lo), work.cell_of(s, hi));
-        for z in a[1]..=b[1] {
-            for x in a[0]..=b[0] {
-                let stand = work.standing(s, [x, z]);
-                let seen = stand.iter().filter(|p| inside(p.spot));
-                out.extend(seen.filter_map(|p| p.place));
+        for w in windows.get(s).into_iter().flatten() {
+            let (lo, hi) = (lo.max(w.min), hi.min(w.max));
+            if !lo.cmple(hi).all() {
+                continue;
+            }
+            let (a, b) = (work.cell_of(s, lo), work.cell_of(s, hi));
+            for z in a[1]..=b[1] {
+                for x in a[0]..=b[0] {
+                    let stand = work.standing(s, [x, z]);
+                    let seen = stand.iter().filter(|p| w.holds(p.spot));
+                    out.extend(seen.filter_map(|p| p.place));
+                }
             }
         }
     }
@@ -150,12 +178,11 @@ pub fn fill(
 pub fn why(
     patch: &Patch,
     habits: &[Habits],
-    ground: &dyn Ground,
-    clear: &dyn Fn(Vec2) -> f32,
+    around: Around<'_>,
     pick: usize,
     at: Vec2,
 ) -> Why {
-    let work = Work::new(patch, habits, ground, clear);
+    let work = Work::new(patch, habits, around);
     let Some(sort) = work.sorts.get(pick) else {
         return Why::Outside;
     };
@@ -187,7 +214,8 @@ pub fn apply_edits(
     if patch.edits.is_empty() {
         return;
     }
-    let work = Work::new(patch, habits, ground, &|_| f32::INFINITY);
+    let clear = |_| f32::INFINITY;
+    let work = Work::new(patch, habits, Around { ground, clear: &clear, others: &[] });
     let inside = |p: Vec2| window.is_none_or(|w| w.holds(p));
     places.retain_mut(|p| match patch.edits.get(&p.key) {
         Some(e) if e.gone => false,
@@ -200,10 +228,8 @@ pub fn apply_edits(
         None => true,
     });
     for (key, e) in &patch.edits {
-        if e.gone || e.at.is_none() {
-            continue;
-        }
-        let Some((s, seat)) = work.seat(*key).filter(|(_, seat)| inside(seat.at)) else {
+        let Some(at) = e.at.filter(|_| !e.gone) else { continue };
+        let Some((s, seat)) = work.seat(*key).filter(|_| inside(at)) else {
             continue;
         };
         if let Some(grown) = work.growth(seat.late) {
@@ -270,14 +296,17 @@ struct Cell {
 type Kept<T> = RefCell<HashMap<(usize, CellId), Rc<T>>>;
 
 /// The drawing, made ready to be asked often. Agrees with [`Shape::edge`].
-struct Drawn {
+#[derive(Clone, Debug)]
+pub(crate) struct Drawn {
     outline: Vec<Vec2>,
     strokes: Vec<Pull>,
     /// The line of a line.
     curve: Vec<Vec2>,
+    spots: Vec<Vec2>,
     bounds: Option<(Vec2, Vec2)>,
 }
 
+#[derive(Clone, Debug)]
 struct Pull {
     points: Vec<Vec2>,
     lo: Vec2,
@@ -329,8 +358,17 @@ fn to_curve(p: Vec2, l: &[Vec2]) -> (f32, Vec2) {
     best
 }
 
+/// How much is left at so many metres from the edge, negative inside.
+pub(crate) fn soft(edge: f32, over: f32) -> f32 {
+    if over > 1.0e-3 {
+        (0.3 - edge / over).clamp(0.0, 1.0)
+    } else {
+        f32::from(edge <= 0.0)
+    }
+}
+
 impl Drawn {
-    fn new(patch: &Patch) -> Self {
+    pub(crate) fn new(patch: &Patch) -> Self {
         let (mut outline, mut strokes, mut curve) = (Vec::new(), Vec::new(), Vec::new());
         let pulls = |s: &[crate::Stroke]| -> Vec<Pull> {
             let some = s.iter().filter(|s| !s.points.is_empty());
@@ -351,6 +389,10 @@ impl Drawn {
             }
             Shape::Spots(_) => {}
         }
+        let spots = match &patch.shape {
+            Shape::Spots(s) => s.iter().map(|s| s.at).collect(),
+            _ => Vec::new(),
+        };
         let more = patch.rules.wider + patch.rules.soft_edge.max(0.0);
         let bounds = match &patch.shape {
             Shape::Spots(_) => None,
@@ -360,13 +402,14 @@ impl Drawn {
             outline,
             strokes,
             curve,
+            spots,
             bounds,
         }
     }
 
     /// Metres from the edge, negative inside, and how thickly it was painted there.
-    fn edge(&self, p: Vec2) -> (f32, f32) {
-        let mut d = f32::INFINITY;
+    pub(crate) fn edge(&self, p: Vec2) -> (f32, f32) {
+        let mut d = self.spots.iter().map(|s| s.distance(p)).fold(f32::INFINITY, f32::min);
         let n = self.outline.len();
         if n > 2 {
             let mut inside = false;
@@ -405,8 +448,12 @@ impl Drawn {
 struct Work<'a> {
     patch: &'a Patch,
     ground: &'a dyn Ground,
-    clear: &'a dyn Fn(Vec2) -> f32,
+    clear: &'a (dyn Fn(Vec2) -> f32 + Sync),
     drawn: Drawn,
+    /// The formulas for how many, how big and which way.
+    own: [Option<Formula>; 3],
+    /// The patches they ask about.
+    others: HashMap<String, (Drawn, f32)>,
     sorts: Vec<Sort<'a>>,
     /// The strewn picks, the most important first.
     order: Vec<usize>,
@@ -421,10 +468,15 @@ impl<'a> Work<'a> {
     fn new(
         patch: &'a Patch,
         habits: &'a [Habits],
-        ground: &'a dyn Ground,
-        clear: &'a dyn Fn(Vec2) -> f32,
+        Around { ground, clear, others }: Around<'a>,
     ) -> Self {
         let r = &patch.rules;
+        let own = [&r.own.thick, &r.own.size, &r.own.facing].map(|t| Formula::read(t).ok().flatten());
+        let asked = r.own.patches().into_iter().filter_map(|n| {
+            let p = others.iter().find(|p| p.name.eq_ignore_ascii_case(&n))?;
+            Some((n, (Drawn::new(p), p.rules.wider)))
+        });
+        let others = asked.collect();
         let whole: f32 = patch.mix.iter().map(|p| p.share.max(0.0)).sum();
         let line = matches!(patch.shape, Shape::Line { .. });
         let sorts: Vec<Sort> = patch
@@ -470,6 +522,8 @@ impl<'a> Work<'a> {
             ground,
             clear,
             drawn: Drawn::new(patch),
+            own,
+            others,
             sorts,
             order,
             needs: needs(),
@@ -506,28 +560,73 @@ impl<'a> Work<'a> {
             .product()
     }
 
+    /// What a formula reads at a place.
+    fn read(&self, r: &Read, p: Vec2) -> f32 {
+        let g = self.ground;
+        let degrees = |v: Vec2| if v == Vec2::ZERO { 0.0 } else { v.x.atan2(v.y).to_degrees() };
+        match r {
+            Read::Height => g.height(p.x, p.y),
+            Read::Slope => steep(g.normal(p.x, p.y)),
+            Read::Depth => g.depth(p.x, p.y).max(0.0),
+            Read::Edge => self.patch.rules.wider - self.drawn.edge(p).0,
+            Read::Road => g.to_way(p.x, p.y),
+            Read::Gap => (self.clear)(p).min(4.0),
+            Read::X => p.x,
+            Read::Z => p.y,
+            Read::Chance => {
+                let at = u64::from(p.x.to_bits()) << 32 | u64::from(p.y.to_bits());
+                Rng(mix(self.patch.seed ^ 0xC4A2, at)).f()
+            }
+            Read::Downhill => {
+                let n = g.normal(p.x, p.y);
+                degrees(Vec2::new(n.x, n.z))
+            }
+            Read::ToRoad => degrees(self.way(p)),
+            Read::On(m) => f32::from(g.matter(p.x, p.y) == *m),
+            Read::Noise(m, k) => {
+                let n = noise(self.patch.seed ^ 0xF0A7 ^ u64::from(*k) << 20, p / *m);
+                (0.5 + 0.85 * n).clamp(0.0, 1.0)
+            }
+            Read::To(name) => self.others.get(name).map_or(f32::INFINITY, |(d, wider)| d.edge(p).0 - wider),
+        }
+    }
+
+    /// A formula at a place, or 1 without one.
+    fn own(&self, i: usize, p: Vec2) -> f32 {
+        self.own[i].as_ref().map_or(1.0, |f| f.at(&|r| self.read(r, p)))
+    }
+
+    /// Towards the nearest way, or nowhere when there is none.
+    fn way(&self, p: Vec2) -> Vec2 {
+        let far = |d: Vec2| self.ground.to_way(p.x + d.x, p.y + d.y);
+        let x = far(Vec2::NEG_X) - far(Vec2::X);
+        let z = far(Vec2::NEG_Y) - far(Vec2::Y);
+        let way = Vec2::new(x, z);
+        if way.is_finite() { way } else { Vec2::ZERO }
+    }
+
     /// Size that the rules give to everything here.
     fn scale(&self, p: Vec2) -> f32 {
-        self.follow(&self.patch.rules.size_follows, p)
+        self.follow(&self.patch.rules.size_follows, p) * self.own(1, p).clamp(0.0, Own::LARGEST)
+    }
+
+    /// How many the rules let stand here.
+    fn many(&self, p: Vec2) -> f32 {
+        self.follow(&self.patch.rules.thick_follows, p) * self.own(0, p).clamp(0.0, 50.0)
     }
 
     /// How much of the drawing reaches this place: 1 well inside, 0 outside.
     fn cover(&self, p: Vec2) -> f32 {
         let (edge, amount) = self.drawn.edge(p);
         let d = edge - self.patch.rules.wider;
-        let soft = self.patch.rules.soft_edge;
-        let inside = if soft > 1.0e-3 {
-            // no edge in nature is a drawn line
-            let wander = if d.abs() < 2.0 * soft {
-                0.7 * soft * noise(self.patch.seed ^ 0xED6E, p / (1.7 * soft))
-            } else {
-                0.0
-            };
-            (0.3 - (d + wander) / soft).clamp(0.0, 1.0)
+        let over = self.patch.rules.soft_edge;
+        // no edge in nature is a drawn line
+        let wander = if over > 1.0e-3 && d.abs() < 2.0 * over {
+            0.7 * over * noise(self.patch.seed ^ 0xED6E, p / (1.7 * over))
         } else {
-            f32::from(d <= 0.0)
+            0.0
         };
-        inside * amount.max(0.0)
+        soft(d + wander, over) * amount.max(0.0)
     }
 
     /// How thick the patch is for a pick here.
@@ -546,7 +645,7 @@ impl<'a> Work<'a> {
             // as many as without groups, but closer together
             want *= 1.0 + sort.clump * (2.3 * group - 1.0);
         }
-        want * self.follow(&r.thick_follows, p)
+        want * self.many(p)
     }
 
     /// The least thickness at which a try as late as this one is made.
@@ -609,7 +708,8 @@ impl<'a> Work<'a> {
     fn widest(&self, s: usize) -> f32 {
         let most = |f: &Follow| f.factor[0].max(f.factor[1]).max(0.0);
         let follows = &self.patch.rules.size_follows;
-        self.sorts[s].foot * self.sorts[s].size[1] * follows.iter().map(most).product::<f32>()
+        let own = self.own[1].as_ref().map_or(1.0, |f| f.reach()[1].clamp(0.0, Own::LARGEST));
+        self.sorts[s].foot * self.sorts[s].size[1] * follows.iter().map(most).product::<f32>() * own
     }
 
     /// Whether a seat holds its own: the ground is good, and no earlier one of its class that holds
@@ -809,6 +909,9 @@ impl<'a> Work<'a> {
 
     /// Which way it looks.
     fn front(&self, turn: Turn, p: Vec2, any: Vec2) -> Vec2 {
+        if self.own[2].is_some() {
+            return towards(self.own(2, p)) + 0.05 * any;
+        }
         if let Some(deg) = self.patch.rules.facing {
             let a = deg.to_radians();
             // no two exactly alike
@@ -826,17 +929,7 @@ impl<'a> Work<'a> {
                 let way = to_curve(p, &self.drawn.curve).1 - p;
                 way.normalize_or(any)
             }
-            Turn::ToWay => {
-                let far = |d: Vec2| self.ground.to_way(p.x + d.x, p.y + d.y);
-                let x = far(Vec2::NEG_X) - far(Vec2::X);
-                let z = far(Vec2::NEG_Y) - far(Vec2::Y);
-                let way = Vec2::new(x, z);
-                if way.is_finite() {
-                    way.normalize_or(any)
-                } else {
-                    any
-                }
-            }
+            Turn::ToWay => self.way(p).normalize_or(any),
             Turn::ToWater => {
                 let ring = [2.0f32, 6.0, 18.0, 54.0, 160.0];
                 for m in ring {
@@ -941,6 +1034,11 @@ impl<'a> Work<'a> {
                 let out_way = way.normalize_or(Vec2::X).perp() * *side;
                 let at = l[j - 1] + way * t + out_way * off;
                 gone += half;
+                // a rule can thin a row out too, and make it lower
+                if self.many(at) <= Rng(mix(self.patch.seed ^ 0x7417, key)).f() {
+                    continue;
+                }
+                let size = size * self.scale(at);
                 let foot = sort.foot * size;
                 // on the inside of a bend they would crowd
                 let crowd = |p: &Stand| p.spot.distance(at) < 0.9 * (p.foot + foot);
@@ -953,7 +1051,7 @@ impl<'a> Work<'a> {
                     way.normalize_or(Vec2::X).perp()
                 };
                 let front = match sort.habits.turn {
-                    Turn::ToWay if self.patch.rules.facing.is_none() => front,
+                    Turn::ToWay if self.patch.rules.facing.is_none() && self.own[2].is_none() => front,
                     other => self.front(other, at, r.dir()),
                 };
                 let seat = Seat {
@@ -1071,7 +1169,7 @@ fn noise(seed: u64, p: Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Pick, Plan, Spot, Stroke};
+    use crate::{Areas, Pick, Plan, Shelf, Spot, Stroke, area};
 
     struct Hills;
 
@@ -1305,12 +1403,12 @@ mod tests {
     #[test]
     fn it_says_why_a_place_stays_empty() {
         let (p, mut h) = some();
-        let ask = |h: &[Habits], at: [f32; 2]| why(&p, h, &Hills, &free, 1, at.into());
+        let ask = |h: &[Habits], at: [f32; 2]| why(&p, h, Around { ground: &Hills, clear: &free, others: &[] }, 1, at.into());
         assert_eq!(ask(&h, [-10.0, -10.0]), Why::Outside);
         assert_eq!(ask(&h, [900.0, 0.0]), Why::OffTheMap);
         assert_eq!(ask(&h, [-30.0, 5.0]), Why::TooDeep);
         let mid = Vec2::new(15.0, 10.0);
-        assert_eq!(why(&p, &h, &Hills, &|_| 0.0, 1, mid), Why::Blocked);
+        assert_eq!(why(&p, &h, Around { ground: &Hills, clear: &|_| 0.0, others: &[] }, 1, mid), Why::Blocked);
         let all = all(&p, &h);
         let rock = flat(all.values().find(|p| p.pick == 0).unwrap());
         assert_eq!(ask(&h, rock.into()), Why::Taken(0));
@@ -1471,5 +1569,95 @@ mod tests {
         let n = fill(&p, &h, &Hills, &free, Some(w)).len();
         println!("{n} things of a stroke in {:?}", t.elapsed());
         assert!(n > 0);
+    }
+
+    #[test]
+    fn own_rules_decide_how_many_how_big_and_which_way() {
+        let (mut p, h) = some();
+        p.shape = square(80.0, 60.0);
+        let mut other = p.clone();
+        other.name = "Pond".into();
+        other.shape = Shape::Painted(vec![Stroke { points: vec![Vec2::new(40.0, 30.0)], radius: 12.0, amount: 1.0, erase: false }]);
+        let others = [other];
+        let around = Around { ground: &Hills, clear: &free, others: &others };
+        let everywhere = vec![vec![Window::EVERYWHERE]; 2];
+        let before = fill_in(&p, &h, around, &everywhere);
+
+        p.rules.own.thick = "slope < 12 and not in(\"pond\")".into();
+        let some = fill_in(&p, &h, around, &everywhere);
+        assert!(some.len() > 100 && some.len() < before.len());
+        for a in &some {
+            assert!(steep(Hills.normal(a.at.x, a.at.z)) < 12.0);
+            assert!(flat(a).distance(Vec2::new(40.0, 30.0)) >= 12.0);
+        }
+        // the small ones come where the large ones left room, and nothing else moves
+        let old: HashMap<SlotKey, Vec2> = before.iter().map(|a| (a.key, flat(a))).collect();
+        assert!(some.iter().all(|a| old.get(&a.key).is_none_or(|o| *o == flat(a))));
+
+        p.rules.own.size = "if(x < 40, 2, 0.5)".into();
+        p.rules.own.thick.clear();
+        p.rules.own.facing = "90".into();
+        let sized = fill_in(&p, &h, around, &everywhere);
+        let mean = |left: bool| {
+            let s: Vec<f32> = sized.iter().filter(|a| a.pick == 0 && (a.at.x < 40.0) == left).map(|a| a.size).collect();
+            s.iter().sum::<f32>() / s.len() as f32
+        };
+        assert!(mean(true) > 3.0 * mean(false));
+        assert!(sized.iter().all(|a| (a.turn * Vec3::Z).x > 0.8));
+        for (i, a) in sized.iter().enumerate() {
+            for b in &sized[..i] {
+                let r = |p: &Place| 0.99 * FOOT * h[p.pick].spacing * p.size;
+                assert!(flat(a).distance(flat(b)) > r(a) + r(b));
+            }
+        }
+        // a window agrees with its surroundings also under these rules
+        let w = Window { min: Vec2::new(30.0, 10.0), max: Vec2::new(50.0, 35.0) };
+        let mut part = fill_in(&p, &h, around, &[vec![w], vec![w]]);
+        let mut whole: Vec<Place> = sized.into_iter().filter(|a| w.holds(flat(a))).collect();
+        part.sort_by_key(|a| a.key);
+        whole.sort_by_key(|a| a.key);
+        assert_eq!(part, whole);
+
+        // one that cannot be read does nothing
+        p.rules.own = Own { thick: "slop <".into(), ..Own::default() };
+        assert_eq!(fill_in(&p, &h, around, &everywhere).len(), before.len());
+    }
+
+    #[test]
+    fn an_area_says_what_a_place_is_for() {
+        let mut shelf = Shelf::default();
+        shelf.add(Relax);
+        let mut plan = Plan::default();
+        let id = plan.add("By the pond", square(20.0, 10.0), vec![Pick::new("area.relax")]);
+        plan.add("Bench", Shape::Spots(vec![Spot { at: Vec2::new(50.0, 0.0), yaw: None, scale: 1.0 }]), vec![Pick::new("area.relax")]);
+        plan.patches[0].rules.soft_edge = 4.0;
+        plan.patches[1].rules.soft_edge = 0.0;
+        plan.patches[1].mix[0].settings.0.insert(area::REACH.into(), crate::Value::Number(3.0));
+        plan.patches[1].mix[0].settings.0.insert(area::STRENGTH.into(), crate::Value::Number(0.5));
+        let areas = Areas::of(&plan, &shelf);
+        let much = |x: f32, z: f32| areas.much("area.relax", Vec2::new(x, z));
+        assert_eq!([much(10.0, 5.0), much(50.0, 2.9), much(50.0, 3.1), much(30.0, 5.0)], [1.0, 0.5, 0.0, 0.0]);
+        assert!(much(10.0, 0.0) > 0.0 && much(10.0, 0.0) < 0.5, "it fades towards the edge");
+        assert_eq!(areas.at(Vec2::new(10.0, 5.0)).next().map(|a| a.0.patch), Some(id));
+        plan.patches[0].hidden = true;
+        assert_eq!(Areas::of(&plan, &shelf).all.len(), 1);
+    }
+
+    struct Relax;
+    impl crate::Kind for Relax {
+        fn card(&self) -> &crate::Card {
+            static CARD: std::sync::OnceLock<crate::Card> = std::sync::OnceLock::new();
+            CARD.get_or_init(|| crate::Card { id: "area.relax".into(), name: "Relax".into(), family: crate::Family::Areas, words: String::new() })
+        }
+        fn settings(&self) -> &[crate::Setting] {
+            static ALL: std::sync::OnceLock<Vec<crate::Setting>> = std::sync::OnceLock::new();
+            ALL.get_or_init(area::settings)
+        }
+        fn habits(&self, _: &crate::Settings) -> Habits {
+            Habits::default()
+        }
+        fn grow(&self, _: &crate::Ask<'_>) -> Result<crate::Grown, String> {
+            Ok(crate::Grown::default())
+        }
     }
 }

@@ -13,7 +13,7 @@ use crate::wave::ease;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
 use std::collections::BTreeMap;
-use foreplay_eyes::{AnimalEye, Eye as Eyes, EyePicture};
+use foreplay_eyes::{AnimalEye, Eye as Eyes};
 use foreplay_ombre::picture::Shot;
 use foreplay_ombre::trail::{PATCHES, SHEEN_WGSL};
 use foreplay_seaflora::{SeaMesh, SeaVertex};
@@ -269,23 +269,8 @@ impl Look {
                 fill(&net_t, k as u32, layer as u32, bytemuck::cast_slice(m), size >> k, 2);
             }
         }
-        // all eyes: iris and white of each, one after the other
-        let size = 256u32;
-        let eyes: Vec<EyePicture> = std::thread::scope(|s| {
-            let mut all: Vec<_> = EYES.iter().map(|who| s.spawn(|| Eyes::animal(*who, 3).picture(size))).collect();
-            all.push(s.spawn(|| person.picture(size)));
-            all.into_iter().filter_map(|h| h.join().ok()).collect()
-        });
-        let eyes_t = make("eyes", [size, size, 2 * eyes.len() as u32], super::full_mips(size), wgpu::TextureFormat::Rgba8UnormSrgb, put);
-        for (layer, mips) in eyes.iter().flat_map(|e| &e.layers).enumerate() {
-            for (k, m) in mips.iter().enumerate() {
-                fill(&eyes_t, k as u32, layer as u32, m, size >> k, 4);
-            }
-        }
-        let eyes_v = eyes_t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let four = |v: &[f32; 4]| format!("vec4<f32>({:.6}, {:.6}, {:.6}, {:.6})", v[0], v[1], v[2], v[3]);
-        let shapes: Vec<String> = eyes.iter().map(|e| format!("EyeShape({})", e.shape.iter().map(four).collect::<Vec<_>>().join(", "))).collect();
-        let shapes = format!("const EYES = array<EyeShape, {}>({});", shapes.len(), shapes.join(",\n"));
+        let (eyes_v, shapes) = super::sights(&device, &queue, &EYES, person);
+        let shapes = format!("const EYES = array<EyeShape, {}>({});", shapes.len(), shapes.iter().map(|s| format!("EyeShape({})", s.map(|v| format!("vec4<f32>({:.6}, {:.6}, {:.6}, {:.6})", v[0], v[1], v[2], v[3])).join(", "))).collect::<Vec<_>>().join(",\n"));
         let shade = make("deep shade", [SHADE, SHADE, 1], 1, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
         let floor_v = floor_t.create_view(&Default::default());
         let net_v = net_t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
@@ -422,7 +407,7 @@ impl Look {
         let radius = lods.iter().flat_map(|l| &l.0.vertices).map(|c| Vec3::from(c.position).length()).fold(0.0, f32::max);
         let lods = lods
             .iter()
-            .map(|(m, far)| (Solid { corners: b(bytemuck::cast_slice(&m.vertices), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(&m.indices), wgpu::BufferUsages::INDEX), count: m.indices.len() as u32 }, *far))
+            .map(|(m, far)| (Solid { furry: false, corners: b(bytemuck::cast_slice(&m.vertices), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(&m.indices), wgpu::BufferUsages::INDEX), count: m.indices.len() as u32 }, *far))
             .collect();
         self.reef.as_mut().map_or(0, |r| {
             r.plants.push(Model { lods, radius, clear: false, furry: false });
@@ -462,7 +447,7 @@ impl Look {
         let radius = lods.iter().flat_map(|l| l.0).map(|c| Vec3::from(c.skin.at).length()).fold(0.0, f32::max);
         let lods = lods
             .iter()
-            .map(|(c, i, far)| (Solid { corners: b(bytemuck::cast_slice(c), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(i), wgpu::BufferUsages::INDEX), count: i.len() as u32 }, *far))
+            .map(|(c, i, far)| (Solid { furry: false, corners: b(bytemuck::cast_slice(c), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(i), wgpu::BufferUsages::INDEX), count: i.len() as u32 }, *far))
             .collect();
         
         self.reef.as_mut().map_or(0, |r| {
@@ -845,8 +830,8 @@ impl Look {
         reef.targets = Some((
             size,
             Own {
-                solids: pass_group(&self.device, &self.pass_layout, [&blank, &none, &reef.shade], &self.linear),
-                behind: pass_group(&self.device, &self.pass_layout, [&view(&t.copy_tex), &view(&t.depth_copy_tex), &reef.shade], &self.linear),
+                solids: pass_group(&self.device, &self.pass_layout, [&blank, &none, &reef.shade], &self.linear, &self.sights),
+                behind: pass_group(&self.device, &self.pass_layout, [&view(&t.copy_tex), &view(&t.depth_copy_tex), &reef.shade], &self.linear, &self.sights),
                 shafts,
                 shafts_group,
             },

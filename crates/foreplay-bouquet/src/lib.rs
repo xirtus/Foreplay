@@ -17,20 +17,24 @@
 //!
 //! Units are metres and degrees, y is up, and colours are linear.
 
+pub mod area;
 pub mod fill;
+pub mod formula;
 mod ground;
 mod kind;
 mod plan;
 mod setting;
 
-pub use fill::{Place, Why, Window, apply_edits, fill, why};
+pub use area::{Area, Areas};
+pub use fill::{Around, Place, Why, Window, apply_edits, fill, fill_in, why};
+pub use formula::Formula;
 pub use ground::{Flat, Ground, Matter};
 pub use kind::{
     Ask, Card, Draw, Family, FootGrid, Grown, Habits, Kind, LandChange, Lod, OnLine, Part, Seat,
     Shelf, Skin, Turn, Vertex, grain,
 };
 pub use plan::{
-    Edit, Follow, FollowWhat, Patch, PatchId, Pick, PlacesOf, Plan, Rules, Shape, SlotKey, Spot, Stroke,
+    Edit, Follow, FollowWhat, Own, Patch, PatchId, Pick, PlacesOf, Plan, Rules, Shape, SlotKey, Spot, Stroke,
 };
 pub use setting::{Changes, Dial, Setting, SettingKind, Settings, Value};
 

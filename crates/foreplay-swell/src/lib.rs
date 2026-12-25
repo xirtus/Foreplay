@@ -12,9 +12,12 @@ pub mod dive;
 pub mod ride;
 pub mod sheet;
 #[cfg(feature = "surfer")]
+pub mod sight;
+#[cfg(feature = "surfer")]
 pub mod surfer;
 #[cfg(feature = "surfer")]
 pub mod flock;
+#[cfg(feature = "surfer")]
 pub mod pod;
 pub mod tank;
 pub mod wave;

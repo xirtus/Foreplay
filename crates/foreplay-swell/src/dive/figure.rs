@@ -9,8 +9,8 @@
 use super::shape::{Shape, curve, kind};
 use super::swim::Diver;
 use super::life::Cut;
-use super::{garden, life};
-use crate::look::{Bone, Corner, EYES, Hung, Place, packed};
+use crate::look::{Bone, Corner, EYES, Hung, Place};
+use crate::sight::Sight;
 use crate::surfer::Finished;
 use crate::wave::ease;
 use bevy_math::{Quat, Vec2, Vec3};
@@ -49,12 +49,8 @@ pub struct Figure {
     colour: Vec<(Vec3, f32, f32)>,
     tris: Vec<u32>,
     /// What their eyes are like.
-    pub sight: Arc<foreplay_eyes::Eye>,
-    /// Middle, gaze and radius of each eye, seen from the skull at rest.
-    globes: [(Vec3, Vec3, f32); 2],
-    /// What fills the slits of the lids behind them.
-    whites: (Vec<Vec3>, Vec<u32>),
-    head: Vec<Corner>,
+    pub sight: Arc<Sight>,
+    head: Vec<Hung>,
     head_tris: Vec<u32>,
     mask: Shape,
     pack: Shape,
@@ -118,23 +114,17 @@ impl Figure {
         swimmer.sk = swimmer.sk.scaled(body.scale);
 
         // the face, for the mask to sit on
-        let eyes = &f.head[0].at;
-        let (l, r): (Vec<Vec3>, Vec<Vec3>) = eyes.iter().partition(|p| p.x > 0.0);
+        let [l, r] = f.sight.balls.each_ref().map(|b| &b.seen);
         let mean = |v: &[Vec3]| v.iter().sum::<Vec3>() / v.len().max(1) as f32;
-        let eye = (mean(&l) + mean(&r)) * 0.5;
+        let eye = (mean(l) + mean(r)) * 0.5 + f.skull;
         let front = |x: f32, y: f32| {
             mesh.positions.iter().map(|p| Vec3::from(*p)).filter(|p| (p.x - x).abs() < 0.010 && (p.y - y).abs() < 0.010 && p.z > 0.0).map(|p| p.z).fold(eye.z - 0.03, f32::max)
         };
         let mouth = Vec3::new(0.0, eye.y - 0.070, 0.0);
         let mouth = mouth.with_z(front(0.0, mouth.y)) - f.skull;
         let mask = mask(eye - f.skull, &|x, y| front(x + f.skull.x, y + f.skull.y) - f.skull.z, &mesh.positions.iter().map(|p| Vec3::from(*p) - f.skull).collect::<Vec<_>>(), mouth);
-        let mut head = Vec::new();
-        let mut head_tris = Vec::new();
-        for (part, k) in f.head[1..].iter().zip([kind::HAIR]) {
-            let base = head.len() as u32;
-            head.extend(part.at.iter().zip(&part.normal).zip(&part.colour).map(|((p, n), c)| Corner { at: (*p - f.skull).to_array(), normal: n.to_array(), colour: c.to_array(), kind: k }));
-            head_tris.extend(part.tris.iter().flatten().map(|i| i + base));
-        }
+        let head = f.hair.hung(f.skull, 0);
+        let head_tris = f.hair.tris.iter().flatten().copied().collect();
 
         // straps lie where the body is: over both shoulders, across the chest, round the waist
         let near = |q: Vec3, facing: Vec3| {
@@ -172,8 +162,6 @@ impl Figure {
             // the suit is drawn for somebody 1.75 m tall
             places: f.places.iter().map(|p| Place { at: p.at.map(|x| x / tall), ..*p }).collect(),
             sight: f.sight,
-            whites: (f.head[0].at.iter().map(|p| *p - f.skull).collect(), f.head[0].tris.iter().flatten().copied().collect()),
-            globes: f.globes.map(|(c, g, r)| (c - f.skull, g, r)),
             mask,
             pack: pack(),
             pocket: pocket(),
@@ -373,7 +361,7 @@ impl Figure {
                 let (mut out, mut tris) = (Vec::new(), Vec::new());
                 for (id, (from, to)) in hairs.iter().copied().enumerate() {
                     // brows and lashes are short, and lose their shape sooner
-                    let long = Vec3::from(self.head[from].at).distance(Vec3::from(self.head[to - 1].at));
+                    let long = Vec3::from(self.head[from].skin.at).distance(Vec3::from(self.head[to - 1].skin.at));
                     let n = if long < 0.022 { n.div_ceil(6) } else { n };
                     if id % n != 0 {
                         continue;
@@ -383,9 +371,9 @@ impl Figure {
                     let steps = (0..last).step_by(stride).chain([last]);
                     for (i, k) in steps.enumerate() {
                         let pair = [self.head[from + 2 * k], self.head[from + 2 * k + 1]];
-                        let mid = (Vec3::from(pair[0].at) + Vec3::from(pair[1].at)) * 0.5;
+                        let mid = (Vec3::from(pair[0].skin.at) + Vec3::from(pair[1].skin.at)) * 0.5;
                         let a = out.len() as u32;
-                        out.extend(pair.map(|c| Hung { skin: Corner { at: (mid + (Vec3::from(c.at) - mid) * wide).to_array(), ..c }, bones: [0; 4], weights: [1.0, 0.0, 0.0, 0.0], grain: packed(Vec3::Y) }));
+                        out.extend(pair.map(|c| Hung { skin: Corner { at: (mid + (Vec3::from(c.skin.at) - mid) * wide).to_array(), ..c.skin }, ..c }));
                         if i > 0 {
                             tris.extend([a - 2, a - 1, a, a, a - 1, a + 1]);
                         }
@@ -399,38 +387,14 @@ impl Figure {
     /// Both eyeballs at rest, for `Look::add_beast`: a bone each, and one for the white in the corners.
     #[must_use]
     pub fn eyeballs(&self) -> (Vec<Hung>, Vec<u32>) {
-        let (mut hung, mut tris) = (Vec::new(), Vec::new());
-        for (bone, (at, gaze, radius)) in self.globes.iter().enumerate() {
-            let up = (Vec3::Y - *gaze * gaze.y).normalize_or(Vec3::Y);
-            life::set_eye(&self.sight.anatomy, EYES.len(), (bone, *at, *gaze, up, *radius), -at.x, &mut hung, &mut tris);
-        }
-        // the white in the corners, where no ball reaches; it stays as the balls turn
-        let first = hung.len() as u32;
-        hung.extend(self.whites.0.iter().map(|p| {
-            let (at, gaze, radius) = self.globes[usize::from(p.distance(self.globes[1].0) < p.distance(self.globes[0].0))];
-            let x = Vec3::Y.cross(gaze).normalize_or(Vec3::X);
-            let d = (*p - at) / radius;
-            let own = Vec3::new(d.dot(x), d.dot(gaze.cross(x)), d.dot(gaze));
-            Hung { skin: Corner { at: p.to_array(), normal: (gaze.cross(x) * radius).to_array(), colour: own.to_array(), kind: kind::EYE + EYES.len() as f32 }, bones: [2, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0], grain: packed(gaze) }
-        }));
-        tris.extend(self.whites.1.iter().map(|i| first + i));
-        (hung, tris)
+        self.sight.corners(EYES.len())
     }
 
-    /// Those bones when they look at `to`, as far as eyes turn, with the small jumps they never stop making.
+    /// Those bones when they look at `to`.
     #[must_use]
     pub fn looks_at(&mut self, to: Vec3, time: f32) -> [Bone; 3] {
         let (_, at, turn) = self.body.pose_of(&self.joints, 0.18 + 0.75 * self.armed);
-        let n = (time * 1.4) as usize;
-        let jump = Vec3::new(garden::luck(n, 531) - 0.5, (garden::luck(n, 532) - 0.5) * 0.5, 0.0) * 0.14;
-        let [l, r] = self.globes.map(|(c, gaze, _)| {
-            let p = at + turn * c;
-            let want = (turn.inverse() * (to - p)).normalize_or(gaze) + jump;
-            let (axis, angle) = Quat::from_rotation_arc(gaze, want.normalize_or(gaze)).to_axis_angle();
-            let q = turn * Quat::from_axis_angle(axis, angle.min(0.42));
-            [q.to_array(), (p - q * c).extend(0.0).to_array()]
-        });
-        [l, r, [turn.to_array(), at.extend(0.0).to_array()]]
+        self.sight.bones(at, turn, to, time)
     }
 
     /// Everything as it is now.

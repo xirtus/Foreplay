@@ -10,9 +10,9 @@ use super::garden::luck;
 use super::shape::kind;
 use super::site::Site;
 use crate::look::{Beast, Bone, Corner, EYES, Hung, packed};
+use crate::sight::see;
 use crate::wave::ease;
-use bevy_math::{IVec3, Mat3, Quat, Vec2, Vec3};
-use foreplay_eyes::{EyeAnatomy, EyeRecipe, UvLayout};
+use bevy_math::{IVec3, Quat, Vec2, Vec3};
 use foreplay_fauna::moon_jelly::Pulse;
 use foreplay_fauna::swim::Swimmer;
 use foreplay_fauna::seabird_life::{self, Doing, Wish};
@@ -141,23 +141,6 @@ fn coarser((corners, tris): (&[Hung], &[u32]), h: f32) -> (Vec<Hung>, Vec<u32>) 
     (corners, tris)
 }
 
-/// One of our eyes, number `n` of the picture. Its corners carry what the picture needs to see into
-/// it: for a colour the place in the eye's own frame, for a normal its up, a radius long, for a lie its gaze.
-/// `e` is its bone, middle, gaze, up and radius; `nose` is above 0 where the nose is on its +x side.
-pub(super) fn set_eye(shape: &EyeAnatomy, n: usize, (bone, at, gaze, up, radius): (usize, Vec3, Vec3, Vec3, f32), nose: f32, hung: &mut Vec<Hung>, tris: &mut Vec<u32>) {
-    let ball = shape.outer_mesh(12, 28, UvLayout::default());
-    let x = up.cross(gaze).normalize_or(Vec3::X);
-    let nose = if nose < 0.0 { -1.0 } else { 1.0 };
-    let turn = Mat3::from_cols(x * nose, gaze.cross(x), gaze);
-    let first = hung.len() as u32;
-    let kind = kind::EYE + n as f32 + if nose < 0.0 { 0.25 } else { 0.0 };
-    hung.extend(ball.positions.iter().map(|p| {
-        let p = *p / shape.globe_radius;
-        Hung { skin: Corner { at: (at + turn * p * radius).to_array(), normal: (up * radius).to_array(), colour: p.to_array(), kind }, bones: [bone as u8, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0], grain: packed(gaze) }
-    }));
-    tris.extend(ball.indices.iter().map(|i| first + i));
-}
-
 /// A hide with this on it, as the picture knows it.
 fn hide(c: Cover) -> f32 {
     kind::HIDE + 0.05 * c as u32 as f32
@@ -177,20 +160,8 @@ fn kind_of(body: &Body, k: f32, near: f32, cells: &[(f32, f32)]) -> Kind {
         })
         .collect();
     let mut tris = body.indices.clone();
-    // the plain dark balls make way for real eyes, last first so that the others keep their place
-    let mut eyes: Vec<_> = body.eyes.iter().collect();
-    eyes.sort_by_key(|e| std::cmp::Reverse(e.indices.start));
-    for e in eyes {
-        if let Some(n) = EYES.iter().position(|w| *w == e.who) {
-            tris.drain(e.indices.clone());
-            let gaze = e.gaze.normalize();
-            let x = e.up.cross(gaze);
-            set_eye(&EyeRecipe::animal(e.who, 3).anatomy, n, (e.bone, e.at, gaze, e.up, e.radius), x.z, &mut hung, &mut tris);
-        } else {
-            for i in &body.indices[e.indices.clone()] {
-                hung[*i as usize].skin.kind = kind::GLOSS;
-            }
-        }
+    for i in see(body, &EYES, &mut hung, &mut tris) {
+        hung[i as usize].skin.kind = kind::GLOSS;
     }
     let ends = body.vertices.iter().map(|v| v.pos.z).fold((f32::MAX, f32::MIN), |a, z| (a.0.min(z), a.1.max(z)));
     let mut lods: Vec<Cut> = cells.iter().map(|(h, far)| (coarser((&hung, &tris), *h), *far)).map(|((c, t), f)| (c, t, f)).collect();
@@ -515,8 +486,12 @@ pub struct Animal {
 impl Animal {
     /// `id` is its luck: light or dark, bold or shy.
     #[must_use]
-    pub fn new(who: Who, mover: Mover, size: f32, id: usize) -> Self {
+    pub fn new(who: Who, mut mover: Mover, size: f32, id: usize) -> Self {
         let place = mover.at();
+        if let Mover::Fish(s) = &mut mover {
+            // a larger one beats its tail more slowly
+            s.size = size;
+        }
         Self {
             who,
             mover,
