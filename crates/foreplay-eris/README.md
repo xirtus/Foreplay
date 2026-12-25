@@ -172,7 +172,7 @@ At `pace` 24 a game minute is 2.5 seconds of play, so spread the step over frame
 
 **Animals** (`animal.rs`): deer, rabbits, raccoons, coyotes, a puma, hawks, owls and crows, each with its own hours, all at one waterhole. Prey remembers where it was frightened and stays away for a while. Hunters go where prey must come. Raccoons know when the diner shuts.
 
-**How cats hunt** (`stalk.rs`): `World` settles who gets whom. Where somebody watches, a `Hunt` plays it out: tell it how far the prey is and whether it looks up, and do what it says: walk up, creep, wait, rush or give up. Puma, lynx and bobcat, from field studies; what is a guess says so.
+**How cats hunt** (`stalk.rs`): `World` settles who gets whom. Where somebody watches, a `Hunt` plays it out: tell it how far the prey is and whether it looks up, and do what it says: walk up, creep, wait, rush or give up. Puma, lynx and bobcat, from field studies; what is a guess says so. `Kill` goes on from the catch: where the cat bites (the throat of big prey, the nape of small), how long its prey fights, how long it is still held, and when the cat eats.
 
 **What they carry inside** (`inner.rs`): events are remembered by how they felt, and color the mood. Whoever stands by knows what somebody did, tells it, and sometimes blames the wrong one, which is logged. What did somebody good at this hour and place becomes a habit, and friends copy it.
 

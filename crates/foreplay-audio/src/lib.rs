@@ -9,6 +9,7 @@ pub mod harmonix_gameplay_volumes;
 pub mod imuse;
 pub mod interactive;
 pub mod klank_canopy;
+pub mod band_voice;
 pub mod island_soundscape;
 pub mod modal_graph;
 pub mod physical_metasound;
@@ -49,6 +50,7 @@ pub use interactive::{
     MAX_INTERACTIVE_CLIPS, MAX_SYNCHRONIZED_STREAMS, SyncLengthMode, SynchronizedStem,
     TransitionFromTime, TransitionRule, TransitionSchedule, TransitionToTime,
 };
+pub use band_voice::BandStem;
 pub use train_voice::TrainTelemetry;
 pub use island_soundscape::{
     EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, StepSurface,

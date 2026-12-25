@@ -519,7 +519,7 @@ impl Plan {
                 // The others have a finer line round the eye.
                 // A fox has the two corners only.
                 if self.name == "red fox" {
-                    return point(vec2(0.90, -0.10), vec2(1.72, -0.62), 0.27).max(point(
+                    return point(vec2(0.74, -0.06), vec2(1.72, -0.55), 0.30).max(point(
                         vec2(-0.85, 0.12),
                         vec2(-1.70, -0.30),
                         0.17,
@@ -621,6 +621,9 @@ impl Plan {
             let cut = smooth(0.24, 0.02, fold);
             (gaze * (0.20 * belly + 0.05 * brow - 0.05 * cut) - up * 0.10 * hang) * ends * r
         };
+        // At the nose a fox has a fold of bare skin, violet grey and damp.
+        let fox = self.name == "red fox";
+        let corner = if fox { vec3(0.040, 0.029, 0.033) } else { vec3(0.009, 0.007, 0.0065) };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
             let bulge = heavy(v.pos);
@@ -631,8 +634,8 @@ impl Plan {
             if high.abs() < 5.0 * r && away < 4.0 * r {
                 let dark = points(v.pos);
                 v.grain = comb(v.pos, v.grain, v.normal);
-                v.colour = brow(v.pos, v.colour).lerp(vec3(0.009, 0.007, 0.0065), dark);
-                v.hair *= (1.0 - 0.6 * dark) * short(v.pos);
+                v.colour = brow(v.pos, v.colour).lerp(corner, dark);
+                v.hair *= (1.0 - if fox { 1.0 } else { 0.6 } * dark) * short(v.pos);
             }
             if high < -0.9 * r || high > 4.0 * r || away > 2.6 * r {
                 continue;
@@ -773,7 +776,9 @@ impl Plan {
             let [end, full] = slit.bare(a);
             let dark = smooth(end, full, s).max(points(pos));
             skin.grain = comb(pos, skin.grain, normal);
-            skin.colour = brow(pos, skin.colour).lerp(slit.skin, dark);
+            // Its rim stays black, the corner before it does not.
+            let lid = if fox { slit.skin.lerp(corner, points(pos) * smooth(0.06, 0.20, s)) } else { slit.skin };
+            skin.colour = brow(pos, skin.colour).lerp(lid, dark);
             if self.name == "pig" {
                 // Mauve where the skin is thinnest, and a tear has dried in a
                 // thin line down from the corner at the nose.
@@ -798,14 +803,14 @@ impl Plan {
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if male {
                 smooth(0.02, 0.12, s)
-            } else if wolf || boar {
+            } else if wolf || boar || self.sight == AnimalEye::Mouse {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
             };
             skin.hair *= smooth(1.0, 0.95, s);
             skin.hair *= (1.0 - 0.85 * dark) * short(pos);
-            skin.rough += (0.80 - skin.rough) * dark;
+            skin.rough += (if fox { 0.42 } else { 0.80 } - skin.rough) * dark;
             // The edge itself is wet.
             let wet = if male { 0.75 } else { 0.16 };
             skin.rough += (wet - skin.rough) * smooth(0.03, -0.02, s);
@@ -1054,7 +1059,7 @@ impl Plan {
             (_, "red fox") => Slit {
                 up: 0.46,
                 low: 0.45,
-                ends: [1.38, 1.14],
+                ends: [0.96, 1.14],
                 level: 0.50,
                 dark: [0.33, 0.52, 0.40],
                 dive: 0.36,
@@ -1396,8 +1401,8 @@ impl Plan {
             },
             // A bead that stands out of the fur, all pupil, in a thin dark rim.
             (AnimalEye::Mouse, _) => Slit {
-                up: 0.92,
-                low: 0.92,
+                up: 0.80,
+                low: 0.80,
                 ends: [1.24, 1.14],
                 level: 0.12,
                 dark: [0.12, 0.24, 0.14],

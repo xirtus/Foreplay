@@ -23,7 +23,7 @@ use crate::together::Partner;
 use crate::{Person, PoseSpec, Side};
 use bevy_math::{Quat, Vec3};
 use foreplay_motion::music::fingers::HandShape;
-use foreplay_motion::music::{self, Played, Score, Skill};
+use foreplay_motion::music::{self, Guitar, Piano, Played, Score, Skill};
 
 fn ease(u: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
@@ -40,6 +40,17 @@ pub struct Musician {
     shapes: [HandShape; 2],
     now: Played,
     at: f32,
+}
+
+/// What hands on an instrument hold down ([`Musician::hears`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The piano keys that are down, as MIDI has them.
+    pub keys: Vec<u8>,
+    /// The fret each string is held at, highest string first; 0 is open.
+    pub frets: [u8; 6],
+    /// Strings that skin only touches, which would sound dull.
+    pub damped: [bool; 6],
 }
 
 impl Musician {
@@ -77,8 +88,9 @@ impl Musician {
         for h in 0..2 {
             let (driver, pose) = self.body.parts();
             let bone = driver.hand(h);
-            let (wrist, _) = self.playing.wrist(h, &self.now);
-            driver.reach(h, wrist, pose.world[bone], pose);
+            let (wrist, turn) = self.playing.wrist(h, &self.now);
+            // To the degree: a fingertip is far from the wrist.
+            driver.reach(h, wrist, turn * self.shapes[h].own.inverse(), pose);
             bends[h] = self.now.hands[h].bends(&self.shapes[h], pose.pos[bone], pose.world[bone] * self.shapes[h].own);
         }
         let mut spec = self.body.spec();
@@ -93,6 +105,66 @@ impl Musician {
     #[must_use]
     pub fn skull(&self) -> (Vec3, Quat) {
         self.body.skull()
+    }
+
+    /// What this skin, of [`Self::pose`], would sound on the real instrument:
+    /// nothing is asked of the notes, only which keys are down under it, or
+    /// how short it holds each string. For the drums, nothing.
+    #[must_use]
+    pub fn hears(&self, person: &Person, skin: &[[f32; 3]]) -> Held {
+        let mut held = Held::default();
+        // The middle and the edges of the triangles too, or a fingertip
+        // could slip by a string.
+        let points = |on: &dyn Fn(Vec3) -> Vec3, near: &dyn Fn(Vec3) -> bool, each: &mut dyn FnMut(Vec3)| {
+            for t in person.triangles() {
+                let [a, b, c] = t.map(|i| on(Vec3::from(skin[i as usize])));
+                if near(a) {
+                    [a, b, c, (a + b) / 2.0, (b + c) / 2.0, (a + c) / 2.0, (a + b + c) / 3.0].into_iter().for_each(&mut *each);
+                }
+            }
+        };
+        if let Some(piano) = self.playing.piano() {
+            let mut deep = [0.0f32; 128];
+            points(&|p| p, &|p| p.z > piano.front - 0.02 && (p.y - piano.top).abs() < 0.05, &mut |p| {
+                let back = p.z - piano.front;
+                for key in Piano::KEYS {
+                    let off = Piano::across(key) - p.x;
+                    let (on, top) = if Piano::is_black(key) {
+                        (back > Piano::BLACK && off.abs() < 0.0045, piano.top + Piano::RAISED)
+                    } else {
+                        // White keys are whole in front of the black ones.
+                        let [low, high] = if back > Piano::BLACK { Piano::room(key) } else { [-0.5 * Piano::WHITE, 0.5 * Piano::WHITE] };
+                        (back > 0.0 && off > low + 0.001 && off < high - 0.001, piano.top)
+                    };
+                    if on {
+                        deep[usize::from(key)] = deep[usize::from(key)].max(top - p.y);
+                    }
+                }
+            });
+            held.keys = Piano::KEYS.filter(|k| deep[usize::from(*k)] > 0.5 * Piano::DIP).collect();
+        }
+        if let Some((at, turn)) = self.now.guitar {
+            let back = turn.inverse();
+            // How far from the bridge skin presses, and touches, each string.
+            let (mut press, mut touch) = ([Guitar::SCALE; 6], [Guitar::SCALE; 6]);
+            points(&|p| back * (p - at), &|p| p.x > 0.24 && p.x < Guitar::SCALE && p.y.abs() < 0.05 && p.z.abs() < 0.03, &mut |p| {
+                // What is below the board is the thumb behind the neck.
+                for s in (0..6).filter(|_| p.z > Guitar::BOARD - 0.002) {
+                    if (p.y - Guitar::string(s, p.x)).abs() < 0.0012 {
+                        if p.z < 0.5 * Guitar::BOARD {
+                            press[s] = press[s].min(p.x);
+                        }
+                        if p.z < -0.0003 {
+                            touch[s] = touch[s].min(p.x);
+                        }
+                    }
+                }
+            });
+            // It sounds from the first wire on the bridge's side of the finger.
+            held.frets = press.map(|x| (1..=Guitar::FRETS).rev().find(|f| Guitar::fret(*f) < x && x < Guitar::SCALE - 1e-4 && Guitar::fret(f - 1) >= x).unwrap_or(0));
+            held.damped = std::array::from_fn(|s| touch[s] < press[s] - 0.012);
+        }
+        held
     }
 
     /// The face that goes with the music: calm and closed in when it is soft,
@@ -133,6 +205,7 @@ mod tests {
     #[test]
     fn real_people_play() {
         for n in [1, 2, 5] {
+            let n = std::env::var("WHO").ok().and_then(|v| v.parse().ok()).unwrap_or(n);
             let person = Person::random(n).unwrap();
             let tune = tunes::fur_elise().later(1.0);
             let mut p = Musician::new(&person, Skill::Piano, &tune).unwrap();
@@ -200,5 +273,64 @@ mod tests {
             println!("{n}: into the guitar: chest {:?}, thighs {:?}", worst[0], worst[1]);
             assert!(worst[0].0 < 0.008 && worst[1].0 < 0.012, "{n}: {worst:?}");
         }
+    }
+
+    /// Only from the skin on strings and keys: which notes would sound? The
+    /// very ones that the score has.
+    #[test]
+    fn the_hands_would_sound_the_notes() {
+        let waltz = tunes::plaza_waltz();
+        // How many places may be off: at the widest stretch of the Romance,
+        // over five frets, small hands don't quite make a note or two, and
+        // broad fingers touch the edge of a black key in a chord or two.
+        let cases = [
+            (1, Skill::Guitar, tunes::romance(), 3),
+            (3, Skill::Guitar, tunes::romance(), 3),
+            (5, Skill::Guitar, waltz.guitar.clone(), 0),
+            (6, Skill::Guitar, waltz.guitar, 0),
+            (1, Skill::Piano, tunes::fur_elise(), 2),
+            (2, Skill::Piano, tunes::fur_elise(), 2),
+            (5, Skill::Piano, waltz.piano, 7),
+        ];
+        // Only these people, all pieces: `WHO=4 cargo test ... --nocapture`.
+        let who = std::env::var("WHO").ok().and_then(|v| v.parse().ok());
+        let check = |n: u64, skill: Skill, tune: &Score, off: usize| {
+            let person = Person::random(who.unwrap_or(n)).unwrap();
+            let tune = tune.clone().later(1.0);
+            let mut p = Musician::new(&person, skill, &tune).unwrap();
+            let (mut wrong, mut dull, mut extra) = (0, 0, 0);
+            let mut far = 0.0f32;
+            for note in &tune.notes {
+                p.play(note.at);
+                let string = p.now().strings.iter().zip(Guitar::OPEN).position(|(s, open)| s.is_some_and(|s| s.0 < 0.002 && open + s.2 == note.key));
+                if let (Some(s), Some((at, turn))) = (string, p.now().guitar) {
+                    // The plucking finger is on its string when it lets go.
+                    let skin = person.pose(&p.pose()).unwrap();
+                    let off = |q: &[f32; 3]| {
+                        let q = turn.inverse() * (Vec3::from(*q) - at);
+                        if (0.05..0.22).contains(&q.x) { (q.y - Guitar::string(s, q.x)).hypot(q.z) } else { f32::MAX }
+                    };
+                    far = far.max(skin.iter().map(off).fold(f32::MAX, f32::min));
+                }
+                let t = note.at + (0.4 * note.long).min(0.06);
+                p.play(t);
+                let skin = person.pose(&p.pose()).unwrap();
+                let held = p.hears(&person, &skin);
+                if let Some(s) = string {
+                    wrong += usize::from(Guitar::OPEN[s] + held.frets[s] != note.key);
+                    dull += usize::from(held.damped[s]);
+                } else {
+                    wrong += usize::from(!held.keys.contains(&note.key));
+                    extra += held.keys.iter().filter(|k| !tune.notes.iter().any(|m| m.key == **k && m.at < t + 0.08 && m.end() > t - 0.12)).count();
+                }
+            }
+            println!("{n} {skill:?}: of {} notes {wrong} wrong, {dull} dull, {extra} too many, plucked from {:.1} mm", tune.notes.len(), 1000.0 * far);
+            wrong + dull + extra <= off && far < 0.006
+        };
+        let well: Vec<bool> = std::thread::scope(|s| {
+            let all: Vec<_> = cases.iter().map(|(n, skill, tune, off)| s.spawn(|| check(*n, *skill, tune, *off))).collect();
+            all.into_iter().map(|a| a.join().unwrap()).collect()
+        });
+        assert!(who.is_some() || well.iter().all(|w| *w), "{well:?}");
     }
 }
