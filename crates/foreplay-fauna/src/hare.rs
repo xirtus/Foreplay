@@ -153,7 +153,7 @@ impl Plan {
                 nostril: (SKULL.at([3.4, 2.5, 12.6]), 0.75 * MM),
                 lips: (
                     [SKULL.at([0.0, -8.0, 0.0]), SKULL.at([0.0, -15.0, -1.0])],
-                    0.35 * MM,
+                    0.26 * MM,
                 ),
                 eye: SKULL.at([14.0, -41.0, 28.0]),
                 eye_radius: 8.7 * MM,

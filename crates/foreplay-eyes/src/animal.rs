@@ -110,6 +110,8 @@ pub enum AnimalEye {
     Frigatebird,
     /// Dark amber brown with a large round pupil, high on the side of the head.
     Hare,
+    /// So dark that iris and pupil are one, round.
+    Squirrel,
 }
 
 impl AnimalEye {
@@ -161,6 +163,7 @@ impl AnimalEye {
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
             Self::Hare => 8.7,
+            Self::Squirrel => 5.3,
         }
     }
 
@@ -272,7 +275,11 @@ impl AnimalEye {
             Self::Frigatebird => Look { white: DARK, ..look(0.719, 0.62, round, [0.026, 0.015, 0.010], [0.028, 0.016, 0.011], RUFF) },
             Self::Hare => Look {
                 white: Vec3::new(0.030, 0.018, 0.012),
-                ..look(0.92, 0.60, round, [0.030, 0.012, 0.006], [0.062, 0.025, 0.011], RUFF)
+                ..look(0.92, 0.62, round, [0.014, 0.007, 0.004], [0.032, 0.014, 0.007], RUFF)
+            },
+            Self::Squirrel => Look {
+                white: DARK,
+                ..look(0.94, 0.70, round, [0.007, 0.004, 0.003], [0.012, 0.006, 0.004], RUFF)
             },
             Self::SeaLion => Look {
                 dome: 1.30,

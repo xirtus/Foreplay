@@ -376,7 +376,12 @@ impl Plan {
         let way: Vec3 = bones
             .iter()
             .zip(weights)
-            .map(|(&b, w)| self.hair_way(b as usize) * w)
+            .map(|(&b, w)| {
+                // A tail that curls carries its hair along the curl.
+                let curl = b as usize == bone::TAIL && self.sight == foreplay_eyes::AnimalEye::Squirrel;
+                let way = if curl { self.curl(pos) } else { self.hair_way(b as usize) };
+                way * w
+            })
             .sum();
         let Spot {
             colour,
@@ -394,6 +399,13 @@ impl Plan {
             bones,
             weights,
         }
+    }
+
+    /// The way the tail runs beside a point.
+    fn curl(&self, pos: Vec3) -> Vec3 {
+        let near = |f: &&Flesh| 1.0 / (f.distance(pos).max(0.0) + 0.02 * self.hip).powi(4);
+        let tail = self.flesh.iter().filter(|f| f.bone == bone::TAIL);
+        tail.map(|f| (f.b - f.a).normalize_or_zero() * near(&f)).sum::<Vec3>().normalize_or(Vec3::Y)
     }
 
     /// Hair lies from the nose back, down the neck, and down the legs.
@@ -454,6 +466,7 @@ impl Plan {
             "grey wolf" => 0.30,
             // A hare's face out to the sides.
             "snowshoe hare" => 1.5,
+            "red squirrel" => 1.0,
             _ => 0.55,
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);

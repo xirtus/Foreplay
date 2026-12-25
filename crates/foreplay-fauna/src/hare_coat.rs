@@ -82,7 +82,7 @@ impl Skin {
                 * smooth(9.0, 5.0, out);
             let chin = smooth(-3.0, -10.0, m.y + p.w * 3.0) * smooth(-62.0, -40.0, m.z);
             let pale = lip.max(chin);
-            blend(&mut c, SNOW * 0.80, pale * 0.80);
+            blend(&mut c, SNOW * 0.92, pale * 0.90);
             grizzle *= 1.0 - pale;
             // The cleft of the lip.
             blend(
@@ -175,13 +175,14 @@ impl Skin {
         let tip = smooth(0.80, 0.93, up);
         let (mut c, mut hair, bare);
         if inside {
-            c = vec3(0.450, 0.300, 0.235).lerp(vec3(0.360, 0.265, 0.200), up);
-            hair = 0.9;
+            c = vec3(0.500, 0.365, 0.280).lerp(vec3(0.410, 0.315, 0.235), up);
+            // Down that thickens towards both edges.
+            hair = 1.1 + 1.6 * smooth(0.20, 0.85, edge);
             bare = true;
             // Long pale hair from the front edge over the opening, low down.
-            let fringe = smooth(0.45, 0.80, across) * smooth(0.85, 0.45, up);
-            blend(&mut c, vec3(0.66, 0.60, 0.51), fringe);
-            hair += 8.0 * fringe;
+            let fringe = smooth(-0.15, 0.95, across) * smooth(0.98, 0.35, up);
+            blend(&mut c, vec3(0.44, 0.35, 0.25), fringe);
+            hair += 7.0 * fringe * fringe;
             let rim = smooth(0.74, 0.88, edge) * smooth(0.10, 0.35, up);
             blend(
                 &mut c,

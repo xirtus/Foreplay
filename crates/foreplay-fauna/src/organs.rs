@@ -302,6 +302,15 @@ const HARE: Chart = Chart {
     ..MOUSE
 };
 
+/// A mouse's plan with the large brain of a squirrel. Heart and liver are what
+/// a mammal of 230 g has by the general curves; nobody was found who weighed
+/// them in this species.
+#[rustfmt::skip]
+const SQUIRREL: Chart = Chart {
+    weights: &[("heart", 6.0), ("liver", 38.0), ("spleen", 2.0), ("pancreas", 4.0), ("right kidney", 3.4), ("left kidney", 3.3), ("brain", 17.0)],
+    ..MOUSE
+};
+
 /// The small stomach, the comma of the caecum and the doubled great colon. A
 /// horse has no gall bladder.
 #[rustfmt::skip]
@@ -732,6 +741,7 @@ impl Plan {
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
             AnimalEye::Mouse => &MOUSE,
+            AnimalEye::Squirrel => &SQUIRREL,
             AnimalEye::Hare => &HARE,
             AnimalEye::Lynx => &LYNX,
             _ => &HUNTER,

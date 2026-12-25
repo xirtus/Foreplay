@@ -272,7 +272,7 @@ impl Plan {
     pub(crate) fn sockets(&mut self) {
         // Thin round the eye of a hare, whose ball stands out of its lids.
         let [round, soft] = match self.sight {
-            foreplay_eyes::AnimalEye::Hare => [0.80, 0.45],
+            foreplay_eyes::AnimalEye::Hare | foreplay_eyes::AnimalEye::Squirrel => [0.80, 0.45],
             _ => [1.05, 0.7],
         };
         for eye in self.eyes {

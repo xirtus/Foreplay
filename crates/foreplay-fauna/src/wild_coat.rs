@@ -15,6 +15,8 @@ pub enum Wild {
     Camel,
     /// How much of the winter coat is through, in hundredths.
     Hare { white: u8 },
+    Squirrel,
+    Elk { bull: bool },
 }
 
 /// Where a point is on an animal, with the numbers a coat is painted by.
@@ -81,9 +83,11 @@ impl Skin {
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
             Wild::Hare { white } => self.hare_at(&place, n, f32::from(white) * 0.01, bones),
+            Wild::Squirrel => self.squirrel_at(&place, n, bones),
+            Wild::Elk { bull } => self.elk_at(&place, n, bull),
         };
         // Pads under the feet.
-        if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 && !matches!(who, Wild::Hare { .. }) {
+        if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 && !matches!(who, Wild::Hare { .. } | Wild::Squirrel) {
             spot = Spot {
                 colour: BARE * 1.6,
                 hair: 0.0,
@@ -697,6 +701,12 @@ impl Skin {
         if let Wild::Hare { white } = who {
             return self.hare_ear(across, up, inside, f32::from(white) * 0.01);
         }
+        if let Wild::Elk { .. } = who {
+            return self.elk_ear(across, up, inside);
+        }
+        if who == Wild::Squirrel {
+            return self.squirrel_ear(across, up, inside);
+        }
         let rim = if who == Wild::Wolf && inside {
             smooth(0.90, 1.0, across.abs()).max(smooth(0.90, 1.0, up))
         } else {
@@ -737,7 +747,7 @@ impl Skin {
                 )
             }
             // Dealt with above.
-            Wild::Hare { .. } => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Lynx => {
                 let back = !(0.25..=0.62).contains(&up);
                 let c = match (inside, back) {
@@ -767,7 +777,7 @@ impl Skin {
     }
 
     pub(crate) fn whisker(&self) -> Vec3 {
-        if matches!(self.wild, Some(Wild::Wolf)) {
+        if matches!(self.wild, Some(Wild::Wolf | Wild::Squirrel)) {
             Vec3::splat(0.018)
         } else if self.wild.is_some() {
             Vec3::splat(0.62)

@@ -173,7 +173,7 @@ impl Plan {
         let deep = match s.sight {
             AnimalEye::Wolf => 0.66,
             // A hare's bulge, to see all round.
-            AnimalEye::Hare => 0.50,
+            AnimalEye::Hare | AnimalEye::Squirrel => 0.50,
             _ => 0.55,
         };
         let eye = surface(&skull, v(s.eye), gaze) - gaze * deep * s.eye_radius;
@@ -373,7 +373,7 @@ impl Plan {
         // Those of a dog are fine, and few are seen.
         let (count, thin) = if self.sight == AnimalEye::Wolf {
             (24, 0.0016)
-        } else if self.sight == AnimalEye::Hare {
+        } else if matches!(self.sight, AnimalEye::Hare | AnimalEye::Squirrel) {
             (36, 0.0022)
         } else {
             (36, 0.0045)

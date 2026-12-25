@@ -17,6 +17,9 @@ const SNOW: u16 = 2;
 /// Left and right.
 const TRUNK: u16 = 5;
 
+/// Skin so thin that the sun comes through.
+const EAR: u16 = 7;
+
 /// How deep the snow lies.
 const DEEP: f32 = 0.030;
 
@@ -56,7 +59,7 @@ impl Beast {
             p.grow(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
-        let want = Intent::go(if plan.name == "snowshoe hare" { 0.0 } else { 1.05 });
+        let want = Intent::go(if matches!(plan.name, "snowshoe hare" | "red squirrel") { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
         let want = if plan.name == "grey wolf" { want.head(Head::Up) } else { want };
         let mut prints: Vec<Vec3> = Vec::new();
@@ -86,7 +89,11 @@ impl Beast {
             // Ours take the place of the plain dark balls.
             tris.push(Tri {
                 c: if ball { [c[0]; 3] } else { c },
-                kind: HIDE,
+                kind: if [bone::EAR_L, bone::EAR_R].contains(&usize::from(grown.vertices[t[0] as usize].bones[0])) && plan.name != "grey wolf" {
+                    EAR
+                } else {
+                    HIDE
+                },
             });
         }
         let ahead = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
@@ -116,13 +123,22 @@ impl Beast {
             .filter(|(_, t)| t.iter().all(|&i| grown.vertices[i as usize].hair > 0.001))
             .map(|(k, t)| {
                 let long = grown.vertices[t[0] as usize].hair;
-                (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 4.5))
+                // A tail that is all hair needs more of it.
+                let tail = usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::TAIL;
+                let more = if plume_of(plan) && tail { 7.0 } else { 1.0 };
+                (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 4.5) * more)
             })
             .collect();
         let all: f32 = skin.iter().map(|s| s.1).sum();
         let mut due = 0.0;
         // The hair of a hare is a third as thick as a wolf's.
-        let fine = if plan.name == "snowshoe hare" { 0.34 } else { 1.0 };
+        let fine = match plan.name {
+            "snowshoe hare" => 0.34,
+            "red squirrel" => 0.20,
+            _ => 1.0,
+        };
+        // The mane of an elk is dark to the root, a wolf's coat is banded.
+        let grey = if plan.name.ends_with("elk") { 0.04 } else { 0.34 };
         for (k, a) in skin {
             due += a / all * hairs as f32;
             while due >= 1.0 {
@@ -150,7 +166,10 @@ impl Beast {
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
                 // Locks are laid as it stands, where the skin of the nape stretches too.
-                hair(&mut tris, (root, n, lie), root, long, colour, fine, rng);
+                let plume = plume_of(plan)
+                    && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
+                    && long > 0.012;
+                hair(&mut tris, (root, n, lie), root, long, colour, (fine, plume, grey), rng);
             }
         }
         // It carries a hare on its broad feet.
@@ -172,7 +191,7 @@ impl Beast {
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         let (colour, through, rough, gloss, n) = match kind {
             HAIR => (c.colour, c.colour * 0.35, 0.45, 0.022, c.n),
-            HIDE => {
+            HIDE | EAR => {
                 // Nose leather is cobbled.
                 let bare = smooth(0.003, 0.0, c.uv.y);
                 let p = vec2(c.p.x + 0.3 * c.p.z, c.p.y - 0.2 * c.p.z) * 1100.0;
@@ -180,7 +199,7 @@ impl Beast {
                 let g = vec3(noise(p), noise(p + 9.0), noise(p + 21.0)) * plate;
                 (
                     c.colour,
-                    Vec3::ZERO,
+                    if kind == EAR { c.colour * vec3(0.60, 0.42, 0.34) } else { Vec3::ZERO },
                     c.uv.x.max(0.25) + 0.10 * bare,
                     // Lids are matt beside the wet leather of the nose.
                     0.040 - 0.030 * smooth(0.5, 0.75, c.uv.x),
@@ -225,6 +244,11 @@ impl Beast {
     }
 }
 
+/// Whose tail is a plume of long banded hair.
+fn plume_of(plan: &Plan) -> bool {
+    plan.name == "red squirrel"
+}
+
 /// How black the tip of a ticked hair is.
 fn rng_tip(own: f32) -> f32 {
     if own < 0.02 { 0.95 } else { 0.10 }
@@ -238,7 +262,7 @@ fn hair(
     q: Vec3,
     long: f32,
     colour: Vec3,
-    fine: f32,
+    (fine, plume, grey): (f32, bool, f32),
     rng: &mut Rng,
 ) {
     let thick = smooth(0.008, 0.040, long);
@@ -265,27 +289,37 @@ fn hair(
     let swirl = flow(q * 7.0) * 0.22 + flow(lock.1 * 61.0) * 0.34 * thick;
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
-    let start = (way + n * (0.16 + 0.26 * thick + 0.18 * rng.next()) + own * (0.12 + 0.12 * thick)).normalize();
+    // The hair of a squirrel's tail stands off to all sides.
+    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() };
+    let start = (way + n * stand + own * (0.12 + 0.12 * thick)).normalize();
     let droop = Vec3::NEG_Y * 0.20 * thick - n * 0.16;
     let at =
         |t: f32| root + (start * t + droop * t * t) * long + to * 0.75 * t * (0.3 + 0.7 * thick);
-    let half = if guard { 0.000_21 } else { 0.000_15 } * fine * (0.8 + 0.4 * rng.next());
+    let half = if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else { fine } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * (0.35 + 0.45 * thick)).normalize_or(n);
     let shade = (0.84 + 0.32 * rng.next()) * (0.88 + 0.24 * lock.2);
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
     let dark = smooth(0.30, 0.05, light);
-    let band = colour.lerp(vec3(0.44, 0.375, 0.295), 0.34 * dark * thick);
+    let band = colour.lerp(vec3(0.44, 0.375, 0.295), grey * dark * thick);
     let ink = if guard && rng.next() < 0.25 + 0.75 * dark {
         0.95 * dark.max(0.35 * thick)
     } else {
         0.15 * dark
     };
+    let ink = if grey < 0.1 { 0.45 * ink } else { ink };
     let ends = 0.42 + 0.25 * rng.next();
     let ticked = fine < 0.5;
     let (tip, bright) = (rng_tip(own.x), 0.5 + own.y);
     let paint = |t: f32| {
+        if plume {
+            // Rust, then a broad black band, then a tip like straw.
+            let end = 0.78 + 0.10 * own.x;
+            let c = colour * (0.55 + 0.75 * smooth(0.0, 0.30, t));
+            let c = c.lerp(vec3(0.018, 0.013, 0.012), 0.92 * smooth(0.44, 0.54, t + 0.12 * own.y));
+            return c.lerp(vec3(0.500, 0.335, 0.170), 0.90 * smooth(end, end + 0.07, t)) * shade;
+        }
         if ticked {
             // Agouti: slate at the root, a pale band, and a black tip on
             // nearly every second hair. White hair has none of it.
@@ -303,7 +337,7 @@ fn hair(
             ink * smooth(ends, ends + 0.22, t),
         ) * shade
     };
-    let steps = if long > 0.014 { 5 } else { 3 };
+    let steps = if plume { 9 } else if long > 0.014 { 5 } else { 3 };
     let turn = Quat::from_axis_angle(start, (rng.next() - 0.5) * PI);
     let across = turn * side;
     for i in 0..steps {
