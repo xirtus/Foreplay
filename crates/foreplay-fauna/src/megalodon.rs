@@ -115,6 +115,7 @@ pub static MEGALODON: Shark = Shark {
     mouth: Mouth {
         front: 0.0660,
         corner: vec2(0.1330, 0.3400),
+        bow: 1.9,
         gape: 0.0170,
         teeth: [15, 15],
         tall: 0.0098,

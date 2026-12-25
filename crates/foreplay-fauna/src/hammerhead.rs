@@ -250,6 +250,7 @@ pub static GREAT_HAMMERHEAD: Shark = Shark {
     mouth: Mouth {
         front: 0.0480,
         corner: vec2(0.0860, 0.290),
+        bow: 1.9,
         gape: 0.0105,
         teeth: [15, 15],
         tall: 0.0062,

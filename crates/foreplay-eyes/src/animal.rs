@@ -72,6 +72,8 @@ pub enum AnimalEye {
     LeopardShark,
     /// Dark, with a fringed flap over the pupil.
     BatRay,
+    /// Nearly black, large, a pale ring where the iris ends.
+    Manta,
     /// Dark red brown, a lying bar under a heavy fringe.
     Camel,
     /// Bright yellow, round, very large.
@@ -194,6 +196,7 @@ impl AnimalEye {
             Self::Garibaldi => 8.3,
             Self::LeopardShark => 11.2,
             Self::BatRay => 11.2,
+            Self::Manta => 27.0,
             Self::Camel => 19.0,
             Self::Owl => 19.0,
             Self::Crow => 6.6,
@@ -282,6 +285,7 @@ impl AnimalEye {
             | Self::GoblinShark
             | Self::Hammerhead
             | Self::ReefShark
+            | Self::Manta
             | Self::BatRay => (0.35, Vec3::ONE, 0.03),
             _ => (0.30, Vec3::ONE, 0.0),
         };
@@ -1047,6 +1051,18 @@ impl AnimalEye {
                     [0.165, 0.155, 0.122],
                     [0.070, 0.065, 0.050],
                     [0.240, 0.225, 0.180],
+                )
+            },
+            Self::Manta => Look {
+                dome: 1.35,
+                white: Vec3::new(0.30, 0.31, 0.31),
+                ..look(
+                    0.88,
+                    0.58,
+                    round,
+                    [0.016, 0.014, 0.012],
+                    [0.012, 0.012, 0.013],
+                    [0.090, 0.100, 0.110],
                 )
             },
             Self::BatRay => Look {
