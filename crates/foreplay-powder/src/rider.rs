@@ -109,7 +109,6 @@ mod tests {
                     out.sets += usize::from(p.set && !set[k]);
                     set[k] = p.set;
                 }
-                if std::env::var("LOOK").is_ok() && skis.waist > 0.1 && (i % 10 == 0 || (i > 118 && i < 128)) { let s = &r.skier; eprintln!("L {:.2} legs{:.2} load{:.2} air{:.2} up{:.2} ground{:.2} yaw{:.2} edge{:.2} sunk{:.2} pain{:?} v{:.1} knee{:.0?} pk{:.0}", i as f32*DT, s.legs, s.load, s.air, s.up, s.ground, s.yaw, s.edge, s.sunk, r.body.strain(&r.now), s.velocity, r.body.knees(&r.now).map(f32::to_degrees), s.knees().to_degrees()); }
                 // The knee of the picture and the knee of the physics are one.
                 let bend = r.body.knees(&r.now);
                 out.knee = out.knee.max((0.5 * (bend[0] + bend[1]) - r.skier.knees()).abs());
@@ -133,6 +132,9 @@ mod tests {
         }
         for (name, s) in &runs {
             assert!(s.boot < 0.05, "{name} out of the boot: {}", s.boot);
+            // 1 is as far as a joint goes.
+            assert!(s.pain.0 < 1.15, "{name} hurts: {:?}", s.pain);
+            assert!(s.under < 0.35, "{name} has a pole {} m under the snow", s.under);
         }
     }
 }
