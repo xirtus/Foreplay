@@ -343,32 +343,7 @@ fn gate(y: &mut Site, s: &RampartSpec) {
         y.run(&c, [0.0, d * 2.0 - 1.0], spring - 0.12, &ledge(0.10, 0.16, 0.2), 1.3, PALE);
         leaf(y, e, spring + 0.2);
     }
-    // the vault
-    let n = 19;
-    let mut k = 0;
-    let mut z = -d + 0.5;
-    while z < d - 0.55 {
-        let end = if d - 0.5 - z < 1.3 { d - 0.5 } else { z + 0.62 };
-        for i in 0..n {
-            let t = [i, i + 1].map(|i| PI * f64::from(i) / f64::from(n));
-            let at = |t: f64, r: f64| v2(t.cos() * r, spring + t.sin() * r);
-            let low = a + y.r.pm(0.006);
-            // the face that shows looks inwards, so the stone lies on its side
-            let long = low * (t[1] - t[0]);
-            let stone = ashlar(&[v2(0.0, 0.0), v2(end - z, 0.0), v2(end - z, long), v2(0.0, long)], [-0.2, 0.0], 0.012, false, |_| false);
-            let (p, q) = (at(t[0], low), at(t[1], low));
-            let up = (q - p).normalize();
-            let turn = DMat3::from_cols(DVec3::Z, up.extend(0.0), DVec3::Z.cross(up.extend(0.0)));
-            let mut m = stone;
-            for v in &mut m.vertices {
-                v.pos = (v3(p.x, p.y, z) + turn * DVec3::from_array(v.pos.map(f64::from))).as_vec3().to_array();
-                v.normal = (turn * DVec3::from_array(v.normal.map(f64::from))).as_vec3().to_array();
-            }
-            y.m.once(m, if k % 5 == 4 { GREEN } else { PALE });
-        }
-        z = end;
-        k += 1;
-    }
+    vault(y, a, spring, [-d + 0.5, d - 0.5]);
     // belt round the outside, walk and parapet
     let rect = |o: f64, h: f64| vec![v3(-w - o, h, d + o), v3(w + o, h, d + o), v3(w + o, h, -d - o), v3(-w - o, h, -d - o)];
     y.m.once(outward(sweep(&ledge(OVER + 0.10, 0.26, 0.2), &rect(0.0, hang - 0.01), DVec3::Y, true)), PALE);
@@ -376,6 +351,35 @@ fn gate(y: &mut Site, s: &RampartSpec) {
     for c in &ring_cells(&rect(OVER, 0.0)) {
         let long = c.width();
         breast(y, c, [0.0, long], s.high, (long / 1.9).round() as usize, true);
+    }
+}
+
+/// The stones of a round vault along z, seen from below. Every fifth ring is green.
+pub(crate) fn vault(y: &mut Site, a: f64, spring: f64, z: [f64; 2]) {
+    let n = (std::f64::consts::PI * a / 0.44).round() as u32 | 1;
+    let mut k = 0;
+    let mut at_z = z[0];
+    while at_z < z[1] - 0.05 {
+        let end = if z[1] - at_z < 0.8 { z[1] } else { at_z + 0.62 };
+        for i in 0..n {
+            let t = [i, i + 1].map(|i| PI * f64::from(i) / f64::from(n));
+            let at = |t: f64, r: f64| v2(t.cos() * r, spring + t.sin() * r);
+            let low = a + y.r.pm(0.006);
+            // the face that shows looks inwards, so the stone lies on its side
+            let long = low * (t[1] - t[0]);
+            let deep = end - at_z;
+            let mut m = ashlar(&[v2(0.0, 0.0), v2(deep, 0.0), v2(deep, long), v2(0.0, long)], [-0.2, 0.0], 0.012, false, |_| false);
+            let (p, q) = (at(t[0], low), at(t[1], low));
+            let up = (q - p).normalize();
+            let turn = DMat3::from_cols(DVec3::Z, up.extend(0.0), DVec3::Z.cross(up.extend(0.0)));
+            for v in &mut m.vertices {
+                v.pos = (v3(p.x, p.y, at_z) + turn * DVec3::from_array(v.pos.map(f64::from))).as_vec3().to_array();
+                v.normal = (turn * DVec3::from_array(v.normal.map(f64::from))).as_vec3().to_array();
+            }
+            y.m.once(m, if k % 5 == 4 { GREEN } else { PALE });
+        }
+        at_z = end;
+        k += 1;
     }
 }
 
