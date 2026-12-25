@@ -29,7 +29,7 @@ use fit::CarModel;
 use skin::CarSkin;
 use crate::layout::{Layout, RoadKind};
 use crate::mesh::{mat, Mesh, Vertex};
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_gameplay::vehicle::{collide_cars, ChaseCamera, PartMesh, RenderMaterial};
 use foreplay_gameplay::{Vehicle, VehicleArchetype, VehicleEvent, VehicleInput, WorldQuery};
 use std::collections::HashMap;
@@ -98,6 +98,9 @@ pub struct Garage {
     /// Shattered glass tumbling on the ground.
     pub shards: Vec<GlassShard>,
     held: u32,
+    /// How long each car has stood still, and how it stood then.
+    rests: Vec<Rest>,
+    ticks: u32,
     /// AI drivers' inputs by car index (`traffic.rs`); the other cars the
     /// player is not in stay parked.
     pub autopilot: HashMap<usize, VehicleInput>,
@@ -175,11 +178,42 @@ fn spot_on(pts: &[Vec3], k: usize, lane: f32) -> (Vec3, f32) {
     (Vec3::new(p.x, a.y, p.y), f.x.atan2(f.y))
 }
 
+/// A car nobody uses, that stands.
+#[derive(Clone, Copy, Debug, Default)]
+struct Rest {
+    /// Ticks without a move.
+    quiet: u32,
+    /// As its last tick left it.
+    seen: Option<(Vec3, Quat, Vec3, Vec3, f32)>,
+}
+
+impl Rest {
+    fn state(c: &Vehicle) -> (Vec3, Quat, Vec3, Vec3, f32) {
+        (c.pos, c.rot, c.vel, c.ang, c.engine_health)
+    }
+
+    /// Whether `car` has stood long enough to be left alone. Whatever pushes, hits or moves it
+    /// wakes it.
+    fn still(&mut self, car: &Vehicle, used: bool) -> bool {
+        let calm = !used
+            && self.seen == Some(Self::state(car))
+            && car.vel.length_squared() < 0.05 * 0.05
+            && car.ang.length_squared() < 0.05 * 0.05
+            && !car.burning
+            && car.engine_health >= 650.0
+            && car.submerged <= 0.0
+            && car.debris.is_empty()
+            && car.winch.is_none();
+        self.quiet = if calm { self.quiet + 1 } else { 0 };
+        self.quiet > 120
+    }
+}
+
 impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), held: 0, autopilot: HashMap::new(), head_on: None }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), held: 0, rests: Vec::new(), ticks: 0, autopilot: HashMap::new(), head_on: None }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
@@ -544,6 +578,12 @@ impl Garage {
         (0..self.cars.len()).filter(near).find_map(|i| Some((i, self.cars[i].door_near(pos, HAND)?)))
     }
 
+    /// How many cars stand and are left alone.
+    #[must_use]
+    pub fn resting(&self) -> usize {
+        self.rests.iter().filter(|r| r.quiet > 120).count()
+    }
+
     /// Step every car one 120 Hz tick. `driven` is the car the player sits
     /// in and its input; the others stay parked (brake + handbrake).
     pub fn step_120hz(&mut self, driven: Option<(usize, &VehicleInput)>, world: &dyn WorldQuery) {
@@ -557,7 +597,15 @@ impl Garage {
             }
         }
         let idle = VehicleInput::default();
-        for (i, car) in self.cars.iter_mut().enumerate() {
+        self.ticks = self.ticks.wrapping_add(1);
+        self.rests.resize(self.cars.len(), Rest::default());
+        for (i, (car, rest)) in self.cars.iter_mut().zip(&mut self.rests).enumerate() {
+            let used = driven.is_some_and(|(d, _)| d == i) || self.autopilot.contains_key(&i);
+            // a car that stands goes on in one tick of eight, so that it still notices the world
+            if rest.still(car, used) && !(self.ticks as usize + i).is_multiple_of(8) {
+                car.hush();
+                continue;
+            }
             let inp = match driven {
                 Some((d, inp)) if d == i => {
                     car.occupied = true;
@@ -571,6 +619,7 @@ impl Garage {
                 }
             };
             car.step_120hz(inp, world);
+            rest.seen = Some(Rest::state(car));
         }
         let n = self.cars.len();
         for i in 0..n {
@@ -846,6 +895,40 @@ mod tests {
         // second call reuses the cached meshes
         let again = g.draws();
         assert!(Arc::ptr_eq(&draws[0].mesh, &again[0].mesh));
+    }
+
+    #[test]
+    fn parked_cars_rest_until_something_moves_them() {
+        let lay = test_layout();
+        let w = IslandWorld::new(lay);
+        let mut g = Garage::spawn_procedural(lay, &w);
+        for _ in 0..(12.0 / SIM_DT) as usize {
+            g.step_120hz(None, &w);
+        }
+        assert_eq!(g.resting(), 4);
+        let stood: Vec<Vec3> = g.cars.iter().map(|c| c.pos).collect();
+        for _ in 0..(5.0 / SIM_DT) as usize {
+            g.step_120hz(None, &w);
+        }
+        for (c, s) in g.cars.iter().zip(&stood) {
+            assert!(c.pos.distance(*s) < 0.02, "{s} to {}", c.pos);
+        }
+        // a push
+        g.cars[1].vel += Vec3::Y * 2.0;
+        g.step_120hz(None, &w);
+        assert_eq!(g.resting(), 3);
+        // lifted off the ground it falls in every tick, like any car
+        g.cars[2].pos.y += 1.0;
+        let (from, ticks) = (g.cars[2].pos.y, 24);
+        for _ in 0..ticks {
+            g.step_120hz(None, &w);
+        }
+        assert!(from - g.cars[2].pos.y > 0.12, "fell {}", from - g.cars[2].pos.y);
+        // somebody gets in
+        let gas = VehicleInput { throttle: 1.0, ..VehicleInput::default() };
+        g.step_120hz(Some((0, &gas)), &w);
+        assert!(g.cars[0].occupied);
+        assert_eq!(g.rests[0].quiet, 0);
     }
 
     #[test]

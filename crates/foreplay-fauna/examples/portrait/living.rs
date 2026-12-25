@@ -79,7 +79,7 @@ pub fn skin<'a>(
 /// The mood that `MOOD` asks for: how wide all cells are drawn, or how wide the
 /// golden, red and dark ones, then the clouds, the flicker and the time.
 pub fn mood() -> Mood {
-    let said = std::env::var("MOOD").unwrap_or_else(|_| "0.5".into());
+    let said = std::env::var("MOOD").unwrap_or_else(|_| "0.4,0.15,0.4".into());
     let v: Vec<f32> = said
         .split(',')
         .map(|v| v.parse().expect("a number"))

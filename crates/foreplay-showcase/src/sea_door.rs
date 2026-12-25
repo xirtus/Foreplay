@@ -15,7 +15,7 @@ const FLOOR: f32 = 3.35;
 /// How far its walls go down.
 const LOW: f32 = 1.9;
 /// Ring angle of the tunnel's spur junction.
-pub const HUB_T: f32 = 1.62;
+const HUB_T: f32 = 1.62;
 /// Fall of the passage's first part, and how long that is.
 const STEEP: (f32, f32) = (0.18, 25.0);
 /// How deep the room is between the tunnel and the passage.

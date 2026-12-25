@@ -322,19 +322,19 @@ impl Skin {
 /// From the darkest layer to the golden, which need to know where those are.
 ///
 /// The market squid of California: near black and maroon cells, golden ones
-/// between them, and grey ones deep in the skin.
+/// between them, and red ones deep in the skin that open when it flushes.
 pub static OPAL: Skin = Skin {
     cells: &[
         Cells {
-            kind: Kind::Dark,
-            apart: 2.3,
-            dye: Vec3::new(0.42, 0.40, 0.30),
-            other: Vec3::new(0.70, 0.62, 0.42),
-            half: [0.10, 0.24],
-            uneven: 0.45,
-            ragged: 0.15,
-            share: [0.0, 0.25],
-            deep: 0.16,
+            kind: Kind::Red,
+            apart: 1.40,
+            dye: Vec3::new(0.16, 1.30, 1.45),
+            other: Vec3::new(0.34, 1.60, 1.50),
+            half: [0.08, 0.66],
+            uneven: 0.30,
+            ragged: 0.18,
+            share: [0.0, 0.85],
+            deep: 0.14,
         },
         Cells {
             kind: Kind::Dark,
@@ -507,7 +507,7 @@ mod tests {
             let c = OPAL.mean(m);
             c.x / c.y
         };
-        assert!(red(&Mood::FLUSH) > 1.05 * red(&Mood::PALE));
+        assert!(red(&Mood::FLUSH) > 1.5 * red(&Mood::PALE));
         let flesh = Vec3::splat(0.5);
         let on = |ground: Vec3| {
             let m = Mood::like(&OPAL, flesh, ground);

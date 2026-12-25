@@ -45,7 +45,7 @@ const BEFORE_THE_HEAD: f32 = 0.1;
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
 /// Beside one of the things in town that people use ([`super::stands`]).
-pub const THING_SPAWNS: [&str; 7] = ["bar", "fountain", "smoke", "court", "soccer", "hacky", "hockey"];
+pub const THING_SPAWNS: [&str; 9] = ["bar", "fountain", "smoke", "court", "band", "soccer", "hacky", "hockey", "roller"];
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
 /// (before one of its mouths).
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
@@ -879,10 +879,22 @@ impl IslandGame {
             return;
         }
         if let Some(g) = self.alive.games.all.iter().find(|g| g.name.starts_with(name)) {
-            let at = g.field.at + Quat::from_rotation_y(g.field.heading()) * Vec3::X * (g.field.half.x + if name == "hockey" { -0.9 } else { 1.2 });
+            let at = g.field.at + Quat::from_rotation_y(g.field.heading()) * Vec3::X * (g.field.half.x + if g.field.floor == crate::grounds::Floor::Grass { 1.2 } else { -0.9 });
             let to = g.field.at - at;
             let yaw = to.x.atan2(to.z);
             self.avatar.place(at.with_y(IslandWorld::new(&self.scene.layout).ground_below(at + Vec3::Y * 0.8)), yaw);
+            self.anim = self.avatar.anim();
+            self.cam_yaw = to_anim_yaw(yaw);
+            return;
+        }
+        if let (Some(band), "band") = (&c.stands.band, name) {
+            // Beside the dance floor, looking over it at the three.
+            let ahead = Quat::from_rotation_y(band.yaw) * Vec3::Z;
+            let aside = Vec3::Y.cross(ahead);
+            let to = band.floor + aside * (band.radius * 0.75) - ahead * (band.radius * 0.25);
+            let look = band.at - to;
+            let yaw = look.x.atan2(look.z);
+            self.avatar.place(to, yaw);
             self.anim = self.avatar.anim();
             self.cam_yaw = to_anim_yaw(yaw);
             return;
@@ -1018,10 +1030,10 @@ impl IslandGame {
         if key {
             let joins = self.hero.person.as_mut().is_some_and(|p| games.enter(&mut p.body, self.avatar.pos, self.avatar.yaw));
             self.toast(match name {
-                _ if !joins && name == "hockey" => "One moment, your skates are being laced",
+                _ if !joins && name.contains("hockey") => "One moment, your skates are being laced",
                 _ if !joins => "One moment",
                 "soccer" => "Walk with the ball, fire to pass or shoot, E to stop",
-                "hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "hockey" | "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
                 _ => "Fire to kick it on, aim to catch it on your foot, E to stop",
             });
             return joins;
@@ -2562,7 +2574,8 @@ mod tests {
     /// bag, sends it on, and leaves with E.
     #[test]
     fn the_player_joins_friends() {
-        for spawn in ["soccer", "hacky", "hockey"] {
+        let only = std::env::var("ONLY").unwrap_or_default();
+        for spawn in ["soccer", "hacky", "hockey", "roller"].into_iter().filter(|s| s.contains(&only)) {
             let mut g = IslandGame::new(scene(), spawn);
             assert!(g.alive.games.all.iter().any(|g| g.name.starts_with(spawn)), "no place for {spawn}");
             let mut t = 0.0;
@@ -2599,8 +2612,14 @@ mod tests {
             run(&mut g, 4.0, PlayInput::default(), &mut t);
             assert!(!g.alive.games.playing(), "{spawn}: never leaves");
             let from = g.avatar.pos;
-            run(&mut g, 1.0, PlayInput { mv: Vec2::new(0.0, -1.0), ..Default::default() }, &mut t);
-            assert!(g.avatar.pos.distance(from) > 0.8, "{spawn}: walks off");
+            // To where there is room: boards and goals are all round.
+            let field = g.alive.games.all.iter().find(|g| g.name.starts_with(spawn)).unwrap().field;
+            let to = (field.at - from).with_y(0.0);
+            let (f, r) = yaw_axes(g.cam_yaw);
+            let mv = if to.length() > 2.0 { Vec2::new(to.dot(r), to.dot(f)).normalize() } else { Vec2::NEG_Y };
+            run(&mut g, 1.0, PlayInput { mv, ..Default::default() }, &mut t);
+            let walked = g.avatar.pos.distance(from);
+            assert!(walked > 0.8, "{spawn}: walks off, {walked} m from {} on the field, {:?}", field.local(from), g.avatar.mode);
         }
     }
 

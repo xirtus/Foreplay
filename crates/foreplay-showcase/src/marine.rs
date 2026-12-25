@@ -21,7 +21,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
 
-use crate::sea_door::{GALLERY, HUB_T};
+use crate::sea_door::GALLERY;
 use crate::layout::{Layout, Tunnel, EXT_X, EXT_Z};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Paint, Rng, Swim};
 use crate::noise::{lerp, smoothstep};
