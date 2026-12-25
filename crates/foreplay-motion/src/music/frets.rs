@@ -95,6 +95,8 @@ fn lying(string: usize) -> Bend {
     b[1] -= 0.017 * (string as f32 - 2.0);
     b
 }
+/// Idle fingers are this far over the strings.
+const CLEAR: f32 = 0.010;
 /// The others meanwhile, off the strings.
 const AWAY: Bend = [0.0, 0.3518, 0.20, 0.05];
 /// The plucking hand.
@@ -543,6 +545,26 @@ impl Frets {
         self.stops.iter_mut().zip(by).for_each(|(s, by)| s.wrist += *by);
     }
 
+    /// The first way to hold an idle finger, from its ease on, whose tip is
+    /// clear of the strings: `high` says how far that is over them.
+    fn clear(&self, f: usize, high: impl Fn(Bend) -> f32) -> Bend {
+        let mix = |a: Bend, b: Bend, u: f32| -> Bend { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u) };
+        let up = [LEFT[f][0], -0.20, 0.85, 0.40];
+        let bend = |u: f32| if u < 1.0 { mix(LEFT[f], up, u) } else { mix(up, AWAY, u - 1.0) };
+        if high(LEFT[f]) >= CLEAR {
+            return LEFT[f];
+        }
+        const STEPS: usize = 16;
+        let at = |i: usize| 2.0 * i as f32 / STEPS as f32;
+        let Some(i) = (1..=STEPS).find(|i| high(bend(at(*i))) >= CLEAR) else { return bend(1.0) };
+        let (mut a, mut b) = (at(i - 1), at(i));
+        for _ in 0..8 {
+            let m = 0.5 * (a + b);
+            if high(bend(m)) >= CLEAR { b = m } else { a = m }
+        }
+        bend(b)
+    }
+
     /// The middle of the fingertips at ease.
     fn pivot(&self, hand: usize) -> Vec3 {
         (1..5).map(|f| self.hands[hand].pad(f, [LEFT, RIGHT][hand][f])).sum::<Vec3>() / 4.0
@@ -563,13 +585,11 @@ impl Frets {
         tips[0] = Some(self.behind(behind));
         for (f, tip) in tips.iter_mut().enumerate().skip(1) {
             let easy = wrist + turn * self.hands[0].pad(f, LEFT[f]);
-            // From a low hand they stretch out over the strings.
-            let low = ease((0.004 - easy.z) / 0.016);
-            let mut like: Bend = std::array::from_fn(|i| LEFT[f][i] + (AWAY[i] - LEFT[f][i]) * low);
-            if f == 4 {
-                like[1] -= 0.1794 * low;
-            }
-            let mut now = easy.with_z(easy.z.clamp(0.007, 0.022)).lerp(wrist + turn * self.hands[0].pad(f, like), low);
+            // From a low hand they lift from the knuckle, still curled, and
+            // stretch out only when that is not enough.
+            let mut like = self.clear(f, |b| (wrist + turn * self.hands[0].pad(f, b)).z);
+            let mut now = wrist + turn * self.hands[0].pad(f, like);
+            now.z = now.z.min(easy.z.clamp(0.007, 0.022).max(CLEAR));
             let line = &self.left[f];
             let n = line.partition_point(|p| p.on - 0.035 <= t);
             let mut go = |p: &Press, share: f32, up: f32| {
