@@ -150,7 +150,7 @@ pub(super) fn streets(lay: &Layout) -> Vec<(Vec3, f32)> {
 }
 
 /// From this far away people come to dance, metres.
-const DANCE_FROM: f32 = 110.0;
+const DANCE_FROM: f32 = 60.0;
 
 /// The last steps to the very spot `goal`, then a turn to `yaw`. True once
 /// they stand there.
@@ -565,7 +565,7 @@ impl Crowd {
         let Some(music) = self.stands.music.or(self.stands.soon).filter(|_| self.couple.is_none() && self.rests <= 0.0) else { return };
         // Not every step: it takes looking around.
         self.rests = 1.0;
-        let lonely = |w: &Walker| self.stands.cast.get(w.who).life.as_ref().is_some_and(|l| l.age >= 16.0 && l.needs[COMPANY as usize] > 0.35);
+        let lonely = |w: &Walker| self.stands.cast.get(w.who).life.as_ref().is_some_and(|l| l.age >= 16.0 && l.needs[COMPANY as usize] > 0.15);
         let mut free: Vec<(f32, usize)> = (0..self.walkers.len())
             .map(|i| (self.walkers[i].pos.distance(music.floor), i))
             // Not before both have a body to dance with.
@@ -608,7 +608,7 @@ impl Crowd {
                         for i in c.who {
                             if let Some(l) = self.stands.cast.get_mut(self.walkers[i].who).life.as_mut() {
                                 // Good for now, but the next waltz or the one after may tempt them.
-                                l.needs[COMPANY as usize] = 0.2;
+                                l.needs[COMPANY as usize] = 0.1;
                             }
                         }
                         self.part(20.0);
