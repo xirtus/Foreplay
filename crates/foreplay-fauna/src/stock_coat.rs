@@ -1203,25 +1203,32 @@ impl Skin {
         let m = p.m;
         let grain = noise(m * 0.10, self.seed + 4);
         let broad = noise(m * 0.022, self.seed + 5);
-        let edge = 7.0 * p.w + 4.0 * grain;
+        // Hairs of two colours stand mixed wherever one patch goes over into
+        // the next, in short strokes that run to the back.
+        let tick = noise(m * vec3(0.42, 0.42, 0.15), self.seed + 9);
+        let fleck = noise(m * vec3(0.90, 0.90, 0.36), self.seed + 10);
+        let edge = 7.0 * p.w + 4.0 * grain + 7.0 * tick + 5.0 * fleck;
         let along = -m.z;
-        let mut c = vec3(0.325, 0.284, 0.262) * (1.0 + 0.8 * p.mottle);
+        let mut c = vec3(0.325, 0.284, 0.262) * (1.0 + 0.8 * p.mottle + 0.45 * tick + 0.30 * fleck);
         // The bridge and the brow are tan to rust, with a dark blaze down the middle.
         let top = 55.0 + 0.74 * (along - 64.0).clamp(0.0, 275.0);
         let dusk = smooth(104.0, 52.0, top - m.y + 1.3 * edge + 22.0 * broad) * smooth(560.0, 470.0, along);
-        let fox = smooth(-0.35, 0.45, noise(m * vec3(0.05, 0.05, 0.016), self.seed + 8) + 0.4 * grain);
+        let fox = smooth(-0.35, 0.45, noise(m * vec3(0.05, 0.05, 0.016), self.seed + 8) + 0.4 * grain + 0.7 * tick + 0.4 * fleck);
         blend(&mut c, vec3(0.200, 0.128, 0.084).lerp(vec3(0.330, 0.165, 0.074), fox), 0.90 * dusk);
-        let blotch = smooth(0.10, 0.26, noise(m * vec3(0.030, 0.034, 0.020), self.seed + 6) + 0.25 * grain);
+        let blotch = smooth(0.10, 0.26, noise(m * vec3(0.030, 0.034, 0.020), self.seed + 6) + 0.25 * grain + 0.35 * tick);
         let wide = 34.0 + 18.0 * smooth(230.0, 330.0, along) - 60.0 * smooth(372.0, 420.0, along);
         let blaze = smooth(wide + 13.0, wide - 9.0, m.x + 1.2 * edge + 13.0 * broad);
         let brow = smooth(250.0, 290.0, along) * smooth(400.0, 372.0, along);
         blend(&mut c, vec3(0.010, 0.008, 0.008) * (1.0 + 0.5 * grain), (0.95 * dusk).max(0.95 * brow * smooth(130.0, 160.0, m.y)) * blaze.max(0.75 * blotch));
         // Dark grey round the muzzle.
         let nose = smooth(262.0, 120.0, along + 1.5 * edge + 26.0 * broad) * smooth(-26.0, 4.0, m.y + edge);
-        blend(&mut c, vec3(0.088, 0.068, 0.060) * (1.0 + 0.5 * grain), 0.88 * nose * (1.0 - 0.85 * dusk * blaze));
+        blend(&mut c, vec3(0.088, 0.068, 0.060) * (1.0 + 0.5 * grain + 0.9 * tick + 0.5 * fleck), 0.88 * nose * (1.0 - 0.85 * dusk * blaze));
         // Rust on the lips and the chin.
         let lip = smooth(74.0, 44.0, along + 0.60 * m.y.max(0.0) + 0.25 * m.x.abs() + edge + 9.0 * broad).max(smooth(-8.0, -20.0, m.y + 0.5 * edge) * smooth(165.0, 120.0, along + edge));
-        blend(&mut c, vec3(0.370, 0.140, 0.046) * (1.0 + 0.8 * grain), 0.94 * lip);
+        blend(&mut c, vec3(0.370, 0.140, 0.046) * (1.0 + 0.8 * grain + 0.5 * tick), 0.94 * lip);
+        // A dark pore under each whisker.
+        let pore = self.patches(m * 0.001, 0.0095, 90);
+        blend(&mut c, vec3(0.040, 0.018, 0.012), 0.75 * lip.max(0.6 * nose * smooth(150.0, 110.0, along)) * smooth(0.20, 0.32, pore.0) * smooth(0.35, 0.55, pore.1));
         // Loose skin over the cheek teeth lies in long folds with dark lines.
         let run = vec3(m.x * 0.02, (m.y - 0.36 * (along - 130.0)) * 0.105, along * 0.011);
         let fold = smooth(0.02, 0.26, noise(run, self.seed + 7) + 0.25 * grain);
@@ -1238,8 +1245,15 @@ impl Skin {
         let patch = vec2((z + 0.28 * y) / 47.0, (y - 0.26 * z) / if y > 0.26 * z { 10.0 } else { 11.5 }).length();
         let near = smooth(2.5, 2.0, patch);
         blend(&mut c, vec3(0.026, 0.016, 0.014) * (0.7 + 0.7 * own), 0.98 * cheek * (1.0 - near) * smooth(0.06, 0.11, inside));
+        // Folds of skin over the eye, in bows round it, and across the nose
+        // behind the nostrils.
+        let far = vec2((z + 4.0) / 1.45, y).length() + 2.2 * grain + 4.0 * broad;
+        let bow = smooth(0.25, 0.95, (far * 0.80).sin()) * smooth(27.0, 33.0, far) * smooth(66.0, 48.0, far) * smooth(4.0, 18.0, y - 0.2 * z);
+        let across = smooth(0.35, 0.95, ((along + 0.35 * m.y + 3.0 * grain + 6.0 * broad) * 0.72).sin())
+            * smooth(100.0, 112.0, along) * smooth(158.0, 132.0, along) * smooth(30.0, 48.0, m.y);
+        c *= 1.0 - 0.62 * bow.max(0.8 * across);
         // White at the root of the ear.
-        blend(&mut c, vec3(0.50, 0.45, 0.41), 0.75 * smooth(82.0, 36.0, vec3(m.x - 100.0, m.y - 105.0, m.z + 500.0).length() + edge));
+        blend(&mut c, vec3(0.48, 0.43, 0.39) * (1.0 + 0.5 * tick), 0.60 * smooth(82.0, 36.0, vec3(m.x - 100.0, m.y - 105.0, m.z + 500.0).length() + edge));
         // A pale swollen rim round the nostril.
         let hole = vec2(((-m.z - 75.0) * 0.76 + (m.y - 42.0) * 0.64) / 34.0, ((m.z + 75.0) * 0.64 + (m.y - 42.0) * 0.76) / 19.0).length();
         blend(&mut c, vec3(0.400, 0.235, 0.115), 0.80 * smooth(1.02, 0.90, hole) * smooth(9.0, 17.0, m.x + 0.4 * edge));
