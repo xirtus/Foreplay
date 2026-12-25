@@ -208,7 +208,7 @@ impl IslandCave {
         c
     }
 
-    #[cfg(test)]
+#[cfg(test)]
     pub fn file_round_trip(&self, lay: &Layout, which: Which, path: &std::path::Path) -> Self {
         file::save(path, file::name(which), self).expect("saved");
         file::load(path, &which.plan(lay).spec).expect("read back")
@@ -295,28 +295,7 @@ impl IslandCave {
 
     /// Draw such a square in small triangles, leaving the hole open.
     pub fn trim(&self, lay: &Layout, w: Vec2, size: f32, tv: &mut Vec<[f32; 3]>, ti: &mut Vec<u32>) {
-        let n = (size / self.spec.cell).ceil() as u32;
-        let at = |i: u32, j: u32| w + Vec2::new(i as f32, j as f32) * (size / n as f32);
-        let base = tv.len() as u32;
-        for j in 0..=n {
-            for i in 0..=n {
-                let q = at(i, j);
-                tv.push([q.x, crate::cliff::h_render(lay, q.x, q.y), q.y]);
-            }
-        }
-        for j in 0..n {
-            for i in 0..n {
-                if [(0, 0), (1, 0), (0, 1), (1, 1)].iter().all(|(a, b)| {
-                    let q = at(i + a, j + b);
-                    self.hole(q.x, q.y)
-                }) {
-                    continue;
-                }
-                let a = base + j * (n + 1) + i;
-                let (b, c, d) = (a + 1, a + n + 1, a + n + 2);
-                ti.extend_from_slice(&[a, c, b, b, c, d]);
-            }
-        }
+        trim(lay, w, size, self.spec.cell, &|x, z| self.hole(x, z), tv, ti);
     }
 
     fn seen_sky(&self) -> Vec<([f32; 4], f32)> {
@@ -560,4 +539,31 @@ fn draw(cave: &Cave, lamps: &[Lamp], which: Which, ground: &dyn Fn(f32, f32) -> 
         t.elapsed()
     ));
     m
+}
+
+/// The terrain square of `size` metres at `w` in triangles of `cell` metres, open where `hole` is.
+pub fn trim(lay: &Layout, w: Vec2, size: f32, cell: f32, hole: &dyn Fn(f32, f32) -> bool, tv: &mut Vec<[f32; 3]>, ti: &mut Vec<u32>) {
+    let n = (size / cell).ceil() as u32;
+    let at = |i: u32, j: u32| w + Vec2::new(i as f32, j as f32) * (size / n as f32);
+    let base = tv.len() as u32;
+    for j in 0..=n {
+        for i in 0..=n {
+            let q = at(i, j);
+            tv.push([q.x, crate::cliff::h_render(lay, q.x, q.y), q.y]);
+        }
+    }
+    for j in 0..n {
+        for i in 0..n {
+            let open = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().all(|(a, b)| {
+                let q = at(i + a, j + b);
+                hole(q.x, q.y)
+            });
+            if open {
+                continue;
+            }
+            let a = base + j * (n + 1) + i;
+            let (b, c, d) = (a + 1, a + n + 1, a + n + 2);
+            ti.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
 }

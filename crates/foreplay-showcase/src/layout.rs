@@ -531,6 +531,7 @@ impl Layout {
         lay.build_skatepark();
         lay.build_pitch();
         lay.build_rink();
+        crate::sea_door::SeaDoor::form(&mut lay);
         lay
     }
 
@@ -1819,15 +1820,6 @@ impl Layout {
             let p = t.point(a);
             domes.push(Vec3::new(p.x, self.h(p.x, p.z).max(t.y - 12.0), p.z));
         }
-        // Spur from the south of the ring to the south coast (east of the river mouth).
-        let s0 = t.point(1.62);
-        let mut spur = Vec::new();
-        let target = Vec2::new(70.0, 0.0);
-        for k in 0..=24 {
-            let f = k as f32 / 24.0;
-            let p = Vec2::new(s0.x, s0.z).lerp(target, f * 0.55);
-            spur.push(Vec3::new(p.x, t.y, p.y));
-        }
         // Trench the sea floor along the ring so the tube rests on a sand bed,
         // and below the domes.
         let ring: Vec<Vec3> = (0..360).map(|k| t.point(k as f32 / 360.0 * std::f32::consts::TAU)).collect();
@@ -1849,7 +1841,6 @@ impl Layout {
         }
         let domes = domes.into_iter().map(|d| Vec3::new(d.x, bed, d.z)).collect();
         self.tunnel.domes = domes;
-        self.tunnel.spur = spur;
     }
 
     fn place_landmarks(&mut self) {
