@@ -19,6 +19,7 @@
 use crate::body::{heel_turn, heel_up};
 use crate::feeling::Feels;
 use crate::ik::two_bone;
+use crate::mood::Carriage;
 use crate::runout::{Runout, Trip};
 use crate::runtime::{Matcher, Output};
 use crate::skeleton::{Globals, Skeleton, yaw_quat};
@@ -152,6 +153,9 @@ impl Tread {
 #[derive(Clone, Debug)]
 pub struct Reflex {
     pub wits: Wits,
+    /// What shows in how they carry themselves ([`crate::mood`]).
+    pub mood: Feels,
+    carriage: Carriage,
     seed: u64,
     steps: u64,
     flat: Output,
@@ -203,6 +207,8 @@ impl Reflex {
     pub fn new(seed: u64) -> Self {
         Self {
             wits: Wits::default(),
+            mood: [0.0; 7],
+            carriage: Carriage::default(),
             seed,
             steps: 0,
             flat: Output::default(),
@@ -266,6 +272,9 @@ impl Reflex {
         } else {
             self.walk(m, pos, yaw, velocity, ground, dt, out);
         }
+        // Who catches their balance has other things to do.
+        let mood = if self.run.is_some() { [0.0; 7] } else { self.mood };
+        self.carriage.wear(&m.db.skeleton, &mood, dt, &mut out.globals);
         let tip = self.run.as_ref().map_or(0.0, |r| (r.tip() / 0.35).clamp(0.0, 1.0));
         self.feels[3] = if self.run.is_some() { tip } else { (self.feels[3] - 2.0 * dt).max(0.0) };
         if self.since > 0.35 {

@@ -278,6 +278,7 @@ impl Hero {
     /// also take the mind off the feet.
     pub fn set_feels(&mut self, feels: foreplay_eris::inner::Feels) {
         self.anim.elsewhere = [feels.sad, feels.angry, feels.afraid, feels.pain, 0.5 * feels.happy].into_iter().fold(0.0, f32::max);
+        self.anim.feels = feels.all();
         if let Some(p) = self.person.as_mut() {
             p.body.feels = feels;
         }

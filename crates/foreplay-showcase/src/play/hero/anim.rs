@@ -1078,6 +1078,8 @@ pub struct Animator {
     pub gaze: Option<Vec3>,
     /// How much something inside has their mind (0..1), and how tired they are.
     pub elsewhere: f32,
+    /// What they feel, for how they carry themselves (`foreplay_motion::mood`).
+    pub feels: [f32; 7],
     pub tired: f32,
     /// Standing idle (stance, breathing, weight shift, glances, fidgets).
     pub idle: super::idle::IdleStyle,
@@ -1117,6 +1119,7 @@ impl Animator {
             min_vy: 0.0,
             gaze: None,
             elsewhere: 0.0,
+            feels: [0.0; 7],
             tired: 0.0,
             speed_s: 0.0,
             lean_s: Vec2::ZERO,
@@ -1269,6 +1272,7 @@ impl Animator {
         let ground: Option<&dyn Fn(Vec3) -> f32> = if self.flat_feet { None } else { Some(&ground) };
         let learned = self.learned.as_mut().and_then(|l| {
             l.wits = wits;
+            l.mood = if self.cue.is_some() { [0.0; 7] } else { self.feels };
             l.pose(sk, a, dt, &pose, ground)
         });
         if learned.is_some() != self.learned_on {
