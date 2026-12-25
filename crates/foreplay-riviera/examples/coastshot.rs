@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
 //!
-//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
 
 use bevy_math::{DVec3, Vec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -26,6 +26,7 @@ fn color(s: Stuff, tint: f32, paint: &foreplay_riviera::house::Paints) -> (Vec3,
         Stuff::Glass if tint == GLOW || tint == LAMP => (Vec3::new(1.0, 0.9, 0.6), 0.3),
         Stuff::Glass if tint == SIGNAL => (Vec3::new(0.9, 0.05, 0.03), 0.4),
         Stuff::Steel => (Vec3::from(plain_colour(s, tint)), 0.15),
+        Stuff::PaintedSteel => (Vec3::from(plain_colour(s, tint)), 0.35),
         Stuff::Granite => (Vec3::new(0.36, 0.34, 0.31), 0.04),
         Stuff::Glass => (Vec3::new(0.02, 0.03, 0.04), 0.9),
         Stuff::Terracotta => (Vec3::new(0.42, 0.17, 0.08) * (0.8 + 0.4 * tint), 0.03),
@@ -96,11 +97,18 @@ fn main() {
     let f = match what.as_str() {
         "town" => fountain(&FountainSpec::hill_town()),
         "harbour" => fountain(&FountainSpec::harbour()),
-        "church" | "chapel" | "whitechapel" | "light" | "bridge" | "bunker" | "spire" | "lookout" | "mill" | "wall" | "tower" | "rooftower" | "gate" => {
+        "church" | "chapel" | "whitechapel" | "light" | "bridge" | "bunker" | "spire" | "lookout" | "mill" | "wall" | "tower" | "rooftower" | "gate" | "boathouse" | "hut" | "watch" => {
             let c = match what.as_str() {
                 "church" => church(&ChurchSpec::default()),
                 "light" => lighthouse(&LighthouseSpec::default()),
                 "lookout" => foreplay_riviera::lookout::lookout(&foreplay_riviera::lookout::LookoutSpec::default()),
+                "boathouse" => foreplay_riviera::jetty::boathouse(&foreplay_riviera::jetty::BoathouseSpec { seed, ..Default::default() }),
+                "hut" => {
+                    let mut c = foreplay_riviera::beach::hut(&foreplay_riviera::beach::HutSpec { seed, ..Default::default() });
+                    c.model.pieces.iter_mut().for_each(|p| p.m[1][3] += 0.7);
+                    c
+                }
+                "watch" => foreplay_riviera::beach::watchtower(&foreplay_riviera::beach::WatchSpec { seed, ..Default::default() }),
                 "bunker" => foreplay_riviera::bunker::bunker(&foreplay_riviera::bunker::BunkerSpec::default()),
                 "spire" => foreplay_riviera::spire::spire(&foreplay_riviera::spire::SpireSpec::default()),
                 "mill" => foreplay_riviera::mill::mill(&foreplay_riviera::mill::MillSpec { seed, ..Default::default() }),
@@ -119,6 +127,64 @@ fn main() {
             let mut model = foreplay_riviera::terrace::terrace(&foreplay_riviera::terrace::TerraceSpec::default());
             // clear of the ground of the picture
             model.pieces.iter_mut().for_each(|p| p.m[1][3] += 0.4);
+            Fountain { model, ..Fountain::default() }
+        }
+        "rowing" | "fishing" | "runabout" | "sloop" | "yacht" => {
+            use foreplay_riviera::boat::{BoatSpec, Sort, boat};
+            let k = ["rowing", "fishing", "runabout", "sloop", "yacht"].iter().position(|n| *n == what).unwrap();
+            let mut model = boat(&BoatSpec { seed, paint: seed as u32 - 1, ..BoatSpec::new(Sort::ALL[k]) });
+            // out of the water
+            let low = model.bounds().map_or(0.0, |b| b.0.y) as f32;
+            model.pieces.iter_mut().for_each(|p| p.m[1][3] -= low);
+            Fountain { model, ..Fountain::default() }
+        }
+        "beach" => {
+            use foreplay_riviera::beach::{lounger, rack, standing_board, towel};
+            let mut model = rack(seed);
+            for k in 0..3u32 {
+                let x = f64::from(k) * 1.6 - 1.6;
+                let n = seed + u64::from(k);
+                model.append(&standing_board(n), DVec3::new(x, 0.0, 1.6), 0.0);
+                model.append(&lounger(n), DVec3::new(x, 0.0, 4.0), 0.0);
+                model.append(&towel(n), DVec3::new(x, 0.0, 6.4), 0.2);
+            }
+            Fountain { model, ..Fountain::default() }
+        }
+        "quay" => {
+            use foreplay_riviera::quay::{Bay, Left, QuaySpec, left, quay};
+            let mut model = BuildingModel::default();
+            let mut x = 0.0;
+            for (k, bay) in [Bay::Plain, Bay::Steps, Bay::Plain, Bay::Landing].into_iter().enumerate() {
+                let long = if bay == Bay::Plain { 6.0 } else { 3.3 };
+                model.append(&quay(&QuaySpec { bay, long, seed: seed + k as u64, ends: [k == 0, k == 3], ..Default::default() }), DVec3::new(x - 9.0, 0.0, 0.0), 0.0);
+                x += long;
+            }
+            for (k, what) in [Left::Coil, Left::Line, Left::Net].into_iter().enumerate() {
+                model.append(&left(what, 1.7, seed), DVec3::new(k as f64 * 3.0 - 7.0, 0.0, if k == 2 { -1.2 } else { 1.2 }), 0.0);
+            }
+            model.pieces.iter_mut().for_each(|p| p.m[1][3] += 2.6);
+            Fountain { model, ..Fountain::default() }
+        }
+        "square" => {
+            use foreplay_riviera::paving::{lane, sun_square};
+            let mut model = sun_square(15.8, 3.0, seed);
+            model.append(&lane(9.0, 5.2, seed), DVec3::new(0.0, 0.0, 15.6), 0.0);
+            model.pieces.iter_mut().for_each(|p| p.m[1][3] += 0.1);
+            Fountain { model, ..Fountain::default() }
+        }
+        "whitelane" => {
+            use foreplay_riviera::paving::{tread, white_square};
+            let mut model = BuildingModel::default();
+            for k in 0..9 {
+                model.append(&tread(0.88, 3.0, 0.5, seed + k % 5), DVec3::new(0.0, 0.4 + k as f64 * 0.16, k as f64 * -0.88), 0.0);
+            }
+            model.append(&white_square(3.5, seed), DVec3::new(5.5, 0.35, -2.0), 0.0);
+            Fountain { model, ..Fountain::default() }
+        }
+        "jetty" => {
+            // its deck at 5.0 over the sea bed
+            let mut model = foreplay_riviera::jetty::jetty(&foreplay_riviera::jetty::JettySpec { long: 26.0, head: 9.0, seed, ..Default::default() });
+            model.pieces.iter_mut().for_each(|p| p.m[1][3] += 5.0);
             Fountain { model, ..Fountain::default() }
         }
         "pathwall" => Fountain { model: foreplay_riviera::terrace::path_wall(6.0, 0.8, 0.7, 0.6, seed), ..Fountain::default() },

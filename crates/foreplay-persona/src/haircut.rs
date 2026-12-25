@@ -813,7 +813,8 @@ impl CutPlan {
         let inside = above - front * self.hairline.raise(q.x.abs());
         left * match self.hairline {
             Hairline::Natural => 1.0,
-            Hairline::LinedUp => 1.0 - front + front * smooth01(inside / 0.5),
+            // Even the neatest line is single hairs from close by, few at first.
+            Hairline::LinedUp => 1.0 - front + front * smooth01((inside + 0.3 * value_noise(q / 0.22, 0x1E)) / 1.3),
             _ => smooth01(inside / 0.7 + 0.5 * (1.0 - front)),
         }
     }
@@ -896,6 +897,11 @@ impl CutPlan {
         out.root /= all;
         out.tip /= all;
         out.length = (out.length / all * self.edit.longer(q)).clamp(0.03, 90.0).min(self.fade_length(q));
+        if self.hairline == Hairline::LinedUp && out.length < 1.5 {
+            // Down-like hair along the front of cropped hair.
+            let (above, front) = above_hairline(q);
+            out.length *= 1.0 - 0.6 * front * (1.0 - smooth01((above - self.hairline.raise(q.x.abs())) / 1.4));
+        }
         out.tip = self.edit.combed(q, out.tip);
         out.root = out.root.lerp(self.edit.combed(q, out.root), 0.5);
         out

@@ -15,6 +15,8 @@ pub enum Wild {
     Wolf {
         male: bool,
     },
+    /// Any dog: its breed is in the skin's `dog`.
+    Dog,
     Coyote,
     Fox,
     Lynx,
@@ -99,6 +101,7 @@ impl Skin {
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
             Wild::Wolf { male } => self.wolf_at(&place, bones, male),
+            Wild::Dog => self.dog_at(&place, &self.dog.expect("a dog has a look")),
             Wild::Coyote => self.coyote_at(&place, bones),
             Wild::Fox => self.fox_at(&place, bones),
             Wild::Lynx => self.lynx_at(&place, bones),
@@ -1064,6 +1067,10 @@ impl Skin {
             }
             Wild::Elk { .. } => return self.elk_ear(across, up, inside),
             Wild::Squirrel => return self.squirrel_ear(across, up, inside),
+            Wild::Dog => {
+                let look = self.dog.expect("a dog has a look");
+                return self.dog_ear(&look, across, up, inside);
+            }
             Wild::Cat(cat) => return self.cat_ear(cat, across, up, inside),
             _ => {}
         }
@@ -1117,17 +1124,24 @@ impl Skin {
                         * smooth(0.80, 0.45, up)
                         * if fox { 0.80 } else { 0.12 };
                     let c = if fox {
-                        vec3(0.62, 0.49, 0.32)
+                        vec3(0.66, 0.58, 0.44)
                     } else {
-                        vec3(0.62, 0.57, 0.50)
+                        vec3(0.66, 0.62, 0.56)
                     };
                     let c = c.lerp(vec3(0.070, 0.052, 0.045), deep);
-                    (c, (0.030 - 0.014 * up) * (1.0 - 0.45 * deep))
-                } else if fox {
-                    let c = vec3(0.30, 0.125, 0.042);
-                    (c.lerp(vec3(0.020, 0.016, 0.015), smooth(0.22, 0.46, up)), 0.011)
+                    let root = 0.010 * smooth(0.25, -0.10, up);
+                    (c, (0.032 - 0.014 * up.max(0.0) + root) * (1.0 - 0.45 * deep))
                 } else {
-                    (vec3(0.270, 0.140, 0.062), 0.012)
+                    // Down where it goes into the cheek it has the fur of the cheek.
+                    let root = smooth(0.24, -0.02, up);
+                    let c = if fox {
+                        vec3(0.30, 0.125, 0.042)
+                            .lerp(vec3(0.020, 0.016, 0.015), smooth(0.22, 0.46, up))
+                            .lerp(vec3(0.420, 0.215, 0.085), root)
+                    } else {
+                        vec3(0.270, 0.140, 0.062).lerp(vec3(0.300, 0.220, 0.145), root)
+                    };
+                    (c, 0.012 + 0.018 * root)
                 };
                 let edge = if fox {
                     vec3(0.030, 0.022, 0.019)
@@ -1147,7 +1161,7 @@ impl Skin {
                 )
             }
             // Dealt with above.
-            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } | Wild::Dog => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Lynx => {
                 let back = up > 0.62;
                 let c = match (inside, back) {
@@ -1180,7 +1194,7 @@ impl Skin {
     }
 
     pub(crate) fn whisker(&self) -> Vec3 {
-        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::Squirrel)) {
+        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::Dog | Wild::Squirrel)) {
             Vec3::splat(0.018)
         } else if matches!(self.wild, Some(Wild::Bear)) {
             Vec3::splat(0.03)
