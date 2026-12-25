@@ -624,6 +624,9 @@ pub struct Renderer {
     /// The copy the next [`Self::render_play`] ends with, and the submission it went in.
     play_copy: Option<PlayCopy>,
     play_index: Option<wgpu::SubmissionIndex>,
+    /// `FP_NUDGE=1`: an empty submission follows each frame, to see whether a driver starts
+    /// the last submission only when another one comes.
+    nudge: bool,
     /// `name=ms` per GPU span of the last read frame.
     pub last_gpu_times: Option<String>,
     /// Triangles submitted last live frame: main view, shadow, near shadow
@@ -907,14 +910,14 @@ impl Renderer {
         limits.max_storage_buffer_binding_size = al.max_storage_buffer_binding_size;
         if std::env::var("FP_VISBUF_DEBUG").is_ok() {
             let f = adapter.features();
-            eprintln!(
+            crate::load_log::note(&format!(
                 "[visbuf] adapter: primitive_index {} multi_draw_indirect_count {} indirect_first_instance {}, storage buffers/stage {}, binding {} MiB",
                 f.contains(wgpu::Features::PRIMITIVE_INDEX),
                 f.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT),
                 f.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
                 al.max_storage_buffers_per_shader_stage,
                 al.max_storage_buffer_binding_size >> 20
-            );
+            ));
         }
         limits.max_storage_buffers_per_shader_stage = limits.max_storage_buffers_per_shader_stage.max(al.max_storage_buffers_per_shader_stage.min(visbuf::STORAGE_PER_STAGE));
         limits.max_texture_dimension_2d = al.max_texture_dimension_2d.min(16384);
@@ -941,6 +944,7 @@ impl Renderer {
 
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene) -> Self {
         let lay = &scene.layout;
+        crate::load_log::note("[render] device open");
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
         // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
@@ -1087,6 +1091,7 @@ impl Renderer {
             ..Default::default()
         });
 
+        crate::load_log::note("[render] textures ready");
         // ---- bind group layouts
         use wgpu::{BindGroupLayoutEntry as E, BindingType as B, ShaderStages as S};
         let tex = |binding: u32, filterable: bool| E {
@@ -1327,6 +1332,7 @@ impl Renderer {
             ..Default::default()
         });
 
+        crate::load_log::note("[render] pipelines ready");
         // ---- geometry
         let step = 2usize;
         let nx = (lay.height.nx - 1) / step + 1;
@@ -1395,7 +1401,7 @@ impl Renderer {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
             p_water = mk("water rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
             p_sea = mk_with(&[("INLAND", 0.0)], "sea rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-            eprintln!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed());
+            crate::load_log::note(&format!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed()));
             rt
         });
         drop((simpler, densified));
@@ -1490,6 +1496,7 @@ impl Renderer {
             readback_early: false,
             play_copy: None,
             play_index: None,
+            nudge: std::env::var("FP_NUDGE").is_ok_and(|v| v != "0"),
             last_gpu_times: None,
             last_tris: [0; 3],
             shadow_cache: None,
@@ -1769,10 +1776,10 @@ impl Renderer {
             && let Some(vb) = &self.visbuf
             && let Some((s, hz, tris)) = vb.report(&self.device, &self.queue)
         {
-            eprintln!(
+            crate::load_log::note(&format!(
                 "[visbuf] {}: {} clusters drawn ({} tris) of {} tested; culled frustum {} cone {} lod {} hi-z {} (tested {}); LOD0/1/2+ {}/{}/{}",
                 view.name, s.visible_draws, tris, s.total_tested, s.culled_frustum, s.culled_backface, s.culled_lod, hz.culled_hiz, hz.tested_hiz, s.lod0_drawn, s.lod1_drawn, s.lod2_plus_drawn
-            );
+            ));
         }
     }
 
@@ -1876,6 +1883,9 @@ impl Renderer {
         self.play_index = Some(index.clone());
         if let Some(gt) = &self.gpu_timer {
             gt.submitted(index);
+        }
+        if self.nudge {
+            self.queue.submit([]);
         }
         self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
         let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
@@ -2565,14 +2575,17 @@ impl Renderer {
         let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && !this.graphics.falls.neptune());
         let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near && new_falls.is_none()).map(|fx| {
             let t0 = std::time::Instant::now();
-            let ff = match falls_cache.take().filter(|(k, _)| live && !falls_rebuild && *k == falls_key) {
-                Some((_, mut ff)) => {
+            let ff = match falls_cache.take().filter(|_| live && !falls_rebuild) {
+                Some((key, mut ff)) => {
+                    if key != falls_key {
+                        fx.resize(&mut ff, &this.device, iw, ih, &t.v_depth);
+                    }
                     fx.update_live(&mut ff, &this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, shadow_mat);
                     ff
                 }
                 None => {
                     let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
-                    eprintln!("[render] falls fx prepare {:?}", t0.elapsed());
+                    crate::load_log::note(&format!("[render] falls fx prepare {:?}", t0.elapsed()));
                     ff
                 }
             };
@@ -3254,7 +3267,7 @@ impl StaticClusters {
             i = j;
         }
         debug_assert_eq!(first as usize, m.indices.len());
-        eprintln!("[render] static clusters: {} meshlets -> {} clusters ({:?})", meshlets.len(), bounds.len(), t0.elapsed());
+        crate::load_log::note(&format!("[render] static clusters: {} meshlets -> {} clusters ({:?})", meshlets.len(), bounds.len(), t0.elapsed()));
         Self { bounds, ranges, enabled: std::env::var("FP_NO_CLUSTER_CULL").is_err() && first as usize == m.indices.len() }
     }
 
@@ -3287,7 +3300,7 @@ impl StaticClusters {
             drawn += (b - a) as u64;
         }
         if std::env::var("FP_CLUSTER_STATS").is_ok() {
-            eprintln!("[render] static clusters drawn: {} / {} tris", drawn / 3, m.count / 3);
+            crate::load_log::note(&format!("[render] static clusters drawn: {} / {} tris", drawn / 3, m.count / 3));
         }
     }
 }

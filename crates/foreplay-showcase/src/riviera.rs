@@ -87,7 +87,7 @@ pub(crate) fn fresh(role: &str, own: &[(&str, f32)]) -> Ready {
     }));
     let grown = kind.grow(&Ask::new(&settings, r.seed + more)).unwrap_or_else(|e| panic!("{role}: {e}"));
     let out = dress(&grown);
-    eprintln!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed());
+    crate::load_log::note(&format!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed()));
     out
 }
 

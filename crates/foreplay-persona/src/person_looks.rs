@@ -18,6 +18,7 @@ use foreplay_eyes::{EyeRecipe, IrisPreset, IrisRecipe};
 
 use crate::face_space::{FaceParams, IrisColour};
 use crate::lid_shape::EyeShape;
+use crate::makeup::Style;
 use crate::scalp_hair::HairStyle;
 
 /// An eye colour to pick, as pigment near the pupil and in the rest of the iris.
@@ -386,6 +387,12 @@ pub static LOOK_DIALS: &[LookDial] = dials! {
     "stubble" "Stubble" Skin [0.0, 1.0] "clean shaven" "a few days" stubble;
     "lip_colour" "Lip colour" MakeUp [0.0, 1.0] "bare" "deep red" lip_colour;
     "bare" "Make-up" MakeUp [0.0, 1.0] "made up" "bare skin" bare;
+    "makeup_strength" "How much of the style" MakeUp [0.0, 1.5] "none" "heavy" makeup.strength;
+    "makeup_skin" "Base and powder" MakeUp [0.0, 1.5] "none" "heavy" makeup.on_skin;
+    "makeup_cheeks" "Blush" MakeUp [0.0, 1.5] "none" "heavy" makeup.on_cheeks;
+    "makeup_eyes" "Eyes and brows" MakeUp [0.0, 1.5] "none" "heavy" makeup.on_eyes;
+    "makeup_lips" "Lipstick" MakeUp [0.0, 1.5] "none" "heavy" makeup.on_lips;
+    "makeup_worn" "Worn off" MakeUp [0.0, 1.0] "just put on" "end of the day" makeup.worn;
     "brow_fullness" "Brow fullness" BrowsLashes [0.0, 1.0] "as grown" "strong" brow_fullness;
     "lash_fullness" "Lashes" BrowsLashes [0.0, 1.0] "as grown" "dense" lash_fullness;
     "dark_roots" "Dark roots" Hair [0.0, 1.0] "none" "grown out" dark_roots;
@@ -404,6 +411,8 @@ pub struct LookPreset {
     pub name: &'static str,
     pub area: LookArea,
     dials: &'static [(&'static str, f32)],
+    /// The make-up style it puts on, by name.
+    style: Option<&'static str>,
 }
 
 impl LookPreset {
@@ -415,12 +424,16 @@ impl LookPreset {
         for (name, v) in self.dials {
             looks.set(name, Some(*v));
         }
+        if self.area == LookArea::MakeUp {
+            looks.makeup = self.style.and_then(Style::named);
+        }
     }
 
     /// The looks have this preset on.
     #[must_use]
     pub fn is_on(&self, looks: &Looks) -> bool {
-        LOOK_DIALS
+        let same = self.area != LookArea::MakeUp || looks.makeup.map(|s| s.name) == self.style;
+        same && LOOK_DIALS
             .iter()
             .filter(|d| self.reaches(d.area))
             .all(|d| looks.dial(d.name) == self.dials.iter().find(|p| p.0 == d.name).map(|p| p.1))
@@ -440,7 +453,10 @@ pub static LOOK_PRESETS: &[LookPreset] = {
         name: &'static str,
         dials: &'static [(&'static str, f32)],
     ) -> LookPreset {
-        LookPreset { name, area, dials }
+        LookPreset { name, area, dials, style: None }
+    }
+    const fn style(name: &'static str) -> LookPreset {
+        LookPreset { name, area: LookArea::MakeUp, dials: &[], style: Some(name) }
     }
     use LookArea::{MakeUp, Teeth};
     &[
@@ -529,6 +545,26 @@ pub static LOOK_PRESETS: &[LookPreset] = {
         p(MakeUp, "Light", &[("bare", 0.5), ("lip_colour", 0.25)]),
         p(MakeUp, "Evening", &[("bare", 0.0), ("lip_colour", 0.65)]),
         p(MakeUp, "Red lips", &[("bare", 0.3), ("lip_colour", 1.0)]),
+        style("Barely there"),
+        style("Everyday"),
+        style("Office"),
+        style("Dewy"),
+        style("Sun kissed"),
+        style("Classic red"),
+        style("Soft glam"),
+        style("Smoky"),
+        style("Pin-up"),
+        style("Sixties"),
+        style("Disco"),
+        style("Goth"),
+        style("Grunge"),
+        style("Kohl"),
+        style("Bride"),
+        style("Same as always"),
+        style("Glitter"),
+        style("Tidied"),
+        style("Rock kohl"),
+        style("Stage"),
     ]
 };
 
@@ -566,6 +602,8 @@ pub struct Looks {
     /// Linear RGB.
     pub hair_colour: Option<[f32; 3]>,
     pub eye_shape: Option<EyeShape>,
+    /// The make-up style they wear.
+    pub makeup: Option<&'static Style>,
     /// Which teeth stand out of line.
     pub teeth_seed: u32,
 }
@@ -601,6 +639,9 @@ impl Looks {
 
     /// Puts the changes on a person.
     pub fn apply(&self, p: &mut FaceParams) {
+        if let Some(s) = self.makeup {
+            p.makeup = s.on(self.dial("skin_tone").unwrap_or(p.melanin));
+        }
         for (name, v) in &self.dials {
             if let Some(d) = look_dial(name) {
                 d.set(p, *v);
@@ -640,6 +681,7 @@ impl Looks {
                 "eye_right" => out.eyes[1] = Some(iris(v).ok_or_else(bad)?),
                 "hair" => out.hair = Some(HairStyle::parse(v).ok_or_else(bad)?),
                 "eye_shape" => out.eye_shape = Some(EyeShape::parse(v).ok_or_else(bad)?),
+                "makeup" => out.makeup = Some(Style::named(v).ok_or_else(bad)?),
                 "teeth_seed" => out.teeth_seed = v.parse().map_err(|_| bad())?,
                 "hair_colour" => {
                     let c: Vec<f32> = v
@@ -711,6 +753,7 @@ impl std::fmt::Display for Looks {
             self.eye_shape
                 .map(|e| format!("eye_shape={}", format!("{e:?}").to_lowercase())),
         );
+        parts.extend(self.makeup.map(|s| format!("makeup={}", s.name)));
         if self.teeth_seed != 0 {
             parts.push(format!("teeth_seed={}", self.teeth_seed));
         }
@@ -770,11 +813,30 @@ mod tests {
         l.hair_colour = Some([0.1, 0.2, 0.3]);
         l.eye_shape = Some(EyeShape::Level);
         l.teeth_seed = 9;
+        l.makeup = Style::named("Classic red");
+        l.set("makeup_worn", Some(0.5));
         assert_eq!(Looks::parse(&l.to_string()), Ok(l.clone()));
         assert!(!l.set("no such dial", Some(1.0)));
         assert!(Looks::parse("tooth_gap=much").is_err());
         for h in hair_styles() {
             assert_eq!(HairStyle::parse(hair_name(h)), Some(h));
+        }
+    }
+
+    #[test]
+    fn a_style_goes_on_with_its_dials_and_comes_off() {
+        let preset = |n: &str| LOOK_PRESETS.iter().find(|p| p.name == n).unwrap();
+        let mut l = Looks::default();
+        preset("Smoky").put_on(&mut l);
+        l.set("makeup_eyes", Some(0.5));
+        let mut p = FaceParams::default();
+        l.apply(&mut p);
+        assert_eq!(p.makeup.style.map(|s| s.name), Some("Smoky"));
+        assert_eq!(p.makeup.on_eyes, 0.5);
+        preset("Red lips").put_on(&mut l);
+        assert!(l.makeup.is_none() && preset("Red lips").is_on(&l) && !preset("Smoky").is_on(&l));
+        for s in &crate::makeup::STYLES {
+            assert!(preset(s.name).style.is_some(), "{} is not on the shelf", s.name);
         }
     }
 

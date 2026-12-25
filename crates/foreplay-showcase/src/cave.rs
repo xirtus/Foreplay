@@ -172,17 +172,17 @@ impl IslandCave {
         let path = if named { file::path(lay, which, &plan) } else { None };
         if let Some(path) = &path {
             if let Some(c) = file::load(path, &plan.spec) {
-                eprintln!("[cave] read from {} in {:?}", path.display(), t.elapsed());
+                crate::load_log::note(&format!("[cave] read from {} in {:?}", path.display(), t.elapsed()));
                 return c;
             }
-            eprintln!("[cave] cooking a cave ({which:?}); later starts read it from a file");
+            crate::load_log::note(&format!("[cave] cooking a cave ({which:?}); later starts read it from a file"));
         }
         let c = Self::cook(lay, which, plan);
         if let Some(path) = &path {
             match file::save(path, file::name(which), &c) {
                 // the file rounds a little: every start shows the same cave, this one too
                 Ok(()) => return file::load(path, &c.spec).unwrap_or(c),
-                Err(e) => eprintln!("[cave] not kept in {}: {e}", path.display()),
+                Err(e) => crate::load_log::note(&format!("[cave] not kept in {}: {e}", path.display())),
             }
         }
         c
@@ -193,7 +193,7 @@ impl IslandCave {
         let Plan { spec, mut lamps } = plan;
         let ground = |x: f32, z: f32| crate::cliff::h_render(lay, x, z);
         let cave = carve(&spec, Some(&ground)).unwrap_or_else(|e| panic!("cave {which:?}: {e}"));
-        eprintln!("[cave] {} growths, {} stones, {:?} in {:?}", cave.formations.len(), cave.stones.len(), cave.walk, t.elapsed());
+        crate::load_log::note(&format!("[cave] {} growths, {} stones, {:?} in {:?}", cave.formations.len(), cave.stones.len(), cave.walk, t.elapsed()));
         let g = &cave.grid;
         let hi = g.point(g.n[0] - 1, g.n[1] - 1, g.n[2] - 1);
         let mut pools = vec![f32::NAN; g.n[0] * g.n[2]];
@@ -553,11 +553,11 @@ fn draw(cave: &Cave, lamps: &[Lamp], which: Which, ground: &dyn Fn(f32, f32) -> 
             });
         }
     });
-    eprintln!(
+    crate::load_log::note(&format!(
         "[cave] {} triangles (stones of {:?}), lit in {:?}",
         m.triangle_count(),
         cave.kit[0].lods.iter().map(|l| l.indices.len() / 3).collect::<Vec<_>>(),
         t.elapsed()
-    );
+    ));
     m
 }
