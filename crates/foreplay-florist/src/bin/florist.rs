@@ -7,7 +7,7 @@
 //! `--tour DIR` works through the tool with real clicks and no window, and writes what the screen
 //! shows. `--cards DIR` draws the small pictures on the shelf anew.
 
-use foreplay_florist::map::Start;
+use foreplay_florist::map::{Extent, Start};
 use foreplay_florist::stock::shelf;
 use foreplay_florist::tool::Tool;
 use std::path::PathBuf;
@@ -21,13 +21,14 @@ struct Options {
     size: (u32, u32),
     start: Start,
     seed: u64,
+    extent: Extent,
     file: Option<PathBuf>,
     tour: Option<PathBuf>,
     cards: Option<PathBuf>,
 }
 
 fn options() -> Options {
-    let mut o = Options { size: (1500, 900), start: Start::Highland, seed: 7, file: None, tour: None, cards: None };
+    let mut o = Options { size: (1500, 900), start: Start::Highland, seed: 7, extent: Extent::Garden, file: None, tour: None, cards: None };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| panic!("{a} needs a value"));
@@ -41,12 +42,16 @@ fn options() -> Options {
                 let want = val();
                 o.start = Start::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(&want)).unwrap_or_else(|| panic!("no land {want}"));
             }
+            "--map" => {
+                let want = val();
+                o.extent = Extent::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(&want)).unwrap_or_else(|| panic!("no map size {want}"));
+            }
             "--seed" => o.seed = val().parse().expect("a number"),
             "--tour" => o.tour = Some(PathBuf::from(val())),
             "--cards" => o.cards = Some(PathBuf::from(val())),
             f if !f.starts_with('-') => o.file = Some(f.into()),
             _ => {
-                eprintln!("florist [SAVED.florist.json] [--land highland|coast|canyon|badlands|alpine] [--seed N] [--size WxH] [--tour DIR] [--cards DIR]");
+                eprintln!("florist [SAVED.florist.json] [--land highland|coast|canyon|badlands|alpine] [--map garden|village|valley|country] [--seed N] [--size WxH] [--tour DIR] [--cards DIR]");
                 std::process::exit(2);
             }
         }
@@ -55,7 +60,7 @@ fn options() -> Options {
 }
 
 fn start(dev: &wgpu::Device, o: &Options) -> Tool {
-    let mut tool = Tool::new(dev, shelf(), o.start, o.seed).expect("the tool");
+    let mut tool = Tool::sized(dev, shelf(), o.start, o.seed, o.extent).expect("the tool");
     if let Some(f) = &o.file
         && let Err(e) = tool.open(f)
     {

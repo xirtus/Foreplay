@@ -4,7 +4,7 @@
 
 //! Jiggle: flesh follows the physics, on lean and heavy bodies.
 
-use foreplay_people::{Jiggle, JiggleDrive, Motion, MotionLibrary, Mover, Person, PersonRecipe, Style};
+use foreplay_people::{Jiggle, JiggleDrive, Life, Motion, MotionLibrary, Mover, Person, PersonRecipe, Style};
 use foreplay_skin::BodyMotion;
 
 fn person(woman: bool, kg: f32) -> Person {
@@ -134,6 +134,39 @@ fn a_stop_swings_and_settles() {
     let back = track[30..90].iter().copied().fold(0.0, f32::max);
     assert!(low < -0.01 && back > 0.05 * -low, "down {low}, back up {back}");
     assert!(track[150..].iter().all(|y| y.abs() < 0.0005), "{:?}", &track[150..]);
+}
+
+#[test]
+fn age_loosens_flesh() {
+    // The same body, so only the tissue differs.
+    let p = person(true, 85.0);
+    let mut j = Jiggle::new(&p).unwrap();
+    assert_eq!(j.controls.slack, 0.0);
+    let mats = p.bone_matrices(&Motion::Idle.pose(&p.anatomy, 0.0)).unwrap();
+    let (b, skin) = (belly(&p), p.skin(&mats));
+    let mut stop = |slack: f32| {
+        j.controls.slack = slack;
+        j.reset();
+        let mut track = Vec::new();
+        for f in 0..150 {
+            let y = 2.0 * (0.5 - f as f32 / 60.0).max(0.0);
+            let moved: Vec<[f32; 3]> = skin.iter().map(|q| [q[0], q[1] + y, q[2]]).collect();
+            j.step(&mats, &moved, &JiggleDrive::default(), 1.0 / 60.0);
+            track.push(len(&j.offsets()[b]));
+        }
+        let most = track[30..].iter().copied().fold(0.0, f32::max);
+        let calm = track.iter().rposition(|v| *v > 0.001).unwrap();
+        (most, calm - 30, track[149])
+    };
+    let (young, old) = (stop(0.0), stop(1.0));
+    println!("furthest (m), frames until still, left over: young {young:?} old {old:?}");
+    assert!(old.0 > 1.15 * young.0 && old.0 < 2.5 * young.0);
+    assert!(old.1 >= young.1 + 4 && old.2 < 0.001);
+
+    let mut r = PersonRecipe::woman(0, 1.66, 64.0);
+    r.set_life(Life { age_years: 80.0, ..Life::default() });
+    let slack = Jiggle::new(&Person::new(&r).unwrap()).unwrap().controls.slack;
+    assert!((0.7..1.2).contains(&slack), "{slack}");
 }
 
 #[test]

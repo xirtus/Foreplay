@@ -389,7 +389,10 @@ fn hang(p0: vec3<f32>, n0: vec3<f32>, g0: vec3<f32>, b: vec4<u32>, w: vec4<f32>,
 }
 @vertex fn beast_vs(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @location(6) who: vec4<f32>, @location(7) tint: vec4<f32>, @location(8) lie: vec4<f32>) -> Out {
     let h = hang(i.p, i.n, lie.xyz, b, w, u32(who.x), who.y);
-    var o = put(h.p, h.n * who.y, i.c, i.kind, i.p * who.y, tint.rgb);
+    var p = h.p; var c = i.c;
+    // of a person's eye only the gaze turns; what the lids leave open stays with the skull
+    if (i.kind > 25.9 && i.kind < 40.0 && fract(i.kind) > 0.4) { let q = bones[u32(who.x) + b[1]]; p = turned(q[0], i.p * who.y) + q[1].xyz; c = turned(q[0], i.c); }
+    var o = put(p, h.n * who.y, c, i.kind, i.p * who.y, tint.rgb);
     o.rest = i.n; o.lie = lie.xyz; o.lies = h.g; o.across = lie.w; return o;
 }
 @vertex fn beast_dark(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @location(6) who: vec4<f32>, @location(7) tint: vec4<f32>) -> @builtin(position) vec4<f32> {
@@ -446,15 +449,17 @@ fn person_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32, ax: vec3<f32>, ay:
 }
 // an eye: `c` is the place in its own frame, `n` its up, a radius long, `lies` its gaze (dive/life.rs, set_eye)
 fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
+    let some = fract(i.kind + 0.05); // a quarter: the nose is on its other side; a half: `c` is only near the surface, in the world's frame
     let k = i32(i.kind - 25.95); let s = EYES[k];
     let ahead = normalize(i.lies); let side = normalize(cross(i.n, ahead)); let high = cross(ahead, side);
-    let own = mat3x3(side * select(1.0, -1.0, fract(i.kind + 0.05) > 0.2), high, ahead); // from its frame to the world
+    let own = mat3x3(side * select(1.0, -1.0, some > 0.7 || some > 0.2 && some < 0.45), high, ahead); // from its frame to the world
+    var p = i.c; if (some > 0.45) { p = eye_met(s, i.c * own, way * own); }
     let w = px / max(length(i.n), 1e-5); // a pixel in radii of the ball, which `n` is as long as
     let out = select(1.34, 1.0, i.at.y > sea(i.at.xz).x); let f0 = select(0.0018, 0.0248, out < 1.1);
-    let o = eye_look(s, eyes_t, linear, k, i.c, way * own, out, w);
+    let o = eye_look(s, eyes_t, linear, k, p, way * own, out, w);
     let n = own * o.n; let v = -way;
     // the lids and the brow keep some of the sky away
-    let open = 1.0 - 0.55 * eye_ease(0.10, 0.75, i.c.y) - 0.45 * eye_ease(0.35, 0.95, length(i.c.xy));
+    let open = 1.0 - 0.55 * eye_ease(0.10, 0.75, p.y) - 0.45 * eye_ease(0.35, 0.95, length(p.xy));
     let sun = sunlit(i.at.y) * shaded(i.at + n * 0.012, 2.0) * mix(1.0, net(i.at, 3.0), select(0.0, 1.0, out > 1.1));
     let above = sky_down(i.at.y); let around = d.light.rgb * exp(DOWN * min(i.at.y, 0.0) * 1.3) * vec3(0.05, 0.10, 0.12);
     let dome = (above * (0.35 + 0.45 * max(n.y, -0.5)) + around) * open * 0.62;

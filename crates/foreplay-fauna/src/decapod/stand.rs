@@ -28,12 +28,14 @@ pub struct Stance {
 }
 
 /// Bones of the kinds: shell, rings, fan, then arms with four on each side,
-/// then legs with three on each, then feelers with one on each.
+/// then legs with three on each, then feelers with one on each,
+/// and last the house.
 pub(super) struct Bones {
     pub fan: usize,
     pub arm: usize,
     pub leg: usize,
     pub feeler: usize,
+    pub house: usize,
     pub all: usize,
 }
 
@@ -42,12 +44,14 @@ impl Plan {
         let arm = if self.tail.is_some() { 8 } else { 1 };
         let leg = arm + if self.claw.is_some() { 8 } else { 0 };
         let feeler = leg + 6 * self.legs.len();
+        let house = feeler + 2 * self.feelers.len();
         Bones {
             fan: 7,
             arm,
             leg,
             feeler,
-            all: feeler + 2 * self.feelers.len(),
+            house,
+            all: house + usize::from(self.house.is_some()),
         }
     }
 
@@ -69,6 +73,14 @@ impl Plan {
         let body = (q, vec3(0.0, mean + self.high + bob, 0.0));
         all[0] = body;
         let set = |v: Vec3| body.1 + body.0 * v;
+        if let Some(h) = self.house {
+            // It sways after the steps, about its door.
+            let go = smooth(0.0, 1.0, s.lift);
+            let sway = go * 0.05 * (s.phase * TAU - 0.9).sin() + 0.008 * (s.time * 0.8).sin();
+            let turn = body.0 * Quat::from_rotation_z(sway) * Quat::from_rotation_x(0.5 * sway);
+            let door = Vec3::from(h.door);
+            all[ids.house] = (turn, set(door) - turn * door);
+        }
         if let Some(tail) = self.tail {
             let back = self.shell[0];
             let root = set(vec3(0.0, back[1], back[0] + 3.0));

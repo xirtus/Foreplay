@@ -108,6 +108,10 @@ pub struct Scene {
     pub look: [[f32; 2]; 2],
     /// Strength of the sky light.
     pub ambient: f32,
+    /// Wrinkles that grew with the years ([`crate::aging::creases_of`]).
+    pub creases: Option<crate::aging::Creases>,
+    /// From the rest pose to the head as it stands ([`Scene::stage`] sets it).
+    pub turn: Mat3,
     /// Skin triangles to draw.
     pub tris: Vec<[u32; 3]>,
     /// Shade in the folds of the mouth, per mouth vertex.
@@ -117,6 +121,14 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// The share of hairs that have lost their colour.
+    fn grey(&self) -> f32 {
+        match &self.params.aging {
+            Some(a) => a.for_face(&self.params).grey.clamp(0.0, 1.0),
+            None => ((self.params.age_years - 45.0) / 30.0).clamp(0.0, 0.8),
+        }
+    }
+
     /// True once the picture is given up ([`Scene::stop`]): what is drawn from
     /// then on is not worth looking at.
     #[must_use]
@@ -201,7 +213,12 @@ fn shade_skin_px(
         .normalize();
     let w2 = n.cross(w1);
     let nd = if on_face {
-        detail_normal(n, rest, w1, w2, &r, look, lm)
+        let fine = detail_normal(n, rest, w1, w2, &r, look, lm);
+        match &s.creases {
+            // mm per cm.
+            Some(c) => (fine - s.turn * c.relief(rest, s.turn.transpose() * n).1 * 0.1).normalize_or(n),
+            None => fine,
+        }
     } else {
         n
     };
@@ -635,6 +652,7 @@ impl Scene {
                 frown: self.params.frown,
                 squint: self.params.squint,
             },
+            aged: self.params.aging.as_ref().map(|a| a.for_face(&self.params).skin()).unwrap_or_default(),
         }
     }
 
@@ -654,6 +672,7 @@ impl Scene {
         };
         // Yaw the body about the head centre (camera stays put).
         let rot = Mat3::from_rotation_y(shot.yaw.to_radians()) * Mat3::from_rotation_x(shot.pitch.to_radians());
+        self.turn = rot * self.turn;
         for p in &mut self.pos {
             *p = rot * (*p - head_c) + head_c;
         }
@@ -733,9 +752,12 @@ impl Scene {
             strands.push((b, brow_colour(self.params.hair_colour)));
         }
         let brow = brow_colour(self.params.hair_colour);
-        for b in r.brows(&self.pos, &self.nrm, &self.params, &eyes) {
+        // Brows turn later than the hair does.
+        let grey = if self.params.aging.is_some() { 0.75 * self.grey().powf(1.5) } else { 0.0 };
+        for (i, b) in r.brows(&self.pos, &self.nrm, &self.params, &eyes).into_iter().enumerate() {
             // Brows are darker than the hair, and dyed hair keeps natural brows.
-            strands.push((b, brow));
+            let turned = crate::aging::luck(self.params.seed ^ 0x6b10, i as u32) < grey;
+            strands.push((b, if turned { Vec3::new(0.40, 0.37, 0.33) } else { brow }));
         }
         self.eyes = eyes.into_iter().collect();
         self.strands = strands;
@@ -749,7 +771,7 @@ impl Scene {
             let hp = HairParams {
                 style: self.params.hair,
                 colour: self.params.hair_colour,
-                grey: ((self.params.age_years - 45.0) / 30.0).clamp(0.0, 0.8),
+                grey: self.grey(),
                 part: if self.params.sex_spectrum > 0.5 { 0.6 } else { 0.3 },
                 strands: shot.strands,
                 dark_roots: self.params.dark_roots,

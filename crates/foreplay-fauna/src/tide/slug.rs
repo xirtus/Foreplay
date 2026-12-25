@@ -31,13 +31,26 @@ type Line = [[f32; 3]];
 
 fn body(line: &Line, long: f32, u: f32, t: f32) -> Vec3 {
     let way: Vec<Vec3> = line.iter().map(|w| Vec3::from(*w)).collect();
-    let w = through(&way, t).max(Vec3::ZERO);
+    // The nose is as round as a thumb.
+    let nose = 0.1;
+    let w = through(&way, t.max(nose)).max(Vec3::ZERO);
+    let k = (1.0 - (1.0 - (t / nose).min(1.0)).powi(2)).sqrt();
     let (s, c) = (u * TAU).sin_cos();
     // Round above; below it draws in and spreads again to its foot.
     let y = w.y * (0.5 + 0.5 * c);
     let foot = smooth(0.30, 0.0, y / w.y.max(0.01));
     let x = s.abs().powf(0.85).copysign(s) * (w.x + (w.z - w.x) * foot);
-    vec3(x, y, (0.5 - t) * long)
+    let mid = 0.42 * w.y;
+    vec3(x * k, mid + (y - mid) * k, (0.5 - t) * long)
+}
+
+/// Rows of a net crowded together at the nose, where it is most bent.
+fn blunt(t: f32) -> f32 {
+    if t < 0.2 {
+        2.5 * t * t
+    } else {
+        0.1 + (t - 0.2) * 1.125
+    }
 }
 
 const SLIM: &Line = &[
@@ -58,9 +71,10 @@ const SLIM: &Line = &[
 fn shawl(h: &mut Heap) {
     let violet = vec3(0.200, 0.040, 0.520);
     h.hide(
-        [56.0, 90.0],
+        [56.0, 150.0],
         [0.20, 0.22],
         |u, t| {
+            let t = blunt(t);
             let p = body(SLIM, 46.0, u, t);
             let own = cloud(p * 0.55);
             let c = violet.lerp(vec3(0.33, 0.095, 0.66), smooth(0.55, 0.0, p.y / 7.0));
@@ -174,9 +188,10 @@ fn clown(h: &mut Heap) {
     let white = vec3(0.56, 0.58, 0.64);
     let orange = vec3(0.86, 0.200, 0.010);
     h.hide(
-        [90.0, 120.0],
+        [90.0, 180.0],
         [0.22, 0.30],
         |u, t| {
+            let t = blunt(t);
             let p = body(STOUT, 64.0, u, t);
             let (d, own) = grain(p * 0.27);
             let mark = smooth(0.20 + 0.20 * own, 0.12 + 0.18 * own, d)

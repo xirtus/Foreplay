@@ -18,7 +18,7 @@ struct Frame {
     fling: array<vec4<f32>, 96>, // and how it was thrown, when
     wake: array<vec4<f32>, 64>,  // foam the board left: along, calm-water metres, strength, seconds since; newest first
     span: vec4<f32>,             // how far along the wake reaches
-    bones: array<array<vec4<f32>, 2>, 512>, // of the animals, 16 each: a turn, and what to add after it
+    bones: array<array<vec4<f32>, 2>, 640>, // of the animals, 16 each: a turn, and what to add after it
 };
 @group(0) @binding(0) var<uniform> f: Frame;
 @group(0) @binding(1) var linear: sampler;       // repeats

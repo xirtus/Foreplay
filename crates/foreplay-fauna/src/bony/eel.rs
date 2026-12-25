@@ -3,7 +3,7 @@
 
 use super::{
     BARE, Coat, Dress, Eye, Film, Fin, Flap, Inside, Mouth, PERCH, Plan, ROWER, SOFT, Scales, Seat,
-    Spot, Teeth, grains, soft_noise,
+    Spot, Teeth, flecks, grains, soft_noise,
 };
 use crate::coat::smooth;
 use crate::swim::Stroke;
@@ -263,5 +263,302 @@ fn moray(s: &Spot) -> Coat {
         0.85 * smooth(0.0062, 0.0022, hole),
     );
     c.colour *= 1.0 + 0.14 * fine;
+    c
+}
+
+/// The wolf eel of the cold rocky coast, an old male: a heavy brow, jowls and
+/// teeth that crush urchins. No eel, but a blenny's kin.
+pub static WOLF_EEL: Plan = Plan {
+    name: "wolfeel",
+    long: 1800.0,
+    back: &[
+        [0.0, 0.0050],
+        [0.002, 0.0100],
+        [0.007, 0.0160],
+        [0.016, 0.0235],
+        [0.030, 0.0365],
+        [0.045, 0.0460],
+        [0.062, 0.0490],
+        [0.080, 0.0460],
+        [0.105, 0.0395],
+        [0.140, 0.0375],
+        [0.200, 0.0385],
+        [0.280, 0.0390],
+        [0.400, 0.0365],
+        [0.550, 0.0305],
+        [0.700, 0.0225],
+        [0.850, 0.0130],
+        [0.950, 0.0065],
+        [1.000, 0.0040],
+        [1.050, 0.0035],
+    ],
+    belly: &[
+        [0.0, 0.0030],
+        [0.002, -0.0070],
+        [0.006, -0.0160],
+        [0.014, -0.0250],
+        [0.030, -0.0350],
+        [0.055, -0.0430],
+        [0.085, -0.0480],
+        [0.120, -0.0510],
+        [0.170, -0.0550],
+        [0.220, -0.0560],
+        [0.280, -0.0510],
+        [0.350, -0.0440],
+        [0.470, -0.0370],
+        [0.620, -0.0285],
+        [0.760, -0.0195],
+        [0.880, -0.0110],
+        [0.950, -0.0065],
+        [1.000, -0.0040],
+        [1.050, -0.0035],
+    ],
+    wide: &[
+        [0.0, 0.0],
+        [0.0015, 0.0085],
+        [0.006, 0.0165],
+        [0.016, 0.0245],
+        [0.032, 0.0325],
+        [0.055, 0.0390],
+        [0.085, 0.0410],
+        [0.130, 0.0380],
+        [0.200, 0.0375],
+        [0.300, 0.0330],
+        [0.480, 0.0250],
+        [0.650, 0.0175],
+        [0.800, 0.0100],
+        [0.920, 0.0042],
+        [1.000, 0.0018],
+        [1.030, 0.0008],
+    ],
+    full: 0.86,
+    mouth: Mouth {
+        cleft: &[
+            [0.0008, 0.0030],
+            [0.010, 0.0005],
+            [0.024, -0.0050],
+            [0.040, -0.0130],
+        ],
+        gape: 0.17,
+        lip: 0.0056,
+        tip: 0.0006,
+        strap: &[],
+        strap_wide: 0.0,
+        teeth: Teeth::Cones(7, 0.0068),
+    },
+    cover: &[
+        [0.106, 0.0260],
+        [0.122, 0.0130],
+        [0.1300, -0.0030],
+        [0.1270, -0.0200],
+        [0.1150, -0.0360],
+        [0.0960, -0.0460],
+    ],
+    ridge: &[
+        [0.082, 0.012],
+        [0.088, -0.006],
+        [0.084, -0.024],
+        [0.072, -0.034],
+    ],
+    crisp: 0.40,
+    eye: Eye {
+        kind: AnimalEye::ReefDark,
+        at: vec2(0.0420, 0.0200),
+        open: 0.0062,
+        bulge: 0.24,
+    },
+    nostrils: &[[0.0200, 0.0185, 0.0010]],
+    side: &[[0.15, 0.006], [0.40, 0.003], [0.70, 0.001], [1.00, 0.000]],
+    scales: Scales {
+        high: 0.0030,
+        long: 1.0,
+        rise: 0.0,
+        jitter: 0.0,
+        cheek: 0.0,
+    },
+    keel: [0.0; 3],
+    fins: &[
+        Fin {
+            seat: Seat::Back(0.112, 0.990),
+            rim: &[
+                [0.122, 0.0500],
+                [0.145, 0.0540],
+                [0.220, 0.0565],
+                [0.320, 0.0570],
+                [0.450, 0.0530],
+                [0.600, 0.0460],
+                [0.740, 0.0370],
+                [0.860, 0.0270],
+                [0.950, 0.0180],
+                [1.008, 0.0100],
+            ],
+            rays: 120.0,
+            spines: 120.0,
+            cut: 0.05,
+            wave: vec2(0.0018, 9.0),
+            dye: |u, v, ray| wolf_fin(u, v, ray, 1.0),
+            ..SOFT
+        },
+        Fin {
+            seat: Seat::Belly(0.300, 0.990),
+            rim: &[
+                [0.325, -0.0600],
+                [0.400, -0.0580],
+                [0.560, -0.0480],
+                [0.700, -0.0390],
+                [0.830, -0.0290],
+                [0.930, -0.0190],
+                [1.008, -0.0100],
+            ],
+            rays: 100.0,
+            wave: vec2(0.0016, 8.0),
+            dye: |u, v, ray| wolf_fin(u + 3.0, v, ray, 0.0),
+            ..SOFT
+        },
+        Fin {
+            rim: &[
+                [1.012, 0.010],
+                [1.026, 0.006],
+                [1.032, 0.000],
+                [1.026, -0.006],
+                [1.012, -0.010],
+            ],
+            rays: 12.0,
+            dye: |u, v, ray| wolf_fin(u + 8.0, v, ray, 0.0),
+            ..SOFT
+        },
+        Fin {
+            seat: Seat::Breast {
+                at: vec2(0.1330, -0.0300),
+                base: 0.032,
+                off: 0.75,
+                hang: 0.35,
+                twist: 0.45,
+            },
+            rim: &[
+                [0.050, 0.044],
+                [0.074, 0.030],
+                [0.086, 0.008],
+                [0.084, -0.018],
+                [0.070, -0.040],
+                [0.046, -0.053],
+                [0.020, -0.052],
+            ],
+            rays: 20.0,
+            dye: |u, v, ray| {
+                let f = wolf_fin(u * 0.2 + 12.0, v, ray, 0.0);
+                Film {
+                    clear: 0.10 * (1.0 - ray),
+                    ..f
+                }
+            },
+            ..SOFT
+        },
+    ],
+    dress: BARE,
+    finlets: None,
+    paint: wolf,
+    inside: Inside {
+        trunk: 60,
+        tail: 150,
+        fingers: 0,
+        throat: 7,
+        gas: 0.0,
+        flesh: vec3(0.74, 0.66, 0.60),
+        ..PERCH
+    },
+    stroke: Stroke {
+        fast: 1.5,
+        slow: 0.55,
+        rate: 1.4,
+        sweep: 1.5,
+        lag: 1.15,
+        row: 0.0,
+        ..ROWER
+    },
+};
+
+/// Slate with a pale hem and, on the back, black spots with pale rings.
+fn wolf_fin(u: f32, v: f32, ray: f32, spots: f32) -> Film {
+    let cloud = soft_noise(vec2(u * 30.0, v * 2.0));
+    let mut c = vec3(0.105, 0.115, 0.130) * (1.0 + 0.35 * cloud);
+    let (d, own) = flecks(vec2(u * 34.0, v * 0.9 + 0.1), 0.5);
+    let on = spots * smooth(0.30, 0.45, own);
+    c = c.lerp(vec3(0.36, 0.37, 0.38), 0.7 * on * smooth(0.44, 0.38, d));
+    c = c.lerp(vec3(0.012, 0.013, 0.016), on * smooth(0.36, 0.29, d));
+    c = c.lerp(vec3(0.23, 0.24, 0.26), 0.8 * smooth(0.88, 1.0, v));
+    Film {
+        colour: c * (0.86 + 0.24 * ray),
+        clear: 0.05,
+    }
+}
+
+fn wolf(s: &Spot) -> Coat {
+    let at = vec2(s.q.x, s.arc);
+    let (big, mid) = (soft_noise(at * 14.0), soft_noise(at * 55.0));
+    let fine = soft_noise(at * 280.0);
+    let hide = |c: Vec3| Coat {
+        rough: 0.36,
+        ..Coat::dull(c)
+    };
+    let head = smooth(0.150, 0.105, s.p.x + 0.010 * mid);
+    let mut c = hide(vec3(0.215, 0.225, 0.240) * (1.0 + 0.20 * big + 0.12 * mid));
+    c = c.over(
+        hide(vec3(0.33, 0.33, 0.33)),
+        0.7 * smooth(0.34, 0.08, s.up + 0.08 * mid),
+    );
+    // Dusky bars across the back, and in them black spots with pale rings.
+    let bar = smooth(
+        -0.15,
+        0.25,
+        ((s.p.x + 0.006 * mid - 0.012) * 128.0).sin() + 0.35 * big,
+    );
+    let high = smooth(0.30, 0.52, s.up + 0.06 * mid);
+    let body = 1.0 - head;
+    c = c.over(
+        hide(vec3(0.070, 0.076, 0.088) * (1.0 + 0.3 * mid)),
+        0.80 * bar * high * body,
+    );
+    let (d, own) = flecks(at * 46.0 + 0.25 * mid, 0.75);
+    let r = 0.20 + 0.16 * own;
+    let on = high * body * smooth(0.25, 0.40, own + 0.45 * bar);
+    c = c.over(
+        hide(vec3(0.42, 0.42, 0.42)),
+        0.80 * on * smooth(r + 0.13, r + 0.06, d + 0.03 * fine),
+    );
+    c = c.over(
+        hide(vec3(0.011, 0.012, 0.015)),
+        0.97 * on * smooth(r + 0.03, r - 0.02, d + 0.03 * fine),
+    );
+    // Pale all over the head, thickly sown with black pepper of two sizes.
+    let bent = s.q + vec3(mid, big, fine) * 0.0018;
+    let mut h = hide(vec3(0.36, 0.365, 0.375) * (1.0 + 0.10 * big + 0.08 * mid));
+    let (d, own) = grains(bent * 560.0);
+    h = h.over(
+        hide(vec3(0.030, 0.029, 0.034)),
+        0.88 * smooth(0.56, 0.38, d + 0.10 * fine) * smooth(0.02, 0.15, own),
+    );
+    let (d, own) = grains(bent * 130.0 + 9.0);
+    h = h.over(
+        hide(vec3(0.022, 0.021, 0.025)),
+        0.92 * smooth(0.32, 0.22, d + 0.08 * fine)
+            * smooth(0.55, 0.70, own)
+            * smooth(0.45, 0.80, s.up),
+    );
+    c = c.over(h, head);
+    let (d, _) = grains(bent * 520.0);
+    c.colour *= 1.0 - 0.38 * body * smooth(0.52, 0.32, d);
+    // Loose hide: folds about the mouth and over the jowls, lumps on the brow.
+    let d = (s.p - vec2(0.036, -0.012)).length();
+    let ring = smooth(0.034, 0.012, d) * smooth(0.006, 0.012, d);
+    let fold = (d * 1150.0 + 9.0 * mid + 4.0 * big).sin()
+        * smooth(-0.35, 0.25, soft_noise(at * 38.0 + 4.0));
+    c.lift += 0.00042 * ring * fold;
+    c.colour *= 1.0 - 0.28 * ring * smooth(0.0, -0.9, fold);
+    let jowl = smooth(0.030, 0.050, s.p.x) * smooth(0.125, 0.090, s.p.x) * smooth(0.50, 0.25, s.up);
+    let fold = ((s.p.y - 0.25 * s.p.x) * 900.0 + 4.0 * mid).sin();
+    c.lift += 0.00034 * jowl * fold;
+    c.colour *= 1.0 - 0.20 * jowl * smooth(0.0, -0.9, fold);
+    c.lift += head * (0.0016 * mid + 0.0011 * soft_noise(at * 120.0) + 0.00016 * fine);
     c
 }

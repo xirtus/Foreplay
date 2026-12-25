@@ -21,10 +21,12 @@ pub enum Family {
     People,
     Vehicles,
     Things,
+    /// Ground that means something and shows nothing: see [`crate::area`].
+    Areas,
 }
 
 impl Family {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Land,
         Self::Ways,
         Self::Rocks,
@@ -36,6 +38,7 @@ impl Family {
         Self::People,
         Self::Vehicles,
         Self::Things,
+        Self::Areas,
     ];
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -51,6 +54,7 @@ impl Family {
             Self::People => "People",
             Self::Vehicles => "Vehicles",
             Self::Things => "Things",
+            Self::Areas => "Areas",
         }
     }
 }
