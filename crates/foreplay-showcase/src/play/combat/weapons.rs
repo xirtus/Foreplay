@@ -285,7 +285,10 @@ pub struct Gun {
     pub kind: WeaponKind,
     pub ctl: VoyagerWeaponController,
     pub geo: GunGeometry,
+    /// Mirrored, for the first-person view.
     pub mesh: Arc<Mesh>,
+    /// For a hand in the world.
+    pub in_hand: Arc<Mesh>,
     /// Andreas's model for this gun, when the SupraSurfer models are present
     /// (`geo` then comes from it: the real muzzle, grip and sights).
     pub model: Option<Arc<super::models::WeaponModel>>,
@@ -308,15 +311,16 @@ pub struct GunTick {
 
 impl Gun {
     pub fn new(kind: WeaponKind) -> Self {
-        let (arch, reserve, (mesh, geo)) = match kind {
-            WeaponKind::Rifle => (VoyagerWeaponArchetype::Carbine, 150, meshes::rifle()),
-            WeaponKind::Pistol => (VoyagerWeaponArchetype::Sidearm, 75, meshes::pistol()),
-            WeaponKind::Sniper => (VoyagerWeaponArchetype::SniperRifle, 30, meshes::rifle()),
-            WeaponKind::Coil => (VoyagerWeaponArchetype::ElectricGun, 200, meshes::shotgun()),
-            _ => (VoyagerWeaponArchetype::Shotgun, 32, meshes::shotgun()),
+        let made = super::guns::made(kind);
+        let (arch, reserve) = match kind {
+            WeaponKind::Rifle => (VoyagerWeaponArchetype::Carbine, 150),
+            WeaponKind::Pistol => (VoyagerWeaponArchetype::Sidearm, 75),
+            WeaponKind::Sniper => (VoyagerWeaponArchetype::SniperRifle, 30),
+            WeaponKind::Coil => (VoyagerWeaponArchetype::ElectricGun, 200),
+            _ => (VoyagerWeaponArchetype::Shotgun, 32),
         };
         let model = super::models::load(kind);
-        let geo = model.as_ref().map_or(geo, |m| m.geo);
+        let geo = model.as_ref().map_or(made.geo, |m| m.geo);
         let mut ctl = VoyagerWeaponController::new(arch, reserve);
         // A handgun works semi-auto; rifle stays on full-auto by default.
         if kind == WeaponKind::Shotgun {
@@ -324,17 +328,17 @@ impl Gun {
         }
         let mut profile = HyperFpsMotionProfile::default();
         let ads_eye = match kind {
-            WeaponKind::Rifle => 0.27,
-            WeaponKind::Pistol => 0.42,
-            WeaponKind::Sniper => 0.2,
-            _ => 0.3,
+            WeaponKind::Rifle => 0.2,
+            WeaponKind::Pistol => 0.36,
+            WeaponKind::Sniper => 0.17,
+            _ => 0.24,
         };
         profile.sight_anchor_offset = Vec3::new(0.0, -geo.sight.y, ads_eye - geo.sight.z);
         profile.hip_offset = match kind {
-            WeaponKind::Rifle => Vec3::new(0.12, -0.17, 0.3),
-            WeaponKind::Pistol => Vec3::new(0.11, -0.15, 0.36),
-            WeaponKind::Sniper => Vec3::new(0.13, -0.18, 0.26),
-            _ => Vec3::new(0.12, -0.18, 0.3),
+            WeaponKind::Rifle => Vec3::new(0.12, -0.17, 0.22),
+            WeaponKind::Pistol => Vec3::new(0.11, -0.15, 0.27),
+            WeaponKind::Sniper => Vec3::new(0.13, -0.18, 0.18),
+            _ => Vec3::new(0.12, -0.18, 0.22),
         };
         profile.support_grip_offset = geo.support_grip;
         profile.settings.min_eye_distance_m = 0.1;
@@ -348,7 +352,7 @@ impl Gun {
         }
         let arms = HyperFpsArmSolver::new(profile);
         let pose = arms.sample_pose(&HyperFpsInputState::default());
-        Self { kind, ctl, geo, mesh: Arc::new(mesh), model, arms, pose, prev_recoil_deg: Vec2::ZERO, rounds_fired: 0 }
+        Self { kind, ctl, geo, mesh: made.view.clone(), in_hand: made.world.clone(), model, arms, pose, prev_recoil_deg: Vec2::ZERO, rounds_fired: 0 }
     }
 
     /// Stance modifiers from the body state: moving / airborne / crouched.
