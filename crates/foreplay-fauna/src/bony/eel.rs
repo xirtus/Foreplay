@@ -6,8 +6,8 @@ use super::{
     Spot, Teeth, flecks, grains, soft_noise,
 };
 use crate::coat::smooth;
-use crate::swim::Stroke;
 use crate::garibaldi::hash;
+use crate::swim::Stroke;
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 
@@ -105,7 +105,7 @@ pub static GREEN_MORAY: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::Moray,
         at: vec2(0.0400, 0.0120),
-        open: 0.0058,
+        open: 0.0052,
         bulge: 0.22,
     },
     nostrils: &[[0.0335, 0.0205, 0.0011], [0.1430, 0.0, 0.0034]],
@@ -122,11 +122,11 @@ pub static GREEN_MORAY: Plan = Plan {
         Fin {
             seat: Seat::Back(0.100, 0.990),
             rim: &[
-                [0.130, 0.060],
-                [0.165, 0.073],
-                [0.220, 0.078],
-                [0.320, 0.076],
-                [0.450, 0.071],
+                [0.130, 0.056],
+                [0.165, 0.065],
+                [0.220, 0.069],
+                [0.320, 0.068],
+                [0.450, 0.064],
                 [0.600, 0.064],
                 [0.740, 0.054],
                 [0.860, 0.041],
@@ -286,7 +286,11 @@ fn moray_folds(p: Vec2, a: f32) -> [f32; 2] {
     let sway = soft_noise(vec2(p.x * 26.0, a * 5.0));
     let t = (a + 0.030 * sway + 0.35 * (p.x - 0.11)) * 21.0;
     let own = hash(vec2(t.floor(), 3.0));
-    let here = smooth(-0.35, 0.25, soft_noise(vec2(p.x * 21.0 + 40.0 * own, own * 9.0)) + 0.15);
+    let here = smooth(
+        -0.35,
+        0.25,
+        soft_noise(vec2(p.x * 21.0 + 40.0 * own, own * 9.0)) + 0.15,
+    );
     let to = (t - t.floor() - 0.5).abs() * 2.0;
     // Round between, and sharp where two meet.
     let round = (1.0 - to.powi(4)).max(0.0) - 0.8;
@@ -469,13 +473,13 @@ pub static WOLF_EEL: Plan = Plan {
                 twist: 0.45,
             },
             rim: &[
-                [0.050, 0.044],
-                [0.074, 0.030],
-                [0.086, 0.008],
-                [0.084, -0.018],
-                [0.070, -0.040],
-                [0.046, -0.053],
-                [0.020, -0.052],
+                [0.058, 0.050],
+                [0.086, 0.034],
+                [0.102, 0.008],
+                [0.100, -0.022],
+                [0.084, -0.047],
+                [0.055, -0.062],
+                [0.024, -0.060],
             ],
             rays: 20.0,
             dye: |u, v, ray| {
@@ -548,8 +552,15 @@ fn wolf(s: &Spot) -> Coat {
         let bar = smooth(-0.2, 0.5, ((s.p.x + 0.010 * mid) * 128.0).sin() + 0.6 * big);
         let mut c = hide(vec3(0.27, 0.27, 0.29) * (1.0 + 0.30 * big + 0.16 * mid));
         c.colour *= 1.0 - 0.45 * bar * smooth(0.30, 0.52, s.up) * (1.0 - head);
-        c = c.over(hide(vec3(0.36, 0.345, 0.345) * (1.0 + 0.26 * big + 0.20 * mid)), head);
-        let lips = smooth(0.0085, 0.0030, (s.p.y - crate::garibaldi::along(WOLF_EEL.mouth.cleft, s.p.x)).abs()) * smooth(0.050, 0.036, s.p.x);
+        c = c.over(
+            hide(vec3(0.36, 0.345, 0.345) * (1.0 + 0.26 * big + 0.20 * mid)),
+            head,
+        );
+        let lips = smooth(
+            0.0085,
+            0.0030,
+            (s.p.y - crate::garibaldi::along(WOLF_EEL.mouth.cleft, s.p.x)).abs(),
+        ) * smooth(0.050, 0.036, s.p.x);
         return c.over(hide(vec3(0.44, 0.34, 0.31)), 0.55 * lips);
     }
     // Dusky bars across the back, and in them black spots with pale rings.
@@ -627,17 +638,24 @@ fn wolf_folds(p: Vec2, a: f32) -> [f32; 2] {
     let far = p.y - line;
     let tall = 0.0098 + 0.0016 * soft_noise(vec2(p.x * 70.0, 5.0));
     let along_it = smooth(0.003, 0.014, p.x) * smooth(0.064, 0.050, p.x);
-    let v = if far > 0.0 { far / tall } else { -far / (1.25 * tall) };
+    let v = if far > 0.0 {
+        far / tall
+    } else {
+        -far / (1.25 * tall)
+    };
     let pad = (1.0 - (2.0 * v - 1.0).powi(2)).max(0.0).sqrt();
     let edge = smooth(0.17, 0.02, (v - 1.04).abs());
     // Small tucks run up from the lips.
-    let tuck = (p.x * 900.0 + 3.0 * mid + 9.0 * v).sin() * smooth(0.0, 0.5, v) * smooth(2.0, 1.0, v);
+    let tuck =
+        (p.x * 900.0 + 3.0 * mid + 9.0 * v).sin() * smooth(0.0, 0.5, v) * smooth(2.0, 1.0, v);
     let clear = 1.0 - smooth(0.020, 0.010, p.distance(WOLF_EEL.eye.at));
     [
         head * clear * (0.0042 * big + 0.0024 * mid)
             + along_it * (0.0054 * pad - 0.0020 * edge + 0.00045 * tuck)
             + 0.0046 * rolls * round
             + 0.0022 * jowl * here * ((1.0 - tu.powi(4)).max(0.0) - 0.8),
-        (rolls * crease).max(along_it * edge).max(0.8 * jowl * here * smooth(0.66, 1.0, tu)),
+        (rolls * crease)
+            .max(along_it * edge)
+            .max(0.8 * jowl * here * smooth(0.66, 1.0, tu)),
     ]
 }

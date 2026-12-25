@@ -2,9 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Real people playing basketball ([`foreplay_motion::hoops`]): palms are
-//! where their own are, and the fingers spread over the ball.
+//! Real people at play. Basketball ([`foreplay_motion::hoops`]) is a
+//! [`Player`]: palms are where their own are, and the fingers spread over the
+//! ball. Soccer, hacky sack and hockey ([`foreplay_motion::soccer`],
+//! [`foreplay_motion::footbag`], [`foreplay_motion::hockey`]) move the whole
+//! body, and an [`Athlete`] follows it; fingers close round the stick.
 
+use crate::grip::{Handle, Hands, Place};
 use crate::motion::bend_fingers;
 use crate::mover::Mover;
 use crate::together::Partner;
@@ -12,8 +16,85 @@ use crate::{Person, PoseSpec, Side};
 use bevy_math::{Quat, Vec3};
 use foreplay_anatomy::pose::affine_point;
 use foreplay_motion::ball::{Ball, Hoop, RADIUS, Touch};
+use foreplay_motion::duo::{Build, Fingers};
+use foreplay_motion::hockey::{Icing, Stick};
 use foreplay_motion::hoops::{Hooper, Moving, Playing, Want};
 use foreplay_motion::skeleton::Globals;
+
+/// Somebody who follows a game that moves the whole body.
+///
+/// ```no_run
+/// use foreplay_motion::footbag::Circle;
+/// use foreplay_people::{Person, playing::Athlete};
+/// let person = Person::random(1).unwrap();
+/// let mut me = Athlete::new(&person).unwrap();
+/// let mut game = Circle::new(vec![(me.build().clone(), 0.9)], Default::default(), 1);
+/// game.step(1.0 / 60.0);
+/// let skin = person.pose(&me.pose(&game.now[0].body, game.now[0].fingers));
+/// ```
+pub struct Athlete {
+    body: Partner,
+    hands: Hands,
+    held: [f32; 2],
+}
+
+impl Athlete {
+    /// `None` without leg or finger joints.
+    #[must_use]
+    pub fn new(person: &Person) -> Option<Self> {
+        Some(Self { body: Partner::new(person)?, hands: Hands::new(person)?, held: [0.0; 2] })
+    }
+
+    /// For whoever moves them: a `Footballer`, a `Hacker`, a `Skater`.
+    #[must_use]
+    pub fn build(&self) -> &Build {
+        &self.body.build
+    }
+
+    /// The pose for [`Person::pose`], in the world.
+    pub fn pose(&mut self, body: &Globals, fingers: [Fingers; 2]) -> PoseSpec {
+        self.body.follow(body);
+        let mut spec = self.body.spec();
+        for (side, f) in [Side::Left, Side::Right].into_iter().zip(fingers) {
+            let c = f.curl;
+            bend_fingers(&mut spec, side, [0.6 * c, c, c, c, 1.1 * c]);
+        }
+        spec
+    }
+
+    /// The same with both hands closed round the stick.
+    pub fn pose_on_ice(&mut self, now: &Icing) -> PoseSpec {
+        self.body.follow(&now.body);
+        let (heel, up) = (now.stick.heel(), now.stick.up);
+        let build = &self.body.build;
+        let handles = [0, 1].map(|k| {
+            let j = build.sk.find(&[["LeftHand", "RightHand"][k]])?;
+            let palm = now.body.pos[j] + now.body.rot[j] * build.palms[k].at;
+            // Both thumbs point down the shaft.
+            Some(Handle::stick(heel + up * (palm - heel).dot(up), -up, Stick::SHAFT))
+        });
+        let (driver, pose) = self.body.parts();
+        let before = [0, 1].map(|k| pose.pos[driver.hand(k)]);
+        let grasp = self.hands.take(driver, pose, &handles, Place::At(Vec3::ZERO, Quat::IDENTITY));
+        self.held = [0, 1].map(|k| pose.pos[driver.hand(k)].distance(before[k]));
+        let mut spec = self.body.spec();
+        grasp.close(&mut spec);
+        spec
+    }
+
+    /// How far each wrist had to give for the grip, metres.
+    #[must_use]
+    pub fn gave(&self) -> [f32; 2] {
+        self.held
+    }
+
+    /// Where the skull's joint is after [`Self::pose`], and its turn from
+    /// rest: for eyes, hair and hats that ride on the head.
+    #[must_use]
+    pub fn skull(&self) -> (Vec3, Quat) {
+        self.body.skull()
+    }
+}
 
 /// Somebody who plays basketball.
 pub struct Player {
@@ -186,5 +267,48 @@ mod tests {
         }
         println!("{} of {}", score[1], score[0]);
         assert!(score[1] * 10 > score[0] * 6 && score[0] > 12, "{score:?}");
+    }
+
+    /// Real hands stay round the stick through carrying, passing and shooting,
+    /// with next to no change to where the arms were.
+    #[test]
+    fn hands_stay_on_the_stick() {
+        use foreplay_motion::ball::Make;
+        use foreplay_motion::hockey::{Skater, Want};
+        for n in [1, 2] {
+            let person = Person::random(n).unwrap();
+            let mut me = Athlete::new(&person).unwrap();
+            let mut on = Skater::new(me.build().clone(), Vec3::ZERO, 0.0, 0.95, n as u32);
+            let mut puck = Ball::of(Make::PUCK, Vec3::new(-0.2, 0.0127, 1.8));
+            let mut now = Icing::default();
+            let (mut gave, mut off, mut sent) = (0.0f32, 0.0f32, 0);
+            for i in 0..60 * 14 {
+                let to = Vec3::new(1.0, 0.6, on.place().0.z + 12.0);
+                let want = match i % 280 {
+                    _ if !on.has() && !on.busy() => Want::Take,
+                    t if t < 160 => Want::Carry(Vec3::Z * 3.0),
+                    _ if sent % 2 == 0 => Want::Shoot(to),
+                    _ => Want::Slap(to),
+                };
+                on.step(1.0 / 60.0, want, &mut puck, true, &[], &mut now);
+                if now.sent {
+                    sent += 1;
+                    puck = Ball::of(Make::PUCK, on.place().0 + Vec3::new(0.0, 0.0127, 2.5));
+                }
+                let pose = me.pose_on_ice(&now);
+                if i % 7 == 0 {
+                    gave = gave.max(me.gave()[0]).max(me.gave()[1]);
+                    // Finger skin lies against the shaft.
+                    let skin = person.pose(&pose).unwrap();
+                    let d = |p: &[f32; 3]| (Vec3::from(*p) - now.stick.heel()).reject_from_normalized(now.stick.up).length();
+                    let near = |x: f32| skin.iter().filter(|p| ((Vec3::from(**p) - now.stick.heel()).dot(now.stick.up) - x).abs() < 0.03).map(d).fold(f32::MAX, f32::min);
+                    let size = me.build().size;
+
+                    off = off.max(near(1.20 * size) - Stick::SHAFT);
+                }
+            }
+            println!("{n}: wrists gave {gave:.3}, top hand {off:.3} off the shaft, {sent} sent");
+            assert!(sent > 1 && gave < 0.10 && off < 0.01);
+        }
     }
 }

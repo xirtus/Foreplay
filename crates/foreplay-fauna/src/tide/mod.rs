@@ -196,12 +196,18 @@ impl Kind {
                 joints.push((tip * turn, base));
                 for i in 0..n {
                     let a = i as f32 / n as f32 * TAU;
-                    let own = hash(vec2(i as f32, self.reach));
+                    // Many arms lie in sheaves: those next to each other
+                    // bend alike.
+                    let own = if n > 9 {
+                        0.5 + 0.30 * (1.3 * a + self.reach).sin() + 0.20 * (3.0 * a).sin()
+                    } else {
+                        hash(vec2(i as f32, self.reach))
+                    };
                     // It feels its way, each arm for itself, very slowly.
                     // Many arms have less room between them.
-                    let room = (9.0 / n as f32).min(1.0);
+                    let room = (13.0 / n as f32).min(1.0);
                     let curl =
-                        0.75 * room * (own - 0.5) * 2.0 + 0.10 * (time * 0.13 + 9.0 * own).sin();
+                        0.95 * room * (own - 0.5) * 2.0 + 0.10 * (time * 0.13 + 9.0 * own).sin();
                     let mut p = vec3(a.sin(), 0.0, a.cos()) * JOINTS[0] * long;
                     for k in 0..3 {
                         let bend = curl * [0.10, 0.45, 1.0][k];
@@ -291,6 +297,28 @@ fn cloud(p: Vec3) -> f32 {
 /// How far the nearest grain is, and a number of its own.
 fn grain(p: Vec3) -> (f32, f32) {
     crate::decapod::dots(p)
+}
+
+/// The net between cells laid flat on its back: 1 on a cord, and a number of
+/// each cell's own.
+fn web(p: Vec3, size: f32, cord: f32) -> (f32, f32) {
+    let q = vec2(p.x, p.z) / size + 0.30 * vec2(cloud(p / size * 0.7), cloud(p / size * 0.7 + 7.0));
+    let base = q.floor();
+    let (mut near, mut next, mut own) = (9.0f32, 9.0f32, 0.0);
+    for i in -1..=1 {
+        for j in -1..=1 {
+            let c = base + vec2(i as f32, j as f32);
+            let at = c + 0.5 + 0.8 * (vec2(hash(c + 3.0), hash(c + 57.0)) - 0.5);
+            let d = at.distance(q);
+            if d < near {
+                (next, near) = (near, d);
+                own = hash(c + 91.0);
+            } else {
+                next = next.min(d);
+            }
+        }
+    }
+    (smooth(cord, 0.3 * cord, next - near), own)
 }
 
 /// A soft line through all of them.

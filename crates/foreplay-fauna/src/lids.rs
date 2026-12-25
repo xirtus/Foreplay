@@ -68,6 +68,8 @@ struct Slit {
     /// How far they lie over it, in eye radii: more over a head of coarser
     /// make.
     lift: f32,
+    /// By which part of its reach it has come up to the head.
+    rise: f32,
     /// How far their edge stands off the ball, in eye radii.
     thick: f32,
     /// How much of the dark skin is quite dark, before it runs out.
@@ -573,7 +575,14 @@ impl Plan {
             // No hair of its own under a lid: it would come out in the slit.
             v.hair *= smooth(0.86, 1.0, away / ((edge + reach(turn)) * r));
             // Dark as far as the slit may show it.
-            let seen = smooth(edge + slit.dive + 0.20, edge + slit.dive, away / r);
+            // In front of a squirrel's eye the head stands over its lid, and what
+            // is dark beyond the edge would lie as a stain in the white ring.
+            let (rim, soft) = if self.sight == AnimalEye::Squirrel {
+                (edge - 0.06, 0.05)
+            } else {
+                (edge + slit.dive, 0.20)
+            };
+            let seen = smooth(rim + soft, rim, away / r);
             v.colour = v.colour.lerp(Vec3::splat(0.006), seen);
             if away < (edge + slit.dive) * r {
                 let out = (d - gaze * high) / away.max(1e-6);
@@ -648,7 +657,7 @@ impl Plan {
             let line = |at: f32| (-((s - at) / 0.035).powi(2)).exp();
             let taut = 0.65 + 0.35 * (a * 3.0 + s * 9.0).sin();
             let crease = slit.crease * r * taut * (line(0.24 - 0.10 * a.sin()) + line(0.50) + 0.7 * line(0.68));
-            base + gaze * (near + (far - near) * smooth(0.0, 0.50, s) - fold - crease)
+            base + gaze * (near + (far - near) * smooth(0.0, slit.rise, s) - fold - crease)
         };
         let (n, out) = ((64.0 * fine) as usize + 12, (20.0 * fine) as usize + 6);
         Self::sheet(body, n, out, side < 0.0, |u, v| {
@@ -836,6 +845,7 @@ impl Plan {
             sink: 0.88,
             nose: 1.0,
             lift: 0.03,
+            rise: 0.50,
             thick: 0.065,
             sharp: 0.18,
             fold: 0.035,
@@ -1205,10 +1215,12 @@ impl Plan {
                 low: 0.88,
                 ends: [1.22, 1.08],
                 level: 0.16,
-                dark: [0.16, 0.42, 0.22],
-                dive: 0.36,
+                dark: [0.05, 0.42, 0.22],
+                dive: 0.20,
                 reach: 0.50,
-                sink: 0.70,
+                sink: 0.72,
+                // Its eye lies close behind the ring, with no hollow between.
+                rise: 0.20,
                 nose: 1.0,
                 ..round
             },

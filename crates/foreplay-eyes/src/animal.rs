@@ -390,6 +390,7 @@ impl AnimalEye {
                 rim: rim.into(),
                 foil: Vec3::ONE,
                 bare: 0.0,
+                dots: 0.0,
             }),
             // The brown behind the lids.
             white: Vec3::new(0.20, 0.12, 0.08),
@@ -700,8 +701,8 @@ impl AnimalEye {
                     0.86,
                     0.42,
                     round,
-                    [0.86, 0.50, 0.012],
-                    [0.88, 0.62, 0.020],
+                    [0.58, 0.300, 0.020],
+                    [0.65, 0.375, 0.030],
                     RUFF,
                 )
             },
@@ -711,8 +712,8 @@ impl AnimalEye {
                     0.80,
                     0.42,
                     round,
-                    [0.090, 0.025, 0.011],
-                    [0.120, 0.034, 0.014],
+                    [0.017, 0.0085, 0.005],
+                    [0.024, 0.0110, 0.006],
                     RUFF,
                 )
             },
@@ -1216,19 +1217,21 @@ impl AnimalEye {
                 )
                 .foil([0.56, 0.47, 0.41], 0.50)
             },
+            // A bar bent up at its ends.
             Self::Octopus => Look {
+                veil: 0.30,
                 dome: 1.35,
                 zone: 0.16,
                 white: Vec3::new(0.70, 0.62, 0.55),
                 ..look(
                     0.75,
                     0.34,
-                    [1.56, 0.47],
-                    [0.50, 0.235, 0.145],
-                    [0.36, 0.115, 0.065],
+                    [1.80, 0.70],
+                    [0.74, 0.46, 0.22],
+                    [0.40, 0.095, 0.035],
                     [0.78, 0.66, 0.55],
                 )
-                .foil([0.62, 0.36, 0.26], 0.30)
+                .dots([0.76, 0.62, 0.50], 0.58)
             },
             Self::Sheephead => Look {
                 dome: 1.38,
@@ -1444,6 +1447,14 @@ struct Look {
 }
 
 impl Look {
+    /// With skin of this crystal under dots over a share of it, not fibres.
+    fn dots(mut self, colour: [f32; 3], share: f32) -> Self {
+        if let Hue::Cells(c) = &mut self.hue {
+            (c.foil, c.dots) = (colour.into(), share);
+        }
+        self
+    }
+
     /// With bare crystal of this colour over a share of the iris.
     fn foil(mut self, colour: [f32; 3], share: f32) -> Self {
         if let Hue::Cells(c) = &mut self.hue {
@@ -1512,19 +1523,20 @@ impl EyeRecipe {
             Hue::Melanin(a, b) => (a, b, None),
             Hue::Cells(c) => (Pigment::new(2.0, 1.0), Pigment::new(2.0, 1.0), Some(c)),
         };
+        let skin = cells.is_some_and(|c| c.dots > 0.0);
         let iris = IrisRecipe {
             arcus: 0.0,
             inner,
             outer,
             cells,
             collarette: look.zone,
-            fibres: 3400,
+            fibres: if skin { 0 } else { 3400 },
             crypts: if cells.is_some() { 0 } else { 6 },
-            furrows: 5,
+            furrows: if skin { 0 } else { 5 },
             freckles: 0,
             root_ring: 1.0,
             // A cat's is smooth as velvet.
-            relief: if who.is_cat() { 0.30 } else { 0.8 },
+            relief: if who.is_cat() || skin { 0.30 } else { 0.8 },
             seed,
         };
         Self {

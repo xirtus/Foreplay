@@ -22,12 +22,74 @@ pub struct Head {
     pub turn: Quat,
 }
 
-pub const EYE_AT: Vec3 = vec3(0.0378, 0.0170, 0.0418);
-pub const BALL: f32 = 0.0098;
+pub const EYE_AT: Vec3 = vec3(0.0392, 0.0172, 0.0395);
+pub const BALL: f32 = 0.0092;
 /// Half the length and height of its open eye, in radii of the ball.
-const SLIT: Vec2 = vec2(0.96, 0.72);
+const SLIT: Vec2 = vec2(0.70, 0.70);
 const NOSE: Vec3 = vec3(0.0905, 0.0045, 0.0);
-const EAR: Vec3 = vec3(-0.043, -0.004, 0.0745);
+/// Where an ear stands on the head, and its tip: level with the eyes, little
+/// further behind them than the nose is before them.
+const EAR: [Vec3; 2] = [vec3(-0.002, 0.006, 0.062), vec3(-0.019, 0.011, 0.0950)];
+
+/// Half the width of the bare nose at a height over its middle: a shield with
+/// a blunt top, its wings low, and a point down to the lip.
+fn nose(y: f32) -> f32 {
+    const HALF: [[f32; 2]; 10] = [
+        [-0.0265, 0.0],
+        [-0.0230, 0.0070],
+        [-0.0150, 0.0190],
+        [-0.0070, 0.0232],
+        [-0.0005, 0.0208],
+        [0.0070, 0.0148],
+        [0.0120, 0.0112],
+        [0.0152, 0.0080],
+        [0.0172, 0.0045],
+        [0.0182, 0.0],
+    ];
+    let k = HALF.partition_point(|h| h[0] < y).clamp(1, 9);
+    let ([a, u], [b, v]) = (HALF[k - 1], HALF[k]);
+    u + (v - u) * ((y - a) / (b - a)).clamp(0.0, 1.0)
+}
+
+/// Distance to a nostril, from the middle of the nose.
+fn nostril(n: Vec3) -> f32 {
+    let inner = limb(
+        n,
+        vec3(0.0080, -0.0112, 0.0090),
+        vec3(0.0062, -0.0092, 0.0118),
+        0.0054,
+        0.0046,
+    );
+    let slot = limb(
+        n,
+        vec3(0.0065, -0.0092, 0.0125),
+        vec3(0.0018, -0.0045, 0.0205),
+        0.0030,
+        0.0014,
+    );
+    join(inner, slot, 0.002)
+}
+
+/// Distance to an ear, and how far out along it.
+fn ear(m: Vec3) -> (f32, f32) {
+    let [root, tip] = EAR;
+    let way = tip - root;
+    let long = way.length();
+    let out = way / long;
+    let front = (Vec3::X - out * out.x).normalize();
+    let up = out.cross(front);
+    let e = m - root;
+    let (o, f, u) = (e.dot(out), e.dot(front), e.dot(up));
+    let t = o / long;
+    // A leaf rolled forward: widest low down, its tip a blunt point.
+    let c = t.clamp(-0.4, 1.0);
+    let half = 0.0118 * (1.0 - 0.72 * c.max(0.0).powf(2.2));
+    let q = vec3((t - c) * long, u, f * 1.35);
+    let shell = q.length() - half;
+    let hollow = vec3((t - c.min(0.86)) * long, u + 0.0010, (f - 0.0062) * 1.2).length()
+        - (half - 0.0028).max(0.0004);
+    (cut(shell * 0.8, hollow * 0.8, 0.0014), t)
+}
 
 /// The opening between its lids, seen along its gaze from the middle of the
 /// ball: 1 on the rim, less within.
@@ -75,10 +137,10 @@ impl Head {
     pub fn far(q: Vec3) -> f32 {
         let m = both(q);
         // Skull, with a flat brow and wide low cheeks.
-        let mut d = egg(q - vec3(-0.026, 0.002, 0.0), vec3(0.078, 0.057, 0.068));
+        let mut d = egg(q - vec3(-0.014, 0.002, 0.0), vec3(0.070, 0.057, 0.068));
         d = join(
             d,
-            egg(m - vec3(-0.002, -0.022, 0.034), vec3(0.052, 0.042, 0.039)),
+            egg(m - vec3(0.004, -0.026, 0.039), vec3(0.052, 0.040, 0.040)),
             0.030,
         );
         d = join(
@@ -96,59 +158,47 @@ impl Head {
         d = join(
             d,
             egg(
-                m - vec3(0.0600, -0.0180, 0.0225),
-                vec3(0.0325, 0.0250, 0.0270),
+                m - vec3(0.0600, -0.0180, 0.0245),
+                vec3(0.0325, 0.0250, 0.0290),
             ),
             0.012,
         );
         d = join(
             d,
-            egg(q - vec3(0.0500, -0.0430, 0.0), vec3(0.0270, 0.0155, 0.0230)),
-            0.010,
+            egg(q - vec3(0.0480, -0.0420, 0.0), vec3(0.0290, 0.0180, 0.0310)),
+            0.014,
         );
         // The groove from nose to lip, and the mouth: cut, never drawn.
         let groove = vec2(m.z, 0.0).length() - 0.0007;
         let there =
             smooth(0.070, 0.078, q.x) * smooth(-0.036, -0.030, q.y) * smooth(-0.004, -0.010, q.y);
         d = cut(d, groove.max(-d - 0.0040 * there), 0.0022);
-        let gap = (Self::lips(q).abs() - 0.0009).max(0.036 - q.x);
+        // Open a little under the nose; further out the lips close under fur.
+        let open = 0.0008 + 0.0026 * smooth(0.0085, 0.0010, m.z);
+        let gap = (Self::lips(q).abs() - open)
+            .max(0.036 - q.x)
+            .max(m.z - 0.012);
         d = cut(d, gap.max(-d - 0.0075), 0.0024);
         // Sockets, then lids round the ball, open in an almond.
         let e = m - EYE_AT;
         let look = Self::look();
         // The brow and cheek fall away from it: the ball stands level with them.
-        d = cut(d, (e - look * 0.0265).length() - 0.0205, 0.0090);
-        d = join(d, e.length() - (BALL + 0.0016), 0.0060);
+        d = cut(d, (e - look * 0.0265).length() - 0.0176, 0.0100);
+        d = join(d, e.length() - (BALL + 0.0012), 0.0100);
         let hole = ((slit(e) - 1.0) * 0.0060).max(-e.dot(look));
         d = cut(d, hole, 0.0016);
         d = d.max(BALL + 0.0002 - e.length());
-        // The nose: a round diamond, widest at the nostrils.
+        // The nose.
         let n = m - NOSE;
-        let wide = 0.0190 * smooth(-0.0215, -0.001, n.y) * (1.0 - 0.45 * smooth(0.002, 0.016, n.y));
-        let pad = egg(n + vec3(0.0065, 0.0, 0.0), vec3(0.0150, 0.0185, 0.0205));
-        let pad = pad.max((n.z - wide) * 0.8);
+        let pad = egg(n + vec3(0.0065, 0.0045, 0.0), vec3(0.0150, 0.0240, 0.0265));
+        let pad = pad.max((n.z - nose(n.y)) * 0.75);
         d = join(d, pad, 0.0030);
-        // Nostrils: commas, open to the side.
-        let hole = limb(
-            n,
-            vec3(0.0085, -0.0020, 0.0062),
-            vec3(0.0035, 0.0012, 0.0135),
-            0.0031,
-            0.0018,
-        );
-        d = cut(d, hole, 0.0016);
-        // Ears: small, rolled, low.
-        let e = Quat::from_rotation_y(0.35) * (m - EAR);
-        let shell = egg(e, vec3(0.0075, 0.0125, 0.0115));
-        let shell = cut(
-            shell,
-            egg(
-                e - vec3(0.0050, -0.0015, 0.0035),
-                vec3(0.0062, 0.0098, 0.0090),
-            ),
-            0.0015,
-        );
-        join(d, shell, 0.005)
+        // A shallow furrow down its middle.
+        let furrow = vec2(m.z, n.x - 0.0095).length() - 0.0010;
+        d = cut(d, furrow.max(n.y + 0.004), 0.0026);
+        // Nostrils: wide, round within, drawn out to the side.
+        d = cut(d, nostril(n), 0.0014);
+        join(d, ear(m).0, 0.005)
     }
 }
 
@@ -274,8 +324,8 @@ pub fn trunk(p: Vec3, legs: &[Leg; 2], ends: bool) -> f32 {
     // Where the middle runs, and how thick it is: x, height, half height,
     // half width.
     const BODY: [[f32; 4]; 9] = [
-        [0.020, -0.050, 0.062, 0.070],
-        [0.110, -0.062, 0.082, 0.098],
+        [0.108, -0.056, 0.060, 0.066],
+        [0.150, -0.062, 0.082, 0.098],
         [0.210, -0.062, 0.108, 0.128],
         [0.300, -0.058, 0.118, 0.140],
         [0.400, -0.044, 0.124, 0.146],
@@ -366,7 +416,7 @@ pub struct Coat {
 }
 
 const DARK: Vec3 = vec3(0.034, 0.021, 0.0145);
-const STRAW: Vec3 = vec3(0.43, 0.305, 0.195);
+const STRAW: Vec3 = vec3(0.60, 0.475, 0.325);
 const BLACK: Vec3 = vec3(0.021, 0.018, 0.018);
 
 #[must_use]
@@ -377,42 +427,48 @@ pub fn head_coat(head: &Head, p: Vec3) -> Coat {
     let back = smooth(0.0, -0.090, q.x + 0.35 * q.y);
     // Pale on the face, browner on the crown, dark where the water holds it.
     let mut colour = STRAW * (1.0 + 0.16 * blot);
-    colour = colour.lerp(vec3(0.17, 0.105, 0.062), 0.80 * back);
+    colour = colour.lerp(vec3(0.24, 0.165, 0.110), 0.75 * back);
     let bridge = smooth(0.020, 0.006, m.z) * smooth(0.012, 0.028, q.y) * smooth(0.03, 0.075, q.x);
-    colour = colour.lerp(vec3(0.20, 0.13, 0.082), 0.7 * bridge);
+    colour = colour.lerp(vec3(0.36, 0.235, 0.135), 0.45 * bridge);
     let sunk = smooth(0.045, 0.004, p.y + 0.010 * noise(p * 60.0));
-    let colour = colour.lerp(DARK * 1.3, sunk);
+    let mut colour = colour.lerp(DARK * 1.3, sunk);
     let e = m - EYE_AT;
     let near = e.length() - BALL;
     // Fur grows up to a thin dark edge.
     let ahead = smooth(-0.002, 0.002, e.dot(Head::look()));
     let rim = smooth(0.0040, 0.0024, near) * smooth(1.42, 1.20, slit(e)) * ahead;
     let n = m - NOSE;
-    let wide = 0.0190 * smooth(-0.0215, -0.001, n.y) * (1.0 - 0.45 * smooth(0.002, 0.016, n.y));
-    let pad = smooth(0.0022, 0.0004, n.z - wide)
-        * smooth(-0.0125, -0.0085, n.x)
-        * smooth(-0.0215, -0.0185, n.y)
-        * smooth(0.0185, 0.0155, n.y);
-    let lip = smooth(0.0042, 0.0018, Head::lips(q).abs()) * smooth(0.034, 0.042, q.x);
+    let ragged = 0.0007 * noise(q * 420.0);
+    let pad = smooth(0.0020, 0.0002, n.z - nose(n.y) + ragged)
+        * smooth(-0.0120, -0.0085, n.x + ragged)
+        * smooth(-0.0270, -0.0245, n.y)
+        * smooth(0.0200, 0.0170, n.y + ragged);
+    let lip = smooth(0.0042, 0.0018, Head::lips(q).abs())
+        * smooth(0.034, 0.042, q.x)
+        * smooth(0.013, 0.008, m.z);
     let bare = rim.max(pad).max(lip);
     let short = smooth(-0.02, 0.080, q.x);
-    let ear = smooth(0.018, 0.012, (m - EAR).length());
+    let (shell, out) = ear(m);
+    let ear = smooth(0.0050, 0.0010, shell) * smooth(0.05, 0.35, out);
+    colour = colour.lerp(vec3(0.060, 0.042, 0.032), ear);
     let long =
-        (0.0250 - 0.0170 * short) * (1.0 - 0.60 * ear) * (1.0 - 0.45 * smooth(0.012, 0.0, near));
+        (0.0225 - 0.0150 * short) * (1.0 - 0.80 * ear) * (1.0 - 0.70 * smooth(0.012, 0.0, near));
     // Swept back from the nose, parted round the eyes, down on the cheeks.
     let away = (m - vec3(0.092, 0.004, 0.0)).normalize_or(Vec3::NEG_X);
     let mut lie = away + vec3(-0.75, -0.35 * smooth(0.02, 0.06, m.z), 0.0);
-    lie += e.normalize_or(Vec3::X) * 0.8 * smooth(0.016, 0.002, near);
+    lie += e.normalize_or(Vec3::X) * 0.25 * smooth(0.010, 0.001, near);
+    lie = lie.lerp((EAR[1] - EAR[0]).normalize(), ear);
     if q.z < 0.0 {
         lie.z = -lie.z;
     }
     Coat {
         colour,
-        skin: BLACK.lerp(vec3(0.050, 0.036, 0.030), 1.0 - bare),
+        skin: BLACK.lerp(vec3(0.050, 0.036, 0.030), 1.0 - bare)
+            * (1.0 - 0.85 * smooth(0.0006, -0.0006, nostril(n))),
         long: long * (1.0 - bare),
         lie: head.turn * lie,
-        wet: 0.30 + 0.70 * sunk,
-        lock: 0.0058 - 0.0026 * short + 0.004 * sunk,
+        wet: (0.80 - 0.45 * short) * (1.0 - sunk) + sunk,
+        lock: 0.0100 - 0.0062 * short + 0.003 * sunk,
     }
 }
 
@@ -429,12 +485,12 @@ pub fn body_coat(p: Vec3, legs: &[Leg; 2]) -> Coat {
             -0.12,
             0.45 * p.z.signum() * smooth(0.02, 0.10, p.z.abs()),
         ),
-        wet: 1.0,
+        wet: 0.93,
         lock: 0.0125,
     };
     // Throat and chest are paler.
     let chest = smooth(0.34, 0.16, p.x);
-    c.colour = c.colour.lerp(vec3(0.17, 0.112, 0.072), 0.75 * chest);
+    c.colour = c.colour.lerp(vec3(0.27, 0.190, 0.125), 0.80 * chest);
     let arm = limb(m, ARM[1], ARM[2], 0.034, 0.0225);
     let upper = limb(m, ARM[0], ARM[1], 0.046, 0.034);
     let side = vec3(1.0, 1.0, if p.z < 0.0 { -1.0 } else { 1.0 });

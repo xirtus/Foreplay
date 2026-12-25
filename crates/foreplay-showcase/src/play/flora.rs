@@ -61,7 +61,8 @@ pub struct FloraHit {
 #[derive(Debug, Default)]
 pub struct Flora {
     items: Vec<Item>,
-    meshes: Vec<Arc<Mesh>>,
+    /// Each from so many metres on, nearest first.
+    meshes: Vec<Vec<(f32, Arc<Mesh>)>>,
     hits: Vec<FloraHit>,
 }
 
@@ -141,7 +142,8 @@ pub fn extract(scene: &mut Scene) {
         }
         set.instances = keep;
         if took {
-            flora.meshes.push(Arc::new(set.mesh.clone()));
+            let near = std::iter::once((0.0, Arc::new(set.mesh.clone())));
+            flora.meshes.push(near.chain(set.far.iter().map(|(d, m)| (*d, Arc::new(m.clone())))).collect());
         }
     }
     IslandWorld::register_flora(&flora.items.iter().map(|it| (Vec2::new(it.inst.pos.x, it.inst.pos.z), it.radius, it.inst.pos.y - 0.5, it.inst.pos.y + it.height)).collect::<Vec<_>>());
@@ -304,7 +306,8 @@ impl Flora {
 
     pub fn draws(&self, eye: Vec3, range: f32, out: &mut Vec<DynDraw>) {
         for it in &self.items {
-            if it.inst.pos.distance(eye) > range {
+            let far = it.inst.pos.distance(eye);
+            if far > range {
                 continue;
             }
             let base = it.inst.pos;
@@ -313,7 +316,9 @@ impl Flora {
                 State::Felled { axis, angle, .. } | State::Folded { axis, angle, .. } => Quat::from_axis_angle(axis, angle),
             };
             let model = Mat4::from_translation(base) * Mat4::from_quat(tilt) * Mat4::from_translation(-base) * it.inst.matrix();
-            out.push(DynDraw { skin: None, mesh: self.meshes[it.mesh].clone(), model });
+            let steps = &self.meshes[it.mesh];
+            let mesh = steps[steps.partition_point(|s| s.0 <= far).max(1) - 1].1.clone();
+            out.push(DynDraw { skin: None, mesh, model });
         }
     }
 }
@@ -340,7 +345,7 @@ mod tests {
 
     fn item_at(kind: FloraKind, z: f32) -> Flora {
         let mut f = Flora::default();
-        f.meshes.push(Arc::new(Mesh::default()));
+        f.meshes.push(vec![(0.0, Arc::new(Mesh::default()))]);
         let (radius, height) = if kind == FloraKind::Palm { (0.2, 11.0) } else { (0.1, 4.5) };
         f.items.push(Item { kind, mesh: 0, inst: Instance::new(Vec3::new(0.0, 0.0, z), 0.0, 1.0), radius, height, bend: Vec2::ZERO, bend_v: Vec2::ZERO, state: State::Standing });
         f

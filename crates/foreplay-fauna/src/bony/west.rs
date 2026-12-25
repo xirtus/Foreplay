@@ -515,8 +515,8 @@ fn bassy(u: f32, v: f32, ray: f32, gold: f32) -> Film {
     let blot = smooth(0.05, 0.45, soft_noise(vec2(u * 7.0 + 3.0 * gold, v * 4.0)));
     let base = vec3(0.105, 0.090, 0.050).lerp(vec3(0.28, 0.195, 0.065), 0.6 * gold);
     web(
-        base.lerp(vec3(0.045, 0.040, 0.026), 0.35 * blot + 0.40 * ray),
-        0.55,
+        base.lerp(vec3(0.045, 0.040, 0.026), 0.35 * blot + 0.60 * ray),
+        0.66,
         ray,
     )
 }
@@ -527,34 +527,37 @@ fn kelp_bass(s: &Spot) -> Coat {
     let torn = soft_noise(p * 46.0);
     let high = s.up + 0.05 * cloud;
     let mut c = foil(vec3(0.56, 0.45, 0.22), 0.26);
-    c = c.over(foil(vec3(0.66, 0.64, 0.56), 0.18), smooth(0.40, 0.20, high));
+    c = c.over(foil(vec3(0.66, 0.66, 0.62), 0.30), smooth(0.44, 0.26, high));
     c = c.over(
-        foil(vec3(0.050, 0.041, 0.022), 0.10),
-        smooth(0.52, 0.66, high),
+        foil(vec3(0.040, 0.034, 0.018), 0.10),
+        smooth(0.52, 0.64, high + 0.10 * (s.own - 0.5)),
     );
     // Pale squares in rows on the back, dusky ones in rows on the flank.
     let q = vec2(
-        p.x * 17.0 + 0.8 * soft_noise(p * 20.0),
-        s.arc * 21.0 + 0.7 * soft_noise(p * 18.0 + 9.0),
+        p.x * 21.0 + 1.3 * soft_noise(p * 20.0),
+        s.arc * 27.0 + 1.1 * soft_noise(p * 18.0 + 9.0),
     );
     let row = q.y.round();
     let cell = vec2(q.x + 0.5 * row.rem_euclid(2.0), q.y);
     let off = (cell - cell.round()).abs();
-    let block = smooth(0.36, 0.26, off.x.max(off.y * 0.95) + 0.24 * torn)
-        * smooth(0.10, 0.45, crate::garibaldi::hash(cell.round() + 5.0));
+    let block = smooth(
+        0.36,
+        0.26,
+        off.x.max(off.y * 0.95) + 0.30 * torn + 0.22 * (s.own - 0.5),
+    ) * smooth(0.30, 0.75, crate::garibaldi::hash(cell.round() + 5.0));
     let trunk = smooth(0.0, 0.03, s.cover);
     c = c.over(
-        foil(vec3(0.46, 0.40, 0.23), 0.22),
-        0.78 * block * smooth(0.56, 0.68, high) * smooth(0.98, 0.90, s.up) * trunk,
+        foil(vec3(0.42, 0.40, 0.31), 0.26),
+        0.72 * block * smooth(0.56, 0.68, high) * smooth(0.98, 0.90, s.up) * trunk,
     );
     c = c.over(
         foil(vec3(0.070, 0.056, 0.028), 0.10),
         0.80 * smooth(
             0.0,
             0.5,
-            (p.x * 76.0 + 2.6 * torn + 2.0 * cloud).sin() + 0.5 * torn - 0.25,
-        ) * smooth(0.62, 0.52, high)
-            * smooth(0.28, 0.46, high)
+            (p.x * 88.0 + 3.2 * torn + 3.0 * cloud).sin() + 0.7 * torn - 0.30 + 0.9 * (s.own - 0.5),
+        ) * smooth(0.66, 0.56, high)
+            * smooth(0.30, 0.56, high)
             * trunk,
     );
     // Lines like worms over the cheeks, brass on the lower jaw.
@@ -1263,11 +1266,11 @@ pub static PIRANHA: Plan = {
         crisp: 0.80,
         eye: Eye {
             kind: AnimalEye::Piranha,
-            at: AT.at(0.188, 0.048),
-            open: 0.0310,
+            at: AT.at(0.188, 0.050),
+            open: 0.0335,
             bulge: 0.08,
         },
-        nostrils: &[[0.084, 0.092, 0.0058], [0.100, 0.096, 0.0062]],
+        nostrils: &[[0.082, 0.090, 0.0070], [0.100, 0.097, 0.0076]],
         side: line![AT; [0.390, 0.130], [0.500, 0.084], [0.650, 0.056], [0.850, 0.044], [1.040, 0.040]],
         scales: Scales {
             high: 0.0130,
@@ -1393,8 +1396,8 @@ fn piranha(s: &Spot) -> Coat {
     c.colour *= 1.0 + 0.30 * soft_noise(p * 16.0 + 4.0);
     // Scales here and there blaze like glitter.
     let body = smooth(0.0, 0.010, s.cover);
-    let spark = body * smooth(0.90, 0.97, s.own) * smooth(0.25, 0.45, s.up);
-    c = c.over(foil(vec3(0.86, 0.80, 0.62), 0.90), 0.75 * spark);
+    let spark = body * smooth(0.93, 0.99, s.own) * smooth(0.25, 0.45, s.up);
+    c = c.over(foil(vec3(0.66, 0.60, 0.40), 0.80), 0.55 * spark);
     // Fire from the throat along the belly.
     let warm = [
         [0.0, 0.120],
@@ -1405,7 +1408,7 @@ fn piranha(s: &Spot) -> Coat {
         [0.850, -0.150],
     ];
     let fire = smooth(0.035, -0.045, past(&warm, p) + 0.030 * cloud + 0.018 * fine);
-    c = c.over(foil(vec3(0.84, 0.215, 0.014), 0.22), 0.94 * fire);
+    c = c.over(foil(vec3(0.84, 0.270, 0.016), 0.24), 0.94 * fire);
     c = c.over(
         foil(vec3(0.78, 0.090, 0.012), 0.16),
         0.6 * fire * smooth(0.34, 0.10, s.up + 0.06 * fine),
@@ -1415,7 +1418,7 @@ fn piranha(s: &Spot) -> Coat {
     let torn = soft_noise(p * 26.0 + 0.7 * soft_noise(p * 40.0));
     c = c.over(
         foil(
-            vec3(0.44, 0.27, 0.050) * (1.0 + 0.7 * torn),
+            vec3(0.50, 0.33, 0.040) * (1.0 + 0.7 * torn),
             0.34 + 0.25 * torn,
         ),
         0.72 * head * smooth(0.90, 0.60, s.up) * smooth(0.05, 0.14, p.x),

@@ -1368,7 +1368,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
-    if (!ff && i.mat != 9u && i.mat != 24u) { n = -n; }
+    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u) { n = -n; }
     let dist = length(g.cam_pos.xyz - p);
     let base = i.color.rgb;
     let uv = i.uv;
@@ -1565,6 +1565,34 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.ao = mix(0.3, 1.0, pow(clamp(i.ao, 0.0, 1.0), 1.2));
             if (p.y < -0.3) { s.transl = 0.4; }
         }
+        case 38u: { // a real leaf of a grown tree (trees.rs)
+            let silver = i.aux > 1.5;
+            let glow = select(i.aux, i.aux - 2.0, silver);
+            // colour drifts a little over a crown and from tree to tree
+            let hv = vnoise3(p * 0.35) - 0.5;
+            var c = 1.3 * base * vec3f(1.0 + hv * 0.22, 1.0, 1.0 - hv * 0.3);
+            let close = 1.0 - smoothstep(6.0, 16.0, dist);
+            if (glow > 0.01) {
+                let rib = 1.0 - smoothstep(0.03, 0.10, abs(uv.x));
+                let side = 0.5 + 0.5 * sin((uv.y * 11.0 - abs(uv.x) * 2.2) * 6.283);
+                c *= 1.0 + close * (rib * 0.45 + side * side * 0.10 - 0.05);
+            }
+            // the side turned to the ground is paler and dull
+            let under = dot(n, v) < 0.0;
+            if (under && glow > 0.01) {
+                c = mix(c, vec3f(luminance(c)) * vec3f(1.55, 1.6, 1.45), select(0.12, 0.8, silver));
+            }
+            c = mix(vec3f(luminance(c)), c, 0.80);
+            s.albedo = c;
+            // matt: in the shade a glossy leaf would only mirror the sky
+            s.rough = 0.97;
+            s.spec = 0.12;
+            // about as much light goes through a leaf as comes back from it, and greener:
+            // the sky behind it lights this side too
+            let behind = mix(vec3f(0.12, 0.11, 0.08), vec3f(0.36, 0.47, 0.65), 0.5 - 0.5 * s.n.y);
+            s.emissive = c * vec3f(1.35, 1.25, 0.55) * behind * alive_ambient() * i.ao * min(2.0 * glow, 1.0);
+            s.transl = 1.6 * glow;
+        }
         case 24u: { // camera-local groundcover (grass, plants, litter, pebbles)
             let kind = i.local.x;
             let auv = atlas_uv(uv, i.aux);
@@ -1618,7 +1646,23 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             let btg = normalize(cross(n, tng));
             let bt = bd.xy * 2.0 - 1.0;
             let close = 1.0 - smoothstep(15.0, 60.0, dist);
-            if (i.aux > 0.5 && i.aux < 1.5) {
+            if (i.aux > 4.5) {
+                // a grown tree (trees.rs): its colour has the ridges already, the scan adds the
+                // grain. No uv: laid on from two sides, upright.
+                let w = n.x * n.x / max(n.x * n.x + n.z * n.z, 1e-4);
+                let k = vec2f(1.4, 0.77);
+                let ax = textureSampleGrad(t_ground_alb, s_repeat, p.zy * k, 2, gx.zy * k, gy.zy * k).rgb;
+                let az = textureSampleGrad(t_ground_alb, s_repeat, p.xy * k, 2, gx.xy * k, gy.xy * k).rgb;
+                let dx = textureSampleGrad(t_ground_dat, s_repeat, p.zy * k, 2, gx.zy * k, gy.zy * k);
+                let dz = textureSampleGrad(t_ground_dat, s_repeat, p.xy * k, 2, gx.xy * k, gy.xy * k);
+                let grain = luminance(mix(az, ax, w)) / max(luminance(bmean), 0.01);
+                let d = mix(dz, dx, w);
+                // smooth stems (palm, twigs) take less of it
+                let rough = select(1.0, 0.45, i.aux > 6.5);
+                c *= mix(1.0, clamp(grain, 0.35, 1.7), rough);
+                s.n = normalize(n + (tng * (d.x * 2.0 - 1.0) + btg * (d.y * 2.0 - 1.0)) * 0.9 * close * rough);
+                s.ao *= mix(1.0, d.w, 0.8 * rough);
+            } else if (i.aux > 0.5 && i.aux < 1.5) {
                 // palm: leaf-scar rings on a fibrous grey trunk
                 let ring = smoothstep(0.0, 0.15, fract(uv.y / 0.12)) * 0.4 + 0.6;
                 c *= ring * mix(1.0, clamp(bl, 0.6, 1.4), 0.6);
@@ -1814,7 +1858,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         sh = 0.0;
     }
     var col = shade(s, p, v, sh);
-    if ((i.mat == 9u || i.mat == 24u) && p.y > -0.3) {
+    if ((i.mat == 9u || i.mat == 24u || i.mat == 38u) && p.y > -0.3) {
         // thin-leaf subsurface: warm-green light through leaves facing away
         // from the sun, strongest looking toward it (forward scattering)
         let l = sun_dir();

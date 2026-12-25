@@ -165,32 +165,32 @@ pub fn skeleton() -> Skeleton {
     s
 }
 
-fn smooth(x: f32) -> f32 {
+pub(crate) fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
 
 /// One gait as footsteps.
-struct Steps {
-    speed: f32,
-    stride_s: f32,
+pub(crate) struct Steps {
+    pub(crate) speed: f32,
+    pub(crate) stride_s: f32,
     /// Share of the stride each foot stands.
-    duty: f32,
+    pub(crate) duty: f32,
     /// Toes up at heel strike, heel up at push-off, degrees.
-    strike: f32,
-    push: f32,
+    pub(crate) strike: f32,
+    pub(crate) push: f32,
     /// Extra ankle lift in the swing, metres, and how early it peaks.
-    lift: f32,
-    lift_early: f32,
+    pub(crate) lift: f32,
+    pub(crate) lift_early: f32,
     /// How far behind mid-stance the print lies under the hips, metres.
-    trail: f32,
+    pub(crate) trail: f32,
     /// Turning on the way, rad/s to the left.
-    spin: f32,
+    pub(crate) spin: f32,
 }
 
 impl Steps {
     /// Ankle (z from the print, height) and foot pitch while standing.
-    fn stance(&self, s: f32) -> (f32, f32, f32) {
+    pub(crate) fn stance(&self, s: f32) -> (f32, f32, f32) {
         let pitch = if s < 0.16 {
             -self.strike * (1.0 - smooth(s / 0.16))
         } else {
@@ -203,7 +203,7 @@ impl Steps {
     }
 
     /// The same feet at share `a` of the gait (0 = flat on the ground).
-    fn eased(&self, a: f32) -> Self {
+    pub(crate) fn eased(&self, a: f32) -> Self {
         Self {
             strike: self.strike * a,
             push: self.push * a,
@@ -223,24 +223,25 @@ impl Lerp for f32 {
     }
 }
 
-struct Upper {
-    lean: f32,
-    head_down: f32,
-    arm_swing: f32,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Upper {
+    pub(crate) lean: f32,
+    pub(crate) head_down: f32,
+    pub(crate) arm_swing: f32,
     /// Resting place of the swing, degrees back.
-    arm_back: f32,
-    elbow: f32,
-    elbow_swing: f32,
-    hip_turn: f32,
-    hip_drop: f32,
+    pub(crate) arm_back: f32,
+    pub(crate) elbow: f32,
+    pub(crate) elbow_swing: f32,
+    pub(crate) hip_turn: f32,
+    pub(crate) hip_drop: f32,
     /// Upper arm away from the T-pose, degrees.
-    arm_down: f32,
+    pub(crate) arm_down: f32,
     /// Hips turned away from the chest's heading (moving sideways), degrees.
-    twist: f32,
+    pub(crate) twist: f32,
 }
 
 /// Spine, arms and head for stride phase `w` (0 = left heel strike).
-fn upper(sk: &Skeleton, rot: &mut [Quat], w: f32, u: &Upper) {
+pub(crate) fn upper(sk: &Skeleton, rot: &mut [Quat], w: f32, u: &Upper) {
     let deg = |x: f32| x.to_radians();
     let (rx, ry, rz) = (
         |a: f32| Quat::from_rotation_x(deg(a)),
@@ -300,7 +301,7 @@ fn upper(sk: &Skeleton, rot: &mut [Quat], w: f32, u: &Upper) {
 
 impl Upper {
     /// Standing at ease.
-    fn standing(style: &Style, breath: f32) -> Self {
+    pub(crate) fn standing(style: &Style, breath: f32) -> Self {
         Self {
             lean: style.lean * 0.4 - 0.6 * breath,
             head_down: style.head_down,
@@ -315,7 +316,7 @@ impl Upper {
         }
     }
 
-    fn lerp(&self, to: &Self, a: f32) -> Self {
+    pub(crate) fn lerp(&self, to: &Self, a: f32) -> Self {
         Self {
             lean: self.lean.lerp(to.lean, a),
             head_down: self.head_down.lerp(to.head_down, a),
