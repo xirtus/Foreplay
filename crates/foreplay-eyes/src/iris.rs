@@ -48,6 +48,9 @@ pub struct Cells {
     /// Smooth mother of pearl in place of fibres, as a squid has: folds of the
     /// crystal over the outer colour. How strong they are, 0..1.
     pub pearl: f32,
+    /// How high the folds of that crystal stand, in millimetres: a collar round
+    /// the pupil, creases and dents, like foil that was crumpled and smoothed.
+    pub folds: f32,
 }
 
 impl Cells {
@@ -71,6 +74,29 @@ fn dot_at(x: f32, y: f32, seed: u32) -> f32 {
         }
     }
     most
+}
+
+/// Height of folded crystal, 0 to about 1, where the iris bulges out like a
+/// ball: the eye of a squid. A collar lies round the pupil, wide and hanging
+/// below it; a crease runs behind it, another out from it, and dents between.
+fn folded(rho: f32, th: f32, seed: u32) -> f32 {
+    let out = 0.35 + 0.65 * rho;
+    let (x, y) = (out * th.cos(), out * th.sin());
+    let soft = |k: f32, s: u32| fbm(x * k + 9.0, y * k + 9.0, 1.0, 0, 3, seed ^ s);
+    let low = smoothstep(-0.5, 0.9, (th + 1.9).cos());
+    let edge = 0.10 + 0.26 * low + 0.10 * soft(1.7, 0xf01d);
+    let collar = smoothstep(edge + 0.15, edge - 0.09, rho) * (0.12 + 0.88 * low);
+    // Its lip is rolled.
+    let lip = (-((rho - edge + 0.07) / 0.06).powi(2)).exp();
+    let groove = |at: f32, wide: f32| (-((rho - at) / wide).powi(2)).exp();
+    let back = smoothstep(0.35, 0.95, (th - 2.75).cos());
+    let crease = back * groove(0.66 + 0.10 * (th - 2.75) + 0.05 * soft(1.2, 0xf02d), 0.022);
+    let ray = (-(((th + 0.95) + 0.5 * rho + 0.3 * soft(1.5, 0xf03d)) / 0.10).powi(2)).exp()
+        * smoothstep(0.05, 0.25, rho)
+        * smoothstep(0.85, 0.5, rho);
+    let dents = 0.85 * soft(1.1, 0xf04d) + 0.13 * soft(3.0, 0xf05d).abs() + 0.012 * soft(9.0, 0xf06d);
+    let ball = 1.9 * (1.0 - rho * rho);
+    ball + 0.62 * collar + 0.10 * lip * low - 0.20 * crease + 0.16 * ray + dents * smoothstep(0.0, 0.2, rho)
 }
 
 /// Recipe for one iris.
@@ -236,11 +262,16 @@ impl IrisMaps {
                         let soft = |k: f32, s: u32| fbm(x * k + 9.0, y * k + 9.0, 1.0, 0, 3, seed ^ s);
                         // Folds run round the pupil and out from it in bows.
                         let bow = (7.0 * out + 1.2 * (th + 2.6 * out).sin() + 2.4 * soft(1.6, 0x9ea1)).sin();
-                        let shade = smoothstep(-0.9, 0.9, bow + 1.6 * soft(3.2, 0x9ea2) + 0.35);
+                        // Silver that shines from one side and greys to the other.
+                        let side = (th - 0.5).cos() * smoothstep(0.0, 0.5, rho);
+                        let shade = smoothstep(-1.1, 1.9, 0.75 * bow + 1.3 * soft(2.2, 0x9ea2) + 1.0 * side + 0.1);
                         hue = c.outer.lerp(c.foil, 1.0 - c.pearl * (1.0 - shade));
+                        // The crystal dips below the pupil and lies in its own shade.
+                        let dip = smoothstep(0.55, 0.05, rho) * smoothstep(-0.3, 0.8, -th.sin() + 0.5 * soft(1.3, 0x9ea4));
+                        hue = hue.lerp(c.outer * 0.6, 0.9 * c.pearl * dip);
                         // A breath of green and violet in the thin places.
                         let tint = soft(2.3, 0x9ea3);
-                        hue *= Vec3::new(1.0 - 0.25 * tint, 1.0 + 0.18 * tint, 1.0 - 0.10 * tint);
+                        hue *= Vec3::new(1.0 - 0.34 * tint, 1.0 + 0.06 * tint, 1.0 + 0.10 * tint);
                         hue = hue.lerp(c.inner, smoothstep(0.10, 0.0, rho));
                     }
                     if let Some(low) = c.low {
@@ -460,6 +491,12 @@ impl IrisMaps {
                 let milk = ring * round * (0.45 + 0.35 * r.arcus);
                 albedo[k] = albedo[k].lerp(Vec3::new(0.50, 0.50, 0.47), milk.min(0.8));
                 height[k] *= 1.0 - 0.7 * milk;
+            }
+        }
+        if let Some(c) = r.cells.filter(|c| c.folds > 0.0) {
+            for (k, h) in height.iter_mut().enumerate() {
+                let (rho, th) = ((k / n_theta) as f32 * drho, (k % n_theta) as f32 * dth);
+                *h += c.folds * folded(rho, th, seed);
             }
         }
         Self { n_theta, n_rho, height, albedo, cavity, shade }

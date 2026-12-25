@@ -79,6 +79,7 @@ pub static DIAMONDBACK: Plan = Plan {
         tip: [0.050, 0.060],
         eye: [0.345, 0.112, 0.049],
         gaze: [0.30, 0.10],
+        ledge: [0.034, 0.036],
         holes: &[
             // Nostril, and the pit that feels warmth.
             Hole {
@@ -110,13 +111,14 @@ pub static DIAMONDBACK: Plan = Plan {
             side([0.165, 0.004], [0.205, -0.006], 0.011),
             side([0.262, 0.036], [0.270, 0.022], 0.010),
             // The brow, a long shield that stands out over the eye.
-            top([0.250, 0.150], [0.425, 0.200], 0.030).of(BROW, 0.004),
+            top([0.262, 0.172], [0.420, 0.212], 0.045).of(BROW, 0.004),
             // Top of the snout.
             top([0.050, 0.040], [0.062, 0.060], 0.018),
             top([0.110, 0.092], [0.135, 0.100], 0.016),
             top([0.170, 0.118], [0.200, 0.130], 0.016),
         ],
         lips: [14, 15],
+        tall: 0.32,
         small: [0.030, 0.037, 0.055, 0.050],
         rough: [0.15, 0.07],
         corner: 0.66,
@@ -253,7 +255,7 @@ fn diamondback(a: &Place) -> Look {
             c = c.over(cream, 0.72 * beside * smooth(0.028, 0.018, front));
             c = c.over(cream, 0.72 * beside * smooth(0.028, 0.018, back));
             if a.part == Part::Shield && a.nth == BROW {
-                c = c.over(brown, 0.35);
+                c = c.over(brown, 0.55);
             }
             // Lips and chin are pale.
             let low = smooth(-0.125, -0.175, y);

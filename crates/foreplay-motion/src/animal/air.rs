@@ -314,6 +314,17 @@ pub const VULTURE: Way = Way {
     ..CONDOR
 };
 
+/// The white-backed vulture (5.38 kg, 2.18 m, 0.69 m2: Pennycuick 1971), its
+/// beats by [`beats`]: soars on level wings with the fingers bent up.
+pub const GRIFFON: Way = Way {
+    beats: [2.9, 3.4],
+    vary: 0.026,
+    span: 2.18,
+    shake: 1.8,
+    still: [3.0, 1.0, 2.0],
+    ..CONDOR
+};
+
 /// The American crow: rows steadily, and shuts its wings hard on the way up.
 pub const CROW: Way = Way {
     beats: [4.8, 6.3],

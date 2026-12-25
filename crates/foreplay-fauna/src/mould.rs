@@ -39,7 +39,7 @@ impl Mould {
             // Half across a block, twice, and as far as two things blend.
             flesh
                 .iter()
-                .filter(|f| f.distance(middle) < least + 1.8 * block + 2.0 * f.soft)
+                .filter(|f| f.distance(middle) < least + 1.8 * block + 2.0 * f.soft.abs())
                 .copied()
                 .collect()
         });

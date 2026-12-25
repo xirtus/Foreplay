@@ -1,0 +1,160 @@
+//! The coat of a Canada lynx. Places on the head are on the lion's face, onto
+//! which [`crate::mask`] carries them, strokes and hair lengths in its own
+//! millimetres; every mark was traced from photographs.
+
+use crate::cat_coat::{BLACK, Cat, WHITE};
+use crate::coat::{Skin, Spot, noise, smooth};
+use crate::lion_coat::near;
+use crate::mask;
+use crate::plan::bone;
+use crate::strokes::{Stroke, Strokes};
+use crate::wild_coat::{Place, blend};
+use bevy_math::{Vec3, vec3};
+
+#[rustfmt::skip]
+static STREAKS: [Stroke; 18] = [
+    (0.6, &[[17.4, -5.3, 16.9], [29.1, -16.1, 13.5], [38.1, -33.4, 11.4]]),
+    (0.7, &[[15.6, -1.5, 12.9], [23.7, -4.6, 10.4], [34.4, -24.7, 7.5]]),
+    (0.7, &[[12.5, 0.1, 8.8], [20.5, -2.9, 6.3], [31.1, -21.2, 4.2]]),
+    (0.6, &[[13.0, 0.0, 5.0], [21.0, -5.0, 2.5], [29.0, -20.0, 0.5]]),
+    (1.0, &[[41.1, -44.0, 50.3], [46.1, -49.1, 43.5], [50.7, -54.4, 33.4], [50.1, -58.2, 17.1]]),
+    (1.0, &[[51.4, -55.6, 27.3], [49.4, -59.5, 7.4], [47.0, -62.0, -14.0], [44.0, -62.0, -28.0]]),
+    (1.1, &[[40.8, -36.5, 25.6], [47.0, -44.2, 20.2], [46.6, -48.0, 5.6], [43.0, -49.9, -9.0]]),
+    (0.7, &[[45.1, -40.8, 29.0], [49.1, -49.0, 21.5], [48.6, -52.8, 8.8]]),
+    (0.9, &[[32.3, -25.8, 15.5], [26.6, -14.7, 17.2], [17.9, -4.3, 16.0]]),
+    (0.8, &[[31.7, -20.0, 11.5], [20.6, -4.8, 13.4]]),
+    (0.9, &[[30.4, -18.8, 5.4], [23.0, -4.1, 9.2]]),
+    (0.6, &[[27.1, -23.2, 20.0], [21.9, -14.6, 21.2]]),
+    (0.5, &[[25.0, -41.0, 75.0], [31.2, -38.6, 65.2], [39.1, -43.2, 60.3]]),
+    (0.5, &[[15.3, -17.0, 44.0], [15.5, -14.1, 39.8], [14.2, -9.2, 35.2]]),
+    (0.7, &[[25.0, -41.0, 75.0], [31.2, -38.6, 65.2], [39.1, -43.2, 60.3]]),
+    (0.6, &[[13.3, -29.7, 70.9], [11.5, -24.1, 62.5]]),
+    (0.6, &[[5.5, -32.4, 76.7], [4.4, -24.5, 67.1]]),
+    (0.7, &[[9.4, -30.9, 75.4], [8.4, -26.5, 68.3], [7.7, -21.7, 59.7]]),
+];
+
+static STROKES: Strokes = Strokes::new(&STREAKS, vec3(0.0, -36.0, 22.0));
+
+impl Skin {
+    /// Hairs banded dark and silver: grizzled grey, with brown under it.
+    fn frost(&self, tuft: f32, grit: f32) -> Vec3 {
+        let brown = vec3(0.206, 0.178, 0.148).lerp(vec3(0.226, 0.206, 0.182), self.tint);
+        let mut c = brown * (1.0 + 0.45 * grit + 0.35 * tuft);
+        blend(&mut c, vec3(0.052, 0.042, 0.035), smooth(0.0, 0.42, tuft) * 0.50);
+        blend(&mut c, vec3(0.560, 0.520, 0.470), smooth(-0.02, -0.42, tuft + 0.3 * grit) * 0.80);
+        c
+    }
+
+    pub(crate) fn lynx_head(&self, p: &Place, own: Vec3) -> Spot {
+        let m = mask::as_lion(mask::LYNX, own);
+        let m = vec3(m.x.max(0.0), m.y, m.z);
+        let broad = vec3(m.x * 1.20, m.y, 42.0 + (m.z - 42.0) / 1.25);
+        let nose = match self.lion_nose(p, broad, vec3(0.150, 0.074, 0.060), 0.25) {
+            Ok(nose) if p.on == bone::HEAD => return nose,
+            Ok(_) => -9.0,
+            Err(far) => far,
+        };
+        let some = noise(m / 14.0, self.seed + 2);
+        let ragged = p.w * 2.0 + some * 3.0;
+        let grit = noise(own / 0.9, self.seed + 4);
+        let tuft = self.tufts(m, 1.7, 8.0, 21) * 0.6;
+        let clump = self.tufts(m, 9.0, 26.0, 22);
+        let white = WHITE * 1.18;
+        let mut c = self.frost(tuft + 0.15 * clump, grit);
+        // Darker over the forehead and up to the crown, in short dark tufts.
+        let brow = smooth(74.0, 40.0, m.x + ragged) * smooth(118.0, 150.0, m.z + ragged);
+        let row = noise(vec3(m.x / 6.0, (m.z - 0.5 * m.y) / 26.0, 3.0), self.seed + 24);
+        blend(&mut c, BLACK * 2.4, brow * smooth(-0.05, 0.30, row + 0.8 * tuft) * (0.12 + 0.62 * smooth(160.0, 205.0, m.z)));
+        // Warm brown down the bridge to the nose.
+        let bridge = smooth(38.0, 14.0, m.x + 2.0 * ragged) * smooth(-92.0, -56.0, m.y + 6.0 * some) * smooth(46.0, 60.0, m.z);
+        blend(&mut c, vec3(0.235, 0.160, 0.102) * (1.0 + 0.5 * grit), bridge * 0.50);
+        // The cheeks are paler than the rest.
+        let cheek = smooth(46.0, 66.0, m.x + ragged) * smooth(112.0, 92.0, m.z + ragged) * smooth(-60.0, -90.0, m.y);
+        blend(&mut c, vec3(0.430, 0.395, 0.350) * (1.0 + 0.3 * grit), cheek * smooth(0.34, -0.16, tuft) * 0.85);
+
+        // White round the inner corner and over it, and a white line under the eye.
+        let over = near(m, &[[36.0, -102.0, 118.0], [42.0, -110.0, 138.0]]);
+        blend(&mut c, white, smooth(8.0, 2.5, over + 0.9 * ragged) * 0.60);
+        blend(&mut c, white, crate::lion_coat::under_eye(own, mask::LYNX, 0.40, 0.012 * ragged) * 0.92);
+        let below = near(m, &[[45.0, -108.0, 103.0], [54.0, -118.0, 104.0]]);
+        blend(&mut c, white, smooth(10.0, 5.0, below + 0.6 * ragged) * 0.75);
+
+        // Pale pads with rows of dark dashes, and the lines of the face.
+        let pads = smooth(-90.0, -60.0, m.y) * smooth(46.0, 20.0, m.z + 0.30 * m.x + 2.2 * ragged) * smooth(76.0, 42.0, m.x + 2.2 * ragged);
+        let pads = pads.max(smooth(27.0, 19.0, own.z + 0.2 * own.x + 0.8 * ragged) * smooth(40.0, 31.0, own.x + ragged) * smooth(-36.0, -26.0, own.y));
+        blend(&mut c, vec3(0.600, 0.540, 0.460), pads * (0.85 - 0.5 * tuft.max(0.0)));
+        let wobble = 0.4 * p.w + 0.5 * noise(own / 3.4, self.seed + 11) + 0.3 * grit;
+        let torn = (0.90 + 0.6 * tuft).clamp(0.45, 0.95).max(0.72 * pads);
+        blend(&mut c, BLACK * 2.2, smooth(-0.4, 0.6, STROKES.inside(own, wobble)) * torn);
+        let tear = near(vec3(m.x, 0.0, m.z), &[[43.0, 0.0, 112.0], [40.0, 0.0, 98.0]]);
+        blend(&mut c, BLACK * 1.8, smooth(6.0, 2.0, tear + 0.6 * ragged) * smooth(-135.0, -120.0, m.y) * 0.40);
+
+        // White under the mouth and on both sides of the throat, where the ruff
+        // hangs in two points with a black outer edge.
+        let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
+        blend(&mut c, white, chin * 0.95);
+        // Its own millimetres: the ruff hangs where a lion has mane.
+        let o = vec3(own.x.max(0.0), own.y, own.z) + vec3(0.0, 0.0, ragged);
+        let jaw = smooth(9.0, -8.0, o.z + 0.12 * (o.x - 30.0)) * smooth(-24.0, -40.0, o.y) * smooth(-122.0, -100.0, o.y);
+        blend(&mut c, white * 0.96, jaw * (1.0 - 0.4 * tuft.max(0.0)));
+        let edge = smooth(-24.0, -46.0, o.z) * smooth(36.0, 52.0, o.x + ragged) * smooth(-52.0, -66.0, o.y);
+        blend(&mut c, BLACK * 1.8, edge * (0.90 + 0.5 * tuft).clamp(0.3, 0.95));
+        // Brown under the middle of the mouth.
+        let lip = smooth(-19.0, -4.0, o.z + 1.2 * ragged) * smooth(3.0, 0.0, o.z) * smooth(27.0, 8.0, o.x + 1.6 * ragged) * smooth(-40.0, -26.0, o.y);
+        blend(&mut c, vec3(0.120, 0.070, 0.044) * (1.0 + 0.5 * grit), lip * 0.85);
+        c *= 1.0 - 0.35 * crate::lion_coat::chin_fold(m, 48.0);
+
+        // Short on the face, long in the ruff.
+        let ruff = smooth(0.0, 1.0, smooth(102.0, 130.0, m.x + 0.12 * (-150.0 - m.y).max(0.0) + ragged) * smooth(125.0, 80.0, m.z) + jaw * smooth(-120.0, -170.0, m.y));
+        let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 17.0 * ruff;
+        hair += chin * 4.0 * smooth(-22.0, -48.0, m.z);
+        hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
+        let [lips, groove, under] = crate::lion_coat::mouth(Cat::Lynx, m, p.w, nose, 33.0);
+        blend(&mut c, BLACK * 0.8, lips);
+        blend(&mut c, BLACK * 0.7, under);
+        hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips).max(under);
+        blend(&mut c, BLACK * 0.8, groove);
+        hair *= 1.0 - 0.8 * groove;
+        Spot {
+            colour: c * (1.0 - crate::lion_coat::under_jaw(m)),
+            hair: hair * 0.001 * 1.3,
+            rough: 0.62 + 0.38 * groove.max(lips).max(smooth(-9.0, -3.0, nose)),
+        }
+    }
+
+    /// Grizzled grey over brown, buff legs with faint spots, a pale belly, and
+    /// a tail whose tip is black all round.
+    pub(crate) fn lynx_at(&self, p: &Place) -> Spot {
+        let q = p.q;
+        let y = q.y + p.w * 0.012;
+        let grit = noise(q / 0.0016, self.seed + 4);
+        let tuft = 0.16 * noise(vec3(q.x, q.y, 0.35 * q.z) * 170.0, self.seed + 3) + 0.05 * noise(q * 23.0, self.seed + 6);
+        let mut c = self.frost(tuft, grit) * (1.0 + 0.25 * p.mottle);
+        let limb = p.on >= bone::LEGS;
+        let buff = vec3(0.385, 0.300, 0.215);
+        let white = vec3(0.560, 0.500, 0.425);
+        let mut hair = if p.on == bone::NECK || p.on == bone::NAPE { 0.030 } else { 0.026 };
+        if crate::cats::in_tail(p.on) {
+            // Black from the middle to the end.
+            blend(&mut c, buff, 0.5);
+            blend(&mut c, BLACK * 1.3, smooth(0.462, 0.442, y));
+            return Spot { colour: c, hair: 0.022, rough: 0.66 };
+        }
+        // Darker along the back.
+        let dark = c * 0.62;
+        blend(&mut c, dark, smooth(0.50, 0.58, y) * 0.55);
+        if limb {
+            // The top of the thigh and the shoulder lie in the coat of the trunk.
+            blend(&mut c, buff, 0.38 * smooth(0.40, 0.22, y));
+            blend(&mut c, white, smooth(0.10, 0.70, p.inside) * smooth(0.06, 0.12, q.y) * smooth(0.42, 0.34, y) * 0.55);
+            let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
+            blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
+            hair = 0.026 - 0.006 * smooth(0.34, 0.14, q.y);
+        } else {
+            blend(&mut c, white, smooth(0.345, 0.295, y) * 0.85);
+            blend(&mut c, white, smooth(0.20, 0.80, p.under) * smooth(0.10, 0.20, q.z) * 0.80);
+            hair += 0.012 * smooth(0.36, 0.30, q.y);
+        }
+        Spot { colour: c, hair, rough: 0.66 }
+    }
+}

@@ -1,0 +1,734 @@
+//! One animal takes hold of another: paws and teeth that stay where they were
+//! put, and a body that is knocked over by the weight that hits it.
+//!
+//! What is worked out: whether it falls. A body that is pushed at a speed `v` comes
+//! to rest over a point `v * sqrt(height / g)` further on; when its feet
+//! cannot get there, it falls, at the rate of a pole that tips over.
+//!
+//! Guessed: how far a step to catch itself goes, how fast its legs give, how it
+//! kicks, how far behind its paws a cat hangs, and how often one that eats pulls.
+
+use super::*;
+
+const G: f32 = 9.81;
+
+/// Where one animal can be held by another. See [`Walker::on`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Top of the shoulders.
+    Withers,
+    Shoulder,
+    Flank,
+    /// Top and side of the hips.
+    Rump,
+    /// Side of the neck, half way up.
+    Neck,
+    /// Behind the ears.
+    Nape,
+    Throat,
+    /// Behind the last rib, low down, where it is opened.
+    Belly,
+}
+
+pub(super) const PARTS: usize = 8;
+
+/// The skin at each [`Part`], left and then right, on the bone below it.
+pub(super) type Spots = [[(usize, Vec3); 2]; PARTS];
+
+/// Finds the skin of an animal as it was drawn.
+pub(super) fn spots(plan: &Plan) -> Spots {
+    let b = &plan.bones;
+    let mid = |k: usize, t: f32| b[k].head.lerp(b[k].tail, t).with_x(0.0);
+    let top = |i: usize| b[plan.legs[i].upper].head.with_x(0.0);
+    let of = |part: Part| match part {
+        Part::Withers => (bone::CHEST, top(0), vec3(0.25, 1.0, 0.0)),
+        Part::Shoulder => (bone::CHEST, top(0), vec3(1.0, 0.15, 0.0)),
+        Part::Flank => (bone::LOIN, mid(bone::LOIN, 0.6), vec3(1.0, 0.1, 0.0)),
+        Part::Rump => (bone::PELVIS, mid(bone::PELVIS, 0.3), vec3(0.7, 0.8, 0.0)),
+        Part::Neck => (bone::NECK, mid(bone::NECK, 0.6), vec3(1.0, 0.2, 0.0)),
+        Part::Nape => (bone::NAPE, mid(bone::NAPE, 0.6), vec3(0.2, 1.0, -0.6)),
+        Part::Throat => (bone::NAPE, mid(bone::NAPE, 0.35), vec3(0.2, -1.0, 0.7)),
+        Part::Belly => (bone::LOIN, mid(bone::LOIN, 0.75), vec3(0.6, -0.8, 0.0)),
+    };
+    let all = [Part::Withers, Part::Shoulder, Part::Flank, Part::Rump, Part::Neck, Part::Nape, Part::Throat, Part::Belly];
+    all.map(|part| {
+        let (k, from, way) = of(part);
+        [1.0, -1.0].map(|side| {
+            let way = (way * vec3(side, 1.0, 1.0)).normalize();
+            let mut p = from;
+            for _ in 0..60 {
+                let d = crate::flesh::field(&plan.flesh, p);
+                p -= way * d.clamp(-0.05, 0.05) * plan.hip;
+            }
+            // Flesh that was not where it was looked for.
+            if p.distance(from) > 0.6 * plan.hip {
+                p = from + way * 0.15 * plan.hip;
+            }
+            (k, p - b[k].head)
+        })
+    })
+}
+
+/// The trunk of an animal, for others to keep out of.
+#[derive(Clone, Copy, Debug)]
+pub struct Trunk {
+    /// From its hips to its neck.
+    pub ends: [Vec3; 2],
+    /// Half its thickness along the ground.
+    pub thick: f32,
+    /// Where its back is, along the ground: nothing while it stands, 1 long when
+    /// it lies on its side.
+    pub back: Vec3,
+}
+
+/// What an animal holds on to.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Grip {
+    pub paws: [Vec3; 2],
+    pub bite: Vec3,
+    /// How fast what it holds moves.
+    drift: Vec3,
+    /// Since it was told so last, and since it took hold.
+    pub told: f32,
+    pub since: f32,
+    eats: bool,
+    /// Where the teeth were last, and how far they still are from there.
+    last: Vec3,
+    lag: [Vec3; 2],
+    /// The bends of the neck it is on its way to, and how far it is from them.
+    neck: Option<([f32; 4], [[f32; 2]; 4])>,
+    /// The trunk it must not lie in.
+    trunk: Option<Trunk>,
+    /// How fast its hind feet went as it took hold.
+    hind: [Vec3; 2],
+    /// Speed of the body, and of its height, tilt and turn.
+    speed: [Vec3; 2],
+    /// Where its forefeet are from where they should be, and how fast that shrinks.
+    off: [[Vec3; 2]; 2],
+}
+
+/// An animal that was hit.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fall {
+    /// How fast the hit moves it along the ground.
+    push: Vec3,
+    /// Down on this side: 1 its left.
+    side: f32,
+    pub falls: bool,
+    /// How far over it is, in radians, and how fast it goes.
+    pub over: [f32; 2],
+    time: f32,
+    pub fights: f32,
+    free: [(Vec3, Vec3); 4],
+}
+
+/// Lying flat on its side.
+const FLAT: f32 = 1.48;
+
+/// A distance that dies away like something with weight.
+fn fades([x, v]: &mut [Vec3; 2], w: f32, dt: f32) {
+    *v += (*x * -w * w - *v * 2.0 * w) * dt;
+    *x += *v * dt;
+}
+
+/// A bone turned like this, but no more than so far below its start: `high` is how
+/// far above it the end must come at least.
+pub(super) fn lifted(turn: Quat, bone: Vec3, high: f32, yaw: f32) -> Quat {
+    let tip = turn * bone;
+    if tip.y >= high {
+        return turn;
+    }
+    let long = bone.length();
+    let high = high.clamp(-0.98 * long, 0.98 * long);
+    let ahead = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
+    let flat = tip.with_y(0.0).try_normalize().unwrap_or(ahead) * (long * long - high * high).sqrt();
+    Quat::from_rotation_arc(tip / long, (flat + Vec3::Y * high) / long) * turn
+}
+
+impl Walker {
+    /// Where the skin is at `part`, on its left with `side` above 0, else on its right.
+    pub fn on(&self, part: Part, side: f32) -> Vec3 {
+        let (k, p) = self.spots[part as usize][usize::from(side < 0.0)];
+        let (turn, at) = self.pose().joints[k];
+        at + turn * p
+    }
+
+    /// Leap at somebody: like [`Walker::leap`], so that these two places are in
+    /// reach of its forepaws as it comes down. Then [`Walker::hold`] them.
+    pub fn leap_on(&mut self, paws: [Vec3; 2]) -> bool {
+        self.leap(self.under(paws))
+    }
+
+    /// As [`Walker::lands_in`], for [`Walker::leap_on`].
+    pub fn reaches_in(&self, paws: [Vec3; 2]) -> Option<f32> {
+        self.lands_in(self.under(paws))
+    }
+
+    /// Where its forefeet would land to have those in reach.
+    fn under(&self, paws: [Vec3; 2]) -> Vec3 {
+        let h = self.plan.hip;
+        let mid = 0.5 * (paws[0] + paws[1]);
+        let way = (mid - self.at).with_y(0.0).normalize_or_zero();
+        let up = (mid.y - self.at.y - 0.95 * h).max(0.0);
+        (mid - way * 0.40 * h).with_y(self.at.y + up)
+    }
+
+    /// Hold on with the forepaws, left and right, and with the teeth. Tell it
+    /// every step where those places are now, from the leap on; it lets go when it is not told
+    /// any more. Its hind feet stay on the ground and go along.
+    pub fn hold(&mut self, paws: [Vec3; 2], bite: Vec3) {
+        self.takes(paws, bite, false);
+    }
+
+    /// Eat there, its forepaws on it left and right of its mouth.
+    pub fn feeds(&mut self, at: Vec3) {
+        let h = self.plan.hip;
+        let ground = self.at.y;
+        let away = (at - self.at).with_y(0.0).normalize_or(Vec3::Z);
+        let aside = Vec3::Y.cross(away);
+        // Its paws lie before it, not in what it eats.
+        let paws = [1.0, -1.0].map(|s| (at - away * 0.16 * h + aside * s * 0.20 * h).with_y(ground + 0.5 * (at.y - ground)));
+        self.takes(paws, at, true);
+    }
+
+    fn takes(&mut self, paws: [Vec3; 2], bite: Vec3, eats: bool) {
+        if let Some(g) = &mut self.grip {
+            if g.told > 0.0 {
+                let new = 0.5 * (paws[0] + paws[1] - g.paws[0] - g.paws[1]) / g.told;
+                // Another hold is not a movement.
+                let new = if new.length() < 12.0 { new } else { Vec3::ZERO };
+                g.drift += (new - g.drift) * (g.told * 30.0).min(1.0);
+                // The paws let go of the one place and reach for the other.
+                for i in 0..2 {
+                    let jump = paws[i] - g.paws[i] - g.drift * g.told;
+                    if jump.length() > 0.05 * self.plan.hip {
+                        g.off[i][0] -= jump;
+                    }
+                }
+            }
+            (g.paws, g.bite, g.told, g.eats) = (paws, bite, 0.0, eats);
+        } else {
+            self.grip = Some(Grip { paws, bite, drift: Vec3::ZERO, told: 0.0, since: 0.0, eats, last: bite, lag: [Vec3::ZERO; 2], neck: None, hind: [Vec3::ZERO; 2], trunk: None, speed: [Vec3::ZERO; 2], off: [[Vec3::ZERO; 2]; 2] });
+        }
+    }
+
+    /// The body of the one it holds, see [`Walker::trunk_of`]: its own body stays beside it.
+    pub fn beside(&mut self, trunk: Trunk) {
+        if let Some(g) = &mut self.grip {
+            g.trunk = Some(trunk);
+        }
+    }
+
+    /// Its trunk, for one that holds it.
+    pub fn trunk_of(&self) -> Trunk {
+        let pose = self.pose();
+        let ends = [bone::PELVIS, bone::NECK].map(|k| pose.joints[k].1);
+        let back = (pose.joints[bone::LOIN].0 * Vec3::Y).with_y(0.0);
+        let [side, top] = [Part::Flank, Part::Withers].map(|p| self.spots[p as usize][0].1);
+        let down = back.length().min(1.0);
+        Trunk { ends, thick: side.x.abs() + (top.y.abs().max(side.x.abs()) - side.x.abs()) * down, back }
+    }
+
+    /// Where its mouth is.
+    pub fn bite_at(&self) -> Vec3 {
+        self.mouth(self.neck.map(|n| n.0))
+    }
+
+    /// Whether it has hold of something.
+    pub fn holds(&self) -> bool {
+        self.grip.is_some_and(|g| g.since > 0.0)
+    }
+
+    /// Hit from `from` so that its body is pushed at `how_hard` metres a second: what
+    /// hit it, by its weight, shared by both (`m1 * v / (m1 + m2)`). It catches itself
+    /// with a step or two, or goes down on its side. True when it falls.
+    pub fn struck(&mut self, from: Vec3, how_hard: f32) -> bool {
+        self.hit(from, how_hard, false)
+    }
+
+    /// The same by one that holds on: what hangs on it pulls it over to its own side, so
+    /// that it lies with its back to it. It takes less to bring it down.
+    pub fn grabbed(&mut self, by: Vec3, how_hard: f32) -> bool {
+        self.hit(by, how_hard, true)
+    }
+
+    fn hit(&mut self, from: Vec3, how_hard: f32, hangs: bool) -> bool {
+        let h = self.plan.hip;
+        let push = (self.at - from).with_y(0.0).normalize_or(Vec3::X) * how_hard;
+        let mut fall = self.fall.unwrap_or(Fall { push: Vec3::ZERO, side: 1.0, falls: false, over: [0.0; 2], time: 0.0, fights: 1.0, free: [(Vec3::ZERO, Vec3::ZERO); 4] });
+        fall.push += push;
+        if !fall.falls {
+            let own = Quat::from_rotation_y(-self.yaw) * fall.push;
+            fall.side = if own.x < 0.0 { -1.0 } else { 1.0 };
+            // It can put its feet half its height aside, and further along.
+            let far = vec2(own.x, 0.5 * own.z).length() * (h / G).sqrt();
+            fall.falls = far > if hangs { 0.38 } else { 0.5 } * h;
+            if hangs {
+                let own = Quat::from_rotation_y(-self.yaw) * (from - self.at);
+                fall.side = if own.x < 0.0 { -1.0 } else { 1.0 };
+            }
+            // Weight on its back bends its legs.
+            self.dip.1 -= 0.35 * how_hard;
+            if fall.falls {
+                self.leap = None;
+                fall.time = 0.0;
+                fall.over[1] = if hangs { 0.9 } else { (own.x.abs() / (0.85 * h)).max(0.8) };
+                let was = self.at + Vec3::Y * self.dip.0;
+                for (free, f) in fall.free.iter_mut().zip(&mut self.feet) {
+                    f.toe = f.shown();
+                    f.late = Late::default();
+                    *free = (f.toe - was, f.seen.1 - vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed);
+                }
+                fall.push += vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed;
+                self.speed = 0.0;
+            }
+        }
+        self.fall = Some(fall);
+        fall.falls
+    }
+
+    /// The side that is up when it is down on the other: 1 its left, -1 its right.
+    pub fn upper(&self) -> Option<f32> {
+        self.fall.filter(|f| f.falls).map(|f| -f.side)
+    }
+
+    /// 0 on its feet, 1 down on its side.
+    pub fn fallen(&self) -> f32 {
+        self.fall.map_or(0.0, |f| if f.falls { (f.over[0] / FLAT).clamp(0.0, 1.0) } else { 0.0 })
+    }
+
+    /// How hard one that is down still kicks: 1 with all it has, 0 it lies still.
+    pub fn fights(&mut self, much: f32) {
+        if let Some(f) = &mut self.fall {
+            f.fights = much.clamp(0.0, 1.0);
+        }
+    }
+
+    /// How its trunk is rolled over.
+    pub(super) fn over(&self) -> f32 {
+        self.fall.map_or(0.0, |f| -f.side * f.over[0])
+    }
+
+    /// Which way up its feet are.
+    pub(super) fn stands(&self) -> Quat {
+        let over = self.over();
+        let part = ease(((over.abs() - 0.25) / 0.7).clamp(0.0, 1.0));
+        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_z(over * part)
+    }
+
+    /// Hit, but on its feet: it goes along with the push and its feet follow.
+    pub(super) fn staggers(&mut self, dt: f32) {
+        let h = self.plan.hip;
+        let Some(f) = &mut self.fall else { return };
+        self.at += f.push * dt;
+        let fast = f.push.length();
+        f.push *= (1.0 - 0.45 * G * dt / fast.max(1e-3)).max(0.0);
+        f.time += dt;
+        // It leans the way it is pushed, and comes back.
+        let to = 0.16 * fast / (G * h).sqrt();
+        let w = 11.0 * (0.85 / h).max(1.0).sqrt();
+        f.over[1] += (w * w * (to - f.over[0]) - 2.0 * w * f.over[1]) * dt;
+        f.over[0] += f.over[1] * dt;
+        if fast < 1e-3 && f.over[0].abs() + f.over[1].abs() < 1e-3 {
+            self.fall = None;
+        }
+    }
+
+    /// Going down on its side, and lying there.
+    pub(super) fn tumbles(&mut self, dt: f32, want: &Intent, ground: &impl Fn(Vec2) -> f32) {
+        let Some(mut fall) = self.fall else { return };
+        let h = self.plan.hip;
+        let under = |p: Vec3| ground(vec2(p.x, p.z));
+        let quick = (0.85 / h).max(1.0).sqrt();
+        fall.time += dt;
+        // Half its width, where it lies on its ribs.
+        let wide = [Part::Flank, Part::Shoulder, Part::Rump].iter().map(|&p| self.spots[p as usize][0].1.x).fold(0.10 * h, f32::max);
+        let wide = self.plan.legs.iter().map(|l| self.plan.bones[l.upper].head.x.abs() + 0.04 * h).fold(wide, f32::max);
+        let high = 0.85 * h;
+        let was = self.at + Vec3::Y * self.dip.0;
+        let body = Quat::from_rotation_y(self.yaw);
+        // A pole that tips, its legs giving under it.
+        let [over, rate] = &mut fall.over;
+        let gives = ease((*over / 0.9).clamp(0.0, 1.0));
+        let long = high * (1.0 - 0.35 * gives);
+        *rate += G / long * (over.sin() + 0.12) * dt;
+        *over += *rate * dt;
+        if *over > FLAT {
+            (*over, *rate) = (FLAT, if *rate > 1.0 { -0.12 * *rate } else { 0.0 });
+        }
+        let (over, rate) = (*over, *rate);
+        let leans = body * vec3(fall.side, 0.0, 0.0);
+        // It is off its feet, and then it slides on its side and stops.
+        let brake = if over > 1.2 { 0.6 } else { 0.10 } * G;
+        fall.push *= (1.0 - brake * dt / fall.push.length().max(1e-3)).max(0.0);
+        let tips = if over < FLAT { 0.45 * long * over.cos() * rate } else { 0.0 };
+        self.at += (fall.push + leans * tips) * dt;
+        self.at.y = toward(self.at.y, under(self.at), 9.0 * quick, dt);
+        let now = (long * over.cos()).max(0.0) + wide * over.sin() - high;
+        // The hit had bent its legs already.
+        self.dip.1 = toward(self.dip.1, 0.0, 12.0 * quick, dt);
+        self.drop = toward(self.drop, 0.0, 14.0 * quick, dt);
+        self.dip.0 = now.min(self.dip.0 + 2.0 * h * dt);
+        self.hush = toward(self.hush, 1.0, 14.0 * quick, dt);
+        self.creep = toward(self.creep, 0.0, 10.0, dt);
+        self.lean = toward(self.lean, 0.0, 10.0, dt);
+        self.pitch = toward(self.pitch, 0.0, 6.0, dt);
+        // It fights in bursts, and lies between them.
+        let burst = |t: f32| ((t * 0.9).sin() + 0.6 * (t * 2.3 + 1.0).sin() + 0.5).clamp(0.0, 1.0);
+        let fight = fall.fights * burst(fall.time) * ease((over / FLAT).clamp(0.0, 1.0));
+        let beat = TAU * 1.9 * quick.min(1.4) * fall.time;
+        self.tilts(dt, 0.0, 0.10 + 0.16 * fight * beat.sin());
+
+        let spot = self.at + Vec3::Y * self.dip.0;
+        let moves = (spot - was) / dt.max(1e-6);
+        self.fall = Some(fall);
+        let lies = body * Quat::from_rotation_z(self.over());
+        let mid = vec3(0.0, high, -0.05 * h);
+        for i in 0..4 {
+            let mut f = self.feet[i];
+            let front = i < 2;
+            let home = self.plan.bones[self.plan.legs[i].foot].tail;
+            let below = home.x * fall.side > 0.0;
+            // The legs it falls on fold first; the others are lifted off.
+            let gone = f.air.is_some() || over > if below { 0.42 } else { 0.30 };
+            let (rel, vel) = &mut fall.free[i];
+            if !gone {
+                *rel = f.toe - spot;
+                *vel = -moves;
+                f.hold = toward(f.hold, 1.0, 20.0 * quick, dt);
+                self.feet[i] = f;
+                continue;
+            }
+            let part = i as f32 * 0.29 + if front { 0.0 } else { 0.4 };
+            let (s, c) = (beat + TAU * part).sin_cos();
+            // Slack legs: the front ones a little bent, the hind ones drawn up a little and back.
+            let slack = if front { vec3(home.x, 0.20 * h, home.z + 0.10 * h) } else { vec3(home.x, 0.16 * h, home.z - 0.10 * h) };
+            let goal = slack + vec3(0.0, 0.14 * c + 0.06, 0.34 * s) * h * fight;
+            let goal = lies * (goal - mid) + Vec3::Y * mid.y + body * vec3(0.0, 0.0, mid.z);
+            let w = (9.0 + 8.0 * fight) * quick;
+            *vel += ((goal - *rel) * w * w - *vel * 2.0 * w) * dt;
+            *rel += *vel * dt;
+            f.toe = spot + *rel;
+            let least = under(f.toe) + 0.03 * h;
+            if f.toe.y < least {
+                f.toe.y = least;
+                rel.y = least - spot.y;
+                vel.y = vel.y.max(0.0);
+            }
+            let s = f.air.unwrap_or(0.0);
+            f.air = Some(s + (0.5 - s).clamp(-4.0 * dt, 4.0 * dt));
+            f.loose = toward(f.loose, 1.0, 12.0 * quick, dt);
+            f.roll = toward(f.roll, 0.55 + 0.3 * fight * c, 14.0 * quick, dt);
+            f.hold = toward(f.hold, 0.05 + 0.8 * fight * s.max(0.0), 18.0 * quick, dt);
+            f.swing = toward(f.swing, 0.05 + 0.8 * fight * (-s).max(0.0), 18.0 * quick, dt);
+            f.seen = (f.toe, moves + *vel);
+            self.feet[i] = f;
+        }
+        self.fall = Some(fall);
+        self.carry(dt, want, ground);
+        self.blows(dt, 0.0);
+    }
+
+    /// The leg of one that goes down gives way to the ground, bone by bone.
+    pub(super) fn lies_out(&self, pose: &mut [Joint], i: usize) {
+        let b = &self.plan.bones;
+        let leg = self.plan.legs[i];
+        let least = self.at.y + 0.03 * self.plan.hip;
+        let mut at = pose[leg.upper].1;
+        for k in [leg.upper, leg.lower, leg.cannon, leg.foot] {
+            let bone = b[k].tail - b[k].head;
+            pose[k] = (lifted(pose[k].0, bone, least - at.y, self.yaw), at);
+            at += pose[k].0 * bone;
+        }
+    }
+
+    /// Where the neck of one that lies on its side goes: its head on the ground, lifted when it fights.
+    pub(super) fn droops(&self, neck: [f32; 4], ground: &impl Fn(Vec2) -> f32) -> [f32; 4] {
+        let Some(fall) = self.fall.filter(|f| f.falls) else { return neck };
+        let part = ease((fall.over[0] / FLAT).clamp(0.0, 1.0));
+        let easy = self.plan.easy;
+        let mut to = [0.6 * easy[0], 0.6 * easy[1], 0.6 * easy[2], 0.0];
+        let (mut lo, mut hi) = (-0.9f32, 1.1f32);
+        let least = 0.10 * self.plan.hip;
+        for _ in 0..12 {
+            let r = 0.5 * (lo + hi);
+            to[3] = r * fall.side;
+            let m = self.mouth(to);
+            if m.y > ground(vec2(m.x, m.z)) + least { lo = r } else { hi = r }
+        }
+        let lifts = fall.fights * ((fall.time * 1.7).sin() + 0.4 * (fall.time * 4.1).sin()).max(0.0);
+        to[3] = (lo - 0.45 * lifts) * fall.side;
+        let mut out = neck;
+        for (o, t) in out.iter_mut().zip(to) {
+            *o += (t - *o) * part;
+        }
+        out
+    }
+
+    /// It hangs on by paws and teeth, its hind feet under it on the ground.
+    pub(super) fn grips(&mut self, dt: f32, want: &Intent, ground: &impl Fn(Vec2) -> f32) {
+        let Some(mut grip) = self.grip else { return };
+        let h = self.plan.hip;
+        let quick = (0.75 / h).max(1.0).sqrt();
+        let under = |p: Vec3| ground(vec2(p.x, p.z));
+        if grip.since == 0.0 {
+            // What speed it has it brings along.
+            let way = flat(self.yaw, 0.0, 1.0);
+            grip.speed[0] = vec3(way.x, 0.0, way.y) * self.speed + Vec3::Y * self.dip.1;
+            for i in 0..2 {
+                grip.off[i] = [self.feet[i].shown() - grip.paws[i], self.feet[i].seen.1 - grip.drift];
+            }
+            for f in &mut self.feet {
+                f.toe = f.shown();
+                f.from = f.toe;
+                f.late = Late::default();
+            }
+            for (v, f) in grip.hind.iter_mut().zip(&mut self.feet[2..]) {
+                (*v, f.air) = (f.seen.1, f.air.map(|_| 0.0));
+            }
+            self.speed = 0.0;
+        }
+        grip.since += dt;
+        grip.told += dt;
+        let time = grip.since;
+        // One that eats gnaws, and now and then pulls up and back.
+        let mut bite = grip.bite;
+        let back = (self.at - bite).with_y(0.0).normalize_or_zero();
+        let (gnaws, pulls) = if grip.eats {
+            let beat = (time * 0.23 * quick).fract();
+            let pull = ease((beat / 0.10).min(1.0)) * (1.0 - ease(((beat - 0.16) / 0.10).clamp(0.0, 1.0)));
+            ((TAU * 2.1 * quick * time).sin() * (1.0 - pull), pull)
+        } else {
+            (0.0, 0.0)
+        };
+        bite += Vec3::Y * (0.012 * gnaws + 0.10 * pulls) * h + back * 0.09 * pulls * h;
+
+        let b = &self.plan.bones;
+        let leg = self.plan.legs[0];
+        let sh = b[leg.upper].head.with_x(0.0);
+        let hip = b[self.plan.legs[2].upper].head.with_x(0.0);
+        let arm: f32 = [leg.upper, leg.lower, leg.cannon].iter().map(|&k| b[k].head.distance(b[k].tail)).sum();
+        let neck: f32 = [bone::NECK, bone::NAPE].iter().map(|&k| b[k].head.distance(b[k].tail)).sum::<f32>()
+            + b[bone::HEAD].head.distance(self.plan.mouth) * 0.8;
+        // Paws and mouth before it, its body in line behind them.
+        let paws = 0.5 * (grip.paws[0] + grip.paws[1]);
+        let mid = vec3(0.0, 0.85 * h, -0.05 * h);
+        let aim = paws.lerp(bite, 0.4);
+        let hips = self.at + Quat::from_rotation_y(self.yaw) * hip.with_y(0.0);
+        let hips = grip.trunk.map_or(hips, |Trunk { ends: [a, b], thick, back }| {
+            // Out on the side where it is already, or behind its back, away from the hooves.
+            let line = (b - a).with_y(0.0);
+            let along = line.normalize_or(Vec3::Z);
+            let part = (hips - a).dot(along);
+            let away = Vec3::Y.cross(along);
+            let out = (hips - a).dot(away);
+            let own = self.spots[Part::Rump as usize][0].1.x.abs() + 0.10 * h;
+            // Past its ends there is room.
+            let past = (part - line.length()).max(-part).max(0.0) / (0.4 * h);
+            let least = (thick + own) * (1.0 - past).max(0.0);
+            let side = if back.length() > 0.3 { back.dot(away).signum() } else { out.signum() };
+            hips + away * side * (least - out * side).max(0.0)
+        });
+        let off = (aim - hips).with_y(0.0);
+        let miss = if off.length() > 0.2 * h { (off.x.atan2(off.z) - self.yaw + PI).rem_euclid(TAU) - PI } else { 0.0 };
+        let w = 9.0 * quick;
+        grip.speed[1].y += (w * w * miss - 2.0 * w * grip.speed[1].y) * dt;
+        let turn = grip.speed[1].y * dt;
+        self.yaw += turn;
+        let face = Quat::from_rotation_y(self.yaw);
+        let way = face * Vec3::Z;
+        // Its shoulders are an arm's length from the paws and a neck's from the teeth.
+        let floor = under(self.at);
+        let (r, q) = (if grip.eats { 0.62 } else { 0.74 } * arm, 0.86 * neck);
+        let flat_of = |p: Vec3| vec2((p - paws).dot(way), p.y - paws.y);
+        let to = flat_of(bite);
+        let far = to.length().max(1e-3);
+        let along = ((far * far + r * r - q * q) / (2.0 * far)).clamp(-r, r);
+        let aside = (r * r - along * along).max(0.0).sqrt();
+        let (one, two) = (to / far, vec2(-to.y, to.x) / far);
+        let (p, n) = (one * along + two * aside, one * along - two * aside);
+        let s = if p.x < n.x { p } else { n };
+        let mut shoulder = paws + way * s.x.min(-0.25 * r) + Vec3::Y * s.y;
+        shoulder.y = shoulder.y.clamp(floor + if grip.eats { 0.62 } else { 0.55 } * h, floor + 1.75 * h);
+        if let Some(Trunk { ends: [a, b], thick, .. }) = grip.trunk.filter(|t| t.back.length() < 0.5) {
+            // Against the flank of one that is taller than it, not in it.
+            let away = Vec3::Y.cross((b - a).with_y(0.0).normalize_or(Vec3::Z));
+            let out = (shoulder - a).dot(away);
+            let side = (hips - a).dot(away).signum();
+            let own = self.spots[Part::Shoulder as usize][0].1.x.abs();
+            let below = ((a.y.min(b.y) + 1.2 * thick - shoulder.y) / (0.3 * h)).clamp(0.0, 1.0);
+            shoulder += away * side * (thick + own - out * side).max(0.0) * below;
+        }
+        // Its hips stay where its hind legs can push.
+        let long = (sh.z - hip.z).max(0.3 * h);
+        let sits = if grip.eats { 0.62 } else { (0.62 + 0.25 * ((shoulder.y - floor) / h - 0.6)).clamp(0.62, 0.86) } * hip.y;
+        // No higher than the hind feet let them.
+        let behind = shoulder - way * long;
+        let sits = (2..4).filter(|&i| self.feet[i].air.is_none()).fold(sits, |sits, i| {
+            let leg = self.plan.legs[i];
+            let long: f32 = [leg.upper, leg.lower, leg.cannon].iter().map(|&k| b[k].head.distance(b[k].tail)).sum();
+            let f = self.feet[i].toe;
+            let out = (behind - f).with_y(0.0).length();
+            sits.min(b[leg.foot].head.y + ((0.95 * long).powi(2) - out * out).max(0.0).sqrt()).max(0.45 * hip.y)
+        });
+        let rise = ((shoulder.y - floor - sits) / long).clamp(-0.45, 0.88).asin();
+        let tilt = -(rise - ((sh.y - hip.y) / long).atan());
+        let w = 8.0 * quick;
+        grip.speed[1].x += (w * w * (tilt - self.tilt[0]) - 2.0 * w * grip.speed[1].x) * dt;
+        self.tilt = [self.tilt[0] + grip.speed[1].x * dt; 2];
+        let strain = if grip.eats { 0.12 + 0.10 * pulls } else { 0.16 + 0.05 * (time * 5.0).sin() * (-0.4 * time).exp() };
+        self.coil[1] = toward(self.coil[1], strain, 9.0 * quick, dt);
+        self.coil[0] = toward(self.coil[0], self.coil[1], 9.0 * quick, dt);
+        let turned = face * Quat::from_rotation_x(self.tilt[0]);
+        let place = shoulder - turned * (sh - mid);
+        let at = place - face * mid.with_y(0.0);
+        let goal = vec3(at.x, place.y - mid.y, at.z);
+        let spot = self.at + Vec3::Y * self.dip.0;
+        let w = 10.0 * quick;
+        grip.speed[0] += ((goal - spot) * w * w - (grip.speed[0] - grip.drift) * 2.0 * w) * dt;
+        let mut spot = spot + grip.speed[0] * dt;
+        // It comes down on its haunches, not through the ground.
+        let low = floor + 0.55 * hip.y - (spot.y + (turned * (hip - mid)).y + mid.y);
+        if low > 0.0 {
+            spot.y += low;
+            grip.speed[0].y = grip.speed[0].y.max(0.0);
+        }
+        self.at = vec3(spot.x, toward(self.at.y, floor, 9.0 * quick, dt), spot.z);
+        self.dip = (spot.y - self.at.y, grip.speed[0].y);
+        self.drop = toward(self.drop, 0.0, 16.0 * quick, dt);
+        self.hush = toward(self.hush, 1.0, 14.0 * quick, dt);
+        self.creep = toward(self.creep, 0.0, 8.0, dt);
+        self.lean = toward(self.lean, 0.0, 8.0, dt);
+        self.pitch = toward(self.pitch, 0.0, 7.0 * quick, dt);
+
+        for i in 0..2 {
+            let f = &mut self.feet[i];
+            fades(&mut grip.off[i], 24.0 * quick, dt);
+            f.toe = grip.paws[i] + grip.off[i][0];
+            let least = under(f.toe);
+            f.toe.y = f.toe.y.max(least);
+            f.air = Some(0.5);
+            f.loose = toward(f.loose, 1.0, 16.0 * quick, dt);
+            // The paw hooks over what it holds.
+            let hooks = if grip.eats { 0.0 } else { 0.45 };
+            f.roll = toward(f.roll, hooks, 16.0 * quick, dt);
+            (f.hold, f.swing) = (toward(f.hold, if grip.eats { 0.3 } else { 1.0 }, 18.0 * quick, dt), toward(f.swing, 0.2, 18.0 * quick, dt));
+        }
+        // The hind feet step after the hips, one at a time, unless it is dragged.
+        let homes = [2, 3].map(|i| {
+            let home = b[self.plan.legs[i].foot].tail;
+            let wide = if grip.eats { 1.1 } else { 1.35 };
+            let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + grip.speed[0].with_y(0.0) * 0.10;
+            to.with_y(under(to))
+        });
+        let takes = 0.17 * (h / 0.75).sqrt();
+        for k in 0..2 {
+            let other = self.feet[3 - k].air;
+            let f = &mut self.feet[2 + k];
+            let off = f.toe.distance(homes[k]);
+            match f.air {
+                None if off > 0.22 * h && (other.is_none() || off > 0.6 * h) => {
+                    f.from = f.toe;
+                    f.air = Some(0.0);
+                    grip.hind[k] = Vec3::ZERO;
+                }
+                None => {
+                    f.roll = toward(f.roll, 0.25, 14.0 * quick, dt);
+                    f.hold = toward(f.hold, 0.9, 14.0 * quick, dt);
+                    f.swing = toward(f.swing, 0.0, 14.0 * quick, dt);
+                }
+                Some(s) => {
+                    let s = s + dt / takes;
+                    let up = s.clamp(0.0, 1.0);
+                    let on = grip.hind[k] * takes * up * (1.0 - up) * (1.0 - up);
+                    f.toe = f.from.lerp(homes[k], ease(up)) + on + Vec3::Y * 0.07 * h * (PI * up).sin();
+                    f.toe.y = f.toe.y.max(under(f.toe));
+                    f.roll = toward(f.roll, 0.6 * (PI * up).sin(), 24.0 * quick, dt);
+                    (f.hold, f.swing) = (toward(f.hold, 0.0, 20.0 * quick, dt), toward(f.swing, 0.8, 20.0 * quick, dt));
+                    f.air = (s < 1.0).then_some(s);
+                }
+            }
+        }
+        for f in &mut self.feet {
+            f.seen = (f.toe, (f.toe - f.seen.0) / dt.max(1e-6));
+        }
+        if (bite - grip.last - grip.drift * dt).length() > 0.05 * h && grip.since > 2.0 * dt {
+            // Teeth do not jump to another place either.
+            grip.lag[0] -= bite - grip.last;
+        }
+        fades(&mut grip.lag, 12.0 * quick, dt);
+        grip.last = bite;
+        grip.neck = self.bites(dt, bite + grip.lag[0], if grip.eats { 0.25 } else { 0.0 }, grip.neck);
+        self.blows(dt, 0.0);
+        self.alarm = toward(self.alarm, want.alarm, 6.0, dt);
+        self.grip = (grip.told < 0.1).then_some(grip);
+        if self.grip.is_none() {
+            // It lets go, and its forefeet find the ground.
+            for f in &mut self.feet {
+                f.late.was = Some((f.toe, f.seen.1, None));
+                f.air = None;
+            }
+            self.speed = 0.0;
+            self.walks = false;
+        }
+    }
+
+    /// Bends the neck so that the mouth is at `to`, the head turned aside by `tips`.
+    fn bites(&mut self, dt: f32, to: Vec3, aside: f32, was: Option<([f32; 4], [[f32; 2]; 4])>) -> Option<([f32; 4], [[f32; 2]; 4])> {
+        let shown = self.neck.map(|x| x.0);
+        let mut n = was.map_or(shown, |w| w.0);
+        let ease = self.plan.easy;
+        // A few steps along the slope of the miss, each kept small.
+        for _ in 0..if was.is_some() { 3 } else { 40 } {
+            let mouth = self.mouth(n);
+            let miss = to - mouth;
+            let e = 0.02;
+            let mut slope = [Vec3::ZERO; 4];
+            for (k, s) in slope.iter_mut().enumerate() {
+                let mut m = n;
+                m[k] += e;
+                *s = (self.mouth(m) - mouth) / e;
+            }
+            // Damped least squares, drawn a little to an easy neck.
+            let damp = (0.05 * self.plan.hip).powi(2);
+            let mut a = bevy_math::Mat3::from_diagonal(Vec3::splat(damp));
+            for s in slope {
+                a += bevy_math::Mat3::from_cols(s * s.x, s * s.y, s * s.z);
+            }
+            let y = a.inverse() * miss;
+            let least = [-0.9, -0.8, -1.0, -1.3];
+            let most = [1.5, 1.2, 1.3, 1.3];
+            // Only as far as it helps, or it would tremble at the end of its reach.
+            let costs = |n: [f32; 4], mouth: Vec3| {
+                let bent: f32 = (0..3).map(|k| (n[k] - ease[k]).powi(2)).sum();
+                mouth.distance_squared(to) + (0.02 * self.plan.hip).powi(2) * bent
+            };
+            let now = costs(n, mouth);
+            let mut part = 1.0;
+            for _ in 0..5 {
+                let mut m = n;
+                for k in 0..4 {
+                    let rest = if k < 3 { 0.02 * (ease[k] - n[k]) } else { 0.0 };
+                    m[k] = (n[k] + part * (slope[k].dot(y) + rest).clamp(-0.3, 0.3)).clamp(least[k], most[k]);
+                }
+                if costs(m, self.mouth(m)) < now {
+                    n = m;
+                    break;
+                }
+                part *= 0.4;
+            }
+        }
+        self.cocked = toward(self.cocked, aside, 6.0, dt);
+        // It goes there from where it was, and then stays with it.
+        let mut off = was.map_or([0, 1, 2, 3].map(|k| [shown[k] - n[k], self.neck[k].1]), |w| w.1);
+        let rate = 16.0 / (self.plan.hip / 0.75).sqrt();
+        for k in 0..4 {
+            let [x, v] = &mut off[k];
+            *v += (-rate * rate * *x - 2.0 * rate * *v) * dt;
+            *x += *v * dt;
+            let now = n[k] + *x;
+            self.neck[k] = (now, (now - shown[k]) / dt.max(1e-6));
+        }
+        Some((n, off))
+    }
+}

@@ -1,0 +1,15 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Powder: a mountain where the snow has weight, depth and a memory, and everybody on it skis because of
+//! what the snow does to them.
+//!
+//! | Part | What it does |
+//! | --- | --- |
+//! | [`foreplay_snow::cover`] | the snow itself, in tiles that exist only where somebody has been |
+//! | [`ski`] | two skis, a pair of legs and a weight above them |
+//! | [`slope`] | plain slopes, moguls and soft pits to try them on |
+
+pub mod ski;
+pub mod slope;

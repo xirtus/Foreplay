@@ -18,6 +18,7 @@ const FIN: u16 = 1001;
 const GUM: u16 = 1002;
 const TOOTH: u16 = 1003;
 const FAT: u16 = 1004;
+const SAND: u16 = 1005;
 
 /// The plan and the view of a name such as `trout-head`.
 pub fn called(what: &str) -> Option<&'static Plan> {
@@ -314,6 +315,33 @@ fn rest(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
     }
 }
 
+/// Sand in ripples, heaped a little against what lies on it.
+fn sand(tris: &mut Vec<Tri>, plan: &Plan) {
+    let high = |p: Vec2| {
+        let x = p.x + 0.45;
+        let rim = if (0.0..=1.0).contains(&x) {
+            (plan.belly_at(x) + p.y).max(-p.y - plan.back_at(x))
+        } else {
+            0.2
+        };
+        let wave = (p.x * 9.0 + 5.0 * p.y + 2.2 * soft_noise(p * 1.3)).sin();
+        0.016 * wave * smooth(0.02, 0.35, rim)
+            + 0.010 * soft_noise(p * 5.0) * smooth(0.0, 0.2, rim)
+            + 0.020 * (-(rim / 0.05).powi(2)).exp()
+            - 0.026
+    };
+    sheet(tris, SAND, 900, 700, |u, v| {
+        let p = vec2(-1.6 + 4.2 * u, -3.2 + 4.6 * v);
+        let e = 0.004;
+        let n = vec3(
+            high(p - Vec2::X * e) - high(p + Vec2::X * e),
+            2.0 * e,
+            high(p - Vec2::Y * e) - high(p + Vec2::Y * e),
+        );
+        corner(vec3(p.x, high(p), p.y), n.normalize(), Vec3::ONE)
+    });
+}
+
 /// Places that can be found on a photograph too, for `tools/lay_over.py`.
 fn marks(hide: &Hide) {
     let plan = hide.plan;
@@ -402,6 +430,13 @@ fn like() -> Like {
     }
 }
 
+/// Where the sun stood over the photograph.
+fn sun_said() -> Option<Vec3> {
+    let said = std::env::var("SUN").ok()?;
+    let n: Vec<f32> = said.split(',').filter_map(|v| v.parse().ok()).collect();
+    (n.len() == 3).then(|| Vec3::from_slice(&n).normalize())
+}
+
 /// Where a kind is at home.
 #[derive(Clone, Copy, PartialEq)]
 enum Home {
@@ -413,16 +448,18 @@ enum Home {
 fn home(plan: &Plan) -> Home {
     match plan.name {
         "trout" | "kingsalmon" | "piranha" => Home::River,
-        "tuna" | "roosterfish" | "dorado" | "sardine" | "greenjack" | "sunfish" | "marlin" => {
-            Home::Blue
-        }
+        "tuna" | "roosterfish" | "dorado" | "sardine" | "anchovy" | "greenjack" | "sunfish"
+        | "marlin" => Home::Blue,
         _ => Home::Reef,
     }
 }
 
 pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
-    let hide = Hide::new(plan);
+    let mut hide = Hide::new(plan);
+    if let Some(gape) = std::env::var("GAPE").ok().and_then(|v| v.parse().ok()) {
+        hide.gape = gape;
+    }
     let view = what.split_once('-').map_or("", |v| v.1);
     if view == "marks" {
         return marks(&hide);
@@ -448,6 +485,11 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         let to = plan.cover[4][0] * 1.35;
         Map::new(&hide, [0.0, to, 0.0, 1.0], [cut(4096.0), cut(3600.0)])
     });
+    // A flatfish has another skin on the side it lies on.
+    let under = plan
+        .dress
+        .flat
+        .map(|_| Map::new(&Hide::under(plan), [0.0, 1.02, 0.0, 1.0], [2048, 900]));
     println!("skin {:.1} s", start.elapsed().as_secs_f32());
     let mut tris = Vec::new();
     let mut rng = Rng(3);
@@ -469,6 +511,16 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         0.0
     };
     let me = Stand { coils, ..me };
+    // A flatfish lies on the ground with its eyes up.
+    let me = if plan.dress.flat.is_some() && view != "side" && opened.is_none() {
+        Stand {
+            turn: Quat::from_rotation_x(-PI / 2.0),
+            swing: 0.0,
+            ..me
+        }
+    } else {
+        me
+    };
     let me = like.as_ref().map_or(me, |l| Stand {
         turn: l.turn,
         swing: l.swing,
@@ -513,14 +565,18 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         }
     }
     let floor = tris.len();
+    let lies = plan.dress.flat.is_some() && like.is_none() && view != "side" && opened.is_none();
+    if lies {
+        sand(&mut tris, plan);
+    }
     match home {
-        _ if like.is_some() => {}
+        _ if like.is_some() || lies => {}
         Home::River => salmon::bed(&mut tris, &mut rng),
         Home::Reef => garibaldi::reef(&mut tris, &mut rng),
         Home::Blue => {}
     }
     // The ground lies a little under the fish.
-    for t in &mut tris[floor..] {
+    for t in tris[floor..].iter_mut().filter(|_| !lies) {
         for c in &mut t.c {
             c.p += if home == Home::Reef {
                 vec3(-0.45, 0.34, 0.0)
@@ -553,6 +609,9 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let whole = (0.275 * (hi.x - lo.x)).max(0.62 * (hi.y - lo.y) * 0.75);
     let heart = 0.5 * (lo + hi);
     let (from, to, wide) = match view {
+        "head" if lies => (vec3(-1.0, 0.62, 1.05), vec3(-0.36, 0.0, 0.02), 0.19),
+        "face" if lies => (vec3(-1.3, 0.35, 0.35), vec3(-0.38, 0.02, 0.0), 0.17),
+        _ if lies => (vec3(-1.4, 1.05, 1.9), vec3(0.12, 0.0, 0.0), 0.36),
         "side" | "muscles" | "inside" => (vec3(0.0, 0.0, 3.0), mid(heart.x, heart.y), whole),
         "head" | "skull" => (
             vec3(-0.55, 0.06, 1.5),
@@ -664,9 +723,9 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             SKIN => {
                 let right = c.uv.x > 5.0;
                 let (x, a) = (c.uv.x - if right { 10.0 } else { 0.0 }, c.uv.y);
-                let t = face
-                    .as_ref()
-                    .and_then(|m| m.at(x, a))
+                let below = under.as_ref().filter(|_| right).and_then(|m| m.at(x, a));
+                let t = below
+                    .or_else(|| face.as_ref().and_then(|m| m.at(x, a)))
                     .or_else(|| map.at(x, a))
                     .unwrap_or_default();
                 let along = (c.colour - c.n * c.colour.dot(c.n)).normalize_or(Vec3::X);
@@ -700,6 +759,17 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
                 }
             }
             GUM => plain(c.colour, 0.30, 0.025),
+            SAND => {
+                let q = vec2(c.p.x, c.p.z);
+                let (d, own) = foreplay_fauna::bony::flecks(q / 0.0042, 0.9);
+                let grain = vec3(0.36, 0.30, 0.21)
+                    .lerp(vec3(0.60, 0.55, 0.46), smooth(0.55, 0.95, own))
+                    .lerp(vec3(0.10, 0.075, 0.055), smooth(0.16, 0.05, own));
+                let shade =
+                    (1.0 - 0.55 * smooth(0.30, 0.62, d)) * (1.0 + 0.14 * soft_noise(q * 6.0));
+                let lit = 0.65 + 0.9 * ripple(c.p) * smooth(0.0, 0.8, c.n.y);
+                plain(grain * shade * lit, 0.7, 0.02)
+            }
             TOOTH => plain(c.colour * light, 0.22, 0.035),
             _ if k == weed => Matter {
                 through: c.colour * 0.55,
@@ -723,7 +793,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     };
     let sun = match home {
         _ if day => (
-            vec3(-0.30, 0.70, 0.75),
+            sun_said().unwrap_or(vec3(-0.30, 0.70, 0.75)),
             vec3(3.0, 2.9, 2.7) * PI * 0.30,
             0.12,
         ),

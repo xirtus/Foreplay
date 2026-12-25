@@ -17,6 +17,7 @@ pub const PITCH: Vec3 = vec3(0.0130, 0.0085, 0.0062);
 pub const RUST: Vec3 = vec3(0.105, 0.030, 0.0085);
 pub const AMBER: Vec3 = vec3(0.400, 0.140, 0.022);
 pub const GOLD: Vec3 = vec3(0.420, 0.260, 0.095);
+pub const TONGUE: Vec3 = vec3(0.180, 0.026, 0.005);
 pub const STRAW: Vec3 = vec3(0.620, 0.480, 0.270);
 
 const FACE: Vec3 = vec3(2.62, -0.62, 0.0);
@@ -155,9 +156,9 @@ pub fn rear(u: f32, v: f32) -> Vec3 {
         [0.38, 1.93],
         [0.52, 1.88],
         [0.65, 1.68],
-        [0.77, 1.36],
-        [0.87, 0.98],
-        [0.95, 0.54],
+        [0.77, 1.30],
+        [0.87, 0.84],
+        [0.95, 0.38],
         [1.0, 0.03],
     ];
     let at = bow(&LINE, v);
@@ -392,8 +393,8 @@ pub fn mouth(mut put: impl FnMut(&[Vec3], &dyn Fn(f32) -> f32, [usize; 2], Optio
     for s in [1.0f32, -1.0] {
         let side = vec3(1.0, 1.0, s);
         // Scape, then ten short joints.
-        let elbow = vec3(1.55, 1.12, 0.92);
-        let line = [vec3(0.76, 0.12, 0.27), vec3(1.05, 0.62, 0.50), elbow];
+        let elbow = vec3(1.62, 0.34, 1.02);
+        let line = [vec3(0.76, 0.12, 0.27), vec3(1.16, 0.30, 0.60), elbow];
         put(
             &line.map(|q| q * side),
             &|t| 0.066 + 0.024 * (t * PI).sin() - 0.04 * smooth(0.93, 1.0, t),
@@ -402,10 +403,10 @@ pub fn mouth(mut put: impl FnMut(&[Vec3], &dyn Fn(f32) -> f32, [usize; 2], Optio
         );
         let line = [
             elbow,
-            vec3(1.95, 0.98, 1.10),
-            vec3(2.45, 0.48, 1.28),
-            vec3(2.80, -0.22, 1.36),
-            vec3(2.95, -0.98, 1.34),
+            vec3(1.95, 0.02, 1.13),
+            vec3(2.18, -0.70, 1.24),
+            vec3(2.26, -1.42, 1.28),
+            vec3(2.18, -2.14, 1.24),
         ];
         put(
             &line.map(|q| q * side),
@@ -419,10 +420,10 @@ pub fn mouth(mut put: impl FnMut(&[Vec3], &dyn Fn(f32) -> f32, [usize; 2], Optio
             Some(s),
         );
         let jaw = [
-            vec3(0.20, -1.40, 0.74),
-            vec3(0.42, -1.66, 0.62),
-            vec3(0.56, -1.92, 0.34),
-            vec3(0.58, -2.02, 0.08),
+            vec3(0.16, -1.36, 0.66),
+            vec3(0.32, -1.58, 0.52),
+            vec3(0.42, -1.74, 0.28),
+            vec3(0.44, -1.78, 0.07),
         ];
         put(
             &jaw.map(|q| q * side),
@@ -659,14 +660,17 @@ pub fn fur(part: Part, p: Vec3, v: f32) -> Option<Fur> {
     let (many, long, half, lie, colour, barbs) = match part {
         Part::Head => {
             let q = face(p);
-            // Bare where the great eyes are; thick on the crown.
+            // Bare where the great eyes are; short on the face, a tuft on
+            // the crown.
             if q.z.abs() > 1.30 && q.y > -0.95 && q.y < 1.15 {
                 return None;
             }
             let crown = smooth(0.2, 0.9, q.y);
-            let c = STRAW.lerp(vec3(0.16, 0.095, 0.045), crown);
-            let many = 170.0 * (1.0 - 0.6 * smooth(-0.6, -1.2, q.y));
-            (many, 0.30 + 0.32 * crown, 0.0085, Vec3::Y * 0.3, c, 6)
+            let c = STRAW.lerp(vec3(0.27, 0.175, 0.085), crown);
+            // Pale felt round the feelers, thin over the mouth.
+            let shield = smooth(0.75, 0.50, q.z.abs()) * smooth(-0.15, -0.45, q.y);
+            let many = 420.0 * (1.0 - 0.70 * shield) * (1.0 - 0.55 * crown);
+            (many, 0.17 + 0.27 * crown, 0.0085, Vec3::Y * 0.3, c, 6)
         }
         Part::Chest => {
             // The middle of the back is worn, the sides are deep in fur.
@@ -688,8 +692,8 @@ pub fn fur(part: Part, p: Vec3, v: f32) -> Option<Fur> {
                 0.0
             };
             let c = GOLD.lerp(STRAW, felt).lerp(GOLD * 0.7, 0.3);
-            let many = if first { 120.0 } else { 62.0 + 240.0 * felt };
-            let long = if first { 0.62 } else { 0.20 + 0.07 * felt };
+            let many = if first { 120.0 } else { 48.0 + 190.0 * felt };
+            let long = if first { 0.62 } else { 0.16 + 0.07 * felt };
             (
                 many,
                 long,
@@ -977,8 +981,9 @@ pub fn grow() -> (Body, Clear) {
     mouth(|line, size, [_, rows], feeler| {
         let line: Vec<Vec3> = line.iter().map(|&q| skull(q)).collect();
         let bone = feeler.map_or(HEAD, |s| FEELERS + usize::from(s < 0.0));
+        let colour = if rows == 60 { TONGUE } else { PITCH * 1.3 };
         let rows = if rows > 200 { 60 } else { 12 };
-        tube(&mut c, &line, size, rows, PITCH * 1.3, bone);
+        tube(&mut c, &line, size, rows, colour, bone);
     });
     for q in SPARKS {
         let mid = set(skull(q));

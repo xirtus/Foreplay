@@ -165,12 +165,14 @@ pub fn render(rgb: &mut [u8], w: usize, h: usize, view: &View, actor: &Actor, pr
                     for t in actor.triangles {
                         let i = t.map(|i| i as usize);
                         let v = i.map(|i| screen[i]);
+                        // The inside of a collar or a trouser leg is lit from its own side.
+                        let side = if (v[1] - v[0]).cross(v[2] - v[0]).z < 0.0 { 1.0 } else { -1.0 };
                         raster(v.map(|v| v.truncate()), sw, y0..y0 + rows * 2, |x, y, b| {
                             let z = b[0] * v[0].z + b[1] * v[1].z + b[2] * v[2].z;
                             let t = &mut buf[(y - y0) * sw + x];
                             if z > t.z {
                                 let mix = |f: &dyn Fn(usize) -> Vec3| f(i[0]) * b[0] + f(i[1]) * b[1] + f(i[2]) * b[2];
-                                *t = Texel { z, n: mix(&|i| nrm[i]), c: mix(&|i| Vec3::from(actor.colors[i])) };
+                                *t = Texel { z, n: mix(&|i| nrm[i]) * side, c: mix(&|i| Vec3::from(actor.colors[i])) };
                             }
                         });
                     }

@@ -354,6 +354,8 @@ struct GpuSet {
     foliage: Option<(Vec<foreplay_render::gpu_foliage_cull::GpuFoliageInstance>, usize)>,
     /// Boats and buoys ride the sea: hull half length / half beam (m).
     float: Option<Vec2>,
+    /// How each instance swims, if they do ([`InstancedSet::swim`]).
+    swim: Vec<crate::mesh::Swim>,
 }
 
 /// A floating hull's pose on the rendered sea (`ocean::SeaSurface`): heave
@@ -769,7 +771,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             let motion = foreplay_render::mst_ground_system::GROUND_FOLIAGE_MOTION_WGSL;
             return format!(
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
-                foreplay_quarry::ROCK_LOOK_WGSL,
+                foreplay_quarry::ROCK_LOOK_WGSL.to_owned() + foreplay_reef::REEF_LOOK_WGSL,
                 foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL,
                 src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL,
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
@@ -1486,9 +1488,9 @@ impl Renderer {
                     // from here on it is not seen any more
                     continue;
                 }
-                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None });
+                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() });
             }
-            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float });
+            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() });
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -1662,6 +1664,7 @@ impl Renderer {
     /// which takes a moment; if it can't be made, the picture stays with the part it has.
     pub fn set_graphics(&mut self, want: crate::settings::GraphicsSettings) {
         use crate::settings::{Falls, Floor};
+        crate::play::wardrobe::choose(want.clothes);
         if want == self.graphics {
             return;
         }
@@ -2492,7 +2495,20 @@ impl Renderer {
             let s = &sets[k];
             let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
             for ii in a..b {
-                let inst = &s.instances[ii];
+                let swum;
+                let inst = match s.swim.get(ii) {
+                    Some(way) => {
+                        let start = &s.instances[ii];
+                        let near = view.eye.distance(Vec3::new(way.mid.x, start.pos.y, way.mid.y)) - Vec2::new(start.pos.x, start.pos.z).distance(way.mid);
+                        // most are out of sight wherever they are on their round
+                        if near * zoom * 0.8 > s.step[1] {
+                            continue;
+                        }
+                        swum = way.at(start, view.time);
+                        &swum
+                    }
+                    None => &s.instances[ii],
+                };
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
                 let dist = d.length();

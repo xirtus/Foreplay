@@ -135,6 +135,8 @@ const ROWS: usize = 256;
 #[derive(Debug)]
 pub struct Hide {
     pub plan: &'static Plan,
+    /// How far the lower jaw is let down now, in radians.
+    pub gape: f32,
     /// How far round it from the belly, by column and height.
     round: Vec<f32>,
     /// By column: how far round the line of the side lies, how high a scale
@@ -142,6 +144,8 @@ pub struct Hide {
     rows: Vec<[f32; 3]>,
     cover: Vec<[f32; 2]>,
     ridge: Vec<[f32; 2]>,
+    /// Whether this is the blind side of a flatfish.
+    blind: bool,
 }
 
 /// One point of the finished skin.
@@ -202,7 +206,28 @@ impl Hide {
             rows,
             cover: rounded(plan.cover),
             ridge: rounded(plan.ridge),
+            blind: false,
+            gape: plan.mouth.gape,
         }
+    }
+
+    /// The skin of the side that a flatfish lies on.
+    #[must_use]
+    pub fn under(plan: &'static Plan) -> Self {
+        Self {
+            blind: plan.dress.flat.is_some(),
+            ..Self::new(plan)
+        }
+    }
+
+    /// How far the nearest eye is on this side.
+    fn eye(&self, p: Vec2, blind: bool) -> f32 {
+        if blind {
+            return f32::MAX;
+        }
+        let one = p.distance(self.plan.eye.at);
+        let flat = self.plan.dress.flat;
+        flat.map_or(one, |f| one.min(p.distance(f.eye)))
     }
 
     /// Where a place lies among the scales, and how large they are there.
@@ -235,7 +260,7 @@ impl Hide {
                 up: a,
                 arc,
                 cover: self.behind(&self.cover, p),
-                eye: p.distance(plan.eye.at),
+                eye: self.eye(p, self.blind).min(1.0),
                 edge,
                 on,
                 row,
@@ -263,7 +288,10 @@ impl Hide {
         let plan = self.plan;
         let (mut s, high) = self.spot(x, a);
         s.plain = plain;
-        let mut coat = (plan.paint)(&s);
+        let mut coat = match plan.dress.flat {
+            Some(flat) if self.blind => (flat.paint)(&s),
+            _ => (plan.paint)(&s),
+        };
         if let Some(folds) = plan.dress.folds {
             coat.colour *= 1.0 - 0.62 * folds(s.p, a)[1];
         }
@@ -401,7 +429,7 @@ impl Hide {
     /// What stands out so far that it shows in the outline: the gill cover,
     /// its ridge, the strap of the jaw, the socket, nostrils, keel and lips.
     #[must_use]
-    pub fn relief(&self, x: f32, y: f32) -> f32 {
+    pub fn relief(&self, x: f32, y: f32, side: f32) -> f32 {
         let plan = self.plan;
         let p = vec2(x, y);
         let mut lift = 0.0;
@@ -445,7 +473,10 @@ impl Hide {
                     - 0.24 * free * (-((d - 1.16 * wide) / (0.13 * wide)).powi(2)).exp()
                     - 0.11 * above * (-((d - 1.05 * wide) / (0.30 * wide)).powi(2)).exp());
         }
-        let e = p.distance(plan.eye.at) / plan.eye.open;
+        let e = self.eye(p, plan.dress.flat.is_some() && side < 0.0) / plan.eye.open;
+        if let Some(flat) = plan.dress.flat {
+            lift += flat.rise * plan.eye.open * smooth(2.0, 0.98, e);
+        }
         lift += plan.eye.open
             * ((0.045 + 0.03 * noise(p * 1.1 / plan.eye.open))
                 * (-((e - 1.17) / 0.15).powi(2)).exp()

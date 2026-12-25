@@ -102,6 +102,19 @@ pub mod mat {
     /// colour = leaf with the shade inside the crown; uv = across -1..1, stalk to tip 0..1;
     /// aux = light it lets through 0..1, +2 when it is silvery beneath.
     pub const LEAF: u32 = 38;
+    /// Coral, sponge and reef rock of `foreplay-reef` (sea_life.rs). uv, aux = as its look wants
+    /// them, colour alpha = `Piece::kind`; the phase of the instance picks its tones.
+    pub const REEF: u32 = 39;
+    /// An animal that swims with thousands (sea_life.rs), in its own colours; colour alpha = how
+    /// rough. uv = cosine and sine part of its beat in metres, aux = beats a second, sideways, or
+    /// up and down when less than 0.
+    pub const SWIMMER: u32 = 40;
+    /// Split stone underfoot (flags of the white village). uv = metres; colour = middle tone of
+    /// the stones; aux = a number for each stone, less than 0 for the lime between them.
+    pub const FLAGSTONE: u32 = 41;
+    /// The ice of the rink (`rink.rs`), white and cut by skates. uv = metres across and along it;
+    /// aux = from its middle to the goal lines; colour alpha = metres to the boards, 4 at most, / 4.
+    pub const ICE: u32 = 42;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the
@@ -378,6 +391,36 @@ impl Instance {
     }
 }
 
+/// The way of an animal that swims round a point.
+#[derive(Clone, Copy, Debug)]
+pub struct Swim {
+    /// x and z of that point.
+    pub mid: Vec2,
+    /// Radians a second, to its left when more than 0.
+    pub turn: f32,
+    /// How far it goes up and down on its way, metres.
+    pub rise: f32,
+}
+
+impl Swim {
+    /// Where one that started as `inst` is after `t` seconds.
+    #[must_use]
+    pub fn at(&self, inst: &Instance, t: f32) -> Instance {
+        // each now gets ahead a little, now falls behind
+        let own = inst.phase * 7.3;
+        let a = self.turn * (t + 0.5 * (t * 0.43 + own).sin());
+        let from = Vec3::new(inst.pos.x - self.mid.x, 0.0, inst.pos.z - self.mid.y);
+        let to = Quat::from_rotation_y(a) * from;
+        let pace = 0.31;
+        let mut out = *inst;
+        out.pos = Vec3::new(self.mid.x + to.x, inst.pos.y + self.rise * (t * pace + own).sin(), self.mid.y + to.z);
+        out.yaw = inst.yaw + a;
+        let ahead = (self.turn * from.length()).abs().max(0.05);
+        out.tilt.x = inst.tilt.x - (self.rise * pace * (t * pace + own).cos() / ahead).atan();
+        out
+    }
+}
+
 /// A prototype mesh plus all its placements.
 #[derive(Clone, Debug, Default)]
 pub struct InstancedSet {
@@ -389,6 +432,8 @@ pub struct InstancedSet {
     /// Lighter meshes of the same thing, each from so many metres on, nearest first.
     /// `mesh` is drawn before the first of them.
     pub far: Vec<(f32, Mesh)>,
+    /// How each of the instances swims; empty for what keeps its place.
+    pub swim: Vec<Swim>,
 }
 
 /// What every content module returns: merged static meshes + instanced sets.

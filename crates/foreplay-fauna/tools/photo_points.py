@@ -165,7 +165,8 @@ def main():
         ny, nz, lean, big, ty, tz = map(float, sys.argv[6].split(","))
         r, s = turn(*c[:3]), np.exp(c[3])
         # The middle of the picture, as far off as the eyes are.
-        q = np.array([(w / 2 - c[4]) / s, (c[5] - h / 2) / s, (r @ x[m.names.index("IC")])[2]])
+        eye = "IC" if "IC" in m.names else "EY"
+        q = np.array([(w / 2 - c[4]) / s, (c[5] - h / 2) / s, (r @ x[m.names.index(eye)])[2]])
         co, si = np.cos(lean), np.sin(lean)
         rest = lambda v: [v[0], co * v[1] - si * v[2], co * v[2] + si * v[1]]
         at = np.array(rest(r.T @ q - [0, ty, tz])) * big + [0, ny, nz]

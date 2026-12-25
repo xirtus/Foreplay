@@ -2630,6 +2630,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-powder"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-snow",
+]
+
+[[package]]
 name = "foreplay-quarry"
 version = "1.1.0"
 dependencies = [
@@ -2857,6 +2865,7 @@ dependencies = [
  "foreplay-crumple",
  "foreplay-drape",
  "foreplay-eris",
+ "foreplay-fauna",
  "foreplay-flora",
  "foreplay-fps",
  "foreplay-gameplay",
@@ -2867,9 +2876,11 @@ dependencies = [
  "foreplay-physics",
  "foreplay-quarry",
  "foreplay-rail",
+ "foreplay-reef",
  "foreplay-render",
  "foreplay-riviera",
  "foreplay-rpg",
+ "foreplay-seaflora",
  "foreplay-skate",
  "foreplay-skin",
  "foreplay-soil",

@@ -69,6 +69,25 @@ pub enum Species {
     /// Wild boar, and the hogs gone wild that live like them.
     Boar,
     Alligator,
+    // Of the African savanna.
+    Lion,
+    /// The spotted one.
+    Hyena,
+    Leopard,
+    Cheetah,
+    Zebra,
+    Wildebeest,
+    /// Thomson's.
+    Gazelle,
+    /// The Cape buffalo.
+    Buffalo,
+    Giraffe,
+    Elephant,
+    Hippo,
+    /// Of the Nile.
+    Crocodile,
+    /// The vultures of Africa's plains, white-backed and Rüppell's.
+    Griffon,
 }
 
 /// How one kind of animal lives.
@@ -127,7 +146,7 @@ impl Nature {
 }
 
 impl Species {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 35] = [
         Self::Deer,
         Self::Rabbit,
         Self::Raccoon,
@@ -150,19 +169,32 @@ impl Species {
         Self::Bison,
         Self::Boar,
         Self::Alligator,
+        Self::Lion,
+        Self::Hyena,
+        Self::Leopard,
+        Self::Cheetah,
+        Self::Zebra,
+        Self::Wildebeest,
+        Self::Gazelle,
+        Self::Buffalo,
+        Self::Giraffe,
+        Self::Elephant,
+        Self::Hippo,
+        Self::Crocodile,
+        Self::Griffon,
     ];
 
     /// It is above the roads and the mud.
     pub fn flies(self) -> bool {
         matches!(
             self,
-            Self::Hawk | Self::Owl | Self::Crow | Self::Eagle | Self::Vulture
+            Self::Hawk | Self::Owl | Self::Crow | Self::Eagle | Self::Vulture | Self::Griffon
         )
     }
 
     pub fn nature(self) -> &'static Nature {
         use Chronotype::{Crepuscular, Diurnal, Nocturnal};
-        static ALL: [Nature; 22] = [
+        static ALL: [Nature; 35] = [
             Nature {
                 name: "deer",
                 hours: Crepuscular,
@@ -572,6 +604,200 @@ impl Species {
                 ],
                 litter: 2,
                 den: PlaceKind::Waterhole,
+                ..Nature::PLAIN
+            },
+            // One hunt in four or five works for it on the Serengeti (Schaller 1972: 23%).
+            // The big ones take the pride.
+            Nature {
+                name: "lion",
+                hours: Nocturnal,
+                mass: 150.0,
+                speed: 1.4,
+                hunger_hours: 330.0,
+                thirst_hours: 110.0,
+                scavenges: true,
+                prey: &[
+                    (Species::Wildebeest, 0.23),
+                    (Species::Zebra, 0.2),
+                    (Species::Gazelle, 0.10),
+                    (Species::Buffalo, 0.08),
+                    (Species::Giraffe, 0.03),
+                    (Species::Hyena, 0.02),
+                ],
+                herd: 4,
+                litter_days: 500.0,
+                litter: 2,
+                den: PlaceKind::Ridge,
+                ..Nature::PLAIN
+            },
+            // Hunts most of what it eats and runs its prey down; the rest it finds or takes.
+            Nature {
+                name: "spotted hyena",
+                hours: Nocturnal,
+                mass: 60.0,
+                speed: 2.4,
+                hunger_hours: 240.0,
+                thirst_hours: 90.0,
+                scavenges: true,
+                prey: &[
+                    (Species::Wildebeest, 0.17),
+                    (Species::Zebra, 0.12),
+                    (Species::Gazelle, 0.12),
+                ],
+                herd: 4,
+                litter_days: 480.0,
+                litter: 2,
+                den: PlaceKind::Ridge,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "leopard",
+                hours: Nocturnal,
+                mass: 50.0,
+                speed: 1.4,
+                hunger_hours: 280.0,
+                thirst_hours: 120.0,
+                scavenges: true,
+                prey: &[(Species::Gazelle, 0.24), (Species::Wildebeest, 0.06)],
+                litter_days: 480.0,
+                litter: 2,
+                ..Nature::PLAIN
+            },
+            // By day, when lions and hyenas sleep.
+            Nature {
+                name: "cheetah",
+                hours: Diurnal,
+                mass: 45.0,
+                speed: 1.6,
+                hunger_hours: 220.0,
+                thirst_hours: 130.0,
+                prey: &[(Species::Gazelle, 0.38), (Species::Wildebeest, 0.04)],
+                litter_days: 540.0,
+                litter: 3,
+                den: PlaceKind::Meadow,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "zebra",
+                hours: Diurnal,
+                mass: 230.0,
+                speed: 1.5,
+                hunger_hours: 100.0,
+                thirst_hours: 70.0,
+                grazes: true,
+                herd: 6,
+                litter_days: 400.0,
+                den: PlaceKind::Meadow,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "wildebeest",
+                hours: Diurnal,
+                mass: 180.0,
+                speed: 1.5,
+                hunger_hours: 100.0,
+                thirst_hours: 70.0,
+                grazes: true,
+                herd: 12,
+                litter_days: 330.0,
+                den: PlaceKind::Meadow,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "gazelle",
+                hours: Diurnal,
+                mass: 20.0,
+                speed: 1.4,
+                hunger_hours: 80.0,
+                thirst_hours: 130.0,
+                grazes: true,
+                herd: 8,
+                litter_days: 182.0,
+                den: PlaceKind::Meadow,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "buffalo",
+                mass: 550.0,
+                speed: 1.3,
+                hunger_hours: 120.0,
+                thirst_hours: 60.0,
+                grazes: true,
+                herd: 8,
+                litter_days: 500.0,
+                den: PlaceKind::Meadow,
+                ..Nature::PLAIN
+            },
+            Nature {
+                name: "giraffe",
+                hours: Diurnal,
+                mass: 900.0,
+                speed: 1.4,
+                hunger_hours: 120.0,
+                thirst_hours: 150.0,
+                grazes: true,
+                herd: 3,
+                litter_days: 600.0,
+                ..Nature::PLAIN
+            },
+            // Nothing here dares to touch a grown one.
+            Nature {
+                name: "elephant",
+                hours: Diurnal,
+                mass: 3500.0,
+                speed: 1.4,
+                hunger_hours: 140.0,
+                thirst_hours: 70.0,
+                grazes: true,
+                herd: 4,
+                litter_days: 1500.0,
+                ..Nature::PLAIN
+            },
+            // In the water by day, out on the grass by night.
+            Nature {
+                name: "hippo",
+                hours: Nocturnal,
+                mass: 1400.0,
+                speed: 1.0,
+                hunger_hours: 180.0,
+                thirst_hours: 60.0,
+                grazes: true,
+                herd: 5,
+                litter_days: 700.0,
+                den: PlaceKind::Waterhole,
+                ..Nature::PLAIN
+            },
+            // As the alligator: it waits where the herds come to drink.
+            Nature {
+                name: "crocodile",
+                hours: Nocturnal,
+                mass: 250.0,
+                speed: 0.6,
+                hunger_hours: 1800.0,
+                thirst_hours: 400.0,
+                scavenges: true,
+                forages: 0.1,
+                fishes: 1.5,
+                prey: &[
+                    (Species::Wildebeest, 0.1),
+                    (Species::Zebra, 0.07),
+                    (Species::Gazelle, 0.1),
+                ],
+                litter: 2,
+                den: PlaceKind::Waterhole,
+                ..Nature::PLAIN
+            },
+            // Kills nothing. It finds the dead from the air, before anybody else.
+            Nature {
+                name: "griffon vulture",
+                hours: Diurnal,
+                mass: 6.0,
+                speed: 12.0,
+                hunger_hours: 280.0,
+                thirst_hours: 160.0,
+                scavenges: true,
+                forages: 0.05,
+                herd: 4,
                 ..Nature::PLAIN
             },
         ];

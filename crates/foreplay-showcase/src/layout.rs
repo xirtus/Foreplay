@@ -230,6 +230,10 @@ pub struct Layout {
     pub shelves: Vec<crate::ledge::Shelf>,
     /// The skate park in the meadow (`skatepark.rs`).
     pub skatepark: Option<std::sync::Arc<crate::skatepark::Ground>>,
+    /// The soccer pitch beside it (`grounds.rs`); only Fernbank Island has one.
+    pub pitch: Option<crate::grounds::Field>,
+    /// The ice rink, likewise.
+    pub rink: Option<crate::grounds::Field>,
     /// The line round the coast (`railway.rs`); only Trail Island has one.
     pub railway: Option<std::sync::Arc<crate::railway::Railway>>,
 }
@@ -525,6 +529,8 @@ impl Layout {
     pub fn new() -> Self {
         let mut lay = Self::bare();
         lay.build_skatepark();
+        lay.build_pitch();
+        lay.build_rink();
         lay
     }
 
@@ -595,6 +601,8 @@ impl Layout {
             trails: Vec::new(),
             shelves: Vec::new(),
             skatepark: None,
+            pitch: None,
+            rink: None,
             railway: None,
         };
         lay.carve_lake_falls_river();
@@ -1509,7 +1517,6 @@ impl Layout {
 
     /// Claim the Greek village plot on the plateau (`greek.rs`): no forest
     /// on the built-up plateau, paved masks under the lanes and the square.
-    /// Terrain heights are left alone (the lanes step with the ground).
     fn paint_greek_village(&mut self) {
         let plan = crate::greek::plan();
         let (lo, hi) = (crate::greek::AREA_LO, crate::greek::AREA_HI);
@@ -1523,6 +1530,20 @@ impl Layout {
             let k = 1.0 - smoothstep(-0.3, 0.4, d);
             m[1] = m[1].max(k);
         });
+    }
+
+    /// Level the village square, all but a little fall for the rain; elsewhere the lanes step with
+    /// the ground.
+    pub(crate) fn level_greek_square(&mut self) {
+        let plan = crate::greek::plan();
+        let (mid, wide) = (plan.square.0, plan.square.1 + 1.0);
+        let ring: Vec<Vec2> = (0..48).map(|k| Vec2::from_angle(k as f32 * 0.55) * wide * (k as f32 / 48.0).sqrt()).collect();
+        let at = |d: &Vec2| self.h(mid.x + d.x, mid.y + d.y);
+        let high = ring.iter().map(at).sum::<f32>() / 48.0;
+        let fall = ring.iter().map(|d| *d * (at(d) - high)).sum::<Vec2>() / ring.iter().map(|d| d.length_squared() * 0.5).sum::<f32>();
+        let fall = fall.clamp_length_max(0.025);
+        let far = Vec2::splat(wide + 6.0);
+        self.edit(mid - far, mid + far, |old, p| lerp(high + fall.dot(p - mid), old, smoothstep(wide, wide + 5.5, p.distance(mid))));
     }
 
     /// Where a lane opens into the road `into` it takes its height; no land may stand above it there.

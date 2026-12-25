@@ -138,7 +138,7 @@ impl Raiders {
                     let Some(body) = stranger(seed.wrapping_mul(1_000_003).wrapping_add(i as u64), wears) else { continue };
                     let of = body.fitting();
                     if let Some(h) = Hero::of_person(body, moves.clone()) {
-                        undressed.push((i, wears, of));
+                        undressed.push((i, wears, format!("fighter{i}"), of));
                         if tx.send((i, Comes::Body(Box::new(h)))).is_err() {
                             return;
                         }
@@ -148,13 +148,7 @@ impl Raiders {
                 if cfg!(test) {
                     return;
                 }
-                for (i, wears, of) in undressed {
-                    if let Some(c) = wardrobe::clothes(wears, &format!("fighter{i}"), &of, &|| wanted.strong_count() > 0)
-                        && tx.send((i, Comes::Clothes(Box::new(c)))).is_err()
-                    {
-                        return;
-                    }
-                }
+                wardrobe::keep_dressed(&undressed, &|| wanted.strong_count() > 0, |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok());
             })
             .ok();
         Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), waits, frame: 0 }

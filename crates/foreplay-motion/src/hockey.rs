@@ -834,13 +834,68 @@ pub struct Shinny {
     seed: u32,
     n: u32,
     plan: Want,
+    /// Which of them does as they are told, and what: somebody with keys. The
+    /// last strides to a puck beside them are done for them.
+    pub led: Option<(usize, Want)>,
 }
 
 impl Shinny {
     #[must_use]
     pub fn new(players: Vec<Skater>, puck: Ball, goals: Vec<Goal>, rink: Rink, seed: u32) -> Self {
         let now = vec![Icing::default(); players.len()];
-        Self { players, now, puck, goals, rink, turn: 0, scored: 0, held: 0.0, lost: 0.0, long: 2.5, clock: 0.0, seed, n: 0, plan: Want::Watch }
+        Self { players, now, puck, goals, rink, turn: 0, scored: 0, held: 0.0, lost: 0.0, long: 2.5, clock: 0.0, seed, n: 0, plan: Want::Watch, led: None }
+    }
+
+    /// One more plays, from where they stand. Their number.
+    pub fn join(&mut self, who: Skater) -> usize {
+        self.players.push(who);
+        self.now.push(Icing::default());
+        self.players.len() - 1
+    }
+
+    /// Number `i` has had enough; the ones after them move up.
+    pub fn leave(&mut self, i: usize) -> Skater {
+        let who = self.players.remove(i);
+        self.now.remove(i);
+        if self.turn == i {
+            (self.turn, self.held, self.plan) = (self.nearest(self.puck.at, None), 0.0, Want::Watch);
+        } else if self.turn > i {
+            self.turn -= 1;
+        }
+        self.led = match self.led {
+            Some((k, w)) if k != i => Some((k - usize::from(k > i), w)),
+            _ => None,
+        };
+        who
+    }
+
+    /// What somebody does who is told `want`.
+    fn told(&mut self, me: usize, want: Want, dt: f32) -> Want {
+        let p = &self.players[me];
+        let away = (self.puck.at - p.place().0).with_y(0.0);
+        let goes = match want {
+            Want::Skate(v) | Want::Carry(v) => v,
+            _ => Vec3::ZERO,
+        };
+        if self.turn != me {
+            return Want::Skate(goes);
+        }
+        if p.busy() {
+            return self.plan;
+        }
+        if goes == Vec3::ZERO && self.netted().is_some() {
+            return self.active(dt);
+        }
+        self.plan = Want::Watch;
+        match want {
+            Want::Pass(_) | Want::Shoot(_) | Want::Slap(_) if p.has() => {
+                self.plan = want;
+                want
+            }
+            _ if p.has() => Want::Carry(goes),
+            _ if away.length() < 2.5 && goes.dot(away) >= 0.0 => Want::Take,
+            _ => Want::Skate(goes),
+        }
     }
 
     fn dice(&mut self) -> f32 {
@@ -861,7 +916,11 @@ impl Shinny {
         }
         let mut all = Touch::default();
         for i in 0..self.players.len() {
-            let want = if i == t { self.active(dt) } else { Want::Skate(self.open(i)) };
+            let want = match self.led {
+                Some((l, want)) if l == i => self.told(i, want, dt),
+                _ if i == t => self.active(dt),
+                _ => Want::Skate(self.open(i)),
+            };
             let want = if i == t && self.netted().is_some() { want } else { self.clear(i, want) };
             let touch = self.players[i].step(dt, want, &mut self.puck, i == t, &self.goals, &mut self.now[i]);
             if i == t {
@@ -1189,5 +1248,46 @@ mod tests {
         }
         println!("{sent} sent, {turns} turns, {} goals, nearest {near:.2}", game.scored);
         assert!(sent > 12 && turns > 6 && game.scored > 1);
+    }
+
+    /// Somebody with keys joins two friends on the ice: they get the puck,
+    /// skate with it, pass, shoot and score, and the game goes on without them.
+    #[test]
+    fn somebody_joins_the_shinny() {
+        let rink = Rink { middle: Vec3::ZERO, half: Vec2::new(7.0, 12.0), corner: 3.5 };
+        let goals = vec![Goal::hockey(Vec3::Z * 9.4, std::f32::consts::PI), Goal::hockey(Vec3::NEG_Z * 9.4, 0.0)];
+        let players = (0..2).map(|i| Skater::new(Build::plain(1.75), Vec3::new(i as f32 * 3.0 - 1.5, 0.0, 0.0), 0.0, 0.8, i)).collect();
+        let mut game = Shinny::new(players, puck(0.0, 3.0), goals.clone(), rink, 5);
+        let me = game.join(Skater::new(Build::plain(1.8), Vec3::new(4.0, 0.0, -4.0), 0.0, 0.9, 7));
+        let (mut mine, mut passes, mut shots) = (0, 0, 0);
+        let mut w = Watch::default();
+        for i in 0..60 * 150 {
+            let (at, yaw, _) = game.players[me].place();
+            let has = game.turn == me && game.players[me].has();
+            mine += usize::from(has);
+            let ahead = Quat::from_rotation_y(yaw) * Vec3::Z;
+            let goal = goals[usize::from(ahead.z < 0.0)];
+            let away = (game.puck.at - at).with_y(0.0);
+            let want = match i % 420 {
+                _ if !has => Want::Skate(away.clamp_length_max(1.0) * 4.5),
+                k if k < 200 => Want::Carry(Quat::from_rotation_y(i as f32 * 0.004) * Vec3::Z * 3.5),
+                _ if i % 840 < 420 => Want::Pass(game.players[0].place().0),
+                _ if goal.local(at).z > 3.0 => Want::Shoot(goal.mouth(0.3, 0.3)),
+                _ => Want::Carry((rink.middle - at).normalize_or(Vec3::Z) * 3.0),
+            };
+            game.led = Some((me, want));
+            game.step(DT);
+            w.see(&game.players[me], &game.now[me]);
+            assert!(rink.inside(game.players[me].place().0).0 > 0.1, "through the boards at {i}");
+            if game.now[me].sent {
+                if matches!(want, Want::Pass(_)) { passes += 1 } else { shots += 1 }
+            }
+        }
+        println!("{}; had it {:.0} s, {passes} passes, {shots} shots, {} goals", w.say(), mine as f32 * DT, game.scored);
+        assert!(mine > 400 && passes > 1 && shots > 1 && w.slip < 0.1 && w.foot < 0.08);
+        game.leave(me);
+        assert!(game.led.is_none() && game.turn < 2);
+        let sent = (0..60 * 40).filter(|_| { game.step(DT); game.now.iter().any(|n| n.sent) }).count();
+        assert!(sent > 2, "{sent}");
     }
 }
