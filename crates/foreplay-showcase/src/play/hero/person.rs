@@ -231,6 +231,7 @@ impl PersonBody {
                 if let Some(s) = self.body.skin.as_mut() {
                     s.lay(&mut skin, t);
                 }
+                self.body.swing_cheeks(&mut skin, self.pose.pos[self.skull], self.pose.world[self.skull], model, t);
                 self.laid.clone_from(&skin);
                 let mut all: Vec<DynDraw> = self.body.draws(&skin, self.pose.pos[self.skull], self.pose.world[self.skull], model).into();
                 all.extend(self.body.clothes(&skin, dt, model));
