@@ -11,7 +11,7 @@ use bevy_math::{Mat3, Vec2, Vec3};
 use foreplay_people::{LivingSkin, Person, basis::Basis, living::SkinVertex};
 use foreplay_persona::face_detail::{RegionSample, SkinLook, fbm, skin_albedo, worley2};
 use foreplay_persona::face_space::{EyeGlobe, vertex_normals};
-use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, people_face_styled, people_hair_styled, people_scalp_styled, people_params, scalp};
+use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, people_face_styled, people_hair_styled, people_scalp_styled, people_params};
 use foreplay_persona::scalp_hair::{GrownStrand, HairOpacityMap, HairPaint, HAIR_BIAS, brow_colour, shade_hair};
 use foreplay_persona::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, ggx, shade_eye, shade_skin,
