@@ -33,6 +33,8 @@ pub struct Sight {
     pub open: Vec3,
     /// How thick the lids are.
     pub lid: f32,
+    /// How far the corner at the nose stands higher than the other, radians.
+    pub tilt: f32,
 }
 
 impl Sight {
@@ -42,7 +44,9 @@ impl Sight {
         let gaze = self.gaze.normalize();
         let nose = (Vec3::X - gaze * gaze.x).normalize();
         let up = nose.cross(gaze);
-        [nose, if up.y < 0.0 { -up } else { up }, gaze]
+        let up = if up.y < 0.0 { -up } else { up };
+        let (s, c) = self.tilt.sin_cos();
+        [nose * c + up * s, up * c - nose * s, gaze]
     }
 
     /// How far out from the middle of the opening: 1 is its edge.
@@ -101,6 +105,15 @@ pub struct Paddle {
     /// How deep the skin is cut in between them.
     pub web: f32,
     pub claw: f32,
+    /// Where the claws stand along the toes. On a flipper of skin that runs on
+    /// past them only the three in the middle have one.
+    pub nail: f32,
+    /// How much its bones show, 1 in a true seal.
+    pub bony: f32,
+    /// How far it is swept back: metres at one metre out, by the square.
+    pub sweep: f32,
+    /// How far the arm reaches back into the body, and how thick it is there.
+    pub arm: [f32; 2],
 }
 
 /// Where a flipper is: its root, along it, towards its front edge, and up.
@@ -112,6 +125,11 @@ pub struct Oar {
     pub up: Vec3,
     /// How far it droops at the end.
     pub droop: f32,
+    /// How far it is swept back.
+    pub sweep: f32,
+    /// Bent at the wrist towards its up: by how much, how far out, and over
+    /// what length.
+    pub crook: [f32; 3],
 }
 
 impl Oar {
@@ -125,17 +143,64 @@ impl Oar {
             lead,
             up: lead.cross(way),
             droop,
+            sweep: 0.0,
+            crook: [0.0, 0.0, 1.0],
         }
+    }
+    /// The same, bent at the wrist and swept back.
+    #[must_use]
+    pub fn bent(self, crook: [f32; 3], sweep: f32) -> Self {
+        Self {
+            crook,
+            sweep,
+            ..self
+        }
+    }
+    /// Straightens the wrist: along and up.
+    fn unbend(&self, x: f32, z: f32) -> (f32, f32) {
+        let [turn, at, over] = self.crook;
+        if turn == 0.0 || x <= at {
+            return (x, z);
+        }
+        let (angle, side) = (turn.abs(), turn.signum());
+        let r = over / angle;
+        let (dx, dz) = (x - at, r - z * side);
+        let here = dx.atan2(dz);
+        if here <= angle {
+            return (at + here * r, side * (r - dx.hypot(dz)));
+        }
+        let (s, c) = angle.sin_cos();
+        let (ex, ez) = (dx - r * s, z * side - r * (1.0 - c));
+        (at + over + ex * c + ez * s, side * (ez * c - ex * s))
+    }
+    /// How far it has turned at `x`, and the middle of it there.
+    fn bend(&self, x: f32) -> (f32, f32, f32) {
+        let [turn, at, over] = self.crook;
+        if turn == 0.0 || x <= at {
+            return (0.0, x, 0.0);
+        }
+        let r = over / turn;
+        let here = turn * ((x - at) / over).min(1.0);
+        let (s, c) = here.sin_cos();
+        let past = (x - at - over).max(0.0);
+        (here, at + r * s + past * c, r * (1.0 - c) + past * s)
     }
     #[must_use]
     pub fn local(&self, p: Vec3) -> Vec3 {
         let d = p - self.root;
-        let x = d.dot(self.way);
-        vec3(x, d.dot(self.lead), d.dot(self.up) + self.droop * x * x)
+        let (x, z) = self.unbend(d.dot(self.way), d.dot(self.up));
+        let y = d.dot(self.lead);
+        vec3(x, y + self.sweep * x * x, z + self.droop * x * x)
     }
     #[must_use]
     pub fn place(&self, q: Vec3) -> Vec3 {
-        self.root + self.way * q.x + self.lead * q.y + self.up * (q.z - self.droop * q.x * q.x)
+        let (turn, x, z) = self.bend(q.x);
+        let (s, c) = turn.sin_cos();
+        let off = q.z - self.droop * q.x * q.x;
+        self.root
+            + self.way * (x - off * s)
+            + self.lead * (q.y - self.sweep * q.x * q.x)
+            + self.up * (z + off * c)
     }
 }
 
@@ -144,7 +209,9 @@ impl Oar {
     /// world.
     #[must_use]
     pub fn square(&self, q: Vec3, n: Vec3) -> Vec3 {
-        (self.way * (n.x + 2.0 * self.droop * q.x * n.z) + self.lead * n.y + self.up * n.z)
+        let along = n.x + 2.0 * q.x * (self.droop * n.z + self.sweep * n.y);
+        let (s, c) = self.bend(q.x).0.sin_cos();
+        (self.way * (along * c - n.z * s) + self.lead * n.y + self.up * (along * s + n.z * c))
             .normalize_or(self.up)
     }
 }
@@ -155,6 +222,17 @@ impl Paddle {
         let t = smooth(0.0, 1.0, x / self.long);
         let half = self.wide[0] + (self.wide[1] - self.wide[0]) * t;
         (2.0 - 2.0 * y / (half * 0.86), half)
+    }
+    /// The toes that have a claw.
+    #[must_use]
+    pub fn clawed(&self) -> std::ops::Range<usize> {
+        if self.claw <= 0.0 {
+            0..0
+        } else if self.nail < 0.9 {
+            1..4
+        } else {
+            0..5
+        }
     }
     /// The middle of a toe `t` of the way along it.
     #[must_use]
@@ -176,9 +254,9 @@ impl Paddle {
         let t = (q.x / end).clamp(0.0, 1.0);
         let body = self.thick[0] + (self.thick[1] - self.thick[0]) * t.powf(0.7);
         // Each joint of a toe is a little thicker.
-        let knob = 1.0 + 0.05 * (t * 3.0 * 2.0 * PI).cos();
+        let knob = 1.0 + 0.05 * self.bony * (t * 3.0 * 2.0 * PI).cos();
         let bone = smooth(0.05, 0.4, t);
-        let thick = body * (1.0 + 0.18 * bone - (0.26 * bone) * between.powf(0.8)) * knob;
+        let thick = body * (1.0 + self.bony * bone * (0.18 - 0.26 * between.powf(0.8))) * knob;
         let edge = ((q.y.abs() - half * 0.80) / (half * 0.24)).clamp(0.0, 1.0);
         let thick = thick * (1.0 - edge * edge).max(0.0).sqrt().max(0.25);
         let tip = smooth(1.03, 0.90, q.x / end).max(0.45);
@@ -214,6 +292,8 @@ pub struct Kind {
     pub trunk: &'static [[f32; 4]],
     /// The hole of its ear, in millimetres from between the eyes.
     pub ear: Vec3,
+    /// Or an ear that stands out, grown on the skin in millimetres.
+    pub pinna: Option<fn(f32, Vec3) -> f32>,
     /// Distance to its head without the lids, in millimetres.
     pub face: fn(Vec3) -> f32,
     /// Height of the line of the mouth there, in millimetres.
@@ -225,6 +305,8 @@ pub struct Kind {
     pub roots: fn() -> Vec<(Vec3, f32)>,
     /// Where those of the lip begin in front and end behind.
     pub pads: [f32; 2],
+    /// How much they hang and differ, 1 in a true seal.
+    pub droop: f32,
     pub bristle: Vec3,
     /// What its skin does besides, out from it in metres: at how far back,
     /// how far round from the spine, and where on the stretched one.
@@ -235,6 +317,9 @@ pub struct Kind {
     pub reach: [Vec3; 2],
     pub fore: Paddle,
     pub hind: Paddle,
+    /// Where they are on the one that is stretched out, fore and hind, on the
+    /// side that is given; a true seal's lie along its body.
+    pub oars: Option<fn(f32) -> [Oar; 2]>,
     /// Kilograms.
     pub mass: f32,
 }
@@ -318,6 +403,7 @@ fn harbour_face(q: Vec3) -> f32 {
         m,
         vec3(107.0, -27.0, 7.2),
         vec3(98.0, -11.0, 18.0),
+        1.0,
     )
 }
 
@@ -341,14 +427,14 @@ pub(crate) fn mouth(mut d: f32, q: Vec3) -> f32 {
 }
 
 /// Nostrils: two slits in a V, half open.
-pub(crate) fn nostrils(mut d: f32, m: Vec3, low: Vec3, high: Vec3) -> f32 {
+pub(crate) fn nostrils(mut d: f32, m: Vec3, low: Vec3, high: Vec3, open: f32) -> f32 {
     let way = (high - low).normalize();
     let n = m - low;
     let t = (n.dot(way) / (high - low).length()).clamp(0.0, 1.0);
     let off = n - way * (t * (high - low).length());
     let ahead = vec3(0.80, 0.18, 0.30).normalize();
     let across = way.cross(ahead).normalize();
-    let wide = 1.5 + 3.6 * (t * PI).sin().max(0.0).powf(0.8);
+    let wide = open * (1.5 + 3.6 * (t * PI).sin().max(0.0).powf(0.8));
     let far = vec2(off.dot(across), off.dot(way)).length();
     let rim = (vec2(off.dot(across), off.dot(way)).length() - wide - 2.6).abs();
     if off.dot(ahead).abs() < 16.0 {
@@ -455,6 +541,7 @@ pub const HARBOUR: Kind = Kind {
         ball: 19.0,
         open: vec3(14.6, 11.6, 10.6),
         lid: 1.7,
+        tilt: 0.0,
     },
     trunk: &[
         [0.06, 0.070, 0.074, 0.030],
@@ -472,12 +559,14 @@ pub const HARBOUR: Kind = Kind {
         [1.50, 0.022, 0.034, 0.046],
     ],
     ear: vec3(-59.0, 0.0, 74.0),
+    pinna: None,
     face: harbour_face,
     lips: harbour_lips,
     nose: harbour_nose,
     hole: harbour_hole,
     roots: || harbour_roots(harbour_face),
     pads: [100.0, 54.0],
+    droop: 1.0,
     bristle: vec3(0.66, 0.60, 0.50),
     hide: harbour_hide,
     fur: 1.0,
@@ -489,6 +578,10 @@ pub const HARBOUR: Kind = Kind {
         toes: [1.0, 0.98, 0.92, 0.82, 0.68],
         web: 0.10,
         claw: 0.027,
+        nail: 0.955,
+        bony: 1.0,
+        sweep: 0.0,
+        arm: [0.090, 0.056],
     },
     hind: Paddle {
         long: 0.270,
@@ -497,7 +590,12 @@ pub const HARBOUR: Kind = Kind {
         toes: [1.0, 0.88, 0.80, 0.87, 0.98],
         web: 0.12,
         claw: 0.014,
+        nail: 0.955,
+        bony: 1.0,
+        sweep: 0.0,
+        arm: [0.100, 0.036],
     },
+    oars: None,
     mass: 85.0,
 };
 
@@ -597,7 +695,9 @@ impl Posture {
             })
             .collect();
         let oar = |side: f32, hind: bool| {
-            if hind {
+            if let Some(own) = kind.oars {
+                own(side)[usize::from(hind)]
+            } else if hind {
                 let s = last * 0.955;
                 Oar::new(
                     vec3(-s, -kind.at(s)[2], 0.022 * side),
@@ -741,22 +841,23 @@ impl Posture {
             let sleeve = if hind {
                 limb(
                     p,
-                    o.root - o.way * 0.10 * b,
+                    o.root - o.way * paddle.arm[0],
                     o.root + o.way * 0.05 * b,
-                    0.036 * b,
+                    paddle.arm[1],
                     0.018 * b,
                 )
             } else {
                 limb(
                     p,
-                    o.root + (o.lead * 0.008 - o.way * 0.09) * b,
+                    o.root + o.lead * 0.008 * b - o.way * paddle.arm[0],
                     o.root + o.way * 0.03 * b,
-                    0.056 * b,
+                    paddle.arm[1],
                     r * 1.35,
                 )
             };
-            let blade = join(sleeve, paddle.far(e), 0.024 * b);
-            d = join(d, blade, if hind { 0.018 } else { 0.030 } * b);
+            let soft = paddle.arm[1];
+            let blade = join(sleeve, paddle.far(e), (0.43 * soft).max(0.024 * b));
+            d = join(d, blade, 0.52 * soft);
         }
         if let Some(ground) = self.ground {
             let y = ground(vec2(p.x, p.z));
@@ -764,7 +865,10 @@ impl Posture {
         }
         if q.length() < 0.16 * h {
             let m = both(q) / mm;
-            d = ear(m - self.kind.ear, d / mm) * mm;
+            d = match self.kind.pinna {
+                Some(grow) => grow(d / mm, m) * mm,
+                None => ear(m - self.kind.ear, d / mm) * mm,
+            };
             d = self.kind.sight.lids(m, d / mm, self.kind.face) * mm;
         }
         d
@@ -782,7 +886,7 @@ impl Posture {
                 &self.kind.fore
             };
             let e = o.local(p);
-            let on = smooth(0.05, 0.02, paddle.far(e)) * smooth(-0.05, 0.02, e.x);
+            let on = smooth(0.05, 0.02, paddle.far(e)) * smooth(-0.9 * paddle.arm[1], 0.02, e.x);
             way = way.lerp(o.way, on);
         }
         let m = both(q) / self.kind.mm;
@@ -878,14 +982,14 @@ impl Kind {
                     let t = smooth(self.pads[0], self.pads[1], q.x);
                     vec3(0.35 - 0.95 * t, -0.30 - 0.004 * (-31.0 - q.y), 0.55)
                         + n * 0.5
-                        + own * 0.22
+                        + own * 0.22 * self.droop
                 };
                 let way = way.normalize();
                 // Stiff at the root, then it bends down and back.
                 let pull = if brow {
                     vec3(-0.45, -0.10, 0.0)
                 } else {
-                    vec3(-0.16, -0.42, -0.10)
+                    vec3(-0.16, -0.42, -0.10) * self.droop
                 };
                 let at = |t: f32| q + (way * t + pull * t * t * (0.7 + 0.6 * luck_of(q))) * long;
                 let pts = [q - n, at(0.34), at(0.67), at(1.0)];

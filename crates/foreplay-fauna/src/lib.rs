@@ -82,6 +82,7 @@ mod scales;
 pub mod owl;
 pub mod salmon;
 pub mod sea_lion;
+pub mod sea_lion_life;
 pub mod sea_otter;
 pub mod seabird;
 pub mod seabird_life;

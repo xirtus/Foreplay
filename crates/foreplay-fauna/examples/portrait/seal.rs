@@ -2,11 +2,12 @@
 
 use crate::eye;
 use crate::otter::WHISKER;
-use crate::sealion::{SEA, sea};
+use crate::sealion::{self, SEA, SHELL, sea};
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{corner, save, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::elephant_seal::{BULL, COW, FAWN, PUP, SCARRED, SLEEK};
+use foreplay_fauna::sea_lion::{LION, TAWNY};
 use foreplay_fauna::seal::{Coat, HARBOUR, Kind, Oar, Posture, SILVER, dots};
 use foreplay_fauna::shape::{Skin, flow, nets, noise};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -16,10 +17,13 @@ const HIDE: u16 = 2;
 const ROCK: u16 = 3;
 const WEED: u16 = 5;
 const CLAW: u16 = 7;
-const SAND: u16 = 8;
+const SAND: u16 = 9;
 
 pub fn called(what: &str) -> bool {
-    what == "seal" || what.starts_with("seal-") || what.starts_with("elephant-")
+    what == "seal"
+        || what.starts_with("seal-")
+        || what.starts_with("elephant-")
+        || what.starts_with("sealion")
 }
 
 /// The rock without its grain.
@@ -184,6 +188,48 @@ fn lounging(kind: Kind) -> Posture {
         &way,
         [fore(-1.0), fore(1.0), hind(-1.0), hind(1.0)],
         Some(sand),
+    )
+}
+
+/// A sea lion sits up on its fore flippers, the hind ones turned forward.
+fn sitting(kind: Kind) -> Posture {
+    let head = vec3(0.430, 0.760, 0.030);
+    let turn = Quat::from_rotation_y(-0.38) * Quat::from_rotation_z(0.06);
+    let back = turn * vec3(-1.0, -0.55, 0.0);
+    let way = [
+        head,
+        head + back * 0.10,
+        vec3(0.265, 0.560, 0.0),
+        vec3(0.170, 0.425, 0.0),
+        vec3(0.030, 0.345, 0.0),
+        vec3(-0.180, 0.285, 0.0),
+        vec3(-0.410, 0.230, 0.0),
+        vec3(-0.620, 0.170, 0.0),
+        vec3(-0.760, 0.125, 0.0),
+    ];
+    let fore = |s: f32| {
+        Oar::new(
+            vec3(0.150, 0.265, 0.112 * s),
+            vec3(0.02, -1.0, 0.16 * s),
+            vec3(0.88, 0.0, 0.48 * s),
+            0.0,
+        )
+        .bent([-1.52 * s, 0.185, 0.10], kind.fore.sweep)
+    };
+    let hind = |s: f32| {
+        Oar::new(
+            vec3(-0.600, 0.120, 0.085 * s),
+            vec3(0.62, -0.12, 0.76 * s),
+            vec3(0.76, 0.0, -0.62 * s),
+            0.0,
+        )
+    };
+    Posture::new(
+        kind,
+        (turn, head),
+        &way,
+        [fore(-1.0), fore(1.0), hind(-1.0), hind(1.0)],
+        Some(sealion::bed),
     )
 }
 
@@ -378,9 +424,9 @@ impl Seal {
         );
         for (i, o) in pose.oars.iter().enumerate() {
             let paddle = if i > 1 { &kind.hind } else { &kind.fore };
-            for toe in 0..5 {
-                let tip = paddle.along(toe, 0.955);
-                let base = paddle.along(toe, 0.90);
+            for toe in paddle.clawed() {
+                let tip = paddle.along(toe, paddle.nail);
+                let base = paddle.along(toe, paddle.nail - 0.055);
                 let way = (tip - base).normalize();
                 claw(&mut tris, |x, y, z| {
                     let q = tip
@@ -427,9 +473,9 @@ impl Seal {
                     let way = self.pose.lie(c.p);
                     let way = (way - c.n * way.dot(c.n)).normalize_or(Vec3::X);
                     let across = c.n.cross(way);
-                    let (a, b) = (c.p.dot(way), c.p.dot(across) + 0.006 * noise(c.p * 30.0));
-                    let streak = noise(vec3(a * 120.0, b * 1100.0, 0.0))
-                        + 0.7 * noise(vec3(a * 60.0, b * 420.0, 5.0));
+                    let r = self.pose.rest(c.p) + 0.006 * flow(c.p * 30.0);
+                    let streak = noise(r * vec3(120.0, 1100.0, 1100.0))
+                        + 0.7 * noise(r * vec3(60.0, 420.0, 420.0));
                     n += across * streak * 0.22 * near;
                     colour *= 1.0 + 0.22 * streak * near;
                     // Between hairs it lies in their shade.
@@ -442,6 +488,7 @@ impl Seal {
                 let rough = 0.55 - 0.27 * smooth(0.6, 0.1, hair) + 0.5 * hole;
                 plain(colour, rough, 0.040 - 0.036 * hole, n.normalize())
             }
+            SHELL => plain(c.colour, 0.55, 0.040, c.n),
             ROCK => {
                 let near = smooth(0.006, 0.001, fine);
                 let speck = 1.0 + near * 0.35 * noise(c.p * 700.0) + 0.25 * noise(c.p * 90.0);
@@ -727,7 +774,9 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let part = part.split_once('-').map_or("", |p| p.1);
     let bull = view.contains("bull");
+    let lion = view.starts_with("sealion");
     let pose = match (rock, bull) {
+        _ if lion => sitting(kind),
         (true, _) => resting(),
         (_, true) => lounging(kind),
         _ => alert(kind),
@@ -757,6 +806,10 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "face" => (head(vec3(0.15, 0.05, 2.4)) * g, mid, wide, 0.010 * g),
         "top" => (head(vec3(1.4, 1.9, 0.0)) * g, mid, wide, 0.010 * g),
         "head" => (head(vec3(1.70, 0.16, 1.55)) * g, mid, wide, 0.012 * g),
+        "side" if lion => (vec3(0.0, 0.25, 4.2), vec3(-0.08, 0.40, 0.0), 0.47, 0.012),
+        "" if lion => (vec3(1.1, 0.45, 3.9), vec3(-0.04, 0.42, 0.0), 0.385, 0.020),
+        "hind" if lion => (vec3(-0.6, 0.7, 2.2), vec3(-0.50, 0.08, 0.10), 0.22, 0.010),
+        "fore" if lion => (vec3(1.0, 0.7, 2.2), vec3(0.22, 0.08, 0.2), 0.22, 0.010),
         "hind" => (
             vec3(-0.6, 0.5, 2.2) * k,
             vec3(-0.95, 0.17, 0.03) * k,
@@ -787,7 +840,9 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         ),
     };
     if !bare {
-        if rock {
+        if lion {
+            sealion::coast(&mut one.tris, to + from, &mut rng);
+        } else if rock {
             let weed = if near { 5000 } else { 16000 };
             shore(&mut one.tris, to + from, weed, &mut rng);
         } else {
@@ -828,6 +883,7 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 /// (`game-seal-land`), or of the way through the water (`game-seal`), from the
 /// side, or with `-top` from above; `-near` one of them close by.
 pub fn game(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::sea_lion_life::{Glider, Walker};
     use foreplay_fauna::seal_life::{Diver, Frame, Hauler};
     let (kind, coat) = breed(what.trim_start_matches("game-"));
     let frame = Frame::new(kind);
@@ -843,7 +899,28 @@ pub fn game(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let mut tris = Vec::new();
     for i in 0..if near { 1 } else { 8 } {
         let at = vec2((i % 2) as f32 * 1.25, (i / 2) as f32 * -0.75) * long;
-        let pose = if land {
+        let start = vec3(at.x, 0.0, at.y);
+        let lion = what.contains("sealion");
+        let fast = what.contains("fast");
+        let pose = if land && lion {
+            let mut one = Walker::new(&frame, at, FRAC_PI_2, 0.0);
+            for _ in 0..200 + if fast { 4 } else { 7 } * i {
+                one.step(1.0 / 60.0, at + Vec2::X * 90.0, fast);
+            }
+            let gone = one.at;
+            let mut pose = one.pose(|p| floor(p - gone + at));
+            for j in &mut pose.joints {
+                j.1 += vec3(at.x - gone.x, 0.0, at.y - gone.y);
+            }
+            pose
+        } else if lion {
+            let mut one = Glider::new(&frame, start, FRAC_PI_2, 0.0);
+            for _ in 0..200 + 11 * i {
+                one.step(1.0 / 60.0, start + vec3(90.0, 0.0, 0.0), i > 3);
+            }
+            one.way.at = start;
+            one.pose()
+        } else if land {
             let mut one = Hauler::new(&frame, at, FRAC_PI_2, 0.0);
             for _ in 0..200 + 7 * i {
                 one.step(1.0 / 60.0, at + Vec2::X * 90.0, false);
@@ -851,7 +928,6 @@ pub fn game(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             one.at = at;
             one.pose(floor)
         } else {
-            let start = vec3(at.x, 0.0, at.y);
             let mut one = Diver::new(&frame, start, FRAC_PI_2, 0.0);
             for _ in 0..200 + 8 * i {
                 one.step(1.0 / 60.0, start + vec3(90.0, 0.0, 0.0), i > 3);
@@ -925,7 +1001,9 @@ pub fn game(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 
 /// Which seal a view shows.
 pub fn breed(what: &str) -> (Kind, Coat) {
-    if what.contains("bull") {
+    if what.contains("sealion") {
+        (LION, TAWNY)
+    } else if what.contains("bull") {
         (BULL, SCARRED)
     } else if what.contains("cow") {
         (COW, FAWN)

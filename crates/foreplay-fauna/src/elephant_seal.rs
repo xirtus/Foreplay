@@ -240,6 +240,7 @@ pub const BULL: Kind = Kind {
         ball: 27.0,
         open: vec3(20.5, 12.0, 11.5),
         lid: 3.0,
+        tilt: 0.0,
     },
     trunk: &[
         [0.16, 0.215, 0.232, 0.062],
@@ -256,12 +257,14 @@ pub const BULL: Kind = Kind {
         [3.95, 0.055, 0.080, 0.136],
     ],
     ear: vec3(-126.0, 2.0, 150.0),
+    pinna: None,
     face: bull_face,
     lips: bull_lips,
     nose: bull_nose,
     hole: bull_hole,
     roots: bull_roots,
     pads: [156.0, 72.0],
+    droop: 1.0,
     bristle: vec3(0.36, 0.30, 0.21),
     hide: bull_hide,
     fur: 0.55,
@@ -273,6 +276,10 @@ pub const BULL: Kind = Kind {
         toes: [1.0, 0.95, 0.86, 0.75, 0.62],
         web: 0.06,
         claw: 0.034,
+        nail: 0.955,
+        bony: 1.0,
+        sweep: 0.0,
+        arm: [0.234, 0.146],
     },
     hind: Paddle {
         long: 0.620,
@@ -281,7 +288,12 @@ pub const BULL: Kind = Kind {
         toes: [1.0, 0.84, 0.74, 0.83, 0.98],
         web: 0.13,
         claw: 0.010,
+        nail: 0.955,
+        bony: 1.0,
+        sweep: 0.0,
+        arm: [0.260, 0.094],
     },
+    oars: None,
     mass: 1900.0,
 };
 
@@ -419,7 +431,7 @@ fn cow_face(q: Vec3) -> f32 {
     );
     d = join(d, egg(m - vec3(-12.0, 26.0, 26.0), Vec3::splat(9.0)), 14.0);
     d = mouth(d, q);
-    nostrils(d, m, vec3(119.0, -31.0, 6.4), vec3(113.0, -13.0, 12.5))
+    nostrils(d, m, vec3(119.0, -31.0, 6.4), vec3(113.0, -13.0, 12.5), 1.0)
 }
 
 fn cow_nose(m: Vec3) -> f32 {
@@ -462,6 +474,7 @@ pub const COW: Kind = Kind {
         ball: 18.0,
         open: vec3(14.2, 11.2, 10.0),
         lid: 1.6,
+        tilt: 0.0,
     },
     trunk: &[
         [0.09, 0.112, 0.118, 0.046],
@@ -479,12 +492,14 @@ pub const COW: Kind = Kind {
         [2.60, 0.036, 0.056, 0.080],
     ],
     ear: vec3(-60.0, 0.0, 77.0),
+    pinna: None,
     face: cow_face,
     lips: HARBOUR.lips,
     nose: cow_nose,
     hole: cow_hole,
     roots: || harbour_roots(cow_face),
     pads: [100.0, 54.0],
+    droop: 1.0,
     bristle: vec3(0.030, 0.022, 0.018),
     hide: cow_hide,
     fur: 0.8,
@@ -496,6 +511,10 @@ pub const COW: Kind = Kind {
         toes: [1.0, 0.96, 0.88, 0.77, 0.64],
         web: 0.07,
         claw: 0.026,
+        nail: 0.955,
+        bony: 1.0,
+        sweep: 0.0,
+        arm: [0.155, 0.096],
     },
     hind: Paddle {
         long: 0.430,
@@ -504,7 +523,12 @@ pub const COW: Kind = Kind {
         toes: [1.0, 0.86, 0.77, 0.85, 0.98],
         web: 0.13,
         claw: 0.008,
+        nail: 0.955,
+        bony: 1.0,
+        sweep: 0.0,
+        arm: [0.172, 0.062],
     },
+    oars: None,
     mass: 550.0,
 };
 

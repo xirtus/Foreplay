@@ -21,18 +21,18 @@ use std::f32::consts::{PI, TAU};
 const SPINE: [f32; 5] = [0.36, 0.53, 0.68, 0.81, 0.91];
 const NECK: [f32; 3] = [0.27, 0.17, 0.075];
 /// Its bones: the spine, the neck, then two in each flipper.
-const FORE: usize = 8;
+pub(crate) const FORE: usize = 8;
 /// Where the second bone of a flipper begins, in shares of its length.
-const BLADE: f32 = 0.42;
+pub(crate) const BLADE: f32 = 0.42;
 
 /// The body of one kind and how it is built, which everything here goes by.
 #[derive(Clone, Debug)]
 pub struct Frame {
     pub kind: Kind,
-    plan: Posture,
-    rest: Vec<Vec3>,
+    pub(crate) plan: Posture,
+    pub(crate) rest: Vec<Vec3>,
     /// Metres from between the eyes to the tail.
-    long: f32,
+    pub(crate) long: f32,
 }
 
 impl Frame {
@@ -131,13 +131,14 @@ impl Frame {
             |p: Vec3, less: f32| (p - low - less).min(high - less - p).min_element() > 0.0;
         let oars = &plan.oars;
         let blades = Self::blades(kind);
+        let thick = |b: &Paddle| (b.thick[0] * 1.8).max(0.55 * b.arm[1]);
         let in_oar = |p: Vec3, less: f32| {
             oars.iter().zip(&blades).any(|(o, b)| {
                 let q = o.local(p);
                 q.x > 0.30 * b.long + less
                     && q.x < 1.08 * b.long - less
                     && q.y.abs() < b.wide[1] * 1.3 - less
-                    && q.z.abs() < b.thick[0] * 1.8 - less
+                    && q.z.abs() < thick(b) - less
             })
         };
         let far = |p: Vec3| plan.far(p);
@@ -150,6 +151,12 @@ impl Frame {
             .map(|r| r[1].max(r[2]))
             .fold(0.0, f32::max)
             * 1.25;
+        // Flippers that stand out reach past the body.
+        let wide = oars
+            .iter()
+            .zip(&blades)
+            .map(|(o, b)| o.place(Vec3::X * 0.45 * b.long).z.abs() + b.wide[1])
+            .fold(wide, f32::max);
         let deep =
             kind.trunk.iter().map(|r| r[3] + r[1]).fold(0.0, f32::max) + 0.35 * kind.fore.long;
         skins.push((
@@ -162,7 +169,7 @@ impl Frame {
             1,
         ));
         for (o, b) in oars.iter().zip(&blades) {
-            let half = vec3(0.40 * b.long, b.wide[1] * 1.3, b.thick[0] * 1.8);
+            let half = vec3(0.40 * b.long, b.wide[1] * 1.3, thick(b));
             let mid = Vec3::X * 0.69 * b.long;
             let mut skin = nets(mid - half, mid + half, 0.0052 * size, &|q| {
                 plan.far(o.place(q))
@@ -247,9 +254,9 @@ impl Frame {
             .zip(Self::blades(&self.kind))
             .enumerate()
         {
-            for toe in 0..5 {
-                let tip = b.along(toe, 0.955);
-                let way = (tip - b.along(toe, 0.90)).normalize();
+            for toe in b.clawed() {
+                let tip = b.along(toe, b.nail);
+                let way = (tip - b.along(toe, b.nail - 0.055)).normalize();
                 let grid: Vec<(Vec3, Vec3)> = (0..7 * 6)
                     .map(|k| {
                         let (a, v) = ((k % 7) as f32 / 6.0 * TAU, (k / 7) as f32 / 5.0);
@@ -306,29 +313,29 @@ impl Frame {
 const HEAD: Held = ([7, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
 
 /// Ahead is +z in a game and left +x; in the plan they are +x and -z.
-fn turned(v: Vec3) -> Vec3 {
+pub(crate) fn turned(v: Vec3) -> Vec3 {
     vec3(-v.z, v.y, v.x)
 }
 
 /// Pitch up, then to its left.
-fn turn(up: f32, side: f32) -> Quat {
+pub(crate) fn turn(up: f32, side: f32) -> Quat {
     Quat::from_rotation_y(side) * Quat::from_rotation_x(-up)
 }
 
 /// The bones, hung one from another.
-struct Chain<'a> {
-    rest: &'a [Vec3],
-    joints: Vec<(Quat, Vec3)>,
+pub(crate) struct Chain<'a> {
+    pub rest: &'a [Vec3],
+    pub joints: Vec<(Quat, Vec3)>,
 }
 
 impl Chain<'_> {
-    fn hang(&mut self, from: usize, turn: Quat) {
+    pub fn hang(&mut self, from: usize, turn: Quat) {
         let (up, start) = self.joints[from];
         let at = start + up * (self.rest[self.joints.len()] - self.rest[from]);
         self.joints.push(((up * turn).normalize(), at));
     }
 
-    fn done(self) -> Pose {
+    pub fn done(self) -> Pose {
         Pose {
             joints: self.joints,
             stream: Vec3::ZERO,
