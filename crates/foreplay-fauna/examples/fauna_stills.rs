@@ -888,6 +888,9 @@ fn main() {
         let k = (plan.hip / 0.85).max(long / if tailed { 2.35 } else { 1.75 });
         let mid = if tailed { 0.5 * (nose + end) } else { 0.05 * k };
         let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, mid);
+        // It looks up after one that leaps, but keeps the ground in sight.
+        let up = walker.pose().joints[0].1.y - walker.at.y - plan.hip;
+        let c = if leaps { c + Vec3::Y * 0.6 * up.max(0.0) } else { c };
         // The camera goes round with an animal that turns.
         let turned = Quat::from_rotation_y(walker.yaw);
         let mut camera = match view.as_str() {
