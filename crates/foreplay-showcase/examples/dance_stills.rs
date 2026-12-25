@@ -8,7 +8,7 @@
 //! after them; `OUT` gets the number and `.ppm`. The empty room is then
 //! photographed once, very wide, as `OUTroom.ppm`, and used again when it is
 //! there already, so that its grain can be cleaned in between; each frame only
-//! takes the couple and the floor around them.
+//! takes the couple, and what they change on the floor around them.
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::dance::{Dance, Floor, Style};
 use foreplay_motion::duo::Together;
@@ -344,10 +344,11 @@ fn main() {
             ahead.at((times[0] - 1.0 + i as f32 * (times[1] - times[0])).max(0.0), &mut then);
             paths.push(then.bodies[0].pos[0].midpoint(then.bodies[1].pos[0]).with_y(high));
         }
-        let middle = paths.iter().sum::<Vec3>() / paths.len() as f32;
         let mut empty = empty.clone();
         empty.ready();
-        backdrop = Some(Backdrop::new(&empty, Camera { eye: spot, target: middle, fov: 1.25, lens: 0.0 }, &format!("{}room.ppm", arg(1, "/tmp/dance"))));
+        let file = format!("{}room.ppm", arg(1, "/tmp/dance"));
+        let wide = Camera { eye: spot, target: v(0.0, high, 0.0), fov: 1.25, lens: 0.0 };
+        backdrop = Some((Backdrop::new(&empty, wide, &file), empty));
         println!("room after {:.0} s", clock.elapsed().as_secs_f32());
     }
     for (i, &until) in times.iter().enumerate() {
@@ -392,7 +393,7 @@ fn main() {
         let couple = heads[0].midpoint(heads[1]).with_y(high);
         for (n, way) in ways.iter().enumerate() {
             let name = if times.len() * ways.len() == 1 { arg(1, "/tmp/dance.ppm") } else { format!("{}{:04}.ppm", arg(1, "/tmp/dance"), i * ways.len() + n) };
-            if let Some(b) = &backdrop {
+            if let Some((b, bare)) = &backdrop {
                 let near = &paths[i..i + 60];
                 let target = near.iter().sum::<Vec3>() / near.len() as f32;
                 let cam = Camera { eye: spot, target, fov, lens: 0.0 };
@@ -404,16 +405,45 @@ fn main() {
                 // Room for hair, hands and hems, and for shadows on the floor.
                 let dots = |x: f32, n: usize| (x * n as f32).clamp(0.0, n as f32) as usize;
                 let part = [dots(part[0] - 0.13, w), dots(part[1] + 0.13, w), dots(part[2] - 0.08, h), dots(part[3] + 0.09, h)];
+                let inside = |x: usize, y: usize| (part[0]..part[1]).contains(&x) && (part[2]..part[3]).contains(&y);
+                // How much of each dot is somebody, and whether floor is behind it.
+                let (right, up, ahead, k) = sight(&cam);
+                let mut whose = vec![(0u8, false); w * h];
+                std::thread::scope(|s| {
+                    let rows = h.div_ceil(4);
+                    for (n, some) in whose.chunks_mut(w * rows).enumerate() {
+                        let (scene, cam) = (&room.scene, &cam);
+                        s.spawn(move || {
+                            for (i, dot) in some.iter_mut().enumerate() {
+                                let (x, y) = (i % w, n * rows + i / w);
+                                if !inside(x, y) {
+                                    continue;
+                                }
+                                for (dx, dy) in [(0.125, 0.375), (0.375, 0.875), (0.625, 0.125), (0.875, 0.625)] {
+                                    let q = [(x as f32 + dx) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + dy) / h as f32 * 2.0];
+                                    let to = (ahead + right * (q[0] * k * w as f32 / h as f32) + up * (q[1] * k)).normalize();
+                                    let behind = bare.far(cam.eye, to);
+                                    dot.0 += u8::from(scene.far(cam.eye, to) < behind - 1e-3);
+                                    dot.1 |= (cam.eye + to * behind).y < 0.01;
+                                }
+                            }
+                        });
+                    }
+                });
+                let fresh = room.scene.photograph_where(&cam, w, h, rays, EXPOSURE, |x, y| whose[y * w + x].0 > 0 || inside(x, y) && whose[y * w + x].1);
+                let floor = bare.photograph_where(&cam, w, h, rays, EXPOSURE, |x, y| inside(x, y) && whose[y * w + x].1 && whose[y * w + x].0 < 4);
                 let mut all = b.through(&cam, w, h);
-                let fresh = room.scene.photograph_part(&cam, w, h, rays, EXPOSURE, part);
-                for y in part[2]..part[3] {
-                    for x in part[0]..part[1] {
-                        // Its edge fades into the room, except at the picture's own.
-                        let edge = |i: usize, lo: usize, hi: usize, n: usize| (if lo == 0 { n } else { i - lo }).min(if hi == n { n } else { hi - 1 - i });
-                        let share = (edge(x, part[0], part[1], w).min(edge(y, part[2], part[3], h)) as f32 / (0.05 * h as f32)).min(1.0);
-                        for c in (y * w + x) * 3..(y * w + x) * 3 + 3 {
-                            all[c] = (f32::from(all[c]) + (f32::from(fresh[c]) - f32::from(all[c])) * share + 0.5) as u8;
-                        }
+                for (i, dot) in all.chunks_exact_mut(3).enumerate() {
+                    let (x, y, (share, on_floor)) = (i % w, i / w, whose[i]);
+                    let share = f32::from(share) / 4.0;
+                    // Shadows fade out before the edge of what was looked at.
+                    let edge = if inside(x, y) { (x - part[0]).min(part[1] - 1 - x).min(part[3] - 1 - y) as f32 / (0.05 * w as f32) } else { 0.0 };
+                    for (c, d) in dot.iter_mut().enumerate() {
+                        let at = |p: &[u8]| f32::from(p[i * 3 + c]);
+                        let shade = if on_floor && share < 1.0 { (at(&fresh) - at(&floor)) * edge.min(1.0) } else { 0.0 };
+                        // On an outline the fresh dot already is part room.
+                        let mixed = if share > 0.0 { at(&fresh) } else { f32::from(*d) + shade };
+                        *d = (mixed + 0.5).clamp(0.0, 255.0) as u8;
                     }
                 }
                 save(&name, [w, h], &all);
