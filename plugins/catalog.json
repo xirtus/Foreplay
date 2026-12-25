@@ -2920,6 +2920,43 @@
     "notes": "CLI: cargo run --release -p foreplay-rehearsal -- pack [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV]|inspect|FOLDER. GUI: cargo run --release -p foreplay-rehearsal --features app --bin instinct-studio. OUT must be outside any git repository."
   },
   {
+    "id": "riviera",
+    "name": "Riviera harbour set",
+    "category": "world",
+    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
+    "status": "shipping",
+    "crate": "foreplay-riviera",
+    "paths": [
+      "crates/foreplay-riviera",
+      "crates/foreplay-showcase/src/riviera.rs",
+      "crates/foreplay-showcase/data/riviera.json"
+    ],
+    "entry": [
+      "fountain",
+      "FountainSpec",
+      "bake",
+      "stock"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase"
+    ],
+    "controls": {},
+    "depends": [
+      "polyamour"
+    ],
+    "tags": [
+      "sandbox",
+      "buildings",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-riviera/README.md"
+    ],
+    "repo": "",
+    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what harbour."
+  },
+  {
     "id": "robe",
     "name": "Cloak and head cloth",
     "category": "physics",
