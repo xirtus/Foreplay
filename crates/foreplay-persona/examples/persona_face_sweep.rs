@@ -24,8 +24,8 @@
 //! and `--hear voice.wav` (16 bit) moves their face to a recorded voice; add
 //! `--idle 0.041667` to keep the rest of the face alive. `--feel happy` (calm,
 //! happy, sad, angry, afraid, disgusted, surprised) says it with that feeling,
-//! `--strength 0..1` how much (0.5). `--feels FILE` has six numbers a line, one line
-//! a frame (happy sad angry afraid disgusted surprised), and the face follows them.
+//! `--strength 0..1` how much (0.5). `--feels FILE` has seven numbers a line, one
+//! line a frame (happy sad angry afraid disgusted surprised pain), and the face follows them.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -239,7 +239,7 @@ fn main() {
         talk = felt.iter().map(|f| f.face).collect();
     }
     if let Some(path) = value("--feels") {
-        // A line a frame: happy sad angry afraid disgusted surprised, 0 to 1.
+        // A line a frame: happy sad angry afraid disgusted surprised pain, 0 to 1.
         let person = value("--cast").and_then(|n| cast_member(n)).unwrap_or_else(default_cast_member).params().seed;
         let mut heart = Heart::new(u64::from(person));
         let silent = FaceMuscleState::neutral();
@@ -248,8 +248,9 @@ fn main() {
             .lines()
             .enumerate()
             .map(|(i, line)| {
-                let n: Vec<f32> = line.split_whitespace().map(|x| x.parse().expect("a number")).collect();
-                heart.step(&n.try_into().expect("six numbers"), talk.get(i).unwrap_or(&silent), 1.0 / 24.0)
+                let mut n: Vec<f32> = line.split_whitespace().map(|x| x.parse().expect("a number")).collect();
+                n.resize(7, 0.0);
+                heart.step(&n.try_into().expect("seven numbers"), talk.get(i).unwrap_or(&silent), 1.0 / 24.0)
             })
             .collect();
         turns = felt.iter().map(|f| [f.head[1], f.head[0]]).collect();

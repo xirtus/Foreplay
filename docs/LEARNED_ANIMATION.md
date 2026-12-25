@@ -401,8 +401,8 @@ everyday strength. Try it: add `--feel happy --strength 0.5`.
 ### Faces that follow what is felt (`feeling::Heart`)
 
 `Heart::step(&feels, &talk, dt)` gives the face and the head's turn for this
-moment, silent or talking. `feels` is six numbers from 0 to 1: happy, sad, angry,
-afraid, disgusted, surprised. A face takes a feeling on in under half a second and
+moment, silent or talking. `feels` is seven numbers from 0 to 1: happy, sad, angry,
+afraid, disgusted, surprised, pain. A face takes a feeling on in under half a second and
 lets go of it over one or two; with several at once the strongest has most of the
 face. The muscles are the ones of `Mood`; what a silent face adds (pressed lips in
 anger, a dropped jaw at a start) and the timing are guesses, marked in the code.

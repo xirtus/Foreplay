@@ -463,7 +463,9 @@ impl Cast {
             angry: threat * (1.0 - dread) * (0.85 + 0.15 * pain),
             afraid: threat * dread,
             disgusted: 0.0,
-            surprised: (0.9 * fades(c.met_at, 0.25, 0.4)).max(0.6 * fades(c.hurt_at, 0.1, 0.25)),
+            surprised: (0.9 * fades(c.met_at, 0.25, 0.4)).max(0.4 * fades(c.hurt_at, 0.05, 0.15)),
+            // The blow first, and only then what comes of it.
+            pain: fades(c.hurt_at, 0.35, 0.7) * (0.7 + 0.3 * weak),
         }
         .and(
             Feels {

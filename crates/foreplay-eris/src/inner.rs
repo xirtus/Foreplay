@@ -360,6 +360,8 @@ pub struct Feels {
     pub afraid: f32,
     pub disgusted: f32,
     pub surprised: f32,
+    /// It hurts, now.
+    pub pain: f32,
 }
 
 impl Feels {
@@ -370,10 +372,11 @@ impl Feels {
         afraid: 0.0,
         disgusted: 0.0,
         surprised: 0.0,
+        pain: 0.0,
     };
 
     /// In the order of the fields.
-    pub fn all(self) -> [f32; 6] {
+    pub fn all(self) -> [f32; 7] {
         [
             self.happy,
             self.sad,
@@ -381,10 +384,11 @@ impl Feels {
             self.afraid,
             self.disgusted,
             self.surprised,
+            self.pain,
         ]
     }
 
-    pub fn from_all([happy, sad, angry, afraid, disgusted, surprised]: [f32; 6]) -> Self {
+    pub fn from_all([happy, sad, angry, afraid, disgusted, surprised, pain]: [f32; 7]) -> Self {
         Self {
             happy,
             sad,
@@ -392,6 +396,7 @@ impl Feels {
             afraid,
             disgusted,
             surprised,
+            pain,
         }
     }
 
