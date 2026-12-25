@@ -22,6 +22,8 @@ pub(crate) fn of(name: &str) -> Option<Way> {
         "red squirrel" => land::SQUIRREL,
         "dromedary" => land::CAMEL,
         "hippopotamus" => land::HIPPO,
+        "Nile crocodile" => land::CROCODILE,
+        "American alligator" => land::ALLIGATOR,
         "cow" | "calf" | "bull" | "bison" | "buffalo" => land::OX,
         "pig" | "boar" => land::PIG,
         _ => return None,

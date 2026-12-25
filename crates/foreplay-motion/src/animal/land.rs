@@ -131,6 +131,27 @@ pub const HIPPO: Way = Way {
     squats: 0.18,
 };
 
+/// After crocodiles at their fastest strides (Hutchinson and others 2019): at
+/// 1.3 times `sqrt(g * leg)` a foot stands for 0.42 of the stride and they take
+/// 0.45 strides in `sqrt(leg / g)`. That the bent leg holds the hip at 0.7 of
+/// its length, the slow walk and the back are guesses. Its fast strides are
+/// a third shorter than theirs, for ours has no longer reach.
+pub const CROCODILE: Way = Way {
+    stride: [[0.90, 2.05], [1.95, 0.46]],
+    stands: [[0.474, 0.119], [0.398, 0.100]],
+    bends: 0.45,
+    squats: 0.18,
+};
+
+/// The same study's alligators and caimans trot and never gallop: at 1.8 times
+/// `sqrt(g * leg)` a foot still stands for 0.49 of the stride. Its strides too are cut to its reach.
+pub const ALLIGATOR: Way = Way {
+    stride: [[0.90, 2.05], [1.50, 0.42]],
+    stands: [[0.557, 0.086], [0.440, 0.080]],
+    bends: 0.40,
+    squats: 0.18,
+};
+
 /// African elephants from a walk to their fastest (Hutchinson and others 2006). A
 /// foot stands long, and they never leave the ground.
 pub const ELEPHANT: Way = Way {
