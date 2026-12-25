@@ -1662,6 +1662,7 @@ impl Renderer {
     /// which takes a moment; if it can't be made, the picture stays with the part it has.
     pub fn set_graphics(&mut self, want: crate::settings::GraphicsSettings) {
         use crate::settings::{Falls, Floor};
+        crate::play::wardrobe::choose(want.clothes);
         if want == self.graphics {
             return;
         }

@@ -364,6 +364,12 @@ goals. The ball is only ever moved by the foot that meets it, the ground, the po
 inside, instep, outside and toe are chosen by which is easiest. `Kickabout` is a few friends with one
 ball and a goal or two.
 
+The hard shot and the pass follow real players: six shots and one pass from CMU's motion capture
+(subjects 10 and 11, free for any use), as the way of the ankle from the hips (`SHOT`, `PASS`). The
+foot leaves the ground a third of a second before the ball and never stops on the way, the hips
+stay open, the body leans back, and the shoulders stay behind when the leg goes through. The test
+`a_shot_goes_like_a_real_one` measures all of that on ours and compares it with the real ones.
+
 ### Hacky sack (`footbag.rs`)
 
 `footbag::Hacker` sees where the bag will come down and which kick reaches it there: inside, outside,
@@ -396,11 +402,22 @@ me.step(1.0 / 60.0, want, &mut puck, true, &[], &mut now); // now.body, now.stic
 cargo test --release -p foreplay-motion --lib hockey -- --nocapture   # also soccer, footbag, ice
 cargo run --release -p foreplay-motion --example play_sheet -- shinny 10 > frames.txt
 cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wrist 2.4 400 500 12
+```
+
+**In the game** (`foreplay-showcase`, `play/pitch.rs`; only Fernbank Island has the places): friends
+play soccer and ice hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
+the ice with its boards) and hacky sack on the harbour. They play by themselves for whoever is near.
+The player presses **E** beside them to join and again to stop: walking runs or skates with the ball,
+**fire** passes to whom one looks at, or shoots when one looks at a goal, **aim** and fire is a slap
+shot, and aim alone catches the footbag on the toes. On the ice the player wears skates. Play is
+reckoned in a flat field of its own (`grounds::Field`) that lies on the ground; `Kickabout::join`,
+`Circle::join` and `Shinny::join` with `led` are all that another game needs. To look:
+`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`).
 
 ### Dancing (`beat.rs`, `dance.rs`)
 
 `dance::Dance` lets two people dance together to music, without clips: `Style::Waltz`, `VienneseWaltz`,
-`Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha` and `Jive`. What a dance is, is a small table of
+`Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha`, `Jive` and `Salsa`. What a dance is, is a small table of
 figures (`figures.rs`): on which beat which foot goes where, how far the couple turns, when they rise
 and sink, how they hold each other. Everything else follows from the two bodies: how close they
 stand, how high the hand on the back lies, which way every elbow goes.
@@ -421,6 +438,13 @@ beats ahead: a foot looks for a place clear of the partner's feet, and swings ro
 instead of through it. Tests hold them to it: feet land within 8 mm of their count and stay there,
 hands stay where they hold, no joint past its range, nobody inside the other, no jumps, for couples
 of many heights and builds.
+
+Salsa was measured on a real couple: subjects 60 and 61 of the
+[Carnegie Mellon motion capture database](http://mocap.cs.cmu.edu), which may be used for anything.
+Its steps, turns, distances, the tilt of his and her hips and the bend of the free knee are medians
+over 15 takes (about 320 half bars), and a test keeps the dance to them. The files say 120 frames a
+second, but these takes only fit salsa music at 60. The data itself is not in this repository. The
+other dances follow the dance books, not measurements.
 
 On real people use `foreplay_people::Partner`, one for each. Not there yet: feet and shins still
 brush for a moment now and then (up to 1 part in 20 of the time for feet, 1 in 10 for shins), and in
@@ -528,9 +552,26 @@ let pose = mover.pose(0.0); // in the world already
 
 The player and the passers-by of the showcase walk like this. The player minds their feet less in a
 talk, looking elsewhere (the camera points another way than they run), at a run or upset, and never trips in a fight (`Animator::wits`); the
-shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
-the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
+shares are guesses. It moves the body only: the avatar goes on where the player steers it, unless they
+fall (next part). Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
 `cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
+
+### Falling, and getting up again (`fall.rs`)
+
+With `Reflex::may_fall` a trip can end on the ground. How often follows the study of older people tripped on
+purpose (Pavol and others 2002): the faster they walk and the straighter down the caught foot goes, the likelier.
+That somebody fresh has to be a good deal faster is a guess.
+
+Hands go out after 0.12 s, elbows give as measured in released falls, knees and hands stay where they meet the
+real ground, also over a kerb or on a slope, and the body is solved between them. Getting up is timed on a
+recording (CMU motion capture 140_01, free for any use; the data was obtained from mocap.cs.cmu.edu, created
+with funding from NSF EIA-0196217).
+
+* A game that allows it must wait: while `Reflex::lies()` (or `Mover::lies()`) gives a place and a heading, hold
+  the person there with no speed. `BodyDriver::copy` puts hands and knees where they belong; `fall::Lying` does
+  that and the way there and back.
+* On the island: the player (`Hero::lies`) when careless or worn out, and passers-by, who get weaker from 45 to 80 (a guess).
+* See it: `stumble_stills OUT Zuri kerb 0 4.8 0.3 420 380 6 90 0.8 0.5 4.2 0 1 1.7 calm falls t-shirt`.
 
 ### Mood in the walk
 

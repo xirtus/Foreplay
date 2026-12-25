@@ -62,6 +62,8 @@ pub struct GamePerson {
     clothes: Vec<(LooseGarment, Vec3)>,
     /// Real sewn clothes over bare skin, and the game time they were last moved at.
     attire: Option<(Attire, Option<f32>)>,
+    /// They wear something for a while (skates): new clothes for them have to wait.
+    pub keeps_on: bool,
     /// What they feel now, for [`Self::live`] to show: `foreplay_eris`'s
     /// `Cast::feels` or `World::feels`. Calm until told.
     pub feels: Feels,
@@ -234,7 +236,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { now: None, attire: None, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { now: None, attire: None, keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -301,11 +303,15 @@ impl GamePerson {
         Fitting { person, looks: self.parts.looks.clone() }
     }
 
-    /// Real clothes instead of the ones painted on.
-    pub fn change_into(&mut self, c: Clothed) {
+    /// Real clothes instead of the ones painted on, or of others: those come back.
+    pub fn change_into(&mut self, c: Clothed) -> Option<Clothed> {
+        let outfit = self.person.outfit;
         self.person.set_outfit(c.outfit);
-        (self.attire, self.coat, self.indices) = (Some((c.attire, None)), c.coat, c.indices);
+        let attire = self.attire.replace((c.attire, None));
+        let coat = std::mem::replace(&mut self.coat, c.coat);
+        let indices = std::mem::replace(&mut self.indices, c.indices);
         self.coat.wrinkle(self.wrinkles.as_ref().map_or(0, |w| w.who));
+        attire.map(|(attire, _)| Clothed { attire, coat, indices, outfit })
     }
 
     /// Is this person in real clothes by now?

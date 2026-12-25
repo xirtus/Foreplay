@@ -30,7 +30,8 @@ picture alone looked plausible. What worked is measuring:
    `FEET=a,b,c,d` swings each leg back by so many degrees (fore left, fore
    right, hind left, hind right). An eleventh number in `CAMERA` is how far away
    the photographer stood. `CLOUDY=1` is the soft light most photographs have,
-   `SUN=x,y,z` says where the sun stood. Trace the outline of the photograph
+   `PLAIN=1` a pale studio, `SUN=x,y,z` says where the sun stood. Trace the
+   outline of the photograph
    first and count what differs: the pig went from 23 to 8 percent that way.
    An outline can agree while the head looks the wrong way: check the turn on
    the nose and both eyes before changing any bone.

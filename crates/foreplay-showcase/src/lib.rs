@@ -25,6 +25,8 @@ pub mod mapview;
 pub mod harbor;
 pub mod marine;
 pub mod skatepark;
+pub mod grounds;
+pub mod rink;
 pub mod town;
 pub mod trees;
 pub mod vegetation;

@@ -638,16 +638,24 @@ pub struct Circle {
     own: u32,
     seed: u32,
     n: u32,
+    /// Which of them does as they are told, and what: somebody with keys. The
+    /// steps under the bag are done for them.
+    pub led: Option<(usize, Want)>,
+}
+
+/// Where `n` friends stand: arm's length apart and a bit, so that nobody
+/// kicks anybody.
+fn round(n: usize, middle: Vec3, first: f32) -> impl Iterator<Item = Vec3> {
+    let n = n.max(1) as f32;
+    let far = (0.85 / (std::f32::consts::PI / n).sin().max(0.5)).max(1.15).max(0.62 / (std::f32::consts::PI / n).sin());
+    (0..n as usize).map(move |i| middle + Quat::from_rotation_y(first + std::f32::consts::TAU * i as f32 / n) * Vec3::Z * far)
 }
 
 impl Circle {
     /// Each with how good they are, from 0 to 1.
     #[must_use]
     pub fn new(who: Vec<(Build, f32)>, middle: Vec3, seed: u32) -> Self {
-        let n = who.len().max(1) as f32;
-        // Arm's length apart and a bit, so that nobody kicks anybody.
-        let far = (0.85 / (std::f32::consts::PI / n).sin().max(0.5)).max(1.15);
-        let homes: Vec<Vec3> = (0..who.len()).map(|i| middle + Quat::from_rotation_y(std::f32::consts::TAU * i as f32 / n) * Vec3::Z * far).collect();
+        let homes: Vec<Vec3> = round(who.len(), middle, 0.0).collect();
         let mut players: Vec<Hacker> = who
             .into_iter()
             .zip(&homes)
@@ -662,7 +670,7 @@ impl Circle {
             p.give();
         }
         let now = vec![Playing::default(); players.len()];
-        let mut it = Self { players, now, bag, homes, middle, turn: 0, rally: 0, want: Want::Watch, own: 0, seed, n: 0 };
+        let mut it = Self { players, now, bag, homes, middle, turn: 0, rally: 0, want: Want::Watch, own: 0, seed, n: 0, led: None };
         it.want = Want::Serve(it.other());
         it
     }
@@ -670,6 +678,68 @@ impl Circle {
     fn dice(&mut self) -> f32 {
         self.n += 1;
         (0.5 + 0.8 * chance(self.seed, self.n)).clamp(0.0, 0.999)
+    }
+
+    /// Makes the circle wider or narrower: everybody goes to the place that is
+    /// next to where they are.
+    fn make_room(&mut self) {
+        let angle = |p: Vec3| (p - self.middle).x.atan2((p - self.middle).z);
+        let mut order: Vec<usize> = (0..self.players.len()).collect();
+        order.sort_by(|a, b| angle(self.players[*a].place().0).total_cmp(&angle(self.players[*b].place().0)));
+        let Some(first) = order.first().map(|i| angle(self.players[*i].place().0)) else { return };
+        // Turned so that nobody has far to go.
+        let n = order.len() as f32;
+        let off: f32 = order.iter().enumerate().map(|(k, i)| angle(self.players[*i].place().0) - first - std::f32::consts::TAU * k as f32 / n).sum();
+        for (i, at) in order.into_iter().zip(round(self.players.len(), self.middle, first + off / n)) {
+            self.homes[i] = at;
+        }
+    }
+
+    /// One more plays, from where they stand. Their number.
+    pub fn join(&mut self, who: Hacker) -> usize {
+        self.homes.push(who.place().0);
+        self.players.push(who);
+        self.now.push(Playing::default());
+        self.make_room();
+        self.players.len() - 1
+    }
+
+    /// Number `i` has had enough; the ones after them move up. What they held
+    /// falls.
+    pub fn leave(&mut self, i: usize) -> Hacker {
+        let who = self.players.remove(i);
+        self.now.remove(i);
+        self.homes.remove(i);
+        let had = self.turn == i;
+        if self.turn > i {
+            self.turn -= 1;
+        }
+        self.led = match self.led {
+            Some((k, w)) if k != i => Some((k - usize::from(k > i), w)),
+            _ => None,
+        };
+        self.make_room();
+        if had && !self.players.is_empty() {
+            self.pick_up();
+        }
+        who
+    }
+
+    /// It lies there: the nearest picks it up.
+    fn pick_up(&mut self) {
+        (self.rally, self.own) = (0, 0);
+        let near = (0..self.players.len()).min_by(|a, c| {
+            let d = |i: usize| self.players[i].place().0.distance(self.bag.at) + if self.players[i].busy() { 1.0 } else { 0.0 };
+            d(*a).total_cmp(&d(*c))
+        });
+        self.turn = near.unwrap_or(0);
+        self.want = Want::Serve(self.other());
+    }
+
+    /// Whether somebody picks it up or throws it in now.
+    #[must_use]
+    pub fn serving(&self) -> bool {
+        matches!(self.want, Want::Serve(_))
     }
 
     /// Somebody else's place.
@@ -697,6 +767,13 @@ impl Circle {
 
     pub fn step(&mut self, dt: f32) -> Touch {
         let t = self.turn;
+        if let Some((l, want)) = self.led
+            && l == t
+            && !self.serving()
+            && !self.players[t].busy()
+        {
+            self.want = if matches!(want, Want::To(_) | Want::Stall(_)) { want } else { Want::Keep };
+        }
         let mut all = Touch::default();
         for i in 0..self.players.len() {
             let want = if i == t { self.want } else { Want::Watch };
@@ -725,14 +802,7 @@ impl Circle {
             self.next();
         }
         if all.contains(Touch::FLOOR) && !matches!(self.want, Want::Serve(_)) {
-            self.rally = 0;
-            self.own = 0;
-            let near = (0..self.players.len()).min_by(|a, c| {
-                let d = |i: usize| self.players[i].place().0.distance(self.bag.at) + if self.players[i].busy() { 1.0 } else { 0.0 };
-                d(*a).total_cmp(&d(*c))
-            });
-            self.turn = near.unwrap_or(0);
-            self.want = Want::Serve(self.other());
+            self.pick_up();
         }
         all
     }
@@ -802,5 +872,40 @@ mod tests {
         }
         println!("inside, outside, toes, knee: {found:?}; kicks a serve {mean:?}");
         assert!(mean[1] > 2.0 * mean[0] && mean[1] > 5.0 && found.iter().all(|n| *n > 0));
+    }
+
+    /// Somebody joins three friends: the circle makes room, they kick it on to
+    /// whom they like, and it goes on without them.
+    #[test]
+    fn somebody_joins_the_circle() {
+        let mut c = Circle::new((0..3).map(|_| (Build::plain(1.75), 0.9)).collect(), Vec3::ZERO, 4);
+        for _ in 0..600 {
+            c.step(DT);
+        }
+        let me = c.join(Hacker::new(Build::plain(1.8), Vec3::new(1.2, 0.0, 1.6), -2.5, 0.9, 9));
+        let (mut kept, mut sent) = (0, 0);
+        for i in 0..60 * 120 {
+            let to = c.players[1].place().0;
+            c.led = Some((me, if i % 600 < 300 { Want::Watch } else { Want::To(to) }));
+            let was: Vec<Vec3> = c.players.iter().map(|p| p.place().0).collect();
+            let turn = c.turn;
+            c.step(DT);
+            if turn == me && c.now[me].kicked && !c.serving() {
+                if c.turn == me { kept += 1 } else { sent += 1 }
+            }
+            for (a, p) in was.iter().zip(&c.players) {
+                assert!(a.distance(p.place().0) < 0.12, "jumps");
+            }
+        }
+        let gap = (0..4).flat_map(|a| (0..a).map(move |b| (a, b))).map(|(a, b)| c.players[a].place().0.distance(c.players[b].place().0)).fold(f32::MAX, f32::min);
+        println!("kept it {kept} times, sent it on {sent} times; nearest two {gap:.2} m apart");
+        assert!(kept > 3 && sent > 3 && gap > 0.8);
+        c.leave(me);
+        let mut kicks = 0;
+        for _ in 0..60 * 30 {
+            c.step(DT);
+            kicks += usize::from(c.now.iter().any(|n| n.kicked));
+        }
+        assert!(c.players.len() == 3 && kicks > 8, "{kicks}");
     }
 }

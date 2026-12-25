@@ -73,7 +73,11 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     } else {
         let aim =
             Quat::from_rotation_y(dial("AIM", -1.15)) * Quat::from_rotation_x(dial("DIP", 0.0));
-        grown.posture(&live, dial("LEAN", 1.35), 0.6, aim)
+        let mut now = grown.posture(&live, dial("LEAN", 1.35), 0.6, aim);
+        // It puts its siphon out on either side of the head.
+        let head = now.pose.joints[HEAD].0;
+        now.pose.joints[SIPHON].1 += head * vec3(dial("PUSH", 0.0), dial("LIFT", 0.0), 0.0);
+        now
     };
     let all = grown.posed(&now);
     let joint = |j: usize| now.pose.joints[j];

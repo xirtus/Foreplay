@@ -243,8 +243,9 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     #[cfg(not(target_os = "hermit"))]
     if o.play {
         let scene = Arc::new(play_scene(&o.level));
-        let game = island_game(scene.clone(), o);
         let panel = o.live_panel()?;
+        crate::play::wardrobe::choose(panel.settings.clothes);
+        let game = island_game(scene.clone(), o);
         let cfg = WindowConfig { graphics: panel.settings, graphics_file: crate::settings::settings_file(), width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         return run_window(scene, game, cfg);
     }
