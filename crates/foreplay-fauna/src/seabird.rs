@@ -153,6 +153,10 @@ pub struct Kind {
     pub bare: fn(Spot, Vec3) -> f32,
     /// How far the brow stands out over the eye; 1 for a mild look.
     pub brow: f32,
+    /// How far its throat is filled up between chin and breast, 0..1.
+    pub throat: f32,
+    /// How far the small feathers of head and neck lie apart as lances, 0..1.
+    pub sleek: f32,
     /// Long feathers at the back of the head: where, how far to either side
     /// of it, and how much longer.
     pub crest: [f32; 3],
@@ -328,6 +332,15 @@ impl Kind {
                 vec3(side * 0.42, 0.05, 0.08) * self.open * self.brow,
                 1.15 * self.open,
             ));
+        }
+        if self.throat > 0.0 {
+            let chin = turn * vec3(0.0, Bill::height(bill.under, 4.0), 4.0);
+            // To where the breast stands out most, seen from there.
+            let steep = |p: Vec3| (p.z - chin.z) / (chin.y - p.y).max(1.0);
+            let breast = (0..60)
+                .map(|i| l.at(shape.marks[0] * (0.5 + 0.02 * i as f32), PI))
+                .max_by(|p, q| steep(*p).total_cmp(&steep(*q)));
+            l.throat = breast.map(|breast| (chin, breast, self.throat));
         }
         l
     }
@@ -596,7 +609,8 @@ impl Kind {
                 let near = (0.34 + 0.66 * smooth(0.0, 1.7 * open, edge))
                     * (0.42 + 0.58 * smooth(open, 2.2 * open, from));
                 // And short in the crook of the throat.
-                let near = near * (0.35 + 0.65 * smooth(0.10, 0.65, body.stretch(a, r).x));
+                let crook = 0.35 + 0.65 * smooth(0.10, 0.65, body.stretch(a, r).x);
+                let near = near * (crook + (1.3 - crook) * if r.abs() > 2.0 { self.sleek } else { 0.0 });
                 let long =
                     level(self.plumes, q) * (1.0 + if scaly { 0.0 } else { 0.35 * stiff }) * near;
                 let lance = self.shut.lance * stiff;
@@ -604,6 +618,10 @@ impl Kind {
                 let mut f = vane(long * 1.2, long * slim, 0.9 - 0.45 * stiff);
                 f.long += more * crest * (0.6 + 0.8 * own(seed));
                 f.tip += 0.3 * lance;
+                let sleek = self.sleek * (1.0 - stiff);
+                f.loose *= 1.0 - 0.75 * sleek;
+                f.tip += 0.45 * sleek;
+                f.down *= 1.0 - 0.7 * sleek;
                 let [top, _] = self.edges(a - self.shut.bend);
                 let x = (a - self.shut.bend) / self.shut.long;
                 // Those of the back lie over the edge of the wing, and those of the
@@ -923,8 +941,8 @@ impl Kind {
             // Wide trousers, and a shank in short dense feathers.
             let foot = self.legs.foot * flip;
             let line = [
-                ball(hip, 6.2 * thick),
-                ball(hip.lerp(hock, 0.40), 5.8 * thick),
+                ball(hip, 4.6 * thick),
+                ball(hip.lerp(hock, 0.40), 5.7 * thick),
                 ball(hip.lerp(hock, 0.80), 4.4 * thick),
                 ball(hock.lerp(foot, 0.18), 2.7 * thick),
                 ball(hock.lerp(foot, 0.50), 1.5 * thick),

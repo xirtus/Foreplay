@@ -414,6 +414,8 @@ pub static CALIFORNIAN: Kind = Kind {
     slim: 0.21,
     bare: |_, _| -1.0,
     brow: 1.0,
+    throat: 0.0,
+    sleek: 0.0,
     crest: [0.40, 0.16, 26.0],
     shut: Shut {
         bend: 330.0,

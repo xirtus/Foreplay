@@ -312,7 +312,13 @@ impl Bird {
             let [x, y] = gazing(n);
             sheet(&mut tris, EYE + i as u16 * 32, 160, 200, |u, v| {
                 // Closest where it is clear.
-                let (sin, cos) = (v * v.sqrt() * PI).sin_cos();
+                // Under a brow the rest of the ball lies in the skull.
+                let end = if kind.lid.shade > 0.05 {
+                    (1.12 * kind.open / kind.ball).asin()
+                } else {
+                    PI
+                };
+                let (sin, cos) = (v * v.sqrt() * end).sin_cos();
                 let a = u * TAU;
                 let (p, out) = sight
                     .shape

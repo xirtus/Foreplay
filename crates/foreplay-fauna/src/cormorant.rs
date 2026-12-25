@@ -423,6 +423,8 @@ pub static DOUBLE_CRESTED: Kind = Kind {
     slim: 0.27,
     bare: |_, _| -1.0,
     brow: 1.0,
+    throat: 0.0,
+    sleek: 0.0,
     crest: [0.0, 0.01, 0.0],
     shut: Shut {
         bend: 232.0,

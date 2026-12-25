@@ -40,6 +40,9 @@ pub struct Loft {
     pub swell: Vec<(Vec3, Vec3, f32)>,
     /// How far ahead of 0 it begins.
     pub start: f32,
+    /// A throat filled up: from chin to breast the skin of the front comes out
+    /// to the straight way between these two, so far, 0..1.
+    pub throat: Option<(Vec3, Vec3, f32)>,
 }
 
 impl Loft {
@@ -96,6 +99,7 @@ impl Loft {
             square: 1.0,
             swell: Vec::new(),
             start: 0.0,
+            throat: None,
         }
     }
 
@@ -170,7 +174,19 @@ impl Loft {
                 push += *far * (-d).exp();
             }
         }
-        p + push
+        let p = p + push;
+        let Some((chin, breast, share)) = self.throat else {
+            return p;
+        };
+        let way = breast - chin;
+        let t = (p - chin).dot(way) / way.length_squared();
+        if !(0.0..=1.0).contains(&t) {
+            return p;
+        }
+        let ahead = way.cross(Vec3::X).normalize();
+        let short = (chin - p).dot(ahead).max(0.0);
+        let front = smooth(0.35, -0.45, r.cos()) * smooth(0.0, 0.14, t) * smooth(1.0, 0.75, t);
+        p + ahead * (short * front * share)
     }
 
     /// Straight out of the skin.

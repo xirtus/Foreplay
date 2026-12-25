@@ -342,7 +342,7 @@ impl Lid {
         // Where the brow comes down the lid is as much wider.
         let wide = fat
             + if self.shade > 0.05 {
-                (open - rim).max(0.0)
+                1.1 * (open - rim).max(0.0) + 0.10 * open
             } else {
                 0.0
             };
@@ -371,7 +371,9 @@ impl Lid {
             .ring
             .lerp(self.bead, smooth(0.05, 0.45, bead) * self.bold.min(1.0))
             * (1.0 - 0.55 * crown * (1.0 - bead) * self.bold)
-            * (0.80 + 0.25 * swell + 0.6 * fold);
+            * (0.80 + 0.25 * swell + 0.6 * fold)
+            // The part that is the brow is as pale as the feathers round it.
+            * (1.0 + (wide - fat) / open * 1.0 * smooth(0.25, 0.6, t));
         (
             r,
             on(r.min(rim * 1.05)) + high - down + 1.10 * cover,

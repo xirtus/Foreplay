@@ -16,7 +16,7 @@ use bevy_math::{Vec3, vec2, vec3};
 
 const BLACK: Vec3 = Vec3::new(0.014, 0.013, 0.014);
 const SOOT: Vec3 = Vec3::new(0.034, 0.025, 0.019);
-const RIM: Vec3 = Vec3::new(0.170, 0.105, 0.060);
+const RIM: Vec3 = Vec3::new(0.105, 0.070, 0.045);
 
 static ARM: Arm = Arm {
     shoulder: vec3(50.0, 10.0, -108.0),
@@ -74,7 +74,7 @@ fn paint(s: Spot) -> Vec3 {
         THIGH => BLACK.lerp(SOOT, 0.6 + 0.4 * rim) * tone,
         kind => {
             // The ruff is black with a cold gloss of blue and violet.
-            let gloss = vec3(0.016, 0.022, 0.034).lerp(vec3(0.026, 0.016, 0.032), s.own);
+            let gloss = vec3(0.022, 0.030, 0.042).lerp(vec3(0.028, 0.022, 0.034), s.own);
             let ruff = smooth(1.9, 1.0, s.q);
             let c = BLACK.lerp(gloss, 0.75 * smooth(0.3, 0.8, s.u) * ruff);
             let c = c.lerp(SOOT, (1.0 - ruff) * (0.4 + 0.6 * old));
@@ -88,7 +88,7 @@ fn paint(s: Spot) -> Vec3 {
 }
 
 /// One looks right through it.
-const HOLE: [[f32; 2]; 2] = [[7.2, 13.3], [-0.8, 17.3]];
+const HOLE: [[f32; 2]; 2] = [[5.4, 14.0], [0.0, 16.9]];
 const EYE: [f32; 2] = [-37.9, 17.2];
 
 /// Ivory, a little yellow at the root, chipped and stained at the edge.
@@ -125,7 +125,7 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     let wave = far + 0.9 * clouds(side * 0.13 + 7.0) + 0.5 * spots(side * 0.25);
     let ring = 0.5 + 0.5 * (wave * 2.35).cos();
     let nape = smooth(13.0, 27.0, -eye.x + 0.25 * eye.y);
-    c = c.lerp(vec3(0.170, 0.062, 0.085), 0.72 * nape);
+    c = c.lerp(vec3(0.170, 0.062, 0.085), 0.85 * nape);
     c *= 1.0 - 0.66 * behind * (1.0 - ring).powi(2);
     c = c.lerp(vec3(0.46, 0.30, 0.33), 0.30 * nape * ring.powi(3));
     let mut high = 0.85 * behind * (ring - 0.5) + 0.10 * grain;
@@ -138,7 +138,7 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     let stubble = stubble.max(0.45 * below);
     c = c.lerp(
         vec3(0.030, 0.020, 0.018),
-        stubble * (0.55 + 0.45 * stubs(side, 0.8)),
+        stubble * (0.80 + 0.20 * stubs(side, 0.8)),
     );
     let wart = smooth(0.92, 0.60, mark + 0.25 * spots(side * 0.9));
     let bead = pebbles(side, 1.5);
@@ -158,8 +158,8 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     c *= 1.0 - 0.32 * cheek * (1.0 - line);
     high += 0.28 * cheek * line;
     // The rim of the nostril stands up round a dark hole.
-    let lip = slit(q, HOLE[0], HOLE[1], [3.9, 4.4]);
-    let hole = slit(q, HOLE[0], HOLE[1], [2.1, 2.6]);
+    let lip = slit(q, HOLE[0], HOLE[1], [4.3, 5.0]);
+    let hole = slit(q, HOLE[0], HOLE[1], [2.0, 2.9]);
     high += 0.55 * lip - 3.6 * hole;
     c = c.lerp(vec3(0.52, 0.075, 0.085), 0.5 * lip);
     let deep = smooth(5.5, -1.0, q.z);
@@ -172,10 +172,10 @@ pub static TURKEY: Kind = Kind {
     who: foreplay_eyes::AnimalEye::Vulture,
     stand: Shape {
         line: &[
-            [5.4, -27.0, 36.0, 13.0, 15.5],
-            [5.5, -40.0, 37.5, 22.0, 18.5],
-            [1.0, -53.0, 39.0, 28.0, 20.0],
-            [-13.0, -67.0, 41.0, 31.0, 22.0],
+            [5.4, -27.0, 38.0, 13.0, 15.5],
+            [5.5, -40.0, 41.0, 22.0, 18.5],
+            [1.0, -53.0, 45.0, 28.0, 20.0],
+            [-13.0, -67.0, 46.0, 31.0, 22.0],
             [-48.0, -82.0, 48.0, 46.0, 30.0],
             [-84.0, -104.0, 64.0, 64.0, 46.0],
             [-124.0, -140.0, 88.0, 88.0, 68.0],
@@ -193,9 +193,9 @@ pub static TURKEY: Kind = Kind {
     fly: Shape {
         line: &[
             [5.4, -27.0, 35.0, 13.0, 15.5],
-            [6.0, -40.0, 36.0, 20.0, 18.5],
-            [4.0, -54.0, 37.0, 25.0, 20.0],
-            [-2.0, -70.0, 37.0, 31.0, 22.0],
+            [6.0, -40.0, 41.0, 20.0, 18.5],
+            [4.0, -54.0, 43.0, 25.0, 20.0],
+            [-2.0, -70.0, 41.0, 31.0, 22.0],
             [-12.0, -90.0, 42.0, 42.0, 34.0],
             [-16.0, -120.0, 50.0, 56.0, 52.0],
             [-19.0, -160.0, 56.0, 66.0, 66.0],
@@ -320,17 +320,19 @@ pub static TURKEY: Kind = Kind {
     },
     plumes: &[
         [0.0, 9.0],
-        [0.4, 16.0],
-        [0.6, 30.0],
+        [0.4, 20.0],
+        [0.6, 36.0],
         [0.85, 44.0],
         [1.3, 56.0],
         [2.0, 60.0],
         [3.0, 62.0],
         [4.0, 58.0],
     ],
-    slim: 0.26,
+    slim: 0.30,
     bare: |_, _| -1.0,
     brow: 0.6,
+    throat: 0.32,
+    sleek: 0.7,
     crest: [0.62, 0.25, 6.0],
     shut: Shut {
         bend: 142.0,
@@ -343,7 +345,7 @@ pub static TURKEY: Kind = Kind {
             [0.7, 1.55],
             [1.0, 1.15],
         ],
-        hand: 470.0,
+        hand: 492.0,
         arm: 320.0,
         lance: 0.10,
         small: 0.50,
@@ -363,7 +365,7 @@ pub static TURKEY: Kind = Kind {
     fingers: 1.0,
     tail: Tail {
         pairs: 6,
-        long: [262.0, 240.0],
+        long: [282.0, 258.0],
         half: 29.0,
         fan: 0.20,
         rest: 0.13,

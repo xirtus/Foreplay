@@ -323,6 +323,8 @@ pub static MAGNIFICENT: Kind = Kind {
         s.r - (3.2 - 0.95 * long)
     },
     brow: 1.0,
+    throat: 0.0,
+    sleek: 0.0,
     crest: [0.0, 0.01, 0.0],
     shut: Shut {
         bend: 170.0,

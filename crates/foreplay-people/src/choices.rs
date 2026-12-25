@@ -68,12 +68,7 @@ impl Piece {
         match self {
             Self::Shoes(_) => Slot::Feet,
             Self::Close(c) => if crate::fitted::fit(c.fit).is_some_and(|f| f.bodice.is_some()) { Slot::UnderTop } else { Slot::UnderBottom },
-            Self::Sewn(g) => match (g.design.top, g.design.lower) {
-                (Top::Waist { .. } | Top::Bib { .. }, _) => Slot::Bottom,
-                _ if g.name.ends_with("jacket") || g.name == "body armour" => Slot::Over,
-                (_, Lower::Legs { .. }) => Slot::Whole,
-                (_, Lower::Hem { to, .. }) => if to > 1.0 { Slot::Whole } else { Slot::Top },
-            },
+            Self::Sewn(g) => g.slot(),
         }
     }
 
@@ -83,12 +78,30 @@ impl Piece {
         match self {
             Self::Shoes(_) => [false; 2],
             Self::Close(c) => crate::fitted::fit(c.fit).filter(|_| !holes(c.cloth)).map_or([false; 2], |f| [f.bodice.is_some(), f.bottom.is_some()]),
-            Self::Sewn(g) if holes(g.cloth) => [false; 2],
-            Self::Sewn(g) => match self.slot() {
-                Slot::Bottom => [false, true],
-                Slot::Whole => [true; 2],
-                _ => [g.design.open < 0.02, false],
-            },
+            Self::Sewn(g) => g.covers(),
+        }
+    }
+}
+
+impl Garment {
+    #[must_use]
+    pub fn slot(&self) -> Slot {
+        match (self.design.top, self.design.lower) {
+            (Top::Waist { .. } | Top::Bib { .. }, _) => Slot::Bottom,
+            _ if self.name.ends_with("jacket") || self.name == "body armour" => Slot::Over,
+            (_, Lower::Legs { .. }) => Slot::Whole,
+            (_, Lower::Hem { to, .. }) => if to > 1.0 { Slot::Whole } else { Slot::Top },
+        }
+    }
+
+    /// As [`Piece::covers`].
+    #[must_use]
+    pub fn covers(&self) -> [bool; 2] {
+        match self.slot() {
+            _ if holes(self.cloth) => [false; 2],
+            Slot::Bottom => [false, true],
+            Slot::Whole => [true; 2],
+            _ => [self.design.open < 0.02, false],
         }
     }
 }
@@ -111,7 +124,8 @@ pub struct Wearing {
 }
 
 impl Piece {
-    fn name(&self) -> &'static str {
+    #[must_use]
+    pub fn name(&self) -> &'static str {
         match self { Self::Sewn(g) => g.name, Self::Close(c) => c.name, Self::Shoes(s) => s.name }
     }
 }
@@ -121,7 +135,7 @@ fn slot(name: &str) -> Option<Slot> {
 }
 
 /// Two slots that cannot both be used.
-fn clash(a: Slot, b: Slot) -> bool {
+pub(crate) fn clash(a: Slot, b: Slot) -> bool {
     let whole = |a, b| a == Slot::Whole && matches!(b, Slot::Top | Slot::Bottom);
     a == b || whole(a, b) || whole(b, a)
 }
@@ -185,6 +199,12 @@ impl Wearing {
         Ok(())
     }
 
+    /// Everything they chose, in the order it goes on.
+    #[must_use]
+    pub fn names(&self) -> &[&'static str] {
+        &self.names
+    }
+
     #[must_use]
     pub fn at(&self, s: Slot) -> Option<&'static str> {
         self.names.iter().copied().find(|n| slot(n) == Some(s))
@@ -238,7 +258,8 @@ impl Occasion {
     }
 
     /// Without an outfit of its own: pieces that sit on the skin, [for her, for him].
-    fn close(self) -> [&'static [&'static [&'static str]]; 2] {
+    #[must_use]
+    pub fn close(self) -> [&'static [&'static [&'static str]]; 2] {
         match self {
             Self::Sport => [&[&["black leggings", "turquoise top", "runners"], &["plum leggings", "sports top", "runners"], &["cycling shorts", "violet rash guard", "runners"]], &[&["shorts", "muscle tank", "runners"], &["sweatpants", "t-shirt", "runners"]]],
             Self::Beach => [&[&["coral bikini"], &["turquoise tie bikini"], &["hot pink bikini"], &["striped bikini"], &["surf bikini"], &["red one-piece"], &["emerald plunge suit"], &["tropical one-piece"]], &[&["tropical trunks"], &["orange trunks"], &["black jammers"], &["tropical trunks", "open linen shirt"]]],

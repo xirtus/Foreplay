@@ -419,6 +419,8 @@ pub static KING: Kind = Kind {
     slim: 0.235,
     bare,
     brow: 1.0,
+    throat: 0.0,
+    sleek: 0.0,
     crest: [0.0, 0.01, 0.0],
     shut: super::shut(378.0),
     arm: &ARM,
