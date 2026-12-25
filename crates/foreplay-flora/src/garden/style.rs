@@ -282,6 +282,18 @@ fn list(plant: LandPlant) -> Vec<Knob> {
                     part(D::Wind, "Windswept"),
                     hint(part(D::Crooked, "Crooked"), "from straight to wavy"),
                 ],
+                P::Banana => vec![
+                    height(3.2),
+                    count("Stems", [1.0, 3.0, 9.0]),
+                    hint(times(D::Fullness, "Leaves", [0.3, 1.6]), "how many leaves a stem has"),
+                    times(D::LeafSize, "Leaf size", [0.4, 1.6]),
+                    times(D::LeafWidth, "Leaf width", [0.4, 1.8]),
+                    times(D::Spread, "Clump width", [0.4, 2.5]),
+                    hint(knob(D::Age, "Torn", "", [0.0, 0.5, 1.0]), "how far the wind has torn its leaves"),
+                    droop,
+                    leaning,
+                    part(D::Wind, "Windswept"),
+                ],
                 P::Bamboo => vec![
                     knob(D::Height, "Height", "m", [2.0, 11.0, 24.0]),
                     count("Canes", [1.0, 5.0, 16.0]),
@@ -295,17 +307,18 @@ fn list(plant: LandPlant) -> Vec<Knob> {
                 ],
                 _ => {
                     let sp = plant.species().expect("a tree with a recipe");
+                    let needles = sp.evergreen && sp.form == crate::species::Form::Conifer;
                     let mut v = vec![
                         height((sp.height.0 + sp.height.1) * 0.5),
                         times(D::Spread, "Crown width", [0.4, 2.0]),
                         times(
                             D::Fullness,
-                            if sp.evergreen { "Needles" } else { "Leaves" },
+                            if needles { "Needles" } else { "Leaves" },
                             [0.0, 2.0],
                         ),
                         times(
                             D::LeafSize,
-                            if sp.evergreen {
+                            if needles {
                                 "Needle size"
                             } else {
                                 "Leaf size"
@@ -319,7 +332,16 @@ fn list(plant: LandPlant) -> Vec<Knob> {
                         part(D::Crooked, "Gnarled"),
                         part(D::Moss, "Moss"),
                     ];
-                    if plant != P::Hazel {
+                    if matches!(plant, P::Bougainvillea | P::Hibiscus) {
+                        let much = times(D::Opening, "Bloom", [0.0, 2.0]);
+                        v.insert(3, hint(much, "how many flowers are out"));
+                        v.insert(4, times(D::FlowerSize, "Flower size", [0.4, 2.5]));
+                    }
+                    if plant.sort() == Sort::Shrub && sp.evergreen {
+                        // no one sees its wood
+                        v.retain(|k| !matches!(k.dial, D::Trunk | D::Moss));
+                    }
+                    if plant.sort() != Sort::Shrub {
                         let usual = (sp.crown_base * 100.0).max(2.0);
                         v.insert(5, knob(D::Bare, "Bare trunk", "%", [2.0, usual, 85.0]));
                     }
@@ -711,6 +733,7 @@ impl Style {
     fn colour(&self, mesh: &mut LandMesh) {
         // grass and litter dry in the growing
         let dry = if matches!(self.plant.sort(), Sort::Grass | Sort::Litter)
+            || self.plant == LandPlant::Banana
             || self.plant == LandPlant::ResurrectionFern
         {
             0.0

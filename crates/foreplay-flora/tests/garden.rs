@@ -36,6 +36,16 @@ fn area(m: &LandMesh) -> f32 {
         .max(1e-9)
 }
 
+/// The same of its petals only.
+fn petals(m: &LandMesh) -> f32 {
+    let petal = |t: &&[u32]| m.vertices[t[0] as usize].tissue == Tissue::Petal;
+    let indices = m.indices.chunks_exact(3).filter(petal).flatten().copied();
+    area(&LandMesh {
+        vertices: m.vertices.clone(),
+        indices: indices.collect(),
+    })
+}
+
 /// How far apart two plants are: in shape, in amount, in colour.
 fn differ(a: &LandMesh, b: &LandMesh) -> f32 {
     let [p, q] = [a.bounds(), b.bounds()];
@@ -104,7 +114,11 @@ fn every_slider_works_at_both_ends() {
                 assert_eq!(s.set(k.dial, end), Some(end), "{what}");
                 let m = s.grow(7, lod);
                 sound(&m, &what);
-                let d = differ(usual, &m);
+                let mut d = differ(usual, &m);
+                if k.dial == Dial::FlowerSize {
+                    // a few flowers are little of a whole bush: look at them alone
+                    d = d.max((petals(usual) / petals(&m) - 1.0).abs() * 0.1);
+                }
                 if d <= 0.012 {
                     bad.push(format!("{what} ({d})"));
                 }

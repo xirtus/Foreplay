@@ -1277,24 +1277,6 @@ pub(crate) fn leaf_tint(rng: &mut Rng, v: f32) -> [f32; 3] {
     [k * (1.0 + h), k, k * (1.0 - h)]
 }
 
-/// Bent strip (frond, blade) from `p0` with initial direction `d0`, bending
-/// downward by `droop` radians per segment. Returns spine points and tangents.
-fn bent_spine(p0: Vec3, d0: Vec3, len: f32, segs: usize, droop: f32) -> (Vec<Vec3>, Vec<Vec3>) {
-    let mut pts = vec![p0];
-    let mut tans = vec![d0.normalize()];
-    let mut d = d0.normalize();
-    let mut p = p0;
-    for _ in 0..segs {
-        let axis = Vec3::Y.cross(d).normalize_or(Vec3::X);
-        let q = Quat::from_axis_angle(axis, droop);
-        let dn = (q * d).normalize();
-        p += (d + dn).normalize() * (len / segs as f32);
-        d = dn;
-        pts.push(p);
-        tans.push(d);
-    }
-    (pts, tans)
-}
 
 fn icosahedron() -> (Vec<Vec3>, Vec<[usize; 3]>) {
     let t = (1.0 + 5f32.sqrt()) / 2.0;
@@ -1425,43 +1407,6 @@ pub(crate) fn tuft(seed: u64, n: usize, w: f32, h: f32, lean: f32, cell_id: u32,
     m
 }
 
-fn fern(seed: u64, fronds: usize, len: f32) -> Mesh {
-    // Each frond is a 3D blade: an arching rachis with the two halves of the
-    // pinnae folded up into a shallow V along it (keeled), edges drooping
-    // more toward the tip, so the frond reads with depth from any side.
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    let segs = 6usize;
-    for k in 0..fronds {
-        let az = k as f32 * 2.399_963 + rng.range(-0.2, 0.2);
-        let elev = rng.range(0.95, 1.3);
-        let l = len * rng.range(0.75, 1.1);
-        let (sp, tans) = bent_spine(Vec3::Y * 0.05, horiz(az) * elev.cos() + Vec3::Y * elev.sin(), l, segs, rng.range(0.25, 0.35) * 4.0 / segs as f32);
-        let w = l * 0.38;
-        let (mut le, mut mid, mut re, mut ns) = (vec![], vec![], vec![], vec![]);
-        let fold = rng.range(0.22, 0.38);
-        for (i, (p, t)) in sp.iter().zip(tans.iter()).enumerate() {
-            let s = i as f32 / segs as f32;
-            let sd = t.cross(Vec3::Y).normalize_or(Vec3::X);
-            let ww = w * (0.35 + 0.65 * smoothstep(0.0, 0.3, s)) * (1.0 - 0.55 * s * s);
-            let up = sd.cross(*t).normalize();
-            let up = if up.y < 0.0 { -up } else { up };
-            let droop = -up * ww * (fold + 0.25 * s);
-            le.push(*p - sd * ww + droop);
-            re.push(*p + sd * ww + droop);
-            mid.push(*p + up * ww * 0.04);
-            ns.push(up);
-        }
-        let n = segs + 1;
-        let v: Vec<f32> = (0..n).map(|i| 1.0 - i as f32 / segs as f32).collect();
-        let wd: Vec<f32> = (0..n).map(|i| i as f32 / segs as f32).collect();
-        let ao: Vec<f32> = (0..n).map(|i| 0.45 + 0.55 * (i as f32 / segs as f32).sqrt()).collect();
-        let tint = leaf_tint(&mut rng, 0.1);
-        ribbon(&mut m, &le, &mid, 0.0, 0.5, &v, &ns, &wd, &ao, tint, cell::FERN);
-        ribbon(&mut m, &mid, &re, 0.5, 1.0, &v, &ns, &wd, &ao, tint, cell::FERN);
-    }
-    m
-}
 
 /// Giant kelp: three crossed wavy ribbons of `sections` tiles of 2 m each.
 fn kelp(seed: u64, sections: usize) -> Mesh {
@@ -1999,20 +1944,8 @@ fn make_prototypes(s: &mut Sets) {
     for (name, steps) in crate::trees::grow_all().into_iter().filter(|(n, _)| !n.starts_with("town_")) {
         s.tree(&name, steps);
     }
-    s.proto("shrub_green_a", shrub(71, 1.2, 1.6, cell::BROADLEAF, 34), true);
-    s.proto("shrub_green_b", shrub(72, 0.9, 1.1, cell::BROADLEAF, 26), true);
-    s.proto("shrub_olive", shrub(73, 1.1, 1.3, cell::OLIVE, 28), true);
-    s.proto("shrub_bougainvillea_a", shrub(74, 1.3, 1.9, cell::BOUGAINVILLEA, 40), true);
-    s.proto("shrub_bougainvillea_b", shrub(75, 1.0, 1.4, cell::BOUGAINVILLEA, 30), true);
-    s.proto("shrub_hibiscus", shrub(76, 1.2, 1.7, cell::HIBISCUS, 36), true);
-    s.proto("big_leaf_plant", tuft(77, 3, 1.6, 1.5, 0.15, cell::BIG_LEAF, 0.5), true);
-    s.proto("big_leaf_plant_tall", tuft(78, 4, 2.2, 2.3, 0.2, cell::BIG_LEAF, 0.45), true);
-    s.proto("fern_a", fern(81, 12, 1.2), false);
-    s.proto("fern_b", fern(82, 9, 0.9), false);
     s.proto("grass_tuft_a", tuft(91, 3, 0.55, 0.5, 0.12, cell::GRASS, 0.55), false);
     s.proto("grass_tuft_b", tuft(92, 3, 0.7, 0.7, 0.18, cell::GRASS, 0.55), false);
-    s.proto("beach_grass_a", tuft(93, 3, 0.7, 0.8, 0.2, cell::BEACH_GRASS, 0.6), false);
-    s.proto("beach_grass_b", tuft(94, 2, 0.6, 0.6, 0.15, cell::BEACH_GRASS, 0.6), false);
     s.proto("seagrass_a", tuft(95, 3, 0.6, 0.8, 0.12, cell::SEAGRASS, 0.6), false);
     s.proto("seagrass_b", tuft(96, 3, 0.5, 0.55, 0.1, cell::SEAGRASS, 0.6), false);
     s.proto("kelp_a", kelp(97, 5), true);

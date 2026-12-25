@@ -55,7 +55,7 @@ const fn fine(lod: LandLod) -> Fine {
     }
 }
 
-fn put(out: &mut LandMesh, at: Vec3, normal: Vec3, c: Vec3, leaf: [f32; 2], tissue: Tissue) -> u32 {
+pub(super) fn put(out: &mut LandMesh, at: Vec3, normal: Vec3, c: Vec3, leaf: [f32; 2], tissue: Tissue) -> u32 {
     let glow = if matches!(tissue, Tissue::Leaf) {
         0.45
     } else {
@@ -205,7 +205,7 @@ fn nut(out: &mut LandMesh, at: Vec3, r: f32, tip: Vec3, c: Vec3, sides: usize) {
     }
 }
 
-fn tube(out: &mut LandMesh, pts: &[(Vec3, f32)], sides: usize, colour: impl Fn(f32) -> Vec3, tissue: Tissue) {
+pub(super) fn tube(out: &mut LandMesh, pts: &[(Vec3, f32)], sides: usize, colour: impl Fn(f32) -> Vec3, tissue: Tissue) {
     let first = out.vertices.len() as u32;
     for (i, &(p, r)) in pts.iter().enumerate() {
         let along = (pts[(i + 1).min(pts.len() - 1)].0 - pts[i.saturating_sub(1)].0).normalize_or(Vec3::Y);

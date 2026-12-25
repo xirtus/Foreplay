@@ -5,6 +5,8 @@
 //! stand. See `docs/design/land-flora.md`.
 mod kinds;
 mod mesh;
+mod banana;
+mod bloom;
 mod palm;
 mod plant;
 mod small;

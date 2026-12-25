@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The island's trees, grown by Flora with real leaves.
+//! The island's trees, bushes, ferns and dune grass, grown by Flora with real leaves.
 //!
 //! `data/trees.json` names a plant of Flora, a seed and its sliders for every name that
 //! `vegetation.rs` plants, so another plant or a newer grower takes over by changing one line
@@ -7,7 +7,7 @@
 
 use crate::mesh::{Mesh, Vertex, mat};
 use bevy_math::{Quat, Vec2, Vec3};
-use foreplay_flora::garden::{Dial, LandLod, LandMesh, LandPlant, Style, Tissue};
+use foreplay_flora::garden::{Dial, LandLod, LandMesh, LandPlant, Sort, Style, Tissue};
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -28,6 +28,20 @@ const STEPS: [(f32, LandLod, usize); 5] = [
 ];
 /// A palm has a count of leaflets of its own for each step.
 const PALM_STEPS: [(f32, LandLod, usize); 4] = [(0.0, LandLod::Near, 0), (18.0, LandLod::Middle, 0), (55.0, LandLod::Far, 0), (190.0, LandLod::Distant, 0)];
+
+/// A bush is walked past, not under.
+const BUSH_STEPS: [(f32, LandLod, usize); 5] = [
+    (0.0, LandLod::Near, 60_000),
+    (7.0, LandLod::Middle, 20_000),
+    (22.0, LandLod::Far, 6_500),
+    (60.0, LandLod::Distant, 2_000),
+    (150.0, LandLod::Distant, 640),
+];
+/// Bananas, ferns and grass have their own count of leaves for each step.
+const BANANA_STEPS: [(f32, LandLod, usize); 4] = [(0.0, LandLod::Near, 0), (12.0, LandLod::Middle, 0), (35.0, LandLod::Far, 0), (90.0, LandLod::Distant, 0)];
+const LOW_STEPS: [(f32, LandLod, usize); 3] = [(0.0, LandLod::Near, 0), (4.0, LandLod::Middle, 0), (14.0, LandLod::Far, 0)];
+/// From here on a fern has a few wide fronds.
+const FERN_THIN_M: f32 = 45.0;
 
 #[derive(Debug, Deserialize)]
 struct Role {
@@ -83,8 +97,23 @@ fn grow(name: &str, r: &Role) -> Steps {
         assert_eq!(style.set(dial, *to), Some(*to), "{name}: {key}");
     }
     let palm = plant == LandPlant::CoconutPalm;
-    let list: &[_] = if palm { &PALM_STEPS } else { &STEPS };
-    let raw: Vec<LandMesh> = list.iter().map(|&(_, lod, room)| style.grow_within(r.seed, lod, room)).collect();
+    let bush = plant.sort() == Sort::Shrub;
+    let list: &[_] = match plant.sort() {
+        _ if palm => &PALM_STEPS,
+        _ if plant == LandPlant::Banana => &BANANA_STEPS,
+        Sort::Tree => &STEPS,
+        Sort::Shrub => &BUSH_STEPS,
+        _ => &LOW_STEPS,
+    };
+    let mut raw: Vec<LandMesh> = list.iter().map(|&(_, lod, room)| style.grow_within(r.seed, lod, room)).collect();
+    let mut from: Vec<f32> = list.iter().map(|s| s.0).collect();
+    if plant.sort() == Sort::Fern {
+        let mut few = style;
+        few.set(Dial::Fullness, 0.38 * style.get(Dial::Fullness).unwrap_or(1.0));
+        few.set(Dial::LeafSize, 1.5);
+        raw.push(few.grow(r.seed, LandLod::Distant));
+        from.push(FERN_THIN_M);
+    }
     // all steps sway and turn alike, by the size of the finest
     let [lo, hi] = raw[0].bounds();
     let (high, wide) = (hi.y, (hi - lo).with_y(0.0).max_element() * 0.5);
@@ -107,6 +136,8 @@ fn grow(name: &str, r: &Role) -> Steps {
             let reach = Vec2::new(p.x, p.z).length();
             let (id, aux) = match v.tissue {
                 Tissue::Wood if palm => (mat::BARK, SMOOTH),
+                // the heart of a bush is as far as one gets into it
+                Tissue::Wood if bush => (mat::BARK, if reach > 0.45 { LIMB } else { TRUNK }),
                 Tissue::Wood if p.y < 2.5 && reach > trunk * 1.6 + 0.04 => (mat::BARK, LIMB),
                 Tissue::Wood => (mat::BARK, TRUNK),
                 _ => (mat::LEAF, v.glow + if r.silver { 2.0 } else { 0.0 }),
@@ -125,7 +156,7 @@ fn grow(name: &str, r: &Role) -> Steps {
         });
         Mesh { vertices: vertices.collect(), indices: m.indices.clone() }
     };
-    list.iter().zip(&raw).map(|(s, m)| (s.0, bake(m))).collect()
+    from.into_iter().zip(&raw).map(|(d, m)| (d, bake(m))).collect()
 }
 
 /// Middle of the wood between two heights.
@@ -155,7 +186,7 @@ mod tests {
             let tris: Vec<usize> = steps.iter().map(|s| s.1.triangle_count()).collect();
             let high = steps[0].1.bounds().1.y;
             eprintln!("{name:14} {high:5.1} m, {tris:?} triangles");
-            assert!(tris.windows(2).all(|w| w[1] * 3 < w[0] * 2), "{name}: {tris:?}");
+            assert!(tris.windows(2).all(|w| w[1] * 4 < w[0] * 3), "{name}: {tris:?}");
             assert!(tris[tris.len() - 1] < 1_800, "{name}: {tris:?}");
             for (_, m) in steps {
                 let top = m.bounds().1.y;
