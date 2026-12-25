@@ -2,6 +2,11 @@
 //! The harbour set on the shelf of `foreplay_bouquet`. A level names a card and its settings; a
 //! better builder behind the same card changes every place that uses it.
 
+use crate::beach::{self, HutSpec, WatchSpec};
+use crate::boat::{self, BoatSpec, Sort};
+use crate::paving;
+use crate::quay::{self, Bay, Left, QuaySpec};
+use crate::jetty::{BoathouseSpec, JettySpec, boathouse, jetty};
 use crate::street::{self, StreetSpec, Thing};
 use crate::lighthouse::{LighthouseSpec, lighthouse};
 use crate::chapel::{self, ChapelSpec};
@@ -28,6 +33,12 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(LighthouseKind::new());
     shelf.add(BridgeKind::new());
     shelf.add(StreetKind::new());
+    shelf.add(BoatKind::new());
+    shelf.add(JettyKind::new());
+    shelf.add(QuayKind::new());
+    shelf.add(PavingKind::new());
+    shelf.add(BeachKind::new());
+    shelf.add(BoathouseKind::new());
     shelf.add(RampartKind::new());
     shelf.add(MillKind::new());
     shelf.add(LookoutKind::new());
@@ -78,6 +89,7 @@ pub fn plain_colour(s: Stuff, tint: f32) -> [f32; 3] {
         Stuff::Glass => [0.03, 0.04, 0.05],
         Stuff::Terracotta => [0.42, 0.17, 0.08],
         Stuff::WroughtIron | Stuff::Dark => [0.02; 3],
+        Stuff::PaintedSteel => crate::boat::paint(tint),
         Stuff::Timber => street::wood(tint),
         Stuff::Cloth => street::cloth(tint),
         Stuff::Rope => [0.42, 0.34, 0.22],
@@ -823,11 +835,323 @@ impl Kind for StreetKind {
     }
 }
 
+const BOATS: [(&str, &str); 5] = [("rowing", "Rowing boat"), ("fishing", "Fishing boat"), ("runabout", "Wooden speedboat"), ("sloop", "Sailing boat"), ("yacht", "Old motor yacht")];
+
+struct BoatKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl BoatKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("sort", "Boat", "what sort of boat", &BOATS, "fishing").front(),
+            Setting::count("paint", "Paint", "which colours it is painted in", [0, 5], 0).front(),
+            Setting::dial("size", "Size", "against the usual length of its sort", [0.8, 1.3], 1.0, "").front(),
+        ];
+        let card = Card { id: "riviera.boat".into(), name: "Boats".into(), family: Family::Buildings, words: "boat ship rowing fishing speedboat runabout sail sloop yacht harbour sea water".into() };
+        Self { card, settings }
+    }
+}
+
+impl Kind for BoatKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot, Draw::Line], slope: [0.0, 90.0], spacing: 12.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 3, rank: 300, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let name = s.choice(&self.settings, "sort");
+        let sort = Sort::ALL[BOATS.iter().position(|b| b.0 == name).ok_or("no such boat")?];
+        let size = f64::from(s.number(&self.settings, "size"));
+        let m = boat::boat(&BoatSpec { sort, size, paint: s.number(&self.settings, "paint") as u32, seed: ask.seed });
+        let mut grown = Grown::of(parts(&m), (sort.long() * size * 0.5) as f32);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+const BEACH: [(&str, &str); 6] = [("hut", "Surf hut"), ("watch", "Lifeguard tower"), ("rack", "Rack of surfboards"), ("board", "Surfboard in the sand"), ("lounger", "Lounger"), ("towel", "Towel")];
+
+struct BeachKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl BeachKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("thing", "Thing", "what stands on the beach", &BEACH, "lounger").front(),
+            Setting::dial("high", "Height", "of the tower's floor", [1.8, 4.0], 2.75, "m").front(),
+            Setting::dial("drop", "Steps", "from the hut's deck down to the sand", [0.2, 2.6], 0.7, "m"),
+            Setting::dial("sunk", "Footing", "how far posts go down under the middle", [0.3, 5.0], 1.2, "m"),
+            Setting::dial("ramp", "Ramp", "its foot over or under the sand at the tower's middle", [-1.5, 1.5], 0.0, "m"),
+            Setting::count("walls", "Walls", "which paint the hut has", [0, 9], 2),
+            Setting::count("shutters", "Shutters", "which paint the hut's shutters have", [0, 9], 4),
+        ];
+        let card = Card { id: "riviera.beach".into(), name: "Surf beach".into(), family: Family::Buildings, words: "beach surf hut bar cafe lifeguard tower surfboard rack lounger deck chair towel sand".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`Structure`](crate::church::Structure) or, for what is small, a
+/// [`BuildingModel`]; the sea is towards the front, and the hut's deck is its height 0.
+impl Kind for BeachKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, s: &Settings) -> Habits {
+        let (spacing, variants) = match s.choice(&self.settings, "thing").as_str() {
+            "hut" => (18.0, 1),
+            "watch" => (60.0, 1),
+            "rack" => (5.0, 2),
+            _ => (2.4, 5),
+        };
+        Habits { draws: &[Draw::Spot, Draw::Line], slope: [0.0, 14.0], spacing, size: [1.0, 1.0], turn: Turn::ToWay, variants, rank: 280, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let house = |h: crate::church::Structure, foot: f32| {
+            let mut grown = Grown::of(parts(&h.model), foot);
+            grown.native = Some(Arc::new(h));
+            grown
+        };
+        let small = |m: BuildingModel, foot: f32| {
+            let mut grown = Grown::of(parts(&m), foot);
+            grown.native = Some(Arc::new(m));
+            grown
+        };
+        Ok(match s.choice(&self.settings, "thing").as_str() {
+            "hut" => house(beach::hut(&HutSpec { drop: of("drop"), sunk: of("sunk"), paint: ["walls", "shutters"].map(|k| s.number(&self.settings, k) as usize), seed: ask.seed, ..HutSpec::default() }), 7.5),
+            "watch" => house(beach::watchtower(&WatchSpec { high: of("high"), sunk: of("sunk"), ramp: of("ramp"), seed: ask.seed }), 2.2),
+            "rack" => small(beach::rack(ask.seed), 1.6),
+            "board" => small(beach::standing_board(ask.seed), 0.3),
+            "lounger" => small(beach::lounger(ask.seed), 1.0),
+            "towel" => small(beach::towel(ask.seed), 0.9),
+            other => return Err(format!("no {other} on this beach")),
+        })
+    }
+}
+
+const QUAY: [(&str, &str); 6] = [("plain", "Quay"), ("steps", "Steps to the water"), ("landing", "Landing of a jetty"), ("coil", "Coil of rope"), ("line", "Mooring line"), ("net", "Heap of nets")];
+
+struct QuayKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl QuayKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("part", "Part", "a stretch of the quay, or what lies on it", &QUAY, "plain").front(),
+            Setting::dial("long", "Length", "of this stretch", [2.0, 12.0], 6.0, "m").front(),
+            Setting::dial("inner", "Paving", "from its middle line to the kerb", [1.5, 12.0], 5.0, "m").front(),
+            Setting::dial("outer", "Edge", "from its middle line to the face of the wall", [1.0, 5.0], 2.0, "m"),
+            Setting::dial("high", "Height", "of the paving over the water", [0.6, 3.5], 1.7, "m"),
+            Setting::dial("deep", "Depth", "of the wall's foot under the paving", [1.0, 12.0], 2.6, "m"),
+            Setting::switch("start", "Start seen", "nothing stands before its start", false),
+            Setting::switch("finish", "End seen", "nothing stands behind its end", false),
+        ];
+        let card = Card { id: "riviera.quay".into(), name: "Stone quay".into(), family: Family::Buildings, words: "quay harbour wall paving slabs steps water coping rope coil net mooring promenade".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`]; it runs along +x from the origin with the sea towards +z.
+impl Kind for QuayKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot, Draw::Line], slope: [0.0, 90.0], spacing: 6.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 5, rank: 540, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let bay = |bay| {
+            quay::quay(&QuaySpec { bay, long: of("long"), inner: of("inner"), outer: of("outer"), high: of("high"), deep: of("deep"), ends: ["start", "finish"].map(|k| s.on(&self.settings, k)), seed: ask.seed })
+        };
+        let (m, foot) = match s.choice(&self.settings, "part").as_str() {
+            "plain" => (bay(Bay::Plain), of("long")),
+            "steps" => (bay(Bay::Steps), of("long")),
+            "landing" => (bay(Bay::Landing), of("long")),
+            "coil" => (quay::left(Left::Coil, of("high"), ask.seed), 0.5),
+            "line" => (quay::left(Left::Line, of("high"), ask.seed), 0.5),
+            "net" => (quay::left(Left::Net, of("high"), ask.seed), 1.3),
+            other => return Err(format!("no {other} on this quay")),
+        };
+        let mut grown = Grown::of(parts(&m), foot as f32);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+const PAVING: [(&str, &str); 4] = [("sun", "Round square with a sun"), ("lane", "Lane"), ("white", "White village's square"), ("tread", "Tread of a white lane")];
+
+struct PavingKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl PavingKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("part", "Paving", "what is paved", &PAVING, "sun").front(),
+            Setting::dial("radius", "Radius", "of a round square", [3.0, 24.0], 12.0, "m").front(),
+            Setting::dial("inner", "Middle", "radius left free for a fountain or a tree", [0.5, 6.0], 3.0, "m"),
+            Setting::dial("long", "Length", "of a lane, or of one tread", [0.3, 60.0], 10.0, "m").front(),
+            Setting::dial("wide", "Width", "of a lane", [1.0, 8.0], 3.0, "m").front(),
+            Setting::dial("drop", "Edge", "how far a tread's white edge goes down", [0.1, 3.0], 0.4, "m"),
+        ];
+        let card = Card { id: "riviera.paving".into(), name: "Paved square and lanes".into(), family: Family::Buildings, words: "paving square plaza piazza lane steps flagstones slabs whitewash village".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`]; what is walked on is its height 0.
+impl Kind for PavingKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 12.0], spacing: 20.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 5, rank: 200, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let (m, foot) = match s.choice(&self.settings, "part").as_str() {
+            "sun" => (paving::sun_square(of("radius"), of("inner").min(of("radius") - 1.5), ask.seed), of("radius")),
+            "lane" => (paving::lane(of("long"), of("wide"), ask.seed), of("long")),
+            "white" => (paving::white_square(of("radius"), ask.seed), of("radius")),
+            "tread" => (paving::tread(of("long"), of("wide"), of("drop"), ask.seed), of("wide") * 0.5),
+            other => return Err(format!("no {other} to pave")),
+        };
+        let mut grown = Grown::of(parts(&m), foot as f32);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+struct JettyKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl JettyKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::dial("long", "Length", "from the shore to its end", [6.0, 80.0], 24.0, "m").front(),
+            Setting::dial("wide", "Width", "of its deck", [1.6, 5.0], 3.0, "m").front(),
+            Setting::dial("head", "Wide end", "metres of its end that are wider; 0 for none", [0.0, 14.0], 0.0, "m").front(),
+            Setting::dial("high", "Height", "the deck over the water", [0.6, 3.0], 1.7, "m"),
+            Setting::dial("deep", "Depth", "of the water under the deck, measured from the deck", [1.0, 12.0], 4.0, "m"),
+        ];
+        let card = Card { id: "riviera.jetty".into(), name: "Wooden jetty".into(), family: Family::Buildings, words: "jetty pier dock landing boards piles harbour sea water ladder rope".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`]; the deck is its height 0.
+impl Kind for JettyKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 90.0], spacing: 14.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 2, rank: 520, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let long = of("long");
+        // a wide end needs room behind it
+        let head = if of("head") < 2.0 { 0.0 } else { of("head").min(long - 4.0) };
+        let m = jetty(&JettySpec { long, wide: of("wide"), head, high: of("high"), deep: of("deep"), seed: ask.seed, ..JettySpec::default() });
+        let mut grown = Grown::of(parts(&m), long as f32);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+struct BoathouseKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl BoathouseKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::dial("wide", "Width", "of the side with the great doors", [4.0, 7.0], 4.6, "m").front(),
+            Setting::dial("deep", "Length", "from the doors to the back", [5.0, 12.0], 6.6, "m").front(),
+            Setting::dial("high", "Eaves", "height of its walls", [2.6, 3.6], 2.75, "m"),
+            Setting::count("walls", "Walls", "which paint its boards have", [0, 9], 8).front(),
+            Setting::count("doors", "Doors", "which paint its doors and shutters have", [0, 9], 1).front(),
+        ];
+        let card = Card { id: "riviera.boathouse".into(), name: "Boathouse".into(), family: Family::Buildings, words: "boathouse shed boards wooden fishing harbour doors hoist".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`Structure`](crate::church::Structure).
+impl Kind for BoathouseKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot, Draw::Line], slope: [0.0, 12.0], spacing: 10.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 2, rank: 620, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let h = boathouse(&BoathouseSpec { wide: of("wide"), deep: of("deep"), high: of("high"), paint: ["walls", "doors"].map(|k| s.number(&self.settings, k) as usize), seed: ask.seed });
+        let mut grown = Grown::of(parts(&h.model), (of("deep") * 0.5 + 0.6) as f32);
+        grown.native = Some(Arc::new(h));
+        Ok(grown)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Fountain, church::Structure, house::House};
     use foreplay_bouquet::{SettingKind, Value};
+
+    #[test]
+    fn everything_on_the_waterfront_can_be_chosen() {
+        let mut shelf = Shelf::default();
+        stock(&mut shelf);
+        for k in shelf.iter().filter(|k| ["riviera.quay", "riviera.paving", "riviera.beach", "riviera.boat"].contains(&k.card().id.as_str())) {
+            for x in k.settings() {
+                let SettingKind::Choice { options, .. } = &x.kind else { continue };
+                for o in *options {
+                    let mut s = Settings::default();
+                    s.set(x, &Value::Choice(o.0.into()));
+                    let g = k.grow(&Ask::new(&s, 3)).unwrap();
+                    assert!(g.foot >= 0.25 && g.reach.is_finite() && !g.parts.is_empty(), "{} {}", k.card().id, o.0);
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_dial_can_go_to_both_ends() {
@@ -849,7 +1173,8 @@ mod tests {
                 }
                 let g = k.grow(&Ask::new(&s, 5)).unwrap();
                 // the smallest is a path wall half a metre long
-                assert!(g.foot >= 0.25 && g.height > 1.0 && g.reach.is_finite(), "{} foot {} height {} reach {}", k.card().id, g.foot, g.height, g.reach);
+                let low = ["riviera.quay", "riviera.paving", "riviera.beach"].contains(&k.card().id.as_str());
+                assert!(g.foot >= 0.25 && (low || g.height > 1.0) && g.reach.is_finite(), "{} foot {} height {} reach {}", k.card().id, g.foot, g.height, g.reach);
                 let native = g.native.unwrap();
                 let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).or_else(|| native.downcast_ref::<Structure>().map(|c| &c.model)).or_else(|| native.downcast_ref::<BuildingModel>()).unwrap();
                 assert!(model.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())), "{} at its {} end", k.card().id, if high { "high" } else { "low" });
