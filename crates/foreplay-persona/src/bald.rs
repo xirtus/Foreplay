@@ -25,7 +25,7 @@ pub const SIDES: [(&str, f32, f32); 6] = [
 
 /// More bare scalp than this reads as going bald. The fine line of a parting
 /// stays below it.
-pub const TOO_BARE: f32 = 0.04;
+pub const TOO_BARE: f32 = 0.02;
 
 /// Skin below black hair is redder and brighter than this (8-bit red, and red
 /// over blue).
@@ -60,7 +60,8 @@ pub fn bare_scalp(studio: &mut FaceStudio, draft: &FaceDraft) -> Result<Vec<(&'s
     if points.len() < 40 {
         return Ok(Vec::new());
     }
-    // The scalp bulges out from here, which tells what faces the camera.
+    // The scalp bulges out from here, which tells what faces the camera. At
+    // the very edge of the head a pixel is half hair, half forehead.
     let middle = Vec3::new(0.0, 164.5, 0.5);
     let mut out = Vec::new();
     for (name, yaw, pitch) in SIDES {
@@ -70,17 +71,22 @@ pub fn bare_scalp(studio: &mut FaceStudio, draft: &FaceDraft) -> Result<Vec<(&'s
         for (q, p) in &points {
             let at = picture.stage.place(*p);
             let away = picture.stage.turn * (*q - middle).normalize();
-            if away.dot((picture.stage.camera.eye - at).normalize()) < 0.35 {
+            if away.dot((picture.stage.camera.eye - at).normalize()) < 0.5 {
                 continue;
             }
             let Some((x, y, _)) = picture.stage.camera.project(at, picture.width, picture.height) else { continue };
             if x < 0.0 || y < 0.0 || x as usize >= picture.width || y as usize >= picture.height {
                 continue;
             }
-            let i = 3 * (y as usize * picture.width + x as usize);
-            let (red, blue) = (f32::from(picture.rgb[i]), f32::from(picture.rgb[i + 2]));
+            // A spot is a few millimetres wide; single hairs may stand apart.
+            let skin = |dx: usize, dy: usize| {
+                let (x, y) = (x as usize + dx, y as usize + dy);
+                let i = 3 * (y.saturating_sub(1).min(picture.height - 1) * picture.width + x.saturating_sub(1).min(picture.width - 1));
+                let (red, blue) = (f32::from(picture.rgb[i]), f32::from(picture.rgb[i + 2]));
+                red > SKIN[0] && red > SKIN[1] * blue
+            };
             seen += 1;
-            bare += usize::from(red > SKIN[0] && red > SKIN[1] * blue);
+            bare += usize::from((0..9).filter(|k| skin(k % 3, k / 3)).count() >= 6);
         }
         if seen > 20 {
             out.push((name, bare as f32 / seen as f32));
