@@ -83,10 +83,10 @@ earlier tracing by hand had not done that, and moved the trunk twice as far:
 | | Filmed | Here |
 | --- | --- | --- |
 | One kick | 1.65 s | 1.7 s |
-| Chest, up and down | 10° and 12° | 11° and 9° |
-| Body bends, to its belly and to its back | 42° and 25° | 40° and 19° |
-| Tail off the line of the chest, down and up | 0.32 and 0.18 lengths | 0.26 and 0.12 |
-| Tail hangs slack right after the kick (by hand) | 0.17 lengths | 0.16 |
+| Chest, up and down | 10° and 12° | 12° and 10° |
+| Body bends, to its belly and to its back | 42° and 25° | 43° and 23° |
+| Tail off the line of the chest, down and up | 0.32 and 0.18 lengths | 0.30 and 0.17 |
+| Tail hangs slack right after the kick (by hand) | 0.17 lengths | 0.15 |
 | Trunk rises and sinks, from top to bottom | 0.06 lengths | 0.06 |
 | Glide after it | about 3.5 s | two thirds of the time |
 
@@ -95,6 +95,9 @@ the back arches in one round curve, the trunk rises and sinks. It never swims
 along a string: it wanders to both sides and up and down on its way, and lolls.
 The arch is all behind the chest, so the nose keeps its line. The test
 `a_kick_is_the_one_on_film` holds these numbers.
+The flukes are thrown on in line with the peduncle, up as well as down, as the
+film shows. After a sprint a dolphin stops kicking and lets its speed run out;
+it brakes only where it has to stop.
 The orca does the same as often as it was tagged at sea; how it kicks is a guess.
 
 ### Play
@@ -227,6 +230,25 @@ nobody traced moves its joints as its film does, that three of the films bend
 the elbow and turn the front edges as the pelican does, how far an elbow is from
 straight at its longest, how far the fingertips bend, and how a glider holds its
 wings.
+
+A glide is never still (`Way::floats`). Both arms, both hands and the whole bird
+go to and fro all the time, each at a pace of its own, on top of what gusts do:
+
+| Gliding pelican | Filmed, one standard deviation | Here |
+| --- | --- | --- |
+| Arms up and down | 1.1° and 1.7°, about every 0.5 s | 1.4°, 0.5 s |
+| Hands against the arms | 0.9° and 1.8°, every 0.4 to 0.5 s | 1.5°, 0.45 s |
+| Leans to both sides | 1.7°, every 0.7 s | 1.7°, 0.7 s |
+| Trunk up and down | 0.8 % of the span, every 0.7 s | 0.8 % |
+| Wings drawn in as the glide goes on | up to a tenth of the span | the same |
+| Height over the water, gliding and beating | 0.33 m and 0.52 m (Hainsworth 1988) | 0.2 m more as it beats |
+
+The first four are from two glides of a young white pelican with a camera on its
+bill, at life speed (it beats 3 times a second there). Out of a glide the wings
+go down at once and all the way; the last beat ends where the wings pass level
+on the way up (`Way::starts`, `Way::ends`). Guesses: that other birds do it as
+much, how often the wings draw in, how the nose goes, how alike both wings are,
+and how long a burst of beats and a glide last.
 
 A new bird: write it a `Way` (`air::beats` gives the beats from weight, span and
 wing area), and give it to its `Manner` with its span and where its wingtips are
