@@ -12,10 +12,11 @@ use crate::swim::{Stroke, Swimmer};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
-use std::f32::consts::TAU;
+use foreplay_motion::animal::fins::{self, Ride};
 
 /// What makes one kind of ray: its shape, its colours and how it flies. In
 /// the plan of each one unit is the width of its disc and ahead is -x.
+#[derive(Debug)]
 pub struct Kind {
     /// The width of its disc in millimetres.
     pub wide: f32,
@@ -54,10 +55,17 @@ pub struct Kind {
     pub rough: f32,
     pub sting: Option<[Vec3; 3]>,
     pub stroke: Stroke,
-    /// Beats a second when it cruises, and how many more when it hurries.
-    pub beat: [f32; 2],
-    /// How far each fold of a wing swings.
-    pub swing: f32,
+    /// How it goes: on its wings, or on the waves along its rim.
+    pub goes: Goes,
+}
+
+/// The way of a ray, from Instinct.
+#[derive(Clone, Copy, Debug)]
+pub enum Goes {
+    Wings(&'static fins::Wing),
+    /// And the places along its disc, back from the head, that each have a
+    /// bone at the left and at the right, evenly spread.
+    Rim(&'static fins::Rim, [f32; 9]),
 }
 
 pub static BAT_RAY: Kind = Kind {
@@ -92,8 +100,7 @@ pub static BAT_RAY: Kind = Kind {
         turn: 0.9,
         rises: false,
     },
-    beat: [0.42, 0.62],
-    swing: 0.24,
+    goes: Goes::Wings(&fins::BAT_RAY),
 };
 
 /// Front and rear edge of the disc, by the way out from its middle.
@@ -303,14 +310,61 @@ impl Kind {
     fn bones(&self) -> Vec<Vec3> {
         let mut all = vec![self.set(self.mid)];
         for side in [1.0f32, -1.0] {
-            all.extend(
-                self.folds
-                    .map(|s| self.set(vec3(self.hinge, self.mid.y, s * side))),
-            );
+            let mut hinge = |x: f32, s: f32| all.push(self.set(vec3(x, self.mid.y, s * side)));
+            match self.goes {
+                Goes::Wings(_) => self.folds.map(|s| hinge(self.hinge, s)).len(),
+                Goes::Rim(_, rows) => rows.map(|x| hinge(x, self.folds[0])).len(),
+            };
         }
         let high = (self.whip)(0, 48, 0.0).y;
         all.extend(self.joints.map(|x| self.set(vec3(x, high, 0.0))));
         all
+    }
+
+    /// How far out the disc goes at `x`.
+    fn edge(&self, x: f32) -> f32 {
+        let inside = |s: f32| {
+            let [front, rear] = (self.edges)(s);
+            front < x && x < rear
+        };
+        (1..=50)
+            .rev()
+            .map(|i| 0.01 * i as f32)
+            .find(|&s| inside(s))
+            .unwrap_or(0.0)
+    }
+
+    /// Bones in each half of its disc.
+    fn count(&self) -> usize {
+        match self.goes {
+            Goes::Wings(_) => self.folds.len(),
+            Goes::Rim(_, rows) => rows.len(),
+        }
+    }
+
+    /// What a place of the rim hangs on: the bones it lies between, and the
+    /// trunk the nearer it is to that.
+    fn rim(&self, rows: &[f32], p: Vec3) -> Held {
+        let lone = 1 + if p.z > 0.0 { 0 } else { rows.len() };
+        let last = rows.len() - 1;
+        // Three of them, so that the waves are round.
+        let at = (p.x - rows[0]) / (rows[last] - rows[0]) * last as f32;
+        let at = at.clamp(0.5, last as f32 - 0.5);
+        let k = (at.round() as usize).clamp(1, last - 1);
+        let t = at - k as f32;
+        let (a, c) = (0.5 * (0.5 - t).powi(2), 0.5 * (0.5 + t).powi(2));
+        let out = smooth(self.folds[0] - 0.07, self.folds[0] + 0.09, p.z.abs());
+        // The tail does not wave with the rim beside it.
+        let out = out * smooth(self.tail[0], self.tail[0] - 0.03, p.x);
+        (
+            [
+                0,
+                (lone + k - 1) as u8,
+                (lone + k) as u8,
+                (lone + k + 1) as u8,
+            ],
+            [1.0 - out, out * a, out * (1.0 - a - c), out * c],
+        )
     }
 
     /// What a place of the plan hangs on.
@@ -334,10 +388,12 @@ impl Kind {
             (0, 0, 0.0)
         };
         let s = p.z.abs();
-        let count = self.folds.len();
+        let count = self.count();
         // The belly fins and the whip belong to the back, not to the wings.
         let (lone, (a, b, t)) = if p.x > self.tail[0] || (s < 0.07 && p.x > self.tail[1]) {
             (1 + 2 * count, chain(&self.joints, p.x))
+        } else if let Goes::Rim(_, rows) = &self.goes {
+            return self.rim(rows, p);
         } else if p.z > 0.0 {
             (1, chain(&self.folds, s))
         } else {
@@ -419,25 +475,29 @@ impl Kind {
             kind: self,
             way: Swimmer::new(self.stroke, rest, at, yaw, time),
             beat: time.fract(),
-            work: 1.0,
+            work: 0.0,
+            pace: 1.0,
+            left: 1.0 + (time * 3.0).fract() * 4.0,
+            still: 0.0,
+            ride: Ride::default(),
         }
     }
 }
 
-/// One that flies through the water on its wings, gliding now and then.
-#[derive(Clone)]
+/// One that swims on its wings or its rim. The wings glide now and then.
+#[derive(Clone, Debug)]
 pub struct Ray {
     kind: &'static Kind,
     pub way: Swimmer,
     beat: f32,
-    /// How hard its wings work, 0 when it glides.
+    /// How hard it works, 0 when it only hangs there.
     work: f32,
-}
-
-impl std::fmt::Debug for Ray {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Ray").field("way", &self.way).field("beat", &self.beat).field("work", &self.work).finish_non_exhaustive()
-    }
+    /// How fast its beat runs, against its own.
+    pace: f32,
+    /// Beats until it glides again, and seconds left of a glide.
+    left: f32,
+    still: f32,
+    ride: Ride,
 }
 
 impl Ray {
@@ -447,14 +507,53 @@ impl Ray {
         BAT_RAY.swimmer(at, yaw, time)
     }
 
+    /// How fast it is, in lengths of its disc a second.
+    fn quick(&self) -> f32 {
+        let wide = 0.001 * self.kind.wide;
+        let long = match self.kind.goes {
+            Goes::Wings(w) => w.long * wide,
+            Goes::Rim(..) => self.kind.tail[0] * wide,
+        };
+        self.way.speed / long
+    }
+
     pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
         self.way.step(dt, place, hurry);
-        let quick = smooth(0.7, 1.6, self.way.speed / self.way.stroke.slow);
-        // When it cruises it rests its wings for a moment after some beats.
-        let rest = smooth(0.55, 0.9, (self.way.time * 0.62).sin()) * (1.0 - quick);
-        let soft = 1.0 - (-2.2 * dt).exp();
-        self.work += (0.55 + 0.45 * quick - 0.45 * rest - self.work) * soft;
-        self.beat = (self.beat + dt * (self.kind.beat[0] + self.kind.beat[1] * quick)).fract();
+        let soft = |rate: f32| 1.0 - (-rate * dt).exp();
+        let slow = self.way.stroke.slow;
+        let go = smooth(0.0, 0.7 * slow, self.way.speed);
+        self.work += (0.16 + 0.84 * go - self.work) * soft(1.5);
+        let quick = self.quick();
+        match self.kind.goes {
+            Goes::Wings(w) => {
+                let calm = !hurry && self.way.speed < 1.5 * slow && self.way.bend.abs() < 0.5;
+                self.still = if calm {
+                    (self.still - dt).max(0.0)
+                } else {
+                    0.0
+                };
+                let run = if self.still > 0.0 { 0.0 } else { 1.0 };
+                // It stops at the top, where the wings stand for a moment.
+                self.pace += (run - self.pace) * soft(9.0);
+                let rate = w.rate(quick);
+                let on = dt * rate * self.pace;
+                self.left -= on;
+                self.beat += on;
+                if self.beat >= 0.98 && self.left <= 0.0 && calm {
+                    self.still = w.glides[1] * (0.7 + 0.6 * (self.way.time * 7.3).fract());
+                    self.left = w.glides[0] * (0.6 + 0.8 * (self.way.time * 3.7).fract());
+                }
+                self.beat = self.beat.fract();
+                let (high, _) = w.high(self.beat);
+                let push = w.push(self.beat) * self.pace;
+                self.ride.step(dt, push, w.usual(), high * self.work, rate);
+                let on = self.ride.surge() * w.ride[0] * self.way.speed * dt;
+                self.way.at += self.way.ahead() * on;
+            }
+            Goes::Rim(rim, _) => {
+                self.beat = (self.beat + dt * rim.rate(quick)).fract();
+            }
+        }
     }
 
     #[must_use]
@@ -468,29 +567,58 @@ impl Ray {
             ref rest,
             ..
         } = self.way;
-        let wave = |late: f32| (self.beat * TAU - late).sin();
-        let count = self.kind.folds.len();
-        let large = self.kind.wide / BAT_RAY.wide;
+        let count = self.kind.count();
+        let wide = 0.001 * self.kind.wide;
+        let (lift, nod, lean) = match self.kind.goes {
+            Goes::Wings(w) => (
+                w.ride[1] * wide * self.ride.up(),
+                0.12 * self.ride.nod(),
+                0.62,
+            ),
+            // The middle of one that waves its rim stays level and still,
+            // its head a little up.
+            Goes::Rim(..) => (0.0, 0.10 * self.work, 0.22),
+        };
         let trunk = Quat::from_rotation_y(yaw)
-            * Quat::from_rotation_x(-tilt - 0.05 * self.work * wave(0.9))
-            * Quat::from_rotation_z((-0.62 * bend).clamp(-0.6, 0.6));
-        let at = at - Vec3::Y * (0.030 * large * self.work * wave(0.3));
+            * Quat::from_rotation_x(-tilt - nod)
+            * Quat::from_rotation_z((-lean * bend).clamp(-0.6, 0.6));
+        let at = at + Vec3::Y * lift;
         let mut joints = vec![(trunk, at)];
         for side in [1.0f32, -1.0] {
-            let (mut up, mut start) = (trunk, at);
-            let mut from = 0;
-            for k in 0..count {
-                let bone = 1 + k + if side > 0.0 { 0 } else { count };
-                start += up * (rest[bone] - rest[from]);
-                // The tip comes after the shoulder, and higher than it goes low.
-                let late = 0.50 * k as f32;
-                let lift = self.work * (self.kind.swing * wave(late) + 0.045) + 0.035;
-                // The rear edge follows the front one.
-                let twist = 0.10 * self.work * wave(late + 1.45);
-                up = (up * Quat::from_rotation_z(side * lift) * Quat::from_rotation_x(twist))
-                    .normalize();
-                joints.push((up, start));
-                from = bone;
+            let first = 1 + if side > 0.0 { 0 } else { count };
+            match self.kind.goes {
+                Goes::Wings(w) => {
+                    let (mut up, mut start) = (trunk, at);
+                    let mut from = 0;
+                    // The outer wing reaches further in a turn.
+                    let full = self.work * (1.0 - 0.22 * (bend * side).clamp(-1.0, 1.0));
+                    let folds = w.folds(self.kind.folds, self.beat, full);
+                    for (k, [lift, twist]) in folds.into_iter().enumerate() {
+                        let bone = first + k;
+                        start += up * (rest[bone] - rest[from]);
+                        up = (up
+                            * Quat::from_rotation_z(side * lift)
+                            * Quat::from_rotation_x(twist))
+                        .normalize();
+                        joints.push((up, start));
+                        from = bone;
+                    }
+                }
+                Goes::Rim(rim, rows) => {
+                    let quick = self.quick();
+                    for (k, x) in rows.into_iter().enumerate() {
+                        let bone = first + k;
+                        let high = rim.high(x / self.kind.tail[0], self.beat, quick);
+                        // In a turn it waves the outer side more.
+                        let full = self.work * (1.0 - 0.35 * (bend * side).clamp(-1.0, 1.0));
+                        let edge = (self.kind.edge(x) - self.kind.folds[0]).max(0.08);
+                        let lift = (full * high / edge).atan().clamp(-0.55, 0.55);
+                        joints.push((
+                            (trunk * Quat::from_rotation_z(side * lift)).normalize(),
+                            at + trunk * (rest[bone] - rest[0]),
+                        ));
+                    }
+                }
             }
         }
         let (mut up, mut start) = (trunk, at);
@@ -500,7 +628,9 @@ impl Ray {
             start += up * (rest[bone] - rest[from]);
             let late = 0.7 * k as f32;
             let sway = 0.035 * (time * 1.1 - late).sin() - 0.10 * bend;
-            let nod = 0.030 * self.work * wave(late + 0.6);
+            // It trails: what the trunk does it does not follow at once.
+            let nod = 0.8 * nod + 0.012 * (time * 0.8 - late).sin();
+            let nod = if k == 0 { nod } else { 0.2 * nod };
             up = (up * Quat::from_rotation_y(sway) * Quat::from_rotation_x(nod)).normalize();
             joints.push((up, start));
             from = bone;
@@ -560,5 +690,16 @@ mod tests {
         crate::swim::look_over(&grow(), &ray.pose(), 1.72);
         let ray = STINGRAY.swimmer(Vec3::ZERO, 0.0, 0.0);
         crate::swim::look_over(&STINGRAY.grow(), &ray.pose(), 2.5);
+    }
+
+    #[test]
+    fn nothing_jerks() {
+        for (name, kind) in [("manta", &MANTA), ("bat", &BAT_RAY), ("sting", &STINGRAY)] {
+            let mut ray = kind.swimmer(Vec3::ZERO, 0.0, 0.3);
+            crate::swim::no_jerks(name, 0.001 * kind.wide, 0.12, |dt, place, hurry| {
+                ray.step(dt, place, hurry);
+                (ray.way.at, ray.pose())
+            });
+        }
     }
 }
