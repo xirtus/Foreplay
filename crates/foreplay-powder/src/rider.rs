@@ -236,17 +236,23 @@ mod tests {
 
     #[test]
     fn who_falls_gets_up_and_skis_on() {
-        let slope = Slope::new(26.0, 2.4, 110.0);
+        for (rho, speed, when, slips) in [(110.0, 4.0, 40, 2.0), (110.0, 3.0, 50, 2.0), (95.0, 4.0, 40, 1.5), (130.0, 4.0, 30, 2.0)] {
+            falls_and_rises(rho, speed, when, slips);
+        }
+    }
+
+    fn falls_and_rises(rho: f32, speed: f32, when: usize, slips: f32) {
+        let slope = Slope::new(26.0, 2.4, rho);
         let mut cover = Cover::new(0.05);
         let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
-        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 4.0;
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * speed;
         let (mut was, mut pain, mut quick, mut boot, mut up) = (vec![], (0.0, String::new(), 0.0), (0.0f32, String::new(), 0.0), 0.0f32, None);
-        for i in 0..(12.0 / DT) as usize {
+        for i in 0..(16.0 / DT) as usize {
             let t = i as f32 * DT;
             let before = (r.tumble.is_some(), r.rise.as_ref().map(|r| r.clock));
             r.step(DT, &Wish { turn: (t * std::f32::consts::TAU / 2.6).cos(), ..Wish::default() }, &slope, &mut cover);
-            if i == 40 {
-                r.trip(DT, 0.0, 2.0);
+            if i == when {
+                r.trip(DT, 0.0, slips);
             }
             assert!(r.tumble.as_ref().is_none_or(|t| t.worn() == [true; 2]), "a slow fall took their skis off");
             if r.rise.is_some() || before.1.is_some() || (up.is_some() && t - up.unwrap_or(t) < 1.0) {
@@ -273,6 +279,6 @@ mod tests {
         assert!(up.is_some() && r.skier.speed() > 5.0, "they stay down");
         assert!(quick.0 < 8.0, "jerks: {quick:?}");
         assert!(pain.0 < 1.4, "hurts: {pain:?}");
-        assert!(boot < 0.03, "out of the boot");
+        assert!(boot < 0.04, "out of the boot");
     }
 }

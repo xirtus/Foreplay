@@ -111,6 +111,16 @@ impl Rise {
         WAY[WAY.len() - 1].1[1] * self.one.build.size
     }
 
+    /// Hips and knees turn no further than they can: the ski goes along with the boot.
+    fn rein(&self, leg: [usize; 3], g: &mut Globals) {
+        for j in leg {
+            if let (Some(rule), Some(p)) = (self.one.rules.rules[j], self.one.build.sk.parents[j]) {
+                let up = g.rot[p];
+                self.one.set(j, up * rule.ease(up.inverse() * g.rot[j]), g);
+            }
+        }
+    }
+
     /// `dt` seconds on. `snow` is how high it lies where they press it down.
     pub fn step(&mut self, dt: f32, out: Vec3, snow: impl Fn(f32, f32) -> f32, now: &mut Skiing) {
         self.clock += dt;
@@ -203,16 +213,13 @@ impl Rise {
                 let front = (knee - hip).reject_from_normalized(old) + mixed.rot[leg[0]] * Vec3::Z * 0.03 * size;
                 bend(&self.one, *leg, ankle.lerp(sole.ankle, set), front, &mut mixed);
                 self.one.set(leg[2], turn, &mut mixed);
-                // Hips and knees turn no further than they can: the ski goes along with the boot meanwhile.
-                for j in leg {
-                    if let (Some(rule), Some(p)) = (self.one.rules.rules[*j], self.one.build.sk.parents[*j]) {
-                        let up = mixed.rot[p];
-                        let q = up * rule.ease(up.inverse() * mixed.rot[*j]);
-                        self.one.set(*j, q, &mut mixed);
-                    }
-                }
+                self.rein(*leg, &mut mixed);
             }
             *g = mixed;
+        } else {
+            for leg in self.one.joints.legs {
+                self.rein(leg, g);
+            }
         }
 
         for k in 0..2 {

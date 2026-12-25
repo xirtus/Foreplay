@@ -417,7 +417,10 @@ impl Skier {
         let set = (set + stop).clamp(-1.24, 1.24);
         self.edge += (set - self.edge) * (1.0 - (-11.0 * dt).exp());
         let packed = spots[2].rho.max(fresh.rho);
-        let banks = push * self.edge.abs().tan().min(0.85) * (self.sunk / 0.08).min(1.0);
+        // Soft snow gives way under a tilted ski until the whole base lies on a bank it has pressed itself, and
+        // then pushes back square to the base. Hard snow lets in no more than the edge.
+        let gives = (1.0 - (packed - 200.0) / 200.0).clamp(0.0, 1.0);
+        let banks = push * self.edge.abs().tan().min(0.85) * (self.sunk / 0.08).min(1.0).max(gives);
         let grip = holds(packed, self.edge, push, self.skis.length).max(banks) + 0.10 * push;
         // What scrapes already slows them, and cannot hold them as well.
         let holding =
@@ -632,6 +635,29 @@ mod tests {
 
     fn rest() -> Wish {
         Wish::default()
+    }
+
+    /// In soft snow the whole base pushes: a turn on a 27 degree slope pulls at them with more than half
+    /// their weight, where an edge alone would hold a tenth.
+    #[test]
+    fn soft_snow_holds_a_turn() {
+        for rho in [80.0, 110.0] {
+            let slope = Slope::new(27.0, 1.5, rho);
+            let mut cover = Cover::new(0.05);
+            let mut s = Skier::new(&slope, &cover, 0.0, 0.0, 0.0).with(Build::default(), Skis::POWDER);
+            s.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 8.5;
+            let (mut was, mut pulls) = (0.0, 0.0);
+            for i in 0..72 {
+                s.step(1.0 / 60.0, &Wish { turn: 1.0, ..Wish::default() }, &slope, &mut cover);
+                let way = s.velocity.x.atan2(s.velocity.z);
+                if i >= 24 {
+                    pulls += wrap(way - was) * 60.0 * s.speed() / 48.0;
+                }
+                was = way;
+            }
+            println!("{rho}: {pulls:.1} m/s2, {:.0} degrees round, {:.1} m/s", was.to_degrees(), s.speed());
+            assert!((5.0..13.0).contains(&pulls) && was > 0.7 && s.speed() < 11.5, "{pulls} {was}");
+        }
     }
 
     /// Standing still in fresh snow they sink to about the knee; at speed they come up.
