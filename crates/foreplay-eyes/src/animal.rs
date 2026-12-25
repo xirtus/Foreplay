@@ -38,6 +38,10 @@ pub enum AnimalEye {
     Wolf,
     /// The same, a little greener, and orange below the pupil.
     WolfMale,
+    /// Brown, round, with a lighter ring inside.
+    Dog,
+    /// Ice blue, a dark rim.
+    DogBlue,
     /// Amber to tan, an upright oval.
     Lynx,
     /// Grey green to amber, round. A cat this large has a round pupil.
@@ -208,7 +212,7 @@ impl AnimalEye {
             Self::Raccoon => 6.5,
             Self::Mouse => 1.6,
             Self::Wolf => 11.0,
-            Self::WolfMale => 11.0,
+            Self::WolfMale | Self::Dog | Self::DogBlue => 11.0,
             Self::Lynx => 11.5,
             Self::Puma => 15.0,
             Self::Lion => 20.0,
@@ -493,6 +497,30 @@ impl AnimalEye {
                     round,
                     [0.225, 0.196, 0.092],
                     [0.160, 0.126, 0.054],
+                    RUFF,
+                )
+            },
+            Self::Dog => Look {
+                white: Vec3::new(0.11, 0.075, 0.060),
+                zone: 0.44,
+                ..look(
+                    0.70,
+                    0.36,
+                    round,
+                    [0.014, 0.0065, 0.004],
+                    [0.007, 0.0035, 0.0025],
+                    RUFF,
+                )
+            },
+            Self::DogBlue => Look {
+                white: Vec3::new(0.36, 0.29, 0.26),
+                zone: 0.44,
+                ..look(
+                    0.70,
+                    0.26,
+                    round,
+                    [0.300, 0.420, 0.520],
+                    [0.180, 0.290, 0.420],
                     RUFF,
                 )
             },
