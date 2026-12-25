@@ -26,6 +26,7 @@ serde_json = { workspace = true }
 foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-fps = { path = "../foreplay-fps" }
+foreplay-causeway = { path = "../foreplay-causeway" }
 foreplay-caves = { path = "../foreplay-caves" }
 foreplay-riviera = { path = "../foreplay-riviera" }
 foreplay-bouquet = { path = "../foreplay-bouquet" }
