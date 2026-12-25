@@ -305,6 +305,11 @@ impl GamePerson {
         self.attire.is_some()
     }
 
+    /// The real clothes, once they hang.
+    pub fn attire(&self) -> Option<&Attire> {
+        self.attire.as_ref().map(|a| &a.0)
+    }
+
     /// The body in a pose, with the skull there.
     pub fn lay(&self, pose: &PoseSpec, skull: Vec3, turn: Quat) -> Option<Laid> {
         let mats = self.person.bone_matrices(pose).ok()?;
