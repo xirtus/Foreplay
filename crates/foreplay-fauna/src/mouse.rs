@@ -75,8 +75,8 @@ impl Plan {
                     [0.0, 0.300, 0.950],
                 ],
                 rump: [0.0, 0.385, -0.540],
-                ear: [SKULL.at([5.2, -18.0, 6.4]), SKULL.at([9.8, -21.5, 17.2])],
-                ear_cup: [0.42, 1.95],
+                ear: [SKULL.at([5.2, -18.0, 6.4]), SKULL.at([9.6, -21.3, 16.0])],
+                ear_cup: [0.46, 1.95],
                 tail: [[0.0, 0.350, -0.570], [0.0, 0.060, -1.900]],
                 fore: [
                     [0.045, 0.460, 0.210],
@@ -110,6 +110,8 @@ impl Plan {
                 ],
                 flesh: FLESH,
                 head: SKULL.head(),
+                mask: None,
+                cuts: Vec::new(),
                 mouth: SKULL.at([0.0, -2.0, -2.4]),
                 nostril: (SKULL.at([0.52, 0.45, 0.1]), 0.0046),
                 lips: (

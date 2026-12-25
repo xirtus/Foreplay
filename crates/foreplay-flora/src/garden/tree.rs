@@ -107,6 +107,17 @@ pub(super) fn model(style: &Style, sp: &Species, seed: u64) -> Arc<Rooted> {
 }
 
 pub(super) fn grow(style: &Style, sp: &Species, seed: u64, lod: LandLod) -> LandMesh {
+    grow_within(style, sp, seed, lod, ROOM[lod as usize])
+}
+
+/// The same with room for about `room` vertices of leaves.
+pub(super) fn grow_within(
+    style: &Style,
+    sp: &Species,
+    seed: u64,
+    lod: LandLod,
+    room: usize,
+) -> LandMesh {
     let tree = model(style, sp, seed);
     let m = &tree.model;
     let (_, sp, size) = pick(style, sp);
@@ -128,8 +139,9 @@ pub(super) fn grow(style: &Style, sp: &Species, seed: u64, lod: LandLod) -> Land
         ..style.field(m.height, m.crown_radius, seed)
     };
     let mut out = LandMesh::default();
-    bark(&mut out, &tree, &sp, style, &field, lod);
-    leaves(&mut out, m, &sp, style, &field, lod);
+    let few = (room < ROOM[3]).then_some(room / 6);
+    bark(&mut out, &tree, &sp, style, &field, lod, few);
+    leaves(&mut out, m, &sp, style, &field, lod, room);
     out
 }
 
@@ -153,6 +165,68 @@ fn trunk(tree: &Rooted) -> [Vec3; 17] {
 
 // ---------------------------------------------------------------- wood
 
+/// About so many triangles for the wood of a tree far away: its largest branches with a few of
+/// their corners and rings each, picked from the vertices it has.
+fn sparse(tree: &Rooted, triangles: usize) -> Vec<u32> {
+    let m = &tree.model;
+    let at = |i: u32| Vec3::from(m.bark[i as usize].pos);
+    // every branch is a run of rings, and a ring shares its middle; where the bark begins to be
+    // counted again a new branch starts
+    let mut branches: Vec<Vec<(u32, u32)>> = Vec::new();
+    let mut from = 0;
+    for i in 1..=m.bark.len() {
+        let same = i < m.bark.len()
+            && tree.pith[i] == tree.pith[from]
+            && m.bark[i].uv >> 16 == m.bark[from].uv >> 16;
+        if same {
+            continue;
+        }
+        if m.bark[from].uv >> 16 == 0 || branches.is_empty() {
+            branches.push(Vec::new());
+        }
+        if let Some(b) = branches.last_mut() {
+            b.push((from as u32, (i - from) as u32));
+        }
+        from = i;
+    }
+    let mut sized: Vec<(f32, f32, f32, &Vec<(u32, u32)>)> = branches
+        .iter()
+        .filter(|b| b.len() > 1)
+        .map(|b| {
+            let mids = b.iter().map(|r| tree.pith[r.0 as usize]);
+            let long: f32 = mids.clone().zip(mids.skip(1)).map(|(a, b)| a.distance(b)).sum();
+            let wide = at(b[0].0).distance(tree.pith[b[0].0 as usize]);
+            (long * wide, long, wide, b)
+        })
+        .collect();
+    sized.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let widest = sized.first().map_or(1.0, |s| s.2);
+    let mut out = Vec::new();
+    for (_, long, wide, rings) in sized {
+        if out.len() >= triangles * 3 {
+            break;
+        }
+        let sides = if wide > widest * 0.5 { 5 } else { 3 };
+        let parts = ((long / (m.height * 0.11)).ceil() as usize).clamp(1, rings.len() - 1);
+        let corner = |part: usize, side: u32| {
+            let (first, len) = rings[part * (rings.len() - 1) / parts];
+            // the last vertex of a ring is its first once more
+            first + side % sides * (len - 1) / sides
+        };
+        for p in 0..parts {
+            for s in 0..sides {
+                let [a, b, c, d] = [corner(p, s), corner(p, s + 1), corner(p + 1, s), corner(p + 1, s + 1)];
+                for t in [[a, c, b], [b, c, d]] {
+                    let face = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0]));
+                    let outward = at(t[0]) - tree.pith[t[0] as usize];
+                    out.extend(if face.dot(outward) < 0.0 { [t[0], t[2], t[1]] } else { t });
+                }
+            }
+        }
+    }
+    out
+}
+
 fn bark(
     out: &mut LandMesh,
     tree: &Rooted,
@@ -160,6 +234,7 @@ fn bark(
     style: &Style,
     field: &Field,
     lod: LandLod,
+    few: Option<usize>,
 ) {
     let m = &tree.model;
     let thick = style.at(Dial::Trunk);
@@ -171,7 +246,14 @@ fn bark(
     let level = lod as usize;
     // from a tree without fine wood on that level, take what there is
     let count = m.bark_counts[level..].iter().fold(0, |a, b| a.max(*b)) as usize;
-    for &i in &m.bark_index[..count] {
+    let thin;
+    let wood = if let Some(few) = few {
+        thin = sparse(tree, few);
+        thin.as_slice()
+    } else {
+        &m.bark_index[..count]
+    };
+    for &i in wood {
         let at = &mut new[i as usize];
         if *at == u32::MAX {
             *at = out.vertices.len() as u32;
@@ -250,10 +332,24 @@ struct Cut {
 
 fn cut(shape: LeafShape, lod: LandLod) -> Cut {
     let fine = lod <= LandLod::Middle;
+    if !fine && shape == LeafShape::PineTuft {
+        // four bundles of needles, still a burst and not a leaf
+        let bundle = |[x, y, z]: [f32; 3], [a, b]: [f32; 2]| [[-a, -b, 0.0], [a, b, 0.0], [x, y, z]];
+        return Cut {
+            at: [
+                bundle([-0.80, 0.10, 0.62], [0.05, 0.16]),
+                bundle([0.75, 0.22, 0.70], [0.05, -0.16]),
+                bundle([-0.18, 0.34, 0.98], [0.17, 0.03]),
+                bundle([0.26, -0.24, 0.92], [0.17, -0.03]),
+            ]
+            .concat(),
+            tris: vec![[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]],
+        };
+    }
     if !fine {
         // a kite; needles let some light through
         let w = match shape {
-            LeafShape::SpruceShoot | LeafShape::PineTuft => 0.62,
+            LeafShape::SpruceShoot => 0.62,
             _ => 1.0,
         };
         return Cut {
@@ -352,15 +448,20 @@ fn cut(shape: LeafShape, lod: LandLod) -> Cut {
                 at: Vec::new(),
                 tris: Vec::new(),
             };
-            for i in 0..15u8 {
+            let (needles, wide) = if lod == LandLod::Near {
+                (15u8, 1.0)
+            } else {
+                (8, 1.7)
+            };
+            for i in 0..needles {
                 let turn = f32::from(i) * 2.399_963;
-                let open = 0.25 + 0.75 * (f32::from(i) / 15.0).sqrt();
+                let open = 0.25 + 0.75 * (f32::from(i) / f32::from(needles)).sqrt();
                 let tip = [
                     turn.cos() * open,
                     turn.sin() * open * 0.45,
                     1.0 - 0.45 * open * open,
                 ];
-                let side = [-turn.sin() * 0.045, turn.cos() * 0.02];
+                let side = [-turn.sin() * 0.045 * wide, turn.cos() * 0.02 * wide];
                 let b = c.at.len() as u8;
                 c.at.extend([[-side[0], -side[1], 0.0], [side[0], side[1], 0.0], tip]);
                 c.tris.push([b, b + 1, b + 2]);
@@ -406,9 +507,16 @@ fn leaves(
     style: &Style,
     field: &Field,
     lod: LandLod,
+    room: usize,
 ) {
     // close by, half of the room is for leaves with a true outline
-    let [cut, plain] = [lod, LandLod::Far].map(|l| cut(sp.leaf, l));
+    // a tuft of needles is a burst of them from close by, also where it is a plain one
+    let plain = if lod == LandLod::Near && sp.leaf == LeafShape::PineTuft {
+        LandLod::Middle
+    } else {
+        LandLod::Far
+    };
+    let [cut, plain] = [lod, plain].map(|l| cut(sp.leaf, l));
     let season = style.season;
     let bare = season == Season::Winter && !sp.evergreen;
     let share = if sp.evergreen {
@@ -428,18 +536,21 @@ fn leaves(
     };
     // A leaf does not shrink as much as its tree does: a small tree has fewer leaves instead.
     let grown = field.size.powf(if field.size < 1.0 { 0.25 } else { 0.5 });
-    let room = (field.size / grown).min(1.0).powf(1.2);
-    let share = share * style.at(Dial::Fullness) * room;
+    let small_tree = (field.size / grown).min(1.0).powf(1.2);
+    let share = share * style.at(Dial::Fullness) * small_tree;
     // the forest hides the thin places of a crown behind the next tree, a tree by itself can not
     let lush = if sp.leaf_len < 0.1 { 2.8 } else { 2.2 };
     let all = m.leaves.len() as f32 * share * lush;
-    let room = ROOM[lod as usize];
     let fine = room / 2 / cut.at.len();
     let shown = all.min((fine + (room - fine * cut.at.len()) / plain.at.len()) as f32);
     // fewer and larger ones cover as much
     // from far away a leaf stands for a whole twig
     let most =
-        if lod == LandLod::Distant { 9.0 } else { 5.5 } * style.at(Dial::Fullness).max(1.0).sqrt();
+        if lod == LandLod::Distant {
+            9.0 * (ROOM[3] as f32 / room.max(1) as f32).sqrt().clamp(1.0, 2.0)
+        } else {
+            5.5
+        } * style.at(Dial::Fullness).max(1.0).sqrt();
     let cover = (all / shown.max(1.0)).sqrt().min(most);
     let size = style.at(Dial::LeafSize) * small * grown * cover;
     let count = shown.round() as usize;

@@ -64,7 +64,7 @@ impl Sight {
     }
 
     /// The lids round the ball on the skin `d` of the head, both in mm.
-    fn lids(&self, m: Vec3, d: f32, face: fn(Vec3) -> f32) -> f32 {
+    pub(crate) fn lids(&self, m: Vec3, d: f32, face: fn(Vec3) -> f32) -> f32 {
         let e = m - self.at;
         let far = e.length();
         if far > self.ball * 3.0 {
@@ -82,9 +82,11 @@ impl Sight {
         // folds, and fine rings all round.
         let high = smooth(-3.0, 6.0, up);
         d += k * 0.6 * bell(out - 1.70, 0.16) * high;
-        d += k * 0.45 * bell(out - 1.50, 0.09) * (1.0 - high);
-        d += k * 0.35 * bell(out - 1.95, 0.12) * (1.0 - high);
-        d += k * 0.16 * (out * 21.0).sin() * smooth(1.6, 1.9, out) * smooth(3.3, 2.3, out);
+        // An eye that opens little has them closer, and shallow.
+        let rings = k * (0.2 + 0.8 * smooth(0.35, 0.60, self.open.x / self.ball));
+        d += rings * 0.45 * bell(out - 1.50, 0.09) * (1.0 - high);
+        d += rings * 0.35 * bell(out - 1.95, 0.12) * (1.0 - high);
+        d += rings * 0.16 * (out * 21.0).sin() * smooth(1.6, 1.9, out) * smooth(3.3, 2.3, out);
         // A soft round edge that lies on the ball.
         let slit = ((out - 1.0) * self.open.y * 0.92).max((shell - 4.0) * k);
         d = cut(d, slit, 1.7 * k);
@@ -793,7 +795,10 @@ impl Posture {
         let s = self.spot(p);
         let plan = vec3(-s.s + s.off.x, s.off.y - self.kind.at(s.s)[2], s.off.z);
         let h = self.kind.head;
-        let on = smooth(0.34 * h, 0.10 * h, s.s) * smooth(0.40 * h, 0.16 * h, q.length());
+        let r = q.length();
+        let on = smooth(0.34 * h, 0.10 * h, s.s) * smooth(0.40 * h, 0.16 * h, r);
+        // Round the eyes all of it counts, or the dark of the lids lies beside them.
+        let on = on.max(smooth(0.12 * h, 0.07 * h, r));
         plan.lerp(q, on)
     }
 
@@ -975,7 +980,8 @@ impl Kind {
             let side = vec3(1.0, 1.0, s) * self.mm;
             for (q, long) in (self.roots)() {
                 let own = vec3(luck(), luck(), luck()) - 0.5;
-                let long = long * (0.82 + 0.36 * luck());
+                // Many are worn down or young.
+                let long = long * (0.34 + 0.74 * luck().powf(0.7));
                 let n = slope(&face, q, 0.8);
                 let brow = q.y > 0.0;
                 let way = if brow {
@@ -986,16 +992,26 @@ impl Kind {
                         + n * 0.5
                         + own * 0.22 * self.droop
                 };
-                let way = way.normalize();
+                // On one whose whiskers do not droop they lie back on the cheek.
+                let flat = if brow {
+                    0.0
+                } else {
+                    (1.0 - self.droop).max(0.0)
+                };
+                let back = vec3(-1.0, -0.16, 0.24) + n * 0.25 + own * 0.34;
+                let way = way.lerp(back, flat).normalize();
                 // Stiff at the root, then it bends down and back.
                 let pull = if brow {
                     vec3(-0.45, -0.10, 0.0)
                 } else {
-                    vec3(-0.16, -0.42, -0.10) * self.droop
+                    (vec3(-0.16, -0.42, -0.10) * self.droop).lerp(vec3(-0.05, -0.26, -0.03), flat)
                 };
                 let at = |t: f32| q + (way * t + pull * t * t * (0.7 + 0.6 * luck_of(q))) * long;
                 let pts = [q - n, at(0.34), at(0.67), at(1.0)];
-                put(pts.map(|p| p * side), (0.30 + 0.0052 * long) * self.mm);
+                put(
+                    pts.map(|p| p * side),
+                    (0.21 + 0.0040 * long) * (1.0 + 0.9 * flat) * self.mm,
+                );
             }
         }
     }
@@ -1099,7 +1115,7 @@ impl Coat {
         let e = m - kind.sight.at;
         let far = (e - kind.sight.gaze.normalize() * kind.sight.ball).length();
         let grey = self.back * 0.42;
-        let ring = smooth(31.0, 17.0, far + 5.0 * cloud);
+        let ring = smooth(33.0, 19.0, far + 4.0 * cloud);
         let bridge = smooth(20.0, 9.0, m.z + 5.0 * cloud)
             * smooth(-34.0, -8.0, m.x)
             * smooth(84.0, 40.0, m.x)

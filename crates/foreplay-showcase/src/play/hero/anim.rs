@@ -1074,6 +1074,13 @@ pub struct Animator {
     pub seat: Option<(Cockpit, Quat)>,
     pub talk: f32,
     pub look_at: Option<Vec3>,
+    /// Which way the player looks (the camera's heading), when there is one.
+    pub gaze: Option<Vec3>,
+    /// How much something inside has their mind (0..1), and how tired they are.
+    pub elsewhere: f32,
+    /// What they feel, for how they carry themselves (`foreplay_motion::mood`).
+    pub feels: [f32; 7],
+    pub tired: f32,
     /// Standing idle (stance, breathing, weight shift, glances, fidgets).
     pub idle: super::idle::IdleStyle,
     /// Learned walking and running (plugin `learned-motion`), once built.
@@ -1110,6 +1117,10 @@ impl Animator {
             since_land: 10.0,
             land_impact: 0.0,
             min_vy: 0.0,
+            gaze: None,
+            elsewhere: 0.0,
+            feels: [0.0; 7],
+            tired: 0.0,
             speed_s: 0.0,
             lean_s: Vec2::ZERO,
             held: Held::None,
@@ -1145,6 +1156,26 @@ impl Animator {
             AvatarMode::Driving => base * Mat4::from_quat(self.seat.map_or_else(|| rz(-a.lean.x * 0.08), |(_, lean)| lean)),
             _ => base,
         }
+    }
+
+    /// How well they mind their feet: worse in a talk, looking elsewhere, on
+    /// the run, or with much on their mind; never in a fight.
+    pub(super) fn wits(&self, a: &AnimState) -> foreplay_motion::reflex::Wits {
+        let tired = self.tired.clamp(0.0, 1.0);
+        if self.cue.is_some() {
+            return foreplay_motion::reflex::Wits { attention: 1.0, tired };
+        }
+        let way = a.velocity.with_y(0.0).normalize_or_zero();
+        let aside = [self.look_at.map(|p| p - a.pos), self.gaze]
+            .into_iter()
+            .flatten()
+            .map(|to| smooth((0.8 - to.with_y(0.0).normalize_or_zero().dot(way)) / 0.8))
+            .fold(0.0, f32::max);
+        // GUESS: nobody has measured these; talking and looking away each cost
+        // about a third.
+        let share = [0.35 * self.talk, 0.35 * aside, 0.10 * smooth((a.speed - 2.5) / 3.0), 0.6 * self.elsewhere];
+        let attention = share.iter().map(|s| 1.0 - s.clamp(0.0, 1.0)).product();
+        foreplay_motion::reflex::Wits { attention, tired }
     }
 
     /// Evaluate the pose for this frame.
@@ -1235,7 +1266,15 @@ impl Animator {
         } else if let Some(s) = self.swimming.as_mut() {
             s.leave();
         }
-        let learned = self.learned.as_mut().and_then(|l| l.pose(sk, a, dt, &pose));
+        let wits = self.wits(a);
+        // Imported bodies plant their own feet: a flat floor for them.
+        let ground = |p: Vec3| world.ground_below(p);
+        let ground: Option<&dyn Fn(Vec3) -> f32> = if self.flat_feet { None } else { Some(&ground) };
+        let learned = self.learned.as_mut().and_then(|l| {
+            l.wits = wits;
+            l.mood = if self.cue.is_some() { [0.0; 7] } else { self.feels };
+            l.pose(sk, a, dt, &pose, ground)
+        });
         if learned.is_some() != self.learned_on {
             self.learned_on = learned.is_some();
             if self.blend_t >= 1.0 {
@@ -1244,9 +1283,6 @@ impl Animator {
         }
         if let Some(p) = learned {
             pose = p;
-            if !self.flat_feet {
-                super::learned::onto_ground(sk, &mut pose, |p| c.ground_local(p));
-            }
         }
         if matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
             match self.landing.as_mut().filter(|_| self.learned_on) {

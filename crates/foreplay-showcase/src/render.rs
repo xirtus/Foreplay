@@ -293,6 +293,30 @@ struct GpuMesh {
     count: u32,
     /// Its fragments may be thrown away (leaves, ground cover, fading roof tiles).
     cutout: bool,
+    /// It has real leaves: many layers of them, so their depth is drawn first, like cutouts.
+    leaves: bool,
+}
+
+/// What a mesh needs before it is shaded.
+#[derive(Clone, Copy, PartialEq)]
+enum Layers {
+    Solid,
+    /// Depth first, by its triangles alone.
+    Leaves,
+    /// Depth first, cut out by a texture.
+    Cutout,
+}
+
+impl Layers {
+    fn of(m: &GpuMesh) -> Self {
+        if m.cutout {
+            Self::Cutout
+        } else if m.leaves {
+            Self::Leaves
+        } else {
+            Self::Solid
+        }
+    }
 }
 
 struct DrawnGround {
@@ -316,11 +340,14 @@ impl DrawnGround {
 }
 
 struct GpuSet {
+    name: String,
     mesh: GpuMesh,
     instances: Vec<Instance>,
     radius: f32,
     max_dist: f32,
     casts_shadow: bool,
+    /// Drawn from this many metres on, and up to that many ([`InstancedSet::far`]).
+    step: [f32; 2],
     /// Town dressing (PCG plants and props): per-view culling goes through the
     /// engine's foliage culler (`gpu_foliage_cull`, CPU parity path): frustum
     /// sphere test, distance and LOD tier. `Some(max_tier)`.
@@ -550,6 +577,8 @@ pub struct Renderer {
     p_object_solid: wgpu::RenderPipeline,
     /// Cutouts' depth alone, then the shading of what is seen of them.
     p_cutout_z: [wgpu::RenderPipeline; 2],
+    /// Real leaves need no texture for their depth.
+    p_leaf_depth: wgpu::RenderPipeline,
     p_object_shadow: wgpu::RenderPipeline,
     p_object_shadow_solid: wgpu::RenderPipeline,
     /// The sea only (the same reason as `p_object_solid`).
@@ -741,7 +770,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             return format!(
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
                 foreplay_quarry::ROCK_LOOK_WGSL,
-                foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL,
+                foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL,
                 src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL,
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
@@ -780,6 +809,7 @@ fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
         ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX }),
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
         cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
+        leaves: m.vertices.iter().any(|v| v.mat == mat::LEAF),
     }
 }
 
@@ -1255,6 +1285,7 @@ impl Renderer {
                 mk_with(&[("CUTOUT", 0.0)], "cutout seen", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &buffers, Some(HDR), None, Some(seen_only.clone())),
             ]
         };
+        let p_leaf_depth = mk("leaf depth", &pl_main, &scene_mod, "vs_object", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_rev(true)));
         let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_object_shadow_solid = mk("object shadow solid", &pl_main, &scene_mod, "vs_object_shadow", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
@@ -1412,6 +1443,7 @@ impl Renderer {
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
             count: ti.len() as u32,
             cutout: false,
+            leaves: false,
         };
         let glass = upload_mesh(&device, &scene.content.glass, "glass");
         let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
@@ -1448,7 +1480,11 @@ impl Renderer {
             if sets.len() % 32 == 31 {
                 settle(&device, &queue);
             }
-            sets.push(GpuSet { mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), foliage, float });
+            let end = |k: usize| s.far.get(k).map_or(f32::MAX, |f| f.0);
+            for (k, (from, mesh)) in s.far.iter().map(|(d, m)| (*d, m)).enumerate() {
+                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None });
+            }
+            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float });
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -1562,6 +1598,7 @@ impl Renderer {
             p_object,
             p_object_solid,
             p_cutout_z,
+            p_leaf_depth,
             p_object_shadow,
             p_object_shadow_solid,
             p_sea,
@@ -2444,6 +2481,8 @@ impl Renderer {
             .flat_map(|(k, s)| (0..s.instances.len().div_ceil(CHUNK)).map(move |c| (k, c * CHUNK, ((c + 1) * CHUNK).min(s.instances.len()))))
             .collect();
         let (sets, sea) = (&this.sets, this.sea);
+        // a long lens sees the finer steps from farther away
+        let zoom = (view.fov_deg.to_radians() * 0.5).tan() / 30.0_f32.to_radians().tan();
         let cull_item = |&(k, a, b): &(usize, usize, usize)| -> [Vec<InstanceRaw>; 3] {
             let _part = steps::part();
             let s = &sets[k];
@@ -2453,12 +2492,19 @@ impl Renderer {
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
                 let dist = d.length();
-                let in_view = match &s.foliage {
+                // each changes at a distance of its own, so there is no ring where they all do;
+                // a shadow needs less detail than the thing itself
+                let far = dist * zoom * (1.0 + 0.14 * (inst.phase * 7.0).sin());
+                let [seen_step, shade_step] = [far, far * 3.0].map(|d| (s.step[0]..s.step[1]).contains(&d));
+                if !(seen_step || shade_step) {
+                    continue;
+                }
+                let in_view = seen_step && match &s.foliage {
                     Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
                     None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),
                 };
-                let in_shadow = !reuse_shadow && s.casts_shadow && Vec2::new(inst.pos.x - shadow_c.x, inst.pos.z - shadow_c.z).length() < r + rad && dist < s.max_dist.min(r * 2.5);
-                let in_near = near_on && s.casts_shadow && dist < s.max_dist + rad && {
+                let in_shadow = shade_step && !reuse_shadow && s.casts_shadow && Vec2::new(inst.pos.x - shadow_c.x, inst.pos.z - shadow_c.z).length() < r + rad && dist < s.max_dist.min(r * 2.5);
+                let in_near = shade_step && near_on && s.casts_shadow && dist < s.max_dist + rad && {
                     let q = shadow_near.project_point3(inst.pos);
                     let m = 1.0 + rad / near_r;
                     q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back
@@ -2537,6 +2583,10 @@ impl Renderer {
         let t_cull = tp.elapsed();
         let tris = {
             let set_tris = |k: usize| this.sets[k].mesh.count as u64 / 3;
+            if std::env::var_os("FP_COUNT").is_some() {
+                for b in &inst_bufs { if b.2 + b.4 > 0 { eprintln!("[count] {} {} step {} seen {} shadow {} tris {}", view.name, this.sets[b.0].name, this.sets[b.0].step[0], b.2, b.4, set_tris(b.0)); } }
+                for b in &near_bufs { eprintln!("[count] {} {} step {} near {} tris {}", view.name, this.sets[b.0].name, this.sets[b.0].step[0], b.2, set_tris(b.0)); }
+            }
             let dyn_tris: u64 = this
                 .dyn_cache
                 .items
@@ -2819,18 +2869,18 @@ impl Renderer {
                 };
             }
             timed!("static");
-            let instanced = |rp: &mut wgpu::RenderPass, cutout: bool| {
-                for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
+            let instanced = |rp: &mut wgpu::RenderPass, wanted: Layers| {
+                for m in this.statics[1..].iter().filter(|m| Layers::of(m) == wanted) {
                     draw(rp, m, &this.identity_inst, 1);
                 }
                 for (k, buf, n, _, _) in &inst_bufs {
-                    if *n > 0 && this.sets[*k].mesh.cutout == cutout {
+                    if *n > 0 && Layers::of(&this.sets[*k].mesh) == wanted {
                         draw(rp, &this.sets[*k].mesh, buf, *n);
                     }
                 }
             };
             rp.set_pipeline(if shade_hidden { &this.p_object } else { &this.p_object_solid });
-            instanced(&mut rp, false);
+            instanced(&mut rp, Layers::Solid);
             timed!("solids");
             if cutout_z {
                 let [depth, seen] = &this.p_cutout_z;
@@ -2838,8 +2888,10 @@ impl Renderer {
                 {
                     let mut rp = depth_pass(&mut enc, &t.v_depth, "cutout depth");
                     rp.set_bind_group(0, &t.bg_main, &[]);
+                    rp.set_pipeline(&this.p_leaf_depth);
+                    instanced(&mut rp, Layers::Leaves);
                     rp.set_pipeline(depth);
-                    instanced(&mut rp, true);
+                    instanced(&mut rp, Layers::Cutout);
                     if let Some(gr) = &this.grass {
                         rp.set_pipeline(&gr.seen[0]);
                         gr.gpu.draw_with_host_pipeline(&mut rp, 1, 2);
@@ -2854,7 +2906,8 @@ impl Renderer {
             } else {
                 rp.set_pipeline(&this.p_object);
             }
-            instanced(&mut rp, true);
+            instanced(&mut rp, Layers::Leaves);
+            instanced(&mut rp, Layers::Cutout);
             timed!("cutouts");
             if let Some(gr) = &this.grass {
                 rp.set_pipeline(if cutout_z { &gr.seen[1] } else { &gr.pipeline });

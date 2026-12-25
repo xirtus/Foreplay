@@ -52,8 +52,11 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, size: (usize, usize),
     }];
     let mid = (base * 1000.0 + Vec3::Y * 0.45 * kind.high) * k;
     let (from, to, wide) = match view {
-        "top" => (vec3(0.02, 3.0, 0.6), mid, 0.40),
-        "side" => (vec3(0.2, 0.35, 2.4), mid, 0.36),
+        "top" => (vec3(0.02, 3.0, 0.6), mid, 0.19),
+        "side" => match kind.frame {
+            Frame::Row(_) => (vec3(2.3, 0.75, 0.2), mid, 0.18),
+            _ => (vec3(0.2, 0.35, 2.4), mid, 0.19),
+        },
         "close" => match kind.frame {
             Frame::Row(_) => (
                 vec3(0.95, 0.65, 1.7),
@@ -64,7 +67,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, size: (usize, usize),
         },
         _ => match kind.frame {
             Frame::Arms(..) => (vec3(0.5, 1.7, 1.7), mid, 0.27),
-            Frame::Row(_) => (vec3(1.6, 0.95, 1.5), mid, 0.20),
+            Frame::Row(_) => (vec3(1.2, 1.7, 1.5), mid, 0.18),
             Frame::Ring(..) => (vec3(0.5, 1.15, 2.0), mid, 0.27),
         },
     };
@@ -76,6 +79,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, size: (usize, usize),
         wide,
         close: view == "close",
         opened: false,
+        bare: false,
         clear: 1.5 * kind.reach,
     };
     stage(out, tris, &shot, size, rays);

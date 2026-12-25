@@ -438,6 +438,33 @@ fn beach_swash(xz: vec2f, y: f32, t: f32) -> vec3f {
     return vec3f(sheet, max(wet, sheet), clamp(front + film + mark * 0.8, 0.0, 1.0));
 }
 
+// Trodden earth with loose stones, the same as on the dirt roads (foreplay-causeway).
+fn bare_earth(p: vec3f, n: vec3f, px: f32, stony: f32) -> GS {
+    let q = p.xz;
+    let lay = vnoise(q * 0.9 + 3.0);
+    let earth = mix(vec3f(0.200, 0.126, 0.072), vec3f(0.305, 0.212, 0.132), 0.25 + 0.5 * lay);
+    let e = max(px, 0.0015);
+    let b = gravel_bed(q, px, 0.030, stony, 0.25, earth, 3u);
+    let bx = gravel_bed(q + vec2f(e, 0.0), px, 0.030, stony, 0.25, earth, 3u);
+    let bz = gravel_bed(q + vec2f(0.0, e), px, 0.030, stony, 0.25, earth, 3u);
+    var o: GS;
+    o.alb = b.c;
+    o.dn = vec3f(b.h - bx.h, 0.0, b.h - bz.h) / e;
+    o.rough = b.rough;
+    o.h = clamp(0.7 + b.h * 40.0, 0.3, 1.0);
+    return o;
+}
+
+// foreplay-soil's surface as a layer of this terrain (its normal as a tilt from `n`).
+fn own_soil(s: SoilSurface, n: vec3f) -> GS {
+    var o: GS;
+    o.alb = s.albedo;
+    o.dn = s.normal - n;
+    o.rough = s.rough;
+    o.h = s.cavity;
+    return o;
+}
+
 @fragment
 fn fs_terrain(i: TOut) -> @location(0) vec4f {
     let p = i.world;
@@ -497,6 +524,8 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         let cb = min(min(xz.x - CASCADE_BOX.x, CASCADE_BOX.z - xz.x), min(xz.y - CASCADE_BOX.y, CASCADE_BOX.w - xz.y));
         rocky = max(rocky, smoothstep(0.0, 3.0, cb) * smoothstep(CASCADE_Y.x, CASCADE_Y.x + 1.0, p.y) * (1.0 - smoothstep(CASCADE_Y.y, CASCADE_Y.y + 1.5, p.y)));
         let nscale = 1.0 - smoothstep(30.0, 160.0, dist);
+        let soil_px = max(length(gx), length(gy));
+        let soil_near = 1.0 - smoothstep(18.0, 34.0, dist);
         // lawn
         // layer weights first, so layers with no weight are never sampled
         let wf0 = clamp(m.a * 0.95, 0.0, 1.0);
@@ -522,8 +551,15 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         }
         // forest floor: the photoscan litter, darker and browner in the tropics
         if (wf0 > 0.01 && open) {
-            let fl = land_layer(1, 2, p, n, 2.4, gx, gy, 1.7);
-            let forest_c = fl.alb * vec3f(0.62, 0.52, 0.40) * (0.8 + 0.3 * macro2);
+            var fl = land_layer(1, 2, p, n, 2.4, gx, gy, 1.7);
+            var forest_c = fl.alb * vec3f(0.62, 0.52, 0.40) * (0.8 + 0.3 * macro2);
+            // near the eye it is real layers: moss, single leaves, humus and clods
+            if (soil_near > 0.0) {
+                let so = soil_forest_floor(p, n, soil_px, 0.35 + 0.4 * macro2);
+                let own = own_soil(so, n);
+                fl = gs_mix(fl, own, soil_near);
+                forest_c = mix(forest_c, own.alb, soil_near);
+            }
             var wf = wf0;
             if (wf0 < 0.99) {
                 wf = smoothstep(0.0, 1.0, clamp(wf + (fl.h - gm.h) * 0.6 * wf * (1.0 - wf) * 4.0, 0.0, 1.0));
@@ -545,8 +581,13 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         }
         var dirt_c = vec3f(0.3, 0.22, 0.15);
         if ((wd0 > 0.01 && open) || path > 0.01) {
-            let fd = land_layer(1, 2, p * 1.3 + 17.0, n, 2.0, gx * 1.3, gy * 1.3, 3.1);
+            var fd = land_layer(1, 2, p * 1.3 + 17.0, n, 2.0, gx * 1.3, gy * 1.3, 3.1);
             dirt_c = mix(vec3f(luminance(fd.alb)), fd.alb, 0.3) * vec3f(1.14, 0.90, 0.68) * (0.85 + 0.3 * micro);
+            if (soil_near > 0.0) {
+                let own = bare_earth(p, n, soil_px, 0.10 + 0.30 * verge + 0.25 * macro2);
+                fd = gs_mix(fd, own, soil_near);
+                dirt_c = mix(dirt_c, own.alb, soil_near);
+            }
             let wd2 = smoothstep(0.0, 1.0, clamp(wd0 + (fd.h - gm.h) * 0.5 * wd0 * (1.0 - wd0) * 4.0, 0.0, 1.0));
             albedo = mix(albedo, dirt_c, wd2);
             gm = gs_mix(gm, fd, wd2);
@@ -1271,7 +1312,7 @@ fn cave_shade(i: VOut, n: vec3f, v: vec3f, dist: f32, px: f32, gx: vec3f, gy: ve
         let ground = clamp(i.color.w - 1.0, 0.0, 1.0);
         if (what == 0u && ground > 0.01) {
             let tn = terrain_n(p.xz);
-            let fd = land_layer(1, 2, p * 1.3 + 17.0, tn, 2.0, gx * 1.3, gy * 1.3, 3.1);
+            var fd = land_layer(1, 2, p * 1.3 + 17.0, tn, 2.0, gx * 1.3, gy * 1.3, 3.1);
             let micro = vnoise(p.xz * 1.7) * 0.5 + vnoise(p.xz * 5.3) * 0.5;
             let bare = mix(vec3f(luminance(fd.alb)), fd.alb, 0.3) * vec3f(1.44, 0.97, 0.63) * (0.85 + 0.3 * micro);
             s.albedo = mix(s.albedo, bare, ground);
@@ -1327,7 +1368,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
-    if (!ff && i.mat != 9u && i.mat != 24u) { n = -n; }
+    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u) { n = -n; }
     let dist = length(g.cam_pos.xyz - p);
     let base = i.color.rgb;
     let uv = i.uv;
@@ -1524,6 +1565,34 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.ao = mix(0.3, 1.0, pow(clamp(i.ao, 0.0, 1.0), 1.2));
             if (p.y < -0.3) { s.transl = 0.4; }
         }
+        case 38u: { // a real leaf of a grown tree (trees.rs)
+            let silver = i.aux > 1.5;
+            let glow = select(i.aux, i.aux - 2.0, silver);
+            // colour drifts a little over a crown and from tree to tree
+            let hv = vnoise3(p * 0.35) - 0.5;
+            var c = 1.3 * base * vec3f(1.0 + hv * 0.22, 1.0, 1.0 - hv * 0.3);
+            let close = 1.0 - smoothstep(6.0, 16.0, dist);
+            if (glow > 0.01) {
+                let rib = 1.0 - smoothstep(0.03, 0.10, abs(uv.x));
+                let side = 0.5 + 0.5 * sin((uv.y * 11.0 - abs(uv.x) * 2.2) * 6.283);
+                c *= 1.0 + close * (rib * 0.45 + side * side * 0.10 - 0.05);
+            }
+            // the side turned to the ground is paler and dull
+            let under = dot(n, v) < 0.0;
+            if (under && glow > 0.01) {
+                c = mix(c, vec3f(luminance(c)) * vec3f(1.55, 1.6, 1.45), select(0.12, 0.8, silver));
+            }
+            c = mix(vec3f(luminance(c)), c, 0.80);
+            s.albedo = c;
+            // matt: in the shade a glossy leaf would only mirror the sky
+            s.rough = 0.97;
+            s.spec = 0.12;
+            // about as much light goes through a leaf as comes back from it, and greener:
+            // the sky behind it lights this side too
+            let behind = mix(vec3f(0.12, 0.11, 0.08), vec3f(0.36, 0.47, 0.65), 0.5 - 0.5 * s.n.y);
+            s.emissive = c * vec3f(1.35, 1.25, 0.55) * behind * alive_ambient() * i.ao * min(2.0 * glow, 1.0);
+            s.transl = 1.6 * glow;
+        }
         case 24u: { // camera-local groundcover (grass, plants, litter, pebbles)
             let kind = i.local.x;
             let auv = atlas_uv(uv, i.aux);
@@ -1577,7 +1646,23 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             let btg = normalize(cross(n, tng));
             let bt = bd.xy * 2.0 - 1.0;
             let close = 1.0 - smoothstep(15.0, 60.0, dist);
-            if (i.aux > 0.5 && i.aux < 1.5) {
+            if (i.aux > 4.5) {
+                // a grown tree (trees.rs): its colour has the ridges already, the scan adds the
+                // grain. No uv: laid on from two sides, upright.
+                let w = n.x * n.x / max(n.x * n.x + n.z * n.z, 1e-4);
+                let k = vec2f(1.4, 0.77);
+                let ax = textureSampleGrad(t_ground_alb, s_repeat, p.zy * k, 2, gx.zy * k, gy.zy * k).rgb;
+                let az = textureSampleGrad(t_ground_alb, s_repeat, p.xy * k, 2, gx.xy * k, gy.xy * k).rgb;
+                let dx = textureSampleGrad(t_ground_dat, s_repeat, p.zy * k, 2, gx.zy * k, gy.zy * k);
+                let dz = textureSampleGrad(t_ground_dat, s_repeat, p.xy * k, 2, gx.xy * k, gy.xy * k);
+                let grain = luminance(mix(az, ax, w)) / max(luminance(bmean), 0.01);
+                let d = mix(dz, dx, w);
+                // smooth stems (palm, twigs) take less of it
+                let rough = select(1.0, 0.45, i.aux > 6.5);
+                c *= mix(1.0, clamp(grain, 0.35, 1.7), rough);
+                s.n = normalize(n + (tng * (d.x * 2.0 - 1.0) + btg * (d.y * 2.0 - 1.0)) * 0.9 * close * rough);
+                s.ao *= mix(1.0, d.w, 0.8 * rough);
+            } else if (i.aux > 0.5 && i.aux < 1.5) {
                 // palm: leaf-scar rings on a fibrous grey trunk
                 let ring = smoothstep(0.0, 0.15, fract(uv.y / 0.12)) * 0.4 + 0.6;
                 c *= ring * mix(1.0, clamp(bl, 0.6, 1.4), 0.6);
@@ -1773,7 +1858,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         sh = 0.0;
     }
     var col = shade(s, p, v, sh);
-    if ((i.mat == 9u || i.mat == 24u) && p.y > -0.3) {
+    if ((i.mat == 9u || i.mat == 24u || i.mat == 38u) && p.y > -0.3) {
         // thin-leaf subsurface: warm-green light through leaves facing away
         // from the sun, strongest looking toward it (forward scattering)
         let l = sun_dir();

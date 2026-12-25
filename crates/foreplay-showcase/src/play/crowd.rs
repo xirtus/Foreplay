@@ -13,6 +13,7 @@
 //! frame within 30 m, every third to 80 m, hidden beyond 110 m).
 
 use super::court::Baller;
+use super::dancers::{self, Couple};
 use super::hero::build::Detail;
 use super::hero::Hero;
 use super::people::{Clothed, GamePerson, FAR_HAIR, TOWN};
@@ -20,13 +21,16 @@ use super::wardrobe;
 use super::rpg::content::{roster, Place};
 use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
-use super::stands::{Hands, Spot, Stands};
+use super::stands::{Hands, Spot, Stands, COMPANY};
 use super::{DynDraw, TexturedDraw};
 use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Person, PersonRecipe, Style};
+use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Partner, Person, PersonRecipe, Style};
 use foreplay_eris::cast::Who;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_motion::choice::{Chooser, Move, Senses, Word};
+use foreplay_motion::mood::Bearing;
+use foreplay_motion::reflex::Wits;
 use std::sync::{mpsc, Arc};
 
 /// Walkers at once.
@@ -62,6 +66,8 @@ pub struct Walker {
     errand: Option<Errand>,
     /// On the way to a game of basketball, or in it: since when, how long.
     game: Option<Game>,
+    /// Which kind of movement they are in.
+    body: Chooser,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -113,6 +119,9 @@ pub struct Crowd {
     pub stands: Stands,
     /// The hour of the day, for Eris.
     pub hour: f32,
+    /// Two who dance to [`Stands::music`], and when the next may.
+    couple: Option<Couple>,
+    rests: f32,
 }
 
 impl std::fmt::Debug for Crowd {
@@ -137,6 +146,29 @@ pub(super) fn streets(lay: &Layout) -> Vec<(Vec3, f32)> {
     std::iter::once((spot.center, 9.0)).chain(roads).collect()
 }
 
+/// The last steps to the very spot `goal`, then a turn to `yaw`. True once
+/// they stand there.
+fn come_to(w: &mut Walker, nav: &NavGraph, world: &dyn WorldQuery, goal: Vec2, yaw: f32, dt: f32) -> bool {
+    let turn_to = |w: &mut Walker, yaw: f32, rate: f32| {
+        let d = wrap_pi(yaw - w.yaw);
+        w.yaw = wrap_pi(w.yaw + d.clamp(-rate * dt, rate * dt));
+        wrap_pi(yaw - w.yaw).abs()
+    };
+    let here = Vec2::new(w.pos.x, w.pos.z);
+    let off = goal - here;
+    let far = off.length();
+    if far > 0.03 {
+        let want = w.pace.min(0.12 + 1.6 * far);
+        w.speed += (want - w.speed) * (1.0 - (-6.0 * dt).exp());
+        let p = here + off / far * (w.speed * dt).min(far);
+        w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
+        turn_to(w, if far > 0.35 { off.x.atan2(off.y) } else { yaw }, 4.0);
+        return false;
+    }
+    w.speed = 0.0;
+    turn_to(w, yaw, 3.0) < 0.02
+}
+
 /// Someone who is not one of the named townsfolk, with a face from real scans.
 pub(super) fn stranger(seed: u64) -> Option<Person> {
     Person::new(&PersonRecipe::random_scanned(seed)).ok()
@@ -151,7 +183,7 @@ impl Crowd {
         let mut stands = Stands::in_town(&places, world, &streets(lay));
         let mut walkers = Vec::new();
         for i in 0..CROWD {
-            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None };
+            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default() };
             let start = Self::destination(&places, &mut w);
             let p = start + Vec2::new(w.rand() - 0.5, w.rand() - 0.5) * 6.0;
             w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -198,7 +230,7 @@ impl Crowd {
             rx
         });
         let n = walkers.len();
-        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0 }
+        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0 }
     }
 
     /// Dress the passers-by as Persona people (`foreplay-people`: real
@@ -225,8 +257,9 @@ impl Crowd {
                     let Some(mover) = Mover::new(&styles[i % styles.len()], &body.person, [0.0; 3], 0.0) else { continue };
                     let hands = Hands::new(&body, i as u32 + 5);
                     let ball = Baller::new(&body.person, &styles[i % styles.len()], i as u32 + 5);
+                    let partner = Partner::new(&body.person);
                     undressed.extend(TOWN.get(i).map(|name| (i, *name, body.fitting())));
-                    if tx.send((i, Comes::Body(Box::new(PersonBody { body, mover, hands, ball, last_t: None })))).is_err() {
+                    if tx.send((i, Comes::Body(Box::new(PersonBody { body, mover, hands, ball, partner, last_t: None })))).is_err() {
                         return;
                     }
                 }
@@ -281,8 +314,11 @@ impl Crowd {
         if let Some(c) = &mut self.stands.court {
             c.step(dt, world);
         }
+        self.pair_up(dt);
         for i in 0..n {
-            if self.plays(i, dt, world) || self.errand(i, dt, world) {
+            // Who has said yes to a dance goes nowhere else.
+            let promised = self.couple.as_ref().is_some_and(|c| c.who.contains(&i));
+            if self.dances(i, dt, world) || !promised && (self.plays(i, dt, world) || self.errand(i, dt, world)) {
                 continue;
             }
             let places = &self.places;
@@ -348,7 +384,7 @@ impl Crowd {
                 }
             }
             dir = (dir + push * 1.5).normalize_or(dir);
-            let target_speed = if blocked_ahead { 0.0 } else { w.pace };
+            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace };
             w.speed += (target_speed - w.speed) * (1.0 - (-4.0 * dt).exp());
             let step = dir * w.speed * dt;
             let np = here + step;
@@ -370,12 +406,16 @@ impl Crowd {
     /// takes care of this step.
     fn plays(&mut self, i: usize, dt: f32, world: &dyn WorldQuery) -> bool {
         let sent = self.stands.plays(self.walkers[i].who);
+        let word = self.word(i, Move::Play, sent, dt);
         let (w, Some(court)) = (&mut self.walkers[i], &mut self.stands.court) else { return false };
         let body = self.people.get_mut(i).and_then(|p| p.as_mut());
         let mut baller = body.and_then(|p| p.ball.as_mut().map(|b| (b, &p.body.person)));
         if let Some(Game { at_it: Some((t, long)) }) = &mut w.game {
             *t += dt;
-            let enough = !sent || t >= long;
+            if word != Word::Stay {
+                *long = *t;
+            }
+            let enough = t >= long;
             let on = match &mut baller {
                 Some((b, _)) => {
                     if enough {
@@ -391,6 +431,7 @@ impl Crowd {
             if !on {
                 court.busy = false;
                 w.game = None;
+                w.body = Chooser::default();
                 w.linger = 0.6;
                 w.route.clear();
                 self.stands.cast.used(w.who, 0.5);
@@ -416,6 +457,7 @@ impl Crowd {
         }
         w.game = Some(Game { at_it: Some((0.0, 40.0 + 50.0 * w.rand())) });
         court.busy = true;
+        w.body.step(&Senses { wish: Move::Play, ..Senses::default() }, true, 0.0);
         if let Some((b, person)) = baller {
             b.begin(person, w.pos.with_y(court.at.y), w.yaw, w.rng as u32);
         }
@@ -425,18 +467,23 @@ impl Crowd {
     /// What Eris has walker `i` do with the things around. True when that
     /// takes care of this step.
     fn errand(&mut self, i: usize, dt: f32, world: &dyn WorldQuery) -> bool {
+        let sent = self.stands.sent(self.walkers[i].who);
+        let word = self.word(i, Move::Use, sent.is_some(), dt);
         let w = &mut self.walkers[i];
-        let sent = self.stands.sent(w.who);
         let hands = self.people.get_mut(i).and_then(|p| p.as_mut()).and_then(|p| p.hands.as_mut());
         if let Some(Errand { at_it: Some((t, long)), .. }) = &mut w.errand {
             w.speed = 0.0;
-            if sent.is_none() {
-                *long = hands.map_or(*t, |h| h.leave(*t));
+            match word {
+                Word::Stay => {}
+                Word::Finish => *long = hands.map_or(*t, |h| h.leave(*t)),
+                // No time to finish: put it down and go.
+                Word::Begin(_) => *long = hands.map_or(*t, |h| h.hurry(*t)),
             }
             *t += dt;
             if t >= long {
                 self.stands.cast.used(w.who, 0.5);
                 w.errand = None;
+                w.body = Chooser::default();
                 w.linger = 0.6;
             }
             return true;
@@ -460,30 +507,120 @@ impl Crowd {
         if w.leg + 1 < w.route.len() && off.length() > 4.0 {
             return false;
         }
-        // The last steps go to the very spot, then they turn to it.
-        let far = off.length();
-        let turn_to = |w: &mut Walker, yaw: f32, rate: f32| {
-            let d = wrap_pi(yaw - w.yaw);
-            w.yaw = wrap_pi(w.yaw + d.clamp(-rate * dt, rate * dt));
-            wrap_pi(yaw - w.yaw).abs()
-        };
-        if far > 0.03 {
-            let want = w.pace.min(0.12 + 1.6 * far);
-            w.speed += (want - w.speed) * (1.0 - (-6.0 * dt).exp());
-            let p = here + off / far * (w.speed * dt).min(far);
-            w.pos = Vec3::new(p.x, self.nav.stand_height(world, p), p.y);
-            let yaw = if far > 0.35 { off.x.atan2(off.y) } else { spot.yaw };
-            turn_to(w, yaw, 4.0);
-        } else {
-            w.speed = 0.0;
-            if turn_to(w, spot.yaw, 3.0) < 0.02 {
-                (w.pos, w.yaw) = (spot.enter, spot.yaw);
-                let stay = 14.0 + 30.0 * w.rand();
-                let long = hands.map_or(stay, |h| h.start(&self.stands, &spot, stay));
-                w.errand = Some(Errand { spot, at_it: Some((0.0, long)) });
+        if come_to(w, &self.nav, world, goal, spot.yaw, dt) {
+            (w.pos, w.yaw) = (spot.enter, spot.yaw);
+            let stay = 14.0 + 30.0 * w.rand();
+            let long = hands.map_or(stay, |h| h.start(&self.stands, &spot, stay));
+            w.errand = Some(Errand { spot, at_it: Some((0.0, long)) });
+            w.body.step(&Senses { wish: Move::Use, ..Senses::default() }, true, 0.0);
+        }
+        true
+    }
+
+    /// What walker `i` is told about `doing` ([`Chooser`]), which they still
+    /// want or not. Only whoever is in it is told anything: on the way there
+    /// is still walking.
+    fn word(&mut self, i: usize, doing: Move, wants: bool, dt: f32) -> Word {
+        let danger = self.stands.cast.feels(self.walkers[i].who).afraid > 0.3;
+        let w = &mut self.walkers[i];
+        if w.body.now() != doing {
+            return Word::Stay;
+        }
+        w.body.step(&Senses { wish: if wants { doing } else { Move::Walk }, danger, ..Senses::default() }, false, dt)
+    }
+
+    /// While there is music, two who want company and have nothing better to do
+    /// go and dance.
+    fn pair_up(&mut self, dt: f32) {
+        self.rests -= dt;
+        let Some(music) = self.stands.music.filter(|_| self.couple.is_none() && self.rests <= 0.0) else { return };
+        // Not every step: it takes looking around.
+        self.rests = 1.0;
+        let lonely = |w: &Walker| self.stands.cast.get(w.who).life.as_ref().is_some_and(|l| l.age >= 16.0 && l.needs[COMPANY as usize] > 0.35);
+        let mut free: Vec<(f32, usize)> = (0..self.walkers.len())
+            .map(|i| (self.walkers[i].pos.distance(music.floor), i))
+            .filter(|(d, i)| *d < 45.0 && self.walkers[*i].errand.is_none() && self.walkers[*i].game.is_none() && lonely(&self.walkers[*i]))
+            .collect();
+        free.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let [(_, a), (_, b), ..] = free[..] else { return };
+        let couple = Couple::new([a, b], music.floor);
+        for (k, i) in [a, b].into_iter().enumerate() {
+            let w = &mut self.walkers[i];
+            let to = couple.place(k).0;
+            w.route = self.nav.route(Vec2::new(w.pos.x, w.pos.z), Vec2::new(to.x, to.z));
+            (w.leg, w.linger) = (1, 0.0);
+        }
+        self.couple = Some(couple);
+    }
+
+    /// True when walker `i` dances, or takes the last steps to it.
+    fn dances(&mut self, i: usize, dt: f32, world: &dyn WorldQuery) -> bool {
+        let Some(k) = self.couple.as_ref().and_then(|c| c.who.iter().position(|w| *w == i)) else { return false };
+        let word = self.word(i, Move::Dance, self.stands.music.is_some(), dt);
+        let Some(c) = &mut self.couple else { return false };
+        let clock = self.stands.clock;
+        if c.dances() {
+            if matches!(word, Word::Begin(_)) {
+                // Frightened: they let go of each other.
+                self.part(12.0);
+                return false;
+            }
+            // The leader's turn moves both.
+            if k == 0 {
+                match c.step(clock, word == Word::Stay) {
+                    Some(at) => {
+                        for (k, p) in at.into_iter().enumerate() {
+                            let w = &mut self.walkers[c.who[k]];
+                            (w.pos, w.yaw, w.speed) = (p, c.yaw(k), 0.0);
+                        }
+                    }
+                    None => {
+                        for i in c.who {
+                            if let Some(l) = self.stands.cast.get_mut(self.walkers[i].who).life.as_mut() {
+                                l.needs[COMPANY as usize] = 0.0;
+                            }
+                        }
+                        self.part(20.0);
+                    }
+                }
+            }
+            return true;
+        }
+        c.since += 0.5 * dt;
+        if self.stands.music.is_none() || c.since > 90.0 {
+            self.part(5.0);
+            return false;
+        }
+        let (to, yaw) = c.place(k);
+        let w = &mut self.walkers[i];
+        let goal = Vec2::new(to.x, to.z);
+        if w.leg + 1 < w.route.len() && goal.distance(Vec2::new(w.pos.x, w.pos.z)) > 4.0 {
+            return false;
+        }
+        let there = come_to(w, &self.nav, world, goal, yaw, dt);
+        let other = &self.walkers[c.who[1 - k]];
+        let (at, facing) = c.place(1 - k);
+        if there && other.pos.with_y(at.y).distance(at) < 0.04 && wrap_pi(other.yaw - facing).abs() < 0.03 && let Some(m) = &self.stands.music {
+            let mut of = |k: usize| self.people.get(c.who[k])?.as_ref()?.partner.as_ref().map(|p| p.build.clone());
+            let builds = of(0).zip(of(1)).map(|(a, b)| [a, b]);
+            let (enough, seed) = (45.0 + 60.0 * self.walkers[i].rand(), self.walkers[i].rng as u32);
+            c.begin(m, builds, clock, enough, seed);
+            for i in c.who {
+                self.walkers[i].body.step(&Senses { wish: Move::Dance, ..Senses::default() }, true, 0.0);
             }
         }
         true
+    }
+
+    /// The two go their own ways, and nobody dances for `rests` seconds.
+    fn part(&mut self, rests: f32) {
+        for i in self.couple.take().into_iter().flat_map(|c| c.who) {
+            let w = &mut self.walkers[i];
+            w.route.clear();
+            w.linger = 0.6;
+            w.body = Chooser::default();
+        }
+        self.rests = rests;
     }
 
     /// A spot within `reach` of `at` for the player, until [`Stands::left`].
@@ -548,13 +685,13 @@ impl Crowd {
     }
 
     /// Bodies for this frame (island meshes and imported textured models).
-    pub fn draws(&mut self, eye: Vec3, world: &dyn WorldQuery, t: f32) -> (Vec<DynDraw>, Vec<TexturedDraw>) {
+    pub fn draws(&mut self, eye: Vec3, world: &(dyn WorldQuery + Sync), t: f32) -> (Vec<DynDraw>, Vec<TexturedDraw>) {
         self.poll();
         self.frame += 1;
         let mut out = self.stands.draws(eye, &self.taken());
         let mut tex = Vec::new();
         // everybody has a body of their own, so they can take their poses side by side
-        let (frame, stands) = (self.frame, &self.stands);
+        let (frame, stands, couple) = (self.frame, &self.stands, self.couple.as_ref().filter(|c| c.dances()));
         let mut posed: Vec<Vec<DynDraw>> = vec![Vec::new(); self.walkers.len()];
         {
             let jobs = self.walkers.iter().zip(&mut self.people).zip(&mut self.lods).zip(&mut posed).enumerate();
@@ -562,7 +699,7 @@ impl Crowd {
             let near = jobs.filter(|(_, w, ..)| w.pos.distance(eye) <= SEEN);
             let work = |(i, w, body, lod, out): (usize, &Walker, &mut PersonBody, &mut Option<Lod>, &mut Vec<DynDraw>)| {
                 let d = w.pos.distance(eye);
-                *out = body.draws(w, d, (frame + i as u64) % every(d) == 0, lod, stands, t);
+                *out = body.draws(w, d, (frame + i as u64) % every(d) == 0, lod, &Around { stands, world, dance: couple.and_then(|c| Some((c, c.who.iter().position(|w| *w == i)?))) }, i, t);
             };
             match crate::workers::pool() {
                 Some(p) => p.scope(|s| {
@@ -627,36 +764,70 @@ struct PersonBody {
     mover: Mover,
     hands: Option<Hands>,
     ball: Option<Baller>,
+    /// For dancing with somebody.
+    partner: Option<Partner>,
     last_t: Option<f32>,
 }
 
+/// What a walker finds around them.
+struct Around<'a> {
+    stands: &'a Stands,
+    world: &'a (dyn WorldQuery + Sync),
+    /// They dance now: with whom, and which of the two they are.
+    dance: Option<(&'a Couple, usize)>,
+}
+
 impl PersonBody {
-    /// Walker `w`, `d` metres from the eye: in a `fresh` pose, or in the last one moved along.
-    fn draws(&mut self, w: &Walker, d: f32, fresh: bool, lod: &mut Option<Lod>, stands: &Stands, t: f32) -> Vec<DynDraw> {
+    /// Walker `w`, number `i`, `d` metres from the eye: in a `fresh` pose, or in the last one moved along.
+    fn draws(&mut self, w: &Walker, d: f32, fresh: bool, lod: &mut Option<Lod>, around: &Around, i: usize, t: f32) -> Vec<DynDraw> {
+        let Around { stands, world, dance } = *around;
         let a = w.anim();
         let dt = self.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 0.25));
         self.last_t = Some(t);
-        self.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
+        if w.errand.is_some_and(|e| e.at_it.is_some()) || w.game.is_some_and(|g| g.at_it.is_some()) || dance.is_some() {
+            // What they use stands on a flat floor.
+            self.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
+        } else {
+            // GUESS: everybody has some of their mind elsewhere, one
+            // a tenth and another half of it.
+            let own = (i as f32 * 0.618_034).fract();
+            let wits = Wits { attention: 0.9 - 0.4 * own, tired: 0.0 };
+            let ground = |p: [f32; 3]| world.ground_below(p.into());
+            self.mover.carries_mood(stands.mood(w.who).all());
+            if let Some(s) = self.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {
+                self.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));
+            }
+        }
+        // From here on over a floor at the walker's own height.
+        let floor = if self.mover.on_ground() { a.pos.y } else { 0.0 };
         if let (false, Some(l)) = (fresh, &*lod) {
             let model = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
             let old = Mat4::from_rotation_translation(Quat::from_rotation_y(l.at.1), l.at.0);
             let dm = model * old.inverse();
             return l.draws.iter().map(|dd| DynDraw { skin: None, mesh: dd.mesh.clone(), model: dm * dd.model }).collect();
         }
-        // The pose is in the world; keep the mesh near its own origin.
-        let mut pose = self.mover.pose(0.0);
-        pose.root_translation[0] -= a.pos.x;
-        pose.root_translation[2] -= a.pos.z;
         // From further off nobody sees a blink.
         let close = d < 15.0;
         if close {
+            self.body.feels = stands.mood(w.who).over(self.mover.feels());
             self.body.live(&FaceMuscles::default(), t);
+            self.mover.hold_head(self.body.nod);
+        } else {
+            self.mover.hold_head(Quat::IDENTITY);
         }
+        // The pose is in the world; keep the mesh near its own origin.
+        let mut pose = self.mover.pose(0.0);
+        pose.root_translation[0] -= a.pos.x;
+        pose.root_translation[1] -= floor;
+        pose.root_translation[2] -= a.pos.z;
         let (skull, turn) = self.mover.skull();
+        let skull = skull - Vec3::Y * floor;
         let Some(mut laid) = self.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { return Vec::new() };
         let here = Mat4::from_translation(a.pos);
         let draws = if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut self.ball) {
             ball.draws(&mut self.body, t, &laid.moved(here), close)
+        } else if let (Some((c, k)), Some(partner)) = (dance, &mut self.partner) {
+            c.draws(k, partner, &mut self.body, stands.clock, t, &laid.moved(here), close)
         } else if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands)) = (w.errand, &mut self.hands) {
             hands.draws(&mut self.body, stands, &spot, since, t, &laid.moved(here), close)
         } else {
@@ -731,6 +902,76 @@ mod tests {
         println!("{used:?} uses, {games} games, {:.0} m walked each", walked / CROWD as f32);
         assert!(used.iter().all(|u| *u > 1) && games > 1, "{used:?} {games}");
         assert!(walked / CROWD as f32 > 400.0, "they still walk about: {walked}");
+    }
+
+    /// Music plays, two come and dance; it stops, and they part and go on
+    /// with their day. A fright ends it at once.
+    #[test]
+    fn two_dance_while_there_is_music() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let (plaza, _) = c.places.resolve(Place::Plaza(0.0, 0.35));
+        let style = foreplay_motion::dance::Style::Waltz;
+        let floor = Vec3::new(plaza.x, world.height(plaza.x, plaza.y), plaza.y);
+        c.stands.music = Some(dancers::Music { floor, radius: 3.0, beat: style.beat(), style });
+        let dances = |c: &Crowd| c.couple.as_ref().is_some_and(Couple::dances);
+        let steps = |c: &mut Crowd, secs: f32, until: &dyn Fn(&Crowd) -> bool| {
+            for i in 0..(secs * 30.0) as usize {
+                if until(c) {
+                    return Some(i as f32 / 30.0);
+                }
+                let was = c.positions();
+                c.step(1.0 / 30.0, &world, &[]);
+                for (a, w) in was.iter().zip(&c.walkers) {
+                    assert!(a.xz().distance(w.pos.xz()) < 0.09, "somebody jumps");
+                }
+            }
+            None
+        };
+        let came = steps(&mut c, 240.0, &dances).expect("nobody dances");
+        let two = c.couple.as_ref().unwrap().who;
+        println!("walkers {two:?} dance after {came:.0} s");
+        assert!(two.iter().all(|i| c.walkers[*i].body.now() == Move::Dance));
+        steps(&mut c, 5.0, &|_| false);
+        assert!(dances(&c));
+        c.stands.music = None;
+        let over = steps(&mut c, 30.0, &|c| !dances(c)).expect("they never stop");
+        assert!(over > 1.0, "dropped each other after {over} s");
+        assert!(two.iter().all(|i| c.walkers[*i].body.now() == Move::Walk));
+        let from = two.map(|i| c.walkers[i].pos);
+        steps(&mut c, 40.0, &|_| false);
+        assert!(two.iter().zip(from).any(|(i, p)| c.walkers[*i].pos.distance(p) > 3.0), "stuck there");
+    }
+
+    /// Whatever they are at, a fright gets them out of it.
+    #[test]
+    fn a_fright_ends_what_they_are_at() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 20.0;
+        let mut seen = [false; 2];
+        for _ in 0..(30 * 60 * 30) {
+            c.step(1.0 / 30.0, &world, &[]);
+            let Some(i) = c.walkers.iter().position(|w| match w.body.now() {
+                Move::Use => !seen[0],
+                Move::Play => !seen[1],
+                _ => false,
+            }) else { continue };
+            seen[usize::from(c.walkers[i].body.now() == Move::Play)] = true;
+            // Somebody bumps into them, hard.
+            let who = c.walkers[i].who;
+            c.stands.cast.get_mut(who).health -= 0.2;
+            let busy = |c: &Crowd| c.walkers[i].errand.is_some_and(|e| e.at_it.is_some()) || c.walkers[i].game.is_some_and(|g| g.at_it.is_some());
+            assert!(busy(&c));
+            let long = (0..300).take_while(|_| {
+                c.step(1.0 / 30.0, &world, &[]);
+                busy(&c)
+            });
+            assert!(long.count() < 60, "still at it");
+        }
+        assert_eq!(seen, [true; 2], "nobody at the bar or the ball");
     }
 
     /// Whoever has only set off for the ashtray leaves it to the player beside

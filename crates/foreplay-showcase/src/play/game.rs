@@ -66,9 +66,14 @@ pub const ACTIVITY_SPAWNS: [&str; 5] = ["car", "skydive", "surf", "skate", "skat
 /// street lamp).
 pub const DRIVE_SPAWNS: [&str; 7] = ["props_smash", "explode", "beach", "ford", "crawl", "palms", "lamps"];
 
-/// Feet position and facing yaw (0 = -Z, positive turns toward +X) for a named spawn.
+/// Feet position and facing yaw (0 = -Z, positive turns toward +X) for a named spawn, or for
+/// `x,z,yaw`.
 pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
+    // Any spot at all: `x,z,yaw`.
+    if let [x, z, yaw] = name.split(',').filter_map(|n| n.trim().parse::<f32>().ok()).collect::<Vec<_>>()[..] {
+        return Some((Vec3::new(x, lay.h(x, z), z), yaw));
+    }
     let (p, look_at) = match name {
         "plaza" => {
             // a third of the way up a radial street (clear of plaza furniture), facing the plaza
@@ -1538,7 +1543,9 @@ impl IslandGame {
             WeaponKind::Fists => Held::None,
         });
         self.hero.set_look_at(self.combat.locked_target());
+        self.hero.set_gaze((self.view_mode != ViewMode::Free).then(|| yaw_axes(self.cam_yaw).0));
         self.hero.set_feels(self.combat.minds.yours());
+        self.hero.set_tired(1.0 - self.avatar.stamina);
         self.anim = anim;
     }
 
@@ -2220,6 +2227,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Dev aid: running over the edges of the harbour quay, looking ahead and
+    /// looking aside (`cargo test trace_stumbles -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn trace_stumbles() {
+        let s = scene();
+        let edges = [([252.9, 173.3], [-0.10, -0.99]), ([259.5, 199.9], [0.37, 0.93]), ([266.0, 194.3], [0.85, 0.53]), ([252.2, 246.6], [-0.03, 1.0])];
+        let one = |([x, z], [dx, dz]): ([f32; 2], [f32; 2])| {
+            for back in [3.0f32, 3.4, 3.8] {
+                for aside in [0.0f32, 1.5] {
+                    let mut g = IslandGame::new(s.clone(), "harbor");
+                    g.use_learned_motion();
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let world = IslandWorld::new(&s.layout);
+                    let p = Vec3::new(x - dx * back, 0.0, z - dz * back);
+                    g.avatar.pos = p.with_y(world.height(p.x, p.z));
+                    g.cam_yaw = dx.atan2(-dz) + aside;
+                    let feet = super::super::hero::ground::FootGround { world: &world, roads: super::super::hero::ground::island_roads(&s.layout) };
+                    let mut t = 0.0;
+                    let mut told = Vec::new();
+                    for _ in 0..60 * 3 {
+                        run(&mut g, 2.0 * DT, PlayInput { mv: Vec2::new(-aside.sin(), aside.cos()), ..Default::default() }, &mut t);
+                        g.hero.pose(&g.anim, &feet, t);
+                        if let Some(s) = g.hero.startle() {
+                            told.push(format!("{t:.2} s {:?} {:.2}", s.kind, s.strength));
+                        }
+                    }
+                    println!("edge {x} back {back} aside {aside} learned {} to {:.1}: {told:?}", g.hero.moves_learned(), g.avatar.pos);
+                }
+            }
+        };
+        std::thread::scope(|s| {
+            for e in edges {
+                let one = &one;
+                s.spawn(move || one(e));
+            }
+        });
     }
 
     #[test]

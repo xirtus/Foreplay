@@ -1057,7 +1057,7 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
     build_portal(c, lay, hub3 + sd * sl, sd, site);
     build_pavilion(c, lay, PAVILION, -sd2);
 
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true };
+    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, far: Vec::new() };
     c.instanced.push(mk("tunnel_ribs", rib_mesh(k), sets.ribs));
     c.instanced.push(mk("tunnel_benches", bench_mesh(k), sets.benches));
     c.instanced.push(mk("tunnel_collars", collar_mesh(k), sets.collars));
@@ -1996,7 +1996,7 @@ fn build_reef(c: &mut Content, lay: &Layout, site: &Site) -> Vec<Patch> {
         inst[ti].push(it);
     }
     for (pr, v) in protos.into_iter().zip(inst) {
-        c.instanced.push(InstancedSet { name: pr.name.to_string(), mesh: pr.mesh, instances: v, casts_shadow: pr.shadow });
+        c.instanced.push(InstancedSet { name: pr.name.to_string(), mesh: pr.mesh, instances: v, casts_shadow: pr.shadow, far: Vec::new() });
     }
     patches
 }
@@ -2179,7 +2179,7 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
     let mut rng = Rng::new(777);
     let ring = &site.ring;
     let ax = site.axis_y;
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>, sh: bool| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: sh };
+    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>, sh: bool| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: sh, far: Vec::new() };
     // schools: (kind, tint)
     let mut spots: Vec<Vec3> = Vec::new();
     for d in &site.domes {
@@ -2332,7 +2332,7 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
 
 fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
     let mut rng = Rng::new(9090);
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true };
+    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, far: Vec::new() };
     // (prototype index, length, half beam, draft)
     let specs: [(usize, f32, f32, f32); 7] = [(0, 7.4, 1.25, 0.5), (1, 7.4, 1.25, 0.5), (2, 9.5, 1.65, 0.85), (3, 9.5, 1.65, 0.85), (4, 11.0, 1.75, 2.0), (5, 4.6, 0.9, 0.3), (6, 4.6, 0.9, 0.3)];
     let mut inst: Vec<Vec<Instance>> = vec![Vec::new(); 8];
@@ -2495,7 +2495,7 @@ fn build_buoys(c: &mut Content, lay: &Layout, site: &Site) {
         it.phase = rng.range(0.0, TAU);
         marks.push(it);
     }
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true };
+    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, far: Vec::new() };
     c.instanced.push(mk("buoy_red", buoy_mesh(0), red));
     c.instanced.push(mk("buoy_green", buoy_mesh(1), green));
     c.instanced.push(mk("buoy_tunnel_marker", buoy_mesh(2), marks));

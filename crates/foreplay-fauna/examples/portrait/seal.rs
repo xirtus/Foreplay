@@ -604,7 +604,7 @@ fn bristle(tris: &mut Vec<Tri>, [a, b, c, d]: [Vec3; 4], thick: f32, colour: Vec
         corner(
             p + side * k * wide + up * s * wide * 0.62,
             (side * k * 0.62 + up * s).normalize(),
-            colour * (0.62 + 0.38 * smooth(0.0, 0.25, v)),
+            colour * (0.20 + 0.80 * smooth(0.02, 0.55, v)),
         )
     });
 }
@@ -785,7 +785,10 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let (cells, hairs) = match (bare, near) {
         (true, true) => ([0.0008, 0.0, 0.0045], [0; 2]),
         (true, false) => ([0.0020, 0.0, 0.0040], [0; 2]),
-        (false, true) => ([0.0009, 0.0, 0.0034], [3_200_000, 1_500_000]),
+        (false, true) => (
+            [0.0009, 0.0, if bull { 0.0024 } else { 0.0034 }],
+            [3_200_000, 1_500_000],
+        ),
         (false, false) => ([0.0012, 0.0, 0.0026], [700_000, 2_600_000]),
     };
     let (g, k) = (kind.head, kind.size);

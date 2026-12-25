@@ -43,20 +43,156 @@ pub const GERMAN_SHEPHERD: Breed = Breed {
         ("head.wide", -0.12),
         ("head.stop", -0.4),
         ("muzzle.long", 0.25),
-        ("muzzle.wide", -0.25),
+        ("muzzle.wide", -0.4),
         ("lip.hang", -0.7),
         ("ear.hang", -1.0),
-        ("ear.long", 0.05),
+        ("ear.long", 0.0),
+        ("ear.wide", -0.75),
         ("tail.long", 0.2),
         ("tail.thick", 0.9),
         ("tail.high", -0.35),
         ("coat.long", 0.2),
     ],
-    picks: &[("coat.colour", "tan"), ("coat.pattern", "saddle")],
+    picks: &[
+        ("coat.colour", "tan"),
+        ("coat.pattern", "saddle"),
+        ("eye.colour", "brown"),
+    ],
+};
+
+pub const HUSKY: Breed = Breed {
+    name: "Siberian husky",
+    dials: &[
+        ("size.height", 0.46),
+        ("body.long", -0.05),
+        ("body.tuck", 0.1),
+        ("neck.thick", 0.75),
+        ("head.wide", 0.0),
+        ("head.stop", -0.1),
+        ("muzzle.long", -0.1),
+        ("muzzle.wide", -0.5),
+        ("lip.hang", -0.85),
+        ("ear.hang", -1.0),
+        ("ear.long", -0.5),
+        ("ear.wide", -0.35),
+        ("tail.long", 0.05),
+        ("tail.thick", 1.0),
+        ("tail.high", 0.7),
+        ("tail.curl", 0.5),
+        ("coat.long", 0.35),
+    ],
+    picks: &[
+        ("coat.colour", "white"),
+        ("coat.pattern", "mask"),
+        ("eye.colour", "blue"),
+    ],
+};
+
+pub const DACHSHUND: Breed = Breed {
+    name: "dachshund",
+    dials: &[
+        ("size.height", -0.74),
+        ("body.long", 0.57),
+        ("body.deep", 0.3),
+        ("body.wide", 0.1),
+        ("body.tuck", 0.0),
+        ("leg.long", -0.85),
+        ("leg.thick", 0.35),
+        ("neck.long", 0.2),
+        ("head.big", 0.65),
+        ("head.wide", -0.5),
+        ("head.stop", -0.8),
+        ("muzzle.long", 0.75),
+        ("muzzle.wide", -0.5),
+        ("muzzle.deep", -0.55),
+        ("lip.hang", -0.4),
+        ("ear.hang", 1.0),
+        ("ear.long", 0.45),
+        ("ear.wide", 0.2),
+        ("tail.long", -0.4),
+        ("tail.thick", -0.6),
+        ("coat.long", -0.85),
+    ],
+    picks: &[
+        ("coat.colour", "rust"),
+        ("coat.pattern", "points"),
+        ("eye.colour", "warm"),
+    ],
+};
+
+pub const GREYHOUND: Breed = Breed {
+    name: "greyhound",
+    dials: &[
+        ("size.height", 0.76),
+        ("body.long", 0.1),
+        ("body.deep", 1.0),
+        ("body.wide", -0.7),
+        ("body.tuck", 1.0),
+        ("leg.long", 0.3),
+        ("leg.thick", -0.7),
+        ("neck.long", 1.0),
+        ("neck.thick", -1.0),
+        ("head.big", -0.55),
+        ("head.wide", -1.0),
+        ("head.stop", -1.0),
+        ("muzzle.long", 0.95),
+        ("muzzle.wide", -1.0),
+        ("muzzle.deep", -0.9),
+        ("lip.hang", -0.8),
+        ("ear.hang", -0.3),
+        ("ear.long", -0.3),
+        ("ear.wide", -0.8),
+        ("tail.long", 0.6),
+        ("tail.thick", -0.9),
+        ("tail.high", -0.5),
+        ("coat.long", -1.0),
+    ],
+    picks: &[("coat.colour", "fawn"), ("eye.colour", "warm")],
+};
+
+/// Low, broad and wrinkled, with a jaw that stands out under a short nose.
+pub const BULLDOG: Breed = Breed {
+    name: "English bulldog",
+    dials: &[
+        ("size.height", -0.10),
+        ("body.long", -0.35),
+        ("body.deep", 0.5),
+        ("body.wide", 1.0),
+        ("body.tuck", 0.5),
+        ("leg.long", -0.22),
+        ("leg.thick", 0.7),
+        ("neck.long", -0.8),
+        ("neck.thick", 0.9),
+        ("head.big", 0.9),
+        ("head.wide", 1.0),
+        ("head.stop", 0.8),
+        ("muzzle.long", -0.85),
+        ("muzzle.wide", 0.7),
+        ("muzzle.deep", 0.6),
+        ("lip.hang", 1.0),
+        ("ear.hang", -0.1),
+        ("ear.long", -0.95),
+        ("ear.wide", -0.2),
+        ("tail.long", -1.0),
+        ("tail.high", -0.6),
+        ("coat.long", -0.8),
+    ],
+    picks: &[
+        ("coat.colour", "white"),
+        ("coat.pattern", "pied"),
+        ("eye.colour", "heavy"),
+    ],
 };
 
 /// Every breed that has been laid over photographs.
-pub const ALL: &[Breed] = &[LABRADOR, GERMAN_SHEPHERD];
+pub const ALL: &[Breed] = &[
+    LABRADOR,
+    GERMAN_SHEPHERD,
+    HUSKY,
+    DACHSHUND,
+    GREYHOUND,
+    BULLDOG,
+];
 
 /// How an ear leaves the head and where it falls. The leaf turns over between
 /// `at - soft` and `at + soft` of its length.
@@ -75,6 +211,20 @@ pub(crate) struct Fold {
     pub half: f32,
 }
 
+/// Where the dark of a coat of two colours lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dark {
+    /// On the back, the muzzle and the crown.
+    Saddle,
+    /// All over the upper half, and a cap that leaves the face white.
+    Mask,
+    /// Patches on white: over the eyes and ears, on the back.
+    Pied,
+    /// All over, but for the brows, the sides of the muzzle, the breast and
+    /// the feet.
+    Points,
+}
+
 /// What a dog wears, and where on its skull, in the skull's millimetres.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Look {
@@ -87,16 +237,117 @@ pub(crate) struct Look {
     /// How much of that the lips have fallen soon beside the nose.
     pub flews: f32,
     pub fold: Option<Fold>,
+    /// How wide the skull of a wrinkled face is.
+    pub folds: Option<f32>,
+    /// How high its elbows are, on the drawn animal.
+    pub elbow: f32,
     /// The hair of the back, on the drawn animal, in metres.
     pub long: f32,
     pub back: Vec3,
     pub pale: Vec3,
     pub ears: Vec3,
-    /// A black saddle, mask and ears over the rest, and their colour.
-    pub saddle: Option<Vec3>,
+    /// The dark over the rest, and its colour.
+    pub dark: Option<(Dark, Vec3)>,
     /// Nose, lips and rims of the eyes.
     pub bare: Vec3,
     pub iris: AnimalEye,
+}
+
+impl Look {
+    /// A place deep in the skull, from which the creases are seen.
+    pub(crate) fn inside(&self) -> Vec3 {
+        vec3(0.0, 25.0, self.eye.z - 34.0)
+    }
+
+    /// How far a place on the skin is from the nearest crease, and how deep
+    /// that one is, millimetres.
+    pub(crate) fn crease(&self, m: Vec3) -> (f32, f32) {
+        let from = self.inside();
+        let to = m - from;
+        let far = to.length();
+        let mut near = (f32::MAX, 0.0);
+        for (deep, line) in self.creases() {
+            for w in line.windows(2) {
+                let [a, b] = [w[0], w[1]].map(|p| (p - from).normalize());
+                let d = to / far;
+                let t = ((d - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                let away = d.distance(a + (b - a) * t) * far;
+                if away < near.0 {
+                    near = (away, deep);
+                }
+            }
+        }
+        near
+    }
+
+    /// The creases of a wrinkled face on its left side, and how deep each is
+    /// in millimetres: behind and before the roll over the nose, between the
+    /// brows, down the cheek, and under the eye.
+    pub(crate) fn creases(&self) -> Vec<(f32, Vec<Vec3>)> {
+        let Some(c) = self.folds else {
+            return Vec::new();
+        };
+        let b = |back: f32| self.eye.z - 3.0 - back;
+        let line = |deep: f32, all: &[[f32; 3]]| {
+            let line = all.iter();
+            (
+                deep,
+                line.map(|&[x, back, y]| vec3(x * c, y, b(back))).collect(),
+            )
+        };
+        vec![
+            line(
+                10.0,
+                &[
+                    [0.0, -1.0, 56.0],
+                    [13.0, -1.0, 52.0],
+                    [24.0, 1.0, 37.0],
+                    [37.0, 4.0, 18.0],
+                    [50.0, 6.0, 4.0],
+                    [52.0, 9.0, -16.0],
+                    [47.0, 11.0, -36.0],
+                ],
+            ),
+            line(
+                7.0,
+                &[
+                    [0.0, -15.0, 53.0],
+                    [16.0, -15.0, 50.0],
+                    [28.0, -13.0, 35.0],
+                    [35.0, -12.0, 14.0],
+                    [40.0, -11.0, -4.0],
+                ],
+            ),
+            line(
+                6.5,
+                &[
+                    [5.0, 5.0, 74.0],
+                    [12.0, 5.0, 85.0],
+                    [26.0, 7.0, 91.0],
+                    [40.0, 14.0, 90.0],
+                    [54.0, 26.0, 82.0],
+                ],
+            ),
+            line(
+                5.0,
+                &[
+                    [6.0, 14.0, 92.0],
+                    [18.0, 16.0, 97.0],
+                    [32.0, 22.0, 97.0],
+                    [46.0, 34.0, 90.0],
+                ],
+            ),
+            line(
+                7.0,
+                &[
+                    [48.0, 14.0, 42.0],
+                    [58.0, 20.0, 22.0],
+                    [60.0, 24.0, 0.0],
+                    [54.0, 24.0, -24.0],
+                ],
+            ),
+        ]
+    }
 }
 
 /// `at` for 0, and `low` and `high` at the ends of the dial, by steps of the
@@ -112,8 +363,24 @@ impl Plan {
         Self::pawed(seed, sheet(dials))
     }
 
+    pub fn bulldog(seed: u64) -> Self {
+        Self::dog(&(&BULLDOG).into(), seed)
+    }
+
+    pub fn dachshund(seed: u64) -> Self {
+        Self::dog(&(&DACHSHUND).into(), seed)
+    }
+
     pub fn german_shepherd(seed: u64) -> Self {
         Self::dog(&(&GERMAN_SHEPHERD).into(), seed)
+    }
+
+    pub fn greyhound(seed: u64) -> Self {
+        Self::dog(&(&GREYHOUND).into(), seed)
+    }
+
+    pub fn husky(seed: u64) -> Self {
+        Self::dog(&(&HUSKY).into(), seed)
     }
 
     pub fn labrador(seed: u64) -> Self {
@@ -140,6 +407,8 @@ fn sheet(d: &Dials) -> Sheet {
     let wide = span(g("body.wide"), 0.80, 1.08, 1.45);
     let tuck = g("body.tuck");
     let neck = span(g("neck.thick"), 0.62, 0.90, 1.20);
+    // A slender neck still grows out of the breast.
+    let base = neck.powf(0.35);
     let reach = span(g("neck.long"), 0.75, 1.16, 1.40);
     let drop = ELBOW * (1.0 - leg);
     let put = |p: [f32; 3]| {
@@ -181,10 +450,24 @@ fn sheet(d: &Dials) -> Sheet {
         };
     }
     s.rump = put(s.rump);
+    // The shortest necks reach the ground only with the shoulders let down.
+    s.bow += 1.5 * (-g("neck.long") - 0.5).max(0.0);
     // Lean below the elbow and the knee. Short hair hides no seam, so the
     // thighs and shoulders run into the body more softly.
     let stout = |p: [f32; 3]| thick * (0.80 + 0.20 * smooth(0.22, 0.50, p[1]));
     let near = |p: [f32; 3]| 1.0 + 0.15 * smooth(0.36, 0.44, p[1]);
+    // The widest dogs are heavy in front and lighter behind.
+    let light = 1.0 - 0.34 * (g("body.wide") - 0.5).max(0.0);
+    // A greyhound's belly runs up steeply behind the ribs.
+    let from = 0.02 + 0.14 * tuck.max(0.0);
+    let tucked = |p: [f32; 3]| {
+        let waist = smooth(from, -0.18, p[2]) * smooth(-0.46, -0.32, p[2]);
+        let up = 0.105 * tuck.max(0.0) * waist * smooth(0.68, 0.64, p[1]);
+        // And the ribs reach down to the elbows.
+        let keel = 0.20 * (deep - 1.0).max(0.0);
+        let down = keel * smooth(-0.12, 0.05, p[2]) * smooth(0.40, 0.25, p[2]);
+        [p[0], p[1] + up - down * smooth(0.68, 0.64, p[1]), p[2]]
+    };
     let mut rows: Vec<Row> = Vec::new();
     for &(on, a, b, ra, rb, w, soft) in s.flesh {
         rows.push(match on {
@@ -199,10 +482,10 @@ fn sheet(d: &Dials) -> Sheet {
             ),
             Hind(_) => (
                 on,
-                limb(a, back),
+                limb(if a[2] > -0.2 { tucked(a) } else { a }, back),
                 limb(b, back),
-                ra * stout(a),
-                rb * stout(b),
+                ra * stout(a) * light,
+                rb * stout(b) * light,
                 w,
                 near(b) * soft,
             ),
@@ -211,8 +494,8 @@ fn sheet(d: &Dials) -> Sheet {
                 on,
                 on_neck(a),
                 on_neck(b),
-                ra * neck,
-                rb * neck,
+                ra * base,
+                rb * neck.powf(0.75),
                 w * 1.02,
                 soft,
             ),
@@ -222,7 +505,7 @@ fn sheet(d: &Dials) -> Sheet {
                 on,
                 on_neck(a),
                 on_neck(b),
-                ra * neck,
+                ra * neck.powf(0.75),
                 rb * neck * 1.02,
                 w * 1.0,
                 0.03,
@@ -230,16 +513,31 @@ fn sheet(d: &Dials) -> Sheet {
             // The ruff stays with the wolf.
             Mid(CHEST) if b[1] > 0.68 && b[2] > 0.3 => {
                 let b = [b[0], b[1], b[2] - 0.035];
-                (on, put(a), put(b), ra * 0.86, rb * neck, w * wide, soft)
+                (on, put(a), put(b), ra * 0.86, rb * base, w * wide, soft)
+            }
+            // The skin between the thighs and the belly goes up with the waist.
+            Mid(PELVIS) if b[1] < 0.52 => {
+                let up = |p: [f32; 3]| [p[0], p[1] + 0.130 * tuck.max(0.0), p[2]];
+                let thin = 1.0 - 0.35 * tuck.max(0.0);
+                (
+                    on,
+                    put(up(a)),
+                    put(up(b)),
+                    ra * thin,
+                    rb * thin,
+                    w * wide,
+                    soft,
+                )
             }
             Mid(_) => {
                 // The waist goes up, the breast down.
-                let waist = |z: f32| 1.0 - 0.16 * tuck * smooth(0.02, -0.20, z);
+                let waist =
+                    |z: f32| 1.0 - (0.16 + 0.34 * tuck.max(0.0)) * tuck * smooth(from, -0.20, z);
                 let k = |z: f32| waist(z) * (1.0 + (deep - 1.0) * smooth(-0.25, 0.05, z));
                 (
                     on,
-                    put(a),
-                    put(b),
+                    put(tucked(a)),
+                    put(tucked(b)),
                     ra * k(a[2]),
                     rb * k(b[2]),
                     w * wide / k(b[2]).sqrt(),
@@ -309,6 +607,11 @@ fn sheet(d: &Dials) -> Sheet {
     let real = 0.00108 * (height / 0.57).powf(0.72) * span(g("head.big"), 0.78, 1.0, 1.25);
     let big = real / s.size;
     head(d, &mut s, &mut rows, big, poll);
+    // Eyes grow less than heads do.
+    s.eye_radius *= (0.57 / height).powf(0.12);
+    if let Some(look) = &mut s.dog {
+        look.elbow = ELBOW * leg;
+    }
 
     for (paw, k) in s.paws.iter_mut().zip([thick, thick]) {
         paw.wide *= k * 0.94;
@@ -335,6 +638,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     let stop = g("head.stop");
     let hang = 1.0 + g("lip.hang");
     let crown = 6.0 * stop;
+    let brow = 5.0 * (stop + 0.5).min(0.0);
     let lean = 0.10f32;
     let mut skull = Skull {
         rows: &[],
@@ -348,6 +652,9 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     skull.nose = [poll[1] - hung[1], poll[2] - hung[2]];
     s.spine[5] = [0.0, skull.nose[0], skull.nose[1]];
 
+    // The nose does not grow as wide as the jaws.
+    let short = smooth(75.0, 55.0, l);
+    let pad = if w > 1.0 { w.powf(0.4) } else { w } * (1.0 + 0.16 * short);
     let z = |t: f32| -l * t;
     let b = |back: f32| -l - back;
     // Muzzles longer than wide are finer in front.
@@ -360,7 +667,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         (Mid(HEAD), [0.0, b(98.0), 68.0], [0.0, b(60.0), 68.0], 17.0, 18.0, 2.2, 24.0),
         // The forehead with its furrow, over the stop, and the brows.
         (Mid(HEAD), [0.0, b(44.0), 68.0 + crown], [0.0, b(8.0), 67.0 + crown], 24.0, 20.0, 2.2 * c, 16.0),
-        (Side(HEAD), [25.0 * c, b(1.0), 78.0], [47.0 * c, b(22.0), 68.5], 10.0, 13.0, 1.0, 20.0),
+        (Side(HEAD), [25.0 * c, b(1.0), 78.0 + brow], [47.0 * c, b(22.0), 68.5 + 0.5 * brow], 10.0, 13.0, 1.0, 20.0),
         // The bridge, flat on top.
         (Mid(HEAD), [0.0, b(-10.0), 37.0], [0.0, -20.0, 27.5], 16.0, 15.0 * f, 1.62 * w, 14.0),
         // The upper jaw, square in front.
@@ -370,7 +677,8 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         (Side(HEAD), [28.0 * w, z(0.52), 2.0], [38.0 * w, z(0.98), 4.0], 20.0 * v, 22.0 * v, 1.0, 12.0),
         (Side(HEAD), [24.0 * w, z(0.21), -3.0 - 5.5 * hang], [33.0 * w, z(0.68), -7.0 - 9.0 * hang], 13.0, 15.5, 1.0, 10.0),
         // The lower jaw.
-        (Mid(HEAD), [0.0, -34.0, -18.0], [0.0, z(0.85), -25.0], 10.0, 17.0, 0.95 * w, 5.0),
+        (Mid(HEAD), [0.0, -34.0, -16.5], [0.0, z(0.85), -25.0], 9.0, 17.0, 0.95 * w, 5.0),
+        (Mid(HEAD), [0.0, -32.0, -14.5], [0.0, z(0.55), -18.0], 8.5, 11.0, 2.0 * w, 8.0),
         (Side(HEAD), [17.0 * w, z(0.75), -22.0], [37.0 * c, b(38.0), -9.0], 14.0, 22.0, 1.0, 22.0),
         // Cheekbones, and the muscle that shuts the jaw.
         (Side(HEAD), [42.0 * c, b(-2.0), 28.0], [52.0 * c, b(40.0), 38.0], 12.0, 18.0, 1.0, 26.0),
@@ -378,18 +686,117 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         // Skin under the jaw.
         (Mid(HEAD), [0.0, b(0.0), -17.0], [0.0, b(64.0), -26.0], 19.0, 31.0, 1.20, 26.0),
         // The nose.
-        (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 10.5, 9.5, 2.20 * w, 9.0),
-        (Mid(HEAD), [0.0, -12.0, 19.0], [0.0, -5.0, 18.5], 9.5, 8.2, 1.95 * w, 6.0),
+        (Mid(HEAD), [0.0, -16.0, 31.0 + 2.5 * short], [0.0, -3.5, 29.5 + 1.5 * short], 10.5 + 2.5 * short, 9.5 + 2.5 * short, 2.20 * pad, 9.0),
+        (Mid(HEAD), [0.0, -12.0, 19.0], [0.0, -5.0, 18.5], 9.5, 8.2, 1.95 * pad, 6.0),
     ];
     rows.extend(skull.place(&bone));
+    // On a short face there is more skin than skull: a roll over the nose,
+    // furrows between the brows, folds down the cheeks, and lips that hang
+    // over a jaw that stands out in front.
+    if l < 60.0 {
+        let folds: [Row; 9] = [
+            (
+                Side(HEAD),
+                [0.0, b(-10.0), 47.0],
+                [25.0 * c, b(-7.0), 38.0],
+                13.0,
+                12.0,
+                1.0,
+                5.0,
+            ),
+            (
+                Side(HEAD),
+                [25.0 * c, b(-7.0), 38.0],
+                [45.0 * c, b(-2.0), 8.0],
+                12.0,
+                13.0,
+                1.0,
+                6.0,
+            ),
+            (
+                Side(HEAD),
+                [45.0 * c, b(-2.0), 8.0],
+                [43.0 * c, b(2.0), -22.0],
+                13.0,
+                14.0,
+                1.0,
+                8.0,
+            ),
+            (
+                Side(HEAD),
+                [8.0, b(12.0), 74.0],
+                [11.0, b(30.0), 98.0],
+                7.0,
+                6.0,
+                1.0,
+                12.0,
+            ),
+            (
+                Side(HEAD),
+                [23.0 * c, b(3.0), 80.0],
+                [47.0 * c, b(14.0), 78.0],
+                9.0,
+                9.0,
+                1.0,
+                7.0,
+            ),
+            // The broad flat top between the ears.
+            (
+                Side(HEAD),
+                [30.0 * c, b(38.0), 74.0],
+                [31.0 * c, b(74.0), 72.0],
+                21.0,
+                20.0,
+                1.0,
+                16.0,
+            ),
+            (
+                Side(HEAD),
+                [21.0, -3.0, 0.0],
+                [40.0 * c, b(-4.0), -34.0],
+                16.0,
+                18.0,
+                1.0,
+                9.0,
+            ),
+            (
+                Mid(HEAD),
+                [0.0, 0.0, -30.0],
+                [0.0, -30.0, -34.0],
+                15.0,
+                20.0,
+                1.7,
+                8.0,
+            ),
+            (
+                Side(HEAD),
+                [30.0 * c, b(26.0), -28.0],
+                [38.0 * c, b(76.0), -16.0],
+                20.0,
+                24.0,
+                1.0,
+                12.0,
+            ),
+        ];
+        rows.extend(skull.place(&folds));
+    }
     // From under the jaw down to the breast.
     let under = skull.at([0.0, b(66.0), -20.0]);
     let throat = skull.at([0.0, b(120.0), -72.0]);
-    rows.push((Mid(NAPE), under, throat, 33.0 * big, 52.0 * big, 1.2, 0.05));
+    let lean = span(d.get("neck.thick"), 0.62, 1.0, 1.10);
+    rows.push((
+        Mid(NAPE),
+        under,
+        throat,
+        33.0 * big * lean.sqrt(),
+        52.0 * big * lean,
+        1.2,
+        0.05,
+    ));
 
     let eye = [39.0 * c.sqrt(), b(-3.0), 62.0];
     s.mouth = skull.at([0.0, -10.0, -14.0]);
-    s.nostril = (skull.at([12.5 * w, 4.0, 28.0]), 5.4 * big);
+    s.nostril = (skull.at([12.5 * pad, 4.0, 28.0]), 5.4 * big);
     s.lips = (
         [
             skull.at([0.0, -20.0, -5.0]),
@@ -398,7 +805,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         1.7 * big,
     );
     s.eye = skull.at(eye);
-    s.eye_radius = 10.6 * big;
+    s.eye_radius = 10.6 * big * (1.0 - 0.11 * short);
     s.gaze = [0.46, 0.03, 0.88];
     s.whiskers = (skull.at([0.0, -38.0, 13.0]), 62.0 * big);
 
@@ -409,7 +816,10 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     let up = vec3(0.40, 0.92, -0.05)
         .lerp(vec3(0.99, -0.04, -0.03), falls)
         .normalize();
-    let down = vec3(0.27, -0.95, 0.14).normalize();
+    // One that only tips over falls outward and back, not onto the cheek.
+    let down = vec3(0.80, -0.42, -0.42)
+        .lerp(vec3(0.27, -0.95, 0.14), smooth(0.5, 0.95, falls))
+        .normalize();
     let fold = Fold {
         up,
         down,
@@ -435,9 +845,25 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
             [0.050, 0.021, 0.011],
         ],
         Some("tan") => [
-            [0.36, 0.190, 0.080],
+            [0.29, 0.150, 0.068],
             [0.50, 0.330, 0.175],
             [0.022, 0.017, 0.014],
+        ],
+        Some("fawn") => [
+            [0.36, 0.215, 0.110],
+            [0.50, 0.350, 0.210],
+            [0.36, 0.220, 0.118],
+        ],
+        Some("rust") => [
+            [0.215, 0.092, 0.038],
+            [0.29, 0.140, 0.062],
+            [0.012, 0.011, 0.011],
+        ],
+        // White under a dark blanket, ears dark outside.
+        Some("white") => [
+            [0.60, 0.560, 0.510],
+            [0.80, 0.780, 0.740],
+            [0.034, 0.030, 0.028],
         ],
         // Yellow, deeper on the ears and along the back.
         _ => [
@@ -450,16 +876,30 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     s.dog = Some(Look {
         skull,
         eye: Vec3::from_array([eye[0], eye[2], eye[1]]),
-        nose: [23.0 * w, 42.0, 9.0],
+        nose: [23.0 * pad, 42.0, 9.0],
         corner: [z(0.84), -34.0 - 5.0 * hang],
         flews: 0.52,
         fold,
+        folds: (l < 60.0).then_some(c),
+        elbow: ELBOW,
         long: span(g("coat.long"), 0.006, 0.030, 0.090),
         back,
         pale,
         ears,
-        saddle: (d.picked("coat.pattern") == Some("saddle")).then_some(vec3(0.020, 0.016, 0.014)),
-        bare: vec3(0.020, 0.016, 0.015),
-        iris: AnimalEye::Dog,
+        dark: match d.picked("coat.pattern") {
+            Some("saddle") => Some((Dark::Saddle, vec3(0.0125, 0.0108, 0.0100))),
+            Some("mask") => Some((Dark::Mask, vec3(0.030, 0.027, 0.026))),
+            Some("pied") => Some((Dark::Pied, vec3(0.40, 0.205, 0.092))),
+            Some("points") => Some((Dark::Points, vec3(0.0125, 0.0115, 0.0115))),
+            _ => None,
+        },
+        bare: vec3(0.014, 0.012, 0.012),
+        iris: match d.picked("eye.colour") {
+            Some("blue") => AnimalEye::DogBlue,
+            Some("brown") => AnimalEye::DogBrown,
+            Some("warm") => AnimalEye::DogWarm,
+            Some("heavy") => AnimalEye::DogHeavy,
+            _ => AnimalEye::Dog,
+        },
     });
 }

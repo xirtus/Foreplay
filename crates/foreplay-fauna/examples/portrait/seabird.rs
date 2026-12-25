@@ -297,12 +297,17 @@ impl Bird {
                         let (a, r) = place(k % (nu + 1), k / (nu + 1));
                         let (p, bare) = kind.hide_at(&body, flying, a, r);
                         let near = if a < face {
-                            Kind::off(eye, p).length()
+                            let d = Kind::off(eye, p);
+                            d.length() / kind.lid.rim(d.y.atan2(d.x)).max(1.0)
                         } else {
                             99.0
                         };
                         let sink =
-                            0.5 * kind.ball * smooth(kind.open * 1.22, kind.open * 0.85, near);
+                            0.5 * kind.ball * smooth(
+                                kind.open * (1.22 - 0.12 * kind.lid.corners[0]),
+                                kind.open * 0.85,
+                                near,
+                            );
                         (p - body.out(a, r) * sink, bare)
                     })
                     .collect();
@@ -541,16 +546,27 @@ impl Bird {
     fn put(&mut self, mut f: Feather3, l: &Loft, rng: &mut Rng) {
         if matches!(f.kind, DOWNY | THIGH) {
             let size = self.kind.shut.long / 304.0;
-            let many = (20.0 + 2.0 * f.vane.long / size) as usize;
+            // A penguin has so many feathers that each needs only a few barbs.
+            let (many, thick) = if self.kind.flipper.is_some() {
+                (6, 1.7)
+            } else {
+                ((20.0 + 2.0 * f.vane.long / size) as usize, 1.0)
+            };
             let (kind, flying) = (self.kind, self.flying);
             let g = f.clone();
             let dye =
                 |v: f32, s: f32| kind.tint(&g, flying, v * 0.8, s * 0.4, false) * (0.90 + 0.12 * v);
-            fluff(&mut self.tris, &f, l, 4.6 * size, many, dye, rng);
+            let from = self.tris.len();
+            fluff(&mut self.tris, &f, l, 4.6 * size * thick, many, dye, rng);
+            // How far along the body its barbs hang, for one that bends.
+            let hang = if f.kind == THIGH { -1.0e4 } else { f.root.x };
+            for c in self.tris[from..].iter_mut().flat_map(|t| &mut t.c) {
+                c.uv.x = hang;
+            }
             f.rise[0] -= 0.1;
             f.rise[1] *= 0.6;
         }
-        let rows = (f.vane.long / 2.8).clamp(6.0, 80.0) as usize;
+        let rows = (f.vane.long / 2.8).clamp(4.0, 80.0) as usize;
         let mut grid = Vec::with_capacity((rows + 1) * 9);
         f.grid(l, 8, rows, |p, uv| {
             grid.push(Corner {
@@ -606,6 +622,8 @@ impl Bird {
                 } else if t.kind == SKIN && c.uv.x > 9.0e3 {
                     kind.paddled(right, c.uv.x - 1.0e4)
                 } else if t.kind == SKIN {
+                    trunk(false, c.uv.x)
+                } else if t.kind == BARB && c.uv.x > -5.0e3 {
                     trunk(false, c.uv.x)
                 } else if t.kind == BARB {
                     lone(if right { 7 } else { 4 })
@@ -826,7 +844,7 @@ impl Bird {
                 }
                 plain(
                     k.tint(&f, self.flying, 0.5, 0.3, q.y < 0.0)
-                        * if q.x > 9.0e3 { 0.95 } else { 0.6 },
+                        * if q.x > 9.0e3 || k.flipper.is_some() { 0.95 } else { 0.6 },
                     0.8,
                     0.008,
                     c.n,

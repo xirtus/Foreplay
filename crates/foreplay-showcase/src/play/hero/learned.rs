@@ -11,6 +11,7 @@ use foreplay_motion::database::Database;
 use foreplay_motion::comfort::Body;
 use foreplay_motion::instinct::Instinct;
 use foreplay_motion::own::{self, Style};
+use foreplay_motion::reflex::{Reflex, Startle, Wits, within_reach};
 use foreplay_motion::runtime::{Matcher, Output};
 use foreplay_motion::skeleton::Globals as MotionGlobals;
 use foreplay_gameplay::{AnimState, AvatarMode};
@@ -88,11 +89,20 @@ pub struct Learned {
     db: Arc<Database>,
     runs: Vec<bool>,
     matcher: Matcher,
+    /// Feet on real ground, and what happens when it isn't seen.
+    reflex: Reflex,
+    /// How careful they are now.
+    pub wits: Wits,
+    /// What they feel, as it shows in how they carry themselves.
+    pub mood: [f32; 7],
+    startle: Option<Startle>,
     driver: BodyDriver,
     out: Output,
     scaled: MotionGlobals,
     /// The last two motion frames; the shown pose lies between them.
     frames: [BodyPose; 2],
+    /// The ground each of them is over (world height, m).
+    levels: [f32; 2],
     stands: [[bool; 2]; 2],
     clock: f32,
     scale: f32,
@@ -131,10 +141,15 @@ impl Learned {
             runs: db.names.iter().map(|n| n.starts_with("run")).collect(),
             matcher: Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0),
             db,
+            reflex: Reflex::new(u64::from(scale.to_bits())),
+            wits: Wits::default(),
+            mood: [0.0; 7],
+            startle: None,
             driver,
             out: Output::default(),
             scaled: MotionGlobals::default(),
             frames: Default::default(),
+            levels: [0.0; 2],
             stands: Default::default(),
             clock: 0.0,
             scale,
@@ -149,16 +164,20 @@ impl Learned {
         a.grounded && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint)
     }
 
-    /// The pose for this frame in character space, on a flat floor at the
-    /// feet, or `None` when another pose has to do it. `base` gives the
-    /// joints the motion has nothing to say about (fingers, jaw).
-    pub fn pose(&mut self, sk: &Skeleton, a: &AnimState, dt: f32, base: &Pose) -> Option<Pose> {
+    /// The pose for this frame in character space, or `None` when another
+    /// pose has to do it. `base` gives the joints the motion has nothing to
+    /// say about (fingers, jaw), `ground` the world height of what can be
+    /// stood on at a world point; without one the floor is flat at the feet.
+    pub fn pose(&mut self, sk: &Skeleton, a: &AnimState, dt: f32, base: &Pose, ground: Option<&dyn Fn(Vec3) -> f32>) -> Option<Pose> {
+        self.startle = None;
         if !Self::covers(a) {
             self.away = true;
             return None;
         }
         let frame = 1.0 / self.db.fps;
-        let pos = Vec3::new(a.pos.x, 0.0, a.pos.z);
+        let feet = a.pos.y;
+        let real = |p: Vec3| ground.map_or(feet, |g| within_reach(a.pos, p, g(p.with_y(feet + 0.5 + 0.6 * (p - a.pos).with_y(0.0).length()))));
+        let pos = a.pos;
         let vel = Vec3::new(a.velocity.x, 0.0, a.velocity.z);
         if self.away {
             // Pick up at speed: landing on the run goes on running.
@@ -169,19 +188,20 @@ impl Learned {
                 v if v > 0.5 => "walk",
                 _ => "stand",
             };
-            self.matcher = Matcher::new(self.db.clone(), start, pos / self.scale, a.yaw);
+            self.matcher = Matcher::new(self.db.clone(), start, pos.with_y(0.0) / self.scale, a.yaw);
+            self.reflex.reset();
             if let Some(k) = self.lead.take() {
                 self.matcher.start_on(k);
             }
             self.clock = 0.0;
-            self.advance(pos, a.yaw, vel);
-            self.advance(pos, a.yaw, vel);
+            self.advance(pos, a.yaw, vel, &real);
+            self.advance(pos, a.yaw, vel, &real);
         }
         self.clock = (self.clock + dt).min(0.25);
         while self.clock >= frame {
             self.clock -= frame;
             // One frame ahead: the shown pose lies between the last two.
-            self.advance(pos + vel * (frame - self.clock), a.yaw, vel);
+            self.advance(pos + vel * (frame - self.clock), a.yaw, vel, &real);
         }
         let mut pose = self.to_rig(sk, a, self.clock / frame, base);
         // Standing: the character's own idle takes the upper body (glances,
@@ -196,18 +216,23 @@ impl Learned {
         Some(pose)
     }
 
-    fn advance(&mut self, pos: Vec3, yaw: f32, vel: Vec3) {
+    fn advance(&mut self, pos: Vec3, yaw: f32, vel: Vec3, ground: &dyn Fn(Vec3) -> f32) {
         let k = self.scale;
         let run = vel.length() / k > RUN_FROM;
         self.matcher.allowed.clear();
         self.matcher.allowed.extend(self.runs.iter().map(|r| run || !r));
-        self.matcher.follow(pos / k, yaw, vel / k, &mut self.out);
+        self.reflex.wits = self.wits;
+        self.reflex.mood = self.mood;
+        self.reflex.follow(&mut self.matcher, pos / k, yaw, vel / k, &|p| ground(p * k) / k, &mut self.out);
+        self.startle = self.reflex.startle().map(|s| Startle { at: s.at * k, ..s }).or(self.startle);
         self.scaled.rot.clone_from(&self.out.globals.rot);
         self.scaled.pos.clear();
         self.scaled.pos.extend(self.out.globals.pos.iter().map(|p| *p * k));
         self.frames.swap(0, 1);
         self.stands = [self.stands[1], self.out.contact];
-        self.driver.drive(&self.scaled, self.out.contact, 0.0, 1.0 / self.db.fps, &mut self.frames[1]);
+        let (level, under) = self.reflex.floors();
+        self.levels = [self.levels[1], level * k];
+        self.driver.drive_on(&self.scaled, self.out.contact, level * k, under.map(|u| u * k), 1.0 / self.db.fps, &mut self.frames[1]);
     }
 
     fn to_rig(&self, sk: &Skeleton, a: &AnimState, t: f32, base: &Pose) -> Pose {
@@ -224,7 +249,8 @@ impl Learned {
             }
         }
         let hips = f0.pos[HIPS].lerp(f1.pos[HIPS], t);
-        let here = Vec3::new(a.pos.x, 0.0, a.pos.z);
+        // The frames are over their own ground.
+        let here = a.pos - Vec3::Y * (self.levels[0] + (self.levels[1] - self.levels[0]) * t);
         pose.hips = back * (hips - here) - sk.bind[HIPS];
         // Half way between two bends of the knee the foot is a few millimetres
         // off the line between them: a planted one would flutter. Put the ball
@@ -251,6 +277,21 @@ impl Learned {
     /// The clip playing now (telemetry).
     pub fn clip(&self) -> &str {
         &self.out.clip
+    }
+
+    /// What happened to their feet in the last [`Self::pose`].
+    pub fn startle(&self) -> Option<Startle> {
+        self.startle
+    }
+
+    /// Catching their balance now?
+    pub fn catching(&self) -> bool {
+        self.reflex.catching()
+    }
+
+    /// What a stumble puts on the face.
+    pub fn feels(&self) -> foreplay_motion::feeling::Feels {
+        self.reflex.feels()
     }
 
     /// Feet standing (left, right) through the frame being shown.

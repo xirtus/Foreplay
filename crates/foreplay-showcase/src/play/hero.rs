@@ -274,11 +274,30 @@ impl Hero {
         self.anim.flinch = f;
     }
 
-    /// What shows on the face, when the body is a person.
+    /// What shows on the face, when the body is a person. Strong feelings
+    /// also take the mind off the feet.
     pub fn set_feels(&mut self, feels: foreplay_eris::inner::Feels) {
+        self.anim.elsewhere = [feels.sad, feels.angry, feels.afraid, feels.pain, 0.5 * feels.happy].into_iter().fold(0.0, f32::max);
+        self.anim.feels = feels.all();
         if let Some(p) = self.person.as_mut() {
             p.body.feels = feels;
         }
+    }
+
+    /// Whether the learned walking is loaded and in use.
+    pub fn moves_learned(&self) -> bool {
+        self.anim.learned_on
+    }
+
+    /// 0 fresh, 1 worn out: tired feet lift less.
+    pub fn set_tired(&mut self, tired: f32) {
+        self.anim.tired = tired;
+    }
+
+    /// What happened to the feet in the last [`Self::pose`]: a trip, a scuff,
+    /// a missed step. Body, face and voice answer the same one.
+    pub fn startle(&self) -> Option<foreplay_motion::reflex::Startle> {
+        self.anim.learned.as_ref()?.startle()
     }
 
     /// Lying or falling as `body` does; the next [`Self::pose`] gets up from it.
@@ -354,6 +373,12 @@ impl Hero {
     /// World point the head turns towards.
     pub fn set_look_at(&mut self, p: Option<Vec3>) {
         self.anim.look_at = p;
+    }
+
+    /// Which way the player looks: who runs one way and looks another does
+    /// not see the kerb.
+    pub fn set_gaze(&mut self, way: Option<Vec3>) {
+        self.anim.gaze = way;
     }
 
     /// Pose, skin and return the draws for this frame (body first, then props).
@@ -448,7 +473,16 @@ impl Hero {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
             }
             let dt = (t - self.last_t).clamp(0.0, 0.25);
+            // A stumble is on the face over whatever was there.
+            let calm = p.body.feels;
+            if let Some(l) = self.anim.learned.as_ref().filter(|_| self.anim.learned_on) {
+                p.body.feels = calm.over(l.feels());
+                if let Some(s) = l.startle() {
+                    p.body.caught(s.strength, s.toward(anim.pos, anim.yaw, anim.velocity, 1.6));
+                }
+            }
             out.extend(p.draw(&self.globals, &pose, grip, thing.filter(|_| self.bike.is_none()), off_thing, self.rider.as_ref(), self.bike.as_ref(), model, t, dt));
+            p.body.feels = calm;
         } else if crate::gpu_skin::enabled() {
             let id = self.ch.mesh.verts.as_ptr() as usize ^ self.ch.mesh.verts.len();
             if self.gpu_body.as_ref().is_none_or(|g| g.0 != id) {

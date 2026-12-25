@@ -8,6 +8,7 @@
 //! [`Stands::in_town`].
 
 use super::court::Court;
+use super::dancers::Music;
 use super::people::{GamePerson, Laid};
 use super::rpg::content::Place;
 use super::rpg::npc::Places;
@@ -17,6 +18,7 @@ use crate::mesh::Mesh;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_ai::pulls::{Thing, ThingId};
 use foreplay_eris::cast::{Cast, Character, Deed, Life, Open, Role, Who};
+use foreplay_eris::inner::Feels;
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::knacks;
 use foreplay_motion::using::{Cue, Knack, Lies, Now, Using};
@@ -83,6 +85,10 @@ pub struct Stands {
     pub cast: Cast,
     /// Where one plays basketball, if there is room for it.
     pub court: Option<Court>,
+    /// Set while somebody plays: people come and dance ([`super::dancers`]).
+    pub music: Option<Music>,
+    /// Game time.
+    pub clock: f64,
     /// Glasses that wait on the bar.
     waiting: Arc<Mesh>,
 }
@@ -92,7 +98,7 @@ impl Stands {
     /// `streets` are kept clear by whoever plays ball (place and radius).
     pub fn in_town(places: &Places, world: &dyn WorldQuery, streets: &[(Vec3, f32)]) -> Self {
         let (plaza, _) = places.resolve(Place::Plaza(0.0, 0.0));
-        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, waiting: Arc::default() };
+        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, music: None, clock: 0.0, waiting: Arc::default() };
         let mut glass = Mesh::default();
         things::glass(&mut glass, Vec3::ZERO, Quat::IDENTITY, 0.100);
         me.waiting = Arc::new(glass);
@@ -153,12 +159,23 @@ impl Stands {
     /// `dt` seconds of wanting things.
     pub fn step(&mut self, dt: f32, hour: f32) {
         self.cast.hour = hour;
+        self.clock += f64::from(dt);
         for who in 0..self.cast.len() as Who {
             if let Some(l) = self.cast.get_mut(who).life.as_mut() {
                 l.needs.iter_mut().zip(GROWS).for_each(|(n, s)| *n = (*n + dt / s).min(1.0));
             }
         }
         self.cast.step(dt, &Open);
+    }
+
+    /// What they feel: what Eris says, over a mood from how their day goes.
+    /// Whoever got what they needed is in good spirits, whoever goes without
+    /// is down. GUESS: how much.
+    pub fn mood(&self, who: Who) -> Feels {
+        let needs = self.cast.get(who).life.as_ref().map_or(&[][..], |l| &l.needs);
+        let lack = if needs.is_empty() { 0.5 } else { needs.iter().sum::<f32>() / needs.len() as f32 };
+        let day = Feels { happy: (2.0 * (0.45 - lack)).clamp(0.0, 0.6), sad: (2.0 * (lack - 0.55)).clamp(0.0, 0.6), ..Feels::CALM };
+        day.over(self.cast.feels(who).all())
     }
 
     /// Whether Eris has them play basketball now.

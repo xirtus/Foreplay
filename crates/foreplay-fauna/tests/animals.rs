@@ -1,9 +1,9 @@
-use bevy_math::{Vec2, Vec3, vec3};
+use bevy_math::{Quat, Vec2, Vec3, vec3};
 use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 31] {
+fn all(seed: u64) -> [Plan; 35] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -17,6 +17,10 @@ fn all(seed: u64) -> [Plan; 31] {
         Plan::wolf_male(seed),
         Plan::labrador(seed),
         Plan::german_shepherd(seed),
+        Plan::husky(seed),
+        Plan::dachshund(seed),
+        Plan::greyhound(seed),
+        Plan::bulldog(seed),
         Plan::coyote(seed),
         Plan::fox(seed),
         Plan::lynx(seed),
@@ -321,11 +325,12 @@ fn closed(mut plan: Plan) {
         assert!((v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
         assert!(v.normal.is_normalized() && v.pos.is_finite());
     }
-    // Ears and eyes are sheets of their own, after the skin.
+    // Ears and eyes are sheets of their own, after the skin. An ear begins half
+    // on the head, or, where it has a root down in the cheek, wholly on it.
     let skin = body
         .vertices
         .iter()
-        .position(|v| v.bones[0] == bone::EAR_L as u8 && v.weights[0] == 0.5);
+        .position(|v| v.bones[0] == bone::EAR_L as u8 && matches!(v.weights[0], 0.5 | 0.0));
     let skin = skin.expect("a deer has ears") as u32;
     let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
     for t in body.indices.chunks(3).filter(|t| t[0] < skin) {
@@ -396,7 +401,9 @@ fn the_skeleton_lies_inside_the_skin() {
                 let t = ((p - f.a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
                 p.distance(f.a + ab * t) - f.ra.max(f.rb) * f.wide.max(1.0) - 0.25 * f.soft
             };
-            plan.flesh.iter().map(near).fold(f32::MAX, f32::min)
+            // A head that is one measured skin is no row of capsules.
+            let near = plan.flesh.iter().map(near).fold(f32::MAX, f32::min);
+            near.min(plan.outside(p))
         };
         for v in &bones.vertices {
             let out = far(v.pos);
@@ -426,13 +433,18 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (8.5, 30.0),
         (6.0, 38.0),
         (8.0, 30.0),
-        // The male as the female, and its small cousins as the wolf.
+        // The male as the female.
         (8.0, 30.0),
-        (8.0, 30.0),
-        (8.0, 30.0),
-        // Dogs, Brown and others 1997.
+        // Six dogs, Brown and others 1997.
         (7.8, 33.0),
         (7.8, 33.0),
+        (7.8, 33.0),
+        (7.8, 33.0),
+        (7.8, 33.0),
+        (7.8, 33.0),
+        // The wolf's small cousins as the wolf.
+        (8.0, 30.0),
+        (8.0, 30.0),
         (5.0, 25.0),
         // The camel is not compared; then cow, pig, boar and the buffaloes.
         (f32::NAN, f32::NAN),
@@ -489,7 +501,7 @@ fn a_horse_has_the_head_of_a_horse() {
     let on: Vec<(f32, f32, f32)> = body
         .vertices
         .iter()
-        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.6 && v.hair > 0.001)
+        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.5 && v.hair > 0.001)
         .map(|v| {
             let d = v.pos - head.head;
             (v.pos.x.abs(), d.dot(down), d.dot(up))
@@ -542,7 +554,7 @@ fn a_deer_lies_down_and_gets_up_again() {
     }
     let stood = lowest(&deer).1;
     deer.rest(true);
-    for _ in 0..200 {
+    for _ in 0..300 {
         deer.step(0.02, &Intent::STAND, |_| 0.0);
         assert!(lowest(&deer).0 > -0.09, "{:?}", lowest(&deer));
     }
@@ -557,7 +569,8 @@ fn a_deer_lies_down_and_gets_up_again() {
     for _ in 0..200 {
         deer.step(0.02, &Intent::go(8.0), |_| 0.0);
     }
-    assert!(deer.down() == 0.0 && deer.at.distance(at) > 4.0);
+    let far = deer.at.distance(at);
+    assert!(deer.down() == 0.0 && far > 4.0, "{} {far}", deer.down());
 }
 
 #[test]
@@ -592,9 +605,7 @@ fn fur_grows_on_the_skin_and_goes_with_it() {
 /// the body is straight again.
 #[test]
 fn the_body_leads_its_way() {
-    // These have no way of their own yet.
-    let led = |p: &Plan| !matches!(p.name, "Nile crocodile" | "American alligator");
-    for plan in all(4).into_iter().filter(led) {
+    for plan in all(4) {
         let k = pace(&plan);
         let dt = 0.004 * k;
         // How far the head and the chest point to the left of the hips, and how
@@ -623,6 +634,11 @@ fn the_body_leads_its_way() {
             }
             all
         };
+        // About 500 steps, but whole strides: a crocodile sways far to each side.
+        let whole = |w: &Walker| {
+            let one = w.stride() / (w.speed * dt);
+            ((500.0 / one).round().max(1.0) * one).round() as usize
+        };
         let go = Intent::go(2.5 * k);
         let turn = Intent {
             turn: 1.2 / k,
@@ -631,14 +647,16 @@ fn the_body_leads_its_way() {
         let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
         let start = mean(&mut w, &go, 60)[2];
         mean(&mut w, &go, 1500);
-        let on = mean(&mut w, &go, 500);
+        let n = whole(&w);
+        let on = mean(&mut w, &go, n);
         // Against one that goes straight on, for a part of a stride.
         let same = mean(&mut w.clone(), &go, 60);
         let mut first = mean(&mut w, &turn, 60);
         first.iter_mut().zip(same).for_each(|(f, s)| *f -= s);
         let bent = mean(&mut w, &turn, 500);
         mean(&mut w, &go, 1000);
-        let after = mean(&mut w, &go, 500);
+        let n = whole(&w);
+        let after = mean(&mut w, &go, n);
         let stop = mean(&mut w, &Intent::STAND, 60)[2];
         println!(
             "{}: on {on:.2?} first {first:.2?} bent {bent:.2?} start {start:.2} stop {stop:.2}",
@@ -653,5 +671,91 @@ fn the_body_leads_its_way() {
         };
         assert!(first[0] > ahead * first[1] && bent[1] > 0.05 && bent[0] > 1.5 * bent[1]);
         assert!(start > on[2] + 0.01 && stop < on[2] - 0.01, "{}", plan.name);
+    }
+}
+
+/// Down, up, and up again from halfway: no bone jumps, none goes into the
+/// ground, and it stands on its feet again.
+#[test]
+fn lying_down_and_getting_up_never_jerks() {
+    let plans = [
+        Plan::cow(3),
+        Plan::deer(3),
+        Plan::horse(3),
+        Plan::labrador(3),
+        Plan::lion(3),
+        Plan::wolf(3),
+    ];
+    for plan in plans {
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
+        let dt = 0.005;
+        let mut last: Option<(Vec<Vec3>, Vec<Vec3>)> = None;
+        let (g, h) = (9.81f32, plan.hip);
+        for i in 0..10_000 {
+            // Up from halfway the first time, then all the way.
+            let lies = matches!(i, 400..700 | 2200..5000);
+            w.rest(lies);
+            w.step(dt, &Intent::STAND, |_| 0.0);
+            let ends: Vec<Vec3> = plan
+                .bones
+                .iter()
+                .zip(&w.pose().joints)
+                .map(|(b, (turn, at))| *at + *turn * (b.tail - b.head))
+                .collect();
+            for leg in plan.legs {
+                let y = ends[leg.foot].y;
+                assert!(y > -0.03 * h, "a foot of the {} is at {y}, step {i}", plan.name);
+            }
+            let mut speed = vec![Vec3::ZERO; ends.len()];
+            if let Some((was, before)) = &last {
+                // Ears and tails flick as they like.
+                let legs = plan.legs.iter().flat_map(|l| [l.upper, l.lower, l.cannon, l.foot]);
+                for k in legs.chain([bone::LOIN, bone::PELVIS, bone::CHEST, bone::HEAD]) {
+                    speed[k] = (ends[k] - was[k]) / dt;
+                    let (v, dv) = (speed[k].length(), speed[k].distance(before[k]));
+                    assert!(v < 5.0 * (g * h).sqrt(), "{} bone {k}: {v} m/s, step {i}", plan.name);
+                    if i > 5 {
+                        assert!(
+                            dv < 0.4 * (g * h).sqrt(),
+                            "{} bone {k} jumps by {dv} m/s, step {i}",
+                            plan.name
+                        );
+                    }
+                }
+            }
+            last = Some((ends, speed));
+        }
+        assert!(w.down() == 0.0);
+        assert!(w.standing() == [true; 4], "{} stands", plan.name);
+    }
+}
+
+/// Its lips keep to the grass from bite to bite, lift a little to tear it off,
+/// and go on with it a step at a time.
+#[test]
+fn a_grazing_animal_crops_and_goes_on() {
+    for plan in [Plan::cow(5), Plan::horse(5), Plan::deer(5), Plan::zebra(5)] {
+        let mut w = Walker::new(&plan, Vec3::ZERO, 1.0);
+        let slow = 0.35 * plan.hip;
+        let (mut last, mut low, mut high) = (Vec3::ZERO, f32::MAX, f32::MIN);
+        let mut aside = 0.0f32;
+        for i in 0..24_000 {
+            let speed = if w.moves_on() { slow } else { 0.0 };
+            w.step(0.005, &Intent::go(speed).head(Head::Graze), |_| 0.0);
+            let (turn, start) = w.pose().joints[bone::HEAD];
+            let mouth = start + turn * (plan.mouth - plan.bones[bone::HEAD].head);
+            if i > 1000 {
+                let fast = mouth.distance(last) / 0.005;
+                assert!(fast < 1.5 * plan.hip.max(0.8), "{}: lips at {fast} m/s", plan.name);
+                (low, high) = (low.min(mouth.y), high.max(mouth.y));
+                let off = Quat::from_rotation_y(-w.yaw) * (mouth - w.at);
+                aside = aside.max(off.x.abs());
+            }
+            last = mouth;
+        }
+        let gone = w.at.length();
+        println!("{} {low:.3} {high:.3} {aside:.2} {gone:.1}", plan.name);
+        assert!(low > -0.03 * plan.hip && high < 0.22 * plan.hip, "{} {low} {high}", plan.name);
+        assert!(aside > 0.08 * plan.hip && gone > 2.0, "{} {aside} {gone}", plan.name);
     }
 }

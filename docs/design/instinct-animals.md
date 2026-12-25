@@ -25,12 +25,13 @@ others. The originals are not touched by it.
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
+| Octopus | `animal::arms` |
 | Sardines, as a school | `animal::flock` says where, `animal::water` how |
 | Otter, jellyfish, crabs | their own code in Fauna |
-| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, cattle and buffaloes, pigs | `animal::land`, a way for each kind |
+| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, crocodile, alligator, cattle and buffaloes, pigs | `animal::land`, a way for each kind |
 | Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
 | Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
-| Hummingbird, insects, snakes, spiders, crocodile, alligator | their own code in Fauna |
+| Hummingbird, insects, snakes, spiders | their own code in Fauna |
 
 Next, one kind at a time: crocodile and alligator.
 
@@ -75,16 +76,18 @@ beats more slowly (`Swimmer::size`).
 
 ### A dolphin at its ease
 
-Traced from a film of a bottlenose that swam past a reef (`Way::loose`):
+Measured with Rushes in a film of a bottlenose that swam past a reef, two kicks,
+with how far it was turned away from the camera taken out (`Way::loose`). An
+earlier tracing by hand had not done that, and moved the trunk twice as far:
 
 | | Filmed | Here |
 | --- | --- | --- |
-| One kick | 1.76 s | 1.75 s |
-| Chest, up and down | 15° and 14° | 15° and 13° |
-| Body bends, to its belly and to its back | 52° and 27° | 48° and 29° |
-| Tail off the line of the chest, down and up | 0.29 and 0.25 lengths | 0.31 and 0.19 |
-| Tail hangs slack right after the kick | 0.17 lengths | 0.14 |
-| Trunk rises and sinks | about 0.05 lengths | 0.05 |
+| One kick | 1.65 s | 1.7 s |
+| Chest, up and down | 10° and 12° | 11° and 9° |
+| Body bends, to its belly and to its back | 42° and 25° | 40° and 19° |
+| Tail off the line of the chest, down and up | 0.32 and 0.18 lengths | 0.26 and 0.12 |
+| Tail hangs slack right after the kick (by hand) | 0.17 lengths | 0.16 |
+| Trunk rises and sinks, from top to bottom | 0.06 lengths | 0.06 |
 | Glide after it | about 3.5 s | two thirds of the time |
 
 The whole body goes along with the kick: the chest dips as the tail comes up,
@@ -127,6 +130,7 @@ feet stays in Fauna (`Gait`), and so does the reach of the legs (`Walker`).
 | Horse, strides a second at 4.4, 9 and 17 m/s | 1.48, 2.02, 2.41 | within 9 % |
 | Horse, a foot stands at 9 and 17 m/s | 0.28, 0.20 | within 0.03 |
 | Hippo, strides a second when a foot stands 0.65 and 0.42 | 1.2, 2.2 | 1.2, 2.1 |
+| Crocodile and alligator at their fastest, a foot stands | 0.42, 0.49 | 0.42, 0.49 |
 | Lion, tiger, cougar, lynx, cheetah at a walk, stride in hip heights | 1.64 to 1.80 | within 10 % |
 | The same, a foot stands | 0.65 to 0.68 | within 0.06 |
 | Elephant, stride at any speed | 2.0 u^0.35 hip heights | within 7 % |
@@ -143,10 +147,13 @@ haunches, at a stop onto the front legs, while the head stays level.
 Sources: Maes and others 2008 (dogs), Bullimore and Burn 2006 and Witte and
 others 2006 (horses), Day and Jayne 2007 (cats), Hutchinson and others 2006
 (elephants; no animal here goes by it yet), Hutchinson and Pringle 2024 (hippos,
-which trot even when they walk), Heglund and Taylor 1988 (mouse to horse; hare
+which trot even when they walk), Hutchinson and others 2019 (crocodiles and
+alligators), Heglund and Taylor 1988 (mouse to horse; hare
 and squirrel by the same rule). Guesses: how
 far each back bends and tips, and all of the deer beyond the rule for its size;
-how much longer than a dog's a cat's strides are beyond a walk; the bear's longer stance.
+how much longer than a dog's a cat's strides are beyond a walk; the bear's longer stance;
+the slow walk of the crocodile and the alligator. Their fast strides are a third
+shorter than measured, because the legs of the model reach no farther.
 
 A new animal: write it a `Way` here and name it in Fauna's `ways.rs`. Until then
 it goes by the `duty` and `stride` of its `Gait`, as before. Look at it with
@@ -274,6 +281,79 @@ The surf game's sardines swim by it (`School::drives` in `dive/life.rs`).
 Sources: Ballerini and others 2008 (two papers), Cavagna and others 2010,
 Attanasi and others 2014 (starlings), Katz and others 2011 (shiners), Gerlotto
 and others 2006 (anchovies), Portugal and others 2014 (ibis).
+
+## Lying down and getting up (`animal::rest`)
+
+`Walker::rest(true)` lays a four-legged animal down, `rest(false)` gets it up.
+Each kind has a `Lies`: how far its front and hind end are down at which second.
+Fauna picks it in `ways.rs`. A bigger one takes longer, by the root of its size,
+and one that is afraid or wants to run is up about three times as fast.
+
+| Kind | Down | Up | From |
+| --- | --- | --- | --- |
+| Cattle | knees, then hind end, 5.6 s | hind end first, 8.3 s with 4 s on the knees | measured on dairy cows in stalls |
+| Pig | knees, shoulder, hind end, 18.7 s | sits, then stands, 9.8 s | measured on sows |
+| Dogs, cats, bears | both ends, 1.3 s | front end first, 1.14 s | time from greyhounds, order from Nickel |
+| Horse, zebra | knees first, 3.4 s | legs out ahead, sits, throws its head, 3.0 s | order described, seconds guessed |
+| Deer, elk, camel | as cattle | as cattle, without the wait | order known, seconds guessed |
+| Hippopotamus | as a pig | as a pig | guessed |
+
+Sources and all guesses are at the top of `rest.rs`. Look at it with
+`fauna_stills OUT.png horse rise 8`.
+
+## Grazing (`animal::graze`)
+
+`Head::Graze` crops: a bite, a pluck to tear it off, the next tuft beside it, and
+after some bites a step on. Then `Walker::moves_on()` is true: give it a slow
+`speed` until it is not. `Head::Ground` still only holds the lips down, to drink.
+
+| Measured | There | Here |
+| --- | --- | --- |
+| Cattle, bites a minute | 47 to 69 | 62 |
+| Horses, bites a minute | 39.5 | 39.5 |
+| Cows leave a spot after one, two, three bites | 20, 19, 15 % | 20, 16, 13 % |
+| Mares leave after one bite | 24 % | 24 % |
+| Moves to the next spot that are one step | 89 % | 89 % |
+
+Deer graze as cattle do, which is a guess, as are the pluck and how far the head
+goes aside. Sheep and goats bite three to four times as fast as cattle (Mulvenna
+and others 2018) and need a `Grazes` of their own when they come.
+
+## Soft arms (`animal::arms`)
+
+`Octopus` has eight arms (or as many as it is built with) that point anywhere at
+every place along them, and grow longer and thinner. Ask it for a place: it
+crawls there, swims when the place is up in the water, and jets when it must
+hurry. `reach(k, place)` sends one arm out to hold on to something. `arm(k)`
+gives turn, start and thickness of each joint; -Y is where the suckers are.
+
+| Measured | There | Here |
+| --- | --- | --- |
+| Crawls | 0.62 body lengths a second | within 15 % |
+| Arms on the ground | 3, give or take 1, no rhythm | 2 to 4 on average |
+| Front pair on the ground | less than the others | less than 0.8 of the others |
+| A reach of 30 cm, the bend at its fastest | 5 to 50 cm/s, late in the reach | 50 cm/s, at 0.7 of the time |
+| The arm grows in a reach | 0.57, give or take 0.41 | as far as it must, up to 0.98 |
+| Swims, jets | 1.27, 1.73 body lengths a second | within 15 % |
+| A stroke, and how long the arms close | 1.32 s, 0.44 s | the same |
+| Squid tentacles | out in 20 to 40 ms at about 2 m/s | 30 ms, `strike` |
+
+Where the foot is along an arm, how the loose end curls, and that a bigger one
+is slower by the root of its size are guesses.
+
+Sources: Levy and others 2015, Katija and others 2025, Huffard 2006 (crawling,
+swimming, jetting), Gutfreund and others 1996 and 1998, Hanassy and others 2015
+(reaching), Kazakidi and others 2015 (swimming), Kier and Van Leeuwen 1997 (squid).
+
+**On a body.** `foreplay_fauna::octopus::GIANT` grows a giant Pacific octopus;
+`body.moves(at, yaw, own)` gives its `arms::Octopus`, `step` moves that on, and
+`body.now(&live)` gives every joint, breathing included. It breathes 10 times a
+minute (measured: 8 to 12 at rest), in within 0.30 of a breath (measured: less
+than a third), and a jet empties its sack through the siphon. It sits with its
+middle 0.26 of an arm over the ground (from photographs) and crawls at 0.20 (a
+guess). Neighbouring arms bow out of each other's way, so the web between them
+never pinches. Look: `portrait OUT.png octopus-crawl | octopus-swim |
+octopus-jet`, `STEPS` says how long it has been on its way.
 
 ## Two feet (`animal::steps`)
 

@@ -42,6 +42,12 @@ pub enum AnimalEye {
     Dog,
     /// Ice blue, a dark rim.
     DogBlue,
+    /// A lighter brown, the ring of the iris plain to see.
+    DogBrown,
+    /// The same colour, in the large soft eye of a dog with hanging ears.
+    DogWarm,
+    /// Dark brown, under the heavy lids of a dog with loose skin.
+    DogHeavy,
     /// Amber to tan, an upright oval.
     Lynx,
     /// Grey green to amber, round. A cat this large has a round pupil.
@@ -110,6 +116,8 @@ pub enum AnimalEye {
     BlueWhale,
     /// Dark brown; a flap over the pupil.
     SpermWhale,
+    /// Dark brown, small, a round pupil.
+    Manatee,
     /// Rainbow trout.
     Trout,
     /// Bluebarred parrotfish.
@@ -120,12 +128,18 @@ pub enum AnimalEye {
     Tuna,
     /// Pacific rockfishes: gold and red, darkly veiled.
     Rockfish,
+    /// Lingcod: clear yellow gold.
+    Lingcod,
+    /// Blue and black rockfish: near black, a ring of dull bronze.
+    BlueRockfish,
     /// Angelfishes, butterflyfishes and tangs: near black, a fine gold ring.
     ReefDark,
     /// Yellow gold: yellow tang, sergeant major, sea basses.
     ReefGold,
     /// Sardine, roosterfish, dorado: bright silver.
     Silverside,
+    /// Giant Pacific octopus: copper on white, with a level bar for a pupil.
+    Octopus,
     /// Sheephead: red.
     Sheephead,
     /// Red piranha: pale silver with a dark bar.
@@ -212,7 +226,7 @@ impl AnimalEye {
             Self::Raccoon => 6.5,
             Self::Mouse => 1.6,
             Self::Wolf => 11.0,
-            Self::WolfMale | Self::Dog | Self::DogBlue => 11.0,
+            Self::WolfMale | Self::Dog | Self::DogBlue | Self::DogBrown | Self::DogWarm | Self::DogHeavy => 11.0,
             Self::Lynx => 11.5,
             Self::Puma => 15.0,
             Self::Lion => 20.0,
@@ -247,14 +261,18 @@ impl AnimalEye {
             Self::Dolphin => 15.0,
             Self::BlueWhale => 74.0,
             Self::SpermWhale => 32.0,
+            Self::Manatee => 9.5,
             Self::Trout => 6.5,
             Self::Parrotfish => 7.5,
             Self::Wrasse => 2.6,
             Self::Tuna => 21.0,
             Self::Rockfish => 11.0,
+            Self::Lingcod => 13.0,
+            Self::BlueRockfish => 10.0,
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
             Self::Silverside => 6.5,
+            Self::Octopus => 12.0,
             Self::Sheephead => 8.0,
             Self::Piranha => 6.5,
             Self::Moray => 6.8,
@@ -277,8 +295,8 @@ impl AnimalEye {
             Self::Jumper => 0.55,
             Self::Ocellus => 0.35,
             Self::Pearl => 0.30,
-            Self::Emperor => 13.0,
-            Self::King => 12.6,
+            Self::Emperor => 16.0,
+            Self::King => 14.0,
             Self::Jackass => 9.4,
             Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
@@ -321,9 +339,12 @@ impl AnimalEye {
             | Self::Wrasse
             | Self::Tuna
             | Self::Rockfish
+            | Self::Lingcod
+            | Self::BlueRockfish
             | Self::ReefDark
             | Self::ReefGold
             | Self::Silverside
+            | Self::Octopus
             | Self::Sheephead
             | Self::Piranha
             | Self::Moray => (0.22, Vec3::ONE, 0.20),
@@ -367,6 +388,7 @@ impl AnimalEye {
                 rim: rim.into(),
                 foil: Vec3::ONE,
                 bare: 0.0,
+                dots: 0.0,
             }),
             // The brown behind the lids.
             white: Vec3::new(0.20, 0.12, 0.08),
@@ -389,8 +411,8 @@ impl AnimalEye {
                     0.80,
                     0.34,
                     [1.75, 0.80],
-                    [0.040, 0.016, 0.007],
-                    [0.066, 0.027, 0.011],
+                    [0.026, 0.010, 0.0045],
+                    [0.044, 0.018, 0.0075],
                     RUFF,
                 )
             },
@@ -413,8 +435,8 @@ impl AnimalEye {
                     0.80,
                     0.32,
                     [1.65, 0.85],
-                    [0.050, 0.014, 0.007],
-                    [0.085, 0.024, 0.010],
+                    [0.026, 0.010, 0.005],
+                    [0.046, 0.018, 0.008],
                     RUFF,
                 )
             },
@@ -447,9 +469,9 @@ impl AnimalEye {
                 ..look(
                     0.82,
                     0.40,
-                    [0.21, 1.55],
-                    [0.056, 0.050, 0.014],
-                    [0.098, 0.092, 0.028],
+                    [0.12, 1.45],
+                    [0.020, 0.015, 0.009],
+                    [0.034, 0.026, 0.016],
                     RUFF,
                 )
             },
@@ -458,9 +480,9 @@ impl AnimalEye {
                 ..look(
                     0.82,
                     0.40,
-                    [0.21, 1.55],
-                    [0.021, 0.014, 0.008],
-                    [0.040, 0.028, 0.017],
+                    [0.52, 1.35],
+                    [0.0030, 0.0018, 0.0011],
+                    [0.0056, 0.0034, 0.0020],
                     RUFF,
                 )
             },
@@ -512,15 +534,29 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::DogBrown | Self::DogWarm | Self::DogHeavy => {
+                let dim = match self {
+                    Self::DogWarm => 0.55,
+                    Self::DogHeavy => 0.42,
+                    _ => 1.0,
+                };
+                let mut its = Self::Dog.look();
+                if let Hue::Cells(c) = &mut its.hue {
+                    c.outer = Vec3::new(0.040, 0.0165, 0.0065) * dim;
+                    c.inner = Vec3::new(0.050, 0.021, 0.0075) * dim;
+                }
+                its.open = if self == Self::DogWarm { 0.42 } else { 0.36 };
+                its
+            }
             Self::DogBlue => Look {
-                white: Vec3::new(0.36, 0.29, 0.26),
+                white: Vec3::new(0.10, 0.075, 0.066),
                 zone: 0.44,
                 ..look(
                     0.70,
-                    0.26,
+                    0.33,
                     round,
-                    [0.300, 0.420, 0.520],
-                    [0.180, 0.290, 0.420],
+                    [0.135, 0.215, 0.300],
+                    [0.085, 0.150, 0.235],
                     RUFF,
                 )
             },
@@ -545,11 +581,11 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.36,
+                    0.74,
+                    0.24,
                     round,
-                    [0.200, 0.165, 0.095],
-                    [0.215, 0.200, 0.140],
+                    [0.088, 0.080, 0.050],
+                    [0.150, 0.146, 0.098],
                     RUFF,
                 )
             },
@@ -557,11 +593,11 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.29,
+                    0.66,
+                    0.23,
                     round,
-                    [0.135, 0.080, 0.040],
-                    [0.190, 0.122, 0.066],
+                    [0.105, 0.069, 0.030],
+                    [0.178, 0.122, 0.055],
                     RUFF,
                 )
             },
@@ -569,11 +605,11 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.25,
+                    0.74,
+                    0.22,
                     round,
-                    [0.215, 0.112, 0.036],
-                    [0.275, 0.175, 0.075],
+                    [0.110, 0.068, 0.026],
+                    [0.175, 0.125, 0.055],
                     RUFF,
                 )
             },
@@ -581,11 +617,11 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.24,
+                    0.74,
+                    0.19,
                     round,
-                    [0.270, 0.205, 0.090],
-                    [0.340, 0.300, 0.175],
+                    [0.215, 0.165, 0.080],
+                    [0.290, 0.265, 0.175],
                     RUFF,
                 )
             },
@@ -593,8 +629,8 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.40,
+                    0.76,
+                    0.28,
                     [0.80, 1.18],
                     [0.150, 0.112, 0.060],
                     [0.175, 0.150, 0.092],
@@ -864,25 +900,29 @@ impl AnimalEye {
                 white: DARK,
                 ..look(0.585, 0.44, round, [0.105, 0.088, 0.070], [0.085, 0.070, 0.056], RUFF)
             },
+            // Nearly all that shows is cornea, and that is flat, as it does
+            // little under water. The iris is so dark that no edge is seen.
             Self::Emperor => Look {
                 white: DARK,
+                dome: 1.5,
                 ..look(
-                    0.585,
+                    0.64,
                     0.34,
                     round,
-                    [0.034, 0.018, 0.011],
-                    [0.046, 0.024, 0.015],
+                    [0.017, 0.010, 0.008],
+                    [0.021, 0.013, 0.010],
                     RUFF,
                 )
             },
             Self::King => Look {
                 white: DARK,
+                dome: 1.4,
                 ..look(
                     0.603,
                     0.13,
                     round,
-                    [0.080, 0.044, 0.023],
-                    [0.100, 0.056, 0.029],
+                    [0.050, 0.027, 0.015],
+                    [0.064, 0.035, 0.019],
                     RUFF,
                 )
             },
@@ -892,8 +932,8 @@ impl AnimalEye {
                     0.628,
                     0.36,
                     round,
-                    [0.040, 0.024, 0.017],
-                    [0.052, 0.032, 0.021],
+                    [0.024, 0.014, 0.011],
+                    [0.031, 0.019, 0.013],
                     RUFF,
                 )
             },
@@ -913,7 +953,7 @@ impl AnimalEye {
                 dome: 1.18,
                 white: Vec3::new(0.022, 0.012, 0.009),
                 zone: 0.30,
-                ..look(0.70, 0.36, round, [0.066, 0.032, 0.011], [0.033, 0.014, 0.006], [0.005, 0.003, 0.002])
+                ..look(0.70, 0.36, round, [0.052, 0.026, 0.011], [0.026, 0.012, 0.006], [0.005, 0.003, 0.002])
             },
             Self::Chimpanzee => Look {
                 dome: 1.18,
@@ -994,8 +1034,8 @@ impl AnimalEye {
                     0.90,
                     0.47,
                     round,
-                    [0.30, 0.42, 0.62],
-                    [0.075, 0.15, 0.32],
+                    [0.44, 0.51, 0.57],
+                    [0.17, 0.23, 0.30],
                     [0.90, 0.88, 0.76],
                 )
             },
@@ -1082,11 +1122,41 @@ impl AnimalEye {
                     0.92,
                     0.52,
                     round,
-                    [0.62, 0.36, 0.10],
-                    [0.085, 0.036, 0.018],
-                    [0.70, 0.46, 0.16],
+                    [0.38, 0.150, 0.048],
+                    [0.075, 0.030, 0.018],
+                    [0.50, 0.24, 0.085],
                 )
-                .foil([0.46, 0.19, 0.055], 0.46)
+                .foil([0.36, 0.130, 0.045], 0.34)
+            },
+            Self::Lingcod => Look {
+                dome: 1.35,
+                drop: [0.0, 0.10],
+                zone: -0.02,
+                white: Vec3::new(0.12, 0.10, 0.05),
+                ..look(
+                    0.92,
+                    0.50,
+                    round,
+                    [0.62, 0.400, 0.060],
+                    [0.190, 0.110, 0.028],
+                    [0.72, 0.56, 0.18],
+                )
+                .foil([0.52, 0.330, 0.060], 0.36)
+            },
+            Self::BlueRockfish => Look {
+                dome: 1.35,
+                drop: [0.0, 0.10],
+                zone: -0.02,
+                white: Vec3::new(0.06, 0.06, 0.06),
+                ..look(
+                    0.92,
+                    0.56,
+                    round,
+                    [0.150, 0.130, 0.090],
+                    [0.040, 0.036, 0.032],
+                    [0.34, 0.29, 0.19],
+                )
+                .foil([0.130, 0.115, 0.085], 0.34)
             },
             Self::ReefDark => Look {
                 dome: 1.35,
@@ -1132,6 +1202,22 @@ impl AnimalEye {
                     [0.72, 0.58, 0.48],
                 )
                 .foil([0.56, 0.47, 0.41], 0.50)
+            },
+            // A bar bent up at its ends.
+            Self::Octopus => Look {
+                veil: 0.30,
+                dome: 1.35,
+                zone: 0.16,
+                white: Vec3::new(0.70, 0.62, 0.55),
+                ..look(
+                    0.75,
+                    0.34,
+                    [1.80, 0.70],
+                    [0.74, 0.46, 0.22],
+                    [0.40, 0.095, 0.035],
+                    [0.78, 0.66, 0.55],
+                )
+                .dots([0.76, 0.62, 0.50], 0.58)
             },
             Self::Sheephead => Look {
                 dome: 1.38,
@@ -1184,10 +1270,10 @@ impl AnimalEye {
                 ..look(
                     0.86,
                     0.40,
-                    [1.55, 0.52],
-                    [0.21, 0.20, 0.12],
-                    [0.13, 0.13, 0.085],
-                    [0.24, 0.23, 0.16],
+                    [1.35, 0.44],
+                    [0.092, 0.096, 0.074],
+                    [0.058, 0.060, 0.048],
+                    [0.21, 0.215, 0.18],
                 )
             },
             // Cream and silver round a slit.
@@ -1218,7 +1304,7 @@ impl AnimalEye {
             },
             Self::Manta => Look {
                 dome: 1.35,
-                white: Vec3::new(0.30, 0.31, 0.31),
+                white: Vec3::new(0.030, 0.030, 0.033),
                 ..look(
                     0.88,
                     0.58,
@@ -1232,14 +1318,14 @@ impl AnimalEye {
                 dome: 1.35,
                 veil: 0.62,
                 fringe: 0.35,
-                white: Vec3::new(0.36, 0.33, 0.26),
+                white: Vec3::new(0.034, 0.029, 0.024),
                 ..look(
                     0.88,
                     0.50,
                     [1.30, 0.95],
-                    [0.055, 0.042, 0.024],
-                    [0.04, 0.03, 0.018],
-                    [0.12, 0.09, 0.045],
+                    [0.034, 0.024, 0.013],
+                    [0.018, 0.013, 0.009],
+                    [0.085, 0.060, 0.028],
                 )
             },
             Self::Turtle => Look {
@@ -1249,9 +1335,9 @@ impl AnimalEye {
                     0.80,
                     0.46,
                     round,
-                    [0.034, 0.022, 0.017],
-                    [0.022, 0.013, 0.010],
-                    [0.26, 0.31, 0.30],
+                    [0.012, 0.0085, 0.007],
+                    [0.008, 0.0055, 0.0045],
+                    [0.045, 0.048, 0.045],
                 )
             },
             // Black to the lids; a paler thread where the iris ends.
@@ -1289,6 +1375,18 @@ impl AnimalEye {
                     [0.028, 0.023, 0.018],
                     [0.017, 0.014, 0.012],
                     [0.060, 0.057, 0.052],
+                )
+            },
+            Self::Manatee => Look {
+                dome: 1.30,
+                white: Vec3::new(0.050, 0.034, 0.028),
+                ..look(
+                    0.84,
+                    0.44,
+                    round,
+                    [0.040, 0.021, 0.013],
+                    [0.026, 0.014, 0.010],
+                    [0.010, 0.007, 0.006],
                 )
             },
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
@@ -1335,6 +1433,14 @@ struct Look {
 }
 
 impl Look {
+    /// With skin of this crystal under dots over a share of it, not fibres.
+    fn dots(mut self, colour: [f32; 3], share: f32) -> Self {
+        if let Hue::Cells(c) = &mut self.hue {
+            (c.foil, c.dots) = (colour.into(), share);
+        }
+        self
+    }
+
     /// With bare crystal of this colour over a share of the iris.
     fn foil(mut self, colour: [f32; 3], share: f32) -> Self {
         if let Hue::Cells(c) = &mut self.hue {
@@ -1403,19 +1509,20 @@ impl EyeRecipe {
             Hue::Melanin(a, b) => (a, b, None),
             Hue::Cells(c) => (Pigment::new(2.0, 1.0), Pigment::new(2.0, 1.0), Some(c)),
         };
+        let skin = cells.is_some_and(|c| c.dots > 0.0);
         let iris = IrisRecipe {
             arcus: 0.0,
             inner,
             outer,
             cells,
             collarette: look.zone,
-            fibres: 3400,
+            fibres: if skin { 0 } else { 3400 },
             crypts: if cells.is_some() { 0 } else { 6 },
-            furrows: 5,
+            furrows: if skin { 0 } else { 5 },
             freckles: 0,
             root_ring: 1.0,
             // A cat's is smooth as velvet.
-            relief: if who.is_cat() { 0.30 } else { 0.8 },
+            relief: if who.is_cat() || skin { 0.30 } else { 0.8 },
             seed,
         };
         Self {

@@ -201,3 +201,86 @@ fn the_hero_steps_round_on_the_spot() {
         assert!(off < 0.35, "still {off:.2} rad off half a second after the turn");
     }
 }
+
+/// A kerb across the way, four metres on.
+struct Kerb(f32);
+
+impl WorldQuery for Kerb {
+    fn height(&self, _: f32, z: f32) -> f32 {
+        if z > 4.0 { self.0 } else { 0.0 }
+    }
+    fn blocked(&self, _: Vec3, _: f32) -> bool {
+        false
+    }
+    fn push_out(&self, _: Vec3, _: f32) -> Vec2 {
+        Vec2::ZERO
+    }
+    fn surface(&self, _: f32, _: f32) -> Surface {
+        Surface::Cobble
+    }
+    fn water(&self, _: f32, _: f32, _: f32) -> Option<WaterSample> {
+        None
+    }
+}
+
+#[test]
+fn the_hero_minds_a_kerb_or_trips_over_it() {
+    let sk = Skeleton::new(Proportions::andreas());
+    let db = Arc::new(own::database(&Style::confident()));
+    let dt = 1.0 / 60.0;
+    let mut trips = 0;
+    for (high, back) in [(0.14f32, 0.0f32), (-0.14, 0.0), (0.14, 0.4), (-0.14, 0.4), (0.14, 0.8), (-0.14, 0.8)] {
+        for elsewhere in [0.0f32, 10.0] {
+            let mut an = Animator::new(Gait::BRAWLER);
+            an.learned = Learned::new(db.clone(), &sk);
+            (an.elsewhere, an.talk) = (elsewhere, elsewhere);
+            let world = Kerb(high);
+            let (mut hits, mut worst, mut deepest) = (0, 0.0f32, 0.0f32);
+            let (mut z, mut y) = (-back, 0.0f32);
+            let mut last: Option<Pose> = None;
+            for f in 0..420 {
+                let t = f as f32 * dt;
+                let v = 1.4f32.min(30.0 * t);
+                z += v * dt;
+                // The avatar glides over the edge.
+                y += (world.height(0.0, z) - y) * 0.2;
+                let a = AnimState { mode: AvatarMode::Walk, pos: Vec3::new(0.0, y, z), velocity: Vec3::Z * v, speed: v, grounded: true, action: -1.0, ..Default::default() };
+                let (pose, model) = an.evaluate(&sk, &a, &world, t);
+                let l = an.learned.as_ref().unwrap();
+                hits += usize::from(l.startle().is_some());
+                let g = Globals::solve(&sk, &pose);
+                for (k, toe) in [rig::L_TOE, rig::R_TOE].into_iter().enumerate() {
+                    let p = model.transform_point3(g.pos[toe]);
+                    if l.stands()[k] {
+                        deepest = deepest.max(world.height(p.x, p.z) - p.y);
+                    }
+                }
+                if let Some(was) = &last {
+                    worst = (0..NJ).map(|j| pose.rot[j].angle_between(was.rot[j])).fold(worst, f32::max);
+                }
+                last = Some(pose);
+            }
+            let what = format!("kerb {high}, mind elsewhere {elsewhere}");
+            eprintln!("{what}: {hits} hits, fastest turn {worst:.2} rad/frame, toes {deepest:.3} m under");
+            trips += hits;
+            // Most of a mind elsewhere is not all of it.
+            assert!(if elsewhere == 0.0 { hits == 0 } else { hits <= 1 }, "{what}: {hits}");
+            assert!(worst < 0.6, "{what}: a joint jumps {worst:.2} rad in a frame");
+            assert!(deepest < 0.04, "{what}: toes {deepest:.3} m under the ground");
+        }
+    }
+    assert!(trips > 1, "nobody ever trips");
+}
+
+/// Looking where you go sees the kerb; looking aside while running costs a
+/// good part of the mind, standing still or looking ahead none of it.
+#[test]
+fn looking_aside_takes_the_mind_off_the_feet() {
+    let mut an = Animator::new(Gait::BRAWLER);
+    let run = AnimState { mode: AvatarMode::Walk, velocity: Vec3::Z * 1.4, speed: 1.4, grounded: true, ..Default::default() };
+    assert_eq!(an.wits(&run).attention, 1.0);
+    an.gaze = Some(Vec3::Z);
+    assert_eq!(an.wits(&run).attention, 1.0);
+    an.gaze = Some(Vec3::X);
+    assert!(an.wits(&run).attention < 0.7);
+}
