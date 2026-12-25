@@ -928,8 +928,8 @@ impl Plan {
             },
             // Long and black-rimmed, half hidden by a heavy upper lid.
             (_, "giraffe") => Slit {
-                up: 0.54,
-                low: 0.70,
+                up: 0.30,
+                low: 0.56,
                 ends: [1.48, 1.34],
                 level: 0.80,
                 dark: [0.50, 0.80, 0.70],
