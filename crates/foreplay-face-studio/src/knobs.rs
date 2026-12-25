@@ -738,7 +738,7 @@ impl Page {
                 LookArea::Teeth => Page::Teeth,
                 LookArea::TeethPlace => Page::Bite,
                 LookArea::TeethColour => Page::TeethShade,
-                LookArea::Skin => Page::Skin,
+                LookArea::Skin | LookArea::Beard => Page::Skin,
                 LookArea::MakeUp => Page::MakeUp,
                 LookArea::BrowsLashes if d.name.starts_with("lash") => Page::EyeWhites,
                 LookArea::BrowsLashes => Page::Brows,
