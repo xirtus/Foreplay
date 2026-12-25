@@ -130,20 +130,20 @@ pub struct Oars {
     pub turns: bool,
 }
 
-/// Traced from a film of a bottlenose dolphin that swam past a reef at its
-/// ease, against the way it went. Within one kick its chest pointed 15 degrees
-/// up and 14 down, 40 degrees of a beat after the tail; the body bent 51
-/// degrees towards the belly and 27 towards the back. Chest and tail are as
-/// traced; the bend between them is shared along the back, behind its fin most.
+/// A bottlenose dolphin that swims past a reef at its ease: two kicks measured
+/// with Rushes, 41 pictures each, to 0.01 of its length, with how far it was
+/// turned away from the camera (51 to 5 degrees) taken out. Its chest points 12
+/// degrees up and 12 down, and the piece before the peduncle 32 up and 36 down.
+/// The film has the middle of the flukes; from there to their tip the line goes
+/// on as it came, which is a guess. That gives a swing of 0.28; with joints as
+/// stiff as ours it takes 0.335 to bend the body and throw the tail as far.
 const DOLPHIN_EASE: &[Mark] = &[
-    (0.0, 0.52, -110.0),
-    (0.30, 0.317, -168.0),
-    (0.42, 0.378, 164.0),
-    (0.53, 0.477, 143.0),
-    (0.63, 0.548, 118.0),
-    (0.73, 0.589, 86.0),
-    (0.82, 0.651, 52.0),
-    (0.90, 0.768, 25.0),
+    (0.0, 0.497, -39.6),
+    (0.325, 0.218, -74.9),
+    (0.563, 0.180, 165.2),
+    (0.776, 0.266, 96.4),
+    (0.902, 0.617, 28.8),
+    (0.97, 0.864, 6.0),
     (1.0, 1.0, 0.0),
 ];
 
@@ -195,10 +195,10 @@ pub const BOTTLENOSE: Way = Way {
     small: [0.0; 2],
     oars: None,
     loose: Some(Loose {
-        beats: 0.57,
-        swing: 0.354,
+        beats: 0.59,
+        swing: 0.335,
         line: DOLPHIN_EASE,
-        arch: 0.33,
+        arch: 0.38,
         again: 0.88,
     }),
 };
@@ -220,7 +220,7 @@ pub const ORCA: Way = Way {
     // Kicks as often as it was tagged; that it kicks like a dolphin is a guess.
     loose: Some(Loose {
         beats: 0.43,
-        swing: 0.30,
+        swing: 0.285,
         line: DOLPHIN_EASE,
         arch: 0.28,
         again: 0.90,
