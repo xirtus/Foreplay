@@ -32,7 +32,9 @@
 //!      [`GpuVisibleClusterDraw`] (`32 B`), atomic [`GpuClusterCullStats`] (`32 B`), and a
 //!      single-draw [`GpuDrawIndirectArgs`] (`16 B`) buffer for 1-draw vertex-pulling paths.
 
+use crate::cluster_carry::{Corner, Skins, halve};
 use std::cmp::Ordering;
+use rayon::prelude::*;
 use std::collections::{BinaryHeap, HashMap};
 use std::mem::{align_of, size_of};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -1110,6 +1112,41 @@ impl ClusterDagBuilder {
         uvs: &[[f32; 2]],
         indices: &[u32],
     ) -> Result<(ClusteredMesh, ClusterDagBuildDiagnostics), NaniteClusterError> {
+        Self::build_any(config, positions, normals, uvs, None, indices).map(|(m, d, _)| (m, d))
+    }
+
+    /// Like [`Self::try_build_with_config`] with `parent_split`, for meshes full of hard edges and
+    /// seams (houses, props): places are simplified as a whole and every triangle corner carries
+    /// its normal, uv and look along. `looks` says which vertices look alike (material, colour).
+    ///
+    /// Coarser levels may need vertices that did not exist. They are listed as `[place, skin]`:
+    /// vertex `positions.len() + k` stands where vertex `place` stands and looks like `skin`; both
+    /// may be earlier ones of the list. Add them to the vertex buffer in that order.
+    pub fn try_build_carrying(
+        config: &ClusterBuildConfig,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        looks: &[u32],
+        indices: &[u32],
+    ) -> Result<(ClusteredMesh, Vec<[u32; 2]>), NaniteClusterError> {
+        if looks.len() != positions.len() {
+            return Err(NaniteClusterError::InvalidInput("one look per vertex".into()));
+        }
+        Self::build_any(config, positions, normals, uvs, Some(looks), indices).map(|(m, _, made)| (m, made))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn build_any(
+        config: &ClusterBuildConfig,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        looks: Option<&[u32]>,
+        indices: &[u32],
+    ) -> Result<(ClusteredMesh, ClusterDagBuildDiagnostics, Vec<[u32; 2]>), NaniteClusterError> {
+        let mut looks = looks.map(<[u32]>::to_vec);
+        let mut made: Vec<[u32; 2]> = Vec::new();
         if positions.is_empty() || indices.len() < 3 {
             return Err(NaniteClusterError::InvalidInput(
                 "mesh must contain at least 1 vertex and 1 triangle".into(),
@@ -1161,8 +1198,10 @@ impl ClusterDagBuilder {
 
         let (mesh_center_v, mesh_radius) = compute_bounding_sphere(&pos_vec);
 
+        let mut topo = if looks.is_some() { exact_topology(&pos_vec) } else { compute_positional_topology(&pos_vec, &raw_tris, mesh_radius) };
+
         // 1. Sort LOD0 triangles along 30-bit 3D Morton Z-order curve over centroids.
-        let sorted_tris = morton_sort_triangles(&raw_tris, &pos_vec);
+        let sorted_tris = if looks.is_some() { fine_sort_triangles(&raw_tris, &pos_vec, &topo.pos_ids) } else { morton_sort_triangles(&raw_tris, &pos_vec) };
 
         // 2. Pack spatially coherent LOD0 clusters (<= max_tris, <= max_verts).
         let mut all_indices: Vec<u32> = Vec::with_capacity(raw_tris.len() * 6);
@@ -1222,7 +1261,6 @@ impl ClusterDagBuilder {
         let mut lod_triangle_counts = vec![lod0_tris];
 
         // 3. Build positional canonical IDs + open boundary & UV-seam locks.
-        let topo = compute_positional_topology(&pos_vec, &raw_tris, mesh_radius);
 
         // 4. Iteratively build LOD1, LOD2, ... via spatial cluster grouping + boundary-locked QEM.
         let mut current_level_indices: Vec<usize> = (0..clusters.len()).collect();
@@ -1260,6 +1298,56 @@ impl ClusterDagBuilder {
                 build_spatial_cluster_groups(&current_level_indices, &clusters, group_size);
             let mut next_level_indices: Vec<usize> = Vec::new();
             let mut next_level_tris: u32 = 0;
+
+            if let Some(looks) = &mut looks {
+                let done: Vec<_> = {
+                    let skins = Skins { vertices: &vertices, looks, places: &topo.pos_ids, touching: &pos_ref_counts };
+                    groups.par_iter().filter(|g| g.len() >= 2).map(|g| (g, halve_group(g, &cluster_tris_store, skins))).collect()
+                };
+                for (group, simpler) in done {
+                    let Some((tris, step)) = simpler else { continue };
+                    let mut have: HashMap<(u32, u32), u32> = HashMap::new();
+                    let tris: Vec<[u32; 3]> = tris
+                        .into_iter()
+                        .map(|t| {
+                            t.map(|c| match c {
+                                Corner::Old(v) => v,
+                                Corner::New { at, skin } => *have.entry((at, skin)).or_insert_with(|| {
+                                    let v = ClusterVertex { pos: vertices[at as usize].pos, ..vertices[skin as usize] };
+                                    vertices.push(v);
+                                    pos_vec.push(Vec3::from_array(v.pos));
+                                    topo.pos_ids.push(topo.pos_ids[at as usize]);
+                                    looks.push(looks[skin as usize]);
+                                    made.push([at, skin]);
+                                    vertices.len() as u32 - 1
+                                }),
+                            })
+                        })
+                        .collect();
+                    let child = group.iter().map(|&c| clusters[c].self_error).fold(0.0f32, f32::max);
+                    commit_split_parents(
+                        group,
+                        &tris,
+                        child + step.max(1e-5),
+                        &pos_vec,
+                        max_tris,
+                        max_verts,
+                        lod_level as u32,
+                        &mut all_indices,
+                        &mut clusters,
+                        &mut cluster_tris_store,
+                        &mut next_level_tris,
+                        &mut next_level_indices,
+                    );
+                }
+                if next_level_indices.is_empty() {
+                    break;
+                }
+                lod_cluster_counts.push(next_level_indices.len() as u32);
+                lod_triangle_counts.push(next_level_tris);
+                current_level_indices = next_level_indices;
+                continue;
+            }
 
             for group in groups {
                 if group.len() >= 2 && config.parent_split {
@@ -1402,6 +1490,7 @@ impl ClusterDagBuilder {
                 mesh_radius,
             },
             diagnostics,
+            made,
         ))
     }
 }
@@ -1745,6 +1834,91 @@ fn compute_positional_topology(
         open_boundary_pos,
         seam_pos,
     }
+}
+
+/// Places of vertices by their exact position.
+fn exact_topology(positions: &[Vec3]) -> PositionalTopology {
+    let mut at: HashMap<[u32; 3], u32> = HashMap::with_capacity(positions.len());
+    let pos_ids: Vec<u32> = positions
+        .iter()
+        .map(|p| {
+            let next = at.len() as u32;
+            // + 0.0: minus zero is zero
+            *at.entry(p.to_array().map(|x| (x + 0.0).to_bits())).or_insert(next)
+        })
+        .collect();
+    PositionalTopology { num_pos_ids: at.len(), pos_ids, open_boundary_pos: Vec::new(), seam_pos: Vec::new() }
+}
+
+/// Along a Z curve with 21 bits an axis: millimetres on an island. Small loose pieces stay
+/// together, so that few of them are cut in two by the rim of a cluster and can shrink whole.
+fn fine_sort_triangles(tris: &[[u32; 3]], positions: &[Vec3], places: &[u32]) -> Vec<[u32; 3]> {
+    const SMALL_PIECE: u32 = 768;
+    // which places hang together
+    let mut up: Vec<u32> = (0..places.iter().copied().max().map_or(0, |m| m + 1)).collect();
+    fn top(up: &mut [u32], mut i: u32) -> u32 {
+        while up[i as usize] != i {
+            up[i as usize] = up[up[i as usize] as usize];
+            i = up[i as usize];
+        }
+        i
+    }
+    for t in tris {
+        let [a, b, c] = t.map(|v| top(&mut up, places[v as usize]));
+        let low = a.min(b).min(c);
+        for k in [a, b, c] {
+            up[k as usize] = low;
+        }
+    }
+    let piece: Vec<u32> = tris.iter().map(|t| top(&mut up, places[t[0] as usize])).collect();
+    drop(up);
+    let centre = |t: &[u32; 3]| t.iter().map(|&i| positions[i as usize]).sum::<Vec3>() / 3.0;
+    let mut whole: HashMap<u32, (Vec3, u32)> = HashMap::new();
+    for (t, p) in tris.iter().zip(&piece) {
+        let w = whole.entry(*p).or_insert((Vec3::ZERO, 0));
+        w.0 += centre(t);
+        w.1 += 1;
+    }
+    let (lo, hi) = tris.iter().map(centre).fold((Vec3::MAX, Vec3::MIN), |b, c| (b.0.min(c), b.1.max(c)));
+    let scale = 2_097_151.0 / (hi - lo).max_element().max(1e-6);
+    let spread = |x: f32| {
+        let mut v = x as u64 & 0x1f_ffff;
+        for (shift, mask) in [(32, 0x1f_0000_0000_ffff), (16, 0x1f_0000_ff00_00ff), (8, 0x100f_00f0_0f00_f00f), (4, 0x10c3_0c30_c30c_30c3), (2, 0x1249_2492_4924_9249u64)] {
+            v = (v | v << shift) & mask;
+        }
+        v
+    };
+    let code = |p: Vec3| {
+        let p = (p - lo) * scale;
+        spread(p.x) | spread(p.y) << 1 | spread(p.z) << 2
+    };
+    let mut keyed: Vec<(u64, u32, u64, u32)> = tris
+        .par_iter()
+        .zip(&piece)
+        .enumerate()
+        .map(|(k, (t, p))| {
+            let mine = code(centre(t));
+            let (sum, n) = whole[p];
+            if n <= SMALL_PIECE { (code(sum / n as f32), *p, mine, k as u32) } else { (mine, 0, 0, k as u32) }
+        })
+        .collect();
+    keyed.par_sort_unstable();
+    keyed.into_iter().map(|k| tris[k.3 as usize]).collect()
+}
+
+fn halve_group(group: &[usize], store: &[Vec<[u32; 3]>], skins: Skins<'_>) -> Option<(Vec<[Corner; 3]>, f32)> {
+    let mut touching: HashMap<u32, u32> = HashMap::new();
+    let mut tris = Vec::new();
+    for &c in group {
+        let mut mine: Vec<u32> = store[c].iter().flatten().map(|&v| skins.places[v as usize]).collect();
+        mine.sort_unstable();
+        mine.dedup();
+        for p in mine {
+            *touching.entry(p).or_insert(0) += 1;
+        }
+        tris.extend_from_slice(&store[c]);
+    }
+    halve(&tris, &touching, skins)
 }
 
 fn build_spatial_cluster_groups(
@@ -2431,7 +2605,27 @@ fn try_build_split_parents(
         lod_level,
         true,
     )?;
-    let sorted = morton_sort_triangles(&out_tris, positions);
+    commit_split_parents(group, &out_tris, parent_err, positions, max_tris, max_verts, lod_level, all_indices, clusters, cluster_tris_store, next_level_tris, next_level_indices);
+    Some(())
+}
+
+/// Packs the simplified triangles of a group into parents and links them.
+#[allow(clippy::too_many_arguments)]
+fn commit_split_parents(
+    group: &[usize],
+    out_tris: &[[u32; 3]],
+    parent_err: f32,
+    positions: &[Vec3],
+    max_tris: usize,
+    max_verts: usize,
+    lod_level: u32,
+    all_indices: &mut Vec<u32>,
+    clusters: &mut Vec<ClusterMeta>,
+    cluster_tris_store: &mut Vec<Vec<[u32; 3]>>,
+    next_level_tris: &mut u32,
+    next_level_indices: &mut Vec<usize>,
+) {
+    let sorted = morton_sort_triangles(out_tris, positions);
     let mut parents = Vec::new();
     let mut cur: Vec<[u32; 3]> = Vec::with_capacity(max_tris);
     let mut verts: Vec<u32> = Vec::with_capacity(max_verts);
@@ -2484,7 +2678,6 @@ fn try_build_split_parents(
         clusters[cid].parent_error = parent_err;
         clusters[cid].parent_cluster = parents.first().map(|&p| p as u32);
     }
-    Some(())
 }
 
 // ============================================================================
@@ -6603,6 +6796,65 @@ fn read_mapped_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A street of boxes, every side with its own vertices.
+    #[test]
+    fn hard_edged_boxes_get_simpler_from_level_to_level() {
+        let (mut pos, mut nor, mut uv, mut looks, mut idx) = (vec![], vec![], vec![], vec![], vec![]);
+        for k in 0..4000u32 {
+            let c = Vec3::new((k % 80) as f32 * 0.5, (k / 80) as f32 * 0.5, 100.0);
+            for side in 0..6 {
+                let ax = side / 2;
+                let n = Vec3::AXES[ax] * if side % 2 == 0 { 1.0 } else { -1.0 };
+                let (u, v) = (n.any_orthonormal_vector(), n.cross(n.any_orthonormal_vector()));
+                let b = pos.len() as u32;
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    pos.push((c + (n + u * x + v * y) * Vec3::new(0.24, 0.24, 0.02)).to_array());
+                    nor.push(n.to_array());
+                    uv.push([x, y]);
+                    looks.push(k % 2);
+                }
+                idx.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+            }
+        }
+        let cfg = ClusterBuildConfig { max_lod_levels: 8, group_size: 8, parent_split: true, ..Default::default() };
+        let (m, made) = ClusterDagBuilder::try_build_carrying(&cfg, &pos, &nor, &uv, &looks, &idx).unwrap();
+        assert_eq!(m.vertices.len(), pos.len() + made.len());
+        let n = &m.lod_triangle_counts;
+        assert!(n.len() >= 3 && n[1] < n[0] * 7 / 10 && n[2] < n[1] * 8 / 10, "{n:?}");
+        for c in &m.clusters {
+            assert!(c.parent_error > c.self_error);
+            // a look never meets another in one triangle
+            for t in m.indices[c.first_index as usize..(c.first_index + c.index_count) as usize].chunks_exact(3) {
+                let of = |v: u32| {
+                    let mut v = v as usize;
+                    while v >= pos.len() {
+                        v = made[v - pos.len()][1] as usize;
+                    }
+                    looks[v]
+                };
+                assert!(of(t[0]) == of(t[1]) && of(t[1]) == of(t[2]));
+            }
+        }
+    }
+
+    /// A sheet with two sides has no thickness, but it must not shrink for free.
+    #[test]
+    fn thin_sheets_stay_until_the_error_says_so() {
+        let (mut pos, mut idx) = (vec![], vec![]);
+        for k in 0..2000u32 {
+            let (x, y) = ((k % 50) as f32 * 0.6, (k / 50) as f32 * 0.06);
+            let b = pos.len() as u32;
+            pos.extend([[x, y, 0.0], [x + 0.5, y, 0.0], [x + 0.5, y + 0.05, 0.03], [x, y + 0.05, 0.03]]);
+            idx.extend([b, b + 1, b + 2, b, b + 2, b + 3, b + 2, b + 1, b, b + 3, b + 2, b]);
+        }
+        let cfg = ClusterBuildConfig { max_lod_levels: 6, group_size: 8, parent_split: true, ..Default::default() };
+        let (nor, uv, looks) = (vec![[0.0, 0.0, 1.0]; pos.len()], vec![[0.0; 2]; pos.len()], vec![0; pos.len()]);
+        let (m, _) = ClusterDagBuilder::try_build_carrying(&cfg, &pos, &nor, &uv, &looks, &idx).unwrap();
+        for c in m.clusters.iter().filter(|c| c.lod_level > 0) {
+            assert!(c.self_error > 0.008, "{}", c.self_error);
+        }
+    }
 
     #[test]
     #[allow(deprecated)] // the renderer builds its projection with this constructor

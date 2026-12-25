@@ -501,11 +501,23 @@ pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConf
 
 /// A button in a script: `true` presses for [`DEFAULT_PRESS`] seconds, a
 /// number presses for that many seconds, `false` releases.
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Copy, Debug)]
 pub enum Press {
     Flag(bool),
     Secs(f32),
+}
+
+// by hand: an untagged enum cannot read numbers once any crate of the build turns on serde_json's
+// `arbitrary_precision`, as Polymour does
+impl<'de> Deserialize<'de> for Press {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        match (v.as_bool(), v.as_f64()) {
+            (Some(b), _) => Ok(Self::Flag(b)),
+            (_, Some(s)) => Ok(Self::Secs(s as f32)),
+            _ => Err(serde::de::Error::custom("a press is true, false or a number of seconds")),
+        }
+    }
 }
 
 /// How long `"jump": true` (and other momentary buttons) stays held.

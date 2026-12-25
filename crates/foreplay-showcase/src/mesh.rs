@@ -91,6 +91,10 @@ pub mod mat {
     /// RockForge granite (`foreplay-quarry`), wet or dry. uv = bed hardness, freshness;
     /// aux = openness; colour alpha = dryness.
     pub const STONE: u32 = 32;
+    /// Carved limestone of the harbour set (`riviera.rs`), worn, pitted and damp at the foot.
+    /// colour = stone, its alpha = ground level under the thing; aux = a number for each stone;
+    /// uv = metres.
+    pub const WORN_STONE: u32 = 36;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

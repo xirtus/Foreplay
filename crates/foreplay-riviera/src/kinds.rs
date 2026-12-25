@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The harbour set on the shelf of `foreplay_bouquet`. A level names a card and its settings; a
+//! better builder behind the same card changes every place that uses it.
+
+use crate::sculpt::Relief;
+use crate::house::{House, HouseSpec, Roof, Stair, Style, Trim, house};
+use crate::{BuildingModel, Carrier, FountainSpec, Stuff, fountain};
+use foreplay_bouquet::{Ask, Card, Draw, Family, Grown, Habits, Kind, Lod, Part, Seat, Setting, Settings, Shelf, Skin, Vertex};
+use std::sync::Arc;
+
+/// Puts the whole set on a shelf.
+pub fn stock(shelf: &mut Shelf) {
+    shelf.add(FountainKind::new());
+    shelf.add(HouseKind::new());
+}
+
+/// The usual linear colour of a stuff, for tools that paint pieces plainly.
+#[must_use]
+pub fn plain_colour(s: Stuff, tint: f32) -> [f32; 3] {
+    match s {
+        Stuff::GlazedTile => {
+            const GLAZE: [[f32; 3]; 4] = [[0.012, 0.055, 0.17], [0.015, 0.20, 0.31], [0.10, 0.40, 0.42], [0.70, 0.68, 0.60]];
+            GLAZE[((tint * 4.0) as usize).min(3)]
+        }
+        Stuff::Bronze => [0.12, 0.20, 0.15],
+        Stuff::Lead => [0.17, 0.18, 0.19],
+        Stuff::Travertine => [0.36, 0.31, 0.25],
+        Stuff::Stucco => if tint > 0.5 { [0.70, 0.64, 0.53] } else { [0.62, 0.42, 0.24] },
+        Stuff::PaintedWood => if tint < 0.25 { [0.05, 0.17, 0.12] } else if tint < 0.55 { [0.16, 0.07, 0.035] } else { [0.60, 0.57, 0.50] },
+        Stuff::Glass => [0.03, 0.04, 0.05],
+        Stuff::Terracotta => [0.42, 0.17, 0.08],
+        Stuff::WroughtIron | Stuff::Dark => [0.02; 3],
+        Stuff::Timber => [0.16, 0.10, 0.06],
+        Stuff::Mortar => [0.36, 0.34, 0.30],
+        _ => [0.58, 0.51, 0.41],
+    }
+}
+
+/// The pieces of a model as parts of a Bouquet thing.
+#[must_use]
+pub fn parts(model: &BuildingModel) -> Vec<Part> {
+    let mut out: Vec<Part> = Vec::new();
+    // one part for each shape and colour
+    let mut at = std::collections::BTreeMap::new();
+    for p in &model.pieces {
+        let shape = &model.shapes[p.shape as usize];
+        let colour = plain_colour(shape.stuff, p.tint);
+        let k = *at.entry((p.shape, colour.map(f32::to_bits))).or_insert_with(|| {
+            let lods = shape
+                .lods
+                .iter()
+                .map(|l| Lod {
+                    vertices: l.mesh.vertices.iter().map(|v| Vertex { pos: v.pos, normal: v.normal, uv: [colour[0], colour[1]], aux: colour[2] }).collect(),
+                    indices: l.mesh.indices.clone(),
+                })
+                .collect();
+            let skin = if shape.stuff == Stuff::GlazedTile { Skin { rough: 0.25, ..Skin::new(Skin::PAINT, 0) } } else { Skin::new(Skin::PAINT, 0).dyed("colour") };
+            out.push(Part { lods, skin, two_sided: false, seats: Vec::new() });
+            out.len() - 1
+        });
+        out[k].seats.push(Seat { m: p.m, seed: p.seed, tint: p.tint });
+    }
+    out
+}
+
+struct FountainKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl FountainKind {
+    fn new() -> Self {
+        let dial = Setting::dial;
+        let settings = vec![
+            dial("radius", "Width", "from the middle to the edge of the basin", [1.6, 6.0], 2.55, "m").front(),
+            dial("height", "Height", "how high the top bowl stands", [1.9, 7.0], 2.75, "m").front(),
+            Setting::choice("carrier", "Middle", "what holds the bowls up", &[("dolphins", "Four dolphins"), ("column", "Leafy column")], "dolphins").front(),
+            Setting::choice("basin", "Basin", "its shape seen from above", &[("lobed", "Four-leaf clover"), ("round", "Round")], "lobed").front(),
+            Setting::count("bowls", "Bowls", "how many bowls over one another", [1, 4], 2),
+            Setting::count("steps", "Steps", "steps round the basin", [0, 4], 2),
+            dial("rim", "Rim", "how high the edge you can sit on is", [0.6, 1.2], 0.78, "m"),
+            Setting::choice(
+                "carving",
+                "Carving",
+                "what is carved round the basin",
+                &[("waves", "Waves"), ("shells", "Shells"), ("braid", "Ribbons"), ("lobes", "Lobes"), ("flutes", "Flutes"), ("plain", "None")],
+                "waves",
+            ),
+            dial("age", "Age", "fresh from the mason, or settled for centuries", [0.0, 1.0], 0.6, ""),
+            Setting::colour("colour", "Colour", "colour of the stone"),
+        ];
+        let card = Card { id: "riviera.fountain".into(), name: "Carved fountain".into(), family: Family::Things, words: "water square plaza dolphin shell bowl basin stone italy harbour".into() };
+        Self { card, settings }
+    }
+    fn spec(&self, ask: &Ask<'_>) -> FountainSpec {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let radius = of("radius");
+        let column = s.choice(&self.settings, "carrier") == "column";
+        let bowls = of("bowls") as u32;
+        // enough room for what carries the first bowl, and between the bowls
+        let least = if column { 2.4 } else { 2.1 } + 0.45 * f64::from(bowls - 1);
+        FountainSpec {
+            radius,
+            rim: of("rim").max(0.13 * of("steps") + 0.45),
+            lobes: if s.choice(&self.settings, "basin") == "round" { 0 } else { 4 },
+            steps: of("steps") as u32,
+            carrier: if column { Carrier::Column } else { Carrier::Dolphins },
+            bowls,
+            height: of("height").max(least),
+            relief: match s.choice(&self.settings, "carving").as_str() {
+                "shells" => Relief::Shells { pitch: 0.50 },
+                "braid" => Relief::Braid { pitch: 0.52 },
+                "lobes" => Relief::Lobes { pitch: 0.16 },
+                "flutes" => Relief::Flutes { pitch: 0.12 },
+                "plain" => Relief::Plain,
+                _ => Relief::Waves { pitch: 0.38 },
+            },
+            stone: Stuff::Limestone,
+            age: of("age"),
+            seed: ask.seed,
+        }
+    }
+}
+
+impl Kind for FountainKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, settings: &Settings) -> Habits {
+        Habits {
+            draws: &[Draw::Spot],
+            slope: [0.0, 4.0],
+            spacing: 6.0 * settings.number(&self.settings, "radius"),
+            size: [1.0, 1.0],
+            variants: 1,
+            rank: 60,
+            ..Habits::default()
+        }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let f = fountain(&self.spec(ask));
+        let mut grown = Grown::of(parts(&f.model), f.reach as f32);
+        grown.native = Some(Arc::new(f));
+        Ok(grown)
+    }
+}
+
+/// Houses of the coast; `native` is a [`House`](crate::house::House).
+struct HouseKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl HouseKind {
+    fn new() -> Self {
+        let dial = Setting::dial;
+        let settings = vec![
+            Setting::choice("style", "Style", "where on the coast it could stand", &[("hill", "Hill town"), ("harbour", "Harbour"), ("arcade", "Over arches"), ("white", "White cube")], "harbour").front(),
+            dial("wide", "Width", "along the street", [3.0, 18.0], 7.0, "m").front(),
+            dial("deep", "Depth", "from the street to the back", [3.0, 20.0], 8.0, "m"),
+            Setting::count("floors", "Floors", "how many storeys", [1, 6], 3).front(),
+            Setting::choice("roof", "Roof", "its shape", &[("any", "Surprise me"), ("hip", "Four slopes"), ("gable", "Two slopes"), ("front", "Gable to the street"), ("terrace", "Terrace")], "any").front(),
+            Setting::choice("trim", "Trim", "what frames the windows", &[("any", "Surprise me"), ("bare", "Nothing"), ("band", "Painted band"), ("frame", "Carved frame"), ("hood", "Little roofs")], "any"),
+            dial("sunk", "Footing", "how far its walls go down under the floor", [0.1, 12.0], 0.5, "m"),
+            Setting::switch("left", "Left free", "nothing is built against its left side", true),
+            Setting::switch("right", "Right free", "nothing is built against its right side", true),
+            Setting::switch("back", "Back free", "nothing is built against its back", true),
+            Setting::switch("annex", "Shed", "an outbuilding without a front door", false),
+            Setting::choice("stair", "Outside stair", "up to a door on the first floor", &[("none", "None"), ("left", "Left"), ("right", "Right")], "none"),
+            dial("street", "Street", "height of the street at the foot of that stair", [-6.0, 1.0], -0.17, "m"),
+        ];
+        let card = Card { id: "riviera.house".into(), name: "Coast house".into(), family: Family::Things, words: "building home villa shutters balcony arcade shop harbour town italy greece white".into() };
+        Self { card, settings }
+    }
+    fn spec(&self, ask: &Ask<'_>) -> HouseSpec {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let any = |k| s.choice(&self.settings, k);
+        let style = match any("style").as_str() {
+            "hill" => Style::Hill,
+            "arcade" => Style::Arcade,
+            "white" => Style::White,
+            _ => Style::Harbour,
+        };
+        let mut h = HouseSpec::new(style, of("wide"), of("deep"), of("floors") as u32, ask.seed);
+        h.roof = match any("roof").as_str() {
+            "hip" => Roof::Hip,
+            "gable" => Roof::Gable,
+            "front" => Roof::GableFront,
+            "terrace" => Roof::Terrace,
+            _ => h.roof,
+        };
+        h.trim = match any("trim").as_str() {
+            "bare" => Trim::Bare,
+            "band" => Trim::Band,
+            "frame" => Trim::Frame,
+            "hood" => Trim::Hood,
+            _ => h.trim,
+        };
+        h.sunk = of("sunk");
+        h.open = ["left", "right", "back"].map(|k| s.on(&self.settings, k));
+        h.annex = s.on(&self.settings, "annex");
+        let stair = any("stair");
+        h.stair = (stair != "none" && h.floors > 1).then(|| Stair { left: stair == "left", ground: of("street") });
+        h
+    }
+}
+
+impl Kind for HouseKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, settings: &Settings) -> Habits {
+        Habits {
+            draws: &[Draw::Spot],
+            slope: [0.0, 12.0],
+            spacing: settings.number(&self.settings, "wide") + 1.0,
+            size: [1.0, 1.0],
+            variants: 1,
+            rank: 70,
+            ..Habits::default()
+        }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let spec = self.spec(ask);
+        let h = house(&spec);
+        let mut grown = Grown::of(parts(&h.model), (0.5 * spec.wide.hypot(spec.deep)) as f32);
+        grown.native = Some(Arc::new(h));
+        Ok(grown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Fountain;
+    use foreplay_bouquet::{SettingKind, Value};
+
+    #[test]
+    fn every_dial_can_go_to_both_ends() {
+        let mut shelf = Shelf::default();
+        stock(&mut shelf);
+        for k in shelf.iter() {
+            for high in [false, true] {
+                let mut s = Settings::default();
+                for x in k.settings() {
+                    match &x.kind {
+                        SettingKind::Dial(d) => s.set(x, &Value::Number(if high { d.highest } else { d.lowest })),
+                        SettingKind::Choice { .. } if high => {
+                            if x.key == "carrier" {
+                                s.set(x, &Value::Choice("column".into()));
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                let g = k.grow(&Ask::new(&s, 5)).unwrap();
+                assert!(g.foot > 0.5 && g.height > 1.0 && g.reach.is_finite());
+                let native = g.native.unwrap();
+                let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).unwrap();
+                assert!(model.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())));
+            }
+        }
+    }
+}

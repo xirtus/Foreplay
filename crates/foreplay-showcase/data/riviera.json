@@ -1,0 +1,24 @@
+{
+  "harbour.fountain": { "seed": 11, "pick": { "kind": "riviera.fountain" } },
+  "town.fountain": {
+    "seed": 12,
+    "pick": {
+      "kind": "riviera.fountain",
+      "settings": {
+        "radius": { "number": 3.7 },
+        "rim": { "number": 0.84 },
+        "height": { "number": 3.9 },
+        "bowls": { "number": 3.0 },
+        "steps": { "number": 1.0 },
+        "age": { "number": 0.8 },
+        "basin": { "choice": "round" },
+        "carrier": { "choice": "column" },
+        "carving": { "choice": "shells" }
+      }
+    }
+  },
+  "town.house": { "seed": 0, "pick": { "kind": "riviera.house", "settings": { "style": { "choice": "hill" } } } },
+  "harbour.house": { "seed": 0, "pick": { "kind": "riviera.house", "settings": { "style": { "choice": "harbour" } } } },
+  "harbour.arcade": { "seed": 0, "pick": { "kind": "riviera.house", "settings": { "style": { "choice": "arcade" } } } },
+  "white.house": { "seed": 0, "pick": { "kind": "riviera.house", "settings": { "style": { "choice": "white" } } } }
+}
