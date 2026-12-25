@@ -571,10 +571,14 @@ impl Plan {
             let turn = d.dot(up).atan2(d.dot(nose));
             let edge = slit.rim(turn).sin();
             // No hair of its own under a lid: it would come out in the slit.
-            let clear = smooth(0.86, 1.0, away / ((edge + reach(turn)) * r));
-            v.hair *= clear;
-            if self.name == "boar" {
-                v.colour *= 0.12 + 0.88 * smooth(0.90, 1.30, away / ((edge + reach(turn)) * r));
+            let boar = self.name == "boar";
+            let out = away / ((edge + reach(turn)) * r);
+            let bald = if boar { [0.66, 0.80] } else { [0.86, 1.0] };
+            v.hair *= smooth(bald[0], bald[1], out);
+            if boar {
+                v.colour *= 0.20 + 0.80 * smooth(0.70, 1.20, out);
+                // Under a brow this steep it would come up through the lids.
+                v.pos -= gaze * 0.75 * r * smooth(0.80, 0.62, out);
             }
             // Dark as far as the slit may show it.
             let seen = smooth(edge + slit.dive + 0.20, edge + slit.dive, away / r);
@@ -644,7 +648,7 @@ impl Plan {
                 + lift(skin)
                 + r * (slit.lift
                     - 0.022 * smooth(0.45, 0.85, s)
-                    - (slit.lift + 0.07) * smooth(slit.sink, 1.0, s));
+                    - (slit.lift + if self.name == "boar" { 0.45 } else { 0.07 }) * smooth(slit.sink, 1.0, s));
             let near = (1.0 + slit.thick) * r * edge.cos();
             // A soft fold where the lid slides under the brow.
             let fold = slit.fold * r * (-((s - 0.30) / 0.06).powi(2)).exp() * a.sin().max(0.0);
@@ -700,7 +704,7 @@ impl Plan {
             let boar = self.name == "boar";
             if boar {
                 // Black skin shows where the bristles thin out round the eye.
-                skin.colour *= 0.12 + 0.88 * smooth(0.45, 1.0, s);
+                skin.colour *= 0.20 + 0.80 * smooth(0.40, 0.95, s);
             }
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if male {
@@ -1001,7 +1005,7 @@ impl Plan {
                 level: if self.name == "boar" { 1.0 } else { 0.58 },
                 lift: if self.name == "boar" { 0.13 } else { 0.05 },
                 dark: if self.name == "boar" { [0.62, 1.00, 0.80] } else { [0.45, 0.85, 0.60] },
-                dive: 0.36,
+                dive: if self.name == "boar" { 0.50 } else { 0.36 },
                 reach: if self.name == "boar" { 1.15 } else { 1.70 },
                 sink: if self.name == "boar" { 0.88 } else { 0.82 },
                 thick: 0.145,

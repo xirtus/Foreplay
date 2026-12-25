@@ -486,7 +486,7 @@ impl Plan {
                 if wild { 1.75 } else { 1.45 },
             ],
             eye_radius: if wild { 0.0145 } else { 0.0170 },
-            deep: 0.68,
+            deep: if wild { 0.54 } else { 0.68 },
             gaze: [0.80, 0.10, 0.60],
             mass: if wild { 110.0 } else { 210.0 },
             lean: if wild { 0.22 } else { 0.04 },
