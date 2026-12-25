@@ -309,14 +309,12 @@ impl Plan {
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
             "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "dog" => (0.70, 0.60),
-            "lynx" => (0.66, 0.50),
             _ if self.skin.stock.is_some() => (0.48, 0.80),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
         let (full, thin) = match self.name {
             "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "dog" => (1.0, 0.0018),
-            "lynx" => (0.85, 0.0018),
             "lion" => (0.95, 0.0022),
             // A pig shows none: only the line between them.
             "pig" => (0.80, 0.0018),
@@ -491,7 +489,7 @@ impl Plan {
             way
         };
         let way = if let Some(who) = self.masked()
-            && (on.1 == bone::HEAD || matches!(who, crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Bobcat) && matches!(on.1, bone::NAPE | bone::NECK))
+            && (on.1 == bone::HEAD || matches!(who, crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Bobcat | crate::cat_coat::Cat::Lynx) && matches!(on.1, bone::NAPE | bone::NECK))
         {
             self.skin.head_hair(who, pos, &self.bones)
         } else if matches!(on.1, bone::HEAD | bone::NAPE | bone::NECK | bone::CHEST) && self.name == "male grey wolf" {
@@ -584,7 +582,6 @@ impl Plan {
             "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "coyote" => (0.10, Some((0.62, 0.30))),
             "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
-            "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
             "brown bear" => (0.32, Some((0.38, 0.24))),
