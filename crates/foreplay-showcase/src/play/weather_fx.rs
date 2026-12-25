@@ -211,7 +211,7 @@ impl Alive {
             avoid.extend(player.map(|p| (p, 0.5)));
             c.hour = a.weather.hour;
             // Music and dancers go by game time ([`super::dancers`]).
-            c.stands.clock = f64::from(g.sim_t - DT);
+            c.stands.clock = f64::from(t - DT);
             c.step(DT, &world, &avoid);
         }
 
