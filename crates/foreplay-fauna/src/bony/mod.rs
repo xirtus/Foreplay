@@ -353,6 +353,7 @@ pub static ALL: &[&Plan] = &[
     &rare::SUNFISH,
     &rare::MARLIN,
     &eel::GREEN_MORAY,
+    &eel::WOLF_EEL,
     &cortez::CORTEZ_ANGEL,
     &cortez::CORTEZ_RAINBOW,
     &cortez::LEOPARD_GROUPER,
