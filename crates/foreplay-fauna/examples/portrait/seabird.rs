@@ -296,11 +296,6 @@ impl Bird {
                     .map(|k| {
                         let (a, r) = place(k % (nu + 1), k / (nu + 1));
                         let (p, bare) = kind.hide_at(&body, flying, a, r);
-                        let bare = if (kind.face.through)(kind.unbowed(flying, p)) > 0.0 {
-                            Some(Vec3::splat(-99.0))
-                        } else {
-                            bare
-                        };
                         let near = if a < face {
                             Kind::off(eye, p).length()
                         } else {
@@ -327,7 +322,14 @@ impl Bird {
                     }
                     let (p, bare) = grid[j * (nu + 1) + i];
                     let mut c = corner(p, n, bare.unwrap_or(Vec3::NEG_ONE));
-                    c.uv = vec2(a, r);
+                    // Naked skin has no feathers to know its place for, so
+                    // there the second says where one looks through it.
+                    c.uv = if bare.is_some() {
+                        let on = kind.unbowed(flying, body.at(a, r));
+                        vec2(a, (kind.face.through)(on))
+                    } else {
+                        vec2(a, r)
+                    };
                     c
                 });
             }
@@ -417,7 +419,7 @@ impl Bird {
                 sheet(&mut bird.tris, SKIN, 60, 120, |u, v| {
                     let (a, r) = (v * l.long(), u * TAU - PI);
                     let mut c = corner(l.at(a, r), l.out(a, r), brown * 0.6);
-                    c.uv = vec2(a, r);
+                    c.uv = vec2(a, -1.0);
                     c
                 });
                 for f in kind.browed(l, 170 + i as u64) {
@@ -797,7 +799,7 @@ impl Bird {
                 plain(colour, rough, gloss, n)
             }
             BARB => make(c.colour, c.colour * 0.5, 0.6 - 0.2 * k.face.sheen, 0.012 + 0.018 * k.face.sheen, c.n),
-            SKIN if c.colour.min_element() < -2.0 => None,
+            SKIN if c.colour.min_element() > 0.0 && c.uv.y > 0.0 => None,
             SKIN if c.colour.min_element() > 0.0 => {
                 let q = c.p * 3.4;
                 let fine = noise(vec2(q.z, q.y)) + 0.6 * noise(vec2(q.z, q.y) * 2.6 + 3.0);

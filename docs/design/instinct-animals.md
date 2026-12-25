@@ -25,10 +25,10 @@ others. The originals are not touched by it.
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Bat ray, turtle, sea lion, otter, jellyfish, crabs | their own code in Fauna |
-| Deer, horse, bear, raccoon, mouse, wolf, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
+| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
 | Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
 | Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
-| Hummingbird, insects, snakes, spiders, hare, squirrel, crocodile, alligator | their own code in Fauna |
+| Hummingbird, insects, snakes, spiders, crocodile, alligator | their own code in Fauna |
 
 Next, one kind at a time: the ray, the turtle and the sea lion.
 

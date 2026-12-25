@@ -574,12 +574,7 @@ fn fur_grows_on_the_skin_and_goes_with_it() {
 #[test]
 fn the_body_leads_its_way() {
     // These have no way of their own yet.
-    let led = |p: &Plan| {
-        !matches!(
-            p.name,
-            "snowshoe hare" | "red squirrel" | "Nile crocodile" | "American alligator"
-        )
-    };
+    let led = |p: &Plan| !matches!(p.name, "Nile crocodile" | "American alligator");
     for plan in all(4).into_iter().filter(led) {
         let k = pace(&plan);
         let dt = 0.004 * k;
