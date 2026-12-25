@@ -147,6 +147,8 @@ pub struct Around {
     pub deep: bool,
     /// The height of the water's surface, for those who leap through it.
     pub roof: Option<f32>,
+    /// How fast it goes already, from 0 to 1. Leaps come easily to the fast.
+    pub pace: f32,
     /// From 0 to 1. The frightened do not play.
     pub fear: f32,
 }
@@ -279,6 +281,11 @@ impl Play {
         aims(ACTS[d.task.0 as usize]).then_some(d.target)
     }
 
+    /// What it did is over before its time: it landed, or could not do it.
+    pub fn done(&mut self, now: f64) {
+        self.until = now;
+    }
+
     /// How dull something has become to it: 0 is new, 1 is boring.
     #[must_use]
     pub fn dull(&self, id: u32, now: f64) -> f32 {
@@ -380,6 +387,7 @@ impl Play {
         b.set(f.playful, self.spirit.playful);
         b.set(f.vigour, self.vigour);
         b.set(f.fear, around.fear);
+        b.set(f.pace, around.pace.clamp(0.0, 1.0));
         let mut look = b.look(now);
         let mut offer = |act: Act, id: u32, with: &[(FactId, f32)]| {
             look.offer(TaskId(act as u16), id, with);
@@ -419,7 +427,7 @@ impl Play {
                 Act::Chase | Act::Lead => 8.0,
                 Act::Beside => 10.0,
                 Act::Roll => 1.8,
-                Act::Leap => 3.0,
+                Act::Leap => 6.0,
             };
             self.until = now + f64::from(lasts * long);
             self.starts = true;
@@ -587,6 +595,7 @@ struct Facts {
     heeds: FactId,
     trust: FactId,
     crowd: FactId,
+    pace: FactId,
 }
 
 struct PlayMind {
@@ -608,6 +617,7 @@ fn mind() -> &'static PlayMind {
             heeds: m.fact("minds it"),
             trust: m.fact("trusts it"),
             crowd: m.scaled("others at it", 0.0, 4.0),
+            pace: m.fact("goes fast"),
         };
         let line = || Curve::LINE;
         let less = || Curve::LESS;
@@ -686,7 +696,11 @@ fn mind() -> &'static PlayMind {
                 .tiring(0.3, 0, 30.0)
                 .holds(0.15),
             fun("roll").base(0.42).tiring(0.3, 2, 14.0).to_the_end(),
-            fun("leap").base(0.42).tiring(0.35, 2, 30.0).to_the_end(),
+            fun("leap")
+                .base(0.42)
+                .pull(0.2, f.pace, rise(0.3, 0.9))
+                .tiring(0.6, 0, 90.0)
+                .to_the_end(),
         ];
         for t in tasks {
             m.task(t);
