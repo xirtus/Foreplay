@@ -33,6 +33,8 @@ use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::Arc;
 
 pub const DT: f32 = 1.0 / 120.0;
+/// How near one stands to a thing in town to use it (metres).
+const BESIDE: f32 = 1.7;
 
 /// Lens in a railway carriage, degrees from top to bottom.
 const ROOM_FOV: f32 = 86.0;
@@ -904,7 +906,7 @@ impl IslandGame {
             if !self.avatar.grounded || !matches!(self.avatar.mode, AvatarMode::Walk) {
                 return wish;
             }
-            let near = stands.near(feet, 1.7, &[]);
+            let near = stands.near(feet, BESIDE, &[]);
             let hint = near.map(|s| s.stand);
             let mut say = None;
             if key && self.hero.person.is_some() && let Some(spot) = stands.taken_by_player(feet, 2.0) {
@@ -1045,6 +1047,11 @@ impl IslandGame {
         let lock_edge = input.melee && input.aim && !(self.prev_input.melee && self.prev_input.aim);
 
         // ---- conversations, inventory, quests
+        // E is for whatever is nearer: a stool, or the barman behind the bar.
+        self.rpg.hands_first = self.at_thing.is_some() || {
+            let spot = self.alive.crowd.as_ref().and_then(|c| c.stands.near(self.avatar.pos, BESIDE, &[]));
+            spot.is_some_and(|s| self.rpg.talks_from(&self.anim).is_none_or(|far| s.enter.distance(self.avatar.pos) < far))
+        };
         let ev = self.rpg.step_120hz(input, &self.anim, &world, t);
         self.in_dialogue = ev.in_dialogue;
         for u in &ev.unlocks {
@@ -2220,6 +2227,7 @@ mod tests {
         assert!(g.hero.person.is_some());
         let from = g.avatar.pos;
         run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
+        assert!(!g.in_dialogue, "talks to the barman instead");
         assert!(g.at_thing.is_some(), "nothing near {from}");
         run(&mut g, 6.0, PlayInput::default(), &mut t);
         let there = g.at_thing.as_ref().expect("still there");
