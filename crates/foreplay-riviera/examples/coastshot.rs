@@ -12,6 +12,7 @@ use foreplay_riviera::church::{ChurchSpec, church};
 use foreplay_riviera::house::{HouseSpec, Style, house};
 use foreplay_riviera::kinds::{GLOW, LAMP};
 use foreplay_riviera::lighthouse::{LighthouseSpec, lighthouse};
+use foreplay_riviera::rampart::{Bit, RampartSpec, rampart};
 use foreplay_riviera::street::{StreetSpec, Thing, cloth, street, wood};
 use foreplay_riviera::{Fountain, FountainSpec, fountain};
 use rayon::prelude::*;
@@ -93,10 +94,14 @@ fn main() {
     let f = match what.as_str() {
         "town" => fountain(&FountainSpec::hill_town()),
         "harbour" => fountain(&FountainSpec::harbour()),
-        "church" | "chapel" | "whitechapel" | "light" | "bridge" => {
+        "church" | "chapel" | "whitechapel" | "light" | "bridge" | "wall" | "tower" | "rooftower" | "gate" => {
             let c = match what.as_str() {
                 "church" => church(&ChurchSpec::default()),
                 "light" => lighthouse(&LighthouseSpec::default()),
+                "wall" => rampart(&RampartSpec::new(Bit::Bay)),
+                "tower" => rampart(&RampartSpec::new(Bit::Tower)),
+                "rooftower" => rampart(&RampartSpec { sides: 4, radius: 3.8, roof: true, ..RampartSpec::new(Bit::Tower) }),
+                "gate" => rampart(&RampartSpec::new(Bit::Gate)),
                 "bridge" => crossing(&CrossingSpec::default()).unwrap(),
                 _ => chapel(&ChapelSpec::new(what == "whitechapel")),
             };

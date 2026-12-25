@@ -2805,7 +2805,7 @@ pub fn build(lay: &Layout) -> Content {
     let bay = (Vec2::new(lay.harbor.bay_center.x, lay.harbor.bay_center.z) - light).normalize_or_zero();
     let hides_light = |p: Vec2| {
         let (along, off) = ((p - light).dot(bay), (p - light).perp_dot(bay).abs());
-        p.distance(light) < 17.0 || (along > 0.0 && off < 9.0 + along * 0.10)
+        p.distance(light) < 17.0 || ((0.0..46.0).contains(&along) && off < 15.0)
     };
 
     // ------------------------------------------------ main tree pass

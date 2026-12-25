@@ -287,7 +287,7 @@ fn detail_views(lay: &Layout, out: &mut Vec<View>) {
     let light = crate::harbor::lighthouse_at(lay);
     let bay = lay.harbor.bay_center;
     let f = (Vec3::new(bay.x, 0.0, bay.z) - Vec3::new(light.x, 0.0, light.z)).normalize_or(Vec3::Z);
-    let eye = light + f * 34.0 - f.cross(Vec3::Y) * 12.0;
+    let eye = light + f * 34.0 - f.cross(Vec3::Y) * 7.0;
     out.push(v("44_lighthouse", eye.with_y(lay.h(eye.x, eye.z).max(0.5) + 6.0), light + Vec3::Y * 9.0, 50.0, light, 60.0));
     let white = crate::greek::plan().church;
     near("41_white_chapel", white.0, white.1, out);
@@ -384,6 +384,15 @@ fn town_closeups(lay: &Layout, out: &mut Vec<View>) {
         let eye = at(h, 0.0, 1.0, 0.0) + Vec3::new(0.0, h.eave - lay.h(h.center.x, h.center.y) + 4.0, 0.0);
         let tgt = Vec3::new(t.x, t.y + 8.0, t.z);
         out.push(v("20_town_roofs", eye, tgt, 60.0, (eye + tgt) * 0.5, 90.0));
+    }
+    // 45, 46. a gate of the town from the road, and the wall beside it from the field
+    if let Some(g) = lay.town.gates.first() {
+        let f = Vec3::new(g.x - t.x, 0.0, g.z - t.z).normalize();
+        let r = Vec3::new(f.z, 0.0, -f.x);
+        for (name, e, to, up) in [("45_town_gate", f * 24.0 + r * 7.0, Vec3::Y * 6.0, 2.4), ("46_town_wall", f * 52.0 + r * 44.0, r * 24.0 + Vec3::Y * 4.0, 24.0)] {
+            let e = *g + e;
+            out.push(v(name, e.with_y(lay.h(e.x, e.z) + up), *g + to, 62.0, *g, 90.0));
+        }
     }
     // 18. an alley: a ring lane at eye height looking along it
     if let Some(ring) = lay.town.rings.first() {

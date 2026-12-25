@@ -25,7 +25,7 @@ pub(crate) const GREEN: Stuff = Stuff::Slate;
 
 /// `edge` of the face of a wall stone. It is always kept, also where its corners lie behind the
 /// stone beside it and find no light there.
-const SEEN: f32 = 0.31;
+pub(crate) const SEEN: f32 = 0.31;
 
 /// Tints of glazed tile, darkest first: deep blue, sea, foam, cream.
 pub(crate) const GLAZES: [f32; 4] = [0.1, 0.35, 0.6, 0.9];

@@ -7,6 +7,7 @@ use crate::lighthouse::{LighthouseSpec, lighthouse};
 use crate::chapel::{self, ChapelSpec};
 use crate::bridge::{CrossingSpec, crossing};
 use crate::church::{ChurchSpec, church};
+use crate::rampart::{Bit, RampartSpec, rampart};
 use crate::sculpt::Relief;
 use crate::house::{HouseSpec, Roof, Stair, Style, Trim, house};
 use crate::{BuildingModel, Carrier, FountainSpec, Stuff, fountain};
@@ -22,6 +23,7 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(LighthouseKind::new());
     shelf.add(BridgeKind::new());
     shelf.add(StreetKind::new());
+    shelf.add(RampartKind::new());
 }
 
 /// Tints of glass: clear as a window pane, and lit from within. Other glass is dark.
@@ -441,6 +443,66 @@ impl Kind for BridgeKind {
         let of = |k| f64::from(s.number(&self.settings, k));
         let c = crossing(&CrossingSpec { long: of("long"), high: of("high"), wide: of("wide"), approach: of("approach"), sunk: of("sunk"), seed: ask.seed })?;
         let mut grown = Grown::of(parts(&c.model), 21.0);
+        grown.native = Some(Arc::new(c));
+        Ok(grown)
+    }
+}
+
+struct RampartKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl RampartKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("part", "Part", "which part of a town wall", &[("wall", "A bay of wall"), ("tower", "Tower"), ("gate", "Gatehouse")], "tower").front(),
+            Setting::dial("high", "Height", "from the ground to the walk on top", [6.0, 24.0], 11.0, "m").front(),
+            Setting::dial("long", "Length", "how long a bay of wall is", [4.0, 12.0], 7.0, "m").front(),
+            Setting::count("sides", "Sides", "how many sides a tower has", [4, 16], 12).front(),
+            Setting::dial("radius", "Tower size", "from its middle to its sides", [2.4, 8.0], 4.2, "m"),
+            Setting::switch("roof", "Roof", "a tiled roof over an open storey", false),
+            Setting::dial("drop", "Slope", "how much lower the land lies outside", [0.0, 12.0], 1.5, "m"),
+            Setting::dial("sunk", "Footing", "how far its walls go down under the ground", [0.1, 8.0], 1.5, "m"),
+        ];
+        let card = Card { id: "riviera.rampart".into(), name: "Town wall".into(), family: Family::Buildings, words: "wall tower gate castle fort rampart battlement medieval town stone".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`Structure`](crate::church::Structure).
+impl Kind for RampartKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 30.0], spacing: 12.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 850, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let of = |k| f64::from(s.number(&self.settings, k));
+        let bit = match s.choice(&self.settings, "part").as_str() {
+            "wall" => Bit::Bay,
+            "gate" => Bit::Gate,
+            _ => Bit::Tower,
+        };
+        // the arch of the gate needs room over it
+        let high = if bit == Bit::Gate { of("high").max(10.5) } else { of("high") };
+        let c = rampart(&RampartSpec {
+            bit,
+            long: of("long"),
+            high,
+            drop: of("drop"),
+            sunk: of("sunk"),
+            sides: of("sides") as u32,
+            radius: of("radius"),
+            roof: s.on(&self.settings, "roof"),
+            seed: ask.seed,
+        });
+        let mut grown = Grown::of(parts(&c.model), of("radius") as f32 + 1.0);
         grown.native = Some(Arc::new(c));
         Ok(grown)
     }

@@ -7,7 +7,7 @@
 
 use crate::mesh::{Mesh, Paint, mat};
 use bevy_math::{Mat4, Vec2, Vec3};
-use foreplay_bouquet::{Ask, Grown, Pick, Shelf, Value};
+use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Shelf, Value};
 use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
 use foreplay_riviera::church::Structure;
 use foreplay_riviera::house::House;
@@ -73,7 +73,11 @@ pub fn ready_with(role: &str, own: &[(&str, f32)]) -> Arc<Ready> {
     let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
     let more = own.iter().find(|(k, _)| *k == "seed").map_or(0, |(_, v)| *v as u64);
     let mut settings = r.pick.settings.clone();
-    settings.0.extend(own.iter().filter(|(k, _)| *k != "seed").map(|(k, v)| ((*k).into(), Value::Number(*v))));
+    settings.0.extend(own.iter().filter(|(k, _)| *k != "seed").map(|(k, v)| {
+        // a level says 1 or 0 for a switch
+        let switch = kind.settings().iter().any(|s| s.key == *k && matches!(s.kind, SettingKind::Switch { .. }));
+        ((*k).into(), if switch { Value::Switch(*v > 0.5) } else { Value::Number(*v) })
+    }));
     let grown = kind.grow(&Ask::new(&settings, r.seed + more)).unwrap_or_else(|e| panic!("{role}: {e}"));
     let out = Arc::new(dress(&grown));
     eprintln!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed());
@@ -102,10 +106,12 @@ pub fn place_with(solid: &mut Mesh, water: &mut Mesh, role: &str, own: &[(&str, 
     let xf = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
     let first = solid.vertices.len();
     solid.append(&r.solid, xf);
-    // worn stone wants to know where the ground is
+    // worn stone wants to know where the ground is: before a town wall it lies lower
+    let drop = own.iter().find(|(k, _)| *k == "drop").map_or(0.0, |(_, v)| *v);
+    let field = xf.transform_vector3(Vec3::Z);
     for v in &mut solid.vertices[first..] {
         if v.mat == mat::WORN_STONE {
-            v.color[3] = at.y;
+            v.color[3] = if (Vec3::from(v.pos) - at).dot(field) > 0.0 { at.y - drop } else { at.y };
         } else if v.mat == mat::PLASTER {
             v.aux = at.y + 1000.0;
             v.color[3] = at.y + r.eave;

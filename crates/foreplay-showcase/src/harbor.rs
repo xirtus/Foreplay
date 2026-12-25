@@ -2479,7 +2479,7 @@ mod tests {
             println!("plaza y {} max terrain within 9 m {}", pl.y, mx);
         }
         // the carved fountain alone is some 625,000; the clusters thin it out with distance
-        assert!(total <= 2_500_000, "triangle budget exceeded: {total}");
+        assert!(total <= 3_000_000, "triangle budget exceeded: {total}");
         assert!((40..=110).contains(&st.houses), "house count {}", st.houses);
         // finite, inside the world, sane AO
         for m in std::iter::once(&c.opaque).chain(std::iter::once(&c.glass)) {

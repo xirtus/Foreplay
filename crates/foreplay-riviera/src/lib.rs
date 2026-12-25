@@ -17,6 +17,7 @@ pub mod house;
 pub mod kinds;
 pub mod lighthouse;
 
+pub mod rampart;
 pub mod sculpt;
 pub mod street;
 

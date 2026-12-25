@@ -28,62 +28,6 @@ const WALL_MARGIN: f32 = 4.8;
 // Geometry helpers
 // ============================================================================
 
-fn newell(pts: &[Vec3]) -> Vec3 {
-    let mut n = Vec3::ZERO;
-    for i in 0..pts.len() {
-        let a = pts[i];
-        let b = pts[(i + 1) % pts.len()];
-        n.x += (a.y - b.y) * (a.z + b.z);
-        n.y += (a.z - b.z) * (a.x + b.x);
-        n.z += (a.x - b.x) * (a.y + b.y);
-    }
-    n
-}
-
-/// Planar convex polygon, CCW seen from the front. UVs are metres projected on
-/// the plane: u along the first edge, v = n x u (so walls get v = up).
-fn poly(m: &mut Mesh, pts: &[Vec3], paint: &Paint, ao: &[f32]) {
-    if pts.len() < 3 {
-        return;
-    }
-    let n = newell(pts).normalize_or_zero();
-    if n == Vec3::ZERO {
-        return;
-    }
-    let mut u = Vec3::ZERO;
-    for i in 1..pts.len() {
-        u = (pts[i] - pts[0]).normalize_or_zero();
-        if u != Vec3::ZERO {
-            break;
-        }
-    }
-    let v = n.cross(u);
-    let base = m.vertices.len() as u32;
-    for (i, p) in pts.iter().enumerate() {
-        let mut pp = *paint;
-        pp.ao = paint.ao * ao[i.min(ao.len() - 1)];
-        m.vertex(*p, n, Vec2::new(p.dot(u), p.dot(v)), &pp);
-    }
-    for i in 1..pts.len() as u32 - 1 {
-        m.tri(base, base + i, base + i + 1);
-    }
-}
-
-/// Polygon that is flipped if needed so its normal faces `want`.
-fn poly_n(m: &mut Mesh, pts: &[Vec3], want: Vec3, paint: &Paint, ao: &[f32]) {
-    if newell(pts).dot(want) < 0.0 {
-        let mut p: Vec<Vec3> = pts.to_vec();
-        p.reverse();
-        let mut a: Vec<f32> = ao.to_vec();
-        if a.len() == pts.len() {
-            a.reverse();
-        }
-        poly(m, &p, paint, &a);
-    } else {
-        poly(m, pts, paint, ao);
-    }
-}
-
 fn paint(mat: u32, rgb: [f32; 3]) -> Paint {
     Paint::new(mat, rgb)
 }
@@ -118,324 +62,11 @@ impl Fr {
     fn p(&self, x: f32, y: f32, z: f32) -> Vec3 {
         self.o + self.x * x + Vec3::Y * y + self.z * z
     }
-    fn dir(&self, x: f32, y: f32, z: f32) -> Vec3 {
-        self.x * x + Vec3::Y * y + self.z * z
-    }
     /// Sub-frame at local (x, y, z), rotated by `yaw` about +Y (yaw = +pi/2 turns z onto x).
     fn sub(&self, x: f32, y: f32, z: f32, yaw: f32) -> Fr {
         let (s, c) = yaw.sin_cos();
         Fr { o: self.p(x, y, z), x: self.x * c - self.z * s, z: self.x * s + self.z * c }
     }
-    fn quad(&self, m: &mut Mesh, q: [[f32; 3]; 4], paint: &Paint, ao: [f32; 4]) {
-        let pts = q.map(|v| self.p(v[0], v[1], v[2]));
-        poly(m, &pts, paint, &ao);
-    }
-    fn poly(&self, m: &mut Mesh, q: &[[f32; 3]], want: [f32; 3], paint: &Paint, ao: &[f32]) {
-        let pts: Vec<Vec3> = q.iter().map(|v| self.p(v[0], v[1], v[2])).collect();
-        poly_n(m, &pts, self.dir(want[0], want[1], want[2]), paint, ao);
-    }
-}
-
-const PX: u8 = 1;
-const NX: u8 = 2;
-const PY: u8 = 4;
-const NY: u8 = 8;
-const PZ: u8 = 16;
-const NZ: u8 = 32;
-const SIDES: u8 = PX | NX | PZ | NZ;
-const NOBOT: u8 = SIDES | PY;
-const ALL: u8 = 63;
-
-/// Axis-aligned box in frame coordinates. Vertices at the bottom get `ao_lo`, top `ao_hi`.
-#[allow(clippy::too_many_arguments)]
-fn fbox(m: &mut Mesh, fr: &Fr, lo: [f32; 3], hi: [f32; 3], p: &Paint, faces: u8, ao_lo: f32, ao_hi: f32) {
-    let (l, h) = (lo, hi);
-    let (a, b) = (ao_lo, ao_hi);
-    if faces & PZ != 0 {
-        fr.quad(m, [[l[0], l[1], h[2]], [h[0], l[1], h[2]], [h[0], h[1], h[2]], [l[0], h[1], h[2]]], p, [a, a, b, b]);
-    }
-    if faces & NZ != 0 {
-        fr.quad(m, [[h[0], l[1], l[2]], [l[0], l[1], l[2]], [l[0], h[1], l[2]], [h[0], h[1], l[2]]], p, [a, a, b, b]);
-    }
-    if faces & PX != 0 {
-        fr.quad(m, [[h[0], l[1], h[2]], [h[0], l[1], l[2]], [h[0], h[1], l[2]], [h[0], h[1], h[2]]], p, [a, a, b, b]);
-    }
-    if faces & NX != 0 {
-        fr.quad(m, [[l[0], l[1], l[2]], [l[0], l[1], h[2]], [l[0], h[1], h[2]], [l[0], h[1], l[2]]], p, [a, a, b, b]);
-    }
-    if faces & PY != 0 {
-        fr.quad(m, [[l[0], h[1], h[2]], [h[0], h[1], h[2]], [h[0], h[1], l[2]], [l[0], h[1], l[2]]], p, [b, b, b, b]);
-    }
-    if faces & NY != 0 {
-        fr.quad(m, [[l[0], l[1], l[2]], [h[0], l[1], l[2]], [h[0], l[1], h[2]], [l[0], l[1], h[2]]], p, [a, a, a, a]);
-    }
-}
-
-/// Angles 0..=a_end with `segs` steps plus extra breakpoints.
-fn arc_angles(a0: f32, a1: f32, segs: usize, extra: &[f32]) -> Vec<f32> {
-    let mut v: Vec<f32> = (0..=segs).map(|i| a0 + (a1 - a0) * i as f32 / segs as f32).collect();
-    for e in extra {
-        if *e > a0 && *e < a1 {
-            v.push(*e);
-        }
-    }
-    v.sort_by(|a, b| a.total_cmp(b));
-    v.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
-    v
-}
-
-/// Ray from origin with direction (c, s) to the boundary of the box [-hx,hx]x[ylo,yhi] (origin inside).
-fn ray_box(c: f32, s: f32, hx: f32, ylo: f32, yhi: f32) -> Vec2 {
-    let mut t = f32::MAX;
-    if c > 1e-6 {
-        t = t.min(hx / c);
-    }
-    if c < -1e-6 {
-        t = t.min(-hx / c);
-    }
-    if s > 1e-6 {
-        t = t.min(yhi / s);
-    }
-    if s < -1e-6 {
-        t = t.min(ylo / s);
-    }
-    Vec2::new(c * t, s * t)
-}
-
-/// Spandrel: the face (plane z = zf) between the rectangle [cx-r, cx+r] x [ys, ys+top]
-/// and the semicircular arch of radius r centred at (cx, ys). `front`: normal +z.
-#[allow(clippy::too_many_arguments)]
-fn spandrel(m: &mut Mesh, fr: &Fr, cx: f32, ys: f32, r: f32, top: f32, zf: f32, front: bool, p: &Paint, segs: usize) {
-    let ca = top.atan2(r);
-    let angs = arc_angles(0.0, PI, segs, &[ca, PI - ca]);
-    let want = if front { [0.0, 0.0, 1.0] } else { [0.0, 0.0, -1.0] };
-    for w in angs.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let pa = Vec2::new(a.cos(), a.sin()) * r;
-        let pb = Vec2::new(b.cos(), b.sin()) * r;
-        let qa = ray_box(a.cos(), a.sin(), r, 0.0, top);
-        let qb = ray_box(b.cos(), b.sin(), r, 0.0, top);
-        let pts = [
-            [cx + pa.x, ys + pa.y, zf],
-            [cx + qa.x, ys + qa.y, zf],
-            [cx + qb.x, ys + qb.y, zf],
-            [cx + pb.x, ys + pb.y, zf],
-        ];
-        fr.poly(m, &pts, want, p, &[0.85, 1.0, 1.0, 0.85]);
-    }
-}
-
-/// Underside (intrados) of a semicircular arch / vault from z0 to z1, facing the axis.
-#[allow(clippy::too_many_arguments)]
-fn intrados(m: &mut Mesh, fr: &Fr, cx: f32, ys: f32, r: f32, z0: f32, z1: f32, p: &Paint, segs: usize, ao: f32) {
-    let angs = arc_angles(0.0, PI, segs, &[]);
-    for w in angs.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let pa = Vec2::new(a.cos(), a.sin()) * r;
-        let pb = Vec2::new(b.cos(), b.sin()) * r;
-        let mid = (a + b) * 0.5;
-        let pts = [
-            [cx + pa.x, ys + pa.y, z1],
-            [cx + pb.x, ys + pb.y, z1],
-            [cx + pb.x, ys + pb.y, z0],
-            [cx + pa.x, ys + pa.y, z0],
-        ];
-        fr.poly(m, &pts, [-mid.cos(), -mid.sin(), 0.0], p, &[ao]);
-    }
-}
-
-/// Flat disc / half disc fan (plane z = zf, normal +z) from angle a0 to a1.
-#[allow(clippy::too_many_arguments)]
-fn fan(m: &mut Mesh, fr: &Fr, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, zf: f32, p: &Paint, segs: usize) {
-    let mut pts = vec![[cx, cy, zf]];
-    for i in 0..=segs {
-        let a = a0 + (a1 - a0) * i as f32 / segs as f32;
-        pts.push([cx + r * a.cos(), cy + r * a.sin(), zf]);
-    }
-    fr.poly(m, &pts, [0.0, 0.0, 1.0], p, &[1.0]);
-}
-
-/// Annular band (ring between r0 and r1) from angle a0 to a1 in plane z = zf with an
-/// outer edge strip of depth `d` (towards -z) — e.g. a proud arch moulding.
-#[allow(clippy::too_many_arguments)]
-fn ring_moulding(m: &mut Mesh, fr: &Fr, cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32, zf: f32, d: f32, p: &Paint, segs: usize) {
-    for i in 0..segs {
-        let a = a0 + (a1 - a0) * i as f32 / segs as f32;
-        let b = a0 + (a1 - a0) * (i + 1) as f32 / segs as f32;
-        let (ca, sa, cb, sb) = (a.cos(), a.sin(), b.cos(), b.sin());
-        let pts = [[cx + ca * r0, cy + sa * r0, zf], [cx + ca * r1, cy + sa * r1, zf], [cx + cb * r1, cy + sb * r1, zf], [cx + cb * r0, cy + sb * r0, zf]];
-        fr.poly(m, &pts, [0.0, 0.0, 1.0], p, &[1.0]);
-        let mid = 0.5 * (a + b);
-        let e = [[cx + ca * r1, cy + sa * r1, zf], [cx + ca * r1, cy + sa * r1, zf - d], [cx + cb * r1, cy + sb * r1, zf - d], [cx + cb * r1, cy + sb * r1, zf]];
-        fr.poly(m, &e, [mid.cos(), mid.sin(), 0.0], p, &[1.0, 0.8, 0.8, 1.0]);
-    }
-}
-
-/// Surface of revolution about the vertical axis through `c`. Profile points
-/// (r, y, ao) are walked so that the outside lies on the right of travel in
-/// the (r, y) plane (bottom -> top for outer walls, outer -> inner for tops).
-#[allow(clippy::too_many_arguments)]
-fn lathe(m: &mut Mesh, c: Vec3, prof: &[(f32, f32, f32)], segs: u32, a0: f32, a1: f32, p: &Paint, smooth: bool) {
-    let np = prof.len();
-    if np < 2 {
-        return;
-    }
-    // per segment normals in (r, y)
-    let segn: Vec<Vec2> = prof.windows(2).map(|w| Vec2::new(w[1].1 - w[0].1, -(w[1].0 - w[0].0)).normalize_or_zero()).collect();
-    let full = (a1 - a0 - TAU).abs() < 1e-4;
-    let _ = full;
-    let emit_seg = |m: &mut Mesh, k: usize, n0: Vec2, n1: Vec2| {
-        let (r0, y0, ao0) = prof[k];
-        let (r1, y1, ao1) = prof[k + 1];
-        let base = m.vertices.len() as u32;
-        let vlen = Vec2::new(r1 - r0, y1 - y0).length();
-        for i in 0..=segs {
-            let a = a0 + (a1 - a0) * i as f32 / segs as f32;
-            let (s, co) = a.sin_cos();
-            let rm = 0.5 * (r0 + r1).max(0.3);
-            let u = a * rm;
-            let mut pa = *p;
-            pa.ao = p.ao * ao0;
-            m.vertex(c + Vec3::new(co * r0, y0, s * r0), Vec3::new(co * n0.x, n0.y, s * n0.x), Vec2::new(u, 0.0), &pa);
-            pa.ao = p.ao * ao1;
-            m.vertex(c + Vec3::new(co * r1, y1, s * r1), Vec3::new(co * n1.x, n1.y, s * n1.x), Vec2::new(u, vlen), &pa);
-        }
-        for i in 0..segs {
-            let a = base + i * 2;
-            // a: ring k at angle i, a+1: ring k+1 at angle i
-            m.indices.extend_from_slice(&[a + 2, a, a + 1, a + 2, a + 1, a + 3]);
-        }
-    };
-    for k in 0..np - 1 {
-        let n = segn[k];
-        if smooth {
-            let n0 = if k > 0 { (segn[k - 1] + n).normalize_or_zero() } else { n };
-            let n1 = if k + 1 < np - 1 { (segn[k + 1] + n).normalize_or_zero() } else { n };
-            emit_seg(m, k, n0, n1);
-        } else {
-            emit_seg(m, k, n, n);
-        }
-    }
-}
-
-/// Ridge / hip / verge capping: a course of overlapping half-round coppo
-/// tiles along a -> b (each tapers and laps over the next, bedded in mortar).
-fn cap_line(m: &mut Mesh, a: Vec3, b: Vec3, w: f32, h: f32, p: &Paint) {
-    let len = (b - a).length();
-    if len < 0.05 {
-        return;
-    }
-    let t = (b - a) / len;
-    let u = (Vec3::Y - t * t.y).normalize_or_zero();
-    let s = t.cross(u).normalize_or_zero();
-    // mortar bed
-    let d = u * -0.03;
-    let mortar = Paint { mat: mat::DRESSED_STONE, color: [0.78, 0.74, 0.66, 1.0], aux: 0.0, ..*p };
-    poly(m, &[a + s * w * 1.05 + d, b + s * w * 1.05 + d, b + u * h * 0.3 + s * w * 0.6, a + u * h * 0.3 + s * w * 0.6], &mortar, &[0.8]);
-    poly(m, &[b - s * w * 1.05 + d, a - s * w * 1.05 + d, a + u * h * 0.3 - s * w * 0.6, b + u * h * 0.3 - s * w * 0.6], &mortar, &[0.8]);
-    let tile_l = 0.42;
-    let n = (len / (tile_l * 0.85)).ceil().max(1.0) as usize;
-    let step = len / n as f32;
-    let segs = 5;
-    let mut hr = (a.x * 3.1 + a.z * 1.7).sin() * 1000.0;
-    for k in 0..n {
-        hr = (hr * 1.37 + 0.71).fract().abs();
-        let p0 = a + t * (step * k as f32);
-        let p1 = p0 + t * (step + 0.05);
-        let (r0, r1) = (w * 1.0, w * 0.82);
-        let tint = 0.88 + 0.22 * hr;
-        let mut pk = *p;
-        pk.color = [p.color[0] * tint, p.color[1] * tint, p.color[2] * tint, p.color[3]];
-        let base = m.vertices.len() as u32;
-        for j in 0..=segs {
-            let th = PI * j as f32 / segs as f32;
-            let dir = s * th.cos() + u * th.sin();
-            let ao = 0.75 + 0.25 * th.sin();
-            let mut pp = pk;
-            pp.ao = p.ao * ao;
-            m.vertex(p0 + d * 0.3 + s * th.cos() * r0 + u * th.sin() * r0 * (h / w), dir, Vec2::new(th * r0, 0.0), &pp);
-            m.vertex(p1 + d * 0.3 + s * th.cos() * r1 + u * th.sin() * r1 * (h / w), dir, Vec2::new(th * r1, step), &pp);
-        }
-        for j in 0..segs as u32 {
-            let q = base + j * 2;
-            m.quad_idx(q, q + 1, q + 3, q + 2);
-        }
-        // open lower end of the tile, so the courses read as separate tiles
-        let mut end: Vec<Vec3> = (0..=segs).map(|j| {
-            let th = PI * j as f32 / segs as f32;
-            p0 + d * 0.3 + s * th.cos() * r0 + u * th.sin() * r0 * (h / w)
-        }).collect();
-        end.push(p0 + d * 0.3);
-        let mut dark = pk;
-        dark.ao *= 0.5;
-        poly_n(m, &end, -t, &dark, &[0.5]);
-    }
-}
-
-/// Roof slab top + underside, given the top polygon (CCW from above).
-fn roof_face(m: &mut Mesh, pts: &[Vec3], t: f32, tile: &Paint, under: &Paint, ao: &[f32]) {
-    poly(m, pts, tile, ao);
-    if tile.mat == mat::ROOF_TILE && tile.aux < 0.5 {
-        crate::rooftile::record(pts, [tile.color[0], tile.color[1], tile.color[2]]);
-    }
-    let mut u: Vec<Vec3> = pts.iter().map(|p| *p - Vec3::Y * t).collect();
-    u.reverse();
-    poly(m, &u, under, &[0.45]);
-}
-
-struct RoofPaints {
-    tile: Paint,
-    cap: Paint,
-    under: Paint,
-    wall: Paint,
-}
-
-/// Gable roof: eave rectangle [x0,x1]x[z0,z1], ridge along local x.
-/// `gable`: optional wall planes (wx0, wx1, wall half depth, wall top y) for the end triangles.
-#[allow(clippy::too_many_arguments)]
-fn roof_gable(m: &mut Mesh, fr: &Fr, x0: f32, x1: f32, z0: f32, z1: f32, ye: f32, tanp: f32, t: f32, gable: Option<(f32, f32, f32, f32)>, rp: &RoofPaints, ends: [bool; 2]) -> f32 {
-    let zr = 0.5 * (z0 + z1);
-    let yr = ye + (z1 - zr) * tanp;
-    let p = |x: f32, y: f32, z: f32| fr.p(x, y, z);
-    let ea = [0.88, 0.88, 1.0, 1.0];
-    roof_face(m, &[p(x0, ye, z1), p(x1, ye, z1), p(x1, yr, zr), p(x0, yr, zr)], t, &rp.tile, &rp.under, &ea);
-    roof_face(m, &[p(x1, ye, z0), p(x0, ye, z0), p(x0, yr, zr), p(x1, yr, zr)], t, &rp.tile, &rp.under, &ea);
-    // fascia
-    fr.quad(m, [[x0, ye - t, z1], [x1, ye - t, z1], [x1, ye, z1], [x0, ye, z1]], &rp.cap, [0.7, 0.7, 0.9, 0.9]);
-    fr.quad(m, [[x1, ye - t, z0], [x0, ye - t, z0], [x0, ye, z0], [x1, ye, z0]], &rp.cap, [0.7, 0.7, 0.9, 0.9]);
-    // rakes
-    for (x, sx, on) in [(x1, 1.0f32, ends[1]), (x0, -1.0, ends[0])] {
-        if !on {
-            continue;
-        }
-        fr.poly(m, &[[x, ye - t, z1], [x, yr - t, zr], [x, yr, zr], [x, ye, z1]], [sx, 0.0, 0.0], &rp.cap, &[0.8]);
-        fr.poly(m, &[[x, ye - t, z0], [x, ye, z0], [x, yr, zr], [x, yr - t, zr]], [sx, 0.0, 0.0], &rp.cap, &[0.8]);
-        // verge caps along the rakes
-        cap_line(m, p(x, ye, z1), p(x, yr, zr), 0.1, 0.08, &rp.cap);
-        cap_line(m, p(x, ye, z0), p(x, yr, zr), 0.1, 0.08, &rp.cap);
-    }
-    if let Some((wx0, wx1, hd, ywall)) = gable {
-        let yap = ywall + hd * tanp - 0.02;
-        for (x, sx, on) in [(wx1, 1.0f32, ends[1]), (wx0, -1.0, ends[0])] {
-            if on {
-                fr.poly(m, &[[x, ywall, -hd], [x, ywall, hd], [x, yap, zr]], [sx, 0.0, 0.0], &rp.wall, &[0.75, 0.75, 0.55]);
-            }
-        }
-    }
-    cap_line(m, p(x0, yr, zr), p(x1, yr, zr), 0.16, 0.12, &rp.cap);
-    yr
-}
-
-/// Pyramid roof over a square/rect (frame centred), apex at `ya`.
-fn roof_pyramid(m: &mut Mesh, fr: &Fr, hx: f32, hz: f32, ye: f32, ya: f32, rp: &RoofPaints) {
-    let p = |x: f32, y: f32, z: f32| fr.p(x, y, z);
-    let apex = p(0.0, ya, 0.0);
-    let c = [p(-hx, ye, hz), p(hx, ye, hz), p(hx, ye, -hz), p(-hx, ye, -hz)];
-    for i in 0..4 {
-        poly(m, &[c[i], c[(i + 1) % 4], apex], &rp.tile, &[0.85, 0.85, 1.0]);
-        cap_line(m, c[i], apex, 0.12, 0.09, &rp.cap);
-    }
-    poly(m, &[c[3], c[2], c[1], c[0]], &rp.under, &[0.5]);
 }
 
 // ============================================================================
@@ -1459,333 +1090,105 @@ pub(crate) fn cafe_table_at(m: &mut Mesh, p: Vec3, seed: u64, umbrella: bool) {
 // Town wall, towers, gatehouses
 // ============================================================================
 
-struct WallStation {
-    c: Vec2,
-    n: Vec2,
-    s: f32,
-    g_in: f32,
-    g_out: f32,
-    top: f32,
-    skip_after: bool,
-}
+/// Clear of the wall line on both sides of a gate, metres along the wall.
+const GATE_CUT: f32 = 4.7;
 
+/// The wall round the town: bays of about seven metres from tower to tower, a gatehouse where a
+/// road comes in. The ground inside and outside sets the height of every part.
 fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
     let t = &lay.town;
     let p2 = v2(t.plaza);
-    let wall2: Vec<Vec2> = t.wall.iter().map(|p| v2(*p)).collect();
-    let st = Street::new(wall2, 0.0, true);
-    let total = st.len();
-    let stone = paint(mat::STONE_BLOCK, [0.90, 0.85, 0.75]);
-    let stone_b = paint(mat::STONE_BLOCK, [0.82, 0.77, 0.68]);
+    let line = Street::new(t.wall.iter().map(|p| v2(*p)).collect(), 0.0, true);
+    let total = line.len();
+    let away = |a: f32, b: f32| (a - b + total * 0.5).rem_euclid(total) - total * 0.5;
     let mut rng = Rng::new(0x3A11);
-
-    // gate positions along the wall
-    let gate_hw = 5.6;
-    let cut = 4.7;
-    let mut gate_s: Vec<f32> = Vec::new();
-    for (gp, _) in &plan.gates {
-        let mut best = (f32::MAX, 0.0);
-        let n = 2000;
-        for i in 0..n {
-            let s = total * i as f32 / n as f32;
-            let d = st.at(s).0.distance(*gp);
-            if d < best.0 {
-                best = (d, s);
-            }
-        }
-        gate_s.push(best.1);
-    }
-    let near_gate = |s: f32, r: f32| gate_s.iter().any(|g| ((s - g + total * 0.5).rem_euclid(total) - total * 0.5).abs() < r);
-
-    // stations
-    let mut ss: Vec<f32> = Vec::new();
-    let step = 2.5;
-    let n = (total / step).ceil() as usize;
-    for i in 0..n {
-        ss.push(total * i as f32 / n as f32);
-    }
-    for g in &gate_s {
-        ss.push((g - cut).rem_euclid(total));
-        ss.push((g + cut).rem_euclid(total));
-    }
-    ss.sort_by(|a, b| a.total_cmp(b));
-    ss.dedup_by(|a, b| (*a - *b).abs() < 0.3);
-    let mut stations: Vec<WallStation> = ss
+    let gates: Vec<f32> = plan
+        .gates
         .iter()
-        .map(|&s| {
-            let (c, _) = st.at(s);
-            let tg = (st.at(s + 1.0).0 - st.at(s - 1.0).0).normalize();
-            let mut nrm = Vec2::new(-tg.y, tg.x);
-            if nrm.dot(c - p2) < 0.0 {
-                nrm = -nrm;
-            }
-            let g_in = lay.h(c.x - nrm.x * 1.6, c.y - nrm.y * 1.6).min(lay.h(c.x, c.y));
-            let mut g_out = f32::MAX;
-            for d in [0.0f32, 1.6, 3.0, 4.5] {
-                g_out = g_out.min(lay.h(c.x + nrm.x * d, c.y + nrm.y * d));
-            }
-            let gmax = lay.h(c.x - nrm.x * 1.6, c.y - nrm.y * 1.6).max(lay.h(c.x, c.y));
-            let top = gmax + 9.0 + 1.2 * (s * 0.021).sin() + 0.6 * (s * 0.067).sin();
-            WallStation { c, n: nrm, s, g_in, g_out, top, skip_after: false }
+        .map(|(g, _)| {
+            let n = 2000;
+            let far = |i: &i32| line.at(total * *i as f32 / n as f32).0.distance(*g);
+            total * (0..n).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0) as f32 / n as f32
         })
         .collect();
-    // smooth the parapet line, but keep it at least 7.5 m above the inner ground
-    let ns = stations.len();
-    for _ in 0..4 {
-        let prev: Vec<f32> = stations.iter().map(|w| w.top).collect();
-        for i in 0..ns {
-            let mut acc = 0.0;
-            let mut wsum = 0.0;
-            for k in -3i32..=3 {
-                let j = (i as i32 + k).rem_euclid(ns as i32) as usize;
-                let w = 1.0 / (1.0 + k.abs() as f32);
-                acc += prev[j] * w;
-                wsum += w;
-            }
-            let gmax = stations[i].g_in.max(lay.h(stations[i].c.x, stations[i].c.y));
-            stations[i].top = (acc / wsum).max(gmax + 7.5);
-        }
-    }
-    for i in 0..ns {
-        let a = stations[i].s;
-        let mut b = stations[(i + 1) % ns].s;
-        if b < a {
-            b += total;
-        }
-        let mid = 0.5 * (a + b);
-        stations[i].skip_after = near_gate(mid, cut);
-    }
-
-    // profile (o outward, y, ao)
-    let profile = |w: &WallStation| -> Vec<(f32, f32, f32)> {
-        let yt = w.top;
-        let yc = (w.g_out + 4.0).min(yt - 2.0);
-        vec![
-            (-1.3, w.g_in - 1.2, 0.55),
-            (-1.3, yt, 0.95),
-            (0.6, yt, 0.6),
-            (0.6, yt + 1.0, 0.9),
-            (1.3, yt + 1.0, 1.0),
-            (1.3, yc + 0.45, 0.95),
-            (1.55, yc + 0.3, 1.0),
-            (1.55, yc + 0.05, 0.75),
-            (1.3, yc - 0.1, 0.7),
-            (2.9, w.g_out - 1.6, 0.5),
-        ]
+    let out_at = |s: f32| {
+        let c = line.at(s).0;
+        let tg = (line.at(s + 1.0).0 - line.at(s - 1.0).0).normalize();
+        let n = Vec2::new(-tg.y, tg.x);
+        (c, if n.dot(c - p2) < 0.0 { -n } else { n })
     };
-    let to3 = |w: &WallStation, o: f32, y: f32| Vec3::new(w.c.x + w.n.x * o, y, w.c.y + w.n.y * o);
-    for i in 0..ns {
-        if stations[i].skip_after {
+    // lowest and highest ground on a patch
+    let ground = |ps: &mut dyn Iterator<Item = Vec2>| ps.map(|p| lay.h(p.x, p.y)).fold((f32::MAX, f32::MIN), |a, h| (a.0.min(h), a.1.max(h)));
+    // whole hand's breadths, so that alike parts are grown once
+    let step = |v: f32| (v * 5.0).ceil() / 5.0;
+
+    let towers: Vec<f32> = (0..(total / 52.0).round() as usize)
+        .map(|k| {
+            let mut s = total * (k as f32 + 0.35) / (total / 52.0).round();
+            for _ in 0..6 {
+                if let Some(g) = gates.iter().find(|g| away(s, **g).abs() < 16.0) {
+                    s = (g + if away(s, *g) >= 0.0 { 16.5 } else { -16.5 }).rem_euclid(total);
+                }
+            }
+            s
+        })
+        .collect();
+
+    // where a run of bays starts and ends
+    let mut stops: Vec<(f32, f32)> = towers.iter().map(|s| (*s, 0.0)).chain(gates.iter().map(|s| (*s, GATE_CUT))).collect();
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut water = Mesh::new();
+    let mut tops: Vec<(f32, f32)> = Vec::new();
+    for i in 0..stops.len() {
+        let (a, b) = (stops[i], stops[(i + 1) % stops.len()]);
+        let from = a.0 + a.1;
+        let long = (b.0 - a.0).rem_euclid(total) - a.1 - b.1;
+        if long < 2.0 {
             continue;
         }
-        let a = &stations[i];
-        let b = &stations[(i + 1) % ns];
-        let pa = profile(a);
-        let pb = profile(b);
-        for k in 0..pa.len() - 1 {
-            let (o0, _, ao0) = pa[k];
-            let (o1, _, ao1) = pa[k + 1];
-            let d = Vec2::new(o1 - o0, pa[k + 1].1 - pa[k].1);
-            let nn = Vec2::new(-d.y, d.x); // left of travel in (o, y)
-            let navg = (a.n + b.n).normalize();
-            let want = Vec3::new(navg.x * nn.x, nn.y, navg.y * nn.x);
-            let pts = [to3(a, o0, pa[k].1), to3(b, o0, pb[k].1), to3(b, o1, pb[k + 1].1), to3(a, o1, pa[k + 1].1)];
-            let p = if k >= 8 { &stone_b } else { &stone };
-            poly_n(m, &pts, want, p, &[ao0, ao0, ao1, ao1]);
-        }
-        // merlons along this segment
-        let len = a.c.distance(b.c);
-        let pitch = 2.1;
-        let s0 = a.s;
-        let k0 = (s0 / pitch).ceil() as i32;
-        let mut k = k0;
-        loop {
-            let s = k as f32 * pitch;
-            let f = (s - s0) / len.max(1e-3);
-            if f >= 1.0 {
-                break;
+        let n = (long / 7.0).round().max(1.0) as usize;
+        for k in 0..n {
+            let s = [k, k + 1].map(|k| from + long * k as f32 / n as f32);
+            let (p, q) = (line.at(s[0]).0, line.at(s[1]).0);
+            let mid = (p + q) * 0.5;
+            let mut out = Vec2::new(-(q - p).y, (q - p).x).normalize();
+            if out.dot(mid - p2) < 0.0 {
+                out = -out;
             }
-            k += 1;
-            if near_gate(s, cut + 0.8) {
-                continue;
-            }
-            let c = a.c.lerp(b.c, f);
-            let nrm = a.n.lerp(b.n, f).normalize();
-            let yt = a.top + (b.top - a.top) * f + 1.0;
-            let mf = Fr::new(Vec3::new(c.x, 0.0, c.y), nrm);
-            fbox(m, &mf, [-0.6, yt - 0.02, 0.6], [0.6, yt + 0.95, 1.3], &stone, NOBOT, 0.9, 1.0);
-            // capstone
-            fbox(m, &mf, [-0.65, yt + 0.95, 0.55], [0.65, yt + 1.05, 1.35], &stone_b, NOBOT | NY, 1.0, 1.0);
+            let row = |d: f32| (0..=6).map(move |i| p.lerp(q, i as f32 / 6.0) + out * d);
+            let (low, high) = ground(&mut row(-1.6).chain(row(0.0)));
+            let field = ground(&mut row(1.2).chain(row(2.6)).chain(row(4.0))).0;
+            // the walk steps down with the hill, half a metre at a time
+            let top = ((high + 8.6) * 2.0).round() * 0.5;
+            tops.push(((s[0] + s[1]) * 0.5, top));
+            let own = [("long", p.distance(q)), ("high", top - high), ("drop", step((high - field).max(0.0))), ("sunk", step(high - low + 1.2)), ("seed", rng.f() * 4.0)];
+            crate::riviera::place_with(m, &mut water, "town.wall", &own, Vec3::new(mid.x, high, mid.y), out.x.atan2(out.y));
         }
     }
-
-    // towers
-    let n_t = (total / 52.0).round() as usize;
-    let mut towers: Vec<f32> = Vec::new();
-    for k in 0..n_t {
-        let mut s = total * (k as f32 + 0.35) / n_t as f32;
-        for _ in 0..6 {
-            if let Some(g) = gate_s.iter().find(|g| ((s - **g + total * 0.5).rem_euclid(total) - total * 0.5).abs() < 16.0) {
-                let d = (s - g + total * 0.5).rem_euclid(total) - total * 0.5;
-                s = (g + if d >= 0.0 { 16.5 } else { -16.5 }).rem_euclid(total);
-            }
-        }
-        towers.push(s);
-    }
-    let station_at = |s: f32| -> &WallStation {
-        let mut best = 0;
-        let mut bd = f32::MAX;
-        for (i, w) in stations.iter().enumerate() {
-            let d = ((w.s - s + total * 0.5).rem_euclid(total) - total * 0.5).abs();
-            if d < bd {
-                bd = d;
-                best = i;
-            }
-        }
-        &stations[best]
-    };
+    let top_at = |s: f32| tops.iter().min_by(|a, b| away(a.0, s).abs().total_cmp(&away(b.0, s).abs())).map_or(0.0, |t| t.1);
     for (k, s) in towers.iter().enumerate() {
-        let w = station_at(*s);
+        let (c, n) = out_at(*s);
+        let c = c + n * 1.7;
+        let (low, high) = ground(&mut (0..12).map(|j| c + Vec2::from_angle(j as f32 / 12.0 * TAU) * 5.2));
         let round = k % 2 == 0;
-        let c = w.c + w.n * 1.9;
-        let mut gmin = f32::MAX;
-        for j in 0..10 {
-            let a = j as f32 / 10.0 * TAU;
-            let q = c + Vec2::new(a.cos(), a.sin()) * 5.5;
-            gmin = gmin.min(lay.h(q.x, q.y));
-        }
-        let foot = gmin - 1.6;
-        let top = w.top + 3.0 + rng.range(0.0, 1.2);
-        let yc = (w.g_out + 4.0).min(top - 4.0).max(gmin + 2.0);
-        if round {
-            let r = 4.3;
-            let base = Vec3::new(c.x, 0.0, c.y);
-            lathe(m, base, &[(r + 1.5, foot, 0.5), (r, yc - 0.1, 0.8)], 28, 0.0, TAU, &stone_b, false);
-            lathe(m, base, &[(r, yc - 0.1, 0.8), (r + 0.25, yc + 0.05, 0.85), (r + 0.25, yc + 0.3, 1.0), (r, yc + 0.45, 0.95)], 28, 0.0, TAU, &stone, false);
-            lathe(m, base, &[(r, yc + 0.45, 0.95), (r, top - 0.7, 1.0)], 28, 0.0, TAU, &stone, false);
-            // corbelled parapet
-            lathe(m, base, &[(r, top - 0.7, 0.6), (r + 0.35, top - 0.35, 0.8), (r + 0.35, top + 1.1, 1.0), (r - 0.25, top + 1.1, 1.0), (r - 0.25, top, 0.8), (0.0, top, 0.7)], 28, 0.0, TAU, &stone, false);
-            if rng.f() < 0.35 {
-                // conical tile roof
-                let rp = RoofPaints { tile: paint(mat::ROOF_TILE, [0.95, 0.88, 0.8]), cap: paint(mat::TERRACOTTA, [0.5, 0.2, 0.1]), under: stone_b, wall: stone };
-                lathe(m, base, &[(r + 0.7, top + 1.0, 0.85), (0.0, top + 5.2, 1.0)], 28, 0.0, TAU, &rp.tile, false);
-                lathe(m, base, &[(0.0, top + 0.98, 0.4), (r + 0.7, top + 0.98, 0.5)], 28, 0.0, TAU, &rp.under, false);
-            } else {
-                let nm = 12;
-                for j in 0..nm {
-                    let a = (j as f32 + 0.5) / nm as f32 * TAU;
-                    let d = Vec2::new(a.cos(), a.sin());
-                    let mf = Fr::new(base, d);
-                    fbox(m, &mf, [-0.6, top + 1.08, r - 0.25], [0.6, top + 2.0, r + 0.35], &stone, NOBOT, 0.9, 1.0);
-                }
-            }
-            // arrow slits on the field side
-            for j in 0..3 {
-                let a = w.n.y.atan2(w.n.x) + (j as f32 - 1.0) * 0.7;
-                let d = Vec2::new(a.cos(), a.sin());
-                let sf = Fr::new(base + Vec3::new(d.x, 0.0, d.y) * (r + 0.01), d);
-                for yy in [yc + 2.5, (yc + top) * 0.5 + 1.0] {
-                    if yy + 1.4 < top - 1.0 {
-                        sf.quad(m, [[-0.09, yy, 0.0], [0.09, yy, 0.0], [0.09, yy + 1.3, 0.0], [-0.09, yy + 1.3, 0.0]], &paint(mat::GLASS_DARK, [0.2, 0.2, 0.2]), [0.4; 4]);
-                    }
-                }
-            }
-        } else {
-            let tf = Fr::new(Vec3::new(c.x, 0.0, c.y), w.n);
-            let (hx, hz) = (4.0, 3.6);
-            // battered base (frustum box)
-            let bb = 1.3;
-            let lo = foot;
-            let pts = |x: f32, z: f32, y: f32| [x, y, z];
-            let faces: [([f32; 3], [f32; 3], [f32; 3], [f32; 3], [f32; 3]); 4] = [
-                (pts(-hx - bb, hz + bb, lo), pts(hx + bb, hz + bb, lo), pts(hx, hz, yc), pts(-hx, hz, yc), [0.0, 0.3, 1.0]),
-                (pts(hx + bb, -hz - bb, lo), pts(-hx - bb, -hz - bb, lo), pts(-hx, -hz, yc), pts(hx, -hz, yc), [0.0, 0.3, -1.0]),
-                (pts(hx + bb, hz + bb, lo), pts(hx + bb, -hz - bb, lo), pts(hx, -hz, yc), pts(hx, hz, yc), [1.0, 0.3, 0.0]),
-                (pts(-hx - bb, -hz - bb, lo), pts(-hx - bb, hz + bb, lo), pts(-hx, hz, yc), pts(-hx, -hz, yc), [-1.0, 0.3, 0.0]),
-            ];
-            for (a, b, c2, d, n) in faces {
-                tf.poly(m, &[a, b, c2, d], n, &stone_b, &[0.5, 0.5, 0.8, 0.8]);
-            }
-            fbox(m, &tf, [-hx - 0.2, yc, -hz - 0.2], [hx + 0.2, yc + 0.35, hz + 0.2], &stone, SIDES | PY | NY, 0.8, 1.0);
-            fbox(m, &tf, [-hx, yc + 0.35, -hz], [hx, top, hz], &stone, SIDES, 0.95, 1.0);
-            fbox(m, &tf, [-hx - 0.3, top - 0.4, -hz - 0.3], [hx + 0.3, top, hz + 0.3], &stone_b, SIDES | NY, 0.7, 0.9);
-            if rng.f() < 0.5 {
-                let rp = RoofPaints { tile: paint(mat::ROOF_TILE, [0.95, 0.88, 0.8]), cap: paint(mat::TERRACOTTA, [0.5, 0.2, 0.1]), under: stone_b, wall: stone };
-                roof_pyramid(m, &tf, hx + 0.6, hz + 0.6, top, top + 3.6, &rp);
-            } else {
-                // crenellated top
-                tf.quad(m, [[-hx, top, hz], [hx, top, hz], [hx, top, -hz], [-hx, top, -hz]], &stone_b, [0.7; 4]);
-                for (k2, side) in [(0, 0.0f32), (1, FRAC_PI_2), (2, PI), (3, -FRAC_PI_2)] {
-                    let (ext, dep) = if k2 % 2 == 0 { (hx + 0.3, hz + 0.3) } else { (hz + 0.3, hx + 0.3) };
-                    let sf = tf.sub(0.0, 0.0, 0.0, side);
-                    fbox(m, &sf, [-ext, top, dep - 0.55], [ext, top + 0.9, dep], &stone, NOBOT, 0.85, 1.0);
-                    let nm = ((2.0 * ext) / 1.9).floor() as i32;
-                    for j in 0..nm {
-                        let x = -ext + 0.35 + (2.0 * ext - 0.7) * (j as f32 + 0.5) / nm as f32;
-                        fbox(m, &sf, [x - 0.5, top + 0.9, dep - 0.55], [x + 0.5, top + 1.8, dep], &stone, NOBOT, 0.95, 1.0);
-                    }
-                }
-            }
-            for j in [-1.5f32, 1.5] {
-                let sf = tf.sub(j, 0.0, hz + 0.01, 0.0);
-                for yy in [yc + 2.5, (yc + top) * 0.5 + 1.0] {
-                    if yy + 1.4 < top - 0.8 {
-                        sf.quad(m, [[-0.09, yy, 0.0], [0.09, yy, 0.0], [0.09, yy + 1.3, 0.0], [-0.09, yy + 1.3, 0.0]], &paint(mat::GLASS_DARK, [0.2, 0.2, 0.2]), [0.4; 4]);
-                    }
-                }
-            }
-        }
+        let top = top_at(*s) + 3.0 + rng.range(0.0, 1.2);
+        let own = [
+            ("sides", if round { 12.0 } else { 4.0 }),
+            ("radius", if round { 4.2 } else { 3.7 }),
+            ("roof", f32::from(rng.f() < 0.4)),
+            ("high", top - high),
+            ("drop", step(high - low)),
+            ("sunk", 1.4),
+            ("seed", k as f32),
+        ];
+        crate::riviera::place_with(m, &mut water, "town.tower", &own, Vec3::new(c.x, high, c.y), n.x.atan2(n.y));
     }
-
-    // gatehouses
-    for (gi, (gp, gdir)) in plan.gates.iter().enumerate() {
-        let ws = station_at(gate_s[gi]);
-        let gf = Fr::new(Vec3::new(gp.x, 0.0, gp.y), *gdir);
-        let yg = lay.h(gp.x, gp.y);
-        let mut gmin = yg;
-        for (x, z) in [(-gate_hw, -4.3), (gate_hw, -4.3), (gate_hw, 4.3), (-gate_hw, 4.3), (0.0, 4.3)] {
-            let q = gf.p(x, 0.0, z);
-            gmin = gmin.min(lay.h(q.x, q.z));
-        }
-        let foot = gmin - 1.5;
-        let a = 3.0; // passage half width
-        let spring = yg + 4.6;
-        let top = (ws.top + 2.8).max(yg + 12.0);
-        let hd = 4.3;
-        for sx in [-1.0f32, 1.0] {
-            let (x0, x1) = if sx > 0.0 { (a, gate_hw) } else { (-gate_hw, -a) };
-            fbox(m, &gf, [x0, foot, -hd], [x1, top, hd], &stone, SIDES, 0.55, 1.0);
-            // battered plinth on the field side
-            let (bx0, bx1) = if sx > 0.0 { (a, gate_hw + 0.8) } else { (-gate_hw - 0.8, -a) };
-            gf.poly(m, &[[bx0, foot, hd + 1.0], [bx1, foot, hd + 1.0], [bx1, yg + 1.2, hd], [bx0, yg + 1.2, hd]], [0.0, 0.5, 1.0], &stone_b, &[0.5, 0.5, 0.8, 0.8]);
-        }
-        spandrel(m, &gf, 0.0, spring, a, top - spring, hd, true, &stone, 14);
-        spandrel(m, &gf, 0.0, spring, a, top - spring, -hd, false, &stone, 14);
-        intrados(m, &gf, 0.0, spring, a, -hd, hd, &stone_b, 14, 0.5);
-        // voussoir ring on the field face
-        ring_moulding(m, &gf, 0.0, spring, a, a + 0.7, 0.0, PI, hd + 0.12, 0.12, &stone_b, 14);
-        ring_moulding(m, &gf, 0.0, spring, a, a + 0.5, 0.0, PI, -hd + 0.0, 0.0, &stone_b, 1);
-        gf.quad(m, [[-gate_hw, top, hd], [gate_hw, top, hd], [gate_hw, top, -hd], [-gate_hw, top, -hd]], &stone_b, [0.7; 4]);
-        // string course + crenellations
-        fbox(m, &gf, [-gate_hw - 0.2, top - 0.45, -hd - 0.2], [gate_hw + 0.2, top - 0.1, hd + 0.2], &stone_b, SIDES | NY | PY, 0.8, 1.0);
-        for (side, ext, dep) in [(0.0f32, gate_hw, hd), (PI, gate_hw, hd), (FRAC_PI_2, hd, gate_hw), (-FRAC_PI_2, hd, gate_hw)] {
-            let sf = gf.sub(0.0, 0.0, 0.0, side);
-            fbox(m, &sf, [-ext, top, dep - 0.5], [ext, top + 0.9, dep], &stone, NOBOT, 0.85, 1.0);
-            let nm = ((2.0 * ext) / 1.9).floor().max(1.0) as i32;
-            for j in 0..nm {
-                let x = -ext + 0.3 + (2.0 * ext - 0.6) * (j as f32 + 0.5) / nm as f32;
-                fbox(m, &sf, [x - 0.48, top + 0.9, dep - 0.5], [x + 0.48, top + 1.8, dep], &stone, NOBOT, 0.95, 1.0);
-            }
-        }
-        // open timber gate leaves against the passage walls
-        let wood = paint(mat::WOOD_PLANK, [0.42, 0.3, 0.2]);
-        for sx in [-1.0f32, 1.0] {
-            let (x0, x1) = if sx > 0.0 { (a - 0.14, a - 0.01) } else { (-a + 0.01, -a + 0.14) };
-            fbox(m, &gf, [x0, yg, 0.2], [x1, spring + 0.6, 0.2 + a - 0.1], &wood, ALL, 0.45, 0.6);
-        }
-        // coat of arms plaque above the arch
-        let plaque = paint(mat::STONE_BLOCK, [0.97, 0.95, 0.9]);
-        fbox(m, &gf, [-0.6, spring + a + 1.0, hd], [0.6, spring + a + 2.4, hd + 0.12], &plaque, PZ | PX | NX | PY | NY, 1.0, 1.0);
+    for ((g, dir), s) in plan.gates.iter().zip(&gates) {
+        let f = Fr::new(Vec3::new(g.x, 0.0, g.y), *dir);
+        let y = lay.h(g.x, g.y);
+        let low = ground(&mut [(-6.4, -5.2), (6.4, -5.2), (6.4, 5.2), (-6.4, 5.2), (0.0, 5.2)].iter().map(|(x, z)| { let q = f.p(*x, 0.0, *z); Vec2::new(q.x, q.z) })).0;
+        let own = [("high", (top_at(*s) + 2.8 - y).max(12.0)), ("drop", step((y - low).max(0.0))), ("sunk", 1.5)];
+        crate::riviera::place_with(m, &mut water, "town.gate", &own, Vec3::new(g.x, y, g.y), dir.x.atan2(dir.y));
     }
 }
 
