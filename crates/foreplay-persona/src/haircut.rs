@@ -51,6 +51,20 @@ pub enum Haircut {
     LongCurls,
     /// Combed back into a high ponytail.
     Ponytail,
+    /// Medium hair brushed back loosely from a low, rounded hairline.
+    SweptBack,
+    /// Men's hair parted in the middle, falling to the cheekbones.
+    MiddlePart,
+    /// Short and messy, every lock its own way.
+    Tousled,
+    /// Short all over, with a straight little fringe combed forward.
+    Caesar,
+    /// Blunt at the jaw, parted at the side, no fringe.
+    SleekBob,
+    /// A round bob of loose curls.
+    CurlyBob,
+    /// Choppy layers to the jaw, with a feathered fringe.
+    ShagBob,
 }
 
 /// Hair at one place on the scalp.
@@ -148,7 +162,7 @@ pub struct CutPlan {
 
 impl Haircut {
     /// Every cut, men's first.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 21] = [
         Self::TexturedCrop,
         Self::SidePart,
         Self::Quiff,
@@ -163,6 +177,13 @@ impl Haircut {
         Self::CurtainLayers,
         Self::LongCurls,
         Self::Ponytail,
+        Self::SweptBack,
+        Self::MiddlePart,
+        Self::Tousled,
+        Self::Caesar,
+        Self::SleekBob,
+        Self::CurlyBob,
+        Self::ShagBob,
     ];
 
     /// Its name, such as `textured-crop`.
@@ -183,6 +204,13 @@ impl Haircut {
             Self::CurtainLayers => "curtain-layers",
             Self::LongCurls => "long-curls",
             Self::Ponytail => "ponytail",
+            Self::SweptBack => "swept-back",
+            Self::MiddlePart => "middle-part",
+            Self::Tousled => "tousled",
+            Self::Caesar => "caesar",
+            Self::SleekBob => "sleek-bob",
+            Self::CurlyBob => "curly-bob",
+            Self::ShagBob => "shag-bob",
         }
     }
 
@@ -200,7 +228,17 @@ impl Haircut {
     /// Whether it reaches past the jaw.
     #[must_use]
     pub fn is_long(self) -> bool {
-        matches!(self, Self::FringeBob | Self::WavyLob | Self::CurtainLayers | Self::LongCurls | Self::Ponytail)
+        matches!(
+            self,
+            Self::FringeBob
+                | Self::WavyLob
+                | Self::CurtainLayers
+                | Self::LongCurls
+                | Self::Ponytail
+                | Self::SleekBob
+                | Self::CurlyBob
+                | Self::ShagBob
+        )
     }
 
     /// Finds a cut by [`Haircut::name`].
@@ -526,6 +564,135 @@ impl Haircut {
                 uneven: 0.2,
                 ..base
             },
+            Self::SweptBack => CutPlan {
+                strokes: with(sides(3.2), &[
+                    ([1.5, 167.6, 12.0], [0.25, 0.8, 0.1], [0.35, 0.05, -1.0], 9.5),
+                    ([4.5, 168.2, 9.5], [0.4, 0.6, -0.3], [0.3, -0.25, -1.0], 9.0),
+                    ([2.0, 173.5, 7.0], [0.15, 0.6, -0.6], [0.2, -0.1, -1.0], 9.0),
+                    ([3.0, 175.0, 0.0], [0.2, 0.3, -0.9], [0.1, -0.6, -0.9], 8.0),
+                    ([6.2, 170.5, 4.0], [0.7, 0.2, -0.5], [0.2, -0.5, -1.0], 6.5),
+                    ([2.0, 172.0, -6.5], [0.0, 0.0, -0.8], [0.0, -1.0, -0.2], 6.0),
+                ]),
+                gravity: 0.6,
+                volume: 0.9,
+                curl: 0.3,
+                turn: 12.0,
+                spiral: 0.1,
+                mess: 0.14,
+                clump: 0.6,
+                per_lock: 34,
+                uneven: 0.2,
+                ..base
+            },
+            Self::MiddlePart => CutPlan {
+                strokes: with(sides(1.8), &[
+                    ([1.0, 167.8, 12.2], [0.5, 0.8, 0.6], [0.6, -1.0, -0.05], 8.5),
+                    ([3.5, 168.0, 10.8], [0.6, 0.5, 0.5], [0.3, -1.0, -0.15], 8.0),
+                    ([1.5, 173.0, 8.0], [0.6, 0.6, 0.3], [0.6, -0.9, 0.05], 10.0),
+                    ([3.5, 174.5, 2.0], [0.7, 0.5, -0.1], [0.35, -1.0, -0.2], 8.5),
+                    ([6.2, 170.0, 5.0], [0.7, 0.1, 0.0], [0.05, -1.0, -0.25], 4.5),
+                    ([1.5, 174.0, -4.0], [0.2, 0.3, -0.8], [0.1, -0.8, -0.6], 7.5),
+                ]),
+                part: Some(0.0),
+                gravity: 1.8,
+                volume: 0.5,
+                curl: 0.25,
+                turn: 13.0,
+                spiral: 0.1,
+                mess: 0.07,
+                clump: 0.55,
+                per_lock: 34,
+                uneven: 0.12,
+                ..base
+            },
+            Self::Tousled => CutPlan {
+                strokes: with(sides(1.8), &[
+                    ([1.5, 167.6, 12.0], [0.35, 0.6, 0.8], [0.9, -0.7, 0.45], 4.8),
+                    ([-2.5, 167.8, 11.5], [0.3, 0.6, 0.8], [0.7, -0.8, 0.5], 4.6),
+                    ([2.0, 173.0, 8.0], [0.2, 0.9, 0.3], [0.7, -0.3, 0.7], 5.0),
+                    ([3.0, 175.0, 1.0], [0.3, 0.8, -0.2], [0.6, -0.3, -0.5], 4.4),
+                    ([5.8, 171.0, 3.5], [0.9, 0.4, 0.1], [0.5, -0.9, 0.1], 3.2),
+                    ([2.0, 173.0, -5.5], [0.0, 0.5, -0.8], [0.0, -0.7, -0.7], 3.4),
+                ]),
+                volume: 0.8,
+                curl: 0.28,
+                turn: 6.0,
+                spiral: 0.3,
+                mess: 0.38,
+                clump: 0.75,
+                per_lock: 30,
+                uneven: 0.4,
+                ..base
+            },
+            Self::Caesar => CutPlan {
+                strokes: with(sides(1.0), &[
+                    ([1.5, 167.8, 12.0], [0.0, 0.3, 1.0], [0.0, -1.0, 0.35], 2.7),
+                    ([4.5, 167.6, 10.0], [0.15, 0.2, 1.0], [0.0, -1.0, 0.3], 2.8),
+                    ([2.0, 173.0, 8.0], [0.0, 0.5, 0.9], [0.0, -0.2, 1.0], 2.8),
+                    ([3.0, 175.0, 1.0], [0.1, 0.5, 0.8], [0.05, 0.0, 1.0], 2.2),
+                    ([5.8, 171.0, 3.0], [0.7, 0.2, 0.5], [0.3, -0.7, 0.6], 1.7),
+                    ([2.0, 173.0, -5.5], [0.0, 0.4, -0.7], [0.0, -0.8, -0.6], 1.8),
+                ]),
+                fade: Some(Fade { from: 158.0, drop: 2.0, shortest: 0.3, over: 5.0 }),
+                volume: 0.3,
+                mess: 0.1,
+                clump: 0.4,
+                per_lock: 24,
+                uneven: 0.1,
+                ..base
+            },
+            Self::SleekBob => CutPlan {
+                strokes: falling(0.55, 34.0, 2.8),
+                part: Some(2.8),
+                level: Some(152.0),
+                gravity: 4.5,
+                volume: 0.45,
+                mess: 0.02,
+                clump: 0.3,
+                per_lock: 24,
+                frizz: 0.02,
+                uneven: 0.02,
+                ..base
+            },
+            Self::CurlyBob => CutPlan {
+                strokes: falling(1.3, 13.0, 1.2),
+                part: Some(1.2),
+                gravity: 1.2,
+                volume: 2.0,
+                curl: 0.6,
+                turn: 3.2,
+                spiral: 1.0,
+                mess: 0.18,
+                clump: 0.82,
+                per_lock: 70,
+                frizz: 0.07,
+                uneven: 0.25,
+                ..base
+            },
+            Self::ShagBob => CutPlan {
+                strokes: [
+                    falling(1.0, 17.0, 0.8).into_iter().filter(|s| s.at.z < 9.0).collect(),
+                    both(&[
+                        ([1.2, 167.8, 12.1], [0.1, 0.4, 1.0], [0.25, -1.0, 0.25], 6.0),
+                        ([3.2, 167.8, 11.2], [0.3, 0.3, 1.0], [0.4, -1.0, 0.15], 7.5),
+                        ([1.5, 171.0, 10.2], [0.2, 0.5, 0.9], [0.35, -1.0, 0.25], 9.5),
+                        ([5.0, 168.2, 9.3], [0.6, 0.2, 0.5], [0.35, -1.0, 0.0], 12.0),
+                    ]),
+                ]
+                .concat(),
+                part: Some(0.8),
+                gravity: 2.4,
+                volume: 1.1,
+                curl: 0.5,
+                turn: 9.0,
+                spiral: 0.15,
+                mess: 0.2,
+                clump: 0.72,
+                per_lock: 44,
+                frizz: 0.06,
+                uneven: 0.42,
+                ..base
+            },
         }
     }
 }
@@ -601,6 +768,28 @@ impl CutPlan {
     /// Which side of the part a root is on, where there is one.
     pub(crate) fn side(&self, q: Vec3) -> f32 {
         self.part.filter(|_| q.z > -3.0).map_or(0.0, |p| (q.x - p).signum())
+    }
+
+    /// How close a root of long hair is to the part, 0 .. 1. Hair leaves the
+    /// skin nearly flat there: standing up, it would show the scalp below.
+    fn flat(&self, q: Vec3, length: f32) -> f32 {
+        self.part.map_or(0.0, |p| {
+            (1.0 - smooth01((q.x - p).abs() / 4.0)) * smooth01((q.z + 7.0) / 4.0) * smooth01((q.y - 166.0) / 3.0)
+        }) * smooth01((length - 10.0) / 10.0)
+    }
+
+    /// How much a root of long loose hair belongs to the whorl behind the
+    /// crown, 0 .. 1.
+    fn whorled(&self, q: Vec3, length: f32) -> f32 {
+        if self.gather.is_some() { 0.0 } else { smooth01((-1.0 - q.z) / 4.0) * (1.0 - smooth01((q.x.abs() - 3.5) / 3.5)) * smooth01((length - 10.0) / 10.0) }
+    }
+
+    /// The way hair of the whorl goes on from `p`: out from the crown, then
+    /// straight down, so that no two hairs ever cross.
+    fn from_crown(&self, p: Vec3) -> Vec3 {
+        let out = Vec3::new(p.x - 0.6 * self.part.unwrap_or(0.0), 0.0, (p.z + 3.0).min(-0.4)).normalize_or(Vec3::NEG_Z);
+        let low = smooth01((173.0 - p.y) / 7.0);
+        (out * (0.95 - 0.7 * low) - Vec3::Y * (0.3 + 0.7 * low)).normalize_or(Vec3::NEG_Y)
     }
 
     /// How dark hair makes the skin at `q` seen from a few metres, 0 .. 1.
@@ -690,10 +879,17 @@ impl CutPlan {
         let late = 3.0 + 4.0 * smooth01((root.z - 5.0) / 5.0);
         let beside = if s.length > 15.0 { (root.x - self.part.unwrap_or(0.0)).signum() } else { 0.0 };
         let tie_at = self.gather.map(|(tie, _)| slide(tie, 0.7));
-        let mut dir = (s.root.normalize_or(n) + n * 0.12 + lean).normalize_or(n);
+        let flat = self.flat(root, s.length);
+        let first = s.root.normalize_or(n);
+        let first = (first - n * (first.dot(n).max(0.0) * 0.75 * flat)).normalize_or(n);
+        let whorl = self.whorled(root, s.length);
+        let first = first.lerp(self.from_crown(root) + n * 0.35, whorl).normalize_or(n);
+        let lean = lean * (1.0 - 0.6 * whorl);
+        let mut dir = (first + n * 0.12 + lean).normalize_or(n);
         for i in 0..steps {
             let gone = step * (i + 1) as f32;
-            let mut want = s.root.normalize_or(n).lerp(s.tip.normalize_or(n), smooth01(gone / turn_in)) + lean;
+            let mut want = first.lerp(s.tip.normalize_or(n), smooth01(gone / turn_in)) + lean;
+            want = want.lerp(self.from_crown(p) + lean, whorl);
             want.y -= self.gravity * smooth01((gone - late) / 7.0);
             if let Some((tie, (_, tail))) = tie_at.zip(self.gather) {
                 let to = tie - p;
@@ -706,7 +902,10 @@ impl CutPlan {
                 }
             }
             dir = dir.lerp(want.normalize_or(dir), (step / 1.1).min(0.6)).normalize_or(want);
-            let mut q = slide(p + dir * step, off * smooth01(gone / 2.5));
+            let near = (1.0 - 0.8 * self.flat(p, s.length)) * (1.0 - 0.5 * whorl);
+            // Lying hair still clears the skin within a few millimetres.
+            let clear = 0.16 * flat * smooth01(gone / 0.6);
+            let mut q = slide(p + dir * step, (off * near * smooth01(gone / 2.5)).max(clear));
             // Long hair frames the face and doesn't cover it.
             let face = smooth01((q.z - 4.0) / 3.0) * smooth01((165.5 - q.y) / 3.0);
             let short_of = 7.0 - q.x * beside;

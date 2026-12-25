@@ -122,6 +122,8 @@ pub enum AnimalEye {
     Ocellus,
     /// One with a mirror behind it, that looks like a dull pearl.
     Pearl,
+    /// Red brown under heavy round lids, a short lying bar.
+    Hippo,
 }
 
 impl AnimalEye {
@@ -179,6 +181,7 @@ impl AnimalEye {
             Self::Jumper => 0.55,
             Self::Ocellus => 0.35,
             Self::Pearl => 0.30,
+            Self::Hippo => 21.0,
         }
     }
 
@@ -201,6 +204,7 @@ impl AnimalEye {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
             Self::Horse | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
+            Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
             | Self::Parrotfish
@@ -254,13 +258,17 @@ impl AnimalEye {
                 fringe: 1.0,
                 ..look(0.80, 0.32, [1.65, 0.85], [0.050, 0.014, 0.007], [0.085, 0.024, 0.010], RUFF)
             },
+            Self::Hippo => Look {
+                white: Vec3::new(0.33, 0.185, 0.135),
+                ..look(0.70, 0.40, [1.30, 0.88], [0.026, 0.0085, 0.0050], [0.044, 0.0145, 0.0075], RUFF)
+            },
             Self::Bear => look(0.76, 0.36, round, [0.110, 0.036, 0.018], [0.075, 0.024, 0.013], RUFF),
             Self::Raccoon => look(0.84, 0.50, round, [0.024, 0.013, 0.008], [0.019, 0.011, 0.007], RUFF),
             Self::Mouse => look(0.92, 0.80, round, [0.010, 0.007, 0.006], [0.010, 0.007, 0.006], RUFF),
             Self::Wolf => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.44,
-                ..look(0.68, 0.32, round, [0.140, 0.080, 0.030], [0.270, 0.188, 0.088], RUFF)
+                ..look(0.68, 0.32, round, [0.215, 0.158, 0.066], [0.150, 0.090, 0.034], RUFF)
             },
             Self::Lynx => look(0.82, 0.27, [0.78, 1.22], [0.42, 0.24, 0.09], [0.50, 0.28, 0.10], RUFF),
             Self::Condor => Look {

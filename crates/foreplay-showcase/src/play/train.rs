@@ -143,7 +143,7 @@ fn fetch(name: &str, id: u64, make: impl FnOnce() -> Lite) -> (Lite, Option<Path
         }
     }
     let mut l = make();
-    let keep = |p: &Path, part: &str, l: &Lite| file::write(p, &format!("{NAME}{name}{part}-"), &l.to_bytes()).map_err(|e| eprintln!("[train] {name} not kept: {e}")).is_ok();
+    let keep = |p: &Path, part: &str, l: &Lite| file::write(p, &format!("{NAME}{name}{part}-"), &l.to_bytes()).map_err(|e| crate::load_log::note(&format!("[train] {name} not kept: {e}"))).is_ok();
     let mut apart = None;
     if l.steps.len() > 1 && let Some(p) = fine {
         let near = Lite { pages: vec![], steps: vec![std::mem::take(&mut l.steps[0])] };
@@ -206,7 +206,7 @@ fn work(rail: &Railway, tell: &std::sync::mpsc::Sender<News>) {
             return;
         }
     }
-    eprintln!("[train] ready in {:?}", t.elapsed());
+    crate::load_log::note(&format!("[train] ready in {:?}", t.elapsed()));
 }
 
 /// A vehicle that can be opened: its pieces, each on a bone of its own.
@@ -234,7 +234,7 @@ fn opened(s: Stock) -> Opened {
         let lite = Lite::new(&laid, &[], &steps);
         for (p, part, b) in [(&parts, "parts", bench.to_bytes()), (&looks, "look", lite.to_bytes())] {
             if let Some(p) = p && let Err(e) = file::write(p, &format!("{NAME}open_{}_{part}-", kind(s)), &b) {
-                eprintln!("[train] {} not kept: {e}", kind(s));
+                crate::load_log::note(&format!("[train] {} not kept: {e}", kind(s)));
             }
         }
         (bench, lite)
@@ -415,7 +415,7 @@ impl IslandTrain {
         let r = rail.clone();
         let spawned = std::thread::Builder::new().name("train".into()).spawn(move || work(&r, &tell));
         if let Err(e) = &spawned {
-            eprintln!("[train] {e}");
+            crate::load_log::note(&format!("[train] {e}"));
         }
         let running = Running::new(Pace { top: 17.0, ..Pace::express() }, rail.stops());
         Self { was: running.s, running, cars: Arc::default(), whole: vec![], looks: vec![None; rail.train.stock.len()], bays: vec![], from: spawned.is_ok().then_some(from), hand: None, aboard: None, inside: false, stood: true, work: None, opened: HashMap::new(), coming: None, rail }

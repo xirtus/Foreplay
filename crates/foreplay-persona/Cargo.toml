@@ -24,6 +24,7 @@ thiserror = { workspace = true }
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+foreplay-eris = { path = "../foreplay-eris" }
 foreplay-drape = { path = "../foreplay-drape" }
 matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "e0191c1" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }

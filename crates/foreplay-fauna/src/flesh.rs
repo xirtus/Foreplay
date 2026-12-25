@@ -276,6 +276,9 @@ impl Plan {
             body.scale(k);
             return body;
         }
+        if self.name == "hippopotamus" {
+            return crate::hippo::grow(self, cell);
+        }
         let mut body = Body {
             rest: self.bones.iter().map(|b| b.head).collect(),
             ..Default::default()
@@ -285,7 +288,7 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" => (0.50, 0.90),
+            "grey wolf" => (0.70, 0.90),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
@@ -355,6 +358,16 @@ impl Plan {
             pull[f.bone] = pull[f.bone].max(w);
             if d < on.0 {
                 on = (d, f.bone);
+            }
+        }
+        // A skull is hard: only behind the eyes does the neck pull at its skin.
+        if on.1 == bone::HEAD {
+            let b = self.bones[bone::HEAD];
+            let along = b.tail - b.head;
+            let t = (pos - b.head).dot(along) / along.length_squared();
+            let give = 1.0 - smooth(0.08, 0.32, t);
+            for (id, p) in pull.iter_mut().enumerate() {
+                *p *= if id == bone::HEAD { 1.0 } else { give };
             }
         }
         let mut order: Vec<usize> = (0..pull.len()).collect();
@@ -460,13 +473,13 @@ impl Plan {
         for inside in [false, true] {
             let thick = if inside { 0.0 } else { 0.0022 * k };
             let (nx, ny) = ((22.0 * fine) as usize + 4, (30.0 * fine) as usize + 4);
-            Self::sheet(body, nx, ny, inside, |s, u| {
+            Self::sheet(body, nx, ny, !inside, |s, u| {
                 let v = s * 2.0 - 1.0;
                 let e = 0.01;
                 let pos = place(v, u, thick);
                 let du = place(v, (u + e).min(1.0), thick) - place(v, (u - e).max(0.0), thick);
                 let dv = place(v + e, u, thick) - place(v - e, u, thick);
-                let n = dv.cross(du).normalize_or(-open) * if inside { -1.0 } else { 1.0 };
+                let n = du.cross(dv).normalize_or(-open) * if inside { -1.0 } else { 1.0 };
                 let spot = self.skin.ear(-v * side, u, inside);
                 Vertex {
                     pos,
@@ -620,7 +633,7 @@ fn swell(at: &mut [Vec3], normals: &mut [Vec3], by: &[f32], faces: &[u32]) {
 
 impl Body {
     /// Raise the skin at rest.
-    fn raise(&mut self, by: &[f32]) {
+    pub(crate) fn raise(&mut self, by: &[f32]) {
         let mut at: Vec<Vec3> = self.vertices.iter().map(|v| v.pos).collect();
         let mut normals: Vec<Vec3> = self.vertices.iter().map(|v| v.normal).collect();
         swell(&mut at, &mut normals, by, &self.indices);

@@ -88,6 +88,7 @@ pub mod person;
 pub mod ready;
 pub mod resting;
 pub mod together;
+pub mod playing;
 pub mod using;
 pub mod scan_cast;
 pub mod scan_face;
