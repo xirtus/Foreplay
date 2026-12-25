@@ -25,6 +25,7 @@ use std::collections::HashMap;
 pub enum Stuff {
     Bone,
     Gristle,
+    Tooth,
     /// Red muscle, cut or torn; `on` runs across its fibres.
     Meat,
     /// Fat and the white sheets round the muscles.
@@ -95,6 +96,8 @@ pub enum Place {
     /// On which leg, as in [`Plan::legs`]; how far down its thigh or upper arm,
     /// 1 at the knee or elbow; and how far outwards and ahead in hip heights.
     Leg(usize, f32, [f32; 2]),
+    /// Along one of the bones of [`Plan`], from 0 to 1.
+    Bone(usize, f32),
 }
 
 /// A place that was eaten away.
@@ -111,7 +114,7 @@ pub struct Bite {
 #[derive(Clone, Debug)]
 pub struct Opening {
     pub bites: Vec<Bite>,
-    /// Organs that are gone.
+    /// Organs that are gone, or "everything".
     pub gone: Vec<&'static str>,
     /// Guts dragged out: which, how far along from 0 to 1, and to where at
     /// rest, in metres.
@@ -120,6 +123,13 @@ pub struct Opening {
     pub down: Vec3,
     /// How thick the meat is that is left on the bones where it was eaten.
     pub scraps: f32,
+    /// How much of every rib is chewed off, from its lower end, 0 to 1. At 0
+    /// only what lies inside a bite is.
+    pub ribs: f32,
+    /// How old it is: 0 fresh, about 0.4 wet and rotten, 1 dry leather and bone.
+    /// Boars of 80 kg were wet and dark after 380 degree-days and dry leather on
+    /// bones after 480 to 3000 (Probst and others 2020).
+    pub age: f32,
     /// Size of the smallest detail, in metres.
     pub cell: f32,
 }
@@ -150,6 +160,30 @@ impl Carcass {
     }
 }
 
+/// What time makes of a colour: blood turns brown and then black, wet flesh
+/// green and grey with rot, and at last everything is brown leather.
+fn aged(stuff: Stuff, colour: Vec3, p: Vec3, age: f32, seed: u64) -> Vec3 {
+    let blot = noise(p * 8.0, seed + 140) + 0.5 * noise(p * 27.0, seed + 141);
+    let rot = (age / 0.4).min(1.0);
+    let dry = smooth(0.45, 0.9, age);
+    let (wet, old) = match stuff {
+        Stuff::Bone | Stuff::Gristle | Stuff::Tooth => (vec3(0.42, 0.33, 0.21), vec3(0.50, 0.435, 0.33)),
+        Stuff::Meat => (vec3(0.060, 0.026, 0.017), vec3(0.070, 0.040, 0.024)),
+        Stuff::Fat => (vec3(0.30, 0.235, 0.125), vec3(0.150, 0.095, 0.052)),
+        Stuff::Lining => (vec3(0.095, 0.070, 0.042), vec3(0.085, 0.052, 0.032)),
+        Stuff::Hide => (vec3(0.135, 0.090, 0.060), vec3(0.200, 0.128, 0.075)),
+        Stuff::Organ => (vec3(0.040, 0.026, 0.020), vec3(0.045, 0.030, 0.021)),
+        Stuff::Gut | Stuff::Colon | Stuff::Veil => (vec3(0.165, 0.150, 0.095), vec3(0.120, 0.088, 0.055)),
+    };
+    // Green comes up in patches, where bacteria have broken the blood down.
+    let green = vec3(0.075, 0.088, 0.042);
+    let hard = matches!(stuff, Stuff::Bone | Stuff::Gristle | Stuff::Tooth);
+    let wet = wet.lerp(green, if hard { 0.0 } else { 0.55 * smooth(0.0, 0.7, blot) });
+    let old = old * (1.0 + 0.28 * blot);
+    // A trace of what it was stays longest in the shade.
+    colour.lerp(wet * (1.0 + 0.3 * blot), 0.86 * rot).lerp(old, dry)
+}
+
 /// Skin with the hair off, in millimetres: 4 on the back of a horse, up to 6
 /// on its croup, less on a deer.
 const SKIN: f32 = 4.5;
@@ -171,6 +205,7 @@ struct Cut<'a> {
     bones: Vec<Piece>,
     /// How thick the meat is that is left on bones, in metres.
     scraps: f32,
+    age: f32,
 }
 
 impl Cut<'_> {
@@ -221,10 +256,17 @@ impl Cut<'_> {
         let (most, deep) = self.eaten(p);
         let mut f = out + skin.max(deep);
         let within = self.within(p);
-        if deep > skin {
+        if self.age > 0.5 {
+            // Nothing soft is left but dry shreds on the bones and between them.
+            let shreds = noise(p * 5.0, self.plan.seed + 79) + 0.4 * noise(p * 23.0, self.plan.seed + 80);
+            f = if within > -0.05 && p.z > self.last_rib - 0.03 { ((within + 0.0072).abs() - 0.0035).max(0.03 * (0.30 - shreds)).max(out + skin) } else { 1.0 };
+        }
+        if deep > skin || self.age > 0.5 {
             // What sticks to the bones comes off last.
             let bone = self.bones.iter().filter(|b| b.rib.is_none() && b.at_least(p) < 0.05).map(|b| b.distance(p)).fold(1.0, f32::min);
             let left = self.scraps * (1.0 + 0.6 * noise(p * 22.0, self.plan.seed + 75));
+            // On old bones only shreds are left, here and there.
+            let left = left + 0.009 * self.age * (noise(p * 9.0, self.plan.seed + 78) - 0.25);
             f = f.min((bone - left).max(out + skin));
         }
         if within > -0.05 && p.z > self.last_rib - 0.03 {
@@ -269,13 +311,21 @@ fn cast(all: &[Piece], hard: Hard, cell: f32, gone: &(dyn Fn(&Piece, Vec3) -> f3
         Point {
             pos: p,
             normal: n.normalize_or(Vec3::Y),
-            colour: if hard == Hard::Bone { bevy_math::vec3(0.62, 0.53, 0.38) } else { bevy_math::vec3(0.58, 0.55, 0.47) },
+            colour: match hard {
+                Hard::Bone => vec3(0.62, 0.53, 0.38),
+                Hard::Gristle => vec3(0.58, 0.55, 0.47),
+                Hard::Tooth => vec3(0.66, 0.56, 0.36),
+            },
             on: vec2(f32::from(u8::from(open)), 0.0),
             bones: [own.map_or(0, |o| o.on) as u8, 0, 0, 0],
             weights: [1.0, 0.0, 0.0, 0.0],
         }
     });
-    Layer { stuff: if hard == Hard::Bone { Stuff::Bone } else { Stuff::Gristle }, points, faces }
+    Layer { stuff: match hard {
+            Hard::Bone => Stuff::Bone,
+            Hard::Gristle => Stuff::Gristle,
+            Hard::Tooth => Stuff::Tooth,
+        }, points, faces }
 }
 
 impl Plan {
@@ -286,7 +336,7 @@ impl Plan {
         drawn.scale(1.0 / k);
         drawn.skin.size = 1.0;
         let all = drawn.hoofed_bones();
-        let mut layers = vec![cast(&all, Hard::Bone, cell / k, &|_, _| -1.0), cast(&all, Hard::Gristle, cell / k, &|_, _| -1.0)];
+        let mut layers = vec![cast(&all, Hard::Bone, cell / k, &|_, _| -1.0), cast(&all, Hard::Gristle, cell / k, &|_, _| -1.0), cast(&all, Hard::Tooth, cell / k, &|_, _| -1.0)];
         for p in layers.iter_mut().flat_map(|l| &mut l.points) {
             p.pos *= k;
         }
@@ -442,7 +492,7 @@ impl Cut<'_> {
         let edge = each(body.vertices.len(), |i| {
             let v = &body.vertices[i];
             // Manes, tails and ears hang on, and so do hooves.
-            if v.loose > 0.0 { -1.0 } else { self.eaten(v.pos).0 }
+            if v.loose > 0.0 && self.age < 0.5 { -1.0 } else { self.eaten(v.pos).0 }
         });
         let (mut faces, mut inner) = (Vec::with_capacity(body.indices.len()), Vec::new());
         let mut cuts: HashMap<(u32, u32), u32> = HashMap::new();
@@ -655,6 +705,7 @@ impl Plan {
             .map(|b| {
                 let at = match b.at {
                     Place::Trunk(spot) => hollow.at(spot),
+                    Place::Bone(i, t) => plan.bones[i].head.lerp(plan.bones[i].tail, t),
                     Place::Leg(i, t, [out, fore]) => {
                         let u = plan.bones[plan.legs[i].upper];
                         let side = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -665,7 +716,7 @@ impl Plan {
             })
             .collect();
         let last_rib = hollow.z(hollow.count()[0]);
-        let cut = Cut { plan, last_rib, bones: plan.hoofed_bones(), scraps: how.scraps, hollow, holes, muscles: plan.muscles(), mm: plan.hip / 1.24 * 1e-3 };
+        let cut = Cut { plan, last_rib, bones: plan.hoofed_bones(), scraps: how.scraps, age: how.age, hollow, holes, muscles: plan.muscles(), mm: plan.hip / 1.24 * 1e-3 };
         let cell = how.cell / k;
         let bones = &cut.bones;
         let mut layers = cut.open_flesh(bones, cell);
@@ -679,9 +730,15 @@ impl Plan {
             }
         }
         // Bones only where there is something to see of them.
-        for hard in [Hard::Bone, Hard::Gristle] {
+        for hard in [Hard::Bone, Hard::Gristle, Hard::Tooth] {
             // Ribs are chewed off, each at a place of its own.
             let gone = |b: &Piece, p: Vec3| match b.rib {
+                Some(_) if how.ribs > 0.0 => {
+                    let far = how.ribs + 0.16 * noise(b.low * 31.0, plan.seed + 102) + 0.02 * noise(p * 90.0, plan.seed + 103);
+                    b.low.y + far * (b.high.y - b.low.y) - p.y
+                }
+                // The breastbone goes with them.
+                None if how.ribs > 0.0 && hard == Hard::Gristle && p.y < plan.bones[bone::LOIN].head.y - 0.14 * plan.hip => 1.0,
                 Some(_) => cut.eaten(p).0 - 0.140 - 0.035 * noise(b.low * 31.0, plan.seed + 102) - 0.004 * noise(p * 130.0, plan.seed + 103),
                 None => -1.0,
             };
@@ -699,7 +756,7 @@ impl Plan {
                 // Still wet and red from the meat that was on it.
                 let raw = smooth(-0.5, 0.35, noise(p.pos * 16.0, plan.seed + 100) + 0.4 * noise(p.pos * 60.0, plan.seed + 101));
                 p.colour = vec3(0.50, 0.33, 0.26).lerp(vec3(0.26, 0.042, 0.030), 0.9 * raw).lerp(vec3(0.22, 0.018, 0.014), p.on.x);
-                p.on.y = 1.0;
+                p.on.y = 1.0 - how.age.min(1.0);
             }
             layers.push(l);
         }
@@ -733,9 +790,12 @@ impl Plan {
                 organs.faces.push(id);
             }
         }
-        layers.push(organs);
+        let empty = how.gone.contains(&"everything");
+        if !empty {
+            layers.push(organs);
+        }
         say("organs");
-        if plan.equine() {
+        if plan.equine() && !empty {
             let mut ropes = cut.ropes();
             let wall = |p: Vec3| {
                 // Behind the diaphragm; and free where the wall was eaten.
@@ -778,6 +838,16 @@ impl Plan {
         hide.scale(k);
         for l in &mut layers {
             l.scale(k);
+            let stuff = l.stuff;
+            for p in l.points.iter_mut().filter(|_| how.age > 0.0) {
+                p.colour = aged(stuff, p.colour, p.pos, how.age, plan.seed);
+            }
+        }
+        for v in hide.vertices.iter_mut().filter(|v| how.age > 0.0 && v.loose == 0.0) {
+            // Hair slips first in patches, and shows dark skin.
+            let slip = smooth(0.10, 0.35, noise(v.pos * 5.0, plan.seed + 130) + 0.5 * noise(v.pos * 21.0, plan.seed + 131) + 0.55 * how.age - 0.42);
+            v.hair *= 1.0 - 0.95 * slip;
+            v.colour = v.colour.lerp(vec3(0.105, 0.070, 0.048), 0.85 * slip) * (1.0 - 0.25 * how.age.min(0.5));
         }
         say("hide");
         Carcass { hide, layers }

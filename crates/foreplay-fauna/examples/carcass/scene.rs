@@ -3,11 +3,11 @@
 use crate::macaw::noise;
 use crate::trace::{Corner, Lens, Matter, Scene, Tri};
 use crate::{save, smooth};
-use bevy_math::{Vec2, Vec3, vec2, vec3};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use crate::beast::{self, Beast, ground};
 use crate::trace::Rng;
 
-use foreplay_fauna::unlace::{Bite, Layer, Opening, Place, Stuff};
+use foreplay_fauna::unlace::{Bite, Carcass, Layer, Opening, Place, Stuff};
 use foreplay_fauna::{Intent, Part, Plan, Pose, Walker, bone};
 use std::f32::consts::PI;
 
@@ -26,6 +26,7 @@ const FLOOR: u16 = 60;
 fn kind(stuff: Stuff) -> u16 {
     match stuff {
         Stuff::Bone => BONE,
+        Stuff::Tooth => BONE,
         Stuff::Gristle => GRISTLE,
         Stuff::Meat => MEAT,
         Stuff::Fat => FAT,
@@ -58,6 +59,11 @@ fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             let n = bump(c.p, c.n, 260.0, 0.10 * close);
             let n = bump(c.p, n, 60.0, 0.05);
             Matter { colour: c.colour * (1.0 + 0.16 * cloud(c.p * 38.0) + 0.10 * cloud(c.p * 170.0)), n, rough: 0.55 - 0.27 * c.uv.y, ..flat }
+        }
+        // Dried to leather.
+        MEAT | FAT | LINING | HIDE | ORGAN if c.uv.x > 50.0 => {
+            let n = bump(c.p, c.n, 140.0, 0.22);
+            Matter { colour: c.colour * (1.0 + 0.25 * cloud(c.p * 70.0)), n: bump(c.p, n, 480.0, 0.12), rough: 0.62, ..flat }
         }
         MEAT => {
             // Bundles of fibres, a few millimetres and then a third of one wide.
@@ -174,11 +180,98 @@ fn first_meal(plan: &Plan, up: f32, cell: f32) -> Opening {
         dragged: vec![("small intestine", 0.30, out + vec3(0.04, 0.0, 0.10)), ("small intestine", 0.42, out + vec3(0.05, -0.12, -0.02)), ("small intestine", 0.55, out + vec3(0.03, -0.05, -0.12))],
         down: Vec3::NEG_Y,
         scraps: 0.012,
+        ribs: 0.0,
+        age: 0.0,
         cell,
     }
 }
 
-fn opened(what: Option<&str>, size: (usize, usize), rays: usize, out: &str) {
+/// Weeks later, on dry ground: bones, leather, and hooves.
+fn last_of_it(up: f32, cell: f32) -> Opening {
+    let leg = |i| Bite { at: Place::Leg(i, 0.55, [0.0, 0.0]), half: [0.30, 0.46, 0.34], deep: 0.6 };
+    Opening {
+        bites: vec![
+            Bite { at: Place::Trunk([5.0, up * 0.75, 0.60]), half: [0.42, 0.75, 0.62], deep: 0.6 },
+            Bite { at: Place::Trunk([14.0, up * 0.75, 0.55]), half: [0.42, 0.62, 0.62], deep: 0.6 },
+            Bite { at: Place::Trunk([22.0, up * 0.55, 0.60]), half: [0.46, 0.70, 0.55], deep: 0.6 },
+            Bite { at: Place::Bone(bone::NECK, 0.6), half: [0.4, 0.4, 0.4], deep: 0.6 },
+            Bite { at: Place::Bone(bone::NAPE, 0.7), half: [0.4, 0.4, 0.4], deep: 0.6 },
+            Bite { at: Place::Bone(bone::HEAD, 0.35), half: [0.4, 0.4, 0.4], deep: 0.6 },
+            Bite { at: Place::Bone(bone::HEAD, 0.85), half: [0.3, 0.3, 0.3], deep: 0.6 },
+            leg(0),
+            leg(1),
+            leg(2),
+            leg(3),
+        ],
+        gone: vec!["everything"],
+        dragged: vec![],
+        down: Vec3::NEG_Y,
+        scraps: 0.0,
+        ribs: 0.20,
+        age: 1.0,
+        cell,
+    }
+}
+
+/// With nothing left to hold it up, a skeleton sinks: the spine as one, and
+/// every bone of the legs down flat beside the one before it.
+fn collapse(plan: &Plan, c: &Carcass, rest: &[Vec3], pose: &mut Pose, up: f32) {
+    let mut own: Vec<Vec<Vec3>> = vec![Vec::new(); rest.len()];
+    for l in &c.layers {
+        for p in l.faces.iter().map(|&i| &l.points[i as usize]).filter(|p| p.weights[0] > 0.6) {
+            own[p.bones[0] as usize].push(p.pos - rest[p.bones[0] as usize]);
+        }
+    }
+    for &i in &c.hide.indices {
+        let v = &c.hide.vertices[i as usize];
+        if v.weights[0] > 0.6 {
+            own[v.bones[0] as usize].push(v.pos - rest[v.bones[0] as usize]);
+        }
+    }
+    let gap = |j: (Quat, Vec3), points: &[Vec3]| points.iter().map(|&p| j.1 + j.0 * p).map(|q| q.y - ground(vec2(q.x, q.z))).fold(9.0, f32::min);
+    let legs: Vec<usize> = plan.legs.iter().flat_map(|l| [l.blade, Some(l.upper), Some(l.lower), Some(l.cannon), Some(l.foot)]).flatten().collect();
+    // Trunk; then neck and head, each by itself.
+    let spine = [bone::PELVIS, bone::LOIN, bone::CHEST];
+    let fall = spine.iter().map(|&i| gap(pose.joints[i], &own[i])).fold(9.0, f32::min) + 0.006;
+    for i in (0..rest.len()).filter(|i| !legs.contains(i)) {
+        pose.joints[i].1.y -= fall;
+    }
+    for i in [bone::NECK, bone::NAPE, bone::HEAD] {
+        if !own[i].is_empty() {
+            pose.joints[i].1.y -= (gap(pose.joints[i], &own[i]) + 0.004).max(0.0);
+        }
+    }
+    let side = (pose.joints[bone::LOIN].0 * Vec3::NEG_Y).with_y(0.0).normalize();
+    for (n, l) in plan.legs.iter().enumerate() {
+        let on_top = (if n % 2 == 0 { 1.0 } else { -1.0 }) == up;
+        if let Some(b) = l.blade {
+            let g = gap(pose.joints[b], &own[b]);
+            if on_top {
+                pose.joints[b].1.y -= fall + 0.02;
+            } else {
+                pose.joints[b].1.y -= g + 0.004;
+            }
+        }
+        // Those on top have slid off and lie a little farther out.
+        let mut from = pose.joints[l.upper].1 + side * if on_top { 0.16 } else { 0.0 };
+        for (k, i) in [l.upper, l.lower, l.cannon, l.foot].into_iter().enumerate() {
+            let bone = plan.bones[i];
+            let own_way = bone.tail - bone.head;
+            let way = pose.joints[i].0 * own_way;
+            let swing = if on_top { [0.30, -0.35, 0.25, 0.0][k] } else { [0.0, 0.10, -0.08, 0.0][k] };
+            let flat = (Quat::from_rotation_y(swing) * way.with_y(0.0)).normalize() * way.length();
+            let turn = Quat::from_rotation_arc(way.normalize(), flat.normalize()) * pose.joints[i].0;
+            let mut j = (turn, from);
+            if !own[i].is_empty() {
+                j.1.y -= gap(j, &own[i]) + 0.004;
+            }
+            pose.joints[i] = j;
+            from = j.1 + flat * 1.02;
+        }
+    }
+}
+
+fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out: &str) {
     let plan = match what {
         Some("horse") => Plan::horse(5),
         _ => Plan::zebra(5),
@@ -189,7 +282,11 @@ fn opened(what: Option<&str>, size: (usize, usize), rays: usize, out: &str) {
     println!("fallen {:.2}, side up {up}, {:.1} s", b.fallen(), t0.elapsed().as_secs_f32());
     let pose = b.pose();
     let cell = std::env::var("CELL").map_or(0.006, |s| s.parse().expect("metres"));
-    let mut how = first_meal(&plan, up, cell);
+    let mut how = match view {
+        "last" => last_of_it(up, cell),
+        _ => first_meal(&plan, up, cell),
+    };
+    let old = how.age > 0.5;
     let rest: Vec<Vec3> = plan.bones.iter().map(|b| b.head).collect();
     let (turn, start) = pose.joints[bone::LOIN];
     let loin = rest[bone::LOIN];
@@ -198,31 +295,55 @@ fn opened(what: Option<&str>, size: (usize, usize), rays: usize, out: &str) {
         let q = start + turn * (p - loin);
         q.y - ground(vec2(q.x, q.z))
     };
-    let c = plan.unlaced(&how, &above);
+    let mut c = plan.unlaced(&how, &above);
     println!("unlaced, {:.1} s", t0.elapsed().as_secs_f32());
     for l in &c.layers {
         println!("  {:?}: {} faces", l.stuff, l.faces.len() / 3);
     }
+    let mut pose = pose;
+    if old {
+        // Dry shreds go with one bone each, and break where two part.
+        for l in &mut c.layers {
+            for p in &mut l.points {
+                let i = (0..4).max_by(|&a, &b| p.weights[a].total_cmp(&p.weights[b])).unwrap_or(0);
+                (p.bones, p.weights) = ([p.bones[i], 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+            }
+        }
+        collapse(&plan, &c, &rest, &mut pose, up);
+        let torn = |was: [Vec3; 3], now: [Vec3; 3]| (0..3).any(|i| now[i].distance(now[(i + 1) % 3]) > 2.0 * was[i].distance(was[(i + 1) % 3]) + 0.004);
+        for l in &mut c.layers {
+            let now = l.posed(&rest, &pose);
+            let points = &l.points;
+            l.faces = l.faces.chunks(3).filter(|t| !torn([0, 1, 2].map(|i| points[t[i] as usize].pos), [0, 1, 2].map(|i| now[t[i] as usize].0))).flatten().copied().collect();
+        }
+        let now = c.hide.posed(&pose);
+        let points = &c.hide.vertices;
+        let kept = c.hide.indices.chunks(3).filter(|t| !torn([0, 1, 2].map(|i| points[t[i] as usize].pos), [0, 1, 2].map(|i| now[t[i] as usize].0))).flatten().copied().collect();
+        c.hide.indices = kept;
+        // The eyes went first.
+        c.hide.eyes.iter_mut().for_each(|e| e.indices = 0..0);
+    }
+    let pose = pose;
     let mut all = posed(&c.layers, &rest, &pose);
+    if old {
+        for t in all.iter_mut().filter(|t| (MEAT..=ORGAN).contains(&t.kind)) {
+            t.c.iter_mut().for_each(|c| c.uv.x = 99.0);
+        }
+    }
     let mut rng = Rng(7);
     if std::env::var_os("BARE").is_none() {
         let hairs = std::env::var("HAIRS").map_or(400_000, |s| s.parse().expect("a number"));
-        all.extend(Beast::coated(&plan, &c.hide, &pose, hairs, &mut rng).0);
+        let mut skin = Beast::coated(&plan, &c.hide, &pose, hairs, &mut rng).0;
+        if old {
+            let eyes: Vec<Vec3> = c.hide.eyes.iter().map(|e| e.posed(&c.hide.rest, &pose).0).collect();
+            skin.retain(|t| eyes.iter().all(|e| e.distance(t.c[0].p) > 1.8 * plan.eye_radius));
+        }
+        all.extend(skin);
     }
     let ahead = (turn * Vec3::Z).with_y(0.0).normalize();
     let out_way = (turn * Vec3::NEG_Y).with_y(0.0).normalize();
     let mid = pose.joints[bone::LOIN].1;
     beast::plain(&mut all, mid, &mut rng);
-    if let Ok(cats) = std::env::var("CATS") {
-        let back = -out_way;
-        let hairs: usize = std::env::var("CATHAIRS").map_or(600_000, |s| s.parse().expect("a number"));
-        for (i, name) in cats.split(',').enumerate() {
-            let cat = if name == "lion" { Plan::lion(7 + i as u64) } else { Plan::lioness(7 + i as u64) };
-            let (at, from, time) = [(b.on(Part::Flank, up) - back * 0.10 + ahead * -0.05, back * 0.85 - ahead * 0.10, 2.35), (b.on(Part::Rump, up) + out_way * 0.10 - ahead * 0.05, back * 0.25 - ahead * 0.9, 3.1)][i % 2];
-            cat_at(&cat, at, from, time, hairs, &mut all, &mut rng);
-        }
-    }
-    println!("{} triangles, {:.1} s, loin at {mid}", all.len(), t0.elapsed().as_secs_f32());
     let belly = b.on(Part::Belly, up);
     let look: Vec<f32> = std::env::var("LOOK").ok().map(|s| s.split(',').map(|v| v.parse().expect("a number")).collect()).unwrap_or(vec![2.0, 1.5, 0.6, 1.5]);
     // Ahead of its belly, along it, and up; and how much height is seen.
@@ -232,6 +353,24 @@ fn opened(what: Option<&str>, size: (usize, usize), rays: usize, out: &str) {
     let to = belly + ahead * aim[0] + Vec3::Y * aim[1] + out_way * aim[2];
     let far = eye.distance(to);
     let lens = Lens { eye, to, view: look[3] / far, open: 0.0, focus: far };
+    let inside = |p: Vec3| {
+        let v = p - eye;
+        let ahead = (to - eye).normalize();
+        let deep = v.dot(ahead);
+        deep > 0.0 && (v - ahead * deep).length() < 0.5 * lens.view * deep * 1.15 * (1.0 + (size.0 as f32 / size.1 as f32).powi(2)).sqrt()
+    };
+    if let Ok(cats) = std::env::var("CATS") {
+        let back = -out_way;
+        let hairs: usize = std::env::var("CATHAIRS").map_or(600_000, |s| s.parse().expect("a number"));
+        for (i, name) in cats.split(',').enumerate() {
+            let cat = if name == "lion" { Plan::lion(7 + i as u64) } else { Plan::lioness(7 + i as u64) };
+            let (at, from, time) = [(b.on(Part::Flank, up) - back * 0.10 + ahead * -0.05, back * 0.85 - ahead * 0.10, 2.35), (b.on(Part::Rump, up) + out_way * 0.10 - ahead * 0.05, back * 0.25 - ahead * 0.9, 3.1)][i % 2];
+            cat_at(&cat, eye, at, from, time, hairs, &mut all, &mut rng);
+        }
+    }
+    // Hairs that no one sees cost the most memory.
+    all.retain(|t| t.kind != beast::HAIR || (t.c[0].n.dot((eye - t.c[0].p).normalize()) > -0.30 && inside(t.c[0].p)));
+    println!("{} triangles, {:.1} s, loin at {mid}", all.len(), t0.elapsed().as_secs_f32());
     let borrowed = Beast::shell(&plan);
     let bare = |k: u16, c: &Corner, _: bool, fine: f32| if (40..60).contains(&k) { matter(k, c, fine) } else { borrowed.matter(k, c, fine) };
     // Blood runs down and soaks into the ground under the opening and the throat.
@@ -250,7 +389,7 @@ fn opened(what: Option<&str>, size: (usize, usize), rays: usize, out: &str) {
         }
         let mut m = bare(k, c, i, fine)?;
         if c.p.y < ground(vec2(c.p.x, c.p.z)) + 0.05 && !(40..60).contains(&k) {
-            let wet = soaked(c.p);
+            let wet = if old { 0.35 * soaked(c.p) } else { soaked(c.p) };
             m.colour = m.colour.lerp(vec3(0.042, 0.0110, 0.0078) * (1.0 + 0.5 * noise(vec2(c.p.x, c.p.z) * 5.0)), 0.9 * wet);
             m.rough += (0.42 - m.rough) * 0.7 * wet;
             m.gloss += (0.03 - m.gloss) * wet;
@@ -262,7 +401,7 @@ fn opened(what: Option<&str>, size: (usize, usize), rays: usize, out: &str) {
 }
 
 /// A cat that eats at `at`, come from the side of `from`, this long after it began.
-fn cat_at(cat: &Plan, at: Vec3, from: Vec3, time: f32, hairs: usize, all: &mut Vec<Tri>, rng: &mut Rng) {
+fn cat_at(cat: &Plan, eye: Vec3, at: Vec3, from: Vec3, time: f32, hairs: usize, all: &mut Vec<Tri>, rng: &mut Rng) {
     let out = from.with_y(0.0).normalize();
     let mut a = Walker::new(cat, (at + out * 0.78 * (cat.hip / 0.61)).with_y(0.0), (-out.x).atan2(-out.z));
     for _ in 0..(time / 0.005) as usize {
@@ -273,6 +412,7 @@ fn cat_at(cat: &Plan, at: Vec3, from: Vec3, time: f32, hairs: usize, all: &mut V
     println!("teeth {:.3} m from the meat", a.bite_at().distance(at));
     let body = cat.grow_traced(0.005);
     let mut skin = Beast::coated(cat, &body, &pose, hairs, rng).0;
+    skin.retain(|t| t.kind != beast::HAIR || t.c[0].n.dot((eye - t.c[0].p).normalize()) > -0.30);
     // Blood on its muzzle, chin and paws.
     let (mouth, paws) = (a.bite_at(), a.hooves());
     for c in skin.iter_mut().filter(|t| matches!(t.kind, beast::HIDE | beast::HAIR)).flat_map(|t| &mut t.c) {
@@ -302,8 +442,8 @@ fn save_scene(all: Vec<Tri>, m: Look, (lens, size, rays): (&Lens, (usize, usize)
 pub fn draw(out: &str, what: &str, size: (usize, usize), rays: usize) {
     let mut words = what.split('-');
     let view = words.next().unwrap_or("bones");
-    if view == "meal" {
-        return opened(words.next(), size, rays, out);
+    if matches!(view, "meal" | "last") {
+        return opened(view, words.next(), size, rays, out);
     }
     let plan = match words.next() {
         Some("horse") => Plan::horse(5),

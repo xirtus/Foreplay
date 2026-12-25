@@ -10,7 +10,7 @@ use super::shapes::{Part, melt};
 use crate::coat::smooth;
 use crate::organs::Trunkful;
 use crate::plan::{Leg, Plan, bone};
-use bevy_math::{Vec3, vec3};
+use bevy_math::{Vec3, vec2, vec3};
 use std::cell::RefCell;
 
 /// What a hard piece is made of.
@@ -19,6 +19,7 @@ pub enum Hard {
     Bone,
     /// Gristle: the ends of the ribs, the top of the shoulder blade.
     Gristle,
+    Tooth,
 }
 
 /// One bone.
@@ -591,10 +592,143 @@ impl Maker<'_> {
             self.add(id, Hard::Bone, 9.0, parts);
         }
     }
+
+    /// Skull, jaw and teeth. The places are read off a scan of a horse's skull
+    /// (matousekfoto, CC BY 4.0, zenodo.org/records/10302350), from the side and
+    /// from above, in steps of about 1.16 mm: outwards from the middle, up from the
+    /// lower rim of the jaw, and back from the front teeth. Its eye socket goes
+    /// round the eye and its front teeth behind the lips.
+    fn skull(&self) {
+        const SOCKET: [f32; 2] = [208.0, 272.0];
+        const TEETH: [f32; 2] = [16.0, 4.0];
+        let b = self.plan.bones[bone::HEAD];
+        let eye = (0.5 * (self.plan.eyes[0] + self.plan.eyes[1])).with_x(0.0);
+        let nose = (b.tail - b.head).with_x(0.0).normalize();
+        let tip = crate::muscle::surface(&self.plan.flesh, b.tail - nose * 0.12 * self.plan.hip, nose).with_x(0.0) - nose * 20.0 * self.mm;
+        // Of the horse with the measured legs it is 540 mm long.
+        let k = 540.0 / 459.0 * self.mm;
+        let from = vec2(SOCKET[0] - TEETH[0], SOCKET[1] - TEETH[1]);
+        // Turned round the eye until 9 mm of skin lie on the bones of the nose:
+        // the middle of those is 145 back and 195 up.
+        let aim = vec2(eye.y - tip.y, eye.z - tip.z);
+        let lay = |turn: f32| {
+            let to = bevy_math::Vec2::from_angle(turn).rotate(aim).normalize() * from.length() * k;
+            (to, eye - vec3(0.0, to.x, to.y))
+        };
+        let free = |turn: f32| {
+            let (to, _) = lay(turn);
+            let over = eye - vec3(0.0, to.x, to.y) * 0.336 + vec3(0.0, -to.y, to.x).normalize() * 0.192 * from.length() * k;
+            -self.plan.outside(over)
+        };
+        let turn = (-15..=15).map(|i| 0.02 * i as f32).min_by(|a, b| ((free(*a) - 9.0 * self.mm).abs() + 0.004 * a.abs()).total_cmp(&((free(*b) - 9.0 * self.mm).abs() + 0.004 * b.abs()))).unwrap_or(0.0);
+        let (to, tip) = lay(turn);
+        // Up and back of the skull, in the animal: turned, not mirrored.
+        let (f, t) = (from.normalize(), to.normalize());
+        let (cos, sin) = (f.dot(vec2(t.x, -t.y)), f.perp_dot(vec2(t.x, -t.y)));
+        let up = vec3(0.0, cos, -sin);
+        let back = vec3(0.0, -sin, -cos);
+        let q = |w: f32, h: f32, s: f32| tip + (Vec3::X * w + up * (h - TEETH[0]) + back * (s - TEETH[1])) * k;
+        let strut = |a: [f32; 3], b: [f32; 3], side: Vec3, ra: [f32; 2], rb: [f32; 2]| Part::Strut { a: q(a[0], a[1], a[2]), b: q(b[0], b[1], b[2]), side, ra: ra.map(|r| r * k), rb: rb.map(|r| r * k) };
+        let plate = |at: [[f32; 3]; 3], thick: [f32; 3]| Part::Plate { at: at.map(|a| q(a[0], a[1], a[2])), thick: thick.map(|t| t * k) };
+        // The long box of face and brain: back, lower and upper edge, half its width.
+        let boxes: [[f32; 4]; 12] = [
+            [10.0, 20.0, 44.0, 27.0], [40.0, 48.0, 76.0, 23.0], [80.0, 78.0, 118.0, 20.0], [106.0, 82.0, 152.0, 25.0], [132.0, 80.0, 178.0, 36.0], [165.0, 82.0, 199.0, 46.0],
+            [205.0, 90.0, 219.0, 53.0], [250.0, 104.0, 237.0, 52.0], [300.0, 150.0, 258.0, 47.0], [340.0, 190.0, 277.0, 50.0], [390.0, 200.0, 285.0, 48.0], [440.0, 212.0, 280.0, 38.0],
+        ];
+        let mut parts: Vec<Part> = boxes
+            .windows(2)
+            .map(|w| {
+                let [a, b] = [w[0], w[1]];
+                strut([0.0, 0.5 * (a[1] + a[2]), a[0]], [0.0, 0.5 * (b[1] + b[2]), b[0]], Vec3::X, [a[3], 0.5 * (a[2] - a[1])], [b[3], 0.5 * (b[2] - b[1])])
+            })
+            .collect();
+        for x in [-1.0f32, 1.0] {
+            let bar = |a: [f32; 3], b: [f32; 3], ra: [f32; 2], rb: [f32; 2]| strut([a[0] * x, a[1], a[2]], [b[0] * x, b[1], b[2]], Vec3::X, ra, rb);
+            let sheet = |at: [[f32; 3]; 3], thick: [f32; 3]| plate(at.map(|a| [a[0] * x, a[1], a[2]]), thick);
+            parts.extend([
+                // The two nose bones end in a free point.
+                bar([5.0, 139.0, 32.0], [11.0, 164.0, 92.0], [5.0, 3.0], [12.0, 4.5]),
+                bar([11.0, 164.0, 92.0], [18.0, 191.0, 145.0], [12.0, 4.5], [18.0, 6.0]),
+                // Wall of the upper jaw, over the roots of the teeth.
+                bar([32.0, 98.0, 128.0], [46.0, 122.0, 200.0], [9.0, 17.0], [12.0, 24.0]),
+                bar([46.0, 122.0, 200.0], [50.0, 140.0, 262.0], [12.0, 24.0], [10.0, 24.0]),
+                // The crest of the face runs under the eye and on as its arch.
+                bar([45.0, 126.0, 160.0], [63.0, 150.0, 225.0], [7.0, 5.0], [10.0, 7.0]),
+                bar([63.0, 150.0, 225.0], [83.0, 172.0, 268.0], [10.0, 8.0], [7.0, 11.0]),
+                bar([83.0, 172.0, 268.0], [89.0, 196.0, 306.0], [7.0, 11.0], [6.0, 10.0]),
+                bar([89.0, 196.0, 306.0], [84.0, 226.0, 334.0], [6.0, 10.0], [7.0, 8.0]),
+                bar([84.0, 226.0, 334.0], [58.0, 226.0, 362.0], [8.0, 8.0], [10.0, 9.0]),
+                sheet([[52.0, 110.0, 205.0], [63.0, 150.0, 225.0], [52.0, 185.0, 215.0]], [6.0, 6.0, 6.0]),
+                sheet([[63.0, 150.0, 225.0], [66.0, 212.0, 243.0], [50.0, 200.0, 205.0]], [6.0, 6.0, 7.0]),
+                sheet([[63.0, 150.0, 225.0], [83.0, 172.0, 268.0], [66.0, 212.0, 243.0]], [6.0, 6.0, 6.0]),
+                // Forehead out to the rim of the socket, and the bar behind it.
+                sheet([[0.0, 234.0, 245.0], [66.0, 216.0, 243.0], [82.0, 236.0, 272.0]], [7.0, 6.0, 5.0]),
+                sheet([[0.0, 234.0, 245.0], [82.0, 236.0, 272.0], [0.0, 262.0, 306.0]], [7.0, 5.0, 7.0]),
+                sheet([[82.0, 236.0, 272.0], [80.0, 240.0, 292.0], [0.0, 262.0, 306.0]], [5.0, 5.0, 7.0]),
+                bar([66.0, 214.0, 243.0], [83.0, 236.0, 272.0], [5.0, 6.0], [5.0, 5.0]),
+                bar([82.0, 238.0, 284.0], [90.0, 208.0, 311.0], [5.0, 9.0], [5.0, 7.0]),
+                // Crests of the brain case, and what the neck holds on to.
+                bar([34.0, 268.0, 318.0], [5.0, 284.0, 385.0], [4.0, 4.0], [4.0, 5.0]),
+                bar([0.0, 285.0, 440.0], [38.0, 262.0, 432.0], [6.0, 6.0], [6.0, 7.0]),
+                bar([44.0, 218.0, 412.0], [40.0, 176.0, 438.0], [5.0, 11.0], [3.0, 5.0]),
+                bar([15.0, 236.0, 446.0], [21.0, 216.0, 450.0], [10.0, 13.0], [9.0, 11.0]),
+                bar([46.0, 226.0, 376.0], [44.0, 222.0, 400.0], [13.0, 14.0], [12.0, 15.0]),
+            ]);
+        }
+        parts.push(plate([[0.0, 276.0, 350.0], [0.0, 291.0, 418.0], [0.0, 270.0, 420.0]], [3.0, 4.0, 6.0]));
+        self.add(bone::HEAD, Hard::Bone, 13.0, parts);
+
+        let mut parts = vec![strut([0.0, 18.0, 10.0], [0.0, 24.0, 62.0], Vec3::X, [27.0, 9.0], [15.0, 11.0])];
+        for x in [-1.0f32, 1.0] {
+            let bar = |a: [f32; 3], b: [f32; 3], ra: [f32; 2], rb: [f32; 2]| strut([a[0] * x, a[1], a[2]], [b[0] * x, b[1], b[2]], Vec3::X, ra, rb);
+            let sheet = |at: [[f32; 3]; 3], thick: [f32; 3]| plate(at.map(|a| [a[0] * x, a[1], a[2]]), thick);
+            let [a, b, c, d, e, f, g, h] = [[37.0, 20.0, 230.0], [38.0, 76.0, 222.0], [52.0, 12.0, 315.0], [50.0, 116.0, 288.0], [60.0, 34.0, 374.0], [64.0, 110.0, 384.0], [68.0, 198.0, 362.0], [64.0, 192.0, 336.0]];
+            parts.extend([
+                bar([9.0, 24.0, 62.0], [27.0, 28.0, 124.0], [8.0, 11.0], [9.0, 15.0]),
+                bar([27.0, 28.0, 124.0], [35.0, 38.0, 180.0], [9.0, 15.0], [10.0, 23.0]),
+                bar([35.0, 38.0, 180.0], [39.0, 47.0, 232.0], [10.0, 23.0], [9.0, 30.0]),
+                sheet([a, b, d], [6.0, 7.0, 4.0]),
+                sheet([a, d, c], [6.0, 4.0, 6.0]),
+                sheet([c, d, f], [5.0, 3.0, 4.5]),
+                sheet([c, f, e], [5.0, 4.5, 6.0]),
+                sheet([d, f, g], [3.5, 4.5, 5.0]),
+                sheet([d, g, h], [3.5, 5.0, 4.0]),
+                // The thick rim round the angle.
+                bar(a, c, [6.0, 6.0], [7.0, 6.0]),
+                bar(c, e, [7.0, 6.0], [8.0, 7.0]),
+                bar(e, f, [8.0, 7.0], [6.5, 6.0]),
+                bar(f, g, [6.5, 6.0], [6.0, 6.0]),
+                bar([54.0, 204.0, 353.0], [84.0, 207.0, 351.0], [6.0, 7.0], [6.0, 7.0]),
+                sheet([h, [63.0, 160.0, 312.0], [64.0, 236.0, 322.0]], [4.0, 4.0, 3.0]),
+            ]);
+        }
+        self.add(bone::HEAD, Hard::Bone, 9.0, parts);
+
+        // Six tall teeth in a row above and below, three in front.
+        for x in [-1.0f32, 1.0] {
+            for i in 0..6 {
+                let t = (i as f32 + 0.5) / 6.0;
+                let s = 124.0 + 134.0 * t;
+                let bite = 58.0 + 48.0 * t;
+                let long = [13.5, 11.0, 11.0, 10.5, 10.5, 13.0][i];
+                let w = 32.0 + 9.0 * t;
+                self.add(bone::HEAD, Hard::Tooth, 1.5, vec![strut([w * x, bite + 24.0, s - 6.0], [w * x, bite + 1.0, s], Vec3::X, [9.0, long], [9.5, long])]);
+                self.add(bone::HEAD, Hard::Tooth, 1.5, vec![strut([(w - 4.0) * x, bite - 1.0, s], [(w - 3.0) * x, bite - 22.0, s + 7.0], Vec3::X, [7.0, long], [7.0, long])]);
+            }
+            for (w, s) in [(5.5, 3.0), (16.0, 5.5), (24.5, 11.0)] {
+                self.add(bone::HEAD, Hard::Tooth, 1.0, vec![strut([w * x, 38.0, s + 11.0], [w * x * 0.98, 18.0, s], Vec3::X, [5.6, 4.6], [6.0, 3.6])]);
+                self.add(bone::HEAD, Hard::Tooth, 1.0, vec![strut([w * x * 0.98, 16.5, s], [w * x * 0.95, 15.0, s + 20.0], Vec3::X, [5.6, 3.4], [4.6, 4.6])]);
+            }
+        }
+        if std::env::var_os("SAY").is_some() {
+            let deep = |w: f32, h: f32, s: f32| -1e3 * self.plan.outside(q(w, h, s));
+            println!("skull turned {turn:.2}: {:.0} mm long; under the skin: nose {:.0}, forehead {:.0}, crest {:.0}, cheek {:.0}, angle {:.0}, chin {:.0}", 459.0 * k * 1e3, deep(0.0, 195.0, 145.0), deep(0.0, 250.0, 280.0), deep(0.0, 292.0, 420.0), deep(78.0, 150.0, 225.0), deep(60.0, 28.0, 374.0), deep(0.0, 12.0, 40.0));
+        }
+    }
 }
 
 impl Plan {
-    /// Every bone of the trunk, neck and legs of a hoofed animal at rest.
+    /// Every bone of the head, trunk and legs of a hoofed animal at rest.
     pub(crate) fn hoofed_bones(&self) -> Vec<Piece> {
         let hollow = self.hollow();
         // Of the horse whose bones are measured, 1.24 m at the hip.
@@ -603,6 +737,7 @@ impl Plan {
         m.trunk();
         m.hips();
         m.neck();
+        m.skull();
         for (i, leg) in self.legs.into_iter().enumerate() {
             let s = if i % 2 == 0 { 1.0 } else { -1.0 };
             if leg.front {
