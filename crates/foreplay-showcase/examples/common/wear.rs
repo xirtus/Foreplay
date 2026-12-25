@@ -45,6 +45,7 @@ impl Clothes {
         for g in &set {
             dressed.wear(&g.design, &g.fabric);
         }
+        // Slowly, or a sharp elbow goes through its sleeve.
         for k in 1..=90 {
             let s = k as f32 / 90.0;
             let pose = Dressed::towards(first, s * s * (3.0 - 2.0 * s));
@@ -95,7 +96,8 @@ impl Clothes {
 
         let mut all = vec![];
         for (i, (w, g)) in d.worn.iter().zip(&self.set).enumerate() {
-            let dye = (Vec3::from(g.dye[0]) + Vec3::from(g.dye[1])) * 0.5;
+            // Denim shows mostly its warp.
+            let dye = Vec3::from(g.dye[0]).lerp(g.dye[1].into(), if g.cloth == "denim" { 0.15 } else { 0.5 });
             let satin = matches!(g.cloth, "silk satin" | "hide");
             let (rough, coat) = if satin { (0.45, 1.0) } else { (0.9, 0.25) };
             all.push(Cloth { at: d.cloth.at[w.point..w.point + w.sewn.at.len()].to_vec(), tris: w.sewn.tris.clone(), colour: dye, rough, coat });
