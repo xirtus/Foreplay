@@ -13,6 +13,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const WHITE: Vec3 = Vec3::new(0.80, 0.80, 0.79);
 const SLATE: Vec3 = Vec3::new(0.088, 0.092, 0.104);
@@ -325,6 +326,7 @@ pub static WESTERN: Kind = Kind {
         bold: 0.55,
         fat: 0.24,
         corners: [0.10, 0.13],
+        shade: 0.035,
     },
     plumes: &[
         [0.0, 5.0],
@@ -337,6 +339,9 @@ pub static WESTERN: Kind = Kind {
     ],
     slim: 0.27,
     bare: |_, _| -1.0,
+    brow: 1.0,
+    throat: 0.0,
+    sleek: 0.0,
     crest: [0.0, 0.01, 0.0],
     shut: Shut {
         bend: 178.0,
@@ -352,6 +357,7 @@ pub static WESTERN: Kind = Kind {
         hand: 340.0,
         arm: 215.0,
         lance: 0.0,
+        small: 1.0,
     },
     arm: &ARM,
     reach: &[
@@ -371,6 +377,7 @@ pub static WESTERN: Kind = Kind {
         long: [146.0, 140.0],
         half: 23.0,
         fan: 0.30,
+        rest: 0.0,
     },
     legs: Legs {
         hip: vec3(24.0, -238.0, -205.0),
@@ -409,6 +416,7 @@ pub static WESTERN: Kind = Kind {
             deep: 1.12,
             claw: 2.3,
             comb: false,
+            grip: 0.0,
             plate: vec3(0.63, 0.375, 0.290),
             grain: vec3(0.60, 0.285, 0.255),
             line: vec3(0.45, 0.150, 0.130),
@@ -421,15 +429,15 @@ pub static WESTERN: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 320.0,
+        boots: false,
     },
     paint,
     manner: Manner {
         speed: 10.5,
-        rate: 2.8,
+        way: &air::WESTERN_GULL,
+        span: 1.34,
         busy: false,
         waves: 0.0,
-        sweep: 0.52,
-        fold: 0.50,
         bow: 0.0,
         gaze: 0.9,
     },

@@ -55,6 +55,7 @@ const fn shut(long: f32) -> Shut {
         hand: 0.0,
         arm: 0.0,
         lance: 0.0,
+        small: 1.0,
     }
 }
 
@@ -71,13 +72,13 @@ const fn arm(tips: f32) -> Arm {
     }
 }
 
+/// It never flies in the air: how its flippers row is in [`Penguin`].
 const MANNER: Manner = Manner {
     speed: 2.5,
-    rate: 1.6,
+    way: &foreplay_motion::animal::air::CORMORANT,
+    span: 0.8,
     busy: false,
     waves: 0.0,
-    sweep: 0.5,
-    fold: 0.0,
     bow: 0.0,
     gaze: 0.9,
 };

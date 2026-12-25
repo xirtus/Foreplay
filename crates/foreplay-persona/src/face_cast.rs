@@ -30,7 +30,7 @@ use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face, shape_eyes};
 use crate::haircut::Haircut;
 use crate::scalp_hair::HairStyle;
 use bevy_math::Vec3;
-use foreplay_people::{Hair, Person, PersonError, PersonRecipe, RestingFace};
+use foreplay_people::{FaceMuscles, Hair, Person, PersonError, PersonRecipe, RestingFace};
 
 /// One ready person.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1485,7 +1485,15 @@ pub fn cast_person_with(
         shape_eyes(&mut p, eyes);
     }
     c.sides().apply(&mut p).map_err(|e| PersonError::Pose(e.to_string()))?;
-    p.set_resting_face(c.resting_face());
+    // Their lids hang as low as in Persona's portraits. A person with a scanned
+    // face goes without the usual rest of the lids, so it comes from here.
+    let mut rest = c.resting_face();
+    if c.groom.lids > FaceMuscles::LID_REST {
+        let low = c.groom.lids - FaceMuscles::LID_REST * (1.0 - recipe.scan_face);
+        rest.tone.levator_palpebrae = [0.0; 2];
+        rest.tone.blink = rest.tone.blink.map(|b| b + low);
+    }
+    p.set_resting_face(rest);
     p.outfit.top = c.top;
     p.outfit.hair_color = c.hair_colour;
     p.outfit.hair = match c.hair {

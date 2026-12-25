@@ -622,7 +622,7 @@ impl Look {
     /// [`Moment::bones`] say how many there are and how they move.
     pub fn add_animal(&mut self, corners: &[Hung], index: &[u32]) -> usize {
         let b = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("animal"), contents: data, usage });
-        self.animals.push(Solid { furry: corners.iter().any(|c| c.skin.kind > 69.0), corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 });
+        self.animals.push(Solid { furry: corners.iter().any(|c| (69.0..99.0).contains(&c.skin.kind)), corners: b(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX), index: b(bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX), count: index.len() as u32 });
         self.animals.len() - 1
     }
 
