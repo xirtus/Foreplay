@@ -1198,12 +1198,12 @@ impl Dance {
                 let (_, facing) = self.stands(other, v);
                 let out = Quat::from_rotation_y(facing) * Vec3::new(-0.62, 0.70, 0.36);
                 let bone = self.upper_arm(v, g);
-                let p = a + bone * (0.30 * a.distance(b)) + out.reject_from_normalized(bone).normalize_or(Vec3::Y) * 0.056 * self.ones[other].build.size;
-                let faces = (a + bone * (0.30 * a.distance(b)) - p).normalize_or(Vec3::NEG_Y);
+                let p = a + bone * (0.40 * a.distance(b)) + out.reject_from_normalized(bone).normalize_or(Vec3::Y) * 0.056 * self.ones[other].build.size;
+                let faces = (a + bone * (0.40 * a.distance(b)) - p).normalize_or(Vec3::NEG_Y);
                 // Close by it goes on over the shoulder, for the elbow's sake.
                 let near = round_plus(0.68 * self.long(k) - p.distance(shoulder), 0.04 * size);
                 let p = p - Quat::from_rotation_y(facing) * Vec3::new(0.0, -0.10, 1.0) * near;
-                let aim = one.palm_on(hand, p, faces, own(-0.15, 0.25, 1.0), own(1.0, -0.45, -0.25));
+                let aim = one.palm_on(hand, p, faces, own(-0.45, 0.25, 1.0), own(1.0, -0.10, -0.15));
                 (aim, Fingers { curl: 0.20, ..loose }, true)
             }
             Hold::Offer => {

@@ -16,7 +16,8 @@ struct Tri {
 }
 
 /// A glowing rectangle: middle, two half sides, light. It shines to both
-/// sides and is seen.
+/// sides and is seen. One smaller than a square of 6 cm, like a candle's flame,
+/// is only seen: let something bigger give its light.
 #[derive(Clone, Copy)]
 pub struct Lamp {
     pub at: Vec3,
@@ -34,7 +35,7 @@ pub struct Camera {
     pub lens: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Scene {
     tris: Vec<Tri>,
     nodes: Vec<Node>,
@@ -221,7 +222,7 @@ impl Scene {
                 light,
             );
         }
-        for l in &self.lamps {
+        for l in self.lamps.iter().filter(|l| l.u.cross(l.v).length() > 9e-4) {
             let q = l.at + l.u * (2.0 * dice.roll() - 1.0) + l.v * (2.0 * dice.roll() - 1.0);
             let to = q - p;
             let d2 = to.length_squared().max(1e-4);
