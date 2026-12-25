@@ -1180,6 +1180,37 @@ mod tests {
         assert!(kicks > 11 && turns > 8 && game.scored > 1);
     }
 
+    /// Somebody who runs after the ball and wants to shoot nearly all the time gets to.
+    #[test]
+    fn who_wants_to_kick_kicks() {
+        let goals = [1.0, -1.0].map(|s| Goal::small(Vec3::Z * 9.0 * s, if s > 0.0 { std::f32::consts::PI } else { 0.0 }));
+        let friends = [Vec3::new(-3.0, 0.0, 2.0), Vec3::new(3.0, 0.0, 4.0), Vec3::new(0.0, 0.0, -4.0)].into_iter().enumerate().map(|(i, p)| someone(p, 0.0, 0.8, i as u32 + 1)).collect();
+        let mut game = Kickabout::new(friends, Ball::of(Make::SOCCER, Vec3::new(0.0, 0.11, 1.0)), goals.to_vec(), 3);
+        game.fence = Some((Vec3::ZERO, 11.0));
+        let me = game.join(someone(Vec3::new(0.0, 0.0, 6.0), 3.1, 0.8, 7), Vec3::new(0.0, 0.0, 6.0));
+        let (mut kicks, mut asked, mut mine) = (0, 0, 0);
+        for i in 0..60 * 60 {
+            let (at, yaw, _) = game.players[me].place();
+            let ball = (game.ball.at - at).with_y(0.0);
+            let run = Want::Run(if ball.length() > 0.9 { ball.normalize() * 3.2 } else { Vec3::ZERO });
+            mine += usize::from(game.turn == me);
+            let ahead = Quat::from_rotation_y(yaw) * Vec3::Z;
+            let want = if i % 120 >= 102 || (game.turn != me && ball.length() > 0.9) {
+                run
+            } else if let Some(g) = goals.iter().find(|g| g.local(at).z > 1.5 && (g.at - at).with_y(0.0).normalize().dot(ahead) > 0.8) {
+                Want::Shoot(g.mouth(0.3, 0.34))
+            } else {
+                Want::Pass(game.players[0].place().0)
+            };
+            asked += usize::from(game.turn == me && matches!(want, Want::Pass(_) | Want::Shoot(_)));
+            game.led = Some((me, want));
+            game.step(DT);
+            kicks += usize::from(game.now[me].kicked);
+        }
+        println!("{kicks} kicks, had it {mine}, asked {asked}, goals {}", game.scored);
+        assert!(kicks > 5);
+    }
+
     /// Somebody with keys joins two friends: they run to the ball, take it
     /// along, pass and score; what they leave lying the others fetch; and when
     /// they have had enough the game goes on.

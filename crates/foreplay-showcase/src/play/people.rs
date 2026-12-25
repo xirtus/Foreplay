@@ -303,7 +303,7 @@ impl GamePerson {
 
     /// Real clothes instead of the ones painted on, or of others: those come back.
     pub fn change_into(&mut self, c: Clothed) -> Option<Clothed> {
-        let outfit = std::mem::replace(&mut self.person.outfit, c.outfit);
+        let outfit = self.person.outfit;
         self.person.set_outfit(c.outfit);
         let attire = self.attire.replace((c.attire, None));
         let coat = std::mem::replace(&mut self.coat, c.coat);

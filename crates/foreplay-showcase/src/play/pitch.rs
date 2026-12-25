@@ -469,7 +469,9 @@ impl Game {
         match play {
             Play::Soccer(g) => {
                 let mut want = if wish.length() > 0.2 && !gone { soccer::Want::Run(wish * if keys.hard { 5.2 } else { 3.2 }) } else { soccer::Want::Watch };
-                if guest.kick > 0.0 {
+                // While a friend has the ball the key does not stop one's run after it.
+                let on_the_way = want != soccer::Want::Watch && g.turn != me;
+                if guest.kick > 0.0 && !on_the_way {
                     let seen = g.goals.iter().find(|n| {
                         let l = n.local(at);
                         l.z > 1.5 && (n.at - at).with_y(0.0).normalize_or_zero().dot(look) > 0.8
