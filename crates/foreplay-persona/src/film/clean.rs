@@ -33,6 +33,25 @@ pub(super) struct Dot {
     pub along: Vec2,
 }
 
+impl Dot {
+    /// As if `k` times as many rays had met it.
+    pub fn of(self, k: f32) -> Self {
+        Self {
+            plain: self.plain * k,
+            soft: self.soft * k,
+            squared: self.squared * k,
+            colour: self.colour * k,
+            facing: self.facing * k,
+            place: self.place * k,
+            skin: self.skin * k,
+            oil: self.oil * k,
+            hair: self.hair * k,
+            hairs: self.hairs * k,
+            along: self.along * k,
+        }
+    }
+}
+
 /// Light per ray of each dot. `samples` rays went through each.
 pub(super) fn clean(dots: &[Dot], width: usize, samples: f32) -> Vec<Vec3> {
     let height = dots.len() / width;

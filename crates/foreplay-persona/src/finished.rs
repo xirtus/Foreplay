@@ -7,8 +7,9 @@
 
 use crate::aging::CreaseTable;
 use crate::face_detail::iris_colour;
-use crate::face_space::{EyeGlobe, FaceParams, vertex_normals};
-use crate::people_bridge::{face_rig, people_face, people_hair_styled};
+use crate::face_space::{EyeGlobe, FaceParams, HairStrand, vertex_normals};
+use crate::makeup::Makeup;
+use crate::people_bridge::{PeopleFace, face_rig, people_face, people_hair_styled};
 use crate::scalp_hair::brow_colour;
 use crate::skin_near::skin_near;
 use bevy_math::{Quat, Vec3};
@@ -187,14 +188,16 @@ impl Finished {
         let eye_points = front.positions.len();
         follow(&front, Vec3::ZERO);
         let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
-        for l in &face.hairs[..face.lash_count] {
-            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, Vec3::new(0.012, 0.009, 0.007), centre);
-            follow(&front, l.points[0]);
-        }
         let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
         let normals = vertex_normals(&pos, person.triangles());
-        for l in face_rig().ok()?.brows(&pos, &normals, looks, &face.eyes) {
-            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, brow_colour(looks.hair_colour), centre);
+        let paint = looks.makeup.for_face(looks);
+        for (l, c) in lashes(&paint, &face, &normals, looks.seed)? {
+            ribbon(&mut front, &l.points, l.root_width * LASH, l.tip_width, c, centre);
+            follow(&front, l.points[0]);
+        }
+        let brow = paint.brow_paint(brow_colour(looks.hair_colour));
+        for l in face_rig().ok()?.brows(&pos, &normals, &paint.brow_params(looks), &face.eyes) {
+            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, brow, centre);
             follow(&front, l.points[0]);
         }
         roots.drain(..eye_points);
@@ -203,13 +206,67 @@ impl Finished {
         // Their own cut, in the colour they wear now.
         let cut = FaceParams { hair_colour: person.outfit.hair_color.into(), ..looks.clone() };
         let mut fall = HairFall::new(centre, &pos);
-        for s in people_hair_styled(person, &skin, strands, &cut) {
+        // A few long hairs of the temples may be combed right across the face.
+        let eyes = (face.eyes[0].centre + face.eyes[1].centre) * 0.5;
+        let grown = people_hair_styled(person, &skin, strands, &cut);
+        for s in grown.iter().filter(|s| !across(&s.strand.points, eyes)) {
             fall.starts.push(hair.positions.len() as u32);
             ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
         fall.starts.push(hair.positions.len() as u32);
         Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair, fall, creases: CreaseTable::new(person, looks) })
     }
+
+    /// `makeup` as a layer of its own, to lay over a bare face that many share:
+    /// the skin it colours, to be drawn a little off the face, and the lashes.
+    /// Like [`Self::face`] it rides on the skull. `self` is the bare face of `person`
+    /// with the same `looks`.
+    #[must_use]
+    pub fn layer(&self, person: &Person, looks: &FaceParams, makeup: Makeup) -> Option<Layer> {
+        let skin = person.pose(&PoseSpec::rest()).ok()?;
+        let rest = person.mesh(&skin);
+        let looks = FaceParams { makeup, ..looks.clone() };
+        let (made_up, _) = skin_near(person, &looks, &rest)?;
+        let mut to = vec![u32::MAX; made_up.len()];
+        let mut on = Shape::default();
+        let changed = |i: u32| Vec3::from(made_up[i as usize]).distance(self.colours[i as usize].into()) > 0.002;
+        for t in self.triangles.chunks_exact(3).filter(|t| t.iter().any(|i| changed(*i))) {
+            for &i in t {
+                let k = i as usize;
+                if to[k] == u32::MAX {
+                    to[k] = on.positions.len() as u32;
+                    on.push(rest.positions[k].into(), rest.normals[k].into(), made_up[k].into());
+                }
+                on.triangles.push(to[k]);
+            }
+        }
+        let face = people_face(person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
+        let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
+        let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
+        let mut hairs = Shape::default();
+        for (l, c) in lashes(&looks.makeup.for_face(&looks), &face, &vertex_normals(&pos, person.triangles()), looks.seed)? {
+            ribbon(&mut hairs, &l.points, l.root_width * LASH, l.tip_width, c, centre);
+        }
+        Some(Layer { skin: on, lashes: hairs })
+    }
+}
+
+/// Makeup without the face under it: see [`Finished::layer`].
+#[derive(Clone, Debug, Default)]
+pub struct Layer {
+    pub skin: Shape,
+    pub lashes: Shape,
+}
+
+/// How much wider than they are lashes are drawn, for a screen's few pixels.
+const LASH: f32 = 2.3;
+
+/// The lashes of a face with what is on them, and false ones.
+fn lashes(paint: &Makeup, face: &PeopleFace, normals: &[Vec3], seed: u32) -> Option<Vec<(HairStrand, Vec3)>> {
+    let own = face.hairs[..face.lash_count].to_vec();
+    let mut all = paint.lashes(own, Vec3::new(0.012, 0.009, 0.007), seed);
+    all.extend(paint.false_lashes(face_rig().ok()?, normals, &face.eyes, seed));
+    Some(all)
 }
 
 /// Pupil, iris, then the white, darker toward the corners and under the upper
@@ -236,6 +293,14 @@ impl Shape {
     }
 }
 
+/// Whether a hair from one temple runs over the brow or the eyes to the other side.
+fn across(hair: &[Vec3], eyes: Vec3) -> bool {
+    let root = hair.first().map_or(Vec3::ZERO, |p| *p - eyes);
+    root.x.abs() > 0.045
+        && root.y < 0.05
+        && hair.iter().map(|p| *p - eyes).any(|p| p.x * root.x.signum() < -0.01 && p.z > -0.03 && (-0.10..0.065).contains(&p.y))
+}
+
 /// A hair as a flat strip facing away from `centre`.
 fn ribbon(m: &mut Shape, points: &[Vec3], root: f32, tip: f32, colour: Vec3, centre: Vec3) {
     let first = m.positions.len() as u32;
@@ -258,6 +323,60 @@ fn ribbon(m: &mut Shape, points: &[Vec3], root: f32, tip: f32, colour: Vec3, cen
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::face_cast::{cast_member, cast_person};
+    use crate::makeup::Style;
+
+    /// No hair crosses the forehead from ear to ear, and hardly any is taken out for it.
+    #[test]
+    fn no_hair_lies_across_the_face() {
+        for name in ["Selene", "Imani", "Hana", "Signe"] {
+            let who = cast_member(name).unwrap();
+            let (person, looks) = (cast_person(who).unwrap(), who.params());
+            let one = Finished::new(&person, &looks, 3000).unwrap();
+            let eyes = (one.globes[0].centre + one.globes[1].centre) * 0.5;
+            for s in one.fall.starts.windows(2) {
+                assert!(!across(&one.hair.positions[s[0] as usize..s[1] as usize], eyes), "{name}");
+            }
+            let all = people_hair_styled(&person, &person.rest_skin(), 3000, &looks).len();
+            assert!((one.fall.starts.len() - 1) as f32 > 0.97 * all as f32, "{name}: {} of {all}", one.fall.starts.len() - 1);
+        }
+    }
+
+    /// Laid over a bare face, makeup covers what it colours and nothing else.
+    #[test]
+    fn a_layer_of_makeup_lies_on_the_face() {
+        let who = cast_member("Selene").unwrap();
+        let (person, looks) = (cast_person(who).unwrap(), who.params());
+        let bare = Finished::new(&person, &looks, 50).unwrap();
+        let top = person.rest_skin().iter().map(|p| p[1]).fold(0.0, f32::max);
+        let layer = |name: &str| bare.layer(&person, &looks, Style::named(name).unwrap().on(looks.melanin)).unwrap();
+        let (none, light, heavy) = (bare.layer(&person, &looks, Makeup::default()).unwrap(), layer("Barely there"), layer("Smoky"));
+        assert!(none.skin.triangles.is_empty());
+        assert!(!light.skin.triangles.is_empty() && !heavy.skin.triangles.is_empty());
+        for p in light.skin.positions.iter().chain(&heavy.skin.positions) {
+            assert!(p.y > top - 0.30 && p.z > -0.05, "makeup at {p}");
+        }
+        let dark = |l: &Layer| l.skin.colours.iter().map(|c| c.element_sum()).fold(f32::MAX, f32::min);
+        assert!(dark(&heavy) < 0.5 * dark(&light));
+        // Worn by one person alone it is the same without a layer.
+        let own = Finished::new(&person, &FaceParams { makeup: Style::named("Smoky").unwrap().on(looks.melanin), ..looks.clone() }, 50).unwrap();
+        assert_ne!(own.colours, bare.colours);
+        assert_eq!(own.triangles, bare.triangles);
+    }
+
+
+    /// Calm eyes do not stare: the upper lid covers the top of the iris.
+    #[test]
+    fn lids_rest_on_the_iris() {
+        for who in crate::face_cast::GENNY {
+            let person = cast_person(&who).unwrap();
+            for g in &Finished::new(&person, &who.params(), 1).unwrap().globes {
+                let over = g.centre + g.gaze * g.radius;
+                let lid = g.upper_margin.iter().filter(|p| (p.x - over.x).abs() < 0.004).map(|p| p.y - over.y).fold(0.0, f32::max);
+                assert!((0.0022..0.0061).contains(&lid) && g.iris_radius > 0.0055, "{}: {lid}", who.name);
+            }
+        }
+    }
 
     /// Game people wear few, wide hairs: one that lies across the forehead is a
     /// black stroke through the face.
@@ -287,7 +406,6 @@ mod tests {
     /// deep brown skin, Selene long hair and fair skin.
     #[test]
     fn the_cast_keep_their_own_hair_and_skin() {
-        use crate::face_cast::{cast_member, cast_person};
         let look = |name: &str| {
             let c = cast_member(name).unwrap();
             let person = cast_person(c).unwrap();
