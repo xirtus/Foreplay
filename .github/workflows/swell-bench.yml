@@ -27,6 +27,7 @@ jobs:
           $B --time 2 --bench 40 --size 960x540 | tee -a bench.txt
           $B --time 4 --shark --hit 2 --size 1920x1080 --bench 40 | tee -a bench.txt
       - name: What costs what
+        if: github.event_name == 'workflow_dispatch'
         run: python3 .github/swell_variants.py | tee -a bench.txt
       - name: Pictures
         run: target/release/swell --shots shots --dive --shark --armed --hit 3 --at -22,-7,34 --aim 0.3,-0.1,-1 --size 1200x800 --time 5 --view game,b-1.4,a-otter@0.35
