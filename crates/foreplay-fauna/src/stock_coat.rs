@@ -919,6 +919,31 @@ impl Skin {
             vec3(0.575, 0.375, 0.285),
             0.75 * dust * (1.0 - dark),
         );
+        // Rubbed brown on the point of the shoulder and low on the ham, where it
+        // lies and leans.
+        if !face {
+            let near = |at: Vec3, r: f32| {
+                let d = (vec3(0.0, q.y, q.z) - at) / r;
+                smooth(
+                    1.0,
+                    0.15,
+                    d.length() + 0.45 * noise(q * 7.0, self.seed + 81),
+                )
+            };
+            let rubbed =
+                near(vec3(0.0, 0.50, 0.30), 0.19).max(0.7 * near(vec3(0.0, 0.42, -0.50), 0.17));
+            let rubbed = rubbed
+                * smooth(0.10, 0.17, q.x.abs())
+                * (0.8 + 0.4 * noise(q * 26.0, self.seed + 82));
+            blend(
+                &mut c,
+                vec3(0.420, 0.235, 0.130),
+                0.85 * rubbed * (1.0 - dark),
+            );
+            hair *= 1.0 - 0.45 * rubbed;
+        }
+        // Longer bristles stand along the neck and the back.
+        hair *= 1.0 + 1.5 * smooth(0.075, 0.0, q.x.abs()) * smooth(0.60, 0.72, q.y);
         // It lies in the mud.
         let mud = smooth(0.30, 0.02, q.y + 0.06 * p.w) * 0.55
             + 0.25 * smooth(0.35, 0.7, noise(q * 6.0, self.seed + 14)) * smooth(0.62, 0.35, q.y);
@@ -963,8 +988,8 @@ impl Skin {
         if matches!(p.on, bone::HEAD | bone::NAPE) {
             let fold = ((m.z + 292.0 + 0.25 * (m.y - 60.0)) / 20.0).powi(2);
             let long = smooth(-40.0, 10.0, m.y) * smooth(160.0, 110.0, m.y);
-            let fold = 0.6 * (-fold).exp() * long * (1.0 - dark);
-            blend(&mut c, vec3(0.70, 0.390, 0.350), fold);
+            let fold = 0.85 * (-fold).exp() * long * (1.0 - dark);
+            blend(&mut c, vec3(0.62, 0.310, 0.275), fold);
             hair *= 1.0 - 0.5 * fold;
         }
         if limb {
