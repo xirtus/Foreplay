@@ -181,8 +181,12 @@ impl Head {
         d = join(d, pad, self.nose_soft);
         // The pad is a shield: a crease runs round it, open below.
         let [mid, size] = self.shield;
-        let ring = ((m.truncate() - mid) / size).length();
-        d += 1.7 * k * smooth(0.6, 0.72, k) * (-((ring - 1.0) / 0.075).powi(2)).exp() * smooth(mid.y - 0.75 * size.y, mid.y - 0.2 * size.y, m.y) * smooth(-20.0 * k, 0.0, m.z);
+        // No compass drew it: it wavers, and is narrower at the top.
+        let bent = flow(p * 0.035 / k).truncate() * 3.4 * k + flow(p * 0.12 / k).truncate() * 0.9 * k;
+        let from = m.truncate() - mid;
+        let ring = ((from + vec2(0.22 * from.x * smooth(-0.1, 1.0, from.y / size.y), 0.0) + bent) / size).length();
+        let sharp = smooth(0.85, 1.0, k);
+        d += (1.7 + 1.6 * sharp) * k * smooth(0.6, 0.72, k) * (-((ring - 1.0) / (0.075 - 0.015 * sharp)).powi(2)).exp() * (1.0 - 0.5 * sharp * (0.5 + noise(p * 0.05 / k)).clamp(0.0, 1.0)) * smooth(mid.y - 0.75 * size.y, mid.y - 0.2 * size.y, m.y) * smooth(-20.0 * k, 0.0, m.z);
         let [at, r] = self.nostril;
         let turn = Quat::from_rotation_y(self.nostril_turn[2]) * Quat::from_rotation_z(self.nostril_turn[0]) * Quat::from_rotation_x(self.nostril_turn[1]);
         let q = turn.inverse() * (m - at);
@@ -295,14 +299,14 @@ pub const GORILLA: Head = Head {
     bridge_thick: [10.5, 16.0],
     nose: [
         [vec3(0.0, -68.0, 32.0), vec3(23.0, 20.0, 18.0)],
-        [vec3(24.5, -79.0, 34.0), vec3(19.0, 25.0, 23.0)],
+        [vec3(24.0, -83.0, 34.0), vec3(19.5, 25.0, 23.5)],
         [vec3(7.0, -101.0, 42.0), vec3(27.0, 17.0, 20.0)],
     ],
     nose_soft: 9.0,
     shield: [vec2(0.0, -84.0), vec2(43.0, 40.0)],
-    nostril: [vec3(18.0, -80.0, 55.0), vec3(13.0, 7.8, 22.0)],
-    nostril_turn: [0.50, 0.30, 0.0],
-    mouth: [vec3(0.0, -143.0, 57.0), vec3(51.0, -141.0, 36.0)],
+    nostril: [vec3(17.8, -80.0, 55.0), vec3(14.5, 5.4, 22.0)],
+    nostril_turn: [0.60, 0.30, 0.0],
+    mouth: [vec3(0.0, -143.0, 57.0), vec3(56.0, -135.0, 31.0)],
     forms: &[
         // Brain case, crest and the temples' muscles.
         f([0.0, 45.0, -95.0], [76.0, 68.0, 92.0], 1.0),
@@ -328,10 +332,10 @@ pub const GORILLA: Head = Head {
         b([26.0, -160.0, 2.0], [76.0, -104.0, -76.0], 28.0, 28.0, 26.0),
         b([0.0, -120.0, -60.0], [0.0, -60.0, -150.0], 62.0, 90.0, 40.0),
     ],
-    ear: vec3(96.0, 40.0, -97.0),
+    ear: vec3(103.0, 38.0, -92.0),
     ear_size: vec2(48.0, 32.0),
-    ear_out: 0.20,
-    folds: 1.0,
+    ear_out: 0.42,
+    folds: 0.50,
     rims: 1.0,
 };
 

@@ -163,13 +163,27 @@ fn face(body: &Body, how: &Face, q: Vec3, skin: Vec3, colour: Vec3) -> (Tuft, f3
 fn head(body: &Body, q: Vec3, n: Vec3, wild: f32, skin: Vec3, black: Vec3) -> Tuft {
     // The bare face: over the brow, down beside the eyes, along the cheeks.
     const FACE: Face = Face {
-        mask: &[[31.0, 0.0], [30.0, 46.0], [22.0, 72.0], [8.0, 78.0], [-22.0, 68.0], [-60.0, 60.0], [-105.0, 62.0], [-146.0, 60.0], [-166.0, 34.0], [-178.0, 6.0]],
-        long: [26.0, 34.0, 46.0, 42.0],
+        mask: &[[27.0, 0.0], [28.0, 44.0], [19.0, 68.0], [6.0, 72.0], [-22.0, 62.0], [-58.0, 50.0], [-88.0, 49.0], [-112.0, 58.0], [-142.0, 56.0], [-160.0, 32.0], [-170.0, 6.0]],
+        long: [26.0, 30.0, 38.0, 42.0],
         nape: 22.0,
     };
     // The brow of the crown has a brown breath.
     let brown = smooth(45.0, 80.0, q.y + wild) * smooth(-90.0, -20.0, q.z) * smooth(0.0, 0.5, n.z + 0.5);
-    face(body, &FACE, q, skin, black.lerp(vec3(0.034, 0.018, 0.012), 0.7 * brown)).0
+    // Darker round the eyes and in their corners.
+    let eye = (vec3(q.x.abs(), q.y, q.z) - body.build.head.eye).length();
+    let skin = skin * (1.35 - 0.75 * smooth(34.0, 16.0, eye) + 0.12 * noise(q * 0.06));
+    let (mut own, out) = face(body, &FACE, q, skin, black.lerp(vec3(0.034, 0.018, 0.012), 0.22 * brown));
+    // Short hairs stand loosely on the brow, the cheeks and round the mouth,
+    // so that the bare skin has no edge.
+    let loose = smooth(-26.0, 6.0, out + 9.0 * noise(q * 0.09)) * smooth(-16.0, 4.0, q.y.abs().max(q.x.abs() - 40.0) - 22.0);
+    if out < 14.0 {
+        own.long = own.long.max(1.4 + 8.0 * loose * loose);
+        own.thick = own.thick.max(0.06 + 0.75 * loose);
+    }
+    // Before the ear the hair is short.
+    let ear = vec3(q.x.abs(), q.y, q.z) - body.build.head.ear;
+    own.long *= 1.0 - 0.8 * smooth(58.0, 26.0, ear.length()) * smooth(-24.0, 0.0, ear.z);
+    own
 }
 
 /// Black over skin that is dark in places and pale in others, with a white

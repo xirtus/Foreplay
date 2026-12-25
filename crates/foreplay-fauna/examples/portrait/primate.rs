@@ -162,7 +162,7 @@ fn clay(out: &str, body: &Body, (w, h): (usize, usize), rays: usize) {
 
 /// Bare black skin, `p` in millimetres of the head at rest. `uv` holds how wet
 /// it is. `fine` is the width of a pixel there, in millimetres.
-fn bare(p: Vec3, c: &Corner, fine: f32) -> Matter {
+fn bare(p: Vec3, c: &Corner, fine: f32, deep: f32) -> Matter {
     let wet = c.uv.x;
     let near = smooth(0.80, 0.22, fine) * (1.0 - wet);
     // Fine lines that cross, none of them straight or everywhere: some run
@@ -181,13 +181,13 @@ fn bare(p: Vec3, c: &Corner, fine: f32) -> Matter {
     let tilt = vec3(line(p + Vec3::X * e) - h, line(p + Vec3::Y * e) - h, line(p + Vec3::Z * e) - h) / e;
     let tilt = tilt - c.n * tilt.dot(c.n);
     let grain = flow(p * 3.1) * 0.09 + flow(p * 1.2) * 0.05;
-    let shade = 1.0 - 0.35 * h.min(1.0) * near + 0.20 * noise(p * 0.08);
+    let shade = 1.0 - 0.35 * deep * h.min(1.0) * near + 0.20 * noise(p * 0.08);
     Matter {
         colour: c.colour * shade,
         through: Vec3::ZERO,
         rough: 0.50 - 0.38 * wet + 0.06 * noise(p * 0.11),
         gloss: 0.045,
-        n: (c.n + (tilt * 0.17 + grain) * near).normalize(),
+        n: (c.n + (tilt * 0.17 * deep + grain) * near).normalize(),
         film: Vec2::ZERO,
     }
 }
@@ -232,7 +232,7 @@ fn study(out: &str, head: &Head, who: AnimalEye, w: usize, rays: usize, grey: bo
             return Some(Matter { colour: c.colour, through: Vec3::ZERO, rough: 0.45, gloss: 0.04, n: c.n, film: Vec2::ZERO });
         }
         let own = Corner { n: back * c.n, ..*c };
-        let m = bare(back * c.p / MM, &own, fine / MM);
+        let m = bare(back * c.p / MM, &own, fine / MM, 1.0);
         Some(Matter { n: turn * m.n, ..m })
     };
     let sky = |d: Vec3| if grey { vec3(0.24, 0.29, 0.21) + vec3(0.60, 0.64, 0.72) * smooth(-0.1, 0.9, d.y) } else { clearing(d) };
@@ -443,7 +443,8 @@ fn alive(out: &str, body: &Body, kind: &Kind, who: AnimalEye, size: (usize, usiz
         let own = Corner { n: back * c.n, ..*c };
         // Lines are finer on small faces.
         let k = head.scale.sqrt();
-        let m = bare(skull.own(c.p / MM) / k, &own, fine / MM / k);
+        // The large apes are the most wrinkled.
+        let m = bare(skull.own(c.p / MM) / k, &own, fine / MM / k, 1.0 + 0.7 * smooth(0.85, 1.0, head.scale));
         Some(Matter { n: skull.turn * m.n, ..m })
     };
     picture_of(out, body, kind, tris, &matter, size, rays);
