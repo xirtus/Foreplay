@@ -4,6 +4,7 @@ use crate::eye::{self, AnimalEye};
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{save, smooth};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::primate::game::Rig;
 use foreplay_fauna::primate::body::{Body, Frame, On, mirror};
 use foreplay_fauna::primate::coat::{Pelt, Tuft, tuft};
 use foreplay_fauna::primate::head::Head;
@@ -441,19 +442,37 @@ fn alive(out: &str, body: &Body, kind: &Kind, who: AnimalEye, size: (usize, usiz
     picture_of(out, body, kind, tris, &matter, size, rays);
 }
 
+/// The body that games get, in its pose or as it is at rest.
+fn played(out: &str, kind: &Kind, rest: bool, size: (usize, usize), rays: usize) {
+    let rig = Rig::new(kind);
+    let grown = kind.grow(1.0, numbers("LOCKS").map_or(60_000, |v| v[0] as usize));
+    println!("{}: {} vertices, {} triangles", kind.name, grown.vertices.len(), grown.indices.len() / 3);
+    let stance = (kind.stands)(&rig.build);
+    let mut pose = rig.pose(&stance);
+    if rest {
+        pose.joints = grown.rest.iter().map(|&p| (Quat::IDENTITY, p)).collect();
+    }
+    let at = grown.posed(&pose);
+    let locks = |i: u32| grown.locks.iter().any(|l| l.contains(&i));
+    let c = |i: u32| Corner { p: at[i as usize].0, n: at[i as usize].1, colour: grown.vertices[i as usize].colour, uv: vec2(grown.vertices[i as usize].rough, 0.0) };
+    let tris: Vec<Tri> = grown.indices.chunks_exact(3).map(|t| Tri { c: [t[0], t[1], t[2]].map(c), kind: if locks(t[0]) { HAIR } else { HIDE } }).collect();
+    let matter = |kind: u16, c: &Corner, _: bool, fine: f32| {
+        if let Some(m) = forest::matter(kind, c, fine) {
+            return Some(m);
+        }
+        Some(Matter { colour: c.colour, through: Vec3::ZERO, rough: c.uv.x, gloss: 0.045, n: c.n, film: Vec2::ZERO })
+    };
+    picture_of(out, &Body::new(rig.build.clone(), &stance), kind, tris, &matter, size, rays);
+}
+
 pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let kind = primate::called(what).expect("a kind we have");
-    let who = match kind.name {
-        "chimpanzee" => AnimalEye::Chimpanzee,
-        "orangutan" => AnimalEye::Orangutan,
-        "gibbon" => AnimalEye::Gibbon,
-        "mandrill" => AnimalEye::Mandrill,
-        "macaque" => AnimalEye::Macaque,
-        "capuchin" => AnimalEye::Capuchin,
-        _ => AnimalEye::Gorilla,
-    };
+    let who = kind.sight;
     let build = kind.shape.build();
     let within = what.rsplit_once('-').map(|w| w.1).filter(|w| ["bones", "muscles", "organs", "skull"].contains(w));
+    if what.contains("-game") {
+        return played(out, kind, what.ends_with("-rest"), (w, h), rays);
+    }
     if what == kind.name || what.ends_with("-form") || within.is_some() {
         let stance = (kind.stands)(&build);
         let body = Body::new(build, &stance);

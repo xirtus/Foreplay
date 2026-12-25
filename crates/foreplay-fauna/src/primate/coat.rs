@@ -365,7 +365,7 @@ pub fn mandrill(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         let crest = smooth(34.0, 8.0, m.x + 6.0 * wild) * smooth(20.0, 45.0, q.y);
         own.silver = 0.62 * (1.0 - 0.9 * crest);
         own.pale = GOLD;
-        let beard = smooth(-172.0, -188.0, y) * smooth(-262.0, -222.0, y) * smooth(40.0, 20.0, m.x);
+        let beard = smooth(-172.0, -188.0, y) * smooth(-262.0, -222.0, y) * smooth(40.0, 20.0, m.x) * smooth(-80.0, -35.0, q.z / k);
         own.colour = own.colour.lerp(vec3(0.52, 0.27, 0.050), beard);
         own.silver *= 1.0 - beard;
         // White whiskers all round the mouth.

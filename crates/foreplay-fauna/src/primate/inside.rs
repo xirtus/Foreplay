@@ -106,3 +106,44 @@ pub fn foot_bones(body: &Body, side: usize, p: Vec3) -> f32 {
     let mid = egg(q - vec3(0.0, -0.36 * heel, 0.30 * heel), vec3(0.40, 0.17, 0.22) * heel);
     far.min(hind).min(mid)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::ALL;
+    use super::*;
+    use crate::shape::nets;
+
+    #[test]
+    fn every_skull_lies_under_its_skin() {
+        for kind in ALL {
+            let build = kind.shape.build();
+            let body = Body::new(build.clone(), &(kind.stands)(&build));
+            let k = build.head.scale;
+            let s = nets(vec3(-140.0, -240.0, -270.0) * k, vec3(140.0, 205.0, 160.0) * k, 5.0 * k, &|p| build.head.skull(p).min(build.head.jaw(p)));
+            assert!(s.p.len() > 2000, "{}", kind.name);
+            let out: Vec<Vec3> = s.p.iter().filter(|&&p| body.far(body.face(p)) > k).map(|&p| p / k).collect();
+            assert!(out.len() * 50 < s.p.len(), "{}: {} of {} poke out, as at {:?}", kind.name, out.len(), s.p.len(), out.iter().step_by(1 + out.len() / 9).map(|p| p.round()).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn the_scan_goes_into_every_kind() {
+        use foreplay_people::inner_body::{Beast, BodyScan, Tissue};
+        let scan = BodyScan::builtin();
+        for kind in ALL {
+            let build = kind.shape.build();
+            let body = Body::new(build.clone(), &(kind.stands)(&build));
+            let (joints, elbows) = joints(&body);
+            let round = |s: &str, p: Vec3| skin(&body, s, p);
+            let whole = |p: Vec3| body.far(p / MM) * MM;
+            let fit = scan.carried(&Beast { joints, elbows, skin: &round, whole: &whole, hips: 1.4 }).expect("every joint is there");
+            let mut worst = 0.0f32;
+            for (i, part) in scan.parts.iter().enumerate() {
+                if part.tissue == Tissue::Muscle && !scan.in_head(&fit, i) {
+                    worst = fit.positions[i].iter().step_by(23).map(|&p| whole(p)).fold(worst, f32::max);
+                }
+            }
+            assert!(worst < 0.012, "{}: a muscle stands {worst} m out of the skin", kind.name);
+        }
+    }
+}

@@ -197,6 +197,9 @@ impl Head {
         // The notch between the horns.
         let notch = vec3(0.0, h - 1.12 * long, w - 0.45 * half).length() - 0.50 * half;
         d = cut(d, notch, 3.0 * k);
+        // Never out of the flesh of the chin; behind it the throat hides more.
+        let throat = smooth(row.z - 10.0 * k, angle.z + 30.0 * k, m.z);
+        d = overlap(d, self.bulk(m) + (3.0 - 21.0 * throat) * k, 8.0 * k);
         d + 0.4 * k * noise(p * 0.07 / k)
     }
 

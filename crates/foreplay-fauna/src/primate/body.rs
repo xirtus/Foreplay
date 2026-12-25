@@ -153,9 +153,12 @@ pub struct Ray {
     pub thick: [f32; 2],
     /// Out of the nail.
     pub back: Vec3,
+    /// How each of the three bones is turned; it runs along its `-y`.
+    pub turns: [Quat; 3],
 }
 
 /// One animal in one pose.
+#[derive(Clone, Debug)]
 pub struct Body {
     pub build: Build,
     /// Of the left and of the right side, the right one mirrored.
@@ -173,7 +176,7 @@ pub fn mirror(p: Vec3) -> Vec3 {
     vec3(-p.x, p.y, p.z)
 }
 
-fn flip(q: Quat) -> Quat {
+pub(super) fn flip(q: Quat) -> Quat {
     Quat::from_xyzw(q.x, -q.y, -q.z, q.w)
 }
 
@@ -277,12 +280,14 @@ impl Body {
                     let base = if foot { Quat::from_rotation_y(d.lean) * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) } else { Quat::from_rotation_z(d.lean) };
                     let mut joints = [d.root; 4];
                     let mut back = Vec3::Z;
+                    let mut turns = [f.turn; 3];
                     for k in 0..3 {
                         let turn = base * Quat::from_rotation_x(-curl[k] - own);
                         joints[k + 1] = joints[k] + turn * Vec3::NEG_Y * d.long[k];
                         back = turn * Vec3::Z;
+                        turns[k] = f.turn * turn;
                     }
-                    Ray { joints: joints.map(|p| f.put(p)), thick: d.thick, back: f.turn * back }
+                    Ray { joints: joints.map(|p| f.put(p)), thick: d.thick, back: f.turn * back, turns }
                 })
             })
         });
@@ -438,6 +443,42 @@ impl Body {
             }
         }
         (best.0, best.1)
+    }
+}
+
+impl Body {
+    /// How much each bone moves a place on the skin, not yet as shares of one:
+    /// `(side, bone, how much)`. Flesh between two bones goes from the one to
+    /// the other along its length.
+    pub(super) fn pulls(&self, p: Vec3) -> Vec<(usize, On, f32)> {
+        let soft = 16.0 * self.build.size;
+        let q = self.bone(0, On::Head).own(p);
+        let head = if q.length() < 330.0 { self.build.head.far(q) } else { f32::MAX };
+        let mut near = vec![(0, [On::Head; 2], 0.0, head)];
+        if !self.tail.is_empty() {
+            near.push((0, [On::Tail; 2], 0.0, self.tail_far(p)));
+        }
+        for side in 0..2 {
+            let p = if side == 0 { p } else { mirror(p) };
+            for (m, f) in self.masses[side].iter().zip(&self.build.flesh) {
+                let (on, t) = match f {
+                    Flesh::Limb { on, .. } => (*on, ((p - m.a).dot(m.b - m.a) / m.a.distance_squared(m.b).max(1.0)).clamp(0.0, 1.0)),
+                    Flesh::Egg { on, .. } => ([*on; 2], 0.0),
+                };
+                near.push((side, on, crate::coat::smooth(0.15, 0.85, t), m.far(p)));
+            }
+            near.push((side, [On::Hand; 2], 0.0, self.digits(side, 0, p)));
+            near.push((side, [On::Foot; 2], 0.0, self.digits(side, 1, p)));
+        }
+        let least = near.iter().map(|n| n.3).fold(f32::MAX, f32::min);
+        near.into_iter()
+            .filter(|n| n.3 - least < 6.0 * soft)
+            .flat_map(|(side, on, t, d)| {
+                let w = (-(d - least) / soft).exp();
+                [(side, on[0], w * (1.0 - t)), (side, on[1], w * t)]
+            })
+            .filter(|x| x.2 > 1e-3)
+            .collect()
     }
 }
 
