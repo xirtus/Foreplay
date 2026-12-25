@@ -12,7 +12,11 @@ use crate::wild_coat::{Place, blend};
 use bevy_math::{Vec3, vec3};
 
 #[rustfmt::skip]
-static STREAKS: [Stroke; 14] = [
+static STREAKS: [Stroke; 18] = [
+    (0.6, &[[17.4, -5.3, 16.9], [29.1, -16.1, 13.5], [38.1, -33.4, 11.4]]),
+    (0.7, &[[15.6, -1.5, 12.9], [23.7, -4.6, 10.4], [34.4, -24.7, 7.5]]),
+    (0.7, &[[12.5, 0.1, 8.8], [20.5, -2.9, 6.3], [31.1, -21.2, 4.2]]),
+    (0.6, &[[13.0, 0.0, 5.0], [21.0, -5.0, 2.5], [29.0, -20.0, 0.5]]),
     (1.0, &[[41.1, -44.0, 50.3], [46.1, -49.1, 43.5], [50.7, -54.4, 33.4], [50.1, -58.2, 17.1]]),
     (1.0, &[[51.4, -55.6, 27.3], [49.4, -59.5, 7.4], [47.0, -62.0, -14.0], [44.0, -62.0, -28.0]]),
     (1.1, &[[40.8, -36.5, 25.6], [47.0, -44.2, 20.2], [46.6, -48.0, 5.6], [43.0, -49.9, -9.0]]),
@@ -44,7 +48,7 @@ impl Skin {
     pub(crate) fn lynx_head(&self, p: &Place, own: Vec3) -> Spot {
         let m = mask::as_lion(mask::LYNX, own);
         let m = vec3(m.x.max(0.0), m.y, m.z);
-        let broad = vec3(m.x * 1.10, m.y, 42.0 + (m.z - 42.0) / 1.25);
+        let broad = vec3(m.x * 1.20, m.y, 42.0 + (m.z - 42.0) / 1.25);
         let nose = match self.lion_nose(p, broad, vec3(0.150, 0.074, 0.060), 0.25) {
             Ok(nose) if p.on == bone::HEAD => return nose,
             Ok(_) => -9.0,
@@ -66,7 +70,7 @@ impl Skin {
         blend(&mut c, vec3(0.235, 0.160, 0.102) * (1.0 + 0.5 * grit), bridge * 0.50);
         // The cheeks are paler than the rest.
         let cheek = smooth(46.0, 66.0, m.x + ragged) * smooth(112.0, 92.0, m.z + ragged) * smooth(-60.0, -90.0, m.y);
-        blend(&mut c, vec3(0.430, 0.395, 0.350) * (1.0 + 0.3 * grit), cheek * smooth(0.30, -0.20, tuft) * 0.70);
+        blend(&mut c, vec3(0.430, 0.395, 0.350) * (1.0 + 0.3 * grit), cheek * smooth(0.34, -0.16, tuft) * 0.85);
 
         // White round the inner corner and over it, and a white line under the eye.
         let over = near(m, &[[36.0, -102.0, 118.0], [42.0, -110.0, 138.0]]);

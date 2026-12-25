@@ -181,7 +181,8 @@ pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] 
     // A mountain lion's and a bobcat's hardly show.
     let shy = match who {
         Cat::Puma => 0.8,
-        Cat::Bobcat | Cat::Lynx => 0.65,
+        Cat::Bobcat => 0.65,
+        Cat::Lynx => 0.85,
         Cat::Lioness => 0.35,
         _ => 0.0,
     };
