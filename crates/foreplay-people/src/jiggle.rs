@@ -36,6 +36,7 @@
 
 use crate::basis::Basis;
 use crate::body_shape::BodyArea;
+use crate::life::Life;
 use crate::living::regions;
 use crate::motion::Motion;
 use crate::person::{Person, PersonError, PersonRecipe};
@@ -75,6 +76,17 @@ const PRESS: f32 = 3.0;
 const FAT_REACH: f32 = 0.8;
 const MUSCLE_REACH: f32 = 0.2;
 
+/// What age does to the layer when [`JiggleControls::slack`] is 1. Old skin
+/// springs back less and creeps more, on every part of the body measured
+/// (doi 10.1007/BF00375720, doi 10.1111/j.1600-0846.2008.00302.x). GUESS: the
+/// amounts; those papers measured skin, not the flesh under it.
+const SLACK_SOFT: f32 = 0.9;
+const SLACK_REACH: f32 = 0.4;
+/// The share of a swing that lags behind, and how long it takes to come back,
+/// seconds.
+const CREEP: f32 = 0.35;
+const CREEP_TIME: f32 = 0.45;
+
 /// Dials; 1 is true to life, 0 is off.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JiggleControls {
@@ -84,6 +96,29 @@ pub struct JiggleControls {
     pub firmness: f32,
     /// How deep the chest and belly breathe.
     pub breath: f32,
+    /// How far age has loosened skin and flesh: 0 as at 30, 1 as in the
+    /// eighties. [`Jiggle::new`] takes it from the person ([`slack_at`]).
+    pub slack: f32,
+}
+
+/// [`JiggleControls::slack`] of an adult of this age. Training holds the flesh
+/// a little better.
+#[must_use]
+pub fn slack_at(life: &Life) -> f32 {
+    let years = ((life.age_years - 32.0) / 50.0).clamp(0.0, 1.25);
+    years.powf(1.2) * (1.2 - 0.4 * life.fitness.clamp(0.0, 1.0))
+}
+
+/// Where flesh hangs loose first: 1 at the belly and the backs of the arms.
+fn loosens(r: SkinRegion) -> f32 {
+    match r {
+        SkinRegion::Scalp | SkinRegion::Forehead | SkinRegion::Hands | SkinRegion::Feet => 0.0,
+        SkinRegion::Face | SkinRegion::Calves | SkinRegion::Forearms => 0.4,
+        SkinRegion::UpperBack | SkinRegion::Shoulders => 0.5,
+        SkinRegion::Chest | SkinRegion::LowerBack | SkinRegion::Knees => 0.7,
+        SkinRegion::Hips | SkinRegion::Thighs => 0.85,
+        SkinRegion::Neck | SkinRegion::Belly | SkinRegion::UpperArms => 1.0,
+    }
 }
 
 impl Default for JiggleControls {
@@ -92,6 +127,7 @@ impl Default for JiggleControls {
             amount: 1.0,
             firmness: 1.0,
             breath: 1.0,
+            slack: 0.0,
         }
     }
 }
@@ -113,6 +149,10 @@ pub struct Jiggle {
     fat: Vec<f32>,
     muscle: Vec<f32>,
     hangs: [Hang; 2],
+    /// How much of [`JiggleControls::slack`] each vertex feels.
+    loose: Vec<f32>,
+    /// The part of the swing that comes back late.
+    creep: Vec<Vec3A>,
     /// Extra stiffness from tight clothes.
     support: Vec<f32>,
     breath: Vec<f32>,
@@ -337,6 +377,8 @@ impl Jiggle {
             })
             .collect();
         even(&mut extra, 6);
+        let mut loose: Vec<f32> = place.iter().map(|&p| loosens(p)).collect();
+        even(&mut loose, 12);
         // Weight on the body is weight on the breasts as well.
         let most = bust.iter().copied().fold(1e-6, f32::max);
         bust.iter_mut().zip(&extra).for_each(|(b, e)| *b += 0.5 * e * (*b / most) * (1.0 - r.sex.clamp(0.0, 1.0)));
@@ -366,7 +408,9 @@ impl Jiggle {
             .collect();
         let zero = vec![Vec3A::ZERO; n];
         Ok(Self {
-            controls: JiggleControls::default(),
+            controls: JiggleControls { slack: slack_at(&r.life()), ..JiggleControls::default() },
+            loose,
+            creep: zero.clone(),
             fat,
             muscle,
             hangs,
@@ -419,13 +463,17 @@ impl Jiggle {
         self.started = false;
     }
 
+    fn slack(&self, i: usize) -> f32 {
+        self.controls.slack.clamp(0.0, 2.0) * self.loose[i]
+    }
+
     /// Spring rate over mass, 1/s^2: the fat and the muscle under it give way
     /// one after the other.
     fn stiffness(&self, i: usize, tension: f32) -> f32 {
         let (f, m) = (self.fat[i], self.muscle[i]);
         let give = f * f / FAT + m * m / (MUSCLE * (1.0 + TENSED * tension.clamp(0.0, 1.0)));
         let own = std::f32::consts::FRAC_PI_2.powi(2) / give.max(1e-6);
-        own * (1.0 + self.support[i]) * self.controls.firmness.max(0.05).powi(2)
+        own * (1.0 + self.support[i]) / (1.0 + SLACK_SOFT * self.slack(i)) * self.controls.firmness.max(0.05).powi(2)
     }
 
     /// Moves the flesh on by `dt` seconds. `mats` are the pose's bone matrices
@@ -448,7 +496,10 @@ impl Jiggle {
         let tense = |i: usize| drive.tension.and_then(|t| t.get(i)).copied().unwrap_or(0.0);
         let stiff: Vec<f32> = (0..n).map(|i| self.stiffness(i, tense(i))).collect();
         let reach: Vec<f32> = (0..n)
-            .map(|i| FAT_REACH * self.fat[i] + MUSCLE_REACH * self.muscle[i] * (1.0 - 0.8 * tense(i).clamp(0.0, 1.0)) + 1e-4)
+            .map(|i| {
+                let muscle = MUSCLE_REACH * self.muscle[i] * (1.0 - 0.8 * tense(i).clamp(0.0, 1.0));
+                (FAT_REACH * self.fat[i] + muscle) * (1.0 + SLACK_REACH * self.slack(i)) + 1e-4
+            })
             .collect();
 
         // Nobody goes 60 m/s from one frame to the next: that is a cut.
@@ -458,6 +509,7 @@ impl Jiggle {
             if !self.started || dt != 0.0 {
                 for i in 0..n {
                     self.off[i] = held(pull[i] / stiff[i], reach[i]);
+                    self.creep[i] = self.off[i] * (CREEP * self.slack(i));
                     (self.vel[i], self.speed[i], self.pace[i]) = (Vec3A::ZERO, Vec3A::ZERO, Vec3A::ZERO);
                 }
                 for h in &mut self.hangs {
@@ -471,7 +523,7 @@ impl Jiggle {
         } else {
             let speed: Vec<Vec3A> = (0..n).map(|i| (goal[i] - self.last[i]) / dt).collect();
             // What each breast feels: the ribs' speed at both ends of the frame.
-            let firm: f32 = self.controls.firmness.max(0.05).powi(2);
+            let firm: f32 = self.controls.firmness.max(0.05).powi(2) / (1.0 + 0.5 * SLACK_SOFT * self.controls.slack.clamp(0.0, 2.0));
             let mut hangs = std::mem::take(&mut self.hangs);
             let felt = hangs.each_ref().map(|h| {
                 let held = h.mean(|i| Vec3A::splat(self.support[i])).x;
@@ -527,6 +579,10 @@ impl Jiggle {
             }
             self.left = dt - (at - TICK);
             self.speed = speed;
+            let back = 1.0 - (-dt / CREEP_TIME).exp();
+            for i in 0..n {
+                self.creep[i] = self.creep[i].lerp(self.off[i] * (CREEP * self.slack(i)), back);
+            }
             self.hangs = hangs;
         }
         self.last = goal;
@@ -559,7 +615,7 @@ impl Jiggle {
         }
         for i in 0..n {
             let swell = 0.5 * self.fat[i] * rise[i].clamp(-0.4, 0.4);
-            let move_ = self.off[i] + self.vel[i] * self.left + out[i] * swell + swung[i];
+            let move_ = self.off[i] + self.creep[i] + self.vel[i] * self.left + out[i] * swell + swung[i];
             self.out[i] = (self.last[i] + move_ * self.controls.amount).to_array();
         }
         &self.out
