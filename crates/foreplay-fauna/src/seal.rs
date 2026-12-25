@@ -136,10 +136,7 @@ impl Oar {
     }
     #[must_use]
     pub fn place(&self, q: Vec3) -> Vec3 {
-        self.root
-            + self.way * q.x
-            + self.lead * q.y
-            + self.up * (q.z - self.droop * q.x * q.x)
+        self.root + self.way * q.x + self.lead * q.y + self.up * (q.z - self.droop * q.x * q.x)
     }
 }
 
@@ -148,7 +145,8 @@ impl Oar {
     /// world.
     #[must_use]
     pub fn square(&self, q: Vec3, n: Vec3) -> Vec3 {
-        (self.way * (n.x + 2.0 * self.droop * q.x * n.z) + self.lead * n.y + self.up * n.z).normalize_or(self.up)
+        (self.way * (n.x + 2.0 * self.droop * q.x * n.z) + self.lead * n.y + self.up * n.z)
+            .normalize_or(self.up)
     }
 }
 
@@ -249,13 +247,25 @@ fn harbour_face(q: Vec3) -> f32 {
     // The side of the muzzle runs on from the inner corner of the eye.
     d = join(
         d,
-        limb(m, vec3(16.0, -16.0, 19.0), vec3(60.0, -32.0, 21.0), 14.0, 21.0),
+        limb(
+            m,
+            vec3(16.0, -16.0, 19.0),
+            vec3(60.0, -32.0, 21.0),
+            14.0,
+            21.0,
+        ),
         16.0,
     );
     // From the cheek along the lower jaw.
     d = join(
         d,
-        limb(m, vec3(-26.0, -62.0, 36.0), vec3(54.0, -64.0, 19.0), 38.0, 23.0),
+        limb(
+            m,
+            vec3(-26.0, -62.0, 36.0),
+            vec3(54.0, -64.0, 19.0),
+            38.0,
+            23.0,
+        ),
         26.0,
     );
     // The pads of the whiskers bulge, with a deep line between them.
@@ -290,7 +300,10 @@ fn harbour_face(q: Vec3) -> f32 {
     d += 1.5 * bell(line, 3.2) * smooth(30.0, 44.0, q.x);
     d = cut(d, gap.max(-d - 9.0), 2.2);
     let groove = (m.z - 0.7).max(q.y + 25.0).max(lip - q.y).max(80.0 - q.x);
-    d += 1.6 * bell(m.z, 2.4) * smooth(-24.0, -31.0, q.y) * smooth(lip - 2.0, lip + 3.0, q.y)
+    d += 1.6
+        * bell(m.z, 2.4)
+        * smooth(-24.0, -31.0, q.y)
+        * smooth(lip - 2.0, lip + 3.0, q.y)
         * smooth(80.0, 92.0, q.x);
     d = cut(d, groove.max(-d - 5.0), 2.0);
     // Nostrils: two slits in a V, half open.
@@ -560,7 +573,8 @@ impl Posture {
         let own = noise(vec3(s.s * 9.0, round * 1.3, 3.0));
         let neck = smooth(0.13, 0.20, s.s) * smooth(0.50, 0.32, s.s);
         let fold = (s.s * 150.0 + 3.5 * own + 0.8 * round.cos()).sin();
-        let fold = fold.abs().powf(0.6) * smooth(-0.3, 0.5, noise(vec3(s.s * 14.0, round * 1.9, 9.0)));
+        let fold =
+            fold.abs().powf(0.6) * smooth(-0.3, 0.5, noise(vec3(s.s * 14.0, round * 1.9, 9.0)));
         egg(s.off, vec3(high.min(wide), high, wide)) - 0.0022 * neck * fold
             + 0.0035 * noise(p * 7.0) * smooth(0.12, 0.3, s.s)
     }
@@ -575,7 +589,11 @@ impl Posture {
         }
         for (i, o) in self.oars.iter().enumerate() {
             let hind = i > 1;
-            let paddle = if hind { &self.kind.hind } else { &self.kind.fore };
+            let paddle = if hind {
+                &self.kind.hind
+            } else {
+                &self.kind.fore
+            };
             let e = o.local(p);
             if e.length() > 1.6 * paddle.long + 0.1 {
                 continue;
@@ -583,7 +601,13 @@ impl Posture {
             // The arm comes out of the body in a sleeve of skin.
             let r = paddle.thick[0];
             let sleeve = if hind {
-                limb(p, o.root - o.way * 0.10, o.root + o.way * 0.05, 0.036, 0.018)
+                limb(
+                    p,
+                    o.root - o.way * 0.10,
+                    o.root + o.way * 0.05,
+                    0.036,
+                    0.018,
+                )
             } else {
                 limb(
                     p,
@@ -614,7 +638,11 @@ impl Posture {
         let q = self.head.0.inverse() * (p - self.head.1);
         let mut way = self.spot(p).back;
         for (i, o) in self.oars.iter().enumerate() {
-            let paddle = if i > 1 { &self.kind.hind } else { &self.kind.fore };
+            let paddle = if i > 1 {
+                &self.kind.hind
+            } else {
+                &self.kind.fore
+            };
             let e = o.local(p);
             let on = smooth(0.05, 0.02, paddle.far(e)) * smooth(-0.05, 0.02, e.x);
             way = way.lerp(o.way, on);
@@ -680,7 +708,11 @@ impl Kind {
         let line = (m.y - (self.lips)(m)).abs();
         let mouth = smooth(3.0, 1.2, line) * smooth(28.0, 38.0, m.x);
         let hole = m - self.ear;
-        let hole = vec2(hole.x * 0.94 + hole.y * 0.35, (hole.y - hole.x * 0.35) * 0.55).length();
+        let hole = vec2(
+            hole.x * 0.94 + hole.y * 0.35,
+            (hole.y - hole.x * 0.35) * 0.55,
+        )
+        .length();
         let ear = smooth(3.6, 2.2, hole);
         lid.max(self.nose(m)).max(mouth).max(ear)
     }
@@ -689,7 +721,13 @@ impl Kind {
     #[must_use]
     pub fn within(&self, q: Vec3) -> f32 {
         let m = both(q) / MM;
-        let d = limb(m, vec3(103.0, -25.0, 7.0), vec3(94.0, -12.0, 16.5), 2.6, 3.8);
+        let d = limb(
+            m,
+            vec3(103.0, -25.0, 7.0),
+            vec3(94.0, -12.0, 16.5),
+            2.6,
+            3.8,
+        );
         smooth(0.8, -0.4, d)
     }
 
@@ -698,7 +736,13 @@ impl Kind {
         let low = vec3(107.0, -27.0, 5.0);
         let high = vec3(98.0, -11.0, 17.0);
         let d = limb(m, low, high, 5.2, 6.0);
-        let mid = limb(m, vec3(107.0, -28.0, 0.0), vec3(106.0, -18.0, 0.0), 3.6, 5.5);
+        let mid = limb(
+            m,
+            vec3(107.0, -28.0, 0.0),
+            vec3(106.0, -18.0, 0.0),
+            3.6,
+            5.5,
+        );
         smooth(4.0, -0.5, d.min(mid))
     }
 
@@ -753,7 +797,9 @@ impl Kind {
                     vec3(-0.35, 1.0, 0.25) + own * 0.7
                 } else {
                     let t = smooth(100.0, 54.0, q.x);
-                    vec3(0.35 - 0.95 * t, -0.30 - 0.004 * (-31.0 - q.y), 0.55) + n * 0.5 + own * 0.22
+                    vec3(0.35 - 0.95 * t, -0.30 - 0.004 * (-31.0 - q.y), 0.55)
+                        + n * 0.5
+                        + own * 0.22
                 };
                 let way = way.normalize();
                 // Stiff at the root, then it bends down and back.
@@ -828,7 +874,9 @@ impl Coat {
         let on_head = smooth(0.16, 0.06, s) * smooth(0.30, 0.2, q.length());
         // Dark saddle along the back, fading down the sides.
         let top = smooth(0.0, 0.95, up + 0.30 * cloud) * (1.0 - 0.55 * on_head);
-        let mut c = self.belly.lerp(self.back, 0.30 * smooth(-0.4, 0.5, up + 0.1 * cloud));
+        let mut c = self
+            .belly
+            .lerp(self.back, 0.30 * smooth(-0.4, 0.5, up + 0.1 * cloud));
         c = c.lerp(self.back * 0.45, 0.88 * top);
         c *= 1.0 + 0.10 * cloud + 0.10 * noise(p * vec3(60.0, 170.0, 170.0));
         let many = self.many[1] + (self.many[0] - self.many[1]) * smooth(-0.3, 0.8, up);
@@ -864,7 +912,10 @@ impl Coat {
         let bare = kind.bare(q);
         // The rims of the lids are grey rather than black.
         let lid = smooth(1.8, 1.3, e.length() / kind.sight.ball);
-        c = c.lerp(vec3(0.0120, 0.0105, 0.0105).lerp(vec3(0.030, 0.025, 0.023), lid), bare);
+        c = c.lerp(
+            vec3(0.0120, 0.0105, 0.0105).lerp(vec3(0.030, 0.025, 0.023), lid),
+            bare,
+        );
         c *= 1.0 - 0.8 * kind.within(q);
         c
     }

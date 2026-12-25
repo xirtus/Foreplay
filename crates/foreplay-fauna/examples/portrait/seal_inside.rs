@@ -224,8 +224,22 @@ impl Plan {
         };
         // A round thin-walled brain case, a mere bar between the great eyes,
         // a short deep snout.
-        egg(c, BONE, IVORY, vec3(-58.0, -7.0, 0.0), axes(50.0, 41.0, 49.0), 0.02);
-        egg(c, BONE, IVORY, vec3(-2.0, 3.0, 0.0), axes(44.0, 15.0, 9.0), 0.02);
+        egg(
+            c,
+            BONE,
+            IVORY,
+            vec3(-58.0, -7.0, 0.0),
+            axes(50.0, 41.0, 49.0),
+            0.02,
+        );
+        egg(
+            c,
+            BONE,
+            IVORY,
+            vec3(-2.0, 3.0, 0.0),
+            axes(44.0, 15.0, 9.0),
+            0.02,
+        );
         egg(
             c,
             BONE,
@@ -234,7 +248,14 @@ impl Plan {
             [vec3(33.0, -8.0, 0.0), vec3(4.0, 20.0, 0.0), Vec3::Z * 19.0],
             0.02,
         );
-        egg(c, BONE, IVORY, vec3(28.0, -43.0, 0.0), axes(54.0, 7.0, 23.0), 0.02);
+        egg(
+            c,
+            BONE,
+            IVORY,
+            vec3(28.0, -43.0, 0.0),
+            axes(54.0, 7.0, 23.0),
+            0.02,
+        );
         egg(
             c,
             SOFT,
@@ -297,7 +318,11 @@ impl Plan {
                 let back = mid - out * 1.45 * ball + vec3(-6.0, 0.0, 0.0) * g;
                 c.meat(
                     RED,
-                    &[back * side, back.lerp(rim, 0.55) * side - out * side * 2.0, rim * side],
+                    &[
+                        back * side,
+                        back.lerp(rim, 0.55) * side - out * side * 2.0,
+                        rim * side,
+                    ],
                     4.4 * g,
                 );
             }
@@ -314,7 +339,14 @@ impl Plan {
                 ],
                 |t| g * (7.0 - 2.0 * t),
             );
-            egg(c, BONE, IVORY, vec3(81.0, -68.0, 4.5 * s), axes(7.5, 7.5, 6.5), 0.02);
+            egg(
+                c,
+                BONE,
+                IVORY,
+                vec3(81.0, -68.0, 4.5 * s),
+                axes(7.5, 7.5, 6.5),
+                0.02,
+            );
             egg(
                 c,
                 BONE,
@@ -346,7 +378,11 @@ impl Plan {
                 c.rod(
                     BONE,
                     TEETH,
-                    &[at(x, a, 11.0), at(x + 3.0, (a + b) * 0.5, 12.5), at(x + 1.0, b, 12.0)],
+                    &[
+                        at(x, a, 11.0),
+                        at(x + 3.0, (a + b) * 0.5, 12.5),
+                        at(x + 1.0, b, 12.0),
+                    ],
                     |t| g * 3.7 * (1.0 - 0.86 * t),
                 );
             }
@@ -461,14 +497,19 @@ impl Plan {
                 if crest > 1.5 * k {
                     for j in 0..3 {
                         let o = run * (j as f32 - 1.0) * 4.5 * k;
-                        c.bone(m + o, m + o + back * (thick + crest) + run * 8.0 * k, 4.0 * k);
+                        c.bone(
+                            m + o,
+                            m + o + back * (thick + crest) + run * 8.0 * k,
+                            4.0 * k,
+                        );
                     }
                 }
                 if wing > 2.0 * k {
                     for s in [1.0f32, -1.0] {
                         c.bone(
                             m,
-                            m + Vec3::Z * s * (thick * 0.6 + wing) - Vec3::Y * 4.0 * k + run * 5.0 * k,
+                            m + Vec3::Z * s * (thick * 0.6 + wing) - Vec3::Y * 4.0 * k
+                                + run * 5.0 * k,
                             4.6 * k,
                         );
                     }
@@ -492,7 +533,11 @@ impl Plan {
             for s in [1.0f32, -1.0] {
                 let open = self.deep && s > 0.0;
                 let floating = n > 9.0;
-                let reach = if floating { 1.05 + 0.16 * (n - 9.0) } else { 0.62 };
+                let reach = if floating {
+                    1.05 + 0.16 * (n - 9.0)
+                } else {
+                    0.62
+                };
                 let stop = if open { 2.34 } else { reach };
                 let lean = 0.036 + 0.0032 * n;
                 let place = |r: f32| self.wall(x + lean * (2.70 - r) / 2.2, r * s, 42.0);
@@ -517,7 +562,11 @@ impl Plan {
         }
         for i in 0..9 {
             let x = 0.215 + 0.0265 * i as f32;
-            c.bone(self.wall(x, 0.0, 40.0), self.wall(x + 0.024, 0.0, 40.0), 7.0 * k);
+            c.bone(
+                self.wall(x, 0.0, 40.0),
+                self.wall(x + 0.024, 0.0, 40.0),
+                7.0 * k,
+            );
         }
         for s in [1.0f32, -1.0] {
             // The hip bone is short ahead of the joint and bent out there.
@@ -574,7 +623,8 @@ impl Plan {
     fn ray(&self, hind: bool, toe: usize, s: f32) -> [Vec3; 5] {
         let (o, p) = self.oar(hind, s);
         let from = if hind { 0.10 } else { 0.16 };
-        [0.0, 0.40, 0.66, 0.85, 1.0].map(|u| o.place(p.along(toe, from + (0.95 - from) * u)) * 1000.0)
+        [0.0, 0.40, 0.66, 0.85, 1.0]
+            .map(|u| o.place(p.along(toe, from + (0.95 - from) * u)) * 1000.0)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -599,7 +649,13 @@ impl Plan {
             );
             c.bone(self.at(0.282, 0.52, 0.52 * s), shoulder, 5.6 * k);
             c.bone(shoulder, elbow, 17.0 * k);
-            c.egg(BONE, IVORY, shoulder, axes(20.0 * k, 20.0 * k, 18.0 * k), 0.03);
+            c.egg(
+                BONE,
+                IVORY,
+                shoulder,
+                axes(20.0 * k, 20.0 * k, 18.0 * k),
+                0.03,
+            );
             let along = (wrist - elbow).normalize();
             let lead = self.oar(false, s).0.lead;
             let lead = (lead - along * lead.dot(along)).normalize();
@@ -646,14 +702,22 @@ impl Plan {
                 c.bone(root.lerp(p[0], 0.55), p[1], big);
                 c.bone(p[1], p[2], big * 0.84);
                 c.bone(p[2], p[3], big * 0.70);
-                c.rod(BONE, IVORY * 0.55, &[p[3], p[3].lerp(p[4], 0.5), p[4]], |t| {
-                    big * 0.60 * (1.0 - 0.85 * t)
-                });
+                c.rod(
+                    BONE,
+                    IVORY * 0.55,
+                    &[p[3], p[3].lerp(p[4], 0.5), p[4]],
+                    |t| big * 0.60 * (1.0 - 0.85 * t),
+                );
                 let up = out * (big + 0.6 * k);
                 c.rod(
                     BONE,
                     SINEW,
-                    &[root + up * 1.5, p[0] + up * 1.1, p[1] + up * 0.9, p[3] + up * 0.6],
+                    &[
+                        root + up * 1.5,
+                        p[0] + up * 1.1,
+                        p[1] + up * 0.9,
+                        p[3] + up * 0.6,
+                    ],
                     |t| (2.4 - t) * k,
                 );
                 // Between the toes, vessels that shed or save heat.
@@ -718,7 +782,12 @@ impl Plan {
             (4.0, 58.0, 22.0, RED),
             (-24.0, 26.0, 21.0, DEEP),
         ] {
-            for (a, b) in [(0.10f32, 0.44f32), (0.26, 0.66), (0.44, 0.84), (0.60, 0.985)] {
+            for (a, b) in [
+                (0.10f32, 0.44f32),
+                (0.26, 0.66),
+                (0.44, 0.84),
+                (0.60, 0.985),
+            ] {
                 // Those below the spine belong to the loins.
                 if up < 0.0 && a < 0.4 {
                     continue;
@@ -726,7 +795,8 @@ impl Plan {
                 let line: Vec<Vec3> = (0..=8)
                     .map(|j| {
                         let t = a + (b - a) * j as f32 / 8.0;
-                        let thin = (1.0 - 0.72 * smooth(0.70, 1.0, t)) * (0.45 + 0.55 * smooth(0.10, 0.32, t));
+                        let thin = (1.0 - 0.72 * smooth(0.70, 1.0, t))
+                            * (0.45 + 0.55 * smooth(0.10, 0.32, t));
                         spine.at(t) + vec3(0.0, up * thin, z * thin * s) * k
                     })
                     .collect();
@@ -738,16 +808,40 @@ impl Plan {
         for (n, (from, bulge, to, thick)) in [
             (at(0.770, 0.42, 0.56), at(0.785, 0.10, 0.80), knee, 20.0f32),
             (at(0.780, 0.30, 0.50), at(0.792, -0.12, 0.72), knee, 18.0),
-            (at(0.850, 0.32, 0.30), at(0.845, 0.20, 0.66), hip.lerp(knee, 0.8), 20.0),
-            (at(0.915, -0.08, 0.34), at(0.872, -0.12, 0.84), knee.lerp(heel, 0.25), 21.0),
-            (at(0.918, -0.38, 0.14), at(0.885, -0.42, 0.62), knee.lerp(heel, 0.55), 19.0),
+            (
+                at(0.850, 0.32, 0.30),
+                at(0.845, 0.20, 0.66),
+                hip.lerp(knee, 0.8),
+                20.0,
+            ),
+            (
+                at(0.915, -0.08, 0.34),
+                at(0.872, -0.12, 0.84),
+                knee.lerp(heel, 0.25),
+                21.0,
+            ),
+            (
+                at(0.918, -0.38, 0.14),
+                at(0.885, -0.42, 0.62),
+                knee.lerp(heel, 0.55),
+                19.0,
+            ),
             (at(0.900, -0.42, 0.12), at(0.850, -0.50, 0.48), knee, 17.0),
-            (at(0.840, 0.36, 0.34), at(0.880, 0.34, 0.66), knee.lerp(heel, 0.70), 19.0),
+            (
+                at(0.840, 0.36, 0.34),
+                at(0.880, 0.34, 0.66),
+                knee.lerp(heel, 0.70),
+                19.0,
+            ),
         ]
         .into_iter()
         .enumerate()
         {
-            c.meat(if n % 2 == 0 { RED } else { DEEP }, &[from, bulge, to], thick * k);
+            c.meat(
+                if n % 2 == 0 { RED } else { DEEP },
+                &[from, bulge, to],
+                thick * k,
+            );
         }
         for n in 0..7 {
             let a = n as f32 / 7.0 * TAU + 0.3;
@@ -784,14 +878,22 @@ impl Plan {
             let o = Quat::from_axis_angle(along, a) * lead * k;
             c.meat(
                 if n % 2 == 0 { RED } else { DEEP },
-                &[elbow + o * 12.0, elbow.lerp(wrist, 0.40) + o * 19.0, wrist + o * 11.0],
+                &[
+                    elbow + o * 12.0,
+                    elbow.lerp(wrist, 0.40) + o * 19.0,
+                    wrist + o * 11.0,
+                ],
                 12.0 * k,
             );
             let toe = self.ray(false, n.min(4), s);
             c.rod(
                 BONE,
                 SINEW,
-                &[elbow.lerp(wrist, 0.80) + o * 14.0, wrist + o * 10.0, toe[0] + o * 5.0],
+                &[
+                    elbow.lerp(wrist, 0.80) + o * 14.0,
+                    wrist + o * 10.0,
+                    toe[0] + o * 5.0,
+                ],
                 |_| 2.3 * k,
             );
         }
@@ -801,9 +903,27 @@ impl Plan {
             let meat = |c: &mut Clay, colour: Vec3, a: (f32, f32), b: (f32, f32), thick: f32| {
                 c.meat(colour, &self.band(a, b, 24.0, s), thick * k);
             };
-            meat(c, RED * tone(n), (0.060, 0.85 + 0.12 * t), (0.215, 0.14 + 0.12 * t), 17.0);
-            meat(c, DEEP * (tone(n) + 0.1), (0.066, 1.40 + 0.16 * t), (0.262, 0.86 + 0.20 * t), 18.0);
-            meat(c, RED * tone(n + 2), (0.070, 2.05 + 0.20 * t), (0.272, 1.74 + 0.24 * t), 19.0);
+            meat(
+                c,
+                RED * tone(n),
+                (0.060, 0.85 + 0.12 * t),
+                (0.215, 0.14 + 0.12 * t),
+                17.0,
+            );
+            meat(
+                c,
+                DEEP * (tone(n) + 0.1),
+                (0.066, 1.40 + 0.16 * t),
+                (0.262, 0.86 + 0.20 * t),
+                18.0,
+            );
+            meat(
+                c,
+                RED * tone(n + 2),
+                (0.070, 2.05 + 0.20 * t),
+                (0.272, 1.74 + 0.24 * t),
+                19.0,
+            );
         }
         for n in 0..4 {
             let r = 0.10 + 0.20 * n as f32;
@@ -905,7 +1025,13 @@ impl Plan {
         let at = |t: f32, u: f32, w: f32| self.at(t, u, w);
         let big = |x: f32, y: f32, z: f32| axes(x * k, y * k, z * k);
         let pink = vec3(0.66, 0.27, 0.235);
-        c.egg(SOFT, RING, at(0.066, -0.36, 0.0), big(20.0, 15.0, 16.0), 0.06);
+        c.egg(
+            SOFT,
+            RING,
+            at(0.066, -0.36, 0.0),
+            big(20.0, 15.0, 16.0),
+            0.06,
+        );
         // The windpipe, flat rings that the sea may press shut.
         let wind = Bow::new(&[
             at(0.072, -0.38, 0.0),
@@ -959,10 +1085,30 @@ impl Plan {
         // Lungs, hardly parted into lobes; the near one drawn up a little so
         // that the heart shows.
         for (t, u, w, half) in [
-            (0.345, 0.26, 0.40, [vec3(74.0, 10.0, 0.0), vec3(-8.0, 38.0, 0.0), Vec3::Z * 36.0]),
-            (0.440, 0.24, 0.42, [vec3(112.0, 4.0, 0.0), vec3(16.0, 50.0, 0.0), Vec3::Z * 44.0]),
-            (0.350, 0.08, -0.40, [vec3(84.0, 10.0, 0.0), vec3(-8.0, 54.0, 0.0), Vec3::Z * 40.0]),
-            (0.445, 0.20, -0.40, [vec3(122.0, 4.0, 0.0), vec3(16.0, 58.0, 0.0), Vec3::Z * 46.0]),
+            (
+                0.345,
+                0.26,
+                0.40,
+                [vec3(74.0, 10.0, 0.0), vec3(-8.0, 38.0, 0.0), Vec3::Z * 36.0],
+            ),
+            (
+                0.440,
+                0.24,
+                0.42,
+                [vec3(112.0, 4.0, 0.0), vec3(16.0, 50.0, 0.0), Vec3::Z * 44.0],
+            ),
+            (
+                0.350,
+                0.08,
+                -0.40,
+                [vec3(84.0, 10.0, 0.0), vec3(-8.0, 54.0, 0.0), Vec3::Z * 40.0],
+            ),
+            (
+                0.445,
+                0.20,
+                -0.40,
+                [vec3(122.0, 4.0, 0.0), vec3(16.0, 58.0, 0.0), Vec3::Z * 46.0],
+            ),
         ] {
             c.egg(SOFT, pink, at(t, u, w), half.map(|h| h * k), 0.05);
         }
@@ -972,7 +1118,12 @@ impl Plan {
             SOFT,
             vec3(0.36, 0.026, 0.024),
             heart,
-            [vec3(-60.0, -10.0, -4.0), vec3(-9.0, 38.0, 0.0), Vec3::Z * 52.0].map(|h| h * k),
+            [
+                vec3(-60.0, -10.0, -4.0),
+                vec3(-9.0, 38.0, 0.0),
+                Vec3::Z * 52.0,
+            ]
+            .map(|h| h * k),
             0.04,
         );
         for z in [27.0f32, -30.0] {
@@ -1104,7 +1255,11 @@ impl Plan {
         c.rod(
             SOFT,
             vec3(0.62, 0.40, 0.26),
-            &[at(0.580, -0.10, 0.40), at(0.608, -0.02, 0.28), at(0.640, 0.0, -0.18)],
+            &[
+                at(0.580, -0.10, 0.40),
+                at(0.608, -0.02, 0.28),
+                at(0.640, 0.0, -0.18),
+            ],
             |t| 9.0 * k * round(t) * (1.0 + 0.14 * (t * 46.0).sin()),
         );
         // Spleen: long, dark and full of blood for the dive.
@@ -1218,14 +1373,27 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let l = one.long;
     let head = what.contains("head");
     let (to, from, view) = if head {
-        (vec3(-0.05, -0.03, 0.0) * one.long / 1.5, vec3(0.9, 0.35, 2.2) * l, 0.085)
+        (
+            vec3(-0.05, -0.03, 0.0) * one.long / 1.5,
+            vec3(0.9, 0.35, 2.2) * l,
+            0.085,
+        )
     } else {
-        (vec3(-0.505, -0.038, 0.03) * l, vec3(0.37, 0.50, 2.9) * l, 0.305)
+        (
+            vec3(-0.505, -0.038, 0.03) * l,
+            vec3(0.37, 0.50, 2.9) * l,
+            0.305,
+        )
     };
-    let water =
-        |d: Vec3| vec3(0.010, 0.070, 0.085).lerp(vec3(0.16, 0.36, 0.35), smooth(-0.35, 0.25, d.y + 0.17));
+    let water = |d: Vec3| {
+        vec3(0.010, 0.070, 0.085).lerp(vec3(0.16, 0.36, 0.35), smooth(-0.35, 0.25, d.y + 0.17))
+    };
     let sky = |d: Vec3| vec3(0.22, 0.33, 0.36).lerp(vec3(1.08, 1.14, 1.10), smooth(-0.4, 0.9, d.y));
-    let sun = (vec3(0.30, 0.78, 0.62), vec3(3.2, 3.1, 2.8) * PI * 0.62, 0.05);
+    let sun = (
+        vec3(0.30, 0.78, 0.62),
+        vec3(3.2, 3.1, 2.8) * PI * 0.62,
+        0.05,
+    );
     let tris = std::mem::take(&mut one.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| one.matter(k, c, fine);
     let scene = Scene::new(tris, &matter, &sky, &water, sun);

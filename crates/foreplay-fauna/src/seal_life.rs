@@ -8,12 +8,12 @@
 use crate::coat::smooth;
 use crate::flesh::{Body, Vertex};
 use crate::gait::{Effort, Pose};
+use crate::lids::Eyeball;
 use crate::seal::{Coat, Kind, Paddle, Posture, dots};
 use crate::shape::{luck as chance, nets};
 use crate::swim::{Stroke, Swimmer};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use crate::lids::Eyeball;
 use std::f32::consts::{PI, TAU};
 
 /// Where it bends, in shares of its line from the eyes to the tail: the chest,
@@ -63,7 +63,13 @@ impl Frame {
 
     /// From the plan into the space of a game.
     fn set(&self, p: Vec3) -> Vec3 {
-        turned(p - vec3(-SPINE[0] * self.long, -self.kind.at(SPINE[0] * self.long)[2], 0.0))
+        turned(
+            p - vec3(
+                -SPINE[0] * self.long,
+                -self.kind.at(SPINE[0] * self.long)[2],
+                0.0,
+            ),
+        )
     }
 
     /// What a place on its skin hangs on.
@@ -82,7 +88,13 @@ impl Frame {
             left -= on;
         }
         held[0] = left;
-        for (i, (o, b)) in self.plan.oars.iter().zip(Self::blades(&self.kind)).enumerate() {
+        for (i, (o, b)) in self
+            .plan
+            .oars
+            .iter()
+            .zip(Self::blades(&self.kind))
+            .enumerate()
+        {
             let e = o.local(p);
             let on = smooth(0.35 * b.wide[1], 0.0, b.far(e)) * smooth(-0.30, 0.16, e.x / b.long);
             if on <= 0.0 {
@@ -116,7 +128,8 @@ impl Frame {
         // Three patches of one skin: the face, the flippers, the rest.
         let low = reach[0] - vec3(0.0, 0.01, 0.0) * size;
         let high = reach[1];
-        let in_face = |p: Vec3, less: f32| (p - low - less).min(high - less - p).min_element() > 0.0;
+        let in_face =
+            |p: Vec3, less: f32| (p - low - less).min(high - less - p).min_element() > 0.0;
         let oars = &plan.oars;
         let blades = Self::blades(kind);
         let in_oar = |p: Vec3, less: f32| {
@@ -132,13 +145,29 @@ impl Frame {
         let coarse = 0.0135 * size;
         let mut skins = vec![(nets(low, high, 0.0040 * size, &far), 0)];
         let end = self.long + kind.hind.long * 0.6;
-        let wide = kind.trunk.iter().map(|r| r[1].max(r[2])).fold(0.0, f32::max) * 1.25;
-        let deep = kind.trunk.iter().map(|r| r[3] + r[1]).fold(0.0, f32::max) + 0.35 * kind.fore.long;
-        skins.push((nets(vec3(-end, -deep, -wide), vec3(high.x, high.y.max(wide - 0.05), wide), coarse, &far), 1));
+        let wide = kind
+            .trunk
+            .iter()
+            .map(|r| r[1].max(r[2]))
+            .fold(0.0, f32::max)
+            * 1.25;
+        let deep =
+            kind.trunk.iter().map(|r| r[3] + r[1]).fold(0.0, f32::max) + 0.35 * kind.fore.long;
+        skins.push((
+            nets(
+                vec3(-end, -deep, -wide),
+                vec3(high.x, high.y.max(wide - 0.05), wide),
+                coarse,
+                &far,
+            ),
+            1,
+        ));
         for (o, b) in oars.iter().zip(&blades) {
             let half = vec3(0.40 * b.long, b.wide[1] * 1.3, b.thick[0] * 1.8);
             let mid = Vec3::X * 0.69 * b.long;
-            let mut skin = nets(mid - half, mid + half, 0.0052 * size, &|q| plan.far(o.place(q)));
+            let mut skin = nets(mid - half, mid + half, 0.0052 * size, &|q| {
+                plan.far(o.place(q))
+            });
             for (p, n) in skin.p.iter_mut().zip(&mut skin.n) {
                 *n = o.square(*p, *n);
                 *p = o.place(*p);
@@ -166,7 +195,8 @@ impl Frame {
             }
             for t in &skin.tris {
                 let all = |f: &dyn Fn(Vec3) -> bool| t.iter().all(|&i| f(skin.p[i]));
-                let hidden = *which == 1 && (all(&|p| in_face(p, 0.6 * coarse)) || all(&|p| in_oar(p, 0.5 * coarse)));
+                let hidden = *which == 1
+                    && (all(&|p| in_face(p, 0.6 * coarse)) || all(&|p| in_oar(p, 0.5 * coarse)));
                 if !hidden {
                     c.body.indices.extend(t.map(|i| first + i as u32));
                 }
@@ -205,7 +235,13 @@ impl Frame {
     }
 
     fn claws(&self, c: &mut Clay) {
-        for (i, (o, b)) in self.plan.oars.iter().zip(Self::blades(&self.kind)).enumerate() {
+        for (i, (o, b)) in self
+            .plan
+            .oars
+            .iter()
+            .zip(Self::blades(&self.kind))
+            .enumerate()
+        {
             for toe in 0..5 {
                 let tip = b.along(toe, 0.955);
                 let way = (tip - b.along(toe, 0.90)).normalize();
@@ -218,7 +254,10 @@ impl Frame {
                                 + vec3(-way.y, way.x, 0.0) * a.cos() * r * 0.62
                                 + Vec3::Z * (0.10 + 0.06 * v - 0.24 * v * v + a.sin() * r))
                                 * b.claw;
-                        (self.set(o.place(q)), vec3(0.055, 0.045, 0.038).lerp(vec3(0.17, 0.14, 0.11), v * v))
+                        (
+                            self.set(o.place(q)),
+                            vec3(0.055, 0.045, 0.038).lerp(vec3(0.17, 0.14, 0.11), v * v),
+                        )
                     })
                     .collect();
                 let mid = (0..6).map(|k| grid[k].0).sum::<Vec3>() / 6.0;
@@ -228,7 +267,9 @@ impl Frame {
                     (grid[k].0 - mid.lerp(end, t * 0.9)).normalize_or(Vec3::Y)
                 };
                 let bone = (FORE + 2 * i + 1) as u8;
-                c.sheet(6, 5, &grid, out, [0.35, 0.0], |_| ([bone, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]));
+                c.sheet(6, 5, &grid, out, [0.35, 0.0], |_| {
+                    ([bone, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+                });
             }
         }
     }
@@ -246,7 +287,10 @@ impl Frame {
                 .map(|k| {
                     let v = (k / 2) as f32 / 3.0;
                     let w = (1.0 - 0.85 * v) * if k % 2 == 0 { 1.0 } else { -1.0 };
-                    ([a, b, d, e][k / 2] + side * w, vec3(0.62, 0.55, 0.44) * (0.72 + 0.28 * v))
+                    (
+                        [a, b, d, e][k / 2] + side * w,
+                        vec3(0.62, 0.55, 0.44) * (0.72 + 0.28 * v),
+                    )
                 })
                 .collect();
             c.sheet(1, 3, &grid, |_| Vec3::Y, [0.3, 0.0], |_| HEAD);
@@ -369,14 +413,20 @@ impl Diver {
         for k in 0..3 {
             let look = 0.05 * (time * 0.8 + 0.8 * k as f32).sin();
             let side = 0.12 * bend + look + 0.02 * work * wave(-0.4);
-            c.hang(if k == 0 { 0 } else { 4 + k }, turn(0.10 * self.nose + 0.01, side));
+            c.hang(
+                if k == 0 { 0 } else { 4 + k },
+                turn(0.10 * self.nose + 0.01, side),
+            );
         }
         for s in [1.0f32, -1.0] {
             // Against its side; out when it turns that way or stops.
             let slow = 1.0 - smooth(0.2, 0.8, self.way.speed / self.way.stroke.slow);
             let steer = (s * bend * 0.45).clamp(0.0, 0.6);
             let out = 0.28 * slow * (1.0 + 0.3 * (time * 1.4 + s).sin()) + steer;
-            c.hang(0, Quat::from_rotation_z(s * 0.7 * out) * Quat::from_rotation_y(-s * out));
+            c.hang(
+                0,
+                Quat::from_rotation_z(s * 0.7 * out) * Quat::from_rotation_y(-s * out),
+            );
             c.hang(c.joints.len() - 1, Quat::from_rotation_y(-s * 0.35 * out));
         }
         for s in [1.0f32, -1.0] {
@@ -501,7 +551,10 @@ impl Hauler {
         const ARCH: [f32; 5] = [0.0, -0.58, 0.72, 0.36, -0.38];
         for (k, arch) in ARCH.iter().enumerate().skip(1) {
             let flat = [0.0, 0.0, 0.0, 0.03, -0.05][k];
-            c.hang(k - 1, turn(arch * drawn + flat - 0.06 * throw, -0.16 * self.bend));
+            c.hang(
+                k - 1,
+                turn(arch * drawn + flat - 0.06 * throw, -0.16 * self.bend),
+            );
         }
         // The head is held up and stays level while the chest rocks.
         let watch = 1.0 - 0.5 * self.work;
@@ -538,7 +591,11 @@ impl Hauler {
             let next = SPINE.get(k + 1).map_or(1.0, |n| 0.5 * (n + s));
             for at in [*s, next] {
                 let [high, _, low] = kind.at(at * long);
-                let own = vec3(0.0, kind.at(s * long)[2] - low - 0.96 * high, (s - at) * long);
+                let own = vec3(
+                    0.0,
+                    kind.at(s * long)[2] - low - 0.96 * high,
+                    (s - at) * long,
+                );
                 let p = p + q * own;
                 lift = lift.max(ground(vec2(p.x, p.z)) - p.y);
             }
@@ -602,7 +659,10 @@ mod tests {
                 let ahead = Vec2::from(one.yaw.sin_cos());
                 assert!((one.at - at).dot(ahead) > -1e-4);
                 for (k, (a, b)) in was.iter().zip(&now).enumerate() {
-                    assert!(b.1.is_finite() && a.1.distance(b.1) < 0.09, "bone {k} jumped at {i}");
+                    assert!(
+                        b.1.is_finite() && a.1.distance(b.1) < 0.09,
+                        "bone {k} jumped at {i}"
+                    );
                 }
                 // Chest and belly stay above the ground, and not far above.
                 let low = now[..5]
@@ -611,7 +671,11 @@ mod tests {
                     .fold(f32::MAX, f32::min);
                 assert!((0.0..0.5 * frame.long).contains(&low), "{low}");
             }
-            assert!(one.at.distance(place) < 0.5 * frame.long, "it came to {}", one.at);
+            assert!(
+                one.at.distance(place) < 0.5 * frame.long,
+                "it came to {}",
+                one.at
+            );
         }
     }
 }

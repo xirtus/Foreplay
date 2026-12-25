@@ -23,7 +23,9 @@ pub fn called(what: &str) -> bool {
 /// The rock without its grain.
 fn bed(p: Vec2) -> f32 {
     let n = |k: f32, o: f32| noise(vec3(p.x * k, o, p.y * k));
-    -0.10 * smooth(0.45, 1.3, p.x) - 0.9 * smooth(1.1, 2.6, p.x) - 0.5 * smooth(-1.3, -2.6, p.x)
+    -0.10 * smooth(0.45, 1.3, p.x)
+        - 0.9 * smooth(1.1, 2.6, p.x)
+        - 0.5 * smooth(-1.3, -2.6, p.x)
         - 0.10 * smooth(0.35, 0.9, p.y)
         - 0.6 * smooth(0.8, 2.0, p.y + 0.3 * n(1.3, 8.0))
         - 0.9 * smooth(0.6, 2.0, -p.y + 0.3 * n(1.5, 3.0))
@@ -34,7 +36,8 @@ fn stone(p: Vec2) -> f32 {
     let n = |k: f32, o: f32| noise(vec3(p.x * k, o, p.y * k));
     let crack = smooth(0.09, 0.0, (n(4.1, 11.0) + 0.35 * n(11.0, 12.0)).abs());
     // The rock keeps below what lies on it.
-    bed(p) - 0.006 + 0.020 * n(7.0, 2.0).min(0.2)
+    bed(p) - 0.006
+        + 0.020 * n(7.0, 2.0).min(0.2)
         + 0.010 * n(21.0, 4.0).min(0.25)
         + 0.0045 * n(55.0, 6.0)
         + 0.0022 * n(130.0, 7.0)
@@ -100,7 +103,13 @@ impl Seal {
     }
 
     /// Cells of the face, of the head and of the rest; hairs on head and rest.
-    pub fn new(pose: Posture, coat: Coat, cells: [f32; 3], hairs: [usize; 2], rng: &mut Rng) -> Self {
+    pub fn new(
+        pose: Posture,
+        coat: Coat,
+        cells: [f32; 3],
+        hairs: [usize; 2],
+        rng: &mut Rng,
+    ) -> Self {
         let mut tris = Vec::new();
         let kind = pose.kind;
         let sight = kind.sight;
@@ -120,7 +129,8 @@ impl Seal {
             d.max_element() < half - less
         };
         let (low, high) = (vec3(-0.085, -0.108, -0.105), vec3(0.120, 0.070, 0.105));
-        let in_face = move |q: Vec3, less: f32| (q - low - less).min(high - less - q).min_element() > 0.0;
+        let in_face =
+            move |q: Vec3, less: f32| (q - low - less).min(high - less - q).min_element() > 0.0;
         let mut patches: Vec<(Skin, u8)> = Vec::new();
         for s in [1.0f32, -1.0] {
             let c = hold * vec3(1.0, 1.0, s);
@@ -128,7 +138,12 @@ impl Seal {
         }
         patches.push((nets(low, high, cells[0], &far_head), 1));
         patches.push((
-            nets(vec3(-1.25, -0.12, -0.62), vec3(0.72, 0.62, 0.62), cells[2], &far),
+            nets(
+                vec3(-1.25, -0.12, -0.62),
+                vec3(0.72, 0.62, 0.62),
+                cells[2],
+                &far,
+            ),
             2,
         ));
         // The flippers are thin: finer too, each in its own space.
@@ -147,7 +162,9 @@ impl Seal {
             let b = blade(i);
             let half = vec3(0.355 * b.long, b.wide[1] * 1.25, b.thick[0] * 1.6);
             let mid = Vec3::X * 0.705 * b.long;
-            let mut skin = nets(mid - half, mid + half, cells[2] * 0.36, &|q| pose.far(o.place(q)));
+            let mut skin = nets(mid - half, mid + half, cells[2] * 0.36, &|q| {
+                pose.far(o.place(q))
+            });
             for (p, n) in skin.p.iter_mut().zip(&mut skin.n) {
                 *n = o.square(*p, *n);
                 *p = o.place(*p);
@@ -174,17 +191,37 @@ impl Seal {
                 for (i, o) in pose.oars.iter().enumerate() {
                     let paddle = if i > 1 { &kind.hind } else { &kind.fore };
                     let e = o.local(p);
-                    let on = smooth(0.006, 0.0, paddle.far(e)) * smooth(0.35, 0.8, e.x / paddle.long);
+                    let on =
+                        smooth(0.006, 0.0, paddle.far(e)) * smooth(0.35, 0.8, e.x / paddle.long);
                     c = c.lerp(coat.back * 0.30, if i > 1 { 0.75 } else { 0.62 } * on);
                     bare = bare.max(0.35 * on);
                 }
-                (c, vec2(1.0 - bare, if q.length() < 0.2 { kind.within(q) } else { 0.0 }))
+                (
+                    c,
+                    vec2(
+                        1.0 - bare,
+                        if q.length() < 0.2 {
+                            kind.within(q)
+                        } else {
+                            0.0
+                        },
+                    ),
+                )
             });
             for t in &skin.tris {
-                let q = t.map(|i| if *level < 2 { skin.p[i] } else { own(skin.p[i]) });
+                let q = t.map(|i| {
+                    if *level < 2 {
+                        skin.p[i]
+                    } else {
+                        own(skin.p[i])
+                    }
+                });
                 let hidden = match level {
                     1 => q.iter().all(|&q| near_eye(q, 0.0010)),
-                    2 => q.iter().all(|&q| in_face(q, 0.0045)) || t.iter().all(|&i| on_oar(skin.p[i], 0.0045)),
+                    2 => {
+                        q.iter().all(|&q| in_face(q, 0.0045))
+                            || t.iter().all(|&i| on_oar(skin.p[i], 0.0045))
+                    }
                     _ => false,
                 };
                 if hidden {
@@ -192,7 +229,11 @@ impl Seal {
                 }
                 let c = t.map(|i| Corner {
                     p: world[i],
-                    n: if *level < 2 { turn * skin.n[i] } else { skin.n[i] },
+                    n: if *level < 2 {
+                        turn * skin.n[i]
+                    } else {
+                        skin.n[i]
+                    },
                     colour: mark[i].0,
                     uv: mark[i].1,
                 });
@@ -240,7 +281,8 @@ impl Seal {
                 let base = paddle.along(toe, 0.90);
                 let way = (tip - base).normalize();
                 claw(&mut tris, |x, y, z| {
-                    let q = tip + way * (x - 0.10) * paddle.claw
+                    let q = tip
+                        + way * (x - 0.10) * paddle.claw
                         + vec3(-way.y, way.x, 0.0) * y * paddle.claw
                         + Vec3::Z * z * paddle.claw;
                     o.place(q)
@@ -286,7 +328,8 @@ impl Seal {
                 }
                 // Bare skin is finely pebbled and wet.
                 let hole = c.uv.y;
-                n += flow(c.p * 1900.0) * 0.10 * near * (1.0 - hair) * (1.0 - hole) + flow(c.p * 45.0) * 0.03;
+                n += flow(c.p * 1900.0) * 0.10 * near * (1.0 - hair) * (1.0 - hole)
+                    + flow(c.p * 45.0) * 0.03;
                 let rough = 0.55 - 0.27 * smooth(0.6, 0.1, hair) + 0.5 * hole;
                 plain(colour, rough, 0.040 - 0.036 * hole, n.normalize())
             }
@@ -298,10 +341,16 @@ impl Seal {
             }
             WEED => Matter {
                 through: c.colour * vec3(0.55, 0.45, 0.20),
-                ..plain(c.colour, 0.24, 0.045, (c.n + flow(c.p * 260.0) * 0.16).normalize())
+                ..plain(
+                    c.colour,
+                    0.24,
+                    0.045,
+                    (c.n + flow(c.p * 260.0) * 0.16).normalize(),
+                )
             },
             SEA => plain(
-                (Vec3::splat(c.colour.dot(vec3(0.3, 0.4, 0.3)) * 0.62) * vec3(0.62, 1.0, 1.12)).lerp(vec3(0.70, 0.74, 0.75), c.uv.x),
+                (Vec3::splat(c.colour.dot(vec3(0.3, 0.4, 0.3)) * 0.62) * vec3(0.62, 1.0, 1.12))
+                    .lerp(vec3(0.70, 0.74, 0.75), c.uv.x),
                 0.05 + 0.6 * c.uv.x,
                 0.020,
                 c.n,
@@ -375,7 +424,10 @@ fn bristle(tris: &mut Vec<Tri>, [a, b, c, d]: [Vec3; 4], thick: f32, colour: Vec
     let at = |t: f32| {
         let [x, y, z] = [t * 3.0, t * 3.0 - 1.0, t * 3.0 - 2.0];
         let w = t * 3.0 - 3.0;
-        a * (y * z * w / -6.0) + b * (x * z * w / 2.0) + c * (x * y * w / -2.0) + d * (x * y * z / 6.0)
+        a * (y * z * w / -6.0)
+            + b * (x * z * w / 2.0)
+            + c * (x * y * w / -2.0)
+            + d * (x * y * z / 6.0)
     };
     let long = a.distance(b) + b.distance(c) + c.distance(d);
     let beads = long / 0.0042;
@@ -405,7 +457,11 @@ fn claw(tris: &mut Vec<Tri>, put: impl Fn(f32, f32, f32) -> Vec3) {
     sheet(tris, CLAW, 14, 14, |u, v| {
         let p = at(u, v);
         let n = (p - mid((v - 0.05).max(-0.1))).normalize_or(Vec3::Y);
-        corner(p, n, vec3(0.055, 0.045, 0.038).lerp(vec3(0.17, 0.14, 0.11), v * v))
+        corner(
+            p,
+            n,
+            vec3(0.055, 0.045, 0.038).lerp(vec3(0.17, 0.14, 0.11), v * v),
+        )
     });
 }
 
@@ -424,16 +480,27 @@ fn shore(tris: &mut Vec<Tri>, eye: Vec3, weed: usize, rng: &mut Rng) {
         let k = |s: f32, o: f32| noise(vec3(p.x * s, o, p.y * s));
         let y = stone(p);
         let mut c = vec3(0.105, 0.088, 0.070) * (1.0 + 0.35 * k(5.0, 1.0));
-        c = c.lerp(vec3(0.046, 0.050, 0.020), 0.7 * smooth(-0.1, 0.5, k(3.1, 21.0)));
-        c = c.lerp(vec3(0.30, 0.27, 0.22), 0.6 * smooth(0.35, 0.75, k(17.0, 31.0)));
+        c = c.lerp(
+            vec3(0.046, 0.050, 0.020),
+            0.7 * smooth(-0.1, 0.5, k(3.1, 21.0)),
+        );
+        c = c.lerp(
+            vec3(0.30, 0.27, 0.22),
+            0.6 * smooth(0.35, 0.75, k(17.0, 31.0)),
+        );
         let wet = smooth(-0.3, 0.3, k(2.2, 41.0));
-        let mut out = corner(vec3(p.x, y, p.y), normal(&stone, p, 0.0022), c * (1.0 - 0.45 * wet));
+        let mut out = corner(
+            vec3(p.x, y, p.y),
+            normal(&stone, p, 0.0022),
+            c * (1.0 - 0.45 * wet),
+        );
         out.uv = vec2(wet, 0.0);
         out
     });
     for _ in 0..weed {
         let mut p = vec2(-2.0 + 3.6 * rng.next(), -1.1 + 2.3 * rng.next());
-        let thick = noise(vec3(p.x * 1.9, 71.0, p.y * 1.9)) + 0.5 * noise(vec3(p.x * 6.0, 72.0, p.y * 6.0));
+        let thick =
+            noise(vec3(p.x * 1.9, 71.0, p.y * 1.9)) + 0.5 * noise(vec3(p.x * 6.0, 72.0, p.y * 6.0));
         if thick < -0.45 + 0.5 * rng.next() {
             continue;
         }
@@ -467,9 +534,14 @@ fn shore(tris: &mut Vec<Tri>, eye: Vec3, weed: usize, rng: &mut Rng) {
                 let w = wide * (0.55 + 0.45 * smooth(0.0, 0.4, v)) * smooth(1.04, 0.80, v);
                 let swell = 1.0 + 1.0 * (-((v - 0.55 - 0.3 * bubble) / 0.07).powi(2)).exp();
                 let s = u * 2.0 - 1.0;
-                let p = at + side * (out + s * w * swell) + Vec3::Y * 0.0016 * (1.0 - s * s) * swell;
+                let p =
+                    at + side * (out + s * w * swell) + Vec3::Y * 0.0016 * (1.0 - s * s) * swell;
                 let n = (Vec3::Y + side * s * 0.7).normalize();
-                corner(p, (n - way * n.dot(way)).normalize(), tint * (1.0 + 0.5 * v))
+                corner(
+                    p,
+                    (n - way * n.dot(way)).normalize(),
+                    tint * (1.0 + 0.5 * v),
+                )
             });
         }
     }
@@ -516,7 +588,8 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let up = d.y.max(0.0);
         let cloud = 0.5 + 0.5 * noise(d * 2.6) + 0.25 * noise(d * 6.1);
         let blue = vec3(0.80, 0.86, 0.92).lerp(vec3(0.34, 0.50, 0.74), 1.0 - (-2.6 * up).exp());
-        blue.lerp(vec3(0.95, 0.96, 0.98), 0.75 * cloud.clamp(0.0, 1.0)) * (0.35 + 0.70 * smooth(-0.3, 0.1, d.y))
+        blue.lerp(vec3(0.95, 0.96, 0.98), 0.75 * cloud.clamp(0.0, 1.0))
+            * (0.35 + 0.70 * smooth(-0.3, 0.1, d.y))
     };
     let sun = (
         vec3(0.62, 0.70, 0.42),
@@ -597,7 +670,11 @@ pub fn game(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
                 2.0 * e,
                 floor(p - Vec2::Y * e) - floor(p + Vec2::Y * e),
             );
-            corner(vec3(p.x, floor(p), p.y), n.normalize(), vec3(0.34, 0.27, 0.19))
+            corner(
+                vec3(p.x, floor(p), p.y),
+                n.normalize(),
+                vec3(0.34, 0.27, 0.19),
+            )
         });
     }
     let (to, view) = if near {
@@ -606,8 +683,13 @@ pub fn game(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (vec3(0.35, 0.05, -0.9) * long, 0.62)
     };
     let eye = to + vec3(0.25, if what.contains("top") { 5.0 } else { 1.6 }, 3.6) * long;
-    let sky = |d: Vec3| vec3(0.80, 0.82, 0.84).lerp(vec3(0.36, 0.52, 0.72), smooth(-0.1, 0.7, d.y)) * 0.8;
-    let sun = (vec3(-0.35, 0.75, 0.45), vec3(3.3, 3.0, 2.6) * PI * 0.55, 0.04);
+    let sky =
+        |d: Vec3| vec3(0.80, 0.82, 0.84).lerp(vec3(0.36, 0.52, 0.72), smooth(-0.1, 0.7, d.y)) * 0.8;
+    let sun = (
+        vec3(-0.35, 0.75, 0.45),
+        vec3(3.3, 3.0, 2.6) * PI * 0.55,
+        0.04,
+    );
     let matter = |k: u16, c: &Corner, _: bool, _: f32| {
         Some(Matter {
             colour: c.colour,
