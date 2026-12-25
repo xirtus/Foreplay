@@ -94,7 +94,9 @@ pub(crate) fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
 
 /// `f` of every number below `count`, in order, worked out on all cores.
 pub(crate) fn each<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let hands = std::thread::available_parallelism().map_or(1, usize::from).min(count.max(1));
+    let hands = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(count.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     // Small shares, as some take far longer than others.
     let share = (count / (hands * 8)).max(1);
@@ -288,14 +290,15 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" => (0.70, 0.90),
+            "grey wolf" => (0.70, 0.60),
+            "lynx" => (0.66, 0.50),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
-        let (full, thin) = if self.name == "grey wolf" {
-            (1.0, 0.0018)
-        } else {
-            (0.92, 0.0068)
+        let (full, thin) = match self.name {
+            "grey wolf" => (1.0, 0.0018),
+            "lynx" => (0.85, 0.0018),
+            _ => (0.92, 0.0068),
         };
         body.vertices = each(points.len(), |i| {
             let mut p = points[i];
@@ -381,6 +384,19 @@ impl Plan {
             .zip(weights)
             .map(|(&b, w)| self.hair_way(b as usize) * w)
             .sum();
+        let way = if on.1 == bone::HEAD {
+            // Straight back it would burst from the front of lips and chin like
+            // a star: under the nose it hangs, over it it stands up.
+            let head = self.bones[bone::HEAD];
+            let (ahead, long) = (head.tail - head.head, head.head.distance(head.tail));
+            let ahead = ahead / long;
+            let up = lie(Vec3::Y, ahead);
+            let under = smooth(0.02, -0.06, (pos - head.tail).dot(up) / long);
+            let blunt = smooth(0.30, 0.75, normal.dot(ahead));
+            way + up * way.length() * blunt * (0.5 - 1.6 * under)
+        } else {
+            way
+        };
         let Spot {
             colour,
             hair,
@@ -452,15 +468,26 @@ impl Plan {
         let b = self.bones[id];
         let axis = b.tail - b.head;
         let (tall, up) = (axis.length(), axis.normalize());
-        let open = lie(vec3(side * 0.55, 0.0, 1.0), up);
+        // One that listens turns them to the front.
+        let (out, own) = match self.name {
+            // A wolf's is a triangle, broadest at its root.
+            "grey wolf" => (0.30, Some((0.40, 0.33))),
+            "lynx" => (0.32, Some((0.52, 0.33))),
+            // Round, and as broad as high.
+            "raccoon" => (0.28, Some((0.36, 0.24))),
+            "brown bear" => (0.32, Some((0.38, 0.24))),
+            _ => (0.55, None),
+        };
+        let open = lie(vec3(side * out, 0.0, 1.0), up);
         let across = up.cross(open);
         let k = self.skin.size;
         // A horse's is a tube for its first part.
         let shut = 0.40 * (self.ear[1] - 2.35);
         // Broad ears are round at the tip.
         let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
+        let (blunt, root) = own.unwrap_or((blunt, 0.13));
         let place = |v: f32, u: f32, thick: f32| {
-            let leaf = (std::f32::consts::PI * (0.13 + 0.87 * u.powf(0.85)))
+            let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
                 .sin()
                 .max(0.0)
                 .powf(blunt);
