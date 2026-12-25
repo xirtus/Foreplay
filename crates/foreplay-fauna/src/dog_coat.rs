@@ -55,13 +55,13 @@ impl Skin {
             // middle of the forehead and on the bridge.
             let side = smooth(10.0, 40.0, m.x);
             blend(&mut c, pale, 0.45 + 0.35 * side);
-            let brow = vec2((m.x - look.eye.x + 9.0) / 15.0, (m.y - look.eye.y - 19.0) / 9.0);
+            let brow = vec2((m.x - look.eye.x + 6.0) / 17.0, (m.y - look.eye.y - 19.0) / 9.0);
             blend(&mut c, pale * 1.05, smooth(1.4, 0.4, brow.length()) * 0.6);
             // Dark skin shows through round the eyes, most at the inner corner.
             let ring = vec2(d.x / 1.25, d.y + 1.0).length().max(0.35 * d.z.abs());
-            blend(&mut c, look.bare * 2.0, smooth(21.0, 11.0, ring + 5.0 * p.w) * 0.60);
-            let tear = vec2(d.x + 17.0, d.y + 8.0).length();
-            blend(&mut c, look.bare * 2.5, smooth(13.0, 4.0, tear + 3.0 * p.w) * 0.45);
+            blend(&mut c, look.bare * 2.0, smooth(19.0, 10.0, ring + 5.0 * p.w) * 0.72);
+            let tear = vec2(d.x + 14.0, d.y + 13.0).length();
+            blend(&mut c, look.bare * 2.5, smooth(16.0, 4.0, tear + 3.0 * p.w) * 0.42);
             // Dusky round the nose and on the lips and the chin.
             let nose = vec3(m.x, m.y - 24.0, m.z + 8.0).length();
             blend(&mut c, look.bare * 2.5, smooth(40.0, 25.0, nose + 8.0 * p.w) * 0.35);

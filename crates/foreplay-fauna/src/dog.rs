@@ -145,7 +145,7 @@ fn sheet(d: &Dials) -> Sheet {
             Hind(_) => (on, limb(a, back), limb(b, back), ra * thick, rb * thick, w, soft),
             Mid(TAIL) => continue,
             Mid(NECK) => (on, on_neck(a), on_neck(b), ra * neck, rb * neck, w * 1.02, soft),
-            Mid(NAPE) => (on, on_neck(a), on_neck(b), ra * neck, rb * neck, w * 1.05, soft),
+            Mid(NAPE) => (on, on_neck(a), on_neck(b), ra * neck, rb * neck * 0.86, w * 1.05, soft),
             // The ruff stays with the wolf.
             Mid(CHEST) if b[1] > 0.68 && b[2] > 0.3 => {
                 (on, put(a), put(b), ra * 0.86, rb * neck, w * wide, soft)
@@ -226,7 +226,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
         lean,
     };
     // It hangs on the neck by the back of the head.
-    let hung = skull.at([0.0, -l - 86.0, 92.0]);
+    let hung = skull.at([0.0, -l - 86.0, 62.0]);
     skull.nose = [poll[1] - hung[1], poll[2] - hung[2]];
     s.spine[5] = [0.0, skull.nose[0], skull.nose[1]];
     if std::env::var_os("SKULL").is_some() { println!("skull {:?} {:?} {lean} {big} size {}", skull.nose[0], skull.nose[1], s.size); }
@@ -238,13 +238,13 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
     let (v, f) = (w * h, fine);
     let bone: Vec<Row> = vec![
         // The brain case under its muscles, and the bump behind.
-        (Mid(HEAD), [0.0, b(84.0), 76.0], [0.0, b(28.0), 80.0 + crown], 40.0, 39.0, 1.36 * c, 28.0),
-        (Mid(HEAD), [0.0, b(98.0), 92.0], [0.0, b(60.0), 97.0], 19.0, 21.0, 1.5, 24.0),
+        (Mid(HEAD), [0.0, b(84.0), 56.0], [0.0, b(28.0), 58.0 + crown], 31.0, 31.0, 1.80 * c, 28.0),
+        (Mid(HEAD), [0.0, b(98.0), 68.0], [0.0, b(60.0), 68.0], 17.0, 18.0, 2.2, 24.0),
         // The forehead with its furrow, over the stop, and the brows.
-        (Mid(HEAD), [0.0, b(44.0), 89.0 + crown], [0.0, b(8.0), 79.0 + crown], 28.0, 21.0, 1.62 * c, 16.0),
-        (Side(HEAD), [22.0 * c, b(-4.0), 73.0], [45.0 * c, b(22.0), 80.0], 10.5, 13.0, 1.0, 18.0),
+        (Mid(HEAD), [0.0, b(44.0), 68.0 + crown], [0.0, b(8.0), 67.0 + crown], 25.0, 20.0, 2.0 * c, 16.0),
+        (Side(HEAD), [22.0 * c, b(-4.0), 70.0], [45.0 * c, b(22.0), 72.0], 10.5, 13.0, 1.0, 18.0),
         // The bridge, flat on top.
-        (Mid(HEAD), [0.0, b(-10.0), 40.0], [0.0, -20.0, 27.5], 16.0, 15.0 * f, 1.62 * w, 14.0),
+        (Mid(HEAD), [0.0, b(-10.0), 37.0], [0.0, -20.0, 27.5], 16.0, 15.0 * f, 1.62 * w, 14.0),
         // The upper jaw, square in front.
         (Mid(HEAD), [0.0, b(-10.0), 20.0], [0.0, -24.0, 13.0], 31.0 * h, 24.5 * h * f, 1.30 * w, 14.0),
         // Full lips, and the flews that hang from them.
@@ -252,13 +252,13 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
         (Side(HEAD), [28.0 * w, z(0.52), 2.0], [38.0 * w, z(0.98), 4.0], 20.0 * v, 22.0 * v, 1.0, 12.0),
         (Side(HEAD), [23.0 * w, z(0.22), -5.0 - 7.0 * hang], [31.0 * w, z(0.66), -9.0 - 11.0 * hang], 13.0, 15.5, 1.0, 10.0),
         // The lower jaw.
-        (Mid(HEAD), [0.0, -25.0, -19.0], [0.0, z(0.85), -28.0], 12.5, 19.0, 1.70 * w, 5.0),
-        (Side(HEAD), [20.0 * w, z(0.75), -23.0], [37.0 * c, b(38.0), -12.0], 15.0, 22.0, 1.0, 22.0),
+        (Mid(HEAD), [0.0, -27.0, -14.0], [0.0, z(0.85), -17.0], 12.0, 17.0, 1.35 * w, 5.0),
+        (Side(HEAD), [15.0 * w, z(0.75), -13.0], [37.0 * c, b(38.0), -9.0], 14.0, 22.0, 1.0, 22.0),
         // Cheekbones, and the muscle that shuts the jaw.
         (Side(HEAD), [42.0 * c, b(-2.0), 28.0], [52.0 * c, b(40.0), 38.0], 12.0, 18.0, 1.0, 26.0),
         (Side(HEAD), [41.0 * c, b(62.0), 22.0], [38.0 * c, b(24.0), 2.0], 29.0, 26.0, 0.95, 24.0),
         // Skin under the jaw.
-        (Mid(HEAD), [0.0, b(0.0), -24.0], [0.0, b(64.0), -30.0], 19.0, 33.0, 1.20, 26.0),
+        (Mid(HEAD), [0.0, b(0.0), -17.0], [0.0, b(64.0), -26.0], 19.0, 31.0, 1.20, 26.0),
         // The nose.
         (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 10.5, 9.5, 2.20 * w, 9.0),
         (Mid(HEAD), [0.0, -12.0, 19.0], [0.0, -5.0, 18.5], 9.5, 8.2, 1.95 * w, 6.0),
@@ -272,28 +272,28 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
     s.mouth = skull.at([0.0, -10.0, -14.0]);
     s.nostril = (skull.at([12.5 * w, 4.0, 28.0]), 5.4 * big);
     s.lips = (
-        [skull.at([0.0, -20.0, -10.0]), skull.at([0.0, z(0.80), -25.0 - 5.0 * hang])],
+        [skull.at([0.0, -20.0, -10.0]), skull.at([0.0, z(0.84), -37.0 - 5.0 * hang])],
         1.7 * big,
     );
     s.eye = skull.at(eye);
-    s.eye_radius = 10.8 * big;
+    s.eye_radius = 10.0 * big;
     s.gaze = [0.46, 0.03, 0.88];
     s.whiskers = (skull.at([0.0, -38.0, 13.0]), 62.0 * big);
 
     // The ear. A hanging one leaves the head outward and folds near its root.
     let falls = smooth(-0.9, 0.5, g("ear.hang"));
-    let tall = big * span(g("ear.long"), 62.0, 116.0, 200.0);
-    let root = Vec3::from_array(skull.at([47.0 * c, b(54.0), 97.0]));
+    let tall = big * span(g("ear.long"), 62.0, 120.0, 205.0);
+    let root = Vec3::from_array(skull.at([51.0 * c, b(60.0), 77.0]));
     let up = vec3(0.62, 0.78, -0.10).lerp(vec3(0.95, -0.22, -0.02), falls).normalize();
     let down = vec3(0.10, -0.97, 0.20).normalize();
     let fold = Fold {
         up,
         down,
         open: vec3(0.10, -0.76, -0.62),
-        at: 0.85 - 0.63 * falls,
-        soft: 0.10 + 0.08 * falls,
+        at: 0.85 - 0.80 * falls,
+        soft: 0.10 + 0.06 * falls,
         long: tall,
-        half: 0.40 * span(g("ear.wide"), 0.65, 1.0, 1.35),
+        half: 0.42 * span(g("ear.wide"), 0.65, 1.0, 1.35),
     };
     let fold = (falls > 0.02).then_some(fold);
     let tip = match fold {
@@ -306,14 +306,14 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
         Some("black") => [[0.016, 0.015, 0.015]; 3],
         Some("chocolate") => [[0.060, 0.026, 0.013], [0.075, 0.034, 0.018], [0.050, 0.021, 0.011]],
         // Yellow, deeper on the ears and along the back.
-        _ => [[0.60, 0.440, 0.250], [0.76, 0.640, 0.460], [0.50, 0.310, 0.145]],
+        _ => [[0.62, 0.470, 0.290], [0.76, 0.640, 0.460], [0.54, 0.355, 0.185]],
     }
     .map(Vec3::from_array);
     s.dog = Some(Look {
         skull,
         eye: Vec3::from_array([eye[0], eye[2], eye[1]]),
         nose: [23.0 * w, 42.0, 9.0],
-        corner: [z(0.80), -25.0 - 5.0 * hang],
+        corner: [z(0.84), -37.0 - 5.0 * hang],
         fold,
         long: span(g("coat.long"), 0.006, 0.030, 0.090),
         back,

@@ -560,10 +560,13 @@ impl Plan {
                 let way = turn((i as f32 + 0.5) / 60.0) * first;
                 line.push(line[i] + way * f.long / 60.0);
             }
-            (f, first, lie(m(f.open), first), turn, line)
+            // Which edge is the front one: that one hangs straight.
+            let open = lie(m(f.open), first);
+            let across = turn(1.0) * first.cross(open);
+            (f, first, open, turn, line, across.z.signum())
         });
         let place = |v: f32, u: f32, thick: f32| {
-            if let Some((f, first, open, turn, line)) = &hung {
+            if let Some((f, first, open, turn, line, front)) = &hung {
                 let k = (u * 60.0).clamp(0.0, 59.999);
                 let i = k as usize;
                 let mid = line[i].lerp(line[i + 1], k.fract());
@@ -572,15 +575,17 @@ impl Plan {
                 // Broad soon after the root, then a triangle with a round tip.
                 let t = (u / 0.42).min(1.0);
                 let wide = (0.50 + 0.50 * t * (2.0 - t))
-                    * (1.0 - smooth(0.36, 1.12, u)).powf(0.80).max(0.0)
+                    * (1.0 - smooth(0.46, 1.10, u)).powf(0.80).max(0.0)
                     * (1.0 - u.powi(14)).max(0.0).sqrt();
                 let half = f.half * f.long * wide + 0.0008;
                 // Rolled at the root, nearly flat where it hangs.
-                let roll = 1.9 - 1.45 * smooth(0.0, f.at + f.soft, u);
+                let first = 0.9 + 1.0 * smooth(0.1, 0.8, f.at);
+                let roll = first - (first - 0.45) * smooth(0.0, f.at + f.soft, u);
                 let a = v * roll;
                 let r = half / roll.min(1.57).sin();
                 let round = -open * a.cos() + across * a.sin();
-                return mid + open * r * roll.min(1.2).cos() + round * (r + thick);
+                let fore = across * *front * (f.half * f.long - half) * 0.62 * smooth(0.40, 0.80, u);
+                return mid + fore + open * r * roll.min(1.2).cos() + round * (r + thick);
             }
             let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
                 .sin()
@@ -613,7 +618,7 @@ impl Plan {
                         // Long hair closes over the opening from both edges.
                         let over = if spot.hair > 0.02 * k { 2.2 } else { 1.0 };
                         let up = match &hung {
-                            Some((_, first, _, turn, _)) => turn(u) * *first,
+                            Some((_, first, _, turn, ..)) => turn(u) * *first,
                             None => up,
                         };
                         lie(if inside { up - across * v * over } else { up }, n)

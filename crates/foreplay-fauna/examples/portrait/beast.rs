@@ -153,7 +153,10 @@ impl Beast {
         let mut due = 0.0;
         // The dark hairs of a cat, or a zebra, are dark to the root, and so is
         // the mane of an elk; a wolf's coat is banded.
-        let grey = if matches!(plan.skin.wild, Some(Wild::Cat(_))) || matches!(plan.name, "zebra" | "dog") {
+        // A dog's are of one colour.
+        let grey = if plan.name == "dog" {
+            -1.0
+        } else if matches!(plan.skin.wild, Some(Wild::Cat(_))) || plan.name == "zebra" {
             0.0
         } else if plan.name.ends_with("elk") {
             0.04
@@ -219,6 +222,8 @@ impl Beast {
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         let (colour, through, rough, gloss, n) = match kind {
+            // Light goes on through the pale hair of a dog.
+            HAIR if c.uv.x > 0.0 => (c.colour * 0.72, c.colour * 0.62, 0.45, 0.022, c.n),
             HAIR => (c.colour, c.colour * 0.35, 0.45, 0.022, c.n),
             HIDE | EAR => {
                 // Nose leather is cobbled.
@@ -361,13 +366,13 @@ fn hair(
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
     let dark = smooth(0.30, 0.05, light);
-    let band = colour.lerp(vec3(0.44, 0.375, 0.295), grey * dark * thick);
+    let band = colour.lerp(vec3(0.44, 0.375, 0.295), grey.max(0.0) * dark * thick);
     let ink = if guard && rng.next() < 0.25 + 0.75 * dark {
         0.95 * dark.max((0.35 + 0.45 * mixed) * thick)
     } else {
         0.15 * dark
     };
-    let ink = if grey < 0.1 { 0.45 * ink } else { ink };
+    let ink = if grey < 0.0 { 0.0 } else if grey < 0.1 { 0.45 * ink } else { ink };
     let ends = 0.42 + 0.25 * rng.next();
     let ticked = fine < 0.5;
     let (tip, bright) = (rng_tip(own.x), 0.5 + own.y);
@@ -390,14 +395,17 @@ fn hair(
             let ink = k * tip * smooth(0.70, 0.86, t);
             return c.lerp(vec3(0.016, 0.013, 0.012), ink) * shade;
         }
-        let c = band * (0.42 + 0.68 * smooth(0.05, 0.55, t));
+        let root = if grey < 0.0 { 0.74 } else { 0.42 };
+        let c = band * (root + (1.10 - root) * smooth(0.05, 0.55, t));
         c.lerp(
             vec3(0.014, 0.012, 0.012),
             ink * smooth(ends, ends + 0.22, t),
         ) * shade
     };
     let steps = if plume { 9 } else if long > 0.014 { 5 } else { 3 };
-    let turn = Quat::from_axis_angle(start, (rng.next() - 0.5) * PI);
+    // Pale hair lies flat, or half of it would show its shaded side.
+    let turn = if grey < 0.0 { 0.35 } else { 1.0 };
+    let turn = Quat::from_axis_angle(start, (rng.next() - 0.5) * PI * turn);
     let across = turn * side;
     for i in 0..steps {
         let [t, e] = [i, i + 1].map(|i| i as f32 / steps as f32);
@@ -405,7 +413,7 @@ fn hair(
             p: at(t) + across * half * (1.0 - 0.85 * t * t) * x,
             n: face,
             colour: paint(t),
-            uv: Vec2::ZERO,
+            uv: vec2(if grey < 0.0 { 1.0 } else { 0.0 }, 0.0),
         };
         tris.push(Tri {
             c: [c(t, -1.0), c(t, 1.0), c(e, -1.0)],
