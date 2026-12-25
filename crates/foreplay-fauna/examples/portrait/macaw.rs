@@ -237,11 +237,24 @@ impl Macaw {
             Vec::new()
         };
         // Skin: seen on the face, dark under the feathers.
+        let cap = |tris: &mut Vec<Tri>| {
+            sheet(tris, FACE, 80, 60, |u, v| {
+                let (a, r) = (v * (15.0 + FOREHEAD) - FOREHEAD, (u - 0.5) * 3.3);
+                let n = body.out(a, r);
+                let end = vec3(0.0, 12.0, 23.0);
+                let p = (body.at(a, r) - n * 0.6).lerp(end, 1.0 - (v * 12.0).min(1.0));
+                let mut c = corner(p, n, Vec3::ZERO);
+                // Dark red, as the skin of the trunk.
+                c.uv = vec2(150.0, r);
+                c
+            });
+        };
+        cap(&mut tris);
         sheet(&mut tris, FACE, 300, 360, |u, v| {
             let r = u * TAU - PI;
             // The bill sits deepest at the corner of the mouth.
-            let front = 1.0
-                + 9.0 * (-((r.abs() - 1.78) / 0.42).powi(2)).exp()
+            let front = 9.0
+                + 3.0 * smooth(1.3, 1.8, r.abs()) * smooth(2.9, 2.2, r.abs())
                 + 0.7 * noise(vec2(r * 9.0, 2.0));
             let a = front + v * v.sqrt() * (300.0 - front);
             let n = body.out(a, r);
@@ -256,7 +269,7 @@ impl Macaw {
             };
             let socket = -2.6 * smooth(9.0, 4.0, ring);
             let mut c = corner(
-                body.at(a, r) + n * (fold * 0.70 + socket - if near { 0.0 } else { 0.6 }),
+                body.at(a, r) + n * (fold * 0.42 + socket - if near { 0.0 } else { 0.6 }),
                 n,
                 Vec3::ZERO,
             );
@@ -281,6 +294,7 @@ impl Macaw {
             // The lids: a grey, beaded ring.
             let x = n.cross(Vec3::Y).normalize();
             let y = x.cross(n);
+            let first = tris.len();
             for (k, (big, fat)) in [(4.7, 0.75), (5.9, 0.62)].into_iter().enumerate() {
                 let way: Vec<Vec3> = (0..=40)
                     .map(|j| {
@@ -292,6 +306,10 @@ impl Macaw {
                     })
                     .collect();
                 tube(&mut tris, FACE, &way, |_| fat, 10, 160);
+            }
+            for c in tris[first..].iter_mut().flat_map(|t| &mut t.c) {
+                // Painted as the skin next to the eye is.
+                c.uv = vec2(EYE_AT.x + 6.0, r);
             }
         }
         if !whole {
@@ -620,11 +638,11 @@ impl Macaw {
                 let bump = vec2(c.p.y, c.p.z);
                 let e = vec2(a - EYE_AT.x, (r.abs() - EYE_AT.y) * 27.0);
                 if a > 75.0 && a < 299.0 {
-                    return plain(vec3(0.10, 0.03, 0.02), 0.8, 0.02, c.n);
+                    return plain(vec3(0.16, 0.008, 0.006), 0.8, 0.02, c.n);
                 }
                 let k = crease(e);
-                let skin = vec3(0.56, 0.455, 0.40).lerp(
-                    vec3(0.27, 0.155, 0.130),
+                let skin = vec3(0.60, 0.505, 0.460).lerp(
+                    vec3(0.33, 0.205, 0.180),
                     smooth(0.15, -0.95, k) * smooth(5.0, 13.0, e.length()),
                 );
                 // Rows of tiny feathers, like stitches.
@@ -637,6 +655,8 @@ impl Macaw {
                     vec3(0.20, 0.012, 0.010),
                     0.60 * stitch * smooth(9.0, 13.0, e.length()) * smooth(40.0, 20.0, e.length()),
                 );
+                // Greyer on the lids.
+                let skin = skin.lerp(vec3(0.30, 0.255, 0.235), 0.6 * smooth(9.0, 5.5, e.length()));
                 let grain = vec3(
                     noise(bump * 6.0),
                     noise(bump * 6.0 + 9.0),
@@ -644,7 +664,7 @@ impl Macaw {
                 );
                 let g = 0.35;
                 let d = vec2(crease(e + Vec2::X * g) - k, crease(e + Vec2::Y * g) - k) / g;
-                let n = c.n + vec3(0.0, d.y * 0.32, d.x * 0.32) + grain * 0.06;
+                let n = c.n + vec3(0.0, d.y * 0.24, d.x * 0.24) + grain * 0.06;
                 plain(
                     skin * (0.94 + 0.08 * noise(bump * 3.0)),
                     0.52,
@@ -654,24 +674,15 @@ impl Macaw {
             }
             UPPER => {
                 let (r, v) = (c.uv.x, c.uv.y);
-                let low = smooth(
-                    1.05,
-                    1.35,
-                    if r > PI { TAU - r } else { r } - 1.3 * (v - 0.10),
-                );
-                let horn = vec3(0.56, 0.465, 0.32)
-                    .lerp(vec3(0.38, 0.28, 0.17), smooth(0.35, 0.85, v) * 0.6);
                 // Growth rings, scratches, a stain or two.
                 let p = vec2(c.p.y, c.p.z);
                 let ring = 0.94
                     + 0.05 * noise(vec2(v * 46.0, r * 1.2))
                     + 0.03 * noise(vec2(v * 170.0, r * 2.0));
                 let stain = smooth(0.55, 1.2, rough(p * 0.16 + 3.0)) * 0.45;
-                let black = (low * smooth(0.46, 0.34, v + 0.05 * noise(p * 0.3)))
-                    .max(smooth(0.80, 0.97, v) * 0.85);
-                let colour = (horn * ring)
-                    .lerp(vec3(0.20, 0.13, 0.08), stain)
-                    .lerp(vec3(0.022, 0.020, 0.020), black);
+                let base = horn(v + 0.012 * noise(p * 0.3), r);
+                let pale = smooth(0.1, 0.5, base.x);
+                let colour = (base * ring).lerp(vec3(0.20, 0.13, 0.08), stain * pale);
                 let nick = vec3(
                     noise(p * 1.7),
                     noise(p * vec2(0.8, 2.9)),
@@ -686,7 +697,7 @@ impl Macaw {
             }
             LOWER => {
                 let p = vec2(c.p.y, c.p.z);
-                let dust = 0.012 + 0.012 * rough(p * vec2(0.5, 1.4));
+                let dust = 0.004 + 0.007 * rough(p * vec2(0.5, 1.4));
                 let nick = vec3(
                     noise(p * 1.5),
                     noise(p * vec2(0.8, 2.4)),
@@ -744,7 +755,7 @@ fn crease(e: Vec2) -> f32 {
     let ring = (q.length() * 1.9).sin();
     let bead = noise(vec2(q.y.atan2(q.x) * 16.0, q.length() * 0.6));
     let far = smooth(8.0, 26.0, q.length());
-    0.30 * ring + 0.35 * bead + (0.25 + 0.45 * far) * noise(q * vec2(0.62, 0.85))
+    0.12 * ring + 0.30 * bead + (0.22 + 0.40 * far) * noise(q * vec2(0.45, 1.05))
 }
 
 impl Macaw {
