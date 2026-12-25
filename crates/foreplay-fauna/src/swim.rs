@@ -65,6 +65,10 @@ pub struct Swimmer {
     /// Hangs nearly still when set, with its nose so far up, in radians.
     pub hang: Option<f32>,
     leaned: f32,
+    /// [`Self::bend`] as a heavy body follows it: how it lies in its turn.
+    pub(crate) lies: f32,
+    /// Where its nose is going, up or down.
+    nose: f32,
     hung: f32,
     plays: Option<(Move, f32)>,
     water: Option<Water>,
@@ -185,6 +189,8 @@ impl Swimmer {
             lean: 0.0,
             hang: None,
             leaned: 0.0,
+            lies: 0.0,
+            nose: 0.0,
             hung: 0.0,
             plays: None,
             water: None,
@@ -309,11 +315,13 @@ impl Swimmer {
         let quick = (miss * keen).clamp(-turn, turn) * smooth(0.10 * slow, 0.7 * slow, flat);
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
         self.bend += (quick - self.bend) * soft(if hurry { eager } else { 5.0 });
+        self.lies += (self.bend - self.lies) * soft(2.5);
         self.yaw += self.bend * dt;
         let up = off.y.atan2(flat.max(0.3 * slow)).clamp(-0.7, 0.7);
         let was = self.tilt;
         let nose = self.hang.map_or(up * near, |h| h);
-        self.tilt += (nose - self.tilt) * soft(1.6);
+        self.nose += (nose - self.nose) * soft(8.0);
+        self.tilt += (self.nose - self.tilt) * soft(2.0);
         let facing = self.ahead().dot(off.normalize_or(Vec3::Z)).max(0.0);
         let want = most * near * (0.25 + 0.75 * facing * facing) * (1.0 - self.hung);
         if let Some(Water {

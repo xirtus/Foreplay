@@ -158,6 +158,8 @@ pub struct CutPlan {
     pub frizz: f32,
     /// How uneven the lengths are.
     pub uneven: f32,
+    /// What somebody changed about it ([`CutPlan::edited`]).
+    pub edit: crate::hair_edit::HairEdit,
 }
 
 impl Haircut {
@@ -267,6 +269,7 @@ impl Haircut {
             per_lock: 14,
             frizz: 0.04,
             uneven: 0.2,
+            edit: Default::default(),
         };
         // Clipped sides that lie down, and the crown where a cut turns.
         let sides = |len: f32| {
@@ -756,11 +759,12 @@ impl CutPlan {
     /// The share of hairs that this cut's hairline lets grow at a root.
     #[must_use]
     pub fn grows(&self, q: Vec3) -> f32 {
+        let left = self.edit.grows(q);
         let (above, front) = above_hairline(q);
         let inside = above - front * self.hairline.raise(q.x.abs());
-        match self.hairline {
+        left * match self.hairline {
             Hairline::Natural => 1.0,
-            Hairline::LinedUp => 1.0 - front + front * smooth01(inside / 0.2),
+            Hairline::LinedUp => 1.0 - front + front * smooth01(inside / 0.5),
             _ => smooth01(inside / 0.7 + 0.5 * (1.0 - front)),
         }
     }
@@ -807,7 +811,7 @@ impl CutPlan {
         if w <= 0.0 {
             return (hair, 0.0);
         }
-        let l = self.stroke_at(q).length;
+        let l = self.stroke_at(q).length.min(self.edit.cut_at(q));
         let long = smooth01((l - 0.5) / 1.3);
         // Single stubs, too fine to see from afar.
         let near = (0.05 / px.max(0.05)).min(1.0);
@@ -842,7 +846,9 @@ impl CutPlan {
         let all = all.max(1e-9);
         out.root /= all;
         out.tip /= all;
-        out.length = (out.length / all).min(self.fade_length(q));
+        out.length = (out.length / all * self.edit.longer(q)).clamp(0.03, 90.0).min(self.fade_length(q));
+        out.tip = self.edit.combed(q, out.tip);
+        out.root = out.root.lerp(self.edit.combed(q, out.root), 0.5);
         out
     }
 
@@ -885,12 +891,15 @@ impl CutPlan {
         let whorl = self.whorled(root, s.length);
         let first = first.lerp(self.from_crown(root) + n * 0.35, whorl).normalize_or(n);
         let lean = lean * (1.0 - 0.6 * whorl);
+        // Short hair that somebody let grow gets heavy and falls.
+        let heavy = 1.3 * smooth01((s.length - 6.0) / 8.0) * smooth01((self.edit.longer(root) - 1.15) / 0.6);
+        let gravity = self.gravity.max(heavy);
         let mut dir = (first + n * 0.12 + lean).normalize_or(n);
         for i in 0..steps {
             let gone = step * (i + 1) as f32;
             let mut want = first.lerp(s.tip.normalize_or(n), smooth01(gone / turn_in)) + lean;
             want = want.lerp(self.from_crown(p) + lean, whorl);
-            want.y -= self.gravity * smooth01((gone - late) / 7.0);
+            want.y -= gravity * smooth01((gone - late) / 7.0);
             // Long hair follows the round of the head on top. Shooting straight
             // off it, it makes the head look square.
             let out = (p - Vec3::new(0.0, 165.0, 1.0)).normalize_or(n);

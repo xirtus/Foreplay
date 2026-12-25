@@ -771,9 +771,11 @@ impl Plan {
             flag: 0.5,
             gaits: vec![
                 Gait {
+                    // Even at its slowest its feet go in the order of a trot,
+                    // as on film (Hutchinson and Pringle 2024).
                     name: "walk",
                     from: 0.0,
-                    lands: [0.25, 0.75, 0.0, 0.5],
+                    lands: [0.46, 0.94, 0.0, 0.51],
                     duty: 0.68,
                     lift: 0.07,
                     bob: [0.008, 2.0, 0.30],
