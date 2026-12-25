@@ -54,6 +54,13 @@ pub fn grazes(name: &str) -> bool {
     matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle" | "giraffe")
 }
 
+/// Whose coat grows in two layers, underfur and guard hairs, each hair at its
+/// measured length on a body built bare: see [`pelt`]. An animal joins once
+/// the flesh of its plan is that of a shorn one, and no more its fur's.
+fn layered(name: &str) -> bool {
+    name == "brown bear"
+}
+
 pub struct Beast {
     pub tris: Vec<Tri>,
     pub head: Vec3,
@@ -378,7 +385,16 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || matches!(plan.name, "raccoon" | "brown bear") { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft), rng);
+                if layered(plan.name) && long > if plan.name == "brown bear" { 0.005 } else { 0.013 } {
+                    // A ruff hangs; it does not bristle.
+                    let on = usize::from(grown.vertices[ids[0]].bones[0]);
+                    let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
+                    // A bear's is long enough to fall under its own weight.
+                    let (stand, hang) = if plan.name == "brown bear" { (0.62, smooth(0.030, 0.075, long)) } else { (stand, 0.0) };
+                    pelt(&mut tris, (root, n, lie), (long, stand, hang), colour, rng);
+                    continue;
+                }
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || plan.name == "brown bear" { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft), rng);
             }
         }
         if farm && !savanna(plan.name) {
@@ -698,6 +714,94 @@ fn hair(
         }
     }
 }
+
+/// One hair of a coat in two layers: a crimped underfur as long as two thirds
+/// of the coat, and through it fewer, stiffer guard hairs, pale before their
+/// black tips. Both gather in locks which close towards their ends, and part
+/// where the skin bends. `hang` is how far its weight pulls it down, 0 to 1:
+/// such a coat falls in long tapering tresses.
+fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, hang): (f32, f32, f32), colour: Vec3, rng: &mut Rng) {
+    // Broad clumps, and the narrow locks they fall into.
+    let nearest = |size: f32, seed: f32| {
+        let cell = (root / size).floor();
+        let mut best = (f32::MAX, Vec3::ZERO, 0.0);
+        for k in 0..27 {
+            let c = cell + vec3((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - 1.0;
+            let at = (c + vec3(hash(c + seed), hash(c + 71.0 + seed), hash(c - 53.0 - seed))) * size;
+            let d = at.distance_squared(root);
+            if d < best.0 {
+                best = (d, at, hash(c + 13.0 + seed));
+            }
+        }
+        (best.0.sqrt() / size, best.1, best.2)
+    };
+    let clump = nearest((0.42 - 0.16 * hang) * long + 0.002, 0.0);
+    let lock = nearest(0.12 * long + 0.0015, 31.0);
+    let flat = |v: Vec3| v - n * v.dot(n);
+    let guard = rng.next() < 0.36;
+    let long = long * (0.86 + 0.20 * clump.2 + 0.12 * lock.2) * if guard { 0.84 + 0.22 * rng.next() } else { 0.50 + 0.22 * rng.next() };
+    let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
+    let lean = flow(clump.1 * 53.0) * (0.17 + 0.12 * hang) + flow(lock.1 * 190.0) * 0.20 + flow(root * 5.0) * 0.22;
+    let way = (lie + flat(lean) + flat(Vec3::NEG_Y) * 0.75 * hang).normalize_or(lie);
+    let stand = stand + 0.30 * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 };
+    let start = (way + n * stand + own * if guard { 0.16 } else { 0.42 }).normalize();
+    let droop = Vec3::NEG_Y * (0.16 + 0.34 * hang) - n * if guard { 0.34 } else { 0.18 } + way * 0.16;
+    let close = flat(clump.1 - root) * (0.12 + 0.50 * hang) + flat(lock.1 - root) * 0.45;
+    // The underfur is crimped.
+    let side = start.cross(n).normalize_or(Vec3::X);
+    let turns = 9.0 + 5.0 * lock.2;
+    let phase = 6.0 * rng.next();
+    let crimp = if guard { 0.0 } else { 0.022 * long };
+    let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t.sqrt() + side * crimp * ((turns * t + phase).sin() - phase.sin());
+    let half = if guard { 0.000_17 } else { 0.000_12 } * (0.8 + 0.4 * rng.next());
+    let face = (side.cross(start) * 0.5 + n + own * 0.7).normalize_or(n);
+    let shade = (0.84 + 0.32 * rng.next()) * (0.86 + 0.28 * lock.2) * (0.94 + 0.12 * clump.2);
+    // A hair on a white place is white to its end.
+    let white = smooth(0.34, 0.52, colour.min_element());
+    let black = smooth(0.09, 0.03, colour.max_element());
+    // The ends of a clump are silver or black together.
+    let inky = smooth(0.25, 0.85, 0.6 * clump.2 + 0.4 * lock.2);
+    let ink = if rng.next() < 0.18 + 0.60 * inky { 0.92 * (1.0 - white) * (1.0 - hang) } else { 0.0 };
+    // A bear is frosted only where its coat is pale, hump and shoulders.
+    let where_pale = 1.0 + hang * (smooth(0.09, 0.20, colour.max_element()) - 1.0);
+    let frost = (1.0 - white) * (1.0 - black) * (1.0 - 0.75 * inky * (1.0 - hang)) * (0.35 + 0.65 * rng.next()) * where_pale;
+    let ends = 0.76 + 0.12 * rng.next() + 0.24 * hang;
+    // Dark in the partings between tresses.
+    let shade = shade * (1.0 - 0.28 * hang * smooth(0.25, 0.60, clump.0));
+    let paint = |t: f32| {
+        let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t));
+        if !guard {
+            return wool * shade;
+        }
+        let band = smooth(0.42, 0.56, t) * smooth(ends + 0.06, ends - 0.04, t);
+        let c = wool.lerp(vec3(0.520, 0.470, 0.405), 0.80 * frost * band);
+        c.lerp(vec3(0.016, 0.013, 0.012), ink * smooth(ends - 0.03, ends + 0.08, t)) * shade
+    };
+    let steps = if guard { 6 } else { 5 };
+    let across = Quat::from_axis_angle(start, (rng.next() - 0.5) * PI) * side;
+    for i in 0..steps {
+        let [t, e] = [i, i + 1].map(|i| i as f32 / steps as f32);
+        let c = |t: f32, x: f32| Corner {
+            p: at(t) + across * half * (1.0 - 0.85 * t * t) * x,
+            n: face,
+            colour: paint(t),
+            uv: Vec2::ZERO,
+        };
+        tris.push(Tri {
+            c: [c(t, -1.0), c(t, 1.0), c(e, -1.0)],
+            kind: HAIR,
+        });
+        if i + 1 < steps {
+            tris.push(Tri {
+                c: [c(t, 1.0), c(e, 1.0), c(e, -1.0)],
+                kind: HAIR,
+            });
+        }
+    }
+}
+
+/// How far a deep coat stands off its skin, beside how far it lies along it.
+const STAND: f32 = 1.15;
 
 /// Snow, fine near the feet, pressed down where they stood.
 fn snow(tris: &mut Vec<Tri>, body: Vec3, prints: &[Vec3], deep: f32) {

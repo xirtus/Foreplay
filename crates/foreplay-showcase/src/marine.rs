@@ -714,109 +714,6 @@ fn tube_piece(c: &mut Content, fg: &[Frame], fd: &[Frame], pr: &TubeProfile) {
     }
 }
 
-/// Slim bevelled arch frame: flat inner face with a cyan LED line, 45 degree
-/// chamfers, straight cheeks and a flat back, from bench top over to bench top.
-fn rib_mesh(k: f32) -> Mesh {
-    let mut m = Mesh::new();
-    let p = pnt(mat::METAL, GUNMETAL_D);
-    let pd = pnt(mat::METAL, GUNMETAL_D);
-    let (r0, r1, r2) = (3.20 * k, 3.25 * k, 3.60 * k);
-    let (w0, w1) = (0.075, 0.125);
-    let n45 = Vec2::new(-1.0, 1.0).normalize();
-    let faces = [
-        Strip::flat(Vec2::new(r0, -w0), Vec2::new(r0, w0), Vec2::new(-1.0, 0.0), p),
-        Strip::flat(Vec2::new(r0, w0), Vec2::new(r1, w1), n45, pnt(mat::METAL, GUNMETAL)),
-        Strip::flat(Vec2::new(r1, -w1), Vec2::new(r0, -w0), Vec2::new(n45.x, -n45.y), pnt(mat::METAL, GUNMETAL)),
-        Strip::flat(Vec2::new(r1, w1), Vec2::new(r2, w1), Vec2::Y, p),
-        Strip::flat(Vec2::new(r2, -w1), Vec2::new(r1, -w1), Vec2::NEG_Y, p),
-        Strip::flat(Vec2::new(r2, w1), Vec2::new(r2, -w1), Vec2::X, pd),
-    ];
-    let fr = lathe_frames(Vec3::ZERO, Vec3::Z, Vec3::Y, -128.0, 128.0, 46, r0);
-    for f in &faces {
-        sweep(&mut m, &fr, f, None);
-    }
-    let led = Strip::flat(Vec2::new(r0 - 0.004, -0.024), Vec2::new(r0 - 0.004, 0.024), Vec2::new(-1.0, 0.0), pnt(mat::EMISSIVE, CYAN_LED));
-    let fr = lathe_frames(Vec3::ZERO, Vec3::Z, Vec3::Y, -118.0, 118.0, 44, r0);
-    sweep(&mut m, &fr, &led, None);
-    m
-}
-
-/// One 2.5 m bench / kick-plinth module for both walls (local +Z along the
-/// tube): brushed gunmetal face with a chamfered top edge, cyan under-glow
-/// on its underside, a short cyan LED slot and a warm spot in the face.
-fn bench_mesh(k: f32) -> Mesh {
-    let mut m = Mesh::new();
-    let half = 1.25 - 0.035;
-    let fr: Vec<Frame> = [-half, half].iter().map(|&z| Frame { p: Vec3::new(0.0, 0.0, z), t: Vec3::Z, s: Vec3::X, u: Vec3::Y, d: z }).collect();
-    let v = |x: f32, y: f32| Vec2::new(x, y) * k;
-    let body = pnt(mat::METAL, BENCH);
-    let chamfer = pnt(mat::METAL, STEEL_L);
-    let bev = Vec2::new(-0.85, 0.53).normalize();
-    let tn = (v(2.88, -1.74) - v(1.98, -1.68)).normalize();
-    let right = [
-        Strip::flat(v(2.02, -2.13), v(1.93, -2.13), Vec2::NEG_Y, pnt(mat::EMISSIVE, [0.18, 1.5, 1.9])),
-        Strip::flat(v(1.93, -2.13), v(1.93, -1.77), Vec2::new(-1.0, 0.0), body).ao(&[0.75, 1.0]),
-        Strip::flat(v(1.93, -1.77), v(1.98, -1.69), bev, chamfer),
-        Strip::flat(v(1.98, -1.69), v(2.88, -1.75), Vec2::new(-tn.y, tn.x), body),
-    ];
-    for st in right {
-        sweep(&mut m, &fr, &st.mirror(), None);
-        sweep(&mut m, &fr, &st, None);
-    }
-    let poly = [v(1.93, -2.13), v(1.93, -1.77), v(1.98, -1.69), v(2.88, -1.75), v(2.72, -2.05), v(2.02, -2.13)];
-    for side in [1.0f32, -1.0] {
-        for (f, sg) in [(fr[0], -1.0f32), (fr[1], 1.0)] {
-            let pts: Vec<Vec3> = poly.iter().map(|q| f.at(Vec2::new(q.x * side, q.y))).collect();
-            cap(&mut m, &pts, Vec3::Z * sg, &body);
-        }
-        let x = side * (1.93 * k - 0.004);
-        let q = |z: f32, y: f32| Vec3::new(x, y * k, z);
-        let n = Vec3::new(-side, 0.0, 0.0);
-        oquad(&mut m, [q(-0.55, -2.07), q(0.55, -2.07), q(0.55, -2.045), q(-0.55, -2.045)], n, &pnt(mat::EMISSIVE, CYAN_LED));
-        oquad(&mut m, [q(0.86, -1.86), q(1.0, -1.86), q(1.0, -1.82), q(0.86, -1.82)], n, &pnt(mat::EMISSIVE, WARM_LED));
-    }
-    m
-}
-
-fn collar_mesh(k: f32) -> Mesh {
-    let mut m = Mesh::new();
-    let sec = rrect_strip(3.10 * k, 3.98 * k, -0.62, 0.62, 0.12, 3, pnt(mat::METAL, GUNMETAL));
-    lathe(&mut m, Vec3::ZERO, Vec3::Z, Vec3::Y, 0.0, 360.0, 48, &[sec], None);
-    // bolt ring lights
-    let led = Strip::flat(Vec2::new(3.985 * k, -0.04), Vec2::new(3.985 * k, 0.04), Vec2::X, pnt(mat::EMISSIVE, RIB_LED));
-    lathe(&mut m, Vec3::ZERO, Vec3::Z, Vec3::Y, -100.0, 100.0, 30, &[led], None);
-    m
-}
-
-fn saddle_mesh(k: f32) -> Mesh {
-    let mut m = Mesh::new();
-    let p = pnt(mat::METAL, GUNMETAL_D).ao(0.8);
-    let sec = rrect_strip(3.47 * k, 3.80 * k, -0.35, 0.35, 0.05, 2, p);
-    let fr = lathe_frames(Vec3::ZERO, Vec3::Z, Vec3::Y, 140.0, 220.0, 10, 3.6);
-    sweep(&mut m, &fr, &sec, None);
-    for (f, sg) in [(fr[0], -1.0f32), (fr[fr.len() - 1], 1.0)] {
-        let pts: Vec<Vec3> = sec.pts[..sec.pts.len() - 1].iter().map(|q| f.at(*q)).collect();
-        cap(&mut m, &pts, f.t * sg, &p);
-    }
-    for x in [-2.0f32, 2.0] {
-        beam(&mut m, Vec3::new(x * k, -2.9 * k, 0.0), Vec3::new(x * k, -4.05 * k, 0.0), Vec3::Z, 0.3, 0.5, &p);
-    }
-    beam(&mut m, Vec3::new(-2.15 * k, -3.85 * k, 0.0), Vec3::new(2.15 * k, -3.85 * k, 0.0), Vec3::Y, 0.25, 0.25, &p);
-    m
-}
-
-fn footing_mesh() -> Mesh {
-    let mut m = Mesh::new();
-    boxc(&mut m, Vec3::new(0.0, -0.3, 0.0), Vec3::Z, Vec3::new(2.8, 0.35, 0.8), &pnt(mat::CONCRETE, [0.38, 0.37, 0.35]).ao(0.75));
-    m
-}
-
-fn pillar_mesh() -> Mesh {
-    let mut m = Mesh::new();
-    boxc(&mut m, Vec3::new(0.0, -0.5, 0.0), Vec3::Z, Vec3::new(0.45, 0.5, 0.45), &pnt(mat::CONCRETE, [0.4, 0.39, 0.37]).ao(0.85));
-    m
-}
-
 fn yaw_of(d: Vec3) -> f32 {
     d.x.atan2(d.z)
 }
@@ -973,12 +870,19 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
     build_pavilion(c, lay, PAVILION, -sd2);
 
     let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };
-    c.instanced.push(mk("tunnel_ribs", rib_mesh(k), sets.ribs));
-    c.instanced.push(mk("tunnel_benches", bench_mesh(k), sets.benches));
-    c.instanced.push(mk("tunnel_collars", collar_mesh(k), sets.collars));
-    c.instanced.push(mk("tunnel_saddles", saddle_mesh(k), sets.saddles));
-    c.instanced.push(mk("tunnel_footings", footing_mesh(), sets.footings));
-    c.instanced.push(mk("tunnel_pillars", pillar_mesh(), sets.pillars));
+    // a name, a role in data/riviera.json, and from how many metres on it is made simpler
+    for (name, role, from, instances) in [
+        ("tunnel_ribs", "tube.rib", [9.0, 28.0], sets.ribs),
+        ("tunnel_benches", "tube.bench", [6.0, 22.0], sets.benches),
+        ("tunnel_collars", "tube.collar", [18.0, 60.0], sets.collars),
+        ("tunnel_saddles", "tube.saddle", [16.0, 50.0], sets.saddles),
+    ] {
+        let grown = |fine: f32| crate::riviera::ready_with(role, &[("size", k), ("fine", fine)]).solid.clone();
+        c.instanced.push(InstancedSet { far: vec![(from[0], grown(1.0)), (from[1], grown(0.0)), (70.0, crate::sea_life::thinned(&grown(0.0), 0.3, 0))], ..mk(name, grown(2.0), instances) });
+    }
+    for (name, role, instances) in [("tunnel_footings", "tube.footing", sets.footings), ("tunnel_pillars", "tube.pillar", sets.pillars)] {
+        c.instanced.push(mk(name, crate::riviera::ready_with(role, &[("size", k)]).solid.clone(), instances));
+    }
 }
 
 /// Interior floor + round bench + LED rings shared by the hub and the domes.
@@ -1997,37 +1901,6 @@ fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
 // Buoys
 // ----------------------------------------------------------------------------
 
-fn buoy_mesh(kind: u32) -> Mesh {
-    let mut m = Mesh::new();
-    let (col, light) = match kind {
-        0 => ([0.6f32, 0.04, 0.03], [4.0f32, 0.3, 0.2]),
-        1 => ([0.03, 0.4, 0.1], [0.3, 4.0, 0.6]),
-        _ => ([0.85, 0.65, 0.04], [4.0, 3.0, 0.5]),
-    };
-    let p = pnt(mat::GLOSS_PAINT, col);
-    let body = Strip::poly(vec![Vec2::new(0.0, -0.7), Vec2::new(0.55, -0.6), Vec2::new(0.62, -0.1), Vec2::new(0.62, 0.5), Vec2::new(0.5, 0.62), Vec2::new(0.0, 0.64)], p);
-    vlathe(&mut m, Vec3::ZERO, 16, &[body], None);
-    let frame = pnt(mat::GLOSS_PAINT, col);
-    for i in 0..3 {
-        let a = i as f32 / 3.0 * TAU;
-        rod(&mut m, Vec3::new(a.cos() * 0.35, 0.6, a.sin() * 0.35), Vec3::new(0.0, 2.0, 0.0), 0.04, 0.03, 4, false, &frame);
-    }
-    match kind {
-        0 => rod(&mut m, Vec3::new(0.0, 1.8, 0.0), Vec3::new(0.0, 2.25, 0.0), 0.2, 0.2, 10, true, &p),
-        1 => rod(&mut m, Vec3::new(0.0, 1.8, 0.0), Vec3::new(0.0, 2.35, 0.0), 0.26, 0.0, 10, true, &p),
-        _ => {
-            for s in [-1.0f32, 1.0] {
-                beam(&mut m, Vec3::new(-0.2, 2.0 - s * 0.2, 0.0), Vec3::new(0.2, 2.4 + s * 0.2 - 0.0, 0.0) - Vec3::new(0.0, 0.0, 0.0), Vec3::Z, 0.06, 0.06, &p);
-            }
-        }
-    }
-    rod(&mut m, Vec3::new(0.0, 2.35, 0.0), Vec3::new(0.0, 2.5, 0.0), 0.06, 0.06, 6, true, &pnt(mat::EMISSIVE, light));
-    // weathering band at the waterline
-    let band = Strip::flat(Vec2::new(0.625, -0.05), Vec2::new(0.625, 0.08), Vec2::X, pnt(mat::GLOSS_PAINT, [col[0] * 0.4 + 0.05, col[1] * 0.4 + 0.06, col[2] * 0.4 + 0.04]));
-    vlathe(&mut m, Vec3::ZERO, 16, &[band], None);
-    m
-}
-
 fn build_buoys(c: &mut Content, lay: &Layout, site: &Site) {
     let mut rng = Rng::new(31337);
     let bay = Vec2::new(lay.harbor.bay_center.x, lay.harbor.bay_center.z);
@@ -2062,10 +1935,11 @@ fn build_buoys(c: &mut Content, lay: &Layout, site: &Site) {
         it.phase = rng.range(0.0, TAU);
         marks.push(it);
     }
-    let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };
-    c.instanced.push(mk("buoy_red", buoy_mesh(0), red));
-    c.instanced.push(mk("buoy_green", buoy_mesh(1), green));
-    c.instanced.push(mk("buoy_tunnel_marker", buoy_mesh(2), marks));
+    for (name, role, instances) in [("buoy_red", "buoy.port", red), ("buoy_green", "buoy.starboard", green), ("buoy_tunnel_marker", "buoy.special", marks)] {
+        let mesh = crate::riviera::ready(role).solid.clone();
+        let far = [(25.0, 0.05), (70.0, 0.14), (200.0, 0.4)].map(|(from, cell)| (from, crate::sea_life::thinned(&mesh, cell, 0))).into();
+        c.instanced.push(InstancedSet { name: name.into(), mesh, far, instances, casts_shadow: true, ..InstancedSet::default() });
+    }
 }
 
 // ----------------------------------------------------------------------------

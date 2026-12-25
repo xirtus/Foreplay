@@ -8,6 +8,7 @@ use crate::mesh::{mat, Mesh, Paint};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::grip::{Handle, Handles};
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
 /// Surfboard tiers: 0 rental soft-top, 1 Eleni's performance shortboard, 2 the heirloom longboard.
 pub fn surfboard(tier: u8) -> Mesh {
@@ -264,7 +265,8 @@ pub fn wingsuit_membranes(g: &Globals, sk: &Skeleton, open: f32) -> Mesh {
 /// mesh.
 pub fn handles(kind: super::anim::Held, both: bool) -> Handles {
     use super::anim::Held;
-    let butt = Vec3::new(0.0, 0.97, -0.25);
+    let butt = foreplay_armory::RAKE.as_vec3();
+    let fore = foreplay_armory::FORE.0.as_vec3();
     // The right palm on a gun lies behind and to the right.
     let trigger = Vec3::new(0.85, 0.0, 0.5);
     let [left, right] = match kind {
@@ -274,11 +276,11 @@ pub fn handles(kind: super::anim::Held, both: bool) -> Handles {
         Held::Staff => [Some(Handle::stick(Vec3::new(0.0, 0.0, -0.22), Vec3::Z, 0.0175).sliding(0.08)), Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
         Held::Spear => [Some(Handle::stick(Vec3::new(0.0, 0.0, -0.22), Vec3::Z, 0.0175).sliding(0.08)), Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
         Held::Rifle => [
-            Some(Handle::stick(Vec3::new(0.0, 0.055, 0.33), Vec3::Z, 0.031).facing(Vec3::new(-0.5, 0.85, 0.0)).sliding(0.12)),
-            Some(Handle::stick(Vec3::new(0.0, -0.025, 0.02), butt, 0.019).facing(trigger)),
+            Some(Handle::stick(fore, Vec3::Z, foreplay_armory::FORE.1 as f32).facing(Vec3::new(-0.5, 0.85, 0.0)).sliding(0.12)),
+            Some(Handle::stick(butt * -0.02, butt, 0.019).facing(trigger)),
         ],
         // The left hand closes round the right.
-        Held::Pistol => [Some(Handle::stick(Vec3::new(0.0, -0.03, 0.01), butt, 0.028).facing(Vec3::new(-0.85, 0.0, 0.5))), Some(Handle::stick(Vec3::new(0.0, -0.015, 0.0), butt, 0.017).facing(trigger))],
+        Held::Pistol => [Some(Handle::stick(butt * -0.03, butt, 0.028).facing(Vec3::new(-0.85, 0.0, 0.5))), Some(Handle::stick(butt * -0.015, butt, 0.017).facing(trigger))],
     };
     [left.filter(|_| both), right]
 }
@@ -302,43 +304,24 @@ pub fn at_the_wheel(k: &foreplay_gameplay::vehicle::seat::Cockpit) -> Handles {
 }
 
 /// Hand-held weapon meshes in grip space (grip at the origin, barrel +Z).
-pub fn weapon(kind: super::anim::Held) -> Option<Mesh> {
+pub fn weapon(kind: super::anim::Held) -> Option<Arc<Mesh>> {
     use super::anim::Held;
-    let mut m = Mesh::new();
-    let dark = Paint::new(mat::METAL, [0.08, 0.085, 0.09]);
-    let poly = Paint::new(mat::GLOSS_PAINT, lin(0x2b2e2a).to_array());
-    let acc = Paint::new(mat::GLOSS_PAINT, lin(0xe04a2a).to_array());
-    let i = Mat4::IDENTITY;
-    match kind {
+    use crate::play::combat::{guns, weapons::WeaponKind};
+    use foreplay_armory::Blade;
+    let blade = match kind {
         Held::None => return None,
-        // Edge up in the mesh, down in the hand.
-        Held::Machete | Held::Great | Held::Dual | Held::Staff | Held::Spear | Held::Dagger | Held::Hatchet => {
-            let sword = match kind {
-                Held::Great => crate::play::combat::meshes::great_sword(),
-                Held::Dual => crate::play::combat::meshes::dual_blade(),
-                Held::Staff => crate::play::combat::meshes::staff(),
-                Held::Spear => crate::play::combat::meshes::spear(),
-                Held::Dagger => crate::play::combat::meshes::dagger(),
-                Held::Hatchet => crate::play::combat::meshes::hatchet(),
-                _ => crate::play::combat::meshes::blade(),
-            };
-            m.append(&sword, Mat4::from_rotation_z(PI));
-            return Some(m);
-        }
-        Held::Rifle => {
-            m.cuboid(i * Mat4::from_translation(Vec3::new(0.0, 0.06, 0.08)), Vec3::new(0.025, 0.035, 0.17), &dark); // receiver
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.055, 0.34)), Vec3::new(0.028, 0.032, 0.11), &poly); // handguard
-            m.cylinder(Mat4::from_rotation_translation(Quat::from_rotation_x(PI / 2.0), Vec3::new(0.0, 0.06, 0.44)), 0.009, 0.009, 0.20, 10, true, &dark);
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.035, 0.02)) * Mat4::from_rotation_x(-0.25), Vec3::new(0.016, 0.05, 0.022), &poly); // grip
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.03, 0.13)) * Mat4::from_rotation_x(0.2), Vec3::new(0.016, 0.06, 0.03), &dark); // mag
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.05, -0.17)), Vec3::new(0.022, 0.045, 0.11), &poly); // stock
-            m.cylinder(Mat4::from_rotation_translation(Quat::from_rotation_x(PI / 2.0), Vec3::new(0.0, 0.125, 0.0)), 0.018, 0.018, 0.17, 12, true, &dark); // optic
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.098, 0.30)), Vec3::new(0.006, 0.004, 0.06), &acc);
-        }
-        Held::Pistol => {
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.045, 0.05)), Vec3::new(0.014, 0.018, 0.095), &dark);
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.01, 0.0)) * Mat4::from_rotation_x(-0.25), Vec3::new(0.014, 0.05, 0.02), &poly);
-        }
-    }
-    Some(m)
+        Held::Rifle => return Some(guns::made(WeaponKind::Rifle).world.clone()),
+        Held::Pistol => return Some(guns::made(WeaponKind::Pistol).world.clone()),
+        Held::Great => Blade::Great,
+        Held::Dual => Blade::Dual,
+        Held::Staff => Blade::Staff,
+        Held::Spear => Blade::Spear,
+        Held::Dagger => Blade::Dagger,
+        Held::Hatchet => Blade::Hatchet,
+        Held::Machete => Blade::Machete,
+    };
+    // Edge up in the mesh, down in the hand.
+    let mut m = Mesh::new();
+    m.append(&guns::forged(blade), Mat4::from_rotation_z(PI));
+    Some(Arc::new(m))
 }

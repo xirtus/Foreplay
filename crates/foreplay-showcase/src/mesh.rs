@@ -110,11 +110,15 @@ pub mod mat {
     /// up and down when less than 0.
     pub const SWIMMER: u32 = 40;
     /// Split stone underfoot (flags of the white village). uv = metres; colour = middle tone of
-    /// the stones; aux = a number for each stone, less than 0 for the lime between them.
+    /// the stones; aux = a number for each stone, less than 0 for the lime between them,
+    /// 1 more for sawn limestone.
     pub const FLAGSTONE: u32 = 41;
     /// The ice of the rink (`rink.rs`), white and cut by skates. uv = metres across and along it;
     /// aux = from its middle to the goal lines; colour alpha = metres to the boards, 4 at most, / 4.
     pub const ICE: u32 = 42;
+    /// Part of a gun of `foreplay-armory`. aux = 0 metal, 1 plastic or rubber, 2 lacquer, 3 walnut;
+    /// colour alpha = how much of an edge it is, which rubs bright. Patterned in its own axes.
+    pub const GUN: u32 = 43;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

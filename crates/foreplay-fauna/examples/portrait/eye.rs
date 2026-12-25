@@ -275,7 +275,7 @@ impl Sight {
         let (r, th) = polar(p.truncate());
         let mirror = self.eye.surface.iris_mirror;
         let lens = a.is_open(r, th);
-        if lens && mirror <= 0.0 {
+        if lens && !self.eye.surface.lens {
             return none;
         }
         let s = self
@@ -360,7 +360,7 @@ impl Sight {
             });
         if lens || rng.next() < mirror {
             // Not quite smooth.
-            let r = rng.disc() * if lens { 0.02 } else { 0.10 };
+            let r = rng.disc() * if lens { 0.02 } else { 0.30 };
             let (x, y) = n.any_orthonormal_pair();
             let h = (n + x * r.x + y * r.y).normalize();
             let w = d - h * 2.0 * d.dot(h);

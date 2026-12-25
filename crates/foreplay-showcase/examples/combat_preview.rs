@@ -23,6 +23,7 @@ use foreplay_showcase::play::causal::{CausalFields, ImpulseKind};
 use foreplay_showcase::play::combat::enemies::EnemyKind;
 use foreplay_showcase::play::combat::weapons::WeaponKind;
 use foreplay_showcase::play::combat::{Combat, CombatEvents};
+use foreplay_showcase::play::hero::InHand;
 use foreplay_showcase::play::world::IslandWorld;
 use foreplay_showcase::play::{OverlayPass, PlayInput};
 use foreplay_showcase::render::{Renderer, View, DEPTH, HDR};
@@ -479,8 +480,9 @@ fn main() {
         // the hero's hand socket: right hand at chest height, barrel along the aim
         let hand = Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, dir), me + Vec3::Y * 1.38 + Vec3::new(fd.z, 0.0, -fd.x) * -0.22);
         let mut draws: Vec<(std::sync::Arc<Mesh>, Mat4)> = Vec::new();
-        if let Some(d) = c.weapon_socket_draw(hand) {
-            draws.push((d.mesh, d.model));
+        c.set_hand(hand, true);
+        if let InHand::This(mesh) = c.gun_in_hand() {
+            draws.push((mesh, hand));
         }
         draws.extend(c.draws(t).into_iter().map(|d| (d.mesh, d.model)));
         let bg = r.render(&view, w, h, 1.0);
