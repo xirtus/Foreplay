@@ -34,7 +34,8 @@ fn main() {
         let p = layout.town.plaza + Vec3::new(x, 0.0, z);
         Vec3::new(p.x, layout.h(p.x, p.z), p.z)
     };
-    let mut two = [Enemy::new(EnemyKind::Raider, on(5.0, 7.0), 7), Enemy::new(EnemyKind::Raider, on(17.0, 7.0), 8)];
+    // In front of the fountain, clear of the benches.
+    let mut two = [Enemy::new(EnemyKind::Raider, on(0.5, 9.0), 7), Enemy::new(EnemyKind::Raider, on(12.5, 9.0), 8)];
     for (e, yaw) in two.iter_mut().zip([1.9, -std::f32::consts::FRAC_PI_2]) {
         (e.yaw, e.arms, e.gunned) = (yaw, Arms::Fists, false);
     }

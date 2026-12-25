@@ -390,8 +390,13 @@ impl Heart {
     /// Feelings share a face, but the strongest has most of it: brows that
     /// anger lowers and fear lifts equally would say nothing.
     fn shares(&self) -> (Feels, f32) {
-        let most = self.shown.iter().copied().fold(1e-6, f32::max);
-        let felt = self.shown.map(|s| s * s / most);
+        // A blow or a start takes the face from whatever was on it.
+        let taken = [SURPRISED, PAIN].map(|k| 1.0 - 0.9 * self.shown[k].min(1.0));
+        let left: Feels = std::array::from_fn(|k| {
+            self.shown[k] * if k == PAIN { 1.0 } else { taken[1] } * if k == SURPRISED || k == PAIN { 1.0 } else { taken[0] }
+        });
+        let most = left.iter().copied().fold(1e-6, f32::max);
+        let felt = left.map(|s| s * s / most);
         (felt, 1.0 / felt.iter().sum::<f32>().max(1.0))
     }
 
@@ -563,6 +568,23 @@ mod tests {
                 assert!((0..65).all(|k| (on.face.values[k] - later.face.values[k]).abs() < 0.01), "a held face flickers");
                 assert!(off(&later, &Felt { face: quiet, head: [0.0; 3] }) > 2.5, "nothing to see");
                 assert!(after([0.0; FEELINGS], 9.0, &mut h).head.iter().all(|d| d.abs() < 0.1));
+            }
+        }
+    }
+
+    #[test]
+    fn pain_shows_through_anger() {
+        let quiet = FaceMuscleState::neutral();
+        for person in 0..20 {
+            let mut h = Heart::new(person);
+            let glare = after([0.0, 0.0, 0.9, 0.3, 0.0, 0.0, 0.0], 3.0, &mut h);
+            let hit = after([0.0, 0.0, 0.9, 0.3, 0.0, 0.2, 0.8], 0.4, &mut h);
+            let mut only = Heart::new(person);
+            let hurt = after([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8], 0.4, &mut only);
+            assert_ne!(hit.face, quiet);
+            for k in [10, 28, 24] {
+                let (was, now, full) = (glare.face.values[k], hit.face.values[k], hurt.face.values[k]);
+                assert!(now > was + 0.6 * (full - was), "channel {k}: {was} {now} {full}");
             }
         }
     }
