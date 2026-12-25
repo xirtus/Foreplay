@@ -80,7 +80,10 @@ impl BodyScan {
                     let n = &names[x.0 as usize];
                     let s = &from[x.0 as usize];
                     let t = ((p - s.a).dot(s.b - s.a) / s.a.distance_squared(s.b)).clamp(0.0, 1.0);
-                    if n.ends_with("_arm") && p.x.abs() < s.a.x.abs() && p.distance(s.a.lerp(s.b, t)) > 0.055 {
+                    // Its tip would swing out with a bent thigh, off its bone.
+                    if n.ends_with("_thigh") && part.name.contains("tensor fasciae") {
+                        x.0 = 0;
+                    } else if n.ends_with("_arm") && p.x.abs() < s.a.x.abs() && p.distance(s.a.lerp(s.b, t)) > 0.055 {
                         x.0 = (girdle..names.len()).find(|&g| names[g][..1] == n[..1]).unwrap_or(0) as u8;
                     }
                 }
