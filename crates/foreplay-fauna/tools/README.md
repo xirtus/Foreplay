@@ -125,3 +125,12 @@ like a wavy back and like balls for knees. So:
    built, from so far away that nothing is foreshortened, and `chain.py lay` puts
    it over the photograph (write with 0 degrees for that). Correct, and again:
    the lynx took three passes.
+
+## Always a true profile as well
+
+A front view cannot tell a long, level snout from a short one that hangs: both
+put nose, mouth and chin at the same height. The male wolf matched his reference
+from the front and was a quarter too short from eye to nose. So lay each head
+over a photograph in true profile too: turn and scale the profile until eye,
+top of the nose and chin lie at the heights they have from the front, then
+compare the outlines.

@@ -588,6 +588,15 @@ impl Skin {
     }
 
     fn wolf_at(&self, p: &Place, bones: &[Bone], male: bool) -> Spot {
+        // His coat is laid out on a muzzle as long as hers.
+        let short;
+        let p = if male && p.on == bone::HEAD {
+            let q = crate::wolf::undrawn(p.q);
+            short = Place { q, down: p.down - q.distance(p.q), ..*p };
+            &short
+        } else {
+            p
+        };
         let m = crate::wolf::SKULL.mm(p.q);
         // His nose sits lower, close over the lip.
         let bare = if male { Self::male_nose(p, m) } else { Self::dog_nose(p, m, 1.0) };
@@ -621,7 +630,7 @@ impl Skin {
                 saddle = 0.24 + 0.68 * smooth(0.45, -0.55, p.under);
                 blend(&mut c, cream, smooth(-0.55, 0.25, p.under) * 0.95);
                 // The cap runs on over the crown.
-                crown = smooth(0.46, 0.53, z) * smooth(0.85, 0.89, p.q.y);
+                crown = smooth(0.46, 0.53, z) * if male { smooth(0.815, 0.855, p.q.y) } else { smooth(0.85, 0.89, p.q.y) };
                 saddle = saddle.max(crown);
                 // Rust behind the ears.
                 let rust =
@@ -1012,13 +1021,13 @@ impl Skin {
 
     /// How long the fur is over the top of the male's head and on to his nape.
     fn male_crown(m: Vec3) -> f32 {
-        0.013 + 0.003 * smooth(-165.0, -235.0, m.z)
+        0.013 + 0.012 * smooth(-172.0, -225.0, m.z)
     }
 
     /// The hair of his head parts over the brow: out over the temples, and down
     /// over the cheeks into the ruff.
     pub(crate) fn wolf_hair(&self, pos: Vec3, way: Vec3) -> Vec3 {
-        let m = crate::wolf::MALE.mm(pos / self.size);
+        let m = crate::wolf::MALE.mm(crate::wolf::undrawn(pos / self.size));
         let at = Self::from_front(m);
         let long = way.length();
         let out = smooth(6.0, 52.0, at.x) * smooth(-58.0, -8.0, at.y);
@@ -1031,7 +1040,7 @@ impl Skin {
         let loose = smooth(-105.0, -150.0, m.z) * smooth(20.0, -40.0, m.y);
         let swing = noise(pos * vec3(38.0, 17.0, 38.0), self.seed + 23) * 1.5;
         let lift = noise(pos * vec3(31.0, 22.0, 31.0), self.seed + 29) * 0.5;
-        let fan = pos.x.signum() * 0.55 * smooth(4.0, 60.0, at.x);
+        let fan = pos.x.signum() * 0.30 * smooth(4.0, 60.0, at.x);
         let way = way + vec3(swing + fan, 0.0, lift) * loose * long;
         way * (1.0 - 0.6 * under) + vec3(pos.x.signum() * (1.25 * out + 0.55 * cheek), -down, 0.0) * long
     }
@@ -1069,16 +1078,16 @@ impl Skin {
         blend(&mut c, cream.lerp(tan, 0.45), smooth(64.0, 96.0, at.x) * 0.56);
         blend(&mut c, ink, 0.24 * tips);
         // Darker over the brow, up to the ears.
-        blend(&mut c, ink, smooth(17.0, 40.0, at.y + ragged) * smooth(70.0, 44.0, at.x) * (0.34 + 0.24 * tips));
+        blend(&mut c, ink, smooth(17.0, 40.0, at.y + ragged) * smooth(70.0, 44.0, at.x) * (0.24 + 0.30 * tips));
         // Browner between the ears.
         blend(&mut c, tan.lerp(cream, 0.25), smooth(62.0, 90.0, at.y) * (0.34 - 0.20 * tips));
         blend(&mut c, ink, smooth(48.0, 82.0, at.y) * smooth(76.0, 52.0, at.x) * 0.22 * tips);
         // It narrows downward and ends between the eyes.
         let wedge = smooth(-30.0, 2.0, at.y) * smooth(9.0, 0.0, at.x + ragged - 7.0 - 0.34 * at.y.max(0.0));
-        blend(&mut c, ink, wedge * (0.56 + 0.22 * tips));
+        blend(&mut c, ink, wedge * (0.46 + 0.22 * tips));
         // A thin dark stripe down the middle of the forehead.
-        blend(&mut c, ink, stroke(&[[0.0, 26.0], [0.0, 150.0]], 7.0, 11.0) * 0.44);
-        blend(&mut c, ink, stroke(&[[0.0, 30.0], [0.0, 150.0]], 2.6, 3.4) * 0.97);
+        blend(&mut c, ink, stroke(&[[0.0, 26.0], [0.0, 150.0]], 5.0, 9.0) * 0.34);
+        blend(&mut c, black, stroke(&[[0.0, 40.0], [0.0, 150.0]], 0.8, 4.5) * 0.96);
         // The temples, and the band from the corner of the eye to the ruff.
         blend(&mut c, ink, stroke(&[[58.0, 17.0], [80.0, 25.0]], 9.0, 13.0) * 0.58);
         blend(
@@ -1117,13 +1126,35 @@ impl Skin {
             ink,
             stroke(&[[60.0, -30.0], [57.0, -46.0], [48.0, -64.0]], 3.0, 7.0) * cheek * 0.55,
         );
-        blend(&mut c, white, stroke(&[[78.0, -35.0], [71.0, -54.0]], 10.0, 9.0) * cheek * 0.95);
+        blend(&mut c, white, stroke(&[[78.0, -35.0], [71.0, -54.0]], 12.0, 7.0) * cheek);
         blend(&mut c, ink, stroke(&[[74.0, -70.0], [94.0, -61.0]], 3.0, 8.0) * cheek * 0.50);
         blend(
             &mut c,
             pale * 1.30,
             smooth(-66.0, -82.0, at.y) * smooth(88.0, 54.0, at.x + ragged) * cheek * 0.88,
         );
+        // Light and dark as measured, patch by patch: out from the middle, up
+        // from the eyes, how wide and high, and how bright it is left.
+        const SHADES: [[f32; 5]; 11] = [
+            [0.0, 46.0, 20.0, 26.0, 0.40],
+            [0.0, 8.0, 18.0, 20.0, 0.26],
+            [36.0, 31.0, 13.0, 13.0, 0.30],
+            [42.0, 64.0, 18.0, 18.0, 0.74],
+            [94.0, 37.0, 22.0, 20.0, 0.80],
+            [52.0, -17.0, 14.0, 9.0, 0.80],
+            [80.0, -32.0, 13.0, 12.0, 0.62],
+            [57.0, -39.0, 10.0, 15.0, 0.42],
+            [0.0, -36.0, 20.0, 18.0, 0.60],
+            [40.0, -54.0, 12.0, 15.0, 0.62],
+            [24.0, 6.0, 8.0, 14.0, 0.62],
+        ];
+        for [x, y, wide, high, left] in SHADES {
+            let d = vec2((at.x - x) / wide, (at.y + 0.6 * ragged - y) / high);
+            c *= 1.0 - (1.0 - left) * (-d.length_squared()).exp();
+        }
+        // His whole coat is darker and a little warmer than hers, the white
+        // more so than what is dark already.
+        c *= vec3(1.0, 0.95, 0.90) * (1.0 - 0.42 * smooth(0.02, 0.20, c.y));
         // Dark along the mouth and up at its corners, dusky on the chin.
         let mouth = stroke(&[[0.0, -105.0], [21.0, -104.5]], 1.8, 3.0);
         blend(&mut c, BARE * 0.12, mouth * smooth(-46.0, -34.0, m.z) * 0.96);

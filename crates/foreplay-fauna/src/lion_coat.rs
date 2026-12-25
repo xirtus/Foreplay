@@ -262,6 +262,16 @@ impl crate::plan::Plan {
         let s = self.skin.at(pos, normal, bone::HEAD, &self.bones);
         Some((s.colour, s.hair * self.skin.size, s.rough))
     }
+
+    /// How far a male wolf's nape still belongs to the top of his head: its
+    /// hair runs on over the edge between the two without a line.
+    pub fn crowned(&self, pos: Vec3) -> f32 {
+        if self.name != "male grey wolf" {
+            return 0.0;
+        }
+        let m = crate::wolf::MALE.mm(pos / self.skin.size);
+        smooth(-258.0, -222.0, m.z) * smooth(40.0, 62.0, m.y)
+    }
 }
 
 impl Skin {

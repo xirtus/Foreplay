@@ -562,10 +562,10 @@ impl Plan {
                 * smooth(-0.10, 0.06, q.y + own - if q.x < -0.9 { low } else { 0.0 })
                 * smooth(-3.0, -1.5, q.x)
                 * smooth(1.5, 1.1, q.x);
-            let line = smooth(0.20, 0.05, fold + own) * (0.62 + 0.20 * smooth(-0.4, -2.2, q.x));
+            let line = smooth(0.20, 0.05, fold + own) * (0.42 + 0.26 * smooth(-0.4, -2.2, q.x));
             let wing = smooth(0.10 + 0.16 * far, 0.02 + 0.08 * far, wing + 0.6 * own);
             colour
-                .lerp(vec3(0.430, 0.365, 0.290), 0.74 * tan)
+                .lerp(vec3(0.215, 0.172, 0.130), 0.78 * tan)
                 .lerp(vec3(0.060, 0.040, 0.026), line)
                 .lerp(vec3(0.020, 0.014, 0.011), (0.45 + 0.50 * far) * wing)
         };
@@ -574,7 +574,7 @@ impl Plan {
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
             let out = vec2((q.x + 0.7) / 2.40, (q.y - 0.10) / 1.10).length();
             let k = smooth(1.25, 0.95, out);
-            1.0 - if male { 0.30 * k } else { 0.0 }
+            1.0 - if self.name == "male grey wolf" { 0.50 * k } else if male { 0.30 * k } else { 0.0 }
         };
         // It lies along the lids, from the nose backwards.
         let comb = |p: Vec3, grain: Vec3, normal: Vec3| {
@@ -590,8 +590,32 @@ impl Plan {
             let way = (-nose * (1.0 - 0.6 * turn) + round * turn + up * 0.15 * side).normalize();
             lie(grain.lerp(way, 0.85 * on), normal)
         };
+        // His upper lid is big and heavy: a ring of muscle lies in it. It swells
+        // out over the ball, hangs forward over its own edge, and folds in deep
+        // where it goes in under the brow, which stands out again above.
+        let heavy = |p: Vec3| -> Vec3 {
+            if self.name != "male grey wolf" {
+                return Vec3::ZERO;
+            }
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            let (fold, high) = along(
+                q,
+                &[[1.30, 0.48], [0.95, 0.92], [0.27, 1.28], [-0.84, 1.34], [-2.05, 1.14], [-2.95, 0.56]],
+            );
+            let ends = smooth(-3.1, -1.6, q.x) * smooth(1.45, 0.75, q.x);
+            // 0 at the slit, 1 in the fold.
+            let low = if q.x < -0.9 { 0.40 } else { 0.56 * (1.0 - (q.x / 1.45).powi(2)).max(0.0).sqrt() };
+            let t = ((q.y - low) / (high - low).max(0.15)).clamp(-0.5, 2.5);
+            let belly = smooth(-0.15, 0.30, t) * smooth(1.0, 0.45, t);
+            let brow = smooth(1.05, 1.5, t) * smooth(2.5, 1.7, t);
+            let hang = smooth(-0.20, 0.10, t) * smooth(0.60, 0.15, t);
+            let cut = smooth(0.24, 0.02, fold);
+            (gaze * (0.26 * belly + 0.11 * brow - 0.14 * cut) - up * 0.12 * hang) * ends * r
+        };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
+            let bulge = heavy(v.pos);
+            v.pos += bulge;
             let d = v.pos - at;
             let high = d.dot(gaze);
             let away = (d - gaze * high).length();
@@ -702,7 +726,8 @@ impl Plan {
             let line = |at: f32| (-((s - at) / 0.035).powi(2)).exp();
             let taut = 0.65 + 0.35 * (a * 3.0 + s * 9.0).sin();
             let crease = slit.crease * r * taut * (line(0.24 - 0.10 * a.sin()) + line(0.50) + 0.7 * line(0.68));
-            base + gaze * (near + (far - near) * smooth(0.0, slit.rise, s) - fold - crease)
+            let p = base + gaze * (near + (far - near) * smooth(0.0, slit.rise, s) - fold - crease);
+            p + heavy(p) * smooth(0.0, 0.10, s)
         };
         let (n, out) = ((64.0 * fine) as usize + 12, (20.0 * fine) as usize + 6);
         Self::sheet(body, n, out, side < 0.0, |u, v| {
@@ -753,7 +778,9 @@ impl Plan {
                 skin.colour *= 0.20 + 0.80 * smooth(0.40, 0.95, s);
             }
             // Hair begins behind the rim and ends under the coat.
-            skin.hair *= if male {
+            skin.hair *= if self.name == "male grey wolf" {
+                smooth(0.03, 0.26, s)
+            } else if male {
                 smooth(0.02, 0.12, s)
             } else if wolf || boar {
                 smooth(0.04, 0.26, s)
@@ -1040,10 +1067,10 @@ impl Plan {
                 ..round
             },
             (_, "male grey wolf") => Slit {
-                up: 0.560,
+                up: 0.500,
                 low: 0.62,
                 ends: [1.38, 1.24],
-                level: 0.98,
+                level: 0.91,
                 dark: [0.27, 0.50, 0.36],
                 dive: 0.36,
                 reach: 0.66,
