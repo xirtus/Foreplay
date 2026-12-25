@@ -84,6 +84,7 @@ mod lids;
 mod lynx;
 pub mod macaw;
 pub mod manatee;
+pub mod manatee_life;
 mod marine;
 mod monarch_wing;
 pub mod moon_jelly;

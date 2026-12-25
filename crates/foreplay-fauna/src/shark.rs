@@ -1101,6 +1101,12 @@ impl Shark {
                         0.026 * smooth(0.0042, 0.0070, into),
                     )
                 };
+                // A hammer is thin: there is no room for more over its mouth.
+                let deep = if self.hammer.is_some() {
+                    0.4 * deep
+                } else {
+                    deep
+                };
                 let deep = 0.0022 + deep;
                 let ragged = 0.0008 * noise(vec2(a * 160.0, x * 700.0));
                 lift = -deep * smooth(0.0, 0.0008, into) + ragged;
