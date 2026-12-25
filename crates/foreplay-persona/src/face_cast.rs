@@ -18,7 +18,7 @@
 //! assert!(rosa.height_m > 1.5);
 //! ```
 
-pub use crate::face_ideal_cast::GENNY;
+pub use crate::face_ideal_cast::{CHARACTERS, GENNY};
 use crate::face_control::FaceControls;
 use crate::face_form::{FaceForm, FormMix, average_head};
 use crate::face_lifelike::{EIGHTH_WAVE, LIFELIKE, ScanForm};
@@ -1196,8 +1196,10 @@ const NEARER_HIM: &[(&str, f32)] = &[("eye_long", -0.5), ("eye_scale", -0.2)];
 
 /// The named sets of ready people, ordered oldest → newest so the last entry
 /// is always the newest face set. That is `"genny"`, the regular people of our
-/// games; the sets before it are kept as the "caveman pack".
-pub static CAST_SETS: [(&str, &[CastMember]); 8] = [
+/// games. `"characters"`, made like them but with features you remember, is
+/// there to be picked or mixed in and never comes by default. The sets before
+/// are kept as the "caveman pack".
+pub static CAST_SETS: [(&str, &[CastMember]); 9] = [
     ("cavepeople", &CAVEPEOPLE),
     ("first real", &FIRST_REAL),
     ("real", &REAL),
@@ -1205,6 +1207,7 @@ pub static CAST_SETS: [(&str, &[CastMember]); 8] = [
     ("natural", &NATURAL),
     ("eighth wave", &EIGHTH_WAVE),
     ("lifelike", &LIFELIKE),
+    ("characters", &CHARACTERS),
     ("genny", &GENNY),
 ];
 
@@ -1212,7 +1215,7 @@ pub static CAST_SETS: [(&str, &[CastMember]); 8] = [
 /// people had measured proportions. They stay as presets, unchanged.
 #[must_use]
 pub fn is_caveman_pack(set: &str) -> bool {
-    set != latest_cast_set().0
+    !matches!(set, "genny" | "characters")
 }
 
 /// Returns the newest face set (`CAST_SETS` last entry: currently `"genny"`).
@@ -1239,6 +1242,12 @@ pub fn default_cast_member() -> &'static CastMember {
         .iter()
         .find(|c| c.name.eq_ignore_ascii_case("Selene"))
         .unwrap_or(&newest[0])
+}
+
+/// The people made from scan numbers with measured sizes: [`GENNY`], then
+/// [`CHARACTERS`].
+pub fn measured_cast() -> impl Iterator<Item = &'static CastMember> {
+    GENNY.iter().chain(&CHARACTERS)
 }
 
 /// Everyone in every set.
@@ -1403,8 +1412,12 @@ impl CastMember {
         sides.apply_params(&mut params);
         // Moles, pores and stray hairs of their own. Selene keeps those she
         // was first drawn with.
-        if self.name != GENNY[1].name && GENNY.iter().any(|c| c.name == self.name) {
+        if self.name != GENNY[1].name && measured_cast().any(|c| c.name == self.name) {
             params.seed = self.name.bytes().fold(17, |h: u32, b| h.wrapping_mul(31).wrapping_add(b.into()));
+        }
+        // The regular people age by the number of their years.
+        if measured_cast().any(|c| c.name == self.name) {
+            params.aging = Some(crate::aging::AgeControls::default());
         }
         params
     }
@@ -1501,10 +1514,10 @@ mod tests {
 
     #[test]
     fn nobody_shares_their_moles() {
-        let mut seeds: Vec<u32> = GENNY.iter().map(|c| c.params().seed).collect();
+        let mut seeds: Vec<u32> = measured_cast().map(|c| c.params().seed).collect();
         seeds.sort_unstable();
         seeds.dedup();
-        assert_eq!(seeds.len(), GENNY.len());
+        assert_eq!(seeds.len(), GENNY.len() + CHARACTERS.len());
     }
 
     #[test]
@@ -1530,6 +1543,7 @@ mod tests {
         let (set_name, members) = latest_cast_set();
         assert_eq!(set_name, CAST_SETS.last().unwrap().0);
         assert_eq!(set_name, "genny");
+        assert!(CHARACTERS.iter().all(|c| members.iter().all(|m| m.name != c.name)), "characters never come by default");
         assert!(!members.is_empty());
 
         let def = default_cast_member();

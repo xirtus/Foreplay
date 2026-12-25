@@ -165,6 +165,7 @@ fn main() {
         eye_shade: params.eye_shade,
         uneven: params.uneven,
         wrinkles: Wrinkles::default(),
+        ..SkinLook::default()
     };
     let with = |w: Wrinkles| SkinLook {
         wrinkles: w,

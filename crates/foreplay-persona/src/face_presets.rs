@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Using the "genny" people as presets: what each is like, mixing any number
+//! Using the "genny" people and the "characters" as presets: what each is like, mixing any number
 //! of them, and changing one size of a face while the others stay.
 //!
 //! ```
@@ -18,7 +18,7 @@
 
 use foreplay_people::face_mix::{FacePart, mix_faces};
 
-use crate::face_cast::{CastMember, GENNY, Shape};
+use crate::face_cast::{CastMember, Shape, measured_cast};
 use crate::face_form::FormMix;
 use crate::face_ideal;
 use crate::face_ideal_cast::WORDS;
@@ -29,7 +29,7 @@ use crate::face_sculpt::SCULPT_CONTROLS;
 /// earlier sets.
 #[must_use]
 pub fn preset_words(member: &CastMember) -> &'static [&'static str] {
-    GENNY.iter().position(|c| c.name == member.name).map_or(&[], |k| WORDS[k])
+    measured_cast().position(|c| c.name == member.name).map_or(&[], |k| WORDS[k])
 }
 
 /// Whether this person can be mixed: their head comes from scan numbers.
@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn everyone_has_words_and_can_be_mixed() {
-        for c in &GENNY {
+        for c in measured_cast() {
             assert!(can_mix(c) && preset_words(c).len() >= 2, "{}", c.name);
         }
     }

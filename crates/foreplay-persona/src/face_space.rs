@@ -182,6 +182,8 @@ pub struct FaceParams {
     pub eye_shape: crate::lid_shape::EyeShape,
     /// Dark natural roots under dyed hair, 0 .. 1.
     pub dark_roots: f32,
+    /// How the years show. `None` draws the plain lines of `age_years` only.
+    pub aging: Option<crate::aging::AgeControls>,
 }
 
 impl Default for FaceParams {
@@ -217,6 +219,7 @@ impl Default for FaceParams {
             eye_shape: crate::lid_shape::EyeShape::default(),
             natural_lashes: false,
             dark_roots: 0.0,
+            aging: None,
         }
     }
 }
