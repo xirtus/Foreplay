@@ -1825,8 +1825,10 @@ mod tests {
                 seen.insert(format!("{who:?} {:?}", d.doing));
                 let c = cell(d.at()).expect("one left the map");
                 let deep = wild.ground.water(d.at()) - wild.ground.at(d.at());
+                // A small one swims there, with its back out of the water.
+                let swims = 0.75 * d.plan.hip < 0.4;
                 assert!(
-                    deep < 0.7,
+                    deep < if swims { 1.0 } else { 0.7 },
                     "a {who:?} in {deep} m of water at {:?}",
                     middle(c)
                 );

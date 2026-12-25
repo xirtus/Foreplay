@@ -167,16 +167,97 @@ fn tentacles_strike_as_measured() {
 /// Our own Kraken: arms of 15 m. It goes by the same rules, and slower.
 #[test]
 fn a_kraken_takes_its_time() {
-    let mut o = Octopus::new(eight(15.0, 5.0), 5.0, Vec3::Y * 1.5, 0.0, 0.6);
+    let mut o = Octopus::new(eight(15.0, 5.0), 5.0, Vec3::Y * 3.75, 0.0, 0.6);
     o.sits(|_| 0.0);
     let ask = Ask { place: Vec3::new(0.0, 0.0, 90.0), hurry: false };
     let (mut last, mut fast) = (Vec::new(), 0.0f32);
     go(&mut o, 40.0, ask, |o| {
-        assert!((1..=6).contains(&o.standing()) || o.vel.length() < 0.2, "{} arms hold", o.standing());
+        assert!((1..=6).contains(&o.standing()) || o.vel.with_y(0.0).length() < 0.2, "{} arms hold", o.standing());
         let tips: Vec<Vec3> = o.limbs.iter().map(|l| l.at[23]).collect();
         fast = tips.iter().zip(&last).map(|(a, b): (&Vec3, &Vec3)| a.distance(*b) / DT).fold(fast, f32::max);
         last = tips;
     });
     assert!(o.at.z > 12.0, "it got to {}", o.at);
     assert!(fast < 15.0, "a tip goes {fast} m/s");
+}
+
+/// How far apart two neighbours are, seen from the middle, where the web ends.
+fn nearest(o: &Octopus) -> f32 {
+    let back = o.turn.inverse();
+    let mut round: Vec<(f32, f32)> = o
+        .limbs
+        .iter()
+        .map(|l| {
+            let k = l.along.partition_point(|a| *a < WEB) - 1;
+            let p = back * (l.at[k] - o.at);
+            (l.built.out.x.atan2(l.built.out.z), p.x.atan2(p.z))
+        })
+        .collect();
+    round.sort_by(|a, b| a.0.total_cmp(&b.0));
+    (0..round.len())
+        .map(|i| {
+            let (a, b) = (round[i], round[(i + 1) % round.len()]);
+            let was = (b.0 - a.0).rem_euclid(TAU);
+            was + (b.1 - a.1 - was + PI).rem_euclid(TAU) - PI
+        })
+        .fold(f32::MAX, f32::min)
+}
+
+#[test]
+fn neighbours_keep_apart_so_the_web_never_pinches() {
+    let (mut worst, mut all) = (f32::MAX, Vec::new());
+    for n in 0..12 {
+        let mut o = Octopus::new(eight(0.80, 0.30), 0.30, Vec3::Y * 0.21, 0.0, n as f32 * 0.083);
+        o.sits(|_| 0.0);
+        assert!(nearest(&o) > 0.3, "sitting {n}: {}", nearest(&o));
+        let a = n as f32 * 0.7;
+        for i in 0..1800 {
+            let place = if i < 1200 { Vec3::new(a.sin(), 0.05, a.cos()) * 3.0 } else { o.at };
+            o.step(1.0 / 60.0, Ask { place, hurry: false }, |_| 0.0);
+            worst = worst.min(nearest(&o));
+            all.push(nearest(&o));
+        }
+    }
+    all.sort_by(f32::total_cmp);
+    println!("nearest {worst}, 1 in 100 {}, middle {}", all[all.len() / 100], all[all.len() / 2]);
+    assert!(worst > 0.02 && all[all.len() / 100] > 0.2, "{worst}");
+}
+
+#[test]
+fn it_breathes_ten_times_a_minute_and_in_faster_than_out() {
+    let mut o = Octopus::new(eight(0.80, 0.30), 0.30, Vec3::Y * 0.21, 0.0, 0.3);
+    o.sits(|_| 0.0);
+    let (mut ups, mut tops, mut was, mut rose) = (0, 0, o.full(), false);
+    let at = o.at;
+    for _ in 0..3600 {
+        o.step(1.0 / 60.0, Ask { place: at, hurry: false }, |_| 0.0);
+        let up = o.full() > was;
+        ups += i32::from(up);
+        tops += i32::from(rose && !up);
+        (was, rose) = (o.full(), up);
+        assert!((0.0..=1.0).contains(&was), "{was}");
+    }
+    assert!((8..=12).contains(&tops), "{tops}");
+    assert!(ups < 3600 / 3 + 120, "{ups}");
+    let high = o.at.y / 0.80;
+    assert!((0.22..0.30).contains(&high), "{high}");
+}
+
+#[test]
+fn a_jet_empties_the_sack_and_drives_it_on() {
+    let mut o = Octopus::new(eight(0.80, 0.30), 0.30, Vec3::Y * 1.5, 0.0, 0.3);
+    let (mut least, mut most, mut was) = (f32::MAX, f32::MIN, o.full());
+    for i in 0..900 {
+        let place = o.at + Vec3::Z * 5.0;
+        o.step(1.0 / 60.0, Ask { place, hurry: true }, |_| 0.0);
+        assert!((o.full() - was).abs() < 0.25, "{was} {}", o.full());
+        was = o.full();
+        if i > 300 {
+            (least, most) = (least.min(was), most.max(was));
+        }
+    }
+    assert!(least < -0.8 && most > 0.6, "{least} {most}");
+    // the siphon points along the arms, against the way it goes
+    let jet = o.trunk().0 * o.aim() * Vec3::NEG_Z;
+    assert!(jet.dot(o.vel.normalize()) < -0.5, "{jet}");
 }

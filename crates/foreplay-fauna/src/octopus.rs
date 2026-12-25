@@ -966,7 +966,8 @@ impl Octopus {
     }
 
     /// Its joints, as `live` has it. `lean` is how far the sack hangs back, in
-    /// radians from how it was grown, `breath` 0 to 1 how full it is of water,
+    /// radians from how it was grown, `breath` 0 to 1 how full it is of water
+    /// (below 0 after a jet),
     /// and `aim` where the siphon points, turned from straight back.
     #[must_use]
     pub fn posture(&self, live: &Moves, lean: f32, breath: f32, aim: Quat) -> Posture {
@@ -1001,6 +1002,18 @@ impl Octopus {
             },
             thick,
         }
+    }
+
+    /// Its joints as `live` has it, breathing and jetting as that does.
+    #[must_use]
+    pub fn now(&self, live: &Moves) -> Posture {
+        let ways = [Going::Crawls, Going::Swims, Going::Jets];
+        let lean = ways
+            .iter()
+            .zip(live.ways())
+            .map(|(g, w)| Self::lean(*g) * w)
+            .sum();
+        self.posture(live, lean, live.full(), live.aim())
     }
 
     /// How far its sack hangs back in each way of going.
@@ -1078,8 +1091,7 @@ mod tests {
         for _ in 0..240 {
             live.step(1.0 / 60.0, ask, |_| 0.0);
         }
-        let now = body.posture(&live, 0.75, 0.5, Quat::IDENTITY);
-        let all = body.posed(&now);
+        let all = body.posed(&body.now(&live));
         for f in body.body.indices.chunks_exact(3) {
             for (a, b) in [(f[0], f[1]), (f[1], f[2])] {
                 let was = body.body.vertices[a as usize]
