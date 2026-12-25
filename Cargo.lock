@@ -2446,6 +2446,7 @@ dependencies = [
  "foreplay-anatomy",
  "foreplay-core",
  "foreplay-drape",
+ "foreplay-eris",
  "foreplay-eyes",
  "foreplay-motion",
  "foreplay-people",

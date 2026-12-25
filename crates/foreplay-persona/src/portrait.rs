@@ -225,6 +225,10 @@ fn shade_skin_px(
     } else {
         n
     };
+    let dressed = s.top.is_some() && on_face && knit(rest) > 0.0;
+    let on = look.makeup.finish(rest, &r, look, skin_roughness(&r, look));
+    // Cream and powder fill the pores.
+    let nd = nd.lerp(n, 0.45 * on.filled).normalize_or(n);
     let pt = SkinPoint {
         p,
         n,
@@ -244,14 +248,12 @@ fn shade_skin_px(
                 a.lerp(scalp, 0.8 * w)
             }
         },
-        roughness: if s.top.is_some() && on_face && knit(rest) > 0.0 {
-            0.95
-        } else {
-            skin_roughness(&r, look)
-        },
+        roughness: if dressed { 0.95 } else { on.rough },
         ao,
-        cavity: skin_cavity(rest, &r, look),
+        cavity: skin_cavity(rest, &r, look) * (1.0 - on.filled),
         thin: r.ears * 0.6 + r.nose * 0.1,
+        pearl: if dressed { Vec3::ZERO } else { on.pearl },
+        tilt: on.tilt,
     };
     let c = shade_skin(&pt, v, lights, |n| studio_sky(n) * s.ambient);
     match (&s.hair_key, &s.hair_sky) {
@@ -658,6 +660,7 @@ impl Scene {
                 frown: self.params.frown,
                 squint: self.params.squint,
             },
+            makeup: self.params.makeup.for_face(&self.params),
             aged: self.params.aging.as_ref().map(|a| a.for_face(&self.params).skin()).unwrap_or_default(),
         }
     }
@@ -744,11 +747,13 @@ impl Scene {
                 * Mat3::from_rotation_x((-up * 24.0).to_radians());
             eye.gaze = (turn * eye.gaze).normalize_or(eye.gaze);
         }
+        let paint = self.params.makeup.for_face(&self.params);
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         if self.params.natural_lashes {
             for l in r.natural_lashes(&self.nrm, &eyes, self.params.sex_spectrum, self.params.seed) {
-                strands.push((l, Vec3::new(0.032, 0.018, 0.012)));
+                strands.push(paint.lash(l, Vec3::new(0.032, 0.018, 0.012)));
             }
+            strands.extend(paint.false_lashes(r, &self.nrm, &eyes, self.params.seed));
         }
         for l in r.lashes(&self.pos, &self.nrm, &eyes, self.params.seed) {
             if self.params.natural_lashes {
@@ -756,18 +761,19 @@ impl Scene {
             }
             let l = l.shortened(lash_length(self.params.sex_spectrum))
                 .thickened(1.0 + 0.6 * self.params.lash_fullness);
-            strands.push((l, Vec3::new(0.012, 0.009, 0.007)));
+            strands.push(paint.lash(l, Vec3::new(0.012, 0.009, 0.007)));
         }
         for b in r.stubble(&self.pos, &self.nrm, &self.params) {
             strands.push((b, brow_colour(self.params.hair_colour)));
         }
-        let brow = brow_colour(self.params.hair_colour);
+        let pencilled = paint.brow_params(&self.params);
+        let brow = paint.brow_paint(brow_colour(self.params.hair_colour));
         // Brows turn later than the hair does.
         let grey = if self.params.aging.is_some() { 0.75 * self.grey().powf(1.5) } else { 0.0 };
-        for (i, b) in r.brows(&self.pos, &self.nrm, &self.params, &eyes).into_iter().enumerate() {
+        for (i, b) in r.brows(&self.pos, &self.nrm, &pencilled, &eyes).into_iter().enumerate() {
             // Brows are darker than the hair, and dyed hair keeps natural brows.
             let turned = crate::aging::luck(self.params.seed ^ 0x6b10, i as u32) < grey;
-            strands.push((b, if turned { Vec3::new(0.40, 0.37, 0.33) } else { brow }));
+            strands.push((b, if turned { paint.brow_paint(Vec3::new(0.40, 0.37, 0.33)) } else { brow }));
         }
         self.eyes = eyes.into_iter().collect();
         self.strands = strands;

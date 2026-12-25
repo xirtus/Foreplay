@@ -836,7 +836,7 @@ impl Film {
         albedo *= Vec3::ONE.lerp(Vec3::new(1.03, 0.88, 0.86), red.min(1.0));
         albedo *= 0.96 + 0.10 * fbm(rest * 0.35, 3, 77);
         let ao = x.ambient();
-        let point = SkinPoint { p: x.p, n: x.n, nd, albedo, roughness: skin_roughness(&r, &self.look), ao, cavity: skin_cavity(rest, &r, &self.look), thin: r.ears * 0.6 + r.nose * 0.1 };
+        let point = SkinPoint { p: x.p, n: x.n, nd, albedo, roughness: skin_roughness(&r, &self.look), ao, cavity: skin_cavity(rest, &r, &self.look), thin: r.ears * 0.6 + r.nose * 0.1, pearl: Vec3::ZERO, tilt: Vec3::ZERO };
         let mut own = [lights[0].clone(), lights[1].clone(), lights[2].clone()];
         for l in &mut own {
             l.colour *= x.light(l.dir);

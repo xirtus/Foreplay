@@ -30,6 +30,7 @@ use foreplay_eyes::{Eye, EyeLight, Surroundings};
 
 use crate::EyeGlobe;
 use crate::face_control::FaceControls;
+use crate::makeup::Finish;
 use crate::face_detail::{FaceLandmarks, RegionSample, SkinLook, detail_normal, skin_albedo, skin_cavity, skin_roughness};
 use crate::face_space::{FaceRig, IrisColour};
 use crate::mouth::MouthMaterial;
@@ -591,8 +592,13 @@ impl World<'_> {
                     // Oil evens out the finest relief.
                     let gloss = n.lerp(nd, 0.85).normalize_or(n);
                     let gloss = if gloss.dot(v) < 0.05 { (gloss + v * (0.05 - gloss.dot(v))).normalize() } else { gloss };
-                    let rough = skin_roughness(&region, &self.look);
-                    let dull = 1.0 - (skin_cavity(c.rest, &region, &self.look) * 3.0).min(0.6);
+                    let on = if c.head > 0.99 {
+                        self.look.makeup.finish(c.rest, &region, &self.look, skin_roughness(&region, &self.look))
+                    } else {
+                        Finish { rough: skin_roughness(&region, &self.look), pearl: Vec3::ZERO, tilt: Vec3::ZERO, filled: 0.0 }
+                    };
+                    let rough = on.rough;
+                    let dull = 1.0 - (skin_cavity(c.rest, &region, &self.look) * 3.0).min(0.6) * (1.0 - on.filled);
                     // Seen edge on, rough skin mirrors far less than a smooth
                     // surface would, and more light comes from within.
                     let f = F0 + 0.4 * (1.0 - rough) * (1.0 - gloss.dot(v).clamp(0.0, 1.0)).powi(5);
@@ -602,6 +608,10 @@ impl World<'_> {
                         let (s, pdf) = shine(gloss, v, l, rough, F0, &SHINE);
                         if s > 0.0 && ng.dot(l) > 0.0 && self.open(o, l, far) {
                             sum += left * e * (s * dull * heed(odds, pdf * odds_shine));
+                            if on.pearl != Vec3::ZERO {
+                                let flake = (gloss + on.tilt).normalize_or(gloss);
+                                sum += left * e * on.pearl * shine(flake, v, l, 0.42, 0.9, &[(1.0, 1.0)]).0;
+                            }
                         }
                     }
                     if dice.f() < odds_shine {

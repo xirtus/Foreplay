@@ -467,6 +467,7 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
             lip_colour: params.lip_colour,
             bare: 1.0,
             uneven: params.uneven,
+            makeup: params.makeup.for_face(&params),
             ..SkinLook::default()
         },
         faces: &face_rig().expect("face rig").regions,
@@ -672,7 +673,7 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
         let edge = (cloth / 0.004).clamp(0.0, 1.0);
         let c = s.cloth_colour * (1.0 - 0.5 * wet) * (0.55 + 0.45 * edge);
         let knit = 1.0 + 0.10 * ((r0.y * 5200.0).sin() * (r0.x * 5200.0).sin()) * (1.0 - px / 0.0006).max(0.0);
-        let pt = SkinPoint { p, n, nd: n, albedo: c * knit, roughness: 0.75 - 0.2 * wet, ao, cavity: 0.0, thin: 0.0 };
+        let pt = SkinPoint { p, n, nd: n, albedo: c * knit, roughness: 0.75 - 0.2 * wet, ao, cavity: 0.0, thin: 0.0, pearl: Vec3::ZERO, tilt: Vec3::ZERO };
         return shade_skin(&pt, v, lights, |n| room_soft(n));
     }
     match s.paint {
@@ -685,7 +686,7 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
                 let hot = ((most - 1.0) / 0.35).clamp(0.0, 1.0);
                 c = Vec3::splat(0.55).lerp(Vec3::new(0.03, 0.18, 0.9), cold).lerp(Vec3::new(0.9, 0.08, 0.03), hot * (1.0 - 0.6 * cold));
             }
-            let pt = SkinPoint { p, n, nd, albedo: c, roughness: 0.55, ao, cavity: 0.0, thin: 0.0 };
+            let pt = SkinPoint { p, n, nd, albedo: c, roughness: 0.55, ao, cavity: 0.0, thin: 0.0, pearl: Vec3::ZERO, tilt: Vec3::ZERO };
             return shade_skin(&pt, v, lights, |n| room_soft(n));
         }
         Paint::Skin => {}
@@ -734,7 +735,8 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
     albedo *= 1.0 - 0.10 * w.film;
     let nail = 0.0_f32;
     let rough = (0.50 - 0.05 * r.face - 0.05 * nail) * (1.0 - 0.45 * w.film);
-    let rough = rough + (0.85 - rough) * scalp;
+    let made_up = skin_look.makeup.finish(q, &r, &skin_look, rough);
+    let rough = made_up.rough + (0.85 - made_up.rough) * scalp;
     let pt = SkinPoint {
         p,
         n,
@@ -744,6 +746,8 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
         ao: ao * (1.0 - 0.45 * trough),
         cavity: 0.08 * trough,
         thin: r.ears * 0.6 + r.nose * 0.1,
+        pearl: made_up.pearl * (1.0 - scalp),
+        tilt: made_up.tilt,
     };
     let mut c = shade_skin(&pt, v, lights, |n| room_soft(n));
     // Reflections: broad on dry skin, sharp on wet.
