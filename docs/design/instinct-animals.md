@@ -71,13 +71,18 @@ Traced from a film of a bottlenose that swam past a reef (`Way::loose`):
 | | Filmed | Here |
 | --- | --- | --- |
 | One kick | 1.76 s | 1.75 s |
-| Chest, up and down | 15° and 14° | 10° and 19° |
+| Chest, up and down | 15° and 14° | 15° and 13° |
+| Body bends, to its belly and to its back | 52° and 27° | 48° and 29° |
+| Tail off the line of the chest, down and up | 0.29 and 0.25 lengths | 0.31 and 0.19 |
+| Tail hangs slack right after the kick | 0.17 lengths | 0.14 |
 | Trunk rises and sinks | about 0.05 lengths | 0.05 |
 | Glide after it | about 3.5 s | two thirds of the time |
 
 The whole body goes along with the kick: the chest dips as the tail comes up,
 the back arches in one round curve, the trunk rises and sinks. It never swims
 along a string: it wanders to both sides and up and down on its way, and lolls.
+The arch is all behind the chest, so the nose keeps its line. The test
+`a_kick_is_the_one_on_film` holds these numbers.
 The orca does the same more slowly; its numbers are a guess.
 
 ### Play

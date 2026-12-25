@@ -7,7 +7,7 @@ use foreplay_motion::knacks;
 use foreplay_motion::using::{Cue, Now, Using};
 use foreplay_people::User;
 use foreplay_showcase::play::people::GamePerson;
-use std::f32::consts::{PI, TAU};
+use foreplay_showcase::play::things::{self, BRASS, OAK, WALNUT};
 
 #[path = "common/photo.rs"]
 mod photo;
@@ -19,308 +19,8 @@ use set::*;
 use wear::Clothes;
 use photo::{Camera, Lamp, Scene, Stuff, noise};
 
-fn fountain(s: &mut Set, runs: bool) {
-    let steel = Stuff::Metal { rough: 0.24 };
-    // A cast pillar, a pressed bowl, a chromed spout.
-    s.turned(
-        v(0.0, 0.0, 0.50),
-        Quat::IDENTITY,
-        [1.0, 0.86],
-        &[
-            (0.0, 0.0),
-            (0.19, 0.0),
-            (0.19, 0.05),
-            (0.135, 0.09),
-            (0.115, 0.45),
-            (0.13, 0.78),
-            (0.0, 0.79),
-        ],
-        0.03,
-        v(0.33, 0.34, 0.33),
-        Stuff::Stone,
-    );
-    let bowl = [
-        (0.0, 0.775),
-        (0.10, 0.775),
-        (0.185, 0.85),
-        (0.205, 0.945),
-        (0.218, 0.955),
-        (0.212, 0.965),
-        (0.192, 0.952),
-        (0.165, 0.90),
-        (0.05, 0.872),
-        (0.0, 0.870),
-    ];
-    s.turned(
-        v(0.0, 0.0, 0.45),
-        Quat::IDENTITY,
-        [1.0, 0.97],
-        &bowl,
-        0.02,
-        STEEL,
-        steel,
-    );
-    s.turned(
-        v(0.0, 0.866, 0.44),
-        Quat::IDENTITY,
-        [1.0, 1.0],
-        &[(0.0, 0.004), (0.022, 0.006), (0.026, 0.0)],
-        0.003,
-        STEEL * 0.5,
-        steel,
-    );
-    let spout = [
-        v(0.0, 0.93, 0.62),
-        v(0.0, 0.985, 0.615),
-        v(0.0, 1.0, 0.60),
-        v(0.0, 1.005, 0.585),
-        v(0.0, 1.003, 0.572),
-    ];
-    s.pipe(&spout, 0.011, STEEL, Stuff::Metal { rough: 0.08 });
-    s.turned(
-        v(0.0, 0.93, 0.618),
-        Quat::IDENTITY,
-        [1.0; 2],
-        &[(0.0, 0.035), (0.019, 0.032), (0.026, 0.0)],
-        0.008,
-        STEEL,
-        Stuff::Metal { rough: 0.10 },
-    );
-    let out = Quat::from_rotation_arc(Vec3::Y, v(-0.35, 0.35, -1.0).normalize());
-    s.turned(
-        v(-0.125, 0.878, 0.272),
-        out,
-        [1.0; 2],
-        &[
-            (0.034, -0.03),
-            (0.034, 0.012),
-            (0.024, 0.014),
-            (0.023, 0.022),
-            (0.0, 0.024),
-        ],
-        0.004,
-        STEEL,
-        Stuff::Metal { rough: 0.10 },
-    );
-    if runs {
-        // A bow of water through the lips' place.
-        let way: Vec<Vec3> = (0..=40)
-            .map(|i| {
-                let t = i as f32 / 40.0;
-                let z = 0.572 - 0.36 * t;
-                let peak = (z - 0.40) / 0.172;
-                v(0.0015 * (t * 31.0).sin(), 1.066 - 0.063 * peak * peak, z)
-            })
-            .take_while(|p| p.z > 0.355)
-            .collect();
-        s.pipe(
-            &way,
-            0.0055,
-            v(0.985, 0.992, 0.995),
-            Stuff::Clear { index: 1.33 },
-        );
-    }
-}
-
-fn glass(s: &mut Set, at: Vec3, turn: Quat, full: f32) {
-    let clear = Stuff::Clear { index: 1.5 };
-    let wall = [
-        (0.0, 0.0),
-        (0.029, 0.0),
-        (0.0365, 0.136),
-        (0.0345, 0.137),
-        (0.0275, 0.012),
-        (0.0, 0.011),
-    ];
-    s.turned(
-        at,
-        turn,
-        [1.0; 2],
-        &wall,
-        0.0015,
-        v(0.97, 0.985, 0.98),
-        clear,
-    );
-    let r = |y: f32| 0.0272 + (y - 0.012) / 0.125 * 0.0070;
-    // Beer keeps level; a tipped glass shows it as a slope.
-    let down = turn.inverse() * Vec3::Y;
-    let top =
-        |x: f32, z: f32| (full - (x * down.x + z * down.z) / down.y.max(0.35)).clamp(0.014, 0.134);
-    let rows = 14;
-    for (from, to, c, stuff) in [
-        (0.0, 1.0, v(0.90, 0.62, 0.20), Stuff::Clear { index: 1.34 }),
-        (
-            1.0,
-            2.0,
-            v(0.86, 0.80, 0.66),
-            Stuff::Solid {
-                rough: 0.8,
-                coat: 0.6,
-            },
-        ),
-    ] {
-        s.sheet(rows + 2, 48, true, c, stuff, |i, k| {
-            let a = k as f32 / 48.0 * TAU;
-            let t = from + (to - from) * (i.clamp(1, rows) - 1) as f32 / (rows - 1) as f32;
-            let edge = |y: f32| (a.sin() * r(y), a.cos() * r(y));
-            let (x, z) = edge(full);
-            let (beer, foam) = (top(x, z), (top(x, z) + 0.012).min(0.135));
-            let y = if t <= 1.0 {
-                0.0125 + (beer - 0.0125) * t
-            } else {
-                beer + 0.0003 + (foam - beer) * (t - 1.0)
-            };
-            let (x, z) = edge(y);
-            let hub = if i == 0 || i == rows + 1 { 0.0 } else { 1.0 };
-            let y = if hub == 0.0 {
-                if i == 0 && from == 0.0 {
-                    0.0125
-                } else {
-                    full + if t > 1.0 { 0.012 } else { 0.0 }
-                }
-            } else {
-                y
-            };
-            at + turn * v(x * hub, y, z * hub)
-        });
-    }
-}
-
-fn bar(s: &mut Set) {
+fn room(s: &mut Set) {
     let coat = Stuff::Wood;
-    let top = 1.07;
-    s.block(
-        v(-2.2, top - 0.05, 0.25),
-        v(2.2, top, 0.86),
-        0.018,
-        OAK,
-        coat,
-    );
-    s.block(
-        v(-2.2, top - 0.085, 0.30),
-        v(2.2, top - 0.05, 0.80),
-        0.008,
-        WALNUT,
-        coat,
-    );
-    // Framed panels in front.
-    s.block(
-        v(-2.15, 0.0, 0.54),
-        v(2.15, top - 0.08, 0.76),
-        0.006,
-        WALNUT,
-        coat,
-    );
-    for i in -4..=4 {
-        let x = i as f32 * 0.48;
-        s.block(
-            v(x - 0.045, 0.0, 0.505),
-            v(x + 0.045, top - 0.09, 0.56),
-            0.008,
-            WALNUT * 1.25,
-            coat,
-        );
-        s.block(
-            v(x + 0.085, 0.24, 0.525),
-            v(x + 0.395, 0.86, 0.56),
-            0.012,
-            WALNUT * 1.4,
-            coat,
-        );
-    }
-    for (y, h) in [(0.0, 0.16), (0.92, 0.07)] {
-        s.block(
-            v(-2.15, y, 0.50),
-            v(2.15, y + h, 0.56),
-            0.008,
-            WALNUT * 1.2,
-            coat,
-        );
-    }
-    let brass = Stuff::Metal { rough: 0.16 };
-    s.pipe(
-        &(0..=20)
-            .map(|i| v(-2.2 + 0.22 * i as f32, 0.17, 0.42))
-            .collect::<Vec<_>>(),
-        0.019,
-        BRASS,
-        brass,
-    );
-    // Stools; one is taken.
-    for n in -2..=2 {
-        let at = v(n as f32 * 0.66, 0.0, -0.07);
-        let seat = top - 0.32;
-        s.turned(
-            at,
-            Quat::IDENTITY,
-            [1.0; 2],
-            &[
-                (0.0, seat - 0.075),
-                (0.150, seat - 0.075),
-                (0.182, seat - 0.055),
-                (0.186, seat - 0.018),
-                (0.150, seat + 0.004),
-                (0.0, seat - 0.008),
-            ],
-            0.025,
-            v(0.22, 0.045, 0.030),
-            Stuff::Solid {
-                rough: 0.34,
-                coat: 1.2,
-            },
-        );
-        s.turned(
-            at,
-            Quat::IDENTITY,
-            [1.0; 2],
-            &[
-                (0.178, seat - 0.088),
-                (0.188, seat - 0.088),
-                (0.190, seat - 0.066),
-                (0.180, seat - 0.062),
-            ],
-            0.004,
-            BRASS,
-            brass,
-        );
-        s.turned(
-            at,
-            Quat::IDENTITY,
-            [1.0; 2],
-            &[
-                (0.0, 0.028),
-                (0.0, 0.0),
-                (0.215, 0.0),
-                (0.215, 0.012),
-                (0.10, 0.030),
-                (0.032, 0.055),
-                (0.026, 0.12),
-                (0.026, seat - 0.08),
-            ],
-            0.012,
-            v(0.10, 0.10, 0.105),
-            Stuff::Metal { rough: 0.32 },
-        );
-        let ring: Vec<Vec3> = (0..=48)
-            .map(|i| {
-                let a = i as f32 / 48.0 * TAU;
-                at + v(a.sin() * 0.235, top - 0.32 - 0.458, a.cos() * 0.235)
-            })
-            .collect();
-        s.pipe(&ring, 0.011, BRASS, brass);
-        for k in 0..4 {
-            let a = (k as f32 + 0.5) * PI * 0.5;
-            s.pipe(
-                &[
-                    at + v(0.0, top - 0.32 - 0.458, 0.0),
-                    at + v(a.sin() * 0.235, top - 0.32 - 0.458, a.cos() * 0.235),
-                ],
-                0.007,
-                BRASS,
-                brass,
-            );
-        }
-    }
     // The floor in boards, the wall behind panelled.
     for i in -26..=26 {
         for k in 0..5 {
@@ -418,52 +118,6 @@ fn bar(s: &mut Set) {
     s.scene.sky = [v(0.05, 0.042, 0.036), v(0.07, 0.055, 0.045)];
 }
 
-fn ash_stand(s: &mut Set) {
-    let at = v(-0.33, 0.0, 0.42);
-    s.turned(
-        at,
-        Quat::IDENTITY,
-        [1.0; 2],
-        &[
-            (0.0, 0.0),
-            (0.150, 0.0),
-            (0.150, 0.03),
-            (0.115, 0.045),
-            (0.115, 0.67),
-            (0.128, 0.70),
-            (0.128, 0.75),
-            (0.118, 0.752),
-            (0.108, 0.725),
-            (0.0, 0.722),
-        ],
-        0.010,
-        v(0.14, 0.15, 0.155),
-        Stuff::Metal { rough: 0.30 },
-    );
-    // Raked sand.
-    s.sheet(22, 60, true, v(0.52, 0.44, 0.33), Stuff::Stone, |i, k| {
-        let (r, a) = (i as f32 / 21.0 * 0.113, k as f32 / 60.0 * TAU);
-        let p = at + v(a.sin() * r, 0.728, a.cos() * r);
-        p + Vec3::Y * (0.004 * noise(p * 60.0) + 0.002 * (p.x * 420.0).sin())
-    });
-    for (x, z, a) in [
-        (0.03f32, -0.05f32, 0.4f32),
-        (-0.05, 0.02, 2.0),
-        (0.05, 0.05, 3.9),
-    ] {
-        let p = at + v(x, 0.727, z);
-        s.pipe(
-            &[p, p + v(0.012 * a.sin(), 0.022, 0.012 * a.cos())],
-            0.0038,
-            v(0.70, 0.42, 0.20),
-            Stuff::Solid {
-                rough: 0.8,
-                coat: 0.5,
-            },
-        );
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |i: usize, or: &str| args.get(i).cloned().unwrap_or(or.into());
@@ -545,9 +199,12 @@ fn main() {
     );
 
     match what.as_str() {
-        "bar" => bar(&mut s),
-        "smoke" => ash_stand(&mut s),
-        _ => fountain(
+        "bar" => {
+            things::bar(&mut s);
+            room(&mut s);
+        }
+        "smoke" => things::ash_stand(&mut s),
+        _ => things::fountain(
             &mut s,
             matches!(now.cue, Cue::Press | Cue::Swallow) || now.beat == 2,
         ),
@@ -562,42 +219,7 @@ fn main() {
         s.scene.sky = [v(0.62, 0.72, 0.86), v(0.22, 0.38, 0.72)];
     }
     for (i, l) in user.items(&now).iter().enumerate().filter(|l| !l.1.hidden) {
-        match knack.items[i].name.as_str() {
-            "cigarette" => {
-                let p = |z: f32| l.at + l.turn * v(0.0, 0.0, z);
-                let paper = Stuff::Solid {
-                    rough: 0.8,
-                    coat: 0.6,
-                };
-                s.pipe(&[p(-0.040), p(-0.016)], 0.0039, v(0.72, 0.42, 0.18), paper);
-                s.pipe(&[p(-0.016), p(0.036)], 0.0038, v(0.86, 0.85, 0.82), paper);
-                s.pipe(&[p(0.036), p(0.044)], 0.0036, v(0.24, 0.23, 0.22), paper);
-            }
-            "lighter" => {
-                s.turned(
-                    l.at,
-                    l.turn,
-                    [1.0, 0.6],
-                    &[(0.0, 0.0), (0.012, 0.0), (0.012, 0.062), (0.0, 0.062)],
-                    0.003,
-                    v(0.55, 0.03, 0.02),
-                    Stuff::Solid {
-                        rough: 0.2,
-                        coat: 1.0,
-                    },
-                );
-                s.turned(
-                    l.at + l.turn * v(0.0, 0.062, 0.0),
-                    l.turn,
-                    [1.0, 0.6],
-                    &[(0.011, 0.0), (0.011, 0.014), (0.0, 0.015)],
-                    0.002,
-                    STEEL,
-                    Stuff::Metal { rough: 0.2 },
-                );
-            }
-            _ => glass(&mut s, l.at, l.turn, 0.100),
-        }
+        things::item(&mut s, &knack.items[i].name, l);
     }
     let way = num(8, 60.0).to_radians();
     let look = v(num(11, 0.0), num(9, 0.95), num(12, 0.16));

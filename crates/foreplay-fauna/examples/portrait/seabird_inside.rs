@@ -41,6 +41,7 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         k: 1.0,
         front: 1.0,
         wings: None,
+        paddles: false,
         neck: 13,
     };
     let b = |a: f32, back: f32, side: f32| own.at(a, back, side);
@@ -229,7 +230,8 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
     );
     // From the neck down as every bird, at its own places.
     let [chest, _, tail] = kind.stand.marks;
-    let shoulder = 0.98 * chest;
+    // A penguin's neck is long, but most of it lies folded in the trunk.
+    let shoulder = kind.flipper.map_or(0.98 * chest, |f| 0.90 * f.root.x);
     let hip = place(body, kind.legs.hip.with_x(0.0));
     let k = (hip - shoulder) / 98.0;
     let map = [
@@ -240,13 +242,17 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         [268.0, (tail - 4.0 * k).max(hip + 40.0 * k)],
         [290.0, tail + 14.0 * k],
     ];
+    let wings = crate::penguin::arm(kind, body).map(|[_, elbow, wrist, tip]| {
+        [1.0f32, -1.0].map(|side| [elbow, wrist, tip].map(|p| p * vec3(side, 1.0, 1.0)))
+    });
     let frame = Frame {
         shanks: false,
         body,
         map: &map,
         k: 0.96 * k,
         front: 0.86,
-        wings: None,
+        wings,
+        paddles: wings.is_some(),
         neck: match kind.name {
             n if n.contains("cormorant") => 20,
             n if n.contains("pelican") => 17,
@@ -260,6 +266,10 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         [kind.legs.hock * flip, sole * flip]
     });
     below(tris, &frame, legs, deep, [false, true]);
+    for side in [1.0f32, -1.0] {
+        let joint = frame.at(102.0, 0.20, 0.60 * side) * frame.k;
+        crate::penguin::flipper(tris, kind, body, side, joint);
+    }
 }
 
 /// How far along the body that place in its middle plane is.

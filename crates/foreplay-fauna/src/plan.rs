@@ -92,6 +92,8 @@ pub struct Plan {
     pub ear: [f32; 2],
     /// Bends of neck, nape and head when it goes easy, and all the way down.
     pub easy: [f32; 3],
+    /// The same when it lifts its head and looks.
+    pub high: [f32; 3],
     pub graze: [f32; 3],
     /// How far it lets its shoulders down to graze.
     pub bow: f32,
@@ -165,6 +167,16 @@ pub(crate) struct Limb {
 }
 
 impl Plan {
+    /// The fastest it can go, in m/s, where that is known. A hippopotamus
+    /// makes 30 km/h on land.
+    #[must_use]
+    pub fn top(&self) -> f32 {
+        match self.sight {
+            AnimalEye::Hippo => 8.3 * (self.hip / 0.92).sqrt(),
+            _ => f32::INFINITY,
+        }
+    }
+
     /// Put the bones together. `spine` is loin, back, neck, nape, poll, nose;
     /// limbs, ear and tail are given for the left side.
     pub(crate) fn frame(

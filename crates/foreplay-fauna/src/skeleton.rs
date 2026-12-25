@@ -6,6 +6,7 @@ use crate::coat::noise;
 use crate::flesh::{Body, Net, Vertex, field, slope};
 use crate::muscle::surface;
 use crate::plan::{Bone, Flesh, Plan, bone};
+use crate::wild_coat::Wild;
 use bevy_math::{IVec3, Vec3, vec3};
 use std::collections::HashMap;
 
@@ -49,11 +50,20 @@ impl Bones<'_> {
         from + way * (from.distance(skin) - deep).max(0.0)
     }
 
+    /// How much thicker the bones of a heavy beast are.
+    fn stout(&self) -> f32 {
+        if self.river_horse() { 1.62 } else { 1.0 }
+    }
+
+    fn river_horse(&self) -> bool {
+        self.plan.sight == foreplay_eyes::AnimalEye::Hippo
+    }
+
     /// A long bone: a waisted shaft with a pair of knuckles at each end.
     fn long(&mut self, id: usize, thin: f32) {
         let Bone { head, tail, .. } = self.plan.bones[id];
         let long = head.distance(tail);
-        let r = thin * long.min(0.5 * self.plan.hip);
+        let r = thin * self.stout() * long.min(0.5 * self.plan.hip);
         self.put(id, head, head.lerp(tail, 0.45), r * 1.25, r * 0.92, 1.0);
         self.put(id, head.lerp(tail, 0.45), tail, r * 0.92, r * 1.2, 1.0);
         for (at, k) in [(head, 1.30), (tail, 1.30)] {
@@ -84,11 +94,12 @@ impl Bones<'_> {
             (CHEST, 11, 0.023),
             (NECK, 3, 0.034),
             (NAPE, 3, 0.032),
-            (TAIL, 9, 0.013),
+            (TAIL, if self.plan.tail_bones().is_empty() { 9 } else { 4 }, 0.013),
         ] {
             let Bone { head, tail, .. } = self.plan.bones[id];
             // The last of a tail is hair.
-            let long = if id == TAIL { 0.75 } else { 1.0 };
+            let more = self.plan.tail_bones();
+            let long = if id == TAIL && more.is_empty() { 0.75 } else { 1.0 };
             let step = (tail - head) * long / count as f32;
             for i in 0..count {
                 let a = head + step * (i as f32 + 0.12);
@@ -135,6 +146,25 @@ impl Bones<'_> {
         }
     }
 
+    /// The bones of a long tail after its first: long and thin, each a little
+    /// smaller than the one before.
+    fn far_tail(&mut self) {
+        const EACH: usize = 4;
+        let h = self.plan.hip;
+        let ids = self.plan.tail_bones();
+        let count = (ids.len() * EACH) as f32;
+        for (k, id) in ids.enumerate() {
+            let Bone { head, tail, .. } = self.plan.bones[id];
+            for i in 0..EACH {
+                let at = |t: f32| head.lerp(tail, (i as f32 + t) / EACH as f32);
+                let r = 0.011 * h * (1.0 - 0.72 * (k * EACH + i) as f32 / count);
+                let (a, m, b) = (at(0.08), at(0.5), at(0.92));
+                self.put(id, a, m, r, r * 0.72, 1.0);
+                self.put(id, m, b, r * 0.72, r * 0.95, 1.0);
+            }
+        }
+    }
+
     fn ribs(&mut self) {
         use bone::{CHEST, LOIN};
         // The legs lie outside the ribs.
@@ -171,7 +201,8 @@ impl Bones<'_> {
                     let p = self.within(&trunk, mid + lean, way, 0.052 * h);
                     points.push(p);
                 }
-                self.chain(id, &points, 0.0125 * h, 0.0100 * h);
+                let k = self.stout();
+                self.chain(id, &points, 0.0125 * h * k, 0.0100 * h * k);
                 if u > 0.55 && s > 0.0 {
                     breast.push(points[points.len() - 1] * vec3(0.0, 1.0, 1.0));
                 }
@@ -244,7 +275,9 @@ impl Bones<'_> {
             }
             self.long(leg.upper, 0.085);
             self.long(leg.lower, 0.062);
-            self.long(leg.cannon, 0.050);
+            if !self.river_horse() {
+                self.long(leg.cannon, 0.050);
+            }
             if leg.front {
                 // The point of the elbow.
                 let up = (upper.head - upper.tail).normalize();
@@ -260,6 +293,14 @@ impl Bones<'_> {
                         * 0.065
                         * h;
                 self.put(leg.cannon, cannon.head, tip, 0.024 * h, 0.017 * h, 0.8);
+            }
+            if self.river_horse() {
+                let side = foot.head.x.signum();
+                for (toe, a, b, r) in crate::hippo::rays(leg.front, side) {
+                    let id = if toe { leg.foot } else { leg.cannon };
+                    self.put(id, a, b, r[0], r[1], 1.0);
+                }
+                continue;
             }
             if self.plan.paws.is_some() {
                 continue;
@@ -302,6 +343,16 @@ impl Bones<'_> {
 
     fn skull(&mut self) {
         use bone::HEAD;
+        if let Some(Wild::Cat(who)) = self.plan.skin.wild {
+            self.all.extend(self.plan.cat_skull(who));
+            return;
+        }
+        if self.river_horse() {
+            for (a, b, [ra, rb], wide) in crate::hippo::skull() {
+                self.put(HEAD, a, b, ra, rb, wide);
+            }
+            return;
+        }
         let Bone { head, tail, .. } = self.plan.bones[HEAD];
         let along = (tail - head).normalize();
         let long = head.distance(tail);
@@ -573,6 +624,7 @@ impl Plan {
             all: Vec::new(),
         };
         b.spine();
+        b.far_tail();
         b.ribs();
         b.hips();
         b.legs();

@@ -273,7 +273,8 @@ doi 10.7717/peerj.16571), so elbows go out and shoulders stay down. A hand tilts
 a glass as real ones do, which lets the elbow hang below the shoulder. The test `arms_are_at_ease`
 checks every beat of every knack on small and tall people; `One::splay` and `One::shrug` measure it. `at(seconds, ..)` gives the body, the fingers, what is held, where the items are
 and a `Cue` (water runs, a swallow, smoke) for faces, sound, effects and needs. `stay` says for how
-long, `leave` ends it after the round they are in.
+long, `leave` ends it after the round they are in, `hurry` at once: the glass goes down, then they
+get up. `Knack::enter` is where they stand before and after, beside a stool and not in it.
 
 On real people use `foreplay_people::User`: lips, palms and the place between two fingers are
 measured from their own skin, and the fingers close round the glass.
@@ -287,6 +288,14 @@ cargo test -p foreplay-motion --lib worst -- --ignored --nocapture   # what is s
 The first draws quick stills for whoever writes a knack, the second photographs one of the cast. It
 sews clothes from the closet and lets them move all the way through what they do; hair hangs with
 `HairFall`, however the head is held.
+
+**In the game** (`foreplay-showcase`, `play/stands.rs`): a bar with stools, a drinking fountain and an
+ashtray stand round the town plaza. Passers-by get thirsty, tired and lonely; Eris sends them to what
+helps when they are near enough, one to a spot, nobody under 21 to the bar or the ashtray, and they
+walk on afterwards. The player uses the same things: **E** walks up and begins, moving or E again
+stops. A new thing is a knack, a model in `play/things.rs` and one `put(..)` line in
+`Stands::in_town`. The picture tools photograph the same models. To look: `suprasurfer_island --play
+--spawn bar` (or `fountain`, `smoke`).
 
 ### Basketball (`ball.rs`, `hoops.rs`, `foreplay_people::playing`)
 
@@ -451,11 +460,15 @@ everyday strength. Try it: add `--feel happy --strength 0.5`.
 ### Faces that follow what is felt (`feeling::Heart`)
 
 `Heart::step(&feels, &talk, dt)` gives the face and the head's turn for this
-moment, silent or talking. `feels` is six numbers from 0 to 1: happy, sad, angry,
-afraid, disgusted, surprised. A face takes a feeling on in under half a second and
+moment, silent or talking. `feels` is seven numbers from 0 to 1: happy, sad, angry,
+afraid, disgusted, surprised, pain. A face takes a feeling on in under half a second and
 lets go of it over one or two; with several at once the strongest has most of the
 face. The muscles are the ones of `Mood`; what a silent face adds (pressed lips in
 anger, a dropped jaw at a start) and the timing are guesses, marked in the code.
+
+A silent head holds still. Each feeling has a way to hold it (`HOLDS`: sadness hangs
+it, fear draws back); the head goes there once, without swinging past, and stays. A
+start or a blow throws it for a moment (`JOLTS`). Only talking moves it by itself.
 
 Eris says what is felt, and nothing in it decides by the answer:
 
@@ -467,6 +480,8 @@ Eris says what is felt, and nothing in it decides by the answer:
 
 In a game: `person.feels = cast.feels(who)` on `play::people::GamePerson`, and its
 `live` shows it. The showcase does so for the raiders and the player. To look at it:
+`fist_fight OUT Zuri Viggo 8.6 1280` (two people with minds of their own) or
+`fist_fight OUT Zuri Viggo 8.6 1280` (two people, each with a mind of their own) or
 `raider_stills OUT feels 0 312 24`, then `persona_face_sweep OUT --cast Selene
 --feels OUT/feels.txt --idle 0.041667`.
 
