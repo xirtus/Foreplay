@@ -617,9 +617,11 @@ impl Hooper {
                 }
             }
             if on == 0.0 {
-                // It leaves from where it was, and off the ball.
+                // It leaves from where it was, in a dribble off the ball too.
                 (how, to) = (self.touching[hand], self.reach[hand]);
-                to += how.side * (0.6 * dt);
+                if matches!(self.phase, Phase::Push | Phase::Air { .. }) {
+                    to += how.side * (0.6 * dt);
+                }
             }
             self.with[hand] = toward(self.with[hand], on, rate * dt);
             // A hand that joins comes from where it is easy, one that has the
