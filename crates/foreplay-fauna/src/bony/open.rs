@@ -11,7 +11,7 @@ use crate::swim::Stroke;
 use bevy_math::{Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 
-fn silver(colour: Vec3, silver: f32) -> Coat {
+pub(super) fn silver(colour: Vec3, silver: f32) -> Coat {
     Coat {
         silver,
         play: 0.45,
@@ -20,7 +20,7 @@ fn silver(colour: Vec3, silver: f32) -> Coat {
     }
 }
 
-fn web(colour: Vec3, clear: f32, ray: f32) -> Film {
+pub(super) fn web(colour: Vec3, clear: f32, ray: f32) -> Film {
     Film {
         colour: colour * (0.80 + 0.30 * ray),
         clear: clear * (1.0 - 0.75 * ray),
