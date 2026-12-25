@@ -45,7 +45,7 @@ impl Score {
                 (name, 350.0 * air + 600.0 * whole + if grab { 200.0 } else { 0.0 })
             }
             Event::Snap(hard) => ("Snap".to_owned(), 5.0 * hard),
-            Event::TookOff => return,
+            Event::TookOff | Event::Caught => return,
             Event::Fell => {
                 self.best = self.best.max(self.points);
                 self.points = 0;
