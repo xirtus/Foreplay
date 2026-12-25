@@ -13,6 +13,9 @@ use std::f32::consts::{PI, TAU};
 
 #[path = "common/photo.rs"]
 mod photo;
+#[path = "common/wear.rs"]
+mod wear;
+use wear::Clothes;
 use photo::{Camera, Lamp, Scene, Stuff, noise};
 
 const fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -534,7 +537,7 @@ fn bar(s: &mut Set) {
     );
     // Stools; one is taken.
     for n in -2..=2 {
-        let at = v(n as f32 * 0.66, 0.0, -0.20);
+        let at = v(n as f32 * 0.66, 0.0, -0.07);
         let seat = top - 0.32;
         s.turned(
             at,
@@ -655,30 +658,6 @@ fn bar(s: &mut Set) {
         WALNUT * 1.5,
         coat,
     );
-    for (x, y, w, h, c) in [
-        (-1.9, 1.45, 0.62, 0.8, v(0.45, 0.20, 0.08)),
-        (-0.75, 1.55, 0.8, 0.55, v(0.10, 0.22, 0.32)),
-        (0.75, 1.45, 0.55, 0.75, v(0.42, 0.33, 0.16)),
-        (1.9, 1.5, 0.75, 0.6, v(0.30, 0.09, 0.10)),
-    ] {
-        s.block(
-            v(x - w * 0.5, y, -3.2),
-            v(x + w * 0.5, y + h, -3.15),
-            0.012,
-            BRASS * 0.5,
-            coat,
-        );
-        s.block(
-            v(x - w * 0.42, y + 0.05, -3.17),
-            v(x + w * 0.42, y + h - 0.05, -3.145),
-            0.004,
-            c,
-            Stuff::Solid {
-                rough: 0.6,
-                coat: 0.8,
-            },
-        );
-    }
     // Lamps hang over the bar, and one lights the room.
     for x in [-1.25, 0.0, 1.25] {
         let at = v(x, 1.98, 0.62);
@@ -790,36 +769,62 @@ fn main() {
         num(6, 625.0) as usize,
         num(7, 12.0) as u32,
     );
-    let mut one =
-        GamePerson::named_in_clothes(&arg(3, "Selene"), 60_000).expect("nobody of that name");
+    let mut one = GamePerson::named_in(&arg(3, "Selene"), 60_000, |o| *o = o.base_body())
+        .expect("nobody of that name");
     let mut user = User::new(&one.person).unwrap();
     let mut using = Using::new(&knack, user.able.clone(), 5);
     using.stay(30.0);
     let mut now = Now::default();
-    // The clothes hang and swing on the way there.
-    let mut clothes = vec![];
-    let from = (t - 1.6).max(0.0);
-    let steps = 60;
-    for i in 0..=steps {
-        let settle = 40;
-        let at = from + (t - from) * i as f32 / steps as f32;
-        using.at(at, &mut now);
-        for _ in 0..if i == 0 { settle } else { 1 } {
-            let spec = user.pose(&now);
-            one.live(&user.face(&now), at);
-            let skin = one.person.pose(&spec).unwrap();
-            clothes = one.clothes(&skin, 1.0 / 36.0, Mat4::IDENTITY);
+    // Sewn clothes, put on standing and worn all the way there.
+    let calm = |c: [f32; 3]| Some(c);
+    let man = one.person.recipe.sex > 0.5;
+    let (set, shoes) = match what.as_str() {
+        "bar" => (vec![("cords", calm([0.020, 0.018, 0.017])), ("sweatshirt", calm([0.24, 0.20, 0.155]))], "chelsea boots"),
+        "smoke" => (vec![("jeans", calm([0.030, 0.042, 0.075])), ("fisherman sweater", calm([0.030, 0.034, 0.042]))], "work boots"),
+        _ if man => (vec![("jeans", calm([0.030, 0.042, 0.075])), ("boxy t-shirt", calm([0.050, 0.075, 0.060]))], "court sneakers"),
+        _ => (vec![("jeans", calm([0.030, 0.042, 0.075])), ("black t-shirt", calm([0.060, 0.030, 0.034]))], "court sneakers"),
+    };
+    using.at(0.0, &mut now);
+    let clock = std::time::Instant::now();
+    let mut clothes = Clothes::new(&one.person, &set, shoes, &user.pose(&now), num(14, 0.02));
+    println!("dressed after {:.0} s", clock.elapsed().as_secs_f32());
+    let (pace, dt) = (2.0, 1.0 / 60.0);
+    let kept = arg(15, "");
+    let there = !kept.is_empty() && clothes.again(&kept);
+    for i in 1..=if there { 0.0 } else { t / (dt * pace) } as usize {
+        using.at(i as f32 * dt * pace, &mut now);
+        clothes.step(&one.person.pose(&user.pose(&now)).unwrap(), dt);
+    }
+    using.at(t, &mut now);
+    let spec = user.pose(&now);
+    let body = one.person.pose(&spec).unwrap();
+    if !there {
+        for _ in 0..25 {
+            clothes.step(&body, dt);
+        }
+        clothes.finer(&body);
+        if !kept.is_empty() {
+            clothes.keep(&kept);
         }
     }
-    let spec = user.pose(&now);
-    one.live(&user.face(&now), t);
-    let skin = one.person.pose(&spec).unwrap();
+    println!("there after {:.0} s", clock.elapsed().as_secs_f32());
+    for i in 0..60 {
+        one.live(&user.face(&now), t - 1.0 + i as f32 / 60.0);
+    }
+    let mut skin = one.person.pose(&spec).unwrap();
+    let worn = clothes.draw(&one.person, &spec, &mut skin);
     let (at, turn) = user.skull();
+    one.let_hair_fall(turn);
     let mut s = Set {
         scene: Scene::default(),
     };
     s.person(&one.draws(&skin, at, turn, Mat4::IDENTITY));
-    s.person(&clothes);
+    for c in &worn {
+        let n = foreplay_drape::trim::normals(&c.at, &c.tris);
+        let look = Stuff::Solid { rough: c.rough, coat: c.coat };
+        let dye: Vec<Vec3> = c.at.iter().map(|p| c.colour * (0.93 + 0.14 * noise(*p * 90.0))).collect();
+        s.scene.add(&c.at, &n, &dye, c.tris.iter().copied(), |_| look);
+    }
     println!(
         "{} {t} s of {:.1}: {:?}, lips {:.3} m off",
         one.person.height_m,

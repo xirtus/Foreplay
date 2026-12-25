@@ -19,6 +19,7 @@ use crate::living::story::{Chronicle, Event, EventId, What};
 use crate::living::street::Street;
 use crate::living::stuff::{Pile, Spot};
 use crate::living::ways::{Part, Party};
+use crate::living::web::Web;
 use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -125,6 +126,9 @@ pub struct World {
     pub(crate) hens: Vec<u32>,
     /// Animals alive, by town and kind.
     pub(crate) wild: Vec<[u32; Species::ALL.len()]>,
+    /// How many of each kind the country round a town carries. At first as in
+    /// [`Nature::start`]; [`World::inhabit`] sets it from a web.
+    pub(crate) carries: Vec<[u32; Species::ALL.len()]>,
     pub(crate) rng: Rng,
     pub(crate) alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
     pub(crate) next_hour: Time,
@@ -236,6 +240,7 @@ impl World {
             markets: vec![Market::new(1); towns],
             hens: vec![24; towns],
             wild: vec![[0; Species::ALL.len()]; towns],
+            carries: vec![Species::ALL.map(|s| s.nature().start as u32); towns],
             rng: Rng::new(seed),
             alarms: BinaryHeap::new(),
             next_hour: HOUR,
@@ -390,6 +395,17 @@ impl World {
         w
     }
 
+    /// Country on a game's own map with the animals of `web`, as many as `km2` of it
+    /// holds. See [`Web::cast`].
+    pub fn inhabit(land: Land, web: &Web, km2: f32, seed: u64) -> Self {
+        let mut w = Self::empty(land, seed);
+        for t in 0..w.land.towns.len() as u16 {
+            w.carries[t as usize] = web.cast(km2);
+            w.stock(t);
+        }
+        w
+    }
+
     /// Fills the country round a town with animals.
     fn stock(&mut self, town: u16) {
         let mut wild: Vec<PlaceId> = Vec::new();
@@ -403,7 +419,7 @@ impl World {
                 .copied()
                 .filter(|&p| self.land.places[p as usize].kind == n.den)
                 .collect();
-            for i in 0..n.start {
+            for i in 0..self.carries(town, s) {
                 if let Some(&den) = dens.get(i / n.herd % dens.len().max(1)) {
                     self.animal(s, town, den);
                 }
@@ -1248,7 +1264,7 @@ impl World {
                 event,
             });
             self.mourn_pet(id, event);
-            if self.count(town, s) == 0 && s.nature().start > 0 {
+            if self.count(town, s) == 0 && self.carries(town, s) > 0 {
                 self.note(What::DiedOut, id, None, Some(at), event, 0);
             }
         }

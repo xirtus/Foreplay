@@ -68,6 +68,13 @@ pub fn ready_with(role: &str, own: &[(&str, f32)]) -> Arc<Ready> {
     if let Some(r) = KEPT.lock().unwrap().get(&key) {
         return r.clone();
     }
+    let out = Arc::new(fresh(role, own));
+    KEPT.lock().unwrap().insert(key, out.clone());
+    out
+}
+
+/// Grows it, whether or not it is known already.
+pub(crate) fn fresh(role: &str, own: &[(&str, f32)]) -> Ready {
     let t = std::time::Instant::now();
     let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
     let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
@@ -79,9 +86,8 @@ pub fn ready_with(role: &str, own: &[(&str, f32)]) -> Arc<Ready> {
         ((*k).into(), if switch { Value::Switch(*v > 0.5) } else { Value::Number(*v) })
     }));
     let grown = kind.grow(&Ask::new(&settings, r.seed + more)).unwrap_or_else(|e| panic!("{role}: {e}"));
-    let out = Arc::new(dress(&grown));
+    let out = dress(&grown);
     eprintln!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed());
-    KEPT.lock().unwrap().insert(key, out.clone());
     out
 }
 

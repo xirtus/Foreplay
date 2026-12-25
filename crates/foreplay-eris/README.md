@@ -460,3 +460,21 @@ Rent a room, ask for work, buy a house or a shop with a loan, open a shop that w
 - **Offices and labs** give work and live off customers all over the country.
 - **Hotels** take people on holiday, most in summer, people on business, most midweek, and couples for an evening. `World::guests(hotel)` says how many are there tonight.
 - **Studios** go to people with an idea that will not leave them alone, often after a broken heart or a lost job: a museum of lost buttons, songs for owls. They pay the rent, work on it after hours, and finish it or give up. Now and then people come from far away for it.
+
+## Who eats whom
+
+`living::web` holds the food web of a kind of country in the numbers of real life: who belongs there,
+how many live on 100 square kilometres, what one eats in a day and of what, how fast it grows back,
+and who cleans up the dead. `FOREST` is the North American forest, each number with its source or the
+word "guess".
+
+```rust
+use foreplay_eris::living::{World, web::FOREST};
+
+let world = World::inhabit(land, &FOREST, 16.0, seed);  // your map, and its size in square kilometres
+FOREST.eaters(Species::Deer);                           // the hungriest for it first
+FOREST.ledger();                                        // what is asked of each kind, and what it gives
+```
+
+To add a country: new kinds at the end of `Species` and `Species::ALL`, a `Nature { .., ..Nature::PLAIN }`
+row each with `start: 0`, and a `static` web beside `FOREST`. `tests/web.rs` shows what it must pass.

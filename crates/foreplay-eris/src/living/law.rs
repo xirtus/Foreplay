@@ -758,9 +758,7 @@ impl World {
         let Soul::Animal(s) = self.beings[id as usize].soul else {
             return;
         };
-        if self.driving[town as usize].is_empty()
-            || matches!(s, Species::Hawk | Species::Owl | Species::Crow)
-        {
+        if self.driving[town as usize].is_empty() || s.flies() {
             return;
         }
         let whole = a.distance(b).max(1.0);

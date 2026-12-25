@@ -421,7 +421,9 @@ mod tests {
         let all = (cliff, stones);
         let back = from_bytes(&to_bytes(&all)).expect("read back");
         assert_eq!(back.0.indices, all.0.indices);
-        assert_eq!(back.0.vertices.last().map(|v| v.pos), all.0.vertices.last().map(|v| v.pos));
+        // to the last bit, or what is made from it and kept is not found again
+        let bits = |m: &Mesh| bytemuck::cast_slice::<_, u8>(&m.vertices).to_vec();
+        assert!(bits(&back.0) == bits(&all.0));
         assert_eq!(back.1[6][1].indices, all.1[6][1].indices);
         assert!(from_bytes(&to_bytes(&all)[..1000]).is_none());
     }
