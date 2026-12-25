@@ -41,7 +41,22 @@ keeps what was on already. Both are what the Persona window's Clothes pages use.
 
 ## Sewn clothes in a game
 
-Hanging an outfit takes a minute or two on a processor. Do it once, keep the result, and wear it:
+The short way is `foreplay_people::Attire`: a whole outfit, with trims, shoes, what sits close to the skin and all colours.
+
+```rust
+let outfit = tailored::Outfit::parse("jeans, black t-shirt, skate shoes")?;
+let mut wears = Attire::new(&person, &outfit, 0.028, false, &|| true)?.unwrap(); // some ten seconds, on a worker thread
+std::fs::write(file, wears.to_bytes())?;       // 2 to 4 MB; the name holds Attire::key(..), Attire::from_bytes in the game
+wears.step(&bone_matrices, &mut skin, dt);     // every frame; skin gives way under the cloth
+for piece in wears.draws() { /* points, normals, colours, which points shine, triangles */ }
+```
+
+Give the person bare skin (`Outfit::base_body`) and leave out skin triangles whose points are all in `wears.hidden()`.
+About 0.6 ms a frame for a dress and 1.6 ms for jeans, shirt and sneakers. The island dresses its people like this:
+`foreplay-showcase` `play/wardrobe.rs` says who wears what, and
+`cargo run --release -p foreplay-showcase --example clothes_stills -- out.ppm sit Mateo,Selene` shows them.
+
+Underneath is `Ready`, for one's own way of drawing. Hanging an outfit takes a minute or two on a processor. Do it once, keep the result, and wear it:
 
 ```rust
 let mut clothes = Ready::new(&person, &pose_when_settled, &dressed)?;
