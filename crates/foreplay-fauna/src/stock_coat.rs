@@ -657,7 +657,7 @@ impl Skin {
         let face = p.on == bone::HEAD;
         let limb = p.on >= bone::LEGS;
         let dark = vec3(0.020, 0.016, 0.013);
-        let straw = vec3(0.150, 0.108, 0.070) * (0.8 + 0.4 * self.tint);
+        let straw = vec3(0.250, 0.180, 0.115) * (0.8 + 0.4 * self.tint);
         let salt = 0.5 + 0.5 * noise(q * vec3(90.0, 60.0, 40.0), self.seed + 6);
         let mut c = dark.lerp(straw, 0.12 + 0.62 * salt * salt) * (1.0 + 2.0 * p.mottle);
         // Darker along the ridge, paler low on the flank.
@@ -690,15 +690,22 @@ impl Skin {
             blend(
                 &mut c,
                 vec3(0.200, 0.160, 0.115),
-                0.80 * cheek * (0.5 + 0.5 * salt),
+                0.90 * cheek * (0.5 + 0.5 * salt),
             );
             let top =
                 smooth(56.0, 30.0, m.x) * smooth(-70.0, -130.0, m.z) * smooth(-290.0, -220.0, m.z);
             blend(&mut c, straw * 1.15, 0.85 * top * (0.3 + 0.7 * salt));
+            // The whole mask is silvery: pale tips on dark skin.
+            let mask = smooth(-60.0, -110.0, m.z + 10.0 * p.w) * smooth(-300.0, -240.0, m.z);
+            blend(
+                &mut c,
+                vec3(0.230, 0.200, 0.165),
+                0.62 * mask * (0.35 + 0.65 * salt),
+            );
             blend(&mut c, dark, 0.80 * smooth(-110.0, -50.0, m.z + 12.0 * p.w));
             let eye = m.distance(vec3(56.0, 106.0, -190.0));
-            blend(&mut c, dark, 0.75 * smooth(48.0, 26.0, eye + 6.0 * p.w));
-            hair = 0.009 + 0.017 * smooth(-215.0, -310.0, m.z) + 0.016 * cheek;
+            blend(&mut c, dark, 0.70 * smooth(34.0, 20.0, eye + 5.0 * p.w));
+            hair = 0.008 + 0.012 * smooth(-215.0, -310.0, m.z) + 0.016 * cheek;
             // Nothing hangs over the eye.
             hair *= 0.22 + 0.78 * smooth(26.0, 70.0, eye);
             let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 37.0) - 8.0);
@@ -737,9 +744,9 @@ impl Skin {
         let edge = 0.05 * p.w + 0.02 * noise(q * 50.0, self.seed + 4);
         let (mut c, mut hair);
         if bison {
-            let bare = vec3(0.046, 0.028, 0.019);
-            let dark = vec3(0.019, 0.011, 0.008);
-            let cape = vec3(0.170, 0.083, 0.036) * (0.75 + 0.5 * self.tint);
+            let bare = vec3(0.066, 0.043, 0.030);
+            let dark = vec3(0.027, 0.0165, 0.012);
+            let cape = vec3(0.185, 0.108, 0.058) * (0.75 + 0.5 * self.tint);
             // The cape ends in a line behind the shoulder.
             let front = smooth(0.02, 0.16, q.z + edge - 0.12 * (q.y - 1.0));
             c = bare * (1.0 + 2.0 * p.mottle);
@@ -803,7 +810,7 @@ impl Skin {
             }
         }
         if face {
-            let bare = mirror(m, p.w);
+            let bare = mirror(m * vec3(if bison { 1.0 } else { 0.76 }, 1.0, 1.0), p.w);
             if bare > 0.0 {
                 let plate = cells(m / 5.2, self.seed);
                 blend(
