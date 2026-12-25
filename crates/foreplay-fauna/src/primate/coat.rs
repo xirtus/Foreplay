@@ -263,21 +263,24 @@ pub fn orangutan(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
     };
     let wild = noise(q * 0.01) + 0.4 * noise(q * 0.04);
     let rust = vec3(0.110, 0.027, 0.010).lerp(vec3(0.205, 0.060, 0.019), smooth(-0.5, 0.6, wild));
-    let skin = vec3(0.058, 0.052, 0.047);
+    let skin = vec3(0.036, 0.031, 0.028) * (1.0 + 0.3 * noise(q * 0.12));
     if on == On::Head {
         let k = body.build.head.scale;
         let y = q.y / k;
         let out = q.x.abs() / k;
-        let slate = vec3(0.056, 0.060, 0.062) * (1.0 + 0.35 * noise(q * 0.07) + 0.2 * noise(q * 0.3));
+        // Darkest on the pads, with folds that run round them, and brown freckles.
+        let fold = noise(vec3(out * 0.16, y * 0.035, 3.0) + 0.6 * noise(q * 0.03));
+        let slate = vec3(0.046, 0.046, 0.046).lerp(vec3(0.030, 0.028, 0.027), smooth(52.0, 88.0, out)) * (1.0 + 0.40 * noise(q * 0.07) + 0.28 * noise(q * 0.3) + 0.30 * fold);
+        let slate = slate.lerp(vec3(0.050, 0.034, 0.024), 0.55 * smooth(0.15, 0.6, noise(q * 0.11 + 9.0)));
         let eye = (vec3(q.x.abs(), q.y, q.z) - body.build.head.eye).length();
         let slate = slate.lerp(vec3(0.026, 0.024, 0.024), 0.8 * smooth(34.0, 15.0, eye));
         let mut own = face(body, &FACE, q, slate, rust * vec3(0.9, 0.85, 0.8)).0;
         // Beard and moustache, orange, off the lips.
         let lips = (q.y - body.build.head.lips(q.x)).abs() / k;
-        let beard = smooth(-74.0, -100.0, y + 0.14 * out) * smooth(102.0, 70.0, out + 10.0 * wild) * smooth(8.0, 22.0, lips + 0.45 * (out - 30.0).max(0.0));
+        let beard = smooth(-66.0, -92.0, y + 0.14 * out) * smooth(102.0, 70.0, out + 10.0 * wild) * smooth(8.0, 22.0, lips + 0.45 * (out - 30.0).max(0.0));
         let under = smooth(-120.0, -160.0, y) * beard;
         own.long = own.long.max(beard * (7.0 + 12.0 * smooth(35.0, 70.0, out) + 80.0 * under));
-        own.thick = own.thick.max(beard * (0.45 + 0.45 * under));
+        own.thick = own.thick.max(beard * (0.62 + 0.30 * under));
         own.colour = own.colour.lerp(vec3(0.34, 0.130, 0.036), beard);
         own.lie = own.lie.lerp(vec3(0.7 * q.x.signum() * smooth(5.0, 40.0, out), -1.0, 0.15), beard);
         // The pads bear a thin down.
@@ -289,7 +292,7 @@ pub fn orangutan(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         }
         return own;
     }
-    let mut own = plain(body, on, q, n, &[110.0, 120.0, 130.0, 95.0, 75.0, 0.0, 26.0], [rust, skin, vec3(0.085, 0.066, 0.055)]);
+    let mut own = plain(body, on, q, n, &[110.0, 120.0, 130.0, 95.0, 75.0, 0.0, 26.0], [rust, skin, vec3(0.060, 0.046, 0.038)]);
     if matches!(on, On::Pelvis | On::Chest) {
         // Thin on the breast, bare on the sac under the throat.
         let front = smooth(0.0, 0.7, n.z);
