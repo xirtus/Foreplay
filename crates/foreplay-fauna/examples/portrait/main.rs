@@ -1571,6 +1571,10 @@ fn beast_of(what: &str) -> Option<Plan> {
         "shepherd" => Plan::german_shepherd(3),
         "coyote" => Plan::coyote(3),
         "fox" => Plan::fox(3),
+        "husky" => Plan::husky(3),
+        "dachshund" => Plan::dachshund(3),
+        "greyhound" => Plan::greyhound(3),
+        "bulldog" => Plan::bulldog(3),
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
@@ -1665,6 +1669,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "red fox" => 0.52,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
+        "dog" => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.52),
         // Any other big one from further off.
         _ => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.8),
     };

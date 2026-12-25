@@ -42,6 +42,10 @@ pub enum AnimalEye {
     Dog,
     /// Ice blue, a dark rim.
     DogBlue,
+    /// A lighter brown, the ring of the iris plain to see.
+    DogBrown,
+    /// The same colour, in the large soft eye of a dog with hanging ears.
+    DogWarm,
     /// Amber to tan, an upright oval.
     Lynx,
     /// Grey green to amber, round. A cat this large has a round pupil.
@@ -214,7 +218,7 @@ impl AnimalEye {
             Self::Raccoon => 6.5,
             Self::Mouse => 1.6,
             Self::Wolf => 11.0,
-            Self::WolfMale | Self::Dog | Self::DogBlue => 11.0,
+            Self::WolfMale | Self::Dog | Self::DogBlue | Self::DogBrown | Self::DogWarm => 11.0,
             Self::Lynx => 11.5,
             Self::Puma => 15.0,
             Self::Lion => 20.0,
@@ -515,15 +519,25 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::DogBrown | Self::DogWarm => {
+                let dim = if self == Self::DogWarm { 0.55 } else { 1.0 };
+                let mut its = Self::Dog.look();
+                if let Hue::Cells(c) = &mut its.hue {
+                    c.outer = Vec3::new(0.040, 0.0165, 0.0065) * dim;
+                    c.inner = Vec3::new(0.050, 0.021, 0.0075) * dim;
+                }
+                its.open = if self == Self::DogWarm { 0.42 } else { 0.36 };
+                its
+            }
             Self::DogBlue => Look {
-                white: Vec3::new(0.36, 0.29, 0.26),
+                white: Vec3::new(0.10, 0.075, 0.066),
                 zone: 0.44,
                 ..look(
                     0.70,
-                    0.26,
+                    0.33,
                     round,
-                    [0.300, 0.420, 0.520],
-                    [0.180, 0.290, 0.420],
+                    [0.135, 0.215, 0.300],
+                    [0.085, 0.150, 0.235],
                     RUFF,
                 )
             },

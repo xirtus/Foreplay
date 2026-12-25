@@ -82,3 +82,9 @@ What the sea animals taught: a mouth that climbs at its corner smiles, so follow
 the line on a true side view; the white of an eye hardly ever shows; an iris is
 darker than it seems; lids lie on the ball; whiskers are dark at the root and
 half of them are short.
+
+Crabs, lobsters and prawns work the same way (`marks/shell/`). Theirs are close
+photographs from any side, so the marks also say about how the animal is turned
+to the lens, `"start": [way, tip, lean]` in degrees: `[0, 0, 0]` looks at the
+lens, `[0, 90, 0]` shows its back. `"hide": "limbs"` leaves out claws and legs
+that are held otherwise in the photograph.
