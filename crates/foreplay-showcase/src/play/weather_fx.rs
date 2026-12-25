@@ -279,6 +279,12 @@ impl Alive {
             a.audio.mix.set_train(tel, whistle);
         }
 
+        if let Some(s) = a.crowd.as_ref().map(|c| &c.stands)
+            && let Some(b) = &s.band
+        {
+            b.sounds(s.clock, &mut a.audio.mix);
+        }
+
         // ---- cars: engines, tyres, crashes, ruts and skid marks
         a.wheel_marks.resize(g.garage.cars.len(), [Vec3::splat(f32::MAX); 4]);
         for i in 0..g.garage.cars.len() {

@@ -325,7 +325,8 @@ cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 
 ### Making music (`music/`, `foreplay_people::Musician`)
 
 `music::Musician` plays the piano, a classical guitar or the drums from notes, and nothing but notes:
-a `Score` comes from a MIDI file (`Score::from_midi`), or from code (`tunes` has three). Every note is
+a `Score` comes from a MIDI file (`Score::from_midi`), or from code (`tunes` has three, and a waltz for all
+three players). Every note is
 given to a finger, string and fret, or stick before the piece starts, by looking for the easiest way
 through all of it, as somebody who practises does. Then the hands go where that asks at that very
 moment, so what is seen is what is heard. The same `Score` goes to whatever makes the sound
@@ -343,9 +344,23 @@ there all the same. Tests hold the tips to 6 mm on piano and drums and 12 mm on 
 players of 1.58 to 1.88 m, and speeds to what arms do. `Musician::at(t)` answers for any moment, in any
 order.
 
+`foreplay_people::Musician::hears` checks the *skin*: which keys a hand really pushes down, which string
+is stopped behind which fret, whether anything damps a string that should ring, and how far the
+plucking finger is from its string. Its test plays whole pieces and allows no missed note on the piano
+and next to no wrong one on the guitar. `music_stills` with `--heard` prints the same for anybody.
+Being near the note with the fingertip bone is not enough: a fingertip is as wide as two strings, and
+leans on the next one.
+
 On real people use `foreplay_people::Musician`: it measures their own joints and fingertips. `face`
 goes with the music. The instruments are in `foreplay-showcase` (`play/instruments.rs`): keys, pedals,
 strings, sticks and cymbals move as `Played` says.
+
+**In the game** (`foreplay-showcase`, `play/band.rs`): piano, guitar and drums play `tunes::plaza_waltz`
+on the town plaza, with a free floor in front of them. The `Trio` is the one source: the hands follow
+its notes, the recordings in `assets/band` were made from the same notes (`IslandSoundscape::set_band`
+plays each from its own instrument), and its beat goes to the dancers through `Stands::music`. To look:
+`suprasurfer_island --play --spawn band`. Film-quality instruments become light enough for a game with
+`play/jointed.rs`, which keeps what moves.
 
 ```
 cargo test --release -p foreplay-motion --lib music -- --nocapture
@@ -389,6 +404,18 @@ On real people use `foreplay_people::playing::Athlete` for all three: `pose` fol
 stick and the steel under the boots are). Boots are `closet::SKATES`; the models of balls, sticks,
 steel, goals and ice are in `foreplay-showcase`, `play/sports.rs`.
 
+The stride is measured from film of a real player at 7 to 8 m/s: a stride of about a second, hips
+only 0.6 leg lengths over the ankles, knees at about 90 degrees, a push 0.6 to the side and 0.55
+behind, and the boot folded up level on its way home. Without the puck a racer holds the stick in
+one hand and pumps the other arm. `a_race_goes_like_a_real_one` and `who_races_pumps_an_arm` keep it
+there. How deep they sit at slower speeds is a guess between that and standing.
+
+**Roller skates** are the same system on other `Runners`: `Skater::on(Runners::Inline)` for roller
+hockey, and `ice::Glider` for whoever skates without a stick, on `Blades`, `Inline` or `Quads`.
+Wheels do not scrape sideways, so they stop with one foot dragging behind the other (a T-stop).
+Speed, width and stopping distance are held to those of about 700 skaters filmed on trails (Pernia,
+Florida Department of Transportation). `play/sports.rs::under` is what goes under the boot.
+
 ```rust
 use foreplay_motion::{ball::{Ball, Make}, duo::Build, hockey::{Icing, Skater, Want}};
 let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 0.9, 1);
@@ -405,14 +432,14 @@ cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wris
 ```
 
 **In the game** (`foreplay-showcase`, `play/pitch.rs`; only Fernbank Island has the places): friends
-play soccer and ice hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
+play soccer, ice hockey and roller hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
 the ice with its boards) and hacky sack on the harbour. They play by themselves for whoever is near.
 The player presses **E** beside them to join and again to stop: walking runs or skates with the ball,
 **fire** passes to whom one looks at, or shoots when one looks at a goal, **aim** and fire is a slap
 shot, and aim alone catches the footbag on the toes. On the ice the player wears skates. Play is
 reckoned in a flat field of its own (`grounds::Field`) that lies on the ground; `Kickabout::join`,
 `Circle::join` and `Shinny::join` with `led` are all that another game needs. To look:
-`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`).
+`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`, `roller`).
 
 ### Dancing (`beat.rs`, `dance.rs`)
 
@@ -603,8 +630,8 @@ It answers `Stay`, `Finish` or `Begin(kind)`; the kind's own part does the rest.
 
 In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, and dancing. Set
 `Stands::music` (a free floor and its radius, `beat::Beat` in game time, `dance::Style`) and two who want
-company come and dance on the next bar; clear it and they finish, bow and part. Nobody plays music in the
-town yet, so nobody dances there yet. The player still changes kind by the game's own modes.
+company come and dance on the next bar; clear it and they finish, bow and part. The band on
+the plaza sets it while it plays. The player still changes kind by the game's own modes.
 
 ### Measured on a Genny person
 

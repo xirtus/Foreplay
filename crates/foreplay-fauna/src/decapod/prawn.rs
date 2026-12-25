@@ -38,6 +38,7 @@ pub static SPOT: Plan = Plan {
     full: 0.98,
     high: 36.0,
     nose: 0.10,
+    fork: None,
     thorns: &[
         // The saw on its brow.
         thorn(0.780, 0.0, [0.0, 0.15, 1.0], 62.0, 2.1),
@@ -107,6 +108,7 @@ pub static SPOT: Plan = Plan {
     ],
     scale: [48.0, 4.6],
     hairy: 0.5,
+    moss: 0,
     paint: spot,
     sideways: false,
     house: None,

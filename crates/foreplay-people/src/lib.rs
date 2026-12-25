@@ -119,7 +119,7 @@ pub use motion::Motion;
 pub use living::{LivingSkin, SkinControls};
 pub use loose::{LooseGarment, Piece};
 pub use wardrobe::{Cut, Dressed, Worn, measure};
-pub use musician::Musician;
+pub use musician::{Held, Musician};
 pub use together::Partner;
 pub use using::User;
 pub use vessels::{Vessel, surface_veins, vessels as limb_vessels};
