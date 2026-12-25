@@ -216,7 +216,8 @@ how a glider holds its wings.
 A new bird: write it a `Way` (`air::beats` gives the beats from weight, span and
 wing area), and give it to its `Manner` with its span and where its wingtips are
 (`tip`). The tests in `wing.rs` hold the real wingtips to it. A traced beat of
-its own is best: add a `Film`.
+its own is best: add a `Film`. [Rushes](../RUSHES.md) makes one from a video,
+with the error of every number.
 
 ## Wind (`animal::wind`)
 
