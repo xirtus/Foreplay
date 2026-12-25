@@ -417,9 +417,13 @@ impl Body {
     pub fn far(&self, p: Vec3) -> f32 {
         let q = self.bone(0, On::Head).own(p);
         let least = q.length() - 330.0;
-        let mut d = if least > 60.0 { least } else { self.build.head.far(q) };
-        d = self.half(0, p, d);
+        let head = &self.build.head;
+        let own = if least > 60.0 { least } else { head.far(q) };
+        let mut d = self.half(0, p, own);
         d = self.half(1, mirror(p), d);
+        // The neck leaves the ears free.
+        let ear = (vec3(q.x.abs(), q.y, q.z) - head.ear).length() / head.ear_size.x;
+        d += (own - d) * crate::coat::smooth(1.25, 0.75, ear);
         if self.tail.is_empty() { d } else { join(d, self.tail_far(p), 30.0 * self.build.size) }
     }
 

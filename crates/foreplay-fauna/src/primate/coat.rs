@@ -81,7 +81,7 @@ pub fn beyond(mask: &[[f32; 2]], p: Vec3) -> f32 {
 /// Black, long on the arms, short and silver over the back.
 #[must_use]
 pub fn gorilla(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
-    const BLACK: Vec3 = vec3(0.0105, 0.0095, 0.0100);
+    const BLACK: Vec3 = vec3(0.0135, 0.0130, 0.0142);
     const SKIN: Vec3 = vec3(0.030, 0.027, 0.028);
     let plain = |long: f32, lie: Vec3| Tuft { long, lie, colour: BLACK, silver: 0.012, pale: GREY, skin: SKIN, thick: 1.0 };
     let wild = 18.0 * noise(q * 0.012) + 7.0 * noise(q * 0.05);
@@ -182,6 +182,7 @@ fn head(body: &Body, q: Vec3, n: Vec3, wild: f32, skin: Vec3, black: Vec3) -> Tu
     }
     // Before the ear the hair is short.
     let ear = vec3(q.x.abs(), q.y, q.z) - body.build.head.ear;
+    own.skin *= 1.0 - 0.5 * smooth(40.0, 26.0, ear.length());
     own.long *= 1.0 - 0.8 * smooth(58.0, 26.0, ear.length()) * smooth(-24.0, 0.0, ear.z);
     own
 }

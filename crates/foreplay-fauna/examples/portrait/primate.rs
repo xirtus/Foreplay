@@ -104,6 +104,12 @@ fn skins(head: &Head, cells: [f32; 3]) -> Vec<Skin> {
 /// The skin of all of it.
 fn hide(body: &Body, cells: [f32; 4]) -> Vec<Skin> {
     let mut all = faces(body.build.head, body.bone(0, On::Head), [cells[0], cells[1]]);
+    // The ears are thin.
+    let head = body.build.head;
+    for s in [1.0, -1.0] {
+        let (at, wide) = (head.ear * vec3(s, 1.0, 1.0), Vec3::splat(0.85 * head.ear_size.x));
+        all.push(Piece { frame: body.bone(0, On::Head), low: at - wide, high: at + wide, cell: cells[2] * head.scale.max(0.4) });
+    }
     for side in 0..2 {
         for on in [On::Hand, On::Foot] {
             let f = body.bone(side, on);
