@@ -1058,7 +1058,7 @@ impl Plan {
                 ..round
             },
             (AnimalEye::Puma | AnimalEye::Bobcat, _) => Slit {
-                up: 0.37,
+                up: 0.31,
                 low: 0.52,
                 ends: [1.36, 1.12],
                 level: 0.74,

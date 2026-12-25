@@ -45,7 +45,8 @@ const LION_NOSE: &[Row] = &[(Side(HEAD), [8.0, 8.0, 48.0], [36.0, -14.0, 52.0], 
 const LION_CUTS: &[Row] = &[
     (Side(HEAD), [15.0, 16.0, 40.0], [38.0, -8.0, 49.0], 5.5, 2.2, 1.0, 4.0),
     (Mid(HEAD), [0.0, 18.0, 24.0], [0.0, 12.0, -2.0], 2.0, 2.4, 1.0, 6.0),
-    (Side(HEAD), [0.0, 13.0, -5.0], [26.0, 9.0, -8.0], 2.0, 2.0, 1.0, 4.0),
+    (Side(HEAD), [0.0, 13.0, -5.0], [12.0, 11.5, -6.2], 2.0, 2.0, 1.0, 4.0),
+    (Side(HEAD), [12.0, 11.5, -6.2], [26.0, 9.0, -8.0], 2.0, 2.0, 1.0, 4.0),
     (Side(HEAD), [26.0, 9.0, -8.0], [46.0, -6.0, -14.5], 2.0, 2.2, 1.0, 4.0),
     (Side(HEAD), [46.0, -6.0, -14.5], [62.0, -40.0, -21.0], 2.2, 2.4, 1.0, 4.0),
     (Side(HEAD), [62.0, -40.0, -21.0], [59.0, -80.0, -28.0], 2.4, 2.0, 1.0, 4.0),
@@ -94,7 +95,7 @@ pub(crate) const PUMA: Face = Face {
     cheek: [68.4, -117.3, 47.3],
     ear: [[61.0, -140.0, 110.0], [77.0, -150.0, 180.0]],
     cup: [0.35, 0.40],
-    ball: 15.5,
+    ball: 13.9,
 };
 
 /// The others from six to eight photographs each, in the same way.
@@ -159,7 +160,7 @@ pub(crate) const LEOPARD: Face = Face {
     cheek: [80.6, -120.5, 44.2],
     ear: [[70.0, -156.0, 118.0], [85.0, -174.0, 174.0]],
     cup: [0.44, 0.40],
-    ball: 17.5,
+    ball: 15.4,
 };
 
 pub(crate) const BOBCAT: Face = Face {
@@ -600,7 +601,7 @@ impl Plan {
             // The lips of the others close tightly.
             let shut = match c.who {
                 Cat::Bobcat => 0.45,
-                Cat::Puma | Cat::Leopard | Cat::Tiger => 0.70,
+                Cat::Puma | Cat::Leopard | Cat::Tiger => 0.60,
                 Cat::Lion | Cat::Lioness => 1.0,
             };
             if row.2[2] < 0.0 {

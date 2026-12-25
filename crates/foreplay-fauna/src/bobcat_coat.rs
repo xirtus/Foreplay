@@ -93,12 +93,12 @@ impl Skin {
         let line = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [59.0, -80.0, -28.0]];
         let at = m + Vec3::Z * hung;
         let deep = near(at + Vec3::Y * 6.0, &line).min(near(at + Vec3::Y * 11.0, &line) + 1.0);
-        let lips = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(52.0, 58.0, m.x);
+        let lips = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(33.0, 40.0, m.x);
         let lips = smooth(5.2, 3.0, lips + 0.5 * p.w + 0.08 * (m.x - 48.0).max(0.0));
         blend(&mut c, BLACK * 1.2, lips);
         hair *= 1.0 - 0.8 * smooth(0.55, 1.0, lips);
         blend(&mut c, BLACK * 1.8, smooth(-1.6, -0.2, nose) * 0.90);
-        let groove = smooth(4.6, 2.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(34.0, 28.0, m.z) * smooth(-22.0, -12.0, m.y);
+        let groove = smooth(6.4, 4.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(34.0, 28.0, m.z) * smooth(-22.0, -12.0, m.y);
         blend(&mut c, BLACK, groove);
         hair *= 1.0 - 0.8 * groove;
         Spot {

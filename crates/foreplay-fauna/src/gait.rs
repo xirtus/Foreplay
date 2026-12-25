@@ -868,6 +868,14 @@ impl Walker {
             cos.clamp(-1.0, 1.0).acos()
         };
         let soft = 0.05;
+        if self.plan.paws.is_some() && !leg.sole && !leg.front {
+            // A hind leg left behind the body comes straight softly too.
+            let (all, soft) = (upper.1 + reach, 0.02);
+            let over = to.length() / all - 1.0 + soft;
+            if over > 0.0 {
+                to *= (1.0 - soft * (-over / soft).exp()) * all / to.length();
+            }
+        }
         let mut far = left(to, ease).length() / reach;
         let mut ease = ease;
         if self.plan.paws.is_some() && !leg.sole {

@@ -49,14 +49,16 @@ pub(crate) fn under_eye(own: Vec3, who: usize, k: f32, ragged: f32) -> f32 {
 /// lion's, where the pads hang over it.
 pub(crate) fn droop(who: Cat, x: f32) -> f32 {
     let most = match who {
-        Cat::Tiger => 15.0,
-        Cat::Puma => 14.0,
-        Cat::Bobcat => 12.0,
+        Cat::Tiger => 12.0,
+        Cat::Puma => 12.0,
+        Cat::Bobcat => 9.5,
         Cat::Lioness => 7.0,
-        Cat::Leopard => 16.0,
+        Cat::Leopard => 13.5,
         Cat::Lion => 0.0,
     };
-    most * (x.abs() / 40.0).min(1.0)
+    // Steeply at first, then level: each pad is round below.
+    let flat = (1.0 - x.abs() / 42.0).max(0.0);
+    most * (1.0 - flat * flat)
 }
 
 /// Whether a place lies on the chin and the lower lip.
@@ -145,7 +147,8 @@ impl Skin {
     pub(crate) fn lion_head(&self, p: &Place, m: Vec3, f: &Face, male: bool) -> Spot {
         let m = if male { m } else { crate::mask::as_lion(crate::mask::LIONESS, m) };
         let m = vec3(m.x.max(0.0), m.y, m.z);
-        let nose = match self.lion_nose(p, m, vec3(0.078, 0.050, 0.041), 1.0) {
+        let (leather, open) = if male { (vec3(0.078, 0.050, 0.041), 1.0) } else { (vec3(0.215, 0.100, 0.074), 0.45) };
+        let nose = match self.lion_nose(p, m, leather, open) {
             Ok(nose) if p.on == bone::HEAD => return nose,
             Ok(_) => -9.0,
             Err(far) => far,
@@ -220,7 +223,7 @@ impl Skin {
         blend(&mut c, soot * 0.6, smooth(-3.0, -0.4, nose) * 0.75);
 
         // The groove from the nose to the lip.
-        let groove = smooth(4.6, 2.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(24.0, 18.0, m.z) * smooth(-10.0, 0.0, m.y);
+        let groove = smooth(4.6, 2.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * if male { smooth(24.0, 18.0, m.z) } else { smooth(34.0, 28.0, m.z) } * smooth(-10.0, 0.0, m.y);
         blend(&mut c, BLACK, groove);
         hair *= 1.0 - 0.8 * groove;
 

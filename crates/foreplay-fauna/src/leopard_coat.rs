@@ -121,7 +121,7 @@ impl Skin {
         blend(&mut c, BLACK, lips);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips);
         blend(&mut c, BLACK * 1.8, smooth(-1.6, -0.2, nose) * 0.90);
-        let groove = smooth(4.6, 2.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(34.0, 28.0, m.z) * smooth(-22.0, -12.0, m.y);
+        let groove = smooth(6.4, 4.2, m.x + 0.4 * p.w.abs() + 0.10 * (16.0 - m.z).max(0.0)) * smooth(-6.0, -3.0, m.z) * smooth(34.0, 28.0, m.z) * smooth(-22.0, -12.0, m.y);
         blend(&mut c, BLACK, groove);
         hair *= 1.0 - 0.8 * groove;
         Spot {
