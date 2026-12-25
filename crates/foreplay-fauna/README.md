@@ -3,6 +3,7 @@
 Animals for Foreplay, grown from measurements. No models and no animation clips.
 
 - **`Plan`** is an animal on paper: joints, flesh on the bones, coat. `Plan::deer(seed)` and `Plan::buck(seed)` are white-tailed deer, `Plan::horse(seed)` is a riding horse. No two seeds are the same. A horse is bay, chestnut, black, dapple grey or palomino, with its own socks and blaze; `Plan::horse_in(seed, Paint)` takes the colour you choose. `Plan::bear`, `raccoon`, `mouse`, `wolf` and `lynx` walk on paws, the bear and the raccoon flat on their soles.
+- **Big cats and a zebra**: `Plan::puma` (the mountain lion, the deer's main hunter), `lion`, `lioness`, `tiger`, `leopard` and `bobcat` share one body in `cats.rs`: a `Face` of places in millimetres, taken from photographs, and a `Build` of lengths and widths against the mountain lion's. The skull with its fangs (`cat_skull.rs`) is carried over from face to face by the same places. Long tails bend in several bones (`Plan::tail_bones`). `Plan::zebra` is the horse with a heavier head, round ears, an upright mane, a tufted tail and stripes that are one wave over the whole animal (`zebra.rs`).
 - **Heads** are measured on photographs, never judged by eye alone: `tools/README.md` has the method and the scripts, `--example clay` shows a head bare and `--example net` writes its mesh for `tools/slices.py`. A head on paws is a `Skull`: rows of bone, muscle and fur in millimetres of the skull. Fur makes a wolf's head twice as wide as its bones. Every kind has its own eyelids (`Slit` in `lids.rs`): do those first, because the slit's slant, its dark corners and how much of the iris the upper lid covers decide what animal people see.
 - **`Plan::grow(cell)`** makes one closed, skinned mesh with colour, hair length and hair direction in every vertex. `cell` is the smallest detail: 0.005 for a close look, 0.02 for a deer across a meadow.
 - **`Body::furred(locks)`** puts real fur on it: small pointed locks, long where the coat is long, as plain triangles that move with the bones. 40,000 are plenty for a wolf seen from three metres. Draw both sides.
@@ -47,7 +48,7 @@ See one without a graphics card:
 cargo run --release -p foreplay-fauna --example fauna_stills -- deer.png buck walk 8
 ```
 
-The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf` or `lynx`, then `stand`, `walk`, `trot`, `canter` (horse), `gallop`, `graze` or `alert`, the number of pictures in one stride, and `side`, `front`, `back`, `head`, `eye`, `face`, `profile`, `legs` or `hill`, a seed, and the layer: `skin`, `muscles`, `bones` or `organs`.
+The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf`, `lynx`, `puma`, `lion`, `lioness`, `tiger`, `leopard`, `bobcat` or `zebra`, then `stand`, `walk`, `trot`, `canter` (horse), `gallop`, `graze` or `alert`, the number of pictures in one stride, and `side`, `front`, `back`, `head`, `eye`, `face`, `profile`, `legs` or `hill`, a seed, and the layer: `skin`, `muscles`, `bones` or `organs`.
 
 For a creature (`condor`, `flamingo`, `hummingbird`, `macaw`, `toucan`, `sealion`, `otter`, `garibaldi`, `shark`, `ray`, `bee`, `monarch`, `morpho`, `jelly`) the act is `rest`, `walk`, `swim`, `fly`, `rush`, `glide` or `hover`.
 
