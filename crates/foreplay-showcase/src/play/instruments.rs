@@ -163,7 +163,7 @@ pub fn piano(s: &mut impl Build, it: &Piano, keys: &[f32], pedals: [f32; 2]) {
     let right = Piano::across(108) - 0.5 * Piano::WHITE;
     let down = |k: u8| keys.get(usize::from(k - 21)).copied().unwrap_or(0.0);
     // Every key turns about a pin far behind.
-    let tilt = |k: u8| Quat::from_rotation_x(-(down(k) / 0.22) * -1.0);
+    let tilt = |k: u8| Quat::from_rotation_x(-down(k) / 0.22);
     let pin = |k: u8| v(Piano::across(k), top, front + 0.22);
     for k in Piano::KEYS {
         let own = noise(v(f32::from(k) * 3.7, 0.5, 0.2)) - 0.5;
@@ -805,7 +805,7 @@ mod tests {
         let mut s = Points::default();
         piano(&mut s, &it, &keys, [0.0, 1.0]);
         let high = |s: &Points, k: u8| {
-            let near = |p: &&Vec3| (p.x - Piano::across(k)).abs() < 0.012 && p.z > it.front - 0.002 && p.z < it.front + 0.03;
+            let near = |p: &&Vec3| (p.x - Piano::across(k)).abs() < 0.008 && p.z > it.front - 0.002 && p.z < it.front + 0.03;
             s.0.iter().filter(near).map(|p| p.y).fold(0.0, f32::max)
         };
         assert!((high(&s, 62) - it.top).abs() < 0.001, "{}", high(&s, 62));
