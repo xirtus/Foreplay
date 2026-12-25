@@ -10,19 +10,23 @@ foreplay-ir = { path = "../foreplay-ir" }
 foreplay-bouquet = { path = "../foreplay-bouquet" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
-winit = { workspace = true }
 bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
 parry3d = "0.31.1"
-gilrs = { workspace = true }
-foreplay-audio = { path = "../foreplay-audio" }
 foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "daf0bd23dbc0ae10b444f85f3fe440f231559944" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-ground = { path = "../foreplay-ground" }
 foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-seaflora = { path = "../foreplay-seaflora" }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
+
+# The viewer's window, gamepads and sound. SexOS (target_os = "hermit") has none of these crates;
+# a game there brings its own window and only takes the plants.
+[target.'cfg(not(target_os = "hermit"))'.dependencies]
+winit = { workspace = true }
+gilrs = { workspace = true }
+foreplay-audio = { path = "../foreplay-audio" }
 
 [[bin]]
 name = "flora_forest"
