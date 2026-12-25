@@ -7,10 +7,11 @@
 
 use crate::mesh::{Mesh, Paint, mat};
 use bevy_math::{Mat4, Vec2, Vec3};
-use foreplay_bouquet::{Ask, Grown, Pick, Shelf, Value};
-use foreplay_riviera::bake::{Baked, bake};
+use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Shelf, Value};
+use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
+use foreplay_riviera::church::Structure;
 use foreplay_riviera::house::House;
-use foreplay_riviera::kinds::plain_colour;
+use foreplay_riviera::kinds::{CLEAR, GLOW, LAMP, plain_colour};
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -39,50 +40,94 @@ static SHELF: LazyLock<Shelf> = LazyLock::new(|| {
 #[derive(Clone, Debug, Default)]
 pub struct Ready {
     pub solid: Mesh,
-    /// Water, for the transparent pass.
+    /// Water and clear glass, for the transparent pass.
     pub water: Mesh,
+    /// Planes of tiled roof.
+    pub roofs: Vec<Vec<Vec3>>,
     /// Radius of the ground it takes.
     pub foot: f32,
+    /// Height of the eaves, for the streaks on plaster.
+    pub eave: f32,
 }
 
 /// Grows a role; the second time it is only looked up.
+#[must_use]
+pub fn ready(role: &str) -> Arc<Ready> {
+    ready_with(role, &[])
+}
+
+/// The same with settings that only the level knows, such as how wide a river is. "seed" makes
+/// another one of the same sort.
 ///
 /// # Panics
 /// When the data file names a role, kind or setting that does not exist: the tests grow them all.
 #[must_use]
-pub fn ready(role: &str) -> Arc<Ready> {
+pub fn ready_with(role: &str, own: &[(&str, f32)]) -> Arc<Ready> {
     static KEPT: LazyLock<Mutex<HashMap<String, Arc<Ready>>>> = LazyLock::new(Mutex::default);
-    if let Some(r) = KEPT.lock().unwrap().get(role) {
+    let key = format!("{role} {own:?}");
+    if let Some(r) = KEPT.lock().unwrap().get(&key) {
         return r.clone();
     }
-    let out = Arc::new(fresh(role));
-    KEPT.lock().unwrap().insert(role.into(), out.clone());
+    let out = Arc::new(fresh(role, own));
+    KEPT.lock().unwrap().insert(key, out.clone());
     out
 }
 
-pub(crate) fn fresh(role: &str) -> Ready {
+/// Grows it, whether or not it is known already.
+pub(crate) fn fresh(role: &str, own: &[(&str, f32)]) -> Ready {
     let t = std::time::Instant::now();
     let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
     let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
-    let grown = kind.grow(&Ask::new(&r.pick.settings, r.seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
+    let more = own.iter().find(|(k, _)| *k == "seed").map_or(0, |(_, v)| *v as u64);
+    let mut settings = r.pick.settings.clone();
+    settings.0.extend(own.iter().filter(|(k, _)| *k != "seed").map(|(k, v)| {
+        // a level says 1 or 0 for a switch
+        let switch = kind.settings().iter().any(|s| s.key == *k && matches!(s.kind, SettingKind::Switch { .. }));
+        ((*k).into(), if switch { Value::Switch(*v > 0.5) } else { Value::Number(*v) })
+    }));
+    let grown = kind.grow(&Ask::new(&settings, r.seed + more)).unwrap_or_else(|e| panic!("{role}: {e}"));
     let out = dress(&grown);
     eprintln!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed());
     out
 }
 
+/// Tiles of what is no house.
+const TILE: [f32; 3] = [0.95, 0.88, 0.82];
+
+/// One of a few alike things that differ a little, chosen by `seed`, as a prop of the street.
+pub fn prop(solid: &mut Mesh, role: &str, own: &[(&str, f32)], seed: u64, at: Vec3, yaw: f32) {
+    let mut own = own.to_vec();
+    own.push(("seed", (seed % 5) as f32));
+    place_with(solid, &mut Mesh::new(), role, &own, at, yaw);
+}
+
 /// Puts a role at a place, its front turned by `yaw` about the vertical.
 pub fn place(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32) -> f32 {
-    let r = ready(role);
+    place_with(solid, water, role, &[], at, yaw)
+}
+
+/// [`place`] with settings that only the level knows.
+pub fn place_with(solid: &mut Mesh, water: &mut Mesh, role: &str, own: &[(&str, f32)], at: Vec3, yaw: f32) -> f32 {
+    let r = ready_with(role, own);
     let xf = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
     let first = solid.vertices.len();
     solid.append(&r.solid, xf);
-    // worn stone wants to know where the ground is
+    // worn stone wants to know where the ground is: before a town wall it lies lower
+    let drop = own.iter().find(|(k, _)| *k == "drop").map_or(0.0, |(_, v)| *v);
+    let field = xf.transform_vector3(Vec3::Z);
     for v in &mut solid.vertices[first..] {
         if v.mat == mat::WORN_STONE {
-            v.color[3] = at.y;
+            v.color[3] = if (Vec3::from(v.pos) - at).dot(field) > 0.0 { at.y - drop } else { at.y };
+        } else if v.mat == mat::PLASTER {
+            v.aux = at.y + 1000.0;
+            v.color[3] = at.y + r.eave;
         }
     }
     water.append(&r.water, xf);
+    for r in &r.roofs {
+        let line: Vec<Vec3> = r.iter().map(|p| xf.transform_point3(*p)).collect();
+        crate::rooftile::record(&line, TILE);
+    }
     r.foot
 }
 
@@ -90,20 +135,46 @@ fn dress(g: &Grown) -> Ready {
     let mut out = Ready { foot: g.foot, ..Ready::default() };
     let Some(native) = &g.native else { return out };
     if let Some(f) = native.downcast_ref::<Fountain>() {
-        out.solid = solid(&f.model);
+        out.solid = solid(bake(&f.model, SHADE_REACH));
         pour(&mut out.water, f);
     } else if let Some(m) = native.downcast_ref::<BuildingModel>() {
-        out.solid = solid(m);
+        let mut b = bake_with(m, Care { reach: 0.6, rays: 40, alike: false });
+        // thin iron often starts and ends inside something else, but is seen between
+        b.drop_where(|t| t.iter().all(|p| p.open < 0.01 && !matches!(p.stuff, Stuff::CastIron | Stuff::WroughtIron | Stuff::Bronze)));
+        out.solid = solid(b);
+    } else if let Some(c) = native.downcast_ref::<Structure>() {
+        let mut b = c.baked();
+        // clear panes go with the water, to be drawn over what stands behind them
+        let mut panes = Vec::new();
+        let clear = |p: &foreplay_riviera::bake::Point| p.stuff == Stuff::Glass && p.tint == CLEAR;
+        b.indices = b.indices.chunks_exact(3).filter(|t| { let pane = clear(&b.points[t[0] as usize]); if pane { panes.extend_from_slice(t); } !pane }).flatten().copied().collect();
+        let paint = Paint { color: [0.85, 0.9, 0.9, 1.0], mat: mat::GLASS_CLEAR, aux: 0.0, wind: 0.0, ao: 1.0 };
+        out.water.indices = panes.iter().map(|i| { let p = &b.points[*i as usize]; out.water.vertex(p.pos, p.normal, p.uv, &paint) }).collect();
+        out.solid = solid(b);
+        // cleaner and paler stone than the fountains in their spray
+        for v in out.solid.vertices.iter_mut().filter(|v| v.mat == mat::WORN_STONE && v.color[0] > 0.3) {
+            v.color = [v.color[0] * 1.28, v.color[1] * 1.32, v.color[2] * 1.36, v.color[3]];
+        }
+        out.eave = c.eave as f32;
+        out.roofs = c.roofs.iter().map(|r| r.iter().map(|p| p.as_vec3()).collect()).collect();
     }
     out
 }
 
-fn solid(m: &BuildingModel) -> Mesh {
-    let b = bake(m, SHADE_REACH);
+fn solid(b: Baked) -> Mesh {
     let mut out = Mesh::new();
     for p in &b.points {
         let c = plain_colour(p.stuff, p.tint);
+        // slabs of roof have no tint, ridge tiles do
+        if p.stuff == Stuff::Terracotta && p.tint == 0.0 {
+            let (rgb, mat) = if p.normal.y > 0.3 { (TILE, mat::ROOF_TILE) } else { ([0.5, 0.42, 0.34], mat::WOOD_PLANK) };
+            out.vertex(p.pos, p.normal, p.uv, &Paint { color: [rgb[0], rgb[1], rgb[2], 1.0], mat, aux: 0.0, wind: 0.0, ao: p.open });
+            continue;
+        }
         let (mat, aux) = match p.stuff {
+            Stuff::Glass if p.tint == GLOW || p.tint == LAMP => (mat::EMISSIVE, 0.0),
+            Stuff::Glass | Stuff::StainedGlass => (mat::GLASS_DARK, 0.0),
+            Stuff::Dark => (mat::IRON, 0.0),
             Stuff::GlazedTile => (mat::GLOSS_PAINT, 0.0),
             Stuff::Bronze | Stuff::Verdigris => (mat::COPPER, 0.72),
             Stuff::Lead | Stuff::Steel | Stuff::Zinc => (mat::METAL, 0.0),
@@ -112,9 +183,17 @@ fn solid(m: &BuildingModel) -> Mesh {
             Stuff::PaintedWood => (mat::WOOD_PAINT, 0.0),
             Stuff::Timber => (mat::WOOD_PLANK, 0.0),
             Stuff::Cloth | Stuff::Rope => (mat::FABRIC, 0.0),
+            Stuff::Stucco if p.tint == foreplay_riviera::chapel::BLUE => (mat::GLOSS_PAINT, 0.0),
+            Stuff::Stucco => (mat::PLASTER, 0.0),
             _ => (mat::WORN_STONE, p.own),
         };
-        let shade = if p.stuff == Stuff::GlazedTile { 0.88 + 0.24 * p.own } else { 1.0 };
+        let shade = match p.stuff {
+            Stuff::GlazedTile => 0.88 + 0.24 * p.own,
+            // a lamp for ships
+            Stuff::Glass if p.tint == GLOW => 14.0,
+            Stuff::Glass if p.tint == LAMP => 5.0,
+            _ => 1.0,
+        };
         let paint = Paint { color: [c[0] * shade, c[1] * shade, c[2] * shade, 0.0], mat, aux, wind: 0.0, ao: p.open };
         out.vertex(p.pos, p.normal, p.uv, &paint);
     }
@@ -300,7 +379,7 @@ mod tests {
 
     #[test]
     fn every_role_grows_from_the_shelf() {
-        for role in ROLES.keys().filter(|r| r.ends_with("fountain")) {
+        for role in ROLES.keys().filter(|r| !r.ends_with("house") && !r.ends_with("arcade")) {
             let r = ready(role);
             assert!(r.foot > 0.2 && r.solid.triangle_count() > 100, "{role}");
             let known = &SHELF.get(&ROLES[role].pick.kind).unwrap().settings();
