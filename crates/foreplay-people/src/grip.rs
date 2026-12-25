@@ -81,7 +81,7 @@ fn axes(z: Vec3, y: Vec3) -> Quat {
 }
 
 /// Handles thicker than this (radius) are held like a glass, not in a fist.
-const WIDE: f32 = 0.0275;
+const WIDE: f32 = 0.031;
 
 /// Keeps one point of every 2.5 mm.
 fn thin(skin: &mut Vec<Vec3>) {

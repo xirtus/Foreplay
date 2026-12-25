@@ -64,8 +64,13 @@ impl User {
         for (side, letter) in ["L", "R"].into_iter().enumerate() {
             for finger in ["2", "3"] {
                 let b = bone(&format!("finger_middle_{finger}.{letter}"))? as u32;
-                let mine = skin.iter().zip(&person.body.bones).filter(|(_, o)| o[0] == b);
-                let (sum, n) = mine.fold((Vec3::ZERO, 0.0), |(s, n), (p, _)| (s + Vec3::from(*p), n + 1.0f32));
+                let mine = skin
+                    .iter()
+                    .zip(&person.body.bones)
+                    .filter(|(_, o)| o[0] == b);
+                let (sum, n) = mine.fold((Vec3::ZERO, 0.0), |(s, n), (p, _)| {
+                    (s + Vec3::from(*p), n + 1.0f32)
+                });
                 between[side] += 0.5 * sum / n.max(1.0);
             }
         }
@@ -73,7 +78,12 @@ impl User {
         for (side, joint) in ["LeftHand", "RightHand"].into_iter().enumerate() {
             able.pinch[side] = body.of_joint(wrists[side], joint, between[side])?;
         }
-        Some(Self { able, body, hands, lips })
+        Some(Self {
+            able,
+            body,
+            hands,
+            lips,
+        })
     }
 
     /// The pose for [`Person::pose`], seen from the user's spot, with the
@@ -97,7 +107,9 @@ impl User {
         }
         let mut holds = vec![];
         for (side, held) in now.held.iter().enumerate() {
-            let Some(h) = held.filter(|h| h.share > 0.0) else { continue };
+            let Some(h) = held.filter(|h| h.share > 0.0) else {
+                continue;
+            };
             let shift = (self.lips() - now.lips) * h.lips;
             if h.pinch {
                 let (driver, pose) = self.body.parts();
@@ -109,7 +121,12 @@ impl User {
             handles[side] = Some(Handle::stick(Vec3::ZERO, h.along, h.radius));
             let (driver, pose) = self.body.parts();
             let mut there = pose.clone();
-            let grasp = self.hands.take(driver, &mut there, &handles, Place::At(h.at + shift, Quat::IDENTITY));
+            let grasp = self.hands.take(
+                driver,
+                &mut there,
+                &handles,
+                Place::At(h.at + shift, Quat::IDENTITY),
+            );
             driver.mix(&there, h.share, pose);
             holds.push((grasp, h.share));
         }
@@ -159,7 +176,10 @@ impl User {
     /// What the face does with it. Feelings go on top.
     #[must_use]
     pub fn face(&self, now: &Now) -> FaceMuscles {
-        let mut m = FaceMuscles { jaw_open: now.jaw, ..FaceMuscles::default() };
+        let mut m = FaceMuscles {
+            jaw_open: now.jaw,
+            ..FaceMuscles::default()
+        };
         m.orbicularis_oris = [0.8 * now.purse; 2];
         m.funnel = [0.35 * now.purse; 2];
         match now.cue {
@@ -178,7 +198,10 @@ fn lips(person: &Person) -> Option<Vec3> {
     // stays, in the middle of the face.
     let rest = &person.body.rest_positions;
     let mut open = person.clone();
-    open.set_face(&FaceMuscles { jaw_open: 0.6, ..FaceMuscles::default() });
+    open.set_face(&FaceMuscles {
+        jaw_open: 0.6,
+        ..FaceMuscles::default()
+    });
     let spec = PoseSpec::default();
     let (shut, wide) = (person.pose(&spec).ok()?, open.pose(&spec).ok()?);
     let front = |down: bool| {
@@ -212,28 +235,52 @@ mod tests {
         for n in [1, 2, 5, 6] {
             let person = Person::random(n).unwrap();
             let mut user = User::new(&person).unwrap();
-            for knack in [knacks::drinking_fountain(0.97), knacks::bar(1.07, 1), knacks::smoke_break(0.75)] {
+            for knack in [
+                knacks::drinking_fountain(0.97),
+                knacks::bar(1.07, 1),
+                knacks::smoke_break(0.75),
+            ] {
                 let u = Using::new(&knack, user.able.clone(), n as u32);
                 let mut now = Now::default();
                 for i in 0..(u.seconds() * 2.0) as usize {
                     u.at(i as f32 * 0.5, &mut now);
                     let skin = person.pose(&user.pose(&now)).unwrap();
-                    let near = |p: Vec3| skin.iter().map(|q| Vec3::from(*q).distance(p)).fold(f32::MAX, f32::min);
+                    let near = |p: Vec3| {
+                        skin.iter()
+                            .map(|q| Vec3::from(*q).distance(p))
+                            .fold(f32::MAX, f32::min)
+                    };
                     assert!(near(user.lips()) < 0.004, "{n}: lips are not on the face");
                     let items = user.items(&now);
                     if now.cue == Cue::Swallow && now.held == [None; 2] {
                         let off = user.lips().distance(now.lips);
-                        assert!(off < 0.015, "{n} {}: lips {off:.3} m from the water", knack.id);
+                        assert!(
+                            off < 0.015,
+                            "{n} {}: lips {off:.3} m from the water",
+                            knack.id
+                        );
                     }
                     for h in now.held.iter().flatten().filter(|h| h.lips >= 1.0) {
                         let l = &items[h.item];
-                        let off = user.lips().distance(l.at + l.turn * knack.items[h.item].lips);
-                        assert!(off < 0.012, "{n} {}: item {} is {off:.3} m off the lips", knack.id, h.item);
+                        let off = user
+                            .lips()
+                            .distance(l.at + l.turn * knack.items[h.item].lips);
+                        assert!(
+                            off < 0.012,
+                            "{n} {}: item {} is {off:.3} m off the lips",
+                            knack.id,
+                            h.item
+                        );
                     }
                     for h in now.held.iter().flatten().filter(|h| h.share >= 1.0) {
                         let l = &items[h.item];
                         let gap = near(l.at + l.turn * knack.items[h.item].grip) - h.radius;
-                        assert!(gap.abs() < 0.012, "{n} {}: item {} is {gap:.3} m off the hand", knack.id, h.item);
+                        assert!(
+                            gap.abs() < 0.012,
+                            "{n} {}: item {} is {gap:.3} m off the hand",
+                            knack.id,
+                            h.item
+                        );
                     }
                 }
             }

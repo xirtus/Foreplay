@@ -257,6 +257,31 @@ missing: chests and clothes do not give way, and nobody's face changes yet.
 cargo run --release -p foreplay-showcase --example together_stills -- OUT_DIR hug Dorian Alma 1.4
 ```
 
+### Using things (`using.rs`, `knacks.rs`, `foreplay_people::using`)
+
+A thing carries a `Knack`: where to stand, and beat by beat where hips, feet, palms, lips and eyes
+go. These are places on the thing, never joint angles, so one knack fits every body and a new thing
+is a page of numbers, not an animation. `knacks` has a drinking fountain, a bar with stools and a
+glass, and a smoke break (adults only: who may is for the game to say).
+
+`Using::new(knack, able, seed)` works out, for this body, the easiest way to do every beat: how far
+the back and the knees bow until the lips are at the water, how far to lean in for the glass, which
+way round it the hand goes, where the elbow is, and how far a hand goes round an edge. It takes a
+few milliseconds. `at(seconds, ..)` gives the body, the fingers, what is held, where the items are
+and a `Cue` (water runs, a swallow, smoke) for faces, sound, effects and needs. `stay` says for how
+long, `leave` ends it after the round they are in.
+
+On real people use `foreplay_people::User`: lips, palms and the place between two fingers are
+measured from their own skin, and the fingers close round the glass.
+
+```
+cargo run --release -p foreplay-motion --example using_study -- OUT.ppm bar 6 4,8.8 -60 zoom 1.2
+cargo run --release -p foreplay-showcase --example using_stills -- OUT.ppm bar Leander 8.8
+cargo test -p foreplay-motion --lib worst -- --ignored --nocapture   # what is still strained
+```
+
+The first draws quick stills for whoever writes a knack, the second photographs one of the cast.
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the

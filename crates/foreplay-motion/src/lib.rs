@@ -61,6 +61,9 @@
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
 //! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
 //!   arguing; hands land on the other body and do not pass through it.
+//! * [`using`]: using things: an object says how it is used (where to stand,
+//!   what each hand, foot and the face do, and when) and any body follows it;
+//!   [`knacks`] has a drinking fountain, a bar and a smoke break.
 //! * [`speech`]: lips and jaw of a talking face, from words or from a voice,
 //!   learned from filmed people.
 //!

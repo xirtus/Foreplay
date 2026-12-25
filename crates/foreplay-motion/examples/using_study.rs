@@ -1,7 +1,7 @@
 //! Somebody uses something, as stills, drawn on the CPU: for whoever writes a
 //! new knack. The thing is drawn as the boxes it is solid in.
 //!
-//!   cargo run --release -p foreplay-motion --example using_stills -- OUT.ppm fountain|bar|smoke SEED T0,T1,.. [DEGREES] [zoom HEIGHT]
+//!   cargo run --release -p foreplay-motion --example using_study -- OUT.ppm fountain|bar|smoke SEED T0,T1,.. [DEGREES] [zoom HEIGHT]
 use foreplay_motion::using::{Now, Using};
 use foreplay_motion::{Quat, Vec3, knacks};
 use foreplay_people::{Person, using::User};
@@ -63,9 +63,15 @@ fn main() {
         _ => knacks::drinking_fountain(0.97),
     };
     let seed: u64 = arg(3, "1").parse().unwrap();
-    let times: Vec<f32> = arg(4, "2").split(',').filter_map(|t| t.parse().ok()).collect();
+    let times: Vec<f32> = arg(4, "2")
+        .split(',')
+        .filter_map(|t| t.parse().ok())
+        .collect();
     let way: f32 = arg(5, "60").parse().unwrap_or(60.0);
-    let zoom: Option<f32> = args.iter().position(|a| a == "zoom").and_then(|i| args.get(i + 1)?.parse().ok());
+    let zoom: Option<f32> = args
+        .iter()
+        .position(|a| a == "zoom")
+        .and_then(|i| args.get(i + 1)?.parse().ok());
     let mut person = Person::random(seed).unwrap();
     let mut user = User::new(&person).unwrap();
     let mut using = Using::new(&knack, user.able.clone(), seed as u32);
@@ -80,18 +86,50 @@ fn main() {
         person.set_face(&user.face(&now));
         let skin = person.pose(&spec).unwrap();
         let mesh = person.mesh(&skin);
-        let mut s = Scene { at: mesh.positions.clone(), tri: mesh.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect(), col: mesh.colors.iter().map(|c| [c[0], c[1], c[2]]).collect() };
+        let mut s = Scene {
+            at: mesh.positions.clone(),
+            tri: mesh
+                .indices
+                .chunks_exact(3)
+                .map(|t| [t[0], t[1], t[2]])
+                .collect(),
+            col: mesh.colors.iter().map(|c| [c[0], c[1], c[2]]).collect(),
+        };
         for b in &knack.solid {
             s.cuboid(*b, [0.35, 0.37, 0.40]);
         }
         if what == "bar" {
-            s.rod(Vec3::new(0.0, 0.71, -0.20), Quat::IDENTITY, 0.04, 0.17, [0.30, 0.10, 0.06]);
-            s.rod(Vec3::new(0.0, 0.0, -0.20), Quat::IDENTITY, 0.71, 0.025, [0.30, 0.30, 0.30]);
-            s.rod(Vec3::new(-0.2, 0.30, 0.02), Quat::from_rotation_z(-1.5708), 0.4, 0.01, [0.30, 0.30, 0.30]);
+            s.rod(
+                Vec3::new(0.0, 0.71, -0.20),
+                Quat::IDENTITY,
+                0.04,
+                0.17,
+                [0.30, 0.10, 0.06],
+            );
+            s.rod(
+                Vec3::new(0.0, 0.0, -0.20),
+                Quat::IDENTITY,
+                0.71,
+                0.025,
+                [0.30, 0.30, 0.30],
+            );
+            s.rod(
+                Vec3::new(-0.2, 0.30, 0.02),
+                Quat::from_rotation_z(-1.5708),
+                0.4,
+                0.01,
+                [0.30, 0.30, 0.30],
+            );
         }
         for (i, l) in user.items(&now).iter().enumerate().filter(|l| !l.1.hidden) {
             match knack.items[i].name.as_str() {
-                "cigarette" => s.rod(l.at + l.turn * Vec3::new(0.0, 0.0, -0.04), l.turn * Quat::from_rotation_x(1.5708), 0.084, 0.004, [0.9, 0.9, 0.85]),
+                "cigarette" => s.rod(
+                    l.at + l.turn * Vec3::new(0.0, 0.0, -0.04),
+                    l.turn * Quat::from_rotation_x(1.5708),
+                    0.084,
+                    0.004,
+                    [0.9, 0.9, 0.85],
+                ),
                 "lighter" => s.rod(l.at, l.turn, 0.07, 0.012, [0.7, 0.1, 0.05]),
                 _ => s.rod(l.at, l.turn, 0.135, 0.034, [0.75, 0.55, 0.15]),
             }
@@ -99,9 +137,24 @@ fn main() {
         let look = zoom.map_or(Vec3::new(0.0, 0.9, 0.15), |y| Vec3::new(0.0, y, 0.2));
         let (sin, cos) = way.to_radians().sin_cos();
         let far = if zoom.is_some() { 1.7 } else { 4.0 };
-        let view = View { eye: look + Vec3::new(sin * far, 0.12 * far, cos * far), target: look, fov_y: 0.52 };
+        let view = View {
+            eye: look + Vec3::new(sin * far, 0.12 * far, cos * far),
+            target: look,
+            fov_y: 0.52,
+        };
         let mut rgb = vec![0u8; w * h * 3];
-        render(&mut rgb, w, h, &view, &Actor { positions: &s.at, triangles: &s.tri, colors: &s.col }, &[]);
+        render(
+            &mut rgb,
+            w,
+            h,
+            &view,
+            &Actor {
+                positions: &s.at,
+                triangles: &s.tri,
+                colors: &s.col,
+            },
+            &[],
+        );
         for y in 0..h {
             let row = w * times.len() * 3;
             sheet[y * row + n * w * 3..][..w * 3].copy_from_slice(&rgb[y * w * 3..][..w * 3]);

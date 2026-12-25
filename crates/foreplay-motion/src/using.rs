@@ -90,7 +90,11 @@ pub enum Hand {
     /// Hangs, or lies on the lap.
     Easy,
     /// The palm on something: the place, and the ways palm and fingers face.
-    On { at: Vec3, faces: Vec3, fingers: Vec3 },
+    On {
+        at: Vec3,
+        faces: Vec3,
+        fingers: Vec3,
+    },
     /// On an item where it is; from the next beat it can be carried.
     Take(usize),
     /// Has the item, with its foot here and leaning so far to the user.
@@ -98,7 +102,12 @@ pub enum Hand {
     /// Has the item where that is easy for them: from the shoulder, out to
     /// the hand's own side, up and ahead, for somebody of 1.75 m; so too the
     /// ways palm and fingers face. The item is turned as the hand has it.
-    Keep { item: usize, at: Vec3, faces: Vec3, fingers: Vec3 },
+    Keep {
+        item: usize,
+        at: Vec3,
+        faces: Vec3,
+        fingers: Vec3,
+    },
     /// Has the item at the lips, tipped so far.
     Drink { item: usize, tip: f32 },
     /// In the pocket, or fetching something from it.
@@ -147,7 +156,16 @@ pub struct Beat {
 
 impl Default for Beat {
     fn default() -> Self {
-        Self { cue: Cue::None, go: 0.8, stay: 0.0, weight: Weight::Feet(Vec3::ZERO), feet: [None; 2], bend: Vec3::ZERO, face: Face::Ahead, hands: [Hand::Easy; 2] }
+        Self {
+            cue: Cue::None,
+            go: 0.8,
+            stay: 0.0,
+            weight: Weight::Feet(Vec3::ZERO),
+            feet: [None; 2],
+            bend: Vec3::ZERO,
+            face: Face::Ahead,
+            hands: [Hand::Easy; 2],
+        }
     }
 }
 
@@ -167,7 +185,11 @@ impl Able {
     pub fn plain(height: f32) -> Self {
         let build = Build::plain(height);
         let k = build.size;
-        Self { build, lips: Vec3::new(0.0, 0.015, 0.115) * k, pinch: [1.0, -1.0].map(|s| Vec3::new(0.135 * s, -0.012, 0.012) * k) }
+        Self {
+            build,
+            lips: Vec3::new(0.0, 0.015, 0.115) * k,
+            pinch: [1.0, -1.0].map(|s| Vec3::new(0.135 * s, -0.012, 0.012) * k),
+        }
     }
 }
 
@@ -272,6 +294,9 @@ pub struct Using {
     seed: u32,
 }
 
+/// Moments looked at on the way from beat to beat.
+const STEPS: usize = 24;
+
 /// How far above the seat the hip joints are.
 const SEAT: f32 = 0.095;
 
@@ -280,11 +305,38 @@ impl Using {
     #[must_use]
     pub fn new(knack: &Knack, able: Able, seed: u32) -> Self {
         let mut knack = knack.clone();
-        let mut beats = vec![Beat { go: 0.0, ..Beat::default() }];
+        let mut beats = vec![Beat {
+            go: 0.0,
+            ..Beat::default()
+        }];
         beats.append(&mut knack.beats);
-        let sat = matches!(beats.last(), Some(Beat { weight: Weight::Seat(_), .. }));
-        beats.push(Beat { go: if sat { 1.7 } else { 1.2 }, ..Beat::default() });
-        let mut me = Self { one: One { calm: true, ..One::new(able.build) }, lips: able.lips, pinch: able.pinch, beats, knack, stances: vec![], habits: vec![], lifts: vec![], line: vec![], end: 0.0, seed };
+        let sat = matches!(
+            beats.last(),
+            Some(Beat {
+                weight: Weight::Seat(_),
+                ..
+            })
+        );
+        beats.push(Beat {
+            go: if sat { 1.7 } else { 1.2 },
+            ..Beat::default()
+        });
+        let mut me = Self {
+            one: One {
+                calm: true,
+                ..One::new(able.build)
+            },
+            lips: able.lips,
+            pinch: able.pinch,
+            beats,
+            knack,
+            stances: vec![],
+            habits: vec![],
+            lifts: vec![],
+            line: vec![],
+            end: 0.0,
+            seed,
+        };
         for i in 0..me.beats.len() {
             let s = me.stance(i);
             me.stances.push(s);
@@ -325,7 +377,9 @@ impl Using {
 
     /// At `t` they have had enough: the round they are in is the last.
     pub fn leave(&mut self, t: f32) {
-        let Some([a, b]) = self.knack.again else { return };
+        let Some([a, b]) = self.knack.again else {
+            return;
+        };
         let len = b - a + 1;
         let now = self.line.partition_point(|l| l.1 <= t).max(1) - 1;
         let round = now.saturating_sub(a + 1) / len;
@@ -338,7 +392,10 @@ impl Using {
         let last = self.beats.len() - 1;
         let order: Vec<usize> = match self.knack.again {
             // One further on, as the first beat is the plain standing.
-            Some([a, b]) => (0..=a).chain((0..n.max(1)).flat_map(|_| a + 1..=b + 1)).chain(b + 2..=last).collect(),
+            Some([a, b]) => (0..=a)
+                .chain((0..n.max(1)).flat_map(|_| a + 1..=b + 1))
+                .chain(b + 2..=last)
+                .collect(),
             None => (0..=last).collect(),
         };
         let mut t = 0.0;
@@ -350,7 +407,9 @@ impl Using {
     }
 
     fn dice(&self, a: u32, b: u32) -> f32 {
-        let mut x = self.seed.wrapping_mul(0x9E37_79B9) ^ a.wrapping_mul(0x85EB_CA6B) ^ b.wrapping_mul(0xC2B2_AE35);
+        let mut x = self.seed.wrapping_mul(0x9E37_79B9)
+            ^ a.wrapping_mul(0x85EB_CA6B)
+            ^ b.wrapping_mul(0xC2B2_AE35);
         x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
         x = (x ^ (x >> 12)).wrapping_mul(0x297A_2D39);
         ((x ^ (x >> 15)) & 0xFFFF) as f32 / 65535.0
@@ -369,10 +428,18 @@ impl Using {
         let was = if n == 0 { i } else { self.line[n - 1].0 };
         let beat = &self.beats[i];
         let since = t - start;
-        let u = if beat.go > 0.0 { (since / beat.go).min(1.0) } else { 1.0 };
+        let u = if beat.go > 0.0 {
+            (since / beat.go).min(1.0)
+        } else {
+            1.0
+        };
         let stay = beat.stay * self.pace(n);
         (out.beat, out.cue) = (i, if u < 1.0 { Cue::None } else { beat.cue });
-        out.into = if u < 1.0 || stay <= 0.0 { 0.0 } else { ((since - beat.go) / stay).min(1.0) };
+        out.into = if u < 1.0 || stay <= 0.0 {
+            0.0
+        } else {
+            ((since - beat.go) / stay).min(1.0)
+        };
 
         let s = self.moving(was, i, u, t);
         self.frame(&s, &mut out.body);
@@ -384,7 +451,13 @@ impl Using {
         for hand in 0..2 {
             self.hand([was, i], hand, u, out);
             if let Some(held) = &mut out.held[hand] {
-                let at = |i: usize| if matches!(self.beats[i].hands[hand], Hand::Drink { .. }) { 1.0 } else { 0.0 };
+                let at = |i: usize| {
+                    if matches!(self.beats[i].hands[hand], Hand::Drink { .. }) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                };
                 held.lips = at(was) + (at(i) - at(was)) * ease(u);
             }
         }
@@ -416,17 +489,30 @@ impl Using {
         let part = |from: f32, to: f32| ease((u - from) / (to - from));
         let up = a.sits != b.sits;
         // The eyes lead, the trunk follows, unless the lips have a goal.
-        let head = if b.fixed > 0.0 || a.fixed > 0.0 { part(0.0, 1.0) } else { part(0.0, 0.75) };
+        let head = if b.fixed > 0.0 || a.fixed > 0.0 {
+            part(0.0, 1.0)
+        } else {
+            part(0.0, 0.75)
+        };
         let mut s = a.toward(b, part(0.0, 1.0));
         s.head = a.head.lerp(b.head, head);
         if up {
             // Onto a seat: a foot goes up, the hips over the edge, the other
             // foot follows. Down again the other way round.
             let on = b.sits > a.sits;
-            let hips = if on { part(0.12, 0.86) } else { part(0.10, 0.84) };
+            let hips = if on {
+                part(0.12, 0.86)
+            } else {
+                part(0.10, 0.84)
+            };
             s.hips = a.hips.lerp(b.hips, hips);
-            let (low, high) = if on { (a.hips.y, b.hips.y) } else { (b.hips.y, a.hips.y) };
-            s.hips.y += (0.02 + 0.5 * (low - high).max(0.0)).min(0.05) * (hips * (1.0 - hips) * 4.0);
+            let (low, high) = if on {
+                (a.hips.y, b.hips.y)
+            } else {
+                (b.hips.y, a.hips.y)
+            };
+            s.hips.y +=
+                (0.02 + 0.5 * (low - high).max(0.0)).min(0.05) * (hips * (1.0 - hips) * 4.0);
             // The chest goes forward to carry the weight over.
             s.bend.x += 0.22 * (hips * (1.0 - hips) * 4.0);
         }
@@ -436,18 +522,32 @@ impl Using {
                 continue;
             }
             // One foot after the other, over an arc.
-            let v = if k == 0 { part(0.05, 0.60) } else { part(0.40, 0.95) };
-            s.soles[k] = a.soles[k].lerp(b.soles[k], v) + Vec3::Y * ((0.03 + 0.15 * way).min(0.07) * 4.0 * v * (1.0 - v));
+            let v = if k == 0 {
+                part(0.05, 0.60)
+            } else {
+                part(0.40, 0.95)
+            };
+            s.soles[k] = a.soles[k].lerp(b.soles[k], v)
+                + Vec3::Y * ((0.03 + 0.15 * way).min(0.07) * 4.0 * v * (1.0 - v));
         }
         // Breath and weight never stop.
         let free = 1.0 - s.fixed;
         let own = self.dice(1, 9) * TAU;
         let breath = (t * TAU / (3.5 + 0.9 * self.dice(2, 9)) + own).sin();
-        let sway = (t * TAU / (5.0 + 2.0 * self.dice(3, 9)) + 2.0 * own).sin() + 0.5 * (t * TAU / 8.7 + own).sin();
+        let sway = (t * TAU / (5.0 + 2.0 * self.dice(3, 9)) + 2.0 * own).sin()
+            + 0.5 * (t * TAU / 8.7 + own).sin();
         let k = self.one.build.size;
-        s.bend += Vec3::new(-0.008 * breath, -0.012 * sway * (1.0 - 0.4 * s.sits), 0.010 * sway) * free;
+        s.bend += Vec3::new(
+            -0.008 * breath,
+            -0.012 * sway * (1.0 - 0.4 * s.sits),
+            0.010 * sway,
+        ) * free;
         s.hips.x += 0.008 * sway * (1.0 - s.sits) * free * k;
-        s.head += Vec3::new(0.05 * (t * TAU / 9.3 + own).sin() * sway, 0.012 * breath, 0.0) * free;
+        s.head += Vec3::new(
+            0.05 * (t * TAU / 9.3 + own).sin() * sway,
+            0.012 * breath,
+            0.0,
+        ) * free;
         s
     }
 
@@ -458,8 +558,15 @@ impl Using {
         // Standing people bow from the hips, sitting ones from the back too.
         let shares = [0.42 - 0.12 * s.sits, 0.18, 0.20, 0.20];
         for (i, share) in j.trunk.into_iter().zip(shares) {
-            let v = s.bend * if i == j.trunk[0] { shares[0] } else { share / (1.0 - shares[0]) * (1.0 - shares[0]) };
-            rot[i] = Quat::from_rotation_y(v.z) * Quat::from_rotation_z(-v.y) * Quat::from_rotation_x(v.x);
+            let v = s.bend
+                * if i == j.trunk[0] {
+                    shares[0]
+                } else {
+                    share / (1.0 - shares[0]) * (1.0 - shares[0])
+                };
+            rot[i] = Quat::from_rotation_y(v.z)
+                * Quat::from_rotation_z(-v.y)
+                * Quat::from_rotation_x(v.x);
         }
         // Never higher than the legs reach.
         let mut hips = s.hips;
@@ -478,10 +585,13 @@ impl Using {
             let ankle = s.soles[k] + Vec3::Y * ANKLE * b.size;
             // Knees fall apart a little on a seat.
             let out = Quat::from_rotation_y((0.14 + 0.10 * s.sits) * side);
-            self.one.limb(*leg, ankle, out * Vec3::Z, Vec3::NEG_Y, Vec3::Z, g);
+            self.one
+                .limb(*leg, ankle, out * Vec3::Z, Vec3::NEG_Y, Vec3::Z, g);
             self.one.set(leg[2], out, g);
         }
-        let want = Quat::from_rotation_y(s.head.x) * Quat::from_rotation_z(-s.head.z) * Quat::from_rotation_x(s.head.y);
+        let want = Quat::from_rotation_y(s.head.x)
+            * Quat::from_rotation_z(-s.head.z)
+            * Quat::from_rotation_x(s.head.y);
         for (i, share) in j.neck.into_iter().zip([0.35, 0.5, 1.0]) {
             let q = want * g.rot[i].inverse();
             self.one.rules.spin(g, i, Quat::IDENTITY.slerp(q, share));
@@ -497,9 +607,15 @@ impl Using {
     fn stance(&self, i: usize) -> Stance {
         let (beat, k) = (&self.beats[i], self.one.build.size);
         let plain = [0, 1].map(|f| Vec3::new([0.10, -0.10][f] * k, 0.0, 0.0));
-        let mut s = Stance { bend: Vec3::X * 0.02 + beat.bend, soles: [0, 1].map(|f| beat.feet[f].unwrap_or(plain[f])), ..Stance::default() };
+        let mut s = Stance {
+            bend: Vec3::X * 0.02 + beat.bend,
+            soles: [0, 1].map(|f| beat.feet[f].unwrap_or(plain[f])),
+            ..Stance::default()
+        };
         match beat.weight {
-            Weight::Feet(off) => s.hips = Vec3::new(off.x, STAND * k - off.y, off.z - 0.16 * s.bend.x * k),
+            Weight::Feet(off) => {
+                s.hips = Vec3::new(off.x, STAND * k - off.y, off.z - 0.16 * s.bend.x * k)
+            }
             Weight::Seat(top) => {
                 s.hips = top + Vec3::new(0.0, SEAT * k, -0.02 * k);
                 s.sits = 1.0;
@@ -516,14 +632,14 @@ impl Using {
         }
         self.come_near(i, &mut s);
         if let Face::At(p) = beat.face {
-                let mut g = Globals::default();
-                for _ in 0..3 {
-                    self.frame(&s, &mut g);
-                    let to = (p - self.one.eyes(&g)).normalize_or(Vec3::Z);
-                    // The eyes do some of it.
-                    s.head.x = 0.8 * to.x.atan2(to.z).clamp(-1.2, 1.2);
-                    s.head.y = 0.75 * (-to.y.asin()).clamp(-0.6, 0.9);
-                }
+            let mut g = Globals::default();
+            for _ in 0..3 {
+                self.frame(&s, &mut g);
+                let to = (p - self.one.eyes(&g)).normalize_or(Vec3::Z);
+                // The eyes do some of it.
+                s.head.x = 0.8 * to.x.atan2(to.z).clamp(-1.2, 1.2);
+                s.head.y = 0.75 * (-to.y.asin()).clamp(-0.6, 0.9);
+            }
         }
         s
     }
@@ -550,12 +666,16 @@ impl Using {
                     }
                     self.frame(&v, &mut g);
                     for hand in 0..2 {
-                        if !matches!(self.beats[i].hands[hand], Hand::On { .. } | Hand::Take(_) | Hand::Carry { .. }) {
+                        if !matches!(
+                            self.beats[i].hands[hand],
+                            Hand::On { .. } | Hand::Take(_) | Hand::Carry { .. }
+                        ) {
                             continue;
                         }
                         let [_, arm, fore, wrist] = self.one.joints.arms[hand];
                         let long = sk.offsets[fore].length() + sk.offsets[wrist].length();
-                        let far = g.pos[arm].distance(self.aim(i, hand, Habit::default(), &g).wrist);
+                        let far =
+                            g.pos[arm].distance(self.aim(i, hand, Habit::default(), &g).wrist);
                         c += 30.0 * (far - 0.90 * long).max(0.0);
                     }
                     if c < best.0 {
@@ -577,7 +697,12 @@ impl Using {
         // Bow, knees, hips back beyond balance, head down, lean.
         let put = |v: [f32; 5]| Stance {
             bend: Vec3::new(v[0], v[4], from.bend.z),
-            hips: from.hips + Vec3::new(0.0, -v[1], -0.17 * k * (v[0] - from.bend.x) * (1.0 - sits) + v[2]) * if sits > 0.0 { Vec3::ZERO } else { Vec3::ONE },
+            hips: from.hips
+                + Vec3::new(
+                    0.0,
+                    -v[1],
+                    -0.17 * k * (v[0] - from.bend.x) * (1.0 - sits) + v[2],
+                ) * if sits > 0.0 { Vec3::ZERO } else { Vec3::ONE },
             head: Vec3::new(0.0, v[3], v[4]),
             ..from
         };
@@ -586,7 +711,14 @@ impl Using {
             let off = self.mouth(&g).distance(p);
             // Lips over water look down at it.
             let down = v[0] * 0.75 + 0.18;
-            60.0 * off.min(0.05) + 14.0 * off + 0.55 * v[0] * v[0] + 14.0 * v[1] * v[1] + 1.2 * v[1].abs() + 25.0 * v[2] * v[2] + 1.3 * (v[3] - down).powi(2) + 2.0 * v[4] * v[4]
+            60.0 * off.min(0.05)
+                + 14.0 * off
+                + 0.55 * v[0] * v[0]
+                + 22.0 * v[1] * v[1]
+                + 2.6 * v[1].abs()
+                + 25.0 * v[2] * v[2]
+                + 1.3 * (v[3] - down).powi(2)
+                + 2.0 * v[4] * v[4]
         };
         let mut best = [from.bend.x.max(0.4), 0.0, 0.0, 0.5, 0.0];
         let mut least = cost(best);
@@ -598,12 +730,14 @@ impl Using {
                 for i in 0..5 {
                     for way in [-1.0, 1.0] {
                         let mut v = best;
-                        v[i] = (v[i] + way * step * [0.3, 0.08, 0.05, 0.3, 0.1][i]).clamp(least_of[i], most_of[i]);
+                        v[i] = (v[i] + way * step * [0.3, 0.08, 0.05, 0.3, 0.1][i])
+                            .clamp(least_of[i], most_of[i]);
                         // Back and knees trade against each other.
                         for swap in [None, Some(1), Some(3)] {
                             let mut w = v;
                             if let Some(j) = swap.filter(|j| *j != i) {
-                                w[j] = (w[j] - way * step * [0.0, 0.06, 0.0, 0.25][j]).clamp(least_of[j], most_of[j]);
+                                w[j] = (w[j] - way * step * [0.0, 0.06, 0.0, 0.25][j])
+                                    .clamp(least_of[j], most_of[j]);
                             }
                             let c = cost(w);
                             if c < least {
@@ -634,27 +768,63 @@ impl Using {
                 let along = (g.pos[knee] - g.pos[thigh]).normalize();
                 let up = Vec3::Y.reject_from_normalized(along).normalize();
                 let at = g.pos[thigh].lerp(g.pos[knee], 0.66) + up * (0.072 * k);
-                self.one.palm_on(hand, at, -up, along - Vec3::X * 0.25 * side, Vec3::new(0.8 * side, -0.2, -0.6))
+                self.one.palm_on(
+                    hand,
+                    at,
+                    -up,
+                    along - Vec3::X * 0.25 * side,
+                    Vec3::new(0.8 * side, -0.2, -0.6),
+                )
             }
             Hand::Easy => self.one.gesture(hand, Sign::Rest, habit.swing, g),
             Hand::On { at, faces, fingers } => {
                 let fingers = Quat::from_axis_angle(faces.normalize(), habit.round) * fingers;
-                self.one.swung(hand, self.one.palm_on(hand, at, faces, fingers, pole), habit.swing, g)
+                self.one.swung(
+                    hand,
+                    self.one.palm_on(hand, at, faces, fingers, pole),
+                    habit.swing,
+                    g,
+                )
             }
             Hand::Pocket => {
                 let hips = self.one.joints.trunk[0];
                 let q = g.rot[hips];
                 let at = g.pos[hips] + q * Vec3::new(0.155 * side, -0.02, 0.06) * k;
-                self.one.palm_on(hand, at, q * Vec3::new(-side, 0.0, -0.1), q * Vec3::new(-0.1 * side, -1.0, 0.25), Vec3::new(0.7 * side, 0.0, -1.0))
+                self.one.palm_on(
+                    hand,
+                    at,
+                    q * Vec3::new(-side, 0.0, -0.1),
+                    q * Vec3::new(-0.1 * side, -1.0, 0.25),
+                    Vec3::new(0.7 * side, 0.0, -1.0),
+                )
             }
-            Hand::Keep { at, faces, fingers, .. } => {
+            Hand::Keep {
+                at, faces, fingers, ..
+            } => {
                 let [hips, _, _, chest] = self.one.joints.trunk;
                 // Turns with them, but does not bow with them.
-                let yaw = Quat::from_rotation_y(crate::skeleton::yaw_of(g.rot[hips].slerp(g.rot[chest], 0.6)));
+                let yaw = Quat::from_rotation_y(crate::skeleton::yaw_of(
+                    g.rot[hips].slerp(g.rot[chest], 0.6),
+                ));
                 let own = |v: Vec3| yaw * Vec3::new(v.x * side, v.y, v.z);
-                let aim = self.one.palm_on(hand, Vec3::ZERO, own(faces), own(fingers), own(Vec3::new(0.45, -1.0, -0.6)));
+                let aim = self.one.palm_on(
+                    hand,
+                    Vec3::ZERO,
+                    own(faces),
+                    own(fingers),
+                    own(Vec3::new(0.45, -1.0, -0.6)),
+                );
                 let wrist = g.pos[self.one.joints.arms[hand][1]] + own(at) * k;
-                self.one.swung(hand, Aim { wrist, palm: 0.0, ..aim }, habit.swing, g)
+                self.one.swung(
+                    hand,
+                    Aim {
+                        wrist,
+                        palm: 0.0,
+                        ..aim
+                    },
+                    habit.swing,
+                    g,
+                )
             }
             Hand::Take(item) | Hand::Carry { item, .. } | Hand::Drink { item, .. } => {
                 let lies = self.lies(i, hand, g).unwrap_or_default();
@@ -673,15 +843,24 @@ impl Using {
             // Its near end sticks out of the palm; the fingers go up and across.
             let near = lies.turn * (it.lips - it.grip).normalize_or(Vec3::NEG_Z);
             let q = Quat::from_axis_angle(near, -habit.round * side);
-            let fingers = q * Vec3::new(-0.45 * side, 1.0, 0.0).reject_from_normalized(near).normalize_or(Vec3::Y);
+            let fingers = q * Vec3::new(-0.45 * side, 1.0, 0.0)
+                .reject_from_normalized(near)
+                .normalize_or(Vec3::Y);
             let aim = self.one.palm_on(hand, at, near, fingers, pole);
-            Aim { wrist: at - aim.turn * self.pinch[hand], palm: 0.0, ..aim }
+            Aim {
+                wrist: at - aim.turn * self.pinch[hand],
+                palm: 0.0,
+                ..aim
+            }
         } else {
             let up = lies.turn * Vec3::Y;
             let q = Quat::from_axis_angle(up, habit.round * side);
-            let faces = q * Vec3::new(-side, 0.0, 0.0).reject_from_normalized(up).normalize_or(Vec3::Z);
+            let faces = q * Vec3::new(-side, 0.0, 0.0)
+                .reject_from_normalized(up)
+                .normalize_or(Vec3::Z);
             let fingers = q * Vec3::Z.reject_from_normalized(up).normalize_or(Vec3::Y);
-            self.one.palm_on(hand, at - faces * it.radius, faces, fingers, pole)
+            self.one
+                .palm_on(hand, at - faces * it.radius, faces, fingers, pole)
         };
         self.one.swung(hand, aim, habit.swing, g)
     }
@@ -689,14 +868,26 @@ impl Using {
     /// Where the item in a hand is to be in beat `i`.
     fn lies(&self, i: usize, hand: usize, g: &Globals) -> Option<Lies> {
         Some(match self.beats[i].hands[hand] {
-            Hand::Take(item) => Lies { at: self.knack.items[item].rest.unwrap_or_default(), turn: Quat::IDENTITY, hidden: false },
-            Hand::Carry { at, tip, .. } => Lies { at, turn: Quat::from_rotation_x(-tip), hidden: false },
+            Hand::Take(item) => Lies {
+                at: self.knack.items[item].rest.unwrap_or_default(),
+                turn: Quat::IDENTITY,
+                hidden: false,
+            },
+            Hand::Carry { at, tip, .. } => Lies {
+                at,
+                turn: Quat::from_rotation_x(-tip),
+                hidden: false,
+            },
             Hand::Drink { item, tip } => {
                 let head = g.rot[self.one.joints.neck[2]];
                 // Level with the lips and square to the face.
                 let yaw = crate::skeleton::yaw_of(head);
                 let turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-tip);
-                Lies { at: self.mouth(g) - turn * self.knack.items[item].lips, turn, hidden: false }
+                Lies {
+                    at: self.mouth(g) - turn * self.knack.items[item].lips,
+                    turn,
+                    hidden: false,
+                }
             }
             _ => return None,
         })
@@ -704,7 +895,10 @@ impl Using {
 
     fn has(&self, i: usize, hand: usize) -> Option<usize> {
         match self.beats[i].hands[hand] {
-            Hand::Take(n) | Hand::Carry { item: n, .. } | Hand::Keep { item: n, .. } | Hand::Drink { item: n, .. } => Some(n),
+            Hand::Take(n)
+            | Hand::Carry { item: n, .. }
+            | Hand::Keep { item: n, .. }
+            | Hand::Drink { item: n, .. } => Some(n),
             _ => None,
         }
     }
@@ -715,11 +909,16 @@ impl Using {
     fn habit(&self, i: usize, hand: usize) -> Habit {
         let does = self.beats[i].hands[hand];
         let (rounds, usual): (&[f32], f32) = match does {
-            Hand::Take(_) | Hand::Carry { .. } | Hand::Drink { .. } => (&[-0.9, -0.6, -0.3, 0.0, 0.3, 0.6, 0.9, 1.2, 1.5], 0.3),
+            Hand::Take(_) | Hand::Carry { .. } | Hand::Drink { .. } => {
+                (&[-0.9, -0.6, -0.3, 0.0, 0.3, 0.6, 0.9, 1.2, 1.5], 0.3)
+            }
             Hand::On { .. } => (&[-1.6, -1.2, -0.8, -0.4, 0.0, 0.4, 0.8, 1.2, 1.6], 0.0),
             _ => (&[0.0], 0.0),
         };
-        let stays = matches!(does, Hand::On { .. } | Hand::Take(_) | Hand::Carry { .. } | Hand::Keep { .. });
+        let stays = matches!(
+            does,
+            Hand::On { .. } | Hand::Take(_) | Hand::Carry { .. } | Hand::Keep { .. }
+        );
         let bodies: Vec<(usize, Globals)> = (0..self.beats.len())
             .filter(|n| *n == i || stays && self.beats[*n].hands[hand] == does)
             .map(|n| {
@@ -732,15 +931,24 @@ impl Using {
         let mut best = (f32::INFINITY, Habit::default());
         for &round in rounds {
             for n in -6..=6 {
-                let h = Habit { round, swing: n as f32 * 0.2 };
+                let h = Habit {
+                    round,
+                    swing: n as f32 * 0.2,
+                };
                 let mut c = 0.12 * h.swing.abs() + 0.15 * (round - usual).abs();
                 for (n, g) in &bodies {
                     let share = 1.0 / bodies.len() as f32;
-                    c += share * self.one.effort(hand, self.aim(*n, hand, h, g), g, &mut room);
+                    c += share
+                        * self
+                            .one
+                            .effort(hand, self.aim(*n, hand, h, g), g, &mut room);
                     c += share * 25.0 * self.inside(hand, &room);
                     // An arm held up gets heavy.
                     let [_, arm, elbow, _] = self.one.joints.arms[hand];
-                    c += share * 5.0 * (room.pos[elbow].y - room.pos[arm].y + 0.12 * self.one.build.size).max(0.0);
+                    c += share
+                        * 5.0
+                        * (room.pos[elbow].y - room.pos[arm].y + 0.12 * self.one.build.size)
+                            .max(0.0);
                 }
                 if c < best.0 {
                     best = (c, h);
@@ -766,11 +974,15 @@ impl Using {
     /// How far `p` is from everything solid (negative inside).
     #[must_use]
     pub fn room(&self, p: Vec3) -> f32 {
-        self.knack.solid.iter().map(|[a, b]| {
-            let (mid, half) = (a.midpoint(*b), (*b - *a) * 0.5);
-            let d = (p - mid).abs() - half;
-            d.max(Vec3::ZERO).length() + d.max_element().min(0.0)
-        }).fold(f32::INFINITY, f32::min)
+        self.knack
+            .solid
+            .iter()
+            .map(|[a, b]| {
+                let (mid, half) = (a.midpoint(*b), (*b - *a) * 0.5);
+                let d = (p - mid).abs() - half;
+                d.max(Vec3::ZERO).length() + d.max_element().min(0.0)
+            })
+            .fold(f32::INFINITY, f32::min)
     }
 
     /// How far out of the way a hand has to go from beat to beat so that it
@@ -785,17 +997,25 @@ impl Using {
         for lift in [1.0, 0.8, 0.6, 0.4, 0.1, 1.3, 1.6, 2.0] {
             self.lifts.push(([was, is], [lift; 2]));
             let mut worst = 0.2 * (lift - 1.0f32).abs();
-            let mut last: Option<Vec3> = None;
-            for n in 1..12 {
-                let u = n as f32 / 12.0;
+            let mut last: Option<[Vec3; 2]> = None;
+            for n in 1..STEPS {
+                let u = n as f32 / STEPS as f32;
                 self.frame(&self.moving(was, is, u, 0.0), &mut now.body);
                 now.items = self.shelf();
                 self.hand([was, is], hand, u, now);
-                let end = now.body.pos[self.one.joints.arms[hand][3]];
-                let speed = last.replace(end).map_or(0.0, |l| l.distance(end) * 12.0 / self.beats[is].go.max(0.1));
-                worst += (speed - 1.7).max(0.0);
-                let pain: f32 = self.one.joints.arms[hand].iter().map(|j| self.one.rules.pain(&now.body, *j)).fold(0.0, f32::max);
-                worst += 0.1 * pain + pain.powi(4) + 300.0 * self.inside(hand, &now.body).powi(2) + 2.0 * self.inside(hand, &now.body);
+                let [_, _, elbow, wrist] = self.one.joints.arms[hand].map(|j| now.body.pos[j]);
+                let way = last
+                    .replace([elbow, wrist])
+                    .map_or(0.0, |l| l[0].distance(elbow).max(l[1].distance(wrist)));
+                worst += (way * STEPS as f32 / self.beats[is].go.max(0.1) - 1.6).max(0.0);
+                let pain: f32 = self.one.joints.arms[hand]
+                    .iter()
+                    .map(|j| self.one.rules.pain(&now.body, *j))
+                    .fold(0.0, f32::max);
+                worst += 0.1 * pain
+                    + pain.powi(4)
+                    + 300.0 * self.inside(hand, &now.body).powi(2)
+                    + 2.0 * self.inside(hand, &now.body);
             }
             self.lifts.pop();
             if worst < best.0 {
@@ -807,7 +1027,15 @@ impl Using {
 
     /// The items where they are when nobody has them.
     fn shelf(&self) -> Vec<Lies> {
-        self.knack.items.iter().map(|k| Lies { at: k.rest.unwrap_or_default(), turn: Quat::IDENTITY, hidden: k.rest.is_none() }).collect()
+        self.knack
+            .items
+            .iter()
+            .map(|k| Lies {
+                at: k.rest.unwrap_or_default(),
+                turn: Quat::IDENTITY,
+                hidden: k.rest.is_none(),
+            })
+            .collect()
     }
 
     /// A hand so far (`u`, 0..1) on its way from beat to beat.
@@ -826,14 +1054,20 @@ impl Using {
         let share = ease(u);
         let (had, has) = (self.has(was, hand), self.has(is, hand));
         let g = out.body.clone();
-        let easy = Fingers { curl: 0.28, ..Fingers::default() };
+        let easy = Fingers {
+            curl: 0.28,
+            ..Fingers::default()
+        };
         let look = |i: usize| match self.beats[i].hands[hand] {
             Hand::On { .. } => Fingers { curl: 0.10, ..easy },
             Hand::Pocket => Fingers { curl: 0.45, ..easy },
             _ => easy,
         };
         let (f, to) = (look(was), look(is));
-        out.fingers[hand] = Fingers { curl: f.curl + (to.curl - f.curl) * share, ..easy };
+        out.fingers[hand] = Fingers {
+            curl: f.curl + (to.curl - f.curl) * share,
+            ..easy
+        };
         out.held[hand] = None;
         let pocket = |i: usize| self.beats[i].hands[hand] == Hand::Pocket;
 
@@ -842,20 +1076,30 @@ impl Using {
             // with it.
             let (Some(from), Some(to)) = (self.lies(was, hand, &g), self.lies(is, hand, &g)) else {
                 // To or from where the hand has it at ease: the hand leads.
-                let way = [(self.aim(was, hand, a, &g), 1.0), (self.aim(is, hand, b, &g), share)];
+                let way = [
+                    (self.aim(was, hand, a, &g), 1.0),
+                    (self.aim(is, hand, b, &g), share),
+                ];
                 self.one.arm_along(hand, &way, &mut out.body);
                 self.holds(hand, item, 1.0, out);
                 return;
             };
             let far = from.at.distance(to.at);
-            let mut lies = Lies { at: from.at.lerp(to.at, share), turn: from.turn.slerp(to.turn, ease(u * 1.6 - 0.6)), hidden: false };
+            let mut lies = Lies {
+                at: from.at.lerp(to.at, share),
+                turn: from.turn.slerp(to.turn, ease(u * 1.6 - 0.6)),
+                hidden: false,
+            };
             if to.turn.angle_between(Quat::IDENTITY) < from.turn.angle_between(Quat::IDENTITY) {
                 // Upright first, then down.
                 lies.turn = from.turn.slerp(to.turn, ease(u * 1.6));
             }
             // Up and a little out, not straight through what is between.
             lies.at += Vec3::new(0.0, 0.10, 0.05) * far * (share * (1.0 - share) * 4.0);
-            let habit = Habit { round: a.round + (b.round - a.round) * share, swing: a.swing + (b.swing - a.swing) * share };
+            let habit = Habit {
+                round: a.round + (b.round - a.round) * share,
+                swing: a.swing + (b.swing - a.swing) * share,
+            };
             let aim = self.on_item(hand, item, &lies, habit, &g);
             self.one.arm(hand, aim, &mut out.body);
             self.holds(hand, item, 1.0, out);
@@ -864,10 +1108,15 @@ impl Using {
         let from = self.aim(was, hand, a, &g);
         let to = self.aim(is, hand, b, &g);
         if self.beats[was].hands[hand] == self.beats[is].hands[hand] {
-            self.one.arm_along(hand, &[(from, 1.0), (to, share)], &mut out.body);
+            self.one
+                .arm_along(hand, &[(from, 1.0), (to, share)], &mut out.body);
             return;
         }
-        let lift = self.lifts.iter().find(|l| l.0 == [was, is]).map_or(1.0, |l| l.1[hand]);
+        let lift = self
+            .lifts
+            .iter()
+            .find(|l| l.0 == [was, is])
+            .map_or(1.0, |l| l.1[hand]);
         // To something, or away from it, in from above and behind, so that
         // nothing is brushed off the table.
         let over = |aim: Aim, i: usize| {
@@ -879,7 +1128,10 @@ impl Using {
                 }
                 _ => return None,
             };
-            Some(Aim { wrist: aim.wrist + off * lift, ..aim })
+            Some(Aim {
+                wrist: aim.wrist + off * lift,
+                ..aim
+            })
         };
         let mut way = vec![(from, 1.0)];
         if let Some(o) = over(from, was) {
@@ -889,7 +1141,14 @@ impl Using {
             way.push((o, ease(u * 1.35)));
             way.push((to, ease(u * 2.2 - 1.2)));
         } else {
-            way.push((to, if way.len() > 1 { ease(u * 1.25 - 0.25) } else { share }));
+            way.push((
+                to,
+                if way.len() > 1 {
+                    ease(u * 1.25 - 0.25)
+                } else {
+                    share
+                },
+            ));
         }
         self.one.arm_along(hand, &way, &mut out.body);
         if let Some(item) = has {
@@ -908,9 +1167,16 @@ impl Using {
             } else {
                 if self.knack.items[item].rest.is_none() {
                     // It stays where they put it.
-                    let mut then = Now { items: out.items.clone(), ..Now::default() };
+                    let mut then = Now {
+                        items: out.items.clone(),
+                        ..Now::default()
+                    };
                     self.frame(&self.stances[was], &mut then.body);
-                    self.one.arm_along(hand, &[(self.aim(was, hand, a, &then.body), 1.0)], &mut then.body);
+                    self.one.arm_along(
+                        hand,
+                        &[(self.aim(was, hand, a, &then.body), 1.0)],
+                        &mut then.body,
+                    );
                     self.holds(hand, item, 1.0, &mut then);
                     out.items[item] = then.items[item];
                 }
@@ -933,16 +1199,39 @@ impl Using {
             along = near;
         } else {
             at = p + q * (palm.at + palm.faces * it.radius);
-            along = q * Vec3::Z.reject_from_normalized(palm.faces).reject_from_normalized(palm.fingers).normalize_or(Vec3::Z);
+            along = q * Vec3::Z
+                .reject_from_normalized(palm.faces)
+                .reject_from_normalized(palm.fingers)
+                .normalize_or(Vec3::Z);
             turn = Quat::from_rotation_arc(Vec3::Y, along);
         }
-        out.items[item] = Lies { at: at - turn * it.grip, turn, hidden: false };
-        out.held[hand] = Some(Held { item, at, along, radius: it.radius, pinch: it.pinch, share, lips: 0.0 });
+        out.items[item] = Lies {
+            at: at - turn * it.grip,
+            turn,
+            hidden: false,
+        };
+        out.held[hand] = Some(Held {
+            item,
+            at,
+            along,
+            radius: it.radius,
+            pinch: it.pinch,
+            share,
+            lips: 0.0,
+        });
     }
 
     fn near(&self, hand: usize, item: usize, share: f32, out: &mut Now) {
         let (it, lies) = (&self.knack.items[item], out.items[item]);
-        out.held[hand] = Some(Held { item, at: lies.at + lies.turn * it.grip, along: lies.turn * Vec3::Y, radius: it.radius, pinch: it.pinch, share, lips: 0.0 });
+        out.held[hand] = Some(Held {
+            item,
+            at: lies.at + lies.turn * it.grip,
+            along: lies.turn * Vec3::Y,
+            radius: it.radius,
+            pinch: it.pinch,
+            share,
+            lips: 0.0,
+        });
     }
 }
 
@@ -952,7 +1241,11 @@ mod tests {
     use crate::knacks;
 
     fn all() -> Vec<Knack> {
-        vec![knacks::drinking_fountain(0.97), knacks::bar(1.07, 3), knacks::smoke_break(0.75)]
+        vec![
+            knacks::drinking_fountain(0.97),
+            knacks::bar(1.07, 3),
+            knacks::smoke_break(0.75),
+        ]
     }
 
     const TALL: [f32; 4] = [1.55, 1.68, 1.80, 1.95];
@@ -987,7 +1280,10 @@ mod tests {
                 }
             };
             let off = goal.distance(now.lips);
-            assert!(off < 0.015, "{id} {h} m at {t:.2} s: {off:.3} m off the lips");
+            assert!(
+                off < 0.015,
+                "{id} {h} m at {t:.2} s: {off:.3} m off the lips"
+            );
         });
     }
 
@@ -998,9 +1294,16 @@ mod tests {
             if let Some((_, was, items)) = last.take().filter(|l| l.0 < t) {
                 for (j, (a, b)) in was.pos.iter().zip(&now.body.pos).enumerate() {
                     let v = a.distance(*b) * 60.0;
-                    assert!(v < 2.6, "{id} {h} m at {t:.2} s: joint {j} moves {v:.1} m/s");
+                    assert!(
+                        v < 2.6,
+                        "{id} {h} m at {t:.2} s: joint {j} moves {v:.1} m/s"
+                    );
                 }
-                for (a, b) in items.iter().zip(&now.items).filter(|(a, b)| !a.hidden && !b.hidden) {
+                for (a, b) in items
+                    .iter()
+                    .zip(&now.items)
+                    .filter(|(a, b)| !a.hidden && !b.hidden)
+                {
                     let v = a.at.distance(b.at) * 60.0;
                     assert!(v < 2.6, "{id} {h} m at {t:.2} s: an item moves {v:.1} m/s");
                 }
@@ -1019,7 +1322,10 @@ mod tests {
                 for n in 0..=6 {
                     let p = now.body.pos[fore].lerp(now.body.pos[wrist], n as f32 / 6.0);
                     let room = u.room(p);
-                    assert!(room > -0.02, "{id} {h} m at {t:.2} s: arm {hand} is {room:.3} m inside");
+                    assert!(
+                        room > -0.02,
+                        "{id} {h} m at {t:.2} s: arm {hand} is {room:.3} m inside"
+                    );
                 }
             }
         });
@@ -1030,7 +1336,11 @@ mod tests {
         every(|id, h, u, t, now| {
             for j in 0..now.body.pos.len() {
                 let pain = u.one.rules.pain(&now.body, j);
-                assert!(pain < 1.15, "{id} {h} m at {t:.2} s: {} hurts {pain:.2}", u.one.build.sk.names[j]);
+                assert!(
+                    pain < 1.15,
+                    "{id} {h} m at {t:.2} s: {} hurts {pain:.2}",
+                    u.one.build.sk.names[j]
+                );
             }
         });
     }
@@ -1040,7 +1350,8 @@ mod tests {
     #[test]
     #[ignore = "prints, does not judge"]
     fn worst() {
-        let mut worst: std::collections::BTreeMap<(String, String), (f32, f32, f32, usize)> = Default::default();
+        let mut worst: std::collections::BTreeMap<(String, String), (f32, f32, f32, usize)> =
+            Default::default();
         let mut last: Option<(f32, Globals)> = None;
         every(|id, h, u, t, now| {
             let mut put = |what: String, v: f32| {
@@ -1052,7 +1363,10 @@ mod tests {
             for (j, name) in u.one.build.sk.names.iter().enumerate() {
                 put(format!("pain {name}"), u.one.rules.pain(&now.body, j) - 0.3);
                 if let Some((_, was)) = last.as_ref().filter(|l| l.0 < t) {
-                    put(format!("speed {name}"), (was.pos[j].distance(now.body.pos[j]) * 60.0 - 1.8).max(0.0));
+                    put(
+                        format!("speed {name}"),
+                        (was.pos[j].distance(now.body.pos[j]) * 60.0 - 1.8).max(0.0),
+                    );
                 }
             }
             for hand in 0..2 {
@@ -1070,9 +1384,19 @@ mod tests {
         for k in all() {
             let mut u = Using::new(&k, Able::plain(1.75), 3);
             u.stay(60.0);
-            assert!((u.seconds() - 60.0).abs() < 12.0, "{}: {}", k.id, u.seconds());
+            assert!(
+                (u.seconds() - 60.0).abs() < 12.0,
+                "{}: {}",
+                k.id,
+                u.seconds()
+            );
             u.leave(20.0);
-            assert!(u.seconds() > 20.0 && u.seconds() < 45.0, "{}: {}", k.id, u.seconds());
+            assert!(
+                u.seconds() > 20.0 && u.seconds() < 45.0,
+                "{}: {}",
+                k.id,
+                u.seconds()
+            );
             let (mut a, mut b) = (Now::default(), Now::default());
             u.at(0.0, &mut a);
             u.at(u.seconds(), &mut b);
