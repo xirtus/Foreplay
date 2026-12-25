@@ -94,7 +94,7 @@ impl Run {
         let places = Arc::clone(&surfer.places);
         let (corners, index) = surfer.draw(STEP);
         look.set_rider(&corners, index, &places);
-        game.dress(&mut look);
+        game.dress(&mut look, &surfer);
         let who = name.to_owned();
         Ok(Self {
             dive: None,
@@ -268,7 +268,7 @@ impl Run {
         self.look.set_rider(&corners, index, &places);
         let eye = self.camera.look(&self.game, &mut self.surfer, dt);
         let size = (self.config.width, self.config.height);
-        self.look.draw(&view, inner(size, self.share), &self.game.moment(eye));
+        self.look.draw(&view, inner(size, self.share), &self.game.moment(eye, &mut self.surfer));
         let r = &self.game.ride;
         let words = Say::Surf(Words { score: &self.score, now: self.game.time, tube: r.tube, strength: self.game.body.strength(), breath: self.game.body.breath(), tired: self.game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: self.help, watching: self.watching });
         self.hud.draw(&self.device, &self.queue, &view, size, &words);

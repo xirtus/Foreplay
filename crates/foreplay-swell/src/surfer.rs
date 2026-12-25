@@ -6,7 +6,8 @@
 //! the skate rider's springs (Instinct's skeleton) standing low and wide, in
 //! loose board shorts, on a board shaped here.
 
-use crate::look::{Corner, Place};
+use crate::look::{Corner, Hung, Place, packed};
+use crate::sight::{Ball, Sight};
 use crate::ride::{Controls, REST, Ride, State};
 use crate::wave::ease;
 use bevy_math::{Mat3, Quat, Vec3};
@@ -14,8 +15,7 @@ use foreplay_motion::skeleton::Globals;
 use foreplay_motion::swim::{self, Moment, Stroke, Swimmer};
 use foreplay_people::{Legs, LooseGarment, Outfit, Person, Piece, PoseSpec};
 use foreplay_persona::face_cast::{cast_member, cast_person};
-use foreplay_persona::face_detail::iris_colour;
-use foreplay_persona::face_space::{EyeGlobe, FaceParams, vertex_normals};
+use foreplay_persona::face_space::{FaceParams, vertex_normals};
 use foreplay_persona::skin_shading::grown_eye;
 use std::sync::Arc;
 use foreplay_persona::skin_near::skin_near;
@@ -28,15 +28,34 @@ use std::collections::HashSet;
 const SKIN: f32 = 0.0;
 const GLASS: f32 = 1.0;
 const HAIR: f32 = 2.0;
+/// A lock of hair: this, one of eight, and 0.9 at its end.
+pub(crate) const LOCK: f32 = 70.0;
 const CLOTH: f32 = 3.0;
 
-/// A part that rides on the skull.
+/// All the hair of a head, two corners side by side at every step of a hair.
 #[derive(Clone, Default)]
 pub(crate) struct Part {
-    pub at: Vec<Vec3>,
-    pub normal: Vec<Vec3>,
-    pub colour: Vec<Vec3>,
+    /// Hairs stand away from here.
+    centre: Vec3,
+    at: Vec<Vec3>,
+    normal: Vec<Vec3>,
+    colour: Vec<Vec3>,
+    lie: Vec<Vec3>,
+    kind: Vec<f32>,
     pub tris: Vec<[u32; 3]>,
+}
+
+impl Part {
+    /// It at rest, from the `skull` it grows on, hung on one bone.
+    pub fn hung(&self, skull: Vec3, bone: u8) -> Vec<Hung> {
+        (0..self.at.len())
+            .map(|i| {
+                let mut grain = packed(self.lie[i]);
+                grain[3] = if i % 2 == 0 { -127 } else { 127 };
+                Hung { skin: Corner { at: (self.at[i] - skull).to_array(), normal: self.normal[i].to_array(), colour: self.colour[i].to_array(), kind: self.kind[i] }, bones: [bone, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0], grain }
+            })
+            .collect()
+    }
 }
 
 /// Somebody of Persona's cast, finished: skin, eyes, lashes, brows, hair.
@@ -51,11 +70,9 @@ pub(crate) struct Finished {
     pub places: Arc<[Place]>,
     /// Triangles of that mesh, without those the face closes.
     pub tris: Vec<[u32; 3]>,
-    /// Eyes, and all the hair, at rest.
-    pub head: [Part; 2],
-    /// Middle, gaze and radius of each eye, and what they are like.
-    pub globes: [(Vec3, Vec3, f32); 2],
-    pub sight: Arc<foreplay_eyes::Eye>,
+    /// All the hair, at rest.
+    pub hair: Part,
+    pub sight: Arc<Sight>,
 }
 
 /// The person, their shorts and their board.
@@ -70,7 +87,9 @@ pub struct Surfer {
     skin_colour: Vec<Vec3>,
     pub places: Arc<[Place]>,
     skin_tris: Vec<[u32; 3]>,
-    head: [Part; 2],
+    hair: Part,
+    /// The eyes; [`Self::gaze`] moves them.
+    pub sight: Arc<Sight>,
     skull: Vec3,
     board: (Vec<Corner>, Vec<u32>),
     index: Vec<u32>,
@@ -126,28 +145,15 @@ impl Finished {
             .map(|t| place(t.map(|i| i as usize)))
             .filter(|t| !shown.contains(t))
             .collect();
-        let tris = rest
+        let tris: Vec<[u32; 3]> = rest
             .indices
             .chunks_exact(3)
             .filter(|t| !closed.contains(&[0, 1, 2].map(|k| bits(&rest.positions[t[k] as usize]))))
             .map(|t| [t[0], t[1], t[2]])
             .collect();
-        let (mut eyes, mut hair) = (Part::default(), Part::default());
-        for g in &face.eyes {
-            let first = eyes.at.len() as u32;
-            for v in &g.positions {
-                let out = (*v - g.centre).normalize_or(g.gaze);
-                eyes.at.push(*v - out * 0.0007);
-                eyes.normal.push(out);
-                eyes.colour.push(eye_colour(out, g, &looks));
-            }
-            eyes.tris.extend(
-                g.indices
-                    .chunks_exact(3)
-                    .map(|t| [t[0] + first, t[1] + first, t[2] + first]),
-            );
-        }
+        let skull = Vec3::new(h[0], h[1], h[2]);
         let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
+        let mut hair = Part { centre, ..Default::default() };
         for l in &face.hairs[..face.lash_count] {
             ribbon(
                 &mut hair,
@@ -155,7 +161,7 @@ impl Finished {
                 l.root_width * 1.5,
                 l.tip_width,
                 Vec3::new(0.012, 0.009, 0.007),
-                centre,
+                None,
             );
         }
         let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
@@ -167,23 +173,23 @@ impl Finished {
                 l.root_width * 1.5,
                 l.tip_width,
                 brow_colour(looks.hair_colour),
-                centre,
+                None,
             );
         }
         let wide = (6_000.0 / strands.max(1) as f32).sqrt();
-        for s in people_hair(&person, &skin, strands) {
+        for (n, s) in people_hair(&person, &skin, strands).iter().enumerate() {
             ribbon(
                 &mut hair,
                 &s.strand.points,
+                0.0040 * wide,
                 0.0024 * wide,
-                0.0009 * wide,
                 s.colour,
-                centre,
+                Some(n),
             );
         }
-        let sight = grown_eye(&face.eyes[0], looks.iris, looks.seed);
-        let globes = [0, 1].map(|k| { let g = &face.eyes[k]; (g.centre, g.gaze.normalize_or(Vec3::Z), g.radius) });
-        Some(Self { person, skin, skull: Vec3::new(h[0], h[1], h[2]), skin_colour, places, tris, head: [eyes, hair], globes, sight })
+        let balls = face.eyes.each_ref().map(|g| Ball { at: g.centre - skull, gaze: g.gaze.normalize_or(Vec3::Z), radius: g.radius, seen: g.positions.iter().map(|p| *p - skull).collect(), tris: g.indices.clone() });
+        let sight = Arc::new(Sight { eye: Arc::unwrap_or_clone(grown_eye(&face.eyes[0], looks.iris, looks.seed)), balls });
+        Some(Self { person, skin, skull, skin_colour, places, tris, hair, sight })
     }
 }
 
@@ -191,7 +197,7 @@ impl Surfer {
     /// `name` is somebody of Persona's cast; `strands` how many hairs.
     #[must_use]
     pub fn new(name: &str, strands: usize) -> Option<Self> {
-        let Finished { person, skin, skull, skin_colour, places, tris, head, .. } = Finished::new(name, strands, |o| Outfit { legs: Legs::Shorts, barefoot: true, ..o })?;
+        let Finished { person, skin, skull, skin_colour, places, tris, hair, sight } = Finished::new(name, strands, |o| Outfit { legs: Legs::Shorts, barefoot: true, ..o })?;
         let rest = person.mesh(&skin);
         let bits = |p: &[f32; 3]| p.map(f32::to_bits);
         // chest bare, shorts loose, feet bare
@@ -224,7 +230,8 @@ impl Surfer {
             skin_colour,
             places,
             skin_tris,
-            head,
+            hair,
+            sight,
             skull,
             person,
             board: shape(),
@@ -341,7 +348,7 @@ impl Surfer {
 
     /// Everything as it is now. The clothes are moved on by `dt`.
     pub fn draw(&mut self, dt: f32) -> (Vec<Corner>, &[u32]) {
-        let (spec, at, turn) = self.posed();
+        let (spec, ..) = self.posed();
         let skin = self.person.pose(&spec).expect("a pose of known bones");
         for c in &mut self.shorts {
             c.step(&skin, dt);
@@ -368,14 +375,6 @@ impl Surfer {
             from += c.len();
             add(&mut out, &mut p.iter().zip(&n).zip(c).map(|((p, n), c)| Corner { at: p.to_array(), normal: n.to_array(), colour: c.to_array(), kind: CLOTH }), &mut g.triangles.iter().flatten().copied());
         }
-        let zero = at - turn * self.skull;
-        for (part, kind) in self.head.iter().zip([GLASS, HAIR]) {
-            add(
-                &mut out,
-                &mut part.at.iter().zip(&part.normal).zip(&part.colour).map(|((p, n), c)| Corner { at: (zero + turn * *p).to_array(), normal: (turn * *n).to_array(), colour: c.to_array(), kind }),
-                &mut part.tris.iter().flatten().copied(),
-            );
-        }
         let (bat, bturn) = self.swim.as_ref().map_or_else(|| { let b = self.rider.board(); (b.0, b.1) }, |s| s.board);
         add(
             &mut out,
@@ -383,6 +382,29 @@ impl Surfer {
             &mut self.board.1.iter().copied(),
         );
         (out, &self.index)
+    }
+
+    /// Eyeballs, lashes, brows and hair at rest, for `Look::add_animal`; the surfer's eyes are number `n` of
+    /// the picture. [`Self::gaze`] has their bones.
+    #[must_use]
+    pub fn head(&self, n: usize) -> (Vec<Hung>, Vec<u32>) {
+        let (mut hung, mut tris) = self.sight.corners(n);
+        let first = hung.len() as u32;
+        hung.extend(self.hair.hung(self.skull, 2));
+        tris.extend(self.hair.tris.iter().flatten().map(|i| i + first));
+        (hung, tris)
+    }
+
+    /// The bones of the eyeballs ([`Sight::corners`]) when they look at `to`.
+    pub fn gaze(&mut self, to: Vec3, time: f32) -> [crate::look::Bone; 3] {
+        let (_, at, turn) = self.posed();
+        self.sight.bones(at, turn, to, time)
+    }
+
+    /// The middles of both eyeballs.
+    pub fn eyeballs(&mut self) -> [Vec3; 2] {
+        let (_, at, turn) = self.posed();
+        self.sight.balls.each_ref().map(|b| at + turn * b.at)
     }
 
     /// Where the head is and the way the face looks.
@@ -484,31 +506,21 @@ fn shape() -> (Vec<Corner>, Vec<u32>) {
     (c, idx)
 }
 
-fn eye_colour(out: Vec3, g: &EyeGlobe, looks: &FaceParams) -> Vec3 {
-    let s = g.radius * out.dot(g.gaze).clamp(-1.0, 1.0).acos();
-    if s < g.pupil_radius {
-        return Vec3::splat(0.01);
-    }
-    if s < g.iris_radius {
-        let rho = (s - g.pupil_radius) / (g.iris_radius - g.pupil_radius);
-        return iris_colour(rho, out.y.atan2(out.x), looks.iris, looks.seed);
-    }
-    let corner = ((s - g.iris_radius) / (g.radius * 0.9)).clamp(0.0, 1.0);
-    Vec3::new(0.40, 0.37, 0.35) * (1.0 - 0.45 * corner) * (1.0 - 0.35 * out.y.max(0.0))
-}
-
-fn ribbon(m: &mut Part, points: &[Vec3], root: f32, tip: f32, colour: Vec3, centre: Vec3) {
+/// One hair as a ribbon, or with `lock` a bundle of hairs that end one by one.
+fn ribbon(m: &mut Part, points: &[Vec3], root: f32, tip: f32, colour: Vec3, lock: Option<usize>) {
     let first = m.at.len() as u32;
     let last = points.len().saturating_sub(1).max(1);
     for (i, &p) in points.iter().enumerate() {
         let t = i as f32 / last as f32;
-        let along = points[(i + 1).min(last)] - points[i.saturating_sub(1)];
-        let out = (p - centre).normalize_or(Vec3::Y);
-        let side = along.cross(out).normalize_or(Vec3::X) * 0.5 * (root + (tip - root) * t);
+        let along = (points[(i + 1).min(last)] - points[i.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
+        let out = (p - m.centre).normalize_or(Vec3::Y);
+        let side = along.cross(out).normalize_or(Vec3::X) * 0.5 * (root + (tip - root) * t) * if lock.is_some() { 0.35 + 0.65 * ease(0.0, 0.22, t) } else { 1.0 };
         for s in [-1.0, 1.0] {
             m.at.push(p + side * s);
             m.normal.push(out);
-            m.colour.push(colour * (0.75 + 0.35 * t));
+            m.colour.push(colour);
+            m.lie.push(along);
+            m.kind.push(lock.map_or(HAIR, |n| LOCK + (n * 5 % 8) as f32 + 0.9 * t.min(0.99)));
         }
         if i > 0 {
             let a = first + 2 * i as u32 - 2;
