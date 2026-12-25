@@ -75,6 +75,10 @@ pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
         .fold(1.0, |d, f| smin(d, f.distance(p), f.soft))
 }
 
+/// A hollow of this width is a fold in furred skin, not a mouth or a nostril:
+/// nothing in it is wet.
+pub(crate) const FOLD: f32 = 1.001;
+
 /// The flesh with its hollows cut out.
 pub(crate) fn carved(flesh: &[Flesh], hollows: &[Flesh], p: Vec3) -> f32 {
     hollows
@@ -321,7 +325,7 @@ impl Plan {
             // Only what lies close can have a hand in it.
             // Where many soft parts meet, the skin lies further out than any of
             // them: one left out would show as a step in it.
-            let reach = field(&self.flesh, p) + if self.skin.stock.is_some() { 0.10 } else { 0.02 };
+            let reach = field(&self.flesh, p) + if self.even() { 0.10 } else { 0.02 };
             let close = |f: &&Flesh| f.distance(p) < reach + f.soft;
             let near: Vec<Flesh> = self.flesh.iter().filter(close).copied().collect();
             let shape = |p: Vec3| carved(&near, &self.hollows, p);
@@ -332,7 +336,11 @@ impl Plan {
             let mut v = self.dress(p, n.normalize_or(Vec3::Y));
             // Bare, wet skin in the nostrils and between the lips.
             let deep = -field(&near, p);
-            let bare = smooth(0.0006, 0.0025, deep);
+            let mut bare = smooth(0.0006, 0.0025, deep);
+            if self.hollows.iter().any(|h| h.wide == FOLD) {
+                let to = |d: f32, h: &Flesh| if h.wide == FOLD { d } else { d.min(h.distance(p)) };
+                bare *= smooth(0.003, 0.001, self.hollows.iter().fold(1.0, to));
+            }
             let inner = (vec3(0.016, 0.009, 0.009) + lips * 0.12) * smooth(0.016, 0.001, deep);
             v.colour = v.colour.lerp(inner, bare);
             // Dark, moist skin along the lips and the rims of the nostrils.
@@ -340,7 +348,7 @@ impl Plan {
                 let wide = (h.ra * 2.4).clamp(thin, 0.0105) * lip;
                 smooth(wide, wide * 0.29, h.distance(p))
             };
-            let wet = self.hollows.iter().map(rim).fold(bare, f32::max);
+            let wet = self.hollows.iter().filter(|h| h.wide != FOLD).map(rim).fold(bare, f32::max);
             v.colour = v
                 .colour
                 .lerp(lips, wet * (1.0 - bare) * full);
@@ -369,6 +377,18 @@ impl Plan {
         body
     }
 
+    /// A horse or its kin.
+    pub(crate) fn equine(&self) -> bool {
+        use foreplay_eyes::AnimalEye::{Horse, Zebra};
+        matches!(self.sight, Horse | Zebra)
+    }
+
+    /// Whether the skin runs over all its soft parts without a line: on short
+    /// hair every step shows.
+    fn even(&self) -> bool {
+        self.skin.stock.is_some() || self.equine()
+    }
+
     /// Bones, colour and hair for a point on the skin.
     pub(crate) fn dress(&self, pos: Vec3, normal: Vec3) -> Vertex {
         // The nearest bones share a point, softly.
@@ -382,7 +402,8 @@ impl Plan {
             // and its arms.
             let hangs = cat && ((bone::CHEST..=bone::HEAD).contains(&f.bone) || (bone::LEGS..bone::LEGS + 10).contains(&f.bone));
             // Short hair hides no fold, so a dog's skin gives over a wider place.
-            let short = self.skin.dog.is_some() && f.bone != bone::HEAD;
+            let short = self.skin.dog.is_some() && f.bone != bone::HEAD
+                || self.equine() && !matches!(f.bone, bone::HEAD | bone::NAPE);
             let soft = if short { 0.42 } else if hangs { 0.35 } else { 0.22 };
             let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
             let w = (-(d - least) / give).exp();
@@ -422,7 +443,7 @@ impl Plan {
         }
         let mut order: Vec<usize> = (0..pull.len()).collect();
         order.sort_by(|&a, &b| pull[b].total_cmp(&pull[a]));
-        if self.skin.stock.is_some() {
+        if self.even() {
             // Where more than four bones pull, the fifth is let go of slowly:
             // dropped at once it would leave a line in the skin.
             let fifth = pull[order[4]];
