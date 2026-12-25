@@ -13,6 +13,7 @@ struct Scene {
     map: vec4f,                 // corner x z, metres a cell, cells a side
     brush: vec4f,               // middle x z, radius, 0 hidden 1 paint 2 erase
     mask: vec4f,                // corner x z, metres a cell, cells a side (0: nothing chosen)
+    areas: vec4f,               // the same for the areas
 };
 fn hash2(p: vec2i) -> f32 {
     var h = bitcast<u32>(p.x) * 0x8da6b343u ^ bitcast<u32>(p.y) * 0xd8163841u;

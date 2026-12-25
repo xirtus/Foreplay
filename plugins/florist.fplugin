@@ -2,7 +2,7 @@
   "id": "florist",
   "name": "Florist (place anything)",
   "category": "world",
-  "summary": "The tool for placing everything we build: about 195 kinds (trees, plants, sea plants, corals, rocks, houses, landmarks, animals, roads, walls, hills) on one shelf with pictures. Pick a card, paint it on TerrainForge land, change it with sliders and colours while you look, swap it for another, undo, save. Things make room for each other, roads carve the land and houses stand level. A tab in the editor, a window of its own, and a library a game uses to grow the same saved file.",
+  "summary": "The tool for placing everything we build: about 205 kinds (trees, plants, sea plants, corals, rocks, houses, landmarks, animals, roads, walls, hills) on one shelf with pictures. Pick a card, paint it on TerrainForge land, change it with sliders and colours while you look, swap it for another, undo, save. Maps up to 4 km grow around the viewer; experts write their own rules; invisible areas say what a place is for. Things make room for each other, roads carve the land and houses stand level. A tab in the editor, a window of its own, and a library a game uses to grow the same saved file.",
   "status": "experimental",
   "crate": "foreplay-florist",
   "paths": [
@@ -13,6 +13,7 @@
     "stock::shelf",
     "tool::Tool",
     "world::Grower",
+    "world::Near",
     "look::Painter",
     "map::Map"
   ],
