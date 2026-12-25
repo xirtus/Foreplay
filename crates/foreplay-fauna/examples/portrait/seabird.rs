@@ -466,7 +466,7 @@ impl Bird {
         };
         let other: Vec<Tri> = self.tris[from..]
             .iter()
-            .map(|t| mirror(t.clone()))
+            .map(|t| mirror(*t))
             .collect();
         self.tris.extend(other);
     }
@@ -822,7 +822,7 @@ impl Bird {
                     (c.n + vec3(run, 0.0, -run) * 0.05).normalize(),
                 )
             }
-            LAND => return Some(crate::penguin::look(k.who, c.p, c.n)),
+            LAND => Some(crate::penguin::look(k.who, c.p, c.n)),
             WOOD => plain(self.wood(c), 0.86, 0.018, {
                 let q = vec2(c.uv.x * 900.0, c.p.y * 0.05);
                 let g = noise(q) + 0.6 * noise(q * vec2(2.7, 2.0));

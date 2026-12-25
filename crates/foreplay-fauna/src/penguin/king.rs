@@ -31,7 +31,7 @@ const HOOD: Line = &[
     [1.61, 0.700],
     [2.16, 0.744],
     [2.60, 0.757],
-    [3.14, 0.765],
+    [std::f32::consts::PI, 0.765],
 ];
 
 /// The patch behind its ear.
@@ -187,7 +187,8 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     let fold = spots(vec2(q.z * 0.8, q.y * 2.6));
     (
         (BLACK * (1.0 + 0.2 * fold)).lerp(plate(q), on),
-        1.4 * on * round * smooth(-48.6, -46.0, q.z) - 0.25 * seam(q.y - line, 0.5),
+        1.4 * on * round * smooth(-48.6, -46.0, q.z) * smooth(-6.0, -20.0, q.z)
+            - 0.25 * seam(q.y - line, 0.5),
     )
 }
 

@@ -28,7 +28,7 @@ const HOOD: Line = &[
     [1.36, 0.860],
     [1.66, 0.868],
     [2.10, 0.878],
-    [3.14, 0.975],
+    [std::f32::consts::PI, 0.975],
 ];
 
 /// How far round the dark of its back reaches, along the body.
@@ -168,6 +168,8 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     let low = level(CHIN, q.z);
     // Its lower rim is round.
     let round = smooth(-0.1, 2.2, q.y - low) * smooth(-0.2, 1.4, line - q.y);
+    // Flush with the horn where the two meet.
+    let round = round * smooth(-6.0, -24.0, q.z);
     let fold = spots(vec2(q.z * 0.8, q.y * 2.6));
     (
         (BLACK * (1.0 + 0.2 * fold)).lerp(plate(q), on),

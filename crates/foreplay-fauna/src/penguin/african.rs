@@ -28,7 +28,7 @@ const MASK: Line = &[
     [1.85, 0.70],
     [2.15, 0.645],
     [2.50, 0.625],
-    [3.14, 0.66],
+    [std::f32::consts::PI, 0.66],
 ];
 
 /// How far round crown, nape and back are black, along the body.
@@ -80,7 +80,7 @@ const OVER: Line = &[
 ];
 const UNDER: Line = &[
     [1.020, 3.60],
-    [1.040, 3.14],
+    [1.040, std::f32::consts::PI],
     [1.073, 2.33],
     [1.147, 2.17],
     [1.220, 2.03],

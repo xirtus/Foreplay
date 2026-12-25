@@ -442,7 +442,12 @@ pub fn behind(who: AnimalEye, d: Vec3) -> Vec3 {
                     noise(vec2(a * 17.0, el * 26.0)) + 6.0 * (el - 0.12),
                 ),
             );
-            let tuft = noise(vec2(a * 34.0, el * 70.0)) + 0.6 * noise(vec2(a * 12.0, el * 30.0));
+            // Slanted, or the lattice of the noise shows as squares.
+            let lean = |k: f32| {
+                noise(vec2(a * 0.8 + el * 1.1, el * 1.9 - a * 0.6) * k)
+                    + 0.6 * noise(vec2(a * 0.5 - el * 1.6, el * 1.2 + a * 0.9) * k * 1.9)
+            };
+            let tuft = 0.8 * lean(17.0) + 0.5 * lean(41.0);
             let near =
                 vec3(0.085, 0.105, 0.036).lerp(vec3(0.27, 0.255, 0.105), smooth(-0.8, 0.9, tuft));
             let c = far.lerp(sky, soft(el - hill(3.0, 0.17, 0.06), 0.008));

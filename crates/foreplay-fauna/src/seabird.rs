@@ -1248,12 +1248,14 @@ impl Kind {
     pub fn hide_at(&self, body: &Loft, flying: bool, a: f32, r: f32) -> (Vec3, Option<Vec3>) {
         let p = body.at(a, r);
         let n = body.out(a, r);
+        // A penguin's lower plate runs on from horn to skin without a step.
+        let sill = if self.flipper.is_some() { 0.02 } else { 0.16 };
         match self.skin(flying, p, a, r) {
             // Behind the horn it goes under.
             Some((colour, high, horn)) => (
                 p + n
                     * (high
-                        - 0.16 * self.open * smooth(-1.0, 0.8, horn)
+                        - sill * self.open * smooth(-1.0, 0.8, horn)
                         - 0.55 * level(self.bill.wide, 4.0) * smooth(1.0, 3.6, horn)),
                 Some(colour),
             ),
@@ -1374,7 +1376,7 @@ impl Kind {
         let skin = body
             .clone()
             .thicker(|a| thick * smooth(1.0, 1.35, self.shape(flying).part(a)));
-        coated(c, &skin, &[], [face - 1.0, end], size, hide, &dye, &held);
+        coated(c, &skin, &[], [face - 1.0, end], size, hide, dye, &held);
         feathered(c, body, &coat, dye, held);
     }
 
