@@ -191,6 +191,7 @@ pub static ROOSTER: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: rooster,
     inside: Inside {
@@ -433,6 +434,7 @@ pub static DORADO: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: dorado,
     inside: Inside {
@@ -612,6 +614,7 @@ pub static SARDINE: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: |s| {
         let cloud = soft_noise(s.p * vec2(5.0, 14.0));

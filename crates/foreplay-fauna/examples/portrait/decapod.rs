@@ -1,7 +1,10 @@
 //! Lobsters, crabs and prawns where they live. All of it is the armour of the
 //! library's plan, drawn finer.
 
+use crate::bee_inside::cut;
+use crate::decapod_inside as inside;
 use crate::garibaldi::ripple;
+use crate::hummingbird_inside::{BONE, Clay, SOFT, look};
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{corner, save, sheet};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -12,6 +15,7 @@ use std::f32::consts::{PI, TAU};
 const ARMOUR: u16 = 1100;
 const GROUND: u16 = 1101;
 const WEED: u16 = 1102;
+const INNER: u16 = 1103;
 
 pub fn called(what: &str) -> Option<&'static Plan> {
     foreplay_fauna::decapod::called(what.split('-').next()?)
@@ -228,7 +232,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         "sallylightfoot" => Home::Shore,
         _ => Home::Reef,
     };
-    let close = matches!(view, "head" | "face" | "claw" | "fan");
+    let close = matches!(view, "head" | "face" | "claw" | "claw-muscles" | "fan");
     let fine = (w as f32 / 1400.0).clamp(0.3, 1.0);
     // Its size sets the scale: one unit of the scene is this long.
     let front = plan.shell[plan.shell.len() - 1][0];
@@ -250,10 +254,35 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         threat: 0.0,
     };
     let bones = plan.stand(&stance, &ground);
+    let opened = match view {
+        "muscles" | "claw-muscles" => Some(false),
+        "inside" => Some(true),
+        _ => None,
+    };
+    if let Some(deep) = opened {
+        let mut c = Clay {
+            tris: &mut tris,
+            mm: k,
+        };
+        inside::build(&mut c, plan, &bones, deep);
+    }
     let step = unit * if close { 0.0010 } else { 0.0020 } / fine;
     for p in plan.pieces(if close { 1.0 } else { 0.7 }) {
         let (q, at) = bones[p.bone];
+        let own = tris.len();
         plate(&mut tris, plan, &p, &|v| (at + q * v) * k, step);
+        let Some(gone) = opened.and_then(|_| inside::gone(plan, &p)) else {
+            continue;
+        };
+        let gone = |v: Vec3| gone(q.inverse() * (v / k - at));
+        if matches!(p.part, Part::Shell | Part::Ring | Part::Flap | Part::Hand) {
+            let whole = tris.split_off(own);
+            let wall = 0.022 * if p.part == Part::Hand { 0.6 } else { 1.0 };
+            tris.extend(cut(&whole, &gone, wall * plan.high * k, INNER));
+        } else if gone((at + q * p.way[0]) * k) > -1.0 {
+            // What stood on it goes with it.
+            tris.truncate(own);
+        }
     }
     println!(
         "{} triangles of armour, {:.1} s",
@@ -290,7 +319,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
                 0.34
             },
         ),
-        "claw" => {
+        "claw" | "claw-muscles" => {
             let at = if plan.claw.is_some() {
                 bones[if plan.tail.is_some() { 10 } else { 3 }].1
             } else {
@@ -298,6 +327,8 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             };
             (vec3(1.1, 0.8, 1.2), mid(at) + vec3(0.0, 0.0, 0.10), 0.20)
         }
+        "inside" | "muscles" if plan.sideways => (vec3(0.25, 2.5, 1.0), mid(body), 0.27),
+        "inside" | "muscles" => (vec3(1.8, 2.2, 0.30), mid(0.52 * nose + 0.48 * tail), 0.37),
         "fan" => (vec3(0.8, 1.2, -1.2), mid(tail + 0.25 * (tail - nose)), 0.34),
         "" if plan.name == "lobster" => (vec3(1.30, 1.75, 1.35), mid(nose), 0.62),
         _ => (
@@ -372,6 +403,16 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
                 m.through = c.colour * 0.55;
                 (m.rough, m.gloss) = (0.45, 0.022);
             }
+            INNER => (m.rough, m.gloss) = (0.45, 0.022),
+            BONE..=SOFT => {
+                let near = Corner {
+                    p: c.p * 500.0,
+                    uv: vec2(c.uv.x, c.uv.y * 1000.0),
+                    ..*c
+                };
+                let (colour, rough, gloss, n) = look(kind, &near);
+                (m.colour, m.rough, m.gloss, m.n) = (colour * light, rough, gloss, n);
+            }
             _ => m.gloss = if wet { 0.015 } else { 0.035 },
         }
         let far = (c.p.distance(eye) - near - 0.3).max(0.0);
@@ -401,7 +442,13 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             0.012,
         ),
     };
-    let sun = (sun.0.normalize(), sun.1, sun.2);
+    // Light falls into the opening.
+    let to_sun = if opened.is_some() {
+        vec3(0.42, 0.86, 0.35)
+    } else {
+        sun.0
+    };
+    let sun = (to_sun.normalize(), sun.1, sun.2);
     let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,

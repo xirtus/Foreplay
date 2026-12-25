@@ -16,6 +16,7 @@ mod camel;
 mod condor;
 mod condor_inside;
 mod decapod;
+mod decapod_inside;
 mod crow;
 mod crow_inside;
 mod dolphin;
