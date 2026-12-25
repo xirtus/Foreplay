@@ -646,6 +646,9 @@ impl Plan {
             side = lie(side, w);
             frames.push((side, w.cross(side)));
         }
+        if self.name == "bull elk" {
+            return self.grooved(body, path, &frames, fine);
+        }
         let rings = last.max(8) * 2;
         Self::sheet(body, (12.0 * fine) as usize + 5, rings, false, |u, v| {
             let f = v * last as f32;
@@ -667,6 +670,62 @@ impl Plan {
                     (old * 1.6 + 0.35 * bump).clamp(0.0, 1.0),
                 ),
                 rough: 0.55,
+                hair: 0.0,
+                grain: Vec3::Y,
+                loose: 0.0,
+                bones: [bone::HEAD as u8, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            }
+        });
+    }
+}
+
+impl Plan {
+    /// One branch of a big antler: furrows where the blood once ran, beads
+    /// between them that are thickest at the burr, ivory tips.
+    fn grooved(
+        &self,
+        body: &mut Body,
+        path: &[(Vec3, f32)],
+        frames: &[(Vec3, Vec3)],
+        fine: f32,
+    ) {
+        let last = path.len() - 1;
+        let long: f32 = path.windows(2).map(|p| p[0].0.distance(p[1].0)).sum();
+        let at = |u: f32, v: f32| {
+            let f = v.clamp(0.0, 1.0) * last as f32;
+            let i = (f as usize).min(last - 1);
+            let t = f - i as f32;
+            let c = path[i].0.lerp(path[i + 1].0, t);
+            let r = path[i].1 + (path[i + 1].1 - path[i].1) * t;
+            let a = u * std::f32::consts::TAU;
+            let d = frames[i].0.lerp(frames[i + 1].0, t) * a.cos()
+                + frames[i].1.lerp(frames[i + 1].1, t) * a.sin();
+            let old = 1.0 - (0.0065 / r.max(0.001)).min(1.0);
+            let along = v * long;
+            let turn = d * 2.6;
+            let furrow = noise(turn + Vec3::Y * along * 3.5 + path[0].0 * 9.0, self.seed);
+            let furrow = 1.0 - smooth(0.0, 0.30, furrow.abs());
+            let bead = noise(turn * 3.2 + Vec3::Y * along * 95.0, self.seed + 5);
+            let lift = old * (0.0016 * bead.max(0.0) - 0.0024 * furrow) * smooth(0.0, 0.02, r);
+            let end = if v > 0.999 { 0.05 } else { 1.0 };
+            (c + d * (r * end + lift), d, old, furrow, bead)
+        };
+        let around = (30.0 * fine) as usize + 5;
+        let rings = ((long * 260.0 * fine) as usize).max(last * 2);
+        Self::sheet(body, around, rings, false, |u, v| {
+            let (pos, d, old, furrow, bead) = at(u, v);
+            let (du, dv) = (0.5 / around as f32, 0.5 / rings as f32);
+            let across = at(u + du, v).0 - at(u - du, v).0;
+            let along = at(u, (v + dv).min(0.998)).0 - at(u, (v - dv).max(0.0)).0;
+            let n = across.cross(along).normalize_or(d);
+            let n = if n.dot(d) < 0.0 { -n } else { n };
+            let bark = vec3(0.155, 0.088, 0.046) * (1.0 + 0.30 * bead - 0.55 * furrow);
+            Vertex {
+                pos,
+                normal: n,
+                colour: vec3(0.56, 0.46, 0.33).lerp(bark, (old * 1.9).clamp(0.0, 1.0)),
+                rough: 0.50 + 0.15 * old,
                 hair: 0.0,
                 grain: Vec3::Y,
                 loose: 0.0,

@@ -15,7 +15,7 @@ use foreplay_fauna::seabird::{COVERT, DOWNY, Kind, MANTLE, QUILL, TAIL, TERTIAL,
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
-use foreplay_fauna::{Feather3, Loft, cormorant, frigatebird, gull, pelican, penguin, tern};
+use foreplay_fauna::{Feather3, Loft, cormorant, eagle, frigatebird, gull, pelican, penguin, tern, vulture};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -42,6 +42,8 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("pelican", &pelican::CALIFORNIAN),
         ("cormorant", &cormorant::DOUBLE_CRESTED),
         ("tern", &tern::ELEGANT),
+        ("eagle", &eagle::GOLDEN),
+        ("vulture", &vulture::TURKEY),
         ("frigatebird", &frigatebird::MAGNIFICENT),
         ("emperor", &penguin::EMPEROR),
         ("king", &penguin::KING),
@@ -914,6 +916,42 @@ fn surf(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     }
 }
 
+/// Mountains behind it, out of focus: a far blue range, and firs on the slopes
+/// before it.
+fn range(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    move |d: Vec3| {
+        let z = d.dot(ahead).max(0.05);
+        let (x, y) = (d.dot(right) / z, d.dot(up) / z);
+        let cloud = noise(vec2(x * 3.0, y * 9.0)) + 0.5 * noise(vec2(x * 7.0, y * 17.0) + 4.0);
+        let mut c = vec3(0.66, 0.74, 0.82).lerp(vec3(0.30, 0.47, 0.70), smooth(0.05, 0.42, y));
+        c = c.lerp(vec3(0.80, 0.82, 0.84), 0.55 * smooth(-0.2, 0.9, cloud));
+        for (k, (high, tone, rough)) in [
+            (0.115, vec3(0.330, 0.410, 0.500), 0.050),
+            (0.045, vec3(0.165, 0.225, 0.260), 0.045),
+            (-0.045, vec3(0.062, 0.092, 0.075), 0.040),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = x * (3.4 + 1.3 * k as f32) + 11.0 * k as f32;
+            let top = high
+                + rough * (noise(vec2(at, 2.0)) + 0.45 * noise(vec2(at * 2.7, 5.0)))
+                + 0.006 * noise(vec2(at * 17.0, 8.0)) * k as f32;
+            let light = noise(vec2(at * 2.4 + 9.0 * (top - y), (top - y) * 14.0));
+            let snow = if k == 0 {
+                smooth(0.075, 0.0, top - y) * smooth(-0.3, 0.3, light)
+            } else {
+                0.0
+            };
+            let hill = (tone * (1.0 + 0.22 * light)).lerp(vec3(0.72, 0.76, 0.80), 0.6 * snow);
+            c = c.lerp(hill, smooth(-0.006, 0.006, top - y));
+        }
+        c
+    }
+}
+
 /// Open air over the sea.
 fn heaven(d: Vec3) -> Vec3 {
     let el = d.y / vec2(d.x, d.z).length().max(1.0e-3);
@@ -1074,6 +1112,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     };
     let (eye, ahead) = (to + eye, -eye.normalize());
     let sea = surf(ahead);
+    let hills = range(ahead);
     let backdrop = |d: Vec3| {
         if beat.is_some() {
             heaven(d)
@@ -1081,6 +1120,8 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             crate::penguin::deep(d)
         } else if kind.flipper.is_some() {
             crate::penguin::behind(kind.who, d)
+        } else if ["golden eagle", "turkey vulture"].contains(&kind.name) {
+            hills(d)
         } else {
             sea(d)
         }

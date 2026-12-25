@@ -63,6 +63,8 @@ pub struct Shut {
     pub arm: f32,
     /// How slim and pointed its coverts are, 0..1.
     pub lance: f32,
+    /// Their size against those of a gull as large.
+    pub small: f32,
 }
 
 #[derive(Debug)]
@@ -73,6 +75,8 @@ pub struct Tail {
     pub half: f32,
     /// How far they fan out in the air.
     pub fan: f32,
+    /// And when it sits.
+    pub rest: f32,
 }
 
 #[derive(Debug)]
@@ -87,6 +91,8 @@ pub struct Legs {
     pub make: &'static Foot,
     /// How far back the feet lie in the air.
     pub tucked: f32,
+    /// Feathered down to the toes.
+    pub boots: bool,
 }
 
 /// A place on the coat, for the paint.
@@ -145,6 +151,8 @@ pub struct Kind {
     /// More naked skin than that of the face: bare where more than 0, by its
     /// spot and its place in the bill's frame.
     pub bare: fn(Spot, Vec3) -> f32,
+    /// How far the brow stands out over the eye; 1 for a mild look.
+    pub brow: f32,
     /// Long feathers at the back of the head: where, how far to either side
     /// of it, and how much longer.
     pub crest: [f32; 3],
@@ -317,7 +325,7 @@ impl Kind {
                     eye.x + 1.35 * self.open,
                     eye.y + 0.3 * self.open,
                 ),
-                vec3(side * 0.42, 0.05, 0.08) * self.open,
+                vec3(side * 0.42, 0.05, 0.08) * self.open * self.brow,
                 1.15 * self.open,
             ));
         }
@@ -646,9 +654,7 @@ impl Kind {
                     700 + i + if side > 0.0 { 0 } else { 100 },
                 );
                 one.dome = 0.05;
-                if flying {
-                    one.aim = side * t.fan * k;
-                }
+                one.aim = side * k * if flying { t.fan } else { t.rest };
                 all.push(one);
             }
             if !flying && self.flipper.is_none() {
@@ -722,7 +728,7 @@ impl Kind {
         let (mut row, mut x) = (0u64, 0.33 * w.long);
         while x > -8.0 * s {
             let t = smooth(-8.0 * s, 0.33 * w.long, x);
-            let long = (17.0 + 60.0 * t.powf(1.3)) * s;
+            let long = (17.0 + 60.0 * t.powf(1.3)) * s * w.small;
             let half = long * (0.28 - 0.085 * t) * (1.0 - 0.36 * w.lance);
             let [top, low] = self.edges(x);
             let wide = (low - top) * body.stretch(w.bend + x, side * 0.5 * (top + low)).y;
@@ -912,6 +918,19 @@ impl Kind {
             ];
             return Loft::new(&line, Vec3::Z);
         }
+        if self.legs.boots {
+            // Wide trousers, and a shank in short dense feathers.
+            let foot = self.legs.foot * flip;
+            let line = [
+                ball(hip, 6.2 * thick),
+                ball(hip.lerp(hock, 0.40), 5.8 * thick),
+                ball(hip.lerp(hock, 0.80), 4.4 * thick),
+                ball(hock.lerp(foot, 0.18), 2.7 * thick),
+                ball(hock.lerp(foot, 0.50), 1.5 * thick),
+                ball(hock.lerp(foot, 0.93), 1.20 * thick),
+            ];
+            return Loft::new(&line, Vec3::Z);
+        }
         Loft::new(
             &[
                 ball(hip, 25.0 * k),
@@ -928,10 +947,11 @@ impl Kind {
     pub fn stocking(&self, l: &Loft, seed: u64) -> Vec<Feather3> {
         let long = level(self.plumes, 1.8) * 0.75;
         let scaly = self.flipper.is_some();
-        let end = if scaly { 0.93 } else { 0.68 };
+        let boots = self.legs.boots;
+        let end = if scaly || boots { 0.93 } else { 0.68 };
         coat(l, seed, [2.0, end * l.long()], |a, r, _| {
             let low = if scaly { 0.35 } else { 1.0 } * smooth(0.45, 0.95, a / l.long());
-            let long = long * (1.0 - 0.55 * low);
+            let long = long * (1.0 - if boots { 0.72 } else { 0.55 } * low);
             let mut one = plume(
                 vec2(a, r),
                 THIGH,
@@ -1834,7 +1854,7 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cormorant, frigatebird, gull, pelican, tern};
+    use crate::{cormorant, eagle, frigatebird, gull, pelican, tern, vulture};
 
     /// Where slices of a neck cross, its skin runs back into itself.
     #[test]
@@ -1845,6 +1865,8 @@ mod tests {
             &cormorant::DOUBLE_CRESTED,
             &tern::ELEGANT,
             &frigatebird::MAGNIFICENT,
+            &eagle::GOLDEN,
+            &vulture::TURKEY,
         ] {
             for flying in [false, true] {
                 let body = kind.trunk(flying);

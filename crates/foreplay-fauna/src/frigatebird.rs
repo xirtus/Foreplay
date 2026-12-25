@@ -305,6 +305,7 @@ pub static MAGNIFICENT: Kind = Kind {
         bold: 0.6,
         fat: 0.22,
         corners: [0.05, 0.05],
+        shade: 0.035,
     },
     plumes: &[
         [0.0, 6.0],
@@ -321,6 +322,7 @@ pub static MAGNIFICENT: Kind = Kind {
         let long = smooth(0.02, 0.10, s.q) * smooth(1.02, 0.55, s.q);
         s.r - (3.2 - 0.95 * long)
     },
+    brow: 1.0,
     crest: [0.0, 0.01, 0.0],
     shut: Shut {
         bend: 170.0,
@@ -336,6 +338,7 @@ pub static MAGNIFICENT: Kind = Kind {
         hand: 470.0,
         arm: 300.0,
         lance: 0.5,
+        small: 1.0,
     },
     arm: &ARM,
     reach: &[
@@ -355,6 +358,7 @@ pub static MAGNIFICENT: Kind = Kind {
         long: [175.0, 415.0],
         half: 22.0,
         fan: 0.2,
+        rest: 0.0,
     },
     legs: Legs {
         hip: vec3(22.0, -240.0, -172.0),
@@ -400,6 +404,7 @@ pub static MAGNIFICENT: Kind = Kind {
             deep: 1.0,
             claw: 2.5,
             comb: true,
+            grip: 0.0,
             plate: vec3(0.090, 0.056, 0.052),
             grain: vec3(0.070, 0.042, 0.040),
             line: vec3(0.020, 0.012, 0.012),
@@ -412,6 +417,7 @@ pub static MAGNIFICENT: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 350.0,
+        boots: false,
     },
     paint,
     manner: Manner {

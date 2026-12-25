@@ -67,6 +67,8 @@ pub struct Lid {
     pub fat: f32,
     /// How pointed the opening is ahead and behind.
     pub corners: [f32; 2],
+    /// How much of it the brow cuts off above, most of that ahead.
+    pub shade: f32,
 }
 
 /// 1 in the middle of a seam, 0 from `wide` on.
@@ -244,6 +246,19 @@ impl Bill {
         self.bare_front().max(4.0) + 4.0
     }
 
+    /// How far down a hook that turns back under the bill, 0..1: that one runs
+    /// out in a point.
+    fn hooked(&self, v: f32) -> f32 {
+        let tip = self.ridge[self.ridge.len() - 1];
+        let front = self.ridge.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+        let past = trail(self.ridge, (v + 0.02).min(1.0)).x < trail(self.ridge, v).x;
+        if front - tip[0] < 3.0 || !(past || v > 0.97) {
+            return 0.0;
+        }
+        let t = (front - trail(self.ridge, v).x) / (front - tip[0]);
+        smooth(0.0, 1.0, t.clamp(0.0, 1.0).powf(1.2))
+    }
+
     /// Its skin before it is carved: `v` from root to tip, `u` from the mouth
     /// on its left over its edge to the mouth on its right.
     fn smooth(&self, upper: bool, u: f32, v: f32) -> Vec3 {
@@ -262,7 +277,7 @@ impl Bill {
             q.y += (0.11 * level(self.wide, q.x)).min(0.6);
         }
         let q = q.lerp(trail(edge, v), up);
-        let half = level(self.wide, q.x) * if upper { 1.0 } else { 0.965 };
+        let half = level(self.wide, q.x) * if upper { 1.0 - 0.94 * self.hooked(v) } else { 0.965 };
         vec3(side * half * out, q.y, q.x)
     }
 
@@ -313,7 +328,7 @@ impl Lid {
             (-d * d).exp()
         };
         1.0 + self.corners[0] * peak(0.0) + self.corners[1] * peak(PI)
-            - 0.035 * a.sin().max(0.0).powi(2)
+            - self.shade * (a + 1.6 * (self.shade - 0.035)).sin().max(0.0).powi(2)
     }
 
     /// Its skin at angle `a`, `t` from the wet edge on the ball to the
@@ -324,8 +339,23 @@ impl Lid {
     pub fn at(&self, a: f32, t: f32, ball: f32, open: f32) -> (f32, f32, Vec3) {
         let rim = open * self.rim(a);
         let fat = self.fat * open;
-        let r = rim - 0.05 * open + (fat + 0.05 * open) * t;
+        // Where the brow comes down the lid is as much wider.
+        let wide = fat
+            + if self.shade > 0.05 {
+                (open - rim).max(0.0)
+            } else {
+                0.0
+            };
+        let r = rim - 0.05 * open + (wide + 0.05 * open) * t;
         let on = |r: f32| (ball * ball - r * r).max(0.0).sqrt();
+        // Where the brow presses it down it lies over the clear front of the eye,
+        // which stands out from the ball.
+        let over = |r: f32| {
+            let (r, front) = (r.min(open), 1.13 * open);
+            let up = |r: f32| (front * front - r * r).max(0.0).sqrt();
+            (up(r) - up(open)) - (on(r) - on(open))
+        };
+        let cover = if self.shade > 0.05 { over(r).max(0.0) } else { 0.0 };
         let bead = beaded(a, t, self.beads, self.bold);
         let crown = smooth(0.14, 0.34, t) * smooth(1.0, 0.74, t);
         let swell = (t.powf(0.62) * PI).sin().max(0.0).powf(0.8);
@@ -344,7 +374,7 @@ impl Lid {
             * (0.80 + 0.25 * swell + 0.6 * fold);
         (
             r,
-            on(r.min(rim * 1.05)) + high - down,
+            on(r.min(rim * 1.05)) + high - down + 1.10 * cover,
             colour.lerp(self.ring * 0.10, 0.85 * wet),
         )
     }

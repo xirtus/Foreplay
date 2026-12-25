@@ -623,9 +623,9 @@ impl Plan {
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
             (_, "bull elk" | "cow elk") => Slit {
-                up: 0.60,
-                low: 0.66,
-                ends: [1.62, 1.18],
+                up: 0.68,
+                low: 0.76,
+                ends: [1.62, 1.20],
                 level: 0.60,
                 dark: [0.34, 1.10, 0.50],
                 thick: 0.085,

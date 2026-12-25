@@ -408,6 +408,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         bold: 1.0,
         fat: 0.27,
         corners: [0.0, 0.0],
+        shade: 0.035,
     },
     plumes: &[
         [0.0, 4.0],
@@ -421,6 +422,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
     ],
     slim: 0.27,
     bare: |_, _| -1.0,
+    brow: 1.0,
     crest: [0.0, 0.01, 0.0],
     shut: Shut {
         bend: 232.0,
@@ -436,6 +438,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         hand: 262.0,
         arm: 185.0,
         lance: 0.15,
+        small: 1.0,
     },
     arm: &ARM,
     reach: &[
@@ -455,6 +458,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         long: [162.0, 112.0],
         half: 16.0,
         fan: 0.36,
+        rest: 0.0,
     },
     legs: Legs {
         hip: vec3(30.0, -372.0, -150.0),
@@ -500,6 +504,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
             deep: 1.55,
             claw: 2.3,
             comb: true,
+            grip: 0.0,
             plate: vec3(0.036, 0.036, 0.039),
             grain: vec3(0.026, 0.025, 0.026),
             line: vec3(0.006, 0.006, 0.007),
@@ -512,6 +517,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 480.0,
+        boots: false,
     },
     paint,
     manner: Manner {
