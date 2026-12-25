@@ -15,6 +15,7 @@ use foreplay_people::body_layers::{BodyLayers, Bone, FatPad, Muscle};
 use foreplay_people::body_shape::{BodyArea, BodyDetail, BodyShape};
 use foreplay_people::face_mix::{FacePart, mix_faces};
 use foreplay_people::scan_face::IDENTITY;
+use foreplay_people::tailored::Outfit;
 use foreplay_people::{BodyType, Hormones, Life, Person, PersonError, PersonRecipe, body_type};
 
 use crate::aging::{FaceAge, age_person};
@@ -572,6 +573,8 @@ impl std::fmt::Display for BodyDraft {
 pub struct PersonDraft {
     pub face: FaceDraft,
     pub body: BodyDraft,
+    /// Real clothes; empty is plain sportswear.
+    pub wear: Outfit,
 }
 
 impl PersonDraft {
@@ -581,10 +584,12 @@ impl PersonDraft {
         Some(Self {
             face: FaceDraft::of(cast)?,
             body: BodyDraft::default(),
+            wear: Outfit::default(),
         })
     }
 
-    /// As a posable game person, in their base body (nothing painted on).
+    /// As a posable game person, in their base body (nothing painted on; hang
+    /// [`Self::wear`] on them with [`foreplay_people::hanger`]).
     ///
     /// # Errors
     /// As [`Person::new`].
@@ -611,10 +616,11 @@ impl PersonDraft {
     /// # Errors
     /// Says what is not understood.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let body = text.lines().find_map(|l| l.trim().strip_prefix("body="));
+        let line = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k));
         Ok(Self {
             face: FaceDraft::parse(text)?,
-            body: BodyDraft::parse(body.unwrap_or(""))?,
+            body: BodyDraft::parse(line("body=").unwrap_or(""))?,
+            wear: Outfit::parse(line("wear=").unwrap_or(""))?,
         })
     }
 }
@@ -622,11 +628,13 @@ impl PersonDraft {
 impl std::fmt::Display for PersonDraft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.face)?;
-        if self.body == BodyDraft::default() {
-            Ok(())
-        } else {
-            writeln!(f, "body={}", self.body)
+        if self.body != BodyDraft::default() {
+            writeln!(f, "body={}", self.body)?;
         }
+        if !self.wear.is_empty() {
+            writeln!(f, "wear={}", self.wear)?;
+        }
+        Ok(())
     }
 }
 
@@ -649,6 +657,8 @@ mod tests {
         assert!(p.body.set("quads", Some(0), 0.5));
         assert!(p.body.set("waist", None, -0.5));
         assert!(!p.body.set("no such dial", None, 1.0));
+        p.wear = Outfit::named("office").unwrap();
+        assert!(p.wear.get_mut("dress shirt").unwrap().set("sleeves", -0.5));
         assert_eq!(PersonDraft::parse(&p.to_string()), Ok(p));
     }
 

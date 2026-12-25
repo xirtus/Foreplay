@@ -4,12 +4,15 @@
 use std::collections::HashSet;
 
 use foreplay_people::FaceMuscles;
+use foreplay_people::closet::{DYES, NEON};
 use foreplay_people::face_mix::FacePart;
+use foreplay_people::tailored::{Outfit, Own};
 use foreplay_persona::aging::AGE_PRESETS;
 use foreplay_persona::face_cast::latest_cast;
 use foreplay_persona::person_draft::{PersonDraft, can_mix};
 use foreplay_persona::person_looks::{EYE_COLOURS, LookArea};
 
+use crate::clothes::Ensemble;
 use crate::knobs::{Area, Knob, Page, Reading, every_knob};
 
 /// Small and steady random numbers.
@@ -141,6 +144,40 @@ pub fn like(p: &PersonDraft, seed: u64, far: f32, keep: &HashSet<Area>) -> Perso
     out
 }
 
+/// One of the outfits, often in other colours, sometimes in bright ones.
+#[must_use]
+pub fn clothes(from: &[&Ensemble], seed: u64) -> Outfit {
+    let mut dice = Dice(seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
+    let Some(o) = dice.pick(from) else {
+        return Outfit::default();
+    };
+    let mut wear = o.wear.clone();
+    let how = dice.roll();
+    let names: Vec<&str> = wear.pieces().iter().map(Own::name).collect();
+    let mut last = usize::MAX;
+    for n in names {
+        let Some(p) = wear.get_mut(n) else {
+            continue;
+        };
+        if how < 0.35 {
+            // Bright, no two alike beside each other.
+            let mut k = (dice.roll() * 7.99) as usize;
+            if k == last {
+                k = (k + 3) % NEON.len();
+            }
+            last = k;
+            p.dye[0] = Some(NEON[k].1);
+        } else if how < 0.8 && dice.roll() < 0.6 && !n.contains("denim") && !n.contains("jeans") {
+            p.dye[0] = dice.pick(&DYES).copied();
+        }
+        let dials: Vec<_> = p.dials().collect();
+        if let Some(d) = dice.pick(&dials) {
+            p.set(d.name, 0.6 * dice.bell().clamp(-1.0, 1.0));
+        }
+    }
+    wear
+}
+
 /// Moves the areas in `keep` from one person to another.
 #[must_use]
 pub fn carried(from: &PersonDraft, to: &PersonDraft, keep: &HashSet<Area>) -> PersonDraft {
@@ -158,6 +195,9 @@ pub fn carried(from: &PersonDraft, to: &PersonDraft, keep: &HashSet<Area>) -> Pe
         }
         if *area == Area::Body {
             out.body = from.body.clone();
+        }
+        if *area == Area::Clothes {
+            out.wear = from.wear.clone();
         }
         if *area == Area::Hair {
             let own = from.face.without_looks().params;
