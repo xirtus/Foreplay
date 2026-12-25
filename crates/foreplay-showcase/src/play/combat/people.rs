@@ -4,7 +4,8 @@
 
 use super::enemies::{Behaviour, Enemy, Limp};
 use crate::play::hero::{anim::Held, Hero};
-use crate::play::people::GamePerson;
+use crate::play::people::{Clothed, GamePerson};
+use crate::play::wardrobe;
 use crate::mesh::Mesh;
 use crate::play::DynDraw;
 use bevy_math::{Mat4, Quat, Vec3};
@@ -90,10 +91,18 @@ struct Raider {
     at: Mat4,
 }
 
+/// What the worker sends.
+enum Comes {
+    Body(Box<Hero>),
+    Clothes(Box<Clothed>),
+}
+
 #[derive(Default)]
 pub struct Raiders {
     bodies: Vec<Option<Raider>>,
-    rx: Option<mpsc::Receiver<(usize, Hero)>>,
+    rx: Option<mpsc::Receiver<(usize, Comes)>>,
+    /// As long as this is here, somebody waits for clothes.
+    waits: Arc<()>,
     frame: u64,
 }
 
@@ -103,31 +112,52 @@ impl std::fmt::Debug for Raiders {
     }
 }
 
-/// Someone nobody knows, with a face from real scans.
-fn stranger(seed: u64) -> Option<GamePerson> {
-    GamePerson::new(Person::new(&PersonRecipe::random_scanned(seed)).ok()?, HAIR)
+/// Someone nobody knows, with a face from real scans, in the colours of `wears`.
+fn stranger(seed: u64, wears: &str) -> Option<GamePerson> {
+    let mut person = Person::new(&PersonRecipe::random_scanned(seed)).ok()?;
+    let mut o = person.outfit;
+    wardrobe::painted(wears, &mut o);
+    person.set_outfit(o);
+    GamePerson::new(person, HAIR)
 }
 
 impl Raiders {
     /// Build a body for each of `who` (their places in the list of `n`
-    /// enemies) on a worker thread.
+    /// enemies) on a worker thread, and then their clothes.
     pub fn build(n: usize, who: Vec<usize>, seed: u64) -> Self {
         let (tx, rx) = mpsc::channel();
+        let waits = Arc::new(());
+        let wanted = Arc::downgrade(&waits);
         std::thread::Builder::new()
             .name("raider-people".into())
             .spawn(move || {
+                let mut undressed = Vec::new();
                 let moves = Arc::new(foreplay_motion::own::database(&foreplay_motion::own::Style::confident()));
                 for i in who {
-                    let body = stranger(seed.wrapping_mul(1_000_003).wrapping_add(i as u64));
-                    if let Some(h) = body.and_then(|b| Hero::of_person(b, moves.clone())) {
-                        if tx.send((i, h)).is_err() {
-                            break;
+                    let wears = wardrobe::FIGHTERS[i % wardrobe::FIGHTERS.len()];
+                    let Some(body) = stranger(seed.wrapping_mul(1_000_003).wrapping_add(i as u64), wears) else { continue };
+                    let of = body.fitting();
+                    if let Some(h) = Hero::of_person(body, moves.clone()) {
+                        undressed.push((i, wears, of));
+                        if tx.send((i, Comes::Body(Box::new(h)))).is_err() {
+                            return;
                         }
+                    }
+                }
+                // Tests have better things to do.
+                if cfg!(test) {
+                    return;
+                }
+                for (i, wears, of) in undressed {
+                    if let Some(c) = wardrobe::clothes(wears, &format!("fighter{i}"), &of, &|| wanted.strong_count() > 0)
+                        && tx.send((i, Comes::Clothes(Box::new(c)))).is_err()
+                    {
+                        return;
                     }
                 }
             })
             .ok();
-        Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), frame: 0 }
+        Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), waits, frame: 0 }
     }
 
     /// These people, in the order of the enemies.
@@ -136,20 +166,23 @@ impl Raiders {
         let (tx, rx) = mpsc::channel();
         let n = people.len();
         for (i, h) in people.into_iter().enumerate().filter_map(|(i, p)| Some((i, Hero::of_person(p, moves.clone())?))) {
-            tx.send((i, h)).ok();
+            tx.send((i, Comes::Body(Box::new(h)))).ok();
         }
-        let mut all = Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), frame: 0 };
+        let mut all = Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), waits: Arc::new(()), frame: 0 };
         drop(tx);
         all.poll(true);
         all
     }
 
-    /// Bodies that finished building; all of them with `wait`.
+    /// Bodies and clothes that finished building; all of them with `wait`.
     pub fn poll(&mut self, wait: bool) {
         let Some(rx) = &self.rx else { return };
-        while let Some((i, hero)) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
-            if let Some(b) = self.bodies.get_mut(i) {
-                *b = Some(Raider { held: [None, None], dropped: None, hero, draws: Vec::new(), posed: 0.0, at: Mat4::IDENTITY });
+        while let Some((i, came)) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
+            let Some(b) = self.bodies.get_mut(i) else { continue };
+            match (came, b) {
+                (Comes::Clothes(c), Some(r)) => r.hero.change_into(*c),
+                (Comes::Clothes(_), None) => {}
+                (Comes::Body(hero), b) => *b = Some(Raider { held: [None, None], dropped: None, hero: *hero, draws: Vec::new(), posed: 0.0, at: Mat4::IDENTITY }),
             }
         }
     }
