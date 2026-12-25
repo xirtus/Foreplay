@@ -18,6 +18,8 @@ pub struct Skin {
     pub wild: Option<Wild>,
     /// What it wears if it is a dog.
     pub(crate) dog: Option<crate::dog::Look>,
+    /// The colours of a house cat.
+    pub(crate) fur: Option<crate::house_coat::Fur>,
     /// What it wears if it is a farm animal or kin of one.
     pub(crate) stock: Option<Coat>,
     /// Its size beside the plan's sheet.
@@ -69,6 +71,7 @@ impl Skin {
             winter: 0.0,
             horse: None,
             wild: None,
+            fur: None,
             dog: None,
             stock: None,
             size: 1.0,

@@ -51,6 +51,9 @@ pub(crate) const LIONESS: usize = 5;
 /// The one of the Canada lynx.
 pub(crate) const LYNX: usize = 6;
 
+/// The one of the house cat.
+pub(crate) const HOUSE: usize = 7;
+
 const fn mask(marks: &'static Marks) -> Mask {
     Mask {
         marks,
@@ -59,7 +62,7 @@ const fn mask(marks: &'static Marks) -> Mask {
     }
 }
 
-static MASKS: [Mask; 7] = [
+static MASKS: [Mask; 8] = [
     mask(&LION_MARKS),
     mask(&LEOPARD_MARKS),
     mask(&TIGER_MARKS),
@@ -67,6 +70,7 @@ static MASKS: [Mask; 7] = [
     mask(&BOBCAT_MARKS),
     mask(&LIONESS_MARKS),
     mask(&LYNX_MARKS),
+    mask(&HOUSE_MARKS),
 ];
 
 const MIDDLE: Vec3 = vec3(0.0, -150.0, 60.0);
@@ -119,6 +123,15 @@ static LIONESS_MARKS: Marks = [
     [0.0, -192.0, 204.0], [74.0, -144.0, -19.0], [34.0, -27.0, -30.0], [0.0, -284.0, 35.0], [108.0, -185.5, 102.3],
 ];
 
+/// Solved from five photographs, one of them from the side of the nose.
+#[rustfmt::skip]
+static HOUSE_MARKS: Marks = [
+    [0.0, -2.6, 22.6], [0.0, -1.3, 19.8], [0.0, -3.1, 9.3], [6.9, -5.0, 17.7], [11.9, -18.4, 29.9],
+    [27.7, -27.8, 37.5], [20.0, -24.3, 34.8], [0.0, -3.6, 4.9], [11.0, -11.0, 0.6], [13.5, -26.1, 43.5],
+    [18.5, -9.5, 9.5], [0.0, -11.5, 37.0], [0.0, -22.0, 54.5], [0.0, -5.0, -6.0], [43.0, -41.0, 21.5],
+    [0.0, -52.0, 69.0], [30.0, -38.0, -3.0], [11.0, -11.0, -6.0], [0.0, -92.0, 24.0], [43.0, -50.0, 40.0],
+];
+
 /// Solved from five photographs, from the front round to the side.
 #[rustfmt::skip]
 static LYNX_MARKS: Marks = [
@@ -138,6 +151,7 @@ pub(crate) fn of(who: crate::cat_coat::Cat) -> usize {
         Cat::Puma => PUMA,
         Cat::Bobcat => BOBCAT,
         Cat::Lioness => LIONESS,
+        Cat::House => HOUSE,
         Cat::Lynx => LYNX,
     }
 }
@@ -205,6 +219,7 @@ pub(crate) fn ball(which: usize) -> [f32; 3] {
         TIGER => [52.5, -140.5, 122.5],
         PUMA => [31.5, -91.0, 75.0],
         BOBCAT => [22.8, -39.0, 49.8],
+        HOUSE => [18.8, -28.7, 34.6],
         LIONESS => [48.2, -127.2, 108.4],
         LYNX => [24.6, -38.4, 47.4],
         _ => LION_BALL,
