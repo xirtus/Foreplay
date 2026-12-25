@@ -65,7 +65,7 @@ impl Beast {
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
         let want = Intent::go(if matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse") { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
-        let want = if plan.name.ends_with("grey wolf") {
+        let want = if plan.name.ends_with("grey wolf") || plan.name == "dog" {
             want.head(Head::Up)
         } else {
             want

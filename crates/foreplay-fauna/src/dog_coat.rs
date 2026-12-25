@@ -54,22 +54,22 @@ impl Skin {
             // Pale over the eyes and on the cheeks and lips, deeper along the
             // middle of the forehead and on the bridge.
             let side = smooth(10.0, 40.0, m.x);
-            blend(&mut c, pale, 0.45 + 0.35 * side);
+            blend(&mut c, pale, (0.45 + 0.35 * side) * (1.0 - 0.8 * smooth(0.45, 1.0, back)));
             let brow = vec2((m.x - look.eye.x + 6.0) / 17.0, (m.y - look.eye.y - 19.0) / 9.0);
             blend(&mut c, pale * 1.05, smooth(1.4, 0.4, brow.length()) * 0.6);
             // Dark skin shows through round the eyes, most at the inner corner.
-            let ring = vec2(d.x / 1.25, d.y + 1.0).length().max(0.35 * d.z.abs());
-            blend(&mut c, look.bare * 2.0, smooth(19.0, 10.0, ring + 5.0 * p.w) * 0.72);
+            let ring = vec2(d.x / 1.25, if d.y > 0.0 { d.y * 1.5 } else { d.y }).length().max(0.35 * d.z.abs());
+            blend(&mut c, look.bare * 2.0, smooth(19.0, 10.0, ring + 5.0 * p.w) * 0.55);
             let tear = vec2(d.x + 14.0, d.y + 13.0).length();
-            blend(&mut c, look.bare * 2.5, smooth(16.0, 4.0, tear + 3.0 * p.w) * 0.42);
+            blend(&mut c, look.bare * 2.5, smooth(16.0, 4.0, tear + 3.0 * p.w) * 0.26);
             // Dusky round the nose and on the lips and the chin.
             let nose = vec3(m.x, m.y - 24.0, m.z + 8.0).length();
             blend(&mut c, look.bare * 2.5, smooth(40.0, 25.0, nose + 8.0 * p.w) * 0.35);
             let [z, y] = look.corner;
             let t = (m.z / z).clamp(0.0, 1.0);
-            let line = -12.0 + (y + 12.0) * t;
+            let line = -5.0 + (y + 5.0) * t.max(look.flews * 1.25 * smooth(2.0, 22.0, m.x));
             let near = (m.y - line + 3.0).abs();
-            blend(&mut c, look.bare * 1.5, smooth(7.0, 1.5, near + 2.0 * p.w) * smooth(z - 4.0, z + 6.0, m.z) * 0.75);
+            blend(&mut c, look.bare * 1.5, smooth(4.5, 1.0, near + 2.0 * p.w) * smooth(z - 4.0, z + 6.0, m.z) * 0.75);
             hair *= 0.45 + 0.55 * smooth(1.5, 7.0, near);
             // The short hair thins out over the edge of the nose.
             hair *= 0.30 + 0.70 * smooth(0.0, -6.0, bare);

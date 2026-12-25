@@ -230,23 +230,33 @@ impl Plan {
             .map(|i| {
                 let a = i as f32 / 14.0;
                 let mut from = front.lerp(corner, a.abs().powf(1.6));
+                let mut down = 0.0;
                 // The upper lip hangs over the lower one on either side.
                 let hang = match s.sight {
-                    AnimalEye::Wolf if s.dog.is_some() => 0.0070,
+                    AnimalEye::Wolf if s.dog.is_some() => 0.0,
                     AnimalEye::Wolf => 0.0045,
                     AnimalEye::Lynx => 0.0100,
                     _ => 0.0,
                 };
                 let back = a.abs().powf(1.6);
                 from.y -= hang * (back * std::f32::consts::PI).sin();
+                // Under the nose of a dog it stands like an A, then it
+                // follows the lower edge of the flews.
+                if let Some(look) = &s.dog {
+                    let deep = look.flews * smooth(0.04, 0.42, a.abs());
+                    from.y = front.y + (corner.y - front.y) * back.max(deep);
+                    from.x = a.signum() * 21.0 * look.skull.big * smooth(0.04, 0.42, a.abs());
+                    down = 0.8 * smooth(0.10, 0.45, a.abs());
+                }
                 let round = (a * 5.0).clamp(-1.5, 1.5);
-                surface(&skull, from, Vec3::X * round.sin() + ahead * round.cos())
+                surface(&skull, from, Vec3::X * round.sin() + ahead * round.cos() - Vec3::Y * down)
             })
             .collect();
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             let thin = if s.sight == AnimalEye::Wolf {
-                1.0 - 0.72 * smooth(0.70, 1.0, out)
+                let from = if s.dog.is_some() { 0.35 } else { 0.70 };
+                1.0 - 0.72 * smooth(from, 1.0, out)
             } else {
                 1.0
             };

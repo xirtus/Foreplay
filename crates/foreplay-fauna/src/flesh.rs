@@ -574,12 +574,12 @@ impl Plan {
                 let across = up.cross(open);
                 // Broad soon after the root, then a triangle with a round tip.
                 let t = (u / 0.42).min(1.0);
-                let wide = (0.50 + 0.50 * t * (2.0 - t))
-                    * (1.0 - smooth(0.46, 1.10, u)).powf(0.80).max(0.0)
+                let wide = (0.36 + 0.64 * t * (2.0 - t))
+                    * (1.0 - smooth(0.36, 1.08, u)).powf(0.85).max(0.0)
                     * (1.0 - u.powi(14)).max(0.0).sqrt();
                 let half = f.half * f.long * wide + 0.0008;
                 // Rolled at the root, nearly flat where it hangs.
-                let first = 0.9 + 1.0 * smooth(0.1, 0.8, f.at);
+                let first = 0.7 + 1.2 * smooth(0.1, 0.8, f.at);
                 let roll = first - (first - 0.45) * smooth(0.0, f.at + f.soft, u);
                 let a = v * roll;
                 let r = half / roll.min(1.57).sin();
