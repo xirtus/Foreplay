@@ -765,6 +765,7 @@ impl Plan {
             locks,
             ear: [0.150, std::f32::consts::PI],
             easy: [0.14, 0.06, -0.10],
+            high: [-0.06, -0.05, 0.06],
             graze: [1.25, 0.70, -1.30],
             bow: 0.35,
             flag: 0.55,

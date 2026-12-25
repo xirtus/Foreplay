@@ -217,10 +217,24 @@ pub fn dial(ui: &mut Ui, d: &Dial<'_>) -> (Rect, Option<Turned>) {
 pub enum Face<'a> {
     /// Part of a texture.
     Picture(egui::TextureId, Rect),
+    /// The same in another colour.
+    Tinted(egui::TextureId, Rect, Color32),
     /// Plain colours: the middle and the rest, for eyes, skin and hair.
     Swatch(Color32, Color32),
     /// Still being drawn.
     Waiting(&'a str),
+}
+
+impl Face<'_> {
+    /// A white thing dyed, in linear RGB.
+    #[must_use]
+    pub fn tinted(self, dye: [f32; 3]) -> Self {
+        match self {
+            // So that black cloth still shows its threads.
+            Self::Picture(id, uv) => Self::Tinted(id, uv, shown(dye.map(|v| v + 0.012), 1.25)),
+            other => other,
+        }
+    }
 }
 
 /// A picture to click, with a name under it.
@@ -246,6 +260,13 @@ pub fn card(ui: &mut Ui, size: Vec2, on: bool, name: &str, face: &Face<'_>) -> R
         Face::Picture(id, uv) => {
             egui::Image::from_texture((*id, pic.size()))
                 .uv(*uv)
+                .corner_radius(9.0)
+                .paint_at(ui, pic);
+        }
+        Face::Tinted(id, uv, colour) => {
+            egui::Image::from_texture((*id, pic.size()))
+                .uv(*uv)
+                .tint(*colour)
                 .corner_radius(9.0)
                 .paint_at(ui, pic);
         }
@@ -399,6 +420,24 @@ pub fn sign(p: &egui::Painter, a: Area, c: Pos2, r: f32, colour: Color32) {
             curve([(0.45, -0.25), (0.2, 0.0), (0.25, 0.1), (0.3, 0.9)], false);
             line(&[(-0.45, -0.25), (0.45, -0.25)]);
             line(&[(0.0, 0.35), (0.0, 0.9)]);
+        }
+        Area::Clothes => {
+            line(&[
+                (-0.3, -0.7),
+                (-0.9, -0.35),
+                (-0.7, 0.05),
+                (-0.45, -0.1),
+                (-0.45, 0.75),
+                (0.45, 0.75),
+                (0.45, -0.1),
+                (0.7, 0.05),
+                (0.9, -0.35),
+                (0.3, -0.7),
+            ]);
+            curve(
+                [(-0.3, -0.7), (-0.2, -0.38), (0.2, -0.38), (0.3, -0.7)],
+                false,
+            );
         }
         Area::Age => {
             line(&[(-0.5, -0.8), (0.5, -0.8)]);

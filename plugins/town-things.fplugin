@@ -11,11 +11,11 @@
     "crates/foreplay-showcase/src/play/things.rs"
   ],
   "entry": [
-    "Stands::in_town",
+    "Stands",
     "Hands",
-    "Court::in_town",
+    "Court",
     "Baller",
-    "things::Build"
+    "Build"
   ],
   "tags": [
     "sandbox",

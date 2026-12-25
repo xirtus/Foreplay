@@ -92,6 +92,8 @@ pub struct Plan {
     pub ear: [f32; 2],
     /// Bends of neck, nape and head when it goes easy, and all the way down.
     pub easy: [f32; 3],
+    /// The same when it lifts its head and looks.
+    pub high: [f32; 3],
     pub graze: [f32; 3],
     /// How far it lets its shoulders down to graze.
     pub bow: f32,
@@ -278,15 +280,20 @@ impl Plan {
 
     /// Flesh round the eyeballs, for the lids to lie on.
     pub(crate) fn sockets(&mut self) {
+        // Thin round the eye of a hare, whose ball stands out of its lids.
+        let [round, soft] = match self.sight {
+            foreplay_eyes::AnimalEye::Hare | foreplay_eyes::AnimalEye::Squirrel => [0.80, 0.45],
+            _ => [1.05, 0.7],
+        };
         for eye in self.eyes {
             self.flesh.push(Flesh {
                 bone: bone::HEAD,
                 a: eye,
                 b: eye,
-                ra: self.eye_radius * 1.05,
-                rb: self.eye_radius * 1.05,
+                ra: self.eye_radius * round,
+                rb: self.eye_radius * round,
                 wide: 1.0,
-                soft: self.eye_radius * 0.7,
+                soft: self.eye_radius * soft,
             });
         }
     }

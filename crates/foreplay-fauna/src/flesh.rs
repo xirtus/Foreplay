@@ -94,7 +94,9 @@ pub(crate) fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
 
 /// `f` of every number below `count`, in order, worked out on all cores.
 pub(crate) fn each<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let hands = std::thread::available_parallelism().map_or(1, usize::from).min(count.max(1));
+    let hands = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(count.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     // Small shares, as some take far longer than others.
     let share = (count / (hands * 8)).max(1);
@@ -197,9 +199,14 @@ impl Net {
         let [nx, ny, nz] = self.size;
         let mut id = vec![u32::MAX; self.value.len()];
         let (mut points, mut indices) = (Vec::new(), Vec::new());
+        // Nothing passes near most of the cells.
+        let far = 5.0 * self.cell;
         for z in 0..nz - 1 {
             for y in 0..ny - 1 {
                 for x in 0..nx - 1 {
+                    if self.value[self.index(x, y, z)].abs() > far {
+                        continue;
+                    }
                     let corner = |k: usize| {
                         let o = [k & 1, k >> 1 & 1, k >> 2];
                         let v = self.value[self.index(x + o[0], y + o[1], z + o[2])];
@@ -231,6 +238,9 @@ impl Net {
             for y in 1..ny - 1 {
                 for x in 1..nx - 1 {
                     let i = self.index(x, y, z);
+                    if self.value[i].abs() > far {
+                        continue;
+                    }
                     let inside = self.value[i] < 0.0;
                     for axis in 0..3 {
                         if inside == (self.value[i + step[axis]] < 0.0) {
@@ -288,26 +298,31 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" => (0.70, 0.90),
+            "grey wolf" => (0.70, 0.60),
+            "lynx" => (0.66, 0.50),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
-        let (full, thin) = if self.name == "grey wolf" {
-            (1.0, 0.0018)
-        } else {
-            (0.92, 0.0068)
+        let (full, thin) = match self.name {
+            "grey wolf" => (1.0, 0.0018),
+            "lynx" => (0.85, 0.0018),
+            _ => (0.92, 0.0068),
         };
         body.vertices = each(points.len(), |i| {
             let mut p = points[i];
             let mut n = Vec3::Y;
-            let shape = |p: Vec3| carved(&self.flesh, &self.hollows, p);
+            // Only what lies close can have a hand in it.
+            let reach = field(&self.flesh, p) + 0.02;
+            let close = |f: &&Flesh| f.distance(p) < reach + f.soft;
+            let near: Vec<Flesh> = self.flesh.iter().filter(close).copied().collect();
+            let shape = |p: Vec3| carved(&near, &self.hollows, p);
             for _ in 0..2 {
                 n = steepest(p, shape);
                 p -= n * (shape(p) / n.length_squared().max(0.25)).clamp(-cell, cell);
             }
             let mut v = self.dress(p, n.normalize_or(Vec3::Y));
             // Bare, wet skin in the nostrils and between the lips.
-            let deep = -field(&self.flesh, p);
+            let deep = -field(&near, p);
             let bare = smooth(0.0006, 0.0025, deep);
             let inner = vec3(0.016, 0.009, 0.009) * smooth(0.016, 0.001, deep);
             v.colour = v.colour.lerp(inner, bare);
@@ -352,12 +367,34 @@ impl Plan {
         let gaps: Vec<f32> = self.flesh.iter().map(|f| f.distance(pos)).collect();
         let least = gaps.iter().copied().fold(f32::MAX, f32::min);
         let mut on = (f32::MAX, 0);
+        let cat = matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(_)));
         for (f, &d) in self.flesh.iter().zip(&gaps) {
-            let give = 0.004 * self.skin.size + 0.22 * f.ra.max(f.rb);
+            // The skin of a cat hangs loose at its throat, and between its chest
+            // and its arms.
+            let hangs = cat && ((bone::CHEST..=bone::HEAD).contains(&f.bone) || (bone::LEGS..bone::LEGS + 10).contains(&f.bone));
+            let soft = if hangs { 0.35 } else { 0.22 };
+            let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
             let w = (-(d - least) / give).exp();
             pull[f.bone] = pull[f.bone].max(w);
             if d < on.0 {
                 on = (d, f.bone);
+            }
+        }
+        // How far a place lies under the jaw, on the throat of a cat: 0 to 1.
+        let throat = if cat {
+            let b = self.bones[bone::HEAD];
+            let along = (b.tail - b.head).normalize();
+            let deep = -(pos - b.head).dot(lie(Vec3::Y, along)) / b.head.distance(b.tail);
+            smooth(0.42, 0.66, deep)
+        } else {
+            0.0
+        };
+        // However thick a lion's neck is, his face belongs to his skull.
+        if cat && matches!(on.1, bone::NAPE | bone::NECK) {
+            let b = self.bones[bone::HEAD];
+            let along = b.tail - b.head;
+            if (pos - b.head).dot(along) > 0.25 * along.length_squared() && throat < 0.5 {
+                on.1 = bone::HEAD;
             }
         }
         // A skull is hard: only behind the eyes does the neck pull at its skin.
@@ -365,7 +402,7 @@ impl Plan {
             let b = self.bones[bone::HEAD];
             let along = b.tail - b.head;
             let t = (pos - b.head).dot(along) / along.length_squared();
-            let give = 1.0 - smooth(0.08, 0.32, t);
+            let give = (1.0 - smooth(0.08, 0.32, t)).max(throat);
             for (id, p) in pull.iter_mut().enumerate() {
                 *p *= if id == bone::HEAD { 1.0 } else { give };
             }
@@ -379,8 +416,26 @@ impl Plan {
         let way: Vec3 = bones
             .iter()
             .zip(weights)
-            .map(|(&b, w)| self.hair_way(b as usize) * w)
+            .map(|(&b, w)| {
+                // A tail that curls carries its hair along the curl.
+                let curl = b as usize == bone::TAIL && self.sight == foreplay_eyes::AnimalEye::Squirrel;
+                let way = if curl { self.curl(pos) } else { self.hair_way(b as usize) };
+                way * w
+            })
             .sum();
+        let way = if on.1 == bone::HEAD {
+            // Straight back it would burst from the front of lips and chin like
+            // a star: under the nose it hangs, over it it stands up.
+            let head = self.bones[bone::HEAD];
+            let (ahead, long) = (head.tail - head.head, head.head.distance(head.tail));
+            let ahead = ahead / long;
+            let up = lie(Vec3::Y, ahead);
+            let under = smooth(0.02, -0.06, (pos - head.tail).dot(up) / long);
+            let blunt = smooth(0.30, 0.75, normal.dot(ahead));
+            way + up * way.length() * blunt * (0.5 - 1.6 * under)
+        } else {
+            way
+        };
         let Spot {
             colour,
             hair,
@@ -397,6 +452,13 @@ impl Plan {
             bones,
             weights,
         }
+    }
+
+    /// The way the tail runs beside a point.
+    fn curl(&self, pos: Vec3) -> Vec3 {
+        let near = |f: &&Flesh| 1.0 / (f.distance(pos).max(0.0) + 0.02 * self.hip).powi(4);
+        let tail = self.flesh.iter().filter(|f| f.bone == bone::TAIL);
+        tail.map(|f| (f.b - f.a).normalize_or_zero() * near(&f)).sum::<Vec3>().normalize_or(Vec3::Y)
     }
 
     /// Hair lies from the nose back, down the neck, and down the legs.
@@ -452,15 +514,35 @@ impl Plan {
         let b = self.bones[id];
         let axis = b.tail - b.head;
         let (tall, up) = (axis.length(), axis.normalize());
-        let open = lie(vec3(side * 0.55, 0.0, 1.0), up);
+        let cat = matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(_)));
+        // One that listens turns them to the front.
+        let (out, own) = match self.name {
+            // A wolf's is a triangle, broadest at its root.
+            "grey wolf" => (0.30, Some((0.45, 0.28))),
+            "lynx" => (0.32, Some((0.52, 0.33))),
+            // Round, and as broad as high.
+            "raccoon" => (0.28, Some((0.36, 0.24))),
+            "brown bear" => (0.32, Some((0.38, 0.24))),
+            // A hare's face out to the sides.
+            "snowshoe hare" => (1.5, None),
+            "red squirrel" => (1.0, None),
+            "zebra" => (0.55, Some((0.36, 0.13))),
+            // Broadest where it grows out of the head, and round at the tip.
+            _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),
+            _ if cat => (0.40, Some((0.20, 0.36))),
+            _ => (0.55, None),
+        };
+        let open = lie(vec3(side * out, 0.0, 1.0), up);
         let across = up.cross(open);
         let k = self.skin.size;
         // A horse's is a tube for its first part.
         let shut = 0.40 * (self.ear[1] - 2.35);
         // Broad ears are round at the tip.
         let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
+        let root = if self.name == "snowshoe hare" { 0.07 } else { 0.13 };
+        let (blunt, root) = own.unwrap_or((blunt, root));
         let place = |v: f32, u: f32, thick: f32| {
-            let leaf = (std::f32::consts::PI * (0.13 + 0.87 * u.powf(0.85)))
+            let leaf = (std::f32::consts::PI * (root + (1.0 - root) * u.powf(0.85)))
                 .sin()
                 .max(0.0)
                 .powf(blunt);
@@ -510,14 +592,17 @@ impl Plan {
         let reach = lock.long / steps as f32;
         let (mut p, mut way) = (lock.root, lock.way.normalize_or(Vec3::NEG_Y));
         let own = |k: u64| dice(self.seed + 7, id * 8 + k) - 0.5;
+        let stiff = self.name == "zebra" && lock.bone != bone::TAIL;
         let mut path = vec![(p, Vec3::Y)];
         for i in 0..steps {
             let curl = vec3(own(1), 0.0, own(2)) * 0.35 * (i as f32 * 1.7 + own(3) * 9.0).sin();
-            way = (way + Vec3::NEG_Y * 0.42 + curl * 0.35).normalize();
+            // A zebra's mane stands, but for a little nod at the ends.
+            let fall = if stiff { 0.02 } else { 0.42 };
+            way = (way + Vec3::NEG_Y * fall + curl * if stiff { 0.10 } else { 0.35 }).normalize();
             p += way * reach;
             let gap = field(&self.flesh, p) - 0.006 * (1.0 + own(4));
             let out = slope(&self.flesh, p).normalize_or(Vec3::Y);
-            if gap < 0.0 && lock.bone != bone::TAIL {
+            if gap < 0.0 && lock.bone != bone::TAIL && !stiff {
                 p -= out * gap;
                 way = lie(way, out);
             }
@@ -537,7 +622,12 @@ impl Plan {
             Vertex {
                 pos: c + along.cross(out) * half,
                 normal: (out + along.cross(out) * (u - 0.5)).normalize_or(Vec3::Y),
-                colour: look.colour,
+                // It goes on with the stripes of the neck, dark at the ends.
+                colour: if stiff {
+                    root.colour.lerp(look.colour, smooth(0.50, 0.85, v))
+                } else {
+                    look.colour
+                },
                 rough: look.rough,
                 hair: look.hair,
                 grain: along,

@@ -891,6 +891,11 @@ impl CutPlan {
             let mut want = first.lerp(s.tip.normalize_or(n), smooth01(gone / turn_in)) + lean;
             want = want.lerp(self.from_crown(p) + lean, whorl);
             want.y -= self.gravity * smooth01((gone - late) / 7.0);
+            // Long hair follows the round of the head on top. Shooting straight
+            // off it, it makes the head look square.
+            let out = (p - Vec3::new(0.0, 165.0, 1.0)).normalize_or(n);
+            let round = smooth01((p.y - 165.0) / 5.0) * smooth01(gone / 1.5) * smooth01((s.length - 10.0) / 10.0);
+            want -= out * (want.normalize_or(n).dot(out) + 0.12).max(0.0) * want.length() * round;
             if let Some((tie, (_, tail))) = tie_at.zip(self.gather) {
                 let to = tie - p;
                 tied |= to.length() < 1.3;

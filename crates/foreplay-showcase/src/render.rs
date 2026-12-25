@@ -161,6 +161,10 @@ const DEFORM_RES: usize = 256;
 /// Rows for the player's veins behind the ground marks (skin.wgsl `SKIN_VEINS`):
 /// one buffer, because some devices allow very few.
 const VEIN_ROWS: usize = 32768;
+/// Rows after them for the wrinkles of each of [`WRINKLED`] people (`SKIN_CREASES`).
+const CREASE_ROWS: usize = 49_152;
+/// How many people in a picture can have wrinkles of their own.
+pub const WRINKLED: usize = 4;
 
 /// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
 /// static scene and the instanced props (street lamps, wall lanterns, the
@@ -683,6 +687,8 @@ pub struct Renderer {
     deform_buf: wgpu::Buffer,
     /// The veins in `deform_buf`.
     veins: Option<crate::play::skin::VeinTable>,
+    /// The wrinkles in `deform_buf`, by place.
+    creases: [Option<Arc<foreplay_persona::aging::CreaseTable>>; WRINKLED],
     deform_t: Option<f32>,
     deform_sent: f32,
 }
@@ -734,7 +740,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
                 foreplay_quarry::ROCK_LOOK_WGSL,
                 foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL,
-                src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))),
+                src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL,
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
             );
@@ -1518,7 +1524,8 @@ impl Renderer {
             alive_lamps: alive_lamp_lights(scene),
             caves,
             veins: None,
-            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: ((DEFORM_RES * DEFORM_RES + VEIN_ROWS) * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            creases: Default::default(),
+            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: ((DEFORM_RES * DEFORM_RES + VEIN_ROWS + WRINKLED * CREASE_ROWS) * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             deform: Some(deform),
             deform_t: None,
             deform_sent: f32::NEG_INFINITY,
@@ -1815,6 +1822,15 @@ impl Renderer {
         if let Some(v) = frame.veins.as_ref().filter(|v| v.len() <= VEIN_ROWS && self.veins.as_ref().is_none_or(|old| !Arc::ptr_eq(old, v))) {
             self.queue.write_buffer(&self.deform_buf, (DEFORM_RES * DEFORM_RES * 16) as u64, bytemuck::cast_slice(v));
             self.veins = Some(v.clone());
+        }
+        for w in frame.wrinkles.iter().filter(|w| (1..=WRINKLED).contains(&w.who) && w.table.rows().len() <= CREASE_ROWS) {
+            let at = |row: usize| ((DEFORM_RES * DEFORM_RES + VEIN_ROWS + (w.who - 1) * CREASE_ROWS + row) * 16) as u64;
+            let held = &mut self.creases[w.who - 1];
+            if held.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &w.table)) {
+                self.queue.write_buffer(&self.deform_buf, at(0), bytemuck::cast_slice(w.table.rows()));
+                *held = Some(w.table.clone());
+            }
+            self.queue.write_buffer(&self.deform_buf, at(foreplay_persona::aging::CreaseTable::FACE.start), bytemuck::cast_slice(&w.face));
         }
         self.ground_stamps.clone_from(&frame.ground_stamps);
         let mut skin_enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gpu skin") });
