@@ -170,6 +170,18 @@ pub const OX: Way = Way {
     squats: 0.24,
 };
 
+/// Giraffes filmed at a walk (Basu and others 2019): a foot stands for 0.70 of
+/// the stride at 1 m/s, and each m/s more makes the stride 1.2 m longer. And
+/// galloping, from a drone (Basu and others 2019): 1.43 m and 0.55 m more for
+/// each m/s, a foot standing for 0.39 at 5 m/s. The length of the slowest
+/// stride, the back and the start are guesses.
+pub const GIRAFFE: Way = Way {
+    stride: [[0.34, 2.75], [0.77, 1.26]],
+    stands: [[0.415, 0.194], [0.398, 0.126]],
+    bends: 0.20,
+    squats: 0.16,
+};
+
 /// The same rule for 200 kg: long strides for its short legs. How far a stiff,
 /// round trunk bends is a guess.
 pub const PIG: Way = Way {

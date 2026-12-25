@@ -24,7 +24,10 @@ pub enum Wild {
     Camel,
     /// Any cat.
     Cat(Cat),
+    /// The spotted hyena.
+    Hyena,
     Hippo,
+    Elephant,
     Croc(crate::croc::Croc),
     /// How much of the winter coat is through, in hundredths.
     Hare {
@@ -105,6 +108,7 @@ impl Skin {
             Wild::Dog => self.dog_at(&place, &self.dog.expect("a dog has a look")),
             Wild::Coyote => self.coyote_at(&place, bones),
             Wild::Fox => self.fox_at(&place, bones),
+            Wild::Hyena => self.hyena_at(&place, bones),
             Wild::FoxCartoon => self.fox_cartoon_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
             Wild::Cat(cat) => self.cat_at(cat, &place, bones),
@@ -113,6 +117,13 @@ impl Skin {
                 hair: 0.0,
                 rough: 0.40,
             },
+            Wild::Elephant => {
+                return Spot {
+                    colour: crate::elephant::dye(q).0,
+                    hair: 0.0,
+                    rough: 0.78,
+                };
+            }
             Wild::Croc(who) => {
                 return Spot {
                     colour: crate::croc_body::hide(who).dye(q).0,
@@ -1184,6 +1195,17 @@ impl Skin {
                 )
             }
             Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Hyena => {
+                // Thin grey fur, black only down in the cup, a pale fringe along the edges.
+                let deep = smooth(0.80, 0.25, across.abs()) * smooth(0.80, 0.25, up);
+                let c = if inside {
+                    vec3(0.250, 0.230, 0.205).lerp(vec3(0.030, 0.025, 0.023), deep)
+                } else {
+                    vec3(0.105, 0.080, 0.062)
+                };
+                let hair = if inside { 0.011 - 0.005 * deep } else { 0.009 };
+                (c, vec3(0.200, 0.165, 0.130), hair)
+            }
             Wild::Mouse if inside => (vec3(0.255, 0.180, 0.148), vec3(0.170, 0.122, 0.096), 0.006),
             Wild::Mouse => (vec3(0.185, 0.130, 0.098), vec3(0.160, 0.115, 0.090), 0.012),
             Wild::Wolf { .. } => {
@@ -1245,7 +1267,7 @@ impl Skin {
                 (c, edge, hair)
             }
             // Their ears are part of the skin.
-            Wild::Hippo | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
+            Wild::Hippo | Wild::Elephant | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
             Wild::Camel => {
                 let c = if inside { 0.62 } else { 1.0 };
                 (
@@ -1272,7 +1294,7 @@ impl Skin {
     }
 
     pub(crate) fn whisker(&self) -> Vec3 {
-        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::FoxCartoon | Wild::Dog | Wild::Squirrel)) {
+        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::FoxCartoon | Wild::Dog | Wild::Squirrel | Wild::Hyena)) {
             Vec3::splat(0.018)
         } else if matches!(self.wild, Some(Wild::Bear)) {
             Vec3::splat(0.03)
