@@ -23,6 +23,7 @@ fn all(seed: u64) -> [Plan; 35] {
         Plan::bulldog(seed),
         Plan::coyote(seed),
         Plan::fox(seed),
+        Plan::fox_cartoon(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
         Plan::cow(seed),

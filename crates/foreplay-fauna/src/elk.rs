@@ -6,6 +6,7 @@
 //! (`tools/marks/elk.json`), the trunk read off six side views.
 
 use crate::coat::{Skin, Spot, noise, smooth};
+use crate::fox_coat::{along, stroke};
 use crate::muscle::surface;
 use crate::paws::{On, Skull};
 use crate::plan::{Flesh, Plan, bone, bone::*, dice, mirror};
@@ -24,21 +25,22 @@ pub(crate) const SKULL: Skull = Skull {
     lean: 0.45,
     rows: &[
     // The braincase and the broad forehead between the eyes.
-    (Mid(HEAD), [0.0, -375.0, 143.0], [0.0, -300.0, 138.0], 72.0, 66.0, 1.02, 30.0),
+    (Mid(HEAD), [0.0, -375.0, 134.0], [0.0, -300.0, 133.0], 70.0, 66.0, 1.10, 30.0),
     (Mid(HEAD), [0.0, -322.0, 138.0], [0.0, -215.0, 103.0], 64.0, 50.0, 1.30, 30.0),
     // The long straight bridge.
     (Mid(HEAD), [0.0, -215.0, 103.0], [0.0, -70.0, 63.0], 50.0, 38.0, 0.98, 26.0),
     (Mid(HEAD), [0.0, -90.0, 48.0], [0.0, -5.0, 46.0], 46.0, 36.0, 1.16, 24.0),
     // Lips, wider than the bridge over them.
-    (Side(HEAD), [20.0, -8.0, 33.0], [29.0, -70.0, 22.0], 23.0, 30.0, 1.0, 16.0),
-    (Mid(HEAD), [0.0, -33.0, -3.0], [0.0, -78.0, -3.0], 17.0, 26.0, 1.40, 14.0),
+    (Side(HEAD), [27.0, -6.0, 37.0], [33.0, -70.0, 26.0], 27.0, 31.0, 1.0, 16.0),
+    // The lower lip: a broad pale cushion that shows under the upper one.
+    (Mid(HEAD), [0.0, -19.0, -7.0], [0.0, -82.0, -7.0], 17.0, 27.0, 2.0, 13.0),
     // The jaw, deep at the back where the cheek teeth grind.
     (Mid(HEAD), [0.0, -78.0, -4.0], [0.0, -225.0, -2.0], 27.0, 46.0, 1.00, 24.0),
     (Side(HEAD), [22.0, -150.0, 18.0], [46.0, -292.0, 12.0], 38.0, 62.0, 1.0, 34.0),
     (Side(HEAD), [26.0, -120.0, 44.0], [50.0, -262.0, 58.0], 35.0, 50.0, 1.0, 30.0),
     // The orbit stands out from the skull like a bracket.
-    (Side(HEAD), [66.0, -232.0, 129.0], [82.0, -292.0, 142.0], 15.0, 24.0, 1.0, 22.0),
-    (Side(HEAD), [54.0, -190.0, 78.0], [80.0, -302.0, 88.0], 23.0, 30.0, 1.0, 24.0),
+    (Side(HEAD), [72.0, -232.0, 127.0], [89.0, -292.0, 141.0], 15.0, 24.0, 1.0, 22.0),
+    (Side(HEAD), [57.0, -190.0, 78.0], [84.0, -302.0, 88.0], 23.0, 30.0, 1.0, 24.0),
     // The roots of ears and antlers.
     (Side(HEAD), [78.0, -385.0, 138.0], [102.0, -398.0, 150.0], 36.0, 31.0, 1.0, 20.0),
     (Side(HEAD), [64.0, -346.0, 180.0], [79.0, -364.0, 212.0], 27.0, 27.0, 1.0, 18.0),
@@ -50,7 +52,7 @@ pub(crate) const SKULL: Skull = Skull {
 };
 
 /// The middle of the pupil on the skull, for the coat round the eye.
-pub(crate) const PUPIL: Vec3 = Vec3::new(106.0, 118.0, -262.0);
+pub(crate) const PUPIL: Vec3 = Vec3::new(112.0, 114.0, -262.0);
 
 /// Bone, from, to (up and ahead), the radius at both ends, width over depth,
 /// softness; metres.
@@ -112,14 +114,14 @@ pub(crate) fn curve(p: &[([f32; 3], f32)], n: usize) -> Vec<(Vec3, f32)> {
 fn antlers(seed: u64) -> Vec<Vec<(Vec3, f32)>> {
     #[rustfmt::skip]
     const BEAM: &[([f32; 3], f32)] = &[
-        ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.036, 0.040, 0.000], 0.029), ([0.155, 0.128, -0.080], 0.027),
-        ([0.305, 0.248, -0.215], 0.025), ([0.420, 0.440, -0.335], 0.023), ([0.485, 0.665, -0.400], 0.020),
+        ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.026, 0.050, -0.006], 0.029), ([0.105, 0.165, -0.085], 0.027),
+        ([0.250, 0.300, -0.215], 0.025), ([0.420, 0.440, -0.335], 0.023), ([0.485, 0.665, -0.400], 0.020),
         ([0.480, 0.880, -0.440], 0.013), ([0.430, 1.050, -0.500], 0.004),
     ];
     // Where on the beam each begins, then where it goes from there.
     #[rustfmt::skip]
     const TINES: &[(f32, [[f32; 3]; 3], f32)] = &[
-        (4.00, [[0.070, -0.010, 0.145], [0.135, 0.020, 0.270], [0.150, 0.140, 0.355]], 0.018),
+        (4.00, [[0.085, 0.020, 0.125], [0.160, 0.070, 0.250], [0.180, 0.200, 0.330]], 0.018),
         (4.55, [[0.095, 0.010, 0.120], [0.165, 0.060, 0.235], [0.185, 0.190, 0.300]], 0.017),
         (6.10, [[0.055, 0.050, 0.110], [0.070, 0.150, 0.185], [0.045, 0.280, 0.200]], 0.015),
         (7.60, [[0.060, 0.090, 0.095], [0.075, 0.240, 0.150], [0.030, 0.430, 0.140]], 0.017),
@@ -141,8 +143,12 @@ fn antlers(seed: u64) -> Vec<Vec<(Vec3, f32)>> {
             let a = beam[i].0;
             let long = 1.0 + 0.24 * own(10 + k as u64);
             // A tine flares out where it leaves the beam.
-            let near = a + Vec3::from_array(to[0]) * long * 0.22;
-            let mut line = vec![(a.to_array(), 1.45 * r), (near.to_array(), 1.12 * r)];
+            let out = |k: f32| (a + Vec3::from_array(to[0]) * long * k).to_array();
+            let mut line = vec![
+                (out(0.0), 0.88 * beam[i].1),
+                (out(0.20), (1.70 * r).min(0.95 * beam[i].1)),
+                (out(0.42), 1.22 * r),
+            ];
             for (j, p) in to.iter().enumerate() {
                 let q = a + Vec3::from_array(*p) * long;
                 line.push((q.to_array(), r * [0.92, 0.72, 0.18][j]));
@@ -256,7 +262,7 @@ impl Plan {
         plan.carve(
             &skull,
             &SKULL,
-            [[24.0, 22.0, 58.0], [33.0, 4.0, 60.0], [44.0, -12.0, 68.0]],
+            [[21.0, 23.0, 49.0], [33.0, 10.0, 58.0], [41.0, -4.0, 73.0]],
             [-20.0, -85.0, 7.0],
             1.0,
         );
@@ -266,7 +272,7 @@ impl Plan {
         plan.eye_radius = 19.0 * MM;
         let out = plan.gaze.normalize();
         let eye =
-            surface(&skull, v(SKULL.at([78.0, -262.0, 117.0])), out) - out * 0.52 * plan.eye_radius;
+            surface(&skull, v(SKULL.at([85.0, -262.0, 113.0])), out) - out * 0.52 * plan.eye_radius;
         plan.eyes = [eye, mirror(eye)];
         plan.sockets();
         plan.antlers = if bull { antlers(seed) } else { Vec::new() };
@@ -341,55 +347,28 @@ impl Skin {
         if p.on == bone::HEAD {
             let m = SKULL.mm(q);
             let m = vec3(m.x.abs(), m.y, m.z);
-            let pad = m.z > -9.0 + 0.25 * (m.x - 20.0).max(0.0) - 0.35 * (m.y - 58.0).max(0.0)
-                && m.y > 24.0
-                && m.y < 88.0 - 0.4 * m.x
-                && m.x < 47.0;
-            if pad {
+            let pad = Self::elk_pad(m);
+            if pad > 0.0 {
                 return Spot {
-                    colour: black * (1.0 + 2.0 * p.mottle),
+                    colour: black * 0.45 * (1.0 + 2.0 * p.mottle),
                     hair: 0.0,
-                    rough: 0.74,
+                    rough: 0.36,
                 };
             }
-            hair = 0.006 + 0.004 * smooth(-60.0, -230.0, m.z);
+            hair = 0.0045 + 0.004 * smooth(-60.0, -230.0, m.z);
             hair += 0.050
-                * smooth(-215.0, -320.0, m.z)
+                * smooth(-235.0, -330.0, m.z)
                 * smooth(40.0, -40.0, m.y)
                 * if bull { 1.0 } else { 0.35 };
             // Short before the eye, or it could not see ahead.
             hair *= 1.0 - 0.70 * smooth(58.0, 26.0, (m - PUPIL - vec3(0.0, 0.0, 14.0)).length());
             // Curls between the antlers.
-            hair += 0.018 * smooth(-270.0, -340.0, m.z) * smooth(140.0, 190.0, m.y);
-            c = vec3(0.066, 0.043, 0.031) * (1.0 + p.mottle + 0.12 * stroke);
-            // Dusky grey down the bridge, and dark lips.
-            let bridge = smooth(66.0, 34.0, m.x) * smooth(50.0, 80.0, m.y + 0.32 * m.z);
-            blend(
-                &mut c,
-                vec3(0.046, 0.034, 0.029),
-                bridge * smooth(-300.0, -230.0, m.z) * 0.75,
-            );
-            blend(&mut c, brown * 0.75, smooth(-70.0, -25.0, m.z) * 0.70);
-            // Tan round the eye, darkest where the tears run.
-            let d = m - PUPIL;
-            let far = vec3(d.x * 0.5, d.y, d.z).length();
-            blend(
-                &mut c,
-                vec3(0.160, 0.096, 0.055),
-                smooth(62.0, 34.0, far + 160.0 * w) * 0.62,
-            );
-            let tear = smooth(6.5, 2.5, (d.y + 0.62 * d.z.max(0.0) + 6.0).abs())
-                * smooth(20.0, 30.0, d.z)
-                * smooth(74.0, 58.0, d.z);
-            blend(&mut c, black, tear * 0.90);
-            // The pale chin.
-            let chin = smooth(2.0, -10.0, m.y) * smooth(-105.0, -70.0, m.z);
-            blend(&mut c, vec3(0.210, 0.145, 0.095), chin * 0.75);
-            blend(
-                &mut c,
-                brown * 0.8,
-                smooth(30.0, -30.0, m.y) * smooth(-150.0, -240.0, m.z) * 0.70,
-            );
+            let curls = smooth(150.0, 180.0, m.y + 60.0 * w - 0.16 * m.x + 7.0 * stroke)
+                * smooth(-205.0, -262.0, m.z);
+            hair += if bull { 0.022 } else { 0.008 } * curls;
+            c = self.elk_face(p, m, stroke, curls * if bull { 1.0 } else { 0.6 });
+            hair *= smooth(0.0, -5.0, pad).max(0.3);
+            blend(&mut c, black, smooth(-1.8, 0.0, pad) * 0.8);
         } else if p.on == bone::TAIL {
             c = cream;
             hair = 0.040;
@@ -431,7 +410,7 @@ impl Skin {
             let edge = q.z - 0.34 * (q.y - 1.18) + 3.0 * w + 0.07 * stroke;
             let from = if bull { 0.520 } else { 0.68 };
             let mane = smooth(from - 0.20, from + 0.16, edge + 0.12 * stroke);
-            let deep = if bull { brown * 0.56 } else { brown * 1.5 };
+            let deep = if bull { brown * 0.85 } else { brown * 1.5 };
             // Browner along the nape than under the throat.
             let nape = smooth(0.1, 0.7, n.y - 0.3 * n.z);
             blend(
@@ -452,6 +431,148 @@ impl Skin {
             hair,
             rough: 0.68,
         }
+    }
+
+    /// Inside the wet leather of the nose: two horns over the nostrils, a waist
+    /// between them, and a broad foot on the lip.
+    fn elk_pad(m: Vec3) -> f32 {
+        let half = along(
+            &[
+                [78.0, 26.0],
+                [70.0, 36.0],
+                [62.0, 29.0],
+                [52.0, 20.0],
+                [44.0, 27.0],
+                [36.0, 26.0],
+                [26.0, 17.0],
+                [16.0, 8.0],
+            ],
+            m.y,
+        );
+        let top = 70.0 + 9.0 * smooth(6.0, 26.0, m.x) - m.y;
+        (half - m.x).min(top).min(m.y - 15.0).min(m.z + 14.0)
+    }
+
+    /// A grey mask with cream over the eyes and down the cheeks, dark hollows
+    /// before them, and a pale muzzle. The places were read off a photograph
+    /// through the camera it was taken with.
+    fn elk_face(&self, p: &Place, m: Vec3, strands: f32, curls: f32) -> Vec3 {
+        let torn = noise(p.q * vec3(60.0, 60.0, 26.0), self.seed + 31);
+        let fine = noise(p.q * vec3(300.0, 300.0, 190.0), self.seed + 33);
+        let cream = vec3(0.560, 0.460, 0.330);
+        let tan = vec3(0.250, 0.170, 0.105);
+        let dark = vec3(0.034, 0.027, 0.024);
+        // Tan on the sides, mauve grey along the bridge, tan again on the brow.
+        let mut c = tan * (1.0 + p.mottle);
+        let bridge = smooth(74.0, 44.0, m.x + 6.0 * torn) * smooth(30.0, 60.0, m.y + 0.10 * m.z);
+        blend(&mut c, vec3(0.235, 0.200, 0.186), bridge);
+        let brow = 0.8 * smooth(-165.0, -205.0, m.z) * smooth(128.0, 150.0, m.y);
+        blend(&mut c, vec3(0.310, 0.245, 0.195), brow * 0.8);
+        c *= 1.0 + 0.16 * fine;
+        // Dark hollows before the brows, run together in a ragged V.
+        let hollow = stroke(
+            m,
+            &[
+                [80.0, 148.0, -244.0, 7.0],
+                [70.0, 138.0, -214.0, 15.0],
+                [55.0, 128.0, -193.0, 18.0],
+                [40.0, 121.0, -158.0, 15.0],
+                [27.0, 115.0, -118.0, 9.0],
+            ],
+        );
+        blend(
+            &mut c,
+            dark,
+            smooth(2.1, 0.2, hollow + 0.75 * torn + 0.30 * fine) * 0.90,
+        );
+        // Cream: a ridge over the eye, round in front of it, and down the cheek.
+        let ridge = stroke(
+            m,
+            &[
+                [106.0, 146.0, -330.0, 15.0],
+                [110.0, 143.0, -288.0, 13.0],
+                [96.0, 141.0, -250.0, 9.0],
+                [88.0, 128.0, -225.0, 7.0],
+            ],
+        );
+        blend(&mut c, cream, smooth(1.5, 0.6, ridge + 0.3 * torn) * 0.92);
+        let cheek = stroke(
+            m,
+            &[
+                [104.0, 88.0, -248.0, 10.0],
+                [88.0, 82.0, -194.0, 15.0],
+                [82.0, 58.0, -172.0, 12.0],
+            ],
+        );
+        blend(&mut c, cream, smooth(1.6, 0.5, cheek + 0.3 * torn) * 0.86);
+        // The slit of the tear gland.
+        let tear = stroke(m, &[[96.0, 109.0, -236.0, 5.5], [80.0, 98.0, -188.0, 3.5]]);
+        blend(
+            &mut c,
+            vec3(0.022, 0.014, 0.011),
+            smooth(1.5, 0.6, tear) * 0.95,
+        );
+        // Round the eye itself it is brown.
+        let eye = (m - PUPIL).length();
+        blend(
+            &mut c,
+            vec3(0.120, 0.062, 0.038),
+            smooth(31.0, 22.0, eye) * 0.75,
+        );
+        // A pale band across the muzzle, and a dark spot over the nose.
+        let band = smooth(-66.0, -44.0, m.z) * smooth(52.0, 74.0, m.y + 0.25 * m.x);
+        blend(&mut c, vec3(0.500, 0.415, 0.360), band * 0.88);
+        let side = smooth(-74.0, -50.0, m.z) * (1.0 - smooth(58.0, 76.0, m.y));
+        blend(&mut c, vec3(0.300, 0.185, 0.120), side * 0.85);
+        let spot = vec3(m.x / 19.0, (m.y - 82.0) / 13.0, (m.z - 10.0) / 22.0).length();
+        blend(&mut c, dark, smooth(1.25, 0.55, spot + 0.15 * torn) * 0.90);
+        // Folds of loose skin where the muzzle begins.
+        let bow = m.z - 0.55 * (m.x - 20.0).max(0.0);
+        let fold = (0.5 + 0.5 * ((bow + 5.0 * torn) * 0.42).sin()).powi(2);
+        let at = smooth(-112.0, -92.0, bow)
+            * smooth(-50.0, -64.0, bow)
+            * smooth(12.0, 36.0, m.x)
+            * smooth(82.0, 70.0, m.x)
+            * smooth(38.0, 62.0, m.y);
+        blend(&mut c, vec3(0.038, 0.026, 0.020), fold * at * 0.90);
+        // Rust round the nostrils, white in their lower corners.
+        let rust = stroke(
+            m,
+            &[
+                [44.0, 72.0, -4.0, 7.0],
+                [46.0, 52.0, 4.0, 11.0],
+                [40.0, 34.0, 12.0, 7.0],
+            ],
+        );
+        blend(
+            &mut c,
+            vec3(0.150, 0.062, 0.030),
+            smooth(1.5, 0.5, rust + 0.3 * torn) * 0.85,
+        );
+        let pale = vec3((m.x - 34.0) / 8.0, (m.y - 44.0) / 5.0, (m.z - 16.0) / 14.0).length();
+        blend(
+            &mut c,
+            vec3(0.600, 0.530, 0.440),
+            smooth(1.3, 0.6, pale) * 0.85,
+        );
+        // Under the mouth: white on either side, dusky in the middle.
+        let low = smooth(4.0, -1.0, m.y + 3.0 * torn) * smooth(-74.0, -34.0, m.z + 10.0 * torn);
+        let middle = smooth(24.0, 10.0, m.x + 5.0 * torn) * smooth(-2.0, -12.0, m.y);
+        blend(
+            &mut c,
+            vec3(0.740, 0.680, 0.580).lerp(vec3(0.070, 0.048, 0.034), middle * 0.9),
+            low * 0.95,
+        );
+        // Down the throat it goes over into the mane.
+        let throat = smooth(28.0, -20.0, m.y) * smooth(-140.0, -230.0, m.z);
+        blend(&mut c, vec3(0.055, 0.031, 0.019), throat * 0.85);
+        // The curls: dark, rust and straw in whole locks.
+        let lock = noise(p.q * vec3(34.0, 24.0, 24.0), self.seed + 35) + 0.35 * strands;
+        let curl = vec3(0.036, 0.022, 0.016)
+            .lerp(vec3(0.200, 0.092, 0.038), smooth(-0.25, 0.20, lock))
+            .lerp(vec3(0.480, 0.340, 0.205), smooth(0.20, 0.60, lock));
+        blend(&mut c, curl, curls * 0.94);
+        c
     }
 
     pub(crate) fn elk_ear(&self, across: f32, up: f32, inside: bool) -> Spot {

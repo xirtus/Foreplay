@@ -725,6 +725,7 @@ fn main() {
         "german_shepherd" => Plan::german_shepherd(seed),
         "coyote" => Plan::coyote(seed),
         "fox" => Plan::fox(seed),
+        "foxtoon" => Plan::fox_cartoon(seed),
         "husky" => Plan::husky(seed),
         "dachshund" => Plan::dachshund(seed),
         "greyhound" => Plan::greyhound(seed),
