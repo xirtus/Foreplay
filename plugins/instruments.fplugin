@@ -1,0 +1,31 @@
+{
+  "id": "instruments",
+  "name": "Instruments to play",
+  "category": "character",
+  "summary": "An upright piano, a classical guitar and a five-piece drum kit with four cymbals, with bench, stool and footstool. Keys, pedals, strings, sticks, beater and cymbals move with the notes, just where Instinct's musicians have their fingers.",
+  "status": "experimental",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/instruments.rs"
+  ],
+  "entry": [
+    "instruments::piano",
+    "instruments::guitar",
+    "instruments::drums",
+    "instruments::stick"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "learned-motion"
+  ],
+  "tags": [
+    "character",
+    "props"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [
+    "docs/LEARNED_ANIMATION.md"
+  ],
+  "notes": "Pictures: cargo run --release -p foreplay-showcase --example music_stills -- OUT.rgb Signe piano 5.6 1 640 480 12 (raw rgb24 frames; more in docs/LEARNED_ANIMATION.md)"
+}

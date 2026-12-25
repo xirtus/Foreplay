@@ -35,7 +35,7 @@ fn web(colour: Vec3, clear: f32, ray: f32) -> Film {
 /// them to 1; `t` counts them.
 fn worms(t: f32, p: Vec2) -> f32 {
     let t = t + 0.55 * noise(p) + 0.25 * noise(p * 2.3 + 5.1);
-    smooth(0.05, 0.75, (t * TAU).cos() + 0.45 * noise(p * 3.1 + 11.0))
+    smooth(0.25, 0.85, (t * TAU).cos() + 0.45 * noise(p * 3.1 + 11.0))
 }
 
 const ANGEL: Photo = Photo {
@@ -215,8 +215,8 @@ pub static CORTEZ_ANGEL: Plan = Plan {
 /// Dark, laced with fine lines of sea green; a hem of bright blue above.
 fn laced(u: f32, v: f32, ray: f32, above: bool) -> Film {
     let k = worms(
-        v * 15.0 + 9.0 * u,
-        vec2(u * 30.0, v * 8.0 + if above { 0.0 } else { 40.0 }),
+        v * 21.0 + 12.0 * u,
+        vec2(u * 40.0, v * 11.0 + if above { 0.0 } else { 40.0 }),
     );
     let ground = vec3(0.026, 0.028, 0.020);
     let line = vec3(0.150, 0.330, 0.245).lerp(vec3(0.33, 0.35, 0.25), smooth(0.45, 0.1, u));
@@ -253,20 +253,14 @@ fn cortez_angel(s: &Spot) -> Coat {
         ],
         p,
     ) + rag;
-    // Each scale bears an upright line on its hem, broken here and there; so
-    // the flank is laced from back to belly.
-    let wander = 0.20 * noise(s.p * 48.0) + 0.26 * (s.own - 0.5);
-    let thick = 0.05 * noise(s.p * 21.0 + 3.0) + 0.04 * (s.own * 7.0).sin();
+    // Fine upright lines wander over the flank from back to belly.
     let aft = smooth(0.18, 0.40, bar + 0.35 * (p.y - 0.10).abs())
         * smooth(0.02, 0.12, (p.y + 0.02).abs());
-    let thick = thick - 0.075 * aft;
-    let line = smooth(0.27 + wander - thick, 0.40 + wander - thick, s.on.x)
-        * smooth(0.86 + wander + thick, 0.70 + wander + thick, s.on.x)
-        * smooth(
-            0.53,
-            0.37,
-            s.on.y.abs() + 0.22 * ((s.own * 13.0).fract() - 0.5),
-        );
+    // They follow the bar and spread behind it, joining here and there.
+    let line = worms(
+        bar * 104.0 + 0.3 * (s.own - 0.5),
+        vec2(p.x * 76.0, p.y * 30.0),
+    );
     let mid = smooth(0.09, 0.19, bar) * smooth(0.46, 0.26, bar);
     let cream = vec3(0.34, 0.335, 0.215);
     let sea = vec3(0.155, 0.330, 0.245);
@@ -279,11 +273,14 @@ fn cortez_angel(s: &Spot) -> Coat {
     );
     // The yellow bar, of broken strokes, and thin gold in the dark before it.
     let gold = vec3(0.70, 0.490, 0.022);
-    let stroke =
-        smooth(0.12, 0.24, s.on.x) * smooth(0.98, 0.86, s.on.x) * smooth(0.52, 0.42, s.on.y.abs());
+    // Whole in its middle, with dark islands towards its ragged edges.
+    let from = (bar + 0.004).abs();
+    let isle = worms(bar * 62.0 + 0.2, vec2(p.x * 60.0, p.y * 58.0))
+        * smooth(-0.75, -0.25, noise(vec2(p.x * 95.0, p.y * 62.0)));
+    let stroke = isle;
     c = c.over(
         hue(gold * (0.85 + 0.4 * s.own)),
-        0.95 * smooth(0.040, 0.026, (bar + 0.004).abs() + 0.012 * (s.own - 0.5)) * stroke,
+        0.95 * smooth(0.040, 0.030, from + 1.4 * rag) * stroke,
     );
     let fore = smooth(-0.035, -0.060, bar);
     c = c.over(hue(night.lerp(vec3(0.42, 0.29, 0.030), 0.55 * line)), fore);
@@ -299,7 +296,7 @@ fn cortez_angel(s: &Spot) -> Coat {
         p,
     );
     let up = smooth(0.040, 0.085, p.y);
-    let solid = smooth(0.010, -0.050, nape + rag);
+    let solid = smooth(0.000, -0.080, nape + 1.5 * rag);
     let yellow = hue(vec3(0.62, 0.405, 0.014) * (1.0 + 0.12 * cloud));
     c = c.over(
         yellow,
@@ -572,12 +569,12 @@ fn cortez_rainbow(s: &Spot) -> Coat {
     let there = smooth(0.96, 0.80, s.up) * smooth(0.02, 0.20, s.up);
     c = c.over(
         hue(sky),
-        0.42 * stroke * there * (0.45 + 0.55 * (s.own * 5.0).fract()),
+        0.60 * stroke * there * (0.45 + 0.55 * (s.own * 5.0).fract()),
     );
     // Gold along the middle of the tail stem.
     c = c.over(
         hue(vec3(0.42, 0.40, 0.10)),
-        0.60 * smooth(0.20, 0.06, (s.up - 0.50 + 0.10 * cloud).abs())
+        0.25 * smooth(0.20, 0.06, (s.up - 0.50 + 0.10 * cloud).abs())
             * smooth(0.48, 0.66, p.x)
             * smooth(0.99, 0.90, p.x)
             * smooth(0.30, 0.55, s.on.x),
@@ -593,7 +590,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         [0.300, -0.080],
         [0.225, -0.13],
     ];
-    let saddle = smooth(0.006, -0.006, past(&hind, p) + rag);
+    let saddle = smooth(0.006, -0.006, past(&hind, p) + rag) * smooth(-0.090, -0.060, p.y + rag);
     let green = smooth(-0.016, 0.004, past(&hind, p) + rag);
     c = c.over(
         hue(
@@ -613,7 +610,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
     ];
     let head = (smooth(0.004, -0.004, past(&nape, p) + 0.5 * rag) * smooth(0.0, 0.012, p.y))
         .max(smooth(0.0015, -0.0015, s.cover) * smooth(0.10, 0.08, p.y));
-    let mauve = vec3(0.150, 0.060, 0.185) * (1.0 + 0.30 * cloud + 0.10 * fine);
+    let mauve = vec3(0.090, 0.045, 0.210) * (1.0 + 0.30 * cloud + 0.10 * fine);
     let crown = vec3(0.030, 0.105, 0.33);
     let mut h = hue(mauve.lerp(crown, 0.8 * smooth(0.62, 0.95, s.up + 0.10 * cloud)));
     let cheek = [
@@ -631,8 +628,8 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         0.028,
         (p - vec2(0.262, 0.052)).abs().max_element() + rag,
     );
-    let sea = vec3(0.020, 0.360, 0.250).lerp(
-        vec3(0.016, 0.220, 0.62),
+    let sea = vec3(0.014, 0.120, 0.440).lerp(
+        vec3(0.014, 0.060, 0.58),
         smooth(0.45, 0.15, s.up + 0.10 * cloud),
     );
     h = h.over(
@@ -640,7 +637,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         smooth(0.003, -0.003, low).max(tab),
     );
     h = h.over(
-        hue(vec3(0.030, 0.230, 0.60)),
+        hue(vec3(0.024, 0.110, 0.60)),
         0.9 * smooth(0.055, 0.025, p.x + 0.5 * p.y.abs() + rag),
     );
     let smudge = ((p - vec2(0.072, -0.030)) * vec2(1.0, 1.5)).length();

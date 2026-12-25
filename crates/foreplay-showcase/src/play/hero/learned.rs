@@ -138,13 +138,11 @@ impl Learned {
     pub fn new(db: Arc<Database>, sk: &Skeleton) -> Option<Self> {
         let scale = driver(&db.skeleton, sk)?.leg_ratio;
         let driver = driver(&db.skeleton.scaled(scale), sk)?;
-        let mut reflex = Reflex::new(u64::from(scale.to_bits()));
-        reflex.may_fall = true;
         Some(Self {
             runs: db.names.iter().map(|n| n.starts_with("run")).collect(),
             matcher: Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0),
             db,
-            reflex,
+            reflex: Reflex::new(u64::from(scale.to_bits())),
             lying: Default::default(),
             wits: Wits::default(),
             mood: [0.0; 7],
@@ -226,6 +224,9 @@ impl Learned {
         self.matcher.allowed.clear();
         self.matcher.allowed.extend(self.runs.iter().map(|r| run || !r));
         self.reflex.wits = self.wits;
+        // A player who minds the way gets away with a stumble: lying there is
+        // for the careless and the worn out.
+        self.reflex.may_fall = self.wits.attention < 0.8 || self.wits.tired > 0.7;
         self.reflex.mood = self.mood;
         self.reflex.follow(&mut self.matcher, pos / k, yaw, vel / k, &|p| ground(p * k) / k, &mut self.out);
         self.startle = self.reflex.startle().map(|s| Startle { at: s.at * k, ..s }).or(self.startle);
