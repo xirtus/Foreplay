@@ -96,7 +96,7 @@ fn folded(rho: f32, th: f32, seed: u32) -> f32 {
         * smoothstep(0.85, 0.5, rho);
     let dents = 0.85 * soft(1.1, 0xf04d) + 0.13 * soft(3.0, 0xf05d).abs() + 0.012 * soft(9.0, 0xf06d);
     let ball = 1.9 * (1.0 - rho * rho);
-    ball + 0.62 * collar + 0.10 * lip * low - 0.20 * crease + 0.16 * ray + dents * smoothstep(0.0, 0.2, rho)
+    ball + 0.40 * collar + 0.05 * lip * low - 0.20 * crease + 0.16 * ray + dents * smoothstep(0.0, 0.2, rho)
 }
 
 /// Recipe for one iris.
@@ -272,7 +272,8 @@ impl IrisMaps {
                         // A breath of green and violet in the thin places.
                         let tint = soft(2.3, 0x9ea3);
                         hue *= Vec3::new(1.0 - 0.34 * tint, 1.0 + 0.06 * tint, 1.0 + 0.10 * tint);
-                        hue = hue.lerp(c.inner, smoothstep(0.10, 0.0, rho));
+                        let edge = if c.folds > 0.0 { 0.24 } else { 0.10 };
+                        hue = hue.lerp(c.inner, smoothstep(edge, 0.0, rho));
                     }
                     if let Some(low) = c.low {
                         let down = smoothstep(0.35, 1.0, -th.sin() + 0.35 * bundle);

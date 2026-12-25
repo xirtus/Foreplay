@@ -575,7 +575,7 @@ impl Plan {
         let close = if self.dress == Dress::Opal {
             close
                 * (1.0
-                    - 0.24
+                    - 0.12
                         * smooth(-0.3, 0.4, up)
                         * smooth(-0.12, -0.02, p.y)
                         * smooth(0.12, 0.06, p.y)
@@ -587,9 +587,9 @@ impl Plan {
         let dye;
         let (colour, rough) = match self.dress {
             Dress::Opal => {
-                let milk = vec3(0.55, 0.55, 0.64);
+                let milk = vec3(0.52, 0.56, 0.65);
                 let blue = vec3(0.29, 0.34, 0.62);
-                let violet = vec3(0.54, 0.44, 0.64);
+                let violet = vec3(0.53, 0.49, 0.65);
                 let mut c = milk.lerp(blue, 0.55 * smooth(0.0, 0.5, big + 0.3 * mid));
                 c = c.lerp(violet, 0.45 * smooth(0.1, 0.5, -big + 0.3 * mid));
                 // Gold where the back shines.
@@ -988,11 +988,11 @@ impl Heap {
             let (s, c) = (i as f32 / nu as f32 * TAU).sin_cos();
             let n = Vec3::X * c + y * s;
             let (waist, lip) = if plan.dress == Dress::Opal {
-                (0.022, 0.0075)
+                (0.022, 0.0100)
             } else {
                 (0.029, 0.0060)
             };
-            let r = 0.052 - waist * smooth(0.05, 0.72, out) + lip * smooth(0.74, 1.0, out)
+            let r = 0.052 - waist * smooth(0.05, 0.72, out) + lip * (smooth(0.70, 0.93, out) - 0.55 * smooth(0.92, 1.0, out))
                 - 0.0055 * smooth(0.0, 0.06, back);
             // Soft: it lies in shallow folds.
             let fold = 0.0016 * (3.0 * (i as f32 / nu as f32 * TAU) + 5.0 * out).sin()
@@ -1008,7 +1008,7 @@ impl Heap {
                 .colour
                 .lerp(glass, few + (0.95 - few) * smooth(0.0, 0.08, back));
             h.colour = h.colour.lerp(glass * 1.3, 0.6 * smooth(0.96, 1.0, out));
-            h.dye *= 0.30 * smooth(0.02, 0.0, back);
+            h.dye *= 0.16 * smooth(0.02, 0.0, back);
             h.close = 2.1;
             let p = p + n * h.lift * smooth(1.0, 0.8, t);
             let free = smooth(0.10, 0.55, out);

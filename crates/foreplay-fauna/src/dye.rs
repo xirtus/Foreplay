@@ -166,7 +166,7 @@ impl Skin {
 pub static OPAL: Skin = Skin {
     cells: &[
         Cells {
-            apart: 1.25,
+            apart: 1.02,
             dye: Vec3::new(0.02, 0.72, 4.20),
             other: Vec3::new(0.04, 1.75, 4.60),
             half: [0.12, 0.48],
@@ -180,7 +180,7 @@ pub static OPAL: Skin = Skin {
             other: Vec3::new(0.70, 0.62, 0.42),
             half: [0.10, 0.26],
             ragged: 0.15,
-            many: 0.70,
+            many: 0.32,
             deep: 0.16,
         },
         Cells {
