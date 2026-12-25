@@ -142,9 +142,16 @@ pub(crate) struct Sheet {
 impl Sheet {
     /// The same animal with a trunk `k` as long, on legs as long as before.
     /// Neck and head come back with the breast; the skull has its new place.
-    pub(crate) fn shorter(mut self, k: f32) -> Self {
-        const BREAST: f32 = 0.345;
-        let back = |z: f32| k * z.min(BREAST) + (z - BREAST).max(0.0);
+    pub(crate) fn shorter(self, k: f32) -> Self {
+        self.shorter_behind(0.345, k)
+    }
+
+    /// The same behind a place of one's own. Behind the shoulder blades it
+    /// leaves the front legs their full length, which a galloping mouse needs
+    /// to reach the ground.
+    #[must_use]
+    pub(crate) fn shorter_behind(mut self, breast: f32, k: f32) -> Self {
+        let back = |z: f32| k * z.min(breast) + (z - breast).max(0.0);
         let points = self.spine.iter_mut().chain([&mut self.rump]);
         let points = points.chain(&mut self.tail).chain(&mut self.fore).chain(&mut self.hind);
         for p in points {
