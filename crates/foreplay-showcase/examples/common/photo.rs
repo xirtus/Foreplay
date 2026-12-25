@@ -44,6 +44,12 @@ pub struct Scene {
     pub sun: Option<(Vec3, Vec3, f32)>,
     /// The sky at the horizon and overhead (or a dim room).
     pub sky: [Vec3; 2],
+    /// What stands still from picture to picture of a film, ready already.
+    pub still: Option<std::sync::Arc<Scene>>,
+    /// Less light that comes round by way of mirrors: fewer white dots.
+    pub calm: bool,
+    /// Some of it is see-through; [`Scene::ready`] looks.
+    glass: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -126,10 +132,28 @@ impl Scene {
         let tris = &self.tris;
         let nodes = &mut self.nodes;
         build(tris, nodes, &mut order, &mut done);
+        self.glass = tris.iter().any(|t| matches!(t.stuff, Stuff::Clear { .. }));
         self.tris = done.into_iter().map(|i| tris[i as usize]).collect();
     }
 
+    /// Triangles of what stands still are counted on from the others.
+    fn tri(&self, i: u32) -> &Tri {
+        let own = self.tris.len() as u32;
+        match &self.still {
+            Some(s) if i >= own => &s.tris[(i - own) as usize],
+            _ => &self.tris[i as usize],
+        }
+    }
+
     fn hit(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
+        let near = self.first(o, d, most);
+        let Some(still) = &self.still else { return near };
+        let far = near.as_ref().map_or(most, |h| h.t);
+        let own = self.tris.len() as u32;
+        still.first(o, d, far).map(|h| Hit { tri: h.tri + own, ..h }).or(near)
+    }
+
+    fn first(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
         let inv = d.recip();
         let mut best: Option<Hit> = None;
         let mut far = most;
@@ -180,6 +204,45 @@ impl Scene {
         best
     }
 
+    /// Whether anything but glass is in the way: any such thing will do.
+    fn blocks(&self, o: Vec3, d: Vec3, most: f32) -> bool {
+        let inv = d.recip();
+        let mut stack = [0u32; 64];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let at = stack[top] as usize;
+            let node = &self.nodes[at];
+            if !meets(node, o, inv, most) {
+                continue;
+            }
+            if node.count == 0 {
+                stack[top] = node.from;
+                stack[top + 1] = at as u32 + 1;
+                top += 2;
+                continue;
+            }
+            for tri in &self.tris[node.from as usize..(node.from + node.count) as usize] {
+                let t = &tri.at;
+                let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+                let p = d.cross(e2);
+                let det = e1.dot(p);
+                if det.abs() < 1e-14 {
+                    continue;
+                }
+                let s = o - t[0];
+                let u = s.dot(p) / det;
+                let q = s.cross(e1);
+                let v = d.dot(q) / det;
+                let k = e2.dot(q) / det;
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && k > 1e-5 && k < most && !matches!(tri.stuff, Stuff::Clear { .. }) {
+                    return true;
+                }
+            }
+        }
+        self.still.as_ref().is_some_and(|s| s.blocks(o, d, most))
+    }
+
     /// How far it is along `d`.
     #[allow(dead_code)] // for clips only
     pub fn far(&self, o: Vec3, d: Vec3) -> f32 {
@@ -188,12 +251,18 @@ impl Scene {
 
     /// How much light gets from `o` along `d`: glass lets most of it pass.
     fn open(&self, mut o: Vec3, d: Vec3, mut most: f32) -> Vec3 {
+        if self.blocks(o, d, most) {
+            return Vec3::ZERO;
+        }
         let mut through = Vec3::ONE;
+        if !self.glass && self.still.as_ref().is_none_or(|s| !s.glass) {
+            return through;
+        }
         for _ in 0..6 {
             let Some(h) = self.hit(o, d, most) else {
                 return through;
             };
-            let t = &self.tris[h.tri as usize];
+            let t = self.tri(h.tri);
             if !matches!(t.stuff, Stuff::Clear { .. }) {
                 return Vec3::ZERO;
             }
@@ -244,6 +313,7 @@ impl Scene {
         let mut left = Vec3::ONE;
         // Lamps are seen straight and in mirrors; else they are sampled.
         let mut sharp = true;
+        let mut round = false;
         for bounce in 0..9 {
             let hit = self.hit(o, d, 1e6);
             let far = hit.as_ref().map_or(1e6, |h| h.t);
@@ -257,14 +327,15 @@ impl Scene {
                         && q.dot(l.u).abs() < l.u.length_squared()
                         && q.dot(l.v).abs() < l.v.length_squared()
                     {
-                        return sum + left * l.light.min(Vec3::splat(12.0));
+                        let most = if round && self.calm { 0.5 } else { 12.0 };
+                        return sum + (left * l.light.min(Vec3::splat(12.0))).min(Vec3::splat(most));
                     }
                 }
             }
             let Some(h) = hit else {
                 return sum + left * self.sky(d);
             };
-            let t = &self.tris[h.tri as usize];
+            let t = self.tri(h.tri);
             let w = [1.0 - h.u - h.v, h.u, h.v];
             let mix = |x: &[Vec3; 3]| x[0] * w[0] + x[1] * w[1] + x[2] * w[2];
             let p = o + d * h.t;
@@ -365,6 +436,8 @@ impl Scene {
             };
             sum += (left * self.direct(p, n, dice, &shade)).min(Vec3::splat(if bounce == 0 {
                 40.0
+            } else if round && self.calm {
+                1.0
             } else {
                 6.0
             }));
@@ -392,7 +465,7 @@ impl Scene {
                 left *= c / (1.0 - shine) * (Vec3::ONE - f);
                 let r = r1.sqrt();
                 d = (tx * (r * r2.cos()) + ty * (r * r2.sin()) + n * (1.0 - r1).sqrt()).normalize();
-                sharp = false;
+                (sharp, round) = (false, true);
             }
             o = p + face * 2e-4;
             if bounce > 2 {
@@ -404,6 +477,38 @@ impl Scene {
             }
         }
         sum
+    }
+
+    /// For a denoiser: colour and way out of what each dot shows first, as
+    /// bytes, with the same lens as the picture.
+    pub fn guides(&self, cam: &Camera, w: usize, h: usize) -> [Vec<u8>; 2] {
+        let ahead = (cam.target - cam.eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let up = right.cross(ahead);
+        let k = (cam.fov * 0.5).tan();
+        let dot = |i: usize| {
+            let (mut c, mut n) = (Vec3::ZERO, Vec3::ZERO);
+            for [a, b] in [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] {
+                let q = Vec2::new(((i % w) as f32 + a) / w as f32 * 2.0 - 1.0, 1.0 - ((i / w) as f32 + b) / h as f32 * 2.0);
+                let d = (ahead + right * (q.x * k * w as f32 / h as f32) + up * (q.y * k)).normalize();
+                if let Some(h) = self.hit(cam.eye, d, 1e6) {
+                    let t = self.tri(h.tri);
+                    let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
+                    let way = m(&t.n).normalize_or(Vec3::Y);
+                    c += m(&t.c).clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 0.25;
+                    n += if way.dot(d) > 0.0 { -way } else { way } * 0.25;
+                }
+            }
+            (c, n * 0.5 + 0.5)
+        };
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let part = (w * h).div_ceil(threads);
+        let all: Vec<(Vec3, Vec3)> = std::thread::scope(|s| {
+            let work: Vec<_> = (0..threads).map(|t| s.spawn(move || (t * part..((t + 1) * part).min(w * h)).map(dot).collect::<Vec<_>>())).collect();
+            work.into_iter().flat_map(|t| t.join().unwrap()).collect()
+        });
+        let bytes = |f: fn(&(Vec3, Vec3)) -> Vec3| all.iter().flat_map(|a| (f(a) * 255.0 + 0.5).to_array().map(|x| x as u8)).collect();
+        [bytes(|a| a.0), bytes(|a| a.1)]
     }
 
     /// `w` by `h` dots with `rays` rays each, as sRGB bytes.
@@ -553,8 +658,13 @@ fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &m
     let cut = (1..N)
         .min_by(|a, b| (cost(0..*a) + cost(*a..N)).total_cmp(&(cost(0..*b) + cost(*b..N))))
         .unwrap();
-    part.sort_unstable_by_key(|p| slot(p.0) >= cut);
-    let mut mid = part.partition_point(|p| slot(p.0) < cut);
+    let mut mid = 0;
+    for i in 0..part.len() {
+        if slot(part[i].0) < cut {
+            part.swap(mid, i);
+            mid += 1;
+        }
+    }
     if mid == 0 || mid == part.len() {
         mid = part.len() / 2;
     }

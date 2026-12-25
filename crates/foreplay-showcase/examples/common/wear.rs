@@ -45,6 +45,7 @@ impl Clothes {
         for g in &set {
             dressed.wear(&g.design, &g.fabric);
         }
+        // Slowly, or a sharp elbow goes through its sleeve.
         for k in 1..=90 {
             let s = k as f32 / 90.0;
             let pose = Dressed::towards(first, s * s * (3.0 - 2.0 * s));
@@ -55,6 +56,26 @@ impl Clothes {
 
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
         self.dressed.step(skin, dt);
+    }
+
+    /// Moves every point of the cloth to where `to` says; one that is moved
+    /// loses its speed in that way.
+    #[allow(dead_code)]
+    pub fn shove(&mut self, to: impl Fn(usize, Vec3) -> Vec3) {
+        let cloth = &mut self.dressed.cloth;
+        for (i, (p, speed)) in cloth.at.iter_mut().zip(&mut cloth.speed).enumerate() {
+            let by = to(i, *p) - *p;
+            if let Some(way) = by.try_normalize() {
+                *p += by;
+                *speed -= way * speed.dot(way).min(0.0);
+            }
+        }
+    }
+
+    /// Where the cloth is.
+    #[allow(dead_code)]
+    pub fn points(&self) -> &[Vec3] {
+        &self.dressed.cloth.at
     }
 
     /// Smaller folds, once they are where they are.
@@ -95,7 +116,9 @@ impl Clothes {
 
         let mut all = vec![];
         for (i, (w, g)) in d.worn.iter().zip(&self.set).enumerate() {
-            let dye = (Vec3::from(g.dye[0]) + Vec3::from(g.dye[1])) * 0.5;
+            // Nearly all that shows of denim is its dyed warp.
+            let pale = if g.cloth.contains("denim") { 0.10 } else { 0.5 };
+            let dye = Vec3::from(g.dye[0]).lerp(Vec3::from(g.dye[1]), pale);
             let satin = matches!(g.cloth, "silk satin" | "hide");
             let (rough, coat) = if satin { (0.45, 1.0) } else { (0.9, 0.25) };
             all.push(Cloth { at: d.cloth.at[w.point..w.point + w.sewn.at.len()].to_vec(), tris: w.sewn.tris.clone(), colour: dye, rough, coat });

@@ -17,7 +17,7 @@ use bevy_math::{Vec3, vec2, vec3};
 use foreplay_motion::animal::air;
 
 const WHITE: Vec3 = Vec3::new(0.78, 0.765, 0.72);
-const YELLOW: Vec3 = Vec3::new(0.78, 0.66, 0.31);
+const YELLOW: Vec3 = Vec3::new(0.80, 0.64, 0.28);
 const SILVER: Vec3 = Vec3::new(0.335, 0.310, 0.290);
 const BROWN: Vec3 = Vec3::new(0.060, 0.046, 0.038);
 const BLACK: Vec3 = Vec3::new(0.017, 0.014, 0.013);
@@ -78,8 +78,8 @@ fn paint(s: Spot) -> Vec3 {
         THIGH => BROWN * tone * (1.0 + 0.8 * line),
         _ => {
             // Crown, neck, and the dark streaked underside.
-            let crown = smooth(0.42, 0.10, s.q + 0.10 * (s.own - 0.5)) * smooth(2.6, 1.2, s.r);
-            let neck = WHITE.lerp(YELLOW, 0.70 * crown) * (0.97 + 0.06 * s.own);
+            let crown = smooth(0.34, 0.22, s.q + 0.10 * (s.own - 0.5)) * smooth(2.0, 1.5, s.r);
+            let neck = WHITE.lerp(YELLOW, 0.88 * crown) * (0.97 + 0.06 * s.own);
             let nape = smooth(1.1, 0.6, s.r);
             let low = smooth(0.80 - 0.05 * nape, 0.94, s.q + 0.09 * (s.own - 0.5));
             let streak = smooth(0.34, 0.10, s.v.abs()) * smooth(1.35, 0.95, s.q);
@@ -205,13 +205,13 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     let r = d.length() / 6.6;
     let grain = pebbles(p + 0.8 * spots(p * 0.5), 0.80);
     let ring = 0.5 + 0.5 * (r * 11.0 + 1.6 * spots(d * 0.35)).sin();
-    let slate = vec3(0.052, 0.047, 0.066) * (0.55 + 0.7 * grain);
+    let slate = vec3(0.082, 0.046, 0.064) * (0.55 + 0.7 * grain);
     let slate = slate.lerp(
         vec3(0.24, 0.22, 0.24),
         0.45 * smooth(0.45, 0.9, spots(p * 0.8)),
     );
-    let cream = vec3(0.52, 0.330, 0.170) * (0.85 + 0.2 * ring);
-    let rose = vec3(0.40, 0.090, 0.085) * (0.62 + 0.45 * ring);
+    let cream = vec3(0.50, 0.265, 0.195) * (0.85 + 0.2 * ring);
+    let rose = vec3(0.38, 0.070, 0.080) * (0.62 + 0.45 * ring);
     // Cream below the eye, rose over it.
     let near = cream.lerp(rose, smooth(-0.3, 0.8, d.y / 6.6 + 0.4 * spots(d * 0.2)));
     let throat = smooth(-46.0, -53.0, q.z + 0.15 * q.y) * smooth(-3.0, -9.0, q.y);
@@ -389,13 +389,13 @@ pub static CALIFORNIAN: Kind = Kind {
         wear: 1.0,
     },
     ball: 10.4,
-    open: 6.9,
+    open: 5.6,
     iris: vec3(0.215, 0.250, 0.330),
     pupil: 0.42,
     fleck: (vec3(0.42, 0.45, 0.52), 0.5),
     lid: Lid {
-        ring: vec3(0.50, 0.225, 0.110),
-        bead: vec3(0.60, 0.340, 0.190),
+        ring: vec3(0.44, 0.150, 0.130),
+        bead: vec3(0.55, 0.260, 0.210),
         beads: 30.0,
         bold: 0.25,
         fat: 0.34,
@@ -418,7 +418,7 @@ pub static CALIFORNIAN: Kind = Kind {
     brow: 1.0,
     throat: 0.0,
     sleek: 0.0,
-    crest: [0.40, 0.16, 26.0],
+    crest: [0.42, 0.24, 34.0],
     shut: Shut {
         bend: 330.0,
         long: 440.0,
@@ -527,6 +527,10 @@ pub static CALIFORNIAN: Kind = Kind {
     },
     hunt: Hunt::Plunge(9.0),
     draft: 0.24,
-    face: Face::PLAIN,
+    face: Face {
+        deep: 0.74,
+        hackle: 0.75,
+        ..Face::PLAIN
+    },
     flipper: None,
 };

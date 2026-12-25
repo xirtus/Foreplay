@@ -22,7 +22,7 @@
 
 use bevy_math::Vec3;
 
-use crate::noise::{Rng, fbm, smoothstep};
+use crate::noise::{Rng, fbm, hash3, smoothstep};
 use crate::pigment::{IrisPreset, POSTERIOR_EPITHELIUM, Pigment, stroma_albedo};
 
 /// Colour cells that lie over the stroma. The bright eyes of birds and the
@@ -42,6 +42,24 @@ pub struct Cells {
     pub bare: f32,
     /// Another colour below the pupil, as many dogs and wolves have.
     pub low: Option<Vec3>,
+    /// Skin in place of fibres, as an octopus has: the crystal shows between
+    /// fine dots of the outer colour. How far the dots cover it, 0..1.
+    pub dots: f32,
+}
+
+/// How far a point lies in the nearest of many dots of uneven size, 0..1.
+fn dot_at(x: f32, y: f32, seed: u32) -> f32 {
+    let (cx, cy) = (x.floor() as i32, y.floor() as i32);
+    let mut most = 0.0f32;
+    for i in cx - 1..=cx + 1 {
+        for j in cy - 1..=cy + 1 {
+            let own = |k: i32| hash3(i, j, k, seed);
+            let (dx, dy) = (i as f32 + own(0) - x, j as f32 + own(1) - y);
+            let size = 0.22 + 0.38 * own(2);
+            most = most.max(smoothstep(size, 0.55 * size, dx.hypot(dy)));
+        }
+    }
+    most
 }
 
 /// Recipe for one iris.
@@ -188,12 +206,25 @@ impl IrisMaps {
                         let part = torn + high + 1.1 * (c.bare - 0.5);
                         hue = hue.lerp(c.foil, smoothstep(-0.05, 0.40, part) * (1.0 - 0.6 * inner_t));
                     }
+                    if c.dots > 0.0 {
+                        // Thick above the pupil, thin below, where it shines.
+                        let out = 0.30 + 0.70 * rho;
+                        let (x, y) = (out * th.cos(), out * th.sin());
+                        let patch = fbm(x * 3.0 + 9.0, y * 3.0 + 9.0, 1.0, 0, 3, seed ^ 0xd075);
+                        let much = c.dots + 0.35 * y + 0.55 * patch;
+                        let dot = dot_at(x * 26.0, y * 26.0, seed ^ 0xd07).max(0.8 * dot_at(x * 41.0, y * 41.0, seed ^ 0xd08));
+                        let wash = smoothstep(0.35, 0.95, much);
+                        let skin = c.foil.lerp(c.outer * 1.25, 0.75 * wash);
+                        hue = skin.lerp(c.outer, dot * smoothstep(0.05, 0.45, much));
+                        // Gold where it meets the pupil.
+                        hue = hue.lerp(c.inner, smoothstep(0.09, 0.02, rho));
+                    }
                     if let Some(low) = c.low {
                         let down = smoothstep(0.35, 1.0, -th.sin() + 0.35 * bundle);
                         let near = smoothstep(0.95, 0.45, rho);
                         hue = hue.lerp(low, 0.62 * down * near);
                     }
-                    cells[idx(i, j)] = hue.powf(0.55 + 0.45 * dose) * (-1.3 * ring).exp();
+                    cells[idx(i, j)] = if c.dots > 0.0 { hue } else { hue.powf(0.55 + 0.45 * dose) * (-1.3 * ring).exp() };
                 }
                 pigment[idx(i, j)] = p;
             }
