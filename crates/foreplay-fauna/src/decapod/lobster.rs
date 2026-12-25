@@ -115,6 +115,7 @@ pub static SPINY: Plan = Plan {
     hairy: 1.0,
     paint: spiny,
     sideways: false,
+    house: None,
 };
 
 fn hue(r: f32, g: f32, b: f32) -> Look {
@@ -466,6 +467,7 @@ pub static CLAWED: Plan = Plan {
     hairy: 0.8,
     paint: clawed,
     sideways: false,
+    house: None,
 };
 
 fn clawed(s: &Place) -> Look {

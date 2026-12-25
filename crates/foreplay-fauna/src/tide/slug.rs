@@ -44,6 +44,15 @@ fn body(line: &Line, long: f32, u: f32, t: f32) -> Vec3 {
     vec3(x * k, mid + (y - mid) * k, (0.5 - t) * long)
 }
 
+/// Rows of a net crowded together at the nose, where it is most bent.
+fn blunt(t: f32) -> f32 {
+    if t < 0.2 {
+        2.5 * t * t
+    } else {
+        0.1 + (t - 0.2) * 1.125
+    }
+}
+
 const SLIM: &Line = &[
     [0.0, 3.0, 0.0],
     [2.4, 5.4, 2.6],
@@ -65,6 +74,7 @@ fn shawl(h: &mut Heap) {
         [56.0, 150.0],
         [0.20, 0.22],
         |u, t| {
+            let t = blunt(t);
             let p = body(SLIM, 46.0, u, t);
             let own = cloud(p * 0.55);
             let c = violet.lerp(vec3(0.33, 0.095, 0.66), smooth(0.55, 0.0, p.y / 7.0));
@@ -181,6 +191,7 @@ fn clown(h: &mut Heap) {
         [90.0, 180.0],
         [0.22, 0.30],
         |u, t| {
+            let t = blunt(t);
             let p = body(STOUT, 64.0, u, t);
             let (d, own) = grain(p * 0.27);
             let mark = smooth(0.20 + 0.20 * own, 0.12 + 0.18 * own, d)

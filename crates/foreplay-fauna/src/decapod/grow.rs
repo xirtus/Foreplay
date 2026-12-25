@@ -755,7 +755,8 @@ impl Plan {
     #[must_use]
     pub fn grow(&'static self, near: Near) -> Body {
         let mut c = Clay::default();
-        let step = if near == Near::Close { 2.0 } else { 9.0 };
+        // A small one has as many corners as a great one.
+        let step = if near == Near::Close { 2.0 } else { 9.0 } * (self.high / 30.0).min(1.0);
         for p in self.pieces(0.0) {
             let small = matches!(p.part, Part::Knob | Part::Thorn);
             if near == Near::Far && (small || p.part == Part::Paddle) {
@@ -795,6 +796,32 @@ impl Plan {
                 lone(p.bone as u8)
             });
         }
+        if let Some(h) = self.house {
+            let bone = self.bones().house as u8;
+            let (around, along) = match near {
+                Near::Close => (56, 460),
+                Near::Far => (18, 110),
+            };
+            for inside in [false, true] {
+                let (across, rows) = (around, if inside { along / 16 } else { along });
+                let at = |k: usize| {
+                    let (v, u) = (
+                        (k % (across + 1)) as f32 / across as f32,
+                        (k / (across + 1)) as f32 / rows as f32,
+                    );
+                    if inside { h.inside(u, v) } else { h.skin(u, v) }
+                };
+                let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
+                    .map(at)
+                    .map(|(p, _, look)| (p, look.colour))
+                    .collect();
+                let out = |k: usize| {
+                    let (p, to, _) = at(k);
+                    (to - p).normalize_or(Vec3::Y)
+                };
+                c.sheet(across, rows, &grid, out, [0.24, 0.0], |_| lone(bone));
+            }
+        }
         c.done(&vec![Vec3::ZERO; self.bones().all])
     }
 }
@@ -819,7 +846,8 @@ mod tests {
                         .all(|v| v.pos.is_finite() && v.normal.is_finite() && v.colour.is_finite())
                 );
                 let mut one = Crawler::new(plan, Vec3::ZERO, 0.4, 1.0);
-                let to = vec3(0.6, 0.0, 0.4);
+                // A small one goes less far in the same time.
+                let to = vec3(0.6, 0.0, 0.4) * (plan.high / 30.0).min(1.0);
                 let mut feet: Vec<Vec3> = Vec::new();
                 for i in 0..1800 {
                     one.step(1.0 / 60.0, to, false);
