@@ -38,7 +38,7 @@ pub fn device() -> Result<(wgpu::Device, wgpu::Queue), Failure> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     println!("{}", adapter.get_info().name);
-    Ok(pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() }))?)
+    Ok(pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY, required_limits: adapter.limits(), ..Default::default() }))?)
 }
 
 /// The picture maker with the bay in it, and the sun behind the wave.

@@ -214,8 +214,8 @@ impl Dive {
         }
         let (c, i) = self.figure.eyeballs();
         self.own_eyes = look.add_beast(&[(&c, &i, 60.0)]);
-        let (c, i) = self.figure.hair();
-        self.own_hair = look.add_beast(&[(&c, &i, 60.0)]);
+        let hair = self.figure.hair();
+        self.own_hair = look.add_beast(&hair.iter().map(|(c, i, far)| (&c[..], &i[..], *far)).collect::<Vec<_>>());
     }
 
     fn say(&mut self, words: impl Into<String>) {
@@ -255,7 +255,7 @@ impl Dive {
         let me = self.diver.at;
         for (k, a) in self.life.all.iter().enumerate() {
             if a.who.is_fish() && a.at().distance(me) < 24.0 {
-                out.push(Mark { id: k as u64, at: a.at(), radius: if a.who == Who::Salmon { 0.17 } else { 0.13 } * a.size, zone: HitZone::Torso, health: a.health.max(1.0) });
+                out.push(Mark { id: k as u64, at: a.at(), radius: match a.who { Who::Salmon | Who::Jack => 0.17, Who::Sardine => 0.08, _ => 0.13 } * a.size, zone: HitZone::Torso, health: a.health.max(1.0) });
             }
         }
         for (k, s) in self.sharks.all.iter().enumerate() {
@@ -641,6 +641,17 @@ impl Dive {
         self.blood.newest()
     }
 
+    /// `much` m³ of oil on the surface over `at`.
+    pub fn spill(&mut self, at: Vec3, much: f32) {
+        self.blood.spill(at, much);
+    }
+
+    /// Where most of the oil on the surface is.
+    #[must_use]
+    pub fn film(&self) -> Option<Vec3> {
+        self.blood.film().into_iter().filter(|p| p[3] > 0.0).max_by(|a, b| (a[3] / (a[2] * a[2])).total_cmp(&(b[3] / (b[2] * b[2])))).map(|p| Vec3::new(p[0], 0.0, p[1]))
+    }
+
     /// Moves the blood in the water on by `dt` seconds; once a picture, before [`Dive::draw`].
     pub fn mix(&mut self, look: &mut Look, dt: f32) {
         if self.blood.is_empty() {
@@ -724,6 +735,7 @@ impl Dive {
                 beasts: &self.beasts,
                 bones: &self.bones,
                 motes: &self.motes,
+                film: self.blood.film(),
                 push: &push,
             },
         );

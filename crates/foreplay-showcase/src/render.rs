@@ -552,6 +552,8 @@ pub struct Renderer {
     /// Cluster bounds of `statics[0]` (town, harbour, props) for per-view
     /// frustum + normal-cone culling in the main pass.
     static_clusters: StaticClusters,
+    /// Simpler shapes of `statics[0]` for the wide shadow map, when the visibility buffer made them.
+    wide_statics: Option<(GpuMesh, StaticClusters)>,
     /// Nanite-style visibility-buffer path for `statics[0]` (`FP_VISBUF=1` / `--visbuf`).
     visbuf: Option<visbuf::VisbufStatic>,
     glass: GpuMesh,
@@ -1287,22 +1289,6 @@ impl Renderer {
                 ti.extend_from_slice(&[a, c, b, b, c, d]);
             }
         }
-        // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
-        let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
-            let t0 = std::time::Instant::now();
-            let rt = crate::water_rt::WaterRt::build(&device, &queue, &tv, &ti, &[&scene.content.opaque, &scene.roads]);
-            let src = crate::water_rt::patch_water_src(&shader_src("water", lay)).expect("water.wgsl ray-query hook");
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
-            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
-            p_water = mk("water rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
-            eprintln!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed());
-            rt
-        });
-        let terrain = GpuMesh {
-            vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
-            ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
-            count: ti.len() as u32,
-        };
         // FP_DENSIFY=<levels>: stress geometry (rock / wall triangles split 4x per level)
         let densified = std::env::var("FP_DENSIFY").ok().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0).map(|n| {
             let t0 = std::time::Instant::now();
@@ -1311,15 +1297,35 @@ impl Renderer {
             d
         });
         let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
-        let statics = vec![upload_mesh(&device, opaque, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
-        let static_clusters = StaticClusters::build(opaque);
-        let visbuf = if visbuf::requested() {
+        let mut visbuf = if visbuf::requested() {
             let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
             visbuf::VisbufStatic::new(&device, opaque, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
         } else {
             None
         };
-        drop(densified);
+        // the main view draws clusters; shadow maps and reflections take simpler shapes
+        let simpler = visbuf.as_mut().map(|v| (std::mem::take(&mut v.coarse), std::mem::take(&mut v.rough)));
+        let (plain, rough) = simpler.as_ref().map_or((opaque, opaque), |s| (&s.0, &s.1));
+        let statics = vec![upload_mesh(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
+        let static_clusters = StaticClusters::build(plain, visbuf.is_none());
+        let wide_statics = simpler.as_ref().map(|s| (upload_mesh(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false)));
+        // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
+        let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
+            let t0 = std::time::Instant::now();
+            let rt = crate::water_rt::WaterRt::build(&device, &queue, &tv, &ti, &[rough, &scene.roads]);
+            let src = crate::water_rt::patch_water_src(&shader_src("water", lay)).expect("water.wgsl ray-query hook");
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
+            p_water = mk("water rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+            eprintln!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed());
+            rt
+        });
+        drop((simpler, densified));
+        let terrain = GpuMesh {
+            vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
+            ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
+            count: ti.len() as u32,
+        };
         let glass = upload_mesh(&device, &scene.content.glass, "glass");
         let inland_water = upload_mesh(&device, &scene.inland_water, "inland water");
         let mut sets = Vec::new();
@@ -1474,6 +1480,7 @@ impl Renderer {
             terrain,
             statics,
             static_clusters,
+            wide_statics,
             visbuf,
             glass,
             inland_water,
@@ -2544,7 +2551,13 @@ impl Renderer {
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
             rp.draw_indexed(0..this.terrain.count, 0, 0..1);
             rp.set_pipeline(&this.p_object_shadow);
-            for m in &this.statics {
+            let (wide, clusters) = this.wide_statics.as_ref().map_or((&this.statics[0], &this.static_clusters), |w| (&w.0, &w.1));
+            if this.visbuf.is_some() {
+                clusters.draw(&mut rp, wide, &this.identity_inst, &shadow_mat, view.eye);
+            } else {
+                draw(&mut rp, wide, &this.identity_inst, 1);
+            }
+            for m in &this.statics[1..] {
                 draw(&mut rp, m, &this.identity_inst, 1);
             }
             for (k, _, _, buf, n) in &inst_bufs {
@@ -2584,7 +2597,12 @@ impl Renderer {
                 rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..this.terrain.count, 0, 0..1);
                 rp.set_pipeline(&this.p_object_shadow);
-                for m in &this.statics {
+                if this.visbuf.is_some() {
+                    this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &shadow_near, view.eye);
+                } else {
+                    draw(&mut rp, &this.statics[0], &this.identity_inst, 1);
+                }
+                for m in &this.statics[1..] {
                     draw(&mut rp, m, &this.identity_inst, 1);
                 }
                 for (k, buf, n) in &near_bufs {
@@ -2992,7 +3010,8 @@ impl StaticClusters {
     const MAX_MESHLETS: usize = 24;
     const MAX_RADIUS: f32 = 14.0;
 
-    fn build(m: &Mesh) -> Self {
+    /// `cones`: clusters that face away from the eye are left out (never for shadow maps).
+    fn build(m: &Mesh, cones: bool) -> Self {
         use foreplay_render::meshlet::{build_meshlets_ordered, Meshlet};
         let t0 = std::time::Instant::now();
         let pos: Vec<[f32; 3]> = m.vertices.iter().map(|v| v.pos).collect();
@@ -3023,7 +3042,7 @@ impl StaticClusters {
             let two_sided = run.iter().any(|q| q.vertices.iter().any(|&v| matches!(m.vertices[v as usize].mat, crate::mesh::mat::FOLIAGE | crate::mesh::mat::FABRIC | crate::mesh::mat::GLASS_DARK | crate::mesh::mat::GLASS_CLEAR)));
             let axis = run.iter().fold(Vec3::ZERO, |a, q| a + q.axis * q.triangles.len() as f32).normalize_or_zero();
             let mut cutoff = 0.0;
-            if !two_sided && axis != Vec3::ZERO && run.iter().all(|q| q.cutoff > 0.0) {
+            if cones && !two_sided && axis != Vec3::ZERO && run.iter().all(|q| q.cutoff > 0.0) {
                 let half = run.iter().map(|q| axis.dot(q.axis).clamp(-1.0, 1.0).acos() + q.cutoff.clamp(-1.0, 1.0).acos()).fold(0.0f32, f32::max);
                 if half < std::f32::consts::FRAC_PI_2 - 0.02 {
                     cutoff = half.cos();
