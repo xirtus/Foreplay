@@ -2,7 +2,7 @@
 //! is posed, they play by themselves until the moment asked for.
 //!
 //! `sports_stills OUT.ppm SCENE SECONDS W H RAYS DEGREES HEIGHT FIELD EYE BACK CLOTH FRAMES`;
-//! scenes are `dribble`, `shot`, `hacky`, `skate`, `wrist`, `slap` and
+//! scenes are `dribble`, `shot`, `hacky`, `skate`, `race`, `wrist`, `slap` and
 //! `shinny`. With 0 rays it prints what happens when; with more than one frame
 //! it writes `OUT` with a number for each thirtieth of a second.
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
@@ -88,7 +88,7 @@ impl Play {
             _ => Self::Ice {
                 me: Skater::new(build(0), v(0.0, 0.0, -6.0), 0.0, 1.0, 1),
                 now: Icing::default(),
-                puck: Ball::of(Make::PUCK, v(-0.2, Make::PUCK_HIGH, -4.2)),
+                puck: Ball::of(Make::PUCK, v(-0.2, Make::PUCK_HIGH, if scene == "race" { 60.0 } else { -4.2 })),
                 goal: Goal::hockey(Vec3::Z * 9.0, PI),
                 what: scene.into(),
                 done: false,
@@ -118,6 +118,7 @@ impl Play {
                 let to = goal.mouth(0.6, 0.6);
                 let want = match what.as_str() {
                     _ if *done => hockey::Want::Watch,
+                    "race" => hockey::Want::Skate(Vec3::Z * 8.4),
                     _ if !me.has() && !me.busy() => hockey::Want::Take,
                     "skate" => hockey::Want::Carry(Quat::from_rotation_y(1.2 * (t * 0.7).sin()) * Vec3::Z * 4.0),
                     _ if t < 1.5 => hockey::Want::Carry(Vec3::Z * 3.4),

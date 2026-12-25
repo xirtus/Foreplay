@@ -191,6 +191,9 @@ pub struct Skater {
     /// How far each hand is turned round the shaft.
     roll: [f32; 2],
     twist: f32,
+    /// How much the lower hand lets go of the stick: who races without the
+    /// puck pumps with that arm.
+    loose: f32,
     shots: u32,
     rest: f32,
 }
@@ -218,6 +221,7 @@ impl Skater {
             grip: 0.27,
             roll: [1.4, 1.2],
             twist: 0.0,
+            loose: 0.0,
             shots: 0,
             rest: 0.0,
         }
@@ -288,7 +292,10 @@ impl Skater {
         let (at, yaw) = (self.legs.at, Quat::from_rotation_y(self.legs.yaw));
         // Where the blade is without a puck: low over the ice, ahead.
         if self.with < 1.0 && !matches!(self.now, Do::Send(_)) {
-            let rest = Vec3::new(0.24 * self.side(), 0.015, 0.94) * self.one.build.size;
+            // In one hand, it is far out ahead.
+            let (loose, back) = (smooth(self.loose), self.legs.pumped(self.low));
+            let rest = Vec3::new(0.24 * self.side(), 0.015, 0.94).lerp(Vec3::new(0.08 * self.side(), 0.02 + 0.05 * back, 1.55 - 0.19 * back), loose);
+            let rest = rest * self.one.build.size;
             let goal = if ours && !matches!(want, Want::Watch | Want::Skate(_)) { self.meet(puck) } else { rest };
             self.blade += (goal - self.blade) * (1.0 - (-11.0 * dt).exp());
             self.toe += (0.45 * self.side() - self.toe) * (1.0 - (-9.0 * dt).exp());
@@ -297,10 +304,15 @@ impl Skater {
             // As quick as hands are, and as far as they reach.
             let size = self.one.build.size;
             let c = Vec3::new(0.10 * self.side(), 0.0, 0.82) * size;
-            let to = c + (self.blade - c).clamp_length_max(0.55 * size);
+            let to = c + (self.blade - c).clamp_length_max((0.55 + 0.20 * smooth(self.loose)) * size);
             self.blade = was + (to - was).clamp_length_max((self.pace + 60.0 * dt).min(8.0) * dt);
         }
         self.pace = self.blade.distance(was) / dt.max(1e-4);
+        // Whoever races after something far away has one hand on the stick.
+        let races = self.legs.velocity.length() > 4.6 && self.legs.pushes() > 0.6 && matches!(self.now, Do::Free);
+        let races = races && (!ours || (puck.at - at).with_y(0.0).length() > 3.5 * self.one.build.size);
+        self.loose = (self.loose + if races { dt / 0.40 } else { -dt / 0.28 }).clamp(0.0, 1.0);
+        self.legs.pump[self.low] = smooth(self.loose);
         self.legs.bend = Vec3::new(0.16 + 0.06 * swing, self.side() * (0.10 + 0.06 * swing), self.twist - 0.22 * self.side());
         self.legs.pose(dt, &self.one, &mut out.body);
         self.shots += u32::from(out.sent);
@@ -310,6 +322,7 @@ impl Skater {
         out.edges = Some(self.legs.edges());
         let closed = Fingers { curl: 0.85, ..Fingers::default() };
         out.fingers = [closed; 2];
+        out.fingers[self.low].curl = 0.85 - 0.40 * smooth(self.loose);
         touch
     }
 
@@ -621,6 +634,11 @@ impl Skater {
         // what is further away.
         let swing = if let Do::Send(d) = self.now { smooth((d.t + 0.35) / 0.2) * (1.0 - smooth((d.t - 0.2) / 0.3)) } else { 0.0 };
         let near = Vec3::new(-0.19 * s, 0.84 + BLADE / size, 0.24 + 0.18 * swing) * size;
+        // In one hand it is as high as the hips, and drawn back up to the chest
+        // when the other arm comes ahead: from film.
+        let back = self.legs.pumped(self.low);
+        let race = Vec3::new(-0.15 * s, 0.69 + 0.10 * back, 0.60 - 0.22 * back) * size;
+        let near = near.lerp(race, smooth(self.loose));
         // It goes along a little with the blade, and with the chest, but
         // stays clear of the ribs.
         let mut near = near + (self.blade - self.spot()) * Vec3::new(0.18, 0.10, 0.10) + self.legs.leans().with_y(0.0) * (0.35 * size);
@@ -647,10 +665,12 @@ impl Skater {
         // ahead then, so that the elbow stays open and the forearm off the belly.
         let over = turn.inverse() * (g.pos[self.one.joints.arms[top][1]] - at);
         let rest = reach(self.hands);
+        // One hand alone may fold its elbow more.
+        let room = ROOM * size * (1.0 - 0.35 * smooth(self.loose));
         let mut hand = rest;
         for _ in 0..8 {
             let d = hand - over;
-            let ahead = (ROOM * size - (d.x * d.x + d.y * d.y) / (ROOM * size)).max(0.0);
+            let ahead = (room - (d.x * d.x + d.y * d.y) / room).max(0.0);
             hand.z = hand.z.max(0.27 * size).max(over.z + ahead);
             hand = reach(hand);
         }
@@ -710,7 +730,13 @@ impl Skater {
             let roll = if k == top { roll.clamp(-1.5, 2.4) } else { roll.clamp(0.1, 1.5) };
             let aim = aim(roll);
             self.roll[k] = roll;
+            let free = if k == self.low { smooth(self.loose) } else { 0.0 };
+            let swung = (free > 0.0).then(|| self.one.turns(k, g));
             self.one.arm_along(k, &[(aim, 1.0)], g);
+            if let Some(swung) = swung {
+                let held = self.one.turns(k, g);
+                self.one.turn_arm(k, std::array::from_fn(|i| held[i].slerp(swung[i], free)), g);
+            }
         }
         Stick { blade, toe, up, shots: self.shots }
     }
@@ -1122,7 +1148,9 @@ mod tests {
                 let palm = g.pos[w] + g.rot[w] * me.one.build.palms[k].at;
                 let to = hand - now.stick.up * down;
                 let d = (palm - to).reject_from_normalized(now.stick.up).length();
-                self.off = self.off.max(d);
+                if k != me.low || me.loose == 0.0 {
+                    self.off = self.off.max(d);
+                }
                 for a in &j.arms[k][1..] {
                     let p = me.one.rules.pain(g, *a);
                     self.pain = self.pain.max(p);
@@ -1159,6 +1187,36 @@ mod tests {
 
     fn puck(x: f32, z: f32) -> Ball {
         Ball::of(Make::PUCK, Vec3::new(x, Make::PUCK_HIGH, z))
+    }
+
+    /// Who races without the puck has one hand on the stick and swings the
+    /// other arm through, from behind the back to before the chest.
+    #[test]
+    fn who_races_pumps_an_arm() {
+        let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 1.0, 1);
+        let (mut puck, mut now) = (puck(0.0, 90.0), Icing::default());
+        let (mut free, mut held, mut high, mut turn) = ([9.0f32, -9.0f32], [9.0f32, -9.0f32], [9.0f32, -9.0f32], 0.0f32);
+        let mut was: Option<Quat> = None;
+        for i in 0..60 * 8 {
+            me.step(DT, Want::Skate(Vec3::Z * 8.4), &mut puck, true, &[], &mut now);
+            if i < 60 * 5 {
+                continue;
+            }
+            let (g, j) = (&now.body, &me.one.joints);
+            let hand = |k: usize| (g.pos[j.arms[k][3]] - g.pos[j.arms[k][1]]) / me.one.build.size;
+            let (a, b) = (hand(me.low), hand(1 - me.low));
+            free = [free[0].min(a.z), free[1].max(a.z)];
+            held = [held[0].min(b.z), held[1].max(b.z)];
+            high = [high[0].min(b.y), high[1].max(b.y)];
+            let q = g.rot[j.arms[me.low][1]];
+            turn = turn.max(was.map_or(0.0, |w| w.angle_between(q) / DT));
+            was = Some(q);
+            if i % 6 == 0 && i < 60 * 6 + 12 {
+                println!("free {a:.2} held {b:.2}");
+            }
+        }
+        println!("free {free:.2?} held {held:.2?} high {high:.2?} turns {turn:.1} loose {}", me.loose);
+        assert!(free[0] < -0.22 && free[1] > 0.15 && held[1] - held[0] > 0.05 && high[1] < -0.02 && turn < 14.0);
     }
 
     #[test]

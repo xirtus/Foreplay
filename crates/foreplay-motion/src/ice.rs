@@ -26,18 +26,26 @@ const GRAVITY: f32 = 9.81;
 const AHEAD: f32 = 0.12;
 
 /// Where one foot is in the stride, from under the body: out to its side,
-/// ahead, up. It glides, is pushed out, and comes back low over the ice.
-const TRACK: [(f32, Vec3); 9] = [
-    (0.00, Vec3::new(0.03, 0.0, 0.10)),
-    (0.22, Vec3::new(0.05, 0.0, 0.07)),
-    (0.44, Vec3::new(0.12, 0.0, 0.02)),
-    (0.60, Vec3::new(0.33, 0.0, -0.12)),
-    (0.71, Vec3::new(0.50, 0.0, -0.28)),
-    (0.79, Vec3::new(0.46, 0.085, -0.42)),
-    (0.88, Vec3::new(0.24, 0.10, -0.30)),
-    (0.95, Vec3::new(0.08, 0.05, -0.02)),
-    (1.00, Vec3::new(0.03, 0.0, 0.10)),
+/// ahead, up. It glides, is pushed out and back, and folds up behind on its way
+/// home. Read joint by joint from film of a real player at 7 to 8 m/s: one
+/// stride there takes 1.05 s, the foot lands 0.23 leg lengths ahead of the
+/// hips, leaves the ice 0.61 out to the side, and trails 0.55 behind.
+const TRACK: [(f32, Vec3); 12] = [
+    (0.00, Vec3::new(0.03, 0.0, 0.05)),
+    (0.10, Vec3::new(0.05, 0.0, 0.08)),
+    (0.26, Vec3::new(0.12, 0.0, 0.02)),
+    (0.40, Vec3::new(0.21, 0.0, -0.03)),
+    (0.50, Vec3::new(0.32, 0.0, -0.08)),
+    (0.57, Vec3::new(0.43, 0.0, -0.19)),
+    (0.63, Vec3::new(0.52, 0.0, -0.36)),
+    (0.69, Vec3::new(0.47, 0.06, -0.56)),
+    (0.76, Vec3::new(0.36, 0.12, -0.58)),
+    (0.84, Vec3::new(0.21, 0.13, -0.41)),
+    (0.92, Vec3::new(0.08, 0.09, -0.13)),
+    (1.00, Vec3::new(0.03, 0.0, 0.05)),
 ];
+/// When the feet of a crossover are where [`OVER`] and [`UNDER`] have them.
+const CROSS: [f32; 9] = [0.00, 0.20, 0.39, 0.53, 0.63, 0.73, 0.85, 0.94, 1.00];
 /// The same in a curve: the outer foot crosses over, the inner one pushes
 /// under the body.
 const OVER: [Vec3; 9] = [
@@ -63,16 +71,16 @@ const UNDER: [Vec3; 9] = [
     Vec3::new(0.14, 0.0, 0.06),
 ];
 /// A foot leaves the ice at this share of its stride.
-const OFF: f32 = 0.71;
+const OFF: f32 = 0.63;
 
-fn track(p: f32, of: impl Fn(usize) -> Vec3) -> Vec3 {
-    let p = p.rem_euclid(1.0);
-    let i = TRACK.partition_point(|k| k.0 <= p).clamp(1, 8);
-    let t = |i: usize| TRACK[i].0;
-    // Through all of them without a corner.
+/// Through the places that a foot goes to, `n` of them from 0 to 1, without a
+/// corner: when it is at each, and where.
+fn track(p: f32, n: usize, t: impl Fn(usize) -> f32, of: impl Fn(usize) -> Vec3) -> Vec3 {
+    let (p, last) = (p.rem_euclid(1.0), n - 1);
+    let i = (1..last).find(|i| t(*i) > p).unwrap_or(last);
     let slope = |i: usize| {
-        let (a, b) = (if i == 0 { 7 } else { i - 1 }, if i == 8 { 1 } else { i + 1 });
-        let (ta, tb) = (if i == 0 { t(7) - 1.0 } else { t(i - 1) }, if i == 8 { 1.0 + t(1) } else { t(i + 1) });
+        let (a, b) = (if i == 0 { last - 1 } else { i - 1 }, if i == last { 1 } else { i + 1 });
+        let (ta, tb) = (if i == 0 { t(a) - 1.0 } else { t(a) }, if i == last { 1.0 + t(1) } else { t(b) });
         (of(b) - of(a)) / (tb - ta)
     };
     let takes = t(i) - t(i - 1);
@@ -128,6 +136,8 @@ pub(crate) struct Skates {
     /// Feet apart for a shot instead of a stride: how much, and which foot
     /// is ahead.
     pub(crate) brace: (f32, usize),
+    /// How much each arm is free to swing along with the legs.
+    pub(crate) pump: [f32; 2],
     /// Weight ahead (1) or back (-1) over braced feet.
     pub(crate) shift: f32,
     edges: [Edge; 2],
@@ -171,6 +181,7 @@ impl Skates {
             bend: Vec3::ZERO,
             low: 0.0,
             brace: (0.0, 0),
+            pump: [0.0; 2],
             shift: 0.0,
             edges,
             phase: 0.1,
@@ -198,6 +209,16 @@ impl Skates {
         for e in &mut self.edges {
             e.at += by;
         }
+    }
+
+    /// How far ahead a free arm is in its swing: 0 behind, 1 ahead.
+    pub(crate) fn pumped(&self, arm: usize) -> f32 {
+        0.5 - 0.5 * (TAU * (self.phase + 0.5 * arm as f32 - 0.11)).cos()
+    }
+
+    /// How hard they push, 0 to 1.
+    pub(crate) fn pushes(&self) -> f32 {
+        smooth(self.effort)
     }
 
     pub(crate) fn edges(&self) -> [Edge; 2] {
@@ -291,7 +312,7 @@ impl Skates {
         let gain = ((self.velocity - self.was) / dt.max(1e-4)).clamp_length_max(9.0);
         self.was = self.velocity;
         self.lean += (gain / GRAVITY - self.lean) * (1.0 - (-7.0 * dt).exp());
-        self.phase = (self.phase + smooth(self.effort) * dt / (1.22 - 0.035 * fast)).rem_euclid(1.0);
+        self.phase = (self.phase + smooth(self.effort) * dt / (1.29 - 0.032 * fast)).rem_euclid(1.0);
         for k in 0..2 {
             self.glide(k, dt, still);
         }
@@ -304,12 +325,12 @@ impl Skates {
         let s = if k == 0 { 1.0 } else { -1.0 };
         let fast = self.velocity.length();
         let e = smooth(self.effort);
-        let p = self.phase + 0.5 * k as f32 + e * after / (1.22 - 0.035 * fast);
+        let p = self.phase + 0.5 * k as f32 + e * after / (1.29 - 0.032 * fast);
         // Slow, the push is short.
-        let wide = 0.62 + 0.38 * smooth(fast / 3.5);
-        let plain = track(p, |i| TRACK[i].1);
+        let wide = 0.60 + 0.40 * smooth(fast / 6.5);
+        let plain = track(p, TRACK.len(), |i| TRACK[i].0, |i| TRACK[i].1);
         let c = smooth(self.cross.abs());
-        let over = track(p, |i| if (self.cross > 0.0) == (k == 0) { UNDER[i] } else { OVER[i] });
+        let over = track(p, CROSS.len(), |i| CROSS[i], |i| if (self.cross > 0.0) == (k == 0) { UNDER[i] } else { OVER[i] });
         let mut stride = plain.lerp(over, c);
         stride.x *= wide;
         stride.z *= wide;
@@ -330,7 +351,7 @@ impl Skates {
         let (now, then) = (self.place(k, 0.0), self.place(k, AHEAD));
         let past = self.place(k, -dt);
         let up = now.y - self.at.y;
-        let (yaw, stop, size, floor) = (self.yaw, smooth(self.stop), self.size, self.at.y);
+        let (yaw, stop, size, floor, fast) = (self.yaw, smooth(self.stop), self.size, self.at.y, self.velocity.length());
         let e = &mut self.edges[k];
         let to = (then - e.at).with_y(0.0);
         // The blade points where the foot is to go, as far as a hip turns.
@@ -353,15 +374,22 @@ impl Skates {
             e.scrape = across.length() * stop / dt.max(1e-4);
         } else {
             // Through the air it catches up with where it belongs.
-            let left = ((1.0 - share) / 0.29).clamp(0.0, 1.0);
+            let left = ((1.0 - share) / (1.0 - OFF)).clamp(0.0, 1.0);
+            // The heel comes up over the toes, and takes the ankle along: it is
+            // the ankle that belongs there.
+            let heel = Vec3::new(0.0, ANKLE + BLADE / size, -0.145) * size;
+            let gone = Quat::from_rotation_x(e.pitch) * heel - heel;
+            let gone = Quat::from_rotation_y(e.yaw) * gone;
+            let (now, past) = ((now - gone).with_y((now.y - gone.y).max(floor)), past - gone);
             let err = (e.at - past).with_y(0.0);
             let keep = (-dt * (3.0 + 30.0 * (1.0 - left))).exp();
             e.at = now + err * keep;
             e.yaw = wrap_pi(e.yaw + wrap_pi(yaw + turn.clamp(-0.25, 0.25) - e.yaw) * (1.0 - (-10.0 * dt).exp()));
             e.scrape = 0.0;
         }
-        let toe = smooth((share - 0.56) / 0.14) * (1.0 - smooth((share - 0.80) / 0.16)) * smooth(self.effort);
-        e.pitch += (0.42 * toe - e.pitch) * (1.0 - (-20.0 * dt).exp());
+        let toe = smooth((share - 0.54) / 0.20) * (1.0 - smooth((share - 0.80) / 0.17)) * smooth(self.effort);
+        // The shin lies level behind, and the boot goes with it.
+        e.pitch += ((0.45 + 0.65 * smooth(fast / 7.0)) * toe - e.pitch) * (1.0 - (-20.0 * dt).exp());
         // A stiff boot leans with the shin.
         let hip = self.at + self.lean * (0.30 * size);
         let shin = (hip - e.at).with_y(0.0) / (0.92 * size);
@@ -387,9 +415,12 @@ impl Skates {
         // Over the foot that glides, away from the one that pushes.
         let cross = smooth(self.cross.abs());
         let sway = 0.075 * e * (1.0 - 0.6 * cross) * (w - 0.35).cos();
+        // The faster, the lower: at 7 to 8 m/s the hips are only 0.6 leg lengths
+        // over the ankles that glide.
+        let race = smooth(fast / 7.5);
         let ahead = 0.10 * self.shift * brace;
-        let bow = 0.36 + 0.20 * e + 0.10 * brace - 0.10 * stop;
-        let low = 0.075 + 0.055 * e + 0.05 * brace + 0.09 * stop + 0.05 * cross + self.low + 0.012 * e * (2.0 * w).cos();
+        let bow = 0.36 + (0.16 + 0.24 * race) * e + 0.10 * brace - 0.10 * stop;
+        let low = 0.075 + (0.055 + 0.15 * race) * e + 0.05 * brace + 0.09 * stop + 0.05 * cross + self.low + 0.012 * e * (2.0 * w).cos();
         let mut hips = self.at + self.lean * (0.30 * size) + yaw * Vec3::new(sway, 0.0, ahead - 0.10 - 0.05 * e) * size;
         let tilt = yaw.inverse() * self.lean;
         let turn = yaw
@@ -403,7 +434,7 @@ impl Skates {
         for (k, s) in soles.iter().enumerate() {
             let share = (self.phase + 0.5 * k as f32).rem_euclid(1.0);
             // A foot counts more and more before it comes down.
-            let gone = e * smooth((share - 0.62) / 0.12) * (1.0 - smooth((share - 0.82) / 0.16));
+            let gone = e * smooth((share - OFF + 0.05) / 0.10) * (1.0 - smooth((share - 0.82) / 0.16));
             top = top.min(one.hips_over(k, hips, turn, s.ankle) + 0.5 * gone * size);
         }
         let goal = (top - self.at.y).max(0.55 * size);
@@ -414,7 +445,15 @@ impl Skates {
         hips.y = self.at.y + self.height;
         let breath = (self.clock * TAU / 3.4).sin();
         let bend = self.bend + Vec3::new(bow, 0.35 * sway + tilt.x * 0.25, 0.12 * e * w.cos() + 0.45 * stop * self.side);
-        let c = Carriage { hips, turn, upper: Upper::standing(&self.style, breath), w, bend, soles, knees: [0.12; 2], arms: [[0.15, 0.5 + 0.2 * fast.min(1.0), 0.5]; 2] };
+        // A free arm swings with the other leg: up behind, nearly straight, as
+        // the foot on its own side lands, and folded before the chest as that
+        // foot leaves the ice (the film of [`TRACK`]).
+        let arms = [0, 1].map(|k| {
+            let ahead = self.pumped(k);
+            let swung = Vec3::new(0.34 - 0.12 * ahead, -0.55 + 1.50 * ahead, 0.35 + 1.25 * ahead);
+            Vec3::new(0.15, 0.5 + 0.2 * fast.min(1.0), 0.5).lerp(swung, self.pump[k] * e * smooth(fast / 5.0)).to_array()
+        });
+        let c = Carriage { hips, turn, upper: Upper::standing(&self.style, breath), w, bend, soles, knees: [0.12; 2], arms };
         one.carry(&c, g);
         one.look(yaw, &Trunk { look: Vec3::ONE, ..Trunk::default() }, self.at + self.eyes, g);
     }
@@ -486,5 +525,51 @@ mod tests {
         }
         println!("top {top:.1} m/s, sideways {worst:.3}, foot off {off:.3}, hips {hips:.2} m/s about, jerk {jerk:.0}, feet {feet:.1}, pain {pain:.2}");
         assert!(top > 6.0 && worst < 0.05 && off < 0.07 && feet < 14.0 && jerk < 80.0 && stopped);
+    }
+
+    /// Somebody who races, next to a real player filmed from the side at 7 to 8
+    /// m/s: see [`TRACK`]. Lengths are in legs, from hip to ankle.
+    #[test]
+    fn a_race_goes_like_a_real_one() {
+        let mut one = One::new(Build::plain(1.8));
+        one.calm = true;
+        let mut s = Skates::new(Vec3::ZERO, 0.0, one.build.size);
+        let mut g = Globals::default();
+        let mut rows = Vec::new();
+        for i in 0..60 * 9 {
+            s.step(DT, Vec3::Z * 8.6, None);
+            s.pose(DT, &one, &mut g);
+            if i < 60 * 7 {
+                continue;
+            }
+            let [hip, knee, ankle] = one.joints.legs[0].map(|j| g.pos[j]);
+            let long = hip.distance(knee) + knee.distance(ankle);
+            let d = (ankle - (g.pos[one.joints.legs[1][0]] + hip) * 0.5) / long;
+            let (up, down) = ((hip - knee).with_x(0.0), (ankle - knee).with_x(0.0));
+            let neck = g.pos[one.joints.arms[0][0]] - hip;
+            rows.push((s.phase, d, up.angle_between(down).to_degrees(), neck.z.atan2(neck.y).to_degrees(), s.edges[0].on));
+        }
+        let at = |p: f32| rows.iter().min_by(|a, b| aside_of(a.0, p).total_cmp(&aside_of(b.0, p))).unwrap();
+        for p in 0..20 {
+            let (_, d, knee, trunk, on) = at(p as f32 / 20.0);
+            println!("{:.2}: out {:.2} up {:.2} ahead {:.2} knee {knee:.0} trunk {trunk:.0} {}", p as f32 / 20.0, d.x, d.y, d.z, if *on { "ice" } else { "" });
+        }
+        println!("{:.1} m/s", s.velocity.length());
+        // When, and how far ahead of the hips the ankle is in the film.
+        for (p, ahead) in [(0.0, 0.23), (0.10, 0.27), (0.26, 0.17), (0.44, 0.13), (0.56, 0.03), (0.69, -0.52), (0.76, -0.50), (0.84, -0.30), (0.905, -0.02)] {
+            let d = at(p).1;
+            assert!((d.z - ahead).abs() < 0.13, "at {p}: {:.2}, the film {ahead}", d.z);
+        }
+        let glide: Vec<_> = rows.iter().filter(|r| r.4 && r.0 < 0.4).collect();
+        let mean = |f: &dyn Fn(&(f32, Vec3, f32, f32, bool)) -> f32| glide.iter().map(|r| f(r)).sum::<f32>() / glide.len() as f32;
+        let (high, knee, trunk) = (-mean(&|r| r.1.y), mean(&|r| r.2), mean(&|r| r.3));
+        println!("hips {high:.2}, knee {knee:.0}, trunk {trunk:.0}");
+        assert!((0.55..0.72).contains(&high) && (85.0..112.0).contains(&knee) && (28.0..46.0).contains(&trunk));
+    }
+
+    /// Between two places in a stride.
+    fn aside_of(a: f32, b: f32) -> f32 {
+        let d = (a - b).rem_euclid(1.0);
+        d.min(1.0 - d)
     }
 }
