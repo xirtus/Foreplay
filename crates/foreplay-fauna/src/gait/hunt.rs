@@ -663,9 +663,16 @@ impl Walker {
         self.alarm = toward(self.alarm, want.alarm, 6.0, dt);
         self.grip = (grip.told < 0.1).then_some(grip);
         if self.grip.is_none() {
-            // It lets go, and its forefeet find the ground.
-            for f in &mut self.feet {
+            // It lets go, and its forefeet come down together under its shoulders.
+            // Left where they held on, one would hang in the air until its turn to step.
+            for (i, f) in self.feet.iter_mut().enumerate() {
                 f.late.was = Some((f.toe, f.seen.1, None));
+                if i < 2 {
+                    let home = self.plan.bones[self.plan.legs[i].foot].tail;
+                    f.toe = self.at + face * home.with_y(0.0);
+                }
+                f.toe.y = under(f.toe);
+                f.late.off[0] = f.seen.0 - f.toe;
                 f.air = None;
             }
             self.speed = 0.0;

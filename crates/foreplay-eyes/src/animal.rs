@@ -62,6 +62,12 @@ pub enum AnimalEye {
     Leopard,
     /// Yellow, the pupil upright.
     Bobcat,
+    /// Gold green, the pupil upright.
+    HouseCat,
+    /// Blue, as cats with points have it.
+    CatBlue,
+    CatGreen,
+    CatCopper,
     /// Blood red, round. Birds' eyes are nearly all iris and pupil.
     Condor,
     /// Pale yellow, a small round pupil.
@@ -250,6 +256,7 @@ impl AnimalEye {
             Self::Tiger => 21.0,
             Self::Leopard => 16.5,
             Self::Bobcat => 11.5,
+            Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper => 10.9,
             Self::Condor => 9.0,
             Self::Flamingo => 6.8,
             Self::Hummingbird => 1.7,
@@ -356,9 +363,9 @@ impl AnimalEye {
             }
             Self::Horse | Self::Zebra | Self::Camel | Self::Cow => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Hippo | Self::Elephant => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
-            Self::Crocodile => (0.30, Vec3::new(1.2, 1.2, 1.2), 0.10),
+            Self::Crocodile => (0.35, Vec3::new(1.1, 1.1, 1.1), 0.05),
             // Seen in daylight its eye is one dark brown.
-            Self::Alligator => (0.20, Vec3::new(1.0, 1.0, 1.0), 0.03),
+            Self::Alligator => (0.55, Vec3::new(1.0, 1.0, 1.0), 0.0),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
             | Self::Parrotfish
@@ -395,6 +402,8 @@ impl AnimalEye {
                 Self::Squid => 0.72,
                 Self::Kraken => 0.45,
                 Self::Octopus => 0.20,
+                // Crystals behind the brown; how many is a guess.
+                Self::Crocodile => 0.12,
                 _ => 0.0,
             },
             iris_aside: if self == Self::Squid { [-0.20, 0.19] } else { [0.0, 0.0] },
@@ -508,16 +517,19 @@ impl AnimalEye {
             Self::Crocodile => Look {
                 white: Vec3::new(0.062, 0.048, 0.031),
                 ..look(
-                    0.90, 0.37, [0.09, 1.60], [0.050, 0.035, 0.018], [0.076, 0.054, 0.028],
+                    // Its slit too closes to a hair by day.
+                    0.90, 0.004, [1.0, 1.0], [0.054, 0.044, 0.023], [0.070, 0.057, 0.031],
                     RUFF,
                 )
             },
             Self::Alligator => Look {
                 white: Vec3::new(0.013, 0.011, 0.009),
                 ..look(
-                    0.90, 0.37, [0.52, 1.35],
-                    [0.0085, 0.0055, 0.0034],
-                    [0.0125, 0.0080, 0.0050],
+                    // By day the slit closes to a hair, which cannot be seen on so
+                    // dark a brown under the clear third lid: here it is a point.
+                    0.90, 0.02, [1.0, 1.0],
+                    [0.0135, 0.0072, 0.0042],
+                    [0.0135, 0.0072, 0.0042],
                     RUFF,
                 )
             },
@@ -674,6 +686,26 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper => {
+                let (inner, outer) = match self {
+                    Self::CatBlue => ([0.105, 0.205, 0.400], [0.060, 0.140, 0.330]),
+                    Self::CatGreen => ([0.200, 0.235, 0.085], [0.115, 0.215, 0.095]),
+                    Self::CatCopper => ([0.430, 0.190, 0.040], [0.330, 0.115, 0.022]),
+                    _ => ([0.260, 0.205, 0.050], [0.225, 0.230, 0.085]),
+                };
+                Look {
+                white: Vec3::new(0.055, 0.036, 0.026),
+                zone: 0.42,
+                ..look(
+                    0.78,
+                    0.30,
+                    [0.72, 1.24],
+                    inner,
+                    outer,
+                    RUFF,
+                )
+            }
+            }
             Self::Bobcat => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
@@ -1605,7 +1637,7 @@ impl AnimalEye {
     pub const fn is_cat(self) -> bool {
         matches!(
             self,
-            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::Lynx
+            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper | Self::Lynx
         )
     }
 
