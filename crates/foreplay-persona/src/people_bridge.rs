@@ -761,11 +761,17 @@ pub fn hair_style(person: &Person) -> HairStyle {
 /// How dark hair makes a person's skin at a mean-mesh point (cm), 0 .. 1, for
 /// tinting the scalp below [`people_hair`]: a fade shows skin.
 pub fn hair_shadow(person: &Person) -> impl Fn(Vec3) -> f32 + use<> {
-    let plan = match hair_style(person) {
+    hair_shadow_of(person, hair_style(person))
+}
+
+/// [`hair_shadow`] for the cut of a groomed look.
+pub fn hair_shadow_of(person: &Person, style: HairStyle) -> impl Fn(Vec3) -> f32 + use<> {
+    let plan = match style {
         HairStyle::Cut(c) => Some(c.plan().varied(person.recipe.seed as u32)),
         _ => None,
     };
-    move |q| plan.as_ref().map_or_else(|| scalp_weight(q), |p| p.shadow(q))
+    let shaved = style == HairStyle::None;
+    move |q| if shaved { 0.0 } else { plan.as_ref().map_or_else(|| scalp_weight(q), |p| p.shadow(q)) }
 }
 
 /// Real strand hair (Persona's groom) for one posed person, in the cut and

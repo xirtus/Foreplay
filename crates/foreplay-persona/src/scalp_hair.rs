@@ -451,7 +451,8 @@ impl ScalpHair {
             }
         }
         // Guides: every k-th root.
-        let n_guides = (n_strands / style.per_clump).clamp(32, if plan.is_some() { 6000 } else { 3000 });
+        // A head with few hairs still needs a lock every centimetre or so.
+        let n_guides = (n_strands / style.per_clump).clamp(if plan.is_some() { 400 } else { 32 }, if plan.is_some() { 6000 } else { 3000 });
         let step_g = (n_strands / n_guides).max(1);
         let mut guides: Vec<(Vec3, Vec<Vec3>, Vec3, u32)> = Vec::with_capacity(n_guides);
         for gi in (0..n_strands).step_by(step_g) {
@@ -480,6 +481,11 @@ impl ScalpHair {
         let nearest = |p: Vec3, rc: Vec3| -> usize {
             let k = key(p);
             let mut best = (f32::MAX, 0usize);
+            // Never a guide from across the part.
+            let far = |i: usize| {
+                let across = side(rc) * side(guides[i].2) < 0.0;
+                (guides[i].0 - p).length_squared() + if across { 1.0 } else { 0.0 }
+            };
             for r in 1..=3 {
                 for dx in -r..=r {
                     for dy in -r..=r {
@@ -489,9 +495,7 @@ impl ScalpHair {
                                 .into_iter()
                                 .flatten()
                             {
-                                // Never a guide from across the part.
-                                let across = side(rc) * side(guides[i].2) < 0.0;
-                                let d = (guides[i].0 - p).length_squared() + if across { 1.0 } else { 0.0 };
+                                let d = far(i);
                                 if d < best.0 {
                                     best = (d, i);
                                 }
@@ -499,11 +503,12 @@ impl ScalpHair {
                         }
                     }
                 }
-                if best.0 < f32::MAX {
-                    break;
+                if best.0 < 1.0 {
+                    return best.1;
                 }
             }
-            best.1
+            // Nothing close on this side: look at them all.
+            (0..guides.len()).min_by(|&a, &b| far(a).total_cmp(&far(b))).unwrap_or(best.1)
         };
         let mut out = Vec::with_capacity(n_strands);
         for si in 0..n_strands {

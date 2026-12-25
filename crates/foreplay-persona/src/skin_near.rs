@@ -8,7 +8,7 @@
 
 use crate::face_detail::{RegionSample, SkinLook, skin_albedo};
 use crate::face_space::FaceParams;
-use crate::people_bridge::{face_rig, hair_shadow};
+use crate::people_bridge::{face_rig, hair_shadow_of};
 use bevy_math::Vec3;
 use foreplay_people::basis::Basis;
 use foreplay_people::{PersonMesh, Person, Region};
@@ -40,7 +40,7 @@ pub fn skin_near(person: &Person, looks: &FaceParams, mesh: &PersonMesh) -> Opti
     // As light as the recipe asks: measured on the plain skin of the body.
     let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
     let k = light(plain) / light(skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone).to_array());
-    let shadow = hair_shadow(person);
+    let shadow = hair_shadow_of(person, looks.hair);
     let loss = looks.hair_loss();
     let fingers = fingers(person, mesh);
     Some(

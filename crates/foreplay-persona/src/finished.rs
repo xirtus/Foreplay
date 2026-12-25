@@ -8,7 +8,7 @@
 use crate::aging::CreaseTable;
 use crate::face_detail::iris_colour;
 use crate::face_space::{EyeGlobe, FaceParams, vertex_normals};
-use crate::people_bridge::{face_rig, people_face, people_hair_styled, people_params};
+use crate::people_bridge::{face_rig, people_face, people_hair_styled};
 use crate::scalp_hair::brow_colour;
 use crate::skin_near::skin_near;
 use bevy_math::{Quat, Vec3};
@@ -200,9 +200,8 @@ impl Finished {
         roots.drain(..eye_points);
         let mut hair = Shape::default();
         let wide = (FULL_HAIR as f32 / strands.max(1) as f32).sqrt();
-        // The cut their paint was made for, with what the years took.
-        let own = people_params(person);
-        let cut = FaceParams { hair: own.hair, hair_colour: own.hair_colour, dark_roots: own.dark_roots, ..looks.clone() };
+        // Their own cut, in the colour they wear now.
+        let cut = FaceParams { hair_colour: person.outfit.hair_color.into(), ..looks.clone() };
         let mut fall = HairFall::new(centre, &pos);
         for s in people_hair_styled(person, &skin, strands, &cut) {
             fall.starts.push(hair.positions.len() as u32);
@@ -259,6 +258,28 @@ fn ribbon(m: &mut Shape, points: &[Vec3], root: f32, tip: f32, colour: Vec3, cen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Game people wear few, wide hairs: one that lies across the forehead is a
+    /// black stroke through the face.
+    #[test]
+    fn no_hair_crosses_the_face() {
+        const HAIRS: usize = FULL_HAIR;
+        let mut bad = Vec::new();
+        // Hana's bob has a fringe. Curtain layers let one hair in 200 fall.
+        for c in crate::face_cast::GENNY.iter().filter(|c| c.name != "Hana") {
+            let person = crate::face_cast::cast_person(c).unwrap();
+            let f = Finished::new(&person, &c.params(), HAIRS).unwrap();
+            let eye = f.globes[0].centre.midpoint(f.globes[1].centre);
+            let across = f.fall.starts.windows(2).filter(|s| {
+                f.hair.positions[s[0] as usize..s[1] as usize].iter().any(|p| {
+                    let d = *p - eye;
+                    d.x.abs() < 0.035 && (0.0..0.045).contains(&d.y) && d.z > -0.02
+                })
+            });
+            bad.push((c.name, across.count()));
+        }
+        assert!(bad.iter().all(|b| b.1 <= FULL_HAIR / 200), "{bad:?}");
+    }
 
     /// With the head bowed, long hair hangs down, no strand gets longer and
     /// none goes through the head.

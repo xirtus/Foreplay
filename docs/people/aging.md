@@ -95,15 +95,17 @@ are set by eye.
 For great old age, twelve published pairs of portraits of the same person at about 20 and past 100 were measured, with
 the distance between the eyes as the ruler. Only the average change was used; no photograph or face is in the engine.
 
-| Change, mm | Twelve people, 22 to 101 | Viggo, 28 to 94 |
-|---|---|---|
-| Chin below the eyes | -3.9 | -3.3 |
-| Nose width | +2.2 | +1.3 |
-| Nose tip, lower | +3.6 | +1.5 |
-| Upper lip | -1.3 | -2.4 |
-| Lower lip | -2.6 | -4.8 |
-| Eye opening, height | -1.1 | -1.6 |
-| Face width | -4.9 | -1.3 |
+| Change, mm | Twelve people, 22 to 101 | Viggo, 28 to 94 | Selene, 26 to 91 |
+|---|---|---|---|
+| Chin below the eyes | -3.9 | -3.2 | 0.0 |
+| Nose width | +2.2 | +2.6 | +0.3 |
+| Nose tip, lower | +3.6 | +1.2 | +2.8 |
+| Upper lip | -1.3 | -1.9 | -1.5 |
+| Lower lip | -2.6 | -3.9 | -3.9 |
+| Eye opening, height | -1.1 | -2.1 | -1.4 |
+| Face width | -4.9 | -0.1 | +2.1 |
+
+Our faces still end up a little too wide.
 
 From PubMed: weight over ten years ([doi](https://doi.org/10.1186/s12937-015-0078-0),
 [doi](https://doi.org/10.1017/S000711452100012X)), hair loss
