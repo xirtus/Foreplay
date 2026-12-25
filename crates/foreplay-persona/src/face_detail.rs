@@ -88,6 +88,8 @@ pub struct SkinLook {
     pub uneven: f32,
     /// Expression wrinkles.
     pub wrinkles: Wrinkles,
+    /// Aged skin ([`crate::aging`]).
+    pub aged: crate::aging::AgedSkin,
 }
 
 fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
@@ -315,6 +317,66 @@ fn old_age_amount(age: f32) -> f32 {
     smoothstep(0.45, 1.0, age)
 }
 
+/// Where years show most: thin skin and skin the sun reaches. The neck has no
+/// region of its own; its front counts here.
+fn weathered(p: Vec3, r: &RegionSample) -> f32 {
+    let neck = smoothstep(152.0, 149.5, p.y) * smoothstep(0.0, 5.0, p.z);
+    (r.face.min(1.0).max(neck)) * (1.0 - r.lips)
+}
+
+/// Thin old skin crinkles like crepe paper: plates that lie across the way it
+/// hangs, with fine furrows between them (mm).
+fn crepe_height(p: Vec3, r: &RegionSample, look: &SkinLook) -> f32 {
+    let amount = look.aged.crepe * weathered(p, r);
+    if amount < 0.01 {
+        return 0.0;
+    }
+    let neck = smoothstep(152.0, 149.5, p.y);
+    let place = (0.35 + 0.75 * r.lids + 0.45 * r.cheeks + 0.5 * neck) * (1.0 - 0.85 * r.nose) * (1.0 - 0.5 * r.forehead);
+    // Patches of it, not a print.
+    let patch = 0.65 + 0.9 * fbm(p * 0.8, 2, look.seed ^ 0xc4e1);
+    let sway = Vec3::splat(0.05 * fbm(p * 3.0, 2, look.seed ^ 0xc4e2));
+    let (a, b) = worley2((p + sway) * Vec3::new(0.62, 1.15, 0.7) / 0.13, look.seed ^ 0xc4e3);
+    let (c, d) = worley2((p - sway) * Vec3::new(1.0, 0.75, 0.8) / 0.07, look.seed ^ 0xc4e4);
+    let furrow = smoothstep(0.34, 0.0, b - a) + 0.45 * smoothstep(0.3, 0.0, d - c);
+    -0.045 * furrow * amount * place * patch.clamp(0.2, 1.3)
+}
+
+/// What sun and years did to the colour: melanin and blood to add.
+fn aged_colour(p: Vec3, r: &RegionSample, look: &SkinLook) -> (f32, f32) {
+    let a = &look.aged;
+    let place = weathered(p, r) * (1.0 - 0.7 * r.lids);
+    if place < 0.01 || a.sun.max(a.spots).max(a.veins) < 0.01 {
+        return (0.0, 0.0);
+    }
+    let up = smoothstep(151.0, 156.0, p.y);
+    // Blotches: melanin gathers in some places and leaves others.
+    let blotch = fbm(p * 0.8 + Vec3::splat(4.0), 3, look.seed ^ 0x5a01) + 0.5 * fbm(p * 2.6, 2, look.seed ^ 0x5a02);
+    let mut mel = a.sun * (0.05 + 0.24 * blotch) * place;
+    let mut blood = a.sun * place * (0.05 + 0.16 * fbm(p * 1.1, 2, look.seed ^ 0x5a03).max(0.0) + 0.08 * r.cheeks);
+    // Age spots: flat, brown, ragged, a few large ones among many small.
+    let side = smoothstep(2.0, 5.5, p.x.abs());
+    let open = place * up * (0.25 + 0.75 * side + 0.35 * r.forehead) * (1.0 - 0.7 * r.nose);
+    let rag = p + Vec3::new(fbm(p * 5.0, 3, look.seed ^ 0x5a04), fbm(p * 5.0, 3, look.seed ^ 0x5a05), 0.0) * 0.13;
+    for (size, k, salt) in [(1.15, 0.5, 0x5a10_u32), (0.5, 0.75, 0x5a20)] {
+        let (d, id) = worley(rag / size, look.seed ^ salt);
+        let there = smoothstep(1.0 - k * a.spots * open, 1.03 - 0.8 * k * a.spots * open, id);
+        let wide = 0.10 + 0.17 * (id * 19.0).fract();
+        mel += there * smoothstep(wide, wide * 0.35, d) * (0.18 + 0.3 * (id * 7.0).fract());
+    }
+    // Broken veins: thin red threads beside the nose and on the cheeks.
+    if a.veins > 0.01 {
+        let q = Vec3::new(p.x.abs(), p.y, p.z);
+        let near = |at: Vec3, r: f32| (-(q - at).length_squared() / (r * r)).exp();
+        let there = (near(Vec3::new(1.7, 159.4, 13.0), 0.9) + 0.75 * near(Vec3::new(4.3, 158.6, 11.0), 1.6)).min(1.0);
+        let bend = Vec3::splat(0.12 * fbm(p * 4.0, 2, look.seed ^ 0x5a31));
+        let thread = |k: f32, salt: u32| smoothstep(0.055, 0.0, value_noise((p + bend) * k, look.seed ^ salt).abs());
+        let some = smoothstep(-0.05, 0.3, fbm(p * 2.2, 2, look.seed ^ 0x5a32));
+        blood += a.veins * place * there * (0.75 * some * thread(5.0, 0x5a33).max(0.7 * thread(8.5, 0x5a34)) + 0.18);
+    }
+    (mel, blood)
+}
+
 /// Skin micro relief height in millimetres at rest point `p` (cm).
 #[must_use]
 pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmarks) -> f32 {
@@ -370,6 +432,9 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
         h += fbm(p * 18.0, 2, look.seed ^ 22) * 0.006 * r.lips;
     }
 
+    if look.aged.grown {
+        return h + crepe_height(p, r, look);
+    }
     // Age and expression lines (face skin only).
     if face <= 0.0 {
         return h;
@@ -609,6 +674,12 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
         mel += spot;
         blood += 0.6 * spot;
     }
+    if look.aged.grown {
+        let (m, b) = aged_colour(p, r, look);
+        // Dark skin has less room to darken.
+        mel = (mel + m * (0.5 + 0.5 * melanin_from_complexion(look.melanin))).max(0.0);
+        blood += b;
+    }
     // A few moles.
     {
         let (d, id) = worley(p / 1.7, look.seed ^ 0x301e);
@@ -618,7 +689,7 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     }
     let mut c = chromophore_albedo(mel, blood);
     c *= Vec3::ONE.lerp(Vec3::new(0.9, 0.86, 0.92), r.lids * 0.5);
-    let old = old_age_amount(face_age(look));
+    let old = if look.aged.grown { 0.0 } else { old_age_amount(face_age(look)) };
     if old > 0.0 {
         let folds = old * old_age(p, r, look.seed).1.min(1.0);
         c *= Vec3::ONE.lerp(Vec3::new(0.8, 0.68, 0.64), folds);
@@ -662,7 +733,7 @@ pub fn skin_cavity(p: Vec3, r: &RegionSample, look: &SkinLook) -> f32 {
         * (0.55 + 0.9 * r.nose + 0.55 * r.cheeks + 0.25 * r.forehead)
         * (1.0 - r.lips)
         * (1.0 - 0.8 * r.lids);
-    let old = old_age_amount(face_age(look));
+    let old = if look.aged.grown { 0.0 } else { old_age_amount(face_age(look)) };
     let folds = if old > 0.0 { 0.55 * old * old_age(p, r, look.seed).1.min(1.0) } else { 0.0 };
     if amt < 0.01 {
         return folds;

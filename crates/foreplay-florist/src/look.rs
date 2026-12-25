@@ -4,12 +4,12 @@
 //! Things are drawn by Tessera scatter in two heaps. One holds the patch that is being changed,
 //! the other all the rest, so a moving slider never sends more than its own patch.
 
-use crate::map::Map;
+use crate::map::{Map, Soil, TILE};
 use crate::stock;
 use crate::world::{Planted, World, matrix};
 use bevy_math::{Mat4, Vec2, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
-use foreplay_bouquet::{Grown, Matter, Part, PatchId, Shape, SlotKey};
+use foreplay_bouquet::{Areas, Grown, Matter, Part, PatchId, Shape, SlotKey};
 use foreplay_quarry::ROCK_LOOK_WGSL;
 use foreplay_reef::REEF_LOOK_WGSL;
 use foreplay_soil::SOIL_LOOK_WGSL;
@@ -32,6 +32,8 @@ const SUNS: u32 = 3;
 const CHUNK: usize = 64;
 /// Cells along the edge picture of the chosen patch.
 const MASK: usize = 192;
+/// Cells along the picture of the areas.
+const AREAS: usize = 512;
 
 /// From where one looks.
 #[derive(Clone, Copy, Debug)]
@@ -133,6 +135,7 @@ struct Scene {
     map: [f32; 4],
     brush: [f32; 4],
     mask: [f32; 4],
+    areas: [f32; 4],
 }
 
 #[repr(C)]
@@ -151,7 +154,8 @@ struct Heap {
     /// The shapes it holds, to see whether they are the same again.
     shapes: Vec<(usize, usize, Look)>,
     instances: Vec<ScatterInstance>,
-    whose: HashMap<(PatchId, SlotKey), Vec<Range<u32>>>,
+    /// Which instances each thing is made of, in order.
+    whose: Vec<((PatchId, SlotKey), Range<u32>)>,
 }
 
 /// Look table index of a skin.
@@ -227,7 +231,7 @@ impl Heap {
         };
         let draw = ScatterRenderer::with_options(dev, &[nothing], wgsl, &options)?;
         let (skins, bind) = Self::skins(dev, layout, scene, &[SkinRow::zeroed()]);
-        Ok(Self { draw, skins, bind, shapes: Vec::new(), instances: Vec::new(), whose: HashMap::new() })
+        Ok(Self { draw, skins, bind, shapes: Vec::new(), instances: Vec::new(), whose: Vec::new() })
     }
 
     fn skins(dev: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgpu::Buffer, rows: &[SkinRow]) -> (wgpu::Buffer, wgpu::BindGroup) {
@@ -245,7 +249,7 @@ impl Heap {
         let mut known: HashMap<(usize, usize, [u32; 4]), Option<u32>> = HashMap::new();
         let (mut shapes, mut parts, mut rows, mut sways) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut instances: Vec<ScatterInstance> = Vec::new();
-        let mut whose: HashMap<(PatchId, SlotKey), Vec<Range<u32>>> = HashMap::new();
+        let mut whose: Vec<((PatchId, SlotKey), Range<u32>)> = Vec::new();
         for p in all {
             let models: Vec<Vec<Option<u32>>> = p
                 .models
@@ -268,7 +272,8 @@ impl Heap {
                                 parts.push(part);
                                 rows.push(row(part, dye));
                                 let k = part.skin.sway;
-                                sways.push(Sway { bend: k * 2.0 / m.grown.height.max(0.2), shake: k * 0.12 });
+                                // a stem bends as an arc, so its top moves by half the bend times its height squared
+                                sways.push(Sway { bend: k * 2.0 / m.grown.height.max(0.2).powi(2), shake: k * 0.12 });
                                 Some(id)
                             })
                         })
@@ -298,7 +303,7 @@ impl Heap {
                         });
                     }
                 }
-                whose.entry((p.id, s.place.key)).or_default().push(from..instances.len() as u32);
+                whose.push(((p.id, s.place.key), from..instances.len() as u32));
             }
         }
         if parts.is_empty() {
@@ -316,12 +321,14 @@ impl Heap {
             self.draw.set_sway(queue, &sways)?;
         }
         self.instances = instances;
+        whose.sort_unstable_by_key(|w| w.0);
         self.whose = whose;
         Ok(())
     }
 
     fn mark(&mut self, queue: &wgpu::Queue, who: (PatchId, SlotKey), mark: f32) {
-        for r in self.whose.get(&who).into_iter().flatten() {
+        let from = self.whose.partition_point(|w| w.0 < who);
+        for (_, r) in self.whose[from..].iter().take_while(|w| w.0 == who) {
             let all = &mut self.instances[r.start as usize..r.end as usize];
             all.iter_mut().for_each(|i| i.sat = mark);
             // the range is one of its own, so it is there
@@ -346,7 +353,7 @@ struct Targets {
 pub struct Painter {
     layout: wgpu::BindGroupLayout,
     scene: wgpu::Buffer,
-    /// The patch in hand, and the rest.
+    /// The patch in hand and those that follow the viewer, and the rest.
     live: Heap,
     rest: Heap,
     turf: Heap,
@@ -367,6 +374,8 @@ pub struct Painter {
     views: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     mask: wgpu::Buffer,
     mask_at: [f32; 4],
+    areas: wgpu::Buffer,
+    areas_at: [f32; 4],
     light: wgpu::RenderPipeline,
     tone: wgpu::RenderPipeline,
     tone_set: wgpu::Buffer,
@@ -425,6 +434,7 @@ impl Painter {
         let scene = buffer("florist scene", size_of::<Scene>() as u64, wgpu::BufferUsages::UNIFORM);
         let tone_set = buffer("florist tone", 16, wgpu::BufferUsages::UNIFORM);
         let mask = buffer("florist mask", (MASK * MASK * 4) as u64, wgpu::BufferUsages::STORAGE);
+        let areas = buffer("florist areas", (AREAS * AREAS * 4) as u64, wgpu::BufferUsages::STORAGE);
         let wgsl = material();
         let heap = || Heap::new(dev, &wgsl, &layout, &scene);
         // each builds its own shaders, which takes a while, so all at once
@@ -503,6 +513,8 @@ impl Painter {
             views,
             mask,
             mask_at: [0.0; 4],
+            areas,
+            areas_at: [0.0; 4],
             light,
             tone,
             tone_set,
@@ -521,7 +533,7 @@ impl Painter {
         if self.map.as_ref().is_none_or(|m| !Arc::ptr_eq(m, &world.map)) {
             self.set_ground(dev, queue, &world.map);
         }
-        let (mine, others): (Vec<&Arc<Planted>>, Vec<_>) = world.planted.iter().partition(|p| Some(p.id) == in_hand);
+        let (mine, others): (Vec<&Arc<Planted>>, Vec<_>) = world.planted.iter().partition(|p| Some(p.id) == in_hand || p.partly);
         let same = |all: &[&Arc<Planted>]| all.iter().map(|p| Arc::as_ptr(p) as usize).collect::<Vec<_>>();
         let (a, b) = (same(&mine), same(&others));
         if a != self.held {
@@ -585,47 +597,91 @@ impl Painter {
         self.mask_at = [lo.x, lo.y, cell, MASK as f32];
     }
 
-    fn set_ground(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, map: &Arc<Map>) {
-        let data: Vec<[u32; 2]> = map
-            .soil()
-            .iter()
-            .map(|s| {
-                let q = |v: f32| (v.clamp(0.0, 1.0).sqrt() * 127.0).round() as u32;
-                let matter = match s.matter {
-                    Matter::Soil => 0,
-                    Matter::Sand => 1,
-                    Matter::Rock => 2,
-                    Matter::Gravel => 3,
-                    Matter::Snow => 4,
-                    Matter::Way => 5,
-                };
-                let c = s.colour;
-                [s.height.to_bits(), q(c[0]) | q(c[1]) << 7 | q(c[2]) << 14 | matter << 21 | ((s.grass.clamp(0.0, 1.0) * 255.0) as u32) << 24]
-            })
-            .collect();
-        let bytes: &[u8] = bytemuck::cast_slice(&data);
-        match &self.cells {
-            Some((n, b)) if *n == data.len() => queue.write_buffer(b, 0, bytes),
-            _ => {
-                let b = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("florist land"),
-                    contents: bytes,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                });
-                let all = [self.scene.as_entire_binding(), b.as_entire_binding(), self.mask.as_entire_binding()];
-                self.ground_bind = Some(bind(dev, &self.ground.get_bind_group_layout(0), &all));
-                self.ground_depth_bind = Some(bind(dev, &self.ground_depth.get_bind_group_layout(0), &all[..2]));
-                self.cells = Some((data.len(), b));
+    /// Tints the ground around a place with the areas painted there, or shows none of them.
+    pub fn set_areas(&mut self, queue: &wgpu::Queue, shown: Option<(&Areas, Vec2, f32)>) {
+        let Some((areas, mid, wide)) = shown.filter(|s| !s.0.all.is_empty()) else {
+            self.areas_at = [0.0; 4];
+            return;
+        };
+        let cell = wide / (AREAS - 1) as f32;
+        // whole cells, so that nothing swims while one moves
+        let lo = ((mid - wide * 0.5) / cell).round() * cell;
+        let hi = lo + wide;
+        let near: Vec<_> = areas.all.iter().filter(|a| a.bounds[0].cmplt(hi).all() && a.bounds[1].cmpgt(lo).all()).map(|a| (a, stock::areas::sign(&a.kind).1)).collect();
+        let mut dots = vec![0u32; AREAS * AREAS];
+        for (a, colour) in near {
+            let on = |v: Vec2| ((v - lo) / cell).clamp(Vec2::ZERO, Vec2::splat((AREAS - 1) as f32));
+            let (from, to) = (on(a.bounds[0]).floor().as_uvec2(), on(a.bounds[1]).ceil().as_uvec2());
+            for z in from.y..=to.y {
+                for x in from.x..=to.x {
+                    let much = a.at(lo + Vec2::new(x as f32, z as f32) * cell);
+                    if much > 0.0 {
+                        // the last one that was painted is seen, and a weak one is pale
+                        let q = |v: f32| (v.clamp(0.0, 1.0).sqrt() * 255.0) as u32;
+                        dots[z as usize * AREAS + x as usize] = q(colour[0]) | q(colour[1]) << 8 | q(colour[2]) << 16 | ((0.35 + 0.65 * much) * 255.0) as u32 * u32::from(much > 0.02) << 24;
+                    }
+                }
             }
         }
-        let n = (map.side - 1).div_ceil(CHUNK);
+        queue.write_buffer(&self.areas, 0, bytemuck::cast_slice(&dots));
+        self.areas_at = [lo.x, lo.y, cell, AREAS as f32];
+    }
+
+    fn set_ground(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, map: &Arc<Map>) {
+        let pack = |t: &[Soil]| -> Vec<[u32; 2]> {
+            t.iter()
+                .map(|s| {
+                    let q = |v: f32| (v.clamp(0.0, 1.0).sqrt() * 127.0).round() as u32;
+                    let matter = match s.matter {
+                        Matter::Soil => 0,
+                        Matter::Sand => 1,
+                        Matter::Rock => 2,
+                        Matter::Gravel => 3,
+                        Matter::Snow => 4,
+                        Matter::Way => 5,
+                    };
+                    let c = s.colour;
+                    [s.height.to_bits(), q(c[0]) | q(c[1]) << 7 | q(c[2]) << 14 | matter << 21 | ((s.grass.clamp(0.0, 1.0) * 255.0) as u32) << 24]
+                })
+                .collect()
+        };
+        let tiles = map.tiles();
+        // only what is not as it was goes to the graphics card
+        let old = self.map.take().filter(|m| m.side == map.side);
+        let new: Vec<bool> = tiles.iter().enumerate().map(|(i, t)| old.as_ref().is_none_or(|m| !Arc::ptr_eq(&m.tiles()[i], t))).collect();
+        let bytes = TILE * TILE * size_of::<[u32; 2]>();
+        if self.cells.as_ref().is_none_or(|c| c.0 != tiles.len()) {
+            let b = dev.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("florist land"),
+                size: (tiles.len() * bytes) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let all = [self.scene.as_entire_binding(), b.as_entire_binding(), self.mask.as_entire_binding(), self.areas.as_entire_binding()];
+            self.ground_bind = Some(bind(dev, &self.ground.get_bind_group_layout(0), &all));
+            self.ground_depth_bind = Some(bind(dev, &self.ground_depth.get_bind_group_layout(0), &all[..2]));
+            self.cells = Some((tiles.len(), b));
+        }
+        if let Some((_, b)) = &self.cells {
+            for (i, t) in tiles.iter().enumerate().filter(|(i, _)| new[*i]) {
+                queue.write_buffer(b, (i * bytes) as u64, bytemuck::cast_slice(&pack(t)));
+            }
+        }
+        let (n, along) = ((map.side - 1).div_ceil(CHUNK), map.side.div_ceil(TILE));
+        let before = std::mem::take(&mut self.chunks);
         self.chunks = (0..n * n)
             .map(|i| {
-                let (cx, cz) = (i % n * CHUNK, i / n * CHUNK);
+                let (cx, cz) = (i % n, i / n);
+                // its last row and column belong to the next tiles
+                let touched = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().any(|(x, z)| cx + x < along && cz + z < along && new[(cz + z) * along + cx + x]);
+                if let Some(b) = before.get(i).filter(|_| !touched) {
+                    return *b;
+                }
                 let mut b = [f32::MAX, f32::MIN];
-                for z in cz..=(cz + CHUNK).min(map.side - 1) {
-                    for s in &map.soil()[z * map.side + cx..=z * map.side + (cx + CHUNK).min(map.side - 1)] {
-                        b = [b[0].min(s.height), b[1].max(s.height)];
+                for z in cz * CHUNK..=((cz + 1) * CHUNK).min(map.side - 1) {
+                    for x in cx * CHUNK..=((cx + 1) * CHUNK).min(map.side - 1) {
+                        let h = map.soil(x, z).height;
+                        b = [b[0].min(h), b[1].max(h)];
                     }
                 }
                 b
@@ -747,7 +803,9 @@ impl Painter {
         let (w, h) = (shot.size.0 * shot.samples, shot.size.1 * shot.samples);
         let at = shot.eye.at;
         let far = (world.map.size_m() * 2.0 + 500.0).max(3.0 * at.distance(shot.eye.target));
-        let cam = camera::look_at(at.into(), shot.eye.target.into(), shot.eye.fov.to_radians(), w, h, 0.08, far);
+        // from far away nothing is close to the eye, and the depth is needed further out
+        let close = (at.distance(shot.eye.target) * 0.004).clamp(0.08, 4.0);
+        let cam = camera::look_at(at.into(), shot.eye.target.into(), shot.eye.fov.to_radians(), w, h, close, far);
         let day = &shot.day;
         let sun = day.to_sun.normalize();
         // the near map stands on the ground in front of the eye
@@ -782,6 +840,7 @@ impl Painter {
                 Ring::Erase(p, r) => [p.x, p.y, r, 2.0],
             },
             mask: self.mask_at,
+            areas: self.areas_at,
         };
         queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
         queue.write_buffer(&self.tone_set, 0, bytemuck::cast_slice(&[day.exposure, shot.samples as f32, 0.0, 0.0]));
@@ -879,7 +938,7 @@ impl Painter {
     /// How many different patches are on the graphics card, for tests.
     #[must_use]
     pub fn patches(&self) -> usize {
-        let all: HashSet<PatchId> = self.live.whose.keys().chain(self.rest.whose.keys()).map(|k| k.0).collect();
+        let all: HashSet<PatchId> = self.live.whose.iter().chain(&self.rest.whose).map(|w| w.0.0).collect();
         all.len()
     }
 }

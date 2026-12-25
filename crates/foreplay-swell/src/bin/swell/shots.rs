@@ -38,7 +38,7 @@ pub fn device() -> Result<(wgpu::Device, wgpu::Queue), Failure> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     println!("{}", adapter.get_info().name);
-    Ok(pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() }))?)
+    Ok(pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY, required_limits: adapter.limits(), ..Default::default() }))?)
 }
 
 /// The picture maker with the bay in it, and the sun behind the wave.
@@ -63,7 +63,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     let play: f32 = play.and_then(|p| p.parse().ok()).unwrap_or(0.0);
     let end: f32 = time.and_then(|t| t.parse().ok()).unwrap_or(20.0);
     let mut game = Game::new(look.wave.clone(), 10.0, Pilot { play: play.min(1.0), fly: play > 1.0 });
-    game.dress(&mut look);
+    game.dress(&mut look, &surfer);
     // the game's own cameras follow the whole ride; `follow+hud` writes the points over it
     let mut cams: Vec<(&str, Camera)> = view.unwrap_or("").split(',').filter_map(|n| Some((n, Camera::new(View::named(n.trim_end_matches("+hud"))?)))).collect();
     let mut score = Score::default();
@@ -91,7 +91,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
             if strip.is_some_and(|s| game.time > end - s) && frame % 24 == 0 {
                 look.set_rider(&corners, index, &places);
                 for (name, eye) in &eyes {
-                    let px = still(&mut look, (w, h), &game.moment(*eye), None)?;
+                    let px = still(&mut look, (w, h), &game.moment(*eye, &mut surfer), None)?;
                     image::RgbaImage::from_raw(w, h, px).ok_or("the picture came back incomplete")?.save(format!("{dir}/{name}-{:06.2}.png", game.time))?;
                 }
             }
@@ -106,6 +106,16 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
         let from = if name.starts_with("r-") { r.at } else { on };
         eyes.push((*name, Eye { at: from + Vec3::from(*at), to: from + Vec3::from(*to), up: Vec3::Y, fov: *fov, wet: 0.0, under: false }));
     }
+    // the surfer's face from the front, and one eye
+    for (name, near, fov) in [("face", 0.62, 26.0), ("eye", 0.30, 12.0)] {
+        if view.is_some_and(|v| v.split(',').any(|n| n == name)) {
+            let (_, way) = surfer.eyes();
+            let side = way.cross(Vec3::Y).normalize_or(Vec3::Z);
+            let [l, r] = surfer.eyeballs();
+            let to = if name == "eye" { if l.dot(side) > r.dot(side) { l } else { r } } else { (l + r) * 0.5 };
+            eyes.push((name, Eye { at: to + (way + side * 0.35).normalize() * near, to, up: Vec3::Y, fov, wet: 0.0, under: false }));
+        }
+    }
     // a bird from near by: `bird-0` a flying pelican, `sits-1` a gull on the water
     for name in view.unwrap_or("").split(',') {
         let Some((how, kind)) = name.split_once('-').and_then(|(h, k)| Some((h, k.parse().ok()?))) else { continue };
@@ -116,7 +126,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
     let words = Say::Surf(Words { score: &score, now: game.time, tube: r.tube, strength: game.body.strength(), breath: game.body.breath(), tired: game.body.tired(), speed: (r.vel - r.spot.flow).length(), help: true, watching: true });
     for (name, eye) in eyes {
         let t0 = Instant::now();
-        let px = still(&mut look, (2 * w, 2 * h), &game.moment(eye), name.ends_with("+hud").then_some(&words))?;
+        let px = still(&mut look, (2 * w, 2 * h), &game.moment(eye, &mut surfer), name.ends_with("+hud").then_some(&words))?;
         let big = image::RgbaImage::from_raw(2 * w, 2 * h, px).ok_or("the picture came back incomplete")?;
         image::imageops::thumbnail(&big, w, h).save(format!("{dir}/{name}.png"))?;
         println!("{name}: {:.2} s", t0.elapsed().as_secs_f32());

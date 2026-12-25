@@ -24,16 +24,19 @@
 //! and `--hear voice.wav` (16 bit) moves their face to a recorded voice; add
 //! `--idle 0.041667` to keep the rest of the face alive. `--feel happy` (calm,
 //! happy, sad, angry, afraid, disgusted, surprised) says it with that feeling,
-//! `--strength 0..1` how much (0.5).
+//! `--strength 0..1` how much (0.5). `--feels FILE` has six numbers a line, one line
+//! a frame (happy sad angry afraid disgusted surprised), and the face follows them.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use bevy_math::Vec3;
-use foreplay_motion::feeling::{Feeling, Mood};
+use foreplay_motion::face_instinct::FaceMuscleState;
+use foreplay_motion::feeling::{Feeling, Heart, Mood};
 use foreplay_motion::speech::{Talk, spell};
 use foreplay_people::FaceMuscles;
 use foreplay_people::basis::head_size_offset;
+use foreplay_persona::aging::{age_head, creases_of};
 use foreplay_persona::dna_v28::DnaV28Document;
 use foreplay_persona::dna_v28_runtime::DnaV28Character;
 use foreplay_persona::dna_v28_skin::to_preview_meters;
@@ -236,6 +239,23 @@ fn main() {
         turns = felt.iter().map(|f| [f.head[1], f.head[0]]).collect();
         talk = felt.iter().map(|f| f.face).collect();
     }
+    if let Some(path) = value("--feels") {
+        // A line a frame: happy sad angry afraid disgusted surprised, 0 to 1.
+        let person = value("--cast").and_then(|n| cast_member(n)).unwrap_or_else(default_cast_member).params().seed;
+        let mut heart = Heart::new(u64::from(person));
+        let silent = FaceMuscleState::neutral();
+        let text = std::fs::read_to_string(path).expect("read --feels");
+        let felt: Vec<_> = text
+            .lines()
+            .enumerate()
+            .map(|(i, line)| {
+                let n: Vec<f32> = line.split_whitespace().map(|x| x.parse().expect("a number")).collect();
+                heart.step(&n.try_into().expect("six numbers"), talk.get(i).unwrap_or(&silent), 1.0 / 24.0)
+            })
+            .collect();
+        turns = felt.iter().map(|f| [f.head[1], f.head[0]]).collect();
+        talk = felt.iter().map(|f| f.face).collect();
+    }
     let spoken: Vec<FaceMuscles> = talk.iter().map(instinct_to_face_muscles).collect();
     let frames: Vec<(String, Curves)> = match value("--clip") {
         None if !spoken.is_empty() => vec![(String::new(), Curves::new()); spoken.len()],
@@ -302,6 +322,7 @@ fn main() {
     for (p, d) in head.iter_mut().zip(moves) {
         *p += d;
     }
+    age_head(&mut head, &mean_cm, &space.faces, &rig.eyes, height / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM, &mut params);
     let mut build = FaceBuild::typical(sex);
     build.age_years = params.age_years;
     let actor = HeadActor::new(&space, FaceTissue::of(u64::from(params.seed), build), &head, height);
@@ -376,6 +397,7 @@ fn main() {
                 pos: head,
                 nrm,
                 regions: Some(rig.regions.clone()),
+                creases: creases_of(&params, &acted),
                 params,
                 top: Some(Vec3::from(who.top)),
                 mouth,

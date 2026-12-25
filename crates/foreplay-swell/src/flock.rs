@@ -7,7 +7,8 @@
 //! others sit on the water until the surfer comes too near. The birds and how
 //! they fly are Fauna's; only what they want is chosen here.
 
-use crate::look::{Bone, Corner, EACH, Herd, Hung, packed};
+use crate::look::{AIR_EYES, Bone, Corner, EACH, Herd, Hung, packed};
+use crate::sight::see;
 use crate::pod::Splash;
 use crate::wave::Wave;
 use bevy_math::Vec3;
@@ -17,7 +18,6 @@ use foreplay_fauna::{Body, cormorant, frigatebird, gull, pelican, tern};
 
 /// Feathers and glassy eyes, for the picture.
 const DRY: f32 = 4.0;
-const GLASS: f32 = 1.0;
 /// Horn and naked skin have a dull shine.
 const HORN: f32 = 2.0;
 /// From here on a bird is drawn with fewer feathers (m).
@@ -160,18 +160,23 @@ impl Flock {
         }
     }
 
+    /// How many skins [`Self::skins`] gives.
+    #[must_use]
+    pub fn dresses(&self) -> usize {
+        4 * self.dress.len()
+    }
+
     /// Each kind of bird as it is at rest, four a kind, for `Look::add_animal` in this order.
-    pub fn skins(&self) -> impl Iterator<Item = (Vec<Hung>, &[u32])> {
+    pub fn skins(&self) -> impl Iterator<Item = (Vec<Hung>, Vec<u32>)> {
         self.dress.iter().flat_map(|d| &d.bodies).map(|b| {
             let mut hung: Vec<Hung> = b
                 .vertices
                 .iter()
                 .map(|v| Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: if v.hair == 0.0 { HORN } else { DRY } }, bones: v.bones, weights: v.weights, grain: packed(v.grain) })
                 .collect();
-            for i in b.eyes.iter().flat_map(|e| &b.indices[e.indices.clone()]) {
-                hung[*i as usize].skin.kind = GLASS;
-            }
-            (hung, &b.indices[..])
+            let mut tris = b.indices.clone();
+            see(b, &AIR_EYES, &mut hung, &mut tris);
+            (hung, tris)
         })
     }
 

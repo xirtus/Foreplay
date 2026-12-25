@@ -60,7 +60,7 @@ fn alone(grower: &mut Grower, kind: &dyn Kind) -> (World, Vec3, Vec3) {
     let mut plan = Plan::default();
     plan.add("card", shape, vec![pick]);
     plan.patches[0].rules.anywhere = true;
-    let mut w = grower.grow(&Job { plan, map: Arc::new(ground(wide, sea)), held: None });
+    let mut w = grower.grow(&Job { plan, map: Arc::new(ground(wide, sea)), held: None, near: None });
     let p = &w.planted[0];
     for t in &p.trouble {
         eprintln!("{}: {t}", kind.card().id);
@@ -100,7 +100,8 @@ pub fn run(dir: &Path, only: Option<&str>) {
     let mut painter = None;
     let mut names = String::new();
     let mut all = Vec::new();
-    for k in shelf.iter() {
+    // areas show nothing, so the shelf draws a sign for them
+    for k in shelf.iter().filter(|k| k.card().family != Family::Areas) {
         let id = &k.card().id;
         if only.is_some_and(|o| !o.split(',').any(|o| id.contains(o))) {
             continue;

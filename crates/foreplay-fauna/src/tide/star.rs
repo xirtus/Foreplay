@@ -79,7 +79,10 @@ impl Star {
             let w = self.wide(q.x).max(0.01);
             let t = (q.x / self.long).min(1.0);
             let h = self.high[0] + (self.high[1] - self.high[0]) * t.powf(0.8);
-            h * (1.0 - (q.y / w).powi(2)).max(0.0).powf(self.full)
+            // The tip is rounded off from above as well.
+            let cap = 1.5 * self.high[1].max(self.tip);
+            let r = ((q.x - self.long + cap) / cap).clamp(0.0, 1.0);
+            h * (1.0 - (q.y / w).powi(2)).max(0.0).powf(self.full) * (1.0 - r * r).powf(self.full)
         };
         // Two arms run into each other softly.
         let (x, y) = (hump(a.floor()), hump(a.floor() + 1.0));

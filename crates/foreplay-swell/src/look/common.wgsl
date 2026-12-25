@@ -18,7 +18,7 @@ struct Frame {
     fling: array<vec4<f32>, 96>, // and how it was thrown, when
     wake: array<vec4<f32>, 64>,  // foam the board left: along, calm-water metres, strength, seconds since; newest first
     span: vec4<f32>,             // how far along the wake reaches
-    bones: array<array<vec4<f32>, 2>, 512>, // of the animals, 16 each: a turn, and what to add after it
+    bones: array<array<vec4<f32>, 2>, 640>, // of the animals, 16 each: a turn, and what to add after it
 };
 @group(0) @binding(0) var<uniform> f: Frame;
 @group(0) @binding(1) var linear: sampler;       // repeats
@@ -42,15 +42,22 @@ fn hash1(n: u32) -> f32 {
     h = (h ^ (h >> 12u)) * 0x297A2D39u;
     return f32((h ^ (h >> 15u)) >> 8u) / 16777216.0;
 }
+fn hash4(n: vec4<u32>) -> vec4<f32> {
+    var h = n * 0x9E3779B1u;
+    h = (h ^ (h >> vec4(15u))) * 0x2C1B3C6Du;
+    h = (h ^ (h >> vec4(12u))) * 0x297A2D39u;
+    return vec4<f32>((h ^ (h >> vec4(15u))) >> vec4(8u)) / 16777216.0;
+}
 fn hash3(p: vec3<f32>) -> f32 {
     let q = vec3<u32>(vec3<i32>(floor(p)));
     return hash1(q.x * 0x1f123bb5u ^ q.y * 0x5f356495u ^ q.z * 0x6c8e9cf5u);
 }
 fn noise3(p: vec3<f32>) -> f32 {
     let i = floor(p); let t = p - i; let u = t * t * (3.0 - 2.0 * t);
-    let a = mix(mix(hash3(i), hash3(i + vec3(1., 0., 0.)), u.x), mix(hash3(i + vec3(0., 1., 0.)), hash3(i + vec3(1., 1., 0.)), u.x), u.y);
-    let b = mix(mix(hash3(i + vec3(0., 0., 1.)), hash3(i + vec3(1., 0., 1.)), u.x), mix(hash3(i + vec3(0., 1., 1.)), hash3(i + vec3(1., 1., 1.)), u.x), u.y);
-    return mix(a, b, u.z);
+    // hash3 at the eight corners; what they share is multiplied out once
+    let q = vec3<u32>(vec3<i32>(i)) * vec3(0x1f123bb5u, 0x5f356495u, 0x6c8e9cf5u); let r = q + vec3(0x1f123bb5u, 0x5f356495u, 0x6c8e9cf5u);
+    let c = vec4(q.y ^ q.z, r.y ^ q.z, q.y ^ r.z, r.y ^ r.z); let v = mix(hash4(c ^ vec4(q.x)), hash4(c ^ vec4(r.x)), u.x);
+    let w = mix(v.xz, v.yw, u.y); return mix(w.x, w.y, u.z);
 }
 fn fbm3(p0: vec3<f32>, n: i32) -> f32 {
     var p = p0; var a = 0.5; var s = 0.0;

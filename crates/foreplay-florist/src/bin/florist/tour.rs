@@ -4,6 +4,8 @@
 use super::{Options, start};
 use bevy_math::Vec2;
 use egui::{Event, Modifiers, PointerButton, Pos2, pos2, vec2};
+use foreplay_bouquet::Ground;
+use foreplay_florist::map::Extent;
 use foreplay_florist::look::{device, read_back};
 use foreplay_florist::tool::{Card, Tool};
 use std::path::Path;
@@ -63,6 +65,26 @@ impl Hand {
     fn press(&mut self, words: &str) {
         let at = self.find(words);
         self.click(at);
+    }
+
+    /// Rolls the panel on the right until this can be seen, and presses it.
+    fn press_below(&mut self, words: &str) {
+        // what was unfolded just now takes a moment to come out
+        for _ in 0..30 {
+            self.frame(Vec::new());
+        }
+        let over = pos2(self.size.0 as f32 - 120.0, 300.0);
+        for _ in 0..40 {
+            if self.find(words).y < self.size.1 as f32 - 110.0 {
+                break;
+            }
+            let wheel = Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -60.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE };
+            self.frame(vec![Event::PointerMoved(over), wheel]);
+            for _ in 0..12 {
+                self.frame(Vec::new());
+            }
+        }
+        self.press(words);
     }
 
     /// Types a word into the search and clicks the card.
@@ -143,6 +165,9 @@ pub fn run(o: &Options, dir: &Path) {
     let mut h = Hand { dev, queue, out, tool, time: 0.0, size: o.size };
     let v = Vec2::new;
     h.frame(Vec::new());
+    if o.extent != Extent::Garden {
+        return large(&mut h, dir);
+    }
     h.keep(dir, "1-start");
 
     // paint trees, then more of them, then in another colour
@@ -182,4 +207,69 @@ pub fn run(o: &Options, dir: &Path) {
     h.press("Undo");
     h.settle();
     assert_eq!(h.tool.plan.patches[0].mix[0].kind, "tree.beech", "undo did not bring the beeches back");
+
+    // nothing grows where it is kept free, and it can be undone
+    let before = h.tool.world().count();
+    h.pick("area", "area.keep_free");
+    let at = h.on_map(0.677, 0.545);
+    h.click(at);
+    h.settle();
+    h.keep(dir, "6-keep-free");
+    assert!(h.tool.world().count() < before, "it was not kept free");
+    h.press("Undo");
+    h.settle();
+    assert_eq!(h.tool.world().count(), before);
+}
+
+/// On a large map: a forest by a rule of one's own, areas, and going somewhere else.
+fn large(h: &mut Hand, dir: &Path) {
+    let v = Vec2::new;
+    h.tool.blind = true;
+    let t = Instant::now();
+    h.pick("fir", "tree.fir");
+    h.press("Everywhere");
+    h.settle();
+    let all = h.tool.world().count();
+    println!("{all} firs in {:?}", t.elapsed());
+    h.press_below("More rules");
+    h.press_below("write your own");
+    h.press_below("rule How many");
+    h.frame(vec![Event::Text("slop < 24".into())]);
+    h.find("I don't know \"slop\". Did you mean \"slope\"?");
+    h.settle();
+    assert_eq!(h.tool.world().count(), all, "a rule that is not finished changes nothing");
+    let key = |key, modifiers| [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+    h.frame(key(egui::Key::A, Modifiers::COMMAND).to_vec());
+    h.frame(vec![Event::Text("slope < 24 and noise(140) > 0.45 and road > 6".into())]);
+    h.settle();
+    let ruled = h.tool.world().count();
+    assert!(ruled > 0 && ruled < all * 3 / 4, "{ruled} of {all} are left by the rule");
+    let steep = |h: &Hand| h.tool.world().planted[0].stands.iter().filter(|s| h.tool.world().map.normal(s.place.at.x, s.place.at.z).y < 24.5f32.to_radians().cos()).count();
+    assert_eq!(steep(h), 0);
+    h.keep(dir, "1-own-rule");
+
+    h.pick("relax", "area.relax");
+    h.stroke(&[v(0.42, 0.62), v(0.55, 0.60)]);
+    h.pick("daisy", "plant.oxeye_daisy");
+    h.stroke(&[v(0.62, 0.74), v(0.75, 0.72)]);
+    h.settle();
+    let mid = h.tool.world().areas.all[0].bounds;
+    assert!(h.tool.world().areas.much("area.relax", (mid[0] + mid[1]) * 0.5) > 0.9);
+    h.keep(dir, "2-people-relax-here");
+
+    // away and over a hill
+    h.press("mode Hand");
+    let before = h.tool.world().planted.clone();
+    h.tool.look.at.x += 700.0;
+    h.tool.look.at.z += 300.0;
+    h.tool.look.away = 420.0;
+    h.tool.look.pitch = -0.25;
+    h.frame(vec![Event::Key { key: egui::Key::W, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    h.frame(vec![Event::Key { key: egui::Key::W, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE }]);
+    let t = Instant::now();
+    h.settle();
+    println!("{} things there after {:?}", h.tool.world().count(), t.elapsed());
+    assert!(h.tool.world().planted[2].stands.is_empty() && !before[2].stands.is_empty(), "nobody sees the daisies from here");
+    h.tool.chosen = None;
+    h.keep(dir, "3-far-away");
 }

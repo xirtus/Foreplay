@@ -7,7 +7,7 @@ struct Bead {
     axis: vec3f, long: f32,      // how much longer than round along this way
     swing: f32, luck: f32, rest: f32, age: f32, // how fast that changes; how long it lies on another
 }
-struct Oil { much: vec4f, more: vec4f, n: vec4u } // rises below, tension/water density, drag limit, light; surface y, viscosity of oil, dt, .; how many
+struct Oil { much: vec4f, more: vec4f, n: vec4u } // rises below, tension/water density, drag limit, light; surface y, viscosity of oil, dt, how fast drops become film there; how many
 @group(1) @binding(0) var<storage, read_write> beads: array<Bead>;
 @group(1) @binding(1) var<uniform> oil: Oil;
 @group(1) @binding(2) var<storage, read_write> next_bead: atomic<u32>;
@@ -60,7 +60,7 @@ fn float_(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     b.at += b.vel * dt;
-    if (b.at.y > oil.more.x - b.size * 0.8) { b.at.y = oil.more.x - b.size * 0.8; b.vel.y = min(b.vel.y, 0.0); }
+    if (b.at.y > oil.more.x - b.size * 0.8) { b.at.y = oil.more.x - b.size * 0.8; b.vel.y = min(b.vel.y, 0.0); b.size *= exp(-oil.more.w * dt); if (oil.more.w > 0.0 && b.size < 2e-4) { b.size = 0.0; } }
     beads[id.x] = b;
 }
 // Who lies against whom, and whether the water between them has had time to run out.

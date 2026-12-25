@@ -150,6 +150,102 @@ fn words(talk: &[FaceMuscleState], fps: f32) -> Option<(f32, f32)> {
     Some((first as f32 / fps, (last + 1) as f32 / fps))
 }
 
+/// One feeling at one strength in one person.
+struct Way {
+    which: usize,
+    normal: f32,
+    strong: f32,
+    /// What only this person does, muscle by muscle.
+    own: [f32; MUSCLES],
+    seed: u64,
+}
+
+impl Way {
+    fn new(feeling: Feeling, strength: f32, person: u64) -> Self {
+        let l = learned();
+        let which = feeling as usize;
+        let own = std::array::from_fn(|m| {
+            let part = |s: usize| {
+                // Box-Muller, within what the actors did.
+                let [a, b] = [0, 1].map(|k| random(person ^ 0xFEE1, (2 * s + k) as u64));
+                let z = (-2.0 * a.max(1e-6).ln()).sqrt() * (2.0 * PI * b).cos();
+                z.clamp(-1.5, 1.5) * l.styles[(which * STYLES + s) * MUSCLES + m]
+            };
+            strength * (0..STYLES).map(part).sum::<f32>()
+        });
+        // From nothing to normal, then from normal to strong.
+        Self {
+            which,
+            normal: (2.0 * strength).min(2.0 - 2.0 * strength),
+            strong: (2.0 * strength - 1.0).max(0.0),
+            own,
+            seed: person ^ ((which as u64) << 32),
+        }
+    }
+
+    fn two(&self, all: &[f32], n: usize, i: usize) -> f32 {
+        self.normal * all[2 * n * self.which + i] + self.strong * all[2 * n * self.which + n + i]
+    }
+
+    fn life(&self, i: usize) -> f32 {
+        self.two(&learned().life, LIFE, i)
+    }
+
+    /// How much wider the mouth opens.
+    fn mouth(&self) -> f32 {
+        1.0 + (self.life(0) - self.normal - self.strong).clamp(-0.3, 0.7)
+    }
+
+    /// Muscle `m` around `knot` at time `t`.
+    fn muscle(&self, m: usize, knot: f32, t: f32) -> f32 {
+        let knot = knot.clamp(0.0, (KNOTS - 1) as f32);
+        let (a, b) = (knot as usize, (knot as usize + 1).min(KNOTS - 1));
+        let at = |k: usize| self.two(&learned().face, KNOTS * MUSCLES, k * MUSCLES + m);
+        let mean = at(a) + (at(b) - at(a)) * smooth01(knot.fract());
+        let wobble = 0.6 * self.life(10 + m) * sway(self.seed ^ (m as u64 * 7919), t, 0.7);
+        // Nobody is without the feeling because of how they are.
+        let own = self.own[m].clamp(-0.1 - 0.3 * mean.abs(), 0.1 + 0.5 * mean.abs());
+        mean + own + wobble.clamp(-0.3 * mean.abs(), 0.5 * mean.abs())
+    }
+
+    /// Swings of the head a second.
+    fn pace(&self) -> [f32; 3] {
+        std::array::from_fn(|k| {
+            let [spread, speed] = [self.life(4 + k), self.life(7 + k)];
+            // A swing of this spread is this fast at so many a second.
+            (speed / (spread.max(0.05) * 5.7)).clamp(0.2, 1.6)
+        })
+    }
+
+    fn head(&self, t: f32, pace: [f32; 3]) -> [f32; 3] {
+        std::array::from_fn(|k| {
+            let [mean, spread, per_s] = [self.life(1 + k), self.life(4 + k), pace[k]];
+            mean + spread * sway(self.seed ^ (k as u64 + 101), t, per_s).clamp(-1.6, 1.6)
+        })
+    }
+}
+
+/// `talk` with the mouth opened `mouth` times as far and `add` on the muscles.
+fn put(talk: &FaceMuscleState, mouth: f32, add: impl Fn(usize) -> f32) -> FaceMuscleState {
+    let mut face = *talk;
+    // Lips that press together for m, b and p stay together.
+    let met = talk.values[44].clamp(0.0, 1.0);
+    for k in [57, 14, 15, 34, 35] {
+        face.values[k] *= mouth;
+    }
+    for (m, &(to, both)) in TO.iter().enumerate() {
+        let v = add(m);
+        // Narrowed eyes still see whom they talk to.
+        let v = if to == 8 { v.min(0.3) } else { v };
+        let v = if matches!(to, 12 | 14) { v * (1.0 - 0.7 * met) } else { v };
+        face.values[to] = (face.values[to] + v).clamp(0.0, 1.0);
+        if both {
+            face.values[to + 1] = (face.values[to + 1] + v).clamp(0.0, 1.0);
+        }
+    }
+    face
+}
+
 impl Mood {
     /// `talk`, `fps` frames a second, said with this feeling. A face that says
     /// nothing gets the feeling as it is around words.
@@ -159,28 +255,11 @@ impl Mood {
         if !(fps.is_finite() && fps > 0.0) || strength == 0.0 {
             return talk.iter().map(|f| Felt { face: *f, head: [0.0; 3] }).collect();
         }
-        let l = learned();
-        let which = self.feeling as usize;
-        // From nothing to normal, then from normal to strong.
-        let [normal, strong] = [(2.0 * strength).min(2.0 - 2.0 * strength), (2.0 * strength - 1.0).max(0.0)];
-        let two = |all: &[f32], n: usize, i: usize| {
-            normal * all[2 * n * which + i] + strong * all[2 * n * which + n + i]
-        };
-        let own: [f32; MUSCLES] = std::array::from_fn(|m| {
-            let part = |s: usize| {
-                // Box-Muller, within what the actors did.
-                let [a, b] = [0, 1].map(|k| random(self.person ^ 0xFEE1, (2 * s + k) as u64));
-                let z = (-2.0 * a.max(1e-6).ln()).sqrt() * (2.0 * PI * b).cos();
-                z.clamp(-1.5, 1.5) * l.styles[(which * STYLES + s) * MUSCLES + m]
-            };
-            strength * (0..STYLES).map(part).sum::<f32>()
-        });
-        let life = |i: usize| two(&l.life, LIFE, i);
-        let mouth = 1.0 + (life(0) - normal - strong).clamp(-0.3, 0.7);
+        let way = Way::new(self.feeling, strength, self.person);
+        let (mouth, pace) = (way.mouth(), way.pace());
         let end = talk.len() as f32 / fps;
         let (from, to) = words(talk, fps).unwrap_or((0.0, end));
         let to = to.max(from + 0.3);
-        let seed = self.person ^ ((which as u64) << 32);
         talk.iter()
             .enumerate()
             .map(|(i, f)| {
@@ -192,40 +271,127 @@ impl Mood {
                 } else {
                     3.0 + 4.0 * (t - from) / (to - from)
                 };
-                let knot = knot.clamp(0.0, (KNOTS - 1) as f32);
-                let (a, b) = (knot as usize, (knot as usize + 1).min(KNOTS - 1));
-                let mut face = *f;
-                // Lips that press together for m, b and p stay together.
-                let met = f.values[44].clamp(0.0, 1.0);
-                for k in [57, 14, 15, 34, 35] {
-                    face.values[k] *= mouth;
-                }
-                for (m, &(to, both)) in TO.iter().enumerate() {
-                    let at = |k: usize| two(&l.face, KNOTS * MUSCLES, k * MUSCLES + m);
-                    let mean = at(a) + (at(b) - at(a)) * smooth01(knot.fract());
-                    let wobble = 0.6 * life(10 + m) * sway(seed ^ (m as u64 * 7919), t, 0.7);
-                    // Nobody is without the feeling because of how they are.
-                    let own = own[m].clamp(-0.1 - 0.3 * mean.abs(), 0.1 + 0.5 * mean.abs());
-                    let v = mean + own + wobble.clamp(-0.3 * mean.abs(), 0.5 * mean.abs());
-                    // Narrowed eyes still see whom they talk to.
-                    let v = if to == 8 { v.min(0.3) } else { v };
-                    let v = if matches!(to, 12 | 14) { v * (1.0 - 0.7 * met) } else { v };
-                    face.values[to] = (face.values[to] + v).clamp(0.0, 1.0);
-                    if both {
-                        face.values[to + 1] = (face.values[to + 1] + v).clamp(0.0, 1.0);
-                    }
-                }
+                let mut face = put(f, mouth, |m| way.muscle(m, knot, t));
                 face.sanitized();
                 let on = smooth01((t - from + 0.4) / 0.6);
-                let head = std::array::from_fn(|k| {
-                    let [mean, spread, speed] = [life(1 + k), life(4 + k), life(7 + k)];
-                    // A swing of this spread is this fast at so many a second.
-                    let per_s = (speed / (spread.max(0.05) * 5.7)).clamp(0.2, 1.6);
-                    on * (mean + spread * sway(seed ^ (k as u64 + 101), t, per_s).clamp(-1.6, 1.6))
-                });
-                Felt { face, head }
+                Felt { face, head: way.head(t, pace).map(|h| on * h) }
             })
             .collect()
+    }
+}
+
+/// How strongly somebody feels: happy, sad, angry, afraid, disgusted and
+/// surprised, each from 0 to 1 (as [`Feeling::ALL`] without calm).
+pub type Feels = [f32; FEELINGS - 1];
+
+/// A face that follows what is felt, moment by moment, silent or talking.
+///
+/// Tell it what is felt now with [`Heart::step`]; the face takes it on in a
+/// fraction of a second and lets go of it slowly, several feelings at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heart {
+    /// The same number feels the same way every time.
+    pub person: u64,
+    /// On its way to the face, and there.
+    rising: Feels,
+    shown: Feels,
+    t: f32,
+    /// How much they are in the middle of saying something, 0 to 1.
+    saying: f32,
+}
+
+/// What a silent face adds to a talking one: first channel, both sides, how much.
+const SILENT: &[(Feeling, &[(usize, bool, f32)])] = &[
+    // Brows down and together over a hard look, nostrils wide, lips pressed.
+    (Feeling::Angry, &[(4, true, 0.55), (6, true, 0.15), (8, true, 0.15), (48, true, 0.4), (40, true, 0.4), (42, true, 0.4)]),
+    // Brows up and together, eyes wide, mouth pulled back and a little open.
+    (Feeling::Afraid, &[(0, true, 0.2), (4, true, 0.15), (6, true, 0.25), (24, true, 0.3), (57, false, 0.12)]),
+    (Feeling::Sad, &[(0, true, 0.2), (4, true, 0.1), (20, true, 0.2)]),
+    (Feeling::Surprised, &[(57, false, 0.3)]),
+];
+
+impl Heart {
+    #[must_use]
+    pub fn new(person: u64) -> Self {
+        // Nobody sways with their neighbour.
+        Self { person, rising: [0.0; 6], shown: [0.0; 6], t: 60.0 * random(person, 9), saying: 0.0 }
+    }
+
+    /// What the face shows now.
+    #[must_use]
+    pub fn shown(&self) -> Feels {
+        self.shown
+    }
+
+    /// `dt` seconds later they feel `feels`, and their mouth says `talk`
+    /// (neutral when silent).
+    pub fn step(&mut self, feels: &Feels, talk: &FaceMuscleState, dt: f32) -> Felt {
+        let dt = if dt.is_finite() { dt.clamp(0.0, 10.0) } else { 0.0 };
+        self.t = (self.t + dt) % 3600.0;
+        // GUESS: about 0.4 s up (a start twice as fast) and 1 to 2 s down, as
+        // spontaneous expressions are timed; every person at their own pace.
+        let own = 0.8 + 0.4 * random(self.person, 10);
+        for (k, want) in feels.iter().enumerate() {
+            let want = if want.is_finite() { want.clamp(0.0, 1.0) } else { 0.0 };
+            let quick = if k == Feeling::Surprised as usize - 1 { 0.55 } else { 1.0 };
+            let pace = |up: bool| own * quick * if up { 0.13 } else { 0.55 };
+            let ease = |from: f32, to: f32| from + (to - from) * (1.0 - (-dt / pace(to > from)).exp());
+            self.rising[k] = ease(self.rising[k], want);
+            self.shown[k] = ease(self.shown[k], self.rising[k]);
+        }
+        let busy = [57, 14, 22, 26, 34].iter().any(|&k| talk.values[k] > 0.06);
+        self.saying += (f32::from(u8::from(busy)) - self.saying) * (1.0 - (-dt / 0.25).exp());
+        self.look(talk)
+    }
+
+    fn look(&self, talk: &FaceMuscleState) -> Felt {
+        // Feelings share a face, but the strongest has most of it: brows that
+        // anger lowers and fear lifts equally would say nothing.
+        let most = self.shown.iter().copied().fold(1e-6, f32::max);
+        let felt = self.shown.map(|s| s * s / most);
+        let share = 1.0 / felt.iter().sum::<f32>().max(1.0);
+        let ways: Vec<Way> = Feeling::ALL[1..]
+            .iter()
+            .zip(felt)
+            .filter(|(_, s)| *s > 0.004)
+            .map(|(f, s)| Way::new(*f, s * share, self.person))
+            .collect();
+        if ways.is_empty() {
+            return Felt { face: *talk, head: [0.0; 3] };
+        }
+        let mouth = 1.0 + ways.iter().map(|w| w.mouth() - 1.0).sum::<f32>();
+        let mut face = put(talk, mouth, |m| {
+            // Silent: between how it is said and how it is left after the words.
+            let at = |w: &Way| {
+                let said = w.muscle(m, 5.0, self.t);
+                said + (0.5 - 0.5 * self.saying) * (w.muscle(m, 9.0, self.t) - said)
+            };
+            ways.iter().map(at).sum()
+        });
+        // GUESS, from the usual description of silent faces (FACS): the actors
+        // were filmed talking, and much of what they felt was in the voice.
+        let silent = share * (1.0 - 0.7 * self.saying);
+        for (feeling, muscles) in SILENT {
+            let much = silent * felt[*feeling as usize - 1];
+            for &(k, both, by) in *muscles {
+                // The jaw is the words' own.
+                let by = if k == 57 { by * (1.0 - self.saying) } else { by };
+                for v in &mut face.values[k..=k + usize::from(both)] {
+                    *v = (*v + much * by).min(1.0);
+                }
+            }
+        }
+        face.sanitized();
+        let mut head = [0.0; 3];
+        for w in &ways {
+            // The pace may not change with the strength, or the head would jump.
+            let pace = Way::new(Feeling::ALL[w.which], 1.0, self.person).pace();
+            for (h, x) in head.iter_mut().zip(w.head(self.t, pace)) {
+                // Heads move most while talking.
+                *h += x * (0.5 + 0.5 * self.saying);
+            }
+        }
+        Felt { face, head }
     }
 }
 
@@ -297,5 +463,46 @@ mod tests {
         assert!(mood(1.0).colour(&[], 60.0).is_empty());
         let quiet = mood(1.0).colour(&[FaceMuscleState::neutral(); 60], 30.0);
         assert!(quiet[30].face.values[4] > 0.05);
+    }
+
+    fn after(feels: Feels, seconds: f32, heart: &mut Heart) -> Felt {
+        let mut last = heart.look(&FaceMuscleState::neutral());
+        for _ in 0..(seconds * 60.0) as usize {
+            let now = heart.step(&feels, &FaceMuscleState::neutral(), 1.0 / 60.0);
+            let most = (0..65).map(|k| (now.face.values[k] - last.face.values[k]).abs()).fold(0.0, f32::max);
+            assert!(most < 0.15, "a muscle jumps {most}");
+            assert!((0..3).all(|k| (now.head[k] - last.head[k]).abs() < 1.0));
+            last = now;
+        }
+        last
+    }
+
+    #[test]
+    fn a_heart_shows_quickly_and_lets_go_slowly() {
+        for person in 0..20 {
+            let mut h = Heart::new(person);
+            assert_eq!(after([0.0; 6], 0.5, &mut h).face, FaceMuscleState::neutral());
+            let smile = after([1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0.8, &mut h);
+            assert!(smile.face.values[16] > 0.4 && smile.face.values[28] > 0.3, "{:?}", &smile.face.values[..32]);
+            let still = after([0.0; 6], 0.5, &mut h);
+            assert!(still.face.values[16] > 0.5 * smile.face.values[16]);
+            assert!(after([0.0; 6], 6.0, &mut h).face.values[16] < 0.02);
+            let start = after([0.0, 0.0, 0.0, 0.3, 0.0, 1.0], 0.4, &mut h);
+            assert!(start.face.values[6] > 0.35 && start.face.values[57] > 0.1, "wide eyes, open mouth");
+            let glare = after([0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 8.0, &mut h);
+            assert!(glare.face.values[40] > 0.3 && glare.face.values[4] > 0.05);
+        }
+    }
+
+    #[test]
+    fn a_heart_talks_and_survives_nonsense() {
+        let mut h = Heart::new(3);
+        let sounds = spell(TEXT, 2.4);
+        let all: Vec<_> = talk().iter().map(|f| h.step(&[0.0, 0.0, 1.0, 0.0, 0.0, 0.0], f, 1.0 / 60.0)).collect();
+        for s in sounds.iter().filter(|s| matches!(s.phone, Phone::M | Phone::B | Phone::P)) {
+            assert!(all[((s.start + s.end) * 30.0) as usize + 1].face.values[44] > 0.9);
+        }
+        let odd = h.step(&[f32::NAN, 9.0, -3.0, f32::INFINITY, 0.0, 0.0], &FaceMuscleState::neutral(), f32::NAN);
+        assert!(odd.face.values.iter().chain(&odd.head).all(|v| v.is_finite()));
     }
 }

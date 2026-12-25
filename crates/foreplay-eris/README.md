@@ -5,7 +5,7 @@ Foreplay's AI, for every game and everybody in it: characters, enemies, animals 
 | Layer | What it does | Where |
 |---|---|---|
 | Decisions | what to do next, and why | `brain` (in `foreplay-ai`) |
-| Characters | notice, search, fight in turns, hide, flee, follow, call for help | `cast` |
+| Characters | notice, search, fight in turns, hide, flee, follow, call for help, use things | `cast` |
 | Drives | levels that run down, relief, and finding out by oneself what helps | `drives`, `cradle` |
 | Inner life | memories, hearsay that can be wrong, strain, habits | `inner` |
 | Living world | needs, money, jobs, friends, crime, police, wildlife, seasons, traffic, stories | `living` |
@@ -36,6 +36,28 @@ round, hangs back, and does not roll. `Cast::thought` puts what somebody is doin
 and why into one line. The raiders of the showcase are made this way
 (`crates/foreplay-showcase/src/play/combat/enemies.rs`; press T in the game to read
 their minds).
+
+## Using what is around
+
+```rust
+const THIRST: u8 = 0;                                   // your needs, in your order
+const REST: u8 = 1;
+let fountain = cast.things.add(
+    Thing::new("drinking fountain", at).gives(THIRST, 0.8).seconds(9.0).spots(vec![in_front]),
+);
+cast.things.add(Thing::new("bar", bar).gives(THIRST, 0.4).gives(REST, 0.5).from_age(21.0).at_hour(21.0, 4.0));
+let who = cast.add(Character::new(Role::Bystander, 0, start).living(Life::new(34.0, vec![0.9, 0.1])));
+// Deed::Use(fountain): `go` leads to the spot, and is None once they are there.
+```
+
+Every thing lays invisible Gaussian splats (`foreplay_ai::pulls`): bells over
+place, need and hour. A pull is their height for one person, here and now. Splats
+add up, so a bench beside a fountain draws more than either alone; they can be
+negative, or painted on the ground (`Field::paint`): "not here". What went well or
+badly (`Cast::used`) stays as taste, and becomes a habit. Among near equals chance
+decides, so a crowd spreads. Spots are kept, ages are kept, and danger comes first.
+Use the name of a knack as the action and `foreplay_motion::using` performs it.
+Characters without a `Life` are exactly as they were.
 
 ## The first life
 
