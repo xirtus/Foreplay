@@ -1948,7 +1948,7 @@
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
-    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1967,6 +1967,7 @@
       "joints::limit",
       "comfort::Body",
       "swim::Swimmer",
+      "surf::pop_up",
       "animal::Animal",
       "animal::water::Way",
       "comfort::Rule",
@@ -3376,7 +3377,7 @@
     "id": "skate",
     "name": "Skateboarding (Skate v2)",
     "category": "gameplay",
-    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Rides any curved ground (bowls, banks, coping) with airs that land back on the wall, spins and grabs; foreplay-skate adds a park grown from a seed, a procedural rider body with no motion clips, and a pilot that skates a planned line. Andreas: the best skate setup we have.",
+    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Rides any curved ground (bowls, banks, coping) with airs that land back on the wall, spins and grabs; foreplay-skate adds a park grown from a seed, a procedural rider body with no motion clips, and a pilot that skates a planned line. The same body surfs: give Rider::sea what the wave does (used by Swell). Andreas: the best skate setup we have.",
     "status": "shipping",
     "crate": "foreplay-physics",
     "paths": [
@@ -3394,6 +3395,7 @@
       "SkateField",
       "Park",
       "Rider",
+      "Sea",
       "Pilot",
       "SkaterBody"
     ],
@@ -3577,7 +3579,7 @@
     "id": "swell",
     "name": "Swell: barrels to surf, a reef to dive",
     "category": "gameplay",
-    "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow, RockForge sea stacks, dolphins in the wall, pelicans over the crest, and a finished cast surfer who tires, is held under and swims back. Under it a reef to dive: water that dims and colours light, light nets and shafts, RockForge rocks and corals, sea plants that give way, a scuba diver on Instinct's strokes, a harpoon on a line flown by Sisko, great whites, grey reef sharks and great hammerheads that think with Eris, dolphins that help, eels in their holes, a giant kelp cove with otters, rockfish and salmon, diving cormorants, a wreck, and treasure to find with a metal detector.",
+    "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow, RockForge sea stacks, dolphins in the wall, pelicans over the crest, and a finished cast surfer who paddles in, pops up, leads every turn with eyes and shoulders, draws a hand along the tube, tires, is held under, swims back and climbs on. Under it a reef to dive: water that dims and colours light, light nets and shafts, RockForge rocks and corals, sea plants that give way, a scuba diver on Instinct's strokes, a harpoon on a line flown by Sisko, great whites, grey reef sharks and great hammerheads that think with Eris, dolphins that help, eels in their holes, a giant kelp cove with otters, rockfish and salmon, diving cormorants, a wreck, and treasure to find with a metal detector.",
     "status": "experimental",
     "crate": "foreplay-swell",
     "paths": [

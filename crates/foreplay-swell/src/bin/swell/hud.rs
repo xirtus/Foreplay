@@ -147,7 +147,7 @@ fn write(p: &egui::Painter, all: egui::Vec2, w: &Words<'_>) {
                 ("Up / Down", "climb or drop down the face"),
                 ("Right / Left", "faster, or slow down into the tube"),
                 ("Shift", "crouch low"),
-                ("Space", "launch off the lip"),
+                ("Space", "get up on the wave, launch off the lip"),
                 ("In the air", "Up / Down spins, E grabs the board"),
                 ("Under water", "Up swims to the surface"),
                 ("C", "change the view"),
