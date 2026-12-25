@@ -181,8 +181,8 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     };
     // No cells of dye where it is white.
     let verts = &grown.body.vertices;
-    let living = living::skin(verts, faces, &dye::BRICK, dial("MOOD", 0.5), 1.75, |i| {
-        [((0.66 - verts[i].colour.x) * 6.0).clamp(0.0, 1.0), 1.0]
+    let living = living::skin(verts, faces, &dye::BRICK, living::mood(), 1.75, |i| {
+        [((0.66 - verts[i].colour.x) * 6.0).clamp(0.0, 1.0), 1.0, 0.0, 0.0]
     });
     let shot = Shot {
         skin: Some(&living),

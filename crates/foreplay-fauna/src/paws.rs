@@ -225,6 +225,8 @@ impl Plan {
             AnimalEye::Wolf => 0.66,
             // A hare's bulge, to see all round.
             AnimalEye::Hare | AnimalEye::Squirrel => 0.50,
+            // A mouse's stands out like a bead.
+            AnimalEye::Mouse => 0.30,
             _ => 0.55,
         };
         // Measured on photographs with the rest of a face, it stays there.
@@ -254,7 +256,9 @@ impl Plan {
                 vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
             };
             carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
-            carve(hole, hole + slit, 0.55 * r, 0.4 * r);
+            // A bear's runs out as wide as it begins.
+            let open = if s.sight == AnimalEye::Bear { 0.85 } else { 0.55 };
+            carve(hole, hole + slit, open * r, 0.4 * r);
         }
         // The cleft from the nose down to the lip.
         let from = vec3(0.0, hole.y - r, hole.z - 4.0 * r);
@@ -470,9 +474,23 @@ impl Plan {
                         ra,
                         rb,
                         wide: 1.0,
-                        soft: r * 0.35,
+                        soft: r * if paw.claw > 0.0 { 0.35 } else { 0.8 },
                     });
                 }
+            }
+            // Where the claws are drawn in, fur and flesh close over the toes:
+            // one wedge with shallow furrows in it.
+            if paw.claw <= 0.0 {
+                let (b, r) = (self.bones[l.foot], paw.toe);
+                self.flesh.push(Flesh {
+                    bone: l.foot,
+                    a: b.head + Vec3::Y * r * 0.2,
+                    b: vec3(b.tail.x, r * 1.12, b.tail.z - r * 1.9),
+                    ra: r * 1.45,
+                    rb: r * 1.02,
+                    wide: 0.40 * paw.wide / r,
+                    soft: r * 0.9,
+                });
             }
             // The palm, then the sole behind it where the animal stands on it.
             let k = self.bones[l.foot].head;
@@ -615,11 +633,19 @@ impl Plan {
                     far * (0.75 + 0.55 * own(3)),
                     0.20,
                 )
+            } else if self.sight == AnimalEye::Mouse {
+                // The upper rows stand up, the lowest hangs.
+                ((way + Vec3::Y * (row * 0.42 + 0.25 * own(3) - 0.10)).normalize(), far * (0.6 + 0.5 * own(3)), 0.12)
             } else {
                 (way, far, 0.16)
             };
             let at = move |t: f32| from + (way * t + vec3(0.0, -sag, -0.14) * t * t) * far;
-            let tint = self.skin.whisker();
+            // Those above are black on a mouse, those below white.
+            let tint = if self.sight == AnimalEye::Mouse && row >= 0.0 && (row > 0.0 || own(3) < 0.5) {
+                vec3(0.030, 0.024, 0.021)
+            } else {
+                self.skin.whisker()
+            };
             Self::spike(body, bone::HEAD, thin * long, fine * 0.4, 0.5, at, |_| tint);
         }
     }

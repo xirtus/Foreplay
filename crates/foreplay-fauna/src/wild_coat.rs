@@ -285,24 +285,36 @@ impl Skin {
             };
         }
         // Dark brown to honey, by the bear.
-        let base = vec3(0.070, 0.036, 0.018).lerp(vec3(0.165, 0.092, 0.045), self.tint);
-        let straw = vec3(0.36, 0.245, 0.135);
+        let base = vec3(0.066, 0.039, 0.025).lerp(vec3(0.140, 0.086, 0.049), self.tint);
+        let straw = vec3(0.37, 0.265, 0.160);
         let mut c = base * (1.0 + p.mottle);
-        let mut hair = 0.050;
+        // Guard hairs of a prime skin are 76 to 102 mm long, the underfur hardly
+        // less (Alaska Department of Fish and Game, Furs of Alaska Mammals).
+        let mut hair = 0.080;
         if p.on != bone::HEAD {
-            // Grizzled over the hump and down the back.
-            let up = smooth(0.62, 0.98, p.q.y + p.w * 0.05);
-            let tips = noise(p.q * 60.0, self.seed + 3) * 0.5 + 0.5;
-            blend(&mut c, straw, up * (0.18 + 0.42 * tips));
-            hair += 0.022 * smooth(0.45, 0.10, (p.q.z - 0.22).abs()) * up;
-            let low = smooth(0.62, 0.22, p.q.y + p.w * 0.04);
+            // Pale tips over hump, shoulder and neck, a little down the back;
+            // the hairs are mixed one by one where they are drawn, never in spots.
+            let q = p.q;
+            let fore = smooth(-0.10, 0.22, q.z + p.w * 0.06);
+            let up = smooth(0.52, 0.86, q.y + p.w * 0.06);
+            blend(&mut c, straw, up * (0.04 + 0.50 * fore));
+            hair += 0.018 * smooth(0.40, 0.10, (q.z - 0.22).abs()) * up;
+            // The ruff of the neck.
+            hair += 0.030 * smooth(0.34, 0.50, q.z) * smooth(0.45, 0.60, q.y);
+            let low = smooth(0.66, 0.34, q.y + p.w * 0.05);
             blend(&mut c, base * 0.42, low * 0.85);
-            hair -= 0.022 * smooth(0.36, 0.08, p.q.y) + 0.010 * smooth(0.08, 0.03, p.q.y);
+            // It hangs longest under the belly and behind the thighs and arms.
+            if p.on < bone::LEGS {
+                hair += 0.070 * smooth(0.64, 0.46, q.y);
+            }
+            hair -= 0.016 * smooth(0.40, 0.14, q.y) + 0.030 * smooth(0.14, 0.03, q.y);
         }
         if p.on == bone::HEAD {
             let short = smooth(-255.0, -120.0, m.z);
-            hair = 0.036 * (1.0 - short) + 0.006;
-            blend(&mut c, straw * 0.85, 0.30 + 0.20 * p.mottle);
+            // Longer and longer towards the neck, so that it flows into the ruff.
+            let back = smooth(-215.0, -330.0, m.z);
+            hair = 0.036 * (1.0 - short) + 0.006 + 0.034 * back;
+            blend(&mut c, straw * 0.85, (0.30 + 0.20 * p.mottle) * (1.0 - 0.45 * back));
             // Darkest beside the muzzle, from the eye down over the cheek.
             let cheek = vec3(m.x.abs(), m.y * 0.75, m.z).distance(vec3(80.0, 45.0, -168.0));
             blend(&mut c, base * 0.55, smooth(62.0, 18.0, cheek + p.w * 8.0) * 0.70);
@@ -310,8 +322,12 @@ impl Skin {
             blend(
                 &mut c,
                 vec3(0.285, 0.185, 0.115) * (1.0 + 1.4 * p.mottle),
-                smooth(-190.0, -105.0, m.z + p.w * 14.0) * smooth(-55.0, 45.0, m.y) * 0.62,
+                smooth(-185.0, -60.0, m.z + p.w * 14.0) * smooth(-55.0, 45.0, m.y) * 0.55,
             );
+            // Dusky close round the nose, and on lips and chin.
+            let by_nose = smooth(2.6, 1.0, round + p.w * 0.5) * smooth(-60.0, -25.0, m.z);
+            let chin = smooth(-4.0, -26.0, m.y + p.w * 5.0) * smooth(-120.0, -70.0, m.z);
+            blend(&mut c, base * 0.45, (0.96 * by_nose).max(0.55 * chin));
             let eye = vec3(m.x.abs(), m.y, m.z).distance(vec3(62.0, 104.0, -160.0));
             blend(&mut c, BARE, smooth(34.0, 15.0, eye + p.w * 4.0) * 0.70);
             hair *= 0.16 + 0.84 * smooth(16.0, 48.0, eye);
@@ -454,10 +470,10 @@ impl Skin {
         let pink = vec3(0.46, 0.235, 0.190);
         let m = crate::mouse::SKULL.mm(p.q);
         let m = vec3(m.x.abs(), m.y, m.z);
-        // Only the tip of the nose is bare, cleft in the middle.
-        let round = vec2(m.x / 1.05, (m.y - 0.1) / 0.85).length();
-        if p.on == bone::HEAD && m.z > -0.55 && round < 1.0 {
-            let cleft = smooth(0.16, 0.04, m.x) * smooth(0.2, -0.2, m.y);
+        // Only a speck low in the front of the snout is bare, cleft in the middle.
+        let round = vec2(m.x / 0.80, (m.y + 0.80) / 0.50).length();
+        if p.on == bone::HEAD && m.z > -1.0 && round < 1.0 {
+            let cleft = smooth(0.12, 0.03, m.x) * smooth(-0.6, -0.9, m.y);
             return Spot {
                 colour: vec3(0.40, 0.185, 0.150) * (1.0 - 0.5 * cleft) * (1.0 + p.mottle),
                 hair: 0.0,
@@ -466,7 +482,7 @@ impl Skin {
         }
         // Brown grey, banded hair by hair, darker along the back and paler
         // underneath, with no line between.
-        let brown = vec3(0.185, 0.128, 0.076).lerp(vec3(0.150, 0.118, 0.086), self.tint);
+        let brown = vec3(0.172, 0.127, 0.081).lerp(vec3(0.146, 0.116, 0.086), self.tint);
         let pale = vec3(0.40, 0.33, 0.25);
         let streak = noise(p.q * vec3(60.0, 44.0, 24.0), self.seed + 3);
         let mut c = brown * (1.0 + p.mottle + 0.28 * streak);
@@ -477,14 +493,18 @@ impl Skin {
             smooth(0.44, 0.60, p.q.y + p.w * 0.04) * 0.6,
         );
         if p.on != bone::HEAD {
-            blend(&mut c, pale, smooth(0.33, 0.18, p.q.y + p.w * 0.05) * 0.85);
+            // On the legs only what faces the belly is pale.
+            let low = if p.on >= bone::LEGS { 0.13 } else { 0.0 };
+            blend(&mut c, pale, smooth(0.27 - low, 0.17 - low, p.q.y + p.w * 0.05) * 0.70);
         }
         if p.on == bone::TAIL {
             // Rings of scales with a few short hairs.
             let t = self.tail_way(p, bones);
             let ring = 0.90 + 0.14 * (t * 900.0).sin();
             let bare = smooth(0.02, 0.09, t);
-            blend(&mut c, vec3(0.30, 0.185, 0.150) * ring, bare);
+            // Dark above, flesh coloured only near the root.
+            let skin = vec3(0.30, 0.185, 0.150).lerp(vec3(0.105, 0.070, 0.062), smooth(0.03, 0.28, t + p.w * 0.03));
+            blend(&mut c, skin * ring, bare);
             hair = 0.055 * (1.0 - bare) + 0.0035 * smooth(0.4, 0.6, p.mottle * 4.0 + 0.5);
         }
         if p.on >= bone::LEGS {
@@ -494,12 +514,19 @@ impl Skin {
         }
         if p.on == bone::HEAD {
             // Short on the nose, long on the cheeks.
-            hair = 0.011 + 0.021 * smooth(-1.5, -9.0, m.z) + 0.016 * smooth(-9.0, -19.0, m.z);
-            // Pink skin shows through the thin fur of the muzzle.
+            hair = 0.012 + 0.020 * smooth(-1.5, -9.0, m.z) + 0.016 * smooth(-9.0, -19.0, m.z);
+            // Pink skin shows through the thinner fur of the whisker pads; the
+            // end of the snout is furred like the bridge, only paler.
+            let pad = vec3(m.x, m.y, m.z).distance(vec3(2.2, -0.9, -3.8));
             blend(
                 &mut c,
-                vec3(0.36, 0.205, 0.155),
-                smooth(-6.2, -1.2, m.z + p.w * 0.6) * 0.62,
+                vec3(0.330, 0.185, 0.140),
+                smooth(3.0, 1.0, pad + p.w * 0.6 + 0.5 * noise(p.q * 260.0, self.seed + 8)) * 0.62,
+            );
+            blend(
+                &mut c,
+                vec3(0.300, 0.215, 0.160),
+                smooth(-2.6, -0.8, m.z + p.w * 0.4) * 0.70,
             );
             // The bridge is darker, the cheek under the eye warmer, and lips
             // and chin are pale. It all runs out before the neck.
@@ -517,7 +544,7 @@ impl Skin {
             blend(
                 &mut c,
                 pale,
-                smooth(-0.6, -2.4, m.y + p.w * 0.5 + 0.10 * (m.z + 4.0))
+                smooth(-1.9, -4.2, m.y + p.w * 0.5 + 0.10 * (m.z + 4.0))
                     * cheek.max(smooth(-4.0, -6.5, m.y))
                     * 0.85,
             );
@@ -529,7 +556,7 @@ impl Skin {
             blend(
                 &mut c,
                 pale * 0.95,
-                smooth(2.5, 1.9, far + p.w * 0.3) * 0.28,
+                smooth(2.5, 1.9, far + p.w * 0.3) * 0.12,
             );
         }
         Spot {
@@ -1188,10 +1215,10 @@ impl Skin {
         };
         let (c, edge, hair) = match who {
             Wild::Bear => {
-                let base = vec3(0.070, 0.036, 0.018).lerp(vec3(0.165, 0.092, 0.045), self.tint);
+                let base = vec3(0.066, 0.039, 0.025).lerp(vec3(0.140, 0.086, 0.049), self.tint);
                 let deep = smooth(0.70, 0.15, across.abs()) * smooth(0.85, 0.30, up);
                 let c = if inside { 1.3 - 0.70 * deep } else { 1.5 };
-                (base.lerp(vec3(0.30, 0.205, 0.115), 0.22) * c, vec3(0.30, 0.205, 0.115), if inside { 0.052 - 0.014 * up } else { 0.034 })
+                (base.lerp(vec3(0.30, 0.205, 0.115), 0.22) * c, vec3(0.30, 0.205, 0.115), if inside { 0.046 - 0.026 * up } else { 0.032 - 0.010 * up })
             }
             Wild::Raccoon => {
                 // Grey with a white edge all round, black behind the root.
@@ -1219,8 +1246,12 @@ impl Skin {
                 let hair = if inside { 0.011 - 0.005 * deep } else { 0.009 };
                 (c, vec3(0.200, 0.165, 0.130), hair)
             }
-            Wild::Mouse if inside => (vec3(0.255, 0.180, 0.148), vec3(0.170, 0.122, 0.096), 0.006),
-            Wild::Mouse => (vec3(0.185, 0.130, 0.098), vec3(0.160, 0.115, 0.090), 0.012),
+            Wild::Mouse if inside => {
+                // Pale flesh down in the cup, thin and grey brown above.
+                let deep = smooth(0.62, 0.10, up + 0.35 * across.abs());
+                (vec3(0.215, 0.150, 0.120).lerp(vec3(0.50, 0.335, 0.285), deep), vec3(0.165, 0.118, 0.092), 0.004 * (1.0 - deep))
+            },
+            Wild::Mouse => (vec3(0.185, 0.130, 0.098), vec3(0.160, 0.115, 0.090), 0.006),
             Wild::Wolf { .. } => {
                 // Long pale hair closes over the opening; the back is rusty.
                 let (c, hair) = if inside {

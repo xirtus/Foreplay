@@ -24,8 +24,9 @@ use crate::gait::{Effort, Pose};
 use crate::garibaldi::{Line, along};
 use crate::lids::Eyeball;
 use crate::shape::{cut, egg, join, limb, nets, slope};
-use bevy_math::{Mat3, Quat, Vec3, vec3};
+use bevy_math::{Mat3, Quat, Vec2, Vec3, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::jets;
 use std::f32::consts::{PI, TAU};
 
 /// The head, the front of the mantle, its end, the siphon.
@@ -243,6 +244,40 @@ pub struct Hold {
     /// How much longer the tentacles are than at rest, see
     /// [`foreplay_motion::animal::arms::strike`].
     pub strike: f32,
+    /// How far the fins are wrapped about the mantle, 0 to 1.
+    pub wrap: f32,
+    /// How far all arms trail to its left, and how each arm and tentacle drifts of
+    /// its own to the left and up, in radians at its tip.
+    pub side: f32,
+    pub drift: [Vec2; 10],
+}
+
+impl Hold {
+    /// As Instinct moves it.
+    #[must_use]
+    pub fn of(live: &jets::Squid) -> Self {
+        let now = live.held();
+        let loose = Self::default();
+        let to = |a: f32, b: f32| a + (b - a) * now.tight;
+        Self {
+            turn: live.turn,
+            at: live.mouth(),
+            wave: now.wave,
+            beat: now.beat,
+            full: (now.wide - 1.0) / 0.06,
+            open: to(loose.open, 0.10) + 0.45 * now.flare,
+            close: to(loose.close, 0.17) - 0.25 * now.flare,
+            curl: to(loose.curl, 0.03),
+            sag: now.sag,
+            bend: 0.0,
+            nod: 0.3 * now.sag,
+            aim: Quat::from_rotation_x(now.aim),
+            strike: now.strike,
+            wrap: now.wrap,
+            side: now.side,
+            drift: now.drift,
+        }
+    }
 }
 
 impl Default for Hold {
@@ -261,6 +296,9 @@ impl Default for Hold {
             nod: 0.0,
             aim: Quat::IDENTITY,
             strike: -0.3,
+            wrap: 0.0,
+            side: 0.0,
+            drift: [Vec2::ZERO; 10],
         }
     }
 }
@@ -269,8 +307,9 @@ impl Default for Hold {
 #[derive(Clone, Debug)]
 pub struct Squid {
     pub plan: &'static Plan,
-    /// For each vertex how many cells of dye lie over it, and how close.
-    pub dyed: Vec<[f32; 2]>,
+    /// For each vertex how many cells of dye lie over it, how close, how warm
+    /// they are, and how much of a thin sheet it is there.
+    pub dyed: Vec<[f32; 4]>,
     pub body: Body,
     turns: Vec<Quat>,
 }
@@ -292,6 +331,10 @@ struct Hide {
     /// How many cells of dye lie in it, and how close.
     dye: f32,
     close: f32,
+    /// See [`dye::Place`].
+    warm: f32,
+    /// 1 at the hem of a fin.
+    thin: f32,
 }
 
 /// Where the brim of the mantle is, up from the mouth.
@@ -396,6 +439,19 @@ impl Plan {
         head.min(mantle)
     }
 
+    /// How far up the mantle opens at that side: its brim comes forward in the
+    /// middle of the back, and in the market squid round the siphon as well.
+    fn brim(&self, p: Vec3) -> f32 {
+        let up = p.z / p.x.hypot(p.z).max(1e-4);
+        let mut lobe = 0.055 * smooth(0.25, 1.0, up) - 0.030;
+        if self.dress == Dress::Opal {
+            // A point at each side of the siphon, and a lip under it.
+            lobe += 0.022 * smooth(0.0, 0.32, -up) * smooth(0.72, 0.42, -up)
+                + 0.026 * smooth(0.80, 1.0, -up);
+        }
+        BRIM - lobe - 0.010
+    }
+
     /// The head with the siphon, and the mantle.
     fn parts(&self, p: Vec3) -> [f32; 2] {
         let q = vec3(p.x.abs(), p.y, p.z);
@@ -432,14 +488,13 @@ impl Plan {
         );
         d = join(d, neck, 0.020);
         // The mantle, open in front. Its brim comes forward over the neck.
-        let lobe = 0.055 * smooth(0.25, 1.0, p.z / p.x.hypot(p.z).max(1e-4)) - 0.030;
         let y = p.y;
         let r = p.x.hypot(p.z);
         let steep = {
             let e = 0.01;
             ((self.wide(y + e) - self.wide(y - e)) / (2.0 * e)).hypot(1.0)
         };
-        let brim = BRIM - lobe - 0.010;
+        let brim = self.brim(p);
         let flesh = 0.0085;
         let skin = (r - self.wide(y)) / steep;
         let skin = skin.max(brim - y).max(y - BRIM - 1.004);
@@ -575,7 +630,7 @@ impl Plan {
         let close = if self.dress == Dress::Opal {
             close
                 * (1.0
-                    - 0.24
+                    - 0.12
                         * smooth(-0.3, 0.4, up)
                         * smooth(-0.12, -0.02, p.y)
                         * smooth(0.12, 0.06, p.y)
@@ -587,9 +642,9 @@ impl Plan {
         let dye;
         let (colour, rough) = match self.dress {
             Dress::Opal => {
-                let milk = vec3(0.55, 0.55, 0.64);
-                let blue = vec3(0.29, 0.34, 0.62);
-                let violet = vec3(0.54, 0.44, 0.64);
+                let milk = vec3(0.29, 0.36, 0.48);
+                let blue = vec3(0.12, 0.17, 0.33);
+                let violet = vec3(0.29, 0.28, 0.44);
                 let mut c = milk.lerp(blue, 0.55 * smooth(0.0, 0.5, big + 0.3 * mid));
                 c = c.lerp(violet, 0.45 * smooth(0.1, 0.5, -big + 0.3 * mid));
                 // Gold where the back shines.
@@ -613,7 +668,7 @@ impl Plan {
                         ));
                 dye = (0.60 + 0.40 * smooth(-0.8, 0.2, up + 0.15 * big))
                     * (1.0 - 0.78 * neck)
-                    * (1.0 - 0.45 * thin)
+                    * (1.0 - 0.75 * thin)
                     * smooth(1.01, 1.05, out)
                     * (1.0 + 0.5 * lid * smooth(0.0, 0.5, e.z / self.eye[2]))
                     // They crowd on top of the head and where the arms start.
@@ -640,12 +695,27 @@ impl Plan {
                     smooth(0.42, 0.56, e.z / self.eye[2] + 0.10 * mid)
                         * smooth(1.33, 1.27, out + 0.10 * mid),
                 );
+                // A row of cells runs along the brim of the mantle.
+                let hem = body
+                    * smooth(0.0045, 0.0015, (p.y - self.brim(p)).abs())
+                    * smooth(
+                        self.wide(p.y) - 0.008,
+                        self.wide(p.y) - 0.004,
+                        p.x.hypot(p.z),
+                    );
+                c = c.lerp(
+                    vec3(0.62, 0.26, 0.04),
+                    0.8 * hem * smooth(-0.35, 0.05, fine),
+                );
                 // Lines of wine along the arms.
                 let stripe = smooth(0.35, 0.10, (up + 0.1).abs())
                     * arm
                     * smooth(0.0, 0.4, cloud(q * vec3(0.4, 0.05, 0.4)));
                 c = c.lerp(vec3(0.50, 0.030, 0.110), 0.65 * stripe);
-                (c * (1.0 + 0.10 * fine), 0.27 + 0.2 * lid + 0.10 * arm)
+                (
+                    c * (1.0 + 0.10 * fine),
+                    0.27 + 0.10 * smooth(-0.3, 0.3, big + 0.4 * mid) + 0.1 * lid,
+                )
             }
             Dress::Wine => {
                 let wine = vec3(0.115, 0.014, 0.013);
@@ -721,7 +791,7 @@ impl Plan {
             * smooth(BRIM - 0.02, BRIM - 0.04, p.y)
             * smooth(-0.01, 0.02, p.y);
         let glass = match self.dress {
-            Dress::Opal => vec3(0.42, 0.45, 0.50),
+            Dress::Opal => vec3(0.40, 0.45, 0.50),
             Dress::Wine => vec3(0.50, 0.34, 0.31),
             Dress::Abyss => vec3(0.24, 0.11, 0.095),
         };
@@ -732,6 +802,10 @@ impl Plan {
             rough,
             dye: dye * (1.0 - inside),
             close,
+            thin,
+            // Orange on the head and arms, yellow on the mantle, purple below.
+            warm: 0.75 * smooth(BRIM, BRIM - 0.05, p.y)
+                - smooth(-0.35, -0.95, up + 0.2 * big) * body,
             lift: self.rugged * self.relief(p, n) * (1.0 - inside) * (1.0 - lid),
         }
     }
@@ -861,7 +935,7 @@ struct Heap {
     plan: &'static Plan,
     /// Leaves the dye to whoever draws it.
     bare: bool,
-    dyed: Vec<[f32; 2]>,
+    dyed: Vec<[f32; 4]>,
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
 }
@@ -874,16 +948,28 @@ impl Heap {
         let mut colour = h.colour;
         if !self.bare && h.dye > 0.0 {
             let q = pos * self.plan.long * 1000.0 * h.close;
-            colour *= self.plan.skin().seen(q, n, 0.5, h.dye).through;
+            colour *= self
+                .plan
+                .skin()
+                .seen(
+                    q,
+                    n,
+                    &dye::Mood::even(0.5),
+                    dye::Place {
+                        many: h.dye,
+                        warm: h.warm,
+                    },
+                )
+                .through;
         }
         self.put(pos, colour, h.rough, held);
         if let Some(d) = self.dyed.last_mut() {
-            *d = [h.dye, h.close];
+            *d = [h.dye, h.close, h.warm, h.thin];
         }
     }
 
     fn put(&mut self, pos: Vec3, colour: Vec3, rough: f32, held: Held) {
-        self.dyed.push([0.0, 1.0]);
+        self.dyed.push([0.0, 1.0, 0.0, 0.0]);
         self.vertices.push(Vertex {
             pos,
             normal: Vec3::ZERO,
@@ -970,7 +1056,7 @@ impl Heap {
         let nu = ((22.0 * fine.sqrt()) as usize).max(12) * sharp(fine).min(2);
         let nv = ((26.0 * fine.sqrt()) as usize).max(14) * sharp(fine).min(2);
         let glass = match plan.dress {
-            Dress::Opal => vec3(0.40, 0.42, 0.47),
+            Dress::Opal => vec3(0.22, 0.25, 0.30),
             Dress::Wine => vec3(0.30, 0.10, 0.075),
             Dress::Abyss => vec3(0.17, 0.060, 0.050),
         };
@@ -988,11 +1074,12 @@ impl Heap {
             let (s, c) = (i as f32 / nu as f32 * TAU).sin_cos();
             let n = Vec3::X * c + y * s;
             let (waist, lip) = if plan.dress == Dress::Opal {
-                (0.022, 0.0075)
+                (0.022, 0.0100)
             } else {
                 (0.029, 0.0060)
             };
-            let r = 0.052 - waist * smooth(0.05, 0.72, out) + lip * smooth(0.74, 1.0, out)
+            let r = 0.052 - waist * smooth(0.05, 0.72, out)
+                + lip * (smooth(0.70, 0.93, out) - 0.55 * smooth(0.92, 1.0, out))
                 - 0.0055 * smooth(0.0, 0.06, back);
             // Soft: it lies in shallow folds.
             let fold = 0.0016 * (3.0 * (i as f32 / nu as f32 * TAU) + 5.0 * out).sin()
@@ -1008,7 +1095,7 @@ impl Heap {
                 .colour
                 .lerp(glass, few + (0.95 - few) * smooth(0.0, 0.08, back));
             h.colour = h.colour.lerp(glass * 1.3, 0.6 * smooth(0.96, 1.0, out));
-            h.dye *= 0.30 * smooth(0.02, 0.0, back);
+            h.dye *= 0.16 * smooth(0.02, 0.0, back);
             h.close = 2.1;
             let p = p + n * h.lift * smooth(1.0, 0.8, t);
             let free = smooth(0.10, 0.55, out);
@@ -1399,7 +1486,7 @@ impl Squid {
                 let j = FINS + i + if side < 0.0 { RAYS } else { 0 };
                 // The wave runs from the front of the fin to its end.
                 let beat = hold.beat * ((hold.wave - 0.22 * i as f32) * TAU).sin();
-                let flap = Quat::from_rotation_y(-side * beat);
+                let flap = Quat::from_rotation_y(-side * (beat - 1.15 * hold.wrap));
                 let hinge = rest[TIP];
                 let t = smooth(BRIM + 0.32, BRIM + 0.72, rest[j].y / long);
                 let bent = Quat::IDENTITY.slerp(Quat::from_rotation_x(hold.bend), t);
@@ -1426,7 +1513,9 @@ impl Squid {
                 } else {
                     bow
                 };
-                let q = Quat::from_rotation_x(hold.sag * smooth(0.0, 0.7, a))
+                let own = hold.drift[k] * a * a;
+                let q = Quat::from_rotation_z(-hold.side * smooth(0.0, 0.9, a) - own.x)
+                    * Quat::from_rotation_x(hold.sag * smooth(0.0, 0.7, a) - own.y)
                     * Quat::from_axis_angle(axis, bow);
                 joints.push((turn * nod * q, front(p)));
                 thick.push([more.sqrt().recip(), more]);
@@ -1507,6 +1596,58 @@ impl Squid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Moved by Instinct, its joints go on without a jump and never leave it.
+    #[test]
+    fn they_swim_dash_turn_and_strike_smoothly() {
+        for plan in ALL {
+            let squid = plan.body(0.4);
+            let mut live = jets::Squid::new(plan.long, Vec3::ZERO, 0.0, 0.3);
+            let r = live.rates();
+            let dt = 0.004 / r.jets.max(r.fins);
+            let mut last: Option<(Vec3, Vec<(Quat, Vec3)>)> = None;
+            for i in 0..12_000 {
+                let (go, hurry) = match i / 2000 {
+                    0 | 5 => (Vec3::ZERO, false),
+                    1 => (Vec3::Z * 0.5 * r.turns_round, false),
+                    2 => (Vec3::X * 0.5 * r.turns_round, false),
+                    3 => (Vec3::NEG_Z * r.steady, false),
+                    _ => (Vec3::NEG_X * r.dash, true),
+                };
+                if i == 10_500 {
+                    assert!(live.strike());
+                }
+                live.go(dt, go, None, hurry);
+                let now = squid.posture(&Hold::of(&live)).pose.joints;
+                assert!(
+                    now.iter()
+                        .all(|(q, p)| q.is_finite() && p.distance(live.at) < 6.0 * plan.long),
+                    "{} in step {i}",
+                    plan.name
+                );
+                if let Some((at, then)) = &last {
+                    // The clubs of the tentacles go fastest: 0.99 of their length in 30 ms,
+                    // at most half as fast again on the way, and slower in a bigger one.
+                    let most = 50.0 * plan.reach(8).max(0.8) * dt / (plan.long / 0.15).sqrt();
+                    for (k, (a, b)) in then.iter().zip(&now).enumerate() {
+                        let by = ((a.1 - *at) - (b.1 - live.at)).length() / plan.long;
+                        assert!(
+                            by < most,
+                            "{}: joint {k} jumps by {by} in step {i}",
+                            plan.name
+                        );
+                        let turns = a.0.angle_between(b.0);
+                        assert!(
+                            turns < 0.25,
+                            "{}: joint {k} turns by {turns} in step {i}",
+                            plan.name
+                        );
+                    }
+                }
+                last = Some((live.at, now));
+            }
+        }
+    }
 
     #[test]
     fn they_hold_together() {

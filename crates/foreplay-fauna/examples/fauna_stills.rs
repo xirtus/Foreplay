@@ -715,6 +715,8 @@ fn named(who: &str, seed: u64) -> Plan {
         "tiger" => Plan::tiger(seed),
         "leopard" => Plan::leopard(seed),
         "bobcat" => Plan::bobcat(seed),
+        kind if let Some(b) = foreplay_fauna::house::ALL.iter().find(|b| b.name.replace(' ', "_") == kind) => Plan::house_cat(&b.into(), seed),
+        "cat" => Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), seed),
         "zebra" => Plan::zebra(seed),
         "hippo" => Plan::hippo(seed),
         "elephant" => Plan::elephant(seed),
