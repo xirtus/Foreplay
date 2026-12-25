@@ -5,6 +5,7 @@
 //! A finished person as plain shapes, for any renderer: skin with lips, lids,
 //! cheeks and moles, eyes that look, lashes, brows and strands of hair.
 
+use crate::aging::CreaseTable;
 use crate::face_detail::iris_colour;
 use crate::face_space::{EyeGlobe, FaceParams, vertex_normals};
 use crate::people_bridge::{face_rig, people_face, people_hair};
@@ -42,6 +43,8 @@ pub struct Finished {
     pub roots: Vec<u32>,
     pub globes: [EyeGlobe; 2],
     pub hair: Shape,
+    /// Their wrinkles, for a shader with [`crate::aging::CREASES_WGSL`]; `None` for people who do not age.
+    pub creases: Option<CreaseTable>,
 }
 
 impl Finished {
@@ -103,7 +106,7 @@ impl Finished {
         for s in people_hair(person, &skin, strands) {
             ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
-        Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair })
+        Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair, creases: CreaseTable::new(person, looks) })
     }
 }
 

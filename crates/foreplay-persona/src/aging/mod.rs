@@ -43,6 +43,7 @@
 
 pub mod creases;
 pub mod folds;
+pub mod table;
 
 use std::collections::BTreeMap;
 
@@ -51,6 +52,7 @@ use foreplay_people::FaceMuscles;
 use foreplay_people::basis::Basis;
 
 pub use creases::{Creases, Habit};
+pub use table::{CREASES_WGSL, CreaseTable};
 
 use crate::face_control::FaceMesh;
 use crate::face_space::FaceParams;
@@ -409,6 +411,24 @@ pub fn age_person(person: &mut foreplay_people::Person, from: &FaceAge, to: &Fac
         .map(|(b, a)| (b - a).to_array())
         .collect();
     person.add_rest_offsets(&moves);
+    Ok(())
+}
+
+/// Makes a finished game person `years` old: their shape, their hair colour
+/// and, through `looks`, their skin and wrinkles.
+///
+/// # Errors
+/// If the face rig cannot be built.
+pub fn grow_old(person: &mut foreplay_people::Person, looks: &mut FaceParams, years: f32) -> Result<(), crate::FaceRigError> {
+    let controls = looks.aging.get_or_insert_default().clone();
+    let from = controls.for_face(looks);
+    looks.age_years = years.clamp(18.0, 95.0);
+    let to = controls.for_face(looks);
+    age_person(person, &from, &to)?;
+    let grey = to.grey.clamp(0.0, 1.0);
+    let hair = Vec3::from(person.outfit.hair_color).lerp(Vec3::new(0.52, 0.51, 0.50), grey);
+    person.outfit.hair_color = hair.to_array();
+    looks.hair_colour = hair;
     Ok(())
 }
 

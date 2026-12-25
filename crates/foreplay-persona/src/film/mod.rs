@@ -464,7 +464,7 @@ impl World<'_> {
         if let (Some(k), true) = (self.creases, c.head > 0.99) {
             // Blood shows more in the floor of a fold, and less light gets out.
             let deep = (-k.relief(c.rest, self.turn.transpose() * c.n).0).clamp(0.0, 1.0);
-            a *= Vec3::ONE.lerp(Vec3::new(0.62, 0.46, 0.40), 0.55 * deep);
+            a *= Vec3::ONE.lerp(Vec3::new(0.66, 0.52, 0.47), 0.45 * deep);
         }
         if self.look.freckles > 0.0 {
             // The game washes freckles out a little; this light does not.

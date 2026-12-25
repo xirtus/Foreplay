@@ -182,3 +182,58 @@ fn a_game_person_ages() {
     };
     assert!((0.002..0.02).contains(&most(&p)), "{}", most(&p));
 }
+
+#[test]
+fn a_game_draws_the_same_wrinkles() {
+    let shader = format!("@group(0) @binding(0) var<storage, read> rows: array<vec4<f32>>;\nfn crease_row(i: u32) -> vec4<f32> {{ return rows[i]; }}\n{CREASES_WGSL}");
+    let m = naga::front::wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&shader)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&m).unwrap();
+
+    let c = crate::face_cast::cast_member("Selene").unwrap();
+    let mut looks = c.params();
+    looks.aging.get_or_insert_default().set("age", 78.0);
+    let calm = FaceMuscles::default();
+    let smile = foreplay_people::Expression::Smile.muscles();
+    let mut table = CreaseTable::pack(&creases_of(&looks, &calm).unwrap(), &looks.aging.as_ref().unwrap().for_face(&looks), Some);
+    println!("{} rows, {} KB", table.rows().len(), table.rows().len() * 16 / 1024);
+    for m in [calm, smile] {
+        let real = creases_of(&looks, &m).unwrap();
+        table.express(&m);
+        let (mut off, mut all, mut n) = (0.0, 0.0, 0);
+        for node in real.nodes.iter().filter(|n| n.now > 0.05).step_by(7) {
+            for k in -3..=3 {
+                let side = node.n.cross(Vec3::Y).normalize_or(Vec3::X) * 0.03 + Vec3::Y * 0.04;
+                let p = node.p + (side - node.n * side.dot(node.n)) * k as f32;
+                let (a, b) = (real.relief(p, node.n).0, table.relief(p, node.n).0);
+                off += (a - b).abs();
+                all += a.abs();
+                n += 1;
+            }
+        }
+        println!("{n} places, off by {:.1}%", 100.0 * off / all);
+        assert!(n > 1000 && off < 0.12 * all, "{off} of {all}");
+    }
+}
+
+#[test]
+fn wrinkles_lie_on_the_persons_own_face() {
+    let c = crate::face_cast::cast_member("Viggo").unwrap();
+    let mut looks = c.params();
+    looks.aging.get_or_insert_default().set("age", 78.0);
+    let person = crate::face_cast::cast_person(c).unwrap();
+    let start = std::time::Instant::now();
+    let table = CreaseTable::new(&person, &looks).unwrap();
+    let [_, high, nodes, lists] = table.rows()[0];
+    let most = table.rows()[7..lists as usize].iter().flatten().map(|c| *c as u32 & 127).max().unwrap();
+    let mean = table.rows()[7..lists as usize].iter().flatten().map(|c| *c as u32 & 127).filter(|c| *c > 0).collect::<Vec<_>>();
+    let mean = mean.iter().sum::<u32>() / mean.len() as u32;
+    println!("{:?}, {} rows: {high} high, lists from {lists}, lines from {nodes}; {mean} pieces to a place, at most {most}", start.elapsed(), table.rows().len());
+    let rest = person.pose(&foreplay_people::PoseSpec::rest()).unwrap();
+    let first = table.rows()[0][2] as usize;
+    let far = table.rows()[first..].chunks_exact(2).filter(|r| r[0][1] > 152.0).step_by(11).map(|r| {
+        let p = Vec3::new(r[0][0], r[0][1], r[0][2]);
+        rest.iter().map(|q| (Vec3::from(*q) * 100.0).distance(p)).fold(f32::MAX, f32::min)
+    });
+    let far = far.fold(0.0, f32::max);
+    assert!(far < 1.0, "{far} cm off the skin");
+}

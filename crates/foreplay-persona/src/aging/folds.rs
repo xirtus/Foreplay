@@ -36,7 +36,7 @@ const SLIDERS: [(&str, f32, &str); 18] = [
     ("nose_width", 1.8, "growth"),
     ("ear_size", 0.9, "growth"),
     ("ear_lobe", 0.9, "growth"),
-    ("temple", -0.35, "hollow"),
+    ("temple", -0.7, "hollow"),
     ("mouth_corner_depth", -0.35, "hollow"),
 ];
 
@@ -116,7 +116,7 @@ fn move_at(q: Vec3, a: &FaceAge, own: &[f32; 10]) -> (f32, Vec3) {
     // The nose itself holds still.
     let nose = 1.0 - smooth((1.95 - q.x) / 0.35) * smooth((q.y - 158.2) / 0.5);
     let k = sag * own[0] * along(t, 0.16, 0.3) * front * nose;
-    out += k * (0.17 * bell(d - 0.62, 0.55) - 0.13 * bell(d + 0.02, 0.24) - 0.05 * (-d.abs() / 0.09).exp());
+    out += k * (0.19 * bell(d - 0.66, 0.6) - 0.13 * bell(d + 0.02, 0.30) - 0.02 * (-d.abs() / 0.12).exp());
     free += Vec3::new(-0.10, -0.13, 0.02) * k * bell(d - 0.55, 0.6);
 
     // From the mouth corner down.
@@ -126,25 +126,33 @@ fn move_at(q: Vec3, a: &FaceAge, own: &[f32; 10]) -> (f32, Vec3) {
 
     // Jowl, and the notch in front of it where the jaw holds the skin.
     let k = sag * own[2];
-    let jowl = blob(q, [4.7, 152.3, 8.6], [1.7, 1.25, 2.4]);
-    out += 0.24 * k * jowl - 0.13 * k * blob(q, [2.95, 151.4, 10.8], [0.8, 0.9, 1.5]);
+    let jowl = blob(q, [4.6, 152.0, 8.8], [1.8, 1.7, 2.8]);
+    out += 0.32 * k * jowl - 0.07 * k * blob(q, [2.95, 151.6, 10.8], [1.1, 1.3, 1.8]);
     free += Vec3::new(0.02, -0.34, 0.0) * k * jowl;
+
+    // Skin does not end at the jaw: what comes down fills the corner below it, so
+    // the edge between face and neck goes soft.
+    out += 0.42 * k * blob(q, [4.3, 150.3, 6.6], [2.2, 1.5, 3.2]);
+
+    // Under the chin it hangs forward, and the angle to the neck opens.
+    let k = a.neck.max(0.0) * own[9];
+    free += Vec3::new(0.0, -0.85, 0.45) * k * blob(q, [0.0, 149.7, 9.2], [2.7, 1.8, 2.4]);
 
     // The cheek pad slips and thins; the lower cheek gets what came down.
     let k = own[3];
     let pad = blob(q, [4.2, 159.0, 11.2], [2.0, 1.5, 2.2]);
     free.y -= 0.24 * sag * k * pad;
-    out -= 0.17 * hollow * k * pad;
+    out -= 0.27 * hollow * k * pad;
     out += 0.10 * sag * k * blob(q, [4.2, 156.6, 10.8], [1.3, 1.1, 2.0]);
 
     // Under the eye: the rim of the socket shows, its fat bulges above it.
     let (d, t) = beside(TEAR_FOLD, q.x, q.y);
     let k = own[4] * along(t, 0.12, 0.3) * front;
-    out += k * (0.15 * sag * bell(d - 0.52, 0.36) - (0.09 * sag + 0.08 * hollow) * bell(d + 0.02, 0.26));
+    out += k * (0.13 * sag * bell(d - 0.58, 0.42) - (0.07 * sag + 0.08 * hollow) * bell(d + 0.02, 0.36));
 
     // Hollows: temple, under the cheekbone, above the upper lid.
-    out -= 0.34 * hollow * own[5] * blob(q, [6.5, 165.0, 6.8], [1.6, 2.1, 2.6]);
-    out -= 0.36 * hollow * own[6] * blob(q, [5.35, 156.9, 8.8], [1.35, 1.9, 2.2]);
+    out -= 0.48 * hollow * own[5] * blob(q, [6.5, 165.0, 6.8], [1.6, 2.1, 2.6]);
+    out -= 0.50 * hollow * own[6] * blob(q, [5.35, 156.9, 8.8], [1.35, 1.9, 2.2]);
     let (d, t) = beside(LID_HOLLOW, q.x, q.y);
     out -= 0.15 * hollow * own[7] * along(t, 0.15, 0.4) * bell(d, 0.3) * front;
 
@@ -162,7 +170,7 @@ fn move_at(q: Vec3, a: &FaceAge, own: &[f32; 10]) -> (f32, Vec3) {
     if q.y < 152.0 {
         let (d, t) = beside(NECK_CORD, q.x, q.y);
         let k = a.neck.max(0.0) * own[9] * along(t, 0.14, 0.05) * smooth((q.z - 1.0) / 4.0);
-        out += k * (0.20 * bell(d, 0.27) - 0.10 * bell(d - 0.9, 0.55));
+        out += k * (0.27 * bell(d, 0.34) - 0.13 * bell(d - 1.0, 0.6));
         out -= k * 0.12 * bell(q.x, 0.55);
     }
     (out, free)

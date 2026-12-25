@@ -6,6 +6,16 @@
 const SKIN_TAU: f32 = 6.2831853;
 /// First row of the vein table in `b_deform`, after the ground marks.
 const SKIN_VEINS: u32 = 65536u;
+/// First row of the wrinkle tables after the veins, and rows for each person.
+const SKIN_CREASES: u32 = 98304u;
+const SKIN_CREASE_ROWS: u32 = 49152u;
+// whose wrinkles, from 1; 0 for nobody's
+var<private> skin_who: u32 = 0u;
+// what crates/foreplay-persona/shaders/creases.wgsl reads
+fn crease_row(i: u32) -> vec4f {
+    if (skin_who == 0u) { return vec4f(0.0); }
+    return b_deform[SKIN_CREASES + (skin_who - 1u) * SKIN_CREASE_ROWS + i];
+}
 
 struct Carried {
     rest: vec3f,
@@ -18,6 +28,7 @@ struct Carried {
     skin: vec3f,
     upper: vec3f,
     lower: vec3f,
+    who: f32,
 }
 
 fn skin_bits(x: f32, at: u32, bits: u32) -> f32 {
@@ -46,6 +57,7 @@ fn skin_carried(i: VIn) -> Carried {
     o.skin = skin_colour(i.aux);
     o.upper = skin_colour(i.wind);
     o.lower = skin_colour(i.ao);
+    o.who = f32((u32(q.z) >> 2u) & 7u);
     return o;
 }
 
@@ -265,7 +277,14 @@ fn skin_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, a: SkinAt) -> vec4f {
         let k = max(1.0, 0.00012 / px);
         let hx = mix(h0, skin_relief(a, vec2f(k, 0.0), deep, px), 1.0 / k);
         let hy = mix(h0, skin_relief(a, vec2f(0.0, k), deep, px), 1.0 / k);
-        let nd = skin_bend(n, gx, gy, vec2f(hx.x, hy.x) - h0.x, 2.5);
+        // Wrinkles know their own slope: millimetres to a centimetre, at rest.
+        skin_who = u32(i.local.x + 0.5);
+        var line = vec4f(0.0);
+        if (skin_who > 0u && px < 0.004) {
+            line = crease_relief(a.rest * 100.0, normalize(cross(a.rx, a.ry)), px * 100.0);
+        }
+        let slope = 0.1 * vec2f(dot(line.xyz, a.rx), dot(line.xyz, a.ry));
+        let nd = skin_bend(n, gx, gy, vec2f(hx.x, hy.x) - h0.x + slope, 2.5);
         film = smoothstep(1.0, 26.0, water);
         inside = h0.z;
         if (inside > 0.0) {
@@ -289,6 +308,8 @@ fn skin_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, a: SkinAt) -> vec4f {
         s.ao = (1.0 - 0.45 * crease) * (1.0 - 0.5 * smoothstep(-0.006, 0.0, a.hem.x));
         s.n = nd;
         s.albedo *= 1.0 - 0.25 * crease;
+        s.albedo *= crease_colour(line.w);
+        s.ao *= 1.0 - 0.35 * clamp(-line.w, 0.0, 1.0);
     }
     s.ao *= cave_sky(p);
     var col = shade(s, p, v, sh);
