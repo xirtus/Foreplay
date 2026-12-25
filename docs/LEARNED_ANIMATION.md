@@ -495,10 +495,30 @@ let pose = mover.pose(0.0); // in the world already
 ```
 
 The player and the passers-by of the showcase walk like this. The player minds their feet less in a
-talk, looking elsewhere, at a run or upset, and never trips in a fight (`Animator::wits`); the
+talk, looking elsewhere (the camera points another way than they run), at a run or upset, and never trips in a fight (`Animator::wits`); the
 shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
 the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
 `cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
+
+### Mood in the walk
+
+`mood::Carriage` puts what somebody feels into how they carry themselves; `Reflex::mood` (or
+`Mover::carries_mood`) takes the seven feelings and does it frame by frame. Calm changes nothing,
+and the legs are never touched. `mood::Bearing::of(&feels).pace` is for whoever sets the walking speed.
+
+| at full strength | walking speed | wrists travel | head forward | elbows |
+|---|---|---|---|---|
+| sad (measured) | 0.82 x | 0.74 x | +5.1° | |
+| happy (measured) | 1.12 x | 1.27 x | -1.3° | |
+| angry (guess) | 1.15 x | 1.2 x | +1.7° | +15° |
+| afraid (guess) | 1 x | 0.7 x | +2.9° | +20° |
+
+Sad and happy are from Michalak et al. 2009 (Psychosomatic Medicine 71:580): patients with
+depression against others, and half the difference between a happy and a sad mood in the same people.
+For anger and fear only the direction is measured (Roether et al. 2009). Their finding that the
+head bobs less and the shoulders sway more in a sad walk is not built yet. In the showcase the
+player follows Eris, and passers-by are in good spirits or down by how well their needs are met
+(`Stands::mood`). See it: `stumble_stills OUT Zuri kerb -1 1 0.1 480 600 40 90 0.85 0.52 4.2 1 0 1.35 sad`.
 
 ### Measured on a Genny person
 

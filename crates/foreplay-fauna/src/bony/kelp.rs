@@ -22,8 +22,8 @@ pub static GARIBALDI: Plan = {
     Plan {
         name: "garibaldi",
         long: 240.0,
-        back: line![AT; [0.0, -0.018], [0.004, 0.004], [0.02, 0.034], [0.05, 0.074], [0.09, 0.118],
-            [0.13, 0.156], [0.18, 0.190], [0.24, 0.212], [0.32, 0.222], [0.45, 0.218], [0.60, 0.194],
+        back: line![AT; [0.0, -0.018], [0.004, 0.004], [0.02, 0.034], [0.05, 0.074], [0.09, 0.110],
+            [0.13, 0.142], [0.18, 0.174], [0.24, 0.201], [0.32, 0.219], [0.45, 0.218], [0.60, 0.194],
             [0.74, 0.140], [0.84, 0.084], [0.91, 0.050], [0.97, 0.042], [1.01, 0.044]],
         belly: line![AT; [0.0, -0.025], [0.006, -0.042], [0.03, -0.074], [0.07, -0.104], [0.13, -0.140],
             [0.20, -0.184], [0.28, -0.216], [0.38, -0.232], [0.50, -0.228], [0.62, -0.208], [0.72, -0.176],
@@ -60,8 +60,8 @@ pub static GARIBALDI: Plan = {
         crisp: 0.55,
         eye: Eye {
             kind: AnimalEye::Garibaldi,
-            at: AT.at(0.113, 0.006),
-            open: 0.0225,
+            at: AT.at(0.121, 0.040),
+            open: 0.0255,
             bulge: 0.12,
         },
         nostrils: &[[0.066, 0.058, 0.0030]],
@@ -69,16 +69,16 @@ pub static GARIBALDI: Plan = {
         scales: Scales {
             high: 0.040,
             long: 0.66,
-            rise: 0.018,
+            rise: 0.009,
             jitter: 0.026,
             cheek: 0.35,
         },
         keel: [0.0; 3],
         fins: &[
             Fin {
-                seat: Seat::Back(0.19, 0.90),
-                rim: line![AT; [0.205, 0.232], [0.29, 0.262], [0.42, 0.272], [0.58, 0.252], [0.72, 0.224],
-                    [0.84, 0.216], [0.97, 0.196], [1.055, 0.150], [1.02, 0.105], [0.935, 0.056]],
+                seat: Seat::Back(0.25, 0.90),
+                rim: line![AT; [0.275, 0.238], [0.35, 0.264], [0.45, 0.274], [0.58, 0.258], [0.72, 0.236],
+                    [0.84, 0.232], [0.945, 0.222], [1.015, 0.186], [0.995, 0.124], [0.930, 0.060]],
                 rays: 27.0,
                 spines: 12.0,
                 cut: 0.05,
@@ -96,8 +96,8 @@ pub static GARIBALDI: Plan = {
                 ..SOFT
             },
             Fin {
-                rim: line![AT; [1.200, 0.098], [1.262, 0.072], [1.278, 0.032], [1.250, -0.010], [1.196, -0.040],
-                    [1.246, -0.072], [1.274, -0.114], [1.258, -0.156], [1.196, -0.178]],
+                rim: line![AT; [1.205, 0.108], [1.272, 0.096], [1.280, 0.050], [1.222, -0.004], [1.138, -0.042],
+                    [1.222, -0.086], [1.282, -0.134], [1.274, -0.182], [1.206, -0.194]],
                 rays: 18.0,
                 dye: |u, v, ray| orange(u, v, ray),
                 ..SOFT
@@ -145,10 +145,10 @@ pub static GARIBALDI: Plan = {
             let cloud = soft_noise(s.p * 8.0);
             let fine = soft_noise(s.p * 90.0);
             let deep = smooth(0.55, 0.95, s.up + 0.10 * cloud);
-            let base = vec3(0.88, 0.135, 0.004).lerp(vec3(0.74, 0.062, 0.003), deep);
-            let gold = vec3(0.92, 0.200, 0.008);
+            let base = vec3(0.93, 0.128, 0.002).lerp(vec3(0.86, 0.084, 0.002), deep);
+            let gold = vec3(0.95, 0.165, 0.003);
             let mut c = Coat {
-                silver: 0.10,
+                silver: 0.02,
                 rough: 0.36,
                 ..Coat::dull(base * (1.0 + 0.08 * cloud + 0.05 * fine))
             };
@@ -158,8 +158,8 @@ pub static GARIBALDI: Plan = {
                 .lerp(gold, 0.6 * face.max(smooth(0.35, 0.10, s.up)));
             // Hems of the scales are a shade redder.
             let hem = smooth(0.70, 0.98, s.edge) * smooth(-0.01, 0.01, s.cover);
-            c.colour *= Vec3::ONE.lerp(vec3(0.95, 0.80, 0.8), hem);
-            c.colour *= 1.0 + 0.10 * (s.own - 0.5);
+            c.colour *= Vec3::ONE.lerp(vec3(0.98, 0.88, 0.9), hem);
+            c.colour *= 1.0 + 0.05 * (s.own - 0.5);
             let lips = smooth(0.030, 0.012, s.p.x);
             c.colour = c.colour.lerp(vec3(0.82, 0.30, 0.050), 0.6 * lips);
             c
@@ -179,9 +179,9 @@ pub static GARIBALDI: Plan = {
 fn orange(u: f32, v: f32, ray: f32) -> Film {
     let edge = smooth(0.80, 1.0, v);
     Film {
-        colour: vec3(0.82, 0.140, 0.006).lerp(vec3(0.70, 0.070, 0.006), 0.8 * edge + 0.1 * u)
+        colour: vec3(0.93, 0.125, 0.002).lerp(vec3(0.84, 0.080, 0.002), 0.8 * edge + 0.1 * u)
             * (0.85 + 0.28 * ray),
-        clear: (0.18 + 0.32 * v) * (1.0 - 0.75 * ray),
+        clear: (0.10 + 0.16 * v) * (1.0 - 0.75 * ray),
     }
 }
 
@@ -344,7 +344,7 @@ pub static VERMILION: Plan = {
 fn red(u: f32, v: f32, ray: f32) -> Film {
     let dusk = smooth(0.1, 0.6, noise(vec2(u * 6.0, v * 5.0)) + 0.5 * v - 0.25);
     Film {
-        colour: vec3(0.74, 0.115, 0.016).lerp(vec3(0.42, 0.045, 0.020), 0.7 * dusk * (1.0 - ray))
+        colour: vec3(0.80, 0.090, 0.018).lerp(vec3(0.42, 0.045, 0.020), 0.7 * dusk * (1.0 - ray))
             * (0.80 + 0.30 * ray),
         clear: (0.20 + 0.25 * v) * (1.0 - 0.75 * ray),
     }
@@ -360,10 +360,10 @@ fn vermilion(s: &Spot) -> Coat {
         rough: 0.38,
         ..Coat::dull(colour)
     };
-    let mut c = coat(vec3(0.80, 0.130, 0.016) * (1.0 + 0.10 * cloud));
+    let mut c = coat(vec3(0.82, 0.105, 0.016) * (1.0 + 0.10 * cloud));
     // Gold down the flank, sown with orange scales; grey clouds on the back.
     c = c.over(
-        coat(vec3(0.86, 0.240, 0.022)),
+        coat(vec3(0.90, 0.205, 0.024)),
         0.9 * smooth(
             -0.05,
             0.35,
@@ -390,13 +390,13 @@ fn vermilion(s: &Spot) -> Coat {
         0.35,
         soft_noise(p * 30.0 + 3.0) + 0.7 * (s.up - 0.55),
     );
-    let mut h = coat(vec3(0.72, 0.120, 0.020)).over(coat(vec3(0.27, 0.150, 0.110)), 0.72 * ash);
+    let mut h = coat(vec3(0.72, 0.080, 0.022)).over(coat(vec3(0.27, 0.135, 0.110)), 0.72 * ash);
     let ray =
         |line: &[[f32; 2]]| smooth(0.012, 0.005, past(line, p).abs() + 0.004 * noise(p * 80.0));
     let bars = ray(&[[0.118, 0.030], [0.190, 0.008], [0.262, -0.008]])
         .max(ray(&[[0.112, 0.018], [0.165, -0.030], [0.225, -0.062]]))
         .max(ray(&[[0.100, 0.075], [0.145, 0.098], [0.200, 0.130]]));
-    h = h.over(coat(vec3(0.85, 0.235, 0.028)), 0.85 * bars);
+    h = h.over(coat(vec3(0.86, 0.150, 0.028)), 0.85 * bars);
     h = h.over(coat(vec3(0.52, 0.22, 0.16)), 0.7 * smooth(0.30, 0.12, s.up));
     c = c.over(h, head);
     // Fine dark grains.
@@ -404,6 +404,6 @@ fn vermilion(s: &Spot) -> Coat {
     c.colour *=
         1.0 - 0.35 * smooth(0.36, 0.18, d) * smooth(0.45, 0.8, own) * smooth(0.2, 0.5, s.up);
     let hem = smooth(0.62, 0.98, s.edge);
-    c.colour *= 1.0 + 0.16 * (s.own - 0.5) - 0.26 * hem * smooth(-0.02, 0.02, s.cover);
+    c.colour *= 1.0 + 0.16 * (s.own - 0.5) - 0.14 * hem * smooth(-0.02, 0.02, s.cover);
     c
 }

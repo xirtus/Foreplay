@@ -278,9 +278,15 @@ impl Hero {
     /// also take the mind off the feet.
     pub fn set_feels(&mut self, feels: foreplay_eris::inner::Feels) {
         self.anim.elsewhere = [feels.sad, feels.angry, feels.afraid, feels.pain, 0.5 * feels.happy].into_iter().fold(0.0, f32::max);
+        self.anim.feels = feels.all();
         if let Some(p) = self.person.as_mut() {
             p.body.feels = feels;
         }
+    }
+
+    /// Whether the learned walking is loaded and in use.
+    pub fn moves_learned(&self) -> bool {
+        self.anim.learned_on
     }
 
     /// 0 fresh, 1 worn out: tired feet lift less.
@@ -367,6 +373,12 @@ impl Hero {
     /// World point the head turns towards.
     pub fn set_look_at(&mut self, p: Option<Vec3>) {
         self.anim.look_at = p;
+    }
+
+    /// Which way the player looks: who runs one way and looks another does
+    /// not see the kerb.
+    pub fn set_gaze(&mut self, way: Option<Vec3>) {
+        self.anim.gaze = way;
     }
 
     /// Pose, skin and return the draws for this frame (body first, then props).

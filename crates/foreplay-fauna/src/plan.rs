@@ -302,6 +302,8 @@ impl Plan {
         // Thin round the eye of a hare, whose ball stands out of its lids.
         let [round, soft] = match self.sight {
             foreplay_eyes::AnimalEye::Hare | foreplay_eyes::AnimalEye::Squirrel => [0.80, 0.45],
+            // The skin of a mask already lies on them.
+            _ if self.flesh.iter().any(|f| f.wide < 0.0) => [0.97, 0.25],
             _ => [1.05, 0.7],
         };
         for eye in self.eyes {

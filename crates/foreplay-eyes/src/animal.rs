@@ -128,6 +128,10 @@ pub enum AnimalEye {
     Tuna,
     /// Pacific rockfishes: gold and red, darkly veiled.
     Rockfish,
+    /// Lingcod: clear yellow gold.
+    Lingcod,
+    /// Blue and black rockfish: near black, a ring of dull bronze.
+    BlueRockfish,
     /// Angelfishes, butterflyfishes and tangs: near black, a fine gold ring.
     ReefDark,
     /// Yellow gold: yellow tang, sergeant major, sea basses.
@@ -263,6 +267,8 @@ impl AnimalEye {
             Self::Wrasse => 2.6,
             Self::Tuna => 21.0,
             Self::Rockfish => 11.0,
+            Self::Lingcod => 13.0,
+            Self::BlueRockfish => 10.0,
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
             Self::Silverside => 6.5,
@@ -333,6 +339,8 @@ impl AnimalEye {
             | Self::Wrasse
             | Self::Tuna
             | Self::Rockfish
+            | Self::Lingcod
+            | Self::BlueRockfish
             | Self::ReefDark
             | Self::ReefGold
             | Self::Silverside
@@ -426,8 +434,8 @@ impl AnimalEye {
                     0.80,
                     0.32,
                     [1.65, 0.85],
-                    [0.050, 0.014, 0.007],
-                    [0.085, 0.024, 0.010],
+                    [0.026, 0.010, 0.005],
+                    [0.046, 0.018, 0.008],
                     RUFF,
                 )
             },
@@ -572,11 +580,11 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.36,
+                    0.74,
+                    0.24,
                     round,
-                    [0.200, 0.165, 0.095],
-                    [0.215, 0.200, 0.140],
+                    [0.088, 0.080, 0.050],
+                    [0.150, 0.146, 0.098],
                     RUFF,
                 )
             },
@@ -584,11 +592,11 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.29,
+                    0.66,
+                    0.23,
                     round,
-                    [0.135, 0.080, 0.040],
-                    [0.190, 0.122, 0.066],
+                    [0.105, 0.069, 0.030],
+                    [0.178, 0.122, 0.055],
                     RUFF,
                 )
             },
@@ -596,11 +604,11 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.25,
+                    0.74,
+                    0.22,
                     round,
-                    [0.215, 0.112, 0.036],
-                    [0.275, 0.175, 0.075],
+                    [0.110, 0.068, 0.026],
+                    [0.175, 0.125, 0.055],
                     RUFF,
                 )
             },
@@ -608,11 +616,11 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.24,
+                    0.74,
+                    0.19,
                     round,
-                    [0.270, 0.205, 0.090],
-                    [0.340, 0.300, 0.175],
+                    [0.215, 0.165, 0.080],
+                    [0.290, 0.265, 0.175],
                     RUFF,
                 )
             },
@@ -620,8 +628,8 @@ impl AnimalEye {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
                 ..look(
-                    0.80,
-                    0.40,
+                    0.76,
+                    0.28,
                     [0.80, 1.18],
                     [0.150, 0.112, 0.060],
                     [0.175, 0.150, 0.092],
@@ -1025,8 +1033,8 @@ impl AnimalEye {
                     0.90,
                     0.47,
                     round,
-                    [0.30, 0.42, 0.62],
-                    [0.075, 0.15, 0.32],
+                    [0.44, 0.51, 0.57],
+                    [0.17, 0.23, 0.30],
                     [0.90, 0.88, 0.76],
                 )
             },
@@ -1113,11 +1121,41 @@ impl AnimalEye {
                     0.92,
                     0.52,
                     round,
-                    [0.62, 0.36, 0.10],
-                    [0.085, 0.036, 0.018],
-                    [0.70, 0.46, 0.16],
+                    [0.38, 0.150, 0.048],
+                    [0.075, 0.030, 0.018],
+                    [0.50, 0.24, 0.085],
                 )
-                .foil([0.46, 0.19, 0.055], 0.46)
+                .foil([0.36, 0.130, 0.045], 0.34)
+            },
+            Self::Lingcod => Look {
+                dome: 1.35,
+                drop: [0.0, 0.10],
+                zone: -0.02,
+                white: Vec3::new(0.12, 0.10, 0.05),
+                ..look(
+                    0.92,
+                    0.50,
+                    round,
+                    [0.62, 0.400, 0.060],
+                    [0.190, 0.110, 0.028],
+                    [0.72, 0.56, 0.18],
+                )
+                .foil([0.52, 0.330, 0.060], 0.36)
+            },
+            Self::BlueRockfish => Look {
+                dome: 1.35,
+                drop: [0.0, 0.10],
+                zone: -0.02,
+                white: Vec3::new(0.06, 0.06, 0.06),
+                ..look(
+                    0.92,
+                    0.56,
+                    round,
+                    [0.150, 0.130, 0.090],
+                    [0.040, 0.036, 0.032],
+                    [0.34, 0.29, 0.19],
+                )
+                .foil([0.130, 0.115, 0.085], 0.34)
             },
             Self::ReefDark => Look {
                 dome: 1.35,
