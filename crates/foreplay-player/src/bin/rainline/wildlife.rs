@@ -1192,7 +1192,7 @@ impl Wildlife {
         }
     }
 
-    /// How much stands between two points, trees and animals, for pictures.
+    /// How much stands between two points, land, trees and animals, for pictures.
     pub(super) fn hides(&self, eye: Vec3, at: Vec3) -> f32 {
         let way = at - eye;
         let near = |d: &&Beast| {
@@ -1200,7 +1200,14 @@ impl Wildlife {
             let t = (mid - eye).dot(way) / way.length_squared();
             t < 0.85 && mid.distance(eye + way * t.max(0.0)) < 1.1 * d.plan.hip
         };
-        self.flock.hidden(eye, at) + 9.0 * self.herd.iter().filter(near).count() as f32
+        // The land too, down to the feet.
+        let land = (1..18).filter(|&n| {
+            let p = eye.lerp(at - Vec3::Y * 0.06 * way.length(), n as f32 / 20.0);
+            let heap = crate::mud_trail::support_height(Vec2::new(p.x, p.z));
+            crate::road::ground_height(p.x, p.z).max(heap.unwrap_or(f32::MIN)) > p.y
+        });
+        let land = 3.0 * land.count() as f32;
+        land + self.flock.hidden(eye, at) + 9.0 * self.herd.iter().filter(near).count() as f32
     }
 
     /// So many hours on in Eris's book, for pictures.
