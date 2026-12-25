@@ -129,6 +129,8 @@ pub struct Habits {
     pub fits_water: Option<f32>,
     /// Lies on the water instead of on the ground, such as drifting weed or a boat.
     pub floats: bool,
+    /// The ground under it is levelled to its foot, with a bank round it, as for a house.
+    pub levels: bool,
 }
 
 impl Default for Habits {
@@ -148,6 +150,7 @@ impl Default for Habits {
             rank: 0,
             fits_water: None,
             floats: false,
+            levels: false,
         }
     }
 }
@@ -260,6 +263,26 @@ impl Skin {
         self.dye = key;
         self
     }
+}
+
+/// What a painted part is made of, for [`Skin::code`] with [`Skin::PAINT`]: the vertices give the
+/// colour, and this the fine grain that is too small for a mesh.
+pub mod grain {
+    pub const PLAIN: u32 = 0;
+    pub const BARK: u32 = 1;
+    pub const LEAF: u32 = 2;
+    pub const STONE: u32 = 3;
+    pub const BRICK: u32 = 4;
+    pub const TILE: u32 = 5;
+    pub const WOOD: u32 = 6;
+    pub const METAL: u32 = 7;
+    pub const GLASS: u32 = 8;
+    pub const PLASTER: u32 = 9;
+    pub const CLOTH: u32 = 10;
+    pub const FUR: u32 = 11;
+    pub const EARTH: u32 = 12;
+    pub const THATCH: u32 = 13;
+    pub const ASPHALT: u32 = 14;
 }
 
 /// Where one copy of a part sits within the thing.
@@ -402,12 +425,19 @@ pub trait Kind: Send + Sync {
     /// Slow work that is done once, so no slider has to wait for it. The tool calls it on a
     /// thread of its own when somebody looks at the kind.
     fn warm_up(&self) {}
+    /// Counts up when the same settings grow something new to look at. Old maps grow the new one
+    /// in the same places, and the tool can say so.
+    fn edition(&self) -> u32 {
+        1
+    }
 }
 
 /// The kinds a program offers.
 #[derive(Clone, Default)]
 pub struct Shelf {
     kinds: Vec<Arc<dyn Kind>>,
+    /// Ids that are no more, and who took their place.
+    heirs: Vec<(String, String)>,
 }
 
 impl fmt::Debug for Shelf {
@@ -433,9 +463,24 @@ impl Shelf {
             None => self.kinds.push(kind),
         }
     }
+    /// Lets one kind take the place of another that is taken off the shelf, on every map that
+    /// was made with the old one.
+    pub fn retire(&mut self, old: impl Into<String>, heir: impl Into<String>) {
+        let old = old.into();
+        self.kinds.retain(|k| k.card().id != old);
+        self.heirs.push((old, heir.into()));
+    }
+    /// The kind of this id, or the one that took its place.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&Arc<dyn Kind>> {
-        self.kinds.iter().find(|k| k.card().id == id)
+        let mut id = id;
+        for _ in 0..=self.heirs.len() {
+            if let Some(k) = self.kinds.iter().find(|k| k.card().id == id) {
+                return Some(k);
+            }
+            id = &self.heirs.iter().find(|h| h.0 == id)?.1;
+        }
+        None
     }
     pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Kind>> {
         self.kinds.iter()

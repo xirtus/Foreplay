@@ -267,6 +267,7 @@ pub static RAINBOW: Plan = Plan {
             dye: |u, v, ray| rosy(u, v, ray),
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint,
     inside: Inside {

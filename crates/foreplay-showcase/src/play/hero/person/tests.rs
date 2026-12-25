@@ -50,9 +50,7 @@ fn everyone_in_town_is_in_the_cast() {
         assert!(foreplay_persona::face_cast::cast_member(name).is_some(), "{name}");
     }
     for name in TOWN {
-        let in_lifelike = foreplay_persona::face_lifelike::LIFELIKE.iter().any(|m| m.name == name);
-        let in_v3 = foreplay_persona::face_cast::V3.iter().any(|m| m.name == name);
-        assert!(in_lifelike || in_v3, "TOWN member `{name}` must belong to LIFELIKE or V3");
+        assert!(latest.iter().any(|m| m.name == name), "TOWN member `{name}` must belong to latest_cast()");
     }
 }
 

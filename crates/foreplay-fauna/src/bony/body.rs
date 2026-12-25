@@ -15,6 +15,15 @@ use std::f32::consts::{PI, TAU};
 const JOINTS: [f32; 6] = [0.36, 0.50, 0.63, 0.76, 0.88, 0.985];
 const END: f32 = 1.02;
 
+/// What stands out of the skin like a thorn: its line, its radius at the root
+/// and its colour.
+#[derive(Clone, Copy, Debug)]
+pub struct Rod {
+    pub way: [Vec3; 4],
+    pub thick: f32,
+    pub colour: Vec3,
+}
+
 /// One of the small fins behind the others: root in front and behind, tip.
 pub type Finlet = [Vec3; 3];
 
@@ -152,6 +161,82 @@ impl Hide {
                     ],
                     stout * long,
                 ));
+            }
+        }
+        all
+    }
+
+    /// Its sword, its spines and the rags of its skin.
+    #[must_use]
+    pub fn rods(&self) -> Vec<Rod> {
+        let d = &self.plan.dress;
+        let mut all = Vec::new();
+        if d.bill[0] > 0.0 {
+            // Its root lies in the head, so that the brow runs out into it.
+            let mid =
+                |x: f32| 0.55 * along(self.plan.back, x) + 0.45 * along(self.plan.mouth.cleft, x);
+            let long = d.bill[0];
+            let way = [
+                vec3(0.100, mid(0.100) - 0.004, 0.0),
+                vec3(0.020, mid(0.020), 0.0),
+                vec3(-0.45 * long, mid(0.0) + 0.006 * long, 0.0),
+                vec3(-long, mid(0.0) + 0.022 * long, 0.0),
+            ];
+            all.push(Rod {
+                way,
+                thick: d.bill[1],
+                colour: d.bill_colour,
+            });
+        }
+        for side in [1.0f32, -1.0] {
+            // How the skin faces at a place.
+            let out = |x: f32, a: f32| {
+                let at = |x: f32, a: f32| self.skin(x, a, side, a > self.split(x));
+                let (dx, da) = (
+                    at(x + 0.004, a) - at(x - 0.004, a),
+                    at(x, a + 0.01) - at(x, a - 0.01),
+                );
+                let n = dx.cross(da).normalize_or(Vec3::Z);
+                (at(x, a), if n.z * side < 0.0 { -n } else { n })
+            };
+            for f in d.flaps {
+                let (p, _) = out(
+                    f.at[0],
+                    self.plan.height_at(f.at[0], f.at[1]).clamp(0.03, 0.97),
+                );
+                let way = (Vec3::from(f.way) * vec3(1.0, 1.0, side)).normalize() * f.long;
+                let droop = vec3(0.35, -0.10, 0.0) * f.long;
+                let way = [-0.10f32, 0.3, 0.65, 1.0].map(|t| p + way * t + droop * t * t);
+                all.push(Rod {
+                    way,
+                    thick: f.thick,
+                    colour: f.colour,
+                });
+            }
+            let Some(k) = d.quills else { continue };
+            for i in 0..k.many {
+                // Spread evenly, without rows.
+                let n = i as f32 + 0.5;
+                let x = 0.175 + 0.735 * (n * 0.754_877_7).fract();
+                let a = 0.035 + 0.93 * (n * 0.569_840_3).fract();
+                let (p, n) = out(x, a);
+                let near = |q: Vec2, r: f32| vec2(p.x, p.y).distance(q) < r;
+                let arm = self.plan.fins.iter().any(|f| match f.seat {
+                    Seat::Breast { at, base, .. } => near(at, 0.75 * base),
+                    _ => false,
+                });
+                if arm || near(self.plan.eye.at, 1.6 * self.plan.eye.open) {
+                    continue;
+                }
+                let own = hash(vec2(i as f32, 3.0));
+                let long = k.long * (0.75 + 0.5 * own) * (1.0 - 0.45 * smooth(0.55, 0.92, x));
+                let lie = (n * 0.34 + Vec3::X).normalize() * long;
+                let way = [-0.12f32, 0.3, 0.65, 1.0].map(|t| p + lie * t + n * 0.10 * long * t * t);
+                all.push(Rod {
+                    way,
+                    thick: k.thick * (0.8 + 0.4 * own),
+                    colour: k.colour,
+                });
             }
         }
         all
@@ -491,6 +576,15 @@ impl Plan {
             }
             c.hold(start, |_| lone(0));
         }
+        for rod in hide.rods() {
+            if near == Near::Far && rod.thick < 0.01 {
+                continue;
+            }
+            let start = c.count();
+            let thick = |t: f32| rod.thick * self.long * (1.0 - 0.9 * t);
+            c.tube(&rod.way.map(|p| self.set(p)), thick, rod.colour);
+            c.hold(start, |_| spine_held(&JOINTS, rod.way[0].x));
+        }
         self.grow_fins(&hide, near, &mut c);
         for (at, look, r) in hide.eyes() {
             let n = match near {
@@ -603,19 +697,26 @@ mod tests {
 
     #[test]
     fn they_are_whole_and_swim() {
-        for plan in ALL {
-            for near in [Near::Close, Near::School, Near::Far] {
-                let body = plan.grow(near);
-                let pose = plan.swimmer(Vec3::ZERO, 0.0, 0.0).pose();
-                // The thread of a back fin may trail behind the tail.
-                let rims = plan.fins.iter().filter(|f| !f.paired()).flat_map(|f| f.rim);
-                let end = rims.map(|p| p[0]).fold(1.0, f32::max);
-                crate::swim::look_over(&body, &pose, end * plan.long * 0.001);
+        // All at once, each on a thread of its own.
+        std::thread::scope(|s| {
+            for plan in ALL {
+                s.spawn(move || whole_and_swims(plan));
             }
-            let wide = 10.0 * plan.long * 0.001 * (plan.stroke.fast / plan.stroke.turn).max(1.0);
-            println!("{}", plan.name);
-            crate::swim::try_out(plan.swimmer(vec3(1.0, 0.0, 1.0), 2.0, 0.3), wide);
+        });
+    }
+
+    fn whole_and_swims(plan: &'static Plan) {
+        println!("{}", plan.name);
+        for near in [Near::Close, Near::School, Near::Far] {
+            let body = plan.grow(near);
+            let pose = plan.swimmer(Vec3::ZERO, 0.0, 0.0).pose();
+            // The thread of a back fin may trail behind the tail.
+            let rims = plan.fins.iter().filter(|f| !f.paired()).flat_map(|f| f.rim);
+            let end = rims.map(|p| p[0]).fold(1.0, f32::max) + plan.dress.bill[0];
+            crate::swim::look_over(&body, &pose, end * plan.long * 0.001);
         }
+        let wide = 10.0 * plan.long * 0.001 * (plan.stroke.fast / plan.stroke.turn).max(1.0);
+        crate::swim::try_out(plan.swimmer(vec3(1.0, 0.0, 1.0), 2.0, 0.3), wide);
     }
 
     #[test]

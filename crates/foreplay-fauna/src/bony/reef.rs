@@ -163,6 +163,7 @@ pub static KING: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: king,
     inside: Inside {
@@ -379,6 +380,7 @@ pub static BARBER: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: barber,
     inside: Inside {
@@ -625,6 +627,7 @@ pub static IDOL: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: idol,
     inside: Inside {
@@ -857,6 +860,7 @@ pub static SERGEANT: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: |s| {
         let p = SARGE.back(s.p);
@@ -1043,6 +1047,7 @@ pub static BLUE_TANG: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: |s| {
         let p = DORY.back(s.p);
@@ -1241,6 +1246,7 @@ pub static YELLOW_TANG: Plan = Plan {
             ..SOFT
         },
     ],
+    dress: super::BARE,
     finlets: None,
     paint: |s| {
         let p = SAIL.back(s.p);

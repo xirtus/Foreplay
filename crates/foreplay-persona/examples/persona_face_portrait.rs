@@ -37,6 +37,7 @@ use foreplay_persona::face_build::{FaceBuild, FaceShift};
 use foreplay_persona::face_cast::{CastMember, cast_member, default_cast_member};
 use foreplay_persona::face_control::{FaceControls, FaceMesh};
 use foreplay_persona::face_sides::natural_sides;
+use foreplay_persona::film::{Studio, print};
 use foreplay_persona::face_space::{
     FaceRig, attach_head, face_preset, neck_cut_height, vertex_normals,
 };
@@ -89,6 +90,9 @@ fn main() {
     let mut expression = Expression::Neutral;
     let mut controls = FaceControls::default();
     let mut uneven = None;
+    // Rays per pixel of a photograph ([`foreplay_persona::film`]).
+    let mut film: Option<u32> = None;
+    let mut window = [0.0, 0.0, 1.0, 1.0];
     let mut build: Vec<(String, f32)> = Vec::new();
     let mut act: Option<FaceMuscles> = None;
     // Seconds into the resting face; `--rest off` shows the plain shape.
@@ -177,6 +181,11 @@ fn main() {
                 uneven = Some(amount);
                 controls.add_from(&own, 1.0);
             }
+            "--window" => {
+                let v: Vec<f32> = v.split(',').map(|v| v.parse().expect("left,top,right,bottom")).collect();
+                window = v.try_into().expect("four numbers");
+            }
+            "--film" => film = Some(v.parse().expect("rays per pixel")),
             "--control" => {
                 let more = FaceControls::parse(&v).expect("face controls");
                 controls.add_from(&more, 1.0);
@@ -574,7 +583,13 @@ fn main() {
         strands: n_strands,
         ..Shot::default()
     };
-    let bytes = scene.draw(rig.as_ref(), &controls, height, &shot);
+    let bytes = match film {
+        Some(samples) => {
+            let studio = Studio { samples, window, ..Studio::portrait() };
+            print(&scene.photograph(rig.as_ref(), &controls, height, &shot, &studio), studio.exposure)
+        }
+        None => scene.draw(rig.as_ref(), &controls, height, &shot),
+    };
     let mut fo = std::io::BufWriter::new(std::fs::File::create(&out).expect("create output"));
     write!(fo, "P6\n{w} {h}\n255\n").expect("write");
     fo.write_all(&bytes).expect("write");

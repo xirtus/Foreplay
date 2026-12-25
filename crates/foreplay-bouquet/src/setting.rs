@@ -57,6 +57,14 @@ pub struct Setting {
 }
 
 impl Setting {
+    /// What its dial counts, `""` for anything else.
+    #[must_use]
+    pub const fn unit(&self) -> &'static str {
+        match &self.kind {
+            SettingKind::Dial(d) => d.unit,
+            _ => "",
+        }
+    }
     #[must_use]
     pub const fn dial(
         key: &'static str,
