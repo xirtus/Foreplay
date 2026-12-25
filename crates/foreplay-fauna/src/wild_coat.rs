@@ -19,6 +19,8 @@ pub enum Wild {
     Dog,
     Coyote,
     Fox,
+    /// The first one, a little of a cartoon.
+    FoxCartoon,
     Lynx,
     Camel,
     /// Any cat but the lynx.
@@ -104,6 +106,7 @@ impl Skin {
             Wild::Dog => self.dog_at(&place, &self.dog.expect("a dog has a look")),
             Wild::Coyote => self.coyote_at(&place, bones),
             Wild::Fox => self.fox_at(&place, bones),
+            Wild::FoxCartoon => self.fox_cartoon_at(&place, bones),
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
             Wild::Cat(cat) => self.cat_at(cat, &place, bones),
@@ -1210,6 +1213,7 @@ impl Skin {
             }
             Wild::Elk { .. } => return self.elk_ear(across, up, inside),
             Wild::Squirrel => return self.squirrel_ear(across, up, inside),
+            Wild::Fox => return self.fox_ear(across, up, inside),
             Wild::Dog => {
                 let look = self.dog.expect("a dog has a look");
                 return self.dog_ear(&look, across, up, inside);
@@ -1217,7 +1221,7 @@ impl Skin {
             Wild::Cat(cat) => return self.cat_ear(cat, across, up, inside),
             _ => {}
         }
-        let rim = if matches!(who, Wild::Wolf { .. } | Wild::Coyote | Wild::Fox) && inside {
+        let rim = if matches!(who, Wild::Wolf { .. } | Wild::Coyote | Wild::FoxCartoon) && inside {
             smooth(0.90, 1.0, across.abs()).max(smooth(0.90, 1.0, up))
         } else {
             smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up))
@@ -1268,10 +1272,10 @@ impl Skin {
                 let rim = if who == (Wild::Wolf { male: true }) { 1.7 } else { 1.0 };
                 (c, vec3(0.070, 0.050, 0.038) * rim, hair)
             }
-            Wild::Coyote | Wild::Fox => {
+            Wild::Coyote | Wild::FoxCartoon => {
                 // Long pale hair over the opening. Behind, a coyote's are rust
                 // and a fox's black.
-                let fox = who == Wild::Fox;
+                let fox = who != Wild::Coyote;
                 let (c, hair) = if inside {
                     // The bare hollow lies towards the outer edge.
                     let deep = smooth(0.42, 0.10, (across + 0.12).abs())
@@ -1315,7 +1319,7 @@ impl Skin {
                 )
             }
             // Dealt with above.
-            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } | Wild::Dog => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } | Wild::Dog | Wild::Fox => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Lynx => {
                 let back = up > 0.62;
                 let c = match (inside, back) {
@@ -1348,7 +1352,7 @@ impl Skin {
     }
 
     pub(crate) fn whisker(&self) -> Vec3 {
-        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::Dog | Wild::Squirrel)) {
+        if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::FoxCartoon | Wild::Dog | Wild::Squirrel)) {
             Vec3::splat(0.018)
         } else if matches!(self.wild, Some(Wild::Bear)) {
             Vec3::splat(0.03)
