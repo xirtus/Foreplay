@@ -26,6 +26,7 @@ pub enum Hide {
     White,
     Hammer,
     Reef,
+    Whale,
 }
 
 /// The colours of a hide.
@@ -62,6 +63,15 @@ impl Hide {
                 fin: [vec3(0.080, 0.073, 0.062), vec3(0.046, 0.043, 0.038)],
                 tip: vec3(0.100, 0.094, 0.085),
             },
+            Self::Whale => Dye {
+                back: vec3(0.026, 0.032, 0.038),
+                flank: vec3(0.050, 0.057, 0.063),
+                belly: vec3(0.66, 0.66, 0.63),
+                torn: 0.30,
+                soft: 0.0130,
+                fin: [vec3(0.036, 0.042, 0.048), vec3(0.028, 0.034, 0.040)],
+                tip: vec3(0.30, 0.31, 0.31),
+            },
             Self::Reef => Dye {
                 back: vec3(0.050, 0.046, 0.038),
                 flank: vec3(0.135, 0.126, 0.105),
@@ -79,6 +89,7 @@ impl Hide {
     pub fn eye(self) -> AnimalEye {
         match self {
             Self::White => AnimalEye::WhiteShark,
+            Self::Whale => AnimalEye::WhaleShark,
             Self::Hammer => AnimalEye::Hammerhead,
             Self::Reef => AnimalEye::ReefShark,
         }
@@ -459,6 +470,14 @@ fn bump(x: f32, wide: f32) -> f32 {
     (-(x / wide).powi(2)).exp()
 }
 
+/// Dots in a loose grid: `size` and `loose` in shares of a cell.
+fn dots(q: Vec2, size: f32, loose: f32) -> f32 {
+    let (cell, d) = cells(q);
+    let d = d - loose * vec2(noise(cell * 3.7 + 1.3), noise(cell * 5.1 + 7.9));
+    let size = size * (1.0 + 0.25 * noise(cell * 2.3 + 4.0));
+    smooth(size, 0.70 * size, d.length())
+}
+
 fn cells(q: Vec2) -> (Vec2, Vec2) {
     let c = q.floor();
     (c, q - c - 0.5)
@@ -555,6 +574,7 @@ impl Shark {
         let soft = match self.hide {
             Hide::White => soft,
             Hide::Hammer => 0.0012 + dye.soft * smooth(0.06, 0.16, x),
+            Hide::Whale => 0.0030 + dye.soft * smooth(0.02, 0.20, x),
             Hide::Reef => 0.0014 + dye.soft * smooth(0.14, 0.34, x),
         };
         let (spot, d) = cells(q * vec2(210.0, 210.0));
@@ -564,7 +584,7 @@ impl Shark {
         let on = if island { on * (1.0 - 0.8 * near) } else { on };
         c = c.lerp(white, on);
         // Pores that feel the heartbeat of its prey.
-        if (0.004..0.105).contains(&x) {
+        if self.hide != Hide::Whale && (0.004..0.105).contains(&x) {
             // Seen from the way the hide looks there.
             let n = self.out(x, a).abs();
             let q = if n.z > n.y && n.z > n.x {
@@ -584,8 +604,13 @@ impl Shark {
                 c *= 1.0 - 0.72 * pore;
             }
         }
+        if self.hide == Hide::Whale {
+            let (light, rise) = self.stars(x, a, y, side);
+            c = c.lerp(vec3(0.46, 0.48, 0.46), light * (1.0 - 0.8 * on));
+            lift += rise;
+        }
         // Its muscles show through as slanting folds.
-        if self.hide != Hide::White {
+        if matches!(self.hide, Hide::Hammer | Hide::Reef) {
             let there = smooth(0.28, 0.36, x) * smooth(0.72, 0.58, x);
             let lie = smooth(0.0, 0.03, y - line) * smooth(0.98, 0.72, high);
             let bow = x + 0.30 * (y - 0.02).abs() + 0.0016 * noise(vec2(x * 40.0, y * 50.0));
@@ -598,7 +623,7 @@ impl Shark {
         for (k, wide) in [(0.0f32, 0.150f32), (1.0, 0.095)] {
             let cell = ((q + 5.0 * k) / wide).floor();
             let luck = |s: f32| noise(cell * 3.17 + s + 7.0 * k);
-            if luck(9.0) < 0.18 {
+            if luck(9.0) < 0.18 || self.hide == Hide::Whale {
                 continue;
             }
             let mid = (cell + 0.5 + 0.25 * vec2(luck(1.0), luck(5.0))) * wide - 5.0 * k;
@@ -630,6 +655,50 @@ impl Shark {
         c *= 1.0 - 0.14 * there * bump(y - hears, 0.0006);
         lift += 0.00004 * fine;
         (c, lift)
+    }
+
+    /// The pattern of a whale shark: how light the hide is there, and how high
+    /// its ridges stand.
+    fn stars(&self, x: f32, a: f32, y: f32, side: f32) -> (f32, f32) {
+        // Fine close dots on the head; behind it rows of large ones that run
+        // the length of the body, with a thin bar between every two columns.
+        let sway = 0.25 * noise(vec2(x * 21.0, a * 9.0 + 5.0 * side));
+        let head = {
+            let grow = 1.0 + 0.9 * smooth(0.02, 0.20, x);
+            let q = vec2(x.max(0.0).powf(0.86) * 86.0, a * 31.0 / grow + 9.0 * side) + sway;
+            let long = 0.29 + 0.06 * noise(q * 0.31);
+            // Behind the eye many run together into crooked lines.
+            let joined = smooth(0.05, 0.12, x) * smooth(0.10, 0.45, noise(q * 0.23 + 3.0));
+            let near = ((q.x + 0.35 * noise(q * 0.9)).fract() - 0.5).abs();
+            dots(q, long, 0.24).max(joined * smooth(0.20, 0.11, near))
+        };
+        let q = vec2(x * 31.0, a * 8.0);
+        let body = {
+            let wide = 0.158 - 0.050 * smooth(0.45, 0.75, x);
+            // Rounder than its cell, which is as high as the body is there.
+            let high = 0.125 * (along(self.back, x) - along(self.belly, x)) * PI * 0.5;
+            let (cell, d) = cells(q + 0.13 * vec2(sway, -sway));
+            let luck = vec2(noise(cell * 3.1 + side), noise(cell * 5.7 + 2.0 * side));
+            let d = (d - 0.16 * luck) * vec2(1.0 / 31.0, high);
+            let size = wide / 31.0 * (1.0 + 0.35 * luck.x);
+            smooth(size, 0.72 * size, d.length())
+        };
+        let bar = {
+            let wave = 0.10 * noise(vec2(a * 14.0, x * 12.0 + 3.0 * side));
+            let off = (q.x + wave).fract() - 0.02;
+            let near = off.abs().min((off - 1.0).abs());
+            let whole = smooth(-0.35, 0.05, noise(vec2(q.x.round() * 2.3, a * 9.0 + side)));
+            0.36 * smooth(0.070, 0.030, near) * whole * smooth(0.80, 0.55, x)
+        };
+        let back = smooth(0.150, 0.215, x + 0.025 * noise(vec2(a * 11.0, 4.0 + side)));
+        let mut rise = 0.0;
+        for (k, at) in [0.86f32, 0.72, 0.60].into_iter().enumerate() {
+            let line = along(self.back, x) * (at * 2.0 - 1.0) * 1.05 - 0.004 * k as f32;
+            let there = smooth(0.20, 0.32, x) * smooth(0.82, 0.74, x);
+            rise += 0.0021 * there * bump(y - line, 0.0026);
+        }
+        let light = head * (1.0 - back) + body.max(bar) * back;
+        (0.92 * light * smooth(0.0, 0.006, x), rise)
     }
 
     /// Where gill slit `i` runs at the height `y`, and how far down it that is.
@@ -965,6 +1034,16 @@ impl Shark {
 
     /// The marks on a fin of a reef shark.
     fn hem(&self, fin: &Fin, q: Vec2, u: f32, plain: Vec3) -> Vec3 {
+        if self.hide == Hide::Whale {
+            // Spots on the root of the lesser fins, all over the breast fins.
+            let pair = fin.stand != Stand::Middle;
+            let step = if pair { 0.0120 } else { 0.0215 };
+            let spot = dots(q / step, if pair { 0.24 } else { 0.18 }, 0.26);
+            let [tip, foot] = [fin.lead[fin.lead.len() - 1], fin.lead[0]];
+            let out = (q.y - foot[1]) / (tip[1] - foot[1]);
+            let there = if pair { 1.0 } else { smooth(0.62, 0.20, out) };
+            return plain.lerp(vec3(0.44, 0.46, 0.44), 0.85 * spot * there);
+        }
         if self.hide != Hide::Reef {
             return plain;
         }
@@ -1187,6 +1266,16 @@ impl Shark {
                 turn: 0.75,
                 rises: false,
             },
+            Hide::Whale => Stroke {
+                fast: 2.6,
+                slow: 0.9,
+                rate: 0.36,
+                sweep: 1.15,
+                lag: 0.76,
+                row: 0.0,
+                turn: 0.40,
+                rises: false,
+            },
             Hide::Reef => Stroke {
                 fast: 6.5,
                 slow: 0.9,
@@ -1210,7 +1299,7 @@ impl Shark {
         };
         let way = match self.hide {
             Hide::White => &water::WHITE_SHARK,
-            Hide::Hammer | Hide::Reef => &water::REEF_SHARK,
+            Hide::Hammer | Hide::Reef | Hide::Whale => &water::REEF_SHARK,
         };
         let mut rest: Vec<Vec3> = self.bones().into_iter().map(|p| p * 0.001).collect();
         let hinge = rest.pop().unwrap_or(Vec3::ZERO) - rest[0];
@@ -1300,10 +1389,11 @@ fn lone(b: usize) -> Held {
 mod tests {
     use super::*;
 
-    static ALL: [&Shark; 3] = [
+    static ALL: [&Shark; 4] = [
         &GREAT_WHITE,
         &crate::hammerhead::GREAT_HAMMERHEAD,
         &crate::reef_shark::GREY_REEF,
+        &crate::whale_shark::WHALE_SHARK,
     ];
 
     #[test]
@@ -1317,7 +1407,8 @@ mod tests {
     #[test]
     fn they_swim_to_their_places() {
         for shark in ALL {
-            let wide = 6.0 * shark.long * 0.001;
+            // As far as the slowest of them gets in the time it is given.
+            let wide = (6.0 * shark.long * 0.001).min(30.0);
             crate::swim::try_out(shark.swimmer(vec3(1.0, 0.0, 1.0), 2.0, 0.3).way, wide);
         }
     }

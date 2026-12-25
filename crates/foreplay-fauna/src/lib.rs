@@ -113,6 +113,7 @@ pub mod toucan;
 pub mod turtle;
 pub mod webfoot;
 pub mod whale;
+pub mod whale_shark;
 mod wild_coat;
 mod zebra;
 pub mod wing;

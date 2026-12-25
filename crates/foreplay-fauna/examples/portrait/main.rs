@@ -469,6 +469,7 @@ fn main() {
         "game-white",
         "game-hammer",
         "game-reef",
+        "game-whaleshark",
         "game-salmon",
         "game-leopard",
         "game-batray",
@@ -1034,6 +1035,11 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (
             leopard::grow(),
             |i, at, n| gone!(leopard::swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    } else if what.starts_with("game-whaleshark") {
+        (
+            foreplay_fauna::whale_shark::WHALE_SHARK.grow(),
+            |i, at, n| gone!(biter(&foreplay_fauna::whale_shark::WHALE_SHARK, i, at), w => w.way, i, at, n),
         )
     } else if what.starts_with("game-whale-calf") {
         (
@@ -3233,7 +3239,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let open = match what {
         _ if what.ends_with("-muscles") || what.ends_with("-face") => 1,
         "orca-inside" | "orca-heart" | "dolphin-inside" | "dolphin-heart" | "whale-inside"
-        | "sperm-inside" | "white-inside" | "white-heart" | "hammer-inside" | "reef-inside" | "sperm-heart" | "whale-heart"
+        | "sperm-inside" | "white-inside" | "white-heart" | "hammer-inside" | "reef-inside" | "whaleshark-inside" | "sperm-heart" | "whale-heart"
         | "turtle-inside" | "turtle-heart" => 2,
         _ => 0,
     };
@@ -3293,6 +3299,17 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "white-face" => (vec3(-0.30, 0.03, 0.62), vec3(0.130, -0.010, 0.0), 0.42),
         "white-heart" => (vec3(-0.12, 0.04, 0.80), vec3(0.340, -0.010, 0.0), 0.50),
         "white-top" => (vec3(0.0, 2.0, 0.10), vec3(0.50, 0.0, 0.0), 0.44),
+        "whaleshark" => (vec3(-1.02, 0.10, 1.05), vec3(0.430, 0.010, 0.0), 0.48),
+        "whaleshark-head" => (vec3(-0.36, 0.06, 0.52), vec3(0.120, -0.004, 0.0), 0.42),
+        "whaleshark-near" => (vec3(-0.62, 0.05, 0.26), vec3(0.120, 0.000, 0.0), 0.46),
+        "whaleshark-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, 0.010, 0.0), 0.44),
+        "whaleshark-above" => (vec3(0.02, 2.0, 0.10), vec3(0.50, 0.0, 0.0), 0.44),
+        "whaleshark-under" => (vec3(-0.75, -0.70, 1.0), vec3(0.45, 0.0, 0.0), 0.48),
+        "whaleshark-eye" => (vec3(-0.10, 0.02, 0.34), vec3(0.047, -0.008, 0.09), 0.20),
+        "whaleshark-face" => (vec3(-0.40, 0.16, 0.50), vec3(0.120, 0.000, 0.0), 0.42),
+        "whaleshark-muscles" | "whaleshark-inside" => {
+            (vec3(-0.50, 0.10, 1.60), vec3(0.500, 0.010, 0.0), 0.470)
+        }
         "reef" => (vec3(-1.02, -0.06, 1.05), vec3(0.430, 0.010, 0.0), 0.47),
         "reef-head" => (vec3(-0.36, -0.06, 0.52), vec3(0.120, 0.004, 0.0), 0.40),
         "reef-near" => (vec3(-0.62, -0.16, 0.34), vec3(0.120, 0.000, 0.0), 0.40),

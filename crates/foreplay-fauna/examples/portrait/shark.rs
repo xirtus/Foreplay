@@ -14,6 +14,7 @@ use foreplay_fauna::hammerhead::GREAT_HAMMERHEAD;
 use foreplay_fauna::reef_shark::GREY_REEF;
 use foreplay_fauna::shark::{GREAT_WHITE, IVORY, Shark, tooth};
 use foreplay_fauna::skin::{Cover, Spot, touch};
+use foreplay_fauna::whale_shark::WHALE_SHARK;
 
 pub const SKIN: u16 = 1;
 pub const FIN: u16 = 2;
@@ -23,6 +24,7 @@ const TOOTH: u16 = 43;
 pub fn kind(what: &str) -> Option<&'static Shark> {
     match what.split('-').next() {
         Some("white") => Some(&GREAT_WHITE),
+        Some("whaleshark") => Some(&WHALE_SHARK),
         Some("reef") => Some(&GREY_REEF),
         Some("hammer") => Some(&GREAT_HAMMERHEAD),
         _ => None,
