@@ -697,7 +697,7 @@ impl Skin {
                         vec3(0.020, 0.016, 0.013).lerp(vec3(0.110, 0.080, 0.052), 0.5 * own * own)
                     }
                     Kind::Bison if !tail => {
-                        vec3(0.052, 0.046, 0.045).lerp(vec3(0.200, 0.168, 0.148), own * own)
+                        vec3(0.040, 0.037, 0.038).lerp(vec3(0.165, 0.150, 0.145), own * own)
                     }
                     _ => vec3(0.014, 0.011, 0.010),
                 };
@@ -735,8 +735,8 @@ impl Skin {
                 vec3(0.66, 0.60, 0.48),
             ],
             Some(Kind::Bison) => [
-                vec3(0.100, 0.086, 0.074),
-                vec3(0.120, 0.108, 0.096),
+                vec3(0.074, 0.068, 0.062),
+                vec3(0.092, 0.087, 0.082),
                 vec3(0.022, 0.019, 0.018),
             ],
             Some(Kind::Buffalo) => [
@@ -912,7 +912,9 @@ impl Skin {
                 };
             }
             if face || p.on == bone::NAPE {
-                c = dark.lerp(vec3(0.125, 0.096, 0.080), smooth(120.0, 230.0, m.y) * clump);
+                // The head is the blackest of it.
+                let black = vec3(0.062, 0.057, 0.056);
+                c = black.lerp(vec3(0.098, 0.080, 0.070), smooth(120.0, 230.0, m.y) * clump);
                 hair = 0.052 + 0.040 * smooth(-150.0, -330.0, m.z);
                 hair *= 0.25 + 0.75 * smooth(-40.0, -90.0, m.z);
                 let eye = (m - vec3(130.0, 118.0, -268.0)).length();
