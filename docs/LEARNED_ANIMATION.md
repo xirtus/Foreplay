@@ -486,7 +486,7 @@ end and a glass put back, up to a limit per kind (guesses, `Move::manners`). Kin
 It answers `Stay`, `Finish` or `Begin(kind)`; the kind's own part does the rest.
 
 In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, and dancing. Set
-`Stands::music` (place, `beat::Beat`, `dance::Style`, when it began on `Stands::clock`) and two who want
+`Stands::music` (a free floor and its radius, `beat::Beat` in game time, `dance::Style`) and two who want
 company come and dance on the next bar; clear it and they finish, bow and part. Nobody plays music in the
 town yet, so nobody dances there yet. The player still changes kind by the game's own modes.
 

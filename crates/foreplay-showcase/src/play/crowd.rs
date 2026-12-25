@@ -314,7 +314,7 @@ impl Crowd {
         if let Some(c) = &mut self.stands.court {
             c.step(dt, world);
         }
-        self.pair_up(dt, world);
+        self.pair_up(dt);
         for i in 0..n {
             // Who has said yes to a dance goes nowhere else.
             let promised = self.couple.as_ref().is_some_and(|c| c.who.contains(&i));
@@ -531,22 +531,19 @@ impl Crowd {
 
     /// While there is music, two who want company and have nothing better to do
     /// go and dance.
-    fn pair_up(&mut self, dt: f32, world: &dyn WorldQuery) {
+    fn pair_up(&mut self, dt: f32) {
         self.rests -= dt;
         let Some(music) = self.stands.music.filter(|_| self.couple.is_none() && self.rests <= 0.0) else { return };
         // Not every step: it takes looking around.
         self.rests = 1.0;
         let lonely = |w: &Walker| self.stands.cast.get(w.who).life.as_ref().is_some_and(|l| l.age >= 16.0 && l.needs[COMPANY as usize] > 0.35);
         let mut free: Vec<(f32, usize)> = (0..self.walkers.len())
-            .map(|i| (self.walkers[i].pos.distance(music.at), i))
+            .map(|i| (self.walkers[i].pos.distance(music.floor), i))
             .filter(|(d, i)| *d < 45.0 && self.walkers[*i].errand.is_none() && self.walkers[*i].game.is_none() && lonely(&self.walkers[*i]))
             .collect();
         free.sort_by(|a, b| a.0.total_cmp(&b.0));
         let [(_, a), (_, b), ..] = free[..] else { return };
-        let mut taken: Vec<(Vec3, f32)> = self.stands.stands.iter().map(|s| (s.at, s.wide + 0.6)).collect();
-        taken.push((music.at, 1.0));
-        let Some(floor) = dancers::floor(music.at, world, &taken) else { return };
-        let couple = Couple::new([a, b], floor);
+        let couple = Couple::new([a, b], music.floor);
         for (k, i) in [a, b].into_iter().enumerate() {
             let w = &mut self.walkers[i];
             let to = couple.place(k).0;
@@ -882,7 +879,8 @@ mod tests {
         let mut c = Crowd::new(lay, &world, false);
         let (plaza, _) = c.places.resolve(Place::Plaza(0.0, 0.35));
         let style = foreplay_motion::dance::Style::Waltz;
-        c.stands.music = Some(dancers::Music { at: Vec3::new(plaza.x, world.height(plaza.x, plaza.y), plaza.y), beat: style.beat(), style, since: 0.0 });
+        let floor = Vec3::new(plaza.x, world.height(plaza.x, plaza.y), plaza.y);
+        c.stands.music = Some(dancers::Music { floor, radius: 3.0, beat: style.beat(), style });
         let dances = |c: &Crowd| c.couple.as_ref().is_some_and(Couple::dances);
         let steps = |c: &mut Crowd, secs: f32, until: &dyn Fn(&Crowd) -> bool| {
             for i in 0..(secs * 30.0) as usize {

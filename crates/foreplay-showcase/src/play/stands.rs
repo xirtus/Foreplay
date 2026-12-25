@@ -87,7 +87,7 @@ pub struct Stands {
     pub court: Option<Court>,
     /// Set while somebody plays: people come and dance ([`super::dancers`]).
     pub music: Option<Music>,
-    /// Seconds since the town began.
+    /// Game time.
     pub clock: f64,
     /// Glasses that wait on the bar.
     waiting: Arc<Mesh>,
