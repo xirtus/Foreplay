@@ -73,8 +73,8 @@ if (w) {
 }
 if (v) {
   fact(v.beats.toFixed(1), "beats in the film");
-  fact(v.stride.toFixed(2), "body lengths in one beat, if the camera stood still");
-  if (v.bend) fact(`${v.bend[0].toFixed(0)}° / ${v.bend[1].toFixed(0)}°`, "tail against chest, to either side");
+  if (v.bend) fact(`${v.bend[0].toFixed(0)}° / ${-v.bend[1].toFixed(0)}° ±${v.bend[2].toFixed(0)}`, "rear bent against the chest at most, to the belly side and to the other");
+  fact(`${v.slant[0].toFixed(0)}° to ${v.slant[2].toFixed(0)}° ±${v.slant_off.toFixed(0)}`, "turned away from a true side view, first to last; taken out of all numbers");
 }
 for (const k of ["held", "unknown"]) all[k].forEach(t => make("li", t, $("#" + k)));
 all.next.forEach(([n, s]) => make("li", `Picture ${n}: ${s}`, $("#next")));
@@ -135,7 +135,7 @@ if (w) {
   table(["Joint", "Error", ...tenths.map(t => `${100 * t}%`)], w.joints.map(j => [`${j.name} (${j.unit})`, "±" + say(j.line.off, j.unit), ...tenths.map(t => say(at(j.line, t), j.unit))]));
 } else if (v) {
   $("#lines h2").textContent = "The wave along the body";
-  $("#lines p").textContent = "Line: from snout to tail, straight from point to point. Band: the largest error of the points. Dots: the points.";
+  $("#lines p").textContent = "Line: from snout to tail, straight from point to point. Band: the largest error of the points. Dots: the points. Below that, which way each piece of the body points over the beat; there the dots are the pictures.";
   v.stations.forEach(s => { s.ahead = -s.late || 0; s.ahead_off = s.late_off });
   const along = k => x => { const s = v.stations, i = Math.max(1, s.findIndex(q => q.at >= x)), a = s[i - 1], b = s[i]; return a[k] + (b[k] - a[k]) * (x - a.at) / (b.at - a.at || 1) };
   for (const [k, name, unit] of [["swing", "swing, top to bottom", "body lengths"], ["ahead", "how far ahead of the tail", "beats"]]) {
@@ -143,6 +143,14 @@ if (w) {
     chart(name, unit, { line: along(k), off, dots: v.stations.map(s => [s.at, s[k]]), low: Math.min(0, ...ys.map(y => y - off)), high: Math.max(...ys) + off,
       ticks: v.stations.filter((s, i, a) => i == 0 || i == a.length - 1 || (s.at > .15 && s.at < .85)).map(s => [s.at, s.name]),
       tell: x => `${(100 * x).toFixed(0)}% along: ${along(k)(x).toFixed(3)} ± ${off.toFixed(3)}` });
+  }
+  for (const j of v.pieces) {
+    const xs = Array.from({ length: 101 }, (_, i) => at(j.line, i / 100));
+    const dots = j.seen.map(([p, y]) => [((p % 1) + 1) % 1, y]);
+    const ys = [...xs.map(y => y - j.off), ...xs.map(y => y + j.off), ...dots.map(d => d[1])];
+    chart(j.name, "° up or down over the beat", { line: x => at(j.line, x), off: j.off, dots, low: Math.min(...ys), high: Math.max(...ys),
+      ticks: [[0, "tail highest"], [1, "tail highest"]],
+      tell: x => `${(100 * x).toFixed(0)}% of the beat: ${at(j.line, x).toFixed(1)}° ± ${j.off.toFixed(1)}°` });
   }
   table(["Point", "Along the body", "Swing", "±", "Ahead of the tail", "±"], v.stations.map(s => [s.name, s.at.toFixed(2), s.swing.toFixed(3), s.swing_off.toFixed(3), s.ahead.toFixed(3), s.late_off.toFixed(3)]));
 }
