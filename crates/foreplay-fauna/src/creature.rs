@@ -335,7 +335,7 @@ impl Creature {
             let who = (m.name, m.job, m.limb);
             Muscle::laid(who, [m.radius, m.wide], &m.holds, wall, 1.0, s)
         };
-        self.meat.iter().map(lay).collect()
+        crate::flesh::each(self.meat.len(), |i| lay(&self.meat[i]))
     }
 
     /// Organs, vessels and nerves.

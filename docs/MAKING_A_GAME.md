@@ -38,6 +38,8 @@ let y = map.height(400.0, 250.0);
 
 `MapPlace` is `Highland`, `Canyon`, `Badlands` or `Alpine`. A map with its own shape passes it to `MapConfig::grow_on(&height_field)`; `crates/foreplay-showcase/src/wild.rs` does that for an island with a town. `map.land.paths` holds the trails and ledges, `map.land.routes` the dirt roads, `map.ground` the colours and plant cover. `routes` adds roads with pins of your own, `paths.obstacles` keeps trails away from buildings and trees, `paths.places` leads trails to a spot, `paths.sea_m` keeps them out of the water. In the editor, the terrain panel starts with the same land and **New Map** makes another. More: `docs/design/terrainforge.md`.
 
+To put things on the land, open **Florist** (a tab in the editor, or `cargo run --release -p foreplay-florist --features app`): pick any tree, rock, house, road, coral or animal, paint it, and change it with sliders. A game grows the saved file with `foreplay_florist::world::Grower`. More: `docs/design/florist.md`.
+
 ## 3. Plugins
 
 Every engine system is described by one `plugins/<id>.fplugin` file (like an Unreal `.uplugin`): name, category, status, code paths, entry types, example code, controls, dependencies and tags. The full catalog is `docs/PLUGINS.md`.
