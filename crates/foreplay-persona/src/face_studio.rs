@@ -386,7 +386,7 @@ pub struct Picture {
     pub fine: bool,
     /// How long it took to draw.
     pub took: std::time::Duration,
-    stage: Stage,
+    pub(crate) stage: Stage,
 }
 
 impl Picture {
