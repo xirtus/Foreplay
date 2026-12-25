@@ -38,7 +38,7 @@ static STROKES: Strokes = Strokes::new(&STREAKS, vec3(0.0, -36.0, 22.0));
 impl Skin {
     /// Hairs banded dark and silver: grizzled grey, with brown under it.
     fn frost(&self, tuft: f32, grit: f32) -> Vec3 {
-        let brown = vec3(0.206, 0.178, 0.148).lerp(vec3(0.226, 0.206, 0.182), self.tint);
+        let brown = vec3(0.196, 0.177, 0.157).lerp(vec3(0.218, 0.206, 0.190), self.tint);
         let mut c = brown * 0.86 * (1.0 + 0.45 * grit + 0.35 * tuft);
         blend(&mut c, vec3(0.052, 0.042, 0.035), smooth(0.0, 0.42, tuft) * 0.50);
         blend(&mut c, vec3(0.560, 0.520, 0.470), smooth(-0.02, -0.42, tuft + 0.3 * grit) * 0.80);
@@ -65,7 +65,7 @@ impl Skin {
         // Darker over the forehead and up to the crown, in short dark tufts.
         let brow = smooth(74.0, 40.0, m.x + ragged) * smooth(118.0, 150.0, m.z + ragged);
         let row = noise(vec3(m.x / 3.8, (m.z - 0.5 * m.y) / 15.0, 3.0), self.seed + 24);
-        blend(&mut c, BLACK * 2.4, brow * smooth(-0.05, 0.22, row + 0.8 * tuft) * (0.26 + 0.66 * smooth(150.0, 190.0, m.z)));
+        blend(&mut c, BLACK * 2.4, brow * smooth(-0.05, 0.22, row + 0.8 * tuft) * (0.34 + 0.66 * smooth(140.0, 180.0, m.z)));
         blend(&mut c, vec3(0.150, 0.115, 0.085) * (1.0 + 0.5 * grit), brow * 0.30);
         // Warm brown down the bridge to the nose.
         let bridge = smooth(38.0, 14.0, m.x + 2.0 * ragged) * smooth(-92.0, -56.0, m.y + 6.0 * some) * smooth(46.0, 60.0, m.z);
@@ -77,7 +77,7 @@ impl Skin {
         // White round the inner corner and over it, and a white line under the eye.
         let over = near(m, &[[36.0, -102.0, 118.0], [42.0, -110.0, 138.0]]);
         blend(&mut c, white, smooth(6.0, 1.5, over + 0.9 * ragged) * 0.30);
-        blend(&mut c, white, crate::lion_coat::under_eye(own, mask::LYNX, 0.40, 0.012 * ragged) * 0.92);
+        blend(&mut c, white, crate::lion_coat::under_eye(own, mask::LYNX, 0.36, 0.030 * ragged) * 0.62);
         // It runs on as a thin line over the upper lid.
         let lid = near(vec3(own.x, 0.0, own.z), &[[15.5, 0.0, 49.0], [17.5, 0.0, 55.0], [22.0, 0.0, 58.0], [28.0, 0.0, 58.5]]);
         blend(&mut c, white, smooth(2.0, 0.6, lid + 0.35 * ragged + 0.10 * (own.x - 18.0).max(0.0)) * smooth(-62.0, -50.0, own.y) * 0.70);
@@ -147,12 +147,12 @@ impl Skin {
         let mm = 0.001 / crate::lynx::SIZE;
         // The throat behind it is close-haired, or it would drown the ruff.
         let throat = smooth(-8.0, -26.0, m.z) * smooth(-150.0, -110.0, m.z) * smooth(-150.0, -110.0, m.y) * smooth(44.0, 32.0, m.x);
-        spot.hair += (spot.hair.min(24.0 * mm) - spot.hair) * throat;
+        spot.hair += (spot.hair.min(30.0 * mm) - spot.hair) * throat;
         let long = 56.0 - 4.0 * smooth(40.0, -20.0, m.z);
         // Behind the ears it goes over into the nape.
-        let nape = 58.0 * smooth(-84.0, -112.0, m.y);
+        let nape = 34.0 * smooth(-84.0, -112.0, m.y);
         spot.hair = spot.hair.max((long * smooth(38.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm);
-        let wide = 8.0 + 1.0 * smooth(30.0, -10.0, m.z);
+        let wide = 9.0 + 2.0 * smooth(30.0, -10.0, m.z);
         let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.78 + 0.22 * smooth(26.0, -8.0, m.z)) * smooth(25.0, 32.0, m.x + 1.5 * ragged);
         // Inside each dark point hangs a white tuft, from under the jaw.
         let bib = smooth(17.0, 8.0, near(m, &BIB) + 3.0 * ragged) * smooth(5.0, 11.0, m.x + 3.0 * ragged);
@@ -201,17 +201,19 @@ impl Skin {
             return Spot { colour: c, hair: 34.0 * mm, rough: 0.66 };
         }
         // Buff over the rump.
-        blend(&mut c, buff, 0.6 * smooth(-0.250, -0.315, q.z + 0.3 * p.w * 0.05));
+        blend(&mut c, buff, 0.22 * smooth(-0.250, -0.315, q.z + 0.3 * p.w * 0.05));
         // Darker along the back.
         let dark = c * 0.62;
         blend(&mut c, dark, smooth(0.50, 0.58, y) * 0.55);
         if limb {
             // The top of the thigh and the shoulder lie in the coat of the trunk.
-            blend(&mut c, buff, 0.38 * smooth(0.40, 0.22, y));
+            blend(&mut c, buff, 0.16 * smooth(0.40, 0.22, y));
             blend(&mut c, white, smooth(0.10, 0.70, p.inside) * smooth(0.06, 0.12, q.y) * smooth(0.42, 0.34, y) * 0.55);
             let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
             hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 6.0 * smooth(0.09, 0.05, q.y) - 13.0 * smooth(0.045, 0.012, q.y)) * mm;
+            // Long behind the knee and down to the hock.
+            hair += 12.0 * mm * smooth(0.13, 0.19, q.y) * smooth(0.36, 0.28, q.y) * smooth(-0.19, -0.23, q.z);
         } else {
             blend(&mut c, white, smooth(0.345, 0.295, y) * 0.85);
             blend(&mut c, white, smooth(0.20, 0.80, p.under) * smooth(0.10, 0.20, q.z) * 0.45);

@@ -401,7 +401,8 @@ impl Beast {
                                 (0.26 + deep * (0.74 - 0.62 * smooth(0.024, 0.045, long)), 0.10 + 0.30 * deep)
                             }
                             bone::NAPE | bone::NECK => (0.55, 0.8),
-                            _ => (STAND, 1.0),
+                            // Dense and soft: its tufts hardly part.
+                            _ => (STAND, 0.45),
                         };
                         Fall { stand, salt, hang: 0.0, tufted: true }
                     };
@@ -784,7 +785,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (
     let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t.sqrt() + side * crimp * ((turns * t + phase).sin() - phase.sin());
     let half = if guard { 0.000_17 } else { 0.000_12 } * (0.8 + 0.4 * rng.next());
     let face = (side.cross(start) * 0.5 + n + own * 0.7).normalize_or(n);
-    let shade = (1.0 + (0.12 + 0.20 * free) * (rng.next() - 0.5)) * (0.86 + 0.28 * lock.2) * if tufted { 0.88 + 0.24 * clump.2 } else { 0.94 + 0.12 * clump.2 };
+    let shade = (1.0 + (0.12 + 0.20 * free) * (rng.next() - 0.5)) * (0.86 + 0.28 * lock.2) * if tufted { 1.0 + 0.24 * (0.3 + 0.7 * salt) * (clump.2 - 0.5) } else { 0.94 + 0.12 * clump.2 };
     // Tufts lie over one another like shingles: dark under the edge of each.
     let edge = if tufted { smooth(0.30, 0.62, clump.0) } else { 0.0 };
     // A hair on a white place is white to its end.
@@ -800,7 +801,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (
     // Dark in the partings between tresses.
     let shade = shade * (1.0 - 0.28 * hang * smooth(0.25, 0.60, clump.0));
     let paint = |t: f32| {
-        let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t)) * (1.0 + 0.35 * (1.0 - salt)) * (1.0 - 0.38 * edge * (1.0 - white));
+        let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t)) * (1.0 + 0.35 * (1.0 - salt)) * (1.0 - 0.38 * edge * (0.3 + 0.7 * salt) * (1.0 - white));
         if !guard {
             return wool * shade;
         }
