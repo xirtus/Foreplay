@@ -13,10 +13,9 @@ use std::sync::{Mutex, mpsc};
 
 /// Kilograms of a thing in the hand. GUESS: between a pistol and a rifle.
 const IN_HAND: f32 = 2.5;
-/// Blows are evened out over this many seconds. The learned movement comes in
-/// steps of 1/30 s joined by straight lines: a knee in a steady run triples its
-/// speed from one frame to the next, and flesh would snap 17 mm out and back.
-const EVEN: f32 = 0.04;
+/// Blows are evened out over this many seconds: the game leaves the ground, and
+/// stops at the end of a fall, from one frame to the next.
+const EVEN: f32 = 0.02;
 
 struct Job {
     laid: Laid,

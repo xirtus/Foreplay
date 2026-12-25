@@ -31,9 +31,9 @@ A man of 78 kg with his knees bent 40 degrees, who falls 0.8 m and is caught in 
 The player of the island has it (`foreplay-showcase/src/play/flesh.rs`, `GameFlesh`). It runs on a thread of its own, one
 frame behind the pose, and joins some seconds after the player appears. `GameFlesh::amount` is the dial, 0 to turn it off.
 
-The learned movement comes in steps of 1/30 s joined by straight lines, so bones change speed at once at every step and
-flesh snapped up to 17 mm out and back within a frame. `JiggleControls::even` takes such blows over a few hundredths of a
-second: at 40 ms the worst snap is under 4 mm. Smoother movement could use less.
+`JiggleControls::even` spreads blows over a few hundredths of a second, because a game leaves the ground and stops at the
+end of a fall from one frame to the next. The player uses 20 ms. In a steady run flesh then turns round by less than 5 mm
+within a frame; at take-off, where the pose changes too, by about 12 mm once (`play/flesh/tests.rs`).
 
 ## Guesses
 How long changes of speed are evened out (25 ms), the hardest landing (100 m/s²), the efforts of swimming and flying, how
