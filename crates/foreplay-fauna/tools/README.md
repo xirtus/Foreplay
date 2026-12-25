@@ -65,3 +65,9 @@ photograph (iNaturalist, viewed only: no photograph goes into the repository).
 
 `"day": true` in the marks lights ours as on land. Silver takes its colour from
 what is round it, so compare a fish in the hand in daylight.
+
+Crabs, lobsters and prawns work the same way (`marks/shell/`). Theirs are close
+photographs from any side, so the marks also say about how the animal is turned
+to the lens, `"start": [way, tip, lean]` in degrees: `[0, 0, 0]` looks at the
+lens, `[0, 90, 0]` shows its back. `"hide": "limbs"` leaves out claws and legs
+that are held otherwise in the photograph.
