@@ -993,7 +993,7 @@ mod tests {
         let mut times = [0; 4];
         for who in 0..1000 {
             let mut b = Brain::new(Arc::clone(&m), who);
-            let mut offer = |b: &mut Brain, dice| {
+            let offer = |b: &mut Brain, dice| {
                 let mut look = b.look(0.0);
                 for (i, v) in [0.80, 0.75, 0.40].into_iter().enumerate() {
                     look.offer(sit, i as u32, &[(near, v)]);

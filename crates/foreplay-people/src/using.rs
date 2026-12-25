@@ -21,7 +21,6 @@
 use crate::face::FaceMuscles;
 use crate::grip::{Handle, Hands, Place};
 use crate::motion::bend_fingers;
-use crate::mover::pose_spec;
 use crate::together::Partner;
 use crate::{Person, PoseSpec, Side};
 use bevy_math::{Quat, Vec3};
