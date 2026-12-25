@@ -307,7 +307,7 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
             mesh: umbrella_proto(k as u32),
             instances: inst,
             casts_shadow: true,
-            far: Vec::new(),
+            ..InstancedSet::default()
         });
     }
     let sets = crate::townlife::populate(&b.life, &mut b.m);
@@ -1294,7 +1294,9 @@ mod tests {
     fn tri_total(c: &Content) -> usize {
         // modelled roof tiles and ivy leaves only draw within tens of metres
         let near = |n: &str| n.ends_with("_near") || n.contains("ivy_leaf");
-        c.opaque.triangle_count() + c.glass.triangle_count() + c.instanced.iter().filter(|s| !near(&s.name)).map(|s| s.mesh.triangle_count() * s.instances.len()).sum::<usize>()
+        // and plants thin out: what counts is how they are from afar
+        let afar = |s: &InstancedSet| s.far.last().map_or(&s.mesh, |(_, m)| m).triangle_count() * s.instances.len();
+        c.opaque.triangle_count() + c.glass.triangle_count() + c.instanced.iter().filter(|s| !near(&s.name)).map(afar).sum::<usize>()
     }
 
     #[test]
@@ -1318,7 +1320,8 @@ mod tests {
         }
         // the carved fountain alone is some 625,000; the clusters thin it out with distance
         // and quay, jetties, square, white lanes and beach, stone by stone, another half million
-        assert!(total <= 3_700_000, "triangle budget exceeded: {total}");
+        // the grown plants of the harbour town, all as they are from afar, 0.6 million more
+        assert!(total <= 4_100_000, "triangle budget exceeded: {total}");
         assert!((40..=110).contains(&st.houses), "house count {}", st.houses);
         // finite, inside the world, sane AO
         for m in std::iter::once(&c.opaque).chain(std::iter::once(&c.glass)) {
@@ -1379,8 +1382,8 @@ mod tests {
             let mut tot = 0usize;
             for t in m.indices.chunks_exact(3) {
                 let [a, b, cc] = [t[0] as usize, t[1] as usize, t[2] as usize];
-                // foliage cards are two-sided with normals bent to the crown on purpose
-                if m.vertices[a].mat == mat::FOLIAGE {
+                // foliage cards and leaves are two-sided, cards with normals bent to the crown on purpose
+                if [mat::FOLIAGE, mat::LEAF].contains(&m.vertices[a].mat) {
                     continue;
                 }
                 let pa = Vec3::from(m.vertices[a].pos);

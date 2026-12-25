@@ -39,6 +39,11 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 const KNOTS: f32 = 0.032;
 /// Times a step that the threads pull the knots back together.
 const PULLS: usize = 5;
+/// Between two pictures a running foot goes 15 cm, further than a leg is thick: cloth that saw
+/// only the pictures would find itself beside the leg. So the body goes no further than this at
+/// a time, metres, in at most so many steps.
+const STRIDE: f32 = 0.03;
+const STRIDES: usize = 5;
 
 /// Lists of different length, one after the other.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -122,6 +127,8 @@ struct Rest {
     knot: u32,
     under: u32,
     on: u32,
+    /// Where that was when it was fitted.
+    home: u32,
     gap: f32,
 }
 
@@ -150,6 +157,8 @@ pub struct ReadyCloth {
     ride: Rider,
     /// 0 lies close, 1 hangs free.
     loose: Vec<f32>,
+    /// How far each may get from where the bones would have it, metres.
+    reach: Vec<f32>,
     rests: Vec<Rest>,
     /// Metres to the hem.
     hem: Vec<f32>,
@@ -235,6 +244,13 @@ fn undo(m: &Affine, p: Vec3) -> Vec3 {
     Mat3::from_cols(col(0), col(1), col(2)).inverse() * (p - col(3))
 }
 
+/// Which bones are an arm or a hand, from the shoulder on.
+fn arm_bones(person: &Person) -> Vec<bool> {
+    (0..person.anatomy.bones().len()).map(|i| {
+        person.anatomy.bone_name(i).is_some_and(|n| ["humerus", "ulna", "radius", "carpal", "metacarpal", "phalanx", "finger", "thumb"].iter().any(|a| n.starts_with(a)))
+    }).collect()
+}
+
 impl Ready {
     /// Takes over the clothes as they hang on `person` standing in `pose`.
     ///
@@ -294,14 +310,46 @@ impl Ready {
     /// that [`Person::skin`] makes of them. The first time, after a jump, or with `dt` 0, the
     /// clothes hang at rest there.
     pub fn step(&mut self, mats: &[Affine], skin: &[[f32; 3]], dt: f32) {
-        self.body.clear();
-        self.body.extend(skin.iter().map(|p| Vec3::from(*p)));
-        let fresh = !self.started || dt <= 0.0;
+        let mut goals: Vec<Vec<Vec3>> = self.cloths.iter().map(|c| c.ride.on(mats)).collect();
+        let far = self.cloths.iter().zip(&goals).flat_map(|(c, g)| c.goal.iter().zip(g).step_by(7)).map(|(a, b)| a.distance_squared(*b)).fold(0.0, f32::max).sqrt();
+        let fresh = !self.started || dt <= 0.0 || far > 0.35 || self.body.len() != skin.len();
         self.started = true;
-        for i in 0..self.cloths.len() {
-            let (under, rest) = self.cloths.split_at_mut(i);
-            rest[0].step(mats, &self.skin, &self.body, under, fresh, dt.min(1.0 / 30.0));
+        let n = if fresh { 1 } else { ((far / STRIDE).ceil() as usize).clamp(1, STRIDES) };
+        if fresh {
+            self.body = skin.iter().map(|p| Vec3::from(*p)).collect();
         }
+        let dt = dt.min(1.0 / 30.0) / n as f32;
+        for left in (1..=n).rev() {
+            let share = 1.0 / left as f32;
+            if !fresh {
+                self.body.iter_mut().zip(skin).for_each(|(b, p)| *b += (Vec3::from(*p) - *b) * share);
+            }
+            for i in 0..self.cloths.len() {
+                let (under, rest) = self.cloths.split_at_mut(i);
+                let c = &mut rest[0];
+                let goal = if left == 1 { std::mem::take(&mut goals[i]) } else { c.goal.iter().zip(&goals[i]).map(|(a, b)| a.lerp(*b, share)).collect() };
+                c.step(goal, &self.skin, &self.body, under, fresh, dt);
+            }
+        }
+        self.cloths.iter_mut().for_each(|c| c.turns(fresh));
+    }
+
+    /// How far each of these points of the skin has come out of the clothes over it, metres;
+    /// below 0 it is inside. For tests: it looks at every knot.
+    #[must_use]
+    pub fn bare(&self, of: &[u32]) -> Vec<f32> {
+        let outs: Vec<Vec<Vec3>> = self.cloths.iter().map(|c| normals(&c.at, &c.net.tris)).collect();
+        of.iter().map(|i| {
+            let p = self.body[*i as usize];
+            let face = self.skin.out(&self.body, *i);
+            // Not the cloth of the thigh behind a bent knee, which faces the calf.
+            let near: Vec<(f32, f32)> = self.cloths.iter().zip(&outs).filter_map(|(c, out)| {
+                let (d, k) = nearest(&c.at, p, |k| out[k].dot(face) > 0.2)?;
+                Some((d, (p - c.at[k as usize]).dot(out[k as usize])))
+            }).collect();
+            let least = near.iter().map(|n| n.0).fold(f32::MAX, f32::min);
+            near.iter().filter(|n| n.0 < least + 0.02).map(|n| n.1).fold(f32::MAX, f32::min)
+        }).collect()
     }
 
     /// Lays each garment a little closer where another hangs over it, up to `by` metres and none
@@ -325,29 +373,68 @@ impl Ready {
     /// Skin that is well under the clothes and need not be drawn, per point.
     #[must_use]
     pub fn covers(&self, person: &Person, fitted_skin: &[[f32; 3]]) -> Vec<bool> {
-        self.lies_under(person, fitted_skin, 0.042, 0.002).iter().map(|h| *h >= 0.055).collect()
+        // A loose shirt hangs a hand's breadth off the flanks: that far in, nobody sees the skin.
+        // But one may look up a skirt.
+        let mut all = vec![false; fitted_skin.len()];
+        let mut some = all.clone();
+        self.over(person, fitted_skin, 0.11, 0.002, |c, i, j, far| {
+            some[j] |= c.hem[i] > 0.03;
+            all[j] |= c.hem[i] >= 0.055 + 2.0 * (far - 0.042).max(0.0) && (far < 0.042 || c.reach[i] < 1.0);
+        });
+        // A few points left over in the middle of hidden skin would only look through. The
+        // skin at a tear in the cloth stays.
+        let mut done = all.clone();
+        for i in 0..all.len() {
+            let mut island = vec![i as u32];
+            let mut next = 0;
+            while !done[i] && next < island.len() {
+                for j in self.skin.near.of(island[next]) {
+                    if !all[*j as usize] && !island.contains(j) {
+                        island.push(*j);
+                    }
+                }
+                next += 1;
+                if island.len() > 60 {
+                    break;
+                }
+            }
+            if !done[i] && island.len() <= 60 {
+                let covered = island.iter().all(|j| some[*j as usize]);
+                for j in island {
+                    done[j as usize] = true;
+                    all[j as usize] = covered;
+                }
+            }
+        }
+        all
     }
 
     /// How far in from the nearest hem cloth lies over each point of the skin, metres; 0 only
     /// where none does. Cloth counts when it is within `near` and no more than `inside` the skin.
     #[must_use]
     pub fn lies_under(&self, person: &Person, fitted_skin: &[[f32; 3]], near: f32, inside: f32) -> Vec<f32> {
-        let at: Vec<Vec3> = fitted_skin.iter().map(|p| Vec3::from(*p)).collect();
-        let mut deep = vec![0.0f32; at.len()];
+        let mut deep = vec![0.0f32; fitted_skin.len()];
+        self.over(person, fitted_skin, near, inside, |c, i, j, _| deep[j] = deep[j].max(c.hem[i].max(1e-4)));
+        deep
+    }
+
+    /// Calls `f` with every knot that lies over a point of the skin, and how far off it is.
+    fn over(&self, person: &Person, fitted_skin: &[[f32; 3]], near: f32, inside: f32, mut f: impl FnMut(&ReadyCloth, usize, usize, f32)) {
+        let of_arm = arm_bones(person);
+        let share = |b: &[u32; 4], w: &[f32; 4]| (0..4).filter(|k| of_arm[b[*k] as usize]).map(|k| w[k]).sum::<f32>();
+        let skin_arm: Vec<f32> = person.body.bones.iter().zip(&person.body.weights).map(|(b, w)| share(b, w)).collect();
         for c in &self.cloths {
             for (i, (k, n)) in c.fitted.iter().zip(&c.outs).enumerate() {
-                for (j, p) in at.iter().enumerate() {
-                    let to = *k - *p;
+                let cloth_arm = share(&c.ride.bones[i], &c.ride.shares[i]);
+                for (j, p) in fitted_skin.iter().enumerate() {
+                    let to = *k - Vec3::from(*p);
                     // an arm that hangs beside a shirt is not under it
-                    let same = || (0..4).any(|a| person.body.weights[j][a] > 0.3 && (0..4).any(|b| c.ride.shares[i][b] > 0.1 && c.ride.bones[i][b] == person.body.bones[j][a]));
-                    let h = c.hem[i].max(1e-4);
-                    if h > deep[j] && to.length_squared() < near * near && to.dot(*n) > -inside && same() {
-                        deep[j] = h;
+                    if to.length_squared() < near * near && to.dot(*n) > -inside && (skin_arm[j] - cloth_arm).abs() < 0.6 {
+                        f(c, i, j, to.length());
                     }
                 }
             }
         }
-        deep
     }
 }
 
@@ -412,6 +499,7 @@ impl ReadyCloth {
             let h = person.anatomy.bones()[i].head;
             apply(&mats[i], Vec3::from([h[0], h[1], h[2]])).y - 0.07
         });
+        let lies = Self::lies_on(person, mats, body, &worn.skin.tris, &fitted, &outs);
         let mut rests = Vec::new();
         let mut far = Vec::with_capacity(knots.len());
         let mut on = Vec::with_capacity(knots.len());
@@ -419,11 +507,11 @@ impl ReadyCloth {
             let mut rest = |under: usize, points: &[Vec3], s: &Surface, hit: Option<(f32, u32)>, most: f32| {
                 if let Some((d, j)) = hit.filter(|h| h.0 < most) {
                     let off = (*p - points[j as usize]).dot(s.out(points, j));
-                    rests.push(Rest { knot: i as u32, under: under as u32, on: j, gap: off.min(0.012) });
+                    rests.push(Rest { knot: i as u32, under: under as u32, on: j, home: j, gap: off.min(0.012) });
                     let _ = d;
                 }
             };
-            let first = nearest(body, *p, |_| true);
+            let first = lies[i];
             rest(0, body, &worn.skin, first, 0.30);
             // Between the legs either can come and push.
             if p.y < crotch && p.x.abs() < 0.30 {
@@ -446,7 +534,23 @@ impl ReadyCloth {
             m
         }).collect();
         // A skirt spans from leg to leg, hangs from the hips, and the legs only push it.
-        let skirt = net.tris.iter().any(|t| { let p = t.iter().map(|k| fitted[*k as usize]).sum::<Vec3>() / 3.0; p.y < crotch - 0.03 && p.x.abs() < 0.015 });
+        // Halfway down to its hem that is one tube, and trousers are two, however the wearer stands.
+        let hem_at = fitted.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let half = (crotch - 0.03).min((crotch + hem_at) * 0.5);
+        let mut left: Vec<bool> = fitted.iter().map(|p| p.y < half).collect();
+        let all = left.iter().filter(|l| **l).count();
+        let mut tubes = 0;
+        for i in 0..left.len() {
+            let (mut size, mut open) = (0, vec![i as u32]);
+            while let Some(k) = open.pop() {
+                if std::mem::take(&mut left[k as usize]) {
+                    size += 1;
+                    open.extend(net.near.of(k));
+                }
+            }
+            tubes += usize::from(size * 10 > all);
+        }
+        let skirt = tubes == 1;
         let sure: Vec<f32> = far.iter().zip(&fitted).map(|(d, p)| {
             let hangs = if skirt { smooth((crotch + 0.13 - p.y) / 0.12) } else { 0.0 };
             (1.0 - 0.96 * smooth((d - 0.018) / 0.07)) * (1.0 - 0.97 * hangs)
@@ -500,6 +604,8 @@ impl ReadyCloth {
             struts,
             outs,
             ride,
+            // A trouser leg swings round the leg but never leaves it; a skirt flies.
+            reach: loose.iter().zip(&fitted).map(|(l, p)| if skirt && p.y < crotch + 0.13 { 10.0 } else { 0.02 + 0.05 * l }).collect(),
             loose,
             rests,
             hem: knots.iter().map(|i| hem[*i as usize]).collect(),
@@ -515,11 +621,38 @@ impl ReadyCloth {
         }
     }
 
-    fn step(&mut self, mats: &[Affine], skin: &Surface, body: &[Vec3], under: &[Self], fresh: bool, dt: f32) {
-        let was = std::mem::take(&mut self.goal);
-        self.goal = self.ride.on(mats);
-        let jump = was.iter().zip(&self.goal).step_by(7).any(|(a, b)| a.distance_squared(*b) > 0.35 * 0.35);
-        let fresh = fresh || jump;
+    /// The point of the skin that each knot lies on. An arm that hangs beside a shirt or a hip is
+    /// near too, but only a sleeve goes all the way round it.
+    fn lies_on(person: &Person, mats: &[Affine], body: &[Vec3], tris: &[[u32; 3]], fitted: &[Vec3], outs: &[Vec3]) -> Vec<Option<(f32, u32)>> {
+        let of_arm = arm_bones(person);
+        let arm: Vec<bool> = person.body.bones.iter().zip(&person.body.weights).map(|(b, w)| (0..4).filter(|k| of_arm[b[*k] as usize]).map(|k| w[k]).sum::<f32>() > 0.5).collect();
+        let shoulder = foreplay_anatomy::pose::bone_index(&person.anatomy, "humerus.L").map_or(1.4, |i| {
+            let h = person.anatomy.bones()[i].head;
+            apply(&mats[i], Vec3::from([h[0], h[1], h[2]])).y
+        });
+        let faces = normals(body, tris);
+        let on = |i: usize, arms: bool| {
+            let fits = |j: usize| arms || !arm[j];
+            nearest(body, fitted[i], |j| fits(j) && faces[j].dot(outs[i]) > 0.2).filter(|h| h.0 < 0.30).or_else(|| nearest(body, fitted[i], fits))
+        };
+        let mut lies: Vec<_> = (0..fitted.len()).map(|i| on(i, true)).collect();
+        let on_arm: Vec<usize> = (0..fitted.len()).filter(|i| lies[*i].is_some_and(|h| arm[h.1 as usize])).collect();
+        for i in &on_arm {
+            let (p, out) = (fitted[*i], outs[*i]);
+            // The arms hang. Up at the shoulder a sleeve is open to the shirt.
+            let round = p.y > shoulder - 0.12 || on_arm.iter().any(|k| {
+                let off = fitted[*k] - p;
+                off.y.abs() < 0.05 && off.length_squared() < 0.25 * 0.25 && off.dot(out) < -(0.8 * off.length()).max(0.04) && outs[*k].dot(out) < -0.3
+            });
+            if !round {
+                lies[*i] = on(*i, false);
+            }
+        }
+        lies
+    }
+
+    fn step(&mut self, goal: Vec<Vec3>, skin: &Surface, body: &[Vec3], under: &[Self], fresh: bool, dt: f32) {
+        let was = std::mem::replace(&mut self.goal, goal);
         let before = self.at.clone();
         for i in 0..self.at.len() {
             let g = self.goal[i];
@@ -557,8 +690,21 @@ impl ReadyCloth {
                 }
             }
             if round % 2 == 0 {
+                for ((p, g), far) in self.at.iter_mut().zip(&self.goal).zip(&self.reach) {
+                    *p = *g + (*p - *g).clamp_length_max(*far);
+                }
                 for r in &mut self.rests {
-                    let p = self.at[r.knot as usize];
+                    let mut p = self.at[r.knot as usize];
+                    if r.under == 0 {
+                        // Deep in a knee that shoots forward, the nearest skin is on the wrong side.
+                        let n = skin.out(body, r.home);
+                        let off = p - body[r.home as usize];
+                        let deep = off.dot(n);
+                        if deep < 0.0 && (off - n * deep).length_squared() < 0.04 * 0.04 && deep > -0.12 {
+                            p += n * (r.gap - deep);
+                            self.at[r.knot as usize] = p;
+                        }
+                    }
                     let (s, points) = if r.under == 0 { (skin, body) } else { let c = &under[r.under as usize - 1]; (&c.net, c.at.as_slice()) };
                     if round == 0 {
                         r.on = s.walk(points, r.on, p, if fresh { 60 } else { 4 });
@@ -575,7 +721,10 @@ impl ReadyCloth {
         for i in 0..self.at.len() {
             self.speed[i] = if fresh { Vec3::ZERO } else { ((self.at[i] - before[i]) / dt).clamp_length_max(12.0) };
         }
-        // How each knot has turned (Müller et al. 2016), from where its neighbours are now.
+    }
+
+    /// How each knot has turned (Müller et al. 2016), from where its neighbours are now.
+    fn turns(&mut self, fresh: bool) {
         for i in 0..self.at.len() {
             let mut a = [Vec3::ZERO; 3];
             let mut size = 0.0;
@@ -661,11 +810,11 @@ macro_rules! kept_struct {
         fn get(from: &mut &[u8]) -> Option<Self> { Some(Self { $($f: Kept::get(from)?,)* ..Default::default() }) }
     })*};
 }
-kept_struct!(Lists { from, all }, Surface { tris, near, fan }, Rest { knot, under, on, gap }, Part { from, count, tris }, Rider { bones, shares, from_bones }, ReadyCloth { net, threads, struts, fitted, outs, ride, loose, rests, hem, rest, rest_normals, holds, parts });
+kept_struct!(Lists { from, all }, Surface { tris, near, fan }, Rest { knot, under, on, home, gap }, Part { from, count, tris }, Rider { bones, shares, from_bones }, ReadyCloth { net, threads, struts, fitted, outs, ride, loose, reach, rests, hem, rest, rest_normals, holds, parts });
 
 impl Default for Rest {
     fn default() -> Self {
-        Self { knot: 0, under: 0, on: 0, gap: 0.0 }
+        Self { knot: 0, under: 0, on: 0, home: 0, gap: 0.0 }
     }
 }
 
@@ -789,7 +938,7 @@ impl ReadyCloth {
     }
 }
 
-const MARK: &[u8; 8] = b"fpwear01";
+const MARK: &[u8; 8] = b"fpwear02";
 
 impl Ready {
     /// Fitted clothes as a file. They fit this person only.
@@ -811,10 +960,10 @@ impl Ready {
         for (i, c) in cloths.iter_mut().enumerate() {
             let n = c.fitted.len();
             let ok = c.net.near.from.len() == n + 1 && c.net.fan.from.len() == n + 1
-                && [c.outs.len(), c.ride.bones.len(), c.ride.shares.len(), c.ride.from_bones.len(), c.loose.len(), c.hem.len()].iter().all(|l| *l == n)
+                && [c.outs.len(), c.ride.bones.len(), c.ride.shares.len(), c.ride.from_bones.len(), c.loose.len(), c.reach.len(), c.hem.len()].iter().all(|l| *l == n)
                 && c.rest.len() == c.holds.len() && c.rest.len() == c.rest_normals.len()
                 && c.holds.iter().all(|h| h.0.iter().all(|k| usize::from(*k) < n))
-                && c.rests.iter().all(|r| (r.knot as usize) < n && r.under as usize <= i && (r.under > 0 || (r.on as usize) < points));
+                && c.rests.iter().all(|r| (r.knot as usize) < n && r.under as usize <= i && (r.under > 0 || (r.on.max(r.home) as usize) < points));
             if !ok {
                 return None;
             }
