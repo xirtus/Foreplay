@@ -1,3 +1,6 @@
+// False in the sea's pipeline: only inland water can `discard`, and a shader without it
+// lets the GPU skip the sea behind the land before shading it.
+override INLAND: bool = true;
 // Sea, inland water and clear glass. Prepended with common.wgsl.
 //
 // The sea (kind 100) is the engine's 3-cascade JONSWAP IFFT ocean
@@ -859,6 +862,9 @@ fn ac3_foam(xz: vec2f, vel: vec2f, t: f32) -> vec2f {
 }
 
 fn shade_inland(i: WOut) -> vec4f {
+    // this shader throws fragments away, so the GPU tests depth after it: leave at once
+    // where something solid is in front (reverse Z)
+    if (i.pos.z < textureLoad(t_scene_depth, vec2i(i.pos.xy), 0)) { discard; }
     let p = i.world;
     let t = g.cam_pos.w;
     let vvec = g.cam_pos.xyz - p;
@@ -1049,6 +1055,7 @@ fn fs_water(i: WOut) -> @location(0) vec4f {
     if (i.kind == 100u) {
         return shade_sea(i, gx, gy, from_below);
     }
+    if (!INLAND) { return vec4f(0.0); }
     return shade_inland(i);
 }
 

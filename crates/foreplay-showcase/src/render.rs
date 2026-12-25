@@ -285,6 +285,8 @@ struct GpuMesh {
     vb: wgpu::Buffer,
     ib: wgpu::Buffer,
     count: u32,
+    /// Its fragments may be thrown away (leaves, ground cover, fading roof tiles).
+    cutout: bool,
 }
 
 struct DrawnGround {
@@ -531,10 +533,19 @@ pub struct Renderer {
     sampler_clamp: wgpu::Sampler,
     sampler_shadow: wgpu::Sampler,
     p_sky: wgpu::RenderPipeline,
+    /// The sky where nothing was drawn (after everything solid).
+    p_sky_last: wgpu::RenderPipeline,
+    /// The ground's depth alone, before anything is shaded.
+    p_terrain_depth: wgpu::RenderPipeline,
     p_terrain: wgpu::RenderPipeline,
     p_terrain_shadow: wgpu::RenderPipeline,
     p_object: wgpu::RenderPipeline,
+    /// `p_object` for meshes that throw no fragment away, so that hidden ones are never shaded.
+    p_object_solid: wgpu::RenderPipeline,
     p_object_shadow: wgpu::RenderPipeline,
+    p_object_shadow_solid: wgpu::RenderPipeline,
+    /// The sea only (the same reason as `p_object_solid`).
+    p_sea: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
     /// Ray-traced water reflections (TLAS of terrain + opaque content + roads), when supported.
     water_rt: Option<crate::water_rt::WaterRt>,
@@ -737,8 +748,12 @@ fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
         vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX }),
         ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX }),
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
+        cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
     }
 }
+
+/// Materials whose shading in scene.wgsl can end in `discard` (behind `CUTOUT` there).
+const CUTOUT_MATS: [u32; 3] = [mat::FOLIAGE, 24, mat::CLAY_TILE];
 
 const VERTEX_ATTRS: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Uint32, 5 => Float32, 6 => Float32, 7 => Float32
@@ -1144,7 +1159,8 @@ impl Renderer {
             alpha: wgpu::BlendComponent::OVER,
         };
         #[allow(clippy::too_many_arguments)]
-        let mk = |label: &str,
+        let mk_with = |constants: &[(&str, f64)],
+                  label: &str,
                   layout: &wgpu::PipelineLayout,
                   module: &wgpu::ShaderModule,
                   vs: &str,
@@ -1162,7 +1178,7 @@ impl Renderer {
                     module,
                     entry_point: Some(fs),
                     targets: if format.is_some() { &targets } else { &[] },
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
                 }),
                 primitive: prim,
                 depth_stencil: depth,
@@ -1171,6 +1187,15 @@ impl Renderer {
                 cache: None,
             })
         };
+        let mk = |label: &str,
+                  layout: &wgpu::PipelineLayout,
+                  module: &wgpu::ShaderModule,
+                  vs: &str,
+                  fs: Option<&str>,
+                  buffers: &[Option<wgpu::VertexBufferLayout>],
+                  format: Option<wgpu::TextureFormat>,
+                  blend: Option<wgpu::BlendState>,
+                  depth: Option<wgpu::DepthStencilState>| mk_with(&[], label, layout, module, vs, fs, buffers, format, blend, depth);
         let tlay = wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &TERRAIN_ATTRS };
         let sky_depth = wgpu::DepthStencilState {
             format: DEPTH,
@@ -1179,12 +1204,19 @@ impl Renderer {
             stencil: Default::default(),
             bias: Default::default(),
         };
-        let p_sky = mk("sky", &pl_main, &scene_mod, "vs_fullscreen", Some("fs_sky"), &[], Some(HDR), None, Some(sky_depth));
+        let p_sky = mk("sky", &pl_main, &scene_mod, "vs_fullscreen", Some("fs_sky"), &[], Some(HDR), None, Some(sky_depth.clone()));
+        // reverse Z: 0 is where nothing was drawn, and where vs_fullscreen puts its triangle
+        let sky_last = wgpu::DepthStencilState { depth_compare: Some(wgpu::CompareFunction::Equal), ..sky_depth };
+        let p_sky_last = mk("sky last", &pl_main, &scene_mod, "vs_fullscreen", Some("fs_sky"), &[], Some(HDR), None, Some(sky_last));
+        let p_terrain_depth = mk("terrain depth", &pl_main, &scene_mod, "vs_terrain", None, &[Some(tlay.clone())], None, None, Some(depth_rev(true)));
         let p_terrain = mk("terrain", &pl_main, &scene_mod, "vs_terrain", Some("fs_terrain"), &[Some(tlay.clone())], Some(HDR), None, Some(depth_rev(true)));
         let p_terrain_shadow = mk("terrain shadow", &pl_main, &scene_mod, "vs_terrain_shadow", None, &[Some(tlay)], None, None, Some(depth_shadow.clone()));
         let p_object = mk("object", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
+        let p_object_solid = mk_with(&[("CUTOUT", 0.0)], "object solid", &pl_main, &scene_mod, "vs_object", Some("fs_object"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
+        let p_object_shadow_solid = mk("object shadow solid", &pl_main, &scene_mod, "vs_object_shadow", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+        let mut p_sea = mk_with(&[("INLAND", 0.0)], "sea", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
         let p_medium = mk("medium", &pl_post, &post_mod, "vs_post", Some("fs_medium"), &[], Some(HDR), None, None);
         let p_ao = mk("gtao contact", &pl_post, &post_mod, "vs_post", Some("fs_ao"), &[], Some(HDR), None, None);
@@ -1295,6 +1327,7 @@ impl Renderer {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
             p_water = mk("water rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+            p_sea = mk_with(&[("INLAND", 0.0)], "sea rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
             eprintln!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed());
             rt
         });
@@ -1302,6 +1335,7 @@ impl Renderer {
             vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
             count: ti.len() as u32,
+            cutout: false,
         };
         // FP_DENSIFY=<levels>: stress geometry (rock / wall triangles split 4x per level)
         let densified = std::env::var("FP_DENSIFY").ok().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0).map(|n| {
@@ -1457,10 +1491,15 @@ impl Renderer {
             bgl,
             post_bgl,
             p_sky,
+            p_sky_last,
+            p_terrain_depth,
             p_terrain,
             p_terrain_shadow,
             p_object,
+            p_object_solid,
             p_object_shadow,
+            p_object_shadow_solid,
+            p_sea,
             p_water,
             water_rt,
             ocean: sea_ocean,
@@ -2543,13 +2582,15 @@ impl Renderer {
             rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
             rp.draw_indexed(0..this.terrain.count, 0, 0..1);
-            rp.set_pipeline(&this.p_object_shadow);
-            for m in &this.statics {
-                draw(&mut rp, m, &this.identity_inst, 1);
-            }
-            for (k, _, _, buf, n) in &inst_bufs {
-                if *n > 0 {
-                    draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+            for cutout in [false, true] {
+                rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
+                for m in this.statics.iter().filter(|m| m.cutout == cutout) {
+                    draw(&mut rp, m, &this.identity_inst, 1);
+                }
+                for (k, _, _, buf, n) in &inst_bufs {
+                    if *n > 0 && this.sets[*k].mesh.cutout == cutout {
+                        draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+                    }
                 }
             }
             if has_dyn {
@@ -2583,12 +2624,14 @@ impl Renderer {
                 rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
                 rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..this.terrain.count, 0, 0..1);
-                rp.set_pipeline(&this.p_object_shadow);
-                for m in &this.statics {
-                    draw(&mut rp, m, &this.identity_inst, 1);
-                }
-                for (k, buf, n) in &near_bufs {
-                    draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+                for cutout in [false, true] {
+                    rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
+                    for m in this.statics.iter().filter(|m| m.cutout == cutout) {
+                        draw(&mut rp, m, &this.identity_inst, 1);
+                    }
+                    for (k, buf, n) in near_bufs.iter().filter(|b| this.sets[b.0].mesh.cutout == cutout) {
+                        draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+                    }
                 }
                 let near_keep = |it: &DynItem| {
                     let q = shadow_near.project_point3(it.pos);
@@ -2611,42 +2654,90 @@ impl Renderer {
             gt.mark(&mut enc, "near_shadow");
         }
         // ---- opaque
-        let sky_terrain = |rp: &mut wgpu::RenderPass| {
-            rp.set_bind_group(0, &t.bg_main, &[]);
-            rp.set_pipeline(&this.p_sky);
-            rp.draw(0..3, 0..1);
-            rp.set_pipeline(&this.p_terrain);
+        // What is hidden is never shaded: the ground's depth first, then everything that
+        // stands on it, solid things before leaves, then the ground's colour and the sky
+        // where they still show. `FP_SHADE_HIDDEN=1` keeps the old way, to compare: ground and
+        // sky first, and every shader with its `discard`.
+        let shade_hidden = std::env::var("FP_SHADE_HIDDEN").is_ok_and(|v| v != "0");
+        let terrain = |rp: &mut wgpu::RenderPass| {
             rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
             rp.draw_indexed(0..this.terrain.count, 0, 0..1);
         };
+        {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("terrain depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &t.v_depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            rp.set_bind_group(0, &t.bg_main, &[]);
+            rp.set_pipeline(&this.p_terrain_depth);
+            terrain(&mut rp);
+        }
+        let ground_and_sky = |enc: &mut wgpu::CommandEncoder| {
+            let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, shade_hidden, "ground and sky");
+            rp.set_bind_group(0, &t.bg_main, &[]);
+            if shade_hidden {
+                rp.set_pipeline(&this.p_sky);
+                rp.draw(0..3, 0..1);
+            }
+            rp.set_pipeline(&this.p_terrain);
+            terrain(&mut rp);
+            if !shade_hidden {
+                rp.set_pipeline(&this.p_sky_last);
+                rp.draw(0..3, 0..1);
+            }
+        };
+        if shade_hidden {
+            ground_and_sky(&mut enc);
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "ground_z");
+        }
         if let Some(vbs) = &this.visbuf {
-            // visibility buffer: terrain first (its depth is the Hi-Z occluder),
-            // GPU cluster cull + DAG cut, one-draw id raster, then the resolve
-            sky_terrain(&mut opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, true, "opaque sky+terrain"));
+            // visibility buffer: the ground's depth is the Hi-Z occluder, GPU cluster
+            // cull + DAG cut, one-draw id raster, then the resolve
             vbs.encode_cull(&this.device, &this.queue, &mut enc, &t.v_depth, vp, proj, view.eye, near, iw, ih);
             vbs.encode_raster(&mut enc, &t.v_depth, &t.bg_main, iw, ih);
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "ids");
+        }
         {
-            let mut rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, this.visbuf.is_none(), "opaque");
+            let mut rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, !shade_hidden, "opaque");
             if let Some(vbs) = &this.visbuf {
                 vbs.draw_resolve(&mut rp, &t.bg_main, iw, ih);
                 rp.set_bind_group(0, &t.bg_main, &[]);
                 rp.set_pipeline(&this.p_object);
                 vbs.draw_forward_rest(&mut rp, &this.identity_inst);
             } else {
-                sky_terrain(&mut rp);
+                rp.set_bind_group(0, &t.bg_main, &[]);
                 rp.set_pipeline(&this.p_object);
                 // merged static geometry: meshlet cluster culling (frustum + normal cone)
                 let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
                 this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &frustum_vp, view.eye);
             }
-            for m in &this.statics[1..] {
-                draw(&mut rp, m, &this.identity_inst, 1);
+            if let Some(gt) = &this.gpu_timer {
+                // timed apart from the rest: one pass more, only while timing
+                drop(rp);
+                gt.mark(&mut enc, "static");
+                rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, false, "opaque things");
+                rp.set_bind_group(0, &t.bg_main, &[]);
             }
-            for (k, buf, n, _, _) in &inst_bufs {
-                if *n > 0 {
-                    draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+            for cutout in [false, true] {
+                rp.set_pipeline(if cutout || shade_hidden { &this.p_object } else { &this.p_object_solid });
+                for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
+                    draw(&mut rp, m, &this.identity_inst, 1);
+                }
+                for (k, buf, n, _, _) in &inst_bufs {
+                    if *n > 0 && this.sets[*k].mesh.cutout == cutout {
+                        draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+                    }
                 }
             }
             if let Some(gr) = &this.grass {
@@ -2675,6 +2766,12 @@ impl Renderer {
         }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "opaque");
+        }
+        if !shade_hidden {
+            ground_and_sky(&mut enc);
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "ground");
         }
         copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
         copy_tex(&mut enc, &t.depth, &t.scene_d, iw, ih);
@@ -2732,8 +2829,9 @@ impl Renderer {
             if let Some(rt) = &this.water_rt {
                 rp.set_bind_group(2, &rt.bg, &[]);
             }
-            rp.set_pipeline(&this.p_water);
+            rp.set_pipeline(if shade_hidden { &this.p_water } else { &this.p_sea });
             draw1(&mut rp, sea_gpu);
+            rp.set_pipeline(&this.p_water);
             draw1(&mut rp, &this.inland_water);
         }
         if let Some(gt) = &this.gpu_timer {
@@ -3078,6 +3176,7 @@ impl StaticClusters {
     }
 }
 
+/// `clear` is for the colour: the ground's depth is already there.
 fn opaque_pass<'e>(enc: &'e mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, dv: &wgpu::TextureView, clear: bool, label: &'static str) -> wgpu::RenderPass<'e> {
     enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -3089,7 +3188,7 @@ fn opaque_pass<'e>(enc: &'e mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, d
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: dv,
-            depth_ops: Some(wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(0.0) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store }),
+            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
             stencil_ops: None,
         }),
         ..Default::default()
