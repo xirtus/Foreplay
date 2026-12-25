@@ -850,6 +850,7 @@ pub fn flight(at: Vec3, yaw: f32, time: f32) -> Flight {
         speed: 14.0,
         way: &air::MACAW,
         span: 1.08,
+        tip: [0.198, 0.264],
         busy: true,
         waves: 0.0,
         bow: 0.03,

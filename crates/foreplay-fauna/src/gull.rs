@@ -437,6 +437,7 @@ pub static WESTERN: Kind = Kind {
         speed: 10.5,
         way: &air::WESTERN_GULL,
         span: 1.34,
+        tip: [0.166, 0.287],
         busy: false,
         waves: 0.0,
         bow: 0.0,
