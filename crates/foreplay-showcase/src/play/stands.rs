@@ -8,6 +8,7 @@
 //! [`Stands::in_town`].
 
 use super::court::Court;
+use super::dancers::Music;
 use super::people::{GamePerson, Laid};
 use super::rpg::content::Place;
 use super::rpg::npc::Places;
@@ -84,6 +85,10 @@ pub struct Stands {
     pub cast: Cast,
     /// Where one plays basketball, if there is room for it.
     pub court: Option<Court>,
+    /// Set while somebody plays: people come and dance ([`super::dancers`]).
+    pub music: Option<Music>,
+    /// Seconds since the town began.
+    pub clock: f64,
     /// Glasses that wait on the bar.
     waiting: Arc<Mesh>,
 }
@@ -93,7 +98,7 @@ impl Stands {
     /// `streets` are kept clear by whoever plays ball (place and radius).
     pub fn in_town(places: &Places, world: &dyn WorldQuery, streets: &[(Vec3, f32)]) -> Self {
         let (plaza, _) = places.resolve(Place::Plaza(0.0, 0.0));
-        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, waiting: Arc::default() };
+        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, music: None, clock: 0.0, waiting: Arc::default() };
         let mut glass = Mesh::default();
         things::glass(&mut glass, Vec3::ZERO, Quat::IDENTITY, 0.100);
         me.waiting = Arc::new(glass);
@@ -154,6 +159,7 @@ impl Stands {
     /// `dt` seconds of wanting things.
     pub fn step(&mut self, dt: f32, hour: f32) {
         self.cast.hour = hour;
+        self.clock += f64::from(dt);
         for who in 0..self.cast.len() as Who {
             if let Some(l) = self.cast.get_mut(who).life.as_mut() {
                 l.needs.iter_mut().zip(GROWS).for_each(|(n, s)| *n = (*n + dt / s).min(1.0));
