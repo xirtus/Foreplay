@@ -851,7 +851,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             else if (kind == 0) {
                 // pores, and light that comes back out of the skin reddened
                 o.n = bump(q, n0, 900.0, 0.10); o.rough = 0.44; o.f0 = 0.028;
-                o.albedo = 0.70 * pow(max(o.albedo, vec3f(0.0)), vec3f(0.96, 1.06, 1.12));
+                o.albedo = 0.60 * pow(max(o.albedo, vec3f(0.0)), vec3f(0.96, 1.06, 1.06));
             }
             else if (kind == 1) { o.rough = 0.50; o.f0 = 0.02; o.albedo *= 0.80; }
             else if (kind == 2) { o.rough = 0.04; o.f0 = 0.035; }

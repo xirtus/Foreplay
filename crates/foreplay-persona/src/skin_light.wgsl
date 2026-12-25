@@ -4,9 +4,9 @@
 // Light goes a little way into skin and comes out beside where it went in, red the furthest: it reaches
 // round the edge of the light, and into the edge of a shadow.
 fn skin_sun(dye: vec3f, n: vec3f, l: vec3f, open: f32) -> vec3f {
-    let far = vec3f(0.42, 0.20, 0.13);
+    let far = vec3f(0.34, 0.18, 0.12);
     let face = clamp((dot(n, l) + far) / (1.0 + far), vec3f(0.0), vec3f(1.0));
-    let into = pow(vec3f(clamp(open, 0.0, 1.0)), vec3f(0.62, 0.95, 1.10));
+    let into = pow(vec3f(clamp(open, 0.0, 1.0)), vec3f(0.74, 0.97, 1.08));
     return dye * face * face / mix(vec3f(1.0), face, 0.55) * into;
 }
 
