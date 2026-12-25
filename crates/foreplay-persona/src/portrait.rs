@@ -511,7 +511,7 @@ pub fn draw_hair(
 }
 
 /// How far a mean-mesh point (cm) is inside the top: 0 bare skin, 1 cloth.
-fn knit(p: Vec3) -> f32 {
+pub(crate) fn knit(p: Vec3) -> f32 {
     let neckline = 145.5 - 6.0 * (-(p.x / 8.0).powi(2)).exp() * if p.z > 0.0 { 1.0 } else { 0.3 };
     let d = neckline - p.y;
     if d < 0.0 { 0.0 } else { (d / 0.9).clamp(0.05, 1.0) }
@@ -617,7 +617,7 @@ impl Stage {
 
 impl Scene {
     /// The skin's own colours and lines.
-    fn look(&self) -> SkinLook {
+    pub(crate) fn look(&self) -> SkinLook {
         SkinLook {
             age_years: self.params.age_years,
             sex_spectrum: self.params.sex_spectrum,
