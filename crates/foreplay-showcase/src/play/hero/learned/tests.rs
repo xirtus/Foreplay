@@ -271,3 +271,16 @@ fn the_hero_minds_a_kerb_or_trips_over_it() {
     }
     assert!(trips > 1, "nobody ever trips");
 }
+
+/// Looking where you go sees the kerb; looking aside while running costs a
+/// good part of the mind, standing still or looking ahead none of it.
+#[test]
+fn looking_aside_takes_the_mind_off_the_feet() {
+    let mut an = Animator::new(Gait::BRAWLER);
+    let run = AnimState { mode: AvatarMode::Walk, velocity: Vec3::Z * 1.4, speed: 1.4, grounded: true, ..Default::default() };
+    assert_eq!(an.wits(&run).attention, 1.0);
+    an.gaze = Some(Vec3::Z);
+    assert_eq!(an.wits(&run).attention, 1.0);
+    an.gaze = Some(Vec3::X);
+    assert!(an.wits(&run).attention < 0.7);
+}

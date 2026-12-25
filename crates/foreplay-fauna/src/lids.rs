@@ -495,7 +495,7 @@ impl Plan {
             };
             if cat {
                 // Short and steep at the nose; outside, a line on from the upper lid.
-                return point(vec2(0.88, -0.10), vec2(1.62, -0.86), 0.24).max(point(
+                return point(vec2(0.88, -0.10), vec2(1.62, -0.86), 0.32).max(point(
                     vec2(-0.86, 0.02),
                     vec2(-1.72, -0.22),
                     0.13,
@@ -1056,24 +1056,56 @@ impl Plan {
             // The big cats rest the upper lid on the iris. The outer corner lies
             // high; black rims, and a tear line down beside the nose.
             (AnimalEye::Lion, _) => Slit {
-                up: 0.43,
-                low: 0.50,
-                ends: [1.36, 1.12],
+                up: 0.50,
+                low: 0.66,
+                ends: [1.24, 1.02],
                 level: 0.74,
-                dark: [0.17, 0.40, 0.28],
+                dark: [0.11, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
                 nose: 1.0,
                 lift: 0.075,
-                thick: 0.10,
+                thick: 0.07,
                 sharp: 0.45,
                 fold: 0.12,
                 ..round
             },
             (AnimalEye::Tiger, _) => Slit {
-                up: 0.52,
-                low: 0.60,
+                up: 0.50,
+                low: 0.64,
+                ends: [1.36, 1.12],
+                level: 0.74,
+                dark: [0.20, 0.40, 0.28],
+                dive: 0.34,
+                reach: 0.66,
+                sink: 0.58,
+                nose: 1.0,
+                lift: 0.075,
+                thick: 0.07,
+                sharp: 0.45,
+                fold: 0.12,
+                ..round
+            },
+            (AnimalEye::Leopard, _) => Slit {
+                up: 0.29,
+                low: 0.52,
+                ends: [1.20, 1.04],
+                level: 0.74,
+                dark: [0.44, 0.58, 0.48],
+                dive: 0.34,
+                reach: 0.66,
+                sink: 0.58,
+                nose: 1.0,
+                lift: 0.075,
+                thick: 0.07,
+                sharp: 0.45,
+                fold: 0.12,
+                ..round
+            },
+            (AnimalEye::Puma | AnimalEye::Bobcat, _) => Slit {
+                up: 0.31,
+                low: 0.52,
                 ends: [1.36, 1.12],
                 level: 0.74,
                 dark: [0.26, 0.40, 0.28],
@@ -1082,23 +1114,7 @@ impl Plan {
                 sink: 0.58,
                 nose: 1.0,
                 lift: 0.075,
-                thick: 0.10,
-                sharp: 0.45,
-                fold: 0.12,
-                ..round
-            },
-            (AnimalEye::Puma | AnimalEye::Leopard | AnimalEye::Bobcat, _) => Slit {
-                up: 0.41,
-                low: 0.50,
-                ends: [1.36, 1.12],
-                level: 0.74,
-                dark: [0.17, 0.40, 0.28],
-                dive: 0.34,
-                reach: 0.66,
-                sink: 0.58,
-                nose: 1.0,
-                lift: 0.075,
-                thick: 0.10,
+                thick: 0.07,
                 sharp: 0.45,
                 fold: 0.12,
                 ..round

@@ -93,6 +93,8 @@ pub struct Learned {
     reflex: Reflex,
     /// How careful they are now.
     pub wits: Wits,
+    /// What they feel, as it shows in how they carry themselves.
+    pub mood: [f32; 7],
     startle: Option<Startle>,
     driver: BodyDriver,
     out: Output,
@@ -141,6 +143,7 @@ impl Learned {
             db,
             reflex: Reflex::new(u64::from(scale.to_bits())),
             wits: Wits::default(),
+            mood: [0.0; 7],
             startle: None,
             driver,
             out: Output::default(),
@@ -219,6 +222,7 @@ impl Learned {
         self.matcher.allowed.clear();
         self.matcher.allowed.extend(self.runs.iter().map(|r| run || !r));
         self.reflex.wits = self.wits;
+        self.reflex.mood = self.mood;
         self.reflex.follow(&mut self.matcher, pos / k, yaw, vel / k, &|p| ground(p * k) / k, &mut self.out);
         self.startle = self.reflex.startle().map(|s| Startle { at: s.at * k, ..s }).or(self.startle);
         self.scaled.rot.clone_from(&self.out.globals.rot);

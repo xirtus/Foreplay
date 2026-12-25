@@ -111,6 +111,7 @@ mod limbs;
 pub mod feeling;
 mod figures;
 pub mod metrics;
+pub mod mood;
 pub mod mired;
 pub mod music;
 pub mod own;

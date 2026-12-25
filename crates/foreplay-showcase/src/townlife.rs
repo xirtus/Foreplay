@@ -14,7 +14,7 @@
 //! instanced draws.
 
 use crate::mesh::{mat, Instance, InstancedSet, Mesh, Paint, Rng};
-use crate::vegetation::{bark, card, cell, leaf_tint, olive, shrub, tube, tuft, Crown};
+use crate::vegetation::{bark, card, cell, leaf_tint, shrub, tube, tuft, Crown};
 use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use foreplay_core::{expand_nanite_assemblies, AssemblyExpansionConfig, AssemblyScatterPlacement, AssemblyTransform, NaniteAssemblyCatalog, NaniteAssemblyPart, NaniteAssemblyPrefab, PcgPoint};
 use std::f32::consts::{PI, TAU};
@@ -405,7 +405,8 @@ fn proto_mesh(k: u32) -> (Mesh, bool) {
         g::GRASS_TUFT => (tuft(7108, 3, 0.18, 0.26, 0.3, cell::GRASS, 0.45), false),
         g::AC_UNIT => (ac_unit(), true),
         g::LEMON => (lemon_tree(7109), true),
-        g::OLIVE => (olive(7110), true),
+        // grown in steps: see `populate`
+        g::OLIVE => (Mesh::new(), true),
         g::TRAILING => (trailing(7111), true),
         g::CANOPY => (pergola_canopy(7113), true),
         g::VINE => (vine_canopy(7114), true),
@@ -529,7 +530,11 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
     let batch = expand_nanite_assemblies(&placements, &cat, &AssemblyExpansionConfig { max_total_instances: 60_000, ..Default::default() });
     let mut sets = Vec::new();
     for (gid, bucket) in &batch.buckets {
-        let (mesh, shadow) = proto_mesh(*gid);
+        let (mut mesh, shadow) = proto_mesh(*gid);
+        let mut far = Vec::new();
+        if *gid == g::OLIVE {
+            (mesh, far) = crate::trees::split(crate::trees::grow_one("town_olive"));
+        }
         let mut rng = Rng::new(0x70_11fe ^ *gid as u64);
         let instances: Vec<Instance> = bucket
             .instances
@@ -541,7 +546,7 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
                 Instance { pos: w.translation, yaw, scale: w.scale, tilt: Vec2::new(tx, tz), tint: [k * (1.0 + rng.range(-0.04, 0.04)), k, k * (1.0 + rng.range(-0.04, 0.04))], phase: rng.f() }
             })
             .collect();
-        sets.push(InstancedSet { name: format!("town_pcg_{}", PROTOS[*gid as usize]), mesh, instances, casts_shadow: shadow });
+        sets.push(InstancedSet { name: format!("town_pcg_{}", PROTOS[*gid as usize]), mesh, instances, casts_shadow: shadow, far });
     }
     // ivy grows as real stems on the wall with 3D leaf instances
     let ivy: Vec<&Anchor> = anchors.iter().filter(|a| a.kind == Kind::Ivy).collect();
@@ -552,7 +557,7 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
         }
         for (k, inst) in leaves.into_iter().enumerate() {
             if !inst.is_empty() {
-                sets.push(InstancedSet { name: format!("town_pcg_ivy_leaf_{k}"), mesh: ivy_leaf(k), instances: inst, casts_shadow: true });
+                sets.push(InstancedSet { name: format!("town_pcg_ivy_leaf_{k}"), mesh: ivy_leaf(k), instances: inst, casts_shadow: true, far: Vec::new() });
             }
         }
     }

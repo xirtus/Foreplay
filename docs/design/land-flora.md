@@ -1,6 +1,7 @@
 # Land plants with sliders
 
-`foreplay_flora::garden` gives every land plant of Flora one interface: 13 trees and shrubs, 6 ferns,
+`foreplay_flora::garden` gives every land plant of Flora one interface: 17 trees and shrubs (with stone pine, cypress, olive and
+coconut palm for a warm coast), 6 ferns,
 5 grasses, 15 flowers, wood sorrel, ribwort, moss, mushrooms, fallen leaves and twigs. A plant has 8 to
 15 sliders, and a colour or two that a person can pick. Trees that shed have seasons, leaves can be made
 of something else (waxy, velvet, dry paper, white edges, pale spots, red edges, frost).
@@ -39,6 +40,11 @@ without growing anything again. `Grown::native` holds a `LandGrown` with the sty
 | Grass tuft | 10,000 to 18,000 | 1,000 to 1,600 | 150 to 200 | |
 | Flowers | 9,000 to 143,000 | 2,300 to 37,000 | 640 to 10,000 | |
 | Moss, mushrooms, litter, small herbs | 2,300 to 11,000 | 800 to 4,700 | 130 to 2,200 | |
+
+`Style::grow_within(seed, lod, leaf_vertices)` grows a tree to a budget of your own. Under Flora's
+smallest one the wood is thinned to its largest branches too, about 600 triangles for a whole tree on a
+far hill. Fernbank Island draws all its 6,200 trees this way, in five steps of detail
+(`crates/foreplay-showcase/src/trees.rs`; which plant and sliders each name has is in `data/trees.json`).
 
 `Near` is for a tree right at the camera. For whole forests use Flora's own renderer.
 
