@@ -28,13 +28,13 @@ pub static SPINY: Plan = Plan {
     shell: &[
         [-54.0, 0.0, 0.0, 0.0, 0.0],
         [-54.0, 0.0, 31.0, 25.0, 19.0],
-        [-50.0, 0.0, 35.5, 30.0, 23.0],
-        [-35.0, 0.0, 38.0, 33.0, 26.0],
-        [-15.0, 0.0, 38.5, 34.0, 27.0],
-        [5.0, 0.0, 36.0, 32.5, 27.0],
-        [25.0, 0.0, 32.0, 28.5, 25.0],
-        [41.0, 0.0, 28.0, 23.0, 21.0],
-        [52.0, -1.0, 23.0, 16.0, 16.0],
+        [-50.0, 0.0, 34.0, 30.0, 23.0],
+        [-35.0, 0.0, 36.0, 33.0, 26.0],
+        [-15.0, 0.0, 36.5, 34.0, 27.0],
+        [5.0, 0.0, 35.0, 32.5, 27.0],
+        [25.0, 0.0, 31.0, 28.5, 25.0],
+        [41.0, 0.0, 26.5, 23.0, 21.0],
+        [52.0, -1.0, 21.5, 16.0, 16.0],
         [57.0, -3.0, 15.0, 8.0, 10.0],
         [58.0, -4.0, 0.0, 0.0, 0.0],
     ],
@@ -42,18 +42,18 @@ pub static SPINY: Plan = Plan {
     high: 45.0,
     nose: 0.08,
     thorns: &[
-        // Two great horns over the eyes, and those behind them.
-        thorn(0.740, 0.070, [0.18, 0.78, 1.0], 25.0, 5.6),
-        thorn(0.660, 0.060, [0.05, 0.55, 1.0], 10.0, 3.8),
-        thorn(0.590, 0.055, [0.05, 0.50, 1.0], 8.5, 3.4),
-        thorn(0.520, 0.050, [0.05, 0.45, 1.0], 7.5, 3.2),
-        thorn(0.730, 0.170, [0.60, 0.35, 1.0], 12.0, 3.8),
-        thorn(0.660, 0.175, [0.60, 0.35, 1.0], 9.0, 3.4),
-        thorn(0.590, 0.180, [0.60, 0.30, 1.0], 8.0, 3.2),
-        thorn(0.800, 0.030, [0.05, 0.40, 1.0], 6.0, 2.0),
-        thorn(0.850, 0.240, [0.70, 0.10, 1.0], 9.0, 3.0),
+        // Two great horns between the eyes, and those behind them.
+        thorn(0.745, 0.036, [-0.06, 0.50, 1.0], 21.0, 4.3),
+        thorn(0.660, 0.060, [0.05, 0.40, 1.0], 8.0, 2.8),
+        thorn(0.590, 0.055, [0.05, 0.36, 1.0], 7.0, 2.6),
+        thorn(0.520, 0.050, [0.05, 0.34, 1.0], 6.5, 2.5),
+        thorn(0.735, 0.180, [0.60, 0.35, 1.0], 6.0, 2.1),
+        thorn(0.670, 0.170, [0.60, 0.35, 1.0], 6.5, 2.4),
+        thorn(0.600, 0.175, [0.60, 0.30, 1.0], 6.0, 2.3),
+        thorn(0.800, 0.225, [0.70, 0.15, 1.0], 4.5, 1.8),
+        thorn(0.850, 0.250, [0.70, 0.10, 1.0], 6.0, 2.2),
     ],
-    rough: (130, 6.4),
+    rough: (120, 5.4),
     tail: Some(Tail {
         rings: [
             [20.0, 33.5, 26.0, 12.0],
@@ -79,37 +79,40 @@ pub static SPINY: Plan = Plan {
     ],
     feelers: &[
         Feeler {
-            root: [14.8, -5.0, 49.0],
-            base: [[22.0, 11.5], [21.0, 10.2], [20.0, 8.6]],
-            way: [0.62, 0.22, 1.0],
-            whip: [300.0, 5.6],
+            root: [15.2, 1.6, 49.0],
+            base: [[17.0, 8.8], [18.0, 7.9], [17.0, 6.8]],
+            way: [0.26, -0.16, 1.0],
+            whip: [300.0, 5.0],
             whips: 1,
             bend: [0.80, 0.62, 0.10],
         },
         Feeler {
-            root: [5.0, 3.0, 56.0],
-            base: [[26.0, 2.7], [20.0, 2.2], [18.0, 1.9]],
-            way: [0.24, -0.05, 1.0],
-            whip: [70.0, 1.3],
+            root: [4.2, -12.5, 59.0],
+            base: [[26.0, 2.5], [20.0, 2.0], [18.0, 1.7]],
+            way: [0.26, -0.22, 1.0],
+            whip: [70.0, 1.2],
             whips: 2,
             bend: [0.42, -0.35, 0.0],
         },
     ],
     eye: Eye {
-        root: [11.5, 12.5, 48.0],
-        way: [0.85, 0.55, 0.62],
-        stalk: 7.5,
-        ball: 5.4,
-        oval: 0.92,
+        root: [9.6, 13.2, 47.6],
+        way: [0.80, 0.50, 0.62],
+        stalk: 5.4,
+        ball: 3.3,
+        oval: 0.95,
     },
     mouth: ([7.0, -17.0, 38.0], 40.0, 4.0),
     doors: false,
     plates: &[
-        // The red plate between the feelers, with its two thorns, and the lip.
-        plate(0, [0.0, -1.5, 57.0], [6.4, 7.0, 5.0], -0.35),
-        plate(2, [2.6, -6.5, 60.5], [1.1, 2.4, 1.6], 0.9),
-        plate(3, [0.0, -12.5, 52.0], [6.5, 4.0, 5.0], 0.5),
-        plate(4, [3.0, -15.5, 50.0], [2.8, 3.4, 4.0], 0.2),
+        // The red plate between the feelers with its four thorns, the pink
+        // knobs beside it, and the lip.
+        plate(0, [0.0, 0.6, 60.2], [5.2, 8.2, 2.6], -0.22),
+        plate(2, [1.8, 1.6, 62.4], [0.9, 1.2, 1.4], -0.2),
+        plate(2, [2.8, -5.0, 64.2], [1.35, 1.6, 2.2], -0.2),
+        plate(1, [7.4, -2.4, 60.0], [2.6, 4.0, 3.4], -0.3),
+        plate(3, [0.0, -12.5, 54.0], [6.5, 4.0, 5.0], 0.5),
+        plate(4, [3.0, -15.5, 51.0], [2.8, 3.4, 4.0], 0.2),
     ],
     scale: [0.0, 0.0],
     hairy: 1.0,
@@ -124,13 +127,14 @@ fn hue(r: f32, g: f32, b: f32) -> Look {
 
 /// Orange of its edges.
 const FLAME: Vec3 = Vec3::new(0.58, 0.108, 0.010);
-const SAND: Vec3 = Vec3::new(0.25, 0.160, 0.090);
+const SAND: Vec3 = Vec3::new(0.23, 0.128, 0.078);
 
 fn spiny(s: &Place) -> Look {
     let p = s.p + vec3(300.0 * s.side, 60.0 * s.nth as f32, 0.0);
     let big = cloud(p * 0.085);
+    let mid = cloud(p * 0.24);
     let fine = cloud(p * 0.75);
-    let wine = hue(0.190, 0.014, 0.014);
+    let wine = hue(0.165, 0.012, 0.018);
     let dusk = hue(0.070, 0.016, 0.018);
     // Pits, each with a pale speck, are all over it.
     let (d, own) = dots(p * 0.48);
@@ -143,19 +147,23 @@ fn spiny(s: &Place) -> Look {
         Part::Shell => {
             c = c.over(
                 hue(0.32, 0.022, 0.016),
-                0.55 * smooth(0.0, 0.4, cloud(p * 0.11 + 9.0)),
+                0.55 * smooth(0.0, 0.4, cloud(p * 0.11 + 9.0)) * smooth(20.0, 40.0, s.p.z),
             );
             // Silt and turf lie between the thorns.
-            let silt = smooth(-0.12, 0.22, cloud(p * 0.16 + 4.0) + 0.25 * fine)
+            let silt = smooth(-0.45, 0.0, cloud(p * 0.16 + 4.0) + 0.25 * fine)
                 * smooth(0.36, 0.22, around(s.u));
             let mut mud = Look::of(SAND * (0.75 + 0.5 * cloud(p * 2.1)));
             mud.rough = 0.75;
-            mud.lift = 0.35 + 0.45 * cloud(p * 1.6);
-            c = c.over(mud, 0.72 * silt * smooth(56.0, 40.0, s.p.z));
+            mud.lift = 0.35 + 0.35 * cloud(p * 1.6) + 0.25 * fine;
+            mud.colour *= 1.0 + 0.45 * cloud(p * 0.9 + 6.0);
+            c = c.over(
+                mud,
+                0.88 * silt * smooth(46.0, 32.0, s.p.z) * smooth(-45.0, -41.0, s.p.z),
+            );
             // The groove of the neck, and one before the hind edge.
             let side = around(s.u);
             let neck = (s.p.z - 6.0 - 95.0 * side * side).abs();
-            c.lift -= 1.9 * smooth(3.2, 0.4, neck);
+            c.lift -= 1.3 * smooth(4.2, 0.4, neck);
             c.colour *= 1.0 - 0.45 * smooth(2.4, 0.3, neck);
             let hem = (s.p.z + 45.0).abs();
             c.lift -= 1.4 * smooth(2.6, 0.4, hem);
@@ -166,30 +174,60 @@ fn spiny(s: &Place) -> Look {
                 },
                 0.8 * smooth(1.8, 0.6, hem) * smooth(0.30, 0.20, side),
             );
-            // The face is pale, with scarlet.
-            let face = smooth(45.0, 53.0, s.p.z);
-            let band = smooth(-1.0, 3.0, s.p.y) * smooth(13.0, 9.0, s.p.y);
-            c = c.over(
-                hue(0.60, 0.36, 0.170),
-                0.92 * face * band * smooth(-0.45, 0.0, cloud(p * 0.20)),
+            // The face: flame round the eyes, a dark wall under the horns, a
+            // pink throat in rings, and a cream collar with black marks.
+            let (x, y) = (s.p.x.abs(), s.p.y);
+            let face = smooth(44.0, 49.0, s.p.z);
+            let (speck, _) = dots(p * 0.85);
+            let mut flame = hue(0.42, 0.070, 0.018);
+            flame = flame.over(hue(0.250, 0.016, 0.012), smooth(13.0, 18.0, y + 1.5 * mid));
+            flame.colour *= 1.0 + 0.4 * big + 0.25 * fine;
+            flame.lift = 0.25 * mid + 0.12 * fine;
+            // Black warts, each in a ring of gold.
+            let (wart, kin) = dots(p * 0.27);
+            let kin = smooth(0.45, 0.6, kin);
+            flame = flame.over(
+                hue(0.62, 0.260, 0.060),
+                0.8 * kin * smooth(0.36, 0.26, wart),
             );
-            let blot = vec3(s.p.x.abs() - 8.0, 0.9 * (s.p.y - 3.5), 0.0).length() + 1.6 * big;
-            c = c.over(
-                hue(0.020, 0.010, 0.016),
-                0.95 * face * smooth(2.6, 1.9, blot),
-            );
-            // The bridge between its eyes is ringed like a throat.
-            let bridge =
-                smooth(9.0, 6.5, s.p.x.abs()) * smooth(6.5, 8.0, s.p.y) * smooth(48.0, 51.0, s.p.z);
-            c = c.over(hue(0.44, 0.135, 0.110), 0.9 * bridge);
-            c.lift += bridge * 0.35 * (s.p.y * 3.4).sin();
-            c.lift += hollow(s.p, [12.5, 13.5, 50.0], 8.2, 2.6);
+            flame = flame.over(hue(0.020, 0.008, 0.010), kin * smooth(0.24, 0.18, wart));
+            flame.lift += 0.7 * kin * smooth(0.26, 0.05, wart);
+            let front = smooth(38.0, 47.0, s.p.z + 4.0 * mid);
+            c = c.over(flame, 0.9 * front * smooth(-4.0, 2.0, y));
+            let ragged = 1.6 * mid + 0.7 * fine;
+            let collar = smooth(17.5, 12.5, x + ragged)
+                * smooth(0.0, 2.0, y)
+                * smooth(14.0, 11.0, y + ragged + 0.15 * (x - 8.0).max(0.0));
+            let mut cream = hue(0.66, 0.385, 0.120)
+                .over(hue(0.52, 0.150, 0.028), smooth(7.0, 14.0, x + 2.5 * mid));
+            cream.lift = 0.35 * mid + 0.12 * fine - 0.8;
+            cream = cream.over(hue(0.30, 0.080, 0.030), 0.7 * smooth(0.34, 0.18, speck));
+            c = c.over(cream, face * collar);
+            let wall = smooth(10.5, 8.5, x) * smooth(13.4, 14.8, y);
+            c = c.over(hue(0.050, 0.008, 0.014), 0.95 * face * wall);
+            c.lift -= 2.6 * face * wall;
+            let throat = ((x / 7.6).powi(2) + ((y - 10.2) / 4.9).powi(2)).sqrt();
+            let throat = face * smooth(1.08, 0.92, throat);
+            let ring = ((y - 0.02 * x * x + 0.8 * mid) * 2.3).sin();
+            let mut pink = hue(0.52, 0.170, 0.125);
+            pink.colour *= 1.0 + 0.16 * ring + 0.25 * mid + 0.12 * fine;
+            pink.lift = 0.5 + 0.30 * ring + 0.2 * mid;
+            c = c.over(pink, throat);
+            let wedge = ((x - 11.4) / 2.7).abs() + ((y - 10.8 + 0.5 * (x - 11.4)) / 1.9).abs();
+            let bar = ((x - 6.9) / 1.4).abs().max(((y - 4.4) / 2.6).abs());
+            let mark = smooth(1.15, 0.85, wedge + 0.35 * mid + 0.2 * fine).max(smooth(
+                1.15,
+                0.85,
+                bar + 0.25 * mid + 0.2 * fine,
+            ));
+            c = c.over(hue(0.016, 0.008, 0.010), 0.97 * face * mark);
+            c.lift += hollow(s.p, [14.2, 15.5, 50.5], 6.0, 2.4);
             let below = smooth(0.30, 0.40, side);
             c = c.over(hue(0.52, 0.27, 0.145), 0.7 * below);
             c.lift += 0.35 * pit * (1.0 - silt);
         }
         Part::Ring => {
-            c = c.over(hue(0.31, 0.022, 0.022), 0.6);
+            c = c.over(hue(0.185, 0.012, 0.026), 0.6);
             let side = around(s.u);
             let across = s.t - 0.505 - 0.010 * (side * 40.0).sin();
             // A groove full of short hair on either side of the middle.
@@ -197,7 +235,7 @@ fn spiny(s: &Place) -> Look {
             let groove = smooth(0.030, 0.014, across.abs()) * there;
             c.lift -= 1.1 * smooth(0.040, 0.016, across.abs()) * there;
             let fur = Look {
-                colour: vec3(0.60, 0.250, 0.085)
+                colour: vec3(0.50, 0.135, 0.034)
                     * (0.65
                         + 0.7 * smooth(-0.3, 0.4, cloud(vec3(p.x * 3.4, p.y * 1.2, p.z * 0.6)))),
                 rough: 0.8,
@@ -205,7 +243,7 @@ fn spiny(s: &Place) -> Look {
                 clear: 0.0,
             };
             c = c.over(fur, groove);
-            let hem = smooth(0.735, 0.765, s.t);
+            let hem = smooth(0.755, 0.775, s.t) * smooth(0.815, 0.795, s.t);
             c = c.over(
                 Look {
                     lift: 0.25,
@@ -213,8 +251,8 @@ fn spiny(s: &Place) -> Look {
                 },
                 0.85 * hem,
             );
-            c.lift -= 0.7 * smooth(0.020, 0.004, (s.t - 0.715).abs());
-            c = c.over(hue(0.70, 0.50, 0.34), 0.55 * pit * (1.0 - groove));
+            c.lift -= 0.7 * smooth(0.020, 0.004, (s.t - 0.742).abs());
+            c = c.over(hue(0.70, 0.50, 0.34), 0.16 * pit * (1.0 - groove));
             c = c.over(hue(0.55, 0.33, 0.19), 0.85 * smooth(0.29, 0.34, side));
             c.rough = 0.27 + 0.4 * groove;
         }
@@ -243,14 +281,14 @@ fn spiny(s: &Place) -> Look {
         }
         Part::Leg => {
             // Dark, with a stripe of flame above and below.
-            c = hue(0.085, 0.018, 0.022);
+            c = hue(0.040, 0.012, 0.016);
             c.colour *= 1.0 + 0.4 * fine;
             let top = around(s.u + 0.012 * big);
             let stripe = smooth(0.085, 0.055, top).max(0.8 * smooth(0.385, 0.42, top));
             c = c.over(Look::of(FLAME * (1.0 + 0.25 * fine)), 0.96 * stripe);
             let knee = smooth(0.12, 0.02, s.t).max(smooth(0.93, 0.98, s.t));
             c = c.over(hue(0.66, 0.140, 0.030), 0.7 * knee);
-            c = c.over(hue(0.52, 0.240, 0.085), 0.35 * pit);
+            c = c.over(hue(0.52, 0.240, 0.085), 0.10 * pit);
             if s.seg == 3 {
                 c = c.over(hue(0.56, 0.170, 0.035), 0.75);
                 c = c.over(hue(0.050, 0.022, 0.015), smooth(0.80, 0.90, s.t));
@@ -258,16 +296,29 @@ fn spiny(s: &Place) -> Look {
             c.rough = 0.26;
         }
         Part::Base => {
-            c = c.over(hue(0.34, 0.062, 0.060), 0.55 + 0.35 * big);
+            c = c.over(hue(0.30, 0.060, 0.062), 0.60 + 0.35 * big);
             c = c.over(
                 hue(0.64, 0.40, 0.27),
                 0.5 * smooth(0.12, 0.02, s.t).max(smooth(0.90, 0.97, s.t)),
             );
             c = c.over(
                 hue(0.06, 0.016, 0.018),
-                0.7 * smooth(0.18, 0.42, cloud(p * 0.28 + 2.0)),
+                0.6 * smooth(0.18, 0.42, cloud(p * 0.28 + 2.0)),
             );
-            c.lift += 0.5 * big;
+            c.lift += 0.5 * big + 0.55 * mid + 0.15 * fine;
+            // Silt clings between its thorns, and its folds are pale.
+            let mut mud = Look::of(SAND * (0.9 + 0.5 * fine));
+            mud.rough = 0.7;
+            mud.lift = c.lift + 0.15;
+            c = c.over(mud, 0.55 * smooth(0.0, 0.35, cloud(p * 0.33 + 7.0)));
+            c = c.over(hue(0.62, 0.36, 0.28), 0.5 * smooth(0.05, 0.0, mid.abs()));
+            if s.nth == 0 && s.seg == 0 {
+                // The first ring is smooth and cream above.
+                c = c.over(
+                    hue(0.56, 0.270, 0.110),
+                    0.9 * smooth(0.34, 0.16, around(s.u + 0.05 * big)),
+                );
+            }
             if s.nth == 1 {
                 c = hue(0.60, 0.150, 0.030);
                 c.colour *= 1.0 + 0.3 * fine;
@@ -278,9 +329,9 @@ fn spiny(s: &Place) -> Look {
             let turn = if s.nth == 0 { 170.0 } else { 90.0 };
             let ring = (s.t * turn * std::f32::consts::TAU).sin();
             if s.nth == 0 {
-                c = hue(0.235, 0.050, 0.040);
-                c = c.over(hue(0.40, 0.145, 0.080), 0.6 * smooth(0.0, 0.5, big));
-                c.lift = 0.26 * ring * (1.0 - 0.8 * s.t);
+                c = hue(0.150, 0.042, 0.038);
+                c = c.over(hue(0.26, 0.110, 0.075), 0.6 * smooth(0.0, 0.5, big));
+                c.lift = 0.13 * ring * (1.0 - 0.8 * s.t);
             } else {
                 c = Look::of(FLAME * 0.9);
                 c.lift = 0.05 * ring;
@@ -292,32 +343,41 @@ fn spiny(s: &Place) -> Look {
         }
         Part::Eye => c = night(s),
         Part::Thorn => {
-            c = hue(0.30, 0.026, 0.018)
-                .over(hue(0.46, 0.135, 0.050), 0.8 * smooth(0.35, 0.02, s.t));
-            c = c.over(hue(0.026, 0.012, 0.014), smooth(0.18, 0.52, s.t));
+            // Brown as the shell about it, with a dusky point.
+            c = hue(0.150, 0.045, 0.028).over(hue(0.060, 0.018, 0.018), smooth(0.25, 0.65, s.t));
+            c = c.over(hue(0.30, 0.150, 0.090), 0.5 * smooth(0.80, 0.98, s.t));
+            if s.nth < 100 && s.seg == 0 && s.nth > 3 {
+                // Those of the face are black in a ring of flame.
+                c = hue(0.50, 0.110, 0.020).over(hue(0.020, 0.009, 0.010), smooth(0.24, 0.36, s.t));
+            }
             if s.nth == 0 && s.seg == 0 {
-                // The horns are banded.
-                let band = (s.t * 9.0 + 0.4 * big).sin();
-                c = hue(0.150, 0.022, 0.020).over(
-                    hue(0.66, 0.22, 0.060),
-                    smooth(0.2, 0.7, band) * smooth(0.95, 0.6, s.t),
+                // The horns are wine red, dark below, with a pale point.
+                let under = smooth(0.24, 0.32, around(s.u));
+                c = hue(0.200, 0.024, 0.016).over(hue(0.050, 0.010, 0.014), under);
+                c = c.over(
+                    hue(0.42, 0.110, 0.030),
+                    0.7 * smooth(0.05, 0.02, (around(s.u) - 0.25).abs()),
                 );
-                c = c.over(hue(0.024, 0.010, 0.012), smooth(0.72, 0.90, s.t));
+                c = c.over(hue(0.46, 0.300, 0.200), 0.8 * smooth(0.82, 0.98, s.t));
             }
             c.rough = 0.24;
         }
         Part::Mouth => match s.nth {
             0 => {
                 // Scarlet, with two dark eyespots.
-                c = hue(0.46, 0.060, 0.030).over(hue(0.56, 0.20, 0.10), smooth(0.0, 0.4, fine));
-                let spot = vec3(s.p.x.abs() - 2.6, s.p.y + 1.0, 0.0).length();
-                c = c.over(
-                    hue(0.045, 0.014, 0.020),
-                    smooth(1.5, 1.0, spot + 0.2 * fine),
-                );
+                c = hue(0.44, 0.050, 0.030)
+                    .over(hue(0.54, 0.150, 0.070), smooth(0.0, 0.4, fine + 0.6 * mid));
                 c.lift -= 0.5 * smooth(1.6, 0.0, s.p.x.abs());
             }
-            2 => c = hue(0.045, 0.014, 0.020),
+            1 => {
+                c = hue(0.50, 0.120, 0.110).over(hue(0.30, 0.040, 0.050), smooth(-0.1, 0.3, fine));
+            }
+            2 => {
+                c = hue(0.40, 0.060, 0.030).over(
+                    hue(0.030, 0.010, 0.014),
+                    smooth(0.9, 0.6, 2.0 * around(s.u)),
+                )
+            }
             3 => c = hue(0.46, 0.24, 0.14).over(hue(0.30, 0.040, 0.030), smooth(0.0, 0.3, big)),
             4 => {
                 c = Look {

@@ -1,6 +1,6 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones|organs]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones|organs]`
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
@@ -725,6 +725,10 @@ fn main() {
         "german_shepherd" => Plan::german_shepherd(seed),
         "coyote" => Plan::coyote(seed),
         "fox" => Plan::fox(seed),
+        "husky" => Plan::husky(seed),
+        "dachshund" => Plan::dachshund(seed),
+        "greyhound" => Plan::greyhound(seed),
+        "bulldog" => Plan::bulldog(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
         "pig" => Plan::pig(seed),
@@ -786,7 +790,7 @@ fn main() {
         "start" | "stop" => (8.0, Head::Easy),
         "canter" => (6.0, Head::Easy),
         "gallop" => (if who == "horse" { 13.0 } else { 9.5 }, Head::Easy),
-        "graze" => (0.0, Head::Ground),
+        "graze" => (0.0, Head::Graze),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
         _ => (0.0, Head::Easy),
     };
@@ -826,10 +830,28 @@ fn main() {
         want.speed = 0.0;
     }
     let lies = what == "lie";
-    walker.rest(lies);
+    walker.rest(lies || what == "rise");
     if lies && frames == 1 {
         walker.settle();
         walker.step(0.005, &want, ground);
+    }
+    if what == "rise" {
+        walker.settle();
+        for _ in 0..600 {
+            walker.step(0.005, &want, ground);
+        }
+        walker.rest(false);
+    }
+    // Lying down and getting up take as long as they take.
+    let mut takes = frames as f32;
+    if frames > 1 && matches!(what.as_str(), "lie" | "rise") {
+        let (mut first, to) = (walker.clone(), if lies { 1.0 } else { 0.0 });
+        takes = 0.0;
+        while first.down() != to {
+            first.step(0.01, &want, ground);
+            takes += 0.01;
+        }
+        println!("{who} takes {takes:.1} s");
     }
     let (w, h) = if frames > 1 { (430, 400) } else { (1200, 900) };
     let columns = frames.min(4);
@@ -910,7 +932,7 @@ fn main() {
             }
         } else {
             for _ in 0..100 {
-                walker.step(0.01, &want, ground);
+                walker.step(takes / frames.max(2) as f32 / 90.0, &want, ground);
             }
         }
     }

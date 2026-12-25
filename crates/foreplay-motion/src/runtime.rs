@@ -133,6 +133,63 @@ impl Matcher {
         }
     }
 
+    /// When foot `k` (0 = left) comes down, if the motion plays on as it is,
+    /// and where its ankle is then: seconds from now, and the place over a
+    /// floor at 0. `None` for a foot that stays up for a second.
+    #[must_use]
+    pub fn landing(&self, k: usize) -> Option<(f32, Vec3)> {
+        let db = &*self.db;
+        let (mut pos, mut yaw) = (self.pos, self.yaw);
+        for n in 0..db.fps as usize {
+            let f = db.frames.get(self.cur + n).filter(|f| f.clip == db.frames[self.cur].clip)?;
+            if f.contact[k] {
+                let at = Vec3::from_slice(&f.raw[k * 3..k * 3 + 3]);
+                return Some((n as f32 / db.fps, pos + yaw_quat(yaw) * at));
+            }
+            pos += yaw_quat(yaw) * f.step_pos;
+            yaw += f.step_yaw;
+        }
+        None
+    }
+
+    /// Goes on from a pose that something else made (a stumble): `now` and
+    /// `before`, a frame earlier, over a floor at 0. Foot `down` has just come
+    /// down and stays where it is; `clip` is what to go on with.
+    pub fn resume(&mut self, clip: &str, before: &Globals, now: &Globals, down: usize, velocity: Vec3) {
+        let db = self.db.clone();
+        let local = |g: &Globals, yaw: f32| -> Vec<Quat> {
+            (0..g.rot.len())
+                .map(|j| match db.skeleton.parents[j] {
+                    Some(p) => g.rot[p].inverse() * g.rot[j],
+                    None => yaw_quat(yaw).inverse() * g.rot[j],
+                }.normalize())
+                .collect()
+        };
+        self.yaw = crate::skeleton::yaw_of(now.rot[0]);
+        self.cur = db.clip_index(clip).map_or(self.cur, |c| db.clip_start[c]);
+        self.start_on(down);
+        let to = pose_vel(&db, self.cur);
+        self.pos = now.pos[0].with_y(0.0) - yaw_quat(self.yaw) * to.hips.with_y(0.0);
+        let dt = 1.0 / db.fps;
+        let (rot, was) = (local(now, self.yaw), local(before, self.yaw));
+        let back = yaw_quat(self.yaw).inverse();
+        let step = db.frames[self.cur].step_pos / dt;
+        self.shown = PoseVel {
+            ang: was.iter().zip(&rot).map(|(a, b)| ang_vel(*a, *b, dt)).collect(),
+            hips: back * (now.pos[0] - self.pos),
+            hips_vel: back * ((now.pos[0] - before.pos[0]) / dt) - step,
+            rot,
+        };
+        self.inert.transition(&self.shown, &to);
+        self.locks = FootLocks::default();
+        let shown = now.pos[db.rig.legs[down].ankle];
+        let print = &mut self.locks.feet[down];
+        (print.weight, print.shown, print.target) = (1.0, shown, shown);
+        self.sim.vel = velocity;
+        self.since_search = 0;
+        self.sideways = 0;
+    }
+
     fn query(&self, wish: &Wish) -> [f32; DIMS] {
         let mut raw = self.db.frames[self.cur].raw;
         let inv = yaw_quat(self.yaw).inverse();

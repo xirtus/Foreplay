@@ -163,16 +163,16 @@ impl Plan {
         }
         // Its head, roughly: what tells the skin which bone it hangs on.
         for (a, b, r, wide) in [
-            (-1.00, -0.70, [0.155, 0.150], 1.50),
-            (-0.70, -0.40, [0.140, 0.090], 1.45),
+            (-1.00, -0.70, [0.165, 0.162], 1.45),
+            (-0.70, -0.40, [0.152, 0.106], 1.40),
             (
                 -0.40,
                 -0.06,
-                [0.075, 0.060],
+                [0.092, 0.072],
                 if who == Croc::Alligator { 2.2 } else { 1.45 },
             ),
         ] {
-            let at = |z: f32| q(0.0, -0.105 + 0.02 * smooth(-0.3, -0.8, z), z);
+            let at = |z: f32| q(0.0, -0.114 + 0.02 * smooth(-0.3, -0.8, z), z);
             put(HEAD, at(a), at(b), r.map(|r| r * h), wide, 0.03);
         }
         for side in [1.0, -1.0] {
@@ -389,7 +389,11 @@ fn teeth(hide: &Hide, body: &mut Body, root: f32) {
                     body.vertices.push(Vertex {
                         pos: a.lerp(b, v) + out * wide,
                         normal: (out + way * 0.25).normalize(),
-                        colour: vec3(0.34, 0.19, 0.075).lerp(vec3(0.62, 0.50, 0.32), v),
+                        colour: if hide.who == Croc::Crocodile {
+                            vec3(0.24, 0.105, 0.032).lerp(vec3(0.54, 0.37, 0.17), v)
+                        } else {
+                            vec3(0.50, 0.38, 0.22).lerp(vec3(0.72, 0.66, 0.52), v)
+                        },
                         rough: 0.28,
                         hair: 0.0,
                         grain: way,

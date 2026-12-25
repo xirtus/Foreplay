@@ -42,7 +42,8 @@ many times slower than life the film plays; leave it out when nobody knows.
 ```
 
 Points of a bird: bill, eye, left and right shoulder, wrist and tip, tail. Points of a swimmer: snout, eye, chest, back,
-stock (the thin part), tail.
+stock (the thin part), tail. These help and may be left out: loin (halfway from back fin to stock), fin tip, fin foot, belly
+(across the body from the fin foot). Mark the middle of the body as the outline shows it, not a spot on its side.
 **How to film.** A bird best from its front corner or its back corner, about 45° off, three beats or more, all of both wings
 in the picture, from far away with zoom, not from close by. Straight at the camera or straight from the side is the worst: then nobody can
 see how far the wings are turned, and the errors get wide. Film a dolphin or whale from the side, a fish or shark from above, or the beat does not show.
@@ -64,9 +65,13 @@ see how far the wings are turned, and the errors get wide. Film a dolphin or wha
 * **Taken for granted:** both wings beat alike, the line from wrist to wingtip does not change its length, the camera is far away.
   A camera on the bird breaks the last one. The report shows by how much the points miss the worked-out body; more than about 3% of
   the span says that something taken for granted is not true.
+* **A swimmer at a slant.** One that comes closer and turns while it kicks is put back into a true side view: the pieces between
+  the points keep their length while the body bends, so pieces that point along and pieces that point across tell how large it
+  is and how far it is turned away. Where the film does not say that clearly, a straight view is taken, and the doubt goes into the errors.
+  Each piece's angle over the beat is reported beside the swings: an angle does not care how the camera moves up and down.
 * **Not to be had this way:** the elbow (feathers cover it), the twist of the hand, metres, and beats a second when the
   film was slowed down.
 
 Tests: a made-up bird seen at a slant, with noise, a shoulder that never shows and a wingtip that gets lost, comes back within 2° (root
 mean square) in every joint, and nine of ten values lie within twice their stated error. A made-up swimmer gives back its
-wave.
+wave, also when it comes closer and turns from 52° away to a side view meanwhile (every angle within 2.5°).

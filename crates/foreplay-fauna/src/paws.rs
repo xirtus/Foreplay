@@ -286,7 +286,8 @@ impl Plan {
             .collect();
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
-            let thin = if s.sight == AnimalEye::Wolf {
+            // A dog's runs out to a point at its corner.
+            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox") {
                 let (from, to, less) = if s.dog.is_some() { (0.15, 0.50, 0.94) } else { (0.70, 1.0, 0.72) };
                 1.0 - less * smooth(from, to, out)
             } else {
@@ -475,11 +476,15 @@ impl Plan {
                 Self::spike(body, id, 0.0065 * tall, fine * 0.3, 0.6, at, |_| ink);
             }
         }
+        let small = matches!(self.name, "coyote" | "red fox");
         // Those of a dog are fine, and few are seen.
         let (count, thin) = match self.sight {
+            // Black and long on a fox and a coyote.
+            _ if small => (36, 0.0026),
             AnimalEye::Wolf => (24, 0.0016),
             AnimalEye::Raccoon | AnimalEye::Lynx => (30, 0.0020),
-            AnimalEye::Hare | AnimalEye::Squirrel => (36, 0.0022),
+            AnimalEye::Hare => (36, 0.0008),
+            AnimalEye::Squirrel => (36, 0.0012),
             AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
             _ if self.masked().is_some() => (44, 0.001_5 / self.skin.size),
@@ -492,7 +497,9 @@ impl Plan {
             let (row, col) = ((i / 2 % 3) as f32 - 1.0, (i / 6) as f32 / 5.0);
             // Three rows on each side, the longest at the back.
             // A dog's stand far apart, along the whole lip.
-            let wide = if self.sight == AnimalEye::Wolf {
+            let wide = if small {
+                1.1
+            } else if self.sight == AnimalEye::Wolf {
                 2.2
             } else {
                 1.0

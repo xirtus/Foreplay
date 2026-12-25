@@ -204,8 +204,8 @@ impl Beast {
 
         // The hair of a hare is a third as thick as a wolf's.
         let fine = match plan.name {
-            "snowshoe hare" => 0.34,
-            "red squirrel" => 0.20,
+            "snowshoe hare" => 0.26,
+            "red squirrel" => 0.15,
             "house mouse" => 0.11,
             "coyote" => 0.86,
             "red fox" => 0.66,
@@ -213,6 +213,7 @@ impl Beast {
         };
         let male = plan.drawn_lids();
         let lion = plan.name == "lion";
+        let small = matches!(plan.name, "coyote" | "red fox");
         let area = |t: &Tri| (t.c[1].p - t.c[0].p).cross(t.c[2].p - t.c[0].p).length() * 0.5;
         let skin: Vec<(usize, f32)> = grown
             .indices
@@ -281,6 +282,14 @@ impl Beast {
                     .lerp(flat, smooth(0.96, 0.80, flat.dot(n)))
                     .normalize_or(n);
                 let lie = (lie - n * lie.dot(n)).normalize_or(lie);
+                // On the crown of a coyote and a fox it stands half up.
+                let lie = if small && usize::from(grown.vertices[ids[0]].bones[0]) == bone::HEAD {
+                    let long = grown.vertices[ids[0]].hair;
+                    let up = smooth(0.30, 0.75, n.y) * smooth(0.006 * fine, 0.012 * fine, long);
+                    (lie + n * 0.7 * up).normalize_or(lie)
+                } else {
+                    lie
+                };
                 let colour = mix(&|i| grown.vertices[i].colour);
                 let long = (0..3)
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
@@ -315,7 +324,8 @@ impl Beast {
             plain(&mut tris, body, rng);
         } else {
             // It carries a hare on its broad feet.
-            let deep = if fine < 0.5 || still { 0.15 } else { fine };
+            let short = plan.name == "dog" && plan.hip < 0.35;
+            let deep = if fine < 0.5 || still || short { 0.15 } else { fine };
             if summer {
                 crate::floor::lay(&mut tris, body, ground, rng);
             } else {

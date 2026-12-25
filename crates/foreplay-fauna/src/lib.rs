@@ -89,6 +89,7 @@ mod lids;
 mod lion_coat;
 mod lynx;
 pub mod macaw;
+pub mod manatee;
 mod marine;
 mod mask;
 mod monarch_wing;
