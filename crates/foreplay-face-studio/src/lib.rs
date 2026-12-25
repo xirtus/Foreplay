@@ -1,74 +1,79 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Face Studio: a panel to shape a Persona face with the mouse.
+//! Persona: a window to make a person.
 //!
-//! Drag a point to move that part of the face, Shift-drag to pull it out or push
-//! it in, click it with Alt to pin it, double-click to let it go. Drag beside the
-//! face to turn the head. Everything it edits is a
-//! [`FaceDraft`](foreplay_persona::face_studio::FaceDraft), which saves as text.
+//! The person stands in the middle. Down the left are the parts of a person;
+//! on the right, for the part that is open, pictures to take it from somebody
+//! else and dials for every number behind it. Points on the face can be
+//! dragged, pulled out and pinned; a click on another part of the face opens
+//! that part. Everything it edits is a
+//! [`PersonDraft`](foreplay_persona::person_draft::PersonDraft), which saves as
+//! text.
 
+mod alive;
+pub mod body;
+pub mod cards;
+pub mod chance;
+pub mod knobs;
+mod shelf;
+mod stage;
+pub mod theme;
+
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use egui::{Color32, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
-use foreplay_motion::{
-    EgmFaceConstraints, FaceContext, FaceInstinct, FaceJepa, FaceMuscleState, RigClass,
-    SomaFaceCraft, SpeechVisemeDriver,
-};
-use foreplay_people::{Expression, FaceMuscles, MicroPulse, MicroPulseKind};
+use egui::{Align2, FontId, Key, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use foreplay_people::FaceMuscles;
 use foreplay_persona::PersonaShapeSpace;
-use foreplay_persona::face_anthropometry::{FluctuatingAsymmetry, NaturalHairTone};
-use foreplay_persona::face_build::FaceBuild;
-use foreplay_persona::face_cast::{CAST_SETS, is_caveman_pack};
-use foreplay_persona::face_control::{ControlInfo, Group, LIMIT, Side, controls, on_midline};
-use foreplay_persona::face_instinct_bridge::{
-    SomaCraftPreset, apply_craft_fallback, face_muscles_to_instinct, instinct_to_face_muscles,
-};
-use foreplay_persona::face_studio::{FaceDraft, History, Look, Picture, PointMark, StudioWorker};
+use foreplay_persona::face_studio::{FaceDraft, History, Look, Picture, StudioWorker};
+use foreplay_persona::person_draft::PersonDraft;
 
-const MINT: Color32 = Color32::from_rgb(80, 255, 220);
-const PINK: Color32 = Color32::from_rgb(255, 80, 200);
-/// How near the mouse must come to a point (screen points).
-const REACH: f32 = 14.0;
-/// Rest before the finished picture is drawn.
-const STILL: Duration = Duration::from_millis(350);
+use body::{BodyLook, BodyPicture, BodyWorker};
+use cards::Cards;
+use knobs::{Area, Knob, Page, Reading};
+use theme::{DIM, Dial, MINT, NIGHT, PALE, PINK, PLUM, Turned, VIOLET};
 
-/// Time for one picture while something moves.
-const SMOOTH: Duration = Duration::from_millis(90);
-
-/// Frame rate for synthesized speech viseme timelines.
-const SPEECH_FPS: f32 = 30.0;
-/// Default text for the live Speech Director bar.
-const DEFAULT_SPEECH_TEXT: &str = "Hello world! Amazing to meet you.";
-
-/// A point being dragged.
-struct Grab {
-    point: PointMark,
-    /// The draft and the picture the drag began on.
-    before: FaceDraft,
-    picture: Picture,
-    from: Pos2,
-    /// Screen points per pixel of that picture.
-    k: f32,
+/// The finest head there is: the file named by `FOREPLAY_PERSONA_PSSP`, or the
+/// one `scripts/persona/fetch_mhr.sh lod0` makes. Without either, the game mesh.
+pub(crate) fn finest_head() -> Option<PersonaShapeSpace> {
+    let named = std::env::var_os("FOREPLAY_PERSONA_PSSP").map(PathBuf::from);
+    let path = named.unwrap_or_else(|| "assets/persona/mhr_lod0_face.pssp".into());
+    PersonaShapeSpace::from_bytes(&std::fs::read(path).ok()?).ok()
 }
 
-/// The Face Studio panel. Give it a [`Ui`] every frame.
+/// The Persona panel. Give it a [`Ui`] every frame.
 pub struct FaceStudioPanel {
-    draft: FaceDraft,
-    history: History,
-    /// The draft when the mouse went down on a slider.
-    before: Option<FaceDraft>,
-    look: Look,
-    expression: Expression,
+    draft: PersonDraft,
+    history: History<PersonDraft>,
+    /// The draft when the mouse went down on a dial.
+    before: Option<PersonDraft>,
+    /// What the dials show, for the draft it was read from.
+    read: Option<(PersonDraft, Reading)>,
+    page: Page,
+    /// Areas that picking and shuffling leave alone.
+    keep: HashSet<Area>,
+    /// Both sides of the face move together.
+    mirror: bool,
+    /// The expression, muscle by muscle.
+    muscles: FaceMuscles,
     amount: f32,
     /// When the face began to blink and look around by itself.
     living: Option<Instant>,
-    /// Both sides of the face move together.
-    mirror: bool,
-    show_points: bool,
+    alive: alive::Director,
+
     search: String,
-    path: String,
-    message: String,
+    people: shelf::People,
+    surprise: shelf::Surprise,
+    cards: Option<Cards>,
+
+    look: Look,
+    body_look: BodyLook,
+    whole_body: bool,
+    show_points: bool,
+    /// The person as they came, while the button is held.
+    compare: bool,
+    grab: Option<stage::Grab>,
     worker: Option<StudioWorker>,
     asked: Option<(FaceDraft, Look)>,
     changed: Instant,
@@ -78,30 +83,21 @@ pub struct FaceStudioPanel {
     draft_size: f32,
     picture: Option<Picture>,
     texture: Option<egui::TextureHandle>,
-    grab: Option<Grab>,
-    // Live Speech & Instinct Director state (One Blink via `RestingFace` + `Look::pulse`)
-    speech_text: String,
-    speech_frames: Vec<FaceMuscleState>,
-    speech_started: Option<Instant>,
-    use_instinct: bool,
-    use_jepa: bool,
-    craft_preset: SomaCraftPreset,
-    craft: Option<SomaFaceCraft>,
-    instinct: Option<FaceInstinct>,
-    jepa: Option<FaceJepa>,
-    prev_instinct_state: FaceMuscleState,
-    instinct_state: FaceMuscleState,
-    instinct_ctx: FaceContext,
-    micro_active_until: Option<Instant>,
-    flash_started_living: bool,
-    use_fluctuating_asymmetry: bool,
-    last_director_tick: Instant,
-    director_phase_s: f32,
+    body_worker: Option<BodyWorker>,
+    body_asked: Option<(PersonDraft, BodyLook)>,
+    body_changed: Instant,
+    body: Option<(BodyPicture, egui::TextureHandle)>,
+
+    path: String,
+    message: String,
+    /// Where everything on screen is, by name, for tests that click.
+    pub seen: Option<Vec<(String, Rect)>>,
 }
 
 impl std::fmt::Debug for FaceStudioPanel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FaceStudioPanel")
+            .field("page", &self.page)
             .field("draft", &self.draft)
             .finish_non_exhaustive()
     }
@@ -112,18 +108,30 @@ impl Default for FaceStudioPanel {
         let now = Instant::now();
         // Always default to the newest face set via `FaceDraft::default()`.
         Self {
-            draft: FaceDraft::default(),
+            draft: PersonDraft::default(),
             history: History::default(),
             before: None,
-            look: Look::default(),
-            expression: Expression::Neutral,
+            read: None,
+            page: Page::Pick,
+            keep: HashSet::new(),
+            mirror: true,
+            muscles: FaceMuscles::default(),
             amount: 1.0,
             living: None,
-            mirror: true,
-            show_points: true,
+            alive: alive::Director::default(),
             search: String::new(),
-            path: "my-face.face".into(),
-            message: String::new(),
+            people: shelf::People::default(),
+            surprise: shelf::Surprise::default(),
+            cards: None,
+            look: Look {
+                zoom: 0.88,
+                ..Look::default()
+            },
+            body_look: BodyLook::default(),
+            whole_body: false,
+            show_points: true,
+            compare: false,
+            grab: None,
             worker: None,
             asked: None,
             changed: now,
@@ -131,96 +139,59 @@ impl Default for FaceStudioPanel {
             draft_size: 0.5,
             picture: None,
             texture: None,
-            grab: None,
-            speech_text: DEFAULT_SPEECH_TEXT.into(),
-            speech_frames: Vec::new(),
-            speech_started: None,
-            use_instinct: false,
-            use_jepa: true,
-            craft_preset: SomaCraftPreset::Neutral,
-            craft: None,
-            instinct: None,
-            jepa: None,
-            prev_instinct_state: FaceMuscleState::neutral(),
-            instinct_state: FaceMuscleState::neutral(),
-            instinct_ctx: FaceContext {
-                arousal: 0.25,
-                ..FaceContext::default()
-            },
-            micro_active_until: None,
-            flash_started_living: false,
-            use_fluctuating_asymmetry: false,
-            last_director_tick: now,
-            director_phase_s: 0.0,
+            body_worker: None,
+            body_asked: None,
+            body_changed: now,
+            body: None,
+            path: "my-person.persona".into(),
+            message: String::new(),
+            seen: None,
         }
     }
 }
 
-/// Natural speaking duration in seconds for arbitrary text.
-fn speech_duration_for(text: &str) -> f32 {
-    let chars = text.chars().filter(|c| !c.is_whitespace()).count();
-    (chars as f32 * 0.085 + 0.35).clamp(0.6, 30.0)
-}
-
-/// Merges active speech viseme articulation onto an emotional/instinct base
-/// state: upper-face expression (brows, eyes, cheeks) stays intact while
-/// speech drives jaw/lip/tongue articulation and blends smile corners.
-fn merge_speech_viseme(base: &mut FaceMuscleState, speech: &FaceMuscleState) {
-    const SPEECH_OWNED: &[usize] = &[
-        14, 15, // levator_labii
-        22, 23, // depressor_labii
-        26, 27, // orbicularis_oris
-        34, 35, // funnel
-        36, 37, // roll_upper_lip
-        38, 39, // roll_lower_lip
-        40, 41, // lip_press
-        42, 43, // lip_tighten
-        44, 45, // lips_together
-        57, // jaw_open
-        60, // jaw_forward
-        62, 63, 64, // tongue_out, tongue_side, tongue_up
-    ];
-    for &idx in SPEECH_OWNED {
-        base.values[idx] = speech.values[idx];
-    }
-    for idx in [16, 17, 24, 25] {
-        base.values[idx] = base.values[idx].max(speech.values[idx]);
-    }
-    base.sanitized();
-}
-
-/// The finest head there is: the file named by `FOREPLAY_PERSONA_PSSP`, or the
-/// one `scripts/persona/fetch_mhr.sh lod0` makes. Without either, the game mesh.
-fn finest_head() -> Option<PersonaShapeSpace> {
-    let named = std::env::var_os("FOREPLAY_PERSONA_PSSP").map(PathBuf::from);
-    let path = named.unwrap_or_else(|| "assets/persona/mhr_lod0_face.pssp".into());
-    PersonaShapeSpace::from_bytes(&std::fs::read(path).ok()?).ok()
-}
-
-/// `brow_inner_up` as "Brow inner up".
-fn words(name: &str) -> String {
-    let mut c = name.chars();
-    let first = c.next().map(char::to_uppercase);
-    first
-        .into_iter()
-        .flatten()
-        .chain(c)
-        .map(|c| if c == '_' { ' ' } else { c })
-        .collect()
-}
-
 impl FaceStudioPanel {
-    /// The face as it is now.
+    /// The person as they are now.
     #[must_use]
-    pub fn draft(&self) -> &FaceDraft {
+    pub fn draft(&self) -> &PersonDraft {
         &self.draft
     }
 
-    /// Opens a saved face and says so in the panel.
+    /// The page that is open.
+    #[must_use]
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// The finished picture on screen: width, height, RGB. `None` while it is
+    /// being drawn.
+    #[must_use]
+    pub fn finished(&self) -> Option<(usize, usize, &[u8])> {
+        if self.whole_body {
+            let (p, _) = self.body.as_ref()?;
+            return (p.fine && self.body_asked.as_ref().is_some_and(|a| a.0 == self.draft))
+                .then_some((p.width, p.height, &p.rgb));
+        }
+        let p = self.picture.as_ref()?;
+        (p.fine
+            && self
+                .asked
+                .as_ref()
+                .is_some_and(|a| a.0 == self.draft.face && a.1.fine))
+        .then_some((p.width, p.height, &p.rgb))
+    }
+
+    /// Every small picture on screen has been drawn.
+    #[must_use]
+    pub fn cards_ready(&self) -> bool {
+        self.cards.as_ref().is_some_and(Cards::idle)
+    }
+
+    /// Opens a saved person, or a saved face, and says so in the panel.
     pub fn open(&mut self, path: impl Into<String>) {
         self.path = path.into();
         let read = std::fs::read_to_string(&self.path).map_err(|e| e.to_string());
-        match read.and_then(|t| FaceDraft::parse(&t)) {
+        match read.and_then(|t| PersonDraft::parse(&t)) {
             Ok(draft) => {
                 self.edit(|d| *d = draft);
                 self.message = format!("Opened {}", self.path);
@@ -236,36 +207,101 @@ impl FaceStudioPanel {
         };
     }
 
+    /// Writes the picture on screen beside the person's file.
+    fn photo(&mut self) {
+        let path = PathBuf::from(&self.path).with_extension("png");
+        self.message = match self.finished() {
+            Some((w, h, rgb)) => {
+                match image::save_buffer(&path, rgb, w as u32, h as u32, image::ColorType::Rgb8) {
+                    Ok(()) => format!("Saved {}", path.display()),
+                    Err(e) => format!("Could not save {}: {e}", path.display()),
+                }
+            }
+            None => "The picture is still being finished".into(),
+        };
+    }
+
     /// One change that is one step to undo.
-    fn edit(&mut self, change: impl FnOnce(&mut FaceDraft)) {
+    fn edit(&mut self, change: impl FnOnce(&mut PersonDraft)) {
         let before = self.draft.clone();
         change(&mut self.draft);
         self.history.record(before, &self.draft);
     }
 
+    /// Notes where a thing is, for tests that click.
+    fn name(&mut self, id: impl Into<String>, at: Rect) {
+        if let Some(seen) = &mut self.seen {
+            seen.push((id.into(), at));
+        }
+    }
+
+    /// Opens a page, with the camera on it.
+    pub fn go(&mut self, page: Page) {
+        self.page = page;
+        self.search.clear();
+        self.whole_body = page.area() == Area::Body;
+        if let Some((zoom, up)) = page.view() {
+            (self.look.zoom, self.look.aim) = (zoom, [0.0, up]);
+            (self.look.yaw, self.look.pitch) = if page == Page::Ears {
+                (60.0, 0.0)
+            } else {
+                (0.0, 0.0)
+            };
+        }
+        // Teeth can only be judged when they show.
+        let teeth = matches!(page, Page::Teeth | Page::Bite | Page::TeethShade);
+        let big = foreplay_people::Expression::BigSmile.muscles();
+        if teeth {
+            self.muscles = big;
+        } else if self.muscles == big && page.area() != Area::Feelings {
+            self.muscles = FaceMuscles::default();
+        }
+    }
+
     /// Draws the panel and takes its input.
     pub fn ui(&mut self, ui: &mut Ui) {
+        if let Some(s) = &mut self.seen {
+            s.clear();
+        }
+        let ctx = ui.ctx().clone();
+        self.cards
+            .get_or_insert_with(|| Cards::open(&ctx))
+            .take(&ctx);
+        if self.page != Page::Surprise
+            && let Some(c) = &mut self.cards
+        {
+            c.enough();
+        }
         self.keys(ui);
-        self.tools(ui);
-        ui.separator();
-        ui.horizontal_top(|ui| {
-            let side = 390.0_f32.min(ui.available_width() * 0.45);
-            let height = ui.available_height();
-            let face = Vec2::new(ui.available_width() - side - 12.0, height);
-            self.face(ui, face);
-            ui.allocate_ui_with_layout(
-                Vec2::new(side, height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            self.sliders(ui);
-                        });
-                },
+        ui.scope(|ui| {
+            theme::dress(ui);
+            let all = ui.available_rect_before_wrap();
+            ui.painter().rect_filled(all, 0.0, NIGHT);
+            let (top, rest) = all.split_top_bottom_at_y(all.top() + 52.0);
+            let (rail, rest) = rest.split_left_right_at_x(rest.left() + 78.0);
+            let side = 348.0_f32.min(rest.width() * 0.5);
+            let (stage, panel) = rest.split_left_right_at_x(rest.right() - side);
+            self.part(ui, top.shrink2(vec2(14.0, 8.0)), "persona top", |s, ui| {
+                s.top(ui)
+            });
+            ui.painter().rect_filled(rail, 0.0, PLUM);
+            self.part(
+                ui,
+                rail.shrink2(vec2(6.0, 8.0)),
+                "persona areas",
+                |s, ui| s.rail(ui),
             );
+            self.part(ui, stage.shrink(6.0), "persona stage", |s, ui| s.stage(ui));
+            ui.painter().rect_filled(panel, 0.0, PLUM);
+            self.part(
+                ui,
+                panel.shrink2(vec2(14.0, 10.0)),
+                "persona page",
+                |s, ui| s.side(ui),
+            );
+            ui.allocate_rect(all, Sense::hover());
         });
-        // A slider drag is one step, however many frames it took.
+        // A dial's drag is one step, however many frames it took.
         if !ui.input(|i| i.pointer.any_down())
             && let Some(before) = self.before.take()
         {
@@ -274,8 +310,19 @@ impl FaceStudioPanel {
         self.request(ui);
     }
 
+    fn part(&mut self, ui: &mut Ui, at: Rect, id: &str, add: impl FnOnce(&mut Self, &mut Ui)) {
+        let mut inner = ui.new_child(
+            UiBuilder::new()
+                .max_rect(at)
+                .id_salt(id)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        inner.set_clip_rect(at.expand(6.0).intersect(ui.clip_rect()));
+        add(self, &mut inner);
+    }
+
     fn keys(&mut self, ui: &Ui) {
-        if ui.ctx().egui_wants_keyboard_input() {
+        if ui.ctx().egui_wants_keyboard_input() && ui.ctx().text_edit_focused() {
             return;
         }
         let (undo, redo) = ui.input(|i| {
@@ -291,663 +338,289 @@ impl FaceStudioPanel {
         }
     }
 
-    fn tools(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let mut who = self.draft.cast;
-            egui::ComboBox::from_id_salt("face-studio-who")
-                .selected_text(who)
-                .height(420.0)
-                .show_ui(ui, |ui| {
-                    for (set, people) in CAST_SETS.iter().rev() {
-                        let title = if is_caveman_pack(set) { format!("Caveman pack: {}", words(set)) } else { words(set) };
-                        ui.label(RichText::new(title).small().weak());
-                        for p in people.iter() {
-                            ui.selectable_value(&mut who, p.name, p.name);
-                        }
+    fn top(&mut self, ui: &mut Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.label(RichText::new("Persona").size(22.0).strong().color(PINK));
+            ui.add_space(10.0);
+            for (id, able) in [
+                ("Undo", self.history.can_undo()),
+                ("Redo", self.history.can_redo()),
+            ] {
+                let r = ui.add_enabled(able, egui::Button::new(id));
+                self.name(id, r.rect);
+                if r.clicked() {
+                    if id == "Undo" {
+                        self.history.undo(&mut self.draft);
+                    } else {
+                        self.history.redo(&mut self.draft);
                     }
-                });
-            if who != self.draft.cast
-                && let Some(next) = FaceDraft::of(who)
-            {
-                self.edit(|d| *d = next);
+                }
             }
-            if ui
-                .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
-                .clicked()
-            {
-                self.history.undo(&mut self.draft);
-            }
-            if ui
-                .add_enabled(self.history.can_redo(), egui::Button::new("Redo"))
-                .clicked()
-            {
-                self.history.redo(&mut self.draft);
-            }
-            if ui.button("Swap sides").clicked() {
-                self.edit(|d| d.controls = d.controls.mirrored());
-            }
-            let touched =
-                !self.draft.is_untouched() || self.draft.controls.points().next().is_some();
-            if ui
-                .add_enabled(touched, egui::Button::new("Start over"))
-                .clicked()
-                && let Some(own) = FaceDraft::of(self.draft.cast)
+            let own = PersonDraft::of(self.draft.face.cast);
+            let changed = own.as_ref().is_some_and(|o| *o != self.draft);
+            let r = ui
+                .add_enabled(
+                    changed,
+                    egui::Button::new("Compare").sense(Sense::click_and_drag()),
+                )
+                .on_hover_text("Hold to see them as they came");
+            self.name("Compare", r.rect);
+            self.compare = changed && r.is_pointer_button_down_on();
+            let r = ui.add_enabled(changed, egui::Button::new("Start over"));
+            self.name("Start over", r.rect);
+            if r.clicked()
+                && let Some(own) = own
             {
                 self.edit(|d| *d = own);
             }
-            ui.separator();
-            ui.toggle_value(&mut self.mirror, "Both sides together");
-            ui.toggle_value(&mut self.show_points, "Points");
-            ui.toggle_value(&mut self.look.hair, "Hair");
-            if ui.button("Face front").clicked() {
-                (self.look.yaw, self.look.pitch, self.look.zoom) = (0.0, 0.0, 1.0);
-            }
-            ui.separator();
-            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(150.0));
-            if ui.button("Save").clicked() {
-                self.save();
-            }
-            if ui.button("Open").clicked() {
-                self.open(self.path.clone());
-            }
-            ui.label(RichText::new(&self.message).weak());
-        });
-        ui.horizontal_wrapped(|ui| {
-            for e in Expression::ALL {
-                if ui
-                    .selectable_label(self.expression == e, words(e.name()))
-                    .clicked()
-                {
-                    self.expression = e;
+            ui.add_space(10.0);
+            for (id, body) in [("Face", false), ("Whole body", true)] {
+                let r = theme::chip(ui, self.whole_body == body, id);
+                self.name(format!("view {id}"), r.rect);
+                if r.clicked() {
+                    self.whole_body = body;
                 }
             }
-            if self.expression != Expression::Neutral {
-                ui.add(egui::Slider::new(&mut self.amount, 0.0..=1.0).text("Strength"));
-            }
-            ui.separator();
-            let mut natural = self.look.alive.is_some();
-            ui.checkbox(&mut natural, "Natural at rest")
-                .on_hover_text("Their own relaxed face. Off shows the plain shape.");
-            let mut living = natural && self.living.is_some();
-            ui.add_enabled(natural, egui::Checkbox::new(&mut living, "Blink and look around"));
-            if living != self.living.is_some() {
-                self.living = living.then(Instant::now);
-            }
-            self.look.alive = natural.then(|| self.living.map_or(0.0, |t| t.elapsed().as_secs_f32()));
-        });
-        self.director_bar(ui);
-    }
-
-    fn start_speech(&mut self) {
-        if self.speech_text.trim().is_empty() {
-            self.stop_speech();
-            return;
-        }
-        let duration = speech_duration_for(&self.speech_text);
-        let frames = SpeechVisemeDriver::from_text(&self.speech_text, duration, SPEECH_FPS);
-        if frames.is_empty() {
-            self.stop_speech();
-        } else {
-            self.speech_frames = frames;
-            self.speech_started = Some(Instant::now());
-        }
-    }
-
-    fn stop_speech(&mut self) {
-        self.speech_started = None;
-        self.speech_frames.clear();
-    }
-
-    fn trigger_flash_smile(&mut self) {
-        let now_t = self.look.alive.unwrap_or(0.0);
-        if self.look.alive.is_none() {
-            self.look.alive = Some(now_t);
-        }
-        if self.living.is_none() {
-            self.living = Some(Instant::now());
-            self.flash_started_living = true;
-        }
-        self.look.pulse = Some(MicroPulse {
-            kind: MicroPulseKind::FlashSmile,
-            start_s: now_t,
-            duration_s: 0.34,
-            peak: 0.85,
-        });
-        self.micro_active_until = Some(Instant::now() + Duration::from_millis(420));
-    }
-
-    fn active_speech_frame(&mut self, now: Instant) -> Option<FaceMuscleState> {
-        let started = self.speech_started?;
-        let elapsed = now.saturating_duration_since(started).as_secs_f32();
-        let idx = (elapsed * SPEECH_FPS).floor().max(0.0) as usize;
-        if let Some(frame) = self.speech_frames.get(idx).copied() {
-            Some(frame)
-        } else {
-            self.stop_speech();
-            None
-        }
-    }
-
-    /// Evaluates the live Speech & Instinct Director muscles for `now`.
-    /// Single unified blink owner: blinks & micro-pulses live inside
-    /// `RestingFace` via `Look::alive` + `Look::pulse` (never double-stacked).
-    /// Returns `(muscles, director_animating)`.
-    fn evaluate_director_muscles(&mut self, now: Instant) -> (FaceMuscles, bool) {
-        let dt = now
-            .saturating_duration_since(self.last_director_tick)
-            .as_secs_f32()
-            .clamp(0.0, 0.1);
-        self.last_director_tick = now;
-        self.director_phase_s += dt;
-        if self.micro_active_until.is_some_and(|until| now >= until) {
-            self.micro_active_until = None;
-            self.look.pulse = None;
-            if self.flash_started_living {
-                self.living = None;
-                self.flash_started_living = false;
-            }
-        }
-        let speech = self.active_speech_frame(now);
-        let breath_phase = (self.director_phase_s * 0.28).rem_euclid(1.0);
-
-        if self.use_instinct {
-            let instinct = self
-                .instinct
-                .get_or_insert_with(FaceInstinct::train_default_starter);
-            let mut ctx = self.instinct_ctx;
-            ctx.breath_phase = breath_phase;
-            if let Some(sp) = speech {
-                ctx.speech_open = sp.values[57];
-                ctx.speech_energy =
-                    (0.5 * sp.values[57] + 0.25 * (sp.values[34] + sp.values[35])).clamp(0.0, 1.0);
-            }
-            let step_dt = if dt > 0.0 { dt } else { 1.0 / 60.0 };
-            self.prev_instinct_state = self.instinct_state;
-            let _ = instinct.step_checked(
-                &RigClass::BipedFace,
-                &ctx,
-                &mut self.instinct_state,
-                step_dt,
-            );
-            let mut combined = if self.use_jepa {
-                let jepa = self
-                    .jepa
-                    .get_or_insert_with(FaceJepa::train_default_starter);
-                let mut lookahead = ctx;
-                if let Some(started) = self.speech_started {
-                    let next_idx = ((now.saturating_duration_since(started).as_secs_f32() + 0.067)
-                        * SPEECH_FPS)
-                        .floor()
-                        .max(0.0) as usize;
-                    if let Some(next_sp) = self.speech_frames.get(next_idx) {
-                        lookahead.speech_open = next_sp.values[57];
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for id in ["Photo", "Open", "Save"] {
+                    let r = ui.button(id);
+                    self.name(id, r.rect);
+                    if r.clicked() {
+                        match id {
+                            "Photo" => self.photo(),
+                            "Open" => self.open(self.path.clone()),
+                            _ => self.save(),
+                        }
                     }
                 }
-                if let Ok(pred) = jepa.step_anticipatory(
-                    &RigClass::BipedFace,
-                    &self.instinct_state,
-                    &self.prev_instinct_state,
-                    &ctx,
-                    Some(&lookahead),
-                    step_dt,
-                    self.craft.as_ref(),
-                ) {
-                    let mut mixed = FaceMuscleState::neutral();
-                    for i in 0..mixed.values.len() {
-                        mixed.values[i] =
-                            0.45 * self.instinct_state.values[i] + 0.55 * pred.values[i];
-                    }
-                    EgmFaceConstraints::project(&mixed)
-                } else {
-                    EgmFaceConstraints::project(&self.instinct_state)
-                }
-            } else if let Some(craft) = &self.craft {
-                apply_craft_fallback(&self.instinct_state, craft)
-            } else {
-                EgmFaceConstraints::project(&self.instinct_state)
-            };
-            if let Some(sp) = speech {
-                merge_speech_viseme(&mut combined, &sp);
-            }
-            return (instinct_to_face_muscles(&combined), true);
-        }
-
-        let base = FaceMuscles::default().lerp(&self.expression.muscles(), self.amount);
-        if speech.is_some() || self.micro_active_until.is_some() {
-            let mut state = face_muscles_to_instinct(&base);
-            if let Some(sp) = speech {
-                merge_speech_viseme(&mut state, &sp);
-            }
-            return (instinct_to_face_muscles(&state), true);
-        }
-
-        (base, false)
-    }
-
-    fn director_bar(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Speech").strong());
-            let input = ui.add(
-                egui::TextEdit::singleline(&mut self.speech_text)
-                    .hint_text("Type speech text")
-                    .desired_width(240.0),
-            );
-            if input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                self.start_speech();
-            }
-            if let Some(started) = self.speech_started {
-                if ui.button("Stop").clicked() {
-                    self.stop_speech();
-                } else {
-                    let total = (self.speech_frames.len() as f32 / SPEECH_FPS).max(0.01);
-                    let pct =
-                        ((started.elapsed().as_secs_f32() / total) * 100.0).clamp(0.0, 100.0);
-                    ui.label(RichText::new(format!("Speaking {pct:.0}%")).color(MINT));
-                }
-            } else if ui.button("Speak").clicked() {
-                self.start_speech();
-            }
-            if ui
-                .button("Flash Smile")
-                .on_hover_text("Trigger a brief asymmetric flash-smile pulse inside RestingFace.")
-                .clicked()
-            {
-                self.trigger_flash_smile();
-            }
-            ui.separator();
-            egui::ComboBox::from_id_salt("face-studio-natural-hair")
-                .selected_text(self.look.hair_tone.map_or("Cast Hair", NaturalHairTone::name))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.look.hair_tone, None, "Cast Hair");
-                    for tone in NaturalHairTone::ALL {
-                        ui.selectable_value(&mut self.look.hair_tone, Some(tone), tone.name());
-                    }
-                });
-            if ui
-                .checkbox(&mut self.use_fluctuating_asymmetry, "Natural Asym")
-                .on_hover_text("Apply smooth 0.5-1.3 mm biological fluctuating asymmetry.")
-                .changed()
-            {
-                self.look.fluctuating_asymmetry = self.use_fluctuating_asymmetry.then(|| {
-                    let seed = self
-                        .draft
-                        .cast
-                        .bytes()
-                        .fold(17u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
-                    FluctuatingAsymmetry::from_seed(seed, 1.0)
-                });
-            }
-            ui.checkbox(&mut self.look.tissue_dynamics, "Tissue Strain")
-                .on_hover_text("Enable 2D Cauchy-Green surface-strain wrinkles & biophysical flush.");
-        });
-        egui::CollapsingHeader::new("Instinct (Neural + JEPA + Soma .craft)")
-            .id_salt("face-studio-instinct-neural")
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().slider_width = 96.0;
-                    ui.checkbox(&mut self.use_instinct, "Use FaceInstinct")
-                        .on_hover_text(
-                            "Drive the face live from the isolated /rig/biped/face neural controller.",
-                        );
-                    ui.add_enabled(
-                        self.use_instinct,
-                        egui::Checkbox::new(&mut self.use_jepa, "JEPA + EGM"),
-                    )
-                    .on_hover_text(
-                        "Anticipatory FaceJEPA latent dynamics + Equilibrium Graph Machine anatomical constraints.",
-                    );
-                    let prev_preset = self.craft_preset;
-                    ui.add_enabled_ui(self.use_instinct, |ui| {
-                        egui::ComboBox::from_id_salt("face-studio-soma-craft")
-                            .selected_text(self.craft_preset.label())
-                            .show_ui(ui, |ui| {
-                                for preset in SomaCraftPreset::ALL {
-                                    ui.selectable_value(
-                                        &mut self.craft_preset,
-                                        preset,
-                                        preset.label(),
-                                    );
-                                }
-                            });
-                    });
-                    if self.craft_preset != prev_preset {
-                        self.craft = (self.craft_preset != SomaCraftPreset::Neutral)
-                            .then(|| self.craft_preset.build(self.craft_preset.label()));
-                    }
-                    ui.add_enabled(
-                        self.use_instinct,
-                        egui::Slider::new(&mut self.instinct_ctx.valence, -1.0..=1.0)
-                            .max_decimals(2)
-                            .text("Valence"),
-                    );
-                    ui.add_enabled(
-                        self.use_instinct,
-                        egui::Slider::new(&mut self.instinct_ctx.arousal, 0.0..=1.0)
-                            .max_decimals(2)
-                            .text("Arousal"),
-                    );
-                    ui.add_enabled(
-                        self.use_instinct,
-                        egui::Slider::new(&mut self.instinct_ctx.social_smile, 0.0..=1.0)
-                            .max_decimals(2)
-                            .text("Social Smile"),
-                    );
-                    ui.add_enabled(
-                        self.use_instinct,
-                        egui::Slider::new(&mut self.instinct_ctx.surprise, 0.0..=1.0)
-                            .max_decimals(2)
-                            .text("Surprise"),
-                    );
-                });
-            });
-    }
-
-    /// The picture with its points.
-    fn face(&mut self, ui: &mut Ui, size: Vec2) {
-        let (area, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        let paint = ui.painter_at(area);
-        paint.rect_filled(area, 6.0, Color32::from_gray(14));
-        // Whole blocks, so that resizing the window does not ask for a new
-        // picture at every pixel.
-        let sharp = ui.ctx().pixels_per_point().min(1.5);
-        let blocks = |v: f32| ((v * sharp / 16.0).floor() * 16.0).clamp(64.0, 1100.0) as usize;
-        (self.look.width, self.look.height) = (blocks(area.width()), blocks(area.height()));
-        let (Some(picture), Some(texture)) = (&self.picture, &self.texture) else {
-            paint.text(
-                area.center(),
-                egui::Align2::CENTER_CENTER,
-                "Drawing the face",
-                egui::FontId::proportional(18.0),
-                Color32::GRAY,
-            );
-            return;
-        };
-        let (w, h) = (picture.width as f32, picture.height as f32);
-        let k = (area.width() / w).min(area.height() / h);
-        let shown = Rect::from_center_size(area.center(), Vec2::new(w, h) * k);
-        paint.image(
-            texture.id(),
-            shown,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
-        let to_picture = |p: Pos2| ((p - shown.min) / k).into();
-        let mouse = response.hover_pos().or(response.interact_pointer_pos());
-        let hover = mouse
-            .filter(|_| self.show_points && self.grab.is_none())
-            .and_then(|p| picture.point_at(to_picture(p), REACH / k))
-            .copied();
-
-        if self.show_points {
-            let held: Vec<(&str, Side, [f32; 3])> = self.draft.controls.points().collect();
-            for p in picture.points.iter().filter(|p| p.facing) {
-                let at = shown.min + Vec2::from(p.at) * k;
-                let is = |q: &PointMark| q.name == p.name && (q.side == p.side || self.mirror);
-                let active = self.grab.as_ref().is_some_and(|g| is(&g.point))
-                    || hover.as_ref().is_some_and(is);
-                let state = held.iter().find(|(n, s, _)| *n == p.name && *s == p.side);
-                let colour = match state {
-                    Some((.., [0.0, 0.0, 0.0])) => PINK,
-                    Some(_) => MINT,
-                    None => Color32::from_white_alpha(150),
-                };
-                let r = if active { 6.0 } else { 3.5 };
-                paint.circle_filled(at, r, colour);
-                paint.circle_stroke(at, r, Stroke::new(1.0, Color32::from_black_alpha(190)));
-            }
-        }
-
-        // What the mouse does.
-        let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
-        let side_of = |p: &PointMark| {
-            if self.mirror && !on_midline(p.name) {
-                Side::Both
-            } else {
-                p.side
-            }
-        };
-        if let Some(p) = &hover {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-            let at = shown.min + Vec2::from(p.at) * k + Vec2::new(12.0, -12.0);
-            let font = egui::FontId::proportional(15.0);
-            let text = paint.layout_no_wrap(words(p.name), font, MINT);
-            let back =
-                Rect::from_min_size(at - Vec2::new(0.0, text.size().y), text.size()).expand(4.0);
-            paint.rect_filled(back, 4.0, Color32::from_black_alpha(200));
-            paint.galley(back.min + Vec2::splat(4.0), text, MINT);
-        }
-        let point = response
-            .drag_started()
-            .then(|| ui.input(|i| i.pointer.press_origin()))
-            .flatten()
-            .filter(|_| self.show_points)
-            .and_then(|o| Some((o, *picture.point_at(to_picture(o), REACH / k)?)));
-        if let Some((from, point)) = point {
-            self.grab = Some(Grab {
-                point,
-                before: self.draft.clone(),
-                picture: picture.clone(),
-                from,
-                k,
-            });
-        }
-        if response.dragged() {
-            if let (Some(g), Some(now)) = (&self.grab, response.interact_pointer_pos()) {
-                let by = (now - g.from) / g.k;
-                self.draft = g.before.clone();
-                self.draft.controls.drag(
-                    g.point.name,
-                    side_of(&g.point),
-                    g.picture.drag(&g.point, by.into(), shift),
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut self.path)
+                        .desired_width(170.0)
+                        .margin(vec2(10.0, 6.0)),
                 );
-            } else {
-                let by = response.drag_delta();
-                self.look.yaw = (self.look.yaw + by.x * 0.35).clamp(-90.0, 90.0);
-                self.look.pitch = (self.look.pitch + by.y * 0.25).clamp(-35.0, 35.0);
-            }
-        }
-        if response.drag_stopped()
-            && let Some(g) = self.grab.take()
-        {
-            self.history.record(g.before, &self.draft);
-        }
-        if let Some(p) = hover {
-            let side = side_of(&p);
-            if response.double_clicked() {
-                self.edit(|d| d.controls.release(p.name, side));
-            } else if response.clicked() && alt {
-                self.edit(|d| {
-                    d.controls.pin(p.name, side);
-                });
-            }
-        }
-        if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta().y);
-            self.look.zoom = (self.look.zoom * (scroll * 0.002).exp()).clamp(0.7, 4.0);
-        }
-        let hint = "Drag a point to move it. Shift: out and in. Alt-click: pin. Double-click: let go. Drag beside the face: turn. Scroll: zoom.";
-        let hint = paint.layout(
-            hint.into(),
-            egui::FontId::proportional(13.0),
-            Color32::from_gray(220),
-            area.width() - 24.0,
-        );
-        let at = area.left_bottom() + Vec2::new(12.0, -10.0 - hint.size().y);
-        paint.rect_filled(
-            Rect::from_min_size(at, hint.size()).expand(5.0),
-            5.0,
-            Color32::from_black_alpha(170),
-        );
-        paint.galley(at, hint, Color32::WHITE);
+                self.name("file", r.rect);
+                ui.add(
+                    egui::Label::new(RichText::new(&self.message).size(12.5).color(DIM)).truncate(),
+                );
+            });
+        });
     }
 
-    fn sliders(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().slider_width = (ui.available_width() - 190.0).max(80.0);
-        let mut draft = self.draft.clone();
-        egui::CollapsingHeader::new("Hormones, age and build")
-            .default_open(true)
-            .show(ui, |ui| {
-                let b: &mut FaceBuild = &mut draft.build;
-                for (name, value, range) in [
-                    ("Estrogen", &mut b.estrogen, 0.0..=1.0),
-                    ("Testosterone", &mut b.testosterone, 0.0..=1.0),
-                    ("Age", &mut b.age_years, 18.0..=95.0),
-                    ("Body fat", &mut b.body_fat, 0.05..=0.5),
-                    ("Muscle", &mut b.muscle, 0.4..=2.0),
-                ] {
-                    ui.add(egui::Slider::new(value, range).text(name));
+    /// The parts of a person, down the left side.
+    fn rail(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let high = ((ui.available_height() - 32.0) / Area::ALL.len() as f32).clamp(44.0, 72.0);
+        for a in Area::ALL {
+            let on = self.page.area() == a && self.search.is_empty();
+            let (rect, r) =
+                ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::click());
+            let p = ui.painter();
+            if on || r.hovered() || r.has_focus() {
+                p.rect_filled(
+                    rect,
+                    12.0,
+                    if on {
+                        PINK.gamma_multiply(0.28)
+                    } else {
+                        VIOLET
+                    },
+                );
+            }
+            let colour = if on { PINK } else { PALE };
+            theme::sign(
+                p,
+                a,
+                pos2(rect.center().x, rect.top() + high * 0.38),
+                high * 0.2,
+                colour,
+            );
+            p.text(
+                pos2(rect.center().x, rect.bottom() - 11.0),
+                Align2::CENTER_CENTER,
+                format!("{a:?}"),
+                FontId::proportional(12.0),
+                colour,
+            );
+            if self.keep.contains(&a) {
+                p.circle_filled(rect.right_top() + vec2(-10.0, 10.0), 4.0, MINT);
+            }
+            r.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    true,
+                    on,
+                    format!("{a:?}"),
+                )
+            });
+            self.name(format!("area {a:?}"), rect);
+            if r.clicked()
+                && let Some(p) = a.pages().next()
+            {
+                self.go(p);
+            }
+        }
+    }
+
+    /// The right side: a search, then the open page.
+    fn side(&mut self, ui: &mut Ui) {
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .hint_text("Find anything: nose, waist, canines…")
+                .desired_width(f32::INFINITY)
+                .margin(vec2(12.0, 8.0)),
+        );
+        self.name("search", r.rect);
+        if !self.search.trim().is_empty() {
+            self.found(ui);
+            return;
+        }
+        let pages: Vec<Page> = self.page.area().pages().collect();
+        if pages.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+                for p in pages {
+                    let r = theme::chip(ui, self.page == p, p.title());
+                    self.name(format!("page {}", p.title()), r.rect);
+                    if r.clicked() {
+                        self.go(p);
+                    }
                 }
             });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.search)
-                .hint_text("Find a slider")
-                .desired_width(f32::INFINITY),
-        );
+        }
+        egui::ScrollArea::vertical()
+            .id_salt(("persona page", self.page))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - 8.0);
+                self.open_page(ui);
+                ui.add_space(12.0);
+            });
+    }
+
+    /// Every dial whose name or page has the words looked for.
+    fn found(&mut self, ui: &mut Ui) {
         let find = self.search.trim().to_lowercase();
-        let all: Vec<ControlInfo> = controls().collect();
-        for group in Group::ALL {
-            let mine =
-                |c: &&ControlInfo| c.group == group && words(c.name).to_lowercase().contains(&find);
-            let count = all.iter().filter(mine).count();
-            if count == 0 {
+        let has = |k: &Knob| {
+            let page = Page::of(k);
+            let all = format!(
+                "{} {} {:?} {}",
+                k.title(),
+                page.title(),
+                page.area(),
+                k.ends().join(" ")
+            )
+            .to_lowercase();
+            find.split_whitespace().all(|w| all.contains(w))
+        };
+        let all: Vec<Knob> = knobs::every_knob().filter(has).collect();
+        egui::ScrollArea::vertical()
+            .id_salt("persona found")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - 8.0);
+                if all.is_empty() {
+                    theme::hint(ui, "Nothing is called that. Try another word.");
+                }
+                let mut last = None;
+                for k in &all {
+                    let page = Page::of(k);
+                    if last != Some(page) {
+                        last = Some(page);
+                        let r = ui.link(format!("{:?}: {}", page.area(), page.title()));
+                        if r.clicked() {
+                            self.go(page);
+                        }
+                    }
+                    self.knob(ui, k);
+                }
+            });
+    }
+
+    /// One dial, or one for each side where the sides differ.
+    fn knob(&mut self, ui: &mut Ui, k: &Knob) {
+        if self.read.as_ref().is_none_or(|(d, _)| *d != self.draft) {
+            self.read = Some((self.draft.clone(), Reading::of(&self.draft)));
+        }
+        let Some((_, read)) = &self.read else {
+            return;
+        };
+        let [l, r] = k.get(&self.draft, read, &self.muscles);
+        let moved = k.moved(&self.draft, &self.muscles);
+        let title = if self.search.trim().is_empty() {
+            k.short_title()
+        } else {
+            k.title()
+        };
+        let (ends, range) = (k.ends(), k.range());
+        let rows: &[(Option<usize>, f32, &str)] = if k.sides() && (!self.mirror || l != r) {
+            &[(Some(0), l, ", their left"), (Some(1), r, ", their right")]
+        } else {
+            &[(None, l, "")]
+        };
+        for (side, value, which) in rows {
+            let d = Dial {
+                title: &format!("{title}{which}"),
+                ends,
+                range,
+                value: *value,
+                said: k.say(*value),
+                moved,
+            };
+            let id = format!("dial {}{which}", k.name());
+            let (rect, turned) = ui.push_id(&id, |ui| theme::dial(ui, &d)).inner;
+            self.name(id, rect);
+            let Some(turned) = turned else {
+                continue;
+            };
+            let was = self.draft.clone();
+            match turned {
+                Turned::To(v) => k.set(&mut self.draft, &mut self.muscles, *side, v),
+                Turned::Reset => k.reset(&mut self.draft, &mut self.muscles),
+            }
+            if self.draft == was {
                 continue;
             }
-            let open = (!find.is_empty()).then_some(true);
-            egui::CollapsingHeader::new(format!("{group:?} ({count})"))
-                .id_salt(("face-studio", format!("{group:?}")))
-                .open(open)
-                .show(ui, |ui| {
-                    for c in all.iter().filter(mine) {
-                        control(ui, c, &mut draft, self.mirror);
-                    }
-                });
-        }
-        if draft != self.draft {
             if ui.input(|i| i.pointer.any_down()) {
-                self.before.get_or_insert_with(|| self.draft.clone());
-                self.draft = draft;
+                self.before.get_or_insert(was);
             } else {
-                self.edit(|d| *d = draft);
+                let before = self.before.take().unwrap_or(was);
+                self.history.record(before, &self.draft);
             }
         }
     }
 
-    /// Asks for the picture that is due, and takes the one that is ready.
-    fn request(&mut self, ui: &Ui) {
-        let ctx = ui.ctx();
-        if self.worker.is_none() {
-            let wake = ctx.clone();
-            self.worker = Some(StudioWorker::start(finest_head, move || {
-                wake.request_repaint()
-            }));
+    /// Dials to show first and the rest under "More".
+    fn knobs(&mut self, ui: &mut Ui, page: Page) {
+        let (front, more) = page.knobs();
+        for k in &front {
+            self.knob(ui, k);
         }
-        let (muscles, director_animating) = self.evaluate_director_muscles(Instant::now());
-        self.look.muscles = muscles;
-        let animating = self.living.is_some() || director_animating;
-        let want = (
-            self.draft.clone(),
-            Look {
-                fine: false,
-                ..self.look.clone()
-            },
-        );
-        let Some(worker) = &self.worker else {
+        if more.is_empty() {
             return;
-        };
-        let same = |a: &(FaceDraft, Look)| {
-            a.0 == want.0
-                && Look {
-                    fine: false,
-                    ..a.1.clone()
-                } == want.1
-        };
-        // A living, speaking, or instinct-driven face is drawn as fast as the pictures come back.
-        let busy = animating && self.asked.is_some() && self.answered < self.changed;
-        if busy {
-            ctx.request_repaint_after(Duration::from_millis(15));
-        } else if !self.asked.as_ref().is_some_and(same) {
-            let part = |v: usize| (v as f32 * self.draft_size) as usize;
-            let quick = Look {
-                width: part(want.1.width),
-                height: part(want.1.height),
-                ..want.1.clone()
-            };
-            worker.ask(&want.0, &quick);
-            self.asked = Some(want);
-            self.changed = Instant::now();
-            if animating {
-                ctx.request_repaint_after(Duration::from_millis(33));
-            }
-        } else if animating {
-            ctx.request_repaint_after(Duration::from_millis(33));
-        } else if self.asked.as_ref().is_some_and(|a| !a.1.fine)
-            && !ctx.input(|i| i.pointer.any_down())
-        {
-            let rested = self.changed.elapsed();
-            if rested < STILL {
-                ctx.request_repaint_after(STILL - rested);
-            } else {
-                let fine = Look {
-                    fine: true,
-                    ..want.1
-                };
-                worker.ask(&want.0, &fine);
-                self.asked = Some((want.0, fine));
-            }
         }
-        match worker.newest() {
-            Some(Ok(p)) => {
-                self.answered = Instant::now();
-                if !p.fine {
-                    // As sharp as this computer can draw while the mouse moves.
-                    let step = (SMOOTH.as_secs_f32() / p.took.as_secs_f32().max(1e-3)).sqrt();
-                    self.draft_size = (self.draft_size * step.clamp(0.7, 1.2)).clamp(0.55, 1.0);
+        let changed = more
+            .iter()
+            .filter(|k| k.moved(&self.draft, &self.muscles))
+            .count();
+        let title = if changed > 0 {
+            format!("{} more, {changed} changed", more.len())
+        } else {
+            format!("{} more", more.len())
+        };
+        let r = egui::CollapsingHeader::new(RichText::new(title).size(14.0))
+            .id_salt(("persona more", page))
+            .show(ui, |ui| {
+                for k in &more {
+                    self.knob(ui, k);
                 }
-                let image = egui::ColorImage::from_rgb([p.width, p.height], &p.rgb);
-                self.texture =
-                    Some(ctx.load_texture("face-studio", image, egui::TextureOptions::LINEAR));
-                self.picture = Some(p);
-                ctx.request_repaint();
-            }
-            Some(Err(e)) => {
-                self.answered = Instant::now();
-                self.message = e;
-            }
-            None => {}
-        }
+            });
+        self.name("more", r.header_response.rect);
     }
 }
 
-/// One slider, or one for each side.
-fn control(ui: &mut Ui, c: &ControlInfo, draft: &mut FaceDraft, mirror: bool) {
-    let [l, r] = draft.controls.get(c.name);
-    let title = match c.ends {
-        ["", ""] => words(c.name),
-        [low, high] => format!("{}: {low} to {high}", words(c.name)),
-    };
-    ui.label(title);
-    let slide = |ui: &mut Ui, mut v: f32, text: &str| {
-        let s = egui::Slider::new(&mut v, -LIMIT..=LIMIT)
-            .max_decimals(2)
-            .text(text);
-        let response = ui.add(s);
-        if response.double_clicked() {
-            return Some(0.0);
-        }
-        response.changed().then_some(v)
-    };
-    if mirror && l == r {
-        if let Some(v) = slide(ui, l, "") {
-            draft.controls.set(c.name, v);
-        }
-        return;
-    }
-    for (side, v, text) in [(Side::Left, l, "left"), (Side::Right, r, "right")] {
-        if let Some(v) = slide(ui, v, text) {
-            draft.controls.set_side(c.name, side, v);
-        }
-    }
+/// A thin outline for the picture.
+pub(crate) fn frame_line() -> Stroke {
+    Stroke::new(1.0, VIOLET)
 }
 
 #[cfg(test)]
@@ -955,17 +628,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_read_as_words() {
-        assert_eq!(words("brow_inner_up"), "Brow inner up");
-        assert_eq!(words(""), "");
-    }
-
-    #[test]
-    fn a_face_saves_opens_and_undoes() {
-        let file = std::env::temp_dir().join(format!("face-studio-{}.face", std::process::id()));
+    fn a_person_saves_opens_and_undoes() {
+        let file = std::env::temp_dir().join(format!("persona-{}.persona", std::process::id()));
         let mut a = FaceStudioPanel::default();
         a.edit(|d| {
-            d.controls.set("jaw_width", 0.4);
+            d.face.controls.set("jaw_width", 0.4);
+            d.body.set("waist", None, -1.0);
         });
         a.path = file.to_string_lossy().into_owned();
         a.save();
@@ -981,42 +649,13 @@ mod tests {
     }
 
     #[test]
-    fn speech_and_instinct_director_drive_muscles_lazily_and_cleanly() {
-        let mut panel = FaceStudioPanel::default();
-        assert_eq!(panel.speech_text, DEFAULT_SPEECH_TEXT);
-        assert!(
-            panel.instinct.is_none(),
-            "FaceInstinct must stay lazily uninitialized until enabled"
-        );
-        assert!(
-            foreplay_persona::face_cast::latest_cast()
-                .iter()
-                .any(|m| m.name == panel.draft().cast),
-            "FaceStudioPanel::default() must open on latest_cast()"
-        );
-
-        panel.start_speech();
-        assert!(panel.speech_started.is_some());
-        assert!(!panel.speech_frames.is_empty());
-        let speech_start = panel.speech_started.unwrap();
-        let (speaking_muscles, animating) =
-            panel.evaluate_director_muscles(speech_start + Duration::from_millis(300));
-        assert!(animating);
-        assert!(speaking_muscles.jaw_open.is_finite());
-
-        panel.use_instinct = true;
-        panel.instinct_ctx.valence = 0.8;
-        panel.instinct_ctx.social_smile = 0.9;
-        panel.trigger_flash_smile();
-        let (merged, animating) =
-            panel.evaluate_director_muscles(speech_start + Duration::from_millis(450));
-        assert!(animating);
-        assert!(panel.instinct.is_some());
-        assert!(merged.zygomaticus_major[0].is_finite());
-        assert!(merged.jaw_open.is_finite());
-
-        panel.stop_speech();
-        assert!(panel.speech_started.is_none());
-        assert!(panel.speech_frames.is_empty());
+    fn opening_the_teeth_shows_them() {
+        let mut p = FaceStudioPanel::default();
+        p.go(Page::Teeth);
+        assert!(p.muscles != FaceMuscles::default() && p.look.zoom > 2.0);
+        p.go(Page::Nose);
+        assert!(p.muscles == FaceMuscles::default());
+        p.go(Page::Sizes);
+        assert!(p.whole_body);
     }
 }

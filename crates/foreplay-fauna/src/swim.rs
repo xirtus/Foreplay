@@ -63,14 +63,14 @@ pub struct Swimmer {
 }
 
 /// What one that swims by Instinct has besides.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Water {
     way: &'static Way,
     beat: Beat,
     /// Metres from its snout to the tip of its tail.
     long: f32,
     /// Where its spine bends, back from the snout, in lengths.
-    spine: &'static [f32],
+    spine: Vec<f32>,
 }
 
 impl Animal for Swimmer {
@@ -87,14 +87,14 @@ impl Swimmer {
     /// Swims by Instinct, the way of its kind, `long` metres from snout to
     /// tail tip and with joints at `spine` lengths back from the snout.
     #[must_use]
-    pub fn by(mut self, way: &'static Way, long: f32, spine: &'static [f32]) -> Self {
+    pub fn by(mut self, way: &'static Way, long: f32, spine: &[f32]) -> Self {
         debug_assert_eq!(spine.len() + 2, self.rest.len());
         let beat = Beat::new(self.phase);
         self.water = Some(Water {
             way,
             beat,
             long,
-            spine,
+            spine: spine.to_vec(),
         });
         self
     }
@@ -149,9 +149,12 @@ impl Swimmer {
             Some(w) if hurry => turn * (1.0 + (w.way.snap - 1.0) * smooth(0.6, 1.5, miss.abs())),
             _ => turn,
         };
-        let quick = (miss * 2.2).clamp(-turn, turn) * smooth(0.10 * slow, 0.7 * slow, flat);
+        // A small fish answers sooner than a whale.
+        let eager = self.water.as_ref().map_or(5.0, |w| w.way.quick);
+        let keen = if hurry { 2.2 * (eager / 5.0) } else { 2.2 };
+        let quick = (miss * keen).clamp(-turn, turn) * smooth(0.10 * slow, 0.7 * slow, flat);
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
-        self.bend += (quick - self.bend) * soft(5.0);
+        self.bend += (quick - self.bend) * soft(if hurry { eager } else { 5.0 });
         self.yaw += self.bend * dt;
         let up = off.y.atan2(flat.max(0.3 * slow)).clamp(-0.7, 0.7);
         let was = self.tilt;
@@ -265,7 +268,8 @@ impl Swimmer {
             let row = Quat::from_rotation_y(side * 0.35 * slow * r.sin())
                 * Quat::from_rotation_z(side * 0.45 * slow * (r + 0.6).cos())
                 * Quat::from_rotation_x(0.5 * slow * (r + 1.4).cos());
-            let turn = beat.fin_of_breast(way, side) * row;
+            let turn = beat.fin_of_breast(way, side);
+            let turn = if way.oars.is_some() { turn } else { turn * row };
             joints.push((
                 (trunk * turn).normalize(),
                 at + trunk * (self.rest[spine.len() + i] - self.rest[0]),
@@ -319,7 +323,10 @@ pub(crate) fn try_out(mut fish: Swimmer, wide: f32) {
                 fish.at.distance(was.0) <= 1.2 * fish.stroke.fast / 60.0,
                 "it jumped"
             );
-            assert!((fish.yaw - was.1).abs() < 0.08, "it spun");
+            // A startled fish whips round, others do not.
+            let whip = fish.water.as_ref().map_or(1.0, |w| w.way.snap);
+            let most = (fish.stroke.turn * whip / 60.0).max(0.08);
+            assert!((fish.yaw - was.1).abs() < most, "it spun");
             assert!(
                 fish.pose()
                     .joints
