@@ -55,7 +55,7 @@ fn cell(q: Vec3, size: f32, seed: u64) -> (f32, f32, f32) {
 /// Whether a place wears the coat of the head: that runs on over the crown,
 /// where the skin already moves with the neck.
 fn on_head(p: &Place, m: Vec3, f: &Face) -> bool {
-    p.on == bone::HEAD || (p.on == bone::NAPE || p.on == bone::NECK) && m.y > f.crown[1] - 1.1 * f.iris[0] && m.z > 0.2 * f.crown[2]
+    matches!(p.on, bone::HEAD | bone::EAR_L | bone::EAR_R) || matches!(p.on, bone::NAPE | bone::NECK) && m.y > f.crown[1] - 1.1 * f.iris[0] && m.z > 0.2 * f.crown[2]
 }
 
 /// How far from the middle of the nearest spot a place is.
