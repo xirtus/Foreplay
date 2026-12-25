@@ -48,13 +48,17 @@ pub fn bare_scalp(studio: &mut FaceStudio, draft: &FaceDraft) -> Result<Vec<(&'s
     // Clippers leave skin on purpose; longer hair has to cover.
     let plan = HairParams { style: params.hair, seed: params.seed, ..HairParams::default() }.cut_plan();
     let long = |q: Vec3| plan.as_ref().is_none_or(|c| c.grows(q) > 0.95 && c.stroke_at(q).length > 1.5);
+    // A line that went back at the temples with the years is forehead now. The
+    // crown and the parting have to stay covered at any age.
+    let line = params.hair_loss().temples();
+    let forehead = |q: Vec3| line.at(q) > 0.05;
     let (head, mean, _) = studio.settled_head(&draft)?;
     // The ears, and what they hide from one side or another.
     let ear = |q: Vec3| q.x.abs() > 5.0 && q.y < 167.0 && (-3.5..7.0).contains(&q.z);
     let points: Vec<(Vec3, Vec3)> = mean
         .iter()
         .zip(head)
-        .filter(|(q, _)| scalp_weight(**q) > 0.99 && above_hairline(**q).0 > 2.4 && !ear(**q) && long(**q))
+        .filter(|(q, _)| scalp_weight(**q) > 0.99 && above_hairline(**q).0 > 2.4 && !ear(**q) && !forehead(**q) && long(**q))
         .map(|(q, p)| (*q, *p))
         .collect();
     if points.len() < 40 {

@@ -17,9 +17,13 @@ are pictures to pick from and dials for every number behind it, with words for w
 | Skin | Tone, freckles, flush, stubble, twenty [make-up](makeup.md) styles |
 | Hair | 21 cuts, 20 colours or any other |
 | Body | 33 builds and mixes of two, height, weight, 19 sizes, 17 muscles, 13 places for fat, 15 bones, details |
+| Clothes | 48 outfits by occasion, or 98 single pieces: tops, bottoms, dresses, jackets, swimwear, sport, shoes. Each piece in any colour, of 22 cloths and 7 prints, with dials for its own cut: room, length, sleeves, neckline, legs, waistband, sole… |
 | Age | Years, eight ways to age (sheltered, outdoor worker, a life of laughter…), estrogen, testosterone, 12 dials for lines, sagging and skin, 6 for habits. What nobody turned follows the age |
 | Feelings | 16 expressions, every muscle of the face, blinking, speech, mood |
 
+- **Clothes hang for real.** They are cut to this person, go on inner first while you watch, and fall into folds. A new
+  colour or cloth pattern shows at once; another jacket does not take the shirt off again; a new body stretches the
+  clothes at once and then hangs them anew. An everyday outfit takes about 10 seconds on four cores, a suit half a minute.
 - **Points.** The open part of the face shows its points. Drag one to move it, with Shift to pull it out or push it
   in; Alt-click pins it and double-click lets it go. Click any other part of the face to open that part.
 - **Keep.** *Keep this nose…* leaves an area alone when you pick someone else, mix or shuffle. A green dot marks it.
@@ -31,13 +35,16 @@ are pictures to pick from and dials for every number behind it, with words for w
 ![Mixing](persona-tool-mix.jpg)
 ![Teeth](persona-tool-teeth.jpg)
 ![Body](persona-tool-body.jpg)
+![Outfits](persona-tool-outfits.jpg)
+![Colour and cut](persona-tool-tailor.jpg)
 
 ## Against MetaHuman and humanoit.dev
 
 MetaHuman Creator blends at most three presets at once, and a new blend overwrites sculpting done before it. Here five
 others go on the ring, single features come from anyone, and the dials stay on top of all of it. Teeth, irises and
-bodies are grown from numbers, so each has dials rather than a list of meshes. Not here yet: clothes to put on (the
-body wears charcoal sportswear) and editing hair strand by strand, which humanoit.dev has.
+bodies are grown from numbers, so each has dials rather than a list of meshes. Clothes
+are sewn from patterns and hung on the person, so every length and width is a dial. Not here yet: editing hair strand by
+strand, which humanoit.dev has.
 
 ## In a game
 
@@ -46,6 +53,9 @@ use foreplay_persona::person_draft::PersonDraft;
 let person = PersonDraft::parse(&std::fs::read_to_string("my-person.persona")?)?.person()?; // rigged, ready to pose
 ```
 
+Their clothes are in `PersonDraft::wear`. `wear.layers(man)` gives the finished pieces, `foreplay_people::hanger::Hanger`
+hangs the sewn ones, and `Ready` wears them in a game: see [Making clothes](../MAKING_CLOTHES.md).
+
 `person_looks::LOOK_DIALS`, `face_control::controls()` and `person_draft::body_dials()` list every dial for tools of
 your own. `face_studio::StudioWorker` draws faces without a window.
 
@@ -53,6 +63,8 @@ your own. `face_studio::StudioWorker` draws faces without a window.
 
 - `knobs.rs` puts every number on one page. A new control in `controls()`, `LOOK_DIALS`, `AGE_CONTROLS` or `body_dials()` shows up by
   itself, and `tests/clicks.rs` turns each of them with a mouse.
+- `clothes.rs` has the Clothes pages. Something new in `CLOSET`, `CLOSE`, `SHOES` or `OUTFITS` is on them by itself; a test
+  asks for its picture (`cards -- DIR outfit piece`).
 - `cargo run --release -p foreplay-face-studio --example cards -- DIR` draws the pictures in `assets`. People who have no
   picture yet are drawn while the window is open.
 - `cargo run --release -p foreplay-face-studio --example tour -- DIR` clicks through the window and keeps pictures of it.

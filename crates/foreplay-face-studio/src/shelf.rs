@@ -151,6 +151,9 @@ impl FaceStudioPanel {
             Page::Age => self.ages(ui),
             Page::AgeSigns | Page::Habits => self.ages_too(ui),
             Page::Skin => self.tones(ui),
+            Page::Outfits => self.outfits(ui),
+            Page::Pieces => self.pieces(ui),
+            Page::Tailor => self.tailor(ui),
             Page::EyeShape => {
                 heading(ui, "Outline");
                 self.eye_outline(ui);
@@ -163,7 +166,8 @@ impl FaceStudioPanel {
         if !matches!(
             page,
             Page::Pick | Page::Mix | Page::Surprise | Page::Expression | Page::Alive
-        ) {
+        ) && page.area() != Area::Clothes
+        {
             let sides = page.knobs().0.iter().any(crate::knobs::Knob::sides);
             if sides && page != Page::EyeColour {
                 let r = ui.checkbox(&mut self.mirror, "Both sides together");
@@ -186,7 +190,7 @@ impl FaceStudioPanel {
                 &mut on,
                 format!(
                     "Keep {} {what} when I pick or shuffle",
-                    if area == Area::Eyes { "these" } else { "this" }
+                    if matches!(area, Area::Eyes | Area::Clothes) { "these" } else { "this" }
                 ),
             )
             .on_hover_text("A green dot marks what is kept.");
@@ -199,7 +203,7 @@ impl FaceStudioPanel {
     }
 
     /// Pictures `across` to a row. Returns the one clicked.
-    fn grid(
+    pub(crate) fn grid(
         &mut self,
         ui: &mut Ui,
         kind: &str,
