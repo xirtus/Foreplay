@@ -468,6 +468,29 @@ impl Crowd {
         true
     }
 
+    /// A spot within `reach` of `at` for the player, until [`Stands::left`].
+    /// Whoever is at one, or about to sit down, keeps it; one who has only set
+    /// off towards it looks for another.
+    pub fn spot_for_player(&mut self, at: Vec3, reach: f32) -> Option<Spot> {
+        if let Some(s) = self.stands.taken_by_player(at, reach) {
+            return Some(s);
+        }
+        for w in &mut self.walkers {
+            let Some(Errand { spot, at_it: None }) = w.errand else { continue };
+            if spot.enter.distance(at) > reach || w.pos.distance(spot.enter) < 1.5 {
+                continue;
+            }
+            self.stands.cast.makes_way(w.who);
+            w.errand = None;
+            w.route.clear();
+            w.linger = 0.5;
+            if let Some(s) = self.stands.taken_by_player(at, reach) {
+                return Some(s);
+            }
+        }
+        None
+    }
+
     /// The spots that somebody is at now.
     fn taken(&self) -> Vec<Spot> {
         self.walkers.iter().filter_map(|w| w.errand.filter(|e| e.at_it.is_some()).map(|e| e.spot)).collect()
@@ -643,6 +666,38 @@ mod tests {
         println!("{used:?} uses, {games} games, {:.0} m walked each", walked / CROWD as f32);
         assert!(used.iter().all(|u| *u > 1) && games > 1, "{used:?} {games}");
         assert!(walked / CROWD as f32 > 400.0, "they still walk about: {walked}");
+    }
+
+    /// Whoever has only set off for the ashtray leaves it to the player beside
+    /// it; whoever smokes there does not.
+    #[test]
+    fn the_player_comes_first_when_nobody_is_there_yet() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let smoke = c.stands.stands.iter().position(|s| s.knack.id == "smoke break").unwrap();
+        let at = c.stands.stands[smoke].spot(smoke, 0).enter;
+        let (mut on_the_way, mut there) = (0, 0);
+        for _ in 0..(20 * 60 * 30) {
+            c.step(1.0 / 30.0, &world, &[]);
+            let w = c.walkers.iter().position(|w| w.errand.is_some_and(|e| e.spot.stand == smoke));
+            let Some(i) = w else { continue };
+            let sits = c.walkers[i].errand.is_some_and(|e| e.at_it.is_some());
+            let far = c.walkers[i].pos.distance(at);
+            if sits && there < 3 {
+                assert!(c.spot_for_player(at, 2.0).is_none(), "two at one spot");
+                there += 1;
+            } else if !sits && far > 3.0 && on_the_way < 3 && there > 0 {
+                let spot = c.spot_for_player(at, 2.0).expect("nobody is there yet");
+                for _ in 0..300 {
+                    c.step(1.0 / 30.0, &world, &[]);
+                    assert!(c.walkers.iter().all(|w| w.errand.is_none_or(|e| e.spot != spot)), "still comes");
+                }
+                c.stands.left(&spot);
+                on_the_way += 1;
+            }
+        }
+        assert!(on_the_way > 0 && there > 0, "{on_the_way} {there}");
     }
 
     #[test]

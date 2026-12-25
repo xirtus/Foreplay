@@ -978,22 +978,21 @@ impl IslandGame {
     /// the nearest and uses it, `key` again or walking off stops. The wish to
     /// walk that comes out.
     fn use_things(&mut self, key: bool, jump: bool, wish: Vec3) -> Vec3 {
-        let Some(stands) = self.alive.crowd.as_mut().map(|c| &mut c.stands) else { return wish };
+        let Some(crowd) = self.alive.crowd.as_mut() else { return wish };
         let moves = wish.length() > 0.3 || jump;
         let feet = self.avatar.pos;
         let Some(u) = &mut self.at_thing else {
             if !self.avatar.grounded || !matches!(self.avatar.mode, AvatarMode::Walk) {
                 return wish;
             }
-            let near = stands.near(feet, BESIDE, &[]);
-            let hint = near.map(|s| s.stand);
+            let hint = crowd.stands.near(feet, BESIDE, &[]).map(|s| s.stand);
             let mut say = None;
-            if key && self.hero.person.is_some() && let Some(spot) = stands.taken_by_player(feet, 2.0) {
+            if key && self.hero.person.is_some() && let Some(spot) = crowd.spot_for_player(feet, 2.0) {
                 self.at_thing = Some(AtThing { spot, since: 0.0, at_it: None, going: false });
             } else if key && hint.is_some() {
                 say = Some("Somebody is there, wait a moment");
             } else if hint != self.hinted && let Some(i) = hint {
-                say = Some(match stands.stands[i].knack.id.as_str() {
+                say = Some(match crowd.stands.stands[i].knack.id.as_str() {
                     "bar" => "E: sit at the bar",
                     "drinking fountain" => "E: drink",
                     "smoke break" => "E: have a smoke",
@@ -1006,6 +1005,7 @@ impl IslandGame {
             }
             return wish;
         };
+        let stands = &mut crowd.stands;
         u.since += DT;
         let done = match &mut u.at_it {
             None => {

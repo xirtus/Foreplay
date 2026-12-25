@@ -69,7 +69,7 @@ impl Spot {
 }
 
 impl Stand {
-    fn spot(&self, stand: usize, n: usize) -> Spot {
+    pub fn spot(&self, stand: usize, n: usize) -> Spot {
         let p = self.knack.spots[n];
         let at = self.at + Quat::from_rotation_y(self.yaw) * p.at;
         let yaw = self.yaw + p.yaw;
