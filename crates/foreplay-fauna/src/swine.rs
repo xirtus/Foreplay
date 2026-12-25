@@ -19,9 +19,9 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
     let k = f32::from(u8::from(boar));
     let mut rows: Vec<Row> = vec![
         // The snout: a round beam on a deep face.
-        (Mid(HEAD), [0.0, -130.0, 56.0 - 4.0 * k], [0.0, 2.0 - 24.0 * k, 30.0 + 10.0 * k], 58.0 - 6.0 * k, 34.0 + 1.0 * k, 0.98, 20.0),
-        (Mid(HEAD), [0.0, -130.0, 60.0], [0.0, -235.0, 98.0 - 11.0 * k], 60.0 + 4.0 * k, 86.0 - 5.0 * k, 1.0, 26.0),
-        (Mid(HEAD), [0.0, -235.0, 108.0 - 14.0 * k], [0.0, -285.0, 118.0 - 6.0 * k], 82.0 - 9.0 * k, 76.0 - 3.0 * k, 1.0, 26.0),
+        (Mid(HEAD), [0.0, -130.0, 56.0 + 8.0 * k], [0.0, 2.0 - 15.0 * k, 30.0 + 14.0 * k], 58.0 - 6.0 * k, 34.0 + 1.0 * k, 0.98, 20.0),
+        (Mid(HEAD), [0.0, -130.0, 60.0 + 10.0 * k], [0.0, -235.0, 98.0 - 12.0 * k], 60.0 + 4.0 * k, 86.0 - 5.0 * k, 1.0, 26.0),
+        (Mid(HEAD), [0.0, -235.0, 108.0 - 14.0 * k], [0.0, -285.0, 118.0 + 4.0 * k], 82.0 - 9.0 * k, 76.0 - 3.0 * k, 1.0, 26.0),
         // Lower jaw and chin.
         (Mid(HEAD), [0.0, -150.0, -20.0 + 20.0 * k], [0.0, -28.0 - 9.0 * k, -36.0 + 27.0 * k], 58.0 - 14.0 * k, 28.0 - 7.0 * k, 1.20, 20.0),
         // Cheeks and jowls: the jaw falls away steeply behind the chin.
@@ -48,11 +48,11 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
     // The disc: a flat plate that leans back below, thicker at its rim, and
     // hardly wider than the snout behind it.
     // A boar's is thin at the rim and sits close on a wide snout.
-    let rim = 7.9 - 2.3 * k;
-    let (neck, sunk, soft) = (0.90 - 0.06 * k, 17.0 - 6.0 * k, 9.0 + 5.0 * k);
-    let k = 0.86 + 0.08 * k;
+    let (rim, collar) = (7.9 - 2.9 * k, 8.4 - 2.4 * k);
+    let (neck, sunk, soft) = (0.90 - 0.06 * k, 17.0 - 12.0 * k, 9.0 + 5.0 * k);
+    let k = 0.86 - 0.18 * k;
     let half = |u: f32| 47.0 * (1.0 - ((u - 37.0) / 45.0).powi(2)).max(0.0).sqrt();
-    let (on, low) = if boar { (9.0, 37.0) } else { (30.0, 16.0) };
+    let (on, low) = if boar { (11.0, 43.0) } else { (30.0, 16.0) };
     let at = |x: f32, u: f32| [x * k, on + 17.0 * (u / 78.0), low + (u - 37.0) * k];
     for i in 0..=16 {
         let u = 2.0 + 70.0 * i as f32 / 16.0;
@@ -70,11 +70,11 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
         // It sits on the end of the beam.
         let q = |i: usize| p(i).map(|v| v * neck);
         let back = |[x, z, u]: [f32; 3]| [x, z - sunk, u + 4.0];
-        rows.push((Mid(HEAD), back(q(i)), back(q(i + 1)), 8.4, 8.4, 1.0, soft));
+        rows.push((Mid(HEAD), back(q(i)), back(q(i + 1)), collar, collar, 1.0, soft));
     }
     if boar {
         // The pouch that a tusk lifts.
-        rows.push((Side(HEAD), [36.0, -52.0, 14.0], [40.0, -74.0, 12.0], 14.0, 16.0, 1.0, 14.0));
+        rows.push((Side(HEAD), [35.0, -50.0, 27.0], [40.0, -74.0, 24.0], 11.0, 13.0, 1.0, 18.0));
     }
     for (_, a, b, ..) in &mut rows {
         (*a, *b) = (stretch(*a, long), stretch(*b, long));
@@ -463,7 +463,7 @@ impl Plan {
             },
             muzzle: Muzzle::Disc(
                 if wild {
-                    [17.0, 0.0, 42.0]
+                    [15.0, 0.0, 46.0]
                 } else {
                     [16.0, 35.0, 20.0]
                 },
@@ -472,12 +472,12 @@ impl Plan {
             lips: (
                 [
                     if wild {
-                        [0.0, -52.0, -2.0]
+                        [0.0, -52.0, 6.0]
                     } else {
                         [0.0, -42.0, -6.0]
                     },
                     if wild {
-                        far([0.0, -128.0, 22.0])
+                        far([0.0, -118.0, 30.0])
                     } else {
                         [0.0, -70.0, -14.0]
                     },
@@ -494,11 +494,11 @@ impl Plan {
             horn: if wild {
                 // The tusks of the lower jaw, bent up outside the lip.
                 vec![
-                    ([36.0, -50.0, 2.0], 7.0),
-                    ([43.0, -47.0, 9.0], 5.0),
-                    ([46.0, -48.0, 16.0], 3.8),
-                    ([47.0, -51.0, 22.0], 2.4),
-                    ([46.0, -54.0, 27.0], 0.9),
+                    ([35.0, -46.0, 13.0], 7.0),
+                    ([43.0, -43.0, 21.0], 5.4),
+                    ([47.0, -44.0, 30.0], 4.2),
+                    ([48.0, -48.0, 38.0], 2.7),
+                    ([47.0, -52.0, 45.0], 0.9),
                 ]
             } else {
                 Vec::new()

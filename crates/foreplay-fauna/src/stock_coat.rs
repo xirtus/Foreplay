@@ -886,8 +886,11 @@ impl Skin {
             blend(&mut c, vec3(0.075, 0.052, 0.044), 0.65 * snout);
             // Dark rust between the ears.
             let crown =
-                smooth(-125.0, -160.0, m.z + 14.0 * p.w) * smooth(148.0, 172.0, m.y + 8.0 * p.w);
-            blend(&mut c, vec3(0.070, 0.040, 0.027), 0.80 * crown);
+                smooth(-125.0, -160.0, m.z + 14.0 * p.w) * smooth(138.0, 160.0, m.y + 8.0 * p.w);
+            blend(&mut c, vec3(0.070, 0.040, 0.027), 0.90 * crown);
+            // Dark round the corner of the mouth and the pouch of the tusk.
+            let pouch = m.distance(vec3(48.0, 26.0, -92.0));
+            blend(&mut c, dark, 0.85 * smooth(48.0, 24.0, pouch + 8.0 * p.w));
             let eye = m.distance(vec3(56.0, 106.0, -190.0));
             blend(&mut c, dark, 0.80 * smooth(40.0, 24.0, eye + 5.0 * p.w));
             let coat = hair;
@@ -896,10 +899,10 @@ impl Skin {
             hair *= 0.35 + 0.65 * smooth(26.0, 60.0, eye);
             hair += (coat - hair) * smooth(-300.0, -410.0, m.z);
             hair *= 1.0 - 0.70 * snout;
-            let disc = smooth(-5.0, 4.0, m.z - 0.22 * (m.y - 37.0) - 1.0);
+            let disc = smooth(-5.0, 4.0, m.z - 0.22 * (m.y - 42.0) - 11.0);
             if disc > 0.0 {
                 let pore = cells(vec3(m.x, m.y, 0.0) / 3.4, self.seed);
-                let raw = vec3(0.042, 0.031, 0.028) * (0.75 + 0.35 * pore) * (1.0 + 1.5 * p.mottle);
+                let raw = vec3(0.030, 0.022, 0.020) * (0.75 + 0.35 * pore) * (1.0 + 1.5 * p.mottle);
                 blend(&mut c, raw, disc);
                 let soil = smooth(
                     0.10,
