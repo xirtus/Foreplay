@@ -54,7 +54,7 @@ fn panels() -> Vec<(Vec3, f32)> {
     let mut six = vec![];
     for a in signs {
         for b in signs {
-            six.extend([v(0.0, a / g, b * g), v(a / g, b * g, 0.0), v(b * g, 0.0, a / g)]);
+            six.extend([v(0.0, a * g, b / g), v(a / g, 0.0, b * g), v(a * g, b / g, 0.0)]);
             six.extend(signs.map(|c| v(a, b, c)));
         }
     }
