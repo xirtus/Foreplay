@@ -29,6 +29,8 @@ const G: f32 = 9.81;
 const RATE: f32 = 960.0;
 /// Twisting and forwards, Nm.
 const BINDING: [f32; 2] = [75.0, 287.0];
+/// A knock shorter than this is taken up by the springs of the binding, s. By eye.
+const GIVES: f32 = 0.05;
 /// Cloth on snow.
 const RUBS: f32 = 0.35;
 const GLIDES: f32 = 0.05;
@@ -119,6 +121,8 @@ struct Link {
     /// The turn the muscles want, and the most they pull with, Nm.
     want: Quat,
     pulls: f32,
+    /// The torque a binding feels, Nm, in the foot's axes.
+    feels: Vec3,
 }
 
 /// A spot that meets the snow or another part.
@@ -230,14 +234,15 @@ impl Tumble {
     }
 
     /// Skis that catch: the feet stop short by a share of their speed, and whoever stands on them goes over.
-    pub fn trip(&mut self, share: f32) {
+    /// Or skis that slip away: the feet get `slips` on top, m/s, and the body comes down on that hip.
+    pub fn trip(&mut self, share: f32, slips: Vec3) {
         let feet = 0.5 * (self.parts[ARM + 5].at + self.parts[ARM + EACH + 5].at);
-        let v = self.moves();
+        let back = self.moves() * share - slips;
         let up = self.at() - feet;
         let high = up.length().max(0.3);
-        let whirl = up.cross(v) * (share / (high * high));
+        let whirl = up.cross(back) / (high * high);
         for p in &mut self.parts {
-            p.velocity += whirl.cross(p.at - feet) - v * share;
+            p.velocity += whirl.cross(p.at - feet) - back;
             p.whirl += whirl;
         }
     }
@@ -272,7 +277,7 @@ impl Tumble {
             .map(|(a, b, p, pre, hold, pulls)| {
                 let (pa, pb) = (&self.parts[a], &self.parts[b]);
                 let is = (pa.turn * pre).inverse() * pb.turn;
-                Link { a, b, ra: pa.turn.inverse() * (p - pa.at), rb: pb.turn.inverse() * (p - pb.at), pre, hold, want: is, pulls }
+                Link { a, b, ra: pa.turn.inverse() * (p - pa.at), rb: pb.turn.inverse() * (p - pb.at), pre, hold, want: is, pulls, feels: Vec3::ZERO }
             })
             .collect();
         // Chin down, back round, knees up, arms before the face.
@@ -436,7 +441,9 @@ impl Tumble {
             // A ski cuts along itself.
             let along = if s.ski { (p.turn * Vec3::Z).dot(n).powi(2) } else { 0.0 };
             let rubs = RUBS + (GLIDES - RUBS) * along;
-            let digs = (soft.yields * 1e3 + ram) * s.front * share * (1.0 - 0.97 * along);
+            // Only what is under the surface meets snow from the side: the edge of a ski, or its base.
+            let meets = if s.ski { 0.37 * deep.min(0.025) + s.front * share * (p.turn * Vec3::Y).dot(n).abs() } else { (2.0 * s.wide * deep).min(s.front) };
+            let digs = (soft.yields * 1e3 + ram) * meets * (1.0 - 0.97 * along);
             let most = rubs * pushed + digs * h;
             p.push(r, -n * (slides / p.gives(r, n)).min(most));
         }
@@ -485,9 +492,11 @@ impl Tumble {
                 let by = between(b.turn, a.turn * l.want);
                 let p = turn(&mut a, &mut b, by, 0.0, f32::INFINITY) / (h * h);
                 let n = a.turn.inverse() * by.normalize_or(Vec3::X);
-                let over = Vec3::new(n.x * p / BINDING[1], n.y * p / BINDING[0], n.z * p / BINDING[1]).length();
-                if over > 1.0 {
-                    self.links[i].hold = Hold::Lock(false);
+                let l = &mut self.links[i];
+                l.feels += (n * p - l.feels) * (h / GIVES).min(1.0);
+                let f = l.feels;
+                if Vec3::new(f.x / BINDING[1], f.y / BINDING[0], f.z / BINDING[1]).length() > 1.0 {
+                    l.hold = Hold::Lock(false);
                 }
             }
         }

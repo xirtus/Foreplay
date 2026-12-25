@@ -849,7 +849,7 @@ mod drops {
         let mut s = Skier::new(&slope, &cover, 0.0, 0.0, 0.0);
         s.velocity = Vec3::new(0.0, -0.67, 1.0).normalize() * 8.5;
         let (mut air, mut knees, mut blow, mut most) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        for i in 0..240 {
+        for _ in 0..240 {
             s.step(1.0 / 60.0, &Wish::default(), &slope, &mut cover);
             if s.air > 0.3 {
                 knees = knees.max(s.knees().to_degrees());

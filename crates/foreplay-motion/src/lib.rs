@@ -126,6 +126,7 @@ pub mod pack;
 pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
+pub mod rise;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;

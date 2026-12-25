@@ -157,7 +157,7 @@ impl Run {
         };
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
         if t < num("TRIP", 1e9) && t + DT >= num("TRIP", 1e9) {
-            self.rider.trip(DT, num("CATCH", 0.8));
+            self.rider.trip(DT, num("CATCH", 0.8), num("SLIP", 0.0));
         }
         if let Some(tumble) = &self.rider.tumble {
             self.spray.plough(DT, &tumble.hits, 0.0008);
@@ -179,6 +179,9 @@ impl Run {
         let s = &self.rider.skier;
         if let Some(t) = &self.rider.tumble {
             return format!("tumbles at {:.1} stirs {:.1} blow {:.1} skis {:?} still {:.1} torn {:.3}, {} in the air", s.at, t.stirs(), t.blow, t.worn(), t.still, t.torn(), self.spray.clumps.len());
+        }
+        if let Some(r) = &self.rider.rise {
+            return format!("gets up {:.1} s, hips {:.2}", r.clock, s.at);
         }
         format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, hands {:?}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.now.poles.map(|p| p.set))
     }
@@ -632,7 +635,18 @@ fn boulder(k: u64, high: f32) -> Scene {
         holds.iter_mut().zip(&sum).for_each(|(h, s)| *h = s.0 / s.1.max(1.0));
     }
     holds.iter_mut().for_each(|h| *h = ((*h - 0.34) / 0.30).clamp(0.0, 1.0));
-    let at: Vec<Vec3> = lod.vertices.iter().zip(&holds).map(|(q, h)| Vec3::from(q.pos) + Vec3::Y * (0.24 * h)).collect();
+    let mut at: Vec<Vec3> = lod.vertices.iter().zip(&holds).map(|(q, h)| Vec3::from(q.pos) + Vec3::Y * (0.24 * h)).collect();
+    // Snow has no folds: its own weight and the wind round it off.
+    for _ in 0..14 {
+        let mut sum = vec![(Vec3::ZERO, 0.0f32); at.len()];
+        for t in lod.indices.as_chunks::<3>().0 {
+            let mean = t.iter().map(|i| at[*i as usize]).sum::<Vec3>() / 3.0;
+            t.iter().for_each(|i| sum[*i as usize] = (sum[*i as usize].0 + mean, sum[*i as usize].1 + 1.0));
+        }
+        for ((p, s), h) in at.iter_mut().zip(&sum).zip(&holds) {
+            *p = p.lerp(s.0 / s.1.max(1.0), (h * 8.0).min(1.0));
+        }
+    }
     let mut n = foreplay_drape::trim::normals(&at, &lod.indices.as_chunks::<3>().0.to_vec());
     for ((n, q), h) in n.iter_mut().zip(&lod.vertices).zip(&holds) {
         if *h < 0.02 {
