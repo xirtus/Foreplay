@@ -1228,6 +1228,51 @@ fn split_face(q: vec2f, fine: f32) -> vec3f {
     return vec3f((sheet + rise) * 0.0017 + waves + grain, sheet + rise, 4.0 * rise * (1.0 - rise) * worn);
 }
 
+// Sawn limestone that a harbour has walked on: honed by soles, open pits where shells were, thin
+// dark seams along its bed, water stains.
+fn paved_limestone(uv: vec2f, n: vec3f, base: vec3f, own: f32, ao: f32, px: f32) -> Surface {
+    var s: Surface;
+    s.metal = 0.0;
+    s.transl = 0.0;
+    s.emissive = vec3f(0.0);
+    s.spec = 0.6;
+    let a = floor(own * 4.0) * 1.5708 + (fract(own * 53.0) - 0.5) * 0.5;
+    let r = vec2f(cos(a), sin(a));
+    let q = vec2f(dot(uv, r), dot(uv, vec2f(-r.y, r.x))) + own * 83.0;
+    let fine = 1.0 - smoothstep(0.0015, 0.006, px);
+    let near = 1.0 - smoothstep(0.010, 0.045, px);
+    let bent = q + 0.05 * (vec2f(vnoise(q * 3.0), vnoise(q * 3.0 + 7.0)) - 0.5);
+    let bed = fbm2(bent * vec2f(1.6, 15.0), 4);
+    let cloud = fbm2(q * 2.6 + 31.0, 4);
+    let e = max(0.0025, px);
+    var pits: array<f32, 3>;
+    for (var k = 0; k < 3; k++) {
+        let w = q + select(vec2f(0.0), vec2f(e, 0.0), k == 1) + select(vec2f(0.0), vec2f(0.0, e), k == 2);
+        let hole = smoothstep(0.70, 0.86, vnoise(w * vec2f(95.0, 150.0) + 6.0 * vnoise(w * 22.0))) * smoothstep(0.50, 0.80, vnoise(w * 5.0 + 3.0) + 0.22 * fract(own * 17.3));
+        pits[k] = -0.0012 * hole + 0.0030 * fbm2(w * 7.0, 3) + 0.0004 * vnoise(w * 190.0) * fine;
+    }
+    let hole = smoothstep(0.70, 0.86, vnoise(q * vec2f(95.0, 150.0) + 6.0 * vnoise(q * 22.0))) * smoothstep(0.50, 0.80, vnoise(q * 5.0 + 3.0) + 0.22 * fract(own * 17.3)) * near;
+    let seam = (1.0 - smoothstep(0.0, 0.020 + px, abs(vnoise(vec2f(bent.x * 2.1, bent.y * 9.0)) - 0.5))) * smoothstep(0.45, 0.7, vnoise(q * 1.9 + 11.0)) * near;
+    let pick = fract(own * 97.31);
+    var tone = vec3f(1.0, 0.985, 0.95);
+    if (pick > 0.38) { tone = vec3f(0.90, 0.92, 0.93); }
+    if (pick > 0.62) { tone = vec3f(1.07, 1.00, 0.88); }
+    if (pick > 0.88) { tone = vec3f(1.05, 0.93, 0.82); }
+    var c = base * tone * (0.80 + 0.24 * fract(own * 31.7)) * (0.78 + 0.26 * bed + 0.20 * cloud);
+    c *= mix(1.0, 0.86 + 0.28 * vnoise(q * 240.0), fine);
+    c = mix(c, c * vec3f(0.46, 0.40, 0.33), max(hole * 0.5, seam * 0.18));
+    let stain = smoothstep(0.55, 0.74, fbm2(uv * 0.9 + 17.0, 4));
+    c = mix(c, c * vec3f(0.70, 0.69, 0.66), stain * 0.6);
+    let trodden = smoothstep(0.38, 0.68, fbm2(uv * 0.45, 3));
+    c = mix(c * vec3f(0.90, 0.89, 0.86), c, trodden);
+    s.albedo = c;
+    let t = (r * (pits[1] - pits[0]) + vec2f(-r.y, r.x) * (pits[2] - pits[0])) / e;
+    s.n = normalize(n - vec3f(t.x, 0.0, t.y) * near);
+    s.rough = clamp(0.74 - 0.24 * trodden + 0.16 * hole + 0.08 * bed, 0.3, 1.0);
+    s.ao = ao * (1.0 - 0.45 * hole);
+    return s;
+}
+
 fn flag_stone(uv: vec2f, n: vec3f, base: vec3f, own: f32, ao: f32, px: f32) -> Surface {
     var s: Surface;
     s.metal = 0.0;
@@ -1946,7 +1991,44 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.rough = mix(0.72, 0.9, joint);
         }
         case 41u: { // split stone underfoot
-            s = flag_stone(uv, n, base, i.aux, i.ao, max(length(duvx), length(duvy)));
+            let px = max(length(duvx), length(duvy));
+            if (i.aux >= 1.0) {
+                s = paved_limestone(uv, n, base, i.aux - 1.0, i.ao, px);
+            } else {
+                s = flag_stone(uv, n, base, i.aux, i.ao, px);
+            }
+        }
+        case 43u: { // guns (combat/guns.rs)
+            let q = i.local;
+            let near = 1.0 - smoothstep(4.0, 14.0, dist);
+            let hands = fbm2(q.zy * 38.0 + q.x * 21.0, 3);
+            if (i.aux < 0.5) {
+                // anodised or blued: rubbed to bare metal on the edges, darker with oil in patches
+                let rub = smoothstep(0.35, 0.75, i.color.a * (0.45 + 0.9 * hands));
+                let fine = vnoise(vec2f(q.z * 60.0, (q.x + q.y) * 1900.0));
+                s.albedo = mix(base * (0.80 + 0.40 * hands), vec3f(0.36, 0.355, 0.35), rub * 0.75);
+                s.albedo *= 1.0 + (fine - 0.5) * 0.14 * near;
+                s.metal = 0.45 + 0.3 * rub;
+                s.rough = 0.46 - 0.12 * rub + 0.16 * (hands - 0.5) + 0.08 * (fine - 0.5) * near;
+            } else if (i.aux < 1.5) {
+                // moulded, with a fine grain and a shine where hands have been
+                let grain = vnoise(q.zy * 1500.0 + q.x * 900.0);
+                s.albedo = base * (0.90 + 0.16 * hands) * (1.0 + (grain - 0.5) * 0.35 * near);
+                s.albedo = mix(s.albedo, base * 1.7 + 0.01, i.color.a * smoothstep(0.45, 0.7, hands) * 0.5);
+                s.rough = 0.70 - 0.20 * hands;
+                s.spec = 0.6;
+            } else if (i.aux < 2.5) {
+                s.albedo = base * (0.92 + 0.12 * hands);
+                s.rough = 0.34;
+            } else {
+                // walnut: dark rings that run the length of the stock, open pores, rubbed oil
+                let wave = fbm2(vec2f(q.z * 7.0, q.y * 24.0 + q.x * 9.0), 3);
+                let ring = 0.5 + 0.5 * sin((q.y * 0.9 + q.x * 0.5) * 620.0 + wave * 22.0 + q.z * 9.0);
+                let pore = smoothstep(0.62, 0.85, vnoise(vec2f(q.z * 70.0, (q.y + q.x * 0.7) * 1500.0)));
+                s.albedo = base * mix(0.68, 1.22, ring * 0.45 + wave * 0.55) * (1.0 - 0.45 * pore * near);
+                s.rough = 0.36 + 0.14 * pore;
+                s.spec = 0.8;
+            }
         }
         case 42u: { // the rink's ice (rink.rs)
             let px = max(length(gx), length(gy));

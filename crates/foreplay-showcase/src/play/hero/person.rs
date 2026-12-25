@@ -105,6 +105,20 @@ pub fn proportions(person: &Person) -> Option<Proportions> {
     Some(p)
 }
 
+/// How far `p` is down an arm (shoulder, elbow, wrist): 0 at the shoulder, 1 at the elbow and
+/// beyond, and below 0 if it is not `round` (m) the arm or `hand` (m) past the wrist.
+pub(super) fn down_arm(p: Vec3, [shoulder, elbow, wrist]: [Vec3; 3], round: f32, hand: f32) -> f32 {
+    let near = |a: Vec3, b: Vec3| {
+        let d = b - a;
+        let k = (p - a).dot(d) / d.length_squared().max(1e-6);
+        (k >= 0.0 && p.distance(a + d * k.min(1.0)) < round).then_some(k.min(1.0))
+    };
+    if near(elbow, wrist).is_some() || (p - wrist).dot(wrist - elbow) > -0.02 && p.distance(wrist) < hand {
+        return 1.0;
+    }
+    near(shoulder, elbow).unwrap_or(-1.0)
+}
+
 /// The person on the rig.
 pub struct PersonBody {
     pub body: GamePerson,
@@ -131,6 +145,8 @@ pub struct PersonBody {
     off_holds: Option<Grasp>,
     /// The last pose, in character space.
     laid: Laid,
+    /// [`Self::arm_points`].
+    arms: std::cell::OnceCell<Vec<[f32; 2]>>,
     /// They are at a thing or at the ball: [`Self::uses`] or [`Self::plays`] draws them, and
     /// [`Self::draw`] only poses them.
     pub busy: bool,
@@ -165,7 +181,7 @@ impl PersonBody {
         let hands = Hands::new(&body.person);
         let skater = SkaterBody::new(&body.person);
         let astride = AstrideBody::new(&body.person);
-        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None, laid: Laid::default(), busy: false }, sk))
+        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None, laid: Laid::default(), arms: std::cell::OnceCell::new(), busy: false }, sk))
     }
 
     /// Leg length over the motion skeleton's, for [`Rider::new`].
@@ -250,6 +266,31 @@ impl PersonBody {
         let mut all = self.body.wears(laid, t, model);
         all.extend(loose);
         all
+    }
+
+    /// How far down the left and the right arm each point of the skin is ([`down_arm`]). Told at
+    /// rest, where the arms are clear of the body: a hand before the chest must not take the chest
+    /// along.
+    fn arm_points(&self) -> &[[f32; 2]] {
+        self.arms.get_or_init(|| {
+            let bone = |n: &str| self.driver.bones.iter().find(|b| b.name == n).map_or(Vec3::MAX, |b| b.head);
+            let arms = ["L", "R"].map(|s| [bone(&format!("humerus.{s}")), bone(&format!("ulna.{s}")), bone(&format!("carpal_proximal.{s}"))]);
+            let person = &self.body.person;
+            person.surface(&person.rest_skin()).0.into_iter().map(|p| arms.map(|a| down_arm(p.into(), a, 0.09, 0.24))).collect()
+        })
+    }
+
+    /// Cuts the drawn skin down to the arms (left, right) that are `wanted`, from `from` down.
+    /// False if `mesh` is not the skin.
+    pub fn cut_to_arms(&self, mesh: &mut crate::mesh::Mesh, wanted: [bool; 2], from: f32) -> bool {
+        let (skin, tris) = (self.arm_points(), self.body.skin_triangles());
+        if mesh.indices.len() != tris.len() || mesh.vertices.len() < skin.len() {
+            return false;
+        }
+        // a folded triangle has points of its own, but stays in its place in the list
+        let on = |i: u32| (0..2).any(|s| wanted[s] && skin[i as usize][s] >= from);
+        mesh.indices = mesh.indices.chunks_exact(3).zip(tris.chunks_exact(3)).filter(|(_, t)| t.iter().all(|i| on(*i))).flat_map(|(t, _)| t).copied().collect();
+        true
     }
 
     /// After [`Self::draw`]: the same person using something instead.

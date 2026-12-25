@@ -306,6 +306,11 @@ impl GamePerson {
         [DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair)]
     }
 
+    /// The skin that [`Self::draws`] shows, by its points before any of it folds.
+    pub fn skin_triangles(&self) -> &[u32] {
+        &self.indices
+    }
+
     /// For [`super::wardrobe::clothes`].
     pub fn fitting(&self) -> Fitting {
         let mut person = self.person.clone();

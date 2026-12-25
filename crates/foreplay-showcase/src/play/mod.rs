@@ -38,6 +38,7 @@ pub mod court;
 pub mod pitch;
 pub mod instruments;
 pub mod things;
+pub mod skis;
 pub mod sports;
 pub mod bailout;
 pub mod riders;
