@@ -59,7 +59,14 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         aim: Quat::from_rotation_x(dial("AIM", 0.0)),
         strike: dial("STRIKE", still.strike),
     };
-    let now = grown.posture(&hold);
+    let mut now = grown.posture(&hold);
+    if let Some(l) = &like {
+        for a in 0..10 {
+            if let Some((from, path, roll)) = l.arm(a) {
+                grown.lay(&mut now, a, from, &path, roll);
+            }
+        }
+    }
     let put = |j: usize, p: Vec3| {
         let (q, at) = now.pose.joints[j];
         (at + q * (p * plan.long - grown.body.rest[j])) * 1000.0
