@@ -62,6 +62,12 @@ pub enum AnimalEye {
     Leopard,
     /// Yellow, the pupil upright.
     Bobcat,
+    /// Gold green, the pupil upright.
+    HouseCat,
+    /// Blue, as cats with points have it.
+    CatBlue,
+    CatGreen,
+    CatCopper,
     /// Blood red, round. Birds' eyes are nearly all iris and pupil.
     Condor,
     /// Pale yellow, a small round pupil.
@@ -250,6 +256,7 @@ impl AnimalEye {
             Self::Tiger => 21.0,
             Self::Leopard => 16.5,
             Self::Bobcat => 11.5,
+            Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper => 10.9,
             Self::Condor => 9.0,
             Self::Flamingo => 6.8,
             Self::Hummingbird => 1.7,
@@ -387,19 +394,14 @@ impl AnimalEye {
             | Self::BatRay => (0.35, Vec3::ONE, 0.03),
             _ => (0.30, Vec3::ONE, 0.0),
         };
+        let look = self.look();
         EyeSurface {
             rim_haze,
             halo,
             iris_sheen,
-            iris_mirror: match self {
-                Self::Squid => 0.72,
-                Self::Kraken => 0.45,
-                Self::Octopus => 0.20,
-                // Crystals behind the brown; how many is a guess.
-                Self::Crocodile => 0.12,
-                _ => 0.0,
-            },
-            iris_aside: if self == Self::Squid { [-0.20, 0.19] } else { [0.0, 0.0] },
+            iris_mirror: look.mirror,
+            iris_aside: look.aside,
+            lens: look.lens,
             ..EyeSurface::default()
         }
     }
@@ -416,8 +418,12 @@ impl AnimalEye {
             open,
             shape,
             drop: [0.0, 0.0],
+            bite: [0.0, 0.0],
+            aside: [0.0, 0.0],
             veil: 0.0,
             fringe: 0.0,
+            mirror: 0.0,
+            lens: false,
             zone: 0.22,
             hue: Hue::Cells(Cells {
                 low: None,
@@ -451,8 +457,8 @@ impl AnimalEye {
                     0.80,
                     0.34,
                     [1.75, 0.80],
-                    [0.026, 0.010, 0.0045],
-                    [0.044, 0.018, 0.0075],
+                    [0.015, 0.0068, 0.0036],
+                    [0.024, 0.0110, 0.0055],
                     RUFF,
                 )
             },
@@ -508,6 +514,8 @@ impl AnimalEye {
                 )
             },
             Self::Crocodile => Look {
+                // Crystals behind the brown; how many is a guess.
+                mirror: 0.12,
                 white: Vec3::new(0.062, 0.048, 0.031),
                 ..look(
                     // Its slit too closes to a hair by day.
@@ -546,8 +554,8 @@ impl AnimalEye {
                 0.92,
                 0.80,
                 round,
-                [0.010, 0.007, 0.006],
-                [0.010, 0.007, 0.006],
+                [0.0035, 0.0028, 0.0026],
+                [0.0035, 0.0028, 0.0026],
                 RUFF,
             ),
             Self::Wolf => Look {
@@ -679,6 +687,26 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper => {
+                let (inner, outer) = match self {
+                    Self::CatBlue => ([0.105, 0.205, 0.400], [0.060, 0.140, 0.330]),
+                    Self::CatGreen => ([0.200, 0.235, 0.085], [0.115, 0.215, 0.095]),
+                    Self::CatCopper => ([0.430, 0.190, 0.040], [0.330, 0.115, 0.022]),
+                    _ => ([0.260, 0.205, 0.050], [0.225, 0.230, 0.085]),
+                };
+                Look {
+                white: Vec3::new(0.055, 0.036, 0.026),
+                zone: 0.42,
+                ..look(
+                    0.78,
+                    0.30,
+                    [0.72, 1.24],
+                    inner,
+                    outer,
+                    RUFF,
+                )
+            }
+            }
             Self::Bobcat => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
@@ -962,8 +990,11 @@ impl AnimalEye {
                     0.74,
                     0.30,
                     [0.80, 0.98],
-                    [0.140, 0.052, 0.017],
-                    [0.092, 0.033, 0.009],
+                    // Measured against the fur beside it: four fifths as bright in
+                    // two photographs from the side, darker and redder in one from
+                    // the front. This lies between them.
+                    [0.280, 0.138, 0.052],
+                    [0.215, 0.094, 0.030],
                     RUFF,
                 )
             },
@@ -1306,6 +1337,8 @@ impl AnimalEye {
             },
             // A bar bent up at its ends.
             Self::Octopus => Look {
+                mirror: 0.20,
+                lens: true,
                 veil: 0.30,
                 dome: 1.35,
                 zone: 0.16,
@@ -1321,6 +1354,8 @@ impl AnimalEye {
                 .dots([0.76, 0.62, 0.50], 0.58)
             },
             Self::Kraken => Look {
+                mirror: 0.45,
+                lens: true,
                 veil: 0.22,
                 dome: 1.35,
                 zone: 0.10,
@@ -1337,19 +1372,23 @@ impl AnimalEye {
                 .folds(0.6)
             },
             Self::Squid => Look {
+                mirror: 0.50,
+                lens: true,
+                bite: [0.30, 0.11],
+                aside: [-0.20, 0.19],
                 dome: 1.22,
                 drop: [-0.16, 0.50],
                 zone: 0.03,
                 white: Vec3::new(0.50, 0.53, 0.58),
                 ..look(
                     0.985,
-                    0.31,
-                    round,
+                    0.29,
+                    [0.94, 1.16],
                     [0.13, 0.15, 0.21],
                     [0.075, 0.095, 0.16],
                     [0.16, 0.18, 0.25],
                 )
-                .pearl([0.58, 0.63, 0.76], 0.62)
+                .pearl([0.70, 0.76, 0.90], 0.66)
                 .folds(1.0)
             },
             Self::Sheephead => Look {
@@ -1557,8 +1596,17 @@ struct Look {
     open: f32,
     shape: [f32; 2],
     drop: [f32; 2],
+    /// A tongue of iris that reaches into it, which way and how far, and how
+    /// far the pupil lies aside, to the nose and up.
+    bite: [f32; 2],
+    aside: [f32; 2],
     veil: f32,
     fringe: f32,
+    /// How much of its light the iris mirrors as foil does: what shines in the
+    /// eye of a fish, a crocodile or a snake.
+    mirror: f32,
+    /// Whether the ball of the lens is seen in the pupil, as under water.
+    lens: bool,
     /// How far out the colour round the pupil reaches.
     zone: f32,
     hue: Hue,
@@ -1607,7 +1655,7 @@ impl AnimalEye {
     pub const fn is_cat(self) -> bool {
         matches!(
             self,
-            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::Lynx
+            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper | Self::Lynx
         )
     }
 
@@ -1649,7 +1697,7 @@ impl EyeRecipe {
             pupil_radius: look.open * limbus_radius,
             pupil_shape: look.shape,
             pupil_drop: look.drop,
-            pupil_bite: if who == AnimalEye::Squid { [0.26, 0.20] } else { [0.0, 0.0] },
+            pupil_bite: look.bite,
             veil: look.veil,
             fringe: look.fringe,
             ..man

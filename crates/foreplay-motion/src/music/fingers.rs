@@ -36,8 +36,8 @@ pub struct HandShape {
 }
 
 /// What each joint allows.
-const LEAST: [Bend; 2] = [[-0.55, -0.75, -0.25, -0.35], [-0.32, -0.40, 0.03, -0.10]];
-const MOST: [Bend; 2] = [[1.25, 0.75, 0.85, 1.20], [0.32, 1.50, 1.75, 1.10]];
+const LEAST: [Bend; 2] = [[-0.70, -0.75, -0.25, -0.35], [-0.32, -0.40, 0.03, -0.10]];
+const MOST: [Bend; 2] = [[1.25, 0.75, 1.10, 1.20], [0.32, 1.50, 1.75, 1.10]];
 
 /// Where a fingertip is to be, seen from the wrist in the hand's own axes.
 #[derive(Clone, Copy, Debug)]
@@ -186,7 +186,7 @@ impl HandShape {
             }
             wrist += off * (1.3 / all.max(1.0));
         }
-        from.lerp(wrist, matters.iter().copied().fold(0.0, f32::max))
+        from.lerp(wrist, matters.iter().copied().fold(0.0, f32::max).min(1.0))
     }
 
     /// How far a finger is from getting there.

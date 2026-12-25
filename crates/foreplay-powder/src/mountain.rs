@@ -1,0 +1,299 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A mountain under snow. The rock comes from TerrainForge as a grid of heights; this lays a winter on
+//! it. Snow evens out what is small, so boulders become pillows and gullies fill; wind takes it off
+//! ridges and leaves it in the lee; and it slides off what is steeper than about 45 degrees. Then
+//! lines down it are found by letting go at the top, and the forest stands beside them.
+
+use bevy_math::{Vec2, Vec3};
+use foreplay_snow::cover::{Column, Land};
+
+#[derive(Clone, Debug)]
+pub struct Mountain {
+    /// Points along a side, metres between them, and where the first one is.
+    pub n: usize,
+    pub cell: f32,
+    pub from: Vec2,
+    bed: Vec<f32>,
+    top: Vec<f32>,
+    /// Without anything smaller than a house, to find the way by.
+    broad: Vec<f32>,
+}
+
+/// How much winter there was.
+#[derive(Clone, Copy, Debug)]
+pub struct Winter {
+    /// On open even ground, metres.
+    pub depth: f32,
+    /// Of what fell last, kg/m3.
+    pub rho: f32,
+}
+
+impl Default for Winter {
+    fn default() -> Self {
+        Self { depth: 1.9, rho: 75.0 }
+    }
+}
+
+/// A tree beside a run.
+#[derive(Clone, Copy, Debug)]
+pub struct Tree {
+    /// Foot of the trunk, on the ground below the snow.
+    pub at: Vec3,
+    /// As a share of a grown one.
+    pub size: f32,
+    pub kind: u32,
+}
+
+fn dice(i: i32, j: i32, k: u32) -> f32 {
+    let mut h = (i as u32).wrapping_mul(0x9E37_79B1) ^ (j as u32).wrapping_mul(0x85EB_CA77) ^ k.wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    f32::from((h >> 16) as u16) / 65536.0
+}
+
+fn step(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The mean of what is within `r` points, three times over: near enough a bell.
+fn even(of: &[f32], n: usize, r: usize) -> Vec<f32> {
+    let mut a = of.to_vec();
+    let mut b = vec![0.0; a.len()];
+    for _ in 0..3 {
+        // Along a row and turned over, twice.
+        for _ in 0..2 {
+            for j in 0..n {
+                let row = &a[j * n..(j + 1) * n];
+                let at = |i: i64| f64::from(row[i.clamp(0, n as i64 - 1) as usize]);
+                let mut sum: f64 = (-(r as i64)..=r as i64).map(at).sum();
+                for i in 0..n {
+                    b[i * n + j] = (sum / (2 * r + 1) as f64) as f32;
+                    sum += at(i as i64 + r as i64 + 1) - at(i as i64 - r as i64);
+                }
+            }
+            std::mem::swap(&mut a, &mut b);
+        }
+    }
+    a
+}
+
+impl Mountain {
+    /// Moves all of it. Numbers near nought are the most exact, so a run is best near there.
+    pub fn shift(&mut self, by: Vec3) {
+        self.from += Vec2::new(by.x, by.z);
+        for h in [&mut self.bed, &mut self.top, &mut self.broad] {
+            h.iter_mut().for_each(|h| *h += by.y);
+        }
+    }
+
+    /// `rock` is row by row, X first.
+    #[must_use]
+    pub fn new(rock: Vec<f32>, n: usize, cell: f32, from: Vec2, winter: Winter) -> Self {
+        assert_eq!(rock.len(), n * n, "a square of heights");
+        let points = |m: f32| ((m / cell).round() as usize).max(1);
+        let smooth = even(&rock, n, points(1.1));
+        let broad = even(&rock, n, points(6.0));
+        let mut top = vec![0.0; n * n];
+        for j in 0..n {
+            for i in 0..n {
+                let k = j * n + i;
+                let (i0, i1, j0, j1) = (i.max(1) - 1, (i + 1).min(n - 1), j.max(1) - 1, (j + 1).min(n - 1));
+                let dx = (smooth[j * n + i1] - smooth[j * n + i0]) / ((i1 - i0) as f32 * cell);
+                let dz = (smooth[j1 * n + i] - smooth[j0 * n + i]) / ((j1 - j0) as f32 * cell);
+                let steep = dx.hypot(dz).atan().to_degrees();
+                let lee = (0.30 * (broad[k] - smooth[k])).clamp(-0.85, 1.2);
+                let deep = winter.depth * (1.0 + lee) * (1.0 - step(43.0, 56.0, steep));
+                // On a rock that sticks out lies a cap, if it is not too steep.
+                let cap = 0.22 * deep;
+                top[k] = (smooth[k] + deep).max(rock[k] + cap).max(rock[k]);
+            }
+        }
+        // It bridges the last small steps.
+        let round = even(&top, n, points(0.45));
+        for k in 0..n * n {
+            if top[k] - rock[k] > 0.05 {
+                top[k] = round[k].max(rock[k] + 0.02);
+            }
+        }
+        Self { n, cell, from, bed: rock, top, broad }
+    }
+
+    /// Smooth in between, so that no ski feels the grid.
+    fn read(&self, of: &[f32], x: f32, z: f32) -> f32 {
+        let q = (Vec2::new(x, z) - self.from) / self.cell;
+        let q = q.clamp(Vec2::splat(1.0), Vec2::splat(self.n as f32 - 3.001));
+        let (i, j) = (q.x as usize, q.y as usize);
+        let w = |t: f32| [((3.0 - t) * t - 3.0) * t + 1.0, (3.0 * t - 6.0) * t * t + 4.0, ((3.0 - 3.0 * t) * t + 3.0) * t + 1.0, t * t * t];
+        let (a, b) = (w(q.x.fract()), w(q.y.fract()));
+        let mut sum = 0.0;
+        for (v, bv) in b.iter().enumerate() {
+            let row = (j + v - 1) * self.n + i - 1;
+            sum += bv * (a[0] * of[row] + a[1] * of[row + 1] + a[2] * of[row + 2] + a[3] * of[row + 3]);
+        }
+        sum / 36.0
+    }
+
+    /// Down the hill there, as a slope: its length is the tangent.
+    #[must_use]
+    pub fn down(&self, x: f32, z: f32) -> Vec2 {
+        let e = 2.0;
+        let f = |x: f32, z: f32| self.read(&self.broad, x, z);
+        -Vec2::new(f(x + e, z) - f(x - e, z), f(x, z + e) - f(x, z - e)) / (2.0 * e)
+    }
+
+    /// Where whoever lets go at a place ends up: a point every 2 m, for as far as `long` or until it is
+    /// flat or the end of the map.
+    #[must_use]
+    pub fn line(&self, x: f32, z: f32, long: f32) -> Vec<Vec3> {
+        if self.down(x, z).length() < 0.06 {
+            return vec![];
+        }
+        let mut p = Vec2::new(x, z);
+        let mut way = self.down(x, z).normalize_or_zero();
+        let mut out = vec![];
+        let edge = self.n as f32 * self.cell - 8.0;
+        while out.len() as f32 * 2.0 < long {
+            let d = self.down(p.x, p.y);
+            let q = p - self.from;
+            if d.length() < 0.06 || q.min_element() < 8.0 || q.max_element() > edge {
+                break;
+            }
+            // Whoever skis has a swing of their own and does not follow every dip.
+            way = way.lerp(d.normalize(), 0.18).normalize_or(way);
+            out.push(Vec3::new(p.x, self.read(&self.top, p.x, p.y), p.y));
+            p += way * 2.0;
+        }
+        out
+    }
+
+    /// The best line of a length that falls about as steeply as wanted, everywhere on it, with snow all the
+    /// way: tangent of the slope.
+    #[must_use]
+    pub fn best(&self, long: f32, steep: f32) -> Vec<Vec3> {
+        let side = self.n as f32 * self.cell;
+        let tries = 48;
+        let mut best = (f32::INFINITY, vec![]);
+        for k in 0..tries * tries {
+            let p = self.from + side * (Vec2::new((k % tries) as f32, (k / tries) as f32) + 0.5) / tries as f32;
+            let line = self.line(p.x, p.y, long);
+            if (line.len() as f32) < 0.95 * long / 2.0 {
+                continue;
+            }
+            let off: f32 = line
+                .windows(2)
+                .map(|w| {
+                    let c = self.column(w[1].x, w[1].z);
+                    let fall = (w[0].y - w[1].y) / 2.0;
+                    let thin = (0.9 - c.depth).max(0.0);
+                    // A flat stretch or a step up spoils it more than a steeper pitch.
+                    let flat = (0.55 * steep - fall).max(0.0);
+                    (fall - steep).powi(2) + 12.0 * flat * flat + thin * thin
+                })
+                .sum::<f32>()
+                / line.len() as f32;
+            if off < best.0 {
+                best = (off, line);
+            }
+        }
+        best.1
+    }
+
+    /// A forest: thick beside `clear` (a line, and how wide it stays open), thin toward the tops, none
+    /// where nothing holds.
+    #[must_use]
+    pub fn forest(&self, clear: &[Vec3], wide: f32, near: Vec2, far: f32, gap: f32) -> Vec<Tree> {
+        let (lo, hi) = self.broad.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), h| (a.min(*h), b.max(*h)));
+        let r = (far / gap) as i32;
+        let (ci, cj) = ((near.x / gap) as i32, (near.y / gap) as i32);
+        let mut out = vec![];
+        for j in cj - r..=cj + r {
+            for i in ci - r..=ci + r {
+                let p = Vec2::new(i as f32 + dice(i, j, 1), j as f32 + dice(i, j, 2)) * gap;
+                let q = p - self.from;
+                if p.distance(near) > far || q.min_element() < 4.0 || q.max_element() > self.n as f32 * self.cell - 4.0 {
+                    continue;
+                }
+                let high = (self.read(&self.broad, p.x, p.y) - lo) / (hi - lo);
+                let steep = self.down(p.x, p.y).length();
+                // Trees come in groups.
+                let group = 0.5 + 0.5 * ((p.x * 0.045 + 3.0 * (p.y * 0.021).sin()).sin() * (p.y * 0.038 + 1.0).cos());
+                let chance = (0.45 + 0.55 * group) * (1.0 - step(0.55, 0.85, high)) * (1.0 - step(0.85, 1.2, steep));
+                let off = clear.iter().map(|c| Vec2::new(c.x, c.z).distance(p)).fold(f32::INFINITY, f32::min);
+                // The edge of the run is not a ruler's.
+                if off < wide * (0.8 + 0.5 * dice(i, j, 5)) || dice(i, j, 3) > chance {
+                    continue;
+                }
+                let size = (0.35 + 0.75 * dice(i, j, 4).sqrt()) * (1.0 - 0.45 * high);
+                let kind = (dice(i, j, 6) * 1000.0) as u32;
+                out.push(Tree { at: Vec3::new(p.x, self.read(&self.bed, p.x, p.y), p.y), size, kind });
+            }
+        }
+        out
+    }
+}
+
+impl Land for Mountain {
+    fn column(&self, x: f32, z: f32) -> Column {
+        let bed = self.read(&self.bed, x, z);
+        let depth = (self.read(&self.top, x, z) - bed).max(0.0);
+        // What the wind leaves thin it also packs.
+        let rho = 170.0 - 95.0 * step(0.25, 1.1, depth);
+        Column { bed, depth, rho, loose: 0.0 }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A hill with boulders and a gully, 200 m of it.
+    pub fn hill() -> Mountain {
+        let (n, cell) = (400, 0.5);
+        let rock = (0..n * n)
+            .map(|k| {
+                let (x, z) = ((k % n) as f32 * cell, (k / n) as f32 * cell);
+                let boulder = 1.2 * ((x * 0.9).sin() * (z * 0.8).sin() - 0.6).max(0.0);
+                150.0 - 0.5 * z + 6.0 * (x * 0.03).cos() + 1.5 * (z * 0.06 + x * 0.02).sin() + boulder
+            })
+            .collect();
+        Mountain::new(rock, n, cell, Vec2::ZERO, Winter::default())
+    }
+
+    #[test]
+    fn snow_rounds_what_is_small() {
+        let m = hill();
+        let rough = |of: &dyn Fn(f32, f32) -> f32| {
+            (0..400)
+                .map(|k| {
+                    let (x, z) = (50.0 + (k % 20) as f32 * 5.0, 50.0 + (k / 20) as f32 * 5.0);
+                    (of(x + 1.0, z) + of(x - 1.0, z) - 2.0 * of(x, z)).powi(2)
+                })
+                .sum::<f32>()
+                .sqrt()
+        };
+        let (rock, snow) = (rough(&|x, z| m.column(x, z).bed), rough(&|x, z| m.column(x, z).top()));
+        println!("rock {rock:.2}, snow {snow:.2}");
+        assert!(snow < 0.5 * rock);
+        for k in 0..900 {
+            let c = m.column(10.0 + (k % 30) as f32 * 6.0, 10.0 + (k / 30) as f32 * 6.0);
+            assert!(c.depth >= 0.0 && c.depth < 6.0, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn lines_go_down_and_the_forest_leaves_them_open() {
+        let m = hill();
+        let line = m.best(120.0, 0.5);
+        assert!(line.len() >= 57);
+        assert!(line.windows(6).all(|w| w[5].y < w[0].y), "never up");
+        let trees = m.forest(&line, 7.0, Vec2::new(100.0, 100.0), 90.0, 3.0);
+        println!("{} trees", trees.len());
+        assert!(trees.len() > 300);
+        let near = |t: &Tree| line.iter().map(|c| c.with_y(0.0).distance(t.at.with_y(0.0))).fold(f32::INFINITY, f32::min);
+        assert!(trees.iter().all(|t| near(t) > 5.0));
+    }
+}

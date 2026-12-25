@@ -68,12 +68,15 @@ impl Plan {
     /// The same, in a colour you choose.
     pub fn horse_in(seed: u64, paint: Paint) -> Self {
         use bone::*;
+        // From joint to joint as in three Arab horses of 1.51 m whose bones were
+        // measured: humerus 31, radius 36, femur 42, tibia 38, metacarpal 25 and
+        // metatarsal 30 cm over all, and the small bones of knee and hock.
         let front = Limb {
             blade: Some(vec3(0.060, 1.470, 0.400)),
             joints: [
                 vec3(0.150, 1.070, 0.660),
-                vec3(0.152, 0.905, 0.450),
-                vec3(0.131, 0.480, 0.476),
+                vec3(0.152, 0.880, 0.440),
+                vec3(0.131, 0.492, 0.476),
                 vec3(0.125, 0.205, 0.464),
                 vec3(0.125, 0.0, 0.590),
             ],
@@ -81,9 +84,9 @@ impl Plan {
         let hind = Limb {
             blade: None,
             joints: [
-                vec3(0.115, 1.205, -0.550),
-                vec3(0.178, 0.945, -0.385),
-                vec3(0.135, 0.600, -0.690),
+                vec3(0.115, 1.240, -0.570),
+                vec3(0.172, 0.888, -0.412),
+                vec3(0.135, 0.587, -0.677),
                 vec3(0.130, 0.210, -0.640),
                 vec3(0.130, 0.0, -0.510),
             ],

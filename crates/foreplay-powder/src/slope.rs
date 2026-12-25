@@ -148,7 +148,9 @@ impl Land for Slope {
             if q < 1.0 {
                 let more = deep * (1.0 - q.powi(6));
                 c.bed -= more;
-                c.rho = c.rho + (45.0 - c.rho) * (1.0 - q.powi(6));
+                // Fresh snow bridges the gaps between boulders and is half air pockets under there: by eye from a film
+                // of such a fall, 15 feet in about a second.
+                c.rho = c.rho + (22.0 - c.rho) * (1.0 - q.powi(6));
                 c.depth += more;
             }
         }
