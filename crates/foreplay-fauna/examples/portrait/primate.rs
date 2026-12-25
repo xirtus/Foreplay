@@ -262,6 +262,7 @@ fn clothe(tris: &mut Vec<Tri>, body: &Body, pelt: Pelt, cells: [f32; 4], hairs: 
             })
         })
         .collect();
+    let near = numbers("NEAR").map_or(1.0, |v| v[0]);
     // How many hairs each face of the skin bears.
     let mut share: Vec<(usize, [usize; 3], f32)> = Vec::new();
     for (k, (s, coat)) in grown.iter().zip(&coats).enumerate() {
@@ -269,19 +270,22 @@ fn clothe(tris: &mut Vec<Tri>, body: &Body, pelt: Pelt, cells: [f32; 4], hairs: 
             let q = head.local(skull.own(s.p[i]));
             let wet = if (q - head.eye).length() < 2.0 * head.ball { smooth(1.12, 1.0, head.slit(q)) * smooth(head.ball + 2.4, head.ball + 1.2, (q - head.eye).length()) } else { 0.0 };
             let fur = smooth(2.0, 2.0 + 12.0 * body.build.size.max(0.4), coat[i].long) * coat[i].thick.min(1.0);
-            Corner { p: s.p[i] * MM, n: s.n[i], colour: coat[i].skin.lerp(coat[i].colour.lerp(coat[i].pale, 0.5 * coat[i].silver) * 0.5, fur), uv: vec2(wet, fur) }
+            Corner { p: s.p[i] * MM, n: s.n[i], colour: coat[i].skin.lerp(coat[i].colour.lerp(coat[i].pale, 0.5 * coat[i].silver) * (0.5 + 0.35 * smooth(0.25, 0.6, coat[i].colour.y)), fur), uv: vec2(wet, fur) }
         };
         for t in &s.tris {
             tris.push(Tri { c: t.map(c), kind: HIDE });
             let long = (coat[t[0]].long + coat[t[1]].long + coat[t[2]].long) / 3.0;
             if long > 1.0 {
                 let area = (s.p[t[1]] - s.p[t[0]]).cross(s.p[t[2]] - s.p[t[0]]).length() * 0.5;
-                share.push((k, *t, area * coat[t[0]].thick * (40.0 / long).clamp(0.6, 5.0)));
+                // `NEAR`: how much of the hair grows far from the head.
+                let far = if skull.at.distance(s.p[t[0]]) > 420.0 * body.build.size { near } else { 1.0 };
+                share.push((k, *t, far * area * coat[t[0]].thick * (40.0 / long).clamp(0.6, 5.0)));
             }
         }
     }
     let all: f32 = share.iter().map(|s| s.2).sum();
     let each = hairs as f32 / all;
+    let fine = body.build.size.clamp(0.3, 1.0).sqrt();
     let part = share.len().div_ceil(hands).max(1);
     let (grown, coats) = (&grown, &coats);
     let more: Vec<Vec<Tri>> = std::thread::scope(|scope| {
@@ -305,7 +309,7 @@ fn clothe(tris: &mut Vec<Tri>, body: &Body, pelt: Pelt, cells: [f32; 4], hairs: 
                             let mix = |f: &dyn Fn(usize) -> Vec3| -> Vec3 { (0..3).map(|j| f(t[j]) * w[j]).sum() };
                             let rest = mix(&|i| vec3(coat[i].long, coat[i].silver, 0.0));
                             let own = Tuft { long: rest.x, silver: rest.y, lie: mix(&|i| coat[i].lie), colour: mix(&|i| coat[i].colour), pale: mix(&|i| coat[i].pale), ..coat[t[0]] };
-                            hair(&mut out, mix(&|i| s.p[i]), mix(&|i| s.n[i]).normalize_or(Vec3::Y), &own, &mut rng);
+                            hair(&mut out, mix(&|i| s.p[i]), mix(&|i| s.n[i]).normalize_or(Vec3::Y), &own, fine, &mut rng);
                         }
                     }
                     out
@@ -320,10 +324,11 @@ fn clothe(tris: &mut Vec<Tri>, body: &Body, pelt: Pelt, cells: [f32; 4], hairs: 
 }
 
 /// One hair, `root` in millimetres: it leaves the skin along its lie, is drawn
-/// a little to its lock, and sinks under its own weight.
-fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Tuft, rng: &mut Rng) {
+/// a little to its lock, and sinks under its own weight. `fine` is how thick
+/// hair and locks are beside an ape's.
+fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Tuft, fine: f32, rng: &mut Rng) {
     let lie = (coat.lie - n * coat.lie.dot(n)).normalize_or(n.any_orthonormal_vector());
-    let size = 4.0 + 0.09 * coat.long;
+    let size = (4.0 + 0.09 * coat.long) * fine;
     let cell = (root / size).floor();
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     for k in 0..27 {
@@ -348,7 +353,7 @@ fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Tuft, rng: &mut Rng) {
     let hang = down * (long / 130.0).min(0.9) * 0.75 - n * 0.16;
     let bow = flow(lock.1 * 0.2 + 9.0) * 0.12 + own * 0.12;
     let at = |t: f32| root + (start * t + hang * t * t + bow * (t * 3.0).sin() * t * 0.4) * long + to * 0.55 * t;
-    let half = (0.075 + 0.05 * rng.next()) * (0.55 + 0.012 * long.min(70.0)) * thick() * if long < 5.0 { 0.45 } else { 1.0 };
+    let half = (0.075 + 0.05 * rng.next()) * (0.55 + 0.012 * long.min(70.0)) * thick() * fine * if long < 5.0 { 0.45 } else { 1.0 };
     let pale = rng.next() < coat.silver;
     let shade = (0.75 + 0.5 * rng.next()) * (0.85 + 0.3 * lock.2);
     let colour = if pale { coat.pale * (0.45 + 0.75 * rng.next()) } else { coat.colour };
@@ -430,7 +435,7 @@ fn alive(out: &str, body: &Body, kind: &Kind, who: AnimalEye, size: (usize, usiz
             return Some(m);
         }
         if kind == HAIR {
-            return Some(Matter { colour: c.colour, through: c.colour * 0.35, rough: 0.40, gloss: 0.046, n: c.n, film: Vec2::ZERO });
+            return Some(Matter { colour: c.colour, through: c.colour * (0.35 + 0.20 * smooth(0.25, 0.6, c.colour.y)), rough: 0.40, gloss: 0.046, n: c.n, film: Vec2::ZERO });
         }
         let back = skull.turn.inverse();
         let own = Corner { n: back * c.n, ..*c };
