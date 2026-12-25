@@ -372,7 +372,7 @@ impl Beast {
                 // Nose leather is cobbled.
                 let bare = smooth(0.003, 0.0, c.uv.y);
                 let p = vec2(c.p.x + 0.3 * c.p.z, c.p.y - 0.2 * c.p.z) * 1100.0;
-                let plate = 0.24 * bare * smooth(0.000_7, 0.000_2, fine);
+                let plate = 0.07 * bare * smooth(0.000_7, 0.000_2, fine);
                 let g = vec3(noise(p), noise(p + 9.0), noise(p + 21.0)) * plate;
                 (
                     c.colour,
