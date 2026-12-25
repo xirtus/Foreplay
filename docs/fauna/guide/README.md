@@ -187,7 +187,7 @@ Put the skull from step 2 inside the head at the same size, and look from a true
 
 One look found what nineteen versions had missed: the lower jaw was about 12 mm too thin, the forehead lay too far back, which made the eyes stick out, and the throat started too far back.
 
-Number 20 was built around the bone. The share of bone outside the head fell from 4.0 to 0.8 percent, and the side outline came from 10.7 to 4.1 mm off its reference. A sliver of bone still showed at the front of the chin. Number 21 mended that: 0.5 percent outside and 4.0 mm.
+Number 20 was built around the bone. The share of bone outside the head fell from 4.0 to 0.8 percent, and the side outline came from 10.7 to 4.1 mm off its reference. A sliver of bone still showed at the front of the chin. Number 21 left only a thin edge under the chin: 0.5 percent outside, and 4.0 mm off.
 
 **A good number is not enough.** A first try for 21 had only 0.3 percent of the bone outside, and the wolf had an underbite. So also compare close-ups of the chin and the eye with the reference. The full story is in [Making the wolf](../wolf/README.md).
 
