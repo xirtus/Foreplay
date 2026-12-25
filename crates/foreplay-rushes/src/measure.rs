@@ -176,7 +176,12 @@ fn wings(all: &mut Measured, flight: &Flight, rough: f64) -> Result<(), String> 
         )
     };
     let tips: Vec<f64> = poses.iter().map(tip).collect();
-    let (phases, beats) = beat::count(&tips, rough);
+    let (mut phases, mut beats) = beat::count(&tips, rough);
+    if beats.is_empty() {
+        // A short stretch may hold a whole beat from way up to way up instead.
+        let turned: Vec<f64> = tips.iter().map(|t| -t).collect();
+        (phases, beats) = beat::count(&turned, rough);
+    }
     if beats.is_empty() {
         // Then the length of a beat would be a guess, and all else with it.
         return Err("no whole beat in this stretch, so none can be measured: it takes about one and a half; choose a longer one".into());
