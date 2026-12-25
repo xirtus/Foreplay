@@ -22,7 +22,7 @@ use crate::noise::{lerp, smoothstep};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
 use foreplay_gameplay::{ContactPatch, FieldState, Material, MaterialMix, Surface, SurfSet, SurfWaveParams, SurfaceResponse, WaterSample, WorldQuery};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -650,23 +650,16 @@ fn build_statics(lay: &Layout) -> Statics {
         decks.push(Deck { a: at(0.0, -pd), b: at(0.0, pd), hw: pd, y0: gy + hc + 0.2, y1: gy + hc + 0.2, surface: Surface::Dirt });
     }
     mat_marks.push((solids.len(), SolidMat::Metal));
-    // --- spire: three legs. Mirrors `spire` (harbor.rs).
+    // --- spire: its ring of pipes on a plinth. Mirrors `spire` (harbor.rs).
     {
-        let base = lay.spire;
-        let (h, rb) = (35.0f32, 2.4f32);
-        let mut gy = f32::MAX;
-        let legs: Vec<Vec2> = (0..3)
-            .map(|k| {
-                let a = FRAC_PI_2 + k as f32 / 3.0 * TAU;
-                Vec2::new(base.x + a.cos() * rb * 0.85, base.z + a.sin() * rb * 0.85)
-            })
-            .collect();
-        for l in &legs {
-            gy = gy.min(lay.h(l.x, l.y));
-        }
-        for l in legs {
-            solids.push(solid(Shape::Circle { c: l, r: 0.3 }, gy - 1.0, gy + h, false));
-        }
+        let c = v2(lay.spire);
+        let hi = (0..12).map(|k| c + Vec2::from_angle(k as f32 * TAU / 12.0) * 3.6).map(|p| lay.h(p.x, p.y)).fold(f32::MIN, f32::max);
+        solids.push(solid(Shape::Circle { c, r: 3.5 }, hi - 3.0, hi + 0.55, false));
+        solids.push(solid(Shape::Circle { c, r: 2.5 }, hi - 1.0, hi + 35.0, false));
+        // the slabs before the door in the cliff. Mirrors `blast_door`.
+        let (d, yaw) = (lay.bunker_door, lay.bunker_yaw);
+        let f = Vec2::new(yaw.sin(), yaw.cos());
+        decks.push(Deck { a: v2(d) + f * 1.6, b: v2(d) + f * 16.0, hw: 10.9, y0: d.y + 0.12, y1: d.y + 0.12, surface: Surface::Cobble });
     }
     mat_marks.push((solids.len(), SolidMat::Stone));
     // --- sea stacks

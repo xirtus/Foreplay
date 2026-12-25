@@ -9,6 +9,7 @@
 use crate::sculpt::*;
 use bevy_math::{DMat3, DVec2, DVec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
+use foreplay_polyamour::building_pieces::PieceMesh;
 use foreplay_polyamour::building_trim::{join, soft_box, sweep, tube};
 use foreplay_polyamour::fair_palace_ornament::lion_mask;
 use foreplay_polyamour::handmade_kit::Rng;
@@ -363,9 +364,14 @@ pub fn fountain(s: &FountainSpec) -> Fountain {
     };
     let size = 0.075;
     let tile = {
-        let mut t = soft_box(v3(-0.93, 0.0, -0.93), v3(0.93, 0.10, 0.93), 0.05);
-        for v in &mut t.vertices {
-            v.pos = v.pos.map(|x| x * size as f32 * 0.5);
+        // a flat top with worn edges down into the mortar; nobody sees more of so many
+        let mut t = PieceMesh::default();
+        let at = |r: f64, h: f64| [v3(-r, h, r), v3(r, h, r), v3(r, h, -r), v3(-r, h, -r)].map(|p| p * size * 0.5);
+        let (top, foot) = (at(0.87, 0.10), at(0.95, 0.0));
+        crate::house::face_marked(&mut t, &top, 0.3);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            crate::house::face_marked(&mut t, &[foot[i], foot[j], top[j], top[i]], 0.3);
         }
         m.shape(t, Stuff::GlazedTile)
     };
