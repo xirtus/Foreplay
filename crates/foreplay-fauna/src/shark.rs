@@ -27,6 +27,7 @@ pub enum Hide {
     Hammer,
     Reef,
     Whale,
+    Goblin,
 }
 
 /// The colours of a hide.
@@ -72,6 +73,15 @@ impl Hide {
                 fin: [vec3(0.036, 0.042, 0.048), vec3(0.028, 0.034, 0.040)],
                 tip: vec3(0.30, 0.31, 0.31),
             },
+            Self::Goblin => Dye {
+                back: vec3(0.150, 0.098, 0.106),
+                flank: vec3(0.262, 0.160, 0.162),
+                belly: vec3(0.370, 0.245, 0.232),
+                torn: 0.12,
+                soft: 0.0240,
+                fin: [vec3(0.190, 0.130, 0.140), vec3(0.040, 0.046, 0.082)],
+                tip: vec3(0.045, 0.052, 0.090),
+            },
             Self::Reef => Dye {
                 back: vec3(0.050, 0.046, 0.038),
                 flank: vec3(0.135, 0.126, 0.105),
@@ -90,6 +100,7 @@ impl Hide {
         match self {
             Self::White => AnimalEye::WhiteShark,
             Self::Whale => AnimalEye::WhaleShark,
+            Self::Goblin => AnimalEye::GoblinShark,
             Self::Hammer => AnimalEye::Hammerhead,
             Self::Reef => AnimalEye::ReefShark,
         }
@@ -574,6 +585,7 @@ impl Shark {
         let soft = match self.hide {
             Hide::White => soft,
             Hide::Hammer => 0.0012 + dye.soft * smooth(0.06, 0.16, x),
+            Hide::Goblin => 0.0040 + dye.soft * smooth(0.06, 0.20, x),
             Hide::Whale => 0.0030 + dye.soft * smooth(0.02, 0.20, x),
             Hide::Reef => 0.0014 + dye.soft * smooth(0.14, 0.34, x),
         };
@@ -608,6 +620,10 @@ impl Shark {
             let (light, rise) = self.stars(x, a, y, side);
             c = c.lerp(vec3(0.46, 0.48, 0.46), light * (1.0 - 0.8 * on));
             lift += rise;
+        }
+        if self.hide == Hide::Goblin {
+            c = self.blush(p, x, high, c);
+            lift += self.loose(p, x);
         }
         // Its muscles show through as slanting folds.
         if matches!(self.hide, Hide::Hammer | Hide::Reef) {
@@ -655,6 +671,59 @@ impl Shark {
         c *= 1.0 - 0.14 * there * bump(y - hears, 0.0006);
         lift += 0.00004 * fine;
         (c, lift)
+    }
+
+    /// The hide of a goblin shark is so clear that its blood shows: rosier on
+    /// snout and jaws, bluish where the gills lie, fine veins all over.
+    fn blush(&self, p: Vec3, x: f32, high: f32, plain: Vec3) -> Vec3 {
+        let patch = 0.5 + 0.5 * solid(p * vec3(26.0, 38.0, 38.0));
+        let small = solid(p * vec3(85.0, 120.0, 120.0)) + 0.6 * solid(p * 260.0);
+        let c = plain * (1.0 + 0.16 * small);
+        let c = c.lerp(vec3(0.120, 0.096, 0.120), 0.55 * smooth(0.45, 0.95, patch));
+        let jaws = smooth(0.07, 0.11, x) * smooth(0.20, 0.15, x) * (1.0 - 0.6 * high);
+        let red = 0.5 + 0.5 * solid(p * vec3(48.0, 62.0, 62.0) + 12.0);
+        let c = c.lerp(vec3(0.340, 0.088, 0.085), jaws * (0.20 + 0.65 * red));
+        let mid = 0.5 * (self.gills[0] + self.gills[4]);
+        let near = bump(x - mid, 0.045) * bump(p.y - self.slit.x + 0.012, 0.026);
+        let c = c.lerp(vec3(0.048, 0.046, 0.082), near * (0.35 + 0.55 * patch));
+        let bend = vec3(
+            solid(p * 60.0),
+            solid(p * 60.0 + 9.0),
+            solid(p * 60.0 + 17.0),
+        );
+        let vein = |k: f32, w: f32| smooth(w, 0.0, solid(p * k + 0.8 * bend).abs());
+        let some = smooth(-0.1, 0.5, solid(p * 22.0 + 40.0));
+        let red = (0.6 * vein(46.0, 0.060) + 0.4 * vein(110.0, 0.075)) * some;
+        c.lerp(vec3(0.17, 0.034, 0.045), 0.55 * red)
+    }
+
+    /// Its hide hangs loose: folds round the hinge of the jaw, where the jaws
+    /// shoot out from, and slack wrinkles over the gills and along the snout.
+    fn loose(&self, p: Vec3, x: f32) -> f32 {
+        let c = self.mouth.corner.x;
+        let from = along(self.belly, c);
+        let up = ((p.y - from) / (0.0 - from)).clamp(0.0, 1.2);
+        let mut lift = 0.0;
+        for (k, deep) in [0.0021f32, 0.0015, 0.0010].into_iter().enumerate() {
+            let k = k as f32;
+            let line = c + 0.007 + 0.0095 * k - 0.030 * (up - 0.35).powi(2)
+                + 0.0016 * noise(vec2(up * 5.0, 3.0 * k));
+            let there = smooth(0.02, 0.20, up) * smooth(1.0 - 0.15 * k, 0.55, up);
+            lift -= deep * there * bump(x - line, 0.0017);
+            lift += 0.6 * deep * there * bump(x - line - 0.0045, 0.0034);
+        }
+        // The upper jaw is a roll of its own under the snout.
+        let run = smooth(0.098, 0.112, x) * smooth(c + 0.006, c - 0.010, x);
+        let brow = -0.0150 - 2.6 * (x - 0.118).powi(2)
+            + 0.0020 * noise(vec2(x * 60.0, 3.0))
+            + 0.0009 * noise(vec2(x * 190.0, 8.0));
+        lift -= 0.0015 * run * bump(p.y - brow, 0.0030);
+        lift += 0.0022 * run * bump(p.y - brow + 0.0075, 0.0050);
+        let slack = smooth(0.15, 0.21, x) * smooth(0.36, 0.28, x);
+        let q = vec2(x * 150.0 + 40.0 * p.y, p.y * 34.0);
+        lift += 0.00055 * slack * (noise(q) + 0.5 * noise(q * 2.3 + 4.0));
+        let snout = smooth(0.11, 0.08, x) * smooth(0.004, 0.02, x);
+        lift + 0.00022 * snout * noise(vec2(x * 30.0, p.y * 900.0 + 300.0 * p.z))
     }
 
     /// The pattern of a whale shark: how light the hide is there, and how high
@@ -895,6 +964,7 @@ impl Shark {
     #[must_use]
     pub fn teeth(&self) -> Vec<(Vec3, Vec3, Vec3)> {
         let m = &self.mouth;
+        let needles = self.hide == Hide::Goblin;
         let mut all = Vec::new();
         for (jaw, count) in m.teeth.into_iter().enumerate() {
             for row in 0..2 {
@@ -924,7 +994,9 @@ impl Shark {
                         * (1.0 - 0.62 * t.powf(1.6))
                         * (1.0 + 0.20 * luck)
                         * (1.0 - 0.55 * row as f32)
-                        * if jaw == 0 {
+                        * if needles {
+                            1.0
+                        } else if jaw == 0 {
                             1.0 - 0.42 * smooth(0.30, 0.04, t)
                         } else {
                             0.72
@@ -933,12 +1005,18 @@ impl Shark {
                     // upright and stay inside the lips.
                     let front = smooth(0.34, 0.08, t);
                     let up = if jaw == 0 {
-                        (n * 0.74 + over * 0.55).lerp(vec3(0.62, -0.72, 0.0), front)
+                        (n * 0.74 + over * 0.55)
+                            .lerp(vec3(if needles { 0.25 } else { 0.62 }, -0.72, 0.0), front)
                     } else {
                         (n * 0.12 + over * 0.95).lerp(vec3(0.30, 0.90, 0.0), front)
                     };
                     let tip = root + (up.normalize() + run * (0.14 * t + 0.10 * luck)) * size;
-                    let half = size * if jaw == 0 { 0.47 } else { 0.31 };
+                    let half = size
+                        * match jaw {
+                            _ if needles => 0.13,
+                            0 => 0.47,
+                            _ => 0.31,
+                        };
                     all.push((root, tip, run * half));
                 }
             }
@@ -1043,6 +1121,14 @@ impl Shark {
             let out = (q.y - foot[1]) / (tip[1] - foot[1]);
             let there = if pair { 1.0 } else { smooth(0.62, 0.20, out) };
             return plain.lerp(vec3(0.44, 0.46, 0.44), 0.85 * spot * there);
+        }
+        if self.hide == Hide::Goblin {
+            // Its thin fins turn blue where the blood in them is old.
+            let [tip, foot] = [fin.lead[fin.lead.len() - 1], fin.lead[0]].map(|p| vec2(p[0], p[1]));
+            let out = 1.0 - (q - tip).length() / (foot - tip).length();
+            let on = smooth(0.15, 0.85, out + 0.45 * u - 0.10 + 0.10 * noise(q * 60.0));
+            let ray = 1.0 + 0.10 * noise(vec2(q.x * 420.0 - q.y * 160.0, q.y * 40.0));
+            return plain.lerp(vec3(0.050, 0.054, 0.098), 0.85 * on) * ray;
         }
         if self.hide != Hide::Reef {
             return plain;
@@ -1276,6 +1362,16 @@ impl Shark {
                 turn: 0.40,
                 rises: false,
             },
+            Hide::Goblin => Stroke {
+                fast: 1.8,
+                slow: 0.5,
+                rate: 0.55,
+                sweep: 1.45,
+                lag: 0.82,
+                row: 0.0,
+                turn: 0.60,
+                rises: false,
+            },
             Hide::Reef => Stroke {
                 fast: 6.5,
                 slow: 0.9,
@@ -1299,7 +1395,7 @@ impl Shark {
         };
         let way = match self.hide {
             Hide::White => &water::WHITE_SHARK,
-            Hide::Hammer | Hide::Reef | Hide::Whale => &water::REEF_SHARK,
+            Hide::Hammer | Hide::Reef | Hide::Whale | Hide::Goblin => &water::REEF_SHARK,
         };
         let mut rest: Vec<Vec3> = self.bones().into_iter().map(|p| p * 0.001).collect();
         let hinge = rest.pop().unwrap_or(Vec3::ZERO) - rest[0];
@@ -1389,11 +1485,12 @@ fn lone(b: usize) -> Held {
 mod tests {
     use super::*;
 
-    static ALL: [&Shark; 4] = [
+    static ALL: [&Shark; 5] = [
         &GREAT_WHITE,
         &crate::hammerhead::GREAT_HAMMERHEAD,
         &crate::reef_shark::GREY_REEF,
         &crate::whale_shark::WHALE_SHARK,
+        &crate::goblin_shark::GOBLIN,
     ];
 
     #[test]

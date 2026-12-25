@@ -61,6 +61,7 @@ mod hare_coat;
 mod hide;
 pub mod croc;
 mod croc_body;
+pub mod goblin_shark;
 pub mod hammerhead;
 pub mod hippo;
 pub mod honey_bee;
