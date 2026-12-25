@@ -519,6 +519,7 @@ pub static CALIFORNIAN: Kind = Kind {
         speed: 11.0,
         way: &air::PELICAN,
         span: 2.06,
+        tip: [0.193, 0.201],
         busy: false,
         waves: 6.0,
         bow: 0.0,

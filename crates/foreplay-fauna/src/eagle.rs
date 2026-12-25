@@ -521,6 +521,7 @@ pub static GOLDEN: Kind = Kind {
         speed: 13.0,
         way: &air::EAGLE,
         span: 2.16,
+        tip: [0.165, 0.216],
         busy: false,
         waves: 0.0,
         bow: 0.0,
