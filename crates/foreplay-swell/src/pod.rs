@@ -8,6 +8,7 @@
 
 use crate::between::Between;
 use crate::look::{AIR_EYES, Bone, Corner, EACH, Hung, packed};
+use crate::sheet::{LIP, TROUGH};
 use crate::wave::{Wave, ease};
 use bevy_math::Vec3;
 use foreplay_fauna::dolphin::BOTTLENOSE;
@@ -37,7 +38,9 @@ struct Dolphin {
     leaps: bool,
     aloft: bool,
     last: Option<Vec3>,
+    /// Which way it points, and will point.
     way: Vec3,
+    goes: Vec3,
     /// How far it is from beside the rider and from the still sea, as asked
     /// and as it swims: tonnes of animal do not follow every ripple.
     lies: Option<[Vec3; 2]>,
@@ -59,7 +62,7 @@ impl Pod {
         let all = (0..inside + out)
             .map(|k| {
                 let own = k as f32 * 2.399;
-                Dolphin { swimmer: BOTTLENOSE.swimmer(Vec3::ZERO, std::f32::consts::FRAC_PI_2, own), own, leaps: k >= inside, aloft: false, last: None, way: Vec3::X, lies: None, seen: Between::default() }
+                Dolphin { swimmer: BOTTLENOSE.swimmer(Vec3::ZERO, std::f32::consts::FRAC_PI_2, own), own, leaps: k >= inside, aloft: false, last: None, way: Vec3::X, goes: Vec3::X, lies: None, seen: Between::default() }
             })
             .collect::<Vec<_>>();
         Self { body, all }
@@ -78,11 +81,20 @@ impl Pod {
             return Vec3::new(x, sea - 0.10, z);
         }
         // in the wall: they pass each other slowly, up and down the face
-        let x = beside + 1.6 + 2.5 * k as f32 + 2.0 * (t * 0.27 + o).sin();
+        // every second one further in, so that those that pass do not touch
+        let further = 1.0 * (k % 2) as f32;
+        let x = beside + 1.6 + 2.5 * k as f32 + 1.3 * (t * 0.27 + o).sin();
         let share = 0.46 + 0.20 * (t * 0.61 + o * 1.9).sin() + 0.08 * (t * 1.13 + o).sin();
-        let r = crate::ride::Ride::rung_at(w, x, t, share);
+        let r = {
+            // rungs are a hand apart: it goes smoothly from one to the next
+            let r = crate::ride::Ride::rung_at(w, x, t, share);
+            let high = |r: f32| w.point(x, r, t).y;
+            let (low, top) = (high(TROUGH as f32), high(LIP as f32));
+            let (a, b) = (high(r), high(r + 1.0));
+            r + ((a - low - (top - low) * share) / (a - b).max(1e-3)).clamp(0.0, 1.0)
+        };
         let s = w.spot(x, r, t);
-        inside(w, s.at - s.normal * (DEEP + 0.25 * (0.5 + 0.5 * (o * 3.1).sin())), t, DEEP)
+        inside(w, s.at - s.normal * (DEEP + 0.25 * (0.5 + 0.5 * (o * 3.1).sin())), t, DEEP) - Vec3::Z * further
     }
 
     /// How high over the sea a leaper is: up, over and in again, then along under the surface.
@@ -123,7 +135,10 @@ impl Pod {
             let vel = if vel.length() > 30.0 || vel.length() < 0.5 { Vec3::X * w.peel } else { vel };
             // it points where it goes through the water, which rises in the wall
             let way = if d.leaps { vel } else { vel - flow * 0.22 };
-            d.way = d.way.lerp(way, 1.0 - (-dt * 9.0).exp());
+            // the water beside it may be another part of the wave from step to step
+            let soft = 1.0 - (-dt * 12.0).exp();
+            d.goes = d.goes.lerp(way, soft);
+            d.way = d.way.lerp(d.goes, soft);
             let to = d.way.normalize_or(Vec3::X);
             let s = &mut d.swimmer;
             s.aloft = d.aloft;
@@ -204,7 +219,7 @@ mod tests {
         let w = Wave::default();
         let mut pod = Pod::new(4, 2);
         let (mut t, dt, mut splashes) = (10.0f32, 1.0 / 60.0, 0);
-        let mut high = 0.0f32;
+        let (mut high, mut closest) = (0.0f32, f32::MAX);
         let mut was: Vec<Vec3> = Vec::new();
         while t < 25.0 {
             pod.step(&w, w.peel * t - 4.0, t, dt, |_| splashes += 1);
@@ -221,9 +236,18 @@ mod tests {
                     assert!((p - *q).length() < 0.7, "dolphin {k} jumped {} m in a frame", (p - *q).length());
                 }
             }
+            for i in 0..4 {
+                for j in 0..i {
+                    let off = pod.all[i].swimmer.at - pod.all[j].swimmer.at;
+                    // longer than high or wide
+                    let near = Vec3::new(off.x / 2.0, off.y / 0.5, off.z / 0.5).length();
+                    closest = closest.min(near);
+                }
+            }
             was = pod.all.iter().map(|d| d.swimmer.at).collect();
             t += dt;
         }
+        assert!(closest > 1.0, "two dolphins touch: {closest}");
         assert!(high > 0.7 && splashes >= 12, "{high} m high, {splashes} splashes");
         // the bones put a point of the skin where Fauna puts it
         assert!(pod.body.rest.len() <= EACH && pod.body.muscles.is_empty());
