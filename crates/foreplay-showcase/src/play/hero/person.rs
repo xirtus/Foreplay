@@ -7,6 +7,7 @@
 
 use super::rig::{self, Globals, Pose, Proportions, Skeleton, HIPS, NJ, PARENT};
 use crate::play::people::GamePerson;
+use crate::play::court::Baller;
 use crate::play::stands::{Hands as Hands2, Spot, Stands};
 use crate::play::DynDraw;
 use bevy_math::{Mat4, Quat, Vec3};
@@ -241,10 +242,21 @@ impl PersonBody {
 
     /// After [`Self::draw`]: the same person using something instead.
     pub fn uses(&mut self, hands: &mut Hands2, stands: &Stands, spot: &Spot, since: f32, model: Mat4, t: f32) -> Vec<DynDraw> {
+        let (walk, at, turn) = self.walk(model);
+        hands.draws(&mut self.body, stands, spot, since, t, (&walk, at, turn), true)
+    }
+
+    /// The same, playing basketball.
+    pub fn plays(&mut self, ball: &mut Baller, model: Mat4, t: f32) -> Vec<DynDraw> {
+        let (walk, at, turn) = self.walk(model);
+        ball.draws(&mut self.body, t, (&walk, at, turn), true)
+    }
+
+    /// Skin and skull of the last pose, in the world.
+    fn walk(&self, model: Mat4) -> (Vec<[f32; 3]>, Vec3, Quat) {
         let walk: Vec<[f32; 3]> = self.laid.iter().map(|p| model.transform_point3(Vec3::from(*p)).to_array()).collect();
         let (_, turn, _) = model.to_scale_rotation_translation();
-        let skull = (model.transform_point3(self.pose.pos[self.skull]), turn * self.pose.world[self.skull]);
-        hands.draws(&mut self.body, stands, spot, since, t, (&walk, skull.0, skull.1), true)
+        (walk, model.transform_point3(self.pose.pos[self.skull]), turn * self.pose.world[self.skull])
     }
 
     /// Where the thing in the hands is, in character space.
