@@ -11,6 +11,7 @@
 //! and `FACE=3` draws the fourth alone, where memory is short.
 //!
 //! `--view life` shows people and cars in a street of the first district in `ONLY`.
+//! It takes 11 GB on a software GPU; on Linux `MALLOC_MMAP_THRESHOLD_=262144` keeps it from more.
 //!
 //! `--view window` opens it instead, to fly over and walk in; see `window.rs` for the keys. The
 //! names of districts in the environment variable `ONLY` leave the others out.
@@ -23,6 +24,7 @@ mod cars;
 mod city;
 #[allow(dead_code)]
 mod fine;
+mod faces;
 mod folk;
 #[path = "../townhouse/gait.rs"]
 mod gait;
@@ -151,10 +153,14 @@ fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, yard: 
     }
     // and from close by
     for (name, drives) in [("near", false), ("car", true)] {
-        let Some((eye, to)) = life.face(eye, drives, bevy_math::Vec3::from(sun.dir)) else { continue };
+        let Some((eye, to)) = life.face(eye, drives, bevy_math::Vec3::from(sun.dir), &walls) else { continue };
         let v = View { name: "life", cam: look(opt.size, eye.to_array(), to.to_array(), 40.0, 0.0, 0.1, 30_000.0), sun: (to.to_array(), 30.0), ..v };
         let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
         img.save(opt.out.join(format!("life-{name}.png")))?;
+    }
+    for (k, (eye, to)) in life.feeling(bevy_math::Vec3::from(sun.dir), &walls).into_iter().take(6).enumerate() {
+        let v = View { name: "life", cam: look(opt.size, eye.to_array(), to.to_array(), 24.0, 0.0, 0.1, 30_000.0), sun: (to.to_array(), 30.0), ..v };
+        r.frame(&v, &sun, &[], &shown, |_| true)?.0.save(opt.out.join(format!("life-face-{k}.png")))?;
     }
     Ok(())
 }
@@ -271,6 +277,9 @@ fn main() -> Res<()> {
         y.claim(&mut room);
     }
     let mut r = Renderer::new(&s.protos, &s.instances, &room, &yard::material(include_str!("../skyline/material.wgsl")), quality)?;
+    if let Some(l) = &life {
+        l.sent(&mut s);
+    }
     r.day = 1.0;
     if let Some(a) = &action {
         // a house burns with thick, dark smoke

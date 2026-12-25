@@ -18,7 +18,7 @@ use crate::whale::Swim;
 use crate::whale_inside::{Band, DEEP, IVORY, RED, SINEW, laid};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::dolphin::{Coat, FINS, Fin, Plan};
+use foreplay_fauna::dolphin::{Coat, Fin, Plan};
 use foreplay_fauna::garibaldi::along;
 use std::f32::consts::{PI, TAU};
 
@@ -63,6 +63,14 @@ pub fn build(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, deep: bool) {
             nape: 166.0,
             brain: vec3(9.0, 7.0, 10.0),
         },
+        // The bones of its neck stay apart; nine worn pegs above, eight below.
+        Coat::Beluga => Kind {
+            spine: [11, 9, 23],
+            teeth: 9,
+            tooth: (4.6, 1.35),
+            nape: 158.0,
+            brain: vec3(15.0, 13.0, 18.0),
+        },
         Coat::Dolphin => Kind {
             spine: [13, 17, 27],
             teeth: 23,
@@ -81,7 +89,7 @@ pub fn build(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, deep: bool) {
         f.skull(&mut c, s, open);
         f.muscles(&mut c, s, open);
     }
-    for fin in FINS {
+    for &fin in plan.blades() {
         f.fin(&mut c, fin, deep);
     }
     if deep {
@@ -520,18 +528,24 @@ impl Frame<'_> {
     fn melon(&self, c: &mut Clay) {
         let nape = self.kind.nape;
         let blow = self.plan.blow * 1000.0;
-        let from = nape * if self.plan.crease > 0.0 { 0.34 } else { 0.085 };
+        // It fills the whole round brow of a beluga.
+        let brow = self.plan.coat == Coat::Beluga;
+        let from = match self.plan.coat {
+            Coat::Beluga => 14.0,
+            _ if self.plan.crease > 0.0 => nape * 0.34,
+            _ => nape * 0.085,
+        };
         let to = blow - 7.0;
         let place = |u: f32, v: f32| {
             let x = from + (to - from) * u;
             // Across from one side over the top to the other.
             let r = 2.0 * v - 1.0;
             let a = 1.0 - 0.40 * r.abs();
-            let ends = 13.0 * (1.0 - (4.0 * u * (1.0 - u)).powf(0.45));
+            let ends = if brow { 7.0 } else { 13.0 } * (1.0 - (4.0 * u * (1.0 - u)).powf(0.45));
             let p = self.wall(x, a, 5.0 + 11.0 * r.abs().powi(4) + ends);
             // In front it runs down into the bone of the snout.
-            let nose = smooth(0.30, 0.0, u).powf(1.6);
-            let y = p.y + (self.lip(x) + 5.0 - p.y) * nose;
+            let nose = smooth(if brow { 0.12 } else { 0.30 }, 0.0, u).powf(1.6);
+            let y = p.y + (self.lip(x) + if brow { 13.0 } else { 5.0 } - p.y) * nose;
             self.w(p.x, y, p.z * r.signum() * (1.0 - 0.25 * nose)) * 0.001
         };
         sheet(c.tris, SOFT, 160, 120, |u, v| {
@@ -771,6 +785,11 @@ impl Frame<'_> {
         // Temple, cheek, and the many small ones that shape the melon and
         // work the blowhole.
         let eye = self.plan.eyes()[0] * 1000.0;
+        let fore = if self.plan.coat == Coat::Beluga {
+            0.20
+        } else {
+            0.36
+        };
         self.fan(
             c,
             s,
@@ -794,8 +813,8 @@ impl Frame<'_> {
         self.fan(
             c,
             s,
-            &|u| vec2(nape * (0.36 + 0.50 * u), 0.585 + 0.03 * u),
-            &|u| vec2(nape * (0.46 + 0.31 * u), 0.985),
+            &|u| vec2(nape * (fore + (0.86 - fore) * u), 0.585 + 0.03 * u),
+            &|u| vec2(nape * (fore + 0.10 + (0.67 - fore) * u), 0.985),
             (6.5, 2.6, 13.0),
             RED * 1.14,
         );

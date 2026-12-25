@@ -1,4 +1,4 @@
-//! Orcas and bottlenose dolphins in the open sea. What they look like is in
+//! Orcas, bottlenose dolphins, belugas and sperm whales in the open sea. What they look like is in
 //! `foreplay_fauna::dolphin`. One unit is the length of the first of them
 //! from snout to the notch of its flukes.
 
@@ -9,7 +9,7 @@ use crate::whale::{Swim, motes_beyond};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::dolphin::{
-    BOTTLENOSE, Coat, FINS, Fin, ORCA_BULL, ORCA_COW, PEGS, Plan, SPERM_BULL,
+    BELUGA, BOTTLENOSE, Coat, Fin, ORCA_BULL, ORCA_COW, PEGS, Plan, SPERM_BULL,
 };
 use std::f32::consts::TAU;
 
@@ -63,7 +63,7 @@ fn one(tris: &mut Vec<Tri>, plan: &Plan, swim: Swim, fine: usize) {
             c
         });
     }
-    for f in FINS {
+    for &f in plan.blades() {
         for face in [1.0f32, -1.0] {
             let at = |u: f32, v: f32| swim.at(plan.fin(f, face, u, v));
             sheet(tris, FIN, 140, 260, |u, v| {
@@ -171,6 +171,19 @@ pub fn pod(coat: Coat, alone: bool, open: u8, fine: usize, rng: &mut Rng) -> Vec
                 ),
             ],
         ),
+        Coat::Beluga => (
+            &BELUGA,
+            vec![
+                (
+                    &BELUGA,
+                    swim(0.5, 0.10, 0.08, -0.20, 0.90, vec3(0.62, 0.20, -0.75)),
+                ),
+                (
+                    &BELUGA,
+                    swim(3.8, -0.14, -0.06, 0.25, 0.86, vec3(0.30, -0.26, -1.4)),
+                ),
+            ],
+        ),
         Coat::Dolphin => (
             &BOTTLENOSE,
             vec![
@@ -210,7 +223,9 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             film: Vec2::ZERO,
         })
     };
-    let lit = 0.55 + 1.9 * web(c.p) * smooth(0.0, 0.9, c.n.y);
+    // White hide would be burnt out by the threads of light.
+    let threads = 1.9 - 1.0 * smooth(0.35, 0.60, c.colour.x);
+    let lit = 0.55 + threads * web(c.p) * smooth(0.0, 0.9, c.n.y);
     match kind {
         TOOTH => make(c.colour * (0.7 + 0.5 * lit), 0.25, 0.045, c.n),
         SKIN | FIN => {

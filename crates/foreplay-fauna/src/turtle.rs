@@ -17,6 +17,7 @@ use crate::swim::{Stroke, Swimmer};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::fins::{self, Oar, Ride};
 use std::f32::consts::{PI, TAU};
 
 /// Length of the shell in millimetres.
@@ -903,7 +904,12 @@ pub struct Rower {
     /// Where in a beat its flippers are.
     beat: f32,
     work: f32,
+    ride: Ride,
 }
+
+/// How it rows, and the length of its shell in metres.
+const OAR: Oar = fins::GREEN_TURTLE;
+const SHELL: f32 = 0.001 * LONG;
 
 impl Rower {
     #[must_use]
@@ -923,33 +929,28 @@ impl Rower {
             way: Swimmer::new(stroke, rest, at, yaw, time),
             beat: time.fract(),
             work: 0.6,
+            ride: Ride::default(),
         }
     }
 
     pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
         self.way.step(dt, place, hurry);
-        let go = (self.way.speed / self.way.stroke.slow).clamp(0.0, 4.0);
-        self.beat = (self.beat + dt * (0.13 + 0.16 * go)).fract();
-        let work = smooth(0.05, 0.9, go);
-        self.work += (work - self.work) * (1.0 - (-1.6 * dt).exp());
+        let quick = self.way.speed / SHELL;
+        let rate = OAR.rate(quick);
+        self.beat = (self.beat + dt * rate).fract();
+        let work = 0.20 + 0.80 * smooth(0.05, 0.42, quick);
+        self.work += (work - self.work) * (1.0 - (-1.2 * dt).exp());
+        let push = OAR.push(self.beat);
+        let high = OAR.at(self.beat).x * self.work;
+        self.ride.step(dt, push, OAR.usual(quick), high, rate);
+        let on = self.ride.surge() * OAR.ride[0] * self.work * self.way.speed * dt;
+        self.way.at += self.way.ahead() * on;
     }
 
-    /// Lift, sweep back and twist of a fore flipper: a long pull down and
-    /// back, then up on edge.
+    /// Lift, sweep back and twist of a fore flipper.
     #[must_use]
     pub fn oar(beat: f32) -> Vec3 {
-        let a = beat.rem_euclid(1.0);
-        // Down takes a little longer than up.
-        let a = if a < 0.55 {
-            a / 0.55 * PI
-        } else {
-            PI + (a - 0.55) / 0.45 * PI
-        };
-        vec3(
-            0.12 + 0.68 * a.cos(),
-            0.10 - 0.30 * (a + 0.5).cos(),
-            0.42 * a.sin(),
-        )
+        OAR.at(beat)
     }
 
     #[must_use]
@@ -963,12 +964,11 @@ impl Rower {
             ref rest,
             ..
         } = self.way;
-        let wave = |late: f32| ((self.beat - late) * TAU).cos();
         let trunk = Quat::from_rotation_y(yaw)
-            * Quat::from_rotation_x(-tilt - 0.035 * self.work * wave(0.25))
+            * Quat::from_rotation_x(-tilt - 0.09 * self.ride.nod())
             * Quat::from_rotation_z((-0.55 * bend).clamp(-0.5, 0.5) + 0.03 * (time * 0.6).sin());
         // Each pull lifts it a little.
-        let at = at - Vec3::Y * 0.018 * self.work * wave(0.10);
+        let at = at + Vec3::Y * OAR.ride[1] * SHELL * self.ride.up();
         let mut joints = vec![(trunk, at)];
         let hang = |joints: &[(Quat, Vec3)], from: usize, bone: usize, turn: Quat| {
             let (up, start): (Quat, Vec3) = joints[from];
@@ -977,31 +977,42 @@ impl Rower {
                 start + up * (rest[bone] - rest[from]),
             )
         };
+        // The head stays level while the shell nods.
         let look = Quat::from_rotation_y(0.30 * bend + 0.10 * (time * 0.37).sin())
-            * Quat::from_rotation_x(-0.25 * tilt + 0.05 * (time * 0.51).sin());
+            * Quat::from_rotation_x(
+                -0.25 * tilt + 0.07 * self.ride.nod() + 0.05 * (time * 0.51).sin(),
+            );
         joints.push(hang(&joints, 0, 1, look));
         for (i, s) in [1.0f32, -1.0].into_iter().enumerate() {
             // At rest they are held out and a little back.
             let still = vec3(-0.10 + 0.05 * (time * 0.8).sin(), 0.35, 0.0);
-            let key = |late: f32| still.lerp(Self::oar(self.beat - late), self.work);
+            // In a turn the outer one reaches further, the inner one brakes.
+            let work = self.work * (1.0 - 0.30 * (bend * s).clamp(0.0, 1.0));
+            let key = |late: f32| still.lerp(Self::oar(self.beat - late), work);
             let own = key(0.0) + vec3(0.0, 0.25 * bend * s, 0.0);
             let k = 2 + 3 * i;
+            // Each part turns about its own length, a third of the twist in
+            // each, so that the tip has all of it.
+            let along = |a: usize, b: usize| (rest[b] - rest[a]).normalize() * s;
             let turn = Quat::from_rotation_y(s * own.y)
                 * Quat::from_rotation_z(s * own.x)
-                * Quat::from_axis_angle(vec3(s, -0.3, -0.2).normalize(), 0.5 * own.z);
+                * Quat::from_axis_angle(along(k, k + 1), own.z / 3.0);
             joints.push(hang(&joints, 0, k, turn));
             for j in 1..3 {
                 // The blade follows the arm.
-                let late = key(0.07 * j as f32);
-                let turn = Quat::from_rotation_z(s * 0.45 * (late.x - own.x))
-                    * Quat::from_axis_angle(vec3(s, 0.0, -0.4).normalize(), 0.25 * late.z);
+                let late = key(0.035 * j as f32);
+                let turn = Quat::from_rotation_z(s * 0.60 * (late.x - own.x))
+                    * Quat::from_axis_angle(along(k + j - 1, k + j), late.z / 3.0);
                 joints.push(hang(&joints, k + j - 1, k + j, turn));
             }
         }
         for (i, s) in [1.0f32, -1.0].into_iter().enumerate() {
-            let turn = Quat::from_rotation_y(-0.35 * bend + s * 0.06 * (time * 0.7).sin())
-                * Quat::from_rotation_x(0.10 * self.work * wave(0.45) + 0.25 * tilt)
-                * Quat::from_rotation_z(s * 0.10 * (time * 0.9 + i as f32).sin());
+            // Tucked in behind the shell while it rows straight on; spread
+            // and turned as a rudder.
+            let tuck = 0.42 * self.work * (1.0 - 0.7 * bend.abs().min(1.0));
+            let turn = Quat::from_rotation_y(-0.45 * bend + s * (tuck + 0.05 * (time * 0.7).sin()))
+                * Quat::from_rotation_x(-0.10 * self.ride.nod() + 0.25 * tilt)
+                * Quat::from_rotation_z(s * 0.08 * (time * 0.9 + i as f32).sin());
             joints.push(hang(&joints, 0, 8 + i, turn));
         }
         Pose {
@@ -1056,5 +1067,14 @@ mod tests {
         assert_eq!(count(0, 10), 5, "five in the middle");
         assert_eq!(count(10, 20), 4, "four at each side");
         assert_eq!(count(20, 40), 13, "one in front and twelve round the edge");
+    }
+
+    #[test]
+    fn nothing_jerks() {
+        let mut one = Rower::new(Vec3::ZERO, 0.0, 0.3);
+        crate::swim::no_jerks("turtle", SHELL, 0.20, |dt, place, hurry| {
+            one.step(dt, place, hurry);
+            (one.way.at, one.pose())
+        });
     }
 }

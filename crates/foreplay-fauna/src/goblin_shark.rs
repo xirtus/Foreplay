@@ -104,6 +104,7 @@ pub static GOBLIN: Shark = Shark {
     mouth: Mouth {
         front: 0.0983,
         corner: vec2(0.1515, 0.2150),
+        bow: 1.9,
         gape: 0.0180,
         teeth: [17, 16],
         tall: 0.0085,
