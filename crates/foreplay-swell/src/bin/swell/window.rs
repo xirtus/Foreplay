@@ -11,7 +11,6 @@ use crate::hud::{Hud, Say, Words};
 use crate::score::Score;
 use crate::shots;
 use crate::sound::{Mix, Speaker};
-use bevy_math::Vec3;
 use foreplay_swell::dive::world::Dive;
 use foreplay_swell::look::Look;
 use foreplay_swell::ride::{Controls, Pilot, STEP};
@@ -91,7 +90,7 @@ impl Run {
         surface.configure(&device, &config);
         let mut look = shots::look(device.clone(), queue.clone(), config.format);
         let mut surfer = Surfer::new(name, 9000).ok_or_else(|| format!("nobody in the cast is called {name}"))?;
-        let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.3, fly: true });
+        let game = Game::new(look.wave.clone(), 10.0, Pilot { play: 0.3, fly: true }, true);
         let places = Arc::clone(&surfer.places);
         let (corners, index) = surfer.draw(STEP);
         look.set_rider(&corners, index, &places);
@@ -267,11 +266,8 @@ impl Run {
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let places = Arc::clone(&self.surfer.places);
         self.game.ahead = self.owed;
-        let gone = self.game.gone();
         let (mut corners, index) = self.surfer.draw(dt.max(1e-3));
-        for c in &mut corners {
-            c.at = (Vec3::from(c.at) + gone).to_array();
-        }
+        self.game.carries(&mut corners);
         self.look.set_rider(&corners, index, &places);
         let eye = self.camera.look(&self.game, &mut self.surfer, dt);
         let size = (self.config.width, self.config.height);
@@ -302,7 +298,7 @@ impl Run {
             KeyCode::KeyH => self.help = !self.help,
             KeyCode::KeyP => self.watching = true,
             KeyCode::KeyR => {
-                self.game = Game::new(self.look.wave.clone(), 10.0, self.game.pilot);
+                self.game = Game::new(self.look.wave.clone(), 10.0, self.game.pilot, true);
                 self.score = self.score.again();
             }
             KeyCode::F11 | KeyCode::KeyF => self.window.set_fullscreen(self.window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))),

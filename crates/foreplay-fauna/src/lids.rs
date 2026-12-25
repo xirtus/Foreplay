@@ -472,7 +472,8 @@ impl Plan {
         // The black round a wolf's eye runs out into two slanting points: a long
         // one down along the nose, a thin one back over the cheek.
         let points = |p: Vec3| {
-            if self.sight != AnimalEye::Wolf || self.skin.dog.is_some() {
+            let cat = self.sight.is_cat();
+            if self.skin.dog.is_some() || !cat && self.sight != AnimalEye::Wolf {
                 return 0.0;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
@@ -487,6 +488,14 @@ impl Plan {
                     q.distance(from + way * t),
                 )
             };
+            if cat {
+                // Short and steep at the nose; outside, a line on from the upper lid.
+                return point(vec2(0.88, -0.10), vec2(1.62, -0.86), 0.24).max(point(
+                    vec2(-0.86, 0.02),
+                    vec2(-1.72, -0.22),
+                    0.13,
+                ));
+            }
             if male {
                 // A broad dark corner at the nose, and a dark rim that is
                 // broadest under the eye and goes over into the fur.
@@ -720,9 +729,9 @@ impl Plan {
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
             (_, "bull elk" | "cow elk") => Slit {
-                up: 0.60,
-                low: 0.66,
-                ends: [1.62, 1.18],
+                up: 0.68,
+                low: 0.76,
+                ends: [1.62, 1.20],
                 level: 0.60,
                 dark: [0.34, 1.10, 0.50],
                 thick: 0.085,
@@ -790,12 +799,27 @@ impl Plan {
             },
             // The big cats rest the upper lid on the iris. The outer corner lies
             // high; black rims, and a tear line down beside the nose.
-            (AnimalEye::Lion | AnimalEye::Tiger, _) => Slit {
+            (AnimalEye::Lion, _) => Slit {
                 up: 0.43,
                 low: 0.50,
                 ends: [1.36, 1.12],
-                level: 0.60,
-                dark: [0.24, 1.00, 0.46],
+                level: 0.74,
+                dark: [0.17, 0.40, 0.28],
+                dive: 0.34,
+                reach: 0.66,
+                sink: 0.58,
+                nose: 1.0,
+                lift: 0.075,
+                thick: 0.10,
+                sharp: 0.45,
+                fold: 0.12,
+            },
+            (AnimalEye::Tiger, _) => Slit {
+                up: 0.52,
+                low: 0.60,
+                ends: [1.36, 1.12],
+                level: 0.74,
+                dark: [0.26, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
@@ -806,11 +830,11 @@ impl Plan {
                 fold: 0.12,
             },
             (AnimalEye::Puma | AnimalEye::Leopard | AnimalEye::Bobcat, _) => Slit {
-                up: 0.46,
-                low: 0.52,
+                up: 0.41,
+                low: 0.50,
                 ends: [1.36, 1.12],
-                level: 0.60,
-                dark: [0.24, 1.00, 0.46],
+                level: 0.74,
+                dark: [0.17, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
@@ -920,7 +944,7 @@ impl Plan {
             // Two thick rows, against the sand.
             (_, "dromedary") => [3.2, 2.1],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [1.0; 2],
-            (AnimalEye::Deer, _) => [0.9, 1.0],
+            (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             // Short, along the upper lid.
             (AnimalEye::Wolf, _) => [0.8, 0.55],
             _ => [0.0; 2],

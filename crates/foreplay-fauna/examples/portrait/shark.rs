@@ -10,10 +10,13 @@ use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::whale::motes_beyond;
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
+use foreplay_fauna::goblin_shark::GOBLIN;
 use foreplay_fauna::hammerhead::GREAT_HAMMERHEAD;
+use foreplay_fauna::megalodon::MEGALODON;
 use foreplay_fauna::reef_shark::GREY_REEF;
 use foreplay_fauna::shark::{GREAT_WHITE, IVORY, Shark, tooth};
 use foreplay_fauna::skin::{Cover, Spot, touch};
+use foreplay_fauna::whale_shark::WHALE_SHARK;
 
 pub const SKIN: u16 = 1;
 pub const FIN: u16 = 2;
@@ -22,7 +25,10 @@ const TOOTH: u16 = 43;
 /// The kind a view shows.
 pub fn kind(what: &str) -> Option<&'static Shark> {
     match what.split('-').next() {
+        Some("megalodon") => Some(&MEGALODON),
         Some("white") => Some(&GREAT_WHITE),
+        Some("goblin") => Some(&GOBLIN),
+        Some("whaleshark") => Some(&WHALE_SHARK),
         Some("reef") => Some(&GREY_REEF),
         Some("hammer") => Some(&GREAT_HAMMERHEAD),
         _ => None,
@@ -144,7 +150,8 @@ pub fn pelt(m: Matter, c: &Corner, fine: f32, long: f32, [eye, sun]: [Vec3; 2]) 
     }
 }
 
-pub fn matter(kind: u16, c: &Corner) -> Option<Matter> {
+/// `waves`: how much of the web of light under the waves plays on its back.
+pub fn matter(kind: u16, c: &Corner, waves: f32) -> Option<Matter> {
     let make = |colour: Vec3, through: Vec3, rough: f32, gloss: f32, n: Vec3| {
         Some(Matter {
             colour,
@@ -155,7 +162,7 @@ pub fn matter(kind: u16, c: &Corner) -> Option<Matter> {
             film: Vec2::ZERO,
         })
     };
-    let lit = 0.72 + 1.15 * web(c.p) * smooth(0.0, 0.9, c.n.y);
+    let lit = 1.0 + waves * (1.15 * web(c.p) * smooth(0.0, 0.9, c.n.y) - 0.28);
     match kind {
         BONE..=SOFT => {
             let mm = Corner {

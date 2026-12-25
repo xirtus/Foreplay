@@ -24,11 +24,14 @@ others. The originals are not touched by it.
 | Bottlenose dolphin, orca, sperm whale, blue whale and calf | `animal::water` |
 | Great white shark, leopard shark | `animal::water` |
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
-| Bat ray, turtle, sea lion, otter, jellyfish, crabs | their own code in Fauna |
+| Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
+| Otter, jellyfish, crabs | their own code in Fauna |
 | Deer, horse, bear, raccoon, mouse, wolf, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
-| Birds and insects | `foreplay_fauna::wing` and their own code |
+| Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
+| Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
+| Hummingbird, insects, snakes, spiders, hare, squirrel, crocodile, alligator | their own code in Fauna |
 
-Next, one kind at a time: birds, then the ray, the turtle and the sea lion.
+Next, one kind at a time: hare, squirrel, crocodile and alligator.
 
 ## Swimming (`animal::water`)
 
@@ -136,6 +139,75 @@ the cat takes the dog's strides; the bear's longer stance.
 A new animal: write it a `Way` here and name it in Fauna's `ways.rs`. Until then
 it goes by the `duty` and `stride` of its `Gait`, as before. Look at it with
 `--example fauna_stills -- OUT.png wolf turn 8 top` (also `start`, `stop`, `spin`).
+
+## Wings, rims and flippers under water (`animal::fins`)
+
+Three kinds of stroke: `Wing` (manta, bat ray), a `Rim` that waves from front
+to rear (stingray), and an `Oar` (turtle, sea lion). Each stroke throws the
+body on and lifts it a little; between strokes it slows and sinks (`Ride`).
+
+| | Measured | Here |
+| --- | --- | --- |
+| Manta, beats a second at 1 body length/s | 0.41 | 0.41 |
+| Manta, way down of the wing | 0.43 of a beat | 0.43 |
+| River stingray, waves a second at 1.5 and 2.5 lengths/s | 2.5, 3.8 | within 12 % |
+| Stingray, rim from top to bottom | 0.13 of its width | 0.15 of its length |
+| Green turtle, one beat | 4.2 s | by its speed, 0.2 a second when grown |
+| Green turtle, twist of the flipper down and up | 72°, -28° | within 6° |
+| Sea lion, pulls a second on the way up from a dive | 0.42 | 0.42 |
+
+The papers are at the top of `fins.rs`. Guesses: the bat ray's beat, which
+nobody has counted (it lies between cownose ray and manta), how often each
+kind glides, and the path of the sea lion's flipper, from pictures.
+
+A new ray: give its `batray::Kind` a `goes`, `Goes::Wings(&fins::…)` or
+`Goes::Rim(&fins::…, rows)` with nine places along its rim. The test
+`nothing_jerks` in Fauna sends one round corners, in a hurry and to a halt.
+
+## Wings (`animal::air`)
+
+A `Way` says how often a bird beats, how far its wingtips go, how small it
+folds the wing on the way up and how hard each beat shakes its trunk, both on
+its way and at its hardest (`strain`): slow flight, a climb and a landing are
+hard work, so it beats faster and wider then. `Flight` in Fauna's `wing.rs`
+decides when it beats and where it goes, and draws the wing in to fall or sit.
+
+| | Beats a second | Tips, top to bottom | Open on the way up |
+| --- | --- | --- | --- |
+| Western gull | 3.05 | 62° | 0.66 |
+| Brown pelican | 3.01 | 55° | 0.76 |
+| Double-crested cormorant | 5.03 | 65° | 0.70 |
+| Elegant tern | 3.77 | 67° | 0.64 |
+| Magnificent frigatebird | 2.24 | 55° | 0.66 |
+| Golden eagle | 2.9 | 56° | 0.66 |
+| Turkey vulture | 2.99 | 59° | 0.68 |
+| Condor | 2.7 | 52° | 0.80 |
+| American crow | 4.8 | 69° | 0.52 |
+
+The papers, and what was measured on which bird, are at the top of `air.rs`.
+Beats and reach are measured or follow from the rules there; how much more it
+gives at its hardest, how late the hand comes and how far it hangs on the way
+up are guesses. The trunk goes up while the wings go down, and the neck keeps
+three quarters of that away from the head.
+
+A new bird: write it a `Way` (`air::beats` and `air::reach` give the numbers
+from weight, span and wing area), and give it to its `Manner` with its span.
+The tests in `wing.rs` hold the real wingtips to it.
+
+## Two feet (`animal::steps`)
+
+Strides and how long a foot stands follow one rule for all birds from quail to
+ostrich (Bishop and others 2018), by weight and height of the hips.
+
+| | Measured | Here |
+| --- | --- | --- |
+| King penguin at 0.39 m/s, strides a second | 1.27 | within 0.08 |
+| King penguin, rocks from side to side | 7° to 9° | 8.5° |
+| Ostrich, most strides a second at up to 11 m/s | 1.95 | 2.2 |
+| Emperor, king: beats a second under water, m/s | 1.47 at 2.2, 1.55 at 2.1 | the same |
+
+Guesses: that emperor and African penguins walk like the king, and that a foot
+stays behind no further than 1.35 hip heights.
 
 ## Nothing shakes
 

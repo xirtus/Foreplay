@@ -27,6 +27,7 @@ use crate::launch::{island_game, play_scene, project_options, LaunchOptions, Plu
 use crate::late_look::{LateLook, LateMouse, Taken};
 use crate::render::Renderer;
 use crate::scene::Scene;
+use crate::steps::{self, Step};
 use bevy_math::Vec2;
 use std::path::Path;
 use std::sync::Arc;
@@ -223,6 +224,7 @@ impl HostSession {
         let dt = dt.clamp(0.0, 0.25);
         self.acc += dt;
         let mut ticks = 0;
+        steps::at(Step::Game);
         while self.acc >= TICK && ticks < MAX_TICKS {
             let input = self.input.take_tick();
             self.t += TICK;
@@ -245,6 +247,7 @@ impl HostSession {
         // marks the session live: the game opens its (virtual) sound device
         self.game.frame_stats(self.fps_ema, ms, scale);
         let alpha = (self.acc / TICK) as f32;
+        steps::at(Step::Scene);
         let mut frame = self.game.frame(alpha, self.t as f32);
         self.input.panel.draw(&mut frame);
         self.renderer.set_graphics(self.input.panel.settings);
@@ -254,6 +257,7 @@ impl HostSession {
         }
         let mut overlays = self.game.overlays();
         self.image = self.renderer.render_play_image(&frame, &mut overlays, self.width, self.height, scale);
+        steps::at(Step::Host);
         &self.image
     }
 

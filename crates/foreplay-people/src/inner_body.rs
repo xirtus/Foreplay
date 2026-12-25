@@ -329,10 +329,13 @@ impl Girth {
         self.0.iter().sum::<f32>() / self.0.len() as f32
     }
     fn new(ours: &[f32], theirs: &[f32], fat: f32) -> Self {
+        Self::within(ours, theirs, fat, [0.6, 1.8])
+    }
+    fn within(ours: &[f32], theirs: &[f32], fat: f32, [least, most]: [f32; 2]) -> Self {
         let known: Vec<Option<f32>> = ours
             .iter()
             .zip(theirs)
-            .map(|(&a, &b)| (a > 0.002 && b > 0.002).then(|| ((b - fat) / a).clamp(0.6, 1.8)))
+            .map(|(&a, &b)| (a > 0.002 && b > 0.002).then(|| ((b - fat) / a).clamp(least, most)))
             .collect();
         let have: Vec<f32> = known.iter().flatten().copied().collect();
         if have.is_empty() {
@@ -361,6 +364,9 @@ impl Girth {
     }
     /// The same girth for bones: only a width and a depth, slow along the way.
     fn bony(&self) -> Self {
+        self.boned([0.8, 1.25])
+    }
+    fn boned(&self, [least, most]: [f32; 2]) -> Self {
         let row = |r: usize, across: bool| {
             let pick = |k: &usize| {
                 let c = (*k as f32 / TURNS as f32 * std::f32::consts::TAU).cos().abs();
@@ -369,7 +375,7 @@ impl Girth {
             let v: Vec<f32> = (0..TURNS).filter(pick).map(|k| self.0[r * TURNS + k]).collect();
             v.iter().sum::<f32>() / v.len() as f32
         };
-        let mut wide: Vec<[f32; 2]> = (0..ROWS).map(|r| [row(r, true), row(r, false)].map(|g| g.clamp(0.8, 1.25))).collect();
+        let mut wide: Vec<[f32; 2]> = (0..ROWS).map(|r| [row(r, true), row(r, false)].map(|g| g.clamp(least, most))).collect();
         for _ in 0..25 {
             let old = wide.clone();
             for r in 0..ROWS {
@@ -573,6 +579,22 @@ pub struct InnerBody {
     pub(crate) follows: Vec<Vec<[(u8, f32); 4]>>,
 }
 
+/// How the parts of a scan hang on the segments of the fit.
+struct Heard {
+    names: Vec<String>,
+    /// The one segment of a bone.
+    seg_of: Vec<Option<usize>>,
+    /// Points of the bones of each segment.
+    trees: Vec<Tree>,
+    weights: Vec<Vec<[(u8, f32); 4]>>,
+    /// The part that is the scan's own skin.
+    guide: usize,
+}
+
+#[path = "inner_beast.rs"]
+mod beast;
+pub use beast::Beast;
+
 impl BodyScan {
     /// Reads a cooked `.fpan` file.
     ///
@@ -664,31 +686,10 @@ impl BodyScan {
         head_ends(&skin.positions, &mut self.joints)
     }
 
-    /// Fits the scan into `person` standing in the pose that gave `skin`
-    /// (positions from [`Person::skin`]). `cover` is the skin the parts must
-    /// stay under, as positions and triangles; pass the person's render mesh to
-    /// respect its real hands and toes.
-    ///
-    /// # Errors
-    /// If a joint of the person or the scan cannot be placed.
-    pub fn fit(
-        &self,
-        person: &Person,
-        skin: &[[f32; 3]],
-        cover: (&[Vec3], &[[u32; 3]]),
-    ) -> Result<InnerBody, PersonError> {
-        let lost = || PersonError::Pose("a joint for the inner body is missing".into());
-        let skin: Vec<Vec3> = skin.iter().map(|&p| p.into()).collect();
-        let (theirs, side) = person_joints(person, &skin).ok_or_else(lost)?;
-        let own = |s: &str| {
-            Some(*self.joints.get(&format!("{s}_epicondyle_in"))? - *self.joints.get(&format!("{s}_epicondyle_out"))?)
-        };
-        let from = segments(&self.joints, [own("l").ok_or_else(lost)?, own("r").ok_or_else(lost)?]).ok_or_else(lost)?;
-        let to = segments(&theirs, side).ok_or_else(lost)?;
+    /// Which segments of the fit every part of the scan follows.
+    fn listen(&self) -> Option<Heard> {
         let names = segment_names();
         let index = |n: &str| names.iter().position(|x| x == n).unwrap_or(0);
-
-        let fat = 0.0015 + 0.022 * (person.recipe.body_fat - 0.08).max(0.0);
 
         // 1. Bones by segment, with a tree of bone points per segment.
         let mut cloud: Vec<Vec<Vec3>> = vec![Vec::new(); names.len()];
@@ -760,12 +761,38 @@ impl BodyScan {
             }
         }
         let under = Tree::new(soft);
-        let guide = self.parts.iter().position(|p| p.tissue == Tissue::Guide).ok_or_else(lost)?;
+        let guide = self.parts.iter().position(|p| p.tissue == Tissue::Guide)?;
         weights[guide] = parallel(&self.parts[guide].positions, |&q| {
             let (_, k) = under.nearest(q, 1.0, |_| true).unwrap_or((0.0, 0));
             let (i, v) = at[k as usize];
             weights[i as usize][v as usize]
         });
+        Some(Heard { names, seg_of, trees, weights, guide })
+    }
+
+    /// Fits the scan into `person` standing in the pose that gave `skin`
+    /// (positions from [`Person::skin`]). `cover` is the skin the parts must
+    /// stay under, as positions and triangles; pass the person's render mesh to
+    /// respect its real hands and toes.
+    ///
+    /// # Errors
+    /// If a joint of the person or the scan cannot be placed.
+    pub fn fit(
+        &self,
+        person: &Person,
+        skin: &[[f32; 3]],
+        cover: (&[Vec3], &[[u32; 3]]),
+    ) -> Result<InnerBody, PersonError> {
+        let lost = || PersonError::Pose("a joint for the inner body is missing".into());
+        let skin: Vec<Vec3> = skin.iter().map(|&p| p.into()).collect();
+        let (theirs, side) = person_joints(person, &skin).ok_or_else(lost)?;
+        let own = |s: &str| {
+            Some(*self.joints.get(&format!("{s}_epicondyle_in"))? - *self.joints.get(&format!("{s}_epicondyle_out"))?)
+        };
+        let from = segments(&self.joints, [own("l").ok_or_else(lost)?, own("r").ok_or_else(lost)?]).ok_or_else(lost)?;
+        let to = segments(&theirs, side).ok_or_else(lost)?;
+        let Heard { names, seg_of, trees, weights, guide } = self.listen().ok_or_else(lost)?;
+        let fat = 0.0015 + 0.022 * (person.recipe.body_fat - 0.08).max(0.0);
 
         // Girth of each segment, all the way round and along it, from the two skins.
         let base = &Basis::builtin().triangles;

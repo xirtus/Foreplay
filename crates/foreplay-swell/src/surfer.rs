@@ -12,6 +12,7 @@ use crate::ride::{Controls, REST, Ride, State};
 use crate::wave::ease;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_motion::skeleton::Globals;
+use foreplay_motion::surf;
 use foreplay_motion::swim::{self, Moment, Stroke, Swimmer};
 use foreplay_people::{Legs, LooseGarment, Outfit, Person, Piece, PoseSpec};
 use foreplay_persona::face_cast::{cast_member, cast_person};
@@ -22,6 +23,7 @@ use foreplay_persona::skin_near::skin_near;
 use foreplay_persona::people_bridge::{face_rig, people_face, people_hair};
 use foreplay_persona::scalp_hair::brow_colour;
 use foreplay_physics::skate_v2::{FootStance, SkateGrab, SkateInput, SkateRigV2, SkateState};
+use foreplay_skate::rider::Sea;
 use foreplay_skate::{Rider, SkaterBody};
 use std::collections::HashSet;
 
@@ -95,6 +97,11 @@ pub struct Surfer {
     index: Vec<u32>,
     swimmer: Swimmer,
     swim: Option<Swim>,
+    /// Getting up: the body as it lay on the board, seen from the board, and as it is now.
+    rising: Option<(Globals, Globals, f32)>,
+    /// The turn the hands ask for, and where the eyes are.
+    asks: f32,
+    looks: Vec3,
 }
 
 /// The body off its board: Instinct's strokes, led into from the way it fell.
@@ -114,6 +121,21 @@ struct Swim {
     ask: Moment,
     joints: Globals,
     board: (Vec3, Quat),
+    /// Lying on the board or climbing on it, and where the ride was a step ago.
+    lies: bool,
+    last: Vec3,
+}
+
+/// Which foot is in front. Goofy riders face this wave, regular ones have it behind them.
+const GOOFY: bool = true;
+
+/// Joints seen from a place and turn, or back in the world.
+fn seen(g: &Globals, (at, turn): (Vec3, Quat), back: bool) -> Globals {
+    let inv = turn.inverse();
+    Globals {
+        pos: g.pos.iter().map(|p| if back { at + turn * *p } else { inv * (*p - at) }).collect(),
+        rot: g.rot.iter().map(|r| (if back { turn * *r } else { inv * *r }).normalize()).collect(),
+    }
 }
 
 impl Finished {
@@ -158,7 +180,7 @@ impl Finished {
             ribbon(
                 &mut hair,
                 &l.points,
-                l.root_width * 1.5,
+                l.root_width * 2.3,
                 l.tip_width,
                 Vec3::new(0.012, 0.009, 0.007),
                 None,
@@ -215,9 +237,9 @@ impl Surfer {
             })
             .collect();
         let body = SkaterBody::new(&person)?;
-        let mut rig = SkateRigV2::new(Vec3::ZERO, FootStance::Regular);
+        let mut rig = SkateRigV2::new(Vec3::ZERO, if GOOFY { FootStance::Goofy } else { FootStance::Regular });
         rig.forward = Vec3::X;
-        let mut rider = Rider::new(&rig, body.scale, false);
+        let mut rider = Rider::new(&rig, body.scale, GOOFY);
         rider.surf = 1.0;
         let mut swimmer = Swimmer::default();
         swimmer.sk = swimmer.sk.scaled(body.scale);
@@ -238,34 +260,42 @@ impl Surfer {
             index: Vec::new(),
             swimmer,
             swim: None,
+            rising: None,
+            asks: 0.0,
+            looks: Vec3::X * 9.0,
         })
+    }
+
+    /// The board on the water: where it is and how it is turned, `lift` being how far its nose
+    /// stands up and the rail over by `lean`.
+    fn board_on(r: &Ride, lean: f32, lift: f32) -> (Vec3, Quat, Vec3) {
+        // on a steep wall the board runs on its rail and the body stands up over it
+        let steep = ease(0.10, 0.75, 1.0 - r.up.y) * r.rise;
+        let up = r.up.lerp(Vec3::Y, 0.62 * steep).normalize_or(r.up);
+        let nose = (r.nose - up * r.nose.dot(up)).normalize_or(r.nose);
+        // over on the rail: the side that lies up the face
+        let tilt = Quat::from_axis_angle(nose, lean * r.spot.up.dot(nose.cross(up)).signum()) * up;
+        let deck = tilt.normalize_or(up);
+        let ahead = (nose - deck * nose.dot(deck)).normalize_or(nose);
+        // planing, the nose stands a little out of the water
+        let pitch = Quat::from_axis_angle(ahead.cross(deck), lift);
+        let (ahead, deck) = (pitch * ahead, pitch * deck);
+        (r.at + deck * 0.065, Quat::from_mat3(&Mat3::from_cols(deck.cross(ahead), deck, ahead)), up)
     }
 
     /// Follows the ride by `dt`. Call it as often as the ride is stepped, or half as often.
     pub fn follow(&mut self, r: &Ride, c: &Controls, dt: f32) {
+        self.look_ahead(r, c, dt);
         if !r.dry() {
             return self.off(r, dt);
         }
-        let back = self.swim.take().is_some();
-        let g = &mut self.rig;
-        // on a steep wall the board runs on its rail and the body stands up over it
-        let steep = ease(0.10, 0.75, 1.0 - r.up.y);
-        let up = r.up.lerp(Vec3::Y, 0.62 * steep).normalize_or(r.up);
-        let nose = (r.nose - up * r.nose.dot(up)).normalize_or(r.nose);
-        let across = nose.cross(up);
-        // over on the rail: the side that lies up the face
-        let up_face = r.spot.up.dot(across).signum();
-        let tilt = Quat::from_axis_angle(nose, r.lean * up_face) * up;
-        g.up = tilt.normalize_or(up);
-        g.forward = (nose - g.up * nose.dot(g.up)).normalize_or(nose);
-        // planing, the nose stands a little out of the water
         let lift = if r.state == State::Water { 0.055 + 0.10 * c.stall } else { 0.0 };
-        g.forward = Quat::from_axis_angle(g.forward.cross(g.up), lift) * g.forward;
-        g.up = Quat::from_axis_angle(g.forward.cross(g.up), lift) * g.up;
-        let turn = Quat::from_mat3(&Mat3::from_cols(g.up.cross(g.forward), g.up, g.forward));
-        g.board.orientation = turn;
-        g.board.position = r.at + g.up * 0.065;
-        g.rider_pos = g.board.position + g.up * 0.9;
+        let (at, turn, up) = Self::board_on(r, r.lean, lift);
+        let fresh = self.swim.take();
+        let g = &mut self.rig;
+        (g.board.position, g.board.orientation) = (at, turn);
+        (g.up, g.forward) = (turn * Vec3::Y, turn * Vec3::Z);
+        g.rider_pos = at + g.up * 0.9;
         g.rider_vel = r.vel;
         g.rider_yaw = g.forward.x.atan2(g.forward.z);
         g.surface_normal = up;
@@ -275,79 +305,200 @@ impl Surfer {
             State::Air if r.held > 0.06 => SkateState::Airborne,
             _ => SkateState::Rolling,
         };
-        let holds = r.state == State::Air && r.grabbed || r.tube > 0.8 && r.crouch > 0.7;
+        let sign = if GOOFY { -1.0 } else { 1.0 };
+        let toes = g.up.cross(g.forward) * -sign;
+        let wall = r.spot.up.dot(toes).signum();
+        let tube = ease(0.05, 0.7, r.tube);
+        let holds = r.state == State::Air && r.grabbed || wall < 0.0 && r.tube > 0.8 && r.crouch > 0.7;
         g.grab = (holds || g.grab_reach > 0.02).then_some(SkateGrab::Indy);
         g.grab_reach = (g.grab_reach + if holds { dt * 4.0 } else { -dt * 4.0 }).clamp(0.0, 1.0);
-        g.since_landing_s = if r.state == State::Water { r.held } else { 9.0 };
+        g.since_landing_s = if r.state == State::Water && r.rise >= 1.0 { r.held } else { 9.0 };
         g.landing_speed = 3.0;
-        let input = SkateInput { left_stick: bevy_math::Vec2::new(r.lean * up_face / 0.62, 0.0), ..Default::default() };
-        if back {
-            // up on the next wave: nothing is left of the fall
-            self.rider = Rider::new(&self.rig, self.body.scale, false);
+        // the hand behind draws a line in the wall of the tube, or in the water a hard turn leans on
+        let ask = self.asks * wall;
+        let flat = (toes - r.up * toes.dot(r.up)).normalize_or(toes);
+        let mut water = [None; 2];
+        if r.state == State::Water && r.rise >= 1.0 {
+            // (only a wall that the arm gets to)
+            if tube > 0.3 && r.wall.distance(r.at + Vec3::Y * 0.9) < 1.1 {
+                water[usize::from(wall > 0.0)] = Some(r.wall);
+            } else if ask > 0.55 && r.lean.abs() > 0.30 {
+                water[1] = Some(r.at + flat * 0.66 - r.nose * 0.12 + r.up * 0.05);
+            }
+        }
+        // still low from getting up
+        let low = if r.rise < 1.0 { 0.9 } else { r.crouch };
+        let meet = 1.0 - ((r.at - r.spot.at).dot(r.spot.normal) / 1.3).clamp(0.0, 1.0);
+        let sea = Sea { turn: ask, wall, low, tube, stall: c.stall, air: (r.state == State::Air).then_some((r.held, meet)), eyes: r.at + self.looks, water };
+        if let Some(s) = fresh {
+            // up from lying on it
+            self.rising = Some((seen(&s.joints, s.board, false), s.joints, 0.0));
+            self.rider = Rider::new(&self.rig, self.body.scale, GOOFY);
             self.rider.surf = 1.0;
         }
+        self.rider.sea = Some(sea);
+        let input = SkateInput { left_stick: bevy_math::Vec2::new(ask, 0.0), ..Default::default() };
         self.rider.follow(&self.rig, &input, dt);
+        if r.rise >= 1.0 {
+            self.rising = None;
+        } else if let Some((from, now, at)) = &mut self.rising {
+            let b = self.rider.board();
+            let to = seen(&self.rider.pose(), (b.0, b.1), false);
+            *now = seen(&surf::pop_up(&self.swimmer.sk, self.body.scale, GOOFY, r.rise, from, &to), (b.0, b.1), true);
+            *at = r.rise;
+        }
+    }
+
+    /// Where the eyes go before anything else does: down the line, up to the lip or back down
+    /// from it, to the way out of the tube, to the water to land on.
+    fn look_ahead(&mut self, r: &Ride, c: &Controls, dt: f32) {
+        self.asks += (c.steer.clamp(-1.0, 1.0) - self.asks) * (dt / 0.05).min(1.0);
+        let to = match r.state {
+            State::Air => r.vel.with_y(0.0) * 0.7 - Vec3::Y * 1.6 + Vec3::X * 2.0,
+            State::Water if r.tube > 0.3 => Vec3::new(9.0, 0.9, 0.6),
+            State::Water => Vec3::X * 4.5 + r.nose * 3.0 + r.spot.up * 3.4 * self.asks + Vec3::Y * 0.7,
+            State::Paddle => r.nose * 6.0 + Vec3::X * 2.0 * r.on + Vec3::Y * 0.6,
+            _ => (r.loose - r.at).with_y(0.0) + r.nose * 1.5 + Vec3::Y * 0.2,
+        };
+        self.looks = self.looks.lerp(to, 1.0 - (-dt / 0.10).exp());
+    }
+
+    /// What the eyes are on, seen from the ride.
+    #[must_use]
+    pub fn looks(&self) -> Vec3 {
+        self.looks
+    }
+
+    /// The body's joints now.
+    #[must_use]
+    pub fn joints(&self) -> Globals {
+        match (&self.swim, &self.rising) {
+            (Some(s), _) => s.joints.clone(),
+            (_, Some((_, now, _))) => now.clone(),
+            _ => self.rider.pose(),
+        }
+    }
+
+    /// Where the board is drawn.
+    #[must_use]
+    pub fn board_at(&self) -> (Vec3, Quat) {
+        self.swim.as_ref().map_or_else(|| { let b = self.rider.board(); (b.0, b.1) }, |s| s.board)
     }
 
     fn posed(&mut self) -> (PoseSpec, Vec3, Quat) {
-        match &self.swim {
-            Some(s) => self.body.pose_of(&s.joints, 0.18),
-            None => self.body.pose(&self.rider),
+        match (&self.swim, &self.rising) {
+            (Some(s), _) => self.body.pose_of(&s.joints, 0.18),
+            // flat hands press, loose ones do not
+            (_, Some((_, now, at))) => self.body.pose_of(now, 0.18 + 0.12 * at - 0.14 * surf::planted(*at)),
+            _ => self.body.pose(&self.rider),
         }
     }
 
-    /// Off the board: tumbled by the wave, up through the water, breath, and a crawl to the board.
+    /// Off the board or lying on it: tumbled by the wave, up through the water, breath, a crawl
+    /// to the board, onto it and paddling.
     fn off(&mut self, r: &Ride, dt: f32) {
-        let sk = &self.swimmer.sk;
+        let joints = self.joints();
+        let board = self.board_at();
+        self.rising = None;
+        let (sk, size) = (&self.swimmer.sk, self.body.scale);
+        let lies = r.state == State::Paddle;
+        let mut first = self.swim.is_none();
         let s = self.swim.get_or_insert_with(|| {
-            let g = self.rider.pose();
-            let rot = (0..sk.len()).map(|j| sk.parents[j].map_or(g.rot[j], |p| g.rot[p].inverse() * g.rot[j])).collect();
-            let b = self.rider.board();
-            Swim { age: 0.0, stroke: Stroke::Under, since: 0.0, phase: 0.62, rot, root: g.pos[0] - r.at, head: r.nose.x.atan2(r.nose.z), climb: 0.0, ask: Moment::default(), joints: g, board: (b.0, b.1) }
+            let rot = (0..sk.len()).map(|j| sk.parents[j].map_or(joints.rot[j], |p| joints.rot[p].inverse() * joints.rot[j])).collect();
+            let root = joints.pos[0] - r.at;
+            Swim { age: 0.0, stroke: Stroke::Under, since: 0.0, phase: 0.62, rot, root, head: r.nose.x.atan2(r.nose.z), climb: 0.0, ask: Moment::default(), joints, board, lies, last: r.at }
         });
-        s.age += dt;
+        // put somewhere else, to another wave or from the water to the board: that takes the body
+        // along, and what it had left of its way it still has
+        let moved = r.at - s.last;
+        if lies && !s.lies {
+            s.root -= moved;
+        } else if moved.length() > 0.5 {
+            s.board.0 += moved;
+            first = lies;
+        }
+        (s.last, s.age) = (r.at, s.age + dt);
         let far = (r.loose - r.at).with_y(0.0).length();
         let held = r.state == State::Down && r.vel.x > 1.2;
+        let climbs = lies && r.on < 1.0;
         let stroke = match r.state {
-            State::Swim if r.held > REST && far > 0.4 => Stroke::Crawl,
+            State::Paddle if climbs => Stroke::Flutter,
+            State::Paddle => Stroke::Paddle,
+            State::Swim if r.held > REST && far > 1.1 => Stroke::Crawl,
             State::Swim => Stroke::Tread,
+            _ if held => Stroke::Curl,
             _ => Stroke::Under,
         };
-        if stroke != s.stroke {
-            (s.stroke, s.since) = (stroke, 0.0);
+        if stroke != s.stroke || lies != s.lies {
+            // the first stroke starts where the climb ended
+            if stroke == Stroke::Paddle {
+                s.phase = 0.0;
+            }
+            (s.stroke, s.since, s.lies) = (stroke, 0.0, lies);
         }
         s.since += dt;
-        // rolled over by the wave the arms and legs only trail
-        s.phase += dt / swim::seconds(stroke) * if held { 0.35 } else { 1.0 };
-        let climb = if stroke == Stroke::Under && !held { 1.05 } else { 0.0 };
+        // hard strokes when the wave is there
+        let haste = if stroke == Stroke::Paddle { 1.0 + 0.45 * ease(0.004, 0.05, 1.0 - r.up.y) } else { 1.0 };
+        s.phase += dt / swim::seconds(stroke) * haste;
+        let climb = if stroke == Stroke::Under { 1.05 } else { 0.0 };
         s.climb += (climb - s.climb) * (dt * 3.0).min(1.0);
         let head = r.nose.x.atan2(r.nose.z);
         s.head += foreplay_motion::skeleton::wrap_pi(head - s.head) * (dt * 4.0).min(1.0);
-        self.swimmer.at(stroke, s.phase, s.climb, &mut s.ask);
-        let way = Quat::from_rotation_y(s.head);
+
+        if lies {
+            // the drawn board first, then the body on it; the tail goes under who climbs on
+            let dips = 0.16 * ease(0.0, 0.25, r.on) * (1.0 - ease(0.45, 1.0, r.on));
+            let (at, turn, _) = Self::board_on(r, 0.0, 0.07 + dips);
+            let k = if r.on < 1.0 && !first { 1.0 - (-dt * (5.0 + 40.0 * r.on)).exp() } else { 1.0 };
+            s.board = (s.board.0.lerp(at, k), s.board.1.slerp(turn, k).normalize());
+        }
+        let (way, root) = if lies {
+            if climbs {
+                surf::climb_on(&self.swimmer, size, r.on, s.phase, &mut s.ask);
+            } else {
+                self.swimmer.at(stroke, s.phase, 0.0, &mut s.ask);
+                s.ask.root = (s.ask.root + Vec3::Z * surf::LIES) * size;
+            }
+            (s.board.1, s.board.0 - r.at + s.board.1 * s.ask.root)
+        } else {
+            self.swimmer.at(stroke, s.phase, s.climb, &mut s.ask);
+            let way = Quat::from_rotation_y(s.head);
+            (way, way * s.ask.root * size)
+        };
+        if first && lies {
+            // the game or another wave starts on the board: nothing to come from
+            (s.root, s.rot) = (root, s.ask.rot.clone());
+            s.rot[0] = way * s.ask.rot[0];
+        }
         // head over heels while the wave has them, less and less
         let roll = Quat::from_axis_angle(Vec3::new(0.35, 0.25, 0.9).normalize(), if held { 6.5 * dt } else { 0.0 });
         let near = 1.0 - (-dt * (4.0 + 22.0 * s.since)).exp();
+        let firm = if lies { 4.0 + 45.0 * s.since * s.since.min(1.0) + if climbs { 0.0 } else { 40.0 } } else { 4.5 };
         for (j, (now, ask)) in s.rot.iter_mut().zip(&s.ask.rot).enumerate() {
             *now = if j > 0 {
                 now.slerp(*ask, near)
             } else if held {
                 roll * *now
             } else {
-                now.slerp(way * *ask, 1.0 - (-dt * 4.5).exp())
+                now.slerp(way * *ask, 1.0 - (-dt * firm).exp())
             }
             .normalize();
         }
-        s.root = s.root.lerp(way * s.ask.root * self.body.scale, 1.0 - (-dt * 5.0).exp());
+        s.root = s.root.lerp(root, 1.0 - (-dt * (firm + 0.5)).exp());
         sk.fk(r.at + s.root, &s.rot, &mut s.joints);
-        // the board pops up and bobs, deck to the sky
-        let flat = Quat::from_rotation_y(0.7 + s.age * 0.35) * Quat::from_rotation_x(0.10 * (s.age * 2.3).sin()) * Quat::from_rotation_z(0.13 * (s.age * 1.7).sin());
-        s.board.0 = s.board.0.lerp(r.loose + Vec3::Y * 0.02, (dt * (2.0 + 6.0 * s.age)).min(1.0));
-        s.board.1 = s.board.1.slerp(flat, (dt * 2.2).min(1.0)).normalize();
+        if !lies {
+            // the board pops up and bobs, deck to the sky, and comes round to whoever takes hold of it
+            let near = ease(2.4, 1.3, far) * f32::from(u8::from(r.state == State::Swim && r.held > REST));
+            let turn = Quat::from_rotation_y(0.7 + s.age * 0.35).slerp(Quat::from_rotation_y(s.head), near);
+            let flat = turn * Quat::from_rotation_x(0.10 * (s.age * 2.3).sin()) * Quat::from_rotation_z(0.13 * (s.age * 1.7).sin());
+            s.board.0 = s.board.0.lerp(r.loose + Vec3::Y * 0.02, (dt * (2.0 + 6.0 * s.age)).min(1.0));
+            s.board.1 = s.board.1.slerp(flat, (dt * 2.2).min(1.0)).normalize();
+        }
     }
 
     /// Everything as it is now. The clothes are moved on by `dt`.
     pub fn draw(&mut self, dt: f32) -> (Vec<Corner>, &[u32]) {
+        let (bat, bturn) = self.board_at();
         let (spec, ..) = self.posed();
         let skin = self.person.pose(&spec).expect("a pose of known bones");
         for c in &mut self.shorts {
@@ -375,7 +526,6 @@ impl Surfer {
             from += c.len();
             add(&mut out, &mut p.iter().zip(&n).zip(c).map(|((p, n), c)| Corner { at: p.to_array(), normal: n.to_array(), colour: c.to_array(), kind: CLOTH }), &mut g.triangles.iter().flatten().copied());
         }
-        let (bat, bturn) = self.swim.as_ref().map_or_else(|| { let b = self.rider.board(); (b.0, b.1) }, |s| s.board);
         add(
             &mut out,
             &mut self.board.0.iter().map(|c| Corner { at: (bat + bturn * Vec3::from(c.at)).to_array(), normal: (bturn * Vec3::from(c.normal)).to_array(), ..*c }),
@@ -525,6 +675,83 @@ fn ribbon(m: &mut Part, points: &[Vec3], root: f32, tip: f32, colour: Vec3, lock
         if i > 0 {
             let a = first + 2 * i as u32 - 2;
             m.tris.extend([[a, a + 1, a + 2], [a + 2, a + 1, a + 3]]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ride::{Pilot, STEP};
+    use crate::wave::Wave;
+
+    /// The whole of it, with nothing to see: paddle, pop up, ride, fall, swim, climb on, again.
+    /// Nothing about the body may pop, and on the board the feet are on the board.
+    #[test]
+    fn the_surfer_moves_without_a_jerk() {
+        let mut s = Surfer::new("Luca", 60).expect("Luca");
+        let w = Wave::default();
+        let dt = 2.0 * STEP;
+        let names = s.swimmer.sk.names.clone();
+        for (start, play, falls) in [(10.0, 0.0f32, 24.0), (15.0, 1.0, 26.0), (19.0, 1.4, 30.0)] {
+            let (mut t, mut r) = (start, Ride::paddle(&w, start));
+            let pilot = Pilot { play: play.min(1.0), fly: play > 1.0 };
+            let mut said = Vec::new();
+            let (mut p1, mut p2): (Option<Vec<Vec3>>, Option<Vec<Vec3>>) = (None, None);
+            // the hardest pulls, a tenth of a second counted once
+            let mut pulls: std::collections::BTreeMap<i32, (f32, String)> = Default::default();
+            let mut slip = (0.0f32, 0.0f32);
+            let mut waves = 0;
+            let mut touches = 0;
+            let (mut was, mut shift) = (r.state, Vec3::ZERO);
+            while t < start + 44.0 {
+                let mut c = pilot.steer(&r, &w, t);
+                let from = r.at;
+                for _ in 0..2 {
+                    c = pilot.steer(&r, &w, t);
+                    r.step(&w, t, &c, |e| said.push((t, e)));
+                    t += STEP;
+                }
+                if t >= start + falls && t < start + falls + dt && r.dry() {
+                    r.fall(&mut |e| said.push((t, e)));
+                }
+                s.follow(&r, &c, dt);
+                touches += usize::from(s.rider.sea.is_some_and(|s| s.water.iter().any(Option::is_some)));
+                let g = s.joints();
+                // against the ride, which has its own bumps and goes from the body to the board at once
+                if (was, r.state) == (State::Swim, State::Paddle) {
+                    shift += r.at - from;
+                }
+                was = r.state;
+                let now: Vec<Vec3> = g.pos.iter().map(|p| *p - r.at + shift).collect();
+                assert!(now.iter().all(|p| p.is_finite()));
+                if r.waves != waves {
+                    (waves, p1, p2) = (r.waves, None, None);
+                }
+                if let (Some(a), Some(b)) = (&p1, &p2) {
+                    for k in 0..names.len() {
+                        let pull = (now[k] - 2.0 * a[k] + b[k]).length() / (dt * dt);
+                        let e = pulls.entry(((t - start) * 10.0) as i32).or_default();
+                        if pull > e.0 {
+                            *e = (pull, format!("{} {:?} {:.2} rise {:.2} on {:.2}", names[k], r.state, r.held, r.rise, r.on));
+                        }
+                    }
+                }
+                let _ = s.posed();
+                assert!(s.body.ankles().iter().all(|a| a.is_human()), "{t:.2} {:?} {:?}", r.state, s.body.ankles());
+                if r.state == State::Water && r.rise >= 1.0 {
+                    let off = s.rider.reach_error();
+                    if off > slip.0 {
+                        slip = (off, t - start);
+                    }
+                }
+                (p2, p1) = (p1, Some(now));
+            }
+            let worst = pulls.iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0)).expect("it moved");
+            assert!(worst.1.0 < 1300.0, "{start}: {:.0} m/s2 {} s: {}", worst.1.0, *worst.0 as f32 * 0.1, worst.1.1);
+            assert!(slip.0 < 0.02, "a foot leaves the board by {slip:?}");
+            assert!(touches > 200, "a hand in the wall for {touches} steps");
+            assert!(r.waves > 0, "came back for another wave: {said:?}");
         }
     }
 }

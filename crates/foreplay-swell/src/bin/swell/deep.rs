@@ -94,16 +94,25 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
         "a-jack" => Who::Jack,
         "a-lobster" => Who::Lobster,
         "a-crab" => Who::Crab,
+        "a-hammer" => Who::Hammerhead,
+        "a-reefshark" => Who::ReefShark,
+        "a-angel" => Who::Angel,
+        "a-wrasse" => Who::Wrasse,
+        "a-grouper" => Who::Grouper,
+        "a-bluerock" => Who::BlueRock,
+        "a-wolfeel" => Who::WolfEel,
+        "a-moray" => Who::Moray,
+        "a-hermit" => Who::Hermit,
         _ => return None,
     };
-    let a = if who == Who::Shark {
-        &d.sharks.all.first()?.body
+    let a = if matches!(who, Who::Shark | Who::Hammerhead | Who::ReefShark) {
+        &d.sharks.all.iter().find(|s| s.body.who == who)?.body
     } else {
         // the one with the most water round it, or the deepest bird
         d.life.all.iter().filter(|a| a.who == who).max_by(|a, b| if who == Who::Cormorant { b.at().y.total_cmp(&a.at().y) } else { d.site.room(a.at()).0.total_cmp(&d.site.room(b.at()).0) })?
     };
     let way = a.mover.way().0;
-    let far = d.zoo.kind(who).long * a.size * if matches!(who, Who::Salmon | Who::Cormorant | Who::Lobster | Who::Crab) { 2.2 } else if who.is_fish() { 5.0 } else { 1.35 };
+    let far = d.zoo.kind(who).long * a.size * if matches!(who, Who::Salmon | Who::Cormorant | Who::Lobster | Who::Crab | Who::Hermit | Who::Grouper) { 2.2 } else if who.is_fish() { 5.0 } else { 1.35 };
     let side = Vec3::Y.cross(way).normalize_or(Vec3::X);
     let at = a.at();
     if let Some(part) = part {
@@ -167,7 +176,7 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
             d.sharks.all[0].body.mover.put(me);
         }
         if ask.shark && !ask.armed && (left - hit).abs() < 0.5 * STEP {
-            d.bitten(d.diver.at + d.diver.turn * Vec3::new(0.2, 0.1, 0.1), aim.cross(Vec3::Y));
+            d.bitten(d.diver.at + d.diver.turn * Vec3::new(0.2, 0.1, 0.1), aim.cross(Vec3::Y), 1.0);
         }
         if let Some(ml) = number(ask.oil).filter(|_| k % 60 == 0) {
             d.spill(d.diver.at, ml * 1e-6);

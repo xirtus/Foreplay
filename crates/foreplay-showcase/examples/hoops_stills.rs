@@ -4,14 +4,15 @@
 //! `hoops_stills OUT.ppm NAME SECONDS W H RAYS DEGREES HEIGHT FIELD EYE BACK CLOTH`;
 //! with 0 rays it prints what happens when.
 use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_motion::ball::{Ball, Hoop, RADIUS, Touch};
+use foreplay_motion::ball::{Ball, Hoop, Touch};
 use foreplay_motion::hoops::Practice;
 use foreplay_motion::own::Style;
 use foreplay_people::PoseSpec;
 use foreplay_people::mover::{MotionLibrary, Mover};
 use foreplay_people::playing::Player;
 use foreplay_showcase::play::people::GamePerson;
-use std::f32::consts::{PI, TAU};
+use foreplay_showcase::play::things::{basket, basketball, rough};
+use std::f32::consts::PI;
 
 #[path = "common/photo.rs"]
 mod photo;
@@ -26,51 +27,6 @@ use wear::Clothes;
 /// Where they start, from under the ring.
 const START: Vec3 = v(0.5, 0.0, 5.0);
 const DT: f32 = 1.0 / 60.0;
-
-const fn matt(rough: f32) -> Stuff {
-    Stuff::Solid { rough, coat: 0.3 }
-}
-
-/// Smooth noise in a few sizes, from -1 to 1.
-fn rough(p: Vec3) -> f32 {
-    (0..4).map(|i| (noise(p * (1 << i) as f32) - 0.5) / (1 << i) as f32).sum::<f32>()
-}
-
-/// Leather with pebbles, and seams that are deeper and darker.
-fn ball(s: &mut Set, ball: &Ball) {
-    let (rows, cols) = (260usize, 520usize);
-    let look = |r: usize, c: usize| {
-        let (a, b) = (r as f32 / (rows - 1) as f32 * PI, c as f32 / cols as f32 * TAU);
-        let d = v(a.sin() * b.sin(), a.cos(), a.sin() * b.cos());
-        // Two great circles, and a curve on either side.
-        let bow = (d.x.abs() - 0.62 - 0.17 * (1.0 - 2.0 * d.z * d.z)).abs();
-        let seam = d.y.abs().min(d.x.abs()).min(bow) * RADIUS;
-        let deep = (1.0 - (seam / 0.0034).powi(2)).clamp(0.0, 1.0);
-        let pebble = noise(d * 62.0) - 0.5;
-        let at = d * (RADIUS - 0.0016 * deep + 0.0005 * pebble * (1.0 - deep));
-        let worn = 0.86 + 0.28 * noise(d * 5.0) + 0.12 * pebble;
-        let hide = v(0.33, 0.105, 0.032) * worn;
-        (ball.at + ball.turn * at, hide.lerp(v(0.012, 0.010, 0.009), (deep * 1.6).min(1.0)))
-    };
-    let all: Vec<(Vec3, Vec3)> = (0..rows * cols).map(|i| look(i / cols, i % cols)).collect();
-    painted(s, rows, cols, true, &all, matt(0.5));
-}
-
-/// Rows of points with a colour each.
-fn painted(s: &mut Set, rows: usize, cols: usize, round: bool, all: &[(Vec3, Vec3)], stuff: Stuff) {
-    let mut tris = vec![];
-    for r in 0..rows as u32 - 1 {
-        for c in 0..if round { cols } else { cols - 1 } as u32 {
-            let (n, w) = ((c + 1) % cols as u32, cols as u32);
-            let [a, b, d, e] = [r * w + c, r * w + n, (r + 1) * w + c, (r + 1) * w + n];
-            tris.extend([[a, d, b], [b, d, e]]);
-        }
-    }
-    let at: Vec<Vec3> = all.iter().map(|a| a.0).collect();
-    let dye: Vec<Vec3> = all.iter().map(|a| a.1).collect();
-    let n = foreplay_drape::trim::normals(&at, &tris);
-    s.scene.add(&at, &n, &dye, tris.into_iter(), |_| stuff);
-}
 
 /// An old outdoor court: coated asphalt with its stones, worn lines, cracks
 /// and hollows. The ring is over the origin and the court lies towards +Z.
@@ -108,73 +64,11 @@ fn court(s: &mut Set, near: Vec3) {
                 (p + Vec3::Y * y, c * (1.0 - 0.8 * crack))
             })
             .collect();
-        painted(s, rows, cols, false, &all, matt(0.85));
+        s.painted(rows, cols, false, &all, Stuff::Solid { rough: 0.85, coat: 0.3 });
     };
     let (lo, hi) = ([near.x - 2.2, near.z - 2.2], [near.x + 2.2, near.z + 2.2]);
     patch([-11.0, -7.0], [11.0, 13.0], 0.025, Some(([lo[0] + 0.05, lo[1] + 0.05], [hi[0] - 0.05, hi[1] - 0.05])));
     patch(lo, hi, 0.005, None);
-}
-
-/// Board, ring, net and the post that carries them.
-fn basket(s: &mut Set, hoop: &Hoop) {
-    let (paint, side) = (v(0.30, 0.055, 0.02), Vec3::Y.cross(hoop.out));
-    let iron = matt(0.45);
-    let ring: Vec<Vec3> = (0..=72).map(|i| i as f32 / 72.0 * TAU).map(|a| hoop.rim + (side * a.sin() + hoop.out * a.cos()) * Hoop::RING).collect();
-    s.pipe(&ring, Hoop::BAR, paint, iron);
-    let face = hoop.rim - hoop.out * Hoop::BOARD;
-    for x in [-0.09, 0.09] {
-        s.pipe(&[face + side * x, hoop.rim + side * x * 1.6 - hoop.out * (Hoop::RING - 0.02)], 0.008, paint, iron);
-        s.pipe(&[face + side * x - Vec3::Y * 0.12, hoop.rim + side * x * 2.0 - hoop.out * (Hoop::RING - 0.04) - Vec3::Y * 0.008], 0.007, paint, iron);
-    }
-    // The board: painted steel, scuffed round the square.
-    let [w, h] = Hoop::BOARD_HALF;
-    let middle = face + Vec3::Y * Hoop::BOARD_UP;
-    let (cols, rows) = (367, 215);
-    let all: Vec<(Vec3, Vec3)> = (0..rows * cols)
-        .map(|i| {
-            let (x, y) = ((i % cols) as f32 / (cols - 1) as f32 * 2.0 - 1.0, (i / cols) as f32 / (rows - 1) as f32 * 2.0 - 1.0);
-            let (x, y) = (x * w, y * h);
-            let edge = (w - x.abs()).min(h - y.abs());
-            let square = {
-                let (a, b) = (x.abs() - 0.305, (y + Hoop::BOARD_UP - 0.2286).abs() - 0.2286);
-                a.max(b)
-            };
-            let p = v(x, y, 0.0);
-            let dirt = 0.75 + 0.35 * noise(p * 3.0) + 0.25 * rough(p * 14.0);
-            let lines = edge < 0.05 || (-0.05..0.0).contains(&square);
-            let c = if lines { v(0.20, 0.045, 0.02) } else { v(0.62, 0.60, 0.55) } * dirt;
-            let round = 0.012 * (1.0 - (edge / 0.012).min(1.0)).powi(2);
-            (middle + side * x + Vec3::Y * y - hoop.out * (round + 0.0012 * rough(p * 4.0)), c)
-        })
-        .collect();
-    painted(s, rows, cols, false, &all, matt(0.5));
-    let first = s.scene_len();
-    s.block(v(-w, -h, -0.03), v(w, h, -0.011), 0.008, v(0.25, 0.25, 0.24), iron);
-    s.scene.place(first, middle, Quat::from_rotation_arc(Vec3::Z, hoop.out));
-    // The post stands back from the court.
-    let foot = (hoop.rim - hoop.out * 1.75).with_y(0.0);
-    let steel = v(0.055, 0.075, 0.070);
-    s.pipe(&[foot, foot + Vec3::Y * 1.5, foot + v(0.004, 3.0, 0.0), foot + Vec3::Y * 3.35], 0.057, steel, iron);
-    for y in [0.12, 0.62] {
-        s.pipe(&[foot + Vec3::Y * (3.25 - (0.62 - y) * 0.9), middle - hoop.out * 0.03 + Vec3::Y * (y - 0.35)], 0.03, steel, iron);
-    }
-    // Twelve loops of cord, knotted crosswise, narrower further down.
-    let knot = |row: usize, k: f32| {
-        let (y, r) = [(0.012, 0.228), (0.10, 0.212), (0.19, 0.188), (0.28, 0.172), (0.36, 0.168), (0.43, 0.176)][row];
-        let a = (k + if row % 2 == 1 { 0.5 } else { 0.0 }) / 12.0 * TAU;
-        let own = v(noise(v(k, row as f32, 1.0)) - 0.5, noise(v(k, row as f32, 5.0)) - 0.5, noise(v(k, row as f32, 9.0)) - 0.5) * 0.016;
-        hoop.rim - Vec3::Y * y + (side * a.sin() + hoop.out * a.cos()) * r + if row > 0 { own } else { Vec3::ZERO }
-    };
-    for k in 0..12 {
-        for row in 0..5 {
-            for step in [0.0, 1.0] {
-                let shift = if row % 2 == 0 { -step } else { step };
-                let (a, b) = (knot(row, k as f32), knot(row + 1, (k as f32 + shift).rem_euclid(12.0)));
-                let sag = a.lerp(b, 0.5) + (hoop.rim.with_y(a.y) - a) * 0.02 - Vec3::Y * 0.004;
-                s.pipe(&[a, a.lerp(sag, 0.6), sag, sag.lerp(b, 0.4), b], 0.0028, v(0.60, 0.58, 0.53), matt(0.9));
-            }
-        }
-    }
 }
 
 fn main() {
@@ -234,10 +128,12 @@ fn main() {
         let dye: Vec<Vec3> = c.at.iter().map(|p| c.colour * (0.93 + 0.14 * noise(*p * 90.0))).collect();
         s.scene.add(&c.at, &n, &dye, c.tris.iter().copied(), |_| look);
     }
-    ball(&mut s, &now);
+    let first = s.scene_len();
+    basketball(&mut s, 260);
+    s.scene.place(first, now.at, now.turn);
     let here = player.hooper.place().unwrap();
     court(&mut s, here);
-    basket(&mut s, &hoop);
+    basket(&mut s, 200.0);
     // Walled in, as courts between houses are.
     let brick = v(0.30, 0.15, 0.10);
     s.wall(v(0.0, 0.0, -6.0), Vec3::X, 20.0, 3.4, brick);

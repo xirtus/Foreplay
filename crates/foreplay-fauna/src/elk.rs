@@ -135,7 +135,7 @@ fn antlers(seed: u64) -> Vec<Vec<(Vec3, f32)>> {
             if side == 0 { p } else { mirror(p) }
         };
         let beam = curve(BEAM, 8);
-        all.push(beam.iter().map(|&(p, r)| (turn(p), r)).collect());
+        all.push(beam.iter().map(|&(p, r)| (turn(p), 1.12 * r)).collect());
         for (k, &(from, to, r)) in TINES.iter().enumerate() {
             let i = (from * 8.0) as usize;
             let a = beam[i].0;
@@ -143,12 +143,12 @@ fn antlers(seed: u64) -> Vec<Vec<(Vec3, f32)>> {
             let mut line = vec![(a.to_array(), r)];
             for (j, p) in to.iter().enumerate() {
                 let q = a + Vec3::from_array(*p) * long;
-                line.push((q.to_array(), r * [0.86, 0.62, 0.16][j]));
+                line.push((q.to_array(), r * [0.92, 0.72, 0.18][j]));
             }
             all.push(
                 curve(&line, 6)
                     .into_iter()
-                    .map(|(p, r)| (turn(p), r))
+                    .map(|(p, r)| (turn(p), 1.18 * r))
                     .collect(),
             );
         }
@@ -251,7 +251,7 @@ impl Plan {
             .collect();
         plan.carve(&skull);
 
-        plan.sight = foreplay_eyes::AnimalEye::Deer;
+        plan.sight = foreplay_eyes::AnimalEye::Elk;
         plan.gaze = vec3(0.86, 0.04, 0.50);
         plan.eye_radius = 19.0 * MM;
         let out = plan.gaze.normalize();
@@ -338,7 +338,7 @@ impl Skin {
                 return Spot {
                     colour: black * (1.0 + 2.0 * p.mottle),
                     hair: 0.0,
-                    rough: 0.34,
+                    rough: 0.58,
                 };
             }
             hair = 0.006 + 0.004 * smooth(-60.0, -230.0, m.z);
