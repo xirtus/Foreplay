@@ -787,7 +787,9 @@ fn film_hunt(
         let caught = wild.catch(hunter);
         let now = match (caught, wild.stalker(hunter)) {
             (Some((_, _, true)), _) => 3,
-            (Some((_, [_, down], _)), _) if down > 3.0 => 2,
+            // It kicks in bursts: not while it lies still between two of them.
+            (Some((_, [_, down], _)), _) if down > 7.3 => 2,
+            (Some((_, [_, down], _)), _) if down > 3.0 => 0,
             (Some(_), _) | (_, Some((_, Move::Rush, _))) => 1,
             _ => 0,
         };
@@ -823,9 +825,12 @@ fn film_hunt(
             shown.eye.y += 0.1 * (low.max(shown.eye.y) - shown.eye.y);
         }
         let view = View { eye: shown.eye, target: shown.target, fov: shown.fov };
-        graphics.pose_wildlife(&wild.poses());
-        let image = graphics.capture(view, count as f32 * STEP)?;
-        image.save(output.join(format!("{count:04}.png")))?;
+        // A film that was stopped goes on where it was.
+        let name = output.join(format!("{count:04}.png"));
+        if !name.exists() {
+            graphics.pose_wildlife(&wild.poses());
+            graphics.capture(view, count as f32 * STEP)?.save(name)?;
+        }
         (taken, count) = (taken + 1, count + 1);
     }
     println!("{}: {count} pictures", output.display());
