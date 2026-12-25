@@ -239,6 +239,34 @@ pub const TOUCAN: Way = Way {
     still: [2.0, -2.0, 4.0],
 };
 
+/// How a bird flies under water: with both strokes of a wing that has become a
+/// flipper.
+#[derive(Clone, Copy, Debug)]
+pub struct Diver {
+    /// Metres a second on its way, and beats a second at that speed.
+    pub speed: f32,
+    pub beats: f32,
+}
+
+/// Emperor and king penguins: Sato and others 2010 (doi
+/// 10.1098/rspb.2009.1515).
+pub const EMPEROR_PENGUIN: Diver = Diver {
+    speed: 2.2,
+    beats: 1.47,
+};
+pub const KING_PENGUIN: Diver = Diver {
+    speed: 2.1,
+    beats: 1.55,
+};
+
+/// The African penguin of 3 kg, by the rule for all who swim with flippers,
+/// 3.56 beats a second times its weight to the power of -0.29: Sato and others
+/// 2007 (doi 10.1098/rspb.2006.0005). They all swim at about 2 m/s.
+pub const AFRICAN_PENGUIN: Diver = Diver {
+    speed: 2.0,
+    beats: 2.59,
+};
+
 /// How long the parts of one wing are, in metres: upper arm, forearm, and the
 /// hand with its feathers.
 #[derive(Clone, Copy, Debug)]

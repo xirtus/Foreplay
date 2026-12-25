@@ -606,7 +606,8 @@ impl Flight {
             beat: 0.0,
             strain: 0.0,
             strains: 0.0,
-            phase: 0.0,
+            // No two of a flock beat together.
+            phase: (0.37 * time).rem_euclid(1.0),
             pitch: 0.0,
             settle: 0.0,
             tuck: 0.0,

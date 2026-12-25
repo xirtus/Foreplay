@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Instinct for animals. One way in for all of them ([`Animal`]), and one
-//! module for each way of getting about: [`water`], [`land`] and [`air`].
+//! module for each way of getting about: [`water`], [`land`], [`steps`]
+//! (two feet) and [`air`].
 //!
 //! What they share is only that way in. The numbers of a kind are constants
 //! of its own, its state lives in the animal itself, and nothing here is
@@ -20,6 +21,7 @@
 
 pub mod air;
 pub mod land;
+pub mod steps;
 pub mod water;
 
 use bevy_math::{Quat, Vec3};
