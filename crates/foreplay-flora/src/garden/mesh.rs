@@ -85,6 +85,24 @@ impl LandMesh {
         }
     }
 
+    /// Has the triangles of its wood go round the way their normals say. Leaves are seen from both
+    /// sides, but a trunk seen from its back would be lit from the wrong side.
+    pub(super) fn turn_wood_out(&mut self) {
+        let v = &self.vertices;
+        for t in self.indices.chunks_exact_mut(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| &v[i as usize]);
+            if a.tissue != Tissue::Wood {
+                continue;
+            }
+            let at = Vec3::from(a.position);
+            let face = (Vec3::from(b.position) - at).cross(Vec3::from(c.position) - at);
+            let n = Vec3::from(a.normal) + Vec3::from(b.normal) + Vec3::from(c.normal);
+            if face.dot(n) < 0.0 {
+                t.swap(1, 2);
+            }
+        }
+    }
+
     /// Takes in another plant, turned by `yaw` and moved.
     pub(super) fn join(&mut self, other: &Self, yaw: f32, scale: f32, to: Vec3) {
         let base = self.vertices.len() as u32;

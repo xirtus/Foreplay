@@ -21,11 +21,12 @@ use crate::hanger::{Hanger, finish};
 use crate::motion::Motion;
 use crate::person::{Person, PersonError};
 use crate::ready::{Kept, Ready, Rider};
+use crate::share::each;
 use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 4;
+const MADE: u32 = 7;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -305,23 +306,25 @@ impl Attire {
     /// Everything to draw after [`Self::step`].
     #[must_use]
     pub fn draws(&self) -> Vec<Draw<'_>> {
-        let mut out = Vec::new();
-        for (c, dyed) in self.ready.cloths.iter().zip(&self.sewn) {
-            let (at, normals) = c.mesh();
-            out.push(dyed.draw(at, normals));
-        }
-        for (r, dyed) in &self.shoes {
-            let at = r.on(&self.mats);
-            let n = normals(&at, &dyed.tris);
-            out.push(dyed.draw(at, n));
-        }
-        for (i, c) in self.close.iter().enumerate() {
+        let (sewn, shoes) = (self.ready.cloths.len().min(self.sewn.len()), self.shoes.len());
+        let all: Vec<usize> = (0..sewn + shoes + self.close.len()).collect();
+        each(&all, |&k| {
+            if k < sewn {
+                let (at, normals) = self.ready.cloths[k].mesh();
+                return self.sewn[k].draw(at, normals);
+            }
+            if let Some((r, dyed)) = self.shoes.get(k - sewn) {
+                let at = r.on(&self.mats);
+                let n = normals(&at, &dyed.tris);
+                return dyed.draw(at, n);
+            }
+            let i = k - sewn - shoes;
+            let c = &self.close[i];
             let over: Vec<&Fitted> = self.close[i + 1..].iter().map(|c| &c.fitted).collect();
             let at = c.fitted.beneath(&over, &self.skin);
             let n = normals(&at, &c.fitted.tris);
-            out.push(c.dyed.draw(at, n));
-        }
-        out
+            c.dyed.draw(at, n)
+        })
     }
 
     /// Skin points well under the clothes: triangles between only these need not be drawn, and
@@ -329,6 +332,23 @@ impl Attire {
     #[must_use]
     pub fn hidden(&self) -> &[u32] {
         &self.hidden
+    }
+
+    /// Points of the skin well under sewn clothes, for [`Self::bare`].
+    ///
+    /// # Errors
+    /// As [`Person::pose`].
+    pub fn well_under(&self, person: &Person) -> Result<Vec<u32>, PersonError> {
+        let skin = person.skin(&person.bone_matrices(&Self::stands(person))?);
+        Ok(self.ready.covers(person, &skin).iter().zip(0..).filter(|(c, _)| **c).map(|(_, i)| i).collect())
+    }
+
+    /// How many of these points of the skin look out of the clothes now, and the furthest that
+    /// one is outside, metres. Slow: for tests.
+    #[must_use]
+    pub fn bare(&self, of: &[u32]) -> (usize, f32) {
+        let far = self.ready.bare(of);
+        (far.iter().filter(|d| **d > 0.015).count(), far.into_iter().fold(0.0, f32::max))
     }
 
     /// Names what [`Self::new`] would make: the same person in the same outfit has the same key.
@@ -447,6 +467,39 @@ mod tests {
                 }
             }
             println!("  {:.2} ms a frame, {most} points; {:?}", spent / 120.0 * 1000.0, a.draws().iter().map(|d| (d.at.len(), d.tris.len())).collect::<Vec<_>>());
+        }
+    }
+
+    /// Off at 7 m/s: a foot goes 15 cm between two pictures, and trousers, sleeves and a wide
+    /// shirt still stay on what they cover.
+    #[test]
+    fn clothes_stay_on_at_a_run() {
+        let moves = crate::mover::MotionLibrary::own(&foreplay_motion::own::Style::confident());
+        for (recipe, wear) in [
+            (PersonRecipe::man(1, 1.79, 77.0), "cords (legs=0.4), hawaiian shirt, court sneakers"),
+            (PersonRecipe::woman(2, 1.68, 60.0), "capris, boxy t-shirt, court sneakers"),
+        ] {
+            let p = Person::new(&recipe).unwrap();
+            let mut a = Attire::new(&p, &Outfit::parse(wear).unwrap(), 0.03, false, &|| true).unwrap().unwrap();
+            let under = a.well_under(&p).unwrap();
+            let mut m = crate::mover::Mover::new(&moves, &p, [0.0; 3], 0.0).unwrap();
+            let (mut z, mut v, mut most) = (0.0f32, 0.0f32, (0, 0.0f32));
+            for k in 0..130 {
+                v = if k < 20 { 0.0 } else { (v + 14.0 / 60.0).min(7.0) };
+                z += v / 60.0;
+                m.follow([0.0, 0.0, z], 0.0, [0.0, 0.0, v], 1.0 / 60.0);
+                let mut pose = m.pose(0.0);
+                pose.root_translation[2] -= z;
+                let mats = p.bone_matrices(&pose).unwrap();
+                a.step(&mats, &mut p.skin(&mats), 1.0 / 60.0);
+                if k % 3 == 0 {
+                    let (count, far) = a.bare(&under);
+                    most = (most.0.max(count), most.1.max(far));
+                }
+            }
+            let share = most.0 as f32 / under.len() as f32;
+            println!("{wear}: at most {:.1} % bare, {:.0} mm out", share * 100.0, most.1 * 1000.0);
+            assert!(share < 0.03, "{wear}: {:.1} % of the covered skin is bare", share * 100.0);
         }
     }
 }

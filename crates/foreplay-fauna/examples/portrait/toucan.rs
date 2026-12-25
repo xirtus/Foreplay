@@ -140,7 +140,7 @@ impl Toucan {
                 * smooth(5.5, 7.0, d)
                 * smooth(12.0, 9.0, d)
                 * (d * 5.0 + noise(vec2(a, r * 20.0))).sin();
-            let sink = -2.4 * smooth(6.4, 4.6, d) + fold - 0.5 * smooth(10.0, 13.0, d);
+            let sink = -2.4 * smooth(6.4, 4.6, d) + fold - 0.5 * smooth(11.2, 14.2, d);
             let p = body.at(a, r) + n * sink;
             let mut c = corner(p, n, p);
             c.uv = vec2(a, r);
@@ -421,12 +421,12 @@ impl Toucan {
                 } else {
                     99.0
                 };
-                if d > 12.5 {
+                if d > 13.7 {
                     return plain(dye(a, r, DOWNY) * 0.7, 0.8, 0.01, c.n);
                 }
                 let g = noise(vec2(a * 5.0, r * 90.0));
                 let lime =
-                    vec3(0.23, 0.50, 0.045).lerp(vec3(0.44, 0.62, 0.050), smooth(8.0, 12.0, d));
+                    vec3(0.25, 0.54, 0.030).lerp(vec3(0.44, 0.62, 0.050), smooth(8.0, 12.0, d));
                 let n = c.n + vec3(g, noise(vec2(a * 6.0, r * 110.0 + 9.0)), g) * 0.12;
                 make(
                     lime * (0.94 + 0.10 * g),
@@ -439,7 +439,7 @@ impl Toucan {
             LID => {
                 let bead = (c.uv.y * 3.4).sin();
                 plain(
-                    vec3(0.34, 0.60, 0.13) * (0.85 + 0.15 * bead),
+                    vec3(0.30, 0.56, 0.06) * (0.85 + 0.15 * bead),
                     0.42,
                     0.04,
                     c.n,
