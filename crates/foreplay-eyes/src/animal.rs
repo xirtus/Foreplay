@@ -218,6 +218,8 @@ pub enum AnimalEye {
     Coyote,
     /// Gold to orange, the pupil an upright slit in the light.
     Fox,
+    /// Dark amber under a heavy lid, as in the shade of its brow.
+    FoxAmber,
 }
 
 impl AnimalEye {
@@ -316,7 +318,7 @@ impl AnimalEye {
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
             Self::Coyote => 9.8,
-            Self::Fox => 8.4,
+            Self::Fox | Self::FoxAmber => 8.4,
         }
     }
 
@@ -412,7 +414,7 @@ impl AnimalEye {
             },
             Self::Elk => Look {
                 white: DARK,
-                hue: Hue::Melanin(Pigment::new(11.0, 7.0), Pigment::new(9.0, 7.0)),
+                hue: Hue::Melanin(Pigment::new(7.0, 5.0), Pigment::new(5.4, 5.0)),
                 ..look(0.86, 0.40, [1.65, 0.85], RUFF, RUFF, RUFF)
             },
             Self::Horse => Look {
@@ -574,10 +576,12 @@ impl AnimalEye {
             Self::WolfMale => {
                 let mut its = Self::Wolf.look();
                 if let Hue::Cells(c) = &mut its.hue {
-                    c.outer = Vec3::new(0.200, 0.190, 0.100);
-                    c.low = Some(Vec3::new(0.300, 0.150, 0.030));
+                    c.outer = Vec3::new(0.460, 0.345, 0.165);
+                    c.low = Some(Vec3::new(0.480, 0.320, 0.130));
+                    c.rim = Vec3::new(0.060, 0.038, 0.018);
                 }
-                its.open = 0.255;
+                its.open = 0.300;
+                its.shape = [0.98, 1.12];
                 its
             }
             Self::Lynx => look(
@@ -916,6 +920,18 @@ impl AnimalEye {
                     [0.42, 1.30],
                     [0.215, 0.130, 0.040],
                     [0.190, 0.092, 0.024],
+                    RUFF,
+                )
+            },
+            Self::FoxAmber => Look {
+                white: Vec3::new(0.030, 0.018, 0.012),
+                zone: 0.44,
+                ..look(
+                    0.74,
+                    0.30,
+                    [0.80, 0.98],
+                    [0.140, 0.052, 0.017],
+                    [0.092, 0.033, 0.009],
                     RUFF,
                 )
             },
@@ -1270,7 +1286,7 @@ impl AnimalEye {
                     [0.075, 0.095, 0.16],
                     [0.16, 0.18, 0.25],
                 )
-                .pearl([0.33, 0.365, 0.43], 0.95)
+                .pearl([0.27, 0.30, 0.36], 0.97)
             },
             Self::Sheephead => Look {
                 dome: 1.38,

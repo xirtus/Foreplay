@@ -308,14 +308,14 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
-            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => (0.70, 0.60),
+            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "dog" => (0.70, 0.60),
             "lynx" => (0.66, 0.50),
             _ if self.skin.stock.is_some() => (0.48, 0.80),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
         let (full, thin) = match self.name {
-            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => (1.0, 0.0018),
+            "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "dog" => (1.0, 0.0018),
             "lynx" => (0.85, 0.0018),
             "lion" => (0.95, 0.0022),
             // A pig shows none: only the line between them.
@@ -344,6 +344,11 @@ impl Plan {
             if self.hollows.iter().any(|h| h.wide == FOLD) {
                 let to = |d: f32, h: &Flesh| if h.wide == FOLD { d } else { d.min(h.distance(p)) };
                 bare *= smooth(0.003, 0.001, self.hollows.iter().fold(1.0, to));
+            }
+            // Between the thick fur of cheek and throat the skin is no mouth.
+            if self.name == "red fox" {
+                let cut = self.hollows.iter().map(|h| h.distance(p)).fold(1.0, f32::min);
+                bare *= smooth(0.008, 0.003, cut);
             }
             let inner = (vec3(0.016, 0.009, 0.009) + lips * 0.12) * smooth(0.016, 0.001, deep);
             v.colour = v.colour.lerp(inner, bare);
@@ -489,6 +494,8 @@ impl Plan {
             && (on.1 == bone::HEAD || matches!(who, crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Bobcat) && matches!(on.1, bone::NAPE | bone::NECK))
         {
             self.skin.head_hair(who, pos, &self.bones)
+        } else if matches!(on.1, bone::HEAD | bone::NAPE | bone::NECK | bone::CHEST) && self.name == "male grey wolf" {
+            self.skin.wolf_hair(pos, way)
         } else {
             way
         };
@@ -576,7 +583,7 @@ impl Plan {
             // A wolf's is a triangle, broadest at its root.
             "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "coyote" => (0.10, Some((0.62, 0.30))),
-            "red fox" => (0.10, Some((0.54, 0.29))),
+            "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
             "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
@@ -611,7 +618,7 @@ impl Plan {
         // The ears of a coyote and a fox go on down into the fur of the cheek,
         // narrower and narrower, so that no edge is left where they begin.
         let rooted = match self.name {
-            "coyote" | "red fox" => 0.34,
+            "coyote" | "red fox" | "cartoon fox" => 0.34,
             _ => 0.0,
         };
         // One that folds over: where its middle line runs, and how it has turned.
@@ -982,11 +989,16 @@ impl Plan {
                 + frames[i].1.lerp(frames[i + 1].1, t) * a.sin();
             let old = 1.0 - (0.0065 / r.max(0.001)).min(1.0);
             let along = v * long;
+            // They run along it, however it bends.
+            let round = vec3(a.cos(), a.sin(), 0.0);
             let turn = d * 2.6;
-            let furrow = noise(turn + Vec3::Y * along * 3.5 + path[0].0 * 9.0, self.seed);
-            let furrow = 1.0 - smooth(0.0, 0.30, furrow.abs());
+            let furrow = noise(round * 3.4 + Vec3::Z * along * 3.0 + path[0].0 * 9.0, self.seed);
+            let furrow = 1.0 - smooth(0.0, 0.24, furrow.abs());
+            // Finer ones between them, and pearls round the burr.
+            let thin = noise(round * 8.0 + Vec3::Z * along * 5.0 + path[0].0 * 5.0, self.seed + 9);
+            let furrow = furrow.max(0.75 * (1.0 - smooth(0.0, 0.26, thin.abs())));
             let bead = noise(turn * 3.2 + Vec3::Y * along * 95.0, self.seed + 5);
-            let lift = old * (0.0016 * bead.max(0.0) - 0.0024 * furrow) * smooth(0.0, 0.02, r);
+            let lift = old * (0.0016 * bead.max(0.0) - 0.0030 * furrow + 0.0062 * bead * smooth(0.036, 0.042, r)) * smooth(0.0, 0.02, r);
             let end = if v > 0.999 { 0.05 } else { 1.0 };
             (c + d * (r * end + lift), d, old, furrow, bead)
         };
@@ -999,7 +1011,7 @@ impl Plan {
             let along = at(u, (v + dv).min(0.998)).0 - at(u, (v - dv).max(0.0)).0;
             let n = across.cross(along).normalize_or(d);
             let n = if n.dot(d) < 0.0 { -n } else { n };
-            let bark = vec3(0.072, 0.048, 0.034) * (1.0 + 0.30 * bead - 0.55 * furrow);
+            let bark = vec3(0.128, 0.098, 0.076) * (1.0 + 0.30 * bead - 0.74 * furrow);
             // Rubbed on trees: ivory towards every point.
             let old = old * (1.0 - 0.85 * smooth(0.45, 0.88, v));
             Vertex {

@@ -52,6 +52,17 @@ pub enum Floor {
     Full,
 }
 
+/// What people wear (`play::wardrobe`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Clothes {
+    /// Bright neon colours.
+    #[default]
+    Colorful,
+    /// Black, denim and deep colours.
+    Dark,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GraphicsSettings {
@@ -64,6 +75,7 @@ pub struct GraphicsSettings {
     pub corner_shade: bool,
     /// The fine shadow map near the eye.
     pub fine_shadows: bool,
+    pub clothes: Clothes,
 }
 
 impl Falls {
@@ -76,7 +88,7 @@ impl Falls {
 
 impl Default for GraphicsSettings {
     fn default() -> Self {
-        Self { falls: Falls::default(), spray: Spray::default(), floor: Floor::default(), bright_woods: false, corner_shade: true, fine_shadows: true }
+        Self { falls: Falls::default(), spray: Spray::default(), floor: Floor::default(), bright_woods: false, corner_shade: true, fine_shadows: true, clothes: Clothes::default() }
     }
 }
 
@@ -95,6 +107,7 @@ const ROWS: &[Row] = &[
     Row { key: "bright-woods", label: "Brighter woods", choices: ON_OFF },
     Row { key: "corner-shade", label: "Corner shading", choices: ON_OFF },
     Row { key: "fine-shadows", label: "Fine shadows", choices: ON_OFF },
+    Row { key: "clothes", label: "Clothes", choices: &[("colorful", "Colorful"), ("dark", "Dark")] },
 ];
 
 impl GraphicsSettings {
@@ -105,7 +118,8 @@ impl GraphicsSettings {
             2 => self.floor as usize,
             3 => usize::from(self.bright_woods),
             4 => usize::from(self.corner_shade),
-            _ => usize::from(self.fine_shadows),
+            5 => usize::from(self.fine_shadows),
+            _ => self.clothes as usize,
         }
     }
 
@@ -116,7 +130,8 @@ impl GraphicsSettings {
             2 => self.floor = [Floor::Simple, Floor::Full][c],
             3 => self.bright_woods = c == 1,
             4 => self.corner_shade = c == 1,
-            _ => self.fine_shadows = c == 1,
+            5 => self.fine_shadows = c == 1,
+            _ => self.clothes = [Clothes::Colorful, Clothes::Dark][c],
         }
     }
 
@@ -274,6 +289,8 @@ mod tests {
             assert!(p.key(Key::Right));
             assert_eq!(p.settings.falls, want);
         }
+        assert!(p.key(Key::Up) && p.key(Key::Left));
+        assert_eq!(p.settings.clothes, Clothes::Dark);
         assert!(p.key(Key::Up) && p.key(Key::Left));
         assert!(!p.settings.fine_shadows);
         assert!(!p.key(Key::W), "walking still works");

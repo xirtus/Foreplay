@@ -72,6 +72,8 @@ pub struct Plan {
     pub tentacle: f32,
     /// Half as thick as an arm is at its root.
     pub thick: f32,
+    /// How soon it thins: 1 evenly from its root, 0.5 late, towards the tip.
+    pub taper: f32,
     /// Suckers in each of its two rows.
     pub suckers: u32,
     pub dress: Dress,
@@ -115,6 +117,7 @@ pub static MARKET: Plan = Plan {
     arms: [0.40, 0.47, 0.52, 0.48],
     tentacle: 0.62,
     thick: 0.0285,
+    taper: 0.92,
     suckers: 34,
     dress: Dress::Opal,
     rugged: 0.0,
@@ -154,6 +157,7 @@ pub static HUMBOLDT: Plan = Plan {
     arms: [0.42, 0.50, 0.52, 0.47],
     tentacle: 0.72,
     thick: 0.0330,
+    taper: 0.52,
     suckers: 40,
     dress: Dress::Wine,
     rugged: 0.0,
@@ -196,6 +200,7 @@ pub static KRAKEN: Plan = Plan {
     arms: [1.30, 1.42, 1.50, 1.40],
     tentacle: 2.10,
     thick: 0.0520,
+    taper: 0.92,
     suckers: 58,
     dress: Dress::Abyss,
     rugged: 1.0,
@@ -345,7 +350,7 @@ impl Plan {
             self.thick
                 * (0.05
                     + 0.95
-                        * (1.0 - a).powf(0.92)
+                        * (1.0 - a).powf(self.taper)
                         * (0.40 + 0.60 * smooth(0.0, 3.2 * self.thick, a * self.reach(k))))
         } else {
             // A thin stalk and a club.
@@ -396,16 +401,22 @@ impl Plan {
             limb(
                 p,
                 crown(0.060) + Vec3::Z * 0.008,
-                crown(-0.040) + Vec3::Z * Self::RISE,
+                crown(-0.010) + Vec3::Z * Self::RISE,
                 h * 1.02,
-                self.thick * 2.28,
+                self.thick * 1.75,
             ),
             0.030,
         );
         // The hill that each eye sits in.
         let e = self.eye_at();
         d = join(d, (q - e).length() - self.eye[1] * 1.09, 0.022);
-        let neck = limb(p, crown(0.110), crown(0.250), h * 0.90, h * 0.45);
+        let neck = limb(
+            p,
+            crown(0.110),
+            crown(0.250) - Vec3::Z * 0.012,
+            h * 1.0,
+            h * 0.80,
+        );
         d = join(d, neck, 0.020);
         // The mantle, open in front. Its brim comes forward over the neck.
         let lobe = 0.055 * smooth(0.25, 1.0, p.z / p.x.hypot(p.z).max(1e-4)) - 0.030;
@@ -450,7 +461,7 @@ impl Plan {
         let over = e.length() - ball * (1.020 + 0.095 * smooth(1.0, 1.45, out / open));
         let near = smooth(1.5, 1.15, out / open) * smooth(0.0, 0.3 * ball, z);
         let d = d + (over - d) * near;
-        cut(d, (out - open).max(0.30 * ball - z), 0.0015)
+        cut(d, (out - open).max(0.30 * ball - z), 0.0045)
     }
 
     fn joints(&self) -> (Vec<Vec3>, Vec<Quat>) {
@@ -583,7 +594,7 @@ impl Plan {
                     smooth(wide + 0.04, wide - 0.04, g) * smooth(-0.75, -0.1, up + 0.2 * big);
                 c = c.lerp(
                     vec3(0.62, 0.36, 0.015).lerp(vec3(0.70, 0.26, 0.010), 1.0 - body),
-                    0.92 * gold * (1.0 - 0.9 * thin) * (1.0 - neck),
+                    0.92 * gold * (1.0 - 0.9 * thin) * (1.0 - neck) * smooth(1.10, 1.18, out),
                 );
                 let (d, own) = dots(q / 1.5, n);
                 let wide = 0.17 + 0.13 * own + 0.10 * large + 0.08 * spine;
@@ -591,16 +602,21 @@ impl Plan {
                 let dot = smooth(wide + 0.04, wide - 0.04, d) * there;
                 let dye = vec3(0.070, 0.012, 0.025)
                     .lerp(vec3(0.012, 0.007, 0.022), smooth(-0.6, 0.2, up));
-                c = c.lerp(dye, 0.95 * dot * (1.0 - 0.35 * thin));
+                c = c.lerp(
+                    dye,
+                    0.95 * dot * (1.0 - 0.35 * thin) * smooth(1.10, 1.18, out),
+                );
                 // Over the eyes a patch of green gold, dark at the brim.
                 let brow = lid * smooth(-0.1, 0.5, e.z / self.eye[2]);
                 c = c.lerp(
                     vec3(0.60, 0.52, 0.06),
-                    0.9 * brow * (1.0 - 0.4 * smooth(1.6, 2.0, out)),
+                    0.9 * brow
+                        * smooth(1.85, 1.45, out + 0.25 * mid)
+                        * (0.55 + 0.45 * smooth(-0.2, 0.3, fine)),
                 );
                 c = c.lerp(
-                    vec3(0.012, 0.015, 0.016),
-                    0.96 * smooth(0.25, 0.55, e.z / self.eye[2]) * lid * smooth(1.36, 1.22, out),
+                    vec3(0.004, 0.005, 0.006),
+                    smooth(0.40, 0.70, e.z / self.eye[2]) * smooth(1.38, 1.26, out),
                 );
                 // Lines of wine along the arms.
                 let stripe = smooth(0.35, 0.10, (up + 0.1).abs())
@@ -618,12 +634,16 @@ impl Plan {
                 let high = up + 0.45 * big + 0.20 * mid;
                 let mut c = wine.lerp(brick, smooth(0.15, -0.55, high));
                 c = c.lerp(
-                    vec3(0.200, 0.070, 0.105),
-                    0.45 * smooth(0.0, 0.30, high) * smooth(0.70, 0.35, high) * body,
+                    vec3(0.300, 0.110, 0.140),
+                    0.75 * smooth(0.05, 0.35, high) * smooth(0.80, 0.45, high) * body,
                 );
-                c = c.lerp(dusk, 0.88 * smooth(0.30, 0.85, high) * (0.35 + 0.65 * body));
-                c = c.lerp(brick * 1.1, 0.4 * arm * smooth(0.2, -0.2, mid));
-                c = c.lerp(vec3(0.270, 0.055, 0.014), 0.85 * thin);
+                c = c.lerp(dusk, 0.88 * smooth(0.45, 0.90, high) * (0.35 + 0.65 * body));
+                c = c.lerp(dusk * 1.5, 0.75 * arm * smooth(-0.3, 0.3, up + 0.3 * mid));
+                c = c.lerp(
+                    vec3(0.330, 0.105, 0.018),
+                    0.8 * arm * smooth(0.0, -0.5, up + 0.3 * mid),
+                );
+                c = c.lerp(vec3(0.155, 0.036, 0.010), 0.88 * thin);
                 // Very small cells close together make it look like velvet.
                 let (d, own) = dots(q / 2.1, n);
                 c *= 0.80 + 0.42 * smooth(0.20, 0.55, d + 0.10 * own);
@@ -931,6 +951,12 @@ impl Heap {
                 .colour
                 .lerp(glass, few + (0.95 - few) * smooth(0.0, 0.08, back));
             h.colour = h.colour.lerp(glass * 1.3, 0.6 * smooth(0.96, 1.0, out));
+            if plan.dress == Dress::Opal {
+                // Few and small on it.
+                let (d, own) = dots(p * plan.long * 1000.0 / 1.9 + 7.0, n);
+                let dot = smooth(0.15, 0.10, d) * smooth(0.45, 0.50, own) * smooth(0.02, 0.0, back);
+                h.colour = h.colour.lerp(vec3(0.05, 0.015, 0.03), 0.9 * dot);
+            }
             let p = p + n * h.lift * smooth(1.0, 0.8, t);
             let free = smooth(0.10, 0.55, out);
             (
@@ -1092,9 +1118,15 @@ impl Heap {
             let low = smooth(-0.45, -0.75, c);
             let pale = match plan.dress {
                 Dress::Opal => vec3(0.46, 0.44, 0.50),
-                Dress::Wine => vec3(0.36, 0.13, 0.10),
+                Dress::Wine => vec3(0.42, 0.165, 0.035),
                 Dress::Abyss => vec3(0.25, 0.095, 0.075),
             };
+            if plan.dress == Dress::Wine {
+                // Dark over the back of an arm, whichever way it lies.
+                let back = smooth(-0.35, 0.25, c + 0.35 * cloud(p * 22.0));
+                h.colour = h.colour.lerp(pale * 0.8, 0.8 * (1.0 - back));
+                h.colour = h.colour.lerp(vec3(0.038, 0.013, 0.022), 0.8 * back);
+            }
             h.colour = h.colour.lerp(pale, 0.8 * low);
             (p, h, Plan::gripped(k, a))
         });
@@ -1138,7 +1170,7 @@ impl Heap {
             };
             let r = plan.round(k, a);
             let place = (i % rows) as f32 / (rows - 1) as f32 * 2.0 - 1.0;
-            let mut w = 0.30 * r;
+            let mut w = 0.30 * r.min(0.55 * plan.thick);
             if club {
                 // Those in the middle of the club are the largest.
                 w *= if place.abs() < 0.5 { 1.5 } else { 0.75 } * (0.45 + 0.55 * (PI * t).sin());
@@ -1171,9 +1203,9 @@ impl Heap {
                     vec3(0.20, 0.17, 0.20),
                 ),
                 Dress::Wine => (
-                    vec3(0.38, 0.14, 0.11),
-                    vec3(0.62, 0.52, 0.44),
-                    vec3(0.10, 0.040, 0.034),
+                    vec3(0.40, 0.160, 0.040),
+                    vec3(0.46, 0.260, 0.110),
+                    vec3(0.12, 0.045, 0.020),
                 ),
                 Dress::Abyss => (
                     vec3(0.26, 0.10, 0.080),
@@ -1355,6 +1387,22 @@ impl Squid {
             },
             thick,
         }
+    }
+
+    /// Lays limb `k` of a posture along `path`, from its joint `from` on. It
+    /// draws in or out to end where the path does, as far as muscle can.
+    pub fn lay(&self, now: &mut Posture, k: usize, from: usize, path: &[Vec3], roll: f32) {
+        let first = FIRST + k * JOINTS;
+        let part = first + from..first + JOINTS;
+        let more = crate::octopus::lay(
+            &self.body.rest[part.clone()],
+            self.turns[first],
+            &mut now.pose.joints[part.clone()],
+            path,
+            if k < 8 { [0.55, 1.15] } else { [0.35, 1.6] },
+            roll,
+        );
+        now.thick[part].fill([more.sqrt().recip(), more]);
     }
 
     /// Where every vertex is now, and which way is out there.
