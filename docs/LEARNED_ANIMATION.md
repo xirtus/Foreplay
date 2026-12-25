@@ -363,7 +363,7 @@ me.step(1.0 / 60.0, want, &mut puck, true, &[], &mut now); // now.body, now.stic
 ```
 cargo test --release -p foreplay-motion --lib hockey -- --nocapture   # also soccer, footbag, ice
 cargo run --release -p foreplay-motion --example play_sheet -- shinny 10 > frames.txt
-cargo run --release -p foreplay-showcase --features outdoors --example sports_stills -- OUT.ppm wrist 2.4 400 500 12
+cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wrist 2.4 400 500 12
 
 ### Dancing (`beat.rs`, `dance.rs`)
 
