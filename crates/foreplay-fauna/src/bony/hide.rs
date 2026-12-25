@@ -338,6 +338,24 @@ impl Hide {
                 + foil * (vec3(0.30, -0.02, -0.16) * a + vec3(-0.12, 0.10, 0.04) * b + 0.28 * c);
             coat.silver *= 1.0 + foil * (0.45 * b + 0.35 * c);
             lift += foil * plan.eye.open * 0.0035 * soft_noise(u * 3.0 + 9.0);
+            // The skin lies in thin creases over the bones, bright on one
+            // side and dark on the other.
+            let bend = 0.6 * vec2(soft_noise(u * 1.1 + 3.0), soft_noise(u * 1.1 + 55.0));
+            let crease = |k: f32| {
+                let v = (u * vec2(1.0, 1.35) + bend) * k;
+                smooth(0.22, 0.0, soft_noise(v + k * 9.0).abs())
+            };
+            let some = smooth(-0.25, 0.35, soft_noise(u * 0.8 + 71.0));
+            let folds = some * (0.75 * crease(1.3) + 0.25 * crease(3.1));
+            lift += foil * plan.eye.open * 0.022 * folds;
+            coat.colour *= 1.0 - 0.18 * foil * folds;
+        }
+        // On the flank its crystals do not lie quite level.
+        let sheen = (1.0 - head) * smooth(0.25, 0.55, coat.silver) * smooth(0.012, 0.007, high);
+        if sheen > 0.0 {
+            let v = p * vec2(60.0, 85.0);
+            lift += sheen * 0.00075 * soft_noise(v) + sheen * 0.00016 * soft_noise(v * 4.1);
+            coat.colour *= 1.0 + 0.22 * sheen * soft_noise(v * 0.8 + 21.0);
         }
         // Shade in the slit under the gill cover, and before its ridge.
         let ends = self.covered(p);
@@ -353,7 +371,7 @@ impl Hide {
         // Skins of the throat fold under the gill cover.
         let low = if plan.inside.throat == 0 { 0.0 } else { 1.0 };
         let low = low * smooth(throat[1] + 0.02, throat[1] - 0.01, p.y) * head;
-        lift += low * 0.0006 * (p.y * 900.0 + 3.0 * noise(p * 20.0)).sin();
+        lift += low * 0.00022 * (p.y * 560.0 + 6.0 * noise(p * 14.0)).sin();
         // Nostrils.
         for &[nx, ny, r] in plan.nostrils {
             let d = p.distance(vec2(nx, ny)) / r;
