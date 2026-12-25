@@ -28,8 +28,9 @@ pub fn layout(seed: u64) -> Layout {
     let mut lay = Layout::bare();
     grow(&mut lay, &config(seed)).expect("the island's land");
     lay.open_mine();
-    // last, so the land and its ledges don't depend on it
+    // last, so the land and its ledges don't depend on them
     lay.build_skatepark();
+    lay.level_greek_square();
     let railway = crate::railway::Railway::survey(&lay);
     railway.form(&mut lay);
     lay.railway = Some(std::sync::Arc::new(railway));

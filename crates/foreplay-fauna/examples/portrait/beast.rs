@@ -51,7 +51,7 @@ fn ground(p: Vec2) -> f32 {
 
 /// Whether it lives on a meadow and not in the winter wood.
 pub fn grazes(name: &str) -> bool {
-    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo")
+    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle" | "giraffe")
 }
 
 pub struct Beast {
@@ -195,6 +195,8 @@ impl Beast {
             let v = [t[0], t[1], t[2]].map(|i| &grown.vertices[i as usize]);
             if !ball
                 && v.iter().all(|v| usize::from(v.bones[0]) == bone::HEAD && v.loose == 0.0)
+                // Whiskers have a colour of their own.
+                && !v.iter().all(|v| v.hair == 0.0 && v.rough == 0.5)
                 && v.iter().any(|v| plan.painted(v.pos, v.normal).is_some_and(|s| s.1 < 0.002 || s.2 > 0.70))
             {
                 finer(&mut bits, plan, v, c);
@@ -283,7 +285,7 @@ impl Beast {
         // A dog's are of one colour.
         let grey = if plan.name == "dog" {
             -1.0
-        } else if farm || matches!(plan.skin.wild, Some(Wild::Cat(_))) || plan.name == "zebra" {
+        } else if farm || matches!(plan.skin.wild, Some(Wild::Cat(_))) || matches!(plan.name, "zebra" | "spotted hyena") {
             0.0
         } else if plan.name.ends_with("elk") {
             0.04
@@ -340,6 +342,12 @@ impl Beast {
                 if long < 0.001 * fine {
                     continue;
                 }
+                // Pale tips among the russet, hair by hair.
+                let colour = if plan.name == "red fox" && on_skin && rng.next() < 0.26 * plan.frosted(mix(&|i| grown.vertices[i].pos)) {
+                    colour.lerp(vec3(0.86, 0.60, 0.40), 0.75)
+                } else {
+                    colour
+                };
                 // None of a fox's hangs across its eye.
                 let long = if plan.name == "red fox" && on_skin {
                     let at = mix(&|i| grown.vertices[i].pos);
@@ -799,7 +807,7 @@ fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &m
 
 /// Who lives in the dry grass, not in the snow.
 pub fn savanna(name: &str) -> bool {
-    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo")
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo" | "spotted hyena" | "wildebeest" | "gazelle" | "giraffe")
 }
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,
