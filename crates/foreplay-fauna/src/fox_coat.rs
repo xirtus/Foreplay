@@ -80,6 +80,7 @@ impl Skin {
         (half - x)
             .min(m.z + 19.0 - 3.0 * (x / 18.0).powi(2))
             .min(m.y - 4.0)
+            .min(42.0 - m.y)
     }
 
     /// Orange over a white throat and tail tip, black stockings and ears.
@@ -152,6 +153,10 @@ impl Skin {
             let (lip, line) = Self::fox_lip(m);
             Self::lips_at(&mut c, p, m, lip);
             hair = self.face_fur(p, m, lip, line) * (0.35 + 0.65 * smooth(0.0, -5.0, bare));
+            // The lower lip has fur up to its edge.
+            if m.y < line {
+                hair = hair.max(0.0044 * smooth(1.0, 2.6, lip.0));
+            }
             // The cheek hangs over the ruff without a step.
             hair += 0.008
                 * smooth(-178.0, -215.0, m.z)
