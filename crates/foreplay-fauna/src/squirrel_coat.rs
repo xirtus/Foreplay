@@ -33,7 +33,7 @@ impl Skin {
             let half = 2.9 * smooth(13.2, 10.0, m.y) * smooth(4.4, 6.4, m.y);
             if m.z > 0.4 && out < half {
                 return Spot {
-                    colour: vec3(0.062, 0.034, 0.028) * (1.0 + 1.5 * p.mottle),
+                    colour: vec3(0.040, 0.024, 0.021) * (1.0 + 1.5 * p.mottle),
                     hair: 0.0,
                     rough: 0.40,
                 };
@@ -63,7 +63,7 @@ impl Skin {
             let d = m - PUPIL;
             let far = vec3(d.x * 0.5, d.y * 1.06, d.z).length();
             let corner = smooth(3.2, 5.4, d.z) * smooth(2.6, 0.8, (d.y - 0.18 * d.z).abs());
-            let ring = smooth(8.1, 7.1, far + 0.3 * p.w + 1.1 * corner);
+            let ring = smooth(8.1, 7.1, far + 0.3 * p.w + 0.35 * corner);
             blend(&mut c, WHITE * 1.05, ring * 0.94);
             grizzle = 0.85 * (1.0 - ring);
             hair -= (hair - 0.8) * smooth(12.5, 7.5, far) * 0.95;

@@ -199,15 +199,15 @@ impl Net {
         let [nx, ny, nz] = self.size;
         let mut id = vec![u32::MAX; self.value.len()];
         let (mut points, mut indices) = (Vec::new(), Vec::new());
-        // Nothing passes near most of the cells.
-        let far = 5.0 * self.cell;
-        // But a block that was not measured holds one number, and the skin may
-        // pass just over its last cells.
-        let brink = |x: usize, y: usize, z: usize| [x, y, z].iter().any(|n| n % BLOCK == BLOCK - 1);
         for z in 0..nz - 1 {
             for y in 0..ny - 1 {
                 for x in 0..nx - 1 {
-                    if self.value[self.index(x, y, z)].abs() > far && !brink(x, y, z) {
+                    // Most cells lie wholly inside or outside. Only the signs can
+                    // tell: a number may be large right beside the skin, where
+                    // one block was measured and the next was not.
+                    let i = self.index(x, y, z);
+                    let row = |i: usize| (self.value[i] < 0.0) as u8 + (self.value[i + 1] < 0.0) as u8;
+                    if matches!(row(i) + row(i + nx) + row(i + nx * ny) + row(i + nx + nx * ny), 0 | 8) {
                         continue;
                     }
                     let corner = |k: usize| {
@@ -241,9 +241,6 @@ impl Net {
             for y in 1..ny - 1 {
                 for x in 1..nx - 1 {
                     let i = self.index(x, y, z);
-                    if self.value[i].abs() > far && !brink(x, y, z) {
-                        continue;
-                    }
                     let inside = self.value[i] < 0.0;
                     for axis in 0..3 {
                         if inside == (self.value[i + step[axis]] < 0.0) {
@@ -1040,7 +1037,7 @@ mod tests {
         std::thread::scope(|all| {
             for i in 0..12 {
                 all.spawn(move || {
-                    let cell = 0.0032 * (1.0 + 0.035 * i as f32);
+                    let cell = 0.0018 * (1.0 + 0.10 * i as f32);
                     let net = Net::sample(&squirrel.flesh, &squirrel.hollows, cell);
                     let (points, faces) = net.skin();
                     assert!(
