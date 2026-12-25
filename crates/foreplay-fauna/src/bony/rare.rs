@@ -80,7 +80,7 @@ pub static GREEN_JACK: Plan = {
             strap_wide: 0.0100,
             teeth: Teeth::Cones(30, 0.0012),
         },
-        cover: line![AT; [0.262, 0.140], [0.300, 0.100], [0.318, 0.055], [0.322, 0.005], [0.300, -0.042],
+        cover: line![AT; [0.262, 0.140], [0.300, 0.100], [0.3175, 0.055], [0.322, 0.005], [0.300, -0.042],
             [0.252, -0.074], [0.190, -0.080]],
         ridge: line![AT; [0.205, 0.090], [0.222, 0.030], [0.214, -0.025], [0.180, -0.058], [0.130, -0.062]],
         crisp: 0.9,
@@ -389,7 +389,6 @@ pub static CABEZON: Plan = {
                 bow: 0.10,
                 wave: vec2(0.009, 5.0),
                 dye: |u, v, ray| rock_fin(u * 1.2 + 15.0, v, ray),
-                ..SOFT
             },
         ],
         dress: Dress {
@@ -815,7 +814,7 @@ pub static SUNFISH: Plan = {
             },
             Fin {
                 seat: Seat::Breast {
-                    at: AT.at(0.318, -0.036),
+                    at: AT.at(0.3185, -0.036),
                     base: 0.062,
                     off: 0.55,
                     hang: 0.0,
