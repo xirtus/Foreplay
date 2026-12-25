@@ -143,6 +143,15 @@ impl Oar {
     }
 }
 
+impl Oar {
+    /// A direction square to a surface in its own space at `q`, out in the
+    /// world.
+    #[must_use]
+    pub fn square(&self, q: Vec3, n: Vec3) -> Vec3 {
+        (self.way * (n.x + 2.0 * self.droop * q.x * n.z) + self.lead * n.y + self.up * n.z).normalize_or(self.up)
+    }
+}
+
 impl Paddle {
     /// Which toe a place across it lies on, 0 at the front edge.
     fn toe(&self, x: f32, y: f32) -> (f32, f32) {
@@ -175,7 +184,7 @@ impl Paddle {
         let thick = body * (1.0 + 0.18 * bone - (0.26 * bone) * between.powf(0.8)) * knob;
         let edge = ((q.y.abs() - half * 0.80) / (half * 0.24)).clamp(0.0, 1.0);
         let thick = thick * (1.0 - edge * edge).max(0.0).sqrt().max(0.25);
-        let tip = smooth(1.0, 0.90, q.x / end).max(0.35);
+        let tip = smooth(1.03, 0.90, q.x / end).max(0.45);
         let out = vec3(
             (q.y.abs() - half).max(0.0),
             (q.x - end).max(-q.x - 0.02).max(0.0),
@@ -651,6 +660,12 @@ impl Kind {
         out
     }
 
+    /// The box round its face, in metres.
+    #[must_use]
+    pub fn reach(&self) -> [Vec3; 2] {
+        [vec3(-0.085, -0.108, -0.105), vec3(0.120, 0.070, 0.105)]
+    }
+
     /// How bare its skin is there, `q` from between the eyes: the rims of the
     /// lids, the nose, inside the lips.
     #[must_use]
@@ -709,11 +724,11 @@ impl Kind {
             }
         }
         for (x, z, long) in [
-            (-6.0, 24.0, 62.0),
-            (-14.0, 22.0, 74.0),
-            (-13.0, 30.0, 58.0),
-            (-21.0, 27.0, 50.0),
-            (-6.0, 31.0, 34.0),
+            (-6.0, 24.0, 38.0),
+            (-14.0, 22.0, 46.0),
+            (-13.0, 30.0, 35.0),
+            (-21.0, 27.0, 31.0),
+            (-6.0, 31.0, 22.0),
         ] {
             let mut p = vec3(x, 60.0, z);
             for _ in 0..40 {

@@ -6,9 +6,9 @@ use crate::sealion::{SEA, sea};
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{corner, save, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::seal::{Coat, HARBOUR, Oar, Posture, SILVER, dots};
+use foreplay_fauna::seal::{Coat, HARBOUR, Kind, Oar, Posture, SILVER, dots};
 use foreplay_fauna::shape::{Skin, flow, nets, noise};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const HAIR: u16 = 1;
 const HIDE: u16 = 2;
@@ -90,6 +90,15 @@ pub struct Seal {
 }
 
 impl Seal {
+    /// Nothing of it yet but how it lies.
+    pub fn empty(pose: Posture) -> Self {
+        Self {
+            tris: Vec::new(),
+            pose,
+            wet: 0.0,
+        }
+    }
+
     /// Cells of the face, of the head and of the rest; hairs on head and rest.
     pub fn new(pose: Posture, coat: Coat, cells: [f32; 3], hairs: [usize; 2], rng: &mut Rng) -> Self {
         let mut tris = Vec::new();
@@ -122,6 +131,29 @@ impl Seal {
             nets(vec3(-1.25, -0.12, -0.62), vec3(0.72, 0.62, 0.62), cells[2], &far),
             2,
         ));
+        // The flippers are thin: finer too, each in its own space.
+        let blade = |i: usize| if i > 1 { &kind.hind } else { &kind.fore };
+        let oars = pose.oars;
+        let on_oar = move |p: Vec3, less: f32| {
+            oars.iter().enumerate().any(|(i, o)| {
+                let (q, b) = (o.local(p), blade(i));
+                q.x > 0.35 * b.long + less
+                    && q.x < 1.06 * b.long - less
+                    && q.y.abs() < b.wide[1] * 1.25 - less
+                    && q.z.abs() < b.thick[0] * 1.6 - less
+            })
+        };
+        for (i, o) in oars.iter().enumerate() {
+            let b = blade(i);
+            let half = vec3(0.355 * b.long, b.wide[1] * 1.25, b.thick[0] * 1.6);
+            let mid = Vec3::X * 0.705 * b.long;
+            let mut skin = nets(mid - half, mid + half, cells[2] * 0.36, &|q| pose.far(o.place(q)));
+            for (p, n) in skin.p.iter_mut().zip(&mut skin.n) {
+                *n = o.square(*p, *n);
+                *p = o.place(*p);
+            }
+            patches.push((skin, 3));
+        }
         let mut share: [Vec<([Corner; 3], f32)>; 2] = [Vec::new(), Vec::new()];
         let mut all = [0.0f32; 2];
         for (skin, level) in &patches {
@@ -143,7 +175,7 @@ impl Seal {
                     let paddle = if i > 1 { &kind.hind } else { &kind.fore };
                     let e = o.local(p);
                     let on = smooth(0.006, 0.0, paddle.far(e)) * smooth(0.35, 0.8, e.x / paddle.long);
-                    c = c.lerp(coat.back * 0.40, 0.75 * on);
+                    c = c.lerp(coat.back * 0.30, if i > 1 { 0.75 } else { 0.62 } * on);
                     bare = bare.max(0.35 * on);
                 }
                 (c, vec2(1.0 - bare, if q.length() < 0.2 { kind.within(q) } else { 0.0 }))
@@ -152,7 +184,7 @@ impl Seal {
                 let q = t.map(|i| if *level < 2 { skin.p[i] } else { own(skin.p[i]) });
                 let hidden = match level {
                     1 => q.iter().all(|&q| near_eye(q, 0.0010)),
-                    2 => q.iter().all(|&q| in_face(q, 0.0045)),
+                    2 => q.iter().all(|&q| in_face(q, 0.0045)) || t.iter().all(|&i| on_oar(skin.p[i], 0.0045)),
                     _ => false,
                 };
                 if hidden {
@@ -165,7 +197,7 @@ impl Seal {
                     uv: mark[i].1,
                 });
                 let area = (c[1].p - c[0].p).cross(c[2].p - c[0].p).length();
-                let set = usize::from(*level == 2);
+                let set = usize::from(*level > 1);
                 let dense = area * c[0].uv.x.powi(2);
                 if dense > 0.0 {
                     all[set] += dense;
@@ -204,7 +236,7 @@ impl Seal {
         for (i, o) in pose.oars.iter().enumerate() {
             let paddle = if i > 1 { &kind.hind } else { &kind.fore };
             for toe in 0..5 {
-                let tip = paddle.along(toe, 0.965);
+                let tip = paddle.along(toe, 0.955);
                 let base = paddle.along(toe, 0.90);
                 let way = (tip - base).normalize();
                 claw(&mut tris, |x, y, z| {
@@ -269,7 +301,7 @@ impl Seal {
                 ..plain(c.colour, 0.24, 0.045, (c.n + flow(c.p * 260.0) * 0.16).normalize())
             },
             SEA => plain(
-                (c.colour * vec3(0.95, 0.42, 0.50)).lerp(vec3(0.70, 0.74, 0.75), c.uv.x),
+                (Vec3::splat(c.colour.dot(vec3(0.3, 0.4, 0.3)) * 0.62) * vec3(0.62, 1.0, 1.12)).lerp(vec3(0.70, 0.74, 0.75), c.uv.x),
                 0.05 + 0.6 * c.uv.x,
                 0.020,
                 c.n,
@@ -505,4 +537,99 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.60);
+}
+
+/// Seals as a game has them: eight moments of a hump over the land
+/// (`game-seal-land`), or of the way through the water (`game-seal`), from the
+/// side, or with `-top` from above; `-near` one of them close by.
+pub fn game(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::seal_life::{Diver, Frame, Hauler};
+    let (kind, coat) = breed(what.trim_start_matches("game-"));
+    let frame = Frame::new(kind);
+    let body = frame.grow(&coat);
+    println!("{} triangles", body.indices.len() / 3);
+    let land = what.contains("land");
+    let near = what.ends_with("near");
+    let long = kind.trunk[kind.trunk.len() - 1][0] + 0.35;
+    let floor = move |p: Vec2| {
+        let p = p / long;
+        0.030 * long * ((1.7 * p.x + 0.4 * p.y).sin() + noise(vec3(p.x * 1.3, 2.0, p.y * 1.3)))
+    };
+    let mut tris = Vec::new();
+    for i in 0..if near { 1 } else { 8 } {
+        let at = vec2((i % 2) as f32 * 1.25, (i / 2) as f32 * -0.75) * long;
+        let pose = if land {
+            let mut one = Hauler::new(&frame, at, FRAC_PI_2, 0.0);
+            for _ in 0..200 + 7 * i {
+                one.step(1.0 / 60.0, at + Vec2::X * 90.0, false);
+            }
+            one.at = at;
+            one.pose(floor)
+        } else {
+            let start = vec3(at.x, 0.0, at.y);
+            let mut one = Diver::new(&frame, start, FRAC_PI_2, 0.0);
+            for _ in 0..200 + 8 * i {
+                one.step(1.0 / 60.0, start + vec3(90.0, 0.0, 0.0), i > 3);
+            }
+            one.way.at = start;
+            one.pose()
+        };
+        let posed = body.posed(&pose);
+        for t in body.indices.chunks_exact(3) {
+            let c = [t[0], t[1], t[2]].map(|k| {
+                let (k, v) = (k as usize, &body.vertices[k as usize]);
+                Corner {
+                    p: posed[k].0,
+                    n: posed[k].1,
+                    colour: v.colour,
+                    uv: vec2(v.rough, 0.0),
+                }
+            });
+            tris.push(Tri { c, kind: 1 });
+        }
+    }
+    if land {
+        sheet(&mut tris, 2, 300, 300, |u, v| {
+            let p = vec2(-4.0 + 9.0 * u, -8.0 + 10.0 * v) * long;
+            let e = 0.01;
+            let n = vec3(
+                floor(p - Vec2::X * e) - floor(p + Vec2::X * e),
+                2.0 * e,
+                floor(p - Vec2::Y * e) - floor(p + Vec2::Y * e),
+            );
+            corner(vec3(p.x, floor(p), p.y), n.normalize(), vec3(0.34, 0.27, 0.19))
+        });
+    }
+    let (to, view) = if near {
+        (vec3(-0.12, 0.05, 0.0) * long, 0.30)
+    } else {
+        (vec3(0.35, 0.05, -0.9) * long, 0.62)
+    };
+    let eye = to + vec3(0.25, if what.contains("top") { 5.0 } else { 1.6 }, 3.6) * long;
+    let sky = |d: Vec3| vec3(0.80, 0.82, 0.84).lerp(vec3(0.36, 0.52, 0.72), smooth(-0.1, 0.7, d.y)) * 0.8;
+    let sun = (vec3(-0.35, 0.75, 0.45), vec3(3.3, 3.0, 2.6) * PI * 0.55, 0.04);
+    let matter = |k: u16, c: &Corner, _: bool, _: f32| {
+        Some(Matter {
+            colour: c.colour,
+            through: Vec3::ZERO,
+            rough: if k == 2 { 0.9 } else { c.uv.x },
+            gloss: 0.035,
+            n: c.n,
+            film: Vec2::ZERO,
+        })
+    };
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open: 0.0,
+        focus: (to - eye).length(),
+    };
+    save(out, &scene.picture(&lens, (w, h), rays), w, 0.62);
+}
+
+/// Which seal a view shows.
+pub fn breed(_what: &str) -> (Kind, Coat) {
+    (HARBOUR, SILVER)
 }
