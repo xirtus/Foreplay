@@ -121,6 +121,8 @@ const AT: f32 = 0.046;
 pub struct Icing {
     pub body: Globals,
     pub fingers: [Fingers; 2],
+    /// How far each hand has let go of the stick, 0 to 1.
+    pub free: [f32; 2],
     pub stick: Stick,
     pub edges: Option<[Edge; 2]>,
     /// The blade met the puck just now.
@@ -322,6 +324,8 @@ impl Skater {
         out.edges = Some(self.legs.edges());
         let closed = Fingers { curl: 0.85, ..Fingers::default() };
         out.fingers = [closed; 2];
+        out.free = [0.0; 2];
+        out.free[self.low] = smooth(self.loose);
         out.fingers[self.low].curl = 0.85 - 0.40 * smooth(self.loose);
         touch
     }
