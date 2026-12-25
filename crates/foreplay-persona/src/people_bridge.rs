@@ -280,7 +280,10 @@ pub fn people_face_styled(
 ) -> Result<PeopleFace, FaceRigError> {
     let rig = face_rig()?;
     let pos: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
-    let eyes = rig.eyes(&pos, v3(look_at));
+    let mut eyes = rig.eyes(&pos, v3(look_at));
+    for eye in &mut eyes {
+        eye.look = params.eye_look;
+    }
     let normals = vertex_normals(&pos, &rig.skin_faces);
     let mut hairs: Vec<HairStrand> = rig
         .natural_lashes(&normals, &eyes, person.recipe.sex, person.recipe.seed as u32);
