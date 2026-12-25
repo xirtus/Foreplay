@@ -14,17 +14,19 @@ mod alive;
 pub mod body;
 pub mod cards;
 pub mod chance;
+pub mod clothes;
 pub mod knobs;
 mod shelf;
 mod stage;
 pub mod theme;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Align2, FontId, Key, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use foreplay_people::FaceMuscles;
+use foreplay_people::tailored::Own;
 use foreplay_persona::PersonaShapeSpace;
 use foreplay_persona::face_studio::{FaceDraft, History, Look, Picture, StudioWorker};
 use foreplay_persona::person_draft::PersonDraft;
@@ -65,6 +67,9 @@ pub struct FaceStudioPanel {
     search: String,
     people: shelf::People,
     surprise: shelf::Surprise,
+    dressing: clothes::Dressing,
+    /// Pictures of cloth.
+    bolts: HashMap<String, egui::TextureHandle>,
     cards: Option<Cards>,
 
     look: Look,
@@ -122,6 +127,8 @@ impl Default for FaceStudioPanel {
             search: String::new(),
             people: shelf::People::default(),
             surprise: shelf::Surprise::default(),
+            dressing: clothes::Dressing::default(),
+            bolts: HashMap::new(),
             cards: None,
             look: Look {
                 zoom: 0.88,
@@ -241,7 +248,10 @@ impl FaceStudioPanel {
     pub fn go(&mut self, page: Page) {
         self.page = page;
         self.search.clear();
-        self.whole_body = page.area() == Area::Body;
+        self.whole_body = matches!(page.area(), Area::Body | Area::Clothes);
+        if matches!(page, Page::Outfits | Page::Pieces) {
+            self.look_at_clothes(None);
+        }
         if let Some((zoom, up)) = page.view() {
             (self.look.zoom, self.look.aim) = (zoom, [0.0, up]);
             (self.look.yaw, self.look.pitch) = if page == Page::Ears {
@@ -467,7 +477,7 @@ impl FaceStudioPanel {
     fn side(&mut self, ui: &mut Ui) {
         let r = ui.add(
             egui::TextEdit::singleline(&mut self.search)
-                .hint_text("Find anything: nose, waist, canines…")
+                .hint_text("Find anything: nose, waist, jeans…")
                 .desired_width(f32::INFINITY)
                 .margin(vec2(12.0, 8.0)),
         );
@@ -520,7 +530,29 @@ impl FaceStudioPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width() - 8.0);
-                if all.is_empty() {
+                let named = |p: &Own| {
+                    let all = format!("{} clothes", p.name()).to_lowercase();
+                    find.split_whitespace().all(|w| all.contains(w))
+                };
+                let some = clothes::every_piece().any(|p| named(&p));
+                if some {
+                    theme::heading(ui, "Clothes");
+                    self.shop(ui, named);
+                }
+                let mut cuts = Vec::new();
+                for own in self.draft.wear.pieces() {
+                    for d in own.dials() {
+                        let all = format!("{} {} {}", own.name(), d.title, d.ends.join(" "));
+                        let all = all.to_lowercase();
+                        if find.split_whitespace().all(|w| all.contains(w)) {
+                            cuts.push((own.clone(), d));
+                        }
+                    }
+                }
+                for (own, d) in &cuts {
+                    self.cut(ui, own, d, Some(own.name()));
+                }
+                if all.is_empty() && !some && cuts.is_empty() {
                     theme::hint(ui, "Nothing is called that. Try another word.");
                 }
                 let mut last = None;

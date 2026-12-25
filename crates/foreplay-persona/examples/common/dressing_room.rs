@@ -145,6 +145,22 @@ impl Bolt {
     }
 }
 
+/// A square of a garment's cloth `wide` metres across, lying flat in the light, `n` pixels a side.
+pub fn swatch(g: &Garment, wide: f32, n: usize) -> Vec<u8> {
+    let bolt = Bolt::new(g, 5);
+    let px = wide / n as f32;
+    let light = Vec3::new(-0.45, 0.55, 0.70).normalize();
+    (0..n * n).flat_map(|i| {
+        let uv = Vec2::new((i % n) as f32, (n - i / n) as f32) * px + Vec2::new(0.31, 1.13);
+        let w = bolt.plain(uv, px, false);
+        let nrm = Vec3::new(-w.slope.x, -w.slope.y, 1.0).normalize();
+        let half = (light + Vec3::Z).normalize();
+        let shine = nrm.dot(half).max(0.0).powf(2.0 / w.rough.max(0.2).powi(4)) * (0.04 + w.shine * 0.5 + 0.5 * w.metal);
+        let c = w.albedo * (0.30 + 0.95 * nrm.dot(light).max(0.0)) * (0.35 + 0.65 * w.open) * (1.0 - 0.6 * w.air) + shine;
+        c.to_array().map(foreplay_persona::skin_shading::encode_srgb)
+    }).collect()
+}
+
 /// Threads, doubled and stitched hems, and seams sewn flat. `edge` as in
 /// `Sewn::edge`, `rise` how the ways to the hem and to the seam grow over the
 /// flat cloth.

@@ -408,6 +408,12 @@ fn make(draft: PersonDraft) -> Result<Made, String> {
     })
 }
 
+/// A square of a garment's cloth `wide` metres across, `n` pixels a side.
+#[must_use]
+pub fn swatch(g: &Garment, wide: f32, n: usize) -> Vec<u8> {
+    room::swatch(g, wide, n)
+}
+
 /// Cut and hung alike; colours do not matter.
 fn alike(a: &Garment, b: &Garment) -> bool {
     a.name == b.name && a.design == b.design && a.fabric == b.fabric
