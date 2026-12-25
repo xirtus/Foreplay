@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use bevy_math::{Mat4, Vec3};
@@ -156,6 +157,8 @@ const INSTANCE_FLAG_LEANS: u32 = 1u;
 const INSTANCE_FLAG_MOVING_CASTER: u32 = 2u;
 const INSTANCE_FLAG_CUTOUT_OMM: u32 = 4u;
 const INSTANCE_FLAG_GLASS_OR_WATER: u32 = 8u;
+const SURFACE_FLAG_HISTORY_REJECTED: u32 = 64u;
+const SURFACE_FLAG_SAMPLE_SKIPPED: u32 = 128u;
 const INSTANCE_FLAG_SUN_DYNAMIC: u32 = 16u;
 const SUN_DYNAMIC_FLAGS: u32 = 18u; // MOVING_CASTER | SUN_DYNAMIC: casters missing from the sun bake
 const TLAS_MASK_SUN_DYNAMIC: u32 = 2u;
@@ -652,10 +655,31 @@ const WGSL_PIPE_PREP_CWBVH8: &str = r#"
 @group(0) @binding(5) var<storage, read> omm_masks: array<vec2<u32>>;
 @group(0) @binding(6) var<storage, read_write> trace_surf: array<RaysHouseSurface>;
 @group(0) @binding(7) var<storage, read_write> trace_mv: array<vec2<f32>>;
+@group(0) @binding(8) var<storage, read> prev_surf: array<RaysHouseSurface>;
 
 "#;
 
 const WGSL_PIPE_PREP_BODY: &str = r#"
+// True when last frame's pixel under this one's motion vector shows the same surface: same
+// instance, a similar normal and, unless the instance moved, a point on this pixel's plane.
+fn history_surface_matches(gid: vec2<u32>, tw: u32, th: u32, surf: RaysHouseSurface, inst_flags: u32) -> bool {
+    let p = vec2<f32>(gid) + 0.5 + surf.motion_flags_id.xy;
+    if (p.x < 0.0 || p.y < 0.0 || p.x >= f32(tw) || p.y >= f32(th)) { return false; }
+    let ps = prev_surf[min(u32(p.y), th - 1u) * tw + min(u32(p.x), tw - 1u)];
+    if (ps.pos_depth.w < 0.0 || ps.motion_flags_id.w != surf.motion_flags_id.w) { return false; }
+    let n = normalize(surf.normal_roughness.xyz);
+    if (dot(normalize(ps.normal_roughness.xyz), n) < 0.7) { return false; }
+    if ((inst_flags & (INSTANCE_FLAG_MOVING_CASTER | INSTANCE_FLAG_LEANS)) != 0u) { return true; }
+    return abs(dot(ps.pos_depth.xyz - surf.pos_depth.xyz, n)) <= 0.02 + 0.01 * surf.pos_depth.w;
+}
+
+// Position 0..255 of this pixel in a dither that visits every value over time, so a window of
+// k values traces k/256 of the pixels each frame, evenly spread in space and time.
+fn sample_window_rank(gid: vec2<u32>, frame: u32) -> u32 {
+    let ign = fract(52.9829189 * fract(0.06711056 * f32(gid.x) + 0.00583715 * f32(gid.y)));
+    return u32(fract(ign + f32(frame % 1024u) * 0.61803399) * 256.0) & 255u;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let fw = u.dims.x;
@@ -699,6 +723,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         bitcast<f32>(inst_flags),
         inst_id_f,
     );
+
+    let rejected = (u.flags_and_bvh.x & 1024u) != 0u && u.counts.w > 0u
+        && !history_surface_matches(gid.xy, tw, th, surf, inst_flags);
+    if (rejected) { inst_flags = inst_flags | SURFACE_FLAG_HISTORY_REJECTED; }
+    // Sample window (bits 16..23 = first rank, 24..31 = last rank; both 0 = trace every pixel).
+    // Pixels without usable history are always traced, unless the window is strict (bit 11).
+    let win_lo = (u.flags_and_bvh.x >> 16u) & 255u;
+    let win_hi = u.flags_and_bvh.x >> 24u;
+    let strict_window = (u.flags_and_bvh.x & 2048u) != 0u;
+    if (win_hi > 0u && (strict_window || (u.counts.w > 0u && !rejected))) {
+        let rank = sample_window_rank(gid.xy, u.counts.w);
+        if (rank < win_lo || rank > win_hi) { inst_flags = inst_flags | SURFACE_FLAG_SAMPLE_SKIPPED; }
+    }
+    surf.motion_flags_id.z = bitcast<f32>(inst_flags);
     trace_surf[tidx] = surf;
 }
 "#;
@@ -787,6 +825,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let surf = trace_surf[tidx];
     if (surf.pos_depth.w < 0.0) {
         denoiser_in[tidx] = DenoiserPixelInput(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+        return;
+    }
+    if ((bitcast<u32>(surf.motion_flags_id.z) & SURFACE_FLAG_SAMPLE_SKIPPED) != 0u) {
+        denoiser_in[tidx] = DenoiserPixelInput(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
     }
     // Static-sun tier (flag 256): the sun pre-pass left baked visibility for this pixel.
@@ -940,7 +982,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var chosen_phat = 0.0;
     var m_cnt = 0u;
 
-    for (var k = 0u; k < 4u; k = k + 1u) {
+    // A skipped pixel draws no new candidates and keeps last frame's reservoir.
+    let skipped = (bitcast<u32>(surf.motion_flags_id.z) & SURFACE_FLAG_SAMPLE_SKIPPED) != 0u;
+    let candidates = select(4u, 0u, skipped);
+    for (var k = 0u; k < candidates; k = k + 1u) {
         let smp = sample_light_tree(surf.pos_depth.xyz, normalize(surf.normal_roughness.xyz), &seed);
         let li = u32(smp.x);
         let phat = eval_target_pdf(li, surf);
@@ -1024,6 +1069,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (res.light_idx == INVALID_LIGHT_SLOT || res.light_idx >= u.counts.y) { return; }
     let surf = trace_surf[tidx];
     if (surf.pos_depth.w < 0.0) { return; }
+    if ((bitcast<u32>(surf.motion_flags_id.z) & SURFACE_FLAG_SAMPLE_SKIPPED) != 0u) { return; }
 
     let le = eval_light_sample(lights[res.light_idx], surf.pos_depth.xyz);
     let n = normalize(surf.normal_roughness.xyz);
@@ -1208,6 +1254,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let surf = trace_surf[tidx];
     if (surf.pos_depth.w < 0.0) {
         bounce_hits[tidx] = RayHitResult(vec4<f32>(0.0, 0.0, 0.0, -1.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+        return;
+    }
+
+    if ((bitcast<u32>(surf.motion_flags_id.z) & SURFACE_FLAG_SAMPLE_SKIPPED) != 0u) {
+        // t = -2: no ray was traced (-1 is a ray that escaped to the sky).
+        bounce_hits[tidx] = RayHitResult(vec4<f32>(0.0, 0.0, 0.0, -2.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
     }
 
@@ -1396,6 +1448,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tidx = gid.y * tw + gid.x;
     let surf = trace_surf[tidx];
     if (surf.pos_depth.w < 0.0) { return; }
+    if ((bitcast<u32>(surf.motion_flags_id.z) & SURFACE_FLAG_SAMPLE_SKIPPED) != 0u) { return; }
 
     var inp = denoiser_in[tidx];
     // Optional ContactShadowSdfPass reinforcement on direct lighting
@@ -1533,6 +1586,7 @@ const WGSL_PIPE_RQ_PREP_HELPER: &str = r#"
 @group(0) @binding(4) var<storage, read> raw_omm: array<vec2<u32>>;
 @group(0) @binding(5) var<storage, read_write> trace_surf: array<RaysHouseSurface>;
 @group(0) @binding(6) var<storage, read_write> trace_mv: array<vec2<f32>>;
+@group(0) @binding(7) var<storage, read> prev_surf: array<RaysHouseSurface>;
 
 fn trace_primary_tag(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_max: f32) -> vec3<u32> {
     var rq: ray_query;
@@ -2359,6 +2413,7 @@ impl RayPipelineGpuShaders {
                 CB::StorageRo,
                 CB::StorageRw,
                 CB::StorageRw,
+                CB::StorageRo,
             ],
         );
         let prep_rq_bgl = bgl_custom(
@@ -2371,6 +2426,7 @@ impl RayPipelineGpuShaders {
                 bgl_buffer(4, cs, wgpu::BufferBindingType::Storage { read_only: true }),
                 bgl_buffer(5, cs, wgpu::BufferBindingType::Storage { read_only: false }),
                 bgl_buffer(6, cs, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_buffer(7, cs, wgpu::BufferBindingType::Storage { read_only: true }),
             ],
         );
         let guide_bgl = create_compute_bgl(
@@ -2970,7 +3026,7 @@ macro_rules! rh_mark {
 #[derive(Debug)]
 pub struct RayPipeline {
     contract: GpuSceneContract,
-    shaders: Option<RayPipelineGpuShaders>,
+    shaders: Option<Arc<RayPipelineGpuShaders>>,
     pool: GpuBufferPool,
     // Incremental scene sync state
     mesh_by_hash: HashMap<u64, MeshId>,
@@ -3032,6 +3088,13 @@ pub struct RayPipeline {
     gpu_marks: Option<super::gpu_marks::RayGpuMarks>,
     /// Which Haar-NRC inference shader runs (A/B checks).
     shader_choice: RayShaderChoice,
+    /// Share of the pixels that trace rays each frame (`None` = all).
+    sample_window: Option<super::future_light::SampleWindow>,
+    /// Reject history that belonged to another surface.
+    per_pixel_history: bool,
+    /// Bumped when this pipeline moves to another renderer, so bind groups that hold the old
+    /// renderer's buffers are rebuilt.
+    external_epoch: u64,
     pg_cells_initialized: bool,
     light_tree_ready: bool,
     rc_dummy_initialized: bool,
@@ -3103,6 +3166,9 @@ impl RayPipeline {
             has_sun_dynamic: false,
             gpu_marks: None,
             shader_choice: RayShaderChoice::default(),
+            sample_window: None,
+            per_pixel_history: true,
+            external_epoch: 0,
             pg_cells_initialized: false,
             light_tree_ready: false,
             rc_dummy_initialized: false,
@@ -3410,6 +3476,115 @@ impl RayPipeline {
             m = m.add(sr.gpu_alloc_metrics());
         }
         m
+    }
+
+    /// Trace only the pixels inside `window` each frame; the others keep their history.
+    /// Needs the denoiser. `None` traces every pixel.
+    pub fn set_sample_window(&mut self, window: Option<super::future_light::SampleWindow>) {
+        self.sample_window = window;
+    }
+
+    /// Decide per pixel how much history to keep (on by default): none where another surface was
+    /// before, and only as much as the light still supports where neighbouring pixels agree that
+    /// it changed. Off, each pixel takes its own noise for a change, light from other surfaces
+    /// is carried along, and any moving object or light cuts the whole screen to two frames.
+    pub fn set_per_pixel_history(&mut self, on: bool) {
+        self.per_pixel_history = on;
+    }
+
+    /// Reuse `other`'s compiled shaders, so a second pipeline costs no compile time.
+    pub fn share_shaders_from(&mut self, other: &Self) {
+        if self.shaders.is_none() {
+            self.shaders.clone_from(&other.shaders);
+        }
+    }
+
+    /// Take over what `other` has learned about the light in the room (light cache and guided
+    /// bounce directions). Both must have drawn a frame.
+    pub(crate) fn copy_learned_light_from(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        other: &Self,
+    ) {
+        if !(self.nrc_initialized && other.nrc_initialized) {
+            return;
+        }
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rh_copy_learned_light"),
+        });
+        for name in [
+            "rh_pg_cells",
+            "rh_nrc_cells",
+            "rh_nrc_w_sgd",
+            "rh_nrc_w_ema",
+        ] {
+            let (from, to) = (other.pool.buffer(name), self.pool.buffer(name));
+            enc.copy_buffer_to_buffer(from, 0, to, 0, from.size().min(to.size()));
+        }
+        queue.submit(Some(enc.finish()));
+    }
+
+    /// `true` when content is attached that lives only in this pipeline (causal scene, sun bake,
+    /// relightable splats, custom denoiser weights), so a second pipeline would not match it.
+    #[must_use]
+    pub fn has_attached_content(&self) -> bool {
+        self.causal_matsynth.is_active()
+            || self.static_sun.is_active()
+            || !self.relight_splats.is_empty()
+            || self.custom_denoiser_qw.is_some()
+    }
+
+    /// Per-pixel surface records of the last frame, trace resolution, row by row (tools and
+    /// tests only: waits for the GPU). The flags hold
+    /// [`super::SURFACE_FLAG_SAMPLE_SKIPPED`] and [`super::SURFACE_FLAG_HISTORY_REJECTED`].
+    pub fn readback_trace_surfaces(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<super::RaysHouseSurface>, RenderHardwareError> {
+        let (tw, th) = self.prev_trace_dims;
+        let count = (tw as usize) * (th as usize);
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let bytes = (count * std::mem::size_of::<super::RaysHouseSurface>()) as u64;
+        self.pool.ensure_readback(device, "rh_trace_surf_rb", bytes);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rh_trace_surf_rb_enc"),
+        });
+        enc.copy_buffer_to_buffer(
+            self.pool.buffer("rh_trace_surf"),
+            0,
+            self.pool.buffer("rh_trace_surf_rb"),
+            0,
+            bytes,
+        );
+        queue.submit(Some(enc.finish()));
+        let rb = self.pool.buffer("rh_trace_surf_rb");
+        let slice = rb.slice(0..bytes);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|e| RenderHardwareError::Execution(format!("rh_trace_surf_rb recv: {e}")))?
+            .map_err(|e| RenderHardwareError::Execution(format!("rh_trace_surf_rb map: {e}")))?;
+        let range = slice
+            .get_mapped_range()
+            .map_err(|e| RenderHardwareError::Execution(format!("rh_trace_surf_rb range: {e}")))?;
+        let out = bytemuck::cast_slice(&range).to_vec();
+        drop(range);
+        rb.unmap();
+        Ok(out)
+    }
+
+    /// Call after moving this pipeline into another renderer.
+    pub(crate) fn mark_moved_to_new_renderer(&mut self) {
+        // A large odd step: the new renderer's buffer tag plus the new epoch must not equal the
+        // old tag plus the old epoch, and buffer tags of two renderers often match.
+        self.external_epoch = self.external_epoch.wrapping_add(0x9E37_79B9_7F4A_7C15);
     }
 
     /// Clear temporal histories (camera cut / scene reset).
@@ -3825,7 +4000,10 @@ impl RayPipeline {
         };
 
         if self.shaders.is_none() {
-            self.shaders = Some(RayPipelineGpuShaders::compile(device, ray_query_hw));
+            self.shaders = Some(Arc::new(RayPipelineGpuShaders::compile(
+                device,
+                ray_query_hw,
+            )));
         }
 
         // Ensure fallback scene buffers exist once before any snapshot upload
@@ -3923,7 +4101,8 @@ impl RayPipeline {
         } else {
             64
         };
-        let prev_surf_bytes = if need_m2 { surf_bytes } else { 64 };
+        let need_prev_surf = need_m2 || need_den;
+        let prev_surf_bytes = if need_prev_surf { surf_bytes } else { 64 };
         let guide_bytes = if need_den || self.relight_splat_count > 0 {
             (trace_pixels * std::mem::size_of::<DenoiserGuideAux>()).max(32) as u64
         } else {
@@ -4081,7 +4260,7 @@ impl RayPipeline {
                 queue,
                 "rh_pg_cells",
                 &init_pg,
-                wgpu::BufferUsages::STORAGE,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             );
             self.pg_cells_initialized = true;
         }
@@ -4101,21 +4280,21 @@ impl RayPipeline {
                 queue,
                 "rh_nrc_cells",
                 &flat_cells,
-                wgpu::BufferUsages::STORAGE,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             );
             self.pool.write_slice(
                 device,
                 queue,
                 "rh_nrc_w_sgd",
                 &sgd_fp16,
-                wgpu::BufferUsages::STORAGE,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             );
             self.pool.write_slice(
                 device,
                 queue,
                 "rh_nrc_w_ema",
                 &ema_fp16,
-                wgpu::BufferUsages::STORAGE,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             );
             self.pool.write_slice(
                 device,
@@ -4197,7 +4376,12 @@ impl RayPipeline {
             | (u32::from(ray_cfg.enable_restir_pg) << 6)
             | (u32::from(!input.occluders.is_empty()) << 7)
             | (u32::from(sun_bake_on) << 8)
-            | (u32::from(sun_bake_on && self.has_sun_dynamic) << 9);
+            | (u32::from(sun_bake_on && self.has_sun_dynamic) << 9)
+            | (u32::from(need_den && self.per_pixel_history) << 10)
+            | match self.sample_window {
+                Some(win) if need_den => win.flag_bits(),
+                _ => 0,
+            };
 
         let pipe_u = RayPipelineUniforms {
             dims: [w, h, tw, th],
@@ -4222,7 +4406,11 @@ impl RayPipeline {
             ],
             restir_params: [
                 if ray_cfg.enable_restir_pg { 0.55 } else { 0.0 },
-                20.0,
+                if light_changed && self.per_pixel_history {
+                    1.0
+                } else {
+                    20.0
+                },
                 if self.has_moving_caster { 1.0 } else { 0.0 },
                 if ray_cfg.enable_foreplay_denoiser {
                     1.0
@@ -4245,7 +4433,8 @@ impl RayPipeline {
                 tw,
                 th,
                 self.ray_frame_index,
-                u32::from(self.has_moving_caster || light_changed),
+                u32::from(self.has_moving_caster || light_changed)
+                    | (u32::from(self.per_pixel_history) << 1),
             ],
             jitter_xy: [
                 jitter_px[0],
@@ -4924,7 +5113,7 @@ impl RayPipeline {
                     .encode_radiative_feedback_pass(&mut enc, &self.pool, tw, th);
                 rh_mark!(self, enc, "matsynth_feedback");
             }
-            if need_m2 {
+            if need_prev_surf {
                 // A compute copy: on NVK (x17 RTX) copy_buffer_to_buffer of these 33 MB took
                 // 0.95 ms at 1080p, about a tenth of the memory bandwidth.
                 let (cx, cy) = compute_2d_dispatch_dims((surf_bytes / 16) as u32, 256);
@@ -4962,7 +5151,7 @@ impl RayPipeline {
                 &[],
                 &[
                     1,
-                    final_hdr_tex_tag,
+                    final_hdr_tex_tag.wrapping_add(self.external_epoch),
                     sr_final_buf.size(),
                     full_hdr_stor_buf.size(),
                 ],
@@ -4999,7 +5188,11 @@ impl RayPipeline {
             let blit_gen = self.pool.generation_hash(
                 &["rh_u", "rh_trace_hdr"],
                 &[],
-                &[0, final_hdr_tex_tag, full_hdr_stor_buf.size()],
+                &[
+                    0,
+                    final_hdr_tex_tag.wrapping_add(self.external_epoch),
+                    full_hdr_stor_buf.size(),
+                ],
             );
             let bgl = &self.shaders.as_ref().unwrap().layouts.blit_final_bgl;
             let _ = self
@@ -5685,7 +5878,12 @@ impl RayPipeline {
         surface_buf_tag: u64,
     ) {
         let layouts = &self.shaders.as_ref().unwrap().layouts;
-        let ext_tag = fnv1a_bytes(&surface_buf_tag.to_le_bytes());
+        let ext_tag = fnv1a_bytes(
+            &surface_buf_tag
+                .rotate_left(17)
+                .wrapping_add(self.external_epoch)
+                .to_le_bytes(),
+        );
 
         // Prep
         if resolved_backend == RayBackendKind::WgpuRayQuery {
@@ -5697,6 +5895,7 @@ impl RayPipeline {
                         "rh_raw_omm",
                         "rh_trace_surf",
                         "rh_trace_mv",
+                        "rh_prev_surf",
                     ],
                     &[],
                     &[ext_tag, self.rq_tlas_gen],
@@ -5735,6 +5934,10 @@ impl RayPipeline {
                                 binding: 6,
                                 resource: v.buf("rh_trace_mv").as_entire_binding(),
                             },
+                            wgpu::BindGroupEntry {
+                                binding: 7,
+                                resource: v.buf("rh_prev_surf").as_entire_binding(),
+                            },
                         ],
                     })
                 });
@@ -5749,6 +5952,7 @@ impl RayPipeline {
                     "rh_cwbvh_omm",
                     "rh_trace_surf",
                     "rh_trace_mv",
+                    "rh_prev_surf",
                 ],
                 &[],
                 &[ext_tag],
@@ -5792,6 +5996,10 @@ impl RayPipeline {
                             wgpu::BindGroupEntry {
                                 binding: 7,
                                 resource: v.buf("rh_trace_mv").as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 8,
+                                resource: v.buf("rh_prev_surf").as_entire_binding(),
                             },
                         ],
                     })

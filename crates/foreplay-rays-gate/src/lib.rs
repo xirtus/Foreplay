@@ -34,6 +34,8 @@
 
 pub mod frame_breakdown;
 
+pub mod future_light;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 

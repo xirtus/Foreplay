@@ -5,6 +5,7 @@
 pub mod backend;
 pub mod causal_matsynth;
 pub mod denoiser;
+pub mod future_light;
 pub mod gpu_marks;
 pub mod haar_nrc;
 pub mod light_tree;
@@ -27,6 +28,14 @@ pub const INSTANCE_FLAG_GLASS_OR_WATER: u32 = 1 << 3;
 /// since). Such instances never read the bake and still cast sun shadows onto baked receivers.
 /// Set by [`pipeline::RayPipeline`]; callers do not need to set it.
 pub const INSTANCE_FLAG_SUN_DYNAMIC: u32 = 1 << 4;
+
+/// Surface flag (per pixel, written by the Rays House prep pass, never by callers): the pixel's
+/// previous-frame position held another surface, so its temporal history must not be reused.
+pub const SURFACE_FLAG_HISTORY_REJECTED: u32 = 1 << 6;
+/// Surface flag (per pixel, written by the Rays House prep pass, never by callers): this pixel
+/// traces no shadow or bounce rays this frame and keeps its history. See
+/// [`future_light::SampleWindow`].
+pub const SURFACE_FLAG_SAMPLE_SKIPPED: u32 = 1 << 7;
 
 /// TLAS instance mask bit for instances inside the static-sun bake.
 pub const TLAS_MASK_SUN_STATIC: u8 = 1 << 0;

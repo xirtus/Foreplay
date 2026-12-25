@@ -3629,6 +3629,67 @@ impl UnifiedSceneRenderer {
         self.gpu.ray_pipeline.get_or_insert_with(RayPipeline::new)
     }
 
+    /// Trace Rays House once more over the surfaces of the last frame, without drawing them
+    /// again. `input` must describe the same view and scene; lights and materials may differ.
+    pub(crate) fn retrace_rays(
+        &mut self,
+        render_device: Option<&WgpuRenderDevice>,
+        input: &UnifiedRenderFrameInput,
+    ) -> Result<(), RenderHardwareError> {
+        let rd = render_device.ok_or_else(|| {
+            RenderHardwareError::Execution("retrace_rays needs a render device".into())
+        })?;
+        let (w, h) = (input.width.max(1), input.height.max(1));
+        let surface_bytes = u64::from(w) * u64::from(h) * size_of::<RaysHouseSurface>() as u64;
+        if !self.gpu.has_rays_buffers
+            || self.gpu.pool.buffer("u_ray_surface_stor").size() < surface_bytes
+        {
+            return Err(RenderHardwareError::Execution(
+                "retrace_rays needs a frame drawn at the same size first".into(),
+            ));
+        }
+        let mut active_cam = input.camera;
+        active_cam.aspect_ratio = (w as f32) / (h as f32);
+        let surf_buf_tag = self.gpu.pool.generation_hash(
+            &["u_ray_surface_stor", "u_surf_stor", "u_linear_hdr_stor"],
+            &[],
+            &[],
+        );
+        let final_hdr_tag = self.gpu.pool.generation_hash(&[], &["u_final_hdr"], &[]);
+        let ray_pipe = self.gpu.ray_pipeline.get_or_insert_with(RayPipeline::new);
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return Err(RenderHardwareError::Execution(
+                "retrace_rays needs a render device".into(),
+            ));
+        };
+        ray_pipe.execute_pre_tonemap(
+            rd,
+            device,
+            queue,
+            input,
+            &active_cam,
+            [0.0, 0.0],
+            self.gpu.pool.buffer("u_ray_surface_stor"),
+            self.gpu.pool.buffer("u_surf_stor"),
+            self.gpu.pool.buffer("u_linear_hdr_stor"),
+            &self.gpu.pool.texture("u_final_hdr").view,
+            surf_buf_tag,
+            final_hdr_tag,
+        )?;
+        Ok(())
+    }
+
+    /// Exchange the Rays House pipelines, and with them all ray history, of two renderers.
+    pub(crate) fn swap_ray_pipelines(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.gpu.ray_pipeline, &mut other.gpu.ray_pipeline);
+        for r in [&mut self.gpu.ray_pipeline, &mut other.gpu.ray_pipeline]
+            .into_iter()
+            .flatten()
+        {
+            r.mark_moved_to_new_renderer();
+        }
+    }
+
     /// Clear accumulated temporal histories (TAA, SSR, volumetric fog, previous camera) — e.g. on camera cut.
     pub fn reset_temporal_history(&mut self) {
         self.prev_camera = None;
