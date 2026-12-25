@@ -160,11 +160,12 @@ impl FaceStudioPanel {
             return;
         };
         let (shown, k) = Self::show(ui, area, [picture.width, picture.height], texture.id());
+        let handwork = self.page == Page::HairHand && !self.compare && self.look.hair;
         let paint = ui.painter_at(shown);
         // Points of the open part only; all of them on the pages about people.
         let page = self.page;
         let mine = |p: &PointMark| Page::of_point(p.name) == page;
-        let points = self.show_points && !self.compare && picture.points.iter().any(mine);
+        let points = self.show_points && !self.compare && !handwork && picture.points.iter().any(mine);
         let to_picture = |p: Pos2| -> [f32; 2] { ((p - shown.min) / k).into() };
         let nearest = |at: Pos2, reach: f32, own: bool| -> Option<PointMark> {
             let far = |p: &PointMark| (shown.min + Vec2::from(p.at) * k).distance(at);
@@ -183,7 +184,7 @@ impl FaceStudioPanel {
             .and_then(|p| nearest(p, REACH, true));
         // Another part of the face, under a mouse that is on no point.
         let other = mouse
-            .filter(|_| hover.is_none() && still && !response.dragged() && !self.compare)
+            .filter(|_| !handwork && hover.is_none() && still && !response.dragged() && !self.compare)
             .and_then(|p| {
                 if nearest(p, NEAR * 0.6, true).is_some() {
                     None
@@ -255,6 +256,7 @@ impl FaceStudioPanel {
         }
 
         // What the mouse does.
+        let brushing = handwork && self.hair_by_hand(ui, response, &picture, shown, k);
         if response.drag_started()
             && points
             && let Some(from) = ui.input(|i| i.pointer.press_origin())
@@ -269,7 +271,7 @@ impl FaceStudioPanel {
                 k,
             });
         }
-        if response.dragged() {
+        if response.dragged() && !brushing {
             if let (Some(g), Some(now)) = (&self.grab, response.interact_pointer_pos()) {
                 let by = (now - g.from) / g.k;
                 self.draft = g.before.clone();
@@ -280,7 +282,8 @@ impl FaceStudioPanel {
                 );
             } else {
                 let by = response.drag_delta();
-                self.look.yaw = (self.look.yaw + by.x * 0.35).clamp(-90.0, 90.0);
+                // All the way round, the short way back.
+                self.look.yaw = (self.look.yaw + by.x * 0.35 + 180.0).rem_euclid(360.0) - 180.0;
                 self.look.pitch = (self.look.pitch + by.y * 0.25).clamp(-35.0, 35.0);
             }
         }
@@ -344,7 +347,9 @@ impl FaceStudioPanel {
                 self.look.aim,
             ) = (l.yaw, l.pitch, l.zoom, l.aim);
         }
-        let text = if points {
+        let text = if handwork {
+            "Work on the hair with the mouse. Drag beside it to turn the head. Scroll to come closer."
+        } else if points {
             "Drag a point to move it, with Shift to pull it out. Alt-click pins it, double-click lets it go. Drag beside to turn."
         } else {
             "Click a part of the face to open it. Drag to turn. Scroll to come closer."
@@ -378,6 +383,7 @@ impl FaceStudioPanel {
                 let image = egui::ColorImage::from_rgb([p.width, p.height], &p.rgb);
                 self.texture =
                     Some(ctx.load_texture("persona face", image, egui::TextureOptions::LINEAR));
+                self.arrived = p.fine;
                 self.picture = Some(p);
                 ctx.request_repaint();
             }
@@ -454,6 +460,7 @@ impl FaceStudioPanel {
                     ..want.1
                 };
                 worker.ask(&want.0, &fine);
+                self.arrived = false;
                 self.asked = Some((want.0, fine));
             }
         }
