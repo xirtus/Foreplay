@@ -2889,7 +2889,9 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         let c = far.lerp(trees.lerp(far, 0.14), smooth(crown + 0.015, crown - 0.015, d.y));
         c.lerp(grass, smooth(hill + 0.008, hill - 0.012, d.y))
     };
-    let sun = (vec3(0.50, 0.72, 0.42), vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030);
+    // From a photo's camera the light comes from beside the camera.
+    let high = if shot.is_empty() { vec3(0.50, 0.72, 0.42) } else { vec3(-0.40, 0.42, 0.85) };
+    let sun = (high, vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030);
     let long = who.long();
     let mut lens = if head || near {
         let to = beast.hide.from_head(vec3(0.0, -0.02, -0.50));

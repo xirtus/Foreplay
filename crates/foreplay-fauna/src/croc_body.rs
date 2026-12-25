@@ -389,7 +389,11 @@ fn teeth(hide: &Hide, body: &mut Body, root: f32) {
                     body.vertices.push(Vertex {
                         pos: a.lerp(b, v) + out * wide,
                         normal: (out + way * 0.25).normalize(),
-                        colour: vec3(0.34, 0.19, 0.075).lerp(vec3(0.62, 0.50, 0.32), v),
+                        colour: if hide.who == Croc::Crocodile {
+                            vec3(0.24, 0.105, 0.032).lerp(vec3(0.54, 0.37, 0.17), v)
+                        } else {
+                            vec3(0.50, 0.38, 0.22).lerp(vec3(0.72, 0.66, 0.52), v)
+                        },
                         rough: 0.28,
                         hair: 0.0,
                         grain: way,
