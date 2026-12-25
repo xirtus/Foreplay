@@ -172,6 +172,7 @@ pub fn length(values: &[Vec<Option<f64>>]) -> Option<f64> {
     // that leaves least over is it.
     let rest = |long: f64| {
         let mut sum = (0.0, 0.0);
+        let mut tone = [0.0; 2];
         for v in values {
             let rows: Vec<_> = v
                 .iter()
@@ -193,14 +194,20 @@ pub fn length(values: &[Vec<Option<f64>>]) -> Option<f64> {
                 .map(|r| (r.1 - r.0.iter().zip(&x).map(|(a, b)| a * b).sum::<f64>()).powi(2))
                 .sum::<f64>();
             sum.1 += all;
+            for (k, t) in tone.iter_mut().enumerate() {
+                *t += (x[1 + 2 * k].powi(2) + x[2 + 2 * k].powi(2)) * rows.len() as f64;
+            }
         }
-        if sum.1 > 0.0 { sum.0 / sum.1 } else { 1.0 }
+        (
+            if sum.1 > 0.0 { sum.0 / sum.1 } else { 1.0 },
+            tone[1] > tone[0],
+        )
     };
     let most = n as f64 * 1.25;
     let mut all = Vec::new();
     let mut long = 5.0;
     while long <= most {
-        all.push((long, rest(long)));
+        all.push((long, rest(long).0));
         long *= 1.01;
     }
     let least = all.iter().map(|a| a.1).fold(f64::MAX, f64::min);
@@ -213,7 +220,11 @@ pub fn length(values: &[Vec<Option<f64>>]) -> Option<f64> {
         .position(|a| a.1 > (1.6 * least).max(least + 0.02))
         .map_or(all.len(), |e| good + e);
     let best = all[good..end].iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
-    (best.1 < 0.5).then_some(best.0)
+    if best.1 >= 0.5 {
+        return None;
+    }
+    // Where its overtone is louder than itself, it is two beats that differ.
+    Some(if rest(best.0).1 { 0.5 * best.0 } else { best.0 })
 }
 
 /// Counts through the beats: the phase of every picture, going up by one a
