@@ -4,6 +4,7 @@
 //! places on a face. Round muscles of capsules leave lumps between them; here
 //! the skin runs through all of them, as thin and as even as a bent sheet.
 
+use crate::coat::smooth;
 use crate::plan::{Flesh, bone};
 use bevy_math::{Vec3, vec3};
 use std::f32::consts::{PI, TAU};
@@ -319,6 +320,26 @@ impl Mask {
     }
 }
 
+/// How deep the fur lies on the skin in the direction `v` from the middle. The
+/// marks of a lynx lie on its fur. Under it the head is as wide as its cheek
+/// bones, 97 millimetres on the skeleton, and the thin muscle over them.
+fn coat(which: usize, v: Vec3) -> f32 {
+    if which != LYNX {
+        return 0.0;
+    }
+    let d = v.normalize_or(Vec3::Y);
+    let cheek = 12.0 * smooth(0.62, 0.96, d.x.abs()) * smooth(0.45, -0.10, d.y);
+    cheek.max(8.0 * smooth(-0.35, -0.80, d.y))
+}
+
+/// The same depth over a place on the bare head, and the place on top of the
+/// fur that lies over it, where the paint was traced.
+pub(crate) fn over(which: usize, p: Vec3) -> (f32, Vec3) {
+    let v = p - MASKS[which].middle();
+    let deep = coat(which, v);
+    (deep, p + v.normalize_or(Vec3::Y) * deep)
+}
+
 /// A mask among the flesh. Its breadth is below 0 and says which one it is.
 pub(crate) fn flesh(which: usize, set: impl Fn([f32; 3]) -> Vec3, mm: f32) -> Flesh {
     let [x, y, z] = MASKS[which].middle().to_array();
@@ -348,6 +369,8 @@ impl Flesh {
         let ahead = way / way.length();
         let up = vec3(0.0, ahead.z, -ahead.y);
         let d = p - self.a;
-        MASKS[(-1.0 - self.wide) as usize].distance(vec3(d.x, d.dot(ahead), d.dot(up)) / big) * big
+        let which = (-1.0 - self.wide) as usize;
+        let v = vec3(d.x, d.dot(ahead), d.dot(up)) / big;
+        (MASKS[which].distance(v) + 0.5 * coat(which, v)) * big
     }
 }

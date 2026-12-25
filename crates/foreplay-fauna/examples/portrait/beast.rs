@@ -376,11 +376,17 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                if layered(plan.name) && long > 0.013 {
+                let on = usize::from(grown.vertices[ids[0]].bones[0]);
+                // On the face one coat goes over into the other hair by hair.
+                let deep = if on == bone::HEAD { 0.013 + 0.016 * rng.next() } else { 0.013 };
+                if layered(plan.name) && long > deep {
                     // A ruff hangs; it does not bristle.
-                    let on = usize::from(grown.vertices[ids[0]].bones[0]);
-                    let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
-                    pelt(&mut tris, (root, n, lie), (long, stand), colour, rng);
+                    let (stand, salt) = match on {
+                        bone::HEAD => (1.0 - 0.5 * smooth(0.024, 0.045, long), 0.4),
+                        bone::NAPE | bone::NECK => (0.55, 0.8),
+                        _ => (STAND, 1.0),
+                    };
+                    pelt(&mut tris, (root, n, lie), (long, stand, salt), colour, rng);
                     continue;
                 }
                 hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || matches!(plan.name, "raccoon" | "brown bear") { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", soft), rng);
@@ -708,7 +714,7 @@ fn hair(
 /// of the coat, and through it fewer, stiffer guard hairs, pale before their
 /// black tips. Both gather in locks which close towards their ends, and part
 /// where the skin bends.
-fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand): (f32, f32), colour: Vec3, rng: &mut Rng) {
+fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, salt): (f32, f32, f32), colour: Vec3, rng: &mut Rng) {
     // Broad clumps, and the narrow locks they fall into.
     let nearest = |size: f32, seed: f32| {
         let cell = (root / size).floor();
@@ -723,18 +729,18 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand): 
         }
         (best.0.sqrt() / size, best.1, best.2)
     };
-    let clump = nearest(0.42 * long + 0.002, 0.0);
-    let lock = nearest(0.12 * long + 0.0015, 31.0);
+    let clump = nearest(0.21 * long + 0.002, 0.0);
+    let lock = nearest(0.09 * long + 0.0012, 31.0);
     let flat = |v: Vec3| v - n * v.dot(n);
     let guard = rng.next() < 0.36;
     let long = long * (0.86 + 0.20 * clump.2 + 0.12 * lock.2) * if guard { 0.84 + 0.22 * rng.next() } else { 0.50 + 0.22 * rng.next() };
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
-    let lean = flow(clump.1 * 53.0) * 0.17 + flow(lock.1 * 190.0) * 0.20 + flow(root * 5.0) * 0.22;
+    let lean = flow(clump.1 * 53.0) * 0.34 + flow(lock.1 * 190.0) * 0.20 + flow(root * 5.0) * 0.22;
     let way = (lie + flat(lean)).normalize_or(lie);
-    let stand = stand + 0.30 * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 };
+    let stand = stand + 0.65 * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 };
     let start = (way + n * stand + own * if guard { 0.16 } else { 0.42 }).normalize();
     let droop = Vec3::NEG_Y * 0.16 - n * if guard { 0.34 } else { 0.18 } + way * 0.16;
-    let close = flat(clump.1 - root) * 0.12 + flat(lock.1 - root) * 0.45;
+    let close = flat(clump.1 - root) * 0.50 + flat(lock.1 - root) * 0.20;
     // The underfur is crimped.
     let side = start.cross(n).normalize_or(Vec3::X);
     let turns = 9.0 + 5.0 * lock.2;
@@ -743,22 +749,24 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand): 
     let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t.sqrt() + side * crimp * ((turns * t + phase).sin() - phase.sin());
     let half = if guard { 0.000_17 } else { 0.000_12 } * (0.8 + 0.4 * rng.next());
     let face = (side.cross(start) * 0.5 + n + own * 0.7).normalize_or(n);
-    let shade = (0.84 + 0.32 * rng.next()) * (0.86 + 0.28 * lock.2) * (0.94 + 0.12 * clump.2);
+    let shade = (0.84 + 0.32 * rng.next()) * (0.86 + 0.28 * lock.2) * (0.80 + 0.40 * clump.2);
+    // Tufts lie over one another like shingles: dark under the edge of each.
+    let edge = smooth(0.30, 0.62, clump.0);
     // A hair on a white place is white to its end.
     let white = smooth(0.34, 0.52, colour.min_element());
     let black = smooth(0.09, 0.03, colour.max_element());
     // The ends of a clump are silver or black together.
     let inky = smooth(0.25, 0.85, 0.6 * clump.2 + 0.4 * lock.2);
-    let ink = if rng.next() < 0.18 + 0.60 * inky { 0.92 * (1.0 - white) } else { 0.0 };
+    let ink = if rng.next() < salt * (0.18 + 0.60 * inky) { 0.92 * (1.0 - white) } else { 0.0 };
     let frost = (1.0 - white) * (1.0 - black) * (1.0 - 0.75 * inky) * (0.35 + 0.65 * rng.next());
     let ends = 0.76 + 0.12 * rng.next();
     let paint = |t: f32| {
-        let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t));
+        let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t)) * (1.0 + 0.35 * (1.0 - salt)) * (1.0 - 0.50 * edge * (1.0 - white));
         if !guard {
             return wool * shade;
         }
         let band = smooth(0.42, 0.56, t) * smooth(ends + 0.06, ends - 0.04, t);
-        let c = wool.lerp(vec3(0.520, 0.470, 0.405), 0.80 * frost * band);
+        let c = wool.lerp(vec3(0.520, 0.470, 0.405), 0.80 * frost * band * (1.0 - 0.6 * edge));
         c.lerp(vec3(0.016, 0.013, 0.012), ink * smooth(ends - 0.03, ends + 0.08, t)) * shade
     };
     let steps = if guard { 6 } else { 5 };
