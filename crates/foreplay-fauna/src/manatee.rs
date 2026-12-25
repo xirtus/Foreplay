@@ -21,7 +21,7 @@ const NOD: f32 = 0.20;
 
 pub const SIGHT: Sight = Sight {
     who: AnimalEye::Manatee,
-    at: vec3(0.0, 0.0, 103.0),
+    at: vec3(0.0, 0.0, 113.0),
     gaze: vec3(0.34, 0.10, 1.0),
     ball: 10.0,
     open: vec3(8.2, 6.0, 5.6),
@@ -122,7 +122,7 @@ pub fn pebbled(q: Vec3) -> f32 {
 /// A nostril of the +z side: out from its middle over the skin, and towards
 /// the lips.
 fn nostril(m: Vec3) -> (Vec2, f32) {
-    let at = m - vec3(158.0, 54.0, 35.0);
+    let at = m - vec3(158.0, 54.0, 31.0);
     let up = vec3(0.42, 0.88, 0.20).normalize();
     let fore = (Vec3::X - up * up.x).normalize();
     (vec2(at.dot(up.cross(fore)), at.dot(fore)), at.dot(up))
@@ -152,7 +152,7 @@ fn drawn(q: Vec3, a: Vec2, b: Vec2, bow: f32) -> (f32, f32) {
 #[must_use]
 pub fn face(q: Vec3) -> f32 {
     let m = both(q);
-    let mut d = egg(q - vec3(-78.0, -44.0, 0.0), vec3(200.0, 122.0, 118.0));
+    let mut d = egg(q - vec3(-78.0, -44.0, 0.0), vec3(200.0, 122.0, 128.0));
     // The snout is narrower than the lips before it.
     d = join(
         d,
@@ -172,37 +172,44 @@ pub fn face(q: Vec3) -> f32 {
         40.0,
     );
     // A square muzzle, broader below.
-    let wide = 92.0 + 22.0 * smooth(50.0, -80.0, q.y);
+    let wide = 86.0 + 22.0 * smooth(50.0, -80.0, q.y);
     let b = vec3(
-        q.x - 152.0 - 0.10 * (q.y + 30.0),
+        q.x - 146.0 + 0.03 * (q.y + 30.0),
         q.y + 28.0,
         q.z * 100.0 / wide,
     );
-    let muzzle = chest(b, vec3(72.0, 88.0, 100.0), 50.0) * 0.92;
+    let muzzle = chest(b, vec3(69.0, 88.0, 100.0), 52.0) * 0.92;
     d = join(d, muzzle, 34.0);
     // The halves of the upper lip hang down on both sides.
     d = join(
         d,
-        egg(m - vec3(132.0, -92.0, 62.0), vec3(70.0, 42.0, 46.0)),
+        egg(m - vec3(132.0, -92.0, 65.0), vec3(70.0, 44.0, 46.0)),
         26.0,
+    );
+    // Behind, each ends in a lobe that sags over the corner of the mouth.
+    d = join(
+        d,
+        egg(m - vec3(80.0, -100.0, 62.0), vec3(52.0, 42.0, 45.0)),
+        18.0,
     );
     d = cut(
         d,
-        egg(q - vec3(214.0, -126.0, 0.0), vec3(46.0, 42.0, 20.0)),
-        24.0,
+        egg(q - vec3(206.0, -139.0, 0.0), vec3(60.0, 40.0, 56.0)),
+        18.0,
     );
     d += 3.0 * bell(q.z, 5.0) * smooth(-10.0, -90.0, q.y) * smooth(150.0, 190.0, q.x);
     // Below them the small lower lip, and the chin.
-    let mut low = egg(q - vec3(98.0, -124.0, 0.0), vec3(72.0, 34.0, 66.0));
+    let mut low = egg(q - vec3(100.0, -140.0, 0.0), vec3(80.0, 46.0, 72.0));
     low = join(
         low,
-        egg(q - vec3(36.0, -128.0, 0.0), vec3(92.0, 40.0, 78.0)),
+        egg(q - vec3(26.0, -136.0, 0.0), vec3(96.0, 46.0, 78.0)),
         30.0,
     );
-    let sharp = smooth(20.0, 62.0, q.x);
+    // The lips part from below the eye on; behind that it is one cheek.
+    let sharp = smooth(36.0, 60.0, q.x);
     let gap = (d - low).abs();
-    d = join(d, low, 70.0 - 62.0 * sharp);
-    d += 3.0 * bell(gap, 5.0) * sharp;
+    d = join(d, low, 70.0 - 67.0 * sharp);
+    d += 7.0 * bell(gap, 6.0) * sharp;
     // Nostrils: a flap closes each from below.
     let (e, high) = nostril(m);
     let r = e.length();
@@ -239,7 +246,7 @@ pub fn face(q: Vec3) -> f32 {
     if far < 60.0 && m.z > 40.0 {
         let a = e.y.atan2(e.x);
         let ray = (a * 11.0 + 2.0 * noise(vec3(a.cos(), a.sin(), far * 0.02) * 3.0)).sin();
-        d += 0.8 * ray * smooth(11.0, 17.0, far) * smooth(44.0, 22.0, far);
+        d += 0.55 * ray * smooth(11.0, 17.0, far) * smooth(44.0, 22.0, far);
         d += 6.0 * bell(far, 24.0);
     }
     d
@@ -403,7 +410,10 @@ pub fn hide(p: Vec3) -> Vec3 {
     c = c.lerp(vec3(0.30, 0.285, 0.26), 0.35 * smooth(0.66, 0.82, scratch));
     // Dark round the eyes and in the folds of the nostrils.
     let e = both(q) - SIGHT.at;
-    c *= 1.0 - 0.72 * bell(e.length(), 17.0) - 0.28 * bell(e.length(), 42.0);
+    // The dark runs on up and forward, along the fold over the eye.
+    let along = e.truncate().dot(vec2(0.45, 0.89)).clamp(0.0, 26.0);
+    let fold = (e.truncate() - vec2(0.45, 0.89) * along).length();
+    c *= 1.0 - 0.72 * bell(fold.hypot(e.z), 15.0) - 0.22 * bell(e.length(), 40.0);
     if q.length() < 260.0 {
         c = c.lerp(vec3(0.030, 0.026, 0.024), 0.9 * hole(q).powi(2));
     }
@@ -419,14 +429,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes() {
-        for y in [0.0f32, 40.0, -60.0] {
-            for x in [-40.0f32, 0.0, 60.0, 150.0] {
-                let z = (0..400)
-                    .map(|i| i as f32 * 0.5)
-                    .find(|&z| far_bare(vec3(x, y, z)) > 0.0);
-                println!("{x} {y}: {z:?}");
-            }
+    fn its_eyes_show_and_its_head_is_whole() {
+        // Each ball reaches the skin, and most of it lies inside.
+        for s in [1.0, -1.0] {
+            let at = SIGHT.at * vec3(1.0, 1.0, s);
+            let deep = -far(unhead(at)) * LONG;
+            assert!(deep < 1.2 * SIGHT.ball, "an eye lies {deep} mm deep");
         }
+        // Inside from the neck to the muzzle, outside before it.
+        for x in [-200.0, -100.0, 0.0, 100.0] {
+            assert!(far(unhead(vec3(x, -20.0, 0.0))) < 0.0, "a hole at {x} mm");
+        }
+        assert!(far(unhead(vec3(260.0, -20.0, 0.0))) > 0.0);
     }
 }

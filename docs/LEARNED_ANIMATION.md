@@ -322,6 +322,41 @@ cargo test --release -p foreplay-people --lib playing -- --nocapture
 cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 4.2 400 500 12
 ```
 
+### Dancing (`beat.rs`, `dance.rs`)
+
+`dance::Dance` lets two people dance together to music, without clips: `Style::Waltz`, `VienneseWaltz`,
+`Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha` and `Jive`. What a dance is, is a small table of
+figures (`figures.rs`): on which beat which foot goes where, how far the couple turns, when they rise
+and sink, how they hold each other. Everything else follows from the two bodies: how close they
+stand, how high the hand on the back lies, which way every elbow goes.
+
+```rust
+let music = Beat::new(87.0, 3);                       // beats a minute, beats in a bar
+let mut dance = Dance::new(Style::Waltz, builds, Floor::room(9.0, 7.0), music, 7);
+dance.at(seconds_into_the_music, &mut now);           // a `Together`, as for two people talking
+dance.leave(t);                                       // a bow at the end of the figure, and they part
+```
+
+`beat::Beat` is the clock: which beat of which bar a moment is, and when a beat comes. Every step
+lands on its count of it, so give it the tempo of the piece that plays (`Beat::starting` when the
+first beat comes later). Anything else that follows music uses the same clock.
+
+They go round the room against the clock and turn off before the walls. Steps are planned a few
+beats ahead: a foot looks for a place clear of the partner's feet, and swings round a standing leg
+instead of through it. Tests hold them to it: feet land within 8 mm of their count and stay there,
+hands stay where they hold, no joint past its range, nobody inside the other, no jumps, for couples
+of many heights and builds.
+
+On real people use `foreplay_people::Partner`, one for each. Not there yet: feet and shins still
+brush for a moment now and then (up to 1 part in 20 of the time for feet, 1 in 10 for shins), and in
+the snapped steps of the tango a knee can get ahead of a sewn trouser leg.
+
+```
+cargo test --release -p foreplay-motion --lib dance
+cargo run --release -p foreplay-motion --example dance_study -- OUT.ppm tango 3 4 8,8.5,9 30
+cargo run --release -p foreplay-showcase --example dance_stills -- OUT.ppm waltz Cyrus Signe 8
+```
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the
@@ -417,10 +452,30 @@ let pose = mover.pose(0.0); // in the world already
 ```
 
 The player and the passers-by of the showcase walk like this. The player minds their feet less in a
-talk, looking elsewhere, at a run or upset, and never trips in a fight (`Animator::wits`); the
+talk, looking elsewhere (the camera points another way than they run), at a run or upset, and never trips in a fight (`Animator::wits`); the
 shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
 the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
 `cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
+
+### Mood in the walk
+
+`mood::Carriage` puts what somebody feels into how they carry themselves; `Reflex::mood` (or
+`Mover::carries_mood`) takes the seven feelings and does it frame by frame. Calm changes nothing,
+and the legs are never touched. `mood::Bearing::of(&feels).pace` is for whoever sets the walking speed.
+
+| at full strength | walking speed | wrists travel | head forward | elbows |
+|---|---|---|---|---|
+| sad (measured) | 0.82 x | 0.74 x | +5.1° | |
+| happy (measured) | 1.12 x | 1.27 x | -1.3° | |
+| angry (guess) | 1.15 x | 1.2 x | +1.7° | +15° |
+| afraid (guess) | 1 x | 0.7 x | +2.9° | +20° |
+
+Sad and happy are from Michalak et al. 2009 (Psychosomatic Medicine 71:580): patients with
+depression against others, and half the difference between a happy and a sad mood in the same people.
+For anger and fear only the direction is measured (Roether et al. 2009). Their finding that the
+head bobs less and the shoulders sway more in a sad walk is not built yet. In the showcase the
+player follows Eris, and passers-by are in good spirits or down by how well their needs are met
+(`Stands::mood`). See it: `stumble_stills OUT Zuri kerb -1 1 0.1 480 600 40 90 0.85 0.52 4.2 1 0 1.35 sad`.
 
 ### Measured on a Genny person
 

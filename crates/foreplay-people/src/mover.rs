@@ -66,6 +66,8 @@ pub struct Mover {
     reflex: Reflex,
     /// On real ground: the height the pose is over.
     level: Option<f32>,
+    /// How the head is held on top of the walk.
+    nod: Quat,
 }
 
 /// A person's bones at rest, for a [`BodyDriver`].
@@ -120,6 +122,7 @@ impl Mover {
             scale,
             reflex: Reflex::new(person.recipe.seed),
             level: None,
+            nod: Quat::IDENTITY,
         };
         mover.advance(flat, yaw, Vec3::ZERO);
         Some(mover)
@@ -171,6 +174,13 @@ impl Mover {
             self.level = Some(level * k);
         }
         happened
+    }
+
+    /// What they feel (`foreplay_eris` feelings, in their order), as it shows
+    /// in how they carry themselves on [`Self::follow_on`]. Their pace is up to
+    /// the caller: [`foreplay_motion::mood::Bearing::pace`].
+    pub fn carries_mood(&mut self, feels: foreplay_motion::feeling::Feels) {
+        self.reflex.mood = feels;
     }
 
     /// Was the last step [`Self::follow_on`]? Then poses are in the world,
@@ -238,7 +248,11 @@ impl Mover {
     /// The pose in the world: skin from it is already at the person's place
     /// and heading, on a floor at `ground` height.
     pub fn pose(&self, ground: f32) -> PoseSpec {
-        let mut spec = pose_spec(&self.driver, &self.pose, ground + self.raised());
+        let mut spec = if self.nod == Quat::IDENTITY {
+            pose_spec(&self.driver, &self.pose, ground + self.raised())
+        } else {
+            pose_spec(&self.driver, &self.nodding(), ground + self.raised())
+        };
         curl_fingers(&mut spec, self.curl);
         spec
     }
@@ -257,10 +271,43 @@ impl Mover {
     /// [`Self::follow_on`]), and its turn from rest:
     /// for eyes, hair and hats that ride on the head.
     pub fn skull(&self) -> (Vec3, Quat) {
+        let pose = self.nodding();
         let bone = self.driver.bones.iter().position(|b| b.name == "skull");
         bone.map_or((Vec3::ZERO, Quat::IDENTITY), |i| {
-            (self.pose.pos[i] + Vec3::Y * self.raised(), self.pose.world[i])
+            (pose.pos[i] + Vec3::Y * self.raised(), pose.world[i])
         })
+    }
+
+    /// Turns the head by `nod` against the neck until told otherwise, on top of
+    /// what the walk does: `GamePerson::nod` of the showcase, for one.
+    pub fn hold_head(&mut self, nod: Quat) {
+        self.nod = nod;
+    }
+
+    /// The pose with the head held so, the neck taking its part.
+    fn nodding(&self) -> BodyPose {
+        let mut pose = self.pose.clone();
+        let bones = &self.driver.bones;
+        if self.nod == Quat::IDENTITY {
+            return pose;
+        }
+        let mut chain = vec![];
+        let mut at = bones.iter().position(|b| b.name == "skull");
+        while let Some(i) = at {
+            chain.push(i);
+            at = bones[i].parent.filter(|_| bones[i].name != "cervical_3");
+        }
+        for &i in chain.iter().rev() {
+            // Half each, as when the head of the rig turns; from further down
+            // it would drag the shoulders along.
+            let share = if matches!(&*bones[i].name, "skull" | "cervical_3") { 0.5 } else { 0.0 };
+            pose.local[i] *= Quat::IDENTITY.slerp(self.nod, share);
+            if let Some(up) = bones[i].parent {
+                pose.pos[i] = pose.pos[up] + pose.world[up] * (bones[i].head - bones[up].head);
+                pose.world[i] = pose.world[up] * pose.local[i];
+            }
+        }
+        pose
     }
 
     /// How far the ankles are bent: left, right.

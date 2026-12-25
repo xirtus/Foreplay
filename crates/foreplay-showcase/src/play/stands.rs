@@ -17,6 +17,7 @@ use crate::mesh::Mesh;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_ai::pulls::{Thing, ThingId};
 use foreplay_eris::cast::{Cast, Character, Deed, Life, Open, Role, Who};
+use foreplay_eris::inner::Feels;
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::knacks;
 use foreplay_motion::using::{Cue, Knack, Lies, Now, Using};
@@ -159,6 +160,16 @@ impl Stands {
             }
         }
         self.cast.step(dt, &Open);
+    }
+
+    /// What they feel: what Eris says, over a mood from how their day goes.
+    /// Whoever got what they needed is in good spirits, whoever goes without
+    /// is down. GUESS: how much.
+    pub fn mood(&self, who: Who) -> Feels {
+        let needs = self.cast.get(who).life.as_ref().map_or(&[][..], |l| &l.needs);
+        let lack = if needs.is_empty() { 0.5 } else { needs.iter().sum::<f32>() / needs.len() as f32 };
+        let day = Feels { happy: (2.0 * (0.45 - lack)).clamp(0.0, 0.6), sad: (2.0 * (lack - 0.55)).clamp(0.0, 0.6), ..Feels::CALM };
+        day.over(self.cast.feels(who).all())
     }
 
     /// Whether Eris has them play basketball now.
