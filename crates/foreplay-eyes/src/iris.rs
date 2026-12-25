@@ -238,6 +238,9 @@ impl IrisMaps {
                         let bow = (7.0 * out + 1.2 * (th + 2.6 * out).sin() + 2.4 * soft(1.6, 0x9ea1)).sin();
                         let shade = smoothstep(-0.9, 0.9, bow + 1.6 * soft(3.2, 0x9ea2) + 0.35);
                         hue = c.outer.lerp(c.foil, 1.0 - c.pearl * (1.0 - shade));
+                        // The crystal dips below the pupil and lies in its own shade.
+                        let dip = smoothstep(0.55, 0.05, rho) * smoothstep(-0.3, 0.8, -th.sin() + 0.5 * soft(1.3, 0x9ea4));
+                        hue = hue.lerp(c.outer * 1.6, 0.62 * c.pearl * dip);
                         // A breath of green and violet in the thin places.
                         let tint = soft(2.3, 0x9ea3);
                         hue *= Vec3::new(1.0 - 0.25 * tint, 1.0 + 0.18 * tint, 1.0 - 0.10 * tint);
