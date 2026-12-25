@@ -576,7 +576,7 @@ impl Crowd {
                         pb.body.live(&FaceMuscles::default(), t);
                     }
                     let (skull, turn) = pb.mover.skull();
-                    let Some(laid) = pb.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { continue };
+                    let Some(mut laid) = pb.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { continue };
                     if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut pb.ball) {
                         let draws = ball.draws(&mut pb.body, t, &laid.moved(Mat4::from_translation(a.pos)), d < 15.0);
                         out.extend(draws.iter().cloned());
@@ -588,6 +588,9 @@ impl Crowd {
                         out.extend(draws.iter().cloned());
                         self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                         continue;
+                    }
+                    if d < 15.0 {
+                        pb.body.swing_cheeks(&mut laid.skin, laid.skull, laid.turn, Mat4::from_translation(a.pos), t);
                     }
                     let draws = pb.body.wears(laid, t, Mat4::from_translation(a.pos));
                     out.extend(draws.iter().cloned());

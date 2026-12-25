@@ -8,9 +8,9 @@ use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::{affine_mul, Affine};
 use foreplay_people::attire::Attire;
-use foreplay_people::{FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
+use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
 use foreplay_eris::inner::Feels;
-use foreplay_motion::feeling::Heart;
+use foreplay_motion::feeling::{Heart, Manner};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_instinct_bridge::{face_muscles_to_instinct, instinct_to_face_muscles};
 use foreplay_persona::aging::CreaseTable;
@@ -67,6 +67,10 @@ pub struct GamePerson {
     lived: Option<f32>,
     /// How the feeling holds the head, against the neck.
     pub nod: Quat,
+    /// Their cheeks, and when they last moved.
+    cheeks: Option<Cheeks>,
+    swung: Option<f32>,
+    smile: f32,
 }
 
 /// A body as a pose has it.
@@ -219,8 +223,9 @@ impl GamePerson {
         let coat = SkinCoat::new(&person, &done.colours, looks.melanin);
         let eyes = (done.globes[0].centre + done.globes[1].centre) * 0.5;
         let parts = done.live_face(&person, looks);
-        let heart = Heart::new(person.recipe.seed);
-        Some(Self { clothes: Vec::new(), attire: None, feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
+        let cheeks = Cheeks::new(&person);
+        Some(Self { attire: None, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -240,6 +245,7 @@ impl GamePerson {
         let [down, left, lean] = felt.head.map(f32::to_radians);
         self.nod = Quat::from_rotation_y(left) * Quat::from_rotation_x(down) * Quat::from_rotation_z(-lean);
         let m = self.person.live_face(&instinct_to_face_muscles(&felt.face), t);
+        self.smile = (m.zygomaticus_major[0] + m.zygomaticus_major[1]) * 0.5;
         if let Some(w) = &mut self.wrinkles {
             w.face = CreaseTable::face(&m);
         }
@@ -247,6 +253,22 @@ impl GamePerson {
         for (v, (at, c)) in Arc::make_mut(&mut self.face).vertices.iter_mut().zip(self.parts.with(&now, &m)) {
             (v.pos, v.color) = (at.into(), [c.x, c.y, c.z, 1.0]);
         }
+    }
+
+    /// They have just stumbled or the like: see [`Heart::caught`].
+    pub fn caught(&mut self, strength: f32, toward: [f32; 2]) {
+        self.heart.caught(strength, toward);
+    }
+
+    /// Lets the cheeks come after the head at game time `t`, on a `skin` from
+    /// [`Person::pose`] with the skull as in [`Self::draws`].
+    pub fn swing_cheeks(&mut self, skin: &mut [[f32; 3]], skull: Vec3, turn: Quat, model: Mat4, t: f32) {
+        let Some(c) = &mut self.cheeks else { return };
+        let dt = self.swung.map_or(0.0, |l| t - l);
+        self.swung = Some(t);
+        let (_, way, _) = model.to_scale_rotation_translation();
+        c.step(model.transform_point3(skull), way * turn, self.smile, dt);
+        c.lay(skin, turn);
     }
 
     /// Draws the person with `skin` from [`Person::pose`], the skull's joint at

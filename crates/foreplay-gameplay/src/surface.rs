@@ -1648,6 +1648,9 @@ impl WorldQuery for CausalWorldOverlay<'_> {
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
         self.inner.water_at(p, t)
     }
+    fn calm_water(&self, p: Vec3, t: f32) -> Option<f32> {
+        self.inner.calm_water(p, t)
+    }
     fn solid(&self, p: Vec3) -> bool {
         self.inner.solid(p)
     }

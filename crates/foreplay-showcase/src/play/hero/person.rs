@@ -233,6 +233,7 @@ impl PersonBody {
         if let Some(s) = self.body.skin.as_mut() {
             s.lay(&mut laid.skin, t);
         }
+        self.body.swing_cheeks(&mut laid.skin, laid.skull, laid.turn, model, t);
         self.laid.clone_from(&laid);
         if self.busy {
             return Vec::new();

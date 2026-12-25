@@ -3,8 +3,9 @@
 //! for a blink and a few for every feeling; whoever is near shows what Eris says they feel.
 
 use foreplay_eris::inner::Feels;
+use foreplay_eris::living::life::Nature5;
 use foreplay_motion::face_instinct::FaceMuscleState;
-use foreplay_motion::feeling::Heart;
+use foreplay_motion::feeling::{Heart, Manner};
 use foreplay_people::FaceMuscles;
 use foreplay_persona::face_instinct_bridge::instinct_to_face_muscles;
 
@@ -54,8 +55,9 @@ pub struct Mien {
 
 impl Mien {
     /// `own` is 0..1 and theirs alone.
-    pub fn new(seed: u64, own: f32) -> Self {
-        Self { heart: Heart::new(seed), feeling: 0, step: 0, since: 0.0, blink: 4.0 * own, often: 2.5 + 3.0 * own }
+    pub fn new(seed: u64, n: &Nature5, own: f32) -> Self {
+        let manner = Manner::of(n.social, n.kind, n.hot, n.bold, n.honest);
+        Self { heart: Heart::new(seed).with(manner), feeling: 0, step: 0, since: 0.0, blink: 4.0 * own, often: 2.5 + 3.0 * own }
     }
 
     pub fn go(&mut self, feels: &Feels, dt: f32) {

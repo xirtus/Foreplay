@@ -3,13 +3,14 @@
 //! rolled up beside it like horns. Measured on photographs (iNaturalist,
 //! looked at only). One unit is the width of its disc; ahead is -x.
 
-use crate::batray::Kind;
+use crate::batray::{Goes, Kind};
 use crate::coat::smooth;
 use crate::garibaldi::{along as level, noise};
 use crate::shape::{both, cut, egg, join, limb};
 use crate::swim::Stroke;
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::fins;
 
 /// Front and rear edge of the disc, by the way out from its middle.
 const LEAD: &[[f32; 2]] = &[
@@ -74,8 +75,7 @@ pub static MANTA: Kind = Kind {
         turn: 0.55,
         rises: false,
     },
-    beat: [0.20, 0.34],
-    swing: 0.30,
+    goes: Goes::Wings(&fins::MANTA),
 };
 
 fn edges(s: f32) -> [f32; 2] {

@@ -69,6 +69,7 @@ pub mod face_mix;
 pub mod grip;
 pub mod inner_body;
 pub mod inner_rig;
+pub mod cheeks;
 pub mod jiggle;
 pub mod life;
 mod limb_form;
@@ -107,6 +108,7 @@ pub use foreplay_motion::own::Style;
 pub use inner_body::{
     BodyScan, CREDIT as BODY_SCAN_CREDIT, Fibre, InnerBody, Part, Tissue, landmarks,
 };
+pub use cheeks::Cheeks;
 pub use jiggle::{Jiggle, JiggleControls, JiggleDrive, breath_field, breathe, slack_at};
 pub use life::{Hormones, Life};
 pub use motion::Motion;
