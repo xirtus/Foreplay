@@ -19,7 +19,7 @@ struct GVIn {
 }
 
 struct GVOut {
-    @builtin(position) pos: vec4f,
+    @builtin(position) @invariant pos: vec4f,
     @location(0) world: vec3f,
     @location(1) uv: vec2f,
     // species, palette 0..1, dryness, height (m)

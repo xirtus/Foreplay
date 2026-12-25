@@ -6,6 +6,7 @@ use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::building_pieces::PieceVertex;
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -167,6 +168,60 @@ pub struct Care {
     pub alike: bool,
 }
 
+/// Keeps the light of finished bakes, so that a later start need not follow the rays again.
+pub trait LightBook: Send + Sync {
+    /// The [`Point::open`] of every point, under the name of all that decides it.
+    fn find(&self, name: u64) -> Option<Vec<f32>>;
+    fn keep(&self, name: u64, light: Vec<f32>);
+}
+
+static BOOK: OnceLock<Box<dyn LightBook>> = OnceLock::new();
+
+/// Every later bake looks its light up in this book first. The first book stays.
+pub fn set_book(book: Box<dyn LightBook>) {
+    let _ = BOOK.set(book);
+}
+
+/// Names the code here, for the names of books that outlive the program.
+#[must_use]
+pub fn code_id() -> u64 {
+    let mut h = Name::new();
+    h.0 = include_bytes!("bake.rs").iter().fold(h.0, |a, b| (a ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    h.0
+}
+
+/// A running number out of everything it was told.
+struct Name(u64);
+
+impl Name {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+    fn tell(&mut self, word: u32) {
+        self.0 = (self.0 ^ u64::from(word)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
+    }
+}
+
+/// All that the light of a bake hangs on: the shape, how it falls into pieces, and the care.
+fn name(b: &Baked, starts: &[(usize, bool, u32)], care: Care) -> u64 {
+    let mut n = Name::new();
+    n.tell(care.reach.to_bits());
+    n.tell(care.rays as u32);
+    n.tell(u32::from(care.alike));
+    for &(first, small, shape) in starts {
+        // which shape it is matters only where pieces of one shape share their light
+        [first as u32, u32::from(small), if care.alike { shape } else { 0 }].into_iter().for_each(|w| n.tell(w));
+    }
+    for p in &b.points {
+        for x in p.pos.to_array().into_iter().chain(p.normal.to_array()) {
+            n.tell(x.to_bits());
+        }
+        n.tell(u32::from(p.stuff == Stuff::Stucco));
+    }
+    b.indices.iter().for_each(|&i| n.tell(i));
+    n.0
+}
+
 /// Bakes the finest level of every piece, with much care. The ground at height 0 shades too.
 #[must_use]
 pub fn bake(model: &BuildingModel, reach: f32) -> Baked {
@@ -215,6 +270,11 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
             let t = if flip { [t[0], t[2], t[1]] } else { [t[0], t[1], t[2]] };
             out.indices.extend(t.map(|i| i + base));
         }
+    }
+    let book = BOOK.get().map(|b| (b, name(&out, &starts, care)));
+    if let Some(light) = book.as_ref().and_then(|(b, name)| b.find(*name)).filter(|l| l.len() == out.points.len()) {
+        out.points.iter_mut().zip(light).for_each(|(p, open)| p.open = open);
+        return out;
     }
     let tree = Tree::new(out.triangles());
     let all = rays(care.rays);
@@ -291,6 +351,9 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
         for k in 0..n {
             out.points[to + k].open = out.points[from + k].open;
         }
+    }
+    if let Some((b, name)) = book {
+        b.keep(name, out.points.iter().map(|p| p.open).collect());
     }
     out
 }

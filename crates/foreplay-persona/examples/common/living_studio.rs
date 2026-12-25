@@ -11,9 +11,8 @@ use bevy_math::{Mat3, Vec2, Vec3};
 use foreplay_people::{LivingSkin, Person, basis::Basis, living::SkinVertex};
 use foreplay_persona::face_detail::{RegionSample, SkinLook, fbm, skin_albedo, worley2};
 use foreplay_persona::face_space::{EyeGlobe, vertex_normals};
-use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, hair_part, people_face_styled, people_hair_styled, people_params, scalp};
-use foreplay_persona::haircut::CutPlan;
-use foreplay_persona::scalp_hair::{HairStyle, GrownStrand, HairOpacityMap, brow_colour, hair_under_hair, shade_hair};
+use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, people_face_styled, people_hair_styled, people_scalp_styled, people_params};
+use foreplay_persona::scalp_hair::{GrownStrand, HairOpacityMap, HairPaint, HAIR_BIAS, brow_colour, shade_hair};
 use foreplay_persona::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, ggx, shade_eye, shade_skin,
 };
@@ -238,10 +237,7 @@ struct Mats<'a> {
     faces: &'static foreplay_persona::face_space::FaceRegions,
     mean: &'static [[f32; 3]],
     seed: u32,
-    hair: Vec3,
-    part: f32,
-    cut: Option<CutPlan>,
-    ears: Vec<f32>,
+    hair: HairPaint,
 }
 
 impl Mats<'_> {
@@ -450,11 +446,6 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
         let dense = |res: usize| 0.000_07 * 1.5 * k * res as f32 / (2.0 * half);
         [(lights[0].dir, 1024), (Vec3::new(0.15, 1.0, 0.35).normalize(), 512)].map(|(d, res)| HairOpacityMap::build(&hair, d, crown, half, res, dense(res)))
     });
-    // The same cut that `people_hair_styled` grows.
-    let cut = match params.hair {
-        HairStyle::Cut(c) => Some(c.plan().varied(s.person.recipe.seed as u32)),
-        _ => None,
-    };
     let mats = Mats {
         s,
         look: s.living.look(),
@@ -467,15 +458,13 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
             lip_colour: params.lip_colour,
             bare: 1.0,
             uneven: params.uneven,
+            makeup: params.makeup.for_face(&params),
             ..SkinLook::default()
         },
         faces: &face_rig().expect("face rig").regions,
         mean: &Basis::builtin().base,
         seed: params.seed,
-        hair: params.hair_colour,
-        part: cut.as_ref().map_or_else(|| hair_part(s.person), |c| c.part.map_or(9.0, |p| p / 3.5)),
-        cut,
-        ears: scalp().ears(),
+        hair: people_scalp_styled(s.person, &params),
     };
     let pr: Vec<_> = fine.pos.iter().map(|&p| cam.project(p, w, h)).collect();
     let eyes: Vec<(Vec<Option<Vec3>>, Vec<[u32; 3]>)> = face
@@ -535,7 +524,7 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
                             1 => {
                                 let c = skin_pixel(&mats, &fine, tris, hit, &cam, &lights, &ao, hit.z / (cam.focal * h as f32));
                                 let p = (0..3).map(|k| fine.pos[fine.tris[hit.tri as usize][k] as usize] * hit.b[k]).sum::<Vec3>();
-                                let [key, sky] = under_hair(hair_shade.as_ref(), p);
+                                let [key, sky] = hair_shade.as_ref().map_or([1.0; 2], |m| [m[0].soft_transmittance(p, 0.35), m[1].soft_transmittance(p, 0.6)]);
                                 c * (0.25 + 0.5 * key + 0.25 * sky)
                             }
                             k if k >= GARB => {
@@ -672,7 +661,7 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
         let edge = (cloth / 0.004).clamp(0.0, 1.0);
         let c = s.cloth_colour * (1.0 - 0.5 * wet) * (0.55 + 0.45 * edge);
         let knit = 1.0 + 0.10 * ((r0.y * 5200.0).sin() * (r0.x * 5200.0).sin()) * (1.0 - px / 0.0006).max(0.0);
-        let pt = SkinPoint { p, n, nd: n, albedo: c * knit, roughness: 0.75 - 0.2 * wet, ao, cavity: 0.0, thin: 0.0 };
+        let pt = SkinPoint { p, n, nd: n, albedo: c * knit, roughness: 0.75 - 0.2 * wet, ao, cavity: 0.0, thin: 0.0, pearl: Vec3::ZERO, tilt: Vec3::ZERO };
         return shade_skin(&pt, v, lights, |n| room_soft(n));
     }
     match s.paint {
@@ -685,7 +674,7 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
                 let hot = ((most - 1.0) / 0.35).clamp(0.0, 1.0);
                 c = Vec3::splat(0.55).lerp(Vec3::new(0.03, 0.18, 0.9), cold).lerp(Vec3::new(0.9, 0.08, 0.03), hot * (1.0 - 0.6 * cold));
             }
-            let pt = SkinPoint { p, n, nd, albedo: c, roughness: 0.55, ao, cavity: 0.0, thin: 0.0 };
+            let pt = SkinPoint { p, n, nd, albedo: c, roughness: 0.55, ao, cavity: 0.0, thin: 0.0, pearl: Vec3::ZERO, tilt: Vec3::ZERO };
             return shade_skin(&pt, v, lights, |n| room_soft(n));
         }
         Paint::Skin => {}
@@ -721,12 +710,8 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
     // More hair under the hair, where the strands let the skin through.
     let mut scalp = 0.0;
     if s.hair_strands > 0 {
-        let (hair, hidden) = hair_under_hair(q, m.hair, m.part, m.seed, px * 100.0);
-        let (hair, hidden) = match &m.cut {
-            Some(c) => c.under(q, (hair, hidden), m.hair, m.seed, px * 100.0),
-            None => (hair, hidden),
-        };
-        scalp = hidden * (1.0 - at(&|i| m.ears[i]));
+        let (hair, hidden) = m.hair.at(q, px * 100.0);
+        scalp = hidden;
         albedo = albedo.lerp(hair, scalp);
     }
     // Water between beads soaks and darkens the surface a little.
@@ -734,7 +719,8 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
     albedo *= 1.0 - 0.10 * w.film;
     let nail = 0.0_f32;
     let rough = (0.50 - 0.05 * r.face - 0.05 * nail) * (1.0 - 0.45 * w.film);
-    let rough = rough + (0.85 - rough) * scalp;
+    let made_up = skin_look.makeup.finish(q, &r, &skin_look, rough);
+    let rough = made_up.rough + (0.85 - made_up.rough) * scalp;
     let pt = SkinPoint {
         p,
         n,
@@ -744,6 +730,8 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
         ao: ao * (1.0 - 0.45 * trough),
         cavity: 0.08 * trough,
         thin: r.ears * 0.6 + r.nose * 0.1,
+        pearl: made_up.pearl * (1.0 - scalp),
+        tilt: made_up.tilt,
     };
     let mut c = shade_skin(&pt, v, lights, |n| room_soft(n));
     // Reflections: broad on dry skin, sharp on wet.
@@ -838,7 +826,7 @@ fn hair_piece(
     let [key, sky] = under_hair(shade, pm);
     let mut c = colour.powf(0.8) * room_soft(Vec3::Y) * (0.25 + 0.75 * sky) * 0.6;
     for (i, l) in lights.iter().enumerate() {
-        let head = l.shadow.as_ref().map_or(1.0, |m| m.visibility(pm, 0.002, 1));
+        let head = l.shadow.as_ref().map_or(1.0, |m| m.visibility(pm, HAIR_BIAS, 1));
         let through = if i == 0 { key } else { 0.35 + 0.65 * sky };
         c += shade_hair(tang, v, l.dir, l.colour, head * through, colour);
     }

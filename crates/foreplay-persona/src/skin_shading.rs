@@ -351,6 +351,10 @@ pub struct SkinPoint {
     pub cavity: f32,
     /// 0..1 thinness (ears, nose wings, fingers): back-lit translucency.
     pub thin: f32,
+    /// Extra mirror colour of pearl or glitter on the skin ([`crate::makeup::Finish`]).
+    pub pearl: Vec3,
+    /// How the flake at this point is tilted off the skin.
+    pub tilt: Vec3,
 }
 
 /// GGX specular (with Smith G and Schlick F), times N.L.
@@ -405,6 +409,10 @@ pub fn shade_skin(
         let lobe = 0.8 * ggx(gloss, v, l.dir, s.roughness, 0.028)
             + 0.5 * ggx(gloss, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
+        if s.pearl != Vec3::ZERO {
+            let flake = (gloss + s.tilt).normalize_or(gloss);
+            spec_col += s.pearl * l.colour * ggx(flake, v, l.dir, 0.42, 0.9) * sn;
+        }
     }
     let a = s.ao;
     let ambient = sky(s.n) * Vec3::new(a.powf(0.7), a, a.powf(1.2));
@@ -803,6 +811,8 @@ mod tests {
             ao: 1.0,
             cavity: 0.0,
             thin: 0.0,
+            pearl: Vec3::ZERO,
+            tilt: Vec3::ZERO,
         };
         let lights = [SkinLight {
             dir: Vec3::new(-0.3, 0.0, 1.0).normalize(),

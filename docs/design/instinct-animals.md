@@ -64,6 +64,48 @@ Dolphins kick and glide below their cruising speed, brake with their flippers,
 bank into turns, and stop beating in the air (`Swimmer::aloft`). A larger one
 beats more slowly (`Swimmer::size`).
 
+### A dolphin at its ease
+
+Traced from a film of a bottlenose that swam past a reef (`Way::loose`):
+
+| | Filmed | Here |
+| --- | --- | --- |
+| One kick | 1.76 s | 1.75 s |
+| Chest, up and down | 15° and 14° | 10° and 19° |
+| Trunk rises and sinks | about 0.05 lengths | 0.05 |
+| Glide after it | about 3.5 s | two thirds of the time |
+
+The whole body goes along with the kick: the chest dips as the tail comes up,
+the back arches in one round curve, the trunk rises and sinks. It never swims
+along a string: it wanders to both sides and up and down on its way, and lolls.
+The orca does the same more slowly; its numbers are a guess.
+
+### Play
+
+Eris picks what a dolphin would like (`foreplay_eris::play`), the swimmer does it:
+
+| `Swimmer` | What |
+| --- | --- |
+| `lean` | over to its left, in radians, in its own time |
+| `play(Move::Roll { left, turns })` | round its long axis, and on |
+| `play(Move::Nudge)` | a push of the beak, the head up at its end |
+| `play(Move::Nod)`, `play(Move::Tilt { left })` | the head twice up and down; to one side |
+| `hang = Some(up)` | brakes and hangs in the water with its nose so far up |
+| `playing()` | what runs now; `play` says no while one runs |
+
+In a leap the game moves it and sets `aloft`, `tilt` along the path and the real
+`speed`. The body lies along that path by itself (`Beat::flies`): straight as it
+leaves, round over the top, in snout first with the flukes following, as wild
+dolphins did on film.
+
+## Nothing shakes
+
+`nobody_shakes` in `foreplay-swell` steps the whole reef and fails when an
+animal goes to and fro from picture to picture, at 60 or 24 a second. Two
+things did that. Far animals were stepped every second or fourth time, so they
+stopped and went: thin out what they decide, never how they move. And rocks
+pushed them out at once: ease the push.
+
 ## Bony fish
 
 Which kind has which way is a list in `foreplay_fauna::bony` (`ways.rs`).
