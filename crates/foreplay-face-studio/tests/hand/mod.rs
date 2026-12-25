@@ -83,7 +83,7 @@ impl Hand {
     /// Scrolls the page until the thing can be clicked, and says where it is.
     pub fn reach(&mut self, id: &str) -> Rect {
         let area = Rect::from_min_max(
-            egui::pos2(0.0, 110.0),
+            egui::pos2(0.0, 180.0),
             self.size.to_pos2() - vec2(0.0, 12.0),
         );
         for _ in 0..90 {

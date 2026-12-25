@@ -116,7 +116,25 @@ impl FaceStudioPanel {
             Self::waiting(ui, area, "Drawing the body");
             return;
         };
-        Self::show(ui, area, [p.width, p.height], t.id());
+        let dressed = p.dressed;
+        let (at, _) = Self::show(ui, area, [p.width, p.height], t.id());
+        if dressed < 1.0 {
+            let track = Rect::from_min_size(
+                at.left_top() + vec2(at.width() * 0.5 - 90.0, 46.0),
+                vec2(180.0, 4.0),
+            );
+            let p = ui.painter();
+            p.text(
+                track.center_top() - vec2(0.0, 14.0),
+                Align2::CENTER_CENTER,
+                "Getting dressed",
+                FontId::proportional(13.5),
+                PALE,
+            );
+            p.rect_filled(track, 2.0, Color32::from_black_alpha(120));
+            let done = track.with_max_x(track.left() + track.width() * dressed.max(0.02));
+            p.rect_filled(done, 2.0, PINK);
+        }
         if response.dragged() {
             let by = response.drag_delta();
             self.body_look.yaw = (self.body_look.yaw - by.x * 0.6).rem_euclid(360.0);
