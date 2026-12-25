@@ -145,6 +145,13 @@ things did that. Far animals were stepped every second or fourth time, so they
 stopped and went: thin out what they decide, never how they move. And rocks
 pushed them out at once: ease the push.
 
+A game that steps its animals more seldom than it draws them has to draw them
+between their last two steps, or they stand and hop: `Between` in
+`foreplay-swell/src/between.rs`. Ease a turn, a nose or a brake in two stages:
+one stage starts at full speed, and at the end of a tail that is a jerk. A sign,
+an integer or "the nearest one" must never reach a bone directly. The tests
+`nobody_jerks` hold every bone of every animal in the surf game to that.
+
 ## Bony fish
 
 Which kind has which way is a list in `foreplay_fauna::bony` (`ways.rs`).
