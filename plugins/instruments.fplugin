@@ -6,13 +6,15 @@
   "status": "experimental",
   "crate": "foreplay-showcase",
   "paths": [
-    "crates/foreplay-showcase/src/play/instruments.rs"
+    "crates/foreplay-showcase/src/play/instruments.rs",
+    "crates/foreplay-showcase/src/play/jointed.rs"
   ],
   "entry": [
     "instruments::piano",
     "instruments::guitar",
     "instruments::drums",
-    "instruments::stick"
+    "instruments::stick",
+    "jointed::Jointed"
   ],
   "used_by": [],
   "controls": {},

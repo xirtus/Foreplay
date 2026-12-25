@@ -53,6 +53,12 @@ tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-te
 iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 
+[dev-dependencies]
+foreplay-powder = { path = "../foreplay-powder" }
+foreplay-snow = { path = "../foreplay-snow" }
+# Snow and ice for photographs.
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "43de6b6" }
+
 [lints]
 workspace = true
 

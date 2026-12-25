@@ -990,8 +990,11 @@ impl AnimalEye {
                     0.74,
                     0.30,
                     [0.80, 0.98],
-                    [0.140, 0.052, 0.017],
-                    [0.092, 0.033, 0.009],
+                    // Measured against the fur beside it: four fifths as bright in
+                    // two photographs from the side, darker and redder in one from
+                    // the front. This lies between them.
+                    [0.280, 0.138, 0.052],
+                    [0.215, 0.094, 0.030],
                     RUFF,
                 )
             },

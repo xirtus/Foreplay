@@ -8,7 +8,7 @@ use crate::plan::{Bone, bone};
 use crate::wild_coat::{BARE, Place, blend};
 use bevy_math::{Vec3, vec3};
 
-const WHITE: Vec3 = vec3(0.82, 0.69, 0.60);
+const WHITE: Vec3 = vec3(0.83, 0.72, 0.65);
 /// The clear orange of the cheeks, and the deep red round the eyes.
 const ORANGE: Vec3 = vec3(0.900, 0.300, 0.088);
 const RUST: Vec3 = vec3(0.390, 0.128, 0.040);
@@ -178,18 +178,18 @@ impl Skin {
     /// the eye.
     fn fox_lip(m: Vec3) -> ((f32, f32), f32) {
         const LINE: [[f32; 2]; 8] = [
-            [-12.0, -8.0],
-            [-20.0, -8.0],
-            [-30.0, -11.0],
-            [-45.0, -13.5],
-            [-72.0, -15.5],
-            [-92.0, -14.5],
-            [-118.0, -11.0],
+            [-12.0, -6.0],
+            [-20.0, -10.3],
+            [-26.0, -13.5],
+            [-47.0, -16.3],
+            [-69.0, -18.0],
+            [-92.0, -14.8],
+            [-118.0, -11.5],
             [-130.0, -10.5],
         ];
         let line = along(&LINE, m.z);
         let past = (-124.0 - m.z).max(0.0) + (m.z + 12.0).max(0.0);
-        let wide = 1.1 + 1.2 * smooth(-50.0, -84.0, m.z) - 0.9 * smooth(-98.0, -124.0, m.z);
+        let wide = 0.6 + 1.7 * smooth(-40.0, -84.0, m.z) - 0.9 * smooth(-98.0, -124.0, m.z);
         (((m.y - line).abs().hypot(past), wide), line)
     }
 
@@ -298,7 +298,7 @@ impl Skin {
         blend(
             &mut c,
             vec3(0.050, 0.020, 0.010),
-            smooth(2.6, 0.0, smudge + 1.0 * torn + 1.4 * pepper) * 0.78,
+            smooth(2.6, 0.0, smudge + 1.0 * torn + 1.4 * pepper) * 0.10,
         );
         // White lips, chin and cheeks.
         let low = smooth(
@@ -322,7 +322,7 @@ impl Skin {
         blend(
             &mut c,
             vec3(0.095, 0.034, 0.015),
-            smooth(1.5, 0.4, tear + 0.4 * torn) * 0.75,
+            smooth(1.9, 0.0, tear + 0.4 * torn) * 0.16,
         );
         let patch = stroke(
             m,
@@ -334,8 +334,8 @@ impl Skin {
         );
         blend(
             &mut c,
-            BLACK * 0.6,
-            smooth(2.4, 0.0, patch + 0.9 * torn + 1.8 * pepper) * 0.80,
+            vec3(0.075, 0.038, 0.022),
+            smooth(2.4, 0.0, patch + 0.9 * torn + 1.8 * pepper) * 0.45,
         );
         c
     }
@@ -368,7 +368,7 @@ impl Skin {
                 (across + 0.28 - 0.25 * up).abs() + 0.10 * streak,
             ) * smooth(0.80, 0.60, up)
                 * smooth(0.12, 0.30, up);
-            c = c.lerp(vec3(0.030, 0.022, 0.020), 0.90 * deep);
+            c = c.lerp(vec3(0.030, 0.022, 0.020), 0.62 * deep);
             // The black of the back comes round the inner edge and the tip.
             let rim =
                 smooth(0.84, 0.93, across).max(smooth(0.93, 0.98, up)) * smooth(0.12, 0.30, up);

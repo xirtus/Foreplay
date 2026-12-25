@@ -146,12 +146,12 @@ impl Skin {
         let m = mask::over(mask::LYNX, m).1;
         let mm = 0.001 / crate::lynx::SIZE;
         // The throat behind it is close-haired, or it would drown the ruff.
-        let throat = smooth(-8.0, -26.0, m.z) * smooth(-150.0, -110.0, m.z) * smooth(-150.0, -110.0, m.y) * smooth(44.0, 32.0, m.x);
+        let throat = smooth(-8.0, -26.0, m.z) * smooth(-150.0, -110.0, m.z) * smooth(-96.0, -70.0, m.y) * smooth(38.0, 26.0, m.x);
         spot.hair += (spot.hair.min(30.0 * mm) - spot.hair) * throat;
         let long = 56.0 - 4.0 * smooth(40.0, -20.0, m.z);
         // Behind the ears it goes over into the nape.
         let nape = 34.0 * smooth(-84.0, -112.0, m.y);
-        let sides = 44.0 * smooth(-70.0, -105.0, m.y) * smooth(-70.0, -20.0, m.z);
+        let sides = 52.0 * smooth(-66.0, -96.0, m.y) * smooth(40.0, 10.0, m.z);
         spot.hair = spot.hair.max((long * smooth(28.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)).max(sides) * mm);
         let wide = 9.0 + 2.0 * smooth(30.0, -10.0, m.z);
         let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.78 + 0.22 * smooth(26.0, -8.0, m.z)) * smooth(25.0, 32.0, m.x + 1.5 * ragged);

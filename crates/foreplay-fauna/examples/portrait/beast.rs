@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "lynx")
+    matches!(name, "brown bear" | "house mouse" | "lynx")
 }
 
 pub struct Beast {
@@ -389,10 +389,17 @@ impl Beast {
                     && long > 0.012;
                 let on = usize::from(grown.vertices[ids[0]].bones[0]);
                 let bear = plan.name == "brown bear";
-                if layered(plan.name) && long > if bear { 0.005 } else if on == bone::HEAD { 0.002 } else { 0.013 } {
+                if layered(plan.name) && long > if bear { 0.005 } else if on == bone::HEAD && plan.name == "lynx" { 0.002 } else { 0.013 * fine } {
                     let fall = if bear {
                         // A bear's is long enough to fall under its own weight.
-                        Fall { stand: 0.62, salt: 1.0, hang: smooth(0.030, 0.075, long), tufted: false }
+                        // On crown and cheeks it stands out, and closes the step to
+                        // the ruff behind.
+                        let rim = if on == bone::HEAD { smooth(0.030, 0.060, long) } else { 0.0 };
+                        Fall { stand: 0.62 + 0.95 * rim, salt: 1.0, hang: smooth(0.030, 0.075, long) * (1.0 - 0.65 * rim), tufted: false }
+                    } else if plan.name != "lynx" {
+                        // A ruff hangs; it does not bristle.
+                        let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
+                        Fall { stand, salt: 1.0, hang: 0.0, tufted: false }
                     } else {
                         // Close on the face, in small locks; a ruff hangs and does not bristle.
                         let (stand, salt) = match on {
@@ -406,7 +413,7 @@ impl Beast {
                         };
                         Fall { stand, salt, hang: 0.0, tufted: true }
                     };
-                    pelt(&mut tris, (root, n, lie), (long, fall), colour, rng);
+                    pelt(&mut tris, (root, n, lie), (long, fall), colour, fine, rng);
                     continue;
                 }
                 hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft), rng);
@@ -745,7 +752,7 @@ struct Fall {
 /// of the coat, and through it fewer, stiffer guard hairs, pale before their
 /// black tips. Both gather in locks which close towards their ends, and part
 /// where the skin bends.
-fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (f32, Fall), colour: Vec3, rng: &mut Rng) {
+fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (f32, Fall), colour: Vec3, fine: f32, rng: &mut Rng) {
     let Fall { stand, salt, hang, tufted } = fall;
     // Broad clumps, and the narrow locks they fall into.
     let nearest = |size: f32, seed: f32| {
@@ -761,7 +768,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (
         }
         (best.0.sqrt() / size, best.1, best.2)
     };
-    let (broad, narrow) = if tufted { (0.21 * long + 0.002, 0.09 * long + 0.0012) } else { ((0.42 - 0.16 * hang) * long + 0.002, 0.12 * long + 0.0015) };
+    let (broad, narrow) = if tufted { (0.21 * long + 0.002, 0.09 * long + 0.0012) } else { ((0.42 - 0.16 * hang) * long + 0.002 * fine, 0.12 * long + 0.0015 * fine) };
     let clump = nearest(broad, 0.0);
     let lock = nearest(narrow, 31.0);
     let flat = |v: Vec3| v - n * v.dot(n);
@@ -783,7 +790,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (
     let phase = 6.0 * rng.next();
     let crimp = if guard { 0.0 } else { 0.022 * long };
     let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t.sqrt() + side * crimp * ((turns * t + phase).sin() - phase.sin());
-    let half = if guard { 0.000_17 } else { 0.000_12 } * (0.8 + 0.4 * rng.next());
+    let half = if guard { 0.000_17 } else { 0.000_12 } * fine * (0.8 + 0.4 * rng.next());
     let face = (side.cross(start) * 0.5 + n + own * 0.7).normalize_or(n);
     let shade = (1.0 + (0.12 + 0.20 * free) * (rng.next() - 0.5)) * (0.86 + 0.28 * lock.2) * if tufted { 1.0 + 0.24 * (0.3 + 0.7 * salt) * (clump.2 - 0.5) } else { 0.94 + 0.12 * clump.2 };
     // Tufts lie over one another like shingles: dark under the edge of each.

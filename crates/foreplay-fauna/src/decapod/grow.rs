@@ -115,6 +115,24 @@ fn spike(at: Vec3, way: Vec3, long: f32, wide: f32) -> Rows {
     .unzip()
 }
 
+/// A blunt spine that grows out of a crusted shell with a wide foot.
+fn spine(at: Vec3, way: Vec3, long: f32, wide: f32) -> Rows {
+    let way = way.normalize_or(Vec3::Y);
+    [
+        [-0.25, 1.75],
+        [0.0, 1.45],
+        [0.16, 1.02],
+        [0.38, 0.72],
+        [0.66, 0.50],
+        [0.87, 0.32],
+        [0.97, 0.16],
+        [1.0, 0.0],
+    ]
+    .iter()
+    .map(|&[t, r]: &[f32; 2]| (at + way * long * t, Vec3::splat(wide * r)))
+    .unzip()
+}
+
 /// A blade that is wide in the middle and round at its end.
 fn blade(long: f32, wide: f32, thick: f32) -> Rows {
     [
@@ -166,6 +184,7 @@ impl Heap {
             size,
             up: Vec3::Y,
             full,
+            fork: None,
         });
         self.all.last_mut().expect("it was put there")
     }
@@ -233,6 +252,15 @@ impl Plan {
             .unzip()
     }
 
+    /// How much of its shell lies behind the horns of a forked snout.
+    #[must_use]
+    pub fn trunk(&self) -> f32 {
+        let end = self.fork.map_or(f32::MAX, |f| f[0]);
+        let rows = self.shell.len() as f32 - 1.0;
+        let on = self.shell.iter().filter(|r| r[0] > end).count() as f32;
+        (rows - (on - 2.0).max(0.0)) / rows
+    }
+
     /// All its armour. `hairs` is the share of its bristles that are drawn.
     #[must_use]
     pub fn pieces(&self, hairs: f32) -> Vec<Piece> {
@@ -254,9 +282,10 @@ impl Plan {
     }
 
     fn put_shell(&self, h: &mut Heap) {
-        let shell = h
-            .put(Part::Shell, [0, 0], self.full, self.shell_rows())
-            .clone();
+        let shell = h.put(Part::Shell, [0, 0], self.full, self.shell_rows());
+        shell.fork = self.fork;
+        let shell = shell.clone();
+        let trunk = self.trunk();
         // Thorns: those named, on both sides, and rows of small ones.
         for (i, t) in self.thorns.iter().enumerate() {
             for side in [1.0f32, -1.0] {
@@ -264,9 +293,14 @@ impl Plan {
                     continue;
                 }
                 h.side = if t.u == 0.0 { 0.0 } else { side };
-                let (at, _) = shell.form(t.u * side, t.t);
+                let (at, out) = shell.form(t.u * side, t.t * trunk);
                 let way = Vec3::from(t.way) * vec3(side, 1.0, 1.0);
-                h.put(Part::Thorn, [i, 0], 1.0, spike(at, way, t.long, t.wide));
+                let rows = if self.moss > 0 {
+                    spine(at - out * 0.5 * t.wide, way, t.long, t.wide)
+                } else {
+                    spike(at, way, t.long, t.wide)
+                };
+                h.put(Part::Thorn, [i, 0], 1.0, rows);
             }
         }
         let (many, long) = self.rough;
@@ -275,9 +309,14 @@ impl Plan {
             // Spread evenly, with a shake.
             let t = 0.14 + 0.72 * ((n * 0.618_034).fract() + 0.02 * own(n, 1.0));
             let u = 0.30 * (2.0 * (n + 0.5) / many as f32 - 1.0) + 0.01 * own(n, 2.0);
-            let (at, out) = shell.form(u, t);
+            let (at, out) = shell.form(u, t * trunk);
             // The face has none but those named.
-            if at.z > 0.62 * self.shell[self.shell.len() - 1][0] {
+            if at.z
+                > 0.62
+                    * self
+                        .fork
+                        .map_or(self.shell[self.shell.len() - 1][0], |f| f[0])
+            {
                 continue;
             }
             let size = long * (0.45 + 0.75 * t + 0.4 * own(n, 3.0));
@@ -286,7 +325,17 @@ impl Plan {
                 Part::Thorn,
                 [100 + i as usize, 0],
                 1.0,
-                spike(at, out * 0.42 + Vec3::Z, size, 0.42 * size),
+                if self.sideways {
+                    // Those of a crab stand up from it, blunt.
+                    spine(
+                        at - out * 0.8,
+                        out + Vec3::Z * 0.15,
+                        size + 0.8,
+                        0.62 * size,
+                    )
+                } else {
+                    spike(at, out * 0.42 + Vec3::Z, size, 0.42 * size)
+                },
             );
             // Bristles stand before each.
             for k in 0..h.many(7.0) {
@@ -297,6 +346,23 @@ impl Plan {
                     (out + vec3(own(a, 6.0), own(a, 7.0), 0.9)) * size * 0.42,
                     0.10,
                 );
+            }
+        }
+        // Weed stands in tufts, thickest on its back.
+        for i in 0..self.moss {
+            let n = 700.0 + i as f32;
+            let t = 0.12 + 0.80 * (n * 0.618_034).fract();
+            let u = 0.42 * own(n, 1.0) * (0.6 + 0.8 * own(n, 9.0).abs());
+            for k in 0..h.many(90.0) {
+                let a = n * 61.0 + k as f32;
+                let (at, out) =
+                    shell.form(u + 0.030 * own(a, 2.0), (t + 0.045 * own(a, 3.0)) * trunk);
+                let long = (1.8 + 4.5 * (own(n, 4.0) + 0.5)) * (0.6 + 0.8 * (own(a, 5.0) + 0.5));
+                let way = out + 1.5 * vec3(own(a, 6.0), own(a, 7.0), own(a, 8.0));
+                h.hair(at - out * 0.4, way.normalize() * long, 0.20);
+                if let Some(blade) = h.all.last_mut() {
+                    blade.nth = 1 + i as usize;
+                }
             }
         }
         h.side = 0.0;
@@ -412,6 +478,8 @@ impl Plan {
             (Vec3::from(e.way) * flip).normalize(),
         );
         let r = e.ball;
+        // In a crusted shell the ball sits in a cup.
+        let cup = if self.moss > 0 { 1.38 } else { 1.0 };
         let rows = [
             [-0.2, 0.55],
             [0.1, 0.62],
@@ -421,7 +489,7 @@ impl Plan {
             [1.02, 0.0],
         ]
         .iter()
-        .map(|&[t, k]| (root + way * t * e.stalk, Vec3::splat(k * r)))
+        .map(|&[t, k]| (root + way * t * e.stalk, Vec3::splat(k * r * cup)))
         .unzip();
         h.put(Part::Stalk, [0, 0], 1.0, rows);
         let mid = root + way * (e.stalk + 0.35 * r);
@@ -957,8 +1025,11 @@ mod tests {
                 .iter()
                 .filter(|p| !matches!(p.part, Part::Thorn | Part::Knob))
             {
-                for k in 0..40 * 30 {
-                    let (at, _) = p.form((k % 40) as f32 / 40.0, (k / 40) as f32 / 29.0);
+                // The shell of the largest is as wide as a hand.
+                let round = if p.part == Part::Shell { 160 } else { 40 };
+                for k in 0..round * 60 {
+                    let (at, _) =
+                        p.form((k % round) as f32 / round as f32, (k / round) as f32 / 59.0);
                     skin.push(put(p, at));
                 }
             }

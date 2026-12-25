@@ -1702,7 +1702,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             t.c.iter_mut().for_each(|c| c.p.y -= 2.0);
         }
     }
-    if std::env::var_os("PLAIN").is_some() {
+    if std::env::var_os("PLAIN").is_some() || what == "fox-like" {
         beast.tris.retain(|t| !matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS));
     }
     println!(
@@ -1830,8 +1830,17 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let cloudy = std::env::var_os("CLOUDY").is_some();
     // A black animal wants a longer exposure.
     let open_up = if matches!(plan.name, "bison" | "buffalo") { 1.55 } else { 1.15 };
+    // The photographs of the fox were taken before a wood: dark up to the tops of
+    // the trees, with a bright sky over them. Its eyes mirror that.
+    let wood = view_is == "like" && plan.name == "red fox";
     let sky = |d: Vec3| {
-        if plain {
+        if wood && !plain {
+            let edge = 0.34 + 0.05 * (d.x * 23.0).sin() + 0.04 * (d.z * 31.0).sin();
+            // A bright cloud over the camera.
+            let back = (eye - to).normalize();
+            let cloud = smooth(0.35, 0.60, d.dot(back)) * smooth(0.40, 0.46, d.y) * smooth(0.80, 0.70, d.y);
+            vec3(0.46, 0.45, 0.42).lerp(vec3(1.25, 1.38, 1.60) + vec3(3.2, 3.8, 5.0) * cloud, smooth(edge - 0.04, edge + 0.04, d.y))
+        } else if plain {
             // A studio: broad light from above and in front, a dark floor.
             // A wide lamp over the camera lies as a pale sheet on the nose, one on
             // either side of it on the eyes, which look outwards.
@@ -1863,8 +1872,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         } else {
             vec3(0.60, 0.52, 0.75)
         },
-        vec3(3.5, 3.0, 2.35) * PI * if cloudy { 0.10 } else { 0.55 },
-        if cloudy { 0.30 } else { 0.03 },
+        vec3(3.5, 3.0, 2.35) * PI * if cloudy { 0.10 } else if wood { 0.32 } else { 0.55 },
+        if cloudy { 0.30 } else if wood { 0.12 } else { 0.03 },
     );
     let tris = std::mem::take(&mut beast.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
