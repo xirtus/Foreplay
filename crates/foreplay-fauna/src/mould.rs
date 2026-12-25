@@ -18,7 +18,7 @@ impl Mould {
     pub(crate) fn new(flesh: &[Flesh], block: f32) -> Self {
         let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
         for f in flesh {
-            let r = Vec3::splat(f.ra.max(f.rb) * f.wide.max(1.0) + 2.0 * block);
+            let r = Vec3::splat(f.span() + 2.0 * block);
             low = low.min(f.a.min(f.b) - r);
             high = high.max(f.a.max(f.b) + r);
         }
