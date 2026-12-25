@@ -40,7 +40,7 @@ type Look = (&'static str, &'static [(&'static str, Dye)], &'static str);
 
 const LAWN: [Look; 4] = [
     ("Mateo", &[("jeans", Some([0.050, 0.085, 0.165])), ("t-shirt", Some([0.34, 0.075, 0.045]))], "court sneakers"),
-    ("Imani", &[("jeans", Some([0.050, 0.085, 0.165])), ("sweatshirt", Some([0.42, 0.29, 0.05]))], "canvas high tops"),
+    ("Imani", &[("cords", Some([0.030, 0.085, 0.075])), ("sweatshirt", Some([0.42, 0.29, 0.05]))], "canvas high tops"),
     ("Kenji", &[("cords", None), ("boxy t-shirt", Some([0.050, 0.105, 0.115]))], "skate shoes"),
     ("Signe", &[("jeans", Some([0.050, 0.085, 0.165])), ("hoodie", None)], "court sneakers"),
 ];
@@ -53,7 +53,7 @@ const POND: [Look; 4] = [
 ];
 
 const STREET: [Look; 4] = [
-    ("Imani", &[("jeans", Some([0.050, 0.085, 0.165])), ("sweatshirt", Some([0.42, 0.29, 0.05]))], "hockey skates"),
+    ("Imani", &[("cords", Some([0.030, 0.085, 0.075])), ("sweatshirt", Some([0.42, 0.29, 0.05]))], "hockey skates"),
     ("Kenji", &[("cords", None), ("boxy t-shirt", Some([0.050, 0.205, 0.215]))], "hockey skates"),
     ("Mateo", &[("jeans", Some([0.050, 0.085, 0.165])), ("t-shirt", Some([0.34, 0.075, 0.045]))], "hockey skates"),
     ("Signe", &[("jeans", Some([0.050, 0.085, 0.165])), ("hoodie", None)], "hockey skates"),

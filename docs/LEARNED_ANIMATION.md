@@ -389,6 +389,18 @@ On real people use `foreplay_people::playing::Athlete` for all three: `pose` fol
 stick and the steel under the boots are). Boots are `closet::SKATES`; the models of balls, sticks,
 steel, goals and ice are in `foreplay-showcase`, `play/sports.rs`.
 
+The stride is measured from film of a real player at 7 to 8 m/s: a stride of about a second, hips
+only 0.6 leg lengths over the ankles, knees at about 90 degrees, a push 0.6 to the side and 0.55
+behind, and the boot folded up level on its way home. Without the puck a racer holds the stick in
+one hand and pumps the other arm. `a_race_goes_like_a_real_one` and `who_races_pumps_an_arm` keep it
+there. How deep they sit at slower speeds is a guess between that and standing.
+
+**Roller skates** are the same system on other `Runners`: `Skater::on(Runners::Inline)` for roller
+hockey, and `ice::Glider` for whoever skates without a stick, on `Blades`, `Inline` or `Quads`.
+Wheels do not scrape sideways, so they stop with one foot dragging behind the other (a T-stop).
+Speed, width and stopping distance are held to those of about 700 skaters filmed on trails (Pernia,
+Florida Department of Transportation). `play/sports.rs::under` is what goes under the boot.
+
 ```rust
 use foreplay_motion::{ball::{Ball, Make}, duo::Build, hockey::{Icing, Skater, Want}};
 let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 0.9, 1);

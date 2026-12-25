@@ -96,7 +96,7 @@ impl Athlete {
             }
         }
         for (side, free) in [Side::Left, Side::Right].into_iter().zip(now.free).filter(|(_, free)| *free > 0.0) {
-            bend_fingers(&mut spec, side, [0.25, 0.35, 0.42, 0.48, 0.52].map(|c| c * free));
+            bend_fingers(&mut spec, side, [0.32, 0.50, 0.60, 0.66, 0.72].map(|c| c * free));
         }
         spec
     }

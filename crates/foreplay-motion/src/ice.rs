@@ -599,7 +599,7 @@ impl Glider {
         l.step(dt, wish, None);
         l.pump = [1.0; 2];
         l.pose(dt, &self.one, &mut out.body);
-        out.fingers = [Fingers { curl: 0.42, ..Fingers::default() }; 2];
+        out.fingers = [Fingers { curl: 0.62, ..Fingers::default() }; 2];
         out.edges = Some(l.edges());
     }
 }
