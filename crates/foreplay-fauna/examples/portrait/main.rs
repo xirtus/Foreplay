@@ -31,7 +31,6 @@ mod floor;
 mod garibaldi;
 mod garibaldi_inside;
 mod hippo;
-mod hippo;
 mod hummingbird;
 mod hummingbird_inside;
 mod jelly;
