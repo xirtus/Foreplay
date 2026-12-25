@@ -132,6 +132,8 @@ pub enum AnimalEye {
     ReefGold,
     /// Sardine, roosterfish, dorado: bright silver.
     Silverside,
+    /// Giant Pacific octopus: copper on white, with a level bar for a pupil.
+    Octopus,
     /// Sheephead: red.
     Sheephead,
     /// Red piranha: pale silver with a dark bar.
@@ -262,6 +264,7 @@ impl AnimalEye {
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
             Self::Silverside => 6.5,
+            Self::Octopus => 12.0,
             Self::Sheephead => 8.0,
             Self::Piranha => 6.5,
             Self::Moray => 6.8,
@@ -331,6 +334,7 @@ impl AnimalEye {
             | Self::ReefDark
             | Self::ReefGold
             | Self::Silverside
+            | Self::Octopus
             | Self::Sheephead
             | Self::Piranha
             | Self::Moray => (0.22, Vec3::ONE, 0.20),
@@ -1153,6 +1157,20 @@ impl AnimalEye {
                     [0.72, 0.58, 0.48],
                 )
                 .foil([0.56, 0.47, 0.41], 0.50)
+            },
+            Self::Octopus => Look {
+                dome: 1.35,
+                zone: 0.16,
+                white: Vec3::new(0.70, 0.62, 0.55),
+                ..look(
+                    0.75,
+                    0.34,
+                    [1.56, 0.47],
+                    [0.50, 0.235, 0.145],
+                    [0.36, 0.115, 0.065],
+                    [0.78, 0.66, 0.55],
+                )
+                .foil([0.62, 0.36, 0.26], 0.30)
             },
             Self::Sheephead => Look {
                 dome: 1.38,
