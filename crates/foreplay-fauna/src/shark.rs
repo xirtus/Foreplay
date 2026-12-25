@@ -467,15 +467,21 @@ impl Shark {
         let fleck =
             solid(p * vec3(120.0, 160.0, 160.0)) + 0.5 * solid(p * vec3(330.0, 380.0, 380.0));
         c *= 1.0 - 0.35 * smooth(0.70, 0.95, fleck);
-        // The border is torn like paper.
-        let torn = 0.0060 * noise(vec2(x * 21.0, side))
-            + 0.0032 * noise(vec2(x * 90.0, 3.0 + side))
-            + 0.0019 * noise(vec2(x * 170.0 + 60.0 * y, y * 90.0 + 5.0 * side))
-            + 0.0011 * noise(vec2(x * 400.0 + 90.0 * y, y * 330.0))
-            + 0.0008 * noise(vec2(x * 950.0, y * 900.0));
+        // The border runs in long soft waves, with a sharp notch here and
+        // there, and is frayed only in places.
+        let rough = smooth(0.0, 0.55, noise(vec2(x * 13.0 + 4.0, 8.0 + side)));
+        let notch = |k: f32, at: f32| smooth(0.42, 0.78, noise(vec2(x * k, at + side)));
+        let torn = 0.0085 * noise(vec2(x * 11.0, side))
+            + 0.0030 * noise(vec2(x * 29.0, 3.0 + side))
+            + 0.0095 * notch(38.0, 12.0)
+            - 0.0070 * notch(46.0, 21.0)
+            + (0.15 + 0.85 * rough)
+                * (0.0016 * noise(vec2(x * 170.0 + 60.0 * y, y * 90.0 + 5.0 * side))
+                    + 0.0010 * noise(vec2(x * 400.0 + 90.0 * y, y * 330.0))
+                    + 0.0007 * noise(vec2(x * 950.0, y * 900.0)));
         let torn = torn * smooth(0.02, 0.13, x);
         let white = vec3(0.74, 0.725, 0.68) * (1.0 - 0.05 * cloud.abs() - 0.03 * fine);
-        let soft = 0.0009 + 0.0040 * smooth(0.10, 0.03, x);
+        let soft = 0.0008 + 0.0014 * (1.0 - rough) + 0.0040 * smooth(0.10, 0.03, x);
         let (spot, d) = cells(q * vec2(210.0, 210.0));
         let island = x > 0.16 && noise(spot * 1.31 + 3.0) > 0.80 && d.length() < 0.30;
         let near = smooth(0.016, 0.004, (y - line).abs());
@@ -541,6 +547,66 @@ impl Shark {
         (c, lift)
     }
 
+    /// Where gill slit `i` runs at the height `y`, and how far down it that is.
+    fn cleft(&self, i: usize, y: f32, side: f32) -> (f32, f32) {
+        let k = i as f32;
+        let t = (self.slit.x - 0.0030 * k - y) / (self.slit.x - self.slit.y);
+        // Bent like a bow, the lower end further back.
+        let line = self.gills[i] - 0.016 * bump(t, 0.35)
+            + 0.010 * t.clamp(0.0, 1.2).powi(2)
+            + 0.0010 * noise(vec2(t * 9.0, k * 5.0 + side));
+        (line, t)
+    }
+
+    /// The rows of corners of the game's hide, from the snout to the tail:
+    /// closer at the head, and many along each gill slit.
+    fn rows(&self) -> Vec<f32> {
+        const FINE: usize = 4000;
+        let end = self.end();
+        let mut all = vec![0.0];
+        let (mut sum, mut last) = (0.0f32, 0.0f32);
+        for i in 1..=FINE {
+            let x = end * i as f32 / FINE as f32;
+            let plain = 420.0 * (x / end).powf(1.0 / 1.7);
+            let close: f32 = self
+                .gills
+                .iter()
+                .map(|g| 11.0 * smooth(-0.0016, 0.0028, x - g))
+                .sum();
+            sum += plain + close - last;
+            last = plain + close;
+            if sum >= 1.0 {
+                sum -= 1.0;
+                all.push(x);
+            }
+        }
+        *all.last_mut().expect("it has rows") = end;
+        all
+    }
+
+    /// Bends a row of corners so that it runs along the gill slits.
+    fn bent(&self, x: f32, a: f32, side: f32) -> f32 {
+        let (first, last) = (self.gills[0], self.gills[4]);
+        if !(first - 0.05..last + 0.05).contains(&x) {
+            return x;
+        }
+        let mut put = x;
+        for _ in 0..3 {
+            let y = self.hull(put, a).y;
+            let off = |i: usize| self.cleft(i, y, side).0 - self.gills[i];
+            put = x + if x <= first {
+                off(0) * smooth(first - 0.05, first, x)
+            } else if x >= last {
+                off(4) * smooth(last + 0.05, last, x)
+            } else {
+                let i = self.gills.iter().rposition(|g| *g <= x).unwrap_or(0).min(3);
+                let t = (x - self.gills[i]) / (self.gills[i + 1] - self.gills[i]);
+                off(i) + (off(i + 1) - off(i)) * t
+            };
+        }
+        put
+    }
+
     /// The hide with all that is cut into it, `a` from the belly 0 to the
     /// back 1.
     #[must_use]
@@ -587,17 +653,11 @@ impl Shark {
         }
 
         // Gill slits: each cheek lies over the next like a tile.
-        let span = self.slit.x - self.slit.y;
-        for (i, at) in self.gills.into_iter().enumerate() {
-            let k = i as f32;
-            let t = (self.slit.x - 0.0030 * k - y) / span;
+        for i in 0..self.gills.len() {
+            let (line, t) = self.cleft(i, y, side);
             if !(-0.05..=1.05).contains(&t) {
                 continue;
             }
-            // Bent like a bow, the lower end further back.
-            let line = at - 0.016 * bump(t, 0.35)
-                + 0.010 * t * t
-                + 0.0010 * noise(vec2(t * 9.0, k * 5.0 + side));
             let e = x - line;
             let ends = smooth(0.0, 0.10, t) * smooth(1.0, 0.92, t);
             lift += ends * 0.0030 * smooth(-0.0110, -0.0008, e) * smooth(0.0004, -0.0004, e);
@@ -654,10 +714,12 @@ impl Shark {
                     let (x, way) = if jaw == 0 {
                         (upper + behind, 1.0)
                     } else {
-                        (lower - behind, -1.0)
+                        // In front they stand behind the lip, not before it.
+                        let inside = smooth(0.34, 0.08, t);
+                        (lower + 0.0014 * inside - behind * (1.0 - inside), -1.0)
                     };
                     let n = self.out(x, a);
-                    let root = self.hull(x, a) - n * (0.0034 + 0.0010 * row as f32);
+                    let root = self.hull(x, a) - n * (0.0034 + [0.0010, 0.0026][jaw] * row as f32);
                     let e = 0.004;
                     let run = (self.hull(self.lips(a + e)[jaw], a + e)
                         - self.hull(self.lips((a - e).max(0.0))[jaw], (a - e).max(0.0)))
@@ -670,15 +732,17 @@ impl Shark {
                         * (1.0 + 0.20 * luck)
                         * (1.0 - 0.55 * row as f32)
                         * if jaw == 0 {
-                            1.0 - 0.26 * smooth(0.28, 0.04, t)
+                            1.0 - 0.42 * smooth(0.30, 0.04, t)
                         } else {
                             0.72
                         };
+                    // In front the lower jaw stands back, so there they turn
+                    // upright and stay inside the lips.
+                    let front = smooth(0.34, 0.08, t);
                     let up = if jaw == 0 {
-                        n * (0.74 - 0.48 * smooth(0.30, 0.05, t))
-                            + over * (0.55 + 0.40 * smooth(0.30, 0.05, t))
+                        (n * 0.74 + over * 0.55).lerp(vec3(0.62, -0.72, 0.0), front)
                     } else {
-                        n * 0.12 + over * 0.95
+                        (n * 0.12 + over * 0.95).lerp(vec3(0.30, 0.90, 0.0), front)
                     };
                     let tip = root + (up.normalize() + run * (0.14 * t + 0.10 * luck)) * size;
                     let half = size * if jaw == 0 { 0.47 } else { 0.31 };
@@ -818,23 +882,23 @@ impl Shark {
     #[must_use]
     pub fn grow(&self) -> Body {
         let mut c = Clay::default();
-        let (across, rows) = (110usize, 420usize);
+        let lines = self.rows();
+        let (across, rows) = (110usize, lines.len() - 1);
         let end = self.end();
         for side in [1.0f32, -1.0] {
             // Closer at the head and round the mouth.
             let spot = |k: usize| {
                 let (i, j) = (k % (across + 1), k / (across + 1));
-                (
-                    end * (j as f32 / rows as f32).powf(1.7),
-                    i as f32 / across as f32,
-                )
+                let a = i as f32 / across as f32;
+                (self.bent(lines[j], a, side), a)
             };
             let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
                 .map(|k| {
                     let (x, a) = spot(k);
                     let (p, mut colour) = self.flank(x, a, side);
                     // A corner stands for all the hide round it.
-                    let wide = end * 1.7 / rows as f32 * (x / end).powf(0.41);
+                    let j = (k / (across + 1)).clamp(1, rows);
+                    let wide = lines[j] - lines[j - 1];
                     for [i, j] in [[-0.3, -0.35], [0.3, -0.15], [-0.15, 0.3], [0.35, 0.35]] {
                         let near = vec2(x + wide * i, a + j / across as f32);
                         let near = near.clamp(Vec2::ZERO, vec2(end, 1.0));

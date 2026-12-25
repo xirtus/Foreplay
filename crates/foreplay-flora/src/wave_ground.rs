@@ -7,7 +7,7 @@ use std::f32::consts::{PI, TAU};
 use bevy_math::{Quat, Vec3};
 
 use crate::{
-    grass::{GrassLod, GrassPose, blue_grama_mesh},
+    grass::{GrassLod, GrassPose, GrassShape, blue_grama_mesh},
     grow::carry_normal,
     plant_lod::PlantSurfaceVertex,
     rng::Rng,
@@ -117,6 +117,16 @@ impl WaveGroundPatch {
     }
 
     pub fn mesh(self, lod: WaveGroundLod, pose: WaveGroundPose) -> WaveGroundMesh {
+        self.mesh_shaped(lod, pose, GrassShape::default())
+    }
+
+    /// The same with blue grama's tuft fuller, longer or limper. Its two neighbours ignore it.
+    pub fn mesh_shaped(
+        self,
+        lod: WaveGroundLod,
+        pose: WaveGroundPose,
+        shape: GrassShape,
+    ) -> WaveGroundMesh {
         let mut pose = pose;
         pose.origin_m = finite_vector(pose.origin_m);
         pose.surface_normal = finite_vector(pose.surface_normal).normalize_or(Vec3::Y);
@@ -152,6 +162,7 @@ impl WaveGroundPatch {
                         ..GrassPose::default()
                     },
                     pose.maturity,
+                    shape,
                 );
                 let mut organ_ids = Vec::with_capacity(grass.vertices.len());
                 let vertices = grass

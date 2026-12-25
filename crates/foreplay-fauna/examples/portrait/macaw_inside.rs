@@ -19,6 +19,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 /// Where things lie in a perching bird: places as the macaw has them, `map`
 /// from its millimetres along the spine to the other's, `k` its size.
 pub struct Frame<'a> {
+    /// Whether it draws all below the heel as well.
+    pub shanks: bool,
     pub body: &'a Loft,
     pub map: &'a [[f32; 2]],
     pub k: f32,
@@ -56,6 +58,7 @@ impl Frame<'_> {
 /// `deep` opens its left side. `legs` are heel and sole of either foot.
 pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3; 2], deep: bool) {
     let frame = Frame {
+        shanks: true,
         body,
         map: &[[0.0, 0.0], [100.0, 100.0]],
         k: 1.0,
@@ -425,7 +428,9 @@ pub fn below(
             knee.lerp(heel, 0.6) + out(side) * 1.6,
             1.2,
         );
-        c.bone(heel, sole, 4.0);
+        if frame.shanks {
+            c.bone(heel, sole, 4.0);
+        }
         for (dz, colour, thick) in [
             (0.0f32, NERVE, 1.3f32),
             (2.6, ARTERY, 1.1),
@@ -468,7 +473,7 @@ pub fn below(
                     shank(end * 0.9, x * 0.55, z * 0.62),
                     shank(1.0, x * 0.55, z * 0.8),
                     sole + vec3(x * 0.5 * side, 3.0, z * 0.7),
-                ],
+                ][..if frame.shanks { 3 } else { 2 }],
                 |_| 1.1,
             );
         }

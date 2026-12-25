@@ -153,8 +153,8 @@ impl GamePerson {
         let m = self.person.mesh(skin);
         let (vertices, indices) = self.coat.dress(&m, &self.indices, self.skin.as_ref());
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
-        let head = |m: &Arc<Mesh>| DynDraw { mesh: m.clone(), model: model * head };
-        [DynDraw { mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair)]
+        let head = |m: &Arc<Mesh>| DynDraw { skin: None, mesh: m.clone(), model: model * head };
+        [DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair)]
     }
 
     /// The loose clothes `dt` seconds later on a body with `skin`, as in
@@ -166,7 +166,7 @@ impl GamePerson {
                 g.step(skin, dt.min(0.05));
                 let (at, normals) = g.mesh();
                 let vertices = at.iter().zip(&normals).map(|(p, n)| vertex(*p, *n, *dye, mat::FABRIC)).collect();
-                DynDraw { mesh: Arc::new(Mesh { vertices, indices: g.triangles.iter().flatten().copied().collect() }), model }
+                DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices: g.triangles.iter().flatten().copied().collect() }), model }
             })
             .collect()
     }

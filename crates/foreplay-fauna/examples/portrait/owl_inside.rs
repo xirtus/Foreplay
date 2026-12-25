@@ -282,6 +282,7 @@ pub fn build(tris: &mut Vec<Tri>, legs: [[Vec3; 2]; 2], deep: bool) {
     );
     let slim = flesh();
     let frame = Frame {
+        shanks: true,
         body: &slim,
         map: &[
             [0.0, 0.0],
