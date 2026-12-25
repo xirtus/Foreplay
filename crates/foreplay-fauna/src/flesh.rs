@@ -625,7 +625,7 @@ impl Plan {
             "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "coyote" => (0.10, Some((0.62, 0.30))),
             // Round as a plate, turned to the front.
-            "spotted hyena" => (0.75, None),
+            "spotted hyena" => (1.05, None),
             "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
