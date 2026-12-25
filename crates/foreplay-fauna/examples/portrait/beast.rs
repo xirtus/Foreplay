@@ -327,13 +327,6 @@ impl Beast {
                 } else {
                     lie
                 };
-                // The long fur of a fox's neck falls in loose waves.
-                let lie = if plan.name == "red fox" && matches!(usize::from(grown.vertices[ids[0]].bones[0]), bone::NECK | bone::NAPE | bone::CHEST) {
-                    let stray = flow(root * 26.0) * 0.55 + flow(root * 75.0) * 0.30;
-                    (lie + stray - n * stray.dot(n)).normalize_or(lie)
-                } else {
-                    lie
-                };
                 let colour = mix(&|i| grown.vertices[i].colour);
                 let long = (0..3)
                     .map(|j| grown.vertices[ids[j]].hair * w[j])

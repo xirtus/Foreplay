@@ -62,7 +62,8 @@ impl Skin {
     fn fox_nose(p: &Place, m: Vec3) -> f32 {
         let half = along(
             &[
-                [41.0, 8.0],
+                [43.0, 0.0],
+                [41.0, 7.0],
                 [38.0, 13.5],
                 [33.0, 17.0],
                 [27.0, 18.0],
@@ -197,8 +198,8 @@ impl Skin {
         // Russet towards the neck.
         blend(
             &mut c,
-            vec3(0.470, 0.158, 0.044),
-            smooth(-185.0, -240.0, m.z) * 0.70,
+            vec3(0.400, 0.138, 0.040),
+            smooth(-165.0, -230.0, m.z) * 0.85,
         );
         let middle = smooth(104.0, 70.0, m.x + 2.0 * w);
         blend(&mut c, vec3(0.300, 0.098, 0.030), middle);
@@ -300,7 +301,10 @@ impl Skin {
             -6.0,
             m.y - along(&EDGE, m.z) + w + 7.0 * torn + 5.0 * pepper,
         );
-        blend(&mut c, WHITE, low * 0.97);
+        // Not all of it is clean: grey roots and dark hairs show between.
+        let grey = smooth(0.10, -0.60, pepper) * 0.45 + smooth(0.1, -0.5, torn) * 0.20;
+        let white = WHITE.lerp(vec3(0.300, 0.255, 0.215), grey);
+        blend(&mut c, white, low * 0.97);
         // The dark stroke from under the eye to the black where the whiskers grow.
         let tear = stroke(
             m,
@@ -366,7 +370,11 @@ impl Skin {
             let rim = rim.max(0.5 * smooth(0.96, 1.0, -across) * smooth(0.35, 0.55, up));
             c = c.lerp(vec3(0.020, 0.016, 0.015), rim);
             let root = 0.010 * smooth(0.25, -0.10, up);
-            (c, (0.011 + 0.020 * fan + root) * (1.0 - 0.6 * rim))
+            // Long cream hair hangs over the lower half of both edges.
+            let fringe = smooth(0.55, 0.85, across.abs()) * smooth(0.60, 0.25, up) * (1.0 - rim);
+            c = c.lerp(cream, 0.75 * fringe);
+            let long = 0.011 + 0.021 * fan.max(0.4 * fringe) + root;
+            (c, long * (1.0 - 0.6 * rim))
         } else {
             // Down where it goes into the cheek it has the fur of the cheek.
             let root = smooth(0.24, -0.02, up);
