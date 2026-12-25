@@ -360,7 +360,7 @@ impl Sight {
             });
         if lens || rng.next() < mirror {
             // Not quite smooth.
-            let r = rng.disc() * if lens { 0.02 } else { 0.10 };
+            let r = rng.disc() * if lens { 0.02 } else { 0.30 };
             let (x, y) = n.any_orthonormal_pair();
             let h = (n + x * r.x + y * r.y).normalize();
             let w = d - h * 2.0 * d.dot(h);

@@ -396,6 +396,19 @@ impl Plan {
         head.min(mantle)
     }
 
+    /// How far up the mantle opens at that side: its brim comes forward in the
+    /// middle of the back, and in the market squid round the siphon as well.
+    fn brim(&self, p: Vec3) -> f32 {
+        let up = p.z / p.x.hypot(p.z).max(1e-4);
+        let mut lobe = 0.055 * smooth(0.25, 1.0, up) - 0.030;
+        if self.dress == Dress::Opal {
+            // A point at each side of the siphon, and a lip under it.
+            lobe += 0.034 * smooth(0.0, 0.32, -up) * smooth(0.72, 0.42, -up)
+                + 0.026 * smooth(0.80, 1.0, -up);
+        }
+        BRIM - lobe - 0.010
+    }
+
     /// The head with the siphon, and the mantle.
     fn parts(&self, p: Vec3) -> [f32; 2] {
         let q = vec3(p.x.abs(), p.y, p.z);
@@ -432,14 +445,13 @@ impl Plan {
         );
         d = join(d, neck, 0.020);
         // The mantle, open in front. Its brim comes forward over the neck.
-        let lobe = 0.055 * smooth(0.25, 1.0, p.z / p.x.hypot(p.z).max(1e-4)) - 0.030;
         let y = p.y;
         let r = p.x.hypot(p.z);
         let steep = {
             let e = 0.01;
             ((self.wide(y + e) - self.wide(y - e)) / (2.0 * e)).hypot(1.0)
         };
-        let brim = BRIM - lobe - 0.010;
+        let brim = self.brim(p);
         let flesh = 0.0085;
         let skin = (r - self.wide(y)) / steep;
         let skin = skin.max(brim - y).max(y - BRIM - 1.004);
@@ -640,6 +652,11 @@ impl Plan {
                     smooth(0.42, 0.56, e.z / self.eye[2] + 0.10 * mid)
                         * smooth(1.33, 1.27, out + 0.10 * mid),
                 );
+                // A row of cells runs along the brim of the mantle.
+                let hem = body
+                    * smooth(0.0045, 0.0015, (p.y - self.brim(p)).abs())
+                    * smooth(self.wide(p.y) - 0.008, self.wide(p.y) - 0.004, p.x.hypot(p.z));
+                c = c.lerp(vec3(0.62, 0.26, 0.04), 0.8 * hem * smooth(-0.35, 0.05, fine));
                 // Lines of wine along the arms.
                 let stripe = smooth(0.35, 0.10, (up + 0.1).abs())
                     * arm

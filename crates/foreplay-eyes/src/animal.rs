@@ -1337,9 +1337,9 @@ impl AnimalEye {
                 .folds(0.6)
             },
             Self::Squid => Look {
-                mirror: 0.72,
+                mirror: 0.50,
                 lens: true,
-                bite: [0.26, 0.20],
+                bite: [0.30, 0.11],
                 aside: [-0.20, 0.19],
                 dome: 1.22,
                 drop: [-0.16, 0.50],
@@ -1353,7 +1353,7 @@ impl AnimalEye {
                     [0.075, 0.095, 0.16],
                     [0.16, 0.18, 0.25],
                 )
-                .pearl([0.58, 0.63, 0.76], 0.62)
+                .pearl([0.70, 0.76, 0.90], 0.66)
                 .folds(1.0)
             },
             Self::Sheephead => Look {
