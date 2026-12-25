@@ -227,6 +227,10 @@ fn shade_skin_px(
     } else {
         n
     };
+    let dressed = s.top.is_some() && on_face && knit(rest) > 0.0;
+    let on = look.makeup.finish(rest, &r, look, skin_roughness(&r, look));
+    // Cream and powder fill the pores.
+    let nd = nd.lerp(n, 0.45 * on.filled).normalize_or(n);
     let mut under = 0.0;
     let pt = SkinPoint {
         p,
@@ -246,16 +250,13 @@ fn shade_skin_px(
                 a
             }
         },
-        roughness: if s.top.is_some() && on_face && knit(rest) > 0.0 {
-            0.95
-        } else {
-            // hair scatters what bare skin would mirror
-            let bare = skin_roughness(&r, look);
-            bare + (0.95 - bare) * under
-        },
+        // Hair scatters what bare skin would mirror.
+        roughness: if dressed { 0.95 } else { on.rough + (0.95 - on.rough) * under },
         ao,
-        cavity: skin_cavity(rest, &r, look).max(0.15 * under),
+        cavity: (skin_cavity(rest, &r, look) * (1.0 - on.filled)).max(0.15 * under),
         thin: r.ears * 0.6 + r.nose * 0.1,
+        pearl: if dressed { Vec3::ZERO } else { on.pearl },
+        tilt: on.tilt,
     };
     let c = shade_skin(&pt, v, lights, |n| studio_sky(n) * s.ambient);
     match (&s.hair_key, &s.hair_sky) {
@@ -417,29 +418,13 @@ pub fn draw_hair(
         ca: Vec3,
         cb: Vec3,
     }
-    let mut work: Vec<(usize, usize)> = Vec::new();
-    for (si, st) in s.hair.iter().enumerate() {
-        for k in 0..st.strand.points.len() - 1 {
-            work.push((si, k));
-        }
-    }
-    let shade = |&(si, k): &(usize, usize)| -> Option<Seg> {
-        if k == 0 && s.stopped() {
-            return None;
-        }
+    // Colour at one point of a hair. Between points it blends: a colour for
+    // each piece would show as bands where many hairs bend at the same place.
+    let shade = |si: usize, k: usize| -> Vec3 {
         let st = &s.hair[si];
         let pts = &st.strand.points;
-        let n = pts.len();
-        let (pa, pb) = (pts[k], pts[k + 1]);
-        let a = cam.project(pa, w, h)?;
-        let b = cam.project(pb, w, h)?;
-        let t0 = k as f32 / (n - 1) as f32;
-        let t1 = (k + 1) as f32 / (n - 1) as f32;
-        let wid = |t: f32| st.strand.root_width + (st.strand.tip_width - st.strand.root_width) * t;
-        let pm = (pa + pb) * 0.5;
+        let pm = pts[k];
         let colour = st.colour_at((pm - pts[0]).length());
-        // Dark roots fade out along the segment, not from one to the next.
-        let tone = |p: Vec3| st.colour_at((p - pts[0]).length()) / colour.max(Vec3::splat(1e-4));
         // Each fibre tilts a little differently (cuticle and twist), which
         // breaks the highlight into strands.
         let jit = {
@@ -452,7 +437,8 @@ pub fn draw_hair(
             let si = si as u32;
             Vec3::new(hsh(si * 3), hsh(si * 3 + 1), hsh(si * 3 + 2)) * 0.22
         };
-        let tang = ((pb - pa).normalize_or(Vec3::Y) + jit).normalize_or(Vec3::Y);
+        let along = pts[(k + 1).min(pts.len() - 1)] - pts[k.saturating_sub(1)];
+        let tang = (along.normalize_or(Vec3::Y) + jit).normalize_or(Vec3::Y);
         let v = (cam.eye - pm).normalize();
         let tk = s.hair_key.as_ref().map_or(1.0, |m| m.transmittance(pm));
         let tsky = s.hair_sky.as_ref().map_or(1.0, |m| m.transmittance(pm));
@@ -467,21 +453,29 @@ pub fn draw_hair(
         }
         // Sky and bounce inside the hair volume.
         c += colour.powf(0.8) * studio_sky(Vec3::Y) * (0.25 + 0.75 * tsky) * 0.6;
-        Some(Seg {
-            a,
-            b,
-            wa: wid(t0) * pxs / a.2,
-            wb: wid(t1) * pxs / b.2,
-            ca: c * tone(pa),
-            cb: c * tone(pb),
-        })
+        c
+    };
+    let pieces = |si: usize| -> Vec<Seg> {
+        let strand = &s.hair[si].strand;
+        let n = strand.points.len();
+        if s.stopped() || n < 2 {
+            return Vec::new();
+        }
+        let wide = |k: usize| strand.root_width + (strand.tip_width - strand.root_width) * k as f32 / (n - 1) as f32;
+        let at: Vec<_> = strand.points.iter().enumerate().map(|(k, p)| Some((cam.project(*p, w, h)?, shade(si, k)))).collect();
+        (1..n)
+            .filter_map(|k| {
+                let ((a, ca), (b, cb)) = (at[k - 1]?, at[k]?);
+                Some(Seg { a, b, wa: wide(k - 1) * pxs / a.2, wb: wide(k) * pxs / b.2, ca, cb })
+            })
+            .collect()
     };
     let nt = threads();
-    let chunk = work.len().div_ceil(nt);
+    let share = s.hair.len().div_ceil(nt).max(1);
     let mut segs: Vec<Seg> = std::thread::scope(|sc| {
-        let hs: Vec<_> = work
-            .chunks(chunk.max(1))
-            .map(|ch| sc.spawn(move || ch.iter().filter_map(shade).collect::<Vec<Seg>>()))
+        let pieces = &pieces;
+        let hs: Vec<_> = (0..nt)
+            .map(|t| sc.spawn(move || (t * share..((t + 1) * share).min(s.hair.len())).flat_map(pieces).collect::<Vec<Seg>>()))
             .collect();
         hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
     });
@@ -667,6 +661,7 @@ impl Scene {
                 frown: self.params.frown,
                 squint: self.params.squint,
             },
+            makeup: self.params.makeup.for_face(&self.params),
             aged: self.params.aging.as_ref().map(|a| a.for_face(&self.params).skin()).unwrap_or_default(),
         }
     }
@@ -753,11 +748,13 @@ impl Scene {
                 * Mat3::from_rotation_x((-up * 24.0).to_radians());
             eye.gaze = (turn * eye.gaze).normalize_or(eye.gaze);
         }
+        let paint = self.params.makeup.for_face(&self.params);
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         if self.params.natural_lashes {
             for l in r.natural_lashes(&self.nrm, &eyes, self.params.sex_spectrum, self.params.seed) {
-                strands.push((l, Vec3::new(0.032, 0.018, 0.012)));
+                strands.push(paint.lash(l, Vec3::new(0.032, 0.018, 0.012)));
             }
+            strands.extend(paint.false_lashes(r, &self.nrm, &eyes, self.params.seed));
         }
         for l in r.lashes(&self.pos, &self.nrm, &eyes, self.params.seed) {
             if self.params.natural_lashes {
@@ -765,18 +762,19 @@ impl Scene {
             }
             let l = l.shortened(lash_length(self.params.sex_spectrum))
                 .thickened(1.0 + 0.6 * self.params.lash_fullness);
-            strands.push((l, Vec3::new(0.012, 0.009, 0.007)));
+            strands.push(paint.lash(l, Vec3::new(0.012, 0.009, 0.007)));
         }
         for b in r.stubble(&self.pos, &self.nrm, &self.params) {
             strands.push((b, brow_colour(self.params.hair_colour)));
         }
-        let brow = brow_colour(self.params.hair_colour);
+        let pencilled = paint.brow_params(&self.params);
+        let brow = paint.brow_paint(brow_colour(self.params.hair_colour));
         // Brows turn later than the hair does.
         let grey = if self.params.aging.is_some() { 0.75 * self.grey().powf(1.5) } else { 0.0 };
-        for (i, b) in r.brows(&self.pos, &self.nrm, &self.params, &eyes).into_iter().enumerate() {
+        for (i, b) in r.brows(&self.pos, &self.nrm, &pencilled, &eyes).into_iter().enumerate() {
             // Brows are darker than the hair, and dyed hair keeps natural brows.
             let turned = crate::aging::luck(self.params.seed ^ 0x6b10, i as u32) < grey;
-            strands.push((b, if turned { Vec3::new(0.40, 0.37, 0.33) } else { brow }));
+            strands.push((b, if turned { paint.brow_paint(Vec3::new(0.40, 0.37, 0.33)) } else { brow }));
         }
         self.eyes = eyes.into_iter().collect();
         self.strands = strands;

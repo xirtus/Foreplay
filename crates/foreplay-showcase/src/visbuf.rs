@@ -188,7 +188,7 @@ impl VisbufStatic {
     ) -> Option<Self> {
         let t0 = std::time::Instant::now();
         if device.limits().max_storage_buffers_per_shader_stage < STORAGE_PER_STAGE {
-            eprintln!("[visbuf] needs {STORAGE_PER_STAGE} storage buffers per stage, device has {}", device.limits().max_storage_buffers_per_shader_stage);
+            crate::load_log::note(&format!("[visbuf] needs {STORAGE_PER_STAGE} storage buffers per stage, device has {}", device.limits().max_storage_buffers_per_shader_stage));
             return None;
         }
         let welded;
@@ -199,7 +199,7 @@ impl VisbufStatic {
         };
         let m = &welded;
         if m.vertices.len() > VB_CHUNKS * VB_CHUNK {
-            eprintln!("[visbuf] {} vertices with the coarser levels exceed the {} the resolve can address", m.vertices.len(), VB_CHUNKS * VB_CHUNK);
+            crate::load_log::note(&format!("[visbuf] {} vertices with the coarser levels exceed the {} the resolve can address", m.vertices.len(), VB_CHUNKS * VB_CHUNK));
             return None;
         }
         // two-sided materials anywhere in a cluster (any LOD) disable its cone
@@ -224,14 +224,14 @@ impl VisbufStatic {
                     e.1 += r.len() as u64 / 3;
                 }
             }
-            eprintln!("[visbuf] LOD0 tris per material (total, without parent): {roots:?}");
+            crate::load_log::note(&format!("[visbuf] LOD0 tris per material (total, without parent): {roots:?}"));
             for e in [0.002f32, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5] {
                 let mut by: std::collections::BTreeMap<u32, u32> = Default::default();
                 for c in gpu_clusters.iter().filter(|c| at(c, e)) {
                     let r = cook::range(c);
                     *by.entry(m.vertices[dag_indices[r.start] as usize].mat).or_default() += r.len() as u32 / 3;
                 }
-                eprintln!("[visbuf] {} tris at {e} m: {by:?}", by.values().sum::<u32>());
+                crate::load_log::note(&format!("[visbuf] {} tris at {e} m: {by:?}", by.values().sum::<u32>()));
             }
         }
         // one cut through the DAG at a fixed error in metres: every group is taken whole at one level
@@ -246,7 +246,7 @@ impl VisbufStatic {
         let culler = match nc::NaniteClusterCullerGpu::new(device, &gpu_clusters, &instances, &descs) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("[visbuf] culler unavailable: {e}");
+                crate::load_log::note(&format!("[visbuf] culler unavailable: {e}"));
                 return None;
             }
         };
@@ -255,7 +255,7 @@ impl VisbufStatic {
         let vb = storage("visbuf vertices", bytemuck::cast_slice::<Packed, u8>(&packed), wgpu::BufferUsages::VERTEX);
         drop(packed);
         if dag_indices.len() > IX_CHUNKS << IX_CHUNK_SHIFT {
-            eprintln!("[visbuf] {} DAG indices exceed the {} the resolve can address", dag_indices.len(), IX_CHUNKS << IX_CHUNK_SHIFT);
+            crate::load_log::note(&format!("[visbuf] {} DAG indices exceed the {} the resolve can address", dag_indices.len(), IX_CHUNKS << IX_CHUNK_SHIFT));
             return None;
         }
         let ib = storage("visbuf dag indices", bytemuck::cast_slice(&dag_indices), wgpu::BufferUsages::INDEX);
@@ -303,7 +303,7 @@ impl VisbufStatic {
             let p = pipe_with(im, &[Some(vl)], "visbuf raster indexed", &pl(&bgl), "vs_visbuf_indexed", "fs_visbuf_indexed", ID_FORMAT, ds(true, wgpu::CompareFunction::GreaterEqual));
             (p, bg)
         });
-        eprintln!("[visbuf] id raster: {}", if indexed.is_some() { "indexed multi-draw-indirect-count + primitive_index" } else { "vertex pulling, one draw_indirect" });
+        crate::load_log::note(&format!("[visbuf] id raster: {}", if indexed.is_some() { "indexed multi-draw-indirect-count + primitive_index" } else { "vertex pulling, one draw_indirect" }));
         let p_raster = pipe("visbuf raster", &pl(&bgl_raster), "vs_visbuf", "fs_visbuf", ID_FORMAT, ds(true, wgpu::CompareFunction::GreaterEqual));
         let p_resolve = pipe("visbuf resolve", &pl(&bgl_resolve), "vs_fullscreen", "fs_visbuf_resolve", hdr, ds(false, wgpu::CompareFunction::Always));
 
@@ -314,11 +314,11 @@ impl VisbufStatic {
             lod_tris,
             build_ms: t0.elapsed().as_secs_f32() * 1000.0,
         };
-        eprintln!(
+        crate::load_log::note(&format!(
             "[visbuf] static DAG: {} tris -> {} clusters, LOD tris {:?}, {} alpha-tested tris stay forward ({:.0} ms)",
             stats.lod0_tris, stats.clusters, stats.lod_tris, stats.forward_tris, stats.build_ms
-        );
-        eprintln!("[visbuf] {} vertices were made for coarser levels; near shadows {} tris, wide shadows and reflections {} tris", made.len(), coarse.triangle_count(), rough.triangle_count());
+        ));
+        crate::load_log::note(&format!("[visbuf] {} vertices were made for coarser levels; near shadows {} tris, wide shadows and reflections {} tris", made.len(), coarse.triangle_count(), rough.triangle_count()));
         let env_f = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok());
         Some(Self {
             vb,

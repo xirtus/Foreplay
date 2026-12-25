@@ -32,7 +32,7 @@ impl Scene {
     pub fn build_level(level: &str) -> Self {
         let t = std::time::Instant::now();
         let layout = crate::launch::level_layout(level);
-        eprintln!("[scene] layout {:?}", t.elapsed());
+        crate::load_log::note(&format!("[scene] layout {:?}", t.elapsed()));
         let t = std::time::Instant::now();
         let mut content = Content::default();
         crate::light_book::open();
@@ -47,7 +47,7 @@ impl Scene {
                 let layout = &layout;
                 let run = move || {
                     let made = make(layout);
-                    eprintln!("[scene] {name} {:?}", t.elapsed());
+                    crate::load_log::note(&format!("[scene] {name} {:?}", t.elapsed()));
                     made
                 };
                 part(name).spawn_scoped(s, run).expect("a thread")
@@ -58,7 +58,7 @@ impl Scene {
             caves.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
         });
         crate::light_book::save();
-        eprintln!("[scene] all parts {:?}", t.elapsed());
+        crate::load_log::note(&format!("[scene] all parts {:?}", t.elapsed()));
         // high-detail escarpment rock over the stretched heightfield cliff band
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
         content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
@@ -77,14 +77,14 @@ impl Scene {
         let roads = build_roads(&layout);
         let inland_water = build_inland_water(&layout);
         let inst: usize = content.instanced.iter().map(|s| s.mesh.triangle_count() * s.instances.len()).sum();
-        eprintln!(
+        crate::load_log::note(&format!(
             "[scene] opaque {} tris, glass {} tris, roads {} tris, {} instanced sets ({} tris)",
             content.opaque.triangle_count(),
             content.glass.triangle_count(),
             roads.triangle_count(),
             content.instanced.len(),
             inst
-        );
+        ));
         Self { layout, content, roads, inland_water, atlas }
     }
 }

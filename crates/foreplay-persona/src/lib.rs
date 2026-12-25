@@ -77,6 +77,7 @@ pub mod mhr_skeleton_limits;
 pub mod mhr_static;
 pub mod gpu_shaders;
 pub mod mouth;
+pub mod makeup;
 pub mod neptune_cloth_bridge;
 pub mod people_bridge;
 pub mod film;

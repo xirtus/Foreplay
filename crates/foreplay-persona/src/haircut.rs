@@ -611,6 +611,20 @@ impl CutPlan {
         }) * smooth01((length - 10.0) / 10.0)
     }
 
+    /// How much a root of long loose hair belongs to the whorl behind the
+    /// crown, 0 .. 1.
+    fn whorled(&self, q: Vec3, length: f32) -> f32 {
+        if self.gather.is_some() { 0.0 } else { smooth01((-1.0 - q.z) / 4.0) * (1.0 - smooth01((q.x.abs() - 3.5) / 3.5)) * smooth01((length - 10.0) / 10.0) }
+    }
+
+    /// The way hair of the whorl goes on from `p`: out from the crown, then
+    /// straight down, so that no two hairs ever cross.
+    fn from_crown(&self, p: Vec3) -> Vec3 {
+        let out = Vec3::new(p.x - 0.6 * self.part.unwrap_or(0.0), 0.0, (p.z + 3.0).min(-0.4)).normalize_or(Vec3::NEG_Z);
+        let low = smooth01((173.0 - p.y) / 7.0);
+        (out * (0.95 - 0.7 * low) - Vec3::Y * (0.3 + 0.7 * low)).normalize_or(Vec3::NEG_Y)
+    }
+
     /// How dark hair makes the skin at `q` seen from a few metres, 0 .. 1.
     #[must_use]
     pub fn shadow(&self, q: Vec3) -> f32 {
@@ -701,10 +715,14 @@ impl CutPlan {
         let flat = self.flat(root, s.length);
         let first = s.root.normalize_or(n);
         let first = (first - n * (first.dot(n).max(0.0) * 0.75 * flat)).normalize_or(n);
+        let whorl = self.whorled(root, s.length);
+        let first = first.lerp(self.from_crown(root) + n * 0.35, whorl).normalize_or(n);
+        let lean = lean * (1.0 - 0.6 * whorl);
         let mut dir = (first + n * 0.12 + lean).normalize_or(n);
         for i in 0..steps {
             let gone = step * (i + 1) as f32;
             let mut want = first.lerp(s.tip.normalize_or(n), smooth01(gone / turn_in)) + lean;
+            want = want.lerp(self.from_crown(p) + lean, whorl);
             want.y -= self.gravity * smooth01((gone - late) / 7.0);
             if let Some((tie, (_, tail))) = tie_at.zip(self.gather) {
                 let to = tie - p;
@@ -717,7 +735,7 @@ impl CutPlan {
                 }
             }
             dir = dir.lerp(want.normalize_or(dir), (step / 1.1).min(0.6)).normalize_or(want);
-            let near = 1.0 - 0.8 * self.flat(p, s.length);
+            let near = (1.0 - 0.8 * self.flat(p, s.length)) * (1.0 - 0.5 * whorl);
             // Lying hair still clears the skin within a few millimetres.
             let clear = 0.16 * flat * smooth01(gone / 0.6);
             let mut q = slide(p + dir * step, (off * near * smooth01(gone / 2.5)).max(clear));

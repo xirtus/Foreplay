@@ -320,6 +320,8 @@ fn gpu_matches_cpu() {
             ao: 0.8,
             cavity: skin_cavity(p, &r, &look),
             thin: r.ears * 0.6 + r.nose * 0.1,
+            pearl: Vec3::ZERO,
+            tilt: Vec3::ZERO,
         };
         let c = shade_skin(&sp, v, &lights, studio_sky);
         cpu.extend_from_slice(&[albedo.x, albedo.y, albedo.z, skin_height(p, &r, &look, &lm), sp.cavity, sp.roughness]);
