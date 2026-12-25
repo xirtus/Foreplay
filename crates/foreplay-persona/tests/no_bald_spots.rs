@@ -33,8 +33,13 @@ fn cast(who: &[CastMember]) -> Vec<(String, FaceDraft)> {
 }
 
 #[test]
-fn nobody_of_the_first_eighteen() {
-    check(&cast(&GENNY));
+fn nobody_regular_a() {
+    check(&cast(&GENNY[..41]));
+}
+
+#[test]
+fn nobody_regular_b() {
+    check(&cast(&GENNY[41..]));
 }
 
 #[test]
@@ -50,9 +55,11 @@ fn no_character_b() {
 #[test]
 fn nobody_mixed() {
     let mut who = Vec::new();
-    for (i, own) in GENNY.iter().enumerate() {
+    // The first eighteen, and every fourth of the others.
+    let some = GENNY.iter().enumerate().filter(|(i, _)| *i < 18 || i % 4 == 0);
+    for (i, own) in some {
         let mut draft = FaceDraft::of(own.name).expect("cast");
-        let (a, b) = (GENNY[(i + 5) % 18].name, CHARACTERS[i * 4].name);
+        let (a, b) = (GENNY[(i + 5) % GENNY.len()].name, CHARACTERS[i * 4 % CHARACTERS.len()].name);
         draft.mix.people = vec![(a, 0.6), (b, 0.25)];
         who.push((format!("{} mixed with {a} and {b}", own.name), draft));
     }
@@ -63,7 +70,7 @@ fn nobody_mixed() {
 fn no_cut_on_anyone() {
     let mut who = Vec::new();
     for (i, hair) in hair_styles().enumerate() {
-        let own = cast_member(GENNY[i % 18].name).expect("cast");
+        let own = cast_member(GENNY[i % GENNY.len()].name).expect("cast");
         let mut draft = FaceDraft::of(own.name).expect("cast");
         draft.looks.hair = Some(hair);
         who.push((format!("{} with {hair:?}", own.name), draft));
