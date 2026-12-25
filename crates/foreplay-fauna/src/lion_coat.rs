@@ -194,8 +194,8 @@ impl Skin {
         // White pads, yellower above and behind, with rows of dark dots.
         let pads = smooth(-86.0, -58.0, m.y) * smooth(58.0, 40.0, m.z);
         blend(&mut c, vec3(0.500, 0.345, 0.185), pads * 0.70);
-        let white = smooth(42.0, 24.0, m.z + 0.55 * m.x + own) * smooth(-80.0, -50.0, m.y);
-        blend(&mut c, WHITE * 1.22, white * 0.95);
+        let white = smooth(42.0, 24.0, m.z + 0.55 * m.x + own * if male { 1.0 } else { 2.2 }) * smooth(-80.0, -50.0, m.y);
+        blend(&mut c, WHITE * 1.22, white * if male { 0.95 } else { 0.82 });
         let row = (m.z - 21.0 + 0.10 * (m.x - 30.0)) / 8.4;
         let step = (m.x - 0.55 * m.y) / 12.0 + 0.5 * row.round();
         let dot = ((row - row.round()) * 1.25).hypot(0.75 * (step - step.round()));
@@ -242,7 +242,7 @@ impl Skin {
         // A tuft of it comes down the middle of the forehead.
         let tuft = smooth(30.0, 3.0, m.x + 6.0 * some) * smooth(172.0, 200.0, m.z);
         let from = edge(m) + 0.07 * p.w + 0.07 * some + 0.16 * tuft;
-        let mane = smooth(0.90, 1.16, from) * (1.0 - chin);
+        let mane = smooth(0.99, 1.25, from) * (1.0 - chin);
         let far = smooth(-230.0, -400.0, m.y + 0.35 * m.z.min(0.0) + 24.0 * some);
         let crest = smooth(24.0, 6.0, m.x + 8.0 * some) * smooth(205.0, 232.0, m.z);
         let gold = vec3(0.900, 0.500, 0.220).lerp(vec3(0.700, 0.480, 0.260), self.tint);
@@ -253,7 +253,7 @@ impl Skin {
         // It covers his ears from in front, but not from behind.
         let [root, tip] = f.ear.map(Vec3::from_array);
         let ear = smooth(20.0, 55.0, along(m, root, tip).0).max(smooth(-262.0, -240.0, m.y));
-        let long = 48.0 + 120.0 * smooth(1.02, 1.45, from) + 50.0 * smooth(-200.0, -330.0, m.y) + 20.0 * smooth(190.0, 215.0, m.z);
+        let long = 48.0 + 120.0 * smooth(1.10, 1.50, from) + 50.0 * smooth(-200.0, -330.0, m.y) + 20.0 * smooth(190.0, 215.0, m.z);
         hair += mane * long * (0.30 + 0.70 * ear);
         Spot {
             colour: c,

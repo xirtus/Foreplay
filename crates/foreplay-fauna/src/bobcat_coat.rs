@@ -76,8 +76,8 @@ impl Skin {
         blend(&mut c, white, crate::lion_coat::under_eye(own, mask::BOBCAT, 0.44, 0.012 * ragged) * 0.94);
 
         // White pads with black streaks, and the streaks of the face.
-        let pads = smooth(-90.0, -60.0, m.y) * smooth(46.0, 30.0, m.z + 0.25 * m.x + ragged);
-        blend(&mut c, white, pads * 0.95);
+        let pads = smooth(-90.0, -60.0, m.y) * smooth(50.0, 24.0, m.z + 0.30 * m.x + 2.2 * ragged) * smooth(76.0, 42.0, m.x + 2.2 * ragged);
+        blend(&mut c, white, pads * (0.92 - 0.6 * tuft.max(0.0)));
         let wobble = 0.5 * p.w + 0.9 * noise(own / 3.4, self.seed + 11) + 0.4 * grit;
         let torn = (0.80 + 0.9 * tuft).clamp(0.15, 0.95).max(0.72 * pads);
         blend(&mut c, BLACK * 1.8, smooth(-0.4, 0.5, STROKES.inside(own, wobble - 0.5 + 1.6 * pads)) * torn);

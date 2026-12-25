@@ -57,7 +57,7 @@ impl Skin {
         blend(&mut c, vec3(0.620, 0.480, 0.350), cheek * (0.72 + 0.3 * tuft));
 
         // White pads, with the black patch round them where the whiskers end.
-        let pads = smooth(-84.0, -58.0, m.y) * smooth(62.0, 30.0, m.z + 0.34 * m.x + 2.6 * ragged);
+        let pads = smooth(-84.0, -58.0, m.y) * smooth(62.0, 30.0, m.z + 0.34 * m.x + 2.6 * ragged) * smooth(72.0, 42.0, m.x + 2.2 * ragged);
         blend(&mut c, white, pads * (0.90 - 0.5 * tuft.max(0.0)));
         let patch = near(m, &[[38.0, -18.0, 52.0], [60.0, -32.0, 40.0], [74.0, -44.0, 18.0], [74.0, -58.0, -6.0]]);
         blend(&mut c, BLACK * 2.6, smooth(16.0, 5.0, patch + 1.3 * ragged) * (0.80 + 0.25 * fine).clamp(0.4, 0.95));
