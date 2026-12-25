@@ -386,7 +386,32 @@ pub fn mandrill(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         let front = smooth(0.25, 0.8, n.z);
         own.colour = own.colour.lerp(vec3(0.34, 0.29, 0.22), front * 0.8);
         // The cape over the shoulders is long.
-        own.long += 26.0 * smooth(0.50, 0.85, q.y / body.build.shoulder.y) * (1.0 - front);
+        let share = q.y / body.build.shoulder.y;
+        own.long += 26.0 * smooth(0.50, 0.85, share) * (1.0 - front);
+        // A pale fringe hangs from the belly.
+        let fringe = smooth(0.55, 0.95, n.z) * smooth(0.08, 0.20, share) * smooth(0.95, 0.70, share);
+        own.long += 58.0 * fringe;
+        own.colour = own.colour.lerp(vec3(0.60, 0.55, 0.47), fringe);
+        own.silver *= 1.0 - fringe;
+        own.lie = own.lie.lerp(vec3(0.0, -0.8, 0.9), fringe);
+    }
+    // The rump: blue and lilac under thin pale hair, pink at its edge.
+    let rump = match on {
+        On::Pelvis => smooth(0.13, -0.02, q.y / body.build.shoulder.y + 0.02 * wild) * smooth(0.55, 0.0, n.z),
+        On::Thigh => smooth(-0.62, -0.18, q.y / body.build.long[2] + 0.06 * wild) * smooth(0.35, -0.35, n.z - 0.2 * n.x.abs()),
+        _ => 0.0,
+    };
+    if rump > 0.0 {
+        let edge = 1.0 - smooth(0.75, 1.0, rump);
+        let lilac = vec3(0.20, 0.25, 0.50).lerp(vec3(0.40, 0.17, 0.33), smooth(-0.3, 0.6, noise(q * 0.018) + 0.7 * edge)) * (1.0 + 0.15 * wild);
+        own.skin = own.skin.lerp(lilac, smooth(0.35, 0.8, rump));
+        own.colour = own.colour.lerp(vec3(0.36, 0.34, 0.37), smooth(0.0, 0.6, rump));
+        own.pale = own.pale.lerp(vec3(0.62, 0.60, 0.62), rump);
+        own.long *= 1.0 - 0.72 * rump;
+        own.thick *= 1.0 - 0.80 * rump;
+    }
+    if on == On::Tail {
+        own.colour = vec3(0.34, 0.31, 0.29);
     }
     own
 }
@@ -429,7 +454,7 @@ pub fn macaque(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         }
         return own;
     }
-    let mut own = plain(body, on, q, n, &[62.0, 60.0, 52.0, 58.0, 44.0, 38.0, 12.0], [fur, skin, vec3(0.24, 0.125, 0.10)]);
+    let mut own = plain(body, on, q, n, &[72.0, 66.0, 54.0, 66.0, 46.0, 38.0, 12.0], [fur, skin, vec3(0.24, 0.125, 0.10)]);
     own.silver = 0.35;
     own.pale = fur * 1.7;
     if matches!(on, On::Pelvis | On::Chest) {
@@ -470,11 +495,12 @@ pub fn capuchin(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         }
         return own;
     }
-    let mut own = plain(body, on, q, n, &[21.0, 20.0, 18.0, 21.0, 17.0, 19.0, 7.0], [BLACK, vec3(0.034, 0.024, 0.022), vec3(0.060, 0.040, 0.036)]);
+    let mut own = plain(body, on, q, n, &[21.0, 20.0, 18.0, 21.0, 17.0, 23.0, 7.0], [BLACK, vec3(0.034, 0.024, 0.022), vec3(0.060, 0.040, 0.036)]);
     let share = q.y / body.build.shoulder.y;
     let cream = match on {
-        On::Chest => smooth(0.72, 0.86, share + 0.16 * n.z + 0.07 * smooth(0.5, 1.0, q.x.abs() / body.build.shoulder.x) + 0.04 * wild),
-        On::Upper => smooth(-0.95, -0.55, q.y / body.build.long[0] + 0.12 * wild) * smooth(-0.8, -0.1, n.z + 0.3 * wild),
+        On::Chest => smooth(0.88, 1.0, share + 0.22 * n.z + 0.07 * smooth(0.5, 1.0, q.x.abs() / body.build.shoulder.x) + 0.04 * wild),
+        // Not on the muscle that runs from the arm to the back.
+        On::Upper => smooth(-0.72, -0.35, q.y / body.build.long[0] + 0.12 * wild) * smooth(-0.8, -0.1, n.z + 0.3 * wild) * smooth(-1.1, -0.2, q.z / (92.0 * body.build.size)),
         _ => 0.0,
     };
     own.colour = BLACK.lerp(CREAM, cream);

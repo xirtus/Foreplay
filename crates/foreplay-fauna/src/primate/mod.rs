@@ -43,13 +43,13 @@ impl Kind {
 const GIBBON_EYES: [f32; 2] = [0.30, 0.30];
 
 pub const ALL: &[Kind] = &[
-    Kind { name: "gorilla", shape: Shape::GORILLA, pelt: coat::gorilla, sight: AnimalEye::Gorilla, stands: |b| on_knuckles(b, [0.225, 0.345], 0.10), rest: Rest::Ground },
-    Kind { name: "chimpanzee", shape: Shape::CHIMPANZEE, pelt: coat::chimpanzee, sight: AnimalEye::Chimpanzee, stands: |b| on_knuckles(b, [0.27, 0.38], 0.08), rest: Rest::Ground },
-    Kind { name: "orangutan", shape: Shape::ORANGUTAN, pelt: coat::orangutan, sight: AnimalEye::Orangutan, stands: |b| sits(b, [0.32, 0.33], 0.05), rest: Rest::Ground },
+    Kind { name: "gorilla", shape: Shape::GORILLA, pelt: coat::gorilla, sight: AnimalEye::Gorilla, stands: |b| on_knuckles(b, [0.18, 0.345], 0.08, 0.0), rest: Rest::Ground },
+    Kind { name: "chimpanzee", shape: Shape::CHIMPANZEE, pelt: coat::chimpanzee, sight: AnimalEye::Chimpanzee, stands: |b| on_knuckles(b, [0.21, 0.39], 0.08, 0.20), rest: Rest::Ground },
+    Kind { name: "orangutan", shape: Shape::ORANGUTAN, pelt: coat::orangutan, sight: AnimalEye::Orangutan, stands: |b| sits(b, [0.24, 0.33], 0.05, 0.20), rest: Rest::Ground },
     Kind { name: "gibbon", shape: Shape::GIBBON, pelt: coat::gibbon, sight: AnimalEye::Gibbon, stands: |b| hangs(b, GIBBON_EYES, 0.0).0, rest: Rest::Bough },
-    Kind { name: "mandrill", shape: Shape::MANDRILL, pelt: coat::mandrill, sight: AnimalEye::Mandrill, stands: |b| on_palms(b, [0.20, 0.36], 0.22), rest: Rest::Ground },
-    Kind { name: "macaque", shape: Shape::MACAQUE, pelt: coat::macaque, sight: AnimalEye::Macaque, stands: |b| sits(b, [0.24, 0.30], 0.04), rest: Rest::Ground },
-    Kind { name: "capuchin", shape: Shape::CAPUCHIN, pelt: coat::capuchin, sight: AnimalEye::Capuchin, stands: |b| on_palms(b, [0.26, 0.34], 0.08), rest: Rest::Trunk },
+    Kind { name: "mandrill", shape: Shape::MANDRILL, pelt: coat::mandrill, sight: AnimalEye::Mandrill, stands: |b| on_palms(b, [0.06, 0.40], 0.26, 0.10), rest: Rest::Ground },
+    Kind { name: "macaque", shape: Shape::MACAQUE, pelt: coat::macaque, sight: AnimalEye::Macaque, stands: |b| sits(b, [0.15, 0.27], 0.04, 0.42), rest: Rest::Ground },
+    Kind { name: "capuchin", shape: Shape::CAPUCHIN, pelt: coat::capuchin, sight: AnimalEye::Capuchin, stands: |b| on_palms(b, [0.05, 0.43], 0.10, 0.50), rest: Rest::Trunk },
 ];
 
 /// The kind whose name `what` begins with.

@@ -511,6 +511,7 @@ const FLESH: &[Flesh] = &[
         // Rump and loins.
         e(Pelvis, [0.0, 110.0, -30.0], [150.0, 190.0, 125.0], [0.0, 0.0], 1.0),
         l([Pelvis, Thigh], [70.0, 20.0, -70.0], [10.0, -120.0, -40.0], 105.0, 100.0, 40.0),
+        e(Pelvis, [85.0, -20.0, -30.0], [110.0, 120.0, 120.0], [0.0, 0.0], 40.0),
         // Belly and chest.
         e(Pelvis, [0.0, 230.0, 110.0], [205.0, 210.0, 215.0], [0.0, 0.0], 60.0),
         e(Chest, [0.0, 375.0, 135.0], [232.0, 250.0, 235.0], [0.0, 0.0], 60.0),
@@ -597,11 +598,11 @@ impl Shape {
     pub const GORILLA: Self = Self {
         head: &super::head::GORILLA,
         skull: 1.0,
-        trunk: 765.0,
+        trunk: 820.0,
         wide: 1.0,
         deep: 1.0,
         long: [420.0, 350.0, 365.0, 300.0],
-        thick: [1.0; 4],
+        thick: [1.08, 1.12, 1.16, 1.12],
         neck: 1.0,
         hand: [1.0; 5],
         foot: [1.0; 5],
@@ -680,11 +681,11 @@ impl Shape {
     pub const CHIMPANZEE: Self = Self {
         head: &super::head::CHIMPANZEE,
         skull: 0.70,
-        trunk: 500.0,
+        trunk: 510.0,
         wide: 0.63,
         deep: 0.62,
         long: [305.0, 285.0, 298.0, 248.0],
-        thick: [0.60, 0.64, 0.66, 0.70],
+        thick: [0.64, 0.68, 0.72, 0.74],
         neck: 0.58,
         hand: [0.98, 0.76, 1.12, 0.76, 0.95],
         foot: [0.84, 0.78, 0.95, 0.80, 0.90],
@@ -697,7 +698,7 @@ impl Shape {
     pub const ORANGUTAN: Self = Self {
         head: &super::head::ORANGUTAN,
         skull: 0.80,
-        trunk: 560.0,
+        trunk: 620.0,
         wide: 0.84,
         deep: 0.78,
         long: [365.0, 370.0, 272.0, 245.0],
@@ -730,15 +731,15 @@ impl Shape {
     pub const MANDRILL: Self = Self {
         head: &super::head::MANDRILL,
         skull: 0.66,
-        trunk: 480.0,
+        trunk: 508.0,
         wide: 0.47,
         deep: 0.50,
         long: [240.0, 255.0, 255.0, 235.0],
-        thick: [0.48, 0.46, 0.52, 0.46],
+        thick: [0.50, 0.50, 0.59, 0.52],
         neck: 0.50,
         hand: [0.66, 0.50, 0.62, 0.52, 0.65],
         foot: [0.66, 0.50, 0.85, 0.52, 0.70],
-        tail: Some([75.0, 13.0, 8.0]),
+        tail: Some([85.0, 14.0, 8.0]),
         more: &[],
     };
 
@@ -746,11 +747,11 @@ impl Shape {
     pub const MACAQUE: Self = Self {
         head: &super::head::MACAQUE,
         skull: 0.50,
-        trunk: 390.0,
-        wide: 0.44,
+        trunk: 435.0,
+        wide: 0.48,
         deep: 0.42,
         long: [168.0, 170.0, 190.0, 172.0],
-        thick: [0.33, 0.33, 0.40, 0.33],
+        thick: [0.36, 0.36, 0.48, 0.39],
         neck: 0.36,
         hand: [0.45, 0.38, 0.50, 0.38, 0.55],
         foot: [0.50, 0.38, 0.75, 0.38, 0.60],
@@ -762,33 +763,34 @@ impl Shape {
     pub const CAPUCHIN: Self = Self {
         head: &super::head::CAPUCHIN,
         skull: 0.36,
-        trunk: 255.0,
+        trunk: 268.0,
         wide: 0.26,
         deep: 0.26,
         long: [108.0, 108.0, 136.0, 130.0],
-        thick: [0.21, 0.21, 0.25, 0.21],
+        thick: [0.23, 0.23, 0.33, 0.27],
         neck: 0.24,
         hand: [0.31, 0.26, 0.44, 0.25, 0.50],
         foot: [0.38, 0.26, 0.62, 0.26, 0.55],
-        tail: Some([430.0, 11.0, 5.5]),
+        tail: Some([450.0, 15.0, 8.0]),
         more: &[],
     };
 }
 
 /// On its knuckles and flat feet, one hand and one foot a little ahead: how
-/// far the eyes are over and before the shoulders, in lengths of the trunk.
+/// far the eyes are over and before the shoulders, in lengths of the trunk,
+/// and how far the back is arched.
 #[must_use]
-pub fn on_knuckles(b: &Build, eyes: [f32; 2], nod: f32) -> Stance {
-    stands(b, eyes, nod, false)
+pub fn on_knuckles(b: &Build, eyes: [f32; 2], nod: f32, arch: f32) -> Stance {
+    stands(b, eyes, nod, arch, false)
 }
 
 /// On flat fingers and feet, as monkeys go.
 #[must_use]
-pub fn on_palms(b: &Build, eyes: [f32; 2], nod: f32) -> Stance {
-    stands(b, eyes, nod, true)
+pub fn on_palms(b: &Build, eyes: [f32; 2], nod: f32, arch: f32) -> Stance {
+    stands(b, eyes, nod, arch, true)
 }
 
-fn stands(b: &Build, eyes: [f32; 2], nod: f32, palms: bool) -> Stance {
+fn stands(b: &Build, eyes: [f32; 2], nod: f32, arch: f32, palms: bool) -> Stance {
     let [upper, fore, thigh, shin] = b.long;
     let (arm, leg, trunk) = (upper + fore, thigh + shin, b.shoulder.y);
     // Knuckles and the bones under the wrist.
@@ -815,27 +817,27 @@ fn stands(b: &Build, eyes: [f32; 2], nod: f32, palms: bool) -> Stance {
     let (out, hip) = (b.shoulder.x, b.hip.x);
     Stance {
         hips: vec3(0.0, hips, 0.0),
-        pelvis: pitch(rise - 0.07),
-        chest: pitch(rise + 0.04),
+        pelvis: pitch(rise + 0.61 * arch),
+        chest: pitch(rise - 0.39 * arch),
         eyes: vec3(0.0, shoulders + eyes[0] * trunk, ahead + eyes[1] * trunk),
         head: Quat::from_rotation_x(nod),
         hands: [hand(0.83 * out, ahead + 0.05 * arm, 0.10), hand(0.90 * out, ahead - 0.15 * arm, 0.05)],
         feet: [foot(1.33 * hip, -0.105 * leg, 0.30), foot(1.43 * hip, 0.135 * leg, 0.35)],
         tail: b.tail.map(|[long, ..]| {
-            // Down behind, and the long ones up again in a hook.
-            let root = vec3(0.0, hips + 0.13 * trunk, -0.20 * trunk);
-            let hook = if long > trunk { 1.0 } else { 0.0 };
-            [root, root + vec3(0.0, 0.10, -0.38) * long, root + vec3(0.06, -0.55 + 0.1 * hook, -0.62) * long, root + vec3(0.10, -0.62 + 0.50 * hook, -0.48 - 0.42 * hook) * long]
+            // The long ones down behind and up again in a hook, a stump upright.
+            let root = vec3(0.0, hips, 0.0) + pitch(rise + 0.61 * arch) * vec3(0.0, -0.04, -0.13) * trunk;
+            let way = if long > trunk { [vec3(0.0, 0.0, -0.32), vec3(0.06, -0.50, -0.50), vec3(0.10, -0.42, -0.80)] } else { [vec3(0.0, 0.35, -0.25), vec3(0.02, 0.75, -0.40), vec3(0.03, 1.0, -0.35)] };
+            [root, root + way[0] * long, root + way[1] * long, root + way[2] * long]
         }),
     }
 }
 
-/// Seated, knees up, the hands hanging over them.
+/// Seated, knees up, the hands hanging over them, the back as round as `hunch`.
 #[must_use]
-pub fn sits(b: &Build, eyes: [f32; 2], nod: f32) -> Stance {
+pub fn sits(b: &Build, eyes: [f32; 2], nod: f32, hunch: f32) -> Stance {
     let [_, fore, thigh, shin] = b.long;
     let (leg, trunk, hip) = (thigh + shin, b.shoulder.y, b.hip.x);
-    let hips = vec3(0.0, 0.165 * trunk, 0.0);
+    let hips = vec3(0.0, 0.19 * trunk, 0.0);
     let bend = vec3(0.55, 1.0, 0.25);
     let foot = |out: f32, ahead: f32| Reach { at: vec3(out * hip, b.heel, ahead * leg), turn: Quat::from_rotation_y(0.45), bend, curl: [0.0, -0.18, -0.45], thumb: [0.0, -0.15, -0.3] };
     let feet = [foot(2.0, 0.47), foot(1.8, 0.55)];
@@ -845,16 +847,16 @@ pub fn sits(b: &Build, eyes: [f32; 2], nod: f32) -> Stance {
         Reach {
             at: joint + vec3(-0.10 * fore, up * fore, ahead * fore) + vec3(0.0, 40.0 * b.size, 0.0),
             turn: Quat::from_rotation_y(-0.5) * Quat::from_rotation_x(-0.75),
-            bend: vec3(0.9, -0.5, -0.35),
+            bend: vec3(0.45, -0.6, -0.55),
             curl: [-0.30, -0.75, -1.15],
             thumb: [-0.2, -0.4, -0.5],
         }
     });
-    let lean = Quat::from_rotation_x(0.22);
-    let top = hips + lean * vec3(0.0, trunk, 0.0);
+    let (pelvis, lean) = (Quat::from_rotation_x(0.22 - 0.5 * hunch), Quat::from_rotation_x(0.22 + hunch));
+    let top = hips + pelvis * vec3(0.0, b.loin, 0.0) + lean * vec3(0.0, trunk - b.loin, 0.0);
     Stance {
         hips,
-        pelvis: Quat::from_rotation_x(0.02),
+        pelvis,
         chest: lean,
         eyes: top + vec3(0.0, eyes[0], eyes[1]) * trunk,
         head: Quat::from_rotation_x(nod),

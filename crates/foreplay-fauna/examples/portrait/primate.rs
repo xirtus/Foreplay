@@ -5,7 +5,7 @@ use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{save, smooth};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::primate::game::Rig;
-use foreplay_fauna::primate::body::{Body, Frame, On, mirror};
+use foreplay_fauna::primate::body::{Body, Build, Frame, On, Stance, mirror, on_knuckles, on_palms};
 use foreplay_fauna::primate::coat::{Pelt, Tuft, tuft};
 use foreplay_fauna::primate::head::Head;
 use foreplay_fauna::primate::{self, Kind};
@@ -447,7 +447,7 @@ fn played(out: &str, kind: &Kind, rest: bool, size: (usize, usize), rays: usize)
     let rig = Rig::new(kind);
     let grown = kind.grow(1.0, numbers("LOCKS").map_or(60_000, |v| v[0] as usize));
     println!("{}: {} vertices, {} triangles", kind.name, grown.vertices.len(), grown.indices.len() / 3);
-    let stance = (kind.stands)(&rig.build);
+    let stance = stance(kind, &rig.build);
     let mut pose = rig.pose(&stance);
     if rest {
         pose.joints = grown.rest.iter().map(|&p| (Quat::IDENTITY, p)).collect();
@@ -465,6 +465,21 @@ fn played(out: &str, kind: &Kind, rest: bool, size: (usize, usize), rays: usize)
     picture_of(out, &Body::new(rig.build.clone(), &stance), kind, tris, &matter, size, rays);
 }
 
+/// Its own pose, or on all fours as one photograph shows it, to lay the two
+/// over each other: `HOLD` is 1 for palms and 0 for knuckles, the eyes over and
+/// before the shoulders, nod, arch of the back, turn and roll of the head, and
+/// how much further back or ahead feet and hands are, in lengths of the trunk.
+fn stance(kind: &Kind, build: &Build) -> Stance {
+    let Some(h) = numbers("HOLD") else { return (kind.stands)(build) };
+    let on = if h[0] > 0.5 { on_palms } else { on_knuckles };
+    let mut s = on(build, [h[1], h[2]], h[3], h[4]);
+    s.head = Quat::from_rotation_y(h[5]) * s.head * Quat::from_rotation_z(h[6]);
+    for (reach, by) in s.feet.iter_mut().chain(&mut s.hands).zip(&h[7..]) {
+        reach.at.z += by * build.shoulder.y;
+    }
+    s
+}
+
 pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let kind = primate::called(what).expect("a kind we have");
     let who = kind.sight;
@@ -474,7 +489,7 @@ pub fn picture(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         return played(out, kind, what.ends_with("-rest"), (w, h), rays);
     }
     if what == kind.name || what.ends_with("-form") || within.is_some() {
-        let stance = (kind.stands)(&build);
+        let stance = stance(kind, &build);
         let body = Body::new(build, &stance);
         if let Some(what) = within {
             inside::draw(out, &body, kind, who, what, (w, h), rays);
