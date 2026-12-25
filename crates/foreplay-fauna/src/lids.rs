@@ -821,7 +821,7 @@ impl Plan {
         let (nu, nv) = ((170.0 * fine) as usize + 10, (26.0 * fine) as usize + 6);
         let raise = |x: f32, y: f32| {
             let (p, edge, fold, _) = place(x, y);
-            p + gaze * k * (-0.0012 + edge * (0.0020 + 0.0016 * fold))
+            p + gaze * k * (-0.0012 + edge * (0.0018 + 0.0012 * fold))
         };
         Self::sheet(body, nu, nv, side < 0.0, |u, v| {
             let (x, y) = (u * 2.0 - 1.0, v * 2.0 - 1.0);
@@ -838,7 +838,7 @@ impl Plan {
             skin.normal = normal;
             let grey = vec3(0.115, 0.090, 0.085).lerp(vec3(0.44, 0.345, 0.320), fold.min(1.0));
             let show = smooth(0.05, 0.75, edge + 0.25 * stain) * (0.35 + 0.65 * self.skin.pale());
-            skin.colour = skin.colour.lerp(grey, 0.80 * show);
+            skin.colour = skin.colour.lerp(grey, 0.42 * show);
             skin.hair *= 1.0 - smooth(0.15, 0.9, edge);
             skin.rough = 0.62;
             skin
