@@ -15,9 +15,9 @@ pub use king::KING;
 pub use life::{Doing, Penguin, Wish};
 
 use crate::coat::smooth;
-use crate::seabird::{Line, Shut, Spot};
+use crate::seabird::{Shut, Spot};
 use crate::webfoot::Toe;
-use crate::wing::{Arm, Manner, level};
+use crate::wing::{Arm, Manner};
 use bevy_math::Vec3;
 
 /// Three toes in a thick web; the hind one is a stub.
@@ -83,11 +83,6 @@ const MANNER: Manner = Manner {
     bow: 0.0,
     gaze: 0.9,
 };
-
-/// How far round past that edge a feather is; no two end in one line.
-fn at_edge(line: Line, s: Spot) -> f32 {
-    s.r - level(line, s.q) + 0.045 * (s.own - 0.5)
-}
 
 /// A dark feather whose tip is pale, `more` so, as frost lies on the back.
 fn fringe(dark: Vec3, more: f32, s: Spot) -> Vec3 {
