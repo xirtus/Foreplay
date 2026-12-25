@@ -382,8 +382,8 @@ impl Game {
             .collect();
     }
 
-    /// Whether somebody at `p` could join.
-    fn beside(&self, p: Vec3) -> bool {
+    /// Whether `p` is where one joins them.
+    fn among(&self, p: Vec3) -> bool {
         let d = self.field.local(p);
         let near = match self.name {
             "soccer" => self.field.past(flat(p)) < 1.8,
@@ -391,7 +391,12 @@ impl Game {
             "hockey" => self.field.past(flat(p)) < -0.35,
             _ => d.with_y(0.0).length() < 3.2,
         };
-        self.play.is_some() && near && d.y.abs() < 1.0
+        near && d.y.abs() < 1.0
+    }
+
+    /// Whether somebody at `p` could join.
+    fn beside(&self, p: Vec3) -> bool {
+        self.play.is_some() && self.among(p)
     }
 
     /// `body` joins; not before their skates are laced, on ice.
@@ -665,6 +670,11 @@ impl Games {
     /// The game that somebody at `p` could join.
     pub fn beside(&self, p: Vec3) -> Option<&'static str> {
         self.all.iter().find(|g| g.beside(p)).map(|g| g.name)
+    }
+
+    /// Whether `p` is where friends play: nobody fights there.
+    pub fn among(&self, p: Vec3) -> bool {
+        self.all.iter().any(|g| g.guest.is_some() || g.among(p))
     }
 
     /// The player joins the one beside them.

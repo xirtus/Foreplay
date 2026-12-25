@@ -1512,7 +1512,7 @@ impl IslandGame {
 
         // ---- combat (on foot only)
         // (nor does anyone who stands and watches the traffic)
-        self.combat.holstered = self.playing || self.alive.games.playing() || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
+        self.combat.holstered = self.playing || self.alive.games.among(self.avatar.pos) || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
@@ -2488,6 +2488,7 @@ mod tests {
             while g.alive.games.beside(g.avatar.pos).is_none() {
                 assert!(began.elapsed().as_secs() < 200, "{spawn}: nobody comes to {}", g.avatar.pos);
                 run(&mut g, 0.1, PlayInput::default(), &mut t);
+                assert!(g.alive.games.among(g.avatar.pos), "{spawn}: the player is gone, to {}", g.avatar.pos);
             }
             run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
             assert!(!g.in_dialogue && g.alive.games.playing(), "{spawn}");
