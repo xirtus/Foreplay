@@ -285,3 +285,37 @@ fn hips_stay_up() {
         }
     });
 }
+
+/// Salsa was measured on a real couple (see `crate::figures`): how far the
+/// hips tilt to the foot that has just taken the weight, and how much the
+/// knee bends while a foot is under way.
+#[test]
+fn salsa_moves_like_the_real_couple() {
+    let mut d = dance(Style::Salsa, PAIRS[0], 7);
+    let first = d.beat.beats(f64::from(d.first_step())) as f32;
+    let mut now = Together::default();
+    for (k, tilt, knee) in [(0, 1.9, 62.0), (1, 7.0, 65.0)] {
+        let steps: Vec<f32> = d.landings(k, 40.0).into_iter().filter(|b| *b >= first).collect();
+        let (mut tilts, mut knees) = (vec![], vec![]);
+        for b in steps {
+            let foot = (0..2).find(|f| d.feet[k][*f].iter().any(|l| (l.at - b).abs() < 1e-3)).unwrap();
+            let mut most = [0.0f32; 2];
+            for n in -12..=12 {
+                d.at(d.seconds_at(b) + n as f32 / 30.0, &mut now);
+                let g = &now.bodies[k];
+                let up = (g.rot[0] * Vec3::X).y.asin().to_degrees() * if foot == 0 { 1.0 } else { -1.0 };
+                let [hip, shin, ankle] = d.ones[k].joints.legs[foot].map(|j| g.pos[j]);
+                if n >= 0 { most[0] = most[0].max(up) } else { most[1] = most[1].max((shin - hip).angle_between(ankle - shin).to_degrees()) }
+            }
+            tilts.push(most[0]);
+            knees.push(most[1]);
+        }
+        let middle = |v: &mut Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            v[v.len() / 2]
+        };
+        let (t, n) = (middle(&mut tilts), middle(&mut knees));
+        assert!((t - tilt).abs() < 1.0, "{k}: hips tilt {t}, really {tilt}");
+        assert!((n - knee).abs() < 8.0, "{k}: knees bend {n}, really {knee}");
+    }
+}
