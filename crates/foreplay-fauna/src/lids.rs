@@ -3,7 +3,7 @@
 //! The ball itself is one of ours, from `foreplay-eyes`, with the iris and
 //! pupil of the animal.
 
-use crate::coat::smooth;
+use crate::coat::{noise, smooth};
 use crate::flesh::{Body, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::plan::{Plan, bone, dice};
@@ -451,6 +451,7 @@ impl Plan {
         let [nose, up, gaze] = self.eye_axes(side);
         let round = |a: f32| nose * a.cos() + up * a.sin();
         let mut slit = self.slit();
+        let male = self.name == "male grey wolf";
         slit.dive += (0.46 - slit.dive).max(0.0) * (1.0 - fine);
         slit.reach += (REACH - slit.reach) * (1.0 - fine);
         let reach = |a: f32| slit.reach * (1.0 + (slit.nose - 1.0) * smooth(-0.3, 0.8, a.cos()));
@@ -471,7 +472,8 @@ impl Plan {
         // The black round a wolf's eye runs out into two slanting points: a long
         // one down along the nose, a thin one back over the cheek.
         let points = |p: Vec3| {
-            if self.sight != AnimalEye::Wolf {
+            let cat = self.sight.is_cat();
+            if !cat && self.sight != AnimalEye::Wolf {
                 return 0.0;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
@@ -479,13 +481,71 @@ impl Plan {
                 let way = to - from;
                 let t = ((q - from).dot(way) / way.length_squared()).clamp(0.0, 1.0);
                 let half = 1.45 * wide * (1.0 - t) + 0.05;
-                smooth(half + 0.07, half - 0.05, q.distance(from + way * t))
+                let soft = if male { 0.16 } else { 0.0 };
+                smooth(
+                    half + 0.07 + soft,
+                    half - 0.05 - soft,
+                    q.distance(from + way * t),
+                )
             };
+            if cat {
+                // Short and steep at the nose; outside, a line on from the upper lid.
+                return point(vec2(0.88, -0.10), vec2(1.62, -0.86), 0.24).max(point(
+                    vec2(-0.86, 0.02),
+                    vec2(-1.72, -0.22),
+                    0.13,
+                ));
+            }
+            if male {
+                // A broad dark corner at the nose, and a dark rim that is
+                // broadest under the eye and goes over into the fur.
+                let ring = vec2(q.x / 1.30, (q.y + 0.20) / 1.18).length();
+                return point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56)
+                    .max(point(vec2(-0.85, 0.05), vec2(-1.95, -0.12), 0.36))
+                    .max(smooth(1.13, 0.86, ring));
+            }
             point(vec2(0.85, -0.12), vec2(2.35, -0.82), 0.46).max(point(
                 vec2(-0.85, 0.08),
                 vec2(-2.10, -0.28),
                 0.34,
             ))
+        };
+        // Over his eye a brown fold runs from the inner corner to the outer
+        // one, with tan between it and the lid.
+        let brow = |p: Vec3, colour: Vec3| {
+            if !male {
+                return colour;
+            }
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            let out = vec2(q.x / 1.85, (q.y + 0.10) / 1.50).length();
+            let over = smooth(-0.10, 0.25, q.y);
+            let own = 0.05 * noise(p * 900.0, self.seed);
+            let tan = smooth(1.06, 0.92, out + own) * over;
+            let line = smooth(0.150, 0.050, (out + own - 1.0).abs()) * over;
+            colour
+                .lerp(vec3(0.215, 0.158, 0.092), 0.60 * tan)
+                .lerp(vec3(0.030, 0.019, 0.012), 0.92 * line)
+        };
+        // Its hair is short, so that the fold shows.
+        let short = |p: Vec3| {
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            let out = vec2(q.x / 1.85, (q.y + 0.10) / 1.50).length();
+            let k = smooth(1.35, 1.05, out) * smooth(-0.10, 0.25, q.y);
+            1.0 - if male { 0.10 * k } else { 0.0 }
+        };
+        // It lies along the lids, from the nose backwards.
+        let comb = |p: Vec3, grain: Vec3, normal: Vec3| {
+            if !male {
+                return grain;
+            }
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            let away = q.length().max(1e-3);
+            let side = if q.y < 0.0 { -1.0 } else { 1.0 };
+            let round = (up * q.x - nose * q.y) / away * side;
+            let on = smooth(3.4, 1.7, away) * smooth(-0.1, 0.5, q.y - 0.5 * (q.x - 0.7).max(0.0));
+            let turn = smooth(-1.2, 0.6, q.x);
+            let way = (-nose * (1.0 - 0.6 * turn) + round * turn + up * 0.15 * side).normalize();
+            lie(grain.lerp(way, 0.85 * on), normal)
         };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
@@ -494,8 +554,9 @@ impl Plan {
             let away = (d - gaze * high).length();
             if high.abs() < 4.0 * r && away < 3.0 * r {
                 let dark = points(v.pos);
-                v.colour = v.colour.lerp(vec3(0.009, 0.007, 0.0065), dark);
-                v.hair *= 1.0 - 0.6 * dark;
+                v.grain = comb(v.pos, v.grain, v.normal);
+                v.colour = brow(v.pos, v.colour).lerp(vec3(0.009, 0.007, 0.0065), dark);
+                v.hair *= (1.0 - 0.6 * dark) * short(v.pos);
             }
             if high < -0.9 * r || high > 4.0 * r || away > 2.6 * r {
                 continue;
@@ -533,10 +594,20 @@ impl Plan {
             head(at + d * r, d)
         });
         body.eyes.push(Eyeball {
-            who: self.sight,
+            who: if male {
+                AnimalEye::WolfMale
+            } else {
+                self.sight
+            },
             bone: bone::HEAD,
             at,
-            gaze,
+            // It looks up from under its brow: the pupil lies close below the
+            // upper lid.
+            gaze: if male {
+                (gaze + up * 0.16).normalize()
+            } else {
+                gaze
+            },
             up,
             radius: r,
             indices: first..body.indices.len(),
@@ -559,7 +630,9 @@ impl Plan {
             }
             let far = (skin - base).dot(gaze)
                 + lift(skin)
-                + r * (slit.lift - 0.022 * smooth(0.45, 0.85, s) - (slit.lift + 0.07) * smooth(slit.sink, 1.0, s));
+                + r * (slit.lift
+                    - 0.022 * smooth(0.45, 0.85, s)
+                    - (slit.lift + 0.07) * smooth(slit.sink, 1.0, s));
             let near = (1.0 + slit.thick) * r * edge.cos();
             // A soft fold where the lid slides under the brow.
             let fold = slit.fold * r * (-((s - 0.30) / 0.06).powi(2)).exp() * a.sin().max(0.0);
@@ -590,18 +663,22 @@ impl Plan {
             let wolf = self.sight == AnimalEye::Wolf;
             let [end, full] = slit.bare(a);
             let dark = smooth(end, full, s).max(points(pos));
-            skin.colour = skin.colour.lerp(vec3(0.009, 0.007, 0.0065), dark);
+            skin.grain = comb(pos, skin.grain, normal);
+            skin.colour = brow(pos, skin.colour).lerp(vec3(0.009, 0.007, 0.0065), dark);
             // Hair begins behind the rim and ends under the coat.
-            skin.hair *= if wolf {
+            skin.hair *= if male {
+                smooth(0.02, 0.12, s)
+            } else if wolf {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
             };
             skin.hair *= smooth(1.0, 0.95, s);
-            skin.hair *= 1.0 - 0.85 * dark;
+            skin.hair *= (1.0 - 0.85 * dark) * short(pos);
             skin.rough += (0.80 - skin.rough) * dark;
             // The edge itself is wet.
-            skin.rough += (0.16 - skin.rough) * smooth(0.03, -0.02, s);
+            let wet = if male { 0.75 } else { 0.16 };
+            skin.rough += (wet - skin.rough) * smooth(0.03, -0.02, s);
             (skin.bones, skin.weights) = (bare.bones, bare.weights);
             skin
         });
@@ -652,9 +729,9 @@ impl Plan {
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
             (_, "bull elk" | "cow elk") => Slit {
-                up: 0.60,
-                low: 0.66,
-                ends: [1.62, 1.18],
+                up: 0.68,
+                low: 0.76,
+                ends: [1.62, 1.20],
                 level: 0.60,
                 dark: [0.34, 1.10, 0.50],
                 thick: 0.085,
@@ -666,6 +743,22 @@ impl Plan {
             // degrees, and that is what makes the look a calm one. The iris
             // fills it from lid to lid, the upper one cutting off its top;
             // black all round, and a long black corner towards the nose.
+            // His lids cut off more of the iris, and lie closer to the level.
+            (_, "male grey wolf") => Slit {
+                up: 0.505,
+                low: 0.68,
+                ends: [1.26, 1.13],
+                level: 0.62,
+                dark: [0.56, 0.62, 0.56],
+                dive: 0.36,
+                reach: 0.66,
+                sink: 0.70,
+                nose: 1.0,
+                lift: 0.03,
+                thick: 0.12,
+                sharp: 0.40,
+                fold: 0.26,
+            },
             (AnimalEye::Wolf, _) => Slit {
                 up: 0.58,
                 low: 0.76,
@@ -682,15 +775,34 @@ impl Plan {
                 fold: 0.16,
             },
             // A straight upper lid under long lashes.
-            (AnimalEye::Zebra, _) => Slit { up: 0.60, low: 0.72, ..round },
+            (AnimalEye::Zebra, _) => Slit {
+                up: 0.60,
+                low: 0.72,
+                ..round
+            },
             // The big cats rest the upper lid on the iris. The outer corner lies
             // high; black rims, and a tear line down beside the nose.
-            (AnimalEye::Lion | AnimalEye::Tiger, _) => Slit {
+            (AnimalEye::Lion, _) => Slit {
                 up: 0.43,
                 low: 0.50,
                 ends: [1.36, 1.12],
-                level: 0.60,
-                dark: [0.24, 1.00, 0.46],
+                level: 0.74,
+                dark: [0.17, 0.40, 0.28],
+                dive: 0.34,
+                reach: 0.66,
+                sink: 0.58,
+                nose: 1.0,
+                lift: 0.075,
+                thick: 0.10,
+                sharp: 0.45,
+                fold: 0.12,
+            },
+            (AnimalEye::Tiger, _) => Slit {
+                up: 0.52,
+                low: 0.60,
+                ends: [1.36, 1.12],
+                level: 0.74,
+                dark: [0.26, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
@@ -701,11 +813,11 @@ impl Plan {
                 fold: 0.12,
             },
             (AnimalEye::Puma | AnimalEye::Leopard | AnimalEye::Bobcat, _) => Slit {
-                up: 0.46,
-                low: 0.52,
+                up: 0.41,
+                low: 0.50,
                 ends: [1.36, 1.12],
-                level: 0.60,
-                dark: [0.24, 1.00, 0.46],
+                level: 0.74,
+                dark: [0.17, 0.40, 0.28],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
@@ -779,6 +891,19 @@ impl Plan {
                 nose: 1.0,
                 ..round
             },
+            // A bead that stands out of the fur, all pupil, in a thin dark rim.
+            (AnimalEye::Mouse, _) => Slit {
+                up: 1.00,
+                low: 1.00,
+                ends: [1.22, 1.12],
+                level: 0.30,
+                dark: [0.12, 0.24, 0.14],
+                dive: 0.32,
+                reach: 0.42,
+                sink: 0.70,
+                nose: 1.0,
+                ..round
+            },
             // Wide open, drawn out to a point in front; the rim is thin and dark.
             (AnimalEye::Squirrel, _) => Slit {
                 up: 0.92,
@@ -802,7 +927,7 @@ impl Plan {
             // Two thick rows, against the sand.
             (_, "dromedary") => [3.2, 2.1],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [1.0; 2],
-            (AnimalEye::Deer, _) => [0.9, 1.0],
+            (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             // Short, along the upper lid.
             (AnimalEye::Wolf, _) => [0.8, 0.55],
             _ => [0.0; 2],

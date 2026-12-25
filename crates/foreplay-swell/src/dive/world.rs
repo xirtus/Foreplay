@@ -21,7 +21,7 @@ use crate::between::{Between, Pace};
 use crate::look::{Beast, Bone, Eye, Look, Mote, Piece, Push, Under};
 use crate::wave::ease;
 use bevy_math::{Quat, Vec3};
-use foreplay_fauna::shark::GREAT_WHITE;
+use foreplay_fauna::{hammerhead::GREAT_HAMMERHEAD, reef_shark::GREY_REEF, shark::{self, GREAT_WHITE}};
 use oxide_mst::MstRegistry;
 use oxide_mst::vitals::{HitBone, PlayerVitals};
 use sisko_core::ballistics::HitZone;
@@ -149,12 +149,18 @@ impl Dive {
         site.set_beams(beams);
         garden::set_stones(&mut site);
         let life = Life::new(&site, many);
-        let sharks = (0..(3.0 * many).ceil() as usize)
-            .map(|k| {
-                let p = [Vec3::new(38.0, -8.0, -44.0), Vec3::new(-70.0, -9.0, -8.0), Vec3::new(12.0, -14.0, -72.0)][k % 3];
-                Animal::new(Who::Shark, Mover::Hunter(Box::new(GREAT_WHITE.swimmer(site.over(p, 1.5), k as f32, k as f32 * 1.7))), SHARK_SIZE * (0.85 + 0.30 * luck(k, 501)), 1500 + k)
-            })
-            .collect();
+        let mut sharks = Vec::new();
+        let mut pack = |who, plan: &'static shark::Shark, size: f32, places: &[[f32; 3]]| {
+            for p in &places[..(places.len() as f32 * many).ceil().min(places.len() as f32) as usize] {
+                let k = sharks.len();
+                let p = site.over(Vec3::from(*p), 1.5);
+                sharks.push(Animal::new(who, Mover::Hunter(Box::new(plan.swimmer(p, k as f32, k as f32 * 1.7))), size * (0.85 + 0.30 * luck(k, 501)), 1500 + k));
+            }
+        };
+        pack(Who::Shark, &GREAT_WHITE, SHARK_SIZE, &[[38.0, -8.0, -44.0], [-70.0, -9.0, -8.0], [12.0, -14.0, -72.0]]);
+        // grey reef sharks go about together at the edge of the wall, great hammerheads alone over the sand of the rays
+        pack(Who::ReefShark, &GREY_REEF, 1.0, &[[2.0, -9.0, -50.0], [8.0, -10.0, -54.0], [14.0, -8.0, -49.0], [-5.0, -9.0, -53.0], [20.0, -10.0, -55.0]]);
+        pack(Who::Hammerhead, &GREAT_HAMMERHEAD, 1.0, &[[16.0, -99.0, -6.0], [-34.0, -99.0, 30.0]]);
         let finds = Finds::new(&site, 1);
         let diver = Diver::new(start, 2.8);
         Some(Self {
@@ -318,12 +324,12 @@ impl Dive {
         let me = self.diver.at;
         for (k, a) in self.life.all.iter().enumerate() {
             if a.who.is_fish() && a.at().distance(me) < 24.0 {
-                out.push(Mark { id: k as u64, at: a.at(), radius: match a.who { Who::Salmon | Who::Jack => 0.17, Who::Sardine => 0.08, _ => 0.13 } * a.size, zone: HitZone::Torso, health: a.health.max(1.0) });
+                out.push(Mark { id: k as u64, at: a.at(), radius: match a.who { Who::Salmon | Who::Jack | Who::Grouper => 0.17, Who::Sardine | Who::Wrasse => 0.08, _ => 0.13 } * a.size, zone: HitZone::Torso, health: a.health.max(1.0) });
             }
         }
         for (k, s) in self.sharks.all.iter().enumerate() {
             for (along, r, zone) in [(0.08, 0.042, HitZone::Head), (0.24, 0.076, HitZone::Torso), (0.42, 0.080, HitZone::Torso), (0.62, 0.050, HitZone::Limb), (0.82, 0.026, HitZone::Limb)] {
-                out.push(Mark { id: SHARK + k as u64, at: s.body.spot(&self.zoo, along), radius: r * self.zoo.kind(Who::Shark).long * s.body.size, zone, health: s.body.health.max(1.0) });
+                out.push(Mark { id: SHARK + k as u64, at: s.body.spot(&self.zoo, along), radius: r * self.zoo.kind(s.body.who).long * s.body.size, zone, health: s.body.health.max(1.0) });
             }
         }
         out
@@ -333,7 +339,7 @@ impl Dive {
     #[must_use]
     pub fn sheltered(&self) -> bool {
         let (o, a) = (self.muzzle(), self.aim);
-        self.life.all.iter().filter(|b| b.who.sheltered()).any(|b| {
+        self.life.all.iter().chain(self.sharks.all.iter().map(|s| &s.body)).filter(|b| b.who.sheltered()).any(|b| {
             let d = b.at() - o;
             let t = d.dot(a);
             t > 0.0 && t < 14.0 && (d - a * t).length() < self.zoo.kind(b.who).long * b.size * 0.45
@@ -629,15 +635,17 @@ impl Dive {
         let dolphins: Vec<Vec3> = self.life.all.iter().filter(near).filter(|a| a.who == Who::Dolphin).map(Animal::at).collect();
         let (eye, _) = self.figure.eyes();
         let prey = Prey { at: me, vel: self.diver.vel, eye, aim: self.aim, bleeds: self.bleeds, alive: !self.vitals.dead && self.diver.depth > 0.0 };
-        let long = self.zoo.kind(Who::Shark).long;
+        let zoo = &self.zoo;
         let mut acts = Vec::new();
-        self.sharks.step(&self.site, t, dt, &prey, &food, &dolphins, long, |a| acts.push(a));
+        self.sharks.step(&self.site, t, dt, &prey, &food, &dolphins, |who| zoo.kind(who).long, |a| acts.push(a));
         for a in acts {
             match a {
                 Act::Rushes(_) => self.cues.push(Cue::Rush),
                 Act::Bites(k, at) => {
                     let way = self.sharks.all[k].body.mover.way().0;
-                    self.bitten(at, way);
+                    // the smaller the mouth, the smaller the wound
+                    let much = if self.sharks.all[k].body.who == Who::ReefShark { 0.45 } else { 1.0 };
+                    self.bitten(at, way, much);
                 }
                 Act::Nudges(k, _) => {
                     let way = self.sharks.all[k].body.mover.way().0;
@@ -661,10 +669,10 @@ impl Dive {
     }
 
     /// Teeth close on the diver at `at`, and whoever has them goes on along `way`.
-    pub fn bitten(&mut self, at: Vec3, way: Vec3) {
-        self.hurt(24.0, HitBone::Torso, 0.45);
+    pub fn bitten(&mut self, at: Vec3, way: Vec3, much: f32) {
+        self.hurt(24.0 * much, HitBone::Torso, 0.45 * much);
         self.diver.shove(way * 3.2, Vec3::Y.cross(way) * 2.5);
-        self.sharks.bleed(at, 0.8);
+        self.sharks.bleed(at, 0.8 * much);
         self.blood.bitten(self.figure.ends()[0], self.diver.turn, at);
         self.bubbles(at, way, 40, 1.0);
         self.cues.push(Cue::Bite);

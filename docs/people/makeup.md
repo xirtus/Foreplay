@@ -56,8 +56,26 @@ How many wear it follows surveys of real people:
 Which style goes with which reason is our own judgement, not a survey's. `tests/makeup.rs` holds the shares over 1,800 people
 and the men over 6,000. A week of a town: `cargo run --release -p foreplay-eris --example makeup -- 7 5`.
 
+## In a game
+
+`City::seen` brings it along: `seen.made_up` holds what somebody has on as a woman and as a man, and the game picks by the
+body it shows. Then either
+
+* give that person `FaceParams::makeup`, and `finished::Finished` paints skin, lashes and brows; or
+* where many share one body, lay `Finished::layer(…)` over the bare face: only the skin that the makeup colours, and the
+  lashes. The island does this, twenty looks for five women and five men:
+
+![Five islanders: everyday, smoky, classic red, sixties and goth](makeup-island.jpg)
+
+```
+ONLY=none cargo run --release -p foreplay-tessera-scatter --example isla -- --view faces --size 700x700 --samples 2
+```
+
+Lashes are single hairs, 125 above and 62 below each eye, no two alike, longest past the middle of the lid. Mascara joins
+neighbours toward their tips, two to five at a time.
+
 ## Not yet
 
-* `persona_face.wgsl`, the shader copy of the face, has no makeup. Game people get it in their skin colours
-  (`skin_near`), at the detail of their mesh.
-* No game calls `made_up` yet.
+* `persona_face.wgsl`, the shader copy of the face, has no makeup. Game people get it in their skin colours, at the
+  detail of their mesh, without gloss or glitter.
+* The showcase's walkers and drivers do not live in Eris's world, so they stay bare.
