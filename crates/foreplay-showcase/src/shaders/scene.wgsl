@@ -179,6 +179,16 @@ fn rock_surface(p: vec3f, n: vec3f, base: vec3f, ao_in: f32, wet_in: f32, kind: 
 }
 
 
+// How wet a rock is by its colour's alpha: < 2 = its dryness; > 50 = the level of the water it
+// stands in, + 100, with a wet band at and below it.
+fn rock_wet(p: vec3f, a: f32) -> f32 {
+    if (a > 50.0) {
+        let lvl = a - 100.0;
+        return 1.0 - smoothstep(lvl + 0.15, lvl + 1.3 + vnoise(p.xz * 2.0) * 0.4, p.y);
+    }
+    return 1.0 - clamp(a, 0.0, 1.0);
+}
+
 // RockForge's granite over the scan's broad tones, moss where it stays damp but not washed, and
 // Rainline's wet look where the falls run: soaked rock darkens and deepens, and a film of water
 // runs down it.
@@ -905,7 +915,7 @@ fn transform(i: VIn) -> VOut {
     o.normal = normalize(nmat * i.normal);
     o.uv = i.uv;
     o.color = vec4f(i.color.rgb * i.tint.rgb, i.color.a);
-    if (i.mat == 13u && i.tint.w > 50.0) {
+    if ((i.mat == 13u || i.mat == 32u) && i.tint.w > 50.0) {
         o.color.a = i.tint.w;
     }
     o.mat = i.mat;
@@ -1689,18 +1699,11 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.rough = 0.3;
         }
         case 13u: { // rock (photoscan triplanar)
-            // colour alpha: < 2 = dryness baked by the generator; > 50 = an
-            // instance's water level + 100 (wet band at and below it)
-            var wet = 1.0 - clamp(i.color.a, 0.0, 1.0);
-            if (i.color.a > 50.0) {
-                let lvl = i.color.a - 100.0;
-                wet = 1.0 - smoothstep(lvl + 0.15, lvl + 1.3 + vnoise(p.xz * 2.0) * 0.4, p.y);
-            }
-            s = rock_surface(p, n, base, i.ao, wet, i.aux, dist, gx, gy);
+            s = rock_surface(p, n, base, i.ao, rock_wet(p, i.color.a), i.aux, dist, gx, gy);
         }
         case 32u: { // RockForge granite (the cliff under the falls), Rainline's wet look
-            let wet = 1.0 - clamp(i.color.a, 0.0, 1.0);
-            s = stone_surface(p, n, i.uv, i.aux, wet, max(length(gx), length(gy)), dist, gx, gy);
+            s = stone_surface(p, n, i.uv, i.aux, rock_wet(p, i.color.a), max(length(gx), length(gy)), dist, gx, gy);
+            s.albedo *= i.color.rgb;
         }
         case 36u: { // carved limestone (riviera.rs)
             s = worn_stone(p, n, base, i.aux, i.color.a, i.ao, dist, max(length(gx), length(gy)));
