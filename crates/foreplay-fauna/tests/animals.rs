@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 34] {
+fn all(seed: u64) -> [Plan; 36] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -29,6 +29,8 @@ fn all(seed: u64) -> [Plan; 34] {
         Plan::boar(seed),
         Plan::bison(seed),
         Plan::buffalo(seed),
+        Plan::wildebeest(seed),
+        Plan::gazelle(seed),
         Plan::puma(seed),
         Plan::lion(seed),
         Plan::lioness(seed),
@@ -449,6 +451,9 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (6.0, 20.0),
         (4.5, 13.0),
         (4.5, 13.0),
+        // No published weights found for the wildebeest and the gazelle.
+        (f32::NAN, f32::NAN),
+        (f32::NAN, f32::NAN),
     ];
     let known = all(9).into_iter().zip(published);
     let crocs = [Plan::crocodile(9), Plan::alligator(9)].map(|p| (p, (1.8, 11.0)));

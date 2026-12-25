@@ -805,7 +805,9 @@ impl Plan {
         if self.name == "bull elk" {
             return self.grooved(body, path, &frames, fine);
         }
+        let ringed = self.skin.ringed();
         let rings = last.max(8) * if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 };
+        let rings = if ringed > 0.0 { (ringed * 14.0 * fine) as usize } else { rings };
         let round = if self.skin.stock.is_some() { 30.0 } else { 12.0 };
         Self::sheet(body, (round * fine) as usize + 5, rings, false, |u, v| {
             let f = v * last as f32;
@@ -817,7 +819,19 @@ impl Plan {
             let d = frames[i].0.lerp(frames[i + 1].0, t) * a.cos()
                 + frames[i].1.lerp(frames[i + 1].1, t) * a.sin();
             if self.skin.stock.is_some() {
-                return self.horn_at(c, d, r, v);
+                let mut at = self.horn_at(c, d, r, v);
+                if ringed > 0.0 {
+                    // Rings like a stack of cups, steep above, up to the smooth tip.
+                    let on = smooth(0.80, 0.66, v) * smooth(0.0, 0.02, v);
+                    let own = 0.10 * noise(vec3(v * 31.0, 3.0, 0.0), self.seed + 57);
+                    let turn = (v * ringed + own + 0.03 * a.cos()).fract();
+                    let up = smooth(0.0, 0.62, turn) * smooth(1.0, 0.80, turn);
+                    let slope = if turn < 0.62 { -0.45 } else if turn > 0.80 { 1.3 } else { 0.0 };
+                    at.pos = c + d * r * (0.90 + 0.17 * up * on) * if v > 0.999 { 0.05 } else { 1.0 };
+                    at.normal = (d + way(i) * slope * on).normalize_or(Vec3::Y);
+                    at.colour *= 1.0 + on * (0.75 * up - 0.45);
+                }
+                return at;
             }
             // Beaded and grooved, worn smooth and pale at the tips.
             let old = 1.0 - (0.0055 / r.max(0.001)).min(1.0);

@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 pub const EYE: Vec3 = vec3(0.151, 0.0, 0.0);
 pub const BALL: f32 = 0.0230;
 /// Out to here from the line it looks along, the ball is clear.
-pub const CLEAR: f32 = 0.70 * BALL;
+pub const CLEAR: f32 = 0.68 * BALL;
 
 fn look() -> Vec3 {
     vec3(0.82, 0.15, 0.55).normalize()
@@ -76,12 +76,11 @@ pub fn slit(e: Vec3) -> f32 {
     let round = drop(
         p,
         vec2(-0.0012, -0.0012),
-        vec2(0.0290, -0.0125),
-        0.0172,
-        0.0013,
+        vec2(0.0300, -0.0165),
+        0.0212, 0.0016,
     );
     // The heavy upper lid lies over the top of the iris.
-    let over = p.y - (0.0152 - 0.20 * p.x - 9.0 * p.x * p.x);
+    let over = p.y - (0.0216 - 0.24 * p.x - 9.0 * p.x * p.x);
     -join(-round, -over, 0.006)
 }
 

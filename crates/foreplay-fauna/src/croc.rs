@@ -267,7 +267,7 @@ const MISSISSIPPI: Form = Form {
 /// The ball of the eye, for a head that is one long, and the share that is
 /// clear.
 pub const BALL: f32 = 0.0300;
-pub const CLEAR: f32 = 0.82 * BALL;
+pub const CLEAR: f32 = 0.90 * BALL;
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -650,7 +650,13 @@ impl Croc {
             // Low ridges and hollows of the bone under a thin skin.
             let v = q * vec3(1.0, 1.0, 0.62);
             let bone = 0.35 + 0.65 * smooth(0.85, 0.60, s) * smooth(-0.02, 0.02, self.mouth(q));
-            d += bone * (0.0030 * noise(v * 34.0) + 0.0016 * noise(v * 71.0));
+            // A crocodile's plates are smooth: only its snout is rough.
+            let calm = if self == Self::Crocodile {
+                1.0 - 0.72 * smooth(0.42, 0.62, s)
+            } else {
+                1.0
+            };
+            d += calm * bone * (0.0030 * noise(v * 34.0) + 0.0016 * noise(v * 71.0));
         }
         self.socket(d, m)
     }
@@ -667,7 +673,7 @@ impl Croc {
         let p = vec2(e.x - 0.0010, e.y - 0.07 * e.x);
         // A crocodile looks out from under a lowered lid.
         let above = if self == Self::Crocodile {
-            0.0128
+            0.0118
         } else {
             0.0186
         };
@@ -777,8 +783,7 @@ impl Croc {
         d = join(d, lap, 0.0010);
         // What lies behind the ball is filled, and so are the corners: dark skin
         // that meets the ball where its clear part ends.
-        let full = if self == Self::Crocodile { 0.88 } else { 0.70 };
-        let corner = egg(e, vec3(0.047, 0.030, BALL * full));
+        let corner = egg(e, vec3(0.047, 0.030, BALL * 0.44));
         join(d.min(corner), out - BALL * 0.90, 0.001)
     }
 
@@ -825,13 +830,13 @@ impl Croc {
         } else {
             jaw.max(0.8 * smooth(1.0, 0.9, s))
         };
-        let size = if gator { 0.42 } else { 0.31 };
+        let size = if gator { 0.42 } else { 0.25 };
         let dot = smooth(size, size - 0.12, near) * jaw * smooth(0.92, 0.70, s);
         // Its plates are pillows.
         let pillow = if gator {
             0.0
         } else {
-            smooth(0.0, 0.42, gap) * (1.0 - pads) * (0.35 + 0.65 * jaw)
+            smooth(-0.10, 0.24, gap) * (1.0 - pads) * (0.35 + 0.65 * jaw)
         };
         if gator {
             return (crack, dot, pillow);
@@ -861,13 +866,18 @@ impl Croc {
         } * crack
             * (1.0 - near)
             + pit * dot * (1.0 - near);
-        up += 0.0026 * pillow * (1.0 - near);
+        up += 0.0034 * pillow * (1.0 - near);
         let pits = if self == Self::Alligator {
             0.0004
         } else {
             0.0002
         };
-        up += bone * (0.0016 * noise(v * 95.0) - pits * smooth(0.25, 0.55, noise(q * 110.0)));
+        let calm = if self == Self::Crocodile {
+            1.0 - 0.80 * smooth(0.42, 0.62, s)
+        } else {
+            1.0
+        };
+        up += bone * (0.0016 * calm * noise(v * 95.0) - pits * smooth(0.25, 0.55, noise(q * 110.0)));
         if self == Self::Alligator {
             // Fine wrinkles that run along its snout and cheeks.
             let w = bent(q, 0.012, 11.0) * vec3(1.0, 1.0, 0.22);

@@ -885,8 +885,8 @@ impl Plan {
         match self.sight {
             AnimalEye::Horse | AnimalEye::Zebra | AnimalEye::Camel => &HORSE,
             AnimalEye::Deer | AnimalEye::Elk => &DEER,
-            // The African buffalo has smooth kidneys.
-            AnimalEye::Cow if self.name == "buffalo" => &BUFFALO,
+            // The African ones have smooth kidneys.
+            AnimalEye::Cow if matches!(self.name, "buffalo" | "wildebeest") => &BUFFALO,
             AnimalEye::Cow => &OX,
             AnimalEye::Boar => &BOAR,
             AnimalEye::Pig => &PIG,

@@ -1562,6 +1562,8 @@ fn beast_of(what: &str) -> Option<Plan> {
         "boar" => Plan::boar(5),
         "bison" => Plan::bison(5),
         "buffalo" => Plan::buffalo(5),
+        "wildebeest" => Plan::wildebeest(5),
+        "gazelle" => Plan::gazelle(5),
         "pig" => Plan::pig_of(5, foreplay_fauna::Sty::ALL[nth % 5]),
         "calf" => Plan::calf(5, breed),
         "bull" => Plan::bull(5, breed),
@@ -2972,7 +2974,7 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         [0.0008, 0.0020, 0.0028]
     };
     // For looking at it beside a photograph: turned as its camera was found.
-    let shot: Vec<f32> = std::env::var("SHOT")
+    let shot: Vec<f32> = std::env::var("LAID")
         .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
         .unwrap_or_default();
     let put = if let [y, q, r, ..] = shot[..] {
@@ -3156,7 +3158,7 @@ fn veld(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     // For looking at it beside a photograph: turned as its camera was found.
-    let shot: Vec<f32> = std::env::var("SHOT")
+    let shot: Vec<f32> = std::env::var("LAID")
         .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
         .unwrap_or_default();
     let put = if let [y, q, r, ..] = shot[..] {

@@ -63,6 +63,8 @@ pub fn put(shelf: &mut Shelf) {
         beast("boar", "Wild boar", "forest pig tusks", 5.0, Home::Land, Walks(Plan::boar)),
         beast("bison", "American bison", "buffalo prairie herd", 7.0, Home::Land, Walks(Plan::bison)),
         beast("buffalo", "African buffalo", "savanna herd horns", 7.0, Home::Land, Walks(Plan::buffalo)),
+        beast("gazelle", "Gazelle", "savanna antelope thomson herd", 2.5, Home::Land, Walks(Plan::gazelle)),
+        beast("wildebeest", "Wildebeest", "savanna gnu herd horns antelope", 6.0, Home::Land, Walks(Plan::wildebeest)),
         beast("camel", "Camel", "desert", 7.0, Home::Land, Walks(Plan::camel)),
         beast("mouse", "Mouse", "tiny", 0.6, Home::Land, Walks(Plan::mouse)),
         beast("flamingo", "Flamingo", "bird pink water", 1.2, Home::Shore, Lives(Creature::flamingo)),

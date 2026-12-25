@@ -13,7 +13,7 @@ pub(crate) fn of(name: &str) -> Option<Way> {
         "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => land::DOG,
         "lynx" | "bobcat" | "mountain lion" | "leopard" | "tiger" | "lion" | "lioness" => land::CAT,
         "riding horse" | "zebra" => land::HORSE,
-        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" => land::DEER,
+        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "gazelle" => land::DEER,
         "brown bear" => land::BEAR,
         "raccoon" => land::RACCOON,
         "house mouse" => land::MOUSE,
@@ -23,7 +23,7 @@ pub(crate) fn of(name: &str) -> Option<Way> {
         "hippopotamus" => land::HIPPO,
         "Nile crocodile" => land::CROCODILE,
         "American alligator" => land::ALLIGATOR,
-        "cow" | "calf" | "bull" | "bison" | "buffalo" => land::OX,
+        "cow" | "calf" | "bull" | "bison" | "buffalo" | "wildebeest" => land::OX,
         "pig" | "boar" => land::PIG,
         _ => return None,
     })
@@ -33,9 +33,9 @@ pub(crate) fn of(name: &str) -> Option<Way> {
 pub(crate) fn lies(name: &str) -> &'static Lies {
     match name {
         "riding horse" | "zebra" => &rest::HORSE,
-        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" => &rest::DEER,
+        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "gazelle" => &rest::DEER,
         "dromedary" => &rest::CAMEL,
-        "cow" | "calf" | "bull" | "bison" | "buffalo" => &rest::CATTLE,
+        "cow" | "calf" | "bull" | "bison" | "buffalo" | "wildebeest" => &rest::CATTLE,
         "pig" | "boar" | "hippopotamus" => &rest::PIG,
         _ if name.contains("croc") || name.contains("alligator") => &rest::SPRAWLS,
         _ => &rest::PAWS,
