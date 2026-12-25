@@ -2800,7 +2800,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.18,
         stubble: 0.50,
         iris: IrisColour::Blue,
-        hair: HairStyle::Cut(Haircut::SlickBack),
+        hair: HairStyle::Cut(Haircut::SweptBack),
         hair_colour: [0.6, 0.6, 0.58],
         top: [0.04, 0.08, 0.35],
         groom: Groom {
@@ -2996,7 +2996,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.15,
         stubble: 0.00,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Cut(Haircut::FringeBob),
+        hair: HairStyle::Cut(Haircut::ShagBob),
         hair_colour: [0.45, 0.1, 0.025],
         top: [0.02, 0.35, 0.42],
         groom: Groom {
@@ -3276,7 +3276,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.28,
         stubble: 0.40,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Cut(Haircut::SlickBack),
+        hair: HairStyle::Cut(Haircut::SweptBack),
         hair_colour: [0.012, 0.011, 0.013],
         top: [0.02, 0.6, 0.42],
         groom: Groom {
@@ -3388,7 +3388,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.28,
         stubble: 0.70,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Cut(Haircut::SidePart),
+        hair: HairStyle::Cut(Haircut::Tousled),
         hair_colour: [0.012, 0.011, 0.013],
         top: [0.55, 0.04, 0.75],
         groom: Groom {
@@ -3724,7 +3724,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.30,
         stubble: 0.15,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Cut(Haircut::SidePart),
+        hair: HairStyle::Cut(Haircut::Caesar),
         hair_colour: [0.36, 0.36, 0.35],
         top: [0.55, 0.04, 0.75],
         groom: Groom {
@@ -3752,7 +3752,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.32,
         stubble: 0.70,
         iris: IrisColour::Brown,
-        hair: HairStyle::Cut(Haircut::SlickBack),
+        hair: HairStyle::Cut(Haircut::Caesar),
         hair_colour: [0.012, 0.011, 0.013],
         top: [0.75, 0.03, 0.28],
         groom: Groom {
@@ -3948,7 +3948,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.10,
         stubble: 0.70,
         iris: IrisColour::Blue,
-        hair: HairStyle::Cut(Haircut::TexturedCrop),
+        hair: HairStyle::Cut(Haircut::Tousled),
         hair_colour: [0.85, 0.06, 0.3],
         top: [0.02, 0.6, 0.42],
         groom: Groom {
@@ -4004,7 +4004,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.15,
         stubble: 0.00,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Cut(Haircut::FringeBob),
+        hair: HairStyle::Cut(Haircut::SleekBob),
         hair_colour: [0.85, 0.06, 0.3],
         top: [0.75, 0.03, 0.28],
         groom: Groom {
@@ -4088,7 +4088,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.22,
         stubble: 0.70,
         iris: IrisColour::Brown,
-        hair: HairStyle::Cut(Haircut::SlickBack),
+        hair: HairStyle::Cut(Haircut::MiddlePart),
         hair_colour: [0.01, 0.009, 0.01],
         top: [0.04, 0.08, 0.35],
         groom: Groom {
@@ -4144,7 +4144,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.44,
         stubble: 0.00,
         iris: IrisColour::Brown,
-        hair: HairStyle::Cut(Haircut::FringeBob),
+        hair: HairStyle::Cut(Haircut::WavyLob),
         hair_colour: [0.5, 0.5, 0.48],
         top: [0.02, 0.35, 0.42],
         groom: Groom {
@@ -4228,7 +4228,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.44,
         stubble: 0.90,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Cut(Haircut::SlickBack),
+        hair: HairStyle::Cut(Haircut::Tousled),
         hair_colour: [0.01, 0.009, 0.01],
         top: [0.02, 0.45, 0.3],
         groom: Groom {
@@ -4340,7 +4340,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.30,
         stubble: 0.00,
         iris: IrisColour::Brown,
-        hair: HairStyle::Cut(Haircut::SidePart),
+        hair: HairStyle::Cut(Haircut::MiddlePart),
         hair_colour: [0.01, 0.009, 0.01],
         top: [0.02, 0.6, 0.42],
         groom: Groom {
@@ -4508,7 +4508,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.23,
         stubble: 0.00,
         iris: IrisColour::Brown,
-        hair: HairStyle::Cut(Haircut::FringeBob),
+        hair: HairStyle::Cut(Haircut::CurlyBob),
         hair_colour: [0.01, 0.009, 0.01],
         top: [0.02, 0.35, 0.42],
         groom: Groom {
@@ -4592,7 +4592,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.86,
         stubble: 0.90,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Cut(Haircut::SlickBack),
+        hair: HairStyle::Cut(Haircut::CrewCut),
         hair_colour: [0.012, 0.011, 0.013],
         top: [0.03, 0.12, 0.65],
         groom: Groom {
@@ -4704,7 +4704,7 @@ pub const CHARACTERS: [CastMember; 82] = [
         skin_tone: 0.07,
         stubble: 0.15,
         iris: IrisColour::Brown,
-        hair: HairStyle::Cut(Haircut::SidePart),
+        hair: HairStyle::Cut(Haircut::SweptBack),
         hair_colour: [0.45, 0.1, 0.025],
         top: [0.02, 0.35, 0.42],
         groom: Groom {

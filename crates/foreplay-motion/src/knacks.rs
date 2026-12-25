@@ -50,6 +50,7 @@ pub fn drinking_fountain(spout: f32) -> Knack {
             at: v(0.0, 0.0, 0.42),
             yaw: PI,
         }],
+        enter: Vec3::ZERO,
         items: vec![],
         beats: vec![
             Beat {
@@ -81,25 +82,26 @@ pub fn drinking_fountain(spout: f32) -> Knack {
     }
 }
 
-/// `seats` stools 0.62 m apart at a bar `top` metres high (1.07 is usual), a
+/// `seats` stools 0.70 m apart at a bar `top` metres high (1.07 is usual), a
 /// glass in front of each.
 #[must_use]
 pub fn bar(top: f32, seats: usize) -> Knack {
-    let seat = Weight::Seat(v(0.0, top - 0.32, -0.20));
+    let seat = Weight::Seat(v(0.0, top - 0.32, -0.07));
     let ring = top - 0.32 - 0.44;
-    let feet = [Some(v(0.10, ring, 0.02)), Some(v(-0.09, ring, 0.02))];
-    let stands = v(-0.13, top, 0.45);
+    let feet = [Some(v(0.10, ring, 0.14)), Some(v(-0.09, ring, 0.14))];
+    let stands = v(-0.17, top, 0.47);
     let on_bar = |x: f32| Hand::On {
-        at: v(x, top + 0.002, 0.40),
+        // In line with its own shoulder, the forearm along the wood.
+        at: v(x, top + 0.002, 0.43),
         faces: Vec3::NEG_Y,
-        fingers: v(-0.55, 0.0, 1.0),
+        fingers: v(-0.40 * x.signum(), 0.0, 1.0),
     };
     let sit = |b: Beat| Beat {
         weight: seat,
         feet,
         ..b
     };
-    let left = on_bar(0.13);
+    let left = on_bar(0.20);
     let sip = |tip: f32, go, stay| {
         sit(Beat {
             cue: Cue::Swallow,
@@ -116,13 +118,15 @@ pub fn bar(top: f32, seats: usize) -> Knack {
         spots: (0..seats.max(1))
             .map(|n| Place {
                 at: v(
-                    (n as f32 - 0.5 * (seats.max(1) - 1) as f32) * 0.62,
+                    (n as f32 - 0.5 * (seats.max(1) - 1) as f32) * 0.70,
                     0.0,
                     0.60,
                 ),
                 yaw: PI,
             })
             .collect(),
+        // Beside the stool: from there one hip goes over the edge.
+        enter: v(0.35, 0.0, 0.02),
         items: vec![Item {
             name: "glass".into(),
             rest: Some(stands),
@@ -166,7 +170,7 @@ pub fn bar(top: f32, seats: usize) -> Knack {
                 stay: 4.0,
                 face: Face::At(v(-0.8, top + 0.45, 1.5)),
                 bend: v(0.10, -0.03, -0.14),
-                hands: [left, on_bar(-0.10)],
+                hands: [left, on_bar(-0.19)],
                 ..Beat::default()
             }),
         ],
@@ -207,6 +211,7 @@ pub fn smoke_break(tray: f32) -> Knack {
             at: v(-0.34, 0.0, 0.42),
             yaw: PI,
         }],
+        enter: Vec3::ZERO,
         items: vec![
             // Lies along Z, the filter to the smoker.
             Item {

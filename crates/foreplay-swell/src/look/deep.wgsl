@@ -814,7 +814,11 @@ fn sheet_at(p: vec3<f32>, q: vec2<f32>, r: f32) -> vec4<f32> {
 @vertex fn mote_vs(@builtin(vertex_index) v: u32, @location(0) at: vec4<f32>, @location(1) more: vec4<f32>) -> Mote {
     // more: kind, strength, luck, stretch
     var o: Mote; o.q = corner(v); o.at = at.xyz; o.kind = more.x + 1.0; o.c = vec4(more.yzw, distance(at.xyz, f.eye.xyz));
-    o.clip = sheet_at(at.xyz, o.q * vec2(1.0, 1.0 - 0.35 * more.w), at.w); return o;
+    o.clip = sheet_at(at.xyz, o.q * vec2(1.0, 1.0 - 0.35 * more.w), at.w);
+    if (more.x > 3.5) { let to = normalize(at.xyz - f.eye.xyz); let x = normalize(cross(to, vec3(0.0, 1.0, 0.001))); o.at = at.xyz + (x * o.q.x + cross(x, to) * o.q.y) * at.w; }
+    // foam lies on the sea
+    if (more.x == 3.0) { o.at = at.xyz + vec3(o.q.x, 0.0, o.q.y) * at.w; o.clip = f.vp * vec4(o.at, 1.0); }
+    return o;
 }
 @fragment fn mote_fs(i: Mote) -> @location(0) vec4<f32> {
     let r2 = dot(i.q, i.q); if (r2 > 1.0) { discard; }
@@ -830,6 +834,24 @@ fn sheet_at(p: vec3<f32>, q: vec2<f32>, r: f32) -> vec4<f32> {
         let c = sky_down(i.at.y) * (0.10 + 1.25 * up) * (0.22 + 0.78 * rim) + sunlit(i.at.y) * (s * 1.6 + 0.16 * rim * up) + vec3(1.0) * lamp(i.at).w * (0.25 * rim + 0.6 * s);
         let a = (0.14 + 0.62 * rim) * i.c.x;
         return vec4(c * left * i.c.x, a * left.g);
+    }
+    if (i.kind > 4.5) {
+        // fine bubbles, white where they are many
+        let torn = noise3(vec3(i.q * 2.6 + i.c.y * 50.0, i.c.y * 11.0 + d.light.w * 0.5)) * 0.5 + noise3(vec3(i.q * 9.0 + i.c.y * 90.0, d.light.w)) * 0.5;
+        let a = i.c.x * ease(1.0, 0.05, r2 + 0.9 * (0.55 - torn)) * (0.25 + 1.3 * torn * torn) * ease(0.15, 0.6, far) * ease(-0.02, -0.55, i.at.y - sea(i.at.xz).x);
+        let l = sunlit(i.at.y) * (0.55 + 0.25 * net(i.at, 1.0)) + sky_down(i.at.y) * 0.8;
+        let v = veil(f.eye.xyz, way, far);
+        return vec4((l * vec3(0.72, 0.90, 0.95) * v.left + v.c) * a, a);
+    }
+    if (i.kind > 2.5) {
+        // white water in the air, and foam on the sea
+        let torn = noise3(vec3(i.q * 2.3 + i.c.y * 50.0, i.c.y * 11.0)) * 0.55 + noise3(vec3(i.q * 7.0 + i.c.y * 90.0, 3.0)) * 0.45;
+        let foam = step(3.5, i.kind);
+        let body = mix(ease(1.0, 0.1, r2 + 0.7 * (0.5 - torn)), ease(0.46, 0.88, torn + 0.35 * (0.6 - r2)) * ease(1.0, 0.6, r2), foam);
+        let glow = pow(max(dot(way, d.sun.xyz), 0.0), 6.0) * (1.0 - foam);
+        let c = vec3(0.93, 0.97, 1.0) * (sunlit(0.0) * (0.34 + 0.8 * glow) + sky_down(0.0) * 0.75);
+        let a = i.c.x * body;
+        return vec4(c * a, a);
     }
     // clouds of sand
     let puff = noise3(vec3(i.q * 1.7 + i.c.y * 40.0, i.c.y * 9.0 + d.light.w * 0.12)) * 0.6 + noise3(vec3(i.q * 4.6 + i.c.y * 70.0, d.light.w * 0.2)) * 0.4;

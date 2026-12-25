@@ -452,7 +452,7 @@ pub fn capuchin(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         nape: 20.0,
     };
     const BLACK: Vec3 = vec3(0.0120, 0.0095, 0.0085);
-    const CREAM: Vec3 = vec3(0.62, 0.425, 0.255);
+    const CREAM: Vec3 = vec3(0.66, 0.51, 0.35);
     let wild = noise(q * 0.03) + 0.4 * noise(q * 0.12);
     if on == On::Head {
         let pink = vec3(0.50, 0.265, 0.195) * (1.0 + 0.16 * noise(q * 0.2) + 0.12 * noise(q * 0.8));

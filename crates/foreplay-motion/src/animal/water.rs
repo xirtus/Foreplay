@@ -89,6 +89,25 @@ pub struct Way {
     pub small: [f32; 2],
     /// One that rows with its breast fins and keeps its tail for haste.
     pub oars: Option<Oars>,
+    /// How it goes in its own time: a deep kick or two, then a long glide.
+    pub loose: Option<Loose>,
+}
+
+/// A deep, slow kick that takes the whole body along: the chest points up and
+/// then down with it, and the trunk goes where the chest points.
+#[derive(Clone, Copy, Debug)]
+pub struct Loose {
+    /// Beats a second in a kick.
+    pub beats: f32,
+    /// How far the tail tip goes from top to bottom, in lengths.
+    pub swing: f32,
+    /// The midline of such a kick.
+    pub line: &'static [Mark],
+    /// How much further it bends towards its belly than towards its back, all
+    /// joints together, in radians.
+    pub arch: f32,
+    /// It kicks again when it is down to this share of the speed it wants.
+    pub again: f32,
 }
 
 /// How breast fins row.
@@ -106,6 +125,23 @@ pub struct Oars {
     /// Left and right by turns, not together.
     pub turns: bool,
 }
+
+/// Traced from a film of a bottlenose dolphin that swam past a reef at its
+/// ease, against the way it went. Within one kick its chest pointed 15 degrees
+/// up and 14 down, 40 degrees of a beat after the tail; the body bent 51
+/// degrees towards the belly and 27 towards the back. Chest and tail are as
+/// traced; the bend between them is shared along the back, behind its fin most.
+const DOLPHIN_EASE: &[Mark] = &[
+    (0.0, 0.52, -110.0),
+    (0.30, 0.317, -168.0),
+    (0.42, 0.378, 164.0),
+    (0.53, 0.477, 143.0),
+    (0.63, 0.548, 118.0),
+    (0.73, 0.589, 86.0),
+    (0.82, 0.651, 52.0),
+    (0.90, 0.768, 25.0),
+    (1.0, 1.0, 0.0),
+];
 
 const DOLPHIN_LINE: [&[Mark]; 2] = [
     // Snout nearly in step with the flukes, the flippers a quarter of a beat
@@ -154,6 +190,13 @@ pub const BOTTLENOSE: Way = Way {
     quick: 5.0,
     small: [0.0; 2],
     oars: None,
+    loose: Some(Loose {
+        beats: 0.57,
+        swing: 0.354,
+        line: DOLPHIN_EASE,
+        arch: 0.33,
+        again: 0.88,
+    }),
 };
 
 pub const ORCA: Way = Way {
@@ -170,6 +213,14 @@ pub const ORCA: Way = Way {
     bank: 0.80,
     supple: 0.9,
     snap: 2.2,
+    // Kicks like a dolphin, slower for its length: a guess.
+    loose: Some(Loose {
+        beats: 0.34,
+        swing: 0.30,
+        line: DOLPHIN_EASE,
+        arch: 0.28,
+        again: 0.90,
+    }),
     ..BOTTLENOSE
 };
 
@@ -183,6 +234,7 @@ pub const SPERM_WHALE: Way = Way {
     ],
     strong: 0.9,
     swing: [0.20, 0.27],
+    loose: None,
     bank: 0.40,
     supple: 0.6,
     snap: 1.4,
@@ -198,6 +250,7 @@ pub const BLUE_WHALE: Way = Way {
     ],
     strong: 0.35,
     swing: [0.20, 0.26],
+    loose: None,
     bank: 0.35,
     supple: 0.5,
     snap: 1.2,
@@ -252,6 +305,7 @@ pub const WHITE_SHARK: Way = Way {
     down: [0.0; 2],
     curl: 0.0,
     glides: false,
+    loose: None,
     bank: 0.55,
     supple: 1.0,
     snap: 2.2,
@@ -620,7 +674,8 @@ impl Way {
 
     /// The swing of the midline at `x` as a turning arrow, against the tail
     /// tip's, when it works as hard as `hard`.
-    fn mark(&self, x: f32, hard: f32) -> Vec2 {
+    /// `ease` is how much of it is a kick at its ease.
+    fn mark(&self, x: f32, hard: f32, ease: f32) -> Vec2 {
         let one = |line: &[Mark]| {
             let arrow = |k: isize| {
                 let (_, far, lead) = line[k.clamp(0, line.len() as isize - 1) as usize];
@@ -646,7 +701,11 @@ impl Way {
                 + arrow(k + 1) * (3.0 * t2 - 2.0 * t3)
                 + slope(k + 1) * (t3 - t2)
         };
-        one(self.line[0]).lerp(one(self.line[1]), hard)
+        let line = one(self.line[0]).lerp(one(self.line[1]), hard);
+        match self.loose {
+            Some(l) if ease > 0.0 => line.lerp(one(l.line), ease),
+            _ => line,
+        }
     }
 }
 
@@ -674,7 +733,24 @@ pub struct Beat {
     pub stroke: f32,
     strokes: f32,
     pub rows: f32,
+    /// How much of what it does is a kick at its ease, 0 to 1.
+    pub ease: f32,
+    /// How far it is bent towards its belly by that, and the beats that are
+    /// left of this spell and how full they are.
+    slack: f32,
+    arch: f32,
+    left: f32,
+    full: f32,
+    /// What it plays, besides swimming: how far it has turned about its own
+    /// length, how far its front end nods up, and how still it hangs.
+    pub spin: f32,
+    pub nod: f32,
+    pub hang: f32,
 }
+
+/// Lengths the tail goes for each length ahead if it kicked on and on: a guess,
+/// from a glide of three seconds that one kick has to pay for.
+const PAYS: f32 = 0.15;
 
 impl Beat {
     /// At rest, at some place of its beat, so that no two of a kind do the same.
@@ -699,6 +775,15 @@ impl Beat {
         hurry: bool,
     ) -> f32 {
         let drag = way.drag / long;
+        // Faster than that it beats on and on, as in the open sea.
+        let at_ease = way.loose.filter(|_| !hurry && want < 1.15 * long);
+        let to = if at_ease.is_some() { 1.0 } else { 0.0 };
+        self.ease += (to - self.ease) * (1.0 - (-3.0 * dt).exp());
+        if let Some(loose) = at_ease {
+            return self.loosely(way, &loose, long, dt, speed, want);
+        }
+        self.arch *= (-3.0 * dt).exp();
+        self.left = 0.0;
         // Kick and glide.
         let mut aim = want;
         if way.glides && !hurry {
@@ -796,6 +881,70 @@ impl Beat {
         (speed + drag * (push - slow) * dt).max(0.0)
     }
 
+    /// The same for one in its own time that kicks, and then lets it run.
+    fn loosely(
+        &mut self,
+        way: &Way,
+        loose: &Loose,
+        long: f32,
+        dt: f32,
+        speed: f32,
+        want: f32,
+    ) -> f32 {
+        let soft = |rate: f32| 1.0 - (-rate * dt).exp();
+        let over = speed - 1.25 * want;
+        self.brake += (smooth(0.0, 0.5 * want.max(0.12 * long), over) - self.brake) * soft(5.0);
+        // No two kicks are alike. Where the last one stopped tells the next.
+        let luck = |k: f32| {
+            ((speed * 7.31 + self.rate * 3.17 + self.roll * 5.3) * k)
+                .fract()
+                .abs()
+        };
+        let rests = self.left <= 0.0;
+        if rests && want > 0.05 * long && speed < loose.again * want {
+            self.left = if luck(13.7) < 0.35 { 2.0 } else { 1.0 };
+            self.full = 0.86 + 0.24 * luck(29.3);
+            if self.swing < 0.004 {
+                // It draws its tail up first, then throws it down.
+                self.phase = 0.0;
+            }
+        }
+        let kicks = self.left > 0.0;
+        // The faster it wants to go, the quicker the kick.
+        let pace = (want / (0.65 * long)).clamp(0.35, 2.2);
+        let beats = loose.beats * pace.powf(0.6);
+        let swing = if kicks {
+            loose.swing * self.full * pace.clamp(0.6, 1.1)
+        } else {
+            0.0
+        };
+        // Hanging still it only sculls.
+        let sculls = 0.07 * self.hang;
+        self.rate += (beats - self.rate) * soft(3.0);
+        self.swing += (swing.max(sculls) - self.swing) * soft(7.0 * self.rate.max(0.2));
+        self.hard *= 1.0 - soft(3.0);
+        // Its tail hangs slack for a while after a kick, then it levels out.
+        self.slack = if kicks { 0.0 } else { self.slack + dt * beats };
+        let bent = loose.arch
+            * if kicks {
+                1.0
+            } else {
+                1.9 * smooth(0.95, 0.70, self.slack)
+            };
+        let keen = if kicks { 4.0 * self.rate } else { 1.6 };
+        self.arch += (bent - self.arch) * soft(keen);
+        self.phase += self.rate * dt;
+        if self.phase >= 1.0 {
+            self.left -= 1.0;
+            self.phase = self.phase.fract();
+        }
+        let c = (self.phase * TAU).cos();
+        let held = self.rate * self.swing * long / PAYS * (1.0 - self.hang);
+        let push = held * held * 2.0 * c * c * (1.0 - way.down[0] * c);
+        let slow = speed * speed + self.brake * (9.0 * speed * speed + 14.0 * long * speed);
+        (speed + way.drag / long * (push - slow) * dt).max(0.0)
+    }
+
     /// Bends with a turn of `yaw` and a climb of `tilt` radians a second.
     pub fn bend(&mut self, way: &Way, long: f32, dt: f32, speed: f32, yaw: f32, tilt: f32) {
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
@@ -812,15 +961,24 @@ impl Beat {
     /// lengths.
     #[must_use]
     pub fn off(&self, way: &Way, x: f32) -> f32 {
-        let m = way.mark(x, self.hard);
+        let m = way.mark(x, self.hard, self.ease);
         0.5 * self.swing * m.length() * (self.phase * TAU + m.to_angle()).sin()
+    }
+
+    /// Out of the water, after `step`: it lies along its own path, round over
+    /// the top, and goes in snout first with the flukes following through one
+    /// hole. `tilt` is how far its way points up, in radians.
+    pub fn flies(&mut self, long: f32, dt: f32, speed: f32, tilt: f32) {
+        let fast = speed.max(1.5);
+        let round = (9.81 * long * tilt.cos() / (fast * fast)).min(0.95);
+        self.arch += (round - self.arch) * (1.0 - (-10.0 * dt).exp());
     }
 
     /// How the tail fin points: with the water that comes at it, but not all
     /// the way, so that it pushes. `root` is where it starts, in lengths.
     fn fin(&self, way: &Way, long: f32, speed: f32, root: f32) -> f32 {
         let mid = if way.trails {
-            way.mark(0.5 * (root + 1.0), self.hard)
+            way.mark(0.5 * (root + 1.0), self.hard, self.ease)
         } else {
             Vec2::X
         };
@@ -853,7 +1011,8 @@ impl Beat {
         at: Vec3,
     ) -> Vec<(Quat, Vec3)> {
         let n = joints.len();
-        let whole = frame * Quat::from_rotation_z(self.roll);
+        let roll = self.roll + self.spin;
+        let whole = frame * Quat::from_rotation_z(roll);
         // Angle of each piece above (or left of) the way it goes.
         let mut lines: Vec<f32> = (0..n)
             .map(|k| {
@@ -867,7 +1026,11 @@ impl Beat {
         // Curled towards the belly: head and tail down.
         let curl = way.curl * self.hard;
         for (k, line) in lines.iter_mut().enumerate() {
-            *line += curl * ((k as f32 + 0.5) / n as f32 - 0.45);
+            let back = (k as f32 + 0.5) / n as f32;
+            // The arch is all behind the chest, which keeps its line.
+            *line += curl * (back - 0.45) + self.arch * back;
+            // A nod is in its front end, and gone at the tail.
+            *line += self.nod * (1.0 - k as f32 / (n - 1) as f32).powi(2);
         }
         let beat = |a: f32| {
             if way.rises {
@@ -878,7 +1041,7 @@ impl Beat {
         };
         let up = if way.rises { Vec3::Y } else { Vec3::X };
         // The turn is about the world's upright, wherever its back is now.
-        let axis = Quat::from_rotation_z(-self.roll) * Vec3::Y;
+        let axis = Quat::from_rotation_z(-roll) * Vec3::Y;
         let trunk = (whole * beat(lines[0])).normalize();
         let start = at
             + whole

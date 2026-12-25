@@ -11,7 +11,7 @@ use foreplay_people::{LooseGarment, Outfit, Person, Piece, PoseSpec, Region, Sle
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_detail::iris_colour;
 use foreplay_persona::face_space::{EyeGlobe, FaceParams, vertex_normals};
-use foreplay_persona::people_bridge::{face_rig, hair_shadow, people_face, people_hair};
+use foreplay_persona::people_bridge::{face_rig, people_scalp, people_face, people_hair};
 use foreplay_persona::scalp_hair::brow_colour;
 use std::collections::{HashMap, HashSet};
 
@@ -114,18 +114,14 @@ impl Skater {
         let base = &Basis::builtin().base;
         let albedo = person.skin_albedo();
         let mut skin_colour: Vec<Vec3> = rest.colors.iter().map(|c| Vec3::from(*c)).collect();
-        let shadow = hair_shadow(&person);
+        let hair = people_scalp(&person);
         let scalp: HashMap<[u32; 3], Vec3> = skin
             .iter()
             .zip(person.regions())
             .zip(base)
             .filter(|((_, r), _)| **r == Region::Hair)
             .map(|((p, _), b)| {
-                let w = 0.85 * shadow(Vec3::from(*b) * 100.0);
-                (
-                    bits(p),
-                    Vec3::from(albedo) * (1.0 - w) + Vec3::from(person.outfit.hair_color) * w,
-                )
+                (bits(p), hair.over(Vec3::from(*b) * 100.0, Vec3::from(albedo)))
             })
             .collect();
         for (c, p) in skin_colour.iter_mut().zip(&rest.positions) {

@@ -830,13 +830,13 @@ impl Film {
         let nd = detail_normal(x.n, rest, w1, w2, &r, &self.look, &FaceLandmarks::default());
         let mut albedo = skin_albedo(rest, &r, &self.look);
         let scalp = of(&self.cover);
-        albedo = albedo.lerp(self.hair_colour * 0.4, 0.7 * scalp);
+        albedo = albedo.lerp(self.hair_colour * 0.4, 0.95 * scalp);
         // Knuckles, elbows, knees and soles carry more blood.
         let red = ["l_elbow", "r_elbow", "l_knee", "r_knee"].iter().map(|k| (-(self.joints[*k].distance(x.p) / 0.055).powi(2)).exp()).sum::<f32>();
         albedo *= Vec3::ONE.lerp(Vec3::new(1.03, 0.88, 0.86), red.min(1.0));
         albedo *= 0.96 + 0.10 * fbm(rest * 0.35, 3, 77);
         let ao = x.ambient();
-        let point = SkinPoint { p: x.p, n: x.n, nd, albedo, roughness: skin_roughness(&r, &self.look), ao, cavity: skin_cavity(rest, &r, &self.look), thin: r.ears * 0.6 + r.nose * 0.1 };
+        let point = SkinPoint { p: x.p, n: x.n, nd, albedo, roughness: skin_roughness(&r, &self.look), ao, cavity: skin_cavity(rest, &r, &self.look), thin: r.ears * 0.6 + r.nose * 0.1, pearl: Vec3::ZERO, tilt: Vec3::ZERO };
         let mut own = [lights[0].clone(), lights[1].clone(), lights[2].clone()];
         for l in &mut own {
             l.colour *= x.light(l.dir);

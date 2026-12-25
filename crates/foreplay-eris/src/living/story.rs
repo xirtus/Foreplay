@@ -574,6 +574,16 @@ impl What {
             ..ANGRY
         };
         const LOST: Feels = Feels { afraid: 0.5, ..SAD };
+        const OUCH: Feels = Feels {
+            pain: 1.0,
+            surprised: 0.6,
+            ..NONE
+        };
+        const BEATEN: Feels = Feels {
+            pain: 0.8,
+            ..ROBBED
+        };
+        const TORN: Feels = Feels { pain: 1.0, ..SHOCK };
         const DELIGHT: Feels = Feels {
             surprised: 0.8,
             ..GLAD
@@ -601,7 +611,7 @@ impl What {
             RentRaised | Snapped => [ANGRY, NONE, NONE],
             WouldNotLend => [NONE, ANGRY, NONE],
             FellOut | Argued => [ANGRY, ANGRY, NONE],
-            Fought => [ANGRY, ROBBED, AFRAID],
+            Fought => [ANGRY, BEATEN, AFRAID],
             StoodUp => [HURT, NONE, NONE],
             Jealous => [HURT, NONE, NONE],
             BrokeWord => [NONE, HURT, NONE],
@@ -614,13 +624,14 @@ impl What {
             Bribed | LaidBait => [NONE, NONE, SICKENED],
             // What frightens them.
             Mugged | Threatened | Extorted => [NONE, THREAT, AFRAID],
-            Mauled => [NONE, SHOCK, SHOCK],
+            Mauled => [NONE, TORN, SHOCK],
             Scared => [SHOCK, NONE, NONE],
             Crashed | ShotByMistake => [SHOCK, SHOCK, SHOCK],
             CrashedAlone | HitAnimal | LeftLying => [SHOCK, NONE, SHOCK],
             Arrested => [LOST, NONE, NONE],
             Relived => [AFRAID, NONE, NONE],
-            Evicted | FellIll | Injured => [LOST, NONE, NONE],
+            Injured => [Feels { pain: 1.0, ..LOST }, NONE, NONE],
+            Evicted | FellIll => [LOST, NONE, NONE],
             // What they mourn or miss.
             Died => [NONE, NONE, SAD],
             PetDied => [NONE, SAD, NONE],
@@ -629,7 +640,8 @@ impl What {
             RefusedFull | RefusedSkill | LaidOff | SoldCar | WentHungry | Buried | LeftOut
             | NobodyCame | LostBig | LostPurse | Relapsed | Hooked | Maimed | LostFaith
             | Foreclosed | WentUnder | GaveUp => [SAD, NONE, NONE],
-            Slipped | Cut | Spilled => [STARTLED, NONE, NONE],
+            Slipped | Cut => [OUCH, NONE, NONE],
+            Spilled => [STARTLED, NONE, NONE],
             _ => [NONE; 3],
         }
     }

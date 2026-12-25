@@ -289,6 +289,21 @@ fn detail_views(lay: &Layout, out: &mut Vec<View>) {
     let f = (Vec3::new(bay.x, 0.0, bay.z) - Vec3::new(light.x, 0.0, light.z)).normalize_or(Vec3::Z);
     let eye = light + f * 34.0 - f.cross(Vec3::Y) * 7.0;
     out.push(v("44_lighthouse", eye.with_y(lay.h(eye.x, eye.z).max(0.5) + 6.0), light + Vec3::Y * 9.0, 50.0, light, 60.0));
+    // the steel door in the cliff, the weather mast, the lookout tower
+    let mut stand = |name: &'static str, c: Vec3, off: Vec3, up: f32, fov: f32| {
+        let eye = c + off;
+        out.push(v(name, eye.with_y(lay.h(eye.x, eye.z) + off.y), c.with_y(lay.h(c.x, c.z) + up), fov, c, 50.0));
+    };
+    stand("47_steel_door", lay.bunker_door, Vec3::new(-9.0, 3.0, 26.0), 5.2, 58.0);
+    // from where the ground is about as high as at its foot
+    let level = |k: &i32| {
+        let p = lay.spire + Vec3::new((*k as f32 * 0.4).sin(), 0.0, (*k as f32 * 0.4).cos()) * 30.0;
+        ((lay.h(p.x, p.z) - lay.spire.y).abs() * 100.0) as i32
+    };
+    let turn = (0..16).min_by_key(level).unwrap_or(0) as f32 * 0.4;
+    let near_mast = Vec3::new(turn.sin(), 0.0, turn.cos()) * 30.0;
+    stand("48_mast", lay.spire, near_mast.with_y(2.2), 17.0, 74.0);
+    stand("49_lookout", lay.lookout, Vec3::new(16.0, 2.2, 20.0), 11.0, 74.0);
     let white = crate::greek::plan().church;
     near("41_white_chapel", white.0, white.1, out);
     let (pl, bay) = (lay.harbor.plaza, lay.harbor.bay_center);

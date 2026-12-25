@@ -9,6 +9,7 @@ license = "GPL-3.0-only"
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
+half = "2"
 pollster = { workspace = true }
 image = { workspace = true }
 foreplay-render = { path = "../foreplay-render" }
@@ -32,6 +33,8 @@ foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-people = { path = "../foreplay-people" }
+foreplay-drape = { path = "../foreplay-drape" }
+foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-skate = { path = "../foreplay-skate" }
 foreplay-skin = { path = "../foreplay-skin" }
 foreplay-persona = { path = "../foreplay-persona" }

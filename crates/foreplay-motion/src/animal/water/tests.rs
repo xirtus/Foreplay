@@ -194,6 +194,112 @@ fn a_dolphin_kicks_and_glides() {
     assert!((s.mean(0, 10.0) / 2.0 - 1.0).abs() < 0.12);
 }
 
+/// What was traced from the film: one kick swings the tail over a third of a
+/// length against the way it goes, tips the chest 15 degrees up and 14 down,
+/// lifts and drops the trunk by a tenth of a length, and is over in under two
+/// seconds. Then it glides for longer than it kicked.
+#[test]
+fn a_dolphin_at_ease_moves_as_filmed() {
+    let long = 2.6;
+    let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+    let (mut b, mut u) = (Beat::default(), 1.7);
+    let (mut chest, mut heave, mut tail) = ([0.0f32; 2], [0.0f32; 2], [0.0f32; 2]);
+    let (mut kicks, mut glides, mut fast) = (0.0, 0.0, [9.0f32, 0.0]);
+    for k in 0..(60.0 / DT) as usize {
+        u = b.step(&BOTTLENOSE, long, DT, u, 1.7, false);
+        if (k as f32) * DT < 10.0 {
+            continue;
+        }
+        let j = b.spine(
+            &BOTTLENOSE,
+            long,
+            u,
+            &SPINE,
+            &rest,
+            Quat::IDENTITY,
+            Vec3::ZERO,
+        );
+        let ahead = j[0].0 * Vec3::Z;
+        let both = |w: &mut [f32; 2], x: f32| *w = [w[0].min(x), w[1].max(x)];
+        both(&mut chest, ahead.y.asin().to_degrees());
+        both(&mut heave, j[0].1.y / long);
+        both(&mut tail, b.off(&BOTTLENOSE, 1.0));
+        fast = [fast[0].min(u), fast[1].max(u)];
+        if b.swing > 0.05 {
+            kicks += DT
+        } else {
+            glides += DT
+        }
+    }
+    println!(
+        "chest {chest:.0?} degrees, trunk {heave:.3?} L, tail {tail:.3?} L, {kicks:.0} s of kicks and {glides:.0} of gliding, {fast:.2?} m/s"
+    );
+    assert!(chest[0] < -10.0 && chest[0] > -26.0 && (8.0..20.0).contains(&chest[1]));
+    assert!((0.06..0.16).contains(&(heave[1] - heave[0])));
+    assert!((0.27..0.46).contains(&(tail[1] - tail[0])));
+    assert!(glides > kicks * 0.8);
+}
+
+/// Places on its midline, a sixteenth apart, and what the tracing measured on
+/// them: how the chest points up, how the tail does, and how far the end of
+/// the tail is off the line of the chest, in lengths.
+fn traced(j: &[(Quat, Vec3)], long: f32) -> [f32; 3] {
+    let p: Vec<Vec3> = (0..16)
+        .map(|i| {
+            let x = i as f32 / 15.0;
+            let k = (1..SPINE.len()).rfind(|k| x > SPINE[*k]).unwrap_or(0);
+            j[k].1 + j[k].0 * Vec3::Z * (SPINE[k] - x) * long
+        })
+        .collect();
+    let up = |a: usize, b: usize| (p[a] - p[b]).y.atan2((p[a] - p[b]).z);
+    let (chest, tail) = (up(2, 7), up(9, 14));
+    let mid = p[2..8].iter().sum::<Vec3>() / 6.0;
+    let off = (p[15] - mid).dot(Vec3::new(0.0, chest.cos(), -chest.sin())) / long;
+    [chest.to_degrees(), tail.to_degrees(), off]
+}
+
+/// One kick and the glide after it, against the film: how far the chest points
+/// up and down, how far the body bends to its back and its belly, how far the
+/// tail goes up and down off the line of the chest, and that it then hangs
+/// slack for a while.
+#[test]
+fn a_kick_is_the_one_on_film() {
+    let long = 2.6;
+    let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+    let (mut b, mut u) = (Beat::default(), 1.7);
+    let mut seen = [[f32::MAX, f32::MIN]; 3];
+    let mut slack = 0.0f32;
+    for k in 0..(40.0 / DT) as usize {
+        u = b.step(&BOTTLENOSE, long, DT, u, 1.7, false);
+        if (k as f32) * DT < 6.0 {
+            continue;
+        }
+        let j = b.spine(
+            &BOTTLENOSE,
+            long,
+            u,
+            &SPINE,
+            &rest,
+            Quat::IDENTITY,
+            Vec3::ZERO,
+        );
+        let [chest, tail, off] = traced(&j, long);
+        for (s, v) in seen.iter_mut().zip([chest, tail - chest, off]) {
+            *s = [s[0].min(v), s[1].max(v)];
+        }
+        if b.swing < 0.02 {
+            slack = slack.min(off);
+        }
+    }
+    println!("{seen:.2?}, slack {slack:.2}");
+    let film = [[-14.2, 15.0, 4.0], [-27.3, 51.6, 7.0], [-0.29, 0.25, 0.08]];
+    for (s, [low, high, near]) in seen.iter().zip(film) {
+        assert!((s[0] - low).abs() < near, "{} on film {low}", s[0]);
+        assert!((s[1] - high).abs() < near, "{} on film {high}", s[1]);
+    }
+    assert!((slack + 0.17).abs() < 0.06, "{slack} on film -0.17");
+}
+
 /// Nothing jumps from one frame to the next, whatever is asked, and no joint
 /// bends further than a spine does.
 #[test]

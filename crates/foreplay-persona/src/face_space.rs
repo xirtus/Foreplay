@@ -190,6 +190,16 @@ pub struct FaceParams {
     pub teeth: crate::person_looks::TeethLook,
     /// How the years show. `None` draws the plain lines of `age_years` only.
     pub aging: Option<crate::aging::AgeControls>,
+    /// What lies on the skin, lashes, brows and lips.
+    pub makeup: crate::makeup::Makeup,
+}
+
+impl FaceParams {
+    /// Where their hair parts, as in [`crate::scalp_hair::HairParams::part`].
+    #[must_use]
+    pub fn hair_part(&self) -> f32 {
+        if self.sex_spectrum > 0.5 { 0.6 } else { 0.3 }
+    }
 }
 
 impl Default for FaceParams {
@@ -229,6 +239,7 @@ impl Default for FaceParams {
             eye_look: Default::default(),
             teeth: Default::default(),
             aging: None,
+            makeup: Default::default(),
         }
     }
 }
@@ -325,6 +336,22 @@ impl HairStrand {
 }
 
 impl BrowShape {
+    /// How much of the brow lies over the place `x` from the middle of the mean
+    /// face and at height `y` (cm), 0 .. 1.
+    pub(crate) fn cover_at(&self, x: f32, y: f32) -> f32 {
+        // The band and the lid's top that `brow_roots` measures on the mean head.
+        let t = (x - 1.15) / 4.39;
+        if !(0.0..=1.0).contains(&t) {
+            return 0.0;
+        }
+        let (lo, hi) = self.edges(t);
+        let y = y - 162.75;
+        smoothstep(lo - 0.08, lo + 0.08, y)
+            * smoothstep(hi + 0.10, hi - 0.10, y)
+            * (0.25 + 0.75 * smoothstep(0.02, 0.3, t))
+            * smoothstep(1.0, 0.86, t)
+    }
+
     /// The root as part of this brow, or `None` outside it.
     fn cut(&self, r: &BrowRoot) -> Option<BrowRoot> {
         let (lo, hi) = self.edges(r.along);
@@ -1528,6 +1555,10 @@ fn brow_roots(rest_cm: &[Vec3], faces: &[[u32; 3]], eye: &EyeOpening, seed: u32,
     out
 }
 
+/// How far behind shut lids the eyeball lies, metres: lids are a flat sheet
+/// where they bend over it, and it may not show through them.
+const SUNK: f32 = 0.0025;
+
 fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe {
     let margin: Vec<Vec3> = open
         .upper
@@ -1574,7 +1605,13 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
         .map(|&i| (i, (positions[i as usize] - c).length()))
         .collect();
     // Shut lids leave nothing of the eye to see: it lies flat behind them.
-    let area: f32 = open.faces.iter().map(|f| tri_area(positions[f[0] as usize], positions[f[1] as usize], positions[f[2] as usize])).sum();
+    // Where the upper lid has gone past the lower one the opening faces inward,
+    // and that is no opening at all.
+    let faces_out = |f: &[u32; 3]| {
+        let [a, b, d] = f.map(|i| positions[i as usize]);
+        0.5 * (b - a).cross(d - a).dot((centroid - c).normalize_or(Vec3::Z))
+    };
+    let area: f32 = open.faces.iter().map(|f| faces_out(f).max(0.0)).sum();
     let width = margin.iter().map(|p| p.x).fold(f32::MIN, f32::max) - margin.iter().map(|p| p.x).fold(f32::MAX, f32::min);
     let seen = smoothstep(0.0006, 0.002, area / width.max(1e-6));
     let n = 20usize;
@@ -1587,6 +1624,7 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
         let ra = rad.get(&f[0]).copied().unwrap_or(radius);
         let rb = rad.get(&f[1]).copied().unwrap_or(radius);
         let rc = rad.get(&f[2]).copied().unwrap_or(radius);
+        let seen = if faces_out(f) > 0.0 { seen } else { 0.0 };
         let base = pos.len() as u32;
         let mut row_start = Vec::new();
         for i in 0..=n {
@@ -1601,7 +1639,7 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
                 let interior = (u * v * w * 27.0).min(1.0) * seen;
                 let rr = r * (1.0 - interior) + radius.max(r) * interior;
                 let d = (p - c).normalize_or(Vec3::Z);
-                pos.push(c + d * (rr.max((p - c).length() * 0.999) - 0.0006 * (1.0 - seen)));
+                pos.push(c + d * (rr.max((p - c).length() * 0.999) - SUNK * (1.0 - seen)));
             }
         }
         for i in 0..n {

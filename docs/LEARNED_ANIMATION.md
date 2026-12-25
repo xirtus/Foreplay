@@ -267,9 +267,14 @@ glass, and a smoke break (adults only: who may is for the game to say).
 `Using::new(knack, able, seed)` works out, for this body, the easiest way to do every beat: how far
 the back and the knees bow until the lips are at the water, how far to lean in for the glass, which
 way round it the hand goes, where the elbow is, and how far a hand goes round an edge. It takes a
-few milliseconds. `at(seconds, ..)` gives the body, the fingers, what is held, where the items are
+few milliseconds. Arms hang free while they do it: a pose costs more the closer an upper arm
+comes to the ribs than people hold it, most of all while drinking (Tomita et al. 2023,
+doi 10.7717/peerj.16571), so elbows go out and shoulders stay down. A hand tilts on
+a glass as real ones do, which lets the elbow hang below the shoulder. The test `arms_are_at_ease`
+checks every beat of every knack on small and tall people; `One::splay` and `One::shrug` measure it. `at(seconds, ..)` gives the body, the fingers, what is held, where the items are
 and a `Cue` (water runs, a swallow, smoke) for faces, sound, effects and needs. `stay` says for how
-long, `leave` ends it after the round they are in.
+long, `leave` ends it after the round they are in, `hurry` at once: the glass goes down, then they
+get up. `Knack::enter` is where they stand before and after, beside a stool and not in it.
 
 On real people use `foreplay_people::User`: lips, palms and the place between two fingers are
 measured from their own skin, and the fingers close round the glass.
@@ -280,7 +285,36 @@ cargo run --release -p foreplay-showcase --example using_stills -- OUT.ppm bar L
 cargo test -p foreplay-motion --lib worst -- --ignored --nocapture   # what is still strained
 ```
 
-The first draws quick stills for whoever writes a knack, the second photographs one of the cast.
+The first draws quick stills for whoever writes a knack, the second photographs one of the cast. It
+sews clothes from the closet and lets them move all the way through what they do; hair hangs with
+`HairFall`, however the head is held.
+
+**In the game** (`foreplay-showcase`, `play/stands.rs`): a bar with stools, a drinking fountain and an
+ashtray stand round the town plaza. Passers-by get thirsty, tired and lonely; Eris sends them to what
+helps when they are near enough, one to a spot, nobody under 21 to the bar or the ashtray, and they
+walk on afterwards. The player uses the same things: **E** walks up and begins, moving or E again
+stops. A new thing is a knack, a model in `play/things.rs` and one `put(..)` line in
+`Stands::in_town`. The picture tools photograph the same models. To look: `suprasurfer_island --play
+--spawn bar` (or `fountain`, `smoke`).
+
+### Basketball (`ball.rs`, `hoops.rs`, `foreplay_people::playing`)
+
+`ball::Ball` is a real ball: it bounces as high as the rules ask, spins, rolls, and comes off the
+board and the ring of a `Hoop`. `hoops::Hooper` plays with it, without clips. Say what is wanted
+(`Want::Dribble(hand)`, `Shoot`, `Hold`, `Get`) and step it with the ball; it pushes the ball down so
+that it comes back to where the hand will be, takes it in both hands, rises and shoots on the arc
+that goes in, as well as `skill` allows, and picks up a ball that rolled away. Legs may come from
+`Mover`: the hands and the ball go with the hips as they really move, and the ball keeps clear of
+trunk, thighs, head and forearms.
+
+On real people use `foreplay_people::playing::Player`: their own palms are on the ball and each
+finger bends until it lies on it. `Practice` is somebody alone on a court, for tests and for
+passers-by: spot after spot, a few dribbles, a shot, the rebound.
+
+```
+cargo test --release -p foreplay-people --lib playing -- --nocapture
+cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 4.2 400 500 12
+```
 
 ### Joints that never break (`joints.rs`)
 
@@ -426,11 +460,15 @@ everyday strength. Try it: add `--feel happy --strength 0.5`.
 ### Faces that follow what is felt (`feeling::Heart`)
 
 `Heart::step(&feels, &talk, dt)` gives the face and the head's turn for this
-moment, silent or talking. `feels` is six numbers from 0 to 1: happy, sad, angry,
-afraid, disgusted, surprised. A face takes a feeling on in under half a second and
+moment, silent or talking. `feels` is seven numbers from 0 to 1: happy, sad, angry,
+afraid, disgusted, surprised, pain. A face takes a feeling on in under half a second and
 lets go of it over one or two; with several at once the strongest has most of the
 face. The muscles are the ones of `Mood`; what a silent face adds (pressed lips in
 anger, a dropped jaw at a start) and the timing are guesses, marked in the code.
+
+A silent head holds still. Each feeling has a way to hold it (`HOLDS`: sadness hangs
+it, fear draws back); the head goes there once, without swinging past, and stays. A
+start or a blow throws it for a moment (`JOLTS`). Only talking moves it by itself.
 
 Eris says what is felt, and nothing in it decides by the answer:
 
@@ -442,6 +480,8 @@ Eris says what is felt, and nothing in it decides by the answer:
 
 In a game: `person.feels = cast.feels(who)` on `play::people::GamePerson`, and its
 `live` shows it. The showcase does so for the raiders and the player. To look at it:
+`fist_fight OUT Zuri Viggo 8.6 1280` (two people with minds of their own) or
+`fist_fight OUT Zuri Viggo 8.6 1280` (two people, each with a mind of their own) or
 `raider_stills OUT feels 0 312 24`, then `persona_face_sweep OUT --cast Selene
 --feels OUT/feels.txt --idle 0.041667`.
 
