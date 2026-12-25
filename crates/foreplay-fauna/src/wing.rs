@@ -135,8 +135,12 @@ impl Wing {
             elbow, wrist, size, ..
         } = *self.arm;
         let body = smooth(45.0 * size, -35.0 * size, x);
-        let hand = smooth(wrist - 55.0 * size, wrist + 45.0 * size, x);
-        let arm = smooth(elbow + 70.0 * size, elbow - 70.0 * size, x) * (1.0 - body);
+        // Feathers fan out over a bent wrist, from the elbow to the middle of
+        // the hand: the wing bends as one curve.
+        let (inner, outer) = (0.85 * (wrist - elbow), 0.6 * (self.arm.tips - wrist));
+        let hand = smooth(wrist - inner, wrist + outer, x);
+        let near = 0.45 * (wrist - elbow);
+        let arm = smooth(elbow + near, elbow - near, x) * (1.0 - body) * (1.0 - hand);
         let fore = (1.0 - body - hand - arm).max(0.0);
         (
             [TRUNK, first, first + 1, first + 2],
@@ -194,6 +198,14 @@ impl Laid {
             for i in 0..=across {
                 let u = i as f32 / across as f32 * 2.0 - 1.0;
                 let half = f.half[usize::from(u > 0.0)] * (0.35 + 0.65 * smooth(-0.1, 0.3, v));
+                // The inner vane reaches far under the next feather, so that
+                // no light falls through as they fan out over a bent wrist.
+                let half = if self.quill && u < 0.0 {
+                    let free = if self.notch > 0.0 { 0.45 } else { 0.95 };
+                    half * (1.0 + 0.6 * smooth(free, free - 0.25, v))
+                } else {
+                    half
+                };
                 let slim =
                     1.0 - self.notch * smooth(0.36, 0.52, v) * if u > 0.0 { 0.6 } else { 1.0 };
                 let q = p + lead * (u * half * slim);
@@ -779,7 +791,7 @@ impl Flight {
             * Quat::from_rotation_x(-0.05 + 0.02 * sway(0.7, 0.0) - self.pitch - rears - limb.nod)
             * Quat::from_rotation_z(-lean);
         let mut joints = vec![(trunk, self.at); self.rest.len()];
-        let mut hang = |bone: usize, on: usize, turn: Quat| {
+        let hang = |joints: &mut [(Quat, Vec3)], bone: usize, on: usize, turn: Quat| {
             let (up, start) = joints[on];
             joints[bone] = (
                 (up * turn).normalize(),
@@ -789,6 +801,7 @@ impl Flight {
         // Its head stays level, and looks over the ground on the inside.
         let look = 0.35 * sway(0.43, 1.0) + 0.25 * (4.0 * self.bank).tanh();
         hang(
+            &mut joints,
             usize::from(SKULL),
             0,
             Quat::from_rotation_z(self.bank * 0.85 + self.buffet.roll())
@@ -803,6 +816,7 @@ impl Flight {
         );
         // The tail steers.
         hang(
+            &mut joints,
             usize::from(RUDDER),
             0,
             Quat::from_rotation_z(
@@ -831,18 +845,20 @@ impl Flight {
             let (mut points, mut was) = (Quat::IDENTITY, Quat::IDENTITY);
             for (j, (up, back)) in more.into_iter().enumerate() {
                 let own = 1.0 - bent.max(gone).max(laid);
-                let mut bend = limb.joints[j];
-                bend.up = (bend.up + up) * (1.0 - laid);
-                bend.back = bend.back * own + back;
-                points *= bend.turn(side);
+                let mut joint = Quat::IDENTITY.slerp(limb.joints[j], own);
+                if side < 0.0 {
+                    joint = air::mirrored(joint);
+                }
+                points *= Quat::from_rotation_z(up * (1.0 - laid) * side)
+                    * joint
+                    * Quat::from_rotation_y(back * side);
                 if j == 0 {
                     points *= Quat::from_rotation_x(self.buffet.nose());
                 }
                 let mut bone = points;
                 if j == 2 {
                     // A film shows where the very tip is, bent as it was.
-                    bone *= Quat::from_rotation_x(limb.twist)
-                        * Quat::from_rotation_z(-free * limb.tip * side);
+                    bone *= Quat::from_rotation_z(-free * limb.tip * side);
                 }
                 // Bodies are made with their wings a bit arched and drawn in.
                 // A still wing keeps that; a film counts from a straight one.
@@ -850,15 +866,30 @@ impl Flight {
                 let straight = Quat::from_rotation_arc(own, Vec3::X * side);
                 bone *= Quat::IDENTITY.slerp(straight, full.min(1.0));
                 hang(
+                    &mut joints,
                     k + j,
                     if j == 0 { 0 } else { k + j - 1 },
                     was.inverse() * bone,
                 );
                 was = bone;
             }
+            // A sheet of skin holds the front edge straight from the shoulder
+            // to the wrist, and the feathers behind it slide over each other
+            // as the elbow bends: what shows follows that line, until the wing
+            // is folded so far that the elbow stands out.
+            let [arm, fore] = [k, k + 1].map(|j| (joints[j].0, self.rest[j + 1] - self.rest[j]));
+            let [a, b] = [arm.0 * arm.1, fore.0 * fore.1];
+            let wrist = joints[k].1 + a + b;
+            let taut = 0.9 * smooth(1.9, 1.1, a.angle_between(b));
+            let line = (a + b).normalize_or(a);
+            for (j, turn, bone) in [(k, arm.0, a), (k + 1, fore.0, b)] {
+                let onto = Quat::from_rotation_arc(bone.normalize_or(line), line);
+                joints[j].0 = (Quat::IDENTITY.slerp(onto, taut) * turn).normalize();
+            }
+            joints[k + 1].1 = wrist - joints[k + 1].0 * fore.1;
             // Fingers bend up while they carry.
             let tip = 0.10 * (1.0 - full) + 0.04 * sway(5.7, side) + limb.tip;
-            hang(k + 3, k + 2, Quat::from_rotation_z(tip * side));
+            hang(&mut joints, k + 3, k + 2, Quat::from_rotation_z(tip * side));
         }
         // The trunk goes up as the wings come down; the neck takes most of it
         // away from the head.

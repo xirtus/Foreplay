@@ -2330,410 +2330,11 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch]) {
 // Boats
 // ----------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
-struct Hull {
-    len: f32,
-    beam: f32,
-    sheer_aft: f32,
-    sheer_fwd: f32,
-    draft: f32,
-    p: f32,
-    transom: f32,
-    top: [f32; 3],
-    boot: [f32; 3],
-    bottom: [f32; 3],
-    deck: Paint,
-}
-
-impl Hull {
-    fn b(&self, u: f32) -> f32 {
-        let f = if u < 0.45 {
-            lerp(self.transom, 1.0, smoothstep(0.0, 0.45, u))
-        } else {
-            let q = (u - 0.45) / 0.55;
-            (1.0 - q * q).max(0.0).powf(0.55)
-        };
-        f * self.beam
-    }
-    fn sheer(&self, u: f32) -> f32 {
-        lerp(self.sheer_aft, self.sheer_fwd, u * u)
-    }
-    fn keel(&self, u: f32) -> f32 {
-        let k = -self.draft * (0.85 + 0.15 * smoothstep(0.0, 0.4, u));
-        lerp(k, self.sheer(u) * 0.75, smoothstep(0.72, 1.0, u).powf(1.6))
-    }
-    fn z(&self, u: f32) -> f32 {
-        (u - 0.5) * self.len
-    }
-    fn side(&self, u: f32, v: f32) -> Vec2 {
-        Vec2::new(self.b(u) * (1.0 - (1.0 - v).powf(self.p)), lerp(self.keel(u), self.sheer(u), v))
-    }
-    fn deck_at(&self, z: f32) -> f32 {
-        self.sheer((z / self.len + 0.5).clamp(0.0, 1.0))
-    }
-}
-
-fn hull_mesh(m: &mut Mesh, h: &Hull) {
-    let start_i = m.indices.len();
-    let nu = 24;
-    let rows: Vec<f32> = (0..=nu).map(|i| i as f32 / nu as f32).collect();
-    let mut side_rows: Vec<Vec<(Vec2, [f32; 3])>> = Vec::new();
-    for &u in &rows {
-        let yk = h.keel(u);
-        let s = h.sheer(u);
-        let vw = ((0.0 - yk) / (s - yk)).clamp(0.0, 1.0);
-        let vb = ((0.16 - yk) / (s - yk)).clamp(vw, 1.0);
-        let mut cols: Vec<(f32, [f32; 3])> = Vec::new();
-        for j in 0..=4 {
-            cols.push((vw * j as f32 / 4.0, h.bottom));
-        }
-        cols.push((vw, h.boot));
-        cols.push((vb, h.boot));
-        cols.push((vb, h.top));
-        for j in 1..=4 {
-            cols.push((vb + (1.0 - vb) * j as f32 / 4.0, h.top));
-        }
-        let mut row = Vec::new();
-        for &(v, c) in cols.iter().rev() {
-            let q = h.side(u, v);
-            row.push((Vec2::new(-q.x, q.y), c));
-        }
-        for &(v, c) in &cols {
-            row.push((h.side(u, v), c));
-        }
-        side_rows.push(row);
-    }
-    let nc = side_rows[0].len();
-    let base = m.vertices.len() as u32;
-    for (i, row) in side_rows.iter().enumerate() {
-        let z = h.z(rows[i]);
-        for (q, c) in row {
-            m.vertex(Vec3::new(q.x, q.y, z), Vec3::Y, Vec2::new(q.y + q.x.abs(), z), &pnt(mat::GLOSS_PAINT, *c));
-        }
-    }
-    for i in 0..nu {
-        for j in 0..nc - 1 {
-            let a = base + (i * nc + j) as u32;
-            m.quad_idx(a, a + 1, a + nc as u32 + 1, a + nc as u32);
-        }
-    }
-    // deck
-    let db = m.vertices.len() as u32;
-    for &u in &rows {
-        let b = h.b(u);
-        let s = h.sheer(u);
-        let z = h.z(u);
-        for x in [-b, 0.0, b] {
-            let y = s + 0.04 * h.beam * (1.0 - (x / h.beam.max(0.01)).powi(2)) * if b > 0.0 { 1.0 } else { 0.0 };
-            m.vertex(Vec3::new(x, y, z), Vec3::Y, Vec2::new(x, z), &h.deck);
-        }
-    }
-    for i in 0..nu {
-        for j in 0..2 {
-            let a = db + (i * 3 + j) as u32;
-            m.quad_idx(a, a + 1, a + 4, a + 3);
-        }
-    }
-    // transom
-    let z0 = h.z(0.0);
-    let mut tp: Vec<Vec3> = side_rows[0].iter().map(|(q, _)| Vec3::new(q.x, q.y, z0)).collect();
-    tp.dedup_by(|a, b| a.distance(*b) < 1e-4);
-    let tc = Vec3::new(0.0, (h.sheer(0.0) + h.keel(0.0)) * 0.5, z0);
-    let ti = m.vertex(tc, -Vec3::Z, Vec2::ZERO, &pnt(mat::GLOSS_PAINT, h.top));
-    let ids: Vec<u32> = tp.iter().map(|p| m.vertex(*p, -Vec3::Z, Vec2::new(p.x, p.y), &pnt(mat::GLOSS_PAINT, if p.y < 0.0 { h.bottom } else { h.top }))).collect();
-    for i in 0..ids.len() {
-        let j = (i + 1) % ids.len();
-        m.tri(ti, ids[i], ids[j]);
-    }
-    // orient the whole closed hull, then smooth normals for its vertices
-    orient_closed(m, start_i);
-    let mut sub = Mesh::new();
-    let vb0 = base as usize;
-    sub.vertices = m.vertices[vb0..].to_vec();
-    sub.indices = m.indices[start_i..].iter().map(|&i| i - base).collect();
-    sub.recompute_normals();
-    for (i, v) in sub.vertices.iter().enumerate() {
-        m.vertices[vb0 + i].normal = v.normal;
-    }
-}
-
-/// Vertical prism from outlines (xz) with paint bands and a roof.
-#[allow(clippy::too_many_arguments)]
-fn prism(m: &mut Mesh, ob: &[Vec2], ot: &[Vec2], y0: f32, y1: f32, bands: &[(f32, f32, Paint)], roof: Option<&Paint>) {
-    let n = ob.len();
-    let cen = ob.iter().copied().sum::<Vec2>() / n as f32;
-    for i in 0..n {
-        let j = (i + 1) % n;
-        let mid = (ob[i] + ob[j]) * 0.5 - cen;
-        let e = ob[j] - ob[i];
-        let mut nn = Vec3::new(e.y, 0.0, -e.x).normalize_or_zero();
-        if nn.dot(Vec3::new(mid.x, 0.0, mid.y)) < 0.0 {
-            nn = -nn;
-        }
-        for (f0, f1, p) in bands {
-            let q = |k: usize, f: f32| {
-                let xz = ob[k].lerp(ot[k], f);
-                Vec3::new(xz.x, lerp(y0, y1, f), xz.y)
-            };
-            let tilt = {
-                let d = (ot[i] + ot[j] - ob[i] - ob[j]) * 0.5;
-                Vec3::new(d.x, 0.0, d.y)
-            };
-            let nrm = (nn * (y1 - y0) - tilt.dot(nn) * Vec3::Y * 1.0).normalize_or_zero();
-            oquad(m, [q(i, *f0), q(j, *f0), q(j, *f1), q(i, *f1)], if nrm.length_squared() > 0.0 { nrm } else { nn }, p);
-        }
-    }
-    if let Some(p) = roof {
-        let pts: Vec<Vec3> = ot.iter().map(|q| Vec3::new(q.x, y1, q.y)).collect();
-        cap(m, &pts, Vec3::Y, p);
-    }
-}
-
-/// Rounded-rect plan (x half-width, z half-length) with tapered front (+z).
-fn plan(hw: f32, hl: f32, r: f32, taper: f32, zc: f32) -> Vec<Vec2> {
-    let mut v = Vec::new();
-    let cs = [(hw - r, hl - r, 0.0f32), (-(hw - r), hl - r, 90.0), (-(hw - r), -(hl - r), 180.0), (hw - r, -(hl - r), 270.0)];
-    for (cx, cz, a0) in cs {
-        for k in 0..4 {
-            let a = (a0 + 90.0 * k as f32 / 3.0).to_radians();
-            let mut p = Vec2::new(cx + a.cos() * r, cz + a.sin() * r);
-            if p.y > 0.0 {
-                p.x *= 1.0 - taper * (p.y / hl).powi(2);
-            }
-            p.y += zc;
-            v.push(p);
-        }
-    }
-    v
-}
-
-fn shrink(o: &[Vec2], dx: f32, dz_front: f32) -> Vec<Vec2> {
-    let cen = o.iter().copied().sum::<Vec2>() / o.len() as f32;
-    o.iter()
-        .map(|p| {
-            let d = *p - cen;
-            let mut q = *p - Vec2::new(d.x.signum() * dx, 0.0);
-            if d.y > 0.0 {
-                q.y -= dz_front * (d.y / (d.y.abs() + 0.5));
-            }
-            q
-        })
-        .collect()
-}
-
-fn railing(m: &mut Mesh, pts: &[Vec3], h: f32, paint: &Paint) {
-    for p in pts {
-        rod(m, *p, *p + Vec3::Y * h, 0.018, 0.018, 4, false, paint);
-    }
-    for w in pts.windows(2) {
-        rod(m, w[0] + Vec3::Y * h, w[1] + Vec3::Y * h, 0.022, 0.022, 4, false, paint);
-        rod(m, w[0] + Vec3::Y * h * 0.5, w[1] + Vec3::Y * h * 0.5, 0.013, 0.013, 3, false, paint);
-    }
-}
-
-fn deck_edge(h: &Hull, u0: f32, u1: f32, n: usize, inset: f32, sx: f32) -> Vec<Vec3> {
-    (0..=n)
-        .map(|i| {
-            let u = lerp(u0, u1, i as f32 / n as f32);
-            Vec3::new(sx * (h.b(u) - inset).max(0.05), h.sheer(u), h.z(u))
-        })
-        .collect()
-}
-
-fn yacht_mesh() -> Mesh {
-    let mut m = Mesh::new();
-    let h = Hull { len: 28.0, beam: 3.3, sheer_aft: 2.3, sheer_fwd: 3.1, draft: 1.4, p: 1.8, transom: 0.9, top: [0.88, 0.89, 0.88], boot: [0.02, 0.03, 0.06], bottom: [0.03, 0.05, 0.12], deck: pnt(mat::WOOD_PLANK, TEAK) };
-    hull_mesh(&mut m, &h);
-    let white = pnt(mat::GLOSS_PAINT, [0.9, 0.9, 0.9]);
-    let glass = pnt(mat::GLASS_DARK, [0.12, 0.14, 0.17]);
-    // hull side windows
-    for sx in [-1.0f32, 1.0] {
-        for (u0, u1) in [(0.34f32, 0.46f32), (0.5, 0.6)] {
-            for k in 0..4 {
-                let ua = lerp(u0, u1, k as f32 / 4.0);
-                let ub = lerp(u0, u1, (k + 1) as f32 / 4.0);
-                let pt = |u: f32, y: f32| {
-                    let (yk, s) = (h.keel(u), h.sheer(u));
-                    let v = ((y - yk) / (s - yk)).clamp(0.0, 1.0);
-                    let x = h.side(u, v).x + 0.02;
-                    Vec3::new(sx * x, y, h.z(u))
-                };
-                oquad(&mut m, [pt(ua, 0.95), pt(ub, 0.95), pt(ub, 1.3), pt(ua, 1.3)], Vec3::X * sx, &glass);
-            }
-        }
-    }
-    // superstructure
-    let main_y = h.sheer(0.45);
-    let o1 = plan(2.7, 7.2, 0.8, 0.35, -2.0);
-    let t1 = shrink(&o1, 0.1, 1.4);
-    prism(&mut m, &o1, &t1, main_y - 0.3, main_y + 2.3, &[(0.0, 0.32, white), (0.32, 0.86, glass), (0.86, 1.0, white)], Some(&white));
-    let o2 = plan(2.95, 7.6, 0.9, 0.3, -2.4);
-    prism(&mut m, &o2, &o2, main_y + 2.3, main_y + 2.5, &[(0.0, 1.0, white)], Some(&white));
-    let o3 = plan(2.3, 4.6, 0.7, 0.4, -3.0);
-    let t3 = shrink(&o3, 0.12, 1.2);
-    prism(&mut m, &o3, &t3, main_y + 2.5, main_y + 4.4, &[(0.0, 0.22, white), (0.22, 0.82, glass), (0.82, 1.0, white)], Some(&white));
-    let o4 = plan(2.55, 5.6, 0.8, 0.3, -4.0);
-    prism(&mut m, &o4, &o4, main_y + 4.4, main_y + 4.6, &[(0.0, 1.0, white)], Some(&white));
-    // radar arch, mast and dome
-    let ay = main_y + 4.6;
-    let arch = plan(1.6, 0.9, 0.3, 0.0, -2.2);
-    let archt = shrink(&arch, 0.35, 0.4);
-    prism(&mut m, &arch, &archt, ay, ay + 1.1, &[(0.0, 1.0, white)], Some(&white));
-    rod(&mut m, Vec3::new(0.0, ay + 1.1, -2.2), Vec3::new(0.0, ay + 2.6, -2.4), 0.06, 0.04, 6, false, &pnt(mat::METAL, CHROME));
-    let dome = Strip::arc(Vec2::new(0.0, 0.0), 0.45, 90.0, 0.0, 5, true, white);
-    let dome = Strip::new(dome.pts.iter().map(|p| Vec2::new(p.x, p.y)).collect(), dome.nrm.clone(), white);
-    vlathe(&mut m, Vec3::new(0.0, ay + 1.1, -1.6), 12, &[dome], None);
-    rod(&mut m, Vec3::new(0.0, ay + 2.55, -2.4), Vec3::new(0.0, ay + 2.62, -2.4), 0.05, 0.05, 6, true, &pnt(mat::EMISSIVE, [3.0, 3.0, 2.8]));
-    // swim platform and transom steps
-    boxc(&mut m, Vec3::new(0.0, 0.38, h.z(0.0) - 0.7), Vec3::Z, Vec3::new(h.b(0.0) * 0.95, 0.1, 0.75), &pnt(mat::WOOD_PLANK, TEAK));
-    // railings
-    let chrome = pnt(mat::METAL, CHROME);
-    for sx in [-1.0f32, 1.0] {
-        railing(&mut m, &deck_edge(&h, 0.22, 0.97, 12, 0.12, sx), 0.9, &chrome);
-        let up: Vec<Vec3> = (0..=6).map(|i| Vec3::new(sx * 2.25, main_y + 4.6, -4.0 - 5.0 + 5.2 * i as f32 / 6.0)).collect();
-        railing(&mut m, &up, 0.85, &chrome);
-    }
-    // bow anchor light, nav lights
-    rod(&mut m, Vec3::new(0.0, h.sheer(1.0), h.z(0.995)), Vec3::new(0.0, h.sheer(1.0) + 0.5, h.z(0.995)), 0.03, 0.03, 4, false, &chrome);
-    m
-}
-
-fn speedboat_mesh(top: [f32; 3], stripe: [f32; 3]) -> Mesh {
-    let mut m = Mesh::new();
-    let h = Hull { len: 7.4, beam: 1.25, sheer_aft: 0.8, sheer_fwd: 1.05, draft: 0.45, p: 1.5, transom: 0.92, top, boot: stripe, bottom: [0.06, 0.07, 0.09], deck: pnt(mat::GLOSS_PAINT, [0.9, 0.9, 0.88]) };
-    hull_mesh(&mut m, &h);
-    let y = h.deck_at(0.3);
-    let white = pnt(mat::GLOSS_PAINT, [0.9, 0.9, 0.9]);
-    let cons = plan(0.45, 0.35, 0.1, 0.2, 0.4);
-    prism(&mut m, &cons, &shrink(&cons, 0.03, 0.15), y, y + 0.85, &[(0.0, 1.0, white)], Some(&pnt(mat::METAL, [0.1, 0.1, 0.1])));
-    // windscreen
-    let gp = pnt(mat::GLASS_DARK, [0.15, 0.18, 0.2]);
-    let ws = [Vec3::new(-1.0, y + 0.1, 1.05), Vec3::new(1.0, y + 0.1, 1.05), Vec3::new(0.85, y + 0.6, 0.75), Vec3::new(-0.85, y + 0.6, 0.75)];
-    oquad(&mut m, ws, Vec3::new(0.0, 0.6, 1.0), &gp);
-    // seats
-    let fab = pnt(mat::FABRIC, [0.85, 0.82, 0.75]);
-    boxc(&mut m, Vec3::new(0.0, y + 0.25, -0.4), Vec3::Z, Vec3::new(0.7, 0.22, 0.3), &fab);
-    boxc(&mut m, Vec3::new(0.0, y + 0.3, -2.9), Vec3::Z, Vec3::new(1.0, 0.25, 0.35), &fab);
-    // outboard
-    let z0 = h.z(0.0);
-    let eng = pnt(mat::GLOSS_PAINT, [0.05, 0.05, 0.06]);
-    boxc(&mut m, Vec3::new(0.0, h.sheer(0.0) + 0.25, z0 - 0.35), Vec3::Z, Vec3::new(0.28, 0.4, 0.33), &eng);
-    boxc(&mut m, Vec3::new(0.0, h.sheer(0.0) - 0.5, z0 - 0.4), Vec3::Z, Vec3::new(0.07, 0.55, 0.12), &eng);
-    let chrome = pnt(mat::METAL, CHROME);
-    for sx in [-1.0f32, 1.0] {
-        railing(&mut m, &deck_edge(&h, 0.72, 0.97, 4, 0.08, sx), 0.45, &chrome);
-    }
-    m
-}
-
-fn fishing_mesh(hull_c: [f32; 3]) -> Mesh {
-    let mut m = Mesh::new();
-    let h = Hull { len: 9.5, beam: 1.65, sheer_aft: 1.15, sheer_fwd: 1.7, draft: 0.8, p: 2.4, transom: 0.8, top: hull_c, boot: [0.85, 0.85, 0.82], bottom: [0.35, 0.06, 0.05], deck: pnt(mat::WOOD_PLANK, [0.45, 0.36, 0.26]) };
-    hull_mesh(&mut m, &h);
-    let y = h.deck_at(0.8);
-    let white = pnt(mat::WOOD_PAINT, [0.88, 0.88, 0.85]);
-    let glass = pnt(mat::GLASS_DARK, [0.1, 0.12, 0.14]);
-    let o = plan(0.95, 1.2, 0.15, 0.15, 0.9);
-    prism(&mut m, &o, &shrink(&o, 0.05, 0.1), y, y + 1.9, &[(0.0, 0.55, white), (0.55, 0.85, glass), (0.85, 1.0, white)], None);
-    let r = plan(1.1, 1.45, 0.15, 0.1, 0.8);
-    prism(&mut m, &r, &r, y + 1.9, y + 2.0, &[(0.0, 1.0, white)], Some(&white));
-    let pole = pnt(mat::METAL, [0.5, 0.5, 0.48]);
-    rod(&mut m, Vec3::new(0.0, y + 2.0, 1.5), Vec3::new(0.0, y + 5.2, 1.6), 0.05, 0.035, 5, false, &pole);
-    rod(&mut m, Vec3::new(0.0, y + 4.0, 1.55), Vec3::new(0.0, y + 2.3, -3.0), 0.03, 0.025, 4, false, &pole);
-    for sx in [-1.0f32, 1.0] {
-        rod(&mut m, Vec3::new(sx * 0.3, y + 3.8, 1.5), Vec3::new(sx * 4.0, y + 1.2, 0.5), 0.03, 0.02, 4, false, &pole);
-    }
-    rod(&mut m, Vec3::new(0.0, y + 5.2, 1.6), Vec3::new(0.0, y + 5.35, 1.6), 0.05, 0.05, 5, true, &pnt(mat::EMISSIVE, [3.0, 3.0, 2.6]));
-    // fish boxes and a net pile on the aft deck
-    boxc(&mut m, Vec3::new(0.4, h.deck_at(-2.5) + 0.2, -2.5), Vec3::Z, Vec3::new(0.35, 0.2, 0.25), &pnt(mat::GLOSS_PAINT, [0.1, 0.3, 0.7]));
-    boxc(&mut m, Vec3::new(-0.4, h.deck_at(-2.6) + 0.2, -2.6), Vec3::new(0.3, 0.0, 1.0), Vec3::new(0.35, 0.2, 0.25), &pnt(mat::GLOSS_PAINT, [0.8, 0.5, 0.1]));
-    let rail = pnt(mat::WOOD_PAINT, hull_c);
-    for sx in [-1.0f32, 1.0] {
-        railing(&mut m, &deck_edge(&h, 0.04, 0.9, 7, 0.06, sx), 0.35, &rail);
-    }
-    m
-}
-
-fn sailboat_mesh(hull_c: [f32; 3], cover: [f32; 3]) -> Mesh {
-    let mut m = Mesh::new();
-    let h = Hull { len: 11.0, beam: 1.75, sheer_aft: 1.0, sheer_fwd: 1.3, draft: 0.55, p: 2.6, transom: 0.75, top: hull_c, boot: [0.8, 0.1, 0.08], bottom: [0.05, 0.06, 0.1], deck: pnt(mat::GLOSS_PAINT, [0.9, 0.9, 0.88]) };
-    hull_mesh(&mut m, &h);
-    let bot = pnt(mat::GLOSS_PAINT, [0.05, 0.06, 0.1]);
-    boxc(&mut m, Vec3::new(0.0, -1.25, 0.2), Vec3::Z, Vec3::new(0.07, 0.75, 0.6), &bot);
-    boxc(&mut m, Vec3::new(0.0, -0.75, -4.6), Vec3::Z, Vec3::new(0.04, 0.4, 0.25), &bot);
-    let y = h.deck_at(0.0);
-    let white = pnt(mat::GLOSS_PAINT, [0.9, 0.9, 0.88]);
-    let glass = pnt(mat::GLASS_DARK, [0.1, 0.12, 0.14]);
-    let o = plan(1.05, 2.0, 0.4, 0.35, 0.3);
-    prism(&mut m, &o, &shrink(&o, 0.12, 0.2), y - 0.1, y + 0.55, &[(0.0, 0.4, white), (0.4, 0.8, glass), (0.8, 1.0, white)], Some(&white));
-    let alu = pnt(mat::METAL, [0.7, 0.71, 0.72]);
-    let mast_b = Vec3::new(0.0, y + 0.55, 1.2);
-    let mast_t = Vec3::new(0.0, y + 15.0, 1.1);
-    rod(&mut m, mast_b, mast_t, 0.08, 0.05, 6, true, &alu);
-    let boom_a = mast_b + Vec3::Y * 1.3;
-    let boom_b = Vec3::new(0.0, boom_a.y + 0.15, -3.6);
-    rod(&mut m, boom_a, boom_b, 0.05, 0.05, 5, true, &alu);
-    rod(&mut m, boom_a + Vec3::new(0.0, 0.18, -0.15), boom_b + Vec3::new(0.0, 0.16, 0.3), 0.17, 0.12, 8, true, &pnt(mat::FABRIC, cover));
-    let wire = pnt(mat::METAL, [0.6, 0.6, 0.6]);
-    let bow = Vec3::new(0.0, h.sheer(1.0), h.z(0.99));
-    let stern = Vec3::new(0.0, h.sheer(0.0), h.z(0.01));
-    rod(&mut m, mast_t, bow, 0.01, 0.01, 3, false, &wire);
-    rod(&mut m, mast_t, stern, 0.01, 0.01, 3, false, &wire);
-    for sx in [-1.0f32, 1.0] {
-        let spr = Vec3::new(sx * 0.9, y + 8.0, 1.12);
-        rod(&mut m, Vec3::new(0.0, y + 8.0, 1.12), spr, 0.02, 0.015, 3, false, &alu);
-        let chain = Vec3::new(sx * (h.b(0.55) - 0.05), h.sheer(0.55), h.z(0.55) + 0.3);
-        rod(&mut m, mast_t, spr, 0.008, 0.008, 3, false, &wire);
-        rod(&mut m, spr, chain, 0.008, 0.008, 3, false, &wire);
-        railing(&mut m, &deck_edge(&h, 0.05, 0.96, 8, 0.06, sx), 0.6, &pnt(mat::METAL, CHROME));
-    }
-    rod(&mut m, mast_t, mast_t + Vec3::Y * 0.12, 0.04, 0.04, 5, true, &pnt(mat::EMISSIVE, [3.0, 3.0, 2.6]));
-    m
-}
-
-fn dinghy_mesh(tube_c: [f32; 3]) -> Mesh {
-    let mut m = Mesh::new();
-    let h = Hull { len: 3.2, beam: 0.62, sheer_aft: 0.1, sheer_fwd: 0.16, draft: 0.22, p: 1.6, transom: 0.9, top: [0.75, 0.75, 0.75], boot: [0.6, 0.6, 0.6], bottom: [0.5, 0.5, 0.52], deck: pnt(mat::GLOSS_PAINT, [0.55, 0.56, 0.58]) };
-    hull_mesh(&mut m, &h);
-    // inflatable U tube
-    let tp = pnt(mat::FABRIC, tube_c);
-    let mut path = Vec::new();
-    for i in 0..=16 {
-        let a = PI * i as f32 / 16.0;
-        let (x, z) = (-a.cos() * 0.78, 0.6 + a.sin() * 1.05);
-        path.push(Vec3::new(x, 0.22, z));
-    }
-    let mut pts = vec![Vec3::new(-0.78, 0.22, -1.75)];
-    pts.extend(path);
-    pts.push(Vec3::new(0.78, 0.22, -1.75));
-    let mut fr = Vec::new();
-    let mut d = 0.0;
-    for i in 0..pts.len() {
-        let t = if i == 0 { pts[1] - pts[0] } else if i == pts.len() - 1 { pts[i] - pts[i - 1] } else { pts[i + 1] - pts[i - 1] };
-        if i > 0 {
-            d += pts[i].distance(pts[i - 1]);
-        }
-        fr.push(Frame::horiz(pts[i], t, d));
-    }
-    let circ = Strip::arc(Vec2::ZERO, 0.22, 0.0, 360.0, 10, true, tp);
-    sweep(&mut m, &fr, &circ, None);
-    for (f, sg) in [(fr[0], -1.0f32), (fr[fr.len() - 1], 1.0)] {
-        let pts: Vec<Vec3> = circ.pts[..10].iter().map(|q| f.at(*q)).collect();
-        cap(&mut m, &pts, f.t * sg, &tp);
-    }
-    // outboard + thwart
-    let eng = pnt(mat::GLOSS_PAINT, [0.08, 0.08, 0.09]);
-    boxc(&mut m, Vec3::new(0.0, 0.35, -1.75), Vec3::Z, Vec3::new(0.14, 0.2, 0.16), &eng);
-    boxc(&mut m, Vec3::new(0.0, -0.1, -1.8), Vec3::Z, Vec3::new(0.04, 0.3, 0.06), &eng);
-    boxc(&mut m, Vec3::new(0.0, 0.28, 0.0), Vec3::Z, Vec3::new(0.6, 0.03, 0.15), &pnt(mat::WOOD_PLANK, TEAK));
-    m
-}
-
 fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
     let mut rng = Rng::new(9090);
     let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true };
     // (prototype index, length, half beam, draft)
-    let specs: [(usize, f32, f32, f32); 7] = [(0, 7.4, 1.25, 0.5), (1, 7.4, 1.25, 0.5), (2, 9.5, 1.65, 0.85), (3, 9.5, 1.65, 0.85), (4, 11.0, 1.75, 2.0), (5, 3.4, 1.0, 0.3), (6, 3.4, 1.0, 0.3)];
+    let specs: [(usize, f32, f32, f32); 7] = [(0, 7.4, 1.25, 0.5), (1, 7.4, 1.25, 0.5), (2, 9.5, 1.65, 0.85), (3, 9.5, 1.65, 0.85), (4, 11.0, 1.75, 2.0), (5, 4.6, 0.9, 0.3), (6, 4.6, 0.9, 0.3)];
     let mut inst: Vec<Vec<Instance>> = vec![Vec::new(); 8];
     let mut placed: Vec<(Vec2, f32)> = Vec::new();
     let free = |p: Vec2, r: f32, placed: &Vec<(Vec2, f32)>| placed.iter().all(|(q, rq)| q.distance(p) > r + rq + 1.0);
@@ -2808,16 +2409,21 @@ fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
         it.phase = rng.range(0.0, TAU);
         inst[proto].push(it);
     }
-    let mut it = inst.into_iter();
-    let mut nx = || it.next().unwrap_or_default();
-    c.instanced.push(mk("boat_speed_white", speedboat_mesh([0.9, 0.9, 0.88], [0.03, 0.08, 0.25]), nx()));
-    c.instanced.push(mk("boat_speed_red", speedboat_mesh([0.9, 0.9, 0.88], [0.6, 0.05, 0.04]), nx()));
-    c.instanced.push(mk("boat_fishing_blue", fishing_mesh([0.08, 0.22, 0.5]), nx()));
-    c.instanced.push(mk("boat_fishing_teal", fishing_mesh([0.05, 0.4, 0.38]), nx()));
-    c.instanced.push(mk("boat_sail", sailboat_mesh([0.88, 0.88, 0.86], [0.05, 0.12, 0.35]), nx()));
-    c.instanced.push(mk("boat_dinghy_grey", dinghy_mesh([0.35, 0.37, 0.4]), nx()));
-    c.instanced.push(mk("boat_dinghy_orange", dinghy_mesh([0.85, 0.35, 0.08]), nx()));
-    c.instanced.push(mk("boat_yacht", yacht_mesh(), nx()));
+    // name, role in data/riviera.json, paint
+    let fleet = [
+        ("boat_speed_white", "boat.runabout", 0),
+        ("boat_speed_red", "boat.runabout", 3),
+        ("boat_fishing_blue", "boat.fishing", 0),
+        ("boat_fishing_teal", "boat.fishing", 1),
+        ("boat_sail", "boat.sloop", 0),
+        ("boat_rowing_ochre", "boat.rowing", 2),
+        ("boat_rowing_sky", "boat.rowing", 4),
+        ("boat_yacht", "boat.yacht", 0),
+    ];
+    for ((name, role, paint), inst) in fleet.into_iter().zip(inst) {
+        let ready = crate::riviera::ready_with(role, &[("paint", paint as f32), ("seed", paint as f32)]);
+        c.instanced.push(mk(name, ready.solid.clone(), inst));
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -2935,11 +2541,11 @@ mod tests {
         println!("static {static_tris} instanced {inst_tris}");
         assert!(static_tris <= 900_000, "static tris {static_tris}");
         // 2.3M -> 2.7M: the tube now has slim arch frames every 5 m (was 7 m) and
-        // instanced bench modules, and the kelp has ribbon blades
-        assert!(inst_tris <= 2_700_000, "instanced tris {inst_tris}");
-        // boats stay under 6k
+        // instanced bench modules, and the kelp has ribbon blades; 2.95M with the planked boats
+        assert!(inst_tris <= 2_950_000, "instanced tris {inst_tris}");
+        // boats, built of planks and spars
         for s in c.instanced.iter().filter(|s| s.name.starts_with("boat_")) {
-            assert!(s.mesh.triangle_count() <= 6000, "{} {}", s.name, s.mesh.triangle_count());
+            assert!(s.mesh.triangle_count() <= 90_000, "{} {}", s.name, s.mesh.triangle_count());
         }
         // validity
         assert!(finite(&c.opaque) && finite(&c.glass));
@@ -2983,7 +2589,7 @@ mod tests {
 
     #[test]
     fn closed_bodies_face_outward() {
-        for m in [shark_mesh(), fish_mesh(0), yacht_mesh(), rock_mesh(3, 0.7)] {
+        for m in [shark_mesh(), fish_mesh(0), rock_mesh(3, 0.7)] {
             // sum of n . (p - centroid) should be positive for outward normals
             let c = m.vertices.iter().map(|v| Vec3::from(v.pos)).sum::<Vec3>() / m.vertices.len() as f32;
             let s: f32 = m.vertices.iter().map(|v| Vec3::from(v.normal).dot(Vec3::from(v.pos) - c)).sum();

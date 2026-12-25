@@ -49,7 +49,7 @@ let start = ScanFaces::builtin().random(seed, 0.0, 0.8);
 let face = ideal_face(&start, &IDEAL_WOMAN);          // numbers for Person::with_scan_face
 ```
 
-![The Genny set, photographed](genny-set.jpg)
+![All 82 regular people](genny-set.jpg)
 
 ![All 82 characters](genny-characters.jpg)
 
