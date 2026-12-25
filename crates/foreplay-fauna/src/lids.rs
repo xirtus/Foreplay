@@ -81,12 +81,51 @@ struct Slit {
     /// Bare skin of the lids, and the third lid in the corner at the nose.
     skin: Vec3,
     haw: Option<Vec3>,
+    /// The slit itself, where it was traced on a photograph: its corners
+    /// towards the nose and up from the middle of the ball, in eye radii.
+    traced: Option<&'static [[f32; 2]]>,
 }
+
+/// How far a place is from the edge of a traced shape, less than nothing
+/// inside it.
+fn from_edge(shape: &[[f32; 2]], q: Vec2) -> f32 {
+    let (mut near, mut inside) = (f32::MAX, false);
+    for (i, &a) in shape.iter().enumerate() {
+        let (a, b) = (Vec2::from(a), Vec2::from(shape[(i + 1) % shape.len()]));
+        let way = b - a;
+        let t = ((q - a).dot(way) / way.length_squared()).clamp(0.0, 1.0);
+        near = near.min(q.distance(a + way * t));
+        if (a.y > q.y) != (b.y > q.y) && q.x < a.x + way.x * (q.y - a.y) / way.y {
+            inside = !inside;
+        }
+    }
+    if inside { -near } else { near }
+}
+
+/// A giraffe's eye, traced on a photograph from the side: what the lids leave
+/// open, and the bare black skin round them.
+const GIRAFFE_SLIT: [[f32; 2]; 13] = [
+    [0.90, 0.53], [0.66, 0.53], [0.40, 0.49], [0.05, 0.44], [-0.27, 0.40], [-0.62, 0.34], [-0.88, 0.22],
+    [-0.84, 0.02], [-0.54, -0.28], [-0.04, -0.41], [0.40, -0.29], [0.72, -0.04], [0.88, 0.26],
+];
+const GIRAFFE_BARE: [[f32; 2]; 17] = [
+    [2.08, 0.08], [1.67, 0.34], [1.28, 0.44], [0.92, 0.60], [0.66, 0.57], [0.40, 0.52], [0.05, 0.47], [-0.27, 0.43],
+    [-0.93, 0.47], [-1.70, 0.54], [-1.73, 0.36], [-1.37, 0.0], [-0.93, -0.33], [-0.49, -0.58], [-0.04, -0.66],
+    [0.40, -0.58], [0.95, -0.33],
+];
 
 impl Slit {
     /// `a` is 0 towards the nose, a quarter turn is up.
     fn rim(&self, a: f32) -> f32 {
         let (s, c) = a.sin_cos();
+        if let Some(shape) = self.traced {
+            let (mut low, mut high) = (0.0, 0.99);
+            for _ in 0..12 {
+                let mid = 0.5 * (low + high);
+                if from_edge(shape, vec2(c, s) * mid) < 0.0 { low = mid } else { high = mid }
+            }
+            return f32::asin(low);
+        }
         let open = if s > 0.0 { self.up } else { self.low };
         // An almond: two arcs that meet in the corners.
         let corner = self.ends[usize::from(c <= 0.0)];
@@ -480,6 +519,13 @@ impl Plan {
         // one down along the nose, a thin one back over the cheek.
         let points = |p: Vec3| {
             let cat = self.sight.is_cat();
+            if self.name == "giraffe" {
+                let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+                // Its two ends run further than they show: hair lies over them.
+                let q = vec2(q.x - 0.22 * (q.x.abs() - 0.9).max(0.0) * q.x.signum(), q.y);
+                let own = 0.04 * noise(p * 400.0, self.seed + 71);
+                return smooth(0.10, 0.0, from_edge(&GIRAFFE_BARE, q) + own);
+            }
             if self.sight == AnimalEye::Horse {
                 // Bare black skin round the lids, thinning out into the coat,
                 // and drawn out a little below the corner at the nose.
@@ -556,6 +602,19 @@ impl Plan {
             })
         };
         let brow = |p: Vec3, colour: Vec3| {
+            if self.name == "giraffe" {
+                // A white upper lid, blue grey round it, and a dark streak from
+                // over the inner corner on to the nose.
+                let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+                let own = 0.10 * noise(p * 350.0, self.seed + 72);
+                let (streak, _) = along(q, &[[1.12, 0.84], [1.55, 0.80], [2.30, 0.62]]);
+                let white = (q - vec2(-0.21, 0.76)) / vec2(0.62, 0.27);
+                let round = (q - vec2(-0.12, 0.72)) / vec2(1.05, 0.50);
+                return colour
+                    .lerp(vec3(0.030, 0.019, 0.016), 0.90 * smooth(0.34, 0.14, streak + own))
+                    .lerp(vec3(0.43, 0.42, 0.43), 0.80 * smooth(1.15, 0.80, round.length() + own))
+                    .lerp(vec3(0.88, 0.86, 0.84), 0.95 * smooth(1.15, 0.80, white.length() + own));
+            }
             if self.name != "male grey wolf" {
                 return colour;
             }
@@ -583,6 +642,11 @@ impl Plan {
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
             let out = vec2((q.x + 0.7) / 2.40, (q.y - 0.10) / 1.10).length();
             let k = smooth(1.25, 0.95, out);
+            if self.name == "giraffe" {
+                // Next to none on the white lid.
+                let on = ((q - vec2(-0.12, 0.72)) / vec2(1.05, 0.50)).length();
+                return 1.0 - 0.75 * smooth(1.4, 0.8, on);
+            }
             1.0 - if male { 0.30 * k } else { 0.0 }
         };
         // It lies along the lids, from the nose backwards.
@@ -611,7 +675,8 @@ impl Plan {
                 let dark = points(v.pos);
                 v.grain = comb(v.pos, v.grain, v.normal);
                 v.colour = brow(v.pos, v.colour).lerp(corner, dark);
-                v.hair *= (1.0 - if fox { 1.0 } else { 0.6 } * dark) * short(v.pos);
+                let bare = if fox || self.name == "giraffe" { 1.0 } else { 0.6 };
+                v.hair *= (1.0 - bare * dark) * short(v.pos);
             }
             if high < -0.9 * r || high > 4.0 * r || away > 2.6 * r {
                 continue;
@@ -784,7 +849,7 @@ impl Plan {
                 smooth(0.08, 0.45, s)
             };
             skin.hair *= smooth(1.0, 0.95, s);
-            skin.hair *= (1.0 - 0.85 * dark) * short(pos);
+            skin.hair *= (1.0 - if self.name == "giraffe" { 1.0 } else { 0.85 } * dark) * short(pos);
             skin.rough += (if fox { 0.42 } else { 0.80 } - skin.rough) * dark;
             // The edge itself is wet.
             let wet = if male { 0.75 } else { 0.16 };
@@ -824,7 +889,7 @@ impl Plan {
             (
                 0.027,
                 // A giraffe's are black whatever the lid is.
-                if self.name == "giraffe" { vec3(0.012, 0.009, 0.008) } else { coat * pale + vec3(0.004, 0.003, 0.003) },
+                if self.name == "giraffe" { vec3(0.045, 0.040, 0.038) } else { coat * pale + vec3(0.004, 0.003, 0.003) },
             )
         } else if self.equine() {
             // Of the coat round them, darker: black on a bay, straw on a pale one.
@@ -841,7 +906,9 @@ impl Plan {
             let a = 0.35 + 2.45 * (i as f32 + own(0)) / count as f32;
             let root = place(a, RIM * (1.0 + 0.6 * own(1)));
             let long = r * self.lash()[1] * (0.45 + 0.45 * a.sin()) * (1.0 + 0.5 * own(2));
-            let way = (gaze + round(a) * 0.55 + nose * 0.5 * own(3)).normalize();
+            // A giraffe's hang over the eye like a curtain.
+            let rise = if self.name == "giraffe" { 0.05 } else { 0.55 };
+            let way = (gaze + round(a) * rise + nose * 0.5 * own(3)).normalize();
             Self::sheet(body, 1, 5, false, |u, v| {
                 let bend = Vec3::NEG_Y * 0.55 * v * v;
                 let along = (way + bend * 1.6).normalize();
@@ -931,6 +998,7 @@ impl Plan {
             crease: 0.0,
             skin: self.skin.lid(),
             haw: None,
+            traced: None,
         };
         let sight = self.skin.dog.map_or(self.sight, |d| d.iris);
         match (sight, self.name) {
@@ -953,11 +1021,12 @@ impl Plan {
             },
             // Long and black-rimmed, half hidden by a heavy upper lid.
             (_, "giraffe") => Slit {
-                up: 0.30,
-                low: 0.56,
-                ends: [1.48, 1.34],
-                level: 0.80,
-                dark: [0.50, 0.80, 0.70],
+                up: 0.42,
+                low: 0.44,
+                ends: [0.84, 0.80],
+                level: 0.47,
+                dark: [0.16, 0.20, 0.20],
+                traced: Some(&GIRAFFE_SLIT),
                 dive: 0.40,
                 thick: 0.095,
                 sharp: 0.34,
@@ -1411,7 +1480,7 @@ impl Plan {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
             (_, "dromedary") => [4.0, 2.1],
-            (_, "giraffe") => [7.0, 2.3],
+            (_, "giraffe") => [4.0, 1.5],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],
