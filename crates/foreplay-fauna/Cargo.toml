@@ -9,6 +9,7 @@ description = "Animals grown from measurements: bones, muscles, coat, and a walk
 [dependencies]
 bevy_math = { workspace = true }
 foreplay-eyes = { path = "../foreplay-eyes" }
+foreplay-motion = { path = "../foreplay-motion" }
 
 [dev-dependencies]
 image = { workspace = true }

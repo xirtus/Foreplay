@@ -158,6 +158,7 @@ impl Raiders {
             return true;
         }
         let h = &mut r.hero;
+        h.set_feels(e.feels);
         r.draws = if let Some(rd) = &e.ragdoll {
             h.set_held(Held::None);
             h.set_fight(None);

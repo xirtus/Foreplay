@@ -11,7 +11,7 @@ use crate::garibaldi::{along, noise};
 use crate::leopard::Blade;
 use crate::lids::Orbit;
 use crate::shape::noise as solid;
-use crate::swim::{Stroke, Swimmer, spine_held};
+use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
@@ -1020,10 +1020,13 @@ impl Shark {
                 rises: false,
             },
         };
+        let way = match self.hide {
+            Hide::White => &water::WHITE_SHARK,
+        };
         let mut rest: Vec<Vec3> = self.bones().into_iter().map(|p| p * 0.001).collect();
         let hinge = rest.pop().unwrap_or(Vec3::ZERO) - rest[0];
         Hunter {
-            way: Swimmer::new(stroke, rest, at, yaw, time),
+            way: Swimmer::new(stroke, rest, at, yaw, time).by(way, self.long * 0.001, &JOINTS),
             hinge,
             bite: 0.0,
             open: 0.0,

@@ -24,13 +24,13 @@ pub mod kind {
     pub const GLASS: f32 = 10.0;
     pub const ROCK: f32 = 11.0;
     /// One of our own eyes: this and on, in the order of `look::EYES`; a quarter more for one whose nose is to its right.
-    pub const EYE: f32 = 26.0;
+    pub use crate::sight::EYE;
     pub const OAK: f32 = 21.0;
     pub const IRON: f32 = 22.0;
     /// The diver's body: this, and ten times the metres past the hem of the suit, 0.4 at most. Bare skin above it, the suit below.
     pub const SUIT: f32 = 24.5;
     /// A lock of fur: this, a number up to 7 that is its own luck, and nine tenths of the way along it; `grain.w` is the way across.
-    pub const LOCK: f32 = 70.0;
+    pub(crate) use crate::surfer::LOCK;
     /// RockForge's corals: this and the number of the kind (10 to 19).
     pub const CORAL: f32 = 40.0;
 }

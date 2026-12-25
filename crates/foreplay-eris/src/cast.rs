@@ -24,9 +24,18 @@
 //! assert_eq!(cast.get(guard).foe().map(|f| f.who), Some(hero));
 //! assert_ne!(cast.order(guard).deed, Deed::Stand);
 //! ```
+//!
+//! # Using things
+//!
+//! Put fountains, benches and bars into [`Cast::things`] and give a character a
+//! [`Life`]: its needs, its age and what it has come to like. When nothing more
+//! urgent is going on it goes to what draws it most, keeps a spot there, and
+//! gets [`Deed::Use`]. `foreplay_motion::using` shows how it is done.
 
 use crate::brain::{Brain, Choice, Curve, End, FactId, Is, Mind, Reason, Task, TaskId, Watch};
+use crate::inner::Feels;
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
+use foreplay_ai::pulls::{Drawn, Field, Taste, ThingId};
 use foreplay_ai::{
     CombatAttackTokenPool, CombatRoleToken, CrowdAgent, CrowdAvoidance, CrowdConfig, EntityId,
     EyeTargetObservation, EyesAcuityConfig, evaluate_target_visibility,
@@ -110,6 +119,48 @@ pub enum Deed {
     /// Eats what it caught or what grows here.
     Eat,
     Rest,
+    /// Goes to a spot at a thing and uses it: `go` is empty once it is there.
+    Use(ThingId),
+}
+
+/// What makes somebody use things. Without one, a character does not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Life {
+    pub age: f32,
+    /// How much it needs of each kind, from 0 to 1, in the order the things
+    /// were told ([`foreplay_ai::pulls::Thing::gives`]). The game lets them grow.
+    pub needs: Vec<f32>,
+    pub taste: Taste,
+    /// How much weaker a pull may be and still be followed now and then.
+    pub loose: f32,
+    using: Option<Using>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Using {
+    thing: ThingId,
+    spot: Vec3,
+    /// Since when it is there.
+    there: Option<f64>,
+}
+
+impl Life {
+    #[must_use]
+    pub fn new(age: f32, needs: Vec<f32>) -> Self {
+        Self {
+            age,
+            needs,
+            taste: Taste::default(),
+            loose: 0.12,
+            using: None,
+        }
+    }
+
+    /// The thing it uses, or is on its way to.
+    #[must_use]
+    pub fn using(&self) -> Option<ThingId> {
+        self.using.map(|u| u.thing)
+    }
 }
 
 /// What the game should make a character do.
@@ -198,12 +249,17 @@ pub struct Character {
     pub leader: Option<Who>,
     /// Points of its round. One point is a post.
     pub round: Vec<Vec3>,
+    /// Needs and habits, for those who use things.
+    pub life: Option<Box<Life>>,
     brain: Brain,
     foe: Option<Foe>,
     heard: Option<(Vec3, f64)>,
     /// What it runs from, when it is not one enemy.
     danger: Option<(Vec3, f64)>,
     hurt_at: f64,
+    /// When it last made out an enemy it did not know of, and last saw one fall.
+    met_at: f64,
+    won_at: f64,
     last_health: f32,
     leg: usize,
     cover: Option<Vec3>,
@@ -249,11 +305,14 @@ impl Character {
             memory: 25.0,
             leader: None,
             round: vec![at],
+            life: None,
             brain: Brain::new(Arc::clone(&minds(role).mind), 0),
             foe: None,
             heard: None,
             danger: None,
             hurt_at: f64::MIN,
+            met_at: f64::MIN,
+            won_at: f64::MIN,
             last_health: 1.0,
             leg: 0,
             cover: None,
@@ -281,6 +340,11 @@ impl Character {
 
     pub fn round(mut self, round: Vec<Vec3>) -> Self {
         self.round = round;
+        self
+    }
+
+    pub fn living(mut self, life: Life) -> Self {
+        self.life = Some(Box::new(life));
         self
     }
 
@@ -323,9 +387,15 @@ pub struct Cast {
     grid: Vec<((i32, i32), Who)>,
     /// Turns given by hand, for bosses and duels: melee, flank, guns.
     pub at_once: Option<(usize, usize, usize)>,
+    /// What can be used here, and what draws people or keeps them away.
+    pub things: Field,
+    /// The time of day, 0 to 24.
+    pub hour: f32,
 }
 
 const SQUARE: f32 = 16.0;
+/// Near enough to a spot to begin, metres.
+const AT_SPOT: f32 = 0.15;
 
 fn square(p: Vec3) -> (i32, i32) {
     ((p.x / SQUARE).floor() as i32, (p.z / SQUARE).floor() as i32)
@@ -349,6 +419,7 @@ impl Cast {
     /// Somebody new in an old place, who knows nothing of what was before.
     pub fn renew(&mut self, who: Who, c: Character) {
         let last = self.all.len() - 1;
+        self.let_go(who);
         self.add(c);
         self.all.swap_remove(who as usize);
         debug_assert_eq!(self.all.len(), last + 1);
@@ -406,6 +477,98 @@ impl Cast {
             seen_now: c.foe.is_some_and(|f| f.who == foe && f.seen_now),
         });
         c.next = now;
+    }
+
+    /// Somebody is done with the thing they were using: it filled their needs
+    /// and went well (up to 1) or badly (down to -1), which they remember.
+    /// Happens by itself with 0.5 after the thing's `seconds` at the spot.
+    pub fn used(&mut self, who: Who, went: f32) {
+        let now = self.now;
+        let c = &mut self.all[who as usize];
+        let Some(life) = c.life.as_mut() else { return };
+        let Some(u) = life.using.take() else { return };
+        for &(need, much) in &self.things.thing(u.thing).gives {
+            if let Some(n) = life.needs.get_mut(need as usize) {
+                *n = (*n - much).max(0.0);
+            }
+        }
+        life.taste.learn(u.thing, went, now);
+        self.things.leave(u.thing, who);
+        c.brain.end(End::Done, now);
+        c.order = STAND;
+        c.next = c.next.min(now + 0.5);
+    }
+
+    /// Gives up its spot.
+    fn let_go(&mut self, who: Who) {
+        if let Some(u) = self.all[who as usize]
+            .life
+            .as_mut()
+            .and_then(|l| l.using.take())
+        {
+            self.things.leave(u.thing, who);
+        }
+    }
+
+    /// What shows on its face: a start when an enemy turns up or a blow lands,
+    /// then anger or fear, by how bold it is, how badly hurt and who it is; relief
+    /// when the enemy falls. For whoever draws it: nothing here decides by it.
+    pub fn feels(&self, who: Who) -> Feels {
+        let c = &self.all[who as usize];
+        if c.health <= 0.0 {
+            return Feels::CALM;
+        }
+        let since = |when: f64| (self.now - when) as f32;
+        // Full for `hold` seconds, then fading.
+        let fades = |when: f64, hold: f32, over: f32| (-(since(when) - hold).max(0.0) / over).exp();
+        let pain = fades(c.hurt_at, 0.6, 2.5);
+        let threat = if c.role == Role::Player {
+            // Nobody thinks for the player: as much as it is hunted.
+            self.all
+                .iter()
+                .filter_map(|o| {
+                    o.foe
+                        .filter(|f| f.who == who && f.seen_now && o.health > 0.0)
+                })
+                .map(|f| f.sure)
+                .fold(0.0, f32::max)
+        } else {
+            let foe = c
+                .foe
+                .map_or(0.0, |f| f.sure * if f.seen_now { 1.0 } else { 0.7 });
+            let danger = c.danger.map_or(0.0, |d| fades(d.1, 4.0, 6.0));
+            foe.max(0.8 * danger)
+        };
+        let armed = matches!(
+            c.role,
+            Role::Player | Role::Fighter | Role::Companion | Role::Hunter
+        );
+        let nerve = if armed {
+            0.55 + 0.45 * c.bold
+        } else {
+            0.25 * c.bold
+        };
+        let weak = 1.0 - c.health;
+        // Whoever runs has stopped being angry.
+        let runs = matches!(c.order.deed, Deed::Flee);
+        let dread = (1.0 - nerve + 0.6 * weak * weak + if runs { 0.4 } else { 0.0 }).min(1.0);
+        let bereft = c.leader.is_some_and(|l| self.all[l as usize].health <= 0.0);
+        Feels {
+            happy: 0.45 * fades(c.won_at, 1.0, 3.0) * c.health * (1.0 - threat),
+            sad: 0.35 * weak * weak + if bereft { 0.5 } else { 0.0 },
+            angry: threat * (1.0 - dread) * (0.85 + 0.15 * pain),
+            afraid: threat * dread,
+            disgusted: 0.0,
+            surprised: (0.9 * fades(c.met_at, 0.25, 0.4)).max(0.6 * fades(c.hurt_at, 0.1, 0.25)),
+        }
+        .and(
+            Feels {
+                angry: 0.5 * nerve,
+                afraid: 0.5 * (1.0 - nerve),
+                ..Feels::CALM
+            },
+            pain,
+        )
     }
 
     /// What it is doing and what moved it to, in a few words: the task, then
@@ -477,6 +640,10 @@ impl Cast {
         for i in 0..self.all.len() {
             let c = &mut self.all[i];
             if c.role == Role::Player {
+                if c.health < c.last_health - 0.001 {
+                    c.hurt_at = self.now;
+                }
+                c.last_health = c.health;
                 continue;
             }
             if c.health <= 0.0 {
@@ -535,6 +702,7 @@ impl Cast {
     }
 
     fn fall(&mut self, who: Who) {
+        self.let_go(who);
         let now = self.now;
         for t in self.turns.values_mut() {
             t.release_token(who, now as f32);
@@ -665,16 +833,33 @@ impl Cast {
         let gone = |f: &Foe| {
             f.sure <= 0.0 || self.all[f.who as usize].health <= 0.0 && f.at.distance(c.at) < 30.0
         };
+        let sure = |f: Option<Foe>| f.is_some_and(|f| f.sure >= 0.6);
+        let met = !sure(c.foe) && sure(foe);
+        let won = sure(c.foe) && foe.is_some_and(|f| f.sure > 0.0 && gone(&f));
         foe = foe.filter(|f| !gone(f));
         heard = heard.filter(|h| now - h.1 < 20.0);
         danger = danger.filter(|d| now - d.1 < 25.0);
         let c = &mut self.all[me as usize];
         (c.foe, c.heard, c.danger, c.thought) = (foe, heard, danger, now);
+        if met {
+            c.met_at = now;
+        }
+        if won {
+            c.won_at = now;
+        }
     }
 
     fn think(&mut self, me: Who, ground: &impl Ground) {
         self.sense(me, ground);
         let now = self.now;
+        let using = self.all[me as usize].life.as_ref().and_then(|l| l.using);
+        if using.is_some_and(|u| {
+            u.there
+                .is_some_and(|t| now - t >= f64::from(self.things.thing(u.thing).seconds))
+        }) {
+            self.used(me, 0.5);
+        }
+        let drawn = self.drawn(me);
         let c = &self.all[me as usize];
         let role = minds(c.role);
         let (f, t) = (&role.facts, &role.tasks);
@@ -797,9 +982,35 @@ impl Cast {
         if let Some((l, _)) = leader {
             look.offer(t.follow, l, &[]);
         }
-        let choice = look.choose();
+        for d in &drawn {
+            look.offer(t.make_use, d.thing.0, &[(f.draws, d.pull)]);
+        }
+        let choice = match &c.life {
+            Some(l) if !drawn.is_empty() => look.choose_among(l.loose, (now * 60.0) as u32),
+            _ => look.choose(),
+        };
         let started = matches!(choice, Choice::Start(_));
+        let what = c.brain.doing().map_or(0, |d| d.target);
         let doing = c.brain.doing().map(|d| d.task);
+        if let Some(life) = c.life.as_mut() {
+            let wants = (doing == Some(t.make_use)).then_some(ThingId(what));
+            if let Some(u) = life.using.filter(|u| Some(u.thing) != wants) {
+                self.things.leave(u.thing, me);
+                life.using = None;
+            }
+            if let (Some(thing), None) = (wants, life.using) {
+                life.using = self.things.take(thing, me, c.at).map(|(_, spot)| Using {
+                    thing,
+                    spot,
+                    there: None,
+                });
+            }
+            if let Some(u) = life.using.as_mut() {
+                if u.there.is_none() && c.at.xz().distance(u.spot.xz()) < AT_SPOT {
+                    u.there = Some(now);
+                }
+            }
+        }
         // The round goes on by itself.
         if c.round.len() > 1 && c.at.xz().distance(c.round[c.leg % c.round.len()].xz()) < 1.5 {
             c.leg = (c.leg + 1) % c.round.len();
@@ -931,6 +1142,16 @@ impl Cast {
                     ..STAND
                 }
             }
+            Some(d) if d == t.make_use => match c.life.as_ref().and_then(|l| l.using) {
+                Some(u) => Order {
+                    deed: Deed::Use(u.thing),
+                    go: u.there.is_none().then_some(u.spot),
+                    face: Some(self.things.thing(u.thing).at)
+                        .filter(|p| u.there.is_some() && p.xz().distance(u.spot.xz()) > 0.01),
+                    ..STAND
+                },
+                None => STAND,
+            },
             Some(d) if d == t.eat => Order {
                 deed: Deed::Eat,
                 go: None,
@@ -974,6 +1195,33 @@ impl Cast {
                 }
             }
         }
+    }
+
+    /// What draws somebody now and has room for them, strongest first. Nothing
+    /// does while there is an enemy or a danger to think of.
+    fn drawn(&self, me: Who) -> Vec<Drawn> {
+        let c = &self.all[me as usize];
+        let mut out = vec![];
+        let Some(life) = c
+            .life
+            .as_ref()
+            .filter(|_| c.foe.is_none() && c.danger.is_none())
+        else {
+            return out;
+        };
+        if self.things.is_empty() {
+            return out;
+        }
+        self.things.pulls(
+            c.at,
+            self.hour,
+            life.age,
+            &life.needs,
+            &life.taste,
+            &mut out,
+        );
+        out.retain(|d| self.things.free(d.thing, me, c.at).is_some());
+        out
     }
 
     /// Turns "go there" into a velocity that does not walk into anybody.
@@ -1053,6 +1301,7 @@ struct Facts {
     tired: FactId,
     turn: FactId,
     shot_at: FactId,
+    draws: FactId,
 }
 
 #[derive(Debug)]
@@ -1070,6 +1319,7 @@ struct Tasks {
     call: TaskId,
     follow: TaskId,
     dodge: TaskId,
+    make_use: TaskId,
 }
 
 /// The mind behind a role, to read, change or save. Give a changed one back
@@ -1150,6 +1400,7 @@ fn grow(role: Role) -> RoleMind {
         tired: m.fact("out of breath"),
         turn: m.fact("its turn to strike"),
         shot_at: m.fact("shot at"),
+        draws: m.fact("how much it draws"),
     };
     let (line, less) = (|| Curve::LINE, || Curve::LESS);
     let brave = matches!(role, Role::Fighter | Role::Companion);
@@ -1307,6 +1558,18 @@ fn grow(role: Role) -> RoleMind {
                 .pull(1.0, f.astray, Curve::Power(3.0))
         } else {
             Task::new("follow").weight(0.0)
+        }),
+        make_use: m.task(match role {
+            // Finishes the glass before it goes to the next thing.
+            Role::Bystander => Task::new("use something")
+                .pull(1.0, f.draws, line())
+                .holds(0.3),
+            // Not at the cost of losing the leader.
+            Role::Companion => Task::new("use something")
+                .pull(0.8, f.draws, line())
+                .pull(-0.6, f.astray, line())
+                .holds(0.2),
+            _ => Task::new("use something").weight(0.0),
         }),
     };
     m.watch(Watch {

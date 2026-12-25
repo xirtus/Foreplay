@@ -176,6 +176,9 @@ impl PersonBody {
         self.src.pos.extend_from_slice(&g.pos[HIPS..]);
         self.src.rot.clear();
         self.src.rot.extend((HIPS..NJ).map(|j| g.rot[j] * arm_rest(j)));
+        // What they feel is on the face and in how the head is held.
+        self.body.live(&FaceMuscles::default(), t);
+        self.src.rot[rig::HEAD - HIPS] *= self.body.nod;
         self.grip += (f32::from(grip) - self.grip).clamp(-0.1, 0.1);
         self.driver.copy(&self.src, self.grip, &mut self.pose);
         // Onto the board and off it in a quarter of a second.
@@ -219,7 +222,6 @@ impl PersonBody {
             let fist = (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.3);
             curl_hand(&mut spec, side, fist + (self.curl - fist) * share);
         }
-        self.body.live(&FaceMuscles::default(), t);
         match self.body.person.pose(&spec) {
             Ok(mut skin) => {
                 if let Some(s) = self.body.skin.as_mut() {

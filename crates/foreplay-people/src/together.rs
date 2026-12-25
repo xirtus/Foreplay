@@ -24,6 +24,7 @@ use bevy_math::{Quat, Vec3};
 use foreplay_motion::body::{BodyDriver, BodyPose, GENNY};
 use foreplay_motion::duo::{Build, Fingers, Palm, Shape, Together};
 use foreplay_motion::own;
+use foreplay_motion::skeleton::Globals;
 
 /// Somebody who can do things together with somebody else.
 pub struct Partner {
@@ -105,6 +106,28 @@ impl Partner {
             bend_fingers(&mut spec, side, bends(f));
         }
         spec
+    }
+
+    /// Follows one body, for whoever uses a thing alone ([`crate::using`]).
+    pub(crate) fn follow(&mut self, body: &Globals) {
+        self.driver.copy(body, 1.0, &mut self.pose);
+    }
+
+    pub(crate) fn parts(&mut self) -> (&BodyDriver, &mut BodyPose) {
+        (&self.driver, &mut self.pose)
+    }
+
+    /// A point that goes with a bone, given on their skin at rest: from
+    /// joint `joint` of the build's skeleton, in its T-pose. Only right after
+    /// [`Self::new`].
+    pub(crate) fn of_joint(&self, bone: usize, joint: &str, point: Vec3) -> Option<Vec3> {
+        let at = self.pose.pos[bone] + self.pose.world[bone] * (point - self.driver.bones[bone].head);
+        let j = self.build.sk.find(&[joint])?;
+        Some(at - Build::upright(&self.build.sk, self.build.size).pos[j])
+    }
+
+    pub(crate) fn spec(&self) -> PoseSpec {
+        pose_spec(&self.driver, &self.pose, 0.0)
     }
 
     /// Where the skull's joint is after [`Self::pose`], and its turn from

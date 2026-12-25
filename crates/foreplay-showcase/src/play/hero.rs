@@ -259,6 +259,13 @@ impl Hero {
         self.anim.flinch = f;
     }
 
+    /// What shows on the face, when the body is a person.
+    pub fn set_feels(&mut self, feels: foreplay_eris::inner::Feels) {
+        if let Some(p) = self.person.as_mut() {
+            p.body.feels = feels;
+        }
+    }
+
     /// Lying or falling as `body` does; the next [`Self::pose`] gets up from it.
     pub fn pose_limp(&mut self, body: &crate::play::ragdoll::Ragdoll, t: f32) -> Vec<DynDraw> {
         let p = body.pelvis();
