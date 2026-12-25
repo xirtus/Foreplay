@@ -1501,6 +1501,25 @@ fn beast_of(what: &str) -> Option<Plan> {
     })
 }
 
+/// From where one of the photographs in `tools/marks` was taken: `CAMERA` is
+/// what `photo_points.py camera` says of it, two directions (to the camera and
+/// up) and the middle of the picture on the skull, and its height in metres.
+fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
+    let said = std::env::var("CAMERA").expect("CAMERA from photo_points.py camera");
+    let n: Vec<f32> = said.split(',').map(|v| v.parse().unwrap()).collect();
+    let (turn, start) = beast.posed;
+    let back = turn * vec3(n[0], n[1], n[2]);
+    let up = turn * vec3(n[3], n[4], n[5]);
+    let to = start + turn * vec3(n[6], n[7], n[8]);
+    let right = Vec3::Y.cross(back).normalize();
+    println!(
+        "turn the picture by {:.1} degrees",
+        up.dot(right).atan2(up.dot(back.cross(right))).to_degrees()
+    );
+    let far = 2.2;
+    (to + back * far, to, n[9] / far)
+}
+
 fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let plan = beast_of(what).expect("one that stands in the snow");
@@ -1513,7 +1532,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let close = matches!(view, "head" | "front" | "face");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
-        "head" => (0.0024, 3_200_000),
+        "head" | "like" => (0.0024, 3_200_000),
         _ if close => (0.0024, 1_800_000),
         // Small enough for the fingers of a squirrel.
         _ if what == "squirrel" => (0.0026, 2_400_000),
@@ -1525,7 +1544,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         hairs
     };
-    let near = if view == "head" {
+    let near = if matches!(view, "head" | "like") {
         skull.head.z - 1.3 * k
     } else if close {
         skull.head.z - 0.465 * k
@@ -1556,6 +1575,10 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let to = beast.head + (vec3(0.0, 0.01, 0.0) - level * 0.02) * k;
             let way = if view == "front" { level } else { left };
             (to + way * 1.7 * k, to, 0.24, 0.004 * k)
+        }
+        "like" => {
+            let (eye, to, view) = like(&beast);
+            (eye, to, view, 0.006 * k)
         }
         "head" => (
             beast.head + vec3(1.05, 0.02, 1.25) * k,

@@ -504,7 +504,7 @@ impl Plan {
         // One that listens turns them to the front.
         let (out, own) = match self.name {
             // A wolf's is a triangle, broadest at its root.
-            "grey wolf" => (0.30, Some((0.40, 0.33))),
+            "grey wolf" => (0.30, Some((0.45, 0.28))),
             "lynx" => (0.32, Some((0.52, 0.33))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
