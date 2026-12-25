@@ -594,11 +594,8 @@ impl Crowd {
                         pb.body.live(&FaceMuscles::default(), t);
                     }
                     let (skull, turn) = pb.mover.skull();
-<<<<<<< HEAD
                     let skull = skull - Vec3::Y * floor;
-=======
                     let Some(mut laid) = pb.body.lay(&pose, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn) else { continue };
->>>>>>> 9d0b9dabd10666db7e1412479508d8d26f3972ed
                     if let (Some(Game { at_it: Some(_) }), Some(ball)) = (w.game, &mut pb.ball) {
                         let draws = ball.draws(&mut pb.body, t, &laid.moved(Mat4::from_translation(a.pos)), d < 15.0);
                         out.extend(draws.iter().cloned());
