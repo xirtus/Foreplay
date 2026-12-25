@@ -368,6 +368,12 @@ impl BodyDriver {
     /// Follow the source pose `g`. `floor` is the source's floor height,
     /// `contact` which feet stand, `dt` the frame time.
     pub fn drive(&mut self, g: &Globals, contact: [bool; 2], floor: f32, dt: f32, pose: &mut BodyPose) {
+        self.drive_on(g, contact, floor, [floor; 2], dt, pose);
+    }
+
+    /// [`Self::drive`] with a floor of its own under each foot, for curbs,
+    /// stairs and slopes. The pose is still seen from `floor`.
+    pub fn drive_on(&mut self, g: &Globals, contact: [bool; 2], floor: f32, under: [f32; 2], dt: f32, pose: &mut BodyPose) {
         let eased = self.copy_turns(g, pose);
         // Hips: the middle of the hip joints, height by leg length.
         let mid = (eased.pos[self.src.legs[0].hip] + eased.pos[self.src.legs[1].hip]) * 0.5;
@@ -385,11 +391,12 @@ impl BodyDriver {
         for k in 0..2 {
             let (leg, src) = (self.legs[k], self.src.legs[k]);
             let a = g.pos[src.ankle];
+            let step = under[k] - floor;
             let mut t = Vec3::new(a.x, ankle_rest + (a.y - floor - self.src_ankle), a.z);
             let foot = self.bones[leg.foot].head;
             let (qf, qt) = (pose.world[leg.foot], leg.toes.map_or(pose.world[leg.foot], |i| pose.world[i]));
             let ball = qf * (leg.sole[1] - foot);
-            let low = [qf * (leg.sole[0] - foot), ball, ball + qt * (leg.sole[2] - leg.sole[1])].iter().map(|p| t.y + p.y).fold(f32::INFINITY, f32::min);
+            let low = [qf * (leg.sole[0] - foot), ball, ball + qt * (leg.sole[2] - leg.sole[1])].iter().map(|p| t.y + p.y).fold(f32::INFINITY, f32::min) - step;
             let goal = if contact[k] { -low } else { (-low).max(0.0) };
             self.sole_fix[k] += (goal - self.sole_fix[k]) * blend;
             // Never under the floor, even while the correction is easing.

@@ -102,8 +102,14 @@ impl Beast {
                     let q = root + long * v + bow + out * r;
                     // Stained by old meat and mud, most at the root.
                     let stain = 0.22 * noise(q * vec3(90.0, 30.0, 90.0));
-                    let c = vec3(0.34, 0.19, 0.075)
-                        .lerp(vec3(0.62, 0.50, 0.32), smooth(0.05, 0.75, v + stain));
+                    let old = who == foreplay_fauna::croc::Croc::Crocodile;
+                    let (base, point) = if old {
+                        (vec3(0.24, 0.105, 0.032), vec3(0.54, 0.37, 0.17))
+                    } else {
+                        (vec3(0.50, 0.38, 0.22), vec3(0.72, 0.66, 0.52))
+                    };
+                    let c = base
+                        .lerp(point, smooth(0.25, 1.05, v + stain));
                     let n = (out + long.normalize() * 0.25).normalize();
                     crate::corner(
                         place(q * side),

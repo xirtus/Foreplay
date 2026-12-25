@@ -29,7 +29,7 @@ fn threads() -> usize {
 }
 
 /// The camera of a portrait.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     pub eye: Vec3,
     /// Right, up and back.
@@ -584,6 +584,9 @@ pub struct Shot {
     pub aim: [f32; 2],
     /// Height of the camera over what it looks at (metres).
     pub rise: Option<f32>,
+    /// A camera of its own, such as the one a photograph was taken with, in
+    /// place of the one `view`, `zoom`, `aim` and `rise` describe.
+    pub camera: Option<Camera>,
     /// A close softbox and a dark room, in place of the studio.
     pub low_key: bool,
     /// Skin colour alone, unlit.
@@ -610,6 +613,7 @@ impl Default for Shot {
             zoom: 1.0,
             aim: [0.0; 2],
             rise: None,
+            camera: None,
             low_key: false,
             flat: false,
             strands: 100_000,
@@ -726,11 +730,9 @@ impl Scene {
         // than the rest pose.
         let rise = shot.rise.unwrap_or(if shot.view == View::Long { 0.075 } else { 0.01 });
         let target = target + Vec3::new(shot.aim[0], shot.aim[1], 0.0);
-        let camera = Camera::look(
-            target + Vec3::new(0.0, rise, dist),
-            target,
-            focal * shot.zoom,
-        );
+        let camera = shot.camera.unwrap_or_else(|| {
+            Camera::look(target + Vec3::new(0.0, rise, dist), target, focal * shot.zoom)
+        });
         Stage { camera, turn: rot, centre: head_c, top, cut, whole }
     }
 
@@ -770,8 +772,18 @@ impl Scene {
         for b in r.stubble(&self.pos, &self.nrm, &self.params) {
             strands.push((b, brow_colour(self.params.hair_colour)));
         }
+        strands.extend(self.params.beard.grow(
+            &self.rest_cm[..self.face_n],
+            &r.skin_faces,
+            &self.pos,
+            &self.nrm,
+            self.params.hair_colour,
+            self.params.seed,
+        ));
         let pencilled = paint.brow_params(&self.params);
-        let brow = paint.brow_paint(brow_colour(self.params.hair_colour));
+        let shade = self.params.brow_shade;
+        let shade = if shade > 0.0 { 1.0 + 2.0 * shade } else { 1.0 + 0.7 * shade };
+        let brow = paint.brow_paint(brow_colour(self.params.hair_colour) * shade);
         // Brows turn later than the hair does.
         let grey = if self.params.aging.is_some() { 0.75 * self.grey().powf(1.5) } else { 0.0 };
         for (i, b) in r.brows(&self.pos, &self.nrm, &pencilled, &eyes).into_iter().enumerate() {

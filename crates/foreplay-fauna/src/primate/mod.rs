@@ -43,7 +43,7 @@ impl Kind {
 const GIBBON_EYES: [f32; 2] = [0.30, 0.30];
 
 pub const ALL: &[Kind] = &[
-    Kind { name: "gorilla", shape: Shape::GORILLA, pelt: coat::gorilla, sight: AnimalEye::Gorilla, stands: |b| on_knuckles(b, [0.18, 0.345], 0.08, 0.0), rest: Rest::Ground },
+    Kind { name: "gorilla", shape: Shape::GORILLA, pelt: coat::gorilla, sight: AnimalEye::Gorilla, stands: |b| on_knuckles(b, [0.05, 0.45], 0.02, 0.0), rest: Rest::Ground },
     Kind { name: "chimpanzee", shape: Shape::CHIMPANZEE, pelt: coat::chimpanzee, sight: AnimalEye::Chimpanzee, stands: |b| on_knuckles(b, [0.21, 0.39], 0.08, 0.20), rest: Rest::Ground },
     Kind { name: "orangutan", shape: Shape::ORANGUTAN, pelt: coat::orangutan, sight: AnimalEye::Orangutan, stands: |b| sits(b, [0.24, 0.33], 0.05, 0.20), rest: Rest::Ground },
     Kind { name: "gibbon", shape: Shape::GIBBON, pelt: coat::gibbon, sight: AnimalEye::Gibbon, stands: |b| hangs(b, GIBBON_EYES, 0.0).0, rest: Rest::Bough },
