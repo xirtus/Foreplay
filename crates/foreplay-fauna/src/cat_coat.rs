@@ -251,9 +251,9 @@ impl Skin {
     fn lion_at(&self, p: &Place, m: Vec3, f: &Face, male: bool) -> Spot {
         let k = f.iris[0] / 37.0;
         let sand = vec3(0.440, 0.285, 0.155).lerp(vec3(0.400, 0.275, 0.165), self.tint);
-        let pale = vec3(0.560, 0.430, 0.290);
+        let pale = vec3(0.620, 0.510, 0.375);
         let mut c = sand * (1.0 + 0.5 * p.mottle);
-        let mut hair = 0.009;
+        let mut hair = 0.007;
         let y = p.q.y + p.w * 0.012;
         if in_tail(p.on) {
             // A black tuft on a thin tail.
@@ -266,14 +266,14 @@ impl Skin {
                 &mut c,
                 pale,
                 if p.on >= bone::LEGS {
-                    smooth(0.30, 0.05, y) * 0.35
+                    smooth(0.34, 0.08, y) * 0.55
                 } else {
-                    smooth(0.440, 0.385, y) * 0.60
+                    smooth(0.465, 0.395, y) * 0.90
                 },
             );
             if p.on >= bone::LEGS {
-                hair = 0.009 - 0.003 * smooth(0.34, 0.12, p.q.y);
-                blend(&mut c, pale, smooth(0.15, 0.80, p.inside) * 0.5);
+                hair = 0.007 - 0.002 * smooth(0.34, 0.12, p.q.y);
+                blend(&mut c, pale, smooth(0.05, 0.70, p.inside) * 0.85);
             }
         }
         if male && !in_tail(p.on) {

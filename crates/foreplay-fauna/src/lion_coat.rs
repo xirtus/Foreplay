@@ -51,7 +51,7 @@ pub(crate) fn droop(who: Cat, x: f32) -> f32 {
     let most = match who {
         Cat::Tiger => 12.0,
         Cat::Puma => 12.0,
-        Cat::Bobcat => 9.5,
+        Cat::Bobcat => 5.5,
         Cat::Lioness => 7.0,
         Cat::Leopard => 13.5,
         Cat::Lion => 5.0,
@@ -73,7 +73,7 @@ pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] 
     let deep = near(at + Vec3::Y * 6.0, &line).min(near(at + Vec3::Y * 11.0, &line) + 1.0);
     let far = near(at, &line).min(deep + 9.0 * smooth(44.0, 50.0, m.x)) + 9.0 * smooth(out, out + 6.0, m.x);
     let aside = smooth(10.0, 32.0, m.x);
-    let lips = smooth(5.2, 3.0, far + (0.5 + 1.3 * aside) * w + 0.05 * (m.x - 14.0).max(0.0)) * (1.0 - if who == Cat::Bobcat { 0.0 } else { 0.45 } * smooth(20.0, 46.0, m.x));
+    let lips = smooth(5.2, 3.0, if who == Cat::Bobcat { 1.5 } else { 0.0 } + far + (0.5 + 1.3 * aside) * w + 0.05 * (m.x - 14.0).max(0.0)) * (1.0 - if who == Cat::Bobcat { 0.0 } else { 0.45 } * smooth(20.0, 46.0, m.x));
     let below = -5.0 - at.z;
     let lower = smooth(1.5, -2.0, below - 8.5 * (1.0 - m.x / 25.0) + 1.6 * w) * smooth(-3.0, 0.0, below) * smooth(26.0, 18.0, m.x) * smooth(-25.0, -10.0, m.y);
     // A lion's leather itself runs out to a long point.
@@ -81,8 +81,14 @@ pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] 
     let half = if lion { 3.4 } else { 3.2 + 6.0 * smooth(10.0, 27.0, m.z) };
     let groove = smooth(half + 1.0, half - 1.0, m.x + 0.4 * w.abs()) * smooth(-6.0, -3.0, m.z) * if lion { smooth(24.0, 18.0, m.z) } else { smooth(34.0, 28.0, m.z) } * smooth(-22.0, -12.0, m.y);
     let under = smooth(-6.5, -2.5, nose + 0.8 * w) * smooth(47.0, 37.0, m.z) * smooth(-30.0, -18.0, m.y);
-    // A mountain lion's hardly shows.
-    let lips = lips * if who == Cat::Puma { 1.0 - 0.5 * smooth(8.0, 24.0, m.x) } else { 1.0 };
+    // A mountain lion's and a bobcat's hardly show.
+    let shy = match who {
+        Cat::Puma => 0.5,
+        Cat::Bobcat => 0.65,
+        _ => 0.0,
+    };
+    let lips = lips * (1.0 - shy * smooth(6.0, 24.0, m.x));
+    let lower = lower * (1.0 - 1.3 * shy);
     [lips.max(0.9 * lower), groove, under.max(0.9 * smooth(-1.6, -0.2, nose))]
 }
 
