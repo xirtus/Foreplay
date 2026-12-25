@@ -1,5 +1,5 @@
 //! Things in town that people use by themselves: a drinking fountain, a bar
-//! and an ashtray on the plaza.
+//! and an ashtray on the plaza, and a basket with a ball ([`Court`]).
 //!
 //! Three systems meet here by nothing but a name. The [`Knack`] says how a
 //! thing is used, Eris ([`Cast`]) says who wants to use it now, and
@@ -7,6 +7,7 @@
 //! To add a thing: a knack, a model ([`super::things`]) and a line in
 //! [`Stands::in_town`].
 
+use super::court::Court;
 use super::people::GamePerson;
 use super::rpg::content::Place;
 use super::rpg::npc::Places;
@@ -26,8 +27,9 @@ use std::sync::Arc;
 pub const THIRST: u8 = 0;
 pub const REST: u8 = 1;
 pub const COMPANY: u8 = 2;
+pub const PLAY: u8 = 3;
 /// Seconds in which each need grows from nothing to all there is.
-const GROWS: [f32; 3] = [420.0, 600.0, 700.0];
+const GROWS: [f32; 4] = [420.0, 600.0, 700.0, 500.0];
 
 /// Who the player is where spots are kept.
 const PLAYER: Who = Who::MAX;
@@ -79,15 +81,18 @@ impl Stand {
 pub struct Stands {
     pub stands: Vec<Stand>,
     pub cast: Cast,
+    /// Where one plays basketball, if there is room for it.
+    pub court: Option<Court>,
     /// Glasses that wait on the bar.
     waiting: Arc<Mesh>,
 }
 
 impl Stands {
     /// The town's: round the plaza, where there is room.
-    pub fn in_town(places: &Places, world: &dyn WorldQuery) -> Self {
+    /// `streets` are kept clear by whoever plays ball (place and radius).
+    pub fn in_town(places: &Places, world: &dyn WorldQuery, streets: &[(Vec3, f32)]) -> Self {
         let (plaza, _) = places.resolve(Place::Plaza(0.0, 0.0));
-        let mut me = Self { stands: Vec::new(), cast: Cast::new(), waiting: Arc::default() };
+        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, waiting: Arc::default() };
         let mut glass = Mesh::default();
         things::glass(&mut glass, Vec3::ZERO, Quat::IDENTITY, 0.100);
         me.waiting = Arc::new(glass);
@@ -128,13 +133,20 @@ impl Stands {
         put(0.6, 1.9, Thing::new("bar", Vec3::ZERO).gives(COMPANY, 0.9).gives(THIRST, 0.3).from_age(21.0).at_hour(21.0, 6.0).reach(45.0), knacks::bar(1.07, 5), &things::bar);
         put(3.2, 0.7, Thing::new("drinking fountain", Vec3::ZERO).gives(THIRST, 0.9).reach(45.0), knacks::drinking_fountain(0.97), &|m| things::fountain(m, false));
         put(5.1, 0.7, Thing::new("smoke break", Vec3::ZERO).gives(REST, 0.9).from_age(21.0).reach(35.0), knacks::smoke_break(0.75), &things::ash_stand);
+        let keep: Vec<_> = me.stands.iter().map(|s| (s.at, s.wide)).chain(streets.iter().copied()).collect();
+        me.court = Court::in_town(places, world, &keep).map(|mut c| {
+            let mut game = Thing::new("basketball", c.line()).gives(PLAY, 0.9).at_hour(15.0, 8.0).reach(60.0).spots(vec![c.line()]);
+            game.seconds = f32::INFINITY;
+            c.thing = me.cast.things.add(game);
+            c
+        });
         me
     }
 
     /// Somebody new, `age` years old.
     pub fn meet(&mut self, at: Vec3, age: f32, seed: u64) -> Who {
         let dice = |k: u64| ((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03)) >> 44) as f32 / (1u32 << 20) as f32;
-        let needs = (1..=3).map(|k| dice(k)).collect();
+        let needs = (1..=4).map(|k| dice(k)).collect();
         self.cast.add(Character::new(Role::Bystander, 0, at).living(Life::new(age, needs)))
     }
 
@@ -147,6 +159,11 @@ impl Stands {
             }
         }
         self.cast.step(dt, &Open);
+    }
+
+    /// Whether Eris has them play basketball now.
+    pub fn plays(&self, who: Who) -> bool {
+        self.court.as_ref().is_some_and(|c| self.cast.order(who).deed == Deed::Use(c.thing))
     }
 
     /// Where Eris sends them now, if to a thing.
@@ -186,7 +203,7 @@ impl Stands {
 
     /// The things themselves, with a full glass at every free seat.
     pub fn draws(&self, eye: Vec3, taken: &[Spot]) -> Vec<DynDraw> {
-        let mut out = Vec::new();
+        let mut out = self.court.as_ref().map(|c| c.draws(eye)).unwrap_or_default();
         for (i, s) in self.stands.iter().enumerate().filter(|(_, s)| s.at.distance(eye) < 160.0) {
             // Models are seen from a user in the middle of the row.
             let one = s.knack.spots.len() / 2;

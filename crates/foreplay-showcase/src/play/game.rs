@@ -43,7 +43,7 @@ const ROOM_FOV: f32 = 86.0;
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
 /// Beside one of the things in town that people use ([`super::stands`]).
-pub const THING_SPAWNS: [&str; 3] = ["bar", "fountain", "smoke"];
+pub const THING_SPAWNS: [&str; 4] = ["bar", "fountain", "smoke", "court"];
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
 /// (before one of its mouths).
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
@@ -413,6 +413,12 @@ pub struct IslandGame {
     /// What the player uses or walks up to.
     at_thing: Option<AtThing>,
     own_hands: Option<super::stands::Hands>,
+    /// The player's own way with a basketball, once it is worked out.
+    baller: Option<super::court::Baller>,
+    baller_rx: Option<std::sync::mpsc::Receiver<Option<super::court::Baller>>>,
+    playing: bool,
+    /// They stand beside the ball, and have been told.
+    by_ball: bool,
     /// The thing whose hint has been shown.
     hinted: Option<usize>,
     stats: Option<(f32, f32, f32)>,
@@ -825,6 +831,10 @@ impl IslandGame {
             prev_input: PlayInput::default(),
             at_thing: None,
             own_hands: None,
+            baller: None,
+            baller_rx: None,
+            playing: false,
+            by_ball: false,
             hinted: None,
             stats: None,
             ticks: 0,
@@ -851,6 +861,13 @@ impl IslandGame {
     /// Puts the player a step away from the thing whose name has `name` in it.
     pub fn stand_beside(&mut self, name: &str) {
         let Some(c) = &self.alive.crowd else { return };
+        if let (Some(court), "court") = (&c.stands.court, name) {
+            let yaw = wrap_pi(court.yaw + std::f32::consts::PI);
+            self.avatar.place(court.line() + court.hoop.out * 0.4, yaw);
+            self.anim = self.avatar.anim();
+            self.cam_yaw = to_anim_yaw(yaw);
+            return;
+        }
         let Some(i) = c.stands.stands.iter().position(|s| s.knack.id.contains(name)) else { return };
         let s = &c.stands.stands[i];
         let spot = c.stands.near(s.at, 9.0, &[]).filter(|p| p.stand == i).or_else(|| c.stands.near(s.at, 9.0, &[]));
@@ -895,6 +912,68 @@ impl IslandGame {
         self.free_pos.y = self.free_pos.y.max(ground + 0.5);
     }
 
+    /// The player on the basketball court ([`super::court`]): `key` beside the
+    /// ball begins and ends it, walking dribbles, `shoot` shoots. True while
+    /// they play.
+    fn play_ball(&mut self, key: bool, shoot: bool, wish: Vec3, world: &dyn WorldQuery) -> bool {
+        let Some(stands) = self.alive.crowd.as_mut().map(|c| &mut c.stands) else { return false };
+        let Some(court) = &mut stands.court else { return false };
+        let feet = self.avatar.pos;
+        if self.playing && let Some(b) = &mut self.baller {
+            if key || feet.with_y(0.0).distance(court.line().with_y(0.0)) > super::court::REACH {
+                b.leave();
+            }
+            let on = b.step(DT, court, world, Some(super::court::Keys { wish, shoot }));
+            let (at, yaw, v) = b.place();
+            self.avatar.place(at, yaw);
+            self.avatar.vel = v;
+            if !on {
+                self.playing = false;
+                court.busy = false;
+            }
+            return true;
+        }
+        if feet.distance(court.at) > 14.0 {
+            return false;
+        }
+        // Working out how they play takes a moment, before they ask for it.
+        if self.baller.is_none() && self.baller_rx.is_none() && let Some(p) = &self.hero.person {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let person = p.body.person.clone();
+            let work = move || {
+                let own = foreplay_people::MotionLibrary::own(&foreplay_people::Style::default());
+                tx.send(super::court::Baller::new(&person, &own, 2)).ok();
+            };
+            std::thread::Builder::new().name("player-ball".into()).spawn(work).ok();
+            self.baller_rx = Some(rx);
+        }
+        if let Some(b) = self.baller_rx.as_ref().and_then(|rx| if std::env::var_os("FP_WAIT_MODELS").is_some() && self.baller.is_none() { rx.recv().ok() } else { rx.try_recv().ok() }) {
+            self.baller = b;
+        }
+        let near = feet.distance(court.ball.at) < 1.6;
+        let said = std::mem::replace(&mut self.by_ball, near);
+        if !near || !self.avatar.grounded || !matches!(self.avatar.mode, AvatarMode::Walk) {
+            return false;
+        }
+        if key && let (Some(b), Some(p)) = (&mut self.baller, &self.hero.person) {
+            let (at, floor) = (feet, court.at.y);
+            // Whoever is still on the way here has to wait.
+            if !court.busy {
+                b.begin(&p.body.person, at.with_y(floor), self.avatar.yaw, 2);
+                court.busy = true;
+                self.playing = true;
+                self.toast("Walk to dribble, fire to shoot, E to stop");
+                return true;
+            }
+            self.toast("Somebody is playing, wait a moment");
+        } else if key {
+            self.toast("One moment");
+        } else if !said {
+            self.toast("E: play basketball");
+        }
+        false
+    }
+
     /// The player and the things in town ([`super::stands`]): `key` walks up to
     /// the nearest and uses it, `key` again or walking off stops. The wish to
     /// walk that comes out.
@@ -911,6 +990,8 @@ impl IslandGame {
             let mut say = None;
             if key && self.hero.person.is_some() && let Some(spot) = stands.taken_by_player(feet, 2.0) {
                 self.at_thing = Some(AtThing { spot, since: 0.0, at_it: None, going: false });
+            } else if key && hint.is_some() {
+                say = Some("Somebody is there, wait a moment");
             } else if hint != self.hinted && let Some(i) = hint {
                 say = Some(match stands.stands[i].knack.id.as_str() {
                     "bar" => "E: sit at the bar",
@@ -1048,7 +1129,8 @@ impl IslandGame {
 
         // ---- conversations, inventory, quests
         // E is for whatever is nearer: a stool, or the barman behind the bar.
-        self.rpg.hands_first = self.at_thing.is_some() || {
+        let ball = self.alive.crowd.as_ref().and_then(|c| c.stands.court.as_ref()).is_some_and(|c| c.ball.at.distance(self.avatar.pos) < 1.6);
+        self.rpg.hands_first = self.playing || ball || self.at_thing.is_some() || {
             let spot = self.alive.crowd.as_ref().and_then(|c| c.stands.near(self.avatar.pos, BESIDE, &[]));
             spot.is_some_and(|s| self.rpg.talks_from(&self.anim).is_none_or(|far| s.enter.distance(self.avatar.pos) < far))
         };
@@ -1263,7 +1345,9 @@ impl IslandGame {
         } else {
             let (f, r) = yaw_axes(self.cam_yaw);
             let wish = (r * inp.mv.x + f * inp.mv.y).clamp_length_max(1.0) * self.phys_control * if self.combat.fight.acting() { 0.0 } else { 1.0 };
-            let wish = self.use_things(inp.interact && !self.prev_input.interact, inp.jump, wish);
+            let key = inp.interact && !self.prev_input.interact;
+            let playing = self.at_thing.is_none() && self.play_ball(key, inp.fire, wish, &world);
+            let wish = if playing { Vec3::ZERO } else { self.use_things(key, inp.jump, wish) };
             let ai = AvatarInput {
                 mv: Vec2::new(wish.x, wish.z),
                 jump: inp.jump,
@@ -1279,7 +1363,7 @@ impl IslandGame {
             let indoors = self.in_train();
             let ai = if indoors { ai } else { self.traverse.pre_step(ai, &mut self.avatar, &world) };
             match &mut self.survival {
-                _ if self.at_thing.as_ref().is_some_and(|u| u.at_it.is_some()) => {}
+                _ if playing || self.at_thing.as_ref().is_some_and(|u| u.at_it.is_some()) => {}
                 Some(s) => s.step(&mut self.avatar, &mut self.combat, &ai, &world, t),
                 None => self.avatar.step_120hz(&ai, &world, t),
             }
@@ -1372,7 +1456,7 @@ impl IslandGame {
 
         // ---- combat (on foot only)
         // (nor does anyone who stands and watches the traffic)
-        self.combat.holstered = self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
+        self.combat.holstered = self.playing || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
@@ -1851,6 +1935,13 @@ impl Game for IslandGame {
                 let model = self.hero.model();
                 self.hero.person.as_mut().map(|p| p.uses(hands, &crowd.stands, spot, *since, model, t)).unwrap_or(body)
             }
+            _ if self.playing => {
+                let model = self.hero.model();
+                match (&mut self.hero.person, &mut self.baller) {
+                    (Some(p), Some(b)) => p.plays(b, model, t),
+                    _ => body,
+                }
+            }
             _ => body,
         };
         // a carriage is too narrow for a camera behind one's back
@@ -1921,6 +2012,7 @@ impl Game for IslandGame {
                 }
                 (ViewMode::First, None) => {
                     let own = self.at_thing.as_ref().filter(|u| u.at_it.is_some()).and(self.own_hands.as_ref()).and_then(|h| h.eyes());
+                    let own = own.or_else(|| self.baller.as_ref().filter(|_| self.playing).and_then(|b| b.eyes()));
                     let e = own.unwrap_or_else(|| self.hero.head_pos()) + look * 0.1;
                     // a carriage is narrow: a wider lens, bent so that its sides are not stretched
                     (e, e + look, if self.in_train() { ROOM_FOV } else { 74.0 })
@@ -2244,6 +2336,37 @@ mod tests {
         assert!(long < 13.0, "up after {long} s");
         run(&mut g, 1.0, PlayInput { mv: Vec2::new(0.0, -1.0), ..Default::default() }, &mut t);
         assert!(g.avatar.pos.distance(from) > 0.8, "walks off");
+    }
+
+    /// E beside the ball: they pick it up, dribble, shoot, and stop with E.
+    #[test]
+    fn the_player_plays_basketball() {
+        let mut g = IslandGame::new(scene(), "court");
+        let mut t = 0.0;
+        let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
+        g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
+        run(&mut g, 0.1, PlayInput::default(), &mut t);
+        let rx = g.baller_rx.take().expect("works out how to play");
+        g.baller = rx.recv().unwrap();
+        run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
+        assert!(!g.in_dialogue, "talks instead");
+        assert!(g.playing, "at {} in {:?}", g.avatar.pos, g.avatar.mode);
+        run(&mut g, 3.0, PlayInput::default(), &mut t);
+        assert!(g.combat.holstered);
+        run(&mut g, 2.0, PlayInput { mv: Vec2::new(1.0, 0.0), ..Default::default() }, &mut t);
+        let ball = |g: &IslandGame| g.alive.crowd.as_ref().unwrap().stands.court.as_ref().unwrap().ball;
+        assert!(ball(&g).at.distance(g.avatar.pos) < 2.0, "the ball stays behind");
+        assert!(!g.frame(0.0, t).draws.is_empty());
+        run(&mut g, 0.2, PlayInput { fire: true, ..Default::default() }, &mut t);
+        let mut high = 0.0f32;
+        for _ in 0..40 {
+            run(&mut g, 0.1, PlayInput::default(), &mut t);
+            high = high.max(ball(&g).at.y - g.avatar.pos.y);
+        }
+        assert!(high > 2.8, "a shot goes {high} m up");
+        run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
+        run(&mut g, 2.5, PlayInput::default(), &mut t);
+        assert!(!g.playing);
     }
 
     #[test]
