@@ -1074,11 +1074,11 @@ pub static MARLIN: Plan = Plan {
     belly: &[
         [0.0, 0.004],
         [0.004, 0.000],
-        [0.020, -0.006],
-        [0.060, -0.020],
-        [0.110, -0.036],
-        [0.160, -0.049],
-        [0.220, -0.060],
+        [0.020, -0.004],
+        [0.060, -0.013],
+        [0.110, -0.026],
+        [0.160, -0.040],
+        [0.220, -0.055],
         [0.300, -0.068],
         [0.400, -0.072],
         [0.520, -0.071],
@@ -1114,11 +1114,11 @@ pub static MARLIN: Plan = Plan {
             [0.110, -0.004],
             [0.160, -0.014],
         ],
-        gape: 0.05,
-        lip: 0.0030,
+        gape: 0.012,
+        lip: 0.0016,
         tip: 0.0,
         strap: &[[0.120, 0.000], [0.145, -0.007], [0.168, -0.015]],
-        strap_wide: 0.0052,
+        strap_wide: 0.0026,
         teeth: Teeth::None,
     },
     cover: &[
@@ -1160,17 +1160,17 @@ pub static MARLIN: Plan = Plan {
     keel: [0.965, 0.022, 0.006],
     fins: &[
         Fin {
-            seat: Seat::Back(0.238, 0.790),
+            seat: Seat::Back(0.252, 0.790),
             rim: &[
-                [0.292, 0.215],
-                [0.326, 0.258],
-                [0.348, 0.262],
-                [0.360, 0.225],
-                [0.380, 0.180],
-                [0.410, 0.150],
-                [0.480, 0.132],
-                [0.560, 0.118],
-                [0.660, 0.100],
+                [0.310, 0.215],
+                [0.345, 0.260],
+                [0.368, 0.268],
+                [0.384, 0.240],
+                [0.408, 0.204],
+                [0.445, 0.174],
+                [0.500, 0.152],
+                [0.570, 0.132],
+                [0.660, 0.108],
                 [0.760, 0.076],
                 [0.808, 0.056],
             ],
@@ -1252,7 +1252,7 @@ pub static MARLIN: Plan = Plan {
                 at: vec2(0.284, -0.040),
                 base: 0.030,
                 off: 0.80,
-                hang: 0.55,
+                hang: 0.80,
                 twist: 0.35,
             },
             rim: &[
@@ -1267,7 +1267,7 @@ pub static MARLIN: Plan = Plan {
             wave: vec2(0.002, 3.0),
             dye: |u, _, ray| {
                 web(
-                    vec3(0.22, 0.38, 0.62).lerp(vec3(0.05, 0.09, 0.20), smooth(0.14, 0.0, u)),
+                    vec3(0.46, 0.56, 0.72).lerp(vec3(0.05, 0.09, 0.20), smooth(0.10, 0.0, u)),
                     0.08,
                     ray,
                 )
@@ -1309,21 +1309,25 @@ fn marlin(s: &Spot) -> Coat {
     let fine = soft_noise(p * 90.0);
     let up = s.up + 0.03 * cloud;
     let mut c = foil(vec3(0.62, 0.68, 0.72), 0.50);
-    let back = smooth(0.34, 0.60, up + 0.05 * mid);
+    let back = smooth(0.16, 0.36, up + 0.05 * mid);
     c = c.over(foil(vec3(0.006, 0.014, 0.046), 0.14), back);
     c = c.over(
         foil(vec3(0.018, 0.085, 0.240), 0.28),
-        0.55 * smooth(0.30, 0.44, up) * smooth(0.66, 0.50, up),
+        0.55 * smooth(0.12, 0.24, up) * smooth(0.44, 0.28, up),
     );
     // Bars of light, each a string of spots, brightest in the middle.
     let trunk = smooth(0.0, 0.02, s.cover) * smooth(0.96, 0.90, p.x);
-    let k = (p.x - 0.300 + 0.05 * (up - 0.5)) / 0.0590;
+    let k = (p.x - 0.300 - 0.012 * (up - 0.5)) / 0.0590;
     let off = (k - k.round()) * 0.0590;
-    let half = 0.0072 * (1.0 + 0.5 * mid + 0.35 * fine);
+    let half = 0.0066 * (1.0 + 0.5 * mid + 0.35 * fine);
     let bar = smooth(half + 0.0035, half - 0.0020, off.abs()) * smooth(-0.6, 0.0, k);
-    let reach = smooth(0.06, 0.24, up) * smooth(1.0, 0.86, up);
+    let reach = smooth(0.06, 0.24, up) * smooth(1.0, 0.92, up);
     c = c.over(
-        foil(vec3(0.26, 0.60, 0.92), 0.34),
+        foil(
+            vec3(0.20, 0.55, 0.98)
+                .lerp(vec3(0.62, 0.84, 0.98), smooth(0.55, 0.0, off.abs() / half)),
+            0.34,
+        ),
         0.95 * bar * reach * trunk * smooth(-0.75, -0.10, mid + 0.4 * fine),
     );
     // The head is bronze over silver, dark along the brow.
@@ -1333,12 +1337,24 @@ fn marlin(s: &Spot) -> Coat {
         head * smooth(0.44, 0.60, up),
     );
     c = c.over(
-        foil(vec3(0.42, 0.50, 0.55), 0.55),
-        0.8 * head * smooth(0.50, 0.34, up),
+        foil(vec3(0.16, 0.46, 0.62), 0.55),
+        0.9 * head * smooth(0.62, 0.46, up) * smooth(0.10, 0.22, up),
     );
     c = c.over(
         hue(vec3(0.020, 0.030, 0.055)),
-        0.55 * smooth(0.030, 0.012, (p - vec2(0.149, 0.020)).length()),
+        0.75 * smooth(
+            0.034,
+            0.014,
+            ((p - vec2(0.152, 0.021)) * vec2(0.8, 1.1)).length(),
+        ),
+    );
+    // A dusky stroke stands along the cheek behind the eye.
+    let stroke =
+        ((p - vec2(0.210 - 0.10 * (p.y - 0.005).powi(2) / 0.03, 0.006)) * vec2(1.0, 0.0)).length();
+    c = c.over(
+        foil(vec3(0.010, 0.022, 0.050), 0.18),
+        0.9 * smooth(0.0085, 0.0045, stroke + 0.002 * mid)
+            * smooth(0.040, 0.026, (p.y - 0.006).abs()),
     );
     c.colour *= 1.0 + 0.08 * cloud + 0.06 * fine;
     c
