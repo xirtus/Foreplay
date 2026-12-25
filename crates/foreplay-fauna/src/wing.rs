@@ -4,8 +4,10 @@
 use crate::coat::smooth;
 use crate::flesh::{Body, Vertex};
 use crate::gait::{Effort, Pose};
+use crate::lids::Eyeball;
 use crate::plumage::Feather3;
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::{AnimalEye, EyeRecipe};
 use std::f32::consts::{PI, TAU};
 
 pub const TRUNK: u8 = 0;
@@ -16,6 +18,10 @@ const ARMS: [u8; 2] = [3, 7];
 
 /// Up to four bones and how much each has to say.
 pub type Held = ([u8; 4], [f32; 4]);
+
+fn lone(b: u8) -> Held {
+    ([b, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+}
 
 /// Where all bones of a bird turn: trunk, head, tail and both arms.
 #[must_use]
@@ -216,6 +222,44 @@ pub struct Clay {
 }
 
 impl Clay {
+    /// An eye on one bone. `gaze` is as long as the ball `at` is thick, `nose`
+    /// is roughly where the nose is, and `open` is how much of the ball is
+    /// clear, across. It goes into [`Body::eyes`], and a plain ball stands in
+    /// for whoever draws no eyes.
+    pub fn eye(&mut self, who: AnimalEye, bone: u8, at: Vec3, [gaze, nose]: [Vec3; 2], open: f32) {
+        let ball = gaze.length();
+        let gaze = gaze / ball;
+        let own = EyeRecipe::animal(who, 3).anatomy;
+        // Its own ball may be another size; the rims of both lie in one place.
+        let size = open * ball / own.limbus_radius;
+        let at = at + gaze * (ball * (1.0 - open * open).max(0.0).sqrt() - own.limbus_z() * size);
+        let radius = size * own.globe_radius;
+        let up = (Vec3::Y - gaze * gaze.y).normalize();
+        let fore = (nose - gaze * nose.dot(gaze)).normalize();
+        let high = gaze.cross(fore) * gaze.cross(fore).dot(up).signum();
+        let rim = (own.limbus_radius / own.globe_radius).min(1.0);
+        let grid: Vec<(Vec3, Vec3)> = (0..25 * 17)
+            .map(|k| {
+                let turn = (k % 25) as f32 / 24.0 * TAU;
+                let (out, deep) = ((k / 25) as f32 / 16.0 * 1.55).sin_cos();
+                let d = gaze * deep + (fore * turn.cos() + high * turn.sin()) * out;
+                (at + d * radius, who.glance(out / rim, turn))
+            })
+            .collect();
+        let first = self.body.indices.len();
+        let away = |k: usize| (grid[k].0 - at).normalize_or(gaze);
+        self.sheet(24, 16, &grid, away, [0.05, 0.0], |_| lone(bone));
+        self.body.eyes.push(Eyeball {
+            who,
+            bone: usize::from(bone),
+            at,
+            gaze,
+            up,
+            radius,
+            indices: first..self.body.indices.len(),
+        });
+    }
+
     /// A sheet of `across` by `rows` faces; its normals look towards `out`.
     pub fn sheet(
         &mut self,
@@ -292,6 +336,14 @@ impl Clay {
                 })
             })
             .collect();
+        let mut cut = cut;
+        // A loose one ends round, not cut off.
+        if f.vane.loose > 0.6 && rows > 0 {
+            for i in [0, 2] {
+                let k = rows * 3 + i;
+                cut[k].0 = cut[k].0.lerp(cut[k - 3].0, 0.55);
+            }
+        }
         self.sheet(
             2,
             rows,
@@ -350,6 +402,10 @@ impl Clay {
         let mut body = self.body;
         for v in &mut body.vertices {
             v.pos *= 0.001;
+        }
+        for e in &mut body.eyes {
+            e.at *= 0.001;
+            e.radius *= 0.001;
         }
         body.rest = bones.iter().map(|&p| p * 0.001).collect();
         body

@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|game-BIRD|game-BIRD-far] [width] [rays]`, with gull, pelican,
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|sealion|sealion-head|sealion-bare|sealion-muscles|sealion-inside|batray|batray-head|batray-muscles|batray-inside|shark|shark-head|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
 //! cormorant, tern or frigatebird for BIRD, and wolf, bear, raccoon, lynx, mouse,
 //! horse or deer for BEAST. `NAME-eye` is one eye of any of them from close by.
 
@@ -2759,11 +2759,20 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let k = smooth(-0.30, 0.10, d.y);
         vec3(0.012, 0.055, 0.060).lerp(vec3(0.050, 0.205, 0.200), k)
     };
+    let sun = (
+        vec3(-0.35, 0.85, 0.52),
+        vec3(3.0, 3.3, 2.9) * PI * 0.62,
+        0.05,
+    );
+    let tiny = what.starts_with("shark");
     // The way back to the eye takes red first, then the rest.
     let eye = to + from;
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
         let mut m = look(k, c, fine)?;
+        if tiny && matches!(k, leopard::SKIN | leopard::FIN) {
+            m = shark::pelt(m, c, fine, 1.3, [eye, sun.0]);
+        }
         let far = (c.p.distance(eye) - near - 0.4).max(0.0);
         if fine > 0.0 && far > 0.0 {
             let murk = 1.0 - (-0.30 * far).exp();
@@ -2771,11 +2780,6 @@ fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         }
         Some(m)
     };
-    let sun = (
-        vec3(-0.35, 0.85, 0.52),
-        vec3(3.0, 3.3, 2.9) * PI * 0.62,
-        0.05,
-    );
     let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
     let lens = Lens {
         eye,
@@ -2851,6 +2855,7 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "white" => (vec3(-0.92, -0.10, 1.10), vec3(0.420, 0.020, 0.0), 0.47),
         "white-head" => (vec3(-0.40, -0.13, 0.52), vec3(0.120, -0.008, 0.0), 0.40),
         "white-mouth" => (vec3(-0.30, -0.16, 0.30), vec3(0.070, -0.012, 0.0), 0.24),
+        "white-jaw" => (vec3(-0.40, -0.16, 0.12), vec3(0.090, -0.030, 0.010), 0.20),
         "white-side" => (vec3(0.0, 0.0, 2.0), vec3(0.50, 0.015, 0.0), 0.44),
         "white-front" => (vec3(-1.6, -0.05, 0.10), vec3(0.20, 0.0, 0.0), 0.36),
         "white-muscles" | "white-inside" => {
@@ -3003,7 +3008,10 @@ fn ocean(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
         if big.is_some() && k != whale::MOTE {
-            return shark::matter(k, c, fine);
+            return shark::matter(k, c).map(|m| match k {
+                shark::SKIN | shark::FIN => shark::pelt(m, c, fine, 4.5, [eye, sun_way]),
+                _ => m,
+            });
         }
         if turtle && k != whale::MOTE {
             return turtle::matter(k, c, fine);

@@ -14,6 +14,7 @@ use crate::sheet::RUNGS;
 use crate::wave::Wave;
 use bevy_math::{Mat4, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -22,10 +23,11 @@ const SHADE: u32 = 1024;
 const DROPS: u32 = 110_000;
 const GRID: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
 const CORNER: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32];
+const PLACE: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4];
 const HUNG: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint8x4, 5 => Float32x4, 8 => Snorm8x4];
 /// Bones of all the animals together, and of one.
-pub const BONES: usize = 384;
-pub const EACH: usize = 12;
+pub const BONES: usize = 512;
+pub const EACH: usize = 16;
 pub const TRAIL: usize = 96;
 /// Points of the board's wake that are drawn.
 pub const WAKE: usize = 64;
@@ -39,6 +41,20 @@ pub struct Corner {
     pub colour: [f32; 3],
     /// 0 skin, 1 glassy, 2 hair, 3 wet cloth, 4 plain, 10 land.
     pub kind: f32,
+}
+
+/// Where a corner of a person lies on their body at rest, so that pores stay on the skin.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct Place {
+    /// Centimetres.
+    pub at: [f32; 3],
+    pub lids: f32,
+    pub lips: f32,
+    pub nose: f32,
+    pub cheeks: f32,
+    /// 1 on the body to 2 on the front of the face; 0 where nothing is known.
+    pub face: f32,
 }
 
 /// A corner of an animal's skin at rest, and the bones it hangs on.
@@ -181,6 +197,9 @@ pub struct Look {
     targets: Option<Targets>,
     coast: Option<Solid>,
     rider: Option<Solid>,
+    /// Of the rider's first corners, and a buffer as long as all of them.
+    places: Arc<[Place]>,
+    places_b: Option<wgpu::Buffer>,
     animals: Vec<Solid>,
     #[cfg(feature = "surfer")]
     reef: Option<deep::Reef>,
@@ -328,16 +347,25 @@ impl Look {
         // `SWELL_SHADERS=DIR` reads them from disk instead, to try a change without building
         let text = |name: &str, own: &str| std::env::var("SWELL_SHADERS").ok().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.wgsl")).ok()).unwrap_or_else(|| own.to_owned());
         let common = text("common", include_str!("common.wgsl"));
-        let module = |label: &str, own: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(format!("{common}\n{}", text(label, own)).into()) });
+        let after = |label: &str, own: &str, before: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(format!("{common}\n{before}\n{}", text(label, own)).into()) });
+        let module = |label: &str, own: &str| after(label, own, "");
         let water_m = module("water", include_str!("water.wgsl"));
         let sky_m = module("sky", include_str!("sky.wgsl"));
-        let solid_m = module("solid", include_str!("solid.wgsl"));
+        #[cfg(feature = "surfer")]
+        let near = foreplay_persona::skin_near::SKIN_NEAR_WGSL;
+        // without people nobody asks for their skin
+        #[cfg(not(feature = "surfer"))]
+        let near = "struct HumanTouch { fall: vec3<f32>, shade: f32, rough: f32, gloss: f32, fold: f32 };
+            fn human_touch(p: vec3<f32>, zones: vec4<f32>, face: f32, px: f32) -> HumanTouch { return HumanTouch(vec3(0.0), 1.0, 0.44, 0.028, 0.0); }
+            fn human_bent(n: vec3<f32>, ax: vec3<f32>, ay: vec3<f32>, gx: f32, gy: f32) -> vec3<f32> { return n; }";
+        let solid_m = after("solid", include_str!("solid.wgsl"), near);
         let spray_m = module("spray", include_str!("spray.wgsl"));
         let post_m = module("finish", include_str!("finish.wgsl"));
         let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
         let grid_layout = wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &GRID };
         let corner_layout = wgpu::VertexBufferLayout { array_stride: 40, step_mode: wgpu::VertexStepMode::Vertex, attributes: &CORNER };
-        let pipeline = |m: &wgpu::ShaderModule, vs: &str, fs: Option<&str>, second: Option<&wgpu::BindGroupLayout>, buffers: Option<&wgpu::VertexBufferLayout<'static>>, format, depth: Option<bool>, blend| {
+        let place_layout = wgpu::VertexBufferLayout { array_stride: size_of::<Place>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &PLACE };
+        let pipeline = |m: &wgpu::ShaderModule, vs: &str, fs: Option<&str>, second: Option<&wgpu::BindGroupLayout>, buffers: &[&wgpu::VertexBufferLayout<'static>], format, depth: Option<bool>, blend| {
             let mut ls = vec![Some(&shared_layout)];
             ls.extend(second.map(Some));
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(vs), bind_group_layouts: &ls, immediate_size: 0 });
@@ -355,18 +383,18 @@ impl Look {
                 cache: None,
             })
         };
-        let water = pipeline(&water_m, "vs", Some("fs"), Some(&pass_layout), Some(&grid_layout), HDR, Some(true), None);
-        let paint = pipeline(&sky_m, "full", Some("paint"), None, None, HDR, None, None);
-        let dome = pipeline(&sky_m, "full", Some("show"), None, None, HDR, Some(false), None);
-        let solid = pipeline(&solid_m, "vs", Some("fs"), Some(&pass_layout), Some(&corner_layout), HDR, Some(true), None);
+        let water = pipeline(&water_m, "vs", Some("fs"), Some(&pass_layout), &[&grid_layout], HDR, Some(true), None);
+        let paint = pipeline(&sky_m, "full", Some("paint"), None, &[], HDR, None, None);
+        let dome = pipeline(&sky_m, "full", Some("show"), None, &[], HDR, Some(false), None);
+        let solid = pipeline(&solid_m, "vs", Some("fs"), Some(&pass_layout), &[&corner_layout, &place_layout], HDR, Some(true), None);
         let hung_layout = wgpu::VertexBufferLayout { array_stride: size_of::<Hung>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &HUNG };
-        let animal = pipeline(&solid_m, "hung", Some("fs"), Some(&pass_layout), Some(&hung_layout), HDR, Some(true), None);
-        let land = pipeline(&solid_m, "coast", Some("fs"), Some(&pass_layout), Some(&corner_layout), HDR, Some(true), None);
-        let dark = pipeline(&solid_m, "dark", None, None, Some(&corner_layout), HDR, Some(true), None);
-        let spray = pipeline(&spray_m, "vs", Some("fs"), Some(&pass_layout), None, HDR, Some(false), Some(premultiplied));
-        let down = pipeline(&post_m, "full", Some("down"), Some(&post_layout), None, HDR, None, None);
-        let up = pipeline(&post_m, "full", Some("up"), Some(&post_layout), None, HDR, None, None);
-        let last = pipeline(&post_m, "full", Some("finish"), Some(&post_layout), None, out, None, None);
+        let animal = pipeline(&solid_m, "hung", Some("fs"), Some(&pass_layout), &[&hung_layout], HDR, Some(true), None);
+        let land = pipeline(&solid_m, "coast", Some("fs"), Some(&pass_layout), &[&corner_layout], HDR, Some(true), None);
+        let dark = pipeline(&solid_m, "dark", None, None, &[&corner_layout], HDR, Some(true), None);
+        let spray = pipeline(&spray_m, "vs", Some("fs"), Some(&pass_layout), &[], HDR, Some(false), Some(premultiplied));
+        let down = pipeline(&post_m, "full", Some("down"), Some(&post_layout), &[], HDR, None, None);
+        let up = pipeline(&post_m, "full", Some("up"), Some(&post_layout), &[], HDR, None, None);
+        let last = pipeline(&post_m, "full", Some("finish"), Some(&post_layout), &[], out, None, None);
 
         // the sheet of water: every station along the crest by every rung, and on past the table to the horizon
         let xs = stations();
@@ -414,6 +442,8 @@ impl Look {
             targets: None,
             coast: None,
             rider: None,
+            places: Arc::default(),
+            places_b: None,
             animals: Vec::new(),
             #[cfg(feature = "surfer")]
             reef: None,
@@ -508,7 +538,14 @@ impl Look {
     }
 
     /// The surfer and the board as they are now.
-    pub fn set_rider(&mut self, corners: &[Corner], index: &[u32]) {
+    pub fn set_rider(&mut self, corners: &[Corner], index: &[u32], places: &Arc<[Place]>) {
+        let long = (corners.len() * size_of::<Place>()) as u64;
+        if !Arc::ptr_eq(places, &self.places) || self.places_b.as_ref().is_none_or(|b| b.size() < long) {
+            self.places = Arc::clone(places);
+            let mut all = places.to_vec();
+            all.resize(corners.len().max(all.len()) * 5 / 4 + 1, Place::default());
+            self.places_b = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("places"), contents: bytemuck::cast_slice(&all), usage: wgpu::BufferUsages::VERTEX }));
+        }
         let bytes: &[u8] = bytemuck::cast_slice(corners);
         match &self.rider {
             Some(r) if r.count == index.len() as u32 && r.corners.size() == bytes.len() as u64 => self.queue.write_buffer(&r.corners, 0, bytes),
@@ -612,6 +649,7 @@ impl Look {
                 let Some(s) = s else { continue };
                 p.set_pipeline(pipe);
                 p.set_vertex_buffer(0, s.corners.slice(..));
+                if let Some(b) = &self.places_b { p.set_vertex_buffer(1, b.slice(..)); }
                 p.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..s.count, 0, 0..1);
             }

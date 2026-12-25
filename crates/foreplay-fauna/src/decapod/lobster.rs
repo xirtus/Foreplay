@@ -314,7 +314,7 @@ fn spiny(s: &Place) -> Look {
                     hue(0.045, 0.014, 0.020),
                     smooth(1.5, 1.0, spot + 0.2 * fine),
                 );
-                c.lift += 0.5 * smooth(1.6, 0.0, s.p.x.abs()) * -1.0;
+                c.lift -= 0.5 * smooth(1.6, 0.0, s.p.x.abs());
             }
             2 => c = hue(0.045, 0.014, 0.020),
             3 => c = hue(0.46, 0.24, 0.14).over(hue(0.30, 0.040, 0.030), smooth(0.0, 0.3, big)),

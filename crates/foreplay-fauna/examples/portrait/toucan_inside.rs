@@ -85,6 +85,7 @@ fn foam(tris: &mut Vec<Tri>) {
 /// `deep` opens its left side. `legs` are heel and sole of either foot.
 pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3; 2], deep: bool) {
     let own = Frame {
+        shanks: true,
         body,
         map: &[[0.0, 0.0], [100.0, 100.0]],
         k: 1.0,
@@ -237,6 +238,7 @@ pub fn build(tris: &mut Vec<Tri>, body: &Loft, legs: [[Vec3; 2]; 2], eyes: [Vec3
         c.rod(SOFT, tongue, &[p, p.lerp(q, 0.5), q], |t| 0.28 - 0.18 * t);
     }
     let frame = Frame {
+        shanks: true,
         body,
         map: &[
             [0.0, 0.0],

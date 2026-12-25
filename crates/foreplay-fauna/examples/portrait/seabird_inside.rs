@@ -9,17 +9,21 @@
 //! out when it scoops, and its tongue is next to nothing. Places are from
 //! general anatomy, not from a dissection.
 
-use crate::flamingo_inside::NERVE;
+use crate::flamingo_inside::{ARTERY, NERVE, VEIN};
 use crate::hummingbird_inside::{BONE, Clay, DEEP, IVORY, RED, SOFT};
 use crate::macaw_inside::{Frame, below};
+use crate::smooth;
 use crate::trace::Tri;
 use bevy_math::{Vec3, vec3};
 use foreplay_fauna::Loft;
 use foreplay_fauna::seabird::Kind;
 use foreplay_fauna::toucan::trail;
+use foreplay_fauna::webfoot::FLAT;
 use foreplay_fauna::wing::level;
 use std::f32::consts::{PI, TAU};
 
+/// Tendons shine, bones do not.
+const WHITE: Vec3 = Vec3::new(0.74, 0.72, 0.68);
 const GLAND: Vec3 = Vec3::new(0.40, 0.13, 0.085);
 
 /// `deep` opens its left side. `eyes` are where they are on the bird.
@@ -31,6 +35,7 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
     let (q, h) = (far / 20.0, kind.ball / 6.4);
     let map = [[0.0, 0.0], [100.0, 100.0 * q]];
     let own = Frame {
+        shanks: false,
         body,
         map: &map,
         k: 1.0,
@@ -236,6 +241,7 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         [290.0, tail + 14.0 * k],
     ];
     let frame = Frame {
+        shanks: false,
         body,
         map: &map,
         k: 0.96 * k,
@@ -267,4 +273,154 @@ fn place(body: &Loft, p: Vec3) -> f32 {
         .map(|i| body.long() * i as f32 / n as f32)
         .min_by(|a, b| far(*a).total_cmp(&far(*b)))
         .unwrap_or(0.0)
+}
+
+/// Bones, tendons, vessels and nerves of a foot that stands.
+pub fn foot(tris: &mut Vec<Tri>, kind: &Kind, side: f32) {
+    let shoe = kind.foot(FLAT);
+    let root = kind.legs.foot + Vec3::Y * shoe.high();
+    let turn = kind.toed();
+    let place = |p: Vec3| (root + turn * p) * vec3(side, 1.0, 1.0);
+    let r = shoe.thick;
+    let hock = turn.inverse() * (kind.legs.hock - root);
+    let mut c = Clay { tris, mm: 1.0 };
+    let half = |s: f32| [Vec3::X * s, Vec3::Y * s, Vec3::Z * s];
+    // Three bones of the foot grown into one, with a pulley for every toe.
+    let shaft = |t: f32, x: f32, z: f32| place(hock * t + vec3(x, 0.0, z) * r);
+    c.rod(
+        BONE,
+        IVORY,
+        &[1.0, 0.93, 0.75, 0.5, 0.25, 0.10, 0.03].map(|t| shaft(t, 0.0, 0.0)),
+        |t| r * (0.46 + 0.34 * smooth(0.18, 0.0, t) + 0.26 * smooth(0.78, 1.0, t)),
+    );
+    for x in [-0.42, 0.42] {
+        // Knobs of the heel, and the ridge that guides the tendons over it.
+        c.egg(BONE, IVORY, shaft(1.0, x, 0.05), half(0.58 * r), 0.03);
+        c.egg(
+            BONE,
+            IVORY,
+            shaft(0.95, 0.5 * x, -0.62),
+            half(0.34 * r),
+            0.03,
+        );
+    }
+    for (i, toe) in shoe.make.toes.iter().enumerate() {
+        let joints: Vec<f32> = std::iter::once(0.0).chain(shoe.joints(i)).collect();
+        let beside = |t: f32, x: f32, y: f32| {
+            let p = shoe.along(i, t);
+            let ahead = (shoe.along(i, t + 0.01) - shoe.along(i, t - 0.01)).normalize();
+            let across = Vec3::Y.cross(ahead).normalize();
+            place(p + (across * x + ahead.cross(across) * y) * shoe.slim(i, t))
+        };
+        c.egg(
+            BONE,
+            IVORY,
+            beside(0.0, 0.0, 0.0),
+            half(0.50 * r * toe.fat),
+            0.02,
+        );
+        for w in joints.windows(2) {
+            let (from, to) = (w[0] + 0.012, w[1] - 0.012);
+            let thick = shoe.slim(i, 0.5 * (w[0] + w[1])) * 0.40;
+            let way: Vec<Vec3> = (0..=8)
+                .map(|k| beside(from + (to - from) * k as f32 / 8.0, 0.0, 0.05))
+                .collect();
+            // Waisted between its heads.
+            c.rod(BONE, IVORY, &way, |t| {
+                thick * (1.0 + 0.55 * (2.0 * t - 1.0).powi(4) + 0.18 * (1.0 - t))
+            });
+            for x in [-0.24, 0.24] {
+                c.egg(BONE, IVORY, beside(to, x, 0.02), half(0.80 * thick), 0.02);
+            }
+        }
+        // The core of the claw.
+        let end = beside(1.0, 0.0, 0.05);
+        let tip = beside(
+            1.0 + 0.45 * shoe.make.claw * r / (toe.long * shoe.toe),
+            0.0,
+            -0.35,
+        );
+        let thick = shoe.slim(i, 1.0) * 0.44;
+        c.rod(
+            BONE,
+            IVORY,
+            &[end, end.lerp(tip, 0.5) + Vec3::Y * 0.3 * thick, tip],
+            |t| thick * (1.0 - 0.85 * t),
+        );
+        // One tendon to stretch it on top, two to bend it below, held down by
+        // a band at every joint.
+        let x = (i as f32 - 0.5 * (shoe.make.toes.len() - 1) as f32) * 0.22;
+        let over: Vec<Vec3> = [0.98, 0.7, 0.4, 0.12]
+            .map(|t| shaft(t, x, 0.72))
+            .into_iter()
+            .chain((1..=12).map(|k| beside(k as f32 / 12.0, 0.0, 0.62)))
+            .collect();
+        c.rod(BONE, WHITE, &over, |t| r * (0.10 - 0.045 * t));
+        for (y, dx, thick) in [(-0.66, 0.12, 0.15), (-0.50, -0.16, 0.10)] {
+            let under: Vec<Vec3> = [1.02, 0.7, 0.4, 0.14]
+                .map(|t| shaft(t, x + dx, -0.82 - 0.2 * dx))
+                .into_iter()
+                .chain((1..=12).map(|k| beside(k as f32 / 12.0, dx, y)))
+                .collect();
+            c.rod(BONE, WHITE, &under, |t| r * thick * (1.0 - 0.45 * t));
+        }
+        for &j in &joints[1..] {
+            let band: Vec<Vec3> = (0..=10)
+                .map(|k| {
+                    let (s, co) = (k as f32 / 10.0 * TAU).sin_cos();
+                    beside(j - 0.05, 0.62 * s, 0.72 * co)
+                })
+                .collect();
+            c.rod(BONE, WHITE * 0.85, &band, |_| 0.07 * r);
+        }
+        // Pads of fat below the joints.
+        for &j in &joints[1..] {
+            c.egg(
+                SOFT,
+                vec3(0.62, 0.46, 0.20),
+                beside(j - 0.01, 0.0, -0.78),
+                half(0.34 * shoe.slim(i, j)),
+                0.06,
+            );
+        }
+        // Blood goes out and comes back on both sides of a toe.
+        for (x, colour, thick) in [
+            (0.72f32, ARTERY, 0.075f32),
+            (-0.72, VEIN, 0.095),
+            (0.52, NERVE, 0.055),
+        ] {
+            let way: Vec<Vec3> = [1.0, 0.7, 0.4, 0.12]
+                .map(|t| shaft(t, 0.75 * x.signum() * x.abs() + 0.3 * x, -0.25))
+                .into_iter()
+                .chain((1..=12).map(|k| {
+                    let t = k as f32 / 12.5;
+                    beside(t, x + 0.06 * (t * 19.0).sin(), -0.12)
+                }))
+                .collect();
+            c.rod(SOFT, colour, &way, |t| r * thick * (1.0 - 0.6 * t));
+        }
+    }
+    // A net of small vessels in the web, from toe to toe.
+    for i in 0..shoe.make.toes.len() - 1 {
+        let (a, b) = (&shoe.make.toes[i], &shoe.make.toes[i + 1]);
+        for k in 0..11 {
+            let t = 0.24 + 0.068 * k as f32;
+            let colour = if k % 2 == 0 { VEIN } else { ARTERY };
+            let way: Vec<Vec3> = (0..=14)
+                .map(|n| {
+                    let u = n as f32 / 14.0;
+                    let arch = 4.0 * u * (1.0 - u);
+                    let t =
+                        t * (1.0 - 0.10 * arch) + 0.012 * (u * 17.0 + k as f32 * 2.0).sin() * arch;
+                    let p = shoe
+                        .along(i, t * a.web)
+                        .lerp(shoe.along(i + 1, t * b.web), u);
+                    place(p - Vec3::Y * 0.35 * r * arch)
+                })
+                .collect();
+            c.rod(SOFT, colour, &way, |t| {
+                r * 0.05 * (0.55 + 0.9 * (2.0 * t - 1.0).abs())
+            });
+        }
+    }
 }

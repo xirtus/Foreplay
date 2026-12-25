@@ -46,6 +46,19 @@ The diver's own come from Persona; they look ahead, jump a little as eyes do, an
 Close views: `a-otter@eye`, `@eyer`, `@eye+`, `m-eyes`.
 From above, otters and kelp mirror in the sea by a short march over the picture, and what lies below is no longer smeared at its edge.
 
+## Fur
+
+The sea otter wears about 90,000 locks grown by `foreplay_fauna::fur`, laid along its body the way the hair lies.
+`FUR_WGSL` draws each lock as a few hairs that end at their own lengths, and light runs along them by Matsynth's pile (`pile_glance`).
+Under water and at the waterline the fur is dark and packed. Farther off, every third and then every ninth lock is drawn, and beyond that the skin with combed hair painted on it.
+Close views: `a-otter@0.35`, `a-otter@0.6`, `a-otter@0.4u`.
+
+## People's skin
+
+`foreplay_persona::skin_near` gives the colour of every corner (lips, cheeks, knuckles) and its place at rest; `SKIN_NEAR_WGSL` draws pores,
+furrows, lip lines, the folds over each finger joint and the nails from that place, so they stay on the skin as it moves.
+The hem of the suit is a line in the shader (`kind::SUIT`), the hair hangs on the skull on the graphics card. Close views: `m-hand`, `m-nails`.
+
 ## The cove
 
 In the south east, round (103, 38), cold water wells up (`Site::cold`): the water turns green, RockForge's granite takes the place of

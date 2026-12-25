@@ -9,9 +9,11 @@ struct In { @location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c
 struct Out {
     @builtin(position) clip: vec4<f32>,
     @location(0) at: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec3<f32>, @location(3) kind: f32,
+    // of a person: the place at rest in centimetres and lids; lips, nose, cheeks, and 1 on the body to 2 on the face
+    @location(4) rest: vec4<f32>, @location(5) zones: vec4<f32>,
 };
-@vertex fn vs(i: In) -> Out {
-    var o: Out; o.at = i.p; o.n = i.n; o.c = i.c; o.kind = i.kind; o.clip = f.vp * vec4(i.p, 1.0); return o;
+@vertex fn vs(i: In, @location(6) rest: vec4<f32>, @location(7) zones: vec4<f32>) -> Out {
+    var o: Out; o.rest = rest; o.zones = zones; o.at = i.p; o.n = i.n; o.c = i.c; o.kind = i.kind; o.clip = f.vp * vec4(i.p, 1.0); return o;
 }
 @vertex fn coast(i: In) -> Out {
     // the land goes by slower than the ride goes, or a long ride would run out of coast
@@ -22,16 +24,22 @@ fn turned(q: vec4<f32>, p: vec3<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, 
 @vertex fn hung(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @builtin(instance_index) who: u32) -> Out {
     var p = vec3(0.0); var n = vec3(0.0);
     for (var k = 0u; k < 4u; k++) {
-        let q = f.bones[who * 12u + min(b[k], 11u)];
+        let q = f.bones[who * 16u + min(b[k], 15u)];
         p += w[k] * (turned(q[0], i.p) + q[1].xyz); n += w[k] * turned(q[0], i.n);
     }
     var o: Out; o.at = p; o.n = n; o.c = i.c; o.kind = i.kind; o.clip = f.vp * vec4(p, 1.0); return o;
 }
 @vertex fn dark(i: In) -> @builtin(position) vec4<f32> { return f.shade * vec4(i.p, 1.0); }
 @fragment fn fs(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let ax = dpdx(i.at); let ay = dpdy(i.at); let bx = dpdx(i.rest.xyz); let by = dpdy(i.rest.xyz); let fx = dpdx(i.zones.y); let fy = dpdy(i.zones.y);
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
     var n = normalize(i.n);
     if (dot(n, way) > 0.0) { n = -n; }
+    var skin: HumanTouch;
+    if (i.kind < 0.5) {
+        skin = human_touch(i.rest.xyz, vec4(i.zones.xyz, i.rest.w), clamp(i.zones.w - 1.0, 0.0, 1.0), length(ax) * 100.0);
+        n = human_bent(n, ax, ay, (dot(skin.fall, bx) + skin.fold * fx) * 0.01, (dot(skin.fall, by) + skin.fold * fy) * 0.01);
+    }
     var l = vec3(0.0, 0.0, 1.0);
     if (i.kind < 9.5) { l = light_at(i.at); }
     let q = f.shade * vec4(i.at + n * 0.02, 1.0);
@@ -54,7 +62,7 @@ fn turned(q: vec4<f32>, p: vec3<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, 
         let soft = clamp((vec3(nl) + vec3(0.42, 0.16, 0.10)) / vec3(1.42, 1.16, 1.10), vec3(0.0), vec3(1.0));
         let edge_c = pow(1.0 - max(-dot(way, n), 0.0), 4.0);
         c = c * (sun * soft * 0.55 + dome * 0.9) + f.sun_c.rgb * s * edge_c * 0.05 * max(dot(way, f.sun.xyz), 0.0);
-        gloss = 0.045; rough = 0.24;
+        c *= skin.shade; gloss = skin.gloss + 0.017; rough = skin.rough - 0.20; // wet
     } else {
         if (i.kind > 9.5) {
             // land far away: broken light of leaves and rock

@@ -98,7 +98,20 @@ fn lamp(p: vec3<f32>) -> vec4<f32> {
     let on = d.lamp.w * ease(d.beam.w, mix(d.beam.w, 1.0, 0.45), c) * (0.55 + 0.9 * ease(0.955, 0.995, c)) / (0.35 + far * far);
     return vec4(to, on * exp(-0.085 * far));
 }
-struct Skin { colour: vec3<f32>, n: vec3<f32>, rough: f32, gloss: f32, open: f32, thin: f32, glow: vec3<f32>, lie: vec3<f32>, across: f32, nap: f32 };
+struct Skin { colour: vec3<f32>, n: vec3<f32>, rough: f32, gloss: f32, open: f32, thin: f32, glow: vec3<f32>, lie: vec3<f32>, across: f32, nap: f32,
+    fur: f32, // 0 none, 1 dry hair to 2 wet
+};
+// a coat of hair: Matsynth's light in fibres, which lie along `s.lie`; `s.fur` is 1 dry to 2 wet
+fn fur_lit(s: Skin, sun: vec3<f32>, white: vec3<f32>, to: vec3<f32>, dome: vec3<f32>, above: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
+    let wet = s.fur - 1.0; let v = -way; let n = s.n;
+    let c = Pile(0.02, 0.001, 0.0, 0.0, mix(0.30, 0.15, wet), 5.0, mix(0.045, 0.075, wet));
+    let dye = clamp(s.colour * mix(1.15, 0.70, wet), vec3(0.0), vec3(0.95)); let hair = normalize(s.lie + n * 0.22);
+    var o = sun * (pile_glance(c, dye, hair, n, v, d.sun.xyz) * 2.1 + dye * 0.10 * clamp(0.5 + dot(n, d.sun.xyz), 0.0, 1.0));
+    o += white * pile_glance(c, dye, hair, n, v, to) * 3.0;
+    // the sky shines along the hairs, most where one looks past them
+    let past = sqrt(max(1.0 - dot(hair, v) * dot(hair, v), 0.0)) * pow(1.0 - max(dot(n, v), 0.0), 2.0);
+    return min(o, vec3(20.0)) + dome * dye * 0.62 + above * s.open * past * mix(0.05, 0.14, wet) * (0.4 + 0.6 * max(n.y, 0.0));
+}
 fn lit(s: Skin, p: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
     let n = s.n;
     let shade = shaded(p + n * 0.03, 2.2 + min(-p.y, 20.0) * 0.12);
@@ -112,6 +125,7 @@ fn lit(s: Skin, p: vec3<f32>, way: vec3<f32>) -> vec3<f32> {
     var c = s.colour * (sun * (front + s.thin * back) / PI * 2.1 + dome * 0.62);
     let l = lamp(p);
     let white = vec3(1.0, 0.93, 0.82) * l.w;
+    if (s.fur > 0.5) { return fur_lit(s, sun, white, l.xyz, dome, above, way); }
     c += s.colour * white * (max(dot(n, l.xyz), 0.0) + s.thin * max(-dot(n, l.xyz), 0.0)) / PI * 3.0;
     // shine
     let a = s.rough * s.rough;
@@ -195,7 +209,7 @@ struct Out {
     @location(0) at: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec3<f32>, @location(3) kind: f32,
     @location(4) own: vec3<f32>, @location(5) tint: vec3<f32>,
     // of an animal: how it looks out at rest, and which way its skin lies, at rest and now
-    @location(6) rest: vec3<f32>, @location(7) lie: vec3<f32>, @location(8) lies: vec3<f32>,
+    @location(6) rest: vec3<f32>, @location(7) lie: vec3<f32>, @location(8) lies: vec3<f32>, @location(9) across: f32,
 };
 struct Laid { p: vec3<f32>, n: vec3<f32>, reef: f32 };
 fn laid(xz: vec2<f32>, cell: f32) -> Laid {
@@ -332,7 +346,11 @@ fn turned(q: vec4<f32>, p: vec3<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, 
 fn put(p: vec3<f32>, n: vec3<f32>, c: vec3<f32>, kind: f32, own: vec3<f32>, tint: vec3<f32>) -> Out {
     var o: Out; o.at = p; o.n = n; o.c = c; o.kind = kind; o.own = own; o.tint = tint; o.clip = f.vp * vec4(p, 1.0); return o;
 }
-@vertex fn own_vs(i: In) -> Out { return put(i.p, i.n, i.c, i.kind, i.p, vec3(1.0)); }
+// `rest`: the place on the body at rest in centimetres, lids; `zones`: lips, nose, cheeks, and 1 on the body to 2 on the face, 0 off it
+@vertex fn own_vs(i: In, @location(6) rest: vec4<f32>, @location(7) zones: vec4<f32>) -> Out {
+    var o = put(i.p, i.n, i.c, i.kind, select(i.p, rest.xyz * 0.01, zones.w > 0.5), vec3(1.0));
+    o.rest = zones.xyz; o.lie = vec3(rest.w, zones.w - 1.0, 0.0); return o;
+}
 @vertex fn own_dark(i: In) -> @builtin(position) vec4<f32> { return f.shade * vec4(i.p, 1.0); }
 // sea fans (53) and plumes (57) give way to the water: `far` is the way from the root to the edge
 fn swung(p: vec3<f32>, far: f32, kind: f32, at: vec3<f32>) -> vec3<f32> {
@@ -359,7 +377,7 @@ fn hang(p0: vec3<f32>, n0: vec3<f32>, g0: vec3<f32>, b: vec4<u32>, w: vec4<f32>,
 @vertex fn beast_vs(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @location(6) who: vec4<f32>, @location(7) tint: vec4<f32>, @location(8) lie: vec4<f32>) -> Out {
     let h = hang(i.p, i.n, lie.xyz, b, w, u32(who.x), who.y);
     var o = put(h.p, h.n * who.y, i.c, i.kind, i.p * who.y, tint.rgb);
-    o.rest = i.n; o.lie = lie.xyz; o.lies = h.g; return o;
+    o.rest = i.n; o.lie = lie.xyz; o.lies = h.g; o.across = lie.w; return o;
 }
 @vertex fn beast_dark(i: In, @location(4) b: vec4<u32>, @location(5) w: vec4<f32>, @location(6) who: vec4<f32>, @location(7) tint: vec4<f32>) -> @builtin(position) vec4<f32> {
     return f.shade * vec4(hang(i.p, i.n, vec3(0.0), b, w, u32(who.x), who.y).p, 1.0);
@@ -377,6 +395,18 @@ fn suit(p: vec3<f32>) -> vec3<f32> {
     if (e < 0.0 && p.y > 0.17) { c = select(vec3(1.0, 0.035, 0.26), vec3(0.02, 0.62, 1.0), p.y > 0.98); }
     return c;
 }
+// how wet a coat is: under the sea and a hand above it
+fn soaked(p: vec3<f32>) -> f32 { return 1.0 - ease(0.03, 0.16, p.y - sea(p.xz).x + 0.05 * (noise3(p * 14.0) - 0.5)); }
+fn lock_skin(i: Out, n: vec3<f32>, way: vec3<f32>, wide: f32) -> Skin {
+    var s: Skin; let k = floor(i.kind - 70.0 + 0.02); let along = clamp((i.kind - 70.0 - k) / 0.9, 0.0, 1.0); let wet = soaked(i.at);
+    let h = fur_lock(i.across, along, k * 0.137 + 0.05, wet, wide);
+    if (h.open < 0.0) { discard; }
+    var lie = i.lies - n * dot(i.lies, n); if (dot(lie, lie) < 1e-6) { lie = cross(n, vec3(0.31, 0.17, 0.93)); }
+    s.lie = normalize(lie); s.n = normalize(n + cross(n, s.lie) * h.side * 0.75);
+    if (dot(s.n, way) > -0.05) { s.n = normalize(s.n - way * (dot(s.n, way) + 0.05)); }
+    // light finds its way down to the roots only here and there
+    s.open = mix(0.60, 1.0, ease(0.0, 0.5, along)); s.colour = i.c * i.tint * h.shade * mix(0.74, 1.06, ease(0.0, 0.7, along)); s.fur = 1.0 + wet; return s;
+}
 fn hide_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32) -> Skin {
     var s: Skin; s.open = 1.0; s.thin = 0.05;
     // worked out on the animal at rest, then carried to how it is bent now
@@ -386,11 +416,20 @@ fn hide_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32) -> Skin {
     var lie = i.lies - n * dot(i.lies, n);
     if (long < 0.05 || dot(lie, lie) < 1e-6) { lie = cross(n, vec3(0.31, 0.17, 0.93)); }
     lie = normalize(lie); let b = cross(n, lie); let own = cross(rest, t.lie);
+    // a bird's foot: where a toe turns away, its web keeps the light off it
+    if (abs(i.kind - 3.2) < 0.02) { s.open = ease(0.05, 0.60, -dot(n, way)); }
     s.n = normalize(n * dot(t.n, rest) + lie * dot(t.n, t.lie) + b * dot(t.n, own));
     if (dot(s.n, way) > -0.05) { s.n = normalize(s.n - way * (dot(s.n, way) + 0.05)); }
+    if (i.kind > 3.425) { s.fur = 1.0 + soaked(i.at); s.open = 0.75; }
     s.lie = lie; s.nap = t.nap; s.rough = t.rough.x; s.across = t.rough.y; s.gloss = t.gloss;
     s.colour = mix(i.c * i.tint * t.shade, vec3(0.60, 0.60, 0.57), t.scar) * max(1.0 + t.nap * dot(way, lie), 0.3);
     return s;
+}
+fn person_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32, ax: vec3<f32>, ay: vec3<f32>, bx: vec3<f32>, by: vec3<f32>, fx: f32, fy: f32) -> Skin {
+    var s: Skin; s.open = 1.0; s.thin = 0.12;
+    let t = human_touch(i.own * 100.0, vec4(i.rest, i.lie.x), clamp(i.lie.y, 0.0, 1.0), px * 100.0 / max(abs(dot(n, way)), 0.3));
+    s.n = human_bent(n, ax, ay, dot(t.fall, bx) + 0.01 * t.fold * fx, dot(t.fall, by) + 0.01 * t.fold * fy);
+    s.colour = i.c * vec3(1.32, 0.80, 0.66) * t.shade; s.gloss = t.gloss; s.rough = t.rough; return s;
 }
 // an eye: `c` is the place in its own frame, `n` its up, a radius long, `lies` its gaze (dive/life.rs, set_eye)
 fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
@@ -402,7 +441,7 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
     let o = eye_look(s, eyes_t, linear, k, i.c, way * own, out, w);
     let n = own * o.n; let v = -way;
     // the lids and the brow keep some of the sky away
-    let open = 1.0 - 0.55 * eye_ease(0.10, 0.75, i.c.y) - 0.30 * eye_ease(0.35, 0.95, length(i.c.xy));
+    let open = 1.0 - 0.55 * eye_ease(0.10, 0.75, i.c.y) - 0.45 * eye_ease(0.35, 0.95, length(i.c.xy));
     let sun = sunlit(i.at.y) * shaded(i.at + n * 0.012, 2.0) * mix(1.0, net(i.at, 3.0), select(0.0, 1.0, out > 1.1));
     let above = sky_down(i.at.y); let around = d.light.rgb * exp(DOWN * min(i.at.y, 0.0) * 1.3) * vec3(0.05, 0.10, 0.12);
     let dome = (above * (0.35 + 0.45 * max(n.y, -0.5)) + around) * open * 0.62;
@@ -416,6 +455,7 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
     return c;
 }
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
+    let ax = dpdx(i.at); let ay = dpdy(i.at); let bx = dpdx(i.own); let by = dpdy(i.own); let wide = fwidth(i.across); let fx = dpdx(i.rest.y); let fy = dpdy(i.rest.y);
     if (i.kind > 9.5 && i.kind < 10.5) { discard; }
     let way = normalize(i.at - f.eye.xyz); let far = distance(i.at, f.eye.xyz);
     let px = far * f.size.z;
@@ -424,7 +464,7 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
     var s: Skin; s.colour = i.c; s.n = n; s.open = 1.0; s.thin = 0.0; s.glow = vec3(0.0); s.gloss = 0.03; s.rough = 0.45;
     // what grows on rock, coral, oak and iron
     var r: ReefSkin; var on: Skin;
-    let grown = i.kind > 10.5 && i.kind < 23.5 || i.kind > 40.0;
+    let grown = i.kind > 10.5 && i.kind < 23.5 || i.kind > 40.0 && i.kind < 69.0;
     if (grown) {
         var p = i.own; var a = i.c; var kind = 0u; var w = px;
         if (i.kind > 40.0) { kind = u32(i.kind - 39.5); w *= 1.4; }
@@ -433,7 +473,9 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
         r = reef_asked(p, n, a, kind, w);
         if (i.kind < 40.0) { on = reef_skin(r, p, n, a, kind, w); }
     }
-    if (i.kind < 0.5) { s.colour *= vec3(1.38, 0.92, 0.72); s.thin = 0.10; s.gloss = 0.030; s.rough = 0.42; }             // skin
+    if (i.kind < 0.5) {                                                                // a person's skin
+        s = person_skin(i, n, way, px, ax, ay, bx, by, fx, fy);
+    }
     else if (i.kind < 1.5) { s.gloss = 0.05; s.rough = 0.12; }                         // glassy
     else if (i.kind < 2.5) { s.gloss = 0.02; s.rough = 0.5; s.thin = 0.25; }           // hair
     else if (i.kind < 3.5) { s = hide_skin(i, n, way, px); }                           // the skin of an animal
@@ -458,12 +500,22 @@ fn eye_light(i: Out, way: vec3<f32>, px: f32) -> vec3<f32> {
         s.colour = mix(s.colour, on.colour, ease(0.46, 0.60, noise3(i.own * 1.1 + 6.0) + 0.22 * n.y + 0.10 * (noise3(i.own * 8.0) - 0.5)));
         s.gloss = 0.01; s.rough = 0.75;
     }
+    else if (i.kind > 69.0) { s = lock_skin(i, n, way, wide); }                       // a lock of hair
     else if (i.kind > 40.0) {                                                          // RockForge's corals
         s = coral_skin(r, i.c, u32(i.kind - 39.5), i.tint);
     }
-    else if (i.kind > 23.5) {                                                          // the wetsuit: `c` is the place on the body at rest
-        s.colour = suit(i.c); s.gloss = 0.018; s.rough = 0.55;
-        s.colour *= 0.88 + 0.24 * noise3(i.c * 900.0) * (1.0 - ease(0.0006, 0.003, px));
+    else if (i.kind > 23.5) {                                                          // the diver: skin, or the suit where it reaches
+        let bare = (i.kind - 24.5) * 0.1; // metres past its edge at neck and wrists
+        if (bare > 0.0) {
+            s = person_skin(i, n, way, px, ax, ay, bx, by, fx, fy);
+            s.colour *= 0.45 + 0.55 * ease(0.0, 0.006, bare); s.open *= 0.5 + 0.5 * ease(0.0, 0.010, bare); // the edge lies on it
+        } else {
+            s.colour = suit(i.own); s.gloss = 0.018; s.rough = 0.55;
+            // a rolled hem: a lime line between two of ink
+            let hem = ease(-0.0125, -0.0115, bare);
+            s.colour = mix(s.colour, mix(vec3(0.012, 0.014, 0.022), vec3(0.50, 1.0, 0.03), ease(-0.0095, -0.0088, bare) * (1.0 - ease(-0.0062, -0.0055, bare))), hem);
+            s.colour *= 0.88 + 0.24 * noise3(i.own * 900.0) * (1.0 - ease(0.0006, 0.003, px));
+        }
     }
     else {                                                                             // iron and bronze under a crust
         let rust = noise3(i.own * 11.0);

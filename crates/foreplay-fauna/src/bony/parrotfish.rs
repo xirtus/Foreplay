@@ -232,7 +232,7 @@ pub static BLUEBARRED: Plan = Plan {
         },
         Fin {
             seat: Seat::Breast {
-                at: vec2(0.318, -0.030),
+                at: vec2(0.32, -0.030),
                 base: 0.036,
                 off: 0.72,
                 hang: 0.42,

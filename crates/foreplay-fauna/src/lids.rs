@@ -7,7 +7,8 @@ use crate::coat::smooth;
 use crate::flesh::{Body, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::plan::{Plan, bone, dice};
-use bevy_math::{Quat, Vec3, vec3};
+use crate::wing::Clay;
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
@@ -87,6 +88,322 @@ impl Slit {
 const RIM: f32 = 0.20;
 const REACH: f32 = 0.85;
 
+/// An eye with lids for a body that is grown another way: a smooth ring from
+/// the ball out onto the skin, which goes in under it. All where the body is.
+pub(crate) struct Socket<'a> {
+    pub who: AnimalEye,
+    pub bone: u8,
+    pub at: Vec3,
+    pub gaze: Vec3,
+    pub nose: Vec3,
+    pub up: Vec3,
+    pub radius: f32,
+    /// Share of the ball that is clear, across.
+    pub clear: f32,
+    /// How far out, on the ball, the lids leave it open: 0 is towards the
+    /// nose, a quarter turn is up.
+    pub open: &'a dyn Fn(f32) -> f32,
+    /// How far a place is from the skin.
+    pub skin: &'a dyn Fn(Vec3) -> f32,
+    /// The colour of the skin there.
+    pub dye: &'a dyn Fn(Vec3) -> Vec3,
+    /// How far the lids reach over the skin, and the dark of their edge, in
+    /// eye radii.
+    pub reach: f32,
+    pub dark: f32,
+}
+
+impl Socket<'_> {
+    pub(crate) fn fit(&self, c: &mut Clay) {
+        let (at, gaze, r) = (self.at, self.gaze, self.radius);
+        let nose = lie(self.nose, gaze);
+        let up = gaze.cross(nose);
+        let up = if up.dot(self.up) < 0.0 { -up } else { up };
+        let round = |a: f32| nose * a.cos() + up * a.sin();
+        let edge = |a: f32| (self.open)(a).min(0.995).asin();
+        for v in &mut c.body.vertices {
+            let d = v.pos - at;
+            let far = d.length();
+            if far > 2.2 * r {
+                continue;
+            }
+            let wide = (d.dot(gaze) / far.max(1e-6)).clamp(-1.0, 1.0).acos();
+            if wide < edge(d.dot(up).atan2(d.dot(nose))) + 0.6 * self.reach {
+                v.pos = at + d * 0.70 * r / far.max(1e-6);
+                v.hair = 0.0;
+            }
+        }
+        c.eye(self.who, self.bone, at, [gaze * r, self.nose], self.clear);
+        let (across, rows) = (72usize, 18usize);
+        let place = |a: f32, v: f32| {
+            let s = ((v - RIM) / (1.0 - RIM)).max(0.0);
+            let (out, high) = (edge(a) + self.reach * s).sin_cos();
+            let d = round(a) * out + gaze * high;
+            if v < RIM {
+                return at + d * r * (0.95 + 0.12 * v / RIM);
+            }
+            // Out from the ball to where the skin of the head lies.
+            let mut skin = 1.6 * r;
+            for _ in 0..24 {
+                skin = (skin - 0.8 * (self.skin)(at + d * skin)).max(r);
+            }
+            let lift = 0.03 - 0.022 * smooth(0.45, 0.85, s) - 0.12 * smooth(0.90, 1.0, s);
+            let far = skin + r * lift;
+            at + d * (1.07 * r + (far - 1.07 * r) * smooth(0.0, 0.60, s))
+        };
+        let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
+            .map(|k| {
+                let a = (k % (across + 1)) as f32 / across as f32 * TAU;
+                let v = (k / (across + 1)) as f32 / rows as f32;
+                let p = place(a, v);
+                let s = (v - RIM) / (1.0 - RIM) * self.reach;
+                let dark = smooth(self.dark, 0.4 * self.dark, s);
+                (p, (self.dye)(p).lerp(vec3(0.010, 0.008, 0.0075), dark))
+            })
+            .collect();
+        let out = |k: usize| (grid[k].0 - at).normalize_or(gaze);
+        let held = ([self.bone, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        // The wet edge, then the skin.
+        c.sheet(across, 4, &grid, out, [0.14, 0.0], |_| held);
+        let from = 4 * (across + 1);
+        c.sheet(
+            across,
+            rows - 4,
+            &grid[from..],
+            |_| gaze,
+            [0.45, 0.0],
+            |_| held,
+        );
+    }
+}
+
+/// An eye with lids for a body of coarse sheets: its hide round the eye is
+/// taken for a smooth bow, and a finer ring is laid on it, out of the ball.
+pub(crate) struct Orbit {
+    pub who: AnimalEye,
+    pub bone: u8,
+    pub at: Vec3,
+    /// As long as the ball is thick, and roughly where the nose is.
+    pub gaze: Vec3,
+    pub nose: Vec3,
+    pub clear: f32,
+    /// Half the length and height of the opening, in eye radii.
+    pub open: Vec2,
+    /// Without corners: a plain oval.
+    pub oval: bool,
+    /// How far the lids reach, and the dark at their edge, in eye radii.
+    pub reach: f32,
+    pub dark: f32,
+    /// The colour of that edge.
+    pub edge: Vec3,
+}
+
+impl Orbit {
+    pub(crate) fn fit(&self, c: &mut Clay) {
+        let r = self.gaze.length();
+        let (at, gaze) = (self.at, self.gaze / r);
+        let nose = lie(self.nose, gaze);
+        let up = gaze.cross(nose);
+        let up = if up.y < 0.0 { -up } else { up };
+        let place = |p: Vec3| {
+            let d = (p - at) / r;
+            vec3(d.dot(nose), d.dot(up), d.dot(gaze))
+        };
+        let full = self.open.max_element();
+        let near: Vec<(Vec3, Vec3)> = c
+            .body
+            .vertices
+            .iter()
+            .filter(|v| v.normal.dot(gaze) > 0.35)
+            .map(|v| (place(v.pos), v.colour))
+            .filter(|(q, _)| {
+                let away = q.truncate().length();
+                away > full + 0.30 && away < 3.4 && q.z > -1.2 && q.z < 2.5
+            })
+            .collect();
+        let bow = bow(&near);
+        let hide = |q: Vec2| -> (f32, Vec3) {
+            let (mut sum, mut all) = (Vec3::ZERO, 1e-9);
+            for (p, colour) in &near {
+                let w = 1.0 / (p.truncate().distance_squared(q) + 0.004).powi(3);
+                sum += *colour * w;
+                all += w;
+            }
+            (bow.map_or(0.6, |b| b.at(q)), sum / all)
+        };
+        let edge = |a: f32| {
+            if self.oval {
+                let (s, c) = a.sin_cos();
+                1.0 / (c / self.open.x).hypot(s / self.open.y)
+            } else {
+                rim(self.open, a)
+            }
+            .min(0.985)
+        };
+        let level = |q: Vec2| {
+            let [_, x, y, xx, xy, yy] = bow.map_or([0.0; 6], |b| b.0);
+            let (x, y) = (x + 2.0 * xx * q.x + xy * q.y, y + xy * q.x + 2.0 * yy * q.y);
+            (gaze - nose * x - up * y).normalize()
+        };
+        // The coarse hide takes the same bow, and is open under the lids.
+        let mut under = vec![false; c.body.vertices.len()];
+        for (v, under) in c.body.vertices.iter_mut().zip(&mut under) {
+            let q = place(v.pos);
+            let (flat, away) = (q.truncate(), q.truncate().length());
+            if q.z < -1.6 || q.z > 3.0 || away > 3.4 {
+                continue;
+            }
+            let s = (away - edge(flat.y.atan2(flat.x))) / self.reach;
+            *under = s < 0.55;
+            let on = smooth(2.6, 1.9, s);
+            if on > 0.0 {
+                let z = q.z + (hide(flat).0 - q.z) * on;
+                v.pos = at + (nose * flat.x + up * flat.y + gaze * z) * r;
+                v.normal = v.normal.lerp(level(flat), on).normalize_or(v.normal);
+            }
+        }
+        for t in c.body.indices.chunks_exact_mut(3) {
+            if t.iter().any(|i| under[*i as usize]) {
+                t.fill(t[0]);
+            }
+        }
+        c.eye(self.who, self.bone, at, [self.gaze, self.nose], self.clear);
+        // Past the lids a skirt runs on just under the hide, for its ragged hole.
+        let (across, rows, skirt) = (64usize, 16usize, 8usize);
+        let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + skirt + 1))
+            .map(|k| {
+                let a = (k % (across + 1)) as f32 / across as f32 * TAU - 0.5 * PI;
+                let v = (k / (across + 1)) as f32 / rows as f32;
+                let round = vec2(a.cos(), a.sin());
+                let edge = edge(a);
+                let high = (1.0 - edge * edge).sqrt();
+                let s = ((v - RIM) / (1.0 - RIM)).max(0.0);
+                let (q, z) = if v < RIM {
+                    let k = 0.95 + 0.11 * v / RIM;
+                    (round * edge * k, high * k)
+                } else {
+                    let q = round * (1.06 * edge + self.reach * s);
+                    let lift = 0.03 - 0.010 * smooth(0.45, 0.85, s) - 0.05 * smooth(0.90, 1.1, s);
+                    let near = 1.06 * high;
+                    let far = hide(q).0 + lift;
+                    (q, near + (far - near) * smooth(0.0, 0.62, s))
+                };
+                let dark = smooth(self.dark, 0.4 * self.dark, s * self.reach);
+                let dye = hide(round * (1.06 * edge + self.reach * s)).1;
+                (
+                    at + (nose * q.x + up * q.y + gaze * z) * r,
+                    dye.lerp(self.edge, dark),
+                )
+            })
+            .collect();
+        let out = |k: usize| {
+            let a = (k % (across + 1)) as f32 / across as f32 * TAU - 0.5 * PI;
+            let away = nose * a.cos() + up * a.sin();
+            if k / (across + 1) < 4 {
+                gaze + away * 0.5
+            } else {
+                gaze
+            }
+        };
+        let held = ([self.bone, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        let ring = c.body.vertices.len();
+        c.sheet(across, 4, &grid, out, [0.14, 0.0], |_| held);
+        let from = 4 * (across + 1);
+        let first = c.body.vertices.len();
+        c.sheet(
+            across,
+            rows + skirt - 4,
+            &grid[from..],
+            |k| out(from + k),
+            [0.42, 0.0],
+            |_| held,
+        );
+        // Where the ring closes, both ends take the light alike.
+        for row in c.body.vertices[ring..].chunks_exact_mut(across + 1) {
+            let n = (row[0].normal + row[across].normal).normalize_or(gaze);
+            (row[0].normal, row[across].normal) = (n, n);
+        }
+        // Further out it takes the light as the hide does.
+        for (k, v) in c.body.vertices[first..].iter_mut().enumerate() {
+            let s = (k / (across + 1)) as f32 / (rows - 4) as f32;
+            let on = smooth(0.35, 0.80, s);
+            v.normal = v.normal.lerp(level(place(v.pos).truncate()), on);
+            v.normal = v.normal.normalize_or(gaze);
+        }
+    }
+}
+
+/// A bowed sheet: its height over a place.
+#[derive(Clone, Copy)]
+struct Bow([f32; 6]);
+
+impl Bow {
+    fn terms(q: Vec2) -> [f32; 6] {
+        [1.0, q.x, q.y, q.x * q.x, q.x * q.y, q.y * q.y]
+    }
+
+    fn at(&self, q: Vec2) -> f32 {
+        Self::terms(q).iter().zip(self.0).map(|(a, b)| a * b).sum()
+    }
+}
+
+/// The one that lies closest to these points, those near the middle first.
+fn bow(points: &[(Vec3, Vec3)]) -> Option<Bow> {
+    if points.len() < 12 {
+        return None;
+    }
+    let mut m = [[0.0f64; 7]; 6];
+    for (p, _) in points {
+        let t = Bow::terms(p.truncate());
+        let w = f64::from((-0.6 * p.truncate().length_squared()).exp());
+        for (row, a) in m.iter_mut().zip(t) {
+            for (cell, b) in row.iter_mut().zip(t.into_iter().chain([p.z])) {
+                *cell += w * f64::from(a) * f64::from(b);
+            }
+        }
+    }
+    for i in 0..6 {
+        m[i][i] += 1e-6;
+        let best = (i..6).max_by(|a, b| m[*a][i].abs().total_cmp(&m[*b][i].abs()))?;
+        m.swap(i, best);
+        let lead = m[i];
+        for (j, row) in m.iter_mut().enumerate() {
+            if j != i {
+                let k = row[i] / lead[i];
+                for (cell, l) in row.iter_mut().zip(lead) {
+                    *cell -= k * l;
+                }
+            }
+        }
+    }
+    let mut out = [0.0; 6];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = (m[i][6] / m[i][i]) as f32;
+    }
+    Some(Bow(out))
+}
+
+/// Share of an almond's edge at which `x` of its half length and `y` of its
+/// half height lie: 1 on it.
+#[must_use]
+pub fn almond(x: f32, y: f32) -> f32 {
+    (x.abs().powf(1.9) + y.abs().powf(1.45)).powf(1.0 / 1.65)
+}
+
+/// How far out the edge of that almond is in the direction `a`.
+pub(crate) fn rim(half: Vec2, a: f32) -> f32 {
+    let (mut low, mut high) = (0.0f32, 2.0f32);
+    for _ in 0..18 {
+        let mid = 0.5 * (low + high);
+        if almond(mid * a.cos() / half.x, mid * a.sin() / half.y) < 1.0 {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
 impl Plan {
     /// Towards the nose, up, and along the gaze of one eye.
     fn eye_axes(&self, side: f32) -> [Vec3; 3] {
@@ -111,15 +428,15 @@ impl Plan {
             let d = v.pos - at;
             let high = d.dot(gaze);
             let away = (d - gaze * high).length();
-            if high < -0.3 * r || d.length() > 3.0 * r {
+            if high < -0.9 * r || d.length() > 3.0 * r {
                 continue;
             }
             let edge = slit.rim(d.dot(up).atan2(d.dot(nose))).sin();
             if away < (edge + slit.dive) * r {
                 let out = (d - gaze * high) / away.max(1e-6);
-                v.pos = at + out * away.min(0.8 * r) - gaze * 0.25 * r;
+                v.pos = at + out * away.min(0.8 * r) + gaze * (high - 0.35 * r).min(-0.25 * r);
                 v.hair = 0.0;
-                v.colour = Vec3::splat(0.01);
+                v.colour = Vec3::splat(0.006);
             }
         }
 
@@ -157,7 +474,7 @@ impl Plan {
             let edge = slit.rim(a);
             if v < RIM {
                 let d = round(a) * edge.sin() + gaze * edge.cos();
-                return at + d * r * (0.99 + 0.075 * v / RIM);
+                return at + d * r * (0.95 + 0.115 * v / RIM);
             }
             let s = (v - RIM) / (1.0 - RIM);
             let base = at + round(a) * r * (1.065 * edge.sin() + reach(a) * s);
@@ -167,7 +484,8 @@ impl Plan {
                 let lean = slope(&self.flesh, skin).dot(gaze).max(0.35);
                 skin -= gaze * field(&self.flesh, skin) / lean;
             }
-            let far = (skin - base).dot(gaze) + r * (0.03 - 0.12 * smooth(slit.sink, 1.0, s));
+            let far = (skin - base).dot(gaze)
+                + r * (0.03 - 0.022 * smooth(0.45, 0.85, s) - 0.10 * smooth(slit.sink, 1.0, s));
             let near = 1.065 * r * edge.cos();
             // A soft fold where the lid slides under the brow.
             let fold = 0.035 * r * (-((s - 0.30) / 0.06).powi(2)).exp() * a.sin().max(0.0);
@@ -181,12 +499,18 @@ impl Plan {
             let du = place(a + e, v) - place(a - e, v);
             let dv = place(a, (v + e).min(1.0)) - place(a, (v - e).max(0.0));
             let normal = du.cross(dv).normalize_or(gaze);
-            let normal = if normal.dot(pos - at) < 0.0 {
+            let out = if v < RIM { pos - at } else { gaze };
+            let normal = if normal.dot(out) < 0.0 {
                 -normal
             } else {
                 normal
             };
             let s = (v - RIM) / (1.0 - RIM);
+            // Further out it takes the light just as the head under it does.
+            let under = slope(&self.flesh, pos).normalize_or(normal);
+            let normal = normal
+                .lerp(under, smooth(0.40, 0.75, s))
+                .normalize_or(normal);
             let bare = head(pos, normal);
             let mut skin = self.dress(pos, normal);
             let [end, full] = slit.bare(a);
@@ -195,7 +519,8 @@ impl Plan {
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= smooth(0.08, 0.45, s);
             skin.hair *= smooth(1.0, 0.95, s);
-            skin.rough += (0.66 - skin.rough) * dark;
+            skin.hair *= 1.0 - 0.85 * dark;
+            skin.rough += (0.80 - skin.rough) * dark;
             (skin.bones, skin.weights) = (bare.bones, bare.weights);
             skin
         });
@@ -241,14 +566,14 @@ impl Plan {
             // Slanting, the lids cut into the iris; black from corner to corner,
             // and a tear line towards the nose.
             (AnimalEye::Wolf, _) => Slit {
-                up: 0.68,
-                low: 0.74,
-                ends: [1.46, 1.26],
-                level: 0.24,
-                dark: [0.50, 1.30, 0.85],
-                dive: 0.50,
-                sink: 0.95,
-                nose: 0.78,
+                up: 0.42,
+                low: 0.64,
+                ends: [1.44, 1.26],
+                level: 0.50,
+                dark: [0.66, 1.45, 1.00],
+                dive: 0.46,
+                sink: 0.80,
+                nose: 0.92,
             },
             _ => round,
         }

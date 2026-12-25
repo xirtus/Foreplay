@@ -11,6 +11,7 @@ use crate::plumage::{Feather3, Loft, Slice, Vane, coat};
 use crate::shape::{luck, spots};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use foreplay_eyes::AnimalEye;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// It is drawn five times its size: a feather then has a macaw's measures.
@@ -599,17 +600,7 @@ pub fn grow(kind: Kind) -> Body {
         let (a, r) = (EYE_AT.x * MM, side * EYE_AT.y);
         let n = (body.out(a, r) + Vec3::Z * 0.10).normalize();
         let at = body.at(a, r) - n * (BALL - 0.42 * MM);
-        let x = n.cross(Vec3::Y).normalize();
-        let y = x.cross(n);
-        let ball = |k: usize| {
-            let (sin, cos) = ((k / 13) as f32 / 6.0 * 1.25).sin_cos();
-            let t = (k % 13) as f32 / 12.0 * TAU;
-            let d = n * cos + (x * t.cos() + y * t.sin()) * sin;
-            (at + d * BALL, Vec3::splat(0.006))
-        };
-        let grid: Vec<_> = (0..13 * 7).map(ball).collect();
-        let round = |k: usize| (grid[k].0 - at) / BALL;
-        c.sheet(12, 6, &grid, round, [0.06, 0.0], |_| lone(1));
+        c.eye(AnimalEye::Hummingbird, 1, at, [n * BALL, Vec3::Z], 0.78);
         let heel = body.at(39.0 * MM, side * 2.75);
         let toe = heel + vec3(0.1 * side, -1.6, 1.4) * MM;
         c.tube(

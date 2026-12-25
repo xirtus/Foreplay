@@ -16,7 +16,7 @@ use foreplay_eyes::{EyeAnatomy, EyeRecipe, UvLayout};
 use foreplay_fauna::moon_jelly::Pulse;
 use foreplay_fauna::swim::Swimmer;
 use foreplay_fauna::seabird_life::{self, Doing, Wish};
-use foreplay_fauna::{cormorant, salmon, sea_otter, shark, skin::Cover, Body, Pose, batray, dolphin, garibaldi, leopard, moon_jelly, turtle, whale};
+use foreplay_fauna::{cormorant, fur, salmon, sea_otter, shark, skin::Cover, Body, Pose, batray, dolphin, garibaldi, leopard, moon_jelly, turtle, whale};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
@@ -145,8 +145,8 @@ fn kind_of(body: &Body, k: f32, near: f32, cells: &[(f32, f32)]) -> Kind {
         .vertices
         .iter()
         .map(|v| {
-            // a bird's bare legs and feet
-            let k = if k == hide(Cover::Barbs) && v.hair == 0.0 { hide(Cover::Scutes) } else { k };
+            // what is naked on a bird: horn of bill and claws, and the skin of its feet and lids
+            let k = if k == hide(Cover::Barbs) && v.hair == 0.0 { hide(if v.rough < 0.36 { Cover::Horn } else { Cover::Scutes }) } else { k };
             Hung { skin: Corner { at: v.pos.to_array(), normal: v.normal.to_array(), colour: v.colour.to_array(), kind: k }, bones: v.bones, weights: v.weights, grain: packed(v.grain) }
         })
         .collect();
@@ -172,6 +172,121 @@ fn kind_of(body: &Body, k: f32, near: f32, cells: &[(f32, f32)]) -> Kind {
     Kind { lods, rest: body.rest.clone(), eyes: body.eyes.iter().map(|e| (e.bone, e.at, e.gaze, e.radius)).collect(), long: ends.1 - ends.0 }
 }
 
+/// One with a coat: `wide` is how much wider its locks become, now that they are bundles of single hairs.
+/// `thin`: how many times fewer locks, and how far away that is enough; `cells` are for beyond, without locks.
+fn furred(body: &Body, wide: f32, near: f32, thin: &[(usize, f32)], cells: &[(f32, f32)]) -> Kind {
+    let mut k = kind_of(body, hide(Cover::Fur), near, &[]);
+    let (mut all, tris, _) = k.lods.remove(0);
+    let locks: Vec<u32> = body
+        .locks
+        .iter()
+        .flat_map(|r| r.clone().step_by(7))
+        .collect();
+    let mut is_lock = vec![false; all.len()];
+    for (n, first) in locks.iter().enumerate() {
+        for j in 0..7 {
+            let c = &mut all[*first as usize + j];
+            is_lock[*first as usize + j] = true;
+            c.skin.kind = kind::LOCK + (n * 5 % 8) as f32 + 0.9 * fur::ALONG[j];
+            c.grain[3] = (fur::ACROSS[j] * 127.0) as i8;
+        }
+    }
+    // the shortest hair is only seen on the skin
+    let at = |i: u32| body.vertices[i as usize].pos;
+    let locks: Vec<u32> = locks
+        .into_iter()
+        .filter(|i| at(*i).midpoint(at(i + 1)).distance(at(i + 6)) > 0.0055)
+        .collect();
+    // the skin below; where no hair grows it is bare, with corners of its own
+    let mut skin = Vec::new();
+    let mut bare: HashMap<u32, u32> = HashMap::new();
+    for t in tris.chunks_exact(3).filter(|t| !is_lock[t[0] as usize]) {
+        let naked = t.iter().any(|i| {
+            body.vertices
+                .get(*i as usize)
+                .is_some_and(|v| v.hair < 0.0006)
+                && all[*i as usize].skin.kind < kind::PLAIN
+                && all[*i as usize].skin.kind > kind::HAIR
+        });
+        skin.extend(t.iter().map(|i| {
+            if !naked {
+                return *i;
+            }
+            *bare.entry(*i).or_insert_with(|| {
+                let mut c = all[*i as usize];
+                c.skin.kind = hide(Cover::Paw);
+                all.push(c);
+                all.len() as u32 - 1
+            })
+        }));
+    }
+    let with = |each: usize, wide: f32| {
+        let (mut c, mut t) = (all.clone(), skin.clone());
+        for first in locks.iter().step_by(each) {
+            // long hair does not lie as even as scales do: each lock goes a little its own way, over its neighbours
+            let f = *first as usize;
+            let root = (Vec3::from(c[f].skin.at) + Vec3::from(c[f + 1].skin.at)) * 0.5;
+            let long = Vec3::from(c[f + 6].skin.at).distance(root);
+            let loose = ease(0.004, 0.018, long);
+            let luck = |k: usize| luck(f, 700 + k as u32) - 0.5;
+            let up = Vec3::from(c[f].skin.normal);
+            let turn = Quat::from_axis_angle(up, luck(0) * 0.55 * loose);
+            let stretch = 1.0 + loose * (0.12 + 0.7 * luck(1));
+            for j in 0..7 {
+                let v = &mut c[f + j].skin;
+                let along = fur::ALONG[j];
+                let off = turn * (Vec3::from(v.at) - root);
+                let bend = up.cross(off.normalize_or(Vec3::X))
+                    * luck(2)
+                    * 0.45
+                    * long
+                    * along
+                    * along
+                    * loose;
+                v.at = (root + off * stretch + bend + up * luck(3) * 0.07 * long * along * loose)
+                    .to_array();
+                v.normal = (turn * Vec3::from(v.normal)).to_array();
+            }
+            for r in 0..3 {
+                let (a, b) = (*first as usize + 2 * r, *first as usize + 2 * r + 1);
+                let (p, q) = (Vec3::from(c[a].skin.at), Vec3::from(c[b].skin.at));
+                let (m, h) = ((p + q) * 0.5, (q - p) * 0.5 * wide);
+                (c[a].skin.at, c[b].skin.at) = ((m - h).to_array(), (m + h).to_array());
+            }
+            t.extend([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6].map(|i| first + i));
+        }
+        packed_down(&c, &t)
+    };
+    let (c, t) = with(1, wide);
+    k.lods.push((c, t, near));
+    for (each, far) in thin {
+        let (c, t) = with(*each, wide * (*each as f32).sqrt());
+        k.lods.push((c, t, *far));
+    }
+    k.lods.extend(cells.iter().map(|(h, far)| {
+        let (c, t) = coarser((&all, &skin), *h);
+        (c, t, *far)
+    }));
+    k
+}
+
+/// Only the corners that some triangle has.
+fn packed_down(corners: &[Hung], tris: &[u32]) -> (Vec<Hung>, Vec<u32>) {
+    let (mut new, mut out) = (vec![u32::MAX; corners.len()], Vec::new());
+    let t = tris
+        .iter()
+        .map(|i| {
+            let n = &mut new[*i as usize];
+            if *n == u32::MAX {
+                *n = out.len() as u32;
+                out.push(corners[*i as usize]);
+            }
+            *n
+        })
+        .collect();
+    (out, t)
+}
+
 fn grow(who: Who) -> Kind {
     match who {
         Who::Garibaldi => kind_of(&garibaldi::grow(), hide(Cover::Scales), 1.6, &[(0.004, 4.0), (0.011, 11.0), (0.024, 60.0)]),
@@ -194,7 +309,7 @@ fn grow(who: Who) -> Kind {
         Who::Dolphin => kind_of(&dolphin::BOTTLENOSE.grow(), hide(Cover::Wet), 12.0, &[(0.035, 30.0), (0.08, 90.0)]),
         Who::Whale => kind_of(&whale::grow(false), hide(Cover::Wet), 40.0, &[(0.25, 200.0)]),
         Who::Salmon => kind_of(&salmon::grow(), hide(Cover::FineScales), 2.5, &[(0.007, 7.0), (0.020, 60.0)]),
-        Who::Otter => kind_of(&sea_otter::grow(24_000), kind::HAIR, 5.0, &[(0.016, 14.0), (0.040, 60.0)]),
+        Who::Otter => furred(&sea_otter::grow(90_000), 0.72, 3.0, &[(3, 8.0), (9, 16.0)], &[(0.016, 24.0), (0.040, 70.0)]),
         Who::Cormorant => kind_of(&cormorant::DOUBLE_CRESTED.standing(), hide(Cover::Barbs), 5.0, &[(0.006, 12.0), (0.016, 60.0)]),
         Who::Calf => kind_of(&whale::grow(true), hide(Cover::Wet), 20.0, &[(0.10, 200.0)]),
     }

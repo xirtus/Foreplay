@@ -11,9 +11,10 @@ use crate::whale::motes_beyond;
 use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::shark::{GREAT_WHITE, IVORY, Shark, tooth};
+use foreplay_fauna::skin::{Cover, Spot, touch};
 
-const SKIN: u16 = 1;
-const FIN: u16 = 2;
+pub const SKIN: u16 = 1;
+pub const FIN: u16 = 2;
 const TOOTH: u16 = 43;
 
 /// The kind a view shows.
@@ -107,8 +108,8 @@ pub fn build(plan: &'static Shark, open: u8, fine: usize, rng: &mut Rng) -> Vec<
             &mut tris,
             AnimalEye::WhiteShark,
             at,
-            [vec3(-0.12, 0.0, at.z.signum()), Vec3::NEG_X],
-            [plan.ball, 0.80 * plan.ball],
+            [vec3(-0.12, 0.20, at.z.signum()), Vec3::NEG_X],
+            [plan.ball, 0.90 * plan.ball],
             swim,
         );
     }
@@ -116,7 +117,30 @@ pub fn build(plan: &'static Shark, open: u8, fine: usize, rng: &mut Rng) -> Vec<
     tris
 }
 
-pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
+/// Lays the pile of tiny teeth of a shark's skin over what it is made of:
+/// a unit is `long` metres, `eye` sees it, and light comes from `sun`.
+pub fn pelt(m: Matter, c: &Corner, fine: f32, long: f32, [eye, sun]: [Vec3; 2]) -> Matter {
+    let t = touch(
+        Cover::Denticles,
+        &Spot {
+            p: c.p * long,
+            n: m.n,
+            grain: vec3(1.0, 0.0, 0.0),
+            // Only what the eye sees itself has to be this sharp.
+            px: if fine > 0.0 { fine * long } else { 0.02 },
+        },
+    );
+    let plain = t.light(sun.normalize(), (eye - c.p).normalize()).x;
+    Matter {
+        colour: (m.colour * t.shade * plain).lerp(vec3(0.42, 0.41, 0.39), 0.5 * t.scar),
+        rough: 0.5 * (t.rough.x + t.rough.y),
+        gloss: t.gloss,
+        n: t.n,
+        ..m
+    }
+}
+
+pub fn matter(kind: u16, c: &Corner) -> Option<Matter> {
     let make = |colour: Vec3, through: Vec3, rough: f32, gloss: f32, n: Vec3| {
         Some(Matter {
             colour,
@@ -142,22 +166,7 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             let lines = 1.0 + 0.05 * noise(vec2(c.uv.x * 30.0, c.uv.y * 3.0));
             make(c.colour * lines, c.colour * 0.15, 0.16, 0.045, c.n)
         }
-        SKIN | FIN => {
-            // A hide of tiny teeth: dull, with a sheen along it.
-            let q = vec2(c.uv.x, c.uv.y * if kind == SKIN { 0.25 } else { 1.0 });
-            let near = smooth(0.0011, 0.0002, fine);
-            let bumps = |q: Vec2| vec3(noise(q), noise(q + 9.0), noise(q + 23.0));
-            let g = bumps(q * vec2(300.0, 420.0)) * 0.020
-                + bumps(q * vec2(1900.0, 3400.0)) * 0.060 * near;
-            let grain = 1.0 + 0.07 * near * noise(q * 2600.0);
-            make(
-                c.colour * lit * grain,
-                Vec3::ZERO,
-                0.40,
-                0.026,
-                (c.n + g).normalize(),
-            )
-        }
+        SKIN | FIN => make(c.colour * lit, Vec3::ZERO, 0.40, 0.026, c.n),
         _ => None,
     }
 }

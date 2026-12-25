@@ -142,21 +142,16 @@ impl Heap {
         (n * self.hairs) as usize
     }
 
-    /// Thorns and bristles that stand on a limb.
-    fn thorny(&mut self, on: Part, l: &Link, rows: &[(f32, usize, f32)]) {
+    /// Rows of thorns on a limb, as far as `end`: where round it, how many, and
+    /// how long.
+    fn thorny(&mut self, on: &Piece, end: f32, rows: &[(f32, usize, f32)]) {
         for &(u, many, long) in rows {
             for i in 0..many {
                 let t = 0.12 + 0.82 * (i as f32 + 0.5) / many as f32;
-                let (s, c) = (u * self.side.signum() * TAU).sin_cos();
-                let at = vec3(s * l.wide * 0.9, c * l.high * 0.9, t * l.long);
-                let way = vec3(s, c, 0.75);
                 let size = long * (0.7 + 0.5 * t);
-                self.put(
-                    Part::Thorn,
-                    [i, on as usize],
-                    1.0,
-                    spike(at, way, size, 0.30 * size),
-                );
+                let (foot, out) = on.form(u * self.side.signum(), t * end);
+                let rows = spike(foot, out + Vec3::Z * 0.75, size, 0.30 * size);
+                self.put(Part::Thorn, [i, on.part as usize], 1.0, rows);
             }
         }
     }
@@ -544,10 +539,10 @@ impl Plan {
         let stout = if i == 0 { 1.0 } else { c.other };
         for k in 0..2 {
             h.bone = first + k;
-            h.put(Part::Arm, [k, k], 0.9, limb(&c.arm[k]));
+            let arm = h.put(Part::Arm, [k, k], 0.9, limb(&c.arm[k])).clone();
             h.thorny(
-                Part::Arm,
-                &c.arm[k],
+                &arm,
+                1.0,
                 &[
                     (-0.12, 2, 0.13 * c.arm[k].long),
                     (-0.24, 2, 0.10 * c.arm[k].long),
@@ -599,15 +594,7 @@ impl Plan {
                 knob(at - Vec3::Y * 0.25 * r, Vec3::Y, r * big),
             );
         }
-        h.thorny(
-            Part::Hand,
-            &Link {
-                long: p * long,
-                wide,
-                high,
-            },
-            &[(-0.02, 4, 0.10 * high * 2.0)],
-        );
+        h.thorny(&hand, 6.0 / 13.0, &[(-0.02, 4, 0.10 * high * 2.0)]);
         // The finger that moves, from its hinge.
         h.bone = first + 3;
         let reach = long * (1.0 - p) * 1.03;
@@ -814,7 +801,7 @@ impl Plan {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ALL, Crawler};
+    use super::super::{ALL, Crawler, stand::Stance};
     use super::*;
 
     #[test]
@@ -863,6 +850,44 @@ mod tests {
                     "{} is {} m off",
                     plan.name,
                     one.at.distance(to)
+                );
+            }
+        }
+    }
+
+    /// Whatever stands on a shell or limb has its foot in it.
+    #[test]
+    fn nothing_floats() {
+        for plan in ALL {
+            let all = plan.pieces(0.0);
+            let bones = plan.stand(&Stance::default(), &|_, _| 0.0);
+            let put = |p: &Piece, v: Vec3| bones[p.bone].1 + bones[p.bone].0 * v;
+            let mut skin = Vec::new();
+            for p in all
+                .iter()
+                .filter(|p| !matches!(p.part, Part::Thorn | Part::Knob))
+            {
+                for k in 0..40 * 30 {
+                    let (at, _) = p.form((k % 40) as f32 / 40.0, (k / 40) as f32 / 29.0);
+                    skin.push(put(p, at));
+                }
+            }
+            for p in all
+                .iter()
+                .filter(|p| matches!(p.part, Part::Thorn | Part::Knob))
+            {
+                let foot = put(p, p.way[0]);
+                let far = skin
+                    .iter()
+                    .map(|s| s.distance(foot))
+                    .fold(f32::MAX, f32::min);
+                assert!(
+                    far < 3.0 + p.size[0].x,
+                    "{} {:?} {} {}: {far} mm off",
+                    plan.name,
+                    p.part,
+                    p.nth,
+                    p.seg
                 );
             }
         }

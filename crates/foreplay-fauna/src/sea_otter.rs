@@ -6,7 +6,7 @@
 use crate::coat::smooth;
 use crate::flesh::{Body, Vertex};
 use crate::gait::{Effort, Pose};
-use crate::lids::Eyeball;
+use crate::lids::{Socket, almond, rim};
 use crate::shape::{both, cut, egg, join, limb, luck as chance, nets, noise, slope};
 use crate::swim::spine_held;
 use crate::wing::{Clay, Held};
@@ -24,8 +24,23 @@ pub struct Head {
 
 pub const EYE_AT: Vec3 = vec3(0.0378, 0.0170, 0.0418);
 pub const BALL: f32 = 0.0098;
+/// Half the length and height of its open eye, in radii of the ball.
+const SLIT: Vec2 = vec2(0.96, 0.72);
 const NOSE: Vec3 = vec3(0.0905, 0.0045, 0.0);
 const EAR: Vec3 = vec3(-0.043, -0.004, 0.0745);
+
+/// The opening between its lids, seen along its gaze from the middle of the
+/// ball: 1 on the rim, less within.
+#[must_use]
+pub fn slit(e: Vec3) -> f32 {
+    let look = Head::look();
+    let side = look.cross(Vec3::Y).normalize();
+    let up = side.cross(look);
+    almond(
+        e.dot(side) / (SLIT.x * BALL),
+        (e.dot(up) - 0.0003) / (SLIT.y * BALL),
+    )
+}
 
 impl Head {
     /// As it sleeps in its portrait.
@@ -101,14 +116,10 @@ impl Head {
         // Sockets, then lids round the ball, open in an almond.
         let e = m - EYE_AT;
         let look = Self::look();
-        d = join(d, e.length() - (BALL + 0.0022), 0.010);
-        let side = look.cross(Vec3::Y).normalize();
-        let up = side.cross(look);
-        let slit = vec2(
-            e.dot(side) / 0.0092,
-            (e.dot(up) - 0.0004 + 0.0012 * (e.dot(side) / 0.009).powi(2)) / 0.0064,
-        );
-        let hole = ((slit.length() - 1.0) * 0.0060).max(-e.dot(look));
+        // The brow and cheek fall away from it: the ball stands level with them.
+        d = cut(d, (e - look * 0.0265).length() - 0.0205, 0.0090);
+        d = join(d, e.length() - (BALL + 0.0016), 0.0060);
+        let hole = ((slit(e) - 1.0) * 0.0060).max(-e.dot(look));
         d = cut(d, hole, 0.0016);
         d = d.max(BALL + 0.0002 - e.length());
         // The nose: a round diamond, widest at the nostrils.
@@ -236,8 +247,8 @@ fn paddle(p: Vec3, [heel, way, wide]: [Vec3; 3]) -> (f32, f32) {
     let mut toes = f32::MAX;
     for k in 0..5 {
         let [a, b, c] = toe(k).map(flat);
-        toes = join(toes, limb(q, a, b, 0.0098, 0.0082), 0.003);
-        toes = join(toes, limb(q, b, c, 0.0084, 0.0066), 0.003);
+        toes = join(toes, limb(q, a, b, 0.0100, 0.0086), 0.003);
+        toes = join(toes, limb(q, b, c, 0.0086, 0.0074), 0.003);
     }
     d = join(d, toes, 0.012);
     // The web: between neighbours, its edge drawn in.
@@ -250,9 +261,9 @@ fn paddle(p: Vec3, [heel, way, wide]: [Vec3; 3]) -> (f32, f32) {
         let high = (-side(e, f)).min(-side(f, g));
         let across = (low / (low + high).max(1e-4)).clamp(0.0, 1.0);
         let end = c.lerp(g, across);
-        let edge = at.length() - end.length() * (0.955 - 0.10 * (across * PI).sin());
+        let edge = at.length() - end.length() * (1.035 - 0.040 * (across * PI).sin());
         let fold = 0.0012 * (across * 19.0 + at.x * 30.0).sin();
-        web = web.min((-low).max(-high).max(edge).max((q.z - fold).abs() - 0.0019));
+        web = web.min((-low).max(-high).max(edge).max((q.z - fold).abs() - 0.0032));
     }
     (join(d, web * 0.8, 0.0055), smooth(0.0, 0.004, toes))
 }
@@ -311,12 +322,21 @@ pub fn trunk(p: Vec3, legs: &[Leg; 2], ends: bool) -> f32 {
 fn paw(m: Vec3) -> f32 {
     let (a, b) = (ARM[2], ARM[3]);
     let way = (b - a).normalize();
-    let mut d = limb(m, a, a + way * 0.020, 0.0215, 0.0235);
+    let mut d = limb(m, a, a + way * 0.020, 0.0225, 0.0250);
     for k in 0..5 {
         let [root, tip] = finger(k);
-        d = join(d, limb(m, root, tip, 0.0078, 0.0064), 0.0024);
+        d = join(d, limb(m, root, tip, 0.0092, 0.0080), 0.0042);
     }
+    // One thick pad under the whole hand.
+    let pad = a + way * 0.024 + palm() * 0.012;
+    d = join(d, (m - pad).length() - 0.0185, 0.010);
     d
+}
+
+/// Which way its palm faces.
+fn palm() -> Vec3 {
+    let way = (ARM[3] - ARM[2]).normalize();
+    way.cross(vec3(0.45, 0.80, 0.35)).normalize().cross(way) * -1.0
 }
 
 #[must_use]
@@ -364,7 +384,9 @@ pub fn head_coat(head: &Head, p: Vec3) -> Coat {
     let colour = colour.lerp(DARK * 1.3, sunk);
     let e = m - EYE_AT;
     let near = e.length() - BALL;
-    let rim = smooth(0.0040, 0.0022, near);
+    // Fur grows up to a thin dark edge.
+    let ahead = smooth(-0.002, 0.002, e.dot(Head::look()));
+    let rim = smooth(0.0040, 0.0024, near) * smooth(1.42, 1.20, slit(e)) * ahead;
     let n = m - NOSE;
     let wide = 0.0190 * smooth(-0.0215, -0.001, n.y) * (1.0 - 0.45 * smooth(0.002, 0.016, n.y));
     let pad = smooth(0.0022, 0.0004, n.z - wide)
@@ -429,27 +451,35 @@ pub fn body_coat(p: Vec3, legs: &[Leg; 2]) -> Coat {
             0.028,
             (m - ARM[2]).dot((ARM[3] - ARM[2]).normalize()) + 0.014,
         );
-    c.long = c.long + (0.0026 - c.long) * hand;
-    c.lock = c.lock + (0.0030 - c.lock) * hand;
-    c.colour = c.colour.lerp(vec3(0.070, 0.050, 0.040), hand);
-    c.skin = c.skin.lerp(vec3(0.050, 0.040, 0.038), hand);
+    // Fur covers its back down to the claws. The palm is black leather, and
+    // so are the ends of the toes.
+    let way = (ARM[3] - ARM[2]).normalize();
+    let mid = (m - ARM[2] - way * (m - ARM[2]).dot(way)).dot(palm());
+    let ends = (0..5)
+        .map(|k| smooth(0.0125, 0.0085, m.distance(finger(k)[1] + palm() * 0.002)))
+        .fold(0.0, f32::max);
+    let bare = (smooth(0.001, 0.007, mid) * hand).max(ends);
+    c.long = (c.long + (0.0085 - c.long) * hand) * (1.0 - bare);
+    c.lock = c.lock + (0.0036 - c.lock) * hand;
+    c.colour = c.colour.lerp(vec3(0.090, 0.058, 0.040), 0.8 * hand);
+    c.skin = c.skin.lerp(BLACK * 0.8, hand);
     for l in legs {
         let (q, f) = (p * l.side, l.f);
         let (d, web) = paddle(q, f);
         let shin = smooth(0.012, 0.0, limb(q, l.hip, l.heel, 0.062, 0.025));
         c.lie = c.lie.lerp((l.heel - l.hip).normalize() * l.side, shin);
-        c.long -= 0.007 * shin;
+        c.long = (c.long - 0.007 * shin).max(c.long.min(0.0040));
         let foot = smooth(0.006, 0.0, d) * smooth(-0.012, 0.016, (q - l.heel).dot(f[1]));
         c.lie = c.lie.lerp(f[1] * l.side, foot);
         c.long += (0.0036 - 0.0016 * web - c.long) * foot;
         c.lock += (0.0030 - c.lock) * foot;
         c.colour = c.colour.lerp(vec3(0.040, 0.029, 0.025), foot);
-        c.skin = c.skin.lerp(vec3(0.052, 0.043, 0.041), foot);
+        c.skin = c.skin.lerp(vec3(0.026, 0.020, 0.018), foot);
         // The pads at the tips of the toes are bare.
         for k in 0..5 {
             let tip = toe(k)[2];
             let at = f[0] + f[1] * tip.x + f[2] * tip.y;
-            c.long *= 1.0 - smooth(0.018, 0.010, q.distance(at));
+            c.long *= 1.0 - smooth(0.0105, 0.0070, q.distance(at + f[1] * 0.004));
         }
     }
     c
@@ -717,7 +747,7 @@ pub fn grow(locks: usize) -> Body {
             &mut c,
             turned(low) - Vec3::Z * if s > 0.0 { 0.0 } else { high.z },
             turned(high),
-            0.0046,
+            0.0034,
             &|p| {
                 let m = p * side;
                 join(limb(m, ARM[1], ARM[2], 0.034, 0.0225), paw(m), 0.010)
@@ -741,7 +771,7 @@ pub fn grow(locks: usize) -> Body {
             &mut c,
             mid - vec3(0.13, 0.13, 0.13),
             mid + vec3(0.13, 0.13, 0.13),
-            0.0040,
+            0.0030,
             &|p| paddle(p * side, l.f).0,
             &coat,
             &|p| {
@@ -752,10 +782,16 @@ pub fn grow(locks: usize) -> Body {
         );
     }
     claws(&legs, |at, hind, left| {
+        // Red brown in front, dark behind.
+        let horn = if hind {
+            vec3(0.045, 0.034, 0.028)
+        } else {
+            vec3(0.120, 0.044, 0.022)
+        };
         let grid: Vec<(Vec3, Vec3)> = (0..49)
             .map(|k| {
                 let p = at((k % 7) as f32 / 6.0, (k / 7) as f32 / 6.0).0;
-                (set(p), vec3(0.045, 0.034, 0.028))
+                (set(p), horn)
             })
             .collect();
         let mid = grid.iter().map(|g| g.0).sum::<Vec3>() / 49.0;
@@ -792,37 +828,47 @@ pub fn grow(locks: usize) -> Body {
     for s in [1.0f32, -1.0] {
         let side = vec3(1.0, 1.0, s);
         let turn = |v: Vec3| set(head.turn * (v * side) + Vec3::X * JOINTS[0]);
-        let at = set(head.world(EYE_AT * side));
-        let from = c.body.indices.len();
-        let grid: Vec<(Vec3, Vec3)> = (0..17 * 11)
-            .map(|k| {
-                let (a, b) = ((k % 17) as f32 * TAU / 16.0, (k / 17) as f32 * PI / 10.0);
-                let n = vec3(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
-                (at + n * BALL, vec3(0.010, 0.006, 0.004))
-            })
-            .collect();
-        let out = |k: usize| (grid[k].0 - at).normalize_or(Vec3::Y);
-        c.sheet(16, 10, &grid, out, [0.05, 0.0], |_| {
-            four(&mut [(HEAD, 1.0)])
-        });
-        let gaze = turn(Head::look());
-        let up = turn(Vec3::Y);
-        c.body.eyes.push(Eyeball {
+        let own = |p: Vec3| {
+            let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| set(a) - set(Vec3::ZERO));
+            let p = p - set(Vec3::ZERO);
+            vec3(p.dot(x), p.dot(y), p.dot(z))
+        };
+        Socket {
             who: AnimalEye::SeaOtter,
-            bone: HEAD,
-            at,
-            gaze,
-            up: (up - gaze * up.dot(gaze)).normalize(),
+            bone: HEAD as u8,
+            at: set(head.world(EYE_AT * side)),
+            gaze: turn(Head::look()),
+            nose: turn(Vec3::X),
+            up: turn(Vec3::Y),
             radius: BALL,
-            indices: from..c.body.indices.len(),
-        });
+            clear: 0.84,
+            open: &|a| rim(SLIT, a),
+            skin: &|p| Head::far(head.local(own(p))),
+            dye: &|p| {
+                let a = head_coat(&head, own(p));
+                a.skin.lerp(a.colour * 0.7, smooth(0.0, 0.004, a.long))
+            },
+            reach: 0.55,
+            dark: 0.26,
+        }
+        .fit(&mut top);
     }
     // Shorter hair, and more of it, on the head.
     let mut body = c.body.furred_in(locks * 3 / 5, 0.6);
     let top = top.body.furred_in(locks * 2 / 5, 0.55);
     let first = body.vertices.len() as u32;
     body.vertices.extend(top.vertices);
+    body.locks.extend(
+        top.locks
+            .into_iter()
+            .map(|r| r.start + first..r.end + first),
+    );
+    let from = body.indices.len();
     body.indices.extend(top.indices.iter().map(|i| first + i));
+    body.eyes.extend(top.eyes.into_iter().map(|mut e| {
+        e.indices = e.indices.start + from..e.indices.end + from;
+        e
+    }));
     body.rest = bones();
     body
 }

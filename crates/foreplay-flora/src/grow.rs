@@ -1235,6 +1235,7 @@ fn sculpt_foot(points: &[(Vec3, f32)]) -> Vec<(Vec3, f32)> {
 #[allow(clippy::too_many_arguments)]
 fn tube(
     verts: &mut Vec<BarkVertex>,
+    pith: &mut Vec<Vec3>,
     out: &mut Vec<u32>,
     pts: &[(Vec3, f32)],
     flex0: f32,
@@ -1365,6 +1366,7 @@ fn tube(
                 uv: f16(s as f32 / sides as f32) | (f16(vlen) << 16),
                 wind: u8n(ao) | (u8n(flex) << 8) | (u8n(phase) << 16) | (class << 24),
             });
+            pith.push(p);
         }
     }
     for i in 0..rings.len() - 1 {
@@ -1398,11 +1400,12 @@ pub fn grow(sp: &Species, seed: u64) -> TreeModel {
     grow_with_profile(sp, seed, None).0
 }
 
+/// The last of the five is the middle of the branch under every bark vertex.
 pub(crate) fn grow_with_profile(
     sp: &Species,
     seed: u64,
     profile: Option<BroadleafProfile>,
-) -> (TreeModel, Vec<Twig>, usize, Vec<WoodKnot>) {
+) -> (TreeModel, Vec<Twig>, usize, Vec<WoodKnot>, Vec<Vec3>) {
     let mut rng = Rng::new(seed);
     let h = rng.range(sp.height.0, sp.height.1);
     let mut sk = match sp.form {
@@ -1474,6 +1477,7 @@ pub(crate) fn grow_with_profile(
         .fold(0.0, f32::max)
         .max(sp.twig * 3.0);
     let mut bark = Vec::new();
+    let mut pith = Vec::new();
     let mut groups: [Vec<u32>; LEVELS] = Default::default();
     let sculpted = profile.is_some();
     for c in chains(&sk, &mut rng, sculpted) {
@@ -1496,6 +1500,7 @@ pub(crate) fn grow_with_profile(
         };
         tube(
             &mut bark,
+            &mut pith,
             &mut groups[class],
             points,
             c.flex0,
@@ -1524,6 +1529,7 @@ pub(crate) fn grow_with_profile(
             .collect();
         tube(
             &mut bark,
+            &mut pith,
             &mut groups[0],
             &pts,
             1.0,
@@ -1625,6 +1631,7 @@ pub(crate) fn grow_with_profile(
         twigs,
         skeleton_index_count,
         scaffold,
+        pith,
     )
 }
 

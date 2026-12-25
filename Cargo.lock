@@ -2075,6 +2075,7 @@ version = "1.1.0"
 dependencies = [
  "eframe",
  "egui",
+ "foreplay-motion",
  "foreplay-people",
  "foreplay-persona",
 ]
@@ -2113,11 +2114,13 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foreplay-audio",
+ "foreplay-bouquet",
  "foreplay-core",
  "foreplay-ground",
  "foreplay-ir",
  "foreplay-quarry",
  "foreplay-seaflora",
+ "foreplay-soil",
  "foreplay-tessera-scatter",
  "gilrs",
  "image",
@@ -2369,6 +2372,17 @@ dependencies = [
  "foreplay-core",
  "foreplay-ir",
  "foreplay-platform",
+]
+
+[[package]]
+name = "foreplay-ombre"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "image",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
@@ -2719,6 +2733,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-bouquet",
  "foreplay-quarry",
  "image",
  "naga",
@@ -2868,6 +2883,7 @@ dependencies = [
  "foreplay-terrain",
  "gilrs",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=e0191c1)",
  "oxide-mst",
  "pollster",
  "sisko-core",

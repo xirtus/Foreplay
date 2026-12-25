@@ -9,15 +9,14 @@
 use super::shape::{Shape, curve, kind};
 use super::swim::Diver;
 use super::{garden, life};
-use crate::look::{Bone, Corner, EYES, Hung, packed};
+use crate::look::{Bone, Corner, EYES, Hung, Place, packed};
 use crate::surfer::Finished;
 use crate::wave::ease;
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_motion::skeleton::Globals;
 use foreplay_motion::swim::{self, Moment, Stroke, Swimmer};
-use foreplay_people::{Legs, Outfit, Person, Region, Sleeves};
+use foreplay_people::{Legs, Outfit, Person, Sleeves};
 use foreplay_skate::SkaterBody;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Neoprene over the skin (m).
@@ -78,6 +77,7 @@ pub struct Figure {
     /// A spear in the gun.
     pub loaded: bool,
     index: Vec<u32>,
+    pub places: Arc<[Place]>,
 }
 
 /// How high the suit goes on the neck, `z` towards the chin; for somebody 1.75 m tall.
@@ -89,18 +89,26 @@ impl Figure {
     /// `name` is somebody of Persona's cast; `strands` how many hairs.
     #[must_use]
     pub fn new(name: &str, strands: usize) -> Option<Self> {
-        let f = Finished::new(name, strands, |o| Outfit { sleeves: Sleeves::Long, legs: Legs::Long, barefoot: true, ..o })?;
+        let f = Finished::new(name, strands, |o| Outfit { sleeves: Sleeves::Short, legs: Legs::Long, barefoot: true, ..o })?;
         let person = f.person;
-        let bits = |p: &[f32; 3]| p.map(f32::to_bits);
         let mesh = person.mesh(&f.skin);
-        let region: HashMap<[u32; 3], Region> = f.skin.iter().zip(person.regions()).map(|(p, r)| (bits(p), *r)).collect();
         let tall = person.height_m / 1.75;
-        let suited = |p: &[f32; 3]| matches!(region.get(&bits(p)), Some(Region::Top | Region::Bottom)) || p[1] < 0.16 * tall || p[0].abs() < 0.12 * tall && (1.30 * tall..collar(p[2] / tall) * tall).contains(&p[1]);
+        // how far past the hem a point is: up the neck, or down a hand
+        let bone = |n: &str| (0..person.anatomy.bones().len()).find(|i| person.anatomy.bone_name(*i) == Some(n)).map(|i| person.anatomy.bones()[i].head).map(|h| Vec3::new(h[0], h[1], h[2]));
+        let wrists = [["radius.L", "carpal_proximal.L"], ["radius.R", "carpal_proximal.R"]].map(|[a, b]| bone(a).zip(bone(b)).map(|(a, b)| (b, (b - a).normalize_or(Vec3::NEG_Y))));
+        let bare = |p: Vec3| {
+            let q = p / tall;
+            let neck = (q.y - collar(q.z)).min(0.125 - q.x.abs());
+            wrists.iter().flatten().filter(|(w, _)| w.x * p.x > 0.0).map(|(w, way)| (p - *w).dot(*way)).fold(neck, f32::max)
+        };
         let colour = mesh
             .positions
             .iter()
             .zip(&f.skin_colour)
-            .map(|(p, c)| if suited(p) { (Vec3::from(*p) / tall, SUIT, kind::SUIT) } else { (*c, 0.0, kind::SKIN) })
+            .map(|(p, c)| {
+                let past = bare(Vec3::from(*p));
+                (*c, SUIT * ease(0.004, -0.002, past), kind::SUIT + (past * 10.0).clamp(-0.4, 0.4))
+            })
             .collect();
         // the feet are in the fins
         let tris = f.tris.iter().filter(|t| !t.iter().all(|i| mesh.positions[*i as usize][1] < 0.075 * tall)).flatten().copied().collect();
@@ -151,9 +159,6 @@ impl Figure {
             let over = all.map(|k| { let a = k as f32 * round; near(Vec3::new(0.30 * a.sin(), y, 0.30 * a.cos()) * tall, Vec3::new(a.sin(), 0.0, a.cos())) }).collect();
             straps.push(Strap { over, wide, thick: 0.007, colour });
         }
-        // the collar, closed round the neck
-        let over = (0..=28).map(|k| { let a = k as f32 / 28.0 * std::f32::consts::TAU; let z = 0.085 * a.cos() - 0.01; near(Vec3::new(0.085 * a.sin(), collar(z), z) * tall, Vec3::new(a.sin(), 0.0, a.cos())) }).collect();
-        straps.push(Strap { over, wide: 0.013, thick: 0.0045, colour: INK + Vec3::splat(0.012) });
         let n = swimmer.sk.len();
         let mut own = Self {
             person,
@@ -163,6 +168,8 @@ impl Figure {
             tris,
             head,
             head_tris,
+            // the suit is drawn for somebody 1.75 m tall
+            places: f.places.iter().map(|p| Place { at: p.at.map(|x| x / tall), ..*p }).collect(),
             sight: f.sight,
             whites: (f.head[0].at.iter().map(|p| *p - f.skull).collect(), f.head[0].tris.iter().flatten().copied().collect()),
             globes: f.globes.map(|(c, g, r)| (c - f.skull, g, r)),
@@ -347,6 +354,12 @@ impl Figure {
         ["Chest", "LeftToeEnd", "RightToeEnd"].map(|n| self.joints.pos.get(self.joint(n)).copied().unwrap_or(self.root))
     }
 
+    /// The hair, lashes and brows at rest, for `Look::add_beast`, on one bone: the last of [`Figure::looks_at`].
+    #[must_use]
+    pub fn hair(&self) -> (Vec<Hung>, Vec<u32>) {
+        (self.head.iter().map(|c| Hung { skin: *c, bones: [0; 4], weights: [1.0, 0.0, 0.0, 0.0], grain: packed(Vec3::Y) }).collect(), self.head_tris.clone())
+    }
+
     /// Both eyeballs at rest, for `Look::add_beast`: a bone each, and one for the white in the corners.
     #[must_use]
     pub fn eyeballs(&self) -> (Vec<Hung>, Vec<u32>) {
@@ -393,9 +406,6 @@ impl Figure {
         out.tris.clear();
         out.corners.extend(m.positions.iter().zip(&m.normals).zip(&self.colour).map(|((p, n), (c, off, kind))| Corner { at: (Vec3::from(*p) + Vec3::from(*n) * *off).to_array(), normal: *n, colour: c.to_array(), kind: *kind }));
         out.tris.extend_from_slice(&self.tris);
-        let base = out.corners.len() as u32;
-        out.corners.extend(self.head.iter().map(|c| Corner { at: (at + turn * Vec3::from(c.at)).to_array(), normal: (turn * Vec3::from(c.normal)).to_array(), ..*c }));
-        out.tris.extend(self.head_tris.iter().map(|i| i + base));
         out.add(&self.mask, at, turn);
         // straps, smoothed, just off the suit
         for s in &self.straps {
@@ -422,8 +432,9 @@ impl Figure {
                 chest + cq * Vec3::new(-0.035, 0.185, -0.13),
                 chest + cq * Vec3::new(-0.115, 0.230, -0.09),
                 chest + cq * Vec3::new(-0.205, 0.250, 0.06),
-                mouth + turn * Vec3::new(-0.150, -0.050, 0.010),
-                mouth + turn * Vec3::new(-0.052, -0.004, 0.045),
+                mouth + turn * Vec3::new(-0.165, -0.045, 0.012),
+                mouth + turn * Vec3::new(-0.085, -0.008, 0.033),
+                mouth + turn * Vec3::new(-0.052, 0.002, 0.034),
             ],
             40,
         );
@@ -497,14 +508,14 @@ impl Figure {
 /// comes ahead at a place, `all` the whole body.
 fn mask(eye: Vec3, front: &dyn Fn(f32, f32) -> f32, all: &[Vec3], mouth: Vec3) -> Shape {
     let mut s = Shape::default();
-    const N: usize = 56;
+    const N: usize = 112;
     // the outline: one wide window, notched over the nose
     let outline = |a: f32, grow: f32| {
         let (sn, cs) = a.sin_cos();
         let x = (0.074 + grow) * cs.signum() * cs.abs().powf(0.62);
         let y = (0.040 + grow) * sn.signum() * sn.abs().powf(0.70);
-        let nose = (1.0 - (x / 0.024).powi(2)).max(0.0);
-        Vec2::new(x, if sn < 0.0 { y - (0.022 + grow * 0.4) * nose.sqrt() } else { y - 0.004 * nose })
+        let nose = (1.0 - (x / 0.031).powi(2)).max(0.0).powi(2);
+        Vec2::new(x, if sn < 0.0 { y - (0.022 + grow * 0.4) * nose } else { y - 0.004 * nose })
     };
     let window = front(0.0, eye.y - 0.036).max(eye.z + 0.030) + 0.006;
     let round = |p: Vec2| window - 1.5 * p.x * p.x;
@@ -512,9 +523,17 @@ fn mask(eye: Vec3, front: &dyn Fn(f32, f32) -> f32, all: &[Vec3], mouth: Vec3) -
     // rings from the face to the window and round its rim
     let rings: [(f32, f32, Vec3, f32); 6] = [(0.004, 0.0, INK, kind::RUBBER), (0.006, 0.45, INK, kind::RUBBER), (0.0075, 0.92, INK, kind::RUBBER), (0.0085, 1.0, PINK, kind::GLOSS), (0.005, 1.13, PINK, kind::GLOSS), (0.0005, 1.05, PINK * 0.8, kind::GLOSS)];
     for (grow, along, colour, k) in rings {
+        // the skirt is soft: it follows the face without its small steps
+        let mut rest: Vec<f32> = (0..N).map(|i| { let o = outline(i as f32 / N as f32 * TAU_, grow); front(o.x, eye.y + o.y).min(round(o) - 0.004) - 0.004 }).collect();
+        for _ in 0..12 {
+            let was = rest.clone();
+            for i in 0..N {
+                rest[i] = (was[(i + N - 1) % N] + was[(i + 1) % N]) * 0.25 + was[i] * 0.5;
+            }
+        }
         for i in 0..=N {
             let o = outline(i as f32 / N as f32 * TAU_, grow);
-            let face = front(o.x, eye.y + o.y).min(round(o) - 0.004) - 0.004;
+            let face = rest[i % N];
             let z = face + (round(o) - face) * along;
             s.corners.push(Corner { at: [o.x, eye.y + o.y, z], normal: [0.0; 3], colour: colour.to_array(), kind: k });
         }
@@ -560,21 +579,29 @@ fn mask(eye: Vec3, front: &dyn Fn(f32, f32) -> f32, all: &[Vec3], mouth: Vec3) -
     s.ball(l + Vec3::Z * 0.044, Vec3::new(0.0135, 0.0135, 0.004), 1.0, 16, kind::GLOW, |_| Vec3::new(3.0, 2.8, 2.4));
     // the regulator: a round box before the mouth, its purge button, and the tee the bubbles leave by
     let m = mouth + Vec3::Z * 0.034;
-    s.ball(m, Vec3::new(0.037, 0.033, 0.024), 0.72, 28, kind::GLOSS, |_| INK * 1.6);
-    s.ball(m + Vec3::Z * 0.019, Vec3::new(0.023, 0.023, 0.009), 0.8, 24, kind::RUBBER, |u| if u.z > 0.55 { PINK } else { INK });
+    let mut box_ = Shape::default();
+    let v = Vec2::new;
+    box_.lathe(&[v(0.0, -0.020), v(0.018, -0.020), v(0.028, -0.016), v(0.034, -0.008), v(0.0355, 0.002), v(0.0355, 0.0055)], 48, kind::GLOSS, |_, _| INK * 1.6);
+    // a knurled ring holds the cover
+    box_.lathe(&[v(0.0355, 0.0050), v(0.0368, 0.0058), v(0.0372, 0.0080), v(0.0368, 0.0102), v(0.0350, 0.0115), v(0.0315, 0.0117), v(0.0305, 0.0105)], 96, kind::METAL, |_, a| Vec3::splat(if (a * 24.0).sin() > 0.0 { 0.20 } else { 0.09 }));
+    // the purge cover: soft, dished, with slits round a button
+    box_.lathe(&[v(0.0308, 0.0095), v(0.0290, 0.0125), v(0.0265, 0.0140), v(0.0235, 0.0142), v(0.0205, 0.0132), v(0.0170, 0.0128), v(0.0140, 0.0136), v(0.0122, 0.0152), v(0.0095, 0.0166), v(0.0050, 0.0174), v(0.0, 0.0176)], 96, kind::RUBBER, |y, a| if (0.0127..0.0134).contains(&y) && (a * 6.0).sin() > 0.35 { INK } else { PINK });
+    s.add(&box_, m, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+    // the fitting of the hose
+    s.sweep(&[-0.030, -0.040, -0.041, -0.049, -0.050, -0.058].map(|x| m + Vec3::new(x, 0.002, 0.0)), 18, kind::METAL, |_| Vec3::Y, |t| Vec2::splat(if (0.3..0.7).contains(&t) { 0.0100 } else { 0.0078 }), |_, _| Vec3::splat(0.24));
     s.ball(mouth + Vec3::Z * 0.008, Vec3::new(0.022, 0.011, 0.018), 0.8, 18, kind::RUBBER, |_| INK);
-    s.sweep(&curve(&[m + Vec3::new(-0.040, -0.030, -0.008), m + Vec3::new(0.0, -0.030, 0.004), m + Vec3::new(0.040, -0.030, -0.008)], 12), 12, kind::RUBBER, |_| Vec3::Y, |_| Vec2::new(0.010, 0.008), |_, _| INK);
+    s.sweep(&curve(&[m + Vec3::new(-0.044, -0.033, -0.022), m + Vec3::new(0.0, -0.032, -0.011), m + Vec3::new(0.044, -0.033, -0.022)], 12), 12, kind::RUBBER, |_| Vec3::Y, |_| Vec2::new(0.010, 0.008), |_, _| INK);
     s
 }
 
 const TAU_: f32 = std::f32::consts::TAU;
 
-/// Turns the normals of the corners `from..` away from `middle`.
+/// Turns the normals of the corners `from..` away from `middle`, all of them or none.
 fn fix_way(s: &mut Shape, from: usize, middle: Vec3) {
-    for c in &mut s.corners[from..] {
-        let n = Vec3::from(c.normal);
-        if n.dot(Vec3::from(c.at) - middle) < 0.0 {
-            c.normal = (-n).to_array();
+    let out: f32 = s.corners[from..].iter().map(|c| Vec3::from(c.normal).dot((Vec3::from(c.at) - middle).normalize_or_zero())).sum();
+    if out < 0.0 {
+        for c in &mut s.corners[from..] {
+            c.normal = c.normal.map(|x| -x);
         }
     }
 }

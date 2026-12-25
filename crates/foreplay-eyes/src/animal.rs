@@ -94,6 +94,16 @@ pub enum AnimalEye {
     Sheephead,
     /// Red piranha: pale silver with a dark bar.
     Piranha,
+    /// Olive brown, round.
+    Gull,
+    /// Pale blue grey, round.
+    Pelican,
+    /// Emerald green, a small round pupil.
+    Cormorant,
+    /// Nearly black, round.
+    Tern,
+    /// Dark brown, a wide round pupil.
+    Frigatebird,
 }
 
 impl AnimalEye {
@@ -137,6 +147,11 @@ impl AnimalEye {
             Self::Silverside => 6.5,
             Self::Sheephead => 8.0,
             Self::Piranha => 6.5,
+            Self::Gull => 8.4,
+            Self::Pelican => 10.4,
+            Self::Cormorant => 7.6,
+            Self::Tern => 5.4,
+            Self::Frigatebird => 9.6,
         }
     }
 
@@ -216,7 +231,7 @@ impl AnimalEye {
             Self::Wolf => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.44,
-                ..look(0.76, 0.32, round, [0.070, 0.036, 0.012], [0.27, 0.172, 0.066], RUFF)
+                ..look(0.68, 0.32, round, [0.140, 0.080, 0.030], [0.270, 0.188, 0.088], RUFF)
             },
             Self::Lynx => look(0.82, 0.27, [0.78, 1.22], [0.42, 0.24, 0.09], [0.50, 0.28, 0.10], RUFF),
             Self::Condor => Look {
@@ -238,6 +253,12 @@ impl AnimalEye {
                 white: DARK,
                 ..look(0.80, 0.42, round, [0.090, 0.025, 0.011], [0.120, 0.034, 0.014], RUFF)
             },
+            // The birds of the sea, measured on photographs.
+            Self::Gull => Look { white: DARK, ..look(0.631, 0.45, round, [0.128, 0.084, 0.038], [0.160, 0.104, 0.047], RUFF) },
+            Self::Pelican => Look { white: DARK, ..look(0.663, 0.42, round, [0.183, 0.213, 0.281], [0.230, 0.267, 0.353], RUFF) },
+            Self::Cormorant => Look { white: DARK, ..look(0.697, 0.21, round, [0.009, 0.150, 0.098], [0.013, 0.200, 0.132], RUFF) },
+            Self::Tern => Look { white: DARK, ..look(0.741, 0.60, round, [0.020, 0.012, 0.009], [0.021, 0.013, 0.010], RUFF) },
+            Self::Frigatebird => Look { white: DARK, ..look(0.719, 0.62, round, [0.026, 0.015, 0.010], [0.028, 0.016, 0.011], RUFF) },
             Self::SeaLion => Look {
                 dome: 1.30,
                 drop: [-std::f32::consts::FRAC_PI_2, 0.30],
@@ -245,7 +266,7 @@ impl AnimalEye {
             },
             Self::SeaOtter => Look {
                 dome: 1.25,
-                ..look(0.84, 0.42, [1.25, 0.80], [0.030, 0.016, 0.011], [0.042, 0.023, 0.016], RUFF)
+                ..look(0.84, 0.42, [1.25, 0.80], [0.012, 0.007, 0.005], [0.018, 0.010, 0.007], [0.008, 0.005, 0.004])
             },
             Self::Garibaldi => Look {
                 dome: 1.35,
@@ -349,10 +370,11 @@ impl AnimalEye {
                 white: DARK,
                 ..look(0.80, 0.46, round, [0.034, 0.022, 0.017], [0.022, 0.013, 0.010], [0.26, 0.31, 0.30])
             },
+            // Black to the lids; a paler thread where the iris ends.
             Self::WhiteShark => Look {
-                dome: 1.35,
-                white: Vec3::new(0.60, 0.58, 0.54),
-                ..look(0.90, 0.56, round, [0.010, 0.024, 0.060], [0.013, 0.032, 0.078], [0.012, 0.02, 0.04])
+                dome: 1.30,
+                white: Vec3::new(0.012, 0.011, 0.011),
+                ..look(0.92, 0.58, [0.96, 1.05], [0.005, 0.006, 0.008], [0.006, 0.008, 0.011], [0.020, 0.023, 0.027])
             },
             Self::Orca | Self::Dolphin | Self::BlueWhale | Self::SpermWhale => {
                 let (inner, outer) = match self {
@@ -404,6 +426,28 @@ impl Look {
             (c.foil, c.bare) = (colour.into(), share);
         }
         self
+    }
+}
+
+impl AnimalEye {
+    /// Its colour from afar, for a plain ball in place of the grown eye:
+    /// `out` from the line it looks along, 1 at the rim of the clear front,
+    /// and `turn` round from the side of the nose.
+    #[must_use]
+    pub fn glance(self, out: f32, turn: f32) -> Vec3 {
+        let look = self.look();
+        if out > 1.0 {
+            return look.white;
+        }
+        let [x, y] = look.shape;
+        if (out * turn.cos() / x).hypot(out * turn.sin() / y) < look.open {
+            return Vec3::splat(0.002);
+        }
+        match look.hue {
+            Hue::Melanin(..) => Vec3::new(0.030, 0.018, 0.012),
+            Hue::Cells(c) if out > 0.93 => c.rim,
+            Hue::Cells(c) => c.inner.lerp(c.outer, ((out - look.open) / (0.9 - look.open)).clamp(0.0, 1.0)),
+        }
     }
 }
 

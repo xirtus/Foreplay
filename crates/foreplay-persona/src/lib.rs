@@ -10,6 +10,8 @@
 //! - Foreplay REA (Reverse-Engineer-Anything) clean-room reference-character
 //!   ingestion and symbolic/packed GPU-first efficiency.
 
+#![forbid(unsafe_code)]
+
 pub mod anatomy;
 pub mod anatomy_phenotype;
 pub mod fixtures;
@@ -28,6 +30,7 @@ pub mod dna_v28_ecs;
 pub mod dna_v28_eval;
 pub mod dna_v28_runtime;
 pub mod dna_v28_skin;
+pub mod face_anthropometry;
 pub mod face_cast;
 pub mod face_form;
 pub mod face_instinct_bridge;
@@ -38,10 +41,12 @@ pub mod face_curves;
 pub mod face_sides;
 pub mod face_studio;
 pub mod face_tissue;
+pub mod face_tissue_dynamics;
 pub mod finished;
 pub mod face_detail;
 pub mod face_sculpt;
 pub mod face_range;
+pub mod skin_near;
 pub mod lid_seal;
 pub mod lid_shape;
 pub mod lip_seal;
@@ -106,6 +111,20 @@ pub use shape_layers::{age_weight, apply_age_posture, BodyRecipe, MIN_AGE_YEARS}
 pub use shape_space::{
     build_axis_value, preset_coefficients, PersonaShapeSpace, ShapeBlockKind, ShapeSpaceError,
     ShapeSpaceMesh, ShapeTargets, SparseShapeBlock, TapeMeasurements, PRESET_COMPONENTS,
+};
+pub use face_anthropometry::{
+    AnthropometryReport, FacialLandmarks, FluctuatingAsymmetry, HARMONY_SLIDERS, HarmonyProfile,
+    HarmonySolver, HarmonyTarget, MetricBand, NaturalHairTone, measure_anthropometry,
+    solve_harmony_sculpt,
+};
+pub use face_instinct_bridge::{
+    HeldOutBenchmarkReport, LivingPersonaFace, SomaCraftPreset, apply_craft_fallback,
+    benchmark_held_out_identities, face_muscles_to_instinct, instinct_to_face_muscles,
+};
+pub use face_tissue_dynamics::{
+    BiophysicalChromophores, BurleyDiffusionProfile, CORNEA_F0, CORNEA_IOR, CheekJiggleDynamics,
+    DynamicWrinkleSummary, KelvinletBrush, KelvinletKind, SPECTRAL_BANDS, StrainSample,
+    SurfaceStrainSolver, apply_kelvinlets_into, cornea_f0, cornea_fresnel_schlick, eval_kelvinlet,
 };
 pub use face_sculpt::{FaceSculpt, SCULPT_CONTROLS};
 pub use scalp_hair::{GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair};

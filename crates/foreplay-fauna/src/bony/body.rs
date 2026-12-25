@@ -613,6 +613,7 @@ mod tests {
                 crate::swim::look_over(&body, &pose, end * plan.long * 0.001);
             }
             let wide = 10.0 * plan.long * 0.001 * (plan.stroke.fast / plan.stroke.turn).max(1.0);
+            println!("{}", plan.name);
             crate::swim::try_out(plan.swimmer(vec3(1.0, 0.0, 1.0), 2.0, 0.3), wide);
         }
     }

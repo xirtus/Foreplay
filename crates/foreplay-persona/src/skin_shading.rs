@@ -735,6 +735,8 @@ pub fn shade_mouth(
     // What came in through the lips keeps bouncing between wet red walls: an
     // open mouth is deep red with the tongue in sight, never a black hole.
     let bounced = sky(v) * Vec3::new(1.0, 0.62, 0.56) * (0.6 * (1.0 - 0.72 * depth));
+    // The front of a raised tongue stands between two white rows of teeth.
+    let bounced = if mat == M::Tongue { bounced * (1.0 + 2.2 * (1.0 - depth).powi(2)) } else { bounced };
     albedo * (diffuse + ambient + bounced) + spec.min(Vec3::splat(40.0))
 }
 

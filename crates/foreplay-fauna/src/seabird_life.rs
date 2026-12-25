@@ -8,9 +8,10 @@
 use crate::coat::smooth;
 use crate::seabird::{Hunt, Kind, mid};
 use crate::shape::luck;
+use crate::webfoot::FLAT;
 use crate::wing::Flight;
 use crate::{Effort, Pose};
-use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use bevy_math::{FloatExt, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
 
 /// How much of the time a foot is on the ground.
@@ -62,13 +63,88 @@ pub struct Perch {
     picks: f32,
     time: f32,
     turns: u32,
-    rest: [Vec3; 10],
+    rest: Vec<Vec3>,
     /// The tip of the bill at rest.
     bill: Vec3,
     /// How far it turns to lie level, and how high its hips are then over the
     /// water.
     level: f32,
     rise: f32,
+}
+
+/// Where one foot is in its stroke through the water.
+#[derive(Clone, Copy, Debug)]
+struct Stroke {
+    /// The leg: 0 straight down, a quarter turn straight back; and how long it
+    /// is held, 1 stretched.
+    swing: f32,
+    reach: f32,
+    /// How far its toes point down, and on back and up.
+    pitch: f32,
+    /// 1 with the web spread, 0 folded.
+    spread: f32,
+}
+
+impl Stroke {
+    fn new([swing, reach, pitch, spread]: [f32; 4]) -> Self {
+        Self {
+            swing,
+            reach,
+            pitch,
+            spread,
+        }
+    }
+
+    fn lerp(self, to: Self, t: f32) -> Self {
+        Self {
+            swing: self.swing.lerp(to.swing, t),
+            reach: self.reach.lerp(to.reach, t),
+            pitch: self.pitch.lerp(to.pitch, t),
+            spread: self.spread.lerp(to.spread, t),
+        }
+    }
+
+    /// Through those places in turn, each at its time, round and round.
+    fn through(keys: &[(f32, [f32; 4])], t: f32) -> Self {
+        let n = keys.len();
+        let k = (0..n).rev().find(|&k| keys[k].0 <= t).unwrap_or(0);
+        let (from, to) = (keys[k], keys[(k + 1) % n]);
+        let end = if k + 1 == n { 1.0 + to.0 } else { to.0 };
+        let s = smooth(0.0, 1.0, (t - from.0) / (end - from.0));
+        Self::new(from.1).lerp(Self::new(to.1), s)
+    }
+
+    /// Afloat: back with an open foot under the belly, ahead with a shut one.
+    fn paddling(t: f32, go: f32) -> Self {
+        let still = Self::new([0.25, 0.74, 0.85, 0.55]);
+        let row = Self::through(
+            &[
+                (0.0, [-0.35, 0.74, 0.55, 0.55]),
+                (0.10, [-0.25, 0.80, 0.85, 1.0]),
+                (0.48, [0.95, 0.90, 1.75, 1.0]),
+                (0.62, [0.95, 0.80, 2.15, 0.10]),
+                (0.88, [-0.30, 0.66, 1.25, 0.10]),
+            ],
+            t,
+        );
+        still.lerp(row, go)
+    }
+
+    /// Under water as cormorants do it: a shove from below the tail straight
+    /// back, then half the time with the feet trailing, then up again shut.
+    fn diving(t: f32) -> Self {
+        Self::through(
+            &[
+                (0.0, [0.55, 0.84, 1.20, 0.90]),
+                (0.06, [0.62, 0.90, 1.35, 1.0]),
+                (0.27, [1.42, 0.97, 2.05, 1.0]),
+                (0.36, [1.52, 0.97, 2.85, 0.25]),
+                (0.80, [1.52, 0.97, 2.90, 0.12]),
+                (0.94, [0.60, 0.80, 1.75, 0.10]),
+            ],
+            t,
+        )
+    }
 }
 
 impl Perch {
@@ -236,7 +312,7 @@ impl Perch {
         self.nose += (nose - self.nose) * soft(4.0, dt);
         self.phase = (self.phase + 1.5 * dt).fract();
         // Every kick shoves it on.
-        let kick = 0.65 + 0.7 * smooth(0.0, 0.25, self.phase) * smooth(0.8, 0.3, self.phase);
+        let kick = 0.65 + 0.8 * smooth(0.03, 0.25, self.phase) * smooth(0.95, 0.30, self.phase);
         self.speed += (speed * kick - self.speed) * soft(5.0, dt);
         let way = ahead(self.yaw) * self.nose.cos() + Vec3::Y * self.nose.sin();
         self.at += way * self.speed * dt;
@@ -331,6 +407,7 @@ impl Perch {
         let mut all: Vec<(Quat, Vec3)> = spine.to_vec();
         let go = smooth(0.0, 0.12, self.speed);
         let long = self.leg();
+        let mut toes = Vec::new();
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let [hip, hock, sole] = [4, 5, 6].map(|k| rest[k + 3 * i]);
             let t = (self.phase + 0.5 * i as f32).fract();
@@ -351,15 +428,18 @@ impl Perch {
             // The knee under the feathers takes part of every step.
             let mut hip_at = spine[0].1 + spine[0].0 * (hip - rest[0]);
             hip_at.z += 0.55 * on * go * (1.0 - self.float);
-            // In the water one foot shoves after the other, under it both.
+            // At the surface one foot shoves after the other, under water
+            // both at once, and then they trail while the bird glides.
             let level = spine[0].0 * Quat::from_rotation_x(-self.level);
-            let kick = (self.phase + 0.5 * i as f32 * (1.0 - self.under)) * TAU;
-            let shove = kick.cos() * go;
+            let own = self.phase + 0.5 * i as f32;
+            let row =
+                Stroke::paddling(own.fract(), go).lerp(Stroke::diving(self.phase), self.under);
+            let (back, down) = row.swing.sin_cos();
             let rows = vec3(
-                side * (0.04 + 0.16 * self.under) * long,
-                (-0.72 + 0.34 * self.under) * long,
-                (-0.12 - 0.45 * self.under + 0.30 * shove) * long,
-            );
+                side * (0.05 + 0.20 * self.under * (1.0 - row.spread * 0.4)),
+                -down * row.reach,
+                -back * row.reach,
+            ) * long;
             let sole_at = walks.lerp(hip_at + level * rows, self.float);
             let (a, b) = (hip.distance(hock), hock.distance(sole));
             let (least, most) = (1.03 * (a - b).abs(), 0.995 * (a + b));
@@ -379,9 +459,21 @@ impl Perch {
             all.push((thigh, hip_at));
             all.push((shank, hock_at));
             let steps = Quat::from_rotation_x(0.9 * fold * go);
-            let oar = level * Quat::from_rotation_x(0.75 + 0.75 * kick.sin() * go);
-            all.push((steps.slerp(oar, self.float), sole_at));
+            let oar = level * Quat::from_rotation_x(row.pitch);
+            let foot = steps.slerp(oar, self.float);
+            all.push((foot, sole_at));
+            let spread = (1.0 - 0.85 * fold * go).lerp(row.spread, self.float);
+            let shoe = self.kind.foot(FLAT);
+            let make = shoe.make;
+            for k in (0..make.toes.len()).filter(|&k| k != make.middle) {
+                // Those beside it fold in under the middle one.
+                let off = make.toes[k].turn - make.toes[make.middle].turn;
+                let turn = Quat::from_rotation_y(-side * off * 0.88 * (1.0 - spread))
+                    * Quat::from_rotation_x(0.42 * (1.0 - spread));
+                toes.push((foot * turn, sole_at));
+            }
         }
+        all.append(&mut toes);
         Pose {
             joints: all
                 .into_iter()

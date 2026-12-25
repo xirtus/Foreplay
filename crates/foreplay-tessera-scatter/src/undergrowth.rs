@@ -131,8 +131,9 @@ pub(crate) fn proto(lods: Vec<ScatterLod>, material: u32, two_sided: bool) -> Sc
 
 // ---- moss ----
 
-/// Feather-moss shoots: short stems with a fan of tiny leaves, `n` shoots in a cushion.
-fn moss_lod(shoots: u32, leaves: u32, width: f32, seed: u64, min_px: f32) -> ScatterLod {
+/// Feather-moss: short stems with a fan of tiny leaves, `shoots` of them in a cushion 34 mm across.
+#[must_use]
+pub fn moss_lod(shoots: u32, leaves: u32, width: f32, seed: u64, min_px: f32) -> ScatterLod {
     let mut r = Rng::new(seed);
     let mut m = Mesh::default();
     for k in 0..shoots {
@@ -180,7 +181,10 @@ pub fn moss_tuft() -> ScatterPrototype {
 
 // ---- fallen leaves ----
 
-fn leaf_lod(len: f32, lobes: f32, curl: f32, nx: u32, ny: u32, min_px: f32) -> ScatterLod {
+/// A fallen leaf of `len` metres with `lobes` waves down each side, 0 for a plain one; `curl` 0 lies
+/// flat.
+#[must_use]
+pub fn leaf_lod(len: f32, lobes: f32, curl: f32, nx: u32, ny: u32, min_px: f32) -> ScatterLod {
     let mut m = Mesh::default();
     for j in 0..=ny {
         for i in 0..=nx {
@@ -216,8 +220,9 @@ pub fn oak_leaf() -> ScatterPrototype {
 
 // ---- plants ----
 
-/// Fern: a rosette of arching fronds.
-fn fern_lod(seed: u64, fronds: u32, pinnae: u32, teeth: u32, min_px: f32) -> ScatterLod {
+/// Fern: a rosette of arching fronds, up to half a metre long.
+#[must_use]
+pub fn fern_lod(seed: u64, fronds: u32, pinnae: u32, teeth: u32, min_px: f32) -> ScatterLod {
     let mut r = Rng::new(seed);
     let mut m = Mesh::default();
     for f in 0..fronds {
@@ -395,46 +400,78 @@ pub(crate) fn lathe(m: &mut Mesh, foot: V3, bend: [f32; 2], sides: u32, profile:
 /// A family of small orange mushrooms. `aux` below 1 is stalk, from 1 to 2 the cap.
 #[must_use]
 pub fn mushrooms() -> ScatterPrototype {
-    let lod = |sides: u32, rings: u32, px: f32| {
-        let mut r = Rng::new(19);
+    let lod = |sides, rings, px| Mushrooms::default().lod(19, sides, rings, px);
+    proto(vec![lod(28, 9, 110.0), lod(12, 4, 30.0), lod(6, 2, 5.0)], 8, true)
+}
+
+/// What a family of mushrooms looks like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mushrooms {
+    pub count: u32,
+    /// Metres to the rim of the cap.
+    pub height: f32,
+    /// Radius of a cap in metres.
+    pub cap: f32,
+    /// Height of the dome for its radius: 0.2 is a plate, 1.5 a bell.
+    pub dome: f32,
+    /// Radius of a stalk in metres.
+    pub stalk: f32,
+}
+
+impl Default for Mushrooms {
+    fn default() -> Self {
+        Self { count: 6, height: 0.034, cap: 0.0125, dome: 0.75, stalk: 0.0017 }
+    }
+}
+
+impl Mushrooms {
+    /// Grows them. A seed is the same family whatever it looks like.
+    #[must_use]
+    pub fn lod(&self, seed: u64, sides: u32, rings: u32, min_px: f32) -> ScatterLod {
+        let mut r = Rng::new(seed);
         let mut m = Mesh::default();
-        for k in 0..6 {
+        // larger caps need more room between them
+        let room = 0.012 * (self.cap / 0.0125).max(self.height / 0.034 * 0.6);
+        for k in 0..self.count {
             let a = k as f32 * 2.4;
-            let rad = 0.012 * (k as f32).sqrt();
+            let rad = room * (k as f32).sqrt();
             let s = r.range(0.55, 1.15) * if k == 0 { 1.25 } else { 1.0 };
-            let (h, cap) = (0.034 * s, 0.0125 * s);
-            let mut prof = vec![(0.0022 * s, -0.004, 0.1), (0.0017 * s, h * 0.5, 0.6), (0.0016 * s, h * 0.93, 0.9)];
+            let (h, cap, stalk) = (self.height * s, self.cap * s, self.stalk / 0.0017 * s);
+            let mut prof = vec![(0.0022 * stalk, -0.004, 0.1), (0.0017 * stalk, h * 0.5, 0.6), (0.0016 * stalk, h * 0.93, 0.9)];
             // gills, rim, then the dome up to the tip
             prof.push((cap * 0.9, h * 0.90, 1.0));
             for q in 0..=rings {
                 let t = q as f32 / rings as f32;
-                prof.push((cap * (t * PI * 0.5).cos().max(0.002), h * 0.90 + cap * 0.75 * (t * PI * 0.5).sin() + 0.0005, 1.05 + 0.9 * t));
+                prof.push((cap * (t * PI * 0.5).cos().max(0.002), h * 0.90 + cap * self.dome * (t * PI * 0.5).sin() + 0.0005, 1.05 + 0.9 * t));
             }
-            lathe(&mut m, [a.cos() * rad, 0.0, a.sin() * rad], [a.cos() * 0.4 * rad / 0.03, a.sin() * 0.4 * rad / 0.03], sides, &prof);
+            let bend = 0.4 * rad / 0.03 * (0.012 / room);
+            lathe(&mut m, [a.cos() * rad, 0.0, a.sin() * rad], [a.cos() * bend, a.sin() * bend], sides, &prof);
         }
-        m.lod(px)
-    };
-    proto(vec![lod(28, 9, 110.0), lod(12, 4, 30.0), lod(6, 2, 5.0)], 8, true)
+        m.lod(min_px)
+    }
 }
 
 /// Twig: a bent tube, 14 cm.
 #[must_use]
 pub fn twig() -> ScatterPrototype {
-    let lod = |sides: u32, segs: u32, min_px: f32| {
-        let mut m = Mesh::default();
-        for j in 0..=segs {
-            let t = j as f32 / segs as f32;
-            let c = [0.006 * (t * 5.0).sin(), 0.003 + 0.006 * (PI * t).sin(), (t - 0.5) * 0.14];
-            let r = 0.0026 * (1.0 - 0.45 * t) * (1.0 + 0.25 * (t * 40.0).sin().max(0.0).powi(6));
-            for i in 0..=sides {
-                let a = TAU * i as f32 / sides as f32;
-                m.vert(add(c, [r * a.cos(), r * a.sin(), 0.0]), [a.cos(), a.sin(), 0.0], [i as f32 / sides as f32, t], (a.sin() * 0.5 + 0.5).max(0.3));
-            }
+    proto(vec![twig_lod(9, 24, 90.0), twig_lod(6, 8, 30.0), twig_lod(3, 2, 6.0)], 9, false)
+}
+
+/// One level of the twig, 14 cm along z.
+#[must_use]
+pub fn twig_lod(sides: u32, segs: u32, min_px: f32) -> ScatterLod {
+    let mut m = Mesh::default();
+    for j in 0..=segs {
+        let t = j as f32 / segs as f32;
+        let c = [0.006 * (t * 5.0).sin(), 0.003 + 0.006 * (PI * t).sin(), (t - 0.5) * 0.14];
+        let r = 0.0026 * (1.0 - 0.45 * t) * (1.0 + 0.25 * (t * 40.0).sin().max(0.0).powi(6));
+        for i in 0..=sides {
+            let a = TAU * i as f32 / sides as f32;
+            m.vert(add(c, [r * a.cos(), r * a.sin(), 0.0]), [a.cos(), a.sin(), 0.0], [i as f32 / sides as f32, t], (a.sin() * 0.5 + 0.5).max(0.3));
         }
-        m.sheet(0, sides, segs, false);
-        m.lod(min_px)
-    };
-    proto(vec![lod(9, 24, 90.0), lod(6, 8, 30.0), lod(3, 2, 6.0)], 9, false)
+    }
+    m.sheet(0, sides, segs, false);
+    m.lod(min_px)
 }
 
 /// A leafy twig cluster for the canopy and for bushes, 60 cm across.

@@ -7,7 +7,7 @@
 //! It shares the sky, the patterns, the picture's targets and the last look
 //! with the wave ([`super::Look`]).
 
-use super::{Bone, CORNER, Corner, DEPTH, Eye, GRID, HDR, HUNG, Hung, Look, Moment, Solid, bake, colour, look, pass_group};
+use super::{Bone, CORNER, Corner, DEPTH, Eye, GRID, HDR, HUNG, Hung, Look, Moment, PLACE, Place, Solid, bake, colour, look, pass_group};
 use crate::dive::site::Site;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable};
@@ -63,7 +63,7 @@ impl Grove {
 }
 
 /// Whose eyes the picture knows, in the order of their kinds (`dive::shape::kind::EYE` and on).
-pub const EYES: [AnimalEye; 11] = [
+pub const EYES: [AnimalEye; 12] = [
     AnimalEye::SeaOtter,
     AnimalEye::Garibaldi,
     AnimalEye::Salmon,
@@ -75,6 +75,7 @@ pub const EYES: [AnimalEye; 11] = [
     AnimalEye::BlueWhale,
     AnimalEye::Orca,
     AnimalEye::SeaLion,
+    AnimalEye::Cormorant,
 ];
 
 /// An animal: its bones are `bones[first..]` of the picture.
@@ -293,7 +294,7 @@ impl Look {
         let group = deep_group(&device, &layout, &params, &floor_v, &net_v, &bones, &eyes_v);
 
         let read = |name: &str, own: &str| std::env::var("SWELL_SHADERS").ok().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.wgsl")).ok()).unwrap_or_else(|| own.to_owned());
-        let source = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, foreplay_quarry::ROCK_LOOK_WGSL, foreplay_reef::REEF_LOOK_WGSL, foreplay_fauna::skin::SKIN_WGSL, foreplay_eyes::EYE_WGSL, shapes, read("deep", include_str!("deep.wgsl")));
+        let source = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", read("common", include_str!("common.wgsl")), foreplay_seaflora::SWAY_WGSL, foreplay_seaflora::SKIN_WGSL, foreplay_quarry::ROCK_LOOK_WGSL, foreplay_reef::REEF_LOOK_WGSL, foreplay_fauna::skin::SKIN_WGSL, &[foreplay_eyes::EYE_WGSL, foreplay_persona::skin_near::SKIN_NEAR_WGSL, foreplay_fauna::fur::FUR_WGSL, foreplay_matsynth::solid::TOOLS_WGSL, &foreplay_matsynth::pile::pile_wgsl()].join("\n"), shapes, read("deep", include_str!("deep.wgsl")));
         let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("deep"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let shared_layout = self.water.get_bind_group_layout(0);
         let lay = |label, groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: groups, immediate_size: 0 });
@@ -305,6 +306,7 @@ impl Look {
         let grid_b = wgpu::VertexBufferLayout { array_stride: 16, step_mode: vertex, attributes: &GRID };
         let corner_b = wgpu::VertexBufferLayout { array_stride: 40, step_mode: vertex, attributes: &CORNER };
         let hung_b = wgpu::VertexBufferLayout { array_stride: size_of::<Hung>() as u64, step_mode: vertex, attributes: &HUNG };
+        let place_b = wgpu::VertexBufferLayout { array_stride: size_of::<Place>() as u64, step_mode: vertex, attributes: &PLACE };
         let piece_b = wgpu::VertexBufferLayout { array_stride: 48, step_mode: each, attributes: &PIECE };
         let beast_b = wgpu::VertexBufferLayout { array_stride: 32, step_mode: each, attributes: &BEAST };
         let plant_b = wgpu::VertexBufferLayout { array_stride: size_of::<SeaVertex>() as u64, step_mode: vertex, attributes: &PLANT };
@@ -350,7 +352,7 @@ impl Look {
         self.reef = Some(Reef {
             ground: pipeline(&full, "floor_vs", Some("floor_fs"), &[&grid_b], Some(true), None),
             ground_dark: pipeline(&dark, "floor_dark", None, &[&grid_b], Some(true), None),
-            own: pipeline(&full, "own_vs", Some("fs"), &[&corner_b], Some(true), None),
+            own: pipeline(&full, "own_vs", Some("fs"), &[&corner_b, &place_b], Some(true), None),
             own_dark: pipeline(&dark, "own_dark", None, &[&corner_b], Some(true), None),
             piece: pipeline(&full, "piece_vs", Some("fs"), &[&corner_b, &piece_b], Some(true), None),
             piece_dark: pipeline(&dark, "piece_dark", None, &[&corner_b, &piece_b], Some(true), None),
@@ -359,7 +361,7 @@ impl Look {
             clear: pipeline(&full, "beast_vs", Some("jelly_fs"), &[&hung_b, &beast_b], Some(false), soft),
             plant: pipeline(&full, "plant_vs", Some("plant_fs"), &[&plant_b, &piece_b], Some(true), None),
             plant_dark: pipeline(&dark, "plant_dark", None, &[&plant_b, &piece_b], Some(true), None),
-            glass: pipeline(&full, "own_vs", Some("glass_fs"), &[&corner_b], Some(false), soft),
+            glass: pipeline(&full, "own_vs", Some("glass_fs"), &[&corner_b, &place_b], Some(false), soft),
             under: pipeline(&full, "top_vs", Some("top_under"), &[&grid_b], Some(true), None),
             over: pipeline(&full, "top_vs", Some("top_over"), &[&grid_b], Some(true), None),
             shafts: pipeline(&full, "full", Some("shafts"), &[], None, None),
@@ -587,6 +589,7 @@ impl Look {
             if let Some(r) = &self.rider {
                 p.set_pipeline(one);
                 p.set_vertex_buffer(0, r.corners.slice(..));
+                if let Some(b) = &self.places_b { p.set_vertex_buffer(1, b.slice(..)); }
                 p.set_index_buffer(r.index.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..r.count, 0, 0..1);
             }
@@ -629,6 +632,7 @@ impl Look {
                 // the glass of the mask, over the face behind it
                 p.set_pipeline(&reef.glass);
                 p.set_vertex_buffer(0, r.corners.slice(..));
+                if let Some(b) = &self.places_b { p.set_vertex_buffer(1, b.slice(..)); }
                 p.set_index_buffer(r.index.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..r.count, 0, 0..1);
             }

@@ -41,14 +41,24 @@ fn player() -> Hero {
 
 #[test]
 fn everyone_in_town_is_in_the_cast() {
+    let latest = foreplay_persona::face_cast::latest_cast();
+    assert!(
+        latest.iter().any(|m| m.name == PLAYER),
+        "PLAYER `{PLAYER}` must belong to latest_cast()"
+    );
     for name in TOWN.iter().chain([&PLAYER]) {
         assert!(foreplay_persona::face_cast::cast_member(name).is_some(), "{name}");
+    }
+    for name in TOWN {
+        let in_lifelike = foreplay_persona::face_lifelike::LIFELIKE.iter().any(|m| m.name == name);
+        let in_v3 = foreplay_persona::face_cast::V3.iter().any(|m| m.name == name);
+        assert!(in_lifelike || in_v3, "TOWN member `{name}` must belong to LIFELIKE or V3");
     }
 }
 
 #[test]
 fn the_rig_has_the_persons_measures() {
-    for name in [PLAYER, "Mei"] {
+    for name in [PLAYER, "Elowen"] {
         let (body, sk) = PersonBody::new(GamePerson::named(name, HAIR).unwrap()).unwrap();
         let ratio = body.driver.leg_ratio;
         assert!((ratio - 1.0).abs() < 0.01, "{name}'s legs are {ratio:.3} of the rig's");

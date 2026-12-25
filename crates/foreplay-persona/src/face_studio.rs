@@ -12,15 +12,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use bevy_math::Vec3;
-use foreplay_people::FaceMuscles;
+use foreplay_people::{FaceMuscles, MicroPulse};
 use foreplay_people::basis::head_size_offset;
 
+use crate::face_anthropometry::{FluctuatingAsymmetry, NaturalHairTone};
 use crate::face_build::{FaceBuild, FaceShift};
 use crate::face_cast::{CastMember, cast_member, default_cast_member};
 use crate::face_control::{FaceControls, FaceMesh, Side, handle_position, handles, on_midline};
 use crate::face_sculpt::MEAN_HEIGHT_CM;
 use crate::face_space::{FaceParams, FaceRig, FaceRigError, vertex_normals};
 use crate::face_tissue::FaceTissue;
+use crate::face_tissue_dynamics::{BiophysicalChromophores, StrainSample, SurfaceStrainSolver};
 use crate::mouth::MouthRig;
 use crate::people_bridge::{
     HeadActor, HeadCarry, cc0_head_offsets, scan_face_offsets, shape_space,
@@ -186,7 +188,19 @@ pub struct Look {
     /// Seconds into their own resting face, under `muscles`
     /// ([`foreplay_people::RestingFace`]); `None` leaves the plain shape.
     pub alive: Option<f32>,
+    /// Optional zero-allocation micro-expression pulse layered inside
+    /// [`foreplay_people::RestingFace`] (single unified blink & micro-life owner).
+    pub pulse: Option<MicroPulse>,
     pub hair: bool,
+    /// Optional physically calibrated natural multi-melanin hair tone override
+    /// (replaces neon cast hair colours when set).
+    pub hair_tone: Option<NaturalHairTone>,
+    /// Optional biological fluctuating asymmetry (`0.5–1.3 mm` natural
+    /// left/right offset) applied smoothly over the settled head.
+    pub fluctuating_asymmetry: Option<FluctuatingAsymmetry>,
+    /// Switchable Cauchy-Green 2D surface-strain wrinkle modulation and
+    /// biophysical dermal flush (off by default for backwards compatibility).
+    pub tissue_dynamics: bool,
     /// Finished light and shade, or quick for a face on the move.
     pub fine: bool,
 }
@@ -201,7 +215,11 @@ impl Default for Look {
             zoom: 1.0,
             muscles: FaceMuscles::default(),
             alive: Some(0.0),
+            pulse: None,
             hair: true,
+            hair_tone: None,
+            fluctuating_asymmetry: None,
+            tissue_dynamics: false,
             fine: false,
         }
     }
@@ -285,6 +303,16 @@ struct Calm {
     params: FaceParams,
     head: Vec<Vec3>,
     actor: Option<HeadActor<'static>>,
+    /// Seated mouth rig for this settled head, reused across animated frames.
+    seated_mouth: Option<MouthRig>,
+    /// Visible skin triangles for the rest (`FaceMuscles::default()`) head.
+    /// Posed expressions still evaluate `visible_faces(&head)` because parted
+    /// lips open the welded lip seam to reveal teeth and tongue.
+    calm_visible_tris: Option<Vec<[u32; 3]>>,
+    /// Cached Cauchy-Green 2D surface-strain solver over the facial ROI.
+    strain_solver: Option<SurfaceStrainSolver>,
+    /// Reusable strain scratch buffer (zero per-frame heap allocation).
+    strain_scratch: Vec<StrainSample>,
 }
 
 /// Draws drafts.
@@ -343,16 +371,21 @@ impl FaceStudio {
             return Err(FaceRigError::NoEyes);
         };
         let m = &match look.alive {
-            Some(t) => sitter.who.resting_face().under(&look.muscles, t),
+            Some(t) => sitter
+                .who
+                .resting_face()
+                .under_with_pulse(&look.muscles, t, look.pulse),
             None => look.muscles,
         };
         let mut params = calm.params.clone();
-        let mut mouth_rig = self.mouth.clone();
-        let head = if *m == FaceMuscles::default() {
+        if let Some(tone) = look.hair_tone {
+            params.hair_colour = tone.linear_vec3();
+        }
+        let is_neutral = *m == FaceMuscles::default();
+        let mut head = if is_neutral {
             calm.head.clone()
         } else {
             let tissue = FaceTissue::of(u64::from(params.seed), draft.build);
-            mouth_rig = mouth_rig.seated(&self.mean_cm, &calm.head);
             let own = tissue.act(m);
             let both = |v: [f32; 2]| 0.5 * (v[0] + v[1]).min(2.0);
             // The wrinkles follow the muscles.
@@ -374,7 +407,66 @@ impl FaceStudio {
                 }
             }
         };
-        let tris = sitter.rig.visible_faces(&head);
+        if look.tissue_dynamics && !is_neutral {
+            let solver = calm.strain_solver.get_or_insert_with(|| {
+                let roi: Vec<u32> = self
+                    .mean_cm
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.y >= 150.0 && p.y <= 171.0 && p.z >= 4.0)
+                    .map(|(i, _)| i as u32)
+                    .collect();
+                SurfaceStrainSolver::build_from_faces(&calm.head, &self.space.faces, &roi)
+            });
+            if calm.strain_scratch.len() != solver.roi_vertex_count() {
+                calm.strain_scratch
+                    .resize(solver.roi_vertex_count(), StrainSample::default());
+            }
+            solver.solve_into(&head, &mut calm.strain_scratch);
+            let scale_m = sitter.height / MEAN_HEIGHT_CM;
+            let eye_y = 162.1 * scale_m;
+            let brow_y = 164.5 * scale_m;
+            let mouth_y = 155.7 * scale_m;
+            let w = solver.summarize_wrinkle_regions(
+                &calm.strain_scratch,
+                &calm.head,
+                eye_y,
+                brow_y,
+                mouth_y,
+            );
+            params.smile = (params.smile * 0.65 + w.smile_fold * 0.55).clamp(0.0, 1.4);
+            params.brow_raise = (params.brow_raise * 0.65 + w.brow_raise * 0.65).clamp(0.0, 1.4);
+            params.frown = (params.frown * 0.65 + w.frown * 0.65).clamp(0.0, 1.4);
+            params.squint = (params.squint * 0.65 + w.squint * 0.65).clamp(0.0, 1.4);
+            let effort = (0.35 * (m.zygomaticus_major[0] + m.zygomaticus_major[1])
+                + 0.30 * (m.corrugator[0] + m.corrugator[1])
+                + 0.35 * m.jaw_open)
+                .clamp(0.0, 1.0);
+            let chroma = BiophysicalChromophores::from_persona_melanin(params.melanin, params.flush)
+                .modulate_from_vitals(0.18 * effort, 0.985, 0.0);
+            chroma.apply_to_face_params(&mut params);
+        }
+        if let Some(fa) = look.fluctuating_asymmetry {
+            // `head` is in metres; pass dimensionless head height ratio relative to MHR mean.
+            let ratio = sitter.height / (MEAN_HEIGHT_CM * 0.01);
+            fa.apply_in_place(&mut head, &self.mean_cm, ratio);
+            params.uneven = params.uneven.max(0.85);
+        }
+        let mouth_rig = if is_neutral {
+            &self.mouth
+        } else {
+            calm.seated_mouth
+                .get_or_insert_with(|| self.mouth.clone().seated(&self.mean_cm, &calm.head))
+        };
+        // `visible_faces` inspects lip-seam stretch to open parted lips for
+        // teeth and tongue, so only neutral frames reuse cached rest triangles.
+        let tris = if is_neutral {
+            calm.calm_visible_tris
+                .get_or_insert_with(|| sitter.rig.visible_faces(&calm.head))
+                .clone()
+        } else {
+            sitter.rig.visible_faces(&head)
+        };
         let nrm = vertex_normals(&head, &tris);
         let marks = place_points(&self.mean_cm, &head, &nrm);
         let mut scene = Scene {
@@ -538,7 +630,81 @@ impl FaceStudio {
             params,
             head,
             actor: None,
+            seated_mouth: None,
+            calm_visible_tris: None,
+            strain_solver: None,
+            strain_scratch: Vec::new(),
         });
+    }
+
+    /// Returns `(settled_head_m, mean_head_cm, height_m)` for `draft`, enabling
+    /// direct clinical craniofacial anthropometry and harmony measurement.
+    ///
+    /// # Errors
+    /// If the face rig cannot be built on this head.
+    pub fn settled_head(&mut self, draft: &FaceDraft) -> Result<(&[Vec3], &[Vec3], f32), FaceRigError> {
+        self.sit(draft)?;
+        self.settle(draft);
+        let (Some(sitter), Some(calm)) = (&self.sitter, &self.calm) else {
+            return Err(FaceRigError::NoEyes);
+        };
+        Ok((&calm.head, &self.mean_cm, sitter.height))
+    }
+
+    /// Evaluates `muscles` on `draft`'s real 3D mesh via [`HeadActor`] and
+    /// measures the central inter-labial vertical gap in millimetres (distance
+    /// between the central upper lip inner border and lower lip inner border
+    /// relative to the closed neutral seam).
+    ///
+    /// # Errors
+    /// If the face rig cannot be built on this head.
+    pub fn measure_posed_lip_gap_mm(
+        &mut self,
+        draft: &FaceDraft,
+        muscles: &FaceMuscles,
+    ) -> Result<f32, FaceRigError> {
+        self.sit(draft)?;
+        self.settle(draft);
+        let (Some(sitter), Some(calm)) = (&self.sitter, &mut self.calm) else {
+            return Err(FaceRigError::NoEyes);
+        };
+        let posed = if *muscles == FaceMuscles::default() {
+            calm.head.clone()
+        } else {
+            let tissue = FaceTissue::of(u64::from(calm.params.seed), draft.build);
+            let actor = calm
+                .actor
+                .get_or_insert_with(|| HeadActor::new(self.space, tissue, &calm.head, sitter.height));
+            actor.pose(muscles)
+        };
+        // Find central upper-lip and lower-lip vertices flanking stomion
+        // (`|x| <= 1.2 cm`, `z >= 12.8 cm`) on the canonical MHR mean head.
+        let mut upper_sum = 0.0_f32;
+        let mut upper_n = 0_u32;
+        let mut lower_sum = 0.0_f32;
+        let mut lower_n = 0_u32;
+        let mut rest_upper_sum = 0.0_f32;
+        let mut rest_lower_sum = 0.0_f32;
+        for (i, m) in self.mean_cm.iter().enumerate() {
+            if m.x.abs() <= 1.2 && m.z >= 12.8 {
+                if (155.85..=156.55).contains(&m.y) {
+                    upper_sum += posed[i].y;
+                    rest_upper_sum += calm.head[i].y;
+                    upper_n += 1;
+                } else if (154.95..=155.65).contains(&m.y) {
+                    lower_sum += posed[i].y;
+                    rest_lower_sum += calm.head[i].y;
+                    lower_n += 1;
+                }
+            }
+        }
+        if upper_n == 0 || lower_n == 0 {
+            return Ok(0.0);
+        }
+        let posed_span_m = (upper_sum / upper_n as f32) - (lower_sum / lower_n as f32);
+        let rest_span_m = (rest_upper_sum / upper_n as f32) - (rest_lower_sum / lower_n as f32);
+        // Convert metre opening beyond the closed resting vermilion contact into mm.
+        Ok(((posed_span_m - rest_span_m) * 1000.0).max(0.0))
     }
 }
 
@@ -731,5 +897,91 @@ mod tests {
         }
         let first = w.drawn.recv().unwrap().unwrap();
         assert_eq!(first.rgb.len(), 96 * 120 * 3);
+    }
+
+    #[test]
+    fn default_draft_opens_on_latest_lifelike_cast() {
+        let (set_name, members) = crate::face_cast::latest_cast_set();
+        assert_eq!(set_name, "lifelike");
+        let draft = FaceDraft::default();
+        assert!(
+            members.iter().any(|m| m.name == draft.cast),
+            "FaceDraft::default() cast `{}` must belong to latest_cast `{set_name}`",
+            draft.cast
+        );
+        assert!(
+            crate::face_cast::latest_cast()
+                .iter()
+                .any(|m| m.name == draft.cast)
+        );
+    }
+
+    #[test]
+    fn cached_seated_mouth_matches_fresh_seating_across_animated_draws() {
+        let mut studio = FaceStudio::new(None);
+        let mut draft = FaceDraft::default();
+        let smile = foreplay_people::Expression::Smile.muscles();
+        let mut speaking = smile;
+        speaking.jaw_open = 0.55;
+
+        let pic1 = studio
+            .draw(&draft, &Look { muscles: smile, ..look() })
+            .unwrap();
+        let cached = studio
+            .calm
+            .as_ref()
+            .and_then(|c| c.seated_mouth.clone())
+            .expect("seated_mouth must be cached after animated draw");
+        let calm_head = studio.calm.as_ref().unwrap().head.clone();
+        let fresh = studio.mouth.clone().seated(&studio.mean_cm, &calm_head);
+        assert_eq!(
+            cached.pose_tongue(&studio.mean_cm, &calm_head, &smile).positions,
+            fresh.pose_tongue(&studio.mean_cm, &calm_head, &smile).positions
+        );
+
+        let _pic_open = studio
+            .draw(&draft, &Look { muscles: speaking, ..look() })
+            .unwrap();
+        assert_eq!(
+            studio.calm.as_ref().and_then(|c| c.seated_mouth.as_ref()),
+            Some(&cached),
+            "seated_mouth must stay cached across animated frames on the same draft"
+        );
+        assert_eq!(
+            cached.pose_tongue(&studio.mean_cm, &calm_head, &speaking).positions,
+            fresh.pose_tongue(&studio.mean_cm, &calm_head, &speaking).positions
+        );
+
+        let pic2 = studio
+            .draw(&draft, &Look { muscles: smile, ..look() })
+            .unwrap();
+        assert_eq!(pic1.rgb, pic2.rgb);
+
+        // Editing the draft invalidates `Calm` and re-seats on the next animated draw.
+        assert!(draft.controls.set("jaw_width", 0.35));
+        let _neutral = studio
+            .draw(&draft, &Look { alive: None, ..look() })
+            .unwrap();
+        assert!(studio.calm.as_ref().unwrap().seated_mouth.is_none());
+        assert!(studio.calm.as_ref().unwrap().calm_visible_tris.is_some());
+
+        let _pic3 = studio
+            .draw(&draft, &Look { muscles: speaking, ..look() })
+            .unwrap();
+        let reseated = studio
+            .calm
+            .as_ref()
+            .and_then(|c| c.seated_mouth.as_ref())
+            .expect("seated_mouth must re-populate after draft edit");
+        let new_calm_head = &studio.calm.as_ref().unwrap().head;
+        let expected = studio.mouth.clone().seated(&studio.mean_cm, new_calm_head);
+        assert_eq!(
+            reseated
+                .pose_tongue(&studio.mean_cm, new_calm_head, &speaking)
+                .positions,
+            expected
+                .pose_tongue(&studio.mean_cm, new_calm_head, &speaking)
+                .positions
+        );
     }
 }
