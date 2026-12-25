@@ -1,8 +1,8 @@
-//! A bat ray gliding over sand, wings on their way up. Its outline is measured
-//! on photographs from above (iNaturalist, CC0). One unit is the width of its
+//! Rays: a bat ray gliding over sand, wings on their way up, and a manta in the
+//! open sea. Their outlines are measured on photographs (iNaturalist). One unit is the width of its
 //! disc; its head points along -x.
 
-use crate::eye::{self, AnimalEye};
+use crate::eye;
 use crate::garibaldi::{noise, ripple};
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::leopard::{GRASS, SAND, bottom, ground};
@@ -10,7 +10,7 @@ use crate::macaw::tube;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::batray::{self, BALL, LOOK};
+use foreplay_fauna::batray::Kind;
 use foreplay_fauna::shape::{nets, slope};
 
 const SKIN: u16 = 1;
@@ -19,46 +19,49 @@ const SPINE: u16 = 3;
 
 pub struct Batray {
     pub tris: Vec<Tri>,
+    kind: &'static Kind,
 }
 
 impl Batray {
     /// `open` shows it without its skin: 1 to the muscles, 2 with its back
     /// opened to the organs and its left wing to the rods.
-    pub fn new(cell: f32, open: u8, rng: &mut Rng) -> Self {
+    pub fn new(kind: &'static Kind, cell: f32, open: u8) -> Self {
         let mut tris = Vec::new();
         if open > 0 {
-            crate::batray_inside::build(&mut tris, open == 2);
+            crate::batray_inside::build(&mut tris, kind, open == 2);
         } else {
-            Self::skin(&mut tris, cell);
+            Self::skin(&mut tris, kind, cell);
         }
-        tube(
-            &mut tris,
-            SPINE,
-            &batray::STING,
-            |t| 0.0034 * (1.0 - t) + 0.0003,
-            10,
-            50,
-        );
+        if let Some(sting) = kind.sting {
+            let thin = |t: f32| 0.0034 * (1.0 - t) + 0.0003;
+            tube(&mut tris, SPINE, &sting, thin, 10, 50);
+        }
         for side in [1.0f32, -1.0] {
-            let at = LOOK * vec3(1.0, 1.0, side);
+            let turn = vec3(1.0, 1.0, side);
+            let at = kind.look * turn;
             eye::set(
                 &mut tris,
-                AnimalEye::BatRay,
+                kind.who,
                 at,
-                [vec3(-0.10, 0.10, side), Vec3::NEG_X],
-                [BALL, 0.76 * BALL],
+                [kind.gaze * turn, Vec3::NEG_X],
+                [kind.ball, kind.clear * kind.ball],
                 |p| p,
             );
         }
-        bottom(&mut tris, rng);
-        Self { tris }
+        Self { tris, kind }
     }
 
-    fn skin(tris: &mut Vec<Tri>, cell: f32) {
-        let far = |p: Vec3| batray::far(p, 1.0, 0.0026);
+    /// The sand it glides over.
+    pub fn over_sand(mut self, rng: &mut Rng) -> Self {
+        bottom(&mut self.tris, rng);
+        self
+    }
+
+    fn skin(tris: &mut Vec<Tri>, kind: &Kind, cell: f32) {
+        let far = |p: Vec3| (kind.far)(p, 1.0, 0.0026);
         let skin = nets(
-            vec3(-0.02, -0.07, -0.52),
-            vec3(0.72, 0.27, 0.52),
+            kind.bounds[0],
+            kind.bounds[1] + vec3(0.02, 0.18, 0.0),
             cell,
             &far,
         );
@@ -67,7 +70,7 @@ impl Batray {
             .iter()
             .map(|&p| {
                 let n = slope(&far, p, cell * 0.8);
-                let c = batray::hide(p, 1.0);
+                let c = (kind.hide)(p, 1.0);
                 corner(p, n, c)
             })
             .collect();
@@ -78,8 +81,8 @@ impl Batray {
             });
         }
         // The whip, twice as long as the body.
-        let whip: Vec<Vec3> = (0..=24).map(|i| batray::whip(i, 24, 1.0)).collect();
-        tube(tris, TAIL, &whip, batray::thick, 20, 500);
+        let whip: Vec<Vec3> = (0..=24).map(|i| (kind.whip)(i, 24, 1.0)).collect();
+        tube(tris, TAIL, &whip, kind.thick, 20, 500);
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
@@ -110,14 +113,14 @@ impl Batray {
                 let near = smooth(0.0016, 0.0003, fine);
                 let g = vec3(noise(q), noise(q + 9.0), noise(q + 23.0)) * (0.05 + 0.08 * near);
                 let colour = if kind == TAIL {
-                    vec3(0.042, 0.034, 0.025)
+                    self.kind.cord
                 } else {
                     c.colour
                 };
                 make(
                     colour * net * (1.0 + 0.10 * near * noise(q * 0.7)),
-                    0.34,
-                    0.045,
+                    self.kind.rough,
+                    0.045 * (0.34 / self.kind.rough).powi(2),
                     (c.n + g).normalize(),
                 )
             }

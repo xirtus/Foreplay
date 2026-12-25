@@ -7,7 +7,8 @@ use super::{
 };
 use crate::coat::smooth;
 use crate::swim::Stroke;
-use bevy_math::{Vec3, vec2, vec3};
+use crate::garibaldi::hash;
+use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 
 pub static GREEN_MORAY: Plan = Plan {
@@ -83,7 +84,7 @@ pub static GREEN_MORAY: Plan = Plan {
         tip: 0.0004,
         strap: &[],
         strap_wide: 0.0,
-        teeth: Teeth::Cones(26, 0.0036),
+        teeth: Teeth::Cones(15, 0.0042),
     },
     // A round hole is all that shows of its gills.
     cover: &[
@@ -175,6 +176,7 @@ pub static GREEN_MORAY: Plan = Plan {
             thick: 0.0010,
             colour: vec3(0.16, 0.17, 0.035),
         }],
+        folds: Some(moray_folds),
         ..BARE
     },
     finlets: None,
@@ -218,11 +220,11 @@ fn moray(s: &Spot) -> Coat {
         rough: 0.27,
         ..Coat::dull(c)
     };
-    let mut c = slime(vec3(0.125, 0.150, 0.030) * (1.0 + 0.26 * big + 0.20 * mid));
+    let mut c = slime(vec3(0.165, 0.150, 0.056) * (1.0 + 0.26 * big + 0.20 * mid));
     // Ochre at the head, brown over the brow, paler at the throat.
     let head = smooth(0.120, 0.030, s.p.x);
     c = c.over(
-        slime(vec3(0.235, 0.165, 0.038)),
+        slime(vec3(0.260, 0.165, 0.060)),
         0.60 * head * (0.7 + 0.6 * mid),
     );
     c = c.over(
@@ -230,9 +232,13 @@ fn moray(s: &Spot) -> Coat {
         0.55 * smooth(0.60, 0.95, s.up + 0.15 * mid),
     );
     c = c.over(
-        slime(vec3(0.285, 0.270, 0.115)),
+        slime(vec3(0.330, 0.285, 0.170)),
         0.60 * smooth(0.36, 0.05, s.up + 0.10 * mid),
     );
+    if s.plain {
+        c.colour *= 1.25;
+        return pores(s, c);
+    }
     // A fine net of brown, and a dust of pale flecks.
     let bent = q + vec3(mid, big, fine) * 0.0022;
     let (d, own) = grains(bent * 330.0);
@@ -244,26 +250,53 @@ fn moray(s: &Spot) -> Coat {
         slime(vec3(0.50, 0.50, 0.24)),
         0.45 * smooth(0.20, 0.10, e) * smooth(0.55, 0.8, own) * smooth(0.3, 0.7, s.up),
     );
-    // The pores along both lips, and folds of loose hide on the throat.
+    c.colour *= 1.0 + 0.14 * fine;
+    pores(s, c)
+}
+
+/// The pores along both lips, and the dark round the gill hole.
+fn pores(s: &Spot, mut c: Coat) -> Coat {
     for x in [0.008, 0.017, 0.027, 0.038] {
         for y in [0.0064, -0.0052] {
             let d = (s.p - vec2(x, y - 0.075 * x)).length();
             c.colour *= 1.0 - 0.80 * smooth(0.0011, 0.0006, d);
         }
     }
-    let loose =
-        smooth(0.060, 0.090, s.p.x) * smooth(0.180, 0.130, s.p.x) * smooth(0.55, 0.25, s.up);
-    let fold = ((s.p.x + 0.5 * s.p.y) * 1500.0 + 5.0 * mid).sin();
-    c.lift += 0.00028 * loose * fold;
-    c.colour *= 1.0 - 0.22 * loose * smooth(0.0, -0.9, fold);
-    // The dark round the gill hole.
     let hole = ((s.p - vec2(0.1430, 0.0)) * vec2(1.0, 0.75)).length();
     c = c.over(
-        slime(vec3(0.020, 0.016, 0.008)),
+        Coat {
+            rough: 0.27,
+            ..Coat::dull(vec3(0.020, 0.016, 0.008))
+        },
         0.85 * smooth(0.0062, 0.0022, hole),
     );
-    c.colour *= 1.0 + 0.14 * fine;
     c
+}
+
+/// Long creases that run back from the corner of the mouth and under the
+/// jaw, over the throat that pumps, as far as the gill hole and past it.
+fn moray_folds(p: Vec2, a: f32) -> [f32; 2] {
+    let behind = smooth(0.062, 0.092, p.x) * smooth(0.225, 0.150, p.x);
+    let under = smooth(0.016, 0.040, p.x) * smooth(0.20, 0.10, a);
+    let on = (behind * smooth(0.66, 0.46, a)).max(under * smooth(0.225, 0.150, p.x));
+    if on <= 0.0 {
+        return [0.0; 2];
+    }
+    // They sway, part and end.
+    let sway = soft_noise(vec2(p.x * 26.0, a * 5.0));
+    let t = (a + 0.030 * sway + 0.35 * (p.x - 0.11)) * 21.0;
+    let own = hash(vec2(t.floor(), 3.0));
+    let here = smooth(-0.35, 0.25, soft_noise(vec2(p.x * 21.0 + 40.0 * own, own * 9.0)) + 0.15);
+    let to = (t - t.floor() - 0.5).abs() * 2.0;
+    // Round between, and sharp where two meet.
+    let round = (1.0 - to.powi(4)).max(0.0) - 0.8;
+    let crease = smooth(0.70, 1.0, to);
+    // Between them the hide is crimped the other way.
+    let crimp = (p.x * 1300.0 + 9.0 * sway + 6.0 * own).sin();
+    [
+        on * (0.0017 * here * round + 0.00016 * crimp),
+        on * here * crease,
+    ]
 }
 
 /// The wolf eel of the cold rocky coast, an old male: a heavy brow, jowls and
@@ -339,12 +372,12 @@ pub static WOLF_EEL: Plan = Plan {
             [0.024, -0.0050],
             [0.040, -0.0130],
         ],
-        gape: 0.17,
-        lip: 0.0056,
+        gape: 0.10,
+        lip: 0.0072,
         tip: 0.0006,
         strap: &[],
         strap_wide: 0.0,
-        teeth: Teeth::Cones(7, 0.0068),
+        teeth: Teeth::Pegs(3, 0.0092),
     },
     cover: &[
         [0.106, 0.0260],
@@ -455,7 +488,10 @@ pub static WOLF_EEL: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: BARE,
+    dress: Dress {
+        folds: Some(wolf_folds),
+        ..BARE
+    },
     finlets: None,
     paint: wolf,
     inside: Inside {
@@ -507,6 +543,15 @@ fn wolf(s: &Spot) -> Coat {
         hide(vec3(0.33, 0.33, 0.33)),
         0.7 * smooth(0.34, 0.08, s.up + 0.08 * mid),
     );
+    if s.plain {
+        // What the ink of the cover leaves: pale, a little violet, warm at the lips.
+        let bar = smooth(-0.2, 0.5, ((s.p.x + 0.010 * mid) * 128.0).sin() + 0.6 * big);
+        let mut c = hide(vec3(0.27, 0.27, 0.29) * (1.0 + 0.30 * big + 0.16 * mid));
+        c.colour *= 1.0 - 0.45 * bar * smooth(0.30, 0.52, s.up) * (1.0 - head);
+        c = c.over(hide(vec3(0.36, 0.345, 0.345) * (1.0 + 0.26 * big + 0.20 * mid)), head);
+        let lips = smooth(0.0085, 0.0030, (s.p.y - crate::garibaldi::along(WOLF_EEL.mouth.cleft, s.p.x)).abs()) * smooth(0.050, 0.036, s.p.x);
+        return c.over(hide(vec3(0.44, 0.34, 0.31)), 0.55 * lips);
+    }
     // Dusky bars across the back, and in them black spots with pale rings.
     let bar = smooth(
         -0.15,
@@ -548,17 +593,51 @@ fn wolf(s: &Spot) -> Coat {
     c = c.over(h, head);
     let (d, _) = grains(bent * 520.0);
     c.colour *= 1.0 - 0.38 * body * smooth(0.52, 0.32, d);
-    // Loose hide: folds about the mouth and over the jowls, lumps on the brow.
-    let d = (s.p - vec2(0.036, -0.012)).length();
-    let ring = smooth(0.034, 0.012, d) * smooth(0.006, 0.012, d);
-    let fold = (d * 1150.0 + 9.0 * mid + 4.0 * big).sin()
-        * smooth(-0.35, 0.25, soft_noise(at * 38.0 + 4.0));
-    c.lift += 0.00042 * ring * fold;
-    c.colour *= 1.0 - 0.28 * ring * smooth(0.0, -0.9, fold);
-    let jowl = smooth(0.030, 0.050, s.p.x) * smooth(0.125, 0.090, s.p.x) * smooth(0.50, 0.25, s.up);
-    let fold = ((s.p.y - 0.25 * s.p.x) * 900.0 + 4.0 * mid).sin();
-    c.lift += 0.00034 * jowl * fold;
-    c.colour *= 1.0 - 0.20 * jowl * smooth(0.0, -0.9, fold);
-    c.lift += head * (0.0016 * mid + 0.0011 * soft_noise(at * 120.0) + 0.00016 * fine);
+    c.lift += head * (0.0011 * soft_noise(at * 120.0) + 0.00016 * fine);
     c
+}
+
+/// Loose hide: thick rolls round the corner of the mouth, jowls, and lumps on
+/// the brow. An old male's head is all pads and cushions.
+fn wolf_folds(p: Vec2, a: f32) -> [f32; 2] {
+    let head = smooth(0.150, 0.100, p.x);
+    if head <= 0.0 {
+        return [0.0; 2];
+    }
+    let at = vec2(p.x, 0.10 * a);
+    let (big, mid) = (soft_noise(at * 32.0 + 3.0), soft_noise(at * 75.0));
+    // Rolls that lie round the corner of the mouth and fade up the cheek.
+    let d = (p - vec2(0.030, -0.009)).length();
+    let rolls = smooth(0.046, 0.022, d) * smooth(0.007, 0.012, d) * smooth(0.030, 0.044, p.x);
+    let t = d * 96.0 + 0.55 * mid;
+    let to = (t - t.floor() - 0.5).abs() * 2.0;
+    let round = (1.0 - to.powi(4)).max(0.0) - 0.8;
+    let crease = smooth(0.66, 1.0, to);
+    // Finer ones run back over jowls and chin.
+    let jowl = smooth(0.012, 0.050, p.x) * smooth(0.135, 0.095, p.x) * smooth(0.42, 0.22, a);
+    let u = (a + 0.05 * mid + 0.8 * (p.x - 0.05)) * 17.0;
+    let tu = (u - u.floor() - 0.5).abs() * 2.0;
+    let here = smooth(-0.3, 0.3, soft_noise(vec2(p.x * 18.0, u.floor() * 3.7)));
+    // Both lips are cushions that hang over the jaws and droop past the corner.
+    let line = if p.x < 0.040 {
+        crate::garibaldi::along(WOLF_EEL.mouth.cleft, p.x)
+    } else {
+        -0.0130 - 0.75 * (p.x - 0.040)
+    };
+    let far = p.y - line;
+    let tall = 0.0098 + 0.0016 * soft_noise(vec2(p.x * 70.0, 5.0));
+    let along_it = smooth(0.003, 0.014, p.x) * smooth(0.064, 0.050, p.x);
+    let v = if far > 0.0 { far / tall } else { -far / (1.25 * tall) };
+    let pad = (1.0 - (2.0 * v - 1.0).powi(2)).max(0.0).sqrt();
+    let edge = smooth(0.17, 0.02, (v - 1.04).abs());
+    // Small tucks run up from the lips.
+    let tuck = (p.x * 900.0 + 3.0 * mid + 9.0 * v).sin() * smooth(0.0, 0.5, v) * smooth(2.0, 1.0, v);
+    let clear = 1.0 - smooth(0.020, 0.010, p.distance(WOLF_EEL.eye.at));
+    [
+        head * clear * (0.0042 * big + 0.0024 * mid)
+            + along_it * (0.0054 * pad - 0.0020 * edge + 0.00045 * tuck)
+            + 0.0046 * rolls * round
+            + 0.0022 * jowl * here * ((1.0 - tu.powi(4)).max(0.0) - 0.8),
+        (rolls * crease).max(along_it * edge).max(0.8 * jowl * here * smooth(0.66, 1.0, tu)),
+    ]
 }

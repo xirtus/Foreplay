@@ -10,7 +10,7 @@ are pictures to pick from and dials for every number behind it, with words for w
 
 | Area | What is there |
 |---|---|
-| People | Pick someone (words narrow the shelf; it opens on the 18 regular faces, and **Characters** has 82 more with stronger features and builds of their own), **Mix** up to five others on a ring by dragging a dot, **Surprise me**: nine new people like the one you have |
+| People | Pick someone (words narrow the shelf; it opens on the 82 regular faces, and **Characters** has 82 more with stronger features and builds of their own), **Mix** up to five others on a ring by dragging a dot, **Surprise me**: nine new people like the one you have |
 | Face | Head, brows, nose, cheeks, jaw and chin, ears, neck. Each can be taken from someone else, by as much as you like |
 | Eyes | Outline, shape, 18 colours (one eye or both), pattern of the iris, whites, lids, lashes |
 | Mouth | Lips, 12 sets of teeth, every tooth dial, bite and gaps, shade of teeth and gums |

@@ -112,6 +112,13 @@ pub trait WorldQuery {
         self.water(p.x, p.z, t)
     }
 
+    /// Height of the water touching `p` without its waves, for whoever plans a way
+    /// ahead and asks thousands of times. Defaults to the height of
+    /// [`WorldQuery::water_at`]; a world with a costly sea answers with its level.
+    fn calm_water(&self, p: Vec3, t: f32) -> Option<f32> {
+        self.water_at(p, t).map(|w| w.height)
+    }
+
     /// The ground's full response under a contact patch at time `t` (grip,
     /// sinking, water, FX). Defaults to [`SurfaceResponse::from_legacy`] of
     /// [`WorldQuery::surface`], which keeps every world driving as before.
