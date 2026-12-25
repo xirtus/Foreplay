@@ -526,7 +526,7 @@ impl Heart {
         let smile = smooth01((self.manner.warm + 0.7) / 0.8);
         let own = usize::from(random(self.person, 13) < 0.5);
         let silent = 1.0 - self.saying;
-        for (k, by) in [(16, 0.5 * smile), (20, 0.16 * smile), (40, 0.3 * smile * silent), (0, 0.18 * smile), (4, 0.5 * (1.0 - smile)), (42, 0.4 * (1.0 - smile) * silent), (18, 0.25 * (1.0 - smile))] {
+        for (k, by) in [(16, 0.7 * smile), (20, 0.16 * smile), (40, 0.3 * smile * silent), (0, 0.18 * smile), (4, 0.5 * (1.0 - smile)), (42, 0.4 * (1.0 - smile) * silent), (18, 0.25 * (1.0 - smile))] {
             for side in 0..2 {
                 // More of it on one side.
                 let by = if side == own { by } else { 0.6 * by };
