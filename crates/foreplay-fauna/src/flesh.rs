@@ -199,9 +199,14 @@ impl Net {
         let [nx, ny, nz] = self.size;
         let mut id = vec![u32::MAX; self.value.len()];
         let (mut points, mut indices) = (Vec::new(), Vec::new());
+        // Nothing passes near most of the cells.
+        let far = 5.0 * self.cell;
         for z in 0..nz - 1 {
             for y in 0..ny - 1 {
                 for x in 0..nx - 1 {
+                    if self.value[self.index(x, y, z)].abs() > far {
+                        continue;
+                    }
                     let corner = |k: usize| {
                         let o = [k & 1, k >> 1 & 1, k >> 2];
                         let v = self.value[self.index(x + o[0], y + o[1], z + o[2])];
@@ -233,6 +238,9 @@ impl Net {
             for y in 1..ny - 1 {
                 for x in 1..nx - 1 {
                     let i = self.index(x, y, z);
+                    if self.value[i].abs() > far {
+                        continue;
+                    }
                     let inside = self.value[i] < 0.0;
                     for axis in 0..3 {
                         if inside == (self.value[i + step[axis]] < 0.0) {
@@ -303,14 +311,18 @@ impl Plan {
         body.vertices = each(points.len(), |i| {
             let mut p = points[i];
             let mut n = Vec3::Y;
-            let shape = |p: Vec3| carved(&self.flesh, &self.hollows, p);
+            // Only what lies close can have a hand in it.
+            let reach = field(&self.flesh, p) + 0.02;
+            let close = |f: &&Flesh| f.distance(p) < reach + f.soft;
+            let near: Vec<Flesh> = self.flesh.iter().filter(close).copied().collect();
+            let shape = |p: Vec3| carved(&near, &self.hollows, p);
             for _ in 0..2 {
                 n = steepest(p, shape);
                 p -= n * (shape(p) / n.length_squared().max(0.25)).clamp(-cell, cell);
             }
             let mut v = self.dress(p, n.normalize_or(Vec3::Y));
             // Bare, wet skin in the nostrils and between the lips.
-            let deep = -field(&self.flesh, p);
+            let deep = -field(&near, p);
             let bare = smooth(0.0006, 0.0025, deep);
             let inner = vec3(0.016, 0.009, 0.009) * smooth(0.016, 0.001, deep);
             v.colour = v.colour.lerp(inner, bare);
@@ -361,6 +373,14 @@ impl Plan {
             pull[f.bone] = pull[f.bone].max(w);
             if d < on.0 {
                 on = (d, f.bone);
+            }
+        }
+        // However thick a lion's neck is, his face belongs to his skull.
+        if matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) && matches!(on.1, bone::NAPE | bone::NECK) {
+            let b = self.bones[bone::HEAD];
+            let along = b.tail - b.head;
+            if (pos - b.head).dot(along) > 0.25 * along.length_squared() {
+                on.1 = bone::HEAD;
             }
         }
         // A skull is hard: only behind the eyes does the neck pull at its skin.
@@ -480,6 +500,7 @@ impl Plan {
         let b = self.bones[id];
         let axis = b.tail - b.head;
         let (tall, up) = (axis.length(), axis.normalize());
+        let cat = matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(_)));
         // One that listens turns them to the front.
         let (out, own) = match self.name {
             // A wolf's is a triangle, broadest at its root.
@@ -491,6 +512,10 @@ impl Plan {
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
             "red squirrel" => (1.0, None),
+            "zebra" => (0.55, Some((0.36, 0.13))),
+            // Broadest where it grows out of the head, and round at the tip.
+            _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),
+            _ if cat => (0.40, Some((0.20, 0.36))),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
@@ -553,14 +578,17 @@ impl Plan {
         let reach = lock.long / steps as f32;
         let (mut p, mut way) = (lock.root, lock.way.normalize_or(Vec3::NEG_Y));
         let own = |k: u64| dice(self.seed + 7, id * 8 + k) - 0.5;
+        let stiff = self.name == "zebra" && lock.bone != bone::TAIL;
         let mut path = vec![(p, Vec3::Y)];
         for i in 0..steps {
             let curl = vec3(own(1), 0.0, own(2)) * 0.35 * (i as f32 * 1.7 + own(3) * 9.0).sin();
-            way = (way + Vec3::NEG_Y * 0.42 + curl * 0.35).normalize();
+            // A zebra's mane stands, but for a little nod at the ends.
+            let fall = if stiff { 0.02 } else { 0.42 };
+            way = (way + Vec3::NEG_Y * fall + curl * if stiff { 0.10 } else { 0.35 }).normalize();
             p += way * reach;
             let gap = field(&self.flesh, p) - 0.006 * (1.0 + own(4));
             let out = slope(&self.flesh, p).normalize_or(Vec3::Y);
-            if gap < 0.0 && lock.bone != bone::TAIL {
+            if gap < 0.0 && lock.bone != bone::TAIL && !stiff {
                 p -= out * gap;
                 way = lie(way, out);
             }
@@ -580,7 +608,12 @@ impl Plan {
             Vertex {
                 pos: c + along.cross(out) * half,
                 normal: (out + along.cross(out) * (u - 0.5)).normalize_or(Vec3::Y),
-                colour: look.colour,
+                // It goes on with the stripes of the neck, dark at the ends.
+                colour: if stiff {
+                    root.colour.lerp(look.colour, smooth(0.50, 0.85, v))
+                } else {
+                    look.colour
+                },
                 rough: look.rough,
                 hair: look.hair,
                 grain: along,

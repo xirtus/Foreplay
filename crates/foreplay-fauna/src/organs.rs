@@ -782,7 +782,7 @@ impl Innards {
 impl Plan {
     fn chart(&self) -> &'static Chart {
         match self.sight {
-            AnimalEye::Horse | AnimalEye::Camel => &HORSE,
+            AnimalEye::Horse | AnimalEye::Zebra | AnimalEye::Camel => &HORSE,
             AnimalEye::Deer => &DEER,
             AnimalEye::Hippo => &HIPPO,
             AnimalEye::Bear => &BEAR,
@@ -790,7 +790,12 @@ impl Plan {
             AnimalEye::Mouse => &MOUSE,
             AnimalEye::Squirrel => &SQUIRREL,
             AnimalEye::Hare => &HARE,
-            AnimalEye::Lynx => &LYNX,
+            AnimalEye::Lynx
+            | AnimalEye::Puma
+            | AnimalEye::Lion
+            | AnimalEye::Tiger
+            | AnimalEye::Leopard
+            | AnimalEye::Bobcat => &LYNX,
             _ => &HUNTER,
         }
     }

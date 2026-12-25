@@ -1483,8 +1483,15 @@ fn beast_of(what: &str) -> Option<Plan> {
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
+        "puma" => Plan::puma(3),
+        "lion" => Plan::lion(3),
+        "lioness" => Plan::lioness(3),
+        "tiger" => Plan::tiger(3),
+        "leopard" => Plan::leopard(3),
+        "bobcat" => Plan::bobcat(3),
         "mouse" => Plan::mouse(3),
         "horse" => Plan::horse(3),
+        "zebra" => Plan::zebra(3),
         "deer" => Plan::deer(3),
         "hare" => Plan::hare(3, 0.0),
         "squirrel" => Plan::squirrel(3),
@@ -1503,6 +1510,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // As many times as long as the head of the wolf as its own is.
     let skull = plan.bones[foreplay_fauna::bone::HEAD];
     let k = skull.head.distance(skull.tail) / 0.29;
+    // A big one is looked at from further off.
+    let far = (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.62).max(1.0);
     let close = matches!(view, "head" | "front" | "face");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
@@ -1583,8 +1592,14 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
     let ahead = (to - eye).normalize();
-    let (cold, warm) = (snowed(ahead), mist(ahead));
-    let backdrop = |d: Vec3| if summer { warm(d) } else { cold(d) };
+    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if beast::savanna(plan.name) {
+        Box::new(dry_trees(ahead))
+    } else if summer {
+        Box::new(mist(ahead))
+    } else {
+        Box::new(snowed(ahead))
+    };
+    let backdrop = |d: Vec3| backdrop(d);
     // Lower without snow to light it from below.
     let sun = (
         if summer { vec3(0.78, 0.36, 0.66) } else { vec3(0.60, 0.52, 0.75) },
@@ -1985,6 +2000,36 @@ fn mist(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
 }
 
 /// A wood of spruces under snow, far out of focus.
+/// Acacias on a hazy grassland, far out of focus.
+fn dry_trees(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+    let right = ahead.cross(Vec3::Y).normalize();
+    let mut r = Rng(29);
+    let mut trees: Vec<[f32; 4]> = (0..46).map(|_| [0; 4].map(|_| r.next())).collect();
+    trees.sort_by(|a, b| b[3].total_cmp(&a[3]));
+    move |d: Vec3| {
+        let (x, y) = (d.dot(right) / d.dot(ahead).max(0.05), d.y);
+        let n = |a: f32, b: f32| macaw::noise(vec2(a, b));
+        let mut c = vec3(0.70, 0.70, 0.66).lerp(vec3(0.42, 0.55, 0.72), smooth(0.02, 0.45, y));
+        // Hills in the haze.
+        let hill = 0.030 + 0.022 * n(x * 2.1, 3.0) + 0.008 * n(x * 6.0, 9.0);
+        c = c.lerp(vec3(0.40, 0.42, 0.42), smooth(hill + 0.012, hill - 0.012, y) * 0.75);
+        for [at, wide, tall, far] in &trees {
+            // A flat crown on a thin stem.
+            let k = 1.30 - 0.95 * far;
+            let (at, top) = ((at - 0.5) * 2.4, (0.045 + 0.055 * tall) * k);
+            let half = (0.040 + 0.045 * wide) * k;
+            let out = (x - at) / half;
+            let deep = (0.022 * k * (1.0 - out * out).max(0.0).sqrt()) * (1.0 + 0.5 * n(x * 40.0, 7.0 * wide));
+            let crown = smooth(1.35, 0.55, (y - top).abs() / deep.max(0.004)) * smooth(1.15, 0.80, out.abs());
+            let stem = smooth(0.006, 0.002, (x - at).abs()) * smooth(top, top - 0.01, y) * smooth(-0.03, -0.01, y);
+            let green = vec3(0.105, 0.115, 0.050).lerp(vec3(0.40, 0.41, 0.36), 0.75 * far);
+            c = c.lerp(green, crown.max(0.7 * stem));
+        }
+        // The grass goes on to the foot of the trees.
+        c.lerp(vec3(0.44, 0.34, 0.19), smooth(0.004, -0.012, y + 0.004 * n(x * 9.0, 1.0)))
+    }
+}
+
 fn snowed(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     let right = ahead.cross(Vec3::Y).normalize();
     let mut r = Rng(41);

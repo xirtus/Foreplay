@@ -717,6 +717,13 @@ fn main() {
         "snowhare" => Plan::hare(seed, 1.0),
         "wolf" => Plan::wolf(seed),
         "lynx" => Plan::lynx(seed),
+        "puma" => Plan::puma(seed),
+        "lion" => Plan::lion(seed),
+        "lioness" => Plan::lioness(seed),
+        "tiger" => Plan::tiger(seed),
+        "leopard" => Plan::leopard(seed),
+        "bobcat" => Plan::bobcat(seed),
+        "zebra" => Plan::zebra(seed),
         "hippo" => Plan::hippo(seed),
         _ => Plan::deer(3),
     };
@@ -730,7 +737,7 @@ fn main() {
         body.indices.len() / 3
     );
     let depth = get(6, "skin");
-    let bones = (depth != "skin").then(|| plan.skeleton(0.007 * plan.hip));
+    let bones = (depth != "skin").then(|| plan.skeleton(if get(4, "side") == "head" { 0.003 } else { 0.007 } * plan.hip));
     let inside = (depth == "organs").then(|| {
         let all = plan.innards(0.006 * plan.hip);
         for o in all.organs.iter().filter(|o| o.litres > 0.0) {

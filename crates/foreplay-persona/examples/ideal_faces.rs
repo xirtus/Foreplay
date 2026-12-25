@@ -137,7 +137,7 @@ const APART: [(&str, &[(&str, f32)]); 82] = [
     ("Stig", &[("nose length", 7.0), ("nose width", 6.0), ("nose to chin", 7.0), ("jaw corners", 6.0), ("chin width", 6.0), ("eye opening", -2.0), ("brow to eye", -2.0)]),
     ("Mabel", &[("nose width", 6.0), ("face width", 5.0), ("mouth width", 6.0), ("lip height", 3.0), ("eye opening", -1.0)]),
     ("Rufus", &[("nose length", -5.0), ("nose width", 4.0), ("nose to chin", -4.0), ("chin width", -4.0), ("eye opening", 1.5), ("mouth width", -3.0)]),
-    ("Ximena", &[("jaw corners", 11.0), ("jaw middle", 8.0), ("nose width", 5.0), ("nose length", 5.0), ("lip height", 4.0), ("chin width", 4.0)]),
+    ("Ximena", &[("jaw corners", 4.0), ("jaw middle", 2.0), ("nose width", 3.0), ("nose length", 4.0), ("lip height", 4.0), ("chin width", 0.0)]),
     ("Emeka", &[("face width", -6.0), ("jaw corners", -7.0), ("nose to chin", 6.0), ("lip height", 6.0), ("eye tilt", 4.0), ("between eyes", 3.0)]),
     ("Perpetua", &[("nose length", 6.0), ("nose to chin", 6.0), ("chin width", -4.0), ("eye opening", 1.0), ("lip height", -4.0), ("face width", -3.0)]),
     ("Zoltan", &[("nose length", 11.0), ("nose width", 2.0), ("between eyes", -4.0), ("face width", -6.0), ("brow to eye", 1.0), ("nose to chin", 4.0)]),

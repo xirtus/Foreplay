@@ -1,6 +1,8 @@
 //! Coats of the wild animals with paws.
 
+use crate::cat_coat::Cat;
 use crate::coat::{Skin, Spot, noise, smooth};
+use crate::cats::in_tail;
 use crate::plan::{Bone, bone, dice};
 use bevy_math::{Vec3, vec2, vec3};
 
@@ -13,6 +15,8 @@ pub enum Wild {
     Wolf,
     Lynx,
     Camel,
+    /// Any cat but the lynx.
+    Cat(Cat),
     Hippo,
     /// How much of the winter coat is through, in hundredths.
     Hare { white: u8 },
@@ -29,6 +33,9 @@ pub(crate) struct Place {
     pub brow: f32,
     /// 1 on the throat side of the neck, -1 along the mane.
     pub under: f32,
+    /// How much it faces up, and how much it faces the other legs.
+    pub top: f32,
+    pub inside: f32,
     /// In front of the foot, where a nail is.
     pub nail: bool,
     /// Wobble, so that no border is a clean line.
@@ -72,6 +79,8 @@ impl Skin {
                 let along = (b.tail - b.head).normalize_or(Vec3::Z);
                 n.dot(vec3(0.0, -along.z, along.y))
             },
+            top: n.y,
+            inside: -n.x * q.x.signum(),
             nail: q.z > bones[on].tail.z / self.size + 0.040,
             w: noise(q * 18.0, self.seed + 1),
             mottle: noise(q * 8.0, self.seed) * 0.12 + noise(q * 34.0, self.seed) * 0.10,
@@ -83,6 +92,7 @@ impl Skin {
             Wild::Wolf => self.wolf_at(&place, bones),
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
+            Wild::Cat(cat) => self.cat_at(cat, &place, bones),
             Wild::Hippo => Spot {
                 colour: crate::hippo::dye(q).0,
                 hair: 0.0,
@@ -93,7 +103,8 @@ impl Skin {
             Wild::Elk { bull } => self.elk_at(&place, n, bull),
         };
         // Pads under the feet.
-        if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 && !matches!(who, Wild::Hare { .. } | Wild::Squirrel) {
+        let soled = matches!(who, Wild::Hare { .. } | Wild::Squirrel);
+        if on >= bone::LEGS && !in_tail(on) && !soled && n.y < -0.55 && q.y < 0.035 {
             spot = Spot {
                 colour: BARE * 1.6,
                 hair: 0.0,
@@ -827,14 +838,14 @@ impl Skin {
 
     /// `across` is 1 at the edge near the middle of the head, -1 at the other.
     pub(crate) fn wild_ear(&self, who: Wild, across: f32, up: f32, inside: bool) -> Spot {
-        if let Wild::Hare { white } = who {
-            return self.hare_ear(across, up, inside, f32::from(white) * 0.01);
-        }
-        if let Wild::Elk { .. } = who {
-            return self.elk_ear(across, up, inside);
-        }
-        if who == Wild::Squirrel {
-            return self.squirrel_ear(across, up, inside);
+        match who {
+            Wild::Hare { white } => {
+                return self.hare_ear(across, up, inside, f32::from(white) * 0.01);
+            }
+            Wild::Elk { .. } => return self.elk_ear(across, up, inside),
+            Wild::Squirrel => return self.squirrel_ear(across, up, inside),
+            Wild::Cat(cat) => return self.cat_ear(cat, across, up, inside),
+            _ => {}
         }
         let rim = if who == Wild::Wolf && inside {
             smooth(0.90, 1.0, across.abs()).max(smooth(0.90, 1.0, up))
@@ -862,6 +873,7 @@ impl Skin {
                     0.030 - 0.014 * up,
                 )
             }
+            Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Mouse => (vec3(0.30, 0.175, 0.140), vec3(0.24, 0.150, 0.115), 0.004),
             Wild::Wolf => {
                 // Long pale hair closes over the opening; the back is rusty.
