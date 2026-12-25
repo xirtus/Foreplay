@@ -1,13 +1,15 @@
 use super::*;
 
 /// Every kind, with a wing about like its own.
-const ALL: [(&str, Way, [f32; 3]); 11] = [
+const ALL: [(&str, Way, [f32; 3]); 13] = [
     ("western gull", WESTERN_GULL, [0.13, 0.15, 0.39]),
     ("brown pelican", PELICAN, [0.27, 0.32, 0.45]),
     ("cormorant", CORMORANT, [0.14, 0.15, 0.31]),
     ("tern", TERN, [0.08, 0.09, 0.30]),
     ("frigatebird", FRIGATEBIRD, [0.21, 0.26, 0.65]),
     ("condor", CONDOR, [0.35, 0.36, 0.75]),
+    ("eagle", EAGLE, [0.22, 0.23, 0.51]),
+    ("vulture", VULTURE, [0.17, 0.18, 0.48]),
     ("crow", CROW, [0.09, 0.11, 0.28]),
     ("owl", OWL, [0.13, 0.15, 0.37]),
     ("flamingo", FLAMINGO, [0.14, 0.15, 0.42]),
@@ -76,6 +78,7 @@ fn beats_follow_from_weight_and_wings() {
         (PELICAN, 2.65, 2.10, 0.45),
         (CORMORANT, 1.41, 1.16, 0.179),
         (FRIGATEBIRD, 1.52, 2.29, 0.408),
+        (VULTURE, 1.55, 1.75, 0.442),
     ] {
         let is = beats(weight, span, area);
         assert!(

@@ -18,7 +18,8 @@
 //!
 //! Measured, unless a constant says "a guess":
 //! * beats a second: 32 kinds, with herring gull 3.05, brown pelican 3.01,
-//!   double-crested cormorant 5.03, magnificent frigatebird 2.24: Pennycuick
+//!   double-crested cormorant 5.03, magnificent frigatebird 2.24, turkey
+//!   vulture 2.99, bald eagle 2.72: Pennycuick
 //!   1990 (doi 10.1242/jeb.150.1.171). For kinds not measured, [`beats`]: from
 //!   weight, span and wing area, Pennycuick 1996 (doi
 //!   10.1242/jeb.199.7.1613).
@@ -171,6 +172,34 @@ pub const CONDOR: Way = Way {
     shake: 1.7,
     still: [3.0, 1.0, 0.0],
     ..GULL
+};
+
+/// The golden eagle: the bald eagle's 2.72 beats a second for a wing a bit
+/// shorter, by [`beats`]; a few deep strokes, then a glide on level wings.
+pub const EAGLE: Way = Way {
+    beats: [2.9, 3.4],
+    down: 0.52,
+    stroke: [56.0, 72.0],
+    high: 8.0,
+    open: [0.66, 0.58],
+    limp: [0.32, 0.66],
+    late: 0.12,
+    shake: 1.8,
+    still: [2.0, 0.0, 6.0],
+};
+
+/// The turkey vulture (1.55 kg, 2.99 beats a second): loose, deep strokes that
+/// look too much for it, and it glides with its wings held up in a V.
+pub const VULTURE: Way = Way {
+    beats: [2.99, 3.5],
+    stroke: [59.0, 72.0],
+    high: 12.0,
+    open: [0.68, 0.60],
+    limp: [0.36, 0.68],
+    late: 0.14,
+    shake: 1.8,
+    still: [11.0, 2.0, 4.0],
+    ..EAGLE
 };
 
 /// The American crow: rows steadily, and shuts its wings hard on the way up.

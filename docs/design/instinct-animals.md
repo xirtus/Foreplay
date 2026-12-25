@@ -26,7 +26,7 @@ others. The originals are not touched by it.
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Bat ray, turtle, sea lion, otter, jellyfish, crabs | their own code in Fauna |
 | Deer, horse, bear, raccoon, mouse, wolf, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
-| Gull, pelican, cormorant, tern, frigatebird, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
+| Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
 | Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
 | Hummingbird, insects, snakes, spiders, hare, squirrel, crocodile, alligator | their own code in Fauna |
 
@@ -154,6 +154,8 @@ decides when it beats and where it goes, and draws the wing in to fall or sit.
 | Double-crested cormorant | 5.03 | 65° | 0.70 |
 | Elegant tern | 3.77 | 67° | 0.64 |
 | Magnificent frigatebird | 2.24 | 55° | 0.66 |
+| Golden eagle | 2.9 | 56° | 0.66 |
+| Turkey vulture | 2.99 | 59° | 0.68 |
 | Condor | 2.7 | 52° | 0.80 |
 | American crow | 4.8 | 69° | 0.52 |
 
