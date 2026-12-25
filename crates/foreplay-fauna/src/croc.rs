@@ -630,7 +630,7 @@ impl Croc {
             let over = q.y - (0.114 - 0.17 * (s - 0.775));
             let on = smooth(0.755, 0.785, s) * smooth(0.905, 0.885, s) * smooth(0.03, 0.0, d.abs());
             d + on
-                * (0.0066 * (-(over / 0.0042).powi(2)).exp()
+                * (0.0036 * (-(over / 0.0046).powi(2)).exp()
                     - 0.0130 * (-((over - 0.0140) / 0.0090).powi(2)).exp())
         } else {
             // An alligator's flap is long: the slit under it starts at the eye.
@@ -1150,6 +1150,17 @@ impl Croc {
             let own = smooth(0.05, 0.45, noise(q * 38.0 + 4.0));
             c = c.lerp(vec3(0.235, 0.230, 0.215), 0.55 * line * own);
             c *= 1.0 + 0.12 * noise(q * 190.0) + 0.07 * noise(q * 420.0);
+            // Dark lines between the flat scales round its nostrils, the pads on
+            // its snout and the knobs of its brow.
+            let line = |gap: f32| smooth(0.13, 0.02, gap);
+            let knob = smooth(0.24, 0.14, s) * smooth(0.040, 0.065, lip);
+            let brow = smooth(0.026, 0.044, self.from_eye(m).y)
+                * smooth(0.115, 0.075, self.from_eye(m).length());
+            let own = smooth(-0.25, 0.45, noise(q * 26.0)) * smooth(0.03, 0.06, lip);
+            let seams = (knob * line(cells(bent(q, 0.010, 20.0) * 29.0).0))
+                .max(brow * line(cells(bent(q, 0.006, 20.0) * 44.0).0))
+                .max(0.45 * own * line(cells(bent(q, 0.010, 12.0) * vec3(38.0, 38.0, 21.0)).0));
+            c *= 1.0 - 0.50 * seams;
         }
         // Its smooth back of the nose shines under the sky.
         let mut wet = if gator {
@@ -1236,7 +1247,10 @@ impl Croc {
                     0.04 + 0.12 * low
                 },
             );
-            c *= 1.0 - 0.75 * smooth(0.0026, 0.0010, k) * smooth(-0.0060, -0.0010, k).max(0.6);
+            c *= 1.0
+                - if gator { 0.75 } else { 0.45 }
+                    * smooth(0.0026, 0.0010, k)
+                    * smooth(-0.0060, -0.0010, k).max(0.6);
             if gator {
                 // Outside the beads runs a dark brown furrow, and below the eye
                 // and behind it a row of yellow plates with black cracks.

@@ -254,10 +254,24 @@ const EAR: [[f32; 2]; 16] = [
 
 /// How far outside that outline a place is.
 fn outline(p: Vec2) -> f32 {
+    // A round line through those places, four steps from each to the next.
+    static ROUND: OnceLock<Vec<Vec2>> = OnceLock::new();
+    let round = ROUND.get_or_init(|| {
+        let n = EAR.len();
+        let at = |i: usize| Vec2::from(EAR[i % n]);
+        (0..4 * n)
+            .map(|k| {
+                let (i, t) = (k / 4, (k % 4) as f32 / 4.0);
+                let (a, b, c, d) = (at(i + n - 1), at(i), at(i + 1), at(i + 2));
+                let bend = 2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a);
+                b + 0.5 * t * (c - a + t * bend)
+            })
+            .collect()
+    });
     let mut d = f32::MAX;
     let mut inside = false;
-    for i in 0..EAR.len() {
-        let (a, b) = (Vec2::from(EAR[i]), Vec2::from(EAR[(i + 1) % EAR.len()]));
+    for i in 0..round.len() {
+        let (a, b) = (round[i], round[(i + 1) % round.len()]);
         let (e, w) = (b - a, p - a);
         d = d.min((w - e * (w.dot(e) / e.length_squared()).clamp(0.0, 1.0)).length());
         if (a.y > p.y) != (b.y > p.y) && p.x < e.x * w.y / e.y + a.x {
