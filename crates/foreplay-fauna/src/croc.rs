@@ -465,7 +465,7 @@ impl Croc {
             along(f.lips, s.max(0.02)),
             along(f.chin, back),
         );
-        let upper = dome(m.x, q.y - l, ahead, vec3(w, t - l, nose), 2.7).max(l - q.y - 0.004);
+        let upper = dome(m.x, q.y - l, ahead, vec3(w, t - l, nose), 2.7).max(l - q.y);
         let under = 0.94 - 0.03 * smooth(0.25, 0.10, s);
         let lower = dome(
             m.x,
@@ -656,7 +656,7 @@ impl Croc {
             // the lower, and a slit that runs on from the corner behind.
             let up = smooth(-0.004, 0.006, e.y);
             let round = vec2(
-                (e.x + 0.001) / 0.0520,
+                e.x / if e.x > 0.0 { 0.0640 } else { 0.0500 },
                 (e.y - 0.07 * e.x) / (0.0255 + 0.0055 * up),
             );
             let x = (round.length() - 1.0) * 0.030 / 0.0019;
@@ -831,7 +831,7 @@ impl Croc {
             // Old water and iron stain the lower jaw orange.
             let rust = smooth(0.004, -0.012, lip) * smooth(0.92, 0.45, s) * smooth(-0.03, 0.03, s);
             let own = smooth(-0.45, 0.45, noise(q * 9.0 + 5.0) + 0.6 * noise(q * 27.0));
-            c = c.lerp(vec3(0.42, 0.200, 0.062), 0.72 * rust * own);
+            c = c.lerp(vec3(0.46, 0.190, 0.045), 0.85 * rust * own);
         }
         // Dark blotches.
         let spot = smooth(0.12, 0.42, noise(q * 17.0 + 3.0) + 0.5 * noise(q * 41.0));
@@ -867,7 +867,7 @@ impl Croc {
             let skin = if gator {
                 vec3(0.050, 0.047, 0.042)
             } else {
-                vec3(0.330, 0.262, 0.160)
+                vec3(0.300, 0.242, 0.140)
             };
             let fleck = smooth(
                 -0.02,
@@ -887,7 +887,7 @@ impl Croc {
                 edge * if gator {
                     0.72 + 0.12 * low
                 } else {
-                    0.45 + 0.25 * low
+                    0.30 + 0.35 * low
                 },
             );
             c *= 1.0 - 0.75 * smooth(0.0026, 0.0010, k) * smooth(-0.0060, -0.0010, k).max(0.6);
@@ -924,30 +924,33 @@ impl Croc {
             let own = |o: f32| hash(vec3(k as f32, o, 3.0)) - 0.5;
             let (up, low) = self.lips(s);
             let y = if from > 0.0 { up } else { low };
-            // Out to where the skin is.
-            let mut x = along(f.wide, s) * 1.15;
-            for _ in 0..60 {
-                let d = self.head(vec3(x, y + from * 0.010, -s));
-                if d < 0.0005 {
-                    break;
+            // Out to where the skin is, at a height.
+            let skin = |y: f32| {
+                let mut x = along(f.wide, s) * 1.15;
+                for _ in 0..60 {
+                    let d = self.head(vec3(x, y, -s));
+                    if d < 0.0005 {
+                        break;
+                    }
+                    x -= d.max(0.0004) * 0.7;
                 }
-                x -= d.max(0.0004) * 0.7;
-            }
+                x
+            };
             let thick = if self == Self::Crocodile {
-                0.19 * long + 0.0044
+                0.19 * long + 0.0060
             } else {
-                0.23 * long + 0.0018
+                0.26 * long + 0.0040
             };
-            // A lower tooth stands a little further in, in the notch.
-            let deep = if from < 0.0 && self == Self::Crocodile {
-                0.0010
-            } else {
-                0.30 * thick
-            };
-            let root = vec3(x - deep, y + from * 0.006, -s);
-            let out = if from < 0.0 { 0.02 } else { 0.05 };
-            let tip =
-                root + vec3(out + 0.10 * own(1.0), -from, 0.10 + 0.25 * own(2.0)) * (long + 0.006);
+            // Its root is inside the gum. It comes out from under the edge of
+            // the lip and lies on the skin across from it.
+            let root = skin(y + from * 0.012).min(skin(y + from * 0.005)) - thick - 0.0045;
+            let root = vec3(root, y + from * 0.012, -s);
+            let end = y - from * (1.12 * long + 0.002);
+            let tip = vec3(
+                skin(end).max(root.x) + (0.45 + 0.3 * own(1.0)) * thick,
+                end,
+                root.z + (0.10 + 0.25 * own(2.0)) * long,
+            );
             all.push((root, tip, thick));
         }
         all

@@ -109,7 +109,7 @@ impl Beast {
                         (vec3(0.50, 0.38, 0.22), vec3(0.72, 0.66, 0.52))
                     };
                     let c = base
-                        .lerp(point, smooth(0.05, 0.80, v + stain));
+                        .lerp(point, smooth(0.25, 1.05, v + stain));
                     let n = (out + long.normalize() * 0.25).normalize();
                     crate::corner(
                         place(q * side),
