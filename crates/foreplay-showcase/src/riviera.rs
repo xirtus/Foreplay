@@ -11,7 +11,7 @@ use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Shelf, Value};
 use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
 use foreplay_riviera::church::Structure;
 use foreplay_riviera::house::House;
-use foreplay_riviera::kinds::{CLEAR, GLOW, LAMP, SIGNAL, plain_colour};
+use foreplay_riviera::kinds::{CLEAR, GLOW, ICE, LAMP, SIGNAL, plain_colour};
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -134,11 +134,21 @@ pub fn bend(solid: &mut Mesh, role: &str, own: &[(&str, f32)], wet: f32, way: im
         if v.mat == mat::WORN_STONE {
             // worn stone wants to know where the ground is
             v.color[3] = if v.normal[1] > 0.7 { p.y } else { wet };
+            if v.normal[1] > 0.7 {
+                underfoot(v);
+            }
         } else if v.mat == mat::PLASTER {
             v.aux = damp;
             v.color[3] = p.y + 4.0;
         }
     }
+}
+
+/// Worn stone that lies flat to walk on is sawn and honed, not carved.
+fn underfoot(v: &mut crate::mesh::Vertex) {
+    v.mat = mat::FLAGSTONE;
+    v.aux += 1.0;
+    v.color[3] = 1.0;
 }
 
 /// Puts a role at a place, its front turned by `yaw` about the vertical.
@@ -216,12 +226,13 @@ fn solid(b: Baked) -> Mesh {
             continue;
         }
         let (mat, aux) = match p.stuff {
-            Stuff::Glass if [GLOW, LAMP, SIGNAL].contains(&p.tint) => (mat::EMISSIVE, 0.0),
+            Stuff::Glass if [GLOW, ICE, LAMP, SIGNAL].contains(&p.tint) => (mat::EMISSIVE, 0.0),
             Stuff::Glass | Stuff::StainedGlass => (mat::GLASS_DARK, 0.0),
             Stuff::Dark => (mat::IRON, 0.0),
             Stuff::GlazedTile | Stuff::Steel | Stuff::PaintedSteel => (mat::GLOSS_PAINT, 0.0),
             Stuff::Bronze | Stuff::Verdigris => (mat::COPPER, 0.72),
-            Stuff::Lead | Stuff::Zinc => (mat::METAL, 0.0),
+            Stuff::Lead | Stuff::Zinc | Stuff::Aluminium => (mat::METAL, 0.0),
+            Stuff::Concrete => (mat::CONCRETE, 0.0),
             Stuff::WroughtIron | Stuff::CastIron => (mat::IRON, 0.0),
             Stuff::Terracotta => (mat::TERRACOTTA, 0.0),
             Stuff::PaintedWood => (mat::WOOD_PAINT, 0.0),
