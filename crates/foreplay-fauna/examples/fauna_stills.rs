@@ -6,7 +6,7 @@ use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
 use foreplay_eyes::{Eye, EyeRecipe};
 use foreplay_fauna::{
-    Act, AnimalEye, Body, Creature, Head, Intent, Plan, Pose, Vertex, Walker, bone,
+    Act, AnimalEye, Body, Creature, Effort, Head, Intent, Plan, Pose, Vertex, Walker, bone,
 };
 
 const SS: usize = 2;
@@ -895,6 +895,9 @@ fn main() {
         let turned = Quat::from_rotation_y(walker.yaw);
         let mut camera = match view.as_str() {
             "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
+            // From so far that nothing is foreshortened, to lay over a photograph.
+            "flat" => Camera::new(c + vec3(16.0, 0.0, 0.0) * k, c, 8.0),
+            "flatfront" => Camera::new(c + vec3(0.0, 0.0, 16.0) * k, c, 8.0),
             "back" => Camera::new(c + vec3(2.2, 0.7, -3.4) * k, c, 1.9),
             "head" | "face" | "profile" => {
                 let bone = plan.bones[5];
@@ -926,20 +929,32 @@ fn main() {
             ),
         };
         camera.fine = (plan.hip / 0.6).min(1.0);
+        if view.starts_with("flat") {
+            println!("flat: {:.2} pixels a metre, middle at {:.4} {:.4}", 0.5 * h as f32 / k, c.y, c.z);
+        }
+        // `drawn`: as its body was drawn, before any walker bends it.
+        let mut pose = walker.pose();
+        if what == "drawn" {
+            pose.effort = Effort::default();
+            for (j, (id, b)) in pose.joints.iter_mut().zip(plan.bones.iter().enumerate()) {
+                println!("bone {id}: {:.1} degrees, moved {:.3}", j.0.to_axis_angle().1.to_degrees(), j.1 - walker.at - b.head);
+                *j = (Quat::IDENTITY, walker.at + b.head);
+            }
+        }
         let pic = {
             let shape = layer(
                 &body,
                 bones.as_ref(),
                 inside.as_ref(),
                 depth == "muscles",
-                &walker.pose(),
+                &pose,
             );
             let middle = walker.at + Vec3::Y * 0.6 * camera.fine;
             draw(
                 &shape,
                 &body,
                 &eye,
-                (&walker.pose(), middle),
+                (&pose, middle),
                 &camera,
                 (w, h),
                 &ground,

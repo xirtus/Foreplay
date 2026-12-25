@@ -970,16 +970,16 @@ impl Skin {
         let spot = noise(p.q * vec3(grain, grain, grain * 0.72), self.seed + 9);
         let spot = smooth(0.22, 0.42, spot);
         if p.on != bone::HEAD {
-            blend(&mut c, red * 0.62, smooth(0.70, 0.80, p.q.y) * 0.6);
+            blend(&mut c, red * 0.62, smooth(0.50, 0.575, p.q.y) * 0.45);
             blend(
                 &mut c,
                 white,
-                smooth(0.53, 0.45, p.q.y + p.w * 0.02) * if limb { 0.25 } else { 0.95 },
+                smooth(0.375, 0.315, p.q.y + p.w * 0.02) * if limb { 0.25 } else { 0.95 },
             );
-            blend(&mut c, black, spot * 0.62);
+            blend(&mut c, black, spot * if limb { 0.30 } else { 0.10 });
         }
         if limb {
-            hair = 0.028 - 0.012 * smooth(0.45, 0.20, p.q.y);
+            hair = 0.028 - 0.012 * smooth(0.36, 0.16, p.q.y);
         }
         if p.on == bone::TAIL {
             blend(&mut c, black, smooth(0.52, 0.62, self.tail_way(p, bones)));
