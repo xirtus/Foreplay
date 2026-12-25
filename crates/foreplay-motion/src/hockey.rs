@@ -1215,8 +1215,18 @@ mod tests {
         let (mut puck, mut now) = (puck(0.0, 90.0), Icing::default());
         let (mut free, mut held, mut high, mut turn) = ([9.0f32, -9.0f32], [9.0f32, -9.0f32], [9.0f32, -9.0f32], 0.0f32);
         let mut was: Option<Quat> = None;
+        let (mut before, mut quick): (Option<[Quat; 3]>, f32) = (None, 0.0);
         for i in 0..60 * 8 {
             me.step(DT, Want::Skate(Vec3::Z * 8.4), &mut puck, true, &[], &mut now);
+            let elbow = {
+                let (g, arm) = (&now.body, me.one.joints.arms[me.low]);
+                [1, 2, 3].map(|n| g.rot[arm[n]])
+            };
+            if let Some(w) = &before {
+                let d: [f32; 3] = std::array::from_fn(|n| elbow[n].angle_between(w[n]) / DT);
+                quick = quick.max(d.into_iter().fold(0.0, f32::max));
+            }
+            before = Some(elbow);
             if i < 60 * 5 {
                 continue;
             }
@@ -1233,8 +1243,8 @@ mod tests {
                 println!("free {a:.2} held {b:.2}");
             }
         }
-        println!("free {free:.2?} held {held:.2?} high {high:.2?} turns {turn:.1} loose {}", me.loose);
-        assert!(free[0] < -0.22 && free[1] > 0.15 && held[1] - held[0] > 0.05 && high[1] < -0.02 && turn < 14.0);
+        println!("free {free:.2?} held {held:.2?} high {high:.2?} turns {turn:.1}, letting go {quick:.1}");
+        assert!(free[0] < -0.22 && free[1] > 0.15 && held[1] - held[0] > 0.05 && high[1] < -0.02 && turn < 8.0 && quick < 12.0);
     }
 
     #[test]

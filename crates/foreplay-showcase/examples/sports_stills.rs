@@ -55,7 +55,7 @@ const POND: [Look; 4] = [
 const STREET: [Look; 4] = [
     ("Imani", &[("cords", Some([0.030, 0.085, 0.075])), ("sweatshirt", Some([0.42, 0.29, 0.05]))], "hockey skates"),
     ("Kenji", &[("cords", None), ("boxy t-shirt", Some([0.050, 0.205, 0.215]))], "hockey skates"),
-    ("Mateo", &[("jeans", Some([0.050, 0.085, 0.165])), ("t-shirt", Some([0.34, 0.075, 0.045]))], "hockey skates"),
+    ("Mateo", &[("cords", Some([0.036, 0.052, 0.120])), ("t-shirt", Some([0.34, 0.075, 0.045]))], "hockey skates"),
     ("Signe", &[("jeans", Some([0.050, 0.085, 0.165])), ("hoodie", None)], "hockey skates"),
 ];
 
@@ -138,7 +138,8 @@ impl Play {
                     _ if *done => hockey::Want::Watch,
                     "race" => hockey::Want::Skate(Vec3::Z * 8.4),
                     _ if !me.has() && !me.busy() => hockey::Want::Take,
-                    "skate" | "roller" => hockey::Want::Carry(Quat::from_rotation_y(1.2 * (t * 0.7).sin()) * Vec3::Z * 4.0),
+                    "skate" => hockey::Want::Carry(Quat::from_rotation_y(1.2 * (t * 0.7).sin()) * Vec3::Z * 4.0),
+                    "roller" => hockey::Want::Carry(Quat::from_rotation_y(0.25 * (t * 0.9).sin()) * Vec3::Z * 4.4),
                     _ if t < 1.5 => hockey::Want::Carry(Vec3::Z * 3.4),
                     "slap" => hockey::Want::Slap(to),
                     _ => hockey::Want::Shoot(to),
@@ -664,7 +665,9 @@ fn picture(play: &Play, all: &mut [Who], camera: &Camera, (w, h, rays): (usize, 
         s.scene.sky = [v(0.78, 0.74, 0.72), v(0.24, 0.40, 0.72)];
         sun = Quat::from_rotation_y(-0.9) * (camera.eye - camera.target).with_y(0.0).normalize() + Vec3::Y * 0.62;
     } else if on_ice {
-        let rink = if let Play::Shinny(g) = play { g.rink } else { Rink { middle: Vec3::ZERO, half: Vec2::new(8.0, 14.0), corner: 4.0 } };
+        // Whoever races has a pond that is long enough.
+        let along = if near.z > 9.0 { near.z - 2.0 } else { 0.0 };
+        let rink = if let Play::Shinny(g) = play { g.rink } else { Rink { middle: Vec3::Z * along, half: Vec2::new(8.0, 14.0), corner: 4.0 } };
         pond(&mut s, &rink, near);
         s.scene.sky = [v(0.80, 0.72, 0.66), v(0.30, 0.44, 0.70)];
         // Low winter sun from the side.
