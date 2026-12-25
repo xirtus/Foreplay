@@ -23,12 +23,12 @@ others. The originals are not touched by it.
 | People, surfers, divers, riders | Instinct (their own modules) |
 | Bottlenose dolphin, orca, sperm whale, blue whale and calf | `animal::water` |
 | Great white shark, leopard shark | `animal::water` |
-| Bony fish, salmon, garibaldi | `foreplay_fauna::swim`, the older wave |
+| Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Bat ray, turtle, sea lion, otter, jellyfish, crabs | their own code in Fauna |
 | Four-legged animals | `foreplay_fauna::gait` |
 | Birds and insects | `foreplay_fauna::wing` and their own code |
 
-Next, one kind at a time: the other fish, then birds, then four legs.
+Next, one kind at a time: birds, then four legs, then the ray, the turtle and the sea lion.
 
 ## Swimming (`animal::water`)
 
@@ -48,6 +48,12 @@ caught up, then the swing falls back to about a fifth of its length.
 | White shark, cruising beat | 0.4 Hz | 0.42 Hz |
 | White shark, fastest beat | 2.5 Hz | 2.6 Hz |
 | Blue whale, cruising beat | 0.18 Hz | 0.18 Hz |
+| Trout of 25 cm at 2 lengths/s | 3.5 Hz, swing 0.16 | 3.5 Hz, 0.15 |
+| Yellowfin tuna of 53 cm at 1 m/s | 3.2 Hz, swing 0.17 to 0.20 | 3.0 Hz, 0.17 |
+| Eel of 21 cm at 1.4 lengths/s | 3.1 Hz, swing 0.14 | 3.1 Hz, 0.14 |
+| Sunfish of 1.2 m at 0.6 m/s | 0.3 to 0.6 Hz | 0.45 Hz |
+| Surfperch of 28 cm at 1 length/s | 1.6 fin strokes/s, tail still | 1.6, tail still |
+| Bird wrasse of 15 cm at 0.22 m/s | 2.9 fin strokes/s, tail still | 2.9, tail still |
 
 The sprint was measured on a Pacific white-sided dolphin of 2.1 m, ours is a
 bottlenose. The papers are named at the top of `water.rs`. Guesses:
@@ -57,6 +63,32 @@ far a startled turn whips round.
 Dolphins kick and glide below their cruising speed, brake with their flippers,
 bank into turns, and stop beating in the air (`Swimmer::aloft`). A larger one
 beats more slowly (`Swimmer::size`).
+
+## Bony fish
+
+Which kind has which way is a list in `foreplay_fauna::bony` (`ways.rs`).
+
+| Way | Kinds | How |
+| --- | --- | --- |
+| `TROUT`, `SALMON` | trout, king salmon, sockeye | a wave from the head on, most of it behind |
+| `SARDINE` | sardine | quick small beats, and a glide |
+| `JACK` | roosterfish, dorado, green jack | stiff in front, all from the middle back |
+| `TUNA`, `MARLIN` | yellowfin, striped marlin | a spindle with a wing for a tail |
+| `EEL` | green moray, wolf eel | more than one and a half waves |
+| `ROWER` | angelfish, butterflyfish, damsels | breast fins row; the tail is for haste |
+| `WRASSE` | parrotfish, sheephead, rainbow wrasse, tangs | breast fins beat like wings |
+| `BASS` | rockfish, kelp bass, grouper, lingcod, cabezon, piranha | rows left and right by turns, then swims |
+| `PUFFER` | balloonfish | a stiff ball that fans itself along |
+| `SUNFISH` | ocean sunfish | back and belly fins go to one side together |
+
+A rower holds its tail still up to a speed of its own (`Oars::most`), then lays
+its fins on and swims. A small fish beats faster than a large one of its kind,
+as was measured on trout, and gets off the mark faster (`Way::quick`).
+
+Guesses: the change of gait of the bass, how far the sunfish swings, all of the
+balloonfish's tail, how stiff a marlin is, that tangs fly like wrasses, the
+sardine's glide. The sunfish's fins have no bones of their own, so its rump
+carries them. A kind that is not on the list gets its way from its `Stroke`.
 
 ## Moving a kind over
 
