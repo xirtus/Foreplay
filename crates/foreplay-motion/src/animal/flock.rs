@@ -70,7 +70,7 @@ pub const STARLING: Way = Way {
     speed: [10.5, 14.0],
     news: 30.0,
     carries: true,
-    room: [1.5, 1.0],
+    room: [2.0, 1.0],
     shape: [1.0, 2.8, 5.6],
     sees: 14.0,
     whim: 0.12,

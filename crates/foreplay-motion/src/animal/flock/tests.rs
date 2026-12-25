@@ -32,83 +32,137 @@ fn ahead(f: &Flock) -> f32 {
     }).sum::<f32>() / f.mates.len() as f32
 }
 
-#[test]
-fn look_at_it() {
-    for (way, n) in [(STARLING, 600), (school(0.13, 0.3), 400)] {
-        let mut f = Flock::new(way, n, Vec3::ZERO, Vec3::X, 7);
-        let t0 = std::time::Instant::now();
-        for s in 0..1800 {
-            f.step(1.0 / 60.0, &WIDE, &[]);
-            if s % 300 == 299 {
-                let v = f.mates.iter().map(|m| m.vel.length()).sum::<f32>() / n as f32;
-                println!("{s} gaps {:?} order {:.3} sizes {:?} ahead {:.2} v {v:.2} lvl {:.2}", gaps(&f), f.order(), sizes(&f), ahead(&f), f.mates.iter().map(|m| m.vel.normalize().y.abs()).sum::<f32>() / n as f32);
-            }
-        }
-        println!("{:?} a step", t0.elapsed() / 1800);
+fn on(f: &mut Flock, seconds: f32) {
+    for _ in 0..(seconds * 60.0) as u32 {
+        f.step(1.0 / 60.0, &WIDE, &[]);
     }
 }
 
-#[test]
-fn turn_it() {
-    let mut f = Flock::new(STARLING, 600, Vec3::ZERO, Vec3::X, 7);
-    for _ in 0..600 { f.step(1.0 / 60.0, &WIDE, &[]); }
-    // a ball they are leaving
-    let mid = f.middle();
-    let r = 40.0;
-    let h = Haunt { centre: mid, round: r, between: [mid.y - 30.0, mid.y + 30.0] };
-    let head: Vec<Vec3> = f.mates.iter().map(|m| m.vel.normalize()).collect();
-    let mut when = vec![0.0; 600];
-    for s in 0..3600 {
-        f.step(1.0 / 60.0, &h, &[]);
-        let t = s as f32 / 60.0;
-        for (k, m) in f.mates.iter().enumerate() {
-            if when[k] == 0.0 && m.vel.normalize().dot(head[k]) < 0.7 { when[k] = t; }
-        }
-        if s % 60 == 59 && s < 1200 || s % 600 == 599 { println!("t {t:.1} off {:.0} order {:.3} gaps {:?} spin {:.2} sizes {:?} fast {:.1}", (f.middle() - mid).length(), f.order(), gaps(&f), f.mates.iter().map(|m| m.spin.length()).sum::<f32>() / 600.0, sizes(&f), f.mates.iter().map(|m| m.vel.length()).sum::<f32>()/600.); }
-    }
-    when.sort_by(f32::total_cmp);
-    println!("turned: {:?}", when.iter().step_by(60).collect::<Vec<_>>());
-}
-
-#[test]
-fn hunt_it() {
-    for (way, n) in [(STARLING, 600), (school(0.13, 0.3), 400)] {
-        let mut f = Flock::new(way, n, Vec3::ZERO, Vec3::X, 7);
-        for _ in 0..600 { f.step(1.0 / 60.0, &WIDE, &[]); }
-        let start = f.middle() - Vec3::Z * way.apart * 20.0;
-        let fast = way.speed[1] * 1.2;
-        for s in 0..900 {
-            let t = s as f32 / 60.0;
-            f.step(1.0 / 60.0, &WIDE, &[start + f.mates[0].vel.normalize() * 0.0 + Vec3::Z * fast * t + Vec3::X * way.speed[0] * t]);
-            if s % 60 == 59 { println!("t {t:.1} afraid {} order {:.3} gaps {:?} sizes {:?}", f.mates.iter().filter(|m| m.fright > 0.3).count(), f.order(), gaps(&f), sizes(&f)); }
-        }
-    }
-}
-
-#[test]
-fn wave_it() {
-    let mut f = Flock::new(STARLING, 1500, Vec3::ZERO, Vec3::X, 7);
-    for _ in 0..600 { f.step(1.0 / 60.0, &WIDE, &[]); }
-    f.way.whim = 0.0;
-    for _ in 0..200 { f.step(1.0 / 60.0, &WIDE, &[]); }
+/// How fast (m/s) `tell` spreads from one end to the other: the times it
+/// takes to reach each, against how far they are.
+fn runs(f: &Flock, start: impl Fn(&mut Mate), has: impl Fn(&Mate, &Mate) -> bool) -> f32 {
     let mid = f.middle();
     let along: Vec<f32> = f.mates.iter().map(|m| f.within(m.at - mid).x).collect();
-    let end = along.iter().copied().fold(f32::MAX, f32::min);
-    let mut twin = f.clone();
-    let mut peak = vec![(0.0f32, 0.0f32); 1500];
-    for s in 0..400 {
-        let t = s as f32 / 240.0;
-        if t < 0.3 { for (k, a) in along.iter().enumerate() { if a - end < 5.0 { f.mates[k].spin = Vec3::Y * 1.0; } } }
-        f.step(1.0 / 240.0, &WIDE, &[]);
-        twin.step(1.0 / 240.0, &WIDE, &[]);
-        for (k, m) in f.mates.iter().enumerate() {
-            let turned = m.vel.normalize().cross(twin.mates[k].vel.normalize()).length();
-            if turned > 0.03 && peak[k].0 == 0.0 { peak[k] = (t, turned); }
+    let end = along.iter().copied().fold(f32::MAX, f32::min) + 3.0 * f.way.apart;
+    let (mut told, mut twin) = (f.clone(), f.clone());
+    for (m, a) in told.mates.iter_mut().zip(&along) {
+        if *a < end {
+            start(m);
         }
     }
-    for b in 0..8 {
-        let lo = end + 5.0 * b as f32;
-        let ts: Vec<f32> = (0..1500).filter(|k| along[*k] >= lo && along[*k] < lo + 5.0 && peak[*k].0 > 0.0).map(|k| peak[k].0).collect();
-        println!("wave {b} {} {:.3}", ts.len(), ts.iter().sum::<f32>() / ts.len() as f32);
+    let mut when = vec![None; along.len()];
+    for n in 1..600 {
+        told.step(1.0 / 240.0, &WIDE, &[]);
+        twin.step(1.0 / 240.0, &WIDE, &[]);
+        for (w, (a, b)) in when.iter_mut().zip(told.mates.iter().zip(&twin.mates)) {
+            if w.is_none() && has(a, b) {
+                *w = Some(n as f32 / 240.0);
+            }
+        }
+    }
+    let all: Vec<(f32, f32)> = along.iter().zip(&when).filter(|(a, _)| **a > end).filter_map(|(a, w)| Some((*a, (*w)?))).collect();
+    assert!(all.len() * 10 > along.len() * 7, "it reached {} of {}", all.len(), along.len());
+    let many = all.len() as f32;
+    let (x, t) = all.iter().fold((0.0, 0.0), |s, a| (s.0 + a.0 / many, s.1 + a.1 / many));
+    let (up, down) = all.iter().fold((0.0, 0.0), |s, a| (s.0 + (a.0 - x) * (a.0 - x), s.1 + (a.0 - x) * (a.1 - t)));
+    up / down
+}
+
+#[test]
+fn starlings_keep_as_measured() {
+    let mut f = Flock::new(STARLING, 600, Vec3::ZERO, Vec3::X, 7);
+    on(&mut f, 20.0);
+    let ((mean, least), [thick, wide, long]) = (gaps(&f), sizes(&f));
+    println!("{mean} {least} {} {:?} {}", f.order(), sizes(&f), ahead(&f));
+    assert!((0.68..1.51).contains(&mean), "{mean} m apart");
+    assert!(least > 0.25, "two are {least} m apart");
+    assert!(f.order() > 0.93, "{} go one way", f.order());
+    assert!(wide / thick > 1.4 && long / thick > 2.4, "{thick} thick, {wide} wide, {long} long");
+    assert!(ahead(&f) < 0.30, "the nearest are ahead: {}", ahead(&f));
+}
+
+/// 20 to 40 m/s, measured.
+#[test]
+fn a_turn_runs_through_starlings() {
+    let mut f = Flock::new(STARLING, 1500, Vec3::ZERO, Vec3::X, 7);
+    on(&mut f, 8.0);
+    let fast = runs(&f, |m| m.spin += Vec3::Y * 2.0, |a, b| a.vel.angle_between(b.vel) > 0.01);
+    println!("{fast}");
+    assert!((20.0..40.0).contains(&fast), "{fast} m/s");
+}
+
+/// 7.45 m/s, measured, give or take 3.5.
+#[test]
+fn a_fright_runs_through_fish() {
+    let mut f = Flock::new(school(0.13, 0.3), 1200, Vec3::ZERO, Vec3::X, 7);
+    on(&mut f, 8.0);
+    let fast = runs(&f, |m| m.fright = 1.0, |a, _| a.fright > 0.5);
+    println!("{fast}");
+    assert!((5.0..9.0).contains(&fast), "{fast} m/s");
+}
+
+#[test]
+fn fish_keep_as_measured() {
+    let mut f = Flock::new(school(0.13, 0.3), 400, Vec3::ZERO, Vec3::X, 7);
+    on(&mut f, 20.0);
+    let (mean, least) = gaps(&f);
+    println!("{} {} {} {:?}", mean / 0.13, least / 0.13, f.order(), sizes(&f));
+    assert!((1.4..2.0).contains(&(mean / 0.13)), "{} lengths apart", mean / 0.13);
+    assert!(least > 0.9 * 0.13, "two are {least} m apart");
+    assert!(f.order() > 0.9, "{} go one way", f.order());
+}
+
+/// They turn back by themselves, over and over, and stay one flock.
+#[test]
+fn they_stay_over_their_roost() {
+    let mut f = Flock::new(STARLING, 400, Vec3::Y * 40.0, Vec3::X, 3);
+    let haunt = Haunt { centre: Vec3::Y * 40.0, round: 45.0, between: [20.0, 70.0] };
+    let long = f.half(400).x;
+    for n in 0..7200 {
+        f.step(1.0 / 60.0, &haunt, &[]);
+        let mid = f.middle();
+        assert!(mid.with_y(0.0).length() < 90.0, "gone {mid} at {n}");
+        assert!((15.0..75.0).contains(&mid.y), "{mid} at {n}");
+        let strayed = f.mates.iter().filter(|m| m.at.distance(mid) > 2.5 * long).count();
+        assert!(strayed < 8, "{strayed} strayed at {n}");
+    }
+}
+
+/// A hunter goes right through a school: it opens before him and closes after.
+#[test]
+fn a_school_opens_for_a_hunter() {
+    let mut f = Flock::new(school(0.13, 0.3), 400, Vec3::ZERO, Vec3::X, 7);
+    on(&mut f, 5.0);
+    let (from, snug) = (f.middle() - Vec3::Z * 4.0, sizes(&f));
+    let (mut near, mut wide) = (f32::MAX, 0.0f32);
+    for n in 0..480 {
+        let hunter = from + Vec3::Z * n as f32 / 60.0 * 1.5 + Vec3::X * n as f32 / 60.0 * 0.3;
+        f.step(1.0 / 60.0, &WIDE, &[hunter]);
+        near = f.mates.iter().map(|m| m.at.distance(hunter)).fold(near, f32::min);
+        wide = wide.max(sizes(&f)[1]);
+    }
+    assert!(wide > 1.3 * snug[1], "it opened to {wide} from {}", snug[1]);
+    on(&mut f, 12.0);
+    println!("{near} {wide} {snug:?} {:?}", sizes(&f));
+    assert!(near > 0.1, "he came within {near} m");
+    assert!(sizes(&f)[2] < 1.5 * snug[2], "still open: {:?}", sizes(&f));
+}
+
+#[test]
+fn a_v_as_measured() {
+    assert_eq!(in_a_v(0, true), [0.0, 0.0]);
+    assert_eq!(in_a_v(1, true), [-0.753, 1.0]);
+    assert_eq!(in_a_v(2, true), [0.753, 1.0]);
+    assert_eq!(in_a_v(3, false), [2.259, 3.0]);
+    // a beat behind by the time it takes to get there
+    assert!((late(3.0, 15.0, 4.0) - 0.8).abs() < 1e-4);
+}
+
+#[test]
+fn nobody_alone_breaks() {
+    for many in 0..3 {
+        let mut f = Flock::new(STARLING, many, Vec3::ZERO, Vec3::X, 1);
+        on(&mut f, 1.0);
+        assert!(f.mates.iter().all(|m| m.at.is_finite()));
     }
 }
