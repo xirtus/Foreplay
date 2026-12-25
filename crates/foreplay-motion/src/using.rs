@@ -38,6 +38,9 @@ pub struct Knack {
     pub id: String,
     /// Where people use it, from the thing's own middle: one person each.
     pub spots: Vec<Place>,
+    /// Where they stand before and after, seen from their spot: beside a
+    /// stool, not in it.
+    pub enter: Vec3,
     /// What is picked up.
     pub items: Vec<Item>,
     pub beats: Vec<Beat>,
@@ -390,6 +393,19 @@ impl Using {
         self.rounds((round + 1).min(most));
     }
 
+    /// They break off at `t`: the rest of this round without a pause, so that
+    /// the glass is put down, then away.
+    pub fn hurry(&mut self, t: f32) {
+        self.leave(t);
+        let n = self.line.partition_point(|l| l.1 <= t).max(1) - 1;
+        let mut then = t.max(self.line[n].1 + self.beats[self.line[n].0].go) + 0.05;
+        for (i, start) in &mut self.line[n + 1..] {
+            *start = then.min(*start);
+            then = *start + self.beats[*i].go + 0.05;
+        }
+        self.end = then.min(self.end);
+    }
+
     fn rounds(&mut self, n: usize) {
         self.line.clear();
         let last = self.beats.len() - 1;
@@ -632,6 +648,10 @@ impl Using {
                 s.fixed = 1.0;
                 self.bow_to(p, &mut s);
             }
+        }
+        if i == 0 || i + 1 == self.beats.len() {
+            s.hips += self.knack.enter;
+            s.soles.iter_mut().for_each(|p| *p += self.knack.enter);
         }
         self.come_near(i, &mut s);
         if let Face::At(p) = beat.face {
@@ -1433,6 +1453,58 @@ mod tests {
         });
         for ((id, what), (v, h, t, beat)) in worst.iter().filter(|w| w.1.0 > 0.0) {
             println!("{id:18} {what:20} {v:.2} at {h} m, {t:.2} s, beat {beat}");
+        }
+    }
+
+    /// Getting on and off, shins go round the stool's leg and nobody's hips
+    /// rise through its seat.
+    #[test]
+    fn nobody_goes_through_the_stool() {
+        let (leg, seat) = (Vec3::new(0.0, 0.0, -0.07), 1.07 - 0.32);
+        let mut worst = [f32::INFINITY; 2];
+        every(|id, h, u, t, now| {
+            if id != "bar" {
+                return;
+            }
+            let (g, j) = (&now.body, &u.one.joints);
+            for [_, knee, foot] in j.legs {
+                for n in 0..=8 {
+                    let p = g.pos[knee].lerp(g.pos[foot], n as f32 / 8.0);
+                    if p.y < seat - 0.07 {
+                        let d = (p - leg).with_y(0.0).length();
+                        worst[0] = worst[0].min(d);
+                    }
+                }
+            }
+            let hips = g.pos[j.trunk[0]];
+            if (hips - leg).with_y(0.0).length() < 0.16 {
+                worst[1] = worst[1].min(hips.y - seat);
+            }
+        });
+        assert!(worst[0] > 0.06 && worst[1] > 0.05, "{worst:?}");
+    }
+
+    /// Whenever they break off, they are away in a few seconds and nothing
+    /// jumps.
+    #[test]
+    fn breaking_off_is_quick_and_smooth() {
+        for k in all() {
+            let mut whole = Using::new(&k, Able::plain(1.75), 3);
+            whole.stay(40.0);
+            for n in 0..40 {
+                let mut u = whole.clone();
+                let from = n as f32 * whole.seconds() / 40.0;
+                u.hurry(from);
+                assert!(u.seconds() - from < 12.0, "{} at {from:.1}: {:.1} s", k.id, u.seconds() - from);
+                let (mut a, mut b) = (Now::default(), Now::default());
+                whole.at(from, &mut a);
+                for i in 0..=((u.seconds() - from) * 60.0) as usize {
+                    u.at(from + i as f32 / 60.0, &mut b);
+                    let v = a.body.pos.iter().zip(&b.body.pos).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max) * 60.0;
+                    assert!(v < 2.9, "{} left at {from:.1}, {:.2} s on: {v:.1} m/s", k.id, i as f32 / 60.0);
+                    std::mem::swap(&mut a, &mut b);
+                }
+            }
         }
     }
 

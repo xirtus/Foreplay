@@ -36,6 +36,51 @@ pub(crate) enum On {
 /// Bone, from, to, the radius at both ends, width over depth, softness.
 pub(crate) type Row = (On, [f32; 3], [f32; 3], f32, f32, f32, f32);
 
+/// A head, drawn on its skull and in the skull's own millimetres: out from the
+/// middle, ahead of the front teeth and up from the line of the teeth.
+pub(crate) struct Skull {
+    pub rows: &'static [Row],
+    /// The animal's lengths in one millimetre of skull.
+    pub big: f32,
+    /// The tip of the nose on the skull, ahead and up, and where the animal
+    /// carries it, up and ahead.
+    pub tip: [f32; 2],
+    pub nose: [f32; 2],
+    /// How far the teeth lean down to the front, in radians.
+    pub lean: f32,
+}
+
+impl Skull {
+    /// From a place on the skull to where the head is carried.
+    pub fn at(&self, [out, ahead, up]: [f32; 3]) -> [f32; 3] {
+        let (z, y) = (
+            self.big * (ahead - self.tip[0]),
+            self.big * (up - self.tip[1]),
+        );
+        let (s, c) = self.lean.sin_cos();
+        [
+            self.big * out,
+            self.nose[0] + c * y - s * z,
+            self.nose[1] + c * z + s * y,
+        ]
+    }
+
+    /// From the head as it is carried back to the skull.
+    pub fn mm(&self, q: Vec3) -> Vec3 {
+        let (y, z) = (q.y - self.nose[0], q.z - self.nose[1]);
+        let (s, c) = self.lean.sin_cos();
+        vec3(q.x, c * y + s * z, c * z - s * y) / self.big + vec3(0.0, self.tip[1], self.tip[0])
+    }
+
+    pub fn head(&self) -> Vec<Row> {
+        let k = self.big;
+        let set = |&(on, a, b, ra, rb, wide, soft): &Row| {
+            (on, self.at(a), self.at(b), ra * k, rb * k, wide, soft * k)
+        };
+        self.rows.iter().map(set).collect()
+    }
+}
+
 /// An animal with paws, measured.
 pub(crate) struct Sheet {
     pub name: &'static str,
@@ -56,6 +101,8 @@ pub(crate) struct Sheet {
     pub sole: bool,
     pub paws: [Paw; 2],
     pub flesh: &'static [Row],
+    /// More of it, where the head is drawn on a skull.
+    pub head: Vec<Row>,
     pub mouth: [f32; 3],
     /// The left nostril and its radius.
     pub nostril: ([f32; 3], f32),
@@ -101,7 +148,7 @@ impl Plan {
         legs[2].sole = s.sole;
         legs[3].sole = s.sole;
         let mut flesh = Vec::new();
-        for &(on, a, b, ra, rb, wide, soft) in s.flesh {
+        for &(on, a, b, ra, rb, wide, soft) in s.flesh.iter().chain(&s.head) {
             for side in 0..if matches!(on, On::Mid(_)) { 1 } else { 2 } {
                 let limb = |first: usize, k: usize| {
                     let l = &legs[first + side];
@@ -131,7 +178,13 @@ impl Plan {
             .copied()
             .collect();
         let gaze = v(s.gaze).normalize();
-        let eye = surface(&skull, v(s.eye), gaze) - gaze * 0.55 * s.eye_radius;
+        // A wolf's lies deeper, under its brow.
+        let deep = if s.sight == AnimalEye::Wolf {
+            0.66
+        } else {
+            0.55
+        };
+        let eye = surface(&skull, v(s.eye), gaze) - gaze * deep * s.eye_radius;
         let mut hollows = Vec::new();
         let mut carve = |a: Vec3, b: Vec3, r: f32, soft: f32| {
             hollows.push(Flesh {
@@ -147,7 +200,7 @@ impl Plan {
         let (hole, r) = (v(s.nostril.0), s.nostril.1);
         for hole in [hole, mirror(hole)] {
             // Round in front, with a slit that runs out to the side.
-            let slit = vec3(hole.x.signum() * 1.5, -0.2, -0.8) * r;
+            let slit = vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r;
             carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
             carve(hole, hole + slit, 0.55 * r, 0.4 * r);
         }
@@ -168,10 +221,14 @@ impl Plan {
             .map(|i| {
                 let a = i as f32 / 14.0;
                 let mut from = front.lerp(corner, a.abs().powf(1.6));
-                if s.sight == AnimalEye::Wolf {
-                    // Turned up at the corners.
-                    from.y += 0.0065 * smooth(0.72, 1.0, a.abs());
-                }
+                // The upper lip hangs over the lower one on either side.
+                let hang = match s.sight {
+                    AnimalEye::Wolf => 0.0030,
+                    AnimalEye::Lynx => 0.0100,
+                    _ => 0.0,
+                };
+                let back = a.abs().powf(1.6);
+                from.y -= hang * (back * std::f32::consts::PI).sin();
                 let round = (a * 5.0).clamp(-1.5, 1.5);
                 surface(&skull, from, Vec3::X * round.sin() + ahead * round.cos())
             })
@@ -205,6 +262,13 @@ impl Plan {
             locks: Vec::new(),
             ear: s.ear_cup,
             easy: s.easy,
+            // A wolf on the watch holds its head well above its back.
+            high: match s.sight {
+                AnimalEye::Wolf => [-0.25, -0.05, 0.54],
+                AnimalEye::Mouse => [-0.06, -0.05, 0.06],
+                // Nose a little down, so that the eyes look over it.
+                _ => [-0.16, -0.05, 0.36],
+            },
             graze: s.graze,
             bow: s.bow,
             flag: s.flag,
@@ -319,7 +383,33 @@ impl Plan {
         if long <= 0.0 {
             return;
         }
-        for i in 0..36u64 {
+        if self.sight == AnimalEye::Lynx {
+            // A brush of long black hair on the tip of each ear.
+            let ink = vec3(0.016, 0.013, 0.012);
+            for i in 0..160u64 {
+                let own = |k: u64| dice(self.seed + 43, i * 4 + k) - 0.5;
+                let id = if i % 2 == 0 { bone::EAR_L } else { bone::EAR_R };
+                let ear = self.bones[id];
+                let up = (ear.tail - ear.head).normalize();
+                let tall = ear.head.distance(ear.tail);
+                let stray = vec3(own(0), own(1), own(2));
+                let from = ear.tail + (stray * 0.15 - up * (0.12 + 0.16 * own(3))) * tall;
+                let far = tall * (0.46 + 0.44 * own(3));
+                let at = move |t: f32| {
+                    // They stand together, and the points lean back.
+                    from + (up * t + stray * 0.05 * t + vec3(0.0, 0.0, -0.16) * t * t) * far
+                };
+                Self::spike(body, id, 0.0065 * tall, fine * 0.3, 0.6, at, |_| ink);
+            }
+        }
+        // Those of a dog are fine, and few are seen.
+        let (count, thin) = match self.sight {
+            AnimalEye::Wolf => (24, 0.0016),
+            AnimalEye::Raccoon | AnimalEye::Lynx => (30, 0.0020),
+            AnimalEye::Bear => (12, 0.0030),
+            _ => (36, 0.0045),
+        };
+        for i in 0..count {
             let own = |k: u64| dice(self.seed + 41, i * 4 + k);
             let s = if i % 2 == 0 { 1.0 } else { -1.0 };
             let (row, col) = ((i / 2 % 3) as f32 - 1.0, (i / 6) as f32 / 5.0);
@@ -342,9 +432,7 @@ impl Plan {
             .normalize();
             let at = move |t: f32| from + (way * t + vec3(0.0, -0.16, -0.14) * t * t) * far;
             let tint = self.skin.whisker();
-            Self::spike(body, bone::HEAD, 0.0045 * long, fine * 0.4, 0.5, at, |_| {
-                tint
-            });
+            Self::spike(body, bone::HEAD, thin * long, fine * 0.4, 0.5, at, |_| tint);
         }
     }
 
