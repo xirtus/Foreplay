@@ -208,15 +208,26 @@ pub fn chimpanzee(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         }
         On::Head => {
             // Freckled: dark round the eyes, paler on the muzzle.
-            let spots = smooth(-0.35, 0.45, noise(q * 0.045 + 4.0) + 0.6 * noise(q * 0.13));
-            let pale = vec3(0.125, 0.078, 0.058).lerp(vec3(0.050, 0.036, 0.031), spots);
+            let spots = smooth(-0.6, 0.7, 0.55 * noise(q * 0.045 + 4.0) + 0.5 * noise(q * 0.13) + 0.6 * noise(q * 0.45));
+            let pale = vec3(0.108, 0.069, 0.053).lerp(vec3(0.050, 0.037, 0.033), spots);
+            // Greyer on the muzzle and the forehead.
+            let pale = pale.lerp(vec3(0.074, 0.062, 0.057), 0.7 * smooth(46.0, 30.0, q.x.abs()) * smooth(-38.0, -55.0, q.y).max(smooth(26.0, 40.0, q.y)));
             let eye = (vec3(q.x.abs(), q.y, q.z) - body.build.head.eye).length();
             let skin = pale.lerp(vec3(0.040, 0.027, 0.023), smooth(34.0, 16.0, eye) * 0.75);
             let (mut own, out) = face(body, &FACE, q, skin, BLACK);
             let beard = smooth(-92.0, -108.0, q.y + 5.0 * wild) * smooth(30.0, 0.0, out);
-            own.colour = own.colour.lerp(vec3(0.42, 0.38, 0.32), 0.8 * beard);
+            // White hairs stand far apart on chin and lips.
+            let chin = smooth(-84.0, -104.0, q.y + 5.0 * wild) * smooth(46.0, 34.0, q.x.abs()) * smooth(-146.0, -122.0, q.y + 8.0 * wild);
+            let beard = beard * smooth(-146.0, -122.0, q.y + 8.0 * wild);
+            own.long *= 1.0 - 0.35 * beard;
+            own.silver = own.silver.max(0.75 * beard).max(0.9 * chin);
+            own.pale = vec3(0.42, 0.38, 0.32);
+            own.long = own.long.max(11.0 * chin * smooth(2.0, 7.0, (q.y - body.build.head.lips(q.x)).abs()));
+            own.thick = own.thick.max(0.10 * chin) * (1.0 - 0.45 * beard);
             // Thin over the brow.
-            own.thick *= 1.0 - 0.65 * smooth(38.0, 52.0, q.y) * smooth(48.0, 22.0, q.x.abs()) * smooth(-62.0, -30.0, q.z);
+            let brow = smooth(32.0, 42.0, q.y) * smooth(50.0, 26.0, q.x.abs()) * smooth(-80.0, -36.0, q.z);
+            own.thick *= 1.0 - 0.85 * brow;
+            own.long *= 1.0 - 0.5 * brow;
             own
         }
         On::Upper => plain(54.0 + 20.0 * smooth(-60.0, -240.0, q.y), vec3(0.10, -1.0, -0.35)),

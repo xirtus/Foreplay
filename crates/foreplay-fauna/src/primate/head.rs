@@ -290,7 +290,7 @@ pub const GORILLA: Head = Head {
     swell: None,
     eye: vec3(36.0, 0.0, -11.5),
     ball: 12.5,
-    open: [6.8, 5.8],
+    open: [5.9, 5.6],
     corners: [vec2(21.0, -3.5), vec2(50.5, 0.5)],
     brow: [vec3(0.0, 23.0, 0.0), vec3(38.0, 30.0, 0.0), vec3(68.0, 13.0, -17.0)],
     brow_thick: [13.0, 11.5, 8.5],
@@ -359,10 +359,10 @@ pub const CHIMPANZEE: Head = Head {
         [vec3(3.0, -52.0, 18.0), vec3(12.0, 7.0, 11.0)],
     ],
     nose_soft: 8.0,
-    shield: [vec2(0.0, -43.0), vec2(23.0, 16.0)],
-    nostril: [vec3(7.6, -46.5, 27.0), vec3(5.8, 3.9, 13.0)],
-    nostril_turn: [0.55, 0.25, 0.0],
-    mouth: [vec3(0.0, -100.0, 46.0), vec3(40.0, -94.0, 20.0)],
+    shield: [vec2(0.0, -46.0), vec2(20.0, 13.5)],
+    nostril: [vec3(7.6, -47.0, 27.0), vec3(7.4, 4.3, 13.0)],
+    nostril_turn: [0.72, 0.25, 0.0],
+    mouth: [vec3(0.0, -100.0, 46.0), vec3(41.0, -91.0, 18.0)],
     forms: &[
         f([0.0, 14.0, -76.0], [63.0, 62.0, 80.0], 1.0),
         f([32.0, 14.0, -48.0], [27.0, 32.0, 36.0], 20.0),
@@ -382,7 +382,7 @@ pub const CHIMPANZEE: Head = Head {
     ear: vec3(67.0, 10.0, -80.0),
     ear_size: vec2(60.0, 43.0),
     ear_out: 0.70,
-    folds: 0.8,
+    folds: 0.55,
     rims: 1.0,
 };
 
