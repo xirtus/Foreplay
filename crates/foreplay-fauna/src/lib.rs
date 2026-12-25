@@ -83,6 +83,7 @@ pub mod leopard;
 mod lids;
 mod lynx;
 pub mod macaw;
+pub mod manatee;
 mod marine;
 mod monarch_wing;
 pub mod moon_jelly;

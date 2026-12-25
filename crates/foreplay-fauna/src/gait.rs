@@ -672,8 +672,12 @@ impl Walker {
             let flick = (beat.fract() * 7.0).min(1.0) * ((1.0 - beat.fract()) * 7.0).min(1.0);
             let turned = side * (0.55 * (own - 0.35) * flick + 0.25) * (1.0 - self.alarm);
             let back = -0.55 * self.between(|g| g.rush);
-            // At ease most ears hang out to the sides; a squirrel's stand.
-            let hang = if self.plan.name == "red squirrel" { 0.05 } else { 0.35 };
+            // At ease most ears hang out to the sides; a squirrel's and a hare's stand.
+            let hang = match self.plan.name {
+                "red squirrel" => 0.05,
+                "snowshoe hare" => 0.10,
+                _ => 0.35,
+            };
             // An ear that hangs only swings.
             let free = if self.plan.skin.dog.is_some_and(|d| d.fold.is_some()) { 0.25 } else { 1.0 };
             let (turned, back) = (turned * free, back * free);

@@ -65,3 +65,26 @@ photograph (iNaturalist, viewed only: no photograph goes into the repository).
 
 `"day": true` in the marks lights ours as on land. Silver takes its colour from
 what is round it, so compare a fish in the hand in daylight.
+
+## Any animal of the `portrait` example over a photograph
+
+1. `PROBE="397,346;643,381" portrait OUT.png seal-head 1000 1` prints which place
+   on the animal lies at these pixels: eye, nostril, corner of the mouth, fins.
+2. Write them and where the same places are on the photograph into a `lay.json`
+   (its form is at the head of `photo_lay.py`), with a guess how far the camera was.
+3. `SHOT=... portrait OUT.png seal-head 1000 4` draws ours from the photograph's
+   own camera; `photo_lay.py camera lay.json` prints that line and how far every
+   place misses.
+4. `photo_lay.py blend lay.json OUT.png OVER.png`: photograph, ours, both half and
+   half, and our outline on the photograph. Correct, and do it again.
+
+What the sea animals taught: a mouth that climbs at its corner smiles, so follow
+the line on a true side view; the white of an eye hardly ever shows; an iris is
+darker than it seems; lids lie on the ball; whiskers are dark at the root and
+half of them are short.
+
+Crabs, lobsters and prawns work the same way (`marks/shell/`). Theirs are close
+photographs from any side, so the marks also say about how the animal is turned
+to the lens, `"start": [way, tip, lean]` in degrees: `[0, 0, 0]` looks at the
+lens, `[0, 90, 0]` shows its back. `"hide": "limbs"` leaves out claws and legs
+that are held otherwise in the photograph.
