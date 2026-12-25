@@ -508,8 +508,8 @@ impl AnimalEye {
                 0.76,
                 0.42,
                 round,
-                [0.062, 0.032, 0.016],
-                [0.044, 0.022, 0.012],
+                [0.040, 0.020, 0.010],
+                [0.030, 0.015, 0.008],
                 RUFF,
             ),
             Self::Raccoon => look(
@@ -591,7 +591,7 @@ impl AnimalEye {
             }
             Self::Lynx => look(
                 0.82,
-                0.27,
+                0.21,
                 [0.78, 1.22],
                 [0.30, 0.275, 0.20],
                 [0.29, 0.245, 0.150],
@@ -1541,7 +1541,7 @@ impl AnimalEye {
     pub const fn is_cat(self) -> bool {
         matches!(
             self,
-            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat
+            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::Lynx
         )
     }
 
