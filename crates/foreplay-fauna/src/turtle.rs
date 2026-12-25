@@ -447,11 +447,14 @@ pub fn head(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
     out += scaled * (0.0016 * smooth(0.0, 0.006, seam) - 0.0008);
     // Folds of the neck run round it, with small scales between them.
     let neck = smooth(0.160, 0.215, x);
-    let bend = 2.2 * noise(vec2(x * 11.0, a * 5.0)) + 0.8 * noise(vec2(x * 34.0, a * 17.0));
-    let ridge = |f: f32| 1.0 - 2.0 * noise(vec2(x * f + bend, a * 5.0 + f)).abs();
-    let fold = 0.6 * ridge(46.0) + 0.4 * ridge(110.0);
-    let pebble = noise(vec2(x * 330.0, round * 330.0));
-    out += neck * (0.0030 * fold + 0.0011 * pebble);
+    let bend = 1.1 * noise(vec2(x * 11.0, a * 4.0)) + 0.25 * noise(vec2(x * 30.0, a * 11.0));
+    let ridge = |f: f32| {
+        let n = noise(vec2(x * f + bend, a * 2.4 + f));
+        1.0 - 2.0 * (n * n + 0.012).sqrt()
+    };
+    let fold = 0.75 * ridge(40.0) + 0.25 * ridge(95.0);
+    let pebble = noise(vec2(x * 300.0, round * 300.0));
+    out += neck * (0.0024 * fold + 0.0003 * pebble);
     let throat = smooth(lip - 0.018, lip - 0.028, p.y) * (1.0 - neck);
     out += throat * (0.0007 * fold + 0.0004 * pebble);
     // The mouth is cut in, the upper beak hangs over a little.
