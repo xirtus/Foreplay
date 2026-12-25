@@ -95,6 +95,8 @@ pub struct Walker {
     rests: bool,
     down: f32,
     keel: f32,
+    /// Bones of a heavy tail, and how low the middle of each may come.
+    tail: Vec<(usize, f32)>,
     /// Where long hair blows, with its speed.
     stream: (Vec3, Vec3),
     time: f32,
@@ -158,6 +160,7 @@ impl Walker {
             .filter(|f| f.bone == bone::CHEST)
             .map(|f| (f.a.y - f.ra).min(f.b.y - f.rb))
             .fold(0.7 * plan.hip, f32::min);
+        let tail = crate::croc_body::drags(plan);
         let mut plan = plan.clone();
         plan.flesh.clear();
         plan.antlers.clear();
@@ -178,6 +181,7 @@ impl Walker {
             rests: false,
             down: 0.0,
             keel,
+            tail,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
         }
@@ -394,6 +398,8 @@ impl Walker {
                     // A paw is soft: it hangs from the wrist and folds half as far.
                     let (roll, rate) = match self.plan.paws.is_some() {
                         true => (0.5 * roll, 30.0),
+                        // Short legs fold little, or the knee is above the hip.
+                        false if !self.tail.is_empty() => (0.42 * roll, 30.0),
                         false => (roll, 60.0),
                     };
                     f.roll = toward(f.roll, roll, rate * quick, dt);
@@ -440,21 +446,11 @@ impl Walker {
             0.0,
         ];
         let to = match want.head {
+            // On its belly it lays its jaw on the ground.
+            Head::Easy if self.down > 0.5 && !self.tail.is_empty() => self.reach(self.low(ground)),
             Head::Easy => easy,
             Head::Up => [high[0], high[1], high[2], 0.0],
-            Head::Ground => {
-                let (mut lo, mut hi) = (0.0, 1.25);
-                for _ in 0..14 {
-                    let r = 0.5 * (lo + hi);
-                    let m = self.mouth(self.reach(r));
-                    if m.y > ground(vec2(m.x, m.z)) + 0.014 * self.plan.hip {
-                        lo = r
-                    } else {
-                        hi = r
-                    }
-                }
-                self.reach(lo)
-            }
+            Head::Ground => self.reach(self.low(ground)),
             Head::Look(p) => {
                 let d = Quat::from_rotation_y(-self.yaw) * (p - self.at)
                     - vec3(0.0, 1.4, 0.47) * self.plan.hip;
@@ -470,6 +466,21 @@ impl Walker {
             *v += a * dt;
             *x += *v * dt;
         }
+    }
+
+    /// How far the neck has to go for the mouth to be at the ground.
+    fn low(&self, ground: &impl Fn(Vec2) -> f32) -> f32 {
+        let (mut lo, mut hi) = (0.0, 1.25);
+        for _ in 0..14 {
+            let r = 0.5 * (lo + hi);
+            let m = self.mouth(self.reach(r));
+            if m.y > ground(vec2(m.x, m.z)) + 0.014 * self.plan.hip {
+                lo = r
+            } else {
+                hi = r
+            }
+        }
+        lo
     }
 
     /// The bends of a neck that goes all the way down.
@@ -605,12 +616,15 @@ impl Walker {
             bone::TAIL,
             Quat::from_rotation_z(wag) * Quat::from_rotation_x(0.05 + self.plan.flag * self.alarm),
         );
+        if !self.tail.is_empty() {
+            self.drag(&mut pose);
+        }
         // A long one swings from side to side in a slow wave that runs down it,
         // and in a run it stretches out behind.
         let long = self.plan.tail_bones();
         let count = long.len() as f32;
         let run = self.between(|g| g.rush).min(1.0);
-        for (i, id) in long.enumerate() {
+        for (i, id) in long.enumerate().filter(|_| self.tail.is_empty()) {
             let t = (i as f32 + 1.0) / count;
             let swing = (self.time * 1.15 - 1.5 * t + self.plan.seed as f32).sin() * (0.05 + 0.09 * t);
             let curl = (self.time * 0.7 - 1.1 * t).sin() * 0.07 * t;
@@ -633,6 +647,40 @@ impl Walker {
                 back: 0.12 + 0.6 * self.between(|g| g.rush),
                 neck: 0.15 + 0.3 * self.between(|g| g.rush) + 0.3 * self.alarm,
             },
+        }
+    }
+
+    /// A heavy tail of many bones: it swings behind the hips, each part a
+    /// little later than the one before it, and never sinks into the ground.
+    fn drag(&self, pose: &mut [Joint]) {
+        let b = &self.plan.bones;
+        let go = (self.speed / (0.6 * self.plan.hip)).min(1.0);
+        let body = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
+        let up =
+            |p: Vec3| p.y - (self.at.y - self.pitch.tan() * (body.inverse() * (p - self.at)).z);
+        let slow = (self.time * 0.35 + self.plan.seed as f32).sin();
+        for (k, &(id, least)) in self.tail.iter().enumerate() {
+            let k = k as f32;
+            let swing = go
+                * (0.10 + 0.075 * k)
+                * (1.0 - 0.5 * self.between(|g| g.rush))
+                * (TAU * (self.phase - 0.32 - 0.11 * k)).cos();
+            let turn = swing + (1.0 - go) * 0.035 * k * slow - 0.9 * k * self.lean;
+            let parent = b[id].parent.unwrap_or(id);
+            let (base, start) = pose[parent];
+            let at = start + base * (b[id].head - b[parent].head);
+            let bone = b[id].tail - b[id].head;
+            let mut to = body * Quat::from_rotation_y(turn);
+            // Held up as far as the hips are, and lifted off the ground.
+            let tip = to * bone;
+            let deep = least - up(at + tip);
+            if deep > 0.0 {
+                let long = bone.length();
+                let high = (tip.y + deep).min(0.98 * long);
+                let flat = vec3(tip.x, 0.0, tip.z).normalize() * (long * long - high * high).sqrt();
+                to = Quat::from_rotation_arc(tip / long, (flat + Vec3::Y * high) / long) * to;
+            }
+            pose[id] = (to, at);
         }
     }
 
@@ -810,7 +858,9 @@ impl Walker {
             |p: Vec3| p.y - (self.at.y - self.pitch.tan() * (body.inverse() * (p - self.at)).z);
         // Which way each bone points, across and along the body, and how high
         // its far end lies.
-        let lies = if leg.front {
+        let lies = if !self.tail.is_empty() {
+            crate::croc_body::sprawl(leg.front)
+        } else if leg.front {
             [
                 (0.10, -0.62, 0.150),
                 (0.10, 1.0, 0.052),

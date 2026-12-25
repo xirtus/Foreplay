@@ -797,6 +797,7 @@ fn hair_params(person: &Person, strands: usize, look: &FaceParams) -> HairParams
         loss: look.hair_loss(),
         strands,
         seed: person.recipe.seed as u32,
+        edit: look.hair_edit.clone(),
     }
 }
 
