@@ -177,3 +177,31 @@ fn the_waltz_keeps_together() {
         }
     }
 }
+
+/// The upper arms start and stop softly: no twitch from one picture to the next.
+#[test]
+fn elbows_do_not_twitch() {
+    let mut worst = (0.0f32, String::new());
+    for (skill, tune) in all().into_iter().filter(|a| a.0 != Skill::Drums) {
+        for height in [1.62, 1.72, 1.8] {
+            let one = Musician::plain(skill, &tune, height);
+            let (mut now, dt) = (Played::default(), 1.0 / 120.0);
+            let shoulders = [0, 1].map(|h| one.one.joints.arms[h][1]);
+            let mut past: Vec<[Vec3; 2]> = vec![];
+            for i in 0..(tune.seconds() / dt) as usize {
+                one.at(i as f32 * dt, &mut now);
+                past.push(shoulders.map(|j| now.body.pos[j]));
+                if let [.., a, b, c] = past[..] {
+                    for h in 0..2 {
+                        let jerk = (c[h] + a[h] - 2.0 * b[h]).length() / dt;
+                        if jerk > worst.0 {
+                            worst = (jerk, format!("{skill:?} {height} m, hand {h} at {:.2} s", i as f32 * dt));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{worst:?}");
+    assert!(worst.0 < 0.25, "{worst:?}");
+}
