@@ -181,6 +181,7 @@ impl Kind for SeaKind {
             },
             fits_water: (self.plant == SeaPlant::GiantKelp).then_some(0.5),
             floats: h.ground == Ground::Surface,
+            levels: false,
         }
     }
 

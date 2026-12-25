@@ -1,0 +1,40 @@
+{
+  "id": "bouquet",
+  "name": "Bouquet (one way for every builder to be placed)",
+  "category": "world",
+  "summary": "The interface every builder plugs into so it can be painted on a map: a card, sliders, colours, materials, where it likes to grow, and a way to grow it. Fills areas, lines and spots with places that never shuffle when a slider moves; hand edits survive; one builder can be swapped for another in a finished map and every place stays. The plan is plain JSON.",
+  "status": "experimental",
+  "crate": "foreplay-bouquet",
+  "paths": [
+    "crates/foreplay-bouquet"
+  ],
+  "entry": [
+    "Kind",
+    "Shelf",
+    "Plan",
+    "Pick::swap",
+    "fill",
+    "why",
+    "apply_edits"
+  ],
+  "used_by": [
+    "crates/foreplay-florist",
+    "crates/foreplay-flora",
+    "crates/foreplay-quarry",
+    "crates/foreplay-seaflora"
+  ],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "procedural",
+    "placement",
+    "level-design"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/design/florist.md"
+  ],
+  "repo": "",
+  "notes": "A new builder implements Kind and joins the shelf in crates/foreplay-florist/src/stock/mod.rs."
+}

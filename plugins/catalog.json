@@ -269,6 +269,46 @@
     "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), plus the island thread's ledge hang and Traversal IK targets. Gap table: docs/LOCOMOTION_GAPS.md."
   },
   {
+    "id": "bouquet",
+    "name": "Bouquet (one way for every builder to be placed)",
+    "category": "world",
+    "summary": "The interface every builder plugs into so it can be painted on a map: a card, sliders, colours, materials, where it likes to grow, and a way to grow it. Fills areas, lines and spots with places that never shuffle when a slider moves; hand edits survive; one builder can be swapped for another in a finished map and every place stays. The plan is plain JSON.",
+    "status": "experimental",
+    "crate": "foreplay-bouquet",
+    "paths": [
+      "crates/foreplay-bouquet"
+    ],
+    "entry": [
+      "Kind",
+      "Shelf",
+      "Plan",
+      "Pick::swap",
+      "fill",
+      "why",
+      "apply_edits"
+    ],
+    "used_by": [
+      "crates/foreplay-florist",
+      "crates/foreplay-flora",
+      "crates/foreplay-quarry",
+      "crates/foreplay-seaflora"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "procedural",
+      "placement",
+      "level-design"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/florist.md"
+    ],
+    "repo": "",
+    "notes": "A new builder implements Kind and joins the shelf in crates/foreplay-florist/src/stock/mod.rs."
+  },
+  {
     "id": "causal-fields",
     "name": "Gaussian causal fields",
     "category": "render",
@@ -1027,6 +1067,57 @@
     ],
     "repo": "",
     "notes": "Replaces Gemini's uncommitted Arbor/Flora work (Andreas 2026-12-18). Run: cargo run --release -p foreplay-flora --bin flora_forest"
+  },
+  {
+    "id": "florist",
+    "name": "Florist (place anything)",
+    "category": "world",
+    "summary": "The tool for placing everything we build: about 195 kinds (trees, plants, sea plants, corals, rocks, houses, landmarks, animals, roads, walls, hills) on one shelf with pictures. Pick a card, paint it on TerrainForge land, change it with sliders and colours while you look, swap it for another, undo, save. Things make room for each other, roads carve the land and houses stand level. A tab in the editor, a window of its own, and a library a game uses to grow the same saved file.",
+    "status": "experimental",
+    "crate": "foreplay-florist",
+    "paths": [
+      "crates/foreplay-florist",
+      "crates/foreplay-editor/src/tabs/florist.rs"
+    ],
+    "entry": [
+      "stock::shelf",
+      "tool::Tool",
+      "world::Grower",
+      "look::Painter",
+      "map::Map"
+    ],
+    "used_by": [
+      "crates/foreplay-editor/src/tabs/florist.rs"
+    ],
+    "controls": {
+      "look around": "right drag",
+      "move": "W A S D",
+      "paint": "left drag",
+      "redo": "Ctrl+Shift+Z",
+      "undo": "Ctrl+Z",
+      "zoom": "wheel"
+    },
+    "depends": [
+      "bouquet",
+      "terrain",
+      "flora",
+      "homestead",
+      "polyamour",
+      "fauna"
+    ],
+    "tags": [
+      "sandbox",
+      "procedural",
+      "placement",
+      "level-design",
+      "tool"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/florist.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-florist --features app. After adding kinds, redraw their cards with --cards DIR and copy cards.jpg and cards.txt into assets/."
   },
   {
     "id": "fluid-lab",

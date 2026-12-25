@@ -217,6 +217,7 @@ impl Kind for PlantKind {
             depth: h.water_m,
             spacing: h.spacing_m * room(&self.style(settings)),
             size: h.size,
+            levels: false,
             tilt: 1.0 - h.upright,
             turn: Turn::Any,
             clump: h.clump,

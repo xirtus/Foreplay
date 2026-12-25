@@ -92,6 +92,32 @@ pub(crate) fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
     vec3(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)) / (2.0 * e)
 }
 
+/// `f` of every number below `count`, in order, worked out on all cores.
+pub(crate) fn each<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let hands = std::thread::available_parallelism().map_or(1, usize::from).min(count.max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    // Small shares, as some take far longer than others.
+    let share = (count / (hands * 8)).max(1);
+    let mut done: Vec<(usize, Vec<T>)> = std::thread::scope(|s| {
+        let work = || {
+            let mut mine = Vec::new();
+            loop {
+                let from = next.fetch_add(share, std::sync::atomic::Ordering::Relaxed);
+                if from >= count {
+                    return mine;
+                }
+                mine.push((from, (from..(from + share).min(count)).map(&f).collect()));
+            }
+        };
+        let all: Vec<_> = (0..hands).map(|_| s.spawn(work)).collect();
+        all.into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    done.sort_unstable_by_key(|d| d.0);
+    done.into_iter().flat_map(|d| d.1).collect()
+}
+
 const BLOCK: usize = 8;
 
 /// Surface nets: one vertex in every cell the skin passes through.
@@ -268,7 +294,8 @@ impl Plan {
         } else {
             (0.92, 0.0068)
         };
-        for mut p in points {
+        body.vertices = each(points.len(), |i| {
+            let mut p = points[i];
             let mut n = Vec3::Y;
             let shape = |p: Vec3| carved(&self.flesh, &self.hollows, p);
             for _ in 0..2 {
@@ -292,8 +319,8 @@ impl Plan {
                 .lerp(vec3(0.021, 0.017, 0.017), wet * (1.0 - bare) * full);
             v.hair *= 1.0 - wet;
             v.rough += (moist - v.rough) * wet;
-            body.vertices.push(v);
-        }
+            v
+        });
         body.muscles = self.muscles();
         body.under = columns(&body.muscles, &body.vertices, &body.indices);
         let raised: Vec<f32> = body.under.iter().map(|c| self.lean * relief(c)).collect();
