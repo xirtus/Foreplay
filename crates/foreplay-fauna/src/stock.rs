@@ -166,7 +166,13 @@ impl Plan {
             },
         );
         let mut flesh = Vec::new();
-        for &(on, a, b, ra, rb, wide, soft) in s.flesh.iter().chain(&s.skull.head()) {
+        let (mut trunk, mut pits) = (0, Vec::new());
+        for (n, &(on, a, b, ra, rb, wide, soft)) in
+            s.flesh.iter().chain(&s.skull.head()).enumerate()
+        {
+            if n == s.flesh.len() {
+                trunk = flesh.len();
+            }
             for side in 0..if matches!(on, On::Mid(_)) { 1 } else { 2 } {
                 let limb = |first: usize, k: usize| {
                     let l = &legs[first + side];
@@ -178,22 +184,39 @@ impl Plan {
                     On::Hind(k) => limb(2, k),
                 };
                 let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
-                flesh.push(Flesh {
+                // A row of less than no softness is a hollow.
+                let part = if soft < 0.0 { &mut pits } else { &mut flesh };
+                part.push(Flesh {
                     bone,
                     a: at(a),
                     b: at(b),
                     ra,
                     rb,
                     wide,
-                    soft,
+                    soft: soft.abs(),
                 });
             }
+        }
+        // Trunk, neck and back are one each, however many rows they take.
+        let mut i = 0;
+        while i < trunk {
+            let mut end = i + 1;
+            while end < trunk && flesh[end].a == flesh[end - 1].b && flesh[end].a.x == 0.0 {
+                end += 1;
+            }
+            let soft = flesh[i..end].iter().map(|f| f.soft).sum::<f32>() / (end - i) as f32;
+            for (k, f) in flesh[i..end].iter_mut().enumerate() {
+                f.soft = if k == 0 { soft } else { -soft };
+            }
+            i = end;
         }
         for (i, leg) in legs.iter().enumerate() {
             let hind = usize::from(i >= 2);
             let side = |p: Vec3| if i % 2 == 0 { p } else { mirror(p) };
             let [hock, fetlock] = s.joints[hind];
-            for (a, b, t) in curve(&s.lines[hind]) {
+            for (n, (a, b, t)) in curve(&s.lines[hind]).into_iter().enumerate() {
+                // Body flows into leg: no hem where one ends.
+                let soft = 0.05 * 0.45f32.powf(2.4 * t);
                 let bone = if t < hock {
                     leg.lower
                 } else if t < fetlock {
@@ -205,11 +228,11 @@ impl Plan {
                     bone,
                     a: side(vec3(a[0], a[1], a[2])),
                     b: side(vec3(b[0], b[1], b[2])),
-                    ra: a[3],
-                    rb: b[3],
+                    ra: a[3] + 0.4 * soft,
+                    rb: b[3] + 0.4 * soft,
                     wide: a[4],
-                    // Body flows into leg: no hem where one ends.
-                    soft: 0.05 * 0.45f32.powf(4.0 * t),
+                    // One leg, not a row of rings.
+                    soft: if n == 0 { soft } else { -soft },
                 });
             }
             let toe = if hind == 0 { e } else { v(s.hind[4]) };
@@ -306,6 +329,7 @@ impl Plan {
             let r = |i: usize| cut * (1.0 - 0.45 * (i as f32 / 16.0 - 1.0).abs().powi(4));
             hollows.push(head(w[0], w[1], r(i), r(i + 1), 2.5));
         }
+        hollows.append(&mut pits);
         // Flat soles: all below the ground is cut away.
         let deep = 6.0;
         hollows.push(Flesh {
