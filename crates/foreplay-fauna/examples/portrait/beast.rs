@@ -66,6 +66,8 @@ pub struct Beast {
     pub posed: (Quat, Vec3),
     /// Whether light shines through long pale hair.
     pub mane: bool,
+    /// Whether its nose is wet and coarsely cobbled.
+    pub wet: bool,
     /// Whether its nose is seen from close by.
     pub cobbled: bool,
 }
@@ -237,12 +239,13 @@ impl Beast {
             "red squirrel" => 0.15,
             "house mouse" => 0.11,
             "coyote" => 0.86,
-            "red fox" => 0.66,
+            "red fox" => 0.56,
+            "cartoon fox" => 0.66,
             _ => 1.0,
         };
         let male = plan.drawn_lids();
         let lion = plan.name == "lion";
-        let small = matches!(plan.name, "coyote" | "red fox");
+        let small = matches!(plan.name, "coyote" | "red fox" | "cartoon fox");
         let area = |t: &Tri| (t.c[1].p - t.c[0].p).cross(t.c[2].p - t.c[0].p).length() * 0.5;
         let skin: Vec<(usize, f32)> = grown
             .indices
@@ -284,9 +287,14 @@ impl Beast {
             0.0
         } else if plan.name.ends_with("elk") {
             0.04
+        } else if plan.name == "red fox" {
+            0.10
         } else {
             0.34
         };
+        // How far one hair is from the next in colour: little on a fox, whose
+        // fine fur is all of one glow.
+        let soft = if plan.name == "red fox" { 0.35 } else { 1.0 };
         for (k, a) in skin {
             due += a / all * hairs as f32 * if sparse { 0.055 } else { 1.0 };
             while due >= 1.0 {
@@ -332,6 +340,24 @@ impl Beast {
                 if long < 0.001 * fine {
                     continue;
                 }
+                // None of a fox's hangs across its eye.
+                let long = if plan.name == "red fox" && on_skin {
+                    let at = mix(&|i| grown.vertices[i].pos);
+                    let off = plan.eyes.iter().map(|e| e.distance(at)).fold(1.0, f32::min);
+                    if off < 1.12 * plan.eye_radius {
+                        continue;
+                    }
+                    long.min(0.0010 + 0.36 * (off - 1.12 * plan.eye_radius))
+                } else {
+                    long
+                };
+                // Nor does that of its throat grow up through its cheek.
+                if plan.name == "red fox" && !on_skin {
+                    let at = mix(&|i| grown.vertices[i].pos);
+                    if plan.eyes.iter().any(|e| e.distance(at) < 5.2 * plan.eye_radius) {
+                        continue;
+                    }
+                }
                 // Locks are laid as it stands, where the skin of the nape stretches too.
                 // Those on a pig are pale at the end.
                 let colour = if sparse {
@@ -343,7 +369,7 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male { 1.0 } else if solved { 0.32 } else { 0.0 }, plan.name == "boar"), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", soft), rng);
             }
         }
         if farm && !savanna(plan.name) {
@@ -371,6 +397,7 @@ impl Beast {
             eye,
             ahead: ahead.normalize(),
             mane: solved,
+            wet: plan.name.ends_with("elk"),
             cobbled: plan.name == "male grey wolf",
             posed: (turn, start - turn * plan.bones[bone::HEAD].head),
         }
@@ -401,8 +428,8 @@ impl Beast {
             HIDE | EAR => {
                 // Nose leather is cobbled.
                 let bare = smooth(0.003, 0.0, c.uv.y);
-                let p = vec2(c.p.x + 0.3 * c.p.z, c.p.y - 0.2 * c.p.z) * 1100.0;
-                let plate = if self.cobbled { 0.17 } else { 0.07 } * bare * smooth(0.000_7, 0.000_2, fine);
+                let p = vec2(c.p.x + 0.3 * c.p.z, c.p.y - 0.2 * c.p.z) * if self.wet { 430.0 } else { 1100.0 };
+                let plate = if self.wet { 0.42 } else if self.cobbled { 0.17 } else { 0.07 } * bare * smooth(0.000_7, 0.000_2, fine);
                 let g = vec3(noise(p), noise(p + 9.0), noise(p + 21.0)) * plate;
                 (
                     c.colour,
@@ -505,7 +532,8 @@ fn hair(
     (root, n, lie): (Vec3, Vec3, Vec3),
     long: f32,
     (colour, mixed): (Vec3, f32),
-    (fine, plume, grey, own_shade, bristly): (f32, bool, f32, f32, bool),
+    (fine, plume, grey, own_shade): (f32, bool, f32, f32),
+    (bristly, soft): (bool, f32),
     rng: &mut Rng,
 ) {
     let q = root;
@@ -578,15 +606,15 @@ fn hair(
     };
     // Black stays black.
     let mixed = clean * mixed * smooth(0.02, 0.09, colour.max_element());
-    let colour = colour.lerp(other, mixed * 0.55 * smooth(0.72, 1.0, stray));
+    let colour = colour.lerp(other, soft * mixed * 0.55 * smooth(0.72, 1.0, stray));
     // On a male wolf no hair is like the next, on the short face too, and
     // whole locks of the mane are darker.
     let (colour, shade) = if own_shade > 0.0 {
-        let salt = own_shade * if tufts { 0.42 } else { 1.0 } * (1.0 - 0.75 * mane) * if own_shade < 1.0 { 0.78 + 0.22 * thick } else { 1.0 } * smooth(0.02, 0.09, colour.max_element()) * (1.0 - 0.5 * smooth(0.45, 0.65, colour.min_element()));
+        let salt = soft * own_shade * if tufts { 0.42 } else { 1.0 } * (1.0 - 0.75 * mane) * if own_shade < 1.0 { 0.78 + 0.22 * thick } else { 1.0 } * smooth(0.02, 0.09, colour.max_element()) * (1.0 - 0.5 * smooth(0.45, 0.65, colour.min_element()));
         let one = rng.next();
         let c = colour * (1.0 - 0.80 * clean * salt * smooth(0.36, 0.16, one));
         let c = (c * (1.0 + 0.85 * salt * smooth(0.70, 0.92, one))).min(Vec3::splat(if own_shade < 1.0 { 0.80 } else { 0.66 }));
-        (c, shade * (1.0 + if tufts { 0.45 } else { 0.90 } * own_shade * thick * (lock.2 - if tufts { 0.45 } else { 0.62 })))
+        (c, shade * (1.0 + if tufts { 0.45 } else { 0.90 } * soft * own_shade * thick * (lock.2 - if tufts { 0.45 } else { 0.62 })))
     } else {
         (colour, shade)
     };

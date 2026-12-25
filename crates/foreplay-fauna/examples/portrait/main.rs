@@ -1589,6 +1589,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "shepherd" => Plan::german_shepherd(3),
         "coyote" => Plan::coyote(3),
         "fox" => Plan::fox(3),
+        "foxtoon" => Plan::fox_cartoon(3),
         "husky" => Plan::husky(3),
         "dachshund" => Plan::dachshund(3),
         "greyhound" => Plan::greyhound(3),
@@ -1633,6 +1634,8 @@ fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
         "turn the picture by {:.1} degrees",
         up.dot(right).atan2(up.dot(back.cross(right))).to_degrees()
     );
+    // To take what `PROBE` finds back to the head at rest.
+    println!("posed {:?} {:?}", turn.to_array(), start.to_array());
     let far = n.get(10).copied().unwrap_or(2.2);
     (to + back * far, to, n[9] / far)
 }
@@ -1643,13 +1646,16 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let view = what.split_once('-').map_or("", |v| v.1);
     // As many times as long as the head of the wolf as its own is.
     let skull = plan.bones[foreplay_fauna::bone::HEAD];
+    println!("size {}", plan.skin.size);
     let k = skull.head.distance(skull.tail) / 0.29;
     let farm = beast::grazes(plan.name);
     let close = matches!(view, "head" | "front" | "face" | "lids");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
-        "head" | "like" => (0.0024, 3_200_000),
+        "head" | "like" => (0.0018, 3_200_000),
         "lids" => (0.0013, 2_400_000),
+        // Its wet nose has a clear edge.
+        "front" if what == "elk-front" => (0.0018, 1_800_000),
         _ if close => (0.0024, 1_800_000),
         // Small enough for the fingers of a squirrel.
         _ if what == "squirrel" => (0.0026, 2_400_000),
@@ -1696,7 +1702,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "red squirrel" => 0.138,
         "house mouse" => 0.050,
         "coyote" => 0.74,
-        "red fox" => 0.52,
+        "red fox" | "cartoon fox" => 0.52,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         "dog" => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.52),
@@ -1727,7 +1733,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         }
         "like" | "whole" => {
             let (eye, to, view) = like(&beast);
-            (eye, to, view, 0.006 * k)
+            (eye, to, view, 0.0015 * k)
         }
         "head" => (
             beast.head + vec3(1.05, 0.02, 1.25) * k,

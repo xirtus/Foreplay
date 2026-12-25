@@ -56,6 +56,7 @@ pub mod plan;
 pub mod player;
 pub mod rng;
 pub mod spaces;
+pub mod stalk;
 pub mod story;
 pub mod street;
 pub mod stuff;
