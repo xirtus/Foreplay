@@ -608,7 +608,7 @@ impl Frets {
     }
 
     fn plucks(&self, t: f32, turn: bevy_math::Quat) -> HandAt {
-        const AT: [f32; 5] = [0.172, 0.146, 0.134, 0.123, 0.112];
+        const AT: [f32; 5] = [0.140, 0.146, 0.134, 0.123, 0.112];
         let shape = &self.hands[1];
         let over = |f: usize, s: usize| {
             let side = if f == 0 { 0.005 } else { -0.005 };
@@ -620,7 +620,8 @@ impl Frets {
         for f in 1..4 {
             wrist += (over(f, HOME[f]) - turn * shape.pad(f, RIGHT[f])) / 3.0;
         }
-        wrist += set * 0.6;
+        // And close enough for the thumb to get to the low strings.
+        wrist += set * 0.6 + Vec3::new(0.010, -0.005, -0.008);
         let mut tips = [None; 5];
         for f in 0..5 {
             let line = &self.right[f];

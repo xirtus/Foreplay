@@ -299,9 +299,19 @@ mod tests {
             let tune = tune.clone().later(1.0);
             let mut p = Musician::new(&person, skill, &tune).unwrap();
             let (mut wrong, mut dull, mut extra) = (0, 0, 0);
+            let mut far = 0.0f32;
             for note in &tune.notes {
                 p.play(note.at);
                 let string = p.now().strings.iter().zip(Guitar::OPEN).position(|(s, open)| s.is_some_and(|s| s.0 < 0.002 && open + s.2 == note.key));
+                if let (Some(s), Some((at, turn))) = (string, p.now().guitar) {
+                    // The plucking finger is on its string when it lets go.
+                    let skin = person.pose(&p.pose()).unwrap();
+                    let off = |q: &[f32; 3]| {
+                        let q = turn.inverse() * (Vec3::from(*q) - at);
+                        if (0.05..0.22).contains(&q.x) { (q.y - Guitar::string(s, q.x)).hypot(q.z) } else { f32::MAX }
+                    };
+                    far = far.max(skin.iter().map(off).fold(f32::MAX, f32::min));
+                }
                 let t = note.at + (0.4 * note.long).min(0.06);
                 p.play(t);
                 let skin = person.pose(&p.pose()).unwrap();
@@ -314,8 +324,8 @@ mod tests {
                     extra += held.keys.iter().filter(|k| !tune.notes.iter().any(|m| m.key == **k && m.at < t + 0.08 && m.end() > t - 0.12)).count();
                 }
             }
-            println!("{n} {skill:?}: of {} notes {wrong} wrong, {dull} dull, {extra} too many", tune.notes.len());
-            wrong + dull + extra <= off
+            println!("{n} {skill:?}: of {} notes {wrong} wrong, {dull} dull, {extra} too many, plucked from {:.1} mm", tune.notes.len(), 1000.0 * far);
+            wrong + dull + extra <= off && far < 0.006
         };
         let well: Vec<bool> = std::thread::scope(|s| {
             let all: Vec<_> = cases.iter().map(|(n, skill, tune, off)| s.spawn(|| check(*n, *skill, tune, *off))).collect();

@@ -160,7 +160,11 @@ fn hear(person: &foreplay_people::Person, player: &mut Musician, tune: &foreplay
                 let q = turn.inverse() * (Vec3::from(*p) - at);
                 if (0.05..0.22).contains(&q.x) { Vec3::new(0.0, q.y - Guitar::string(s, q.x), q.z).length() } else { f32::MAX }
             };
-            far = far.max(skin.iter().map(off).fold(f32::MAX, f32::min));
+            let near = skin.iter().map(off).fold(f32::MAX, f32::min);
+            if near > 0.004 {
+                println!("{:.2} key {}: string {} is plucked from {:.1} mm away", n.at, n.key, s + 1, 1000.0 * near);
+            }
+            far = far.max(near);
         }
         // And while it sounds.
         player.play(n.at + (0.4 * n.long).min(0.06));
