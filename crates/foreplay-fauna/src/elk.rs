@@ -177,7 +177,8 @@ impl Plan {
         plan.name = if bull { "bull elk" } else { "cow elk" };
         for f in plan.flesh.iter_mut().filter(|f| f.bone >= LEGS) {
             // Heavier in the leg than a deer, most of all in thigh and forearm.
-            let stout = |y: f32| 1.26 + 0.12 * smooth(0.45, 0.80, y);
+            // The croup stays level with the back.
+            let stout = |y: f32| 1.26 + 0.12 * smooth(0.45, 0.80, y) - 0.20 * smooth(0.98, 1.18, y);
             let ham = |p: Vec3| {
                 1.0 + 0.22
                     * smooth(-0.30, -0.45, p.z)
