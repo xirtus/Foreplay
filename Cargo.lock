@@ -2809,6 +2809,7 @@ dependencies = [
  "foreplay-assets",
  "foreplay-audio",
  "foreplay-bouquet",
+ "foreplay-causeway",
  "foreplay-caves",
  "foreplay-core",
  "foreplay-crumple",
