@@ -52,6 +52,7 @@ mod gait;
 pub mod garibaldi;
 pub mod gull;
 mod hide;
+pub mod croc;
 pub mod hippo;
 pub mod honey_bee;
 mod horse;

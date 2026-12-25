@@ -110,6 +110,10 @@ pub enum AnimalEye {
     Frigatebird,
     /// Red brown under heavy round lids, a short lying bar.
     Hippo,
+    /// Green gold, an upright slit; it fills the whole opening.
+    Crocodile,
+    /// Brown to silver, an upright slit.
+    Alligator,
 }
 
 impl AnimalEye {
@@ -161,6 +165,8 @@ impl AnimalEye {
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
             Self::Hippo => 21.0,
+            Self::Crocodile => 14.5,
+            Self::Alligator => 13.0,
         }
     }
 
@@ -184,6 +190,7 @@ impl AnimalEye {
             }
             Self::Horse | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
+            Self::Crocodile | Self::Alligator => (0.30, Vec3::new(1.2, 1.2, 1.2), 0.10),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
             | Self::Parrotfish
@@ -240,6 +247,14 @@ impl AnimalEye {
             Self::Hippo => Look {
                 white: Vec3::new(0.33, 0.185, 0.135),
                 ..look(0.70, 0.40, [1.30, 0.88], [0.026, 0.0085, 0.0050], [0.044, 0.0145, 0.0075], RUFF)
+            },
+            Self::Crocodile => Look {
+                white: Vec3::new(0.10, 0.070, 0.040),
+                ..look(0.82, 0.44, [0.20, 1.70], [0.150, 0.130, 0.032], [0.270, 0.235, 0.060], RUFF)
+            },
+            Self::Alligator => Look {
+                white: Vec3::new(0.080, 0.052, 0.034),
+                ..look(0.82, 0.44, [0.20, 1.70], [0.120, 0.078, 0.042], [0.205, 0.145, 0.088], RUFF)
             },
             Self::Bear => look(0.76, 0.36, round, [0.110, 0.036, 0.018], [0.075, 0.024, 0.013], RUFF),
             Self::Raccoon => look(0.84, 0.50, round, [0.024, 0.013, 0.008], [0.019, 0.011, 0.007], RUFF),
