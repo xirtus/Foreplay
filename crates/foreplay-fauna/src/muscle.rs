@@ -477,19 +477,17 @@ pub(crate) fn columns(muscles: &[Muscle], skin: &[Vertex], faces: &[u32]) -> Vec
         all.resize(4, (0, 0.0));
         [all[0], all[1], all[2], all[3]]
     };
-    let mut columns: Vec<Column> = skin
-        .iter()
-        .map(|v| {
-            keep(
-                muscles
-                    .iter()
-                    .enumerate()
-                    .map(|(i, m)| (i as u16, m.under(v.pos, v.normal)))
-                    .filter(|c| c.1 > 0.0)
-                    .collect(),
-            )
-        })
-        .collect();
+    let mut columns: Vec<Column> = crate::flesh::each(skin.len(), |i| {
+        let v = &skin[i];
+        keep(
+            muscles
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (i as u16, m.under(v.pos, v.normal)))
+                .filter(|c| c.1 > 0.0)
+                .collect(),
+        )
+    });
     let mut beside = vec![Vec::new(); skin.len()];
     for t in faces.chunks(3) {
         for k in 0..3 {

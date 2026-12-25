@@ -8,7 +8,7 @@ use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 
-use foreplay_fauna::{Head, Intent, Plan, Walker, bone};
+use foreplay_fauna::{Head, Intent, Plan, Walker, Wild, bone};
 use std::f32::consts::{PI, TAU};
 
 const HIDE: u16 = 0;
@@ -16,6 +16,9 @@ const HAIR: u16 = 1;
 const SNOW: u16 = 2;
 /// Left and right.
 const TRUNK: u16 = 5;
+
+const EARTH: u16 = 6;
+const GRASS: u16 = 7;
 
 /// How deep the snow lies.
 const DEEP: f32 = 0.030;
@@ -120,6 +123,8 @@ impl Beast {
             })
             .collect();
         let all: f32 = skin.iter().map(|s| s.1).sum();
+        // The dark hairs of a cat, or a zebra, are dark to the root.
+        let ringed = if matches!(plan.skin.wild, Some(Wild::Cat(_))) || plan.name == "zebra" { 0.0 } else { 1.0 };
         let mut due = 0.0;
         for (k, a) in skin {
             due += a / all * hairs as f32;
@@ -148,11 +153,15 @@ impl Beast {
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
                 // Locks are laid as it stands, where the skin of the nape stretches too.
-                hair(&mut tris, (root, n, lie), root, long, colour, rng);
+                hair(&mut tris, (root, n, lie), root, long, (colour, ringed), rng);
             }
         }
-        snow(&mut tris, body, &prints);
-        woods(&mut tris, body, rng);
+        if savanna(plan.name) {
+            plain(&mut tris, body, rng);
+        } else {
+            snow(&mut tris, body, &prints);
+            woods(&mut tris, body, rng);
+        }
         Self {
             tris,
             head,
@@ -197,6 +206,15 @@ impl Beast {
                     (c.n + grain + clod).normalize(),
                 )
             }
+            EARTH => {
+                let p = vec2(c.p.x, c.p.z);
+                let near = smooth(0.006, 0.0006, fine);
+                let grain = vec3(noise(p * 420.0), 0.0, noise(p * 420.0 + 40.0)) * 0.45 * near;
+                let clod = vec3(noise(p * 60.0), 0.0, noise(p * 60.0 + 17.0)) * 0.22;
+                let dust = vec3(0.260, 0.170, 0.100).lerp(vec3(0.360, 0.260, 0.165), smooth(-0.6, 0.7, noise(p * 3.1) + 0.6 * noise(p * 23.0)));
+                (dust, Vec3::ZERO, 0.92, 0.012, (c.n + grain + clod).normalize())
+            }
+            GRASS => (c.colour, c.colour * 0.45, 0.55, 0.02, c.n),
             TRUNK => {
                 let p = c.uv;
                 let crack = noise(p * vec2(1.0, 0.25)) + 0.5 * noise(p * vec2(2.3, 0.6));
@@ -224,7 +242,7 @@ fn hair(
     (root, n, lie): (Vec3, Vec3, Vec3),
     q: Vec3,
     long: f32,
-    colour: Vec3,
+    (colour, ringed): (Vec3, f32),
     rng: &mut Rng,
 ) {
     let thick = smooth(0.008, 0.040, long);
@@ -262,7 +280,7 @@ fn hair(
     // Dark places of the coat are pale hairs with black tips.
     let light = colour.max_element();
     let dark = smooth(0.30, 0.05, light);
-    let band = colour.lerp(vec3(0.44, 0.375, 0.295), 0.34 * dark * thick);
+    let band = colour.lerp(vec3(0.44, 0.375, 0.295), 0.34 * dark * thick * ringed);
     let ink = if guard && rng.next() < 0.25 + 0.75 * dark {
         0.95 * dark.max(0.35 * thick)
     } else {
@@ -339,6 +357,64 @@ fn snow(tris: &mut Vec<Tri>, body: Vec3, prints: &[Vec3]) {
             Vec3::ZERO,
         )
     });
+}
+
+/// Who lives in the dry grass, not in the snow.
+pub fn savanna(name: &str) -> bool {
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra")
+}
+
+/// Bare trodden earth, and dry grass in tufts: short where the animal goes,
+/// higher all round it.
+fn plain(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
+    let draft = std::env::var_os("DRAFT").is_some();
+    let top = |p: Vec2| ground(p) + 0.006 * noise(p * 7.0) + 0.0022 * noise(p * 41.0);
+    let mid = vec2(body.x, body.z);
+    let far = |t: f32| (2.0 * t - 1.0).signum() * (2.0 * t - 1.0).abs().powf(2.1) * 40.0;
+    let fine = if draft { 400 } else { 1200 };
+    sheet(tris, EARTH, fine, fine, |u, v| {
+        let p = mid + vec2(far(u), far(v));
+        let e = 0.003 + 0.004 * (p - mid).length();
+        let lean = vec2(top(p + Vec2::X * e) - top(p - Vec2::X * e), top(p + Vec2::Y * e) - top(p - Vec2::Y * e)) / (2.0 * e);
+        corner(vec3(p.x, top(p), p.y), vec3(-lean.x, 1.0, -lean.y).normalize(), Vec3::ZERO)
+    });
+    let tufts = if draft { 9_000 } else { 26_000 };
+    for _ in 0..tufts {
+        // Thinner with the distance, so that it looks as thick everywhere.
+        let (r, a) = (0.15 + 30.0 * rng.next().powf(1.7), rng.next() * TAU);
+        let p = mid + vec2(a.cos(), a.sin()) * r;
+        // The camera stands at +x, ahead of it: nothing tall in between.
+        let open = smooth(-0.9, -2.2, p.x - mid.x);
+        let path = smooth(1.0, 0.35, (p.x - mid.x).abs());
+        if rng.next() < 0.55 * path || noise(p * 0.8) + 0.5 * noise(p * 2.3) < -0.15 {
+            continue;
+        }
+        let tall = (0.06 + 0.05 * rng.next()) * (1.0 - 0.5 * path) + 0.42 * open * (0.6 + 0.6 * rng.next());
+        let straw = vec3(0.50, 0.37, 0.185).lerp(vec3(0.36, 0.285, 0.130), rng.next()) * (0.75 + 0.4 * rng.next());
+        let wide = 0.0011 + 0.00022 * r;
+        for _ in 0..(12.0 + 14.0 * rng.next()) as usize {
+            let (turn, lean) = (rng.next() * TAU, 0.10 + 0.55 * rng.next());
+            let out = vec3(turn.cos(), 0.0, turn.sin());
+            let foot = p + vec2(out.x, out.z) * rng.next() * (0.02 + 0.10 * tall);
+            let root = vec3(foot.x, top(foot) - 0.004, foot.y);
+            let long = tall * (0.55 + 0.6 * rng.next());
+            let at = |t: f32| root + (Vec3::Y * (1.0 - 0.35 * lean * t) + out * lean * t) * long * t;
+            let side = vec3(-out.z, 0.0, out.x);
+            let n = (Vec3::Y * 0.7 + out * 0.4 + side * (rng.next() - 0.5)).normalize();
+            let own = 0.85 + 0.3 * rng.next();
+            for i in 0..3 {
+                let [t, e] = [i, i + 1].map(|i| i as f32 / 3.0);
+                let c = |t: f32, x: f32| Corner {
+                    p: at(t) + side * wide * (1.0 - 0.9 * t) * x,
+                    n,
+                    colour: straw * own * (0.45 + 0.65 * t),
+                    uv: Vec2::ZERO,
+                };
+                tris.push(Tri { c: [c(t, -1.0), c(t, 1.0), c(e, -1.0)], kind: GRASS });
+                tris.push(Tri { c: [c(t, 1.0), c(e, 1.0), c(e, -1.0)], kind: GRASS });
+            }
+        }
+    }
 }
 
 /// Trunks of a winter wood, behind the animal.

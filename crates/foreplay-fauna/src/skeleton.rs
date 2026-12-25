@@ -136,6 +136,25 @@ impl Bones<'_> {
         }
     }
 
+    /// The bones of a long tail after its first: long and thin, each a little
+    /// smaller than the one before.
+    fn far_tail(&mut self) {
+        const EACH: usize = 4;
+        let h = self.plan.hip;
+        let ids = self.plan.tail_bones();
+        let count = (ids.len() * EACH) as f32;
+        for (k, id) in ids.enumerate() {
+            let Bone { head, tail, .. } = self.plan.bones[id];
+            for i in 0..EACH {
+                let at = |t: f32| head.lerp(tail, (i as f32 + t) / EACH as f32);
+                let r = 0.011 * h * (1.0 - 0.72 * (k * EACH + i) as f32 / count);
+                let (a, m, b) = (at(0.08), at(0.5), at(0.92));
+                self.put(id, a, m, r, r * 0.72, 1.0);
+                self.put(id, m, b, r * 0.72, r * 0.95, 1.0);
+            }
+        }
+    }
+
     fn ribs(&mut self) {
         use bone::{CHEST, LOIN};
         // The legs lie outside the ribs.
@@ -574,6 +593,7 @@ impl Plan {
             all: Vec::new(),
         };
         b.spine();
+        b.far_tail();
         b.ribs();
         b.hips();
         b.legs();
