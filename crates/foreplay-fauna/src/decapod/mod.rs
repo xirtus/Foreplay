@@ -8,11 +8,14 @@
 
 pub mod crab;
 mod grow;
+pub mod hermit;
+pub mod house;
 pub mod lobster;
 pub mod prawn;
 pub mod stand;
 
 pub use grow::Near;
+pub use house::House;
 pub use stand::Crawler;
 
 use crate::garibaldi::{hash, noise};
@@ -401,6 +404,8 @@ pub struct Plan {
     pub paint: fn(&Place) -> Look,
     /// It walks to its side.
     pub sideways: bool,
+    /// The snail shell it lives in and carries about.
+    pub house: Option<House>,
 }
 
 pub static ALL: &[&Plan] = &[
@@ -409,6 +414,7 @@ pub static ALL: &[&Plan] = &[
     &crab::DUNGENESS,
     &crab::SALLY,
     &prawn::SPOT,
+    &hermit::BLUEBAND,
 ];
 
 #[must_use]

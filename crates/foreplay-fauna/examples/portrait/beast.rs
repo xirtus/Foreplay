@@ -165,7 +165,8 @@ impl Beast {
                     c.colour,
                     Vec3::ZERO,
                     c.uv.x.max(0.25) + 0.10 * bare,
-                    0.040,
+                    // Lids are matt beside the wet leather of the nose.
+                    0.040 - 0.030 * smooth(0.5, 0.75, c.uv.x),
                     (c.n + g).normalize(),
                 )
             }

@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod aging;
 pub mod anatomy;
 pub mod anatomy_phenotype;
 pub mod fixtures;
@@ -19,6 +20,7 @@ pub mod authored_groom;
 pub mod authored_groom_attachment;
 pub mod body_controls;
 pub mod body_controls_base;
+pub mod bald;
 pub mod base_body;
 pub mod body_mhr;
 pub mod custom_mesh_conform;
@@ -36,6 +38,7 @@ pub mod face_form;
 pub mod face_instinct_bridge;
 pub mod face_ideal;
 mod face_ideal_cast;
+pub mod face_presets;
 pub mod face_lifelike;
 pub mod face_build;
 pub mod face_control;
@@ -77,6 +80,8 @@ pub mod mouth;
 pub mod neptune_cloth_bridge;
 pub mod people_bridge;
 pub mod film;
+pub mod person_draft;
+pub mod person_looks;
 pub mod portrait;
 pub mod provider_jobs;
 pub mod rea_ingest;

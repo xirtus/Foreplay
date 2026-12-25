@@ -5,7 +5,7 @@ use super::{Mode, PALE, PINK, Scope, Tool};
 use crate::look::Ring;
 use bevy_math::{Vec2, Vec3};
 use egui::{Color32, Sense};
-use foreplay_bouquet::{Ground, Patch, PatchId, Pick, Shape, SlotKey, Spot, Stroke, Why};
+use foreplay_bouquet::{Family, Ground, Patch, PatchId, Pick, Shape, SlotKey, Spot, Stroke, Why};
 
 /// What a held button is doing.
 #[derive(Clone, Debug)]
@@ -133,6 +133,23 @@ impl Tool {
         let new = self.plan.add(name, shape, vec![pick]);
         self.choose(Some(new), None);
         self.pull = Some(Pull::Draw(new));
+        self.regrow();
+    }
+
+    /// A patch of what is picked all over the map.
+    pub(super) fn everywhere(&mut self) {
+        let Some(kind) = self.picked.clone().and_then(|k| self.shelf.get(&k).cloned()) else { return };
+        self.remember();
+        let mut pick = Pick::new(kind.card().id.clone());
+        pick.cell = Some(kind.habits(&pick.settings).spacing);
+        pick.edition = Some(kind.edition());
+        let [lo, hi] = self.map.bounds();
+        // a little beyond the rim, so that it is not thinner there
+        let (lo, hi) = (Vec2::from(lo) - 10.0, Vec2::from(hi) + 10.0);
+        let shape = Shape::Outline { points: vec![lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)], strokes: Vec::new() };
+        let new = self.plan.add(kind.card().name.clone(), shape, vec![pick]);
+        self.choose(Some(new), None);
+        self.mode = Mode::Hand;
         self.regrow();
     }
 
@@ -284,7 +301,8 @@ impl Tool {
                 Some((id, key)) => self.choose(Some(id), Some(key)),
                 None => {
                     // roads and hills are picked by the ground they were drawn on
-                    let hit = ground.and_then(|g| self.plan.patches.iter().rev().find(|p| !p.hidden && !p.locked && p.shape.edge(flat(g)) < 0.0).map(|p| p.id));
+                    let area = |id: PatchId, at: Vec2| self.show_areas && self.world.areas.all.iter().any(|a| a.patch == id && a.edge(at) < 0.0);
+                    let hit = ground.and_then(|g| self.plan.patches.iter().rev().find(|p| !p.hidden && !p.locked && (p.shape.edge(flat(g)) < 0.0 || area(p.id, flat(g)))).map(|p| p.id));
                     self.choose(hit, None);
                 }
             }
@@ -318,7 +336,7 @@ impl Tool {
             l.pitch -= drag.y * 0.005;
         }
         if r.hovered() && (scroll != 0.0 || zoom != 1.0) {
-            l.away = (l.away * (-scroll * 0.0022).exp() / zoom).clamp(1.5, 380.0);
+            l.away = (l.away * (-scroll * 0.0022).exp() / zoom).clamp(1.5, (self.world.map.size_m() * 0.8).max(380.0));
         }
         if !ui.ctx().egui_wants_keyboard_input() {
             let (go, right, turn, dt) = ui.input(|i| {
@@ -379,9 +397,11 @@ impl Tool {
             (Mode::Line, Some(n)) => format!("Draw a line of {n}."),
             (Mode::Spot, Some(n)) => format!("Click where you want {n}."),
         };
-        let growing = self.busy();
+        let growing = self.worker.busy();
         let mut say = if self.message.is_empty() { say } else { self.message.clone() };
-        if growing {
+        if self.making.is_some() {
+            say.push_str("   ·   making the new land…");
+        } else if growing {
             say.push_str("   ·   growing…");
         }
         let chip = |ui: &egui::Ui, at: egui::Pos2, text: &str, size: f32| {
@@ -392,11 +412,33 @@ impl Tool {
             r
         };
         chip(ui, rect.left_top() + egui::vec2(24.0, 18.0), &say, 14.5);
+        // what the tinted ground is called
+        if self.show_areas {
+            let aspect = rect.aspect_ratio();
+            let mut names: Vec<(egui::Pos2, String)> = Vec::new();
+            for a in &self.world.areas.all {
+                let Some(p) = self.plan.get(a.patch) else { continue };
+                let spots = samples(&p.shape);
+                let Some(q) = spots.get(spots.len() / 2) else { continue };
+                let at = Vec3::new(q.x, self.world.map.height(q.x, q.y) + 0.3, q.y);
+                if at.distance(self.look.eye().at) > self.look.away * 6.0 + 60.0 {
+                    continue;
+                }
+                let Some(s) = self.look.on_screen(at, aspect) else { continue };
+                let s = rect.min + egui::vec2(s.x, s.y) * rect.size();
+                if rect.shrink(40.0).contains(s) {
+                    names.push((s, format!("{} {}", crate::stock::areas::sign(&a.kind).0, a.name)));
+                }
+            }
+            for (s, name) in names {
+                chip(ui, s, &name, 12.5);
+            }
+        }
         // why it is not growing right here
         if let (Some(at), Some(id), Mode::Paint | Mode::Spot) = (at, self.chosen, self.mode)
             && self.pull.is_none()
             && self.bare.is_none()
-            && self.plan.get(id).is_some_and(|p| p.shape.edge(at) < 0.0)
+            && self.plan.get(id).is_some_and(|p| p.shape.edge(at) < 0.0 && !p.mix.iter().all(|m| self.shelf.get(&m.kind).is_some_and(|k| k.card().family == Family::Areas)))
             && let Some(why) = self.world.why(&self.plan, &self.shelf, id, at)
             && !matches!(why, Why::Fits | Why::Outside | Why::Taken(_))
             && let Some(p) = ui.input(|i| i.pointer.latest_pos())

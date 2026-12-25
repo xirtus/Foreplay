@@ -9,7 +9,7 @@ use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{corner, save, sheet};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::bony::soft_noise;
-use foreplay_fauna::decapod::{Look, Part, Piece, Plan, dots, stand::Stance};
+use foreplay_fauna::decapod::{House, Look, Part, Piece, Plan, dots, stand::Stance};
 use std::f32::consts::{PI, TAU};
 
 pub const ARMOUR: u16 = 1100;
@@ -232,6 +232,37 @@ fn plate(tris: &mut Vec<Tri>, plan: &Plan, p: &Piece, put: &dyn Fn(Vec3) -> Vec3
     });
 }
 
+/// The snail shell of a hermit crab: outside, lip and pearl.
+fn house(tris: &mut Vec<Tri>, h: &House, put: &dyn Fn(Vec3) -> Vec3, fine: f32) {
+    for inside in [false, true] {
+        let nv = (560.0 * fine) as usize;
+        let nu = if inside { nv / 2 } else { 6 * nv };
+        let skin = |u: f32, v: f32| {
+            let (p, to, look) = if inside { h.inside(u, v) } else { h.skin(u, v) };
+            (put(p), put(to), look)
+        };
+        let grid: Vec<_> = (0..=nv)
+            .flat_map(|j| (0..=nu).map(move |i| (i, j)))
+            .map(|(i, j)| skin(i as f32 / nu as f32, j as f32 / nv as f32))
+            .collect();
+        sheet(tris, ARMOUR, nu, nv, |u, v| {
+            let (i, j) = (
+                (u * nu as f32).round() as usize,
+                (v * nv as f32).round() as usize,
+            );
+            let at = |i: usize, j: usize| grid[j * (nu + 1) + i].0;
+            let du = at((i + 1).min(nu), j) - at(i.saturating_sub(1), j);
+            let dv = at(i, (j + 1).min(nv)) - at(i, j.saturating_sub(1));
+            let (p, to, look) = grid[j * (nu + 1) + i];
+            let hint = (to - p).normalize_or(Vec3::Y);
+            let n = du.cross(dv).normalize_or(hint);
+            let mut c = corner(p, if n.dot(hint) < 0.0 { -n } else { n }, look.colour);
+            c.uv = vec2(look.rough, look.clear);
+            c
+        });
+    }
+}
+
 pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let view = what.split_once('-').map_or("", |v| v.1);
@@ -245,7 +276,9 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     // Its size sets the scale: one unit of the scene is this long.
     let front = plan.shell[plan.shell.len() - 1][0];
     let broad = plan.shell.iter().map(|r| r[2]).fold(0.0, f32::max);
-    let unit = if plan.sideways {
+    let unit = if let Some(h) = &plan.house {
+        1.35 * h.tall
+    } else if plan.sideways {
         2.6 * broad
     } else {
         3.0 * front
@@ -291,6 +324,19 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             tris.truncate(own);
         }
     }
+    if let Some(h) = &plan.house {
+        let (q, at) = *bones.last().expect("the house has a bone");
+        let own = tris.len();
+        house(&mut tris, h, &|v| (at + q * v) * k, fine);
+        let low = tris[own..].iter().flat_map(|t| t.c).map(|c| {
+            let p = c.p / k;
+            p.y - ground(p.x, p.z)
+        });
+        println!(
+            "its house is {:.1} mm off the ground",
+            low.fold(f32::MAX, f32::min)
+        );
+    }
     println!(
         "{} triangles of armour, {:.1} s",
         tris.len(),
@@ -304,6 +350,20 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         .map_or(body, |b| b.1);
     let mid = |v: Vec3| v * k;
     let (from, to, wide) = match view {
+        "" | "house" if plan.house.is_some() => (
+            if view.is_empty() {
+                vec3(-1.1, 0.75, 1.9)
+            } else {
+                vec3(-2.0, 0.9, -0.6)
+            },
+            mid(body + vec3(1.0, 2.5, -1.0)),
+            0.62,
+        ),
+        "head" | "face" if plan.house.is_some() => (
+            vec3(if view == "head" { 0.8 } else { 0.1 }, 0.55, 1.6),
+            mid(nose - vec3(0.0, 1.5, 0.0)),
+            0.30,
+        ),
         "side" => (
             vec3(3.0, 0.35, 0.10),
             mid(0.5 * (nose + tail) - vec3(0.0, 0.2 * plan.high, 0.0)),
@@ -352,7 +412,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         wide,
         close,
         opened: opened.is_some(),
-        clear: 0.0,
+        clear: if plan.house.is_some() { 62.0 } else { 0.0 },
     };
     stage(out, tris, &shot, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());

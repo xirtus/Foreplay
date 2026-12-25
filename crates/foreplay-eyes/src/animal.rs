@@ -80,6 +80,8 @@ pub enum AnimalEye {
     Trout,
     /// Bluebarred parrotfish.
     Parrotfish,
+    /// Rainbow wrasses: a copper ring in sea green.
+    Wrasse,
     /// Yellowfin tuna.
     Tuna,
     /// Pacific rockfishes: gold and red, darkly veiled.
@@ -142,6 +144,7 @@ impl AnimalEye {
             Self::SpermWhale => 32.0,
             Self::Trout => 6.5,
             Self::Parrotfish => 7.5,
+            Self::Wrasse => 2.6,
             Self::Tuna => 21.0,
             Self::Rockfish => 11.0,
             Self::ReefDark => 5.5,
@@ -180,6 +183,7 @@ impl AnimalEye {
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
             | Self::Parrotfish
+            | Self::Wrasse
             | Self::Tuna
             | Self::Rockfish
             | Self::ReefDark
@@ -235,7 +239,7 @@ impl AnimalEye {
             Self::Wolf => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.44,
-                ..look(0.68, 0.32, round, [0.140, 0.080, 0.030], [0.270, 0.188, 0.088], RUFF)
+                ..look(0.68, 0.32, round, [0.215, 0.158, 0.066], [0.150, 0.090, 0.034], RUFF)
             },
             Self::Lynx => look(0.82, 0.27, [0.78, 1.22], [0.42, 0.24, 0.09], [0.50, 0.28, 0.10], RUFF),
             Self::Condor => Look {
@@ -300,6 +304,14 @@ impl AnimalEye {
                 white: Vec3::new(0.40, 0.12, 0.10),
                 ..look(0.90, 0.42, round, [0.66, 0.42, 0.11], [0.42, 0.095, 0.022], [0.80, 0.62, 0.25])
                     .foil([0.50, 0.20, 0.06], 0.42)
+            },
+            Self::Wrasse => Look {
+                dome: 1.35,
+                drop: [0.0, 0.08],
+                zone: 0.17,
+                white: Vec3::new(0.03, 0.16, 0.13),
+                ..look(0.92, 0.40, round, [0.66, 0.24, 0.12], [0.022, 0.125, 0.100], [0.05, 0.30, 0.22])
+                    .foil([0.045, 0.200, 0.150], 0.22)
             },
             Self::Tuna => Look {
                 dome: 1.42,

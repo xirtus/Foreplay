@@ -88,6 +88,8 @@ pub mod person;
 pub mod ready;
 pub mod resting;
 pub mod together;
+pub mod playing;
+pub mod using;
 pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;
@@ -101,13 +103,14 @@ pub use foreplay_motion::own::Style;
 pub use inner_body::{
     BodyScan, CREDIT as BODY_SCAN_CREDIT, Fibre, InnerBody, Part, Tissue, landmarks,
 };
-pub use jiggle::{Jiggle, JiggleControls, JiggleDrive, breath_field, breathe};
+pub use jiggle::{Jiggle, JiggleControls, JiggleDrive, breath_field, breathe, slack_at};
 pub use life::{Hormones, Life};
 pub use motion::Motion;
 pub use living::{LivingSkin, SkinControls};
 pub use loose::{LooseGarment, Piece};
 pub use wardrobe::{Cut, Dressed, Worn, measure};
 pub use together::Partner;
+pub use using::User;
 pub use vessels::{Vessel, surface_veins, vessels as limb_vessels};
 pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState};
 pub use inner_rig::{InnerRig, fit_stance};

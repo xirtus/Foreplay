@@ -10,6 +10,7 @@
 mod body;
 #[macro_use]
 mod photo;
+pub mod cortez;
 pub mod eel;
 mod hide;
 pub mod kelp;
@@ -19,6 +20,7 @@ pub mod rare;
 pub mod reef;
 pub mod trout;
 pub mod tuna;
+mod ways;
 pub mod west;
 
 pub use body::{Finlet, Near, Rod};
@@ -352,6 +354,11 @@ pub static ALL: &[&Plan] = &[
     &rare::SUNFISH,
     &rare::MARLIN,
     &eel::GREEN_MORAY,
+    &eel::WOLF_EEL,
+    &cortez::CORTEZ_ANGEL,
+    &cortez::CORTEZ_RAINBOW,
+    &cortez::LEOPARD_GROUPER,
+    &cortez::BLUE_ROCKFISH,
 ];
 
 /// The kind of this name.

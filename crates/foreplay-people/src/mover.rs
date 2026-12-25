@@ -17,7 +17,7 @@ use foreplay_motion::joints::Ankle;
 use foreplay_motion::database::Database;
 use foreplay_motion::own::{self, Style};
 use foreplay_motion::runtime::{Matcher, Output};
-use foreplay_motion::skeleton::Globals;
+use foreplay_motion::skeleton::{Globals, Skeleton};
 use std::sync::Arc;
 
 /// Faster than this (at 1.75 m) people run, m/s.
@@ -167,6 +167,16 @@ impl Mover {
         let mut spec = pose_spec(&self.driver, &self.pose, ground);
         curl_fingers(&mut spec, self.curl);
         spec
+    }
+
+    /// The body as it walks, on a skeleton with the same joints, over a floor
+    /// at `ground`: for what the arms do on top.
+    pub fn carries(&self, sk: &Skeleton, ground: f32, out: &mut Globals) {
+        let g = &self.scaled;
+        let turns: Vec<Quat> = (0..sk.names.len())
+            .map(|j| sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j]))
+            .collect();
+        sk.fk(g.pos[0] + Vec3::Y * ground, &turns, out);
     }
 
     /// Where the skull's joint is over a floor at 0, and its turn from rest:

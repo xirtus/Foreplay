@@ -2,7 +2,7 @@
   "id": "ai",
   "name": "AI: GOAP, HTN, utility, crowds",
   "category": "ai",
-  "summary": "GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps.",
+  "summary": "GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps, and pulls: Gaussian splats that things lay over place, need and hour, and that draw people to them.",
   "status": "shipping",
   "crate": "foreplay-ai",
   "paths": [
@@ -10,7 +10,9 @@
   ],
   "entry": [
     "GoapWorldState",
-    "InfluenceMap2D"
+    "InfluenceMap2D",
+    "Splat",
+    "Taste"
   ],
   "used_by": [],
   "controls": {},

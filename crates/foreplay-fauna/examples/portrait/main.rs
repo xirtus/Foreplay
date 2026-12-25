@@ -1487,6 +1487,12 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         _ if close => (0.0024, 1_800_000),
         _ => (0.005, 2_400_000),
     };
+    // `DRAFT=1` for a quick look: a third of the hairs.
+    let hairs = if std::env::var_os("DRAFT").is_some() {
+        hairs / 3
+    } else {
+        hairs
+    };
     let near = if view == "head" {
         skull.head.z - 1.3 * k
     } else if close {

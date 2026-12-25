@@ -1,0 +1,16 @@
+neutral
+smile
+big_smile
+sad
+angry
+surprised
+disgusted
+afraid
+blink
+talk_ah
+talk_oo
+smirk
+wink
+pucker
+puffed_cheeks
+tongue_out

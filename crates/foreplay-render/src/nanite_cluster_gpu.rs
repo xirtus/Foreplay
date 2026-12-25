@@ -689,6 +689,13 @@ pub struct ClusteredMesh {
     pub mesh_radius: f32,
 }
 
+/// Names the code that builds clusters, for the names of files that keep what it built.
+#[must_use]
+pub fn cook_id() -> u64 {
+    let code: [&[u8]; 2] = [include_bytes!("nanite_cluster_gpu.rs"), include_bytes!("cluster_carry.rs")];
+    code.iter().flat_map(|c| c.iter()).fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
+}
+
 impl ClusteredMesh {
     /// Total clusters across all LOD levels.
     #[inline]

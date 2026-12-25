@@ -603,6 +603,14 @@ impl CutPlan {
         self.part.filter(|_| q.z > -3.0).map_or(0.0, |p| (q.x - p).signum())
     }
 
+    /// How close a root of long hair is to the part, 0 .. 1. Hair leaves the
+    /// skin nearly flat there: standing up, it would show the scalp below.
+    fn flat(&self, q: Vec3, length: f32) -> f32 {
+        self.part.map_or(0.0, |p| {
+            (1.0 - smooth01((q.x - p).abs() / 4.0)) * smooth01((q.z + 7.0) / 4.0) * smooth01((q.y - 166.0) / 3.0)
+        }) * smooth01((length - 10.0) / 10.0)
+    }
+
     /// How dark hair makes the skin at `q` seen from a few metres, 0 .. 1.
     #[must_use]
     pub fn shadow(&self, q: Vec3) -> f32 {
@@ -690,10 +698,13 @@ impl CutPlan {
         let late = 3.0 + 4.0 * smooth01((root.z - 5.0) / 5.0);
         let beside = if s.length > 15.0 { (root.x - self.part.unwrap_or(0.0)).signum() } else { 0.0 };
         let tie_at = self.gather.map(|(tie, _)| slide(tie, 0.7));
-        let mut dir = (s.root.normalize_or(n) + n * 0.12 + lean).normalize_or(n);
+        let flat = self.flat(root, s.length);
+        let first = s.root.normalize_or(n);
+        let first = (first - n * (first.dot(n).max(0.0) * 0.75 * flat)).normalize_or(n);
+        let mut dir = (first + n * 0.12 + lean).normalize_or(n);
         for i in 0..steps {
             let gone = step * (i + 1) as f32;
-            let mut want = s.root.normalize_or(n).lerp(s.tip.normalize_or(n), smooth01(gone / turn_in)) + lean;
+            let mut want = first.lerp(s.tip.normalize_or(n), smooth01(gone / turn_in)) + lean;
             want.y -= self.gravity * smooth01((gone - late) / 7.0);
             if let Some((tie, (_, tail))) = tie_at.zip(self.gather) {
                 let to = tie - p;
@@ -706,7 +717,10 @@ impl CutPlan {
                 }
             }
             dir = dir.lerp(want.normalize_or(dir), (step / 1.1).min(0.6)).normalize_or(want);
-            let mut q = slide(p + dir * step, off * smooth01(gone / 2.5));
+            let near = 1.0 - 0.8 * self.flat(p, s.length);
+            // Lying hair still clears the skin within a few millimetres.
+            let clear = 0.16 * flat * smooth01(gone / 0.6);
+            let mut q = slide(p + dir * step, (off * near * smooth01(gone / 2.5)).max(clear));
             // Long hair frames the face and doesn't cover it.
             let face = smooth01((q.z - 4.0) / 3.0) * smooth01((165.5 - q.y) / 3.0);
             let short_of = 7.0 - q.x * beside;

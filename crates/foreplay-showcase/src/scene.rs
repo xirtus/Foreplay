@@ -33,15 +33,32 @@ impl Scene {
         let t = std::time::Instant::now();
         let layout = crate::launch::level_layout(level);
         eprintln!("[scene] layout {:?}", t.elapsed());
-        let mut content = Content::default();
         let t = std::time::Instant::now();
-        content.merge(crate::town::build(&layout));
-        eprintln!("[scene] town {:?}", t.elapsed());
-        content.merge(crate::harbor::build(&layout));
-        content.merge(crate::marine::build(&layout));
-        eprintln!("[scene] harbour+marine {:?}", t.elapsed());
-        content.merge(crate::vegetation::build(&layout));
-        eprintln!("[scene] vegetation {:?}", t.elapsed());
+        let mut content = Content::default();
+        crate::light_book::open();
+        // the parts know nothing of each other; plain threads, as some wait for a lock while others
+        // share their work out
+        type Part = fn(&Layout) -> Content;
+        let parts: [(&str, Part); 4] = [("town", crate::town::build), ("harbour", crate::harbor::build), ("marine", crate::marine::build), ("vegetation", crate::vegetation::build)];
+        std::thread::scope(|s| {
+            let part = |name: &str| std::thread::Builder::new().name(name.into()).stack_size(8 << 20);
+            let caves = part("caves").spawn_scoped(s, || crate::cave::IslandCave::all(&layout)).expect("a thread");
+            let made = parts.map(|(name, make)| {
+                let layout = &layout;
+                let run = move || {
+                    let made = make(layout);
+                    eprintln!("[scene] {name} {:?}", t.elapsed());
+                    made
+                };
+                part(name).spawn_scoped(s, run).expect("a thread")
+            });
+            for m in made {
+                content.merge(m.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+            }
+            caves.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        });
+        crate::light_book::save();
+        eprintln!("[scene] all parts {:?}", t.elapsed());
         // high-detail escarpment rock over the stretched heightfield cliff band
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
         content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
@@ -72,32 +89,77 @@ impl Scene {
     }
 }
 
+/// The road without what lies on bridges, which bring their own. Each part, and whether it is a ring.
+fn off_bridges(lay: &Layout, road: &crate::layout::Road) -> Vec<(Vec<Vec3>, bool)> {
+    // where the walls of a bridge end, if the point lies between them
+    let on = |p: Vec3| {
+        lay.bridges.iter().find_map(|&(c, yaw, span)| {
+            let along = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+            let d = (p - c).with_y(0.0);
+            let (t, half) = (d.dot(along), span * 0.5 + 5.9);
+            (t.abs() < half && (d - along * t).length() < 5.0).then_some((c, along * half))
+        })
+    };
+    let mut line = road.pts.clone();
+    if !line.iter().any(|p| on(*p).is_some()) {
+        return vec![(line, road.closed)];
+    }
+    if road.closed {
+        // a ring starts on a bridge, so that no part goes over its end
+        let k = line.iter().position(|p| on(*p).is_some()).unwrap_or(0);
+        line.rotate_left(k);
+        line.push(line[0]);
+    }
+    let mut out: Vec<Vec<Vec3>> = vec![Vec::new()];
+    let end = |(c, half): (Vec3, Vec3), p: Vec3| {
+        let q = if (p - c).dot(half) > 0.0 { c + half } else { c - half };
+        q - Vec3::Y * 0.10
+    };
+    let mut before: Option<(Vec3, Vec3)> = None;
+    for p in line {
+        let now = on(p);
+        let part = out.len() - 1;
+        match (before, now) {
+            (Some(b), None) => out.push(vec![end(b, p), p]),
+            (None, Some(b)) => {
+                if let Some(last) = out[part].last().copied() {
+                    out[part].push(end(b, last));
+                }
+            }
+            (None, None) => out[part].push(p),
+            (Some(_), Some(_)) => {}
+        }
+        before = now;
+    }
+    out.into_iter().filter(|p| p.len() > 1).map(|p| (p, false)).collect()
+}
+
 fn build_roads(lay: &Layout) -> Mesh {
     let mut m = Mesh::new();
-    for road in &lay.roads {
+    for (road, pts, closed) in lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt | RoadKind::Lane)).flat_map(|r| off_bridges(lay, r).into_iter().map(move |(p, c)| (r, p, c))) {
         let kind_aux = match road.kind {
             RoadKind::Asphalt => 0.0,
             RoadKind::Lane => 1.0,
             _ => continue,
         };
         let p = Paint::new(mat::ASPHALT, [1.0, 1.0, 1.0]).aux(kind_aux);
-        let n = road.pts.len();
+        let n = pts.len();
         if n < 2 {
             continue;
         }
-        let count = if road.closed { n + 1 } else { n };
+        let count = if closed { n + 1 } else { n };
         let half = road.width * 0.5;
         let mut arc = 0.0;
         let mut prev_row: Option<(u32, u32, u32, u32)> = None;
         for k in 0..count {
             let i = k % n;
-            let c = road.pts[i];
-            let prev = if road.closed || i > 0 { road.pts[(i + n - 1) % n] } else { c };
-            let next = if road.closed || i + 1 < n { road.pts[(i + 1) % n] } else { c };
+            let c = pts[i];
+            let prev = if closed || i > 0 { pts[(i + n - 1) % n] } else { c };
+            let next = if closed || i + 1 < n { pts[(i + 1) % n] } else { c };
             let dir = Vec2::new(next.x - prev.x, next.z - prev.z).normalize_or_zero();
             let side = Vec3::new(-dir.y, 0.0, dir.x);
             if k > 0 {
-                let pp = road.pts[(k - 1) % n];
+                let pp = pts[(k - 1) % n];
                 arc += Vec2::new(c.x - pp.x, c.z - pp.z).length();
             }
             let y = c.y + 0.10;
@@ -290,4 +352,44 @@ pub fn side_falls(lay: &Layout) -> Vec<crate::layout::Waterfall> {
         out.push(crate::layout::Waterfall { lip: Vec3::new(x, top + 0.15, lip_z), width: w, foot: Vec3::new(x, foot_y, fz) });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Vertex;
+
+    /// Built twice, everything is the same to the last bit; else the files that keep what took
+    /// long to build are never found again.
+    #[test]
+    #[ignore = "builds the island's parts twice, takes minutes"]
+    fn the_island_comes_out_the_same_twice() {
+        let mut all_same = true;
+        let mut same = |name: &str, a: &Mesh, b: &Mesh| {
+            let bits = |v: &Vertex| bytemuck::cast::<Vertex, [u32; 16]>(*v);
+            let other: Vec<usize> = (0..a.vertices.len().min(b.vertices.len())).filter(|&i| bits(&a.vertices[i]) != bits(&b.vertices[i])).collect();
+            if a.vertices.len() != b.vertices.len() || a.indices != b.indices || !other.is_empty() {
+                all_same = false;
+                eprintln!("{name}: {} and {} vertices, {} of them differ, indices alike: {}", a.vertices.len(), b.vertices.len(), other.len(), a.indices == b.indices);
+                for &i in other.iter().step_by(other.len() / 4 + 1) {
+                    eprintln!("  {i}: {:?}\n  {i}: {:?}", a.vertices[i], b.vertices[i]);
+                }
+            }
+        };
+        for role in ["town.fountain", "harbour.fountain"] {
+            same(role, &crate::riviera::fresh(role, &[]).solid, &crate::riviera::fresh(role, &[]).solid);
+        }
+        let layouts = [0, 1].map(|_| crate::launch::level_layout(crate::launch::LEVELS[0]));
+        let [a, b] = &layouts;
+        same("cascade", &a.cascade.mesh, &b.cascade.mesh);
+        same("cliff", &a.cliff.mesh(a), &b.cliff.mesh(b));
+        same("ledges", &crate::ledge::mesh(&a.shelves), &crate::ledge::mesh(&b.shelves));
+        same("skatepark", &crate::skatepark::mesh(a), &crate::skatepark::mesh(b));
+        type Part = fn(&Layout) -> Content;
+        let parts: [(&str, Part); 5] = [("town", crate::town::build), ("harbour", crate::harbor::build), ("marine", crate::marine::build), ("vegetation", crate::vegetation::build), ("railway", crate::railway::build)];
+        for (name, part) in parts {
+            same(name, &part(a).opaque, &part(b).opaque);
+        }
+        assert!(all_same);
+    }
 }

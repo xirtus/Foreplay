@@ -38,6 +38,11 @@ fn steady_swimming_is_as_measured() {
         ("blacktip", REEF_SHARK, 1.6, 1.2, 0.82, 0.24, 0.12),
         ("leopard shark", LEOPARD_SHARK, 1.2, 1.2, 1.13, 0.20, 0.10),
         ("blue whale", BLUE_WHALE, 22.4, 2.2, 0.18, 0.20, 0.10),
+        ("trout", TROUT, 0.25, 0.5, 3.48, 0.156, 0.10),
+        ("yellowfin", TUNA, 0.53, 1.0, 3.18, 0.18, 0.10),
+        ("eel", EEL, 0.208, 0.285, 3.11, 0.139, 0.10),
+        ("sunfish", SUNFISH, 1.2, 0.6, 0.45, 0.26, 0.15),
+        ("surfperch, tail", ROWER, 0.28, 0.7, 3.49, 0.18, 0.10),
     ] {
         // At a steady pace: no kick and glide.
         let way = Way {
@@ -92,6 +97,35 @@ fn a_dolphin_sprints_as_filmed() {
     let (down, up) = (down.0 / down.1, up.0 / up.1);
     println!("{down:.1} m/s2 on the way down, {up:.1} on the way up");
     assert!((6.0..11.0).contains(&down) && (-2.5..2.5).contains(&up));
+}
+
+/// Surfperch and bird wrasse go by their breast fins alone and hold the tail
+/// still, until they have to hurry.
+#[test]
+fn rowers_keep_the_tail_for_haste() {
+    for (name, way, long, u, strokes) in [
+        ("surfperch", ROWER, 0.28, 0.28, 1.57),
+        ("bird wrasse", WRASSE, 0.15, 0.22, 2.9),
+        ("bird wrasse", WRASSE, 0.15, 0.50, 3.9),
+    ] {
+        let (mut b, mut v, mut n) = (Beat::default(), u, 0.0);
+        for k in 0..(20.0 / DT) as usize {
+            let was = b.stroke;
+            v = b.step(&way, long, DT, v, u, false);
+            if k as f32 * DT >= 10.0 && b.stroke < was {
+                n += 0.1;
+            }
+        }
+        println!("{name}: {v:.2} m/s, {n:.1} strokes a second");
+        assert!((v / u - 1.0).abs() < 0.10, "{name} {v} m/s");
+        assert!((n / strokes - 1.0f32).abs() < 0.10, "{name} {n} strokes");
+        assert!(b.swing < 0.01 && b.rows > 0.95, "{name} beats its tail");
+        for _ in 0..(1.0 / DT) as usize {
+            v = b.step(&way, long, DT, v, 8.0 * long, true);
+        }
+        assert!(b.swing > 0.15 && b.rows < 0.01, "{name} rows in haste");
+        assert!(v > 5.0 * long, "{name} {v} m/s in a second");
+    }
 }
 
 /// How far the line from the flank to the flukes bends from the line from the
@@ -160,6 +194,52 @@ fn a_dolphin_kicks_and_glides() {
     assert!((s.mean(0, 10.0) / 2.0 - 1.0).abs() < 0.12);
 }
 
+/// What was traced from the film: one kick swings the tail over a third of a
+/// length against the way it goes, tips the chest 15 degrees up and 14 down,
+/// lifts and drops the trunk by a tenth of a length, and is over in under two
+/// seconds. Then it glides for longer than it kicked.
+#[test]
+fn a_dolphin_at_ease_moves_as_filmed() {
+    let long = 2.6;
+    let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+    let (mut b, mut u) = (Beat::default(), 1.7);
+    let (mut chest, mut heave, mut tail) = ([0.0f32; 2], [0.0f32; 2], [0.0f32; 2]);
+    let (mut kicks, mut glides, mut fast) = (0.0, 0.0, [9.0f32, 0.0]);
+    for k in 0..(60.0 / DT) as usize {
+        u = b.step(&BOTTLENOSE, long, DT, u, 1.7, false);
+        if (k as f32) * DT < 10.0 {
+            continue;
+        }
+        let j = b.spine(
+            &BOTTLENOSE,
+            long,
+            u,
+            &SPINE,
+            &rest,
+            Quat::IDENTITY,
+            Vec3::ZERO,
+        );
+        let ahead = j[0].0 * Vec3::Z;
+        let both = |w: &mut [f32; 2], x: f32| *w = [w[0].min(x), w[1].max(x)];
+        both(&mut chest, ahead.y.asin().to_degrees());
+        both(&mut heave, j[0].1.y / long);
+        both(&mut tail, b.off(&BOTTLENOSE, 1.0));
+        fast = [fast[0].min(u), fast[1].max(u)];
+        if b.swing > 0.05 {
+            kicks += DT
+        } else {
+            glides += DT
+        }
+    }
+    println!(
+        "chest {chest:.0?} degrees, trunk {heave:.3?} L, tail {tail:.3?} L, {kicks:.0} s of kicks and {glides:.0} of gliding, {fast:.2?} m/s"
+    );
+    assert!(chest[0] < -10.0 && chest[0] > -26.0 && (8.0..20.0).contains(&chest[1]));
+    assert!((0.06..0.16).contains(&(heave[1] - heave[0])));
+    assert!((0.27..0.46).contains(&(tail[1] - tail[0])));
+    assert!(glides > kicks * 0.8);
+}
+
 /// Nothing jumps from one frame to the next, whatever is asked, and no joint
 /// bends further than a spine does.
 #[test]
@@ -170,18 +250,30 @@ fn it_never_jumps() {
         (LEOPARD_SHARK, 1.35),
         (BLUE_WHALE, 24.0),
         (REEF_SHARK, 1.6),
+        (TROUT, 0.4),
+        (SARDINE, 0.2),
+        (TUNA, 1.3),
+        (MARLIN, 2.4),
+        (EEL, 1.3),
+        (ROWER, 0.25),
+        (WRASSE, 0.45),
+        (BASS, 0.45),
+        (PUFFER, 0.3),
+        (SUNFISH, 1.9),
     ] {
         let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+        // A fish's tail goes through a quarter of a beat in one frame of a game.
+        let dt = if way.quick > 5.0 { DT } else { 1.0 / 60.0 };
         let (mut b, mut u) = (Beat::default(), 0.0);
         let mut was: Option<Vec<(Quat, Vec3)>> = None;
         for k in 0..60 * 60 {
             let part = k / 400;
             let want = [0.6, 3.5, 0.0, 1.0, 2.5, 0.3][part % 6] * long.min(4.0);
-            u = b.step(&way, long, 1.0 / 60.0, u, want, part % 2 == 1);
+            u = b.step(&way, long, dt, u, want, part % 2 == 1);
             b.bend(
                 &way,
                 long,
-                1.0 / 60.0,
+                dt,
                 u,
                 [0.0, 1.5, -3.0][part % 3],
                 [0.5, 0.0][part % 2],
@@ -189,13 +281,17 @@ fn it_never_jumps() {
             let now = b.spine(&way, long, u, &SPINE, &rest, Quat::IDENTITY, Vec3::ZERO);
             for w in now.windows(2) {
                 let bend = w[0].0.angle_between(w[1].0);
-                assert!(bend < 1.05, "{bend} at one joint");
+                // An eel is let go further than the rest.
+                assert!(
+                    bend < 1.05_f32.max(0.33 * way.supple),
+                    "{long} m: {bend} at one joint"
+                );
             }
             if let Some(was) = &was {
                 for (a, c) in was.iter().zip(&now) {
                     assert!(
                         a.0.angle_between(c.0) < 0.50 && a.1.distance(c.1) < 0.10 * long,
-                        "a jump at {k}: {} {}",
+                        "{long} m: a jump at {k}, {} {}",
                         a.0.angle_between(c.0),
                         a.1.distance(c.1) / long
                     );

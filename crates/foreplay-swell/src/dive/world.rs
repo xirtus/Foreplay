@@ -194,7 +194,7 @@ impl Dive {
 
     /// Hands everything that is drawn to the picture, once.
     pub fn dress(&mut self, look: &mut Look) {
-        look.open_reef(&self.site, &self.figure.sight);
+        look.open_reef(&self.site, &self.figure.sight.eye);
         garden::plant(look, &self.site);
         let far = 1e9;
         let ship = wreck::ship().0;
@@ -313,6 +313,7 @@ impl Dive {
                 Event::Bubbles(much) => {
                     let (at, v) = (self.figure.bubbles(), self.diver.vel);
                     self.bubbles(at, v, 4 + (much * 7.0) as usize, 1.0);
+                    self.life.puff(at);
                     self.cues.push(Cue::Bubbles(much));
                 }
                 Event::Surface(v) => {
@@ -508,7 +509,7 @@ impl Dive {
         let t = self.time;
         let me = self.diver.at;
         let danger = self.sharks.danger();
-        self.life.step(&self.site, t, dt, &life::News { diver: me, speed: self.diver.vel.length(), danger });
+        self.life.step(&self.site, t, dt, &life::News { diver: me, vel: self.diver.vel, aim: self.aim, danger });
         if self.vitals.health < 45.0 && danger.is_some() {
             // friends come when it gets bad
             self.life.call_dolphins(danger.unwrap_or(me));

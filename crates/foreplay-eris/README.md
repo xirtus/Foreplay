@@ -5,9 +5,10 @@ Foreplay's AI, for every game and everybody in it: characters, enemies, animals 
 | Layer | What it does | Where |
 |---|---|---|
 | Decisions | what to do next, and why | `brain` (in `foreplay-ai`) |
-| Characters | notice, search, fight in turns, hide, flee, follow, call for help | `cast` |
+| Characters | notice, search, fight in turns, hide, flee, follow, call for help, use things | `cast` |
 | Drives | levels that run down, relief, and finding out by oneself what helps | `drives`, `cradle` |
 | Inner life | memories, hearsay that can be wrong, strain, habits | `inner` |
+| Play | curiosity about anything new, games with friends and toys, boredom | `play` |
 | Living world | needs, money, jobs, friends, crime, police, wildlife, seasons, traffic, stories | `living` |
 
 Plain Rust with no renderer, no wall clock and no global chance, so the same seed gives the same lives on a server, in a browser and in a replay.
@@ -36,6 +37,48 @@ round, hangs back, and does not roll. `Cast::thought` puts what somebody is doin
 and why into one line. The raiders of the showcase are made this way
 (`crates/foreplay-showcase/src/play/combat/enemies.rs`; press T in the game to read
 their minds).
+
+## Using what is around
+
+```rust
+const THIRST: u8 = 0;                                   // your needs, in your order
+const REST: u8 = 1;
+let fountain = cast.things.add(
+    Thing::new("drinking fountain", at).gives(THIRST, 0.8).seconds(9.0).spots(vec![in_front]),
+);
+cast.things.add(Thing::new("bar", bar).gives(THIRST, 0.4).gives(REST, 0.5).from_age(21.0).at_hour(21.0, 4.0));
+let who = cast.add(Character::new(Role::Bystander, 0, start).living(Life::new(34.0, vec![0.9, 0.1])));
+// Deed::Use(fountain): `go` leads to the spot, and is None once they are there.
+```
+
+Every thing lays invisible Gaussian splats (`foreplay_ai::pulls`): bells over
+place, need and hour. A pull is their height for one person, here and now. Splats
+add up, so a bench beside a fountain draws more than either alone; they can be
+negative, or painted on the ground (`Field::paint`): "not here". What went well or
+badly (`Cast::used`) stays as taste, and becomes a habit. Among near equals chance
+decides, so a crowd spreads. Spots are kept, ages are kept, and danger comes first.
+Use the name of a knack as the action and `foreplay_motion::using` performs it.
+Characters without a `Life` are exactly as they were.
+
+## Curious and playful
+
+`play::Spirit` says how curious, playful and bold somebody is, from 0 to 1. Dolphins have much of
+all three, children nearly as much, a deer has little, and a grown person keeps some.
+`Spirit::one` makes each a bit different.
+
+```rust
+use foreplay_eris::play::{Play, Sight, Sort, Spirit};
+
+let dog = cast.add(Character::new(Role::Bystander, 0, yard).playing(Play::new(Spirit::DOG.one(7), 0.9, 7)));
+cast.toys.push(Sight::new(Cast::TOYS, Sort::Toy, ball, 0.1));   // the game moves the toys
+let wish = cast.wish(dog);                                      // where to go, what to look at, a push for the ball
+```
+
+They come to look at what is new, go round it, look closely, push toys about, chase each other
+and let themselves be chased. What they know gets dull, and is worth a look again after some
+minutes. What looks back or moves stays interesting for longer. Shy ones look from farther
+away until they know a thing. Danger, a fight or a need always comes first. A game with bodies of its own can
+use `Play::step` without a cast: the dolphins of the reef in `foreplay-swell` do.
 
 ## The first life
 
@@ -417,3 +460,21 @@ Rent a room, ask for work, buy a house or a shop with a loan, open a shop that w
 - **Offices and labs** give work and live off customers all over the country.
 - **Hotels** take people on holiday, most in summer, people on business, most midweek, and couples for an evening. `World::guests(hotel)` says how many are there tonight.
 - **Studios** go to people with an idea that will not leave them alone, often after a broken heart or a lost job: a museum of lost buttons, songs for owls. They pay the rent, work on it after hours, and finish it or give up. Now and then people come from far away for it.
+
+## Who eats whom
+
+`living::web` holds the food web of a kind of country in the numbers of real life: who belongs there,
+how many live on 100 square kilometres, what one eats in a day and of what, how fast it grows back,
+and who cleans up the dead. `FOREST` is the North American forest, each number with its source or the
+word "guess".
+
+```rust
+use foreplay_eris::living::{World, web::FOREST};
+
+let world = World::inhabit(land, &FOREST, 16.0, seed);  // your map, and its size in square kilometres
+FOREST.eaters(Species::Deer);                           // the hungriest for it first
+FOREST.ledger();                                        // what is asked of each kind, and what it gives
+```
+
+To add a country: new kinds at the end of `Species` and `Species::ALL`, a `Nature { .., ..Nature::PLAIN }`
+row each with `start: 0`, and a `static` web beside `FOREST`. `tests/web.rs` shows what it must pass.

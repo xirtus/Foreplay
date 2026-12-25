@@ -36,6 +36,7 @@ use foreplay_motion::feeling::{Feeling, Heart, Mood};
 use foreplay_motion::speech::{Talk, spell};
 use foreplay_people::FaceMuscles;
 use foreplay_people::basis::head_size_offset;
+use foreplay_persona::aging::{age_head, creases_of};
 use foreplay_persona::dna_v28::DnaV28Document;
 use foreplay_persona::dna_v28_runtime::DnaV28Character;
 use foreplay_persona::dna_v28_skin::to_preview_meters;
@@ -322,6 +323,7 @@ fn main() {
     for (p, d) in head.iter_mut().zip(moves) {
         *p += d;
     }
+    age_head(&mut head, &mean_cm, &space.faces, &rig.eyes, height / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM, &mut params);
     let mut build = FaceBuild::typical(sex);
     build.age_years = params.age_years;
     let actor = HeadActor::new(&space, FaceTissue::of(u64::from(params.seed), build), &head, height);
@@ -396,6 +398,7 @@ fn main() {
                 pos: head,
                 nrm,
                 regions: Some(rig.regions.clone()),
+                creases: creases_of(&params, &acted),
                 params,
                 top: Some(Vec3::from(who.top)),
                 mouth,

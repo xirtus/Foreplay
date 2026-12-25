@@ -5,13 +5,17 @@ struct Cell { h: f32, c: u32 };     // c: 7 bits a colour, matter 3 bits, grass 
 @group(0) @binding(0) var<uniform> sc: Scene;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
 @group(0) @binding(2) var<storage, read> mask: array<f32>;
+@group(0) @binding(3) var<storage, read> areas: array<u32>;     // roots of the colours, and how much
 @group(1) @binding(0) var<uniform> view: mat4x4f;
 
 const CHUNK: i32 = 64;
 struct Out { @builtin(position) pos: vec4f, @location(0) world: vec3f };
 fn cell(x: i32, z: i32) -> Cell {
     let n = i32(sc.map.w);
-    return cells[clamp(z, 0, n - 1) * n + clamp(x, 0, n - 1)];
+    let p = clamp(vec2i(x, z), vec2i(0), vec2i(n - 1));
+    // tile by tile, as the map keeps them
+    let t = p >> vec2u(6u); let on = p & vec2i(63);
+    return cells[((t.y * ((n + 63) >> 6u) + t.x) << 12u) + (on.y << 6u) + on.x];
 }
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> Out {
     let step = 1 << (k >> 20u);
@@ -61,7 +65,8 @@ fn stones(p: vec2f, scale: f32, e: f32) -> vec4f {
     let px = max(distance(sc.eye.xyz, p) * sc.eye.w, 1e-4);
     // the border between two grounds wanders by a good part of a cell
     let w = vec2f(rock_n(vec3f(p.xz * 1.3, 3.0)), rock_n(vec3f(p.xz * 1.3, 9.0))) * 0.45 + vec2f(rock_n(vec3f(p.xz * 5.0, 3.0)), rock_n(vec3f(p.xz * 5.0, 9.0))) * 0.25;
-    let g = q + w; let gi = vec2i(floor(g)); let gf = smoothstep(vec2f(0.2), vec2f(0.8), fract(g));
+    let g = q + w; let gi = vec2i(floor(g)); let sharp = 0.2 * (1.0 - smoothstep(0.5, 1.5, sc.map.z)); // wide cells run into each other, or trails look like stairs
+    let gf = smoothstep(vec2f(sharp), vec2f(1.0 - sharp), fract(g));
     var share: array<f32, 6>;
     var base = vec3f(0.0); var grass = 0.0;
     for (var k = 0; k < 4; k++) {
@@ -131,6 +136,25 @@ fn stones(p: vec2f, scale: f32, e: f32) -> vec4f {
     }
     let n = normalize(n0 - (bump - n0 * dot(n0, bump)));
     var c = clamp(base * tone, vec3f(0.0), vec3f(1.0));
+    // areas show nothing in a game; here they are tinted, with stripes to tell them from the land
+    if (sc.areas.w > 0.5) {
+        let q = (p.xz - sc.areas.xy) / sc.areas.z; let n = i32(sc.areas.w);
+        let on = floor(q); let f = q - on;
+        if (all(on >= vec2f(0.0)) && all(on < vec2f(f32(n - 1)))) {
+            var sum = vec4f(0.0);
+            for (var k = 0; k < 4; k++) {
+                let o = vec2i(k & 1, k >> 1);
+                let one = unpack4x8unorm(areas[(i32(on.y) + o.y) * n + i32(on.x) + o.x]);
+                sum += vec4f(one.rgb * one.rgb * one.a, one.a) * select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+            }
+            if (sum.w > 0.003) {
+                let wide = exp2(ceil(log2(max(px * 9.0, 0.35))));
+                let wave = abs(fract((p.x + p.z) / wide) - 0.5) * 2.0;
+                let stripe = mix(0.42, 0.72, smoothstep(0.35, 0.65, wave));
+                c = mix(c, sum.rgb / sum.w * (0.6 + 0.4 * luma(c) / 0.2), sum.w * stripe);
+            }
+        }
+    }
     // the chosen patch and the brush, drawn on the land
     var ink = 0.0; var tint = vec3f(1.0, 0.048, 0.376);
     let d = mask_at(p.xz);

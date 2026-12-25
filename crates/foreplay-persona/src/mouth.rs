@@ -15,6 +15,8 @@
 use bevy_math::{Vec2, Vec3};
 use foreplay_people::FaceMuscles;
 
+use crate::person_looks::TeethLook;
+
 /// Surface kind of a mouth triangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouthMaterial {
@@ -69,6 +71,8 @@ pub struct MouthRig {
     jaw: Vec<f32>,
     upper_anchor: Vec<u32>,
     lower_anchor: Vec<u32>,
+    /// Gum a smile may show, cm.
+    gum_shown: f32,
 }
 
 /// Lip contact point on the MHR mean (cm).
@@ -88,6 +92,7 @@ const RIDGE_CM: Vec3 = Vec3::new(0.0, 156.1, 12.0);
 /// in a smile next to full lips. GUESS, judged by eye.
 const TOOTH_SCALE: f32 = 0.92;
 
+#[derive(Clone, Copy)]
 struct ToothSpec {
     /// Mesiodistal width, cm.
     width: f32,
@@ -204,6 +209,102 @@ fn arch_at(arch: &[(Vec2, f32)], s: f32) -> (Vec2, Vec2) {
     (a.0 + (b.0 - a.0) * t, tan)
 }
 
+/// How one crown differs from the textbook one of its kind.
+#[derive(Clone, Copy, Default)]
+struct Own {
+    /// Rounder (above 0) or squarer corners.
+    corners: f32,
+    /// Sharper or blunter canine.
+    point: f32,
+    /// Turned about its own axis, radians.
+    turn: f32,
+    /// Out of the arch, and down from its edge, cm.
+    out: f32,
+    drop: f32,
+}
+
+impl Own {
+    fn of(look: &TeethLook, k: usize, upper: bool, side: f32) -> Self {
+        // Front teeth are the ones that run out of room, the lower ones most.
+        let room = [1.0, 1.0, 0.8, 0.45, 0.3, 0.1, 0.1][k] * if upper { 0.8 } else { 1.0 };
+        let id = (k as u32) * 4 + u32::from(upper) * 2 + u32::from(side > 0.0);
+        let r = |n: u32| {
+            let mut x = (id * 3 + n).wrapping_mul(0x9e37_79b9)
+                ^ look.seed.wrapping_mul(0x85eb_ca6b)
+                ^ 0x5bd1;
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x2c1b_3c6d);
+            (x ^ (x >> 12)) as f32 / u32::MAX as f32 * 2.0 - 1.0
+        };
+        let c = look.crooked * room;
+        Self {
+            corners: look.corners - 1.2 * look.worn,
+            point: look.canine_point - 1.2 * look.worn,
+            turn: 0.55 * c * r(0),
+            out: 0.13 * c * r(1),
+            drop: 0.08 * c * r(2),
+        }
+    }
+}
+
+/// The two arches of someone's teeth.
+struct Arches {
+    specs: [[ToothSpec; 7]; 2],
+    ctrl: [[Vec2; 8]; 2],
+    edges: [[f32; 7]; 2],
+}
+
+impl Arches {
+    fn of(l: &TeethLook) -> Self {
+        let mut a = Self {
+            specs: [UPPER, LOWER],
+            ctrl: [UPPER_ARCH, LOWER_ARCH],
+            edges: [UPPER_EDGE_Y, LOWER_EDGE_Y],
+        };
+        for row in 0..2 {
+            let upper = row == 0;
+            // Down for the upper teeth, up for the lower ones.
+            let on = if upper { -1.0 } else { 1.0 };
+            for (k, (s, edge)) in a.specs[row].iter_mut().zip(&mut a.edges[row]).enumerate() {
+                let all = 1.0 + 0.12 * l.size;
+                let mine = if !upper {
+                    0.0
+                } else {
+                    [0.17 * l.front, 0.22 * l.beside, 0.0, 0.0, 0.0, 0.0, 0.0][k]
+                };
+                s.width *= all * (1.0 + 0.13 * l.width) * (1.0 + mine);
+                let was = s.height;
+                s.height *= all * (1.0 + 0.20 * l.length) * (1.0 + 0.7 * mine);
+                // Longer teeth come out of the gum as well as over the lip.
+                *edge += on * 0.55 * (s.height - was) * TOOTH_SCALE;
+                if s.form == 1 {
+                    let more = 0.17 * l.canine_length;
+                    s.height += more;
+                    *edge += on * more * TOOTH_SCALE;
+                }
+                let worn = [0.17, 0.12, 0.17, 0.09, 0.07, 0.06, 0.06][k] * l.worn;
+                s.height -= worn;
+                *edge -= on * worn * TOOTH_SCALE;
+                *edge += on * 0.09 * l.overbite * [1.0, 1.0, 0.7, 0.3, 0.0, 0.0, 0.0][k];
+                if upper {
+                    // The gum itself reaches lower over the crowns.
+                    s.height *= 1.0 - 0.16 * l.gum_show.max(0.0);
+                }
+            }
+            for (p, front) in a.ctrl[row]
+                .iter_mut()
+                .zip([1.0, 1.0, 0.85, 0.6, 0.35, 0.15, 0.0, 0.0])
+            {
+                p.x *= 1.0 + 0.10 * l.arch_width;
+                if upper {
+                    p.y += front * l.overjet * if l.overjet > 0.0 { 0.22 } else { 0.48 };
+                }
+            }
+        }
+        a
+    }
+}
+
 struct Builder {
     m: MouthMesh,
     jaw: Vec<f32>,
@@ -240,6 +341,7 @@ impl Builder {
         edge_y: f32,
         upper: bool,
         side: f32,
+        own: Own,
     ) {
         const RING: usize = 20;
         const ROWS: usize = 8;
@@ -252,8 +354,15 @@ impl Builder {
         } else {
             n3
         };
-        let c3 = Vec3::new(centre.x * side, edge_y, centre.y);
         let dir = if upper { 1.0 } else { -1.0 };
+        let edge_y = edge_y - dir * own.drop;
+        let mut c3 = Vec3::new(centre.x * side, edge_y, centre.y);
+        let (mut t3, mut n3) = (t3, n3);
+        if own.turn != 0.0 || own.out != 0.0 {
+            c3 += n3 * own.out;
+            let (s, c) = own.turn.sin_cos();
+            (t3, n3) = (t3 * c + n3 * s, n3 * c - t3 * s);
+        }
         let mut rows: Vec<Vec<u32>> = Vec::with_capacity(ROWS + 1);
         for r in 0..=ROWS {
             // v = 0 at the gum line (cervix), 1 at the incisal edge / cusp tips.
@@ -268,7 +377,9 @@ impl Builder {
                 ),
                 // Canine: tapers to a point.
                 1 => (
-                    0.5 * (spec.width * TOOTH_SCALE) * bulge * (1.0 - 0.55 * v * v),
+                    0.5 * (spec.width * TOOTH_SCALE)
+                        * bulge
+                        * (1.0 - 0.55 * (1.0 + 0.45 * own.point) * v * v),
                     0.5 * spec.depth * (1.0 - 0.6 * v.powf(1.6)) + 0.03,
                 ),
                 _ => (
@@ -282,7 +393,7 @@ impl Builder {
             // Front silhouette: narrower at the neck, rounded incisal corners,
             // so crowns read as teeth, not blocks (Andreas 12-19: "caveman").
             let neck = 0.88 + 0.12 * smooth01(v / 0.5);
-            let corner = if spec.form == 0 { 1.0 - 0.15 * smooth01((v - 0.72) / 0.28).powi(2) } else { 1.0 };
+            let corner = if spec.form == 0 { 1.0 - 0.15 * (1.0 + own.corners).max(0.0) * smooth01((v - 0.72) / 0.28).powi(2) } else { 1.0 };
             a *= neck * corner;
             // Upper incisor crowns tip forward toward the edge.
             let lean = match (upper, spec.form) {
@@ -321,18 +432,38 @@ impl Builder {
     }
 
     /// One dental arch with its gum band; returns nothing, fills the mesh.
-    fn arch(&mut self, specs: &[ToothSpec; 7], ctrl: &[Vec2], edges: &[f32; 7], upper: bool) {
+    fn arch(
+        &mut self,
+        specs: &[ToothSpec; 7],
+        ctrl: &[Vec2],
+        edges: &[f32; 7],
+        upper: bool,
+        look: &TeethLook,
+    ) {
         let arch = arch_samples(ctrl);
         let mut centres = Vec::new();
-        let mut s = 0.0;
+        // Half of the gap in the middle belongs to each side.
+        let mut s = if upper {
+            0.12 * look.gap
+        } else {
+            0.05 * look.gap
+        };
         for spec in specs {
             centres.push(s + (spec.width * TOOTH_SCALE) * 0.5);
-            s += spec.width * TOOTH_SCALE;
+            s += spec.width * TOOTH_SCALE + 0.09 * look.spacing;
         }
         for side in [1.0_f32, -1.0] {
             for (k, spec) in specs.iter().enumerate() {
                 let (c, tan) = arch_at(&arch, centres[k]);
-                self.tooth(spec, c, tan, edges[k], upper, side);
+                self.tooth(
+                    spec,
+                    c,
+                    tan,
+                    edges[k],
+                    upper,
+                    side,
+                    Own::of(look, k, upper, side),
+                );
             }
         }
         // Gum band along the arch, both halves in one strip (left end -> right end).
@@ -521,12 +652,26 @@ impl MouthRig {
     /// Builds the rest mouth for the MHR mean (positions in cm).
     #[must_use]
     pub fn new(mean_cm: &[Vec3]) -> Self {
+        Self::with_teeth(mean_cm, &TeethLook::default())
+    }
+
+    /// [`MouthRig::new`] with someone's own teeth.
+    #[must_use]
+    pub fn with_teeth(mean_cm: &[Vec3], look: &TeethLook) -> Self {
+        let arches = Arches::of(look);
         let mut b = Builder {
             m: MouthMesh::default(),
             jaw: Vec::new(),
         };
-        b.arch(&UPPER, &UPPER_ARCH, &UPPER_EDGE_Y, true);
-        b.arch(&LOWER, &LOWER_ARCH, &LOWER_EDGE_Y, false);
+        for (row, upper) in [(0, true), (1, false)] {
+            b.arch(
+                &arches.specs[row],
+                &arches.ctrl[row],
+                &arches.edges[row],
+                upper,
+                look,
+            );
+        }
         // Tongue: a flattened, slightly pointed ellipsoid on the floor of
         // the mouth, behind the lower incisors.
         b.ellipsoid(
@@ -579,6 +724,7 @@ impl MouthRig {
             jaw: b.jaw,
             upper_anchor,
             lower_anchor,
+            gum_shown: 0.04 + if look.gum_show > 0.0 { 0.28 } else { 0.10 } * look.gum_show,
         }
     }
 
@@ -721,8 +867,7 @@ impl MouthRig {
         mouth: &[Vec3],
         cm: f32,
     ) -> [f32; 2] {
-        /// Gum that may show, and the furthest an arch may move (cm).
-        const SHOWN: f32 = 0.04;
+        /// The furthest an arch may move (cm).
         const FURTHEST: f32 = 0.4;
         let lip_edge = |rest: Vec3| {
             mean_cm
@@ -756,8 +901,8 @@ impl MouthRig {
             }
         }
         [
-            (upper - SHOWN * cm - gum[0]).clamp(0.0, FURTHEST * cm),
-            (lower + SHOWN * cm - gum[1]).clamp(-FURTHEST * cm, 0.0),
+            (upper - self.gum_shown * cm - gum[0]).clamp(0.0, FURTHEST * cm),
+            (lower + self.gum_shown * cm - gum[1]).clamp(-FURTHEST * cm, 0.0),
         ]
     }
 

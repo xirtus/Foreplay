@@ -5,6 +5,7 @@ use bevy_math::Vec3;
 use foreplay_bouquet::{Ask, Card, Family, Grown, Habits, Kind, Lod, Setting, Settings, Shelf, Vertex};
 
 mod animals;
+pub mod areas;
 mod buildings;
 mod land;
 #[cfg(feature = "render")]
@@ -16,6 +17,7 @@ mod ways;
 pub fn shelf() -> Shelf {
     let mut s = Shelf::default();
     land::put(&mut s);
+    areas::put(&mut s);
     ways::put(&mut s);
     buildings::put(&mut s);
     animals::put(&mut s);

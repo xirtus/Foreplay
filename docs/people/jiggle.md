@@ -34,6 +34,9 @@ let body = jiggle.step(&mats, &skin, &drive, dt);  // then LivingSkin::settle(bo
 - **Tensed muscle** holds still; pass `tension` from `MuscleRig`. **Tight clothes** hold flesh too:
   `jiggle.wear(&cover, 1.0)` is a sports top, 0.5 a light one.
 - **Breathing** lifts the ribs and belly from `Vitals::motion()`; `breathe` puts it on the pose.
+- **Age**: `controls.slack` makes flesh softer, lets it swing further and come back later. It starts from the
+  person's `Life`: 0 at 30, about 1 in the eighties. The amounts are a `GUESS`; that old skin springs back less and creeps more is
+  measured ([doi](https://doi.org/10.1007/BF00375720), [doi](https://doi.org/10.1111/j.1600-0846.2008.00302.x)).
 - **Dials**: `controls.amount`, `controls.firmness`, `controls.breath`.
 - It ticks at 240 Hz inside, so 30, 60 and 120 frames per second agree to about 2 mm. Jumps
   over 60 m/s count as a cut and start settled; call `reset()` for your own cuts.

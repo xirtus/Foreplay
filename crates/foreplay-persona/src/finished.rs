@@ -10,7 +10,7 @@ use crate::face_space::{EyeGlobe, FaceParams, vertex_normals};
 use crate::people_bridge::{face_rig, people_face, people_hair_styled};
 use crate::scalp_hair::brow_colour;
 use crate::skin_near::skin_near;
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
 use foreplay_people::{Person, PoseSpec};
 use std::collections::HashSet;
 
@@ -42,6 +42,103 @@ pub struct Finished {
     pub roots: Vec<u32>,
     pub globes: [EyeGlobe; 2],
     pub hair: Shape,
+    /// How the hair falls when the head is bent.
+    pub fall: HairFall,
+}
+
+/// Lets hair hang down whichever way the head is held: strands bend from
+/// their roots, and lie on the head instead of going through it.
+#[derive(Clone, Debug, Default)]
+pub struct HairFall {
+    /// The first point of every strand, and one past the last.
+    starts: Vec<u32>,
+    middle: Vec3,
+    /// How far out the skin is, by direction from `middle`.
+    skin: Vec<f32>,
+}
+
+const ROUND: usize = 48;
+const UP: usize = 24;
+/// From the root, metres: from here on a strand hangs as it likes.
+const LIMP: f32 = 0.11;
+
+impl HairFall {
+    fn new(middle: Vec3, skin: &[Vec3]) -> Self {
+        let mut far = vec![0.0f32; ROUND * UP];
+        for p in skin.iter().filter(|p| p.distance(middle) < 0.22) {
+            let cell = Self::cell(*p - middle).0;
+            far[cell[1] * ROUND + cell[0]] = far[cell[1] * ROUND + cell[0]].max(p.distance(middle));
+        }
+        // Where the scan has no point, as far as around it.
+        for _ in 0..8 {
+            let was = far.clone();
+            for (i, r) in far.iter_mut().enumerate().filter(|r| *r.1 == 0.0) {
+                let (x, y) = (i % ROUND, i / ROUND);
+                let next = [y * ROUND + (x + 1) % ROUND, y * ROUND + (x + ROUND - 1) % ROUND, y.saturating_sub(1) * ROUND + x, (y + 1).min(UP - 1) * ROUND + x];
+                *r = next.iter().map(|n| was[*n]).fold(0.0, f32::max);
+            }
+        }
+        Self { starts: Vec::new(), middle, skin: far }
+    }
+
+    /// The cell a direction falls in, and how far into it.
+    fn cell(d: Vec3) -> ([usize; 2], [f32; 2]) {
+        let d = d.normalize_or(Vec3::Y);
+        let x = (d.x.atan2(d.z) / std::f32::consts::TAU + 0.5) * ROUND as f32;
+        let y = (d.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI * UP as f32).min(UP as f32 - 0.001);
+        ([x as usize % ROUND, y as usize], [x.fract(), y.fract()])
+    }
+
+    fn radius(&self, d: Vec3) -> f32 {
+        let ([x, y], [u, v]) = Self::cell(d);
+        // Cells are read between their middles.
+        let part = |i: usize, f: f32| if f < 0.5 { (i as isize - 1, f + 0.5) } else { (i as isize, f - 0.5) };
+        let ((x, u), (y, v)) = (part(x, u), part(y, v));
+        let at = |x: isize, y: isize| self.skin[y.clamp(0, UP as isize - 1) as usize * ROUND + x.rem_euclid(ROUND as isize) as usize];
+        let row = |y: isize| at(x, y) * (1.0 - u) + at(x + 1, y) * u;
+        row(y) * (1.0 - v) + row(y + 1) * v
+    }
+
+    /// The points of `hair` (as in [`Finished::hair`]) with the head turned by
+    /// `turn` from upright, still as seen from the head at rest. `None` while
+    /// the head is as good as upright.
+    #[must_use]
+    pub fn hang(&self, hair: &[Vec3], turn: Quat) -> Option<Vec<Vec3>> {
+        let down = turn.inverse() * Vec3::NEG_Y;
+        let whole = Quat::from_rotation_arc(Vec3::NEG_Y, down);
+        if whole.angle_between(Quat::IDENTITY) < 0.10 {
+            return None;
+        }
+        let mut out = hair.to_vec();
+        for s in self.starts.windows(2) {
+            let (from, n) = (s[0] as usize, (s[1] - s[0]) as usize / 2);
+            let mid = |i: usize| hair[from + 2 * i].midpoint(hair[from + 2 * i + 1]);
+            if n < 2 {
+                continue;
+            }
+            let (mut at, mut long) = (mid(0), 0.0);
+            for i in 1..n {
+                let way = mid(i) - mid(i - 1);
+                long += way.length();
+                let x = (long / LIMP).min(1.0);
+                let bend = Quat::IDENTITY.slerp(whole, x * x * (3.0 - 2.0 * x));
+                let mut p = at + bend * way;
+                // Hair lies on hair: what was further out stays further out.
+                let free = |p: Vec3| p.distance(self.middle) - self.radius(p - self.middle);
+                let need = (0.35 * free(mid(i))).clamp(0.002, 0.012);
+                let short = need - free(p);
+                if short > 0.0 {
+                    p += (p - self.middle).normalize_or(Vec3::Y) * short;
+                    p = at + (p - at).normalize_or(Vec3::Y) * way.length();
+                }
+                for k in 0..2 {
+                    out[from + 2 * i + k] = p + bend * (hair[from + 2 * i + k] - mid(i));
+                }
+                at = p;
+            }
+        }
+        Some(out)
+    }
 }
 
 impl Finished {
@@ -100,10 +197,13 @@ impl Finished {
         roots.drain(..eye_points);
         let mut hair = Shape::default();
         let wide = (FULL_HAIR as f32 / strands.max(1) as f32).sqrt();
+        let mut fall = HairFall::new(centre, &pos);
         for s in people_hair_styled(person, &skin, strands, looks) {
+            fall.starts.push(hair.positions.len() as u32);
             ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
-        Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair })
+        fall.starts.push(hair.positions.len() as u32);
+        Some(Self { colours, triangles: indices, face: front, eye_points, roots, globes: face.eyes, hair, fall })
     }
 }
 
@@ -146,6 +246,46 @@ fn ribbon(m: &mut Shape, points: &[Vec3], root: f32, tip: f32, colour: Vec3, cen
         if i > 0 {
             let a = first + 2 * i as u32 - 2;
             m.triangles.extend([a, a + 1, a + 2, a + 2, a + 1, a + 3]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With the head bowed, long hair hangs down, no strand gets longer and
+    /// none goes through the head.
+    #[test]
+    fn hair_hangs_from_a_bowed_head() {
+        let ball: Vec<Vec3> = (0..4000)
+            .map(|i| {
+                let (y, a) = (1.0 - (i as f32 + 0.5) / 2000.0, i as f32 * 2.4);
+                Vec3::new(a.sin() * (1.0 - y * y).sqrt(), y, a.cos() * (1.0 - y * y).sqrt()) * 0.1
+            })
+            .collect();
+        let mut fall = HairFall::new(Vec3::ZERO, &ball);
+        // Down the back of an upright head, 45 cm long.
+        let mut hair = Vec::new();
+        for i in 0..=30 {
+            let long = i as f32 * 0.015;
+            let round = (long / 0.103).min(std::f32::consts::FRAC_PI_2);
+            let mid = Vec3::new(0.0, round.cos(), -round.sin()) * 0.103 - Vec3::Y * (long - round * 0.103);
+            hair.extend([mid - Vec3::X * 0.001, mid + Vec3::X * 0.001]);
+        }
+        fall.starts = vec![0, hair.len() as u32];
+        assert!(fall.hang(&hair, Quat::IDENTITY).is_none());
+        for bow in [0.6, 1.2, 1.9] {
+            let turn = Quat::from_rotation_x(bow);
+            let hung = fall.hang(&hair, turn).unwrap();
+            let mid = |h: &[Vec3], i: usize| h[2 * i].midpoint(h[2 * i + 1]);
+            for i in 1..=30 {
+                let (was, now) = (mid(&hair, i).distance(mid(&hair, i - 1)), mid(&hung, i).distance(mid(&hung, i - 1)));
+                assert!((was - now).abs() < 1e-4, "{bow} {i}: {was} {now}");
+                assert!(mid(&hung, i).length() > 0.098, "{bow} {i}: in the head");
+            }
+            let tip = (turn * (mid(&hung, 30) - mid(&hung, 20))).normalize();
+            assert!(tip.y < -0.95, "{bow}: hangs {tip}");
         }
     }
 }

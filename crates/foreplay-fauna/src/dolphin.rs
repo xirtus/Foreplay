@@ -1423,6 +1423,61 @@ mod tests {
         crate::swim::try_out(BOTTLENOSE.swimmer(vec3(2.0, 0.0, 1.0), 2.0, 0.3), 24.0);
     }
 
+    /// Every move begins and ends in plain swimming, with nothing thrown about
+    /// on the way, and it can hang still and look up.
+    #[test]
+    fn it_plays() {
+        use crate::swim::Move;
+        let mut fish = BOTTLENOSE.swimmer(Vec3::ZERO, 0.0, 0.3);
+        let dt = 1.0 / 60.0;
+        let left = |f: &Swimmer| (f.pose().joints[0].0 * Vec3::X).y;
+        for what in [
+            Move::Roll {
+                left: true,
+                turns: 2,
+            },
+            Move::Nudge,
+            Move::Nod,
+            Move::Tilt { left: false },
+        ] {
+            assert!(fish.play(what) && !fish.play(Move::Nod));
+            let (mut was, mut span) = (fish.pose(), [0.0f32; 2]);
+            let mut steps = 0;
+            while fish.playing().is_some() {
+                fish.step(dt, vec3(0.0, 0.0, 900.0), false);
+                let now = fish.pose();
+                for (a, b) in was.joints.iter().zip(&now.joints) {
+                    let turned = a.0.angle_between(b.0);
+                    assert!(turned < 0.16, "{what:?} turns {turned} in one step");
+                    assert!(a.1.distance(b.1) < 0.12, "{what:?}");
+                }
+                was = now;
+                let l = left(&fish);
+                span = [span[0].min(l), span[1].max(l)];
+                steps += 1;
+                assert!(steps < 60 * 6, "{what:?} does not end");
+            }
+            if matches!(what, Move::Roll { .. }) {
+                assert!(span[0] < -0.9 && span[1] > 0.9, "{span:?}");
+            }
+        }
+        fish.lean = 1.2;
+        for _ in 0..60 * 4 {
+            fish.step(dt, vec3(0.0, 0.0, 900.0), false);
+        }
+        assert!(left(&fish) < -0.7, "its left side is down: {}", left(&fish));
+        (fish.lean, fish.hang) = (0.0, Some(0.6));
+        for _ in 0..60 * 8 {
+            fish.step(dt, vec3(0.0, 0.0, 900.0), false);
+        }
+        let nose = (fish.pose().joints[0].0 * Vec3::Z).y;
+        assert!(
+            fish.speed < 0.2 && nose > 0.35,
+            "{} m/s, {nose}",
+            fish.speed
+        );
+    }
+
     #[test]
     fn an_orca_is_white_where_it_should_be() {
         let colour =

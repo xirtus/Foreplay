@@ -31,6 +31,15 @@ fn eye_floor(s: EyeShape, r: f32) -> f32 {
     return s.iris.x + s.iris.y * pow(1.0 - u, 1.6);
 }
 // p: a point of the mesh; d: the way of the view; outside: 1 in air, 1.34 in water; px: a pixel's width there
+// Where a view `d` through `p` meets the eye, for a mesh that only roughly fills the opening of the lids.
+fn eye_met(s: EyeShape, p: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+    let mid = vec3(0.0, 0.0, s.dome.z); let b = dot(p - mid, d);
+    let dome = p - d * (b + sqrt(max(b * b - dot(p - mid, p - mid) + s.dome.y * s.dome.y, 0.0)));
+    if (dome.z > 0.0 && length(dome.xy) < s.dome.x) { return dome; }
+    let a = dot(p, d); let ball = normalize(p - d * (a + sqrt(max(a * a - dot(p, p) + 1.0, 0.0))));
+    // the corners of the lids reach out past the ball: there its skin comes along to them
+    return normalize(mix(ball, normalize(p), eye_ease(1.0, 1.15, length(p))));
+}
 fn eye_look(s: EyeShape, pictures: texture_2d_array<f32>, smooth_: sampler, layer: i32, p: vec3<f32>, d: vec3<f32>, outside: f32, px: f32) -> EyeLook {
     var o: EyeLook;
     let mid = vec3(0.0, 0.0, s.dome.z); let r = length(p.xy);

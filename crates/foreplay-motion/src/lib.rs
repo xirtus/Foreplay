@@ -52,6 +52,9 @@
 //!   driven person inside that, whatever asked for the pose.
 //! * [`riding`]: astride a motorcycle or bicycle, from where its seat, grips
 //!   and pedals are.
+//! * [`using`]: a thing says how it is used, any body does it; [`knacks`] has a
+//!   few.
+//! * [`hoops`]: basketball with a real [`ball`].
 //! * [`comfort`]: which poses are easy and which hurt, per joint, as data for
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
 //! * [`instinct`]: a small network that fills in the body between hands, feet
@@ -63,6 +66,9 @@
 //!   whales and sharks that earn their speed with every beat of the tail.
 //! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
 //!   arguing; hands land on the other body and do not pass through it.
+//! * [`using`]: using things: an object says how it is used (where to stand,
+//!   what each hand, foot and the face do, and when) and any body follows it;
+//!   [`knacks`] has a drinking fountain, a bar and a smoke break.
 //! * [`speech`]: lips and jaw of a talking face, from words or from a voice,
 //!   learned from filmed people.
 //!
@@ -72,6 +78,7 @@
 
 pub mod animal;
 pub mod balance;
+pub mod ball;
 pub mod body;
 pub mod buried;
 pub mod bvh;
@@ -84,10 +91,13 @@ pub mod face_dynamics;
 pub mod face_instinct;
 pub mod face_jepa;
 pub mod grow;
+pub mod hoops;
 pub mod ik;
 pub mod inertia;
 pub mod instinct;
 pub mod joints;
+pub mod knacks;
+mod limbs;
 pub mod feeling;
 pub mod metrics;
 pub mod mired;
@@ -100,6 +110,7 @@ pub mod runtime;
 pub mod skeleton;
 pub mod speech;
 pub mod swim;
+pub mod using;
 
 pub use bevy_math::{Quat, Vec3};
 pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};

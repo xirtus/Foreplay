@@ -1,0 +1,589 @@
+//! Photographs a small scene of triangles on the processor: every ray of
+//! light is followed, so glass, steel, soft shadows and light from the walls
+//! come by themselves. For stills of people with things, in a minute or two.
+use bevy_math::{Quat, Vec2, Vec3};
+use std::f32::consts::{PI, TAU};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stuff {
+    /// Colour from the corners; how rough, and how much of a clear coat.
+    Solid {
+        rough: f32,
+        coat: f32,
+    },
+    Skin,
+    Metal {
+        rough: f32,
+    },
+    /// Clear with this index; the colour is what a centimetre lets through.
+    Clear {
+        index: f32,
+    },
+    /// Boards or stone: the colour changes along the grain, by place.
+    Wood,
+    Stone,
+}
+
+#[derive(Clone, Copy)]
+struct Tri {
+    at: [Vec3; 3],
+    n: [Vec3; 3],
+    c: [Vec3; 3],
+    stuff: Stuff,
+}
+
+/// A glowing rectangle: middle, two half sides, light. It shines to both
+/// sides and is seen.
+#[derive(Clone, Copy)]
+pub struct Lamp {
+    pub at: Vec3,
+    pub u: Vec3,
+    pub v: Vec3,
+    pub light: Vec3,
+}
+
+pub struct Camera {
+    pub eye: Vec3,
+    pub target: Vec3,
+    /// Height of view, radians.
+    pub fov: f32,
+    /// Radius of the lens opening, metres.
+    pub lens: f32,
+}
+
+#[derive(Default)]
+pub struct Scene {
+    tris: Vec<Tri>,
+    nodes: Vec<Node>,
+    pub lamps: Vec<Lamp>,
+    /// The way to the sun, its light, and the width of its disc.
+    pub sun: Option<(Vec3, Vec3, f32)>,
+    /// The sky at the horizon and overhead (or a dim room).
+    pub sky: [Vec3; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Node {
+    lo: Vec3,
+    hi: Vec3,
+    /// First triangle and count, or the second child and 0.
+    from: u32,
+    count: u32,
+}
+
+struct Hit {
+    t: f32,
+    tri: u32,
+    u: f32,
+    v: f32,
+}
+
+struct Dice(u32);
+impl Dice {
+    fn roll(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+        let w = ((self.0 >> ((self.0 >> 28) + 4)) ^ self.0).wrapping_mul(277_803_737);
+        ((w >> 22) ^ w) as f32 / 4_294_967_296.0
+    }
+}
+
+fn hash(p: bevy_math::IVec3) -> f32 {
+    let mut x = (p.x as u32).wrapping_mul(0x9E37_79B9)
+        ^ (p.y as u32).wrapping_mul(0x85EB_CA6B)
+        ^ (p.z as u32).wrapping_mul(0xC2B2_AE35);
+    x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
+    ((x ^ (x >> 13)) & 0xFFFF) as f32 / 65535.0
+}
+
+/// Smooth noise, 0..1.
+pub fn noise(p: Vec3) -> f32 {
+    let (i, f) = (p.floor().as_ivec3(), p - p.floor());
+    let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
+    let at = |x, y, z| hash(i + bevy_math::IVec3::new(x, y, z));
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let row = |y, z| mix(at(0, y, z), at(1, y, z), f.x);
+    mix(
+        mix(row(0, 0), row(1, 0), f.y),
+        mix(row(0, 1), row(1, 1), f.y),
+        f.z,
+    )
+}
+
+fn frame(n: Vec3) -> (Vec3, Vec3) {
+    let t = n.any_orthonormal_vector();
+    (t, n.cross(t))
+}
+
+impl Scene {
+    /// Triangles with a normal and a colour for each corner.
+    pub fn add(
+        &mut self,
+        at: &[Vec3],
+        normals: &[Vec3],
+        colours: &[Vec3],
+        tris: impl Iterator<Item = [u32; 3]>,
+        stuff: impl Fn(u32) -> Stuff,
+    ) {
+        for t in tris {
+            let t3 = t.map(|i| i as usize);
+            let p = t3.map(|i| at[i]);
+            if (p[1] - p[0]).cross(p[2] - p[0]).length_squared() > 1e-16 {
+                self.tris.push(Tri {
+                    at: p,
+                    n: t3.map(|i| normals[i]),
+                    c: t3.map(|i| colours[i]),
+                    stuff: stuff(t[0]),
+                });
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.tris.len()
+    }
+
+    /// Turns and moves everything from triangle `first` on.
+    pub fn place(&mut self, first: usize, at: Vec3, turn: Quat) {
+        for t in &mut self.tris[first..] {
+            t.at = t.at.map(|p| at + turn * p);
+            t.n = t.n.map(|n| turn * n);
+        }
+    }
+
+    /// Call once, when everything is there.
+    pub fn ready(&mut self) {
+        let mut order: Vec<(Vec3, u32)> = self
+            .tris
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ((t.at[0] + t.at[1] + t.at[2]) / 3.0, i as u32))
+            .collect();
+        let n = order.len();
+        self.nodes.clear();
+        let mut done = Vec::with_capacity(n);
+        let tris = &self.tris;
+        let nodes = &mut self.nodes;
+        build(tris, nodes, &mut order, &mut done);
+        self.tris = done.into_iter().map(|i| tris[i as usize]).collect();
+    }
+
+    fn hit(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
+        let inv = d.recip();
+        let mut best: Option<Hit> = None;
+        let mut far = most;
+        let mut stack = [0u32; 64];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let at = stack[top] as usize;
+            let node = &self.nodes[at];
+            if !meets(node, o, inv, far) {
+                continue;
+            }
+            if node.count == 0 {
+                // The nearer child last, so that it comes first.
+                let (a, b) = (at as u32 + 1, node.from);
+                let mid = |n: u32| (self.nodes[n as usize].lo + self.nodes[n as usize].hi).dot(d);
+                let (near, other) = if mid(a) < mid(b) { (a, b) } else { (b, a) };
+                stack[top] = other;
+                stack[top + 1] = near;
+                top += 2;
+                continue;
+            }
+            for i in node.from..node.from + node.count {
+                let t = &self.tris[i as usize].at;
+                let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+                let p = d.cross(e2);
+                let det = e1.dot(p);
+                if det.abs() < 1e-14 {
+                    continue;
+                }
+                let s = o - t[0];
+                let u = s.dot(p) / det;
+                if !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
+                let q = s.cross(e1);
+                let v = d.dot(q) / det;
+                if v < 0.0 || u + v > 1.0 {
+                    continue;
+                }
+                let k = e2.dot(q) / det;
+                if k > 1e-5 && k < far {
+                    far = k;
+                    best = Some(Hit { t: k, tri: i, u, v });
+                }
+            }
+        }
+        best
+    }
+
+    /// How much light gets from `o` along `d`: glass lets most of it pass.
+    fn open(&self, mut o: Vec3, d: Vec3, mut most: f32) -> Vec3 {
+        let mut through = Vec3::ONE;
+        for _ in 0..6 {
+            let Some(h) = self.hit(o, d, most) else {
+                return through;
+            };
+            let t = &self.tris[h.tri as usize];
+            if !matches!(t.stuff, Stuff::Clear { .. }) {
+                return Vec3::ZERO;
+            }
+            through *= 0.93 * t.c[0].powf(0.25);
+            o += d * (h.t + 1e-4);
+            most -= h.t + 1e-4;
+        }
+        Vec3::ZERO
+    }
+
+    fn sky(&self, d: Vec3) -> Vec3 {
+        self.sky[0].lerp(self.sky[1], d.y.max(0.0).powf(0.5))
+    }
+
+    /// Light straight from lamps and sun.
+    fn direct(&self, p: Vec3, n: Vec3, dice: &mut Dice, shade: &impl Fn(Vec3) -> Vec3) -> Vec3 {
+        let mut sum = Vec3::ZERO;
+        let mut from = |to: Vec3, far: f32, light: Vec3| {
+            if n.dot(to) > 0.0 && light.max_element() > 1e-5 {
+                let s = shade(to);
+                if s.max_element() > 1e-5 {
+                    sum += light * s * self.open(p + n * 2e-4, to, far - 1e-3);
+                }
+            }
+        };
+        if let Some((to, light, wide)) = self.sun {
+            let (a, b) = frame(to);
+            let (r, w) = (wide * dice.roll().sqrt(), dice.roll() * TAU);
+            from(
+                (to + a * r * w.cos() + b * r * w.sin()).normalize(),
+                1e6,
+                light,
+            );
+        }
+        for l in &self.lamps {
+            let q = l.at + l.u * (2.0 * dice.roll() - 1.0) + l.v * (2.0 * dice.roll() - 1.0);
+            let to = q - p;
+            let d2 = to.length_squared().max(1e-4);
+            let to = to / d2.sqrt();
+            let area = l.u.cross(l.v);
+            from(to, d2.sqrt(), l.light * (4.0 * area.dot(to).abs() / d2));
+        }
+        sum
+    }
+
+    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice) -> Vec3 {
+        let mut sum = Vec3::ZERO;
+        let mut left = Vec3::ONE;
+        // Lamps are seen straight and in mirrors; else they are sampled.
+        let mut sharp = true;
+        for bounce in 0..9 {
+            let hit = self.hit(o, d, 1e6);
+            let far = hit.as_ref().map_or(1e6, |h| h.t);
+            if sharp {
+                for l in &self.lamps {
+                    let n = l.u.cross(l.v).normalize();
+                    let t = (l.at - o).dot(n) / n.dot(d);
+                    let q = o + d * t - l.at;
+                    if t > 1e-3
+                        && t < far
+                        && q.dot(l.u).abs() < l.u.length_squared()
+                        && q.dot(l.v).abs() < l.v.length_squared()
+                    {
+                        return sum + left * l.light.min(Vec3::splat(12.0));
+                    }
+                }
+            }
+            let Some(h) = hit else {
+                return sum + left * self.sky(d);
+            };
+            let t = &self.tris[h.tri as usize];
+            let w = [1.0 - h.u - h.v, h.u, h.v];
+            let mix = |x: &[Vec3; 3]| x[0] * w[0] + x[1] * w[1] + x[2] * w[2];
+            let p = o + d * h.t;
+            let mut face = (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).normalize();
+            let mut n = mix(&t.n).normalize_or(face);
+            if face.dot(n) < 0.0 {
+                face = -face;
+            }
+            let inside = face.dot(d) > 0.0;
+            if inside {
+                (face, n) = (-face, -n);
+            }
+            let mut c = mix(&t.c);
+            let (mut rough, mut coat, mut metal) = (0.6, 1.0, false);
+            match t.stuff {
+                Stuff::Clear { index } => {
+                    let eta = if inside { index } else { 1.0 / index };
+                    if inside {
+                        // Colour comes with the way through it.
+                        left *= c.powf(h.t * 100.0);
+                    }
+                    let cos = -d.dot(n).min(0.0);
+                    let r0 = ((1.0 - index) / (1.0 + index)).powi(2);
+                    let bent = 1.0 - eta * eta * (1.0 - cos * cos);
+                    let out = if inside { bent.max(0.0).sqrt() } else { cos };
+                    let mirror = if bent <= 0.0 {
+                        1.0
+                    } else {
+                        r0 + (1.0 - r0) * (1.0 - out).powi(5)
+                    };
+                    if dice.roll() < mirror {
+                        d = (d + n * (2.0 * cos)).normalize();
+                        o = p + face * 1e-4;
+                    } else {
+                        d = (d * eta + n * (eta * cos - bent.sqrt())).normalize();
+                        o = p - face * 1e-4;
+                    }
+                    sharp = true;
+                    continue;
+                }
+                Stuff::Solid { rough: r, coat: k } => (rough, coat) = (r, k),
+                Stuff::Metal { rough: r } => {
+                    // Brushed, never quite even.
+                    (rough, metal) = (r * (0.8 + 0.5 * noise(p * 60.0)), true);
+                }
+                Stuff::Skin => {
+                    let pore = |q: Vec3| noise(q * 1600.0) + 0.6 * noise(q * 700.0);
+                    let e = 3e-4;
+                    let grad = Vec3::new(
+                        pore(p + Vec3::X * e) - pore(p),
+                        pore(p + Vec3::Y * e) - pore(p),
+                        pore(p + Vec3::Z * e) - pore(p),
+                    );
+                    n = (n - (grad - n * grad.dot(n)) * 0.10).normalize();
+                    c *= 0.94 + 0.10 * noise(p * 90.0);
+                    rough = 0.42;
+                }
+                Stuff::Wood => {
+                    let q = Vec3::new(p.x * 1.1, p.y * 9.0, p.z * 9.0);
+                    let ring = noise(q * 3.0 + Vec3::splat(4.0) * noise(q));
+                    let line = noise(Vec3::new(p.x * 9.0, p.y * 420.0, p.z * 420.0));
+                    c *= 0.62 + 0.55 * ring - 0.22 * line * line;
+                    rough = 0.24 + 0.16 * line;
+                }
+                Stuff::Stone => {
+                    let speck = noise(p * 700.0);
+                    c *= 0.80 + 0.22 * noise(p * 6.0) + if speck > 0.72 { 0.28 } else { 0.0 }
+                        - if speck < 0.22 { 0.30 } else { 0.0 };
+                    rough = 0.7;
+                }
+            }
+            if n.dot(d) > -0.01 {
+                n = (n - d * (n.dot(d) + 0.02)).normalize();
+            }
+            let a = (rough * rough).max(0.002);
+            let f0 = if metal { c } else { Vec3::splat(0.04 * coat) };
+            let fresnel = |cos: f32| {
+                f0 + (Vec3::ONE.min(f0 * 25.0) - f0) * (1.0 - cos).clamp(0.0, 1.0).powi(5)
+            };
+            let see = -d;
+            let shade = |to: Vec3| {
+                let (nl, nv) = (n.dot(to).max(0.0), n.dot(see).max(1e-3));
+                let half = (to + see).normalize();
+                let nh = n.dot(half).max(0.0);
+                let k = nh * nh * (a * a - 1.0) + 1.0;
+                let spread = a * a / (PI * k * k);
+                let g = |x: f32| 2.0 * x / (x + (a * a + (1.0 - a * a) * x * x).sqrt());
+                let gloss =
+                    fresnel(half.dot(see)) * (spread * g(nl) * g(nv) / (4.0 * nl.max(1e-3) * nv));
+                let body = if metal { Vec3::ZERO } else { c / PI };
+                // Light bleeds red through skin at the edge of a shadow.
+                let edge = if t.stuff == Stuff::Skin {
+                    Vec3::new(0.06, 0.012, 0.006) * (1.0 - nl)
+                } else {
+                    Vec3::ZERO
+                };
+                body * nl + edge * c + gloss.min(Vec3::splat(60.0)) * nl
+            };
+            sum += (left * self.direct(p, n, dice, &shade)).min(Vec3::splat(if bounce == 0 {
+                40.0
+            } else {
+                6.0
+            }));
+            // On: either the shine or the body.
+            let f = fresnel(n.dot(see).max(0.0));
+            let shine = if metal {
+                1.0
+            } else {
+                f.max_element().clamp(0.05, 0.9)
+            };
+            let (tx, ty) = frame(n);
+            let (r1, r2) = (dice.roll(), dice.roll() * TAU);
+            if dice.roll() < shine {
+                let cos = ((1.0 - r1) / (1.0 + (a * a - 1.0) * r1)).sqrt();
+                let sin = (1.0 - cos * cos).max(0.0).sqrt();
+                let half = tx * (sin * r2.cos()) + ty * (sin * r2.sin()) + n * cos;
+                let to = d - half * (2.0 * d.dot(half));
+                if to.dot(n) <= 0.0 {
+                    return sum;
+                }
+                left *= fresnel(half.dot(see).max(0.0)) / shine;
+                d = to.normalize();
+                sharp = rough < 0.12;
+            } else {
+                left *= c / (1.0 - shine) * (Vec3::ONE - f);
+                let r = r1.sqrt();
+                d = (tx * (r * r2.cos()) + ty * (r * r2.sin()) + n * (1.0 - r1).sqrt()).normalize();
+                sharp = false;
+            }
+            o = p + face * 2e-4;
+            if bounce > 2 {
+                let go = left.max_element().clamp(0.05, 0.95);
+                if dice.roll() > go {
+                    return sum;
+                }
+                left /= go;
+            }
+        }
+        sum
+    }
+
+    /// `w` by `h` dots with `rays` rays each, as sRGB bytes.
+    pub fn photograph(
+        &self,
+        cam: &Camera,
+        w: usize,
+        h: usize,
+        rays: u32,
+        exposure: f32,
+    ) -> Vec<u8> {
+        let ahead = (cam.target - cam.eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let up = right.cross(ahead);
+        let sharp_at = cam.eye.distance(cam.target);
+        let k = (cam.fov * 0.5).tan();
+        let next = AtomicUsize::new(0);
+        let rows: Vec<(usize, Vec<Vec3>)> = std::thread::scope(|s| {
+            let work = || {
+                let mut mine = Vec::new();
+                loop {
+                    let y = next.fetch_add(1, Ordering::Relaxed);
+                    if y >= h {
+                        return mine;
+                    }
+                    let row = (0..w)
+                        .map(|x| {
+                            let mut dice = Dice((y * w + x) as u32 ^ 0x5bd1_e995);
+                            for _ in 0..3 {
+                                dice.roll();
+                            }
+                            let mut sum = Vec3::ZERO;
+                            for _ in 0..rays {
+                                let q = Vec2::new(
+                                    (x as f32 + dice.roll()) / w as f32 * 2.0 - 1.0,
+                                    1.0 - (y as f32 + dice.roll()) / h as f32 * 2.0,
+                                );
+                                let to = ahead
+                                    + right * (q.x * k * w as f32 / h as f32)
+                                    + up * (q.y * k);
+                                let (r, a) = (cam.lens * dice.roll().sqrt(), dice.roll() * TAU);
+                                let off = right * (r * a.cos()) + up * (r * a.sin());
+                                let l = self.light(
+                                    cam.eye + off,
+                                    (to * sharp_at - off).normalize(),
+                                    &mut dice,
+                                );
+                                if l.is_finite() {
+                                    // One bright ray does not make a white dot.
+                                    sum += l * (3.0 / l.max_element().max(3.0));
+                                }
+                            }
+                            sum / rays as f32
+                        })
+                        .collect();
+                    mine.push((y, row));
+                }
+            };
+            let all: Vec<_> = (0..std::thread::available_parallelism().map_or(4, |n| n.get()))
+                .map(|_| s.spawn(work))
+                .collect();
+            all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+        });
+        let mut out = vec![0u8; w * h * 3];
+        for (y, row) in rows {
+            for (x, c) in row.into_iter().enumerate() {
+                let c = c * exposure;
+                // A film's shoulder.
+                let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+                let c = c.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0 + 0.5;
+                out[(y * w + x) * 3..][..3].copy_from_slice(&c.to_array().map(|v| v as u8));
+            }
+        }
+        out
+    }
+}
+
+fn meets(n: &Node, o: Vec3, inv: Vec3, far: f32) -> bool {
+    let (a, b) = ((n.lo - o) * inv, (n.hi - o) * inv);
+    let near = a.min(b).max_element().max(0.0);
+    near <= a.max(b).min_element().min(far)
+}
+
+fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &mut Vec<u32>) {
+    let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    let (mut clo, mut chi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    for (c, i) in part.iter() {
+        for p in tris[*i as usize].at {
+            (lo, hi) = (lo.min(p), hi.max(p));
+        }
+        (clo, chi) = (clo.min(*c), chi.max(*c));
+    }
+    let me = nodes.len();
+    nodes.push(Node {
+        lo: lo - 1e-6,
+        hi: hi + 1e-6,
+        from: done.len() as u32,
+        count: part.len() as u32,
+    });
+    if part.len() <= 4 {
+        done.extend(part.iter().map(|p| p.1));
+        return;
+    }
+    // The cheapest of twelve cuts across the longest way.
+    let size = chi - clo;
+    let axis = if size.x > size.y && size.x > size.z {
+        0
+    } else if size.y > size.z {
+        1
+    } else {
+        2
+    };
+    const N: usize = 12;
+    let slot =
+        |c: Vec3| (((c[axis] - clo[axis]) / size[axis].max(1e-9) * N as f32) as usize).min(N - 1);
+    let mut bins = [(0usize, Vec3::INFINITY, Vec3::NEG_INFINITY); N];
+    for (c, i) in part.iter() {
+        let b = &mut bins[slot(*c)];
+        b.0 += 1;
+        for p in tris[*i as usize].at {
+            (b.1, b.2) = (b.1.min(p), b.2.max(p));
+        }
+    }
+    let cost = |r: std::ops::Range<usize>| {
+        let (n, lo, hi) = bins[r]
+            .iter()
+            .fold((0, Vec3::INFINITY, Vec3::NEG_INFINITY), |a, b| {
+                (a.0 + b.0, a.1.min(b.1), a.2.max(b.2))
+            });
+        let s = (hi - lo).max(Vec3::ZERO);
+        if n == 0 {
+            0.0
+        } else {
+            n as f32 * (s.x * s.y + s.y * s.z + s.z * s.x)
+        }
+    };
+    let cut = (1..N)
+        .min_by(|a, b| (cost(0..*a) + cost(*a..N)).total_cmp(&(cost(0..*b) + cost(*b..N))))
+        .unwrap();
+    part.sort_unstable_by_key(|p| slot(p.0) >= cut);
+    let mut mid = part.partition_point(|p| slot(p.0) < cut);
+    if mid == 0 || mid == part.len() {
+        mid = part.len() / 2;
+    }
+    let (a, b) = part.split_at_mut(mid);
+    build(tris, nodes, a, done);
+    nodes[me].from = nodes.len() as u32;
+    nodes[me].count = 0;
+    build(tris, nodes, b, done);
+}
