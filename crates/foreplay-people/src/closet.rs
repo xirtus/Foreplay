@@ -837,6 +837,8 @@ mod tests {
                     let v = g.vary(seed, seed as f32 * 0.5);
                     let s = Design { edge: 0.03, ..v.design }.cut(&m);
                     assert!(s.tris.len() > 80 && s.at.iter().all(|p| p.is_finite()), "{} {seed}: {}", g.name, s.tris.len());
+                    // two: a lapel that starts a hair below the shoulder seam
+                    assert!(s.holes() <= 2, "{} {seed} has {} holes", g.name, s.holes());
                     assert!(s.rest.is_empty() || s.rest.len() == s.flat.len());
                 }
             }
