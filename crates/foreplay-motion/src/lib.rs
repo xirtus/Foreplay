@@ -66,6 +66,9 @@
 //!   whales and sharks that earn their speed with every beat of the tail.
 //! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
 //!   arguing; hands land on the other body and do not pass through it.
+//! * [`beat`]: where the music is, for feet and hands that land on it.
+//! * [`dance`]: couples dance waltz, Viennese waltz, foxtrot, quickstep, tango,
+//!   rumba, cha-cha and jive to any music with a steady beat.
 //! * [`using`]: using things: an object says how it is used (where to stand,
 //!   what each hand, foot and the face do, and when) and any body follows it;
 //!   [`knacks`] has a drinking fountain, a bar and a smoke break.
@@ -79,12 +82,14 @@
 pub mod animal;
 pub mod balance;
 pub mod ball;
+pub mod beat;
 pub mod body;
 pub mod buried;
 pub mod bvh;
 pub mod combat;
 pub mod comfort;
 pub mod control;
+pub mod dance;
 pub mod database;
 pub mod duo;
 pub mod face_dynamics;
@@ -99,6 +104,7 @@ pub mod joints;
 pub mod knacks;
 mod limbs;
 pub mod feeling;
+mod figures;
 pub mod metrics;
 pub mod mired;
 pub mod own;
