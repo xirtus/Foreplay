@@ -480,6 +480,15 @@ impl Plan {
         // one down along the nose, a thin one back over the cheek.
         let points = |p: Vec3| {
             let cat = self.sight.is_cat();
+            if self.sight == AnimalEye::Horse {
+                // Bare black skin round the lids, thinning out into the coat,
+                // and drawn out a little below the corner at the nose.
+                let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+                let own = 0.10 * noise(p * 420.0, self.seed + 17);
+                let ring = vec2(q.x / 1.48, (q.y + 0.02) / 1.18).length() + own;
+                let tear = vec2(q.x - 1.55, 1.3 * (q.y + 0.42)).length() + own;
+                return smooth(1.34, 0.90, ring).max(0.9 * smooth(0.58, 0.15, tear)) * 0.94;
+            }
             if self.skin.dog.is_some() || !cat && self.sight != AnimalEye::Wolf {
                 return 0.0;
             }
@@ -621,6 +630,11 @@ impl Plan {
                 v.colour *= 0.20 + 0.55 * over + (0.80 - 0.55 * over) * smooth(0.70 - 0.20 * over, 1.20 - 0.30 * over, out);
                 // Under a brow this steep it would come up through the lids.
                 v.pos -= gaze * 0.75 * r * smooth(0.80 - 0.22 * over, 0.62 - 0.18 * over, out);
+            }
+            if self.sight == AnimalEye::Horse {
+                // It slopes in under the thin skin of the lids, or its cut edge
+                // would stand out of them.
+                v.pos -= gaze * 0.17 * r * smooth(1.04, 0.80, out);
             }
             // Dark as far as the slit may show it.
             // In front of a squirrel's eye the head stands over its lid, and what
@@ -815,7 +829,9 @@ impl Plan {
         } else if self.equine() {
             // Of the coat round them, darker: black on a bay, straw on a pale one.
             let coat = self.dress(at + (gaze + up * 1.6) * r, gaze).colour;
-            (0.040, coat * coat * 0.9 + vec3(0.006, 0.004, 0.003))
+            // Straw is grey here, never rust.
+            let dark = Vec3::splat(coat.dot(Vec3::splat(0.33))).lerp(coat, 0.45);
+            (0.030, dark * dark * 0.9 + vec3(0.006, 0.004, 0.003))
         } else {
             (0.014, vec3(0.012, 0.007, 0.004))
         };
@@ -1168,9 +1184,30 @@ impl Plan {
                 haw: Some(vec3(0.30, 0.120, 0.095)),
                 ..round
             },
+            // A horse looks out calmly: a high round upper lid that leaves most
+            // of the iris free, a slit nearly level however the head hangs, and
+            // broad bare black skin all round.
+            (AnimalEye::Horse, _) => Slit {
+                up: 0.60,
+                low: 0.66,
+                ends: [1.62, 1.26],
+                level: 0.84,
+                dark: [0.72, 1.05, 0.78],
+                dive: 0.36,
+                reach: 0.66,
+                sink: 0.84,
+                thick: 0.085,
+                sharp: 0.30,
+                fold: 0.075,
+                lift: 0.085,
+                rise: 0.36,
+                crease: 0.03,
+                haw: Some(vec3(0.050, 0.028, 0.022)),
+                ..round
+            },
             // A long almond, nearly level: the upper lid cuts the iris under a
             // deep fold, and the corner at the nose is drawn out and dark.
-            (AnimalEye::Horse | AnimalEye::Zebra, _) => Slit {
+            (AnimalEye::Zebra, _) => Slit {
                 up: 0.43,
                 low: 0.62,
                 ends: [1.78, 1.24],
@@ -1339,10 +1376,10 @@ impl Plan {
             },
             // A bead that stands out of the fur, all pupil, in a thin dark rim.
             (AnimalEye::Mouse, _) => Slit {
-                up: 1.00,
-                low: 1.00,
-                ends: [1.22, 1.12],
-                level: 0.30,
+                up: 0.92,
+                low: 0.92,
+                ends: [1.24, 1.14],
+                level: 0.12,
                 dark: [0.12, 0.24, 0.14],
                 dive: 0.32,
                 reach: 0.42,
