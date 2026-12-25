@@ -2276,6 +2276,8 @@ struct RayPipelineGpuShaders {
     nrc_infer: wgpu::ComputePipeline,
     /// The arrayed (original) inference shader, kept for A/B checks.
     nrc_infer_arrayed: wgpu::ComputePipeline,
+    /// Unrolled with `vec4` weights (A/B candidate).
+    nrc_infer_vec4: wgpu::ComputePipeline,
     combine_gi: wgpu::ComputePipeline,
     denoiser_temp: wgpu::ComputePipeline,
     denoiser_unet: wgpu::ComputePipeline,
@@ -2729,6 +2731,11 @@ impl RayPipelineGpuShaders {
             &nrc_infer_bgl,
             &super::haar_nrc::haar_nrc_infer_wgsl_unrolled(),
         );
+        let nrc_infer_vec4 = make_pipe(
+            "rh_nrc_infer_vec4",
+            &nrc_infer_bgl,
+            &super::haar_nrc::haar_nrc_infer_wgsl_vec4(),
+        );
         let nrc_infer_arrayed = make_pipe(
             "rh_nrc_infer_arrayed",
             &nrc_infer_bgl,
@@ -2865,6 +2872,7 @@ impl RayPipelineGpuShaders {
             nrc_train,
             nrc_infer,
             nrc_infer_arrayed,
+            nrc_infer_vec4,
             combine_gi,
             denoiser_temp,
             denoiser_unet,
@@ -2897,6 +2905,18 @@ impl std::fmt::Debug for RqBlasEntry {
 // ============================================================================
 
 /// Persistent GPU-resident Rays House M1–M3 pipeline owned by `UnifiedSceneRenderer`.
+/// Haar-NRC inference shader variants (same network; speed and rounding differ).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NrcInferShader {
+    /// The original shader: per-thread arrays indexed in loops.
+    Arrayed,
+    /// Every value named (no arrays), same summation order as `Arrayed`.
+    #[default]
+    Unrolled,
+    /// Unrolled, with `vec4` weights and `dot` per four inputs.
+    UnrolledVec4,
+}
+
 /// Write a Rays House GPU timestamp mark when marks are switched on.
 macro_rules! rh_mark {
     ($self:ident, $enc:ident, $name:expr) => {
@@ -2969,8 +2989,8 @@ pub struct RayPipeline {
     has_sun_dynamic: bool,
     /// Optional per-stage GPU timestamps (diagnostics; off by default).
     gpu_marks: Option<super::gpu_marks::RayGpuMarks>,
-    /// Use the arrayed Haar-NRC inference shader instead of the unrolled one (A/B checks).
-    nrc_infer_arrayed: bool,
+    /// Which Haar-NRC inference shader runs (A/B checks).
+    nrc_infer_shader: NrcInferShader,
     pg_cells_initialized: bool,
     light_tree_ready: bool,
     rc_dummy_initialized: bool,
@@ -3041,7 +3061,7 @@ impl RayPipeline {
             has_moving_caster: false,
             has_sun_dynamic: false,
             gpu_marks: None,
-            nrc_infer_arrayed: false,
+            nrc_infer_shader: NrcInferShader::Unrolled,
             pg_cells_initialized: false,
             light_tree_ready: false,
             rc_dummy_initialized: false,
@@ -3191,10 +3211,10 @@ impl RayPipeline {
         self.gpu_marks.is_some()
     }
 
-    /// Run Haar-NRC inference with the original arrayed shader (`true`) or the unrolled one
-    /// (`false`, default). Both compute the same values; this exists for A/B timing.
-    pub fn set_nrc_infer_arrayed(&mut self, arrayed: bool) {
-        self.nrc_infer_arrayed = arrayed;
+    /// Choose the Haar-NRC inference shader (default [`NrcInferShader::Unrolled`]). All compute
+    /// the same network; they differ in speed and float rounding. For A/B checks.
+    pub fn set_nrc_infer_shader(&mut self, shader: NrcInferShader) {
+        self.nrc_infer_shader = shader;
     }
 
     /// Read the last frame's per-stage GPU times. Waits for the GPU.
@@ -4708,10 +4728,10 @@ impl RayPipeline {
                     label: Some("rh_m3_haar_nrc_infer_pass"),
                     timestamp_writes: None,
                 });
-                pass.set_pipeline(if self.nrc_infer_arrayed {
-                    &shaders.nrc_infer_arrayed
-                } else {
-                    &shaders.nrc_infer
+                pass.set_pipeline(match self.nrc_infer_shader {
+                    NrcInferShader::Arrayed => &shaders.nrc_infer_arrayed,
+                    NrcInferShader::Unrolled => &shaders.nrc_infer,
+                    NrcInferShader::UnrolledVec4 => &shaders.nrc_infer_vec4,
                 });
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_nrc_infer"), &[]);
                 pass.dispatch_workgroups(n_wx, n_wy, 1);

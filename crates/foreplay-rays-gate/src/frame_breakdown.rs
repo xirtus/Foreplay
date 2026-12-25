@@ -18,6 +18,7 @@ use bevy_math::{Mat4, Vec3};
 use foreplay_render::gpu_pathtracer::GpuPathCamera;
 use foreplay_render::gpu_visbuf_3dgs_sr::{ForeplaySrConfig, ForeplaySrUpscaler};
 use foreplay_render::rays_house::RayBackendKind;
+use foreplay_render::rays_house::pipeline::NrcInferShader;
 use foreplay_render::unified_pipeline::{
     UnifiedPipelineConfig, UnifiedRayConfig, UnifiedReadbackMode, UnifiedRenderFrameInput,
     UnifiedSceneRenderer,
@@ -446,22 +447,22 @@ fn gate_bench_breakdown(
     )
 }
 
-/// Haar-NRC inference: the original arrayed shader against the unrolled one, same scene,
-/// same frames, fresh renderers.
+/// Haar-NRC inference: two shader variants on the same scene and frames, fresh renderers.
+/// Comparing a variant with itself measures the run-to-run noise of the GPU.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NrcInferAbReport {
     pub width: u32,
     pub height: u32,
     pub frames: u32,
-    /// GPU time of the inference pass, arrayed shader.
-    pub arrayed: MsStat,
-    /// GPU time of the inference pass, unrolled shader.
-    pub unrolled: MsStat,
+    /// GPU time of the inference pass, first run.
+    pub a: MsStat,
+    /// GPU time of the inference pass, second run.
+    pub b: MsStat,
     /// Largest per-channel difference in the last frame's linear HDR image.
     pub max_abs_diff: f32,
     /// RMS difference over the last frame's linear HDR image.
     pub rmse: f64,
-    /// Mean of the arrayed image (to read `rmse` against).
+    /// Mean of the first image (to read `rmse` against).
     pub mean: f64,
 }
 
@@ -469,14 +470,16 @@ impl NrcInferAbReport {
     #[must_use]
     pub fn line(&self) -> String {
         format!(
-            "nrc_infer_ab res={}x{} frames={} arrayed_p50_ms={:.3} arrayed_p95_ms={:.3} unrolled_p50_ms={:.3} unrolled_p95_ms={:.3} max_abs_diff={:.6} rmse={:.7} mean={:.5}",
+            "nrc_infer_ab a={} b={} res={}x{} frames={} a_p50_ms={:.3} a_p95_ms={:.3} b_p50_ms={:.3} b_p95_ms={:.3} max_abs_diff={:.6} rmse={:.7} mean={:.5}",
+            self.a.name,
+            self.b.name,
             self.width,
             self.height,
             self.frames,
-            self.arrayed.p50_ms,
-            self.arrayed.p95_ms,
-            self.unrolled.p50_ms,
-            self.unrolled.p95_ms,
+            self.a.p50_ms,
+            self.a.p95_ms,
+            self.b.p50_ms,
+            self.b.p95_ms,
             self.max_abs_diff,
             self.rmse,
             self.mean
@@ -484,17 +487,19 @@ impl NrcInferAbReport {
     }
 }
 
-/// Render `frames` frames twice, once per inference shader, and compare.
+/// Render `frames` frames twice, once with each inference shader, and compare.
 #[must_use]
 pub fn nrc_infer_ab(
     rd: &WgpuRenderDevice,
     width: u32,
     height: u32,
     frames: u32,
+    a: NrcInferShader,
+    b: NrcInferShader,
 ) -> Option<NrcInferAbReport> {
     let device = rd.device()?;
     let queue = rd.queue()?;
-    let mut run = |arrayed: bool| -> Option<(Vec<f64>, Vec<f32>)> {
+    let run = |shader: NrcInferShader| -> Option<(Vec<f64>, Vec<f32>)> {
         let mut unified = UnifiedSceneRenderer::new(Some(rd));
         let mut input = gate_unified_input(width, height, 0);
         let mut times = Vec::new();
@@ -507,9 +512,11 @@ pub fn nrc_infer_ab(
             } else {
                 UnifiedReadbackMode::ZeroCopyGpuOnly
             };
-            if f == 1 {
+            if f == 0 {
+                // The pipeline exists only after the first frame; frame 0 runs the default.
+            } else if f == 1 {
                 let rp = unified.ray_pipeline_mut();
-                rp.set_nrc_infer_arrayed(arrayed);
+                rp.set_nrc_infer_shader(shader);
                 rp.set_gpu_marks(device, true);
             }
             let out = unified.render_frame(Some(rd), &input).ok()?;
@@ -527,30 +534,29 @@ pub fn nrc_infer_ab(
         }
         Some((times, last))
     };
-    // Frame 0 runs before the switch on both sides, so both start from the same state.
-    let (ta, ia) = run(true)?;
-    let (tu, iu) = run(false)?;
-    if ia.len() != iu.len() || ia.is_empty() {
+    let (ta, ia) = run(a)?;
+    let (tb, ib) = run(b)?;
+    if ia.len() != ib.len() || ia.is_empty() {
         return None;
     }
     let mut max_abs = 0.0f32;
     let mut se = 0.0f64;
     let mut sum = 0.0f64;
-    for (a, b) in ia.iter().zip(&iu) {
-        let d = (a - b).abs();
+    for (x, y) in ia.iter().zip(&ib) {
+        let d = (x - y).abs();
         if d.is_finite() {
             max_abs = max_abs.max(d);
             se += f64::from(d) * f64::from(d);
         }
-        sum += f64::from(*a);
+        sum += f64::from(*x);
     }
     let n = ia.len() as f64;
     Some(NrcInferAbReport {
         width,
         height,
         frames,
-        arrayed: stat("nrc_infer_arrayed", ta),
-        unrolled: stat("nrc_infer_unrolled", tu),
+        a: stat(&format!("{a:?}"), ta),
+        b: stat(&format!("{b:?}"), tb),
         max_abs_diff: max_abs,
         rmse: (se / n).sqrt(),
         mean: sum / n,

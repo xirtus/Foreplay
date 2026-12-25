@@ -3557,10 +3557,18 @@ mod tests {
         if rd.device().is_none() {
             return;
         }
-        let r = frame_breakdown::nrc_infer_ab(&rd, 128, 128, 6).expect("ab ran");
+        use foreplay_render::rays_house::pipeline::NrcInferShader as S;
+        // The renderer is not bit-deterministic run to run (Arrayed vs Arrayed on lavapipe:
+        // rmse up to 0.00076 at mean 0.42), so the bar is 0.5% of the mean.
+        let r = frame_breakdown::nrc_infer_ab(&rd, 128, 128, 6, S::Arrayed, S::Unrolled)
+            .expect("ab ran");
         println!("[rayshouse.breakdown] {}", r.line());
         assert!(r.mean > 0.0);
-        assert!(r.rmse <= 1e-4 * r.mean.max(1e-3), "{}", r.line());
+        assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
+        let r = frame_breakdown::nrc_infer_ab(&rd, 128, 128, 6, S::Arrayed, S::UnrolledVec4)
+            .expect("ab ran");
+        println!("[rayshouse.breakdown] {}", r.line());
+        assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
     }
 
     #[test]
