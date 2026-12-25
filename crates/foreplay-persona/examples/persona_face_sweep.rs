@@ -25,14 +25,17 @@
 //! `--idle 0.041667` to keep the rest of the face alive. `--feel happy` (calm,
 //! happy, sad, angry, afraid, disgusted, surprised) says it with that feeling,
 //! `--strength 0..1` how much (0.5). `--feels FILE` has seven numbers a line, one
-//! line a frame (happy sad angry afraid disgusted surprised pain), and the face follows them.
+//! line a frame (happy sad angry afraid disgusted surprised pain), and the face follows them;
+//! Three more on a line are a slip then: how bad, and where what did it is, degrees
+//! down and to their left.
+//! `--manner` warm, deadpan, lively, stern or brave is how they show it.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use bevy_math::Vec3;
 use foreplay_motion::face_instinct::FaceMuscleState;
-use foreplay_motion::feeling::{Feeling, Heart, Mood};
+use foreplay_motion::feeling::{Feeling, Heart, Manner, Mood};
 use foreplay_motion::speech::{Talk, spell};
 use foreplay_people::FaceMuscles;
 use foreplay_people::basis::head_size_offset;
@@ -242,7 +245,16 @@ fn main() {
     if let Some(path) = value("--feels") {
         // A line a frame: happy sad angry afraid disgusted surprised pain, 0 to 1.
         let person = value("--cast").and_then(|n| cast_member(n)).unwrap_or_else(default_cast_member).params().seed;
-        let mut heart = Heart::new(u64::from(person));
+        let manner = match value("--manner").map_or("", |m| m) {
+            "" => Manner::PLAIN,
+            "warm" => Manner::WARM,
+            "deadpan" => Manner::DEADPAN,
+            "lively" => Manner::LIVELY,
+            "stern" => Manner::STERN,
+            "brave" => Manner::BRAVE,
+            other => panic!("no manner {other}"),
+        };
+        let mut heart = Heart::new(u64::from(person)).with(manner);
         let silent = FaceMuscleState::neutral();
         let text = std::fs::read_to_string(path).expect("read --feels");
         let felt: Vec<_> = text
@@ -250,8 +262,11 @@ fn main() {
             .enumerate()
             .map(|(i, line)| {
                 let mut n: Vec<f32> = line.split_whitespace().map(|x| x.parse().expect("a number")).collect();
+                if let [_, _, _, _, _, _, _, slip, down, left] = n[..] {
+                    heart.caught(slip, [down, left]);
+                }
                 n.resize(7, 0.0);
-                heart.step(&n.try_into().expect("seven numbers"), talk.get(i).unwrap_or(&silent), 1.0 / 24.0)
+                heart.step(&n.try_into().expect("seven or ten numbers"), talk.get(i).unwrap_or(&silent), 1.0 / 24.0)
             })
             .collect();
         turns = felt.iter().map(|f| [f.head[1], f.head[0]]).collect();

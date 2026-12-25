@@ -13,6 +13,7 @@ use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner};
 use bevy_math::{Vec3, vec2, vec3};
+use foreplay_motion::animal::air;
 
 const DARK: Vec3 = Vec3::new(0.036, 0.022, 0.014);
 const BROWN: Vec3 = Vec3::new(0.088, 0.050, 0.028);
@@ -430,11 +431,10 @@ pub static GOLDEN: Kind = Kind {
     paint,
     manner: Manner {
         speed: 13.0,
-        rate: 2.2,
+        way: &air::EAGLE,
+        span: 2.16,
         busy: false,
         waves: 0.0,
-        sweep: 0.48,
-        fold: 0.45,
         bow: 0.0,
         gaze: 0.9,
     },

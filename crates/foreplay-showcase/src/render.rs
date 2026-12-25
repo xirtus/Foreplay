@@ -13,6 +13,7 @@ use crate::layout::{CELL, EXT_X, EXT_Z};
 use crate::mesh::{mat, Instance, Mesh, Vertex};
 use crate::play::{DynDraw, OverlayPass, PlayFrame, TexturedDraw};
 use crate::scene::Scene;
+use crate::steps::{self, Step};
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use bevy_math::{Mat3, Mat4, Vec2, Vec3};
@@ -1821,6 +1822,7 @@ impl Renderer {
         let scale = target.render_scale.clamp(0.25, 2.0);
         let iw = ((target.width as f32 * scale).round() as u32).max(16);
         let ih = ((target.height as f32 * scale).round() as u32).max(16);
+        steps::at(Step::Prepare);
         let draws = self.prepare_dyn(&frame.draws, &frame.textured);
         self.trample.clone_from(&frame.trample);
         self.env = frame.env;
@@ -1842,12 +1844,14 @@ impl Renderer {
         if let Some(gt) = &self.gpu_timer {
             gt.begin(&mut skin_enc);
         }
+        steps::at(Step::Skin);
         self.skinner.encode(&self.device, &self.queue, &mut skin_enc);
         if let Some(gt) = &self.gpu_timer {
             gt.mark(&mut skin_enc, "skin");
         }
         self.dyn_cache.skin_vb = self.skinner.out_buffer().cloned();
         let prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        steps::at(Step::Views);
         // late look: draw a little wider, turn the result to the newest mouse sample
         let late = self.late_look.as_mut().filter(|l| l.view.is_some()).map(|l| l.color(&self.device, target.width, target.height, target.format));
         let mut view = frame.view.clone();
@@ -1871,6 +1875,7 @@ impl Renderer {
                 l.encode(&self.device, &self.queue, &mut enc, &shot);
             }
         }
+        steps::at(Step::Hud);
         let th = std::time::Instant::now();
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
@@ -1883,6 +1888,7 @@ impl Renderer {
         if let Some(c) = self.play_copy.take() {
             c.encode(&mut enc);
         }
+        steps::at(Step::Submit);
         let ts = std::time::Instant::now();
         let index = self.queue.submit([skin_enc.finish(), enc.finish()]);
         self.play_index = Some(index.clone());
@@ -1900,6 +1906,7 @@ impl Renderer {
 
     /// Headless play frame: [`Self::render_play`] into an RGBA8 image.
     pub fn render_play_image(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], width: u32, height: u32, render_scale: f32) -> image::RgbaImage {
+        steps::at(Step::Target);
         let out = self.out_texture(width, height);
         let view = out.create_view(&Default::default());
         let target = PlayTarget { view: &view, format: OUT, width, height, render_scale };
@@ -1930,6 +1937,7 @@ impl Renderer {
         let behind = self.pipelined_readback as u32;
         self.late_early = self.late_look.as_ref().is_some_and(|l| l.taken(l.frame().wrapping_sub(behind)).is_some());
         let img = self.readback_finish(ready);
+        steps::at(Step::Times);
         if let Some(gt) = &self.gpu_timer {
             if let Some(t) = gt.read(&self.device) {
                 self.last_gpu_times = Some(t);
@@ -2441,6 +2449,7 @@ impl Renderer {
             .collect();
         let (sets, sea) = (&this.sets, this.sea);
         let cull_item = |&(k, a, b): &(usize, usize, usize)| -> [Vec<InstanceRaw>; 3] {
+            let _part = steps::part();
             let s = &sets[k];
             let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
             for ii in a..b {
@@ -2486,10 +2495,12 @@ impl Renderer {
             }
             [vis, shadow, near]
         };
+        steps::at(Step::Choose);
         let culled: Vec<[Vec<InstanceRaw>; 3]> = match &this.cull_pool {
             Some(pool) => pool.install(|| items.par_iter().map(cull_item).collect()),
             None => items.iter().map(cull_item).collect(),
         };
+        steps::at(Step::Instances);
         let hidden = hidden.map(std::sync::atomic::AtomicUsize::into_inner);
         let mut culled = culled.into_iter().zip(items.iter()).peekable();
         for (k, _s) in this.sets.iter().enumerate() {
@@ -2549,6 +2560,7 @@ impl Renderer {
         // `FP_FALLS=0` turns them off; FALLS_DRY leaves the water out, to look at the rock behind it
         let falls_on = std::env::var("FP_FALLS").map_or(true, |v| v != "0") && std::env::var_os("FALLS_DRY").is_none();
         let falls_near = falls_on && (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS);
+        steps::at(Step::Falls);
         let falls_key = Arc::as_ptr(&t) as usize;
         let falls_rebuild = std::env::var_os("FP_FALLS_REBUILD").is_some();
         let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && !this.graphics.falls.neptune());
@@ -2570,6 +2582,7 @@ impl Renderer {
             };
             (fx, ff)
         });
+        steps::at(Step::Encode);
         let t_falls = tp.elapsed();
         let mut enc = this.device.create_command_encoder(&Default::default());
         let clear_drops = match this.graphics.falls {
@@ -3108,6 +3121,7 @@ impl Renderer {
     /// Wait for a started readback (only its own submission) and copy the pixels out.
     fn readback_finish(&mut self, p: PendingRead) -> image::RgbaImage {
         let PendingRead { buf, rx, index, w, h, bpr } = p;
+        steps::at(Step::Wait);
         let t_wait = std::time::Instant::now();
         let rx = rx.into_inner().expect("readback");
         // look before waiting: the picture may be long done
@@ -3117,6 +3131,7 @@ impl Renderer {
             let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
             let _ = rx.recv();
         }
+        steps::at(Step::Copy);
         let t_copy = std::time::Instant::now();
         let slice = buf.slice(..);
         let data = slice.get_mapped_range().expect("map");
