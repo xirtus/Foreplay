@@ -63,6 +63,17 @@ impl Skin {
             if p.on != bone::HEAD {
                 blend(&mut c, black, 1.0 - foot.max(breast).max(tail));
             }
+        } else if let Some((Dark::Pied, patch)) = look.dark {
+            let spot = noise(p.q * vec3(3.0, 5.0, 4.2), self.seed + 41);
+            let side = noise(vec3(p.q.x * 6.0, 3.0, p.q.z * 3.1), self.seed + 57);
+            let on = smooth(
+                0.02,
+                0.10,
+                spot + 0.5 * side + 0.35 * up - 0.12 + 0.05 * p.w,
+            );
+            if p.on != bone::HEAD && p.on < bone::LEGS {
+                blend(&mut c, patch, on * 0.95);
+            }
         } else if let Some((what, black)) = look.dark {
             if p.on == bone::TAIL {
                 blend(&mut c, black, smooth(-0.75, -0.10, up + p.w * 0.5) * 0.92);
@@ -139,7 +150,14 @@ impl Skin {
                 );
                 let spot = smooth(1.15, 0.65, spot.length() + 0.25 * p.w);
                 blend(&mut c, black, 1.0);
-                blend(&mut c, tan, muzzle.max(spot * 0.95));
+                blend(&mut c, tan, (muzzle * 0.94).max(spot * 0.85));
+            }
+            if let Some((Dark::Pied, patch)) = look.dark {
+                // A patch over each eye and ear, white between and below them.
+                let out = smooth(13.0, 23.0, m.x + 5.0 * p.w + 0.10 * (m.y - look.eye.y));
+                let low = smooth(look.eye.y - 34.0, look.eye.y - 22.0, m.y + 5.0 * p.w);
+                let behind = smooth(look.eye.z + 15.0, look.eye.z + 4.0, m.z);
+                blend(&mut c, patch, out * low * behind * 0.95);
             }
             if let Some((Dark::Mask, black)) = look.dark {
                 // A dark cap comes down over the temples to the corners of the
@@ -271,7 +289,7 @@ impl Skin {
             // Darker in one whose ears are black outside.
             let shade = match look.dark {
                 Some((Dark::Saddle | Dark::Points, _)) => 0.45,
-                Some((Dark::Mask, _)) => 0.8,
+                Some((Dark::Mask | Dark::Pied, _)) => 0.8,
                 None => 1.0,
             };
             let skin = (vec3(0.42, 0.235, 0.175) * shade)
@@ -292,7 +310,11 @@ impl Skin {
             )
         } else {
             let root = if look.dark.is_some() { 0.0 } else { 0.35 };
-            let c = look.ears.lerp(look.back, root * smooth(0.35, 0.0, up));
+            let own = match look.dark {
+                Some((Dark::Pied, patch)) => patch * 0.8,
+                _ => look.ears,
+            };
+            let c = own.lerp(look.back, root * smooth(0.35, 0.0, up));
             (c, look.long.min(0.011) * 0.62)
         };
         Spot {

@@ -918,10 +918,10 @@ impl Plan {
             // Of the dogs with standing ears, nearer to a wolf's: almonds that
             // slant, with a black rim.
             (AnimalEye::DogBlue | AnimalEye::DogBrown, _) => Slit {
-                up: 0.52,
+                up: if sight == AnimalEye::DogBlue { 0.52 } else { 0.58 },
                 low: 0.66,
                 ends: [1.30, 1.17],
-                level: 0.56,
+                level: if sight == AnimalEye::DogBlue { 0.56 } else { 0.86 },
                 dark: [0.52, 0.74, 0.62],
                 dive: 0.36,
                 reach: 0.62,

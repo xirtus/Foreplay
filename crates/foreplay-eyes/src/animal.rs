@@ -517,12 +517,13 @@ impl AnimalEye {
                 )
             },
             Self::DogBrown | Self::DogWarm => {
+                let dim = if self == Self::DogWarm { 0.55 } else { 1.0 };
                 let mut its = Self::Dog.look();
                 if let Hue::Cells(c) = &mut its.hue {
-                    c.outer = Vec3::new(0.040, 0.0165, 0.0065);
-                    c.inner = Vec3::new(0.050, 0.021, 0.0075);
+                    c.outer = Vec3::new(0.040, 0.0165, 0.0065) * dim;
+                    c.inner = Vec3::new(0.050, 0.021, 0.0075) * dim;
                 }
-                its.open = 0.36;
+                its.open = if self == Self::DogWarm { 0.42 } else { 0.36 };
                 its
             }
             Self::DogBlue => Look {

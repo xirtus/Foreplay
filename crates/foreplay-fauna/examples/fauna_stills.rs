@@ -728,6 +728,7 @@ fn main() {
         "husky" => Plan::husky(seed),
         "dachshund" => Plan::dachshund(seed),
         "greyhound" => Plan::greyhound(seed),
+        "bulldog" => Plan::bulldog(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
         "pig" => Plan::pig(seed),
