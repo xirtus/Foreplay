@@ -825,11 +825,11 @@ impl Plan {
                     let on = smooth(0.80, 0.66, v) * smooth(0.0, 0.02, v);
                     let own = 0.10 * noise(vec3(v * 31.0, 3.0, 0.0), self.seed + 57);
                     let turn = (v * ringed + own + 0.03 * a.cos()).fract();
-                    let up = smooth(0.0, 0.62, turn) * smooth(1.0, 0.80, turn);
-                    let slope = if turn < 0.62 { -0.45 } else if turn > 0.80 { 1.3 } else { 0.0 };
-                    at.pos = c + d * r * (0.90 + 0.17 * up * on) * if v > 0.999 { 0.05 } else { 1.0 };
+                    let up = smooth(0.22, 0.66, turn) * smooth(1.0, 0.84, turn);
+                    let slope = if turn < 0.22 { 0.0 } else if turn < 0.66 { -0.50 } else if turn > 0.84 { 1.2 } else { 0.0 };
+                    at.pos = c + d * r * (0.94 + 0.125 * up * on) * if v > 0.999 { 0.05 } else { 1.0 };
                     at.normal = (d + way(i) * slope * on).normalize_or(Vec3::Y);
-                    at.colour *= 1.0 + on * (0.75 * up - 0.45);
+                    at.colour *= 1.0 + on * (0.60 * up - 0.30);
                 }
                 return at;
             }
@@ -863,7 +863,7 @@ impl Plan {
             * (1.0 - 0.75 * smooth(0.036, 0.056, r / self.skin.size));
         let fine = noise((c + d * r) * k * 300.0, self.seed + 52);
         // A boss is furrowed and pitted like bark.
-        let boss = smooth(0.042, 0.060, r * k);
+        let boss = smooth(0.042, 0.060, r * k).max(self.skin.gnarled() * smooth(0.45, 0.12, v));
         let on = (c + d * r) * k;
         let bark = noise(on * vec3(38.0, 60.0, 60.0), self.seed + 53)
             + 0.55 * noise(on * vec3(95.0, 130.0, 130.0), self.seed + 54);

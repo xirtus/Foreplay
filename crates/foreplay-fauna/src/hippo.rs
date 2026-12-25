@@ -179,7 +179,7 @@ pub fn mouth(q: Vec3) -> f32 {
     (q.y + hang - 0.010 - lips(q.z)) / (1.0 + rise * rise).sqrt()
 }
 
-const EAR: Vec3 = vec3(0.176, 0.098, -0.197);
+const EAR: Vec3 = vec3(0.176, 0.098, -0.217);
 
 /// An ear, from its middle: out, up and the way it opens.
 fn ear(m: Vec3) -> Vec3 {
@@ -191,9 +191,17 @@ fn ear(m: Vec3) -> Vec3 {
     vec3(e.dot(side), e.dot(up), e.dot(open))
 }
 
-/// Its muzzle came out a little too long beside photographs: this draws it in.
+/// Its muzzle came out a little too long and too wide beside photographs: this
+/// draws it in.
 fn shorter(q: Vec3) -> Vec3 {
-    vec3(q.x, q.y, q.z + 0.075 * (q.z - 0.12).max(0.0))
+        let slim = 1.0 + 0.11 * smooth(0.08, 0.30, q.z);
+        // Not so deep below the nostrils either.
+    let deep = 0.24 * (q.y + 0.18).min(0.0) * smooth(0.02, 0.26, q.z);
+    vec3(
+        q.x * slim,
+        q.y + deep,
+        q.z + 0.075 * (q.z - 0.12).max(0.0),
+    )
 }
 
 /// Distance to its head.
@@ -215,7 +223,7 @@ pub fn head(q: Vec3) -> f32 {
     // nostril.
     d = join(
         d,
-        egg(m - vec3(0.108, 0.014, -0.022), vec3(0.046, 0.041, 0.060)),
+        egg(m - vec3(0.111, 0.020, -0.018), vec3(0.047, 0.045, 0.062)),
         0.030,
     );
     d = join(
@@ -259,27 +267,26 @@ pub fn head(q: Vec3) -> f32 {
         limb(
             m,
             vec3(0.088, -0.402, 0.285),
-            vec3(0.105, -0.390, 0.020),
+            vec3(0.105, -0.372, 0.020),
             0.066,
-            0.098,
+            0.086,
         ),
         0.060,
     );
     jaw = join(
         jaw,
-        egg(m - vec3(0.118, -0.395, -0.120), vec3(0.098, 0.150, 0.145)),
+        egg(m - vec3(0.118, -0.385, -0.120), vec3(0.098, 0.128, 0.145)),
         0.080,
     );
     // Its jowl: the corner of the jaw with the flesh on it hangs down behind.
     jaw = join(
         jaw,
-        egg(m - vec3(0.122, -0.580, -0.200), vec3(0.100, 0.175, 0.125)),
-        0.085,
+        egg(m - vec3(0.126, -0.470, -0.150), vec3(0.098, 0.150, 0.120)), 0.050,
     );
     // The floor of the mouth and the throat between its two halves.
     let floor = egg(q - vec3(0.0, -0.375, 0.280), vec3(0.130, 0.090, 0.145)).min(egg(
-        q - vec3(0.0, -0.400, -0.030),
-        vec3(0.170, 0.125, 0.270),
+        q - vec3(0.0, -0.385, -0.030),
+        vec3(0.165, 0.098, 0.270),
     ));
     jaw = join(jaw, floor, 0.060);
     d = join(d, jaw, 0.030);
@@ -324,8 +331,10 @@ pub fn head(q: Vec3) -> f32 {
     // The small round ear on its stalk.
     let e = ear(m);
     if e.length() < 0.16 {
-        let shell = egg(e, vec3(0.047, 0.071, 0.023));
-        let hollow = egg(e - vec3(0.0, 0.008, 0.0215), vec3(0.039, 0.061, 0.0235));
+                // Drawn to a blunt point.
+        let e = e * vec3(1.0 + 0.55 * smooth(0.010, 0.085, e.y), 1.0, 1.0);
+        let shell = egg(e, vec3(0.047, 0.080, 0.023));
+        let hollow = egg(e - vec3(0.0, 0.008, 0.0215), vec3(0.039, 0.069, 0.0235));
         let stalk = limb(
             e,
             vec3(0.0, -0.040, 0.0),
@@ -458,8 +467,9 @@ pub fn grain(q: Vec3) -> f32 {
     // Drawn out up and down, as the skin hangs, smoother out on the muzzle.
     let long = vec3(1.0, 0.27, 1.20);
     let much = (1.0 - 0.6 * snout(q)) * smooth(0.055, 0.105, ear(m).length()).max(0.25);
-    let mut deep = much * 0.000_62 * seams(bend * long * 185.0, 0.42)
-        + 0.000_30 * seams(bend * vec3(1.0, 0.8, 0.8) * 270.0, 0.34)
+    let mut deep = much * 0.001_00 * seams(bend * long * 185.0, 0.42)
+        + much * 0.000_90 * seams(bend * vec3(1.0, 0.34, 1.1) * 74.0, 0.22)
+        + 0.000_42 * seams(bend * vec3(1.0, 0.8, 0.8) * 270.0, 0.34)
         + 0.000_12 * seams(bend * 420.0, 0.34);
     deep *= 1.0 - 0.75 * near;
     if near > 0.0 {
@@ -1065,7 +1075,13 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
     if on > 0.0 {
         let (face, w) = face_dye(q);
         c = c.lerp(face * (1.0 - 0.35 * smooth(0.004, 0.012, cheek(q))), on);
-        wet += (w + 0.35 * snout(q) - wet) * on;
+                wet += (w + 0.35 * snout(q) - wet) * on;
+        // Its chin and cheeks have just been in the river: dark and shining up
+        // to a ragged line.
+        let line = -0.13 + 0.45 * (q.z - 0.10) + 0.055 * noise(q * 7.0) + 0.020 * noise(q * 31.0);
+        let dip = on * smooth(0.012, -0.012, q.y - line);
+        c *= 1.0 - 0.36 * dip;
+        wet += 0.42 * dip;
     }
     if m.y < 0.10 {
         let n = nail(m);

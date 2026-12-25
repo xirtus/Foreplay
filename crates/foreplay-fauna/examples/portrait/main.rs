@@ -1768,7 +1768,11 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     // Lower without snow to light it from below.
     let sun = (
-        if summer {
+        if what.ends_with("-like") {
+            // Over the photographer's shoulder, as in most photographs.
+            let back = (eye - to).normalize();
+            (back + 0.75 * Vec3::Y + 0.45 * Vec3::Y.cross(back)).normalize()
+        } else if summer {
             vec3(0.78, 0.36, 0.66)
         } else {
             vec3(0.60, 0.52, 0.75)
@@ -1788,7 +1792,15 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
-    save(out, &pic, w, 0.62);
+    save(out, &pic, w, if what.ends_with("-like") { 0.80 } else { 0.62 });
+}
+
+/// Rippled water far behind an animal, out of focus, through a long lens.
+fn open_water(d: Vec3, tint: Vec3) -> Vec3 {
+    let (x, y) = (d.x * 620.0, d.y * 3400.0);
+    let bend = 0.8 * hippo::hum(0.35 * x, 0.12 * y);
+    let wave = 0.6 * hippo::hum(0.30 * x, y * 0.42 + bend) + 0.4 * hippo::hum(0.9 * x + 7.0, y + bend);
+    tint * (1.0 + 0.55 * wave)
 }
 
 /// Behind a meadow: a hedge with trees in it, a hill, and a summer sky.
@@ -2997,7 +3009,7 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     };
     // Over the water: a bank of dry grass and acacias, or cypresses and moss.
     let land = |d: Vec3| {
-        let a = d.x.atan2(d.z);
+        let a = d.x.atan2(d.z.abs());
         let wood = |k: f32, o: f32| hippo::hum(a * k, o);
         let hill = 0.028 + 0.010 * wood(5.0, 1.0);
         let crown = hill + (0.060 + 0.26 * green) * (wood(9.0, 3.0) * 0.5 + 0.4 * wood(23.0, 7.0) + 0.35 + 0.5 * green).max(0.0);
@@ -3039,7 +3051,17 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     }
     let tris = std::mem::take(&mut beast.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
-    let scene = Scene::new(tris, &matter, &land, &land, sun);
+    // A photo's long lens sees a sliver of the far bank: here it is drawn wide.
+    let bank = |d: Vec3| {
+        if shot.is_empty() {
+            land(d)
+        } else if green > 0.5 {
+            land(vec3(9.0 * d.x, 7.0 * d.y + 0.07, d.z))
+        } else {
+            open_water(d, vec3(0.50, 0.46, 0.42))
+        }
+    };
+    let scene = Scene::new(tris, &matter, &land, &bank, sun);
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
@@ -3189,7 +3211,7 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     };
     // Across the river: dry grass, a line of acacias, haze, all far off.
     let land = |d: Vec3| {
-        let a = d.x.atan2(d.z);
+        let a = d.x.atan2(d.z.abs());
         let wood = |k: f32, o: f32| hippo::hum(a * k, o);
         let hill = 0.030 + 0.012 * wood(5.0, 1.0);
         let crown = hill + 0.060 * (wood(9.0, 3.0) * 0.6 + 0.5 * wood(23.0, 7.0) + 0.35).max(0.0);
@@ -3266,7 +3288,11 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     }
     let tris = std::mem::take(&mut hippo.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| hippo.matter(k, c, fine);
-    let scene = Scene::new(tris, &matter, &land, &land, sun);
+    // A photo's long lens sees a sliver of the far bank: here it is drawn wide.
+    let bank = |d: Vec3| {
+        if shot.is_empty() { land(d) } else { open_water(d, vec3(0.20, 0.33, 0.56)) }
+    };
+    let scene = Scene::new(tris, &matter, &land, &bank, sun);
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
