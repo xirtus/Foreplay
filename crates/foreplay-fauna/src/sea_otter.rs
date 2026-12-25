@@ -472,7 +472,9 @@ pub fn body_coat(p: Vec3, legs: &[Leg; 2]) -> Coat {
         let foot = smooth(0.006, 0.0, d) * smooth(-0.012, 0.016, (q - l.heel).dot(f[1]));
         c.lie = c.lie.lerp(f[1] * l.side, foot);
         c.long += (0.0036 - 0.0016 * web - c.long) * foot;
-        c.lock += (0.0030 - c.lock) * foot;
+        c.lock += (0.0018 - c.lock) * foot;
+        // Short and dense as velvet, it shows no wet points.
+        c.wet += (0.25 - c.wet) * foot;
         c.colour = c.colour.lerp(vec3(0.040, 0.029, 0.025), foot);
         c.skin = c.skin.lerp(vec3(0.026, 0.020, 0.018), foot);
         // The pads at the tips of the toes are bare.
