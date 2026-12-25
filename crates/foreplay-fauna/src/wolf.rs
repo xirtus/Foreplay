@@ -131,7 +131,12 @@ pub(crate) const MALE: Skull = Skull {
     // The loose fold of the upper lip before the corner of the mouth.
     (Side(HEAD), [32.0, -62.0, -9.5], [34.0, -90.0, -13.5], 13.0, 13.4, 1.0, 8.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -25.0, -24.0], [0.0, -50.0, -32.0], 15.0, 18.0, 1.36, 5.0),
+    // It slopes: the lower lip lies behind the upper one and the chin
+    // farther back still, along the front of the jaw bone.
+    (Mid(HEAD), [0.0, -12.5, -12.5], [0.0, -32.0, -22.5], 7.0, 18.0, 1.50, 4.0),
+    (Mid(HEAD), [0.0, -32.0, -22.5], [0.0, -50.0, -32.0], 18.0, 19.5, 1.36, 4.0),
+    // The upper lip hangs over it in front.
+    (Mid(HEAD), [0.0, -11.0, -3.0], [0.0, -28.0, -4.0], 9.0, 12.0, 1.80, 5.0),
     (Mid(HEAD), [0.0, -50.0, -32.0], [0.0, -94.0, -36.0], 18.0, 23.0, 1.22, 5.0),
     (Side(HEAD), [19.0, -84.0, -27.0], [36.0, -166.0, -25.0], 14.0, 22.0, 1.0, 12.0),
     // The muscle that shuts the jaw: a round cushion behind the mouth, from the
