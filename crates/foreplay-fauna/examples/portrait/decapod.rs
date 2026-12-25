@@ -7,7 +7,7 @@ use crate::garibaldi::ripple;
 use crate::hummingbird_inside::{BONE, Clay, SOFT, look};
 use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
 use crate::{corner, save, sheet};
-use bevy_math::{Vec2, Vec3, vec2, vec3};
+use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::bony::soft_noise;
 use foreplay_fauna::decapod::{House, Look, Part, Piece, Plan, dots, stand::Stance};
 use std::f32::consts::{PI, TAU};
@@ -263,20 +263,99 @@ fn house(tris: &mut Vec<Tri>, h: &House, put: &dyn Fn(Vec3) -> Vec3, fine: f32) 
     }
 }
 
+/// Places to find on a photograph, for `tools/lay_over.py`, in millimetres.
+fn marks(plan: &Plan, bones: &[(Quat, Vec3)]) {
+    let say = |name: &str, p: Vec3| println!("mark {name} {:.2} {:.2} {:.2}", p.x, p.y, p.z);
+    say("near", Vec3::ONE);
+    for p in plan.pieces(0.0) {
+        let (q, at) = bones[p.bone];
+        let put = |v: Vec3| at + q * v;
+        let side = if p.side > 0.0 {
+            "L"
+        } else if p.side < 0.0 {
+            "R"
+        } else {
+            ""
+        };
+        let tip = put(p.way[p.way.len() - 1]);
+        match p.part {
+            Part::Shell => {
+                for i in 0..=20 {
+                    let t = i as f32 / 20.0;
+                    say(&format!("shell{i}"), put(p.form(0.0, t).0));
+                    say(&format!("shell{i}L"), put(p.form(0.25, t).0));
+                    say(&format!("shell{i}R"), put(p.form(-0.25, t).0));
+                }
+            }
+            Part::Thorn if p.seg == 0 && p.nth < 100 => say(&format!("thorn{}{side}", p.nth), tip),
+            Part::Eye => say(&format!("eye{side}"), put(p.way[p.way.len() / 2])),
+            Part::Ring | Part::Fan => {
+                say(&format!("{:?}{}{side}", p.part, p.nth), tip);
+                for (n, u) in [("top", 0.0), ("L", 0.25), ("R", -0.25)] {
+                    say(&format!("{:?}{}{n}", p.part, p.nth), put(p.form(u, 0.55).0));
+                }
+            }
+            Part::Base => say(&format!("base{}.{}{side}", p.nth, p.seg), tip),
+            Part::Leg | Part::Arm | Part::Hand | Part::Finger => {
+                say(&format!("{:?}{}.{}{side}", p.part, p.nth, p.seg), tip);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// From where a photograph was taken, as `tools/lay_over.py` found it: the
+/// turn, pixels for a unit, where the middle of the marks is, how many units
+/// off the lens stands, the piece to draw, that middle and the unit.
+struct Like {
+    turn: Quat,
+    big: f32,
+    shift: Vec2,
+    off: f32,
+    part: [f32; 2],
+    mid: Vec3,
+    unit: f32,
+}
+
+fn like() -> Like {
+    let said = std::env::var("LIKE").expect("LIKE from lay_over.py");
+    let n: Vec<f32> = said
+        .split(',')
+        .map(|v| v.parse().expect("a number"))
+        .collect();
+    let row = |i: usize| vec3(n[i], n[i + 1], n[i + 2]);
+    let turn = Mat3::from_cols(row(0), row(3), row(6)).transpose();
+    Like {
+        turn: Quat::from_mat3(&turn),
+        big: n[9],
+        shift: vec2(n[10], n[11]),
+        off: n[12],
+        part: [n[15], n[16]],
+        mid: row(17),
+        unit: n[20],
+    }
+}
+
 pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let view = what.split_once('-').map_or("", |v| v.1);
+    let like = (view == "like").then(like);
+    let h = like.as_ref().map_or(h, |l| {
+        (w as f32 * l.part[1] / l.part[0]).round() as usize
+    });
     let home = match plan.name {
         "dungeness" | "lobster" => Home::Sand,
         "sallylightfoot" => Home::Shore,
         _ => Home::Reef,
     };
-    let close = matches!(view, "head" | "face" | "claw" | "claw-muscles" | "fan");
+    let close = matches!(view, "head" | "face" | "claw" | "claw-muscles" | "fan" | "like");
     let fine = (w as f32 / 1400.0).clamp(0.3, 1.0);
     // Its size sets the scale: one unit of the scene is this long.
     let front = plan.shell[plan.shell.len() - 1][0];
     let broad = plan.shell.iter().map(|r| r[2]).fold(0.0, f32::max);
-    let unit = if let Some(h) = &plan.house {
+    let unit = if let Some(l) = &like {
+        l.unit
+    } else if let Some(h) = &plan.house {
         1.35 * h.tall
     } else if plan.sideways {
         2.6 * broad
@@ -293,7 +372,16 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         time: 0.6,
         threat: 0.0,
     };
-    let bones = plan.stand(&stance, &ground);
+    let mut bones = plan.stand(&stance, &ground);
+    if view == "marks" {
+        return marks(plan, &bones);
+    }
+    if let Some(l) = &like {
+        let to = vec3(l.shift.x, -l.shift.y, 0.0) * l.unit;
+        for (q, at) in &mut bones {
+            (*q, *at) = (l.turn * *q, l.turn * (*at - l.mid) + to);
+        }
+    }
     let opened = match view {
         "muscles" | "claw-muscles" => Some(false),
         "inside" => Some(true),
@@ -306,8 +394,15 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         };
         inside::build(&mut c, plan, &bones, deep);
     }
+    let hide = like.is_some() && std::env::var("HIDE").is_ok_and(|v| v == "limbs");
     let step = unit * if close { 0.0010 } else { 0.0020 } / fine;
     for p in plan.pieces(if close { 1.0 } else { 0.7 }) {
+        if hide && matches!(p.part, Part::Arm | Part::Hand | Part::Finger | Part::Leg | Part::Knob)
+            || hide && p.part == Part::Thorn && p.seg == Part::Arm as usize
+            || hide && p.part == Part::Thorn && p.seg == Part::Hand as usize
+        {
+            continue;
+        }
         let (q, at) = bones[p.bone];
         let own = tris.len();
         plate(&mut tris, plan, &p, &|v| (at + q * v) * k, step);
@@ -350,6 +445,14 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         .map_or(body, |b| b.1);
     let mid = |v: Vec3| v * k;
     let (from, to, wide) = match view {
+        "like" => {
+            let l = like.as_ref().expect("a camera");
+            (
+                vec3(0.0, 0.0, l.off),
+                Vec3::ZERO,
+                l.part[1] / l.big / l.off,
+            )
+        }
         "" | "house" if plan.house.is_some() => (
             if view.is_empty() {
                 vec3(-1.1, 0.75, 1.9)
@@ -412,6 +515,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         wide,
         close,
         opened: opened.is_some(),
+        bare: like.is_some(),
         clear: if plan.house.is_some() { 62.0 } else { 0.0 },
     };
     stage(out, tris, &shot, (w, h), rays);
@@ -428,6 +532,8 @@ pub struct Shot {
     pub wide: f32,
     pub close: bool,
     pub opened: bool,
+    /// Without ground, all of it sharp, as over a photograph.
+    pub bare: bool,
     /// No weed grows this near, in millimetres.
     pub clear: f32,
 }
@@ -449,11 +555,16 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
         wide,
         close,
         opened,
+        bare,
         clear,
     } = shot;
     let fine = (w as f32 / 1400.0).clamp(0.3, 1.0);
     let mut rng = Rng(5);
-    floor(&mut tris, home, k, &mut rng, fine, [to + from, to], clear);
+    if !bare {
+        floor(&mut tris, home, k, &mut rng, fine, [to + from, to], clear);
+    }
+    // Daylight on land.
+    let day = bare && std::env::var("DAY").is_ok();
     let (up, level, down) = match home {
         Home::Reef => (
             vec3(0.60, 0.95, 1.05) * 1.25,
@@ -472,6 +583,10 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
         ),
     };
     let sky = |d: Vec3| {
+        if day {
+            let cloud = soft_noise(vec2(d.x, d.y) * 1.7);
+            return vec3(0.75, 0.80, 0.86) * (0.55 + 0.45 * d.y + 0.35 * d.z + 0.25 * cloud);
+        }
         let wave = if home == Home::Shore {
             0.0
         } else {
@@ -485,6 +600,9 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
         }
     };
     let backdrop = |d: Vec3| {
+        if bare {
+            return Vec3::splat(0.16);
+        }
         let t = smooth(-0.35, 0.30, d.y);
         match home {
             Home::Reef => vec3(0.006, 0.060, 0.085).lerp(vec3(0.030, 0.220, 0.290), t),
@@ -494,7 +612,7 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
     };
     let eye = to + from;
     let near = from.length();
-    let wet = home != Home::Shore;
+    let wet = home != Home::Shore && !day;
     let matter = |kind: u16, c: &Corner, _: bool, fine: f32| {
         let light = if wet {
             0.80 + 0.55 * ripple(c.p) * smooth(-0.2, 0.7, c.n.y)
@@ -542,6 +660,11 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
         Some(m)
     };
     let sun = match home {
+        _ if bare => (
+            vec3(-0.45, 0.62, 0.75),
+            vec3(3.2, 3.1, 2.9) * PI * 0.34,
+            0.06,
+        ),
         Home::Reef => (
             vec3(0.20, 0.86, 0.62),
             vec3(3.2, 3.1, 2.8) * PI * 0.48,
@@ -570,7 +693,13 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
         eye,
         to,
         view: wide,
-        open: if close { 0.010 } else { 0.012 },
+        open: if bare {
+            0.0
+        } else if close {
+            0.010
+        } else {
+            0.012
+        },
         focus: near - 0.05,
     };
     let pic = scene.picture(&lens, (w, h), rays);

@@ -95,6 +95,9 @@ pub mod mat {
     /// colour = stone, its alpha = ground level under the thing; aux = a number for each stone;
     /// uv = metres.
     pub const WORN_STONE: u32 = 36;
+    /// Hair of people (`foreplay_persona::finished`), strips that each stand for a few hairs.
+    /// uv, aux = which way it runs, below length 0.7 if it casts no shadow.
+    pub const HAIR: u32 = 37;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

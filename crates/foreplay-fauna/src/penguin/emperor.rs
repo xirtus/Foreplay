@@ -5,7 +5,7 @@ use super::fringe;
 use crate::beak::{Lid, clouds, seam, sheets};
 use crate::coat::smooth;
 use crate::owl::{LINING, UPPER_COVERT};
-use crate::seabird::{Bill, Flipper, Hunt, Kind, Legs, Line, Shape, Spot, TAIL, THIGH, Tail};
+use crate::seabird::{Bill, Face, Flipper, Hunt, Kind, Legs, Line, Shape, Spot, TAIL, THIGH, Tail};
 use crate::shape::spots;
 use crate::webfoot::Foot;
 use crate::wing::{Arm, level};
@@ -390,6 +390,7 @@ pub static EMPEROR: Kind = Kind {
         cut,
         skin,
         clear: 0.18,
+        wear: 1.0,
     },
     ball: 16.0,
     open: 5.8,
@@ -468,6 +469,12 @@ pub static EMPEROR: Kind = Kind {
     manner: super::MANNER,
     hunt: Hunt::Chase,
     draft: 0.80,
+    face: Face {
+        // Behind lids as long as an almond the ball lies deeper: their
+        // corners would stand out from the head else.
+        deep: 0.81,
+        ..Face::PLAIN
+    },
     flipper: Some(&Flipper {
         root: vec2(360.0, 1.24),
         line: BLADE,

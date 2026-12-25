@@ -342,7 +342,20 @@ impl<'a> Scene<'a> {
 
     /// How much of the sun gets here, through thin things too.
     fn sunny(&self, from: Vec3, d: Vec3) -> f32 {
-        f32::from(u8::from(self.cast(from, d, 1e6, 0.0).is_none()))
+        let (mut from, mut left) = (from, 1.0);
+        for _ in 0..5 {
+            let Some(met) = self.cast(from, d, 1e6, 0.0) else {
+                return left;
+            };
+            // Only the palest hair lets enough through to matter.
+            let through = met.m.through.max_element();
+            if through < 0.25 {
+                return 0.0;
+            }
+            left *= (1.45 * through).min(0.85);
+            from = met.p + d * 1e-4;
+        }
+        0.0
     }
 
     fn trace(&self, mut from: Vec3, mut d: Vec3, fine: f32, rng: &mut Rng) -> Vec3 {

@@ -77,6 +77,7 @@ const MANNER: Manner = Manner {
     speed: 2.5,
     way: &foreplay_motion::animal::air::CORMORANT,
     span: 0.8,
+    tip: [0.0, 0.0],
     busy: false,
     waves: 0.0,
     bow: 0.0,

@@ -151,6 +151,20 @@ pub fn all(lay: &Layout) -> Vec<View> {
     let se = sb - Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y) * 18.0 + along * 60.0;
     let se = Vec3::new(se.x, lay.h(se.x, se.z).max(0.0) + 1.8, se.z);
     out.push(v("07_surf_beach", se, sb - along * 40.0 + Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y) * 40.0 + Vec3::new(0.0, 1.0, 0.0), 65.0, sb, 160.0));
+    // the watchtower and the surf hut from close by (`harbor::surf_beach` puts them there)
+    {
+        let sea = Vec3::new(lay.surf_dir.x, 0.0, lay.surf_dir.y).normalize();
+        let tan = Vec3::new(-sea.z, 0.0, sea.x);
+        let mut near = |name: &'static str, foot: Vec3, eye: Vec3, up: f32| {
+            let ground = |p: Vec3| Vec3::new(p.x, lay.h(p.x, p.z).max(0.0), p.z);
+            out.push(v(name, ground(eye) + Vec3::Y * 1.7, ground(foot) + Vec3::Y * up, 62.0, foot, 60.0));
+        };
+        let watch = sb - sea * 12.0 + tan * 22.0;
+        near("56_beach_watch", watch, watch + sea * 6.0 - tan * 9.0, 2.6);
+        let hut = crate::harbor::hut_site(lay);
+        let hut = Vec3::new(hut.x, 0.0, hut.y);
+        near("57_beach_hut", hut, hut + sea * 12.5 - tan * 6.0, 2.0);
+    }
     // 7b. low at the waterline of the surf beach, looking out at the break
     // 7c. along the break line from the shore, the sets peeling past
     {
@@ -295,15 +309,41 @@ fn detail_views(lay: &Layout, out: &mut Vec<View>) {
         out.push(v(name, eye.with_y(lay.h(eye.x, eye.z) + off.y), c.with_y(lay.h(c.x, c.z) + up), fov, c, 50.0));
     };
     stand("47_steel_door", lay.bunker_door, Vec3::new(-9.0, 3.0, 26.0), 5.2, 58.0);
-    // from where the ground is about as high as at its foot
+    // from where the ground is about as high as at its foot, clear of trees
     let level = |k: &i32| {
         let p = lay.spire + Vec3::new((*k as f32 * 0.4).sin(), 0.0, (*k as f32 * 0.4).cos()) * 30.0;
-        ((lay.h(p.x, p.z) - lay.spire.y).abs() * 100.0) as i32
+        ((lay.h(p.x, p.z) - lay.spire.y).abs() * 100.0) as i32 + (lay.masks(p.x, p.z).forest * 1000.0) as i32
     };
     let turn = (0..16).min_by_key(level).unwrap_or(0) as f32 * 0.4;
     let near_mast = Vec3::new(turn.sin(), 0.0, turn.cos()) * 30.0;
     stand("48_mast", lay.spire, near_mast.with_y(2.2), 17.0, 74.0);
     stand("49_lookout", lay.lookout, Vec3::new(16.0, 2.2, 20.0), 11.0, 74.0);
+    // 50 to 53. the coast road from a walker's eye, its surface close by, a bend, and a lane's mouth
+    let road = |r: &crate::layout::Road, k: usize| (r.pts[k % r.pts.len()], r.pts[(k + 1) % r.pts.len()]);
+    let along = |a: Vec3, b: Vec3| (b - a).with_y(0.0).normalize_or(Vec3::X);
+    let mut on_road = |name: &'static str, (a, b): (Vec3, Vec3), back: f32, aside: f32, up: f32, ahead: f32, fov: f32| {
+        let d = along(a, b);
+        let eye = a - d * back + d.cross(Vec3::Y) * aside + Vec3::Y * up;
+        out.push(v(name, eye, a + d * ahead, fov, a, 20.0));
+    };
+    let coast = lay.roads.iter().filter(|r| r.kind == crate::layout::RoadKind::Asphalt).max_by_key(|r| r.pts.len());
+    if let Some(c) = coast {
+        let k = c.pts.len() / 3;
+        on_road("50_coast_road", road(c, k), 0.0, 1.0, 1.7, 14.0, 66.0);
+        on_road("51_road_close", road(c, k), 0.0, 2.6, 1.0, 1.6, 50.0);
+    }
+    if let Some(d) = lay.roads.iter().filter(|r| r.kind == crate::layout::RoadKind::Dirt && r.width > 3.0).max_by_key(|r| r.pts.len()) {
+        on_road("54_dirt_lane", road(d, d.pts.len() / 2), 0.0, 0.4, 1.7, 9.0, 66.0);
+    }
+    if let Some(d) = lay.roads.iter().find(|r| r.closed && r.kind == crate::layout::RoadKind::Dirt) {
+        on_road("55_shore_trail", road(d, d.pts.len() / 5), 0.0, 0.2, 1.7, 7.0, 66.0);
+        on_road("55b_shore_trail_above", road(d, d.pts.len() / 5), 14.0, 8.0, 14.0, 7.0, 66.0);
+    }
+    if let Some(l) = lay.roads.iter().find(|r| r.kind == crate::layout::RoadKind::Lane) {
+        let n = l.pts.len();
+        on_road("52_lane", road(l, n / 2), 0.0, 0.8, 1.7, 12.0, 66.0);
+        on_road("53_lane_mouth", road(l, n.saturating_sub(8)), 0.0, 0.5, 3.0, 22.0, 66.0);
+    }
     let white = crate::greek::plan().church;
     near("41_white_chapel", white.0, white.1, out);
     let (pl, bay) = (lay.harbor.plaza, lay.harbor.bay_center);

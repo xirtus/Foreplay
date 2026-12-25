@@ -270,7 +270,7 @@ impl SkateSession {
             rolling_drag: 0.045,
             min_pop_velocity: 3.0,
             max_pop_velocity: 4.3,
-            rail_snap_radius: 0.30,
+            rail_snap_radius: 0.36,
             push_accel: 10.0,
             pump_gain: 1.0,
             step_up: STEP_UP,
