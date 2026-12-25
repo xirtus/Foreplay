@@ -377,7 +377,7 @@ impl Ray {
             at,
             yaw,
             tilt,
-            bend,
+            lies: bend,
             time,
             ref rest,
             ..

@@ -714,18 +714,29 @@ impl Way {
 pub struct Beat {
     /// Of one beat, 0 to 1: the tail goes up (or left) first.
     pub phase: f32,
+    /// What is left of the last beat, in the same terms, while the first of a
+    /// new spell begins: its phase and its swing.
+    gone: [f32; 2],
     /// Beats a second.
     pub rate: f32,
     /// From end to end, in lengths.
     pub swing: f32,
     /// How hard it works, 0 at ease and 1 at its hardest.
     pub hard: f32,
+    /// How far its breast fins are laid back by that.
+    laid: f32,
     /// How far its breast fins are spread to stop it, 0 to 1.
     pub brake: f32,
+    /// How far they are asked to be, which they come up to softly.
+    stops: f32,
     /// Its roll, how it curves into its turn, and up or down.
     pub roll: f32,
     turn: f32,
     dive: f32,
+    /// Where that is going.
+    dives: f32,
+    /// The arch it is on its way to while it flies.
+    round: f32,
     /// Between two spells of kicks.
     rests: bool,
     /// Where its breast fins are in their stroke, how many strokes a second,
@@ -774,6 +785,8 @@ impl Beat {
         want: f32,
         hurry: bool,
     ) -> f32 {
+        self.fades(dt);
+        self.round += (self.arch - self.round) * (1.0 - (-14.0 * dt).exp());
         let drag = way.drag / long;
         // Faster than that it beats on and on, as in the open sea.
         let at_ease = way.loose.filter(|_| !hurry && want < 1.15 * long);
@@ -798,7 +811,8 @@ impl Beat {
         }
         let over = speed - 1.15 * want;
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
-        self.brake += (smooth(0.0, 0.5 * want.max(0.12 * long), over) - self.brake) * soft(5.0);
+        self.stops += (smooth(0.0, 0.5 * want.max(0.12 * long), over) - self.stops) * soft(10.0);
+        self.brake += (self.stops - self.brake) * soft(10.0);
 
         // How fast would the water have to be left behind to gain what is
         // missing? Half of it is done by beating faster, half by swinging
@@ -861,16 +875,15 @@ impl Beat {
         let swing = wide * way.swing[0];
         if swing > 0.0 && self.swing < 0.015 {
             // From rest it draws its tail up first, then throws it down.
-            self.phase = if way.rises || self.phase < 0.5 {
-                0.0
-            } else {
-                0.5
-            };
+            let left = !way.rises && self.phase >= 0.5;
+            self.begins(if left { 0.5 } else { 0.0 });
         }
         self.rate += (rate - self.rate) * soft(3.0 * rate.max(0.3));
         // The swing is taken up, and let go, within a beat.
         self.swing += (swing - self.swing) * soft(2.6 * self.rate.max(0.2));
-        self.hard = ((self.swing / way.swing[0] - 1.0) / (most - 1.0)).clamp(0.0, 1.0);
+        let hard = ((self.swing / way.swing[0] - 1.0) / (most - 1.0)).clamp(0.0, 1.0);
+        self.hard += (hard - self.hard) * soft((4.0 * way.quick).min(24.0));
+        self.laid += (self.hard - self.laid) * soft(8.0);
         self.phase = (self.phase + self.rate * dt).fract();
 
         let c = (self.phase * TAU).cos();
@@ -879,6 +892,25 @@ impl Beat {
         let push = held * held * 2.0 * c * c * (1.0 - down * c) + rowed;
         let slow = speed * speed + self.brake * (9.0 * speed * speed + 14.0 * long * speed);
         (speed + drag * (push - slow) * dt).max(0.0)
+    }
+
+    /// The first beat of a spell, from `phase` on. What the last one left of
+    /// itself dies away beside it: nothing on the body jumps.
+    fn begins(&mut self, phase: f32) {
+        if self.gone[1] < 1e-4 {
+            self.gone = [self.phase, self.swing];
+            (self.phase, self.swing) = (phase, 0.0);
+        }
+    }
+
+    fn fades(&mut self, dt: f32) {
+        self.gone[0] = (self.gone[0] + self.rate * dt).fract();
+        self.gone[1] *= (-5.0 * dt).exp();
+    }
+
+    /// The beat there is, and what is left of the one before it.
+    fn both(&self) -> [[f32; 2]; 2] {
+        [[self.phase, self.swing], self.gone]
     }
 
     /// The same for one in its own time that kicks, and then lets it run.
@@ -893,7 +925,8 @@ impl Beat {
     ) -> f32 {
         let soft = |rate: f32| 1.0 - (-rate * dt).exp();
         let over = speed - 1.25 * want;
-        self.brake += (smooth(0.0, 0.5 * want.max(0.12 * long), over) - self.brake) * soft(5.0);
+        self.stops += (smooth(0.0, 0.5 * want.max(0.12 * long), over) - self.stops) * soft(10.0);
+        self.brake += (self.stops - self.brake) * soft(10.0);
         // No two kicks are alike. Where the last one stopped tells the next.
         let luck = |k: f32| {
             ((speed * 7.31 + self.rate * 3.17 + self.roll * 5.3) * k)
@@ -906,7 +939,7 @@ impl Beat {
             self.full = 0.86 + 0.24 * luck(29.3);
             if self.swing < 0.004 {
                 // It draws its tail up first, then throws it down.
-                self.phase = 0.0;
+                self.begins(0.0);
             }
         }
         let kicks = self.left > 0.0;
@@ -921,8 +954,10 @@ impl Beat {
         // Hanging still it only sculls.
         let sculls = 0.07 * self.hang;
         self.rate += (beats - self.rate) * soft(3.0);
-        self.swing += (swing.max(sculls) - self.swing) * soft(7.0 * self.rate.max(0.2));
+        self.swing +=
+            (swing.max(sculls) - self.swing) * soft(7.0 * self.rate.clamp(0.2, 1.6 * beats));
         self.hard *= 1.0 - soft(3.0);
+        self.laid += (self.hard - self.laid) * soft(8.0);
         // Its tail hangs slack for a while after a kick, then it levels out.
         self.slack = if kicks { 0.0 } else { self.slack + dt * beats };
         let bent = loose.arch
@@ -931,7 +966,11 @@ impl Beat {
             } else {
                 1.9 * smooth(0.95, 0.70, self.slack)
             };
-        let keen = if kicks { 4.0 * self.rate } else { 1.6 };
+        let keen = if kicks {
+            4.0 * self.rate.min(1.6 * beats)
+        } else {
+            1.6
+        };
         self.arch += (bent - self.arch) * soft(keen);
         self.phase += self.rate * dt;
         if self.phase >= 1.0 {
@@ -952,7 +991,9 @@ impl Beat {
         let round = 0.65 * long / speed.max(0.35 * long);
         let bent = |w: f32, most: f32| most * (w * round / most).tanh();
         self.turn += (bent(yaw, way.supple) - self.turn) * soft(way.quick + 2.0);
-        self.dive += (bent(tilt, 0.6 * way.supple) - self.dive) * soft(way.quick + 2.0);
+        // Its back takes it up softly, however suddenly it changes its mind.
+        self.dives += (bent(tilt, 0.6 * way.supple) - self.dives) * soft(9.0);
+        self.dive += (self.dives - self.dive) * soft(9.0);
         let lean = -way.bank * (yaw * speed / (0.30 * 9.81)).tanh();
         self.roll += (lean - self.roll) * soft(3.0);
     }
@@ -962,7 +1003,10 @@ impl Beat {
     #[must_use]
     pub fn off(&self, way: &Way, x: f32) -> f32 {
         let m = way.mark(x, self.hard, self.ease);
-        0.5 * self.swing * m.length() * (self.phase * TAU + m.to_angle()).sin()
+        self.both()
+            .map(|[phase, swing]| 0.5 * swing * m.length() * (phase * TAU + m.to_angle()).sin())
+            .iter()
+            .sum()
     }
 
     /// Out of the water, after `step`: it lies along its own path, round over
@@ -971,7 +1015,10 @@ impl Beat {
     pub fn flies(&mut self, long: f32, dt: f32, speed: f32, tilt: f32) {
         let fast = speed.max(1.5);
         let round = (9.81 * long * tilt.cos() / (fast * fast)).min(0.95);
-        self.arch += (round - self.arch) * (1.0 - (-10.0 * dt).exp());
+        // the tail follows; it is not thrown
+        let soft = 1.0 - (-14.0 * dt).exp();
+        self.round += (round - self.round) * soft;
+        self.arch += (self.round - self.arch) * soft;
     }
 
     /// How the tail fin points: with the water that comes at it, but not all
@@ -982,13 +1029,16 @@ impl Beat {
         } else {
             Vec2::X
         };
-        let rise = PI * self.rate * self.swing * long * mid.length();
         // As it was filmed, it pitches in a plain sine; between beats it lies
         // still in line with the body.
-        way.feather
-            * rise.atan2(speed.max(0.25 * long)).min(1.15)
-            * (self.phase * TAU + mid.to_angle()).cos()
-            * smooth(0.0, 0.16, self.swing)
+        let one = |[phase, swing]: [f32; 2]| {
+            let rise = PI * self.rate * swing * long * mid.length();
+            way.feather
+                * rise.atan2(speed.max(0.25 * long)).min(1.15)
+                * (phase * TAU + mid.to_angle()).cos()
+                * smooth(0.0, 0.16, swing)
+        };
+        self.both().map(one).iter().sum()
     }
 
     /// Lays the joints of a spine on the midline.
@@ -1024,7 +1074,7 @@ impl Beat {
             })
             .collect();
         // Curled towards the belly: head and tail down.
-        let curl = way.curl * self.hard;
+        let curl = way.curl * self.hard * (1.0 - self.ease);
         for (k, line) in lines.iter_mut().enumerate() {
             let back = (k as f32 + 0.5) / n as f32;
             // The arch is all behind the chest, which keeps its line.
@@ -1091,9 +1141,12 @@ impl Beat {
         // Laid back in a sprint, spread and tipped up to stop. A dolphin's
         // work against its flukes, a quarter of a beat behind, and so keep
         // its head steady.
-        let back = 0.45 * self.hard * (1.0 - self.brake) - 0.25 * self.brake;
+        let back = 0.45 * self.laid * (1.0 - self.ease) * (1.0 - self.brake) - 0.25 * self.brake;
         let trim = if way.rises {
-            1.1 * self.swing * (self.phase * TAU - 0.5 * PI).sin()
+            self.both()
+                .map(|[phase, swing]| 1.1 * swing * (phase * TAU - 0.5 * PI).sin())
+                .iter()
+                .sum()
         } else {
             0.0
         };
