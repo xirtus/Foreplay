@@ -267,7 +267,11 @@ glass, and a smoke break (adults only: who may is for the game to say).
 `Using::new(knack, able, seed)` works out, for this body, the easiest way to do every beat: how far
 the back and the knees bow until the lips are at the water, how far to lean in for the glass, which
 way round it the hand goes, where the elbow is, and how far a hand goes round an edge. It takes a
-few milliseconds. `at(seconds, ..)` gives the body, the fingers, what is held, where the items are
+few milliseconds. Arms hang free while they do it: a pose costs more the closer an upper arm
+comes to the ribs than people hold it, most of all while drinking (Tomita et al. 2023,
+doi 10.7717/peerj.16571), so elbows go out and shoulders stay down. A hand tilts on
+a glass as real ones do, which lets the elbow hang below the shoulder. The test `arms_are_at_ease`
+checks every beat of every knack on small and tall people; `One::splay` and `One::shrug` measure it. `at(seconds, ..)` gives the body, the fingers, what is held, where the items are
 and a `Cue` (water runs, a swallow, smoke) for faces, sound, effects and needs. `stay` says for how
 long, `leave` ends it after the round they are in.
 
@@ -280,7 +284,9 @@ cargo run --release -p foreplay-showcase --example using_stills -- OUT.ppm bar L
 cargo test -p foreplay-motion --lib worst -- --ignored --nocapture   # what is still strained
 ```
 
-The first draws quick stills for whoever writes a knack, the second photographs one of the cast.
+The first draws quick stills for whoever writes a knack, the second photographs one of the cast. It
+sews clothes from the closet and lets them move all the way through what they do; hair hangs with
+`HairFall`, however the head is held.
 
 ### Joints that never break (`joints.rs`)
 
