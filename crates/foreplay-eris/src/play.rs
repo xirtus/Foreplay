@@ -495,7 +495,7 @@ impl Play {
                 }
                 Wish {
                     go: Some(s.at - way * short + bow),
-                    hurry: off.length() > short + 9.0,
+                    hurry: off.length() > short + 20.0,
                     ..wish
                 }
             }
@@ -528,7 +528,7 @@ impl Play {
                 Wish {
                     go: Some(s.at + s.vel * 0.3 + way * 0.5 * long),
                     face: Some(s.at),
-                    hurry: off.length() > clear + 5.0,
+                    hurry: off.length() > clear + 10.0,
                     push,
                     ..wish
                 }
@@ -559,7 +559,7 @@ impl Play {
                 Wish {
                     go: Some(s.at + s.vel * 1.2 + gap),
                     face: Some(s.at),
-                    hurry: off.length() > clear + 6.0,
+                    hurry: off.length() > clear + 12.0,
                     lean: 0.25 * side,
                     ..wish
                 }

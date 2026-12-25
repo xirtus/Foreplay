@@ -89,10 +89,15 @@ pub struct Skull {
     pub eye: [f32; 3],
     /// How far it looks ahead, and up.
     pub gaze: [f32; 2],
+    /// The brow juts out over the eye like a roof: how high over its middle,
+    /// and how far out.
+    pub ledge: [f32; 2],
     pub holes: &'static [Hole],
     pub shields: &'static [Shield],
     /// Shields along the upper lip and the lower one, on each side.
     pub lips: [usize; 2],
+    /// How tall those of the upper lip stand, in their own lengths.
+    pub tall: f32,
     /// Room of the small scales: crown in front and behind, cheek, chin.
     pub small: [f32; 4],
     /// How far their hind edges stand off, and their keels.
@@ -279,7 +284,11 @@ impl Head {
                     (4.14, 4.50)
                 };
                 // Few ones are tall ones.
-                let tall = if lip == LIP { 0.32 * step } else { 0.05 * step } * mm;
+                let tall = if lip == LIP {
+                    k.tall * step
+                } else {
+                    0.05 * step
+                } * mm;
                 let lean = if lip == LIP { 0.012 } else { -0.010 };
                 let a = k.form(far + lean, u);
                 let b = k.form(far, v);
@@ -451,7 +460,8 @@ impl Head {
             high += keel * c.room * (-(away / 0.10).powi(2)).exp() * edge * smooth(4.2, 3.4, u);
         }
         high += c.lift * smooth(0.0, 0.22, gap / c.room);
-        look.lift += high;
+        // Towards the neck it lies down flat, for the scales of the body.
+        look.lift += high * smooth(LAST, LAST - 0.12, far);
         let mut dark = 1.0 - 0.40 * smooth(0.06, 0.0, gap / c.room.min(0.055 * mm));
         let mut out = n * look.lift;
         if c.kind == BROW {
@@ -487,14 +497,26 @@ impl Head {
             out += *face * flip * (0.10 * h.size[0] * rim - h.deep * deep) * mm;
             dark *= 1.0 - 0.93 * smooth(1.0, 0.65, r);
         }
+        // The brow over the eye.
+        let over = (own - self.eye.0) / mm;
+        let along = 1.0 - smooth(0.8, 2.1, (over.z / k.eye[2]).abs());
+        let roof = smooth(k.ledge[0] - 0.004, k.ledge[0] + 0.004, over.y)
+            * along
+            * f32::from(u8::from(k.ledge[1] > 0.0));
+        let thin = smooth(
+            k.ledge[0] + 0.75 * k.eye[2] + 0.02,
+            k.ledge[0] + 0.01,
+            over.y,
+        );
+        out += vec3(side, 0.0, 0.0) * k.ledge[1] * mm * roof * thin;
         // The hole that the eye sits in.
         let r = own.distance(self.eye.0) / (k.eye[2] * mm);
         if r < 1.6 {
             let gaze = self.eye.1 * flip;
-            let deep = smooth(1.04, 0.90, r);
-            let rim = (-((r - 1.14) / 0.09).powi(2)).exp();
+            let deep = smooth(1.04, 0.90, r) * (1.0 - roof);
+            let rim = (-((r - 1.14) / 0.09).powi(2)).exp() * (1.0 - roof);
             out += gaze * k.eye[2] * mm * (0.13 * rim - 1.0 * deep);
-            dark *= 1.0 - 0.80 * smooth(1.12, 1.0, r);
+            dark *= 1.0 - 0.80 * smooth(1.12, 1.0, r) * (1.0 - roof);
         }
         look.colour *= dark;
         (p + out, look)

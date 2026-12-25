@@ -171,3 +171,34 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
+
+/// A gliding pelican's wings go to and fro as much and as fast as on film: arms
+/// 1.1 to 1.7 degrees, hands 0.9 to 1.8, the whole bird 1.7, and the two wings
+/// are not alike.
+#[test]
+fn a_glide_is_never_still() {
+    const N: usize = 60_000;
+    let dt = 1.0 / 60.0;
+    let all: Vec<Float> = (0..N).map(|i| PELICAN.floats(i as f32 * dt, 0.3)).collect();
+    let of = |f: &dyn Fn(&Float) -> f32| {
+        let v: Vec<f32> = all.iter().map(|a| f(a).to_degrees()).collect();
+        let mean = v.iter().sum::<f32>() / N as f32;
+        let sd = (v.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / N as f32).sqrt();
+        let fast = (v
+            .windows(2)
+            .map(|w| ((w[1] - w[0]) / dt).powi(2))
+            .sum::<f32>()
+            / N as f32)
+            .sqrt();
+        [sd, std::f32::consts::TAU * sd / fast]
+    };
+    let arm = of(&|a| a.arms[0]);
+    let hand = of(&|a| a.hands[1]);
+    let roll = of(&|a| a.roll);
+    let apart = of(&|a| a.arms[0] - a.arms[1]);
+    println!("arm {arm:.2?}, hand {hand:.2?}, roll {roll:.2?}, apart {apart:.2?}");
+    assert!((1.1..1.7).contains(&arm[0]) && (0.42..0.56).contains(&arm[1]));
+    assert!((0.9..1.8).contains(&hand[0]) && (0.38..0.55).contains(&hand[1]));
+    assert!((1.4..2.0).contains(&roll[0]) && (0.6..0.8).contains(&roll[1]));
+    assert!(apart[0] > 1.0);
+}

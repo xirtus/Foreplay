@@ -297,7 +297,7 @@ fn a_kick_is_the_one_on_film() {
         }
     }
     println!("{seen:.2?}, slack {slack:.2}");
-    let film = [[-12.0, 10.0, 4.0], [-25.0, 42.0, 7.0], [-0.32, 0.18, 0.08]];
+    let film = [[-12.0, 10.0, 3.0], [-25.0, 42.0, 4.0], [-0.32, 0.18, 0.04]];
     for (s, [low, high, near]) in seen.iter().zip(film) {
         assert!((s[0] - low).abs() < near, "{} on film {low}", s[0]);
         assert!((s[1] - high).abs() < near, "{} on film {high}", s[1]);
@@ -365,4 +365,22 @@ fn it_never_jumps() {
             was = Some(now);
         }
     }
+}
+
+/// One that wants to go slowly after a sprint stops kicking and lets it run
+/// out; it brakes only where it has to stop.
+#[test]
+fn a_dolphin_lets_its_speed_run_out() {
+    let slower = |want: f32| {
+        let (mut b, mut u, mut most) = (Beat::default(), 7.0, 0.0f32);
+        for _ in 0..(1.0 / DT) as usize {
+            let was = u;
+            u = b.step(&BOTTLENOSE, 2.6, DT, u, want, false);
+            most = most.max((was - u) / DT);
+        }
+        most
+    };
+    let (runs, stops) = (slower(1.7), slower(0.1));
+    println!("slows by {runs:.1} m/s2, stops by {stops:.1}");
+    assert!(runs < 2.0 && stops > 4.0);
 }
