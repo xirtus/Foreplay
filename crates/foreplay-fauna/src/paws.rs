@@ -188,6 +188,7 @@ impl Plan {
         let gaze = v(s.gaze).normalize();
         // A wolf's lies deeper, under its brow.
         let deep = match s.sight {
+            AnimalEye::Wolf if s.dog.is_some() => 0.59,
             AnimalEye::Wolf => 0.66,
             // A hare's bulge, to see all round.
             AnimalEye::Hare | AnimalEye::Squirrel => 0.50,
@@ -255,8 +256,8 @@ impl Plan {
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             let thin = if s.sight == AnimalEye::Wolf {
-                let from = if s.dog.is_some() { 0.35 } else { 0.70 };
-                1.0 - 0.72 * smooth(from, 1.0, out)
+                let (from, to, less) = if s.dog.is_some() { (0.30, 0.75, 0.92) } else { (0.70, 1.0, 0.72) };
+                1.0 - less * smooth(from, to, out)
             } else {
                 1.0
             };

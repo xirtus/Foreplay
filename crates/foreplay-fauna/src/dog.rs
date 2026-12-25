@@ -248,7 +248,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         (Mid(HEAD), [0.0, b(98.0), 68.0], [0.0, b(60.0), 68.0], 17.0, 18.0, 2.2, 24.0),
         // The forehead with its furrow, over the stop, and the brows.
         (Mid(HEAD), [0.0, b(44.0), 68.0 + crown], [0.0, b(8.0), 67.0 + crown], 24.0, 20.0, 2.2 * c, 16.0),
-        (Side(HEAD), [25.0 * c, b(0.0), 76.5], [47.0 * c, b(21.0), 69.5], 10.5, 13.0, 1.0, 20.0),
+        (Side(HEAD), [25.0 * c, b(1.0), 78.0], [47.0 * c, b(22.0), 68.5], 10.0, 13.0, 1.0, 20.0),
         // The bridge, flat on top.
         (Mid(HEAD), [0.0, b(-10.0), 37.0], [0.0, -20.0, 27.5], 16.0, 15.0 * f, 1.62 * w, 14.0),
         // The upper jaw, square in front.
@@ -275,7 +275,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     let throat = skull.at([0.0, b(120.0), -72.0]);
     rows.push((Mid(NAPE), under, throat, 33.0 * big, 52.0 * big, 1.2, 0.05));
 
-    let eye = [38.0 * c.sqrt(), b(-3.0), 63.0];
+    let eye = [39.0 * c.sqrt(), b(-3.0), 62.0];
     s.mouth = skull.at([0.0, -10.0, -14.0]);
     s.nostril = (skull.at([12.5 * w, 4.0, 28.0]), 5.4 * big);
     s.lips = (
@@ -290,7 +290,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     // The ear. A hanging one leaves the head outward and folds near its root.
     let falls = smooth(-0.9, 0.5, g("ear.hang"));
     let tall = big * span(g("ear.long"), 62.0, 128.0, 215.0);
-    let root = Vec3::from_array(skull.at([47.0 * c, b(72.0), 71.0]));
+    let root = Vec3::from_array(skull.at([47.0 * c, b(72.0), 67.0]));
     let up = vec3(0.62, 0.78, -0.10).lerp(vec3(0.99, -0.04, -0.03), falls).normalize();
     let down = vec3(0.27, -0.95, 0.14).normalize();
     let fold = Fold {
