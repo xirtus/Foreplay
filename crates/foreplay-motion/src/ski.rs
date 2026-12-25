@@ -80,6 +80,26 @@ pub struct Skiing {
     pub poles: [Pole; 2],
 }
 
+impl Skiing {
+    /// `share` of how it was before, joint by joint.
+    pub fn fade(&mut self, build: &Build, was: &Self, share: f32) {
+        let sk = &build.sk;
+        let local = |g: &Globals, j: usize| sk.parents[j].map_or(g.rot[j], |p| g.rot[p].inverse() * g.rot[j]);
+        let rot: Vec<Quat> = (0..sk.names.len()).map(|j| local(&self.body, j).slerp(local(&was.body, j), share).normalize()).collect();
+        let root = self.body.pos[0].lerp(was.body.pos[0], share);
+        sk.fk(root, &rot, &mut self.body);
+        for k in 0..2 {
+            let (a, b) = (self.skis[k], was.skis[k]);
+            self.skis[k] = Ski { at: a.at.lerp(b.at, share), turn: a.turn.slerp(b.turn, share) };
+            let (a, b) = (self.poles[k], was.poles[k]);
+            let long = a.top.distance(a.tip);
+            let top = a.top.lerp(b.top, share);
+            let way = (a.tip - a.top).lerp(b.tip - b.top, share).normalize_or(Vec3::NEG_Y);
+            self.poles[k] = Pole { top, tip: top + way * long, set: a.set && share < 0.1 };
+        }
+    }
+}
+
 /// The body on the skis.
 #[derive(Clone)]
 pub struct Downhill {

@@ -130,6 +130,7 @@ impl Run {
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
             "moguls" => (Slope::moguls(28.0), Skis::MOGUL, 6.0),
+            "drop" => (Slope { cliff: Some([12.0, num("CLIFF", 5.0)]), ..Slope::new(num("FALL", 34.0), 2.6, num("RHO", 70.0)) }, Skis::POWDER, 8.5),
             "fall" => (Slope { pit: Some([0.0, 6.0, 2.2, 5.0]), ..Slope::new(20.0, 1.4, 110.0) }, Skis::POWDER, 0.0),
             _ => (Slope::new(num("FALL", 26.0), 2.4, num("RHO", 55.0)), Skis::POWDER, 7.0),
         };
@@ -151,9 +152,16 @@ impl Run {
             "groomed" => Wish { turn: (t * TAU / 3.0).cos(), ..Wish::default() },
             "moguls" => Moguls::FIELD.ride(s, Moguls::FIELD.line(0.1), 7.5, 0.0),
             "fall" => Wish::default(),
+            "drop" => Wish { turn: if t > 3.2 { (0.7 * ((t - 3.2) * TAU / 2.8).sin()).clamp(-0.8, 0.8) } else { 0.0 }, ..Wish::default() },
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
         };
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
+        if t < num("TRIP", 1e9) && t + DT >= num("TRIP", 1e9) {
+            self.rider.trip(DT, num("CATCH", 0.8), num("SLIP", 0.0));
+        }
+        if let Some(tumble) = &self.rider.tumble {
+            self.spray.plough(DT, &tumble.hits, 0.0008);
+        }
         self.spray.throw(&self.rider.skier, num("PUFF", 0.0003));
         if self.rider.skier.buried > 0.0 {
             self.cover.settle(&self.slope);
@@ -169,6 +177,12 @@ impl Run {
 
     fn note(&self) -> String {
         let s = &self.rider.skier;
+        if let Some(t) = &self.rider.tumble {
+            return format!("tumbles at {:.1} stirs {:.1} blow {:.1} skis {:?} still {:.1} torn {:.3}, {} in the air", s.at, t.stirs(), t.blow, t.worn(), t.still, t.torn(), self.spray.clumps.len());
+        }
+        if let Some(r) = &self.rider.rise {
+            return format!("gets up {:.1} s, hips {:.2}", r.clock, s.at);
+        }
         format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, hands {:?}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.now.poles.map(|p| p.set))
     }
 }
@@ -566,6 +580,99 @@ fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
     eprintln!("{} trees, {:?} leaves, {:?} triangles", s.scene.stands.len(), grown.iter().map(|m| m.leaves.len()).collect::<Vec<_>>(), made.iter().map(|(k, m)| (*k, m.len())).collect::<Vec<_>>());
 }
 
+/// Granite of RockForge along the edge of a rock band, with the snow that holds on it.
+fn crag(s: &mut Set, slope: &Slope) {
+    let Some([edge, high]) = slope.cliff else { return };
+    let kinds: Vec<Arc<Scene>> = std::thread::scope(|on| {
+        let all: Vec<_> = (0..6u64).map(|k| on.spawn(move || Arc::new(boulder(k, high)))).collect();
+        all.into_iter().map(|t| t.join().expect("a rock")).collect()
+    });
+    // Big ones carry the edge, small ones lie at the foot and stick out above.
+    let mut x = -34.0;
+    let mut i = 0usize;
+    while x < 34.0 {
+        let e = i as f32;
+        let pick = |k: f32| noise(v(e * 1.7, k * 3.3, 0.4));
+        let z = Slope::brink(edge, x);
+        let foot = slope.column(x, z + 1.7).top();
+        // Where they jump the rock stays under the snow.
+        let calm = (1.0 - (x / 3.0).powi(2)).max(0.0);
+        let size = 0.86 + 0.42 * pick(1.0) * (1.0 - calm);
+        let turn = Quat::from_rotation_y(0.9 * (pick(2.0) - 0.5) + if i % 2 == 0 { 0.0 } else { std::f32::consts::PI });
+        s.scene.stands.push(Stand { of: kinds[(i * 5 + i / 6) % 4].clone(), at: v(x, foot - 0.5, z + 0.5 + 0.8 * (pick(3.0) - 0.5)), turn, size });
+        if pick(4.0) > 0.45 {
+            let (x, z) = (x + 3.0 * (pick(5.0) - 0.5), z + 2.4 + 2.5 * pick(6.0));
+            if x.abs() > 2.0 {
+                s.scene.stands.push(Stand { of: kinds[4 + i % 2].clone(), at: v(x, slope.column(x, z).top() - 0.3, z), turn: Quat::from_rotation_y(e * 2.4), size: 0.6 + 0.8 * pick(7.0) });
+            }
+        }
+        x += high * (0.42 + 0.30 * pick(8.0));
+        i += 1;
+    }
+}
+
+fn boulder(k: u64, high: f32) -> Scene {
+    use foreplay_quarry::{Lithology, StoneSpec, quarry};
+    let big = k < 4;
+    let size = if big { v(high * (0.95 + 0.12 * k as f32), high * 1.26, high * 0.66) } else { v(1.7, 1.2, 1.4) };
+    let spec = StoneSpec { buried: 0.08, wear: 0.18, cracks: 3, steps: 6, chips: 14, relief: 1.3, cells: if big { 200 } else { 110 }, ..StoneSpec::new(Lithology::Granite, size, 71 + k) };
+    let rock = quarry(&spec).expect("a rock");
+    let lod = &rock.lods[0];
+    let frost = v(0.80, 0.84, 0.90);
+    // Snow holds on what is flat enough and open to the sky.
+    let mut holds: Vec<f32> = lod.vertices.iter().map(|q| {
+        let p = Vec3::from(q.pos);
+        let flat = ((q.normal[1] - 0.50 - 0.25 * (noise(p * 2.1) - 0.5)) / 0.28).clamp(0.0, 1.0);
+        flat * flat * (3.0 - 2.0 * flat) * (0.35 + 0.65 * q.aux)
+    }).collect();
+    // It bridges little gaps and lets go of little knobs, so it lies in drifts.
+    for _ in 0..30 {
+        let mut sum = vec![(0.0f32, 0.0f32); holds.len()];
+        for t in lod.indices.as_chunks::<3>().0 {
+            let mean = t.iter().map(|i| holds[*i as usize]).sum::<f32>() / 3.0;
+            t.iter().for_each(|i| sum[*i as usize] = (sum[*i as usize].0 + mean, sum[*i as usize].1 + 1.0));
+        }
+        holds.iter_mut().zip(&sum).for_each(|(h, s)| *h = s.0 / s.1.max(1.0));
+    }
+    holds.iter_mut().for_each(|h| *h = ((*h - 0.34) / 0.30).clamp(0.0, 1.0));
+    let mut at: Vec<Vec3> = lod.vertices.iter().zip(&holds).map(|(q, h)| Vec3::from(q.pos) + Vec3::Y * (0.24 * h)).collect();
+    // Snow has no folds: its own weight and the wind round it off.
+    for _ in 0..14 {
+        let mut sum = vec![(Vec3::ZERO, 0.0f32); at.len()];
+        for t in lod.indices.as_chunks::<3>().0 {
+            let mean = t.iter().map(|i| at[*i as usize]).sum::<Vec3>() / 3.0;
+            t.iter().for_each(|i| sum[*i as usize] = (sum[*i as usize].0 + mean, sum[*i as usize].1 + 1.0));
+        }
+        for ((p, s), h) in at.iter_mut().zip(&sum).zip(&holds) {
+            *p = p.lerp(s.0 / s.1.max(1.0), (h * 8.0).min(1.0));
+        }
+    }
+    let mut n = foreplay_drape::trim::normals(&at, &lod.indices.as_chunks::<3>().0.to_vec());
+    for ((n, q), h) in n.iter_mut().zip(&lod.vertices).zip(&holds) {
+        if *h < 0.02 {
+            *n = Vec3::from(q.normal);
+        }
+    }
+    let c: Vec<Vec3> = lod.vertices.iter().zip(&holds).map(|(q, h)| {
+        let p = Vec3::from(q.pos);
+        // Feldspar, quartz and mica as RockForge has them, water stains and lichen.
+        let pink = noise(p * 0.7 + 9.0);
+        let stone = v(0.25, 0.245, 0.24).lerp(v(0.27, 0.215, 0.185), pink * pink);
+        let stain = noise(p * v(2.2, 0.35, 2.2) + 3.0);
+        let stone = stone * (0.55 + 0.75 * stain) * (0.45 + 0.55 * q.aux);
+        let grows = ((noise(p * 3.1 + 5.0) + 0.5 * noise(p * 17.0) - 0.95) * 5.0).clamp(0.0, 1.0) * (1.0 - q.uv[1]);
+        let stone = stone.lerp(v(0.30, 0.33, 0.16), 0.55 * grows);
+        // Rime clings to rough places before snow does.
+        stone.lerp(frost, (h * 6.0).min(1.0))
+    }).collect();
+    let mut s = Scene::default();
+    s.add(&at, &n, &c, lod.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |i| {
+        if holds[i as usize] > 0.16 { Stuff::Solid { rough: 0.9, coat: 0.1 } } else { Stuff::Stone }
+    });
+    s.ready();
+    s
+}
+
 /// Every crumb and lump has its own corners; what is finer is a cloud.
 fn flying(s: &mut Set, run: &Run, near: Vec3) {
     const CELL: f32 = 0.055;
@@ -706,6 +813,9 @@ fn picture(run: &Run, who: &mut Who, camera: &Camera, (w, h, rays): (usize, usiz
     s.scene.place(first, mid, turn);
     snow(&mut s, run, run.rider.skier.at);
     flying(&mut s, run, run.rider.skier.at);
+    if let Place::Slope(slope) = &run.slope {
+        crag(&mut s, slope);
+    }
     forest(&mut s, run, camera.eye, (camera.target - camera.eye).normalize());
     s.scene.sky = [v(0.62, 0.74, 0.92), v(0.10, 0.24, 0.62)];
     let sun = Quat::from_rotation_y(num("SUN", -52.0).to_radians()) * (camera.eye - camera.target).with_y(0.0).normalize() + Vec3::Y * num("HIGH", 0.65);
