@@ -244,6 +244,13 @@ fn undo(m: &Affine, p: Vec3) -> Vec3 {
     Mat3::from_cols(col(0), col(1), col(2)).inverse() * (p - col(3))
 }
 
+/// Which bones are an arm or a hand, from the shoulder on.
+fn arm_bones(person: &Person) -> Vec<bool> {
+    (0..person.anatomy.bones().len()).map(|i| {
+        person.anatomy.bone_name(i).is_some_and(|n| ["humerus", "ulna", "radius", "carpal", "metacarpal", "phalanx", "finger", "thumb"].iter().any(|a| n.starts_with(a)))
+    }).collect()
+}
+
 impl Ready {
     /// Takes over the clothes as they hang on `person` standing in `pose`.
     ///
@@ -366,29 +373,68 @@ impl Ready {
     /// Skin that is well under the clothes and need not be drawn, per point.
     #[must_use]
     pub fn covers(&self, person: &Person, fitted_skin: &[[f32; 3]]) -> Vec<bool> {
-        self.lies_under(person, fitted_skin, 0.042, 0.002).iter().map(|h| *h >= 0.055).collect()
+        // A loose shirt hangs a hand's breadth off the flanks: that far in, nobody sees the skin.
+        // But one may look up a skirt.
+        let mut all = vec![false; fitted_skin.len()];
+        let mut some = all.clone();
+        self.over(person, fitted_skin, 0.11, 0.002, |c, i, j, far| {
+            some[j] |= c.hem[i] > 0.03;
+            all[j] |= c.hem[i] >= 0.055 + 2.0 * (far - 0.042).max(0.0) && (far < 0.042 || c.reach[i] < 1.0);
+        });
+        // A few points left over in the middle of hidden skin would only look through. The
+        // skin at a tear in the cloth stays.
+        let mut done = all.clone();
+        for i in 0..all.len() {
+            let mut island = vec![i as u32];
+            let mut next = 0;
+            while !done[i] && next < island.len() {
+                for j in self.skin.near.of(island[next]) {
+                    if !all[*j as usize] && !island.contains(j) {
+                        island.push(*j);
+                    }
+                }
+                next += 1;
+                if island.len() > 60 {
+                    break;
+                }
+            }
+            if !done[i] && island.len() <= 60 {
+                let covered = island.iter().all(|j| some[*j as usize]);
+                for j in island {
+                    done[j as usize] = true;
+                    all[j as usize] = covered;
+                }
+            }
+        }
+        all
     }
 
     /// How far in from the nearest hem cloth lies over each point of the skin, metres; 0 only
     /// where none does. Cloth counts when it is within `near` and no more than `inside` the skin.
     #[must_use]
     pub fn lies_under(&self, person: &Person, fitted_skin: &[[f32; 3]], near: f32, inside: f32) -> Vec<f32> {
-        let at: Vec<Vec3> = fitted_skin.iter().map(|p| Vec3::from(*p)).collect();
-        let mut deep = vec![0.0f32; at.len()];
+        let mut deep = vec![0.0f32; fitted_skin.len()];
+        self.over(person, fitted_skin, near, inside, |c, i, j, _| deep[j] = deep[j].max(c.hem[i].max(1e-4)));
+        deep
+    }
+
+    /// Calls `f` with every knot that lies over a point of the skin, and how far off it is.
+    fn over(&self, person: &Person, fitted_skin: &[[f32; 3]], near: f32, inside: f32, mut f: impl FnMut(&ReadyCloth, usize, usize, f32)) {
+        let of_arm = arm_bones(person);
+        let share = |b: &[u32; 4], w: &[f32; 4]| (0..4).filter(|k| of_arm[b[*k] as usize]).map(|k| w[k]).sum::<f32>();
+        let skin_arm: Vec<f32> = person.body.bones.iter().zip(&person.body.weights).map(|(b, w)| share(b, w)).collect();
         for c in &self.cloths {
             for (i, (k, n)) in c.fitted.iter().zip(&c.outs).enumerate() {
-                for (j, p) in at.iter().enumerate() {
-                    let to = *k - *p;
+                let cloth_arm = share(&c.ride.bones[i], &c.ride.shares[i]);
+                for (j, p) in fitted_skin.iter().enumerate() {
+                    let to = *k - Vec3::from(*p);
                     // an arm that hangs beside a shirt is not under it
-                    let same = || (0..4).any(|a| person.body.weights[j][a] > 0.3 && (0..4).any(|b| c.ride.shares[i][b] > 0.1 && c.ride.bones[i][b] == person.body.bones[j][a]));
-                    let h = c.hem[i].max(1e-4);
-                    if h > deep[j] && to.length_squared() < near * near && to.dot(*n) > -inside && same() {
-                        deep[j] = h;
+                    if to.length_squared() < near * near && to.dot(*n) > -inside && (skin_arm[j] - cloth_arm).abs() < 0.6 {
+                        f(c, i, j, to.length());
                     }
                 }
             }
         }
-        deep
     }
 }
 
@@ -578,9 +624,7 @@ impl ReadyCloth {
     /// The point of the skin that each knot lies on. An arm that hangs beside a shirt or a hip is
     /// near too, but only a sleeve goes all the way round it.
     fn lies_on(person: &Person, mats: &[Affine], body: &[Vec3], tris: &[[u32; 3]], fitted: &[Vec3], outs: &[Vec3]) -> Vec<Option<(f32, u32)>> {
-        let of_arm: Vec<bool> = (0..person.anatomy.bones().len()).map(|i| {
-            person.anatomy.bone_name(i).is_some_and(|n| ["humerus", "ulna", "radius", "carpal", "metacarpal", "phalanx", "finger", "thumb"].iter().any(|a| n.starts_with(a)))
-        }).collect();
+        let of_arm = arm_bones(person);
         let arm: Vec<bool> = person.body.bones.iter().zip(&person.body.weights).map(|(b, w)| (0..4).filter(|k| of_arm[b[*k] as usize]).map(|k| w[k]).sum::<f32>() > 0.5).collect();
         let shoulder = foreplay_anatomy::pose::bone_index(&person.anatomy, "humerus.L").map_or(1.4, |i| {
             let h = person.anatomy.bones()[i].head;
