@@ -1901,10 +1901,14 @@ impl Renderer {
         let ready = if self.pipelined_readback {
             // hand back the previous frame while this one renders (one frame of delay)
             match self.pending_read.replace(started) {
-                Some(prev) => prev,
-                None => self.pending_read.take().expect("just stored"),
+                Some(prev) if (prev.w, prev.h) == (width, height) => prev,
+                // The first frame at this size has none before it: read it a second time and
+                // leave its own copy pending. Taking that one instead would leave nothing for the
+                // next frame either, and every frame would wait for itself.
+                _ => self.readback_start(&out, width, height),
             }
         } else {
+            self.pending_read = None;
             started
         };
         let behind = self.pipelined_readback as u32;
@@ -3054,6 +3058,11 @@ impl Renderer {
         rp.set_vertex_buffer(0, self.terrain.vb.slice(..));
         rp.set_index_buffer(self.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
         rp.draw_indexed(0..self.terrain.count, 0, 0..1);
+    }
+
+    /// A frame is under way whose picture the next frame hands back (`pipelined_readback`).
+    pub fn reads_ahead(&self) -> bool {
+        self.pending_read.is_some()
     }
 
     fn readback(&mut self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {
