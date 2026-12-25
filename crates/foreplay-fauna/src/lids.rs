@@ -663,11 +663,35 @@ impl Plan {
             let way = (-nose * (1.0 - 0.6 * turn) + round * turn + up * 0.15 * side).normalize();
             lie(grain.lerp(way, 0.85 * on), normal)
         };
+        // His upper lid is big and heavy: a ring of muscle lies in it. It swells
+        // out over the ball, hangs forward over its own edge, and folds in
+        // a little where it goes in under the brow.
+        let heavy = |p: Vec3| -> Vec3 {
+            if self.name != "male grey wolf" {
+                return Vec3::ZERO;
+            }
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            let (fold, high) = along(
+                q,
+                &[[1.30, 0.48], [0.95, 0.92], [0.27, 1.28], [-0.84, 1.34], [-2.05, 1.14], [-2.95, 0.56]],
+            );
+            let ends = smooth(-3.1, -1.6, q.x) * smooth(1.45, 0.75, q.x);
+            // 0 at the slit, 1 in the fold.
+            let low = if q.x < -0.9 { 0.40 } else { 0.56 * (1.0 - (q.x / 1.45).powi(2)).max(0.0).sqrt() };
+            let t = ((q.y - low) / (high - low).max(0.15)).clamp(-0.5, 2.5);
+            let belly = smooth(-0.15, 0.30, t) * smooth(1.0, 0.45, t);
+            let brow = smooth(1.05, 1.5, t) * smooth(2.5, 1.7, t);
+            let hang = smooth(-0.20, 0.10, t) * smooth(0.60, 0.15, t);
+            let cut = smooth(0.24, 0.02, fold);
+            (gaze * (0.20 * belly + 0.05 * brow - 0.05 * cut) - up * 0.10 * hang) * ends * r
+        };
         // At the nose a fox has a fold of bare skin, violet grey and damp.
         let fox = self.name == "red fox";
         let corner = if fox { vec3(0.040, 0.029, 0.033) } else { vec3(0.009, 0.007, 0.0065) };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
+            let bulge = heavy(v.pos);
+            v.pos += bulge;
             let d = v.pos - at;
             let high = d.dot(gaze);
             let away = (d - gaze * high).length();
@@ -788,7 +812,8 @@ impl Plan {
             let line = |at: f32| (-((s - at) / 0.035).powi(2)).exp();
             let taut = 0.65 + 0.35 * (a * 3.0 + s * 9.0).sin();
             let crease = slit.crease * r * taut * (line(0.24 - 0.10 * a.sin()) + line(0.50) + 0.7 * line(0.68));
-            base + gaze * (near + (far - near) * smooth(0.0, slit.rise, s) - fold - crease)
+            let p = base + gaze * (near + (far - near) * smooth(0.0, slit.rise, s) - fold - crease);
+            p + heavy(p) * smooth(0.0, 0.10, s)
         };
         let (n, out) = ((64.0 * fine) as usize + 12, (20.0 * fine) as usize + 6);
         Self::sheet(body, n, out, side < 0.0, |u, v| {
@@ -1134,8 +1159,8 @@ impl Plan {
                 ..round
             },
             (_, "male grey wolf") => Slit {
-                up: 0.560,
-                low: 0.62,
+                up: 0.500,
+                low: 0.565,
                 ends: [1.38, 1.24],
                 level: 0.98,
                 dark: [0.27, 0.50, 0.36],
