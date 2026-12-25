@@ -2799,8 +2799,20 @@ pub fn build(lay: &Layout) -> Content {
         }
     }
 
+    // the lighthouse stands free and is seen from the bay
+    let light = crate::harbor::lighthouse_at(lay);
+    let light = Vec2::new(light.x, light.z);
+    let bay = (Vec2::new(lay.harbor.bay_center.x, lay.harbor.bay_center.z) - light).normalize_or_zero();
+    let hides_light = |p: Vec2| {
+        let (along, off) = ((p - light).dot(bay), (p - light).perp_dot(bay).abs());
+        p.distance(light) < 17.0 || (along > 0.0 && off < 9.0 + along * 0.10)
+    };
+
     // ------------------------------------------------ main tree pass
     for p in candidates(lo, hi, 3.2, 7100) {
+        if hides_light(p) {
+            continue;
+        }
         let s = lay.coast(p.x, p.y);
         if s < 0.004 {
             continue;

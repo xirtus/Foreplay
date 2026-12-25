@@ -2,6 +2,7 @@
 //! The harbour set on the shelf of `foreplay_bouquet`. A level names a card and its settings; a
 //! better builder behind the same card changes every place that uses it.
 
+use crate::street::{self, StreetSpec, Thing};
 use crate::lighthouse::{LighthouseSpec, lighthouse};
 use crate::chapel::{self, ChapelSpec};
 use crate::bridge::{CrossingSpec, crossing};
@@ -20,11 +21,14 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(ChapelKind::new());
     shelf.add(LighthouseKind::new());
     shelf.add(BridgeKind::new());
+    shelf.add(StreetKind::new());
 }
 
 /// Tints of glass: clear as a window pane, and lit from within. Other glass is dark.
 pub const CLEAR: f32 = 0.9;
 pub const GLOW: f32 = 0.5;
+/// The panes of a street lamp.
+pub const LAMP: f32 = 0.4;
 
 /// The usual linear colour of a stuff, for tools that paint pieces plainly.
 #[must_use]
@@ -43,13 +47,18 @@ pub fn plain_colour(s: Stuff, tint: f32) -> [f32; 3] {
         Stuff::Stucco if tint == chapel::WHITE => [0.82, 0.82, 0.80],
         Stuff::Stucco => if tint > 0.5 { [0.70, 0.64, 0.53] } else { [0.62, 0.42, 0.24] },
         Stuff::PaintedWood => if tint < 0.25 { [0.05, 0.17, 0.12] } else if tint < 0.55 { [0.16, 0.07, 0.035] } else { [0.60, 0.57, 0.50] },
+        Stuff::Glass if tint == LAMP => [1.0, 0.66, 0.30],
         Stuff::Glass if tint == GLOW => [1.0, 0.86, 0.55],
         Stuff::Verdigris => [0.17, 0.33, 0.27],
         Stuff::Granite => [0.36, 0.34, 0.31],
         Stuff::Glass => [0.03, 0.04, 0.05],
         Stuff::Terracotta => [0.42, 0.17, 0.08],
         Stuff::WroughtIron | Stuff::Dark => [0.02; 3],
-        Stuff::Timber => [0.16, 0.10, 0.06],
+        Stuff::Timber => street::wood(tint),
+        Stuff::Cloth => street::cloth(tint),
+        Stuff::Rope => [0.42, 0.34, 0.22],
+        Stuff::Marble => [0.74, 0.73, 0.70],
+        Stuff::CastIron => [0.022, 0.030, 0.026],
         Stuff::Mortar => [0.36, 0.34, 0.30],
         _ => [0.58, 0.51, 0.41],
     }
@@ -437,6 +446,65 @@ impl Kind for BridgeKind {
     }
 }
 
+const THINGS: [(&str, &str); 11] = [
+    ("lamp", "Street lamp"),
+    ("walllamp", "Lamp on a wall"),
+    ("bench", "Bench of iron and wood"),
+    ("stonebench", "Stone bench"),
+    ("cafe", "Café table"),
+    ("shadedcafe", "Café table with a parasol"),
+    ("parasol", "Beach parasol"),
+    ("barrel", "Barrel"),
+    ("crate", "Crate"),
+    ("bollard", "Bollard"),
+    ("lifebuoy", "Lifebuoy"),
+];
+
+/// Small things of the street; `native` is the plain `BuildingModel`.
+struct StreetKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl StreetKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("thing", "Thing", "what stands here", &THINGS, "lamp").front(),
+            Setting::dial("high", "Height", "how high a lamp hangs, or how tall a barrel is", [0.5, 5.0], 3.6, "m").front(),
+            Setting::count("chairs", "Chairs", "how many stand round a table", [0, 6], 4),
+        ];
+        let card = Card { id: "riviera.street".into(), name: "Street things".into(), family: Family::Buildings, words: "lamp lantern bench cafe table chair parasol umbrella barrel crate bollard lifebuoy street square quay harbour beach".into() };
+        Self { card, settings }
+    }
+}
+
+impl Kind for StreetKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot, Draw::Line], slope: [0.0, 20.0], spacing: 6.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 3, rank: 300, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let s = ask.settings;
+        let name = s.choice(&self.settings, "thing");
+        let thing = Thing::ALL[THINGS.iter().position(|t| t.0 == name).ok_or("no such thing")?];
+        let high = f64::from(s.number(&self.settings, "high"));
+        let high = match thing {
+            Thing::Lamp => high.max(2.4),
+            Thing::Barrel => high.min(1.4),
+            _ => high,
+        };
+        let m = street::street(&StreetSpec { thing, high, chairs: s.number(&self.settings, "chairs") as u32, seed: ask.seed });
+        let mut grown = Grown::of(parts(&m), if matches!(thing, Thing::Cafe | Thing::ShadedCafe) { 1.6 } else { 0.6 });
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,7 +532,7 @@ mod tests {
                 let g = k.grow(&Ask::new(&s, 5)).unwrap();
                 assert!(g.foot > 0.5 && g.height > 1.0 && g.reach.is_finite());
                 let native = g.native.unwrap();
-                let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).or_else(|| native.downcast_ref::<Structure>().map(|c| &c.model)).unwrap();
+                let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).or_else(|| native.downcast_ref::<Structure>().map(|c| &c.model)).or_else(|| native.downcast_ref::<BuildingModel>()).unwrap();
                 assert!(model.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())));
             }
         }

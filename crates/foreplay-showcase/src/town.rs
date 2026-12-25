@@ -23,7 +23,6 @@ const PLAZA_RIM_HW: f32 = 0.7;
 const SETBACK: f32 = 0.3;
 /// Distance from the wall centre line that houses keep clear of.
 const WALL_MARGIN: f32 = 4.8;
-const LAMP_RGB: [f32; 3] = [6.0, 4.5, 2.5];
 
 // ============================================================================
 // Geometry helpers
@@ -169,40 +168,6 @@ fn fbox(m: &mut Mesh, fr: &Fr, lo: [f32; 3], hi: [f32; 3], p: &Paint, faces: u8,
     }
     if faces & NY != 0 {
         fr.quad(m, [[l[0], l[1], l[2]], [h[0], l[1], l[2]], [h[0], l[1], h[2]], [l[0], l[1], h[2]]], p, [a, a, a, a]);
-    }
-}
-
-/// Wall face in the frame's z = 0 plane (normal +z) spanning [x0,x1]x[y0,y1]
-/// with rectangular holes [xa, xb, ya, yb]. `aof(y)` gives baked AO.
-#[allow(clippy::too_many_arguments)]
-fn facade(m: &mut Mesh, fr: &Fr, x0: f32, x1: f32, y0: f32, y1: f32, holes: &[[f32; 4]], p: &Paint, aof: &dyn Fn(f32) -> f32) {
-    let mut ys = vec![y0, y1];
-    for h in holes {
-        for y in [h[2], h[3]] {
-            if y > y0 && y < y1 {
-                ys.push(y);
-            }
-        }
-    }
-    ys.sort_by(|a, b| a.total_cmp(b));
-    ys.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
-    for k in 0..ys.len() - 1 {
-        let (ya, yb) = (ys[k], ys[k + 1]);
-        let ym = 0.5 * (ya + yb);
-        let mut xs: Vec<(f32, f32)> = holes.iter().filter(|h| h[2] < ym && h[3] > ym).map(|h| (h[0], h[1])).collect();
-        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let (aa, ab) = (aof(ya), aof(yb));
-        let mut cx = x0;
-        let emit = |m: &mut Mesh, xa: f32, xb: f32| {
-            if xb > xa + 1e-3 {
-                fr.quad(m, [[xa, ya, 0.0], [xb, ya, 0.0], [xb, yb, 0.0], [xa, yb, 0.0]], p, [aa, aa, ab, ab]);
-            }
-        };
-        for (a, b) in xs {
-            emit(m, cx, a);
-            cx = cx.max(b);
-        }
-        emit(m, cx, x1);
     }
 }
 
@@ -1414,8 +1379,6 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
     let pc = t.plaza;
     let y = pc.y;
     let m = &mut c.opaque;
-    let stone = paint(mat::STONE_BLOCK, [0.92, 0.87, 0.78]);
-    let stone2 = paint(mat::STONE_BLOCK, [0.84, 0.79, 0.70]);
     crate::riviera::place(m, &mut c.glass, "town.fountain", Vec3::new(pc.x, y, pc.z), 0.0);
 
     // sectors between radial entrances
@@ -1443,14 +1406,6 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
     }
     let ang_dist = |a: f32, b: f32| ((a - b + PI).rem_euclid(TAU) - PI).abs();
     let mut rng = Rng::new(0x9_1A2A);
-    let bench = |m: &mut Mesh, p: Vec2, fwd: Vec2| {
-        let f = Fr::new(Vec3::new(p.x, 0.0, p.y), fwd);
-        let g = y;
-        fbox(m, &f, [-1.0, g + 0.4, -0.25], [1.0, g + 0.5, 0.25], &stone, ALL, 0.8, 1.0);
-        for x in [-0.7f32, 0.7] {
-            fbox(m, &f, [x - 0.14, g - 0.05, -0.18], [x + 0.14, g + 0.4, 0.18], &stone2, SIDES, 0.55, 0.75);
-        }
-    };
     // pick the two sectors farthest from the church for the cafes
     let mut order: Vec<usize> = (0..sectors.len()).collect();
     order.sort_by(|a, b| ang_dist(sectors[*b].0, ch_a).total_cmp(&ang_dist(sectors[*a].0, ch_a)));
@@ -1468,7 +1423,7 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
                 let a = mid + (k as f32 - 1.0) * (width * 0.22).min(0.25);
                 let r = 14.6 + rng.range(-0.4, 0.4);
                 let p = p2 + Vec2::new(a.cos(), a.sin()) * r;
-                cafe_table(m, Vec3::new(p.x, y, p.y), &mut rng);
+                cafe_table_at(m, Vec3::new(p.x, y, p.y), rng.next_u64(), true);
             }
             // lemon trees in big pots and geraniums framing the terrace
             for s in [-1.0f32, 1.0] {
@@ -1478,7 +1433,7 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
             }
         } else {
             let p = p2 + dir * 11.5;
-            bench(m, p, -dir);
+            crate::riviera::prop(m, "square.bench", &[], si as u64, Vec3::new(p.x, y, p.y), (-dir.x).atan2(-dir.y));
             // potted olive / lemon trees either side of the bench, at the rim
             for s in [-1.0f32, 1.0] {
                 let a = mid + s * (width * 0.2).min(0.22);
@@ -1494,45 +1449,10 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
     c.instanced.push(InstancedSet { name: "town_plaza_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true });
 }
 
-fn cafe_table(m: &mut Mesh, p: Vec3, rng: &mut Rng) {
-    cafe_table_opt(m, p, rng, true);
-}
-
-/// A cafe table with four chairs (and optionally a parasol), for other districts.
+/// A café table with its chairs (and a parasol).
 pub(crate) fn cafe_table_at(m: &mut Mesh, p: Vec3, seed: u64, umbrella: bool) {
-    cafe_table_opt(m, p, &mut Rng::new(seed), umbrella);
-}
-
-fn cafe_table_opt(m: &mut Mesh, p: Vec3, rng: &mut Rng, umbrella: bool) {
-    let metal = paint(mat::METAL, [0.12, 0.12, 0.12]);
-    let top = paint(mat::STONE_BLOCK, [0.95, 0.94, 0.9]);
-    let chair = paint(mat::WOOD_PAINT, *rng.pick(&[[0.12, 0.25, 0.14], [0.55, 0.45, 0.32], [0.85, 0.83, 0.78]]));
-    lathe(m, p, &[(0.25, 0.0, 0.5), (0.05, 0.05, 0.6), (0.04, 0.72, 0.9)], 8, 0.0, TAU, &metal, false);
-    lathe(m, p, &[(0.0, 0.72, 0.8), (0.42, 0.72, 0.85), (0.42, 0.76, 1.0), (0.0, 0.76, 1.0)], 12, 0.0, TAU, &top, false);
-    let rot = rng.range(0.0, TAU);
-    for k in 0..4 {
-        let a = rot + k as f32 * FRAC_PI_2 + rng.range(-0.2, 0.2);
-        let d = Vec2::new(a.cos(), a.sin());
-        let cpos = v2(p) + d * rng.range(0.7, 0.85);
-        let f = Fr::new(Vec3::new(cpos.x, 0.0, cpos.y), -d);
-        let g = p.y;
-        fbox(m, &f, [-0.21, g + 0.43, -0.21], [0.21, g + 0.47, 0.21], &chair, ALL, 0.8, 1.0);
-        fbox(m, &f, [-0.21, g + 0.47, -0.25], [0.21, g + 0.9, -0.21], &chair, ALL, 0.9, 1.0);
-        for (x, z) in [(-0.18f32, -0.18f32), (0.18, -0.18), (0.18, 0.18), (-0.18, 0.18)] {
-            fbox(m, &f, [x - 0.02, g, z - 0.02], [x + 0.02, g + 0.43, z + 0.02], &metal, PX | NZ, 0.6, 0.9);
-        }
-    }
-    if !umbrella {
-        return;
-    }
-    // umbrella
-    let fab = paint(mat::FABRIC, *rng.pick(&[[0.92, 0.88, 0.78], [0.85, 0.82, 0.7], [0.55, 0.12, 0.1], [0.15, 0.3, 0.2]]));
-    lathe(m, p, &[(0.03, 0.76, 0.8), (0.03, 2.55, 1.0)], 6, 0.0, TAU, &metal, false);
-    let ur = 1.6;
-    lathe(m, p, &[(ur, 2.05, 1.0), (0.12, 2.5, 1.0), (0.0, 2.6, 1.0)], 8, 0.0, TAU, &fab, false);
-    lathe(m, p, &[(0.0, 2.48, 0.6), (ur - 0.02, 2.04, 0.75)], 8, 0.0, TAU, &fab, false);
-    lathe(m, p, &[(ur, 1.85, 0.8), (ur, 2.05, 1.0)], 8, 0.0, TAU, &fab, false);
-    lathe(m, p, &[(ur - 0.01, 2.05, 0.6), (ur - 0.01, 1.85, 0.6)], 8, 0.0, TAU, &fab, false);
+    let role = if umbrella { "cafe.shaded" } else { "cafe.table" };
+    crate::riviera::prop(m, role, &[], seed, p, (seed >> 8) as f32 % TAU);
 }
 
 // ============================================================================
@@ -1874,31 +1794,11 @@ fn build_wall(m: &mut Mesh, lay: &Layout, plan: &TownPlan) {
 // ============================================================================
 
 fn lamp_proto() -> Mesh {
-    let mut m = Mesh::new();
-    let iron = paint(mat::METAL, [0.06, 0.06, 0.06]);
-    let glow = paint(mat::EMISSIVE, LAMP_RGB);
-    let o = Vec3::ZERO;
-    lathe(&mut m, o, &[(0.17, -0.1, 0.6), (0.17, 0.25, 0.8), (0.11, 0.4, 0.9), (0.065, 0.55, 1.0), (0.05, 3.3, 1.0), (0.08, 3.38, 1.0), (0.08, 3.45, 1.0), (0.0, 3.45, 1.0)], 8, 0.0, TAU, &iron, true);
-    // lantern: base plate, glowing body, roof, finial
-    lathe(&mut m, o, &[(0.0, 3.45, 1.0), (0.12, 3.5, 1.0), (0.12, 3.55, 1.0)], 4, PI / 4.0, PI / 4.0 + TAU, &iron, false);
-    lathe(&mut m, o, &[(0.12, 3.55, 1.0), (0.17, 3.95, 1.0)], 4, PI / 4.0, PI / 4.0 + TAU, &glow, false);
-    lathe(&mut m, o, &[(0.17, 3.95, 1.0), (0.27, 4.0, 1.0), (0.05, 4.22, 1.0), (0.04, 4.35, 1.0), (0.0, 4.36, 1.0)], 4, PI / 4.0, PI / 4.0 + TAU, &iron, false);
-    m
+    crate::riviera::ready("street.lamp").solid.clone()
 }
 
 fn wall_lantern_proto() -> Mesh {
-    let mut m = Mesh::new();
-    let iron = paint(mat::METAL, [0.06, 0.06, 0.06]);
-    let glow = paint(mat::EMISSIVE, LAMP_RGB);
-    let f = Fr::new(Vec3::ZERO, Vec2::new(0.0, 1.0));
-    fbox(&mut m, &f, [-0.08, -0.12, 0.0], [0.08, 0.12, 0.03], &iron, ALL, 1.0, 1.0);
-    fbox(&mut m, &f, [-0.02, 0.0, 0.0], [0.02, 0.04, 0.42], &iron, ALL, 1.0, 1.0);
-    let c = Vec3::new(0.0, -0.35, 0.4);
-    lathe(&mut m, c, &[(0.0, 0.0, 1.0), (0.08, 0.02, 1.0)], 4, PI / 4.0, PI / 4.0 + TAU, &iron, false);
-    lathe(&mut m, c, &[(0.08, 0.02, 1.0), (0.11, 0.28, 1.0)], 4, PI / 4.0, PI / 4.0 + TAU, &glow, false);
-    lathe(&mut m, c, &[(0.11, 0.28, 1.0), (0.16, 0.3, 1.0), (0.0, 0.42, 1.0)], 4, PI / 4.0, PI / 4.0 + TAU, &iron, false);
-    fbox(&mut m, &f, [-0.012, -0.0, 0.39], [0.012, 0.04, 0.41], &iron, ALL, 1.0, 1.0);
-    m
+    crate::riviera::ready("wall.lamp").solid.clone()
 }
 
 fn street_lamps(lay: &Layout, plan: &TownPlan) -> Vec<Instance> {

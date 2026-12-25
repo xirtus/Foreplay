@@ -287,8 +287,8 @@ fn detail_views(lay: &Layout, out: &mut Vec<View>) {
     let light = crate::harbor::lighthouse_at(lay);
     let bay = lay.harbor.bay_center;
     let f = (Vec3::new(bay.x, 0.0, bay.z) - Vec3::new(light.x, 0.0, light.z)).normalize_or(Vec3::Z);
-    let eye = light + f * 24.0 + f.cross(Vec3::Y) * 13.0;
-    out.push(v("44_lighthouse", eye.with_y(lay.h(eye.x, eye.z).max(0.5) + 2.6), light + Vec3::Y * 9.5, 58.0, light, 60.0));
+    let eye = light + f * 34.0 - f.cross(Vec3::Y) * 12.0;
+    out.push(v("44_lighthouse", eye.with_y(lay.h(eye.x, eye.z).max(0.5) + 6.0), light + Vec3::Y * 9.0, 50.0, light, 60.0));
     let white = crate::greek::plan().church;
     near("41_white_chapel", white.0, white.1, out);
     let (pl, bay) = (lay.harbor.plaza, lay.harbor.bay_center);

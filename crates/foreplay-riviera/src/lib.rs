@@ -18,6 +18,7 @@ pub mod kinds;
 pub mod lighthouse;
 
 pub mod sculpt;
+pub mod street;
 
 pub use fountain::{Carrier, Fountain, FountainSpec, Pool, Stream, fountain};
 pub use foreplay_polyamour::building_model::{BuildingModel, Stuff};

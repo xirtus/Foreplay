@@ -8,10 +8,10 @@
 use crate::mesh::{Mesh, Paint, mat};
 use bevy_math::{Mat4, Vec2, Vec3};
 use foreplay_bouquet::{Ask, Grown, Pick, Shelf, Value};
-use foreplay_riviera::bake::{Baked, bake};
+use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
 use foreplay_riviera::church::Structure;
 use foreplay_riviera::house::House;
-use foreplay_riviera::kinds::{CLEAR, GLOW, plain_colour};
+use foreplay_riviera::kinds::{CLEAR, GLOW, LAMP, plain_colour};
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -56,7 +56,8 @@ pub fn ready(role: &str) -> Arc<Ready> {
     ready_with(role, &[])
 }
 
-/// The same with settings that only the level knows, such as how wide a river is.
+/// The same with settings that only the level knows, such as how wide a river is. "seed" makes
+/// another one of the same sort.
 ///
 /// # Panics
 /// When the data file names a role, kind or setting that does not exist: the tests grow them all.
@@ -70,9 +71,10 @@ pub fn ready_with(role: &str, own: &[(&str, f32)]) -> Arc<Ready> {
     let t = std::time::Instant::now();
     let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
     let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
+    let more = own.iter().find(|(k, _)| *k == "seed").map_or(0, |(_, v)| *v as u64);
     let mut settings = r.pick.settings.clone();
-    settings.0.extend(own.iter().map(|(k, v)| ((*k).into(), Value::Number(*v))));
-    let grown = kind.grow(&Ask::new(&settings, r.seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
+    settings.0.extend(own.iter().filter(|(k, _)| *k != "seed").map(|(k, v)| ((*k).into(), Value::Number(*v))));
+    let grown = kind.grow(&Ask::new(&settings, r.seed + more)).unwrap_or_else(|e| panic!("{role}: {e}"));
     let out = Arc::new(dress(&grown));
     eprintln!("[riviera] {role}: {} triangles in {:?}", out.solid.triangle_count(), t.elapsed());
     KEPT.lock().unwrap().insert(key, out.clone());
@@ -81,6 +83,13 @@ pub fn ready_with(role: &str, own: &[(&str, f32)]) -> Arc<Ready> {
 
 /// Tiles of what is no house.
 const TILE: [f32; 3] = [0.95, 0.88, 0.82];
+
+/// One of a few alike things that differ a little, chosen by `seed`, as a prop of the street.
+pub fn prop(solid: &mut Mesh, role: &str, own: &[(&str, f32)], seed: u64, at: Vec3, yaw: f32) {
+    let mut own = own.to_vec();
+    own.push(("seed", (seed % 5) as f32));
+    place_with(solid, &mut Mesh::new(), role, &own, at, yaw);
+}
 
 /// Puts a role at a place, its front turned by `yaw` about the vertical.
 pub fn place(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32) -> f32 {
@@ -117,7 +126,10 @@ fn dress(g: &Grown) -> Ready {
         out.solid = solid(bake(&f.model, SHADE_REACH));
         pour(&mut out.water, f);
     } else if let Some(m) = native.downcast_ref::<BuildingModel>() {
-        out.solid = solid(bake(m, SHADE_REACH));
+        let mut b = bake_with(m, Care { reach: 0.6, rays: 40, alike: false });
+        // thin iron often starts and ends inside something else, but is seen between
+        b.drop_where(|t| t.iter().all(|p| p.open < 0.01 && !matches!(p.stuff, Stuff::CastIron | Stuff::WroughtIron | Stuff::Bronze)));
+        out.solid = solid(b);
     } else if let Some(c) = native.downcast_ref::<Structure>() {
         let mut b = c.baked();
         // clear panes go with the water, to be drawn over what stands behind them
@@ -148,7 +160,7 @@ fn solid(b: Baked) -> Mesh {
             continue;
         }
         let (mat, aux) = match p.stuff {
-            Stuff::Glass if p.tint == GLOW => (mat::EMISSIVE, 0.0),
+            Stuff::Glass if p.tint == GLOW || p.tint == LAMP => (mat::EMISSIVE, 0.0),
             Stuff::Glass | Stuff::StainedGlass => (mat::GLASS_DARK, 0.0),
             Stuff::Dark => (mat::IRON, 0.0),
             Stuff::GlazedTile => (mat::GLOSS_PAINT, 0.0),
@@ -167,6 +179,7 @@ fn solid(b: Baked) -> Mesh {
             Stuff::GlazedTile => 0.88 + 0.24 * p.own,
             // a lamp for ships
             Stuff::Glass if p.tint == GLOW => 14.0,
+            Stuff::Glass if p.tint == LAMP => 5.0,
             _ => 1.0,
         };
         let paint = Paint { color: [c[0] * shade, c[1] * shade, c[2] * shade, 0.0], mat, aux, wind: 0.0, ao: p.open };

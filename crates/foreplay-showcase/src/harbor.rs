@@ -320,13 +320,6 @@ impl B {
             self.quadm(p, pa, [1.0; 4], Some(fc - centre));
         }
     }
-
-    /// Write into the clear-glass mesh.
-    fn glass(&mut self, f: impl FnOnce(&mut B)) {
-        std::mem::swap(&mut self.m, &mut self.g);
-        f(self);
-        std::mem::swap(&mut self.m, &mut self.g);
-    }
 }
 
 // ============================================================================
@@ -359,10 +352,8 @@ mod pal {
     pub const PILING: [f32; 3] = [0.30, 0.25, 0.20];
     pub const DECK: [f32; 3] = [0.50, 0.42, 0.33];
     pub const TIMBER: [f32; 3] = [0.38, 0.28, 0.19];
-    pub const STONE: [f32; 3] = [0.62, 0.60, 0.56];
     pub const ROPE: [f32; 3] = [0.58, 0.48, 0.32];
     pub const IRON: [f32; 3] = [0.10, 0.11, 0.11];
-    pub const LAMP: [f32; 3] = [5.0, 3.4, 1.6];
     pub const AMBER: [f32; 3] = [6.0, 2.8, 0.6];
 }
 
@@ -374,9 +365,6 @@ fn painted(c: [f32; 3]) -> Paint {
 }
 fn metal(c: [f32; 3]) -> Paint {
     Paint::new(mat::METAL, c)
-}
-fn stone(c: [f32; 3]) -> Paint {
-    Paint::new(mat::STONE_BLOCK, c)
 }
 fn concrete(c: [f32; 3]) -> Paint {
     Paint::new(mat::CONCRETE, c)
@@ -429,15 +417,10 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
     let pil = std::mem::take(&mut b.pilings);
     let umb = std::mem::take(&mut b.umbrellas);
     c.instanced.push(InstancedSet { name: "harbor_pilings".into(), mesh: piling_proto(), instances: pil, casts_shadow: true });
-    let palettes = [
-        ([0.70, 0.06, 0.05], [0.85, 0.84, 0.80]),
-        ([0.05, 0.22, 0.60], [0.85, 0.84, 0.80]),
-        ([0.85, 0.55, 0.05], [0.04, 0.45, 0.45]),
-    ];
     for (k, inst) in umb.into_iter().enumerate() {
         c.instanced.push(InstancedSet {
             name: format!("beach_umbrella_{k}"),
-            mesh: umbrella_proto(palettes[k].0, palettes[k].1),
+            mesh: umbrella_proto(k as u32),
             instances: inst,
             casts_shadow: true,
         });
@@ -467,36 +450,13 @@ fn piling_proto() -> Mesh {
     b.m
 }
 
-/// Striped beach umbrella (height ~2.45 m, canopy radius 1.15 m).
-fn umbrella_proto(a: [f32; 3], c: [f32; 3]) -> Mesh {
-    let mut b = B::new();
-    b.cyl(Vec3::new(0.0, -0.35, 0.0), Vec3::new(0.0, 2.48, 0.0), 0.022, 6, &metal([0.75, 0.75, 0.72]), false);
-    let n = 10;
-    let apex = Vec3::new(0.0, 2.47, 0.0);
-    let ring = |i: usize, r: f32, y: f32| {
-        let t = i as f32 / n as f32 * TAU;
-        Vec3::new(t.cos() * r, y, t.sin() * r)
-    };
-    for i in 0..n {
-        let pa = fabric(if i % 2 == 0 { a } else { c }).wind(0.15);
-        let (m0, m1) = (ring(i, 0.6, 2.33), ring(i + 1, 0.6, 2.33));
-        let (r0, r1) = (ring(i, 1.15, 2.04), ring(i + 1, 1.15, 2.04));
-        let (f0, f1) = (ring(i, 1.15, 1.9), ring(i + 1, 1.15, 1.9));
-        // top
-        b.tri([apex, m0, m1], [Vec2::ZERO, Vec2::new(0.0, 0.6), Vec2::new(0.4, 0.6)], &pa, [1.0; 3], Some(Vec3::Y));
-        b.quadm([m0, r0, r1, m1], &pa, [1.0; 4], Some(Vec3::Y));
-        // underside (shaded)
-        let pu = pa.ao(0.55);
-        b.tri([apex, m0, m1], [Vec2::ZERO, Vec2::new(0.0, 0.6), Vec2::new(0.4, 0.6)], &pu, [1.0; 3], Some(-Vec3::Y));
-        b.quadm([m0, r0, r1, m1], &pu, [1.0; 4], Some(-Vec3::Y));
-        // valance flap
-        let out = (r0 + r1) * 0.5;
-        let out = Vec3::new(out.x, 0.0, out.z);
-        b.quadm([f0, f1, r1, r0], &pa, [0.8, 0.8, 1.0, 1.0], Some(out));
-        b.quadm([f0, f1, r1, r0], &pu, [0.8, 0.8, 1.0, 1.0], Some(-out));
+/// A beach parasol whose cloth moves in the wind.
+fn umbrella_proto(seed: u32) -> Mesh {
+    let mut m = crate::riviera::ready_with("beach.parasol", &[("seed", seed as f32)]).solid.clone();
+    for v in m.vertices.iter_mut().filter(|v| v.mat == mat::FABRIC) {
+        v.wind = 0.15;
     }
-    b.lathe(Vec3::new(0.0, 2.46, 0.0), Vec3::Y, &[(0.0, 0.0), (0.05, 0.02), (0.04, 0.09), (0.0, 0.1)], 6, &painted([0.85, 0.84, 0.8]), true, false);
-    b.m
+    m
 }
 
 // ============================================================================
@@ -559,79 +519,29 @@ fn door(b: &mut B, c: Vec3, n: Vec3, w: f32, h: f32, leaf: &Paint, trim: &Paint)
     b.fbox(c + up * 1.0 + r * (w * 0.36) + n * 0.07, r, up, n, Vec3::new(0.03, 0.03, 0.03), &metal([0.55, 0.45, 0.25]), 0, 0);
 }
 
-/// Lamp post: dark iron post with a glowing lantern head.
+fn seed_at(p: Vec3) -> u64 {
+    (p.x * 7.3 + p.z * 13.1).abs() as u64
+}
+
 fn lamp_post(b: &mut B, base: Vec3, h: f32) {
-    let iron = metal([0.05, 0.08, 0.07]);
-    b.lathe(base - Vec3::Y * 0.1, Vec3::Y, &[(0.0, 0.0), (0.16, 0.0), (0.16, 0.25), (0.1, 0.4), (0.07, 0.55)], 8, &iron, false, false);
-    b.cyl(base + Vec3::Y * 0.4, base + Vec3::Y * h, 0.055, 8, &iron, false);
-    let top = base + Vec3::Y * h;
-    b.lathe(top, Vec3::Y, &[(0.0, -0.02), (0.13, 0.0), (0.13, 0.06)], 8, &iron, false, false);
-    // lantern: 4 glowing panes + frame + cap
-    let em = emissive(pal::LAMP);
-    b.lathe(top + Vec3::Y * 0.06, Vec3::Y, &[(0.0, 0.0), (0.11, 0.0), (0.15, 0.38), (0.0, 0.38)], 4, &em, false, false);
-    for k in 0..4 {
-        let a = k as f32 * FRAC_PI_2;
-        let d = Vec3::new(a.cos(), 0.0, a.sin());
-        b.beam(top + Vec3::Y * 0.06 + d * 0.115, top + Vec3::Y * 0.45 + d * 0.155, 0.025, 0.025, &iron);
-    }
-    b.lathe(top + Vec3::Y * 0.44, Vec3::Y, &[(0.0, 0.0), (0.22, 0.0), (0.2, 0.04), (0.05, 0.2), (0.03, 0.3), (0.0, 0.32)], 8, &iron, false, false);
+    crate::riviera::place_with(&mut b.m, &mut b.g, "quay.lamp", &[("high", h)], base, 0.0);
 }
 
-/// Wooden barrel with iron hoops.
-fn barrel(b: &mut B, p: Vec3, r: f32, h: f32, tint: [f32; 3]) {
-    let w = wood(tint);
-    b.lathe(p, Vec3::Y, &[(0.0, 0.0), (r * 0.86, 0.0), (r * 0.97, h * 0.25), (r, h * 0.5), (r * 0.97, h * 0.75), (r * 0.86, h), (0.0, h)], 10, &w, true, false);
-    let iron = metal(pal::IRON);
-    for (yy, rr) in [(0.08, 0.88), (0.3, 0.985), (0.7, 0.985), (0.92, 0.88)] {
-        let rad = r * rr + 0.012;
-        b.lathe(p + Vec3::Y * (h * yy - 0.03), Vec3::Y, &[(rad, 0.0), (rad, 0.06)], 10, &iron, false, false);
-    }
+fn barrel(b: &mut B, p: Vec3, h: f32) {
+    crate::riviera::prop(&mut b.m, "quay.barrel", &[("high", h)], seed_at(p), p, p.x);
 }
 
-/// Fish crate: slatted box with optional ice fill.
-fn crate_box(b: &mut B, p: Vec3, yaw: f32, tint: [f32; 3], ice: bool) {
-    let f = Fr::new(p, yaw);
-    let w = wood(tint);
-    let (hx, hy, hz) = (0.33, 0.15, 0.24);
-    // sides as slats
-    for s in [-1.0f32, 1.0] {
-        f.bx(b, 0.0, hy * 0.5, s * (hz - 0.012), hx, hy * 0.42, 0.012, &w, 0);
-        f.bx(b, 0.0, hy * 1.5, s * (hz - 0.012), hx, hy * 0.42, 0.012, &w, 0);
-        f.bx(b, s * (hx - 0.012), hy, 0.0, 0.012, hy, hz, &w, 2);
-    }
-    f.bx(b, 0.0, 0.012, 0.0, hx, 0.012, hz, &w, 0);
-    if ice {
-        f.bx(b, 0.0, hy * 1.6, 0.0, hx - 0.03, 0.05, hz - 0.03, &concrete([0.85, 0.88, 0.9]), 0);
-    }
+fn crate_box(b: &mut B, p: Vec3, yaw: f32) {
+    crate::riviera::prop(&mut b.m, "quay.crate", &[], seed_at(p), p, yaw);
 }
 
-/// Bench of slats on two iron frames.
 fn bench(b: &mut B, p: Vec3, yaw: f32) {
-    let f = Fr::new(p, yaw);
-    let iron = metal([0.06, 0.08, 0.07]);
-    let w = wood([0.52, 0.38, 0.24]);
-    for s in [-0.75f32, 0.75] {
-        f.bx(b, s, 0.22, 0.0, 0.03, 0.22, 0.22, &iron, 1);
-        f.bx(b, s, 0.6, -0.24, 0.03, 0.3, 0.03, &iron, 1);
-    }
-    for k in 0..3 {
-        f.bx(b, 0.0, 0.46, -0.16 + k as f32 * 0.13, 0.9, 0.02, 0.05, &w, 0);
-    }
-    for k in 0..2 {
-        f.bx(b, 0.0, 0.62 + k as f32 * 0.16, -0.25, 0.9, 0.05, 0.02, &w, 0);
-    }
+    crate::riviera::prop(&mut b.m, "quay.bench", &[], seed_at(p), p, yaw);
 }
 
-/// Lifebuoy ring (torus) about `axis`.
+/// Its middle at `c`, hanging on something behind it.
 fn lifebuoy(b: &mut B, c: Vec3, axis: Vec3) {
-    let n = 8;
-    let (rr, a) = (0.3, 0.07);
-    let mut prof = Vec::new();
-    for k in 0..=n {
-        let t = k as f32 / n as f32 * TAU;
-        prof.push((rr + a * t.cos(), a * t.sin()));
-    }
-    b.lathe(c, axis, &prof, 12, &fabric([0.85, 0.28, 0.05]), true, false);
+    crate::riviera::place(&mut b.m, &mut b.g, "quay.lifebuoy", c - axis * 0.07, axis.x.atan2(axis.z));
 }
 
 /// Style of one timber house.
@@ -642,7 +552,6 @@ struct Style {
     trim: Paint,
     roof: Paint,
     door: Paint,
-    shutter: Option<Paint>,
     pitch: f32,
 }
 
@@ -657,8 +566,7 @@ impl Style {
             metal(jitp(rng, &pal::TIN, 0.08)).aux(1.0)
         };
         let door = painted(*rng.pick(&[[0.42, 0.07, 0.05], [0.10, 0.33, 0.35], [0.08, 0.12, 0.2], [0.55, 0.4, 0.15], [0.2, 0.3, 0.2]]));
-        let shutter = if painted_house && rng.f() < 0.5 { Some(painted(*rng.pick(&[[0.05, 0.14, 0.12], [0.1, 0.2, 0.32], [0.3, 0.05, 0.04]]))) } else { None };
-        Self { wall, vertical_siding: rng.f() < 0.5, trim, roof, door, shutter, pitch: rng.range(38.0, 50.0).to_radians() }
+        Self { wall, vertical_siding: rng.f() < 0.5, trim, roof, door, pitch: rng.range(38.0, 50.0).to_radians() }
     }
 }
 
@@ -735,354 +643,6 @@ fn gable_volume(b: &mut B, f: &Fr, l: f32, s: f32, hw: f32, st: &Style, oh_e: f3
     // ridge cap
     f.bx(b, 0.0, yr + dy, 0.0, xl + 0.02, 0.06, 0.13, &st.roof, 0);
     yr
-}
-
-/// Exterior stone chimney against a wall. `f` origin at the floor centre of
-/// that wall, +z = outward; `top` local height of the top; `ground` world y.
-fn chimney(b: &mut B, f: &Fr, ground: f32, top: f32) {
-    let y0 = f.o.y;
-    let gl = ground - y0 - 0.3;
-    let st = stone([0.55, 0.53, 0.5]);
-    let base_top = 2.2f32.min(top - 1.0);
-    f.bmm(b, Vec3::new(-0.75, gl, 0.0), Vec3::new(0.75, base_top, 0.85), &st, 1);
-    // tapered shoulder
-    let c = [
-        f.p(-0.75, base_top, 0.0),
-        f.p(0.75, base_top, 0.0),
-        f.p(0.5, base_top + 0.6, 0.0),
-        f.p(-0.5, base_top + 0.6, 0.0),
-        f.p(-0.75, base_top, 0.85),
-        f.p(0.75, base_top, 0.85),
-        f.p(0.5, base_top + 0.6, 0.65),
-        f.p(-0.5, base_top + 0.6, 0.65),
-    ];
-    b.hexa(c, &st);
-    f.bmm(b, Vec3::new(-0.5, base_top + 0.6, 0.0), Vec3::new(0.5, top, 0.65), &stone([0.5, 0.47, 0.44]), 1);
-    f.bmm(b, Vec3::new(-0.6, top, -0.08), Vec3::new(0.6, top + 0.1, 0.75), &concrete([0.5, 0.5, 0.48]), 0);
-    for x in [-0.22f32, 0.22] {
-        b.cyl(f.p(x, top + 0.1, 0.33), f.p(x, top + 0.42, 0.33), 0.09, 8, &concrete([0.55, 0.3, 0.2]), true);
-    }
-}
-
-/// Timber house. `c` ground centre, front (porch/door) faces local +z.
-#[allow(clippy::too_many_arguments)]
-fn house(b: &mut B, lay: &Layout, rng: &mut Rng, c: Vec2, yaw: f32, w: f32, d: f32, floors: u32, stilts: bool, floor_min: f32) {
-    let f0 = Fr::new(Vec3::new(c.x, 0.0, c.y), yaw);
-    let st = Style::random(rng);
-    let porch_d = if stilts || rng.f() < 0.75 { rng.range(1.9, 2.5) } else { 0.0 };
-    let gable_front = rng.f() < 0.45;
-    let (hd, hwid) = (d * 0.5, w * 0.5);
-    // ground under footprint + porch
-    let mut gmin = f32::MAX;
-    let mut gmax = f32::MIN;
-    let mut corners = Vec::new();
-    for (x, z) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        corners.push(v2(f0.p(x * (hwid + 0.3), 0.0, if z > 0.0 { hd + porch_d + 0.3 } else { -hd - 0.3 })));
-    }
-    for i in 0..=4 {
-        for j in 0..=4 {
-            let x = lerp(-hwid - 0.3, hwid + 0.3, i as f32 / 4.0);
-            let z = lerp(-hd - 0.3, hd + porch_d + 0.6, j as f32 / 4.0);
-            let p = f0.p(x, 0.0, z);
-            let g = lay.h(p.x, p.z);
-            gmin = gmin.min(g);
-            gmax = gmax.max(g);
-        }
-    }
-    let y0 = (gmax + 0.45).max(floor_min);
-    b.gy = gmin;
-    let f = Fr::new(Vec3::new(c.x, y0, c.y), yaw);
-    let raised = y0 - gmin;
-    let found_bottom = gmin - 0.35;
-    b.st.foundations.push((corners, found_bottom));
-
-    // ---- foundation
-    if !stilts && raised < 2.4 {
-        let pl = stone(jit(rng, pal::STONE, 0.08));
-        f.bmm(b, Vec3::new(-hwid - 0.06, found_bottom - y0, -hd - 0.06), Vec3::new(hwid + 0.06, 0.0, hd + 0.06), &pl, 1);
-    } else {
-        // posts / pilings
-        let nx = ((w / 2.6).ceil() as i32).max(1);
-        let nz = ((d / 2.6).ceil() as i32).max(1);
-        for i in 0..=nx {
-            for j in 0..=nz {
-                let x = lerp(-hwid + 0.15, hwid - 0.15, i as f32 / nx as f32);
-                let z = lerp(-hd + 0.15, hd - 0.15, j as f32 / nz as f32);
-                let p = f.p(x, 0.0, z);
-                let g = lay.h(p.x, p.z) - 0.8;
-                b.pilings.push(piling(rng, Vec3::new(p.x, g, p.z), y0 - 0.1 - g, 0.15));
-            }
-        }
-        let wd = wood(pal::TIMBER);
-        f.bmm(b, Vec3::new(-hwid - 0.05, -0.35, -hd - 0.05), Vec3::new(hwid + 0.05, 0.0, hd + 0.05), &wd, 0);
-        // cross bracing on the long sides
-        for sz in [-1.0f32, 1.0] {
-            for i in 0..nx {
-                let xa = lerp(-hwid + 0.15, hwid - 0.15, i as f32 / nx as f32);
-                let xb = lerp(-hwid + 0.15, hwid - 0.15, (i + 1) as f32 / nx as f32);
-                let pa = f.p(xa, -0.4, sz * (hd - 0.15 + 0.2));
-                let pb = f.p(xb, 0.0, sz * (hd - 0.15 + 0.2));
-                let low = (lay.h(pa.x, pa.z).max(lay.h(pb.x, pb.z)) + 0.3).max(-0.6) - y0;
-                if low < -1.2 {
-                    let lo = low.max(-3.0);
-                    b.beam(f.p(xa, -0.4, sz * (hd + 0.05)), f.p(xb, lo, sz * (hd + 0.05)), 0.08, 0.16, &wd);
-                    b.beam(f.p(xb, -0.4, sz * (hd + 0.05)), f.p(xa, lo, sz * (hd + 0.05)), 0.08, 0.16, &wd);
-                }
-            }
-        }
-    }
-
-    // ---- main volume
-    let hw = if floors >= 2 { floors as f32 * 2.75 + 0.35 } else { 3.45 };
-    let (oh_e, oh_g) = (rng.range(0.35, 0.55), rng.range(0.25, 0.4));
-    let (vf, vl, vs) = if gable_front { (f.sub(0.0, 0.0, 0.0, FRAC_PI_2), d, w) } else { (f, w, d) };
-    let ridge = gable_volume(b, &vf, vl, vs, hw, &st, oh_e, oh_g);
-    let eave_y = hw - oh_e * st.pitch.tan();
-
-    // ---- chimney (on a gable end, back for gable-front houses)
-    let mut chim: Option<(usize, f32)> = None; // (wall id, position along wall)
-    if rng.f() < 0.75 {
-        let sx = if gable_front || rng.f() < 0.5 { -1.0 } else { 1.0 };
-        let off = rng.range(-0.25, 0.25) * vs;
-        let cf = vf.sub(sx * (vl * 0.5), 0.0, 0.0, if sx > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 });
-        let cf = Fr::new(cf.p(-off * sx, 0.0, 0.0), cf.yaw);
-        chimney(b, &cf, gmin, ridge + 0.7);
-        chim = Some((if gable_front { 1 } else if sx > 0.0 { 2 } else { 3 }, off));
-    }
-
-    // ---- porch / door
-    let door_x = if porch_d > 0.0 { rng.range(-0.25, 0.25) * w } else { rng.range(-0.2, 0.2) * w };
-    let trim = st.trim;
-    if porch_d > 0.0 {
-        let pw = if rng.f() < 0.5 { w } else { rng.range(3.6, w.max(3.7)) };
-        let px = ((w - pw) * 0.5 * rng.range(-1.0, 1.0)).clamp(-hwid + pw * 0.5, hwid - pw * 0.5);
-        let px = if (door_x - px).abs() > pw * 0.5 - 0.7 { door_x } else { px };
-        let (x0, x1) = (px - pw * 0.5, px + pw * 0.5);
-        let (z0, z1) = (hd, hd + porch_d);
-        let deck = wood(jit(rng, pal::DECK, 0.1));
-        f.bmm(b, Vec3::new(x0, -0.32, z0), Vec3::new(x1, -0.1, z1), &deck, 0);
-        // skirt / supports
-        let skirt_lo = gmin - 0.3 - y0;
-        if stilts {
-            for x in [x0 + 0.12, x1 - 0.12] {
-                let p = f.p(x, 0.0, z1 - 0.12);
-                let g = lay.h(p.x, p.z) - 0.8;
-                b.pilings.push(piling(rng, Vec3::new(p.x, g, p.z), y0 - 0.3 - g, 0.13));
-            }
-        } else {
-            let sk = painted(jit(rng, [0.2, 0.2, 0.19], 0.1));
-            f.bmm(b, Vec3::new(x0 + 0.08, skirt_lo, z0), Vec3::new(x1 - 0.08, -0.32, z1 - 0.08), &sk, 1);
-        }
-        // roof
-        let (rz0, ry0) = if !gable_front && floors == 1 { (hd + oh_e - 0.02, eave_y - 0.03) } else { (hd, 3.05f32.min(hw - 0.2)) };
-        let rz1 = z1 + 0.3;
-        let slope = ((ry0 - 2.35) / (rz1 - rz0)).clamp(0.08, 0.3);
-        let ry1 = ry0 - slope * (rz1 - rz0);
-        let thick = 0.12;
-        let a0 = f.p(x0 - 0.2, ry0, rz0);
-        let a1 = f.p(x1 + 0.2, ry0, rz0);
-        let c1 = f.p(x1 + 0.2, ry1, rz1);
-        let c0 = f.p(x0 - 0.2, ry1, rz1);
-        let up = Vec3::Y * thick;
-        b.quadm([a0 + up, a1 + up, c1 + up, c0 + up], &st.roof, [0.9; 4], Some(Vec3::Y));
-        b.quadm([a0, a1, c1, c0], &trim, [0.45; 4], Some(-Vec3::Y));
-        b.quadm([c0, c1, c1 + up, c0 + up], &trim, [0.8; 4], Some(f.d(0.0, 0.0, 1.0)));
-        for (pa, pc, sx) in [(a0, c0, -1.0f32), (a1, c1, 1.0)] {
-            b.quadm([pa, pc, pc + up, pa + up], &trim, [0.8; 4], Some(f.d(sx, 0.0, 0.0)));
-        }
-        // beam + posts
-        let by = ry1 + slope * 0.3 - 0.02;
-        f.bmm(b, Vec3::new(x0 - 0.05, by - 0.22, z1 - 0.2), Vec3::new(x1 + 0.05, by, z1 - 0.02), &trim, 0);
-        let nposts = if pw > 5.0 { 3 } else { 2 };
-        for k in 0..nposts {
-            let x = lerp(x0 + 0.1, x1 - 0.1, k as f32 / (nposts - 1) as f32);
-            f.bx(b, x, (by - 0.22 - 0.1) * 0.5 - 0.05, z1 - 0.11, 0.075, (by - 0.22 + 0.1) * 0.5, 0.075, &trim, 1);
-        }
-        // railing with balusters, gap at the steps
-        let rail_y = 0.85;
-        let step_w = 1.2;
-        let gap = (door_x.clamp(x0 + 0.8, x1 - 0.8) - step_w * 0.5, door_x.clamp(x0 + 0.8, x1 - 0.8) + step_w * 0.5);
-        let rail = |b: &mut B, pa: Vec2, pb: Vec2| {
-            let len = pa.distance(pb);
-            if len < 0.2 {
-                return;
-            }
-            b.beam(f.p(pa.x, rail_y, pa.y), f.p(pb.x, rail_y, pb.y), 0.07, 0.06, &trim);
-            b.beam(f.p(pa.x, 0.0, pa.y), f.p(pb.x, 0.0, pb.y), 0.05, 0.05, &trim);
-            let n = (len / 0.55).floor() as i32;
-            for k in 1..n {
-                let q = pa.lerp(pb, k as f32 / n as f32);
-                f.bx(b, q.x, rail_y * 0.5, q.y, 0.022, rail_y * 0.5, 0.022, &trim, 1);
-            }
-        };
-        let zf = z1 - 0.11;
-        rail(b, Vec2::new(x0 + 0.1, zf), Vec2::new(gap.0, zf));
-        rail(b, Vec2::new(gap.1, zf), Vec2::new(x1 - 0.1, zf));
-        rail(b, Vec2::new(x0 + 0.1, z0 + 0.1), Vec2::new(x0 + 0.1, zf));
-        rail(b, Vec2::new(x1 - 0.1, z0 + 0.1), Vec2::new(x1 - 0.1, zf));
-        // steps
-        let sx = (gap.0 + gap.1) * 0.5;
-        let fp = f.p(sx, 0.0, z1 + 0.6);
-        let ground = lay.h(fp.x, fp.z) - y0;
-        let drop = -0.1 - ground;
-        if drop > 0.12 && !stilts {
-            let n = ((drop / 0.19).ceil() as i32).clamp(1, 12);
-            let rise = drop / n as f32;
-            for k in 0..n {
-                let top = -0.1 - rise * (k + 1) as f32 + rise;
-                let zz = z1 + 0.15 + 0.28 * k as f32;
-                f.bmm(b, Vec3::new(sx - step_w * 0.5, ground - 0.3, zz - 0.15), Vec3::new(sx + step_w * 0.5, top, zz + 0.15), &deck, 0);
-            }
-        }
-        if stilts {
-            // ladder down to the water
-            let lx = sx;
-            let iron = metal([0.25, 0.25, 0.24]);
-            let pz = z1 + 0.05;
-            for s in [-0.25f32, 0.25] {
-                b.cyl(f.p(lx + s, 0.9, pz), f.p(lx + s, -y0 - 0.6, pz), 0.025, 6, &iron, false);
-            }
-            let mut yy = -0.4;
-            while yy > -y0 - 0.5 {
-                b.cyl(f.p(lx - 0.25, yy, pz), f.p(lx + 0.25, yy, pz), 0.018, 4, &iron, false);
-                yy -= 0.3;
-            }
-            lifebuoy(b, f.p(x0 + 0.6, 0.55, zf + 0.06), f.d(0.0, 0.0, 1.0));
-        }
-    } else {
-        // door hood + stoop
-        let drop = 0.0 - (lay.h(f.p(door_x, 0.0, hd + 0.8).x, f.p(door_x, 0.0, hd + 0.8).z) - y0);
-        let n = ((drop / 0.19).ceil() as i32).clamp(1, 10);
-        let rise = drop / n as f32;
-        let deck = stone(jit(rng, pal::STONE, 0.1));
-        for k in 0..n {
-            let top = -rise * k as f32;
-            let zz = hd + 0.2 + 0.3 * k as f32;
-            f.bmm(b, Vec3::new(door_x - 0.75, -drop - 0.3, zz - 0.2), Vec3::new(door_x + 0.75, top, zz + 0.15), &deck, 0);
-        }
-        let hy = 2.75;
-        f.bmm(b, Vec3::new(door_x - 0.85, hy, hd), Vec3::new(door_x + 0.85, hy + 0.1, hd + 0.75), &st.roof, 0);
-        for s in [-0.7f32, 0.7] {
-            b.beam(f.p(door_x + s, hy - 0.5, hd + 0.02), f.p(door_x + s, hy, hd + 0.6), 0.08, 0.08, &trim);
-        }
-    }
-    door(b, f.p(door_x, 0.0, hd), f.d(0.0, 0.0, 1.0), 0.95, 2.1, &st.door, &trim);
-    // potted plants by the door and the odd bougainvillea up the front
-    {
-        use crate::townlife::{Anchor, Kind};
-        let mut lr = Rng::new((c.x.to_bits() as u64) << 32 ^ c.y.to_bits() as u64 ^ 0x4A2B);
-        if porch_d > 0.0 && lr.f() < 0.65 {
-            b.life.push(Anchor::new(Kind::Doorstep, f.p(door_x, 0.0, hd + 0.05), f.d(0.0, 0.0, 1.0), Vec3::new(1.15, 1.0, 1.0), lr.next_u64()));
-        }
-        if lr.f() < 0.3 {
-            let x = if door_x > 0.0 { -hwid + 0.7 } else { hwid - 0.7 };
-            b.life.push(Anchor::new(Kind::Bougainvillea, f.p(x, 0.0, hd), f.d(0.0, 0.0, 1.0), Vec3::splat(lr.range(2.6, 3.6)), lr.next_u64()));
-        }
-    }
-
-    // ---- windows on the four walls
-    // walls in house frame: 0 front(+z), 1 back(-z), 2 right(+x), 3 left(-x)
-    let walls: [(Vec3, Vec3, f32, usize); 4] = [
-        (Vec3::new(0.0, 0.0, hd), Vec3::Z, w, 0),
-        (Vec3::new(0.0, 0.0, -hd), -Vec3::Z, w, 1),
-        (Vec3::new(hwid, 0.0, 0.0), Vec3::X, d, 2),
-        (Vec3::new(-hwid, 0.0, 0.0), -Vec3::X, d, 3),
-    ];
-    // chimney wall id in house frame
-    // chimney wall ids: 1 => back gable (gable-front), 2/3 => +x/-x gable (eave-front)
-    let chim_house = chim;
-    let (ww, wh) = (rng.range(0.8, 1.0), rng.range(1.25, 1.45));
-    for (wc, wn, len, id) in walls {
-        let along = Vec3::Y.cross(wn); // right vector
-        let n = ((len - 1.0) / 2.3).floor().max(1.0) as i32;
-        for fl in 0..floors {
-            let yc = fl as f32 * 2.75 + 0.9 + wh * 0.5;
-            for k in 0..n {
-                let tpos = (k as f32 + 0.5) / n as f32 * (len - 1.2) - (len - 1.2) * 0.5;
-                // door clearance on the front ground floor
-                if id == 0 && fl == 0 {
-                    // along for front wall is +x
-                    if (tpos - door_x).abs() < 1.15 {
-                        continue;
-                    }
-                }
-                if let Some((cid, off)) = chim_house {
-                    if cid == id && (tpos - off).abs() < 1.2 {
-                        continue;
-                    }
-                }
-                let lp = wc + along * tpos + Vec3::Y * yc;
-                window(b, f.p(lp.x, lp.y, lp.z), f.d(wn.x, 0.0, wn.z), ww, wh, &trim, st.shutter.as_ref());
-            }
-        }
-    }
-    // attic window in each gable
-    let rise = ridge - hw;
-    if rise > 1.9 {
-        for sx in [-1.0f32, 1.0] {
-            let lp = Vec3::new(sx * vl * 0.5, hw + rise * 0.3, 0.0);
-            let wp = vf.p(lp.x, lp.y, lp.z);
-            if let Some((cid, _)) = chim {
-                let gable_id = if gable_front { if sx > 0.0 { 0 } else { 1 } } else if sx > 0.0 { 2 } else { 3 };
-                if cid == gable_id {
-                    continue;
-                }
-            }
-            window(b, wp, vf.d(sx, 0.0, 0.0), 0.7, 0.9, &trim, None);
-        }
-    }
-
-    // ---- rear wing (L-shape)
-    if !stilts && rng.f() < 0.4 && w > 6.0 {
-        let ww2 = rng.range(3.4, 4.4);
-        let wd2 = rng.range(3.2, 4.5);
-        let side = if rng.f() < 0.5 { -1.0 } else { 1.0 };
-        let cx = side * (hwid - ww2 * 0.5 - 0.3);
-        let cz = -hd - wd2 * 0.5 + 0.8;
-        let mut st2 = st;
-        st2.pitch = (st.pitch.to_degrees() - 4.0).to_radians();
-        let wf = f.sub(cx, 0.0, cz, FRAC_PI_2);
-        // plinth for the wing
-        let mut g2 = f32::MAX;
-        for (x, z) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            let p = f.p(cx + x * ww2 * 0.5, 0.0, cz + z * wd2 * 0.5);
-            g2 = g2.min(lay.h(p.x, p.z));
-        }
-        let pl = stone(jit(rng, pal::STONE, 0.08));
-        f.bmm(b, Vec3::new(cx - ww2 * 0.5 - 0.05, g2 - 0.35 - y0, cz - wd2 * 0.5 - 0.05), Vec3::new(cx + ww2 * 0.5 + 0.05, 0.0, cz + wd2 * 0.5), &pl, 1);
-        gable_volume(b, &wf, wd2, ww2, 2.9, &st2, 0.35, 0.3);
-        // windows: back and outer side
-        window(b, f.p(cx, 1.6, cz - wd2 * 0.5), f.d(0.0, 0.0, -1.0), 0.85, 1.2, &trim, None);
-        window(b, f.p(cx + side * ww2 * 0.5, 1.6, cz - wd2 * 0.15), f.d(side, 0.0, 0.0), 0.85, 1.2, &trim, None);
-    } else if !stilts && rng.f() < 0.35 {
-        // lean-to shed on a side wall
-        let side = if rng.f() < 0.5 { -1.0 } else { 1.0 };
-        let sd = rng.range(2.6, 3.6);
-        let sw = 2.0;
-        let x0 = side * hwid;
-        let x1 = side * (hwid + sw);
-        let zc = rng.range(-0.3, 0.1) * d;
-        let shed_wall = wood(jitp(rng, &pal::WEATHERED, 0.08));
-        let gl = gmin - 0.3 - y0;
-        f.bmm(b, Vec3::new(x0.min(x1), gl, zc - sd * 0.5), Vec3::new(x0.max(x1), 2.2, zc + sd * 0.5), &shed_wall, 1);
-        let tin = metal(jit(rng, pal::TIN[1], 0.1)).aux(1.0);
-        let a0 = f.p(x0, 2.55, zc - sd * 0.5 - 0.2);
-        let a1 = f.p(x0, 2.55, zc + sd * 0.5 + 0.2);
-        let c1 = f.p(x1 + side * 0.3, 2.05, zc + sd * 0.5 + 0.2);
-        let c0 = f.p(x1 + side * 0.3, 2.05, zc - sd * 0.5 - 0.2);
-        let up = Vec3::Y * 0.06;
-        b.quadm([a0 + up, a1 + up, c1 + up, c0 + up], &tin, [0.9; 4], Some(Vec3::Y));
-        b.quadm([a0, a1, c1, c0], &tin, [0.4; 4], Some(-Vec3::Y));
-        f.bx(b, x1 + side * 0.01, 1.0, zc, 0.03, 0.95, 0.45, &painted(jit(rng, [0.25, 0.2, 0.15], 0.2)), 1);
-        // firewood stack
-        let log = Paint::new(mat::BARK, [0.45, 0.35, 0.25]);
-        let lp = f.p(x1 + side * 0.45, 0.0, zc + sd * 0.25);
-        let gy = lay.h(lp.x, lp.z);
-        for k in 0..3 {
-            b.cyl(Vec3::new(lp.x, gy + 0.13 + k as f32 * 0.22, lp.z) - f.z * 0.6, Vec3::new(lp.x, gy + 0.13 + k as f32 * 0.22, lp.z) + f.z * 0.6, 0.11, 6, &log, true);
-        }
-    }
-    b.gy = f32::NEG_INFINITY;
 }
 
 fn piling(rng: &mut Rng, bottom: Vec3, len: f32, r: f32) -> Instance {
@@ -1370,7 +930,6 @@ impl Harbour {
             b.lathe(ring - n3 * 0.0, n3, &[(0.09, 0.0), (0.11, 0.0), (0.11, 0.02), (0.09, 0.02)], 8, &Paint::new(mat::IRON, [0.16, 0.10, 0.07]), false, false);
         }
         // cast-iron bollards with mooring ropes and coils
-        let iron = Paint::new(mat::IRON, [0.08, 0.085, 0.09]);
         let rope = fabric(pal::ROPE);
         let mut s = 4.0;
         while s < self.len() - 2.0 {
@@ -1379,7 +938,7 @@ impl Harbour {
             let near_steps = steps.iter().any(|ss| s > ss - 1.5 && s < ss + WATER_STEP_LEN + 1.5);
             if !near_pier && !near_steps {
                 let bp = p3(p + nn * (BW_HALF - 0.75), y);
-                b.lathe(bp, Vec3::Y, &[(0.0, 0.0), (0.17, 0.0), (0.17, 0.06), (0.12, 0.1), (0.11, 0.42), (0.085, 0.5), (0.1, 0.56), (0.15, 0.6), (0.15, 0.66), (0.1, 0.7), (0.0, 0.72)], 10, &iron, true, false);
+                crate::riviera::place(&mut b.m, &mut b.g, "quay.bollard", bp, yaw_of(nn));
                 let roll = rng.f();
                 if roll < 0.45 {
                     // a mooring line looped round the bollard and down to the water
@@ -1447,12 +1006,12 @@ impl Harbour {
             let side = base - t * (r + 0.9);
             if rng.f() < 0.55 {
                 let yaw = yaw_of(nn) + rng.range(-0.3, 0.3);
-                crate_box(b, p3(side, y), yaw, jit(&mut rng, [0.55, 0.42, 0.28], 0.08), false);
+                crate_box(b, p3(side, y), yaw);
                 if rng.f() < 0.5 {
-                    crate_box(b, p3(side, y + 0.32), yaw + rng.range(-0.3, 0.3), jit(&mut rng, [0.25, 0.40, 0.55], 0.08), false);
+                    crate_box(b, p3(side, y + 0.29), yaw + rng.range(-0.3, 0.3));
                 }
             } else {
-                barrel(b, p3(side, y), 0.3, 0.8, jit(&mut rng, [0.45, 0.33, 0.22], 0.06));
+                barrel(b, p3(side, y), 0.8);
             }
             s += rng.range(17.0, 26.0);
         }
@@ -1575,9 +1134,9 @@ impl Harbour {
             if pi % 2 == 1 {
                 let zz = z0 + rng.range(3.0, (zd1 - z0 - 2.0).max(3.5));
                 for k in 0..3 {
-                    crate_box(b, f.p(-0.6 + (k % 2) as f32 * 0.7, y + (k / 2) as f32 * 0.3, zz + (k % 2) as f32 * 0.1), f.yaw + rng.range(-0.2, 0.2), jit(&mut rng, [0.5, 0.42, 0.32], 0.15), false);
+                    crate_box(b, f.p(-0.6 + (k % 2) as f32 * 0.7, y + (k / 2) as f32 * 0.3, zz + (k % 2) as f32 * 0.1), f.yaw + rng.range(-0.2, 0.2));
                 }
-                barrel(b, f.p(0.8, y, zz + 1.2), 0.3, 0.85, jit(&mut rng, [0.45, 0.3, 0.2], 0.1));
+                barrel(b, f.p(0.8, y, zz + 1.2), 0.85);
             }
             // mooring ropes coiled (flat torus)
             let cp = f.p(-PIER_HALF + 0.5, y, z0 + 4.0);
@@ -1629,7 +1188,7 @@ impl Harbour {
             last = cur;
         }
         for k in 0..2 {
-            barrel(b, f.p(sx - 0.2 + k as f32 * 0.62, y, sz + 1.5), 0.29, 0.88, [0.12, 0.25, 0.45]);
+            barrel(b, f.p(sx - 0.2 + k as f32 * 0.62, y, sz + 1.5), 0.88);
         }
     }
 
@@ -1865,9 +1424,15 @@ fn lighthouse(b: &mut B, lay: &Layout, p: Vec2, bay: Vec2) {
     // keeper's cottage beside the tower (landward)
     let side = Vec2::new(-to_bay.y, to_bay.x);
     let cpos = p + side * 9.5 - to_bay * 2.0;
-    let mut rng = Rng::new(0x1167);
     if coast_s(cpos.x, cpos.y) > 0.005 {
-        house(b, lay, &mut rng, cpos, yaw_of(to_bay), 6.2, 5.2, 1, false, 0.0);
+        use crate::town::{DistrictLot, HouseVariant};
+        let lot = DistrictLot { c: cpos, fwd: to_bay, w: 6.6, d: 6.4, floors: 1, seed: 0x1167, var: HouseVariant::Harbour };
+        let cottage = crate::town::build_district(lay, &[lot], &[]);
+        b.st.foundations.extend(cottage.foundations);
+        b.life.extend(cottage.life);
+        b.m.append(&cottage.content.opaque, bevy_math::Mat4::IDENTITY);
+        b.g.append(&cottage.content.glass, bevy_math::Mat4::IDENTITY);
+        b.extra.extend(cottage.content.instanced);
     }
     b.gy = f32::NEG_INFINITY;
 }
@@ -2506,7 +2071,7 @@ fn surf_beach(b: &mut B, lay: &Layout) {
     f.bmm(b, Vec3::new(-hw, -0.2, -hd), Vec3::new(hw, 0.0, hd + deck_d), &deck, 0);
     // walls: teal-painted boards, front with a serving hatch
     let wall = painted([0.12, 0.42, 0.42]);
-    let st = Style { wall, vertical_siding: true, trim: painted(pal::TRIM_WHITE), roof: metal([0.4, 0.22, 0.13]).aux(1.0), door: painted([0.85, 0.55, 0.1]), shutter: None, pitch: 0.2 };
+    let st = Style { wall, vertical_siding: true, trim: painted(pal::TRIM_WHITE), roof: metal([0.4, 0.22, 0.13]).aux(1.0), door: painted([0.85, 0.55, 0.1]), pitch: 0.2 };
     let wh = 2.9;
     let wq = |b: &mut B, p: [Vec3; 4], n: Vec3| b.quadm(p, &st.wall, [1.0, 1.0, 0.65, 0.65], Some(n));
     wq(b, [f.p(hw, 0.0, -hd), f.p(-hw, 0.0, -hd), f.p(-hw, wh + 0.6, -hd), f.p(hw, wh + 0.6, -hd)], -f.z);
