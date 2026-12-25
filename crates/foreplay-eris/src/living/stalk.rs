@@ -184,6 +184,85 @@ impl Hunt {
     }
 }
 
+/// Where a cat bites to kill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bite {
+    /// The windpipe, held shut until the other one lies still.
+    Throat,
+    /// Through the back of the neck: small ones die at once.
+    Nape,
+}
+
+/// What happens between the catch and the meal, in seconds from the moment the paws
+/// are on the other one.
+///
+/// Measured: collars on wild pumas shook hard for less than a minute where a male
+/// killed a fawn, and for more than two where a female killed a large buck (Wang and
+/// others 2015, Movement Ecology 3, 2). They bite the throat, or the back of the skull
+/// of young ones, and open the belly just behind the last rib (Mountain Lion
+/// Foundation, guide to kill sites). Nothing is shortened. How the kicking fades, how
+/// long an elk fights, and all the times of small ones are guesses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kill {
+    pub bite: Bite,
+    /// How long the other one kicks, weaker and weaker.
+    pub fights: f32,
+    /// How long it is held after that.
+    pub still: f32,
+    /// How long the cat stands over it, before it goes round to feed.
+    pub breath: f32,
+}
+
+/// Where a [`Kill`] has got to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Held {
+    /// It kicks, with so much of its strength.
+    Fights(f32),
+    /// It has gone limp, and is held on to.
+    Limp,
+    /// The cat has let go and gets its breath back.
+    Breath,
+    /// There is nothing left to do but eat.
+    Over,
+}
+
+impl Kill {
+    /// How `hunter` kills `prey`; none if it is no cat.
+    #[must_use]
+    pub fn of(hunter: Species, prey: Species) -> Option<Self> {
+        Stalk::of(hunter, prey)?;
+        let (bite, fights, still, breath) = match prey {
+            Species::Elk => (Bite::Throat, 120.0, 25.0, 12.0),
+            // A doe lies between the fawns and the bucks.
+            Species::Deer => (Bite::Throat, 60.0, 15.0, 8.0),
+            _ => (Bite::Nape, 2.5, 3.0, 2.0),
+        };
+        Some(Self {
+            bite,
+            fights,
+            still,
+            breath,
+        })
+    }
+
+    /// What there is to see `t` seconds after the catch.
+    #[must_use]
+    pub fn at(&self, t: f32) -> Held {
+        if t < self.fights {
+            // With all it has at first, then in bouts that get weaker.
+            let left = 1.0 - (t / self.fights).max(0.0);
+            let bout = 0.6 + 0.4 * (t * 1.1).cos();
+            Held::Fights(left * if t < 1.0 { 1.0 } else { bout.max(0.3) })
+        } else if t < self.fights + self.still {
+            Held::Limp
+        } else if t < self.fights + self.still + self.breath {
+            Held::Breath
+        } else {
+            Held::Over
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +338,36 @@ mod tests {
     fn only_cats_stalk() {
         assert!(Stalk::of(Species::Wolf, Species::Deer).is_none());
         assert!(Stalk::of(Species::Bobcat, Species::Rabbit).is_some());
+    }
+
+    #[test]
+    fn a_kill_goes_on_until_it_is_over() {
+        for (hunter, prey) in [
+            (Species::Puma, Species::Deer),
+            (Species::Puma, Species::Elk),
+            (Species::Lynx, Species::Rabbit),
+            (Species::Bobcat, Species::Squirrel),
+        ] {
+            let kill = Kill::of(hunter, prey).unwrap();
+            assert!(matches!(kill.at(0.0), Held::Fights(f) if f > 0.99));
+            assert!(matches!(kill.at(0.98 * kill.fights), Held::Fights(f) if f < 0.05));
+            let step = |h| match h {
+                Held::Fights(_) => 0,
+                Held::Limp => 1,
+                Held::Breath => 2,
+                Held::Over => 3,
+            };
+            let told: Vec<i32> = (0..2000).map(|k| step(kill.at(k as f32 * 0.1))).collect();
+            assert!(
+                told.windows(2)
+                    .all(|w| w[1] - w[0] == 0 || w[1] - w[0] == 1)
+            );
+            assert_eq!(told.last(), Some(&3));
+        }
+        // Big ones by the throat, and longer the bigger they are.
+        let big = |prey| Kill::of(Species::Puma, prey).unwrap();
+        assert_eq!(big(Species::Deer).bite, Bite::Throat);
+        assert!(big(Species::Elk).fights > big(Species::Deer).fights);
+        assert!(Kill::of(Species::Wolf, Species::Deer).is_none());
     }
 }
