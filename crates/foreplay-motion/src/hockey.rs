@@ -328,6 +328,7 @@ impl Skater {
         let races = races && (!ours || (puck.at - at).with_y(0.0).length() > 3.5 * self.one.build.size);
         self.loose = (self.loose + if races { dt / 0.40 } else { -dt / 0.28 }).clamp(0.0, 1.0);
         self.legs.pump[self.low] = smooth(self.loose);
+        self.legs.stick = self.side();
         self.legs.bend = Vec3::new(0.16 + 0.06 * swing, self.side() * (0.10 + 0.06 * swing), self.twist - 0.22 * self.side());
         self.legs.pose(dt, &self.one, &mut out.body);
         self.shots += u32::from(out.sent);
@@ -668,8 +669,8 @@ impl Skater {
         let near = near.lerp(Vec3::new(0.06 * s, 1.06 + stand / size, 0.46) * size, wound);
         // And after the puck the arms reach out behind it.
         let after = if let Do::Send(d) = self.now { smooth(d.t / 0.10) * (1.0 - smooth((d.t - AFTER + 0.22) / 0.20)) } else { 0.0 };
-        let force = if let Do::Send(d) = self.now { if d.slap { 1.0 } else { (d.speed / 18.0).clamp(0.3, 1.0) } } else { 0.0 };
-        let near = near.lerp(Vec3::new(-0.08 * s, 0.98 + 0.20 * force * force + stand / size, 0.44) * size, after);
+        // The upper one stays at the chest, well under the chin.
+        let near = near.lerp(Vec3::new(-0.08 * s, 0.94 + stand / size, 0.46) * size, after);
         self.hands += (near - self.hands) * (1.0 - (-16.0 * dt).exp());
         let heel = blade - toe * Stick::HALF;
         // It is as far from the blade as the shaft is long, so it comes up when
@@ -766,8 +767,8 @@ impl Send {
             // Through and up, and round to the other side: a real wrist shot
             // (motion capture, 24 pictures a second) has the stick level 0.18 s
             // after the puck left it, and ends 15 degrees over that.
-            let u = (t / 0.29).min(1.0);
-            let up = 1.50 * k * k * u * (1.5 - 0.5 * u * u);
+            let u = (t / 0.30).min(1.0);
+            let up = 1.24 * k * k * u * (1.5 - 0.5 * u * u);
             let q = tee + way * (start + 0.62 * k * size * x) + Vec3::new(-s * 0.16 * k * x * x, up, 0.0) * size;
             return (q, false);
         }
@@ -1331,7 +1332,7 @@ mod tests {
         let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 1.0, 1);
         let (mut b, mut now) = (puck(0.0, 0.9), Icing::default());
         let to = Vec3::new(0.0, 0.8, 9.0);
-        let (mut rows, mut left) = (Vec::new(), None);
+        let (mut rows, mut left, mut under) = (Vec::new(), None, f32::MAX);
         for i in 0..60 * 5 {
             let want = match left {
                 None if i < 90 => Want::Carry(Vec3::ZERO),
@@ -1342,9 +1343,15 @@ mod tests {
             if now.sent {
                 left = Some(i);
             }
+            if left.is_some() {
+                let [top, head] = [me.one.joints.arms[1 - me.low][3], me.one.joints.neck[2]].map(|j| now.body.pos[j].y);
+                under = under.min(head - top);
+            }
             rows.push(now.stick.up.y.atan2(-now.stick.up.z).to_degrees());
         }
         let left = left.expect("sent");
+        println!("upper hand at least {:.2} under the head's joint", under);
+        assert!(under > 0.20, "the stick is at the chin: {under}");
         for (t, film) in [(0.0, 69.0), (0.033, 47.0), (0.067, 32.0), (0.11, 17.0), (0.15, 8.0), (0.2, -12.0), (0.25, -15.0f32)] {
             let steep = rows[(left as f32 + t / DT).round() as usize];
             println!("{t} s: {steep:.0} down, the film {film}");
