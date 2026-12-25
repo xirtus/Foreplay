@@ -321,11 +321,12 @@ fn closed(mut plan: Plan) {
         assert!((v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
         assert!(v.normal.is_normalized() && v.pos.is_finite());
     }
-    // Ears and eyes are sheets of their own, after the skin.
+    // Ears and eyes are sheets of their own, after the skin. An ear begins half
+    // on the head, or, where it has a root down in the cheek, wholly on it.
     let skin = body
         .vertices
         .iter()
-        .position(|v| v.bones[0] == bone::EAR_L as u8 && v.weights[0] == 0.5);
+        .position(|v| v.bones[0] == bone::EAR_L as u8 && matches!(v.weights[0], 0.5 | 0.0));
     let skin = skin.expect("a deer has ears") as u32;
     let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
     for t in body.indices.chunks(3).filter(|t| t[0] < skin) {
