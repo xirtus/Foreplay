@@ -407,6 +407,10 @@ lets go of it over one or two; with several at once the strongest has most of th
 face. The muscles are the ones of `Mood`; what a silent face adds (pressed lips in
 anger, a dropped jaw at a start) and the timing are guesses, marked in the code.
 
+A silent head holds still. Each feeling has a way to hold it (`HOLDS`: sadness hangs
+it, fear draws back); the head goes there once, without swinging past, and stays. A
+start or a blow throws it for a moment (`JOLTS`). Only talking moves it by itself.
+
 Eris says what is felt, and nothing in it decides by the answer:
 
 - `Cast::feels(who)`: a start when an enemy turns up or a blow lands, then anger
@@ -417,6 +421,8 @@ Eris says what is felt, and nothing in it decides by the answer:
 
 In a game: `person.feels = cast.feels(who)` on `play::people::GamePerson`, and its
 `live` shows it. The showcase does so for the raiders and the player. To look at it:
+`fist_fight OUT Zuri Viggo 8.6 1280` (two people with minds of their own) or
+`fist_fight OUT Zuri Viggo 8.6 1280` (two people, each with a mind of their own) or
 `raider_stills OUT feels 0 312 24`, then `persona_face_sweep OUT --cast Selene
 --feels OUT/feels.txt --idle 0.041667`.
 
