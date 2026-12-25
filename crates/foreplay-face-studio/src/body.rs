@@ -344,7 +344,8 @@ impl BodyStudio {
         let old = |s: &(bool, Outfit, _)| s.0 == look.fine && s.1 == draft.wear;
         if !self.set.as_ref().is_some_and(old) {
             let hair = m.hair[usize::from(look.fine)].clone();
-            let up = |g: &[studio::Garb]| studio::Set::up(&subject, &shot, g, hair.clone(), look.fine);
+            let up =
+                |g: &[studio::Garb]| studio::Set::up(&subject, &shot, g, hair.clone(), look.fine);
             let set = shown.map_or_else(|| up(&[]), |s| s.clothed.garb(&up));
             self.set = Some((look.fine, draft.wear.clone(), set));
         }
@@ -596,11 +597,14 @@ impl BodyWorker {
                     fine: false,
                     ..*look
                 };
-                let look = if done < 1.0 && look.fine { &quick } else { look };
-                let made = studio.shoot(draft, look).map(|p| BodyPicture {
-                    dressed: done,
-                    ..p
-                });
+                let look = if done < 1.0 && look.fine {
+                    &quick
+                } else {
+                    look
+                };
+                let made = studio
+                    .shoot(draft, look)
+                    .map(|p| BodyPicture { dressed: done, ..p });
                 unseen.fetch_sub(seen, Ordering::Relaxed);
                 if send.send(made).is_err() {
                     return;

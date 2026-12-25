@@ -39,7 +39,21 @@ fn names(kind: &str) -> Vec<String> {
 fn wearer(kind: &str, name: &str) -> (PersonDraft, BodyLook) {
     let own = Own::new(name).filter(|_| kind == "piece");
     let (man, wear) = match &own {
-        Some(_) => (shown_on_a_man(name), Outfit::of(&[name])),
+        Some(_) => {
+            let with = match name {
+                "suit jacket" => Some("dress shirt"),
+                "overalls" => Some("t-shirt"),
+                "fishnets" => Some("denim shorts"),
+                _ => None,
+            };
+            // inner first
+            let all: Vec<&str> = if name == "fishnets" {
+                std::iter::once(name).chain(with).collect()
+            } else {
+                with.into_iter().chain([name]).collect()
+            };
+            (shown_on_a_man(name), Outfit::of(&all))
+        }
         None => {
             let all = every_outfit();
             let o = all.iter().find(|o| o.name == name).expect("an outfit");

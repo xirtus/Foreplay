@@ -444,7 +444,10 @@ impl Set {
             first.push(k as usize);
             all.extend(g.at);
             all_n.extend(n);
-            all_t.extend(g.tris.iter().map(|t| t.map(|i| i + k)));
+            // light comes through a net
+            if !g.sheer {
+                all_t.extend(g.tris.iter().map(|t| t.map(|i| i + k)));
+            }
         }
         let (rays, res) = if sharp { (40, 1024) } else { (14, 512) };
         let ao = ambient_occlusion(&all, &all_n, &all_t, mid, half, &vec![true; all.len()], rays, res);

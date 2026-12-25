@@ -159,17 +159,21 @@ pub fn shown_on_a_man(piece: &str) -> bool {
         .filter(|o| o.wear.has(piece))
         .map(Ensemble::on_a_man)
         .collect();
-    let his = ["trunks", "jammers", "boxer", "tie", "loafers", "oxfords"];
+    let his = [
+        "trunks", "jammers", "boxer", "and tie", "loafers", "oxfords",
+    ];
     (!with.is_empty() && with.iter().all(|m| *m)) || his.iter().any(|w| piece.contains(w))
 }
 
 /// How the picture of a piece or an outfit is taken.
 #[must_use]
 pub fn card_look(piece: Option<&Own>) -> BodyLook {
-    let (zoom, middle) = piece.map_or((1.08, 0.5), |p| match Rack::of(p) {
+    let (zoom, middle) = piece.map_or((1.0, 0.5), |p| match Rack::of(p) {
+        _ if p.name() == "overalls" => (1.3, 0.45),
+        _ if p.name() == "fishnets" => (9.0, 0.27),
         Rack::Dresses => (1.3, 0.50),
         Rack::Bottoms => (1.75, 0.34),
-        Rack::Shoes => (5.0, 0.045),
+        Rack::Shoes => (3.3, 0.08),
         Rack::Swim | Rack::Sport if p.slot() == Slot::UnderBottom => (1.75, 0.36),
         Rack::Swim | Rack::Sport => (2.0, 0.66),
         r => r.view(),
@@ -443,8 +447,7 @@ impl FaceStudioPanel {
         });
         const ACROSS: usize = 12;
         let gap = 4.0;
-        let wide =
-            ((ui.available_width() - gap * (ACROSS - 1) as f32) / ACROSS as f32).floor();
+        let wide = ((ui.available_width() - gap * (ACROSS - 1) as f32) / ACROSS as f32).floor();
         let all: Vec<[f32; 3]> = DYES.into_iter().chain(NEON.map(|n| n.1)).collect();
         for (row, colours) in all.chunks(ACROSS).enumerate() {
             ui.horizontal(|ui| {
@@ -477,7 +480,10 @@ impl FaceStudioPanel {
     /// A dial of the cut; with the name of the piece if that is not clear.
     pub(crate) fn cut(&mut self, ui: &mut Ui, own: &Own, d: &CutDial, of: Option<&str>) {
         let v = own.get(d.name);
-        let title = of.map_or_else(|| d.title.to_owned(), |n| format!("{}: {}", words(n), d.title));
+        let title = of.map_or_else(
+            || d.title.to_owned(),
+            |n| format!("{}: {}", words(n), d.title),
+        );
         let look = Dial {
             title: &title,
             ends: d.ends,
@@ -606,9 +612,9 @@ impl FaceStudioPanel {
             self.bolts.insert(key.clone(), t);
         }
         let uv = Rect::from_min_max(pos2(0.0, 0.19), pos2(1.0, 0.81));
-        self.bolts.get(&key).map_or(Face::Waiting(""), |t| {
-            Face::Picture(t.id(), uv)
-        })
+        self.bolts
+            .get(&key)
+            .map_or(Face::Waiting(""), |t| Face::Picture(t.id(), uv))
     }
 }
 
@@ -629,10 +635,18 @@ mod tests {
         }
         let has = |sheet: &str, n: &str| sheet.lines().any(|l| l == n);
         for o in &outfits {
-            assert!(has(include_str!("../assets/outfit.txt"), &o.name), "{}", o.name);
+            assert!(
+                has(include_str!("../assets/outfit.txt"), &o.name),
+                "{}",
+                o.name
+            );
         }
         for p in &pieces {
-            assert!(has(include_str!("../assets/piece.txt"), p.name()), "{}", p.name());
+            assert!(
+                has(include_str!("../assets/piece.txt"), p.name()),
+                "{}",
+                p.name()
+            );
         }
         for (r, _) in Rack::ALL {
             assert!(pieces.iter().any(|p| Rack::of(p) == r), "{r:?} is empty");

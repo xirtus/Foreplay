@@ -18,7 +18,7 @@ use crate::wardrobe::Dressed;
 const STEP: f32 = 1.0 / 60.0;
 /// Steps for the arms to come down in, and to stand still for afterwards.
 const DOWN: usize = 36;
-const STILL: usize = 10;
+const STILL: usize = 30;
 
 /// What is seen of the dressing.
 #[derive(Clone, Copy, Debug)]

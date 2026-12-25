@@ -173,7 +173,13 @@ fn clothes_go_on_are_dyed_cut_and_taken_off() {
     h.press("occasion Work");
     h.press("outfit office");
     let names = |h: &Hand| -> Vec<&str> {
-        h.panel.draft().wear.pieces().iter().map(|p| p.name()).collect()
+        h.panel
+            .draft()
+            .wear
+            .pieces()
+            .iter()
+            .map(|p| p.name())
+            .collect()
     };
     assert_eq!(names(&h), ["dress shirt", "dress pants", "brown derbies"]);
     h.press("dress taste");
@@ -204,7 +210,13 @@ fn clothes_go_on_are_dyed_cut_and_taken_off() {
     h.press("cloth linen");
     h.press("print wide stripes");
     h.press("second dye 3");
-    let p = h.panel.draft().wear.pieces().iter().find(|p| p.name() == "t-shirt");
+    let p = h
+        .panel
+        .draft()
+        .wear
+        .pieces()
+        .iter()
+        .find(|p| p.name() == "t-shirt");
     let p = p.unwrap().clone();
     assert!(p.dye[0].is_some() && p.dye[1].is_some());
     assert_eq!((p.cloth, p.print), (Some("linen"), Some("wide stripes")));
@@ -232,7 +244,7 @@ fn every_dial_of_a_cut_turns() {
         ("Tops", "camisole"),
         ("Bottoms", "jeans"),
         ("Dresses", "sun dress"),
-        ("Jackets", "zip hoodie"),
+        ("Jackets", "denim jacket"),
         ("Swimwear", "red one-piece"),
         ("Sport and basics", "black leggings"),
         ("Shoes", "runners"),

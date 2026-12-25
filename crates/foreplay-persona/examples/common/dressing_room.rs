@@ -488,11 +488,18 @@ impl Clothed {
         }
         shod.iter_mut().for_each(|(_, s)| under_hems(&dressed, s));
         let out = foreplay_persona::face_space::vertex_normals(&skin, person.triangles());
-        let fit_at = fits.iter().map(|f| f.0.on(&skin)).collect();
+        // the later ones over the earlier ones, and all of them under what is sewn
+        let fit_at = fits.iter().enumerate().map(|(i, f)| {
+            let over: Vec<&Fitted> = fits[i + 1..].iter().map(|f| &f.0).collect();
+            let mut at = f.0.beneath(&over, &skin);
+            let out = foreplay_persona::face_space::vertex_normals(&at, &f.0.tris);
+            dressed.cloth.tuck(&mut at, &out, 0.002);
+            at
+        }).collect();
         dressed.cloth.tuck(&mut skin, &out, 0.006);
         // a game leaves this skin out
         skin.iter_mut().zip(&out).zip(covered).for_each(|((p, n), c)| *p -= *n * if *c { 0.014 } else { 0.0 });
-        fits.iter().for_each(|f| f.0.tuck(&mut skin, 0.0045));
+        fits.iter().for_each(|f| f.0.tuck(&mut skin, if f.1.cloth.cover_open() { 0.0 } else { 0.0045 }));
         Ok(Self { dressed, sewn, bolts, rows, trims, fits, fit_at, shod, skin, clay: false, hidden: vec![] })
     }
 
@@ -595,7 +602,9 @@ impl Clothed {
                 let edge = (0..3).map(|k| f.edge[ids[k] as usize] * b[k]).sum::<f32>();
                 let rise = grows(q, ids.map(|i| f.edge[i as usize])).clamp_length_max(1.0);
                 let mut w = bolt.plain(uv, px * 1.6, false);
-                w.air = 0.0;
+                if !bolt.cloth.cover_open() {
+                    w.air = 0.0;
+                }
                 // turned over elastic and stitched down
                 let wide = if c.band.is_some() { 0.013 } else { 0.0085 };
                 if let (Some(b), true) = (c.band, edge < wide) {
@@ -607,7 +616,7 @@ impl Clothed {
                 w
             }
         }).collect();
-        let mut garb: Vec<Garb> = self.fits.iter().zip(&self.fit_at).zip(&fit_looks).map(|(((f, ..), at), l)| Garb { at, tris: &f.tris, flat: &f.flat, look: l, sheer: false }).collect();
+        let mut garb: Vec<Garb> = self.fits.iter().zip(&self.fit_at).zip(&fit_looks).map(|(((f, b, _), at), l)| Garb { at, tris: &f.tris, flat: &f.flat, look: l, sheer: !clay && b.cloth.cover_open() }).collect();
         let drawn = |i: &usize| !self.hidden.contains(i);
         garb.extend(d.worn.iter().zip(&looks).zip(&self.bolts).enumerate().filter(|(i, _)| drawn(i)).map(|(_, ((w, l), b))| Garb { at: &d.cloth.at[w.point..w.point + w.sewn.at.len()], tris: &w.sewn.tris, flat: &w.sewn.flat, look: l, sheer: !clay && b.cloth.cover_open() }));
         garb.extend(self.trims.iter().zip(&trim_looks).filter(|((i, _), _)| drawn(i)).map(|((_, p), l)| Garb { at: &p.at, tris: &p.tris, flat: &p.flat, look: l, sheer: false }));
