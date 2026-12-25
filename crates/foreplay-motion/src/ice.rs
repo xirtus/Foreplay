@@ -192,6 +192,9 @@ pub(crate) struct Skates {
     /// Weight ahead (1) or back (-1) over braced feet.
     pub(crate) shift: f32,
     edges: [Edge; 2],
+    /// Set anew when the body turned away over it: how far each foot is in
+    /// that step, 0 to 1.
+    step: [f32; 2],
     phase: f32,
     effort: f32,
     /// Crossing over: to the left, or to the right below 0.
@@ -235,6 +238,7 @@ impl Skates {
             pump: [0.0; 2],
             shift: 0.0,
             edges,
+            step: [0.0; 2],
             phase: 0.1,
             effort: 0.0,
             cross: 0.0,
@@ -346,7 +350,9 @@ impl Skates {
             self.velocity = ahead * (fast - slow * dt).max(0.0);
         } else {
             let along = want * off.cos().max(0.0);
-            let push = 3.4 * (1.0 - fast / 9.8).max(0.0) * (0.35 + 0.65 * self.effort);
+            // Blades push the way one faces, not sideways.
+            let faces = if fast > 0.25 { 1.0 - 0.95 * smooth((wrap_pi(self.yaw - self.heading).abs() - 0.5) / 0.7) } else { 1.0 };
+            let push = 3.4 * (1.0 - fast / 9.8).max(0.0) * (0.35 + 0.65 * self.effort) * faces;
             let gain = if self.brace.0 > 0.5 { -0.12 } else { ((along - fast) * 2.0).clamp(-1.6, push) };
             pushes = if along > fast - 0.35 && want > 0.8 { 1.0 } else { 0.0 };
             // A curve is as tight as edges hold.
@@ -432,17 +438,38 @@ impl Skates {
         let up = now.y - self.at.y;
         let (yaw, stop, size, floor, fast) = (self.yaw, smooth(self.stop), self.size, self.at.y, self.velocity.length());
         let (wheels, drags, stand) = (self.runners().wheels(), self.drags(k), self.runners().stand());
+        let other = self.step[1 - k] > 0.0 || !self.edges[1 - k].on;
+        let step = &mut self.step[k];
         let e = &mut self.edges[k];
         let to = (then - e.at).with_y(0.0);
         // The blade points where the foot is to go, as far as a hip turns.
         let along = if to.length() > 0.05 { to.x.atan2(to.z) } else { yaw + 0.12 * s };
-        // Backwards the blade is the same.
-        let along = if wrap_pi(along - yaw).abs() > 1.9 { along + std::f32::consts::PI } else { along };
+        // Backwards the blade is the same. It keeps to the end it has ahead, or it would flutter.
+        let off = |a: f32| wrap_pi(a - yaw).abs() + if e.on { 0.6 * wrap_pi(a - e.yaw).abs() } else { 0.0 };
+        let back = along + std::f32::consts::PI;
+        let along = if off(along) > off(back) + 0.66 * if e.on { 0.4 } else { 1.0 } { back } else { along };
         let turn = (wrap_pi(along - yaw) * s).clamp(-0.45, 0.95) * s;
         // Wheels that drag stand across the way.
         let turn = turn * (1.0 - stop) + if drags { 1.35 * s * stop } else { 0.0 };
-        e.on = up < 0.004;
-        if e.on {
+        // A blade can't go sideways: who turns away over it picks it up.
+        let gone = (now - e.at).with_y(0.0);
+        let gone = gone - gone.project_onto_normalized(Quat::from_rotation_y(e.yaw) * Vec3::Z);
+        if *step > 0.0 || (up < 0.004 && e.on && !other && stop < 0.1 && gone.length() > 0.15 * size) {
+            *step += dt / 0.24;
+        }
+        if up >= 0.004 || *step >= 1.0 {
+            *step = 0.0;
+        }
+        e.on = up < 0.004 && *step == 0.0;
+        if *step > 0.0 {
+            // There with it when it is set down.
+            let left = (1.0 - *step) * 0.24;
+            let goal = (now + (then - now) * (left / AHEAD)).with_y(floor);
+            let go = (goal - e.at).with_y(0.0) * (dt / (left + dt)).min(1.0);
+            e.at = (e.at + go).with_y(floor + 0.05 * size * (std::f32::consts::PI * *step).sin());
+            e.yaw = wrap_pi(e.yaw + wrap_pi(yaw + turn - e.yaw) * (1.0 - (-14.0 * dt).exp()));
+            e.scrape = 0.0;
+        } else if e.on {
             e.yaw = wrap_pi(e.yaw + wrap_pi(yaw + turn - e.yaw).clamp(-9.0 * dt, 9.0 * dt));
             let way = Quat::from_rotation_y(e.yaw) * Vec3::Z;
             let go = (now - e.at).with_y(0.0);
@@ -521,9 +548,10 @@ impl Skates {
             top = top.min(one.hips_over(k, hips, turn, s.ankle) + 0.5 * gone * size);
         }
         let goal = (top - self.at.y).max(0.55 * size);
-        let quick = if goal < self.height { 26.0 } else { 7.0 };
+        let quick = if goal < self.height { 12.0 } else { 7.0 };
         let sink = (goal - self.height) * (1.0 - (-quick * dt).exp()) / dt.max(1e-4);
         self.sink += (sink - self.sink).clamp(-70.0 * dt, 40.0 * dt);
+        self.sink = self.sink.clamp(-2.2, 1.8);
         self.height += self.sink * dt;
         hips.y = self.at.y + self.height;
         let breath = (self.clock * TAU / 3.4).sin();

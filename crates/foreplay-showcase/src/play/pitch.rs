@@ -98,6 +98,11 @@ impl Play {
         }
     }
 
+    /// Whether `i` skates after a puck still: who means to shoot then means it for longer.
+    fn waits(&self, i: usize) -> bool {
+        matches!(self, Self::Hockey(g) if !g.players[i].has())
+    }
+
     /// `i` goes home.
     fn leave(&mut self, i: usize) {
         match self {
@@ -471,7 +476,7 @@ impl Game {
         let on = |v: Vec3| (back * v).with_y(0.0);
         let (wish, look) = (on(keys.wish), on(keys.look).normalize_or(Vec3::Z));
         let gone = guest.leaving.is_some();
-        guest.kick = if keys.kick && !gone { MEANT } else if play.kicked(me) { 0.0 } else { guest.kick - DT };
+        guest.kick = if keys.kick && !gone { MEANT } else if play.kicked(me) { 0.0 } else { guest.kick - if play.waits(me) { 0.4 * DT } else { DT } };
         let (at, ..) = play.place(me);
         // To whom one looks.
         let friend = (0..me).map(|i| play.place(i).0).max_by(|a, b| {

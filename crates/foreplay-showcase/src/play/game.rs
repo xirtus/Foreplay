@@ -2559,7 +2559,8 @@ mod tests {
     /// bag, sends it on, and leaves with E.
     #[test]
     fn the_player_joins_friends() {
-        for spawn in ["soccer", "hacky", "hockey", "roller"] {
+        let only = std::env::var("ONLY").unwrap_or_default();
+        for spawn in ["soccer", "hacky", "hockey", "roller"].into_iter().filter(|s| s.contains(&only)) {
             let mut g = IslandGame::new(scene(), spawn);
             assert!(g.alive.games.all.iter().any(|g| g.name.starts_with(spawn)), "no place for {spawn}");
             let mut t = 0.0;
@@ -2596,8 +2597,14 @@ mod tests {
             run(&mut g, 4.0, PlayInput::default(), &mut t);
             assert!(!g.alive.games.playing(), "{spawn}: never leaves");
             let from = g.avatar.pos;
-            run(&mut g, 1.0, PlayInput { mv: Vec2::new(0.0, -1.0), ..Default::default() }, &mut t);
-            assert!(g.avatar.pos.distance(from) > 0.8, "{spawn}: walks off");
+            // To where there is room: boards and goals are all round.
+            let field = g.alive.games.all.iter().find(|g| g.name.starts_with(spawn)).unwrap().field;
+            let to = (field.at - from).with_y(0.0);
+            let (f, r) = yaw_axes(g.cam_yaw);
+            let mv = if to.length() > 2.0 { Vec2::new(to.dot(r), to.dot(f)).normalize() } else { Vec2::NEG_Y };
+            run(&mut g, 1.0, PlayInput { mv, ..Default::default() }, &mut t);
+            let walked = g.avatar.pos.distance(from);
+            assert!(walked > 0.8, "{spawn}: walks off, {walked} m from {} on the field, {:?}", field.local(from), g.avatar.mode);
         }
     }
 
