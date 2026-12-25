@@ -11,7 +11,6 @@ use crate::hud::{Hud, Say, Words};
 use crate::score::Score;
 use crate::shots;
 use crate::sound::{Mix, Speaker};
-use bevy_math::Vec3;
 use foreplay_swell::dive::world::Dive;
 use foreplay_swell::look::Look;
 use foreplay_swell::ride::{Controls, Pilot, STEP};
@@ -267,11 +266,8 @@ impl Run {
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let places = Arc::clone(&self.surfer.places);
         self.game.ahead = self.owed;
-        let gone = self.game.gone();
         let (mut corners, index) = self.surfer.draw(dt.max(1e-3));
-        for c in &mut corners {
-            c.at = (Vec3::from(c.at) + gone).to_array();
-        }
+        self.game.carries(&mut corners);
         self.look.set_rider(&corners, index, &places);
         let eye = self.camera.look(&self.game, &mut self.surfer, dt);
         let size = (self.config.width, self.config.height);
