@@ -15,6 +15,7 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_abilities::duel::{AtbGauge, DuelState, PoiseAndHyperarmor, PoiseStagger, PostureState};
 use foreplay_ai::EntityId;
 use foreplay_eris::cast::{Cast, Character, Deed, Ground, Noise, Order, Role, Who};
+use foreplay_eris::inner::Feels;
 use foreplay_fps::ballistics::{HitZone, Projectile, SurfaceMaterial};
 use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_fps::voyager_port::{VoyagerMeleeController, VoyagerMeleeKind, VoyagerStanceModifiers, VoyagerWeaponArchetype, VoyagerWeaponController, VoyagerWeaponEvent, VoyagerWeaponInput};
@@ -121,6 +122,8 @@ pub struct Enemy {
     pub behaviour: Behaviour,
     /// What Eris wants done now.
     pub order: Order,
+    /// What shows on its face.
+    pub feels: Feels,
     /// Nobody has thought for it yet.
     fresh: bool,
     /// The way past others, metres a second.
@@ -274,6 +277,7 @@ impl Minds {
         for (e, &who) in enemies.iter_mut().zip(&self.who) {
             let c = self.cast.get(who);
             e.order = self.cast.order(who);
+            e.feels = self.cast.feels(who);
             e.around = c.velocity;
             e.cover = c.cover();
             let foe = c.foe().filter(|f| f.sure >= 0.6);
@@ -282,6 +286,11 @@ impl Minds {
             e.last_seen = foe.map(|f| if f.seen_now { you.feet } else { f.at });
             e.knew = e.alert;
         }
+    }
+
+    /// What shows on the player's own face.
+    pub fn yours(&self) -> Feels {
+        if self.cast.is_empty() { Feels::CALM } else { self.cast.feels(PLAYER) }
     }
 
     /// What enemy `i` is doing and why, to show on screen.
@@ -345,6 +354,7 @@ impl Enemy {
             order: Order { deed: Deed::Stand, go: None, run: false, sprint: false, spare: 0.0, face: None },
             fresh: true,
             around: Vec3::ZERO,
+            feels: Feels::CALM,
             sees: false,
             was: Deed::Stand,
             set: 0.0,

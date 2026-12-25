@@ -1332,6 +1332,7 @@ impl IslandGame {
             WeaponKind::Fists => Held::None,
         });
         self.hero.set_look_at(self.combat.locked_target());
+        self.hero.set_feels(self.combat.minds.yours());
         self.anim = anim;
     }
 
