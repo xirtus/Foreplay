@@ -37,6 +37,11 @@ pub enum Stuff {
     /// Boards or stone: the colour changes along the grain, by place.
     Wood,
     Stone,
+    /// Matsynth's snow. Its corners hold no colour but its state: density over 1000, lumps lying on it,
+    /// depth (m). `groomed` in the way of +z.
+    Snow {
+        groomed: f32,
+    },
 }
 
 fn hash(p: bevy_math::IVec3) -> f32 {
@@ -211,9 +216,10 @@ impl Build for Mesh {
             Stuff::Wood => (mat::WOOD_PAINT, 1.0),
             Stuff::Stone => (mat::CONCRETE, 1.0),
             Stuff::Clear { .. } => (mat::GLASS_CLEAR, 1.0),
+            Stuff::Snow { .. } => (mat::FABRIC, 1.0),
         };
         self.vertices.extend(at.iter().zip(normals).zip(colours).map(|((p, n), c)| {
-            let c = *c * tint;
+            let c = if matches!(stuff, Stuff::Snow { .. }) { v(0.90, 0.93, 0.97) } else { *c * tint };
             Vertex { pos: p.to_array(), normal: n.to_array(), uv: [p.x + p.z, p.y], color: [c.x, c.y, c.z, 1.0], mat, aux: 0.0, wind: 0.0, ao: 1.0 }
         }));
         self.indices.extend(tris.iter().flatten().map(|i| i + first));

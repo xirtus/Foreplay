@@ -137,6 +137,32 @@ impl Spray {
         }
     }
 
+    /// What bursts out all round when a skier comes down into deep snow, in puffs of about `per` kg.
+    pub fn splash(&mut self, s: &Skier, per: f32, ground: impl Fn(f32, f32) -> f32) {
+        let (kg, fast) = s.burst;
+        let n = (kg / per).ceil().min((self.most - self.clumps.len().min(self.most)) as f32) as usize;
+        let (ahead, left) = s.axes();
+        let feet = s.feet();
+        let per = kg / n.max(1) as f32;
+        for _ in 0..n {
+            let r: [f32; 8] = std::array::from_fn(|_| self.roll());
+            let (sin, cos) = (std::f32::consts::TAU * r[0]).sin_cos();
+            // Round the outline of the skis, up over the rim, steeper near them.
+            let out = (ahead * (0.45 * cos) + left * sin).normalize_or(left);
+            let from = feet + ahead * (0.42 * s.skis.length * cos) + left * (0.26 * sin) + out * (0.10 * r[1]);
+            let at = from.with_y(ground(from.x, from.z).max(feet.y) + 0.05 * r[2]);
+            let steep = 0.5 + 0.75 * r[3];
+            let way = (out * steep.cos() + Vec3::Y * steep.sin()) * (fast * (0.35 + 0.75 * r[4] * r[4]));
+            // A third of it is lumps, the rest dust.
+            let size = if r[5] < 0.65 { 0.0003 * 8.0f32.powf(r[5] / 0.65) } else { DUST * 18.0f32.powf((r[5] - 0.65) / 0.35) };
+            let own = LUMP * std::f32::consts::FRAC_PI_6 * size.powi(3);
+            if own > per && r[6] > per / own {
+                continue;
+            }
+            self.clumps.push(Clump { at, velocity: way + s.velocity.with_y(0.0) * 0.4, size, mass: own.max(per) });
+        }
+    }
+
     /// `dt` seconds on; `ground` is how high the snow lies. Gives back what has landed.
     pub fn step(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Clump> {
         let mut down = vec![];

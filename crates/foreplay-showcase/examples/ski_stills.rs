@@ -156,6 +156,7 @@ impl Run {
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
         self.spray.throw(&self.rider.skier, num("PUFF", 0.0003));
         let (cover, slope) = (&self.cover, &self.slope);
+        self.spray.splash(&self.rider.skier, 0.0015, |x, z| cover.top(slope, x, z));
         let down = self.spray.step(DT, |x, z| cover.top(slope, x, z));
         for c in down {
             let spot = Plank { x: c.at.x, z: c.at.z, along: (0.0, 1.0), half: 0.05, wide: 0.05 };
@@ -371,24 +372,52 @@ fn main() {
 /// The snow as it lies now, fine where the picture is.
 fn snow(s: &mut Set, run: &Run, near: Vec3) {
     let n = 1300usize;
-    let grid: Vec<(Vec3, Vec3)> = (0..n * n)
+    let far = if run.pilot.is_some() { 420.0 } else { 70.0 };
+    let place = |k: usize| {
+        let u = k as f32 / (n - 1) as f32 * 2.0 - 1.0;
+        (u * 9.0 + u.powi(7) * far, (18.0 + 14.0 * u.powi(6) * far) / (n - 1) as f32)
+    };
+    // Height, density, lumps, depth.
+    let mut all: Vec<[f32; 4]> = (0..n * n)
         .map(|i| {
-            let f = |k: usize| {
-                let u = k as f32 / (n - 1) as f32 * 2.0 - 1.0;
-                u * 9.0 + u.powi(7) * if run.pilot.is_some() { 420.0 } else { 70.0 }
-            };
-            let (x, z) = (near.x + f(i % n), near.z + f(i / n));
-            let c = run.cover.column(&run.slope, x, z);
-            // Broken snow lies rougher than snow that nobody has touched.
-            let rough = if c.loose > 0.0 { 2.2 } else { 1.0 };
-            let p = v(x, c.top(), z);
-            let p = p + Vec3::Y * (rough * skis::grain(p));
-            let snow = v(0.83, 0.87, 0.93) * (0.985 + 0.015 * noise(p * 30.0));
-            let rock = v(0.17, 0.155, 0.15) * (0.5 + noise(p * 0.9) * 0.6 + noise(p * 7.0) * 0.4);
-            (p, rock.lerp(snow, ((c.depth - 0.02) / 0.05).clamp(0.0, 1.0)))
+            let c = run.cover.column(&run.slope, near.x + place(i % n).0, near.z + place(i / n).0);
+            [c.top(), c.rho, c.loose, c.depth]
         })
         .collect();
-    s.painted(n, n, false, &grid, Stuff::Solid { rough: 0.95, coat: 0.25 });
+    // A track is kept in cells of five centimetres, and its wall would show them as teeth.
+    for stride in [1, n] {
+        for _ in 0..2 {
+            let was = all.clone();
+            for (i, a) in all.iter_mut().enumerate() {
+                let k = i / stride % n;
+                let reach = (0.040 / place(k).1).min(4.0) as usize;
+                if reach > 0 && k >= reach && k + reach < n {
+                    for (c, a) in a.iter_mut().enumerate() {
+                        *a = (0..=2 * reach).map(|d| was[i + d * stride - reach * stride][c]).sum::<f32>() / (2 * reach + 1) as f32;
+                    }
+                }
+            }
+        }
+    }
+    let groomed = f32::from(u8::from(run.scene == "groomed"));
+    let grid: Vec<(Vec3, Vec3)> = all
+        .iter()
+        .enumerate()
+        .map(|(i, &[top, rho, loose, depth])| {
+            let ((x, wide), (z, long)) = (place(i % n), place(i / n));
+            let p = v(near.x + x, top, near.z + z);
+            let lies = matsynth::snow::look(&matsynth::snow::At {
+                p: p.into(),
+                px: wide.max(long),
+                rho,
+                broken: loose.clamp(0.0, 1.0),
+                groomed: groomed * (1.0 - loose).clamp(0.0, 1.0),
+                ..matsynth::snow::At::powder()
+            });
+            (p + Vec3::Y * (lies.height + skis::grain(p) * (1.0 - 0.7 * groomed)), v(rho / 1000.0, loose, depth))
+        })
+        .collect();
+    s.painted(n, n, false, &grid, Stuff::Snow { groomed });
 }
 
 /// The green ends of boughs, with needles all round and the snow that lies on them.
@@ -677,6 +706,7 @@ fn picture(run: &Run, who: &mut Who, camera: &Camera, (w, h, rays): (usize, usiz
     let sun = Quat::from_rotation_y(num("SUN", -52.0).to_radians()) * (camera.eye - camera.target).with_y(0.0).normalize() + Vec3::Y * num("HIGH", 0.65);
     s.scene.sun = Some((sun.normalize(), v(4.6, 4.1, 3.5), 0.01));
     let clock = std::time::Instant::now();
+    s.scene.dot = 2.0 * (camera.fov * 0.5).tan() / h as f32;
     s.scene.ready();
     eprintln!("{} triangles sorted {:.1?}", s.scene_len(), clock.elapsed());
     // Beside the picture, what a denoiser wants to know: colours and ways out.

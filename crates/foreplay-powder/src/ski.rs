@@ -121,6 +121,8 @@ pub struct Skier {
     pub skid: f32,
     /// Snow thrown up in the last step, kg, and the way it goes.
     pub spray: (f32, Vec3),
+    /// Snow that bursts out all round where they come down into it, kg, and how fast, m/s.
+    pub burst: (f32, f32),
     /// How deep the hips are under the snow around them; above 0 they are in it.
     pub buried: f32,
     /// Seconds since the skis last carried anything.
@@ -167,6 +169,7 @@ impl Skier {
             ground: Vec3::Y,
             skid: 0.0,
             spray: (0.0, Vec3::ZERO),
+            burst: (0.0, 0.0),
             buried: -legs,
             air: 0.0,
             blow: 0.0,
@@ -212,12 +215,15 @@ impl Skier {
     pub fn step(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
         let n = (dt / STEP).ceil().max(1.0);
         let (mut kg, mut way) = (0.0, Vec3::ZERO);
+        let mut burst = (0.0, 0.0f32);
         self.blow = 0.0;
         for _ in 0..n as usize {
             self.tick(dt / n, wish, land, cover);
             kg += self.spray.0;
             way += self.spray.1 * self.spray.0;
+            burst = (burst.0 + self.burst.0, burst.1.max(self.burst.1));
         }
+        self.burst = burst;
         self.spray = (kg, way / kg.max(1e-6));
     }
 
@@ -486,6 +492,29 @@ impl Skier {
             .up
             .lerp(to, 1.0 - (-(if floats { 1.5 } else { 7.0 }) * dt).exp())
             .normalize_or(Vec3::Y);
+
+        // Coming down hard they push the snow out of the way, all round: it goes nearly as fast as they
+        // come, and most of it only gets out while the hole is shallow.
+        self.burst = (0.0, 0.0);
+        let falls = -self.velocity.dot(n);
+        let feet = self.feet();
+        let there = cover.column(land, feet.x, feet.z);
+        let brim = land.column(feet.x, feet.z).top();
+        if falls > 1.2 && feet.y < there.top() + 0.02 && there.depth > 0.05 {
+            let p = Plank { x: feet.x, z: feet.z, along: (sin, cos), half: 0.40 * self.skis.length, wide: 0.24 };
+            let flies = 0.55 * (-(brim - feet.y).max(0.0) / 0.7).exp() * ((falls - 1.2) / 4.0).min(1.0) * (1.0 - there.rho / 450.0).max(0.0);
+            let cut = (flies * falls * dt).min(0.05);
+            self.burst = (cover.scrape(land, &p, cut, 1.0, 1.0), 0.8 * falls);
+        }
+        // The body leaves a hole as wide as it is.
+        let seat = self.at.y - 0.12 * size;
+        if self.buried > 0.12 * size {
+            let c = cover.column(land, self.at.x, self.at.z);
+            if c.top() > seat && seat > c.bed + 0.1 {
+                let p = Plank { x: self.at.x, z: self.at.z, along: (cos, -sin), half: 0.26 * size, wide: 0.17 * size };
+                cover.press(land, &p, c.push(seat));
+            }
+        }
 
         // What stays behind in the snow.
         self.skid = if floats { 0.0 } else { slips * flat };
