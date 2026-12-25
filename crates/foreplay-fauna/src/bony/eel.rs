@@ -468,12 +468,12 @@ pub static WOLF_EEL: Plan = Plan {
         ..PERCH
     },
     stroke: Stroke {
-        fast: 1.2,
-        slow: 0.30,
-        rate: 1.3,
-        sweep: 1.4,
-        lag: 1.10,
-        row: 0.2,
+        fast: 1.5,
+        slow: 0.55,
+        rate: 1.4,
+        sweep: 1.5,
+        lag: 1.15,
+        row: 0.0,
         ..ROWER
     },
 };

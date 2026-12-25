@@ -106,17 +106,32 @@ impl Kind {
             Frame::Arms(n, long) => {
                 let i = (a / TAU * n as f32).round() as usize % n;
                 let off = a - i as f32 / n as f32 * TAU;
+                let off = if off > PI { off - TAU } else { off };
                 let x = vec2(p.x, p.z).length() * off.cos() / long;
                 let first = 1 + 3 * i as u8;
+                // Next to the cleft half of it follows the arm beside it.
+                let half = 0.5 / n as f32 * TAU;
+                let share = 0.5 * smooth(0.55, 1.0, off.abs() / half);
+                let beside = if off > 0.0 { i + 1 } else { i + n - 1 } % n;
+                let other = 1 + 3 * beside as u8;
                 let marks = [0.0, JOINTS[0], JOINTS[1], JOINTS[2]];
-                let ids = [0, first, first + 1, first + 2];
-                for k in 0..3 {
-                    if x < marks[k + 1] {
-                        let f = smooth(marks[k], marks[k + 1], x);
-                        return ([ids[k], ids[k + 1], 0, 0], [1.0 - f, f, 0.0, 0.0]);
-                    }
-                }
-                ([ids[3], 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+                let id = |first: u8, k: usize| if k == 0 { 0 } else { first + k as u8 - 1 };
+                let k = (0..3).find(|k| x < marks[k + 1]).unwrap_or(3);
+                let f = if k < 3 {
+                    smooth(marks[k], marks[k + 1], x)
+                } else {
+                    0.0
+                };
+                let on = (k + 1).min(3);
+                (
+                    [id(first, k), id(first, on), id(other, k), id(other, on)],
+                    [
+                        (1.0 - f) * (1.0 - share),
+                        f * (1.0 - share),
+                        (1.0 - f) * share,
+                        f * share,
+                    ],
+                )
             }
             Frame::Row(long) => {
                 let x = 0.5 - p.z / long;
@@ -183,7 +198,10 @@ impl Kind {
                     let a = i as f32 / n as f32 * TAU;
                     let own = hash(vec2(i as f32, self.reach));
                     // It feels its way, each arm for itself, very slowly.
-                    let curl = 0.75 * (own - 0.5) * 2.0 + 0.10 * (time * 0.13 + 9.0 * own).sin();
+                    // Many arms have less room between them.
+                    let room = (9.0 / n as f32).min(1.0);
+                    let curl =
+                        0.75 * room * (own - 0.5) * 2.0 + 0.10 * (time * 0.13 + 9.0 * own).sin();
                     let mut p = vec3(a.sin(), 0.0, a.cos()) * JOINTS[0] * long;
                     for k in 0..3 {
                         let bend = curl * [0.10, 0.45, 1.0][k];
