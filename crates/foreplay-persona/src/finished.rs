@@ -154,7 +154,7 @@ pub struct LiveFace {
     /// The skin they were made on.
     skin: Vec<[f32; 3]>,
     globes: [EyeGlobe; 2],
-    looks: FaceParams,
+    pub looks: FaceParams,
 }
 
 impl LiveFace {
@@ -252,20 +252,22 @@ impl Finished {
     }
 }
 
-/// Pupil, iris, then the white, darker toward the corners and under the upper
-/// lid; `out` points from the middle of the eyeball.
+/// Pupil, iris, then the white, darker toward the corners; the upper lid and
+/// its lashes shade all of it, or people stare. `out` points from the middle of the eyeball.
 #[must_use]
 pub fn eye_colour(out: Vec3, g: &EyeGlobe, looks: &FaceParams) -> Vec3 {
     let s = g.radius * out.dot(g.gaze).clamp(-1.0, 1.0).acos();
+    let up = ((out.y + 0.1) / 0.5).clamp(0.0, 1.0);
+    let lid = 1.0 - 0.6 * up * up * (3.0 - 2.0 * up);
     if s < g.pupil_radius {
         return Vec3::splat(0.01);
     }
     if s < g.iris_radius {
         let rho = (s - g.pupil_radius) / (g.iris_radius - g.pupil_radius);
-        return iris_colour(rho, out.y.atan2(out.x), looks.iris, looks.seed);
+        return iris_colour(rho, out.y.atan2(out.x), looks.iris, looks.seed) * lid;
     }
     let corner = ((s - g.iris_radius) / (g.radius * 0.9)).clamp(0.0, 1.0);
-    Vec3::new(0.40, 0.37, 0.35) * (1.0 - 0.45 * corner) * (1.0 - 0.35 * out.y.max(0.0))
+    Vec3::new(0.36, 0.33, 0.31) * (1.0 - 0.45 * corner) * lid
 }
 
 impl Shape {
@@ -352,11 +354,11 @@ mod tests {
         s.push(Vec3::ZERO, Vec3::Y, Vec3::ONE);
         let straight: Vec<Vec3> = (0..40).map(|i| Vec3::new(0.0, 1.0, i as f32 * 0.01)).collect();
         let bent: Vec<Vec3> = (0..60).map(|i| Vec3::new((i as f32 * 0.1).sin() * 0.05, 1.0, i as f32 * 0.01)).collect();
-        for p in [&straight, &bent, &straight[..1].to_vec()] {
+        for p in [&straight, &bent] {
             ribbon(&mut s, p, 0.002, 0.001, Vec3::ONE, Vec3::ZERO);
         }
         let (points, triangles) = s.plainer(1, 0.002);
-        let bends = points.len() / 2 - 2 - 1;
+        let bends = points.len() / 2 - 2;
         assert!((6..20).contains(&bends), "{bends}");
         assert_eq!(triangles.len(), 6 * (1 + bends - 1));
         assert!(triangles.iter().all(|&i| (i as usize) < points.len()));

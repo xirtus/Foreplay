@@ -300,28 +300,41 @@ impl Life {
 
     /// Somebody who walks into the light near a place, or a car on its way: the eyes in front of
     /// them, and what they look at.
-    pub fn face(&self, near: Vec3, drives: bool, light: Vec3) -> Option<(Vec3, Vec3)> {
+    pub fn face(&self, near: Vec3, drives: bool, light: Vec3, walls: &Walls) -> Option<(Vec3, Vec3)> {
         let cost = |b: &Shown| b.at.distance(near.xz()) - 60.0 * Vec2::new(b.yaw.sin(), b.yaw.cos()).dot(light.xz());
-        let b = self.shown.values().filter(|b| b.drives == drives && b.speed > 0.8).min_by(|a, b| cost(a).total_cmp(&cost(b)))?;
-        let at = Vec3::new(b.at.x, b.up, b.at.y);
-        let way = Quat::from_rotation_y(b.yaw - 0.45) * Vec3::Z;
-        Some(if drives { (at + way * 6.0 + Vec3::Y * 1.6, at + Vec3::Y * 0.7) } else { (at + way * 2.0 + Vec3::Y * 1.6, at + Vec3::Y * 1.35) })
+        let mut all: Vec<_> = self.shown.values().filter(|b| b.drives == drives && b.speed > 0.8).collect();
+        all.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
+        let views: Vec<_> = all
+            .into_iter()
+            .map(|b| {
+                let at = Vec3::new(b.at.x, b.up, b.at.y);
+                let way = Quat::from_rotation_y(b.yaw - 0.45) * Vec3::Z;
+                if drives { (at + way * 6.0 + Vec3::Y * 1.6, at + Vec3::Y * 0.7) } else { (at + way * 2.0 + Vec3::Y * 1.6, at + Vec3::Y * 1.35) }
+            })
+            .collect();
+        views.iter().find(|(eye, to)| walls.clear(*eye, *to)).or(views.first()).copied()
     }
 
-    /// The faces that show most, one for each body and first those turned to the sun: the eyes
-    /// close in front of them, and where they are.
-    pub fn feeling(&self, sun: Vec3) -> Vec<(Vec3, Vec3)> {
-        let mut all: Vec<_> = self.shown.iter().filter(|(_, b)| !b.drives).collect();
-        let lit = |b: &Shown| b.mien.much() * if Quat::from_rotation_y(b.yaw).mul_vec3(Vec3::Z).dot(sun) > 0.4 { 1.0 } else { 0.1 };
-        all.sort_by(|a, b| lit(b.1).total_cmp(&lit(a.1)));
+    /// The faces that show most, one for each body and first those in the sun: the eyes close in
+    /// front of them, and where they are.
+    pub fn feeling(&self, sun: Vec3, walls: &Walls) -> Vec<(Vec3, Vec3)> {
+        let mut all: Vec<_> = self
+            .shown
+            .iter()
+            .filter(|(_, b)| !b.drives)
+            .map(|(key, b)| {
+                let head = self.place(*key, b).2;
+                let at = head.transform_point3(self.figures[b.look].eyes) - Vec3::Y * 0.03;
+                let ahead = head.transform_vector3(Vec3::Z).normalize();
+                let eye = at + head.transform_vector3(Vec3::new(-0.3, 0.05, 1.0)).normalize() * 0.9;
+                let lit = ahead.dot(sun) > 0.2 && walls.clear(at + ahead * 0.2, at + sun * 60.0);
+                (b.look, walls.clear(eye, at), lit, b.mien.much(), (eye, at))
+            })
+            .collect();
+        all.sort_by(|a, b| (b.1, b.2).cmp(&(a.1, a.2)).then(b.3.total_cmp(&a.3)));
         let mut met = HashSet::new();
-        all.retain(|(_, b)| met.insert(b.look));
-        let close = |(key, b): (&(u32, u32), &Shown)| {
-            let head = self.place(*key, b).2;
-            let at = head.transform_point3(self.figures[b.look].eyes) - Vec3::Y * 0.03;
-            (at + (head.transform_vector3(Vec3::new(-0.3, 0.05, 1.0))).normalize() * 0.9, at)
-        };
-        all.into_iter().map(close).collect()
+        all.retain(|a| met.insert(a.0));
+        all.into_iter().map(|a| a.4).collect()
     }
 
     pub fn instances(&self) -> &[ScatterInstance] {
