@@ -222,17 +222,39 @@ pub fn rough_stone(p: &[DVec2], z: [f64; 2], d: Dress, seed: u64, to: &dyn Fn(DV
     [ends(&rows), ends(&far)]
 }
 
+/// The same stone with one sloped step for its worn edge and a flat, slightly tilted face: about a
+/// twentieth of the triangles, for the middle distance.
+pub fn plain_stone(p: &[DVec2], z: [f64; 2], d: Dress, seed: u64, to: &dyn Fn(DVec3) -> DVec3) -> PieceMesh {
+    let p = inset_outline(p, 0.0012);
+    let mid = p.iter().sum::<DVec2>() / p.len() as f64;
+    let least = (0..p.len()).map(|i| (p[(i + 1) % p.len()] - p[i]).normalize_or_zero().perp_dot(mid - p[i])).fold(f64::MAX, f64::min);
+    let w = d.wear.min(least * 0.45).min((z[1] - z[0]) * 0.3).max(0.001);
+    let s = seed as f64 * 0.618 % 1000.0;
+    let row = |z: f64, step: f64, way: f64| -> Vec<DVec3> {
+        let k = 1.0 - (step / least.max(1e-6)).min(0.6);
+        p.iter().map(|q| { let q = mid + (*q - mid) * k; to(q.extend(z + way * step * 0.5 * (noise2(q.x * 3.0 + s, q.y * 3.0 - s, seed) - 0.5 + d.belly * 20.0))) }).collect()
+    };
+    let mut rows = if d.both { vec![row(z[0], w, -1.0), row(z[0] + w, 0.0, 1.0)] } else { vec![row(z[0], 0.0, 1.0)] };
+    rows.extend([row(z[1] - w, 0.0, 1.0), row(z[1], w, 1.0)]);
+    let mut m = skin(&rows, true);
+    let n = |r: &[DVec3]| (0..r.len()).map(|i| r[i].cross(r[(i + 1) % r.len()])).sum::<DVec3>().normalize_or(DVec3::Y);
+    let (a, b) = (&rows[0], &rows[rows.len() - 1]);
+    join(&mut m, &lid(a, -n(a)));
+    join(&mut m, &lid(b, n(b)));
+    outward(m)
+}
+
 /// Adds a rough stone once.
 fn lay(m: &mut BuildingModel, p: &[DVec2], z: [f64; 2], d: Dress, seed: u64, stuff: Stuff, to: &dyn Fn(DVec3) -> DVec3) {
     let [near, far] = rough_stone(p, z, d, seed, to);
     let Some(id) = m.once(near, stuff) else { return };
     let at = m.pieces[id as usize];
     let mid = [0, 1, 2].map(|r| at.m[r][3]);
-    let mut far = far;
-    far.vertices.iter_mut().for_each(|v| (0..3).for_each(|k| v.pos[k] -= mid[k]));
+    let mut less = [plain_stone(p, z, d, seed, to), far];
+    less.iter_mut().flat_map(|m| &mut m.vertices).for_each(|v| (0..3).for_each(|k| v.pos[k] -= mid[k]));
     let s = &mut m.shapes[at.shape as usize];
     s.lods[0].min_px = 34.0;
-    s.lods.push(PieceLod { mesh: far, min_px: 0.0 });
+    s.lods.extend(less.into_iter().zip([9.0, 0.0]).map(|(mesh, min_px)| PieceLod { mesh, min_px }));
 }
 
 /// Cuts a length into parts between two sizes.

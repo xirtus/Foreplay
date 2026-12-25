@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-only"
-description = "Face Studio: drag and pin points on a Persona face, move every face, hormone and age slider, and try expressions, with undo and save"
+description = "Persona: pick, mix and shape a whole person, every feature from teeth to build, with pictures to choose from and points to drag"
 
 [[bin]]
 name = "face-studio"
@@ -14,8 +14,18 @@ path = "src/main.rs"
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-people = { path = "../foreplay-people" }
+foreplay-skin = { path = "../foreplay-skin" }
+foreplay-eyes = { path = "../foreplay-eyes" }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "e0191c1" }
+bevy_math = { workspace = true }
+image = { workspace = true }
 egui = { workspace = true }
 eframe = { workspace = true }
+
+[dev-dependencies]
+egui-wgpu = { workspace = true }
+pollster = { workspace = true }
+wgpu = { workspace = true }
 
 [lints]
 workspace = true

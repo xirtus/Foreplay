@@ -7,7 +7,7 @@
 use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::lids::Orbit;
-use crate::swim::{Stroke, Swimmer, spine_held};
+use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::wing::{Clay, Held};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
@@ -615,7 +615,8 @@ pub fn eyes() -> [Vec3; 2] {
 /// From its snout to the root of its tail, in millimetres: a grown one is
 /// about 28 cm long with the tail.
 const LONG: f32 = 228.0;
-/// Where its spine bends, back from the snout.
+/// The tip of its tail, and where its spine bends, back from the snout.
+const TIP: f32 = 1.236;
 const JOINTS: [f32; 5] = [0.36, 0.52, 0.68, 0.82, 0.95];
 
 /// From the plan into the space of a game: ahead is +z, left +x.
@@ -735,7 +736,11 @@ pub fn swimmer(at: Vec3, yaw: f32, time: f32) -> Swimmer {
         rises: false,
     };
     let rest = bones().into_iter().map(|p| p * 0.001).collect();
-    Swimmer::new(stroke, rest, at, yaw, time)
+    Swimmer::new(stroke, rest, at, yaw, time).by(
+        &water::ROWER,
+        LONG * 0.001 * TIP,
+        &JOINTS.map(|x| x / TIP),
+    )
 }
 
 #[cfg(test)]

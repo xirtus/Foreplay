@@ -9,7 +9,7 @@ use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{Fan, Line, Skin, along, beside, hash, noise, scale, trail};
 use crate::lids::Orbit;
-use crate::swim::{Stroke, Swimmer, spine_held};
+use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::wing::{Clay, Held};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
@@ -639,7 +639,8 @@ pub fn fins(mut put: impl FnMut(usize, Option<f32>, &Fan)) {
 
 /// From its snout to the root of its tail, in millimetres.
 const LONG: f32 = 520.0;
-/// Where its spine bends, back from the snout.
+/// The tip of its tail, and where its spine bends, back from the snout.
+const TIP: f32 = 1.182;
 const JOINTS: [f32; 6] = [0.40, 0.53, 0.65, 0.77, 0.88, 0.98];
 
 /// From the plan into the space of a game: ahead is +z, left +x.
@@ -788,7 +789,11 @@ pub fn swimmer(at: Vec3, yaw: f32, time: f32) -> Swimmer {
         rises: false,
     };
     let rest = bones().into_iter().map(|p| p * 0.001).collect();
-    Swimmer::new(stroke, rest, at, yaw, time)
+    Swimmer::new(stroke, rest, at, yaw, time).by(
+        &water::SALMON,
+        LONG * 0.001 * TIP,
+        &JOINTS.map(|x| x / TIP),
+    )
 }
 
 #[cfg(test)]

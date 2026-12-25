@@ -8,6 +8,7 @@ Foreplay's AI, for every game and everybody in it: characters, enemies, animals 
 | Characters | notice, search, fight in turns, hide, flee, follow, call for help, use things | `cast` |
 | Drives | levels that run down, relief, and finding out by oneself what helps | `drives`, `cradle` |
 | Inner life | memories, hearsay that can be wrong, strain, habits | `inner` |
+| Play | curiosity about anything new, games with friends and toys, boredom | `play` |
 | Living world | needs, money, jobs, friends, crime, police, wildlife, seasons, traffic, stories | `living` |
 
 Plain Rust with no renderer, no wall clock and no global chance, so the same seed gives the same lives on a server, in a browser and in a replay.
@@ -58,6 +59,26 @@ badly (`Cast::used`) stays as taste, and becomes a habit. Among near equals chan
 decides, so a crowd spreads. Spots are kept, ages are kept, and danger comes first.
 Use the name of a knack as the action and `foreplay_motion::using` performs it.
 Characters without a `Life` are exactly as they were.
+
+## Curious and playful
+
+`play::Spirit` says how curious, playful and bold somebody is, from 0 to 1. Dolphins have much of
+all three, children nearly as much, a deer has little, and a grown person keeps some.
+`Spirit::one` makes each a bit different.
+
+```rust
+use foreplay_eris::play::{Play, Sight, Sort, Spirit};
+
+let dog = cast.add(Character::new(Role::Bystander, 0, yard).playing(Play::new(Spirit::DOG.one(7), 0.9, 7)));
+cast.toys.push(Sight::new(Cast::TOYS, Sort::Toy, ball, 0.1));   // the game moves the toys
+let wish = cast.wish(dog);                                      // where to go, what to look at, a push for the ball
+```
+
+They come to look at what is new, go round it, look closely, push toys about, chase each other
+and let themselves be chased. What they know gets dull, and is worth a look again after some
+minutes. What looks back or moves stays interesting for longer. Shy ones look from farther
+away until they know a thing. Danger, a fight or a need always comes first. A game with bodies of its own can
+use `Play::step` without a cast: the dolphins of the reef in `foreplay-swell` do.
 
 ## The first life
 

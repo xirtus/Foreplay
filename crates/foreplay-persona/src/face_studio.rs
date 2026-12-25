@@ -15,7 +15,7 @@ use bevy_math::Vec3;
 use foreplay_people::{FaceMuscles, MicroPulse};
 use foreplay_people::basis::head_size_offset;
 
-use crate::aging::{age_head, creases_of};
+use crate::aging::{AGE_CONTROLS, AGE_PRESETS, AgeControls, age_head, creases_of};
 use crate::face_anthropometry::{FluctuatingAsymmetry, NaturalHairTone};
 use crate::face_build::{FaceBuild, FaceShift};
 use crate::face_cast::{CastMember, cast_member, default_cast_member};
@@ -24,11 +24,15 @@ use crate::face_sculpt::MEAN_HEIGHT_CM;
 use crate::face_space::{FaceParams, FaceRig, FaceRigError, vertex_normals};
 use crate::face_tissue::FaceTissue;
 use crate::face_tissue_dynamics::{BiophysicalChromophores, StrainSample, SurfaceStrainSolver};
+use crate::lid_shape::EyeShape;
 use crate::mouth::MouthRig;
 use crate::people_bridge::{
     HeadActor, HeadCarry, cc0_head_offsets, scan_face_offsets, shape_space,
 };
+use crate::person_draft::FaceMix;
+use crate::person_looks::{Looks, TeethLook};
 use crate::portrait::{Scene, Shadows, Shot, Stage, View};
+use crate::scalp_hair::{GrownStrand, HairOpacityMap, HairStyle};
 use crate::{PersonaBodyPreset, PersonaShapeSpace, preset_coefficients};
 
 /// A face as it is being edited: someone from the cast, and every change.
@@ -38,6 +42,22 @@ pub struct FaceDraft {
     pub cast: &'static str,
     pub controls: FaceControls,
     pub build: FaceBuild,
+    /// Others mixed into the face.
+    pub mix: FaceMix,
+    /// Teeth, eyes, skin and hair.
+    pub looks: Looks,
+    /// How they aged, one of [`AGE_PRESETS`] by name.
+    pub aged: Option<&'static str>,
+    /// What about their ageing was set by hand. The years are in `build`.
+    pub aging: AgeControls,
+}
+
+/// What a draft comes to, on top of its cast member.
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    /// The change of the head by build and mix.
+    pub shift: FaceShift,
+    pub params: FaceParams,
 }
 
 impl Default for FaceDraft {
@@ -48,6 +68,10 @@ impl Default for FaceDraft {
             cast: who.name,
             controls: FaceControls::default(),
             build: own_build(who),
+            mix: FaceMix::default(),
+            looks: Looks::default(),
+            aged: None,
+            aging: AgeControls::default(),
         }
     }
 }
@@ -61,13 +85,91 @@ impl FaceDraft {
             cast: who.name,
             controls: FaceControls::default(),
             build: own_build(who),
+            mix: FaceMix::default(),
+            looks: Looks::default(),
+            aged: None,
+            aging: AgeControls::default(),
         })
+    }
+
+    /// Whose face it starts from.
+    #[must_use]
+    pub fn member(&self) -> &'static CastMember {
+        cast_member(self.cast).unwrap_or_else(default_cast_member)
+    }
+
+    /// The build their own face has.
+    #[must_use]
+    pub fn own_build(&self) -> FaceBuild {
+        own_build(self.member())
+    }
+
+    /// Everything the draft changes about its person but the face's own
+    /// controls.
+    #[must_use]
+    pub fn resolve(&self) -> Resolved {
+        let mut made = self.without_looks();
+        self.looks.apply(&mut made.params);
+        if made.params.aging.is_some() {
+            made.params.aging = Some(self.age_controls(&made.params));
+        }
+        made
+    }
+
+    /// [`FaceDraft::resolve`] before [`FaceDraft::looks`]: what a look dial
+    /// shows until somebody turns it.
+    #[must_use]
+    pub fn without_looks(&self) -> Resolved {
+        let who = self.member();
+        let mut params = who.params();
+        let own = own_build(who);
+        // People with `aging` carry their years there, not in their build.
+        let ages = params.aging.is_some();
+        let mut shift = own.shift_to(&FaceBuild {
+            age_years: if ages { own.age_years } else { self.build.age_years },
+            ..self.build
+        });
+        for (s, m) in shift.scan.iter_mut().zip(self.mix.scan_change(who)) {
+            *s += m;
+        }
+        shift.controls.add_from(&self.mix.control_change(who), 1.0);
+        self.mix.apply_params(&mut params);
+        let mut controls = shift.controls.clone();
+        controls.add_from(&self.controls, 1.0);
+        controls.apply_params(&mut params);
+        FaceShift {
+            controls: FaceControls::default(),
+            ..shift.clone()
+        }
+        .apply_params(&mut params);
+        if ages {
+            params.age_years = self.build.age_years;
+        }
+        Resolved { shift, params }
+    }
+
+    /// Their way of ageing at the age they have now: the preset, and over it
+    /// what was set by hand.
+    fn age_controls(&self, params: &FaceParams) -> AgeControls {
+        let natural = AgeControls::default().for_face(params);
+        let mut out = self.aged.and_then(|n| AgeControls::preset(n, &natural)).unwrap_or_default();
+        for c in &AGE_CONTROLS {
+            if let Some(v) = self.aging.get(c.name).filter(|_| c.name != "age") {
+                out.set(c.name, v);
+            }
+        }
+        out
     }
 
     /// True for the cast member's own face.
     #[must_use]
     pub fn is_untouched(&self) -> bool {
-        self.controls.is_neutral() && Self::of(self.cast).is_some_and(|own| own.build == self.build)
+        self.controls.is_neutral()
+            && self.mix.is_none()
+            && self.looks.is_none()
+            && self.aged.is_none()
+            && self.aging.is_natural()
+            && own_build(self.member()) == self.build
     }
 
     /// Reads what [`std::fmt::Display`] writes: `cast=`, `build=` and
@@ -102,6 +204,13 @@ impl FaceDraft {
         }
         draft.build.age_years = draft.build.age_years.clamp(18.0, 95.0);
         draft.controls = FaceControls::parse(line("controls").unwrap_or(""))?;
+        draft.mix = FaceMix::parse(line("mix").unwrap_or(""), line("parts").unwrap_or(""))?;
+        draft.looks = Looks::parse(line("looks").unwrap_or(""))?;
+        draft.aging = AgeControls::parse(line("aging").unwrap_or(""))?;
+        if let Some(name) = line("aged").map(str::trim) {
+            let known = AGE_PRESETS.iter().find(|p| p.0 == name);
+            draft.aged = Some(known.ok_or_else(|| format!("no way to age called \"{name}\""))?.0);
+        }
         Ok(draft)
     }
 }
@@ -115,7 +224,20 @@ impl std::fmt::Display for FaceDraft {
             "build=estrogen={},testosterone={},age={},body_fat={},muscle={}",
             b.estrogen, b.testosterone, b.age_years, b.body_fat, b.muscle
         )?;
-        writeln!(f, "controls={}", self.controls)
+        writeln!(f, "controls={}", self.controls)?;
+        let [mix, parts] = self.mix.lines();
+        for (name, text) in [
+            ("mix", mix),
+            ("parts", parts),
+            ("looks", self.looks.to_string()),
+            ("aged", self.aged.unwrap_or_default().to_owned()),
+            ("aging", self.aging.to_string()),
+        ] {
+            if !text.is_empty() {
+                writeln!(f, "{name}={text}")?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -127,15 +249,24 @@ fn own_build(who: &CastMember) -> FaceBuild {
 }
 
 /// Steps back and forward through a draft's changes.
-#[derive(Debug, Clone, Default)]
-pub struct History {
-    past: Vec<FaceDraft>,
-    future: Vec<FaceDraft>,
+#[derive(Debug, Clone)]
+pub struct History<T = FaceDraft> {
+    past: Vec<T>,
+    future: Vec<T>,
 }
 
-impl History {
+impl<T> Default for History<T> {
+    fn default() -> Self {
+        Self {
+            past: Vec::new(),
+            future: Vec::new(),
+        }
+    }
+}
+
+impl<T: PartialEq> History<T> {
     /// Remembers `before` as one step, if the draft has changed since.
-    pub fn record(&mut self, before: FaceDraft, now: &FaceDraft) {
+    pub fn record(&mut self, before: T, now: &T) {
         const MOST: usize = 200;
         if before == *now {
             return;
@@ -148,12 +279,12 @@ impl History {
     }
 
     /// One step back; false if there is none.
-    pub fn undo(&mut self, draft: &mut FaceDraft) -> bool {
+    pub fn undo(&mut self, draft: &mut T) -> bool {
         step(&mut self.past, &mut self.future, draft)
     }
 
     /// One step forward again.
-    pub fn redo(&mut self, draft: &mut FaceDraft) -> bool {
+    pub fn redo(&mut self, draft: &mut T) -> bool {
         step(&mut self.future, &mut self.past, draft)
     }
 
@@ -168,7 +299,7 @@ impl History {
     }
 }
 
-fn step(from: &mut Vec<FaceDraft>, to: &mut Vec<FaceDraft>, draft: &mut FaceDraft) -> bool {
+fn step<T>(from: &mut Vec<T>, to: &mut Vec<T>, draft: &mut T) -> bool {
     let Some(next) = from.pop() else {
         return false;
     };
@@ -185,6 +316,8 @@ pub struct Look {
     pub yaw: f32,
     pub pitch: f32,
     pub zoom: f32,
+    /// Where the camera looks, right and up from the middle of the head (metres).
+    pub aim: [f32; 2],
     pub muscles: FaceMuscles,
     /// Seconds into their own resting face, under `muscles`
     /// ([`foreplay_people::RestingFace`]); `None` leaves the plain shape.
@@ -214,6 +347,7 @@ impl Default for Look {
             yaw: 0.0,
             pitch: 0.0,
             zoom: 1.0,
+            aim: [0.0; 2],
             muscles: FaceMuscles::default(),
             alive: Some(0.0),
             pulse: None,
@@ -290,8 +424,7 @@ impl Picture {
 /// Everything about a cast member that no change touches.
 struct Sitter {
     who: &'static CastMember,
-    params: FaceParams,
-    build: FaceBuild,
+    eyes: EyeShape,
     rig: FaceRig,
     height: f32,
     head: Vec<Vec3>,
@@ -316,16 +449,40 @@ struct Calm {
     strain_scratch: Vec<StrainSample>,
 }
 
+/// Hair grown for a picture, and what it was grown for.
+struct KeptHair {
+    key: HairKey,
+    hair: Vec<GrownStrand>,
+    cover: Vec<f32>,
+    light: [Option<HairOpacityMap>; 2],
+}
+
+#[derive(PartialEq)]
+struct HairKey {
+    who: &'static str,
+    style: HairStyle,
+    colour: Vec3,
+    age: f32,
+    grey: f32,
+    roots: f32,
+    dye: f32,
+    turn: [f32; 2],
+}
+
 /// Draws drafts.
 pub struct FaceStudio {
     space: &'static PersonaShapeSpace,
     mean_cm: Vec<Vec3>,
     carry: HeadCarry,
     mouth: MouthRig,
+    /// The teeth `mouth` was made with.
+    teeth: TeethLook,
     sitter: Option<Sitter>,
     calm: Option<Calm>,
     /// The last expression drawn on this sitter and how far it moved the head.
     worn: Option<(FaceMuscles, Vec<Vec3>)>,
+    /// The quick hair of the last picture, for while something else moves.
+    hair: Option<KeptHair>,
     /// Gives up a finished picture that is no longer wanted.
     stop: Arc<AtomicBool>,
 }
@@ -352,10 +509,12 @@ impl FaceStudio {
             space,
             carry: HeadCarry::new(&space.mean, &space.faces),
             mouth: MouthRig::new(&mean_cm),
+            teeth: TeethLook::default(),
             mean_cm,
             sitter: None,
             calm: None,
             worn: None,
+            hair: None,
             stop: Arc::default(),
         }
     }
@@ -494,6 +653,7 @@ impl FaceStudio {
             yaw: look.yaw,
             pitch: look.pitch,
             zoom: look.zoom,
+            aim: look.aim,
             low_key: true,
             strands: match (look.hair, look.fine) {
                 (false, _) => 0,
@@ -510,8 +670,36 @@ impl FaceStudio {
             ao_rays: if look.fine { 32 } else { 0 },
             ..Shot::default()
         };
+        // Growing hair takes longer than the rest of a quick picture, and hardly
+        // moves while a nose does.
+        let key = HairKey {
+            who: sitter.who.name,
+            style: scene.params.hair,
+            colour: scene.params.hair_colour,
+            age: scene.params.age_years,
+            grey: scene.grey(),
+            roots: scene.params.dark_roots,
+            dye: scene.params.hair_dye,
+            turn: [look.yaw, look.pitch],
+        };
+        if let Some(kept) = self
+            .hair
+            .take_if(|k| !look.fine && look.hair && k.key == key)
+        {
+            (scene.hair, scene.hair_cover) = (kept.hair, kept.cover);
+            [scene.hair_key, scene.hair_sky] = kept.light;
+            scene.hair_kept = true;
+        }
         let (rgb, stage) =
             scene.draw_staged(Some(&sitter.rig), &calm.controls, sitter.height, &shot);
+        if !look.fine && look.hair {
+            self.hair = Some(KeptHair {
+                key,
+                hair: scene.hair,
+                cover: scene.hair_cover,
+                light: [scene.hair_key, scene.hair_sky],
+            });
+        }
         let scale = sitter.height / MEAN_HEIGHT_CM;
         let points = marks.into_iter().filter_map(|(name, side, at, normal)| {
             let placed = stage.place(at);
@@ -537,11 +725,9 @@ impl FaceStudio {
     }
 
     fn sit(&mut self, draft: &FaceDraft) -> Result<(), FaceRigError> {
-        if self
-            .sitter
-            .as_ref()
-            .is_some_and(|s| s.who.name == draft.cast)
-        {
+        if self.sitter.as_ref().is_some_and(|s| {
+            s.who.name == draft.cast && s.eyes == draft.looks.eye_shape.unwrap_or(s.who.groom.eyes)
+        }) {
             return Ok(());
         }
         let Some(who) = cast_member(draft.cast) else {
@@ -549,6 +735,8 @@ impl FaceStudio {
         };
         let space = self.space;
         let mut params = who.params();
+        params.eye_shape = draft.looks.eye_shape.unwrap_or(params.eye_shape);
+        let eyes = params.eye_shape;
         let face = who.face();
         let sex = params.sex_spectrum;
         let preset = if sex < 0.5 {
@@ -578,8 +766,7 @@ impl FaceStudio {
         }
         self.sitter = Some(Sitter {
             who,
-            params,
-            build: own_build(who),
+            eyes,
             rig,
             height,
             head,
@@ -597,14 +784,14 @@ impl FaceStudio {
         if self.calm.as_ref().is_some_and(|c| c.draft == *draft) {
             return;
         }
-        // People with `aging` carry their years there, not in their build.
-        let ages = sitter.params.aging.is_some();
-        let age_years = if ages { sitter.build.age_years } else { draft.build.age_years };
-        let shift = sitter.build.shift_to(&FaceBuild { age_years, ..draft.build });
+        let Resolved { shift, mut params } = draft.resolve();
         let mut controls = shift.controls.clone();
         controls.add_from(&draft.controls, 1.0);
-        let mut params = sitter.params.clone();
-        controls.apply_params(&mut params);
+        let teeth = params.teeth.shape_only();
+        if teeth != self.teeth {
+            self.mouth = MouthRig::with_teeth(&self.mean_cm, &teeth);
+            self.teeth = teeth;
+        }
         let mut head = sitter.head.clone();
         let k = sitter.height * 100.0 / MEAN_HEIGHT_CM;
         if !shift.is_none() {
@@ -612,11 +799,6 @@ impl FaceStudio {
                 *p += d * k;
             }
         }
-        FaceShift {
-            controls: FaceControls::default(),
-            ..shift
-        }
-        .apply_params(&mut params);
         let mut shape = controls.clone();
         shape.add_from(&sitter.who.sides(), 1.0);
         let moves = shape.offsets(&FaceMesh {
@@ -629,8 +811,7 @@ impl FaceStudio {
         for (p, d) in head.iter_mut().zip(moves) {
             *p += d;
         }
-        if ages {
-            params.age_years = draft.build.age_years;
+        if params.aging.is_some() {
             let scale = sitter.height / MEAN_HEIGHT_CM;
             age_head(&mut head, &self.mean_cm, &self.space.faces, &sitter.rig.eyes, scale, &mut params);
         }

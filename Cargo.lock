@@ -2074,11 +2074,19 @@ dependencies = [
 name = "foreplay-face-studio"
 version = "1.1.0"
 dependencies = [
+ "bevy_math",
  "eframe",
  "egui",
+ "egui-wgpu",
+ "foreplay-eyes",
  "foreplay-motion",
  "foreplay-people",
  "foreplay-persona",
+ "foreplay-skin",
+ "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=e0191c1)",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
