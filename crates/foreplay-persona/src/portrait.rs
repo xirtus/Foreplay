@@ -13,14 +13,14 @@ use crate::face_detail::{
     skin_roughness,
 };
 use crate::face_space::{FaceParams, FaceRegions, FaceRig};
-use crate::mouth::MouthMesh;
+use crate::mouth::{MouthMaterial, MouthMesh};
 use crate::people_bridge::lash_length;
 use crate::scalp_hair::{
     GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair, brow_colour, shade_hair,
 };
 use crate::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, portrait_lights,
-    shade_eye, shade_mouth, shade_skin, studio_sky,
+    shade_eye, shade_mouth_tinted, shade_skin, studio_sky,
 };
 use crate::{EyeGlobe, FaceHairStrand as HairStrand};
 
@@ -101,6 +101,8 @@ pub struct Scene {
     pub hair_cover: Vec<f32>,
     pub hair_key: Option<HairOpacityMap>,
     pub hair_sky: Option<HairOpacityMap>,
+    /// The hair and its shade are from an earlier picture and stay as they are.
+    pub hair_kept: bool,
     /// Teeth, gums, tongue and mouth cavity.
     pub mouth: MouthMesh,
     /// Where each eye looks away from the camera, `[left, right]`: sideways
@@ -122,11 +124,12 @@ pub struct Scene {
 
 impl Scene {
     /// The share of hairs that have lost their colour.
-    fn grey(&self) -> f32 {
-        match &self.params.aging {
+    pub(crate) fn grey(&self) -> f32 {
+        let grown = match &self.params.aging {
             Some(a) => a.for_face(&self.params).grey.clamp(0.0, 1.0),
             None => ((self.params.age_years - 45.0) / 30.0).clamp(0.0, 0.8),
-        }
+        };
+        grown * (1.0 - self.params.hair_dye)
     }
 
     /// True once the picture is given up ([`Scene::stop`]): what is drawn from
@@ -572,6 +575,8 @@ pub struct Shot {
     pub yaw: f32,
     pub pitch: f32,
     pub zoom: f32,
+    /// Where the camera looks, right and up from the usual middle (metres).
+    pub aim: [f32; 2],
     /// Height of the camera over what it looks at (metres).
     pub rise: Option<f32>,
     /// A close softbox and a dark room, in place of the studio.
@@ -598,6 +603,7 @@ impl Default for Shot {
             yaw: 0.0,
             pitch: 0.0,
             zoom: 1.0,
+            aim: [0.0; 2],
             rise: None,
             low_key: false,
             flat: false,
@@ -711,6 +717,7 @@ impl Scene {
         // The long lens looks down a little: a relaxed head sits a few degrees lower
         // than the rest pose.
         let rise = shot.rise.unwrap_or(if shot.view == View::Long { 0.075 } else { 0.01 });
+        let target = target + Vec3::new(shot.aim[0], shot.aim[1], 0.0);
         let camera = Camera::look(
             target + Vec3::new(0.0, rise, dist),
             target,
@@ -729,6 +736,9 @@ impl Scene {
             eyes = r.eyes(&self.pos, stage.camera.eye);
         }
         controls.apply_eyes(&mut eyes);
+        for eye in &mut eyes {
+            eye.look = self.params.eye_look;
+        }
         for (eye, [side, up]) in eyes.iter_mut().zip(self.look) {
             let turn = Mat3::from_rotation_y((side * 33.0).to_radians())
                 * Mat3::from_rotation_x((-up * 24.0).to_radians());
@@ -765,7 +775,7 @@ impl Scene {
 
     /// Grows the scalp hair.
     pub fn grow_hair(&mut self, r: &FaceRig, height: f32, shot: &Shot) {
-        if self.params.hair != HairStyle::None && shot.strands > 0 {
+        if self.params.hair != HairStyle::None && shot.strands > 0 && !self.hair_kept {
             let rest = &self.rest_cm[..self.face_n];
             let scalp = ScalpHair::new(rest, &r.skin_faces, shot.strands * 2, self.params.seed ^ 0xA11);
             let hp = HairParams {
@@ -874,7 +884,7 @@ impl Scene {
                 }
             });
         }
-        if !self.hair.is_empty() {
+        if !self.hair.is_empty() && !self.hair_kept {
             // Opacity one hair adds to a texel (hair width / texel size).
             let dens = 0.00007 / (2.0 * half / 1024.0) * 1.5;
             self.hair_key = Some(HairOpacityMap::build(
@@ -912,6 +922,7 @@ impl Scene {
     /// Colours every sample: skin, eyes and mouth, without hair.
     #[must_use]
     pub fn shade(&self, cam: &Camera, lights: &[SkinLight], shot: &Shot) -> (Vec<Vec3>, Vec<Sample>) {
+        let (enamel, gums) = (self.params.teeth.enamel(), self.params.teeth.gums());
         let (w, h, ss) = (shot.width, shot.height, shot.samples);
         let (gw, gh) = (w * ss, h * ss);
         let mut g = vec![
@@ -999,8 +1010,14 @@ impl Scene {
                                 if n.dot(v) < 0.0 {
                                     n = -n;
                                 }
-                                shade_mouth(
-                                    m.material[sm.tri as usize],
+                                let mat = m.material[sm.tri as usize];
+                                let tint = match mat {
+                                    MouthMaterial::Enamel => enamel,
+                                    MouthMaterial::Gum => gums,
+                                    _ => Vec3::ONE,
+                                };
+                                shade_mouth_tinted(
+                                    mat,
                                     p,
                                     n,
                                     v,
@@ -1009,6 +1026,7 @@ impl Scene {
                                     fs(mouth_ao),
                                     lights,
                                     |n| studio_sky(n) * scene.ambient,
+                                    tint,
                                 )
                             }
                             k => {

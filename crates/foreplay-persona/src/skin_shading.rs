@@ -687,6 +687,25 @@ pub fn shade_mouth(
     lights: &[SkinLight],
     sky: impl Fn(Vec3) -> Vec3,
 ) -> Vec3 {
+    shade_mouth_tinted(mat, p, n, v, rest_cm, edge, ao, lights, sky, Vec3::ONE)
+}
+
+/// [`shade_mouth`] with the surface's own colour multiplied by `tint`
+/// ([`crate::person_looks::TeethLook::enamel`]).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn shade_mouth_tinted(
+    mat: crate::mouth::MouthMaterial,
+    p: Vec3,
+    n: Vec3,
+    v: Vec3,
+    rest_cm: Vec3,
+    edge: f32,
+    ao: f32,
+    lights: &[SkinLight],
+    sky: impl Fn(Vec3) -> Vec3,
+    tint: Vec3,
+) -> Vec3 {
     use crate::mouth::MouthMaterial as M;
     let grain = crate::face_detail::fbm(rest_cm * 9.0, 2, 0x7ee7);
     let (albedo, rough, wrap) = match mat {
@@ -718,6 +737,7 @@ pub fn shade_mouth(
         }
         M::Cavity => (Vec3::new(0.3, 0.07, 0.07), 0.3, 0.5),
     };
+    let albedo = albedo * tint;
     let depth = crate::mouth::mouth_depth(rest_cm);
     // Direct light is already blocked by the shadow maps; depth stands in
     // for the light lost bouncing around inside the mouth.
@@ -814,20 +834,20 @@ mod tests {
 pub fn grown_eye(eye: &EyeGlobe, iris: IrisColour, seed: u32) -> std::sync::Arc<foreplay_eyes::Eye> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
-    type Key = (u8, u32, u32, u32, u32);
+    type Key = (u8, u32, u32, u32, u32, [u32; 13], bool);
     static CACHE: OnceLock<Mutex<HashMap<Key, Arc<foreplay_eyes::Eye>>>> = OnceLock::new();
-    let preset = match iris {
-        IrisColour::Brown => foreplay_eyes::IrisPreset::Brown,
-        IrisColour::Hazel => foreplay_eyes::IrisPreset::Hazel,
-        IrisColour::Green => foreplay_eyes::IrisPreset::Green,
-        IrisColour::Blue => foreplay_eyes::IrisPreset::Blue,
-    };
     let mm = |m: f32| (m * 1000.0 * 64.0).round() as u32;
-    let key = (iris as u8, seed, mm(eye.radius), mm(eye.iris_radius), mm(eye.pupil_radius));
+    // The two sides are the same eye unless they were given other colours.
+    let odd = eye.look.colour[0] != eye.look.colour[1] && eye.side < 0.0;
+    let key = (iris as u8, seed, mm(eye.radius), mm(eye.iris_radius), mm(eye.pupil_radius), eye.look.key(), odd);
     let mut map = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().expect("eye cache");
+    // Someone turning an eye dial passes hundreds of eyes nobody needs again.
+    if map.len() > 256 && !map.contains_key(&key) {
+        map.clear();
+    }
     map.entry(key)
         .or_insert_with(|| {
-            let mut r = foreplay_eyes::EyeRecipe::preset(preset, seed);
+            let mut r = eye.look.recipe(eye.side, iris, seed);
             let mut a = r.anatomy.scaled_to(eye.radius * 1000.0);
             a.limbus_radius = eye.iris_radius * 1000.0;
             a.pupil_radius = eye.pupil_radius * 1000.0;

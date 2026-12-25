@@ -1423,11 +1423,9 @@ impl CastMember {
     }
 }
 
-/// A cast member as a posable game person.
-///
-/// # Errors
-/// As [`Person::new`].
-pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
+/// The body a cast member has of their own.
+#[must_use]
+pub fn cast_body(c: &CastMember) -> PersonRecipe {
     let height = |usual: f32| if c.groom.tall > 0.0 { c.groom.tall } else { usual };
     // The usual build at any height, unless they have their own.
     let kg = |usual: f32, at: f32, h: f32| if c.groom.build > 0.0 { c.groom.build } else { usual / (at * at) } * h * h;
@@ -1438,15 +1436,39 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
         let h = height(1.68);
         PersonRecipe::woman(1, h, kg(59.0, 1.68, h))
     };
+    PersonRecipe { skin_tone: c.skin_tone, ..base }
+}
+
+/// A cast member as a posable game person.
+///
+/// # Errors
+/// As [`Person::new`].
+pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
+    cast_person_with(c, &cast_body(c), c.groom.eyes)
+}
+
+/// A cast member's face on any body. A body with moved sliders also gets its
+/// muscle definition.
+///
+/// # Errors
+/// As [`Person::new`].
+pub fn cast_person_with(
+    c: &CastMember,
+    body: &PersonRecipe,
+    eyes: EyeShape,
+) -> Result<Person, PersonError> {
     let face = c.face();
     let recipe = PersonRecipe {
         face_variety: 0.0,
-        skin_tone: c.skin_tone,
         sculpted_head: face.sculpted_head,
         scan_face: if face.scan.is_some() { 1.0 } else { 0.0 },
-        ..base
+        ..body.clone()
     };
+    let shaped = !body.body.is_scan() || !body.layers.is_none();
     let mut p = match &face.scan {
+        scan if shaped => {
+            crate::people_bridge::defined_person(&recipe, scan.as_ref().map(|s| &s[..]))?
+        }
         Some(scan) => Person::with_scan_face(&recipe, &scan[..])?,
         None => Person::new(&recipe)?,
     };
@@ -1454,8 +1476,8 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
         Shape::Look(..) => sculpt_face(&mut p, &face.sculpt),
         _ => face.apply(&mut p),
     }
-    if c.groom.eyes != EyeShape::Round {
-        shape_eyes(&mut p, c.groom.eyes);
+    if eyes != EyeShape::Round {
+        shape_eyes(&mut p, eyes);
     }
     c.sides().apply(&mut p).map_err(|e| PersonError::Pose(e.to_string()))?;
     p.set_resting_face(c.resting_face());
