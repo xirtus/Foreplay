@@ -59,6 +59,8 @@ pub mod gull;
 mod hare;
 mod hare_coat;
 mod hide;
+pub mod croc;
+mod croc_body;
 pub mod hammerhead;
 pub mod hippo;
 pub mod honey_bee;

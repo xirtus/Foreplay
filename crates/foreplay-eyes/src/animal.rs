@@ -148,6 +148,10 @@ pub enum AnimalEye {
     Ostrich,
     /// Red brown under heavy round lids, a short lying bar.
     Hippo,
+    /// Green gold, an upright slit; it fills the whole opening.
+    Crocodile,
+    /// Brown to silver, an upright slit.
+    Alligator,
     /// Dark amber brown with a large round pupil, high on the side of the head.
     Hare,
     /// So dark that iris and pupil are one, round.
@@ -223,6 +227,8 @@ impl AnimalEye {
             Self::Jackass => 9.4,
             Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
+            Self::Crocodile => 14.5,
+            Self::Alligator => 13.0,
             Self::Hare => 8.7,
             Self::Squirrel => 5.3,
         }
@@ -248,6 +254,7 @@ impl AnimalEye {
             }
             Self::Horse | Self::Zebra | Self::Camel => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
             Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
+            Self::Crocodile | Self::Alligator => (0.30, Vec3::new(1.2, 1.2, 1.2), 0.10),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
             | Self::Parrotfish
@@ -350,6 +357,28 @@ impl AnimalEye {
                     [1.30, 0.88],
                     [0.026, 0.0085, 0.0050],
                     [0.044, 0.0145, 0.0075],
+                    RUFF,
+                )
+            },
+            Self::Crocodile => Look {
+                white: Vec3::new(0.10, 0.070, 0.040),
+                ..look(
+                    0.82,
+                    0.40,
+                    [0.21, 1.55],
+                    [0.056, 0.050, 0.014],
+                    [0.098, 0.092, 0.028],
+                    RUFF,
+                )
+            },
+            Self::Alligator => Look {
+                white: Vec3::new(0.080, 0.052, 0.034),
+                ..look(
+                    0.82,
+                    0.40,
+                    [0.21, 1.55],
+                    [0.021, 0.014, 0.008],
+                    [0.040, 0.028, 0.017],
                     RUFF,
                 )
             },

@@ -18,6 +18,7 @@ pub enum Wild {
     /// Any cat but the lynx.
     Cat(Cat),
     Hippo,
+    Croc(crate::croc::Croc),
     /// How much of the winter coat is through, in hundredths.
     Hare { white: u8 },
     Squirrel,
@@ -98,6 +99,13 @@ impl Skin {
                 hair: 0.0,
                 rough: 0.40,
             },
+            Wild::Croc(who) => {
+                return Spot {
+                    colour: crate::croc_body::hide(who).dye(q).0,
+                    hair: 0.0,
+                    rough: 0.45,
+                };
+            }
             Wild::Hare { white } => self.hare_at(&place, n, f32::from(white) * 0.01, bones),
             Wild::Squirrel => self.squirrel_at(&place, n, bones),
             Wild::Elk { bull } => self.elk_at(&place, n, bull),
@@ -946,8 +954,8 @@ impl Skin {
                 };
                 (c, vec3(0.070, 0.050, 0.038), hair)
             }
-            // Its ears are part of its skin.
-            Wild::Hippo => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
+            // Their ears are part of the skin.
+            Wild::Hippo | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
             Wild::Camel => {
                 let c = if inside { 0.62 } else { 1.0 };
                 (
