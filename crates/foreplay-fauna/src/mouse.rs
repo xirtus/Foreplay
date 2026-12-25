@@ -51,7 +51,7 @@ pub(crate) const SKULL: Skull = Skull {
     // Chin and lower jaw.
     (Mid(HEAD), [0.0, -3.2, -2.5], [0.0, -14.0, -3.2], 1.0, 4.0, 1.15, 1.2),
     // Round cheeks under the ears.
-    (Side(HEAD), [3.4, -8.6, -1.5], [4.9, -16.5, -1.6], 2.7, 4.8, 1.0, 2.6),
+    (Side(HEAD), [4.2, -8.8, -1.5], [5.3, -16.5, -1.6], 2.7, 4.8, 1.0, 2.6),
     // The tip of the nose.
     (Mid(HEAD), [0.0, -0.9, 0.25], [0.0, -0.1, 0.15], 0.85, 0.72, 1.25, 0.6),
     ],
@@ -177,7 +177,7 @@ impl Plan {
                 dog: None,
             }
             // Its trunk against its height, from a photograph from the side.
-            .shorter(0.80),
+            .shorter_behind(0.20, 0.72),
         )
     }
 }
