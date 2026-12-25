@@ -130,12 +130,12 @@ pub const GREYHOUND: Breed = Breed {
         ("body.tuck", 1.0),
         ("leg.long", 0.3),
         ("leg.thick", -0.7),
-        ("neck.long", 0.9),
-        ("neck.thick", -0.8),
-        ("head.big", -0.35),
+        ("neck.long", 1.0),
+        ("neck.thick", -1.0),
+        ("head.big", -0.55),
         ("head.wide", -1.0),
         ("head.stop", -1.0),
-        ("muzzle.long", 0.5),
+        ("muzzle.long", 0.95),
         ("muzzle.wide", -1.0),
         ("muzzle.deep", -0.9),
         ("lip.hang", -0.8),
@@ -562,7 +562,8 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         (Side(HEAD), [28.0 * w, z(0.52), 2.0], [38.0 * w, z(0.98), 4.0], 20.0 * v, 22.0 * v, 1.0, 12.0),
         (Side(HEAD), [24.0 * w, z(0.21), -3.0 - 5.5 * hang], [33.0 * w, z(0.68), -7.0 - 9.0 * hang], 13.0, 15.5, 1.0, 10.0),
         // The lower jaw.
-        (Mid(HEAD), [0.0, -34.0, -18.0], [0.0, z(0.85), -25.0], 10.0, 17.0, 0.95 * w, 5.0),
+        (Mid(HEAD), [0.0, -34.0, -16.5], [0.0, z(0.85), -25.0], 9.0, 17.0, 0.95 * w, 5.0),
+        (Mid(HEAD), [0.0, -32.0, -14.5], [0.0, z(0.55), -18.0], 8.5, 11.0, 2.0 * w, 8.0),
         (Side(HEAD), [17.0 * w, z(0.75), -22.0], [37.0 * c, b(38.0), -9.0], 14.0, 22.0, 1.0, 22.0),
         // Cheekbones, and the muscle that shuts the jaw.
         (Side(HEAD), [42.0 * c, b(-2.0), 28.0], [52.0 * c, b(40.0), 38.0], 12.0, 18.0, 1.0, 26.0),
@@ -726,7 +727,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         Some("fawn") => [
             [0.36, 0.215, 0.110],
             [0.50, 0.350, 0.210],
-            [0.30, 0.170, 0.085],
+            [0.36, 0.220, 0.118],
         ],
         Some("rust") => [
             [0.215, 0.092, 0.038],

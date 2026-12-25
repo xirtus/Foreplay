@@ -146,7 +146,7 @@ impl Skin {
                     * smooth(look.eye.z - 46.0, look.eye.z - 30.0, m.z + 6.0 * p.w);
                 let spot = vec2(
                     (m.x - look.eye.x + 9.0) / 7.0,
-                    (m.y - look.eye.y - 19.0) / 6.0,
+                    (m.y - look.eye.y - 17.5) / 5.6,
                 );
                 let spot = smooth(1.15, 0.65, spot.length() + 0.25 * p.w);
                 blend(&mut c, black, 1.0);
