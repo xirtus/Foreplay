@@ -68,11 +68,11 @@ pub enum Job {
 
 /// Where a muscle holds on: how far along which bone, and on which side of it
 /// (outward, up, ahead).
-type Hold = (On, f32, [f32; 3]);
+pub(crate) type Hold = (On, f32, [f32; 3]);
 
 /// Name, job, front leg or hind, radius in hip heights, how many times wider
 /// than round, and the holds.
-type Line = (&'static str, Job, bool, f32, f32, &'static [Hold]);
+pub(crate) type Line = (&'static str, Job, bool, f32, f32, &'static [Hold]);
 
 use Job::{Back, Neck, Swing};
 use On::{Blade, Cannon, Foot, Lower, Trunk, Upper};
@@ -213,8 +213,10 @@ impl Node {
 impl Plan {
     /// Every muscle, laid under the skin of this animal.
     pub fn muscles(&self) -> Vec<Muscle> {
-        crate::flesh::each(MUSCLES.len() * 2, |i| {
-            let (name, job, front, radius, wide, holds) = MUSCLES[i / 2];
+        let croc = crate::croc_body::who(self).is_some();
+        let list = if croc { crate::croc_body::MUSCLES } else { MUSCLES };
+        crate::flesh::each(list.len() * 2, |i| {
+            let (name, job, front, radius, wide, holds) = list[i / 2];
             // Hunters bite with a temporal muscle that covers the skull.
             let bite = match (self.paws, name) {
                 (Some(_), "temporalis") => 2.4,

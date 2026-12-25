@@ -373,8 +373,14 @@ impl Croc {
         );
         let upper = dome(m.x, q.y - l, ahead, vec3(w, t - l, nose), 2.7).max(l - q.y - 0.004);
         let under = 0.94 - 0.03 * smooth(0.25, 0.10, s);
-        let lower = dome(m.x, l - q.y, ahead + 0.008, vec3(w * under, l - b, nose), 2.3)
-            .max(q.y - l - 0.004);
+        let lower = dome(
+            m.x,
+            l - q.y,
+            ahead + 0.008,
+            vec3(w * under, l - b, nose),
+            2.3,
+        )
+        .max(q.y - l - 0.004);
         let mut d = join(upper, lower, 0.006);
         // The flat roof behind the eyes, with a sharp edge over the ear.
         let r = along(f.roof, s);
@@ -394,7 +400,14 @@ impl Croc {
         let e = m - f.eye;
         let brow = egg(e - vec3(-0.020, 0.013, 0.022), vec3(0.046, 0.043, 0.105));
         d = join(d, brow, 0.030);
-        d = cut(d, egg(q - vec3(0.0, f.brow + 0.022, -0.665), vec3(0.030, 0.050, 0.10)), 0.030);
+        d = cut(
+            d,
+            egg(
+                q - vec3(0.0, f.brow + 0.022, -0.665),
+                vec3(0.030, 0.050, 0.10),
+            ),
+            0.030,
+        );
         // The knob of the nostrils, and the nostrils: two half moons.
         let [kz, ky, kw] = f.knob;
         let n = q - vec3(0.0, ky - 0.026, -kz);
@@ -406,8 +419,8 @@ impl Croc {
         d = cut(d, hole, 0.0050);
         // The ear: a slit under the edge of the roof, closed by a long flap.
         let at = vec3(along(f.roof, s) + 0.004, high - 0.026, 0.0);
-        let ear = (vec2(m.x - at.x, (q.y - at.y) * 1.0).length() - 0.0055)
-            .max((s - 0.835).abs() - 0.065);
+        let ear =
+            (vec2(m.x - at.x, (q.y - at.y) * 1.0).length() - 0.0055).max((s - 0.835).abs() - 0.065);
         d = cut(d, ear, 0.010);
         // The lips do not quite meet.
         let gap = self.mouth(q).abs() - 0.0016;
@@ -436,7 +449,13 @@ impl Croc {
         // An almond: long, with a corner ahead that dips and one behind.
         let long = 0.0350;
         let p = vec2(e.x - 0.0010, e.y - 0.07 * e.x);
-        let tall = if p.y > 0.0 { 0.0172 } else { 0.0166 };
+        // A crocodile looks out from under a lowered lid.
+        let above = if self == Self::Crocodile {
+            0.0128
+        } else {
+            0.0158
+        };
+        let tall = if p.y > 0.0 { above } else { 0.0166 };
         let t = p.x / long;
         let over = (p.x.abs() - long).max(0.0);
         let k = t.abs().min(1.0);
@@ -471,7 +490,11 @@ impl Croc {
         for (at, deep, wide) in [(0.0135, 0.0022, 0.0016), (0.0225, 0.0016, 0.0020)] {
             let x = (s - at - 0.0022 * own) / wide;
             let part = smooth(-0.5, 0.4, noise(e * 45.0 + at * 900.0));
-            d += deep * part * (-x * x).exp() * smooth(0.0, 0.010, e.z) * smooth(0.006, 0.0, d.abs());
+            d += deep
+                * part
+                * (-x * x).exp()
+                * smooth(0.0, 0.010, e.z)
+                * smooth(0.006, 0.0, d.abs());
         }
         let hole = s - 0.0004 - 0.35 * (out - BALL).clamp(0.0, 0.005);
         d = cut(d, hole.max(-e.z), 0.0014);
@@ -493,7 +516,11 @@ impl Croc {
         let jaw = low.max(smooth(0.055, 0.030, self.mouth(q).abs())) * smooth(1.02, 0.94, s);
         let many = if gator { 21.0 } else { 23.0 };
         let (gap, _) = cells(bent(q, 0.010, 14.0) * vec3(1.0, 1.0, 0.85) * many);
-        let on = if gator { 0.30 + 0.5 * smooth(0.55, 0.8, s) } else { 1.0 };
+        let on = if gator {
+            0.30 + 0.5 * smooth(0.55, 0.8, s)
+        } else {
+            1.0
+        };
         let crack = smooth(0.085, 0.0, gap) * on * (0.35 + 0.65 * jaw);
         let i = q * 62.0;
         let c = (i - 0.5).floor();
@@ -531,7 +558,10 @@ impl Croc {
             up += 0.0009 * row * (turn * 27.0 + 2.0 * noise(e * 60.0)).cos();
             // Small flat scales on the lids, drawn out along them.
             let flat = vec3(e.x * 0.62, k, e.z * 0.5) * 165.0;
-            up += 0.0007 * near * smooth(0.0065, 0.0095, k) * (smooth(0.0, 0.55, cells(bent(flat, 0.35, 0.6)).0) - 0.5);
+            up += 0.0007
+                * near
+                * smooth(0.0065, 0.0095, k)
+                * (smooth(0.0, 0.55, cells(bent(flat, 0.35, 0.6)).0) - 0.5);
             up += 0.0005 * near * noise(e * 330.0);
         }
         up
@@ -545,9 +575,19 @@ impl Croc {
         let lip = self.mouth(q);
         let s = -q.z;
         let (top, side, pale, dark) = if gator {
-            (vec3(0.052, 0.053, 0.050), vec3(0.075, 0.072, 0.062), vec3(0.46, 0.33, 0.15), vec3(0.016, 0.016, 0.016))
+            (
+                vec3(0.052, 0.053, 0.050),
+                vec3(0.075, 0.072, 0.062),
+                vec3(0.46, 0.33, 0.15),
+                vec3(0.016, 0.016, 0.016),
+            )
         } else {
-            (vec3(0.090, 0.074, 0.038), vec3(0.205, 0.172, 0.088), vec3(0.46, 0.39, 0.22), vec3(0.026, 0.022, 0.014))
+            (
+                vec3(0.066, 0.052, 0.030),
+                vec3(0.165, 0.134, 0.074),
+                vec3(0.45, 0.38, 0.24),
+                vec3(0.024, 0.019, 0.013),
+            )
         };
         let b = along(self.form().chin, s.max(0.0));
         let y = q.y + 0.010 * blot;
@@ -564,22 +604,52 @@ impl Croc {
         c = c.lerp(dark, 0.80 * dot);
         let mut wet = 0.40;
         // Inside the lips.
-        c = c.lerp(vec3(0.30, 0.13, 0.095), smooth(0.0045, 0.0015, lip.abs()) * 0.7);
+        c = c.lerp(
+            vec3(0.30, 0.13, 0.095),
+            smooth(0.0045, 0.0015, lip.abs()) * 0.7,
+        );
         let e = self.from_eye(m);
         if e.length() < 0.09 {
             let k = self.slit(e) + 0.0009 * noise(e * 260.0);
             let low = smooth(0.002, -0.004, e.y);
-            let skin = if gator { vec3(0.050, 0.047, 0.042) } else { vec3(0.235, 0.185, 0.080) };
-            let fleck = smooth(-0.02, 0.18, noise(vec3(e.x * 0.6, k, e.z) * 150.0) + 0.3 * noise(e * 60.0));
+            let skin = if gator {
+                vec3(0.050, 0.047, 0.042)
+            } else {
+                vec3(0.125, 0.099, 0.052)
+            };
+            let fleck = smooth(
+                -0.02,
+                0.18,
+                noise(vec3(e.x * 0.6, k, e.z) * 150.0) + 0.3 * noise(e * 60.0),
+            );
             let lid = skin.lerp(dark, if gator { 0.3 } else { 0.75 } * fleck);
             c = c.lerp(lid, smooth(0.034, 0.018, k));
             // The beaded edge is pale, the lower more than the upper.
-            let edge = smooth(0.0075 + 0.0075 * low, 0.0050 + 0.0020 * low, k + 0.0022 * noise(e * 120.0));
-            c = c.lerp(pale * vec3(1.05, 1.0, 0.95), edge * (0.38 + 0.42 * low));
+            let edge = smooth(
+                0.0075 + 0.0075 * low,
+                0.0050 + 0.0020 * low,
+                k + 0.0022 * noise(e * 120.0),
+            );
+            c = c.lerp(
+                pale * vec3(1.05, 1.0, 0.95),
+                edge * (0.38 + 0.42 * low) * if gator { 1.0 } else { 0.55 },
+            );
             c *= 1.0 - 0.75 * smooth(0.0026, 0.0010, k);
             wet += 0.6 * smooth(0.0050, 0.0015, k);
         }
         (c, wet)
+    }
+
+    /// The line of the lips and the edge of the lower jaw, this far back.
+    pub(crate) fn jaw(self, s: f32) -> (f32, f32) {
+        let f = self.form();
+        (along(f.lips, s), along(f.chin, s))
+    }
+
+    /// The middle of the knob its nostrils are in.
+    pub(crate) fn nose(self) -> Vec3 {
+        let f = self.form();
+        vec3(0.0, along(f.top, f.knob[0]), -f.knob[0])
     }
 
     /// Its teeth that show: the root on the line of the lips, the tip, and how
@@ -602,8 +672,8 @@ impl Croc {
             }
             let thick = 0.17 * long + 0.0022;
             let root = vec3(x - 0.30 * thick, y + from * 0.006, -s);
-            let tip = root
-                + vec3(0.05 + 0.10 * own(1.0), -from, 0.10 + 0.25 * own(2.0)) * (long + 0.006);
+            let tip =
+                root + vec3(0.05 + 0.10 * own(1.0), -from, 0.10 + 0.25 * own(2.0)) * (long + 0.006);
             all.push((root, tip, thick));
         }
         all
@@ -640,13 +710,6 @@ pub fn cells(p: Vec3) -> (f32, f32) {
 /// Swirls it for the patterns on its hide.
 pub(crate) fn bent(p: Vec3, by: f32, size: f32) -> Vec3 {
     p + by * flow(p * size)
-}
-
-/// Whether a place across and along lies in a row of `n`.
-#[must_use]
-pub fn row(x: f32, n: f32) -> Vec2 {
-    let k = (x * n).floor();
-    vec2(k, x * n - k)
 }
 
 /// How it holds itself: flat on its belly, or up on its legs.
@@ -746,6 +809,9 @@ pub struct Hide {
     /// Points along its middle seen from above, one each [`STEP`].
     way: Vec<Vec2>,
     claws: Vec<(Vec3, Vec3, f32)>,
+    /// The flesh of each leg, and which of its four bones it is on.
+    limbs: [Vec<(usize, Flesh)>; 4],
+    toes: Vec<(usize, [Vec3; 3], f32)>,
 }
 
 const STEP: f32 = 0.05;
@@ -796,11 +862,13 @@ impl Hide {
             legs: Mould::new(&[], 1.0),
             way,
             claws: Vec::new(),
+            limbs: Default::default(),
+            toes: Vec::new(),
         };
-        let mut flesh = Vec::new();
         for k in 0..4 {
-            one.leg(k, &mut flesh);
+            one.leg(k);
         }
+        let flesh: Vec<Flesh> = one.limbs.iter().flatten().map(|f| f.1).collect();
         one.legs = Mould::new(&flesh, 0.06);
         one
     }
@@ -826,7 +894,11 @@ impl Hide {
         // The head goes on the way the neck goes.
         let ahead = (self.way[0] - self.way[16]).normalize();
         let q = vec2(p.x, p.z) - tip;
-        vec3(q.dot(vec2(ahead.y, -ahead.x)), p.y - self.held(), q.dot(ahead))
+        vec3(
+            q.dot(vec2(ahead.y, -ahead.x)),
+            p.y - self.held(),
+            q.dot(ahead),
+        )
     }
 
     #[must_use]
@@ -936,25 +1008,33 @@ impl Hide {
         };
         let s = if front { SHOULDER } else { HIP };
         at.map(|[x, y, z]| {
-            self.place(Spot { s: s - z, x: x * side, y }) / self.long()
+            self.place(Spot {
+                s: s - z,
+                x: x * side,
+                y,
+            }) / self.long()
         })
     }
 
-    fn leg(&mut self, k: usize, flesh: &mut Vec<Flesh>) {
+    fn leg(&mut self, k: usize) {
         let h = self.long();
         let front = k < 2;
         let side = if k % 2 == 0 { 1.0 } else { -1.0 };
         let j = self.joints(k);
-        let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
-            flesh.push(Flesh {
-                bone: 0,
-                a: a * h,
-                b: b * h,
-                ra: ra * h,
-                rb: rb * h,
-                wide: 1.0,
-                soft: soft * h,
-            });
+        let mut flesh = Vec::new();
+        let mut put = |on: usize, a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
+            flesh.push((
+                on,
+                Flesh {
+                    bone: 0,
+                    a: a * h,
+                    b: b * h,
+                    ra: ra * h,
+                    rb: rb * h,
+                    wide: 1.0,
+                    soft: soft * h,
+                },
+            ));
         };
         let r: [f32; 4] = if front {
             [0.125, 0.082, 0.056, 0.046]
@@ -963,18 +1043,18 @@ impl Hide {
         };
         // Muscle bellies between the joints.
         let bulge = |a: Vec3, b: Vec3, t: f32| a.lerp(b, t);
-        put(j[0], bulge(j[0], j[1], 0.45), r[0], r[0] * 0.94, 0.05);
-        put(bulge(j[0], j[1], 0.45), j[1], r[0] * 0.92, r[1], 0.05);
-        put(j[1], bulge(j[1], j[2], 0.35), r[1], r[1] * 1.02, 0.04);
-        put(bulge(j[1], j[2], 0.35), j[2], r[1] * 1.0, r[2], 0.03);
-        put(j[2], j[3], r[2], r[3], 0.03);
+        put(0, j[0], bulge(j[0], j[1], 0.45), r[0], r[0] * 0.94, 0.05);
+        put(0, bulge(j[0], j[1], 0.45), j[1], r[0] * 0.92, r[1], 0.05);
+        put(1, j[1], bulge(j[1], j[2], 0.35), r[1], r[1] * 1.02, 0.04);
+        put(1, bulge(j[1], j[2], 0.35), j[2], r[1] * 1.0, r[2], 0.03);
+        put(2, j[2], j[3], r[2], r[3], 0.03);
         // Toes: five in front, four behind, the inner three with claws.
         let way = (j[4] - j[3]).normalize();
         let flat = vec3(way.x, 0.0, way.z).normalize();
         let out = vec3(flat.z, 0.0, -flat.x) * side;
         let n = if front { 5 } else { 4 };
         let reach = (j[4] - j[3]).length();
-        let mut claws = Vec::new();
+        let (mut claws, mut toes) = (Vec::new(), Vec::new());
         for i in 0..n {
             let t = i as f32 / (n - 1) as f32 - 0.5;
             let long = reach * (1.12 - 1.5 * (t + 0.02).powi(2));
@@ -984,14 +1064,27 @@ impl Hide {
             let mid = root + to * long * 0.52 + Vec3::Y * 0.020;
             let end = vec3(root.x, 0.018, root.z) + to * long;
             let thick = if front { 0.0290 } else { 0.0330 };
-            put(root, mid, thick * 1.12, thick * 0.92, 0.016);
-            put(mid, end, thick * 0.94, thick * 0.60, 0.008);
+            put(3, root, mid, thick * 1.12, thick * 0.92, 0.016);
+            put(3, mid, end, thick * 0.94, thick * 0.60, 0.008);
+            toes.push((k, [root, mid, end].map(|p| p * h), thick * h));
             if i < 3 {
                 let tip = end + to * 0.062 - Vec3::Y * 0.012;
                 claws.push((end * h, tip * h, thick * 0.55 * h));
             }
         }
         self.claws.extend(claws);
+        self.toes.extend(toes);
+        self.limbs[k] = flesh;
+    }
+
+    /// The flesh of a leg in metres, with the bone of it that each is on.
+    pub(crate) fn limb(&self, leg: usize) -> impl Iterator<Item = (usize, Flesh)> {
+        self.limbs[leg].iter().copied()
+    }
+
+    /// Every toe: its leg, its root, its knuckle and its end, and how thick.
+    pub(crate) fn toes(&self) -> &[(usize, [Vec3; 3], f32)] {
+        &self.toes
     }
 
     /// Claws: root, tip and how thick at the root.
@@ -1027,7 +1120,8 @@ impl Hide {
             // Columns with keels, side by side; the outer ones end sooner.
             let wide = if gator { 0.080 } else { 0.094 };
             let own = hash(vec3(k, 1.0, at.x.signum()));
-            let half = 0.36 * smooth(1.42, 2.05, s) * smooth(4.3, 2.9, s) + 0.090 + 0.05 * (own - 0.5);
+            let half =
+                0.36 * smooth(1.42, 2.05, s) * smooth(4.3, 2.9, s) + 0.090 + 0.05 * (own - 0.5);
             let half = half.min(w * 0.93);
             let u = x / wide;
             let c = u.floor();
@@ -1036,7 +1130,8 @@ impl Hide {
                 let own = hash(vec3(k, c, at.x.signum()));
                 let edge = smooth(half, half - 2.0 * wide, x);
                 let keel = (1.0 - ((f - 0.5).abs() / 0.36).min(1.0)).powf(1.4);
-                let tall = if gator { 0.036 } else { 0.028 } * (0.70 + 0.5 * own) * (0.55 + 0.45 * edge);
+                let tall =
+                    if gator { 0.036 } else { 0.028 } * (0.70 + 0.5 * own) * (0.55 + 0.45 * edge);
                 let flat = 0.009 * smooth(0.0, 0.10, f.min(1.0 - f)) * smooth(1.0, 0.92, v);
                 p.up += (tall * keel * (0.20 + 0.80 * peak) + flat) * smooth(1.60, 1.76, s);
                 p.seam = seam(v, 0.09).max(seam(f, 0.07));
@@ -1050,7 +1145,9 @@ impl Hide {
             let r = (a.abs().powi(3) + b.abs().powi(3)).cbrt();
             if r < 1.15 {
                 let keel = (1.0 - (b.abs() / 0.55).min(1.0)).powf(1.5) * smooth(-1.0, 0.7, a);
-                p.up = p.up.max(tall * (0.45 * smooth(1.0, 0.75, r) + 0.8 * keel * smooth(1.0, 0.8, r)));
+                p.up = p
+                    .up
+                    .max(tall * (0.45 * smooth(1.0, 0.75, r) + 0.8 * keel * smooth(1.0, 0.8, r)));
                 p.seam = p.seam.max(smooth(0.86, 1.0, r) * smooth(1.15, 1.02, r));
                 p.own = hash(vec3(cs, cx, 1.0));
             }
@@ -1078,7 +1175,7 @@ impl Hide {
         let own = hash(vec3(k, 8.0, at.x.signum()));
         let one = smooth(5.1, 5.6, s);
         let apart = 0.115 * smooth(5.45, 3.7, s);
-        let tall = (0.030 + 0.120 * smooth(3.5, 5.3, s)) * (1.0 - 0.45 * smooth(6.0, 7.1, s));
+        let tall = (0.030 + 0.088 * smooth(3.5, 5.3, s)) * (1.0 - 0.45 * smooth(6.0, 7.1, s));
         let tall = tall * (0.88 + 0.24 * own) * (1.0 + 0.10 * one);
         // It leans back and ends in a rounded point.
         let saw = ((v + 0.10) / 0.86).clamp(0.0, 1.0).powf(1.15) * smooth(1.02, 0.90, v);
@@ -1130,7 +1227,11 @@ impl Hide {
             let (a, c) = (at.s / 0.062, at.x / 0.058);
             let edge = |v: f32| (v - v.floor()).min(1.0 - (v - v.floor()));
             let e = edge(a).min(edge(c));
-            return (smooth(0.0, 0.16, e), smooth(0.09, 0.0, e), hash(vec3(a.floor(), c.floor(), 4.0)));
+            return (
+                smooth(0.0, 0.16, e),
+                smooth(0.09, 0.0, e),
+                hash(vec3(a.floor(), c.floor(), 4.0)),
+            );
         }
         if !on_leg && at.s > HIP + 0.45 {
             // The tail in hoops of upright tiles.
@@ -1138,14 +1239,22 @@ impl Hide {
             let c = at.y / (0.050 + 0.010 * hash(vec3(a.floor(), 2.0, 6.0))) + 0.5 * a.floor();
             let edge = |v: f32| (v - v.floor()).min(1.0 - (v - v.floor()));
             let e = edge(a).min(edge(c) * 0.55);
-            return (smooth(0.0, 0.14, e), smooth(0.07, 0.0, e), hash(vec3(a.floor(), c.floor(), 14.0)));
+            return (
+                smooth(0.0, 0.14, e),
+                smooth(0.07, 0.0, e),
+                hash(vec3(a.floor(), c.floor(), 14.0)),
+            );
         }
         let many = if on_leg {
             27.0
         } else {
             19.0 + 12.0 * smooth(1.6, 1.25, at.s)
         };
-        let long = if on_leg { vec3(1.0, 1.0, 1.0) } else { vec3(1.0, 1.15, 0.80) };
+        let long = if on_leg {
+            vec3(1.0, 1.0, 1.0)
+        } else {
+            vec3(1.0, 1.15, 0.80)
+        };
         let (gap, own) = cells(bent(q, 0.006, 9.0) * long * many);
         (smooth(0.0, 0.42, gap), smooth(0.17, 0.02, gap), own)
     }
@@ -1161,9 +1270,19 @@ impl Hide {
         let (w, t, b) = self.girth(at.s.max(0.9));
         let blot = noise(g * 5.0) + 0.55 * noise(g * 12.0) + 0.3 * noise(g * 31.0);
         let (back, flank, belly, dark) = if gator {
-            (vec3(0.050, 0.050, 0.046), vec3(0.080, 0.074, 0.058), vec3(0.43, 0.35, 0.19), vec3(0.018, 0.018, 0.017))
+            (
+                vec3(0.050, 0.050, 0.046),
+                vec3(0.080, 0.074, 0.058),
+                vec3(0.43, 0.35, 0.19),
+                vec3(0.018, 0.018, 0.017),
+            )
         } else {
-            (vec3(0.098, 0.082, 0.043), vec3(0.215, 0.178, 0.088), vec3(0.47, 0.40, 0.23), vec3(0.022, 0.020, 0.013))
+            (
+                vec3(0.098, 0.082, 0.043),
+                vec3(0.215, 0.178, 0.088),
+                vec3(0.47, 0.40, 0.23),
+                vec3(0.022, 0.020, 0.013),
+            )
         };
         // Up on the body, 0 the belly and 1 the ridge.
         let on_head = smooth(1.02, 0.96, at.s);
@@ -1173,18 +1292,36 @@ impl Hide {
             0.0
         };
         let up = ((at.y - b) / (t - b)) * (1.0 - on_head) + line * on_head;
-        let up = up + 0.08 * blot;
+        let on_leg = on_head == 0.0 && self.legs.far(p) < self.trunk(at) * h - 0.006;
+        let up = if on_leg { 0.34 + 0.75 * at.y } else { up } + 0.08 * blot;
         let neck = 0.20 * smooth(1.7, 1.2, at.s) * (1.0 - on_head);
-        let mut c = belly.lerp(flank, smooth(0.12 + neck, 0.36 + neck, up)).lerp(back, smooth(0.45 + 0.6 * neck, 0.80, up));
-        let plate = if at.s > 1.02 && up > 0.35 { self.plate(at, w) } else { Plate::default() };
-        let (_, seam, own) = if at.s > 0.98 { self.scale(p, at) } else { (0.0, 0.0, 0.5) };
-        let (seam, own) = if plate.up > 0.0 { (plate.seam, plate.own) } else { (seam, own) };
+        let mut c = belly
+            .lerp(flank, smooth(0.12 + neck, 0.36 + neck, up))
+            .lerp(back, smooth(0.45 + 0.6 * neck, 0.80, up));
+        let plate = if at.s > 1.02 && up > 0.35 {
+            self.plate(at, w)
+        } else {
+            Plate::default()
+        };
+        let (_, seam, own) = if at.s > 0.98 {
+            self.scale(p, at)
+        } else {
+            (0.0, 0.0, 0.5)
+        };
+        let (seam, own) = if plate.up > 0.0 {
+            (plate.seam, plate.own)
+        } else {
+            (seam, own)
+        };
         c *= 0.80 + 0.40 * own;
         // Dark blotches that come in bands, whole scales at a time.
         let band = (at.s * 11.0 + 1.4 * noise(g * 2.6)).sin();
-        let spot = noise(g * 8.0 + own * 0.9) + 0.45 * band;
+        let spot = noise(g * 8.0 + own * 0.9) + (0.16 + 0.30 * smooth(3.0, 4.2, at.s)) * band;
         let much = if gator { 0.35 } else { 0.80 };
-        c = c.lerp(dark, much * smooth(0.08, 0.45, spot) * smooth(0.16, 0.36, up) * (1.0 - 0.6 * on_head));
+        c = c.lerp(
+            dark,
+            much * smooth(0.08, 0.45, spot) * smooth(0.16, 0.36, up) * (1.0 - 0.6 * on_head),
+        );
         // Dirt in the seams, keels rubbed pale.
         c *= 1.0 - 0.55 * seam;
         c = c.lerp(flank * 1.25, 0.45 * smooth(0.016, 0.034, plate.up));
@@ -1200,8 +1337,12 @@ impl Hide {
             }
         }
         // Mud that dried on it.
-        let mud = smooth(0.15, 0.75, noise(g * 3.3 + 7.0) + 0.5 * noise(g * 15.0)) * smooth(0.62, 0.10, at.y * h / 0.2);
-        (c.lerp(vec3(0.20, 0.155, 0.100), 0.55 * mud), wet * (1.0 - 0.6 * mud))
+        let mud = smooth(0.15, 0.75, noise(g * 3.3 + 7.0) + 0.5 * noise(g * 15.0))
+            * smooth(0.62, 0.10, at.y * h / 0.2);
+        (
+            c.lerp(vec3(0.20, 0.155, 0.100), 0.55 * mud),
+            wet * (1.0 - 0.6 * mud),
+        )
     }
 
     /// Fine relief of the skin, in metres.
@@ -1242,7 +1383,11 @@ impl Hide {
             // The jaws end in a fold before the neck.
             let head = self.who.head(q) * h;
             let neck = smooth(-1.10, -0.98, q.z);
-            d = join(d, head + (1.0 - neck) * 0.06 * h, (0.012 + 0.05 * (1.0 - neck)) * h);
+            d = join(
+                d,
+                head + (1.0 - neck) * 0.06 * h,
+                (0.012 + 0.05 * (1.0 - neck)) * h,
+            );
         }
         for &(a, b, r) in &self.claws {
             if p.distance_squared(a) < 0.01 {

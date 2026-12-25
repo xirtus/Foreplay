@@ -279,6 +279,9 @@ impl Plan {
         if self.name == "hippopotamus" {
             return crate::hippo::grow(self, cell);
         }
+        if let Some(who) = crate::croc_body::who(self) {
+            return crate::croc_body::grow(self, who, cell);
+        }
         let mut body = Body {
             rest: self.bones.iter().map(|b| b.head).collect(),
             ..Default::default()

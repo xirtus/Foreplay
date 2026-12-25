@@ -51,7 +51,15 @@ impl Bones<'_> {
 
     /// How much thicker the bones of a heavy beast are.
     fn stout(&self) -> f32 {
-        if self.river_horse() { 1.62 } else { 1.0 }
+        match self.croc() {
+            Some(_) => 1.35,
+            _ if self.river_horse() => 1.62,
+            _ => 1.0,
+        }
+    }
+
+    fn croc(&self) -> Option<crate::croc::Croc> {
+        crate::croc_body::who(self.plan)
     }
 
     fn river_horse(&self) -> bool {
@@ -95,6 +103,9 @@ impl Bones<'_> {
             (NAPE, 3, 0.032),
             (TAIL, 9, 0.013),
         ] {
+            if id == TAIL && self.croc().is_some() {
+                continue;
+            }
             let Bone { head, tail, .. } = self.plan.bones[id];
             // The last of a tail is hair.
             let long = if id == TAIL { 0.75 } else { 1.0 };
@@ -222,7 +233,7 @@ impl Bones<'_> {
     fn legs(&mut self) {
         let h = self.plan.hip;
         self.paws();
-        for leg in self.plan.legs {
+        for (i, leg) in self.plan.legs.into_iter().enumerate() {
             let bones = &self.plan.bones;
             let (upper, lower, cannon, foot) = (
                 bones[leg.upper],
@@ -254,7 +265,7 @@ impl Bones<'_> {
             }
             self.long(leg.upper, 0.085);
             self.long(leg.lower, 0.062);
-            if !self.river_horse() {
+            if !self.river_horse() && self.croc().is_none() {
                 self.long(leg.cannon, 0.050);
             }
             if leg.front {
@@ -276,6 +287,13 @@ impl Bones<'_> {
             if self.river_horse() {
                 let side = foot.head.x.signum();
                 for (toe, a, b, r) in crate::hippo::rays(leg.front, side) {
+                    let id = if toe { leg.foot } else { leg.cannon };
+                    self.put(id, a, b, r[0], r[1], 1.0);
+                }
+                continue;
+            }
+            if let Some(who) = self.croc() {
+                for (toe, a, b, r) in crate::croc_body::rays(who, i) {
                     let id = if toe { leg.foot } else { leg.cannon };
                     self.put(id, a, b, r[0], r[1], 1.0);
                 }
@@ -602,10 +620,21 @@ impl Plan {
         b.ribs();
         b.hips();
         b.legs();
-        b.skull();
+        let croc = b.croc();
+        if let Some(who) = croc {
+            for (id, from, to, r, wide) in crate::croc_body::loose_bones(self, who) {
+                b.put(id, from, to, r[0], r[1], wide);
+            }
+        } else {
+            b.skull();
+        }
         let bones = b.all;
         let rest = self.bones.iter().map(|b| b.head).collect();
-        cast(&bones, cell, self.hip, self.seed, rest)
+        let mut body = cast(&bones, cell, self.hip, self.seed, rest);
+        if let Some(who) = croc {
+            crate::croc_body::bare(who, &mut body, cell);
+        }
+        body
     }
 }
 

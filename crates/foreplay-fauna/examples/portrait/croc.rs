@@ -3,7 +3,7 @@
 use crate::eye;
 use crate::trace::{Corner, Matter, Rng, Tri};
 use bevy_math::{Affine3A, Vec2, Vec3, vec2, vec3};
-use foreplay_fauna::croc::{BALL, CLEAR, Croc, Hide, Stance, both};
+use foreplay_fauna::croc::{BALL, CLEAR, Croc, Hide, Stance, both, cells};
 use foreplay_fauna::shape::{flow, nets, noise};
 use std::f32::consts::TAU;
 
@@ -25,9 +25,9 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 impl Beast {
-    /// Its eyes, its head and its body each as fine as `cells`; a cell of 0
+    /// Its eyes, its head and its body each as `fine` as told; a cell of 0
     /// leaves that part out. All of it is moved by `put`.
-    pub fn new(who: Croc, stance: Stance, cells: [f32; 3], put: Affine3A) -> Self {
+    pub fn new(who: Croc, stance: Stance, fine: [f32; 3], put: Affine3A) -> Self {
         let mut tris = Vec::new();
         let hide = Hide::new(who, stance);
         let h = who.long();
@@ -53,7 +53,7 @@ impl Beast {
             }
         };
         let tip = hide.from_head(Vec3::ZERO);
-        if cells[2] > 0.0 {
+        if fine[2] > 0.0 {
             // In pieces along it, or the nets grow too large.
             let (mut z, end) = (tip.z - 0.92 * h, -4.95 * h);
             while z > end {
@@ -61,7 +61,7 @@ impl Beast {
                 lay(
                     vec3(-1.35 * h, -0.02, to - 0.02),
                     vec3(1.35 * h, 0.90 * h, z + 0.02),
-                    cells[2],
+                    fine[2],
                     &|p| !face(p) && p.z <= z && p.z > to,
                 );
                 z = to;
@@ -72,12 +72,12 @@ impl Beast {
         lay(
             middle - side * 1.3 - vec3(0.0, 0.27, 0.60) * h,
             middle + side * 1.3 + vec3(0.0, 0.27, 0.56) * h,
-            cells[1],
+            fine[1],
             &|p| face(p) && !eye(p),
         );
         for s in [-1.0f32, 1.0] {
             let at = hide.from_head(who.eye_at() * vec3(s, 1.0, 1.0));
-            lay(at - round * 1.15, at + round * 1.15, cells[0], &eye);
+            lay(at - round * 1.15, at + round * 1.15, fine[0], &eye);
         }
         let place = |q: Vec3| put.transform_point3(hide.from_head(q));
         for s in [-1.0f32, 1.0] {
@@ -100,9 +100,14 @@ impl Beast {
                     let r = thick * (1.0 - v).powf(0.62).max(0.02);
                     let bow = Vec3::NEG_X * 0.10 * long.length() * (v * v);
                     let q = root + long * v + bow + out * r;
-                    let c = vec3(0.60, 0.42, 0.20).lerp(vec3(0.80, 0.73, 0.56), smooth(0.0, 0.55, v));
+                    let c =
+                        vec3(0.60, 0.42, 0.20).lerp(vec3(0.80, 0.73, 0.56), smooth(0.0, 0.55, v));
                     let n = (out + long.normalize() * 0.25).normalize();
-                    crate::corner(place(q * side), (place((q + n * 0.01) * side) - place(q * side)).normalize(), c)
+                    crate::corner(
+                        place(q * side),
+                        (place((q + n * 0.01) * side) - place(q * side)).normalize(),
+                        c,
+                    )
                 });
             }
         }
@@ -142,7 +147,12 @@ impl Beast {
             }
             TOOTH => Matter {
                 through: c.colour * 0.10,
-                ..plain(c.colour * (1.0 + 0.10 * noise(c.p * 700.0)), 0.26, 0.045, c.n)
+                ..plain(
+                    c.colour * (1.0 + 0.10 * noise(c.p * 700.0)),
+                    0.26,
+                    0.045,
+                    c.n,
+                )
             },
             WATER => plain(c.colour, 0.045, 0.020, c.n),
             MUD => plain(
@@ -164,9 +174,14 @@ impl Beast {
 fn bank(p: Vec2, shore: f32) -> f32 {
     let q = vec3(p.x, 0.0, p.y);
     let far = smooth(0.4, 1.5, p.length());
-    let own = 0.022 * noise(q * 2.1 + 3.0) + 0.011 * noise(q * 6.5) + 0.0050 * noise(q * 19.0)
+    let own = 0.022 * noise(q * 2.1 + 3.0)
+        + 0.011 * noise(q * 6.5)
+        + 0.0050 * noise(q * 19.0)
         + 0.0022 * noise(q * 55.0);
-    let cracks = -0.007 * smooth(0.10, 0.0, noise(q * 7.0 + 1.5).abs());
+    // Where it dried it broke into plates that curl a little at their edges.
+    let (gap, _) = cells(vec3(p.x, 0.0, p.y) * 7.5 + 0.16 * flow(q * 9.0));
+    let on = smooth(-0.35, 0.25, noise(q * 1.1 + 5.0)) * smooth(-0.15, -0.6, shore);
+    let cracks = on * (0.0060 * smooth(0.30, 0.09, gap) - 0.0230 * smooth(0.075, 0.02, gap));
     -0.004 + own * (0.55 + 0.45 * far) + cracks - 0.16 * smooth(0.0, 1.5, shore)
 }
 
@@ -178,23 +193,30 @@ pub fn setting(tris: &mut Vec<Tri>, ahead: Vec3, shore: f32, green: f32, rng: &m
     let at = |x: f32, z: f32| side * x + ahead * z;
     let line = |x: f32, z: f32| z - shore - 0.25 * noise(vec3(x * 0.7, 0.0, 4.0));
     let level = -0.055;
-    crate::sheet(tris, MUD, 1500, 1300, |u, v| {
+    crate::sheet(tris, MUD, 2100, 1500, |u, v| {
         let (x, z) = ((u - 0.5) * 9.0, -4.2 + (shore + 6.2) * v);
         let y = |x: f32, z: f32| {
             let p = at(x, z);
             bank(vec2(p.x, p.z), line(x, z))
         };
         let e = 0.004;
-        let n = side * (y(x - e, z) - y(x + e, z)) + Vec3::Y * 2.0 * e + ahead * (y(x, z - e) - y(x, z + e));
+        let n = side * (y(x - e, z) - y(x + e, z))
+            + Vec3::Y * 2.0 * e
+            + ahead * (y(x, z - e) - y(x, z + e));
         let own = noise(vec3(x * 1.9, 9.0, z * 1.9)) + 0.5 * noise(vec3(x * 6.0, 2.0, z * 6.0));
         let damp = smooth(0.075, 0.0, y(x, z) - level + 0.018 * own).max(0.30 + 0.25 * own);
         let dry = vec3(0.285, 0.215, 0.140) * (1.0 + 0.14 * own);
-        let mut c = crate::corner(at(x, z) + Vec3::Y * y(x, z), n.normalize(), dry.lerp(vec3(0.090, 0.066, 0.043), damp));
+        let mut c = crate::corner(
+            at(x, z) + Vec3::Y * y(x, z),
+            n.normalize(),
+            dry.lerp(vec3(0.090, 0.066, 0.043), damp),
+        );
         c.uv = vec2(damp.clamp(0.0, 1.0), 0.0);
         c
     });
     let wave = |p: Vec3| {
-        0.0030 * noise(vec3(p.x * 5.0, 1.0, p.z * 5.0)) + 0.0012 * noise(vec3(p.x * 17.0, 4.0, p.z * 17.0))
+        0.0030 * noise(vec3(p.x * 5.0, 1.0, p.z * 5.0))
+            + 0.0012 * noise(vec3(p.x * 17.0, 4.0, p.z * 17.0))
     };
     crate::sheet(tris, WATER, 700, 500, |u, v| {
         let p = at((u - 0.5) * 26.0, shore - 0.6 + 14.0 * v * v);
@@ -206,6 +228,65 @@ pub fn setting(tris: &mut Vec<Tri>, ahead: Vec3, shore: f32, green: f32, rng: &m
             vec3(0.060, 0.050, 0.028).lerp(vec3(0.030, 0.034, 0.016), green),
         )
     });
+    // Pebbles, and dry stalks the river left.
+    let high = |x: f32, z: f32| {
+        let p = at(x, z);
+        bank(vec2(p.x, p.z), line(x, z))
+    };
+    for k in 0..1500 {
+        let (x, z) = ((rng.next() - 0.5) * 7.0, -3.4 + (shore + 3.2) * rng.next());
+        if noise(vec3(x * 1.3, 40.0, z * 1.3)) < 0.55 * rng.next() - 0.25 {
+            continue;
+        }
+        let root = at(x, z) + Vec3::Y * high(x, z);
+        if k % 3 > 0 {
+            let r = 0.004 + 0.016 * rng.next().powi(4);
+            let (a, f) = (rng.next() * TAU, 0.45 + 0.4 * rng.next());
+            let tint = vec3(0.24, 0.19, 0.135) * (0.55 + 0.8 * rng.next());
+            crate::sheet(tris, MUD, 14, 8, |u, v| {
+                let (s, c) = (u * TAU).sin_cos();
+                let (t, y) = (v * std::f32::consts::PI).sin_cos();
+                let n = vec3(c * t, y, s * t);
+                let bump = 1.0 + 0.22 * noise(n * 1.6 + k as f32);
+                let q = vec3(n.x * 1.25, n.y * f, n.z) * r * bump;
+                let q = vec3(
+                    q.x * a.cos() + q.z * a.sin(),
+                    q.y,
+                    q.z * a.cos() - q.x * a.sin(),
+                );
+                let mut c = crate::corner(
+                    root + q + Vec3::Y * r * f * 0.35,
+                    vec3(n.x, n.y / f, n.z).normalize(),
+                    tint,
+                );
+                c.n = vec3(
+                    c.n.x * a.cos() + c.n.z * a.sin(),
+                    c.n.y,
+                    c.n.z * a.cos() - c.n.x * a.sin(),
+                );
+                c
+            });
+        } else {
+            let a = rng.next() * TAU;
+            let way = vec3(a.cos(), 0.0, a.sin());
+            let (long, thick) = (
+                0.05 + 0.32 * rng.next().powi(2),
+                0.0012 + 0.0022 * rng.next(),
+            );
+            let bow = 0.12 * (rng.next() - 0.5);
+            let tint = vec3(0.34, 0.255, 0.130) * (0.5 + 0.7 * rng.next());
+            crate::sheet(tris, GRASS, 6, 12, |u, v| {
+                let p = root
+                    + way * long * (v - 0.5)
+                    + way.cross(Vec3::Y) * bow * long * (v * 3.0).sin();
+                let y = bank(vec2(p.x, p.z), line(p.dot(side), p.dot(ahead)));
+                let p = vec3(p.x, y.max(root.y - 0.006) + thick + 0.004, p.z);
+                let (s, c) = (u * TAU).sin_cos();
+                let n = way.cross(Vec3::Y) * c + Vec3::Y * s;
+                crate::corner(p + n * thick, n, tint)
+            });
+        }
+    }
     for _ in 0..3800 {
         // Reeds over there, and a few tufts on this side.
         let z = shore + 7.0 + 5.0 * rng.next();
@@ -215,7 +296,10 @@ pub fn setting(tris: &mut Vec<Tri>, ahead: Vec3, shore: f32, green: f32, rng: &m
             continue;
         }
         let tall = (0.45 + 0.8 * rng.next()) * (0.7 + 0.5 * thick);
-        let straw = vec3(0.36, 0.29, 0.125).lerp(vec3(0.115, 0.165, 0.045), (0.3 + 0.6 * green + 0.4 * (rng.next() - 0.5)).clamp(0.0, 1.0));
+        let straw = vec3(0.36, 0.29, 0.125).lerp(
+            vec3(0.115, 0.165, 0.045),
+            (0.3 + 0.6 * green + 0.4 * (rng.next() - 0.5)).clamp(0.0, 1.0),
+        );
         for _ in 0..8 {
             let (a, lean) = (rng.next() * TAU, 0.10 + 0.4 * rng.next());
             let out = vec3(a.cos(), 0.0, a.sin());
@@ -224,8 +308,13 @@ pub fn setting(tris: &mut Vec<Tri>, ahead: Vec3, shore: f32, green: f32, rng: &m
             let wide = out.cross(Vec3::Y) * (0.004 + 0.004 * rng.next());
             let k = 0.75 + 0.5 * rng.next();
             crate::sheet(tris, GRASS, 1, 5, |u, v| {
-                let p = root + Vec3::Y * long * (v - 0.3 * lean * v * v) + out * lean * long * v * v;
-                crate::corner(p + wide * (u - 0.5) * 2.0 * (1.0 - 0.9 * v), (-ahead + Vec3::Y * 0.5).normalize(), straw * k * (0.6 + 0.5 * v))
+                let p =
+                    root + Vec3::Y * long * (v - 0.3 * lean * v * v) + out * lean * long * v * v;
+                crate::corner(
+                    p + wide * (u - 0.5) * 2.0 * (1.0 - 0.9 * v),
+                    (-ahead + Vec3::Y * 0.5).normalize(),
+                    straw * k * (0.6 + 0.5 * v),
+                )
             });
         }
     }

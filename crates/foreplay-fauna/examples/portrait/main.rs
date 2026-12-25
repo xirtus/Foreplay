@@ -2677,9 +2677,9 @@ fn bank(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         let from = vec3(0.45, 1.0, 0.25).normalize() * 9.0;
         Lens { eye: to + from, to, view: 0.47 * long / 0.52, open: 0.0, focus: from.length() }
     } else {
-        let to = vec3(0.10, 0.13, 0.42 * long);
-        let from = vec3(1.0, 0.24, 0.92).normalize() * 7.5;
-        Lens { eye: to + from, to, view: 0.262 * long / 0.52, open: 0.014, focus: from.length() - 0.42 * long }
+        let to = vec3(0.13, 0.12, 0.62 * long);
+        let from = vec3(0.86, 0.17, 1.0).normalize() * 6.0;
+        Lens { eye: to + from, to, view: 0.235 * long / 0.52, open: 0.012, focus: from.length() - 1.15 * long }
     };
     croc::setting(&mut beast.tris, lens.to - lens.eye, 1.15, green, &mut Rng(5));
     let tris = std::mem::take(&mut beast.tris);

@@ -53,6 +53,7 @@ pub mod garibaldi;
 pub mod gull;
 mod hide;
 pub mod croc;
+mod croc_body;
 pub mod hippo;
 pub mod honey_bee;
 mod horse;

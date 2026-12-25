@@ -14,6 +14,7 @@ pub enum Wild {
     Lynx,
     Camel,
     Hippo,
+    Croc(crate::croc::Croc),
 }
 
 /// Where a point is on an animal, with the numbers a coat is painted by.
@@ -79,6 +80,13 @@ impl Skin {
                 hair: 0.0,
                 rough: 0.40,
             },
+            Wild::Croc(who) => {
+                return Spot {
+                    colour: crate::croc_body::hide(who).dye(q).0,
+                    hair: 0.0,
+                    rough: 0.45,
+                };
+            }
         };
         // Pads under the feet.
         if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 {
@@ -648,8 +656,8 @@ impl Skin {
                 };
                 (c, vec3(0.060, 0.050, 0.043), hair)
             }
-            // Its ears are part of its skin.
-            Wild::Hippo => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
+            // Their ears are part of the skin.
+            Wild::Hippo | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
             Wild::Camel => {
                 let c = if inside { 0.62 } else { 1.0 };
                 (

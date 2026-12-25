@@ -713,6 +713,8 @@ fn main() {
         "wolf" => Plan::wolf(seed),
         "lynx" => Plan::lynx(seed),
         "hippo" => Plan::hippo(seed),
+        "crocodile" => Plan::crocodile(seed),
+        "alligator" => Plan::alligator(seed),
         _ => Plan::deer(3),
     };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
@@ -753,7 +755,7 @@ fn main() {
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
         _ => (0.0, Head::Easy),
     };
-    let speed = speed * pace;
+    let speed = (speed * pace).min(plan.top());
     let alarm = if what == "alert" {
         0.6
     } else if what == "gallop" {
@@ -788,9 +790,14 @@ fn main() {
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
     for f in 0..frames {
-        let long = plan.bones[5].tail.z - plan.bones[0].head.z;
-        let k = (plan.hip / 0.85).max(long / 1.75);
-        let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, 0.05 * k);
+        // With all of its tail in the picture, if it has one worth the name.
+        let nose = plan.bones[5].tail.z;
+        let end = plan.bones.iter().map(|b| b.tail.z).fold(f32::MAX, f32::min);
+        let tailed = nose - end > 5.0 * plan.hip;
+        let long = nose - if tailed { end } else { plan.bones[0].head.z };
+        let k = (plan.hip / 0.85).max(long / if tailed { 2.35 } else { 1.75 });
+        let mid = if tailed { 0.5 * (nose + end) } else { 0.05 * k };
+        let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, mid);
         let mut camera = match view.as_str() {
             "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
             "back" => Camera::new(c + vec3(2.2, 0.7, -3.4) * k, c, 1.9),
