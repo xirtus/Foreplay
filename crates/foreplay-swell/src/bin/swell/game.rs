@@ -39,8 +39,9 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(wave: Wave, time: f32, pilot: Pilot) -> Self {
-        let ride = Ride::start(&wave, time, 9.0);
+    /// `paddle`: in front of the wave on the belly, or else up and riding.
+    pub fn new(wave: Wave, time: f32, pilot: Pilot, paddle: bool) -> Self {
+        let ride = if paddle { Ride::paddle(&wave, time) } else { Ride::start(&wave, time, 9.0) };
         let beside = wave.peel * time;
         let flock = Flock::new(&wave, time);
         let posed = ride.at;
@@ -86,8 +87,8 @@ impl Game {
         self.herds.push(Herd { skin: 0, many: self.bones.len() / EACH });
         self.flock.show(eye.at, t, 1, &mut self.bones, &mut self.herds);
         let r = &self.ride;
-        // the surfer watches the wall ahead
-        self.bones.extend(surfer.gaze(r.at + r.nose * 7.0 + Vec3::Y * 1.2, self.time).map(|[turn, add]| [turn, [add[0] + gone.x, add[1] + gone.y, add[2] + gone.z, add[3]]]));
+        // the eyes go where the turn will
+        self.bones.extend(surfer.gaze(self.posed + surfer.looks() + Vec3::Y * 0.6, self.time).map(|[turn, add]| [turn, [add[0] + gone.x, add[1] + gone.y, add[2] + gone.z, add[3]]]));
         self.bones.resize(self.bones.len() + EACH - 3, Bone::default());
         self.herds.push(Herd { skin: 1 + self.flock.dresses(), many: 1 });
         Moment { time, eye, exposure: 1.0, rider: r.at + self.pace.vel * self.ahead + r.up * 0.8, trail: &self.trail, wake: &self.foam, bones: &self.bones, herds: &self.herds, coast: 0.75 * self.wave.peel * time }
