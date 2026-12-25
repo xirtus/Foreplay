@@ -72,6 +72,8 @@ pub enum AnimalEye {
     LeopardShark,
     /// Dark, with a fringed flap over the pupil.
     BatRay,
+    /// Nearly black, large, a pale ring where the iris ends.
+    Manta,
     /// Dark red brown, a lying bar under a heavy fringe.
     Camel,
     /// Bright yellow, round, very large.
@@ -214,6 +216,7 @@ impl AnimalEye {
             Self::Garibaldi => 8.3,
             Self::LeopardShark => 11.2,
             Self::BatRay => 11.2,
+            Self::Manta => 27.0,
             Self::Camel => 19.0,
             Self::Owl => 19.0,
             Self::Crow => 6.6,
@@ -312,6 +315,7 @@ impl AnimalEye {
             | Self::GoblinShark
             | Self::Hammerhead
             | Self::ReefShark
+            | Self::Manta
             | Self::BatRay => (0.35, Vec3::ONE, 0.03),
             _ => (0.30, Vec3::ONE, 0.0),
         };
@@ -499,10 +503,10 @@ impl AnimalEye {
                 zone: 0.40,
                 ..look(
                     0.80,
-                    0.32,
+                    0.29,
                     round,
-                    [0.190, 0.112, 0.048],
-                    [0.235, 0.155, 0.080],
+                    [0.135, 0.080, 0.040],
+                    [0.190, 0.122, 0.066],
                     RUFF,
                 )
             },
@@ -513,8 +517,8 @@ impl AnimalEye {
                     0.80,
                     0.25,
                     round,
-                    [0.330, 0.205, 0.066],
-                    [0.400, 0.340, 0.200],
+                    [0.215, 0.112, 0.036],
+                    [0.275, 0.175, 0.075],
                     RUFF,
                 )
             },
@@ -1135,6 +1139,18 @@ impl AnimalEye {
                     [0.240, 0.225, 0.180],
                 )
             },
+            Self::Manta => Look {
+                dome: 1.35,
+                white: Vec3::new(0.30, 0.31, 0.31),
+                ..look(
+                    0.88,
+                    0.58,
+                    round,
+                    [0.016, 0.014, 0.012],
+                    [0.012, 0.012, 0.013],
+                    [0.090, 0.100, 0.110],
+                )
+            },
             Self::BatRay => Look {
                 dome: 1.35,
                 veil: 0.62,
@@ -1252,7 +1268,7 @@ impl Look {
 }
 
 impl AnimalEye {
-    const fn is_cat(self) -> bool {
+    pub const fn is_cat(self) -> bool {
         matches!(
             self,
             Self::Puma | Self::Lion | Self::Tiger | Self::Leopard | Self::Bobcat
