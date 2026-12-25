@@ -114,7 +114,12 @@ impl Otter {
             }
             HAIR => Matter {
                 through: c.colour * (0.32 - 0.22 * c.uv.x),
-                ..plain(c.colour, 0.46 - 0.24 * c.uv.x, 0.030 + 0.022 * c.uv.x, c.n)
+                ..plain(
+                    c.colour,
+                    0.46 - 0.24 * c.uv.x,
+                    0.030 + 0.050 * c.uv.x.powi(3),
+                    c.n,
+                )
             },
             WHISKER => Matter {
                 through: c.colour * 0.25,
@@ -124,11 +129,11 @@ impl Otter {
                 // Bare skin is wet leather: small round grains with creases.
                 let q = c.p * 1500.0;
                 let near = smooth(0.0012, 0.0002, fine);
-                let tilt = (flow(q) * 0.20 + flow(q * 0.31) * 0.14) * near * c.uv.x;
+                let tilt = (flow(q) * 0.32 + flow(q * 0.42) * 0.30) * near * c.uv.x;
                 let shade = 1.0 + 0.35 * noise(q * 0.8) * near;
                 plain(
                     c.colour * shade,
-                    0.62 - 0.30 * c.uv.x,
+                    0.62 - 0.14 * c.uv.x,
                     0.040,
                     (c.n + tilt).normalize(),
                 )
@@ -238,7 +243,10 @@ fn hair(tris: &mut Vec<Tri>, root: Vec3, n: Vec3, coat: &Coat, rng: &mut Rng) {
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     let way = (lie + wild + own * (0.45 - 0.33 * coat.wet)).normalize();
     let way = (way - n * way.dot(n)).normalize_or(lie);
+    // Damp tufts stand up; soaked ones lie flat.
+    let tuft = 4.0 * coat.wet * (1.0 - coat.wet);
     let lift = 0.62 - 0.20 * coat.wet
+        + 0.55 * tuft * lock.2 * lock.2
         + 0.18 * lock.2 * coat.wet
         + 0.22 * rng.next() * (1.0 - 0.7 * coat.wet);
     let start = (way + n * lift).normalize();
