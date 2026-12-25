@@ -126,7 +126,8 @@ pub struct Gait {
     pub from: f32,
     /// When each leg lands: left front, right front, left hind, right hind.
     pub lands: [f32; 4],
-    /// The part of the stride a foot spends on the ground.
+    /// The part of the stride a foot spends on the ground, for a kind that
+    /// `ways.rs` does not name.
     pub duty: f32,
     /// How high a foot is lifted, in hip heights.
     pub lift: f32,
@@ -140,7 +141,8 @@ pub struct Gait {
     pub sway: f32,
     /// 0 at ease, 1 flat out: neck out, ears back.
     pub rush: f32,
-    /// Length of a stride against that of most animals of its height.
+    /// Length of a stride against that of most animals of its height, for a
+    /// kind that `ways.rs` does not name.
     pub stride: f32,
     /// How far a foot tips over its toes before it leaves the ground: 1 for a
     /// hoof, little for a broad pad.

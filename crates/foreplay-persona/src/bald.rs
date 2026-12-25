@@ -46,7 +46,7 @@ pub fn bare_scalp(studio: &mut FaceStudio, draft: &FaceDraft) -> Result<Vec<(&'s
         return Ok(Vec::new());
     }
     // Clippers leave skin on purpose; longer hair has to cover.
-    let plan = HairParams { style: params.hair, seed: params.seed, ..HairParams::default() }.cut_plan();
+    let plan = HairParams { style: params.hair, seed: params.seed, edit: params.hair_edit.clone(), ..HairParams::default() }.cut_plan();
     let long = |q: Vec3| plan.as_ref().is_none_or(|c| c.grows(q) > 0.95 && c.stroke_at(q).length > 1.5);
     // A line that went back at the temples with the years is forehead now. The
     // crown and the parting have to stay covered at any age.

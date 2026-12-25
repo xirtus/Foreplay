@@ -335,8 +335,9 @@ mod tests {
         s.input().key(Key::W, true);
         let mut lit = 0;
         for _ in 0..3 {
-            let img = s.frame(1.0 / 30.0);
+            let img = s.frame(1.0 / 30.0).clone();
             assert_eq!(img.dimensions(), (320, 180));
+            assert!(s.renderer.reads_ahead(), "no frame left under way: the next one would wait for itself");
             lit = img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 30).count();
         }
         assert!(lit > 320 * 180 / 4, "frame mostly black ({lit} lit pixels)");
@@ -345,6 +346,25 @@ mod tests {
         let n = s.audio(&mut buf);
         assert!(n > 0, "no sound queued");
         assert!(s.sample_rate() >= 8000);
+    }
+
+    /// The GPU draws while the CPU prepares the next frame: after a long pause the frame before is
+    /// done and nothing waits. `cargo test -p foreplay-showcase --release after_a_pause -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "builds the island and needs a GPU adapter"]
+    fn after_a_pause_the_frame_before_is_ready() {
+        let args: Vec<String> = ["--spawn", "plaza", "--width", "320", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        s.renderer.pipelined_readback = true;
+        for _ in 0..4 {
+            s.frame(1.0 / 60.0);
+        }
+        println!("no pause: {}", s.timing());
+        // far longer than a frame takes, also on llvmpipe
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        s.frame(1.0 / 60.0);
+        println!("20 s pause: {}", s.timing());
+        assert!(s.renderer.readback_early, "waited for a frame that had 20 s to finish");
     }
 
     /// Skipping hidden things changes the work, not the picture. Prints the GPU time of
