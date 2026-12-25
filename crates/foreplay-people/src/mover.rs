@@ -143,8 +143,9 @@ impl Mover {
     }
 
     /// [`Self::follow`] on real ground, whose height below a point `ground`
-    /// gives, looking down from half a metre over `pos`: feet go over curbs, up steps and along slopes, and stumble when
-    /// `wits` are elsewhere. Pose with [`Self::pose`] at ground height 0: the
+    /// gives, looking down from half a metre over `pos` and more further off:
+    /// feet go over curbs, up steps and along slopes, and stumble when `wits`
+    /// are elsewhere. Pose with [`Self::pose`] at ground height 0: the
     /// pose is in the world already. Returns what happened, if anything did.
     ///
     /// In a stumble the body is up to half a metre from `pos` for a second.
@@ -162,7 +163,7 @@ impl Mover {
         while self.clock >= frame {
             self.clock -= frame;
             self.gait(vel);
-            let under = |p: Vec3| within_reach(pos.y, ground([p.x * k, pos.y + 0.5, p.z * k])) / k;
+            let under = |p: Vec3| within_reach(pos, p * k, ground([p.x * k, pos.y + 0.5 + 0.6 * (p * k - pos).with_y(0.0).length(), p.z * k])) / k;
             self.reflex.follow(&mut self.matcher, (pos - vel * self.clock) / k, yaw, vel / k, &under, &mut self.out);
             happened = self.reflex.startle().map(|s| Startle { at: s.at * k, ..s }).or(happened);
             let (level, feet) = self.reflex.floors();

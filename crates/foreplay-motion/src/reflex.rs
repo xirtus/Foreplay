@@ -65,6 +65,19 @@ pub struct Startle {
     pub at: Vec3,
 }
 
+impl Startle {
+    /// Where to look back at it, for [`crate::feeling::Heart::caught`]:
+    /// degrees down and to the left of straight ahead, from eyes `eyes` high
+    /// over `pos` (`m`), going on at `velocity` until they glance.
+    #[must_use]
+    pub fn toward(&self, pos: Vec3, yaw: f32, velocity: Vec3, eyes: f32) -> [f32; 2] {
+        let then = pos + velocity.with_y(0.0) * 1.3;
+        let to = yaw_quat(yaw).inverse() * (self.at - then).with_y(0.0);
+        let down = (pos.y + eyes - self.at.y).atan2(to.length());
+        [down.to_degrees(), to.x.atan2(to.z).to_degrees()]
+    }
+}
+
 /// Toes in front of the ankle and heel behind it (`m`, body of 1.75 m).
 const TOES: f32 = 0.19;
 const HEEL: f32 = 0.055;
@@ -77,12 +90,14 @@ const BRUSH: f32 = 0.012;
 /// Room left between toes and what they are lifted over (`m`).
 const ROOM: f32 = 0.045;
 
-/// Ground of height `h` as walking feet at height `at` take it (`m`): higher
-/// than a knee is a wall, which nobody steps on or trips over, and further
-/// down than a tall step is for falling, not for reaching.
+/// Ground of height `h` under `p` as somebody walking at `at` takes it (`m`):
+/// higher than a knee is a wall, which nobody steps on or trips over, and
+/// further down than a tall step is for falling, not for reaching. Further off
+/// there may be more of either: hills.
 #[must_use]
-pub fn within_reach(at: f32, h: f32) -> f32 {
-    if h - at > 0.45 { at } else { h.max(at - 0.45) }
+pub fn within_reach(at: Vec3, p: Vec3, h: f32) -> f32 {
+    let most = 0.45 + 0.6 * (p - at).with_y(0.0).length();
+    if h - at.y > most { at.y } else { h.max(at.y - most) }
 }
 
 fn smooth(x: f32) -> f32 {
@@ -118,6 +133,18 @@ struct Tread {
     t: f32,
     share: f32,
     seen: bool,
+    /// Over an edge, not along a slope.
+    edge: bool,
+    /// Where it left the ground.
+    start: Vec3,
+}
+
+impl Tread {
+    /// How much of the way up or down is done after `share` of the swing:
+    /// before an edge upwards, after one downwards.
+    fn climb(&self, share: f32) -> f32 {
+        if self.to > self.from { smooth(share * 1.9) } else { smooth(share * 1.6 - 0.6) }
+    }
 }
 
 /// The reactions of one walking body. Lengths are those of the matcher's
@@ -278,7 +305,7 @@ impl Reflex {
             if !flat.contact[k] && (f.up || left > 0.1) {
                 if !f.up {
                     self.steps += 1;
-                    f = Tread { up: true, from: f.level, to: other.level, shifts: [f.shift, Vec3::ZERO], shift: f.shift, level: f.level, pitch: f.pitch, ..Tread::default() };
+                    f = Tread { up: true, start: ankle, from: f.level, to: other.level, shifts: [f.shift, Vec3::ZERO], shift: f.shift, level: f.level, pitch: f.pitch, ..Tread::default() };
                     let slack = chance(self.seed, self.steps);
                     f.sag = self.wits.tired * (0.006 + 0.016 * slack);
                     self.look(&near, &mut f, ankle, place, ahead);
@@ -287,7 +314,9 @@ impl Reflex {
                 }
                 f.t += dt;
                 f.share = (f.t / (f.t + left).max(1e-3)).clamp(f.share, 1.0);
-                let climb = if f.to > f.from { smooth(f.share * 1.9) } else { smooth(f.share * 1.6 - 0.6) };
+                // Along a slope as far up as it has come.
+                let (gone, all) = ((ankle - f.start).with_y(0.0), (place - f.start).with_y(0.0));
+                let climb = if f.edge { f.climb(f.share) } else { (gone.dot(all) / all.length_squared().max(0.01)).clamp(0.0, 1.0) };
                 let arc = (PI * f.share).sin();
                 f.base = f.from + (f.to - f.from) * climb + f.lift * arc;
                 f.level = f.base - f.sag * arc;
@@ -312,15 +341,27 @@ impl Reflex {
             }
             self.feet[k] = f;
         }
-        // The body rides over the feet that carry it.
-        let carry: Vec<f32> = (0..2).filter(|k| !self.feet[*k].up).map(|k| self.feet[k].level).collect();
-        if !carry.is_empty() {
-            let to = carry.iter().sum::<f32>() / carry.len() as f32;
+        // The body rides over the feet that carry it, on up the slope they
+        // feel, and coasts between them at a run.
+        let hips = flat.globals.pos[0];
+        let carry: Vec<(f32, f32)> = (0..2)
+            .filter(|k| !self.feet[*k].up)
+            .map(|k| {
+                let (f, steep) = (self.feet[k], self.feet[k].pitch.tan());
+                let on = (hips - flat.globals.pos[legs[k].ankle]).dot(ahead).clamp(-0.8, 0.8);
+                (f.level + steep * on, steep * velocity.dot(ahead))
+            })
+            .collect();
+        if carry.is_empty() {
+            self.level += self.rising * dt;
+        } else {
+            let n = carry.len() as f32;
+            let (to, rate) = (carry.iter().map(|c| c.0).sum::<f32>() / n, carry.iter().map(|c| c.1).sum::<f32>() / n);
             let w = 11.0;
-            let (off, on) = (self.level - to, (-w * dt).exp());
-            let push = self.rising + w * off;
+            let (off, on) = (self.level + rate * dt - to, (-w * dt).exp());
+            let push = self.rising - rate + w * off;
             self.level = to + (off + push * dt) * on;
-            self.rising = (self.rising - w * push * dt) * on;
+            self.rising = rate + (self.rising - rate - w * push * dt) * on;
         }
         self.flat = flat;
         self.stand(sk, legs, out);
@@ -350,7 +391,8 @@ impl Reflex {
         let mean = (h[n] - h[0]).abs() / n as f32;
         let worst = steps().fold(0.0, f32::max);
         f.seen = true;
-        if worst > EDGE && worst > 2.0 * mean {
+        f.edge = worst > EDGE && worst > 2.0 * mean;
+        if f.edge {
             let i = steps().position(|s| s == worst).unwrap_or(0);
             let at = start + line * (i as f32 / n as f32);
             // One look per edge, for both feet.
@@ -376,12 +418,13 @@ impl Reflex {
         // High enough where it matters.
         let toes = ankle + ahead * TOES;
         let go = way + f.shifts[1];
+        let steep = if f.edge { 0.0 } else { (f.to - f.from) / long.max(0.1) };
         for i in 1..20 {
             let s = i as f32 / 20.0;
             let p = toes + go * smooth(s);
-            let climb = if f.to > f.from { smooth(s * 1.9) } else { smooth(s * 1.6 - 0.6) };
+            let climb = if f.edge { f.climb(s) } else { smooth(s) };
             let base = f.from + (f.to - f.from) * climb;
-            let top = [-0.24, -0.12, 0.0, 0.03].iter().map(|b| near.at(p + ahead * *b)).fold(f32::MIN, f32::max);
+            let top = [-0.24, -0.12, 0.0, 0.03].iter().map(|b| near.at(p + ahead * *b) - steep * (TOES + b)).fold(f32::MIN, f32::max);
             if top > base + 0.006 {
                 f.lift = f.lift.max((top + ROOM * (1.0 - 0.5 * self.wits.tired) - base) / (PI * s).sin().max(0.35));
             }
@@ -569,11 +612,18 @@ mod tests {
         slid: f32,
         caught_for: f32,
         lag: f32,
+        /// How far the hips get from their usual height over the ground.
+        hung: [f32; 2],
         catching: bool,
         poses: Vec<Globals>,
     }
 
     fn walk(seed: u64, wits: Wits, speed: f32, seconds: f32, ground: &dyn Fn(Vec3) -> f32) -> Seen {
+        hike(seed, wits, speed, seconds, false, ground)
+    }
+
+    /// `game`: the ground as far as [`within_reach`], as games ask for it.
+    fn hike(seed: u64, wits: Wits, speed: f32, seconds: f32, game: bool, ground: &dyn Fn(Vec3) -> f32) -> Seen {
         let db = db();
         let dt = 1.0 / db.fps;
         let legs = db.rig.legs;
@@ -582,18 +632,22 @@ mod tests {
         let mut r = Reflex::new(seed);
         r.wits = wits;
         let mut out = Output::default();
-        let mut s = Seen { startles: vec![], sunk: 0.0, fastest: 0.0, slid: 0.0, caught_for: 0.0, lag: 0.0, catching: false, poses: vec![] };
+        let mut s = Seen { startles: vec![], sunk: 0.0, fastest: 0.0, slid: 0.0, caught_for: 0.0, lag: 0.0, hung: [f32::MAX, f32::MIN], catching: false, poses: vec![] };
         let mut stood = [false; 2];
         let mut pos = Vec3::ZERO;
         let mut run = 0.0;
         for i in 0..(seconds / dt) as usize {
             pos.z += speed * dt;
-            r.follow(&mut m, pos.with_y(ground(pos)), 0.0, Vec3::Z * speed, ground, &mut out);
+            let at = pos.with_y(ground(pos));
+            let reach = |p: Vec3| within_reach(at, p, ground(p));
+            r.follow(&mut m, at, 0.0, Vec3::Z * speed, if game { &reach } else { ground }, &mut out);
             s.startles.extend(r.startle().map(|s| (i as f32 * dt, s)));
             run = if r.catching() { run + dt } else { 0.0 };
             s.caught_for = s.caught_for.max(run);
             let g = &out.globals;
             assert!(g.pos.iter().all(|p| p.is_finite()));
+            let high = g.pos[0].y - ground(g.pos[0]);
+            s.hung = [s.hung[0].min(high), s.hung[1].max(high)];
             for k in 0..2 {
                 let toe = g.pos[legs[k].toe];
                 if out.contact[k] {
@@ -649,6 +703,20 @@ mod tests {
     }
 
     #[test]
+    fn hills_carry_the_body_along() {
+        for speed in [0.9, FAST, 3.6, 5.0] {
+            let flat = walk(1, CAREFUL, speed, 6.0, &|_| 0.0);
+            for steep in [0.1, 0.2, 0.3, -0.1, -0.2, -0.3] {
+                let s = hike(1, CAREFUL, speed, 6.0, true, &|p| steep * p.z);
+                let what = format!("{steep} at {speed}: hips {:?}, flat {:?}, fastest {} and {}", s.hung, flat.hung, s.fastest, flat.fastest);
+                assert!(s.hung[0] > flat.hung[0] - 0.10 && s.hung[1] < flat.hung[1] + 0.10, "{what}");
+                assert!(s.fastest < flat.fastest * 1.3, "{what}");
+                assert!(s.sunk < flat.sunk + 0.03, "{what}: sunk {} and {}", s.sunk, flat.sunk);
+            }
+        }
+    }
+
+    #[test]
     fn a_missed_curb_is_met_once_and_walked_off() {
         for i in 0..16 {
             let off = i as f32 * 0.09;
@@ -685,6 +753,15 @@ mod tests {
                 assert!(s.sunk < plain.sunk + 0.02, "{what}: sunk {}, plain {}", s.sunk, plain.sunk);
             }
         }
+    }
+
+    #[test]
+    fn looks_back_at_what_it_was() {
+        let s = Startle { kind: Kind::Caught, strength: 1.0, foot: 0, stubbed: 0.0, at: Vec3::new(0.0, 0.1, 2.0) };
+        let [down, left] = s.toward(Vec3::new(0.0, 0.0, 2.0), 0.0, Vec3::Z * FAST, 1.6);
+        assert!(left.abs() > 179.0 && (30.0..60.0).contains(&down), "behind and below: {down} {left}");
+        let [_, left] = s.toward(Vec3::new(-1.0, 0.0, 2.0), 0.0, Vec3::ZERO, 1.6);
+        assert!((left - 90.0).abs() < 1.0, "their left is +X: {left}");
     }
 
     #[test]

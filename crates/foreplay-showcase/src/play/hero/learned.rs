@@ -173,7 +173,7 @@ impl Learned {
         }
         let frame = 1.0 / self.db.fps;
         let feet = a.pos.y;
-        let real = |p: Vec3| ground.map_or(feet, |g| within_reach(feet, g(p.with_y(feet + 0.5))));
+        let real = |p: Vec3| ground.map_or(feet, |g| within_reach(a.pos, p, g(p.with_y(feet + 0.5 + 0.6 * (p - a.pos).with_y(0.0).length()))));
         let pos = a.pos;
         let vel = Vec3::new(a.velocity.x, 0.0, a.velocity.z);
         if self.away {

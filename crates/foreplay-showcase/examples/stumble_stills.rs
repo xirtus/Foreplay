@@ -157,15 +157,18 @@ fn main() {
     }
 
     let man = one.person.recipe.sex > 0.5;
-    let set = [(if man { "t-shirt" } else { "sweatshirt" }, Some([0.30, 0.075, 0.050])), ("jeans", None)];
-    let mut poses: Vec<(f32, PoseSpec, (Vec3, Quat), [f32; 7])> = vec![];
-    walk(&one, zero + to, &mut |t, legs, _| poses.push((t, legs.pose(0.0), legs.skull(), legs.feels())));
+    let set = [(if man { "t-shirt" } else { "sweatshirt" }, Some([0.30, 0.075, 0.050])), ("sweatpants", Some([0.055, 0.060, 0.072]))];
+    let mut poses: Vec<(f32, PoseSpec, (Vec3, Quat), [f32; 7], Option<Startle>)> = vec![];
+    walk(&one, zero + to, &mut |t, legs, hit| poses.push((t, legs.pose(0.0), legs.skull(), legs.feels(), hit)));
     let mut clothes: Option<Clothes> = None;
     let mut next = 0;
     let mut was: Vec<[f32; 3]> = vec![];
     // The cloth needs a second of walking before the first picture.
-    for (t, spec, (skull, turn), feels) in poses.into_iter().filter(|p| p.0 > zero + from - 1.0) {
+    for (t, spec, (skull, turn), feels, hit) in poses.into_iter().filter(|p| p.0 > zero + from - 1.0) {
         [one.feels.happy, one.feels.sad, one.feels.angry, one.feels.afraid, one.feels.disgusted, one.feels.surprised, one.feels.pain] = feels;
+        if let Some(s) = hit {
+            one.caught(s.strength, s.toward(place(t), 0.0, v(0.0, 0.0, speed), 1.6));
+        }
         one.live(&FaceMuscles::default(), t);
         let mut skin = one.person.pose(&spec).unwrap();
         let c = match &mut clothes {

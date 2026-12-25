@@ -441,6 +441,9 @@ impl Hero {
             let calm = p.body.feels;
             if let Some(l) = self.anim.learned.as_ref().filter(|_| self.anim.learned_on) {
                 p.body.feels = calm.over(l.feels());
+                if let Some(s) = l.startle() {
+                    p.body.caught(s.strength, s.toward(anim.pos, anim.yaw, anim.velocity, 1.6));
+                }
             }
             out.extend(p.draw(&self.globals, &pose, grip, thing.filter(|_| self.bike.is_none()), off_thing, self.rider.as_ref(), self.bike.as_ref(), model, t, dt));
             p.body.feels = calm;

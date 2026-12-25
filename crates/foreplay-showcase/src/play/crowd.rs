@@ -547,7 +547,9 @@ impl Crowd {
                     let own = (i as f32 * 0.618_034).fract();
                     let wits = Wits { attention: 0.9 - 0.4 * own, tired: 0.0 };
                     let ground = |p: [f32; 3]| world.ground_below(p.into());
-                    pb.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground);
+                    if let Some(s) = pb.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {
+                        pb.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));
+                    }
                 }
                 // From here on over a floor at the walker's own height.
                 let floor = if pb.mover.on_ground() { a.pos.y } else { 0.0 };
