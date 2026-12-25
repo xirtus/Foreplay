@@ -128,7 +128,7 @@ impl Skin {
         let q = p.q;
         let y = q.y + p.w * 0.012;
         let grit = noise(q / 0.0016, self.seed + 4);
-        let tuft = 0.42 * noise(vec3(q.x, q.y, 0.35 * q.z) * 170.0, self.seed + 3) + 0.10 * noise(q * 23.0, self.seed + 6);
+        let tuft = 0.16 * noise(vec3(q.x, q.y, 0.35 * q.z) * 170.0, self.seed + 3) + 0.05 * noise(q * 23.0, self.seed + 6);
         let mut c = self.frost(tuft, grit) * (1.0 + 0.25 * p.mottle);
         let limb = p.on >= bone::LEGS;
         let buff = vec3(0.385, 0.300, 0.215);
@@ -145,11 +145,11 @@ impl Skin {
         blend(&mut c, dark, smooth(0.50, 0.58, y) * 0.55);
         if limb {
             // The top of the thigh and the shoulder lie in the coat of the trunk.
-            blend(&mut c, buff, 0.65 * smooth(0.40, 0.22, y));
+            blend(&mut c, buff, 0.38 * smooth(0.40, 0.22, y));
             blend(&mut c, white, smooth(0.10, 0.70, p.inside) * smooth(0.06, 0.12, q.y) * smooth(0.42, 0.34, y) * 0.55);
             let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
-            hair = 0.022 - 0.010 * smooth(0.34, 0.14, q.y);
+            hair = 0.026 - 0.006 * smooth(0.34, 0.14, q.y);
         } else {
             blend(&mut c, white, smooth(0.345, 0.295, y) * 0.85);
             blend(&mut c, white, smooth(0.20, 0.80, p.under) * smooth(0.10, 0.20, q.z) * 0.80);
