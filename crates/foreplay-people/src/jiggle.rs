@@ -66,12 +66,23 @@ const SLIDE: f32 = 0.6;
 const SKIN_STOP: f32 = 1.6;
 /// Damping, as a share of what would stop any swing. GUESS.
 const DAMPING: f32 = 0.3;
+/// The same for tensed muscle. Measured on the calf's skin in 32 runners: it
+/// rings at 10.5 Hz and dies away at 60 a second (PMC8370632), which is 0.9 of
+/// what would stop any swing.
+const TENSED_DAMPING: f32 = 0.9;
+/// Muscle this tense damps that much. GUESS: about what a calf does in a run.
+const TENSED_AT: f32 = 0.4;
 /// How much stiffer the front half's tie to the rest is. GUESS.
 const TRAIL_STIFF: f32 = 4.0;
 /// The same for the breasts. GUESS.
 const HANG_DAMPING: f32 = 0.16;
 /// Flesh resists being pressed or lifted off the bone more than sliding.
 const PRESS: f32 = 3.0;
+/// Bones change speed no faster than this, m/s^2: a shin in a run and a hard
+/// landing get to about ten times gravity. Games stop a body, and plant a foot,
+/// from one frame to the next; the flesh takes that over a few hundredths of a
+/// second instead of snapping out and back. GUESS: rounded.
+const HARDEST: f32 = 100.0;
 /// Nothing moves further than this share of the layer's own thickness.
 const FAT_REACH: f32 = 0.8;
 const MUSCLE_REACH: f32 = 0.2;
@@ -99,6 +110,10 @@ pub struct JiggleControls {
     /// How far age has loosened skin and flesh: 0 as at 30, 1 as in the
     /// eighties. [`Jiggle::new`] takes it from the person ([`slack_at`]).
     pub slack: f32,
+    /// Changes of the bones' speed reach the flesh over this many seconds.
+    /// 0 for motion that is smooth itself; a little more than one step for
+    /// motion made of steps, or the flesh snaps at each of them.
+    pub even: f32,
 }
 
 /// [`JiggleControls::slack`] of an adult of this age. Training holds the flesh
@@ -128,6 +143,7 @@ impl Default for JiggleControls {
             firmness: 1.0,
             breath: 1.0,
             slack: 0.0,
+            even: 0.0,
         }
     }
 }
@@ -497,6 +513,13 @@ impl Jiggle {
         let goal: Vec<Vec3A> = (0..n).map(|i| vec(&skin[i]) + out[i] * (self.breath[i] * air)).collect();
         let tense = |i: usize| drive.tension.and_then(|t| t.get(i)).copied().unwrap_or(0.0);
         let stiff: Vec<f32> = (0..n).map(|i| self.stiffness(i, tense(i))).collect();
+        // Only the muscle's share of the give is damped by its tension.
+        let damping: Vec<f32> = (0..n)
+            .map(|i| {
+                let (f, m) = (self.fat[i] * self.fat[i] / FAT, self.muscle[i] * self.muscle[i] / MUSCLE);
+                DAMPING + (TENSED_DAMPING - DAMPING) * (tense(i) / TENSED_AT).clamp(0.0, 1.0) * m / (f + m).max(1e-9)
+            })
+            .collect();
         let reach: Vec<f32> = (0..n)
             .map(|i| {
                 let muscle = MUSCLE_REACH * self.muscle[i] * (1.0 - 0.8 * tense(i).clamp(0.0, 1.0));
@@ -539,6 +562,7 @@ impl Jiggle {
                     h.mean(|i| self.pace[i]),
                 )
             });
+            let even = 1.0 - (-TICK / self.controls.even.max(1e-6)).exp();
             let mut paces = felt.map(|f| f.6);
             let mut at = TICK - self.left;
             let mut next = self.off.clone();
@@ -546,12 +570,12 @@ impl Jiggle {
                 // Between frames the speed goes evenly from the last to this.
                 let s = (at / dt).min(1.0);
                 for ((h, f), was) in hangs.iter_mut().zip(&felt).zip(&mut paces) {
-                    let pace = f.0.lerp(f.1, s);
+                    let pace = *was + held((f.0.lerp(f.1, s) - *was) * even, HARDEST * TICK);
                     h.tick(*was - pace, f.2, f.3, f.4, f.5);
                     *was = pace;
                 }
                 for i in 0..n {
-                    let pace = self.speed[i].lerp(speed[i], s);
+                    let pace = self.pace[i] + held((self.speed[i].lerp(speed[i], s) - self.pace[i]) * even, HARDEST * TICK);
                     let kick = self.pace[i] - pace;
                     self.pace[i] = pace;
                     let near = &self.beside[self.from[i] as usize..self.from[i + 1] as usize];
@@ -564,7 +588,7 @@ impl Jiggle {
                     let (u, k) = (self.off[i], stiff[i]);
                     // Stretched flesh stiffens.
                     let k = k * (1.0 + 2.0 * (u.length() / reach[i]).powi(2));
-                    let c = 2.0 * DAMPING * stiff[i].sqrt();
+                    let c = 2.0 * damping[i] * stiff[i].sqrt();
                     let lift = out[i] * out[i].dot(u) * (PRESS - 1.0) * k;
                     let force = pull[i] - u * (k + w) - lift + sum;
                     let v = (self.vel[i] + kick + force * TICK) / (1.0 + c * TICK + PRESS * k * TICK * TICK);

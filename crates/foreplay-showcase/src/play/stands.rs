@@ -307,6 +307,7 @@ impl Hands {
             body.let_hair_fall(laid.turn);
         }
         self.eyes = Some(frame.transform_point3(body.eyes(laid.skull, laid.turn)));
+        body.flesh_out(&mut laid, frame, clock);
         let mut out = body.wears(laid, clock, frame);
         if !near {
             return out;

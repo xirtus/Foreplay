@@ -626,6 +626,7 @@ fn show(body: &mut GamePerson, me: &mut Athlete, now: Now<'_>, world: Mat4, t: f
         body.let_hair_fall(laid.turn);
     }
     let eyes = world.transform_point3(body.eyes(laid.skull, laid.turn));
+    body.flesh_out(&mut laid, world, t);
     (body.wears(laid, t, world), eyes)
 }
 

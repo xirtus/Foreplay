@@ -44,6 +44,7 @@ pub mod riders;
 pub mod people;
 pub mod wardrobe;
 pub mod skin;
+pub mod flesh;
 pub mod flora;
 pub mod ragdoll;
 pub mod train;
