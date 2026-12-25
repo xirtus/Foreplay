@@ -24,6 +24,7 @@ pub mod fins;
 pub mod land;
 pub mod steps;
 pub mod water;
+pub mod wind;
 
 use bevy_math::{Quat, Vec3};
 
