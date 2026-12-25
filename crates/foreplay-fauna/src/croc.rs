@@ -79,9 +79,9 @@ const NILE: Form = Form {
         [0.60, 0.128],
         [0.70, 0.126],
         [0.80, 0.120],
-        [0.90, 0.108],
-        [1.00, 0.088],
-        [1.15, 0.080],
+        [0.90, 0.112],
+        [1.00, 0.104],
+        [1.15, 0.104],
     ],
     lips: &[
         [0.00, -0.030],
@@ -120,9 +120,9 @@ const NILE: Form = Form {
         [0.60, -0.188],
         [0.70, -0.206],
         [0.80, -0.212],
-        [0.90, -0.202],
-        [1.00, -0.180],
-        [1.15, -0.180],
+        [0.90, -0.210],
+        [1.00, -0.206],
+        [1.15, -0.206],
     ],
     roof: &[
         [0.56, 0.030],
@@ -133,7 +133,7 @@ const NILE: Form = Form {
         [0.91, 0.126],
         [0.94, 0.120],
     ],
-    knob: [0.105, 0.078, 0.046],
+    knob: [0.105, 0.083, 0.046],
     brow: 0.176,
     eye: vec3(0.092, 0.121, -0.675),
     teeth: &[
@@ -176,9 +176,9 @@ const MISSISSIPPI: Form = Form {
     ],
     top: &[
         [0.00, 0.020],
-        [0.05, 0.034],
-        [0.10, 0.038],
-        [0.15, 0.032],
+        [0.05, 0.046],
+        [0.10, 0.052],
+        [0.15, 0.042],
         [0.20, 0.032],
         [0.30, 0.037],
         [0.40, 0.050],
@@ -187,10 +187,10 @@ const MISSISSIPPI: Form = Form {
         [0.55, 0.098],
         [0.60, 0.112],
         [0.70, 0.112],
-        [0.80, 0.108],
-        [0.90, 0.098],
-        [1.00, 0.080],
-        [1.15, 0.070],
+        [0.80, 0.113],
+        [0.90, 0.112],
+        [1.00, 0.106],
+        [1.15, 0.102],
     ],
     lips: &[
         [0.00, -0.058],
@@ -227,9 +227,9 @@ const MISSISSIPPI: Form = Form {
         [0.60, -0.224],
         [0.70, -0.240],
         [0.80, -0.240],
-        [0.90, -0.222],
-        [1.00, -0.195],
-        [1.15, -0.195],
+        [0.90, -0.234],
+        [1.00, -0.230],
+        [1.15, -0.230],
     ],
     roof: &[
         [0.54, 0.030],
@@ -240,7 +240,7 @@ const MISSISSIPPI: Form = Form {
         [0.91, 0.134],
         [0.94, 0.126],
     ],
-    knob: [0.105, 0.061, 0.052],
+    knob: [0.105, 0.080, 0.056],
     brow: 0.160,
     eye: vec3(0.098, 0.110, -0.680),
     teeth: &[
@@ -522,11 +522,7 @@ impl Croc {
         let jaw = low.max(smooth(0.055, 0.030, self.mouth(q).abs())) * smooth(1.02, 0.94, s);
         let many = if gator { 21.0 } else { 23.0 };
         let (gap, _) = cells(bent(q, 0.010, 14.0) * vec3(1.0, 1.0, 0.85) * many);
-        let on = if gator {
-            0.30 + 0.5 * smooth(0.55, 0.8, s)
-        } else {
-            1.0
-        };
+        let on = if gator { 0.16 } else { 1.0 };
         let crack = smooth(0.085, 0.0, gap) * on * (0.35 + 0.65 * jaw);
         let i = q * 62.0;
         let c = (i - 0.5).floor();
@@ -589,8 +585,8 @@ impl Croc {
             )
         } else {
             (
-                vec3(0.066, 0.052, 0.030),
-                vec3(0.165, 0.134, 0.074),
+                vec3(0.092, 0.075, 0.043),
+                vec3(0.215, 0.176, 0.098),
                 vec3(0.45, 0.38, 0.24),
                 vec3(0.024, 0.019, 0.013),
             )
@@ -612,7 +608,7 @@ impl Croc {
         // Inside the lips.
         c = c.lerp(
             vec3(0.30, 0.13, 0.095),
-            smooth(0.0045, 0.0015, lip.abs()) * 0.7,
+            smooth(0.0045, 0.0015, lip.abs()) * 0.7 * smooth(0.86, 0.70, s),
         );
         let e = self.from_eye(m);
         if e.length() < 0.09 {
@@ -717,6 +713,30 @@ pub fn cells(p: Vec3) -> (f32, f32) {
     (two.sqrt() - one.sqrt(), own)
 }
 
+/// The same for pads laid in staggered rows, no two quite alike.
+fn tiles(p: Vec2, other: bool) -> (f32, f32) {
+    let row = p.x.floor();
+    let (mut one, mut two, mut own) = (9.0f32, 9.0f32, 0.0);
+    for i in -1..=1 {
+        let a = row + i as f32;
+        let shift = 0.5 * (a * 0.5).fract().abs() * 2.0;
+        let col = (p.y - shift).floor();
+        for j in -1..=1 {
+            let c = col + j as f32;
+            let id = vec3(a, c, if other { 31.0 } else { 7.0 });
+            let at =
+                vec2(a + 0.5, c + shift + 0.5) + 0.34 * vec2(hash(id) - 0.5, hash(id + 11.7) - 0.5);
+            let d = (at - p).length_squared();
+            if d < one {
+                (two, one, own) = (one, d, hash(id - 5.3));
+            } else if d < two {
+                two = d;
+            }
+        }
+    }
+    (two.sqrt() - one.sqrt(), own)
+}
+
 /// Swirls it for the patterns on its hide.
 pub(crate) fn bent(p: Vec3, by: f32, size: f32) -> Vec3 {
     p + by * flow(p * size)
@@ -738,9 +758,9 @@ pub const TAIL: f32 = 7.15;
 
 const GIRTH: [[f32; 2]; 16] = [
     [0.90, 0.200],
-    [1.05, 0.206],
-    [1.20, 0.212],
-    [1.40, 0.245],
+    [1.05, 0.212],
+    [1.20, 0.226],
+    [1.40, 0.260],
     [1.65, 0.300],
     [2.00, 0.365],
     [2.40, 0.400],
@@ -755,12 +775,12 @@ const GIRTH: [[f32; 2]; 16] = [
     [7.15, 0.012],
 ];
 const BACK_LOW: [[f32; 2]; 13] = [
-    [0.90, 0.285],
-    [1.05, 0.285],
-    [1.20, 0.300],
-    [1.50, 0.355],
-    [2.00, 0.420],
-    [2.50, 0.440],
+    [0.90, 0.312],
+    [1.05, 0.312],
+    [1.20, 0.328],
+    [1.50, 0.385],
+    [2.00, 0.440],
+    [2.50, 0.452],
     [3.00, 0.415],
     [3.40, 0.375],
     [4.00, 0.310],
@@ -770,18 +790,18 @@ const BACK_LOW: [[f32; 2]; 13] = [
     [7.15, 0.026],
 ];
 const BELLY_LOW: [[f32; 2]; 6] = [
-    [0.90, 0.015],
-    [1.10, 0.030],
-    [1.40, 0.004],
+    [0.90, 0.000],
+    [1.10, 0.000],
+    [1.40, -0.008],
     [2.00, -0.012],
     [3.40, -0.012],
     [7.15, -0.004],
 ];
 const BACK_HIGH: [[f32; 2]; 14] = [
-    [0.90, 0.700],
-    [1.05, 0.694],
-    [1.20, 0.704],
-    [1.50, 0.752],
+    [0.90, 0.730],
+    [1.05, 0.726],
+    [1.20, 0.734],
+    [1.50, 0.768],
     [2.00, 0.802],
     [2.50, 0.820],
     [3.00, 0.805],
@@ -794,10 +814,10 @@ const BACK_HIGH: [[f32; 2]; 14] = [
     [7.15, 0.026],
 ];
 const BELLY_HIGH: [[f32; 2]; 13] = [
-    [0.90, 0.435],
-    [1.05, 0.430],
-    [1.20, 0.400],
-    [1.50, 0.330],
+    [0.90, 0.412],
+    [1.05, 0.398],
+    [1.20, 0.374],
+    [1.50, 0.322],
     [2.00, 0.275],
     [2.50, 0.255],
     [3.00, 0.285],
@@ -967,14 +987,23 @@ impl Hide {
             Croc::Alligator => 1.0 + 0.09 * smooth(0.95, 1.5, s),
         };
         let w = along(&GIRTH, s) * broad;
+        // Its flat head is held higher, and the nape goes up to it.
+        let nape = match self.who {
+            Croc::Crocodile => 0.0,
+            Croc::Alligator => 0.022 * smooth(1.55, 1.10, s),
+        };
         match self.stance {
             // It spreads where it lies.
             Stance::Lying => (
                 w * (1.0 + 0.10 * smooth(1.5, 2.1, s) * smooth(3.4, 2.9, s)),
-                along(&BACK_LOW, s),
+                along(&BACK_LOW, s) + nape,
                 along(&BELLY_LOW, s),
             ),
-            Stance::High => (w * 0.94, along(&BACK_HIGH, s), along(&BELLY_HIGH, s)),
+            Stance::High => (
+                w * 0.94,
+                along(&BACK_HIGH, s) + nape * 0.4,
+                along(&BELLY_HIGH, s),
+            ),
         }
     }
 
@@ -1255,18 +1284,18 @@ impl Hide {
                 hash(vec3(a.floor(), c.floor(), 14.0)),
             );
         }
-        let many = if on_leg {
-            27.0
-        } else {
-            19.0 + 12.0 * smooth(1.6, 1.25, at.s)
-        };
-        let long = if on_leg {
-            vec3(1.0, 1.0, 1.0)
-        } else {
-            vec3(1.0, 1.15, 0.80)
-        };
-        let (gap, own) = cells(bent(q, 0.006, 9.0) * long * many);
-        (smooth(0.0, 0.42, gap), smooth(0.17, 0.02, gap), own)
+        if on_leg {
+            let (gap, own) = cells(bent(q, 0.006, 9.0) * 27.0);
+            return (smooth(0.0, 0.42, gap), smooth(0.17, 0.02, gap), own);
+        }
+        // Oval pads in slanting rows round its neck and flanks.
+        let mid = b + (t - b) * 0.42;
+        let turn = ((at.y - mid) / (t - mid)).atan2(at.x.abs() / w);
+        let q = bent(q, 0.005, 9.0) - q;
+        let wide = 0.045;
+        let v = vec2(at.s + q.z, turn * 0.27 + q.y + 0.25 * (at.s - 1.0));
+        let (gap, own) = tiles(v / vec2(wide * 1.18, wide * 0.92), at.x < 0.0);
+        (smooth(0.0, 0.30, gap), smooth(0.15, 0.03, gap), own)
     }
 
     /// Its colour there, and how wet it is.
