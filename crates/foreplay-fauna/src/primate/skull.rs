@@ -230,8 +230,9 @@ impl Head {
         let cheek = vec3(self.corners[1].x * 1.12, -3.0 * self.ball, self.eye.z - 1.4 * self.ball);
         let ear = vec3(self.ear.x * 0.90, -3.0 * self.ball, self.ear.z + 30.0 * k);
         let angle = vec3(self.row(1.0).x + 18.0 * k, self.mouth[1].y - 6.0 * k, self.ear.z + 40.0 * k);
-        let a = limb(m, cheek, angle + Vec3::Z * 14.0 * k, 9.0 * k, 11.0 * k);
-        let b = limb(m, ear.lerp(cheek, 0.4), angle, 11.0 * k, 12.0 * k);
-        join(a, b, 14.0 * k)
+        // A broad flat sheet, under the skin of the cheek.
+        let band = |t: f32, z: f32| limb(m, cheek.lerp(ear, t), angle + Vec3::Z * z * k, 12.0 * k, 14.0 * k);
+        let all = join(join(band(0.0, 22.0), band(0.35, 4.0), 14.0 * k), band(0.70, -14.0), 14.0 * k);
+        overlap(all, self.bulk(m) + 4.0 * k, 6.0 * k)
     }
 }

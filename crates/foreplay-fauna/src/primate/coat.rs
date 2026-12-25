@@ -473,7 +473,7 @@ pub fn capuchin(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
     let mut own = plain(body, on, q, n, &[21.0, 20.0, 18.0, 21.0, 17.0, 19.0, 7.0], [BLACK, vec3(0.034, 0.024, 0.022), vec3(0.060, 0.040, 0.036)]);
     let share = q.y / body.build.shoulder.y;
     let cream = match on {
-        On::Chest => smooth(0.72, 0.86, share + 0.20 * n.z + 0.16 * smooth(0.5, 1.0, q.x.abs() / body.build.shoulder.x) + 0.04 * wild),
+        On::Chest => smooth(0.72, 0.86, share + 0.16 * n.z + 0.07 * smooth(0.5, 1.0, q.x.abs() / body.build.shoulder.x) + 0.04 * wild),
         On::Upper => smooth(-0.95, -0.55, q.y / body.build.long[0] + 0.12 * wild) * smooth(-0.8, -0.1, n.z + 0.3 * wild),
         _ => 0.0,
     };
