@@ -132,6 +132,7 @@ pub mod tide;
 pub mod toucan;
 pub mod turtle;
 pub mod vulture;
+pub mod griffon;
 pub mod webfoot;
 pub mod whale;
 pub mod whale_shark;

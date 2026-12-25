@@ -243,7 +243,7 @@ const MISSISSIPPI: Form = Form {
     ],
     knob: [0.098, 0.066, 0.054],
     brow: 0.146,
-    eye: vec3(0.100, 0.099, -0.706),
+    eye: vec3(0.097, 0.103, -0.706),
     teeth: &[
         [0.086, 0.030, 1.0],
         [0.124, 0.013, 1.0],
@@ -265,7 +265,7 @@ const MISSISSIPPI: Form = Form {
 };
 
 /// The ball of the eye, for a head that is one long, and the share that is
-/// clear.
+/// clear; both times [`Croc::eyed`].
 pub const BALL: f32 = 0.0300;
 pub const CLEAR: f32 = 0.90 * BALL;
 
@@ -388,6 +388,15 @@ impl Croc {
         vec3(0.88, 0.20, 0.36).normalize()
     }
 
+    /// How large its eyes are beside the crocodile's.
+    #[must_use]
+    pub fn eyed(self) -> f32 {
+        match self {
+            Self::Crocodile => 1.0,
+            Self::Alligator => 1.20,
+        }
+    }
+
     /// A place from the middle of the ball: towards the nose, up, and out.
     #[must_use]
     pub fn from_eye(self, m: Vec3) -> Vec3 {
@@ -395,7 +404,7 @@ impl Croc {
         let up = (Vec3::Y - g * g.y).normalize();
         let fore = g.cross(up);
         let fore = fore * fore.z.signum();
-        let e = m - self.eye_at();
+        let e = (m - self.eye_at()) / self.eyed();
         vec3(e.dot(fore), e.dot(up), e.dot(g))
     }
 
@@ -711,10 +720,15 @@ impl Croc {
 
     fn socket(self, d: f32, m: Vec3) -> f32 {
         let e = self.from_eye(m);
-        let out = e.length();
-        if out > 0.11 {
+        if e.length() > 0.11 {
             return d;
         }
+        self.lids(d / self.eyed(), e) * self.eyed()
+    }
+
+    /// The skin round the ball, in the measure of [`Self::from_eye`].
+    fn lids(self, d: f32, e: Vec3) -> f32 {
+        let out = e.length();
         // The lids lie over the ball as two hoods in one long swelling, the
         // upper one thick and stiff with a ledge along its edge.
         let s = self.slit(e);
@@ -943,7 +957,7 @@ impl Croc {
             let cross = q.y * 0.94 - q.z * 0.34 + 0.35 * (q.z + 0.86).powi(2) / 0.16;
             let fold = noise(vec3(cross * 44.0 + 1.2 * noise(q * 14.0), along * 7.0, 3.0))
                 + 0.5 * noise(vec3(cross * 96.0, along * 15.0 + noise(q * 20.0), 9.0));
-            up += 0.0042 * smooth(0.70, 0.82, s) * smooth(-0.012, -0.045, self.mouth(q)) * fold;
+            up += 0.0075 * smooth(0.70, 0.82, s) * smooth(-0.012, -0.045, self.mouth(q)) * fold;
         }
         // The throat and the skin round the eyes lie in small beads.
         let throat = smooth(0.84, 0.97, s);
@@ -1141,7 +1155,7 @@ impl Croc {
                 );
                 // Between the lids and the ball it is dark.
                 let ball = vec2(e.x, e.y).length();
-                c = c.lerp(vec3(0.066, 0.059, 0.053), smooth(0.0016, 0.0002, k));
+                c = c.lerp(vec3(0.040, 0.035, 0.031), smooth(0.0016, 0.0002, k));
                 c *= 1.0 - 0.85 * smooth(0.0310, 0.0265, ball) * smooth(0.0016, 0.0002, k);
                 // Tan plates in the strip that runs back under the flap of the ear.
                 let line = e.y + 0.017 - 0.44 * (e.x + 0.046);

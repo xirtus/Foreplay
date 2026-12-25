@@ -188,8 +188,8 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
         let chin = i < CHIN;
         let (bone, root) = if chin {
             let p = [
-                x * (50.0 + 2.0 * back),
-                -66.0 - 190.0 * back,
+                x * (56.0 - 2.0 * back),
+                -46.0 - 200.0 * back,
                 -44.0 - 2.0 * back,
             ];
             (HEAD, skull.at(p))
@@ -204,7 +204,7 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
             bone,
             root: root.into(),
             way: vec3(
-                0.62 * x + 0.50 * (own(16_000 + i) - 0.5),
+                0.85 * x + 0.55 * (own(16_000 + i) - 0.5),
                 -1.0,
                 -0.10 + 0.40 * (own(18_000 + i) - 0.5),
             ),
@@ -280,7 +280,7 @@ impl Plan {
             ],
             poll: [0.0, -481.0, 170.0],
             nose: [0.0, 0.0, 34.0],
-            ear: [[96.0, -458.0, 48.0], [283.0, -545.0, 14.0]],
+            ear: [[96.0, -458.0, 48.0], [300.0, -524.0, 8.0]],
             muzzle: Muzzle::Mirror([
                 ([30.0, -42.0, 54.0], 7.0),
                 ([46.0, -40.0, 38.0], 13.0),
@@ -319,7 +319,7 @@ impl Plan {
             easy: [0.05, 0.03, 0.0],
             high: [-0.16, -0.10, 0.16],
             graze: [1.17, 0.42, -1.32],
-            bow: 1.60,
+            bow: 2.60,
             flag: 0.6,
             gaits: gaits(1.0, 0.94),
             size: 1.0,

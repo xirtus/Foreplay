@@ -40,7 +40,7 @@ pub(crate) const SKULL: Skull = Skull {
     // Cheekbones, the muscle that shuts the jaw, and the temples.
     (Side(HEAD), [42.0, -75.0, 38.0], [62.0, -130.0, 50.0], 14.0, 24.0, 1.00, 26.0),
     (Side(HEAD), [37.0, -138.0, 34.0], [42.0, -180.0, 38.0], 26.0, 34.0, 1.00, 26.0),
-    (Side(HEAD), [38.0, -140.0, 85.0], [46.0, -185.0, 85.0], 34.0, 38.0, 1.00, 28.0),
+    (Side(HEAD), [38.0, -140.0, 85.0], [42.0, -185.0, 82.0], 29.0, 33.0, 1.00, 28.0),
     (Side(HEAD), [40.0, -190.0, 34.0], [44.0, -225.0, 22.0], 33.0, 38.0, 1.00, 28.0),
     // Root of the ear, and the throat.
     (Side(HEAD), [52.0, -172.0, 100.0], [62.0, -182.0, 112.0], 24.0, 18.0, 1.00, 22.0),
@@ -169,10 +169,10 @@ impl Plan {
                 ],
                 rump: [0.0, 0.600, -0.410],
                 ear: [
-                    SKULL.at([58.0, -178.0, 92.0]),
-                    SKULL.at([87.0, -186.0, 184.0]),
+                    SKULL.at([67.0, -164.0, 84.0]),
+                    SKULL.at([90.0, -174.0, 184.0]),
                 ],
-                ear_cup: [0.42, 1.30],
+                ear_cup: [0.46, 1.05],
                 tail: [[0.0, 0.612, -0.415], [0.0, 0.330, -0.505]],
                 fore: [
                     [0.044, 0.785, 0.150],
@@ -321,7 +321,7 @@ impl Skin {
         blend(
             &mut c,
             vec3(0.300, 0.175, 0.090),
-            0.45 * smooth(0.55, 0.95, p.top) * f32::from(u8::from(!limb)),
+            0.45 * smooth(0.60, 0.72, y) * smooth(0.55, 0.95, p.top) * f32::from(u8::from(!limb)),
         );
         // Spots, each with its own outline, in loose rows; none on the throat.
         let bent = p.q

@@ -667,6 +667,10 @@ impl Plan {
             let round = if self.name == "pig" { 1.45 } else { self.ear[1] };
             let a = v * (round + (1.15 - round) * over);
             let mut bend = open * (-0.012 * k * u * u);
+            if self.name == "spotted hyena" {
+                // An open dish, not a hood: its tip leans back.
+                bend -= open * 0.42 * self.ear[0] * tall * smooth(0.35, 1.0, u);
+            }
             let mut r = r * (1.0 - 5.0 * below * below);
             if self.name == "pig" {
                 // Its rim rolls back, low on the outside most, the tip nods

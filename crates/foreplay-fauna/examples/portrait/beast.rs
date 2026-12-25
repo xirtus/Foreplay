@@ -640,7 +640,7 @@ fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &m
 
 /// Who lives in the dry grass, not in the snow.
 pub fn savanna(name: &str) -> bool {
-    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "spotted hyena")
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "spotted hyena" | "wildebeest" | "gazelle")
 }
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,

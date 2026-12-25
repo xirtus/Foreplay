@@ -278,7 +278,7 @@ impl Plan {
             hip: 0.560 * h,
             mouth: q(0.0, -0.150, -0.050),
             eyes: [1.0, -1.0].map(|s| hide.from_head(who.eye_at() * vec3(s, 1.0, 1.0))),
-            eye_radius: BALL * h,
+            eye_radius: BALL * who.eyed() * h,
             sight: who.sight(),
             gaze: who.gaze(),
             lean: 0.06,
@@ -364,7 +364,7 @@ pub(crate) fn grow(plan: &Plan, who: Croc, cell: f32) -> Body {
     for s in [1.0f32, -1.0] {
         let side = vec3(s, 1.0, 1.0);
         let at = hide.from_head(who.eye_at() * side);
-        crate::hippo::ball(&mut body, who.sight(), at, who.gaze() * side, BALL * h);
+        crate::hippo::ball(&mut body, who.sight(), at, who.gaze() * side, BALL * who.eyed() * h);
     }
     body
 }

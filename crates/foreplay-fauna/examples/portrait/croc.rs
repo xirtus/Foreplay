@@ -87,7 +87,7 @@ impl Beast {
                 who.sight(),
                 who.eye_at() * side,
                 [who.gaze() * side, Vec3::Z],
-                [BALL, CLEAR],
+                [BALL * who.eyed(), CLEAR * who.eyed()],
                 place,
             );
             // Each tooth a bent cone, ivory, stained at the root.
