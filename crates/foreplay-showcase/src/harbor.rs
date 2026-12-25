@@ -307,6 +307,7 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
             mesh: umbrella_proto(k as u32),
             instances: inst,
             casts_shadow: true,
+            far: Vec::new(),
         });
     }
     let sets = crate::townlife::populate(&b.life, &mut b.m);
