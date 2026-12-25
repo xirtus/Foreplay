@@ -93,8 +93,12 @@ impl Skin {
         // Its own millimetres: the ruff hangs where a lion has mane.
         let o = vec3(own.x.max(0.0), own.y, own.z) + vec3(0.0, 0.0, ragged);
         let jaw = smooth(9.0, -8.0, o.z + 0.12 * (o.x - 30.0)) * smooth(-24.0, -40.0, o.y) * smooth(-122.0, -100.0, o.y);
-        blend(&mut c, white * 0.96, jaw * (1.0 - 0.4 * tuft.max(0.0)));
-        let edge = smooth(-24.0, -46.0, o.z) * smooth(36.0, 52.0, o.x + ragged) * smooth(-52.0, -66.0, o.y);
+        // Pure white hangs under the chin; the cheek behind it is grizzled.
+        let pale = jaw * (0.30 + 0.70 * smooth(40.0, 24.0, o.x + 2.0 * ragged) * smooth(-80.0, -60.0, o.y));
+        blend(&mut c, white * 0.96, pale * (1.0 - 0.4 * tuft.max(0.0)));
+        // A dark streak runs down the back of the cheek into the black point.
+        const POINT: [[f32; 3]; 4] = [[50.0, -90.0, 34.0], [50.0, -82.0, 4.0], [43.0, -72.0, -24.0], [31.0, -64.0, -42.0]];
+        let edge = smooth(11.0, 4.0, near(o, &POINT) + 1.5 * ragged) * (0.35 + 0.65 * smooth(22.0, -14.0, o.z));
         blend(&mut c, BLACK * 1.8, edge * (0.90 + 0.5 * tuft).clamp(0.3, 0.95));
         // Brown under the middle of the mouth.
         let lip = smooth(-19.0, -4.0, o.z + 1.2 * ragged) * smooth(3.0, 0.0, o.z) * smooth(27.0, 8.0, o.x + 1.6 * ragged) * smooth(-40.0, -26.0, o.y);
@@ -166,7 +170,7 @@ impl Skin {
             blend(&mut c, white, smooth(0.10, 0.70, p.inside) * smooth(0.06, 0.12, q.y) * smooth(0.42, 0.34, y) * 0.55);
             let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
-            hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 8.0 * smooth(0.08, 0.02, q.y)) * mm;
+            hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 6.0 * smooth(0.09, 0.05, q.y) - 13.0 * smooth(0.045, 0.012, q.y)) * mm;
         } else {
             blend(&mut c, white, smooth(0.345, 0.295, y) * 0.85);
             blend(&mut c, white, smooth(0.20, 0.80, p.under) * smooth(0.10, 0.20, q.z) * 0.45);

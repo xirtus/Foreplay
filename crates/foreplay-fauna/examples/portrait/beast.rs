@@ -190,6 +190,8 @@ impl Beast {
                                 shade
                             } else if (bone::EAR_L..=bone::EAR_R).contains(&usize::from(v.bones[0])) {
                                 0.20
+                            } else if layered(plan.name) && usize::from(v.bones[0]) == bone::HEAD {
+                                0.35
                             } else {
                                 // White hair is never dark to the skin.
                                 shade * (1.0 - 0.65 * smooth(0.35, 0.60, v.colour.min_element()))
@@ -749,7 +751,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, s
     let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t.sqrt() + side * crimp * ((turns * t + phase).sin() - phase.sin());
     let half = if guard { 0.000_17 } else { 0.000_12 } * (0.8 + 0.4 * rng.next());
     let face = (side.cross(start) * 0.5 + n + own * 0.7).normalize_or(n);
-    let shade = (0.84 + 0.32 * rng.next()) * (0.86 + 0.28 * lock.2) * (0.80 + 0.40 * clump.2);
+    let shade = (0.84 + 0.32 * rng.next()) * (0.86 + 0.28 * lock.2) * (0.88 + 0.24 * clump.2);
     // Tufts lie over one another like shingles: dark under the edge of each.
     let edge = smooth(0.30, 0.62, clump.0);
     // A hair on a white place is white to its end.
@@ -761,7 +763,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, s
     let frost = (1.0 - white) * (1.0 - black) * (1.0 - 0.75 * inky) * (0.35 + 0.65 * rng.next());
     let ends = 0.76 + 0.12 * rng.next();
     let paint = |t: f32| {
-        let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t)) * (1.0 + 0.35 * (1.0 - salt)) * (1.0 - 0.50 * edge * (1.0 - white));
+        let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t)) * (1.0 + 0.35 * (1.0 - salt)) * (1.0 - 0.38 * edge * (1.0 - white));
         if !guard {
             return wool * shade;
         }
