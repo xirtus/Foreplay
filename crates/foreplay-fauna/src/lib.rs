@@ -152,6 +152,8 @@ mod wolf;
 mod coyote;
 mod dog_coat;
 mod fox;
+mod fox_cartoon;
+mod fox_coat;
 
 pub use cat_coat::Cat;
 pub use coat::Skin;
