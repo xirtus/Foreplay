@@ -494,6 +494,39 @@ fn build_statics(lay: &Layout) -> Statics {
         decks.push(Deck { a, b, hw, y0: y, y1: y, surface: Surface::Cobble });
     }
     mat_marks.push((solids.len(), SolidMat::Stone));
+    mat_marks.push((solids.len(), SolidMat::Metal));
+    // --- the goals of the soccer pitch: posts and nets, open in front
+    for (f, g) in lay.pitch.iter().flat_map(|f| f.goals().map(|g| (f, g))) {
+        let at = |x: f32, z: f32| v2(f.at + f.turn * (g.at + Vec3::Y.cross(g.out) * (x * 0.5 * g.wide) + g.out * z));
+        for (a, b) in [(at(-1.0, 0.0), at(-1.0, -g.deep)), (at(-1.0, -g.deep), at(1.0, -g.deep)), (at(1.0, -g.deep), at(1.0, 0.0))] {
+            solids.push(solid(Shape::Capsule { a, b, r: 0.05 }, f.at.y - 0.6, f.at.y + g.high, false));
+        }
+    }
+    // --- the rink: ice to stand on, boards with a gate, a ramp up to it, and its goals
+    if let Some(f) = &lay.rink {
+        let at = |p: Vec2| v2(f.at + f.turn * Vec3::new(p.x, 0.0, p.y));
+        let (half, r) = (f.half, f.corner);
+        let ice = |z0: f32, z1: f32, hw: f32| Deck { a: at(Vec2::new(0.0, z0)), b: at(Vec2::new(0.0, z1)), hw, y0: f.at.y, y1: f.at.y, surface: Surface::Asphalt };
+        decks.push(ice(r - half.y, half.y - r, half.x));
+        for k in 0..7 {
+            let (a, b) = (r * k as f32 / 7.0, r * (k + 1) as f32 / 7.0);
+            let hw = half.x - r + (r * r - a * a).sqrt();
+            decks.push(ice(half.y - r + a - 0.02, half.y - r + b, hw));
+            decks.push(ice(r - half.y - b, r - half.y - a + 0.02, hw));
+        }
+        let gate = crate::rink::GATE;
+        decks.push(Deck { a: at(Vec2::new(half.x - 0.1, 0.0)), b: at(Vec2::new(half.x + crate::rink::RAMP, 0.0)), hw: 0.5 * gate, y0: f.at.y, y1: f.at.y - crate::grounds::OVER, surface: Surface::Asphalt });
+        for w in crate::rink::boards().windows(2) {
+            solids.push(solid(Shape::Capsule { a: at(w[0]), b: at(w[1]), r: 0.05 }, f.at.y - 0.6, f.at.y + crate::rink::HIGH, false));
+        }
+        for g in f.hockey_goals() {
+            let at = |x: f32, z: f32| v2(f.at + f.turn * (g.at + Vec3::Y.cross(g.out) * (x * 0.5 * g.wide) + g.out * z));
+            for (a, b) in [(at(-1.0, 0.0), at(-0.9, -g.deep)), (at(-0.9, -g.deep), at(0.9, -g.deep)), (at(0.9, -g.deep), at(1.0, 0.0))] {
+                solids.push(solid(Shape::Capsule { a, b, r: 0.05 }, f.at.y - 0.2, f.at.y + g.high, false));
+            }
+        }
+    }
+    mat_marks.push((solids.len(), SolidMat::Stone));
     // --- bridges: flat deck + parapets. Mirrors `bridge` (harbor.rs).
     for &(c, yaw, span) in &lay.bridges {
         let along = v2(Quat::from_rotation_y(yaw) * Vec3::Z);
@@ -1277,6 +1310,10 @@ impl WorldQuery for IslandWorld<'_> {
 
     fn surface(&self, x: f32, z: f32) -> Surface {
         let q = Vec2::new(x, z);
+        // Nobody leaves prints on ice.
+        if self.lay.rink.as_ref().is_some_and(|f| f.past(q) < 0.0) {
+            return Surface::Asphalt;
+        }
         for &i in self.st.deck_cells.at(q) {
             let d = &self.st.decks[i as usize];
             if d.floor(q).is_some_and(|f| f > self.lay.h(x, z) + 0.3) {

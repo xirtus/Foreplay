@@ -374,7 +374,9 @@ fn cell_cover(lay: &Layout, built: f32, river_edge: f32, i: usize, j: usize) -> 
     let (road, paved, dirt, forest) = (m[0], m[1], m[2], m[3]);
     let t = &lay.town;
     let town = 1.0 - ss(t.radius - 2.0, t.radius + 6.0, p.distance(Vec2::new(t.plaza.x, t.plaza.z)));
-    let clear = lay.clear.data[k] * (1.0 - town);
+    // Mown grass is lawn, where the bushes were cleared away.
+    let mown = lay.mown(p);
+    let clear = lay.clear.data[k] * (1.0 - town) * (1.0 - mown);
     // water: sea, lake, plunge pool, river (with a damp margin)
     let lake = Vec2::new(lay.lake_center.x, lay.lake_center.z);
     let pool = Vec2::new(lay.pool_center.x, lay.pool_center.z);
@@ -393,7 +395,7 @@ fn cell_cover(lay: &Layout, built: f32, river_edge: f32, i: usize, j: usize) -> 
     let base = open * water * (1.0 - rocky);
     // lawn / meadow: open land, thinning into the forest; patchy on the wild hills
     let patch = 1.0 - (1.0 - town) * 0.55 * (1.0 - ss(0.18, 0.42, fbm2(p * 0.09 + Vec2::splat(1.3), 2) + 0.12));
-    let mut grass = base * (1.0 - ss(0.02, 0.3, sand)) * (1.0 - ss(0.35, 0.8, forest)) * patch;
+    let mut grass = base * (1.0 - ss(0.02, 0.3, sand)) * (1.0 - ss(0.35, 0.8, forest)) * (patch + (1.0 - patch) * mown);
     // meadow: tall grass on the open hills, mown lawn near roads, paths and in town
     let road_near = {
         let mut r: f32 = 0.0;
@@ -407,9 +409,9 @@ fn cell_cover(lay: &Layout, built: f32, river_edge: f32, i: usize, j: usize) -> 
         r
     };
     let mut tall = (ss(0.4, 0.68, fbm2(p * 0.018 + Vec2::splat(7.0), 3)) + ss(14.0, 45.0, h) * 0.35).clamp(0.0, 1.0);
-    tall *= (1.0 - town) * (1.0 - ss(0.05, 0.45, road_near)) * (1.0 - ss(0.3, 0.6, slope + 0.1)) * (1.0 - ss(0.5, 0.8, forest));
+    tall *= (1.0 - mown) * (1.0 - town) * (1.0 - ss(0.05, 0.45, road_near)) * (1.0 - ss(0.3, 0.6, slope + 0.1)) * (1.0 - ss(0.5, 0.8, forest));
     let mut dry = (ss(0.55, 0.85, fbm2(p * 0.047 + Vec2::splat(3.0), 3)) * 0.75 + tall * 0.25 + ss(0.1, 0.4, slope) * 0.25).clamp(0.0, 1.0);
-    dry *= 1.0 - town * 0.6;
+    dry *= (1.0 - town * 0.6) * (1.0 - 0.6 * mown);
     // sparse dry grass only at the back of the beach dune
     let dune = ss(0.12, 0.35, beach) * (1.0 - ss(0.62, 0.9, beach)) * ss(1.6, 2.2, h) * base;
     let dune_d = dune * ss(0.42, 0.68, fbm2(p * 0.11 + Vec2::splat(5.0), 2)) * 0.22;
