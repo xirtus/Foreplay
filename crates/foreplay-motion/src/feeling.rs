@@ -392,10 +392,7 @@ impl Heart {
     fn shares(&self) -> (Feels, f32) {
         // A fresh blow or start takes the face from whatever was on it, and
         // gives it back as it fades.
-        let taken = [SURPRISED, PAIN].map(|k| {
-            let fresh = ((self.shown[k] - 0.3) / 0.5).clamp(0.0, 1.0);
-            1.0 - 0.9 * fresh * fresh * (3.0 - 2.0 * fresh)
-        });
+        let taken = [SURPRISED, PAIN].map(|k| 1.0 - 0.9 * self.shown[k] * self.shown[k]);
         let left: Feels = std::array::from_fn(|k| {
             self.shown[k] * if k == PAIN { 1.0 } else { taken[1] } * if k == SURPRISED || k == PAIN { 1.0 } else { taken[0] }
         });
