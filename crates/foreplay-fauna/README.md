@@ -4,6 +4,7 @@ Animals for Foreplay, grown from measurements. No models and no animation clips.
 
 - **`Plan`** is an animal on paper: joints, flesh on the bones, coat. `Plan::deer(seed)` and `Plan::buck(seed)` are white-tailed deer, `Plan::horse(seed)` is a riding horse. No two seeds are the same. A horse is bay, chestnut, black, dapple grey or palomino, with its own socks and blaze; `Plan::horse_in(seed, Paint)` takes the colour you choose. `Plan::bear`, `raccoon`, `mouse`, `wolf` and `lynx` walk on paws, the bear and the raccoon flat on their soles.
 - **`Plan::grow(cell)`** makes one closed, skinned mesh with colour, hair length and hair direction in every vertex. `cell` is the smallest detail: 0.005 for a close look, 0.02 for a deer across a meadow.
+- **`Plan::hippo(seed)`** is the hippopotamus, a bare-skinned river giant of 1.5 tonnes. Its head was fitted to the same points marked on twelve photographs; the lids run right onto the ball of the eye and the skin round them folds in rolls. It has four toes to a foot, tusks, a stomach of three rooms and the lobed kidneys of its kind. On land it walks, trots and at most does 30 km/h, never a gallop. `hippo::dye` and `hippo::wrinkle` give colour and fine relief at any place on it. Pictures: `portrait -- OUT.png hippo`, `hippo-head`, `hippo-front`, `hippo-eye`.
 - **`Body::furred(locks)`** puts real fur on it: small pointed locks, long where the coat is long, as plain triangles that move with the bones. 40,000 are plenty for a wolf seen from three metres. Draw both sides.
 - **Bones and muscles** are under every skin, laid out from the same plan: `Plan::skeleton(cell)` is the skull, spine, ribs, shoulder blades, hips and legs, and `Body::muscles` are 44 named muscles on each side. They follow Genny's rules: a muscle keeps its volume, so it thickens as it shortens, and it tenses when the leg pushes or swings. `Body::posed` moves the skin over them. The front legs hang in their muscles, as they do in real animals, without a collarbone.
 - **`Plan::innards(cell)`** are the organs, great vessels and nerves, each where that kind of animal has them and with its share of the body's weight: a deer has four stomachs, a horse a huge caecum.
@@ -46,7 +47,7 @@ See one without a graphics card:
 cargo run --release -p foreplay-fauna --example fauna_stills -- deer.png buck walk 8
 ```
 
-The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf` or `lynx`, then `stand`, `walk`, `trot`, `canter` (horse), `gallop`, `graze` or `alert`, the number of pictures in one stride, and `side`, `front`, `back`, `head`, `eye`, `face`, `profile`, `legs` or `hill`, a seed, and the layer: `skin`, `muscles`, `bones` or `organs`.
+The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf`, `lynx` or `hippo`, then `stand`, `walk`, `trot`, `canter` (horse), `gallop`, `graze` or `alert`, the number of pictures in one stride, and `side`, `front`, `back`, `head`, `eye`, `face`, `profile`, `legs` or `hill`, a seed, and the layer: `skin`, `muscles`, `bones` or `organs`.
 
 For a creature (`condor`, `flamingo`, `hummingbird`, `macaw`, `toucan`, `sealion`, `otter`, `garibaldi`, `shark`, `ray`, `bee`, `monarch`, `morpho`, `jelly`) the act is `rest`, `walk`, `swim`, `fly`, `rush`, `glide` or `hover`.
 

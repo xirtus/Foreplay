@@ -2832,6 +2832,7 @@ dependencies = [
  "foreplay-tryst",
  "foreplay-wetness",
  "gltf",
+ "half",
  "image",
  "pollster",
  "rayon",

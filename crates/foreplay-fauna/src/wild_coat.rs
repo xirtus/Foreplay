@@ -13,6 +13,7 @@ pub enum Wild {
     Wolf,
     Lynx,
     Camel,
+    Hippo,
 }
 
 /// Where a point is on an animal, with the numbers a coat is painted by.
@@ -73,6 +74,11 @@ impl Skin {
             Wild::Wolf => self.wolf_at(&place, bones),
             Wild::Lynx => self.lynx_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
+            Wild::Hippo => Spot {
+                colour: crate::hippo::dye(q).0,
+                hair: 0.0,
+                rough: 0.40,
+            },
         };
         // Pads under the feet.
         if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 {
@@ -642,6 +648,8 @@ impl Skin {
                 };
                 (c, vec3(0.060, 0.050, 0.043), hair)
             }
+            // Its ears are part of its skin.
+            Wild::Hippo => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
             Wild::Camel => {
                 let c = if inside { 0.62 } else { 1.0 };
                 (
