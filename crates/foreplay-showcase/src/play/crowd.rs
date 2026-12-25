@@ -258,7 +258,7 @@ impl Crowd {
                     let hands = Hands::new(&body, i as u32 + 5);
                     let ball = Baller::new(&body.person, &styles[i % styles.len()], i as u32 + 5);
                     let partner = Partner::new(&body.person);
-                    undressed.extend(TOWN.get(i).map(|name| (i, *name, body.fitting())));
+                    undressed.extend(TOWN.get(i).map(|name| (i, *name, name.to_string(), body.fitting())));
                     if tx.send((i, Comes::Body(Box::new(PersonBody { body, mover, hands, ball, partner, last_t: None })))).is_err() {
                         return;
                     }
@@ -267,13 +267,7 @@ impl Crowd {
                 if cfg!(test) {
                     return;
                 }
-                for (i, name, of) in undressed {
-                    if let Some(c) = wardrobe::clothes(name, name, &of, &|| waits.strong_count() > 0)
-                        && tx.send((i, Comes::Clothes(Box::new(c)))).is_err()
-                    {
-                        return;
-                    }
-                }
+                wardrobe::keep_dressed(&undressed, &|| waits.strong_count() > 0, |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok());
             })
             .ok();
         self.people_rx = Some(rx);

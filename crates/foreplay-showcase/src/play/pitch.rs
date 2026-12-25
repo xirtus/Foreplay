@@ -295,7 +295,7 @@ impl Game {
             for (i, name) in names.iter().enumerate() {
                 let Some(body) = GamePerson::named_in(name, FAR_HAIR, |o| wardrobe::painted(name, o)) else { continue };
                 let Some(me) = Athlete::new(&body.person) else { continue };
-                undressed.push((i, *name, body.fitting()));
+                undressed.push((i, *name, name.to_string(), body.fitting()));
                 if tx.send((i, Comes::Body(Box::new(body), Box::new(me)))).is_err() {
                     return;
                 }
@@ -304,13 +304,7 @@ impl Game {
             if cfg!(test) {
                 return;
             }
-            for (i, name, of) in undressed {
-                if let Some(c) = wardrobe::clothes(name, name, &of, &|| waits.strong_count() > 0)
-                    && tx.send((i, Comes::Clothes(Box::new(c)))).is_err()
-                {
-                    return;
-                }
-            }
+            wardrobe::keep_dressed(&undressed, &|| waits.strong_count() > 0, |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok());
         };
         std::thread::Builder::new().name("friends".into()).spawn(work).ok();
         self.rx = Some(rx);
@@ -422,7 +416,7 @@ impl Game {
         }
         if let Some(c) = self.laced.take() {
             self.laced = body.change_into(c);
-            self.changed = true;
+            (self.changed, body.keeps_on) = (true, true);
         }
         let gear = ice.then(|| Gear::new(me.build().size));
         self.play.iter_mut().for_each(Play::step);
@@ -439,7 +433,7 @@ impl Game {
         let (of, waits) = (of(), Arc::downgrade(&self.waits));
         let work = move || {
             let who = wardrobe::ON_SKATES;
-            wardrobe::clothes(who, who, &of, &|| waits.strong_count() > 0).map(|c| tx.send(c));
+            wardrobe::keep_dressed(&[((), who, who.to_string(), of)], &|| waits.strong_count() > 0, |(), c| tx.send(c).is_ok());
         };
         std::thread::Builder::new().name("skates".into()).spawn(work).ok();
         self.skates = Some(rx);
@@ -692,14 +686,19 @@ impl Games {
             // In their own shoes again.
             if g.guest.is_none() && g.changed && let Some(c) = g.laced.take() {
                 g.laced = body.change_into(c);
-                g.changed = false;
+                (g.changed, body.keeps_on) = (false, false);
             }
             if body.is_clothed() && g.field.at.distance(at) < LACES {
                 g.lace(|| body.fitting());
             }
             let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
             if let Some(c) = g.skates.as_ref().and_then(|rx| if wait { rx.recv().ok() } else { rx.try_recv().ok() }) {
-                g.laced = Some(c);
+                // Another set was chosen on the ice: `laced` stays their own shoes.
+                if g.changed {
+                    body.change_into(c);
+                } else {
+                    g.laced = Some(c);
+                }
             }
         }
     }
