@@ -14,6 +14,8 @@ pub struct Clothes {
     shoes: Option<&'static Footwear>,
     /// As they stand while they are dressed.
     before: PoseSpec,
+    /// The skin of the last step.
+    last: Vec<[f32; 3]>,
 }
 
 /// Points, triangles, a colour, how rough and how glossy.
@@ -46,16 +48,28 @@ impl Clothes {
             dressed.wear(&g.design, &g.fabric);
         }
         // Slowly, or a sharp elbow goes through its sleeve.
-        for k in 1..=90 {
-            let s = k as f32 / 90.0;
+        const SLOW: usize = 260;
+        for k in 1..=SLOW {
+            let s = k as f32 / SLOW as f32;
             let pose = Dressed::towards(first, s * s * (3.0 - 2.0 * s));
             dressed.step(&person.pose(&pose).expect("pose"), 1.0 / 60.0);
         }
-        Self { dressed, set, shoes, before: Dressed::towards(first, 0.0) }
+        Self { dressed, set, shoes, before: Dressed::towards(first, 0.0), last: Vec::new() }
     }
 
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
-        self.dressed.step(skin, dt);
+        // A knee that folds quickly comes through in one stride: in three it
+        // takes the cloth along.
+        if self.last.len() == skin.len() {
+            for u in [1.0 / 3.0, 2.0 / 3.0] {
+                let between: Vec<[f32; 3]> = self.last.iter().zip(skin).map(|(a, b)| Vec3::from(*a).lerp((*b).into(), u).to_array()).collect();
+                self.dressed.step(&between, dt / 3.0);
+            }
+            self.dressed.step(skin, dt / 3.0);
+        } else {
+            self.dressed.step(skin, dt);
+        }
+        self.last = skin.to_vec();
     }
 
     /// Moves every point of the cloth to where `to` says; one that is moved

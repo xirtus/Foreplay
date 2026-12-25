@@ -64,7 +64,10 @@ struct Who {
     me: Athlete,
     look: Look,
     clothes: Option<Clothes>,
+    /// Seen from `base` on the ground: clothes go along with who wears them,
+    /// or a fast body would be out of them between two steps.
     pose: PoseSpec,
+    base: Vec3,
 }
 
 enum Play {
@@ -528,7 +531,7 @@ fn main() {
                 s.spawn(move || {
                     let one = GamePerson::named_in(look.0, 60_000, |o| *o = o.base_body()).expect("nobody of that name");
                     let me = Athlete::new(&one.person).expect("joints");
-                    Who { one, me, look: *look, clothes: None, pose: PoseSpec::default() }
+                    Who { one, me, look: *look, clothes: None, pose: PoseSpec::default(), base: Vec3::ZERO }
                 })
             })
             .collect();
@@ -559,6 +562,8 @@ fn main() {
                 let play = &play;
                 s.spawn(move || {
                     who.pose = play.pose(k, &mut who.me);
+                    who.base = play.heart(Some(k)).with_y(0.0);
+                    who.pose.root_translation = (Vec3::from(who.pose.root_translation) - who.base).to_array();
                     let skin = who.one.person.pose(&who.pose).unwrap();
                     match &mut who.clothes {
                         Some(c) => c.step(&skin, DT),
@@ -597,6 +602,7 @@ fn picture(play: &Play, all: &mut [Who], camera: &Camera, (w, h, rays): (usize, 
     let on_wheels = play.on_wheels();
     let on_ice = play.icing(0).is_some() && !on_wheels;
     for (k, who) in all.iter_mut().enumerate() {
+        let own = s.scene_len();
         let mut skin = who.one.person.pose(&who.pose).unwrap();
         let Some(clothes) = &mut who.clothes else { continue };
         if fine {
@@ -604,6 +610,7 @@ fn picture(play: &Play, all: &mut [Who], camera: &Camera, (w, h, rays): (usize, 
         }
         let worn = clothes.draw(&who.one.person, &who.pose, &mut skin);
         let (at, turn) = who.me.skull();
+        let at = at - who.base;
         who.one.let_hair_fall(turn);
         s.person(&who.one.draws(&skin, at, turn, Mat4::IDENTITY));
         for c in &worn {
@@ -612,6 +619,7 @@ fn picture(play: &Play, all: &mut [Who], camera: &Camera, (w, h, rays): (usize, 
             let look = Stuff::Solid { rough: c.rough, coat: c.coat };
             s.scene.add(&c.at, &n, &dye, c.tris.iter().copied(), |_| look);
         }
+        s.scene.place(own, who.base, Quat::IDENTITY);
         if let Some((ice, low)) = play.icing(k) {
             let size = who.me.build().size;
             let (at, turn) = ice.stick.frame();
