@@ -64,7 +64,7 @@ impl Sight {
     }
 
     /// The lids round the ball on the skin `d` of the head, both in mm.
-    fn lids(&self, m: Vec3, d: f32, face: fn(Vec3) -> f32) -> f32 {
+    pub(crate) fn lids(&self, m: Vec3, d: f32, face: fn(Vec3) -> f32) -> f32 {
         let e = m - self.at;
         let far = e.length();
         if far > self.ball * 3.0 {
@@ -975,7 +975,8 @@ impl Kind {
             let side = vec3(1.0, 1.0, s) * self.mm;
             for (q, long) in (self.roots)() {
                 let own = vec3(luck(), luck(), luck()) - 0.5;
-                let long = long * (0.82 + 0.36 * luck());
+                // Many are worn down or young.
+                let long = long * (0.34 + 0.74 * luck().powf(0.7));
                 let n = slope(&face, q, 0.8);
                 let brow = q.y > 0.0;
                 let way = if brow {
@@ -995,7 +996,7 @@ impl Kind {
                 };
                 let at = |t: f32| q + (way * t + pull * t * t * (0.7 + 0.6 * luck_of(q))) * long;
                 let pts = [q - n, at(0.34), at(0.67), at(1.0)];
-                put(pts.map(|p| p * side), (0.30 + 0.0052 * long) * self.mm);
+                put(pts.map(|p| p * side), (0.21 + 0.0040 * long) * self.mm);
             }
         }
     }
@@ -1099,7 +1100,7 @@ impl Coat {
         let e = m - kind.sight.at;
         let far = (e - kind.sight.gaze.normalize() * kind.sight.ball).length();
         let grey = self.back * 0.42;
-        let ring = smooth(31.0, 17.0, far + 5.0 * cloud);
+        let ring = smooth(33.0, 19.0, far + 4.0 * cloud);
         let bridge = smooth(20.0, 9.0, m.z + 5.0 * cloud)
             * smooth(-34.0, -8.0, m.x)
             * smooth(84.0, 40.0, m.x)

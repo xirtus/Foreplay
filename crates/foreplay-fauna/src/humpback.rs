@@ -8,19 +8,21 @@ use crate::whale::{Blade, Fin, Line, Rorqual, Spot, bump};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 
 const BACK: &Line = &[
-    [0.0, -0.0112],
-    [0.004, -0.0010],
-    [0.014, 0.0060],
-    [0.035, 0.0115],
-    [0.070, 0.0170],
-    [0.110, 0.0240],
-    [0.145, 0.0310],
-    [0.170, 0.0385],
-    [0.195, 0.0425],
-    [0.250, 0.0520],
-    [0.320, 0.0630],
-    [0.400, 0.0710],
-    [0.480, 0.0735],
+    [0.0, -0.0235],
+    [0.0015, -0.0192],
+    [0.004, -0.0165],
+    [0.010, -0.0125],
+    [0.020, -0.0055],
+    [0.060, 0.0100],
+    [0.099, 0.0230],
+    [0.139, 0.0330],
+    [0.169, 0.0385],
+    [0.199, 0.0415],
+    [0.238, 0.0455],
+    [0.268, 0.0485],
+    [0.320, 0.0560],
+    [0.400, 0.0665],
+    [0.480, 0.0725],
     [0.540, 0.0735],
     [0.590, 0.0725],
     [0.630, 0.0690],
@@ -33,16 +35,20 @@ const BACK: &Line = &[
     [1.0, 0.0018],
 ];
 const BELLY: &Line = &[
-    [0.0, -0.0118],
-    [0.003, -0.0215],
-    [0.012, -0.0300],
-    [0.035, -0.0420],
-    [0.070, -0.0550],
-    [0.120, -0.0720],
-    [0.180, -0.0880],
-    [0.250, -0.1030],
-    [0.330, -0.1160],
-    [0.420, -0.1220],
+    [0.0, -0.0245],
+    [0.0015, -0.0288],
+    [0.004, -0.0318],
+    [0.010, -0.0360],
+    [0.020, -0.0435],
+    [0.032, -0.0480],
+    [0.060, -0.0520],
+    [0.099, -0.0570],
+    [0.139, -0.0640],
+    [0.169, -0.0700],
+    [0.200, -0.0770],
+    [0.250, -0.0885],
+    [0.330, -0.1050],
+    [0.420, -0.1160],
     [0.520, -0.1150],
     [0.620, -0.0960],
     [0.710, -0.0720],
@@ -54,9 +60,10 @@ const BELLY: &Line = &[
 ];
 const WIDE: &Line = &[
     [0.0, 0.0006],
-    [0.004, 0.0110],
-    [0.014, 0.0205],
-    [0.033, 0.0300],
+    [0.0015, 0.0062],
+    [0.004, 0.0100],
+    [0.014, 0.0175],
+    [0.033, 0.0285],
     [0.070, 0.0415],
     [0.120, 0.0520],
     [0.160, 0.0590],
@@ -73,18 +80,20 @@ const WIDE: &Line = &[
     [0.960, 0.0068],
     [1.0, 0.0030],
 ];
-/// Thin upper jaw, low deep lower one; the line drops steeply to the eye.
+/// The line climbs evenly almost to the eye, then turns over and drops steeply
+/// in front of it.
 const LIPS: &Line = &[
-    [0.0, -0.0115],
-    [0.020, -0.0075],
-    [0.050, -0.0020],
-    [0.085, 0.0030],
-    [0.112, 0.0040],
-    [0.135, 0.0000],
-    [0.153, -0.0090],
-    [0.168, -0.0215],
-    [0.179, -0.0340],
-    [0.186, -0.0420],
+    [0.0, -0.0240],
+    [0.010, -0.0165],
+    [0.040, -0.0137],
+    [0.060, -0.0115],
+    [0.099, -0.0060],
+    [0.139, 0.0018],
+    [0.159, 0.0034],
+    [0.173, -0.0005],
+    [0.184, -0.0105],
+    [0.191, -0.0225],
+    [0.196, -0.0365],
 ];
 
 pub static HUMPBACK: Rorqual = Rorqual {
@@ -92,11 +101,12 @@ pub static HUMPBACK: Rorqual = Rorqual {
     belly: BELLY,
     wide: WIDE,
     lips: LIPS,
-    corner: 0.186,
-    look: vec2(0.1985, -0.0300),
+    corner: 0.196,
+    look: vec2(0.2010, -0.0295),
     ball: 0.0038,
     pleats: 13.0,
     gorge: 0.0030,
+    smooth: 0.55,
     furrow: vec3(0.026, 0.026, 0.030),
     arm: vec3(0.295, -0.060, 0.074),
     coat,
@@ -192,7 +202,7 @@ fn rings(q: Vec2, many: f32) -> [f32; 2] {
     [ring, speck]
 }
 
-const NIGHT: Vec3 = vec3(0.021, 0.025, 0.030);
+const NIGHT: Vec3 = vec3(0.0165, 0.0185, 0.0205);
 const SNOW: Vec3 = vec3(0.560, 0.590, 0.590);
 
 /// Black above, and white below up to a ragged border; knobs on both jaws.
@@ -212,10 +222,10 @@ fn coat(s: Spot) -> (Vec3, f32) {
     let border = along(
         &[
             [0.0, -1.30],
-            [0.06, -1.15],
-            [0.13, -0.98],
-            [0.20, -0.92],
-            [0.27, -0.80],
+            [0.05, -1.05],
+            [0.13, -0.80],
+            [0.20, -0.74],
+            [0.27, -0.70],
             [0.315, 0.00],
             [0.36, 0.16],
             [0.45, 0.02],
@@ -233,26 +243,55 @@ fn coat(s: Spot) -> (Vec3, f32) {
         + 0.04 * noise(p * vec2(240.0, 320.0));
     let white = smooth(0.055, -0.055, up - border - rag);
     // The sweep behind the eye.
-    let e = vec2(x - 0.240, y + 0.044 + 0.35 * (x - 0.240)) / vec2(0.027, 0.012);
+    let e = vec2(x - 0.241, y + 0.034 + 0.10 * (x - 0.241)) / vec2(0.022, 0.0125);
     let e = e
         + 0.55 * vec2(noise(q * 70.0 + 9.0), noise(q * 70.0 + 29.0))
         + 0.25 * vec2(noise(q * 230.0), noise(q * 230.0 + 5.0));
     let white = white.max(0.85 * smooth(1.05, 0.70, e.length()));
-    let [ring, speck] = rings(q, 0.10 + 0.35 * noise(q * 14.0 + 3.0));
+    let [ring, speck] = rings(
+        q,
+        0.10 + 0.35 * noise(q * 14.0 + 3.0)
+            + 0.20 * smooth(0.20, 0.17, x) * smooth(0.004, -0.004, y - along(LIPS, x.min(0.196))),
+    );
     let soft = SNOW * (1.0 + 0.06 * clouds + 0.05 * blots);
     c = c.lerp(soft, white);
     c = c.lerp(NIGHT * 1.6, 0.85 * speck * white);
-    c = c.lerp(vec3(0.30, 0.32, 0.33), 0.42 * ring * (1.0 - white));
+    c = c.lerp(vec3(0.30, 0.32, 0.33), 0.34 * ring * (1.0 - white));
     // Long scratches.
     let scratch = noise(p * vec2(9.0, 330.0) + 60.0) * noise(p * vec2(26.0, 34.0) + 3.0);
     c = c.lerp(
         vec3(0.25, 0.27, 0.28),
-        0.35 * smooth(0.34, 0.60, scratch) * (1.0 - white),
+        0.20 * smooth(0.34, 0.60, scratch) * (1.0 - white),
     );
 
     let mut lift = 0.00010 * blots + 0.00005 * grain;
+    // Two folds run from under the lip down to the corner of the jaw.
+    for (row, deep) in [
+        (
+            [
+                [0.131, -0.0150],
+                [0.146, -0.0180],
+                [0.162, -0.0270],
+                [0.178, -0.0420],
+            ],
+            0.0011,
+        ),
+        (
+            [
+                [0.124, -0.0165],
+                [0.141, -0.0205],
+                [0.157, -0.0310],
+                [0.172, -0.0455],
+            ],
+            0.0008,
+        ),
+    ] {
+        let there = smooth(row[0][0] - 0.002, row[0][0] + 0.008, x)
+            * smooth(row[3][0], row[3][0] - 0.010, x);
+        lift -= deep * there * bump(y - along(&row, x), 0.0013);
+    }
     // Knobs: a row on the ridge, two on each side of it, two on the lower lip.
-    let lip = along(LIPS, x.min(0.186));
+    let lip = along(LIPS, x.min(0.196));
     let head = smooth(0.010, 0.022, x) * smooth(0.158, 0.146, x);
     let mut knobs = 0.0f32;
     if x < 0.170 && y > lip + 0.0012 {
@@ -264,17 +303,23 @@ fn coat(s: Spot) -> (Vec3, f32) {
         knobs = knob(x, y - lip + 0.0125, 0.0185, 8.0 + s.side)
             .max(0.9 * knob(x + 0.009, y - lip + 0.0245, 0.0240, 11.0 + s.side));
     }
-    lift += 0.0036 * head * knobs;
+    lift += 0.0025 * head * knobs;
     c = c.lerp(NIGHT * 1.9, 0.5 * head * knobs);
     // Barnacles crowd on the chin and on the tips of the knobs.
-    let chin = smooth(0.030, 0.006, x) * smooth(0.004, -0.006, y);
-    let throat = 0.42 * smooth(-0.55, -0.90, up) * smooth(0.02, 0.05, x) * smooth(0.22, 0.10, x);
-    let crowd = (0.95 * chin)
+    let chin = smooth(0.034, 0.010, x) * smooth(0.004, 0.010, x);
+    let throat = 0.10 * smooth(-0.55, -0.90, up) * smooth(0.02, 0.05, x) * smooth(0.22, 0.10, x);
+    let crowd = (0.62 * chin)
         .max(throat)
         .max(0.30 * head * smooth(0.3, 0.8, knobs));
+    // At the tip the way round is short.
+    let round = if x < 0.036 {
+        along(WIDE, x).max(0.004)
+    } else {
+        0.090
+    };
     let [out, bright] = crowns(
-        q,
-        crowd + 0.10 * smooth(0.1, 0.6, clouds) * smooth(0.25, 0.1, x),
+        vec2(x, s.f * round + 0.9 * s.side),
+        crowd * smooth(0.24, 0.20, x) + 0.10 * smooth(0.1, 0.6, clouds) * smooth(0.25, 0.1, x),
     );
     lift += 0.0022 * out;
     c = c.lerp(

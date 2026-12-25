@@ -33,6 +33,8 @@ pub struct Rorqual {
     /// Grooves of the throat on each side, how deep they are and their colour.
     pub pleats: f32,
     pub gorge: f32,
+    /// How much of the way from the lips down to the throat is smooth.
+    pub smooth: f32,
     pub furrow: Vec3,
     /// Where the flippers hang.
     pub arm: Vec3,
@@ -69,6 +71,7 @@ pub static BLUE: Rorqual = Rorqual {
     ball: BALL,
     pleats: 33.0,
     gorge: 0.0014,
+    smooth: 0.0,
     furrow: vec3(0.050, 0.050, 0.056),
     arm: vec3(0.345, -0.046, 0.050),
     coat: |s| skin(s.at.x, s.at.y, s.f, s.side),
@@ -111,8 +114,9 @@ pub static BLUE: Rorqual = Rorqual {
 
 const BACK: &Line = &[
     [0.0, -0.0118],
-    [0.004, -0.0066],
-    [0.014, -0.0010],
+    [0.0015, -0.0068],
+    [0.006, -0.0022],
+    [0.014, 0.0010],
     [0.035, 0.0055],
     [0.070, 0.0130],
     [0.110, 0.0210],
@@ -133,11 +137,12 @@ const BACK: &Line = &[
 ];
 const BELLY: &Line = &[
     [0.0, -0.0124],
-    [0.003, -0.0200],
-    [0.012, -0.0270],
-    [0.035, -0.0375],
-    [0.070, -0.0485],
-    [0.120, -0.0595],
+    [0.0015, -0.0205],
+    [0.006, -0.0280],
+    [0.014, -0.0335],
+    [0.035, -0.0420],
+    [0.070, -0.0512],
+    [0.120, -0.0605],
     [0.180, -0.0680],
     [0.250, -0.0765],
     [0.330, -0.0830],
@@ -176,15 +181,15 @@ pub const LIPS: &Line = &[
     [0.0, -0.0122],
     [0.020, -0.0128],
     [0.050, -0.0118],
-    [0.085, -0.0088],
-    [0.115, -0.0072],
-    [0.140, -0.0090],
-    [0.160, -0.0140],
-    [0.174, -0.0215],
-    [0.183, -0.0300],
-    [0.187, -0.0350],
+    [0.0800, -0.0088],
+    [0.1080, -0.0074],
+    [0.1320, -0.0092],
+    [0.1510, -0.0140],
+    [0.1650, -0.0205],
+    [0.1740, -0.0270],
+    [0.1790, -0.0315],
 ];
-const CORNER: f32 = 0.187;
+const CORNER: f32 = 0.179;
 
 /// Where it looks out, and how large its eye is: as large as a grapefruit.
 pub const LOOK: Vec2 = vec2(0.1935, -0.0225);
@@ -509,6 +514,7 @@ impl Rorqual {
         // Up to the lips, then under the eye and the flipper.
         let lid = along(self.lips, x.min(self.corner)) - 0.0065 - 0.0085 * bump(x - 0.11, 0.065);
         let lid = lid - 0.004 * smooth(0.19, 0.26, x) - 0.024 * smooth(0.30, 0.56, x);
+        let lid = lid + (along(self.belly, x) - lid) * self.smooth * smooth(0.36, 0.26, x);
         let there = smooth(from - 0.006, from + 0.010, x)
             * smooth(end + 0.012, end - 0.030, x)
             * smooth(lid + 0.0012, lid - 0.0012, y);
@@ -592,15 +598,15 @@ impl Rorqual {
         // The eye, in its folds.
         let e = (vec2(x, y) - self.look) / vec2(1.0, 0.62);
         let r = e.length();
-        lift += 0.0010 * bump(r - 0.0050, 0.0026) * (0.8 + 0.4 * noise(e * 160.0 + 5.0));
+        lift += 0.0007 * bump(r - 0.0050, 0.0030) * (0.8 + 0.4 * noise(e * 160.0 + 5.0));
         lift -= 0.0042 * smooth(0.0034, 0.0022, r);
         let ring = r + 0.0006 * noise(e * 110.0) + 0.0003 * noise(e * 420.0);
-        lift -= 0.0004 * bump(ring - 0.0072, 0.0005) * (0.5 + 0.5 * noise(e * 200.0));
-        lift -= 0.0004 * bump(ring - 0.0098, 0.0005) * smooth(0.002, -0.004, e.y);
+        lift -= 0.0002 * bump(ring - 0.0072, 0.0005) * (0.5 + 0.5 * noise(e * 200.0));
+        lift -= 0.00025 * bump(ring - 0.0098, 0.0005) * smooth(0.002, -0.004, e.y);
         lift -= 0.0003 * bump(ring - 0.0128, 0.0006) * smooth(0.000, 0.006, e.y);
         colour = colour.lerp(vec3(0.030, 0.034, 0.040), 0.75 * smooth(0.0046, 0.0028, r));
         // The hole of its ear, no wider than a pencil.
-        let ear = (vec2(x, y) - vec2(0.2235, -0.0165)).length();
+        let ear = (vec2(x, y) - self.look - vec2(0.0250, 0.0135)).length();
         lift -= 0.0010 * smooth(0.0008, 0.0002, ear);
         colour *= 1.0 - 0.6 * smooth(0.0010, 0.0004, ear);
 
