@@ -874,7 +874,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every foot where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. White-tailed deer, riding horses in five colours, bear, raccoon, house mouse, wolf and lynx have a skeleton, 44 named muscles a side that tense as they move, and organs, vessels and nerves that weigh what they should. Creature adds fourteen that do not walk on four legs, each with its own anatomy: condor, flamingo, hummingbird, scarlet macaw and toucan with real feathers, sea lion, sea otter, garibaldi, leopard shark, bat ray, honey bee, monarch, blue morpho and moon jelly. A scarlet macaw (macaw::grow, macaw::flight) rows through the air on wings that half fold on the way up; the module wing is the open wing any flying bird can use. A keel-billed toucan (toucan::grow, toucan::flight) goes in waves, a burst of beats and a glide. A great horned owl (owl::sit and owl::Watch on a branch, owl::grow and owl::flight in the air) turns its head far round, blinks, dozes, and flies on slow, broad wings; it hunts in Rainline. The American crow (crow::stand and crow::Walk on the ground, crow::grow and crow::flight in the air) walks with a nodding head, looks with one eye, picks things up with its bill, and rows through the air with open fingers; three live in Rainline. The sockeye salmon (salmon::grow and salmon::swimmer) is a red male with a green head and hooked jaws on its way up a river; five hold in Rainline's creek. A blue whale of 24 m and her calf (whale::grow, whale::swimmer) swim with a tail that beats up and down, and so do orcas, bull and cow, and bottlenose dolphins (dolphin::ORCA_BULL, ORCA_COW, BOTTLENOSE: grow, swimmer). A great white shark of 4.6 m (shark::GREAT_WHITE: grow, swimmer) circles, hunts and bites with a jaw that opens. A green turtle (turtle::grow, turtle::Rower) rows along on its long fore flippers. An American flamingo (flamingo::grow, flamingo::flight) flies with neck and legs stretched out. A hummingbird (hummingbird::grow, hummingbird::Hover; ruby-throat or Anna's) hangs before a flower, drinks and darts to the next; two do in Rainline. Monarch and blue morpho (butterfly::grow, butterfly::Flutter) flutter from flower to flower and sit on them; monarchs do in Rainline. A honey bee (honey_bee::grow, honey_bee::Buzz) flies to a flower, lands and works there. A garibaldi and a leopard shark (garibaldi, leopard: grow, swimmer; module swim) bend through the water, a bat ray (batray::grow, batray::Ray) flies on its wings, and a clear moon jelly (moon_jelly::grow, moon_jelly::Pulse) pulses along. A sea otter (sea_otter::grow, sea_otter::Raft) floats on its back, rubs its face and rolls over, and a California sea lion (sea_lion::grow, sea_lion::Glider) flies through the water on its fore flippers. Sea birds (seabird::Kind: gull::WESTERN, pelican::CALIFORNIAN, cormorant::DOUBLE_CRESTED, tern::ELEGANT, frigatebird::MAGNIFICENT; seabird_life::Life) soar, skim the swell, fall on fish or dive after them, float and walk. Their bills are carved horn with open nostrils, edges and a nail (module beak), their feet have scutes, knuckles, pads, veined webs and claws (module webfoot), and every toe has a bone of its own, so the webs open and fold as they paddle and dive. Twenty-five bony fish of reef, river and open sea grow from one plan (bony::ALL: rainbow trout, parrotfish, tuna, garibaldi, rockfish, angelfish, tangs, roosterfish, dorado, sardine, sheephead, kelp bass, lingcod, king salmon, piranha, green jack, cabezon, balloonfish, sunfish, striped marlin, green moray and more), down to a cheap body for schools. Lobsters, crabs and prawns grow from another (decapod::ALL: spiny and clawed lobster, Dungeness crab, Sally Lightfoot, spot prawn) and walk with every foot on the ground (decapod::Crawler). Urchins, stars, an anemone and sea slugs of the shore (tide::ALL, tide::Creep) hug the rock they lie on. A California condor (condor::grow, condor::flight) circles on rising air with every feather in place. They look at you with our own eyes. The module skin (Rust and WGSL, the same sums) gives any of them its skin up close: a shark's teeth that lie like carpet pile, fish scales, feather barbs, the horn of its bill, the pebbled skin of its foot, leather, paws, wet whale skin, combed fur. The module fur grows real locks of hair, each drawn as a bundle of fine hairs that is dry or wet (FUR_WGSL).",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every foot where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. White-tailed deer, riding horses in five colours, bear, raccoon, house mouse, wolf and lynx have a skeleton, 44 named muscles a side that tense as they move, and organs, vessels and nerves that weigh what they should. Creature adds fourteen that do not walk on four legs, each with its own anatomy: condor, flamingo, hummingbird, scarlet macaw and toucan with real feathers, sea lion, sea otter, garibaldi, leopard shark, bat ray, honey bee, monarch, blue morpho and moon jelly. A scarlet macaw (macaw::grow, macaw::flight) rows through the air on wings that half fold on the way up; the module wing is the open wing any flying bird can use. A keel-billed toucan (toucan::grow, toucan::flight) goes in waves, a burst of beats and a glide. A great horned owl (owl::sit and owl::Watch on a branch, owl::grow and owl::flight in the air) turns its head far round, blinks, dozes, and flies on slow, broad wings; it hunts in Rainline. The American crow (crow::stand and crow::Walk on the ground, crow::grow and crow::flight in the air) walks with a nodding head, looks with one eye, picks things up with its bill, and rows through the air with open fingers; three live in Rainline. The sockeye salmon (salmon::grow and salmon::swimmer) is a red male with a green head and hooked jaws on its way up a river; five hold in Rainline's creek. A blue whale of 24 m and her calf (whale::grow, whale::swimmer) swim with a tail that beats up and down, and so do orcas, bull and cow, and bottlenose dolphins (dolphin::ORCA_BULL, ORCA_COW, BOTTLENOSE: grow, swimmer). Dolphins, whales and sharks swim by Instinct (foreplay_motion::animal::water): measured midlines, kick and glide, and sprints that throw more back and tail into every beat. A great white shark of 4.6 m (shark::GREAT_WHITE: grow, swimmer) circles, hunts and bites with a jaw that opens. A green turtle (turtle::grow, turtle::Rower) rows along on its long fore flippers. An American flamingo (flamingo::grow, flamingo::flight) flies with neck and legs stretched out. A hummingbird (hummingbird::grow, hummingbird::Hover; ruby-throat or Anna's) hangs before a flower, drinks and darts to the next; two do in Rainline. Monarch and blue morpho (butterfly::grow, butterfly::Flutter) flutter from flower to flower and sit on them; monarchs do in Rainline. A honey bee (honey_bee::grow, honey_bee::Buzz) flies to a flower, lands and works there. A garibaldi and a leopard shark (garibaldi, leopard: grow, swimmer; module swim) bend through the water, a bat ray (batray::grow, batray::Ray) flies on its wings, and a clear moon jelly (moon_jelly::grow, moon_jelly::Pulse) pulses along. A sea otter (sea_otter::grow, sea_otter::Raft) floats on its back, rubs its face and rolls over, and a California sea lion (sea_lion::grow, sea_lion::Glider) flies through the water on its fore flippers. Sea birds (seabird::Kind: gull::WESTERN, pelican::CALIFORNIAN, cormorant::DOUBLE_CRESTED, tern::ELEGANT, frigatebird::MAGNIFICENT; seabird_life::Life) soar, skim the swell, fall on fish or dive after them, float and walk. Their bills are carved horn with open nostrils, edges and a nail (module beak), their feet have scutes, knuckles, pads, veined webs and claws (module webfoot), and every toe has a bone of its own, so the webs open and fold as they paddle and dive. Twenty-five bony fish of reef, river and open sea grow from one plan (bony::ALL: rainbow trout, parrotfish, tuna, garibaldi, rockfish, angelfish, tangs, roosterfish, dorado, sardine, sheephead, kelp bass, lingcod, king salmon, piranha, green jack, cabezon, balloonfish, sunfish, striped marlin, green moray and more), down to a cheap body for schools. Lobsters, crabs and prawns grow from another (decapod::ALL: spiny and clawed lobster, Dungeness crab, Sally Lightfoot, spot prawn) and walk with every foot on the ground (decapod::Crawler). Urchins, stars, an anemone and sea slugs of the shore (tide::ALL, tide::Creep) hug the rock they lie on. A California condor (condor::grow, condor::flight) circles on rising air with every feather in place. They look at you with our own eyes. The module skin (Rust and WGSL, the same sums) gives any of them its skin up close: a shark's teeth that lie like carpet pile, fish scales, feather barbs, the horn of its bill, the pebbled skin of its foot, leather, paws, wet whale skin, combed fur. The module fur grows real locks of hair, each drawn as a bundle of fine hairs that is dry or wet (FUR_WGSL).",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -1896,7 +1896,7 @@
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
-    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included) with seven feelings learned from actors (feeling::Mood), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included) with seven feelings learned from actors (feeling::Mood), animals by the same door and with movements of their own (animal::Animal; dolphins, whales and sharks so far: animal::water), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1915,6 +1915,8 @@
       "joints::limit",
       "comfort::Body",
       "swim::Swimmer",
+      "animal::Animal",
+      "animal::water::Way",
       "comfort::Rule",
       "combat::Move",
       "runout::Runout",
@@ -1935,7 +1937,8 @@
     ],
     "license": "MPL-2.0",
     "docs": [
-      "docs/LEARNED_ANIMATION.md"
+      "docs/LEARNED_ANIMATION.md",
+      "docs/design/instinct-animals.md"
     ],
     "repo": "",
     "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
@@ -2918,6 +2921,43 @@
     ],
     "repo": "",
     "notes": "CLI: cargo run --release -p foreplay-rehearsal -- pack [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV]|inspect|FOLDER. GUI: cargo run --release -p foreplay-rehearsal --features app --bin instinct-studio. OUT must be outside any git repository."
+  },
+  {
+    "id": "riviera",
+    "name": "Riviera harbour set",
+    "category": "world",
+    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
+    "status": "shipping",
+    "crate": "foreplay-riviera",
+    "paths": [
+      "crates/foreplay-riviera",
+      "crates/foreplay-showcase/src/riviera.rs",
+      "crates/foreplay-showcase/data/riviera.json"
+    ],
+    "entry": [
+      "fountain",
+      "FountainSpec",
+      "bake",
+      "stock"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase"
+    ],
+    "controls": {},
+    "depends": [
+      "polyamour"
+    ],
+    "tags": [
+      "sandbox",
+      "buildings",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-riviera/README.md"
+    ],
+    "repo": "",
+    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what harbour."
   },
   {
     "id": "robe",

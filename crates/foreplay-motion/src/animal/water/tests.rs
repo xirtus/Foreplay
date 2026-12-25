@@ -1,0 +1,207 @@
+use super::*;
+
+const SPINE: [f32; 8] = [0.30, 0.42, 0.53, 0.63, 0.73, 0.82, 0.90, 0.955];
+const DT: f32 = 1.0 / 240.0;
+
+struct Swum {
+    /// Speed, beats a second, swing, phase: at every step.
+    log: Vec<[f32; 4]>,
+}
+
+fn swim(way: &Way, long: f32, from: f32, want: f32, hurry: bool, seconds: f32) -> Swum {
+    let (mut b, mut u) = (Beat::default(), from);
+    let log = (0..(seconds / DT) as usize)
+        .map(|_| {
+            u = b.step(way, long, DT, u, want, hurry);
+            [u, b.rate, b.swing, b.phase]
+        })
+        .collect();
+    Swum { log }
+}
+
+impl Swum {
+    fn mean(&self, k: usize, from: f32) -> f32 {
+        let l = &self.log[(from / DT) as usize..];
+        l.iter().map(|x| x[k]).sum::<f32>() / l.len() as f32
+    }
+}
+
+/// A steady pace settles at the rate, the swing and the Strouhal number that
+/// were measured.
+#[test]
+fn steady_swimming_is_as_measured() {
+    // kind, length, speed, beats a second, swing, how far off they may be
+    for (name, way, long, u, rate, swing, off) in [
+        ("bottlenose", BOTTLENOSE, 2.6, 5.2, 2.31, 0.20, 0.10),
+        ("orca", ORCA, 5.0, 6.0, 1.63, 0.20, 0.10),
+        ("white shark", WHITE_SHARK, 3.5, 0.94, 0.42, 0.19, 0.10),
+        ("blacktip", REEF_SHARK, 1.6, 1.2, 0.82, 0.24, 0.12),
+        ("leopard shark", LEOPARD_SHARK, 1.2, 1.2, 1.13, 0.20, 0.10),
+        ("blue whale", BLUE_WHALE, 22.4, 2.2, 0.18, 0.20, 0.10),
+    ] {
+        // At a steady pace: no kick and glide.
+        let way = Way {
+            glides: false,
+            ..way
+        };
+        let s = swim(&way, long, u, u, false, 60.0);
+        let (v, f, a) = (s.mean(0, 30.0), s.mean(1, 30.0), s.mean(2, 30.0));
+        println!(
+            "{name}: {v:.2} m/s, {f:.2} beats/s, swing {a:.3} L, Strouhal {:.2}",
+            f * a * long / v
+        );
+        assert!((v / u - 1.0).abs() < 0.08, "{name} {v} m/s");
+        assert!((f / rate - 1.0).abs() < off, "{name} {f} beats a second");
+        assert!((a / swing - 1.0).abs() < off, "{name} swing {a}");
+        let st = f * a * long / v;
+        assert!((0.17..0.40).contains(&st), "{name} Strouhal {st}");
+    }
+}
+
+/// Tanaka's dolphin: 2.1 m, from 5.0 to 8.7 m/s in five strokes and 0.7 s, 3.7
+/// beats a second, all of it on the way down.
+#[test]
+fn a_dolphin_sprints_as_filmed() {
+    let s = swim(&BOTTLENOSE, 2.1, 5.0, 9.3, true, 2.5);
+    let at = |t: f32| s.log[(t / DT) as usize][0];
+    // The film starts with the tail already beating.
+    let first = 0.25;
+    let gained = at(first + 0.72) - at(first);
+    let rate = s.log[(first / DT) as usize..((first + 0.72) / DT) as usize]
+        .iter()
+        .map(|x| x[1])
+        .sum::<f32>()
+        / (0.72 / DT);
+    println!(
+        "from {:.1} up by {gained:.1} m/s, {rate:.1} beats/s, then {:.1} m/s",
+        at(first),
+        s.mean(0, 2.0)
+    );
+    assert!((2.4..4.8).contains(&gained), "{gained}");
+    assert!((3.2..4.9).contains(&rate), "{rate}");
+    let (mut down, mut up) = ((0.0, 0.0), (0.0, 0.0));
+    for w in s.log[(first / DT) as usize..((first + 0.72) / DT) as usize].windows(2) {
+        let a = (w[1][0] - w[0][0]) / DT;
+        let side = if (w[1][3] * TAU).cos() < 0.0 {
+            &mut down
+        } else {
+            &mut up
+        };
+        *side = (side.0 + a, side.1 + 1.0);
+    }
+    let (down, up) = (down.0 / down.1, up.0 / up.1);
+    println!("{down:.1} m/s2 on the way down, {up:.1} on the way up");
+    assert!((6.0..11.0).contains(&down) && (-2.5..2.5).contains(&up));
+}
+
+/// How far the line from the flank to the flukes bends from the line from the
+/// snout to the flank, as that film's marks do, over one hard beat.
+#[test]
+fn it_throws_its_back_into_a_sprint() {
+    let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * 2.1).collect();
+    let bent = |swing: f32, hard: f32| {
+        let mut most = (0.0f32, 0.0f32);
+        for k in 0..100 {
+            let b = Beat {
+                phase: k as f32 / 100.0,
+                rate: 3.7,
+                swing,
+                hard,
+                ..Beat::default()
+            };
+            let j = b.spine(
+                &BOTTLENOSE,
+                2.1,
+                7.0,
+                &SPINE,
+                &rest,
+                Quat::IDENTITY,
+                Vec3::ZERO,
+            );
+            let snout = j[0].1 + j[0].0 * Vec3::Z * 0.30 * 2.1;
+            let flank = j[1].1;
+            let fluke = j[7].1;
+            let (a, c) = (snout - flank, flank - fluke);
+            let angle = (a.y.atan2(a.z) - c.y.atan2(c.z)).to_degrees();
+            most = (most.0.min(angle), most.1.max(angle));
+        }
+        most
+    };
+    let (easy, hard) = (bent(0.20, 0.0), bent(BOTTLENOSE.swing[1], 1.0));
+    println!("at ease {easy:.0?} degrees, in a sprint {hard:.0?}");
+    assert!((-60.0..-44.0).contains(&hard.0), "towards its belly");
+    assert!((22.0..38.0).contains(&hard.1), "towards its back");
+    assert!(hard.1 - hard.0 > 1.8 * (easy.1 - easy.0));
+}
+
+/// A white shark goes for a seal: up to 2.5 beats a second and over 6 m/s
+/// within the 7 to 16 s that were recorded.
+#[test]
+fn a_white_shark_rushes() {
+    let s = swim(&WHITE_SHARK, 3.8, 1.0, 6.5, true, 12.0);
+    let when = s.log.iter().position(|x| x[0] > 6.0).map(|k| k as f32 * DT);
+    let most = s.log.iter().map(|x| x[1]).fold(0.0, f32::max);
+    println!("6 m/s after {when:?} s, at most {most:.2} beats/s");
+    assert!(when.is_some_and(|t| (1.5..10.0).contains(&t)));
+    assert!((2.0..3.1).contains(&most));
+}
+
+/// Kicks, then glides, and keeps its pace on the whole.
+#[test]
+fn a_dolphin_kicks_and_glides() {
+    let s = swim(&BOTTLENOSE, 2.6, 2.0, 2.0, false, 60.0);
+    let still = s.log.iter().filter(|x| x[2] < 0.03).count() as f32 / s.log.len() as f32;
+    println!(
+        "{:.2} m/s, gliding {:.0} % of the time",
+        s.mean(0, 10.0),
+        still * 100.0
+    );
+    assert!((0.25..0.85).contains(&still));
+    assert!((s.mean(0, 10.0) / 2.0 - 1.0).abs() < 0.12);
+}
+
+/// Nothing jumps from one frame to the next, whatever is asked, and no joint
+/// bends further than a spine does.
+#[test]
+fn it_never_jumps() {
+    for (way, long) in [
+        (BOTTLENOSE, 2.6),
+        (WHITE_SHARK, 4.6),
+        (LEOPARD_SHARK, 1.35),
+        (BLUE_WHALE, 24.0),
+        (REEF_SHARK, 1.6),
+    ] {
+        let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+        let (mut b, mut u) = (Beat::default(), 0.0);
+        let mut was: Option<Vec<(Quat, Vec3)>> = None;
+        for k in 0..60 * 60 {
+            let part = k / 400;
+            let want = [0.6, 3.5, 0.0, 1.0, 2.5, 0.3][part % 6] * long.min(4.0);
+            u = b.step(&way, long, 1.0 / 60.0, u, want, part % 2 == 1);
+            b.bend(
+                &way,
+                long,
+                1.0 / 60.0,
+                u,
+                [0.0, 1.5, -3.0][part % 3],
+                [0.5, 0.0][part % 2],
+            );
+            let now = b.spine(&way, long, u, &SPINE, &rest, Quat::IDENTITY, Vec3::ZERO);
+            for w in now.windows(2) {
+                let bend = w[0].0.angle_between(w[1].0);
+                assert!(bend < 1.05, "{bend} at one joint");
+            }
+            if let Some(was) = &was {
+                for (a, c) in was.iter().zip(&now) {
+                    assert!(
+                        a.0.angle_between(c.0) < 0.50 && a.1.distance(c.1) < 0.10 * long,
+                        "a jump at {k}: {} {}",
+                        a.0.angle_between(c.0),
+                        a.1.distance(c.1) / long
+                    );
+                }
+            }
+            was = Some(now);
+        }
+    }
+}

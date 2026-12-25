@@ -26,6 +26,8 @@ foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-fps = { path = "../foreplay-fps" }
 foreplay-caves = { path = "../foreplay-caves" }
+foreplay-riviera = { path = "../foreplay-riviera" }
+foreplay-bouquet = { path = "../foreplay-bouquet" }
 foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-motion = { path = "../foreplay-motion" }

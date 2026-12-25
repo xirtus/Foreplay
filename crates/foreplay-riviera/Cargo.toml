@@ -1,0 +1,19 @@
+[package]
+name = "foreplay-riviera"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "The Mediterranean harbour set: carved fountains, houses, street furniture and paving, grown piece by piece with Polymour's kits, on Bouquet's shelf, and baked for a game renderer"
+
+[dependencies]
+bevy_math = { workspace = true }
+rayon = "1.12"
+foreplay-bouquet = { path = "../foreplay-bouquet" }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+
+[dev-dependencies]
+image = { workspace = true }
+
+[lints]
+workspace = true

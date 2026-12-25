@@ -1677,21 +1677,10 @@ impl Harbour {
             }
             x += 1.0;
         }
-        // fountain: octagonal basin, column, bowl
-        let g = lay.h(pl.x, pl.y);
-        let basin = crate::mesh::wall_paint(Paint::new(mat::ASHLAR, [0.72, 0.68, 0.60]), g, g + 0.6);
-        let cap = Paint::new(mat::DRESSED_STONE, [0.62, 0.59, 0.53]);
-        let c3 = Vec3::new(pl.x, g - 0.2, pl.y);
-        b.lathe(c3, Vec3::Y, &[(2.3, 0.0), (2.3, 0.75), (2.45, 0.78), (2.45, 0.92), (2.05, 0.92), (2.05, 0.55), (0.0, 0.55)], 8, &cap, false, false);
-        let _ = basin;
-        b.lathe(c3 + Vec3::Y * 0.55, Vec3::Y, &[(0.45, 0.0), (0.32, 0.2), (0.22, 0.4), (0.2, 1.3), (0.3, 1.4), (0.95, 1.55), (1.0, 1.7), (0.9, 1.75), (0.25, 1.65), (0.15, 1.9), (0.22, 2.1), (0.0, 2.35)], 10, &cap, true, false);
-        b.quadm(
-            [c3 + Vec3::new(-2.06, 0.45, -2.06), c3 + Vec3::new(2.06, 0.45, -2.06), c3 + Vec3::new(2.06, 0.45, 2.06), c3 + Vec3::new(-2.06, 0.45, 2.06)],
-            &Paint::new(mat::GLASS_DARK, [0.10, 0.16, 0.16]),
-            [1.0; 4],
-            Some(Vec3::Y),
-        );
-        occ.push((pl, 4.0));
+        // the fountain, a dolphin towards the quay
+        let c3 = Vec3::new(pl.x, lay.h(pl.x, pl.y).max(self.deck_y - 0.02) + 0.03, pl.y);
+        let foot = crate::riviera::place(&mut b.m, &mut b.g, "harbour.fountain", c3, fwd.x.atan2(fwd.y) + PI * 0.25);
+        occ.push((pl, foot + 0.6));
         // cafe tables in two arcs off the fountain, toward the houses
         let mut rng = Rng::new(0xCAFE);
         for k in 0..9 {
@@ -3097,7 +3086,8 @@ mod tests {
             for i in -9..=9 { for j in -9..=9 { mx = mx.max(lay.h(pl.x + i as f32, pl.z + j as f32)); } }
             println!("plaza y {} max terrain within 9 m {}", pl.y, mx);
         }
-        assert!(total <= 450_000, "triangle budget exceeded: {total}");
+        // the carved fountain alone is some 625,000; the clusters thin it out with distance
+        assert!(total <= 2_500_000, "triangle budget exceeded: {total}");
         assert!((40..=110).contains(&st.houses), "house count {}", st.houses);
         // finite, inside the world, sane AO
         for m in std::iter::once(&c.opaque).chain(std::iter::once(&c.glass)) {

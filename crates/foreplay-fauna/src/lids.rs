@@ -245,6 +245,19 @@ impl Orbit {
             let (x, y) = (x + 2.0 * xx * q.x + xy * q.y, y + xy * q.x + 2.0 * yy * q.y);
             (gaze - nose * x - up * y).normalize()
         };
+        // Which way the hide lies round the eye, and how it shines.
+        let (mut way, mut rough, mut all) = (Vec3::ZERO, 0.0, 1e-9);
+        for v in &c.body.vertices {
+            let q = place(v.pos);
+            let away = q.truncate().length();
+            if v.normal.dot(gaze) > 0.35 && away > full + 0.30 && away < 3.4 && q.z.abs() < 2.5 {
+                let w = (-0.6 * away * away).exp();
+                way += lie(v.grain, gaze) * w;
+                rough += v.rough * w;
+                all += w;
+            }
+        }
+        let (way, rough) = (lie(way, gaze), rough / all);
         // The coarse hide takes the same bow, and is open under the lids.
         let mut under = vec![false; c.body.vertices.len()];
         for (v, under) in c.body.vertices.iter_mut().zip(&mut under) {
@@ -329,6 +342,10 @@ impl Orbit {
             let on = smooth(0.35, 0.80, s);
             v.normal = v.normal.lerp(level(place(v.pos).truncate()), on);
             v.normal = v.normal.normalize_or(gaze);
+            v.grain = lie(way, v.normal);
+            if all > 1e-6 {
+                v.rough += (rough - v.rough) * on;
+            }
         }
     }
 }

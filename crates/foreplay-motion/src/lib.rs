@@ -59,6 +59,8 @@
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
+//! * [`animal`]: every other body, each kind with numbers of its own: dolphins,
+//!   whales and sharks that earn their speed with every beat of the tail.
 //! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
 //!   arguing; hands land on the other body and do not pass through it.
 //! * [`speech`]: lips and jaw of a talking face, from words or from a voice,
@@ -68,6 +70,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod animal;
 pub mod balance;
 pub mod body;
 pub mod buried;
