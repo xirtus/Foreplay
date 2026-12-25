@@ -112,6 +112,8 @@ pub enum AnimalEye {
     Tern,
     /// Dark brown, a wide round pupil.
     Frigatebird,
+    /// Red brown under heavy round lids, a short lying bar.
+    Hippo,
 }
 
 impl AnimalEye {
@@ -164,6 +166,7 @@ impl AnimalEye {
             Self::Cormorant => 7.6,
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
+            Self::Hippo => 21.0,
         }
     }
 
@@ -186,6 +189,7 @@ impl AnimalEye {
                 (0.60, Vec3::new(1.1, 2.0, 3.6), 0.0)
             }
             Self::Horse | Self::Camel | Self::Cow => (0.40, Vec3::new(1.0, 1.3, 1.7), 0.0),
+            Self::Hippo => (0.45, Vec3::new(1.2, 1.25, 1.3), 0.0),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
             | Self::Parrotfish
@@ -272,6 +276,17 @@ impl AnimalEye {
                 veil: 0.12,
                 fringe: 0.45,
                 ..look(0.80, 0.36, [1.70, 0.84], [0.0085, 0.0045, 0.0030], [0.0130, 0.0062, 0.0038], RUFF)
+            },
+            Self::Hippo => Look {
+                white: Vec3::new(0.33, 0.185, 0.135),
+                ..look(
+                    0.70,
+                    0.40,
+                    [1.30, 0.88],
+                    [0.026, 0.0085, 0.0050],
+                    [0.044, 0.0145, 0.0075],
+                    RUFF,
+                )
             },
             Self::Bear => look(
                 0.76,

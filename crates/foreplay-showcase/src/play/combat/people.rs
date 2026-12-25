@@ -130,6 +130,20 @@ impl Raiders {
         Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), frame: 0 }
     }
 
+    /// These people, in the order of the enemies.
+    pub fn of(people: Vec<GamePerson>) -> Self {
+        let moves = Arc::new(foreplay_motion::own::database(&foreplay_motion::own::Style::confident()));
+        let (tx, rx) = mpsc::channel();
+        let n = people.len();
+        for (i, h) in people.into_iter().enumerate().filter_map(|(i, p)| Some((i, Hero::of_person(p, moves.clone())?))) {
+            tx.send((i, h)).ok();
+        }
+        let mut all = Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), frame: 0 };
+        drop(tx);
+        all.poll(true);
+        all
+    }
+
     /// Bodies that finished building; all of them with `wait`.
     pub fn poll(&mut self, wait: bool) {
         let Some(rx) = &self.rx else { return };
@@ -185,7 +199,7 @@ impl Raiders {
                     foreplay_motion::combat::Arms::Dagger => Held::Dagger,
                     foreplay_motion::combat::Arms::Hatchet => Held::Hatchet,
                 },
-                None if e.alert > 0.0 && e.behaviour != Behaviour::Patrol => Held::Rifle,
+                None if e.gunned && e.alert > 0.0 && e.behaviour != Behaviour::Patrol => Held::Rifle,
                 None => Held::None,
             });
             h.set_look_at(e.last_seen.filter(|_| e.alert > 0.0).map(|p| p + Vec3::Y * 1.5));

@@ -328,7 +328,7 @@ pub fn build() -> WallTextures {
         let p = paint_plaster();
         (p, (h1.join().expect("rubble"), h2.join().expect("brick")))
     });
-    eprintln!("[walltex] built in {:?}", t.elapsed());
+    crate::load_log::note(&format!("[walltex] built in {:?}", t.elapsed()));
     WallTextures { albedo: vec![p.0, r.0, b.0], data: vec![p.1, r.1, b.1] }
 }
 

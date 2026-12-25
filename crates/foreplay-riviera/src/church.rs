@@ -377,7 +377,7 @@ impl Site {
     pub(crate) fn scales(&mut self, mid: DVec3, form: &DomeForm, size: f64, zig: f64) {
         // a tile 1 wide and 1.5 long with a round foot, hung at its head at the origin
         let mut o = vec![v2(0.5, 0.0), v2(-0.5, 0.0)];
-        o.extend((0..=6).map(|i| { let a = PI + PI * f64::from(i) / 6.0; v2(0.5 * a.cos(), -1.0 + 0.5 * a.sin()) }));
+        o.extend((0..=5).map(|i| { let a = PI + PI * f64::from(i) / 5.0; v2(0.5 * a.cos(), -1.0 + 0.5 * a.sin()) }));
         let tile = self.m.shape(plate(&o, 0.0, 0.085, 0.035), Stuff::GlazedTile);
         // walk up the line of the dome in even steps
         let mut t = 0.0;

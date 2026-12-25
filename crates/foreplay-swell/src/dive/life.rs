@@ -15,7 +15,7 @@ use crate::wave::ease;
 use bevy_math::{IVec3, Quat, Vec2, Vec3};
 use foreplay_eris::play::{self, Act, Around, Play, Sight, Sort, Spirit};
 use foreplay_fauna::moon_jelly::Pulse;
-use foreplay_fauna::swim::Swimmer;
+use foreplay_fauna::swim::{Move, Swimmer};
 use foreplay_fauna::seabird_life::{self, Doing, Wish};
 use foreplay_fauna::decapod::{self, Crawler};
 use foreplay_fauna::{bony::{self, Near}, cormorant, fur, salmon, sea_otter, shark, skin::Cover, Body, Pose, batray, dolphin, garibaldi, leopard, moon_jelly, turtle, whale};
@@ -440,7 +440,7 @@ impl Mover {
                 let hunts = matches!(b.wish, Wish::Fish { .. });
                 b.wish = match b.doing {
                     Doing::Sitting if place.y < -0.8 => Wish::Fish { at: place },
-                    Doing::Chasing if hunts => Wish::Fish { at: place },
+                    Doing::Chasing if hunts && place.y < -0.8 => Wish::Fish { at: place },
                     _ => Wish::Sit { at: b.sit.at },
                 };
                 b.step(dt, |p| bed(Vec2::new(p.x, p.z)), |p| sea(Vec2::new(p.x, p.z)));
@@ -482,12 +482,135 @@ pub struct Animal {
     think: f32,
     /// Seconds it can stay under, for those that breathe air.
     lungs: f32,
+    /// How fast rocks and the surface ease it out of their way, in metres a second.
+    shove: Vec3,
     /// How curious and playful it is, for those who are, and what it would like now.
     play: Option<Box<Play>>,
     wish: play::Wish,
+    leap: Option<Leap>,
+    /// Leaps after a friend at this time.
+    joins: Option<f32>,
+}
+
+/// One leap out of the water, from the climb until it has levelled out again.
+#[derive(Clone, Copy, Debug)]
+struct Leap {
+    vel: Vec3,
+    /// How fast it means to leave the water, and which way.
+    out: Vec3,
+    /// Its middle has been out.
+    flew: bool,
+}
+
+/// Where a dolphin broke the surface, going out or coming in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Splash {
+    pub at: Vec3,
+    pub vel: Vec3,
 }
 
 impl Animal {
+    /// Its middle, its head and its tail, for something as long as a dolphin.
+    fn along(&self) -> [Vec3; 3] {
+        let (at, way) = (self.at(), self.mover.way().0 * self.size);
+        [at, at + way * 0.65, at - way * 1.1]
+    }
+
+    /// Out of the water, or on its way there.
+    #[must_use]
+    pub fn leaps(&self) -> bool {
+        self.leap.is_some()
+    }
+
+    /// Just in again, with air still about it.
+    #[must_use]
+    pub fn sheds(&self) -> bool {
+        self.leap.is_some_and(|l| l.flew) && matches!(&self.mover, Mover::Fish(s) if !s.aloft)
+    }
+
+    /// Begins to climb for a leap, from where it is. Says whether it can.
+    fn takes_off(&mut self, site: &Site, time: f32, diver: Vec3) -> bool {
+        let (p, own) = (self.at(), self.own);
+        let Mover::Fish(s) = &self.mover else { return false };
+        let way = Vec3::new(s.yaw.sin(), 0.0, s.yaw.cos());
+        let deep = site.sea(p.x, p.z, time) - p.y;
+        // open water ahead, to come down in
+        let free = (0..8).all(|k| {
+            let q = p + way * 2.0 * k as f32;
+            site.floor(q.x, q.z) < -4.5 && q.with_y(0.0).distance(diver.with_y(0.0)) > 3.5
+        });
+        if self.leap.is_some() || !free || !(1.8..7.0).contains(&deep) {
+            return false;
+        }
+        // as filmed: mostly low and long, its back just out; some clear of the water; in play now and then steep and high
+        let roll = |n| luck((time * 8.0) as usize + self.size.to_bits() as usize % 977, n);
+        let (up, on) = match roll(162) {
+            r if r < 0.5 => (2.8, 6.6),
+            r if r < 0.85 => (4.2, 6.4),
+            _ => (5.0, 4.4),
+        };
+        let (up, on) = (up + 0.4 * roll(160) + 0.2 * own, on + 0.8 * (roll(161) - 0.5));
+        self.leap = Some(Leap { vel: s.ahead() * s.speed, out: way * on + Vec3::Y * up, flew: false });
+        true
+    }
+
+    /// On with its leap: the climb, the flight by its weight alone, and the way down until it swims again.
+    fn flies(&mut self, dt: f32, site: &Site, time: f32) -> Option<Splash> {
+        let mut l = self.leap?;
+        let Mover::Fish(s) = &mut self.mover else { return None };
+        let sea = site.sea(s.at.x, s.at.z, time);
+        let was = s.aloft;
+        let at = s.at;
+        // its own step keeps the body going; the way is ours
+        s.step(dt, at + l.vel.normalize_or(Vec3::Z) * 40.0, true);
+        let high = at.y - sea;
+        s.aloft = high > 0.0;
+        if s.aloft {
+            l.vel.y -= 9.81 * dt;
+            l.flew = true;
+        } else if l.flew {
+            // the water takes its speed, and it levels out below
+            let to = l.vel.with_y(0.0).normalize_or(Vec3::Z) * 3.4 - Vec3::Y * 0.4;
+            l.vel += (to - l.vel) * (1.0 - (-2.4 * dt).exp());
+        } else {
+            l.vel += (l.out - l.vel).clamp_length_max(9.0 * dt);
+        }
+        s.at = at + l.vel * dt;
+        let to = l.vel.normalize_or(Vec3::Z);
+        s.yaw = to.x.atan2(to.z);
+        // its body has weight: it turns after its way
+        s.tilt += (to.y.clamp(-0.95, 0.95).asin() - s.tilt) * (1.0 - (-14.0 * dt).exp());
+        s.speed = l.vel.length();
+        self.leap = (!(l.flew && !s.aloft && l.vel.y > -0.7)).then_some(l);
+        (s.aloft != was).then_some(Splash { at: at.with_y(sea), vel: l.vel })
+    }
+
+    /// What it would like to do goes into the moves of its body. Gives where it turns to.
+    fn acts(&mut self, to: Vec3) -> Vec3 {
+        let (p, w, own) = (self.at(), self.wish, self.own);
+        let Mover::Fish(s) = &mut self.mover else { return to };
+        if self.who != Who::Dolphin {
+            return to;
+        }
+        s.lean = w.lean;
+        if w.starts {
+            let left = own > 0.5;
+            match w.act {
+                Act::Roll => s.play(Move::Roll { left, turns: if own > 0.7 { 2 } else { 1 } }),
+                Act::Nudge => s.play(Move::Nudge),
+                Act::Inspect if own > 0.4 => s.play(Move::Tilt { left }),
+                Act::Inspect => s.play(Move::Nod),
+                _ => false,
+            };
+        }
+        // it looks at things nearly still, and turns its beak to them
+        let there = p.distance(to) < if s.hang.is_some() { 2.4 } else { 1.4 };
+        let face = w.face.filter(|_| w.act == Act::Inspect && there);
+        s.hang = face.map(|f| ((f.y - p.y) / f.distance(p).max(0.1)).clamp(-0.9, 0.9).asin());
+        // first it stops, then it turns
+        face.filter(|_| s.speed < 0.7).unwrap_or(to)
+    }
+
     /// `id` is its luck: light or dark, bold or shy.
     #[must_use]
     pub fn new(who: Who, mut mover: Mover, size: f32, id: usize) -> Self {
@@ -509,8 +632,11 @@ impl Animal {
             place,
             think: luck(id, 97) * 0.5,
             lungs: 25.0 + 70.0 * luck(id, 98),
+            shove: Vec3::ZERO,
             play: (who == Who::Dolphin).then(|| Box::new(Play::new(Spirit::DOLPHIN.one(id as u32), 2.6 * size, id as u32))),
             wish: play::Wish::default(),
+            leap: None,
+            joins: None,
         }
     }
 
@@ -642,6 +768,8 @@ pub struct Life {
     puff: (Vec3, f32),
     /// Until when the dolphins have no time to play.
     called: f32,
+    /// Where dolphins broke the surface in the last step.
+    pub splashes: Vec<Splash>,
 }
 
 /// What the animals of the reef should know of this moment.
@@ -659,7 +787,7 @@ impl Life {
     /// `many` 1 is the full reef.
     #[must_use]
     pub fn new(site: &Site, many: f32) -> Self {
-        let mut l = Self { all: Vec::new(), schools: Vec::new(), time: 0.0, turn: 0, puff: (Vec3::ZERO, -99.0), called: -99.0 };
+        let mut l = Self { all: Vec::new(), schools: Vec::new(), time: 0.0, turn: 0, puff: (Vec3::ZERO, -99.0), called: -99.0, splashes: Vec::new() };
         let count = |n: f32| (n * many).ceil() as usize;
         let reef = |k: usize| {
             // a place just over the reef, not too deep
@@ -802,12 +930,14 @@ impl Life {
     pub fn step(&mut self, site: &Site, time: f32, dt: f32, news: &News) {
         self.time = time;
         self.turn += 1;
+        self.splashes.clear();
         for k in 0..self.schools.len() {
             self.lead(k, site, dt, news);
         }
         self.romp(site, time, news);
         let speed = news.vel.length();
-        let Self { all, schools, turn, .. } = self;
+        let pod: Vec<(usize, [Vec3; 3])> = self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Dolphin).map(|(k, a)| (k, a.along())).collect();
+        let Self { all, schools, splashes, .. } = self;
         for (k, a) in all.iter_mut().enumerate() {
             let s = &schools[a.school];
             let p = a.at();
@@ -816,13 +946,10 @@ impl Life {
                 a.mover.put(p + (site.water(p, time) + Vec3::Y * 0.05) * dt);
                 continue;
             }
-            // far away nobody sees every beat
-            let far = p.distance(news.diver);
-            let slow = if far > 60.0 { 4 } else if far > 30.0 { 2 } else { 1 };
-            if (*turn + k) % slow != 0 {
+            if a.leaps() {
+                splashes.extend(a.flies(dt, site, time));
                 continue;
             }
-            let dt = dt * slow as f32;
             a.fear = (a.fear - dt * 0.28).max(0.0);
             let near = news.diver.distance(p);
             let (shy, brave) = match a.who {
@@ -850,8 +977,17 @@ impl Life {
             let flees = a.fear > 0.12;
             let to = if flees { p + ((p - a.from).normalize_or(Vec3::X) + Vec3::Y * 0.12) * 4.0 } else { a.place };
             let small = a.who.on_reef() || a.who.mills() || a.who.walks() || matches!(a.who, Who::Jelly | Who::Otter);
-            let to = if small { to } else { ahead_of(site, p, to, 0.7 * a.size) };
-            let hurry = a.fear > 0.35 || a.who == Who::Dolphin && p.distance(to) > 9.0;
+            let to = if !small {
+                ahead_of(site, p, to, 0.7 * a.size)
+            } else if a.shove.length() > 0.02 {
+                // round the rock that is in its way
+                p + (to - p).clamp_length_max(1.5) + a.shove * 14.0
+            } else {
+                to
+            };
+            let hurry = a.fear > 0.35 || a.who == Who::Dolphin && (p.distance(to) > 24.0 || a.wish.hurry);
+            let to = a.acts(to);
+            let to = to.with_y(to.y.min(site.sea(to.x, to.z, time) - 0.5));
             a.mover.step(dt, to, hurry, |p| site.sea(p.x, p.y, time), |p| site.floor(p.x, p.y));
             if a.who.walks() || matches!(a.who, Who::Otter | Who::Cormorant) {
                 continue;
@@ -859,14 +995,22 @@ impl Life {
             // carried by the surge, off the rocks, under the surface
             let mut q = a.mover.at() + site.water(p, time) * dt * if small { 0.85 } else { 0.3 };
             let body = if small { 0.12 } else { 0.40 * a.size };
+            // eased, not knocked: it feels a wall before it is there
+            let mut shove = Vec3::ZERO;
             if !matches!(a.who, Who::Whale | Who::Calf) {
-                let (room, out) = site.room(q);
-                if room < body {
-                    q += out * (body - room).min(2.5 * dt + 0.004);
-                }
+                shove = (site.press(q, body + 0.12) * 3.0).clamp_length_max(2.5);
+            }
+            if a.who == Who::Dolphin {
+                // an arm's length from the diver
+                let off = q - news.diver;
+                shove += off.normalize_or(Vec3::Y) * (2.0 * (2.0 - off.length())).clamp(0.0, 3.0);
+                shove += off_the_others(k, &pod);
             }
             let top = site.sea(q.x, q.z, time) - if a.who == Who::Dolphin { 0.35 } else { 0.25 };
-            q.y = q.y.min(top);
+            shove.y -= (4.0 * (q.y + 0.25 - top)).clamp(0.0, 6.0);
+            a.shove += (shove - a.shove) * (1.0 - (-4.0 * dt).exp());
+            q += a.shove * dt;
+            q.y = q.y.min(top + 0.35);
             a.mover.put(q);
             if a.who == Who::Turtle {
                 a.lungs -= dt;
@@ -890,7 +1034,8 @@ impl Life {
             Who::Salmon => (1.1, 0.0),
             Who::Leopard => (0.45, 0.0),
             Who::Turtle => (0.6, 0.0),
-            Who::Dolphin => (3.2, 0.0),
+            // as fast as they swim at their ease, or they would sprint after it all day
+            Who::Dolphin => (1.7, 0.0),
             Who::Whale => (1.9, 0.0),
             _ => return,
         };
@@ -949,6 +1094,7 @@ impl Life {
             others.push(Sight::new(BUBBLES, Sort::Toy, puff + Vec3::Y * 0.5 * age, 0.5));
         }
         others.extend(self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Turtle).map(|(k, a)| { let (way, fast) = a.mover.way(); Sight::new(DIVER + 2 + k as u32, Sort::Other, a.at(), 0.5 * a.size).moving(way * fast) }));
+        let mut first = None;
         for (k, _, p, _) in &now {
             let near = |q: Vec3| q.distance(*p) < 28.0;
             let mut sights: Vec<Sight> = others.iter().filter(|s| near(s.at) && s.at.y < site.sea(s.at.x, s.at.z, time)).copied().collect();
@@ -963,15 +1109,38 @@ impl Life {
                 s.taken = now.iter().filter(|o| o.1.to == Some(s.id)).count() as u8;
             }
             // too far from the pod: back to it first
-            if self.schools.iter().any(|s| s.who == Who::Dolphin && s.at.distance(*p) > 26.0) {
+            let strays = |p: Vec3| self.schools.iter().any(|s| s.who == Who::Dolphin && s.at.distance(p) > 26.0);
+            let (far, on) = (strays(*p), *p + self.all[*k].mover.way().0 * 14.0);
+            if far {
                 sights.clear();
             }
-            let around = Around { deep: true, roof: None, fear: if time < self.called { 1.0 } else { 0.0 } };
+            // it leaps where there is room to dive for it
+            let sea = site.sea(p.x, p.z, time);
+            let roof = (!strays(on) && site.floor(p.x, p.z) < -5.5 && p.y > sea - 6.0).then_some(sea);
+            let pace = self.all[*k].mover.way().1 / 5.0;
+            let around = Around { deep: true, roof, pace, fear: if time < self.called { 1.0 } else if far { 0.5 } else { 0.0 } };
             let a = &mut self.all[*k];
             let ahead = a.mover.way().0;
             if let Some(play) = &mut a.play {
                 a.wish = play.step(f64::from(time), *p, ahead, &around, &sights);
                 a.think = 0.0;
+                if a.leap.is_some() {
+                    continue;
+                }
+                let joins = a.joins.is_some_and(|t| time >= t);
+                if joins {
+                    a.joins = None;
+                    a.takes_off(site, time, news.diver);
+                }
+                if a.wish.act == Act::Leap && a.wish.go.is_some_and(|g| g.y > sea) {
+                    // up it goes, or it thinks better of it
+                    if a.takes_off(site, time, news.diver) && a.own < 0.7 {
+                        first = Some((*k, *p, ahead));
+                    }
+                    if let Some(play) = &mut a.play {
+                        play.done(f64::from(time));
+                    }
+                }
                 // never through the diver: round them, with room for its flukes
                 let room = 1.3 * a.size + 0.8;
                 let go = a.wish.go.unwrap_or(p + ahead * 4.0) - *p;
@@ -983,6 +1152,16 @@ impl Life {
                     let near = p.distance(news.diver) < room;
                     a.wish.go = Some(news.diver + (side + out * if near { 1.5 } else { 0.4 }).normalize_or(side) * (room + 0.8));
                 }
+            }
+        }
+        // one beside it that goes the same way leaps after it, not in step
+        if let Some((k, p, ahead)) = first {
+            let beside = |a: &Animal| {
+                let off = a.at() - p;
+                off.length() < 9.0 && (off - ahead * off.dot(ahead)).length() > 1.2 && a.mover.way().0.dot(ahead) > 0.6
+            };
+            if let Some(j) = pod.iter().copied().find(|j| *j != k && self.all[*j].leap.is_none() && beside(&self.all[*j])) {
+                self.all[j].joins = Some(time + 0.3);
             }
         }
     }
@@ -1122,6 +1301,24 @@ fn want(a: &Animal, k: usize, s: &School, site: &Site, t: f32) -> Vec3 {
     }
 }
 
+/// How a dolphin gives way to the others of its `pod`, so that none swims through another: they may touch.
+fn off_the_others(k: usize, pod: &[(usize, [Vec3; 3])]) -> Vec3 {
+    let line = |l: &[Vec3; 3], p: Vec3| {
+        let d = l[1] - l[2];
+        l[2] + d * ((p - l[2]).dot(d) / d.length_squared().max(0.01)).clamp(0.0, 1.0)
+    };
+    let Some((_, me)) = pod.iter().find(|o| o.0 == k) else { return Vec3::ZERO };
+    pod.iter()
+        .filter(|o| o.0 != k && o.1[0].distance(me[0]) < 4.0)
+        .map(|(_, other)| {
+            // from where they are nearest
+            let pairs = me.iter().map(|p| *p - line(other, *p)).chain(other.iter().map(|p| line(me, *p) - *p));
+            let off = pairs.min_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec3::Y);
+            off.normalize_or(Vec3::Y) * (3.0 * (0.85 - off.length())).clamp(0.0, 2.5)
+        })
+        .sum()
+}
+
 /// The way to `to` for something broad: up and over what stands before it.
 #[must_use]
 pub fn ahead_of(site: &Site, p: Vec3, to: Vec3, wide: f32) -> Vec3 {
@@ -1175,7 +1372,7 @@ mod tests {
             t += dt;
             for a in &l.all {
                 let p = a.at();
-                assert!(p.is_finite() && p.y < 1.2);
+                assert!(p.is_finite() && p.y < if a.leaps() { 2.6 } else { 1.2 });
                 if !matches!(a.who, Who::Whale | Who::Calf) {
                     seen += 1;
                     deep += u32::from(site.room(p).0 < -0.12);
@@ -1196,6 +1393,53 @@ mod tests {
         assert!(l.all[fish].at().distance(news.diver) > 0.75, "{}", l.all[fish].at().distance(news.diver));
     }
 
+    /// At its ease nothing shakes: from picture to picture no animal is thrown one way and then the other, near
+    /// the diver or far off, by a rock or in open water, at the pace of a screen or of a film.
+    #[test]
+    fn nobody_shakes() {
+        let mut site = Site::reef().expect("the reef");
+        garden::set_stones(&mut site);
+        for (every, name) in [(2, "60 pictures a second"), (5, "24 pictures a second")] {
+            let mut l = Life::new(&site, 0.4);
+            let news = News { diver: Vec3::new(0.0, -5.0, 0.0), vel: Vec3::ZERO, aim: Vec3::X, danger: None };
+            let mut last: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); l.all.len()];
+            let mut shakes = vec![(0u32, 0.0f32); l.all.len()];
+            for k in 0..120 * 40 {
+                l.step(&site, l.time + 1.0 / 120.0, 1.0 / 120.0, &news);
+                if k % every != 0 {
+                    continue;
+                }
+                for (i, a) in l.all.iter().enumerate() {
+                    let v = &mut last[i];
+                    v.push((a.at(), a.mover.way().0));
+                    if v.len() < 6 {
+                        continue;
+                    }
+                    v.remove(0);
+                    // how far each in the middle is off the line between its neighbours: a shake goes to and fro
+                    let off = |f: fn(&(Vec3, Vec3)) -> Vec3, k: usize| f(&v[k]) * 2.0 - f(&v[k - 1]) - f(&v[k + 1]);
+                    let there = |f: fn(&(Vec3, Vec3)) -> Vec3| {
+                        let o = [off(f, 1), off(f, 2), off(f, 3)];
+                        let to_and_fro = o[0].dot(o[1]) < 0.0 && o[1].dot(o[2]) < 0.0;
+                        if to_and_fro { o.iter().fold(f32::MAX, |a, o| a.min(o.length())) } else { 0.0 }
+                    };
+                    // when all are under way: a millimetre, or a tenth of a degree. One that sprints surges with
+                    // every stroke, so for it a hundredth of its way from picture to picture
+                    let (step, turn) = (there(|p| p.0), there(|p| p.1));
+                    let much = (v[3].0.distance(v[1].0) * 0.005).max(1e-3);
+                    if k > 240 && (step > much || turn > 2e-3) {
+                        shakes[i].0 += 1;
+                        shakes[i].1 = shakes[i].1.max(step);
+                    }
+                }
+            }
+            let mut worst: Vec<_> = shakes.iter().zip(&l.all).filter(|(s, _)| s.0 > 0).map(|(s, a)| (s.0, s.1, a.who)).collect();
+            worst.sort_by(|a, b| b.0.cmp(&a.0));
+            // a stroke or a turn may look like it once in a while; more is a shake
+            assert!(worst.iter().all(|w| w.0 <= 4), "{name}: {:?}", worst[0]);
+        }
+    }
+
     /// The dolphins find the diver, look from close by, lose interest and play among themselves, each in its own way.
     #[test]
     fn dolphins_are_curious_and_playful() {
@@ -1206,15 +1450,22 @@ mod tests {
         let news = News { diver: me, vel: Vec3::ZERO, aim: Vec3::X, danger: None };
         let (dt, mut t) = (1.0 / 30.0, 0.0f32);
         let mut did: std::collections::BTreeMap<(usize, String), f32> = std::collections::BTreeMap::new();
-        let (mut near, mut shakes) = (f32::MAX, 0);
+        let (mut near, mut shakes, mut touch) = (f32::MAX, 0, 0.0);
         let mut turns = std::collections::BTreeMap::new();
+        let (mut leaps, mut ins, mut high) = (0, 0, f32::MIN);
         while t < 240.0 {
             if (t % 4.0) < dt {
                 l.puff(me + Vec3::Y * 0.4);
             }
             l.step(&site, t, dt, &news);
             t += dt;
+            let pod: Vec<[Vec3; 3]> = l.all.iter().filter(|a| a.who == Who::Dolphin).map(Animal::along).collect();
+            touch += dt * f32::from(u8::from((0..pod.len()).any(|i| (0..i).any(|j| pod[i].iter().any(|p| pod[j].iter().any(|q| p.distance(*q) < 0.35))))));
+            leaps += l.splashes.iter().filter(|s| s.vel.y > 0.0).count();
+            ins += l.splashes.iter().filter(|s| s.vel.y < 0.0).count();
             for (k, a) in l.all.iter().enumerate().filter(|(_, a)| a.who == Who::Dolphin) {
+                let p = a.at();
+                high = high.max(p.y - site.sea(p.x, p.z, t));
                 *did.entry((k, format!("{:?}", a.wish().act))).or_default() += dt;
                 near = near.min(a.at().distance(me));
                 let off = a.at().distance(l.school(Who::Dolphin).expect("a pod"));
@@ -1227,12 +1478,17 @@ mod tests {
                 *e = (way, turn);
             }
         }
-        println!("{did:?} as near as {near} m, {shakes} shakes");
+        assert!(touch < t * 0.02, "two of them were in one place for {touch} s");
+        assert!((2..=24).contains(&leaps), "{leaps} leaps of five dolphins in four minutes");
+        assert!((0.7..2.6).contains(&high), "{high} m over the sea");
+        assert_eq!(ins, leaps, "who goes out comes in again");
+        println!("{leaps} leaps up to {high} m");
+        println!("{did:?} as near as {near} m, {shakes} shakes, {touch} s");
         let all = |act: &str| did.iter().filter(|d| d.0.1 == act).map(|d| d.1).sum::<f32>();
         for act in ["Come", "Circle", "Inspect", "Chase", "Lead", "Roll"] {
             assert!(all(act) > 4.0, "{act}: {} s", all(act));
         }
-        assert!(all("Roam") > 200.0 && (1.3..3.0).contains(&near), "{} s, {near} m", all("Roam"));
+        assert!(all("Roam") > 120.0 && (1.3..3.0).contains(&near), "{} s, {near} m", all("Roam"));
         assert!(shakes < 100, "{shakes} shakes");
         // called, they drop everything
         l.call_dolphins(me);

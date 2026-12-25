@@ -3111,7 +3111,10 @@ pub fn build(lay: &Layout) -> Content {
         // `water`: surface level the rock stands in (wet band in the shader),
         // passed as instance phase + 100 (rocks do not animate)
         let place_rock = |sets: &mut Sets, rocks: &mut Spacing, rng: &mut Rng, p: Vec2, size: f32, flat: f32, water: Option<f32>| -> bool {
-            if !rocks.free(p, size * 1.05) {
+            // nobody leaves rocks on the slabs before the steel door
+            let court = Vec2::new(p.x - lay.bunker_door.x, p.y - lay.bunker_door.z);
+            let on_court = court.x.abs() < 11.5 + size && court.y > -1.0 && court.y < 16.8 + size;
+            if on_court || !rocks.free(p, size * 1.05) {
                 return false;
             }
             let name = if size < 0.9 { *rng.pick(&PEBBLES) } else { *rng.pick(&BOULDERS) };

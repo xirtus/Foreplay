@@ -38,6 +38,9 @@ pub struct Knack {
     pub id: String,
     /// Where people use it, from the thing's own middle: one person each.
     pub spots: Vec<Place>,
+    /// Where they stand before and after, seen from their spot: beside a
+    /// stool, not in it.
+    pub enter: Vec3,
     /// What is picked up.
     pub items: Vec<Item>,
     pub beats: Vec<Beat>,
@@ -273,6 +276,9 @@ impl Stance {
 struct Habit {
     round: f32,
     swing: f32,
+    /// How far the fingers point up along what they are closed round: a fist
+    /// is not square to what it holds.
+    tilt: f32,
 }
 
 /// Somebody at a thing, ready to play.
@@ -385,6 +391,19 @@ impl Using {
         let round = now.saturating_sub(a + 1) / len;
         let most = (self.line.len() - (self.beats.len() - len)) / len;
         self.rounds((round + 1).min(most));
+    }
+
+    /// They break off at `t`: the rest of this round without a pause, so that
+    /// the glass is put down, then away.
+    pub fn hurry(&mut self, t: f32) {
+        self.leave(t);
+        let n = self.line.partition_point(|l| l.1 <= t).max(1) - 1;
+        let mut then = t.max(self.line[n].1 + self.beats[self.line[n].0].go) + 0.05;
+        for (i, start) in &mut self.line[n + 1..] {
+            *start = then.min(*start);
+            then = *start + self.beats[*i].go + 0.05;
+        }
+        self.end = then.min(self.end);
     }
 
     fn rounds(&mut self, n: usize) {
@@ -630,6 +649,10 @@ impl Using {
                 self.bow_to(p, &mut s);
             }
         }
+        if i == 0 || i + 1 == self.beats.len() {
+            s.hips += self.knack.enter;
+            s.soles.iter_mut().for_each(|p| *p += self.knack.enter);
+        }
         self.come_near(i, &mut s);
         if let Face::At(p) = beat.face {
             let mut g = Globals::default();
@@ -859,6 +882,7 @@ impl Using {
                 .reject_from_normalized(up)
                 .normalize_or(Vec3::Z);
             let fingers = q * Vec3::Z.reject_from_normalized(up).normalize_or(Vec3::Y);
+            let fingers = fingers * habit.tilt.cos() + up * habit.tilt.sin();
             self.one
                 .palm_on(hand, at - faces * it.radius, faces, fingers, pole)
         };
@@ -929,26 +953,38 @@ impl Using {
             .collect();
         let mut room = Globals::default();
         let mut best = (f32::INFINITY, Habit::default());
-        for &round in rounds {
+        // Only on the way to the lips: on a table the arm comes in level.
+        let tilts: &[f32] = match does {
+            Hand::Drink { item, .. } if !self.knack.items[item].pinch => &[0.0, 0.2, 0.4, 0.55],
+            _ => &[0.0],
+        };
+        for (&round, &tilt) in rounds.iter().flat_map(|r| tilts.iter().map(move |t| (r, t))) {
             for n in -6..=6 {
                 let h = Habit {
                     round,
                     swing: n as f32 * 0.2,
+                    tilt,
                 };
-                let mut c = 0.12 * h.swing.abs() + 0.15 * (round - usual).abs();
+                let mut c = 0.12 * h.swing.abs() + 0.15 * (round - usual).abs() + 0.15 * tilt;
                 for (n, g) in &bodies {
                     let share = 1.0 / bodies.len() as f32;
-                    c += share
-                        * self
-                            .one
-                            .effort(hand, self.aim(*n, hand, h, g), g, &mut room);
+                    let aim = self.aim(*n, hand, h, g);
+                    c += share * self.one.effort(hand, aim, g, &mut room);
+                    if matches!(self.beats[*n].hands[hand], Hand::Drink { .. }) {
+                        // A wrist that does not get there has the rim beside
+                        // the mouth, a hand's breadth further up.
+                        let wrist = self.one.joints.arms[hand][3];
+                        let off = room.pos[wrist].distance(aim.wrist) + 0.1 * room.rot[wrist].angle_between(aim.turn);
+                        c += share * 60.0 * off;
+                    }
                     c += share * 25.0 * self.inside(hand, &room);
+                    // Nobody keeps an elbow jammed against the ribs.
+                    let tight = (self.airy(*n, hand) + 0.08 - self.one.splay(hand, &room)).max(0.0);
+                    c += share * (4.0 * tight + 16.0 * tight * tight);
                     // An arm held up gets heavy.
                     let [_, arm, elbow, _] = self.one.joints.arms[hand];
-                    c += share
-                        * 5.0
-                        * (room.pos[elbow].y - room.pos[arm].y + 0.12 * self.one.build.size)
-                            .max(0.0);
+                    let up = room.pos[elbow].y - room.pos[arm].y + 0.14 * self.one.build.size;
+                    c += share * (6.0 * up.max(0.0) + 40.0 * up.max(0.0).powi(2));
                 }
                 if c < best.0 {
                     best = (c, h);
@@ -956,6 +992,20 @@ impl Using {
             }
         }
         best.1
+    }
+
+    /// How far out from the ribs an upper arm at ease is in beat `i`, at
+    /// least ([`One::splay`]).
+    fn airy(&self, i: usize, hand: usize) -> f32 {
+        match self.beats[i].hands[hand] {
+            Hand::Drink { item, .. } if !self.held_by_two(i) => if self.knack.items[item].pinch { 0.20 } else { 0.30 },
+            Hand::Pocket | Hand::Easy => 0.05,
+            _ => 0.10,
+        }
+    }
+
+    fn held_by_two(&self, i: usize) -> bool {
+        self.beats[i].hands.iter().all(|h| matches!(h, Hand::Drink { .. }))
     }
 
     /// How far the arm is inside the solid parts, summed along it.
@@ -1081,7 +1131,7 @@ impl Using {
                     (self.aim(is, hand, b, &g), share),
                 ];
                 self.one.arm_along(hand, &way, &mut out.body);
-                self.holds(hand, item, 1.0, out);
+                self.holds(hand, item, a.tilt + (b.tilt - a.tilt) * share, 1.0, out);
                 return;
             };
             let far = from.at.distance(to.at);
@@ -1099,10 +1149,11 @@ impl Using {
             let habit = Habit {
                 round: a.round + (b.round - a.round) * share,
                 swing: a.swing + (b.swing - a.swing) * share,
+                tilt: a.tilt + (b.tilt - a.tilt) * share,
             };
             let aim = self.on_item(hand, item, &lies, habit, &g);
             self.one.arm(hand, aim, &mut out.body);
-            self.holds(hand, item, 1.0, out);
+            self.holds(hand, item, habit.tilt, 1.0, out);
             return;
         }
         let from = self.aim(was, hand, a, &g);
@@ -1154,7 +1205,7 @@ impl Using {
         if let Some(item) = has {
             let out_of = pocket(was);
             if out_of {
-                self.holds(hand, item, 1.0, out);
+                self.holds(hand, item, b.tilt, 1.0, out);
             } else {
                 // The hand opens on the way and closes round it.
                 out.fingers[hand].curl = 0.28 - 0.16 * ease(u * 3.0);
@@ -1162,7 +1213,7 @@ impl Using {
             }
         } else if let Some(item) = had {
             if pocket(is) {
-                self.holds(hand, item, 1.0, out);
+                self.holds(hand, item, a.tilt, 1.0, out);
                 out.items[item].hidden |= u >= 1.0;
             } else {
                 if self.knack.items[item].rest.is_none() {
@@ -1177,7 +1228,7 @@ impl Using {
                         &[(self.aim(was, hand, a, &then.body), 1.0)],
                         &mut then.body,
                     );
-                    self.holds(hand, item, 1.0, &mut then);
+                    self.holds(hand, item, a.tilt, 1.0, &mut then);
                     out.items[item] = then.items[item];
                 }
                 self.near(hand, item, 1.0 - ease(u * 6.0), out);
@@ -1186,7 +1237,8 @@ impl Using {
     }
 
     /// The hand has the item: the item goes where the hand really is.
-    fn holds(&self, hand: usize, item: usize, share: f32, out: &mut Now) {
+    /// `tilt` as in [`Habit`].
+    fn holds(&self, hand: usize, item: usize, tilt: f32, share: f32, out: &mut Now) {
         let it = &self.knack.items[item];
         let wrist = self.one.joints.arms[hand][3];
         let (p, q) = (out.body.pos[wrist], out.body.rot[wrist]);
@@ -1199,10 +1251,11 @@ impl Using {
             along = near;
         } else {
             at = p + q * (palm.at + palm.faces * it.radius);
-            along = q * Vec3::Z
+            let square = Vec3::Z
                 .reject_from_normalized(palm.faces)
                 .reject_from_normalized(palm.fingers)
                 .normalize_or(Vec3::Z);
+            along = q * (square * tilt.cos() + palm.fingers * tilt.sin());
             turn = Quat::from_rotation_arc(Vec3::Y, along);
         }
         out.items[item] = Lies {
@@ -1345,6 +1398,30 @@ mod tests {
         });
     }
 
+    /// Whoever stays in a beat has loose arms: elbows off the ribs, shoulders
+    /// down.
+    #[test]
+    fn arms_are_at_ease() {
+        let mut tight: std::collections::BTreeMap<(String, usize, usize), [f32; 4]> = Default::default();
+        every(|id, _, u, _, now| {
+            if now.into <= 0.0 {
+                return;
+            }
+            for hand in 0..2 {
+                let w = tight.entry((id.into(), now.beat, hand)).or_insert([9.0, 9.0, -9.0, -9.0]);
+                w[0] = w[0].min(u.one.splay(hand, &now.body) - u.airy(now.beat, hand));
+                w[1] = w[1].min(u.one.splay(hand, &now.body));
+                w[2] = w[2].max(u.one.shrug(hand, &now.body));
+                let [_, arm, elbow, _] = u.one.joints.arms[hand];
+                w[3] = w[3].max(now.body.pos[elbow].y - now.body.pos[arm].y);
+            }
+        });
+        for (k, w) in &tight {
+            println!("{k:?}: {:.2} spare, {:.2} out, {:.2} up, elbow {:.2} over the shoulder", w[0], w[1], w[2], w[3]);
+        }
+        assert!(tight.values().all(|w| w[0] > -0.03 && w[2] < 0.14));
+    }
+
     /// The worst of everything, for whoever writes a new knack:
     /// `cargo test -p foreplay-motion --lib worst -- --nocapture --ignored`.
     #[test]
@@ -1376,6 +1453,58 @@ mod tests {
         });
         for ((id, what), (v, h, t, beat)) in worst.iter().filter(|w| w.1.0 > 0.0) {
             println!("{id:18} {what:20} {v:.2} at {h} m, {t:.2} s, beat {beat}");
+        }
+    }
+
+    /// Getting on and off, shins go round the stool's leg and nobody's hips
+    /// rise through its seat.
+    #[test]
+    fn nobody_goes_through_the_stool() {
+        let (leg, seat) = (Vec3::new(0.0, 0.0, -0.07), 1.07 - 0.32);
+        let mut worst = [f32::INFINITY; 2];
+        every(|id, h, u, t, now| {
+            if id != "bar" {
+                return;
+            }
+            let (g, j) = (&now.body, &u.one.joints);
+            for [_, knee, foot] in j.legs {
+                for n in 0..=8 {
+                    let p = g.pos[knee].lerp(g.pos[foot], n as f32 / 8.0);
+                    if p.y < seat - 0.07 {
+                        let d = (p - leg).with_y(0.0).length();
+                        worst[0] = worst[0].min(d);
+                    }
+                }
+            }
+            let hips = g.pos[j.trunk[0]];
+            if (hips - leg).with_y(0.0).length() < 0.16 {
+                worst[1] = worst[1].min(hips.y - seat);
+            }
+        });
+        assert!(worst[0] > 0.06 && worst[1] > 0.05, "{worst:?}");
+    }
+
+    /// Whenever they break off, they are away in a few seconds and nothing
+    /// jumps.
+    #[test]
+    fn breaking_off_is_quick_and_smooth() {
+        for k in all() {
+            let mut whole = Using::new(&k, Able::plain(1.75), 3);
+            whole.stay(40.0);
+            for n in 0..40 {
+                let mut u = whole.clone();
+                let from = n as f32 * whole.seconds() / 40.0;
+                u.hurry(from);
+                assert!(u.seconds() - from < 12.0, "{} at {from:.1}: {:.1} s", k.id, u.seconds() - from);
+                let (mut a, mut b) = (Now::default(), Now::default());
+                whole.at(from, &mut a);
+                for i in 0..=((u.seconds() - from) * 60.0) as usize {
+                    u.at(from + i as f32 / 60.0, &mut b);
+                    let v = a.body.pos.iter().zip(&b.body.pos).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max) * 60.0;
+                    assert!(v < 2.9, "{} left at {from:.1}, {:.2} s on: {v:.1} m/s", k.id, i as f32 / 60.0);
+                    std::mem::swap(&mut a, &mut b);
+                }
+            }
         }
     }
 

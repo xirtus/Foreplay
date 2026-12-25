@@ -19,3 +19,10 @@ wavy-lob
 curtain-layers
 long-curls
 ponytail
+swept-back
+middle-part
+tousled
+caesar
+sleek-bob
+curly-bob
+shag-bob

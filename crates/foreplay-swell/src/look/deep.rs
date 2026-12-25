@@ -783,6 +783,10 @@ impl Look {
             } else {
                 p.set_pipeline(&reef.over);
                 grids(&mut p, TOPS);
+                // spray and foam
+                p.set_pipeline(&reef.mote);
+                p.set_vertex_buffer(0, mote_b.slice(..));
+                p.draw(0..6, 0..m.motes.len() as u32);
             }
         }
         if let Some(c) = &self.clock {

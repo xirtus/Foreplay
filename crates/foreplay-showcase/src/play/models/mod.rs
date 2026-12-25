@@ -43,7 +43,7 @@ pub struct AnimSource {
 
 impl AnimSource {
     pub fn load(rel: &str) -> Option<Self> {
-        let m = import::load(&asset(rel)?, Opts { textures: false, ..Default::default() }).map_err(|e| eprintln!("[models] {rel}: {e}")).ok()?;
+        let m = import::load(&asset(rel)?, Opts { textures: false, ..Default::default() }).map_err(|e| crate::load_log::note(&format!("[models] {rel}: {e}"))).ok()?;
         Some(Self { skel: m.skel?, clips: m.clips })
     }
     pub fn get(&self, name: &str) -> Option<&RawClip> {
@@ -93,7 +93,7 @@ impl CharacterAsset {
     /// `max_tex` pixels.
     pub fn load(rel: &str, max_tex: u32) -> Option<Self> {
         let path = asset(rel)?;
-        let model = import::load(&path, Opts { max_tex, textures: true }).map_err(|e| eprintln!("[models] {rel}: {e}")).ok()?;
+        let model = import::load(&path, Opts { max_tex, textures: true }).map_err(|e| crate::load_log::note(&format!("[models] {rel}: {e}"))).ok()?;
         Self::from_model(model)
     }
 
@@ -296,7 +296,7 @@ pub fn hero_asset() -> Option<Arc<CharacterAsset>> {
         let file = std::env::var("FP_HERO_MODEL").unwrap_or_else(|_| HERO_FILE.to_string());
         let mut a = CharacterAsset::load(&file, 2048)?;
         bake_standard(&mut a, true);
-        eprintln!("[models] hero {} ({} tris, {} clips) in {:?}", file, a.model.triangle_count(), a.clips.len(), t0.elapsed());
+        crate::load_log::note(&format!("[models] hero {} ({} tris, {} clips) in {:?}", file, a.model.triangle_count(), a.clips.len(), t0.elapsed()));
         Some(Arc::new(a))
     })
     .clone()
@@ -370,7 +370,7 @@ pub fn npc_asset(rel: &str) -> Option<Arc<CharacterAsset>> {
     let mut a = CharacterAsset::load(rel, 1024)?;
     bake_standard(&mut a, false);
     if std::env::var_os("FP_MODELS_VERBOSE").is_some() {
-        eprintln!("[models] npc {rel} ({} tris, {} clips) in {:?}", a.model.triangle_count(), a.clips.len(), t0.elapsed());
+        crate::load_log::note(&format!("[models] npc {rel} ({} tris, {} clips) in {:?}", a.model.triangle_count(), a.clips.len(), t0.elapsed()));
     }
     Some(Arc::new(a))
 }
