@@ -1138,7 +1138,9 @@ impl Skin {
         blend(&mut c, BARE * 0.12, mouth * smooth(-46.0, -34.0, m.z) * 0.96);
         blend(&mut c, ink, stroke(&[[0.0, -112.0], [9.0, -111.0]], 3.0, 6.0) * front * 0.62);
         let corner = stroke(&[[42.0, -78.0], [40.5, -92.0]], 1.2, 3.0);
-        blend(&mut c, ink, corner * front * smooth(-36.0, -48.0, m.z) * 0.90);
+        blend(&mut c, ink, corner * front * smooth(-36.0, -48.0, m.z) * smooth(-21.0, -15.0, m.y) * 0.90);
+        // The lower jaw is as pale as the lips over it, back to the throat.
+        blend(&mut c, white, smooth(-14.0, -20.0, m.y) * smooth(-26.0, -44.0, m.z) * front * 0.85);
         // Rows of dark dots where the whiskers grow.
         let (row, along) = ((m.y - 1.0) / 6.0, (-m.z - 27.0) / 7.5);
         let along = along + 0.5 * row.round();

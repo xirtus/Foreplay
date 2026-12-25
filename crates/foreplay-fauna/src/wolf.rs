@@ -117,6 +117,10 @@ pub(crate) const MALE: Skull = Skull {
     // that stand out over the eyes.
     (Mid(HEAD), [0.0, -166.0, 85.0], [0.0, -136.0, 74.0], 28.0, 23.0, 1.68, 24.0),
     (Side(HEAD), [26.0, -125.0, 75.5], [50.0, -148.0, 82.5], 10.5, 13.0, 1.0, 20.0),
+    // It stands ahead of the eyes, as the frontal bone does (a skull in a
+    // scanner, laid inside a head from the side), and slopes to the bridge.
+    (Mid(HEAD), [0.0, -166.0, 97.0], [0.0, -119.0, 85.0], 28.0, 22.0, 1.12, 16.0),
+    (Mid(HEAD), [0.0, -120.0, 78.0], [0.0, -90.0, 57.0], 21.0, 15.0, 1.10, 16.0),
     // The bridge of the muzzle: flat on top, from the stop to the nose.
     (Mid(HEAD), [0.0, -122.0, 54.5], [0.0, -20.0, 25.5], 18.0, 13.2, 1.70, 14.0),
     // The upper jaw, deep and blunt, that widens under the eyes.
@@ -127,7 +131,8 @@ pub(crate) const MALE: Skull = Skull {
     // The loose fold of the upper lip before the corner of the mouth.
     (Side(HEAD), [32.0, -62.0, -9.5], [34.0, -90.0, -13.5], 13.0, 13.4, 1.0, 8.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -21.0, -18.0], [0.0, -92.0, -26.0], 13.0, 18.0, 1.70, 5.0),
+    (Mid(HEAD), [0.0, -25.0, -24.0], [0.0, -50.0, -32.0], 15.0, 18.0, 1.36, 5.0),
+    (Mid(HEAD), [0.0, -50.0, -32.0], [0.0, -94.0, -36.0], 18.0, 23.0, 1.22, 5.0),
     (Side(HEAD), [19.0, -84.0, -27.0], [36.0, -166.0, -25.0], 14.0, 22.0, 1.0, 12.0),
     // The muscle that shuts the jaw: a round cushion behind the mouth, from the
     // cheekbone down to the angle of the jaw.
@@ -151,6 +156,12 @@ pub(crate) const MALE: Skull = Skull {
     // Fur under the cheeks, that fills the way down to the throat.
     (Side(HEAD), [42.0, -182.0, -32.0], [53.0, -212.0, -54.0], 25.0, 32.0, 1.0, 28.0),
     (Mid(HEAD), [0.0, -158.0, -50.0], [0.0, -205.0, -72.0], 24.0, 36.0, 1.90, 26.0),
+    // And the long fur of the throat, that hangs from behind the jaw and
+    // stands a hand's breadth in front of the muscles of the neck.
+    (Mid(HEAD), [0.0, -140.0, -54.0], [0.0, -196.0, -100.0], 27.0, 52.0, 1.10, 40.0),
+    // It fills the corner between the jaw and the cheek, without a cleft.
+    (Side(HEAD), [26.0, -106.0, -34.0], [42.0, -166.0, -62.0], 20.0, 38.0, 1.0, 34.0),
+    (Side(HEAD), [22.0, -110.0, -56.0], [46.0, -168.0, -92.0], 21.0, 46.0, 1.0, 38.0),
     // The nose, broader than it is high.
     (Mid(HEAD), [0.0, -16.0, 26.0], [0.0, -3.5, 24.5], 9.2, 8.4, 2.55, 9.0),
     (Mid(HEAD), [0.0, -12.0, 14.5], [0.0, -5.0, 14.0], 9.4, 8.2, 1.60, 8.0),
@@ -186,6 +197,7 @@ pub(crate) fn undrawn(q: bevy_math::Vec3) -> bevy_math::Vec3 {
 /// His mane: more on neck and breast than the sheet both share.
 #[rustfmt::skip]
 const MANE: &[Row] = &[
+    (Mid(NAPE), [0.0, 0.668, 0.500], [0.0, 0.655, 0.400], 0.088, 0.122, 1.05, 0.10),
     (Mid(CHEST), [0.0, 0.625, 0.240], [0.0, 0.680, 0.345], 0.170, 0.160, 0.74, 0.05),
     (Mid(NECK), [0.0, 0.680, 0.330], [0.0, 0.752, 0.425], 0.160, 0.122, 0.83, 0.02),
     (Mid(NAPE), [0.0, 0.752, 0.425], [0.0, 0.815, 0.515], 0.124, 0.080, 1.00, 0.02),
