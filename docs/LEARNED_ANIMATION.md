@@ -400,7 +400,7 @@ cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wris
 ### Dancing (`beat.rs`, `dance.rs`)
 
 `dance::Dance` lets two people dance together to music, without clips: `Style::Waltz`, `VienneseWaltz`,
-`Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha` and `Jive`. What a dance is, is a small table of
+`Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha`, `Jive` and `Salsa`. What a dance is, is a small table of
 figures (`figures.rs`): on which beat which foot goes where, how far the couple turns, when they rise
 and sink, how they hold each other. Everything else follows from the two bodies: how close they
 stand, how high the hand on the back lies, which way every elbow goes.
@@ -421,6 +421,13 @@ beats ahead: a foot looks for a place clear of the partner's feet, and swings ro
 instead of through it. Tests hold them to it: feet land within 8 mm of their count and stay there,
 hands stay where they hold, no joint past its range, nobody inside the other, no jumps, for couples
 of many heights and builds.
+
+Salsa was measured on a real couple: subjects 60 and 61 of the
+[Carnegie Mellon motion capture database](http://mocap.cs.cmu.edu), which may be used for anything.
+Its steps, turns, distances, the tilt of his and her hips and the bend of the free knee are medians
+over 15 takes (about 320 half bars), and a test keeps the dance to them. The files say 120 frames a
+second, but these takes only fit salsa music at 60. The data itself is not in this repository. The
+other dances follow the dance books, not measurements.
 
 On real people use `foreplay_people::Partner`, one for each. Not there yet: feet and shins still
 brush for a moment now and then (up to 1 part in 20 of the time for feet, 1 in 10 for shins), and in

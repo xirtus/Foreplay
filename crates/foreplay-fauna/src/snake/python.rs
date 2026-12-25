@@ -6,7 +6,7 @@ use super::rattler::{hue, line};
 use super::{Part, Place, Plan};
 use crate::coat::smooth;
 use crate::decapod::{Look, cloud, dots};
-use bevy_math::vec3;
+use bevy_math::{vec2, vec3};
 use foreplay_eyes::AnimalEye;
 
 pub static PYTHON: Plan = Plan {
@@ -71,8 +71,9 @@ pub static PYTHON: Plan = Plan {
             ],
         ],
         tip: [0.070, -0.010],
-        eye: [0.400, 0.066, 0.040],
+        eye: [0.385, 0.066, 0.045],
         gaze: [0.30, 0.22],
+        ledge: [0.0; 2],
         holes: &[
             Hole {
                 at: [0.082, 0.056],
@@ -115,6 +116,7 @@ pub static PYTHON: Plan = Plan {
             side([0.300, 0.050], [0.310, 0.030], 0.015),
         ],
         lips: [12, 18],
+        tall: 0.32,
         small: [0.040, 0.026, 0.034, 0.030],
         rough: [0.09, 0.0],
         corner: 0.74,
@@ -203,15 +205,15 @@ fn paint(a: &Place) -> Look {
             let q = p.lerp(a.mid, if a.part == Part::Crown { 0.8 } else { 0.2 });
             let (far, y, x) = (-q.z / 92.0, q.y / 92.0, q.x.abs() / 92.0);
             let n = 0.012 * cloud(p * 0.25);
-            let mut c = hue(0.400, 0.235, 0.130).over(tan, 0.3 * a.own);
+            let mut c = hue(0.500, 0.300, 0.175).over(tan, 0.25 * a.own);
             // On the crown a dark spear with a light shaft.
             let edge =
                 0.165 * smooth(0.12, 0.74, far).powf(0.8) * (1.0 - 0.3 * smooth(0.86, 1.10, far));
             let up = smooth(0.055, 0.075, y);
             let spear = up * smooth(edge + 0.006, edge - 0.006, x + n) * smooth(0.13, 0.20, far);
             c = c.over(
-                hue(0.120, 0.076, 0.044).over(dark, 0.55 * smooth(edge - 0.05, edge, x)),
-                0.90 * spear,
+                hue(0.060, 0.034, 0.018).over(dark, 0.55 * smooth(edge - 0.05, edge, x)),
+                0.96 * spear,
             );
             let shaft = smooth(0.020, 0.012, x + 0.5 * n)
                 * smooth(0.50, 0.54, far)
@@ -221,7 +223,7 @@ fn paint(a: &Place) -> Look {
             let eye = line([far, y], [0.180, 0.045], [0.400, 0.062])
                 .min(line([far, y], [0.400, 0.062], [0.640, 0.036]))
                 .min(line([far, y], [0.640, 0.036], [0.900, -0.020]));
-            let wide = 0.012 + 0.034 * smooth(0.42, 0.80, far);
+            let wide = 0.016 + 0.036 * smooth(0.42, 0.66, far);
             let low = smooth(0.026, 0.0, y);
             c = c.over(
                 cream,
@@ -231,9 +233,9 @@ fn paint(a: &Place) -> Look {
             c = c.over(
                 dark.over(
                     hue(0.200, 0.120, 0.040),
-                    0.55 * smooth(0.5, 0.8, far) * smooth(0.6 * wide, 0.0, eye),
+                    0.45 * smooth(0.52, 0.62, far) * smooth(0.55 * wide, 0.25 * wide, eye),
                 ),
-                0.93 * mask,
+                0.97 * mask,
             );
             // A wedge under the eye, and blots on the lips.
             let drop = line([far, y], [0.415, 0.020], [0.470, -0.060]);
@@ -259,6 +261,16 @@ fn paint(a: &Place) -> Look {
                 c.colour *= 0.75 + 0.25 * smooth(0.0, 0.25, a.on.y);
             }
             c.colour *= 1.0 + 0.10 * fine + 0.12 * (a.own - 0.5);
+            // On the nape the pattern of the body begins.
+            let nape = smooth(1.00, 1.08, far + 0.06 * (a.own - 0.5));
+            if nape > 0.0 {
+                let body = paint(&Place {
+                    part: Part::Leaf,
+                    on: vec2(0.0, 0.6),
+                    ..*a
+                });
+                c = c.over(body, nape);
+            }
             c.lift = 0.008 * fine;
             c.rough = 0.27;
             c

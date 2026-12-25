@@ -169,7 +169,7 @@ fn tarantula(a: &Spot) -> Look {
     let mid = cloud(p * 0.35);
     let mut c = match a.part {
         Part::Shell | Part::Hump => {
-            let mut c = hue(0.230, 0.140, 0.075).over(hue(0.120, 0.070, 0.042), 0.4 + 0.3 * mid);
+            let mut c = hue(0.420, 0.300, 0.185).over(hue(0.250, 0.165, 0.100), 0.4 + 0.3 * mid);
             if a.part == Part::Shell && under(a.u) < 0.5 {
                 let f = furrows(p, -2.0, 9.0);
                 c.lift = -0.55 * f;
@@ -185,7 +185,7 @@ fn tarantula(a: &Spot) -> Look {
             ..hue(0.012, 0.007, 0.006)
         },
         Part::Leg if a.seg == 5 && under(a.u) > 0.55 => hue(0.030, 0.022, 0.018),
-        Part::Leg if a.seg >= 2 => hue(0.130, 0.085, 0.058),
+        Part::Leg if a.seg >= 3 => hue(0.230, 0.165, 0.115),
         _ => hue(0.040, 0.024, 0.016),
     };
     c.colour *= 1.0 + 0.2 * mid;
@@ -198,8 +198,8 @@ fn tarantula(a: &Spot) -> Look {
 
 fn tarantula_fur(a: &Spot, sort: usize) -> Fur {
     let low = under(a.u);
-    let tan = vec3(0.500, 0.340, 0.200);
-    let ash = vec3(0.560, 0.440, 0.330);
+    let tan = vec3(0.620, 0.465, 0.310);
+    let ash = vec3(0.660, 0.535, 0.415);
     let soot = vec3(0.028, 0.018, 0.014);
     let rust = vec3(0.260, 0.120, 0.055);
     if a.part == Part::Hump {
@@ -259,7 +259,7 @@ fn tarantula_fur(a: &Spot, sort: usize) -> Fur {
             long: 1.0,
             wide: 0.024,
             rise: 0.10,
-            colour: tan.lerp(soot, 0.45),
+            colour: tan.lerp(soot, 0.30),
         },
         (Part::Jaw, 1) => Fur {
             many: 2.6,
@@ -277,8 +277,8 @@ fn tarantula_fur(a: &Spot, sort: usize) -> Fur {
             colour: vec3(0.300, 0.085, 0.030),
         },
         (Part::Leg | Part::Palp, 0) => {
-            // Dark thighs, brown shins; black pads under the feet.
-            let dark: f32 = if a.seg <= 1 { 0.85 } else { 0.10 };
+            // Black to the knee, blond below it; black pads under the feet.
+            let dark: f32 = [0.95, 0.97, 0.45, 0.08, 0.05, 0.75][a.seg.min(5)];
             let pad = if a.seg >= 4 {
                 smooth(0.60, 0.72, low)
             } else {
@@ -297,7 +297,9 @@ fn tarantula_fur(a: &Spot, sort: usize) -> Fur {
             long: if a.seg >= 5 { 1.8 } else { 3.3 },
             wide: 0.032,
             rise: 0.42,
-            colour: ash.lerp(rust, 0.25),
+            colour: ash
+                .lerp(rust, 0.15)
+                .lerp(soot, if a.seg <= 1 { 0.75 } else { 0.0 }),
         },
         (Part::Spinner, 0) => Fur {
             many: 8.0,
@@ -352,7 +354,7 @@ pub static JUMPER: Plan = Plan {
             [1.58, 0.86, 2.2],
             [0.34, 0.06, 0.93],
             0.29,
-            AnimalEye::Pearl,
+            AnimalEye::Ocellus,
         ),
         eye(
             [1.95, 1.50, 1.2],
@@ -364,13 +366,13 @@ pub static JUMPER: Plan = Plan {
             [1.85, 1.62, -0.1],
             [0.84, 0.46, -0.25],
             0.27,
-            AnimalEye::Pearl,
+            AnimalEye::Ocellus,
         ),
     ],
     jaw: (
         [0.88, -0.42, 2.14],
         [0.02, -1.0, 0.10],
-        link(2.45, 0.92, 0.72),
+        link(2.10, 0.78, 0.70),
         1.0,
     ),
     palp: (
@@ -452,24 +454,24 @@ fn chalk(a: &Spot) -> f32 {
 
 fn jumper(a: &Spot) -> Look {
     let black = Look {
-        rough: 0.62,
-        ..hue(0.010, 0.0085, 0.009)
+        rough: 0.80,
+        ..hue(0.008, 0.0065, 0.006)
     };
     match a.part {
         Part::Jaw => {
-            // Fine ridges that split the light: green above, blue below.
-            let ridge = cloud(vec3(a.p.x * 3.0, a.p.y * 3.0, a.p.z * 9.0));
-            let turn = a.t * 1.25 + 0.20 * ridge + 0.30 * under(a.u);
-            let green = vec3(0.015, 0.400, 0.270);
-            let teal = vec3(0.010, 0.330, 0.400);
-            let blue = vec3(0.020, 0.110, 0.520);
+            // Fine warts that split the light: green, darker round the sides.
+            let ridge = cloud(a.p * 9.0);
+            let turn = a.t * 0.55 + 0.20 * ridge + 0.30 * under(a.u);
+            let green = vec3(0.012, 0.100, 0.070);
+            let teal = vec3(0.008, 0.080, 0.090);
+            let blue = vec3(0.003, 0.020, 0.024);
             let c = green
                 .lerp(teal, smooth(0.25, 0.55, turn))
                 .lerp(blue, smooth(0.65, 1.05, turn));
             let face = smooth(0.62, 0.40, under(a.u)) * smooth(0.04, 0.14, a.t);
             Look {
-                rough: 0.20,
-                lift: 0.016 * ridge + 0.012 * (a.t * 95.0 + 2.2 * cloud(a.p * 2.4)).sin() * face,
+                rough: 0.27,
+                lift: 0.045 * ridge * face,
                 ..black.over(hue(c.x, c.y, c.z), face)
             }
         }
@@ -609,8 +611,11 @@ pub static ORB_WEAVER: Plan = Plan {
         [-0.2, 2.62, 1.35, 1.15, 0.0],
         [0.9, 2.15, 1.40, 1.15, 0.0],
         [1.8, 1.65, 1.42, 1.1, 0.0],
-        [2.7, 1.45, 1.25, 1.0, 0.0],
-        [3.1, 1.25, 0.90, 0.8, 0.0],
+        [2.5, 1.50, 1.30, 1.0, 0.0],
+        [2.85, 1.38, 1.14, 0.9, 0.0],
+        [3.02, 1.15, 0.94, 0.76, 0.0],
+        [3.12, 0.80, 0.66, 0.55, 0.0],
+        [3.18, 0.40, 0.33, 0.28, 0.0],
         [3.2, 0.0, 0.0, 0.0, 0.0],
     ],
     square: 0.90,
@@ -631,15 +636,15 @@ pub static ORB_WEAVER: Plan = Plan {
     tilt: 0.10,
     eyes: [
         eye(
-            [0.33, 0.55, 2.8],
+            [0.29, 0.55, 2.8],
             [0.20, 0.00, 0.97],
-            0.165,
+            0.140,
             AnimalEye::Ocellus,
         ),
         eye(
-            [0.30, 1.05, 2.7],
+            [0.23, 1.02, 2.7],
             [0.18, 0.55, 0.80],
-            0.165,
+            0.140,
             AnimalEye::Ocellus,
         ),
         eye(
@@ -656,9 +661,9 @@ pub static ORB_WEAVER: Plan = Plan {
         ),
     ],
     jaw: (
-        [0.68, -0.45, 2.55],
-        [0.06, -1.0, 0.12],
-        link(2.25, 0.70, 0.74),
+        [0.68, -0.30, 2.55],
+        [0.02, -1.0, 0.06],
+        link(1.95, 0.68, 0.74),
         1.0,
     ),
     palp: (
@@ -754,7 +759,7 @@ fn orb(a: &Spot) -> Look {
     let fine = cloud(p * 4.5);
     let honey = hue(0.420, 0.230, 0.090);
     let straw = hue(0.620, 0.470, 0.280);
-    let brown = hue(0.150, 0.056, 0.022);
+    let brown = hue(0.120, 0.046, 0.020);
     let mut c = match a.part {
         Part::Belly => {
             let low = under(a.u);
@@ -785,18 +790,44 @@ fn orb(a: &Spot) -> Look {
             let dark = smooth(0.55, 0.25, x + 0.15 * mid)
                 .max(0.8 * smooth(0.25, 0.12, (x - 1.75).abs() - 0.05 * mid));
             let mut c = honey.over(brown, 0.75 * dark);
+            // A yellow face, black between the middle eyes and the side ones.
+            let front = smooth(2.1, 2.5, p.z);
+            c = c.over(hue(0.190, 0.125, 0.060), 0.80 * front);
+            let near = |bx: f32, by: f32, r: f32| {
+                smooth(r, 0.72 * r, (x - bx).hypot(p.y - by) + 0.04 * mid)
+            };
+            let yellow = near(0.0, 0.76, 0.62)
+                .max(near(1.16, 0.74, 0.34))
+                .max(0.7 * smooth(0.36, 0.20, p.y));
+            c = c.over(hue(0.270, 0.150, 0.018), 0.85 * front * yellow);
+            let patch = smooth(0.34, 0.48, x)
+                * smooth(1.08, 0.94, x)
+                * smooth(0.36, 0.46, p.y)
+                * smooth(0.98, 0.82, p.y);
+            c = c.over(hue(0.008, 0.006, 0.005), 0.97 * front * patch);
             c.lift = -0.10 * furrows(p, -1.0, 2.6);
-            c.clear = 0.12;
+            c.clear = 0.12 * (1.0 - front);
             c
         }
         Part::Fang | Part::Claw => Look {
             rough: 0.15,
             ..hue(0.045, 0.015, 0.008)
         },
-        Part::Jaw => Look {
-            rough: 0.24,
-            clear: 0.10,
-            ..honey.over(brown, smooth(0.35, 0.95, a.t))
+        Part::Jaw => {
+            // Dark lace over amber, plain amber at the tip.
+            let (d, _) = dots(p * 6.0);
+            let lace = smooth(0.30, 0.55, d) * smooth(0.90, 0.70, a.t);
+            Look {
+                rough: 0.17,
+                clear: 0.45,
+                ..hue(0.330, 0.165, 0.040).over(hue(0.085, 0.040, 0.018), 0.75 * lace)
+            }
+        }
+        // Bald olive hips, like glass.
+        Part::Leg if a.seg == 0 => Look {
+            rough: 0.14,
+            clear: 0.45,
+            ..hue(0.300, 0.250, 0.085)
         },
         Part::Leg | Part::Palp => Look {
             clear: 0.14,
@@ -816,11 +847,14 @@ fn orb_fur(a: &Spot, sort: usize) -> Fur {
     let low = under(a.u);
     match (a.part, sort) {
         (Part::Shell, 0) => Fur {
-            many: 55.0,
+            // Sparse where they meet between the eyes.
+            many: 36.0
+                * (0.12 + 0.88 * smooth(0.25, 1.0, a.p.x.hypot(a.p.y - 0.2)))
+                    .max(smooth(2.9, 2.6, a.p.z)),
             long: 0.48,
             wide: 0.011,
-            rise: 0.20,
-            colour: pale,
+            rise: 0.30,
+            colour: vec3(0.860, 0.780, 0.620),
         },
         (Part::Belly, 0) => {
             let (white, ..) = cross(a.p);
@@ -840,19 +874,31 @@ fn orb_fur(a: &Spot, sort: usize) -> Fur {
             colour: pale,
         },
         (Part::Leg | Part::Palp, 0) => Fur {
-            many: 60.0,
+            many: if a.part == Part::Leg && a.seg == 0 {
+                0.0
+            } else {
+                60.0
+            },
             long: 0.34,
             wide: 0.0085,
             rise: 0.20,
             colour: pale.lerp(vec3(0.10, 0.045, 0.022), 0.75 * rings(a).min(1.0)),
         },
+        // Stiff bristles all round the palps.
+        (Part::Palp, 1) => Fur {
+            many: 14.0 * smooth(0.0, 1.0, a.seg as f32),
+            long: 0.62,
+            wide: 0.016,
+            rise: 0.85,
+            colour: pale,
+        },
         // Stout spines stand off the legs.
         (Part::Leg, 1) => Fur {
-            many: if (1..=4).contains(&a.seg) { 2.3 } else { 0.0 },
-            long: 1.05,
+            many: if (1..=4).contains(&a.seg) { 2.8 } else { 0.0 },
+            long: 1.10,
             wide: 0.034,
             rise: 0.62,
-            colour: pale.lerp(vec3(0.10, 0.05, 0.03), 0.45),
+            colour: vec3(0.720, 0.500, 0.300),
         },
         (Part::Jaw, 0) => Fur {
             many: 16.0,

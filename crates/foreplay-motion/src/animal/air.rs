@@ -186,7 +186,8 @@ pub struct Way {
     pub shake: f32,
     pub head: f32,
     /// How the still wing is held against the one of its body at rest, in
-    /// degrees: arm up, hand up, and how far it is bent back: a guess.
+    /// degrees: arm up, hand up, and how far it is bent back: a guess for all
+    /// but the pelican.
     pub still: [f32; 3],
     /// How many degrees more it bends its gliding wings for each metre a
     /// second of wind.
@@ -236,7 +237,10 @@ pub const PELICAN: Way = Way {
     span: 2.26,
     limp: 0.32,
     shake: 1.5,
-    still: [-1.0, -3.0, 6.0],
+    // From the Dalmatian pelican's glides, both wings together so that a lean
+    // falls out: the arms go up by 5 to 8 degrees, and from the wrist to the
+    // tip it goes down again by 2 to 7 though the fingers bend up.
+    still: [7.0, -43.0, 6.0],
     tucks: 0.0,
     ..GULL
 };
@@ -428,6 +432,50 @@ pub struct Limb {
     pub nod: f32,
 }
 
+/// What a gliding bird does all the time to stay on the air. Angles in radians.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Float {
+    /// How far the left and the right arm are above where they are held, and
+    /// the hands above the arms.
+    pub arms: [f32; 2],
+    pub hands: [f32; 2],
+    /// How far it draws its wings in, 0 when they are spread.
+    pub draws: f32,
+    /// How far it leans to its left, and how far its nose is up.
+    pub roll: f32,
+    pub nod: f32,
+    /// How far its trunk is above its way, as a share of its span.
+    pub heave: f32,
+}
+
+/// How much each of these goes to and fro (one standard deviation) and how many
+/// beats that takes: pelicans that glide in two films, one of a white pelican
+/// with a camera on its bill, at life speed. Arms 1.1 to 1.7 degrees in 0.45 to
+/// 0.53 s, hands 0.9 to 1.8 in 0.40 to 0.53, all of the bird 1.7 degrees and
+/// 0.8 % of its span in 0.7 to 0.76 s, while it beats 3 times a second. That
+/// other birds do it as much, each at the pace of its own beat, is a guess.
+const ARMS: [f32; 2] = [1.4, 1.5];
+const HANDS: [f32; 2] = [1.5, 1.4];
+const ROLLS: [f32; 2] = [1.7, 2.1];
+const HEAVES: [f32; 2] = [0.008, 2.2];
+/// The wings draw in by up to a tenth of the span in the last of three glides
+/// of the Dalmatian pelican. How often is a guess, and so is all of the nose.
+const DRAWS: [f32; 2] = [0.13, 7.0];
+const NODS: [f32; 2] = [0.8, 4.0];
+/// How much of what one wing does the other one does too: a guess.
+const BOTH: f32 = 0.6;
+
+/// A line that goes to and fro about once a unit of `x` and never comes back to
+/// the same: 0 on average, with a standard deviation of 1.
+fn drift(x: f32, own: f32) -> f32 {
+    [0.40f32, 0.75, 1.10, 1.45]
+        .into_iter()
+        .enumerate()
+        .map(|(k, quick)| ((x * quick + own * (1.7 + k as f32) + 0.31 * k as f32) * TAU).sin())
+        .sum::<f32>()
+        * 0.5f32.sqrt()
+}
+
 impl Limb {
     /// Shoulder, elbow, wrist and tip of a left wing that lies along +x.
     #[must_use]
@@ -486,6 +534,45 @@ impl Way {
 
     fn wider(&self, strain: f32) -> f32 {
         reach(self.span) / reach(self.film.span) * 1.0f32.lerp(HARD, strain)
+    }
+
+    /// What it does to stay on the air after so many seconds; `own` sets one
+    /// bird apart from the others.
+    #[must_use]
+    pub fn floats(&self, time: f32, own: f32) -> Float {
+        let line = |[much, beats]: [f32; 2], k: f32| {
+            // Each at a pace of its own, or they would go together.
+            let pace = self.beats[0] / beats * (1.0 + 0.08 * (2.4 * k).sin());
+            much * drift(time * pace, own + 0.137 * k)
+        };
+        let apart = (1.0 - BOTH * BOTH).sqrt();
+        let pair = |of, k: f32| {
+            let both = BOTH * line(of, k);
+            [1.0, 2.0].map(|n| (both + apart * line(of, k + n)).to_radians())
+        };
+        Float {
+            arms: pair(ARMS, 1.0),
+            hands: pair(HANDS, 4.0),
+            draws: 0.5 * DRAWS[0] * (1.0 + line([0.8, DRAWS[1]], 7.0)).max(0.0),
+            roll: line(ROLLS, 8.0).to_radians(),
+            nod: line(NODS, 9.0).to_radians(),
+            heave: line(HEAVES, 10.0),
+        }
+    }
+
+    /// How a bird goes over from a glide to its beats and back, as pelicans do
+    /// on film: the wings go down from where they are held, at once and all
+    /// the way, and they stop where they pass there on the way up.
+    #[must_use]
+    pub fn starts(&self) -> f32 {
+        0.45 * self.film.down
+    }
+
+    /// Whether a beat may end here, `step` further on than before.
+    #[must_use]
+    pub fn ends(&self, phase: f32, step: f32) -> bool {
+        let up = self.film.down + 0.35 * (1.0 - self.film.down);
+        (up..up + step.max(0.1)).contains(&phase)
     }
 
     /// Its joints as filmed, at `phase` of a beat.

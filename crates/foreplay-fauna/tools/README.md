@@ -24,10 +24,17 @@ picture alone looked plausible. What worked is measuring:
    nose, lids, lips, ears and markings must fall on each other. This showed in
    minutes what four rounds by eye had not.
    For the whole animal use the view `NAME-whole`; `TURN=yaw,nod,left,right`
-   stands it still with head and ears turned as in the photograph, an eleventh
-   number in `CAMERA` is how far away the photographer stood, and `PLAIN=1` puts a pale studio round it, and `CLOUDY=1` is
-   the soft light most photographs have. Trace the outline of the photograph
+   stands it still with head and ears turned as in the photograph (a fifth
+   number is the share the neck takes, 0.65 if left out; the next two turn each
+   ear on its own root, the last two swing each ear towards the face).
+   `FEET=a,b,c,d` swings each leg back by so many degrees (fore left, fore
+   right, hind left, hind right). An eleventh number in `CAMERA` is how far away
+   the photographer stood. `CLOUDY=1` is the soft light most photographs have,
+   `PLAIN=1` a pale studio, `SUN=x,y,z` says where the sun stood. Trace the
+   outline of the photograph
    first and count what differs: the pig went from 23 to 8 percent that way.
+   An outline can agree while the head looks the wrong way: check the turn on
+   the nose and both eyes before changing any bone.
    For any other animal of the portraits, birds too, use `overlay.py`: write
    every triangle once with `DUMP=ours.f32 portrait x.png NAME-side 500 1`,
    read a few places off `overlay.py views`, mark the same places on the

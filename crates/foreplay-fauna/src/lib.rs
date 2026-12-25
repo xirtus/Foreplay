@@ -101,6 +101,7 @@ mod mouse;
 mod muscle;
 mod organs;
 pub mod octopus;
+pub mod squid;
 pub mod ostrich;
 pub mod owl;
 mod parts;

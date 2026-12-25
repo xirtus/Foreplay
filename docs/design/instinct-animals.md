@@ -83,10 +83,10 @@ earlier tracing by hand had not done that, and moved the trunk twice as far:
 | | Filmed | Here |
 | --- | --- | --- |
 | One kick | 1.65 s | 1.7 s |
-| Chest, up and down | 10° and 12° | 11° and 9° |
-| Body bends, to its belly and to its back | 42° and 25° | 40° and 19° |
-| Tail off the line of the chest, down and up | 0.32 and 0.18 lengths | 0.26 and 0.12 |
-| Tail hangs slack right after the kick (by hand) | 0.17 lengths | 0.16 |
+| Chest, up and down | 10° and 12° | 12° and 10° |
+| Body bends, to its belly and to its back | 42° and 25° | 43° and 23° |
+| Tail off the line of the chest, down and up | 0.32 and 0.18 lengths | 0.30 and 0.17 |
+| Tail hangs slack right after the kick (by hand) | 0.17 lengths | 0.15 |
 | Trunk rises and sinks, from top to bottom | 0.06 lengths | 0.06 |
 | Glide after it | about 3.5 s | two thirds of the time |
 
@@ -95,6 +95,9 @@ the back arches in one round curve, the trunk rises and sinks. It never swims
 along a string: it wanders to both sides and up and down on its way, and lolls.
 The arch is all behind the chest, so the nose keeps its line. The test
 `a_kick_is_the_one_on_film` holds these numbers.
+The flukes are thrown on in line with the peduncle, up as well as down, as the
+film shows. After a sprint a dolphin stops kicking and lets its speed run out;
+it brakes only where it has to stop.
 The orca does the same as often as it was tagged at sea; how it kicks is a guess.
 
 ### Play
@@ -228,6 +231,25 @@ the elbow and turn the front edges as the pelican does, how far an elbow is from
 straight at its longest, how far the fingertips bend, and how a glider holds its
 wings.
 
+A glide is never still (`Way::floats`). Both arms, both hands and the whole bird
+go to and fro all the time, each at a pace of its own, on top of what gusts do:
+
+| Gliding pelican | Filmed, one standard deviation | Here |
+| --- | --- | --- |
+| Arms up and down | 1.1° and 1.7°, about every 0.5 s | 1.4°, 0.5 s |
+| Hands against the arms | 0.9° and 1.8°, every 0.4 to 0.5 s | 1.5°, 0.45 s |
+| Leans to both sides | 1.7°, every 0.7 s | 1.7°, 0.7 s |
+| Trunk up and down | 0.8 % of the span, every 0.7 s | 0.8 % |
+| Wings drawn in as the glide goes on | up to a tenth of the span | the same |
+| Height over the water, gliding and beating | 0.33 m and 0.52 m (Hainsworth 1988) | 0.2 m more as it beats |
+
+The first four are from two glides of a young white pelican with a camera on its
+bill, at life speed (it beats 3 times a second there). Out of a glide the wings
+go down at once and all the way; the last beat ends where the wings pass level
+on the way up (`Way::starts`, `Way::ends`). Guesses: that other birds do it as
+much, how often the wings draw in, how the nose goes, how alike both wings are,
+and how long a burst of beats and a glide last.
+
 A new bird: write it a `Way` (`air::beats` gives the beats from weight, span and
 wing area), and give it to its `Manner` with its span and where its wingtips are
 (`tip`). The tests in `wing.rs` hold the real wingtips to it. A traced beat of
@@ -318,6 +340,35 @@ after some bites a step on. Then `Walker::moves_on()` is true: give it a slow
 Deer graze as cattle do, which is a guess, as are the pluck and how far the head
 goes aside. Sheep and goats bite three to four times as fast as cattle (Mulvenna
 and others 2018) and need a `Grazes` of their own when they come.
+
+## Stalking and pouncing (`animal::pounce`)
+
+Cats and the fox creep up low and leap on what they hunt. When to do it is
+decided elsewhere (Eris, or the game); this is only how.
+
+- `Intent::low(1.0)`: creep, or crouch and wait when the speed is 0.
+- `Walker::spring()`: how far it can leap at the speed it has now, in metres.
+- `Walker::leap(to)`: gather, push off, fly, land with the forefeet on `to`, and
+  go on. It says no when that is too far, or when it lies or is in the air.
+- `Walker::leaping()`: how far through the leap it is, 0 to 1, or none.
+- `Walker::strikes()`: the forefeet are down on the target.
+
+Measured: creeping, the hips go from 0.70 to 0.50 of the length of the legs at the
+same speed, and a forefoot lands 0.30 of a stride after the hind foot on its side
+(Bishop and others 2008, doi 10.1371/journal.pone.0003808). A cat leaves the ground
+at up to 4.1 m/s (Harris and Steudel 2002, as quoted by others) after a push of some
+0.15 s (Zajac and others 1981). A fox leaves it at 40 degrees, give or take 6
+(Henry, Red Fox: The Catlike Canine), and rises 0.5 to 0.6 m (PMC11087747).
+
+Guessed: how the push grows with size, how a run flattens the leap, how low a cat
+can crouch when it stands still, how it gathers itself, how much speed a landing
+takes. Nobody seems to have measured the leap of a big cat at its prey.
+
+The feet find back into their stride after a leap like something with weight
+(`Late` in fauna `gait.rs`). The same goes when an animal sets off or stops:
+before, a foot in the air could snap to its new place there.
+
+Look: `fauna_stills OUT.png puma creep|wait|pounce|leap 8`.
 
 ## Soft arms (`animal::arms`)
 

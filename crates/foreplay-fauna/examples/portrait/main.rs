@@ -1,6 +1,6 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [crocodile|crocodile-head|crocodile-eye|crocodile-top|alligator|alligator-head|alligator-eye|alligator-top|seal|seal-head|seal-face|seal-front|seal-eye|seal-muscles|seal-inside|elephant-bull|elephant-cow|elephant-pup|whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|humpback|humpback-head|humpback-near|humpback-calf|humpback-tail|humpback-top|humpback-side|humpback-under|humpback-eye|humpback-muscles|humpback-inside|game-humpback|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|sperm-near|sperm-front|sperm-side|sperm-eye|sperm-muscles|sperm-face|sperm-inside|sperm-heart|beluga|beluga-head|beluga-near|beluga-front|beluga-side|beluga-top|beluga-under|beluga-tail|beluga-eye|beluga-muscles|beluga-face|beluga-inside|beluga-heart|manatee|manatee-head|manatee-near|manatee-front|manatee-side|manatee-top|manatee-under|manatee-tail|manatee-eye|manatee-muscles|manatee-inside|manatee-skull|game-manatee|game-manatee-near|game-beluga|game-beluga-near|game-beluga-face|manta|manta-head|manta-front|manta-above|manta-under|manta-belly|manta-eye|manta-muscles|manta-inside|game-manta|stingray|stingray-above|stingray-head|stingray-eye|stingray-muscles|stingray-inside|game-stingray|megalodon|megalodon-head|megalodon-mouth|megalodon-side|megalodon-front|megalodon-muscles|megalodon-face|megalodon-inside|megalodon-heart|game-megalodon|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|hammer|hammer-head|hammer-near|hammer-under|hammer-above|hammer-face|hammer-muscles|hammer-inside|game-hammer|reef|reef-head|reef-near|reef-under|reef-face|reef-muscles|reef-inside|game-reef|game-reef-face|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-front|sealion-face|sealion-eye|sealion-bare|game-sealion|game-sealion-land|game-sealion-land-fast|sealion-muscles|sealion-inside|batray|batray-head|batray-front|batray-eye|batray-muscles|batray-inside|shark|shark-head|shark-face|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-front|otter-profile|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|ostrich|ostrich-run|ostrich-front-on|ostrich-face|ostrich-head|ostrich-front|ostrich-eye|ostrich-toes|ostrich-hock|ostrich-bones|ostrich-skull|ostrich-muscles|ostrich-inside|ostrich-heart|game-ostrich|game-ostrich-run|game-ostrich-turn|game-ostrich-graze|game-ostrich-side|game-ostrich-far|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [crocodile|crocodile-head|crocodile-eye|crocodile-top|alligator|alligator-head|alligator-eye|alligator-top|seal|seal-head|seal-face|seal-front|seal-eye|seal-muscles|seal-inside|elephant-bull|elephant-cow|elephant-pup|whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|humpback|humpback-head|humpback-near|humpback-calf|humpback-tail|humpback-top|humpback-side|humpback-under|humpback-eye|humpback-muscles|humpback-inside|game-humpback|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|sperm-near|sperm-front|sperm-side|sperm-eye|sperm-muscles|sperm-face|sperm-inside|sperm-heart|beluga|beluga-head|beluga-near|beluga-front|beluga-side|beluga-top|beluga-under|beluga-tail|beluga-eye|beluga-muscles|beluga-face|beluga-inside|beluga-heart|manatee|manatee-head|manatee-near|manatee-front|manatee-side|manatee-top|manatee-under|manatee-tail|manatee-eye|manatee-muscles|manatee-inside|manatee-skull|game-manatee|game-manatee-near|game-beluga|game-beluga-near|game-beluga-face|manta|manta-head|manta-front|manta-above|manta-under|manta-belly|manta-eye|manta-muscles|manta-inside|game-manta|stingray|stingray-above|stingray-head|stingray-eye|stingray-muscles|stingray-inside|game-stingray|megalodon|megalodon-head|megalodon-mouth|megalodon-side|megalodon-front|megalodon-muscles|megalodon-face|megalodon-inside|megalodon-heart|game-megalodon|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|hammer|hammer-head|hammer-near|hammer-under|hammer-above|hammer-face|hammer-muscles|hammer-inside|game-hammer|reef|reef-head|reef-near|reef-under|reef-face|reef-muscles|reef-inside|game-reef|game-reef-face|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-side|condor-front|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-front|sealion-face|sealion-eye|sealion-bare|game-sealion|game-sealion-land|game-sealion-land-fast|sealion-muscles|sealion-inside|batray|batray-head|batray-front|batray-eye|batray-muscles|batray-inside|shark|shark-head|shark-face|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-front|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-front|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-front|otter-profile|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-front|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-front|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|ostrich|ostrich-run|ostrich-front-on|ostrich-face|ostrich-head|ostrich-front|ostrich-eye|ostrich-toes|ostrich-hock|ostrich-bones|ostrich-skull|ostrich-muscles|ostrich-inside|ostrich-heart|game-ostrich|game-ostrich-run|game-ostrich-turn|game-ostrich-graze|game-ostrich-side|game-ostrich-far|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
 //! cormorant, tern or frigatebird for BIRD, and wolf, bear, raccoon, lynx, mouse,
 //! horse or deer for BEAST. Apes and monkeys: gorilla, chimpanzee, orangutan, gibbon, mandrill,
 //! macaque or capuchin, alone or with -game, -game-rest, -bones, -muscles, -organs or -skull.
@@ -41,6 +41,7 @@ mod manatee;
 mod manatee_inside;
 mod macaw_inside;
 mod octopus;
+mod squid;
 mod ostrich;
 mod ostrich_inside;
 mod otter;
@@ -398,6 +399,9 @@ fn main() {
     }
     if seal::called(&what) {
         return seal::picture(&out, &what, (w, h), rays);
+    }
+    if let Some(plan) = squid::called(&what) {
+        return squid::picture(&out, &what, plan, (w, h), rays);
     }
     if let Some(plan) = octopus::called(&what) {
         return octopus::picture(&out, &what, plan, (w, h), rays);
@@ -878,6 +882,7 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.44,
             8.0,
         ),
+        "macaw-front" => (vec3(60.0, 40.0, 640.0), vec3(0.0, -14.0, 0.0), 0.22, 3.5),
         "macaw-head" => (
             vec3(620.0, 60.0, 130.0),
             vec3(10.0, -14.0, -18.0),
@@ -1770,14 +1775,20 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         c.lerp(vec3(0.62, 0.68, 0.76), smooth(0.0, -0.05, d.y)) * 0.85
     };
     let ahead = (to - eye).normalize();
-    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if farm {
+    // Trees stand where the ground ends, below the level of the eye.
+    let drop = eye.y / (40.0 + vec2(eye.x, eye.z).length());
+    let backdrop: Box<dyn Fn(Vec3) -> Vec3 + Sync> = if matches!(plan.name, "bison" | "boar") {
+        let wood = snowed(ahead, false);
+        Box::new(move |d| wood(long_lens(d, ahead, view, drop)))
+    } else if farm && !beast::savanna(plan.name) {
         Box::new(move |d| pasture(d, ahead))
     } else if beast::savanna(plan.name) {
-        Box::new(dry_trees(ahead))
+        let trees = dry_trees(ahead);
+        Box::new(move |d| trees(long_lens(d, ahead, view, drop)))
     } else if summer {
         Box::new(mist(ahead))
     } else {
-        Box::new(snowed(ahead))
+        Box::new(snowed(ahead, true))
     };
     // `PLAIN=1`: before a pale wall.
     let plain = std::env::var_os("PLAIN").is_some();
@@ -1789,6 +1800,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     });
     // `CLOUDY=1`: the soft light of most photographs, to be compared with them.
     let cloudy = std::env::var_os("CLOUDY").is_some();
+    // A black animal wants a longer exposure.
+    let open_up = if matches!(plan.name, "bison" | "buffalo") { 1.55 } else { 1.15 };
     let sky = |d: Vec3| {
         if plain {
             // A studio: broad light from above and in front, a dark floor.
@@ -1798,14 +1811,21 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let lamp = smooth(0.42, 0.52, d.y) * smooth(0.86, 0.76, d.y) * smooth(0.50, 0.40, d.dot(side).abs()) * smooth(0.0, 0.1, d.dot(back));
             Vec3::splat(0.95 + 1.25 * smooth(-0.35, 0.65, d.y)) + vec3(4.6, 4.9, 5.3) * lamp
         } else if cloudy {
-            vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * 1.15
+            vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * open_up
         } else {
             sky(d)
         }
     };
+    // `SUN=x,y,z`: from where it shines on the photograph.
+    let from = std::env::var("SUN").ok().map(|s| {
+        let n: Vec<f32> = s.split(',').map(|v| v.parse().expect("SUN is three numbers")).collect();
+        vec3(n[0], n[1], n[2]).normalize()
+    });
     // Lower without snow to light it from below.
     let sun = (
-        if let Some(behind) = behind {
+        if let Some(from) = from {
+            from
+        } else if let Some(behind) = behind {
             behind
         } else if summer {
             vec3(0.78, 0.36, 0.66)
@@ -1828,6 +1848,15 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+/// A long lens keeps the trees behind an animal as small as they look beside it:
+/// the way `d` as a picture `view` wide sees it, `drop` below the level.
+fn long_lens(d: Vec3, ahead: Vec3, view: f32, drop: f32) -> Vec3 {
+    let level = vec3(ahead.x, 0.0, ahead.z).normalize();
+    let near = (0.55 / view).max(1.0);
+    let d = d / d.dot(level).max(0.05);
+    level + (d - level + Vec3::Y * drop) * near
 }
 
 /// Behind a meadow: a hedge with trees in it, a hill, and a summer sky.
@@ -1873,6 +1902,7 @@ fn perched(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.315,
             7.0,
         ),
+        "toucan-front" => (vec3(70.0, 30.0, 720.0), vec3(0.0, -22.0, 34.0), 0.22, 3.0),
         "toucan-head" => (vec3(620.0, 40.0, 330.0), vec3(0.0, -12.0, 34.0), 0.27, 3.0),
         "toucan-inside" | "toucan-muscles" => {
             (vec3(1500.0, 40.0, 110.0), vec3(0.0, -94.0, 2.0), 0.215, 3.0)
@@ -2336,7 +2366,6 @@ fn mist(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     }
 }
 
-/// A wood of spruces under snow, far out of focus.
 /// Acacias on a hazy grassland, far out of focus.
 fn dry_trees(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     let right = ahead.cross(Vec3::Y).normalize();
@@ -2377,7 +2406,8 @@ fn dry_trees(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     }
 }
 
-fn snowed(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+/// A wood of spruces far out of focus, under snow or in summer.
+fn snowed(ahead: Vec3, white: bool) -> impl Fn(Vec3) -> Vec3 + Sync {
     let right = ahead.cross(Vec3::Y).normalize();
     let mut r = Rng(41);
     let mut trees: Vec<[f32; 5]> = (0..240).map(|_| [0; 5].map(|_| r.next())).collect();
@@ -2385,6 +2415,10 @@ fn snowed(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
     let sharp = |x: f32, y: f32| {
         let n = |a: f32, b: f32| macaw::noise(vec2(a, b));
         let mut c = vec3(0.50, 0.56, 0.64) * (0.9 + 0.3 * smooth(0.0, 0.5, y));
+        if !white {
+            // More of the wood stands behind the first trees.
+            c = vec3(0.060, 0.085, 0.038) * (1.0 + 0.35 * n(x * 22.0, y * 6.0) + 0.25 * n(x * 90.0, y * 60.0));
+        }
         for [at, wide, tall, k, far] in &trees {
             let (at, foot) = ((at - 0.5) * 2.4, -0.02 - 0.03 * (1.0 - far));
             let tall = (0.10 + 0.13 * tall) * (1.35 - 0.8 * far);
@@ -2398,6 +2432,14 @@ fn snowed(ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
                 (0.018 + 0.016 * wide) * (1.35 - 0.8 * far) * (1.02 - up) * (1.15 - 0.45 * tier);
             let on = smooth(1.30, 0.55, (x - at).abs() / half);
             let snow = smooth(0.55, 0.15, tier + 0.45 * n(x * 260.0, y * 200.0 + 7.0 * k));
+            if !white {
+                // Lit tips on dark boughs, yellower on the young trees.
+                let deep = vec3(0.026, 0.046, 0.018).lerp(vec3(0.060, 0.085, 0.026), *k);
+                let tips = vec3(0.130, 0.170, 0.050).lerp(vec3(0.215, 0.235, 0.075), *k);
+                let one = deep.lerp(tips, 0.75 * snow);
+                c = c.lerp(one.lerp(vec3(0.30, 0.36, 0.33), 0.35 * far), on);
+                continue;
+            }
             let green = vec3(0.020, 0.036, 0.028).lerp(vec3(0.050, 0.070, 0.052), *k);
             let one = green.lerp(vec3(0.52, 0.57, 0.65), 0.70 * snow);
             c = c.lerp(one.lerp(vec3(0.46, 0.52, 0.60), 0.62 * far), on);
@@ -2572,6 +2614,13 @@ fn soar(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let to = turn * vec3(0.0, -20.0, -230.0);
             (to + to_eye * 5000.0, to, 0.150, 4.0)
         }
+        // Straight from the side, and from the front.
+        "condor-side" | "condor-front" => {
+            let to = bird.face(vec3(-10.0, -18.0, 0.0));
+            let way = if what == "condor-side" { Vec3::Z } else { Vec3::X };
+            let way = (bird.face(way) - bird.face(Vec3::ZERO)).normalize();
+            (to + way * 2200.0, to, 0.105, 7.0)
+        }
         "condor-head" => {
             let to = bird.face(vec3(-20.0, -14.0, 0.0));
             (to + to_eye * 2200.0, to, 0.105, 7.0)
@@ -2641,6 +2690,12 @@ fn hover(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.092,
             0.8,
         ),
+        "hummingbird-front" => (
+            vec3(0.10, 0.06, 1.0) * 420.0,
+            vec3(0.0, -4.0, -5.0),
+            0.078,
+            1.0,
+        ),
         "hummingbird-head" => (
             vec3(0.82, 0.06, 0.57) * 420.0,
             vec3(1.0, -4.0, -5.0),
@@ -2702,6 +2757,12 @@ fn lagoon(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             vec3(0.0, -60.0, 20.0),
             0.108,
             5.0,
+        ),
+        "flamingo-front" => (
+            vec3(150.0, 150.0, 2500.0),
+            flamingo::at(103.0, 100.0),
+            0.115,
+            6.0,
         ),
         "flamingo-head" => (
             vec3(2300.0, 150.0, 700.0),

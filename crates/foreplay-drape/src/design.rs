@@ -164,7 +164,7 @@ impl Design {
                         let own = thigh + (calf - thigh) * (t * long / to_calf).min(1.0);
                         (thigh + (own - thigh) * close + ease / 2.0 * (1.0 - 0.35 * close * t) + flare / 2.0 * t * t) / 2.0
                     };
-                    let mid = |y: f32| (m.shank(y.min(m.crotch - 0.05))).max(half(y) + 0.010);
+                    let mid = |y: f32| (m.shank(y.min(m.crotch - 0.05))).max(half(y) + 0.010f32.max(0.6 * self.edge));
                     let steps = (((first - hem) / 0.07).ceil().max(1.0)) as usize;
                     let at = |k: usize| first + (hem - first) * k as f32 / steps as f32;
                     let outer = |y: f32| { let x = mid(y) + half(y); let t = ((stop - y) / 0.32).clamp(0.0, 1.0); seat.max(x) + (x - seat.max(x)) * t * t * (3.0 - 2.0 * t) };
@@ -359,6 +359,8 @@ fn parted(left: &[(bool, Vec<Vec2>)], gap: f32) -> Vec<Panel> {
     for (q, open) in p.outline.iter().zip(&p.open) {
         if o.outline.last().is_none_or(|l| l.distance(*q) > 0.002) {
             o.go(*open, &[*q]);
+        } else if let Some(last) = o.open.last_mut() {
+            *last = *open; // what goes on from here is the later one's
         }
     }
     if let Some(last) = o.open.last_mut() {
@@ -433,8 +435,18 @@ mod tests {
                 }
             }
             assert!(n.values().all(|k| *k < 3), "{d:?}");
+            assert_eq!(s.holes(), 0, "{d:?}");
             let used: std::collections::HashSet<u32> = s.tris.iter().flatten().copied().collect::<Vec<_>>().into_iter().map(|i| find(&mut root, i)).collect();
             assert_eq!(used.len(), 1, "{d:?} falls apart");
+        }
+        // Coarse cloth too: once the gap between the legs fell between two of its points.
+        for edge in (12..=36).step_by(2) {
+            for close in [0.0, 0.6, 0.7, 0.8, 0.95] {
+                for to in [1.3, 2.98] {
+                    let d = Design { top: Top::Waist { rise: -0.02 }, lower: legs(to, close), fit: 0.85, edge: edge as f32 * 0.001, ..Design::default() };
+                    assert_eq!(d.cut(&m).holes(), 0, "{d:?}");
+                }
+            }
         }
     }
 }
