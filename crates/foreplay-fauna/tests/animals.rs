@@ -542,7 +542,7 @@ fn a_deer_lies_down_and_gets_up_again() {
     }
     let stood = lowest(&deer).1;
     deer.rest(true);
-    for _ in 0..200 {
+    for _ in 0..300 {
         deer.step(0.02, &Intent::STAND, |_| 0.0);
         assert!(lowest(&deer).0 > -0.09, "{:?}", lowest(&deer));
     }
@@ -557,7 +557,8 @@ fn a_deer_lies_down_and_gets_up_again() {
     for _ in 0..200 {
         deer.step(0.02, &Intent::go(8.0), |_| 0.0);
     }
-    assert!(deer.down() == 0.0 && deer.at.distance(at) > 4.0);
+    let far = deer.at.distance(at);
+    assert!(deer.down() == 0.0 && far > 4.0, "{} {far}", deer.down());
 }
 
 #[test]
@@ -653,5 +654,61 @@ fn the_body_leads_its_way() {
         };
         assert!(first[0] > ahead * first[1] && bent[1] > 0.05 && bent[0] > 1.5 * bent[1]);
         assert!(start > on[2] + 0.01 && stop < on[2] - 0.01, "{}", plan.name);
+    }
+}
+
+/// Down, up, and up again from halfway: no bone jumps, none goes into the
+/// ground, and it stands on its feet again.
+#[test]
+fn lying_down_and_getting_up_never_jerks() {
+    let plans = [
+        Plan::cow(3),
+        Plan::deer(3),
+        Plan::horse(3),
+        Plan::labrador(3),
+        Plan::lion(3),
+        Plan::wolf(3),
+    ];
+    for plan in plans {
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
+        let dt = 0.005;
+        let mut last: Option<(Vec<Vec3>, Vec<Vec3>)> = None;
+        let (g, h) = (9.81f32, plan.hip);
+        for i in 0..10_000 {
+            // Up from halfway the first time, then all the way.
+            let lies = matches!(i, 400..700 | 2200..5000);
+            w.rest(lies);
+            w.step(dt, &Intent::STAND, |_| 0.0);
+            let ends: Vec<Vec3> = plan
+                .bones
+                .iter()
+                .zip(&w.pose().joints)
+                .map(|(b, (turn, at))| *at + *turn * (b.tail - b.head))
+                .collect();
+            for leg in plan.legs {
+                let y = ends[leg.foot].y;
+                assert!(y > -0.03 * h, "a foot of the {} is at {y}, step {i}", plan.name);
+            }
+            let mut speed = vec![Vec3::ZERO; ends.len()];
+            if let Some((was, before)) = &last {
+                // Ears and tails flick as they like.
+                let legs = plan.legs.iter().flat_map(|l| [l.upper, l.lower, l.cannon, l.foot]);
+                for k in legs.chain([bone::LOIN, bone::PELVIS, bone::CHEST, bone::HEAD]) {
+                    speed[k] = (ends[k] - was[k]) / dt;
+                    let (v, dv) = (speed[k].length(), speed[k].distance(before[k]));
+                    assert!(v < 5.0 * (g * h).sqrt(), "{} bone {k}: {v} m/s, step {i}", plan.name);
+                    if i > 5 {
+                        assert!(
+                            dv < 0.4 * (g * h).sqrt(),
+                            "{} bone {k} jumps by {dv} m/s, step {i}",
+                            plan.name
+                        );
+                    }
+                }
+            }
+            last = Some((ends, speed));
+        }
+        assert!(w.down() == 0.0);
+        assert!(w.standing() == [true; 4], "{} stands", plan.name);
     }
 }

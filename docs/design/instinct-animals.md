@@ -276,6 +276,25 @@ Sources: Ballerini and others 2008 (two papers), Cavagna and others 2010,
 Attanasi and others 2014 (starlings), Katz and others 2011 (shiners), Gerlotto
 and others 2006 (anchovies), Portugal and others 2014 (ibis).
 
+## Lying down and getting up (`animal::rest`)
+
+`Walker::rest(true)` lays a four-legged animal down, `rest(false)` gets it up.
+Each kind has a `Lies`: how far its front and hind end are down at which second.
+Fauna picks it in `ways.rs`. A bigger one takes longer, by the root of its size,
+and one that is afraid or wants to run is up about three times as fast.
+
+| Kind | Down | Up | From |
+| --- | --- | --- | --- |
+| Cattle | knees, then hind end, 5.6 s | hind end first, 8.3 s with 4 s on the knees | measured on dairy cows in stalls |
+| Pig | knees, shoulder, hind end, 18.7 s | sits, then stands, 9.8 s | measured on sows |
+| Dogs, cats, bears | both ends, 1.3 s | front end first, 1.14 s | time from greyhounds, order from Nickel |
+| Horse, zebra | knees first, 3.4 s | legs out ahead, sits, throws its head, 3.0 s | order described, seconds guessed |
+| Deer, elk, camel | as cattle | as cattle, without the wait | order known, seconds guessed |
+| Hippopotamus | as a pig | as a pig | guessed |
+
+Sources and all guesses are at the top of `rest.rs`. Look at it with
+`fauna_stills OUT.png horse rise 8`.
+
 ## Soft arms (`animal::arms`)
 
 `Octopus` has eight arms (or as many as it is built with) that point anywhere at
