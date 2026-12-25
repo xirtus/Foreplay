@@ -124,6 +124,7 @@ impl Musician {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use foreplay_motion::music::Guitar;
     use foreplay_motion::music::keys::Piano;
     use foreplay_motion::music::tunes;
 
@@ -168,6 +169,36 @@ mod tests {
             }
             println!("{n}: stick {gap:.4} from the skin");
             assert!(gap < 0.008, "{n}: {gap}");
+            let tune = tunes::romance();
+            let mut p = Musician::new(&person, Skill::Guitar, &tune).unwrap();
+            let rest = person.pose(&PoseSpec::rest()).unwrap();
+            let tall = rest.iter().map(|q| q[1]).fold(0.0, f32::max);
+            let part = |q: &[f32; 3]| {
+                let (x, y) = (q[0].abs() / tall, q[1] / tall);
+                match () {
+                    () if y > 0.56 && y < 0.80 && x < 0.085 => Some(0),
+                    () if y > 0.30 && y < 0.44 && x < 0.10 => Some(1),
+                    () => None,
+                }
+            };
+            let mut worst = [(-1.0f32, 0.0f32, Vec3::ZERO, [0.0; 3]); 2];
+            for i in 0..12 {
+                p.play(1.7 * i as f32);
+                let skin = person.pose(&p.pose()).unwrap();
+                let (at, turn) = p.now().guitar.unwrap();
+                for (r, w) in rest.iter().zip(&skin) {
+                    let Some(part) = part(r) else { continue };
+                    let q = turn.inverse() * (Vec3::from(*w) - at);
+                    let side = Guitar::body(q.x) - q.y.abs();
+                    let back = q.z - Guitar::BACK;
+                    let deep = if part == 0 { if side > 0.0 { back } else { -1.0 } } else { side.min(back).min(Guitar::FRONT - q.z) };
+                    if deep > worst[part].0 {
+                        worst[part] = (deep, 1.7 * i as f32, q, *w);
+                    }
+                }
+            }
+            println!("{n}: into the guitar: chest {:?}, thighs {:?}", worst[0], worst[1]);
+            assert!(worst[0].0 < 0.008 && worst[1].0 < 0.012, "{n}: {worst:?}");
         }
     }
 }

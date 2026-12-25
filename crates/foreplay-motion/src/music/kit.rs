@@ -78,9 +78,11 @@ impl Kit {
     /// A five-piece kit with four cymbals, for somebody `size` times 1.75 m.
     #[must_use]
     pub fn new(size: f32) -> Self {
+        // Far enough back for the elbows to hang beside the ribs.
+        const BACK: f32 = 0.08;
         let p = |drum, at: [f32; 3], up: [f32; 3], inch: f32| Piece {
             drum,
-            at: Vec3::new(at[0] * size, 0.60 + (at[1] - 0.60) * size, at[2] * size),
+            at: Vec3::new(at[0] * size, 0.60 + (at[1] - 0.60) * size, (at[2] + BACK) * size),
             up: Vec3::from(up).normalize(),
             radius: inch * 0.0127,
         };
@@ -90,14 +92,14 @@ impl Kit {
                 p(Drum::Kick, [-0.17, 0.285, 0.80], [0.0, 0.0, -1.0], 22.0),
                 p(Drum::Snare, [0.10, 0.655, 0.47], [0.0, 1.0, -0.06], 14.0),
                 p(Drum::Hat, [0.44, 0.835, 0.52], [0.0, 1.0, 0.0], 14.0),
-                p(Drum::HighTom, [0.03, 0.845, 0.80], [0.03, 1.0, -0.42], 10.0),
-                p(Drum::MidTom, [-0.30, 0.835, 0.78], [0.12, 1.0, -0.42], 12.0),
+                p(Drum::HighTom, [0.03, 0.845, 0.76], [0.03, 1.0, -0.42], 10.0),
+                p(Drum::MidTom, [-0.30, 0.835, 0.74], [0.12, 1.0, -0.42], 12.0),
                 p(Drum::FloorTom, [-0.53, 0.640, 0.40], [0.08, 1.0, -0.05], 16.0),
-                p(Drum::Crash, [0.40, 1.155, 0.93], [-0.10, 1.0, -0.34], 16.0),
+                p(Drum::Crash, [0.40, 1.155, 0.86], [-0.10, 1.0, -0.34], 16.0),
                 p(Drum::Ride, [-0.70, 0.985, 0.72], [0.24, 1.0, -0.28], 20.0),
-                p(Drum::SecondCrash, [-0.36, 1.175, 0.95], [0.10, 1.0, -0.34], 17.0),
+                p(Drum::SecondCrash, [-0.36, 1.175, 0.88], [0.10, 1.0, -0.34], 17.0),
             ],
-            pedals: [Vec3::new(0.38, 0.045, 0.50) * size, Vec3::new(-0.17, 0.045, 0.55) * size],
+            pedals: [Vec3::new(0.38, 0.045, 0.50 + BACK) * size, Vec3::new(-0.17, 0.045, 0.55 + BACK) * size],
         }
     }
 

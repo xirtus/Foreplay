@@ -263,10 +263,10 @@ impl Musician {
                 // Its waist rests on the raised left thigh, its back against
                 // the chest.
                 let [thigh, knee, _] = one.joints.legs[0];
-                let turn = Quat::from_rotation_y(-0.20) * Quat::from_rotation_z(0.60) * Quat::from_rotation_x(-0.14);
+                let turn = Quat::from_rotation_y(-0.12) * Quat::from_rotation_z(0.50) * Quat::from_rotation_x(-0.03);
                 let along = (g.pos[knee] - g.pos[thigh]).normalize();
                 let up = Vec3::Y.reject_from_normalized(along).normalize();
-                let on = g.pos[thigh].lerp(g.pos[knee], 0.60) + up * (0.076 * k);
+                let on = g.pos[thigh].lerp(g.pos[knee], 0.90) + up * (0.130 * k);
                 let waist = Vec3::new(0.150, -Guitar::body(0.150), 0.5 * (Guitar::FRONT + Guitar::BACK));
                 me.part = Part::Guitar(Box::new(Frets::new(score, me.shapes.clone())), on - turn * waist, turn);
             }
@@ -406,7 +406,7 @@ impl Musician {
                 }
                 out.guitar = Some((at, turn));
                 out.strings = frets.swing(t);
-                poles = [Vec3::new(0.45, -1.0, -0.20), Vec3::new(-1.0, -0.15, -0.55)];
+                poles = [Vec3::new(0.45, -1.0, -0.20), Vec3::new(-1.0, -0.45, -0.35)];
             }
             Part::Drums(drums) => {
                 for h in 0..2 {
@@ -416,7 +416,9 @@ impl Musician {
                 }
                 out.pedals = drums.pedals(t);
                 out.sway = drums.sway(t);
-                poles = [1.0, -1.0].map(|s| Vec3::new(0.90 * s, -0.80, -0.60));
+                // The right arm is over the left one to reach the hat: its
+                // elbow goes out for that.
+                poles = [Vec3::new(0.90, -0.80, -0.60), Vec3::new(-1.15, -0.68, -0.40)];
             }
         }
         for h in 0..2 {
@@ -568,10 +570,11 @@ impl Musician {
                 s.head.y = 0.03 * self.nod(t, 2.0);
             }
             Skill::Guitar => {
-                s.bend += Vec3::new(0.14 + 0.03 * now.loud + 0.015 * bar.sin(), -0.02 + 0.018 * (0.5 * bar).sin(), 0.02 + 0.015 * (0.5 * bar + 0.6).sin());
-                // The left foot on a footstool, the right one to the side.
-                s.toes = [Vec3::new(0.115 * k, 0.145, 0.46 * k), Vec3::new(-0.30 * k, 0.0, 0.36 * k)];
-                s.out = [0.05, -0.42];
+                s.bend += Vec3::new(0.08 + 0.03 * now.loud + 0.015 * bar.sin(), -0.02 + 0.018 * (0.5 * bar).sin(), 0.02 + 0.015 * (0.5 * bar + 0.6).sin());
+                // The left foot on a footstool, the right knee well to the
+                // side: the guitar goes between them.
+                s.toes = [Vec3::new(0.115 * k, 0.145, 0.46 * k), Vec3::new(-0.46 * k, 0.0, 0.26 * k)];
+                s.out = [0.05, -0.80];
                 s.heels[1] = 0.10 * (1.0 - self.nod(t, 1.0)) * now.loud.min(1.0);
                 s.head.y = 0.02 * self.nod(t, 2.0);
             }
