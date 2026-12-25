@@ -62,7 +62,7 @@ impl Face {
         let fore = 26.0 * k;
         vec![
             // The brain case under the temple muscles, and the forehead.
-            (Mid(HEAD), [0.0, back - 12.0 * k, top - 0.5 * f - case], [0.0, 0.55 * back + 0.45 * brow, top - 0.4 * f - case * 0.98], case, case * 0.96, 0.98, 20.0 * k),
+            (Mid(HEAD), [0.0, back - 8.0 * k, top - 0.5 * f - case - 9.0 * k], [0.0, 0.55 * back + 0.45 * brow, top - 0.4 * f - case * 0.98], case, case * 0.96, 0.98, 20.0 * k),
             (Mid(HEAD), [0.0, 0.5 * (back + brow), top - 4.0 * k - fore], [0.0, brow - 14.0 * k, high + 3.0 * k - fore * 0.8], fore, fore * 0.8, 1.55, 20.0 * k),
             // Brows, well behind the front of the eye.
             (Side(HEAD), [0.66 * eye, deep - 11.0 * k, level + 17.0 * k], [1.30 * eye, deep - 40.0 * k, level + 13.0 * k], 9.0 * k, 10.0 * k, 1.0, 22.0 * k),
@@ -248,7 +248,7 @@ const PUMA_BUILD: Build = Build {
     paw: 1.0,
     rump: 0.0,
     poll: [0.804, 0.653],
-    lean: 0.28,
+    lean: 0.34,
     slack: 1.0,
     tail: [0.84, 0.036],
 };
@@ -261,7 +261,7 @@ const LION_BUILD: Build = Build {
     paw: 1.18,
     rump: -0.03,
     poll: [0.812, 0.640],
-    lean: 0.24,
+    lean: 0.34,
     slack: 0.9,
     tail: [0.72, 0.026],
     ..PUMA_BUILD
@@ -278,7 +278,7 @@ const TIGER_BUILD: Build = Build {
     limb: 1.18,
     paw: 1.25,
     poll: [0.780, 0.700],
-    lean: 0.24,
+    lean: 0.34,
     slack: 1.1,
     tail: [0.74, 0.034],
     ..PUMA_BUILD
@@ -292,7 +292,7 @@ const LEOPARD_BUILD: Build = Build {
     limb: 1.08,
     paw: 1.10,
     poll: [0.745, 0.700],
-    lean: 0.24,
+    lean: 0.34,
     slack: 0.8,
     tail: [0.88, 0.030],
     ..PUMA_BUILD
@@ -308,7 +308,7 @@ const BOBCAT_BUILD: Build = Build {
     paw: 1.05,
     rump: 0.05,
     poll: [0.850, 0.560],
-    lean: 0.24,
+    lean: 0.34,
     slack: 0.7,
     tail: [0.24, 0.034],
 };
@@ -323,6 +323,8 @@ const FLESH: &[Row] = &[
     (Mid(LOIN), [0.0, 0.630, 0.000], [0.0, 0.658, -0.282], 0.056, 0.064, 1.15, 0.08),
     (Mid(PELVIS), [0.0, 0.565, -0.282], [0.0, 0.575, -0.446], 0.118, 0.104, 0.98, 0.05),
     (Mid(PELVIS), [0.0, 0.640, -0.282], [0.0, 0.605, -0.469], 0.082, 0.070, 1.15, 0.08),
+    // Loose skin between the chest and the arm.
+    (Side(CHEST), [0.050, 0.462, 0.318], [0.070, 0.425, 0.225], 0.058, 0.058, 0.90, 0.10),
     // The muscles of the shoulder and the thigh, over the blade and the hip.
     (Fore(0), [0.050, 0.645, 0.186], [0.082, 0.500, 0.339], 0.058, 0.070, 0.62, 0.08),
     (Fore(0), [0.070, 0.545, 0.169], [0.092, 0.415, 0.254], 0.066, 0.058, 0.68, 0.07),
@@ -456,7 +458,7 @@ impl Plan {
         for (on, p, q, ra, rb, wide, soft) in [
             (Mid(CHEST), b.at([0.0, 0.555, 0.282]), nape(0.30, -0.024), 0.122, 0.106, 0.78, 0.08),
             (Mid(NECK), nape(0.28, -0.024), nape(0.62, -0.026), 0.104, 0.090, 0.78, 0.06),
-            (Mid(NAPE), nape(0.62, -0.026), nape(0.98, -0.010), 0.090, 0.076, 0.84, 0.05),
+            (Mid(NAPE), nape(0.62, -0.026), nape(0.98, -0.034), 0.090, 0.066, 0.90, 0.05),
         ] {
             flesh.push((on, p, q, ra * b.neck, rb * b.neck, wide, soft));
         }
@@ -474,6 +476,16 @@ impl Plan {
         flesh.push((Mid(LOIN), b.at([0.0, 0.418, -0.023]), b.at([0.0, 0.452, -0.215]), sag, sag * 0.7, 1.0, 0.09));
         let set = |&(on, p, q, ra, rb, wide, soft): &Row| (on, skull.at(p), skull.at(q), ra * mm, rb * mm, wide, soft * mm);
         flesh.extend(f.rows().iter().map(set));
+        // The ruff that makes a tiger's face so broad.
+        if c.who == Cat::Tiger {
+            flesh.push(set(&(Side(HEAD), [98.0, -196.0, 12.0], [92.0, -204.0, -52.0], 46.0, 40.0, 1.0, 34.0)));
+        }
+        // The fur of the tip was measured with the ear.
+        let tall = match c.who {
+            Cat::Puma => 0.92,
+            Cat::Bobcat => 0.78,
+            _ => 0.86,
+        };
         let tail = b.tail();
         let gaze = [0.40, 0.05, 0.91];
         let far = 1.6 * f.ball;
@@ -486,8 +498,9 @@ impl Plan {
                 sight: c.sight,
                 spine: [b.at([0.0, 0.655, -0.282]), b.at([0.0, 0.624, 0.011]), chest, mid, poll, skull.at(f.tip)],
                 rump: b.at([0.0, 0.615, -0.480]),
-                ear: f.ear.map(|p| skull.at(p)),
-                ear_cup: f.cup,
+                // Its root lies in the fur of the head, not on it.
+                ear: [skull.at([0, 1, 2].map(|i| f.ear[0][i] - 0.24 * (f.ear[1][i] - f.ear[0][i]))), skull.at([0, 1, 2].map(|i| f.ear[0][i] + tall * (f.ear[1][i] - f.ear[0][i])))],
+                ear_cup: [0.80 * f.cup[0], f.cup[1]],
                 tail: [tail[0].into(), tail[1].into()],
                 fore: [
                     b.at([0.044, 0.672, 0.169]),

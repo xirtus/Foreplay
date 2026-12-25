@@ -644,11 +644,11 @@ impl Plan {
             // The big cats rest the upper lid on the iris. The outer corner lies
             // high; black rims, and a tear line down beside the nose.
             (AnimalEye::Lion | AnimalEye::Tiger, _) => Slit {
-                up: 0.46,
-                low: 0.56,
+                up: 0.43,
+                low: 0.50,
                 ends: [1.36, 1.12],
-                level: 0.42,
-                dark: [0.36, 1.15, 0.70],
+                level: 0.60,
+                dark: [0.24, 1.00, 0.46],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,
@@ -659,11 +659,11 @@ impl Plan {
                 fold: 0.12,
             },
             (AnimalEye::Puma | AnimalEye::Leopard | AnimalEye::Bobcat, _) => Slit {
-                up: 0.54,
-                low: 0.60,
+                up: 0.46,
+                low: 0.52,
                 ends: [1.36, 1.12],
-                level: 0.42,
-                dark: [0.36, 1.15, 0.70],
+                level: 0.60,
+                dark: [0.24, 1.00, 0.46],
                 dive: 0.34,
                 reach: 0.66,
                 sink: 0.58,

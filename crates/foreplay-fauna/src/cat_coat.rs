@@ -128,7 +128,7 @@ impl Skin {
 
     /// Tawny over white, no marks but a dark muzzle, ears and tip of the tail.
     fn puma_at(&self, p: &Place, m: Vec3, f: &Face) -> Spot {
-        let tawny = vec3(0.275, 0.190, 0.124).lerp(vec3(0.250, 0.190, 0.140), self.tint);
+        let tawny = vec3(0.262, 0.193, 0.137).lerp(vec3(0.242, 0.194, 0.152), self.tint);
         let pale = vec3(0.50, 0.385, 0.265);
         let mut c = tawny * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.017;
@@ -147,13 +147,16 @@ impl Skin {
             blend(&mut c, tawny * vec3(0.84, 0.87, 0.92), ash);
             // Grey brown down the bridge, dark between the ears.
             let middle = smooth(24.0, 10.0, m.x + p.w * 2.0);
-            blend(&mut c, vec3(0.170, 0.128, 0.098), middle * smooth(-62.0, -30.0, m.y) * 0.75);
+            blend(&mut c, vec3(0.170, 0.128, 0.098), middle * smooth(-62.0, -30.0, m.y) * 0.45);
             let line = smooth(5.0, 1.0, m.x + p.w * 1.5) * smooth(80.0, 93.0, m.z);
             blend(&mut c, BLACK * 3.0, line * 0.55);
-            // Pale over and under the eye.
+            // Grey and pale round the eyes and down the sides of the face.
             let [eye, deep, level] = f.iris;
+            let grey = vec3(0.420, 0.355, 0.285);
+            let side = smooth(16.0, 30.0, m.x + p.w * 3.0) * smooth(level + 34.0, level + 6.0, m.z + p.w * 4.0) * smooth(-118.0, -78.0, m.y);
+            blend(&mut c, grey, side * 0.50);
             let over = m.distance(vec3(0.86 * eye, deep + 6.0, level + 21.0));
-            blend(&mut c, WHITE, smooth(15.0, 5.0, over + p.w * 2.0) * 0.35);
+            blend(&mut c, WHITE, smooth(17.0, 5.0, over + p.w * 2.0) * 0.50);
             let under = along(m, vec3(0.62 * eye, deep + 26.0, level - 22.0), vec3(1.25 * eye, deep - 20.0, level - 24.0)).0;
             blend(&mut c, pale * 1.05, smooth(20.0, 6.0, under + p.w * 2.0) * 0.75);
             // White lips and chin, and the black patch where the whiskers end.
@@ -167,7 +170,7 @@ impl Skin {
             blend(&mut c, BLACK * 1.8, smooth(10.0, 4.0, low + p.w * 2.0) * 0.85);
             // The cheek behind it goes over into the tawny of the neck.
             let cheek = smooth(-50.0, -80.0, m.y) * smooth(26.0, 0.0, m.z);
-            blend(&mut c, pale, cheek * 0.55);
+            blend(&mut c, pale, cheek * 0.70);
         } else {
             // Darker and redder along the back, white below.
             blend(&mut c, tawny * vec3(0.70, 0.62, 0.56), smooth(0.60, 0.69, y) * 0.65);
@@ -307,7 +310,7 @@ impl Skin {
             let arcs = stripe(r / 17.0, 0.29 + 0.16 * noise(m / (20.0 * k), self.seed + 7), from.z / (24.0 * k));
             blend(&mut c, BLACK, arcs * side);
             // The ruff behind the cheeks.
-            hair += 0.026 * back * smooth(0.45 * f.cheek[0], 0.9 * f.cheek[0], m.x) * smooth(level + 20.0 * k, level - 10.0 * k, m.z);
+            hair += 0.045 * back * smooth(0.45 * f.cheek[0], 0.9 * f.cheek[0], m.x) * smooth(level + 20.0 * k, level - 10.0 * k, m.z);
         } else {
             let limb = p.on >= bone::LEGS;
             let fore = smooth(-0.10, 0.06, q.z);
@@ -405,7 +408,7 @@ impl Skin {
     /// bars inside the legs, and a short tail that is white below.
     fn bobcat_at(&self, p: &Place, m: Vec3, f: &Face) -> Spot {
         let k = f.iris[0] / 37.0;
-        let brown = vec3(0.265, 0.185, 0.112).lerp(vec3(0.230, 0.180, 0.130), self.tint);
+        let brown = vec3(0.262, 0.202, 0.145).lerp(vec3(0.240, 0.198, 0.155), self.tint);
         let mut c = brown * (1.0 + 0.9 * p.mottle);
         let mut hair = 0.019;
         let q = p.q;
@@ -498,15 +501,15 @@ fn cat_nose(who: Cat, p: &Place, m: Vec3, f: &Face) -> Option<Spot> {
     let up = (m.z - low) / (top - low);
     let half = f.wing[0] * (0.12 + 0.92 * up.clamp(0.0, 1.0).powf(1.35));
     let back = f.nose[0][1] - 0.30 * f.wing[0] - 9.0 * smooth(0.4, 1.0, m.x / f.wing[0]);
-    let over = top + 0.12 * f.wing[0] - 0.25 * m.x - m.z;
+    let over = top - 0.02 * f.wing[0] - 0.22 * m.x - m.z;
     let bare = (half - m.x + p.w * 0.6).min(m.z - low + 2.0).min(m.y - back).min(over);
     (bare > 0.0).then(|| {
         let pink = match who {
-            Cat::Puma => vec3(0.215, 0.092, 0.072),
+            Cat::Puma => vec3(0.140, 0.052, 0.040),
             Cat::Lion | Cat::Lioness => vec3(0.034, 0.024, 0.021),
-            Cat::Tiger => vec3(0.200, 0.092, 0.066),
+            Cat::Tiger => vec3(0.165, 0.068, 0.048),
             Cat::Leopard => vec3(0.095, 0.048, 0.038),
-            Cat::Bobcat => vec3(0.270, 0.098, 0.074),
+            Cat::Bobcat => vec3(0.190, 0.064, 0.048),
         };
         // Black where it meets the fur.
         let rim = smooth(0.24, 0.04, bare / f.wing[0]);

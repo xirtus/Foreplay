@@ -495,8 +495,9 @@ impl Plan {
             "raccoon" => (0.28, Some((0.36, 0.24))),
             "brown bear" => (0.32, Some((0.38, 0.24))),
             "zebra" => (0.55, Some((0.36, 0.13))),
-            // A leaf cut off at the root, and round at the tip.
-            _ if cat => (0.55, Some((0.30, 0.30))),
+            // Broadest where it grows out of the head, and round at the tip.
+            _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),
+            _ if cat => (0.40, Some((0.20, 0.36))),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
