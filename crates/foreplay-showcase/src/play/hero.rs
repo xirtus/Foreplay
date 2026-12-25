@@ -303,6 +303,12 @@ impl Hero {
         self.anim.learned.as_ref()?.startle()
     }
 
+    /// Fell over their own feet (`foreplay_motion::fall`): where they are and
+    /// which way they face, until they stand again.
+    pub fn lies(&self) -> Option<(Vec3, f32)> {
+        self.anim.learned.as_ref()?.lies()
+    }
+
     /// Lying or falling as `body` does; the next [`Self::pose`] gets up from it.
     pub fn pose_limp(&mut self, body: &crate::play::ragdoll::Ragdoll, t: f32) -> Vec<DynDraw> {
         let p = body.pelvis();
