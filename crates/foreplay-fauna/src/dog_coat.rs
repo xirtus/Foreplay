@@ -50,7 +50,8 @@ impl Skin {
             } else if p.on != bone::HEAD {
                 // It hangs over the back like a blanket, lowest behind the
                 // shoulders, and runs up the neck.
-                let low = 0.50 + 0.07 * smooth(0.05, -0.30, p.q.z) + 0.10 * smooth(0.18, 0.34, p.q.z);
+                let low =
+                    0.50 + 0.07 * smooth(0.05, -0.30, p.q.z) + 0.10 * smooth(0.18, 0.34, p.q.z);
                 let edge = smooth(low, low + 0.075, p.q.y + 0.030 * p.w);
                 blend(&mut c, black, edge * smooth(0.75, 0.10, p.under) * 0.96);
             }
@@ -78,35 +79,53 @@ impl Skin {
                 (m.x - look.eye.x + 6.0) / 17.0,
                 (m.y - look.eye.y - 19.0) / 9.0,
             );
-            blend(&mut c, pale * 1.05, smooth(1.4, 0.4, brow.length()) * 0.6);
+            blend(
+                &mut c,
+                pale * 1.05,
+                smooth(1.4, 0.4, brow.length()) * if look.saddle.is_some() { 0.25 } else { 0.6 },
+            );
             if let Some(black) = look.saddle {
                 // The mask: the muzzle to under the eyes, a wedge up the
                 // middle of the forehead, and the crown between the ears.
-                let muzzle = smooth(look.eye.z + 14.0, look.eye.z + 48.0, m.z + 9.0 * p.w - 0.35 * m.x);
+                let muzzle = smooth(
+                    look.eye.z + 14.0,
+                    look.eye.z + 48.0,
+                    m.z + 9.0 * p.w - 0.35 * m.x,
+                );
                 blend(&mut c, black, muzzle * 0.94);
-                let bridge = smooth(17.0, 6.0, m.x + 4.0 * p.w) * smooth(look.eye.y - 34.0, look.eye.y - 10.0, m.y);
+                let bridge = smooth(17.0, 6.0, m.x + 4.0 * p.w)
+                    * smooth(look.eye.y - 34.0, look.eye.y - 10.0, m.y);
                 blend(&mut c, black * 2.0, bridge * 0.72);
-                let high = smooth(look.eye.y + 15.0, look.eye.y + 25.0, m.y + 6.0 * p.w + 0.35 * (24.0 - m.x).max(0.0) * -1.0);
+                let high = smooth(
+                    look.eye.y + 15.0,
+                    look.eye.y + 25.0,
+                    m.y + 6.0 * p.w + 0.35 * (24.0 - m.x).max(0.0) * -1.0,
+                );
                 blend(&mut c, black * 1.4, high * 0.80);
                 // Black lines from the corners of the eyes to the ears.
                 let line = (d.y - 0.10 * (m.x - look.eye.x) + 1.0).abs();
                 let out = smooth(6.0, 18.0, m.x - look.eye.x + 0.3 * (look.eye.z - m.z));
-                blend(&mut c, black * 1.5, smooth(13.0, 4.0, line + 5.0 * p.w) * out * 0.7);
+                blend(
+                    &mut c,
+                    black * 1.5,
+                    smooth(13.0, 4.0, line + 5.0 * p.w) * out * 0.7,
+                );
             }
             // Dark skin shows through round the eyes, most at the inner corner.
-            let ring = vec2(d.x / 1.25, if d.y > 0.0 { d.y * 1.5 } else { d.y })
+            let out = if d.x > 0.0 { 1.35 } else { 0.95 };
+            let ring = vec2(d.x * out, if d.y > -4.0 { (d.y + 4.0) * 1.7 } else { d.y + 4.0 })
                 .length()
                 .max(0.35 * d.z.abs());
             blend(
                 &mut c,
                 look.bare * 2.0,
-                smooth(19.0, 10.0, ring + 5.0 * p.w) * 0.55,
+                smooth(18.0, 10.0, ring + 4.0 * p.w) * 0.68,
             );
-            let tear = vec2(d.x + 13.0, d.y + 18.0).length();
+            let tear = vec2(d.x + 12.0, d.y + 20.0).length();
             blend(
                 &mut c,
                 look.bare * 2.5,
-                smooth(16.0, 4.0, tear + 3.0 * p.w) * 0.26,
+                smooth(19.0, 4.0, tear + 3.0 * p.w) * 0.50,
             );
             // The rim of the nose is dark skin under the last short hairs.
             blend(&mut c, look.bare * 1.8, smooth(-5.0, -0.5, bare) * 0.92);
@@ -115,7 +134,7 @@ impl Skin {
             blend(
                 &mut c,
                 look.bare * 2.5,
-                smooth(40.0, 25.0, nose + 8.0 * p.w) * 0.35,
+                smooth(40.0, 25.0, nose + 8.0 * p.w) * 0.45,
             );
             let [z, y] = look.corner;
             let t = (m.z / z).clamp(0.0, 1.0);
@@ -152,9 +171,11 @@ impl Skin {
     pub(crate) fn dog_ear(&self, look: &Look, across: f32, up: f32, inside: bool) -> Spot {
         let rim = smooth(0.86, 1.0, across.abs()).max(smooth(0.93, 1.0, up));
         let (c, hair) = if inside {
-            let skin = vec3(0.42, 0.235, 0.175)
+            // Darker in one whose ears are black outside.
+            let shade = if look.saddle.is_some() { 0.45 } else { 1.0 };
+            let skin = (vec3(0.42, 0.235, 0.175) * shade)
                 .lerp(look.bare, smooth(0.25, 0.04, look.back.max_element()));
-            (skin.lerp(look.pale, 0.35 + 0.4 * rim), 0.0012)
+            (skin.lerp(look.pale, (0.35 + 0.4 * rim) * shade), 0.0012)
         } else {
             let c = look.ears.lerp(look.back, 0.35 * smooth(0.35, 0.0, up));
             (c, look.long.min(0.011) * 0.62)

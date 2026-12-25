@@ -753,11 +753,11 @@ impl Plan {
             // Rounder and softer than a wolf's: more of the iris shows, the
             // slit lies level, and the lower lid is a little loose.
             (_, "dog") => Slit {
-                up: 0.67,
+                up: 0.62,
                 low: 0.68,
-                ends: [1.24, 1.12],
-                level: 1.16,
-                dark: [0.34, 0.44, 0.36],
+                ends: [1.20, 1.12],
+                level: 1.32,
+                dark: [0.30, 0.42, 0.40],
                 dive: 0.36,
                 reach: 0.60,
                 sink: 0.75,

@@ -398,7 +398,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         1.7 * big,
     );
     s.eye = skull.at(eye);
-    s.eye_radius = 11.2 * big;
+    s.eye_radius = 10.6 * big;
     s.gaze = [0.46, 0.03, 0.88];
     s.whiskers = (skull.at([0.0, -38.0, 13.0]), 62.0 * big);
 
