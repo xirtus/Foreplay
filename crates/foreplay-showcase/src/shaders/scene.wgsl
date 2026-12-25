@@ -1,3 +1,6 @@
+// False in the pipeline for meshes that throw no fragment away (render.rs, CUTOUT_MATS):
+// a shader without `discard` lets the GPU test depth first and skip what is hidden.
+override CUTOUT: bool = true;
 // Sky, terrain and object passes. Prepended with common.wgsl.
 
 // ================================================================== sky
@@ -381,7 +384,7 @@ fn terrain_mesh_h(xz: vec2f) -> f32 {
 
 // ================================================================== terrain
 struct TOut {
-    @builtin(position) pos: vec4f,
+    @builtin(position) @invariant pos: vec4f, // drawn twice: depth, then colour
     @location(0) world: vec3f,
 }
 
@@ -671,7 +674,7 @@ struct VIn {
 }
 
 struct VOut {
-    @builtin(position) pos: vec4f,
+    @builtin(position) @invariant pos: vec4f, // cutouts may be drawn twice: depth, then colour
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
@@ -1172,6 +1175,20 @@ fn dressed_stone(p: vec3f, n: vec3f, uv: vec2f, base: vec3f, aux: f32, ca: f32, 
     return s;
 }
 
+// Only the holes that `object_shade` cuts (its `CUTOUT` tests), for a depth pass before it: then
+// every pixel of the leaves is shaded once, not once for each leaf behind another.
+@fragment
+fn fs_cutout_depth(i: VOut) {
+    let auv = atlas_uv(i.uv, i.aux);
+    let a = textureSample(t_atlas, s_linear, auv).a;
+    let fw = max(length(dpdx(auv)), length(dpdy(auv))) * 2048.0;
+    let wide = smoothstep(1.0, 8.0, fw);
+    let grain = ign(i.pos.xy);
+    if (i.mat == 9u && a < mix(0.5, 0.36, wide) + (grain - 0.5) * 0.16) { discard; }
+    if (i.mat == 24u && a < mix(0.5, 0.33, wide) + (grain - 0.5) * 0.14) { discard; }
+    if (i.mat == 28u && grain < smoothstep(32.0, 42.0, length(g.cam_pos.xyz - i.world))) { discard; }
+}
+
 @fragment
 fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let gx = dpdx(i.world);
@@ -1474,7 +1491,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             // the silhouette) and dither the edge band: alpha-to-coverage-like
             let fw = max(length(dpdx(auv)), length(dpdy(auv))) * 2048.0;
             let thr = mix(0.5, 0.36, smoothstep(1.0, 8.0, fw)) + (ign(i.pos.xy) - 0.5) * 0.16;
-            if (t.a < thr) { discard; }
+            if (CUTOUT && t.a < thr) { discard; }
             var c = t.rgb * base;
             // natural hue variety across a crown and between trees, less saturated
             let hv = vnoise3(p * 0.35) - 0.5;
@@ -1498,7 +1515,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             let t = textureSample(t_atlas, s_linear, auv);
             let fw = max(length(dpdx(auv)), length(dpdy(auv))) * 2048.0;
             let thr = mix(0.5, 0.33, smoothstep(1.0, 8.0, fw)) + (ign(i.pos.xy) - 0.5) * 0.14;
-            if (t.a < thr) { discard; }
+            if (CUTOUT && t.a < thr) { discard; }
             let hf = clamp(i.ao, 0.0, 1.0);
             if (kind < 0.5) {
                 // blades take the terrain's macro grass tone so the lawn melts into the ground
@@ -1669,7 +1686,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         }
         case 28u: { // modelled clay barrel tile (rooftile.rs), fades into the roof plane
             let fade = smoothstep(32.0, 42.0, dist);
-            if (ign(i.pos.xy) < fade) { discard; }
+            if (CUTOUT && ign(i.pos.xy) < fade) { discard; }
             var c = base * (0.86 + 0.28 * fbm2(uv * vec2f(5.0, 2.0) + p.xz * 1.7, 3)) * (0.94 + 0.1 * vnoise(uv * 30.0 + p.xz * 9.0));
             let age = fbm2(p.xz * 0.15 + 3.0, 3);
             c = mix(c, vec3f(luminance(c)) * vec3f(1.12, 0.96, 0.84), 0.18 + 0.3 * age);

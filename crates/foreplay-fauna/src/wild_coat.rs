@@ -2,7 +2,7 @@
 
 use crate::coat::{Skin, Spot, noise, smooth};
 use crate::plan::{Bone, bone, dice};
-use bevy_math::{Vec3, vec3};
+use bevy_math::{Vec3, vec2, vec3};
 
 /// Whose coat it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,7 +381,7 @@ impl Skin {
         }
         // From pale to black by the wolf; most are grey over cream.
         let dark = smooth(0.80, 0.95, self.tint);
-        let grey = vec3(0.190, 0.170, 0.145).lerp(vec3(0.030, 0.027, 0.026), dark);
+        let grey = vec3(0.190, 0.176, 0.157).lerp(vec3(0.030, 0.027, 0.026), dark);
         let cream = vec3(0.60, 0.55, 0.465).lerp(vec3(0.060, 0.052, 0.046), dark);
         let tan = vec3(0.270, 0.182, 0.112).lerp(vec3(0.040, 0.034, 0.030), dark);
         let black = vec3(0.022, 0.019, 0.018);
@@ -462,72 +462,84 @@ impl Skin {
         }
     }
 
-    /// Grizzled over the brow, a bridge of greyed tan, and round it the pale
-    /// mask: spots over the eyes, cheeks, lips and chin.
+    /// A dark grizzled cap that comes down between the eyes and runs out behind
+    /// them onto the cheek; under it a pale mask, a tan bridge, white lips.
     fn wolf_face(&self, p: &Place, coat: Vec3, [cream, tan, black]: [Vec3; 3], tips: f32) -> Vec3 {
-        let (s, x) = (p.down, p.q.x.abs());
-        let mut c = coat;
-        let top = smooth(0.05, 0.65, p.brow);
-        let brow = top * smooth(0.160, 0.115, s + p.w * 0.008);
-        blend(&mut c, black, brow * (0.22 + 0.42 * tips));
-        // From the eye: towards the nose, up over the brow, and outwards.
+        let x = p.q.x.abs();
+        // From the eye: towards the nose, and up over the brow.
         let d = vec3(x, p.q.y, p.q.z) - EYE;
         let (on, up) = (
             d.dot(vec3(0.0, -0.304, 0.953)),
             d.dot(vec3(0.0, 0.953, 0.304)),
         );
         let w = p.w * 0.004;
-        // Short even hair between the bridge and the lips.
-        let short = tan.lerp(cream, 0.55) * (1.0 + 0.6 * p.mottle);
-        blend(&mut c, short, smooth(0.125, 0.165, s) * 0.85);
-        let bridge = smooth(0.130, 0.165, s) * smooth(0.45, 0.85, p.brow + p.w * 0.1);
-        blend(
-            &mut c,
-            tan.lerp(coat, 0.35).lerp(cream, 0.22),
-            bridge * 0.80,
-        );
+        let white = cream * vec3(1.22, 1.27, 1.36);
+        let mut c = coat;
+        blend(&mut c, black, 0.20 + 0.45 * tips);
+        // Darkest along the middle of the forehead.
         blend(
             &mut c,
             black,
-            bridge * (0.10 + 0.22 * tips) + bridge * smooth(0.24, 0.27, s) * 0.3,
+            smooth(0.009, 0.002, x + w) * smooth(0.012, 0.030, up) * 0.45,
         );
-        // The pale mask: all that faces sideways and down.
-        let pale = cream * vec3(1.20, 1.23, 1.30);
-        let low = smooth(0.40, -0.05, p.brow + p.w * 0.12);
-        let front = smooth(0.105, 0.150, s);
-        let back = smooth(-0.03, 0.06, s);
+        // Under a line from the eye back and down to the cheek it is white;
+        // further back the white goes over into the grey of the ruff.
+        let line = -0.013 + 0.42 * on.min(0.0) - 0.10 * (on + 0.05).min(0.0);
+        let ruff = smooth(-0.050, -0.100, on);
         blend(
             &mut c,
-            pale,
-            low * (0.66 + 0.30 * front) * (0.50 + 0.50 * back),
+            white,
+            smooth(0.004, -0.007, up - line + w * 1.5) * (1.0 - 0.55 * ruff),
         );
-        blend(&mut c, pale, smooth(-0.15, -0.55, p.brow) * 0.85);
-        // A grey bar runs from the corner of the eye down the cheek.
-        let bar = (-((s - 0.098 - 0.5 * (up + 0.033)) / 0.014).powi(2)).exp();
+        // The bridge begins between the eyes and narrows to the nose.
+        let wide = 0.0290 - 0.080 * on.clamp(0.0, 0.13);
+        let middle = smooth(wide + 0.005, wide - 0.005, x + w)
+            // Under the nose and on the chin it is white.
+            * smooth(0.758, 0.772, p.q.y + 4.0 * (0.755 - p.q.z).max(0.0))
+            * smooth(-0.10, 0.30, p.brow);
+        let bridge = smooth(0.020, 0.044, on + w * 2.0) * middle;
         blend(
             &mut c,
-            coat * 0.55,
-            bar * smooth(-0.088, -0.048, up) * smooth(-0.005, -0.023, up) * 0.35,
+            white,
+            smooth(-0.006, 0.014, on + w) * smooth(0.010, -0.004, up + w) * (1.0 - middle),
         );
-        // The grey of the crown runs down behind the eye to below the ear.
-        let crown = smooth(-0.008, -0.030, on) * smooth(-0.034, -0.012, up + w * 2.0 + 0.10 * on);
-        blend(&mut c, coat.lerp(black, 0.45 + 0.40 * tips), crown * 0.9);
-        // Rust beside the bridge, under the inner corner of the eye.
-        let rust =
-            (-((on - 0.022) / 0.016).powi(2) - ((up + 0.008 + 0.25 * on) / 0.010).powi(2)).exp();
-        blend(&mut c, tan, rust * 0.55);
+        let dust = (tan * vec3(1.24, 1.22, 1.20)).lerp(cream, 0.20);
+        blend(&mut c, dust * (1.0 + 0.7 * p.mottle), bridge * 0.92);
+        blend(&mut c, black, bridge * (0.06 + 0.20 * tips));
+        // Rust beside the bridge, before the inner corner of the eye.
         let spot = |on0: f32, up0: f32, long: f32, high: f32| {
             let r = ((on - on0) / long).powi(2) + ((up - up0) / high).powi(2);
             smooth(1.35, 0.45, r.sqrt() + w * 40.0)
         };
+        let beside = smooth(0.012, 0.020, x);
         blend(
             &mut c,
-            cream,
-            spot(0.003, 0.0250, 0.012, 0.0150) * smooth(0.010, 0.026, x) * 0.42,
+            tan,
+            spot(0.026, -0.012, 0.018, 0.012) * beside * 0.65,
         );
-        blend(&mut c, cream, spot(-0.004, -0.0260, 0.022, 0.0100) * 0.45);
-        // A stroke from the outer corner.
-        blend(&mut c, black, spot(-0.0170, 0.0040, 0.0080, 0.0030) * 0.7);
+        // Pale over the inner half of the eye, and a cream ring all round.
+        let over = vec2((x - 0.0265) / 0.0085, (up - 0.0215) / 0.0135).length();
+        blend(&mut c, white, smooth(1.35, 0.45, over + w * 40.0) * 0.50);
+        blend(&mut c, cream, spot(0.0, 0.0, 0.021, 0.016) * beside * 0.55);
+        // The black of the lids runs on from the inner corner towards the nose.
+        let (from, way) = (vec2(0.0310, -0.0005), vec2(-0.0065, -0.0125));
+        let off = vec2(x, up) - from;
+        let t = (off.dot(way) / way.length_squared()).clamp(0.0, 1.0);
+        let tear = smooth(0.0046 - 0.0024 * t, 0.0014, off.distance(way * t) + w * 0.4);
+        blend(
+            &mut c,
+            black,
+            tear * (0.95 - 0.45 * t) * smooth(-0.006, 0.0, on),
+        );
+        // Black, bare lower lip, seen in front.
+        let lip = 0.7424 + 0.034 * (0.7515 - p.q.z);
+        let below = lip - p.q.y;
+        let front = smooth(0.735, 0.752, p.q.z);
+        blend(
+            &mut c,
+            black,
+            smooth(0.0075, 0.0045, below + w) * smooth(-0.001, 0.001, below) * front * 0.95,
+        );
         c
     }
 
@@ -599,7 +611,11 @@ impl Skin {
 
     /// `across` is 1 at the edge near the middle of the head, -1 at the other.
     pub(crate) fn wild_ear(&self, who: Wild, across: f32, up: f32, inside: bool) -> Spot {
-        let rim = smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up));
+        let rim = if who == Wild::Wolf && inside {
+            smooth(0.90, 1.0, across.abs()).max(smooth(0.90, 1.0, up))
+        } else {
+            smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up))
+        };
         let (c, edge, hair) = match who {
             Wild::Bear => {
                 let base = vec3(0.070, 0.036, 0.018).lerp(vec3(0.165, 0.092, 0.045), self.tint);
@@ -618,10 +634,9 @@ impl Skin {
             Wild::Wolf => {
                 // Long pale hair closes over the opening; the back is rusty.
                 let (c, hair) = if inside {
-                    let deep = smooth(0.55, 0.05, across.abs()) * smooth(0.9, 0.4, up);
-                    let c = vec3(0.70, 0.64, 0.55).lerp(vec3(0.50, 0.42, 0.35), deep);
-                    let edge = smooth(0.30, 0.75, across) + 0.15 * smooth(0.30, 0.75, -across);
-                    (c, 0.017 + 0.028 * edge * (1.0 - 0.75 * up))
+                    let deep = smooth(0.45, 0.05, across.abs()) * smooth(0.6, 0.2, up);
+                    let c = vec3(0.72, 0.67, 0.59).lerp(vec3(0.44, 0.37, 0.31), deep);
+                    (c, 0.0195 - 0.009 * up)
                 } else {
                     (vec3(0.225, 0.160, 0.105), 0.010)
                 };

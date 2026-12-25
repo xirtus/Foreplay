@@ -474,10 +474,7 @@ impl World {
     }
 
     fn flies(&self, id: Id) -> bool {
-        matches!(
-            self.beings[id as usize].soul,
-            Soul::Animal(Species::Hawk | Species::Owl | Species::Crow)
-        )
+        matches!(self.beings[id as usize].soul, Soul::Animal(s) if s.flies())
     }
 
     pub(crate) fn smear(&mut self, id: Id, stuff: Stuff, much: f32, event: EventId) {
