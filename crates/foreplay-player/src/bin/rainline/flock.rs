@@ -713,10 +713,16 @@ impl Flock {
             let at = self.birds[i].at();
             // The first may be a person, whom the big ones do not trust.
             let big = matches!(self.birds[i].rest, Rest::Big(..));
+            let holds = self.birds[i].meal.is_some();
             let scare = scares
                 .iter()
                 .find(|(p, near)| {
-                    let near = if big && *near == PERSON { WARY } else { *near };
+                    let near = match *near {
+                        PERSON if big => WARY,
+                        // For a deer that passes it does not leave its catch.
+                        near if big && holds => 0.4 * near,
+                        near => near,
+                    };
                     p.distance(at) < near
                 })
                 .map(|s| s.0);
