@@ -577,8 +577,10 @@ impl Plan {
             - 0.0060 * smooth(1.3, 1.7, around) * smooth(2.6, 2.2, around);
         let inner = smooth(0.0010, 0.0002, slot)
             * smooth(0.5, 0.9, n.dot(LEAN).abs()).max(smooth(0.0, -0.002, slot))
+            // The back of the neck grows on to the sack without a gap.
+            * smooth(1.15, 1.35, around)
             * above.max(sack);
-        c = c.lerp(vec3(0.68, 0.60, 0.58), 0.85 * inner);
+        c = c.lerp(vec3(0.80, 0.80, 0.82), 0.92 * inner);
         // Along the arms it is darker above, lighter to the sides.
         c = c.lerp(
             rust * 1.1,
@@ -963,7 +965,7 @@ fn mounds(q: Vec3, wide: [f32; 2], low: f32) -> f32 {
 }
 
 /// The same for all of them, on all cores.
-fn spread<A: Sync, B: Send>(all: &[A], each: impl Fn(&A) -> B + Sync) -> Vec<B> {
+pub(crate) fn spread<A: Sync, B: Send>(all: &[A], each: impl Fn(&A) -> B + Sync) -> Vec<B> {
     let many = std::thread::available_parallelism().map_or(4, usize::from);
     let part = all.len().div_ceil(many).max(1);
     std::thread::scope(|s| {
