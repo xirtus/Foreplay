@@ -241,7 +241,11 @@ impl Plan {
         let (hole, r) = (v(s.nostril.0), s.nostril.1);
         for hole in [hole, mirror(hole)] {
             // Round in front, with a slit that runs out to the side.
-            let slit = vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r;
+            let slit = if s.name == "male grey wolf" {
+                vec3(hole.x.signum() * 0.85, -0.50, -0.7) * r
+            } else {
+                vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
+            };
             carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
             carve(hole, hole + slit, 0.55 * r, 0.4 * r);
         }

@@ -112,38 +112,47 @@ pub(crate) const MALE: Skull = Skull {
     rows: &[
     // The brain case under the temple muscles, and the crest along it.
     (Mid(HEAD), [0.0, -215.0, 66.0], [0.0, -165.0, 70.0], 38.0, 36.0, 1.22, 30.0),
-    (Mid(HEAD), [0.0, -222.0, 95.0], [0.0, -168.0, 90.0], 21.0, 20.0, 2.00, 26.0),
+    (Mid(HEAD), [0.0, -222.0, 91.0], [0.0, -168.0, 89.0], 20.0, 20.0, 2.45, 26.0),
     // The forehead, broad and a little hollow along the middle, and the brows
     // that stand out over the eyes.
     (Mid(HEAD), [0.0, -166.0, 85.0], [0.0, -136.0, 74.0], 28.0, 23.0, 1.68, 24.0),
     (Side(HEAD), [26.0, -125.0, 75.5], [50.0, -148.0, 82.5], 10.5, 13.0, 1.0, 20.0),
     // The bridge of the muzzle: flat on top, from the stop to the nose.
-    (Mid(HEAD), [0.0, -122.0, 54.5], [0.0, -20.0, 28.5], 18.5, 13.8, 1.90, 14.0),
+    (Mid(HEAD), [0.0, -122.0, 54.5], [0.0, -20.0, 25.5], 18.0, 13.2, 1.70, 14.0),
     // The upper jaw, deep and blunt, that widens under the eyes.
-    (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 30.0, 23.5, 1.52, 14.0),
+    (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 28.0, 22.0, 1.44, 12.0),
     // Lips that hang a little, full where the whiskers grow.
-    (Side(HEAD), [18.5, -13.0, 9.0], [31.0, -58.0, 4.5], 16.8, 19.5, 1.0, 12.0),
-    (Side(HEAD), [31.0, -58.0, 4.5], [41.5, -118.0, 5.5], 19.5, 22.5, 1.0, 12.0),
+    (Side(HEAD), [20.5, -13.0, 6.0], [31.0, -58.0, 1.0], 16.6, 18.2, 1.0, 10.0),
+    (Side(HEAD), [31.0, -58.0, 1.0], [36.5, -118.0, 6.0], 18.0, 18.8, 1.0, 10.0),
     // The loose fold of the upper lip before the corner of the mouth.
-    (Side(HEAD), [33.5, -66.0, -6.0], [40.0, -92.0, -8.5], 13.5, 14.8, 1.0, 9.0),
+    (Side(HEAD), [32.0, -62.0, -9.0], [34.0, -90.0, -10.0], 13.0, 13.2, 1.0, 8.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -23.0, -14.5], [0.0, -92.0, -26.0], 13.5, 21.0, 1.85, 5.0),
-    (Side(HEAD), [22.0, -84.0, -21.5], [41.0, -152.0, -16.0], 16.5, 24.5, 1.0, 22.0),
+    (Mid(HEAD), [0.0, -24.0, -19.0], [0.0, -92.0, -28.0], 13.4, 18.5, 1.70, 5.0),
+    (Side(HEAD), [19.0, -84.0, -24.5], [36.0, -166.0, -17.0], 14.0, 18.0, 1.0, 12.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
-    (Side(HEAD), [46.0, -116.0, 27.0], [66.0, -152.0, 36.0], 11.5, 16.0, 1.0, 26.0),
-    (Side(HEAD), [55.0, -174.0, 24.0], [48.5, -138.0, -1.0], 30.0, 26.5, 0.95, 24.0),
+    (Side(HEAD), [42.0, -117.0, 32.0], [64.0, -154.0, 37.0], 11.0, 15.0, 1.0, 22.0),
+    // Full under the eye, down to the side of the bridge.
+    (Side(HEAD), [25.0, -104.0, 42.0], [38.0, -126.0, 45.0], 9.0, 9.0, 1.0, 14.0),
+    (Side(HEAD), [54.0, -186.0, 24.0], [46.0, -168.0, 0.0], 28.0, 20.0, 0.95, 14.0),
     // The fur that makes the head as broad as it looks: over the temples to
     // the ears, on the cheeks, and the ruff that hangs from them. A wolf's head
     // is 200 mm wide at the eyes and 240 mm at the cheeks, twice its skull
     // (from thirteen photographs, solved for one shape).
     (Side(HEAD), [48.0, -184.0, 78.0], [61.0, -222.0, 78.0], 32.0, 38.0, 1.0, 26.0),
     (Side(HEAD), [64.0, -180.0, 36.0], [80.0, -226.0, 34.0], 33.0, 46.0, 1.0, 28.0),
-    (Side(HEAD), [53.0, -172.0, -8.0], [76.0, -224.0, -14.0], 28.0, 45.0, 1.0, 30.0),
-    (Mid(HEAD), [0.0, -120.0, -24.0], [0.0, -178.0, -36.0], 20.0, 36.0, 1.25, 26.0),
+    (Side(HEAD), [54.0, -194.0, -8.0], [76.0, -228.0, -14.0], 28.0, 45.0, 1.0, 20.0),
+    (Mid(HEAD), [0.0, -124.0, -22.0], [0.0, -184.0, -34.0], 18.0, 34.0, 1.25, 20.0),
+    // From the root of the muzzle to the cheek, so that no pit is between them.
+    (Side(HEAD), [35.0, -126.0, 17.0], [48.0, -162.0, 14.0], 14.5, 21.0, 1.0, 16.0),
+    // Fur under the cheeks, that fills the way down to the throat.
+    (Side(HEAD), [42.0, -182.0, -32.0], [58.0, -212.0, -54.0], 25.0, 34.0, 1.0, 28.0),
+    (Mid(HEAD), [0.0, -158.0, -50.0], [0.0, -205.0, -72.0], 24.0, 36.0, 1.90, 26.0),
     // The nose, broader than it is high.
-    (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 9.4, 8.4, 2.28, 9.0),
-    (Mid(HEAD), [0.0, -12.0, 21.0], [0.0, -5.0, 20.5], 8.8, 7.6, 1.75, 6.0),
+    (Mid(HEAD), [0.0, -16.0, 26.0], [0.0, -3.5, 24.5], 9.2, 8.4, 2.55, 9.0),
+    (Mid(HEAD), [0.0, -12.0, 14.5], [0.0, -5.0, 14.0], 9.4, 8.2, 1.60, 8.0),
+    // The wings of the nostrils.
+    (Side(HEAD), [15.0, -15.0, 18.0], [14.4, -5.5, 15.8], 5.0, 4.4, 1.0, 5.0),
     ],
 };
 
@@ -236,14 +245,17 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         head,
         mask: None,
         cuts: Vec::new(),
-        mouth: skull.at([0.0, -10.0, -12.0]),
-        nostril: (skull.at([12.0, 4.0, 28.5]), 0.0054),
+        mouth: skull.at([0.0, -10.0, if male { -16.0 } else { -12.0 }]),
+        nostril: (skull.at([if male { 10.4 } else { 12.0 }, 4.0, if male { 21.6 } else { 28.5 }]), if male { 0.0055 } else { 0.0054 }),
         lips: (
-            [skull.at([0.0, -20.0, -8.0]), skull.at([0.0, -90.0, -15.0])],
+            [
+                skull.at([0.0, -20.0, if male { -9.6 } else { -8.0 }]),
+                skull.at([0.0, -90.0, if male { -17.0 } else { -15.0 }]),
+            ],
             0.0019,
         ),
         eye: skull.at([if male { 36.6 } else { 35.0 }, -138.0, 66.5]),
-        eye_radius: if male { 0.0119 } else { 0.0124 },
+        eye_radius: if male { 0.0130 } else { 0.0124 },
         gaze: [0.57, 0.05, 0.82],
         mass: if male { 45.0 } else { 40.0 },
         lean: 0.10,
