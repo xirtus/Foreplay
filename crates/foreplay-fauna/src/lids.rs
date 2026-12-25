@@ -932,8 +932,8 @@ impl Plan {
             },
             // Long and black-rimmed, half hidden by a heavy upper lid.
             (_, "giraffe") => Slit {
-                up: 0.54,
-                low: 0.70,
+                up: 0.30,
+                low: 0.56,
                 ends: [1.48, 1.34],
                 level: 0.80,
                 dark: [0.50, 0.80, 0.70],
@@ -1352,7 +1352,7 @@ impl Plan {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
             (_, "dromedary") => [4.0, 2.1],
-            (_, "giraffe") => [4.0, 1.5],
+            (_, "giraffe") => [7.0, 2.3],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],
