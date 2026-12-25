@@ -86,9 +86,10 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
             eyes = cams.iter_mut().map(|(n, c)| (*n, c.look(&game, &mut surfer, 2.0 * STEP))).collect();
         }
         if frame % 4 == 0 && game.time > end - 0.8 - strip.unwrap_or(0.0) {
-            let (corners, index) = surfer.draw(4.0 * STEP);
+            let (mut corners, index) = surfer.draw(4.0 * STEP);
             // the last seconds before the end as a row of pictures, five a second
             if strip.is_some_and(|s| game.time > end - s) && frame % 24 == 0 {
+                game.carries(&mut corners);
                 look.set_rider(&corners, index, &places);
                 for (name, eye) in &eyes {
                     let px = still(&mut look, (w, h), &game.moment(*eye, &mut surfer), None)?;
@@ -97,7 +98,8 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
             }
         }
     }
-    let (corners, index) = surfer.draw(1.0 / 120.0);
+    let (mut corners, index) = surfer.draw(1.0 / 120.0);
+    game.carries(&mut corners);
     look.set_rider(&corners, index, &places);
     let r = &game.ride;
     println!("{:?} {:.1} m from the curl, tube {:.1} s, {} points", r.state, r.ahead(&game.wave, game.time), r.tube, score.points);
@@ -111,7 +113,7 @@ pub fn run(dir: &str, view: Option<&str>, size: Option<&str>, time: Option<&str>
         if view.is_some_and(|v| v.split(',').any(|n| n == name)) {
             let (_, way) = surfer.eyes();
             let side = way.cross(Vec3::Y).normalize_or(Vec3::Z);
-            let [l, r] = surfer.eyeballs();
+            let [l, r] = surfer.eyeballs().map(|p| p + game.gone());
             let to = if name == "eye" { if l.dot(side) > r.dot(side) { l } else { r } } else { (l + r) * 0.5 };
             eyes.push((name, Eye { at: to + (way + side * 0.35).normalize() * near, to, up: Vec3::Y, fov, wet: 0.0, under: false }));
         }

@@ -385,7 +385,7 @@ pub fn face_dye(q: Vec3) -> (Vec3, f32) {
         0.040,
         (e - vec3(0.006, -0.004, 0.0)).length() + 0.013 * blot + 0.10 * (e.y - 0.01).max(0.0),
     );
-    c = blush(c, 0.78 * ring * (1.0 + 0.10 * blot));
+    c = blush(c, 0.68 * ring * (1.0 + 0.10 * blot));
     // The cheeks behind the corner of the mouth, and behind the ears.
     let cheek = (m - vec3(0.20, -0.27, 0.02)).length() + 0.035 * blot;
     let back = (m - vec3(0.19, 0.0, -0.21)).length() + 0.020 * blot;
@@ -591,6 +591,13 @@ impl Plan {
                 _ => NAPE,
             };
             put(on, p(a), p(b), [a[3], b[3]], a[4], 0.030);
+        }
+        // The throat hangs from the jaw to the chest, as deep as the chin.
+        for (bone, a, b, r) in [
+            (NAPE, [0.690, 1.470], [0.655, 1.330], [0.205, 0.235]),
+            (NECK, [0.655, 1.330], [0.640, 1.050], [0.235, 0.255]),
+        ] {
+            put(bone, mid(a[0], a[1]), mid(b[0], b[1]), r, 0.96, 0.08);
         }
         // The ridge of the back, hidden in fat but for the withers and hips.
         put(
@@ -833,10 +840,12 @@ pub fn hide() -> &'static Hide {
 
 /// Folds that hang round the neck: how far back from the ears, how deep, how
 /// wide, and how far up they reach on the standing animal.
-const FOLDS: [[f32; 4]; 3] = [
-    [-0.415, 0.036, 0.034, 1.16],
-    [-0.540, 0.024, 0.030, 1.02],
-    [-0.670, 0.028, 0.034, 1.18],
+const FOLDS: [[f32; 4]; 5] = [
+    [-0.400, 0.042, 0.034, 1.16],
+    [-0.485, 0.020, 0.022, 0.96],
+    [-0.560, 0.034, 0.030, 1.10],
+    [-0.670, 0.036, 0.034, 1.18],
+    [-0.775, 0.020, 0.028, 0.98],
 ];
 
 impl Hide {
@@ -864,6 +873,9 @@ impl Hide {
         }
         if d.abs() < 0.06 {
             d += folds(m);
+            if on_head {
+                d += cheek(q);
+            }
             // Heavy flesh is never smooth.
             d += 0.0050 * noise(p * 4.5) + 0.0026 * noise(p * vec3(11.0, 11.0, 14.0));
         }
@@ -874,6 +886,29 @@ impl Hide {
         }
         d
     }
+}
+
+/// Loose skin hangs in folds from under the eye down the cheek: how deep they
+/// are at a place on its head.
+fn cheek(q: Vec3) -> f32 {
+    if q.x.abs() < 0.10 || q.z.abs() > 0.30 {
+        return 0.0;
+    }
+    let sway = 0.012 * noise(q * 7.0) + 0.004 * noise(q * 19.0);
+    let one = |[at, deep, wide, low]: [f32; 4]| {
+        let x = q.z - at - 0.16 * (q.y + 0.20) - sway;
+        let x = if x > 0.0 { x / wide } else { -x / (1.9 * wide) };
+        let on = smooth(-0.075, -0.150, q.y) * smooth(low - 0.06, low + 0.05, q.y);
+        deep * on * (-x * x).exp()
+    };
+    [
+        [-0.030, 0.0110, 0.012, -0.36],
+        [-0.085, 0.0095, 0.012, -0.40],
+        [-0.140, 0.0070, 0.014, -0.34],
+    ]
+    .map(one)
+    .iter()
+    .sum()
 }
 
 /// How much is missing there for the folds of its skin.
@@ -891,7 +926,7 @@ fn folds(m: Vec3) -> f32 {
             } else {
                 -x / wide * 0.7
             };
-            let on = smooth(top, top - 0.22, m.y) * smooth(0.36, 0.48, m.y + 0.2 * m.x);
+            let on = smooth(top, top - 0.22, m.y) * smooth(0.30, 0.40, m.y + 0.2 * m.x);
             deep += d * on * (-v * v * 1.4 - 0.5 * v).exp();
         }
     }
@@ -1004,7 +1039,7 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
     let on = smooth(-0.44, -0.30, p.z - BROW.z) * smooth(0.95, 0.80, q.length());
     if on > 0.0 {
         let (face, w) = face_dye(q);
-        c = c.lerp(face, on);
+        c = c.lerp(face * (1.0 - 0.35 * smooth(0.003, 0.010, cheek(q))), on);
         wet += (w - wet) * on;
     }
     if m.y < 0.10 {
