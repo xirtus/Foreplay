@@ -15,6 +15,7 @@ use bevy_math::Vec3;
 use foreplay_people::{FaceMuscles, MicroPulse};
 use foreplay_people::basis::head_size_offset;
 
+use crate::hair_edit::{Dye, HairEdit, Touch, Work};
 use crate::aging::{AGE_CONTROLS, AGE_PRESETS, AgeControls, age_head, creases_of};
 use crate::face_anthropometry::{FluctuatingAsymmetry, NaturalHairTone};
 use crate::face_build::{FaceBuild, FaceShift};
@@ -32,7 +33,7 @@ use crate::people_bridge::{
 use crate::person_draft::FaceMix;
 use crate::person_looks::{Looks, TeethLook};
 use crate::portrait::{Scene, Shadows, Shot, Stage, View};
-use crate::scalp_hair::{GrownStrand, HairOpacityMap, HairStyle};
+use crate::scalp_hair::{GrownStrand, HairLoss, HairOpacityMap, HairStyle};
 use crate::{PersonaBodyPreset, PersonaShapeSpace, preset_coefficients};
 
 /// A face as it is being edited: someone from the cast, and every change.
@@ -387,9 +388,173 @@ pub struct Picture {
     /// How long it took to draw.
     pub took: std::time::Duration,
     pub(crate) stage: Stage,
+    hair: Arc<HairMap>,
+}
+
+/// Where the hair of a picture is: every so many hairs, with their roots.
+#[derive(Debug, Default)]
+struct HairMap {
+    hairs: Vec<PlacedHair>,
+    /// What is nearest to the camera: metres, per block of the picture.
+    front: Vec<f32>,
+    /// The same for skin alone.
+    skin: Vec<f32>,
+    across: usize,
+    block: f32,
+    /// Metres per centimetre of the mean head.
+    scale: f32,
+}
+
+#[derive(Debug)]
+struct PlacedHair {
+    /// On the mean head, cm.
+    root: Vec3,
+    /// Pixels, metres from the camera, and mean-head cm along the hair and
+    /// straight from the root.
+    points: Vec<[f32; 5]>,
+}
+
+/// What a tool does to the hair under it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HairTool {
+    /// Cuts the hair off right there.
+    Scissors,
+    /// Grows it by this many times.
+    Grow(f32),
+    /// Combs it along the move of the mouse.
+    Comb,
+    /// Linear colour, and how strong.
+    Dye([f32; 3], f32),
+}
+
+/// A brush reaches this far into the hair, metres.
+const LAYER: f32 = 0.025;
+/// Scissors go through all of it, up to the skin.
+const THROUGH: f32 = 1.0;
+
+impl HairMap {
+    fn new(hair: &[GrownStrand], skin: &[Vec3], stage: &Stage, [w, h]: [usize; 2], scale: f32) -> Self {
+        const HAIRS: usize = 6000;
+        let block = (h as f32 / 90.0).max(2.0);
+        let across = (w as f32 / block).ceil() as usize;
+        let down = (h as f32 / block).ceil() as usize;
+        let mut map = Self { hairs: Vec::new(), front: vec![f32::MAX; across * down], skin: Vec::new(), across, block, scale };
+        let project = |p: Vec3| stage.camera.project(p, w, h);
+        for (x, y, z) in skin.iter().filter_map(|p| project(*p)) {
+            if let Some(i) = map.block_at([x, y]) {
+                map.front[i] = map.front[i].min(z);
+            }
+        }
+        map.skin = map.front.clone();
+        for g in hair.iter().step_by(hair.len().div_ceil(HAIRS).max(1)) {
+            let mut points = Vec::new();
+            let mut gone = 0.0;
+            let mut last = g.strand.points[0];
+            for &p in &g.strand.points {
+                gone += p.distance(last) / scale;
+                last = p;
+                let Some((x, y, z)) = project(p) else { break };
+                if let Some(i) = map.block_at([x, y]) {
+                    map.front[i] = map.front[i].min(z);
+                }
+                points.push([x, y, z, gone, p.distance(g.strand.points[0]) / scale]);
+            }
+            map.hairs.push(PlacedHair { root: g.root, points });
+        }
+        map
+    }
+
+    fn block_at(&self, at: [f32; 2]) -> Option<usize> {
+        let [x, y] = at.map(|v| (v / self.block).floor());
+        let i = (y.max(0.0) as usize) * self.across + x.max(0.0) as usize;
+        (x >= 0.0 && y >= 0.0 && (x as usize) < self.across && i < self.front.len()).then_some(i)
+    }
+
+    /// The hairs that pass within `reach` pixels of `at` and lie at most `deep`
+    /// metres behind what can be seen: their roots, and how far they are from it
+    /// there (cm), along the hair and straight.
+    fn under(&self, at: [f32; 2], reach: f32, deep: f32) -> Vec<(Vec3, [f32; 2])> {
+        let hit = |hair: &PlacedHair| {
+            hair.points.windows(2).find_map(|s| {
+                // The spot of this piece of hair that is nearest to the brush.
+                let d = [s[1][0] - s[0][0], s[1][1] - s[0][1]];
+                let to = [at[0] - s[0][0], at[1] - s[0][1]];
+                let t = ((d[0] * to[0] + d[1] * to[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-6)).clamp(0.0, 1.0);
+                if (to[0] - d[0] * t).hypot(to[1] - d[1] * t) > reach {
+                    return None;
+                }
+                let mid = |k: usize| s[0][k] + (s[1][k] - s[0][k]) * t;
+                let far = self.block_at([mid(0), mid(1)]).map_or(f32::MAX, |i| (self.front[i] + deep).min(self.skin[i] + 0.01));
+                (mid(2) < far).then(|| (hair.root, [mid(3), mid(4)]))
+            })
+        };
+        self.hairs.iter().filter_map(hit).collect()
+    }
 }
 
 impl Picture {
+    /// Whether there is hair within `reach` pixels of `at`.
+    #[must_use]
+    pub fn hair_at(&self, at: [f32; 2], reach: f32) -> bool {
+        !self.hair.under(at, reach, LAYER).is_empty()
+    }
+
+    /// What a tool with a brush of `reach` pixels does to the hair at `at`, when the
+    /// mouse goes `by` pixels there. Give each touch to [`crate::hair_edit::touch`].
+    #[must_use]
+    pub fn brush(&self, at: [f32; 2], reach: f32, by: [f32; 2], tool: HairTool) -> Vec<Touch> {
+        /// The ends of long hair say little about how it leaves the head.
+        const COMBED: f32 = 14.0;
+        let under = self.hair.under(at, reach, if tool == HairTool::Scissors { THROUGH } else { LAYER });
+        let Some(first) = self.hair.hairs.first().map(|_| &self.stage) else { return Vec::new() };
+        let basis = first.camera.basis;
+        let way = first.turn.transpose() * (basis.x_axis * by[0] - basis.y_axis * by[1]);
+        let way = way.normalize_or_zero();
+        if tool == HairTool::Comb && way == Vec3::ZERO {
+            return Vec::new();
+        }
+        // The brush in centimetres, where the hair is.
+        let far = self.hair.block_at(at).map_or(0.8, |i| self.hair.front[i]).min(3.0);
+        let wide = reach * far / (first.camera.focal * self.height as f32) / self.hair.scale;
+        let group = match tool {
+            HairTool::Scissors => 1.5,
+            HairTool::Dye(..) => wide.clamp(0.5, 1.2),
+            _ => wide.clamp(0.7, 2.0),
+        };
+        // Hairs that come together here may grow in many places: a touch for each.
+        let mut spots: Vec<(Vec3, Vec3, f32, f32)> = Vec::new();
+        for (root, [gone, straight]) in under {
+            let gone = if matches!(tool, HairTool::Dye(..)) { straight } else { gone };
+            if tool == HairTool::Comb && gone > COMBED {
+                continue;
+            }
+            match spots.iter_mut().find(|s| s.0.distance(root) < group) {
+                Some(s) => {
+                    s.1 += root;
+                    s.2 += gone;
+                    s.3 += 1.0;
+                }
+                None => spots.push((root, root, gone, 1.0)),
+            }
+        }
+        let touch = |(_, roots, gone, n): (Vec3, Vec3, f32, f32)| Touch {
+            at: roots / n,
+            reach: group * if matches!(tool, HairTool::Dye(..)) { 1.5 } else { 2.0 },
+            work: match tool {
+                HairTool::Scissors => Work::Cut((gone / n).max(0.3)),
+                HairTool::Grow(by) => Work::Length(by),
+                HairTool::Comb => Work::Comb(way),
+                HairTool::Dye(c, how) => {
+                    let mid = gone / n;
+                    // Near the skin the root is dyed too.
+                    let from = if mid - wide < 1.5 { 0.0 } else { mid - wide };
+                    Work::Dye(Dye { colour: Vec3::from(c), how, from, to: mid + wide })
+                }
+            },
+        };
+        spots.into_iter().map(touch).collect()
+    }
+
     /// The face move, as [`FaceControls::drag`] takes it, for a mouse move of
     /// `by` pixels on a point. With `depth`, up and down move it out of the face
     /// and into it.
@@ -466,6 +631,8 @@ struct HairKey {
     grey: f32,
     roots: f32,
     dye: f32,
+    loss: HairLoss,
+    edit: HairEdit,
     turn: [f32; 2],
 }
 
@@ -680,6 +847,8 @@ impl FaceStudio {
             grey: scene.grey(),
             roots: scene.params.dark_roots,
             dye: scene.params.hair_dye,
+            loss: scene.params.hair_loss(),
+            edit: scene.params.hair_edit.clone(),
             turn: [look.yaw, look.pitch],
         };
         if let Some(kept) = self
@@ -692,6 +861,8 @@ impl FaceStudio {
         }
         let (rgb, stage) =
             scene.draw_staged(Some(&sitter.rig), &calm.controls, sitter.height, &shot);
+        let scale = sitter.height / MEAN_HEIGHT_CM;
+        let hair = Arc::new(HairMap::new(&scene.hair, &scene.pos, &stage, [shot.width, shot.height], scale));
         if !look.fine && look.hair {
             self.hair = Some(KeptHair {
                 key,
@@ -700,7 +871,6 @@ impl FaceStudio {
                 light: [scene.hair_key, scene.hair_sky],
             });
         }
-        let scale = sitter.height / MEAN_HEIGHT_CM;
         let points = marks.into_iter().filter_map(|(name, side, at, normal)| {
             let placed = stage.place(at);
             let (x, y, z) = stage.camera.project(placed, shot.width, shot.height)?;
@@ -721,6 +891,7 @@ impl FaceStudio {
             fine: look.fine,
             took: began.elapsed(),
             stage,
+            hair,
         })
     }
 

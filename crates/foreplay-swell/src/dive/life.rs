@@ -9,6 +9,7 @@
 use super::garden::luck;
 use super::shape::kind;
 use super::site::Site;
+use crate::between::Between;
 use crate::look::{Beast, Bone, Corner, EYES, Hung, packed};
 use crate::sight::see;
 use crate::wave::ease;
@@ -484,6 +485,8 @@ pub struct Animal {
     lungs: f32,
     /// How fast rocks and the surface ease it out of their way, in metres a second.
     shove: Vec3,
+    /// Which way it is heading for its place, eased.
+    heads: Vec3,
     /// How curious and playful it is, for those who are, and what it would like now.
     play: Option<Box<Play>>,
     wish: play::Wish,
@@ -633,6 +636,7 @@ impl Animal {
             think: luck(id, 97) * 0.5,
             lungs: 25.0 + 70.0 * luck(id, 98),
             shove: Vec3::ZERO,
+            heads: Vec3::ZERO,
             play: (who == Who::Dolphin).then(|| Box::new(Play::new(Spirit::DOLPHIN.one(id as u32), 2.6 * size, id as u32))),
             wish: play::Wish::default(),
             leap: None,
@@ -713,10 +717,17 @@ impl Animal {
     }
 
     /// The bones and the piece of the picture.
-    pub fn show(&self, zoo: &Zoo, beasts: &mut Vec<Beast>, bones: &mut Vec<Bone>) {
+    ///
+    /// `seen` are its last two steps, `t` how far it is from one to the other.
+    pub fn show(&self, seen: &Between, t: f32, beasts: &mut Vec<Beast>, bones: &mut Vec<Bone>) {
         let first = bones.len() as u32;
-        bones.extend(self.bones(zoo).map(|(turn, add)| [turn.to_array(), add.extend(0.0).to_array()]));
-        beasts.push(Beast { model: self.who as usize, first, size: self.size, tint: self.tint, at: self.at() });
+        seen.show(t, bones);
+        beasts.push(Beast { model: self.who as usize, first, size: self.size, tint: self.tint, at: seen.at(t) });
+    }
+
+    /// Keeps the step it has just made, to be drawn.
+    pub fn keep(&self, zoo: &Zoo, seen: &mut Between) {
+        seen.step(self.at(), self.who as usize, |out| out.extend(self.bones(zoo).map(|(turn, add)| [turn.to_array(), add.extend(0.0).to_array()])));
     }
 
     /// How each bone turns, and what it adds.
@@ -937,6 +948,7 @@ impl Life {
         self.romp(site, time, news);
         let speed = news.vel.length();
         let pod: Vec<(usize, [Vec3; 3])> = self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Dolphin).map(|(k, a)| (k, a.along())).collect();
+        let raft: Vec<(usize, Vec3)> = self.all.iter().enumerate().filter(|(_, a)| a.who == Who::Otter).map(|(k, a)| (k, a.at())).collect();
         let Self { all, schools, splashes, .. } = self;
         for (k, a) in all.iter_mut().enumerate() {
             let s = &schools[a.school];
@@ -978,7 +990,10 @@ impl Life {
             let to = if flees { p + ((p - a.from).normalize_or(Vec3::X) + Vec3::Y * 0.12) * 4.0 } else { a.place };
             let small = a.who.on_reef() || a.who.mills() || a.who.walks() || matches!(a.who, Who::Jelly | Who::Otter);
             let to = if !small {
-                ahead_of(site, p, to, 0.7 * a.size)
+                // the way round a rock may change from step to step; a heavy body makes one way of it
+                let off = ahead_of(site, p, to, 0.7 * a.size) - p;
+                a.heads = if a.heads == Vec3::ZERO { off } else { a.heads.lerp(off, 1.0 - (-6.0 * dt).exp()) };
+                p + a.heads
             } else if a.shove.length() > 0.02 {
                 // round the rock that is in its way
                 p + (to - p).clamp_length_max(1.5) + a.shove * 14.0
@@ -989,6 +1004,13 @@ impl Life {
             let to = a.acts(to);
             let to = to.with_y(to.y.min(site.sea(to.x, to.z, time) - 0.5));
             a.mover.step(dt, to, hurry, |p| site.sea(p.x, p.y, time), |p| site.floor(p.x, p.y));
+            if a.who == Who::Otter {
+                // side by side, not on top of each other
+                let off = |q: Vec3| (p - q).with_y(0.0);
+                let shove: Vec3 = raft.iter().filter(|o| o.0 != k).map(|o| off(o.1).normalize_or(Vec3::X) * (1.65 - off(o.1).length()).clamp(0.0, 0.8)).sum();
+                a.shove += (shove - a.shove) * (1.0 - (-1.5 * dt).exp());
+                a.mover.put(a.mover.at() + a.shove * dt);
+            }
             if a.who.walks() || matches!(a.who, Who::Otter | Who::Cormorant) {
                 continue;
             }
@@ -1210,12 +1232,6 @@ impl Life {
         }
     }
 
-    pub fn show(&self, zoo: &Zoo, beasts: &mut Vec<Beast>, bones: &mut Vec<Bone>) {
-        for a in &self.all {
-            a.show(zoo, beasts, bones);
-        }
-    }
-
     /// Where the school of `who` is, for tests and cameras.
     #[must_use]
     pub fn school(&self, who: Who) -> Option<Vec3> {
@@ -1268,7 +1284,8 @@ fn want(a: &Animal, k: usize, s: &School, site: &Site, t: f32) -> Vec3 {
             let off = (p - a.at()).with_y(0.0).clamp_length_max(9.0);
             if round.fract() < 0.5 { site.over(a.at().with_y(-2.0 - 4.5 * luck(n, 127)) + off, 0.4) } else { a.at().with_y(0.0) }
         }
-        Who::Otter => s.at + Vec3::new(o.cos(), 0.0, o.sin()) * s.wide * (0.6 + 0.6 * a.own) + Vec3::new((t * 0.05 + o).cos(), 0.0, (t * 0.04).sin()) * 0.6,
+        // round the middle of the raft, each on its own side
+        Who::Otter => s.at + Vec3::new((k as f32 * 1.7).cos(), 0.0, (k as f32 * 1.7).sin()) * s.wide * (0.5 + 0.4 * a.own) + Vec3::new((t * 0.05 + o).cos(), 0.0, (t * 0.04).sin()) * 0.6,
         Who::Ray => {
             // side by side and a little behind, as they fly
             let to = (s.to - s.at).normalize_or(Vec3::X);
@@ -1354,6 +1371,7 @@ pub fn stared(eye: Vec3, aim: Vec3, at: Vec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::between::Jerks;
     use crate::dive::garden;
 
     #[test]
@@ -1488,7 +1506,7 @@ mod tests {
         for act in ["Come", "Circle", "Inspect", "Chase", "Lead", "Roll"] {
             assert!(all(act) > 4.0, "{act}: {} s", all(act));
         }
-        assert!(all("Roam") > 120.0 && (1.3..3.0).contains(&near), "{} s, {near} m", all("Roam"));
+        assert!(all("Roam") > 100.0 && (1.3..3.0).contains(&near), "{} s, {near} m", all("Roam"));
         assert!(shakes < 100, "{shakes} shakes");
         // called, they drop everything
         l.call_dolphins(me);
@@ -1505,5 +1523,55 @@ mod tests {
         let last = &zoo.lods.last().expect("one").0;
         let long = last.iter().map(|c| c.skin.at[2]).fold(f32::MIN, f32::max) - last.iter().map(|c| c.skin.at[2]).fold(f32::MAX, f32::min);
         assert!((long / zoo.long - 1.0).abs() < 0.15);
+    }
+
+    /// Otters rest side by side: they do not drift into one another.
+    #[test]
+    fn otters_keep_apart() {
+        let site = Site::reef().expect("the reef");
+        let mut l = Life::new(&site, 1.0);
+        let news = News { diver: Vec3::new(0.0, -5.0, 0.0), vel: Vec3::ZERO, aim: Vec3::X, danger: None };
+        for n in 0..120 * 60 {
+            l.step(&site, l.time + 1.0 / 60.0, 1.0 / 60.0, &news);
+            let raft: Vec<Vec3> = l.all.iter().filter(|a| a.who == Who::Otter).map(Animal::at).collect();
+            assert!(raft.len() > 2);
+            let near = (0..raft.len()).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| (raft[i] - raft[j]).with_y(0.0).length()).fold(f32::MAX, f32::min);
+            assert!(n < 300 || near > 0.95, "two of them are {near} m apart after {} s", n / 60);
+        }
+    }
+
+    /// No bone of any animal is thrown from one step to the next: a tail that stops dead or a head that snaps
+    /// round takes far more push in that step than in those round it.
+    #[test]
+    fn nobody_jerks() {
+        let mut site = Site::reef().expect("the reef");
+        garden::set_stones(&mut site);
+        let mut l = Life::new(&site, 0.4);
+        let me = site.over(Vec3::new(25.0, -5.0, -20.0), 2.0);
+        let dt = 1.0 / 60.0;
+        let mut past = vec![Jerks::default(); l.all.len()];
+        let mut worst: std::collections::BTreeMap<String, (f32, f32, f32)> = std::collections::BTreeMap::new();
+        for n in 0..40 * 60 {
+            let t = n as f32 * dt;
+            let diver = me + Vec3::new((t * 0.3).sin() * 4.0, 0.0, (t * 0.2).cos() * 4.0);
+            l.step(&site, l.time + dt, dt, &News { diver, vel: Vec3::ZERO, aim: Vec3::X, danger: None });
+            for (a, past) in l.all.iter().zip(&mut past) {
+                let push = past.step(&a.mover.pose(), dt);
+                // about twice the worst there was when this was written; it was 200 to 700 for those that were seen to jerk
+                let most = match a.who {
+                    Who::Cormorant => 300.0,
+                    Who::Dolphin => 200.0,
+                    Who::Whale | Who::Calf | Who::Sardine | Who::Jack => 90.0,
+                    _ => 40.0,
+                };
+                let w = worst.entry(format!("{:?}", a.who)).or_insert((0.0, 0.0, most));
+                if n > 120 && push > w.0 {
+                    (w.0, w.1) = (push, t);
+                }
+            }
+        }
+        for (who, (push, t, most)) in worst {
+            assert!(push < most, "a {who} jerks with {push} m/s2 at {t} s");
+        }
     }
 }

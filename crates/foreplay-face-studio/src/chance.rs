@@ -135,6 +135,7 @@ pub fn like(p: &PersonDraft, seed: u64, far: f32, keep: &HashSet<Area>) -> Perso
     {
         out.face.looks.hair = Some(c.hair);
         out.face.looks.hair_colour = Some(c.hair_colour);
+        out.face.looks.touches.clear();
     }
     if free(Area::Age) && far > 0.4 {
         let b = &mut out.face.build;
@@ -207,6 +208,7 @@ pub fn carried(from: &PersonDraft, to: &PersonDraft, keep: &HashSet<Area>) -> Pe
                 .looks
                 .hair_colour
                 .or(Some(own.hair_colour.to_array()));
+            out.face.looks.touches = from.face.looks.touches.clone();
         }
         if *area == Area::Eyes {
             out.face.looks.eyes = from.face.looks.eyes;

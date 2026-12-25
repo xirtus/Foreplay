@@ -17,6 +17,7 @@ use super::shark::{Act, Prey, Sharks};
 use super::site::{Beam, Site};
 use super::swim::{Diver, Event, Hands, STEP, TANK};
 use super::wreck;
+use crate::between::{Between, Pace};
 use crate::look::{Beast, Bone, Eye, Look, Mote, Piece, Push, Under};
 use crate::wave::ease;
 use bevy_math::{Quat, Vec3};
@@ -113,6 +114,13 @@ pub struct Dive {
     specks: Vec<Speck>,
     bones: Vec<Bone>,
     beasts: Vec<Beast>,
+    /// The last two steps of the animals, and of the sharks.
+    seen: [Vec<Between>; 2],
+    /// Seconds since the last step, which the picture is ahead of it.
+    pub ahead: f32,
+    pace: Pace,
+    /// Where the diver was when the figure took their pose.
+    posed: Vec3,
     motes: Vec<Mote>,
     blood: Blood,
     pieces: Vec<Piece>,
@@ -171,6 +179,10 @@ impl Dive {
             specks: Vec::new(),
             bones: Vec::new(),
             beasts: Vec::new(),
+            seen: [Vec::new(), Vec::new()],
+            ahead: 0.0,
+            pace: Pace::default(),
+            posed: start,
             motes: Vec::new(),
             blood: Blood::default(),
             pieces: Vec::new(),
@@ -359,6 +371,7 @@ impl Dive {
         let hands = if self.vitals.dead { Hands { go: Default::default(), rise: 0.0, sprint: false, ..*hands } } else { Hands { steady: b.draw, ..*hands } };
         let mut heard = Vec::new();
         self.diver.step(&self.site, t, &hands, strength, |e| heard.push(e));
+        self.pace.step(self.diver.at, dt);
         for e in heard {
             match e {
                 Event::Bubbles(much) => {
@@ -406,7 +419,9 @@ impl Dive {
             let h = 2.0 * dt;
             self.figure.loaded = self.harpoon.ready();
             self.figure.follow(&self.diver, self.aim, b.draw && !self.vitals.dead, h);
+            self.posed = self.diver.at;
             self.sea_life(h);
+            self.keep();
             self.small_things(h);
         }
         self.gun(b);
@@ -461,6 +476,29 @@ impl Dive {
                 self.say("Fended off");
             }
         }
+    }
+
+    /// Keeps the step the animals have just made, to be drawn.
+    fn keep(&mut self) {
+        let zoo = &self.zoo;
+        let [fish, sharks] = &mut self.seen;
+        fish.resize(self.life.all.len(), Between::default());
+        sharks.resize(self.sharks.all.len(), Between::default());
+        for (a, s) in self.life.all.iter().zip(fish).chain(self.sharks.all.iter().map(|s| &s.body).zip(sharks)) {
+            a.keep(zoo, s);
+        }
+    }
+
+    /// Seconds since animals, figure and small things made their last step: they make one of two.
+    fn late(&self) -> f32 {
+        self.ahead + if self.count.is_multiple_of(2) { 0.0 } else { STEP }
+    }
+
+    /// How far the diver has got since the figure took their pose.
+    fn gone(&self) -> Vec3 {
+        let off = self.diver.at - self.posed;
+        // one who was put somewhere else is not drawn on the way there
+        if off.length() < 0.5 { off + self.pace.vel * self.ahead } else { Vec3::ZERO }
     }
 
     fn wake_up(&mut self) {
@@ -677,20 +715,22 @@ impl Dive {
 
     /// Where the picture is taken from now; called once a picture.
     pub fn camera(&mut self, draws: bool, dt: f32) -> Eye {
+        let (gone, time) = (self.gone(), self.time + self.ahead);
+        let here = self.diver.at + self.pace.vel * self.ahead;
         let (d, aim) = (&self.diver, self.aim);
-        let sea = self.site.sea(d.at.x, d.at.z, self.time);
+        let sea = self.site.sea(here.x, here.z, time);
         let right = aim.cross(Vec3::Y).normalize_or(Vec3::X);
         let up = right.cross(aim);
         let k = self.figure.armed;
         let shake = Vec3::new((self.time * 71.0).sin(), (self.time * 83.0).cos(), 0.0) * self.shake * 0.035;
         if self.from == From::Eyes {
             let (eye, _) = self.figure.eyes();
-            let at = eye + aim * 0.07 + shake * 0.5;
+            let at = eye + gone + aim * 0.07 + shake * 0.5;
             return Eye { at, to: at + aim, up: Vec3::Y, fov: 78.0 - 14.0 * k, wet: 0.0, under: at.y < sea };
         }
         let fast = ease(1.5, 3.5, d.vel.length());
         // with the gun up it looks over the shoulder, not over the hips
-        let mid = d.at + d.ahead() * 0.42 * k;
+        let mid = here + d.ahead() * 0.42 * k;
         let back = (3.3 + 0.7 * fast) * (1.0 - k) + 1.35 * k;
         let side = 0.35 * (1.0 - k) + 0.62 * k;
         let want = mid + right * side + up * (0.62 * (1.0 - k) + 0.40 * k) - aim * back;
@@ -701,20 +741,20 @@ impl Dive {
         let free = self.site.hit(from, way / far.max(1e-3), far + 0.25).map_or(far, |h| (h - 0.25).max(0.35));
         let mut goal = from + way / far.max(1e-3) * free.min(far);
         // one side of the surface or the other, never across it
-        let top = self.site.sea(goal.x, goal.z, self.time);
+        let top = self.site.sea(goal.x, goal.z, time);
         let on_top = d.depth < 0.45 && aim.y > -0.45;
         goal.y = if on_top { goal.y.max(top + 0.32) } else { goal.y.min(top - 0.28) };
-        let s = self.seat.get_or_insert(goal - d.at);
+        let s = self.seat.get_or_insert(goal - here);
         let soft = 1.0 - (-dt * if draws { 14.0 } else { 8.0 }).exp();
-        *s = s.lerp(goal - d.at, soft);
+        *s = s.lerp(goal - here, soft);
         // it lags behind, but never on the far side of a rock
-        let far = (d.at + *s - from).length();
-        let way = (d.at + *s - from) / far.max(1e-3);
+        let far = (here + *s - from).length();
+        let way = (here + *s - from) / far.max(1e-3);
         if let Some(h) = self.site.hit(from, way, far + 0.2) {
-            *s = from + way * (h - 0.2).max(0.3) - d.at;
+            *s = from + way * (h - 0.2).max(0.3) - here;
         }
-        let mut at = d.at + *s;
-        let top = self.site.sea(at.x, at.z, self.time);
+        let mut at = here + *s;
+        let top = self.site.sea(at.x, at.z, time);
         let under = at.y < top;
         if (at.y - top).abs() < 0.12 {
             at.y = if under { top - 0.12 } else { top + 0.12 };
@@ -758,9 +798,13 @@ impl Dive {
     pub fn draw(&mut self, look: &mut Look, out: &wgpu::TextureView, size: (u32, u32), eye: Eye, dt: f32) {
         self.bones.clear();
         self.beasts.clear();
-        self.life.show(&self.zoo, &mut self.beasts, &mut self.bones);
-        for s in &self.sharks.all {
-            s.body.show(&self.zoo, &mut self.beasts, &mut self.bones);
+        if self.seen[0].len() != self.life.all.len() {
+            self.keep();
+        }
+        let (late, gone) = (self.late(), self.gone());
+        let t = late / (2.0 * STEP);
+        for (a, s) in self.life.all.iter().zip(&self.seen[0]).chain(self.sharks.all.iter().map(|s| &s.body).zip(&self.seen[1])) {
+            a.show(s, t, &mut self.beasts, &mut self.bones);
         }
         for b in &mut self.beasts {
             b.model += self.first_beast;
@@ -769,10 +813,16 @@ impl Dive {
         let own = self.from != From::Eyes;
         let (mut corners, index) = self.figure.draw(self.aim);
         let mut all = Shape { corners: std::mem::take(&mut corners), tris: index.to_vec() };
-        self.harpoon.draw(&mut all, &self.figure.spear);
+        for c in &mut all.corners {
+            c.at = (Vec3::from(c.at) + gone).to_array();
+        }
+        // a spear that sticks in a fish goes with it
+        let fish = if let Spear::In(id, ..) = self.harpoon.spear { id } else { u64::MAX };
+        let with = if fish >= SHARK { self.seen[1].get((fish - SHARK) as usize) } else { self.seen[0].get(fish as usize) };
+        self.harpoon.draw(&mut all, &self.figure.spear, with.map_or(Vec3::ZERO, |s| s.at(t) - s.at(1.0)));
         if !own {
             // the eyes look out of the head: nothing of it is drawn
-            let (head, _) = self.figure.eyes();
+            let head = self.figure.eyes().0 + gone;
             let near = |i: &u32| Vec3::from(all.corners[*i as usize].at).distance_squared(head) < 0.052;
             all.tris = all.tris.chunks_exact(3).filter(|t| !t.iter().any(near)).flatten().copied().collect();
         }
@@ -781,8 +831,8 @@ impl Dive {
             // they look at what matters most: a shark that comes, or where they are going
             let to = self.sharks.danger().unwrap_or(self.diver.at + self.aim * 8.0);
             let first = self.bones.len() as u32;
-            self.bones.extend(self.figure.looks_at(to, self.time));
-            let at = self.figure.eyes().0;
+            self.bones.extend(self.figure.looks_at(to - gone, self.time).map(|[turn, add]| [turn, [add[0] + gone.x, add[1] + gone.y, add[2] + gone.z, add[3]]]));
+            let at = self.figure.eyes().0 + gone;
             self.beasts.push(Beast { model: self.own_eyes, first, size: 1.0, tint: Vec3::ONE, at });
             self.beasts.push(Beast { model: self.own_hair, first: first + 2, size: 1.0, tint: Vec3::ONE, at });
         }
@@ -800,7 +850,7 @@ impl Dive {
         // each side of the surface has its own
         self.motes.extend(self.specks.iter().filter(|s| (s.kind == 2.0 || s.kind == 3.0) != eye.under).map(|s| {
             let left = (1.0 - s.age / s.lasts).clamp(0.0, 1.0);
-            Mote { at: s.at.to_array(), radius: s.size, kind: s.kind, strength: if s.kind == 0.0 { 1.0 } else { s.strength * left * ease(0.0, if s.kind == 2.0 { 0.04 } else { 0.15 }, s.age) }, luck: s.luck, flat: if s.kind == 0.0 { ease(0.004, 0.012, s.size) } else { 0.0 } }
+            Mote { at: (s.at + s.vel * late).to_array(), radius: s.size, kind: s.kind, strength: if s.kind == 0.0 { 1.0 } else { s.strength * left * ease(0.0, if s.kind == 2.0 { 0.04 } else { 0.15 }, s.age) }, luck: s.luck, flat: if s.kind == 0.0 { ease(0.004, 0.012, s.size) } else { 0.0 } }
         }));
         self.motes.sort_unstable_by(|a, b| Vec3::from(b.at).distance_squared(eye.at).total_cmp(&Vec3::from(a.at).distance_squared(eye.at)));
         let ends = self.figure.ends();
@@ -811,12 +861,12 @@ impl Dive {
         let deep = (-eye.at.y).max(0.0);
         let want = (deep * 0.030).exp().min(2.6);
         self.glare += (want - self.glare) * if dt <= 0.0 { 1.0 } else { 1.0 - (-dt * 0.9).exp() };
-        let (_, lamp) = self.figure.eyes();
+        let lamp = self.figure.eyes().1 + gone;
         look.draw_under(
             out,
             size,
             &Under {
-                time: self.time,
+                time: self.time + self.ahead,
                 eye,
                 exposure: self.glare * (1.0 - self.faint.clamp(0.0, 1.0)).powi(2),
                 focus: eye.at + (eye.to - eye.at).normalize_or(Vec3::X) * 8.0,
