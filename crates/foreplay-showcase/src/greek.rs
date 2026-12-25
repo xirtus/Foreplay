@@ -22,7 +22,6 @@ use std::f32::consts::{PI, TAU};
 pub const AREA_LO: Vec2 = Vec2::new(158.0, -90.0);
 pub const AREA_HI: Vec2 = Vec2::new(272.0, -4.0);
 
-const WHITE: [f32; 3] = [0.95, 0.945, 0.92];
 
 /// The 2D street plan.
 #[derive(Debug, Clone)]
@@ -216,65 +215,36 @@ fn lots(lay: &Layout, plan: &Plan) -> Vec<DistrictLot> {
     out
 }
 
-/// Lane paving draped on the ground as short level treads with risers
-/// between them (the steeper the lane, the taller the risers), grey flags
-/// with limewashed joints, whitewashed risers and edges.
-fn stepped_lane(m: &mut Mesh, lay: &Layout, pts: &[Vec2], hw: f32, lift: f32) {
-    let flags = Paint::new(mat::FLAG_WASHED, [0.56, 0.54, 0.50]).aux(1.0);
-    let lime = Paint::new(mat::PLASTER, WHITE);
+/// A lane as short level treads, each as high as the ground under its highest corner: crooked
+/// flags in thick limewash with white edges.
+/// The square has its own paving, so the treads stop at it.
+fn stepped_lane(m: &mut Mesh, lay: &Layout, pts: &[Vec2], hw: f32, lift: f32, square: (Vec2, f32)) {
     let tread = 0.9;
-    let mut prev: Option<(Vec2, Vec2, f32)> = None;
-    let mut s_acc = 0.0;
+    let mut count = 0u32;
     for w in pts.windows(2) {
         let (a, b) = (w[0], w[1]);
         let l = a.distance(b);
         let t = (b - a) / l.max(1e-5);
-        let n = Vec2::new(-t.y, t.x);
-        let k = (l / tread).ceil().max(1.0) as usize;
-        for j in 0..k {
-            let p0 = a + t * (l * j as f32 / k as f32);
-            let p1 = a + t * (l * (j + 1) as f32 / k as f32);
-            let mut y = f32::MIN;
-            for q in [p0 + n * hw, p0 - n * hw, p1 + n * hw, p1 - n * hw] {
-                y = y.max(lay.h(q.x, q.y));
+        let n = Vec2::new(t.y, -t.x);
+        let k = (l / tread).ceil().max(1.0);
+        let run = l / k;
+        for j in 0..k as i32 {
+            let p0 = a + t * (run * j as f32);
+            let p1 = p0 + t * run;
+            let mid = (p0 + p1) * 0.5;
+            if mid.distance(square.0) < square.1 - 0.35 {
+                continue;
             }
-            let y = y + lift;
-            let v = |p: Vec2, yy: f32| Vec3::new(p.x, yy, p.y);
-            let (s0, s1) = (s_acc, s_acc + p0.distance(p1));
-            s_acc = s1;
-            let mut tq = [v(p0 - n * hw, y), v(p0 + n * hw, y), v(p1 + n * hw, y), v(p1 - n * hw, y)];
-            let mut tu = [Vec2::new(s0, -hw), Vec2::new(s0, hw), Vec2::new(s1, hw), Vec2::new(s1, -hw)];
-            if (tq[1] - tq[0]).cross(tq[2] - tq[0]).y < 0.0 {
-                tq.reverse();
-                tu.reverse();
-            }
-            m.quad(tq, tu, &flags);
-            // riser to the previous tread
-            if let Some((q0, qn, py)) = prev {
-                let (lo, hi) = (py.min(y), py.max(y));
-                if hi - lo > 0.02 {
-                    let face = if y > py { -1.0 } else { 1.0 };
-                    let ff = Vec3::new(t.x, 0.0, t.y) * face;
-                    let mut quad = [v(q0 - qn * hw, lo), v(q0 + qn * hw, lo), v(q0 + qn * hw, hi), v(q0 - qn * hw, hi)];
-                    let nn = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
-                    if nn.dot(ff) < 0.0 {
-                        quad.reverse();
-                    }
-                    m.quad(quad, [Vec2::new(0.0, lo), Vec2::new(2.0 * hw, lo), Vec2::new(2.0 * hw, hi), Vec2::new(0.0, hi)], &lime);
-                }
-            }
-            // whitewashed kerbs down to the ground on both sides
-            for sd in [-1.0f32, 1.0] {
-                let (e0, e1) = (p0 + n * hw * sd, p1 + n * hw * sd);
-                let g = lay.h(e0.x, e0.y).min(lay.h(e1.x, e1.y)) - 0.15;
-                let mut quad = [v(e0, g), v(e1, g), v(e1, y + 0.005), v(e0, y + 0.005)];
-                let nn = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
-                if nn.dot(Vec3::new(n.x * sd, 0.0, n.y * sd)) < 0.0 {
-                    quad.reverse();
-                }
-                m.quad(quad, [Vec2::new(s0, g), Vec2::new(s1, g), Vec2::new(s1, y), Vec2::new(s0, y)], &lime);
-            }
-            prev = Some((p1, n, y));
+            let under = [p0, mid, p1].map(|p| [-1.0, -0.5, 0.0, 0.5, 1.0].map(|s| lay.h(p.x + n.x * hw * s, p.y + n.y * hw * s))).concat();
+            let y = under.iter().copied().fold(f32::MIN, f32::max) + lift;
+            // few sizes, so that few have to be grown
+            let drop = ((y - under.into_iter().fold(f32::MAX, f32::min) + 0.15) * 5.0).ceil() / 5.0;
+            let own = [("long", tread), ("wide", hw * 2.0), ("drop", drop.min(3.0)), ("seed", (count % 5) as f32)];
+            count += 1;
+            crate::riviera::bend(m, "white.tread", &own, y - drop, |p| {
+                let q = p0 + t * (p.z * run / tread) + n * p.x;
+                (Vec3::new(q.x, y + p.y, q.y), t.x.atan2(t.y))
+            });
         }
     }
 }
@@ -367,24 +337,15 @@ pub fn build(lay: &Layout) -> Greek {
     let mut foundations = std::mem::take(&mut dist.foundations);
     let mut life = std::mem::take(&mut dist.life);
     for (k, (pts, hw)) in plan.lanes.iter().enumerate() {
-        stepped_lane(m, lay, pts, *hw, 0.05 + 0.012 * k as f32);
+        stepped_lane(m, lay, pts, *hw, 0.05 + 0.012 * k as f32, plan.square);
     }
-    // the square: draped flagstones in 1 m cells, a little higher than the lanes
+    // the square, a little higher than the lanes
     let (sq, sr) = plan.square;
-    let flags = Paint::new(mat::FLAG_WASHED, [0.58, 0.56, 0.52]).aux(1.0);
-    let mut x = (sq.x - sr).floor();
-    while x < sq.x + sr {
-        let mut z = (sq.y - sr).floor();
-        while z < sq.y + sr {
-            if Vec2::new(x + 0.5, z + 0.5).distance(sq) < sr + 0.3 {
-                let cs = [Vec2::new(x, z), Vec2::new(x, z + 1.0), Vec2::new(x + 1.0, z + 1.0), Vec2::new(x + 1.0, z)];
-                let ps = cs.map(|q| Vec3::new(q.x, lay.h(q.x, q.y) + 0.14, q.y));
-                m.quad(ps, cs, &flags);
-            }
-            z += 1.0;
-        }
-        x += 1.0;
-    }
+    crate::riviera::bend(m, "white.square", &[("radius", sr + 0.3)], lay.h(sq.x, sq.y) - 0.2, |p| {
+        let (x, z) = (sq.x + p.x, sq.y + p.z);
+        let y = lay.h(x, z) + 0.14 + p.y;
+        (Vec3::new(x, y, z), 0.0)
+    });
     let (cc, cf) = plan.church;
     foundations.push(crate::town::chapel(m, lay, cc, cf, "white.chapel"));
     for (k, (p, face)) in plan.windmills.iter().enumerate() {
@@ -426,7 +387,8 @@ mod tests {
         println!("greek opaque {tris} tris, {} sets, {} foundations", g.content.instanced.len(), g.foundations.len());
         // 55 full riviera houses at about 8k triangles, and the windmills, taverna terrace and
         // path wall (606k together); the cluster DAG thins them with distance
-        assert!(tris < 650_000, "greek opaque {tris}");
+        // and the lanes and the square, flag by flag, 430k more
+        assert!(tris < 1_100_000, "greek opaque {tris}");
         assert_eq!(g.foundations.len(), lots.len() + 1 + plan.windmills.len());
         for (pts, bottom) in &g.foundations {
             for q in pts {
