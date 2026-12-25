@@ -245,7 +245,6 @@ const MISSISSIPPI: Form = Form {
     brow: 0.146,
     eye: vec3(0.100, 0.099, -0.706),
     teeth: &[
-        [0.050, 0.010, 1.0],
         [0.086, 0.030, 1.0],
         [0.124, 0.013, 1.0],
         [0.168, 0.010, 1.0],
@@ -562,7 +561,9 @@ impl Croc {
             let on = smooth(0.735, 0.755, s) * smooth(0.965, 0.93, s) * smooth(0.03, 0.0, d.abs());
             let over = q.y - line;
             let cap = (-((over - 0.030) / 0.026).powi(2)).exp() * smooth(0.77, 0.85, s);
-            d + on * (0.0090 * (-(over / 0.0040).powi(2)).exp() - 0.0070 * cap)
+            // The flap stands over it, with a soft lower lip along its edge.
+            let sill = (-((over + 0.0125) / 0.0060).powi(2)).exp() * smooth(0.87, 0.82, s);
+            d + on * (0.0135 * (-(over / 0.0048).powi(2)).exp() - 0.0070 * cap - 0.0035 * sill)
         };
         // The lips do not quite meet.
         let mut gap = self.mouth(q).abs() - if croc { 0.0016 } else { 0.0006 };
@@ -570,7 +571,11 @@ impl Croc {
             let (up, low) = self.lips(s);
             gap = gap.min((q.y - up).max(low - q.y) * 0.8);
         }
-        let deep = 0.020 * smooth(0.98, 0.90, s);
+        let mut deep = 0.020 * smooth(0.98, 0.90, s);
+        if !croc {
+            // At the very tip the lips are pressed shut: only a groove shows.
+            deep = 0.0025 + (deep - 0.0025) * smooth(0.075, 0.200, s);
+        }
         d = cut(d, gap.max(-d - deep), 0.0045);
         // Bulges over the roots of the great teeth.
         if d.abs() < 0.04 {
@@ -599,7 +604,7 @@ impl Croc {
     pub fn slit(self, e: Vec3) -> f32 {
         // An almond: long, with a corner ahead that dips and one behind.
         let long = if self == Self::Alligator {
-            0.0405
+            0.0365
         } else {
             0.0350
         };
@@ -608,12 +613,12 @@ impl Croc {
         let above = if self == Self::Crocodile {
             0.0128
         } else {
-            0.0150
+            0.0186
         };
         let below = if self == Self::Crocodile {
             0.0140
         } else {
-            0.0166
+            0.0200
         };
         let tall = if p.y > 0.0 { above } else { below };
         let t = p.x / long;
@@ -625,10 +630,21 @@ impl Croc {
         };
         let over = (p.x.abs() - long).max(0.0);
         let k = t.abs().min(1.0);
-        let edge = tall * (1.0 - k * k);
-        let lean = 2.0 * tall * k / long * (1.0 - k.powi(6));
+        // Rounder than a plain bow: the corners are blunt.
+        let n = 2.5;
+        let edge = tall * (1.0 - k.powf(n));
+        let lean = n * tall * k.powf(n - 1.0) / long * (1.0 - k.powi(6));
         let up = (p.y.abs() - edge) / (1.0 + lean * lean).sqrt();
         up.max(0.0).hypot(over) + up.min(0.0)
+    }
+
+    /// The line on which an alligator's lids meet ahead of the opening: how
+    /// much of it there is at a place from the ball.
+    fn fold(self, e: Vec3) -> f32 {
+        let x = e.x - 0.030;
+        let line = e.y + 0.004 + 0.30 * x + 3.0 * x.max(0.0).powi(2);
+        let wide = 0.0024 + 0.0034 * smooth(0.030, 0.045, x);
+        smooth(0.0, 0.006, x) * smooth(0.056, 0.046, x) * (-(line / wide).powi(2)).exp()
     }
 
     fn socket(self, d: f32, m: Vec3) -> f32 {
@@ -660,13 +676,30 @@ impl Croc {
                 (e.y - 0.07 * e.x) / (0.0255 + 0.0055 * up),
             );
             let x = (round.length() - 1.0) * 0.030 / 0.0019;
-            let crease = (-x * x).exp() * smooth(0.0, 0.010, e.z) * (1.5 - 0.5 * up);
-            d += 0.0042 * crease * smooth(0.006, 0.0, d.abs());
+            let own = noise(e * 48.0);
+            let x = x + 0.9 * own;
+            // Deep under the brow and below the front corner, shallow elsewhere.
+            let part = 0.62 + 0.38 * (e.y.atan2(e.x) * 2.0 - 1.3).cos();
+            let crease = (-x * x).exp() * smooth(0.0, 0.010, e.z) * (1.5 - 0.5 * up) * part;
+            d += 0.0046 * crease * smooth(0.006, 0.0, d.abs());
+            // Thin wrinkles run along with the lids.
+            let run = noise(vec3(s * 520.0, 4.0 * e.y.atan2(e.x), 2.0)) + 0.6 * own;
+            d += 0.0009
+                * run
+                * smooth(0.0045, 0.0080, s)
+                * smooth(0.030, 0.018, s)
+                * smooth(0.006, 0.0, d.abs());
+            // The upper lid hangs over the ball like a visor.
+            let visor = (s - 0.0035).hypot(out - BALL - 0.0052) - 0.0040;
+            d = join(d, visor.max(-e.z) + 0.006 * (1.0 - up), 0.0040);
             let back = -e.x - 0.034;
             let line = e.y + 0.004 + 0.36 * back;
             let on = smooth(-0.002, 0.004, back) * smooth(0.090, 0.055, back);
-            d += 0.0070 * on * (-(line / 0.0024).powi(2)).exp() * smooth(0.008, 0.0, d.abs());
+            let wide = 0.0050 - 0.0030 * smooth(0.0, 0.070, back);
+            d += 0.0125 * on * (-(line / wide).powi(2)).exp() * smooth(0.012, 0.0, d.abs());
         } else {
+            // Ahead the lids run on, closed, down to a pit before the eye.
+            d += 0.0075 * self.fold(e) * smooth(0.010, 0.0, d.abs());
             // Folds that run along with the lids.
             let own = noise(e * 70.0);
             for (at, deep, wide) in [(0.0135, 0.0022, 0.0016), (0.0225, 0.0016, 0.0020)] {
@@ -771,7 +804,7 @@ impl Croc {
             let k = self.slit(e);
             let turn = (e.y / 0.0170).atan2(e.x / 0.0350);
             let row = (-((k - 0.0050) / 0.0024).powi(2)).exp();
-            up += 0.0009 * row * (turn * 27.0 + 2.0 * noise(e * 60.0)).cos();
+            up += 0.0017 * row * (turn * 27.0 + 2.0 * noise(e * 60.0)).cos();
             // Small flat scales on the lids, drawn out along them.
             let flat = vec3(e.x * 0.62, k, e.z * 0.5) * 165.0;
             up += 0.0007
@@ -779,6 +812,11 @@ impl Croc {
                 * smooth(0.0065, 0.0095, k)
                 * (smooth(0.0, 0.55, cells(bent(flat, 0.35, 0.6)).0) - 0.5);
             up += 0.0005 * near * noise(e * 330.0);
+            // The front of the brow is knobbly.
+            let brow = (vec2(e.x - 0.050, e.y - 0.044) / vec2(0.050, 0.026)).length();
+            up += 0.0042
+                * smooth(1.0, 0.4, brow)
+                * (smooth(0.0, 0.45, cells(bent(q, 0.006, 30.0) * 62.0).0) - 0.4);
         }
         up
     }
@@ -792,8 +830,8 @@ impl Croc {
         let s = -q.z;
         let (top, side, pale, dark) = if gator {
             (
-                vec3(0.052, 0.053, 0.050),
-                vec3(0.075, 0.072, 0.062),
+                vec3(0.054, 0.059, 0.062),
+                vec3(0.074, 0.076, 0.072),
                 vec3(0.52, 0.345, 0.150),
                 vec3(0.016, 0.016, 0.016),
             )
@@ -860,6 +898,12 @@ impl Croc {
                 0.85 * smooth(0.0022, 0.0004, lip.abs()) * smooth(0.90, 0.70, s),
             );
         }
+        if gator {
+            // Where the grey of its snout ends, it is black in blotches.
+            let own = 0.6 * blot + noise(q * 52.0);
+            let band = (-((lip - 0.047) / 0.018).powi(2)).exp() * smooth(0.40, 0.16, s);
+            c = c.lerp(dark, 0.85 * band * smooth(-0.35, 0.35, own));
+        }
         let e = self.from_eye(m);
         if e.length() < 0.09 {
             let k = self.slit(e) + 0.0009 * noise(e * 260.0);
@@ -885,13 +929,29 @@ impl Croc {
             c = c.lerp(
                 pale * vec3(1.05, 1.0, 0.95),
                 edge * if gator {
-                    0.72 + 0.12 * low
+                    // Bead by bead, with dark between them.
+                    let turn = (e.y / 0.0170).atan2(e.x / 0.0350);
+                    let gap = (turn * 27.0 + 2.0 * noise(e * 60.0)).cos();
+                    (0.60 + 0.14 * low) * (0.45 + 0.55 * smooth(-0.7, 0.2, gap))
                 } else {
                     0.30 + 0.35 * low
                 },
             );
             c *= 1.0 - 0.75 * smooth(0.0026, 0.0010, k) * smooth(-0.0060, -0.0010, k).max(0.6);
-            if !gator {
+            if gator {
+                // Between the lids and the ball it is dark.
+                c = c.lerp(vec3(0.020, 0.014, 0.011), smooth(0.0016, 0.0002, k));
+                let fold = self.fold(e);
+                let beads = smooth(0.02, 0.10, self.fold(e * vec3(1.0, 0.55, 1.0)));
+                let own = smooth(-0.15, 0.25, noise(e * 230.0));
+                c = c.lerp(pale, 0.34 * beads * own * (1.0 - fold));
+                c *= 1.0 - 0.8 * smooth(0.35, 0.8, fold);
+            } else {
+                // So is the slit behind the corner.
+                let back = -e.x - 0.034;
+                let line = (e.y + 0.004 + 0.36 * back).abs();
+                let on = smooth(-0.002, 0.004, back) * smooth(0.080, 0.045, back);
+                c *= 1.0 - 0.85 * on * smooth(0.0040, 0.0012, line);
                 let corner = smooth(0.020, 0.034, e.x.abs()) * smooth(0.0030, -0.0005, k);
                 c = c.lerp(vec3(0.145, 0.060, 0.034), 0.75 * corner);
                 let under = (-((k - 0.0125) / 0.0030).powi(2)).exp() * smooth(0.0, -0.008, e.y);

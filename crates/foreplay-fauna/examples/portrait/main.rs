@@ -3105,8 +3105,9 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         );
         c.lerp(grass, smooth(hill + 0.008, hill - 0.012, d.y))
     };
+    let high = if shot.is_empty() { vec3(0.45, 0.75, 0.55) } else { vec3(0.40, 0.40, 0.82) };
     let sun = (
-        vec3(0.45, 0.75, 0.55),
+        high,
         vec3(3.5, 3.0, 2.4) * PI * 0.72,
         0.030,
     );

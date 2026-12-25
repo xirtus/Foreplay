@@ -77,17 +77,17 @@ pub fn slit(e: Vec3) -> f32 {
         p,
         vec2(-0.0012, -0.0012),
         vec2(0.0290, -0.0125),
-        0.0158,
+        0.0172,
         0.0013,
     );
     // The heavy upper lid lies over the top of the iris.
-    let over = p.y - (0.0098 - 0.22 * p.x - 9.0 * p.x * p.x);
+    let over = p.y - (0.0152 - 0.20 * p.x - 9.0 * p.x * p.x);
     -join(-round, -over, 0.006)
 }
 
 /// The rolls of skin round the lids: where they fold, how deep.
 const ROLLS: [[f32; 3]; 4] = [
-    [0.0110, 0.0046, 0.0034],
+    [0.0110, 0.0034, 0.0030],
     [0.0215, 0.0052, 0.0042],
     [0.0340, 0.0040, 0.0044],
     [0.0480, 0.0024, 0.0046],
@@ -159,12 +159,12 @@ const MOUTH: [[f32; 2]; 11] = [
     [0.075, -0.165],
     [0.125, -0.230],
     [0.155, -0.300],
-    [0.185, -0.360],
-    [0.240, -0.395],
-    [0.306, -0.385],
-    [0.370, -0.360],
-    [0.430, -0.345],
-    [0.520, -0.338],
+    [0.185, -0.372],
+    [0.240, -0.415],
+    [0.306, -0.410],
+    [0.370, -0.388],
+    [0.430, -0.374],
+    [0.520, -0.366],
 ];
 
 fn lips(z: f32) -> f32 {
@@ -175,10 +175,12 @@ fn lips(z: f32) -> f32 {
 #[must_use]
 pub fn mouth(q: Vec3) -> f32 {
     let rise = (lips(q.z + 0.008) - lips(q.z - 0.008)) / 0.016;
-    (q.y - lips(q.z)) / (1.0 + rise * rise).sqrt()
+    // The upper lip hangs lower at the sides than in the middle.
+    let hang = 0.030 * smooth(0.03, 0.15, q.x.abs()) * smooth(0.16, 0.30, q.z);
+    (q.y + hang - 0.010 - lips(q.z)) / (1.0 + rise * rise).sqrt()
 }
 
-const EAR: Vec3 = vec3(0.170, 0.085, -0.195);
+const EAR: Vec3 = vec3(0.176, 0.098, -0.197);
 
 /// An ear, from its middle: out, up and the way it opens.
 fn ear(m: Vec3) -> Vec3 {
@@ -199,9 +201,9 @@ pub fn head(q: Vec3) -> f32 {
     let bridge = limb(
         q * vec3(0.87, 1.0, 1.0),
         vec3(0.0, -0.050, -0.020),
-        vec3(0.0, -0.210, 0.340),
-        0.092,
-        0.085,
+        vec3(0.0, -0.215, 0.318),
+        0.082,
+        0.078,
     );
     d = join(d, bridge, 0.060);
     // The brows stand up over the forehead, a ridge runs from each down to the
@@ -215,23 +217,23 @@ pub fn head(q: Vec3) -> f32 {
         d,
         limb(
             m,
-            vec3(0.108, -0.022, 0.030),
-            vec3(0.088, -0.150, 0.380),
-            0.034,
-            0.036,
+            vec3(0.104, -0.040, 0.040),
+            vec3(0.086, -0.185, 0.365),
+            0.030,
+            0.030,
         ),
         0.034,
     );
     // The upper lip is two huge pads, the nostrils stand on them.
     d = join(
         d,
-        egg(m - vec3(0.098, -0.285, 0.360), vec3(0.116, 0.125, 0.146)),
+        egg(m - vec3(0.100, -0.304, 0.322), vec3(0.120, 0.122, 0.126)),
         0.060,
     );
     d = join(
         d,
-        egg(m - vec3(0.082, -0.178, 0.405), vec3(0.048, 0.034, 0.058)),
-        0.040,
+        egg(m - vec3(0.082, -0.182, 0.352), vec3(0.050, 0.038, 0.062)),
+        0.055,
     );
     // The lip runs back along the gums to the cheek.
     d = join(
@@ -242,30 +244,38 @@ pub fn head(q: Vec3) -> f32 {
     // Between the two pads it is only a groove.
     d = join(
         d,
-        egg(q - vec3(0.0, -0.270, 0.375), vec3(0.110, 0.108, 0.112)),
+        egg(q - vec3(0.0, -0.290, 0.336), vec3(0.110, 0.106, 0.104)),
         0.040,
     );
     // Lower jaw: wide in front for the tusks, and heavy behind.
-    let mut jaw = egg(m - vec3(0.070, -0.395, 0.310), vec3(0.108, 0.098, 0.138));
+    let mut jaw = egg(m - vec3(0.070, -0.375, 0.300), vec3(0.104, 0.088, 0.128));
     jaw = join(
         jaw,
         limb(
             m,
-            vec3(0.090, -0.445, 0.300),
-            vec3(0.105, -0.420, -0.020),
-            0.075,
-            0.135,
+            vec3(0.088, -0.402, 0.285),
+            vec3(0.105, -0.390, 0.020),
+            0.066,
+            0.098,
         ),
         0.060,
     );
     jaw = join(
         jaw,
-        egg(m - vec3(0.115, -0.400, -0.100), vec3(0.100, 0.165, 0.165)),
+        egg(m - vec3(0.118, -0.395, -0.120), vec3(0.098, 0.150, 0.145)),
         0.080,
     );
+    // Its jowl: the corner of the jaw with the flesh on it hangs down behind.
+    jaw = join(
+        jaw,
+        egg(m - vec3(0.122, -0.580, -0.200), vec3(0.100, 0.175, 0.125)),
+        0.085,
+    );
     // The floor of the mouth and the throat between its two halves.
-    let floor = egg(q - vec3(0.0, -0.400, 0.290), vec3(0.130, 0.095, 0.150))
-        .min(egg(q - vec3(0.0, -0.420, 0.000), vec3(0.180, 0.145, 0.290)));
+    let floor = egg(q - vec3(0.0, -0.375, 0.280), vec3(0.130, 0.090, 0.145)).min(egg(
+        q - vec3(0.0, -0.400, -0.030),
+        vec3(0.170, 0.125, 0.270),
+    ));
     jaw = join(jaw, floor, 0.060);
     d = join(d, jaw, 0.030);
     // The great muscle that shuts it.
@@ -287,7 +297,7 @@ pub fn head(q: Vec3) -> f32 {
     d = socket(d, m);
     // A nostril: a slanted opening in a raised rim, wide open now, up and
     // ahead. The air goes down and back from it.
-    let (a, b) = (vec3(0.0680, -0.170, 0.462), vec3(0.0980, -0.146, 0.420));
+    let (a, b) = (vec3(0.0660, -0.172, 0.412), vec3(0.0970, -0.150, 0.374));
     let ring = limb(m, a, b, 0.0230, 0.0200);
     d = join(d, ring, 0.024);
     let out = vec3(0.10, 0.62, 0.78);
@@ -295,7 +305,7 @@ pub fn head(q: Vec3) -> f32 {
     let pit = limb(
         m,
         a.lerp(b, 0.45) + out * 0.012,
-        vec3(0.076, -0.222, 0.385),
+        vec3(0.076, -0.226, 0.336),
         0.0190,
         0.0130,
     );
@@ -304,13 +314,13 @@ pub fn head(q: Vec3) -> f32 {
     d += 0.005 * smooth(0.030, 0.0, m.x) * smooth(0.34, 0.44, q.z) * smooth(-0.30, -0.22, q.y);
     // The small round ear on its stalk.
     let e = ear(m);
-    if e.length() < 0.13 {
-        let shell = egg(e, vec3(0.042, 0.057, 0.022));
-        let hollow = egg(e - vec3(0.0, 0.006, 0.0165), vec3(0.033, 0.047, 0.0225));
+    if e.length() < 0.16 {
+        let shell = egg(e, vec3(0.047, 0.071, 0.023));
+        let hollow = egg(e - vec3(0.0, 0.008, 0.0215), vec3(0.039, 0.061, 0.0235));
         let stalk = limb(
             e,
-            vec3(0.0, -0.030, 0.0),
-            vec3(0.0, -0.075, -0.004),
+            vec3(0.0, -0.040, 0.0),
+            vec3(0.0, -0.090, -0.004),
             0.0200,
             0.0330,
         );
@@ -319,9 +329,10 @@ pub fn head(q: Vec3) -> f32 {
     if d.abs() < 0.02 {
         let on = snout(q);
         if on > 0.0 {
-            d += 0.0024 * on * smooth(0.0052, 0.0012, root(q).0);
+            d += 0.0036 * on * smooth(0.0052, 0.0012, root(q).0);
             // Between the pits the muzzle is all bumps.
-            d -= 0.0030 * on * noise(q * 64.0).max(-0.3);
+            let own = q * 78.0 + 0.35 * flow(q * 40.0);
+            d += 0.0042 * on * (seams(own, 0.55) - 0.3) - 0.0020 * on * noise(q * 45.0);
         }
         d += 0.0022 * noise(q * 21.0) + 0.0011 * noise(q * 47.0);
     }
@@ -331,7 +342,7 @@ pub fn head(q: Vec3) -> f32 {
 /// Where the bristles stand: on the lips and the front of the chin.
 #[must_use]
 pub fn snout(q: Vec3) -> f32 {
-    smooth(0.24, 0.36, q.z) * smooth(-0.165, -0.215, q.y)
+    smooth(0.20, 0.36, q.z) * smooth(-0.150, -0.260, q.y)
 }
 
 const PORES: f32 = 0.0150;
@@ -354,8 +365,8 @@ pub fn root(q: Vec3) -> (f32, Vec3) {
     best
 }
 
-const HIDE: Vec3 = vec3(0.078, 0.060, 0.058);
-const PINK: Vec3 = vec3(0.36, 0.155, 0.105);
+const HIDE: Vec3 = vec3(0.078, 0.058, 0.050);
+const PINK: Vec3 = vec3(0.285, 0.145, 0.112);
 
 /// The colour of its head, and how wet it is, 0..1.
 #[must_use]
@@ -368,33 +379,33 @@ pub fn face_dye(q: Vec3) -> (Vec3, f32) {
     let low = smooth(-0.36, -0.56, q.y + 0.03 * blot);
     c = blush(c, 0.60 * low);
     let lip = smooth(0.030, 0.0, mouth(q).abs() + 0.008 * blot) * smooth(-0.02, 0.05, q.z);
-    c = blush(c, 0.45 * lip);
+    c = blush(c, 0.45 * lip * smooth(0.12, 0.24, q.z));
     // Their pits are dark, the nostrils pink within.
     let on = snout(q);
     if on > 0.0 {
         c *= 1.0 - 0.45 * on * smooth(0.0050, 0.0015, root(q).0);
     }
-    let nose = (m - vec3(0.080, -0.180, 0.415)).length();
+    let nose = (m - vec3(0.080, -0.182, 0.368)).length();
     c = blush(c, 0.7 * smooth(0.034, 0.018, nose));
     let e = ear(m);
     let within = smooth(0.0, 0.006, e.z + 0.002) * smooth(0.075, 0.055, e.length());
-    c = blush(c, 0.80 * within);
+    c = blush(c, 0.95 * within);
     let e = from_eye(m);
     let ring = smooth(
-        0.098,
-        0.040,
+        0.078,
+        0.034,
         (e - vec3(0.006, -0.004, 0.0)).length() + 0.013 * blot + 0.10 * (e.y - 0.01).max(0.0),
     );
-    c = blush(c, 0.68 * ring * (1.0 + 0.10 * blot));
+    c = blush(c, 0.60 * ring * (1.0 + 0.10 * blot));
     // The cheeks behind the corner of the mouth, and behind the ears.
     let cheek = (m - vec3(0.20, -0.27, 0.02)).length() + 0.035 * blot;
     let back = (m - vec3(0.19, 0.0, -0.21)).length() + 0.020 * blot;
-    let speck = 1.0 - 0.6 * smooth(0.2, 0.5, noise(q * 48.0));
+    let speck = 1.0 - 0.35 * smooth(-0.1, 0.6, noise(q * 95.0));
     c = blush(
         c,
-        0.42 * speck * smooth(0.17, 0.05, cheek).max(smooth(0.11, 0.05, back)),
+        0.26 * speck * smooth(0.17, 0.05, cheek).max(smooth(0.11, 0.05, back)),
     );
-    let mut wet = 0.35;
+    let mut wet = 0.16;
     if e.length() < 0.07 && e.z > -0.004 {
         let s = slit(e);
         // The creases keep the dirt.
@@ -434,7 +445,12 @@ pub fn grain(q: Vec3) -> f32 {
     let e = from_eye(m);
     let near = smooth(0.085, 0.030, e.length());
     let bend = m + 0.0016 * flow(m * 95.0);
-    let mut deep = 0.000_34 * seams(bend * 150.0, 0.30) + 0.000_16 * seams(bend * 420.0, 0.34);
+    // Drawn out up and down, as the skin hangs, smoother out on the muzzle.
+    let long = vec3(1.0, 0.27, 1.20);
+    let much = (1.0 - 0.6 * snout(q)) * smooth(0.055, 0.105, ear(m).length()).max(0.25);
+    let mut deep = much * 0.000_62 * seams(bend * long * 185.0, 0.42)
+        + 0.000_30 * seams(bend * vec3(1.0, 0.8, 0.8) * 270.0, 0.34)
+        + 0.000_12 * seams(bend * 420.0, 0.34);
     deep *= 1.0 - 0.75 * near;
     if near > 0.0 {
         // Lines that follow the lids.
@@ -841,11 +857,11 @@ pub fn hide() -> &'static Hide {
 /// Folds that hang round the neck: how far back from the ears, how deep, how
 /// wide, and how far up they reach on the standing animal.
 const FOLDS: [[f32; 4]; 5] = [
-    [-0.400, 0.042, 0.034, 1.16],
-    [-0.485, 0.020, 0.022, 0.96],
-    [-0.560, 0.034, 0.030, 1.10],
-    [-0.670, 0.036, 0.034, 1.18],
-    [-0.775, 0.020, 0.028, 0.98],
+    [-0.425, 0.050, 0.034, 1.16],
+    [-0.500, 0.005, 0.022, 0.90],
+    [-0.590, 0.012, 0.034, 1.05],
+    [-0.690, 0.008, 0.036, 1.10],
+    [-0.790, 0.007, 0.030, 0.98],
 ];
 
 impl Hide {
@@ -894,7 +910,7 @@ fn cheek(q: Vec3) -> f32 {
     if q.x.abs() < 0.10 || q.z.abs() > 0.30 {
         return 0.0;
     }
-    let sway = 0.012 * noise(q * 7.0) + 0.004 * noise(q * 19.0);
+    let sway = 0.042 * noise(q * 8.0) + 0.010 * noise(q * 21.0);
     let one = |[at, deep, wide, low]: [f32; 4]| {
         let x = q.z - at - 0.16 * (q.y + 0.20) - sway;
         let x = if x > 0.0 { x / wide } else { -x / (1.9 * wide) };
@@ -902,9 +918,9 @@ fn cheek(q: Vec3) -> f32 {
         deep * on * (-x * x).exp()
     };
     [
-        [-0.030, 0.0110, 0.012, -0.36],
-        [-0.085, 0.0095, 0.012, -0.40],
-        [-0.140, 0.0070, 0.014, -0.34],
+        [-0.020, 0.0085, 0.040, -0.37],
+        [-0.085, 0.0050, 0.026, -0.40],
+        [-0.140, 0.0026, 0.014, -0.34],
     ]
     .map(one)
     .iter()
@@ -918,8 +934,7 @@ fn folds(m: Vec3) -> f32 {
     if m.z > 0.75 {
         for (i, [at, d, wide, top]) in FOLDS.into_iter().enumerate() {
             // They hang down and a little ahead, each over the next.
-            let x = m.z - BROW.z - at + 0.12 * (m.y - 0.75) - 0.30 * (m.y - 0.80).powi(2)
-                + wave * 1.3
+            let x = m.z - BROW.z - at - 0.08 * (m.y - 0.75) + wave * 1.3
                 - 0.012 * (i as f32 * 2.1 + m.y * 9.0).sin();
             let v = if x > 0.0 {
                 x / wide * 1.5
@@ -1014,11 +1029,11 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
     let low = smooth(0.78, 0.44, m.y + 0.09 * blot) * smooth(0.10, 0.34, m.y);
     let inside = smooth(0.30, 0.18, m.x) * smooth(0.62, 0.40, m.y);
     let speck = smooth(0.25, 0.55, noise(p * 46.0)) * (1.0 - 0.5 * low);
-    c = blush(c, 0.62 * low.max(inside) * (1.0 - 0.75 * speck));
+    c = blush(c, (0.38 * low).max(0.60 * inside) * (1.0 - 0.75 * speck));
     let deep = folds(m);
     c = blush(
         c * (1.0 - 0.25 * smooth(0.004, 0.020, deep)),
-        0.22 * smooth(0.003, 0.014, deep),
+        0.10 * smooth(0.003, 0.014, deep),
     );
     // Old scars of their fights.
     for [y, z, up, along, wide] in SCARS {
@@ -1035,11 +1050,11 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
             );
         }
     }
-    let mut wet = 0.35;
+    let mut wet = 0.16;
     let on = smooth(-0.44, -0.30, p.z - BROW.z) * smooth(0.95, 0.80, q.length());
     if on > 0.0 {
         let (face, w) = face_dye(q);
-        c = c.lerp(face * (1.0 - 0.35 * smooth(0.003, 0.010, cheek(q))), on);
+        c = c.lerp(face * (1.0 - 0.35 * smooth(0.004, 0.012, cheek(q))), on);
         wet += (w - wet) * on;
     }
     if m.y < 0.10 {
@@ -1061,7 +1076,7 @@ pub fn wrinkle(p: Vec3) -> f32 {
     let leg = smooth(0.60, 0.40, m.y);
     // Cells drawn out up and down on the body, across on the legs.
     let shape = vec3(1.0, 0.62 + 0.75 * leg, 1.15 - 0.35 * leg);
-    -0.000_45 * seams(bend * shape * 95.0, 0.30) - 0.000_20 * seams(bend * 300.0, 0.34)
+    -0.000_75 * seams(bend * shape * 125.0, 0.36) - 0.000_25 * seams(bend * shape * 260.0, 0.34)
 }
 
 /// The body of one, as a game needs it.
