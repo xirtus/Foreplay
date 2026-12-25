@@ -714,7 +714,12 @@ impl Life {
         // Never into a wave or a hill that comes.
         let next = |t: f32| top(at + self.way.with_y(0.0) * t);
         let floor = below.max(next(0.4)).max(next(0.8)) + 0.10 * self.kind.arm.tips * 0.004;
-        let skim = floor + 0.25 + 0.08 * (self.time * 0.9 + self.own * 9.0).sin();
+        // Brown pelicans glide 0.33 m over the water, give or take 0.05, and
+        // beat at 0.52 give or take 0.10: Hainsworth 1988, J Exp Biol 135:431.
+        // Up on its beats and down as it glides, then.
+        let swing = (self.time * 0.9 + self.own * 9.0).sin() + (self.time * 0.37 + self.own).sin();
+        let beats = self.fly.beat.min(1.0);
+        let skim = floor + 0.20 + 0.19 * beats + (0.05 + 0.05 * beats) * swing;
         // As fast through the air as it likes: slowly over the ground against
         // the wind, and fast with it.
         let mut speed = self.fly.wind.makes(self.way, at.y, m.speed);
@@ -827,7 +832,9 @@ impl Life {
         }
         let t = self.time + 13.0 * self.own;
         let tired = (t * 0.31).sin() + (t * 0.127).sin() > 1.0;
-        let bursts = (t / 5.5).fract() < 0.55;
+        // No two bursts are as long as each other: how long is a guess.
+        let uneven = t + 1.3 * (0.43 * t).sin() + 0.35 * (1.07 * t + 5.0 * self.own).sin();
+        let bursts = (uneven / 5.5).fract() < 0.55;
         match self.wish {
             Wish::Skim { .. } if self.kind.draft > 0.0 => f32::from(bursts || m.busy) * 0.75,
             _ => f32::from(tired != m.busy) * 0.8,

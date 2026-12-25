@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Couple dancing: waltz, Viennese waltz, foxtrot, quickstep and tango round
-//! the room, rumba, cha-cha and jive on the spot. No clips.
+//! the room, rumba, cha-cha, jive and salsa on the spot. No clips.
 //!
 //! A figure is written the way dance books write it ([`crate::figures`]):
 //! which way each step goes, how far the couple turns by then, how high they
@@ -44,14 +44,18 @@ pub enum Style {
     Rumba,
     ChaCha,
     Jive,
+    Salsa,
 }
 
 impl Style {
-    pub const ALL: [Self; 8] =
-        [Self::Waltz, Self::VienneseWaltz, Self::Foxtrot, Self::Quickstep, Self::Tango, Self::Rumba, Self::ChaCha, Self::Jive];
+    pub const ALL: [Self; 9] = [
+        Self::Waltz, Self::VienneseWaltz, Self::Foxtrot, Self::Quickstep, Self::Tango, Self::Rumba, Self::ChaCha, Self::Jive,
+        Self::Salsa,
+    ];
 
     /// Music as it is played for this dance: the middle of the tempos the
-    /// World DanceSport Federation allows.
+    /// World DanceSport Federation allows, and for salsa what a real couple
+    /// danced to ([`crate::figures`]).
     #[must_use]
     pub fn beat(self) -> Beat {
         let (bars, per_bar) = match self {
@@ -63,6 +67,7 @@ impl Style {
             Self::Rumba => (26.0, 4),
             Self::ChaCha => (31.0, 4),
             Self::Jive => (43.0, 4),
+            Self::Salsa => (41.5, 4),
         };
         Beat::new(bars * f64::from(per_bar), per_bar)
     }
@@ -74,7 +79,7 @@ impl Style {
     }
 
     pub(crate) fn latin(self) -> bool {
-        matches!(self, Self::Rumba | Self::ChaCha | Self::Jive)
+        matches!(self, Self::Rumba | Self::ChaCha | Self::Jive | Self::Salsa)
     }
 
     /// The longest a body takes from foot to foot, seconds: a tango waits,
@@ -83,14 +88,27 @@ impl Style {
         if self == Self::Tango { 0.50 } else { 1.0 }
     }
 
-    /// How far the hips go to the standing leg.
-    fn hips(self) -> f32 {
+    /// How far the hips of the leader (0) or follower (1) go to the standing
+    /// leg.
+    fn hips(self, k: usize) -> f32 {
         match self {
+            // Measured: hers tilt 7 degrees each way, his 2.
+            Self::Salsa => [0.3, 1.0][k],
             Self::Rumba => 1.0,
             Self::ChaCha => 0.8,
             Self::Jive => 0.5,
             _ => 0.0,
         }
+    }
+
+    /// How much higher than a glide the feet come between two steps.
+    fn picks_up(self) -> f32 {
+        if self == Self::Salsa { 1.0 } else { 0.0 }
+    }
+
+    /// The longest a foot is under way, seconds.
+    fn swing(self) -> f32 {
+        if self == Self::Salsa { 0.55 } else { 1.0 }
     }
 
     /// How deep the knees stay, metres.
@@ -540,7 +558,7 @@ impl Dance {
     }
 
     fn usual(&self) -> Hold {
-        if matches!(self.style, Style::Rumba | Style::ChaCha) { Hold::Both } else { Hold::Closed }
+        if matches!(self.style, Style::Rumba | Style::ChaCha | Style::Salsa) { Hold::Both } else { Hold::Closed }
     }
 
     /// How far apart they dance most of the time.
@@ -631,7 +649,7 @@ impl Dance {
         v[BEAR] = if foot == 0 { 1.0 } else { -1.0 };
         let spb = self.beat.length() as f32;
         // The body is over the foot a while after it landed.
-        let settle = (0.36 * s.beats).min(0.34 / spb);
+        let settle = if self.style == Style::Salsa { (0.55 * s.beats).min(0.24 / spb) } else { (0.36 * s.beats).min(0.34 / spb) };
         let quick = self.style.quick() / spb;
         let t = at + settle;
         if t - was.t > quick {
@@ -650,7 +668,7 @@ impl Dance {
             // come down on the ball.
             let lead = if self.style.latin() { 0.22 } else { -0.30 * smooth((ahead - 0.25) / 0.3) + 0.42 * smooth((-0.10 - ahead) / 0.3) };
             let before = self.last;
-            let lift = (before + 0.05 * (at - before)).max(at - 1.0 / spb);
+            let lift = (before + 0.05 * (at - before)).max(at - self.style.swing() / spb);
             // The quickest steps are little hops.
             let lift = lift.min(at - 0.14 / spb);
             self.feet[k][f].push(Landing { at, lift, ball, yaw: toes, by, lead, settle, aside: Vec3::ZERO, woven: false });
@@ -800,8 +818,9 @@ impl Dance {
         let m = 1.0 - a - c;
         let by = on.ball.midpoint(to.ball).lerp(to.by, smooth(far / 0.35) * 0.55);
         let mut p = on.ball * a + by * m + to.ball * c + to.aside * (4.0 * e * (1.0 - e));
-        p.y += (0.010 + 0.022 * smooth(far / 0.5)) * size * 4.0 * e * (1.0 - e);
-        let tip = down * (1.0 - e) + 0.34 * smooth(far / 0.4) * 4.0 * e * (1.0 - e) * (1.0 - e) + to.lead * e * e;
+        let up = self.style.picks_up();
+        p.y += (0.010 + (0.022 + 0.030 * up) * smooth(far / 0.5)) * size * 4.0 * e * (1.0 - e);
+        let tip = down * (1.0 - e) + (0.34 + 0.30 * up) * smooth(far / 0.4) * 4.0 * e * (1.0 - e) * (1.0 - e) + to.lead * e * e;
         let toes = follow(on.yaw) * (1.0 - e) + follow(to.yaw) * e;
         (p, toes, tip, 4.0 * e * (1.0 - e))
     }
@@ -906,7 +925,7 @@ impl Dance {
         let (at, yaw) = self.stands(k, v);
         let turn = Quat::from_rotation_y(yaw);
         let bear = v[BEAR] * if k == 0 { 1.0 } else { -1.0 };
-        let hips = self.style.hips();
+        let hips = self.style.hips(k);
         let bend = self.bend(k, v);
         // Shoulders stay quiet while the hips go over the standing leg and
         // round it.
@@ -1210,7 +1229,7 @@ impl Dance {
                 let sign = if hand == k { Sign::Offer } else { Sign::Wide };
                 (one.gesture(hand, sign, 0.0, &g[k]), Fingers { curl: 0.16, ..loose }, false)
             }
-            Hold::Over if k == 1 => {
+            Hold::Over if k == 1 && self.style != Style::Salsa => {
                 // Whoever turns this close keeps the free arm in, before the
                 // waist.
                 let aim = Aim {
@@ -1218,6 +1237,15 @@ impl Dance {
                     ..one.palm_on(hand, shoulder, own(-0.25, -1.0, 0.1), own(-0.45, 0.1, 0.9), own(0.8, -0.8, -0.3))
                 };
                 (Aim { palm: 0.0, ..aim }, Fingers { curl: 0.20, ..loose }, false)
+            }
+            Hold::Lead(_) | Hold::Over if self.style == Style::Salsa => {
+                // Social dancers keep it bent, the hand at the waist: the
+                // middle of what was measured.
+                let aim = Aim {
+                    wrist: shoulder + own(0.06, -0.33, 0.20) * size,
+                    ..one.palm_on(hand, shoulder, own(-0.8, -0.6, 0.1), own(-0.25, 0.15, 0.95), own(0.6, -0.8, -0.5))
+                };
+                (Aim { palm: 0.0, ..aim }, Fingers { curl: 0.26, ..loose }, false)
             }
             Hold::Lead(_) | Hold::Over if self.style.latin() => {
                 // The free arm goes out to the side, elbow soft.

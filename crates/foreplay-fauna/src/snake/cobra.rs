@@ -67,6 +67,7 @@ pub static COBRA: Plan = Plan {
         tip: [0.075, 0.005],
         eye: [0.385, 0.084, 0.056],
         gaze: [0.26, 0.10],
+        ledge: [0.046, 0.014],
         holes: &[Hole {
             at: [0.092, 0.040],
             size: [0.018, 0.030],
@@ -93,6 +94,7 @@ pub static COBRA: Plan = Plan {
             side([0.800, -0.030], [0.880, -0.030], 0.044),
         ],
         lips: [7, 8],
+        tall: 0.32,
         small: [0.095, 0.095, 0.095, 0.085],
         rough: [0.09, 0.0],
         corner: 0.72,
@@ -194,19 +196,24 @@ fn paint(a: &Place) -> Look {
         Part::Crown | Part::Shield => {
             let (far, y) = (-p.z / 36.0, p.y / 36.0);
             let mut c = brown.over(gold, 0.30 + 0.30 * a.own + 0.15 * mid);
+            // Dark brown on the crown, horn on the cheeks.
+            c = c.over(
+                hue(0.080, 0.045, 0.026),
+                0.60 * smooth(0.09, 0.16, y + 0.02 * mid),
+            );
             c = c.over(gold, 0.45 * smooth(0.10, -0.06, y));
             c = c.over(cream, 0.60 * smooth(-0.06, -0.15, y + 0.03 * mid));
             // A dark drop under the eye.
             let drop = line([far, y], [0.400, 0.050], [0.440, -0.090]);
             c = c.over(
                 dark,
-                0.70 * smooth(0.034, 0.018, drop) * smooth(0.09, 0.05, y),
+                0.45 * smooth(0.034, 0.012, drop) * smooth(0.09, 0.05, y),
             );
             if a.part == Part::Shield && (a.nth == LIP || a.nth == JAW) {
                 c = c.over(brown, 0.40 * smooth(0.30, 0.05, a.on.y));
             }
             c = c.over(dark, 0.18 * speck);
-            c.colour *= (1.0 + 0.10 * fine) * (0.78 + 0.22 * smooth(0.0, 0.25, a.on.y));
+            c.colour *= (1.0 + 0.10 * fine) * (0.45 + 0.55 * smooth(0.0, 0.35, a.on.y));
             c.lift = 0.004 * fine;
             c.rough = 0.24;
             c

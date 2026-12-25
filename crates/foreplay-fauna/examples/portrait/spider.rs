@@ -543,8 +543,11 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         }
         Some(m)
     };
+    let lamp = matches!(home, Home::Orb) && matches!(view, "face" | "eye");
     let sun = match home {
         _ if view == "inside" => vec3(0.30, 1.0, 0.25),
+        // A face that hangs upside down has the sun behind the camera.
+        Home::Orb if lamp => from.normalize() + from.any_orthonormal_vector() * 0.9,
         Home::Desert => vec3(0.75, 0.80, 0.55),
         Home::Leaf => vec3(0.55, 0.85, 0.60),
         Home::Orb => vec3(0.55, 0.70, 0.75),
@@ -557,7 +560,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         &backdrop,
         (
             sun,
-            vec3(3.5, 3.15, 2.65) * PI * 0.70,
+            vec3(3.5, 3.15, 2.65) * PI * if lamp { 0.42 } else { 0.70 },
             if view == "inside" { 0.12 } else { 0.02 },
         ),
     );

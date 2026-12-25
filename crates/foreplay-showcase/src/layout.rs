@@ -230,6 +230,10 @@ pub struct Layout {
     pub shelves: Vec<crate::ledge::Shelf>,
     /// The skate park in the meadow (`skatepark.rs`).
     pub skatepark: Option<std::sync::Arc<crate::skatepark::Ground>>,
+    /// The soccer pitch beside it (`grounds.rs`); only Fernbank Island has one.
+    pub pitch: Option<crate::grounds::Field>,
+    /// The ice rink, likewise.
+    pub rink: Option<crate::grounds::Field>,
     /// The line round the coast (`railway.rs`); only Trail Island has one.
     pub railway: Option<std::sync::Arc<crate::railway::Railway>>,
 }
@@ -525,6 +529,8 @@ impl Layout {
     pub fn new() -> Self {
         let mut lay = Self::bare();
         lay.build_skatepark();
+        lay.build_pitch();
+        lay.build_rink();
         lay
     }
 
@@ -595,6 +601,8 @@ impl Layout {
             trails: Vec::new(),
             shelves: Vec::new(),
             skatepark: None,
+            pitch: None,
+            rink: None,
             railway: None,
         };
         lay.carve_lake_falls_river();
