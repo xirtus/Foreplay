@@ -12,6 +12,7 @@ use crate::{corner, sheet, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::goblin_shark::GOBLIN;
 use foreplay_fauna::hammerhead::GREAT_HAMMERHEAD;
+use foreplay_fauna::megalodon::MEGALODON;
 use foreplay_fauna::reef_shark::GREY_REEF;
 use foreplay_fauna::shark::{GREAT_WHITE, IVORY, Shark, tooth};
 use foreplay_fauna::skin::{Cover, Spot, touch};
@@ -24,6 +25,7 @@ const TOOTH: u16 = 43;
 /// The kind a view shows.
 pub fn kind(what: &str) -> Option<&'static Shark> {
     match what.split('-').next() {
+        Some("megalodon") => Some(&MEGALODON),
         Some("white") => Some(&GREAT_WHITE),
         Some("goblin") => Some(&GOBLIN),
         Some("whaleshark") => Some(&WHALE_SHARK),
