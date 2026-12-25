@@ -301,11 +301,15 @@ impl GamePerson {
         Fitting { person, looks: self.parts.looks.clone() }
     }
 
-    /// Real clothes instead of the ones painted on.
-    pub fn change_into(&mut self, c: Clothed) {
+    /// Real clothes instead of the ones painted on, or of others: those come back.
+    pub fn change_into(&mut self, c: Clothed) -> Option<Clothed> {
+        let outfit = self.person.outfit;
         self.person.set_outfit(c.outfit);
-        (self.attire, self.coat, self.indices) = (Some((c.attire, None)), c.coat, c.indices);
+        let attire = self.attire.replace((c.attire, None));
+        let coat = std::mem::replace(&mut self.coat, c.coat);
+        let indices = std::mem::replace(&mut self.indices, c.indices);
         self.coat.wrinkle(self.wrinkles.as_ref().map_or(0, |w| w.who));
+        attire.map(|(attire, _)| Clothed { attire, coat, indices, outfit })
     }
 
     /// Is this person in real clothes by now?
