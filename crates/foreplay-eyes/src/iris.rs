@@ -236,11 +236,16 @@ impl IrisMaps {
                         let soft = |k: f32, s: u32| fbm(x * k + 9.0, y * k + 9.0, 1.0, 0, 3, seed ^ s);
                         // Folds run round the pupil and out from it in bows.
                         let bow = (7.0 * out + 1.2 * (th + 2.6 * out).sin() + 2.4 * soft(1.6, 0x9ea1)).sin();
-                        let shade = smoothstep(-0.9, 0.9, bow + 1.6 * soft(3.2, 0x9ea2) + 0.35);
+                        // Silver that shines from one side and greys to the other.
+                        let side = (th - 0.5).cos() * smoothstep(0.0, 0.5, rho);
+                        let shade = smoothstep(-1.1, 1.9, 0.75 * bow + 1.3 * soft(2.2, 0x9ea2) + 1.0 * side + 0.1);
                         hue = c.outer.lerp(c.foil, 1.0 - c.pearl * (1.0 - shade));
+                        // The crystal dips below the pupil and lies in its own shade.
+                        let dip = smoothstep(0.55, 0.05, rho) * smoothstep(-0.3, 0.8, -th.sin() + 0.5 * soft(1.3, 0x9ea4));
+                        hue = hue.lerp(c.outer * 0.6, 0.9 * c.pearl * dip);
                         // A breath of green and violet in the thin places.
                         let tint = soft(2.3, 0x9ea3);
-                        hue *= Vec3::new(1.0 - 0.25 * tint, 1.0 + 0.18 * tint, 1.0 - 0.10 * tint);
+                        hue *= Vec3::new(1.0 - 0.14 * tint, 1.0 + 0.08 * tint, 1.0 - 0.05 * tint);
                         hue = hue.lerp(c.inner, smoothstep(0.10, 0.0, rho));
                     }
                     if let Some(low) = c.low {

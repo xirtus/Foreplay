@@ -1606,7 +1606,13 @@ impl IslandGame {
         self.phys_control = 1.0;
         self.phys_push = Vec3::ZERO;
         if !self.phys.active() {
-            return false;
+            // Over a kerb nobody saw: the body lies where it fell. The camera
+            // goes there in a third of a second.
+            let Some((p, yaw)) = self.hero.lies() else { return false };
+            self.avatar.pos = self.avatar.pos.lerp(p, 0.05);
+            self.avatar.yaw = yaw;
+            self.avatar.vel = Vec3::ZERO;
+            return true;
         }
         let sk = self.hero.ch.sk.clone();
         let g = self.hero.drawn_globals();
@@ -2321,6 +2327,81 @@ mod tests {
                 s.spawn(move || one(e));
             }
         });
+    }
+
+    /// Running up the kerbs of the town with the eyes elsewhere until it ends
+    /// on the ground: they stay there, stand up, run on.
+    #[test]
+    fn a_careless_player_falls_and_runs_on() {
+        let s = scene();
+        let world = IslandWorld::new(&s.layout);
+        let feet = super::super::hero::ground::FootGround { world: &world, roads: super::super::hero::ground::island_roads(&s.layout) };
+        let aside = 1.5f32;
+        let ahead = PlayInput { mv: Vec2::new(-aside.sin(), aside.cos()), ..Default::default() };
+        let mut g = IslandGame::new(s.clone(), "plaza");
+        g.use_learned_motion();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let mut t = 0.0;
+        // Kerbs, edges of the road, low rocks: a step up from fairly level
+        // ground onto fairly level ground.
+        let high = |p: Vec3| feet.ground_below(p.with_y(world.height(p.x, p.z) + 1.0));
+        let middle = g.avatar.pos;
+        let mut kerbs = Vec::new();
+        for i in 0..240 * 240 {
+            let p = middle + Vec3::new((i % 240) as f32 - 120.0, 0.0, (i / 240) as f32 - 120.0);
+            for d in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+                // The step somewhere in this metre.
+                let (low, up) = (high(p), high(p + d));
+                if !(0.09..0.25).contains(&(up - low)) {
+                    continue;
+                }
+                let at = (0..20).map(|k| p + d * 0.05 * k as f32).find(|q| high(*q + d * 0.05) - high(*q) > 0.07);
+                let level = |from: f32, to: f32, h: f32| (0..8).all(|k| (high(p + d * (from + (to - from) * k as f32 / 7.0)) - h).abs() < 0.15);
+                if let Some(at) = at.filter(|_| level(-4.0, 0.0, low) && level(0.1, 1.2, up)) {
+                    kerbs.push((at, d));
+                }
+            }
+        }
+        println!("{} kerbs around {middle}", kerbs.len());
+        assert!(!kerbs.is_empty());
+        for n in 0..60 {
+            let (at, d) = kerbs[n * 37 % kerbs.len()];
+            let (dx, dz) = (d.x, d.z);
+            let p = at - d * (3.0 + 0.1 * (n % 10) as f32);
+            g.avatar.pos = p.with_y(world.height(p.x, p.z));
+            g.avatar.vel = Vec3::ZERO;
+            g.cam_yaw = dx.atan2(-dz) + aside;
+            let step = |g: &mut IslandGame, t: &mut f32| {
+                run(g, 2.0 * DT, ahead, t);
+                g.hero.pose(&g.anim, &feet, *t);
+            };
+            for _ in 0..90 {
+                step(&mut g, &mut t);
+                if g.hero.lies().is_some() {
+                    break;
+                }
+            }
+            if g.hero.lies().is_none() {
+                continue;
+            }
+            let (since, from) = (t, g.avatar.pos);
+            while g.hero.lies().is_some() {
+                let was = g.avatar.pos;
+                step(&mut g, &mut t);
+                assert!(g.avatar.pos.distance(was) < 0.1, "thrown about: {was} to {}", g.avatar.pos);
+                assert!(t - since < 8.0, "still down after {} s", t - since);
+            }
+            assert!(t - since > 2.0, "up after {} s", t - since);
+            let up = g.avatar.pos;
+            assert!(up.distance(from) < 3.0, "fell at {from}, stands at {up}");
+            for _ in 0..60 {
+                step(&mut g, &mut t);
+            }
+            assert!(g.avatar.pos.distance(up) > 1.0, "does not run on");
+            println!("edge {n}: down for {:.1} s, {:.1} m on", t - since - 1.0, up.distance(from));
+            return;
+        }
+        panic!("sixty edges and never fell");
     }
 
     #[test]

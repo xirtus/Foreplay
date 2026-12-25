@@ -197,6 +197,22 @@ pub(crate) const HOUSE: Face = Face {
     ball: 9.6,
 };
 
+pub(crate) const LYNX: Face = Face {
+    tip: [0.0, 4.0, 29.0],
+    nose: [[0.0, 0.5, 33.0], [0.0, 1.5, 15.0]],
+    wing: [11.5, -3.5, 21.5],
+    iris: [26.5, -35.0, 48.0],
+    lip: [0.0, -1.0, 2.0],
+    corner: [22.0, -19.0, -4.0],
+    chin: [0.0, -1.0, -17.0],
+    crown: [0.0, -72.0, 98.6],
+    pad: [29.0, -13.0, 10.0],
+    cheek: [64.0, -48.0, 28.0],
+    ear: [[43.0, -80.0, 78.0], [52.0, -89.0, 129.0]],
+    cup: [0.39, 0.40],
+    ball: 11.5,
+};
+
 const PUMA_BUILD: Build = Build {
     leg: 1.0,
     long: 0.90,
@@ -393,6 +409,106 @@ impl Build {
     }
 }
 
+/// What a face solved from photographs puts on the animal that wears it.
+pub(crate) struct Worn {
+    pub mask: Flesh,
+    pub nose: Vec<Row>,
+    pub cuts: Vec<Row>,
+    pub ear: [[f32; 3]; 2],
+    pub nostril: ([f32; 3], f32),
+    pub lips: ([[f32; 3]; 2], f32),
+    pub eye: [f32; 3],
+    pub whiskers: ([f32; 3], f32),
+}
+
+impl Worn {
+    /// `big` is its size over that of its marks.
+    pub(crate) fn new(who: Cat, f: &Face, skull: &Skull, big: f32) -> Self {
+        // Its face, one skin.
+        let which = crate::mask::of(who);
+        let mm = skull.big;
+        let set = |&(on, p, q, ra, rb, wide, soft): &Row| {
+            (
+                on,
+                skull.at(p),
+                skull.at(q),
+                ra * mm,
+                rb * mm,
+                wide,
+                soft * mm,
+            )
+        };
+        // Its nose, nostrils and lips are the lion's, drawn over its own marks.
+        let part = |&(on, p, q, ra, rb, wide, soft): &Row| {
+            let k = f.iris[0] / LION.iris[0];
+            let [p, q] = [p, q].map(|p| crate::mask::carried(which, p));
+            set(&(on, p, q, ra * k, rb * k, wide, soft * k))
+        };
+        // The line of the mouth hangs lower at the sides than a lion's.
+        let hang = |row: &Row| {
+            let mut row = *row;
+            // Nor do the slits of the nostrils run out as far.
+            if row.2[0] == 38.0 && matches!(who, Cat::Tiger | Cat::Puma | Cat::Bobcat | Cat::Lynx | Cat::House | Cat::Leopard) {
+                row.2 = [31.0, -2.0, 46.5];
+                row.4 = 1.6;
+            }
+            // The lips of the others close tightly.
+            let shut = match who {
+                Cat::Bobcat | Cat::Lynx | Cat::House => 0.25,
+                Cat::Puma | Cat::Tiger => 0.60,
+                Cat::Leopard => 0.38,
+                Cat::Lion | Cat::Lioness => 1.0,
+            };
+            if row.2[2] < 0.0 {
+                // Fur closes over the corner of a bobcat's.
+                let shut = if matches!(who, Cat::Bobcat | Cat::Lynx | Cat::House) && row.2[0] > 50.0 { 0.22 } else { shut };
+                // On a mountain lion the pads lie on the chin, but for the middle.
+                let shut = if who == Cat::Puma && row.2[0] > 20.0 { 0.35 * shut } else { shut };
+                row.3 *= shut;
+                row.4 *= shut;
+            }
+            if row.1[0] == 0.0 && row.2[0] == 0.0 {
+                row.2[2] -= crate::lion_coat::droop(who, 0.0);
+            }
+            if row.1[2] < 0.0 && row.2[2] < 0.0 {
+                for p in [&mut row.1, &mut row.2] {
+                    p[2] -= crate::lion_coat::droop(who, p[0]);
+                }
+            }
+            row
+        };
+        // A lynx has no folds beside its bridge.
+        let folds = |row: &&Row| who != Cat::Lynx || row.6 < 12.0;
+        let cuts = LION_CUTS.iter().filter(folds).map(|row| part(&hang(row))).collect();
+        // The fur of the tip was measured with the ear.
+        let tall = 0.92;
+        Self {
+            mask: crate::mask::flesh(which, |p| skull.at(p).into(), mm),
+            nose: LION_NOSE.iter().map(part).collect(),
+            cuts,
+            // Its root lies in the fur of the head, not on it.
+            ear: [-0.24, tall].map(|t| skull.at([0, 1, 2].map(|i| f.ear[0][i] + t * (f.ear[1][i] - f.ear[0][i])))),
+            nostril: (
+                skull.at([
+                    0.56 * f.wing[0],
+                    f.wing[1] + 4.0,
+                    0.45 * f.wing[2] + 0.55 * f.nose[1][2],
+                ]),
+                0.14 * f.wing[0] * mm,
+            ),
+            lips: (
+                [
+                    skull.at([0.0, f.lip[1] - 14.0, f.lip[2] - 4.0]),
+                    skull.at([0.0, f.corner[1], f.corner[2] + 1.0]),
+                ],
+                0.0014 * big * f.iris[0] / 37.0,
+            ),
+            eye: skull.at(crate::mask::ball(which)),
+            whiskers: (skull.at([0.0, f.pad[1] + 8.0, f.pad[2]]), if who == Cat::House { 4.2 } else { 3.0 } * f.pad[0] * mm),
+        }
+    }
+}
+
 /// What else tells one cat from another.
 pub(crate) struct Kind {
     pub name: &'static str,
@@ -527,8 +643,6 @@ impl Plan {
 
     pub(crate) fn cat(seed: u64, c: &Kind) -> Self {
         let (f, b) = (&c.face, &c.build);
-        // Its face, solved from photographs as one skin.
-        let which = crate::mask::of(c.who);
         // The face in millimetres, carried by an animal drawn at one size.
         let mm = 0.001 * c.big / c.size;
         let back = Self::poll(f);
@@ -626,61 +740,8 @@ impl Plan {
             1.0,
             0.09,
         ));
-        let set = |&(on, p, q, ra, rb, wide, soft): &Row| {
-            (
-                on,
-                skull.at(p),
-                skull.at(q),
-                ra * mm,
-                rb * mm,
-                wide,
-                soft * mm,
-            )
-        };
-        // Its nose, nostrils and lips are the lion's, drawn over its own marks.
-        let part = |&(on, p, q, ra, rb, wide, soft): &Row| {
-            let k = f.iris[0] / LION.iris[0];
-            let [p, q] = [p, q].map(|p| crate::mask::carried(which, p));
-            set(&(on, p, q, ra * k, rb * k, wide, soft * k))
-        };
-        let head = crate::mask::flesh(which, |p| skull.at(p).into(), mm);
-        flesh.extend(LION_NOSE.iter().map(part));
-        // The line of the mouth hangs lower at the sides than a lion's.
-        let hang = |row: &Row| {
-            let mut row = *row;
-            // Nor do the slits of the nostrils run out as far.
-            if row.2[0] == 38.0 && matches!(c.who, Cat::Tiger | Cat::Puma | Cat::Bobcat | Cat::House | Cat::Leopard) {
-                row.2 = [31.0, -2.0, 46.5];
-                row.4 = 1.6;
-            }
-            // The lips of the others close tightly.
-            let shut = match c.who {
-                Cat::Bobcat | Cat::House => 0.25,
-                Cat::Puma | Cat::Tiger => 0.60,
-                Cat::Leopard => 0.38,
-                Cat::Lion | Cat::Lioness => 1.0,
-            };
-            if row.2[2] < 0.0 {
-                // Fur closes over the corner of a bobcat's.
-                let shut = if matches!(c.who, Cat::Bobcat | Cat::House) && row.2[0] > 50.0 { 0.22 } else { shut };
-                // On a mountain lion the pads lie on the chin, but for the middle.
-                let shut = if c.who == Cat::Puma && row.2[0] > 20.0 { 0.35 * shut } else { shut };
-                row.3 *= shut;
-                row.4 *= shut;
-            }
-            if row.1[0] == 0.0 && row.2[0] == 0.0 {
-                row.2[2] -= crate::lion_coat::droop(c.who, 0.0);
-            }
-            if row.1[2] < 0.0 && row.2[2] < 0.0 {
-                for p in [&mut row.1, &mut row.2] {
-                    p[2] -= crate::lion_coat::droop(c.who, p[0]);
-                }
-            }
-            row
-        };
-        let cuts = LION_CUTS.iter().map(|row| part(&hang(row))).collect();
-        // The fur of the tip was measured with the ear.
-        let tall = 0.92;
+        let head = Worn::new(c.who, f, &skull, c.big / c.size);
+        flesh.extend(&head.nose);
         let tail = b.tail();
         let gaze = [0.40, 0.05, 0.91];
         let mut plan = Self::pawed(
@@ -698,11 +759,7 @@ impl Plan {
                     skull.at(f.tip),
                 ],
                 rump: b.at([0.0, 0.615, -0.480]),
-                // Its root lies in the fur of the head, not on it.
-                ear: [
-                    skull.at([0, 1, 2].map(|i| f.ear[0][i] - 0.24 * (f.ear[1][i] - f.ear[0][i]))),
-                    skull.at([0, 1, 2].map(|i| f.ear[0][i] + tall * (f.ear[1][i] - f.ear[0][i]))),
-                ],
+                ear: head.ear,
                 ear_cup: f.cup,
                 tail: [tail[0].into(), tail[1].into()],
                 fore: [
@@ -737,34 +794,18 @@ impl Plan {
                 ],
                 flesh: &[],
                 head: flesh,
-                mask: Some(head),
-                cuts,
+                mask: Some(head.mask),
+                cuts: head.cuts,
                 mouth: skull.at([0.0, f.lip[1] - 14.0, f.lip[2] - 6.0]),
-                nostril: (
-                    skull.at([
-                        0.56 * f.wing[0],
-                        f.wing[1] + 4.0,
-                        0.45 * f.wing[2] + 0.55 * f.nose[1][2],
-                    ]),
-                    0.14 * f.wing[0] * mm,
-                ),
-                lips: (
-                    [
-                        skull.at([0.0, f.lip[1] - 14.0, f.lip[2] - 4.0]),
-                        skull.at([0.0, f.corner[1], f.corner[2] + 1.0]),
-                    ],
-                    0.0014 * c.big / c.size * f.iris[0] / 37.0,
-                ),
-                eye: skull.at(crate::mask::ball(which)),
+                nostril: head.nostril,
+                lips: head.lips,
+                eye: head.eye,
                 eye_radius: f.ball * mm,
                 gaze,
                 mass: c.mass / c.size.powi(3),
                 lean: c.lean,
                 ribs: 13,
-                whiskers: (
-                    skull.at([0.0, f.pad[1] + 8.0, f.pad[2]]),
-                    if c.who == Cat::House { 4.2 } else { 3.0 } * f.pad[0] * mm,
-                ),
+                whiskers: head.whiskers,
                 easy: [0.16, 0.06, -0.12],
                 graze: [1.10, 0.60, -0.70],
                 bow: 3.2,

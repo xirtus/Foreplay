@@ -68,13 +68,24 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         live.step(1.0 / 60.0, ask, floor);
     }
     // The still ones as they were laid over photographs, the others as they go.
-    let now = if matches!(view, "crawl" | "swim" | "jet") {
+    let mut now = if matches!(view, "crawl" | "swim" | "jet") {
         grown.now(&live)
     } else {
         let aim =
             Quat::from_rotation_y(dial("AIM", -1.15)) * Quat::from_rotation_x(dial("DIP", 0.0));
-        grown.posture(&live, dial("LEAN", 1.35), 0.6, aim)
+        let mut now = grown.posture(&live, dial("LEAN", 1.35), 0.6, aim);
+        // It puts its siphon out on either side of the head.
+        let head = now.pose.joints[HEAD].0;
+        now.pose.joints[SIPHON].1 += head * vec3(dial("PUSH", 0.0), dial("LIFT", 0.0), 0.0);
+        now
     };
+    if let Some(l) = &like {
+        for a in 0..8 {
+            if let Some((from, path, roll)) = l.arm(a) {
+                grown.lay(&mut now, a, from, &path, roll);
+            }
+        }
+    }
     let all = grown.posed(&now);
     let joint = |j: usize| now.pose.joints[j];
     let put = |j: usize, p: Vec3| {

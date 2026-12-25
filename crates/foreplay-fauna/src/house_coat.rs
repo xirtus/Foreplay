@@ -158,8 +158,8 @@ impl Fur {
     fn snow(&self, c: &mut Vec3, p: &Place, seed: u64) {
         if self.bare > 0.0 {
             let edge = 0.10 * noise(p.q * 6.0, seed + 41) + 0.05 * noise(p.q * 17.0, seed + 42) + 0.008 * p.w;
-            let front = 0.22 * smooth(0.10, 0.34, p.q.z) * smooth(0.12, 0.0, p.q.x.abs());
-            let high = 0.06 + 0.72 * self.bare + front * smooth(0.10, 0.30, self.bare);
+            let front = 0.50 * smooth(0.16, 0.36, p.q.z) * smooth(0.13, 0.02, p.q.x.abs());
+            let high = 0.06 + 0.72 * self.bare + front * smooth(0.06, 0.20, self.bare);
             // Of the tail only the tip, or all of it on one that is nearly white.
             if crate::cats::in_tail(p.on) {
                 let tip = smooth(-0.80, -0.86, p.q.z + 0.5 * edge) * smooth(0.10, 0.20, self.bare);

@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 37] {
+fn all(seed: u64) -> [Plan; 38] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -23,6 +23,7 @@ fn all(seed: u64) -> [Plan; 37] {
         Plan::bulldog(seed),
         Plan::coyote(seed),
         Plan::fox(seed),
+        Plan::fox_cartoon(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
         Plan::cow(seed),
@@ -447,6 +448,7 @@ fn organs_are_inside_and_weigh_what_they_should() {
         // The wolf's small cousins as the wolf.
         (8.0, 30.0),
         (8.0, 30.0),
+        (8.0, 30.0),
         (5.0, 25.0),
         // The camel is not compared; then cow, pig, boar and the buffaloes.
         (f32::NAN, f32::NAN),
@@ -816,7 +818,8 @@ fn a_cat_leaps_where_it_means_to() {
             }
             assert!(!w.leap(w.at + Vec3::Z * 1.3 * w.spring()), "{name}: too far");
             let to = w.at + Vec3::Z * part * w.spring() + Vec3::X * 0.1 * h;
-            assert!(w.leap(to), "{name}");
+            let soon = w.lands_in(to).expect("it can");
+            assert!(w.leap(to) && w.lands_in(to).is_none(), "{name}");
             let (mut last, mut struck, mut aloft): (Option<(Vec<Vec3>, Vec<Vec3>)>, _, _) = (None, false, 0);
             for i in 0..900 {
                 let was = w.leaping();
@@ -829,6 +832,8 @@ fn a_cat_leaps_where_it_means_to() {
                 }
                 if w.strikes() && !struck {
                     struck = true;
+                    let took = (i + 1) as f32 * dt;
+                    assert!((took - soon).abs() < 0.12 * soon + 0.02, "{name}: {took} s, not {soon}");
                     let mid = 0.5 * (w.hooves()[0] + w.hooves()[1]);
                     assert!(mid.distance(to) < 0.06 * h, "{name}: lands {} beside", mid - to);
                 }

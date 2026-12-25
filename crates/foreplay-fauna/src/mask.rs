@@ -48,9 +48,11 @@ pub(crate) const PUMA: usize = 3;
 pub(crate) const BOBCAT: usize = 4;
 /// The one of the lioness.
 pub(crate) const LIONESS: usize = 5;
+/// The one of the Canada lynx.
+pub(crate) const LYNX: usize = 6;
 
 /// The one of the house cat.
-pub(crate) const HOUSE: usize = 6;
+pub(crate) const HOUSE: usize = 7;
 
 const fn mask(marks: &'static Marks) -> Mask {
     Mask {
@@ -60,13 +62,14 @@ const fn mask(marks: &'static Marks) -> Mask {
     }
 }
 
-static MASKS: [Mask; 7] = [
+static MASKS: [Mask; 8] = [
     mask(&LION_MARKS),
     mask(&LEOPARD_MARKS),
     mask(&TIGER_MARKS),
     mask(&PUMA_MARKS),
     mask(&BOBCAT_MARKS),
     mask(&LIONESS_MARKS),
+    mask(&LYNX_MARKS),
     mask(&HOUSE_MARKS),
 ];
 
@@ -129,6 +132,15 @@ static HOUSE_MARKS: Marks = [
     [0.0, -52.0, 69.0], [30.0, -38.0, -3.0], [11.0, -11.0, -6.0], [0.0, -92.0, 24.0], [43.0, -50.0, 40.0],
 ];
 
+/// Solved from five photographs, from the front round to the side.
+#[rustfmt::skip]
+static LYNX_MARKS: Marks = [
+    [0.0, 4.0, 29.0], [0.0, 2.0, 25.0], [0.0, 1.0, 12.0], [10.4, -3.0, 21.0], [16.4, -23.0, 43.0],
+    [37.0, -40.0, 51.0], [26.5, -35.0, 48.0], [0.0, -1.0, 2.0], [22.0, -19.0, -4.0], [16.0, -35.5, 62.0],
+    [29.0, -13.0, 10.0], [0.0, -20.5, 46.0], [0.0, -26.5, 67.0], [0.0, 0.0, -14.0], [54.0, -48.0, 28.0],
+    [0.0, -78.0, 84.0], [44.0, -46.0, -4.0], [16.0, -9.0, -11.0], [0.0, -125.0, 32.0], [58.0, -65.0, 52.0],
+];
+
 /// Which one a cat wears, if it was solved from photographs.
 pub(crate) fn of(who: crate::cat_coat::Cat) -> usize {
     use crate::cat_coat::Cat;
@@ -140,6 +152,7 @@ pub(crate) fn of(who: crate::cat_coat::Cat) -> usize {
         Cat::Bobcat => BOBCAT,
         Cat::Lioness => LIONESS,
         Cat::House => HOUSE,
+        Cat::Lynx => LYNX,
     }
 }
 
@@ -208,6 +221,7 @@ pub(crate) fn ball(which: usize) -> [f32; 3] {
         BOBCAT => [22.8, -39.0, 49.8],
         HOUSE => [18.8, -28.7, 34.6],
         LIONESS => [48.2, -127.2, 108.4],
+        LYNX => [24.6, -38.4, 47.4],
         _ => LION_BALL,
     }
 }

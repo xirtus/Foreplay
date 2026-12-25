@@ -90,6 +90,7 @@ mod tiger_coat;
 mod lids;
 mod lion_coat;
 mod lynx;
+mod lynx_coat;
 pub mod macaw;
 pub mod manatee;
 pub mod manatee_life;
@@ -154,6 +155,8 @@ mod wolf;
 mod coyote;
 mod dog_coat;
 mod fox;
+mod fox_cartoon;
+mod fox_coat;
 
 pub use cat_coat::Cat;
 pub use coat::Skin;
