@@ -97,7 +97,7 @@ impl Skin {
         // White under the mouth and on both sides of the throat, where the ruff
         // hangs in two points with a black outer edge.
         let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x) * smooth(27.0, 9.0, own.x + 1.6 * ragged);
-        blend(&mut c, vec3(0.640, 0.590, 0.520), chin * 0.95);
+        blend(&mut c, vec3(0.600, 0.545, 0.470), chin * 0.92);
         // Its own millimetres: the ruff hangs where a lion has mane.
         let o = vec3(own.x.max(0.0), own.y, own.z) + vec3(0.0, 0.0, ragged);
         let jaw = smooth(9.0, -8.0, o.z + 0.12 * (o.x - 30.0)) * smooth(-24.0, -40.0, o.y) * smooth(-122.0, -100.0, o.y);
@@ -113,11 +113,11 @@ impl Skin {
         // Down the cheek it lengthens slowly: a sudden step would show as an edge.
         let side = smooth(78.0, 124.0, m.x + ragged) * smooth(130.0, 90.0, m.z) * smooth(-95.0, -150.0, m.y);
         let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 10.0 * side + 28.0 * ruff;
-        hair += chin * 9.0 * smooth(-10.0, -40.0, m.z) * smooth(20.0, 6.0, own.x);
+        hair += chin * 6.0 * smooth(-10.0, -40.0, m.z) * smooth(20.0, 6.0, own.x);
         hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
         // What the bare cheeks lack to those on photographs is hair.
         // The cheeks themselves are short-haired; behind them the ruff begins.
-        hair += deep * (0.7 + 0.8 * smooth(42.0, 56.0, own.x));
+        hair += deep * (0.25 + 1.25 * smooth(42.0, 56.0, own.x));
         // Between the ears it stands up: from the front the outline of the fur
         // is 57 millimetres over the eyes, that of the bare head 43.
         hair += 13.0 * smooth(68.0, 88.0, own.z) * smooth(52.0, 38.0, own.x);
@@ -129,7 +129,7 @@ impl Skin {
         blend(&mut c, BLACK * 0.8, groove);
         hair *= 1.0 - 0.8 * groove;
         Spot {
-            colour: c * (1.0 - 0.4 * crate::lion_coat::under_jaw(m)),
+            colour: c * vec3(0.90, 0.85, 0.79) * (1.0 - 0.4 * crate::lion_coat::under_jaw(m)),
             hair: hair * 0.001 * 1.3,
             rough: 0.62 + 0.38 * groove.max(lips).max(smooth(-9.0, -3.0, nose)),
         }
@@ -151,7 +151,7 @@ impl Skin {
         let long = 56.0 - 4.0 * smooth(40.0, -20.0, m.z);
         // Behind the ears it goes over into the nape.
         let nape = 34.0 * smooth(-84.0, -112.0, m.y);
-        spot.hair = spot.hair.max((long * smooth(38.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm);
+        spot.hair = spot.hair.max((long * smooth(28.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm);
         let wide = 9.0 + 2.0 * smooth(30.0, -10.0, m.z);
         let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.78 + 0.22 * smooth(26.0, -8.0, m.z)) * smooth(25.0, 32.0, m.x + 1.5 * ragged);
         // Inside each dark point hangs a white tuft, from under the jaw.
@@ -193,7 +193,7 @@ impl Skin {
         // (Adorjan and Kolenosky, in Alaska Fur ID); those of the neck and the
         // legs are the outline of photographs less the bare body.
         let mm = 0.001 / crate::lynx::SIZE;
-        let mut hair = if p.on == bone::NECK || p.on == bone::NAPE { 50.0 + 22.0 * smooth(0.2, -0.7, p.under) } else { 52.0 - 14.0 * smooth(0.215, 0.250, q.z) } * mm;
+        let mut hair = if p.on == bone::NECK || p.on == bone::NAPE { 50.0 + 22.0 * smooth(0.2, -0.7, p.under) } else { 52.0 - 26.0 * smooth(0.190, 0.250, q.z) * smooth(0.36, 0.42, q.y) } * mm;
         if crate::cats::in_tail(p.on) {
             // Black from the middle to the end.
             blend(&mut c, buff, 0.5);

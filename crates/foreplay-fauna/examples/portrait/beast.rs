@@ -402,7 +402,7 @@ impl Beast {
                             }
                             bone::NAPE | bone::NECK => (0.55, 0.8),
                             // Dense and soft: its tufts hardly part.
-                            _ => (STAND, 0.45),
+                            _ => (STAND, 0.25),
                         };
                         Fall { stand, salt, hang: 0.0, tufted: true }
                     };
@@ -772,10 +772,10 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (
     let free = if tufted { smooth(0.004, 0.020, long) } else { 1.0 };
     let lean = flow(clump.1 * 53.0) * if tufted { 0.34 } else { 0.17 + 0.12 * hang } + flow(lock.1 * 190.0) * 0.20 + flow(root * 5.0) * 0.22;
     let way = (lie + flat(lean) * (0.55 + 0.45 * free) + flat(Vec3::NEG_Y) * 0.75 * hang).normalize_or(lie);
-    let stand = stand + (0.35 + 0.65 * free) * (if tufted { 0.65 } else { 0.30 } * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 });
+    let stand = stand + (0.35 + 0.65 * free) * (if tufted { 0.25 + 0.40 * salt } else { 0.30 } * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 });
     let start = (way + n * stand + own * (0.4 + 0.6 * free) * if guard { 0.16 } else { 0.42 }).normalize();
     let droop = Vec3::NEG_Y * (0.16 + 0.34 * hang) - n * if guard { 0.34 } else { 0.18 } + way * 0.16;
-    let (gather, pinch) = if tufted { (0.50, 0.20) } else { (0.12 + 0.50 * hang, 0.45) };
+    let (gather, pinch) = if tufted { (0.18 + 0.32 * salt.max(1.0 - free), 0.20) } else { (0.12 + 0.50 * hang, 0.45) };
     let close = flat(clump.1 - root) * gather + flat(lock.1 - root) * pinch;
     // The underfur is crimped.
     let side = start.cross(n).normalize_or(Vec3::X);
