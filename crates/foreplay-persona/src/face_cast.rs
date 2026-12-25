@@ -1394,6 +1394,11 @@ impl CastMember {
             ..face_preset(self.base)
         };
         sides.apply_params(&mut params);
+        // Moles, pores and stray hairs of their own. Selene keeps those she
+        // was first drawn with.
+        if self.name != GENNY[1].name && GENNY.iter().any(|c| c.name == self.name) {
+            params.seed = self.name.bytes().fold(17, |h: u32, b| h.wrapping_mul(31).wrapping_add(b.into()));
+        }
         params
     }
 }
@@ -1480,6 +1485,14 @@ mod tests {
             assert_eq!((old.base, old.shape), (c.base, c.shape));
             assert_ne!(old.face().sculpt, c.face().sculpt, "{}", c.name);
         }
+    }
+
+    #[test]
+    fn nobody_shares_their_moles() {
+        let mut seeds: Vec<u32> = GENNY.iter().map(|c| c.params().seed).collect();
+        seeds.sort_unstable();
+        seeds.dedup();
+        assert_eq!(seeds.len(), GENNY.len());
     }
 
     #[test]
