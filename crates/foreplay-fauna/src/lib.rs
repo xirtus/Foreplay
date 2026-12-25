@@ -120,6 +120,7 @@ pub mod webfoot;
 pub mod whale;
 pub mod whale_shark;
 mod wild_coat;
+pub mod primate;
 mod zebra;
 pub mod wing;
 mod wolf;
