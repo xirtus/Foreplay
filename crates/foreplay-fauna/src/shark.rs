@@ -28,6 +28,7 @@ pub enum Hide {
     Reef,
     Whale,
     Goblin,
+    Giant,
 }
 
 /// The colours of a hide.
@@ -82,6 +83,15 @@ impl Hide {
                 fin: [vec3(0.190, 0.130, 0.140), vec3(0.040, 0.046, 0.082)],
                 tip: vec3(0.045, 0.052, 0.090),
             },
+            Self::Giant => Dye {
+                back: vec3(0.036, 0.034, 0.030),
+                flank: vec3(0.098, 0.090, 0.076),
+                belly: vec3(0.60, 0.585, 0.53),
+                torn: 0.80,
+                soft: 0.0060,
+                fin: [vec3(0.060, 0.057, 0.051), vec3(0.030, 0.029, 0.028)],
+                tip: vec3(0.045, 0.043, 0.040),
+            },
             Self::Reef => Dye {
                 back: vec3(0.050, 0.046, 0.038),
                 flank: vec3(0.135, 0.126, 0.105),
@@ -98,7 +108,7 @@ impl Hide {
     #[must_use]
     pub fn eye(self) -> AnimalEye {
         match self {
-            Self::White => AnimalEye::WhiteShark,
+            Self::White | Self::Giant => AnimalEye::WhiteShark,
             Self::Whale => AnimalEye::WhaleShark,
             Self::Goblin => AnimalEye::GoblinShark,
             Self::Hammer => AnimalEye::Hammerhead,
@@ -584,6 +594,7 @@ impl Shark {
         // On a hammer the border is the edge of the wing.
         let soft = match self.hide {
             Hide::White => soft,
+            Hide::Giant => soft + dye.soft * smooth(0.06, 0.20, x),
             Hide::Hammer => 0.0012 + dye.soft * smooth(0.06, 0.16, x),
             Hide::Goblin => 0.0040 + dye.soft * smooth(0.06, 0.20, x),
             Hide::Whale => 0.0030 + dye.soft * smooth(0.02, 0.20, x),
@@ -1362,6 +1373,16 @@ impl Shark {
                 turn: 0.40,
                 rises: false,
             },
+            Hide::Giant => Stroke {
+                fast: 8.0,
+                slow: 1.6,
+                rate: 0.42,
+                sweep: 1.10,
+                lag: 0.72,
+                row: 0.0,
+                turn: 0.42,
+                rises: false,
+            },
             Hide::Goblin => Stroke {
                 fast: 1.8,
                 slow: 0.5,
@@ -1394,7 +1415,7 @@ impl Shark {
             },
         };
         let way = match self.hide {
-            Hide::White => &water::WHITE_SHARK,
+            Hide::White | Hide::Giant => &water::WHITE_SHARK,
             Hide::Hammer | Hide::Reef | Hide::Whale | Hide::Goblin => &water::REEF_SHARK,
         };
         let mut rest: Vec<Vec3> = self.bones().into_iter().map(|p| p * 0.001).collect();
@@ -1485,12 +1506,13 @@ fn lone(b: usize) -> Held {
 mod tests {
     use super::*;
 
-    static ALL: [&Shark; 5] = [
+    static ALL: [&Shark; 6] = [
         &GREAT_WHITE,
         &crate::hammerhead::GREAT_HAMMERHEAD,
         &crate::reef_shark::GREY_REEF,
         &crate::whale_shark::WHALE_SHARK,
         &crate::goblin_shark::GOBLIN,
+        &crate::megalodon::MEGALODON,
     ];
 
     #[test]

@@ -63,6 +63,7 @@ pub mod croc;
 mod croc_body;
 pub mod goblin_shark;
 pub mod hammerhead;
+pub mod megalodon;
 pub mod hippo;
 pub mod honey_bee;
 mod horse;
