@@ -9,7 +9,7 @@ use crate::hud::{Hud, Say};
 use crate::shots;
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_swell::dive::finds::CHEST;
-use foreplay_swell::dive::life::Who;
+use foreplay_swell::dive::life::{Mover, Who};
 use foreplay_swell::dive::swim::{Hands, STEP};
 use foreplay_swell::dive::world::{Buttons, Cue, Dive};
 use foreplay_swell::dive::wreck;
@@ -66,7 +66,7 @@ fn point(s: Option<&str>) -> Option<Vec3> {
 }
 
 /// Beside an animal: ahead of it a little, at so many lengths. `a-otter@0.8` looks closely
-/// at a place on it, from the snout (0) to the tail (1); `a-otter@0.8u` does so from below. `a-otter@eye` looks into its left eye, `@eyer` its right one, `@eye+` with the face.
+/// at a place on it, from the snout (0) to the tail (1); `a-otter@0.8u` does so from below. `a-otter@eye` looks into its left eye, `@eyer` its right one, `@eye+` with the face, `@foot` at a bird's foot.
 fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
     let (name, part) = name.split_once('@').map_or((name, None), |(n, p)| (n, Some(p)));
     let who = match name {
@@ -100,6 +100,11 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
             let far = r * if side.contains('+') { 40.0 } else { 13.0 };
             let to = (gaze + way * 0.25 + Vec3::Y * 0.12).normalize();
             return Some((at + to * far, at, 22.0));
+        }
+        if part == "foot" && let Mover::Bird(b) = &a.mover {
+            // the joint of a bird's left foot, from its own side
+            let at = b.pose().joints[6].1;
+            return Some((at + side * 0.36 + Vec3::Y * 0.05 - way * 0.05, at - way * 0.03, 30.0));
         }
         let below = part.ends_with('u');
         let at = a.spot(&d.zoo, part.trim_end_matches('u').parse().ok()?);

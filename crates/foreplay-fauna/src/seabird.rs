@@ -1484,11 +1484,7 @@ impl Kind {
             self.shod(&mut c, &self.standing_foot(side, fine), |one, s| {
                 if one.part == Part::Shank {
                     let shank = smooth(-0.10, 0.06, s.share);
-                    let foot = smooth(0.93, 1.02, s.share);
-                    return (
-                        [first, first + 1, first + 2, 0],
-                        [1.0 - shank, shank * (1.0 - foot), shank * foot, 0.0],
-                    );
+                    return ([first, first + 1, 0, 0], [1.0 - shank, shank, 0.0, 0.0]);
                 }
                 let [a, b] = s.toes;
                 if a == NONE {
