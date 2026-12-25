@@ -21,8 +21,8 @@ use std::f32::consts::TAU;
 
 /// From the snow under a ski up to the sole in the boot: ski, binding, boot board.
 pub const STACK: f32 = 0.075;
-/// A shaft where the hand holds it.
-const GRIP: f32 = 0.016;
+/// The radius of a pole where the hand holds it.
+pub const GRIP: f32 = 0.016;
 /// Seconds a pole takes to its spot, and back from it.
 const REACH: f32 = 0.15;
 const LEAVE: f32 = 0.24;

@@ -10,8 +10,10 @@
 //! | [`foreplay_snow::cover`] | the snow itself, in tiles that exist only where somebody has been |
 //! | [`ski`] | two skis, a pair of legs and a weight above them |
 //! | [`rider`] | the same with a body on it, by Instinct |
+//! | [`spray`] | what they throw up flies and lands |
 //! | [`slope`] | plain slopes, moguls and soft pits to try them on |
 
 pub mod rider;
 pub mod ski;
 pub mod slope;
+pub mod spray;
