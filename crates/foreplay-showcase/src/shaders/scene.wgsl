@@ -865,6 +865,7 @@ fn transform(i: VIn) -> VOut {
     o.ao = i.ao;
     o.local = i.pos;
     if (i.mat == 30u) { o.local.x = i.wind; } // the cave's lamp light
+    if (i.mat == 37u) { o.local = nmat * vec3f(i.uv, i.aux); } // which way the hair runs
     if (i.mat == 31u) {
         let c = skin_carried(i);
         o.uv = vec2f(0.0);
@@ -900,6 +901,7 @@ fn vs_object_shadow(i: VIn) -> SOut {
     let o = transform(i);
     var s: SOut;
     s.pos = g.shadow_mat * vec4f(o.world, 1.0);
+    if (i.mat == 37u && dot(o.local, o.local) < 0.5) { s.pos = vec4f(2.0, 2.0, 2.0, 1.0); } // cropped hair casts none
     s.uv = i.uv;
     s.mat = i.mat;
     s.aux = i.aux;
@@ -1746,6 +1748,17 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
     var sh = 1.0;
     if (i.mat != 11u) {
         sh = shadow_at(p, n) * cloud_shadow(p);
+    }
+    if (i.mat == 37u) {
+        s.albedo = i.color.rgb;
+        s.n = normalize(i.normal);
+        s.rough = 0.9;
+        s.spec = 0.1;
+        let l = sun_dir();
+        sh = shadow_at(p, s.n);
+        let sun = hair_sun(s.albedo, s.n, v, l, sh) + hair_shine(s.albedo, normalize(i.local), s.n, v, l) * sh;
+        s.emissive = sun * sun_radiance() * cloud_shadow(p) / PI;
+        sh = 0.0;
     }
     var col = shade(s, p, v, sh);
     if ((i.mat == 9u || i.mat == 24u) && p.y > -0.3) {

@@ -71,6 +71,9 @@ body it shows. Then either
 ONLY=none cargo run --release -p foreplay-tessera-scatter --example isla -- --view faces --size 700x700 --samples 2
 ```
 
+Hair in a game needs its own light. `finished::HAIR_WGSL` has it: hair in the shade still gets some, in its own colour. Drawn
+as an ordinary surface it goes black there and mirrors the grey sky. The showcase and the island both use it.
+
 Lashes are single hairs, 125 above and 62 below each eye, no two alike, longest past the middle of the lid. Mascara joins
 neighbours toward their tips, two to five at a time.
 
