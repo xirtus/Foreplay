@@ -100,6 +100,8 @@ pub struct Slope {
     pub moguls: Option<Moguls>,
     /// A hollow between boulders, filled to the brim with the lightest snow: x, z, radius, depth.
     pub pit: Option<[f32; 4]>,
+    /// A rock band: where its edge is (z) and how high it stands over what lies below.
+    pub cliff: Option<[f32; 2]>,
 }
 
 impl Slope {
@@ -111,6 +113,7 @@ impl Slope {
             rho,
             moguls: None,
             pit: None,
+            cliff: None,
         }
     }
     /// Packed by a machine overnight.
@@ -132,6 +135,17 @@ impl Slope {
     }
 }
 
+/// How far a rock face leans out, metres.
+const FACE: f32 = 1.6;
+
+impl Slope {
+    /// The edge of a rock band runs in and out: where it is at `x`.
+    #[must_use]
+    pub fn brink(edge: f32, x: f32) -> f32 {
+        edge + 0.9 * (x * 0.31).sin() + 0.4 * (x * 0.83 + 1.0).sin()
+    }
+}
+
 impl Land for Slope {
     fn column(&self, x: f32, z: f32) -> Column {
         let mut c = Column {
@@ -142,6 +156,21 @@ impl Land for Slope {
         };
         if let Some(m) = &self.moguls {
             c.bed += m.at(x, z);
+        }
+        if let Some([edge, high]) = self.cliff {
+            let edge = Self::brink(edge, x);
+            let far = (z - edge) / FACE;
+            if far > 0.0 {
+                c.bed -= high * far.min(1.0);
+            }
+            // Snow lies up to the edge and does not hold on the face.
+            let lies = ((far - 0.5).abs() / 0.5 - 1.0).clamp(0.0, 0.25) * 4.0;
+            let depth = (self.depth * lies).max(0.0005);
+            c.bed += self.depth - depth;
+            c.depth = depth;
+            // The wind drops more at the foot.
+            let foot = (-((z - edge - 5.0) / 3.5).powi(2)).exp() * (far - 1.0).clamp(0.0, 1.0);
+            c.depth += 0.8 * foot;
         }
         if let Some([px, pz, r, deep]) = self.pit {
             let q = ((x - px).powi(2) + (z - pz).powi(2)).sqrt() / r;

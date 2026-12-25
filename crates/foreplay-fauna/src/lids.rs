@@ -574,14 +574,14 @@ impl Plan {
                 let k = if self.name == "male grey wolf" { 0.46 } else { 0.55 };
                 let own = self.name == "male grey wolf";
                 let nose = if own {
-                    point(vec2(0.44, -0.42), vec2(1.26, -1.36), 0.43)
+                    point(vec2(0.74, -0.10), vec2(1.62, -1.12), 0.42)
                 } else {
                     point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
                 };
-                let ring = if own { vec2(q.x / 1.26, (q.y + 0.10) / 1.10).length() } else { ring };
+                let ring = if own { vec2(q.x / 1.26, (q.y + 0.06) / 1.06).length() } else { ring };
                 return nose
                     .max(point(vec2(-0.85, 0.05), vec2(-1.95, -0.12), 0.36 * k))
-                    .max(smooth(1.13, 0.86, ring / (0.60 + 0.40 * k)));
+                    .max(smooth(1.13, 0.86, ring / if own { 0.88 } else { 0.60 + 0.40 * k }));
             }
             point(vec2(0.85, -0.12), vec2(2.35, -0.82), 0.46).max(point(
                 vec2(-0.85, 0.08),
@@ -624,7 +624,7 @@ impl Plan {
                 q,
                 &[[1.30, 0.48], [0.95, 0.92], [0.27, 1.28], [-0.84, 1.34], [-2.05, 1.14], [-2.95, 0.56]],
             );
-            let (wing, low) = along(q, &[[-0.90, 0.42], [-1.55, 0.39], [-2.75, 0.42], [-3.40, 0.33]]);
+            let (wing, low) = along(q, &[[-0.90, 0.42], [-1.55, 0.34], [-2.75, 0.24], [-3.40, 0.05]]);
             let far = smooth(-3.5, -1.6, q.x);
             let tan = smooth(0.06, -0.10, q.y + own - high)
                 * smooth(-0.10, 0.06, q.y + own - if q.x < -0.9 { low } else { 0.0 })
@@ -675,7 +675,7 @@ impl Plan {
                 q,
                 &[[1.30, 0.48], [0.95, 0.92], [0.27, 1.28], [-0.84, 1.34], [-2.05, 1.14], [-2.95, 0.56]],
             );
-            let ends = smooth(-3.1, -1.6, q.x) * smooth(1.45, 0.75, q.x);
+            let ends = smooth(-3.1, -1.6, q.x) * smooth(1.25, 0.05, q.x);
             // 0 at the slit, 1 in the fold.
             let low = if q.x < -0.9 { 0.40 } else { 0.56 * (1.0 - (q.x / 1.45).powi(2)).max(0.0).sqrt() };
             let t = ((q.y - low) / (high - low).max(0.15)).clamp(-0.5, 2.5);
@@ -683,7 +683,9 @@ impl Plan {
             let brow = smooth(1.05, 1.5, t) * smooth(2.5, 1.7, t);
             let hang = smooth(-0.20, 0.10, t) * smooth(0.60, 0.15, t);
             let cut = smooth(0.24, 0.02, fold);
-            (gaze * (0.20 * belly + 0.05 * brow - 0.05 * cut) - up * 0.10 * hang) * ends * r
+            // Towards the nose the head falls back, so that the corner shows.
+            let well = (-((q.x - 1.38) / 0.52).powi(2) - ((q.y + 0.42) / 0.62).powi(2)).exp();
+            ((gaze * (0.16 * belly + 0.05 * brow - 0.05 * cut) - up * 0.06 * hang * smooth(0.3, -0.7, q.x)) * ends - gaze * 0.62 * well) * r
         };
         // At the nose a fox has a fold of bare skin, violet grey and damp.
         let fox = self.name == "red fox";
@@ -1159,10 +1161,10 @@ impl Plan {
                 ..round
             },
             (_, "male grey wolf") => Slit {
-                up: 0.500,
+                up: 0.545,
                 low: 0.565,
                 ends: [1.38, 1.24],
-                level: 0.98,
+                level: 0.60,
                 dark: [0.27, 0.50, 0.36],
                 dive: 0.36,
                 reach: 0.66,
