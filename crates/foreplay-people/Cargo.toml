@@ -8,7 +8,12 @@ description = "One-call realistic people for Foreplay games: varied adult bodies
 repository = "https://github.com/xirtus/Foreplay"
 publish = false
 
+[features]
+# One person's skin and clothes on several threads, when posed on a rayon pool.
+parallel = ["dep:rayon"]
+
 [dependencies]
+rayon = { version = "1.12", optional = true }
 bevy_math = { workspace = true }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }

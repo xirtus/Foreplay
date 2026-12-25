@@ -313,6 +313,7 @@ pub struct Like {
     shift: Vec2,
     off: f32,
     part: [f32; 2],
+    corner: [f32; 2],
     mid: Vec3,
     pub unit: f32,
 }
@@ -331,6 +332,34 @@ impl Like {
     /// A place of the animal, turned and moved before the lens.
     pub fn place(&self, p: Vec3) -> Vec3 {
         self.turn * (p - self.mid) + vec3(self.shift.x, -self.shift.y, 0.0) * self.unit
+    }
+
+    /// The place of the animal that lies on this pixel of the photograph, and
+    /// so many millimetres nearer to the lens than its middle.
+    pub fn under(&self, [x, y]: [f32; 2], near: f32) -> Vec3 {
+        let mid = vec2(self.corner[0] + 0.5 * self.part[0], self.corner[1] + 0.5 * self.part[1]);
+        let wide = self.unit / self.big * (1.0 - near / self.unit / self.off);
+        let p = vec3((x - mid.x) * wide, (mid.y - y) * wide, near);
+        self.turn.inverse() * (p - vec3(self.shift.x, -self.shift.y, 0.0) * self.unit) + self.mid
+    }
+
+    /// Limb `k` along the pixels of the photograph, in metres: `ARMk` says the
+    /// joint it begins at, then x, y and how near each place is, and
+    /// `ROLLk` how far it is wrung, in degrees.
+    pub fn arm(&self, k: usize) -> Option<(usize, Vec<Vec3>, f32)> {
+        let said = std::env::var(format!("ARM{k}")).ok()?;
+        let n: Vec<f32> = said
+            .split(',')
+            .map(|v| v.trim().parse().expect("a number"))
+            .collect();
+        let path = n[1..]
+            .chunks_exact(3)
+            .map(|c| self.under([c[0], c[1]], c[2]) * 0.001)
+            .collect();
+        let roll = std::env::var(format!("ROLL{k}"))
+            .ok()
+            .and_then(|v| v.parse().ok());
+        Some((n[0] as usize, path, roll.unwrap_or(0.0f32).to_radians()))
     }
 
     /// From where, to where and how wide the lens looks.
@@ -357,6 +386,7 @@ fn like() -> Like {
         shift: vec2(n[10], n[11]),
         off: n[12],
         part: [n[15], n[16]],
+        corner: [n[13], n[14]],
         mid: row(17),
         unit: n[20],
     }
@@ -557,7 +587,8 @@ pub struct Shot {
     pub opened: bool,
     /// Without ground, all of it sharp, as over a photograph.
     pub bare: bool,
-    /// No weed grows this near, in millimetres.
+    /// No weed grows this near, in millimetres; endless in open water, which
+    /// has no ground.
     pub clear: f32,
 }
 
@@ -583,7 +614,7 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
     } = shot;
     let fine = (w as f32 / 1400.0).clamp(0.3, 1.0);
     let mut rng = Rng(5);
-    if !bare {
+    if !bare && clear.is_finite() {
         floor(&mut tris, home, k, &mut rng, fine, [to + from, to], clear);
     }
     // Daylight on land.

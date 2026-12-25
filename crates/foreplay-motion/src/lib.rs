@@ -103,6 +103,7 @@ pub mod duo;
 pub mod face_dynamics;
 pub mod face_instinct;
 pub mod face_jepa;
+pub mod fall;
 pub mod footbag;
 pub mod grow;
 pub mod hockey;

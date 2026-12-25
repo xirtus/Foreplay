@@ -278,7 +278,7 @@ fn save(file: &str, [w, h]: [usize; 2], dots: &[u8]) {
 type Look = (Vec<(&'static str, Option<[f32; 3]>)>, &'static str);
 
 fn wardrobe(style: Style, man: bool) -> Look {
-    let latin = matches!(style, Style::Rumba | Style::ChaCha | Style::Jive);
+    let latin = matches!(style, Style::Rumba | Style::ChaCha | Style::Jive | Style::Salsa);
     match (man, latin) {
         (true, false) => (vec![("shirt and tie", None), ("dress pants", Some([0.012, 0.013, 0.017])), ("suit jacket", Some([0.014, 0.015, 0.021]))], "oxfords"),
         (true, true) => (vec![("dress shirt", Some([0.030, 0.034, 0.045])), ("dress pants", Some([0.012, 0.013, 0.017]))], "oxfords"),

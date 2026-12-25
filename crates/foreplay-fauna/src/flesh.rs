@@ -420,7 +420,7 @@ impl Plan {
     /// Whether the skin runs over all its soft parts without a line: on short
     /// hair every step shows.
     fn even(&self) -> bool {
-        self.skin.stock.is_some() || self.equine() || self.sight == foreplay_eyes::AnimalEye::Camel
+        self.skin.stock.is_some() || self.equine() || self.masked().is_some() || self.sight == foreplay_eyes::AnimalEye::Camel
     }
 
     /// Bones, colour and hair for a point on the skin.
@@ -524,6 +524,8 @@ impl Plan {
             && (on.1 == bone::HEAD || matches!(who, crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Bobcat) && matches!(on.1, bone::NAPE | bone::NECK))
         {
             self.skin.head_hair(who, pos, &self.bones)
+        } else if matches!(on.1, bone::HEAD | bone::NAPE | bone::NECK | bone::CHEST) && self.name == "male grey wolf" {
+            self.skin.wolf_hair(pos, way)
         } else {
             way
         };

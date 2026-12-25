@@ -7,6 +7,7 @@
 //! two frames old, and lays it on the body it draws.
 
 use crate::mesh::{mat, Vertex};
+use crate::workers;
 use bevy_math::Vec3;
 use foreplay_gameplay::{AnimState, AvatarMode};
 use foreplay_persona::aging::CreaseTable;
@@ -15,7 +16,7 @@ use foreplay_people::{LivingSkin, Person, PersonMesh, Region};
 use foreplay_skin::wrinkle::Fold;
 use foreplay_skin::{Drive, Surroundings, Vitals};
 use std::f32::consts::TAU;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 
 /// Folds shallower than this are left out, metres.
 const FLAT: f32 = 0.000_05;
@@ -72,7 +73,8 @@ pub struct GameSkin {
     pub in_step: bool,
     pub veins: VeinTable,
     jobs: mpsc::Sender<Job>,
-    done: mpsc::Receiver<(Settled, Vitals)>,
+    /// Locked only so that a person can be drawn from several threads.
+    done: Mutex<mpsc::Receiver<(Settled, Vitals)>>,
     vitals: Vitals,
     now: Settled,
     /// Game time the worker has not been given yet.
@@ -117,7 +119,7 @@ impl GameSkin {
             in_step: false,
             veins: Arc::new(veins),
             jobs,
-            done,
+            done: Mutex::new(done),
             vitals,
             now: Settled::default(),
             owed: 0.0,
@@ -153,7 +155,8 @@ impl GameSkin {
         if !self.busy {
             return;
         }
-        let got = if wait { self.done.recv().ok() } else { self.done.try_recv().ok() };
+        let Ok(done) = self.done.get_mut() else { return };
+        let got = if wait { done.recv().ok() } else { done.try_recv().ok() };
         if let Some((s, v)) = got {
             (self.now, self.vitals, self.busy) = (s, v, false);
         }
@@ -212,6 +215,8 @@ pub struct SkinCoat {
     cloth: Vec<f32>,
     /// Each drawn vertex, with the parts that never change filled in.
     fixed: Vec<Packed>,
+    /// The vertex of the skin that each drawn vertex goes with.
+    source: Vec<u32>,
     /// Pigment, 0 fair .. 1 deep.
     melanin: f32,
 }
@@ -244,7 +249,7 @@ impl SkinCoat {
                 p
             })
             .collect();
-        Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, melanin }
+        Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, source: m.source, melanin }
     }
 
     /// Draws the wrinkles in place `who` ([`Wrinkled::who`]) on this skin; 0 for none.
@@ -254,44 +259,54 @@ impl SkinCoat {
         }
     }
 
-    /// `m` ready for the shader, with what `skin` shows now. `indices` are the
-    /// triangles of `m` to draw; folded ones get vertices of their own.
-    pub fn dress(&self, m: &PersonMesh, indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
-        let place = |i: usize, p: &Packed| p.vertex(m.positions[i], m.normals[i]);
+    /// `positions` and `normals` ([`Person::surface`]) ready for the shader, with what `skin` shows now. `indices` are the
+    /// triangles to draw; folded ones get vertices of their own.
+    pub fn dress(&self, (positions, normals): (&[[f32; 3]], &[[f32; 3]]), indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
+        let place = |i: usize, p: &Packed| p.vertex(positions[i], normals[i]);
         let Some(now) = skin.map(|s| &s.now).filter(|n| !n.folds.is_empty()) else {
-            return (self.fixed.iter().enumerate().map(|(i, p)| place(i, p)).collect(), indices.to_vec());
+            return (workers::list(self.fixed.len(), |i| place(i, &self.fixed[i])), indices.to_vec());
         };
-        let looks: Vec<Packed> = now
-            .look
-            .iter()
-            .map(|f| {
-                // Pigment hides most of a flush.
-                let blood = if f.flush > 0.0 { 1.75 * (1.0 - 0.6 * self.melanin) * f.flush } else { 0.9 * f.flush };
-                let mut p = Packed::default();
-                p.look(blood + 0.7 * f.nip, f);
-                p
-            })
-            .collect();
-        let live = |i: usize| self.fixed[i].and(&looks[m.source[i] as usize]);
-        let mut vertices: Vec<Vertex> = (0..m.positions.len()).map(|i| place(i, &live(i))).collect();
-        let mut out = Vec::with_capacity(indices.len());
-        for t in indices.chunks_exact(3) {
-            let at = [0, 1, 2].map(|k| t[k] as usize);
-            let v = at.map(|i| m.source[i] as usize);
-            let deep = v.map(|v| now.folds[v].height * (1.0 - 2.0 * self.cloth[v]).max(0.0));
-            // A triangle whose corners share a vertex (nails, finger ends) has no folds.
-            let whole = v[0] != v[1] && v[1] != v[2] && v[2] != v[0];
-            let phases = (whole && deep.iter().any(|d| *d > FLAT)).then(|| phases(&v.map(|v| now.folds[v]), v.map(|v| self.rest[v]), at.map(|i| self.drawn[i]))).flatten();
-            let Some(phases) = phases else {
-                out.extend_from_slice(t);
-                continue;
-            };
-            for k in 0..3 {
-                let mut p = live(at[k]);
-                p.fold(phases[k], k as u32, deep[k], TAU / Vec3::from(now.folds[v[k]].wave).length().max(1.0));
-                out.push(vertices.len() as u32);
-                vertices.push(place(at[k], &p));
+        let looks: Vec<Packed> = workers::list(now.look.len(), |i| {
+            let f = &now.look[i];
+            // Pigment hides most of a flush.
+            let blood = if f.flush > 0.0 { 1.75 * (1.0 - 0.6 * self.melanin) * f.flush } else { 0.9 * f.flush };
+            let mut p = Packed::default();
+            p.look(blood + 0.7 * f.nip, f);
+            p
+        });
+        let live = |i: usize| self.fixed[i].and(&looks[self.source[i] as usize]);
+        let mut vertices: Vec<Vertex> = workers::list(positions.len(), |i| place(i, &live(i)));
+        // A share of the triangles, and the vertices folded ones among them get: numbered from the
+        // end of the others.
+        let whole = vertices.len() as u32;
+        let share = |tris: &[u32]| {
+            let (mut own, mut out) = (Vec::new(), Vec::with_capacity(tris.len()));
+            for t in tris.chunks_exact(3) {
+                let at = [0, 1, 2].map(|k| t[k] as usize);
+                let v = at.map(|i| self.source[i] as usize);
+                let deep = v.map(|v| now.folds[v].height * (1.0 - 2.0 * self.cloth[v]).max(0.0));
+                // A triangle whose corners share a vertex (nails, finger ends) has no folds.
+                let apart = v[0] != v[1] && v[1] != v[2] && v[2] != v[0];
+                let phases = (apart && deep.iter().any(|d| *d > FLAT)).then(|| phases(&v.map(|v| now.folds[v]), v.map(|v| self.rest[v]), at.map(|i| self.drawn[i]))).flatten();
+                let Some(phases) = phases else {
+                    out.extend_from_slice(t);
+                    continue;
+                };
+                for k in 0..3 {
+                    let mut p = live(at[k]);
+                    p.fold(phases[k], k as u32, deep[k], TAU / Vec3::from(now.folds[v[k]].wave).length().max(1.0));
+                    out.push(whole + own.len() as u32);
+                    own.push(place(at[k], &p));
+                }
             }
+            (own, out)
+        };
+        let shares: Vec<&[u32]> = indices.chunks(3 * 2048).collect();
+        let mut out = Vec::with_capacity(indices.len());
+        for (own, tris) in workers::each(&shares, |s| share(s)) {
+            let before = vertices.len() as u32 - whole;
+            out.extend(tris.iter().map(|&i| if i < whole { i } else { i + before }));
+            vertices.extend(own);
         }
         (vertices, out)
     }

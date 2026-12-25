@@ -27,6 +27,7 @@ pub mod fins;
 pub mod flock;
 pub mod graze;
 pub mod land;
+pub mod pounce;
 pub mod rest;
 pub mod steps;
 pub mod water;

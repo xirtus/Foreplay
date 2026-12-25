@@ -106,6 +106,8 @@ impl HostSession {
         crate::load_log::note("[start] level built");
         let renderer = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
         crate::load_log::note("[start] renderer ready");
+        let panel = opts.live_panel()?;
+        super::wardrobe::choose(panel.settings.clothes);
         let mut game = island_game(scene.clone(), &opts);
         crate::load_log::note("[start] game ready");
         // the host plays the sound: never open the machine's output device
@@ -115,7 +117,7 @@ impl HostSession {
         renderer.prepare_overlays(&mut game.overlays());
         crate::load_log::note("[start] people, cars and train ready to draw");
         let mut input = InputState::new();
-        input.panel = opts.live_panel()?;
+        input.panel = panel;
         let (width, height) = (opts.width.unwrap_or(1280), opts.height.unwrap_or(720));
         let dynres = DynRes::new(opts.budget_ms.unwrap_or(16.7), 0.5, opts.render_scale);
         Ok(Self {

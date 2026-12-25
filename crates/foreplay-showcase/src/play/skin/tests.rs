@@ -74,10 +74,11 @@ fn a_run_makes_the_player_flush_and_sweat() {
     s.live(&glued, 600.0);
     assert!(s.vitals().heart_bpm > rest + 50.0, "{} bpm", s.vitals().heart_bpm);
     let m = person.mesh(&body);
-    let (v, i) = coat.dress(&m, &m.indices, Some(&s));
+    let (v, i) = coat.dress((&m.positions, &m.normals), &m.indices, Some(&s));
     assert_eq!(i.len(), m.indices.len());
     assert!(v.len() > m.positions.len() + 1_000, "folded triangles have their own corners");
     assert!(i.iter().all(|&i| (i as usize) < v.len()));
+    assert!(i.iter().zip(&m.indices).all(|(&i, &w)| v[i as usize].pos == m.positions[w as usize]), "every corner is still where it was");
     assert!(v.iter().all(|v| v.mat == mat::PERSON_SKIN && [v.uv[0], v.uv[1], v.aux, v.wind, v.ao, v.color[3]].iter().all(|x| (0.0..16_777_216.0).contains(x) && x.fract() == 0.0)));
     let wet = s.now.look.iter().map(|l| l.water).fold(0.0, f32::max);
     assert!(wet > 5.0, "{wet} g/m2 of sweat");

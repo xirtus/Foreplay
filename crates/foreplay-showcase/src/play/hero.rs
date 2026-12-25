@@ -90,7 +90,8 @@ pub struct Hero {
     /// The air, rain and water around the hero, for their living skin.
     pub around: foreplay_skin::Surroundings,
     person_rx: Option<std::sync::mpsc::Receiver<(person::PersonBody, rig::Skeleton)>>,
-    clothes_rx: Option<std::sync::mpsc::Receiver<super::people::Clothed>>,
+    /// Clothes on their way, and what keeps them coming ([`super::wardrobe::keep_dressed`]).
+    clothes_rx: Option<(std::sync::mpsc::Receiver<super::people::Clothed>, Arc<()>)>,
 }
 
 impl std::fmt::Debug for Hero {
@@ -215,6 +216,8 @@ impl Hero {
     pub fn use_person(&mut self, name: &'static str) {
         let (tx, rx) = std::sync::mpsc::channel();
         let (put, clothes) = std::sync::mpsc::channel();
+        let waits = Arc::new(());
+        let wanted = Arc::downgrade(&waits);
         std::thread::Builder::new()
             .name("hero-person".into())
             .spawn(move || {
@@ -224,13 +227,13 @@ impl Hero {
                     let of = b.0.body.fitting();
                     // Without a game to see them in, nobody needs clothes.
                     if tx.send(b).is_ok() && !cfg!(test) {
-                        super::wardrobe::clothes(name, name, &of, &|| true).map(|c| put.send(c));
+                        super::wardrobe::keep_dressed(&[((), name, name.to_string(), of)], &|| wanted.strong_count() > 0, |(), c| put.send(c).is_ok());
                     }
                 }
             })
             .ok();
         self.person_rx = Some(rx);
-        self.clothes_rx = Some(clothes);
+        self.clothes_rx = Some((clothes, waits));
     }
 
     /// A person ready made, walking on `moves` (other fighters than the player).
@@ -300,6 +303,12 @@ impl Hero {
         self.anim.learned.as_ref()?.startle()
     }
 
+    /// Fell over their own feet (`foreplay_motion::fall`): where they are and
+    /// which way they face, until they stand again.
+    pub fn lies(&self) -> Option<(Vec3, f32)> {
+        self.anim.learned.as_ref()?.lies()
+    }
+
     /// Lying or falling as `body` does; the next [`Self::pose`] gets up from it.
     pub fn pose_limp(&mut self, body: &crate::play::ragdoll::Ragdoll, t: f32) -> Vec<DynDraw> {
         let p = body.pelvis();
@@ -342,12 +351,12 @@ impl Hero {
             self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
         }
         if let Some(p) = &mut self.person
-            && let Some(rx) = &self.clothes_rx
+            && !p.body.keeps_on
+            && let Some((rx, _)) = &self.clothes_rx
         {
             let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
             if let Some(c) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
                 p.body.change_into(c);
-                self.clothes_rx = None;
             }
         }
         if let Some(db) = self.learned_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
