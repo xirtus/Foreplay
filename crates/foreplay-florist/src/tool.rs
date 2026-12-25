@@ -15,11 +15,11 @@ pub use camera::Look;
 pub use work::Saved;
 
 use crate::look::{Daylight, Marks, PICTURE, Painter, Ring, Shot};
-use crate::map::{Map, Start};
-use crate::world::World;
+use crate::map::{Extent, Map, Start};
+use crate::world::{Near, World};
 use bevy_math::{Vec2, Vec3};
 use egui::{Color32, RichText};
-use foreplay_bouquet::{Patch, PatchId, Plan, Shelf, SlotKey, Why};
+use foreplay_bouquet::{Family, Ground, Patch, PatchId, Plan, Shelf, SlotKey, Why};
 use foreplay_tessera_scatter::ScatterError;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -56,7 +56,7 @@ pub enum Scope {
 #[derive(Clone, Debug)]
 struct Step {
     plan: Plan,
-    place: (Start, u64),
+    place: (Start, u64, Extent),
     map: Arc<Map>,
 }
 
@@ -77,8 +77,24 @@ pub struct Tool {
     shelf: Arc<Shelf>,
     worker: Worker,
     pub plan: Plan,
-    place: (Start, u64),
+    place: (Start, u64, Extent),
     map: Arc<Map>,
+    /// The next map, while its land is being made.
+    making: Option<work::Making>,
+    /// The step of the viewer that was asked for last, and how far things grow.
+    near: Option<Near>,
+    /// On a large map: how far around things grow, 1 is usual.
+    pub far: f32,
+    /// How large the next new map is.
+    extent: Extent,
+    /// Tint the ground that means something.
+    pub show_areas: bool,
+    /// Ground that was tinted last: its middle and its width.
+    tinted: Option<(Vec2, f32)>,
+    /// A formula while it is typed: which rule of which patch.
+    writing: Option<(PatchId, usize, String)>,
+    /// The text field that changed something last, so that typing a word is one step to undo.
+    typing: Option<egui::Id>,
     /// What the worker made of the plan last.
     world: World,
     undo: Vec<Step>,
@@ -109,7 +125,7 @@ pub struct Tool {
     bare: Option<(PatchId, Why)>,
     message: String,
     typed: String,
-    family: Option<foreplay_bouquet::Family>,
+    family: Option<Family>,
     /// Open while another kind is chosen for this place in the mix.
     choosing: Option<shelf::Choosing>,
     cards: Option<shelf::Cards>,
@@ -181,15 +197,23 @@ impl Tool {
     /// # Errors
     /// When the land cannot be grown or the graphics card cannot draw.
     pub fn new(dev: &wgpu::Device, shelf: Shelf, start: Start, seed: u64) -> Result<Self, String> {
-        let map = Map::grow(start, seed, work::SIZE_M, work::SIDE)?;
-        Self::with_map(dev, shelf, (start, seed), map).map_err(|e| e.to_string())
+        Self::sized(dev, shelf, start, seed, Extent::Garden)
+    }
+
+    /// The tool on a fresh map of this size. A large one takes a minute.
+    ///
+    /// # Errors
+    /// When the land cannot be grown or the graphics card cannot draw.
+    pub fn sized(dev: &wgpu::Device, shelf: Shelf, start: Start, seed: u64, extent: Extent) -> Result<Self, String> {
+        let map = Map::grow(start, seed, extent.size_m(), extent.side())?;
+        Self::with_map(dev, shelf, (start, seed, extent), map).map_err(|e| e.to_string())
     }
 
     /// The tool on a map that is there already, such as the level of a game.
     ///
     /// # Errors
     /// When the graphics card cannot draw.
-    pub fn with_map(dev: &wgpu::Device, shelf: Shelf, place: (Start, u64), map: Map) -> Result<Self, ScatterError> {
+    pub fn with_map(dev: &wgpu::Device, shelf: Shelf, place: (Start, u64, Extent), map: Map) -> Result<Self, ScatterError> {
         let map = Arc::new(map);
         let ctx = egui::Context::default();
         dress(&ctx);
@@ -201,6 +225,14 @@ impl Tool {
             look: Look::over(&map),
             world: World::bare(map.clone()),
             map,
+            making: None,
+            near: None,
+            far: 1.0,
+            extent: place.2,
+            show_areas: true,
+            tinted: None,
+            writing: None,
+            typing: None,
             undo: Vec::new(),
             redo: Vec::new(),
             dragging: None,
@@ -252,7 +284,21 @@ impl Tool {
     /// Whether something is still growing.
     #[must_use]
     pub fn busy(&self) -> bool {
-        self.worker.busy()
+        self.worker.busy() || self.making.is_some()
+    }
+
+    /// Where things grow on a map too large to grow all of it.
+    fn viewer(&self) -> Option<Near> {
+        (self.map.size_m() > 400.0).then(|| Near { at: Vec2::new(self.look.at.x, self.look.at.z), far: self.far })
+    }
+
+    /// Lets things grow where one has come to.
+    fn follow(&mut self) {
+        let step = |n: &Near| (n.step(), n.far.to_bits());
+        let now = self.viewer();
+        if now.as_ref().map(step) != self.near.as_ref().map(step) && !self.worker.busy() {
+            self.grow_on();
+        }
     }
 
     /// Puts a copy of now on the undo pile. One drag of a control makes one step.
@@ -267,8 +313,13 @@ impl Tool {
 
     /// Hands the plan to the worker.
     fn regrow(&mut self) {
-        self.worker.ask(self.plan.clone(), self.map.clone(), self.held);
+        self.grow_on();
         self.still = 0;
+    }
+
+    fn grow_on(&mut self) {
+        self.near = self.viewer();
+        self.worker.ask(self.plan.clone(), self.map.clone(), self.held, self.near);
     }
 
     fn step(&mut self, back: bool) {
@@ -301,6 +352,7 @@ impl Tool {
         let Some(w) = self.worker.take() else { return };
         self.world = w;
         self.fresh = true;
+        self.tinted = None;
         self.still = 0;
         if self.bare.is_some_and(|b| self.plan.get(b.0).is_none()) {
             self.bare = None;
@@ -314,7 +366,11 @@ impl Tool {
         }
         let Some(id) = self.chosen else { return self.bare = None };
         let (Some(p), Some(done)) = (self.plan.get(id), self.world.get(id)) else { return self.bare = None };
-        if !done.stands.is_empty() || !done.trouble.is_empty() || p.hidden {
+        // an area is meant to be empty, and on a large map it may only be too far away
+        let area = p.mix.iter().all(|m| self.shelf.get(&m.kind).is_some_and(|k| k.card().family == Family::Areas));
+        let mid = Vec2::new(self.look.at.x, self.look.at.z);
+        let away = done.partly && !hand::samples(&p.shape).iter().any(|s| s.distance(mid) < 50.0);
+        if !done.stands.is_empty() || !done.trouble.is_empty() || p.hidden || area || away {
             return self.bare = None;
         }
         if self.bare.is_some_and(|b| b.0 == id) {
@@ -384,12 +440,13 @@ impl Tool {
 
     /// Whether the picture is not finished.
     fn restless(&self) -> bool {
-        self.still < 14 || self.alive || self.worker.busy()
+        self.still < 14 || self.alive || self.busy()
     }
 
     /// Lays the tool out in `ui`. `paint` is the renderer that will draw that interface.
     pub fn show(&mut self, ui: &mut egui::Ui, card: Card<'_>, paint: &mut egui_wgpu::Renderer) {
         self.named.clear();
+        self.arrive();
         self.take_over();
         let before = (self.look, self.ring, self.marks, self.hour, self.chosen);
         self.lay_out(ui);
@@ -400,6 +457,7 @@ impl Tool {
             }
         }
         self.check_bare();
+        self.follow();
         let same = before == (self.look, self.ring, self.marks, self.hour, self.chosen);
         self.still = if same { self.still.saturating_add(1) } else { 0 };
         self.paint(card, paint, ui.input(|i| i.stable_dt).min(0.1));
@@ -421,8 +479,18 @@ impl Tool {
         if std::mem::take(&mut self.fresh) {
             wrong = self.painter.set_world(dev, queue, &self.world, self.chosen).err();
         }
-        let edge = self.plan.get(self.chosen.unwrap_or(0)).filter(|_| self.scope == Scope::All).map(|p| (&p.shape, p.rules.wider));
+        // a patch all over the map has no edge to show
+        let [lo, hi] = self.map.bounds().map(Vec2::from);
+        let edged = |p: &&Patch| self.scope == Scope::All && p.shape.bounds().is_none_or(|[a, b]| a.cmpgt(lo).any() || b.cmplt(hi).any());
+        let edge = self.plan.get(self.chosen.unwrap_or(0)).filter(edged).map(|p| (&p.shape, p.rules.wider));
         self.painter.set_edge(queue, edge);
+        // about as much ground as one sees well
+        let want = (Vec2::new(self.look.at.x, self.look.at.z), (self.look.away * 6.0).clamp(120.0, self.map.size_m().max(120.0)));
+        let far = self.tinted.is_none_or(|t| t.0.distance(want.0) > t.1 * 0.1 || (t.1 / want.1 - 1.0).abs() > 0.2);
+        if far {
+            self.painter.set_areas(queue, self.show_areas.then_some((&*self.world.areas, want.0, want.1)));
+            self.tinted = Some(want);
+        }
         self.painter.set_marks(queue, self.marks);
         let shot = Shot {
             size: (self.size.0.max(1), self.size.1.max(1)),

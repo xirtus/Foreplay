@@ -24,7 +24,7 @@ fn main() {
     let map = Arc::new(Map::grow(start, 7, size, 513).expect("land"));
     eprintln!("land {:?}", t.elapsed());
     let plan: Plan = a.get(5).filter(|p| *p != "-").map_or_else(Plan::default, |p| serde_json::from_str(&std::fs::read_to_string(p).expect("plan")).expect("plan"));
-    let world = Grower::new(shelf()).grow(&Job { plan, map, held: None });
+    let world = Grower::new(shelf()).grow(&Job { plan, map, held: None, near: None });
     for p in &world.planted {
         eprintln!("patch {}: {} things, {:?}", p.id, p.stands.len(), p.trouble);
     }
