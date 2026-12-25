@@ -53,10 +53,20 @@ impl Piano {
     /// keys are narrow and out of the middle between the black ones.
     #[must_use]
     pub fn touch(key: u8, deep: f32) -> f32 {
-        let black = |k: Option<u8>| f32::from(u8::from(k.is_some_and(Self::is_black)));
-        let aside = 0.5 * 0.0048 * (black(key.checked_sub(1)) - black(key.checked_add(1)));
         let inside = ease((deep - Self::BLACK + 0.014) / 0.012);
-        Self::across(key) - if Self::is_black(key) { 0.0 } else { aside * inside }
+        let [low, high] = Self::room(key);
+        Self::across(key) - if Self::is_black(key) { 0.0 } else { 0.5 * (low + high) * inside }
+    }
+
+    /// From where to where a white key is free behind the front of the black
+    /// ones, off its middle, high notes up.
+    #[must_use]
+    pub fn room(key: u8) -> [f32; 2] {
+        let to = |k: Option<u8>, side: f32| match k {
+            Some(k) if Self::is_black(k) => (Self::across(key) - Self::across(k)).abs() - 0.0048,
+            _ => 0.5 * Self::WHITE,
+        } * side;
+        [to(key.checked_sub(1), -1.0), to(key.checked_add(1), 1.0)]
     }
 
     /// The highest thing at a place on the keyboard, going up to the black
@@ -75,16 +85,16 @@ impl Piano {
 
 /// How a hand lies on the keys when nothing is asked of it.
 const LIKE: [Bend; 5] = [
-    [0.42, -0.15, 0.32, 0.35],
-    [0.10, 0.42, 0.62, 0.38],
-    [0.0, 0.50, 0.66, 0.38],
-    [-0.09, 0.46, 0.62, 0.38],
-    [-0.20, 0.36, 0.52, 0.34],
+    [0.08, -0.52, 1.10, 0.30],
+    [0.10, 0.41, 0.76, 0.45],
+    [0.0, 0.49, 0.82, 0.47],
+    [-0.09, 0.45, 0.76, 0.45],
+    [-0.20, 0.33, 0.56, 0.37],
 ];
 
 /// Most a finger's key moves before and after a note, seconds.
 const DOWN: f32 = 0.045;
-const UP: f32 = 0.075;
+const UP: f32 = 0.060;
 
 #[derive(Clone, Copy, Debug)]
 struct Press {
@@ -278,8 +288,19 @@ impl Keys {
             let mine: Vec<Note> = notes.iter().zip(&parts).filter(|(n, p)| usize::from(n.hand.unwrap_or(**p).min(1)) == hand).map(|(n, _)| *n).collect();
             let chords = Score::chords(&mine, 0.03);
             let fingers = choose(&chords, [1.0, -1.0][hand]);
-            for (chord, fingers) in chords.iter().zip(&fingers) {
-                me.stop(hand, chord, fingers);
+            for (i, (chord, now)) in chords.iter().zip(&fingers).enumerate() {
+                // It lies ready for what comes next as well.
+                let soon: Vec<(usize, u8)> = chords
+                    .iter()
+                    .zip(&fingers)
+                    .skip(i + 1)
+                    .take_while(|(c, _)| c[0].at < chord[0].at + 0.35)
+                    .flat_map(|(c, f)| f.iter().copied().zip(c.iter().map(|n| n.key)))
+                    .filter(|(f, _)| *f < 5)
+                    .collect();
+                let end = chord.iter().map(Note::end).fold(0.0, f32::max);
+                let within = chords.iter().skip(i + 1).take_while(|c| c[0].at < end - 0.05).flatten().any(|n| Piano::is_black(n.key));
+                me.stop(hand, chord, now, &soon, within);
             }
             // A finger leaves in time for its next key.
             for line in &mut me.lines[hand] {
@@ -292,20 +313,28 @@ impl Keys {
             }
             for i in 1..me.stops[hand].len() {
                 let next = me.stops[hand][i].at;
+                let far = me.stops[hand][i].wrist.distance(me.stops[hand][i - 1].wrist);
                 let s = &mut me.stops[hand][i - 1];
                 s.free = s.free.min(next);
+                // Before a leap every key is let go; the pedal holds the sound.
+                let leaves = next - 0.10 - 0.6 * far;
+                if far > 0.08 {
+                    for p in me.lines[hand].iter_mut().flatten().filter(|p| p.on < next - 0.01) {
+                        p.off = p.off.min(leaves - 0.03).max(p.on + 0.04).min(p.off);
+                    }
+                }
             }
         }
         me
     }
 
     /// Fingers, and the wrist that suits them.
-    fn stop(&mut self, hand: usize, chord: &[Note], fingers: &[usize]) {
+    fn stop(&mut self, hand: usize, chord: &[Note], fingers: &[usize], soon: &[(usize, u8)], within: bool) {
         let at = chord[0].at;
         // What the hand has down already stays under it.
         let mut keys: Vec<(usize, u8)> = (0..5)
             .filter(|f| !fingers.contains(f))
-            .filter_map(|f| self.lines[hand][f].last().filter(|p| p.off > at - 0.02).map(|p| (f, p.key)))
+            .filter_map(|f| self.lines[hand][f].last().filter(|p| p.off > at + 0.03).map(|p| (f, p.key)))
             .collect();
         let new: Vec<(usize, u8)> = fingers.iter().zip(chord).filter(|(f, _)| **f < 5).map(|(f, n)| (*f, n.key)).collect();
         keys.extend(&new);
@@ -313,34 +342,48 @@ impl Keys {
             return;
         }
         let (front, top) = (self.piano.front, self.piano.top);
-        let mut x = keys.iter().map(|k| Piano::across(k.1)).sum::<f32>() / keys.len() as f32;
+        // What it just played and is about to play has a say in where it
+        // lies, as far as that is near.
+        let mean = keys.iter().map(|k| Piano::across(k.1)).sum::<f32>() / keys.len() as f32;
+        let mut near: Vec<(usize, u8)> = vec![];
+        let before = (0..5).filter_map(|f| self.lines[hand][f].last().filter(|p| p.off > at - 0.24).map(|p| (f, p.key)));
+        for (f, k) in before.chain(soon.iter().copied()) {
+            if keys.iter().chain(&near).all(|o| o.0 != f && o.1 != k) && (Piano::across(k) - mean).abs() < 0.10 {
+                near.push((f, k));
+            }
+        }
+        let votes: Vec<(usize, u8, f32)> = keys.iter().map(|k| (k.0, k.1, 1.0)).chain(near.iter().map(|k| (k.0, k.1, 0.43))).collect();
+        let all: f32 = votes.iter().map(|v| v.2).sum();
+        let mut x = mean;
         let mut z = 0.0;
-        let range = |key: u8, inside: bool| {
+        let range = |f: usize, key: u8, inside: bool| {
             if Piano::is_black(key) {
-                [front + Piano::BLACK + 0.012, front + Piano::BLACK + 0.055]
+                [front + Piano::BLACK + if f == 0 { 0.0045 } else { 0.012 }, front + Piano::BLACK + 0.055]
             } else {
-                [front + 0.014, front + if inside { 0.095 } else { Piano::BLACK - 0.006 }]
+                [front + if f == 0 { 0.006 } else { 0.014 }, front + if inside { 0.09 } else { 0.04 }]
             }
         };
-        let inside = keys.iter().any(|k| Piano::is_black(k.1));
+        // It goes in between the black keys only with one of them to play,
+        // now or while this is held.
+        let inside = keys.iter().any(|k| Piano::is_black(k.1)) || (within && near.iter().any(|k| Piano::is_black(k.1) && soon.contains(k)));
         let mut like = [Vec3::ZERO; 5];
         for _ in 0..4 {
             let h = hand_turn(self.hands[hand].side, self.ahead(hand, x), Vec3::Y);
             like = std::array::from_fn(|f| h * self.hands[hand].pad(f, LIKE[f]));
-            x = keys.iter().map(|(f, k)| Piano::across(*k) - like[*f].x).sum::<f32>() / keys.len() as f32;
+            x = votes.iter().map(|(f, k, w)| (Piano::across(*k) - like[*f].x) * w).sum::<f32>() / all;
             // The middle finger lies on the front of the white keys, and the
             // hand goes in as far as it takes.
             z = front + 0.034 - like[2].z;
             for _ in 0..12 {
-                let push: f32 = keys
+                let push: f32 = votes
                     .iter()
-                    .map(|(f, k)| {
-                        let [a, b] = range(*k, inside);
+                    .map(|(f, k, w)| {
+                        let [a, b] = range(*f, *k, inside);
                         let tip = z + like[*f].z;
-                        tip.clamp(a, b) - tip
+                        (tip.clamp(a, b) - tip) * w
                     })
                     .sum();
-                z += push / keys.len() as f32;
+                z += push / all;
             }
         }
         let low = like[1..4].iter().map(|n| n.y).sum::<f32>() / 3.0;
@@ -350,7 +393,7 @@ impl Keys {
         loop {
             let (mut tips, mut matters) = ([None; 5], [0.0f32; 5]);
             for (f, k) in &keys {
-                let [a, b] = range(*k, inside);
+                let [a, b] = range(*f, *k, inside);
                 let up = if Piano::is_black(*k) { Piano::RAISED } else { 0.0 };
                 let deep = (z + like[*f].z).clamp(a, b);
                 let at = Vec3::new(Piano::touch(*k, deep - front), top + up - Piano::DIP, deep);
@@ -358,13 +401,19 @@ impl Keys {
             }
             let there = self.hands[hand].settle(wrist, h, &tips, &matters);
             let held = keys.iter().position(|k| !new.contains(k));
+            let spread = |i: usize| {
+                let (f, _) = keys[i];
+                tips[f].is_some_and(|tip| self.hands[hand].reach(f, Tip { at: h.inverse() * (tip.at - there), ..tip })[0].abs() > 0.28)
+            };
             let worst = (0..5).filter_map(|f| Some(self.hands[hand].short(f, there, h, &tips[f]?))).fold(0.0, f32::max);
             match held {
-                Some(i) if worst > 0.002 => {
-                    let (f, _) = keys.remove(i);
+                Some(i) if worst > 0.0005 || (keys[i].0 > 0 && spread(i)) => {
+                    let f = keys[i].0;
                     if let Some(p) = self.lines[hand][f].last_mut() {
-                        p.off = p.off.min(at - 0.05).max(p.on + 0.02);
+                        p.off = p.off.min(at - 0.097).max(p.on + 0.02);
                     }
+                    // The hand lies better without it.
+                    return self.stop(hand, chord, fingers, soon, within);
                 }
                 _ => {
                     wrist = there;
@@ -373,10 +422,10 @@ impl Keys {
             }
         }
         for (f, n) in fingers.iter().zip(chord).filter(|(f, _)| **f < 5) {
-            let [a, b] = range(n.key, inside);
+            let [a, b] = range(*f, n.key, inside);
             let deep = (z + like[*f].z).clamp(a, b);
             let spot = Vec3::new(Piano::touch(n.key, deep - front), top + if Piano::is_black(n.key) { Piano::RAISED } else { 0.0 }, deep);
-            self.lines[hand][*f].push(Press { on: n.at, off: n.end(), key: n.key, force: n.force, spot });
+            self.lines[hand][*f].push(Press { on: n.at, off: (n.end() - 0.03).max(n.at + 0.08), key: n.key, force: n.force, spot });
         }
         let force = chord.iter().map(|n| n.force).fold(0.0, f32::max);
         let free = chord.iter().map(Note::end).fold(0.0, f32::max);
@@ -405,9 +454,14 @@ impl Keys {
         };
         // Steps flow; for a leap the hand stays as long as it can.
         let far = a.wrist.distance(b.wrist);
-        let need = (0.16 + 0.55 * far).min(b.at - a.at);
-        let leap = ((far - 0.05) / 0.08).clamp(0.0, 1.0);
-        let from = a.at + (a.free.min(b.at - need) - a.at).max(0.0) * leap;
+        let need = (0.10 + 0.6 * far).min(b.at - a.at);
+        // With time to spare it stays until its keys are done as well.
+        let spare = ease((b.at - a.at - 0.25) / 0.20);
+        let leap = ((far - 0.05) / 0.04).clamp(0.0, 1.0);
+        let stays = leap.max(spare);
+        // The key is all the way down before the hand goes on.
+        let first = (0.41 * (b.at - a.at)).min(0.10);
+        let from = a.at + first.max((a.free.min(b.at - need) - a.at).max(0.0) * stays);
         let to = b.at - 0.03 * leap;
         let u = ((t - from) / (to - from).max(0.02)).clamp(0.0, 1.0);
         a.wrist.lerp(b.wrist, ease(u)) + Vec3::Y * ((0.14 * far).min(0.05) * leap * 4.0 * u * (1.0 - u))
@@ -439,7 +493,7 @@ impl Keys {
         let (mut tips, mut matters) = ([None; 5], [0.0f32; 5]);
         for (f, tip) in tips.iter_mut().enumerate() {
             let easy = wrist + h * self.hands[hand].pad(f, LIKE[f]);
-            let (at, share) = self.tip(hand, f, t, easy);
+            let (at, share) = self.tip(hand, f, t, h, easy);
             (*tip, matters[f]) = (Some(Tip { at, like: LIKE[f] }), share);
         }
         let pivot = (1..5).map(|f| self.hands[hand].pad(f, LIKE[f])).sum::<Vec3>() / 4.0;
@@ -448,10 +502,22 @@ impl Keys {
 
     /// Where a fingertip is, `easy` where it is when nothing is asked of it,
     /// and how much that matters.
-    fn tip(&self, hand: usize, f: usize, t: f32, easy: Vec3) -> (Vec3, f32) {
+    fn tip(&self, hand: usize, f: usize, t: f32, turn: bevy_math::Quat, easy: Vec3) -> (Vec3, f32) {
         let over = |p: Vec3, up: f32| p.with_y((self.piano.surface(p.x, p.z) + up).max(p.y.min(self.piano.top + 0.03)));
-        let easy = easy.with_z(easy.z.max(self.piano.front + 0.008));
-        let mut at = over(easy, 0.008);
+        // A thumb at rest may hang in front of the keys; it does not curl to
+        // stay on them, and lifts from its root.
+        let easy = if f == 0 {
+            let up = over(easy, 0.011).y - easy.y;
+            easy + turn * (self.hands[hand].pad(0, [LIKE[0][0] - (up / 0.075).clamp(0.0, 0.6), LIKE[0][1], LIKE[0][2], LIKE[0][3]]) - self.hands[hand].pad(0, LIKE[0]))
+        } else {
+            easy.with_z(easy.z.max(self.piano.front + 0.008))
+        };
+        // Lifted, a finger goes ahead as well as up: it stretches, and does
+        // not curl under itself.
+        let rise = |z: f32| (over(easy.with_z(z), 0.011).y - easy.y).max(0.0);
+        let ahead = if f == 0 { 0.0 } else { 0.8 };
+        let mut at = easy.with_z(easy.z + ahead * rise(easy.z + ahead * rise(easy.z)));
+        at = over(at, 0.011);
         let mut matters: f32 = 0.0;
         let line = &self.lines[hand][f];
         let n = line.partition_point(|p| p.on - DOWN <= t);

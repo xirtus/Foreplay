@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MPL-2.0
+//! People who play together somewhere in the world: one recording for each,
+//! all on the same clock, each heard from where its player sits.
+
+use crate::codecs::{decode_audio_bytes, AudioCodecError};
+use crate::island_soundscape::{place, Svf};
+use crate::spatial3d::AudioListener3D;
+use bevy_math::Vec3;
+use std::sync::Arc;
+
+/// Further away than this nobody hears them (m).
+const REACH: f32 = 120.0;
+/// As loud as recorded up to this far (m).
+const CLOSE: f32 = 5.0;
+/// How far sound and game may be apart before the sound jumps (s).
+const APART: f64 = 0.15;
+
+/// What one of them plays, from the first bar on.
+#[derive(Clone, Debug, Default)]
+pub struct BandStem {
+    pub rate: f32,
+    pub samples: Vec<f32>,
+}
+
+impl BandStem {
+    /// From an encoded file (Ogg Vorbis, WAV, FLAC, MP3), mixed to one channel.
+    ///
+    /// # Errors
+    /// When it can't be read.
+    pub fn decode(file: &[u8]) -> Result<Self, AudioCodecError> {
+        let a = decode_audio_bytes(file, None)?;
+        Ok(Self { rate: a.sample_rate as f32, samples: a.frames.iter().map(|f| 0.5 * (f[0] + f[1])).collect() })
+    }
+
+    fn at(&self, seconds: f64) -> f32 {
+        let x = seconds * f64::from(self.rate);
+        if x < 0.0 {
+            return 0.0;
+        }
+        let (i, f) = (x as usize, x.fract() as f32);
+        let get = |k: usize| self.samples.get(k).copied().unwrap_or(0.0);
+        // Four points, so that high notes stay clean.
+        let [a, b, c, d] = [if i > 0 { get(i - 1) } else { 0.0 }, get(i), get(i + 1), get(i + 2)];
+        b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))
+    }
+}
+
+/// Stems that sound now.
+#[derive(Clone, Debug)]
+pub(crate) struct BandVoice {
+    stems: Arc<[BandStem]>,
+    places: Vec<Vec3>,
+    /// Where the game says they are in the piece, and where the sound is (s).
+    told: f64,
+    played: f64,
+    /// Left, right and what the air leaves, per stem.
+    gains: Vec<[f32; 2]>,
+    air: Vec<Svf>,
+    /// 0 while jumping or gone.
+    level: f32,
+    pub(crate) stale: u32,
+}
+
+impl BandVoice {
+    pub(crate) fn new(stems: &Arc<[BandStem]>, t: f32) -> Self {
+        let n = stems.len();
+        Self { stems: stems.clone(), places: vec![Vec3::ZERO; n], told: t.into(), played: t.into(), gains: vec![[0.0; 2]; n], air: vec![Svf::default(); n], level: 0.0, stale: 0 }
+    }
+
+    pub(crate) fn tell(&mut self, stems: &Arc<[BandStem]>, places: &[Vec3], t: f32) {
+        if !Arc::ptr_eq(stems, &self.stems) {
+            *self = Self::new(stems, t);
+        }
+        for (to, p) in self.places.iter_mut().zip(places) {
+            *to = *p;
+        }
+        (self.told, self.stale) = (t.into(), 0);
+    }
+
+    pub(crate) fn silent(&self) -> bool {
+        self.level < 1e-3
+    }
+
+    pub(crate) fn render(&mut self, listener: &AudioListener3D, sr: f32, out: &mut [[f32; 2]]) {
+        let step = 1.0 / f64::from(sr);
+        let apart = (self.told - self.played).abs() > APART;
+        if apart && self.silent() {
+            self.played = self.told;
+        }
+        let on = if apart && !self.silent() || self.stale > 8 { 0.0 } else { 1.0 };
+        // Small differences are made up for without anybody hearing it.
+        let pace = if apart { 1.0 } else { 1.0 + (self.told - self.played).clamp(-0.02, 0.02) * 0.05 };
+        let n = out.len().max(1) as f32;
+        let (from, level) = (self.played, self.level);
+        for (k, stem) in self.stems.iter().enumerate() {
+            let p = place(listener, self.places[k], CLOSE, REACH);
+            let (was, now) = (self.gains[k], [p.l, p.r]);
+            (self.played, self.level) = (from, level);
+            for (i, o) in out.iter_mut().enumerate() {
+                self.level += (on - self.level) * (90.0 / sr);
+                let (s, _, _) = self.air[k].run(stem.at(self.played), p.air_hz, 0.7, sr);
+                let u = (i + 1) as f32 / n;
+                for c in 0..2 {
+                    o[c] += s * self.level * (was[c] + (now[c] - was[c]) * u);
+                }
+                self.played += step * pace;
+            }
+            self.gains[k] = now;
+        }
+        self.told += step * f64::from(n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::IslandSoundscape;
+
+    fn loud(b: &[[f32; 2]], c: usize) -> f32 {
+        (b.iter().map(|s| s[c] * s[c]).sum::<f32>() / b.len() as f32).sqrt()
+    }
+
+    /// Clicks half a second apart are heard when the game says so, on the
+    /// side where they are made, and softer from far away.
+    #[test]
+    fn heard_when_and_where_it_is_played() {
+        let rate = 32_000.0;
+        let mut samples = vec![0.0; 32_000 * 4];
+        for k in 0..8 {
+            for i in 0..320 {
+                samples[k * 16_000 + i] = 0.5 * (i as f32 * 0.2).sin();
+            }
+        }
+        let stems: Arc<[BandStem]> = vec![BandStem { rate, samples }].into();
+        let run = |away: f32| {
+            let mut mix = IslandSoundscape::new(48_000.0);
+            mix.set_listener(Vec3::ZERO, Vec3::NEG_Z, Vec3::ZERO);
+            let mut all = Vec::new();
+            let mut block = [[0.0; 2]; 400];
+            // It begins a while after the voice is there.
+            for i in 0..360 {
+                mix.set_band(&stems, &[Vec3::X * away], i as f32 / 120.0 - 0.5);
+                mix.render(&mut block);
+                all.extend(block);
+            }
+            all
+        };
+        let near = run(4.0);
+        for k in 0..4 {
+            let at = 24_000 + 24_000 * k;
+            let (on, before) = (&near[at..at + 480], &near[at - 960..at - 240]);
+            assert!(loud(on, 1) > 0.05, "click {k}: {}", loud(on, 1));
+            assert!(loud(on, 1) > 2.0 * loud(on, 0), "from the right");
+            assert!(loud(before, 1) < 0.1 * loud(on, 1), "too early");
+        }
+        let far = run(60.0);
+        assert!(loud(&far[48_000..48_480], 1) < 0.25 * loud(&near[48_000..48_480], 1));
+    }
+
+    /// The game skips a few seconds: the sound goes there without a crack.
+    #[test]
+    fn it_follows_a_jump_softly() {
+        let samples = (0..32_000 * 20).map(|i| 0.4 * (i as f32 * 0.05).sin()).collect();
+        let stems: Arc<[BandStem]> = vec![BandStem { rate: 32_000.0, samples }].into();
+        let mut v = BandVoice::new(&stems, 1.0);
+        let ears = AudioListener3D::default();
+        let (mut last, mut most) = (0.0f32, 0.0f32);
+        for i in 0..480 {
+            let t = i as f32 / 120.0 + if i < 240 { 1.0 } else { 9.0 };
+            v.tell(&stems, &[Vec3::X], t);
+            let mut out = [[0.0; 2]; 400];
+            v.render(&ears, 48_000.0, &mut out);
+            for o in out {
+                most = most.max((o[1] - last).abs());
+                last = o[1];
+            }
+        }
+        assert!((v.played - v.told).abs() < 0.01, "{} {}", v.played, v.told);
+        assert!(most < 0.04, "a step of {most}");
+    }
+}
