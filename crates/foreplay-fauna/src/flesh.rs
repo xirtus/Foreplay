@@ -285,7 +285,14 @@ impl Plan {
         // A camel keeps its water to itself.
         let (moist, lip) = match self.name {
             "dromedary" => (0.62, 0.62),
+            "grey wolf" => (0.50, 0.90),
             _ => (0.30, 1.0),
+        };
+        // The lips of a wolf are black, and run out to a point.
+        let (full, thin) = if self.name == "grey wolf" {
+            (1.0, 0.0018)
+        } else {
+            (0.92, 0.0068)
         };
         body.vertices = each(points.len(), |i| {
             let mut p = points[i];
@@ -303,13 +310,13 @@ impl Plan {
             v.colour = v.colour.lerp(inner, bare);
             // Dark, moist skin along the lips and the rims of the nostrils.
             let rim = |h: &Flesh| {
-                let wide = (h.ra * 2.4).clamp(0.0068, 0.0105) * lip;
+                let wide = (h.ra * 2.4).clamp(thin, 0.0105) * lip;
                 smooth(wide, wide * 0.29, h.distance(p))
             };
             let wet = self.hollows.iter().map(rim).fold(bare, f32::max);
             v.colour = v
                 .colour
-                .lerp(vec3(0.021, 0.017, 0.017), wet * (1.0 - bare) * 0.92);
+                .lerp(vec3(0.021, 0.017, 0.017), wet * (1.0 - bare) * full);
             v.hair *= 1.0 - wet;
             v.rough += (moist - v.rough) * wet;
             v

@@ -7,6 +7,7 @@
 //! `x` runs along the coast, `y` is up from the still sea and `z` runs to the
 //! beach. [`site`] is the place and its water, [`swim`] the way a diver moves.
 
+pub mod blood;
 pub mod figure;
 pub mod finds;
 pub mod garden;

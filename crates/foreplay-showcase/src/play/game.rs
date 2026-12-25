@@ -1877,7 +1877,7 @@ impl Game for IslandGame {
         {
             let spot = skate_spot(lay);
             if spot.center.distance(eye) < 180.0 {
-                draws.push(DynDraw { mesh: spot.mesh.clone(), model: Mat4::IDENTITY });
+                draws.push(DynDraw { skin: None, mesh: spot.mesh.clone(), model: Mat4::IDENTITY });
             }
         }
         self.react.draws(eye, &mut draws);

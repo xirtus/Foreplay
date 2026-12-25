@@ -2902,6 +2902,7 @@ dependencies = [
  "foreplay-eyes",
  "foreplay-fauna",
  "foreplay-motion",
+ "foreplay-ombre",
  "foreplay-people",
  "foreplay-persona",
  "foreplay-physics",

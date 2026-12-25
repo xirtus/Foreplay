@@ -28,7 +28,10 @@ pub struct Matter {
     pub gloss: f32,
     pub n: Vec3,
     /// Thin layers in it mirror this wavelength, in nanometres, seen straight
-    /// on, and shorter ones aslant; and how strongly. 0 for none.
+    /// on, and shorter ones aslant; and how strongly. 0 for none. Below 0 the
+    /// second is the share of it that is silver, crystals which mirror every
+    /// wavelength through the dye `colour`, and the first how far they turn
+    /// blue aslant.
     pub film: Vec2,
 }
 
@@ -41,6 +44,13 @@ impl Matter {
         let plain = self.gloss + edge * (1.0 - cos).clamp(0.0, 1.0).powi(5);
         if self.film.y == 0.0 {
             return Vec3::splat(plain);
+        }
+        if self.film.y < 0.0 {
+            let slant = (1.0 - cos).clamp(0.0, 1.0) * self.film.x;
+            let turn = vec3(1.0 - 0.75 * slant, 1.0 + 0.10 * slant, 1.0 + 0.90 * slant);
+            let silver = self.colour * turn;
+            let edge = silver + (Vec3::ONE - silver).max(Vec3::ZERO) * (1.0 - cos).max(0.0).powi(5);
+            return Vec3::splat(plain).lerp(edge, -self.film.y);
         }
         // Light bends far into the layers of pigment, so the shift stays small.
         let peak = self.film.x * (1.0 - (1.0 - cos * cos).max(0.0) / 5.5).sqrt();

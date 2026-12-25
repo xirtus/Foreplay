@@ -6,6 +6,10 @@
 
 mod bake;
 #[cfg(feature = "surfer")]
+mod blood;
+#[cfg(feature = "surfer")]
+pub use blood::Stain;
+#[cfg(feature = "surfer")]
 mod deep;
 #[cfg(feature = "surfer")]
 pub use deep::{Beast, EYES, Grove, Mote, Piece, Push, Under};
@@ -156,6 +160,8 @@ struct Targets {
     depth: wgpu::TextureView,
     depth_tex: wgpu::Texture,
     depth_copy_tex: wgpu::Texture,
+    #[cfg(feature = "surfer")]
+    depth_copy: wgpu::TextureView,
     solids: wgpu::BindGroup,
     behind: wgpu::BindGroup,
     drops: wgpu::BindGroup,
@@ -610,6 +616,8 @@ impl Look {
             depth,
             depth_tex,
             depth_copy_tex,
+            #[cfg(feature = "surfer")]
+            depth_copy,
             downs,
             ups,
             finish,

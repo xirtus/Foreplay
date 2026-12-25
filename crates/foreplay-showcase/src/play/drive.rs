@@ -726,7 +726,7 @@ impl Garage {
                     .or_insert_with(|| (part.mesh.clone(), Arc::new(part_to_mesh(&part.mesh, part.material, color))))
                     .1
                     .clone();
-                out.push(DynDraw { mesh, model: part.model });
+                out.push(DynDraw { skin: None, mesh, model: part.model });
             }
         }
         // drop meshes no car part refers to any more (dented / replaced)
@@ -734,7 +734,7 @@ impl Garage {
             cache.retain(|_, (pm, _)| Arc::strong_count(pm) > 1);
         }
         if let Some(m) = self.shard_mesh() {
-            out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
+            out.push(DynDraw { skin: None, mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
         }
         // winch lines: a steel cable from the bumper to the anchor, sagging
         // when slack
@@ -757,7 +757,7 @@ impl Garage {
                 let rot = bevy_math::Quat::from_rotation_arc(Vec3::Z, d / len);
                 m.cuboid(bevy_math::Mat4::from_rotation_translation(rot, (p + q) * 0.5), Vec3::new(0.012, 0.012, len * 0.5), &paint);
             }
-            out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
+            out.push(DynDraw { skin: None, mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
         }
         (out, tex)
     }

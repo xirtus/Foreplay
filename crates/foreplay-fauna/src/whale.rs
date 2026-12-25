@@ -8,7 +8,7 @@ use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
 use crate::swim::{Stroke, Swimmer, spine_held};
-use crate::wing::{Clay, Held};
+use crate::wing::{Clay, Held, Seam};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
@@ -587,7 +587,22 @@ fn lone(b: usize) -> Held {
 #[must_use]
 pub fn grow(calf: bool) -> Body {
     let mut c = Clay::default();
-    let (across, rows) = (132usize, 420usize);
+    let mouth = |x: f32| {
+        let on = smooth(0.0, 0.012, x) * smooth(CORNER + 0.06, CORNER, x);
+        if on <= 0.0 {
+            return (0.5, 0.0);
+        }
+        let lip = along(LIPS, x.min(CORNER));
+        (Seam::find(lip, |a| hull(x, a).y), on)
+    };
+    let seam = {
+        // Four and more to each groove of the throat.
+        Seam::new([150.0, 58.0], 18.0, 0.55)
+    };
+    let (across, rows) = (seam.across(), 420usize);
+    let mouths: Vec<(f32, f32)> = (0..=rows)
+        .map(|j| mouth((j as f32 / rows as f32).powf(1.40)))
+        .collect();
     let put = |p: Vec3| set(p, calf);
     let long = LONG[usize::from(calf)];
     for side in [1.0f32, -1.0] {
@@ -596,14 +611,21 @@ pub fn grow(calf: bool) -> Body {
             // Closer at the head, and at the throat with its grooves.
             (
                 (j as f32 / rows as f32).powf(1.40),
-                (i as f32 / across as f32).powf(1.12),
+                seam.at(i, mouths[j].0, mouths[j].1),
             )
         };
         let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
             .map(|k| {
                 let (x, a) = spot(k);
-                let (p, colour) = flank(x, a, side);
-                (put(p), colour)
+                let (p, mut colour) = flank(x, a, side);
+                // A corner stands for all the hide round it.
+                let wide = 1.40 / rows as f32 * x.powf(0.286);
+                for [i, j] in [[-0.4, -0.3], [0.3, -0.4], [-0.3, 0.4], [0.4, 0.3]] {
+                    let near = vec2(x + wide * i, a + j / across as f32);
+                    let near = near.clamp(Vec2::ZERO, Vec2::ONE);
+                    colour += flank(near.x, near.y, side).1;
+                }
+                (put(p), colour / 5.0)
             })
             .collect();
         let out = |k: usize| {

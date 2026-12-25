@@ -499,20 +499,68 @@ impl Animal {
         Some((self.at() + (q - self.at()) * self.size, turn * gaze, r * self.size))
     }
 
+    /// The corner of its skin where something goes in that comes along `way` and has got to `at`.
+    #[must_use]
+    pub fn entry(&self, zoo: &Zoo, at: Vec3, way: Vec3) -> usize {
+        let bones: Vec<(Quat, Vec3)> = self.bones(zoo).collect();
+        let all = zoo.kind(self.who).lods.first().map_or(&[][..], |l| &l.0);
+        let off = |c: &Hung| {
+            let (p, n) = hung(c, &bones, self.size);
+            let d = p - at;
+            // beside the way it came; the side it would leave by is no good
+            (d - way * d.dot(way)).length_squared() + if n.dot(way) < 0.0 { 0.0 } else { 1e3 }
+        };
+        all.iter().enumerate().map(|(k, c)| (off(c), k)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |m| m.1)
+    }
+
+    /// Where that corner is now, and which way is out.
+    #[must_use]
+    pub fn corner(&self, zoo: &Zoo, k: usize) -> (Vec3, Vec3) {
+        let bones: Vec<(Quat, Vec3)> = self.bones(zoo).collect();
+        zoo.kind(self.who).lods.first().and_then(|l| l.0.get(k)).map_or((self.at(), Vec3::Y), |c| hung(c, &bones, self.size))
+    }
+
+    /// Five places along it from the snout to the tail, bent as it is now.
+    #[must_use]
+    pub fn spine(&self, zoo: &Zoo) -> Vec<Vec3> {
+        let bones: Vec<(Quat, Vec3)> = self.bones(zoo).collect();
+        let k = zoo.kind(self.who);
+        [0.02, 0.24, 0.48, 0.74, 0.97]
+            .map(|along| {
+                let p = Vec3::Z * k.long * (0.45 - along);
+                // carried by the bone that is nearest at rest
+                let near = k.rest.iter().zip(&bones).min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p)));
+                near.map_or(self.at(), |(_, (turn, add))| *turn * p * self.size + *add)
+            })
+            .to_vec()
+    }
+
     /// The bones and the piece of the picture.
     pub fn show(&self, zoo: &Zoo, beasts: &mut Vec<Beast>, bones: &mut Vec<Bone>) {
         let first = bones.len() as u32;
+        bones.extend(self.bones(zoo).map(|(turn, add)| [turn.to_array(), add.extend(0.0).to_array()]));
+        beasts.push(Beast { model: self.who as usize, first, size: self.size, tint: self.tint, at: self.at() });
+    }
+
+    /// How each bone turns, and what it adds.
+    fn bones(&self, zoo: &Zoo) -> impl Iterator<Item = (Quat, Vec3)> {
         let at = self.at();
         let pose = self.mover.pose();
         // one that died hangs belly up
         let over = Quat::from_axis_angle(self.mover.way().0, if self.health > 0.0 { 0.0 } else { 2.6 });
-        for ((turn, start), rest) in pose.joints.iter().zip(&zoo.kind(self.who).rest) {
-            let turn = over * *turn;
-            let add = at + over * (*start - at) * self.size - turn * *rest * self.size;
-            bones.push([turn.to_array(), add.extend(0.0).to_array()]);
-        }
-        beasts.push(Beast { model: self.who as usize, first, size: self.size, tint: self.tint, at });
+        let size = self.size;
+        pose.joints.into_iter().zip(&zoo.kind(self.who).rest).map(move |((turn, start), rest)| {
+            let turn = over * turn;
+            (turn, at + over * (start - at) * size - turn * *rest * size)
+        })
     }
+}
+
+/// A corner on its bones: where, and which way is out.
+fn hung(c: &Hung, bones: &[(Quat, Vec3)], size: f32) -> (Vec3, Vec3) {
+    let (p, n) = (Vec3::from(c.skin.at) * size, Vec3::from(c.skin.normal));
+    let sum = c.bones.iter().zip(&c.weights).filter(|w| *w.1 > 0.0).filter_map(|(b, w)| Some((bones.get(*b as usize)?, *w))).fold((Vec3::ZERO, Vec3::ZERO), |s, ((turn, add), w)| (s.0 + (*turn * p + *add) * w, s.1 + *turn * n * w));
+    (sum.0, sum.1.normalize_or(Vec3::Y))
 }
 
 /// Animals that keep together.

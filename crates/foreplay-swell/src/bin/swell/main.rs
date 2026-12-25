@@ -22,14 +22,14 @@ fn main() -> Result<(), Failure> {
     if let Some(dir) = after("--shots") {
         if args.iter().any(|a| a == "--dive") {
             let on = |name: &str| args.iter().any(|a| a == name);
-            let [view, size, time, at, aim, effort, strip] = ["--view", "--size", "--time", "--at", "--aim", "--effort", "--strip"].map(after);
-            let ask = deep::Ask { view: view.as_deref(), size: size.as_deref(), time: time.as_deref(), at: at.as_deref(), aim: aim.as_deref(), effort: effort.as_deref(), strip: strip.as_deref(), armed: on("--armed"), lamp: on("--lamp"), shark: on("--shark"), hud: on("--hud") };
+            let [view, size, time, at, aim, effort, strip, hit, bench] = ["--view", "--size", "--time", "--at", "--aim", "--effort", "--strip", "--hit", "--bench"].map(after);
+            let ask = deep::Ask { view: view.as_deref(), size: size.as_deref(), time: time.as_deref(), at: at.as_deref(), aim: aim.as_deref(), effort: effort.as_deref(), strip: strip.as_deref(), hit: hit.as_deref(), bench: bench.as_deref(), armed: on("--armed"), lamp: on("--lamp"), shark: on("--shark"), hud: on("--hud") };
             return deep::run(&dir, &ask);
         }
         return shots::run(&dir, after("--view").as_deref(), after("--size").as_deref(), after("--time").as_deref(), after("--play").as_deref(), after("--strip").as_deref(), after("--fall").as_deref());
     }
     if args.iter().any(|a| a == "--help") {
-        println!("swell [--surfer NAME] [--dive]\nswell --shots DIR [--view NAME,NAME] [--size WxH] [--time S] [--play 0..2] [--strip S] [--fall S]\nswell --shots DIR --dive [--view NAME,NAME] [--size WxH] [--time S] [--at X,Y,Z] [--aim X,Y,Z] [--effort 0..2] [--strip S] [--armed] [--lamp] [--shark] [--hud]");
+        println!("swell [--surfer NAME] [--dive]\nswell --shots DIR [--view NAME,NAME] [--size WxH] [--time S] [--play 0..2] [--strip S] [--fall S]\nswell --shots DIR --dive [--view NAME,NAME] [--size WxH] [--time S] [--at X,Y,Z] [--aim X,Y,Z] [--effort 0..2] [--strip S] [--armed] [--lamp] [--shark [--hit S]] [--bench FRAMES] [--hud]");
         return Ok(());
     }
     window::run(&after("--surfer").unwrap_or_else(|| "Luca".to_owned()), args.iter().any(|a| a == "--dive"))

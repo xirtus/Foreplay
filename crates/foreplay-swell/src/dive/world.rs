@@ -6,6 +6,7 @@
 //! and what all of them do to each other. Oxide keeps health, strength and
 //! breath; Sisko flies the spear; Eris thinks for the sharks.
 
+use super::blood::{Blood, Bodies};
 use super::figure::Figure;
 use super::finds::{self, CHEST, Finds, HINGE, News, THINGS};
 use super::garden::{self, luck};
@@ -113,6 +114,7 @@ pub struct Dive {
     bones: Vec<Bone>,
     beasts: Vec<Beast>,
     motes: Vec<Mote>,
+    blood: Blood,
     pieces: Vec<Piece>,
     first_find: usize,
     first_beast: usize,
@@ -170,6 +172,7 @@ impl Dive {
             bones: Vec::new(),
             beasts: Vec::new(),
             motes: Vec::new(),
+            blood: Blood::default(),
             pieces: Vec::new(),
             first_find: 0,
             first_beast: 0,
@@ -343,7 +346,6 @@ impl Dive {
             if self.drip < 0.0 {
                 self.drip = 0.16 + 0.3 * (1.0 - self.bleeds);
                 let at = self.diver.at + self.diver.turn * Vec3::new(0.1, 0.0, -0.5);
-                self.cloud(at, self.diver.vel * 0.25, 2.0, 0.07, 0.55 * self.bleeds.sqrt(), 6.0);
                 self.sharks.bleed(at, 0.10 * self.bleeds);
             }
         }
@@ -417,6 +419,7 @@ impl Dive {
         self.faint = 0.9;
         self.harpoon = Harpoon::default();
         self.sharks.scents.clear();
+        self.blood.clear();
         self.seat = None;
         self.say("A dolphin brought you up. Your finds are safe");
     }
@@ -463,9 +466,9 @@ impl Dive {
             match h {
                 Heard::Hit { id, at, way, damage, killed, head } => {
                     self.cues.push(Cue::Hit(1.0));
-                    for k in 0..5 {
-                        self.cloud(at - way * 0.05 * k as f32, way * 0.5, 2.0, 0.10 + 0.05 * k as f32, 0.34, 8.0);
-                    }
+                    let small = if id >= SHARK { (id - SHARK) as usize } else { id as usize };
+                    let who = if id >= SHARK { &self.sharks.all[small].body } else { &self.life.all[small] };
+                    self.blood.pierced(&self.zoo, who, id >= SHARK, small, at, way);
                     self.sharks.bleed(at, if id >= SHARK { 0.9 } else { 0.45 });
                     if id >= SHARK {
                         let k = (id - SHARK) as usize;
@@ -492,6 +495,7 @@ impl Dive {
                     if let Some(id) = who.filter(|id| *id < SHARK) {
                         self.caught += 1;
                         self.say(format!("Fish caught: {}", self.caught));
+                        self.blood.healed(id as usize);
                         self.life.renew(id as usize);
                     }
                 }
@@ -522,15 +526,7 @@ impl Dive {
                 Act::Rushes(_) => self.cues.push(Cue::Rush),
                 Act::Bites(k, at) => {
                     let way = self.sharks.all[k].body.mover.way().0;
-                    self.hurt(24.0, HitBone::Torso, 0.45);
-                    self.diver.shove(way * 3.2, Vec3::Y.cross(way) * 2.5);
-                    self.sharks.bleed(at, 0.8);
-                    for j in 0..10 {
-                        let o = Vec3::new(luck(j, 530) - 0.5, luck(j, 531) - 0.5, luck(j, 532) - 0.5);
-                        self.cloud(at + o * 0.4, way * 0.7 + o, 2.0, 0.20, 0.42, 9.0);
-                    }
-                    self.bubbles(at, way, 40, 1.0);
-                    self.cues.push(Cue::Bite);
+                    self.bitten(at, way);
                 }
                 Act::Nudges(k, _) => {
                     let way = self.sharks.all[k].body.mover.way().0;
@@ -541,10 +537,8 @@ impl Dive {
                 }
                 Act::Eats(_, id) => {
                     let at = self.life.all[id].at();
-                    for j in 0..5 {
-                        let o = Vec3::new(luck(j, 533) - 0.5, luck(j, 534) - 0.5, luck(j, 535) - 0.5);
-                        self.cloud(at + o * 0.3, o * 0.6, 2.0, 0.18, 0.36, 7.0);
-                    }
+                    self.blood.healed(id);
+                    self.blood.eaten(at);
                     if matches!(self.harpoon.spear, Spear::In(i, ..) if i == id as u64) {
                         self.harpoon.cut();
                         self.say("A shark took your fish");
@@ -553,6 +547,16 @@ impl Dive {
                 }
             }
         }
+    }
+
+    /// Teeth close on the diver at `at`, and whoever has them goes on along `way`.
+    pub fn bitten(&mut self, at: Vec3, way: Vec3) {
+        self.hurt(24.0, HitBone::Torso, 0.45);
+        self.diver.shove(way * 3.2, Vec3::Y.cross(way) * 2.5);
+        self.sharks.bleed(at, 0.8);
+        self.blood.bitten(self.figure.ends()[0], self.diver.turn, at);
+        self.bubbles(at, way, 40, 1.0);
+        self.cues.push(Cue::Bite);
     }
 
     fn small_things(&mut self, dt: f32) {
@@ -629,6 +633,22 @@ impl Dive {
         }
         let to = mid + up * 0.30 + right * side + aim * 6.0;
         Eye { at: at + shake, to, up: Vec3::Y, fov: 68.0 - 16.0 * k + 8.0 * fast, wet: 0.0, under }
+    }
+
+    /// The middle of the newest cloud of blood.
+    #[must_use]
+    pub fn stain(&self) -> Option<Vec3> {
+        self.blood.newest()
+    }
+
+    /// Moves the blood in the water on by `dt` seconds; once a picture, before [`Dive::draw`].
+    pub fn mix(&mut self, look: &mut Look, dt: f32) {
+        if self.blood.is_empty() {
+            look.mix(&[], dt);
+            return;
+        }
+        let b = Bodies { zoo: &self.zoo, fish: &self.life.all, sharks: &self.sharks.all, diver: self.figure.ends(), lies: self.diver.turn };
+        look.mix(self.blood.flows(&self.site, self.time, dt, &b), dt);
     }
 
     /// Everything as it is now, drawn into `out`.
