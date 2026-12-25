@@ -153,7 +153,7 @@ impl Skin {
         }
         // The flank's stripes stand; behind it they fan round this point and
         // come down on the hind legs as rings.
-        let hub = vec3(0.0, 0.93, -0.26);
+        let hub = vec3(0.0, 0.80, -0.20);
         const STEP: f32 = 0.104;
         const RING: f32 = 0.050;
         let d = q - hub;
@@ -161,7 +161,8 @@ impl Skin {
         let wave = if on == bone::TAIL {
             q.y / 0.035
         } else if hind {
-            let turn = (-d.z).max(0.0).atan2(d.y.max(1e-4)) * 0.37 / STEP * smooth(0.0, 0.24, d.z.hypot(d.y));
+            let angle = if d.y < 0.0 { std::f32::consts::FRAC_PI_2 } else { (-d.z).max(0.0).atan2(d.y) };
+            let turn = angle * 0.40 / STEP * smooth(0.0, 0.34, d.z.hypot(d.y));
             let down = (-d.y).max(0.0);
             -turn - 9.0 * down - 13.0 * down * down
         } else {

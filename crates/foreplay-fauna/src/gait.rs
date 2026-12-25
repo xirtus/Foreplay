@@ -749,6 +749,15 @@ impl Walker {
                 .air
                 .map_or(0.0, |s| (s / slow).min((1.0 - s) / slow).min(1.0));
             let locked = (1.0 - up * up * (3.0 - 2.0 * up)) * (1.0 - self.down).powi(4);
+            let mut to = to;
+            if self.plan.paws.is_some() {
+                // A leg stretched out for the ground comes straight softly.
+                let (all, soft) = (upper.1 + reach, 0.02);
+                let over = to.length() / all - 1.0 + soft;
+                if over > 0.0 {
+                    to *= (1.0 - soft * (-over / soft).exp()) * all / to.length();
+                }
+            }
             ease += (aim - off(to, reach) - ease) * locked;
         }
         let rest = left(to, ease);
