@@ -33,13 +33,16 @@ pub(crate) const SKULL: Skull = Skull {
     // The upper jaw, deep and blunt, that widens under the eyes.
     (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -27.0, 15.0], 29.0, 20.5, 1.16, 14.0),
     // Lips that hang a little, full where the whiskers grow.
-    (Side(HEAD), [12.6, -18.0, 9.5], [22.4, -58.0, 5.0], 12.0, 15.5, 1.00, 12.0),
-    (Side(HEAD), [22.4, -58.0, 5.0], [33.1, -118.0, 6.0], 15.5, 19.1, 1.00, 12.0),
+    (Side(HEAD), [12.6, -20.0, 3.5], [22.4, -58.0, 1.5], 12.5, 15.8, 1.00, 12.0),
+    (Side(HEAD), [22.4, -58.0, 1.5], [33.1, -118.0, 6.0], 15.8, 19.1, 1.00, 12.0),
     // The loose fold of the upper lip before the corner of the mouth.
-    (Side(HEAD), [24.8, -66.0, -5.0], [29.6, -92.0, -4.6], 10.8, 9.2, 1.00, 9.0),
-    // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -27.0, -10.5], [0.0, -92.0, -16.6], 7.6, 14.0, 1.40, 8.0),
-    (Side(HEAD), [16.0, -84.0, -13.2], [38.0, -152.0, -14.0], 10.3, 22.0, 1.00, 22.0),
+    (Side(HEAD), [24.8, -66.0, -7.6], [29.6, -92.0, -4.9], 10.6, 9.2, 1.00, 9.0),
+    // Lower jaw round the bone of a scanned skull, which is as deep as in the
+    // photographs: the chin, set back under the lip, the body and its angle.
+    (Mid(HEAD), [0.0, -32.0, -14.4], [0.0, -52.0, -16.8], 5.4, 10.0, 1.40, 4.0),
+    (Mid(HEAD), [0.0, -52.0, -16.8], [0.0, -75.0, -17.5], 10.0, 12.5, 1.40, 0.6),
+    (Mid(HEAD), [0.0, -75.0, -17.5], [0.0, -112.0, -18.0], 12.5, 14.0, 1.40, 0.6),
+    (Side(HEAD), [16.0, -84.0, -13.2], [38.0, -152.0, -14.0], 10.3, 22.0, 1.00, 14.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
     (Side(HEAD), [31.0, -98.0, 28.0], [63.0, -156.0, 33.0], 11.5, 21.0, 1.00, 30.0),
@@ -57,7 +60,7 @@ pub(crate) const SKULL: Skull = Skull {
     (Mid(HEAD), [0.0, -196.0, 114.0], [0.0, -262.0, 118.0], 27.0, 32.0, 2.00, 30.0),
     // Between cheek and ear, so that the ear grows out of the fur.
     (Side(HEAD), [72.0, -226.0, 50.0], [82.0, -252.0, 82.0], 36.0, 26.0, 1.00, 26.0),
-    (Mid(HEAD), [0.0, -120.0, -19.1], [0.0, -178.0, -36.0], 16.1, 36.0, 1.00, 26.0),
+    (Mid(HEAD), [0.0, -128.0, -18.0], [0.0, -178.0, -36.0], 16.1, 36.0, 1.00, 26.0),
     // The nose, broader than it is high.
     (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 9.0, 8.0, 1.76, 9.0),
     (Mid(HEAD), [0.0, -12.0, 21.0], [0.0, -5.0, 20.5], 8.8, 7.6, 1.40, 6.0),
@@ -145,8 +148,8 @@ impl Plan {
                 mouth: SKULL.at([0.0, -10.0, -10.0]),
                 nostril: (SKULL.at([11.0, 4.0, 28.5]), 0.0052),
                 lips: (
-                    [SKULL.at([0.0, -20.0, -6.5]), SKULL.at([0.0, -90.0, -15.5])],
-                    0.0013,
+                    [SKULL.at([0.0, -24.0, -12.5]), SKULL.at([0.0, -92.0, -16.5])],
+                    0.0008,
                 ),
                 eye: SKULL.at([40.3, -138.0, 65.0]),
                 eye_radius: 0.0189,
