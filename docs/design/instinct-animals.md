@@ -26,12 +26,12 @@ others. The originals are not touched by it.
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
 | Otter, jellyfish, crabs | their own code in Fauna |
-| Deer, horse, bear, raccoon, mouse, wolf, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
+| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats | `animal::land`, a way for each kind |
 | Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
 | Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
-| Hummingbird, insects, snakes, spiders, hare, squirrel, crocodile, alligator | their own code in Fauna |
+| Hummingbird, insects, snakes, spiders, crocodile, alligator | their own code in Fauna |
 
-Next, one kind at a time: hare, squirrel, crocodile and alligator.
+Next, one kind at a time: crocodile and alligator.
 
 ## Swimming (`animal::water`)
 
@@ -132,7 +132,8 @@ haunches, at a stop onto the front legs, while the head stays level.
 
 Sources: Maes and others 2008 (dogs), Bullimore and Burn 2006 and Witte and
 others 2006 (horses), Hutchinson and Pringle 2024 (hippos, which trot even when
-they walk), Heglund and Taylor 1988 (mouse to horse). Guesses: how
+they walk), Heglund and Taylor 1988 (mouse to horse; hare
+and squirrel by the same rule). Guesses: how
 far each back bends and tips, and all of the deer beyond the rule for its size;
 the cat takes the dog's strides; the bear's longer stance.
 

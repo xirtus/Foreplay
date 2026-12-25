@@ -52,6 +52,9 @@ pub struct Bill {
     pub skin: fn(Vec3) -> (Vec3, f32),
     /// How much of the light goes through it.
     pub clear: f32,
+    /// How ragged its borders and how scratched its horn are: 1 for one that
+    /// works in salt and sand, near 0 for a clean one.
+    pub wear: f32,
 }
 
 /// The rim of the eye.
@@ -203,7 +206,7 @@ impl Bill {
             self.outline(side)
         };
         // Skin and horn grow into one another in tongues.
-        bare.min(q.z - level(self.root, q.y) + 1.5 * clouds(side * 0.45))
+        bare.min(q.z - level(self.root, q.y) + 1.5 * self.wear * clouds(side * 0.45))
     }
 
     /// How far within its naked face; ahead of that all is horn.
@@ -233,7 +236,7 @@ impl Bill {
     }
 
     fn ragged(&self, q: Vec2) -> f32 {
-        0.075 * level(self.wide, 0.0) * clouds(q * 0.55)
+        0.075 * self.wear * level(self.wide, 0.0) * clouds(q * 0.55)
     }
 
     fn bare_front(&self) -> f32 {

@@ -103,6 +103,7 @@ pub fn vane(long: f32, half: f32, loose: f32) -> Vane {
         loose,
         shaft: 0.12 + 0.004 * long,
         down: 0.22,
+        point: 0.0,
     }
 }
 

@@ -89,6 +89,25 @@ pub const MOUSE: Way = Way {
     squats: 0.30,
 };
 
+/// The same rule for 1.4 kg. It hops on its hind feet, and at full speed one
+/// bound is two metres and more. How long a foot stands is a guess, and so is
+/// how far it bends and tips: a hare throws its body about before its feet
+/// follow.
+pub const HARE: Way = Way {
+    stride: [[0.70, 1.60], [0.70, 1.60]],
+    stands: [[0.400, 0.250], [0.300, 0.060]],
+    bends: 0.75,
+    squats: 0.40,
+};
+
+/// The same rule for 0.23 kg; the rest is a guess after the hare.
+pub const SQUIRREL: Way = Way {
+    stride: [[0.90, 1.95], [0.90, 1.95]],
+    stands: [[0.420, 0.250], [0.300, 0.060]],
+    bends: 0.80,
+    squats: 0.35,
+};
+
 /// The strides our dromedary has had from the start; its pace lets go of the
 /// ground early.
 pub const CAMEL: Way = Way {

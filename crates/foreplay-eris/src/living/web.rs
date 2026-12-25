@@ -168,6 +168,8 @@ const fn of(species: Species, per_100_km2: f32, kg_day: f32) -> Member {
 ///    most anywhere. US Forest Service FEIS for weight and for who hunts them.
 /// A: red fox, Adirondack centre, SUNY ESF: 0.5 kg a day, 60 on 100 km2 of farmland.
 /// Y: black bears, US Geological Survey: 6 to 12, and 20 in northern Yellowstone.
+/// B: bison and the wolves of Yellowstone's northern range, National Park Service: some
+///    3500 bison there; 1.6% of what wolves kill in winter and 5% of what they eat.
 /// G: golden eagle: 230 to 250 g a day, hares and rabbits first, carrion in winter.
 pub static FOREST: Web = Web {
     name: "forest",
@@ -207,7 +209,8 @@ pub static FOREST: Web = Web {
             // V
             eats: &[
                 (Food::Of(Species::Deer), 0.55),
-                (Food::Of(Species::Elk), 0.33),
+                (Food::Of(Species::Elk), 0.28),
+                (Food::Of(Species::Bison), 0.05),
                 (Food::Of(Species::Rabbit), 0.05),
                 (Food::Of(Species::Raccoon), 0.02),
                 (Food::Bits, 0.05),
@@ -322,6 +325,130 @@ pub static FOREST: Web = Web {
             ],
             cleans: true,
             ..of(Species::Vulture, 8.0, 0.14)
+        },
+        Member {
+            // Far below B, as there are few meadows here: guess.
+            yields: 0.12,
+            ..of(Species::Bison, 12.0, 11.0)
+        },
+    ],
+};
+
+/// The wet woods and slow water of the American south, where the alligator lives.
+///
+/// Sources, by letter; O as for [`FOREST`]:
+/// H: hogs gone wild, extension.org: commonly 1 to 3 on a square kilometre, up to 111;
+///    one or two litters a year, and four of five young die in their first.
+/// L: stomachs of alligators in Louisiana (Gabrey 2010): of big males 53% held crayfish
+///    and crabs, 47% mammals, most of them nutria and muskrat, 44 to 67% fish and 8%
+///    birds. The shares by weight here are a guess from that. Nutria and muskrat stand
+///    under rabbits.
+pub static SWAMP: Web = Web {
+    name: "swamp",
+    // Guess: as in the forest, for the dry half of the land.
+    mice_kg: 6_000.0,
+    members: &[
+        Member {
+            // Guess.
+            yields: 0.35,
+            ..of(Species::Deer, 400.0, 2.0)
+        },
+        Member {
+            // Marsh rabbits, nutria and muskrat: guess.
+            yields: 1.8,
+            ..of(Species::Rabbit, 3000.0, 0.13)
+        },
+        Member {
+            // Guess.
+            yields: 0.9,
+            ..of(Species::Squirrel, 5000.0, 0.03)
+        },
+        Member {
+            // Many more than in the north: guess.
+            eats: &[(Food::Plants, 0.45), (Food::Bits, 0.5), (Food::Mice, 0.05)],
+            yields: 0.6,
+            cleans: true,
+            ..of(Species::Raccoon, 300.0, 0.4)
+        },
+        Member {
+            // H. What it eats is a guess.
+            eats: &[(Food::Plants, 0.87), (Food::Bits, 0.12), (Food::Mice, 0.01)],
+            yields: 0.6,
+            cleans: true,
+            ..of(Species::Boar, 200.0, 2.5)
+        },
+        Member {
+            // L. How many, and how much for a cold body of 115 kg: guess.
+            eats: &[
+                (Food::Fish, 0.46),
+                (Food::Bits, 0.25),
+                (Food::Of(Species::Rabbit), 0.13),
+                (Food::Of(Species::Raccoon), 0.03),
+                (Food::Of(Species::Boar), 0.08),
+                (Food::Of(Species::Deer), 0.05),
+            ],
+            cleans: true,
+            ..of(Species::Alligator, 100.0, 0.35)
+        },
+        Member {
+            // O, at the upper end: no lynx here.
+            eats: &[
+                (Food::Of(Species::Rabbit), 0.6),
+                (Food::Of(Species::Deer), 0.1),
+                (Food::Of(Species::Squirrel), 0.15),
+                (Food::Mice, 0.15),
+            ],
+            ..of(Species::Bobcat, 15.0, 0.7)
+        },
+        // The rest are guesses after the forest's.
+        Member {
+            eats: &[
+                (Food::Of(Species::Rabbit), 0.45),
+                (Food::Of(Species::Deer), 0.15),
+                (Food::Mice, 0.17),
+                (Food::Of(Species::Raccoon), 0.05),
+                (Food::Plants, 0.12),
+                (Food::Bits, 0.06),
+            ],
+            cleans: true,
+            ..of(Species::Coyote, 5.0, 1.0)
+        },
+        Member {
+            eats: &[
+                (Food::Plants, 0.78),
+                (Food::Bits, 0.15),
+                (Food::Fish, 0.04),
+                (Food::Of(Species::Deer), 0.03),
+            ],
+            cleans: true,
+            ..of(Species::Bear, 5.0, 6.0)
+        },
+        Member {
+            eats: &[
+                (Food::Mice, 0.5),
+                (Food::Of(Species::Squirrel), 0.25),
+                (Food::Of(Species::Rabbit), 0.25),
+            ],
+            ..of(Species::Hawk, 12.0, 0.13)
+        },
+        Member {
+            eats: &[(Food::Mice, 1.0)],
+            ..of(Species::Owl, 12.0, 0.15)
+        },
+        Member {
+            eats: &[(Food::Plants, 0.45), (Food::Bits, 0.5), (Food::Mice, 0.05)],
+            cleans: true,
+            ..of(Species::Crow, 80.0, 0.09)
+        },
+        Member {
+            eats: &[
+                (Food::Of(Species::Deer), 0.35),
+                (Food::Of(Species::Raccoon), 0.15),
+                (Food::Of(Species::Rabbit), 0.2),
+                (Food::Bits, 0.3),
+            ],
+            cleans: true,
+            ..of(Species::Vulture, 20.0, 0.14)
         },
     ],
 };
