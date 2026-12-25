@@ -49,6 +49,7 @@ pub static DUNGENESS: Plan = Plan {
     full: 1.28,
     high: 37.0,
     nose: 0.10,
+    fork: None,
     thorns: &[
         // Ten teeth from the widest place to the eye.
         thorn(0.470, 0.247, [1.0, 0.05, 0.28], 6.0, 2.2),
@@ -128,6 +129,7 @@ pub static DUNGENESS: Plan = Plan {
     ],
     scale: [0.0, 0.0],
     hairy: 0.35,
+    moss: 0,
     paint: dungeness,
     sideways: true,
     house: None,
@@ -392,6 +394,7 @@ pub static SALLY: Plan = Plan {
     full: 0.96,
     high: 32.0,
     nose: 0.14,
+    fork: None,
     thorns: &[
         // A tooth beside each eye.
         thorn(0.760, 0.235, [0.7, 0.2, 1.0], 5.0, 2.2),
@@ -455,6 +458,7 @@ pub static SALLY: Plan = Plan {
     ],
     scale: [0.0, 0.0],
     hairy: 0.45,
+    moss: 0,
     paint: sally,
     sideways: true,
     house: None,

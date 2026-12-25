@@ -328,14 +328,21 @@ fn marks(plan: &Plan, bones: &[(Quat, Vec3)]) {
         let tip = put(p.way[p.way.len() - 1]);
         match p.part {
             Part::Shell => {
+                if p.fork.is_some() {
+                    say("thorn0L", put(p.form(1.0 / 12.0, 1.0).0));
+                    say("thorn0R", put(p.form(-1.0 / 12.0, 1.0).0));
+                }
                 for i in 0..=20 {
-                    let t = i as f32 / 20.0;
+                    let t = i as f32 / 20.0 * plan.trunk();
                     say(&format!("shell{i}"), put(p.form(0.0, t).0));
                     say(&format!("shell{i}L"), put(p.form(0.25, t).0));
                     say(&format!("shell{i}R"), put(p.form(-0.25, t).0));
                 }
             }
-            Part::Thorn if p.seg == 0 && p.nth < 100 => say(&format!("thorn{}{side}", p.nth), tip),
+            Part::Thorn if p.seg == 0 && p.nth < 100 => {
+                let nth = p.nth + usize::from(plan.fork.is_some());
+                say(&format!("thorn{nth}{side}"), tip);
+            }
             Part::Eye => say(&format!("eye{side}"), put(p.way[p.way.len() / 2])),
             Part::Ring | Part::Fan => {
                 say(&format!("{:?}{}{side}", p.part, p.nth), tip);
