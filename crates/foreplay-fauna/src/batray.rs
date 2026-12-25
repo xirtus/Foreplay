@@ -124,6 +124,8 @@ const TRAIL: &[[f32; 2]] = &[
 
 pub const LOOK: Vec3 = vec3(0.092, 0.019, 0.0835);
 pub const BALL: f32 = 0.0125;
+/// The breathing hole from front to rear.
+const HOLE: [Vec3; 2] = [vec3(0.133, 0.019, 0.0900), vec3(0.176, 0.0285, 0.0800)];
 
 /// Front and rear edge of the disc, `s` out from its middle.
 #[must_use]
@@ -167,32 +169,26 @@ pub fn far(p: Vec3, up: f32, rim: f32) -> f32 {
         egg(m - vec3(0.315, 0.010, 0.0), vec3(0.245, 0.046, 0.090)),
         0.075,
     );
-    let mut head = egg(m - vec3(0.118, 0.013, 0.0), vec3(0.108, 0.043, 0.080));
-    // A blunt snout with a soft lip under it.
+    // A high round skull, and under it the shovel of its snout: a lip of two
+    // lobes with a furrow above.
+    let mut head = egg(m - vec3(0.138, 0.018, 0.0), vec3(0.090, 0.048, 0.080));
+    let lobes = egg(m - vec3(0.058, -0.013, 0.027), vec3(0.047, 0.0135, 0.043));
+    head = join(head, lobes, 0.017);
+    // Brows over the eyes, which look out to the sides.
     head = join(
         head,
-        egg(m - vec3(0.046, -0.010, 0.0), vec3(0.044, 0.021, 0.064)),
-        0.030,
+        egg(m - vec3(0.100, 0.0285, 0.0720), vec3(0.036, 0.0130, 0.0175)),
+        0.014,
     );
     head = join(
         head,
-        egg(m - vec3(0.100, 0.018, 0.070), vec3(0.036, 0.021, 0.020)),
-        0.022,
+        egg(m - vec3(0.098, 0.010, 0.0690), vec3(0.034, 0.0200, 0.0165)),
+        0.018,
     );
-    d = join(d, head, 0.026);
+    d = join(d, head, 0.022);
     // The big breathing hole behind the eye.
-    d = cut(
-        d,
-        limb(
-            m,
-            vec3(0.128, 0.020, 0.088),
-            vec3(0.158, 0.027, 0.080),
-            0.0095,
-            0.0070,
-        ),
-        0.010,
-    );
-    d = cut(d, egg(m - LOOK, Vec3::splat(BALL * 1.02)), 0.006);
+    d = cut(d, limb(m, HOLE[0], HOLE[1], 0.0125, 0.0080), 0.009);
+    d = cut(d, egg(m - LOOK, Vec3::splat(BALL * 1.02)), 0.003);
     // Shoulders of muscle along the back.
     d = join(
         d,
@@ -249,13 +245,7 @@ pub fn hide(p: Vec3, up: f32) -> Vec3 {
         0.45 * smooth(0.020, 0.0, m.x - level(LEAD, m.z.min(0.5))) * smooth(0.12, 0.2, m.z),
     );
     c = c.lerp(vec3(0.62, 0.575, 0.53) * (1.0 + 0.06 * blot), under);
-    let hole = limb(
-        m,
-        vec3(0.128, 0.020, 0.088),
-        vec3(0.158, 0.027, 0.080),
-        0.0080,
-        0.0058,
-    );
+    let hole = limb(m, HOLE[0], HOLE[1], 0.0105, 0.0064);
     c = c.lerp(vec3(0.022, 0.014, 0.012), smooth(0.003, -0.001, hole));
     c
 }
