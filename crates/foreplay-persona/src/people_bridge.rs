@@ -19,7 +19,7 @@ use crate::lid_shape::EyeShape;
 use crate::lip_seal::{LipSeal, held_shut};
 use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM, SCULPT_CONTROLS};
 use crate::haircut::Haircut;
-use crate::scalp_hair::{GrownStrand, HairParams, HairStyle, ScalpHair, scalp_weight};
+use crate::scalp_hair::{GrownStrand, HairPaint, HairParams, HairStyle, ScalpHair};
 use crate::face_space::{BrowShape, EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, IrisColour, vertex_normals, whole_mouth_seam};
 use crate::shape_space::ShapeTargets;
 use crate::shape_space::{
@@ -758,14 +758,17 @@ pub fn hair_style(person: &Person) -> HairStyle {
     }
 }
 
-/// How dark hair makes a person's skin at a mean-mesh point (cm), 0 .. 1, for
-/// tinting the scalp below [`people_hair`]: a fade shows skin.
-pub fn hair_shadow(person: &Person) -> impl Fn(Vec3) -> f32 + use<> {
-    let plan = match hair_style(person) {
-        HairStyle::Cut(c) => Some(c.plan().varied(person.recipe.seed as u32)),
-        _ => None,
-    };
-    move |q| plan.as_ref().map_or_else(|| scalp_weight(q), |p| p.shadow(q))
+/// The scalp below [`people_hair`]: paint the skin with it in every renderer,
+/// or people look as if they were going bald. A fade shows skin.
+#[must_use]
+pub fn people_scalp(person: &Person) -> HairPaint {
+    people_scalp_styled(person, &people_params(person))
+}
+
+/// The scalp below [`people_hair_styled`].
+#[must_use]
+pub fn people_scalp_styled(person: &Person, look: &FaceParams) -> HairPaint {
+    scalp().paint(&hair_params(person, 0, look))
 }
 
 /// Real strand hair (Persona's groom) for one posed person, in the cut and
@@ -781,7 +784,11 @@ pub fn people_hair(person: &Person, skin: &[[f32; 3]], strands: usize) -> Vec<Gr
 pub fn people_hair_styled(person: &Person, skin: &[[f32; 3]], strands: usize, look: &FaceParams) -> Vec<GrownStrand> {
     let pos: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
     let nrm = vertex_normals(&pos, person.triangles());
-    let params = HairParams {
+    scalp().grow(&pos, &nrm, &hair_params(person, strands, look), person.height_m)
+}
+
+fn hair_params(person: &Person, strands: usize, look: &FaceParams) -> HairParams {
+    HairParams {
         style: look.hair,
         colour: look.hair_colour,
         grey: 0.0,
@@ -789,8 +796,7 @@ pub fn people_hair_styled(person: &Person, skin: &[[f32; 3]], strands: usize, lo
         part: hair_part(person),
         strands,
         seed: person.recipe.seed as u32,
-    };
-    scalp().grow(&pos, &nrm, &params, person.height_m)
+    }
 }
 
 /// Where a person parts their hair ([`HairParams::part`]).

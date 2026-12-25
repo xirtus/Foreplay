@@ -192,6 +192,14 @@ pub struct FaceParams {
     pub aging: Option<crate::aging::AgeControls>,
 }
 
+impl FaceParams {
+    /// Where their hair parts, as in [`crate::scalp_hair::HairParams::part`].
+    #[must_use]
+    pub fn hair_part(&self) -> f32 {
+        if self.sex_spectrum > 0.5 { 0.6 } else { 0.3 }
+    }
+}
+
 impl Default for FaceParams {
     fn default() -> Self {
         Self {
