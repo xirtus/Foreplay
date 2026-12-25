@@ -7,7 +7,9 @@
 
 use super::{HDR, Look};
 use bevy_math::{Mat3, Vec3};
+use foreplay_ombre::beads::Beads;
 use foreplay_ombre::cloud::{Cloud, Mover, Spring, Tank};
+use foreplay_ombre::fat::Oil;
 use foreplay_ombre::picture::{Care, Drawn, Picture, Shot};
 use foreplay_ombre::stuff::{Stuff, Water};
 
@@ -23,6 +25,18 @@ fn dark(grams: f32) -> Stuff {
 const BOX: (f32, u32) = (5.0, 64);
 /// The most parcels in one cloud.
 const ROOM: u32 = 200_000;
+/// The most drops of oil in one.
+const DROPS: u32 = 768;
+
+/// Oil that runs out of a hole.
+#[derive(Clone, Copy, Debug)]
+pub struct Leak {
+    pub at: Vec3,
+    pub velocity: Vec3,
+    pub radius: f32,
+    /// m³/s.
+    pub flow: f32,
+}
 
 /// One cloud, and what flows into it now.
 #[derive(Clone, Debug, Default)]
@@ -39,6 +53,10 @@ pub struct Stain {
     /// Stuff 0 is an animal's blood, 1 the diver's.
     pub springs: Vec<Spring>,
     pub movers: Vec<Mover>,
+    /// Oil from a shark's liver.
+    pub leaks: Vec<Leak>,
+    /// How high the surface is.
+    pub top: f32,
 }
 
 struct Pool {
@@ -46,6 +64,9 @@ struct Pool {
     id: u32,
     cloud: Cloud,
     drawn: Drawn,
+    fat: Beads,
+    /// There is oil in it.
+    oily: bool,
     faintest: f32,
 }
 
@@ -64,7 +85,9 @@ impl Blood {
                 cloud.longest = 0.22;
                 cloud.restless = 0.015;
                 let drawn = picture.drawn(device, queue, &cloud, Care::PLAY);
-                Pool { id: 0, faintest: cloud.faintest, cloud, drawn }
+                let mut fat = Beads::new(device, &cloud, Oil::LIVER, DROPS);
+                fat.spreads = 2.5;
+                Pool { id: 0, fat, oily: false, faintest: cloud.faintest, cloud, drawn }
             })
             .collect();
         Self { picture, pools }
@@ -92,7 +115,7 @@ impl Blood {
 
     pub fn draw(&mut self, (device, queue): (&wgpu::Device, &wgpu::Queue), enc: &mut wgpu::CommandEncoder, k: usize, depth: &wgpu::TextureView, scene: &wgpu::TextureView) {
         let p = &mut self.pools[k];
-        self.picture.draw(device, queue, enc, &p.cloud, &mut p.drawn, None, Some(depth), scene);
+        self.picture.draw(device, queue, enc, &p.cloud, &mut p.drawn, p.oily.then_some(&p.fat), Some(depth), scene);
     }
 }
 
@@ -111,6 +134,10 @@ impl Look {
             let Some(p) = k.map(|k| &mut blood.pools[k]) else { continue };
             if p.id != s.id {
                 p.cloud.forget(device, queue);
+                if p.oily {
+                    p.fat.forget(queue);
+                    p.oily = false;
+                }
                 p.id = s.id;
             }
             if dt <= 0.0 {
@@ -122,6 +149,14 @@ impl Look {
             p.cloud.floor = s.floor;
             p.cloud.faintest = p.faintest * (1.0 + 60.0 * s.fades * s.fades);
             p.cloud.step(device, queue, dt.min(0.05), &s.springs, &s.movers);
+            p.oily |= !s.leaks.is_empty();
+            if p.oily {
+                for l in &s.leaks {
+                    p.fat.leak(l.at, l.velocity, l.radius, l.flow, dt.min(0.05));
+                }
+                p.fat.fades = s.fades;
+                p.fat.step(device, queue, &p.cloud, dt.min(0.05), s.top);
+            }
         }
     }
 }

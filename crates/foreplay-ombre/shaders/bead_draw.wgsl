@@ -2,7 +2,7 @@
 // Drops of oil as the clear, faintly golden lenses they are. Comes after colour.wgsl and the kinds
 // of draw.wgsl.
 struct Bead { at: vec3f, size: f32, vel: vec3f, goal: u32, axis: vec3f, long: f32, swing: f32, luck: f32, rest: f32, age: f32 }
-struct Look { tint: vec4f, more: vec4f } // swallowed 1/m, index against water; how far behind the scene is, 1 = `behind` holds it
+struct Look { tint: vec4f, more: vec4f } // swallowed 1/m, index against water; how far behind the scene is, 1 = `behind` holds it; how far they have faded
 @group(0) @binding(0) var<uniform> s: Shot;
 @group(0) @binding(1) var<storage, read> beads: array<Bead>;
 @group(0) @binding(2) var<uniform> look: Look;
@@ -63,6 +63,6 @@ fn seen(from_: vec3f, way: vec3f) -> vec3f {
     for (var j = 0; j < 8; j++) { veil += bands.to_rgb[j].rgb * exp(-dot(bands.swallow[j] + bands.scatter[j], col)); }
     // what it bends towards the eye is the scene without the cloud; so the middle, which bends least,
     // also lets through what is behind it
-    let a = cover * hidden * mix(0.68, 0.95, 1.0 - c0);
+    let a = cover * hidden * (1.0 - look.more.z) * mix(0.68, 0.95, 1.0 - c0);
     return vec4f(c * max(veil, vec3f(0.0)) * a, a);
 }

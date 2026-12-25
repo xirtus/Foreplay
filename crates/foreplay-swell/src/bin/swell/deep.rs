@@ -13,7 +13,7 @@ use foreplay_swell::dive::life::{Mover, Who};
 use foreplay_swell::dive::swim::{Hands, STEP};
 use foreplay_swell::dive::world::{Buttons, Cue, Dive};
 use foreplay_swell::dive::wreck;
-use foreplay_swell::look::{Eye, Look};
+use foreplay_swell::look::{Clock, Eye, Look};
 use std::time::Instant;
 
 /// Still cameras: where, where to, field of view.
@@ -50,6 +50,8 @@ pub struct Ask<'a> {
     pub strip: Option<&'a str>,
     /// How many seconds before the end the spear flies.
     pub hit: Option<&'a str>,
+    /// Millilitres of oil that come up over the diver, half a second apart.
+    pub oil: Option<&'a str>,
     /// Goes on for so many frames after that and says how long each one took.
     pub bench: Option<&'a str>,
     pub armed: bool,
@@ -85,6 +87,13 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
         "a-whale" => Who::Whale,
         "a-shark" => Who::Shark,
         "a-leopard" => Who::Leopard,
+        "a-bluetang" => Who::BlueTang,
+        "a-yellowtang" => Who::YellowTang,
+        "a-barber" => Who::Barber,
+        "a-sardine" => Who::Sardine,
+        "a-jack" => Who::Jack,
+        "a-lobster" => Who::Lobster,
+        "a-crab" => Who::Crab,
         _ => return None,
     };
     let a = if who == Who::Shark {
@@ -94,7 +103,7 @@ fn beside(d: &Dive, name: &str) -> Option<(Vec3, Vec3, f32)> {
         d.life.all.iter().filter(|a| a.who == who).max_by(|a, b| if who == Who::Cormorant { b.at().y.total_cmp(&a.at().y) } else { d.site.room(a.at()).0.total_cmp(&d.site.room(b.at()).0) })?
     };
     let way = a.mover.way().0;
-    let far = d.zoo.kind(who).long * a.size * if matches!(who, Who::Salmon | Who::Cormorant) { 2.2 } else if who == Who::Garibaldi { 5.0 } else { 1.35 };
+    let far = d.zoo.kind(who).long * a.size * if matches!(who, Who::Salmon | Who::Cormorant | Who::Lobster | Who::Crab) { 2.2 } else if who.is_fish() { 5.0 } else { 1.35 };
     let side = Vec3::Y.cross(way).normalize_or(Vec3::X);
     let at = a.at();
     if let Some(part) = part {
@@ -148,6 +157,9 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
         if ask.shark && !ask.armed && (left - hit).abs() < 0.5 * STEP {
             d.bitten(d.diver.at + d.diver.turn * Vec3::new(0.2, 0.1, 0.1), aim.cross(Vec3::Y));
         }
+        if let Some(ml) = number(ask.oil).filter(|_| k % 60 == 0) {
+            d.spill(d.diver.at, ml * 1e-6);
+        }
         d.step(&hands, &Buttons { draw: ask.armed, fire: ask.shark && ask.armed && left < hit + 0.5 * STEP && d.stain().is_none(), ..Default::default() });
         if k % 2 == 0 {
             game = d.camera(ask.armed, 2.0 * STEP);
@@ -185,21 +197,43 @@ pub fn run(dir: &str, ask: &Ask<'_>) -> Result<(), Failure> {
             view_formats: &[],
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        look.clock = Some(Clock::new(&look.device, &look.queue));
         let mut all = Vec::new();
+        let mut own = [0.0f32; 2];
+        let mut parts: Vec<(&str, Vec<f32>)> = Vec::new();
         for _ in 0..frames as usize {
             let t0 = Instant::now();
             d.step(&hands, &Buttons::default());
             d.step(&hands, &Buttons::default());
+            own[0] += t0.elapsed().as_secs_f32() * 1000.0 / frames;
             let eye = d.camera(false, 2.0 * STEP);
             d.mix(&mut look, 2.0 * STEP);
             d.draw(&mut look, &view, (w, h), eye, 2.0 * STEP);
+            own[1] += t0.elapsed().as_secs_f32() * 1000.0 / frames;
             look.device.poll(wgpu::PollType::wait_indefinitely())?;
             all.push(t0.elapsed().as_secs_f32() * 1000.0);
+            let mut now: Vec<(&str, f32)> = Vec::new();
+            for (name, ms) in look.clock.as_ref().map_or(Vec::new(), |c| c.read(&look.device)) {
+                match now.iter_mut().find(|p| p.0 == name) {
+                    Some(p) => p.1 += ms,
+                    None => now.push((name, ms)),
+                }
+            }
+            for (name, ms) in now {
+                match parts.iter_mut().find(|p| p.0 == name) {
+                    Some(p) => p.1.push(ms),
+                    None => parts.push((name, vec![ms])),
+                }
+            }
         }
         // the first ones still make things ready
         let mut all = all.split_off(all.len() / 4);
         all.sort_unstable_by(f32::total_cmp);
         println!("{w}x{h}, blood {}: {:.1} ms a frame in the middle, {:.1} for the slowest twentieth", d.stain().is_some(), all[all.len() / 2], all[all.len() * 19 / 20]);
+        println!("  the processor: {:.1} ms to move, {:.1} to draw; the card: {}", own[0], own[1] - own[0], parts.iter_mut().map(|(n, ms)| { ms.sort_unstable_by(f32::total_cmp); format!("{n} {:.1}", ms[ms.len() / 2]) }).collect::<Vec<_>>().join(", "));
+        if let Some(c) = &look.clock {
+            println!("  thousands of triangles: {}", c.drawn.iter().map(|(n, k)| format!("{n} {}", k / 1000)).collect::<Vec<_>>().join(", "));
+        }
         return Ok(());
     }
     for name in ask.view.unwrap_or("game").split(',') {
@@ -220,6 +254,10 @@ fn eye_of(d: &Dive, name: &str, game: Eye) -> Option<Eye> {
         let (at, far) = (d.stain()?, far.parse::<f32>().ok()?);
         let side = (at - d.diver.at).cross(Vec3::Y).normalize_or(Vec3::X);
         (at + (side + Vec3::Y * 0.12) * far, at, 45.0)
+    } else if let Some(far) = name.strip_prefix("o-") {
+        // over the oil on the surface, or under it
+        let (at, far) = (d.film()?, far.parse::<f32>().ok()?);
+        (at + Vec3::new(0.75, 0.30, 0.5) * far, at, 45.0)
     } else if let Some(a) = beside(d, name) {
         a
     } else if name == "s-wreck" {

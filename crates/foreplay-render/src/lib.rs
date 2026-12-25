@@ -60,6 +60,7 @@ pub mod nanite_breakthroughs;
 pub mod nanite_bvh_tile;
 pub mod nanite_cluster_codec;
 pub mod mst_ground_system;
+mod cluster_carry;
 pub mod nanite_cluster_gpu;
 pub mod nanite_cluster_pages;
 pub mod nanite_compressed_visbuf;

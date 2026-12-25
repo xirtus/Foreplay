@@ -5,6 +5,7 @@ use super::hide::Hide;
 use super::{Fin, Plan, Seat, Teeth};
 use crate::coat::smooth;
 use crate::flesh::Body;
+use crate::lids::Eyeball;
 use crate::garibaldi::{along, hash, trail};
 use crate::swim::{Swimmer, spine_held};
 use crate::wing::{Clay, Held};
@@ -612,7 +613,18 @@ impl Plan {
             let grid: Vec<(Vec3, Vec3)> = (0..(n + 1) * (n / 2 + 1)).map(ball).collect();
             let mid = self.set(at);
             let out = |k: usize| (grid[k].0 - mid).normalize_or(look);
+            let first = c.body.indices.len();
             c.sheet(n, n / 2, &grid, out, [0.05, 0.0], |_| lone(0));
+            // Whoever draws eyes puts a real one here.
+            c.body.eyes.push(Eyeball {
+                who: self.eye.kind,
+                bone: 0,
+                at: mid,
+                gaze: look,
+                up,
+                radius: r * self.long,
+                indices: first..c.body.indices.len(),
+            });
         }
         c.done(&self.bones())
     }
