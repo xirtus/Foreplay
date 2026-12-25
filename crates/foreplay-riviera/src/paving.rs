@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Paving to drape over the ground: a round square of wedge stones with a sun of green stone, a
-//! straight lane in the same stones, and the white village's crooked flags in thick limewash,
+//! straight lane in the same stones, and the white village's crooked flags of split stone in thick limewash,
 //! as a round square or as one tread of a stepped lane. The walked surface is height 0.
 
 use crate::boat::{Gear, bar};
@@ -10,7 +10,7 @@ use crate::quay::{edging, field, slab, stone};
 use crate::sculpt::{v2, v3};
 use bevy_math::{DVec2, DVec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
-use foreplay_polyamour::building_pieces::PieceMesh;
+use foreplay_polyamour::building_pieces::{PieceMesh, PieceVertex};
 use foreplay_polyamour::handmade_kit::Rng;
 use std::f64::consts::TAU;
 
@@ -144,47 +144,113 @@ pub fn lane(long: f64, wide: f64, seed: u64) -> BuildingModel {
     m
 }
 
-/// Crooked grey flags over the box `lo` to `hi`, cut to what `keep` leaves of each corner.
-fn crooked(g: &mut Gear, lo: DVec2, hi: DVec2, keep: &dyn Fn(DVec2) -> Option<DVec2>) {
-    let salt = g.r.seed();
-    let shake = |i: i32, k: i32| {
-        let mut r = Rng::new(salt ^ ((i as u64) << 20 ^ (k as u64)).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        v2(r.pm(0.105), r.pm(0.085))
-    };
-    let (sx, sz) = (0.27, 0.40);
-    let rows = ((hi.y - lo.y) / sz).ceil() as i32;
-    let cols = ((hi.x - lo.x) / sx).ceil() as i32;
-    // each stone spans two steps across, and touches corners of the rows before and behind it
-    let at = |i: i32, k: i32| lo + v2(f64::from(i) * sx, f64::from(k) * sz) + shake(i, k);
-    for k in -1..=rows {
-        let first = if k.rem_euclid(2) == 0 { -2 } else { -1 };
-        let mut i = first;
-        while i <= cols {
-            let ring = [at(i, k), at(i + 1, k), at(i + 2, k), at(i + 2, k + 1), at(i + 1, k + 1), at(i, k + 1)];
-            i += 2;
-            let mid = ring.iter().sum::<DVec2>() / 6.0;
-            if keep(mid).is_none_or(|q| q.distance(mid) > 0.10) {
-                continue;
-            }
-            let gap = g.r.span(0.013, 0.023);
-            let mut p: Vec<DVec2> = Vec::new();
-            for q in ring {
-                let q = q + (mid - q).normalize() * gap * 1.3;
-                let q = keep(q).unwrap_or(mid);
-                if p.last().is_none_or(|l| l.distance(q) > 0.03) {
-                    p.push(q);
-                }
-            }
-            let area = (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f64>().abs() * 0.5;
-            if p.len() < 3 || area < 0.02 {
-                continue;
-            }
-            let tilt = v2(g.r.pm(0.007), g.r.pm(0.007));
-            let mut m = PieceMesh::default();
-            slab(&mut m, &p, &|q| 0.004 + (q - mid).dot(tilt), 0.012);
-            g.put(m, Stuff::Granite, 0.0);
+/// An edge that the flags stop at: a way out, and how far they go that way.
+type Limit = (DVec2, f64);
+
+/// What is left of `poly` on the near side of `limit`.
+fn clip(poly: &[DVec2], (out, far): Limit) -> Vec<DVec2> {
+    let mut left = Vec::with_capacity(poly.len() + 1);
+    for (i, a) in poly.iter().enumerate() {
+        let b = poly[(i + 1) % poly.len()];
+        let (da, db) = (a.dot(out) - far, b.dot(out) - far);
+        if da <= 0.0 {
+            left.push(*a);
+        }
+        if (da < 0.0) != (db < 0.0) && (da - db).abs() > 1e-12 {
+            left.push(*a + (b - *a) * (da / (da - db)));
         }
     }
+    left
+}
+
+/// How far the lime stands over the walked surface: brushed on, never even.
+fn lump(q: DVec2) -> f64 {
+    0.0035 + 0.0012 * (q.x * 23.0 + 1.7 * (q.y * 11.0).sin()).sin() + 0.0010 * (q.y * 29.0 + 1.3 * (q.x * 17.0).sin()).sin()
+}
+
+/// Flags of split stone, large and small as they came, over the box `lo` to `hi` where `limits`
+/// lets them. Lime is brushed over all joints and a little way onto the stones.
+fn crooked(g: &mut Gear, lo: DVec2, hi: DVec2, limits: &dyn Fn(DVec2) -> Vec<Limit>) {
+    // a place for each stone, the larger ones first
+    let mut sites: Vec<(DVec2, f64)> = Vec::new();
+    let tries = ((hi - lo).element_product() * 90.0) as usize;
+    for i in 0..tries {
+        let late = i as f64 / tries as f64;
+        let r = g.r.span(0.15, 0.20) + 0.17 * (1.0 - late).powi(3) * g.r.next();
+        let at = v2(g.r.span(lo.x, hi.x), g.r.span(lo.y, hi.y));
+        if limits(at).iter().all(|(out, far)| at.dot(*out) < far - 0.6 * r) && sites.iter().all(|(q, o)| q.distance(at) > 0.92 * (r + o)) {
+            sites.push((at, r));
+        }
+    }
+    let mut lime = PieceMesh::default();
+    for (i, (at, r)) in sites.iter().enumerate() {
+        let mut cell: Vec<DVec2> = [v2(-1.0, -1.0), v2(1.0, -1.0), v2(1.0, 1.0), v2(-1.0, 1.0)].map(|c| *at + c).to_vec();
+        for limit in limits(*at) {
+            cell = clip(&cell, limit);
+        }
+        for (k, (q, o)) in sites.iter().enumerate() {
+            let away = *q - *at;
+            let d = away.length();
+            if k != i && d < 2.0 {
+                let out = away / d;
+                cell = clip(&cell, (out, at.dot(out) + (d * d + r * r - o * o) / (2.0 * d)));
+            }
+        }
+        cell.dedup_by(|a, b| a.distance(*b) < 0.012);
+        if cell.len() < 3 {
+            continue;
+        }
+        // round it with a point every span
+        let n = cell.len();
+        let mut rim: Vec<DVec2> = Vec::new();
+        let mut inner: Vec<DVec2> = Vec::new();
+        let mid = cell.iter().sum::<DVec2>() / n as f64;
+        let brush = g.r.span(0.013, 0.021);
+        for c in 0..n {
+            let (a, b, z) = (cell[c], cell[(c + 1) % n], cell[(c + n - 1) % n]);
+            let side = |a: DVec2, b: DVec2| { let s = (b - a).perp().normalize_or_zero(); if s.dot(mid - a) < 0.0 { -s } else { s } };
+            let (now, before) = (side(a, b), side(z, a));
+            // corners of split stone are broken off
+            let miter = (now + before) / (1.0 + now.dot(before)).max(0.35);
+            rim.push(a);
+            inner.push(a + miter * brush + (mid - a).normalize_or_zero() * g.r.span(0.008, 0.034));
+            let steps = ((b - a).length() / 0.17).round().max(1.0) as i32;
+            for k in 1..steps {
+                let q = a.lerp(b, f64::from(k) / f64::from(steps));
+                rim.push(q);
+                inner.push(q + now * (brush + g.r.pm(0.009)));
+            }
+        }
+        let tilt = v2(g.r.pm(0.006), g.r.pm(0.006));
+        let top = |q: DVec2| (q - mid).dot(tilt);
+        let up = |m: &mut PieceMesh, q: DVec2, y: f64, n: DVec3| {
+            m.vertices.push(PieceVertex { pos: v3(q.x, y, q.y).as_vec3().to_array(), normal: n.normalize().as_vec3().to_array(), uv: [q.x as f32, q.y as f32], edge: SEEN });
+            m.vertices.len() as u32 - 1
+        };
+        let face = |m: &mut PieceMesh, t: [u32; 3]| {
+            let [a, b, c] = t.map(|i| bevy_math::Vec3::from(m.vertices[i as usize].pos));
+            m.indices.extend(if (b - a).cross(c - a).y > 0.0 { t } else { [t[0], t[2], t[1]] });
+        };
+        let flat = v3(-tilt.x, 1.0, -tilt.y);
+        let mut stone = PieceMesh::default();
+        up(&mut stone, mid, top(mid), flat);
+        let (first, m) = (lime.vertices.len() as u32, rim.len() as u32);
+        for (r, q) in rim.iter().zip(&inner) {
+            up(&mut stone, *q, top(*q), flat);
+            up(&mut lime, *r, lump(*r), DVec3::Y);
+            let out = (*q - *r).normalize_or_zero() * 0.3;
+            up(&mut lime, *q, top(*q), v3(out.x, 1.0, out.y));
+        }
+        for k in 0..m {
+            let j = (k + 1) % m;
+            face(&mut stone, [0, 1 + k, 1 + j]);
+            let [a, b, c, d] = [2 * k, 2 * k + 1, 2 * j + 1, 2 * j].map(|i| first + i);
+            face(&mut lime, [a, b, c]);
+            face(&mut lime, [a, c, d]);
+        }
+        g.put(stone, Stuff::Paving, 0.0);
+    }
+    g.put(lime, Stuff::Plaster, 0.0);
 }
 
 /// The white village's square.
@@ -192,7 +258,11 @@ fn crooked(g: &mut Gear, lo: DVec2, hi: DVec2, keep: &dyn Fn(DVec2) -> Option<DV
 pub fn white_square(radius: f64, seed: u64) -> BuildingModel {
     let mut m = BuildingModel::default();
     let mut g = Gear { m: &mut m, r: Rng::new(seed ^ 0xc1c1) };
-    crooked(&mut g, DVec2::splat(-radius), DVec2::splat(radius), &|q| { let l = q.length(); if l > radius + 0.5 { None } else { Some(q * ((radius - 0.12) / l).min(1.0)) } });
+    crooked(&mut g, DVec2::splat(-radius), DVec2::splat(radius), &|q| {
+        // the round edge as the few straight ones that are near
+        let a = q.y.atan2(q.x);
+        (-4..=4).map(|k| (DVec2::from_angle(a + 0.05 * f64::from(k)), radius - 0.10)).collect()
+    });
     round_bed(&mut g, radius - 0.10, -0.006, Stuff::Stucco, LIME);
     let n = 56;
     let rows: Vec<Vec<DVec3>> = (0..=n).map(|i| { let a = TAU * f64::from(i % n) / f64::from(n); let o = v3(a.sin(), 0.0, a.cos()); [(radius - 0.14, -0.1), (radius, -0.3), (radius + 0.02, -0.02), (radius - 0.03, 0.012), (radius - 0.11, 0.014)].map(|(r, y)| o * r + DVec3::Y * y).to_vec() }).collect();
@@ -208,7 +278,7 @@ pub fn tread(run: f64, wide: f64, drop: f64, seed: u64) -> BuildingModel {
     let mut g = Gear { m: &mut m, r: Rng::new(seed ^ 0x7ead) };
     let (half, rim) = (wide * 0.5, 0.085);
     let (lo, hi) = (v2(-half + rim, rim), v2(half - rim, run - rim));
-    crooked(&mut g, lo, hi, &|q| Some(q.clamp(lo + 0.008, hi - 0.008)));
+    crooked(&mut g, lo, hi, &|_| vec![(DVec2::X, hi.x), (-DVec2::X, -lo.x), (DVec2::Y, hi.y), (-DVec2::Y, -lo.y)]);
     bed(&mut g, lo - 0.01, hi + 0.01, -0.006, Stuff::Stucco, LIME);
     let k = g.r.next() * TAU;
     // the painted edge: along both ends and both sides, a little lumpy
@@ -247,7 +317,7 @@ mod tests {
         // slabs look up, else they are holes
         for p in &m.pieces {
             let s = &m.shapes[p.shape as usize];
-            if s.stuff != Stuff::Stucco && s.hi.y - s.lo.y < 0.05 {
+            if !matches!(s.stuff, Stuff::Stucco | Stuff::Plaster) && s.hi.y - s.lo.y < 0.05 {
                 let up: f32 = s.lods[0].mesh.vertices.iter().map(|v| v.normal[1]).sum();
                 assert!(up > 0.0);
             }
@@ -258,7 +328,7 @@ mod tests {
     fn paving_is_whole_and_flat_enough_to_walk_on() {
         walkable(&sun_square(15.8, 3.0, 1), 60_000, 0.05);
         walkable(&lane(20.0, 5.2, 1), 9_000, 0.05);
-        walkable(&white_square(7.0, 1), 30_000, 0.05);
+        walkable(&white_square(7.0, 1), 60_000, 0.05);
         for seed in 0..5 {
             walkable(&tread(0.88, 3.0, 0.4, seed), 1_500, 0.03);
         }

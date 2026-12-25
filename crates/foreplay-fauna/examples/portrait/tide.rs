@@ -72,6 +72,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, size: (usize, usize),
         },
     };
     let shot = Shot {
+        skin: None,
         home,
         k,
         from,

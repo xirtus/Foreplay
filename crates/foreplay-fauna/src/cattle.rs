@@ -3,6 +3,7 @@
 //! Measured on a grown dairy cow of 1.43 m at the withers. The head comes from
 //! eleven photographs (`tools/marks/cow.json`, mean miss 5 pixels).
 
+use crate::flesh::FOLD;
 use crate::paws::{On, Row, Skull};
 use crate::plan::{Lock, Plan, bone::*, dice};
 use crate::stock::{Hoof, Muzzle, Sheet, gaits};
@@ -73,19 +74,21 @@ pub(crate) fn body(b: &Build) -> Vec<Row> {
     let (w, m, n) = (b.stout, b.meat, b.neck);
     // Flesh where a lean one has hollows.
     let fat = m - 1.0;
+    // The hips and the hollow of the flank show on a dairy cow only.
+    let lean = (1.0 - 4.0 * fat).clamp(0.0, 1.0);
     let mut all: Vec<Row> = vec![
         // The trunk: narrow at the heart, a great round belly, square behind.
         (Mid(CHEST), [0.0, 1.030, 0.440], [0.0, 1.000, 0.120], 0.345, 0.392, 0.63 * w, 0.06),
         (Mid(LOIN), [0.0, 1.000, 0.120], [0.0, 0.980, -0.230], 0.392, 0.402, 0.80 * w, 0.03),
         (Mid(LOIN), [0.0, 0.980, -0.230], [0.0, 1.070, -0.480], 0.402, 0.305, 0.83 * w, 0.03),
-        (Mid(PELVIS), [0.0, 1.050, -0.480], [0.0, 1.150, -0.760], 0.325, 0.200, 0.70 * w, 0.05),
+        (Mid(PELVIS), [0.0, 1.070, -0.480], [0.0, 1.150, -0.760], 0.305, 0.200, 0.70 * w, 0.05),
         // Withers, the straight back, and the level rump.
         (Mid(CHEST), [0.0, 1.322, 0.360], [0.0, 1.316, 0.060], 0.078, 0.078, 0.95, 0.12),
         (Mid(LOIN), [0.0, 1.316, 0.060], [0.0, 1.334, -0.470], 0.078, 0.080, 1.70, 0.11),
         (Mid(PELVIS), [0.0, 1.334, -0.470], [0.0, 1.382, -0.770], 0.082, 0.060, 1.45, 0.09),
         // Hooks and pins, and the lines between them.
-        (Side(PELVIS), [0.160, 1.312, -0.480], [0.226, 1.292, -0.510], 0.062, 0.046, 1.0, 0.10),
-        (Side(PELVIS), [0.225, 1.296, -0.510], [0.110, 1.312, -0.780], 0.030, 0.042, 1.0, 0.10),
+        (Side(PELVIS), [0.160, 1.312, -0.480], [0.206 + 0.018 * lean, 1.276 + 0.014 * lean, -0.530 + 0.015 * lean], 0.076 - 0.012 * lean, 0.060 - 0.013 * lean, 1.0, 0.16 - 0.06 * lean),
+        (Side(PELVIS), [0.192 + 0.030 * lean, 1.284 + 0.010 * lean, -0.530 + 0.018 * lean], [0.110, 1.312, -0.780], 0.050 - 0.020 * lean, 0.046, 1.0, 0.10),
         (Side(PELVIS), [0.100, 1.305, -0.780], [0.104, 1.280, -0.800], 0.050, 0.046, 1.0, 0.06),
         // The breast between the shoulders.
         (Mid(CHEST), [0.0, 0.900, 0.670], [0.0, 0.745, 0.510], 0.168, 0.150, 1.05 * w, 0.14),
@@ -120,6 +123,9 @@ pub(crate) fn body(b: &Build) -> Vec<Row> {
         (Fore(3), [0.150, 0.370, 0.424], [0.148, 0.170, 0.420], 0.018, 0.022, 0.8, 0.014),
         (Hind(3), [0.150, 0.420, -0.796], [0.150, 0.180, -0.768], 0.018, 0.022, 0.8, 0.014),
     ];
+    if lean > 0.0 {
+        all.push((Side(LOIN), [0.305, 1.190, -0.290], [0.300, 1.140, -0.390], 0.070 * lean, 0.062 * lean, FOLD, -0.10));
+    }
     if b.crest > 0.0 {
         let c = b.crest;
         all.extend([
@@ -323,7 +329,7 @@ impl Plan {
             [16.0, 40.0],
             [1.100, 1.555],
             0.66,
-            if bull { 1.06 } else { 1.0 },
+            if bull { 1.09 } else { 1.04 },
         );
         let poll = skull.at([0.0, -455.0, 196.0]);
         for i in 0..breed.curls() {

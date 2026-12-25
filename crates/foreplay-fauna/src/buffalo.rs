@@ -61,6 +61,14 @@ fn head(wide: f32) -> Vec<Row> {
         .collect()
 }
 
+/// The nostrils of a broad muzzle, each a comma.
+const BROAD: Muzzle = Muzzle::Mirror([
+    ([28.0, -38.0, 66.0], 6.0),
+    ([40.0, -37.0, 50.0], 13.0),
+    ([49.0, -43.0, 54.0], 8.5),
+    ([54.0, -54.0, 61.0], 4.5),
+]);
+
 /// The hoof stays as it is; the leg above it is `high` times as long.
 fn leg(y: f32, high: f32) -> f32 {
     if y < 0.16 {
@@ -78,22 +86,24 @@ fn bison() -> Vec<Row> {
         (Mid(CHEST), [0.0, 1.050, 0.440], [0.0, 1.030, 0.120], 0.440, 0.425, 0.70, 0.06),
         (Mid(LOIN), [0.0, 1.030, 0.120], [0.0, 1.000, -0.300], 0.425, 0.375, 0.80, 0.03),
         (Mid(PELVIS), [0.0, 1.000, -0.300], [0.0, 1.050, -0.600], 0.375, 0.285, 0.82, 0.03),
-        (Mid(PELVIS), [0.0, 1.070, -0.600], [0.0, 1.150, -0.850], 0.285, 0.175, 0.86, 0.05),
+        (Mid(PELVIS), [0.0, 1.050, -0.600], [0.0, 1.150, -0.850], 0.285, 0.175, 0.86, 0.05),
         // The hump, and the line of the back that falls from it to the tail.
         (Mid(CHEST), [0.0, 1.545, 0.620], [0.0, 1.520, 0.400], 0.250, 0.235, 0.66, 0.20),
-        (Mid(LOIN), [0.0, 1.440, 0.330], [0.0, 1.250, -0.300], 0.205, 0.140, 0.90, 0.18),
-        (Mid(PELVIS), [0.0, 1.265, -0.300], [0.0, 1.320, -0.780], 0.140, 0.085, 1.20, 0.12),
+        (Mid(LOIN), [0.0, 1.490, 0.330], [0.0, 1.352, -0.060], 0.215, 0.168, 0.90, 0.18),
+        (Mid(LOIN), [0.0, 1.352, -0.060], [0.0, 1.294, -0.300], 0.168, 0.140, 0.95, 0.15),
+        (Mid(PELVIS), [0.0, 1.294, -0.300], [0.0, 1.296, -0.520], 0.140, 0.115, 1.10, 0.12),
+        (Mid(PELVIS), [0.0, 1.296, -0.520], [0.0, 1.320, -0.780], 0.115, 0.085, 1.20, 0.12),
         (Mid(CHEST), [0.0, 1.460, 0.680], [0.0, 1.310, 0.880], 0.250, 0.235, 0.80, 0.14),
         // Hip bones and pins under round flesh.
         (Side(PELVIS), [0.140, 1.250, -0.500], [0.190, 1.225, -0.530], 0.070, 0.060, 1.0, 0.12),
         (Side(PELVIS), [0.080, 1.160, -0.850], [0.085, 1.120, -0.885], 0.070, 0.060, 1.0, 0.09),
         // The neck hangs low, thick with wool.
-        (Mid(CHEST), [0.0, 1.080, 0.550], [0.0, 1.130, 0.760], 0.390, 0.330, 0.76, 0.12),
-        (Mid(NECK), [0.0, 1.130, 0.760], [0.0, 1.150, 0.930], 0.340, 0.300, 0.86, 0.06),
-        (Mid(NAPE), [0.0, 1.150, 0.930], [0.0, 1.190, 1.030], 0.300, 0.250, 0.92, 0.06),
+        (Mid(CHEST), [0.0, 1.095, 0.550], [0.0, 1.155, 0.760], 0.375, 0.305, 0.80, 0.12),
+        (Mid(NECK), [0.0, 1.155, 0.760], [0.0, 1.175, 0.930], 0.312, 0.268, 0.92, 0.06),
+        (Mid(NAPE), [0.0, 1.175, 0.930], [0.0, 1.205, 1.030], 0.268, 0.232, 0.98, 0.06),
         // The apron of wool from the throat to between the legs.
-        (Mid(NECK), [0.0, 0.900, 0.940], [0.0, 0.740, 0.720], 0.110, 0.140, 0.72, 0.12),
-        (Mid(CHEST), [0.0, 0.740, 0.720], [0.0, 0.680, 0.440], 0.140, 0.130, 0.90, 0.12),
+        (Mid(NECK), [0.0, 0.935, 0.830], [0.0, 0.760, 0.690], 0.095, 0.130, 0.72, 0.12),
+        (Mid(CHEST), [0.0, 0.760, 0.690], [0.0, 0.680, 0.440], 0.130, 0.130, 0.90, 0.12),
         // A short tail.
         (Mid(TAIL), [0.0, 1.325, -0.820], [0.0, 1.200, -0.945], 0.034, 0.027, 1.0, 0.05),
         (Mid(TAIL), [0.0, 1.200, -0.945], [0.0, 0.840, -0.985], 0.025, 0.012, 1.0, 0.02),
@@ -133,6 +143,8 @@ fn barrel() -> Vec<Row> {
     for (_, a, b, ..) in &mut all {
         for p in [a, b] {
             p[1] = leg(p[1], 0.965) - 0.030 * low(p[2]);
+            // The rump falls away to the tail.
+            p[1] -= 0.060 * smooth(-0.55, -0.80, p[2]) * smooth(1.10, 1.22, p[1]);
             // Less of a brisket than a cow has, and a shorter rump.
             p[2] -= 0.10 * smooth(1.05, 0.80, p[1]) * smooth(0.48, 0.62, p[2])
                 - 0.05 * smooth(-0.68, -0.80, p[2]);
@@ -235,6 +247,16 @@ impl Plan {
                 1.10,
                 50.0,
             ),
+            // A heavy square muzzle.
+            (
+                Side(HEAD),
+                [36.0, -100.0, 36.0],
+                [38.0, -34.0, 38.0],
+                50.0,
+                44.0,
+                1.0,
+                26.0,
+            ),
             // A short broad face, woolly down to the nostrils.
             (
                 Mid(HEAD),
@@ -254,13 +276,14 @@ impl Plan {
                 1.0,
                 44.0,
             ),
-        ] as [Row; 5]);
+        ] as [Row; 6]);
         for (_, a, b, ..) in &mut rows {
             (*a, *b) = (blunt(*a), blunt(*b));
         }
         let mut flesh = bison();
         flesh.extend(skull.place(&rows));
         let mut sheet = ox(Kind::Bison, "bison", skull, flesh, 0.945);
+        sheet.muzzle = BROAD;
         if let Muzzle::Mirror(comma) = &mut sheet.muzzle {
             for (p, _) in comma {
                 *p = blunt(*p);
@@ -282,13 +305,13 @@ impl Plan {
         sheet.ear = [[128.0, -440.0, 92.0], [236.0, -474.0, 48.0]];
         sheet.ear_cup = [0.28, 2.0];
         sheet.horn = vec![
-            ([122.0, -384.0, 118.0], 38.0),
-            ([178.0, -384.0, 114.0], 36.0),
-            ([222.0, -404.0, 120.0], 31.0),
-            ([246.0, -442.0, 134.0], 25.0),
-            ([250.0, -490.0, 150.0], 18.0),
-            ([242.0, -528.0, 164.0], 10.0),
-            ([233.0, -550.0, 172.0], 2.5),
+            ([108.0, -366.0, 138.0], 34.0),
+            ([152.0, -368.0, 134.0], 33.0),
+            ([188.0, -384.0, 142.0], 29.5),
+            ([208.0, -412.0, 162.0], 24.0),
+            ([212.0, -446.0, 192.0], 17.0),
+            ([203.0, -474.0, 222.0], 9.8),
+            ([193.0, -490.0, 240.0], 2.2),
         ];
         sheet.eye = [60.0, -270.0, 122.0];
         // Bright eyes that look out of the wool.
@@ -304,12 +327,19 @@ impl Plan {
     pub fn buffalo(seed: u64) -> Self {
         let skull = Skull {
             rows: &[],
-            big: 0.00116,
+            big: 0.00120,
             tip: [16.0, 40.0],
             nose: [0.980, 1.560],
             lean: 0.56,
         };
         let mut rows = head(1.10);
+        // The lower lip hides under the square front of the muzzle.
+        for (_, a, b, ra, rb, w, _) in &mut rows {
+            if b[2] == -30.0 {
+                (a[1], b[1]) = (a[1] - 8.0, b[1] - 15.0);
+                (*ra, *rb, *w) = (*ra * 0.94, *rb * 0.90, *w * 0.84);
+            }
+        }
         // A bulging forehead and a heavy muzzle.
         rows.extend([
             (
@@ -333,10 +363,10 @@ impl Plan {
             // The bony brow over each eye.
             (
                 Side(HEAD),
-                [70.0, -302.0, 152.0],
-                [98.0, -246.0, 132.0],
+                [66.0, -304.0, 158.0],
+                [98.0, -240.0, 136.0],
+                23.0,
                 20.0,
-                17.0,
                 1.0,
                 16.0,
             ),
@@ -358,14 +388,15 @@ impl Plan {
             p[1] = leg(p[1], 0.965) - 0.030 * low(p[2]);
         }
         sheet.locks = switch(seed, 0.840, -0.925);
-        sheet.ear = [[112.0, -372.0, 70.0], [345.0, -285.0, 0.0]];
-        sheet.ear_cup = [0.33, 2.0];
-        sheet.muzzle = Muzzle::Mirror([
-            ([28.0, -38.0, 66.0], 6.0),
-            ([40.0, -37.0, 50.0], 13.0),
-            ([49.0, -43.0, 54.0], 8.5),
-            ([54.0, -54.0, 61.0], 4.5),
-        ]);
+        sheet.ear = [[112.0, -372.0, 70.0], [310.0, -288.0, -30.0]];
+        sheet.ear_cup = [0.40, 1.5];
+        // The nostrils sit low on it, at the corners.
+        sheet.muzzle = BROAD;
+        if let Muzzle::Mirror(comma) = &mut sheet.muzzle {
+            for (p, _) in comma {
+                p[2] -= 9.0;
+            }
+        }
         for (k, line) in sheet.lines.iter_mut().enumerate() {
             for [_, y, _, r, _] in line {
                 // Slimmer above the hock, where the flank is tucked up.
@@ -380,8 +411,8 @@ impl Plan {
         }
         // Two thick plates that touch, down beside the ear, then up and in.
         sheet.horn = vec![
-            ([1.0, -364.0, 196.0], 46.0),
-            ([18.0, -368.0, 212.0], 68.0),
+            ([4.0, -364.0, 196.0], 40.0),
+            ([21.0, -368.0, 212.0], 65.0),
             ([64.0, -380.0, 226.0], 76.0),
             ([122.0, -404.0, 200.0], 60.0),
             ([184.0, -412.0, 146.0], 49.0),
@@ -394,6 +425,8 @@ impl Plan {
             ([284.0, -418.0, 352.0], 2.0),
         ];
         sheet.eye = [46.0, -274.0, 124.0];
+        // Sunk under that brow.
+        sheet.deep = 0.78;
         // Its mouth hangs less low than a bison's: it bows deeper to the grass.
         (sheet.graze, sheet.bow) = ([1.34, 0.40, -1.45], 0.95);
         sheet.mass = 760.0;
@@ -445,12 +478,12 @@ fn wool(seed: u64, sheet: &Sheet) -> Vec<Lock> {
         let (x, t) = (own(21_000 + i) * 2.0 - 1.0, own(22_600 + i));
         let round = (1.0 - 0.8 * x * x).max(0.0).sqrt();
         let p = [
-            x * 140.0,
+            x * 128.0,
             -240.0 - 180.0 * t,
             120.0 + (84.0 + 66.0 * t) * round,
         ];
         // None may hang into the eyes.
-        if vec3(x.abs() * 140.0 - 134.0, p[1] + 268.0, p[2] - 122.0).length() < 104.0 {
+        if vec3(x.abs() * 128.0 - 134.0, p[1] + 268.0, p[2] - 122.0).length() < 104.0 {
             continue;
         }
         all.push(Lock {
@@ -461,20 +494,28 @@ fn wool(seed: u64, sheet: &Sheet) -> Vec<Lock> {
                 0.3 + 0.2 * t,
                 0.75 - 0.9 * t + 0.7 * (own(25_800 + i) - 0.5),
             ),
-            long: (0.045 + 0.055 * own(27_400 + i)) * (0.35 + 0.65 * t),
-            wide: 0.007,
+            long: (0.060 + 0.080 * own(27_400 + i)) * (0.40 + 0.60 * t),
+            wide: 0.009,
         });
     }
-    for i in 0..620 {
-        // Shorter wool down the nose.
-        let (x, t) = (own(31_000 + i) * 2.0 - 1.0, own(32_000 + i));
-        let p = [x * (34.0 + 40.0 * t), -100.0 - 160.0 * t, 60.0 + 50.0 * t];
+    for i in 0..1100 {
+        // Long wool behind the horns hides the ears, and hangs beside the eye.
+        let (side, t) = (if i % 2 == 0 { 1.0 } else { -1.0 }, own(41_000 + i));
+        let p = [
+            side * (160.0 + 46.0 * own(42_000 + i)),
+            -372.0 - 70.0 * t,
+            128.0 - 90.0 * own(43_000 + i),
+        ];
         all.push(Lock {
             bone: HEAD,
             root: at(p).into(),
-            way: vec3(1.3 * x + 0.7 * (own(33_000 + i) - 0.5), 0.35, 0.8),
-            long: 0.022 + 0.026 * t + 0.012 * own(34_000 + i),
-            wide: 0.006,
+            way: vec3(
+                side * (0.55 + 0.60 * own(44_000 + i)),
+                -0.45,
+                0.05 + 1.1 * (own(45_000 + i) - 0.5),
+            ),
+            long: 0.070 + 0.078 * own(46_000 + i),
+            wide: 0.012,
         });
     }
     for i in 0..950 {
@@ -490,6 +531,26 @@ fn wool(seed: u64, sheet: &Sheet) -> Vec<Lock> {
                 -0.15 + 0.3 * (own(9000 + i) - 0.5),
             ),
             long: (0.16 + 0.21 * own(10_000 + i)) * (1.0 - 0.45 * (2.0 * t - 0.7).abs()),
+            wide: 0.008,
+        });
+    }
+    for i in 0..360 {
+        // It starts at the corners of the mouth, over the edge of the lip.
+        let (side, t) = (if i % 2 == 0 { 1.0 } else { -1.0 }, own(51_000 + i));
+        let p = [
+            side * (50.0 + 30.0 * t),
+            -46.0 - 130.0 * t,
+            -4.0 - 26.0 * own(52_000 + i),
+        ];
+        all.push(Lock {
+            bone: HEAD,
+            root: at(p).into(),
+            way: vec3(
+                0.25 * side + 0.3 * (own(53_000 + i) - 0.5),
+                -1.0,
+                -0.25 + 0.3 * (own(54_000 + i) - 0.5),
+            ),
+            long: 0.050 + 0.070 * own(55_000 + i),
             wide: 0.008,
         });
     }

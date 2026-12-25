@@ -1,8 +1,9 @@
 //! Squids from [`foreplay_fauna::squid`]. Views `NAME`, `-face`, `-top`,
 //! `-side`, `-arms`; `-marks` and `-like` for `tools/lay_over.py`.
 
-use crate::decapod::{ARMOUR, Home, Like, Shot, flesh, high, stage};
+use crate::decapod::{Home, LIVING, Like, Shot, flesh, high, stage};
 use crate::eye;
+use crate::living;
 use crate::trace::Tri;
 use bevy_math::{Quat, Vec3, vec3};
 use foreplay_fauna::squid::{FIRST, HEAD, Hold, JOINTS, MANTLE, Plan, SIPHON, Squid, TIP};
@@ -138,14 +139,20 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let turn = |n: Vec3| like.as_ref().map_or(n, |l| l.turn * n);
     let mut tris: Vec<Tri> = Vec::with_capacity(grown.body.indices.len() / 3);
     let balls = grown.body.eyes.iter().map(|e| e.indices.start).min();
-    for f in grown.body.indices[..balls.unwrap_or(usize::MAX)].chunks_exact(3) {
+    let faces = &grown.body.indices[..balls.unwrap_or(usize::MAX)];
+    for (t, f) in faces.chunks_exact(3).enumerate() {
         tris.push(Tri {
-            c: [0, 1, 2].map(|i| {
-                let i = f[i] as usize;
-                let (v, (p, n)) = (&grown.body.vertices[i], all[i]);
-                flesh(lay(p * 1000.0) * k, turn(n), v.colour, [v.rough, 0.30])
+            c: [0, 1, 2].map(|k3| {
+                let i = f[k3] as usize;
+                let (p, n) = all[i];
+                flesh(
+                    lay(p * 1000.0) * k,
+                    turn(n),
+                    living::number(t),
+                    living::CORNERS[k3],
+                )
             }),
-            kind: ARMOUR,
+            kind: LIVING,
         });
     }
     for e in &grown.body.eyes {
@@ -156,7 +163,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             e.who,
             lie * (e.at + e.gaze * 0.05 * e.radius),
             [lie * e.gaze, lie * Vec3::NEG_Y],
-            [e.radius, 0.92 * plan.eye[2] * plan.long],
+            [e.radius, 1.005 * plan.eye[2] * plan.long],
             |p| lay(put(HEAD, lie.inverse() * p / plan.long)) * k,
         );
     }
@@ -177,7 +184,13 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         _ if plan.arms[0] > 1.0 => (vec3(-2.2, 0.45, 2.6), put(HEAD, Vec3::ZERO) * k, 1.0),
         _ => (vec3(-1.3, 0.75, 2.4), mid, 0.50),
     };
+    // Looked at on its own body, not on the net: every cell keeps its edge.
+    let mood = dial("MOOD", 0.5);
+    let living = living::skin(&grown.body.vertices, faces, plan.skin(), mood, 1.0, |i| {
+        grown.dyed[i]
+    });
     let shot = Shot {
+        skin: Some(&living),
         home,
         k,
         from,

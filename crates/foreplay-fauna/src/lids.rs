@@ -618,12 +618,15 @@ impl Plan {
             // No hair of its own under a lid: it would come out in the slit.
             let boar = self.name == "boar";
             let out = away / ((edge + reach(turn)) * r);
-            let bald = if boar { [0.66, 0.80] } else { [0.86, 1.0] };
+            // The brow of a boar comes down over the upper lid.
+            let over = if boar { smooth(-0.15, 0.30, turn.sin()) } else { 0.0 };
+            let bald = if boar { [0.66 - 0.20 * over, 0.80 - 0.22 * over] } else { [0.86, 1.0] };
+            let dive = slit.dive - 0.36 * over;
             v.hair *= smooth(bald[0], bald[1], out);
             if boar {
-                v.colour *= 0.20 + 0.80 * smooth(0.70, 1.20, out);
+                v.colour *= 0.20 + 0.55 * over + (0.80 - 0.55 * over) * smooth(0.70 - 0.20 * over, 1.20 - 0.30 * over, out);
                 // Under a brow this steep it would come up through the lids.
-                v.pos -= gaze * 0.75 * r * smooth(0.80, 0.62, out);
+                v.pos -= gaze * 0.75 * r * smooth(0.80 - 0.22 * over, 0.62 - 0.18 * over, out);
             }
             if self.sight == AnimalEye::Horse {
                 // It slopes in under the thin skin of the lids, or its cut edge
@@ -636,11 +639,11 @@ impl Plan {
             let (rim, soft) = if self.sight == AnimalEye::Squirrel {
                 (edge - 0.06, 0.05)
             } else {
-                (edge + slit.dive, 0.20)
+                (edge + dive, 0.20 - 0.10 * over)
             };
-            let seen = smooth(rim + soft, rim, away / r);
+            let seen = smooth(rim + soft, rim, away / r) * (1.0 - 0.92 * over);
             v.colour = v.colour.lerp(Vec3::splat(0.006), seen);
-            if away < (edge + slit.dive) * r {
+            if away < (edge + dive) * r {
                 let out = (d - gaze * high) / away.max(1e-6);
                 v.pos = at + out * away.min(0.8 * r) + gaze * (high - 0.35 * r).min(-0.25 * r);
                 v.hair = 0.0;
@@ -700,7 +703,8 @@ impl Plan {
             let base = at + round(a) * r * ((1.0 + slit.thick) * edge.sin() + reach(a) * s);
             // Where the skin of the head is, straight out from there.
             let mut skin = base + gaze * r;
-            for _ in 0..10 {
+            // It takes longer to find on a brow as steep as a boar's.
+            for _ in 0..if self.name == "boar" { 48 } else { 10 } {
                 let lean = slope(&self.flesh, skin).dot(gaze).max(0.35);
                 skin -= gaze * field(&self.flesh, skin) / lean;
             }
@@ -944,8 +948,8 @@ impl Plan {
             },
             // Long and black-rimmed, half hidden by a heavy upper lid.
             (_, "giraffe") => Slit {
-                up: 0.54,
-                low: 0.70,
+                up: 0.30,
+                low: 0.56,
                 ends: [1.48, 1.34],
                 level: 0.80,
                 dark: [0.50, 0.80, 0.70],
@@ -1023,8 +1027,8 @@ impl Plan {
             // Half shut: both lids cut the iris, and the corner at the nose
             // hangs low.
             (_, "red fox") => Slit {
-                up: 0.38,
-                low: 0.41,
+                up: 0.46,
+                low: 0.45,
                 ends: [1.38, 1.14],
                 level: 0.50,
                 dark: [0.33, 0.52, 0.40],
@@ -1154,16 +1158,16 @@ impl Plan {
                 sink: 0.72,
                 thick: 0.135,
                 fold: 0.085,
-                haw: Some(vec3(0.085, 0.038, 0.030)),
+                haw: Some(vec3(0.085, 0.038, 0.030) * if self.name == "buffalo" { 0.45 } else { 1.0 }),
                 ..round
             },
             // A short slit deep under the brow, with bare pink edges that run on
             // to a long tear corner.
             (AnimalEye::Pig | AnimalEye::Boar, _) => Slit {
-                up: if self.name == "boar" { 0.50 } else { 0.38 },
-                low: if self.name == "boar" { 0.54 } else { 0.47 },
+                up: if self.name == "boar" { 0.62 } else { 0.38 },
+                low: if self.name == "boar" { 0.60 } else { 0.47 },
                 ends: if self.name == "boar" { [1.36, 1.10] } else { [1.22, 1.06] },
-                level: if self.name == "boar" { 1.0 } else { 0.58 },
+                level: if self.name == "boar" { 0.52 } else { 0.58 },
                 lift: if self.name == "boar" { 0.13 } else { 0.05 },
                 dark: if self.name == "boar" { [0.62, 1.00, 0.80] } else { [0.45, 0.85, 0.60] },
                 dive: if self.name == "boar" { 0.50 } else { 0.36 },
@@ -1385,7 +1389,7 @@ impl Plan {
         match (self.sight, self.name) {
             // Two thick rows, against the sand.
             (_, "dromedary") => [4.0, 2.1],
-            (_, "giraffe") => [4.0, 1.5],
+            (_, "giraffe") => [7.0, 2.3],
             (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],
