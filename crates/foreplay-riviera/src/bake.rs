@@ -210,7 +210,7 @@ fn name(b: &Baked, starts: &[(usize, bool, u32)], care: Care) -> u64 {
     n.tell(u32::from(care.alike));
     for &(first, small, shape) in starts {
         // which shape it is matters only where pieces of one shape share their light
-        [first as u32, u32::from(small), if care.alike { shape } else { 0 }].map(|w| n.tell(w));
+        [first as u32, u32::from(small), if care.alike { shape } else { 0 }].into_iter().for_each(|w| n.tell(w));
     }
     for p in &b.points {
         for x in p.pos.to_array().into_iter().chain(p.normal.to_array()) {
