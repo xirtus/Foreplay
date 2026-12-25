@@ -69,7 +69,7 @@ impl Grove {
 }
 
 /// Whose eyes the picture knows, in the order of their kinds (`dive::shape::kind::EYE` and on).
-pub const EYES: [AnimalEye; 12] = [
+pub const EYES: [AnimalEye; 13] = [
     AnimalEye::SeaOtter,
     AnimalEye::Garibaldi,
     AnimalEye::Salmon,
@@ -79,9 +79,10 @@ pub const EYES: [AnimalEye; 12] = [
     AnimalEye::Turtle,
     AnimalEye::Dolphin,
     AnimalEye::BlueWhale,
-    AnimalEye::Orca,
-    AnimalEye::SeaLion,
     AnimalEye::Cormorant,
+    AnimalEye::ReefDark,
+    AnimalEye::ReefGold,
+    AnimalEye::Silverside,
 ];
 
 /// An animal: its bones are `bones[first..]` of the picture.

@@ -255,7 +255,7 @@ impl Dive {
         let me = self.diver.at;
         for (k, a) in self.life.all.iter().enumerate() {
             if a.who.is_fish() && a.at().distance(me) < 24.0 {
-                out.push(Mark { id: k as u64, at: a.at(), radius: if a.who == Who::Salmon { 0.17 } else { 0.13 } * a.size, zone: HitZone::Torso, health: a.health.max(1.0) });
+                out.push(Mark { id: k as u64, at: a.at(), radius: match a.who { Who::Salmon | Who::Jack => 0.17, Who::Sardine => 0.08, _ => 0.13 } * a.size, zone: HitZone::Torso, health: a.health.max(1.0) });
             }
         }
         for (k, s) in self.sharks.all.iter().enumerate() {

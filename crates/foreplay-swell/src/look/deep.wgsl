@@ -307,8 +307,11 @@ fn sand_skin(p: vec3<f32>, n: vec3<f32>, px: f32) -> Skin {
         let k = 1.0 - ease(0.004, 0.03, px);
         let g = noise3(p * 170.0); let h = noise3(p * 63.0 + 5.0);
         c *= mix(1.0, 0.72 + 0.56 * g, k * 0.75);
-        c = mix(c, vec3(0.90, 0.87, 0.80), k * ease(0.79, 0.84, h));         // bits of shell
-        c = mix(c, vec3(0.62, 0.22, 0.22), k * ease(0.80, 0.84, noise3(p * 58.0 + 40.0)) * 0.8);
+        // bits of shell and of red skeletons, a few millimetres each and seldom two alike
+        let crumb = 1.0 - ease(0.0015, 0.006, px); let few = ease(0.35, 0.75, mid);
+        c = mix(c, vec3(0.86, 0.82, 0.74), 0.55 * crumb * few * ease(0.80, 0.90, noise3(p * vec3(310.0, 260.0, 190.0) + 5.0)));
+        c = mix(c, vec3(0.55, 0.30, 0.26), 0.45 * crumb * few * ease(0.82, 0.92, noise3(p * vec3(230.0, 280.0, 340.0) + 40.0)));
+        c *= 1.0 + 0.10 * k * (h - 0.5);
     }
     s.colour = c; return s;
 }
