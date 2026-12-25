@@ -327,7 +327,14 @@ pub fn gibbon(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
     }
     let mut own = plain(body, on, q, n, &[42.0, 40.0, 38.0, 40.0, 34.0, 0.0, 11.0], [buff, SKIN, SKIN]);
     if matches!(on, On::Hand | On::Foot) {
+        // White down to the last joints, all round but on the palm and sole.
+        let back = if on == On::Hand { smooth(-0.45, 0.1, n.z) } else { smooth(-0.35, 0.2, n.y) };
         own.colour = WHITE;
+        own.long = own.long.max(7.5 * back);
+        own.skin = own.skin.lerp(vec3(0.16, 0.13, 0.115), 0.6 * back);
+    }
+    if on == On::Fore {
+        own.lie = vec3(0.10, -1.0, -0.35);
     }
     own.thick *= 1.5;
     own
