@@ -6,6 +6,7 @@ use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::land;
 
 #[rustfmt::skip]
 const FLESH: &[Row] = &[
@@ -110,33 +111,30 @@ impl Plan {
                 graze: [1.30, 0.70, -1.00],
                 bow: 4.2,
                 flag: 0.50,
+                way: land::CAT,
                 gaits: vec![
                     Gait {
                         name: "walk",
                         from: 0.0,
                         lands: [0.18, 0.68, 0.0, 0.5],
-                        duty: 0.66,
                         lift: 0.08,
                         bob: [0.008, 2.0, 0.32],
                         rock: [-0.012, 2.0, 0.05],
                         arch: [0.0, 0.0],
                         sway: 0.030,
                         rush: 0.0,
-                        stride: 1.0,
                         tip: 1.0,
                     },
                     Gait {
                         name: "trot",
                         from: 0.50,
                         lands: [0.5, 1.0, 0.0, 0.5],
-                        duty: 0.45,
                         lift: 0.13,
                         bob: [0.020, 2.0, 0.21],
                         rock: [0.0, 2.0, 0.0],
                         arch: [0.0, 0.0],
                         sway: 0.0,
                         rush: 0.05,
-                        stride: 1.0,
                         tip: 1.0,
                     },
                     // Long leaps off both hind feet.
@@ -144,14 +142,12 @@ impl Plan {
                         name: "bound",
                         from: 1.9,
                         lands: [0.46, 0.55, 0.06, 0.0],
-                        duty: 0.23,
                         lift: 0.21,
                         bob: [0.050, 1.0, 0.34],
                         rock: [0.085, 1.0, 0.10],
                         arch: [0.38, 0.93],
                         sway: 0.0,
                         rush: 0.8,
-                        stride: 1.0,
                         tip: 1.0,
                     },
                 ],

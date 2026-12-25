@@ -18,6 +18,7 @@
 //! from 0 to 1 (happy, sad, angry, afraid, disgusted, surprised), answered
 //! with the strengths of the face's muscles.
 
+pub mod land;
 pub mod water;
 
 use bevy_math::{Quat, Vec3};

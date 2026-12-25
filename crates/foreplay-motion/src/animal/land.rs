@@ -1,0 +1,195 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Going on four legs: how long a stride is, how long a foot stands, and how
+//! the body leads into a turn, a start and a stop.
+//!
+//! All lengths are in hip heights and all speeds in `sqrt(g * hip)`, so one
+//! line of numbers holds for a kind at any size. The numbers come from
+//! animals that were measured; where nobody has, the constant says so.
+//! Sources and guesses: `docs/design/instinct-animals.md`.
+
+/// How a kind goes. Each kind has its own, and no two share a number by
+/// reference: change one and the others stay as they are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+    /// Length of a stride: at no speed, and more for each unit of speed. Two
+    /// lines, and the shorter holds: the second is a gallop at its top, which
+    /// takes quicker strides instead of longer ones.
+    pub stride: [[f32; 2]; 2],
+    /// Part of the stride a foot stands: at speed 1, and less for each time
+    /// the speed grows by `e`. Two lines, and the longer holds.
+    pub stands: [[f32; 2]; 2],
+    /// How far the trunk bends into a turn as tight as its own length, in
+    /// radians.
+    pub bends: f32,
+    /// How far the body tips when it speeds up by one `g`, in radians: back on
+    /// its haunches at a start, down in front when it brakes.
+    pub squats: f32,
+}
+
+/// Dogs of 28 kg, 0.4 to 10 m/s (Maes and others 2008).
+pub const DOG: Way = Way {
+    stride: [[0.80, 1.19], [0.80, 1.19]],
+    stands: [[0.464, 0.210], [0.398, 0.126]],
+    bends: 0.55,
+    squats: 0.42,
+};
+
+/// A cat's back gives more than a dog's. Stride and stance after the dog's.
+pub const CAT: Way = Way {
+    stride: [[0.80, 1.19], [0.80, 1.19]],
+    stands: [[0.470, 0.210], [0.398, 0.126]],
+    bends: 0.75,
+    squats: 0.50,
+};
+
+/// Trot after horses of 86 to 714 kg (Bullimore and Burn 2006) and Heglund and
+/// Taylor's rule, gallop after racehorses at 9 to 17 m/s (Witte and others
+/// 2006).
+pub const HORSE: Way = Way {
+    stride: [[0.80, 1.20], [1.23, 0.90]],
+    stands: [[0.440, 0.220], [0.398, 0.126]],
+    bends: 0.28,
+    squats: 0.26,
+};
+
+/// Between the dog and the horse: nobody we found has measured a deer.
+pub const DEER: Way = Way {
+    stride: [[0.80, 1.19], [1.05, 1.05]],
+    stands: [[0.450, 0.210], [0.398, 0.126]],
+    bends: 0.42,
+    squats: 0.36,
+};
+
+/// Its trot-like speeds after Heglund and Taylor's rule for its weight.
+/// It stands longer on its broad feet; how much is a guess.
+pub const BEAR: Way = Way {
+    stride: [[0.85, 1.35], [1.20, 1.10]],
+    stands: [[0.500, 0.210], [0.398, 0.126]],
+    bends: 0.45,
+    squats: 0.30,
+};
+
+/// Low and crouched: long strides for its legs, by Heglund and Taylor's rule
+/// for its weight.
+pub const RACCOON: Way = Way {
+    stride: [[0.95, 1.65], [0.95, 1.65]],
+    stands: [[0.500, 0.210], [0.398, 0.126]],
+    bends: 0.70,
+    squats: 0.35,
+};
+
+/// The same rule; at a gallop 7 to 9 strides a second.
+pub const MOUSE: Way = Way {
+    stride: [[1.30, 2.25], [1.30, 2.25]],
+    stands: [[0.500, 0.210], [0.398, 0.126]],
+    bends: 0.80,
+    squats: 0.30,
+};
+
+/// The strides our dromedary has had from the start; its pace lets go of the
+/// ground early.
+pub const CAMEL: Way = Way {
+    stride: [[0.70, 1.18], [1.30, 0.90]],
+    stands: [[0.400, 0.230], [0.398, 0.126]],
+    bends: 0.24,
+    squats: 0.22,
+};
+
+/// Below this speed it takes shorter strides, not slower ones.
+const CREEP: f32 = 0.16;
+
+impl Way {
+    /// Length of a stride at this speed.
+    #[must_use]
+    pub fn stride(&self, speed: f32) -> f32 {
+        let at = |v: f32| {
+            let [a, b] = self.stride.map(|[still, more]| still + more * v);
+            a.min(b)
+        };
+        at(speed.max(CREEP)) * (speed / CREEP).clamp(0.05, 1.0)
+    }
+
+    /// The part of a stride a foot stands on the ground at this speed.
+    #[must_use]
+    pub fn stands(&self, speed: f32) -> f32 {
+        let [a, b] = self
+            .stands
+            .map(|[one, less]| one - less * speed.max(0.01).ln());
+        a.max(b).clamp(0.12, 0.78)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Speed in m/s of an animal with hips this high, in its own units.
+    fn own(v: f32, hip: f32) -> f32 {
+        v / (9.81 * hip).sqrt()
+    }
+
+    #[test]
+    fn a_dog_goes_as_measured() {
+        for (v, stride, stands) in [
+            (0.8, 0.73, 0.70),
+            (2.0, 1.08, 0.51),
+            (3.2, 1.44, 0.41),
+            (7.0, 2.57, 0.24),
+        ] {
+            let u = own(v, 0.61);
+            assert!(
+                (DOG.stride(u) * 0.61 - stride).abs() < 0.05,
+                "{v} m/s: {}",
+                DOG.stride(u) * 0.61
+            );
+            assert!(
+                (DOG.stands(u) - stands).abs() < 0.03,
+                "{v} m/s: {}",
+                DOG.stands(u)
+            );
+            // A leg swings in the same time at every speed.
+            let swing = DOG.stride(u) * 0.61 / v * (1.0 - DOG.stands(u));
+            assert!((0.23..0.31).contains(&swing), "{v} m/s: {swing} s");
+        }
+    }
+
+    #[test]
+    fn a_horse_goes_as_measured() {
+        // Trot, then two gallops: strides a second, and how long a foot stands.
+        for (v, beats, stands) in [(4.4, 1.48, 0.40), (9.0, 2.02, 0.28), (17.0, 2.41, 0.20)] {
+            let u = own(v, 1.26);
+            let ours = v / (HORSE.stride(u) * 1.26);
+            assert!(
+                (ours / beats - 1.0).abs() < 0.09,
+                "{v} m/s: {ours} a second"
+            );
+            assert!(
+                (HORSE.stands(u) - stands).abs() < 0.03,
+                "{v} m/s: {}",
+                HORSE.stands(u)
+            );
+        }
+    }
+
+    /// Preferred trot: 1.09 M^0.222 m/s at 3.35 M^-0.130 strides a second.
+    #[test]
+    fn small_ones_go_quicker() {
+        for (way, mass, hip) in [
+            (MOUSE, 0.0224f32, 0.0245),
+            (RACCOON, 7.27, 0.195),
+            (DOG, 44.7, 0.65),
+            (BEAR, 212.4, 0.73),
+            (HORSE, 538.5, 1.26),
+        ] {
+            let (v, beats) = (1.09 * mass.powf(0.222), 3.35 * mass.powf(-0.130));
+            let ours = v / (way.stride(own(v, hip)) * hip);
+            assert!(
+                (ours / beats - 1.0).abs() < 0.15,
+                "{mass} kg: {ours}, measured {beats}"
+            );
+        }
+    }
+}

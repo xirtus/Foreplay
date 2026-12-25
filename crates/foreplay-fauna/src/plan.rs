@@ -4,6 +4,7 @@ use crate::coat::Skin;
 use crate::paws::Paw;
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::land::Way;
 
 /// One bone, from joint to joint, standing at rest.
 #[derive(Clone, Copy, Debug)]
@@ -97,7 +98,9 @@ pub struct Plan {
     pub bow: f32,
     /// How far the tail goes up in alarm, in radians.
     pub flag: f32,
-    /// How it goes, from slow to fast.
+    /// How long its strides are and how its body leads, by Instinct.
+    pub way: Way,
+    /// The order of its feet and how it rides them, from slow to fast.
     pub gaits: Vec<Gait>,
     pub skin: Skin,
     /// Front and hind paws; none for hooves.
@@ -124,8 +127,6 @@ pub struct Gait {
     pub from: f32,
     /// When each leg lands: left front, right front, left hind, right hind.
     pub lands: [f32; 4],
-    /// The part of the stride a foot spends on the ground.
-    pub duty: f32,
     /// How high a foot is lifted, in hip heights.
     pub lift: f32,
     /// Up and down: how far in hip heights, how often a stride, lowest when.
@@ -138,8 +139,6 @@ pub struct Gait {
     pub sway: f32,
     /// 0 at ease, 1 flat out: neck out, ears back.
     pub rush: f32,
-    /// Length of a stride against that of most animals of its height.
-    pub stride: f32,
     /// How far a foot tips over its toes before it leaves the ground: 1 for a
     /// hoof, little for a broad pad.
     pub tip: f32,

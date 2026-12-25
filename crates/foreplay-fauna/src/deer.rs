@@ -4,6 +4,7 @@ use crate::coat::Skin;
 use crate::plan::{Flesh, Gait, Limb, Plan, bone, dice};
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::land;
 
 impl Plan {
     /// A white-tailed doe: about a metre at the shoulder. No two seeds are
@@ -515,33 +516,30 @@ impl Plan {
             graze: [1.40, 0.66, -1.12],
             bow: 1.0,
             flag: 2.2,
+            way: land::DEER,
             gaits: vec![
                 Gait {
                     name: "walk",
                     from: 0.0,
                     lands: [0.25, 0.75, 0.0, 0.5],
-                    duty: 0.64,
                     lift: 0.09,
                     bob: [0.010, 2.0, 0.32],
                     rock: [-0.012, 2.0, 0.05],
                     arch: [0.0, 0.0],
                     sway: 0.020,
                     rush: 0.0,
-                    stride: 1.0,
                     tip: 1.0,
                 },
                 Gait {
                     name: "trot",
                     from: 0.55,
                     lands: [0.5, 1.0, 0.0, 0.5],
-                    duty: 0.43,
                     lift: 0.16,
                     bob: [0.026, 2.0, 0.215],
                     rock: [0.0, 2.0, 0.0],
                     arch: [0.0, 0.0],
                     sway: 0.0,
                     rush: 0.0,
-                    stride: 1.0,
                     tip: 1.0,
                 },
                 // A deer flies twice a stride: stretched out, and gathered.
@@ -549,14 +547,12 @@ impl Plan {
                     name: "gallop",
                     from: 3.2,
                     lands: [0.60, 0.48, 0.0, 0.10],
-                    duty: 0.24,
                     lift: 0.22,
                     bob: [0.040, 2.0, 0.15],
                     rock: [0.085, 1.0, 0.17],
                     arch: [0.24, 0.95],
                     sway: 0.0,
                     rush: 1.0,
-                    stride: 1.0,
                     tip: 1.0,
                 },
             ],

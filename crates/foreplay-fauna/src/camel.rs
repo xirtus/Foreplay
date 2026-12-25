@@ -12,6 +12,7 @@ use crate::plan::{Flesh, Gait, Limb, Lock, Plan, bone, dice};
 use crate::wild_coat::Wild;
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
+use foreplay_motion::animal::land;
 
 /// A point of a limb or a neck: x, y, z, radius, and how wide it is for its
 /// depth.
@@ -776,48 +777,43 @@ impl Plan {
             graze: [1.30, 0.70, -1.20],
             bow: 0.6,
             flag: 0.9,
+            way: land::CAMEL,
             gaits: vec![
                 // Both feet of a side swing almost together.
                 Gait {
                     name: "walk",
                     from: 0.0,
                     lands: [0.17, 0.67, 0.0, 0.5],
-                    duty: 0.64,
                     lift: 0.06,
                     bob: [0.010, 2.0, 0.30],
                     rock: [-0.018, 2.0, 0.05],
                     arch: [0.0, 0.0],
                     sway: 0.030,
                     rush: 0.0,
-                    stride: 0.95,
                     tip: 0.35,
                 },
                 Gait {
                     name: "pace",
                     from: 0.50,
                     lands: [0.04, 0.54, 0.0, 0.5],
-                    duty: 0.37,
                     lift: 0.10,
                     bob: [0.022, 2.0, 0.23],
                     rock: [-0.012, 2.0, 0.05],
                     arch: [0.0, 0.0],
                     sway: 0.034,
                     rush: 0.10,
-                    stride: 0.78,
                     tip: 0.35,
                 },
                 Gait {
                     name: "gallop",
                     from: 2.1,
                     lands: [0.52, 0.38, 0.12, 0.0],
-                    duty: 0.25,
                     lift: 0.15,
                     bob: [0.032, 1.0, 0.36],
                     rock: [0.060, 1.0, 0.10],
                     arch: [0.05, 0.93],
                     sway: 0.0,
                     rush: 0.6,
-                    stride: 0.80,
                     tip: 0.45,
                 },
             ],

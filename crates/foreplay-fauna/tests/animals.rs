@@ -440,3 +440,58 @@ fn fur_grows_on_the_skin_and_goes_with_it() {
         assert!(lock[6].0.distance(root) < 0.20, "a lock torn apart");
     }
 }
+
+/// The head looks into a turn first and the trunk follows; a start puts the
+/// weight on the haunches and a stop on the front legs; and going on straight
+/// the body is straight again.
+#[test]
+fn the_body_leads_its_way() {
+    for plan in all(4) {
+        let k = pace(&plan);
+        let dt = 0.004 * k;
+        // How far the head and the chest point to the left of the hips, and how
+        // far the nose end of the trunk is up, in radians.
+        let see = |w: &Walker| {
+            let j = w.pose().joints;
+            let way = |b: usize| j[b].0 * Vec3::Z;
+            let side = |b: usize| {
+                let (a, h) = (way(b), way(bone::PELVIS));
+                (h.z * a.x - h.x * a.z).atan2(h.x * a.x + h.z * a.z)
+            };
+            [side(bone::HEAD), side(bone::CHEST), way(bone::LOIN).y.asin()]
+        };
+        // Over a whole stride, so that the gait itself is not counted.
+        let mean = |w: &mut Walker, want: &Intent, n: usize| {
+            let mut all = [0.0f32; 3];
+            for _ in 0..n {
+                w.step(dt, want, |_| 0.0);
+                all.iter_mut().zip(see(w)).for_each(|(a, s)| *a += s / n as f32);
+            }
+            all
+        };
+        let go = Intent::go(2.5 * k);
+        let turn = Intent {
+            turn: 1.2 / k,
+            ..go
+        };
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+        let start = mean(&mut w, &go, 60)[2];
+        mean(&mut w, &go, 1500);
+        let on = mean(&mut w, &go, 500);
+        // Against one that goes straight on, for a part of a stride.
+        let same = mean(&mut w.clone(), &go, 60);
+        let mut first = mean(&mut w, &turn, 60);
+        first.iter_mut().zip(same).for_each(|(f, s)| *f -= s);
+        let bent = mean(&mut w, &turn, 500);
+        mean(&mut w, &go, 1000);
+        let after = mean(&mut w, &go, 500);
+        let stop = mean(&mut w, &Intent::STAND, 60)[2];
+        println!(
+            "{}: on {on:.2?} first {first:.2?} bent {bent:.2?} start {start:.2} stop {stop:.2}",
+            plan.name
+        );
+        assert!(on[0].abs() < 0.03 && on[1].abs() < 0.03 && after[1].abs() < 0.03);
+        assert!(first[0] > 1.8 * first[1] && bent[1] > 0.05 && bent[0] > 1.5 * bent[1]);
+        assert!(start > on[2] + 0.01 && stop < on[2] - 0.01, "{}", plan.name);
+    }
+}
