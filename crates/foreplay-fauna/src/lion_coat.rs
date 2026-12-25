@@ -129,7 +129,8 @@ impl crate::plan::Plan {
     #[must_use]
     pub fn painted(&self, pos: Vec3, normal: Vec3) -> Option<(Vec3, f32, f32)> {
         let far = self.eyes.map(|e| e.distance(pos));
-        if self.masked().is_none() || far[0].min(far[1]) < 3.1 * self.eye_radius {
+        let wolf = self.name == "male grey wolf";
+        if !wolf && self.masked().is_none() || far[0].min(far[1]) < 3.1 * self.eye_radius {
             return None;
         }
         let s = self.skin.at(pos, normal, bone::HEAD, &self.bones);

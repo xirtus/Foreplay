@@ -565,10 +565,10 @@ impl AnimalEye {
             Self::WolfMale => {
                 let mut its = Self::Wolf.look();
                 if let Hue::Cells(c) = &mut its.hue {
-                    c.outer = Vec3::new(0.200, 0.190, 0.100);
-                    c.low = Some(Vec3::new(0.300, 0.150, 0.030));
+                    c.outer = Vec3::new(0.460, 0.345, 0.165);
+                    c.low = Some(Vec3::new(0.480, 0.320, 0.130));
                 }
-                its.open = 0.255;
+                its.open = 0.300;
                 its
             }
             Self::Lynx => look(

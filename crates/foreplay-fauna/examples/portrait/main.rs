@@ -1676,6 +1676,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             t.c.iter_mut().for_each(|c| c.p.y -= 2.0);
         }
     }
+    if std::env::var_os("PLAIN").is_some() {
+        beast.tris.retain(|t| !matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS));
+    }
     println!(
         "{} triangles, {:.1} s",
         beast.tris.len(),
@@ -1776,7 +1779,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         Box::new(snowed(ahead))
     };
-    let backdrop = |d: Vec3| backdrop(d);
+    // `PLAIN=1`: before a pale wall.
+    let plain = std::env::var_os("PLAIN").is_some();
+    let backdrop = |d: Vec3| if plain { Vec3::splat(0.68) } else { backdrop(d) };
     // A photograph is mostly taken with the sun behind the camera.
     let behind = (view_is == "like").then(|| {
         let back = (eye - to).normalize();
@@ -1785,7 +1790,10 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // `CLOUDY=1`: the soft light of most photographs, to be compared with them.
     let cloudy = std::env::var_os("CLOUDY").is_some();
     let sky = |d: Vec3| {
-        if cloudy {
+        if plain {
+            // A studio: broad light from above and in front, a dark floor.
+            Vec3::splat(0.95 + 1.25 * smooth(-0.35, 0.65, d.y))
+        } else if cloudy {
             vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * 1.15
         } else {
             sky(d)
