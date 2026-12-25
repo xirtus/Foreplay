@@ -686,6 +686,150 @@ fn main(
 }
 "#;
 
+/// [`WGSL_HAAR_NRC_INFER_COMPUTE`] with the micro-MLP written out without arrays.
+///
+/// The arrayed shader indexes per-thread arrays (`x`, `h1`, `h2`) in loops; a compiler that
+/// doesn't unroll those loops keeps the arrays in slow local memory. On the x17 (RTX 3070,
+/// NVK) the Haar-NRC stage took 16.3 ms of a 29.7 ms 1080p frame. This version names every
+/// value, so they can stay in registers. The arithmetic and its order are the same: each
+/// sum starts at the bias and adds the inputs in index order (lavapipe: bit-identical
+/// image, inference about 8x faster).
+#[must_use]
+pub fn haar_nrc_infer_wgsl_unrolled() -> String {
+    haar_nrc_infer_wgsl_generated(false)
+}
+
+/// [`haar_nrc_infer_wgsl_unrolled`] with the weights held as `vec4`s in workgroup memory and
+/// each layer summed four inputs at a time (`dot`), so a thread does a quarter of the
+/// workgroup-memory reads. The sums are grouped differently, so results differ from the
+/// arrayed shader by float rounding only.
+#[must_use]
+pub fn haar_nrc_infer_wgsl_vec4() -> String {
+    haar_nrc_infer_wgsl_generated(true)
+}
+
+fn haar_nrc_infer_wgsl_generated(vec4: bool) -> String {
+    use std::fmt::Write as _;
+    let src = WGSL_HAAR_NRC_INFER_COMPUTE;
+    let x_start = src
+        .find("    var x: array<f32, 16>;")
+        .expect("infer shader input block");
+    let mlp_start = src
+        .find("    var h1: array<f32, 32>;")
+        .expect("infer shader MLP block");
+    let mlp_end = src
+        .find("    // Cold/unseen fallback")
+        .expect("infer shader fallback block");
+    debug_assert!(x_start < mlp_start && mlp_start < mlp_end);
+    const C: [&str; 4] = ["x", "y", "z", "w"];
+    let w4 = |f: usize| format!("wg_w4[{}u].{}", f / 4, C[f % 4]);
+    let mut mid = String::new();
+    // Inputs: hash-grid levels (x0..x11), normal (x12..x14), roughness (x15).
+    let _ = writeln!(mid, "    var fine_age = 0.0;");
+    for lvl in 0..4 {
+        let size = ["0.25", "0.75", "2.25", "6.75"][lvl];
+        let _ = writeln!(
+            mid,
+            "    let cell{lvl} = hash_cells[hash_cell_idx(q.pos_depth.xyz, {size}, {lvl}u, cap)].sh_dc_rgb_age;"
+        );
+        let _ = writeln!(
+            mid,
+            "    let x{a} = cell{lvl}.x;\n    let x{b} = cell{lvl}.y;\n    let x{c} = cell{lvl}.z;",
+            a = lvl * 3,
+            b = lvl * 3 + 1,
+            c = lvl * 3 + 2
+        );
+        if lvl == 0 {
+            let _ = writeln!(mid, "    fine_age = fine_age + cell0.w * 0.6;");
+        } else if lvl == 1 {
+            let _ = writeln!(mid, "    fine_age = fine_age + cell1.w * 0.4;");
+        }
+    }
+    let _ = writeln!(mid, "    let nn = normalize(q.normal_roughness.xyz);");
+    let _ = writeln!(mid, "    let x12 = nn.x;\n    let x13 = nn.y;\n    let x14 = nn.z;");
+    let _ = writeln!(mid, "    let x15 = clamp(q.normal_roughness.w, 0.02, 1.0);");
+    if vec4 {
+        for k in 0..4 {
+            let _ = writeln!(
+                mid,
+                "    let xv{k} = vec4<f32>(x{}, x{}, x{}, x{});",
+                4 * k,
+                4 * k + 1,
+                4 * k + 2,
+                4 * k + 3
+            );
+        }
+    }
+    let layer = |mid: &mut String, name: &str, act: &str, n_out: usize, n_in: usize, w_off: usize, b_off: usize, inp: &str, inp_v: &str| {
+        for j in 0..n_out {
+            let e = if vec4 {
+                let mut e = w4(b_off + j);
+                for k in 0..n_in / 4 {
+                    e = format!("{e} + dot({inp_v}{k}, wg_w4[{}u])", (w_off + j * n_in) / 4 + k);
+                }
+                e
+            } else {
+                let mut e = format!("wg_ema_w[{}u]", b_off + j);
+                for i in 0..n_in {
+                    e = format!("{e} + {inp}{i} * wg_ema_w[{}u]", w_off + j * n_in + i);
+                }
+                e
+            };
+            let _ = writeln!(mid, "    let {name}{j} = {e};");
+            if !act.is_empty() {
+                let _ = writeln!(mid, "    let {act}{j} = select({name}{j} * LEAKY, {name}{j}, {name}{j} >= 0.0);");
+            }
+        }
+    };
+    // Layer 1: 16 -> 32
+    layer(&mut mid, "a1_", "h1_", 32, 16, 0, 512, "x", "xv");
+    if vec4 {
+        for k in 0..8 {
+            let _ = writeln!(
+                mid,
+                "    let hv1_{k} = vec4<f32>(h1_{}, h1_{}, h1_{}, h1_{});",
+                4 * k,
+                4 * k + 1,
+                4 * k + 2,
+                4 * k + 3
+            );
+        }
+    }
+    // Layer 2: 32 -> 32
+    layer(&mut mid, "a2_", "h2_", 32, 32, 544, 1568, "h1_", "hv1_");
+    if vec4 {
+        for k in 0..8 {
+            let _ = writeln!(
+                mid,
+                "    let hv2_{k} = vec4<f32>(h2_{}, h2_{}, h2_{}, h2_{});",
+                4 * k,
+                4 * k + 1,
+                4 * k + 2,
+                4 * k + 3
+            );
+        }
+    }
+    // Layer 3: 32 -> 3
+    layer(&mut mid, "a3_", "", 3, 32, 1600, 1696, "h2_", "hv2_");
+    let _ = writeln!(
+        mid,
+        "    let pred = vec3<f32>(max(a3_0, 0.0), max(a3_1, 0.0), max(a3_2, 0.0));"
+    );
+    let head = &src[..x_start];
+    let out = format!("{head}{mid}\n{}", &src[mlp_end..])
+        .replace("    var cell_sizes = array<f32, 4>(0.25, 0.75, 2.25, 6.75);\n", "");
+    if !vec4 {
+        return out;
+    }
+    let load_old = "    for (var i: u32 = tid; i < TOTAL_PARAMS; i = i + 64u) {\n        let pair = unpack2x16float(weights_ema_fp16[i >> 1u]);\n        wg_ema_w[i] = select(pair.x, pair.y, (i & 1u) != 0u);\n    }\n";
+    let load_new = "    let last_word = arrayLength(&weights_ema_fp16) - 1u;\n    for (var v: u32 = tid; v < 425u; v = v + 64u) {\n        let lo = unpack2x16float(weights_ema_fp16[min(v * 2u, last_word)]);\n        let hi = unpack2x16float(weights_ema_fp16[min(v * 2u + 1u, last_word)]);\n        wg_w4[v] = vec4<f32>(lo, hi);\n    }\n";
+    assert!(out.contains(load_old), "infer shader weight load");
+    out.replace(load_old, load_new).replace(
+        "var<workgroup> wg_ema_w: array<f32, 1699>;",
+        "var<workgroup> wg_w4: array<vec4<f32>, 425>;",
+    )
+}
+
 /// Configuration for [`HaarNrcEngine`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HaarNrcConfig {
