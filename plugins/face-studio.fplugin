@@ -2,7 +2,7 @@
   "id": "face-studio",
   "name": "Persona window",
   "category": "character",
-  "summary": "A window to make a whole person: pick someone from pictures, mix up to five people on a ring, take one feature from anyone, or ask for nine like this one. Every number has a dial, over 300 of them: face, eyes, teeth, skin, hair, build, muscles, fat, bones, age, hormones and each muscle of the face. Real clothes that hang on them: 48 outfits and 98 pieces, each in any colour, cloth, print and cut. Points on the face to drag, search, keep, compare, undo and a small text file that games read with PersonDraft::parse. Also in the editor's Persona Studio, Face tab.",
+  "summary": "A window to make a whole person: pick someone from pictures, mix up to five people on a ring, take one feature from anyone, or ask for nine like this one. Every number has a dial, over 300 of them: face, eyes, teeth, skin, hair, build, muscles, fat, bones, age, hormones and each muscle of the face. Points on the face to drag, search, keep, compare, undo and a small text file that games read with PersonDraft::parse. Also in the editor's Persona Studio, Face tab.",
   "status": "experimental",
   "crate": "foreplay-face-studio",
   "paths": [
@@ -26,8 +26,7 @@
   ],
   "controls": {},
   "depends": [
-    "persona-people",
-    "drape"
+    "persona-people"
   ],
   "tags": [
     "character",
