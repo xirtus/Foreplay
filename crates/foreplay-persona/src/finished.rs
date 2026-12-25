@@ -11,7 +11,7 @@ use crate::people_bridge::{face_rig, people_face, people_hair_styled};
 use crate::scalp_hair::brow_colour;
 use crate::skin_near::skin_near;
 use bevy_math::{Quat, Vec3};
-use foreplay_people::{Person, PoseSpec};
+use foreplay_people::{FaceMuscles, Person, PoseSpec};
 use std::collections::HashSet;
 
 /// With so many hairs a scalp is covered; fewer are drawn wider.
@@ -141,7 +141,47 @@ impl HairFall {
     }
 }
 
+/// Eyes, lashes and brows that go with a face as it moves.
+#[derive(Clone, Debug)]
+pub struct LiveFace {
+    /// As they are on the face at rest.
+    still: Shape,
+    eye_points: usize,
+    roots: Vec<u32>,
+    /// The skin they were made on.
+    skin: Vec<[f32; 3]>,
+    globes: [EyeGlobe; 2],
+    looks: FaceParams,
+}
+
+impl LiveFace {
+    /// Place and colour of every point of [`Finished::face`], in order, on the
+    /// skin `now` ([`Person::rest_skin`]) that the muscles `m` give.
+    pub fn with<'a>(&'a self, now: &'a [[f32; 3]], m: &'a FaceMuscles) -> impl Iterator<Item = (Vec3, Vec3)> + 'a {
+        let s = &self.still;
+        let each = self.globes[0].positions.len();
+        // As the portrait renderer turns them.
+        let turned = [0, 1].map(|k| {
+            let turn = Quat::from_rotation_y((m.look_side[k] * 33.0).to_radians()) * Quat::from_rotation_x((-m.look_up[k] * 24.0).to_radians());
+            EyeGlobe { gaze: turn * self.globes[k].gaze, ..self.globes[k].clone() }
+        });
+        (0..s.positions.len()).map(move |i| {
+            if i < self.eye_points {
+                return (s.positions[i], eye_colour(s.normals[i], &turned[usize::from(i >= each)], &self.looks));
+            }
+            let root = self.roots[i - self.eye_points] as usize;
+            (s.positions[i] + Vec3::from(now[root]) - Vec3::from(self.skin[root]), s.colours[i])
+        })
+    }
+}
+
 impl Finished {
+    /// For moving the face of the person this was made of.
+    #[must_use]
+    pub fn live_face(&self, person: &Person, looks: &FaceParams) -> LiveFace {
+        LiveFace { still: self.face.clone(), eye_points: self.eye_points, roots: self.roots.clone(), skin: person.rest_skin(), globes: self.globes.clone(), looks: looks.clone() }
+    }
+
     /// Tens of milliseconds: use a worker thread.
     #[must_use]
     pub fn new(person: &Person, looks: &FaceParams, strands: usize) -> Option<Self> {
@@ -224,6 +264,53 @@ pub fn eye_colour(out: Vec3, g: &EyeGlobe, looks: &FaceParams) -> Vec3 {
 }
 
 impl Shape {
+    /// The strands from point `from` on with no more points than they need to
+    /// stay within `off` metres of where they were: which points are left, and
+    /// the triangles between them, counted from 0. Long hair gets by with a
+    /// fraction of its points.
+    #[must_use]
+    pub fn plainer(&self, from: usize, off: f32) -> (Vec<u32>, Vec<u32>) {
+        let pairs = (self.positions.len() - from) / 2;
+        let mid = |i: usize| self.positions[from + 2 * i].midpoint(self.positions[from + 2 * i + 1]);
+        let mut goes_on = vec![false; pairs + 1];
+        for t in self.triangles.chunks_exact(6).filter(|t| t[0] as usize >= from) {
+            goes_on[(t[0] as usize - from) / 2 + 1] = true;
+        }
+        let (mut points, mut triangles, mut first) = (Vec::new(), Vec::new(), 0);
+        while first < pairs {
+            let last = (first + 1..=pairs).find(|&i| !goes_on[i]).unwrap_or(pairs) - 1;
+            let mut keep = vec![first];
+            let mut to = vec![last];
+            // Whatever is furthest from the straight way stays.
+            while let Some(&b) = to.last() {
+                let a = keep[keep.len() - 1];
+                let (start, way) = (mid(a), mid(b) - mid(a));
+                let far = |i: usize| {
+                    let d = mid(i) - start;
+                    d.distance(way * (d.dot(way) / way.length_squared().max(1e-12)).clamp(0.0, 1.0))
+                };
+                match (a + 1..b).map(|i| (i, far(i))).max_by(|a, b| a.1.total_cmp(&b.1)) {
+                    Some((i, d)) if d > off => to.push(i),
+                    _ => {
+                        to.pop();
+                        if b > a {
+                            keep.push(b);
+                        }
+                    }
+                }
+            }
+            for (k, i) in keep.iter().enumerate() {
+                if k > 0 {
+                    let a = points.len() as u32 - 2;
+                    triangles.extend([a, a + 1, a + 2, a + 2, a + 1, a + 3]);
+                }
+                points.extend([0, 1].map(|s| (from + 2 * i + s) as u32));
+            }
+            first = last + 1;
+        }
+        (points, triangles)
+    }
+
     fn push(&mut self, position: Vec3, normal: Vec3, colour: Vec3) {
         self.positions.push(position);
         self.normals.push(normal);
@@ -253,6 +340,28 @@ fn ribbon(m: &mut Shape, points: &[Vec3], root: f32, tip: f32, colour: Vec3, cen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plainer_strands_keep_their_shape() {
+        let mut s = Shape::default();
+        s.push(Vec3::ZERO, Vec3::Y, Vec3::ONE);
+        let straight: Vec<Vec3> = (0..40).map(|i| Vec3::new(0.0, 1.0, i as f32 * 0.01)).collect();
+        let bent: Vec<Vec3> = (0..60).map(|i| Vec3::new((i as f32 * 0.1).sin() * 0.05, 1.0, i as f32 * 0.01)).collect();
+        for p in [&straight, &bent, &straight[..1].to_vec()] {
+            ribbon(&mut s, p, 0.002, 0.001, Vec3::ONE, Vec3::ZERO);
+        }
+        let (points, triangles) = s.plainer(1, 0.002);
+        let bends = points.len() / 2 - 2 - 1;
+        assert!((6..20).contains(&bends), "{bends}");
+        assert_eq!(triangles.len(), 6 * (1 + bends - 1));
+        assert!(triangles.iter().all(|&i| (i as usize) < points.len()));
+        // Every old point is near the new line.
+        let new: Vec<Vec3> = points[4..4 + 2 * bends].chunks_exact(2).map(|p| s.positions[p[0] as usize].midpoint(s.positions[p[1] as usize])).collect();
+        for q in &bent {
+            let near = new.windows(2).map(|w| { let d = w[1] - w[0]; q.distance(w[0] + d * ((*q - w[0]).dot(d) / d.length_squared()).clamp(0.0, 1.0)) }).fold(f32::MAX, f32::min);
+            assert!(near < 0.0021, "{near}");
+        }
+    }
 
     /// Everybody keeps their own cut and skin: Zuri has a close buzz cut and
     /// deep brown skin, Selene long hair and fair skin.

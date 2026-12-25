@@ -20,6 +20,7 @@ mod cars;
 mod city;
 #[allow(dead_code)]
 mod fine;
+mod faces;
 mod folk;
 #[path = "../townhouse/gait.rs"]
 mod gait;
@@ -136,6 +137,10 @@ fn street(r: &mut Renderer, s: &Scene, isla: &Isla, mut life: life::Life, yard: 
         let v = View { name: "life", cam: look(opt.size, eye.to_array(), to.to_array(), 40.0, 0.0, 0.1, 30_000.0), sun: (to.to_array(), 30.0), ..v };
         let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
         img.save(opt.out.join(format!("life-{name}.png")))?;
+    }
+    for (k, (eye, to)) in life.feeling(bevy_math::Vec3::from(sun.dir)).into_iter().take(6).enumerate() {
+        let v = View { name: "life", cam: look(opt.size, eye.to_array(), to.to_array(), 24.0, 0.0, 0.1, 30_000.0), sun: (to.to_array(), 30.0), ..v };
+        r.frame(&v, &sun, &[], &shown, |_| true)?.0.save(opt.out.join(format!("life-face-{k}.png")))?;
     }
     Ok(())
 }
