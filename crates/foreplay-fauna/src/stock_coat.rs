@@ -588,6 +588,12 @@ impl Skin {
                     Kind::Bison => (vec3(0.022, 0.013, 0.009), vec3(0.030, 0.019, 0.013), 0.060),
                     _ => (vec3(0.040, 0.036, 0.034), vec3(0.115, 0.080, 0.068), 0.028),
                 };
+                // A boar's cup stands open: short fur all over, and the long
+                // bristles only at the tip.
+                let long = match coat.kind {
+                    Kind::Boar => 0.013 + 0.032 * smooth(0.72, 1.0, up),
+                    _ => long,
+                };
                 return Spot {
                     colour: if inside {
                         front.lerp(back, 0.6 * rim)
@@ -828,7 +834,7 @@ impl Skin {
                 * smooth(-330.0, -270.0, m.z);
             blend(
                 &mut c,
-                vec3(0.270, 0.190, 0.130),
+                vec3(0.350, 0.235, 0.165),
                 0.90 * cheek * (0.5 + 0.5 * salt),
             );
             let top =
@@ -838,17 +844,20 @@ impl Skin {
             let mask = smooth(-60.0, -110.0, m.z + 10.0 * p.w) * smooth(-300.0, -240.0, m.z);
             blend(
                 &mut c,
-                vec3(0.290, 0.215, 0.160),
-                0.78 * mask * (0.40 + 0.60 * salt),
+                vec3(0.360, 0.250, 0.185),
+                0.82 * mask * (0.40 + 0.60 * salt),
             );
-            blend(&mut c, dark, 0.80 * smooth(-110.0, -50.0, m.z + 12.0 * p.w));
+            blend(&mut c, dark, 0.60 * smooth(-100.0, -45.0, m.z + 12.0 * p.w));
             // Brown skin shows through on the last of the snout.
             let snout = smooth(-60.0, -18.0, m.z + 8.0 * p.w);
             blend(&mut c, vec3(0.075, 0.052, 0.044), 0.65 * snout);
+            // Dark rust between the ears.
+            let crown = smooth(-205.0, -245.0, m.z + 14.0 * p.w) * smooth(120.0, 145.0, m.y);
+            blend(&mut c, vec3(0.070, 0.040, 0.027), 0.70 * crown);
             let eye = m.distance(vec3(56.0, 106.0, -190.0));
             blend(&mut c, dark, 0.70 * smooth(34.0, 20.0, eye + 5.0 * p.w));
             let coat = hair;
-            hair = 0.011 + 0.010 * smooth(-215.0, -310.0, m.z) + 0.012 * cheek;
+            hair = 0.013 + 0.012 * smooth(-215.0, -310.0, m.z) + 0.018 * cheek;
             // Nothing hangs over the eye.
             hair *= 0.35 + 0.65 * smooth(26.0, 60.0, eye);
             hair += (coat - hair) * smooth(-300.0, -410.0, m.z);
