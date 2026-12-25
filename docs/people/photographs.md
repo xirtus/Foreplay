@@ -37,7 +37,7 @@ known for their looks ([doi 10.1093/asjof/ojad046](https://doi.org/10.1093/asjof
 ([doi 10.1055/s-0042-1759496](https://doi.org/10.1055/s-0042-1759496)). Measured against them, our earlier women have
 eyes about 4 mm too long each, short noses and short lower faces: the proportions of a doll.
 
-The cast set "genny" (`face_cast::GENNY`, nine women and nine men, the regular people of our games) is made this way.
+The cast set "genny" (`face_cast::GENNY`, fifty women and fifty men, 19 to 88 years old and thin to very heavy, the regular people of our games) is made this way.
 Every earlier set stays available, filed as the "caveman pack". The example
 `ideal_faces` prints its numbers and measures every cast member. To make another person, start from any scanned face:
 
@@ -47,3 +47,13 @@ let face = ideal_face(&start, &IDEAL_WOMAN);          // numbers for Person::wit
 ```
 
 ![The Genny set, photographed](genny-set.jpg)
+
+## As presets
+
+`face_presets` works with these hundred people:
+
+* `preset_words(member)` says where their looks are from, their build and what stands out, such as "European, thin, narrow face, big eyes";
+* `mix_cast(base, parts, blend)` blends any number of whole faces, then takes single parts (nose, jaw, ears...) from others;
+* `resize(&face, size, millimetres)` changes one of the 19 sizes in `face_ideal::SIZE_NAMES` and keeps the others.
+
+Each takes a few milliseconds, so they keep up with a drag. A person's height and weight are `groom.tall` and `groom.build`; the body follows the face.

@@ -117,6 +117,11 @@ pub struct Groom {
     pub eye_shade: f32,
     /// The eye opening's outline.
     pub eyes: EyeShape,
+    /// Body mass index (kg/m^2) of the body under the head; 0 for the usual
+    /// slim one.
+    pub build: f32,
+    /// How tall they stand, metres; 0 for the usual 1.68 or 1.79.
+    pub tall: f32,
 }
 
 /// The "cavepeople" keep the plain finish.
@@ -133,6 +138,8 @@ const PLAIN: Groom = Groom {
     brow_shape: None,
     eye_shade: 0.0,
     eyes: EyeShape::Round,
+    build: 0.0,
+    tall: 0.0,
 };
 
 /// Women: slim nose, mouth, jaw and neck.
@@ -1408,10 +1415,15 @@ impl CastMember {
 /// # Errors
 /// As [`Person::new`].
 pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
+    let height = |usual: f32| if c.groom.tall > 0.0 { c.groom.tall } else { usual };
+    // The usual build at any height, unless they have their own.
+    let kg = |usual: f32, at: f32, h: f32| if c.groom.build > 0.0 { c.groom.build } else { usual / (at * at) } * h * h;
     let base = if c.man {
-        PersonRecipe::man(1, 1.79, 77.0)
+        let h = height(1.79);
+        PersonRecipe::man(1, h, kg(77.0, 1.79, h))
     } else {
-        PersonRecipe::woman(1, 1.68, 59.0)
+        let h = height(1.68);
+        PersonRecipe::woman(1, h, kg(59.0, 1.68, h))
     };
     let face = c.face();
     let recipe = PersonRecipe {
