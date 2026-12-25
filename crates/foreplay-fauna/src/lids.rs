@@ -773,7 +773,7 @@ impl Plan {
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if male {
                 smooth(0.02, 0.12, s)
-            } else if wolf || boar {
+            } else if wolf || boar || self.sight == AnimalEye::Mouse {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
@@ -1371,8 +1371,8 @@ impl Plan {
             },
             // A bead that stands out of the fur, all pupil, in a thin dark rim.
             (AnimalEye::Mouse, _) => Slit {
-                up: 0.92,
-                low: 0.92,
+                up: 0.80,
+                low: 0.80,
                 ends: [1.24, 1.14],
                 level: 0.12,
                 dark: [0.12, 0.24, 0.14],
