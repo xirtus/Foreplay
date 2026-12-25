@@ -569,7 +569,7 @@
     "id": "drape",
     "name": "Wardrobe",
     "category": "character",
-    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 58 garments, 26 close pieces, 14 shoes and 31 outfits, from the sofa to a night out. Sewn clothes are hung once by a slow solver, with real folds that never pass through each other; Ready then wears them live in a game for 0.5 to 2 ms a step on a processor. Choices remembers what everybody wears for work, sport, the beach or a night out, and saves it. Crowds take LooseGarment.",
+    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 58 garments, 26 close pieces, 14 shoes and 31 outfits, from the sofa to a night out. Sewn clothes are hung once by a slow solver, with real folds that never pass through each other; Ready then wears them live in a game for 0.5 to 2 ms a step on a processor. Outfit keeps each piece in somebody's own colour, cloth, print and cut, and Hanger dresses them step by step. Choices remembers what everybody wears for work, sport, the beach or a night out, and saves it. Crowds take LooseGarment.",
     "status": "experimental",
     "crate": "foreplay-drape",
     "paths": [
@@ -579,7 +579,10 @@
       "crates/foreplay-people/src/closet.rs",
       "crates/foreplay-people/src/fitted.rs",
       "crates/foreplay-people/src/ready.rs",
-      "crates/foreplay-people/src/choices.rs"
+      "crates/foreplay-people/src/choices.rs",
+      "crates/foreplay-people/src/tailored.rs",
+      "crates/foreplay-people/src/hanger.rs",
+      "crates/foreplay-persona/examples/common/dressing_room.rs"
     ],
     "entry": [
       "Cloth",
@@ -596,10 +599,13 @@
       "Ready",
       "NEON",
       "Choices",
-      "Wearing"
+      "Wearing",
+      "Outfit",
+      "Hanger"
     ],
     "used_by": [
-      "crates/foreplay-people"
+      "crates/foreplay-people",
+      "crates/foreplay-face-studio"
     ],
     "controls": {},
     "depends": [],
@@ -854,7 +860,7 @@
     "id": "face-studio",
     "name": "Persona window",
     "category": "character",
-    "summary": "A window to make a whole person: pick someone from pictures, mix up to five people on a ring, take one feature from anyone, or ask for nine like this one. Every number has a dial, over 300 of them: face, eyes, teeth, skin, hair, build, muscles, fat, bones, age, hormones and each muscle of the face. Points on the face to drag, search, keep, compare, undo and a small text file that games read with PersonDraft::parse. Also in the editor's Persona Studio, Face tab.",
+    "summary": "A window to make a whole person: pick someone from pictures, mix up to five people on a ring, take one feature from anyone, or ask for nine like this one. Every number has a dial, over 300 of them: face, eyes, teeth, skin, hair, build, muscles, fat, bones, age, hormones and each muscle of the face. Real clothes that hang on them: 48 outfits and 98 pieces, each in any colour, cloth, print and cut. Points on the face to drag, search, keep, compare, undo and a small text file that games read with PersonDraft::parse. Also in the editor's Persona Studio, Face tab.",
     "status": "experimental",
     "crate": "foreplay-face-studio",
     "paths": [
@@ -878,7 +884,8 @@
     ],
     "controls": {},
     "depends": [
-      "persona-people"
+      "persona-people",
+      "drape"
     ],
     "tags": [
       "character",

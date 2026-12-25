@@ -391,6 +391,9 @@ impl FaceStudioPanel {
                 self.name(format!("view {id}"), r.rect);
                 if r.clicked() {
                     self.whole_body = body;
+                    if body {
+                        self.look_at_clothes(None);
+                    }
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
