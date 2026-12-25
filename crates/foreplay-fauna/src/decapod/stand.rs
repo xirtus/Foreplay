@@ -55,6 +55,26 @@ impl Plan {
         }
     }
 
+    /// How long the stretch on this bone of an arm or leg is.
+    #[must_use]
+    pub fn reach(&self, bone: usize) -> f32 {
+        let ids = self.bones();
+        if let Some(k) = bone.checked_sub(ids.leg) {
+            let l = self.legs[k / 6].links;
+            [l[0].long, l[1].long + l[2].long, l[3].long][k % 3]
+        } else {
+            let c = self.claw.expect("a claw");
+            c.arm[((bone - ids.arm) % 4).min(2)].long
+        }
+    }
+
+    /// Whether this bone is the hand of a great claw.
+    #[must_use]
+    pub fn is_hand(&self, bone: usize) -> bool {
+        let ids = self.bones();
+        self.claw.is_some() && (ids.arm..ids.leg).contains(&bone) && (bone - ids.arm) % 4 == 2
+    }
+
     /// Every bone as it stands on `ground`, which gives the height at a place
     /// to its left and ahead of it. Millimetres.
     #[must_use]

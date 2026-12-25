@@ -126,6 +126,9 @@ pub struct Scene<'a> {
     /// What water leaves of the light on its way to the eye, and what it
     /// adds, for a direction and a length.
     pub water: Option<&'a Water<'a>>,
+    /// Whether all of it lies under water, where the clear front of an eye
+    /// hardly mirrors.
+    pub under: bool,
 }
 
 /// Where a photograph was taken from, as `tools/overlay.py` found it: `FROM` is
@@ -239,6 +242,7 @@ impl<'a> Scene<'a> {
             sunlight,
             sun_size,
             water: None,
+            under: false,
         }
         .build()
     }
@@ -261,7 +265,11 @@ impl<'a> Scene<'a> {
 
     /// What is outside of the eyes bends light like this.
     fn outside(&self) -> f32 {
-        if self.water.is_some() { 1.334 } else { 1.0 }
+        if self.under || self.water.is_some() {
+            1.334
+        } else {
+            1.0
+        }
     }
 
     /// The first thing on the way that is really there.
