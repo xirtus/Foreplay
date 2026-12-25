@@ -34,6 +34,15 @@ picture alone looked plausible. What worked is measuring:
    first and count what differs: the pig went from 23 to 8 percent that way.
    An outline can agree while the head looks the wrong way: check the turn on
    the nose and both eyes before changing any bone.
+   For any other animal of the portraits, birds too, use `overlay.py`: write
+   every triangle once with `DUMP=ours.f32 portrait x.png NAME-side 500 1`,
+   read a few places off `overlay.py views`, mark the same places on the
+   photograph, then `overlay.py lay` draws photograph with our outline, ours,
+   and half of each. `overlay.py from` prints `FROM=`, the photograph's camera
+   for `portrait`, so the finished picture can be cut beside the photograph.
+   `BARE=1` draws colours without light, quickly. Trace the outline of a whole
+   side view, not only the head: necks, bellies and legs were off by more than
+   faces.
 9. **Ask somebody who was not told** what animal it is, before it is shown.
 
 What the wolf taught:
