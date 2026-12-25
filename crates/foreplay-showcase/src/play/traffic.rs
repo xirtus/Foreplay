@@ -486,9 +486,10 @@ impl Traffic {
             d.s = s;
             let mut target_v = lane.cruise * d.mind.haste.clamp(0.7, 1.4);
             // curvature ahead: slow for bends
-            let (_, t0) = lane.at(s);
-            let (_, t1) = lane.at(s + d.dir * 22.0);
-            let bend = t0.angle_between(t1);
+            // (all turning from just behind to 22 m on: the two halves of an S don't cancel out, and
+            // nobody speeds up while still in the bend)
+            let way = [-5.5, 0.0, 5.5, 11.0, 16.5, 22.0].map(|m| lane.at(s + d.dir * m).1);
+            let bend: f32 = way.windows(2).map(|w| w[0].angle_between(w[1])).sum();
             target_v = target_v.min(4.0 + 9.0 / (0.3 + bend * 3.0));
             // dead end: stop short of it, then a three-point turn
             let to_end = if lane.closed { f32::MAX } else if d.dir > 0.0 { lane.len() - s } else { s };

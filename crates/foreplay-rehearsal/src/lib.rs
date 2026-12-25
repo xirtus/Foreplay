@@ -14,5 +14,6 @@ pub mod pack;
 pub mod read;
 pub mod report;
 pub mod rights;
+pub mod swimmer;
 pub mod swings;
 pub mod unreal;

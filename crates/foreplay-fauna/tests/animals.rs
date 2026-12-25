@@ -1,9 +1,9 @@
 use bevy_math::{Vec2, Vec3, vec3};
-use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
+use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 22] {
+fn all(seed: u64) -> [Plan; 31] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -15,8 +15,17 @@ fn all(seed: u64) -> [Plan; 22] {
         Plan::squirrel(seed),
         Plan::wolf(seed),
         Plan::wolf_male(seed),
+        Plan::labrador(seed),
+        Plan::german_shepherd(seed),
+        Plan::coyote(seed),
+        Plan::fox(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
+        Plan::cow(seed),
+        Plan::pig(seed),
+        Plan::boar(seed),
+        Plan::bison(seed),
+        Plan::buffalo(seed),
         Plan::puma(seed),
         Plan::lion(seed),
         Plan::lioness(seed),
@@ -204,6 +213,8 @@ fn the_skin_is_closed_and_hangs_on_its_bones() {
     for plan in all(2).into_iter().filter(one) {
         closed(plan);
     }
+    closed(Plan::calf(2, Breed::Jersey));
+    closed(Plan::bull(2, Breed::Hereford));
 }
 
 #[test]
@@ -415,13 +426,25 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (8.5, 30.0),
         (6.0, 38.0),
         (8.0, 30.0),
-        // The male as the female.
+        // The male as the female, and its small cousins as the wolf.
         (8.0, 30.0),
+        (8.0, 30.0),
+        (8.0, 30.0),
+        // Dogs, Brown and others 1997.
+        (7.8, 33.0),
+        (7.8, 33.0),
         (5.0, 25.0),
+        // The camel is not compared; then cow, pig, boar and the buffaloes.
+        (f32::NAN, f32::NAN),
+        (4.5, 13.0),
+        (3.6, 16.0),
+        (6.0, 20.0),
+        (4.5, 13.0),
+        (4.5, 13.0),
     ];
     let known = all(9).into_iter().zip(published);
     let crocs = [Plan::crocodile(9), Plan::alligator(9)].map(|p| (p, (1.8, 11.0)));
-    for (plan, (heart, liver)) in known.chain(crocs) {
+    for (plan, (heart, liver)) in known.chain(crocs).filter(|k| k.1.0.is_finite()) {
         let inside = plan.innards(0.010 * plan.hip);
         for (name, share) in [("heart", heart), ("liver", liver)] {
             let organ = inside.organs.iter().find(|o| o.name == name);
@@ -569,9 +592,7 @@ fn fur_grows_on_the_skin_and_goes_with_it() {
 /// the body is straight again.
 #[test]
 fn the_body_leads_its_way() {
-    // These have no way of their own yet.
-    let led = |p: &Plan| !matches!(p.name, "snowshoe hare" | "red squirrel");
-    for plan in all(4).into_iter().filter(led) {
+    for plan in all(4) {
         let k = pace(&plan);
         let dt = 0.004 * k;
         // How far the head and the chest point to the left of the hips, and how

@@ -352,7 +352,8 @@ fn escarpment(cliff: &Cliff, g: &mut Growth) {
         let on = back > f32::MIN && y > c.h_bot + 0.2 && y < c.h_top + 0.1;
         on.then(|| Spot { back: Vec2::new(p.x, back), out: Vec2::Y, clear: (face.reach(p.x, y, y + HEAD) - back).max(0.0), lean: 0.0 })
     };
-    let mut dice = Dice(4021);
+    // tried by a climber: with these throws 13 of the 15 ways from the foot reach the lip
+    let mut dice = Dice(200);
     // far apart first, so that the first climbs have room to reach the lip
     for apart in [17.0, 5.0, 2.0] {
         for c in cliff.cols.iter().step_by((apart / DX) as usize) {

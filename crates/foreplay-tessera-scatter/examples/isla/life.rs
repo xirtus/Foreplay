@@ -249,7 +249,7 @@ impl Life {
             let yaw = if s.way == Vec2::ZERO { own(key, 3) * TAU } else { s.way.x.atan2(s.way.y) };
             let up = isla.height(at.x, at.y) + 0.12;
             let makeup = (!drives).then(|| self.figures[look].wears(s)).flatten();
-            let mien = Mien::new(u64::from(key.0) << 32 | u64::from(key.1), own(key, 7));
+            let mien = Mien::new(u64::from(key.0) << 32 | u64::from(key.1), &s.nature, own(key, 7));
             self.shown.insert(key, Shown { look, makeup, drives, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: own(key, 4), seen: *s, since: 0.0, mien });
         }
         walls.come_slowly(eye, 60.0);
@@ -373,8 +373,8 @@ impl Life {
             let key = (0, k as u32);
             let to = Vec3::new(at.x, up + f.eyes.y * size(key) - 0.03, at.y);
             views.push((to + Quat::from_rotation_y(yaw - 0.25) * Vec3::Z * 1.0, to));
-            let seen = Seen { quarter: 0, id: k as u32, soul: Soul::Person(0), how: How::Standing, at, way: Vec2::ZERO, from: at, to: at, feels: Default::default(), made_up: [None; 2] };
-            self.shown.insert(key, Shown { look, makeup: f.wearing(styles[k % styles.len()]), drives: false, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: 0.0, seen, since: 0.0, mien: Mien::new(k as u64, 1.0) });
+            let seen = Seen { quarter: 0, id: k as u32, soul: Soul::Person(0), how: How::Standing, at, way: Vec2::ZERO, from: at, to: at, feels: Default::default(), nature: Default::default(), made_up: [None; 2] };
+            self.shown.insert(key, Shown { look, makeup: f.wearing(styles[k % styles.len()]), drives: false, at, up, yaw, speed: 0.0, tilt: Vec2::ZERO, gone: 0.0, seen, since: 0.0, mien: Mien::new(k as u64, &seen.nature, 1.0) });
         }
         self.lay();
         views

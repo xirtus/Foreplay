@@ -1,4 +1,5 @@
-//! A blue whale and her calf, for the game and for their portrait. Widths,
+//! The plan of the great whales with grooves in their throats, and by it a
+//! blue whale and her calf, for the game and for their portrait. Widths,
 //! flippers and flukes are measured on photographs of living ones from above,
 //! from the side and from ahead (iNaturalist, only looked at). In the plan one
 //! unit is the length from snout to the notch of the flukes.
@@ -14,6 +15,99 @@ use foreplay_eyes::AnimalEye;
 use std::f32::consts::{PI, TAU};
 
 pub type Line = [[f32; 2]];
+
+/// What makes one kind of them. In the plan one unit is its length from the
+/// snout to the notch of its flukes, and ahead is -x.
+#[allow(missing_debug_implementations)]
+pub struct Rorqual {
+    pub back: &'static Line,
+    pub belly: &'static Line,
+    /// Half its width.
+    pub wide: &'static Line,
+    /// The gap between the jaws, from the tip back to its corner.
+    pub lips: &'static Line,
+    pub corner: f32,
+    /// Where it looks out, and how large its eye is.
+    pub look: Vec2,
+    pub ball: f32,
+    /// Grooves of the throat on each side, how deep they are and their colour.
+    pub pleats: f32,
+    pub gorge: f32,
+    pub furrow: Vec3,
+    /// Where the flippers hang.
+    pub arm: Vec3,
+    /// Colour of the hide, and how far what grows on it stands out.
+    pub coat: fn(Spot) -> (Vec3, f32),
+    pub fins: fn() -> Vec<Blade>,
+    /// Where a flipper drawn flat stands in space.
+    pub reach: fn(Vec2, f32) -> Vec3,
+    /// How far the edges of its fins are carved or knobbed, `v` out to the tip.
+    pub edge: fn(Fin, f32, f32) -> f32,
+    pub dye: fn(Fin, f32, Vec2, Vec2) -> Vec3,
+    /// Millimetres from the snout to the notch, grown and as a calf.
+    pub long: [f32; 2],
+    pub stroke: [Stroke; 2],
+    pub ways: [&'static water::Way; 2],
+}
+
+/// A place on the hide: where in the plan, how far round from the belly -90
+/// to the back 90 degrees, and which side.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub at: Vec3,
+    pub f: f32,
+    pub side: f32,
+}
+
+pub static BLUE: Rorqual = Rorqual {
+    back: BACK,
+    belly: BELLY,
+    wide: WIDE,
+    lips: LIPS,
+    corner: CORNER,
+    look: LOOK,
+    ball: BALL,
+    pleats: 33.0,
+    gorge: 0.0014,
+    furrow: vec3(0.050, 0.050, 0.056),
+    arm: vec3(0.345, -0.046, 0.050),
+    coat: |s| skin(s.at.x, s.at.y, s.f, s.side),
+    fins,
+    reach: |q, side| {
+        let o = q.y;
+        vec3(
+            q.x,
+            -0.046 - 0.74 * o - 0.9 * o * o,
+            side * (0.050 + 0.66 * o - 1.1 * o * o),
+        )
+    },
+    edge: |_, _, _| 0.0,
+    dye,
+    long: LONG,
+    stroke: [
+        Stroke {
+            fast: 7.0,
+            slow: 2.0,
+            rate: 0.24,
+            sweep: 0.95,
+            lag: 0.55,
+            row: 0.10,
+            turn: 0.18,
+            rises: true,
+        },
+        Stroke {
+            fast: 5.5,
+            slow: 1.7,
+            rate: 0.42,
+            sweep: 0.95,
+            lag: 0.55,
+            row: 0.10,
+            turn: 0.30,
+            rises: true,
+        },
+    ],
+    ways: [&water::BLUE_WHALE, &water::BLUE_WHALE_CALF],
+};
 
 const BACK: &Line = &[
     [0.0, -0.0118],
@@ -96,34 +190,8 @@ const CORNER: f32 = 0.187;
 pub const LOOK: Vec2 = vec2(0.1935, -0.0225);
 pub const BALL: f32 = 0.0031;
 
-/// Grooves of the throat on each side.
-const PLEATS: f32 = 33.0;
-
-fn bump(x: f32, wide: f32) -> f32 {
+pub(crate) fn bump(x: f32, wide: f32) -> f32 {
     (-(x / wide).powi(2)).exp()
-}
-
-/// How deep in a groove of the throat a place is, 0 to 1. `f` goes round from
-/// -90 degrees at the middle of the belly.
-fn groove(x: f32, y: f32, f: f32, side: f32) -> f32 {
-    let turn = (f + 0.5 * PI) / 1.72;
-    let k = turn * PLEATS + 0.55 * noise(vec2(x * 13.0, 5.0 * side)) * smooth(0.02, 0.2, turn);
-    let own = k.round();
-    if !(0.5..=PLEATS).contains(&own) {
-        return 0.0;
-    }
-    let luck = |s: f32| noise(vec2(own * 7.31 + s, 11.0 * side + s * 3.7));
-    // They begin at the chin, each a little later than the one below it, and
-    // end at the navel, those of the flank first.
-    let from = 0.020 + 0.0022 * own + 0.006 * luck(1.0);
-    let end = 0.575 - 0.0052 * own + 0.020 * luck(2.0);
-    // Up to the lips, then under the eye and the flipper.
-    let lid = along(LIPS, x.min(CORNER)) - 0.0065 - 0.0085 * bump(x - 0.11, 0.065);
-    let lid = lid - 0.004 * smooth(0.19, 0.26, x) - 0.024 * smooth(0.30, 0.56, x);
-    let there = smooth(from - 0.006, from + 0.010, x)
-        * smooth(end + 0.012, end - 0.030, x)
-        * smooth(lid + 0.0012, lid - 0.0012, y);
-    bump(k - own, 0.17) * there
 }
 
 /// What the skin is like at a place: colour, and how far it stands out.
@@ -175,144 +243,13 @@ fn skin(x: f32, y: f32, f: f32, side: f32) -> (Vec3, f32) {
     (colour, lift)
 }
 
-/// Half its smooth hull with nothing cut into it, `a` from the belly 0 to the
-/// back 1.
-#[must_use]
-pub fn hull(x: f32, a: f32) -> Vec3 {
-    let (top, low, wide) = (along(BACK, x), along(BELLY, x), along(WIDE, x).max(0.0004));
-    let (s, c) = ((a - 0.5) * PI).sin_cos();
-    let head = smooth(0.24, 0.11, x);
-    let stock = smooth(0.70, 0.92, x);
-    // The upper jaw is a broad flat arch, the lower a deep boat; the stock of
-    // the tail is a blade.
-    let round = if s > 0.0 {
-        0.84 - 0.30 * head + 0.35 * stock
-    } else {
-        0.86 - 0.10 * head + 0.35 * stock
-    };
-    let y = (top + low) * 0.5 + (top - low) * 0.5 * s;
-    vec3(x, y, wide * c.max(0.0).powf(round))
-}
-
-/// The hide with all that is cut into it, `a` from the belly 0 to the back 1.
-#[must_use]
-pub fn flank(x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
-    let (top, low, wide) = (along(BACK, x), along(BELLY, x), along(WIDE, x).max(0.0004));
-    let f = (a - 0.5) * PI;
-    let (s, c) = f.sin_cos();
-    let c = c.max(0.0);
-    let Vec3 { y, z, .. } = hull(x, a);
-    let (mut colour, mut lift) = skin(x, y, f, side);
-
-    // The throat.
-    let g = groove(x, y, f, side);
-    lift -= 0.0014 * g;
-    colour = colour.lerp(vec3(0.050, 0.050, 0.056), 0.62 * g);
-
-    // Its lips: the lower jaw stands out past the upper one.
-    if x < CORNER + 0.012 {
-        let line = along(LIPS, x.min(CORNER));
-        let d = y - line;
-        let there = smooth(CORNER + 0.004, CORNER - 0.006, x);
-        let jaw = smooth(0.0002, -0.0010, d) * smooth(-0.036, -0.006, d);
-        lift += there * 0.0042 * jaw * smooth(0.0, 0.03, x);
-        lift -= there * 0.0052 * bump(d - 0.0002, 0.00055);
-        colour = colour.lerp(
-            vec3(0.018, 0.020, 0.024),
-            0.92 * there * bump(d - 0.0002, 0.0007),
-        );
-        // The rim over it is worn pale.
-        colour *= 1.0 + 0.30 * there * bump(d + 0.0022, 0.0012);
-        // Folds where the corner of the mouth gives way.
-        let q = vec2(x, y) - vec2(CORNER, along(LIPS, CORNER));
-        let far = q.length();
-        lift -= 0.0009
-            * bump(far - 0.0055, 0.0009)
-            * smooth(-0.002, 0.003, q.x)
-            * smooth(0.004, -0.002, q.y);
-    }
-
-    // The eye, in its folds.
-    let e = (vec2(x, y) - LOOK) / vec2(1.0, 0.62);
-    let r = e.length();
-    lift += 0.0010 * bump(r - 0.0050, 0.0026) * (0.8 + 0.4 * noise(e * 160.0 + 5.0));
-    lift -= 0.0042 * smooth(0.0034, 0.0022, r);
-    let ring = r + 0.0006 * noise(e * 110.0) + 0.0003 * noise(e * 420.0);
-    lift -= 0.0004 * bump(ring - 0.0072, 0.0005) * (0.5 + 0.5 * noise(e * 200.0));
-    lift -= 0.0004 * bump(ring - 0.0098, 0.0005) * smooth(0.002, -0.004, e.y);
-    lift -= 0.0003 * bump(ring - 0.0128, 0.0006) * smooth(0.000, 0.006, e.y);
-    colour = colour.lerp(vec3(0.030, 0.034, 0.040), 0.75 * smooth(0.0046, 0.0028, r));
-    // The hole of its ear, no wider than a pencil.
-    let ear = (vec2(x, y) - vec2(0.2235, -0.0165)).length();
-    lift -= 0.0010 * smooth(0.0008, 0.0002, ear);
-    colour *= 1.0 - 0.6 * smooth(0.0010, 0.0004, ear);
-
-    if s > 0.0 {
-        // The ridge from the tip to the blowholes, a groove on either side.
-        let on = smooth(0.010, 0.08, x) * smooth(0.170, 0.130, x);
-        lift += on * 0.0026 * bump(z, 0.0040);
-        lift -= on * 0.0007 * bump(z - 0.0090, 0.0052);
-        // The splash guard: a horseshoe in front of the two slits.
-        let ring = vec2((x - 0.178).min(0.0) * 0.85, z).length();
-        let guard = smooth(0.206, 0.182, x) * smooth(0.12, 0.60, s);
-        lift += guard * 0.0066 * bump(ring - 0.0098, 0.0046);
-        // They stand apart at the back, and meet in front.
-        let slit = 0.0022 + 0.24 * (x - 0.170).max(0.0);
-        let shut = smooth(0.1675, 0.1715, x) * smooth(0.1895, 0.1850, x);
-        lift -= shut * 0.0038 * bump(z - slit, 0.00075);
-        lift += shut * 0.0012 * bump((z - slit).abs() - 0.0022, 0.0011);
-        colour = colour.lerp(
-            vec3(0.012, 0.013, 0.015),
-            0.93 * shut * bump(z - slit, 0.0010),
-        );
-        // Hollows behind the skull, where the neck begins.
-        lift -= 0.0060 * bump(x - 0.262, 0.030) * bump(f - 0.95, 0.24);
-        lift += 0.0022 * bump(x - 0.255, 0.030) * bump(f - 1.5, 0.22);
-        // The spine shows along the stock.
-        let knob = 0.5 + 0.5 * (x * TAU * 62.0).sin();
-        lift += 0.0003 * knob * smooth(0.79, 0.86, x) * bump(f - 0.5 * PI, 0.20);
-        lift += 0.0026 * smooth(0.70, 0.86, x) * bump(f - 0.5 * PI, 0.26);
-    } else {
-        lift += 0.0024 * smooth(0.72, 0.86, x) * bump(f + 0.5 * PI, 0.26);
-        // The navel, and the fold behind it.
-        let navel = vec2(x - 0.585, z).length();
-        lift -= 0.0016 * smooth(0.0034, 0.0010, navel);
-    }
-    // Long muscles under the blubber, and folds where the neck bends.
-    let belt = smooth(0.24, 0.34, x) * smooth(0.95, 0.75, x);
-    lift += belt * 0.0011 * (f * 9.0 + 1.6 * noise(vec2(x * 7.0, 2.0))).sin() * c;
-    let neck = bump(x - 0.285, 0.045) * smooth(-0.55, 0.0, s);
-    let fold = noise(vec2(
-        x * 150.0 + 1.5 * noise(vec2(f * 5.0, side)),
-        f * 1.3 + 9.0 * side,
-    ));
-    lift -= 0.00012 * neck * (1.0 - fold.abs()).powi(4);
-    // The shoulder the flipper hangs on, with creases behind it.
-    let arm = vec2((x - 0.352) / 0.034, (y + 0.043) / 0.017).length_squared();
-    lift += 0.0052 * (-arm).exp();
-    let q = vec2(x - 0.385, y + 0.036);
-    let crease = (q.y * 1500.0 + 3.0 * noise(q * 60.0))
-        .sin()
-        .max(0.0)
-        .powi(5);
-    lift -= 0.0009 * crease * bump(q.x - 0.012, 0.016) * bump(q.y, 0.007);
-
-    let n = vec2((top - low) * 0.5 * c, wide * s).normalize_or(Vec2::X);
-    let nose = smooth(0.0, 0.010, x) * smooth(1.0, 0.985, x);
-    let lift = lift * nose;
-    (
-        vec3(x, y + n.y * lift, (z + n.x * lift).max(0.0) * side),
-        colour,
-    )
-}
-
 /// A fin drawn between its front and its rear edge, from root to tip.
 #[allow(missing_debug_implementations)]
 pub struct Blade {
-    lead: &'static Line,
-    trail: &'static Line,
-    kind: Fin,
-    thick: f32,
+    pub lead: &'static Line,
+    pub trail: &'static Line,
+    pub kind: Fin,
+    pub thick: f32,
 }
 
 /// Which fin it is; a pair knows its side.
@@ -362,7 +299,7 @@ impl Blade {
 
     /// A place on its left or upper (1) or its other face (-1).
     #[must_use]
-    pub fn at(&self, face: f32, u: f32, v: f32) -> Vec3 {
+    pub fn at(&self, who: &Rorqual, face: f32, u: f32, v: f32) -> Vec3 {
         let mut q = self.drawn(u, v);
         // Cut like a wing: thickest a third back.
         let shape = 1.48 * u.max(0.0).sqrt() - 0.63 * u - 1.76 * u * u + 1.42 * u.powi(3)
@@ -371,18 +308,14 @@ impl Blade {
         let rear = smooth(0.80, 1.0, u);
         // Nicked and worn behind.
         q.x += rear * 0.0007 * noise(vec2(v * 26.0, self.thick * 900.0));
+        q.x += (who.edge)(self.kind, u, v);
         let put = match self.kind {
             Fin::Back => vec3(q.x, q.y, 0.0),
             Fin::Flipper(side) => {
-                let o = q.y;
                 // It widens into the shoulder.
-                let root = smooth(0.040, 0.0, o);
+                let root = smooth(0.040, 0.0, q.y);
                 q.x += root * root * (0.044 * u - 0.021);
-                vec3(
-                    q.x,
-                    -0.046 - 0.74 * o - 0.9 * o * o,
-                    side * (0.050 + 0.66 * o - 1.1 * o * o),
-                )
+                (who.reach)(q, side)
             }
             Fin::Fluke(side) => {
                 // They run together over the stock.
@@ -396,7 +329,7 @@ impl Blade {
             return p;
         };
         // Its root is a ring on the hull, so hide runs on without an edge.
-        let h = hull(q.x, 0.345 + face * 0.17 * shape.max(0.0));
+        let h = who.hull(q.x, 0.345 + face * 0.17 * shape.max(0.0));
         p.lerp(h * vec3(1.0, 1.0, side), smooth(0.36, 0.0, v))
     }
 
@@ -411,39 +344,42 @@ impl Blade {
     }
 
     #[must_use]
-    pub fn tint(&self, face: f32, u: f32, v: f32) -> Vec3 {
-        let q = self.drawn(u, v);
-        let warp = vec2(noise(q * 60.0), noise(q * 60.0 + 9.0)) * 0.008;
-        let p = q + warp;
-        let light = 0.45
-            + 0.40 * noise(p * vec2(60.0, 45.0) + 5.0)
-            + 0.35 * noise(p * 190.0)
-            + 0.12 * noise(p * 700.0);
-        let c = vec3(0.092, 0.122, 0.155).lerp(vec3(0.255, 0.300, 0.330), 0.62 * light.max(0.0));
-        let under = f32::from(u8::from(face < 0.0));
-        match self.kind {
-            Fin::Back => c,
-            // Pale beneath, with a white rim.
-            Fin::Flipper(side) => c
-                .lerp(
-                    vec3(0.46, 0.50, 0.51),
-                    under * (0.72 - 0.2 * noise(p * 40.0)),
-                )
-                .lerp(
-                    vec3(0.42, 0.46, 0.48),
-                    (0.55 * smooth(0.10, 0.02, u) + 0.6 * smooth(0.90, 1.0, v))
-                        * smooth(0.12, 0.40, v),
-                )
-                // The hide of the flank runs out over its root.
-                .lerp(
-                    skin(q.x, -0.046, -0.3, side).0,
-                    smooth(0.50, 0.14, v + 0.10 * noise(p * 50.0)),
-                ),
-            Fin::Fluke(side) => c.lerp(vec3(0.30, 0.335, 0.35), 0.35 * under).lerp(
-                skin(q.x, 0.0, 0.2, side).0,
-                smooth(0.30, 0.08, v + 0.08 * noise(p * 50.0)),
+    pub fn tint(&self, who: &Rorqual, face: f32, u: f32, v: f32) -> Vec3 {
+        (who.dye)(self.kind, face, self.drawn(u, v), vec2(u, v))
+    }
+}
+
+/// Colour of a blue whale's fins, drawn at `q`.
+fn dye(kind: Fin, face: f32, q: Vec2, Vec2 { x: u, y: v }: Vec2) -> Vec3 {
+    let warp = vec2(noise(q * 60.0), noise(q * 60.0 + 9.0)) * 0.008;
+    let p = q + warp;
+    let light = 0.45
+        + 0.40 * noise(p * vec2(60.0, 45.0) + 5.0)
+        + 0.35 * noise(p * 190.0)
+        + 0.12 * noise(p * 700.0);
+    let c = vec3(0.092, 0.122, 0.155).lerp(vec3(0.255, 0.300, 0.330), 0.62 * light.max(0.0));
+    let under = f32::from(u8::from(face < 0.0));
+    match kind {
+        Fin::Back => c,
+        // Pale beneath, with a white rim.
+        Fin::Flipper(side) => c
+            .lerp(
+                vec3(0.46, 0.50, 0.51),
+                under * (0.72 - 0.2 * noise(p * 40.0)),
+            )
+            .lerp(
+                vec3(0.42, 0.46, 0.48),
+                (0.55 * smooth(0.10, 0.02, u) + 0.6 * smooth(0.90, 1.0, v)) * smooth(0.12, 0.40, v),
+            )
+            // The hide of the flank runs out over its root.
+            .lerp(
+                skin(q.x, -0.046, -0.3, side).0,
+                smooth(0.50, 0.14, v + 0.10 * noise(p * 50.0)),
             ),
-        }
+        Fin::Fluke(side) => c.lerp(vec3(0.30, 0.335, 0.35), 0.35 * under).lerp(
+            skin(q.x, 0.0, 0.2, side).0,
+            smooth(0.30, 0.08, v + 0.08 * noise(p * 50.0)),
+        ),
     }
 }
 
@@ -523,17 +459,6 @@ pub fn fins() -> Vec<Blade> {
     all
 }
 
-/// The middles of its eyes, left and right.
-#[must_use]
-pub fn eyes() -> [Vec3; 2] {
-    [1.0f32, -1.0].map(|side| {
-        let (top, low) = (along(BACK, LOOK.x), along(BELLY, LOOK.x));
-        let s = (LOOK.y - 0.5 * (top + low)) / (0.5 * (top - low));
-        let z = along(WIDE, LOOK.x) * (1.0 - s * s).max(0.0).powf(0.41);
-        vec3(LOOK.x, LOOK.y, (z - BALL + 0.0010) * side)
-    })
-}
-
 /// Colour of an eye in the direction `d` from its middle, `look` the way it
 /// looks: brown, with a wide pupil that is flat above.
 #[must_use]
@@ -560,144 +485,344 @@ pub fn young(p: Vec3) -> Vec3 {
     vec3(long, p.y * slim, p.z * slim)
 }
 
-/// From the plan into the space of a game: ahead is +z, left +x.
-fn set(p: Vec3, calf: bool) -> Vec3 {
-    let p = if calf { young(p) } else { p };
-
-    vec3(p.z, p.y, JOINTS[0] - p.x) * LONG[usize::from(calf)]
-}
-
-fn bones(calf: bool) -> Vec<Vec3> {
-    let mut all: Vec<Vec3> = JOINTS
-        .iter()
-        .map(|&x| {
-            let mid = 0.5 * (along(BACK, x) + along(BELLY, x));
-            set(vec3(x, mid, 0.0), calf)
-        })
-        .collect();
-    all.extend([1.0, -1.0].map(|side| set(vec3(0.345, -0.046, 0.050 * side), calf)));
-    all
-}
-
 fn lone(b: usize) -> Held {
     ([b as u8, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
 }
 
-/// The body of a cow or her calf for a game, in metres.
-#[must_use]
-pub fn grow(calf: bool) -> Body {
-    let mut c = Clay::default();
-    let mouth = |x: f32| {
-        let on = smooth(0.0, 0.012, x) * smooth(CORNER + 0.06, CORNER, x);
-        if on <= 0.0 {
-            return (0.5, 0.0);
+impl Rorqual {
+    /// How deep in a groove of the throat a place is, 0 to 1. `f` goes round from
+    /// -90 degrees at the middle of the belly.
+    fn groove(&self, x: f32, y: f32, f: f32, side: f32) -> f32 {
+        let turn = (f + 0.5 * PI) / 1.72;
+        let k =
+            turn * self.pleats + 0.55 * noise(vec2(x * 13.0, 5.0 * side)) * smooth(0.02, 0.2, turn);
+        let own = k.round();
+        if !(0.5..=self.pleats).contains(&own) {
+            return 0.0;
         }
-        let lip = along(LIPS, x.min(CORNER));
-        (Seam::find(lip, |a| hull(x, a).y), on)
-    };
-    let seam = {
-        // Four and more to each groove of the throat.
-        Seam::new([150.0, 58.0], 18.0, 0.55)
-    };
-    let (across, rows) = (seam.across(), 420usize);
-    let mouths: Vec<(f32, f32)> = (0..=rows)
-        .map(|j| mouth((j as f32 / rows as f32).powf(1.40)))
-        .collect();
-    let put = |p: Vec3| set(p, calf);
-    let long = LONG[usize::from(calf)];
-    for side in [1.0f32, -1.0] {
-        let spot = |k: usize| {
-            let (i, j) = (k % (across + 1), k / (across + 1));
-            // Closer at the head, and at the throat with its grooves.
-            (
-                (j as f32 / rows as f32).powf(1.40),
-                seam.at(i, mouths[j].0, mouths[j].1),
-            )
+        let wide = 33.0 / self.pleats;
+        let luck = |s: f32| noise(vec2(own * 7.31 + s, 11.0 * side + s * 3.7));
+        // They begin at the chin, each a little later than the one below it, and
+        // end at the navel, those of the flank first.
+        let from = 0.020 + 0.0022 * wide * own + 0.006 * luck(1.0);
+        let end = 0.575 - 0.0052 * wide * own + 0.020 * luck(2.0);
+        // Up to the lips, then under the eye and the flipper.
+        let lid = along(self.lips, x.min(self.corner)) - 0.0065 - 0.0085 * bump(x - 0.11, 0.065);
+        let lid = lid - 0.004 * smooth(0.19, 0.26, x) - 0.024 * smooth(0.30, 0.56, x);
+        let there = smooth(from - 0.006, from + 0.010, x)
+            * smooth(end + 0.012, end - 0.030, x)
+            * smooth(lid + 0.0012, lid - 0.0012, y);
+        bump(k - own, 0.13 + 0.04 / wide) * there
+    }
+
+    /// Half its smooth hull with nothing cut into it, `a` from the belly 0 to the
+    /// back 1.
+    #[must_use]
+    pub fn hull(&self, x: f32, a: f32) -> Vec3 {
+        let (top, low, wide) = (
+            along(self.back, x),
+            along(self.belly, x),
+            along(self.wide, x).max(0.0004),
+        );
+        let (s, c) = ((a - 0.5) * PI).sin_cos();
+        let head = smooth(0.24, 0.11, x);
+        let stock = smooth(0.70, 0.92, x);
+        // The upper jaw is a broad flat arch, the lower a deep boat; the stock of
+        // the tail is a blade.
+        let round = if s > 0.0 {
+            0.84 - 0.30 * head + 0.35 * stock
+        } else {
+            0.86 - 0.10 * head + 0.35 * stock
         };
-        let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
-            .map(|k| {
-                let (x, a) = spot(k);
-                let (p, mut colour) = flank(x, a, side);
-                // A corner stands for all the hide round it.
-                let wide = 1.40 / rows as f32 * x.powf(0.286);
-                for [i, j] in [[-0.4, -0.3], [0.3, -0.4], [-0.3, 0.4], [0.4, 0.3]] {
-                    let near = vec2(x + wide * i, a + j / across as f32);
-                    let near = near.clamp(Vec2::ZERO, Vec2::ONE);
-                    colour += flank(near.x, near.y, side).1;
-                }
-                (put(p), colour / 5.0)
+        let y = (top + low) * 0.5 + (top - low) * 0.5 * s;
+        vec3(x, y, wide * c.max(0.0).powf(round))
+    }
+
+    /// The hide with all that is cut into it, `a` from the belly 0 to the back 1.
+    #[must_use]
+    pub fn flank(&self, x: f32, a: f32, side: f32) -> (Vec3, Vec3) {
+        let (top, low, wide) = (
+            along(self.back, x),
+            along(self.belly, x),
+            along(self.wide, x).max(0.0004),
+        );
+        let f = (a - 0.5) * PI;
+        let (s, c) = f.sin_cos();
+        let c = c.max(0.0);
+        let Vec3 { y, z, .. } = self.hull(x, a);
+        let (mut colour, mut lift) = (self.coat)(Spot {
+            at: vec3(x, y, z),
+            f,
+            side,
+        });
+
+        // The throat.
+        let g = self.groove(x, y, f, side);
+        lift -= self.gorge * g;
+        colour = colour.lerp(self.furrow, 0.62 * g);
+
+        // Its lips: the lower jaw stands out past the upper one.
+        if x < self.corner + 0.012 {
+            let line = along(self.lips, x.min(self.corner));
+            // Where the lip drops, the way across it is shorter than the way up.
+            let e = 0.002;
+            let fall = (along(self.lips, (x + e).min(self.corner))
+                - along(self.lips, (x - e).max(0.0)))
+                / (2.0 * e);
+            let d = (y - line) / (1.0 + fall * fall).sqrt();
+            let there = smooth(self.corner + 0.004, self.corner - 0.006, x);
+            let jaw = smooth(0.0002, -0.0010, d) * smooth(-0.036, -0.006, d);
+            lift += there * 0.0042 * jaw * smooth(0.0, 0.03, x);
+            lift -= there * 0.0052 * bump(d - 0.0002, 0.00055);
+            colour = colour.lerp(
+                vec3(0.018, 0.020, 0.024),
+                0.92 * there * bump(d - 0.0002, 0.0007),
+            );
+            // The rim over it is worn pale.
+            colour *= 1.0 + 0.30 * there * bump(d + 0.0022, 0.0012);
+            // Folds where the corner of the mouth gives way.
+            let q = vec2(x, y) - vec2(self.corner, along(self.lips, self.corner));
+            let far = q.length();
+            lift -= 0.0009
+                * bump(far - 0.0055, 0.0009)
+                * smooth(-0.002, 0.003, q.x)
+                * smooth(0.004, -0.002, q.y);
+        }
+
+        // The eye, in its folds.
+        let e = (vec2(x, y) - self.look) / vec2(1.0, 0.62);
+        let r = e.length();
+        lift += 0.0010 * bump(r - 0.0050, 0.0026) * (0.8 + 0.4 * noise(e * 160.0 + 5.0));
+        lift -= 0.0042 * smooth(0.0034, 0.0022, r);
+        let ring = r + 0.0006 * noise(e * 110.0) + 0.0003 * noise(e * 420.0);
+        lift -= 0.0004 * bump(ring - 0.0072, 0.0005) * (0.5 + 0.5 * noise(e * 200.0));
+        lift -= 0.0004 * bump(ring - 0.0098, 0.0005) * smooth(0.002, -0.004, e.y);
+        lift -= 0.0003 * bump(ring - 0.0128, 0.0006) * smooth(0.000, 0.006, e.y);
+        colour = colour.lerp(vec3(0.030, 0.034, 0.040), 0.75 * smooth(0.0046, 0.0028, r));
+        // The hole of its ear, no wider than a pencil.
+        let ear = (vec2(x, y) - vec2(0.2235, -0.0165)).length();
+        lift -= 0.0010 * smooth(0.0008, 0.0002, ear);
+        colour *= 1.0 - 0.6 * smooth(0.0010, 0.0004, ear);
+
+        if s > 0.0 {
+            // The ridge from the tip to the blowholes, a groove on either side.
+            let on = smooth(0.010, 0.08, x) * smooth(0.170, 0.130, x);
+            lift += on * 0.0026 * bump(z, 0.0040);
+            lift -= on * 0.0007 * bump(z - 0.0090, 0.0052);
+            // The splash guard: a horseshoe in front of the two slits.
+            let ring = vec2((x - 0.178).min(0.0) * 0.85, z).length();
+            let guard = smooth(0.206, 0.182, x) * smooth(0.12, 0.60, s);
+            lift += guard * 0.0066 * bump(ring - 0.0098, 0.0046);
+            // They stand apart at the back, and meet in front.
+            let slit = 0.0022 + 0.24 * (x - 0.170).max(0.0);
+            let shut = smooth(0.1675, 0.1715, x) * smooth(0.1895, 0.1850, x);
+            lift -= shut * 0.0038 * bump(z - slit, 0.00075);
+            lift += shut * 0.0012 * bump((z - slit).abs() - 0.0022, 0.0011);
+            colour = colour.lerp(
+                vec3(0.012, 0.013, 0.015),
+                0.93 * shut * bump(z - slit, 0.0010),
+            );
+            // Hollows behind the skull, where the neck begins.
+            lift -= 0.0060 * bump(x - 0.262, 0.030) * bump(f - 0.95, 0.24);
+            lift += 0.0022 * bump(x - 0.255, 0.030) * bump(f - 1.5, 0.22);
+            // The spine shows along the stock.
+            let knob = 0.5 + 0.5 * (x * TAU * 62.0).sin();
+            lift += 0.0003 * knob * smooth(0.79, 0.86, x) * bump(f - 0.5 * PI, 0.20);
+            lift += 0.0026 * smooth(0.70, 0.86, x) * bump(f - 0.5 * PI, 0.26);
+        } else {
+            lift += 0.0024 * smooth(0.72, 0.86, x) * bump(f + 0.5 * PI, 0.26);
+            // The navel, and the fold behind it.
+            let navel = vec2(x - 0.585, z).length();
+            lift -= 0.0016 * smooth(0.0034, 0.0010, navel);
+        }
+        // Long muscles under the blubber, and folds where the neck bends.
+        let belt = smooth(0.24, 0.34, x) * smooth(0.95, 0.75, x);
+        lift += belt * 0.0011 * (f * 9.0 + 1.6 * noise(vec2(x * 7.0, 2.0))).sin() * c;
+        let neck = bump(x - 0.285, 0.045) * smooth(-0.55, 0.0, s);
+        let fold = noise(vec2(
+            x * 150.0 + 1.5 * noise(vec2(f * 5.0, side)),
+            f * 1.3 + 9.0 * side,
+        ));
+        lift -= 0.00012 * neck * (1.0 - fold.abs()).powi(4);
+        // The shoulder the flipper hangs on, with creases behind it.
+        let arm = vec2(
+            (x - self.arm.x - 0.007) / 0.034,
+            (y - self.arm.y - 0.003) / 0.017,
+        )
+        .length_squared();
+        lift += 0.0052 * (-arm).exp();
+        let q = vec2(x - self.arm.x - 0.040, y - self.arm.y - 0.010);
+        let crease = (q.y * 1500.0 + 3.0 * noise(q * 60.0))
+            .sin()
+            .max(0.0)
+            .powi(5);
+        lift -= 0.0009 * crease * bump(q.x - 0.012, 0.016) * bump(q.y, 0.007);
+
+        let n = vec2((top - low) * 0.5 * c, wide * s).normalize_or(Vec2::X);
+        let nose = smooth(0.0, 0.010, x) * smooth(1.0, 0.985, x);
+        let lift = lift * nose;
+        (
+            vec3(x, y + n.y * lift, (z + n.x * lift).max(0.0) * side),
+            colour,
+        )
+    }
+
+    /// The middles of its eyes, left and right.
+    #[must_use]
+    pub fn eyes(&self) -> [Vec3; 2] {
+        [1.0f32, -1.0].map(|side| {
+            let (top, low) = (
+                along(self.back, self.look.x),
+                along(self.belly, self.look.x),
+            );
+            let s = (self.look.y - 0.5 * (top + low)) / (0.5 * (top - low));
+            let z = along(self.wide, self.look.x) * (1.0 - s * s).max(0.0).powf(0.41);
+            vec3(self.look.x, self.look.y, (z - self.ball + 0.0010) * side)
+        })
+    }
+
+    /// From the plan into the space of a game: ahead is +z, left +x.
+    fn set(&self, p: Vec3, calf: bool) -> Vec3 {
+        let p = if calf { young(p) } else { p };
+
+        vec3(p.z, p.y, JOINTS[0] - p.x) * self.long[usize::from(calf)]
+    }
+
+    fn bones(&self, calf: bool) -> Vec<Vec3> {
+        let mut all: Vec<Vec3> = JOINTS
+            .iter()
+            .map(|&x| {
+                let mid = 0.5 * (along(self.back, x) + along(self.belly, x));
+                self.set(vec3(x, mid, 0.0), calf)
             })
             .collect();
-        let out = |k: usize| {
-            let (x, a) = spot(k);
-            let f = (a - 0.5) * PI;
-            vec3(side * (f.cos() + 0.001), f.sin(), smooth(0.02, 0.0, x)).normalize()
-        };
-        c.sheet(across, rows, &grid, out, [0.36, 0.0], |k| {
-            spine_held(&JOINTS, spot(k).0)
-        });
+        all.extend([1.0, -1.0].map(|side| self.set(self.arm * vec3(1.0, 1.0, side), calf)));
+        all
     }
-    for fin in fins() {
-        let (nu, nv) = (20usize, 34usize);
-        for face in [1.0f32, -1.0] {
+
+    /// The body of a cow or her calf for a game, in metres.
+    #[must_use]
+    pub fn grow(&self, calf: bool) -> Body {
+        let mut c = Clay::default();
+        let mouth = |x: f32| {
+            let on = smooth(0.0, 0.012, x) * smooth(self.corner + 0.06, self.corner, x);
+            if on <= 0.0 {
+                return (0.5, 0.0);
+            }
+            let lip = along(self.lips, x.min(self.corner));
+            (Seam::find(lip, |a| self.hull(x, a).y), on)
+        };
+        let seam = {
+            // Four and more to each groove of the throat.
+            Seam::new([150.0, 58.0], 18.0, 0.55)
+        };
+        let (across, rows) = (seam.across(), 420usize);
+        let mouths: Vec<(f32, f32)> = (0..=rows)
+            .map(|j| mouth((j as f32 / rows as f32).powf(1.40)))
+            .collect();
+        let put = |p: Vec3| self.set(p, calf);
+        let long = self.long[usize::from(calf)];
+        for side in [1.0f32, -1.0] {
             let spot = |k: usize| {
-                let u = (k % (nu + 1)) as f32 / nu as f32;
-                (u * u * (1.6 - 0.6 * u), (k / (nu + 1)) as f32 / nv as f32)
+                let (i, j) = (k % (across + 1), k / (across + 1));
+                // Closer at the head, and at the throat with its grooves.
+                (
+                    (j as f32 / rows as f32).powf(1.40),
+                    seam.at(i, mouths[j].0, mouths[j].1),
+                )
             };
-            let grid: Vec<(Vec3, Vec3)> = (0..(nu + 1) * (nv + 1))
+            let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
                 .map(|k| {
-                    let (u, v) = spot(k);
-                    (put(fin.at(face, u, v)), fin.tint(face, u, v))
+                    let (x, a) = spot(k);
+                    let (p, mut colour) = self.flank(x, a, side);
+                    // A corner stands for all the hide round it.
+                    let wide = 1.40 / rows as f32 * x.powf(0.286);
+                    for [i, j] in [[-0.4, -0.3], [0.3, -0.4], [-0.3, 0.4], [0.4, 0.3]] {
+                        let near = vec2(x + wide * i, a + j / across as f32);
+                        let near = near.clamp(Vec2::ZERO, Vec2::ONE);
+                        colour += self.flank(near.x, near.y, side).1;
+                    }
+                    (put(p), colour / 5.0)
                 })
                 .collect();
             let out = |k: usize| {
-                let o = fin.side(face, spot(k).1);
-                vec3(o.z, o.y, -o.x)
+                let (x, a) = spot(k);
+                let f = (a - 0.5) * PI;
+                vec3(side * (f.cos() + 0.001), f.sin(), smooth(0.02, 0.0, x)).normalize()
             };
-            c.sheet(nu, nv, &grid, out, [0.36, 0.0], |k| match fin.kind {
-                Fin::Flipper(side) => lone(JOINTS.len() + usize::from(side < 0.0)),
-                _ => spine_held(&JOINTS, JOINTS[0] - grid[k].0.z / long),
+            c.sheet(across, rows, &grid, out, [0.36, 0.0], |k| {
+                spine_held(&JOINTS, spot(k).0)
             });
         }
-    }
-    for (at, side) in eyes().into_iter().zip([1.0f32, -1.0]) {
-        let gaze = vec3(-0.12, 0.0, side).normalize() * BALL;
-        let far = |d: Vec3| put(at + d) - put(at);
-        Orbit {
-            who: AnimalEye::BlueWhale,
-            bone: 0,
-            at: put(at),
-            gaze: far(gaze),
-            nose: far(Vec3::NEG_X),
-            clear: 0.74,
-            open: vec2(0.92, 0.70),
-            oval: false,
-            reach: 1.00,
-            dark: 0.30,
-            edge: Vec3::splat(0.012),
+        for fin in (self.fins)() {
+            let (nu, nv) = (20usize, 34usize);
+            for face in [1.0f32, -1.0] {
+                let spot = |k: usize| {
+                    let u = (k % (nu + 1)) as f32 / nu as f32;
+                    (u * u * (1.6 - 0.6 * u), (k / (nu + 1)) as f32 / nv as f32)
+                };
+                let grid: Vec<(Vec3, Vec3)> = (0..(nu + 1) * (nv + 1))
+                    .map(|k| {
+                        let (u, v) = spot(k);
+                        (put(fin.at(self, face, u, v)), fin.tint(self, face, u, v))
+                    })
+                    .collect();
+                let out = |k: usize| {
+                    let o = fin.side(face, spot(k).1);
+                    vec3(o.z, o.y, -o.x)
+                };
+                c.sheet(nu, nv, &grid, out, [0.36, 0.0], |k| match fin.kind {
+                    Fin::Flipper(side) => lone(JOINTS.len() + usize::from(side < 0.0)),
+                    _ => spine_held(&JOINTS, JOINTS[0] - grid[k].0.z / long),
+                });
+            }
         }
-        .fit(&mut c);
+        for (at, side) in self.eyes().into_iter().zip([1.0f32, -1.0]) {
+            let gaze = vec3(-0.12, 0.0, side).normalize() * self.ball;
+            let far = |d: Vec3| put(at + d) - put(at);
+            Orbit {
+                who: AnimalEye::BlueWhale,
+                bone: 0,
+                at: put(at),
+                gaze: far(gaze),
+                nose: far(Vec3::NEG_X),
+                clear: 0.74,
+                open: vec2(0.92, 0.70),
+                oval: false,
+                reach: 1.00,
+                dark: 0.30,
+                edge: Vec3::splat(0.012),
+            }
+            .fit(&mut c);
+        }
+        c.done(&self.bones(calf))
     }
-    c.done(&bones(calf))
+
+    /// How they go: the tail beats up and down, slowly, and the way between two
+    /// beats is long.
+    #[must_use]
+    pub fn swimmer(&self, calf: bool, at: Vec3, yaw: f32, time: f32) -> Swimmer {
+        let i = usize::from(calf);
+        let rest = self.bones(calf).into_iter().map(|p| p * 0.001).collect();
+        Swimmer::new(self.stroke[i], rest, at, yaw, time).by(
+            self.ways[i],
+            self.long[i] * 0.001,
+            &JOINTS,
+        )
+    }
+}
+
+/// The body of a blue whale or her calf for a game, in metres.
+#[must_use]
+pub fn grow(calf: bool) -> Body {
+    BLUE.grow(calf)
 }
 
 /// How they go: the tail beats up and down, slowly, and the way between two
 /// beats is long.
 #[must_use]
 pub fn swimmer(calf: bool, at: Vec3, yaw: f32, time: f32) -> Swimmer {
-    let stroke = Stroke {
-        fast: if calf { 5.5 } else { 7.0 },
-        slow: if calf { 1.7 } else { 2.0 },
-        rate: if calf { 0.42 } else { 0.24 },
-        sweep: 0.95,
-        lag: 0.55,
-        row: 0.10,
-        turn: if calf { 0.30 } else { 0.18 },
-        rises: true,
-    };
-    let rest = bones(calf).into_iter().map(|p| p * 0.001).collect();
-    let way = if calf { &water::BLUE_WHALE_CALF } else { &water::BLUE_WHALE };
-    Swimmer::new(stroke, rest, at, yaw, time).by(way, LONG[usize::from(calf)] * 0.001, &JOINTS)
+    BLUE.swimmer(calf, at, yaw, time)
 }
 
 #[cfg(test)]
@@ -723,10 +848,10 @@ mod tests {
         for i in 0..200 {
             let x = i as f32 / 200.0;
             // None on the back, none behind the navel.
-            assert_eq!(groove(x, along(BACK, x), 0.5 * PI, 1.0), 0.0);
+            assert_eq!(BLUE.groove(x, along(BACK, x), 0.5 * PI, 1.0), 0.0);
             if x > 0.63 {
                 let most = (0..300).map(|k| k as f32 / 300.0 * PI - 0.5 * PI);
-                let most = most.map(|f| groove(x, along(BELLY, x), f, 1.0));
+                let most = most.map(|f| BLUE.groove(x, along(BELLY, x), f, 1.0));
                 assert!(most.fold(0.0, f32::max) < 0.02, "a groove at {x}");
             }
         }

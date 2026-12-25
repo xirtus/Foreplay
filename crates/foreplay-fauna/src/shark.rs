@@ -1656,7 +1656,8 @@ impl Shark {
         };
         let way = match self.hide {
             Hide::White | Hide::Giant => &water::WHITE_SHARK,
-            Hide::Hammer | Hide::Reef | Hide::Whale | Hide::Goblin => &water::REEF_SHARK,
+            Hide::Whale => &water::WHALE_SHARK,
+            Hide::Hammer | Hide::Reef | Hide::Goblin => &water::REEF_SHARK,
         };
         let mut rest: Vec<Vec3> = self.bones().into_iter().map(|p| p * 0.001).collect();
         let hinge = rest.pop().unwrap_or(Vec3::ZERO) - rest[0];
@@ -1665,9 +1666,18 @@ impl Shark {
             hinge,
             bite: 0.0,
             open: 0.0,
+            on_side: (self.hide == Hide::Hammer).then_some(time.rem_euclid(2.0 * TURNS_OVER)),
         }
     }
 }
+
+/// A great hammerhead cruises lying 50 to 75 degrees on its side, up to nine
+/// tenths of its time, first on one and then on the other: its tall back fin
+/// then carries it, at a tenth less work (Payne and others 2016, doi
+/// 10.1038/ncomms12289).
+const LIES: f32 = 1.09;
+/// How long it stays on one side, in seconds: a guess.
+const TURNS_OVER: f32 = 240.0;
 
 /// One that swims and bites.
 #[derive(Clone, Debug)]
@@ -1677,11 +1687,21 @@ pub struct Hunter {
     /// How far it wants its jaw open: 0 as it cruises, 1 for a bite.
     pub bite: f32,
     open: f32,
+    /// How long ago it lay down on its left, if its kind does so.
+    on_side: Option<f32>,
 }
 
 impl Hunter {
     /// On by `dt` seconds towards `place`, in a hurry or not.
     pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
+        if let Some(t) = &mut self.on_side {
+            *t = (*t + dt).rem_euclid(2.0 * TURNS_OVER);
+            // For a tenth of the time, and to hunt, it swims upright.
+            let part = *t / TURNS_OVER;
+            let side = if part < 1.0 { 1.0 } else { -1.0 };
+            let lies = !hurry && self.bite <= 0.0 && part.fract() < 0.9;
+            self.way.lean = if lies { side * LIES } else { 0.0 };
+        }
         self.way.step(dt, place, hurry);
         // It opens in a sixth of a second and shuts faster.
         let want = self.bite.clamp(0.0, 1.0);
@@ -1806,6 +1826,37 @@ mod tests {
                 assert!(root.x > shark.mouth.front - 0.004);
                 assert!(tip.x < shark.mouth.corner.x + 0.02);
                 assert!((tip - root).length() <= 1.3 * shark.mouth.tall);
+            }
+        }
+    }
+
+    /// A great hammerhead cruises on one side, then on the other, and rights
+    /// itself to hunt. No other shark does.
+    #[test]
+    fn a_hammerhead_lies_on_its_side() {
+        for shark in ALL {
+            let mut h = shark.swimmer(Vec3::ZERO, 0.0, 0.0);
+            let mut run = |hurry: bool, secs: f32| -> Vec<f32> {
+                (0..(secs * 30.0) as usize)
+                    .map(|_| {
+                        let (up, at) = h.way.pose().joints[0];
+                        let ahead = (up * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+                        h.step(1.0 / 30.0, at + ahead * 40.0, hurry);
+                        // How far its back points to its left.
+                        let back = up * Vec3::Y;
+                        back.dot(Vec3::Y.cross(ahead)).atan2(back.y).to_degrees()
+                    })
+                    .collect()
+            };
+            let cruise = run(false, 480.0);
+            let lying = |s: f32| cruise.iter().filter(|a| (50.0..75.0).contains(&(*a * s))).count() as f32 / cruise.len() as f32;
+            let (left, right) = (lying(1.0), lying(-1.0));
+            println!("{:?}: {left:.2} on its left, {right:.2} on its right", shark.hide);
+            if shark.hide == Hide::Hammer {
+                assert!(left > 0.38 && right > 0.38);
+                assert!(run(true, 10.0)[200..].iter().all(|a| a.abs() < 30.0));
+            } else {
+                assert!(left + right < 0.02);
             }
         }
     }

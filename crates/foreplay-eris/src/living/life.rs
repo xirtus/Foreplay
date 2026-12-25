@@ -65,6 +65,10 @@ pub enum Species {
     Eagle,
     Vulture,
     Bobcat,
+    Bison,
+    /// Wild boar, and the hogs gone wild that live like them.
+    Boar,
+    Alligator,
 }
 
 /// How one kind of animal lives.
@@ -123,7 +127,7 @@ impl Nature {
 }
 
 impl Species {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 22] = [
         Self::Deer,
         Self::Rabbit,
         Self::Raccoon,
@@ -143,6 +147,9 @@ impl Species {
         Self::Eagle,
         Self::Vulture,
         Self::Bobcat,
+        Self::Bison,
+        Self::Boar,
+        Self::Alligator,
     ];
 
     /// It is above the roads and the mud.
@@ -155,7 +162,7 @@ impl Species {
 
     pub fn nature(self) -> &'static Nature {
         use Chronotype::{Crepuscular, Diurnal, Nocturnal};
-        static ALL: [Nature; 19] = [
+        static ALL: [Nature; 22] = [
             Nature {
                 name: "deer",
                 hours: Crepuscular,
@@ -397,6 +404,7 @@ impl Species {
                     (Species::Raccoon, 0.1),
                     (Species::Elk, 0.12),
                     (Species::Coyote, 0.05),
+                    (Species::Bison, 0.015),
                 ],
                 herd: 4,
                 litter_days: 365.0,
@@ -514,6 +522,56 @@ impl Species {
                     (Species::Deer, 0.02),
                 ],
                 litter: 2,
+                ..Nature::PLAIN
+            },
+            // Too strong for wolves but when old, young or deep in snow.
+            Nature {
+                name: "bison",
+                hours: Diurnal,
+                mass: 550.0,
+                speed: 1.4,
+                hunger_hours: 110.0,
+                thirst_hours: 70.0,
+                grazes: true,
+                herd: 7,
+                den: PlaceKind::Meadow,
+                ..Nature::PLAIN
+            },
+            // Roots, acorns, grubs, and whatever lies dead.
+            Nature {
+                name: "wild boar",
+                mass: 80.0,
+                speed: 1.5,
+                hunger_hours: 120.0,
+                thirst_hours: 60.0,
+                grazes: true,
+                scavenges: true,
+                forages: 0.5,
+                mouses: 0.02,
+                herd: 5,
+                litter_days: 240.0,
+                litter: 2,
+                ..Nature::PLAIN
+            },
+            // Lies at the water and waits. Cold blood lives long on one meal.
+            Nature {
+                name: "alligator",
+                hours: Nocturnal,
+                mass: 115.0,
+                speed: 0.6,
+                hunger_hours: 1400.0,
+                thirst_hours: 400.0,
+                scavenges: true,
+                forages: 0.35,
+                fishes: 0.7,
+                prey: &[
+                    (Species::Raccoon, 0.16),
+                    (Species::Rabbit, 0.10),
+                    (Species::Boar, 0.06),
+                    (Species::Deer, 0.05),
+                ],
+                litter: 2,
+                den: PlaceKind::Waterhole,
                 ..Nature::PLAIN
             },
         ];

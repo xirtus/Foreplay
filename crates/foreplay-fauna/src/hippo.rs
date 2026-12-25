@@ -227,8 +227,8 @@ pub fn head(q: Vec3) -> f32 {
     // The upper lip is two huge pads, the nostrils stand on them.
     d = join(
         d,
-        egg(m - vec3(0.100, -0.304, 0.322), vec3(0.120, 0.122, 0.126)),
-        0.060,
+        egg(m - vec3(0.100, -0.302, 0.322), vec3(0.115, 0.118, 0.121)),
+        0.100,
     );
     d = join(
         d,
@@ -284,16 +284,20 @@ pub fn head(q: Vec3) -> f32 {
         egg(m - vec3(0.135, -0.250, -0.055), vec3(0.117, 0.250, 0.190)),
         0.080,
     );
-    // The mouth, cut in deep in front and running out in a furrow behind.
+    // The mouth, cut in deep in front and running out behind in a soft furrow
+    // that wanders down the cheek.
     let line = mouth(q);
-    let deep = 0.030 * smooth(0.13, 0.26, q.z) + 0.013 * smooth(0.0, 0.05, q.z);
+    let deep = 0.030 * smooth(0.13, 0.26, q.z) + 0.006;
     let gap = (line.abs() - 0.0016).max(-d - deep);
-    let on = smooth(-0.005, 0.03, q.z);
+    let on = smooth(0.100, 0.200, q.z);
     d = cut(
         d,
         gap + 0.05 * (1.0 - on),
-        0.010 + 0.008 * smooth(0.22, 0.10, q.z),
+        0.010 + 0.008 * smooth(0.26, 0.14, q.z),
     );
+    let x = line + 0.030 * noise(q * 9.0) + 0.008 * noise(q * 27.0);
+    let x = x / if x > 0.0 { 0.030 } else { 0.016 };
+    d += 0.0105 * (-x * x).exp() * smooth(-0.015, 0.045, q.z) * (1.0 - on);
     d = socket(d, m);
     // A nostril: a slanted opening in a raised rim, wide open now, up and
     // ahead. The air goes down and back from it.
@@ -332,7 +336,7 @@ pub fn head(q: Vec3) -> f32 {
             d += 0.0036 * on * smooth(0.0052, 0.0012, root(q).0);
             // Between the pits the muzzle is all bumps.
             let own = q * 78.0 + 0.35 * flow(q * 40.0);
-            d += 0.0042 * on * (seams(own, 0.55) - 0.3) - 0.0020 * on * noise(q * 45.0);
+            d += 0.0030 * on * (seams(own, 0.55) - 0.3) - 0.0020 * on * noise(q * 45.0);
         }
         d += 0.0022 * noise(q * 21.0) + 0.0011 * noise(q * 47.0);
     }
@@ -342,7 +346,7 @@ pub fn head(q: Vec3) -> f32 {
 /// Where the bristles stand: on the lips and the front of the chin.
 #[must_use]
 pub fn snout(q: Vec3) -> f32 {
-    smooth(0.20, 0.36, q.z) * smooth(-0.150, -0.260, q.y)
+    smooth(0.16, 0.42, q.z) * smooth(-0.130, -0.330, q.y)
 }
 
 const PORES: f32 = 0.0150;
@@ -379,7 +383,7 @@ pub fn face_dye(q: Vec3) -> (Vec3, f32) {
     let low = smooth(-0.36, -0.56, q.y + 0.03 * blot);
     c = blush(c, 0.60 * low);
     let lip = smooth(0.030, 0.0, mouth(q).abs() + 0.008 * blot) * smooth(-0.02, 0.05, q.z);
-    c = blush(c, 0.45 * lip * smooth(0.12, 0.24, q.z));
+    c = blush(c, 0.16 * lip * smooth(0.12, 0.24, q.z));
     // Their pits are dark, the nostrils pink within.
     let on = snout(q);
     if on > 0.0 {
@@ -913,13 +917,13 @@ fn cheek(q: Vec3) -> f32 {
     let sway = 0.042 * noise(q * 8.0) + 0.010 * noise(q * 21.0);
     let one = |[at, deep, wide, low]: [f32; 4]| {
         let x = q.z - at - 0.16 * (q.y + 0.20) - sway;
-        let x = if x > 0.0 { x / wide } else { -x / (1.9 * wide) };
-        let on = smooth(-0.075, -0.150, q.y) * smooth(low - 0.06, low + 0.05, q.y);
+        let x = if x > 0.0 { x / (0.5 * wide) } else { -x / wide };
+        let on = smooth(-0.060, -0.230, q.y) * smooth(low - 0.06, low + 0.05, q.y);
         deep * on * (-x * x).exp()
     };
     [
-        [-0.020, 0.0085, 0.040, -0.37],
-        [-0.085, 0.0050, 0.026, -0.40],
+        [-0.020, 0.0075, 0.062, -0.37],
+        [-0.100, 0.0050, 0.045, -0.40],
         [-0.140, 0.0026, 0.014, -0.34],
     ]
     .map(one)
@@ -1055,7 +1059,7 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
     if on > 0.0 {
         let (face, w) = face_dye(q);
         c = c.lerp(face * (1.0 - 0.35 * smooth(0.004, 0.012, cheek(q))), on);
-        wet += (w - wet) * on;
+        wet += (w + 0.35 * snout(q) - wet) * on;
     }
     if m.y < 0.10 {
         let n = nail(m);
@@ -1075,8 +1079,8 @@ pub fn wrinkle(p: Vec3) -> f32 {
     let m = both(p);
     let leg = smooth(0.60, 0.40, m.y);
     // Cells drawn out up and down on the body, across on the legs.
-    let shape = vec3(1.0, 0.62 + 0.75 * leg, 1.15 - 0.35 * leg);
-    -0.000_75 * seams(bend * shape * 125.0, 0.36) - 0.000_25 * seams(bend * shape * 260.0, 0.34)
+    let shape = vec3(1.0, 0.30 + 1.05 * leg, 1.15 - 0.55 * leg);
+    -0.000_62 * seams(bend * shape * 175.0, 0.42) - 0.000_25 * seams(bend * shape * 260.0, 0.34)
 }
 
 /// The body of one, as a game needs it.

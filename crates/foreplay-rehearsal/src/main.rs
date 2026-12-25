@@ -5,7 +5,7 @@
 //! Rehearsal: point it at a folder of animations and it studies and trains.
 //!
 //! ```text
-//! cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swings]
+//! cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swimmers] [--swings]
 //! cargo run --release -p foreplay-rehearsal -- pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--include PAT] [--exclude PAT] FOLDER...
 //! cargo run --release -p foreplay-rehearsal -- inspect PACK.fipack
 //! ```
@@ -21,7 +21,7 @@ use foreplay_rehearsal::pack::{
     train_and_export, without_copies,
 };
 use foreplay_rehearsal::rights::{Right, Rights};
-use foreplay_rehearsal::{animal, fit, learn, measure, read, report, swings};
+use foreplay_rehearsal::{animal, fit, learn, measure, read, report, swimmer, swings};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -48,7 +48,7 @@ fn run() -> Result<(), String> {
 
 fn print_usage() {
     println!(
-        "usage:\n  rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swings]\n  rehearse pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV] [--include PAT] [--exclude PAT] FOLDER...\n  rehearse inspect PACK.fipack"
+        "usage:\n  rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swimmers] [--swings]\n  rehearse pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV] [--include PAT] [--exclude PAT] FOLDER...\n  rehearse inspect PACK.fipack"
     );
 }
 
@@ -219,6 +219,7 @@ fn run_pack(args: &[String]) -> Result<(), String> {
 fn run_legacy(raw_args: &[String]) -> Result<(), String> {
     let mut words = vec![];
     let (mut minutes, mut train, mut animals) = (2.0f32, true, false);
+    let mut swimmers = false;
     let mut weapons = false;
     let (mut size, mut against) = (128, None);
     let mut args = raw_args.iter();
@@ -246,16 +247,21 @@ fn run_legacy(raw_args: &[String]) -> Result<(), String> {
             }
             "--study" => train = false,
             "--animals" => animals = true,
+            "--swimmers" => swimmers = true,
             "--swings" => weapons = true,
             _ if a.starts_with("--") => return Err(format!("unknown option {a}")),
             _ => words.push(PathBuf::from(a)),
         }
     }
     let folder = words.first().ok_or(
-        "usage: rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swings]",
+        "usage: rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swimmers] [--swings]",
     )?;
     if !folder.is_dir() {
         return Err(format!("{} is not a folder", folder.display()));
+    }
+    if swimmers {
+        swimmer::study(folder);
+        return Ok(());
     }
     if animals {
         return animal::study(folder);

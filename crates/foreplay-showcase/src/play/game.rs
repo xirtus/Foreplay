@@ -1929,6 +1929,10 @@ impl Game for IslandGame {
             let perch = car.saddle()?.perch(car.footholds(&world)?, 0.022);
             Some((perch, Mat4::from_rotation_translation(car.rot, car.pos)))
         });
+        let at_it = matches!((&self.at_thing, &self.own_hands, &self.alive.crowd), (Some(AtThing { at_it: Some(_), .. }), Some(_), Some(_)));
+        if let Some(p) = &mut self.hero.person {
+            p.busy = at_it || self.playing && self.baller.is_some();
+        }
         let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
         let body = match (&self.at_thing, &mut self.own_hands, &self.alive.crowd) {
             (Some(AtThing { spot, at_it: Some((since, _)), .. }), Some(hands), Some(crowd)) => {

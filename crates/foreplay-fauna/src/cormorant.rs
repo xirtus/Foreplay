@@ -7,7 +7,7 @@ use crate::beak::{Bill, Lid, clouds, pebbles, seam, sheets, stubs, within};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
-    COVERT, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, Tail,
+    COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, Tail,
 };
 use crate::shape::spots;
 use crate::webfoot::{Foot, Toe};
@@ -396,6 +396,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         cut,
         skin,
         clear: 0.25,
+        wear: 1.0,
     },
     ball: 7.6,
     open: 5.3,
@@ -527,6 +528,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         speed: 14.0,
         way: &air::CORMORANT,
         span: 1.14,
+        tip: [0.16, 0.256],
         busy: true,
         waves: 0.0,
         bow: 0.0,
@@ -534,5 +536,6 @@ pub static DOUBLE_CRESTED: Kind = Kind {
     },
     hunt: Hunt::Chase,
     draft: 0.60,
+    face: Face::PLAIN,
     flipper: None,
 };

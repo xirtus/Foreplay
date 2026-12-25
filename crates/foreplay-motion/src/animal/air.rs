@@ -10,11 +10,13 @@
 //! When it is slow, as it leaves or comes in to land, it beats faster and
 //! wider and folds more ([`Way::beats`], [`Way::stroke`], `strain`).
 //!
-//! The wing leads with the arm and the hand follows. Its tip goes as far as
-//! was measured, whatever the bones of a body are: the joints are laid out for
-//! its own wing ([`Wing`]). While the wings push down they lift the trunk, so
-//! it is lowest in the middle of that stroke; the neck takes most of this
-//! away from the head.
+//! What the joints do is taken from films of real birds, traced picture by
+//! picture ([`Film`]): the arm goes down first with the hand still up, the hand
+//! hangs and sweeps ahead at the bottom, and on the way up the wrist leads
+//! while the hand trails below and behind it, until it flicks open at the top.
+//! A kind that nobody has traced takes the film of the bird most like it, and
+//! goes as far as a bird of its span does ([`reach`]). The trunk is highest
+//! after the way down; the neck takes some of this away from the head.
 //!
 //! Measured, unless a constant says "a guess":
 //! * beats a second: 32 kinds, with herring gull 3.05, brown pelican 3.01,
@@ -27,12 +29,21 @@
 //!   others 2020 (doi 10.1073/pnas.1907360117).
 //! * how far the wings go, [`reach`], 60 kinds: Nudds, Taylor and Thomas 2004
 //!   (doi 10.1098/rspb.2004.2838).
-//! * crows (from the magpie): the way down is more than half of the beat, the
-//!   wing folds hard on the way up at every speed: Tobalske and Dial 1996 (doi
-//!   10.1242/jeb.199.2.263).
-//! * how much of the wing stays open on the way up, 0.6 to 0.8 of it in most
-//!   birds that are not songbirds, 0.2 to 0.4 in some: Riskin and others 2012
-//!   (doi 10.1098/rspb.2012.0346).
+//! * the joints of a gull, a crane and a goose from in front, as two rods:
+//!   Liu, Kuykendoll, Rhew and Jones 2004, "Avian Wings", AIAA 2004-2186
+//!   (ntrs.nasa.gov/citations/20040075526).
+//! * the joints of a Dalmatian pelican: measured for this with Rushes in a slow
+//!   film, two beats with both wings, arm to 3 to 6 degrees, hand to 5 to 7.
+//! * how its arm and hand turn their front edges: from how broad both wings look
+//!   in 10 pictures of one beat, solved together with its heading and its bank
+//!   of 10 degrees; the lines miss single pictures by up to 11 degrees at the
+//!   arm and 20 at the hand. They dip on the way down and turn up by 40 to 60
+//!   degrees as the wing starts to rise.
+//! * a pelican with a camera on its beak beats 3.0 times a second, 3.25 just
+//!   after it took off, and holds its head level all the time.
+//! * how much the beats of a kind differ, [`Way::vary`]: Pennycuick 1990.
+//! * crows (from the magpie): the wing folds hard on the way up at every
+//!   speed: Tobalske and Dial 1996 (doi 10.1242/jeb.199.2.263).
 //! * taking off and landing against level flight, 8.9 beats a second to 6.6,
 //!   203 degrees to 176: pigeon, Berg and Biewener 2010 (doi
 //!   10.1242/jeb.038109).
@@ -42,36 +53,144 @@
 //! * the head moves a quarter as much as the trunk: whooper swan, Pete and
 //!   others 2015 (doi 10.1098/rsif.2015.0508).
 
-use bevy_math::{FloatExt as _, Quat};
+use bevy_math::{FloatExt as _, Quat, Vec3};
 use std::f32::consts::TAU;
 
-/// How much of the trunk's bobbing is left at the head.
-pub const HEAD: f32 = 0.25;
+/// How the wings of a real bird went through one beat, from 0 at the top. Each
+/// line is a mean, then sine and cosine of the beat, of twice the beat, and so
+/// on; angles in degrees against the trunk.
+#[derive(Debug)]
+pub struct Film {
+    /// From shoulder to wrist: above level, and back of straight out.
+    pub arm: [&'static [f32]; 2],
+    /// How far the wrist is from the shoulder, against a straight arm.
+    pub reach: &'static [f32],
+    /// From wrist to wingtip, as the arm.
+    pub hand: [&'static [f32]; 2],
+    /// How far the front edge of arm and hand is turned up.
+    pub turn: [&'static [f32]; 2],
+    /// Where in its lines the wingtip is at the top, and how much of the beat
+    /// is the way down from there.
+    pub top: f32,
+    pub down: f32,
+    /// How far the line from shoulder to wingtip goes from top to bottom, and
+    /// the span of that bird in metres.
+    pub range: f32,
+    pub span: f32,
+}
+
+const PELICAN_ARM_BACK: &[f32] = &[1.43, -3.62, 9.02, 0.88, 1.09, 0.65, -0.33];
+const PELICAN_TURN: [&[f32]; 2] = [
+    &[11.1, -16.4, 1.3, 6.3, -11.7],
+    &[11.5, -27.0, 5.5, 4.1, -17.7],
+];
+/// Feathers hide the elbow, so only the shape of this line is measured. That a
+/// wing at its longest reaches 0.965 of a straight one is a guess.
+const PELICAN_REACH: &[f32] = &[0.906, 0.061, 0.054, -0.025, 0.002];
+
+/// A Dalmatian pelican that flaps low over a lake.
+pub static PELICAN_FILM: Film = Film {
+    arm: [
+        &[9.00, -10.35, 21.79, -2.58, -5.32, 0.35, 0.90],
+        PELICAN_ARM_BACK,
+    ],
+    reach: PELICAN_REACH,
+    hand: [
+        &[-10.99, 26.09, 26.11, -5.97, 5.95, 0.09, 0.04],
+        &[6.50, 6.32, 18.58, -10.91, 2.92, -1.83, -1.59],
+    ],
+    turn: PELICAN_TURN,
+    top: 0.0,
+    down: 0.59,
+    range: 54.7,
+    span: 3.0,
+};
+
+/// A gull. In this and the next two the arm does not bend or sweep, and
+/// nothing turns: that is the pelican's.
+pub static GULL_FILM: Film = Film {
+    arm: [&[8.465, -8.537, 17.880, 1.090, -4.588], PELICAN_ARM_BACK],
+    reach: PELICAN_REACH,
+    hand: [
+        &[-8.843, 2.475, 27.493, -0.223, -1.570],
+        &[38.418, -28.055, 0.766, -4.103, 3.013],
+    ],
+    turn: PELICAN_TURN,
+    top: 0.978,
+    down: 0.486,
+    range: 41.9,
+    span: 1.36,
+};
+
+/// A crane.
+pub static CRANE_FILM: Film = Film {
+    arm: [&[8.307, -4.452, 25.391, -1.809, -0.589], PELICAN_ARM_BACK],
+    reach: PELICAN_REACH,
+    hand: [
+        &[-8.760, 12.889, 29.398, 1.894, 3.923],
+        &[32.231, -8.600, -0.343, 15.221, 2.691],
+    ],
+    turn: PELICAN_TURN,
+    top: 0.008,
+    down: 0.484,
+    range: 51.7,
+    span: 2.2,
+};
+
+/// A bar-headed goose.
+pub static GOOSE_FILM: Film = Film {
+    arm: [&[12.253, -3.715, 21.187, -0.643, -2.305], PELICAN_ARM_BACK],
+    reach: PELICAN_REACH,
+    hand: [
+        &[-7.834, 14.966, 28.572, -1.990, 3.845],
+        &[13.524, 4.749, 1.252, 4.314, -6.302],
+    ],
+    turn: PELICAN_TURN,
+    top: 0.016,
+    down: 0.536,
+    range: 51.1,
+    span: 1.5,
+};
+
+/// The value of a line of a [`Film`], and how far it is from its mean.
+fn line(of: &[f32], phase: f32) -> (f32, f32) {
+    let off = of[1..]
+        .chunks_exact(2)
+        .enumerate()
+        .map(|(k, c)| {
+            let (s, o) = (phase * TAU * (k + 1) as f32).sin_cos();
+            c[0] * s + c[1] * o
+        })
+        .sum();
+    (of[0], off)
+}
 
 /// How a kind beats its wings.
 #[derive(Clone, Copy, Debug)]
 pub struct Way {
     /// Beats a second on its way, and at its hardest.
     pub beats: [f32; 2],
-    /// How much of a beat is the way down.
-    pub down: f32,
-    /// How far the line from shoulder to wingtip goes from top to bottom, in
-    /// degrees, on its way and at its hardest.
-    pub stroke: [f32; 2],
-    /// How far the middle of the stroke is above level, in degrees: a guess.
-    pub high: f32,
-    /// How much of its reach the wing keeps half way up, likewise.
-    pub open: [f32; 2],
-    /// How far forearm and hand go on bending where the arm goes, against
-    /// it: a guess.
-    pub limp: [f32; 2],
-    /// How much of a beat the hand comes after the arm: a guess.
-    pub late: f32,
-    /// How hard a beat shakes the trunk from top to bottom, in g.
+    /// How much the beats differ from one to the next: a share of them.
+    pub vary: f32,
+    /// What its joints do, and how much harder than there it folds the hand.
+    pub film: &'static Film,
+    pub folds: f32,
+    /// Its span in metres: small birds beat wider than large ones.
+    pub span: f32,
+    /// How far the fingertips bend up under the load, in radians: from the
+    /// film for the pelican (its hand curves by about 30 degrees in all, 12 of
+    /// them made in), a guess for the others.
+    pub limp: f32,
+    /// How hard a beat shakes the trunk from top to bottom, in g, and how much
+    /// of that is left at the head.
     pub shake: f32,
+    pub head: f32,
     /// How the still wing is held against the one of its body at rest, in
     /// degrees: arm up, hand up, and how far it is bent back: a guess.
     pub still: [f32; 3],
+    /// How many degrees more it bends its gliding wings for each metre a
+    /// second of wind.
+    pub tucks: f32,
 }
 
 /// Beats a second of a bird on its way, from its weight in kilograms, its span
@@ -93,54 +212,52 @@ pub fn reach(span: f32) -> f32 {
 
 const GULL: Way = Way {
     beats: [3.05, 3.9],
-    down: 0.50,
-    stroke: [62.0, 74.0],
-    high: 8.0,
-    open: [0.66, 0.60],
-    limp: [0.30, 0.62],
-    late: 0.12,
+    vary: 0.042,
+    film: &GULL_FILM,
+    folds: 1.0,
+    span: 1.36,
+    limp: 0.20,
     shake: 2.0,
+    head: 0.5,
     // Its wrists are bent, and the hands hang a little.
     still: [5.0, -7.0, 14.0],
+    // Harvey and others 2019 (doi 10.1098/rsif.2018.0641).
+    tucks: 0.61,
 };
 
 /// The western gull, from the herring gull.
 pub const WESTERN_GULL: Way = GULL;
 
-/// The brown pelican: a heavy, slow beat of a wing that stays wide open.
+/// The brown pelican: a heavy, slow beat.
 pub const PELICAN: Way = Way {
     beats: [3.01, 3.5],
-    stroke: [55.0, 66.0],
-    high: 5.0,
-    open: [0.76, 0.66],
-    limp: [0.26, 0.55],
-    late: 0.12,
+    vary: 0.036,
+    film: &PELICAN_FILM,
+    span: 2.26,
+    limp: 0.32,
     shake: 1.5,
     still: [-1.0, -3.0, 6.0],
+    tucks: 0.0,
     ..GULL
 };
 
-/// The double-crested cormorant: short stiff wings that never rest.
+/// The double-crested cormorant: beats as steadily as a goose.
 pub const CORMORANT: Way = Way {
     beats: [5.03, 6.0],
-    stroke: [65.0, 76.0],
-    high: 6.0,
-    open: [0.70, 0.62],
-    limp: [0.22, 0.45],
-    late: 0.09,
+    vary: 0.027,
+    film: &GOOSE_FILM,
+    span: 1.16,
     shake: 1.1,
     still: [0.0, -2.0, 4.0],
+    tucks: 0.0,
     ..GULL
 };
 
-/// Terns row with long hands; the trunk goes up and down with every beat.
+/// Terns, cousins of the gulls: no two beats are alike (the royal tern's).
 pub const TERN: Way = Way {
     beats: [3.77, 5.2],
-    stroke: [67.0, 84.0],
-    high: 12.0,
-    open: [0.64, 0.60],
-    limp: [0.30, 0.80],
-    late: 0.14,
+    vary: 0.091,
+    span: 0.86,
     shake: 2.2,
     still: [3.0, -4.0, 14.0],
     ..GULL
@@ -150,27 +267,24 @@ pub const TERN: Way = Way {
 /// air with bent wings.
 pub const FRIGATEBIRD: Way = Way {
     beats: [2.24, 2.7],
-    stroke: [55.0, 66.0],
-    high: 9.0,
-    open: [0.66, 0.60],
-    limp: [0.36, 0.70],
-    late: 0.14,
+    vary: 0.022,
+    span: 2.29,
     shake: 1.7,
     still: [5.0, -8.0, 18.0],
+    tucks: 0.0,
     ..GULL
 };
 
-/// The Andean condor: hardly ever beats, and then stiffly, its long fingers
-/// bent up.
+/// The Andean condor: hardly ever beats, its long fingers bent up.
 pub const CONDOR: Way = Way {
     beats: [2.7, 2.9],
-    stroke: [52.0, 64.0],
-    high: 7.0,
-    open: [0.80, 0.70],
-    limp: [0.24, 0.50],
-    late: 0.11,
+    vary: 0.026,
+    film: &CRANE_FILM,
+    span: 2.9,
+    limp: 0.32,
     shake: 1.7,
     still: [3.0, 1.0, 0.0],
+    tucks: 0.0,
     ..GULL
 };
 
@@ -178,94 +292,83 @@ pub const CONDOR: Way = Way {
 /// shorter, by [`beats`]; a few deep strokes, then a glide on level wings.
 pub const EAGLE: Way = Way {
     beats: [2.9, 3.4],
-    down: 0.52,
-    stroke: [56.0, 72.0],
-    high: 8.0,
-    open: [0.66, 0.58],
-    limp: [0.32, 0.66],
-    late: 0.12,
+    vary: 0.013,
+    span: 2.16,
     shake: 1.8,
     still: [2.0, 0.0, 6.0],
+    ..CONDOR
 };
 
-/// The turkey vulture (1.55 kg, 2.99 beats a second): loose, deep strokes that
-/// look too much for it, and it glides with its wings held up in a V.
+/// The turkey vulture (1.55 kg, 2.99 beats a second): it glides with its wings
+/// held up in a V.
 pub const VULTURE: Way = Way {
     beats: [2.99, 3.5],
-    stroke: [59.0, 72.0],
-    high: 12.0,
-    open: [0.68, 0.60],
-    limp: [0.36, 0.68],
-    late: 0.14,
+    vary: 0.026,
+    span: 1.69,
     shake: 1.8,
     still: [11.0, 2.0, 4.0],
-    ..EAGLE
+    ..CONDOR
 };
 
 /// The American crow: rows steadily, and shuts its wings hard on the way up.
 pub const CROW: Way = Way {
     beats: [4.8, 6.3],
-    down: 0.54,
-    stroke: [69.0, 86.0],
-    high: 11.0,
-    open: [0.52, 0.50],
-    limp: [0.32, 0.72],
-    late: 0.12,
-    shake: 2.0,
+    vary: 0.05,
+    folds: 1.25,
+    span: 0.92,
+    limp: 0.28,
     still: [4.0, 0.0, 8.0],
+    tucks: 0.0,
+    ..GULL
 };
 
 /// The great horned owl: broad wings, deep soft beats.
 pub const OWL: Way = Way {
     beats: [3.64, 4.4],
-    down: 0.52,
-    stroke: [62.0, 80.0],
-    high: 8.0,
-    open: [0.62, 0.55],
-    limp: [0.34, 0.70],
-    late: 0.13,
+    vary: 0.05,
+    span: 1.30,
+    limp: 0.28,
     shake: 2.4,
     still: [-1.0, -2.0, 0.0],
-};
-
-/// The American flamingo: fast for its size, the wings nearly straight.
-pub const FLAMINGO: Way = Way {
-    beats: [4.3, 5.0],
-    stroke: [61.0, 72.0],
-    high: 5.0,
-    open: [0.74, 0.64],
-    limp: [0.24, 0.50],
-    late: 0.10,
-    shake: 1.2,
-    still: [0.0, -2.0, 3.0],
+    tucks: 0.0,
     ..GULL
 };
 
-/// The scarlet macaw: quick beats that stay low, from pointed wings.
+/// The American flamingo: fast for its size, as steady as a goose.
+pub const FLAMINGO: Way = Way {
+    beats: [4.3, 5.0],
+    vary: 0.05,
+    film: &GOOSE_FILM,
+    span: 1.42,
+    shake: 1.2,
+    // As the whooper swan's.
+    head: 0.25,
+    still: [0.0, -2.0, 3.0],
+    tucks: 0.0,
+    ..GULL
+};
+
+/// The scarlet macaw: quick beats of pointed wings.
 pub const MACAW: Way = Way {
     beats: [4.9, 6.2],
-    down: 0.52,
-    stroke: [66.0, 82.0],
-    high: 3.0,
-    open: [0.60, 0.54],
-    limp: [0.28, 0.66],
-    late: 0.11,
+    vary: 0.05,
+    span: 1.04,
     shake: 1.8,
     still: [-2.0, -4.0, 8.0],
+    tucks: 0.0,
+    ..GULL
 };
 
 /// The keel-billed toucan: a burst of whirring beats, then it sinks on open
 /// wings.
 pub const TOUCAN: Way = Way {
     beats: [9.5, 11.0],
-    down: 0.54,
-    stroke: [77.0, 92.0],
-    high: 10.0,
-    open: [0.54, 0.50],
-    limp: [0.26, 0.60],
-    late: 0.10,
+    vary: 0.05,
+    span: 0.54,
     shake: 2.2,
     still: [2.0, -2.0, 4.0],
+    tucks: 0.0,
+    ..GULL
 };
 
 /// How a bird flies under water: with both strokes of a wing that has become a
@@ -303,45 +406,46 @@ pub struct Wing {
     pub bones: [f32; 3],
 }
 
-/// One joint: how far it lifts what hangs on it, and how far it turns that
-/// back, in radians.
+/// One joint: how far it lifts what hangs on it, how far it turns that back,
+/// and how far it turns its front edge up, in radians.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bend {
     pub up: f32,
     pub back: f32,
+    pub roll: f32,
 }
 
 /// What a wing does at one moment.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Limb {
-    /// Shoulder, elbow and wrist.
-    pub joints: [Bend; 3],
-    /// How far the front edge of the hand is turned down.
-    pub twist: f32,
-    /// How far the hand hangs down along its own length: folded on the way up,
-    /// it trails behind and below the wrist.
-    pub hang: f32,
+    /// The turns of shoulder, elbow and wrist of a left wing.
+    pub joints: [Quat; 3],
     /// How far the air bends the fingertips up.
     pub tip: f32,
-    /// How far the trunk is above its way, in metres.
+    /// How far the trunk is above its way, in metres, and how far its nose
+    /// goes up, in radians.
     pub rise: f32,
+    pub nod: f32,
 }
 
 impl Limb {
     /// Shoulder, elbow, wrist and tip of a left wing that lies along +x.
     #[must_use]
-    pub fn places(&self, wing: Wing) -> [bevy_math::Vec3; 4] {
-        let mut all = [bevy_math::Vec3::ZERO; 4];
+    pub fn places(&self, wing: Wing) -> [Vec3; 4] {
+        let mut all = [Vec3::ZERO; 4];
         let mut turn = Quat::IDENTITY;
-        for (k, (bend, long)) in self.joints.iter().zip(wing.bones).enumerate() {
-            turn *= bend.turn(1.0);
-            if k == 2 {
-                turn *= Quat::from_rotation_z(-self.hang);
-            }
-            all[k + 1] = all[k] + turn * bevy_math::Vec3::X * long;
+        for (k, (joint, long)) in self.joints.iter().zip(wing.bones).enumerate() {
+            turn *= *joint;
+            all[k + 1] = all[k] + turn * Vec3::X * long;
         }
         all
     }
+}
+
+/// The same turn on the other wing.
+#[must_use]
+pub fn mirrored(turn: Quat) -> Quat {
+    Quat::from_xyzw(turn.x, -turn.y, -turn.z, turn.w)
 }
 
 impl Bend {
@@ -349,24 +453,23 @@ impl Bend {
     /// +x, and -1 on the right. Back is -z.
     #[must_use]
     pub fn turn(&self, side: f32) -> Quat {
-        Quat::from_rotation_z(self.up * side) * Quat::from_rotation_y(self.back * side)
+        Quat::from_rotation_z(self.up * side)
+            * Quat::from_rotation_y(self.back * side)
+            * Quat::from_rotation_x(-self.roll)
     }
-}
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// Shoulder, elbow and wrist of a wing that is folded: the elbow comes ahead,
 /// the wrist goes back.
 const FOLD: [f32; 3] = [0.38, -0.62, 1.40];
 
-/// How far a hand hangs for how far it is folded: a guess, from pictures.
-const HANG: f32 = 0.42;
+/// How much wider a beat is at its hardest: 203 degrees for 176.
+const HARD: f32 = 1.15;
 
-/// The most a wing folds in the air.
-const TIGHT: f32 = 1.45;
+/// When in a beat the trunk is highest and its nose is up, and how far that
+/// goes up: from the pelican.
+const HIGHEST: f32 = 0.62;
+const NOD: f32 = 0.018;
 
 impl Way {
     /// Beats a second when it works so hard, from 0 to 1.
@@ -375,92 +478,88 @@ impl Way {
         self.beats[0].lerp(self.beats[1], strain)
     }
 
-    /// How far the arm has gone, 1 at the top and -1 at the bottom.
-    fn swings(&self, phase: f32) -> f32 {
-        let p = phase.rem_euclid(1.0);
-        let p = if p < self.down {
-            0.5 * p / self.down
-        } else {
-            0.5 + 0.5 * (p - self.down) / (1.0 - self.down)
-        };
-        (p * TAU).cos()
+    /// How far the line to its wingtip goes from top to bottom, in degrees.
+    #[must_use]
+    pub fn stroke(&self, strain: f32) -> f32 {
+        self.film.range * self.wider(strain)
     }
 
-    /// How far it has folded its wing: it begins as the wing gets to the
-    /// bottom, is shut half way up, and open again at the top.
-    fn shuts(&self, phase: f32) -> f32 {
-        let up = (phase.rem_euclid(1.0) - self.down) / (1.0 - self.down);
-        smooth(-0.16, 0.42, up) * smooth(1.0, 0.52, up)
+    fn wider(&self, strain: f32) -> f32 {
+        reach(self.span) / reach(self.film.span) * 1.0f32.lerp(HARD, strain)
+    }
+
+    /// Its joints as filmed, at `phase` of a beat.
+    fn filmed(&self, wing: Wing, phase: f32, wide: f32) -> [Quat; 3] {
+        let film = self.film;
+        let p = phase + film.top;
+        let up = |of| {
+            let (mean, off) = line(of, p);
+            (mean + wide * off).to_radians()
+        };
+        let back = |of, k: f32| {
+            let (mean, off) = line(of, p);
+            (k * (mean + off)).to_radians()
+        };
+        let [upper, fore, _] = wing.bones;
+        let (mean, off) = line(film.reach, p);
+        let far = (mean + off).min(0.985) * (upper + fore);
+        // A triangle of shoulder, elbow and wrist, the elbow behind.
+        let corner = |a: f32, b: f32, c: f32| ((a * a + b * b - c * c) / (2.0 * a * b)).acos();
+        let at = [corner(upper, far, fore), corner(fore, far, upper)];
+        let turn = |of: [&'static [f32]; 2], roll, k| {
+            Bend {
+                up: up(of[0]),
+                back: back(of[1], k),
+                roll: back(roll, 1.0),
+            }
+            .turn(1.0)
+        };
+        // The arm turns as one, its elbow with it.
+        let arm = turn(film.arm, film.turn[0], 1.0);
+        let hand = turn(film.hand, film.turn[1], self.folds);
+        let fore = arm * Quat::from_rotation_y(-at[1]);
+        [
+            arm * Quat::from_rotation_y(at[0]),
+            Quat::from_rotation_y(-at[0] - at[1]),
+            fore.inverse() * hand,
+        ]
     }
 
     /// The wing at `phase` of a beat (0 at the top) that is so full, 0 on
     /// still wings, when it works so hard, each from 0 to 1.
     #[must_use]
     pub fn limb(&self, wing: Wing, phase: f32, full: f32, strain: f32) -> Limb {
-        let [arm, fore, hand] = wing.bones;
-        let long = arm + fore + hand;
-        // How much further the tip goes than the arm, all joints together.
-        let [bow, flap] = self.limp;
-        let gain = 1.0 + bow * (fore + hand) / long + flap * hand / long;
-        // At its middle the hand is behind, so the arm goes a bit further.
-        let swing = 0.5 * self.stroke[0].lerp(self.stroke[1], strain).to_radians() / gain * 1.04;
-        let shut = full * self.folded(wing, self.open[0].lerp(self.open[1], strain));
-        let shut = shut * self.shuts(phase);
-        let calm = 1.0 - full;
-        let still = self.still.map(f32::to_radians);
-        let turn = |late: f32| full * swing * self.swings(phase - late);
-        let bent = |k: usize| FOLD[k] * (shut + calm * still[2] / FOLD[2]);
-        let joints = [
+        let [up, hand, bent] = self.still.map(f32::to_radians);
+        let still = [(up, 0), (0.0, 1), (hand, 2)].map(|(up, k)| {
             Bend {
-                up: turn(0.0) + full * self.high.to_radians() + calm * still[0],
-                back: bent(0),
-            },
-            Bend {
-                up: bow * turn(0.5 * self.late) - 0.04 * full,
-                back: bent(1),
-            },
-            Bend {
-                up: flap * turn(self.late) + calm * still[1],
-                back: bent(2),
-            },
-        ];
-        // The hand pulls ahead on the way down and slips through on the way up.
-        let quick = self.swings(phase - self.late + 0.25);
-        // Up while the wings are down. The push is strongest half way down.
+                up,
+                back: FOLD[k] * bent / FOLD[2],
+                roll: 0.0,
+            }
+            .turn(1.0)
+        });
+        let beat = self.filmed(wing, phase, self.wider(strain));
+        let mut joints = still;
+        for (j, b) in joints.iter_mut().zip(beat) {
+            *j = j.slerp(b, full);
+        }
+        // 1 where a bird pushes hardest, half way down, and -1 on the way up.
+        let push = |phase: f32| {
+            let (p, down) = (phase.rem_euclid(1.0), self.film.down);
+            if p < down {
+                (0.5 * p / down * TAU).sin()
+            } else {
+                -(0.5 * (p - down) / (1.0 - down) * TAU).sin()
+            }
+        };
         let round = self.rate(strain) * TAU;
-        let push = 0.5 * full * self.shake * 9.81;
+        let sway = ((phase - HIGHEST) * TAU).cos();
         Limb {
             joints,
-            twist: -0.20 * full * quick,
-            hang: HANG * shut,
-            tip: -0.24 * full * self.swings(phase + 0.25) * smooth(1.2, 0.0, shut),
-            rise: push / (round * round) * self.swings(phase + 0.25),
+            tip: self.limp * full * (0.45 + 0.55 * push(phase + 0.04)),
+            rise: 0.5 * full * self.shake * 9.81 / (round * round) * sway,
+            nod: -NOD * full * sway,
         }
-    }
-
-    /// How far a wing is folded that keeps so much of its reach.
-    #[must_use]
-    pub fn folded(&self, wing: Wing, open: f32) -> f32 {
-        let long: f32 = wing.bones.iter().sum();
-        let keeps = |shut: f32| {
-            let mut turned = 0.0;
-            let mut out = 0.0;
-            for (bone, bend) in wing.bones.iter().zip(FOLD) {
-                turned += bend * shut;
-                out += bone * turned.cos();
-            }
-            out / long
-        };
-        let (mut low, mut high) = (0.0, TIGHT);
-        for _ in 0..12 {
-            let mid = 0.5 * (low + high);
-            if keeps(mid) > open {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        0.5 * (low + high)
     }
 }
 
