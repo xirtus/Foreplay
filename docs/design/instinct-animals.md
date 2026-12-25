@@ -341,6 +341,35 @@ Deer graze as cattle do, which is a guess, as are the pluck and how far the head
 goes aside. Sheep and goats bite three to four times as fast as cattle (Mulvenna
 and others 2018) and need a `Grazes` of their own when they come.
 
+## Stalking and pouncing (`animal::pounce`)
+
+Cats and the fox creep up low and leap on what they hunt. When to do it is
+decided elsewhere (Eris, or the game); this is only how.
+
+- `Intent::low(1.0)`: creep, or crouch and wait when the speed is 0.
+- `Walker::spring()`: how far it can leap at the speed it has now, in metres.
+- `Walker::leap(to)`: gather, push off, fly, land with the forefeet on `to`, and
+  go on. It says no when that is too far, or when it lies or is in the air.
+- `Walker::leaping()`: how far through the leap it is, 0 to 1, or none.
+- `Walker::strikes()`: the forefeet are down on the target.
+
+Measured: creeping, the hips go from 0.70 to 0.50 of the length of the legs at the
+same speed, and a forefoot lands 0.30 of a stride after the hind foot on its side
+(Bishop and others 2008, doi 10.1371/journal.pone.0003808). A cat leaves the ground
+at up to 4.1 m/s (Harris and Steudel 2002, as quoted by others) after a push of some
+0.15 s (Zajac and others 1981). A fox leaves it at 40 degrees, give or take 6
+(Henry, Red Fox: The Catlike Canine), and rises 0.5 to 0.6 m (PMC11087747).
+
+Guessed: how the push grows with size, how a run flattens the leap, how low a cat
+can crouch when it stands still, how it gathers itself, how much speed a landing
+takes. Nobody seems to have measured the leap of a big cat at its prey.
+
+The feet find back into their stride after a leap like something with weight
+(`Late` in fauna `gait.rs`). The same goes when an animal sets off or stops:
+before, a foot in the air could snap to its new place there.
+
+Look: `fauna_stills OUT.png puma creep|wait|pounce|leap 8`.
+
 ## Soft arms (`animal::arms`)
 
 `Octopus` has eight arms (or as many as it is built with) that point anywhere at
