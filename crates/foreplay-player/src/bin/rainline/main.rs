@@ -965,9 +965,29 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
         let close = if hunter == Species::Eagle { [3.0, 1.6] } else { [7.0, 2.5] };
         // A cat takes its time: four minutes and more.
         let (mut crept, mut waited, mut leapt, mut whom) = (0, 0, 0, None);
-        for n in 0..6000 {
+        let mut held = 0;
+        for n in 0..12_000 {
             wild.frame(0.05, None);
             time += 0.05;
+            // Then how it holds on, brings it down and eats.
+            if let Some(([k, i], [since, down], eats)) = wild.catch(hunter) {
+                whom = None;
+                let parts = [(since, 0.05), (since, 0.3), (since, 0.7), (down, 0.4), (down, 1.5), (down, 20.0)];
+                if let Some((t, from)) = parts.get(held) {
+                    if t >= from {
+                        held += 1;
+                        shoot(&wild, i, far, &format!("{name}-held-{held}"), time)?;
+                    }
+                }
+                if eats {
+                    for _ in 0..60 {
+                        wild.frame(0.05, None);
+                    }
+                    shoot(&wild, k, far, &format!("{name}-eats"), time)?;
+                    break;
+                }
+                continue;
+            }
             // What it does step by step, and its leap from take-off to landing.
             if let Some(([k, i], now, leap)) = wild.stalker(hunter) {
                 whom = Some(i);
@@ -1014,7 +1034,7 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
                     shoot(&wild, i, far, &format!("{name}-{shots}"), time)?;
                 }
             }
-            if n == 5999 {
+            if n == 11_999 {
                 println!("{name}: not caught");
             }
         }
