@@ -39,6 +39,7 @@ pub(super) fn grow(style: &Style, seed: u64, lod: LandLod) -> LandMesh {
             LandPlant::WoodFern => wood_fern(style, seed, lod),
             LandPlant::Mangrove => mangrove(seed, lod),
             LandPlant::Bamboo => bamboo(style, seed, lod),
+            LandPlant::CoconutPalm => super::palm::grow(style, seed, lod),
             LandPlant::Moss => moss(style, seed, lod),
             LandPlant::Mushrooms => mushrooms(style, seed, lod),
             LandPlant::BeechLitter | LandPlant::OakLitter => litter(style, seed, lod),
@@ -70,6 +71,7 @@ fn shape(style: &Style, mesh: &mut LandMesh, seed: u64, _lod: LandLod) {
             plant,
             LandPlant::BlueGrama
                 | LandPlant::Bamboo
+                | LandPlant::CoconutPalm
                 | LandPlant::Mushrooms
                 | LandPlant::Moss
                 | LandPlant::BeechLitter
@@ -77,7 +79,7 @@ fn shape(style: &Style, mesh: &mut LandMesh, seed: u64, _lod: LandLod) {
                 | LandPlant::Twigs
         );
     let spread = matches!(plant.sort(), super::Sort::Tree | super::Sort::Fern)
-        && plant != LandPlant::Bamboo
+        && !matches!(plant, LandPlant::Bamboo | LandPlant::CoconutPalm)
         && plant.understory().is_none();
     let field = Field {
         size: if grown {
@@ -99,6 +101,7 @@ fn size_of(plant: LandPlant) -> (f32, f32) {
     match plant {
         LandPlant::Mangrove => (5.2, 2.2),
         LandPlant::Bamboo => (11.0, 1.6),
+        LandPlant::CoconutPalm => (12.0, 4.5),
         LandPlant::WoodFern => (0.36, 0.42),
         LandPlant::SwordFern => (0.52, 0.66),
         LandPlant::LadyFern => (0.44, 0.56),
