@@ -222,7 +222,7 @@ impl Beast {
                 // Locks are laid as it stands, where the skin of the nape stretches too.
                 // Those on a pig are pale at the end.
                 let colour = if sparse {
-                    colour.lerp(vec3(0.90, 0.86, 0.83), 0.85 * smooth(0.15, 0.4, colour.max_element()))
+                    colour.lerp(vec3(0.90, 0.855, 0.865), 0.85 * smooth(0.15, 0.4, colour.max_element()))
                 } else {
                     colour
                 };

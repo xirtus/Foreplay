@@ -3,7 +3,7 @@
 //! The ball itself is one of ours, from `foreplay-eyes`, with the iris and
 //! pupil of the animal.
 
-use crate::coat::smooth;
+use crate::coat::{noise, smooth};
 use crate::flesh::{Body, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::plan::{Plan, bone, dice};
@@ -600,6 +600,19 @@ impl Plan {
             let [end, full] = slit.bare(a);
             let dark = smooth(end, full, s).max(points(pos));
             skin.colour = skin.colour.lerp(slit.skin, dark);
+            if self.name == "pig" {
+                // Mauve where the skin is thinnest, and a tear has dried in a
+                // thin line down from the corner at the nose.
+                let thin = 0.55 * smooth(0.62, 0.10, s) * self.skin.pale();
+                skin.colour = skin.colour.lerp(vec3(0.46, 0.265, 0.270), thin);
+                let q = vec2((pos - at).dot(nose), (pos - at).dot(up)) / r;
+                let bend = 1.24 - 0.10 * (q.y + 0.2) + 0.05 * (q.y * 5.0).sin();
+                let tear = smooth(0.20, 0.06, (q.x - bend).abs())
+                    * smooth(0.02, -0.20, q.y)
+                    * smooth(-2.0, -1.5, q.y);
+                skin.colour = skin.colour.lerp(vec3(0.085, 0.030, 0.022), 0.95 * tear);
+                skin.hair *= 1.0 - 0.8 * tear;
+            }
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if wolf {
                 smooth(0.04, 0.26, s)
@@ -614,6 +627,9 @@ impl Plan {
             (skin.bones, skin.weights) = (bare.bones, bare.weights);
             skin
         });
+        if self.name == "pig" {
+            self.brow(body, at, [nose, up, gaze], side, fine);
+        }
         // The third lid: a soft wet cushion in the corner at the nose.
         if let Some(haw) = slit.haw {
             let mid = slit.ends[0] - 0.06;
@@ -662,6 +678,57 @@ impl Plan {
                 hair
             });
         }
+    }
+
+    /// The bare, grey patch of fine folds that a pig has over each eye, where
+    /// the brow wrinkles under the ear. Finer than the skin of the head can be.
+    fn brow(&self, body: &mut Body, at: Vec3, [nose, up, gaze]: [Vec3; 3], side: f32, fine: f32) {
+        let k = self.skin.size;
+        let mid = at + (up * 0.044 - nose * 0.012) * k;
+        // Its long axis falls to the back.
+        let long = (up * 0.76 + nose * 0.65).normalize();
+        let short = gaze.cross(long) * side;
+        let place = |x: f32, y: f32| {
+            let bow = 0.004 * (1.0 - x * x);
+            let mut p = mid + (long * (0.036 * x) + short * (0.0155 * y + bow)) * k;
+            for _ in 0..8 {
+                let lean = slope(&self.flesh, p).dot(gaze).max(0.35);
+                p -= gaze * field(&self.flesh, p) / lean;
+            }
+            let ragged = 0.30 * noise(vec3(x * 5.0, y * 3.0, side), self.seed + 64);
+            let edge = smooth(1.0, 0.70, x.hypot(y) + ragged.abs());
+            // Folds run across it, bent and forked, no two alike.
+            let q = vec3(x * 2.0, y * 0.8, side);
+            let wave = 36.0 * x + 4.0 * y + 6.0 * noise(q * 1.1, self.seed + 61);
+            let fold = (0.5 + 0.5 * wave.sin()).powf(0.6);
+            let deep = 0.75 + 0.5 * noise(q * 2.3 + 4.0, self.seed + 62);
+            (p, edge, fold * deep, noise(q * 5.0, self.seed + 63))
+        };
+        let (nu, nv) = ((170.0 * fine) as usize + 10, (26.0 * fine) as usize + 6);
+        let raise = |x: f32, y: f32| {
+            let (p, edge, fold, _) = place(x, y);
+            p + gaze * k * (-0.0012 + edge * (0.0020 + 0.0016 * fold))
+        };
+        Self::sheet(body, nu, nv, side < 0.0, |u, v| {
+            let (x, y) = (u * 2.0 - 1.0, v * 2.0 - 1.0);
+            // A round patch out of a square one.
+            let (x, y) = (x * (1.0 - 0.5 * y * y).sqrt(), y * (1.0 - 0.5 * x * x).sqrt());
+            let e = 0.006;
+            let (_, edge, fold, stain) = place(x, y);
+            let pos = raise(x, y);
+            let du = raise(x + e, y) - raise(x - e, y);
+            let dv = raise(x, y + e) - raise(x, y - e);
+            let normal = du.cross(dv).normalize_or(gaze);
+            let normal = if normal.dot(gaze) < 0.0 { -normal } else { normal };
+            let mut skin = self.dress(pos, slope(&self.flesh, pos).normalize_or(gaze));
+            skin.normal = normal;
+            let grey = vec3(0.115, 0.090, 0.085).lerp(vec3(0.44, 0.345, 0.320), fold.min(1.0));
+            let show = smooth(0.05, 0.75, edge + 0.25 * stain) * (0.35 + 0.65 * self.skin.pale());
+            skin.colour = skin.colour.lerp(grey, 0.80 * show);
+            skin.hair *= 1.0 - smooth(0.15, 0.9, edge);
+            skin.rough = 0.62;
+            skin
+        });
     }
 
     /// The slit of each animal, from photographs.
@@ -743,17 +810,17 @@ impl Plan {
             // A short slit deep under the brow, with bare pink edges that run on
             // to a long tear corner.
             (AnimalEye::Pig, _) => Slit {
-                up: 0.50,
+                up: if self.name == "boar" { 0.50 } else { 0.56 },
                 low: 0.54,
-                ends: [1.36, 1.10],
+                ends: if self.name == "boar" { [1.36, 1.10] } else { [1.22, 1.06] },
                 level: if self.name == "boar" { 1.0 } else { 0.78 },
                 dark: if self.name == "boar" { [0.62, 1.00, 0.80] } else { [0.45, 0.85, 0.60] },
                 dive: 0.36,
-                reach: 1.15,
-                sink: 0.74,
+                reach: if self.name == "boar" { 1.15 } else { 1.70 },
+                sink: if self.name == "boar" { 0.74 } else { 0.82 },
                 thick: 0.145,
                 fold: 0.15,
-                crease: 0.085,
+                crease: if self.name == "boar" { 0.085 } else { 0.13 },
                 haw: Some(vec3(0.30, 0.120, 0.095)),
                 ..round
             },

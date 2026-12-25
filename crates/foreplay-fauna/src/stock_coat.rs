@@ -2,7 +2,7 @@
 
 use crate::coat::{Skin, Spot, noise, smooth};
 use crate::plan::{Bone, bone, dice};
-use bevy_math::{Vec3, vec3};
+use bevy_math::{Vec2, Vec3, vec3};
 
 /// Breeds of cow, by their coat and their build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +168,7 @@ pub(crate) struct Coat {
 }
 
 const WHITE: Vec3 = vec3(0.70, 0.655, 0.58);
-const PINK: Vec3 = vec3(0.730, 0.515, 0.485);
+const PINK: Vec3 = vec3(0.730, 0.510, 0.505);
 const BLACK: Vec3 = vec3(0.0135, 0.0110, 0.0100);
 
 fn blend(c: &mut Vec3, to: Vec3, k: f32) {
@@ -512,9 +512,16 @@ impl Skin {
                 let dark = matches!(breed, Sty::Saddleback | Sty::Berkshire);
                 let red = breed == Sty::Duroc;
                 // Down in the cup it is dark, and earth and wax lie there.
-                let deep =
-                    smooth(0.50, 0.26, up + 0.05 * self.tint) * smooth(0.50, 0.16, across.abs());
-                let thin = vec3(0.84, 0.455, 0.420).lerp(vec3(0.030, 0.016, 0.013), 0.95 * deep);
+                let q = vec3(across * 3.0, up * 4.0, 0.0);
+                let ragged =
+                    0.30 * noise(q, self.seed + 71) + 0.15 * noise(q * 3.0, self.seed + 72);
+                let deep = Vec2::new((across - 0.05) / 0.62, (up - 0.34) / 0.31).length();
+                let deep = smooth(1.05, 0.45, deep + ragged);
+                // Dusky at the edges, where the sun and the flies get at it.
+                let dusk = 0.5 * rim * smooth(0.1, 0.9, 0.5 + ragged * 2.0);
+                let thin = vec3(0.70, 0.270, 0.245)
+                    .lerp(vec3(0.300, 0.190, 0.140), dusk)
+                    .lerp(vec3(0.014, 0.008, 0.009), 0.98 * deep);
                 let c = match (dark, red) {
                     (true, _) => vec3(0.030, 0.026, 0.026),
                     (_, true) => vec3(0.230, 0.085, 0.040),
@@ -523,7 +530,11 @@ impl Skin {
                 };
                 return Spot {
                     colour: c,
-                    hair: if inside { 0.003 + 0.012 * rim } else { 0.010 } * self.size,
+                    hair: if inside {
+                        0.003 * (1.0 - deep) + 0.008 * rim
+                    } else {
+                        0.010
+                    } * self.size,
                     rough: 0.50,
                 };
             }
@@ -660,6 +671,15 @@ impl Skin {
     /// Whether its skin shows through a few thin hairs.
     pub fn sparse(&self) -> bool {
         matches!(self.stock.map(|c| c.kind), Some(Kind::Pig(_)))
+    }
+
+    /// How pale a pig's bare skin is: 1 pink, 0 black.
+    pub fn pale(&self) -> f32 {
+        match self.stock.map(|c| c.kind) {
+            Some(Kind::Pig(Sty::LargeWhite | Sty::OldSpot)) => 1.0,
+            Some(Kind::Pig(Sty::Duroc)) => 0.4,
+            _ => 0.0,
+        }
     }
 
     /// Grizzled bristles: black at the root, straw at the tip.
@@ -894,7 +914,11 @@ impl Skin {
         let dust = smooth(0.05, 0.75, noise(q * 4.5 + 9.0, self.seed + 8))
             * smooth(0.86, 0.60, q.y)
             * f32::from(u8::from(!face));
-        blend(&mut c, vec3(0.560, 0.390, 0.265), 0.45 * dust * (1.0 - dark));
+        blend(
+            &mut c,
+            vec3(0.575, 0.375, 0.285),
+            0.75 * dust * (1.0 - dark),
+        );
         // It lies in the mud.
         let mud = smooth(0.30, 0.02, q.y + 0.06 * p.w) * 0.55
             + 0.25 * smooth(0.35, 0.7, noise(q * 6.0, self.seed + 14)) * smooth(0.62, 0.35, q.y);
@@ -911,20 +935,9 @@ impl Skin {
             blend(
                 &mut c,
                 vec3(0.60, 0.270, 0.235),
-                0.70 * flush * (1.0 - dark),
+                0.40 * flush * (1.0 - dark),
             );
             hair *= 1.0 - 0.6 * smooth(1.4, 0.7, eye);
-            // Folds over the brow, with dust in them.
-            let (up, back) = (m.y - 152.0, m.z + 188.0);
-            let brow = smooth(1.0, 0.45, vec3(0.0, up / 15.0, back / 22.0).length())
-                * smooth(30.0, 42.0, m.x.abs());
-            let fold = smooth(0.1, 0.9, ((up + 0.35 * back) * 0.85 + 2.0 * p.w).sin());
-            blend(
-                &mut c,
-                vec3(0.30, 0.235, 0.215),
-                0.75 * brow * fold * (1.0 - dark),
-            );
-            hair *= 1.0 - 0.7 * brow;
             let disc = smooth(-6.0, 6.0, m.z - 0.22 * (m.y - 16.0) - 27.0);
             if disc > 0.0 {
                 let pore = cells(vec3(m.x, m.y, 0.0) / 3.4, self.seed);

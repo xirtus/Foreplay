@@ -555,7 +555,7 @@ impl Plan {
         let across = up.cross(open);
         let k = self.skin.size;
         // A pig's cup is open above the skin, on a stalk.
-        let sunk = if self.name == "pig" { -0.05 } else { 0.06 };
+        let sunk = if self.name == "pig" { -0.12 } else { 0.06 };
         // A horse's is a tube for its first part.
         let shut = 0.40 * (self.ear[1] - 2.35);
         // Broad ears are round at the tip.
@@ -568,7 +568,10 @@ impl Plan {
                 .max(0.0)
                 .powf(blunt);
             let r = self.ear[0] * tall * leaf + 0.0012 * k;
-            let a = v * (self.ear[1] + (1.15 - self.ear[1]) * ((u - shut) / (1.0 - shut)).max(0.0));
+            let over = ((u - shut) / (1.0 - shut)).max(0.0);
+            // A pig's stands open down to its root.
+            let round = if self.name == "pig" { 1.45 } else { self.ear[1] };
+            let a = v * (round + (1.15 - round) * over);
             let mut bend = open * (-0.012 * k * u * u);
             let mut r = r;
             if self.name == "pig" {
@@ -581,13 +584,38 @@ impl Plan {
                     + open * 0.05 * tall * smooth(0.55, 1.0, u).powi(2);
                 // The outer half is the broader one, and hangs a little.
                 r *= 1.0 + 0.28 * low * smooth(-0.2, 1.0, v * side) - 0.10 * smooth(0.3, 1.0, -v * side);
-                bend -= up * 0.10 * tall * low * smooth(0.2, 1.0, v * side);
+                bend -= up * 0.27 * tall * low * smooth(0.1, 1.0, v * side);
                 let ridge = (v * 7.5 + 1.2 * u).cos() * smooth(0.85, 0.50, v.abs());
                 r *= 1.0 + 0.075 * ridge * smooth(0.04, 0.22, u) * smooth(0.85, 0.45, u);
             }
             let round = -open * a.cos() + across * a.sin();
             b.head + up * tall * (u - sunk) + bend + open * r * 0.6 + round * (r + thick * leaf)
         };
+        if self.name == "pig" {
+            // The head makes room for the cup: skin that would stand in it goes
+            // back behind its wall.
+            let skin = body.under.len();
+            for v in &mut body.vertices[..skin] {
+                let d = v.pos - b.head;
+                let (u, out) = (d.dot(up) / tall + sunk, d.dot(open));
+                if !(0.0..0.8).contains(&u) || out.abs() > 0.07 * k {
+                    continue;
+                }
+                let side = d.dot(across);
+                // Wall at the nearest place across.
+                let wall = (-12..=12)
+                    .map(|i| place(i as f32 / 12.0, u, 0.0) - b.head)
+                    .min_by(|p, q| (p.dot(across) - side).abs().total_cmp(&(q.dot(across) - side).abs()));
+                let Some(wall) = wall.filter(|w| (w.dot(across) - side).abs() < 0.006 * k) else {
+                    continue;
+                };
+                let deep = out - wall.dot(open) + 0.005 * k;
+                if deep > 0.0 {
+                    v.pos -= open * deep * smooth(0.0, 0.10, u);
+                    v.hair = 0.0;
+                }
+            }
+        }
         for inside in [false, true] {
             let thick = if inside { 0.0 } else { 0.0022 * k };
             let (nx, ny) = ((22.0 * fine) as usize + 4, (30.0 * fine) as usize + 4);
