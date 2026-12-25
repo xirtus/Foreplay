@@ -9,8 +9,8 @@ pub(crate) fn of(name: &str) -> Option<Way> {
     Some(match name {
         "grey wolf" => land::DOG,
         "lynx" | "bobcat" | "mountain lion" | "leopard" | "tiger" | "lion" | "lioness" => land::CAT,
-        "riding horse" => land::HORSE,
-        "white-tailed doe" | "white-tailed buck" => land::DEER,
+        "riding horse" | "zebra" => land::HORSE,
+        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" => land::DEER,
         "brown bear" => land::BEAR,
         "raccoon" => land::RACCOON,
         "house mouse" => land::MOUSE,

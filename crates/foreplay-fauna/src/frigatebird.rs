@@ -409,6 +409,7 @@ pub static MAGNIFICENT: Kind = Kind {
             sole: vec3(0.170, 0.090, 0.075),
             joint: vec3(0.095, 0.055, 0.050),
             horn: [vec3(0.060, 0.048, 0.044), vec3(0.014, 0.013, 0.013)],
+            blot: (Vec3::ZERO, 0.0),
         },
         tucked: 350.0,
     },
@@ -425,4 +426,5 @@ pub static MAGNIFICENT: Kind = Kind {
     },
     hunt: Hunt::Snatch,
     draft: 0.00,
+    flipper: None,
 };

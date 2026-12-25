@@ -1506,6 +1506,14 @@ mod tests {
     }
 
     #[test]
+    fn no_two_people_share_a_name() {
+        // `cast_member` would find the first of them only.
+        for c in all_cast() {
+            assert!(std::ptr::eq(cast_member(c.name).unwrap(), c), "{} is somebody else too", c.name);
+        }
+    }
+
+    #[test]
     fn every_cast_member_builds_with_known_sliders() {
         for (name, _) in WOMAN.iter().chain(MAN).chain(V3_NOSE) {
             assert!(crate::SCULPT_CONTROLS.contains(name), "{name}");

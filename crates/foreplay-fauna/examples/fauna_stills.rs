@@ -590,7 +590,11 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     use foreplay_fauna as f;
     let name = get(2, "otter");
     let mut body = match name.as_str() {
-        "sealion" => f::sea_lion::grow(),
+        "seal" => f::seal_life::Frame::new(f::seal::HARBOUR).grow(&f::seal::SILVER),
+        "bull" => f::seal_life::Frame::new(f::elephant_seal::BULL).grow(&f::elephant_seal::SCARRED),
+        "cow" => f::seal_life::Frame::new(f::elephant_seal::COW).grow(&f::elephant_seal::FAWN),
+        "pup" => f::seal_life::Frame::new(f::elephant_seal::PUP).grow(&f::elephant_seal::SLEEK),
+        "sealion" => f::seal_life::Frame::new(f::sea_lion::LION).grow(&f::sea_lion::WET),
         "white" => f::shark::GREAT_WHITE.grow(),
         "leopard" => f::leopard::grow(),
         "ray" => f::batray::grow(),
@@ -710,8 +714,20 @@ fn main() {
         "bear" => Plan::bear(seed),
         "raccoon" => Plan::raccoon(seed),
         "mouse" => Plan::mouse(seed),
+        "hare" => Plan::hare(seed, 0.0),
+        "squirrel" => Plan::squirrel(seed),
+        "elk" => Plan::elk(seed),
+        "elkcow" => Plan::elk_cow(seed),
+        "snowhare" => Plan::hare(seed, 1.0),
         "wolf" => Plan::wolf(seed),
         "lynx" => Plan::lynx(seed),
+        "puma" => Plan::puma(seed),
+        "lion" => Plan::lion(seed),
+        "lioness" => Plan::lioness(seed),
+        "tiger" => Plan::tiger(seed),
+        "leopard" => Plan::leopard(seed),
+        "bobcat" => Plan::bobcat(seed),
+        "zebra" => Plan::zebra(seed),
         "hippo" => Plan::hippo(seed),
         _ => Plan::deer(3),
     };
@@ -725,7 +741,7 @@ fn main() {
         body.indices.len() / 3
     );
     let depth = get(6, "skin");
-    let bones = (depth != "skin").then(|| plan.skeleton(0.007 * plan.hip));
+    let bones = (depth != "skin").then(|| plan.skeleton(if get(4, "side") == "head" { 0.003 } else { 0.007 } * plan.hip));
     let inside = (depth == "organs").then(|| {
         let all = plan.innards(0.006 * plan.hip);
         for o in all.organs.iter().filter(|o| o.litres > 0.0) {

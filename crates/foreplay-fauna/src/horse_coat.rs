@@ -19,6 +19,8 @@ pub struct Paint {
     pub socks: [f32; 4],
     /// Width of the white down the face, and how far down it runs, 0..1.
     pub blaze: [f32; 2],
+    /// A zebra's stripes, instead of all of it.
+    pub stripes: bool,
 }
 
 impl Paint {
@@ -29,6 +31,12 @@ impl Paint {
         dapple: 0.10,
         socks: [0.0; 4],
         blaze: [0.0; 2],
+        stripes: false,
+    };
+    pub(crate) const STRIPES: Self = Self {
+        mane: vec3(0.017, 0.013, 0.011),
+        stripes: true,
+        ..Self::PLAIN
     };
     pub const BAY: Self = Self::PLAIN;
     pub const CHESTNUT: Self = Self {
@@ -120,6 +128,9 @@ impl Skin {
         on: usize,
         bones: &[Bone],
     ) -> Spot {
+        if paint.stripes {
+            return self.zebra_at(q, n, on, bones);
+        }
         let w = noise(q * 14.0, self.seed + 1);
         let mottle = noise(q * 7.0, self.seed) * 0.07 + noise(q * 26.0, self.seed) * 0.05;
         let mut c = paint.body * (1.0 + mottle);
@@ -216,6 +227,9 @@ impl Skin {
     }
 
     pub(crate) fn horse_ear(&self, paint: &Paint, across: f32, up: f32, inside: bool) -> Spot {
+        if paint.stripes {
+            return self.zebra_ear(across, up, inside);
+        }
         let rim = smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up));
         let c = if inside {
             paint.body * 0.55 + 0.06
