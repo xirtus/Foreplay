@@ -16,6 +16,7 @@ use std::f32::consts::TAU;
 
 /// What makes one kind of ray: its shape, its colours and how it flies. In
 /// the plan of each one unit is the width of its disc and ahead is -x.
+#[derive(Debug)]
 pub struct Kind {
     /// The width of its disc in millimetres.
     pub wide: f32,
