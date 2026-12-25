@@ -290,7 +290,10 @@ impl Plan {
             ([242.0, -528.0, 164.0], 11.0),
             ([233.0, -550.0, 172.0], 2.5),
         ];
-        sheet.eye = [56.0, -290.0, 128.0];
+        sheet.eye = [60.0, -270.0, 122.0];
+        // Bright eyes that look out of the wool.
+        sheet.deep = 0.46;
+        sheet.eye_radius = 0.0240;
         sheet.mass = 900.0;
         sheet.ribs = 14;
         sheet.size = 1.0;
@@ -312,9 +315,9 @@ impl Plan {
             (
                 Mid(HEAD),
                 [0.0, -230.0, 128.0],
-                [0.0, -350.0, 158.0],
+                [0.0, -350.0, 150.0],
                 50.0,
-                66.0,
+                64.0,
                 1.30,
                 40.0,
             ),
@@ -327,7 +330,27 @@ impl Plan {
                 1.0,
                 26.0,
             ),
-        ] as [Row; 2]);
+            // The bony brow over each eye.
+            (
+                Side(HEAD),
+                [72.0, -318.0, 150.0],
+                [104.0, -262.0, 128.0],
+                20.0,
+                17.0,
+                1.0,
+                16.0,
+            ),
+            // A hollow is left between eye and cheek by the bone under it.
+            (
+                Side(HEAD),
+                [88.0, -236.0, 92.0],
+                [66.0, -150.0, 66.0],
+                20.0,
+                16.0,
+                1.0,
+                18.0,
+            ),
+        ] as [Row; 4]);
         let mut flesh = barrel();
         flesh.extend(skull.place(&rows));
         let mut sheet = ox(Kind::Buffalo, "buffalo", skull, flesh, 0.900);
@@ -425,7 +448,7 @@ fn wool(seed: u64, sheet: &Sheet) -> Vec<Lock> {
             120.0 + (84.0 + 66.0 * t) * round,
         ];
         // None may hang into the eyes.
-        if vec3(x.abs() * 140.0 - 124.0, p[1] + 285.0, p[2] - 128.0).length() < 92.0 {
+        if vec3(x.abs() * 140.0 - 134.0, p[1] + 268.0, p[2] - 122.0).length() < 104.0 {
             continue;
         }
         all.push(Lock {

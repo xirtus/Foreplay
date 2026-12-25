@@ -813,9 +813,10 @@ impl Plan {
         if self.name == "bull elk" {
             return self.grooved(body, path, &frames, fine);
         }
-        let rings = last.max(8) * if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 };
-        let round = if self.skin.stock.is_some() { 30.0 } else { 12.0 };
-        Self::sheet(body, (round * fine) as usize + 5, rings, false, |u, v| {
+        let boss = self.name == "buffalo" && fine > 0.6;
+        let rings = last.max(8) * if boss { 26 } else if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 };
+        let round = if boss { 110.0 } else if self.skin.stock.is_some() { 30.0 } else { 12.0 };
+        let at = |u: f32, v: f32| {
             let f = v * last as f32;
             let i = (f as usize).min(last - 1);
             let t = f - i as f32;
@@ -824,8 +825,25 @@ impl Plan {
             let a = u * std::f32::consts::TAU;
             let d = frames[i].0.lerp(frames[i + 1].0, t) * a.cos()
                 + frames[i].1.lerp(frames[i + 1].1, t) * a.sin();
+            (c, d, r)
+        };
+        Self::sheet(body, (round * fine) as usize + 5, rings, false, |u, v| {
+            let (c, d, r) = at(u, v);
             if self.skin.stock.is_some() {
-                return self.horn_at(c, d, r, v);
+                let mut horn = self.horn_at(c, d, r, v);
+                if boss {
+                    // The furrows catch the light.
+                    let near = |u: f32, v: f32| {
+                        let (c, d, r) = at(u, v);
+                        self.horn_at(c, d, r, v).pos
+                    };
+                    let (du, dv) = (0.004, 0.0025);
+                    let across = near(u + du, v) - near(u - du, v);
+                    let along = near(u, (v + dv).min(0.998)) - near(u, (v - dv).max(0.0));
+                    let n = across.cross(along).normalize_or(d);
+                    horn.normal = if n.dot(d) < 0.0 { -n } else { n };
+                }
+                return horn;
             }
             // Beaded and grooved, worn smooth and pale at the tips.
             let old = 1.0 - (0.0055 / r.max(0.001)).min(1.0);
@@ -859,16 +877,20 @@ impl Plan {
         // A boss is furrowed and pitted like bark.
         let boss = smooth(0.042, 0.060, r * k);
         let on = (c + d * r) * k;
-        let bark = noise(on * vec3(38.0, 60.0, 60.0), self.seed + 53)
-            + 0.55 * noise(on * vec3(95.0, 130.0, 130.0), self.seed + 54);
+        // Its furrows run outwards, bent and broken.
+        let bent = 0.55 * noise(on * 26.0, self.seed + 53);
+        let furrow = |at: Vec3, seed: u64| 1.0 - smooth(0.0, 0.30, noise(at + bent, self.seed + seed).abs());
+        let bark = 0.35 * noise(on * 24.0, self.seed + 55)
+            - 0.60 * furrow(on * vec3(42.0, 105.0, 105.0), 53)
+            - 0.35 * furrow(on * vec3(90.0, 230.0, 230.0), 54);
         let [root, middle, tip] = self.skin.horn();
         let colour = root
             .lerp(middle, smooth(0.0, 0.40, v))
             .lerp(tip, smooth(0.66, 0.90, v + 0.05 * ring));
         Vertex {
-            pos: c + d * r * (1.0 + 0.045 * ring * old + 0.075 * bark * boss) * if v > 0.999 { 0.05 } else { 1.0 },
+            pos: c + d * r * (1.0 + 0.045 * ring * old + 0.062 * bark * boss) * if v > 0.999 { 0.05 } else { 1.0 },
             normal: d.normalize_or(Vec3::Y),
-            colour: colour * (1.0 + (0.20 * ring + 0.12 * fine) * (0.35 + 0.65 * old) + 0.42 * bark * boss),
+            colour: colour * (1.0 + (0.20 * ring + 0.12 * fine) * (0.35 + 0.65 * old) + (0.50 * bark + 0.18) * boss),
             rough: 0.36 + 0.25 * old + 0.20 * boss,
             hair: 0.0,
             grain: Vec3::Y,

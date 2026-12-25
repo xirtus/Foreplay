@@ -727,7 +727,7 @@ impl Skin {
                 vec3(0.022, 0.019, 0.018),
             ],
             Some(Kind::Buffalo) => [
-                vec3(0.200, 0.180, 0.158),
+                vec3(0.205, 0.192, 0.176),
                 vec3(0.100, 0.097, 0.096),
                 vec3(0.020, 0.018, 0.017),
             ],
@@ -898,11 +898,11 @@ impl Skin {
                 c = dark.lerp(vec3(0.125, 0.096, 0.080), smooth(120.0, 230.0, m.y) * clump);
                 hair = 0.052 + 0.040 * smooth(-150.0, -330.0, m.z);
                 hair *= 0.25 + 0.75 * smooth(-40.0, -90.0, m.z);
-                let eye = m.distance(vec3(112.0, 126.0, -285.0));
-                hair *= 0.25 + 0.75 * smooth(24.0, 60.0, eye);
+                let eye = (m - vec3(130.0, 118.0, -268.0)).length();
+                hair *= 0.10 + 0.90 * smooth(34.0, 88.0, eye);
             }
         } else {
-            c = vec3(0.066, 0.060, 0.057) * (1.0 + 1.2 * p.mottle);
+            c = vec3(0.056, 0.053, 0.053) * (1.0 + 1.2 * p.mottle);
             hair = 0.011;
             // Dust and dry mud, thickest on the back and the flank.
             let cake = noise(q * 3.2, self.seed + 14)
@@ -924,8 +924,8 @@ impl Skin {
                 let eye = m.distance(vec3(106.0, 126.0, -285.0));
                 blend(
                     &mut c,
-                    vec3(0.075, 0.060, 0.050),
-                    0.6 * smooth(60.0, 36.0, eye + 6.0 * p.w),
+                    vec3(0.120, 0.104, 0.096),
+                    0.5 * smooth(52.0, 30.0, eye + 6.0 * p.w),
                 );
                 // Hair hangs from the jaw.
                 hair += 0.035 * smooth(-20.0, -70.0, m.y);
