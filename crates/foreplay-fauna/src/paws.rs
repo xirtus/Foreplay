@@ -2,7 +2,7 @@
 //! [`Plan`], and toes, claws and whiskers.
 
 use crate::coat::{Skin, smooth};
-use crate::flesh::{Body, Vertex, lie};
+use crate::flesh::{Body, FOLD, Vertex, field, lie};
 use crate::muscle::surface;
 use crate::plan::{Flesh, Gait, Limb, Plan, bone, dice, mirror};
 use crate::wild_coat::Wild;
@@ -285,7 +285,69 @@ impl Plan {
                 1.0
             };
             let fine = if s.dog.is_some() { 0.55 } else { 1.0 };
+            // Under hanging lips its corner does not show.
+            if out > 0.38 && s.dog.is_some_and(|look| look.folds.is_some()) {
+                continue;
+            }
             carve(w[0], w[1], deep * thin * fine, deep);
+        }
+        // The creases of a wrinkled face, seen from inside the skull.
+        if let Some(look) = &s.dog {
+            let set = |p: Vec3| v(look.skull.at([p.x, p.z, p.y]));
+            let inside = look.inside();
+            let big = look.skull.big;
+            for (deep, line) in look.creases() {
+                let end = line.len() - 1;
+                let bed: Vec<(Vec3, Vec3, f32)> = (0..=end * 6)
+                    .map(|i| {
+                        // Bent smoothly through its points, and running out
+                        // to nothing.
+                        let (k, t) = ((i / 6).min(end - 1), i as f32 / 6.0);
+                        let t = t - k as f32;
+                        let [a, b, c, d] =
+                            [k.max(1) - 1, k, k + 1, (k + 2).min(end)].map(|k| line[k]);
+                        let p = b
+                            + ((c - a) + ((a * 2.0 - b * 5.0 + c * 4.0 - d) + (b * 3.0 - a - c * 3.0 + d) * t) * t)
+                                * (0.5 * t);
+                        let left = (end * 6 - i) as f32 / 6.0;
+                        let from = if line[0].x == 0.0 { 1.0 } else { smooth(-0.3, 1.0, i as f32 / 6.0) };
+                        let deep = deep * big * smooth(-0.3, 1.6, left) * from;
+                        let out = (set(p) - set(inside)).normalize();
+                        // Met from outside, as the throat within is hollow.
+                        let mut on = set(p) + out * 0.05;
+                        for _ in 0..80 {
+                            let d = field(&skull, on);
+                            if d < 0.0005 {
+                                break;
+                            }
+                            on -= out * (0.7 * d).max(0.0005);
+                        }
+                        (on, out, deep)
+                    })
+                    .collect();
+                // A furrow with rounded edges, and the slit at its bottom.
+                for (up, r, soft) in [(0.30, 0.75, 0.45), (-0.42, 0.40, 0.25)] {
+                    if up < 0.0 && deep < 5.0 {
+                        continue;
+                    }
+                    for w in bed.windows(2) {
+                        let [(a, ra), (b, rb)] =
+                            [w[0], w[1]].map(|(on, out, deep)| (on + out * up * deep, r * deep));
+                        let sides = if a.x + b.x == 0.0 { 1 } else { 2 };
+                        for (a, b) in [(a, b), (mirror(a), mirror(b))].into_iter().take(sides) {
+                            hollows.push(Flesh {
+                                bone: bone::HEAD,
+                                a,
+                                b,
+                                ra,
+                                rb,
+                                wide: FOLD,
+                                soft: soft * ra.min(rb) / r,
+                            });
+                        }
+                    }
+                }
+            }
         }
         let mut plan = Self {
             name: s.name,

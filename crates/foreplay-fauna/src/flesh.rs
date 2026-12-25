@@ -75,6 +75,10 @@ pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
         .fold(1.0, |d, f| smin(d, f.distance(p), f.soft))
 }
 
+/// A hollow of this width is a fold in furred skin, not a mouth or a nostril:
+/// nothing in it is wet.
+pub(crate) const FOLD: f32 = 1.001;
+
 /// The flesh with its hollows cut out.
 pub(crate) fn carved(flesh: &[Flesh], hollows: &[Flesh], p: Vec3) -> f32 {
     hollows
@@ -332,7 +336,11 @@ impl Plan {
             let mut v = self.dress(p, n.normalize_or(Vec3::Y));
             // Bare, wet skin in the nostrils and between the lips.
             let deep = -field(&near, p);
-            let bare = smooth(0.0006, 0.0025, deep);
+            let mut bare = smooth(0.0006, 0.0025, deep);
+            if self.hollows.iter().any(|h| h.wide == FOLD) {
+                let to = |d: f32, h: &Flesh| if h.wide == FOLD { d } else { d.min(h.distance(p)) };
+                bare *= smooth(0.003, 0.001, self.hollows.iter().fold(1.0, to));
+            }
             let inner = (vec3(0.016, 0.009, 0.009) + lips * 0.12) * smooth(0.016, 0.001, deep);
             v.colour = v.colour.lerp(inner, bare);
             // Dark, moist skin along the lips and the rims of the nostrils.
@@ -340,7 +348,7 @@ impl Plan {
                 let wide = (h.ra * 2.4).clamp(thin, 0.0105) * lip;
                 smooth(wide, wide * 0.29, h.distance(p))
             };
-            let wet = self.hollows.iter().map(rim).fold(bare, f32::max);
+            let wet = self.hollows.iter().filter(|h| h.wide != FOLD).map(rim).fold(bare, f32::max);
             v.colour = v
                 .colour
                 .lerp(lips, wet * (1.0 - bare) * full);

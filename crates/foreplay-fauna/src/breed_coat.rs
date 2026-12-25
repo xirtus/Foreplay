@@ -18,11 +18,20 @@ impl Skin {
         let bare = (wide - x)
             .min(front)
             .min(m.y - low + 9.0 * smooth(3.0, 1.0, x));
+        // On a short face it is broad and round, and lies back.
+        let bare = if look.folds.is_some() {
+            let round = vec2(x / (half * 0.98), (m.y - 27.0) / 17.5).length();
+            (14.0 * (1.0 - round))
+                .max((2.2 - x).min(m.y + 4.0).min(27.0 - m.y))
+                .min(m.z + 26.0)
+        } else {
+            bare
+        };
         if p.on == bone::HEAD && bare > 0.0 && m.y < top + 8.0 {
             return Spot {
                 colour: look.bare * (1.0 + 1.5 * p.mottle),
                 hair: 0.0,
-                rough: 0.30,
+                rough: if look.folds.is_some() { 0.42 } else { 0.30 },
             };
         }
         let fleck = noise(p.q * vec3(150.0, 150.0, 90.0), self.seed + 5);
@@ -112,6 +121,10 @@ impl Skin {
                 * smooth(look.eye.y + 12.0, look.eye.y - 12.0, m.y);
             hair += 0.011 * ruff;
             hair *= 0.35 + 0.65 * smooth(13.0, 26.0, away);
+            // On a wrinkled face it is so short that every fold shows.
+            if look.folds.is_some() {
+                hair *= 0.55;
+            }
             // Pale over the eyes and on the cheeks and lips, deeper along the
             // middle of the forehead and on the bridge.
             let side = smooth(10.0, 40.0, m.x);
@@ -154,10 +167,31 @@ impl Skin {
             }
             if let Some((Dark::Pied, patch)) = look.dark {
                 // A patch over each eye and ear, white between and below them.
-                let out = smooth(13.0, 23.0, m.x + 5.0 * p.w + 0.10 * (m.y - look.eye.y));
-                let low = smooth(look.eye.y - 34.0, look.eye.y - 22.0, m.y + 5.0 * p.w);
+                let short = if look.folds.is_some() { 1.0 } else { 0.0 };
+                let from = 13.0 + 11.0 * short;
+                let out = smooth(
+                    from,
+                    from + 10.0,
+                    m.x + 5.0 * p.w + 0.10 * (m.y - look.eye.y),
+                );
+                let low = look.eye.y - 34.0 + 14.0 * short;
+                let low = smooth(low, low + 12.0, m.y + 5.0 * p.w);
                 let behind = smooth(look.eye.z + 15.0, look.eye.z + 4.0, m.z);
                 blend(&mut c, patch, out * low * behind * 0.95);
+                if look.folds.is_some() {
+                    // Black round the nose and on the lips, thinning out to
+                    // single hairs, and round the eyes, most below them.
+                    let black = vec3(0.020, 0.018, 0.018);
+                    let far = vec2(m.x * 0.90, m.y - 12.0).length() + 9.0 * p.w + 6.0 * fleck;
+                    let ahead = smooth(look.eye.z + 11.0, look.eye.z + 19.0, m.z);
+                    blend(&mut c, black, smooth(46.0, 27.0, far) * ahead * 0.93);
+                    let under = vec2(
+                        (m.x - look.eye.x + 1.0) / 19.0,
+                        (m.y - look.eye.y + 7.0) / 17.0,
+                    );
+                    let near = smooth(1.15, 0.65, under.length() + 0.25 * p.w + 0.12 * fleck);
+                    blend(&mut c, black, near * behind.max(0.8) * 0.90);
+                }
             }
             if let Some((Dark::Mask, black)) = look.dark {
                 // A dark cap comes down over the temples to the corners of the
@@ -218,6 +252,15 @@ impl Skin {
                 let bridge = smooth(15.0, 5.0, m.x + 4.0 * p.w) * muzzle;
                 blend(&mut c, vec3(0.050, 0.043, 0.040), bridge * 0.5);
             }
+            if look.folds.is_some() {
+                // Bare, darker skin shows where the face folds.
+                let (away, deep) = look.crease(m);
+                let deep = smooth(6.0, 1.5, away + 1.5 * p.w) * smooth(2.0, 8.0, deep);
+                blend(&mut c, vec3(0.110, 0.055, 0.042), deep * 0.62);
+                hair *= 1.0 - 0.45 * deep;
+                // Never bare: the smooth coat runs up to the lids.
+                hair = hair.max(0.0021);
+            }
             // Dark skin shows through round the eyes, most at the inner corner.
             let out = if d.x > 0.0 { 1.35 } else { 0.95 };
             let ring = vec2(
@@ -249,7 +292,8 @@ impl Skin {
             blend(
                 &mut c,
                 look.bare * 2.5,
-                smooth(40.0, 25.0, nose + 8.0 * p.w) * 0.45,
+                smooth(40.0, 25.0, nose + 8.0 * p.w)
+                    * if look.folds.is_some() { 0.0 } else { 0.45 },
             );
             let [z, y] = look.corner;
             let t = (m.z / z).clamp(0.0, 1.0);
