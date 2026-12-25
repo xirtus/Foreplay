@@ -162,7 +162,7 @@ fn sheet(d: &Dials) -> Sheet {
     s.hind = s.hind.map(|p| limb(p, back));
     // Without its ruff the neck stands up more steeply than a wolf's.
     let nape = put(s.spine[2]);
-    let mut on_neck = |p: [f32; 3]| {
+    let on_neck = |p: [f32; 3]| {
         let q = put(p);
         let (y, z) = (q[1] - nape[1], q[2] - nape[2]);
         let (s, c) = 0.30f32.sin_cos();
@@ -381,7 +381,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
         (Mid(HEAD), [0.0, -16.0, 31.0], [0.0, -3.5, 29.5], 10.5, 9.5, 2.20 * w, 9.0),
         (Mid(HEAD), [0.0, -12.0, 19.0], [0.0, -5.0, 18.5], 9.5, 8.2, 1.95 * w, 6.0),
     ];
-    rows.extend(skull.lay(&bone));
+    rows.extend(skull.place(&bone));
     // From under the jaw down to the breast.
     let under = skull.at([0.0, b(66.0), -20.0]);
     let throat = skull.at([0.0, b(120.0), -72.0]);
