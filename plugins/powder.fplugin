@@ -1,0 +1,34 @@
+{
+  "id": "powder",
+  "name": "Powder: skis on snow with depth and a memory",
+  "category": "gameplay",
+  "summary": "The ski showcase, first part: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink to the knee when they stand in fresh snow and rise when they are fast, carve and skid by what the snow can hold, stop across the hill, swallow moguls with their knees while the hips go nearly straight, and fall through a soft hollow to the rock.",
+  "status": "experimental",
+  "crate": "foreplay-powder",
+  "paths": [
+    "crates/foreplay-powder"
+  ],
+  "entry": [
+    "ski::Skier",
+    "ski::Wish",
+    "ski::Skis",
+    "slope::Slope",
+    "slope::Moguls"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "foreplay-snow"
+  ],
+  "tags": [
+    "physics",
+    "snow",
+    "sports"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-powder/README.md"
+  ],
+  "repo": "",
+  "notes": "No picture yet. Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The snow is foreplay_snow::cover."
+}

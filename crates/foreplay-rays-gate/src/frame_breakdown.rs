@@ -1,0 +1,586 @@
+//! Where a Rays House frame's time goes, measured with GPU timestamps.
+//!
+//! Two subjects:
+//! 1. The full unified renderer with every Rays House feature on (the gate's scene, at any
+//!    size): per-stage GPU times from [`RayPipeline`]'s timestamp marks, the unified
+//!    renderer's own encoders (geometry, lighting, Rays House seam, tonemap) from
+//!    `profile_frame`, and CPU times for submitting the frame and for waiting until the
+//!    GPU finished it.
+//! 2. The gate's 1080p bench (wavefront ReSTIR PT/PG at 960x540 plus the ForeplaySR
+//!    upscale to 1920x1080): GPU time of each half.
+//!
+//! The CPU clock is passed in, because SexOS's `Instant` only counts whole milliseconds;
+//! its gates program passes a calibrated TSC clock.
+
+use std::collections::BTreeMap;
+
+use bevy_math::{Mat4, Vec3};
+use foreplay_render::gpu_pathtracer::GpuPathCamera;
+use foreplay_render::gpu_visbuf_3dgs_sr::{ForeplaySrConfig, ForeplaySrUpscaler};
+use foreplay_render::rays_house::RayBackendKind;
+use foreplay_render::rays_house::pipeline::{NrcInferShader, RayShaderChoice};
+use foreplay_render::unified_pipeline::{
+    UnifiedPipelineConfig, UnifiedRayConfig, UnifiedReadbackMode, UnifiedRenderFrameInput,
+    UnifiedSceneRenderer,
+};
+use foreplay_render::wavefront_restir::{RestirConfig, RestirLight, WavefrontRestirEngine};
+use foreplay_render::{
+    ClusteredLight3D, GiEnvironment, HardwareDrawItem3D, PerspectiveCamera3D, PmremCubemap,
+    WgpuRenderDevice,
+};
+use wgpu::util::DeviceExt;
+
+/// Milliseconds since some fixed point.
+pub type MsClock = fn() -> f64;
+
+/// Median and 95th percentile of one measured quantity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MsStat {
+    pub name: String,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+}
+
+/// Result of [`rays_house_frame_breakdown`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameBreakdownReport {
+    pub adapter: String,
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    pub extra_cubes: u32,
+    pub backend_used: Option<RayBackendKind>,
+    /// CPU: start of `render_frame_zero_copy` until it returned (encode + submit).
+    pub cpu_submit: MsStat,
+    /// CPU: start of the frame until the GPU finished it (what a player waits for when
+    /// frames are not overlapped).
+    pub cpu_until_gpu_done: MsStat,
+    /// GPU: first to last Rays House mark.
+    pub rays_gpu_total: MsStat,
+    /// GPU: each Rays House stage, in frame order.
+    pub rays_stages: Vec<MsStat>,
+    /// GPU: the unified renderer's measured encoders, from `profile_frame`.
+    pub unified_encoders: Vec<MsStat>,
+    /// GPU: geometry start to tonemap end, from `profile_frame` (includes Rays House and gaps).
+    pub unified_span: MsStat,
+    /// Whether per-stage marks could be written on this device.
+    pub marks_available: bool,
+    /// The gate's 1080p bench: wavefront ReSTIR PT/PG at half size, GPU time.
+    pub bench_wavefront_gpu: Option<MsStat>,
+    /// The gate's 1080p bench: ForeplaySR upscale to full size, GPU time.
+    pub bench_sr_gpu: Option<MsStat>,
+    /// The gate's 1080p bench: CPU from first submit until the GPU finished.
+    pub bench_cpu_until_gpu_done: Option<MsStat>,
+}
+
+impl FrameBreakdownReport {
+    /// One line per measured quantity, for logs.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = vec![format!(
+            "breakdown adapter=\"{}\" res={}x{} frames={} extra_cubes={} backend={:?} marks={}",
+            self.adapter,
+            self.width,
+            self.height,
+            self.frames,
+            self.extra_cubes,
+            self.backend_used,
+            self.marks_available
+        )];
+        let mut push = |kind: &str, s: &MsStat| {
+            out.push(format!(
+                "{kind} {} p50_ms={:.3} p95_ms={:.3}",
+                s.name, s.p50_ms, s.p95_ms
+            ));
+        };
+        push("cpu", &self.cpu_submit);
+        push("cpu", &self.cpu_until_gpu_done);
+        push("gpu", &self.unified_span);
+        for s in &self.unified_encoders {
+            push("gpu.unified", s);
+        }
+        push("gpu", &self.rays_gpu_total);
+        for s in &self.rays_stages {
+            push("gpu.rays", s);
+        }
+        if let Some(s) = &self.bench_wavefront_gpu {
+            push("bench.gpu", s);
+        }
+        if let Some(s) = &self.bench_sr_gpu {
+            push("bench.gpu", s);
+        }
+        if let Some(s) = &self.bench_cpu_until_gpu_done {
+            push("bench.cpu", s);
+        }
+        out
+    }
+}
+
+fn stat(name: &str, mut v: Vec<f64>) -> MsStat {
+    v.sort_by(f64::total_cmp);
+    let pick = |q: f64| {
+        if v.is_empty() {
+            0.0
+        } else {
+            v[(((v.len() - 1) as f64) * q).round() as usize]
+        }
+    };
+    MsStat {
+        name: name.to_string(),
+        p50_ms: pick(0.5),
+        p95_ms: pick(0.95),
+    }
+}
+
+/// The competitive gate's unified scene and Rays House settings at `width` x `height`,
+/// plus `extra_cubes` small cubes in a grid for a busier scene.
+#[must_use]
+pub fn gate_unified_input(width: u32, height: u32, extra_cubes: u32) -> UnifiedRenderFrameInput {
+    let mut cam = PerspectiveCamera3D::new(
+        Vec3::new(0.0, 2.2, 4.2),
+        50.0,
+        (width as f32) / (height as f32),
+    );
+    cam.look_at(Vec3::ZERO, Vec3::Y);
+    let mut cfg = UnifiedPipelineConfig::default();
+    cfg.scene.gi = GiEnvironment::minimal_ambient([0.02, 0.025, 0.03], 0.25);
+    cfg.scene.gi.sky_pmrem = PmremCubemap::from_box_room([[0.05; 3]; 6], 16, 5);
+    cfg.scene.shadow.layer_resolution = 256;
+    cfg.enable_occlusion_culling = false;
+    cfg.enable_multimesh_indirect = false;
+    cfg.enable_ssgi = false;
+    cfg.enable_ssr = false;
+    cfg.enable_sss = false;
+    cfg.enable_volumetric_fog = false;
+    cfg.enable_decals = false;
+    cfg.enable_taa = false;
+    cfg.readback_mode = UnifiedReadbackMode::ZeroCopyGpuOnly;
+    cfg.rays = UnifiedRayConfig {
+        enable_rt_shadows: true,
+        enable_restir_di: true,
+        enable_rt_gi_bounce: true,
+        enable_foreplay_denoiser: true,
+        enable_foreplay_sr: true,
+        backend: RayBackendKind::WgpuRayQuery,
+        trace_resolution_scale: 0.5,
+        enable_haar_nrc: true,
+        enable_restir_pg: true,
+        enable_dgf_clusters: true,
+    };
+    let mut input = UnifiedRenderFrameInput::new(width, height, cam);
+    input.draw_items = vec![
+        HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0))
+                * Mat4::from_scale(Vec3::new(8.0, 1.0, 8.0)),
+            [0.8, 0.8, 0.8, 1.0],
+            0.7,
+            0.0,
+        ),
+        HardwareDrawItem3D::new_cube(
+            1.2,
+            Mat4::from_translation(Vec3::new(0.0, 0.6, 0.0)),
+            [0.85, 0.4, 0.25, 1.0],
+            0.45,
+            0.0,
+        ),
+    ];
+    let side = (extra_cubes as f32).sqrt().ceil().max(1.0) as u32;
+    for i in 0..extra_cubes {
+        let gx = (i % side) as f32 / side as f32 - 0.5;
+        let gz = (i / side) as f32 / side as f32 - 0.5;
+        input.draw_items.push(HardwareDrawItem3D::new_cube(
+            0.12,
+            Mat4::from_translation(Vec3::new(gx * 6.0, 0.06, gz * 6.0)),
+            [0.3 + 0.5 * (gx + 0.5), 0.5, 0.3 + 0.5 * (gz + 0.5), 1.0],
+            0.5,
+            0.0,
+        ));
+    }
+    input.lights = vec![ClusteredLight3D::point(
+        [0.0, 3.2, 0.0],
+        [1.0, 0.95, 0.9],
+        24.0,
+        15.0,
+        true,
+    )];
+    input.config = cfg;
+    input
+}
+
+fn wait_gpu(device: &wgpu::Device) {
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+}
+
+/// Measure where a Rays House frame's time goes. `frames` steady frames are measured after
+/// 3 warm-up frames; frames are not overlapped (each waits for the GPU).
+#[must_use]
+pub fn rays_house_frame_breakdown(
+    rd: &WgpuRenderDevice,
+    width: u32,
+    height: u32,
+    frames: u32,
+    extra_cubes: u32,
+    clock: MsClock,
+) -> FrameBreakdownReport {
+    let adapter = rd.adapter().map(|a| a.get_info().name).unwrap_or_default();
+    let (device, queue) = match (rd.device(), rd.queue()) {
+        (Some(d), Some(q)) => (d, q),
+        _ => {
+            return FrameBreakdownReport {
+                adapter,
+                width,
+                height,
+                frames: 0,
+                extra_cubes,
+                backend_used: None,
+                cpu_submit: stat("frame_submit", vec![]),
+                cpu_until_gpu_done: stat("frame_until_gpu_done", vec![]),
+                rays_gpu_total: stat("rays_total", vec![]),
+                rays_stages: vec![],
+                unified_encoders: vec![],
+                unified_span: stat("unified_span", vec![]),
+                marks_available: false,
+                bench_wavefront_gpu: None,
+                bench_sr_gpu: None,
+                bench_cpu_until_gpu_done: None,
+            };
+        }
+    };
+
+    let mut unified = UnifiedSceneRenderer::new(Some(rd));
+    let mut input = gate_unified_input(width, height, extra_cubes);
+    for f in 0..3u32 {
+        input.config.frame_index = f;
+        let _ = unified.render_frame_zero_copy(Some(rd), &input, None);
+        wait_gpu(device);
+    }
+    let marks_available = unified.ray_pipeline_mut().set_gpu_marks(device, true);
+
+    let mut submit = Vec::new();
+    let mut until_done = Vec::new();
+    let mut rays_total = Vec::new();
+    let mut stage_order: Vec<&'static str> = Vec::new();
+    let mut stage_ms: BTreeMap<&'static str, Vec<f64>> = BTreeMap::new();
+    let mut backend_used = None;
+    for f in 0..frames {
+        input.config.frame_index = 3 + f;
+        let t0 = clock();
+        let out = unified.render_frame_zero_copy(Some(rd), &input, None);
+        let t1 = clock();
+        wait_gpu(device);
+        let t2 = clock();
+        if let Ok(o) = &out {
+            backend_used = o.rt_backend_used;
+        }
+        submit.push(t1 - t0);
+        until_done.push(t2 - t0);
+        if let Some(m) = unified.ray_pipeline_mut().read_gpu_marks(device, queue) {
+            rays_total.push(m.total_ms);
+            for s in m.stages {
+                if !stage_ms.contains_key(s.name) {
+                    stage_order.push(s.name);
+                }
+                stage_ms.entry(s.name).or_default().push(s.ms);
+            }
+        }
+    }
+    unified.ray_pipeline_mut().set_gpu_marks(device, false);
+
+    // The unified renderer's own encoders (separate frames: profile_frame waits itself).
+    let mut enc_order: Vec<&'static str> = Vec::new();
+    let mut enc_ms: BTreeMap<&'static str, Vec<f64>> = BTreeMap::new();
+    let mut span = Vec::new();
+    for f in 0..frames {
+        input.config.frame_index = 3 + frames + f;
+        if let Ok(p) = unified.profile_frame(rd, &input) {
+            span.push(p.gpu_timeline_span_ms);
+            for c in p.commands {
+                if !enc_ms.contains_key(c.name) {
+                    enc_order.push(c.name);
+                }
+                enc_ms.entry(c.name).or_default().push(c.elapsed_ms);
+            }
+        }
+    }
+
+    let (bench_wf, bench_sr, bench_cpu) = gate_bench_breakdown(device, queue, frames, clock);
+
+    FrameBreakdownReport {
+        adapter,
+        width,
+        height,
+        frames,
+        extra_cubes,
+        backend_used,
+        cpu_submit: stat("frame_submit", submit),
+        cpu_until_gpu_done: stat("frame_until_gpu_done", until_done),
+        rays_gpu_total: stat("rays_total", rays_total),
+        rays_stages: stage_order
+            .iter()
+            .map(|n| stat(n, stage_ms.remove(n).unwrap_or_default()))
+            .collect(),
+        unified_encoders: enc_order
+            .iter()
+            .map(|n| stat(n, enc_ms.remove(n).unwrap_or_default()))
+            .collect(),
+        unified_span: stat("unified_span", span),
+        marks_available,
+        bench_wavefront_gpu: bench_wf,
+        bench_sr_gpu: bench_sr,
+        bench_cpu_until_gpu_done: bench_cpu,
+    }
+}
+
+/// The competitive gate's 1080p bench, split in its two halves with encoder timestamps.
+fn gate_bench_breakdown(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    frames: u32,
+    clock: MsClock,
+) -> (Option<MsStat>, Option<MsStat>, Option<MsStat>) {
+    let need = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+    if !device.features().contains(need) {
+        return (None, None, None);
+    }
+    let (tw, th, ow, oh) = (960u32, 540u32, 1920u32, 1080u32);
+    let tris = [
+        crate::make_quad_tris(4.0, 0.0, [0.0, 1.0, 0.0]),
+        crate::make_vertical_wall_tris(4.0, 4.0, -2.5, [0.0, 0.0, 1.0]),
+    ]
+    .concat();
+    let lights = vec![
+        RestirLight::point(Vec3::new(0.0, 2.2, -0.5), [1.0, 0.93, 0.86], 28.0),
+        RestirLight::point(Vec3::new(-1.8, 2.0, 0.5), [0.6, 0.8, 1.0], 14.0),
+    ];
+    let cam = GpuPathCamera {
+        origin: Vec3::new(0.0, 2.2, 4.2),
+        target: Vec3::new(0.0, 0.0, 0.0),
+        up: Vec3::Y,
+        fov_y_radians: 50.0_f32.to_radians(),
+        aspect_ratio: 1.0,
+        aperture: 0.0,
+        focus_dist: 4.5,
+    };
+    let cfg = RestirConfig::default();
+    let engine = WavefrontRestirEngine::new(cfg);
+    let mut adv = engine.advanced.clone();
+    adv.enable_restir_pt = true;
+    adv.enable_restir_pg = true;
+    let mut res = engine.prepare_resident(device, &tris, &[], &[], &lights, tw, th);
+    let mut sr = ForeplaySrUpscaler::new(ForeplaySrConfig::new(ow, oh, 0.5));
+    let hdr = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("breakdown_lowres_hdr"),
+        contents: bytemuck::cast_slice(&vec![[0.5_f32, 0.45, 0.4, 1.0]; (tw * th) as usize]),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let mv = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("breakdown_lowres_mv"),
+        contents: bytemuck::cast_slice(&vec![[0.0_f32, 0.0]; (tw * th) as usize]),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+        label: Some("breakdown_bench_ts"),
+        ty: wgpu::QueryType::Timestamp,
+        count: 3,
+    });
+    let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("breakdown_bench_resolve"),
+        size: 24,
+        usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("breakdown_bench_read"),
+        size: 24,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let ts = |i: u32| {
+        let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("breakdown_bench_ts_enc"),
+        });
+        e.write_timestamp(&qs, i);
+        queue.submit(Some(e.finish()));
+    };
+    for _ in 0..2 {
+        let _ = res.render_frame_resident(device, queue, &cfg, &adv, &cam, None, false);
+        let _ = sr.upscale_resident_buffers(device, queue, &hdr, &mv, 1);
+        wait_gpu(device);
+    }
+    let ns = f64::from(queue.get_timestamp_period());
+    let (mut wf, mut up, mut cpu) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..frames {
+        let t0 = clock();
+        ts(0);
+        let _ = res.render_frame_resident(device, queue, &cfg, &adv, &cam, None, false);
+        ts(1);
+        let _ = sr.upscale_resident_buffers(device, queue, &hdr, &mv, 1);
+        ts(2);
+        wait_gpu(device);
+        cpu.push(clock() - t0);
+        let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("breakdown_bench_resolve_enc"),
+        });
+        e.resolve_query_set(&qs, 0..3, &resolve, 0);
+        e.copy_buffer_to_buffer(&resolve, 0, &read, 0, 24);
+        queue.submit(Some(e.finish()));
+        let slice = read.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        wait_gpu(device);
+        if rx.recv().ok().and_then(Result::ok).is_some() {
+            if let Ok(view) = slice.get_mapped_range() {
+                let t: &[u64] = bytemuck::cast_slice(&view);
+                wf.push((t[1].saturating_sub(t[0]) as f64) * ns / 1.0e6);
+                up.push((t[2].saturating_sub(t[1]) as f64) * ns / 1.0e6);
+            }
+            read.unmap();
+        }
+    }
+    (
+        Some(stat("bench_wavefront_960x540", wf)),
+        Some(stat("bench_sr_to_1920x1080", up)),
+        Some(stat("bench_until_gpu_done", cpu)),
+    )
+}
+
+/// Haar-NRC inference: two shader variants on the same scene and frames, fresh renderers.
+/// Comparing a variant with itself measures the run-to-run noise of the GPU.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NrcInferAbReport {
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    /// GPU time of the inference pass, first run.
+    pub a: MsStat,
+    /// GPU time of the inference pass, second run.
+    pub b: MsStat,
+    /// Largest per-channel difference in the last frame's linear HDR image.
+    pub max_abs_diff: f32,
+    /// RMS difference over the last frame's linear HDR image.
+    pub rmse: f64,
+    /// Mean of the first image (to read `rmse` against).
+    pub mean: f64,
+}
+
+impl NrcInferAbReport {
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!(
+            "nrc_infer_ab a={} b={} res={}x{} frames={} a_p50_ms={:.3} a_p95_ms={:.3} b_p50_ms={:.3} b_p95_ms={:.3} max_abs_diff={:.6} rmse={:.7} mean={:.5}",
+            self.a.name,
+            self.b.name,
+            self.width,
+            self.height,
+            self.frames,
+            self.a.p50_ms,
+            self.a.p95_ms,
+            self.b.p50_ms,
+            self.b.p95_ms,
+            self.max_abs_diff,
+            self.rmse,
+            self.mean
+        )
+    }
+}
+
+/// Render `frames` frames twice, once with each inference shader, and compare.
+#[must_use]
+pub fn nrc_infer_ab(
+    rd: &WgpuRenderDevice,
+    width: u32,
+    height: u32,
+    frames: u32,
+    a: NrcInferShader,
+    b: NrcInferShader,
+) -> Option<NrcInferAbReport> {
+    let pick = |s| RayShaderChoice {
+        nrc_infer: s,
+        ..RayShaderChoice::default()
+    };
+    let mut r = shader_ab(rd, width, height, frames, pick(a), pick(b), "nrc_infer")?;
+    r.a.name = format!("{a:?}");
+    r.b.name = format!("{b:?}");
+    Some(r)
+}
+
+/// Render `frames` frames twice, once with each shader choice, and compare the last
+/// frame's linear HDR image. `stage` names the timed stage (a Rays House mark name).
+#[must_use]
+pub fn shader_ab(
+    rd: &WgpuRenderDevice,
+    width: u32,
+    height: u32,
+    frames: u32,
+    a: RayShaderChoice,
+    b: RayShaderChoice,
+    stage: &str,
+) -> Option<NrcInferAbReport> {
+    let device = rd.device()?;
+    let queue = rd.queue()?;
+    let run = |shader: RayShaderChoice| -> Option<(Vec<f64>, Vec<f32>)> {
+        let mut unified = UnifiedSceneRenderer::new(Some(rd));
+        let mut input = gate_unified_input(width, height, 0);
+        let mut times = Vec::new();
+        let mut last = Vec::new();
+        for f in 0..frames {
+            input.config.frame_index = f;
+            let capture = f + 1 == frames;
+            input.config.readback_mode = if capture {
+                UnifiedReadbackMode::BlockingCapture
+            } else {
+                UnifiedReadbackMode::ZeroCopyGpuOnly
+            };
+            if f == 0 {
+                // The pipeline exists only after the first frame; frame 0 runs the default.
+            } else if f == 1 {
+                let rp = unified.ray_pipeline_mut();
+                rp.set_shader_choice(shader);
+                rp.set_gpu_marks(device, true);
+            }
+            let out = unified.render_frame(Some(rd), &input).ok()?;
+            wait_gpu(device);
+            if f >= 1 {
+                if let Some(m) = unified.ray_pipeline_mut().read_gpu_marks(device, queue) {
+                    if let Some(s) = m.stages.iter().find(|s| s.name == stage) {
+                        times.push(s.ms);
+                    }
+                }
+            }
+            if capture {
+                last = out.hdr_rgba32f;
+            }
+        }
+        Some((times, last))
+    };
+    let (ta, ia) = run(a)?;
+    let (tb, ib) = run(b)?;
+    if ia.len() != ib.len() || ia.is_empty() {
+        return None;
+    }
+    let mut max_abs = 0.0f32;
+    let mut se = 0.0f64;
+    let mut sum = 0.0f64;
+    for (x, y) in ia.iter().zip(&ib) {
+        let d = (x - y).abs();
+        if d.is_finite() {
+            max_abs = max_abs.max(d);
+            se += f64::from(d) * f64::from(d);
+        }
+        sum += f64::from(*x);
+    }
+    let n = ia.len() as f64;
+    Some(NrcInferAbReport {
+        width,
+        height,
+        frames,
+        a: stat("a", ta),
+        b: stat("b", tb),
+        max_abs_diff: max_abs,
+        rmse: (se / n).sqrt(),
+        mean: sum / n,
+    })
+}
