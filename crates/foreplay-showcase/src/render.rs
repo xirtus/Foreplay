@@ -47,11 +47,14 @@ pub struct View {
 
 /// Name of the view from a driver's own eyes.
 pub const AT_THE_WHEEL: &str = "at the wheel";
+/// The same for eyes behind a weapon.
+pub const IN_HAND: &str = "in hand";
 
 impl View {
-    /// Nothing nearer than this is drawn (m). The driver's own arms are.
+    /// Nothing nearer than this is drawn (m). The driver's own arms are, and a
+    /// weapon with the hands on it.
     fn near(&self) -> f32 {
-        if self.name == AT_THE_WHEEL { 0.05 } else { NEAR }
+        if self.name == AT_THE_WHEEL || self.name == IN_HAND { 0.05 } else { NEAR }
     }
 }
 
