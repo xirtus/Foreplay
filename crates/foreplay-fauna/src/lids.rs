@@ -1286,7 +1286,7 @@ impl Plan {
             // A cat's: the upper lid nearly straight, a black rim as if drawn
             // with a pen, and a black corner that runs down beside the nose.
             (AnimalEye::Lynx, _) => Slit {
-                up: 0.42,
+                up: 0.35,
                 low: 0.56,
                 ends: [1.22, 1.12],
                 level: 0.70,

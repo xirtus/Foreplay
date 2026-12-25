@@ -388,12 +388,13 @@ impl Beast {
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
                 let on = usize::from(grown.vertices[ids[0]].bones[0]);
-                // On the face one coat goes over into the other hair by hair.
-                let deep = if on == bone::HEAD { 0.013 + 0.016 * rng.next() } else { 0.013 };
-                if layered(plan.name) && long > deep {
-                    // A ruff hangs; it does not bristle.
+                if layered(plan.name) && long > if on == bone::HEAD { 0.002 } else { 0.013 } {
+                    // Close on the face, in small locks; a ruff hangs and does not bristle.
                     let (stand, salt) = match on {
-                        bone::HEAD => (1.0 - 0.62 * smooth(0.024, 0.045, long), 0.4),
+                        bone::HEAD => {
+                            let deep = smooth(0.008, 0.022, long);
+                            (0.26 + deep * (0.74 - 0.62 * smooth(0.024, 0.045, long)), 0.10 + 0.30 * deep)
+                        }
                         bone::NAPE | bone::NECK => (0.55, 0.8),
                         _ => (STAND, 1.0),
                     };
@@ -747,9 +748,12 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, s
     let long = long * (0.86 + 0.20 * clump.2 + 0.12 * lock.2) * if guard { 0.84 + 0.22 * rng.next() } else { 0.50 + 0.22 * rng.next() };
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     let lean = flow(clump.1 * 53.0) * 0.34 + flow(lock.1 * 190.0) * 0.20 + flow(root * 5.0) * 0.22;
+    // Short hair lies closer and more alike.
+    let free = smooth(0.004, 0.020, long);
+    let lean = lean * (0.55 + 0.45 * free);
     let way = (lie + flat(lean)).normalize_or(lie);
-    let stand = stand + 0.65 * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 };
-    let start = (way + n * stand + own * if guard { 0.16 } else { 0.42 }).normalize();
+    let stand = stand + (0.35 + 0.65 * free) * (0.65 * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 });
+    let start = (way + n * stand + own * (0.4 + 0.6 * free) * if guard { 0.16 } else { 0.42 }).normalize();
     let droop = Vec3::NEG_Y * 0.16 - n * if guard { 0.34 } else { 0.18 } + way * 0.16;
     let close = flat(clump.1 - root) * 0.50 + flat(lock.1 - root) * 0.20;
     // The underfur is crimped.
@@ -760,7 +764,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, stand, s
     let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t.sqrt() + side * crimp * ((turns * t + phase).sin() - phase.sin());
     let half = if guard { 0.000_17 } else { 0.000_12 } * (0.8 + 0.4 * rng.next());
     let face = (side.cross(start) * 0.5 + n + own * 0.7).normalize_or(n);
-    let shade = (0.84 + 0.32 * rng.next()) * (0.86 + 0.28 * lock.2) * (0.88 + 0.24 * clump.2);
+    let shade = (1.0 + (0.12 + 0.20 * free) * (rng.next() - 0.5)) * (0.86 + 0.28 * lock.2) * (0.88 + 0.24 * clump.2);
     // Tufts lie over one another like shingles: dark under the edge of each.
     let edge = smooth(0.30, 0.62, clump.0);
     // A hair on a white place is white to its end.

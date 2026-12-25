@@ -132,25 +132,37 @@ impl Skin {
     /// streak in it that ends in the black point. Its length is that on
     /// photographs from the front, less the bare head.
     pub(crate) fn lynx_ruff(m: Vec3, ragged: f32, spot: &mut Spot) {
-        const ROOT: [[f32; 3]; 5] = [[44.0, -98.0, 74.0], [54.0, -92.0, 44.0], [54.0, -82.0, 8.0], [46.0, -72.0, -20.0], [34.0, -66.0, -36.0]];
-        const DARK: [[f32; 3]; 5] = [[58.0, -86.0, 44.0], [56.0, -80.0, 22.0], [52.0, -76.0, 2.0], [45.0, -70.0, -18.0], [34.0, -64.0, -34.0]];
+        const ROOT: [[f32; 3]; 5] = [[44.0, -98.0, 74.0], [54.0, -92.0, 44.0], [54.0, -80.0, 8.0], [47.0, -62.0, -14.0], [36.0, -48.0, -24.0]];
+        const DARK: [[f32; 3]; 5] = [[58.0, -86.0, 44.0], [56.0, -78.0, 22.0], [52.0, -70.0, 2.0], [46.0, -58.0, -14.0], [36.0, -46.0, -24.0]];
+        const BIB: [[f32; 3]; 3] = [[21.0, -22.0, -17.0], [24.0, -34.0, -20.0], [24.0, -48.0, -26.0]];
         let m = mask::over(mask::LYNX, m).1;
         let mm = 0.001 / crate::lynx::SIZE;
-        let long = 44.0 + 32.0 * smooth(40.0, -20.0, m.z);
+        // The throat behind it is close-haired, or it would drown the ruff.
+        let throat = smooth(-8.0, -26.0, m.z) * smooth(-150.0, -110.0, m.z) * smooth(-150.0, -110.0, m.y);
+        spot.hair += (spot.hair.min(24.0 * mm) - spot.hair) * throat;
+        let long = 46.0 + 6.0 * smooth(40.0, -20.0, m.z);
         // Behind the ears it goes over into the nape.
         let nape = 58.0 * smooth(-84.0, -112.0, m.y);
         spot.hair = spot.hair.max((long * smooth(38.0, 6.0, near(m, &ROOT))).max(nape * smooth(-10.0, 30.0, m.z)) * mm);
-        let wide = 5.0 + 7.0 * smooth(30.0, -10.0, m.z);
+        let wide = 5.0 + 6.0 * smooth(30.0, -10.0, m.z);
         let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.55 + 0.45 * smooth(26.0, -8.0, m.z));
+        // Inside each dark point hangs a white tuft, from under the jaw.
+        let bib = smooth(17.0, 8.0, near(m, &BIB) + 3.0 * ragged) * smooth(5.0, 11.0, m.x + 3.0 * ragged);
+        spot.hair = spot.hair.max(46.0 * mm * smooth(0.1, 0.9, bib) * smooth(-12.0, -26.0, m.y));
+        blend(&mut spot.colour, WHITE * 1.15, bib * 0.95);
         blend(&mut spot.colour, BLACK * 1.4, dark);
     }
 
     /// Down from the cheeks the hair falls, and below them it runs together
     /// into the two points.
     pub(crate) fn lynx_way(m: Vec3, way: Vec3) -> Vec3 {
-        let point = vec3(34.0, -68.0, -100.0);
-        let down = vec3(0.30, -0.75, -0.75).lerp((point - m).normalize_or(Vec3::NEG_Z), smooth(46.0, 6.0, m.z));
-        way.normalize_or(Vec3::NEG_Y).lerp(down, smooth(-46.0, -76.0, m.y) * smooth(66.0, 34.0, m.z) * smooth(-150.0, -110.0, m.y))
+        let way = way.normalize_or(Vec3::NEG_Y);
+        // Beside the face it hangs, a little outward.
+        let side = smooth(32.0, 52.0, m.x) * smooth(100.0, 60.0, m.z) * smooth(-30.0, -56.0, m.y) * smooth(-160.0, -120.0, m.y);
+        let way = way.lerp(vec3(0.62, -0.36, -0.80), side);
+        let point = vec3(22.0 + 10.0 * smooth(27.0, 37.0, m.x), -34.0, -74.0);
+        let low = smooth(-10.0, -26.0, m.y) * smooth(24.0, -6.0, m.z) * smooth(-150.0, -110.0, m.y) * smooth(4.0, 14.0, m.x);
+        way.lerp((point - m).normalize_or(Vec3::NEG_Z), low)
     }
 
     /// Grizzled grey over brown, buff legs with faint spots, a pale belly, and

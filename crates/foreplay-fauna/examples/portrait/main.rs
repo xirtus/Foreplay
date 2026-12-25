@@ -1660,10 +1660,10 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     println!("size {}", plan.skin.size);
     let k = skull.head.distance(skull.tail) / 0.29;
     let farm = beast::grazes(plan.name);
-    let close = matches!(view, "head" | "front" | "face" | "lids");
+    let close = matches!(view, "head" | "front" | "face" | "lids" | "bust");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
-        "head" | "like" => (0.0018, 3_200_000),
+        "head" | "like" | "bust" => (0.0018, 3_200_000),
         "lids" => (0.0013, 2_400_000),
         // Its wet nose has a clear edge.
         "front" if what == "elk-front" => (0.0018, 1_800_000),
@@ -1682,7 +1682,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         hairs
     };
-    let near = if matches!(view, "head" | "like") {
+    let near = if matches!(view, "head" | "like" | "bust") {
         skull.head.z - 1.3 * k
     } else if close {
         skull.head.z - 0.465 * k
@@ -1747,6 +1747,11 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let to = beast.head + (vec3(0.0, 0.01, 0.0) - level * 0.02) * k;
             let way = if view == "front" { level } else { left };
             (to + way * 1.7 * k, to, 0.24, 0.004 * k)
+        }
+        // Head, ruff and breast from the front, as most photographs show them.
+        "bust" => {
+            let to = beast.head - Vec3::Y * 0.045 * k;
+            (to + (level + left * 0.12) * 2.6 * k, to, 0.26, 0.006 * k)
         }
         "like" | "whole" => {
             let (eye, to, view) = like(&beast);
