@@ -1145,11 +1145,12 @@ impl Wildlife {
         Some(at.distance(d.walker.at))
     }
 
-    /// The cat that hunts, what it does, and how far through its leap it is.
-    pub(super) fn stalker(&self) -> Option<(usize, Move, Option<f32>)> {
+    /// The cat of that kind that hunts and the one it hunts, what it does, and how
+    /// far through its leap it is.
+    pub(super) fn stalker(&self, hunter: Species) -> Option<([usize; 2], Move, Option<f32>)> {
         self.herd.iter().enumerate().find_map(|(k, h)| {
-            let (_, hunt, _) = h.hunt?;
-            Some((k, hunt.now, h.walker.leaping()))
+            let (i, hunt, _) = h.hunt.filter(|_| h.kind.species == hunter)?;
+            Some(([k, i], hunt.now, h.walker.leaping()))
         })
     }
 
@@ -1326,7 +1327,9 @@ impl Wildlife {
             Some(Hunter::Bird) => 0.7 * run,
             Some(Hunter::Beast(k)) => match self.herd[k].hunt {
                 None => 0.7 * run,
-                Some((_, hunt, _)) if hunt.wins() => (0.7 * run).min(0.5 * self.herd[k].kind.run),
+                Some((_, hunt, _)) if hunt.wins() && hunt.now == Move::Rush => {
+                    (0.7 * run).min(0.5 * self.herd[k].kind.run)
+                }
                 Some(_) => run,
             },
         }

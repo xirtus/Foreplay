@@ -964,12 +964,13 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
         // A bird comes from above the picture.
         let close = if hunter == Species::Eagle { [3.0, 1.6] } else { [7.0, 2.5] };
         // A cat takes its time: four minutes and more.
-        let (mut crept, mut waited, mut leapt) = (0, 0, 0);
+        let (mut crept, mut waited, mut leapt, mut whom) = (0, 0, 0, None);
         for n in 0..6000 {
             wild.frame(0.05, None);
             time += 0.05;
             // What it does step by step, and its leap from take-off to landing.
-            if let Some((k, now, leap)) = wild.stalker() {
+            if let Some(([k, i], now, leap)) = wild.stalker(hunter) {
+                whom = Some(i);
                 let part = match (now, leap) {
                     (_, Some(t)) if t >= [0.15, 0.35, 0.55, 0.80, 9.0][leapt] => {
                         leapt += 1;
@@ -989,7 +990,9 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
                     shoot(&wild, k, far, &part, time)?;
                 }
             }
-            if let Some(i) = dead(&wild) {
+            // Others hunt too: the one that a cat was after counts.
+            let fell = |i: &usize| wild.herd().nth(*i).is_some_and(|d| d.2 == Doing::Dead);
+            if let Some(i) = whom.filter(fell).or_else(|| dead(&wild).filter(|_| whom.is_none())) {
                 for _ in 0..120 {
                     wild.frame(0.05, None);
                 }
@@ -998,7 +1001,8 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
             }
             let after = wild.herd().position(|d| d.3 == hunter && d.2 == Doing::Chasing);
             // The bird from beside its way down, and the four-legged from theirs.
-            if let Some(near) = wild.chased(prey)
+            if whom.is_none()
+                && let Some(near) = wild.chased(prey)
                 && (near < close[0] && shots == 0 || near < close[1] && shots == 1)
             {
                 shots += 1;
