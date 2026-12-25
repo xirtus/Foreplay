@@ -584,7 +584,7 @@ impl Skin {
             Kind::Cow(breed) => breed,
             Kind::Boar | Kind::Bison | Kind::Buffalo => {
                 let (back, front, long) = match coat.kind {
-                    Kind::Boar => (vec3(0.022, 0.017, 0.014), vec3(0.055, 0.038, 0.030), 0.050),
+                    Kind::Boar => (vec3(0.022, 0.017, 0.014), vec3(0.125, 0.078, 0.060), 0.050),
                     Kind::Bison => (vec3(0.022, 0.013, 0.009), vec3(0.030, 0.019, 0.013), 0.060),
                     _ => (vec3(0.040, 0.036, 0.034), vec3(0.115, 0.080, 0.068), 0.028),
                 };
@@ -594,7 +594,13 @@ impl Skin {
                     } else {
                         back
                     },
-                    hair: long * (0.25 + 0.75 * rim) * self.size,
+                    hair: long
+                        * (if inside {
+                            0.12 + 0.70 * rim
+                        } else {
+                            0.25 + 0.75 * rim
+                        })
+                        * self.size,
                     rough: 0.60,
                 };
             }
@@ -790,7 +796,7 @@ impl Skin {
         let face = p.on == bone::HEAD || (p.on == bone::NAPE && m.z > -420.0 && m.y > -60.0);
         let limb = p.on >= bone::LEGS;
         let dark = vec3(0.020, 0.016, 0.013);
-        let straw = vec3(0.330, 0.225, 0.155) * (0.8 + 0.4 * self.tint);
+        let straw = vec3(0.385, 0.232, 0.150) * (0.8 + 0.4 * self.tint);
         let salt = 0.5 + 0.5 * noise(q * vec3(90.0, 60.0, 40.0), self.seed + 6);
         let mut c = dark.lerp(straw, 0.18 + 0.68 * salt * salt) * (1.0 + 2.0 * p.mottle);
         // Darker along the ridge, paler low on the flank.
@@ -822,7 +828,7 @@ impl Skin {
                 * smooth(-330.0, -270.0, m.z);
             blend(
                 &mut c,
-                vec3(0.200, 0.160, 0.115),
+                vec3(0.270, 0.190, 0.130),
                 0.90 * cheek * (0.5 + 0.5 * salt),
             );
             let top =
@@ -832,7 +838,7 @@ impl Skin {
             let mask = smooth(-60.0, -110.0, m.z + 10.0 * p.w) * smooth(-300.0, -240.0, m.z);
             blend(
                 &mut c,
-                vec3(0.230, 0.200, 0.165),
+                vec3(0.290, 0.215, 0.160),
                 0.78 * mask * (0.40 + 0.60 * salt),
             );
             blend(&mut c, dark, 0.80 * smooth(-110.0, -50.0, m.z + 12.0 * p.w));
