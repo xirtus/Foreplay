@@ -186,7 +186,7 @@ impl Head {
         let from = m.truncate() - mid;
         let ring = ((from + vec2(0.22 * from.x * smooth(-0.1, 1.0, from.y / size.y), 0.0) + bent) / size).length();
         let sharp = smooth(0.85, 1.0, k);
-        d += (1.7 + 0.7 * sharp) * k * smooth(0.6, 0.72, k) * (-((ring - 1.0) / (0.075 - 0.015 * sharp)).powi(2)).exp() * (1.0 - 0.5 * sharp * (0.5 + noise(p * 0.05 / k)).clamp(0.0, 1.0)) * smooth(mid.y - 0.75 * size.y, mid.y - 0.2 * size.y, m.y) * (1.0 - 0.8 * sharp * smooth(mid.y + 0.45 * size.y, mid.y + 0.9 * size.y, m.y)) * smooth(-20.0 * k, 0.0, m.z);
+        d += (1.7 + 0.7 * sharp) * k * smooth(0.6, 0.72, k) * (-((ring - 1.0) / (0.075 - 0.015 * sharp)).powi(2)).exp() * (1.0 - 0.5 * sharp * (0.5 + noise(p * 0.05 / k)).clamp(0.0, 1.0)) * smooth(mid.y - 0.75 * size.y, mid.y - 0.2 * size.y, m.y) * (1.0 - 0.8 * smooth(mid.y + 0.45 * size.y, mid.y + 0.9 * size.y, m.y)) * smooth(-20.0 * k, 0.0, m.z);
         let [at, r] = self.nostril;
         let turn = Quat::from_rotation_y(self.nostril_turn[2]) * Quat::from_rotation_z(self.nostril_turn[0]) * Quat::from_rotation_x(self.nostril_turn[1]);
         let q = turn.inverse() * (m - at);
@@ -552,13 +552,15 @@ pub const MACAQUE: Head = Head {
     shield: [vec2(0.0, -39.0), vec2(12.0, 8.0)],
     nostril: [vec3(4.4, -39.6, 25.0), vec3(1.25, 3.4, 6.0)],
     nostril_turn: [-0.62, 0.2, 0.0],
-    mouth: [vec3(0.0, -62.0, 25.0), vec3(25.0, -61.5, 8.0)],
+    mouth: [vec3(0.0, -62.0, 25.0), vec3(22.0, -61.5, 10.0)],
     forms: &[
         f([0.0, 16.0, -52.0], [40.0, 40.0, 53.0], 1.0),
         f([22.0, 14.0, -34.0], [18.0, 24.0, 26.0], 11.0),
         f([15.0, -16.0, -11.0], [15.0, 15.0, 13.0], 7.0),
         f([29.0, -13.0, -20.0], [14.0, 15.0, 18.0], 10.0),
         f([5.0, -53.0, 6.0], [23.0, 14.0, 17.5], 8.0),
+        // Between the corner of the mouth and the cheek.
+        f([23.0, -56.0, -13.0], [13.0, 19.0, 18.0], 12.0),
         f([0.0, -73.0, 5.0], [20.0, 11.5, 17.0], 7.0),
         f([30.0, -36.0, -32.0], [12.0, 27.0, 25.0], 13.0),
     ],

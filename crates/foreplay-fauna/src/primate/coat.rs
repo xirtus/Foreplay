@@ -519,7 +519,7 @@ pub fn macaque(body: &Body, on: On, q: Vec3, n: Vec3) -> Tuft {
         // Fine down over the bridge of the nose and the muzzle.
         if out < 0.0 {
             let edge = smooth(-26.0, 0.0, out + 8.0 * wild) * smooth(-10.0, -50.0, q.y / k);
-            own.long = own.long.max(2.4 * smooth(-20.0, -60.0, q.y / k) + 4.0 * edge);
+            own.long = own.long.max(1.6 * smooth(-20.0, -60.0, q.y / k) + 4.0 * edge);
             own.thick = own.thick.max(0.22 + 0.45 * edge);
             own.colour = vec3(0.30, 0.20, 0.13).lerp(vec3(0.50, 0.42, 0.33), edge);
             own.lie = vec3(0.4 * q.x.signum(), -1.0, 0.0);
