@@ -120,6 +120,28 @@ pub enum AnimalEye {
     Tern,
     /// Dark brown, a wide round pupil.
     Frigatebird,
+    /// Sand and grey, freckled, an upright slit; no lids, a clear scale over it.
+    Rattlesnake,
+    /// Dark bronze, freckled, an upright slit.
+    Python,
+    /// Nearly black, round.
+    Cobra,
+    /// Dark brown, a round pupil in a thin gold ring.
+    Garter,
+    /// The great eye of a jumping spider: blue green round a dark middle.
+    Jumper,
+    /// A plain eye of a spider: a dark bead.
+    Ocellus,
+    /// One with a mirror behind it, that looks like a dull pearl.
+    Pearl,
+    /// Penguins: dark brown, round.
+    Emperor,
+    /// Brown; in the light its pupil is a pinhole.
+    King,
+    /// Nearly black, in a pink rim.
+    Jackass,
+    /// Dark brown, round, the largest of any bird.
+    Ostrich,
     /// Red brown under heavy round lids, a short lying bar.
     Hippo,
 }
@@ -178,6 +200,17 @@ impl AnimalEye {
             Self::Cormorant => 7.6,
             Self::Tern => 5.4,
             Self::Frigatebird => 9.6,
+            Self::Rattlesnake => 2.9,
+            Self::Python => 4.2,
+            Self::Cobra => 2.4,
+            Self::Garter => 2.2,
+            Self::Jumper => 0.55,
+            Self::Ocellus => 0.35,
+            Self::Pearl => 0.30,
+            Self::Emperor => 13.0,
+            Self::King => 12.6,
+            Self::Jackass => 9.4,
+            Self::Ostrich => 25.0,
             Self::Hippo => 21.0,
         }
     }
@@ -432,6 +465,46 @@ impl AnimalEye {
                 )
             },
             // The birds of the sea, measured on photographs.
+            Self::Rattlesnake => Look {
+                dome: 1.20,
+                zone: 0.10,
+                white: Vec3::new(0.10, 0.075, 0.050),
+                ..look(0.92, 0.42, [0.22, 1.95], [0.40, 0.31, 0.19], [0.150, 0.118, 0.080], [0.10, 0.075, 0.05])
+            },
+            Self::Python => Look {
+                dome: 1.20,
+                zone: 0.10,
+                white: DARK,
+                ..look(0.92, 0.46, [0.34, 1.70], [0.105, 0.066, 0.030], [0.030, 0.020, 0.012], [0.10, 0.075, 0.05])
+            },
+            Self::Cobra => Look {
+                dome: 1.20,
+                zone: 0.08,
+                white: DARK,
+                ..look(0.92, 0.52, round, [0.050, 0.028, 0.012], [0.020, 0.012, 0.007], RUFF)
+            },
+            Self::Garter => Look {
+                dome: 1.20,
+                zone: 0.09,
+                white: DARK,
+                ..look(0.92, 0.50, round, [0.36, 0.22, 0.07], [0.060, 0.026, 0.012], RUFF)
+            },
+            Self::Jumper => Look {
+                dome: 1.10,
+                zone: 0.30,
+                white: DARK,
+                ..look(0.94, 0.36, round, [0.010, 0.066, 0.088], [0.003, 0.020, 0.040], [0.0008, 0.0015, 0.003])
+            },
+            Self::Ocellus => Look {
+                dome: 1.10,
+                white: DARK,
+                ..look(0.94, 0.70, round, [0.020, 0.012, 0.009], [0.030, 0.017, 0.012], RUFF)
+            },
+            Self::Pearl => Look {
+                dome: 1.10,
+                white: DARK,
+                ..look(0.94, 0.30, round, [0.060, 0.050, 0.058], [0.100, 0.085, 0.092], [0.03, 0.02, 0.02])
+            },
             Self::Gull => Look {
                 white: DARK,
                 ..look(
@@ -484,6 +557,50 @@ impl AnimalEye {
                     round,
                     [0.026, 0.015, 0.010],
                     [0.028, 0.016, 0.011],
+                    RUFF,
+                )
+            },
+            Self::Emperor => Look {
+                white: DARK,
+                ..look(
+                    0.585,
+                    0.34,
+                    round,
+                    [0.034, 0.018, 0.011],
+                    [0.046, 0.024, 0.015],
+                    RUFF,
+                )
+            },
+            Self::King => Look {
+                white: DARK,
+                ..look(
+                    0.603,
+                    0.13,
+                    round,
+                    [0.080, 0.044, 0.023],
+                    [0.100, 0.056, 0.029],
+                    RUFF,
+                )
+            },
+            Self::Jackass => Look {
+                white: DARK,
+                ..look(
+                    0.628,
+                    0.36,
+                    round,
+                    [0.040, 0.024, 0.017],
+                    [0.052, 0.032, 0.021],
+                    RUFF,
+                )
+            },
+            Self::Ostrich => Look {
+                white: DARK,
+                ..look(
+                    0.640,
+                    0.40,
+                    round,
+                    [0.052, 0.027, 0.015],
+                    [0.075, 0.040, 0.022],
                     RUFF,
                 )
             },
