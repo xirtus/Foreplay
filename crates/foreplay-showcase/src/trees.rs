@@ -138,16 +138,11 @@ fn middle(m: &LandMesh, from: f32, to: f32) -> Vec2 {
     sum / f32::max(n, 1.0)
 }
 
-/// The trunk just over the ground: below the lowest limbs.
+/// The trunk just over the ground. A tree's wood is listed from the foot of its trunk upwards,
+/// so its first corners are the lowest ring, whatever hangs down beside it.
 fn trunk_radius(m: &LandMesh) -> f32 {
-    let mut far: Vec<f32> = m
-        .vertices
-        .iter()
-        .filter(|v| v.tissue == Tissue::Wood && (-0.1..0.28).contains(&v.position[1]))
-        .map(|v| Vec2::new(v.position[0], v.position[2]).length())
-        .collect();
-    far.sort_by(f32::total_cmp);
-    far.get(far.len() / 2).copied().unwrap_or(0.2)
+    let wood = m.vertices.iter().filter(|v| v.tissue == Tissue::Wood).take(8);
+    wood.map(|v| Vec2::new(v.position[0], v.position[2]).length()).fold(0.0, f32::max)
 }
 
 #[cfg(test)]
@@ -174,6 +169,7 @@ mod tests {
         for (name, steps) in &grow_all() {
             let near = steps[0].1.vertices.iter().filter(|v| v.mat == mat::BARK && v.aux != LIMB && v.pos[1] < 1.5);
             let r = near.map(|v| Vec2::new(v.pos[0], v.pos[2]).length()).fold(0.0, f32::max);
+            eprintln!("{name:14} trunk {r:.2} m");
             assert!((0.1..1.1).contains(&r), "{name}: {r} m");
         }
     }

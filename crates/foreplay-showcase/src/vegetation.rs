@@ -2980,6 +2980,11 @@ mod tests {
         }
     }
 
+    /// A set as it is drawn furthest from the eye.
+    fn afar(s: &InstancedSet) -> &Mesh {
+        s.far.last().map_or(&s.mesh, |f| &f.1)
+    }
+
     fn srgb_to_lin(v: u8) -> f32 {
         (v as f32 / 255.0).powf(2.2)
     }
@@ -3071,17 +3076,15 @@ mod tests {
         let mut sheet = image::RgbImage::new(tile * cols as u32, tile * rows as u32);
         for (i, s) in sets.list.iter().enumerate() {
             let tris = s.mesh.triangle_count();
-            let budget = if s.name.starts_with("palm") {
-                1500
+            let budget = if !s.far.is_empty() {
+                // a tree seen from under it; its far steps are held to their own budgets in `trees`
+                330_000
             } else if s.name.starts_with("grass") || s.name.starts_with("beach_grass") || s.name.starts_with("seagrass") {
                 16
             } else if s.name.starts_with("shrub") || s.name.starts_with("fern") || s.name.starts_with("big_leaf") || s.name.starts_with("cliff_vines") {
                 300
             } else if s.name.starts_with("boulder") {
                 900
-            } else if s.name.starts_with("broadleaf") {
-                // grown trees: branch skeleton + leaf clusters
-                4500
             } else {
                 2500
             };
@@ -3111,12 +3114,12 @@ mod tests {
         let mut trees = 0usize;
         let tree_prefix = ["palm", "fir", "scots", "stone_pine", "cypress", "olive", "broadleaf"];
         for s in &c.instanced {
-            let t = s.mesh.triangle_count() * s.instances.len();
+            let t = afar(s).triangle_count() * s.instances.len();
             total_tris += t;
             if tree_prefix.iter().any(|p| s.name.starts_with(p)) {
                 trees += s.instances.len();
             }
-            eprintln!("{:24} {:6} inst x {:5} tris = {:8}", s.name, s.instances.len(), s.mesh.triangle_count(), t);
+            eprintln!("{:24} {:6} inst x {:5} tris = {:8}", s.name, s.instances.len(), afar(s).triangle_count(), t);
             for i in &s.instances {
                 assert!(i.pos.is_finite() && i.scale.is_finite(), "{} bad instance", s.name);
                 assert!(i.pos.x.abs() <= EXT_X && i.pos.z.abs() <= EXT_Z, "{} outside world", s.name);
@@ -3158,7 +3161,8 @@ mod tests {
             }
         }
         img.save("/tmp/veg_scatter.png").unwrap();
-        // grown broadleaf trees raised this from 6M; the renderer culls per view.
+        // everything as it is seen from far off, where nearly all of it is; the renderer culls per
+        // view and draws the finer steps of a tree only near the eye.
         // 14.1M: the boulder cascade under the falls reshaped the terrain round
         // the pool and a few more ground plants settle on its flanks (+~35k)
         assert!(total_tris <= 14_100_000, "too many instanced triangles: {total_tris}");
@@ -3206,8 +3210,8 @@ mod tests {
             }
             for inst in &s.instances {
                 if inst.pos.x >= lo.x && inst.pos.x <= hi.x && inst.pos.z >= lo.y && inst.pos.z <= hi.y {
-                    m.append(&s.mesh, inst.matrix());
-                    let k = m.vertices.len() - s.mesh.vertices.len();
+                    m.append(afar(s), inst.matrix());
+                    let k = m.vertices.len() - afar(s).vertices.len();
                     for v in &mut m.vertices[k..] {
                         for ch in 0..3 {
                             v.color[ch] *= inst.tint[ch];
