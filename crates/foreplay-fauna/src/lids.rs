@@ -779,6 +779,19 @@ impl Plan {
                 nose: 1.0,
                 ..round
             },
+            // A bead that stands out of the fur, all pupil, in a thin dark rim.
+            (AnimalEye::Mouse, _) => Slit {
+                up: 1.00,
+                low: 1.00,
+                ends: [1.22, 1.12],
+                level: 0.30,
+                dark: [0.12, 0.24, 0.14],
+                dive: 0.32,
+                reach: 0.42,
+                sink: 0.70,
+                nose: 1.0,
+                ..round
+            },
             // Wide open, drawn out to a point in front; the rim is thin and dark.
             (AnimalEye::Squirrel, _) => Slit {
                 up: 0.92,

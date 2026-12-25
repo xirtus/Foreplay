@@ -1552,7 +1552,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         -9.0
     };
     // The brown hare has the forest floor under it, not snow.
-    let summer = ["hare", "squirrel", "elk"].iter().any(|n| what.starts_with(n));
+    let summer = ["hare", "squirrel", "elk", "mouse"].iter().any(|n| what.starts_with(n));
     let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, summer, &mut Rng(3));
     println!(
         "{} triangles, {:.1} s",
@@ -1564,6 +1564,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let far = match plan.name {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
+        "house mouse" => 0.050,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         _ => 1.0,

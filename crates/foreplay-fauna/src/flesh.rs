@@ -512,6 +512,8 @@ impl Plan {
             // A hare's face out to the sides.
             "snowshoe hare" => (1.5, None),
             "red squirrel" => (1.0, None),
+            // Nearly a disc.
+            "house mouse" => (0.60, Some((0.50, 0.20))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
             _ if cat && matches!(self.name, "mountain lion" | "bobcat") => (0.40, Some((0.34, 0.44))),

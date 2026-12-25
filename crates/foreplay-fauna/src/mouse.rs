@@ -3,7 +3,7 @@
 //! Legs folded under a round body, long hind soles, a bare ringed tail. It
 //! walks, trots and bounds; at this size every gait starts at a creep.
 
-use crate::paws::{On, Paw, Row, Sheet};
+use crate::paws::{On, Paw, Row, Sheet, Skull};
 use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
@@ -22,14 +22,6 @@ const FLESH: &[Row] = &[
     (Mid(CHEST), [0.0, 0.350, 0.300], [0.0, 0.370, 0.420], 0.155, 0.135, 0.96, 0.10),
     (Mid(NECK), [0.0, 0.370, 0.380], [0.0, 0.385, 0.500], 0.140, 0.126, 0.98, 0.07),
     (Mid(NAPE), [0.0, 0.385, 0.500], [0.0, 0.395, 0.580], 0.126, 0.122, 1.00, 0.06),
-    // A wedge from the ears to the nose.
-    (Mid(HEAD), [0.0, 0.398, 0.610], [0.0, 0.372, 0.720], 0.120, 0.088, 1.00, 0.05),
-    (Mid(HEAD), [0.0, 0.368, 0.730], [0.0, 0.312, 0.880], 0.080, 0.040, 0.92, 0.05),
-    (Mid(HEAD), [0.0, 0.312, 0.880], [0.0, 0.300, 0.915], 0.040, 0.026, 0.96, 0.03),
-    (Mid(HEAD), [0.0, 0.330, 0.660], [0.0, 0.270, 0.840], 0.070, 0.026, 0.95, 0.05),
-    (Mid(HEAD), [0.0, 0.308, 0.938], [0.0, 0.306, 0.942], 0.016, 0.014, 1.15, 0.010),
-    (Side(HEAD), [0.050, 0.345, 0.690], [0.038, 0.310, 0.830], 0.060, 0.034, 1.00, 0.05),
-    (Side(HEAD), [0.018, 0.292, 0.880], [0.026, 0.300, 0.840], 0.026, 0.028, 1.00, 0.02),
     (Fore(0), [0.060, 0.440, 0.260], [0.096, 0.320, 0.360], 0.070, 0.072, 0.70, 0.09),
     (Fore(1), [0.098, 0.310, 0.360], [0.110, 0.205, 0.270], 0.062, 0.050, 0.90, 0.08),
     (Fore(2), [0.110, 0.205, 0.265], [0.098, 0.060, 0.345], 0.046, 0.022, 1.00, 0.05),
@@ -38,6 +30,32 @@ const FLESH: &[Row] = &[
     (Hind(2), [0.145, 0.230, -0.240], [0.135, 0.130, -0.380], 0.078, 0.045, 0.92, 0.08),
     (Hind(2), [0.135, 0.130, -0.380], [0.130, 0.055, -0.480], 0.045, 0.026, 1.00, 0.02),
 ];
+
+/// The head in millimetres of the living mouse, from the tip of its nose, after
+/// photographs: a wedge as wide at the ears as a thumb, a narrow muzzle that is
+/// all lip and fur, and the eyes half way along it.
+#[rustfmt::skip]
+pub(crate) const SKULL: Skull = Skull {
+    big: 0.016,
+    tip: [0.0, 0.0],
+    nose: [0.300, 0.950],
+    lean: 0.30,
+    rows: &[
+    // Brain case, forehead and a straight bridge.
+    (Mid(HEAD), [0.0, -20.0, 2.6], [0.0, -13.5, 3.4], 6.7, 5.4, 1.10, 3.0),
+    (Mid(HEAD), [0.0, -13.5, 3.2], [0.0, -7.0, 1.7], 5.0, 3.5, 1.04, 2.5),
+    (Mid(HEAD), [0.0, -7.0, 1.0], [0.0, -1.6, 0.0], 3.3, 1.8, 1.05, 1.5),
+    // The pads the whiskers grow from, and the lip under them.
+    (Side(HEAD), [1.0, -1.7, -0.8], [2.0, -4.6, -0.8], 1.45, 2.15, 1.0, 1.0),
+    (Side(HEAD), [2.0, -4.6, -0.6], [3.0, -9.0, 0.0], 2.15, 3.2, 1.0, 1.8),
+    // Chin and lower jaw.
+    (Mid(HEAD), [0.0, -3.2, -2.5], [0.0, -10.5, -2.6], 1.0, 3.2, 1.15, 1.2),
+    // Round cheeks under the ears.
+    (Side(HEAD), [2.8, -11.5, -0.2], [4.4, -18.0, 0.2], 3.9, 4.9, 1.0, 2.6),
+    // The tip of the nose.
+    (Mid(HEAD), [0.0, -0.9, 0.25], [0.0, -0.1, 0.15], 0.85, 0.72, 1.25, 0.6),
+    ],
+};
 
 impl Plan {
     /// A house mouse, brown grey with a paler belly.
@@ -54,11 +72,11 @@ impl Plan {
                     [0.0, 0.385, 0.370],
                     [0.0, 0.400, 0.490],
                     [0.0, 0.415, 0.590],
-                    [0.0, 0.302, 0.940],
+                    [0.0, 0.300, 0.950],
                 ],
                 rump: [0.0, 0.385, -0.540],
-                ear: [[0.082, 0.462, 0.590], [0.158, 0.625, 0.555]],
-                ear_cup: [0.50, 2.55],
+                ear: [SKULL.at([5.2, -18.0, 6.4]), SKULL.at([9.8, -21.5, 17.2])],
+                ear_cup: [0.42, 1.95],
                 tail: [[0.0, 0.350, -0.570], [0.0, 0.060, -1.900]],
                 fore: [
                     [0.045, 0.460, 0.210],
@@ -91,17 +109,20 @@ impl Plan {
                     },
                 ],
                 flesh: FLESH,
-                head: Vec::new(),
-                mouth: [0.0, 0.262, 0.885],
-                nostril: ([0.0085, 0.306, 0.954], 0.0038),
-                lips: ([[0.0, 0.284, 0.890], [0.0, 0.286, 0.845]], 0.0017),
-                eye: [0.0360, 0.375, 0.735],
-                eye_radius: 0.0270,
-                gaze: [0.88, 0.22, 0.42],
+                head: SKULL.head(),
+                mouth: SKULL.at([0.0, -2.0, -2.4]),
+                nostril: (SKULL.at([0.52, 0.45, 0.1]), 0.0046),
+                lips: (
+                    [SKULL.at([0.0, -1.9, -1.5]), SKULL.at([0.0, -5.5, -1.7])],
+                    0.0030,
+                ),
+                eye: SKULL.at([4.45, -9.2, 2.7]),
+                eye_radius: 0.0285,
+                gaze: [0.84, 0.26, 0.48],
                 mass: 0.020 * 4096.0,
                 lean: 0.0,
                 ribs: 13,
-                whiskers: ([0.0, 0.310, 0.890], 0.330),
+                whiskers: (SKULL.at([0.0, -3.4, -0.4]), 0.340),
                 easy: [0.05, 0.05, -0.04],
                 graze: [0.55, 0.35, -0.10],
                 bow: 0.35,

@@ -63,7 +63,7 @@ impl Beast {
             p.grow(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
-        let want = Intent::go(if matches!(plan.name, "snowshoe hare" | "red squirrel") { 0.0 } else { 1.05 });
+        let want = Intent::go(if matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse") { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
         let want = if plan.name == "grey wolf" {
             want.head(Head::Up)
@@ -123,12 +123,19 @@ impl Beast {
         let head = start + turn * nose * 0.45;
         let body = pose.joints[bone::LOIN].1;
 
+        // The hair of a hare is a third as thick as a wolf's.
+        let fine = match plan.name {
+            "snowshoe hare" => 0.34,
+            "red squirrel" => 0.20,
+            "house mouse" => 0.11,
+            _ => 1.0,
+        };
         let area = |t: &Tri| (t.c[1].p - t.c[0].p).cross(t.c[2].p - t.c[0].p).length() * 0.5;
         let skin: Vec<(usize, f32)> = grown
             .indices
             .chunks(3)
             .enumerate()
-            .filter(|(_, t)| t.iter().all(|&i| grown.vertices[i as usize].hair > 0.001))
+            .filter(|(_, t)| t.iter().all(|&i| grown.vertices[i as usize].hair > 0.001 * fine))
             .map(|(k, t)| {
                 let long = grown.vertices[t[0] as usize].hair;
                 // A tail that is all hair needs more of it.
@@ -139,12 +146,6 @@ impl Beast {
             .collect();
         let all: f32 = skin.iter().map(|s| s.1).sum();
         let mut due = 0.0;
-        // The hair of a hare is a third as thick as a wolf's.
-        let fine = match plan.name {
-            "snowshoe hare" => 0.34,
-            "red squirrel" => 0.20,
-            _ => 1.0,
-        };
         // The dark hairs of a cat, or a zebra, are dark to the root, and so is
         // the mane of an elk; a wolf's coat is banded.
         let grey = if matches!(plan.skin.wild, Some(Wild::Cat(_))) || plan.name == "zebra" {

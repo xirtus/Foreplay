@@ -397,40 +397,80 @@ impl Skin {
 
     fn mouse_at(&self, p: &Place, bones: &[Bone]) -> Spot {
         let pink = vec3(0.46, 0.235, 0.190);
-        if let Some(nose) = self.nose(p, 0.363, 0.018) {
+        let m = crate::mouse::SKULL.mm(p.q);
+        let m = vec3(m.x.abs(), m.y, m.z);
+        // Only the tip of the nose is bare, cleft in the middle.
+        let round = vec2(m.x / 1.05, (m.y - 0.1) / 0.85).length();
+        if p.on == bone::HEAD && m.z > -0.55 && round < 1.0 {
+            let cleft = smooth(0.16, 0.04, m.x) * smooth(0.2, -0.2, m.y);
             return Spot {
-                colour: pink * 0.95,
-                ..nose
+                colour: vec3(0.40, 0.185, 0.150) * (1.0 - 0.5 * cleft) * (1.0 + p.mottle),
+                hair: 0.0,
+                rough: 0.40,
             };
         }
-        let brown = vec3(0.150, 0.102, 0.062).lerp(vec3(0.115, 0.092, 0.070), self.tint);
-        let mut c = brown * (1.0 + p.mottle);
-        let mut hair = 0.050;
+        // Brown grey, banded hair by hair, darker along the back and paler
+        // underneath, with no line between.
+        let brown = vec3(0.185, 0.128, 0.076).lerp(vec3(0.150, 0.118, 0.086), self.tint);
+        let pale = vec3(0.40, 0.33, 0.25);
+        let streak = noise(p.q * vec3(60.0, 44.0, 24.0), self.seed + 3);
+        let mut c = brown * (1.0 + p.mottle + 0.28 * streak);
+        let mut hair = 0.075;
         blend(
             &mut c,
-            brown * 0.6,
-            smooth(0.46, 0.60, p.q.y + p.w * 0.03) * 0.6,
+            brown * 0.55,
+            smooth(0.44, 0.60, p.q.y + p.w * 0.04) * 0.6,
         );
-        blend(
-            &mut c,
-            vec3(0.36, 0.30, 0.235),
-            smooth(0.31, 0.20, p.q.y + p.w * 0.03) * 0.85,
-        );
+        if p.on != bone::HEAD {
+            blend(
+                &mut c,
+                pale,
+                smooth(0.33, 0.18, p.q.y + p.w * 0.05) * 0.85,
+            );
+        }
         if p.on == bone::TAIL {
             // Rings of scales with a few short hairs.
             let t = self.tail_way(p, bones);
             let ring = 0.90 + 0.14 * (t * 900.0).sin();
             let bare = smooth(0.02, 0.09, t);
             blend(&mut c, vec3(0.30, 0.185, 0.150) * ring, bare);
-            hair = 0.040 * (1.0 - bare) + 0.0035 * smooth(0.4, 0.6, p.mottle * 4.0 + 0.5);
+            hair = 0.055 * (1.0 - bare) + 0.0035 * smooth(0.4, 0.6, p.mottle * 4.0 + 0.5);
         }
         if p.on >= bone::LEGS {
             let bare = smooth(0.075, 0.045, p.q.y);
             blend(&mut c, pink, bare * 0.95);
-            hair = 0.034 * smooth(0.04, 0.16, p.q.y) + 0.003;
+            hair = 0.044 * smooth(0.04, 0.16, p.q.y) + 0.003;
         }
         if p.on == bone::HEAD {
-            hair = 0.028 * smooth(0.36, 0.05, p.down) + 0.007;
+            // Short on the nose, long on the cheeks.
+            hair = 0.011 + 0.021 * smooth(-1.5, -9.0, m.z) + 0.028 * smooth(-9.0, -19.0, m.z);
+            // Pink skin shows through the thin fur of the muzzle.
+            blend(
+                &mut c,
+                vec3(0.36, 0.205, 0.155),
+                smooth(-6.2, -1.2, m.z + p.w * 0.6) * 0.62,
+            );
+            // The bridge is darker, the cheek under the eye warmer, and lips
+            // and chin are pale.
+            blend(
+                &mut c,
+                brown * 0.62,
+                smooth(2.6, 0.8, m.x + p.w * 0.4) * smooth(-2.5, -6.0, m.z) * 0.45,
+            );
+            blend(
+                &mut c,
+                vec3(0.300, 0.200, 0.110),
+                smooth(2.0, -0.6, m.y + p.w) * smooth(-4.0, -9.0, m.z) * 0.55,
+            );
+            blend(
+                &mut c,
+                pale,
+                smooth(-0.6, -2.4, m.y + p.w * 0.5 + 0.10 * (m.z + 4.0)) * 0.85,
+            );
+            // A narrow pale ring round the eye, and short hair that leaves it free.
+            let far = m.distance(vec3(5.2, 2.8, -9.2));
+            hair -= (hair - 0.008) * smooth(4.2, 2.4, far);
+            blend(&mut c, pale * 0.95, smooth(3.0, 2.2, far + p.w * 0.3) * 0.45);
         }
         Spot {
             colour: c,
@@ -934,7 +974,7 @@ impl Skin {
                 )
             }
             Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
-            Wild::Mouse => (vec3(0.30, 0.175, 0.140), vec3(0.24, 0.150, 0.115), 0.004),
+            Wild::Mouse => (vec3(0.33, 0.205, 0.165), vec3(0.190, 0.132, 0.104), 0.005),
             Wild::Wolf => {
                 // Long pale hair closes over the opening; the back is rusty.
                 let (c, hair) = if inside {
