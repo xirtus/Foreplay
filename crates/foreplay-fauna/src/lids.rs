@@ -849,7 +849,7 @@ impl Plan {
             },
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
-            (_, "bull elk" | "cow elk") => Slit {
+            (_, "bull elk" | "cow elk" | "white-tailed doe" | "white-tailed buck") => Slit {
                 up: 0.68,
                 low: 0.76,
                 ends: [1.62, 1.20],
