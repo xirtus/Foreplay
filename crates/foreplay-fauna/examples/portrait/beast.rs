@@ -65,7 +65,7 @@ impl Beast {
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
         let want = Intent::go(if matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse") { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
-        let want = if plan.name == "grey wolf" {
+        let want = if plan.name.ends_with("grey wolf") {
             want.head(Head::Up)
         } else {
             want
@@ -97,7 +97,7 @@ impl Beast {
             // Ours take the place of the plain dark balls.
             tris.push(Tri {
                 c: if ball { [c[0]; 3] } else { c },
-                kind: if [bone::EAR_L, bone::EAR_R].contains(&usize::from(grown.vertices[t[0] as usize].bones[0])) && plan.name != "grey wolf" {
+                kind: if [bone::EAR_L, bone::EAR_R].contains(&usize::from(grown.vertices[t[0] as usize].bones[0])) && !plan.name.ends_with("grey wolf") {
                     EAR
                 } else {
                     HIDE
@@ -184,7 +184,7 @@ impl Beast {
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
                 // Locks are laid as it stands, where the skin of the nape stretches too.
-                let mixed = if plan.name == "grey wolf" { 1.0 } else { 0.0 };
+                let mixed = if plan.name.ends_with("grey wolf") { 1.0 } else { 0.0 };
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;

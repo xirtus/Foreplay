@@ -1477,7 +1477,8 @@ fn aloft(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
 /// The four-legged ones that share one way of standing for their picture.
 fn beast_of(what: &str) -> Option<Plan> {
     Some(match what.split('-').next()? {
-        "wolf" => Plan::wolf(3),
+        "wolf" | "wolf_female" => Plan::wolf_female(3),
+        "wolf_male" => Plan::wolf_male(3),
         "bear" => Plan::bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
