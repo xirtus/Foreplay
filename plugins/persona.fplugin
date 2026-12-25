@@ -2,7 +2,7 @@
   "id": "persona",
   "name": "Persona digital humans",
   "category": "character",
-  "summary": "Our MetaHuman alternative. Two lines in one crate: Super Persona (authored Tina groom with LOD and scalp underlay, DNA v2.8 rig, Player portable_persona, Persona Studio) and procedural Persona (MHR learned body shape space, faces with sculpt sliders, eyes, teeth and mouth, scalp hair that never shows a bald spot (HairPaint, tests/no_bald_spots.rs), 4K skin bakes, foot and hand anatomy under the skin).",
+  "summary": "Our MetaHuman alternative. Two lines in one crate: Super Persona (authored Tina groom with LOD and scalp underlay, DNA v2.8 rig, Player portable_persona, Persona Studio) and procedural Persona (MHR learned body shape space, faces with sculpt sliders, eyes, teeth and mouth, grown beards and moustaches (beard::Beard), scalp hair that never shows a bald spot (HairPaint, tests/no_bald_spots.rs), 4K skin bakes, foot and hand anatomy under the skin).",
   "status": "experimental",
   "crate": "foreplay-persona",
   "paths": [
