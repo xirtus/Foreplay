@@ -946,7 +946,7 @@ impl Plan {
                 up: 0.38,
                 low: 0.41,
                 ends: [1.38, 1.14],
-                level: 0.40,
+                level: 0.50,
                 dark: [0.33, 0.52, 0.40],
                 dive: 0.36,
                 reach: 0.64,

@@ -352,7 +352,7 @@ impl Beast {
                 // Nor does that of its throat grow up through its cheek.
                 if plan.name == "red fox" && !on_skin {
                     let at = mix(&|i| grown.vertices[i].pos);
-                    if plan.eyes.iter().any(|e| e.distance(at) < 4.0 * plan.eye_radius) {
+                    if plan.eyes.iter().any(|e| e.distance(at) < 5.2 * plan.eye_radius) {
                         continue;
                     }
                 }
@@ -367,11 +367,7 @@ impl Beast {
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
-<<<<<<< HEAD
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male { 1.0 } else if solved { 0.32 } else { 0.0 }, plan.name == "boar"), rng);
-=======
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male { 1.0 } else if solved { 0.6 } else { 0.0 }, soft), rng);
->>>>>>> fox-face
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if male { 1.0 } else if solved { 0.32 } else { 0.0 }), (plan.name == "boar", soft), rng);
             }
         }
         if farm && !savanna(plan.name) {
@@ -533,11 +529,8 @@ fn hair(
     (root, n, lie): (Vec3, Vec3, Vec3),
     long: f32,
     (colour, mixed): (Vec3, f32),
-<<<<<<< HEAD
-    (fine, plume, grey, own_shade, bristly): (f32, bool, f32, f32, bool),
-=======
-    (fine, plume, grey, own_shade, soft): (f32, bool, f32, f32, f32),
->>>>>>> fox-face
+    (fine, plume, grey, own_shade): (f32, bool, f32, f32),
+    (bristly, soft): (bool, f32),
     rng: &mut Rng,
 ) {
     let q = root;

@@ -987,11 +987,13 @@ impl Plan {
                 + frames[i].1.lerp(frames[i + 1].1, t) * a.sin();
             let old = 1.0 - (0.0065 / r.max(0.001)).min(1.0);
             let along = v * long;
+            // They run along it, however it bends.
+            let round = vec3(a.cos(), a.sin(), 0.0);
             let turn = d * 2.6;
-            let furrow = noise(turn + Vec3::Y * along * 3.5 + path[0].0 * 9.0, self.seed);
-            let furrow = 1.0 - smooth(0.0, 0.30, furrow.abs());
+            let furrow = noise(round * 3.4 + Vec3::Z * along * 3.0 + path[0].0 * 9.0, self.seed);
+            let furrow = 1.0 - smooth(0.0, 0.24, furrow.abs());
             // Finer ones between them, and pearls round the burr.
-            let thin = noise(turn * 2.3 + Vec3::Y * along * 6.0 + path[0].0 * 5.0, self.seed + 9);
+            let thin = noise(round * 8.0 + Vec3::Z * along * 5.0 + path[0].0 * 5.0, self.seed + 9);
             let furrow = furrow.max(0.75 * (1.0 - smooth(0.0, 0.26, thin.abs())));
             let bead = noise(turn * 3.2 + Vec3::Y * along * 95.0, self.seed + 5);
             let lift = old * (0.0016 * bead.max(0.0) - 0.0030 * furrow + 0.0062 * bead * smooth(0.036, 0.042, r)) * smooth(0.0, 0.02, r);
