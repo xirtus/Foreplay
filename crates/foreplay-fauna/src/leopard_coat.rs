@@ -278,7 +278,7 @@ impl Skin {
         blend(&mut c, WHITE * 1.05, pads * smooth(44.0, 16.0, m.x + 0.55 * m.z + 2.0 * ragged) * 0.92);
 
         // White below, with black at the corner of the mouth.
-        let chin = smooth(14.0, 0.0, m.x - 42.0 + 3.0 * ragged - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
+        let chin = smooth(14.0, 0.0, m.x - 42.0 + 3.0 * ragged - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-92.0, -66.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
         blend(&mut c, WHITE * 1.12, chin.max(smooth(-14.0, -30.0, m.z + ragged) * 0.8 * (1.0 - spot)));
         // Hair by hair nearly black under the middle of the lip.
         let streak = p.w + 1.1 * self.tufts(own, 1.8, 11.0, 31);
@@ -293,7 +293,7 @@ impl Skin {
         let grey = smooth(23.0, 6.0, own.x + 1.5 * ragged) * smooth(-62.0, -40.0, own.y) * smooth(26.0, 34.0, own.z);
         blend(&mut c, vec3(0.120, 0.095, 0.072), grey * (0.42 + 0.4 * p.w).clamp(0.1, 0.8));
         blend(&mut c, BLACK * 1.3, traced * 0.96);
-        hair += chin * (2.5 + 2.6 * smooth(-20.0, -44.0, m.z));
+        hair += chin * (4.5 + 7.0 * smooth(-20.0, -44.0, m.z));
 
         let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Leopard, m, p.w, nose + 0.8, 52.0);
         blend(&mut c, BLACK * 0.4, lips);
