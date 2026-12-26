@@ -373,7 +373,10 @@ whoever was ill nearby, or the winter.
 `living::danger`.
 
 - People learn to fear a place as animals do: from what happened to them, what they
-  saw and what they were told. It is worse in the dark and fades over weeks.
+  saw and what they were told. They keep the hour with it: where it happened in the
+  afternoon they come in the morning instead (4 towns for 10 days: 42 % fewer hours in
+  the parks from 15 to 18 o'clock, 22 % fewer at all other hours). Who does not know
+  the hour is afraid of the dark. It fades over weeks.
 - Animals also learn the hours: a deer that was hunted at dusk drinks at another time, and
   when the hunters come at dawn instead it learns that too (`Being::bad_hours`, eight small
   numbers for each water). Pumas and people with guns teach it alike. Shot at every dusk, deer

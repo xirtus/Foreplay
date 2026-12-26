@@ -309,6 +309,11 @@ impl Hands {
         long
     }
 
+    /// They are using the thing of `spot`.
+    pub fn is_at(&self, spot: &Spot) -> bool {
+        self.using.as_ref().is_some_and(|(s, _)| *s == spot.stand)
+    }
+
     /// They finish what they are at after `t` seconds; how long it all takes.
     pub fn leave(&mut self, t: f32) -> f32 {
         self.using.as_mut().map_or(t, |(_, u)| {

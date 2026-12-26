@@ -454,6 +454,56 @@ pub fn bench(high: f32, seats: usize) -> Knack {
     }
 }
 
+/// A bed whose blanket lies `high` metres up: somebody who is ill or hurt rests on it, looks about
+/// and sleeps. The head lies to the back of the spot; its middle is the middle of the bed.
+#[must_use]
+pub fn bed(high: f32) -> Knack {
+    let at = v(0.0, high, -0.02);
+    let rests = |rise: f32, face: Face, go: f32, stay: f32| Beat {
+        weight: Weight::Bed(at, rise),
+        cue: Cue::Ease,
+        go,
+        stay,
+        face,
+        ..Beat::default()
+    };
+    // One hand on the belly.
+    let belly = |b: Beat| Beat {
+        hands: [
+            Hand::On {
+                at: v(0.05, high + 0.235, -0.16),
+                faces: v(-0.15, -1.0, 0.0),
+                fingers: v(-1.0, -0.1, 0.25),
+            },
+            Hand::Easy,
+        ],
+        ..b
+    };
+    let up = |x: f32| Face::At(v(x, 2.6, 0.1));
+    // Who stands or sits beside them.
+    let beside = |x: f32| Face::At(v(x, high + 0.65, -0.1));
+    let sat = |go: f32| rests(1.35, Face::At(v(0.0, 1.0, 2.6)), go, 0.8);
+    Knack {
+        id: "bed".into(),
+        spots: vec![Place {
+            at: Vec3::ZERO,
+            yaw: 0.0,
+        }],
+        enter: v(0.80, 0.0, -0.1),
+        items: vec![],
+        beats: vec![
+            sat(3.6),
+            belly(rests(0.0, up(0.0), 2.4, 4.0)),
+            belly(rests(0.0, beside(1.3), 1.8, 3.2)),
+            rests(0.0, up(-0.3), 1.8, 4.0),
+            rests(0.0, beside(-1.3), 1.8, 3.2),
+            sat(2.2),
+        ],
+        again: Some([1, 4]),
+        solid: vec![],
+    }
+}
+
 /// One of two who stand `apart` metres from each other and talk. `first` of them begins; the
 /// other listens to that, then they change over. The thing's own middle is between the two.
 #[must_use]

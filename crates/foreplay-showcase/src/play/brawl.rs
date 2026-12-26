@@ -14,8 +14,8 @@ use super::hero::Hero;
 use super::people::GamePerson;
 use super::ragdoll::{Hit, Physique, Zone};
 use super::DynDraw;
-use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_gameplay::WorldQuery;
+use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec3Swizzles as _};
+use foreplay_gameplay::{Surface, WaterSample, WorldQuery};
 use foreplay_motion::combat::Arms;
 
 const DT: f32 = 1.0 / 120.0;
@@ -31,6 +31,60 @@ const DOWN: f32 = 0.15;
 const GIVES_UP: f32 = 0.6;
 /// How long the winner stands there and looks, seconds.
 const LOOKS: f32 = 1.8;
+
+/// The place of a fight as the two know it, with whoever stands about in it. To their eyes
+/// (`open`) nothing hides them from each other: a lamp post between them is no reason to go and
+/// look for the other.
+struct Around<'a> {
+    world: &'a dyn WorldQuery,
+    others: &'a [(Vec3, f32)],
+    open: bool,
+}
+
+impl Around<'_> {
+    /// The way out of everybody who stands at `p`.
+    fn aside(&self, p: Vec3, r: f32) -> Vec2 {
+        let near = self.others.iter().filter(|(at, _)| (at.y - p.y).abs() < 2.0);
+        near.map(|(at, wide)| {
+            let off = (p - *at).xz();
+            off.normalize_or(Vec2::X) * (r + wide - off.length()).max(0.0)
+        })
+        .sum()
+    }
+}
+
+impl WorldQuery for Around<'_> {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        self.world.height(x, z)
+    }
+    fn normal(&self, x: f32, z: f32) -> Vec3 {
+        self.world.normal(x, z)
+    }
+    fn blocked(&self, p: Vec3, r: f32) -> bool {
+        !self.open && (self.world.blocked(p, r) || self.aside(p, r) != Vec2::ZERO)
+    }
+    fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
+        if self.open { Vec2::ZERO } else { self.world.push_out(p, r) + self.aside(p, r) }
+    }
+    fn blocked_span(&self, p: Vec3, r: f32, h: f32) -> bool {
+        !self.open && (self.world.blocked_span(p, r, h) || self.aside(p, r) != Vec2::ZERO)
+    }
+    fn push_out_span(&self, p: Vec3, r: f32, h: f32) -> Vec2 {
+        if self.open { Vec2::ZERO } else { self.world.push_out_span(p, r, h) + self.aside(p, r) }
+    }
+    fn surface(&self, x: f32, z: f32) -> Surface {
+        self.world.surface(x, z)
+    }
+    fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample> {
+        self.world.water(x, z, t)
+    }
+    fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
+        self.world.water_at(p, t)
+    }
+    fn ground_below(&self, p: Vec3) -> f32 {
+        self.world.ground_below(p)
+    }
+}
 
 /// What somebody brings into a fight.
 #[derive(Clone, Copy, Debug)]
@@ -140,8 +194,9 @@ impl Brawl {
         (self.rng >> 8) as f32 / 16_777_216.0
     }
 
-    /// `dt` seconds of it.
-    pub fn step(&mut self, dt: f32, world: &dyn WorldQuery) {
+    /// `dt` seconds of it, with `others` standing about: where, and how wide.
+    pub fn step(&mut self, dt: f32, world: &dyn WorldQuery, others: &[(Vec3, f32)]) {
+        let world = &Around { world, others, open: false };
         self.rest += dt;
         while self.rest >= DT {
             self.rest -= DT;
@@ -166,10 +221,10 @@ impl Brawl {
         }
     }
 
-    fn fights(&mut self, k: usize, world: &dyn WorldQuery) {
+    fn fights(&mut self, k: usize, world: &Around<'_>) {
         let o = &self.two[1 - k];
         let you = PlayerView { feet: o.pos, chest: o.pos + Vec3::Y * 1.3, vel: o.vel, alive: true, noise_radius: 0.0, look: o.forward() };
-        self.minds[k].think(std::slice::from_mut(&mut self.two[k]), world, &you, self.time);
+        self.minds[k].think(std::slice::from_mut(&mut self.two[k]), &Around { open: true, ..*world }, &you, self.time);
         for act in self.two[k].step(k, world, &you, self.time) {
             let EnemyAct::Strike { from, facing, reach, .. } = act else { continue };
             if !in_arc(from, facing, you.chest, reach, 70.0, 0.35) {
@@ -267,6 +322,28 @@ mod tests {
     use super::super::combat::raycast::test_world::FlatWorld;
     use super::*;
 
+    /// A lamp post between them and somebody who stands in the way: they still fight it out there,
+    /// and go round both.
+    #[test]
+    fn a_post_and_a_bystander_do_not_scatter_them() {
+        let world = FlatWorld { ground: 0.0, pillar: Some((Vec2::ZERO, 0.1)), water: None };
+        let by = (Vec3::new(0.9, 0.0, 0.3), 0.35);
+        for seed in 0..8u64 {
+            let two = [-1.0, 1.0].map(|s| Fighter { at: Vec3::Z * STANCE * s, yaw: if s < 0.0 { 0.0 } else { std::f32::consts::PI }, strength: 0.6, bold: 0.6 });
+            let (mut b, mut far, mut near) = (Brawl::new(two, 31 * seed + 3), 0.0f32, f32::MAX);
+            while b.outcome().is_none() {
+                b.step(1.0 / 60.0, &world, &[by]);
+                for k in 0..2 {
+                    far = far.max(b.place(k).0.length());
+                    near = near.min(b.place(k).0.distance(by.0));
+                }
+            }
+            println!("{seed}: {:.1} s, landed {:?}, {far:.1} m from the middle, {near:.2} m from the bystander", b.time, b.landed);
+            assert!(far < ROOM + 1.2 && b.time < LONGEST, "{far} m from the middle after {} s", b.time);
+            assert!(near > 0.45, "{near} m from the middle of somebody who stands there");
+        }
+    }
+
     /// One fight on flat ground: how it ended, how long it took and how far from the middle they came.
     fn fight(strength: [f32; 2], bold: [f32; 2], seed: u64) -> (Outcome, f32, [u32; 2], f32) {
         let at = |k: usize| Vec3::Z * if k == 0 { -STANCE } else { STANCE };
@@ -274,7 +351,7 @@ mod tests {
         let (mut b, mut out) = (Brawl::new(two, seed), 0.0f32);
         let mut seen: Vec<([Behaviour; 2], u32)> = Vec::new();
         while b.outcome().is_none() {
-            b.step(1.0 / 60.0, &FlatWorld { ground: 0.0, pillar: None, water: None });
+            b.step(1.0 / 60.0, &FlatWorld { ground: 0.0, pillar: None, water: None }, &[]);
             out = out.max(b.place(0).0.length()).max(b.place(1).0.length());
             match seen.last_mut() {
                 Some(s) if s.0 == b.doing() => s.1 += 1,

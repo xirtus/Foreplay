@@ -83,6 +83,8 @@ pub struct Lives {
     chats: Vec<([usize; 2], Option<[usize; 2]>)>,
     /// Open spots on the plaza with room for a fight.
     rings: Vec<Vec2>,
+    /// Who fights where.
+    spots: Vec<([Id; 2], Vec2)>,
     plaza: (Vec2, f32),
     hour: f32,
     /// Seconds not yet lived.
@@ -208,10 +210,21 @@ impl Lives {
         town.found(0);
         town.advance(BEFORE + (hour.rem_euclid(24.0) * HOUR as f32) as Time);
         let who = Self::a_circle(&town, n);
+        // For pictures: so many of them have been beaten up lately.
+        if let Some(hurt) = std::env::var("FP_HURT").ok().and_then(|s| s.parse::<usize>().ok()) {
+            for k in 0..hurt.min(n / 2) {
+                for _ in 0..12 {
+                    if town.beings[who[2 * k] as usize].health > 0.45 && town.beings[who[2 * k + 1] as usize].health > 0.45 {
+                        town.attacks(who[2 * k], who[2 * k + 1]);
+                    }
+                }
+            }
+            town.advance(2 * HOUR);
+        }
         for id in &who {
             town.embody(*id);
         }
-        Some(Self { world: town, paths, kept: vec![None; who.len()], who, scenes, chats, rings, plaza, hour, rest: 0.0 })
+        Some(Self { world: town, paths, kept: vec![None; who.len()], who, scenes, chats, rings, spots: Vec::new(), plaza, hour, rest: 0.0 })
     }
 
     /// Free spots on the plaza for two.
@@ -244,17 +257,46 @@ impl Lives {
         for i in 0..600 {
             let p = mid + Vec2::from_angle(i as f32 * 2.399) * round * (0.92 * ((i as f32 + 0.5) / 600.0).sqrt());
             let y = world.height(p.x, p.y);
-            let clear = |k: usize| {
-                let q = p + Vec2::from_angle(k as f32 * 0.524) * ROOM * if k < 12 { 1.0 } else { 0.5 };
-                let h = world.height(q.x, q.y);
-                (h - y).abs() < 0.12 && !world.blocked(Vec3::new(q.x, h, q.y), 0.35)
+            let level = |k: usize| {
+                let q = [0, 1].map(|half| p + Self::spoke(k, half));
+                q.iter().all(|q| (world.height(q.x, q.y) - y).abs() < 0.12)
             };
             let taken = stands.stands.iter().any(|s| s.at.xz().distance(p) < s.wide + ROOM + 0.3) || stands.band.as_ref().is_some_and(|b| b.at.xz().distance(p) < super::band::WIDE + ROOM);
-            if !taken && out.iter().all(|o| o.distance(p) > 2.0 * ROOM) && (0..24).all(clear) {
+            if !taken && out.iter().all(|o| o.distance(p) > 2.0 * ROOM) && (0..12).all(level) && Self::is_clear(p, world) {
                 out.push(p);
             }
         }
         out
+    }
+
+    fn spoke(k: usize, half: usize) -> Vec2 {
+        Vec2::from_angle(k as f32 * 0.524) * ROOM * if half == 0 { 1.0 } else { 0.5 }
+    }
+
+    /// Nothing solid stands where two would fight round `p`, not even a thin post.
+    fn is_clear(p: Vec2, world: &dyn WorldQuery) -> bool {
+        let free = |q: Vec2| !world.blocked(Vec3::new(q.x, world.height(q.x, q.y), q.y), 0.65);
+        free(p) && (0..12).all(|k| free(p + Self::spoke(k, 0)) && free(p + Self::spoke(k, 1)))
+    }
+
+    /// Finds everybody who has come to blows a place for it, clear of what stands there today and
+    /// of `others`. Those of `begun` stay where they are.
+    pub fn makes_room(&mut self, world: &dyn WorldQuery, others: &[(Vec3, f32)], begun: &[[usize; 2]]) {
+        let begun = |two: &[Id; 2]| begun.iter().any(|f| f.map(|i| self.who[i]) == *two);
+        let brawls = self.world.brawls();
+        let away = |p: Vec2, more: f32| others.iter().all(|(at, wide)| at.xz().distance(p) > ROOM + wide + more);
+        self.spots.retain(|(two, p)| brawls.iter().any(|b| b.two == *two) && (begun(two) || away(*p, 0.0)));
+        for b in brawls {
+            if self.spots.iter().any(|s| s.0 == b.two) {
+                continue;
+            }
+            let from = self.scenes[b.place as usize].door.at;
+            let free = self.rings.iter().filter(|p| self.spots.iter().all(|s| s.1 != **p));
+            let best = free.filter(|p| away(**p, 1.0) && Self::is_clear(**p, world)).min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)));
+            if let Some(p) = best {
+                self.spots.push((b.two, *p));
+            }
+        }
     }
 
     /// Which two walkers have come to blows, in the order of the world's list.
@@ -278,11 +320,7 @@ impl Lives {
         let id = self.who[i];
         let b = self.world.brawls().iter().find(|b| b.two.contains(&id))?;
         let from = self.scenes[b.place as usize].door.at;
-        // Each fight has a place of its own.
-        let nth = self.world.brawls().iter().position(|o| o == b)?;
-        let mut near: Vec<Vec2> = self.rings.clone();
-        near.sort_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)));
-        let mid = *near.get(nth.min(near.len().checked_sub(1)?))?;
+        let mid = self.spots.iter().find(|s| s.0 == b.two)?.1;
         let out = (mid - from).normalize_or(Vec2::X).perp() * if b.two[0] == id { 1.0 } else { -1.0 };
         Some((mid + out * STANCE, (-out.x).atan2(-out.y)))
     }
@@ -304,6 +342,12 @@ impl Lives {
             sore[k] = sore[k].max(j.bad);
         }
         sore
+    }
+
+    /// Walker `i` lies in a clinic until they are well.
+    pub fn is_healing(&self, i: usize) -> bool {
+        let (act, place, mode) = self.doing(i);
+        mode.is_none() && act == Act::Heal && self.world.kind(place) == PlaceKind::Clinic
     }
 
     /// How ill or hurt walker `i` looks, 0 to 1.

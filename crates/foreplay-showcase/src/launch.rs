@@ -223,7 +223,10 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
                 "soccer" => lay.pitch,
                 _ => None,
             };
-            let at = field.map(|f| f.at).or_else(|| Some(crate::play::game::spawn_point(lay, &o.spawn)?.0)).unwrap_or(lay.harbor.plaza);
+            let at = field.map(|f| f.at).or_else(|| Some(crate::play::game::spawn_point(lay, &o.spawn)?.0)).unwrap_or(match o.spawn.as_str() {
+                "bar" | "fountain" | "smoke" | "band" => lay.town.plaza,
+                _ => lay.harbor.plaza,
+            });
             scene = scene.within(at, r);
         }
         let scene = Arc::new(scene);
