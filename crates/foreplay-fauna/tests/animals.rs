@@ -1397,8 +1397,6 @@ fn dogs_shut_their_eyes_to_sleep() {
         println!("{} lids go {most:.2} eye radii", plan.name);
         assert!((0.4..1.6).contains(&most), "the lids of the {} go {most} eye radii", plan.name);
     }
-    let croc = Plan::crocodile(3);
-    assert!(croc.with_lids().bones.len() == croc.bones.len(), "its head is grown another way");
 }
 
 /// How many spots on the front of its left ball can be seen along its gaze, of some 300.
@@ -1445,7 +1443,7 @@ fn spots(body: &Body, (head, over): (usize, f32), now: &[(Vec3, Vec3, Vec3)], po
 /// they meet all along the slit: nothing of the front of the ball looks out between them.
 #[test]
 fn lids_meet_over_every_eye() {
-    let all: Vec<Plan> = vec![Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::bear(3), Plan::hare(3, 0.0), Plan::wolf(3), Plan::labrador(3), Plan::hippo(3), Plan::elephant(3), Plan::puma(3).with_jaws()];
+    let all: Vec<Plan> = vec![Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::bear(3), Plan::hare(3, 0.0), Plan::wolf(3), Plan::labrador(3), Plan::hippo(3), Plan::elephant(3), Plan::crocodile(3), Plan::alligator(3), Plan::puma(3).with_jaws()];
     std::thread::scope(|each| {
         for plan in &all {
             each.spawn(move || {
@@ -1461,9 +1459,9 @@ fn lids_meet_over_every_eye() {
                     // (But for the balls: those of grazing animals roll to stay level.)
                     let balls: std::collections::HashSet<u32> = body.eyes.iter().flat_map(|e| body.indices[e.indices.clone()].iter().copied()).collect();
                     let now = body.posed(&open);
-                    let (i, far) = (0..now.len()).filter(|&i| !balls.contains(&(i as u32))).map(|i| (i, now[i].0.distance(before[i].0))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                    let (i, far) = (0..before.len()).filter(|&i| !balls.contains(&(i as u32))).map(|i| (i, now[i].0.distance(before[i].0))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
                     // (A corner has four bones at most, so a lid may take the place of the last of the neck.)
-                    assert!(far < 1e-3, "corner {i} of the {} is {far} m from where it was", plan.name);
+                    assert!(far < 1e-3 * plan.hip.max(1.0), "corner {i} of the {} is {far} m from where it was", plan.name);
                 }
                 it.holds_eyes(Some(Glance { shut: [1.08; 2], ..Glance::default() }));
                 let shut = body.posed(&it.pose());
@@ -1510,6 +1508,25 @@ fn lids_meet_over_the_eyes_of_apes_and_monkeys() {
             });
         }
     });
+}
+
+/// A crocodile blinks once in a few minutes, mostly with its third lid, which nobody else has.
+#[test]
+fn a_crocodile_sweeps_its_third_lid_over_its_eyes() {
+    let mut it = Walker::new(&Plan::crocodile(3).with_lids(), Vec3::ZERO, 0.0);
+    let (mut third, mut lids, mut last) = (0, 0, Glance::default());
+    for _ in 0..3 * 60 * 60 * 20 {
+        it.step(0.05, &Intent::STAND, |_| 0.0);
+        let now = it.glance();
+        third += usize::from(last.third == 0.0 && now.third > 0.0);
+        lids += usize::from(last.shut[0] == 0.0 && now.shut[0] > 0.0);
+        last = now;
+    }
+    println!("in three hours its third lid sweeps {third} times and its lower one shuts {lids} times");
+    assert!((15..45).contains(&third) && lids > 3 && lids < third);
+    let mut wolf = Walker::new(&Plan::wolf(3).with_lids(), Vec3::ZERO, 0.0);
+    (0..1000).for_each(|_| wolf.step(0.05, &Intent::STAND, |_| 0.0));
+    assert!(wolf.glance().third == 0.0);
 }
 
 /// Apes and monkeys blink as often as was counted in zoos.

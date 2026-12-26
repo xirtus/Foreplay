@@ -22,7 +22,12 @@
 //!   elsewhere, each kind as counted in zoos (Tada and others 2013, 71 species,
 //!   10.1371/journal.pone.0066018).
 //!
-//! Guessed: that elephants and hippos blink like horses, a mandrill like a drill; that apes
+//! - Crocodiles and alligators: the lower lid shuts the eye, never the upper one, and the ball
+//!   is drawn in; a third lid sweeps over it, alone or with them. Many minutes may pass
+//!   between two blinks ("The Various Ways in Which Birds Blink" 2023, which films
+//!   crocodilians too, 10.3390/ani13233656; Young and others 2022, 10.1111/joa.13752).
+//!
+//! Guessed: that a crocodile blinks every five minutes, and how fast; that elephants and hippos blink like horses, a mandrill like a drill; that apes
 //! and monkeys shut the eye in a third of the time and always all the way; that all wild dogs, bears and raccoons blink like dogs, all hoofed animals like
 //! horses, and small prey as seldom as cats; how fast dogs blink; how often and how far they
 //! all look about; how long a brow stays up and how far it goes.
@@ -44,16 +49,20 @@ struct Blinks {
     springs: f32,
     /// How many of them go with a look elsewhere.
     looks: f32,
+    /// Of those with a third lid: how many it does alone, and how many without it.
+    third: Option<[f32; 2]>,
 }
 
-const HORSE: Blinks = Blinks { often: 18.9, kinds: [0.297, 0.335, 0.308], alone: 0.226, takes: [0.162, 0.316], springs: 0.0, looks: 0.0 };
-const DOG: Blinks = Blinks { often: 22.0, kinds: [0.44, 0.44, 0.12], alone: 0.0, takes: [0.08, 0.20], springs: 0.2, looks: 0.0 };
-const CAT: Blinks = Blinks { often: 0.35, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.018, 0.33], springs: 0.45, looks: 0.0 };
+const HORSE: Blinks = Blinks { often: 18.9, kinds: [0.297, 0.335, 0.308], alone: 0.226, takes: [0.162, 0.316], springs: 0.0, looks: 0.0, third: None };
+const DOG: Blinks = Blinks { often: 22.0, kinds: [0.44, 0.44, 0.12], alone: 0.0, takes: [0.08, 0.20], springs: 0.2, looks: 0.0, third: None };
+const CAT: Blinks = Blinks { often: 0.35, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.018, 0.33], springs: 0.45, looks: 0.0, third: None };
+
+const CROC: Blinks = Blinks { often: 0.2, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.15, 0.40], springs: 0.0, looks: 0.0, third: Some([0.6, 0.2]) };
 
 /// An ape or a monkey: how often a minute, for how long, and how many with a look elsewhere.
 const fn ape(often: f32, long: f32, looks: f32) -> Blinks {
     // Whole ones, the last of the way up slow.
-    Blinks { often, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [long / 3.0, long / 2.25], springs: 0.0, looks }
+    Blinks { often, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [long / 3.0, long / 2.25], springs: 0.0, looks, third: None }
 }
 
 const APES: [(&str, Blinks); 7] = [
@@ -78,6 +87,8 @@ pub(super) struct Eyes {
     /// Seconds into a blink, 0 for none, and how far it shuts the left and the right eye.
     blink: f32,
     how: [f32; 2],
+    /// And how far the third lid goes over them.
+    drawn: f32,
     /// Where it looks, in radians from straight ahead: to its left and up; and where to.
     looks: Vec2,
     aim: Vec2,
@@ -100,6 +111,8 @@ pub struct Glance {
     pub brow: f32,
     /// How far the upper lids are drawn back in fright, 0 to 1.
     pub wide: f32,
+    /// How far a third lid is over the eyes, 0 to 1, in crocodiles and alligators.
+    pub third: f32,
 }
 
 /// What makes one animal's eyes go, besides chance.
@@ -177,6 +190,14 @@ impl Eyes {
             } else {
                 [far; 2]
             };
+            self.drawn = 0.0;
+            if let Some([only, without]) = blinks.third {
+                let which = throw(seed, 13, n);
+                self.drawn = f32::from(u8::from(which >= without));
+                if which >= 1.0 - only {
+                    self.how = [0.0; 2];
+                }
+            }
             self.blink = f32::MIN_POSITIVE;
             away = throw(seed, 12, n) < blinks.looks;
         }
@@ -226,7 +247,7 @@ impl Eyes {
         let [up, stays, down] = BROW;
         let brow = if self.brow <= 0.0 { 0.0 } else { self.high * smooth(0.0, up, self.brow) * smooth(up + stays + down, up + stays, self.brow) };
         let awake = 1.0 - sleeps.min(1.0);
-        Glance { shut: self.how.map(|far| sleeps.max(far * blink)), looks: self.looks * awake, brow, wide: self.wide * awake }
+        Glance { shut: self.how.map(|far| sleeps.max(far * blink)), looks: self.looks * awake, brow, wide: self.wide * awake, third: if b.third.is_some() { sleeps.clamp(self.drawn * blink, 1.0) } else { 0.0 } }
     }
 }
 
@@ -266,6 +287,7 @@ impl Walker {
         match self.way {
             Some(land::HORSE | land::DEER | land::OX | land::CAMEL | land::GIRAFFE | land::PIG | land::HIPPO | land::ELEPHANT) => HORSE,
             Some(land::DOG | land::BEAR | land::RACCOON) => DOG,
+            Some(land::CROCODILE | land::ALLIGATOR) => CROC,
             _ => CAT,
         }
     }

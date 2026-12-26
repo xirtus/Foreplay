@@ -709,11 +709,11 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
 }
 
 /// `EYES="0 1 0.2 0.1 0 0;..."`: in each picture left and right that far shut, looking that far
-/// to its left and up, brow and fright that far.
+/// to its left and up, brow, fright and, if it has one, third lid that far.
 fn eyes() -> Vec<Glance> {
     let glance = |one: &str| {
         let e: Vec<f32> = one.split(' ').map(|n| n.parse().expect("EYES are six numbers each")).collect();
-        Glance { shut: [e[0], e[1]], looks: vec2(e[2], e[3]), brow: e[4], wide: e[5] }
+        Glance { shut: [e[0], e[1]], looks: vec2(e[2], e[3]), brow: e[4], wide: e[5], third: e.get(6).copied().unwrap_or(0.0) }
     };
     std::env::var("EYES").map_or(Vec::new(), |all| all.split(';').map(glance).collect())
 }

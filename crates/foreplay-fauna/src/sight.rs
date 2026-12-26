@@ -22,17 +22,29 @@ pub(crate) const SOCKETS: usize = 4;
 /// one does most of it.
 pub(crate) const MAMMAL: [f32; 2] = [0.75, 0.25];
 
-/// How far the ball sinks into its socket behind shut lids, in its radii: thin lids, thick
-/// ones.
-const SINKS: [f32; 2] = [0.05, 0.35];
+/// Crocodiles and alligators shut the eye from below; the upper lid, with a plate of bone in
+/// it, only sinks a little as the ball is drawn in.
+pub(crate) const CROC: [f32; 2] = [0.08, 0.92];
+
+/// How far the ball sinks into its socket behind thin shut lids, in its radii.
+const SINKS: f32 = 0.05;
 
 /// How much of the way of a thick lid over the ball is a roll.
 const ROLLS: f32 = 0.35;
 
-/// How far out over the ball the edges of the lids of an elephant or a hippopotamus slide, and
-/// those of finer ones.
-pub(crate) const HEAVY: f32 = 1.45;
-const FINE: f32 = 1.12;
+/// Lids that lie in the shape of the head itself: how far out over the ball their edges slide,
+/// and how far the ball sinks behind them, in its radii.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Thick {
+    over: f32,
+    sinks: f32,
+}
+
+/// Those of an elephant or a hippopotamus.
+pub(crate) const HEAVY: Thick = Thick { over: 1.45, sinks: 0.35 };
+/// Those of a crocodile, which draws its eye in.
+pub(crate) const DRAWN: Thick = Thick { over: 1.20, sinks: 0.45 };
+const FINE: Thick = Thick { over: 1.12, sinks: 0.35 };
 
 /// How far the upper lid goes up in fright, and with a brow at its highest.
 const STARE: f32 = 0.16;
@@ -101,9 +113,7 @@ pub(crate) struct Sight {
     /// How far apart its lids are at most, in radians.
     pub slit: f32,
     pub parts: [f32; 2],
-    /// For lids that lie in the shape of the head itself: how far out over the ball their
-    /// edge slides, in its radii.
-    pub thick: Option<f32>,
+    pub thick: Option<Thick>,
     /// Whether the brow goes up at its inner end only, as in dogs, or all of it.
     pub inner: bool,
 }
@@ -116,7 +126,7 @@ impl Sight {
         let [nose, up, gaze] = self.axes;
         let across = nose * side;
         let shut = glance.shut[usize::from(side < 0.0)];
-        let sinks = SINKS[usize::from(self.thick.is_some())] * self.radius * shut.min(1.0);
+        let sinks = self.thick.map_or(SINKS, |t| t.sinks) * self.radius * shut.min(1.0);
         let ball = Quat::from_axis_angle(up, glance.looks.x) * Quat::from_axis_angle(across, glance.looks.y) * Quat::from_axis_angle(gaze, level);
         // The upper lid goes up and down with the ball as long as it is open.
         let open = 1.0 - shut.min(1.0);
@@ -129,7 +139,7 @@ impl Sight {
             let askew = if top && self.inner { -side * SLANTS * open * glance.brow } else { 0.0 };
             // Thick lids slide over the ball more than they roll: turned as far as they go
             // they would show their undersides.
-            let (rolls, thick) = self.thick.map_or((1.0, 1.0), |t| (ROLLS, t));
+            let (rolls, thick) = self.thick.map_or((1.0, 1.0), |t| (ROLLS, t.over));
             let edge = Quat::from_axis_angle(across, if top { 0.5 } else { -0.5 } * self.slit) * gaze * thick * self.radius;
             let slides = Quat::from_axis_angle(across, by) * edge - Quat::from_axis_angle(across, by * rolls) * edge;
             (Quat::from_axis_angle(gaze, askew) * Quat::from_axis_angle(across, by * rolls), slides)
@@ -248,4 +258,61 @@ pub(crate) fn brows(d: Vec3) -> f32 {
     let wide = if y > 0.0 { BROW_WIDE.y } else { BROW_WIDE.z };
     let far = (x / BROW_WIDE.x).hypot(y / wide);
     smooth(1.0, 0.0, far) * smooth(0.0, 0.8, d.y)
+}
+
+/// The third lid of a crocodile: a skin that lies folded in the lower front of the socket and
+/// sweeps back over the ball.
+pub(crate) mod third {
+    use super::*;
+
+    /// How far round the ball it lies away, how far out over it, and how wide it is: half the
+    /// angle it spans.
+    const AWAY: f32 = 2.0;
+    const OVER: f32 = 1.125;
+    const WIDE: f32 = 1.12;
+
+    /// It comes from the nose and from below.
+    fn about([nose, up, out]: [Vec3; 3]) -> Vec3 {
+        out.cross((nose * 0.88 - up * 0.47).normalize())
+    }
+
+    /// The turn that brings it `far` over the ball, 0 to 1.
+    pub(crate) fn turn(axes: [Vec3; 3], far: f32) -> Quat {
+        Quat::from_axis_angle(about(axes), -AWAY * far)
+    }
+
+    /// Adds the one of the eye `at` on its bone, folded away.
+    pub(crate) fn grow(body: &mut Body, at: Vec3, axes: [Vec3; 3], radius: f32, bone: u8) {
+        const ROUND: u32 = 28;
+        const RINGS: u32 = 12;
+        let away = Quat::from_axis_angle(about(axes), AWAY);
+        let [nose, up, out] = axes;
+        let first = body.vertices.len() as u32;
+        for i in 0..=RINGS {
+            for k in 0..ROUND {
+                let (sin, cos) = (WIDE * i as f32 / RINGS as f32).sin_cos();
+                let (s, c) = (k as f32 / ROUND as f32 * std::f32::consts::TAU).sin_cos();
+                let n = away * (out * cos + (nose * c + up * s) * sin);
+                body.vertices.push(Vertex {
+                    pos: at + n * radius * OVER,
+                    normal: n,
+                    colour: vec3(0.105, 0.125, 0.118),
+                    rough: 0.16,
+                    hair: 0.0,
+                    grain: away * up,
+                    loose: 0.0,
+                    bones: [bone, 0, 0, 0],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                });
+            }
+        }
+        let round = nose.cross(up).dot(out) > 0.0;
+        for i in 0..RINGS {
+            for k in 0..ROUND {
+                let (a, b) = (first + i * ROUND + k, first + i * ROUND + (k + 1) % ROUND);
+                let (c, d) = (a + ROUND, b + ROUND);
+                body.indices.extend(if round { [a, c, b, b, c, d] } else { [a, b, c, b, d, c] });
+            }
+        }
+    }
 }

@@ -11,7 +11,7 @@ use crate::flesh::{Body, Vertex, field, lie};
 use crate::gait::Glance;
 use crate::plan::{Bone, Flesh, Plan, bone};
 use crate::skeleton::cast;
-use crate::sight::{BROW, BROW_GOES, Beside, FAR, HEAVY, LIDS, MAMMAL, SOCKETS, Sight, brows, shares};
+use crate::sight::{BROW, BROW_GOES, Beside, FAR, LIDS, MAMMAL, SOCKETS, Sight, brows, shares, third};
 use crate::slits::{Own, REACHES};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::collections::HashMap;
@@ -289,7 +289,8 @@ impl Plan {
     /// The same animal with eyes that move in their sockets, lids that shut, and a brow that
     /// goes up where it has the muscle: it blinks and looks about, and shuts its eyes when it
     /// sleeps. For one that is seen close by. Cats get all that
-    /// [with their jaws](Self::with_jaws); crocodiles stay as they are.
+    /// [with their jaws](Self::with_jaws). Crocodiles and alligators have a
+    /// third lid and no brow.
     #[must_use]
     pub fn with_lids(&self) -> Self {
         let mut out = self.clone();
@@ -302,11 +303,9 @@ impl Plan {
         out
     }
 
-    /// Those whose faces have nothing else that moves, but for the jaw of a wolf. (Those
-    /// of crocodiles shut in another way.)
+    /// Those whose faces have nothing else that moves, but for the jaw of a wolf.
     fn has_lids(&self) -> bool {
-        use foreplay_motion::animal::land::{ALLIGATOR, CROCODILE};
-        self.masked().is_none() && !matches!(crate::ways::of(self.name), None | Some(CROCODILE | ALLIGATOR))
+        self.masked().is_none() && crate::ways::of(self.name).is_some()
     }
 
     /// The first of those bones: left and right each three for the lids.
@@ -333,10 +332,19 @@ impl Plan {
             bones.push(Bone { parent: head, head: eye, tail: eye + self.eye_axes(side)[2] * self.eye_radius });
         }
         for (eye, side) in self.eyes.into_iter().zip([1.0, -1.0]) {
+            if self.drags() {
+                bones.push(Bone { parent: head, head: eye, tail: eye + self.eye_axes(side)[0] * self.eye_radius });
+                continue;
+            }
             let [nose, up, gaze] = self.brow_axes(side);
             let at = eye + (nose * BROW[0] + up * BROW[1]) * self.eye_radius;
             bones.push(Bone { parent: head, head: at, tail: at + (nose * BROW_GOES.x + up * BROW_GOES.y + gaze * BROW_GOES.z) * self.eye_radius });
         }
+    }
+
+    /// Whether it has third lids, on the bones where others have their brows.
+    fn drags(&self) -> bool {
+        matches!(Own::of(self), Some(Own::Croc(_)))
     }
 
     /// Towards the nose, up on the skull, and out, for the brow. The slit may lie askew.
@@ -352,6 +360,10 @@ impl Plan {
     /// corner, and on into the forehead further than sideways.
     fn with_brow(&self, k: usize, [nose, up, gaze]: [Vec3; 3], pos: Vec3) -> f32 {
         let d = (pos - self.eyes[k]) / self.eye_radius;
+        if self.drags() {
+            // It has no such muscle.
+            return 0.0;
+        }
         // Both sides' brows leave the middle of the forehead where it is.
         brows(vec3(d.dot(nose), d.dot(up), d.dot(gaze))) * smooth(0.0, 0.7, pos.x.abs() / self.eye_radius)
     }
@@ -388,7 +400,7 @@ impl Plan {
         let most = (self.bones[self.first_lid_of(k)].tail - self.eyes[k]).length() / self.eye_radius;
         let own = Own::of(self);
         let beside = |x: f32, y: f32| own.map_or(0.0, |own| own.beside(x, y));
-        shares(vec3(d.dot(nose), d.dot(up), d.dot(gaze)), apart, most, MAMMAL, own.is_some().then_some((&beside as Beside, FAR[0])))
+        shares(vec3(d.dot(nose), d.dot(up), d.dot(gaze)), apart, most, own.map_or(MAMMAL, |own| own.lids().0), own.is_some().then_some((&beside as Beside, FAR[0])))
     }
 
     /// The upper lid's bone, of the left or the right eye.
@@ -425,6 +437,11 @@ impl Plan {
             all.extend([((socket + 2 + k) as u8, skull * brow), ((socket + k) as u8, skull * sinks)]);
             v.held(all);
         }
+        if self.drags() {
+            for k in 0..2 {
+                third::grow(body, self.eyes[k], axes[k], self.eye_radius, (socket + 2 + k) as u8);
+            }
+        }
     }
 
     /// The eyes in this pose, `wide` as in [`Self::opens`]: balls, brows and lids.
@@ -438,9 +455,14 @@ impl Plan {
             let level = if self.levels() { self.levelled(turn, axes, side) } else { 0.0 };
             let of = self.first_lid_of(i);
             let slit = (self.bones[of].tail - self.bones[of].head).length() / self.eye_radius;
-            let sight = Sight { axes, radius: self.eye_radius, slit, parts: MAMMAL, thick: Own::of(self).map(|_| HEAVY), inner: true };
+            let own = Own::of(self).map(Own::lids);
+            let sight = Sight { axes, radius: self.eye_radius, slit, parts: own.map_or(MAMMAL, |own| own.0), thick: own.map(|own| own.1), inner: true };
             for (k, (by, to)) in [first + i, of, of + 1, of + 2].into_iter().zip(sight.moves(side, glance, wide, level)) {
                 pose[k] = (turn * by, place(k) + turn * to);
+            }
+            if self.drags() {
+                pose[first + 2 + i] = (turn * third::turn(axes, glance.third), pose[first + i].1);
+                continue;
             }
             let brow = self.bones[first + 2 + i];
             pose[first + 2 + i] = (turn, place(first + 2 + i) + turn * (brow.tail - brow.head) * glance.brow);

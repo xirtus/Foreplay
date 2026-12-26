@@ -6,7 +6,7 @@ use crate::Plan;
 use crate::coat::smooth;
 use crate::croc::Croc;
 use crate::jaws::{ALONG, Apart};
-use crate::sight::Beside;
+use crate::sight::{Beside, CROC, DRAWN, HEAVY, MAMMAL, Thick};
 use bevy_math::{Quat, Vec3, vec2, vec3};
 
 /// To here from the middle of the ball, in its radii, the corners of the slit may lie.
@@ -33,6 +33,14 @@ impl Own {
             "elephant" => Some(Self::Elephant),
             "hippopotamus" => Some(Self::Hippo),
             _ => crate::croc_body::who(plan).map(Self::Croc),
+        }
+    }
+
+    /// How its lids share the way to each other, and how thick they lie.
+    pub(crate) fn lids(self) -> ([f32; 2], Thick) {
+        match self {
+            Self::Croc(_) => (CROC, DRAWN),
+            _ => (MAMMAL, HEAVY),
         }
     }
 

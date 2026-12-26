@@ -375,6 +375,7 @@ pub(crate) fn grow(plan: &Plan, who: Croc, cell: f32) -> Body {
             BALL * who.eyed() * h,
         );
     }
+    plan.faced(&mut body, 0..0);
     body
 }
 

@@ -371,13 +371,16 @@ measured and what is guessed, stands at the head of `gait/eyes.rs`.
   their eyes, lids and brows, and a `Blinker::ape(name, seed)` stepped with the world gives
   that glance: each kind blinks as often and as long as Tada and others counted in 2013
   (10.1371/journal.pone.0066018), and looks elsewhere with as many of its blinks.
-- Not yet: crocodiles and alligators, which shut the eye from below.
+- Crocodiles and alligators shut the eye from below, draw it in, and have a third lid that
+  sweeps over the ball from the lower front (`Glance::third`). They have no brow. A blink comes
+  every few minutes. The sources are in `gait/eyes.rs`. The third lid is dull here; a real one
+  lets some light through.
 
 Seen close, an eye wants a fine skin (a cell of 4 mm or less on a puma); a coarser one opens
 gaps above the shut lid.
 
 Look: `EYES="0 0 0 0 0 0;1.08 1.08 0 0 0 0;0 0 0.2 0.1 0 0;0 0 0 0 1 0" fauna_stills OUT.png
-labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright). For an ape: `game chimpanzee eye 0 20000 0.6`.
+labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright, third lid). For an ape: `game chimpanzee eye 0 20000 0.6`.
 
 ## Stretching
 
