@@ -103,6 +103,7 @@ pub mod control;
 pub mod dance;
 pub mod database;
 pub mod duo;
+pub mod eris_link;
 pub mod face_dynamics;
 pub mod face_instinct;
 pub mod face_jepa;

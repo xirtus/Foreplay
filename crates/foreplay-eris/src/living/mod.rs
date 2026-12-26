@@ -66,9 +66,11 @@ pub mod stuff;
 pub mod talk;
 pub mod tell;
 pub mod trust;
+pub mod ursula_wire;
 pub mod voice;
 pub mod ways;
 pub mod web;
 pub mod world;
+pub mod world_bus;
 
 pub use world::{Purse, World};

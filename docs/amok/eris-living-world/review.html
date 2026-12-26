@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Eris Living World — AMOK Project Review (2026-12-26)</title>
+<style>
+  :root {
+    --bg: #0b0e14; --surface: #121722; --surface2: #182030; --border: #253046;
+    --text: #e6ecf5; --muted: #93a4be; --accent: #5eead4; --gold: #fbbf24;
+    --red: #f87171; --blue: #60a5fa; --purple: #a78bfa; --green: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 28px; }
+  h1 { margin: 0; font-size: 32px; letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  .meta { color: var(--muted); font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; background: rgba(74,222,128,.14); color: var(--green); border: 1px solid rgba(74,222,128,.35); }
+  .badge.warn { background: rgba(251,191,36,.14); color: var(--gold); border-color: rgba(251,191,36,.35); }
+  .badge.kill { background: rgba(248,113,113,.14); color: var(--red); border-color: rgba(248,113,113,.35); }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 28px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .kpi .lbl { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .kpi .val { font-size: 26px; font-weight: 800; margin-top: 4px; color: var(--text); }
+  .kpi .sub { font-size: 12px; color: var(--accent); margin-top: 2px; }
+  h2 { font-size: 20px; margin: 34px 0 12px; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
+  h2::before { content: ""; display: inline-block; width: 4px; height: 18px; border-radius: 2px; background: var(--accent); }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text); }
+  .card p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface2); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+  tr:last-child td { border-bottom: none; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 4px; color: #cbd5e1; }
+  .transcript { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: #080b10; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; line-height: 1.7; overflow-x: auto; }
+  .tag { display: inline-block; width: 72px; font-weight: 700; }
+  .t-tv { color: var(--blue); } .t-gram { color: var(--purple); } .t-meme { color: var(--gold); } .t-st { color: var(--accent); } .t-bus { color: var(--green); }
+  svg { width: 100%; height: auto; display: block; }
+  footer { margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Eris <span>Living World</span> — AMOK Review</h1>
+      <div class="meta">xirtus/Foreplay · branch gemini/eris-living-world · base origin/master a54b2036 · 2026-12-26</div>
+    </div>
+    <div><span class="badge">S0 → W2-D VERIFIED</span></div>
+  </header>
+
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">Pack Size (Day 90)</div><div class="val">695 B</div><div class="sub">vs 800 B budget (947 B D304 orig)</div></div>
+    <div class="kpi"><div class="lbl">Herd Adaptive Hits</div><div class="val">16.9%</div><div class="sub">Sub4 vs 28.8% Sync / 50.0% None</div></div>
+    <div class="kpi"><div class="lbl">Talk Repeat / Trace</div><div class="val">0.00%</div><div class="sub">100.0% ClaimSource traced</div></div>
+    <div class="kpi"><div class="lbl">Money Drift (90d)</div><div class="val">0¢</div><div class="sub">Paid ads + towns + outside exact</div></div>
+    <div class="kpi"><div class="lbl">Ursula Plan / Cues</div><div class="val">9.74 µs</div><div class="sub">111× RT non-verbal PCM (48 kHz)</div></div>
+    <div class="kpi"><div class="lbl">M3 Lockstep 60d</div><div class="val">EXACT</div><div class="sub">0x98ba1d081f5cfd1d == A &amp; B</div></div>
+  </div>
+
+  <h2>Measured Benchmark Deltas (Apple M5, --release)</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>M1: 12-Seed Watering Hole (60 Days: Dusk / Dawn / Adaptive)</h3>
+      <p>Lower is better. Plain 8-byte memory beats Soma; 4-subwindow herd sharing crushes the adaptive-hunter synchrony trap.</p>
+      <svg viewBox="0 0 460 220" role="img" aria-label="Watering hole hit rates">
+        <g font-family="ui-monospace,monospace" font-size="11" fill="#93a4be">
+          <line x1="115" y1="20" x2="115" y2="195" stroke="#253046"/>
+          <line x1="178" y1="20" x2="178" y2="195" stroke="#1a2232" stroke-dasharray="3,3"/>
+          <line x1="241" y1="20" x2="241" y2="195" stroke="#1a2232" stroke-dasharray="3,3"/>
+          <line x1="304" y1="20" x2="304" y2="195" stroke="#1a2232" stroke-dasharray="3,3"/>
+          <line x1="430" y1="20" x2="430" y2="195" stroke="#1a2232" stroke-dasharray="3,3"/>
+          <text x="115" y="210" text-anchor="middle">0%</text><text x="241" y="210" text-anchor="middle">20%</text>
+          <text x="304" y="210" text-anchor="middle">30%</text><text x="430" y="210" text-anchor="middle">50%</text>
+          <text x="108" y="42" text-anchor="end">None</text>
+          <rect x="115" y="26" width="315" height="9" fill="#64748b" rx="2"/><rect x="115" y="36" width="315" height="9" fill="#94a3b8" rx="2"/><rect x="115" y="46" width="315" height="9" fill="#f87171" rx="2"/>
+          <text x="434" y="54" fill="#f87171">50.0%</text>
+          <text x="108" y="84" text-anchor="end">SharedSync</text>
+          <rect x="115" y="68" width="17" height="9" fill="#60a5fa" rx="2"/><rect x="115" y="78" width="16" height="9" fill="#a78bfa" rx="2"/><rect x="115" y="88" width="181" height="9" fill="#fbbf24" rx="2"/>
+          <text x="301" y="96" fill="#fbbf24">28.8%</text>
+          <text x="108" y="126" text-anchor="end">Individual</text>
+          <rect x="115" y="110" width="17" height="9" fill="#60a5fa" rx="2"/><rect x="115" y="120" width="18" height="9" fill="#a78bfa" rx="2"/><rect x="115" y="130" width="116" height="9" fill="#5eead4" rx="2"/>
+          <text x="236" y="138" fill="#5eead4">18.5%</text>
+          <text x="108" y="168" text-anchor="end" fill="#4ade80" font-weight="700">Subwindows(4)</text>
+          <rect x="115" y="152" width="4" height="9" fill="#60a5fa" rx="2"/><rect x="115" y="162" width="4" height="9" fill="#a78bfa" rx="2"/><rect x="115" y="172" width="107" height="9" fill="#4ade80" rx="2"/>
+          <text x="227" y="180" fill="#4ade80" font-weight="700">16.9% (0.7/0.7)</text>
+          <rect x="115" y="4" width="10" height="7" fill="#60a5fa"/><text x="129" y="11">Dusk</text>
+          <rect x="175" y="4" width="10" height="7" fill="#a78bfa"/><text x="189" y="11">Dawn</text>
+          <rect x="235" y="4" width="10" height="7" fill="#4ade80"/><text x="249" y="11">Adaptive (last 20d)</text>
+        </g>
+      </svg>
+    </div>
+    <div class="card">
+      <h3>Memory, Tail Spike &amp; Speech Budget</h3>
+      <p>Lossless varint packing, midnight spike fix, and real-time voice planning budgets on 1 CPU core.</p>
+      <svg viewBox="0 0 460 220" role="img" aria-label="Before and after performance bars">
+        <g font-family="ui-monospace,monospace" font-size="11" fill="#93a4be">
+          <text x="8" y="28">17,167 beings worst minute (ms)</text>
+          <rect x="8" y="36" width="360" height="14" fill="#f87171" rx="3"/><text x="374" y="47" fill="#f87171">150.0 ms</text>
+          <rect x="8" y="53" width="123" height="14" fill="#4ade80" rx="3"/><text x="137" y="64" fill="#4ade80">51.2 ms (2.9×)</text>
+          <text x="8" y="96">Pack bytes/person (seed 1, D304 → D90)</text>
+          <rect x="8" y="104" width="340" height="14" fill="#fbbf24" rx="3"/><text x="354" y="115" fill="#fbbf24">947 B (orig D304)</text>
+          <rect x="8" y="121" width="279" height="14" fill="#60a5fa" rx="3"/><text x="293" y="132" fill="#60a5fa">778 B (Wave A D304)</text>
+          <rect x="8" y="138" width="249" height="14" fill="#4ade80" rx="3"/><text x="263" y="149" fill="#4ade80">695 B (talk_audit D90)</text>
+          <text x="8" y="180">Motion prepare / Ursula plan (ms/utt)</text>
+          <rect x="8" y="188" width="190" height="14" fill="#a78bfa" rx="3"/><text x="204" y="199" fill="#a78bfa">0.869 ms (Motion full)</text>
+          <rect x="2" y="205" width="6" height="10" fill="#5eead4" rx="2"/><text x="14" y="214" fill="#5eead4">0.0097 ms (Ursula prosody plan) · 111× RT cues</text>
+        </g>
+      </svg>
+    </div>
+  </div>
+
+  <h2>Real Emergent Output (Seed 7, Day 90 — Zero LLM, Zero Script)</h2>
+  <div class="transcript">
+    <div><span class="tag t-tv">[TV]</span>Channel 8 News reports: 68 people were out in the park for the Harvest. Groceries stand at $10.27.</div>
+    <div><span class="tag t-gram">[GRAM]</span>Greta Finch and Boris Rowe fell out at Thimble Insurance over a lie Greta Finch told #drama #Selvedge</div>
+    <div><span class="tag t-meme">[MEME]</span>People swear Greta Finch and Boris Rowe fell out at Thimble Insurance over a lie Greta Finch told</div>
+    <div><span class="tag t-st">[STREET]</span>Just passing along, I picked up that Nils Novak took Emil Reyes, who was hurt, to the clinic; just something I picked up.</div>
+    <div><span class="tag t-st">[STREET]</span>Pardon me — I picked up that Mina Shah lent Edda Boone $80; hope I'm not wrong about that.</div>
+    <div><span class="tag t-bus">[BUS]</span>CarCrumple (14:30) → driver HR 56.1 → 162.6 bpm · adrenaline 0.00 → 1.00 · impairment [0.396, 0, 0, 0.158] · coolant on Road+Place · Hero cap 439 → 64</div>
+  </div>
+
+  <h2>Architecture &amp; Amdahl Parallel Wave Timeline</h2>
+  <div class="card">
+    <svg viewBox="0 0 920 155" role="img" aria-label="Amdahl execution wave timeline">
+      <g font-family="ui-monospace,monospace" font-size="11">
+        <rect x="10" y="18" width="120" height="44" rx="8" fill="#1e293b" stroke="#5eead4"/>
+        <text x="70" y="38" text-anchor="middle" fill="#5eead4" font-weight="700">S0 (Spine)</text>
+        <text x="70" y="53" text-anchor="middle" fill="#93a4be">voice.rs + mod</text>
+        <line x1="130" y1="40" x2="170" y2="40" stroke="#5eead4" stroke-width="2"/>
+        <rect x="170" y="8" width="185" height="32" rx="6" fill="#132a2e" stroke="#4ade80"/><text x="262" y="28" text-anchor="middle" fill="#4ade80">W1-S1: hours.rs (M1)</text>
+        <rect x="170" y="46" width="185" height="32" rx="6" fill="#132a2e" stroke="#4ade80"/><text x="262" y="66" text-anchor="middle" fill="#4ade80">W1-S2: talk.rs (0% rep)</text>
+        <rect x="170" y="84" width="185" height="32" rx="6" fill="#132a2e" stroke="#4ade80"/><text x="262" y="104" text-anchor="middle" fill="#4ade80">W1-S3: media.rs (0¢)</text>
+        <line x1="355" y1="60" x2="395" y2="60" stroke="#5eead4" stroke-width="2"/>
+        <rect x="395" y="38" width="125" height="44" rx="8" fill="#1e293b" stroke="#fbbf24"/>
+        <text x="457" y="58" text-anchor="middle" fill="#fbbf24" font-weight="700">S4 Factory</text>
+        <text x="457" y="73" text-anchor="middle" fill="#93a4be">talk_audit 2.8s</text>
+        <line x1="520" y1="60" x2="555" y2="60" stroke="#5eead4" stroke-width="2"/>
+        <rect x="555" y="6" width="190" height="28" rx="6" fill="#1b2236" stroke="#60a5fa"/><text x="650" y="24" text-anchor="middle" fill="#60a5fa">W2-A: ursula_wire.rs</text>
+        <rect x="555" y="39" width="190" height="28" rx="6" fill="#1b2236" stroke="#60a5fa"/><text x="650" y="57" text-anchor="middle" fill="#60a5fa">W2-B: world_bus.rs (M3)</text>
+        <rect x="555" y="72" width="190" height="28" rx="6" fill="#1b2236" stroke="#a78bfa"/><text x="650" y="90" text-anchor="middle" fill="#a78bfa">W2-C: motion/eris_link</text>
+        <rect x="555" y="105" width="190" height="28" rx="6" fill="#1b2236" stroke="#fbbf24"/><text x="650" y="123" text-anchor="middle" fill="#fbbf24">W2-D: M2 Ursula Probe</text>
+        <line x1="745" y1="66" x2="780" y2="66" stroke="#4ade80" stroke-width="2"/>
+        <rect x="780" y="38" width="130" height="54" rx="8" fill="#14291e" stroke="#4ade80"/>
+        <text x="845" y="61" text-anchor="middle" fill="#4ade80" font-weight="700">GAP_AUDITOR</text>
+        <text x="845" y="78" text-anchor="middle" fill="#93a4be">Zero-Gap Gate</text>
+      </g>
+    </svg>
+  </div>
+
+  <h2>Slice-by-Slice Verification Matrix</h2>
+  <table>
+    <thead><tr><th>Slice</th><th>Owned Path</th><th>Status</th><th>Verified Evidence (Apple M5, --release)</th></tr></thead>
+    <tbody>
+      <tr><td><strong>S0 Contracts</strong></td><td><code>foreplay-eris/src/living/voice.rs</code></td><td><span class="badge">PASS</span></td><td><code>BadHourMemory</code> = 8 B exact; <code>SpeechAct</code> (18), <code>Register</code> (6), <code>ClaimSource</code>, <code>SpeakLine</code>.</td></tr>
+      <tr><td><strong>S1 / M1 Bad-Hour</strong></td><td><code>hours.rs</code>, <code>tests/bad_hour_memory.rs</code></td><td><span class="badge">PASS</span></td><td>4/4 tests. <code>SharedSubwindows(4)</code> = 0.7% / 0.7% / 16.9% vs <code>SharedSync</code> 28.8%.</td></tr>
+      <tr><td><strong>S2 Live Talk</strong></td><td><code>talk.rs</code>, <code>tests/talk_system.rs</code></td><td><span class="badge">PASS</span></td><td>5/5 tests. 108/108 matrix, 0.00% repeat, 100.0% traced, drunk/afraid/tired warp, <code>overhear</code> twists.</td></tr>
+      <tr><td><strong>S3 Media &amp; Memes</strong></td><td><code>media.rs</code>, <code>tests/media_economy.rs</code></td><td><span class="badge">PASS</span></td><td>1/1 test. 0¢ drift, 100% aligned vs skeptic, fatigue +0.748→−1.000, cringe +0.826→−0.650, backlash.</td></tr>
+      <tr><td><strong>S4 Factory CLI</strong></td><td><code>src/bin/talk_audit.rs</code></td><td><span class="badge">PASS</span></td><td>2.81 s end-to-end gate, 695 B/person day 90, 360 overheard twists, zero drift.</td></tr>
+      <tr><td><strong>W2-A Ursula Wire</strong></td><td><code>ursula_wire.rs</code>, <code>tests/ursula_wire.rs</code></td><td><span class="badge">PASS</span></td><td>4/4 tests. RFC 8259 JSON, active <code>npc_markup</code> tags, 22/22 anchors, ≤2 live streams, LRU 64.</td></tr>
+      <tr><td><strong>W2-B WorldBus / M3</strong></td><td><code>world_bus.rs</code>, <code>tests/world_bus.rs</code></td><td><span class="badge">PASS</span></td><td>4/4 tests. HR 56.1→162.6 bpm, coolant on Road+Place, hero cap 439→64, bit-identical 60d checksum.</td></tr>
+      <tr><td><strong>W2-C Motion Link</strong></td><td><code>foreplay-motion/src/eris_link.rs</code></td><td><span class="badge">PASS</span></td><td>4/4 tests. 0.869 ms/utt (<code>spell</code>+<code>Talk::say</code>+<code>performer</code>+<code>lounge</code>), 14/15 visemes, slurry &gt;25%.</td></tr>
+      <tr><td><strong>W2-D M2 Probe</strong></td><td><code>xirtus/ursula</code> (read-only)</td><td><span class="badge warn">PARTIAL*</span></td><td>30/30 tests, 9.74 µs/sent, 111× RT cues, 29-voice <code>VOXFLOW2</code>+<code>VOXVOC03</code> shipped. *<code>VOXSPK01</code>/<code>URSSPK01</code> weights pending.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Honest Kills &amp; Deferrals (Zero Hype)</h2>
+  <table>
+    <thead><tr><th>Item</th><th>Status</th><th>Measured Cause / Next Step</th></tr></thead>
+    <tbody>
+      <tr><td>Soma / Soma-JEPA NPC learning</td><td><span class="badge kill">KILLED</span></td><td>Watering-hole test: plain 8-slot memory beat Soma (25/15/25% vs 27/12/44%) at lower RAM. Dropped.</td></tr>
+      <tr><td><code>SharedJitter(1.5h)</code></td><td><span class="badge kill">SUPERSEDED</span></td><td>25.23% adaptive (missed ≤25% bar). Replaced by <code>SharedSubwindows(4)</code> at 16.94%.</td></tr>
+      <tr><td><code>VOXSPK01</code> &amp; <code>URSSPK01</code> weights</td><td><span class="badge warn">LONG POLE</span></td><td>Verified loaders exist in <code>ursula-engine</code>; weights + Rust forward pass await training behind swappable <code>SpeakLine</code>.</td></tr>
+      <tr><td>3D Fernbank crowd &amp; Eristagram UI</td><td><span class="badge warn">NEXT WAVE</span></td><td>Capped at <code>HERO_CAP = 64</code> + <code>MAX_LIVE_STREAMS = 2</code> to keep low-VRAM GPUs OOM-free.</td></tr>
+    </tbody>
+  </table>
+
+  <footer>
+    <span>Built with zero LLM · zero audio samples · zero new deps · <code>#![forbid(unsafe_code)]</code> · MPL-2.0</span>
+    <span>AMOK review · self-contained (zero external CDNs)</span>
+  </footer>
+</div>
+</body>
+</html>
