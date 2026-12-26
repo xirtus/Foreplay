@@ -473,13 +473,15 @@ impl Perch {
         let lain = rest[0].with_y(rest[6].y + (self.rise + bob) * (1.0 - self.under));
         let sits = rest[0].with_y(rest[6].y + self.rise + 0.4 * bob);
         let hip = stood.lerp(lain, float).lerp(sits, hold.sit * dry);
+        // One with a long neck bends that, not its back.
+        let [lean, bend] = if self.kind.stand.marks[0] > 240.0 && self.leg() > 350.0 { [0.60, 1.25] } else { [0.95, 0.45] };
         let breath = 0.008 * (self.time * 3.4).sin();
         let nose = Quat::from_rotation_x(-self.nose * self.under);
         let wave = Quat::from_rotation_x(self.tilt.x) * Quat::from_rotation_z(self.tilt.y);
         let trunk = nose
             * wave
             * Quat::from_rotation_x(
-                0.95 * down * (1.0 - 0.6 * float) + 0.05 * go + breath + self.level * float.max(squats)
+                lean * down * (1.0 - 0.6 * float) + 0.05 * go + breath + self.level * float.max(squats)
                     + hold.stoop,
             )
             * Quat::from_rotation_z(0.09 * go * beat.sin() + hold.lean);
@@ -487,7 +489,7 @@ impl Perch {
         let nape = trunk
             * Quat::from_rotation_y(0.3 * self.look.x * (1.0 - down).max(0.0) + hold.round)
             * Quat::from_rotation_x(
-                0.45 * down * (1.0 + float) + nod
+                bend * down * (1.0 + float) + nod
                     - 0.85 * self.level * float.max(squats) * (1.0 - 0.8 * self.under)
                     + hold.neck,
             );
@@ -1180,9 +1182,9 @@ impl Life {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cormorant, eagle, fowl, frigatebird, griffon, gull, hawk, pelican, tern, vulture};
+    use crate::{cormorant, crane, eagle, fowl, frigatebird, griffon, gull, hawk, pelican, tern, vulture};
 
-    const ALL: [&Kind; 9] = [
+    const ALL: [&Kind; 10] = [
         &gull::WESTERN,
         &pelican::CALIFORNIAN,
         &cormorant::DOUBLE_CRESTED,
@@ -1190,6 +1192,7 @@ mod tests {
         &frigatebird::MAGNIFICENT,
         &eagle::GOLDEN,
         &hawk::RED_TAILED,
+        &crane::SANDHILL,
         &vulture::TURKEY,
         &griffon::WHITE_BACKED,
     ];

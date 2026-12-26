@@ -303,6 +303,15 @@ pub const EAGLE: Way = Way {
     ..CONDOR
 };
 
+/// The sandhill crane (4.3 kg, 2.02 m), its beats by [`beats`] with a wing of
+/// 0.6 m2, which is a guess: it rows on steadily, and circles without a beat.
+pub const SANDHILL: Way = Way {
+    beats: [3.0, 3.5],
+    span: 2.02,
+    still: [3.0, 0.0, 3.0],
+    ..CONDOR
+};
+
 /// The red-tailed hawk (1.05 kg, 1.28 m), its beats by [`beats`]: soars on
 /// wings held a little up, and flies off with a few stiff strokes and a glide.
 pub const HAWK: Way = Way {
