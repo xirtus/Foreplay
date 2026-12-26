@@ -353,6 +353,8 @@ impl Thrower {
         if matches!(self.act, Act::Lift { .. } | Act::Set { .. }) {
             self.begin(Act::Free);
         }
+        // Nor do they wait to take it, or to put it down.
+        self.next = self.next.filter(|n| !matches!(n, Order::Lift | Order::Set(_)));
     }
 
     /// They have a ball, and nothing else to do.
@@ -1388,6 +1390,29 @@ mod tests {
                 assert!(now.load.is_none() && off.0 < 0.08 && pain.0 < 0.9 && jump.0 < 160.0 && face > 0.2, "{n} {up}: {off:?} {pain:?} {jump:?} {face}");
             }
         }
+    }
+
+    /// Told to lift a block, and then not after all: they walk on.
+    #[test]
+    fn a_lift_called_off_leaves_them_free() {
+        let snow = |_: f32, _: f32, load: f32| 0.10 - 0.05 * (load * 1.6).min(1.0).powf(0.5);
+        let mut me = Thrower::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 1);
+        let mut now = Playing::default();
+        let ahead = Wish { velocity: Vec3::Z * 0.8, ..Wish::default() };
+        for f in 0..60 * 4 {
+            if f == 60 {
+                me.block = true;
+                me.big = Some((Vec3::new(0.0, 0.30, 1.2), 0.3));
+                me.order(Order::Lift);
+            }
+            me.step(DT, &ahead, &snow, &mut now);
+            if f == 61 {
+                assert!(!me.free(), "still on their feet's way to it");
+                me.unload();
+                me.big = None;
+            }
+        }
+        assert!(me.free() && me.legs.place().0.z > 1.5, "{me:?}");
     }
 
     /// The hands are where the snow comes from, however deep they stand in it.
