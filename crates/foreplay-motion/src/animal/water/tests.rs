@@ -46,6 +46,8 @@ fn steady_swimming_is_as_measured() {
         ("yellowfin", TUNA, 0.53, 1.0, 3.18, 0.18, 0.10),
         ("eel", EEL, 0.208, 0.285, 3.11, 0.139, 0.10),
         ("sunfish", SUNFISH, 1.2, 0.6, 0.45, 0.26, 0.15),
+        ("plaice", HALIBUT, 0.221, 0.25, 3.5, 0.115, 0.10),
+        ("plaice, fast", HALIBUT, 0.221, 0.54, 4.7, 0.115, 0.10),
         ("surfperch, tail", ROWER, 0.28, 0.7, 3.49, 0.18, 0.10),
     ] {
         // At a steady pace: no kick and glide.
@@ -325,6 +327,8 @@ fn it_never_jumps() {
         (BASS, 0.45),
         (PUFFER, 0.3),
         (SUNFISH, 1.9),
+        (HALIBUT, 0.67),
+        (ANGLERFISH, 0.16),
     ] {
         let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
         // A fish's tail goes through a quarter of a beat in one frame of a game.
@@ -383,4 +387,101 @@ fn a_dolphin_lets_its_speed_run_out() {
     let (runs, stops) = (slower(1.7), slower(0.1));
     println!("slows by {runs:.1} m/s2, stops by {stops:.1}");
     assert!(runs < 2.0 && stops > 4.0);
+}
+
+/// A flatfish lies on its right side: its left looks up, its tail beats up and
+/// down in the world, as far as the plaice's, and its nose is a little up.
+#[test]
+fn a_flatfish_beats_up_and_down() {
+    let (way, long) = (HALIBUT, 0.67);
+    let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+    let (mut b, mut u) = (Beat::default(), 0.3);
+    let (mut low, mut high, mut left) = (Vec3::MAX, Vec3::MIN, 1.0f32);
+    let (mut nose, mut n, mut steep) = (0.0, 0.0, 0.0f32);
+    for k in 0..(20.0 / DT) as usize {
+        u = b.step(&way, long, DT, u, 0.3, false);
+        let j = b.spine(&way, long, u, &SPINE, &rest, Quat::IDENTITY, Vec3::ZERO);
+        if (k as f32) * DT < 5.0 {
+            continue;
+        }
+        let tip = (j[7].1 + j[7].0 * Vec3::NEG_Z * 0.045 * long) / long;
+        (low, high) = (low.min(tip), high.max(tip));
+        left = left.min((j[0].0 * Vec3::X).y);
+        nose += (j[0].0 * Vec3::Z).y.asin().to_degrees();
+        steep = steep.max((j[7].0 * Vec3::Z).y.abs().asin().to_degrees());
+        n += 1.0;
+    }
+    let far = high - low;
+    println!("tail {far}, left side up {left}, nose {} degrees", nose / n);
+    // A wave of 0.74 lengths that swings so far is 26 degrees steep there, and
+    // its nose is 4 up.
+    println!("tail fin {steep} degrees");
+    assert!((22.0..34.0).contains(&steep), "tail fin {steep} degrees");
+    assert!((0.09..0.15).contains(&far.y), "{far}");
+    assert!(far.x < 0.01, "sideways {far}");
+    assert!(left > 0.97, "{left}");
+    assert!((nose / n - 4.0).abs() < 1.0, "{}", nose / n);
+}
+
+/// It turns about the world's upright and climbs with the bend it swims with.
+#[test]
+fn a_flatfish_turns_and_climbs_the_right_way() {
+    let long = 0.67;
+    let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+    let tail = |way: &Way, yaw: f32, tilt: f32| {
+        let mut b = Beat::default();
+        for _ in 0..400 {
+            b.bend(way, long, DT, 0.3, yaw, tilt);
+        }
+        // How it leans into the turn is another matter.
+        b.roll = 0.0;
+        let j = b.spine(way, long, 0.3, &SPINE, &rest, Quat::IDENTITY, Vec3::ZERO);
+        j[7].1 - j[0].1
+    };
+    for (yaw, tilt) in [(0.5, 0.0), (0.0, 0.5)] {
+        let flat = tail(&HALIBUT, yaw, tilt) - tail(&HALIBUT, 0.0, 0.0);
+        let trout = tail(&TROUT, yaw, tilt) - tail(&TROUT, 0.0, 0.0);
+        println!("{flat} {trout}");
+        let same = if tilt == 0.0 {
+            flat.x * trout.x
+        } else {
+            flat.y * trout.y
+        };
+        assert!(same > 0.0, "{flat} {trout}");
+    }
+}
+
+/// The anglerfish rows and drifts by turns, as long as was filmed; each roll
+/// takes as long as was filmed, and it goes as fast.
+#[test]
+fn an_anglerfish_rows_and_drifts() {
+    let (way, long) = (ANGLERFISH, 0.16);
+    let (mut b, mut u) = (Beat::default(), 0.0);
+    let (mut row, mut drift, mut spells) = (0.0, 0.0, 0);
+    let (mut sum, mut n, mut strokes) = (0.0, 0.0, 0.0);
+    let mut was = false;
+    let steps = (1200.0 / DT) as usize;
+    for _ in 0..steps {
+        u = b.step(&way, long, DT, u, 0.24 * long, false);
+        let rows = b.spell > 0.0;
+        spells += usize::from(rows && !was);
+        was = rows;
+        if rows {
+            row += DT;
+        } else {
+            drift += DT;
+        }
+        if b.rows > 0.9 {
+            sum += u / long;
+            strokes += b.strokes;
+            n += 1.0;
+        }
+    }
+    let each = [row / spells as f32, drift / spells as f32];
+    let (pace, side) = (sum / n, 0.5 * n / strokes);
+    println!("{spells} spells, {each:?} s, {pace} lengths a second, {side} s a roll");
+    assert!((each[0] / 25.7 - 1.0).abs() < 0.25, "{each:?}");
+    assert!((each[1] / 10.7 - 1.0).abs() < 0.25, "{each:?}");
+    assert!((pace / 0.24 - 1.0).abs() < 0.15, "{pace}");
+    assert!((side / 0.95 - 1.0).abs() < 0.15, "{side}");
 }

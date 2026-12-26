@@ -3589,6 +3589,24 @@ mod tests {
     }
 
     #[test]
+    fn packed_prev_surface_matches_full_copy() {
+        use foreplay_render::rays_house::pipeline::RayShaderChoice;
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if rd.device().is_none() {
+            return;
+        }
+        let packed = RayShaderChoice::default();
+        let full = RayShaderChoice {
+            full_prev_surface: true,
+            ..packed
+        };
+        let r = frame_breakdown::shader_ab(&rd, 128, 128, 8, full, packed, "copy_prev_surface")
+            .expect("ab ran");
+        println!("[rayshouse.breakdown] prev_surface {}", r.line());
+        assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
+    }
+
+    #[test]
     fn frame_breakdown_reports_rays_house_stages() {
         let rd = WgpuRenderDevice::new_or_fallback();
         if rd.device().is_none() {
