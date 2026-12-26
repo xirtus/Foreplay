@@ -8,6 +8,7 @@ use crate::organs::Tissue;
 use crate::plan::{Plan, bone};
 use bevy_math::{Vec3, vec3};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// A place of a gut that something holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,7 +18,7 @@ pub struct Hold {
 }
 
 /// The guts of a hoofed animal in their belly. All places are at rest, in metres.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Guts {
     ropes: Vec<Rope>,
     was: Vec<Vec3>,
@@ -25,9 +26,9 @@ pub struct Guts {
     ties: Vec<Tie>,
     ends: Vec<Vec3>,
     /// Organs that keep their place.
-    balls: Vec<(Vec3, f32)>,
+    balls: Arc<[(Vec3, f32)]>,
     /// Room in the closed belly, and round the animal.
-    closed: Table,
+    closed: Arc<Table>,
     down: Vec3,
     /// The animal's size, for all here is worked out at size one.
     size: f32,
@@ -81,7 +82,7 @@ impl Plan {
         }
         let was: Vec<Vec3> = ropes.iter().flat_map(|r| r.at.clone()).collect();
         let rest = Rest::new(&was, |p| closed.at(p));
-        Some(Guts { was, rest, ropes, ties, ends, balls, closed, down, size, left: 0.0, seed: plan.seed + 110 })
+        Some(Guts { was, rest, ropes, ties, ends, balls: balls.into(), closed: Arc::new(closed), down, size, left: 0.0, seed: plan.seed + 110 })
     }
 }
 
@@ -103,6 +104,13 @@ impl Guts {
         (r.build.name, r.r[hold.point] * self.size)
     }
 
+    /// How much longer than it is a gut is drawn beside this place: 1 is not at all.
+    pub fn drawn(&self, hold: Hold) -> f32 {
+        let r = &self.ropes[hold.rope];
+        let i = hold.point;
+        [i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter_map(|j| Some(r.at.get(j)?.distance(r.at[i]) / r.step)).fold(1.0, f32::max)
+    }
+
     /// Every point of every gut.
     pub fn points(&self) -> impl Iterator<Item = Vec3> + '_ {
         self.ropes.iter().flat_map(|r| r.at.iter().map(|p| *p * self.size))
@@ -117,7 +125,8 @@ impl Guts {
         let steps = self.left as usize;
         self.left -= steps as f32;
         let from: Vec<Vec3> = held.iter().map(|(h, _)| self.ropes[h.rope].at[h.point]).collect();
-        let wall = |p: Vec3| self.closed.at(p).max(gone(p * k) / k);
+        // Half full and soft, a gut squeezes through a hole half as wide as itself.
+        let wall = |p: Vec3| self.closed.at(p).max(2.0 * gone(p * k) / k);
         let over = |p: Vec3| above(p * k) / k;
         let round = Around { wall: &wall, above: &over, down: self.down, balls: &self.balls };
         if steps > 0 {

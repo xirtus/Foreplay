@@ -118,7 +118,7 @@ pub struct Bite {
 #[derive(Clone, Debug)]
 pub struct Opening {
     pub bites: Vec<Bite>,
-    /// Organs that are gone, or "everything".
+    /// Organs that are gone, "guts" for all that [`Guts`] moves, or "everything".
     pub gone: Vec<&'static str>,
     /// Guts dragged out: which, how far along from 0 to 1, and to where at
     /// rest, in metres.
@@ -879,7 +879,7 @@ impl Plan {
         if !empty {
             layers.push(organs);
         }
-        if roped && !empty {
+        if roped && !empty && !how.gone.contains(&"guts") {
             let mut ropes = cut.ropes();
             let holes = if how.just { std::mem::take(&mut cut.holes) } else { Vec::new() };
             let wall = |p: Vec3| {

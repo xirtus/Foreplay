@@ -141,13 +141,13 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
 /// Metres a second for every second.
 const G: f32 = 9.81;
 /// What goes less than so many metres in so many steps sticks where it is. By eye.
-const CREEPS: f32 = 0.03;
+const CREEPS: f32 = 0.02;
 const RESTS: u16 = 24;
 /// How many steps a second has: what falls in one of them is their weight.
 pub(crate) const STEPS: f32 = 118.0;
 
 /// Which points of the ropes lie still.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Rest {
     still: Vec<bool>,
     /// Where they were when they last went anywhere, and how many steps ago that was.
@@ -155,18 +155,23 @@ pub(crate) struct Rest {
     since: Vec<u16>,
     /// How far off the wall was when they came to rest.
     room: Vec<f32>,
+    /// Where they are but for all to and fro, their last step, and what share of a step they do.
+    mean: Vec<Vec3>,
+    last: Vec<Vec3>,
+    gives: Vec<f32>,
 }
 
 impl Rest {
     /// All of them lie still.
     pub fn new(at: &[Vec3], wall: impl Fn(Vec3) -> f32) -> Self {
-        Self { still: vec![true; at.len()], from: at.to_vec(), since: vec![0; at.len()], room: at.iter().map(|p| wall(*p)).collect() }
+        Self { still: vec![true; at.len()], from: at.to_vec(), since: vec![0; at.len()], room: at.iter().map(|p| wall(*p)).collect(), mean: at.to_vec(), last: vec![Vec3::ZERO; at.len()], gives: vec![1.0; at.len()] }
     }
 
     fn wake(&mut self, i: usize, at: Vec3) {
         if self.still[i] {
             self.still[i] = false;
             self.from[i] = at;
+            self.mean[i] = at;
         }
         self.since[i] = 0;
     }
@@ -230,8 +235,12 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
         let start = rest.is_some().then(|| at.clone());
         let mut touch = vec![false; if rest.is_some() { n } else { 0 }];
         for _ in 0..3 {
-            for (k, rope) in ropes.iter().enumerate() {
-                for i in 0..rope.at.len() - 1 {
+            // A pull runs far along a gut at once.
+            let runs = if rest.is_some() { 6 } else { 1 };
+            for (run, (k, rope)) in (0..runs).flat_map(|run| ropes.iter().enumerate().map(move |r| (run, r))) {
+                let n = rope.at.len() - 1;
+                for i in 0..n {
+                    let i = if run % 2 == 0 { i } else { n - 1 - i };
                     let (a, b) = (first[k] + i, first[k] + i + 1);
                     let d = at[b] - at[a];
                     let l = d.length().max(1e-6);
@@ -239,6 +248,7 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
                     at[a] += fix;
                     at[b] -= fix;
                 }
+                held.iter().for_each(|&(i, [a, b])| at[i] = a.lerp(b, (step + 1) as f32 / steps as f32));
             }
             held.iter().for_each(|&(i, [a, b])| at[i] = a.lerp(b, (step + 1) as f32 / steps as f32));
             for &(a, b, to) in &fast {
@@ -285,7 +295,8 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
                     away(at[j], gap, 0.35);
                 }
                 lists[i].1.iter().map(|&j| j as usize).for_each(|j| away(round.balls[j].0, r[i] + round.balls[j].1, 0.6));
-                let mut q = p + push.clamp_length_max(0.02);
+                let gives = asleep.map_or(1.0, |r| r.gives[i]);
+                let mut q = p + gives * push.clamp_length_max(0.02);
                 let gap = (round.wall)(q) - r[i];
                 if gap < 0.0 {
                     let n = rise(q, 0.004, round.wall).normalize_or(-round.down);
@@ -314,17 +325,28 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
                 if rest.still[i] {
                     at[i] = was[i];
                 } else if touch[i] {
-                    // The push itself gives hardly any speed: they are soft and slimy.
+                    // What goes to and fro is the balls' doing, not theirs: of that they do
+                    // less and less, and of what goes one way soon all.
                     let gone = at[i] - was[i];
+                    let back = gone.dot(rest.last[i]) < 0.0;
+                    rest.last[i] = gone;
+                    rest.gives[i] = (rest.gives[i] * if back { 0.7 } else { 1.25 }).clamp(0.2, 1.0);
+                    // The push itself gives hardly any speed: they are soft and slimy.
                     let own = (start[i] - was[i]).length();
-                    // Small pushes to and fro are the balls', not theirs.
-                    let sure = smooth(0.0015, 0.005, gone.length());
-                    at[i] = was[i] + gone * (0.1 + 0.9 * sure);
                     was[i] = at[i] - 0.5 * gone.clamp_length_max(own);
                 }
             }
             held.iter().for_each(|h| rest.wake(h.0, at[h.0]));
             for i in 0..n {
+                let (k, me) = owner[i];
+                if !rest.still[i] {
+                    // A pull goes on along it.
+                    for j in [(me > 0).then(|| i - 1), (me + 1 < ropes[k].at.len()).then_some(i + 1)].into_iter().flatten() {
+                        if rest.still[j] && at[j].distance(at[i]) > 1.06 * ropes[k].step {
+                            rest.wake(j, at[j]);
+                        }
+                    }
+                }
                 if rest.still[i] {
                     // A wall that held it is gone.
                     if step % 8 == 0 && (round.wall)(at[i]) > rest.room[i] + 0.004 {
@@ -332,16 +354,15 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
                     }
                     continue;
                 }
-                if at[i].distance(rest.from[i]) > CREEPS {
+                rest.mean[i] = rest.mean[i].lerp(at[i], 0.12);
+                if rest.mean[i].distance(rest.from[i]) > CREEPS {
                     // It went somewhere: what lay against it, and what hangs on it, may follow.
-                    let (k, me) = owner[i];
                     let kin = [(me > 0).then(|| i - 1), (me + 1 < ropes[k].at.len()).then_some(i + 1)];
-                    for j in lists[i].0.iter().map(|&j| j as usize).chain(kin.into_iter().flatten()) {
-                        if rest.still[j] && at[j].distance(at[i]) < 1.15 * (r[i] + r[j]) {
-                            rest.wake(j, at[j]);
-                        }
+                    let by = lists[i].0.iter().map(|&j| j as usize).filter(|&j| at[j].distance(at[i]) < 1.15 * (r[i] + r[j]));
+                    for j in by.chain(kin.into_iter().flatten()) {
+                        rest.wake(j, at[j]);
                     }
-                    rest.from[i] = at[i];
+                    rest.from[i] = rest.mean[i];
                     rest.since[i] = 0;
                 } else {
                     rest.since[i] += 1;
