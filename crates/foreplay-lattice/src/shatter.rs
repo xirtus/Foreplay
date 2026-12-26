@@ -72,6 +72,13 @@ impl Stuff {
         sum += (n as f32 + 0.5).dpowf(1.0 - s) / (s - 1.0);
         1.0 / (sum * families)
     }
+    /// One piece picked by weight out of all that a blow `hard` times what it needs makes: its share of
+    /// the mass. `u`, from 0 to 1, is how much of the mass lies in pieces smaller than it. For snow or
+    /// dirt that is cut off bit by bit, where there is no one break to go through.
+    pub fn pick(&self, hard: f32, u: f32) -> f32 {
+        let d = clamp(self.d, 1.5, 2.995);
+        self.largest((hard * hard).clamp(1.0, 64.0)) * u.dpowf(3.0 / (3.0 - d))
+    }
     /// Break `kg` with a blow `hard` times what it needs. `each` gets the share of the mass of every
     /// piece, largest first, down to `least`, and says whether there is room for it. Gives the share
     /// that is finer than that: powder.
@@ -131,6 +138,19 @@ mod tests {
                 p.len()
             );
             assert!((got - d).abs() < 0.3, "D {d}, counted {got}");
+        }
+    }
+    /// Picked one by one by weight, pieces come out as they do from one break.
+    #[test]
+    fn picked_pieces_follow_the_same_law() {
+        for rho in [100.0, 200.0, 330.0] {
+            let s = Stuff::snow(rho, -8.0, 0.0);
+            let (p, _) = broken(s, 1.5);
+            let cut = p[0] / 100.0;
+            let one = p.iter().filter(|q| **q < cut).sum::<f32>() + broken(s, 1.5).1;
+            let many = (0..1000).filter(|i| s.pick(1.5, (*i as f32 + 0.5) / 1000.0) < cut).count() as f32 / 1000.0;
+            println!("{rho} kg/m3: {one:.2} of it is small in one break, {many:.2} picked");
+            assert!((one - many).abs() < 0.12);
         }
     }
     #[test]
