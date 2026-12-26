@@ -39,6 +39,8 @@ use wear::Clothes;
 const DT: f32 = 1.0 / 60.0;
 /// Seconds that clothes have to fall into the folds of a movement.
 const SETTLE: f32 = 1.2;
+/// How hard the wind of their own speed pulls at clothes, 1/s. A guess.
+const WIND: f32 = 0.35;
 
 /// A name; jacket, trousers, boots, helmet; goggles; the paint of the skis.
 struct Look {
@@ -299,9 +301,9 @@ fn booted(skin: &[[f32; 3]], boots: &[(Vec3, Quat, Vec3); 2], size: f32, thick: 
                 let up = (*knee - ankle).normalize();
                 let h = (q - ankle).dot(up);
                 let out = q - ankle - up * h;
-                if out.length() < 0.13 * size && h > -0.14 && h < 0.24 * size {
+                if out.length() < 0.13 * size && h > -0.14 && h < 0.285 * size {
                     let r = if h < 0.0 && q.z > 0.02 { return p.to_array() } else { thick };
-                    let ease = ((0.24 * size - h) / 0.03).clamp(0.0, 1.0);
+                    let ease = ((0.285 * size - h) / 0.03).clamp(0.0, 1.0);
                     let far = out.length() + (r - out.length()) * ease;
                     return (*at + *turn * (ankle + up * h + out.normalize_or(Vec3::Z) * far)).to_array();
                 }
@@ -317,6 +319,8 @@ struct Who {
     kit: Kit,
     /// The clothes, and where they were put on: they are worked out around that place.
     clothes: Option<(Clothes, Vec3)>,
+    /// How fast that place goes.
+    speed: Vec3,
     pose: PoseSpec,
 }
 
@@ -326,7 +330,7 @@ impl Who {
         let me = Athlete::new(&one.person).expect("joints");
         let kit = Kit::new(&one, look, skis);
         eprintln!("{:?}", kit.head);
-        Self { one, me, kit, clothes: None, pose: PoseSpec::default() }
+        Self { one, me, kit, clothes: None, speed: Vec3::ZERO, pose: PoseSpec::default() }
     }
 }
 
@@ -339,9 +343,20 @@ impl Who {
             return;
         }
         let skin = self.one.person.pose(&self.pose).unwrap();
-        let skin = booted(&skin, &boots(now, &self.me, size), size, 0.078 * size);
+        let skin = booted(&skin, &boots(now, &self.me, size), size, 0.088 * size);
         match &mut self.clothes {
-            Some((c, at)) => c.step(&shifted(&skin, -*at), DT),
+            Some((c, at)) => {
+                // They are worked out in a place that goes along, or a fast skier would run out of the cloth.
+                // What that leaves out comes back as a pull: the push of the start or the landing, and the wind.
+                let to = Vec3::from(self.pose.root_translation);
+                let speed = (to - *at) / DT;
+                let push = if self.speed == Vec3::ZERO { Vec3::ZERO } else { ((speed - self.speed) / DT).clamp_length_max(30.0) };
+                self.speed = speed;
+                *at = to;
+                let pull = Vec3::NEG_Y * 9.81 - push - speed * WIND;
+                c.pull(pull, 0.25);
+                c.step(&shifted(&skin, -*at), DT);
+            }
             None => {
                 let at = Vec3::from(self.pose.root_translation);
                 let wear = self.kit.look.wear;
@@ -808,7 +823,7 @@ fn person(s: &mut Set, rider: &Rider, who: &mut Who, fine: bool) {
     let mut worn = vec![];
     if let Some((clothes, put)) = &mut who.clothes {
         let put = *put;
-        let thick = booted(&skin, &feet, size, 0.078 * size);
+        let thick = booted(&skin, &feet, size, 0.088 * size);
         if fine {
             clothes.finer(&shifted(&thick, -put));
         }

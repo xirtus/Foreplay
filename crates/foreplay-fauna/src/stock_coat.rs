@@ -319,7 +319,10 @@ impl Skin {
                 near = near.min(d.length() + over);
             }
         }
-        smooth(1.03, 0.97, near + 3.0 * edge)
+        // Its border is ragged: tongues of hair reach over from both sides.
+        let rag = 0.036 * noise(q * vec3(34.0, 34.0, 60.0), self.seed + 91)
+            + 0.035 * noise(q * vec3(90.0, 90.0, 150.0), self.seed + 92);
+        smooth(1.015, 0.985, near + 3.0 * edge + rag)
     }
 
     /// Whether a breed is white here, 0 to 1.
@@ -515,7 +518,7 @@ impl Skin {
             let bare = smooth(high + 0.02, high - 0.02, q.y + edge_of(p));
             let floor = 0.65 - 0.131 * (1.28 - 0.52 * breed.beef());
             let teat = smooth(floor + 0.005, floor - 0.015, q.y);
-            let skin = vec3(0.82, 0.63, 0.55).lerp(vec3(0.58, 0.30, 0.235), teat);
+            let skin = vec3(0.80, 0.675, 0.60).lerp(vec3(0.60, 0.36, 0.30), teat);
             blend(&mut c, skin * (1.0 + p.mottle), bare);
             hair *= 1.0 - 0.75 * bare - 0.25 * teat;
         }
@@ -814,14 +817,14 @@ impl Skin {
                 vec3(0.66, 0.60, 0.48),
             ],
             Some(Kind::Bison) => [
-                vec3(0.074, 0.068, 0.062),
-                vec3(0.092, 0.087, 0.082),
+                vec3(0.085, 0.078, 0.072),
+                vec3(0.108, 0.106, 0.106),
                 vec3(0.022, 0.019, 0.018),
             ],
             Some(Kind::Buffalo) => [
-                vec3(0.205, 0.192, 0.176),
-                vec3(0.100, 0.097, 0.096),
-                vec3(0.020, 0.018, 0.017),
+                vec3(0.165, 0.158, 0.148),
+                vec3(0.040, 0.042, 0.047),
+                vec3(0.018, 0.018, 0.019),
             ],
             Some(Kind::Gazelle) => [
                 vec3(0.112, 0.088, 0.070),
@@ -839,6 +842,11 @@ impl Skin {
                 vec3(0.030, 0.024, 0.020),
             ],
         }
+    }
+
+    /// Where along its horns the colour of the root goes over into the middle's.
+    pub(crate) fn horn_turns(&self) -> [f32; 2] {
+        if self.stock.is_some_and(|c| c.kind == Kind::Buffalo) { [0.26, 0.50] } else { [0.0, 0.40] }
     }
 
     /// How rough the roots of its horns are, thin as they are.
@@ -911,14 +919,16 @@ impl Skin {
         let limb = p.on >= bone::LEGS;
         let dark = vec3(0.020, 0.016, 0.013);
         let straw = vec3(0.385, 0.232, 0.150) * (0.8 + 0.4 * self.tint);
-        let salt = 0.5 + 0.5 * noise(q * vec3(90.0, 60.0, 40.0), self.seed + 6);
-        let mut c = dark.lerp(straw, 0.18 + 0.68 * salt * salt) * (1.0 + 2.0 * p.mottle);
+        let salt = 0.5 + 0.32 * noise(q * vec3(90.0, 75.0, 55.0), self.seed + 6)
+            + 0.18 * noise(q * vec3(230.0, 190.0, 150.0), self.seed + 7);
+        let mut c = dark.lerp(straw, 0.18 + 0.68 * salt * salt) * (1.0 + 0.9 * p.mottle);
         // Darker along the ridge, paler low on the flank.
         blend(&mut c, dark, 0.65 * smooth(0.70, 0.90, q.y + 0.03 * p.w));
         let mut hair = 0.042 + 0.022 * smooth(0.60, 0.85, q.y) * smooth(-0.35, 0.10, q.z);
         if limb {
-            blend(&mut c, dark, 0.92 * smooth(0.42, 0.30, q.y + 0.03 * p.w));
-            hair *= 0.30 + 0.54 * smooth(0.24, 0.66, q.y);
+            // The legs turn black where they leave the body.
+            blend(&mut c, dark, 0.95 * smooth(0.53, 0.38, q.y + 0.04 * p.w));
+            hair *= 0.24 + 0.60 * smooth(0.30, 0.66, q.y);
             let toe = p.bones[p.on].tail / self.size;
             let high = 0.043 - 0.25 * (toe.z - 0.030 - q.z).max(0.0);
             let dew = q.y < 0.056 && q.z < toe.z - 0.080;
@@ -933,6 +943,8 @@ impl Skin {
         }
         if p.on == bone::TAIL {
             hair = 0.014;
+            // Its tassel is pale.
+            blend(&mut c, vec3(0.360, 0.270, 0.215), 0.7 * smooth(0.52, 0.42, q.y));
         }
         if face {
             // Pale from the corner of the mouth back over the cheek; the
@@ -1013,19 +1025,19 @@ impl Skin {
         let edge = 0.05 * p.w + 0.02 * noise(q * 50.0, self.seed + 4);
         let (mut c, mut hair);
         if bison {
-            let bare = vec3(0.115, 0.096, 0.086);
+            let bare = vec3(0.092, 0.081, 0.075);
             let dark = vec3(0.086, 0.074, 0.069);
             let cape = vec3(0.115, 0.093, 0.080)
                 .lerp(vec3(0.170, 0.108, 0.064), 0.7 * dice(self.seed, 83));
             // The cape ends in a line behind the shoulder.
-            let front = smooth(0.02, 0.16, q.z + edge - 0.12 * (q.y - 1.0));
-            c = bare * (1.0 + 2.0 * p.mottle);
+            let front = smooth(-0.12, 0.18, q.z + edge - 0.12 * (q.y - 1.0));
+            c = bare * (1.0 + 1.2 * p.mottle);
             // The wool itself grows shorter little by little, or it would end in
             // a step.
             let wool = smooth(-0.34, 0.24, q.z + edge - 0.12 * (q.y - 1.0));
             // Over the hump it is short and crimped; it hangs only lower down.
             let hump = smooth(0.95, 1.35, q.y + edge) * smooth(0.95, 0.60, q.z);
-            hair = 0.012 + (0.058 - 0.034 * hump) * wool;
+            hair = 0.0065 + (0.0635 - 0.034 * hump) * wool;
             let clump = 0.5 + 0.5 * noise(q * vec3(13.0, 9.0, 13.0), self.seed + 5);
             let high = smooth(0.92, 1.30, q.y + edge) * smooth(0.95, 0.60, q.z);
             blend(&mut c, dark.lerp(cape, high) * (0.65 + 0.7 * clump), front);
@@ -1034,7 +1046,7 @@ impl Skin {
                 hair = if fore {
                     0.026 + 0.104 * smooth(0.16, 0.62, q.y)
                 } else {
-                    hair.clamp(0.018, 0.022)
+                    hair.clamp(0.0075, 0.012)
                 };
             }
             if face || p.on == bone::NAPE {
@@ -1044,11 +1056,13 @@ impl Skin {
                 hair = 0.046 + 0.046 * smooth(-140.0, -330.0, m.z);
                 hair *= 0.25 + 0.75 * smooth(-40.0, -90.0, m.z);
                 let eye = (m - vec3(130.0, 118.0, -268.0)).length();
-                hair *= 0.12 + 0.88 * smooth(30.0, 72.0, eye);
+                hair *= 0.06 + 0.94 * smooth(40.0, 88.0, eye);
+                // Bare grey lids stand out of the black wool.
+                blend(&mut c, vec3(0.082, 0.070, 0.063), 0.6 * smooth(46.0, 26.0, eye));
             }
         } else {
-            c = vec3(0.056, 0.053, 0.053) * (1.0 + 1.2 * p.mottle);
-            hair = 0.011;
+            c = vec3(0.064, 0.061, 0.062) * (1.0 + 1.6 * p.mottle) * if face { 0.72 } else { 1.0 };
+            hair = 0.0075;
             // Dust and dry mud, thickest on the back and the flank.
             let cake = noise(q * 3.2, self.seed + 14)
                 + 0.5 * noise(q * 9.0, self.seed + 15)
@@ -1065,12 +1079,12 @@ impl Skin {
                 blend(&mut c, vec3(0.170, 0.088, 0.054), 0.65 * under);
             }
             if face {
-                hair = 0.010;
+                hair = 0.0065;
                 let eye = m.distance(vec3(106.0, 126.0, -285.0));
                 blend(
                     &mut c,
-                    vec3(0.120, 0.104, 0.096),
-                    0.5 * smooth(52.0, 30.0, eye + 6.0 * p.w),
+                    vec3(0.165, 0.148, 0.138),
+                    0.6 * smooth(52.0, 30.0, eye + 6.0 * p.w),
                 );
                 // Folds of old skin run round the eye.
                 let ring = ((eye + 9.0 * noise(m * 0.05, self.seed + 21)) * 0.95).sin();
@@ -1090,8 +1104,8 @@ impl Skin {
                 );
                 // Hair hangs from the jaw.
                 hair += 0.035 * smooth(-20.0, -70.0, m.y);
-            } else if p.on <= bone::NAPE && p.n.y < -0.3 {
-                hair = 0.020;
+            } else if p.on <= bone::NAPE {
+                hair += 0.008 * smooth(-0.35, -0.95, p.n.y);
             }
         }
         if p.on == bone::TAIL {
@@ -1584,7 +1598,7 @@ impl Skin {
             blend(
                 &mut c,
                 vec3(0.440, 0.220, 0.145),
-                0.85 * rubbed * (1.0 - dark),
+                0.55 * rubbed * (1.0 - dark),
             );
             hair *= 1.0 - 0.45 * rubbed;
         }
@@ -1634,7 +1648,7 @@ impl Skin {
         if matches!(p.on, bone::HEAD | bone::NAPE) {
             let fold = ((m.z + 292.0 + 0.25 * (m.y - 60.0)) / 20.0).powi(2);
             let long = smooth(-40.0, 10.0, m.y) * smooth(160.0, 110.0, m.y);
-            let fold = 0.85 * (-fold).exp() * long * (1.0 - dark);
+            let fold = 0.30 * (-fold).exp() * long * (1.0 - dark);
             blend(&mut c, vec3(0.62, 0.310, 0.275), fold);
             hair *= 1.0 - 0.5 * fold;
         }
