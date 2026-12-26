@@ -287,6 +287,104 @@ fn works(what: Tissue, t: f32, brisk: f32) -> f32 {
     }
 }
 
+/// An animal with all that is under its skin, to be drawn in any pose.
+pub struct Living {
+    inside: Inside,
+    hearts: Vec<Part>,
+    worn: crate::moving::Worn,
+}
+
+impl Living {
+    /// `poses` are some of those it will be in. The layers are kept under `name`.
+    pub fn new(plan: &Plan, name: &str, poses: &[&foreplay_fauna::Pose], hairs: usize, rng: &mut Rng) -> Self {
+        let mut inside = Inside::of(plan, name, number("CELL", 0.005));
+        let worn = crate::moving::Worn::new(plan, poses, hairs, rng);
+        tuck(&mut inside.flesh, &worn.body, 0.0016);
+        tuck(&mut inside.organs, &worn.body, 0.010);
+        follow(&mut inside.organs, &worn.body);
+        let (hearts, others) = std::mem::take(&mut inside.organs).into_iter().partition(|p| p.what == Tissue::Heart);
+        inside.organs = others;
+        Self { inside, hearts, worn }
+    }
+
+    /// Coat, skin, bones, organs, flesh and heart, `t` seconds on, and its eyes.
+    /// `gone` says for coat, skin, flesh and organs from where to where along Z
+    /// they are off; `meal` is how bloody it is, 0 to 1.
+    pub fn layers(&self, pose: &foreplay_fauna::Pose, (t, brisk, meal): (f32, f32, f32), gone: [[f32; 2]; 4]) -> (Vec<Peel>, Vec<Tri>) {
+        let (inside, body) = (&self.inside, &self.worn.body);
+        let posed = self.worn.skin(pose);
+        let (mut hair, mut eyes) = (Vec::new(), Vec::new());
+        for mut t in self.worn.at(pose, meal) {
+            match t.kind {
+                beast::HAIR => hair.push(t),
+                crate::eye::SIGHT => eyes.push(t),
+                _ if t.c[0].p != t.c[1].p => {
+                    t.c.iter_mut().for_each(|c| c.p += c.n * 0.0008);
+                    hair.push(t);
+                }
+                _ => {}
+            }
+        }
+        let (mut skin, mut skin_rest) = (Vec::new(), Vec::new());
+        for (k, t) in body.indices.chunks(3).enumerate() {
+            if body.eyes.iter().any(|e| e.indices.contains(&(3 * k))) || t.iter().any(|&i| body.vertices[i as usize].loose > 0.0) {
+                continue;
+            }
+            let c = |still: bool| Tri { kind: SHORN, c: [t[0], t[1], t[2]].map(|i| {
+                let v = &body.vertices[i as usize];
+                let (p, n) = if still { (v.pos, v.normal) } else { (posed[i as usize].0, posed[i as usize].1) };
+                Corner { p, n, colour: v.colour, uv: vec2(v.hair, 1.0 - smooth(0.05, 0.4, v.colour.y)) }
+            }) };
+            skin.push(c(false));
+            skin_rest.push(c(true));
+        }
+        let layer = |parts: &[Part], cut: Tissue, gone: Gone| {
+            let mut all = (Vec::new(), Vec::new());
+            for p in parts {
+                let (mut now, was) = p.tris(&inside.rest, pose);
+                let size = works(p.what, t, brisk);
+                if size != 1.0 {
+                    let mid = now.iter().map(|t| t.c[0].p).sum::<Vec3>() / now.len().max(1) as f32;
+                    now.iter_mut().flat_map(|t| &mut t.c).for_each(|c| c.p = mid + (c.p - mid) * size);
+                }
+                all.0.extend(now);
+                all.1.extend(was);
+            }
+            let mut p = Peel::new(all.0, all.1, Some(layers::kind(cut)));
+            p.gone = gone;
+            p
+        };
+        let way = Vec3::Z;
+        let slab = |k: usize| Gone::Slab { way, from: gone[k][0], to: gone[k][1] };
+        // Flesh only where the skin is off: over a bent joint it can stand out of it.
+        let [[skin_a, skin_b], [meat_a, meat_b]] = [gone[1], gone[2]];
+        let bare = if meat_b - meat_a < 1e-3 || meat_a > skin_b {
+            Gone::Beyond { way, from: skin_a - 0.012, to: skin_b + 0.012 }
+        } else if meat_b >= skin_b {
+            Gone::Beyond { way, from: skin_a - 0.012, to: meat_a }
+        } else {
+            slab(2)
+        };
+        let mut coat = Peel::new(hair, Vec::new(), None);
+        coat.gone = slab(0);
+        let mut hide = Peel::new(skin, skin_rest, Some(CUT_SKIN));
+        hide.gone = slab(1);
+        let mut peels = vec![
+            coat,
+            hide,
+            layer(&inside.bones, Tissue::SawnBone, Gone::Beyond { way, from: gone[2][0], to: gone[2][1] }),
+            layer(&inside.organs, Tissue::CutMuscle, slab(3)),
+            layer(&inside.flesh, Tissue::CutMuscle, bare),
+        ];
+        // Vessels run so near the skin that a stretched leg would show them through it.
+        peels[3].only = Gone::Slab { way, from: skin_a, to: skin_b };
+        let mut heart = layer(&self.hearts, Tissue::CutMuscle, slab(3));
+        heart.only = peels[3].only;
+        peels.push(heart);
+        (peels, eyes)
+    }
+}
+
 /// The same while the animal goes. `FRAMES` has the seconds as a last number after the lens.
 pub fn go(what: &str, size: (usize, usize), rays: usize) {
     let t0 = std::time::Instant::now();
@@ -296,9 +394,6 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
         "deer" => Plan::buck(3),
         _ => Plan::zebra(5),
     };
-    let cell = number("CELL", 0.005);
-    let mut inside = Inside::of(&plan, what, cell);
-    said("inside");
     let speed = number("SPEED", 1.5);
     let script = std::fs::read_to_string(std::env::var("FRAMES").expect("FRAMES names a file")).expect("the frames");
     let shots: Vec<(String, Vec<f32>)> = script
@@ -334,16 +429,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
     let mean = (end - start) / ((poses.len() - 1) as f32 * 10.0 * dt).max(dt);
     said("walked");
     let mut rng = Rng(7);
-    let worn = crate::moving::Worn::new(&plan, &poses.iter().step_by(24).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, &mut rng);
-    let body = &worn.body;
-    tuck(&mut inside.flesh, body, 0.0016);
-    tuck(&mut inside.organs, body, 0.010);
-    follow(&mut inside.organs, body);
-    let (hearts, others): (Vec<_>, Vec<_>) = std::mem::take(&mut inside.organs).into_iter().partition(|p| p.what == Tissue::Heart);
-    inside.organs = others;
-    for p in hearts.iter().flat_map(|h| &h.points).map(|p| p.pos).fold(None, |a: Option<(Vec3, Vec3)>, p| a.map_or(Some((p, p)), |(l, h)| Some((l.min(p), h.max(p))))).iter() {
-        println!("its heart lies from {:?} to {:?} at rest, loin at {:?}", p.0, p.1, inside.rest[bone::LOIN]);
-    }
+    let it = Living::new(&plan, what, &poses.iter().step_by(24).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, &mut rng);
     said("coat");
     let mut world = Vec::new();
     crate::stride::strip(&mut world, start.z - 6.0, end.z + 6.0, &mut rng);
@@ -354,7 +440,6 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
     let veld = |d: Vec3| crate::stride::savanna(d, sun.0);
     let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
     said("sorted");
-    let rest = &inside.rest;
     let brisk = smooth(1.0, 8.0, speed);
     for (i, (out, n)) in shots.iter().enumerate() {
         if std::path::Path::new(out).exists() {
@@ -368,72 +453,8 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
         let far = eye.distance(to);
         let lens = Lens { eye, to, view: n[6] / far, open: n[15], focus: far };
         let gone = [0, 1, 2, 3].map(|k| [n[7 + 2 * k] + base.z, n[8 + 2 * k] + base.z]);
-        let posed = worn.skin(pose);
-        let (mut hair, mut eyes) = (Vec::new(), Vec::new());
-        for mut t in worn.at(pose, 0.0) {
-            match t.kind {
-                beast::HAIR => hair.push(t),
-                crate::eye::SIGHT => eyes.push(t),
-                _ if t.c[0].p != t.c[1].p => {
-                    t.c.iter_mut().for_each(|c| c.p += c.n * 0.0008);
-                    hair.push(t);
-                }
-                _ => {}
-            }
-        }
-        let (mut skin, mut skin_rest) = (Vec::new(), Vec::new());
-        for (k, t) in body.indices.chunks(3).enumerate() {
-            if body.eyes.iter().any(|e| e.indices.contains(&(3 * k))) || t.iter().any(|&i| body.vertices[i as usize].loose > 0.0) {
-                continue;
-            }
-            let c = |still: bool| Tri { kind: SHORN, c: [t[0], t[1], t[2]].map(|i| {
-                let v = &body.vertices[i as usize];
-                let (p, n) = if still { (v.pos, v.normal) } else { (posed[i as usize].0, posed[i as usize].1) };
-                Corner { p, n, colour: v.colour, uv: vec2(v.hair, 1.0 - smooth(0.05, 0.4, v.colour.y)) }
-            }) };
-            skin.push(c(false));
-            skin_rest.push(c(true));
-        }
-        let layer = |parts: &[Part], cut: Tissue, gone: Gone| {
-            let mut all = (Vec::new(), Vec::new());
-            for p in parts {
-                let (mut now, was) = p.tris(rest, pose);
-                let size = works(p.what, t, brisk);
-                if size != 1.0 {
-                    let mid = now.iter().map(|t| t.c[0].p).sum::<Vec3>() / now.len().max(1) as f32;
-                    now.iter_mut().flat_map(|t| &mut t.c).for_each(|c| c.p = mid + (c.p - mid) * size);
-                }
-                all.0.extend(now);
-                all.1.extend(was);
-            }
-            let mut p = Peel::new(all.0, all.1, Some(layers::kind(cut)));
-            p.gone = gone;
-            p
-        };
-        let way = Vec3::Z;
-        let slab = |k: usize| Gone::Slab { way, from: gone[k][0], to: gone[k][1] };
-        // Flesh only where the skin is off: over a bent joint it can stand out of it.
-        let [[skin_a, skin_b], [meat_a, meat_b]] = [gone[1], gone[2]];
-        let bare = if meat_b - meat_a < 1e-3 || meat_a > skin_b {
-            Gone::Beyond { way, from: skin_a - 0.012, to: skin_b + 0.012 }
-        } else if meat_b >= skin_b {
-            Gone::Beyond { way, from: skin_a - 0.012, to: meat_a }
-        } else {
-            slab(2)
-        };
-        let mut coat = Peel::new(hair, Vec::new(), None);
-        coat.gone = slab(0);
-        let mut hide = Peel::new(skin, skin_rest, Some(CUT_SKIN));
-        hide.gone = slab(1);
-        scene.peels = vec![
-            coat,
-            hide,
-            layer(&inside.bones, Tissue::SawnBone, Gone::Beyond { way, from: gone[2][0], to: gone[2][1] }),
-            layer(&inside.organs, Tissue::CutMuscle, slab(3)),
-            layer(&inside.flesh, Tissue::CutMuscle, bare),
-        ];
-        // Vessels run so near the skin that a stretched leg would show them through it.
-        scene.peels[3].only = Gone::Slab { way, from: skin_a, to: skin_b };
+        let (peels, eyes) = it.layers(pose, (t, brisk, 0.0), gone);
+        scene.peels = peels;
         scene.rings.clear();
         if let Some([x, y, z, r @ ..]) = n.get(17..25) {
             // A round lens: each layer has a smaller hole in it than the one above.
@@ -446,13 +467,11 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
             let deep = if r[4] > 0.0 { Gone::Ball { at: at + vec3(-0.15, 0.0, 0.035), r: r[4] } } else { Gone::Nothing };
             (scene.peels[3].gone, scene.peels[3].only) = (deep, within(1));
             (scene.peels[4].gone, scene.peels[4].only) = (hole(2), within(1));
+            // The heart is seen through the hole in the lung.
+            scene.peels[5].only = within(1);
             let glow = vec3(1.0, 0.93, 0.80) * number("LINE", 0.9);
             scene.rings = r[..3].iter().filter(|r| **r > 0.0).map(|r| (at, *r, glow)).collect();
         }
-        // The heart is seen through the hole in the lung.
-        let mut heart = layer(&hearts, Tissue::CutMuscle, slab(3));
-        heart.only = scene.peels[3].only;
-        scene.peels.push(heart);
         let far_off = Corner { p: Vec3::Y * -50.0, n: Vec3::Y, colour: Vec3::ZERO, uv: Vec2::ZERO };
         scene.change(vec![eyes, vec![Tri { c: [far_off; 3], kind: beast::EARTH }]]);
         let face = pose.joints[bone::HEAD].1.z + 0.2;

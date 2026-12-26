@@ -29,6 +29,7 @@ mod hummingbird {
 #[path = "../portrait/hummingbird_inside.rs"]
 mod hummingbird_inside;
 mod face;
+mod hunt;
 mod layers;
 #[path = "../carcass/macaw.rs"]
 mod macaw;
@@ -43,6 +44,7 @@ mod otter;
 mod primate;
 #[path = "../carcass/scene.rs"]
 mod scene;
+mod pair;
 mod slide;
 mod stride;
 mod trace;
@@ -115,6 +117,8 @@ fn main() {
     match what.as_str() {
         name if name.ends_with("-going") => slide::go(name.trim_end_matches("-going"), (w, h), rays),
         name if name.starts_with("trench") => scene::draw(&out, name, (w, h), rays),
+        "pair" => pair::draw((w, h), rays),
+        "hunt" => hunt::draw((w, h), rays),
         "ostrich" => stride::draw((w, h), rays),
         name if name.ends_with("-face") => face::draw(name, (w, h), rays),
         name if primate::called(name) => ape::draw(name, (w, h), rays),
