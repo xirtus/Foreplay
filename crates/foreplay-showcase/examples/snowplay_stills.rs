@@ -3,12 +3,15 @@
 //! lies where they pushed it.
 //!
 //! `snowplay_stills OUT.ppm SCENE SECONDS W H RAYS DEGREES HEIGHT FIELD EYE BACK CLOTH FRAMES`;
-//! the scene is `wade`: along a trodden path and off it into fresh snow. With
+//! the scene is `wade`: along a trodden path and off it into fresh snow, or
+//! `fight`: two with snowballs, one of them behind a wall of snow (`AT` is
+//! whom the camera follows, 2 both). With
 //! 0 rays it prints what happens when; with more than one frame it writes
 //! `OUT` with a number for every `GAP` seconds. `PLAIN=1` is a quick look at
 //! the movement in a grey base layer.
 use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_motion::wade::{Wader, Wading, Wish};
+use foreplay_motion::snowball::{Order, Playing, Thrower};
+use foreplay_motion::wade::{Wading, Wish};
 use foreplay_people::PoseSpec;
 use foreplay_people::playing::Athlete;
 use foreplay_powder::mountain::Tree;
@@ -63,6 +66,18 @@ fn step(a: f32, b: f32, x: f32) -> f32 {
 struct Clearing {
     deep: f32,
     rho: f32,
+    /// Somebody has built a wall here, and there is no path.
+    wall: Option<Vec3>,
+}
+
+/// How high a wall of snow stands there: patted by hand, no two metres alike.
+fn wall(x: f32, z: f32) -> f32 {
+    let lumps = |k: f32| noise(Vec3::new(x * k, k, z * k)) - 0.5;
+    let high = 0.74 + 0.10 * lumps(2.1) + 0.07 * lumps(5.0) - 0.05 * (x * 1.3 + 0.4).cos();
+    let z = z + 0.10 * (x * 1.1).sin() - 0.10 * x * x;
+    let side = 1.0 - step(0.17, 0.30, z.abs() + 0.05 * lumps(6.0));
+    let end = 1.0 - step(0.85, 1.25, x.abs() + 0.12 * lumps(4.0));
+    (high + 0.03 * lumps(13.0)) * side * end
 }
 
 /// Where the path goes.
@@ -79,10 +94,11 @@ impl Land for Clearing {
         let depth = self.deep * (1.0 + 0.22 * soft + 0.10 * (x * 0.45 + z * 0.3).sin());
         // Many have walked here, none in a straight line.
         let off = (x - path(z)).abs() + 0.16 * (noise(Vec3::new(x * 2.3, 7.0, z * 2.3)) - 0.5);
-        let trodden = 1.0 - step(0.34, 0.62, off);
+        let trodden = if self.wall.is_some() { 0.0 } else { 1.0 - step(0.34, 0.62, off) };
         let rough = 0.035 * (noise(Vec3::new(x * 6.0, 1.0, z * 6.0)) - 0.5) + 0.02 * (noise(Vec3::new(x * 15.0, 5.0, z * 15.0)) - 0.5);
         let packed = 0.34 * self.deep + rough;
-        Column { bed, depth: depth + (packed - depth) * trodden, rho: self.rho + (430.0 - self.rho) * trodden, loose: 0.0 }
+        let built = self.wall.map_or(0.0, |at| wall(x - at.x, z - at.z));
+        Column { bed, depth: depth + (packed - depth) * trodden + built, rho: self.rho + (430.0 - self.rho) * trodden.max(step(0.0, 0.3, built) * 0.75), loose: 0.0 }
     }
 }
 
@@ -115,6 +131,8 @@ struct Who {
     collar: f32,
     clothes: Option<(Clothes, Vec3)>,
     pose: PoseSpec,
+    /// Snow that sticks to them: which garment, which of its points, how big.
+    stuck: Vec<(usize, usize, f32)>,
 }
 
 /// The same pose elsewhere.
@@ -141,7 +159,7 @@ impl Who {
         let top = rest.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
         let collar = top - 0.33 * top / 1.75;
         let under = front[0].mesh.vertices.iter().map(|q| q.pos[1] < collar && q.pos[0].abs() < gloves.wrist - 0.05).collect();
-        Self { one, me, look, gloves, under, collar, clothes: None, pose: PoseSpec::default() }
+        Self { one, me, look, gloves, under, collar, clothes: None, pose: PoseSpec::default(), stuck: vec![] }
     }
 
     /// The clothes go with it.
@@ -158,7 +176,7 @@ impl Who {
         }
     }
 
-    fn draw(&mut self, s: &mut Set, fine: bool) {
+    fn draw(&mut self, s: &mut Set, fine: bool, hits: &[Vec3]) {
         let mut skin = self.one.person.pose(&self.pose).unwrap();
         let tris = self.one.person.triangles().to_vec();
         self.gloves.draw(s, &skin, &tris, self.look.wear[2].into());
@@ -173,6 +191,7 @@ impl Who {
             worn.iter_mut().flat_map(|c| &mut c.at).for_each(|p| *p += put);
             skin = shifted(&near, put);
         }
+        self.sticks(s, &worn, hits);
         let (at, turn) = self.me.skull();
         self.one.let_hair_fall(turn);
         let mut draws = self.one.draws(&skin, at, turn, Mat4::IDENTITY);
@@ -197,30 +216,119 @@ impl Who {
     }
 }
 
+impl Who {
+    /// What is left of a ball on a jacket: crumbs that stay where they stuck.
+    fn sticks(&mut self, s: &mut Set, worn: &[wear::Cloth], hits: &[Vec3]) {
+        const EACH: usize = 90;
+        for (h, hit) in hits.iter().enumerate().skip(self.stuck.len() / EACH) {
+            for k in 0..EACH {
+                let e = (h * EACH + k) as f32;
+                let dice = |o: f32| noise(Vec3::new(e * 3.7 + o, o * 5.1, e * 1.3)) + noise(Vec3::new(o, e * 7.7, 0.4)) - 1.0;
+                let spot = *hit + v(dice(0.1), dice(1.3), dice(2.9)) * 0.13;
+                let near = worn.iter().enumerate().flat_map(|(g, c)| c.at.iter().enumerate().map(move |(i, p)| (g, i, p.distance_squared(spot)))).min_by(|a, b| a.2.total_cmp(&b.2));
+                let (g, i, _) = near.unwrap_or((usize::MAX, 0, 0.0));
+                self.stuck.push((g, i, 0.003 + 0.010 * noise(Vec3::splat(e * 2.3)).powi(2)));
+            }
+        }
+        for (n, (g, i, r)) in self.stuck.iter().enumerate() {
+            if let Some(p) = worn.get(*g).and_then(|c| c.at.get(*i)) {
+                snowball(s, *p, Quat::from_rotation_y(n as f32), *r, 1.0);
+            }
+        }
+    }
+}
+
+/// A lump of pressed snow; the less it is pressed, the rougher.
+fn snowball(s: &mut Set, at: Vec3, turn: Quat, r: f32, pressed: f32) {
+    let fine = r > 0.02;
+    let (rows, cols) = if fine { (40, 64) } else { (5, 7) };
+    let bump = |d: Vec3| {
+        let k = |f: f32| noise(d * f + Vec3::splat(3.0 + f)) - 0.5;
+        1.0 + if fine { (0.16 - 0.08 * pressed) * k(2.2) + (0.12 - 0.05 * pressed) * k(5.0) + 0.05 * k(13.0) + 0.03 * k(31.0) } else { 0.5 * k(1.7) }
+    };
+    let grid: Vec<Vec3> = (0..=rows)
+        .flat_map(|j| (0..=cols).map(move |i| (j as f32 / rows as f32 * std::f32::consts::PI, (i % cols) as f32 / cols as f32 * std::f32::consts::TAU)))
+        .map(|(a, b)| {
+            let d = v(a.sin() * b.cos(), a.cos(), a.sin() * b.sin());
+            at + turn * (d * r * bump(d))
+        })
+        .collect();
+    let wide = cols as u32 + 1;
+    let tris: Vec<[u32; 3]> = (0..rows as u32).flat_map(|j| (0..cols as u32).flat_map(move |i| { let a = j * wide + i; [[a, a + 1, a + wide], [a + 1, a + wide + 1, a + wide]] })).collect();
+    let n: Vec<Vec3> = if fine {
+        let mut n = foreplay_drape::trim::normals(&grid, &tris);
+        for (n, p) in n.iter_mut().zip(&grid) {
+            let out = *p - at;
+            *n = if n.dot(out) < 0.0 { -*n } else { *n }.normalize_or(out.normalize_or(Vec3::Y));
+        }
+        // One seam, one way out.
+        for j in 0..=rows {
+            n[j * wide as usize + cols] = n[j * wide as usize];
+        }
+        n
+    } else {
+        grid.iter().map(|p| (*p - at).normalize_or(Vec3::Y)).collect()
+    };
+    let c = vec![v(0.86, 0.90, 0.95); grid.len()];
+    s.scene.add(&grid, &n, &c, tris.into_iter(), |_| Stuff::Solid { rough: 0.95, coat: 0.2 });
+}
+
+/// A ball on its way.
+struct Ball {
+    at: Vec3,
+    velocity: Vec3,
+    radius: f32,
+    by: usize,
+    age: f32,
+}
+
+/// Pressed snow, kg/m3.
+const BALL: f32 = 420.0;
+
 /// The snow with everybody in it.
 struct Run {
     land: Clearing,
     cover: Cover,
     spray: Spray,
-    waders: Vec<(Wader, Wading)>,
+    folk: Vec<(Thrower, Playing)>,
+    balls: Vec<Ball>,
+    /// Who was hit, at which joint and where from it.
+    hits: Vec<(usize, usize, Vec3)>,
+    plan: Vec<(f32, usize, Order)>,
+    fight: bool,
+    t: f32,
     dice: u32,
 }
 
+/// Who throws, ducks and hides when; where the balls go is up to them.
+fn plan() -> Vec<(f32, usize, Order)> {
+    use Order::*;
+    // So far from the other's chest; where that is comes later.
+    let throw = Throw(Vec3::ZERO);
+    let low = Throw(Vec3::new(0.12, -0.72, 0.0));
+    vec![(0.3, 1, Scoop), (0.9, 0, Scoop), (5.0, 0, Hide), (5.3, 1, low), (7.4, 1, Scoop), (7.6, 0, Rise), (8.9, 0, throw), (11.6, 1, throw), (12.5, 0, Duck)]
+}
+
 impl Run {
-    fn new(people: &[Who]) -> Self {
-        let land = Clearing { deep: num("DEEP", 0.74), rho: num("RHO", 95.0) };
+    fn new(people: &[Who], fight: bool) -> Self {
+        let wall = fight.then_some(Vec3::new(0.0, 0.0, -1.95));
+        let land = Clearing { deep: num("DEEP", if fight { 0.60 } else { 0.74 }), rho: num("RHO", if fight { 108.0 } else { 95.0 }), wall };
         let cover = Cover::new(0.02);
-        let waders = people
+        let folk = people
             .iter()
             .enumerate()
             .map(|(i, w)| {
                 let z = -5.2 - 1.3 * i as f32;
-                let at = Vec3::new(path(z), 0.0, z);
-                let w = Wader::new(w.me.build().clone(), at, -0.08, &|x, z, load| land.column(x, z).under(BOOT * load), 7 + i as u32);
-                (w, Wading::default())
+                let (at, yaw) = match (fight, i) {
+                    (false, _) => (Vec3::new(path(z), 0.0, z), -0.08),
+                    (true, 0) => (Vec3::new(0.0, 0.0, -3.2), 0.05),
+                    (true, _) => (Vec3::new(0.35, 0.0, 3.4), 3.19),
+                };
+                let w = Thrower::new(w.me.build().clone(), at, yaw, &|x, z, load| land.column(x, z).under(BOOT * load), 7 + i as u32);
+                (w, Playing::default())
             })
             .collect();
-        Self { land, cover, spray: Spray::new(60_000), waders, dice: 5 }
+        Self { land, cover, spray: Spray::new(60_000), folk, balls: vec![], hits: vec![], plan: if fight { plan() } else { vec![] }, fight, t: 0.0, dice: 5 }
     }
 
     fn roll(&mut self) -> f32 {
@@ -230,7 +338,12 @@ impl Run {
 
     /// Along the path, then off it.
     fn wish(&self, i: usize) -> Wish {
-        let (at, _, _) = self.waders[i].0.place();
+        let (at, _, _) = self.folk[i].0.legs.place();
+        if self.fight {
+            let other = self.chest(1 - i);
+            let way = other - at;
+            return Wish { face: Some(way.x.atan2(way.z)), look: Some(other + Vec3::Y * 0.25), effort: num("EFFORT", 4.2), ..Wish::default() };
+        }
         let turns = num("TURNS", -2.2) + 0.5 * i as f32;
         let way = if at.z < turns {
             let to = at.z + 1.0;
@@ -242,14 +355,39 @@ impl Run {
         Wish { velocity: way.with_y(0.0).normalize_or(Vec3::Z) * 1.25, effort: num("EFFORT", 4.2), ..Wish::default() }
     }
 
+    fn joint(&self, i: usize, name: &str) -> Vec3 {
+        let (one, now) = &self.folk[i];
+        one.build().sk.find(&[name]).and_then(|j| now.wading.body.pos.get(j)).copied().unwrap_or_else(|| one.legs.place().0 + Vec3::Y * 1.3)
+    }
+
+    fn chest(&self, i: usize) -> Vec3 {
+        self.joint(i, "Spine2")
+    }
+
     fn step(&mut self) {
-        for i in 0..self.waders.len() {
+        self.t += DT;
+        while let Some((_, i, order)) = self.plan.first().copied().filter(|p| p.0 <= self.t) {
+            self.plan.remove(0);
+            let order = match order {
+                Order::Throw(off) => {
+                    // The air holds the ball back; who throws knows, and aims higher.
+                    let (from, to) = (self.chest(i), self.chest(1 - i) + off);
+                    let far = (to - from).with_y(0.0).length();
+                    Order::Throw(to + Vec3::Y * (0.5 * 9.81 * (far / 10.0).powi(2) * 0.013 * far))
+                }
+                o => o,
+            };
+            self.folk[i].0.order(order);
+        }
+        for i in 0..self.folk.len() {
             let wish = self.wish(i);
             let (land, cover) = (&self.land, &self.cover);
-            let (wader, now) = &mut self.waders[i];
-            wader.step(DT, &wish, &|x, z, load| cover.column(land, x, z).under(BOOT * load), now);
+            let (one, now) = &mut self.folk[i];
+            one.step(DT, &wish, &|x, z, load| cover.column(land, x, z).under(BOOT * load), now);
             self.tread(i);
+            self.hands(i);
         }
+        self.fly();
         self.cover.settle(&self.land);
         let (cover, land) = (&self.cover, &self.land);
         for c in self.spray.step(DT, |x, z| cover.top(land, x, z)) {
@@ -258,9 +396,116 @@ impl Run {
         }
     }
 
+    /// What hands do to the snow.
+    fn hands(&mut self, i: usize) {
+        let now = &self.folk[i].1;
+        let (scooped, thrown, ball) = (now.scooped, now.thrown, now.ball);
+        if !self.fight {
+            return;
+        }
+        for side in ["LeftHand", "RightHand"] {
+            let p = self.joint(i, side);
+            let part = Plank { x: p.x, z: p.z, along: (0.0, 1.0), half: 0.07, wide: 0.05 };
+            if p.y - 0.03 < self.cover.top(&self.land, p.x, p.z) {
+                self.cover.loosen(&self.land, &part, 0.5);
+                self.cover.press(&self.land, &part, 4.0);
+            }
+        }
+        if let Some(p) = scooped {
+            let part = Plank { x: p.x, z: p.z, along: (1.0, 0.0), half: 0.13, wide: 0.09 };
+            let got = self.cover.scrape(&self.land, &part, 0.06, 1.0, 1.0);
+            self.burst(p, Vec3::Y * 0.8, (got * 0.2).min(0.08), 0.6);
+        }
+        // Until it is pressed, some of it runs through the fingers.
+        if let Some(b) = ball.filter(|b| b.pressed < 0.8 && b.at.y > self.cover.top(&self.land, b.at.x, b.at.z) + 0.05) {
+            self.burst(b.at - Vec3::Y * b.radius, Vec3::ZERO, 0.0002, 0.25);
+        }
+        if let Some((at, velocity, radius)) = thrown {
+            self.balls.push(Ball { at, velocity, radius, by: i, age: 0.0 });
+        }
+    }
+
+    /// Snow that flies apart.
+    fn burst(&mut self, at: Vec3, velocity: Vec3, kg: f32, wild: f32) {
+        let own = if kg < 0.002 { 0.0002 } else { 0.0004 };
+        let n = (kg / own).ceil() as usize;
+        for _ in 0..n {
+            let r: [f32; 6] = std::array::from_fn(|_| self.roll());
+            let size = if r[0] < 0.4 { 0.0006 * 4.0f32.powf(r[0] / 0.4) } else { 0.0025 * 8.0f32.powf((r[0] - 0.4) / 0.6) };
+            let (up, round) = (2.0 * r[1] - 1.0, r[2] * std::f32::consts::TAU);
+            let flat = (1.0 - up * up).sqrt();
+            let way = Vec3::new(flat * round.cos(), up, flat * round.sin());
+            self.spray.clumps.push(Clump { at: at + way * (0.03 * r[3]), velocity: velocity * (0.4 + 0.9 * r[4]) + way * (wild * (0.3 + r[5])), size, mass: kg / n as f32 });
+        }
+    }
+
+    /// Balls on their way, until they meet snow or somebody.
+    fn fly(&mut self) {
+        let mut on = vec![];
+        for mut b in std::mem::take(&mut self.balls) {
+            let kg = BALL * 4.189 * b.radius.powi(3);
+            let drag = 0.5 * 1.25 * 0.47 * std::f32::consts::PI * b.radius * b.radius / kg;
+            let from = b.at;
+            b.velocity += (Vec3::NEG_Y * 9.81 - b.velocity * (b.velocity.length() * drag)) * DT;
+            b.at += b.velocity * DT;
+            b.age += DT;
+            let mut met = None;
+            for k in 0..8 {
+                let p = from.lerp(b.at, (k + 1) as f32 / 8.0);
+                if p.y - b.radius < self.cover.top(&self.land, p.x, p.z) {
+                    met = Some((p, None));
+                }
+                for (i, (one, now)) in self.folk.iter().enumerate() {
+                    let sk = &one.build().sk;
+                    if i == b.by || met.is_some() {
+                        continue;
+                    }
+                    for j in 0..sk.len() {
+                        let Some(up) = sk.parents[j] else { continue };
+                        let (name, body) = (&sk.names[up], &now.wading.body);
+                        // Flesh and clothes round each bone, metres.
+                        let thick = if name.contains("Spine") || name.contains("Hips") { 0.16 } else if name.contains("Head") || name.contains("Neck") { 0.11 } else if name.contains("Leg") || name.contains("Shin") { 0.09 } else { 0.065 };
+                        let (a, c) = (body.pos[up], body.pos[j]);
+                        let u = ((p - a).dot(c - a) / (c - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                        if p.distance(a.lerp(c, u)) < thick + b.radius {
+                            met = Some((p, Some((i, up))));
+                            break;
+                        }
+                    }
+                }
+                if met.is_some() {
+                    break;
+                }
+            }
+            let Some((p, who)) = met else {
+                on.push(b);
+                continue;
+            };
+            eprintln!("a ball at {:.1} m/s bursts at {p:.2} after {:.2} s, {who:?}", b.velocity.length(), b.age);
+            // Most of its way is gone, the pieces spread along what they met.
+            self.burst(p, b.velocity * 0.10 + Vec3::Y * 0.5, kg * 0.85, 2.2);
+            if let Some((i, j)) = who {
+                self.folk[i].0.struck(b.velocity, p);
+                let body = &self.folk[i].1.wading.body;
+                self.hits.push((i, j, body.rot[j].inverse() * (p - body.pos[j])));
+            } else {
+                let spot = Plank { x: p.x, z: p.z, along: (0.0, 1.0), half: 0.05, wide: 0.05 };
+                self.cover.scrape(&self.land, &spot, 0.03, 1.0, 0.4);
+                self.cover.loosen(&self.land, &spot, 0.8);
+            }
+        }
+        self.balls = on;
+    }
+
+    /// Where balls have hit somebody, as they stand now.
+    fn marks(&self, who: usize) -> Vec<Vec3> {
+        let body = &self.folk[who].1.wading.body;
+        self.hits.iter().filter(|h| h.0 == who).map(|h| body.pos[h.1] + body.rot[h.1] * h.2).collect()
+    }
+
     /// What boots and legs do to the snow.
     fn tread(&mut self, i: usize) {
-        let (wader, now) = &self.waders[i];
+        let (wader, now) = (&self.folk[i].0, &self.folk[i].1.wading);
         let size = wader.build().size;
         let sk = &wader.build().sk;
         let treads = now.treads;
@@ -316,7 +561,7 @@ impl Run {
     }
 
     fn note(&self) -> String {
-        self.waders.iter().map(|(w, now)| format!("at {:.2} {:.2} m/s, {:.2} deep, strain {:?}, loads {:.1?}, {} in the air; ", w.place().0, w.place().2.length(), now.deep, w.strain(&now.body), now.treads.map(|t| t.load), self.spray.clumps.len())).collect()
+        self.folk.iter().map(|(w, p)| (&w.legs, &p.wading)).map(|(w, now)| format!("at {:.2} {:.2} m/s, {:.2} deep, strain {:?}, loads {:.1?}, {} in the air; ", w.place().0, w.place().2.length(), now.deep, w.strain(&now.body), now.treads.map(|t| t.load), self.spray.clumps.len())).collect()
     }
 }
 
@@ -329,16 +574,21 @@ fn main() {
     let gap = num("GAP", 1.0 / 24.0);
     let plain = std::env::var("PLAIN").is_ok();
     let clock = std::time::Instant::now();
-    let mut people: Vec<Who> = (0..num("PEOPLE", 1.0) as usize).map(|k| Who::new(k + num("AS", 0.0) as usize)).collect();
+    let fight = args.get(2).is_some_and(|a| a == "fight");
+    let mut people: Vec<Who> = (0..num("PEOPLE", if fight { 2.0 } else { 1.0 }) as usize).map(|k| Who::new(k + num("AS", 0.0) as usize)).collect();
     let last = t + (frames - 1) as f32 * gap;
     let ends = (last / DT).round() as usize + 90;
 
     // Once through for the camera, which goes along without any of their ups and downs.
-    let mut run = Run::new(&people);
+    let mut run = Run::new(&people, fight);
     let mut way = vec![];
     for i in 0..=ends {
         run.step();
-        way.push(run.waders[0].0.place().0);
+        let place = |i: usize| run.folk[i].0.legs.place().0;
+        way.push(match num("AT", 0.0) as usize {
+            2 if fight => 0.5 * (place(0) + place(1)),
+            k => place(k.min(people.len() - 1)),
+        });
         if rays == 0 && i % 10 == 0 {
             println!("{:.2} {}", i as f32 * DT, run.note());
         }
@@ -352,14 +602,15 @@ fn main() {
         sum / all
     };
     let mut forest = Forest::new(trees(&run.land));
-    let mut run = Run::new(&people);
+    let mut run = Run::new(&people, fight);
     let mut made = 0;
     for i in 0..=(last / DT).round() as usize {
         run.step();
         if (i as f32) * DT < t - SETTLE {
             continue;
         }
-        for (one, (_, now)) in people.iter_mut().zip(&run.waders) {
+        for (one, (_, now)) in people.iter_mut().zip(&run.folk) {
+            let now = &now.wading;
             if plain {
                 one.pose = one.me.pose(&now.body, now.fingers);
             } else {
@@ -392,8 +643,14 @@ fn main() {
 fn picture(run: &Run, people: &mut [Who], forest: &mut Forest, camera: &Camera, (w, h, rays): (usize, usize, u32), fine: bool, guides: Option<String>) -> Vec<u8> {
     let clock = std::time::Instant::now();
     let mut s = Set { scene: Scene::default() };
-    for one in people {
-        one.draw(&mut s, fine);
+    for (i, one) in people.iter_mut().enumerate() {
+        one.draw(&mut s, fine, &run.marks(i));
+        if let Some(b) = run.folk[i].1.ball {
+            snowball(&mut s, b.at, b.turn, b.radius, b.pressed);
+        }
+    }
+    for b in &run.balls {
+        snowball(&mut s, b.at, Quat::from_rotation_x(9.0 * b.age), b.radius, 1.0);
     }
     let here = camera.target.with_y(0.0);
     let drawn = clock.elapsed();
