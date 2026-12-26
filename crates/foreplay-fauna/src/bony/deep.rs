@@ -6,53 +6,147 @@ use super::{
     Spot, Teeth, Trap, flecks, soft_noise,
 };
 use crate::coat::smooth;
-use crate::garibaldi::beside;
+use crate::garibaldi::{beside, noise};
 use crate::swim::Stroke;
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
 
-/// Black as velvet, worn pale in a net of ridges round small dark pits.
-fn velvet(p: Vec2) -> Vec3 {
-    // Clouds of worn velvet, drawn out a little along the way it is stretched.
-    let q = Vec2::from_angle(-0.95).rotate(p) / vec2(1.5, 1.0);
-    let cloud = 0.50 * soft_noise(p * 6.0 + 11.0)
-        + 0.38 * soft_noise(q * 17.0)
-        + 0.34 * soft_noise(q * 44.0 + 5.0)
-        + 0.55 * soft_noise(q * 105.0 + 8.0)
-        + 0.50 * soft_noise(q * 210.0 + 3.0);
-    // Small dark pits, longer than wide, lie close together in it.
-    let pit = smooth(0.02, 0.42, soft_noise(q * vec2(62.0, 95.0) + 60.0));
-    let cloud = smooth(-0.95, 1.15, cloud) * (1.0 - 0.85 * pit);
-    // Folds run up from the corner of the mouth to the arm of the breast fin.
-    let run = Vec2::from_angle(-0.85).rotate(p);
-    let fold = 1.0 - 2.2 * soft_noise(run * vec2(7.0, 42.0) + 0.6 * soft_noise(p * 11.0)).abs();
-    let near = smooth(0.17, 0.05, (p - vec2(0.50, -0.10)).length());
-    let cloud = cloud + 0.45 * near * fold.max(0.0).powi(3);
-    // Creases cross in a thin pale net where it is worn.
-    let bend = q + 0.010 * vec2(soft_noise(p * 40.0), soft_noise(p * 40.0 + 40.0));
-    let crease = |k: f32, s: f32| smooth(0.075, 0.0, soft_noise(bend * k + s).abs());
-    let net = crease(26.0, 0.0).max(0.8 * crease(55.0, 30.0));
-    let net = net * smooth(-0.1, 0.5, soft_noise(p * 9.0 + 90.0));
-    // All of it in grains, some of which glint.
-    let grain = 0.5 + 0.5 * soft_noise(p * 430.0);
-    let glint = smooth(0.70, 0.95, 0.5 + 0.5 * soft_noise(p * 760.0 + 9.0));
-    let worn = (cloud + 0.60 * net) * (0.10 + 1.45 * grain * grain) + 0.70 * glint * cloud;
-    let hue = vec3(0.020, 0.013, 0.027).lerp(
-        vec3(0.036, 0.018, 0.031),
-        smooth(-0.2, 0.4, soft_noise(p * 4.0 + 70.0)),
+/// Which way the fibres of its skin run, read off a photograph: they fan out
+/// from the corner of the mouth, climb to the breast fin and sweep along the
+/// belly. A place, a direction in degrees, and how far that holds.
+const GRAIN: [[f32; 4]; 14] = [
+    [0.35, 0.02, 128.0, 0.07],
+    [0.27, -0.06, 98.0, 0.06],
+    [0.31, -0.14, 74.0, 0.07],
+    [0.41, -0.10, 122.0, 0.07],
+    [0.49, -0.04, 112.0, 0.06],
+    [0.53, -0.12, 66.0, 0.06],
+    [0.59, -0.18, 38.0, 0.08],
+    [0.44, -0.28, 46.0, 0.09],
+    [0.36, -0.40, 40.0, 0.09],
+    [0.46, 0.22, 26.0, 0.12],
+    [0.30, 0.18, 52.0, 0.08],
+    [0.74, 0.00, 40.0, 0.12],
+    [0.92, 0.12, 18.0, 0.12],
+    [0.08, -0.36, -34.0, 0.13],
+];
+
+fn grain(p: Vec2, loose: f32) -> Vec2 {
+    let mut sum = Vec2::ZERO;
+    for [x, y, way, wide] in GRAIN {
+        let near = (p - vec2(x, y)).length_squared() / (wide * wide);
+        // Fibres have no front end, so directions are added at twice the angle.
+        sum += Vec2::from_angle(2.0 * way.to_radians()) / (0.05 + near * near);
+    }
+    let bent = 0.9 * soft_noise(p * 16.0) + 0.7 * soft_noise(p * 45.0 + 7.0);
+    Vec2::from_angle(0.5 * sum.to_angle() + loose * bent)
+}
+
+/// `of` drawn out along the fibres, `long` to both sides.
+fn drawn<const STEPS: i32>(p: Vec2, way: Vec2, long: f32, of: impl Fn(Vec2) -> f32) -> f32 {
+    let (mut sum, mut all) = (0.0, 0.0);
+    for k in -STEPS..=STEPS {
+        let t = k as f32 / STEPS as f32;
+        let much = 1.0 - 0.6 * t * t;
+        sum += of(p + way * (t * long)) * much;
+        all += much;
+    }
+    sum / all
+}
+
+/// The skin itself: its colour, how far it stands out, and how wet it shines.
+fn velvet(p: Vec2) -> (Vec3, f32, f32) {
+    let way = grain(p, 1.0);
+    let ragged = p + 0.0024 * vec2(soft_noise(p * 130.0), soft_noise(p * 130.0 + 40.0));
+    // Thin and worn here, dark and thick there, with ragged edges.
+    let cloud = 0.75 * soft_noise(ragged * 7.0 + 2.0)
+        + 0.45 * soft_noise(ragged * 19.0 + 5.0)
+        + 0.28 * soft_noise(ragged * 60.0 + 8.0);
+    // Threads as fine as hairs that fork and join.
+    let line =
+        |k: f32, s: f32, thin: f32| move |q: Vec2| smooth(thin, 0.0, soft_noise(q * k + s).abs());
+    let hair = smooth(
+        0.22,
+        0.65,
+        drawn::<3>(ragged, way, 0.0060, line(85.0, 3.0, 0.11)),
+    )
+    .max(
+        0.8 * smooth(
+            0.22,
+            0.65,
+            drawn::<3>(ragged, way, 0.0045, line(150.0, 44.0, 0.14)),
+        ),
     );
-    hue.lerp(vec3(0.225, 0.200, 0.340), (0.80 * worn).clamp(0.0, 1.0))
+    let hair = hair * smooth(-0.25, 0.35, cloud + 0.7 * soft_noise(p * 24.0 + 12.0));
+    let silk = drawn::<3>(ragged, way, 0.0050, |q| soft_noise(q * 280.0));
+    // Dark pits, longer than wide, lie close together in places.
+    let pit = smooth(
+        0.08,
+        0.40,
+        drawn::<3>(ragged, way, 0.0045, |q| soft_noise(q * 200.0 + 60.0)),
+    ) * smooth(-0.30, 0.20, soft_noise(p * 9.0 + 31.0));
+    // Loose skin hangs in folds from the breast fin down to the belly, and
+    // along that; the light catches their crests.
+    let to = |a: Vec2, b: Vec2| {
+        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+        p.distance(a + (b - a) * t)
+    };
+    let (arm, low) = (vec2(0.530, 0.0), vec2(0.595, -0.165));
+    let slack = smooth(0.085, 0.015, to(arm, low) + 0.030 * soft_noise(p * 21.0)).max(
+        0.8 * smooth(
+            0.055,
+            0.010,
+            to(low, vec2(0.76, -0.075)) + 0.020 * soft_noise(p * 21.0),
+        ),
+    );
+    let (mut roll, mut crest) = (0.0, 0.0);
+    if slack > 0.0 {
+        let taut = grain(p, 0.55);
+        let bent = p + 0.0012 * vec2(soft_noise(p * 170.0), soft_noise(p * 170.0 + 40.0));
+        roll = drawn::<4>(bent, taut, 0.020, |q| soft_noise(q * 60.0 + 80.0));
+        let strands = drawn::<9>(bent, taut, 0.0095, line(170.0, 71.0, 0.14));
+        crest = (0.35 * smooth(0.02, 0.34, roll) + 1.10 * smooth(0.22, 0.52, strands)) * slack;
+    }
+    let shade = smooth(
+        0.085,
+        0.030,
+        p.distance(vec2(0.655, 0.0)) + 0.030 * soft_noise(p * 25.0),
+    );
+    let turned = Vec2::from_angle(0.6).rotate(p);
+    let dust = 0.5 + 0.55 * noise(turned * 640.0) + 0.45 * noise(p * 990.0 + 5.0);
+    let dust = dust.clamp(0.0, 1.2);
+    let glint = smooth(0.80, 0.97, 0.5 + 0.5 * noise(turned * 560.0 + 9.0));
+    let worn = (0.20 + 0.32 * cloud + 0.42 * silk + 0.42 * hair + 0.12 * crest
+        - 0.22 * pit
+        - 0.20 * shade)
+        .max(0.02)
+        * (0.55 + 1.05 * dust * dust)
+        + 0.90 * crest * (0.6 + 0.5 * dust)
+        + 0.70 * glint * (0.22 + hair + crest + 0.5 * cloud).max(0.0);
+    let ground = vec3(0.031, 0.017, 0.028).lerp(
+        vec3(0.056, 0.025, 0.036),
+        smooth(-0.3, 0.3, soft_noise(p * 5.0 + 70.0)),
+    );
+    let c = ground.lerp(vec3(0.248, 0.207, 0.325), worn.clamp(0.0, 1.7));
+    let lift = 0.0050 * slack * roll + 0.0004 * hair + 0.0005 * silk - 0.0006 * pit
+        + 0.0011 * soft_noise(p * 24.0)
+        + 0.0003 * soft_noise(ragged * 70.0)
+        + 0.00012 * soft_noise(p * 480.0);
+    (c, lift, (0.4 * hair + 0.7 * crest).min(1.0))
 }
 
 fn hide(s: &Spot) -> Coat {
     let p = s.p;
-    let mut c = velvet(p);
+    let (mut c, lift, wet) = velvet(p);
     // Darkest over the back, palest on the chin.
-    c *= 1.0 - 0.72 * smooth(0.60, 0.84, s.up);
+    c *= 1.0 - 0.58 * smooth(0.60, 0.88, s.up);
     let chin = smooth(0.17, 0.02, p.x + 0.20 * (p.y + 0.30).max(0.0));
+    // The same fibres and grain, only paler.
+    let own = (c.z / 0.13).min(1.4);
+    let chalk = 0.5 + 0.5 * soft_noise(p * vec2(9.0, 16.0) + 3.0);
     c = c.lerp(
-        vec3(0.460, 0.420, 0.600),
-        0.85 * chin * (0.45 + 0.55 * (0.5 + 0.5 * soft_noise(p * 430.0))),
+        vec3(0.440, 0.375, 0.480),
+        (chin * (0.16 + 0.52 * own) * (0.55 + 0.75 * chalk)).min(0.92),
     );
     // Redder low on the throat.
     let red = smooth(-0.30, -0.46, p.y) * smooth(0.18, 0.30, p.x);
@@ -61,11 +155,11 @@ fn hide(s: &Spot) -> Coat {
     c = c.lerp(vec3(0.034, 0.016, 0.026), 0.85 * smooth(0.90, 0.99, p.x));
     // Small warts with which it feels the water, white, each its own size.
     let mut on = 0.0f32;
-    for (size, many, turn) in [(0.026, 0.80, 0.5), (0.013, 0.90, -1.1)] {
+    for (size, many, turn) in [(0.028, 0.82, 0.5), (0.015, 0.93, -1.1)] {
         // Longer than wide, and ragged.
         let q = Vec2::from_angle(turn).rotate(p) / vec2(1.8, 1.0) + 0.0007 * soft_noise(p * 900.0);
         let (d, own) = flecks(q / size + 5.0, 0.95);
-        let r = 0.0005 + 0.0008 * (own * 57.0).fract();
+        let r = 0.0004 + 0.0007 * (own * 57.0).fract();
         on = on.max(smooth(1.25, 0.75, d * size / r) * smooth(many, many + 0.02, own));
     }
     // One row runs along behind the upper lip.
@@ -87,17 +181,9 @@ fn hide(s: &Spot) -> Coat {
         0.85 * smooth(0.0100, 0.0065, nose + 0.0040 * own),
     );
     let mut coat = Coat::dull(c);
-    coat.rough = 0.80;
+    coat.rough = 0.78 - 0.26 * wet;
     let wart = smooth(0.012, 0.004, nose + 0.0030 * own);
-    let run = Vec2::from_angle(-0.85).rotate(p);
-    let fold = 1.0 - 2.2 * soft_noise(run * vec2(7.0, 42.0) + 0.6 * soft_noise(p * 11.0)).abs();
-    let near = smooth(0.22, 0.05, (p - vec2(0.50, -0.10)).length());
-    coat.lift = 0.0045 * near * fold.max(0.0)
-        + 0.0012 * soft_noise(p * 40.0)
-        + 0.0007 * soft_noise(p * 130.0)
-        + 0.006 * wart
-        - 0.004 * smooth(0.013, 0.006, pit)
-        + 0.0008 * on;
+    coat.lift = lift + 0.006 * wart - 0.004 * smooth(0.013, 0.006, pit) + 0.0008 * on;
     coat
 }
 
@@ -353,17 +439,17 @@ pub static HUMPBACK: Plan = Plan {
             cut: 0.012,
             dye: |u, v, ray| {
                 let skin = vec3(0.42, 0.36, 0.36)
-                    * velvet(vec2(0.62 + 0.24 * (u - 0.5) * (0.5 + v), 0.21 * v));
+                    * velvet(vec2(0.62 + 0.24 * (u - 0.5) * (0.5 + v), 0.21 * v)).0;
                 let far = v + 0.05 * soft_noise(vec2(u * 9.0, 2.0));
                 let out = smooth(0.46, 0.66, far);
                 let own = soft_noise(vec2(u * 60.0, v * 9.0));
-                let rib = vec3(0.135, 0.115, 0.185) * (1.0 + 0.5 * own);
+                let rib = vec3(0.125, 0.103, 0.145) * (1.0 + 0.5 * own);
                 let streak = 0.5 + 0.5 * soft_noise(vec2(u * 170.0, v * 6.0));
-                let pane = vec3(0.022, 0.019, 0.046) * (0.6 + 0.9 * streak) + 0.16 * skin;
+                let pane = vec3(0.027, 0.020, 0.036) * (0.6 + 0.9 * streak) + 0.16 * skin;
                 let rim = smooth(0.975, 0.995, v);
                 let fan = pane
                     .lerp(rib, (0.75 + 0.35 * own) * smooth(0.62, 0.98, ray))
-                    .lerp(vec3(0.20, 0.17, 0.27), 0.5 * rim);
+                    .lerp(vec3(0.19, 0.16, 0.22), 0.5 * rim);
                 Film {
                     colour: skin.lerp(fan, out),
                     clear: 0.0,
