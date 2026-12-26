@@ -748,6 +748,8 @@ fn named(who: &str, seed: u64) -> Plan {
         "snowhare" => Plan::hare(seed, 1.0),
         "wolf" => Plan::wolf(seed),
         "wolf_male" => Plan::wolf_male(seed),
+        "wolf_lean" => Plan::wolf_lean(seed, false),
+        "wolf_lean_male" => Plan::wolf_lean(seed, true),
         "labrador" => Plan::labrador(seed),
         "german_shepherd" => Plan::german_shepherd(seed),
         "coyote" => Plan::coyote(seed),
