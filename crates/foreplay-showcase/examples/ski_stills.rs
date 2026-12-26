@@ -221,6 +221,7 @@ struct Run {
     crew: Vec<(Rider, Lane)>,
     spray: Spray,
     scene: String,
+    time: f32,
     /// `HERD=metres down the run,metres to its left,degrees off the level,how many`.
     herd: Option<Herd>,
 }
@@ -286,7 +287,7 @@ impl Run {
                 });
                 herd
             });
-            return Self { herd, crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
+            return Self { time: 0.0, herd, crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
         }
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
@@ -311,7 +312,7 @@ impl Run {
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { herd: None, crew: others, yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        Self { time: 0.0, herd: None, crew: others, yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -320,6 +321,7 @@ impl Run {
     }
 
     fn step(&mut self, t: f32) {
+        self.time = t;
         let all: Vec<(Vec3, Vec3)> = self.riders().map(|r| (r.skier.at, r.skier.velocity)).collect();
         let but = |k: usize| all.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, x)| *x).collect::<Vec<_>>();
         if let Some(p) = &mut self.pilot {
@@ -1112,6 +1114,59 @@ fn person(s: &mut Set, rider: &Rider, who: &mut Who, fine: bool) {
     s.scene.place(first, mid, turn);
 }
 
+/// Snow that falls, `rate` mm of water an hour. How many and how big: Gunn and Marshall 1958; how heavy a flake
+/// of a size and how fast it falls: Locatelli and Hobbs 1974, dendrites that hold together. Those too far off
+/// to be seen one by one are left to the air. The wind is a guess.
+fn snowfall(s: &mut Set, camera: &Camera, rate: f32, t: f32) {
+    const BOX: f32 = 16.0;
+    // Melted diameters in mm, a cubic metre at a time.
+    let (most, falls) = (3.8e3 * rate.powf(-0.87), 2.55 * rate.powf(-0.48));
+    const SMALL: f32 = 0.35;
+    let count = (most / falls * (-falls * SMALL).exp() * BOX.powi(3)) as usize;
+    let ahead = (camera.target - camera.eye).normalize();
+    let roll = |i: usize, k: u32| {
+        let mut x = (i as u32).wrapping_mul(0x9E37_79B9) ^ k.wrapping_mul(0x85EB_CA6B);
+        x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
+        x = (x ^ (x >> 12)).wrapping_mul(0x297A_2D39);
+        ((x ^ (x >> 15)) >> 8) as f32 / 16_777_216.0
+    };
+    let (mut at, mut n, mut c, mut tris) = (vec![], vec![], vec![], vec![]);
+    for i in 0..count {
+        let melted = SMALL - (1.0 - roll(i, 0)).max(1e-6).ln() / falls;
+        let mass = std::f32::consts::FRAC_PI_6 * melted.powi(3);
+        let wide = (mass / 0.037).powf(1.0 / 1.9).min(14.0);
+        let down = 0.8 * wide.powf(0.16);
+        let sway = 0.05 * v((t * 2.1 + i as f32).sin(), 0.0, (t * 1.7 + i as f32 * 2.3).cos());
+        let p = v(roll(i, 1), roll(i, 2), roll(i, 3)) * BOX + v(0.7, -down, 0.4) * t + sway;
+        let low = camera.eye - BOX * 0.5;
+        let p = low + (p - low).rem_euclid(Vec3::splat(BOX));
+        let far = (p - camera.eye).dot(ahead);
+        if !(0.4..8.0).contains(&far) || (p - camera.eye).normalize().dot(ahead) < 0.6 {
+            continue;
+        }
+        // Stars that caught in each other, each its own way.
+        let r = wide * 0.5e-3;
+        let turn = Quat::from_rotation_y(roll(i, 4) * TAU + t * 2.0) * Quat::from_rotation_x(roll(i, 5) * TAU + t * 1.3);
+        for k in 0..3 {
+            let own = turn * Quat::from_rotation_z(k as f32 * 1.1) * Quat::from_rotation_x(k as f32 * 2.0 + roll(i, 6 + k));
+            let mid = p + own * v(0.4 * r * roll(i, 9 + k), 0.0, 0.0);
+            for a in 0..3 {
+                let a = a as f32 * TAU / 6.0;
+                let (x, y) = (own * v(a.cos(), a.sin(), 0.0), own * v(-a.sin(), a.cos(), 0.0));
+                let b = at.len() as u32;
+                at.extend([mid - x * r * 0.8 - y * r * 0.12, mid - x * r * 0.8 + y * r * 0.12, mid + x * r * 0.8 + y * r * 0.12, mid + x * r * 0.8 - y * r * 0.12]);
+                n.extend([own * Vec3::Z; 4]);
+                c.extend([v(0.90, 0.92, 0.95); 4]);
+                tris.extend([[b, b + 1, b + 2], [b, b + 2, b + 3]]);
+            }
+        }
+    }
+    eprintln!("{} flakes in sight", at.len() / 36);
+    if !at.is_empty() {
+        s.scene.add(&at, &n, &c, tris.into_iter(), |_| Stuff::Solid { rough: 0.95, coat: 0.1 });
+    }
+}
+
 fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, usize, u32), fine: bool) -> Vec<u8> {
     let mut s = Set { scene: Scene::default() };
     for (who, rider) in crew.iter_mut().zip(run.riders()) {
@@ -1129,6 +1184,16 @@ fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, u
     s.scene.sky = [v(0.62, 0.74, 0.92), v(0.10, 0.24, 0.62)];
     let sun = Quat::from_rotation_y(num("SUN", -52.0).to_radians()) * (camera.eye - camera.target).with_y(0.0).normalize() + Vec3::Y * num("HIGH", 0.65);
     s.scene.sun = Some((sun.normalize(), v(4.6, 4.1, 3.5), 0.01));
+    // `FALLING=2`: under clouds, that many millimetres of water an hour.
+    let falling = num("FALLING", 0.0);
+    if falling > 0.0 {
+        s.scene.sun = None;
+        // Clouds let most light through overhead.
+        s.scene.sky = [v(0.66, 0.70, 0.76), v(1.42, 1.48, 1.56)];
+        // One sees half a kilometre at 2 mm/h.
+        s.scene.air = 3.9 / 500.0 * falling / 2.0;
+        snowfall(&mut s, camera, falling, run.time);
+    }
     let clock = std::time::Instant::now();
     s.scene.dot = 2.0 * (camera.fov * 0.5).tan() / h as f32;
     s.scene.ready();

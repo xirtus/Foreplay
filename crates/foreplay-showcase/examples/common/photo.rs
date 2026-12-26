@@ -133,6 +133,9 @@ pub struct Scene {
     pub sun: Option<(Vec3, Vec3, f32)>,
     /// The sky at the horizon and overhead (or a dim room).
     pub sky: [Vec3; 2],
+    /// How much of the light from far things the air takes in a metre, in falling snow or mist; it gives
+    /// the light of the horizon instead.
+    pub air: f32,
     /// What stands still from picture to picture of a film, ready already.
     pub still: Option<std::sync::Arc<Scene>>,
     /// Things that stand in many places, each made once.
@@ -551,6 +554,11 @@ impl Scene {
                 }
             }
             let far = hit.as_ref().map_or(1e6, |h| h.t);
+            if bounce == 0 && self.air > 0.0 {
+                let open = (-self.air * far).exp();
+                sum += left * self.sky[0] * (1.0 - open);
+                left *= open;
+            }
             if sharp {
                 for l in &self.lamps {
                     let n = l.u.cross(l.v).normalize();
