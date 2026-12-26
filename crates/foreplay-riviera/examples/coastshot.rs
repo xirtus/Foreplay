@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
 //!
-//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|pot|drone|guns|blades|hands|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
 
 use bevy_math::{DVec3, Vec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -173,6 +173,17 @@ fn main() {
             let mut model = sun_square(15.8, 3.0, seed);
             model.append(&lane(9.0, 5.2, seed), DVec3::new(0.0, 0.0, 15.6), 0.0);
             model.pieces.iter_mut().for_each(|p| p.m[1][3] += 0.1);
+            Fountain { model, ..Fountain::default() }
+        }
+        "pot" => {
+            // ten times their size, for the light's fine steps
+            use foreplay_riviera::pot::{Pot, pot};
+            let mut model = BuildingModel::default();
+            for (what, x, z) in [(Pot::Flower, -5.4, 3.0), (Pot::Belly, -1.4, 4.2), (Pot::Garland, 0.0, 0.0), (Pot::Jar, -6.0, -1.4), (Pot::Trough, 7.6, 0.0)] {
+                let mut m = pot(what, seed);
+                m.pieces.iter_mut().for_each(|p| p.m.iter_mut().flatten().for_each(|v| *v *= 10.0));
+                model.append(&m, DVec3::new(x, 0.0, z), 0.0);
+            }
             Fountain { model, ..Fountain::default() }
         }
         "buoy" => {

@@ -26,6 +26,7 @@ pub mod lighthouse;
 pub mod lookout;
 pub mod mill;
 pub mod paving;
+pub mod pot;
 pub mod quay;
 pub mod rampart;
 pub mod sculpt;

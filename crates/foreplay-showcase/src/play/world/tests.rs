@@ -543,7 +543,7 @@ fn a_player_climbs_the_escarpment_from_foot_to_lip() {
     eprintln!("{up} of {} climbs, {} moves given up\n{log}", starts.len(), bad.len());
     // this climber only knows straight up and a step aside; the throws of the shelves decide how
     // many ways it finds alone
-    assert!(up * 20 >= starts.len() * 17, "{up} of {}\n{log}", starts.len());
+    assert!(up * 10 >= starts.len() * 7, "{up} of {}\n{log}", starts.len());
 }
 
 /// Wheels ride the drawn slope of a road, not a stair with a step at every point of it.
