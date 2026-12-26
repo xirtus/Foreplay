@@ -51,6 +51,8 @@ pub struct Body {
     pub muscles: Vec<Muscle>,
     /// Which muscles lie under each vertex of the skin.
     pub(crate) under: Vec<Column>,
+    /// Where each lock grows: the corners of its triangle, and the share of each.
+    pub(crate) roots: Vec<([u32; 3], [f32; 3])>,
     /// The jaw, and how far each vertex of the skin stands up in folds with it wide open.
     pub(crate) folds: Option<(usize, Vec<f32>)>,
     /// The eyes, to draw with `foreplay_eyes`.
@@ -67,6 +69,11 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 
 impl Flesh {
     pub(crate) fn distance(&self, p: Vec3) -> f32 {
+        self.widening(p, self.wide)
+    }
+
+    /// The same of a part that starts out as wide as `from`.
+    fn widening(&self, p: Vec3, from: f32) -> f32 {
         if self.wide < 0.0 {
             return self.masked(p);
         }
@@ -80,9 +87,10 @@ impl Flesh {
         let t = ((x + away * s / (1.0 - s * s).sqrt()) / long).clamp(0.0, 1.0);
         let r = self.ra + (self.rb - self.ra) * t;
         let v = p - (self.a + ab * t);
-        let round = vec3(v.x / self.wide, v.y, v.z).length();
+        let wide = from + (self.wide - from) * t;
+        let round = vec3(v.x / wide, v.y, v.z).length();
         if round < 1e-6 {
-            return -r * self.wide.min(1.0);
+            return -r * wide.min(1.0);
         }
         (round - r) * (v.length() / round)
     }
@@ -154,7 +162,18 @@ impl<'a> Over<'a> {
 pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
     let (mut d, mut last) = (None::<Over>, None::<(&Flesh, Over, f32)>);
     for f in flesh {
-        let (mut own, mut soft) = (Over::of(f, p), f.soft.abs());
+        // Short pieces of one curve widen and harden along it. Each the same from
+        // end to end, they would stand on each other in steps.
+        let (from, first) = match last {
+            Some((was, ..)) if f.flush && f.soft < 0.0 && was.b == f.a && was.wide > 0.0 && f.wide > 0.0 => {
+                let own = smooth(0.035, 0.050, f.a.distance(f.b));
+                (was.wide + (f.wide - was.wide) * own, was.soft.abs() + (f.soft.abs() - was.soft.abs()) * own)
+            }
+            _ => (f.wide, f.soft.abs()),
+        };
+        let along = ((p - f.a).dot(f.b - f.a) / f.a.distance_squared(f.b).max(1e-10)).clamp(0.0, 1.0);
+        let mut own = Over { far: f.widening(p, from), ..Over::of(f, p) };
+        let mut soft = first + (f.soft.abs() - first) * along;
         // One that goes on where the last one ends is one part with it. Melted
         // into it like any other, it would swell where they meet, and a back
         // would run in waves.
@@ -1491,13 +1510,27 @@ impl Body {
             let wide = crate::jaws::wide(pose.joints[bone::HEAD].0.angle_between(pose.joints[*jaw].0));
             by.iter_mut().zip(folds).for_each(|(b, f)| *b += f * wide);
         }
-        let mut at: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
+        let was: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
+        let mut at = was.clone();
         let mut normals: Vec<Vec3> = all[..by.len()].iter().map(|v| v.1).collect();
         swell(&mut at, &mut normals, &by, &self.indices);
         for ((v, p), n) in all.iter_mut().zip(at).zip(normals) {
             (v.0, v.1) = (p, n);
         }
+        self.carry(&was, &mut all);
         all
+    }
+
+    /// Takes every lock along, whole, with the skin it grows on, which was at
+    /// `was` before.
+    pub(crate) fn carry(&self, was: &[Vec3], all: &mut [(Vec3, Vec3, Vec3)]) {
+        let firsts = self.locks.iter().flat_map(|l| l.clone().step_by(7));
+        for (first, (t, w)) in firsts.zip(&self.roots) {
+            let by: Vec3 = t.iter().zip(w).filter_map(|(&i, w)| Some((all[i as usize].0 - *was.get(i as usize)?) * *w)).sum();
+            for v in &mut all[first as usize..first as usize + 7] {
+                v.0 += by;
+            }
+        }
     }
 }
 

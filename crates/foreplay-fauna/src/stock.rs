@@ -220,9 +220,12 @@ impl Plan {
             let hind = usize::from(i >= 2);
             let side = |p: Vec3| if i % 2 == 0 { p } else { mirror(p) };
             let [hock, fetlock] = s.joints[hind];
-            for (n, (a, b, t)) in curve(&s.lines[hind]).into_iter().enumerate() {
+            for (n, (a, b, t)) in curve(&s.lines[hind]).enumerate() {
                 // Body flows into leg: no hem where one ends.
-                let soft = 0.05 * 0.45f32.powf(2.4 * t);
+                let fade = |t: f32| 0.05 * 0.45f32.powf(2.4 * t);
+                let soft = fade(t);
+                // Inside the body it adds nothing yet, or a hem would show there.
+                let more = |t: f32| 0.4 * fade(t) * crate::coat::smooth(-0.3, 1.0, t);
                 let bone = if t < hock {
                     leg.lower
                 } else if t < fetlock {
@@ -234,8 +237,8 @@ impl Plan {
                     bone,
                     a: side(vec3(a[0], a[1], a[2])),
                     b: side(vec3(b[0], b[1], b[2])),
-                    ra: a[3] + 0.4 * soft,
-                    rb: b[3] + 0.4 * soft,
+                    ra: a[3] + more(t),
+                    rb: b[3] + more(t + 0.25),
                     wide: a[4],
                     // One leg, not a row of rings.
                     soft: if n == 0 { soft } else { -soft },

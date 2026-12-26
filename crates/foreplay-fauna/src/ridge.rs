@@ -57,9 +57,12 @@ pub struct Pad {
 }
 
 impl Plan {
-    /// The pads of fat and the loose skin of the pig, the cow and the bull;
-    /// nobody else's are written down so far.
+    /// The pads of fat and the loose skin of the pig, the cow, the bull and the
+    /// big cats; nobody else's are written down so far.
     pub fn soft_parts(&self) -> Vec<Pad> {
+        if let Some(all) = crate::cat_pads::pads(self) {
+            return all;
+        }
         let all = match self.name {
             "pig" => crate::swine::pads(),
             "cow" => crate::cattle::pads(true),
@@ -90,6 +93,7 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
         _ if !bellies.is_empty() => (Vec::new(), 1.0),
         _ => return None,
     };
+    let slabs = crate::brawn::slabs(plan.name);
     Some(crate::flesh::each(skin.len(), |i| {
         let v = &skin[i];
         let side = smooth(0.12, 0.55, v.normal.x.abs());
@@ -97,7 +101,9 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
             return 0.0;
         }
         let p = vec2(v.pos.y, v.pos.z);
-        let sum: f32 = all.iter().map(|r| r.1 * shape(r, p)).sum::<f32>() + swell(&bellies, p);
+        let sum: f32 = all.iter().map(|r| r.1 * shape(r, p)).sum::<f32>()
+            + swell(&bellies, p)
+            + crate::brawn::swell(&slabs, p);
         0.001 * thin * side * sum
     }))
 }
