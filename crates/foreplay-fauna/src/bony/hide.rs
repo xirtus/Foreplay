@@ -1,7 +1,7 @@
 //! The skin of a bony fish: scales laid like tiles in rows that follow the
 //! line of the side, pigment, and the silver under it.
 
-use super::{Flat, Plan, Seat, Skull};
+use super::{Film, Fin, Flat, Plan, Seat, Skull};
 use crate::coat::smooth;
 use crate::garibaldi::{along, beside, hash, noise, trail};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -282,6 +282,35 @@ impl Hide {
         self.look_as(x, a, false)
     }
 
+    /// What a fin is like at `u` along it and `v` out to its rim. The skin of
+    /// the body runs out over the root of the tail, in tongues along its rays,
+    /// and every ray is a bundle of threads.
+    #[must_use]
+    pub fn film(&self, f: &Fin, u: f32, v: f32, ray: f32) -> Film {
+        let mut film = (f.dye)(u, v, ray);
+        let dress = &self.plan.dress;
+        if f.rays < 1.0 || dress.fleshy > 0.0 || dress.trap.is_some() {
+            return film;
+        }
+        let threads = soft_noise(vec2(u * f.rays * 7.0, v * 4.0 + f.rays));
+        film.colour *= 1.0 + 0.22 * threads * smooth(0.10, 0.45, v);
+        if f.seat != Seat::Tail {
+            return film;
+        }
+        let tongue = 0.050 * soft_noise(vec2(u * f.rays * 1.3, 4.0)) + 0.030 * threads;
+        // It reaches furthest along the middle and along both edges.
+        let s = (2.0 * u - 1.0).abs();
+        let reach = 0.17 + 0.07 * (1.0 - s) + 0.05 * smooth(0.75, 1.0, s);
+        let skin = smooth(reach + 0.10, reach - 0.10, v + tongue - 0.05 * ray);
+        if skin > 0.0 {
+            // As if folded back from the end of the body.
+            let coat = self.look(1.0, 1.0 - (0.03 + 0.94 * u)).0;
+            film.colour = film.colour.lerp(coat.colour, skin);
+            film.clear *= 1.0 - skin;
+        }
+        film
+    }
+
     /// The same, or `plain`: without the marks that a cover draws.
     #[must_use]
     pub fn look_as(&self, x: f32, a: f32, plain: bool) -> (Coat, f32) {
@@ -304,7 +333,7 @@ impl Hide {
             && let Some(f) = plan.fins.iter().find(|f| f.seat == Seat::Tail)
         {
             let film = (f.dye)(1.0 - a, 0.08, 0.5 + 0.5 * (a * f.rays * TAU).sin());
-            coat.colour = coat.colour.lerp(film.colour, 0.9 * ends);
+            coat.colour = coat.colour.lerp(film.colour, 0.55 * ends);
             coat.silver *= 1.0 - 0.8 * ends;
         }
         let set = &plan.scales;
@@ -313,7 +342,7 @@ impl Hide {
         let head = smooth(0.004, -0.004, s.cover);
         let bare = head * (1.0 - set.cheek * smooth(1.9, 2.6, s.eye / plan.eye.open));
         let belly = smooth(0.0, 0.06, a) * (1.0 - 0.5 * smooth(0.90, 1.0, a));
-        let tail = smooth(1.02, 0.985, x);
+        let tail = smooth(self.plan.end(), 0.990, x);
         let mut there = (1.0 - bare) * belly * tail;
         if plan.dress.flat.is_some() {
             // None within its gills.
