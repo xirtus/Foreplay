@@ -104,6 +104,8 @@ pub(crate) fn fat() -> [(&'static str, Row); 5] {
 }
 
 /// Fat and loose skin of a sow that hang and swing, for whoever moves her.
+/// Only the depth of the ham is measured (heavy pigs, hrcak.srce.hr/file/157606);
+/// jowl, neck, throat, dewlap, brisket, folds and belly are estimates.
 pub(crate) fn pads() -> Vec<Pad> {
     let mut all: Vec<Pad> = fat()
         .into_iter()
@@ -176,13 +178,14 @@ pub(crate) fn pads() -> Vec<Pad> {
         0.030,
     );
     add(
+        // 22 mm under the skin of the ham, heavy pigs of 167 kg.
         "ham",
         [PELVIS, LOIN],
         true,
         [0.150, 0.520, -0.450],
         [0.0, 1.0, 0.0],
         [0.180, 0.130, 0.080],
-        0.035,
+        0.022,
     );
     all
 }
@@ -306,7 +309,10 @@ fn sow(tail: Vec<Row>) -> Vec<Row> {
     all
 }
 
-/// The same of a wild boar: narrow, and highest over the shoulders.
+/// The same of a wild boar: narrow, and highest over the shoulders. Grown ones
+/// weigh 111 kg, stand 0.86 to 0.91 m high and are 0.50 m deep and 1.16 m round
+/// the chest (Šprem 2011, 41 of them in two regions; Drimaj 2019: 106 kg, up to
+/// 145, 16 males). A big male of 123 kg is drawn here.
 #[rustfmt::skip]
 fn wild_boar(tail: Vec<Row>) -> Vec<Row> {
     let mut all: Vec<Row> = vec![
@@ -726,7 +732,7 @@ impl Plan {
             eye_radius: if wild { 0.0156 } else { 0.0170 },
             deep: if wild { 0.54 } else { 0.68 },
             gaze: [0.80, 0.10, 0.60],
-            mass: if wild { 110.0 } else { 210.0 },
+            mass: if wild { 123.0 } else { 210.0 },
             lean: if wild { 0.22 } else { 0.11 },
             ribs: 14,
             locks: if wild { bristles(seed) } else { Vec::new() },
@@ -742,5 +748,28 @@ impl Plan {
             sheet.shorten();
         }
         Self::cloven(seed, sheet)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A litre inside the skin is a kilogram.
+    #[test]
+    fn a_boar_weighs_what_boars_weigh() {
+        let plan = Plan::boar(4);
+        let cell = 0.02;
+        let mut inside = 0u32;
+        for z in -45..65 {
+            for y in 0..55 {
+                for x in 0..15 {
+                    let p = vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5) * cell;
+                    inside += u32::from(plan.outside(p) < 0.0);
+                }
+            }
+        }
+        let kg = 2.0 * inside as f32 * cell.powi(3) * 1000.0;
+        assert!((105.0..145.0).contains(&kg), "{kg} kg");
     }
 }
