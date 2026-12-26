@@ -1358,7 +1358,7 @@ impl Skin {
         }
         // The lower edge of the red back, and the band under it, which falls
         // from the flank to the elbow.
-        let fall = |z: f32| 0.575 - 0.405 * (z + 0.214) - 0.10 * (z + 0.05).powi(2);
+        let fall = |z: f32| 0.603 - 0.405 * (z + 0.214) - 0.10 * (z + 0.05).powi(2);
         let line = fall(q.z.clamp(-0.26, 0.24));
         let above = q.y - line + edge;
         c = tan.lerp(back, smooth(0.052, 0.100, above + 0.012 * p.w));
