@@ -582,7 +582,38 @@ Which kind has which way is a list in `foreplay_fauna::bony` (`ways.rs`).
 | `WRASSE` | parrotfish, sheephead, rainbow wrasse, tangs | breast fins beat like wings |
 | `BASS` | rockfish, kelp bass, grouper, lingcod, cabezon, piranha | rows left and right by turns, then swims |
 | `PUFFER` | balloonfish | a stiff ball that fans itself along |
+| `ANGLERFISH` | humpback anglerfish | rows a while on its breast fins, drifts a while with them held out |
+| `HALIBUT` | California halibut | lies on its side, so its tail beats up and down |
 | `SUNFISH` | ocean sunfish | back and belly fins go to one side together |
+
+### The halibut and the anglerfish
+
+`Way::lies` rolls a kind to its left all its life: a quarter turn is a flatfish.
+Its wave then goes up and down in the world, it turns about the world's upright
+and climbs with the bend it swims with. A game asks nothing else of it.
+`Oars::drifts` gives a rower its spells of rowing and of drifting.
+
+| What | Measured | Ours |
+| --- | --- | --- |
+| Plaice of 22 cm, beats at 25 and 54 cm/s | 3.5 and 4.7 Hz | 3.5 and 4.7 Hz |
+| Plaice above the ground, swing of the tail | 0.11 to 0.12 lengths | 0.115 |
+| Plaice, one wave, nose up | 0.74 lengths, 4° | 0.74, 4° |
+| Bastard halibut of 54 to 64 cm in the sea, gliding | 27 to 34 cm/s | 30 cm/s, its easy pace |
+| Anglerfish, one roll from side to side as it rows | 0.95 s | 0.93 s |
+| Anglerfish, speed | 0.24 lengths/s | 0.24 |
+| Anglerfish, a spell of rowing and of drifting | 26 and 11 s | 26 and 10 s |
+
+Plaice: Webb 2002, [doi](https://doi.org/10.1242/jeb.205.14.2125). Bastard
+halibut: Takagi and others 2010. Anglerfish: the roll is a relative's of the same
+genus, the spells a dreamer's, both from
+[doi](https://doi.org/10.1016/j.dsr.2026.104779); the speed is a dreamer's, Luck
+and Pietsch 2008, [doi](https://doi.org/10.1643/CE-07-075).
+
+Guesses: how far the front of a flatfish swings, that it glides between kicks on
+the level (it was seen to glide as it sinks), and its sprint; how far the
+anglerfish rolls and sweeps its fins and tail, and all of its haste. Not there
+yet: a flatfish that walks on its fin rays or lies buried in sand, a fin hem with
+a wave of its own, an anglerfish on its back.
 
 A rower holds its tail still up to a speed of its own (`Oars::most`), then lays
 its fins on and swims. A small fish beats faster than a large one of its kind,
