@@ -342,9 +342,9 @@ impl Skin {
         blend(&mut c, BLACK * 1.6, line * if male { (0.86 + 0.4 * fine).clamp(0.4, 0.97) } else { (0.38 + 0.8 * fine + 0.3 * some).clamp(0.10, 0.70) });
         // Sooty under the eyes and down the hollow beside the bridge.
         let hollow = near(m, &[[56.0, -108.0, 96.0], [66.0, -108.0, 66.0], [72.0, -100.0, 34.0]]);
-        blend(&mut c, soot * 1.25, if male { 0.42 } else { 0.55 } * smooth(40.0, 10.0, hollow + 2.4 * own) * (0.60 + 0.45 * fine + 0.35 * some).clamp(0.05, 0.92));
+        blend(&mut c, soot * 1.25, if male { 0.36 } else { 0.30 } * smooth(40.0, 10.0, hollow + 2.4 * own) * (0.60 + 0.45 * fine + 0.35 * some).clamp(0.05, 0.92));
         let crease = near(m, &[[45.0, -106.0, 112.0], [44.0, -88.0, 100.0], [46.0, -62.0, 82.0], [50.0, -38.0, 62.0]]);
-        blend(&mut c, soot * 0.6, smooth(7.0, 1.5, crease + 0.6 * own) * if male { 0.30 } else { 0.40 });
+        blend(&mut c, soot * 0.6, smooth(if male { 7.0 } else { 13.0 }, 1.5, crease + 0.6 * own) * if male { 0.30 } else { 0.26 });
         // White under the lower lid.
         let under = near(m, &[[48.0, -112.0, 112.0], [60.0, -124.0, 116.5], [73.0, -138.0, 123.0], [86.0, -153.0, 132.0]]);
         blend(&mut c, vec3(0.72, 0.64, 0.54), smooth(10.5, if male { 6.0 } else { 4.0 }, under + 0.5 * own) * smooth(41.0, 49.0, m.x) * if male { 0.97 } else { 0.80 * smooth(86.0, 74.0, m.x) });
@@ -363,6 +363,9 @@ impl Skin {
             let side = p.q.x.signum() * smooth(4.0, 22.0, true_mm.x);
             let slant = crate::mask::before(if male { crate::mask::LION } else { crate::mask::LIONESS }, true_mm) + side * 2.0 * vec3(0.0, noise(true_mm / 25.0, self.seed + 13), noise(true_mm / 25.0, self.seed + 14));
             let [dark, light] = tones(if male { &LION } else { &LIONESS }, vec3(0.0, -134.0, 46.0), slant, 1.2 * p.w + 1.5 * noise(true_mm / 4.0, self.seed + 12));
+            // What was shadow beside her bridge on the photograph is relief here.
+            let beside = smooth(28.0, 36.0, m.x) * smooth(60.0, 50.0, m.x + 0.6 * (m.z - 108.0).max(0.0)) * smooth(52.0, 62.0, m.z) * smooth(140.0, 126.0, m.z);
+            let dark = dark * if male { 1.0 } else { (1.0 - 0.80 * beside) * (1.0 - 0.60 * smooth(58.0, 68.0, m.x) * smooth(40.0, 54.0, m.z) * smooth(112.0, 100.0, m.z)) };
             blend(&mut c, vec3(0.660, 0.530, 0.375), light);
             let ink = vec3(0.190, 0.125, 0.075).lerp(vec3(0.030, 0.022, 0.018), smooth(0.50, 0.85, dark));
             blend(&mut c, ink, dark * (0.95 + 0.35 * fine).clamp(0.4, 1.0));
@@ -406,7 +409,7 @@ impl Skin {
             // Longer behind the cheeks, and paler down to the throat.
             let from = edge(m) + 0.03 * p.w + 0.04 * some;
             hair += 7.0 * smooth(0.95, 1.25, from);
-            blend(&mut c, vec3(0.640, 0.520, 0.380), smooth(0.86, 0.98, from) * smooth(1.16, 1.06, from) * smooth(125.0, 85.0, m.z) * 0.72 * (1.0 - chin));
+            blend(&mut c, vec3(0.640, 0.520, 0.380), smooth(0.70, 1.00, from) * smooth(1.45, 1.05, from) * smooth(150.0, 60.0, m.z) * 0.50 * (1.0 - chin));
             blend(&mut c, pale, smooth(20.0, -40.0, m.z) * smooth(-60.0, -100.0, m.y) * 0.5 * (1.0 - chin));
             return Spot {
                 colour: c * (1.0 - under_jaw(m)),
@@ -462,7 +465,8 @@ impl Skin {
             Cat::Lion => smooth(0.90, 1.12, edge(m)),
             Cat::Lynx => 0.85 * smooth(0.98, 1.16, edge(m)) * smooth(150.0, 90.0, m.z),
             Cat::Bobcat => 0.3 * smooth(0.92, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
-            Cat::Tiger | Cat::Puma => 0.35 * smooth(0.95, 1.12, edge(m)) * smooth(150.0, 110.0, m.z),
+            Cat::Tiger => 0.65 * smooth(0.88, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
+            Cat::Puma => 0.35 * smooth(0.95, 1.12, edge(m)) * smooth(150.0, 110.0, m.z),
             _ => 0.0,
         };
         let out = vec3(m.x, 0.0, m.z - 70.0).normalize_or(Vec3::Z);
