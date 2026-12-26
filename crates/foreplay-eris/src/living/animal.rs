@@ -68,8 +68,8 @@ impl World {
     }
 
     pub(crate) fn frighten(&mut self, id: Id, place: PlaceId, by: f32) {
-        // A person far off or a rival is no reason to change one's hours.
-        if by >= 0.4 {
+        // A quarrel at the water is no reason to change one's hours, a hunter is.
+        if by >= 0.5 {
             self.learns_hour(id, place, (by * 1.4).min(1.0));
         }
         let fear = &mut self.beings[id as usize].fear;
