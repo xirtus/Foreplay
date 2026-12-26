@@ -42,6 +42,20 @@ steps down only when the graphics card has been late for several seconds, and up
 between scenes. No look changes the size of a grain or a piece, only how well it is
 resolved.
 
+## Small grains
+
+The solver moves pieces of sand about a centimetre wide. The picture never shows them:
+`iguazu::Grist` puts up to a thousand grains of half a millimetre in place of each, on the
+graphics card, lit as the same sand the ground is made of. Falling sand and thrown sand now
+cast shadows too. How many grains there may be at once depends on the look (60,000 to two
+million); when there is not room for all, or they are far away, they get fewer and larger.
+
+```sh
+cargo run --release -p foreplay-sand --features app --example pour -- target/pour 45,120,170
+```
+
+![The same pour before and after](../../docs/design/foreplay-sand-evidence/small-grains.jpg)
+
 ## Layers
 
 | Feature | Adds | Needs |
