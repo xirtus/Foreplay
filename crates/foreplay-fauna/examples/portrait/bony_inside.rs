@@ -210,7 +210,7 @@ fn head(c: &mut Clay, f: &Frame, s: f32, open: bool) {
         let line: Vec<Vec3> = (0..=14)
             .map(|i| {
                 let x = from + (to - from) * i as f32 / 14.0;
-                let a = f.hide.split(x);
+                let a = f.hide.split(x, upper);
                 let p = f.hide.skin(x, a, s, upper);
                 let up = if upper { 1.0 } else { -1.0 };
                 let deep = deep + 0.0025 * k * (i as f32 / 14.0);
@@ -226,7 +226,7 @@ fn head(c: &mut Clay, f: &Frame, s: f32, open: bool) {
     let blade = |u: f32, v: f32| {
         let from = f.hide.front(false) + 0.004;
         let x = from + (corner_at.x - from) * u;
-        let a = f.hide.split(x);
+        let a = f.hide.split(x, false);
         let p = f.hide.skin(x, a * (0.94 - 0.50 * v), s, false);
         let q = vec3(
             hinge.x * 0.001,

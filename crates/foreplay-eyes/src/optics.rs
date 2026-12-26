@@ -81,6 +81,8 @@ pub struct EyeSurface {
     pub iris_mirror: f32,
     /// Whether the ball of the lens is seen in the pupil, as in a squid.
     pub lens: bool,
+    /// What a clouded lens scatters back; none for a clear one.
+    pub lens_milk: Vec3,
     /// How far the pupil lies from the middle, to the nose and up, in shares of
     /// the radius of the iris. Its root stays where it is.
     pub iris_aside: [f32; 2],
@@ -103,6 +105,7 @@ impl Default for EyeSurface {
             iris_sheen: 0.0,
             iris_mirror: 0.0,
             lens: false,
+            lens_milk: Vec3::ZERO,
             iris_aside: [0.0, 0.0],
             catchlight: None,
         }
