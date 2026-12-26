@@ -6,6 +6,7 @@
 //! from the front and from the side) and solved for one shape in millimetres.
 
 use crate::cat_coat::Cat;
+use crate::lion_body::Bare;
 use crate::paws::{On, Paw, Row, Sheet, Skull};
 use crate::plan::{Bone, Flesh, Gait, Plan, bone, bone::*};
 use crate::wild_coat::Wild;
@@ -394,8 +395,7 @@ impl Build {
 
     /// The middle of the tail from its root to its tip: down behind the legs,
     /// then up again at the end. A stump is one piece.
-    fn tail(&self) -> Vec<Vec3> {
-        let root = Vec3::from_array(self.at([0.0, 0.622, -0.497]));
+    fn tail(&self, root: Vec3) -> Vec<Vec3> {
         // Which way each sixth of it goes, in radians below the level.
         let ways: &[f32] = if self.tail[0] < 0.4 {
             &[0.55]
@@ -521,6 +521,8 @@ pub(crate) struct Kind {
     pub sight: AnimalEye,
     pub face: Face,
     pub build: Build,
+    /// Its body in real millimetres, where that is known.
+    pub bare: Option<Bare>,
     /// Metres at the shoulder over what it is drawn at.
     pub size: f32,
     /// How much larger its head is than its marks, which lack a scale: its
@@ -543,6 +545,7 @@ impl Plan {
                 sight: AnimalEye::Puma,
                 face: PUMA,
                 build: PUMA_BUILD,
+                bare: None,
                 size: 1.0,
                 big: 1.05,
                 mass: 62.0,
@@ -562,9 +565,10 @@ impl Plan {
                 sight: AnimalEye::Lion,
                 face: LION,
                 build,
+                bare: Some(crate::lion_body::LION),
                 size: 1.60,
                 big: 1.13,
-                mass: 190.0,
+                mass: 205.0,
                 lean: 0.34,
             },
         )
@@ -581,6 +585,7 @@ impl Plan {
                 sight: AnimalEye::Lioness,
                 face: LIONESS,
                 build,
+                bare: Some(crate::lion_body::LIONESS),
                 size: 1.22,
                 big: 1.13,
                 mass: 130.0,
@@ -600,6 +605,7 @@ impl Plan {
                 sight: AnimalEye::Tiger,
                 face: TIGER,
                 build,
+                bare: None,
                 size: 1.36,
                 big: 1.13,
                 mass: 190.0,
@@ -619,6 +625,7 @@ impl Plan {
                 sight: AnimalEye::Leopard,
                 face: LEOPARD,
                 build,
+                bare: None,
                 size: 0.95,
                 big: 1.04,
                 mass: 58.0,
@@ -638,6 +645,7 @@ impl Plan {
                 sight: AnimalEye::Bobcat,
                 face: BOBCAT,
                 build,
+                bare: None,
                 size: 0.60,
                 big: 1.0,
                 mass: 10.0,
@@ -650,12 +658,14 @@ impl Plan {
         let (f, b) = (&c.face, &c.build);
         // The face in millimetres, carried by an animal drawn at one size.
         let mm = 0.001 * c.big / c.size;
+        // What a real millimetre is drawn at.
+        let real = 0.001 / c.size;
         let back = Self::poll(f);
         let mut skull = Skull {
             rows: &[],
             big: mm,
             tip: [back[1], back[2]],
-            nose: b.poll,
+            nose: c.bare.map_or(b.poll, |w| w.poll.map(|x| x * w.grown * real)),
             lean: b.lean,
         };
         let [_, up, ahead] = skull.at(f.tip);
@@ -669,85 +679,110 @@ impl Plan {
                 chest[2] + (poll[2] - chest[2]) * t,
             ]
         };
-        let mid = nape(0.52, 0.004);
-        let mut flesh = b.rows();
-        for (on, p, q, ra, rb, wide, soft) in [
+        let ([hips, loin, chest, mid], rump, fore, hind) = if let Some(w) = &c.bare {
+            let at = |p| w.at(p, real);
+            (w.spine.map(at), at(w.rump), w.fore.map(at), w.hind.map(at))
+        } else {
             (
-                Mid(CHEST),
-                b.at([0.0, 0.555, 0.282]),
-                nape(0.30, -0.024),
-                0.122,
-                0.106,
-                0.78,
-                0.08,
-            ),
-            (
-                Mid(NECK),
-                nape(0.28, -0.024),
-                nape(0.62, -0.026),
-                0.104,
-                0.090,
-                0.78,
-                0.06,
-            ),
-            (
-                Mid(NAPE),
-                nape(0.62, -0.026),
-                nape(0.98, -0.034),
-                0.090,
-                0.066,
-                0.90,
-                0.05,
-            ),
-            // The throat, down from the jaw to the breast.
-            (
-                Mid(NECK),
-                nape(0.40, -0.066),
-                nape(0.88, -0.078),
-                0.078,
-                0.056,
-                0.84,
-                0.07,
-            ),
-        ] {
-            // A head that is one skin already ends in a neck of its own: the
-            // trunk's must not swell the face.
-            let (q, rb, soft) = if matches!(on, Mid(NAPE | NECK)) {
-                let q = [0, 1, 2].map(|i| p[i] + (q[i] - p[i]) * 0.58);
-                (q, ra + (rb - ra) * 0.58, 0.022)
-            } else {
-                (q, rb, soft)
-            };
-            flesh.push((on, p, q, ra * b.neck, rb * b.neck, wide, soft));
-        }
-        // Under his mane a lion's neck is as deep as his chest.
-        if c.who == Cat::Lion {
-            for (on, p, q, r) in [
+                [b.at([0.0, 0.655, -0.282]), b.at([0.0, 0.624, 0.011]), chest, nape(0.52, 0.004)],
+                b.at([0.0, 0.615, -0.480]),
+                [
+                b.at([0.044, 0.672, 0.169]),
+                b.at([0.084, 0.512, 0.385]),
+                b.at([0.095, 0.370, 0.248]),
+                b.at([0.086, 0.140, 0.339]),
+                b.at([0.084, 0.046, 0.368]),
+                b.at([0.084, 0.0, 0.470]),
+            ],
+                [
+                b.at([0.064, 0.590, -0.412]),
+                b.at([0.100, 0.368, -0.335]),
+                b.at([0.088, 0.208, -0.520]),
+                b.at([0.086, 0.044, -0.476]),
+                b.at([0.086, 0.000, -0.368]),
+            ],
+            )
+        };
+        let mut flesh = c.bare.map_or_else(|| b.rows(), |w| w.rows(real));
+        if c.bare.is_none() {
+            for (on, p, q, ra, rb, wide, soft) in [
                 (
                     Mid(CHEST),
-                    b.at([0.0, 0.500, 0.330]),
-                    nape(0.35, -0.070),
-                    0.120,
+                    b.at([0.0, 0.555, 0.282]),
+                    nape(0.30, -0.024),
+                    0.122,
+                    0.106,
+                    0.78,
+                    0.08,
                 ),
-                (Mid(NECK), nape(0.30, -0.050), nape(0.55, -0.040), 0.122),
+                (
+                    Mid(NECK),
+                    nape(0.28, -0.024),
+                    nape(0.62, -0.026),
+                    0.104,
+                    0.090,
+                    0.78,
+                    0.06,
+                ),
+                (
+                    Mid(NAPE),
+                    nape(0.62, -0.026),
+                    nape(0.98, -0.034),
+                    0.090,
+                    0.066,
+                    0.90,
+                    0.05,
+                ),
+                // The throat, down from the jaw to the breast.
+                (
+                    Mid(NECK),
+                    nape(0.40, -0.066),
+                    nape(0.88, -0.078),
+                    0.078,
+                    0.056,
+                    0.84,
+                    0.07,
+                ),
             ] {
-                flesh.push((on, p, q, r, r, 0.86, 0.03));
+                // A head that is one skin already ends in a neck of its own: the
+                // trunk's must not swell the face.
+                let (q, rb, soft) = if matches!(on, Mid(NAPE | NECK)) {
+                    let q = [0, 1, 2].map(|i| p[i] + (q[i] - p[i]) * 0.58);
+                    (q, ra + (rb - ra) * 0.58, 0.022)
+                } else {
+                    (q, rb, soft)
+                };
+                flesh.push((on, p, q, ra * b.neck, rb * b.neck, wide, soft));
             }
+            // Under his mane a lion's neck is as deep as his chest.
+            if c.who == Cat::Lion {
+                for (on, p, q, r) in [
+                    (
+                        Mid(CHEST),
+                        b.at([0.0, 0.500, 0.330]),
+                        nape(0.35, -0.070),
+                        0.120,
+                    ),
+                    (Mid(NECK), nape(0.30, -0.050), nape(0.55, -0.040), 0.122),
+                ] {
+                    flesh.push((on, p, q, r, r, 0.86, 0.03));
+                }
+            }
+            // Loose skin under the belly.
+            let sag = 0.046 * b.slack * b.deep;
+            flesh.push((
+                Mid(LOIN),
+                b.at([0.0, 0.419, -0.023]),
+                b.at([0.0, 0.461, -0.215]),
+                sag * 0.25,
+                sag,
+                1.0,
+                0.09,
+            ));
         }
-        // Loose skin under the belly.
-        let sag = 0.046 * b.slack * b.deep;
-        flesh.push((
-            Mid(LOIN),
-            b.at([0.0, 0.419, -0.023]),
-            b.at([0.0, 0.461, -0.215]),
-            sag * 0.25,
-            sag,
-            1.0,
-            0.09,
-        ));
         let head = Worn::new(c.who, f, &skull, c.big / c.size);
         flesh.extend(&head.nose);
-        let tail = b.tail();
+        let tail = b.tail(Vec3::from_array(c.bare.map_or(b.at([0.0, 0.622, -0.497]), |_| [rump[0], rump[1], rump[2] - 0.01])));
         let gaze = [0.40, 0.05, 0.91];
         let mut plan = Self::pawed(
             seed,
@@ -755,44 +790,24 @@ impl Plan {
                 name: c.name,
                 coat: Wild::Cat(c.who),
                 sight: c.sight,
-                spine: [
-                    b.at([0.0, 0.655, -0.282]),
-                    b.at([0.0, 0.624, 0.011]),
-                    chest,
-                    mid,
-                    poll,
-                    skull.at(f.tip),
-                ],
-                rump: b.at([0.0, 0.615, -0.480]),
+                spine: [hips, loin, chest, mid, poll, skull.at(f.tip)],
+                rump,
                 ear: head.ear,
                 ear_cup: f.cup,
                 tail: [tail[0].into(), tail[1].into()],
-                fore: [
-                    b.at([0.044, 0.672, 0.169]),
-                    b.at([0.084, 0.512, 0.385]),
-                    b.at([0.095, 0.370, 0.248]),
-                    b.at([0.086, 0.140, 0.339]),
-                    b.at([0.084, 0.046, 0.368]),
-                    b.at([0.084, 0.0, 0.470]),
-                ],
-                hind: [
-                    b.at([0.064, 0.590, -0.412]),
-                    b.at([0.100, 0.368, -0.335]),
-                    b.at([0.088, 0.208, -0.520]),
-                    b.at([0.086, 0.044, -0.476]),
-                    b.at([0.086, 0.000, -0.368]),
-                ],
+                fore,
+                hind,
                 sole: false,
                 paws: [
                     Paw {
                         toes: 4,
-                        wide: 0.104 * b.paw,
+                        wide: c.bare.map_or(0.104 * b.paw, |w| w.paws[0] * w.grown * real),
                         toe: 0.0200 * b.paw,
                         claw: 0.0,
                     },
                     Paw {
                         toes: 4,
-                        wide: 0.092 * b.paw,
+                        wide: c.bare.map_or(0.092 * b.paw, |w| w.paws[1] * w.grown * real),
                         toe: 0.0186 * b.paw,
                         claw: 0.0,
                     },
@@ -845,7 +860,7 @@ impl Plan {
                 });
                 on = self.bones.len() - 1;
             }
-            // Four pieces to a bone, on a smooth bow through its joints.
+            // Eight pieces to a bone, on a smooth bow through its joints.
             // Broad where it leaves the rump.
             let r = |t: f32| root * k * (1.0 - 0.36 * t / n as f32) * (1.0 + 0.6 * (-2.6 * t).exp());
             let [p, q] = [line[i.saturating_sub(1)] * k, line[(i + 2).min(n)] * k];
@@ -853,8 +868,8 @@ impl Plan {
                 let c = 2.0 * p - 5.0 * a + 4.0 * b - q;
                 a + 0.5 * t * ((b - p) + t * (c + t * (3.0 * (a - b) + q - p)))
             };
-            for j in 0..4 {
-                let [s, e] = [j, j + 1].map(|j| j as f32 / 4.0);
+            for j in 0..8 {
+                let [s, e] = [j, j + 1].map(|j| j as f32 / 8.0);
                 let (ra, rb) = (r(i as f32 + s), r(i as f32 + e));
                 self.flesh.push(Flesh {
                     bone: on,
@@ -863,8 +878,8 @@ impl Plan {
                     ra,
                     rb,
                     wide: 1.0,
-                    // Any more would swell where the pieces meet.
-                    soft: if on == TAIL && j == 0 { 0.03 } else { 0.002 } * k,
+                    // Below 0 it goes on from the one before.
+                    soft: if i + j == 0 { 0.03 } else { -0.002 } * k,
                 });
             }
         }

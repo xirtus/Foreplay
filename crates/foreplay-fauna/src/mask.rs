@@ -252,6 +252,16 @@ const LION_PLACES: &[[f32; 3]] = &[
     [48.0, -60.0, -50.0],
 ];
 
+/// Places a lion's mane hides, and where they are without one: behind the chin
+/// the throat goes up into the neck, as photographs from the side show.
+#[rustfmt::skip]
+const THROAT: &[([f32; 3], [f32; 3])] = &[
+    ([0.0, -130.0, -80.0], [0.0, -130.0, -52.0]), ([0.0, -210.0, -95.0], [0.0, -210.0, -18.0]),
+    ([0.0, -290.0, -40.0], [0.0, -285.0, 25.0]), ([85.0, -148.0, -52.0], [78.0, -148.0, -38.0]),
+    ([95.0, -230.0, -50.0], [82.0, -225.0, 8.0]), ([110.0, -240.0, 0.0], [100.0, -240.0, 32.0]),
+    ([66.0, -105.0, -62.0], [62.0, -105.0, -52.0]), ([90.0, -300.0, 20.0], [84.0, -295.0, 48.0]),
+];
+
 /// How far the skin is from the middle in the direction `d`, before the table.
 fn solve(at: &[Vec3], far: &[f32], bend: impl Fn(f64) -> f64, give: f64) -> Vec<f64> {
     let n = at.len();
@@ -296,8 +306,10 @@ impl Mask {
             let mut at = Vec::new();
             let mut far = Vec::new();
             let (middle, own) = (self.middle(), std::ptr::eq(self.marks, &raw const LION_MARKS));
-            for &p in LION_PLACES {
-                let p = Vec3::from_array(p);
+            let maneless = std::ptr::eq(self.marks, &raw const LIONESS_MARKS);
+            for p in LION_PLACES {
+                let throat = THROAT.iter().find(|t| maneless && t.0 == *p);
+                let p = Vec3::from_array(throat.map_or(*p, |t| t.1));
                 let p = if own { p } else { self.ways()[0].carry(p) };
                 let [x, y, z] = (p - middle).to_array();
                 for side in [1.0, -1.0] {

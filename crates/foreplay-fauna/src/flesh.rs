@@ -481,7 +481,8 @@ impl Plan {
             // Short hair hides no fold, so a dog's skin gives over a wider place.
             let short = self.skin.dog.is_some() && f.bone != bone::HEAD
                 || self.equine() && !matches!(f.bone, bone::HEAD | bone::NAPE);
-            let soft = if short { 0.42 } else if hangs { 0.35 } else { 0.22 };
+            let sleek = matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Lioness)));
+            let soft = if short { 0.42 } else if hangs && sleek { 0.55 } else if hangs { 0.35 } else { 0.22 };
             let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
             // A thin tail would be pinched where it bends on the rump.
             let give = if cat && f.bone == bone::TAIL { give.max(0.022 * self.skin.size) } else { give };

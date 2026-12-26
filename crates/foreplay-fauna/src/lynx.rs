@@ -7,7 +7,8 @@ use crate::paws::{On, Paw, Row, Sheet, Skull};
 use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
+use core::ops::Sub;
 use foreplay_eyes::AnimalEye;
 
 /// Metres it is drawn at, for one real millimetre.
@@ -86,13 +87,15 @@ fn set(p: [f32; 3]) -> [f32; 3] {
 }
 
 /// Rows that go on where the last one ended are one muscle or limb. Each such
-/// chain is drawn as one smooth curve in short pieces.
-fn bare() -> Vec<Row> {
-    let drawn = |(on, a, b, ra, rb, wide, soft): Row| (on, set(a), set(b), ra * MM, rb * MM, wide, soft * MM);
-    let mut rows = Vec::new();
-    for chain in BARE.chunk_by(|p, q| p.2 == q.1) {
+/// chain is drawn as one smooth curve in short pieces. `mm` is what a real
+/// millimetre is drawn at, and no piece is longer than `step` of them.
+pub(crate) fn smoothed(rows: &[Row], mm: f32, step: f32) -> Vec<Row> {
+    let set = |p: [f32; 3]| p.map(|x| x * mm);
+    let drawn = |(on, a, b, ra, rb, wide, soft): Row| (on, set(a), set(b), ra * mm, rb * mm, wide, soft * mm);
+    let mut out = Vec::new();
+    for chain in rows.chunk_by(|p, q| p.2 == q.1) {
         if chain.len() == 1 {
-            rows.push(drawn(chain[0]));
+            out.push(drawn(chain[0]));
             continue;
         }
         let n = chain.len();
@@ -112,16 +115,58 @@ fn bare() -> Vec<Row> {
         };
         for (i, row) in chain.iter().enumerate() {
             let long = Vec3::from_array(row.1).distance(Vec3::from_array(row.2));
-            let pieces = (long / 15.0).ceil() as usize;
+            let pieces = (long / step).ceil() as usize;
             for j in 0..pieces {
                 let [a, b] = [j, j + 1].map(|j| curve(i, j as f32 / pieces as f32));
                 // Below 0: it goes on from the piece before it.
                 let soft = if i + j == 0 { chain[0].6 } else { -chain[0].6 };
-                rows.push(drawn((row.0, [a[0], a[1], a[2]], [b[0], b[1], b[2]], a[3], b[3], 0.5 * (a[4] + b[4]), soft)));
+                out.push(drawn((row.0, [a[0], a[1], a[2]], [b[0], b[1], b[2]], a[3], b[3], 0.5 * (a[4] + b[4]), soft)));
             }
         }
     }
-    rows
+    out
+}
+
+fn bare() -> Vec<Row> {
+    smoothed(BARE, MM, 15.0)
+}
+
+/// The joints of its legs, in real millimetres.
+#[rustfmt::skip]
+const FORE: [[f32; 3]; 6] = [[32.0, 470.0, 165.0], [52.0, 364.0, 215.0], [56.0, 237.0, 126.0], [54.0, 87.0, 128.0], [54.0, 24.0, 142.0], [54.0, 0.0, 202.0]];
+#[rustfmt::skip]
+const HIND: [[f32; 3]; 5] = [[46.0, 434.0, -244.0], [58.0, 270.0, -166.0], [52.0, 136.0, -288.0], [50.0, 22.0, -252.0], [50.0, 0.0, -188.0]];
+
+/// The muscles of its legs on the bones of another cat: every place keeps its
+/// share of the way along the bone it lies on, and its distance from that bone
+/// grows by `thick`, given at every joint.
+pub(crate) fn legs_on(fore: &[[f32; 3]; 6], hind: &[[f32; 3]; 5], thick: [&[f32]; 2]) -> Vec<Row> {
+    let laid = |on: On, p: [f32; 3]| {
+        let (from, to, thick): (&[[f32; 3]], &[[f32; 3]], &[f32]) = if matches!(on, Fore(_)) { (&FORE, fore, thick[0]) } else { (&HIND, hind, thick[1]) };
+        let p = Vec3::from_array(p);
+        // The bone it is nearest to, seen from the side.
+        let flat = |p: [f32; 3]| Vec3::new(0.0, p[1], p[2]);
+        let near = |i: usize| {
+            let (a, b) = (flat(from[i]), flat(from[i + 1]));
+            let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+            (t, (Vec3::new(0.0, p.y, p.z) - a.lerp(b, t)).length())
+        };
+        let i = (0..from.len() - 2).min_by(|&i, &j| near(i).1.total_cmp(&near(j).1)).unwrap_or(0);
+        let t = near(i).0;
+        let [a, b, c, d] = [from[i], from[i + 1], to[i], to[i + 1]].map(Vec3::from_array);
+        let grown = thick[i] + (thick[i + 1] - thick[i]) * t;
+        let turn = Quat::from_rotation_arc(flat(from[i + 1]).sub(flat(from[i])).normalize(), flat(to[i + 1]).sub(flat(to[i])).normalize());
+        ((c.lerp(d, t) + turn * (p - a.lerp(b, t)) * grown).to_array(), grown)
+    };
+    BARE.iter()
+        .filter(|r| matches!(r.0, Fore(_) | Hind(_)))
+        .map(|&(on, a, b, ra, rb, wide, soft)| {
+            let ((a, s), (b, t)) = (laid(on, a), laid(on, b));
+            // A bone under the skin does not grow with the flesh.
+            let bone = if matches!(on, Fore(3)) && ra < 9.0 { 0.72 } else { 1.0 };
+            (on, a, b, ra * s * bone, rb * t * bone, wide, soft * 0.5 * (s + t))
+        })
+        .collect()
 }
 
 /// Its head on the body as that is drawn, how far the nose points down, and
@@ -161,23 +206,8 @@ impl Plan {
                 ear: head.ear,
                 ear_cup: LYNX.cup,
                 tail: [set([0.0, 432.0, -266.0]), set([0.0, 350.0, -305.0])],
-                fore: [
-                    [32.0, 470.0, 165.0],
-                    [52.0, 364.0, 215.0],
-                    [56.0, 237.0, 126.0],
-                    [54.0, 87.0, 128.0],
-                    [54.0, 24.0, 142.0],
-                    [54.0, 0.0, 202.0],
-                ]
-                .map(set),
-                hind: [
-                    [46.0, 434.0, -244.0],
-                    [58.0, 270.0, -166.0],
-                    [52.0, 136.0, -288.0],
-                    [50.0, 22.0, -252.0],
-                    [50.0, 0.0, -188.0],
-                ]
-                .map(set),
+                fore: FORE.map(set),
+                hind: HIND.map(set),
                 sole: false,
                 paws: [
                     // A Canada lynx walks on snowshoes: a sixth larger than the

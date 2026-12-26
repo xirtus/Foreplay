@@ -93,6 +93,7 @@ mod puma_coat;
 mod strokes;
 mod tiger_coat;
 mod lids;
+mod lion_body;
 mod lion_coat;
 mod lynx;
 mod lynx_coat;
