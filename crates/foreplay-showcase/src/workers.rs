@@ -3,10 +3,16 @@
 //! thread does it all).
 
 use rayon::{ThreadPool, ThreadPoolBuilder};
+use std::cell::Cell;
 use std::sync::OnceLock;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// The shared threads; `None` where the frame's own thread works alone.
 pub fn pool() -> Option<&'static ThreadPool> {
+    // What is worked out aside shares among its own threads and leaves these to the frame.
+    if ASIDE.get() {
+        return aside();
+    }
     static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
         let threads = std::env::var("FP_CULL_THREADS")
@@ -20,6 +26,70 @@ pub fn pool() -> Option<&'static ThreadPool> {
         ThreadPoolBuilder::new().num_threads(threads).thread_name(|k| format!("frame-{k}")).build().ok()
     })
     .as_ref()
+}
+
+thread_local! {
+    /// Whether this is one of the threads of [`aside`].
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Threads for what no frame waits for: a quarter of the cores, four at most. The threads of [`pool`] would not do: one that
+/// waits for its part of a frame takes up any other work meanwhile, however long that is.
+fn aside() -> Option<&'static ThreadPool> {
+    static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
+        ThreadPoolBuilder::new().num_threads(threads).thread_name(|k| format!("aside-{k}")).start_handler(|_| ASIDE.set(true)).build().ok()
+    })
+    .as_ref()
+}
+
+/// Something that is worked on aside now and then, while frames go on without it.
+pub struct Away<T> {
+    here: Option<T>,
+    back: Option<Receiver<T>>,
+}
+
+impl<T: Send + 'static> Away<T> {
+    pub fn new(it: T) -> Self {
+        Self { here: Some(it), back: None }
+    }
+
+    /// It, unless somebody works on it still.
+    pub fn here(&mut self) -> Option<&mut T> {
+        match self.back.as_ref().map(Receiver::try_recv) {
+            Some(Ok(it)) => (self.here, self.back) = (Some(it), None),
+            Some(Err(TryRecvError::Disconnected)) => panic!("lost in work aside"),
+            _ => {}
+        }
+        self.here.as_mut()
+    }
+
+    /// It, once nobody works on it any more.
+    pub fn wait(&mut self) -> &mut T {
+        if let Some(back) = self.back.take() {
+            self.here = Some(back.recv().expect("work aside comes to an end"));
+        }
+        self.here.as_mut().expect("here or away")
+    }
+
+    /// Has `work` done on it aside, after what is done on it already; where there are no threads for that, at once.
+    pub fn send(&mut self, work: impl FnOnce(&mut T) + Send + 'static) {
+        self.wait();
+        let Some(mut it) = self.here.take() else { return };
+        let Some(pool) = aside() else {
+            work(&mut it);
+            self.here = Some(it);
+            return;
+        };
+        let (to, back) = channel();
+        self.back = Some(back);
+        pool.spawn(move || {
+            work(&mut it);
+            // Nobody wants it any more when the game is over.
+            let _ = to.send(it);
+        });
+    }
 }
 
 /// `f` on the shared threads, so that what it hands out goes to them.
@@ -87,6 +157,21 @@ mod tests {
         let mut all = [1, 2, 3, 4, 5];
         assert_eq!(each_mut(&mut all, |i, x| { *x *= 2; i as i32 + *x }), [2, 5, 8, 11, 14]);
         assert_eq!(all, [2, 4, 6, 8, 10]);
+    }
+
+    #[test]
+    fn work_aside_comes_back_in_order() {
+        let mut it = Away::new(vec![0]);
+        assert_eq!(it.here(), Some(&mut vec![0]));
+        let (go, wait) = channel::<()>();
+        it.send(move |v| {
+            wait.recv().expect("the test goes on");
+            v.extend(list(2000, |i| i).iter().rev().take(1));
+        });
+        assert_eq!(it.here(), None);
+        go.send(()).expect("somebody waits");
+        it.send(|v| v.push(2));
+        assert_eq!(it.wait(), &[0, 1999, 2]);
     }
 
     #[test]
