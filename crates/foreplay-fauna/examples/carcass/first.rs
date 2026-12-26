@@ -1117,22 +1117,50 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
     if asked[2] == 1 {
         // What never moves is drawn once, with more light.
         let mut moved = vec![false; size.0 * size.1];
-        for i in (0..course.shots.len()).step_by(6) {
-            moving(i).iter().for_each(|p| crate::moving::touched(&mut moved, p, &lens, size, world.sun));
-        }
+        let (sun, next) = (world.sun, std::sync::atomic::AtomicUsize::new(0));
+        let parts: Vec<Vec<bool>> = std::thread::scope(|s| {
+            let work = || {
+                let mut mine = vec![false; size.0 * size.1];
+                loop {
+                    let i = 6 * next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= course.shots.len() {
+                        return mine;
+                    }
+                    moving(i).iter().for_each(|p| crate::moving::touched(&mut mine, p, &lens, size, sun));
+                }
+            };
+            let hands: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+            hands.into_iter().map(|h| h.join().expect("a thread stopped")).collect()
+        });
+        parts.iter().for_each(|p| moved.iter_mut().zip(p).for_each(|(m, p)| *m |= p));
         println!("{:.0} % of the picture moves", 100.0 * moved.iter().filter(|m| **m).count() as f32 / moved.len() as f32);
         world.change(moving(asked[0]));
         world.only = Some((moved.iter().map(|m| !m).collect(), vec![Vec3::ZERO; size.0 * size.1]));
         let once = world.picture(&lens, size, 3 * rays);
         world.only = Some((moved, once));
     }
-    for i in (asked[0]..asked[1].min(course.shots.len())).step_by(asked[2]) {
-        let name = format!("{out}/{i:04}.png");
-        if std::path::Path::new(&name).exists() {
-            continue;
+    let todo: Vec<usize> = (asked[0]..asked[1].min(course.shots.len())).step_by(asked[2]).filter(|i| !std::path::Path::new(&format!("{out}/{i:04}.png")).exists()).collect();
+    // What moves is made ready for the next pictures while one is drawn.
+    const AHEAD: usize = 3;
+    std::thread::scope(|s| {
+        let ready: Vec<_> = (0..AHEAD)
+            .map(|k| {
+                let (put, take) = std::sync::mpsc::sync_channel(0);
+                let (moving, todo) = (&moving, &todo);
+                s.spawn(move || {
+                    for &i in todo.iter().skip(k).step_by(AHEAD) {
+                        if put.send(moving(i)).is_err() {
+                            return;
+                        }
+                    }
+                });
+                take
+            })
+            .collect();
+        for (n, &i) in todo.iter().enumerate() {
+            world.change(ready[n % AHEAD].recv().expect("a thread stopped"));
+            save(&format!("{out}/{i:04}.png"), &world.picture(&lens, size, rays), size.0, 0.62);
+            println!("picture {i}, {:.1} s", t0.elapsed().as_secs_f32());
         }
-        world.change(moving(i));
-        save(&name, &world.picture(&lens, size, rays), size.0, 0.62);
-        println!("picture {i}, {:.1} s", t0.elapsed().as_secs_f32());
-    }
+    });
 }
