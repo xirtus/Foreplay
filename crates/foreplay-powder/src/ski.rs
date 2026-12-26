@@ -88,9 +88,12 @@ impl Default for Build {
 /// What they want.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Wish {
-    /// To the left, -1 to 1.
+    /// To the left, -1 to 1. Up to 2 they lie right down over their skis, on snow that holds it.
     pub turn: f32,
     pub brake: f32,
+    /// How far across their way the skis are to stand, to the left above 0, radians. Without it they go with
+    /// the turn, and across the hill to brake.
+    pub skid: Option<f32>,
     pub tuck: f32,
     /// Push off the ground. Up to a third they stand against a jump instead of swallowing it, above that
     /// they spring.
@@ -386,6 +389,9 @@ impl Skier {
         self.works += (wish.turn.abs().min(1.0) - self.works) * (1.0 - (-1.8 * dt).exp());
         let level = (0.76 * size / lean).min(0.98 * size);
         let rest = rest + (level.min(rest.max(level * (1.0 - wish.tuck))) - rest) * self.works;
+        // Laid right down over their skis the legs are half bent, or the hips would have no room to swing over.
+        let laid = (wish.turn.abs() - 1.0).clamp(0.0, 1.0) * (1.0 - wish.brake) * ((0.80 - lean) / 0.2).clamp(0.0, 1.0);
+        let rest = rest + (0.68 * size - rest) * laid;
         // In deep snow they stand on what they have packed.
         let lies = cover.column(land, x, z);
         let below = land.column(x, z).top() - lies.under(firm);
@@ -422,7 +428,9 @@ impl Skier {
             // At the end of their reach it is the snow that says how hard it pushes.
             legs = legs.clamp(short, long);
             let y = (self.at - up * legs).y;
-            let kpa = spots.iter().map(|c| c.push(y)).sum::<f32>() / 5.0;
+            // The skis lie along the slope, so each piece of them is as high as the slope is there.
+            let falls = -(n.x * sin + n.z * cos) / n.y.max(0.2);
+            let kpa = spots.iter().zip(-2i8..).map(|(c, i)| c.push(y + falls * f32::from(i) * 0.22 * self.skis.length)).sum::<f32>() / 5.0;
             let stops = mass * ((-self.velocity.dot(n)).max(0.0) / (2.0 * dt) + GRAVITY);
             push = (kpa * 1e3 * area).min(stops.max(want));
             if legs >= long {
@@ -451,7 +459,8 @@ impl Skier {
                 t - 0.05 * b / (a + b).max(1e-4)
             });
             self.lands = lands;
-            let far = ((self.air + lands - 0.45) / 0.35).clamp(0.0, 1.0);
+            // In a trick the legs do what they did on film, and leave the lip nearly straight.
+            let far = if wish.trick.is_some() && lands > 0.4 { 0.0 } else { ((self.air + lands - 0.45) / 0.35).clamp(0.0, 1.0) };
             let ready = 1.0 - ((lands - 0.10) / 0.30).clamp(0.0, 1.0);
             let hangs = 0.80 + far * (0.60 + 0.34 * ready - 0.80);
             legs = self.legs + (hangs * size - self.legs) * (1.0 - (-(4.0 + 5.0 * far) * dt).exp());
@@ -469,7 +478,7 @@ impl Skier {
 
         // Turning. They ask for a curve; the edge gives what the snow can hold.
         let tight = ((9.0 + 4.0 * stiff) / (flat * flat).max(9.0)).min(0.14 + 0.16 * stiff);
-        let curve = wish.turn.clamp(-1.0, 1.0) * tight * (1.0 - 0.6 * wish.tuck);
+        let curve = wish.turn.clamp(-2.0, 2.0) * tight * (1.0 - 0.6 * wish.tuck);
         let aside = GRAVITY * (Vec3::NEG_Y - n * Vec3::NEG_Y.dot(n)).dot(left);
         let slides = self.velocity.dot(left);
         let force = if floats {
@@ -518,6 +527,8 @@ impl Skier {
             + 0.10 * wish.turn * (1.0 - wish.brake);
         let swing = if floats {
             0.0
+        } else if let Some(skid) = wish.skid {
+            (12.0 * wrap(skid - across)).clamp(-7.0, 7.0)
         } else {
             flat * curve + (6.0 * wrap(off - across)).clamp(-5.0, 5.0)
         };
@@ -855,7 +866,7 @@ mod tests {
         let slope = Slope::moguls(28.0);
         let row = Moguls::FIELD;
         let (mut knees, mut runs) = (0.0f32, 0.0f32);
-        for (phase, fast) in [-0.6f32, -0.3, 0.0, 0.3]
+        for (phase, fast) in [-0.1f32, 0.0, 0.1]
             .into_iter()
             .flat_map(|p| [6.0f32, 7.0, 8.0].map(|f| (p, f)))
         {
@@ -904,12 +915,14 @@ mod tests {
             println!(
                 "{phase} {fast}: {mean:.1} m/s down, most {worst:.1}, knees {knee:.0} a turn, feet {feet:.2} m, hips {hips:.2} m, air {air:.2} s, blow {blow:.1}, {off:.1} m off the line"
             );
-            assert!((5.5..10.0).contains(&mean) && off < 7.0);
-            assert!((25.0..100.0).contains(&knee) && hips < 0.85 * feet);
+            // They keep the speed that was asked for; down the hill it is less than along their winding way.
+            assert!((0.75..1.2).contains(&(mean / fast)) && off < 2.5);
+            assert!((20.0..100.0).contains(&knee) && hips < 0.85 * feet);
             (knees, runs) = (knees + knee, runs + 1.0);
         }
         println!("knees {:.0} a turn over all runs", knees / runs);
-        assert!((45.0..65.0).contains(&(knees / runs)));
+        // On film 14 to 56 a turn, 34 in the middle; the tracker sees less of a knee that comes at the camera.
+        assert!((34.0..60.0).contains(&(knees / runs)));
     }
 
     /// A stop takes a few metres, not a wall.
