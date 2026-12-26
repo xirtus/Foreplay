@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "MPL-2.0"
-description = "Procedural human eyes: anatomical two-shell globe, grown iris stroma (fibres, crypts, collarette, furrows), sclera vessels, melanin colour model and a cornea-refraction optical shader (CPU reference + WGSL), shared by Persona and People"
+description = "Uvea, procedural eyes for people and animals: anatomical two-shell globe, grown iris stroma (fibres, crypts, collarette, furrows), sclera vessels, melanin colour model and a cornea-refraction optical shader (CPU reference + WGSL), shared by Persona and People"
 
 [dependencies]
 bevy_math = { workspace = true }
