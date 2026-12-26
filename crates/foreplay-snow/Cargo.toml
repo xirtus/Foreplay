@@ -21,6 +21,10 @@ app = ["play", "parallel", "dep:winit", "dep:pollster", "dep:image", "dep:cpal"]
 name = "snowfield"
 required-features = ["app"]
 
+[[example]]
+name = "break"
+required-features = ["app"]
+
 [dependencies]
 libm = "0.2.16"
 foreplay-lattice = { path = "../foreplay-lattice" }
