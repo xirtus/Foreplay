@@ -367,6 +367,25 @@ fn posed(h: &Head, s: &Sheet, m: &Mien, all: &[Slip]) -> Vec<Tri> {
     out
 }
 
+/// None of it lies nearer to the outside than `deep`: it would show through a closed lip.
+fn within(h: &Head, mut s: Sheet, deep: f32) -> Sheet {
+    let old = std::mem::take(&mut s.tris);
+    s.tris = crate::trace::many(old.len(), |k| {
+        let mut t = old[k];
+        for c in &mut t.c {
+            for _ in 0..4 {
+                let out = h.far(c.p) + deep;
+                if out <= 0.0 {
+                    break;
+                }
+                c.p -= sunk_way(h, c.p) * out;
+            }
+        }
+        t
+    });
+    s
+}
+
 /// Out of the head, roughly.
 fn sunk_way(h: &Head, p: Vec3) -> Vec3 {
     let e = 3.0 * h.scale;
@@ -479,10 +498,10 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
     throat.iter_mut().for_each(|t| t.kind = MOUTH);
     let throat = Sheet { still: true, ..Sheet::new(throat) };
     let palate = Sheet { still: true, ..Sheet::new(red(1.0)) };
-    let floor = Sheet { jaw: true, ..Sheet::new(red(-1.0)) };
+    let floor = within(&h, Sheet { jaw: true, ..Sheet::new(red(-1.0)) }, 7.0 * h.scale);
     let mut tongue = solid(&|p: Vec3| foreplay_fauna::shape::egg(p - vec3(0.0, mid.y - 5.0 * k, mid.z - 44.0 * k), vec3(0.42 * h.mouth[1].x, 9.0 * k, 36.0 * k)), 1.4, Tissue::Tongue);
     tongue.iter_mut().for_each(|t| t.kind = layers::kind(Tissue::Tongue));
-    let tongue = Sheet { jaw: true, ..Sheet::new(tongue) };
+    let tongue = within(&h, Sheet { jaw: true, ..Sheet::new(tongue) }, 7.0 * h.scale);
     // Bone and teeth stay under the skin and the lips.
     let tuck = |s: &mut Sheet, deep: f32| {
         s.tris.iter_mut().flat_map(|t| &mut t.c).filter(|c| h.far(c.p) > -deep * k).for_each(|c| c.p = sunk(&h, c.p, deep * k).0);
@@ -559,16 +578,20 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
         // Flesh and bone are seen only where the skin is off.
         let off = Gone::Beyond { way: Vec3::X, from: skin_a * zoom, to: skin_b * zoom };
         let meat_on = if meat_b - meat_a < 1e-3 { off } else { Gone::Beyond { way: Vec3::X, from: skin_a.max(meat_b) * zoom, to: skin_b * zoom } };
-        let put = |sheets: &[&Sheet], cut: Option<Tissue>, gone: Gone| {
+        let put_as = |sheets: &[&Sheet], cut: Option<Tissue>, gone: Gone, mien: &Mien| {
             let (mut now, mut was) = (Vec::new(), Vec::new());
             for s in sheets {
-                now.extend(posed(&h, s, &mien, &all));
+                now.extend(posed(&h, s, mien, &all));
                 was.extend(s.tris.iter().map(small));
             }
             let mut p = Peel::new(now, was, cut.map(layers::kind));
             p.gone = gone;
             p
         };
+        // The ring round a bare eye draws together, but does not crumple over the ball.
+        let half = Mien { blink: 0.35 * mien.blink, ..mien };
+        let lidless = |sheets: &[&Sheet], cut: Option<Tissue>, gone: Gone| put_as(sheets, cut, gone, &half);
+        let put = |sheets: &[&Sheet], cut: Option<Tissue>, gone: Gone| put_as(sheets, cut, gone, &mien);
         scene.peels = vec![
             put(&[&hair], None, slab(skin_a, skin_b)),
             put(&[&skin], None, slab(skin_a, skin_b)),
@@ -576,7 +599,7 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
             put(&[&bone, &jaw, &neck_bones], None, off),
             put(&[&palate, &floor, &tongue, &throat], None, slab(meat_a, meat_b)),
             put(&[&lining], None, slab(skin_a, skin_b)),
-            put(&[&flesh, &neck_flesh], None, meat_on),
+            lidless(&[&flesh, &neck_flesh], None, meat_on),
             put(&[&under], None, meat_on),
             put(&[&temple, &chew], None, meat_on),
         ];
