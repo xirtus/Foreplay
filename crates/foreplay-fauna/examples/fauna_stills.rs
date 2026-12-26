@@ -732,7 +732,9 @@ fn named(who: &str, seed: u64) -> Plan {
 fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
     let prey = named(&get(6, "deer"), 3);
     let (from, to): (f32, f32) = (get(7, "0").parse().unwrap_or(0.0), get(8, "7").parse().unwrap_or(7.0));
-    let cell = |p: &Plan| 0.009 * (p.hip / 0.5).min(1.0);
+    // Close to its jaws the finer skin shows.
+    let fine = if get(4, "side").starts_with("bite") { 0.0035 } else { 0.009 };
+    let cell = |p: &Plan| fine * (p.hip / 0.5).min(1.0);
     let bodies = [cat.grow(cell(cat)), prey.grow(cell(&prey))];
     let eyes = [cat, &prey].map(|p| {
         let recipe = EyeRecipe::animal(p.sight, p.seed as u32);
@@ -1079,6 +1081,11 @@ fn main() {
                     "face" => vec3(0.05, 0.10, 1.0),
                     "profile" => vec3(1.0, 0.0, 0.0),
                     "chin" => vec3(0.70, -0.45, 0.70),
+                    // `FROM="1.0 0.2 0.4"`: from anywhere, to lay it beside a photograph.
+                    _ if std::env::var_os("FROM").is_some() => {
+                        let all: Vec<f32> = std::env::var("FROM").unwrap().split(' ').map(|n| n.parse().expect("FROM is three numbers")).collect();
+                        Vec3::from_slice(&all).normalize()
+                    }
                     _ => vec3(0.75, 0.10, 0.75),
                 };
                 let at = if gapes { at + turn * vec3(0.0, -0.45, 0.10) * long } else { at };
