@@ -392,7 +392,7 @@ impl Skin {
                 if limb {
                     0.0
                 } else {
-                    smooth(0.415, 0.350, y + 0.05 * noise(q * 22.0, self.seed + 12)) * 0.92
+                    smooth(0.385, 0.320, y + 0.05 * noise(q * 22.0, self.seed + 12)) * 0.92
                 },
             );
             // On the back it is 8 to 18 millimetres long in summer, on the belly

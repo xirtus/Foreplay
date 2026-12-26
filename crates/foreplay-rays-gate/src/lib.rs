@@ -3607,6 +3607,35 @@ mod tests {
     }
 
     #[test]
+    fn sparse_surface_pack_matches_full_pack() {
+        use foreplay_render::rays_house::pipeline::RayShaderChoice;
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if rd.device().is_none() {
+            return;
+        }
+        let sparse = RayShaderChoice::default();
+        let full = RayShaderChoice {
+            full_surface_pack: true,
+            ..sparse
+        };
+        let aa = frame_breakdown::shader_ab(&rd, 128, 128, 8, full, full, "ray_surface_prepare")
+            .expect("a/a ran");
+        let ab = frame_breakdown::shader_ab(&rd, 128, 128, 8, full, sparse, "ray_surface_prepare")
+            .expect("a/b ran");
+        println!("[rayshouse.breakdown] surface_pack full/full {}", aa.line());
+        println!(
+            "[rayshouse.breakdown] surface_pack full/sparse {}",
+            ab.line()
+        );
+        assert!(
+            ab.rmse <= (2.0 * aa.rmse).max(5e-3 * ab.mean.max(1e-3)),
+            "sparse pack differs more than run-to-run noise: {} vs {}",
+            ab.line(),
+            aa.line()
+        );
+    }
+
+    #[test]
     fn frame_breakdown_reports_rays_house_stages() {
         let rd = WgpuRenderDevice::new_or_fallback();
         if rd.device().is_none() {
