@@ -175,6 +175,7 @@ impl Rider {
             trick: wish.trick,
             // Bumps are skied with the feet together.
             close: f32::from(u8::from(s.skis == Skis::MOGUL)),
+            waits: wish.waits,
         };
         self.body.step(dt, &ride, |x, z| cover.top(land, x, z), &mut self.now);
         if let Some((left, was)) = &mut self.rest {
@@ -277,6 +278,47 @@ mod tests {
             assert!(s.quick.0 < 9.0, "{name} jerks: {:?}", s.quick);
             // Into soft snow it goes about as deep as the skis before it stands, and they push a bank up over it.
             assert!(s.under < if *name == "powder" { 0.6 } else { 0.15 }, "{name} has a pole {} m under the snow", s.under);
+        }
+    }
+
+    /// Two who stand across the hill and talk: they stay where they are, their poles stand in the snow, and
+    /// nothing about them leaps when they change over.
+    #[test]
+    fn they_stand_about() {
+        use foreplay_motion::lounge::Waits;
+        let slope = Slope::groomed(14.5);
+        for yaw in [1.5f32, -1.3] {
+            let mut cover = Cover::new(0.05);
+            let mut r = Rider::new(Build::plain(1.78), Skis::PISTE, &slope, &cover, (0.0, 0.0), yaw);
+            let from = r.skier.at;
+            let friend = from + Vec3::new(0.4, 0.5, 1.9);
+            let (mut stood, mut n, mut quick, mut jolt) = (0, 0, (0.0f32, 0.0), (0.0f32, 0.0));
+            let (mut was, mut fast): (Option<Vec<Vec3>>, Option<Vec<Vec3>>) = (None, None);
+            let mut pain = (0.0, String::new());
+            for i in 0..(60.0 / DT) as usize {
+                let t = i as f32 * DT;
+                let waits = Some(Waits { looks: friend, talks: (t / 6.0) as usize % 2 == 1 });
+                r.step(DT, &Wish { brake: 1.0, waits, ..Wish::default() }, &slope, &mut cover);
+                let speed: Option<Vec<Vec3>> = was.as_ref().map(|w| r.now.body.pos.iter().zip(w).map(|(a, b)| (*a - *b) / DT).collect());
+                if let (Some(v), Some(u), true) = (&speed, &fast, t > 2.0) {
+                    for (a, b) in v.iter().zip(u) {
+                        quick = if a.length() > quick.0 { (a.length(), t) } else { quick };
+                        jolt = if (*a - *b).length() / DT > jolt.0 { ((*a - *b).length() / DT, t) } else { jolt };
+                    }
+                    n += 2;
+                    stood += r.now.poles.iter().filter(|p| p.set).count();
+                    let p = r.body.strain(&r.now);
+                    pain = if p.0 > pain.0 { p } else { pain };
+                }
+                was = Some(r.now.body.pos.clone());
+                fast = speed;
+            }
+            let share = stood as f32 / n as f32;
+            println!("legs {:.2}, knees {:.2?}", r.skier.legs, r.body.knees(&r.now));
+            println!("yaw {yaw}: moved {:.3} m, poles stand {share:.2}, quickest {quick:.2?}, jolt {jolt:.0?}, pain {pain:.2?}", (r.skier.at - from).length());
+            assert!((r.skier.at - from).with_y(0.0).length() < 0.25);
+            assert!(share > 0.6);
+            assert!(quick.0 < 4.0 && pain.0 < 1.2);
         }
     }
 
