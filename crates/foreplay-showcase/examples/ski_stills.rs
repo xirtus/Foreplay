@@ -2032,10 +2032,14 @@ fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, u
     eprintln!("{} triangles sorted {:.1?}", s.scene_len(), clock.elapsed());
     // Beside the picture, what a denoiser wants to know: colours and ways out.
     if let Ok(to) = std::env::var("GUIDES") {
-        for (name, g) in ["c", "n"].iter().zip(s.scene.guides(camera, w, h)) {
+        let [c, n, many] = s.scene.guides(camera, w, h);
+        for (name, g) in [("c", c), ("n", n)] {
             std::fs::write(format!("{to}.{name}"), g).expect("guides");
         }
         eprintln!("and guides {:.1?}", clock.elapsed());
+        // `MORE=6`: so many times the rays among needles. In the shade a denoiser smears them otherwise.
+        let more = num("MORE", 1.0) as u32;
+        return s.scene.photograph_with(camera, w, h, |x, y| if many[y * w + x] > 0 { rays * more } else { rays }, num("LIGHT", 0.42));
     }
     s.scene.photograph(camera, w, h, rays, num("LIGHT", 0.42))
 }
