@@ -430,7 +430,7 @@ impl Skin {
         // It covers his ears from in front, but not from behind.
         let [root, tip] = f.ear.map(Vec3::from_array);
         let ear = smooth(20.0, 55.0, along(m, root, tip).0).max(smooth(-262.0, -240.0, m.y));
-        let long = 64.0 + 80.0 * smooth(1.10, 1.50, from) + 50.0 * smooth(-225.0, -300.0, m.y) + 40.0 * smooth(185.0, 215.0, m.z);
+        let long = 44.0 + 46.0 * smooth(1.10, 1.50, from) + 26.0 * smooth(-225.0, -300.0, m.y) + 24.0 * smooth(185.0, 215.0, m.z);
         hair += mane * long * (0.30 + 0.70 * ear);
         Spot {
             colour: c,
