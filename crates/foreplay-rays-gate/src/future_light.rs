@@ -493,16 +493,60 @@ pub fn frame_times(
     test: FutureLightTest,
     frames: usize,
 ) -> FrameTimes {
+    let t0 = std::time::Instant::now();
+    let clock = move || t0.elapsed().as_secs_f64() * 1000.0;
+    let d = frame_times_detailed(rd, room, test, frames, &clock);
+    FrameTimes {
+        today: d[0].wall_p50,
+        per_pixel: d[1].wall_p50,
+        with_future: d[2].wall_p50,
+    }
+}
+
+/// One method's frame times: CPU wall time until the GPU is done (p50, p95) and the Rays House
+/// GPU time from timestamp marks, live view plus early view (p50; 0 without marks).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MethodTimes {
+    pub wall_p50: f64,
+    pub wall_p95: f64,
+    pub rays_gpu_p50: f64,
+}
+
+/// [`frame_times`] with a caller's clock (ms) and GPU marks, for today, per-pixel history and
+/// with early light, in that order.
+pub fn frame_times_detailed(
+    rd: &WgpuRenderDevice,
+    room: &Room,
+    test: FutureLightTest,
+    frames: usize,
+    clock: &dyn Fn() -> f64,
+) -> [MethodTimes; 3] {
+    let p = |v: &mut Vec<f64>, q: f64| {
+        if v.is_empty() {
+            return 0.0;
+        }
+        v.sort_by(f64::total_cmp);
+        v[((v.len() - 1) as f64 * q).round() as usize]
+    };
     let time = |method: Method| {
         let mut live = UnifiedSceneRenderer::new(Some(rd));
         live.ray_pipeline_mut()
             .set_per_pixel_history(method != Method::Today);
         let mut future = FutureLight::new(Some(rd), 0.35);
         let mut ms = Vec::new();
+        let mut gpu = Vec::new();
         for i in 0..frames + 20 {
             let mut input = room.input(&test, Moment::Cut, -1);
             input.config.readback_mode = UnifiedReadbackMode::ZeroCopyGpuOnly;
-            let start = std::time::Instant::now();
+            if i == 1
+                && let Some(d) = rd.device()
+            {
+                live.ray_pipeline_mut().set_gpu_marks(d, true);
+                if let Method::Future { .. } = method {
+                    future.scout_mut().ray_pipeline_mut().set_gpu_marks(d, true);
+                }
+            }
+            let start = clock();
             if let Method::Future { .. } = method {
                 let coming = room.input(&test, Moment::Cut, 0);
                 future
@@ -513,22 +557,40 @@ pub fn frame_times(
             if let Some(d) = rd.device() {
                 let _ = d.poll(wgpu::PollType::wait_indefinitely());
             }
+            let end = clock();
             if i >= 20 {
-                ms.push(start.elapsed().as_secs_f64() * 1000.0);
+                ms.push(end - start);
+                if let (Some(d), Some(q)) = (rd.device(), rd.queue()) {
+                    let mut g = live
+                        .ray_pipeline_mut()
+                        .read_gpu_marks(d, q)
+                        .map_or(0.0, |m| m.total_ms);
+                    if let Method::Future { .. } = method {
+                        g += future
+                            .scout_mut()
+                            .ray_pipeline_mut()
+                            .read_gpu_marks(d, q)
+                            .map_or(0.0, |m| m.total_ms);
+                    }
+                    gpu.push(g);
+                }
             }
         }
-        ms.sort_by(f64::total_cmp);
-        ms[ms.len() / 2]
+        MethodTimes {
+            wall_p50: p(&mut ms, 0.5),
+            wall_p95: p(&mut ms, 0.95),
+            rays_gpu_p50: p(&mut gpu, 0.5),
+        }
     };
-    FrameTimes {
-        today: time(Method::Today),
-        per_pixel: time(Method::PerPixel),
-        with_future: time(Method::Future {
+    [
+        time(Method::Today),
+        time(Method::PerPixel),
+        time(Method::Future {
             lead: 0,
             share: 0.35,
             miss: Miss::None,
         }),
-    }
+    ]
 }
 
 fn traced_share(r: &mut UnifiedSceneRenderer, rd: &WgpuRenderDevice) -> f64 {
