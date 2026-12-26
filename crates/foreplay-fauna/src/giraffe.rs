@@ -320,7 +320,9 @@ impl Plan {
             eye_radius: 0.0268,
             deep: 0.68,
             gaze: [0.93, 0.02, 0.34],
-            mass: 830.0,
+            // Cows weigh 25.4 L G^2 + 66 kg (Hall-Martin 1977, metres): 740
+            // with this one's length and girth, once it has its `size`.
+            mass: 1000.0,
             lean: 0.12,
             ribs: 14,
             locks: hair(seed, &skull),
