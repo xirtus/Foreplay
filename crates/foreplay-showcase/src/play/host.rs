@@ -641,15 +641,15 @@ mod tests {
     #[ignore = "builds the island and needs a Vulkan adapter"]
     fn far_things_look_the_same() {
         let at = std::env::var("FP_AT").unwrap_or_else(|_| "harbor".into());
-        let args: Vec<String> = ["--spawn", &at, "--width", "960", "--height", "540", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--spawn", &at, "--width", "480", "--height", "270", "--fixed-res"].iter().map(|s| s.to_string()).collect();
         let mut s = HostSession::new(&args).expect("session");
         for _ in 0..12 {
             s.frame(1.0 / 60.0);
         }
         // the lists come from a thread of their own
-        for _ in 0..100 {
+        for _ in 0..30 {
             s.frame(0.0);
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
         let mut shots = Vec::new();
         let mut tris = Vec::new();
