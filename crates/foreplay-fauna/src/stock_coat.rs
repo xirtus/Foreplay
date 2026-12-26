@@ -782,7 +782,7 @@ impl Skin {
                             .lerp(vec3(0.150, 0.075, 0.040), 0.85 * smooth(0.35, 0.85, back))
                     }
                     Kind::Giraffe if !tail && crate::giraffe::mane(id) => {
-                        vec3(0.270, 0.086, 0.031).lerp(vec3(0.600, 0.230, 0.084), own)
+                        vec3(0.170, 0.074, 0.034).lerp(vec3(0.420, 0.205, 0.095), own)
                     }
                     _ => vec3(0.014, 0.011, 0.010),
                 };
@@ -1523,12 +1523,12 @@ impl Skin {
         let face = p.on == bone::HEAD;
         let limb = p.on >= bone::LEGS;
         let wide = noise(q * 2.4, self.seed + 14);
-        let slate = vec3(0.205, 0.172, 0.148);
+        let slate = vec3(0.250, 0.216, 0.190);
         let brown = vec3(0.150, 0.100, 0.066);
         let mut c = slate.lerp(brown, (0.30 + 0.5 * wide).clamp(0.0, 1.0)) * (1.0 + 1.3 * p.mottle);
         let mut hair = 0.011;
         // The rump and the top of the back are the palest, the belly dark.
-        blend(&mut c, vec3(0.285, 0.238, 0.198), 0.60 * smooth(-0.12, -0.42, q.z) * smooth(0.82, 1.05, q.y));
+        blend(&mut c, vec3(0.330, 0.282, 0.242), 0.60 * smooth(-0.12, -0.42, q.z) * smooth(0.82, 1.05, q.y));
         blend(&mut c, vec3(0.062, 0.046, 0.036), 0.72 * smooth(0.84, 0.68, q.y + 0.03 * p.w));
         if !face {
             // The bars: upright on the ribs, leaning back up the neck, each of
@@ -1554,7 +1554,7 @@ impl Skin {
         }
         if limb {
             // Tan from the elbow and the thigh down, darker on the front edge.
-            let tan = vec3(0.178, 0.124, 0.086) * (1.0 + p.mottle);
+            let tan = vec3(0.240, 0.165, 0.112) * (1.0 + p.mottle);
             blend(&mut c, tan, 0.80 * smooth(0.86, 0.62, q.y + 0.04 * p.w));
             blend(&mut c, vec3(0.085, 0.054, 0.036), 0.55 * smooth(0.22, 0.09, q.y + 0.03 * p.w));
             hair = 0.007;
