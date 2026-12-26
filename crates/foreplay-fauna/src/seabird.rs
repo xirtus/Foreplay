@@ -1690,17 +1690,7 @@ impl Kind {
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let flip = vec3(side, 1.0, 1.0);
             let eye = (at * flip, n * flip);
-            for lid in 0..3 {
-                let (nu, nv) = (14, 10);
-                let grid: Vec<_> = (0..(nu + 1) * (nv + 1))
-                    .map(|k| {
-                        let (u, v) = (k % (nu + 1), k / (nu + 1));
-                        self.lidded(eye, lid, u as f32 / nu as f32, v as f32 / nv as f32)
-                    })
-                    .collect();
-                let bone = (first + 3 * i + lid) as u8;
-                c.sheet(nu, nv, &grid, |k| grid[k].0 - self.hinge(eye), [0.35, 0.0], |_| only(bone));
-            }
+            self.socket(eye).grow(c, first + 3 * i);
         }
     }
 
@@ -2036,14 +2026,13 @@ impl Kind {
             let at = [0.0, blade.joints[0], blade.joints[1]].map(|s| l.slice(s).at);
             all.extend(at);
             all.extend(at.map(flip));
-        } else {
-            // The lower half of the bill, at the corner of the mouth.
-            all.push(self.jaw());
-            // The lids of the left eye and of the right.
-            let at = self.hinge(self.eye(&body, false));
-            all.extend([at; 3]);
-            all.extend([flip(at); 3]);
         }
+        // The lower half of the bill, at the corner of the mouth.
+        all.push(self.jaw());
+        // The lids of the left eye and of the right.
+        let at = self.socket(self.eye(&body, false)).hinge;
+        all.extend([at; 3]);
+        all.extend([flip(at); 3]);
         all
     }
 
@@ -2295,12 +2284,12 @@ impl Kind {
         let mut c = Clay::default();
         let body = self.trunk(false);
         self.paddle(&mut c, &body, few);
-        let jaw = if self.flipper.is_none() { self.joints().len() as u8 - 7 } else { SKULL };
+        let jaw = self.joints().len() as u8 - 7;
         self.face(&mut c, &body, false, few, jaw);
         self.cover(&mut c, &body, false, few);
         self.adorn(&mut c, false, few);
         let joints = self.joints();
-        if self.flipper.is_none() && !few {
+        if !few {
             self.lids(&mut c, &body, joints.len() - 6);
         }
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
