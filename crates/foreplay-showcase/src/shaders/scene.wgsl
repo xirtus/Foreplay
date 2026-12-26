@@ -1632,7 +1632,9 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
-    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u) { n = -n; }
+    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u && i.mat != 46u) { n = -n; }
+    // a feather is lit on the side that is looked at
+    if (i.mat == 46u && i.aux > 0.5 && i.aux < 1.5 && dot(n, v) < 0.0) { n = -n; }
     let dist = length(g.cam_pos.xyz - p);
     let base = i.color.rgb;
     let uv = i.uv;
@@ -2027,6 +2029,20 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.albedo = base * (1.0 + 0.12 * close * grain);
             s.rough = clamp(i.color.a, 0.18, 0.95);
             s.spec = 1.0;
+        }
+        case 46u: { // birds: feathers, horn, skin and eyes (play/birds.rs)
+            s.albedo = base;
+            s.rough = clamp(i.color.a, 0.05, 0.95);
+            s.spec = 1.0;
+            if (s.rough > 0.45) {
+                // vanes scatter: hardly any mirror, a soft sheen at the rim
+                s.spec = 0.35;
+                s.rough = 0.85;
+            }
+            if (i.aux > 0.5 && i.aux < 1.5) {
+                // the sun and the sky come through a wing that is held against them
+                s.transl = 0.55;
+            }
         }
         case 18u: { // coral
             let bumps = vnoise3(p * 6.0 + i.aux);
