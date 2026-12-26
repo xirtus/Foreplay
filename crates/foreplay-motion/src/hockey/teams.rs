@@ -218,7 +218,11 @@ impl Match {
         if plays && !self.players[t].has() && !(self.players[t].busy() && !self.now[t].sent) {
             self.legs(was);
         }
-        if self.goals.iter().all(|g| g.local(self.puck.at).z > -self.puck.make.radius) {
+        let inside = |g: &Goal| {
+            let l = g.local(self.puck.at);
+            l.z <= -self.puck.make.radius && l.x.abs() < 0.5 * g.wide + 0.1
+        };
+        if !self.goals.iter().any(inside) {
             // A leg or a stick had it first: it would have gone in, but never got to the line.
             all = all.without(Touch::GOAL);
         }
@@ -727,7 +731,8 @@ mod tests {
                 let out = h.goals[0].out;
                 let leg = g.now[i].body.pos[l[2]].with_y(0.02) + g.players[i].place().2 * DT;
                 h.goals[0].at = leg.with_y(0.0) - out * 0.14;
-                if h.rink.inside(h.goals[0].at).0 < 1.5 {
+                // No net stands in the other.
+                if h.rink.inside(h.goals[0].at).0 < 1.5 || h.goals[0].at.distance(h.goals[1].at) < 3.0 {
                     continue;
                 }
                 h.puck = Ball::of(Make::PUCK, leg + out * 0.25);
