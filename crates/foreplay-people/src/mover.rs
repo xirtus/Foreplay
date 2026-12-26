@@ -192,8 +192,9 @@ impl Mover {
 
     /// How much their left and right leg hurt to stand on, 0..1: on [`Self::follow_on`] they
     /// limp. Their pace is up to the caller: [`foreplay_motion::reflex::Limp::pace`].
-    pub fn carries_hurts(&mut self, legs: [f32; 2]) {
-        self.reflex.sore = legs;
+    /// The left and right arm likewise: such an arm they hold against the belly.
+    pub fn carries_hurts(&mut self, legs: [f32; 2], arms: [f32; 2]) {
+        (self.reflex.sore, self.reflex.sore_arms) = (legs, arms);
     }
 
     /// Was the last step [`Self::follow_on`]? Then poses are in the world,

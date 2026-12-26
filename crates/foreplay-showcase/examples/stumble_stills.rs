@@ -2,15 +2,16 @@
 //! kerb, the slab or the step down is really there, and what the body does
 //! about it is its own doing.
 //!
-//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD FALLS TOP`
+//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD FALLS TOP LEG ARM`
 //! writes `OUT-000.ppm`, ... of FROM to TO seconds after it happened;
 //! WHAT is `kerb`, `slab` or `down`, MOOD `calm`, `happy`, `sad`, `angry` or
 //! `afraid` (which also sets their pace); with `falls` they
-//! may end up on the ground; TOP is what they wear above the trousers. With 0 rays it prints what happens when.
+//! may end up on the ground; TOP is what they wear above the trousers;
+//! LEG and ARM say how much their left leg and right arm hurt, 0 to 1. With 0 rays it prints what happens when.
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::mood::Bearing;
 use foreplay_motion::own::Style;
-use foreplay_motion::reflex::{Startle, Wits};
+use foreplay_motion::reflex::{Limp, Startle, Wits};
 use foreplay_people::PoseSpec;
 use foreplay_people::face::FaceMuscles;
 use foreplay_people::mover::{MotionLibrary, Mover};
@@ -131,7 +132,8 @@ fn main() {
     let wits = Wits { attention: num(14, 0.0), tired: num(15, 0.0) };
     let felt = arg(17, "calm");
     let mood: [f32; 7] = std::array::from_fn(|k| f32::from(u8::from(["happy", "sad", "angry", "afraid"].get(k) == Some(&felt.as_str()))));
-    let speed = num(16, 1.35) * Bearing::of(&mood).pace;
+    let (hurts, arms) = ([num(20, 0.0), 0.0], [0.0, num(21, 0.0)]);
+    let speed = num(16, 1.35) * Bearing::of(&mood).pace * Limp::pace(hurts);
     let somebody = || GamePerson::named_in(&arg(2, "Zuri"), 60_000, |o| *o = o.base_body()).expect("nobody of that name");
     let mut one = somebody();
     let library = MotionLibrary::own(&Style::relaxed());
@@ -140,6 +142,7 @@ fn main() {
     let walk = |one: &GamePerson, upto: f32, each: &mut dyn FnMut(f32, Vec3, &mut Mover, Option<Startle>)| {
         let mut legs = Mover::new(&library, &one.person, place(0.0).to_array(), 0.0).expect("legs");
         legs.carries_mood(mood);
+        legs.carries_hurts(hurts, arms);
         legs.may_fall(arg(18, "") == "falls");
         let mut p = place(0.0);
         for i in 0..=(upto / DT) as usize {

@@ -36,6 +36,7 @@ use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Partner, Person, PersonRecipe, Style};
 use foreplay_eris::cast::Who;
 use foreplay_eris::living::land::PlaceId;
+use foreplay_eris::living::ways::Part;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use foreplay_motion::database::Database;
 use foreplay_motion::choice::{Chooser, Move, Senses, Word};
@@ -89,6 +90,8 @@ pub struct Walker {
     goal: Option<Aim>,
     /// How much their legs hurt to stand on: they limp.
     sore: [f32; 2],
+    /// And how much their arms: they hold them.
+    sore_arms: [f32; 2],
     /// How badly they are, 0 to 1: it drains the colour from them.
     pale: f32,
     /// Behind the door of this place, where nobody sees them.
@@ -283,7 +286,7 @@ impl Crowd {
         let mut stands = Stands::in_town(&places, world, &streets(lay), &crate::town::plaza_furniture(lay));
         let mut walkers = Vec::new();
         for i in 0..CROWD {
-            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, aim: None, goal: None, inside: None, sore: [0.0; 2], pale: 0.0, bed: None };
+            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, aim: None, goal: None, inside: None, sore: [0.0; 2], sore_arms: [0.0; 2], pale: 0.0, bed: None };
             let start = Self::destination(&places, &mut w);
             let p = start + Vec2::new(w.rand() - 0.5, w.rand() - 0.5) * 6.0;
             w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -766,7 +769,7 @@ impl Crowd {
             }
             let aim = lives.aim(i, w.pos, &mut self.stands);
             w.aim = Some(aim);
-            w.sore = lives.sore_legs(i);
+            (w.sore, w.sore_arms) = (lives.sore(i, Part::Leg), lives.sore(i, Part::Arm));
             w.pale = lives.pale(i);
             self.stands.days.insert(w.who, lives.world.feels(lives.who[i]));
             if aim != Aim::Out && let Some(l) = self.stands.cast.get_mut(w.who).life.as_mut() {
@@ -1305,7 +1308,7 @@ impl PersonBody {
             self.mover.may_fall(true);
             let ground = |p: [f32; 3]| world.ground_below(p.into());
             self.mover.carries_mood(stands.mood(w.who).all());
-            self.mover.carries_hurts(w.sore);
+            self.mover.carries_hurts(w.sore, w.sore_arms);
             self.body.pales(w.pale);
             if let Some(s) = self.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {
                 self.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));

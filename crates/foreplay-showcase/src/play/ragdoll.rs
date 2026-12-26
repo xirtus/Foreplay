@@ -658,7 +658,36 @@ struct GetUp {
     yaw: f32,
 }
 
+/// How far the skin is from the joints that touch the ground while somebody gets up (m).
+const SKIN: [(usize, f32); 11] = [
+    (rig::HIPS, 0.11),
+    (rig::L_SHIN, 0.065),
+    (rig::R_SHIN, 0.065),
+    (rig::L_FOOT, 0.05),
+    (rig::R_FOOT, 0.05),
+    (rig::L_FARM, 0.05),
+    (rig::R_FARM, 0.05),
+    (rig::L_HAND, 0.025),
+    (rig::R_HAND, 0.025),
+    (rig::CHEST, 0.10),
+    (rig::HEAD, 0.06),
+];
+
+/// How deep a body with its feet frame on the ground is in it (m).
+fn sunk(sk: &Skeleton, pose: &Pose) -> f32 {
+    let g = Globals::solve(sk, pose);
+    SKIN.iter().map(|(j, r)| r * sk.scale() - g.pos[*j].y).fold(0.0, f32::max)
+}
+
 impl GetUp {
+    /// On the way from one key to the next a knee or an elbow would go through the ground: the
+    /// body is held above it.
+    fn pose_on(&self, sk: &Skeleton) -> Pose {
+        let mut pose = self.pose();
+        pose.hips.y += sunk(sk, &pose);
+        pose
+    }
+
     fn pose(&self) -> Pose {
         let u = (self.t / self.dur).clamp(0.0, 1.0);
         let e = |a: f32, b: f32| super::hero::anim::smooth(((u - a) / (b - a)).clamp(0.0, 1.0));
@@ -1000,7 +1029,7 @@ impl Physique {
         }
         if let Some(gu) = &self.getup {
             let frame = Mat4::from_rotation_translation(Quat::from_rotation_y(gu.yaw), gu.feet);
-            return Some(PoseLayer { pose: gu.pose(), model: Some(frame), upper: 0.0 });
+            return Some(PoseLayer { pose: gu.pose_on(sk), model: Some(frame), upper: 0.0 });
         }
         if self.flinch_mag < 0.01 {
             return None;
@@ -1117,6 +1146,36 @@ mod tests {
         for i in 0..NP {
             assert!(g2.pos[JOINT[i]].distance(q[i]) < 0.02, "joint {} off by {}", JOINT[i], g2.pos[JOINT[i]].distance(q[i]));
         }
+    }
+
+    /// Knocked down from every side, they get up on the ground and not through it, without a jump.
+    #[test]
+    fn nobody_gets_up_through_the_ground() {
+        let sk = sk();
+        let w = FlatWorld::new(0.0);
+        let (mut deep, mut would, mut fast) = (0.0f32, 0.0f32, 0.0f32);
+        for k in 0..12 {
+            let a = k as f32 * std::f32::consts::TAU / 12.0;
+            let mut p = Physique::default();
+            let (g, model) = (Globals::solve(&sk, &Pose::default()), Mat4::IDENTITY);
+            p.hit(Hit { point: Vec3::Y * 1.5, impulse: Vec3::new(a.sin(), 0.1, a.cos()) * 55.0, zone: Zone::Head, knockdown: true });
+            let mut last: Option<f32> = None;
+            for i in 0..(12 * 120) {
+                p.step(Vec3::ZERO, Vec3::ZERO, 0.0, &w, i as f32 * DT, Some((&sk, &g, model)), false);
+                if let Some(gu) = &p.getup {
+                    would = would.max(sunk(&sk, &gu.pose()));
+                    let pose = gu.pose_on(&sk);
+                    deep = deep.max(sunk(&sk, &pose));
+                    if let Some(l) = last.replace(pose.hips.y) {
+                        fast = fast.max((pose.hips.y - l).abs() / DT);
+                    }
+                }
+            }
+            assert!(last.is_some() && !p.is_down(), "{k} is up again");
+        }
+        println!("{would:.3} m in the ground without help, {deep:.3} m with it, hips at most {fast:.2} m/s");
+        assert!(would > 0.05 && deep < 0.001);
+        assert!(fast < 2.5, "the hips jump at {fast} m/s");
     }
 
     #[test]

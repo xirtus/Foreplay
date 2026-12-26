@@ -338,11 +338,11 @@ impl Lives {
         (strong.clamp(0.0, 1.0), (0.5 * p.nature.bold + 0.5 * p.nature.hot + 0.3 * p.drunk).clamp(0.0, 1.0))
     }
 
-    /// How much the left and the right leg of walker `i` hurt to stand on, 0 to 1.
-    pub fn sore_legs(&self, i: usize) -> [f32; 2] {
+    /// How much the left and the right leg, or arm, of walker `i` hurt, 0 to 1.
+    pub fn sore(&self, i: usize, part: Part) -> [f32; 2] {
         let mut sore = [0.0f32; 2];
-        for j in self.world.who(self.who[i]).injuries.iter().filter(|j| j.part == Part::Leg) {
-            // Eris does not say which leg it is; it stays the same one.
+        for j in self.world.who(self.who[i]).injuries.iter().filter(|j| j.part == part) {
+            // Eris does not say which side it is; it stays the same one.
             let k = j.event as usize % 2;
             sore[k] = sore[k].max(j.bad);
         }
