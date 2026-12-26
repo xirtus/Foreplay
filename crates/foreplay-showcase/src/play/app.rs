@@ -414,7 +414,7 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
             };
             surface.configure(&device, &config);
             let t = Instant::now();
-            let renderer = Renderer::with_device(device, queue, &self.scene);
+            let renderer = Renderer::try_with_device(device, queue, &self.scene)?;
             eprintln!("[play] renderer ready {:?}", t.elapsed());
             Ok(Gpu { window, surface, config, view_format, renderer })
         })();

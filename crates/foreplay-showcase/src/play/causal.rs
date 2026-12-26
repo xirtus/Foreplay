@@ -323,6 +323,37 @@ impl CausalFields {
         f
     }
 
+    /// Dynamic contact splats over the current level's terrain and bay.
+    pub(crate) fn over_layout(lay: &Layout, sun: Vec3) -> Self {
+        let [x, z, step] = lay.height.geometry();
+        let lo = Vec2::new(-x, -z);
+        let ground = HeightLut::from_fn(lo, -lo, step, |x, z| lay.h(x, z).max(0.0));
+        let mut fields = Self::empty(ground, sun.normalize_or(Vec3::Y));
+        fields.configure_fields();
+        fields
+    }
+
+    pub(crate) fn boat_wake(&mut self, stern: Vec3, forward: Vec3, speed: f32) {
+        let strength = (speed / 10.0).clamp(0.05, 1.0);
+        let side = Vec3::new(forward.z, 0.0, -forward.x);
+        for branch in [-1.0, 1.0] {
+            for i in 0..3 {
+                let offset = 0.34 + i as f32 * 0.21;
+                let pos = stern + side * branch * offset - forward * offset * 0.31;
+                let drift = (side * branch * 0.42 - forward * 0.23) * speed.sqrt();
+                let color = [0.72, 0.84, 0.89];
+                self.spawn(
+                    Group::Fx, pos, drift, 0.12 + strength * 0.12, color,
+                    0.18 + strength * 0.32, CausalMaterialKind::WaterMist,
+                    0.22, 0.13, 1.35 + 1.8 * strength, 3.2, 0.10, 0.18,
+                );
+            }
+        }
+        if strength > 0.48 {
+            self.impulse(stern + Vec3::Y * 0.11, strength * 0.24, ImpulseKind::Splash);
+        }
+    }
+
     fn configure_fields(&mut self) {
         if let Some(fa) = self.falls {
             let p = &mut self.pools[Group::Falls as usize];

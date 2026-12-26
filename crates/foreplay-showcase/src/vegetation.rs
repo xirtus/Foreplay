@@ -42,6 +42,7 @@
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Rng, Vertex};
 use crate::noise::{fbm, smoothstep};
+use rayon::prelude::*;
 use bevy_math::{Mat4, Vec2, Vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -2738,4 +2739,28 @@ mod tests {
         let t = lay.town.plaza;
         scene(&lay, &c, &atlas, Vec2::new(t.x - 60.0, t.z + 60.0), Vec2::new(t.x + 140.0, t.z + 230.0), 0.0, 0.45, "/tmp/veg_scene_town.png");
     }
+}
+
+/// Mediterranean trees for levels made from map data, grown by Flora: stone pine, cypress,
+/// olive and broadleaf, without places.
+pub(crate) fn bay_plant_prototypes() -> Vec<InstancedSet> {
+    [("bay-stone-pine", "stone_pine_a"), ("bay-cypress", "cypress_a"), ("bay-olive", "olive_a"), ("bay-broadleaf", "broadleaf_a")]
+        .into_par_iter()
+        .map(|(name, tree)| {
+            let (mesh, far) = crate::trees::split(crate::trees::grow_one(tree));
+            InstancedSet { name: name.into(), mesh, far, casts_shadow: true, ..InstancedSet::default() }
+        })
+        .collect()
+}
+
+/// A dead leaf or scrap that lies flat: `size` across and along, facing `facing`, its tip toward `along`.
+pub(crate) fn litter_card(m: &mut Mesh, at: Vec3, facing: Vec3, along: Vec3, size: Vec2, tint: [f32; 3]) {
+    let f = facing.normalize_or(Vec3::Z);
+    let up = (along - f * f.dot(along)).try_normalize().unwrap_or_else(|| any_perp(f));
+    let (side, up) = (up.cross(f) * size.x * 0.5, up * size.y * 0.5);
+    let base = m.vertices.len() as u32;
+    for (p, u, v) in [(at - up - side, 0.0, 1.0), (at - up + side, 1.0, 1.0), (at + up + side, 1.0, 0.0), (at + up - side, 0.0, 0.0)] {
+        vtx(m, p, f, Vec2::new(u, v), tint, mat::FOLIAGE, cell::LITTER as f32, 0.0, 1.0);
+    }
+    m.quad_idx(base, base + 1, base + 2, base + 3);
 }

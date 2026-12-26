@@ -11,7 +11,7 @@ struct Globals {
     params: vec4f,      // x near plane, y fog density, z cloud coverage, w wind
     tunnel: vec4f,      // center x, center z, rx, rz
     tunnel2: vec4f,     // axis y, radius, dome radius, shadow texel (m)
-    dome0: vec4f,
+    dome0: vec4f,       // and w: 1 on a limestone coast (levels made from map data)
     dome1: vec4f,       // and w: metres of a breaking wave over an eye that is above the still sea
     extent: vec4f,      // EXT_X, EXT_Z, CELL, nx
     grade: vec4f,       // x saturation, y contrast, z warmth, w how far a wide view is bent

@@ -594,14 +594,16 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
     } else {
         // land: textured lawn / forest litter / dirt / sand with macro tone,
         // height-blended transitions and detail normals that fade with distance
-        var beach = (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
+        let limestone_coast = g.dome0.w;
+        var beach = (1.0 - limestone_coast) * (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
         let over = over_water(xz);
         // the bed of a river that is still well over the sea is no beach, however deep it is
         if (over < 20.0) { beach *= 1.0 - smoothstep(0.7, 2.2, p.y - over); }
         // damp sand: how far up the water has crept is never one level
         let creep = (vnoise(xz * 0.22 + 5.0) - 0.5) * 0.34 + (vnoise(xz * 1.3) - 0.5) * 0.10;
         let wet = 1.0 - smoothstep(0.30, 0.95, p.y + creep);
-        var rocky = smoothstep(0.44, 0.66, slope + (macro2 - 0.5) * 0.15);
+        var rocky = smoothstep(mix(0.44, 0.28, limestone_coast), 0.66, slope + (macro2 - 0.5) * mix(0.15, 0.24, limestone_coast));
+        rocky = max(rocky, limestone_coast * (1.0 - smoothstep(0.5, 3.6, p.y)) * (0.62 + 0.31 * macro2));
         // the tiered boulder cascade under the falls: its ledges are bare rock
         let cb = min(min(xz.x - CASCADE_BOX.x, CASCADE_BOX.z - xz.x), min(xz.y - CASCADE_BOX.y, CASCADE_BOX.w - xz.y));
         rocky = max(rocky, smoothstep(0.0, 3.0, cb) * smoothstep(CASCADE_Y.x, CASCADE_Y.x + 1.0, p.y) * (1.0 - smoothstep(CASCADE_Y.y, CASCADE_Y.y + 1.5, p.y)));
@@ -729,7 +731,7 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         nn = normalize(nn + normalize(v + vec3f(0.0, 1.0, 0.0)) * 0.3 * veg);
         // cliff rock: the photoscan rock surface on rocky slopes
         if (rocky > 0.02) {
-            let rs = rock_surface(p, n, vec3f(0.30, 0.295, 0.28), 1.0, 0.0, 3.0, dist, gx, gy);
+            let rs = rock_surface(p, n, mix(vec3f(0.30, 0.295, 0.28), vec3f(0.47, 0.45, 0.40), limestone_coast), 1.0, 0.0, 3.0, dist, gx, gy);
             albedo = mix(albedo, rs.albedo, rocky);
             nn = normalize(mix(nn, rs.n, rocky));
             rough = mix(rough, rs.rough, rocky);
@@ -2324,6 +2326,45 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.spec = 1.0;
             let sway = vec2f(vnoise(uv * 0.9 + 3.0), vnoise(uv * 0.9 + 17.0)) - 0.5;
             s.n = normalize(n + vec3f(sway.x, 0.0, sway.y) * 0.012);
+        }
+        case 48u: { // Kotor's 2.1 m base aggregate and 2.2 m repair scans
+            let a = land_fetch(0, 4, p.xz / 2.1, gx.xz / 2.1, gy.xz / 2.1);
+            let rot = rot2(0.46);
+            let repair_uv = rot * p.xz / 2.2 + vec2f(0.42, 0.63);
+            let b = land_fetch(0, 5, repair_uv, rot * gx.xz / 2.2, rot * gy.xz / 2.2);
+            let patch_noise = fbm2(p.xz * 0.41, 4) + (vnoise(p.xz * 8.2) - 0.5) * 0.08;
+            let repair_mix = smoothstep(0.51, 0.60, patch_noise);
+            let shoulder = i.color.r * (0.50 + 0.50 * vnoise(p.xz * 8.5));
+            let grit = smoothstep(0.61, 0.90, vnoise(p.xz * 62.0)) * shoulder;
+            let tracks = exp(-pow((abs(uv.x) - 0.71) * 4.2, 2.0));
+            let flow_break = 0.24 + 0.76 * smoothstep(0.15, 0.78, fbm2(vec2f(uv.y * 1.65, uv.x * 8.0), 3));
+            let regional_film = pow(clamp(i.aux, 0.0, 1.0), 1.35) * (0.36 + 0.64 * flow_break);
+            let film = clamp(mix(i.aux * flow_break * 0.89, regional_film, g.dome0.w), 0.0, 1.0);
+            let aggregate = mix(a[0].rgb, b[0].rgb * 0.69, repair_mix);
+            let drained = mix(aggregate, vec3f(0.19, 0.161, 0.127), shoulder * (0.34 + 0.39 * grit));
+            s.albedo = drained * (1.0 - 0.16 * tracks) * mix(1.0, 0.57, film);
+            let na = a[1].xy * 2.0 - 1.0;
+            let nb = transpose(rot) * (b[1].xy * 2.0 - 1.0);
+            let relief = mix(na, nb, repair_mix) * (0.98 - 0.70 * film);
+            s.n = normalize(n + vec3f(relief.x, 0.0, -relief.y));
+            let dry_rough = clamp(mix(a[1].z, b[1].z, repair_mix), 0.66 + g.dome0.w * 0.15, 0.97);
+            s.rough = mix(dry_rough, mix(0.13, 0.24, g.dome0.w), film);
+            s.spec = mix(0.50 - g.dome0.w * 0.15, 1.05, film);
+        }
+        case 49u: { // Kotor retaining limestone and irregular moss colonies
+            s = dressed_stone(p, n, uv, base, i.aux, i.color.a, i.ao, dist, gx, gy, duvx, duvy, true);
+            let q = vec2f(uv.x, -uv.y) / 2.0;
+            let moss = land_fetch(0, 6, q, vec2f(duvx.x, -duvx.y) * 0.5, vec2f(duvy.x, -duvy.y) * 0.5);
+            let foot = 1.0 - smoothstep(0.09, 0.66, max(0.0, p.y - (i.aux - 1000.0)));
+            let noise = fbm2(uv * vec2f(2.3, 4.6) + p.xz * 0.75, 4);
+            let cover = smoothstep(0.42, 0.66, noise + foot * 0.28) * (0.36 + 0.55 * foot);
+            let moss_green = vec3f(0.105, 0.151, 0.043) * (0.54 + 1.50 * luminance(moss[0].rgb));
+            let grain = 0.80 + 0.28 * luminance(moss[0].rgb);
+            let base_stone = s.albedo * grain * mix(1.0, 0.78, foot);
+            s.albedo = mix(base_stone, moss_green, cover);
+            let fr = uv_frame(n, gx, gy, duvx, duvy);
+            s.n = normalize(mix(s.n, frame_n(fr, moss[1], 0.97), 0.28 + 0.60 * cover));
+            s.rough = mix(s.rough, max(0.66, moss[1].z), 0.50 + 0.28 * cover);
         }
         case 21u: { // concrete
             // seen flat from the side it faces most

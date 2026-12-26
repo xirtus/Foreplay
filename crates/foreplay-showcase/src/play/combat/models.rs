@@ -125,7 +125,7 @@ fn gather(prims: &[Prim], x: Vec3, y: Vec3, z: Vec3) -> Vec<Vec3> {
 
 /// Measure the grip frame on axis-frame points (already scaled to metres).
 /// Returns (palm, geometry relative to the palm).
-fn measure(pts: &[Vec3]) -> (Vec3, GunGeometry) {
+pub(crate) fn measure(pts: &[Vec3]) -> (Vec3, GunGeometry) {
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for p in pts {
         lo = lo.min(*p);

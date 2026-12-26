@@ -77,6 +77,16 @@ fn ready(k: usize) -> Pattern {
     p
 }
 
+/// The car of that name in [`CARS`], made of all its parts, standing there. The first time it is
+/// worked out, which takes a while.
+///
+/// # Panics
+/// When there is no such car.
+pub(crate) fn of_parts(name: &str, at: Vec3, yaw: f32, world: &dyn WorldQuery) -> Vehicle {
+    let k = CARS.iter().position(|c| c.name == name).unwrap_or_else(|| panic!("no car {name}"));
+    Vehicle::from_parts(Arc::new(ready(k)), at, yaw, world)
+}
+
 /// A parking place, and which car ([`made`]) belongs there.
 #[derive(Clone, Copy, Debug)]
 struct Spot {

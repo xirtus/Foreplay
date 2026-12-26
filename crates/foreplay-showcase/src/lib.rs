@@ -60,3 +60,8 @@ pub mod water_rt;
 pub mod workers;
 pub mod tryst;
 pub mod tryst_floor;
+mod kotor;
+mod kotor_assets;
+mod kotor_scene;
+mod kotor_street;
+mod kotor_bay;
