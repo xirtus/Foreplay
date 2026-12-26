@@ -110,3 +110,18 @@ fn the_player_has_flesh_that_runs_and_lands() {
     // At take-off the game changes both pose and speed within one frame.
     assert!(worst < 0.015, "flesh snaps {:.1} mm", worst * 1e3);
 }
+
+/// A slow computer needs several pictures for one step of the flesh. The breath
+/// goes on through them.
+#[test]
+fn breath_goes_on_while_the_thread_is_busy() {
+    let who = Person::new(&foreplay_people::PersonRecipe::default()).unwrap();
+    let mut flesh = GameFlesh::new(&who);
+    let calm = Vitals::new(foreplay_skin::Physique::default());
+    flesh.busy = true;
+    for f in 0..=60 {
+        flesh.lay(&mut Laid::default(), Mat4::IDENTITY, Some(&calm), f as f32 / 60.0);
+    }
+    let breaths = calm.breaths_per_min() / 60.0;
+    assert!((flesh.breath - breaths).abs() < 1e-3, "{} of a breath in a second, not {breaths}", flesh.breath);
+}
