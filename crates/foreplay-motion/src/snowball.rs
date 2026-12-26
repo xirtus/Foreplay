@@ -278,6 +278,8 @@ pub struct Thrower {
     since: f32,
     shown: Option<([Quat; JOINTS], Vec3)>,
     /// How much each hand goes by the ball and not by the arm.
+    /// the hands have just left what they pushed, to take it another way
+    regrips: bool,
     by_ball: [f32; 2],
     ball: Option<Held>,
     palm: Option<Vec3>,
@@ -355,6 +357,7 @@ impl Thrower {
             waits: 0.0,
             since: 9.0,
             shown: None,
+            regrips: false,
             by_ball: [0.0; 2],
             ball: None,
             palm: None,
@@ -608,11 +611,12 @@ impl Thrower {
                 self.begin(Act::Free);
             }
             Order::Push if ready && stands && self.big.is_some() && self.load.is_none() => self.begin(Act::Push),
-            Order::Lift if ready && stands && self.load.is_none() => {
+            Order::Lift if (ready || self.act == Act::Push) && stands && self.load.is_none() => {
                 let Some((at, r)) = self.big else { return };
                 let (down, up, dips) = self.reach_to(at.y - 0.3 * r);
                 self.dips = dips;
                 self.by_ball = [0.0; 2];
+                self.regrips = self.act == Act::Push;
                 self.begin(Act::Lift { down, up, at, r });
                 self.t = self.bent_since(down);
             }
@@ -983,7 +987,7 @@ impl Thrower {
             }
             let mut w = self.by_ball[k];
             // To the big ball without haste.
-            w = if rides.is_some() { (w + dt / 0.7).min(1.0) } else { w + (to - w) * near };
+            w = if self.regrips { 0.0 } else if rides.is_some() { (w + dt / 0.7).min(1.0) } else { w + (to - w) * near };
             self.by_ball[k] = w;
             let w = if rides.is_some() { smooth(w) } else { w };
             if w > 1e-3 {
@@ -1001,6 +1005,7 @@ impl Thrower {
                 one.eased(j, g);
             }
         }
+        self.regrips = false;
         now.rolls = None;
         if let (Act::Push, Some(rides)) = (self.act, rides) {
             let one = &self.legs.one;
