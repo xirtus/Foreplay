@@ -54,6 +54,7 @@ mod penguin;
 mod salmon;
 mod salmon_inside;
 mod seabird;
+mod yard;
 mod seabird_inside;
 mod croc;
 mod elephant;

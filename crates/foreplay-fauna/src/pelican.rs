@@ -533,4 +533,5 @@ pub static CALIFORNIAN: Kind = Kind {
         ..Face::PLAIN
     },
     flipper: None,
+    fowl: None,
 };
