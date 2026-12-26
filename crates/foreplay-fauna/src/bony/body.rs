@@ -7,7 +7,7 @@ use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, hash, trail};
 use crate::lids::Eyeball;
-use crate::swim::{Swimmer, spine_held};
+use crate::swim::{Swimmer, soft, spine_held};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
@@ -76,22 +76,29 @@ impl Hide {
         }
     }
 
+    /// How far a place of a jaw that opens like a trap goes along with it, 0
+    /// to 1: the whole jaw swings, and the skin of the throat gives way.
+    fn swings(&self, p: Vec3) -> f32 {
+        let h = self.corner();
+        let back = vec2(p.x, p.y) - h;
+        if back.length_squared() < 1e-12 {
+            return 0.0;
+        }
+        let to = Vec2::from(self.plan.mouth.cleft[1]) - h;
+        let mut round = to.angle_to(back);
+        if round < -0.6 {
+            round += TAU;
+        }
+        smooth(2.70, 1.05, round)
+    }
+
     /// Lets the lower jaw down.
     fn gaping(&self, p: Vec3) -> Vec3 {
         let h = self.corner();
         let long = h.x - self.plan.mouth.tip.max(0.0);
         let back = vec2(p.x, p.y) - h;
         if self.plan.dress.trap.is_some() {
-            if back.length_squared() < 1e-12 {
-                return p;
-            }
-            // The whole jaw swings, and the skin of the throat gives way.
-            let to = Vec2::from(self.plan.mouth.cleft[1]) - h;
-            let mut round = to.angle_to(back);
-            if round < -0.6 {
-                round += TAU;
-            }
-            let t = smooth(2.70, 1.05, round);
+            let t = self.swings(p);
             let q = h + Vec2::from_angle(self.gape * t).rotate(back);
             return vec3(q.x, q.y, p.z);
         }
@@ -125,6 +132,12 @@ impl Hide {
     /// A point of the skin of the half above the lips or below them.
     #[must_use]
     pub fn skin(&self, x: f32, a: f32, side: f32, upper: bool) -> Vec3 {
+        let p = self.shut(x, a, side, upper);
+        if upper { p } else { self.gaping(p) }
+    }
+
+    /// The same while the mouth is shut.
+    fn shut(&self, x: f32, a: f32, side: f32, upper: bool) -> Vec3 {
         let plan = self.plan;
         let q = plan.flat(x, a);
         let e = 0.004;
@@ -175,8 +188,41 @@ impl Hide {
             let t = 1.0 - ((x - self.front(true)) / 0.075).clamp(0.0, 1.0);
             z *= (1.0 - t * t).max(0.0).sqrt();
         }
-        let p = vec3(x, q.x + lift * out.x * smooth(0.0, 0.03, x), z * side);
-        if upper { p } else { self.gaping(p) }
+        vec3(x, q.x + lift * out.x * smooth(0.0, 0.03, x), z * side)
+    }
+
+    /// What a place of the skin hangs on, in a game.
+    fn held(&self, x: f32, a: f32, side: f32, upper: bool) -> Held {
+        let spine = spine_held(&JOINTS, x);
+        if self.plan.dress.trap.is_none() {
+            return spine;
+        }
+        let p = self.shut(x, a, side, upper);
+        let jaw = if upper { 0.0 } else { self.swings(p) };
+        // The sack of its throat and belly, soft in its middle and firm where
+        // the tail begins; and the flank under and before the breast fin.
+        let low = smooth(-0.02, -0.24, p.y);
+        let belly = 0.90 * low * smooth(0.24, 0.42, x) * smooth(0.78, 0.55, x);
+        let far = ((vec2(p.x, p.y) - vec2(0.55, -0.02)) / vec2(0.19, 0.17)).length();
+        let gill = 0.90 * smooth(1.0, 0.1, far) * smooth(0.02, 0.12, p.z.abs());
+        let gill = gill * (1.0 - belly);
+        let bone = |k: usize| (JOINTS.len() + 2 + k) as u8;
+        let flank = soft::GILLS + usize::from(side < 0.0);
+        // No jaw reaches as far back as the second joint of the spine.
+        let left = 1.0 - jaw;
+        let (b, w) = spine;
+        let mut by = [
+            (b[0], w[0] * left * (1.0 - belly - gill)),
+            (b[1], w[1] * left * (1.0 - belly - gill)),
+            (bone(soft::BELLY), left * belly),
+            (bone(flank), left * gill),
+        ];
+        if jaw > 0.0 {
+            // Before that joint there is only the trunk.
+            by[0].1 += by[1].1;
+            by[1] = (bone(soft::JAW), jaw);
+        }
+        (by.map(|p| p.0), by.map(|p| p.1))
     }
 
     /// The skin within the mouth: `t` from the front back into the throat,
@@ -803,7 +849,45 @@ impl Plan {
         let at = at.unwrap_or(vec2(0.3, 0.0));
         let z = self.flat(at.x, self.height_at(at.x, at.y)).y;
         all.extend([1.0, -1.0].map(|s| self.set(vec3(at.x, at.y, s * z))));
+        if self.dress.trap.is_some() {
+            all.extend(self.soft_bones());
+        }
         all
+    }
+
+    /// Where the bones of its soft parts start, in the order of [`soft`].
+    fn soft_bones(&self) -> [Vec3; soft::ALL] {
+        let c = self.mouth.cleft[self.mouth.cleft.len() - 1];
+        let mut all = [vec3(0.50, -0.20, 0.0); soft::ALL];
+        all[soft::JAW] = vec3(c[0], c[1], 0.0);
+        for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            all[soft::GILLS + i] = vec3(0.55, -0.02, 0.15 * side);
+        }
+        for f in self.fins {
+            // Halfway out, in its middle.
+            for side in [1.0, -1.0] {
+                if let Some(k) = self.tip(f, side) {
+                    all[k - JOINTS.len() - 2] = f.at(self, 0.5, 0.45, side).0;
+                }
+            }
+        }
+        if let Some(lure) = self.dress.lure {
+            all[soft::LURE] = trail(&lure.way, 0.0).extend(0.0);
+            all[soft::LURE + 1] = trail(&lure.way, 0.45).extend(0.0);
+        }
+        all.map(|p| self.set(p))
+    }
+
+    /// The bone of the outer half of a fin, if it has one of its own.
+    fn tip(&self, f: &Fin, side: f32) -> Option<usize> {
+        self.dress.trap?;
+        let k = match f.seat {
+            Seat::Breast { .. } => soft::FINS + usize::from(side < 0.0),
+            Seat::Tail => soft::TAIL,
+            Seat::Back(..) => soft::BACK,
+            _ => return None,
+        };
+        Some(JOINTS.len() + 2 + k)
     }
 
     /// The body of one for a game, in metres. Draw both sides.
@@ -876,7 +960,8 @@ impl Plan {
                 let shiny = hide.look(0.5, 0.45).0;
                 let rough = shiny.rough * (1.0 - 0.3 * shiny.silver);
                 c.sheet(across, rows, &grid, out, [rough, 0.0], |k| {
-                    spine_held(&JOINTS, spot(k).0)
+                    let (x, a) = spot(k);
+                    hide.held(x, a, side, upper)
                 });
                 if near == Near::Close {
                     let grid: Vec<(Vec3, Vec3)> = (0..13 * 11)
@@ -888,7 +973,24 @@ impl Plan {
                         })
                         .collect();
                     let to = if upper { Vec3::NEG_Y } else { Vec3::Y };
-                    c.sheet(12, 10, &grid, |_| to, [0.22, 0.0], |_| lone(0));
+                    c.sheet(
+                        12,
+                        10,
+                        &grid,
+                        |_| to,
+                        [0.22, 0.0],
+                        |k| {
+                            if upper || self.dress.trap.is_none() {
+                                return lone(0);
+                            }
+                            // The floor of the mouth goes with the jaw, down to
+                            // the throat.
+                            let (t, q) = ((k % 13) as f32 / 12.0, (k / 13) as f32 / 10.0);
+                            let jaw = 1.0 - smooth(0.4, 1.0, t) * smooth(0.0, 0.2, q);
+                            let bone = (JOINTS.len() + 2 + soft::JAW) as u8;
+                            ([0, bone, 0, 0], [1.0 - jaw, jaw, 0.0, 0.0])
+                        },
+                    );
                     let white = vec3(0.70, 0.68, 0.58);
                     if hide.beak(0.0, 0.0, side, upper).is_some() {
                         let grid: Vec<(Vec3, Vec3)> = (0..17 * 9)
@@ -906,7 +1008,9 @@ impl Plan {
         if near == Near::Close {
             let start = c.count();
             let pegs = matches!(self.mouth.teeth, Teeth::Pegs(..));
-            for (way, thick) in hide.teeth() {
+            let many = hide.teeth().len() / 4;
+            for (k, (way, thick)) in hide.teeth().into_iter().enumerate() {
+                let first = c.count();
                 c.tube(
                     &way.map(|p| self.set(p)),
                     |t| {
@@ -927,8 +1031,11 @@ impl Plan {
                         vec3(0.62, 0.60, 0.52)
                     },
                 );
+                // By turns those above and those below, on each side.
+                let below = self.dress.trap.is_some() && k / many % 2 == 1;
+                let jaw = JOINTS.len() + 2 + soft::JAW;
+                c.hold(first, |_| lone(if below { jaw } else { 0 }));
             }
-            c.hold(start, |_| lone(0));
             for v in &mut c.body.vertices[start..] {
                 v.rough = 0.20;
             }
@@ -951,7 +1058,12 @@ impl Plan {
                 .collect();
             let tip = way[rows];
             c.tube(&way, |t| lure.round(t) * self.long, Vec3::ONE);
-            c.hold(start, |_| spine_held(&JOINTS, lure.way[0][0]));
+            let bone = (JOINTS.len() + 2 + soft::LURE) as u8;
+            c.hold(start, |p| {
+                let t = (p - way[0]).length() / tip.distance(way[0]);
+                let w = smooth(0.25, 0.80, t);
+                ([bone, bone + 1, 0, 0], [1.0 - w, w, 0.0, 0.0])
+            });
             for v in &mut c.body.vertices[start..] {
                 let far = v.pos.distance(tip) / tip.distance(way[0]);
                 v.colour = Lure::colour(far);
@@ -1033,11 +1145,21 @@ impl Plan {
                     |_| out,
                     [0.38, -1.0],
                     |k| {
-                        if breast {
+                        let (b, w) = if breast {
                             lone(JOINTS.len() + usize::from(side < 0.0))
                         } else {
                             spine_held(&JOINTS, JOINTS[0] - grid[k].0.z / self.long)
-                        }
+                        };
+                        let Some(tip) = self.tip(f, side) else {
+                            return (b, w);
+                        };
+                        // Its rays are soft towards their ends.
+                        let t = smooth(0.30, 1.0, spot(k).1);
+                        let left = 1.0 - t;
+                        (
+                            [b[0], b[1], tip as u8, 0],
+                            [w[0] * left, w[1] * left, t, 0.0],
+                        )
                     },
                 );
             }
@@ -1068,7 +1190,9 @@ impl Plan {
         let tip = tip.flat_map(|f| f.rim).map(|p| p[0]).fold(1.0, f32::max);
         let spine = JOINTS.map(|x| x / tip);
         let long = self.long * 0.001 * tip;
-        Swimmer::new(self.stroke, rest, at, yaw, time).by(super::ways::of(self), long, &spine)
+        Swimmer::new(self.stroke, rest, at, yaw, time)
+            .by(super::ways::of(self), long, &spine)
+            .gaping(self.mouth.gape)
     }
 }
 
