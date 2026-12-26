@@ -248,6 +248,11 @@ impl Spray {
             self.clumps.push(Clump { at, velocity, size, mass: own.max(per) });
             return;
         }
+        // The rest of its puff are pieces as big, which fly along.
+        let rest = per - own;
+        if rest >= own || rest > 0.0 && self.roll() < rest / own {
+            self.clumps.push(Clump { at, velocity, size, mass: rest.max(own) });
+        }
         self.made += 1;
         let spin = (Vec3::new(r[3], r[4], r[5]) - 0.5) * (velocity.length() / size).min(30.0);
         let turn = Quat::from_scaled_axis((Vec3::new(r[4], r[5], r[3]) - 0.5) * 6.0);
@@ -406,12 +411,12 @@ impl Spray {
         });
         self.clumps = clumps;
         self.air.step(dt, &snow);
+        self.roll_on(dt, ground, &mut down);
         for l in &mut self.lumps {
             if l.at.cmpge(lo).all() && l.at.cmple(hi).all() {
                 Self::round(&limbs, &mut l.at, &mut l.velocity, dt, 0.4 * l.size);
             }
         }
-        self.roll_on(dt, ground, &mut down);
         down
     }
 

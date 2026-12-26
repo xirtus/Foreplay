@@ -64,12 +64,11 @@ foreplay-tryst = { path = "../foreplay-tryst" }
 tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }
 iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
+matsynth.workspace = true
 
 [dev-dependencies]
 foreplay-powder = { path = "../foreplay-powder" }
 foreplay-snow = { path = "../foreplay-snow" }
-# Snow and ice for photographs.
-matsynth.workspace = true
 
 [lints]
 workspace = true

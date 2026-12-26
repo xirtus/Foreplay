@@ -2065,6 +2065,53 @@
     "notes": "No flame VFX or backpack mesh yet; the HUD shows fuel."
   },
   {
+    "id": "kotor-bay",
+    "name": "Kotor Bay",
+    "category": "world",
+    "summary": "The Bay of Kotor at real size from open map data: 2,666 roads, 11,389 buildings, mountains to 1,626 m, rooms to walk into, yachts between the islands, and a two-car encounter on a narrow coast road.",
+    "status": "experimental",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/kotor_bay",
+      "crates/foreplay-showcase/src/kotor",
+      "crates/foreplay-showcase/src/kotor.rs",
+      "crates/foreplay-showcase/src/kotor_assets.rs",
+      "crates/foreplay-showcase/src/kotor_scene.rs",
+      "crates/foreplay-showcase/src/kotor_street.rs",
+      "templates/kotor-bay",
+      "templates/kotor-vrmac"
+    ],
+    "entry": [
+      "launch::run_project with level \"kotor-bay\" or \"kotor-vrmac\"",
+      "templates/kotor-bay/geo/cook.py: turns OpenStreetMap and Copernicus files into the map (its bounds are at the top)"
+    ],
+    "used_by": [],
+    "controls": {
+      "E": "enter or leave a building",
+      "F": "vehicle or yacht",
+      "V": "camera"
+    },
+    "depends": [
+      "island-renderer",
+      "vehicles",
+      "neptune",
+      "avatar-locomotion"
+    ],
+    "tags": [
+      "level",
+      "map-data",
+      "driving"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "templates/kotor-bay/README.md",
+      "templates/kotor-bay/geo/README.md",
+      "templates/kotor-vrmac/README.md"
+    ],
+    "repo": "",
+    "notes": "Map data: OpenStreetMap contributors (ODbL 1.0) and Copernicus GLO-30; keep the credit visible. Townspeople, range guns and photographed ground are local files outside git; without them the streets are empty, the range is closed and the engine's own cars, yacht and ground are used."
+  },
+  {
     "id": "late-look",
     "name": "Late look",
     "category": "render",
@@ -2102,7 +2149,7 @@
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
-    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), feet that meet the real ground (reflex::Reflex: over kerbs and along slopes when somebody looks, a real trip, scuff or missed step when they don't, by attention and tiredness, one Startle for body and face), real falls onto hands and knees and getting up again (fall::Fall), a body on skis (ski::Downhill), a body thrown about by weight, joint limits and muscles with ski bindings that let go (tumble::Tumble; the caller says what the ground bears), getting up out of snow with skis on (rise::Rise), walking through snow of any depth (wade::Wader: each foot sinks until the snow holds and is pulled out of its own hole), a snowball fight (snowball::Thrower: scoop, press, throw, duck, hide, be hit) and rolling, lifting, carrying and setting down the balls of a snowman or blocks, moods in the walk (mood::Carriage: sad and happy as measured on people), one chooser for which kind of movement a body is in and when it may change (choice::Chooser), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included; Talk::sing: from the sounds and times of a singing voice such as Ursula, with performer::perform for eyes that find you and look away, brows and head; speech::Mouth: from the lips and tongue of a simulated singer) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), couples who dance to the beat of the music (dance::Dance: waltz, Viennese waltz, foxtrot, quickstep, tango, rumba, cha-cha, jive, and salsa as measured on a real couple; beat::Beat is the music clock), making music from any notes (music::Musician: piano, guitar and drums, every fingertip and stick where the note is), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). One movement grows into the next, and the weight stays balanced over the feet, whatever moves the body (`flow`). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), feet that meet the real ground (reflex::Reflex: over kerbs and along slopes when somebody looks, a real trip, scuff or missed step when they don't, by attention and tiredness, one Startle for body and face), real falls onto hands and knees and getting up again (fall::Fall), a body on skis (ski::Downhill), a body thrown about by weight, joint limits and muscles with ski bindings that let go (tumble::Tumble; the caller says what the ground bears), getting up out of snow with skis on (rise::Rise), walking through snow of any depth (wade::Wader: each foot sinks until the snow holds and is pulled out of its own hole), a snowball fight (snowball::Thrower: scoop, press, throw, duck, hide, be hit) and rolling, lifting, carrying and setting down the balls of a snowman or blocks, moods in the walk (mood::Carriage: sad and happy as measured on people), one chooser for which kind of movement a body is in and when it may change (choice::Chooser), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included; Talk::sing: from the sounds and times of a singing voice such as Ursula, with performer::perform for eyes that find you and look away, brows and head; speech::Mouth: from the lips and tongue of a simulated singer) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), couples who dance to the beat of the music (dance::Dance: waltz, Viennese waltz, foxtrot, quickstep, tango, rumba, cha-cha, jive, and salsa as measured on a real couple; beat::Beat is the music clock), making music from any notes (music::Musician: piano, guitar and drums, every fingertip and stick where the note is), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -2139,6 +2186,7 @@
       "choice::Chooser",
       "riding::Astride",
       "balance::Balance",
+      "flow::Flow",
       "own::database",
       "speech::Talk",
       "performer::perform",
@@ -3242,6 +3290,32 @@
     "depends": [],
     "tags": [
       "core"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "rays-house",
+    "name": "Rays House",
+    "category": "render",
+    "summary": "Unified hardware-resident ray-tracing, ReSTIR PT/PG, Haar-NRC, ForeplayDenoiser, persistent handle table, and reference path tracing.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/rays_house"
+    ],
+    "entry": [
+      "RaysHouseSurface",
+      "RaysHouseLight",
+      "PersistentBindTable"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "render"
     ],
     "license": "MPL-2.0",
     "docs": [],
