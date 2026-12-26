@@ -282,6 +282,10 @@ impl Baller {
     /// Their body, `clock` for blinks. `walks`: how the walk has them now, in
     /// the world.
     pub fn draws(&mut self, body: &mut GamePerson, clock: f32, walks: &Laid, near: bool) -> Vec<DynDraw> {
+        // Before their first step there is no pose at play yet.
+        if self.since == 0.0 {
+            return body.wears(walks.clone(), clock, Mat4::IDENTITY);
+        }
         let near_origin = self.go.at.with_y(0.0);
         let mut spec = self.player.pose(&body.person);
         spec.root_translation[0] -= near_origin.x;
@@ -316,6 +320,22 @@ mod tests {
     use crate::play::people::PLAYER;
     use crate::play::world::{test_layout, IslandWorld};
     use foreplay_people::Style;
+
+    /// The game goes twice as fast as they play, so a picture can come between beginning and the
+    /// first step.
+    #[test]
+    fn they_are_seen_before_their_first_step() {
+        let world = IslandWorld::new(test_layout());
+        let mut court = Court::in_town(&Places::new(test_layout()), &world, &super::super::crowd::streets(test_layout())).expect("room for a court");
+        let mut body = GamePerson::named(PLAYER, 300).unwrap();
+        let mut b = Baller::new(&body.person, &MotionLibrary::own(&Style::default()), 2).unwrap();
+        let walks = body.lay(&foreplay_people::PoseSpec::rest(), Vec3::ZERO, Quat::IDENTITY).unwrap();
+        b.begin(&body.person, court.line(), 0.0, 5);
+        for i in 0..4 {
+            assert!(!b.draws(&mut body, 0.0, &walks, false).is_empty(), "after {i} steps");
+            b.step(1.0 / 120.0, &mut court, &world, None);
+        }
+    }
 
     /// There is a court in town, and somebody plays on it by themselves and by
     /// the keys: the ball stays on the court, shots fall, and in the end it

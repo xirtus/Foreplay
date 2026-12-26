@@ -8,7 +8,7 @@
 use crate::coat::{Skin, Spot, noise, smooth};
 use crate::fox_coat::{along, stroke};
 use crate::muscle::surface;
-use crate::paws::{On, Skull};
+use crate::paws::{On, Row, Skull};
 use crate::plan::{Flesh, Plan, bone, bone::*, dice, mirror};
 use crate::wild_coat::{Place, Wild, blend};
 use On::{Mid, Side};
@@ -238,7 +238,9 @@ impl Plan {
                 flush: false,
             });
         }
-        for (on, a, b, ra, rb, wide, soft) in SKULL.head() {
+        // Only a bull has the stumps on which antlers grow.
+        let rows: Vec<Row> = SKULL.rows.iter().copied().filter(|r| bull || r.2[2] < 200.0).collect();
+        for (on, a, b, ra, rb, wide, soft) in SKULL.place(&rows) {
             let both = matches!(on, Side(_));
             for side in 0..=usize::from(both) {
                 let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };

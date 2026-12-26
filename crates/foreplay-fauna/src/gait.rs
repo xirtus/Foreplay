@@ -519,7 +519,6 @@ impl Walker {
         self.feet.map(|f| f.shown())
     }
 
-    /// Move on by `dt`. `ground` gives the height of the ground at x, z.
     /// Puts it somewhere else in the middle of its movement, turned by `turn` about the upright.
     pub fn bring(&mut self, to: Vec3, turn: f32) {
         let was = self.at;
@@ -534,16 +533,19 @@ impl Walker {
         self.yaw += turn;
     }
 
+    /// Move on by `dt`. `ground` gives the height of the ground at x, z.
     pub fn step(&mut self, dt: f32, want: &Intent, ground: impl Fn(Vec2) -> f32) {
-        // Leaps, fights and falls are too fast for the steps of a game, small ones most of all.
+        // Leaps, fights, falls and dragging are too fast for the steps of a game, small ones most of all.
         let quick = (0.85 / self.plan.hip).max(1.0).sqrt();
-        let wild = self.fall.is_some() || self.grip.is_some() || self.leap.is_some();
+        let wild = self.fall.is_some() || self.grip.is_some() || self.leap.is_some() || self.load.is_some();
         let parts = if wild { (dt * quick / 0.012).ceil().max(1.0) } else { 1.0 };
         for _ in 0..parts as usize {
             self.stride_on(dt / parts, want, &ground);
             self.toes(dt / parts);
             self.reins(dt / parts);
         }
+        // It is told every step how far to open its jaws.
+        self.gape[2] = 0.0;
     }
 
     /// In a sharp turn, or as it sets off with something heavy, its body may get away

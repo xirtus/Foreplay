@@ -140,7 +140,9 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
         // Gravity, and slime that slows everything.
         let keep = if last { 0.5 } else { 0.90 };
         for i in 0..n {
-            let v = ((at[i] - was[i]) * keep).clamp_length_max(0.012);
+            // Pressing them apart may lift them, but never throws them up.
+            let v = (at[i] - was[i]) * keep;
+            let v = (v - round.down * v.dot(round.down).min(0.0)).clamp_length_max(0.012);
             was[i] = at[i];
             at[i] += v + round.down * 0.0007;
         }
@@ -220,7 +222,8 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
                 }
                 let gap = (round.above)(q) - 0.9 * r[i];
                 if gap < 0.0 {
-                    q += round.down * gap;
+                    // Up from the ground, but sideways off a leg.
+                    q -= rise(q, 0.004, round.above).normalize_or(-round.down) * gap.max(-0.03);
                 }
                 q
             });
