@@ -1,0 +1,29 @@
+{
+  "id": "town-lives",
+  "name": "A town that lives by itself",
+  "category": "world",
+  "summary": "People of the hill town with a home behind a real front door, a job, meals, money, sleep, friends and love. Eris decides what each does and why; a few have a body that walks there, sits down at the café, stands and talks, and goes home. A day takes an hour. Whoever is inside a house is not drawn yet.",
+  "status": "experimental",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/lives.rs",
+    "crates/foreplay-showcase/src/play/footpaths.rs",
+    "crates/foreplay-showcase/src/play/crowd.rs"
+  ],
+  "entry": [
+    "Lives",
+    "Crowd::live_here",
+    "Footpaths"
+  ],
+  "depends": [
+    "eris",
+    "town-things"
+  ],
+  "tags": [
+    "sandbox",
+    "npc"
+  ],
+  "docs": [
+    "crates/foreplay-eris/README.md"
+  ]
+}

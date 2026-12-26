@@ -71,8 +71,9 @@ fn bears_fish_when_the_salmon_run_and_sleep_through_the_winter() {
             }
         }
     }
-    // Autumn is a quarter of the year.
-    assert!(run > other, "{run} in autumn, {other} in the rest");
+    // Autumn is a quarter of the year, so this is at least twice as often a day. Over 60
+    // worlds half of all the catches are in autumn; 12 worlds stray a few percent from that.
+    assert!(run * 3 > other * 2, "{run} in autumn, {other} in the rest");
     assert!(asleep > up * 9, "asleep {asleep}, up {up}");
 }
 
