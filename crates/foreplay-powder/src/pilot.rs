@@ -5,12 +5,64 @@
 //! Somebody who skis by themselves: linked turns down a line, in a rhythm of their own, wider when it
 //! gets too fast, and round what stands in the way.
 
-use crate::ski::{Skier, Wish};
+use crate::ski::{GRAVITY, Skier, Wish};
 use bevy_math::{Vec2, Vec3};
+use foreplay_motion::trick::{BACK_FULL, IRON_CROSS, Trick};
 use std::f32::consts::{PI, TAU};
+
+/// A lip to jump off, as somebody sees it who comes down to it.
+#[derive(Clone, Copy, Debug)]
+pub struct Jump {
+    pub lip: Vec3,
+    /// The way it throws them, and how steep, radians over the level.
+    pub yaw: f32,
+    pub up: f32,
+    /// How much the landing falls for each metre, and how high the lip is over it.
+    pub fall: f32,
+    pub high: f32,
+    pub wide: f32,
+}
+
+impl Jump {
+    /// Seconds in the air for a speed at the lip, legs and all.
+    #[must_use]
+    pub fn air(&self, speed: f32) -> f32 {
+        let (over, on) = (speed * self.up.sin() + SPRING, speed * self.up.cos());
+        let rise = over + self.fall * on;
+        (rise + (rise * rise + 2.0 * GRAVITY * self.high).sqrt()) / GRAVITY
+    }
+
+    /// The speed at the lip that gives so many seconds.
+    #[must_use]
+    pub fn speed(&self, air: f32) -> f32 {
+        ((0.5 * GRAVITY * air - self.high / air - SPRING) / (self.up.sin() + self.fall * self.up.cos())).max(0.0)
+    }
+}
+
+/// What a spring at the lip adds, m/s, as measured on our own [`Skier`].
+const SPRING: f32 = 0.6;
+/// The tricks they know, each off film, the wilder ones last, and how bold somebody has to be for it.
+const TRICKS: [(&Trick, f32); 2] = [(&IRON_CROSS, 0.45), (&BACK_FULL, 0.75)];
+/// How much longer or shorter than on film a flight may be for its trick.
+const FITS: [f32; 2] = [0.86, 1.22];
+
+/// Where they are with a jump.
+#[derive(Clone, Copy, Debug)]
+struct Off {
+    jump: usize,
+    trick: Option<(&'static Trick, bool)>,
+    flew: bool,
+    /// Seconds since they landed.
+    down: f32,
+}
 
 #[derive(Clone, Debug)]
 pub struct Pilot {
+    /// Lips they may take when they come by, and how bold they are: at 0 they only jump, near 1 they go for flips.
+    pub jumps: Vec<Jump>,
+    pub bold: f32,
+    off: Option<Off>,
+    took: usize,
     /// Down the hill, a point every few metres.
     pub line: Vec<Vec3>,
     /// The speed they like, m/s, and seconds for a turn to the left and one to the right.
@@ -44,7 +96,7 @@ fn wrap(a: f32) -> f32 {
 impl Pilot {
     #[must_use]
     pub fn new(line: Vec<Vec3>, fast: f32, beat: f32) -> Self {
-        Self { line, fast, beat, swing: 0.55, shun: vec![], mates: vec![], next: 0, phase: 0.0, side: 1.0, way: 0.0, bends: 0.0, turn: 0.0 }
+        Self { jumps: vec![], bold: 0.0, off: None, took: 0, line, fast, beat, swing: 0.55, shun: vec![], mates: vec![], next: 0, phase: 0.0, side: 1.0, way: 0.0, bends: 0.0, turn: 0.0 }
     }
 
     #[must_use]
@@ -98,8 +150,95 @@ impl Pilot {
         best.1
     }
 
+    /// The trick for a flight: the wildest they dare that has its time there. The way round changes from one to the next.
+    fn trick(&self, air: f32) -> Option<(&'static Trick, bool)> {
+        TRICKS.iter().rev().find(|(t, needs)| self.bold >= *needs && (FITS[0]..FITS[1]).contains(&(air / t.lasts()))).map(|(t, _)| (*t, self.took % 2 == 1))
+    }
+
+    /// Metres from somebody to a lip, how far they are to the left of its middle, and how fast they will be there
+    /// if they let it run.
+    fn seen(j: &Jump, s: &Skier) -> (f32, f32, f32) {
+        let on = Vec2::new(j.yaw.sin(), j.yaw.cos());
+        let to = Vec2::new(j.lip.x - s.at.x, j.lip.z - s.at.z);
+        // Snow and air take about a sixth of what the hill gives, as measured on our own [`Skier`].
+        let run = s.speed().powi(2) + 2.0 * GRAVITY * 0.85 * (s.feet().y - j.lip.y);
+        (to.dot(on), -to.dot(Vec2::new(on.y, -on.x)), run.max(0.0).sqrt())
+    }
+
+    /// What they have in mind for a lip: how long they want to fly.
+    fn mind(&self) -> f32 {
+        TRICKS.iter().rev().find(|(_, needs)| self.bold >= *needs).map_or(1.4, |(t, _)| t.lasts())
+    }
+
+    /// The lip they are coming to, if there is one: the way to go, how fast, and how wide they may still swing.
+    fn comes(&self, s: &Skier) -> Option<(f32, f32, f32)> {
+        self.jumps.iter().find_map(|j| {
+            let (far, side, _) = Self::seen(j, s);
+            if !(0.0..60.0).contains(&far) || side.abs() > 4.0 + 0.5 * far {
+                return None;
+            }
+            // Too late to come straight: past it, on the side where they are.
+            if far < 7.0 {
+                return Some((j.yaw + 0.6 * side.signum(), self.fast, 0.3));
+            }
+            let lip = j.speed(self.mind());
+            let fast = (lip * lip - 2.0 * GRAVITY * 0.85 * (s.feet().y - j.lip.y)).max(0.0).sqrt();
+            let fast = if far < 40.0 { fast.clamp(3.5, self.fast.max(9.0)) } else { self.fast };
+            Some((j.yaw - (side / (0.45 * far).max(3.0)).atan(), fast, ((far - 6.0) / 40.0).clamp(0.12, 1.0)))
+        })
+    }
+
+    /// Straight at a lip, off it, and down on the other side.
+    fn jump(&mut self, dt: f32, s: &Skier) -> Option<Wish> {
+        let flat = Vec2::new(s.velocity.x, s.velocity.z);
+        let way = if flat.length() > 0.5 { flat.x.atan2(flat.y) } else { s.yaw };
+        if self.off.is_none() {
+            let jump = self.jumps.iter().position(|j| {
+                let (far, side, lip) = Self::seen(j, s);
+                // On line, or not at all.
+                let there = side + far * wrap(way - j.yaw).tan();
+                (5.0..9.0 + 0.6 * s.speed()).contains(&far) && there.abs() < 0.30 * j.wide && side.abs() < 0.5 * j.wide && lip > 3.0
+            })?;
+            self.off = Some(Off { jump, trick: None, flew: false, down: 0.0 });
+        }
+        let mut off = self.off?;
+        let j = self.jumps[off.jump];
+        let (far, side, lip) = Self::seen(&j, s);
+        let speed = s.speed();
+        let wish = if s.air > 0.08 && far < 0.5 && off.down == 0.0 {
+            off.flew = true;
+            Wish { trick: off.trick, ..Wish::default() }
+        } else if off.flew || far < -1.0 {
+            // They let it run out before they turn again.
+            off.down += dt;
+            Wish { turn: (-1.2 * wrap(way - j.yaw)).clamp(-0.4, 0.4), ..Wish::default() }
+        } else {
+            let goal = -(side / (0.45 * far).max(3.0)).atan();
+            let turn = (2.2 * (wrap(j.yaw - way) + goal)).clamp(-0.8, 0.8) * (far / 3.0).clamp(0.0, 1.0);
+            let over = lip - j.speed(self.mind());
+            if far < 0.45 * speed && off.trick.is_none() {
+                off.trick = self.trick(j.air(lip));
+            }
+            let pop = if far < 0.12 * speed { 1.0 } else if far < 4.0 { 0.33 } else { 0.0 };
+            let (brake, tuck) = if far > 4.0 { ((0.4 * over).clamp(0.0, 0.5) * (1.0 - 2.5 * turn.abs()).max(0.0), (-0.5 * over).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
+            Wish { turn, brake, tuck, pop, trick: off.trick, ..Wish::default() }
+        };
+        self.off = Some(off);
+        if off.down > 0.7 {
+            self.off = None;
+            self.took += 1;
+            (self.phase, self.side) = (0.0, if self.took % 2 == 1 { 1.0 } else { -1.0 });
+            self.way = way;
+        }
+        Some(wish)
+    }
+
     /// What they want now.
     pub fn step(&mut self, dt: f32, s: &Skier) -> Wish {
+        if let Some(w) = self.jump(dt, s) {
+            self.turn = w.turn;
+            return w;
+        }
         let at = Vec2::new(s.at.x, s.at.z);
         let flat = Vec2::new(s.velocity.x, s.velocity.z);
         let speed = flat.length();
@@ -119,9 +258,11 @@ impl Pilot {
         let along = along.x.atan2(along.y);
         let home = along + wrap(to.x.atan2(to.y) - along).clamp(-0.6, 0.6);
         let way = if speed > 0.5 { flat.x.atan2(flat.y) } else { s.yaw };
+        // Before a lip they come onto its line, as fast as it asks for, in smaller and smaller turns.
+        let (home, fast, wide) = self.comes(s).unwrap_or((home, self.fast, 1.0));
         // Too fast: further across the hill, too slow: straight down.
-        let over = (speed / self.fast - 1.0).clamp(-0.8, 0.8);
-        let swing = (self.swing * (1.0 + 1.5 * over)).clamp(0.10, 1.15);
+        let over = (speed / fast - 1.0).clamp(-0.8, 0.8);
+        let swing = (self.swing * (1.0 + 1.5 * over)).clamp(0.10, 1.15) * wide;
         self.phase += dt;
         let off = wrap(way - home);
         // A turn is over when they have swung far enough, or when it has lasted long enough; never before
@@ -134,11 +275,16 @@ impl Pilot {
         let ease = (self.phase / (0.22 * self.beat)).min(1.0);
         let pull = (0.9 * (self.side * swing - off) * self.side).clamp(0.15, 1.0);
         // From the middle of a turn on is where speed is lost.
-        let brake = if far > -0.5 * swing { (4.0 * (speed / self.fast - 1.0)).clamp(0.0, 0.8) } else { 0.0 };
+        let brake = if far > -0.5 * swing { (4.0 * (speed / fast - 1.0)).clamp(0.0, 0.8) } else { 0.0 };
+        // A lip that comes too fast wants a check: skis across, on the line they are on.
+        let checks = if wide < 0.9 && wrap(way - home).abs() < 0.45 { (1.2 * (speed / fast - 1.05)).clamp(0.0, 1.0) } else { 0.0 };
+        let brake = brake.max(checks);
         let rhythm = self.side * ease * (0.35 + 0.65 * pull);
         let bends = if speed > 1.0 { wrap(way - self.way) / dt * speed / HOLDS } else { 0.0 };
         self.way = way;
         self.bends += (bends.clamp(-1.0, 1.0) - self.bends) * (dt / 0.1).min(1.0);
+        // The last turns before a lip are none: they steer onto its line.
+        let rhythm = if wide < 0.5 { (2.0 * wrap(home - way)).clamp(-1.0, 1.0) } else { rhythm };
         let turn = self.free(at, way, speed, rhythm, home);
         self.turn = turn;
         if turn * self.side < -0.3 {
@@ -217,6 +363,47 @@ mod tests {
             }
             println!("from {drop} m up {deep:.1} m deep, and 20 m on after {t:.1} s at {:.1} m/s", s.speed());
             assert!(deep > 0.8 && t < 30.0, "{deep} {t} at {:?}", s.at);
+        }
+    }
+
+    /// They come down in turns, see the lip, take it straight, and the trick has its time in the air.
+    #[test]
+    fn who_is_bold_flips_off_the_lip() {
+        use crate::rider::Rider;
+        use crate::slope::{Kicker, Slope};
+        let k = Kicker::booter(1.0, 34.0);
+        let slope = Slope { kicker: Some(k), ..Slope::new(28.0, 1.2, 220.0) };
+        for bold in [0.0, 0.5, 0.9] {
+            let mut cover = Cover::new(0.05);
+            let line: Vec<Vec3> = (0..45).map(|i| Vec3::new(0.0, 0.0, 2.0 * i as f32)).collect();
+            let mut pilot = Pilot::new(line, 8.0, 2.4);
+            pilot.bold = bold;
+            pilot.jumps = vec![k.jump(slope.fall)];
+            let mut r = Rider::new(foreplay_motion::duo::Build::plain(1.78), Skis::MOGUL, &slope, &cover, (0.0, 0.0), 0.0);
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 6.0;
+            let (mut air, mut over, mut aside, mut turns, mut side, mut lip) = (0.0f32, false, 0.0f32, 0, 0.0f32, 0.0);
+            let mut thinks = 0.0;
+            for _ in 0..(11 * 60) {
+                let w = pilot.step(1.0 / 60.0, &r.skier);
+                r.step(1.0 / 60.0, &w, &slope, &mut cover);
+                let s = &r.skier;
+air = air.max(s.air);
+                over |= (r.now.body.rot[0] * Vec3::Y).y < -0.7;
+                if s.at.z < k.lip[1] {
+                    aside = s.at.x - k.lip[0];
+                    (lip, thinks) = (s.speed(), pilot.jumps[0].air(s.speed()));
+                }
+                if w.turn.abs() > 0.3 && w.turn.signum() != side {
+                    side = w.turn.signum();
+                    turns += 1;
+                }
+                assert!(r.tumble.is_none(), "fell");
+            }
+            println!("bold {bold}: {turns} turns, {lip:.1} m/s and {aside:.2} m beside the middle at the lip, {air:.2} s in the air ({thinks:.2} thought), over {over}, on at {:.1} m/s, z {:.0}", r.skier.speed(), r.skier.at.z);
+            assert!(aside.abs() < 0.9 && turns >= 4, "beside the lip: {aside}, {turns}");
+            assert!((air - thinks).abs() < 0.25, "{air} {thinks}");
+            // Both tricks they know go over backwards.
+            assert_eq!(over, bold > 0.4);
         }
     }
 

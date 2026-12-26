@@ -203,7 +203,7 @@ pub struct Kicker {
 }
 
 /// Dug up snow of a landing, kg/m3.
-const CHOPPED: f32 = 130.0;
+pub(crate) const CHOPPED: f32 = 130.0;
 
 impl Kicker {
     /// One that friends dig in the mountains, about three metres high. On a slope of 28 degrees and with 8 m/s
@@ -211,6 +211,13 @@ impl Kicker {
     #[must_use]
     pub fn booter(x: f32, z: f32) -> Self {
         Self { lip: [x, z], up: 0.37, radius: 8.0, wide: 3.4, chops: [4.0, 24.0] }
+    }
+
+    /// As somebody sees it who comes down a slope that falls so much a metre.
+    #[must_use]
+    pub fn jump(&self, fall: f32) -> crate::pilot::Jump {
+        let high = self.high(fall, self.lip[0], self.lip[1]);
+        crate::pilot::Jump { lip: Vec3::new(self.lip[0], high - fall * self.lip[1], self.lip[1]), yaw: 0.0, up: self.up, fall, high, wide: self.wide }
     }
 
     /// How much snow it is at a place on a slope that falls so much a metre.

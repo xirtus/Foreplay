@@ -203,7 +203,8 @@ fn snow(p: Vec3, n: Vec3, c: Vec3, groomed: f32, px: f32) -> matsynth::snow::At 
         broken: c.y.clamp(0.0, 1.0),
         groomed: groomed * (1.0 - c.y).clamp(0.0, 1.0),
         thick,
-        under: (Vec3::new(0.15, 0.135, 0.125) * (0.45 + 0.55 * noise(p * 1.3) + 0.45 * noise(p * 6.0) + 0.30 * noise(p * 31.0))).into(),
+        // Granite: feldspar in it, water stains down it.
+        under: (Vec3::new(0.23, 0.225, 0.22).lerp(Vec3::new(0.25, 0.20, 0.17), noise(p * 0.7 + 9.0).powi(2)) * (0.35 + 0.50 * noise(p * Vec3::new(2.2, 0.35, 2.2) + 3.0) + 0.30 * noise(p * 11.0) + 0.35 * noise(p * 140.0))).into(),
         ..matsynth::snow::At::powder()
     }
 }
