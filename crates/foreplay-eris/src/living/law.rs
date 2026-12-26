@@ -43,15 +43,35 @@ impl World {
     }
 
     pub(crate) fn fight(&mut self, a: Id, b: Id, here: PlaceId, why: EventId) {
-        let e = self.note(What::Fought, a, Some(b), Some(here), why, 0);
+        if !self.fight_it_out(a, b, here, why) {
+            self.settle_fight(a, b, here, why);
+        }
+    }
+
+    /// Who wins, and how badly it ends, when nobody has to show it.
+    pub(crate) fn settle_fight(&mut self, a: Id, b: Id, here: PlaceId, why: EventId) {
         let strong = |w: &World, i: Id| {
             w.who(i).nature.bold + w.beings[i as usize].health
                 - (w.who(i).age as f32 - 30.0).max(0.0) * 0.012
                 - w.who(i).drunk * 0.3
         };
         let edge = strong(self, a) - strong(self, b) + self.rng.range(-0.5, 0.5);
-        let (won, lost) = if edge > 0.0 { (a, b) } else { (b, a) };
+        let won = if edge > 0.0 { a } else { b };
         let (bad, small) = (self.rng.range(0.12, 0.48), self.rng.range(0.0, 0.16));
+        self.after_fight([a, b], won, [small, bad], here, why);
+    }
+
+    /// What comes of a fight that `won` has won. `hurts`: theirs, and the other's.
+    pub(crate) fn after_fight(
+        &mut self,
+        [a, b]: [Id; 2],
+        won: Id,
+        [small, bad]: [f32; 2],
+        here: PlaceId,
+        why: EventId,
+    ) {
+        let lost = if won == a { b } else { a };
+        let e = self.note(What::Fought, a, Some(b), Some(here), why, 0);
         self.hurt(lost, bad, Some(won), e);
         self.hurt(won, small, Some(lost), e);
         for (x, y) in [(a, b), (b, a)] {

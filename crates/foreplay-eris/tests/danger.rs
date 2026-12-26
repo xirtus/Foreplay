@@ -125,3 +125,41 @@ fn people_live_with_danger_and_off_the_land() {
     );
     assert_eq!(winter, 0, "no berries under the snow");
 }
+
+/// Where something happened in the afternoon, people come at other hours instead of not at all.
+#[test]
+fn people_learn_the_hour() {
+    // Visits to parks from 15 to 18 o'clock, and at all other hours.
+    let visits = |hours: Option<[u8; 8]>| {
+        let mut n = [0u32; 2];
+        for seed in [2, 5, 8, 11] {
+            let mut w = World::small(seed);
+            w.advance(5 * DAY);
+            let parks: Vec<u32> = (0..w.land.places.len() as u32)
+                .filter(|&p| w.land.places[p as usize].kind == PlaceKind::Park)
+                .collect();
+            for _ in 0..10 * 24 {
+                for b in &mut w.beings {
+                    if !matches!(b.soul, Soul::Person(_)) {
+                        continue;
+                    }
+                    if let Some(h) = hours {
+                        b.fear = parks.iter().map(|&p| (p, 0.9)).collect();
+                        b.bad_hours = parks.iter().map(|&p| (p, h)).collect();
+                    }
+                    let there = b.alive && b.trip.is_none() && parks.contains(&b.at);
+                    let bad = (15.0..18.0).contains(&hour(w.now));
+                    n[usize::from(!bad)] += u32::from(there);
+                }
+                w.advance(HOUR);
+            }
+        }
+        n
+    };
+    let calm = visits(None);
+    let learned = visits(Some([0, 0, 0, 0, 0, 255, 0, 0]));
+    println!("calm {calm:?}, learned {learned:?}");
+    let left = [0, 1].map(|k| f64::from(learned[k]) / f64::from(calm[k]));
+    assert!(left[0] < 0.6, "{left:?} of the visits left");
+    assert!(left[1] > 0.7, "{left:?} of the visits left");
+}

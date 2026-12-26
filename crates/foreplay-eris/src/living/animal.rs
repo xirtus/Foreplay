@@ -30,7 +30,7 @@ impl World {
             .map_or(0.0, |f| f.1)
     }
 
-    /// What this animal has learned to expect of a water at an hour, 0 to 1.
+    /// What somebody has learned to expect of a place at an hour, 0 to 1.
     pub(crate) fn expects_harm(&self, id: Id, place: PlaceId, at: Time) -> f32 {
         self.beings[id as usize]
             .bad_hours
@@ -41,11 +41,12 @@ impl World {
 
     /// How it went at a water at this hour. One bad time is learned nearly at once, and it
     /// takes many quiet ones to forget it. Hunters that change their hours are learned anew.
-    fn learns_hour(&mut self, id: Id, place: PlaceId, harm: f32) {
-        if self.is_person(id) || self.kind(place) != PlaceKind::Waterhole {
+    /// People learn the hours of a street the same way ([`World::peril_at`]).
+    pub(crate) fn learns_hour(&mut self, id: Id, place: PlaceId, at: Time, harm: f32) {
+        if !self.is_person(id) && self.kind(place) != PlaceKind::Waterhole {
             return;
         }
-        let part = part_of_day(self.now);
+        let part = part_of_day(at);
         let all = &mut self.beings[id as usize].bad_hours;
         let i = match all.iter().position(|h| h.0 == place) {
             Some(i) => i,
@@ -69,8 +70,8 @@ impl World {
 
     pub(crate) fn frighten(&mut self, id: Id, place: PlaceId, by: f32) {
         // A quarrel at the water is no reason to change one's hours, a hunter is.
-        if by >= 0.5 {
-            self.learns_hour(id, place, (by * 1.4).min(1.0));
+        if by >= 0.5 && !self.is_person(id) {
+            self.learns_hour(id, place, self.now, (by * 1.4).min(1.0));
         }
         let fear = &mut self.beings[id as usize].fear;
         match fear.iter_mut().find(|f| f.0 == place) {
@@ -711,7 +712,7 @@ impl World {
         match act {
             Act::Drink => {
                 self.beings[id as usize].thirst = 0.0;
-                self.learns_hour(id, at, 0.0);
+                self.learns_hour(id, at, self.now, 0.0);
                 self.tally.drinks += 1;
             }
             Act::Graze => {

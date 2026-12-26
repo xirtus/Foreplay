@@ -2,6 +2,7 @@
 
 use crate::brain::{Brain, End};
 use crate::inner::Habits;
+use crate::living::body::Brawl;
 use crate::living::circles::{Circle, Mayor, Race, Values};
 use crate::living::city::{Household, View};
 use crate::living::danger;
@@ -115,6 +116,7 @@ pub struct World {
     pub(crate) escorts: BTreeMap<(Id, Id), Time>,
     /// Whom the game shows: see [`crate::living::body`].
     pub(crate) bodied: Vec<Id>,
+    pub(crate) brawls: Vec<Brawl>,
     /// The other quarters, when this is one of a city, and who leaves for them.
     pub city: Option<View>,
     pub(crate) leaving: Vec<Household>,
@@ -238,6 +240,7 @@ impl World {
             lurking: Vec::new(),
             escorts: BTreeMap::new(),
             bodied: Vec::new(),
+            brawls: Vec::new(),
             city: None,
             leaving: Vec::new(),
             lying: BTreeMap::new(),
@@ -747,7 +750,7 @@ impl World {
     fn wake(&mut self, id: Id) {
         self.own_dice(id.into());
         self.feel(id);
-        if !self.beings[id as usize].alive {
+        if !self.beings[id as usize].alive || self.holds_for_fight(id) {
             return;
         }
         if let Some(t) = &self.beings[id as usize].trip {
@@ -824,6 +827,8 @@ impl World {
                     f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
                 }
                 b.fear.retain(|f| f.1 > 0.05);
+                let fear = &b.fear;
+                b.bad_hours.retain(|h| fear.iter().any(|f| f.0 == h.0));
                 // The town has taps. Only the wild has thirst.
                 if b.trip.is_none() {
                     b.thirst = 0.0;

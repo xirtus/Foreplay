@@ -35,6 +35,7 @@ pub mod audio;
 pub mod traffic;
 pub mod crowd;
 pub mod footpaths;
+pub mod brawl;
 pub mod lives;
 pub mod stands;
 pub mod dancers;

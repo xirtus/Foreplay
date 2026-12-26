@@ -219,7 +219,12 @@ pub struct SkinCoat {
     source: Vec<u32>,
     /// Pigment, 0 fair .. 1 deep.
     melanin: f32,
+    /// How much blood shows when no [`GameSkin`] says it, -1 drained .. 3 deep.
+    pub blood: f32,
 }
+
+/// Blood under the skin of somebody well and at rest outdoors.
+pub const ROSY: f32 = 0.25;
 
 impl SkinCoat {
     /// `skin` is the colour of the bare skin at every vertex drawn, also under
@@ -249,7 +254,7 @@ impl SkinCoat {
                 p
             })
             .collect();
-        Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, source: m.source, melanin }
+        Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, source: m.source, melanin, blood: ROSY }
     }
 
     /// Draws the wrinkles in place `who` ([`Wrinkled::who`]) on this skin; 0 for none.
@@ -264,7 +269,9 @@ impl SkinCoat {
     pub fn dress(&self, (positions, normals): (&[[f32; 3]], &[[f32; 3]]), indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
         let place = |i: usize, p: &Packed| p.vertex(positions[i], normals[i]);
         let Some(now) = skin.map(|s| &s.now).filter(|n| !n.folds.is_empty()) else {
-            return (workers::list(self.fixed.len(), |i| place(i, &self.fixed[i])), indices.to_vec());
+            let mut calm = Packed::default();
+            calm.look(self.blood, &SkinVertex::default());
+            return (workers::list(self.fixed.len(), |i| place(i, &self.fixed[i].and(&calm))), indices.to_vec());
         };
         let looks: Vec<Packed> = workers::list(now.look.len(), |i| {
             let f = &now.look[i];

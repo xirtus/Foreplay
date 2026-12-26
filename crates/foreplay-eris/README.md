@@ -156,6 +156,9 @@ for id in world.near(player, 300.0) {
   `world.walks_to(id)`, and the life waits until you call `world.there(id)`. Sitting down, talking
   and going in at a door are then the body's business. `rules.outdoors = 1.0` makes people eat and
   sit outside more, where the player can see them.
+- **A fight you show yourself**: when two with bodies come to blows outside their homes, `world.brawls()` says who, where and
+  over what, and both wait. Say how it ended with `world.fought(won, lost, hurts)`, or `parted(id)`; the wounds, the grudge, the
+  witnesses, the police and the way to the clinic follow. `world.attacks(a, b)` starts one.
 - **What happened:** `world.tell()`, `world.life_of(id)`, `world.book.stories(n)`, `world.book.back(event)`.
 
 ### Fernbank Island: a town you can watch

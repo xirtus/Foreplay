@@ -8,6 +8,7 @@
 //!
 //! What cannot be seen yet: rooms. Whoever is inside a house is not drawn.
 
+use super::brawl::{ROOM, STANCE};
 use super::footpaths::Footpaths;
 use super::rpg::nav::NavGraph;
 use super::stands::{Spot, Stands};
@@ -18,6 +19,7 @@ use foreplay_eris::cast::Who;
 use foreplay_eris::living::land::{PlaceId, PlaceKind};
 use foreplay_eris::living::life::{Act, DAY, HOUR, Id, Mode, Time};
 use foreplay_eris::living::plan::{Lot, Plan, Way};
+use foreplay_eris::living::ways::Part;
 use foreplay_eris::living::World;
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::duo::Place;
@@ -62,6 +64,8 @@ pub enum Aim {
     At(Spot),
     /// About the plaza, as they like.
     Out,
+    /// To fight with somebody: here, facing this way.
+    Fights(Vec2, f32),
     /// Somebody takes them there: not on their own feet.
     Taken,
 }
@@ -77,6 +81,8 @@ pub struct Lives {
     kept: Vec<Option<(PlaceId, Spot)>>,
     /// Where two can stand and talk, and which walkers do.
     chats: Vec<([usize; 2], Option<[usize; 2]>)>,
+    /// Open spots on the plaza with room for a fight.
+    rings: Vec<Vec2>,
     plaza: (Vec2, f32),
     hour: f32,
     /// Seconds not yet lived.
@@ -188,6 +194,7 @@ impl Lives {
             of_lot[firsts[4]].push(stands.there_is(knacks::bench(0.50, 2), *at, *yaw, 0.9));
         }
         let chats = Self::room_to_talk(plaza, world, stands);
+        let rings = Self::room_to_fight(plaza, world, stands);
 
         let scenes = cut.places.iter().map(|lot| match lot {
             Some(l) => Scene { door: doors[*l as usize], seats: of_lot[*l as usize].clone() },
@@ -204,7 +211,7 @@ impl Lives {
         for id in &who {
             town.embody(*id);
         }
-        Some(Self { world: town, paths, kept: vec![None; who.len()], who, scenes, chats, plaza, hour, rest: 0.0 })
+        Some(Self { world: town, paths, kept: vec![None; who.len()], who, scenes, chats, rings, plaza, hour, rest: 0.0 })
     }
 
     /// Free spots on the plaza for two.
@@ -229,6 +236,85 @@ impl Lives {
             out.push(([true, false].map(|first| stands.there_is(knacks::chat(APART, first), at, a, 0.0)), None));
         }
         out
+    }
+
+    /// Open spots on the plaza, clear of tables, benches and those who talk.
+    fn room_to_fight((mid, round): (Vec2, f32), world: &dyn WorldQuery, stands: &Stands) -> Vec<Vec2> {
+        let mut out: Vec<Vec2> = Vec::new();
+        for i in 0..600 {
+            let p = mid + Vec2::from_angle(i as f32 * 2.399) * round * (0.92 * ((i as f32 + 0.5) / 600.0).sqrt());
+            let y = world.height(p.x, p.y);
+            let clear = |k: usize| {
+                let q = p + Vec2::from_angle(k as f32 * 0.524) * ROOM * if k < 12 { 1.0 } else { 0.5 };
+                let h = world.height(q.x, q.y);
+                (h - y).abs() < 0.12 && !world.blocked(Vec3::new(q.x, h, q.y), 0.35)
+            };
+            let taken = stands.stands.iter().any(|s| s.at.xz().distance(p) < s.wide + ROOM + 0.3) || stands.band.as_ref().is_some_and(|b| b.at.xz().distance(p) < super::band::WIDE + ROOM);
+            if !taken && out.iter().all(|o| o.distance(p) > 2.0 * ROOM) && (0..24).all(clear) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// Which two walkers have come to blows, in the order of the world's list.
+    pub fn brawls(&self) -> Vec<[usize; 2]> {
+        let walker = |id: Id| self.who.iter().position(|w| *w == id);
+        self.world.brawls().iter().filter_map(|b| Some([walker(b.two[0])?, walker(b.two[1])?])).collect()
+    }
+
+    /// Two walkers who are neither at home nor on the way.
+    pub fn two_about(&self) -> Option<[usize; 2]> {
+        let about = |i: &usize| {
+            let (act, place, mode) = self.doing(*i);
+            mode.is_none() && !matches!(act, Act::Sleep | Act::Heal | Act::Jail) && self.world.kind(place) != PlaceKind::Home
+        };
+        let mut all = (0..self.who.len()).filter(about);
+        Some([all.next()?, all.next()?])
+    }
+
+    /// Where walker `i` goes for the fight they are in: "outside".
+    fn ring(&self, i: usize) -> Option<(Vec2, f32)> {
+        let id = self.who[i];
+        let b = self.world.brawls().iter().find(|b| b.two.contains(&id))?;
+        let from = self.scenes[b.place as usize].door.at;
+        // Each fight has a place of its own.
+        let nth = self.world.brawls().iter().position(|o| o == b)?;
+        let mut near: Vec<Vec2> = self.rings.clone();
+        near.sort_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)));
+        let mid = *near.get(nth.min(near.len().checked_sub(1)?))?;
+        let out = (mid - from).normalize_or(Vec2::X).perp() * if b.two[0] == id { 1.0 } else { -1.0 };
+        Some((mid + out * STANCE, (-out.x).atan2(-out.y)))
+    }
+
+    /// How strong and how bold walker `i` is in a fight, 0 to 1.
+    pub fn mettle(&self, i: usize) -> (f32, f32) {
+        let id = self.who[i];
+        let (b, p) = (&self.world.beings[id as usize], self.world.who(id));
+        let strong = 0.75 * b.health + 0.25 - (p.age as f32 - 30.0).max(0.0) * 0.012 - 0.3 * p.drunk;
+        (strong.clamp(0.0, 1.0), (0.5 * p.nature.bold + 0.5 * p.nature.hot + 0.3 * p.drunk).clamp(0.0, 1.0))
+    }
+
+    /// How much the left and the right leg of walker `i` hurt to stand on, 0 to 1.
+    pub fn sore_legs(&self, i: usize) -> [f32; 2] {
+        let mut sore = [0.0f32; 2];
+        for j in self.world.who(self.who[i]).injuries.iter().filter(|j| j.part == Part::Leg) {
+            // Eris does not say which leg it is; it stays the same one.
+            let k = j.event as usize % 2;
+            sore[k] = sore[k].max(j.bad);
+        }
+        sore
+    }
+
+    /// How ill or hurt walker `i` looks, 0 to 1.
+    pub fn pale(&self, i: usize) -> f32 {
+        // GUESS: nobody shows it before a third of their health is gone.
+        ((0.7 - self.world.beings[self.who[i] as usize].health) / 0.5).clamp(0.0, 1.0)
+    }
+
+    /// Walker `won` has beaten `lost`; what it cost each of their health.
+    pub fn fought(&mut self, won: usize, lost: usize, hurts: [f32; 2]) {
+        self.world.fought(self.who[won], self.who[lost], hurts);
     }
 
     /// `n` grown people with work who know each other and live near each other.
@@ -322,6 +408,10 @@ impl Lives {
         if !alive || mode.is_some_and(|m| m != Mode::Walk) {
             self.lets_go(i, stands);
             return Aim::Taken;
+        }
+        if let Some((at, yaw)) = self.ring(i) {
+            self.lets_go(i, stands);
+            return Aim::Fights(at, yaw);
         }
         if let Some((for_, spot)) = self.kept[i] {
             if for_ == place && self.sits(act, place) && !self.is_chat(&spot) {

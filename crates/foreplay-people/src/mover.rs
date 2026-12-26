@@ -48,6 +48,11 @@ impl MotionLibrary {
             runs: Arc::new(runs),
         }
     }
+
+    /// The clips themselves, for others who move on them.
+    pub fn database(&self) -> Arc<Database> {
+        self.db.clone()
+    }
 }
 
 /// One person's motion.
@@ -183,6 +188,12 @@ impl Mover {
     /// the caller: [`foreplay_motion::mood::Bearing::pace`].
     pub fn carries_mood(&mut self, feels: foreplay_motion::feeling::Feels) {
         self.reflex.mood = feels;
+    }
+
+    /// How much their left and right leg hurt to stand on, 0..1: on [`Self::follow_on`] they
+    /// limp. Their pace is up to the caller: [`foreplay_motion::reflex::Limp::pace`].
+    pub fn carries_hurts(&mut self, legs: [f32; 2]) {
+        self.reflex.sore = legs;
     }
 
     /// Was the last step [`Self::follow_on`]? Then poses are in the world,

@@ -778,10 +778,9 @@ impl World {
         });
         // Nobody goes for fun to where they are afraid.
         if !self.beings[id as usize].fear.is_empty() {
-            let night = 0.4 + 0.6 * dark(now);
             for o in &mut w.0 {
                 if [t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task) {
-                    let fear = self.fear_of(id, o.plan.place) * night;
+                    let fear = self.peril_at(id, o.plan.place, now);
                     o.with.push((f.fear, fear.min(1.0)));
                 }
             }

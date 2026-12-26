@@ -982,7 +982,9 @@ impl Cast {
         b.set(f.hunger, c.hunger);
         b.set(f.tired, 1.0 - c.stamina);
         let close = turn.is_offensive() && turn != CombatRoleToken::SuppressRanged;
-        b.set(f.turn, u8::from(close && c.range > 0.0).into());
+        // With a gun or with bare hands; animals have no turn to wait for.
+        let turns = c.range > 0.0 || matches!(c.role, Role::Fighter | Role::Companion);
+        b.set(f.turn, u8::from(close && turns).into());
         b.set(f.shot_at, u8::from(shot_at || now - c.hurt_at < 0.5).into());
         b.set(f.astray, leader.map_or(0.0, |l| l.1.distance(c.at)));
         let in_reach = gap <= c.reach * 1.15;
