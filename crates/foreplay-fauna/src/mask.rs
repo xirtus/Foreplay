@@ -160,19 +160,36 @@ pub(crate) fn of(who: crate::cat_coat::Cat) -> usize {
 /// A place on the lion's face, on another.
 pub(crate) fn carried(which: usize, p: [f32; 3]) -> [f32; 3] {
     if which == LION {
-        return p;
+        let p = Vec3::from_array(p);
+        return vec3(p.x * broad(p), p.y, p.z).into();
     }
     MASKS[which].ways()[0].carry(Vec3::from_array(p)).into()
 }
 
+/// How much broader a male lion's muzzle is at the pads of the whiskers than
+/// the places say that the other cats are carried from: 260 over 210 where his
+/// eyes are as far apart as on a photograph taken from the front.
+fn broad(p: Vec3) -> f32 {
+    1.0 + 0.20 * smooth(18.0, 58.0, p.x.abs()) * smooth(-128.0, -78.0, p.y) * smooth(74.0, 40.0, p.z) * smooth(-40.0, -8.0, p.z)
+}
+
+/// The place that [`broad`] takes to this one.
+fn slim(p: Vec3) -> Vec3 {
+    let back = |q: Vec3| vec3(p.x / broad(q), p.y, p.z);
+    back(back(back(p)))
+}
+
 /// A place on another face, on the lion's.
 pub(crate) fn as_lion(which: usize, p: Vec3) -> Vec3 {
-    traced(if which == LION { p } else { MASKS[which].ways()[1].carry(p) })
+    traced(if which == LION { slim(p) } else { MASKS[which].ways()[1].carry(p) })
 }
 
 /// Where a place on a cat's own face was when its marks were traced.
 pub(crate) fn before(which: usize, own: Vec3) -> Vec3 {
-    let lion = if which == LION { own } else { MASKS[which].ways()[1].carry(own) };
+    if which == LION {
+        return traced(slim(own));
+    }
+    let lion = MASKS[which].ways()[1].carry(own);
     own + (traced(lion) - lion) * (ball(which)[0] / ball(LION)[0])
 }
 
@@ -385,7 +402,7 @@ impl Mask {
             for p in LION_PLACES {
                 let throat = THROAT.iter().find(|t| maneless && t.0 == *p);
                 let p = Vec3::from_array(throat.map_or(*p, |t| t.1));
-                let p = if own { p } else { self.ways()[0].carry(p) };
+                let p = if own { vec3(p.x * broad(p), p.y, p.z) } else { self.ways()[0].carry(p) };
                 let [x, y, z] = (p - middle).to_array();
                 for side in [1.0, -1.0] {
                     if side > 0.0 || x > 0.0 {
@@ -410,7 +427,7 @@ impl Mask {
                     return r;
                 }
                 let p = middle + d * r;
-                r + size * lifted(if own { p } else { self.ways()[1].carry(p) })
+                r + size * lifted(if own { slim(p) } else { self.ways()[1].carry(p) })
             })
         })
     }
