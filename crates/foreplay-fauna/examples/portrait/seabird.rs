@@ -16,7 +16,7 @@ use foreplay_fauna::habits::Habit;
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
-use foreplay_fauna::{Feather3, Loft, cormorant, eagle, fowl, frigatebird, griffon, gull, chick, hawk, hen, pelican, penguin, tern, vulture};
+use foreplay_fauna::{Feather3, Loft, cormorant, crane, eagle, fowl, frigatebird, griffon, gull, chick, hawk, hen, pelican, penguin, tern, vulture};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -47,6 +47,7 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("tern", &tern::ELEGANT),
         ("eagle", &eagle::GOLDEN),
         ("hawk", &hawk::RED_TAILED),
+        ("crane", &crane::SANDHILL),
         ("vulture", &vulture::TURKEY),
         ("griffon", &griffon::WHITE_BACKED),
         ("frigatebird", &frigatebird::MAGNIFICENT),
@@ -1390,7 +1391,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             crate::yard::behind(d)
         } else if kind.flipper.is_some() {
             crate::penguin::behind(kind.who, d)
-        } else if ["golden eagle", "red-tailed hawk", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
+        } else if ["golden eagle", "red-tailed hawk", "sandhill crane", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
             hills(d)
         } else {
             sea(d)
@@ -1411,8 +1412,13 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             0.12,
         )
     } else {
+        // `SUN=x,y,z`: from where it shines on the photograph.
+        let said = std::env::var("SUN").ok().map(|s| {
+            let n: Vec<f32> = s.split(',').map(|v| v.parse().expect("SUN is three numbers")).collect();
+            vec3(n[0], n[1], n[2]).normalize()
+        });
         (
-            vec3(0.62, 0.78, 0.50),
+            said.unwrap_or(vec3(0.62, 0.78, 0.50)),
             vec3(3.4, 3.05, 2.5) * PI * 0.62,
             0.02,
         )

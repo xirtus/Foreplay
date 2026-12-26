@@ -23,7 +23,7 @@ use crate::hanger::{Hanger, finish};
 use crate::motion::Motion;
 use crate::person::{Person, PersonError};
 use crate::ready::{Kept, Ready, Rider};
-use crate::share::each;
+use crate::share::{both, each};
 use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
@@ -299,15 +299,18 @@ impl Attire {
     /// jump, or with `dt` 0, the clothes hang at rest; the same body again with `dt` 0 changes
     /// nothing.
     pub fn step(&mut self, mats: &[Affine], skin: &mut [[f32; 3]], dt: f32) {
-        self.ready.step(mats, skin, dt);
         self.mats.clear();
         self.mats.extend_from_slice(mats);
         self.skin.clear();
         self.skin.extend(skin.iter().map(|p| Vec3::from(*p)));
-        let mut under = self.skin.clone();
-        let n = normals(&self.skin, &self.edges);
-        self.gives.iter().for_each(|(i, by)| under[*i as usize] -= n[*i as usize] * *by);
-        self.close.iter().for_each(|c| c.fitted.tuck(&mut under, 0.0045));
+        let (ready, seen, edges, gives, close) = (&mut self.ready, &self.skin, &self.edges, &self.gives, &self.close);
+        let ((), under) = both(|| ready.step(mats, skin, dt), || {
+            let mut under = seen.clone();
+            let n = normals(seen, edges);
+            gives.iter().for_each(|(i, by)| under[*i as usize] -= n[*i as usize] * *by);
+            close.iter().for_each(|c| c.fitted.tuck(&mut under, 0.0045));
+            under
+        });
         skin.iter_mut().zip(under).for_each(|(s, p)| *s = p.to_array());
     }
 
@@ -609,6 +612,36 @@ mod tests {
             println!("{worn}: at {looks} looks some was left out, at most {most} %");
             assert!(most < 12, "{worn}: {most} % of a boot is gone");
         }
+    }
+
+    /// A person whose clothes are worked out on several threads looks the same as on one, to the last bit.
+    #[cfg(feature = "parallel")]
+    #[test]
+    fn clothes_are_the_same_on_several_threads() {
+        let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let mut one = Attire::new(&p, &Outfit::parse("jeans, black t-shirt, denim jacket, court sneakers").unwrap(), 0.03, false, &|| true).unwrap().unwrap();
+        let mut many = one.clone();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let mut spent = [[0.0f32; 3]; 2];
+        for k in 0..60 {
+            let mats = p.bone_matrices(&Motion::Walk.pose(&p.anatomy, k as f32 / 60.0)).unwrap();
+            let skin = p.skin(&mats);
+            let look = |a: &mut Attire| {
+                let (mut skin, t) = (skin.clone(), Instant::now());
+                a.step(&mats, &mut skin, 1.0 / 60.0);
+                let step = t.elapsed();
+                let drawn: Vec<_> = a.draws().into_iter().map(|d| (d.at, d.normals, d.tris.into_owned())).collect();
+                let draws = t.elapsed() - step;
+                let surface = p.surface(&skin);
+                (drawn, surface, [step, draws, t.elapsed() - step - draws].map(|t| t.as_secs_f32() * 1000.0 / 60.0))
+            };
+            let (a, b) = (look(&mut one), pool.install(|| look(&mut many)));
+            assert!(a.0 == b.0 && a.1 == b.1, "step {k}");
+            for (s, t) in spent.iter_mut().zip([a.2, b.2]) {
+                s.iter_mut().zip(t).for_each(|(s, t)| *s += t);
+            }
+        }
+        println!("clothes, their shapes, skin: {:.2?} ms on one thread, {:.2?} on four", spent[0], spent[1]);
     }
 
     /// A wide cuff goes with the leg inside it, however near the other one comes.
