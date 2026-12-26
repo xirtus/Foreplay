@@ -24,7 +24,7 @@ pollster = { workspace = true }
 image = { workspace = true, optional = true }
 foreplay-quarry = { path = "../foreplay-quarry", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263", optional = true }
+matsynth = { workspace = true, optional = true }
 
 [dev-dependencies]
 foreplay-quarry = { path = "../foreplay-quarry" }
@@ -53,7 +53,7 @@ foreplay-crumple = { path = "../foreplay-crumple" }
 foreplay-eris = { path = "../foreplay-eris", features = ["isla"] }
 winit = { workspace = true }
 # Paintings on the high vaults of the Gothic example.
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263" }
+matsynth.workspace = true
 bevy_math = { workspace = true }
 image = { workspace = true }
 # What the wrecking ball did, for the film.
