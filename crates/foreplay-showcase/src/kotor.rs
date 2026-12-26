@@ -309,7 +309,7 @@ impl Game for Kotor {
 
     fn frame(&mut self, _alpha: f32, t: f32) -> PlayFrame {
         let view = self.camera(t);
-        let (mut draws, mut textured) = self.garage.draws_all();
+        let (mut draws, mut textured) = self.garage.draws_all(Some((view.eye, view.fov_deg)));
         if !self.driving && !self.first_person {
             let world = NeptuneWater::new(&self.street, &self.sea);
             draws.extend(self.hero.pose(&self.avatar.anim(), &world, t));

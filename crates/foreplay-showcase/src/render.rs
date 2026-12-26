@@ -2022,6 +2022,14 @@ impl Renderer {
         self.water_rt.is_some()
     }
 
+    /// The moving meshes that have buffers of their own now, and where each was last drawn.
+    #[cfg(test)]
+    pub(crate) fn kept_meshes(&self) -> Vec<(Arc<Mesh>, Vec<Vec3>)> {
+        let c = &self.dyn_cache;
+        let at = |key: usize| c.items.iter().filter(|i| matches!(i.src, DynSrc::Cached(k) | DynSrc::Skinned { key: k, .. } if k == key)).map(|i| i.pos).collect();
+        c.meshes.iter().filter(|(_, e)| e.gpu.is_some()).filter_map(|(k, e)| Some((e._weak.upgrade()?, at(*k)))).collect()
+    }
+
     /// Whether people are sent as places and normals only ([`crate::gpu_move`]).
     #[cfg(test)]
     pub(crate) fn move_on_gpu(&mut self, on: bool) {
