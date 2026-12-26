@@ -761,6 +761,11 @@ impl Kind {
                 } else {
                     99.0
                 };
+                let fowl_down = self.fowl.is_some_and(|f| f.train.is_empty());
+                if fowl_down && from < open + 0.4 {
+                    // A bare ring round the eye, or the down hangs into it.
+                    return None;
+                }
                 let own_ = self.unbowed(flying, p);
                 let edge = if a < neck {
                     -self.bill.naked(own_)
@@ -821,7 +826,6 @@ impl Kind {
                 let loose = if scaly { 0.25 } else { 0.9 - 0.45 * stiff };
                 let mut f = vane(long * 1.2, long * slim, loose);
                 f.point = hackle;
-                let fowl_down = self.fowl.is_some_and(|f| f.train.is_empty());
                 let hackle_ = self.fowl.and_then(|fowl| (fowl.cut)(q, r));
                 let kind = if let Some(cut) = hackle_ {
                     // No two of them end at one height.
@@ -2256,6 +2260,7 @@ mod tests {
             &griffon::WHITE_BACKED,
             &fowl::COCK,
             &crate::hen::HEN,
+            &crate::chick::CHICK,
         ] {
             for flying in [false, true] {
                 let body = kind.trunk(flying);

@@ -621,17 +621,24 @@ impl Bird {
     }
 
     fn put(&mut self, mut f: Feather3, l: &Loft, rng: &mut Rng) {
-        if matches!(f.kind, DOWNY | THIGH) {
+        let chick = self.kind.fowl.is_some_and(|fowl| fowl.train.is_empty());
+        if matches!(f.kind, DOWNY | THIGH) || chick && matches!(f.kind, COVERT | MANTLE | TAIL | TERTIAL) {
             let size = self.kind.shut.long / 304.0;
             // A penguin has so many feathers that each needs only a few barbs.
-            let down = self.kind.fowl.is_some_and(|fowl| fowl.train.is_empty());
-            let (many, thick) = if down {
+            let (many, thick) = if chick {
                 (9, 0.46 / size)
             } else if self.kind.flipper.is_some() {
                 (6, 1.7)
             } else {
                 ((20.0 + 2.0 * f.vane.long / size) as usize, 1.0)
             };
+            if chick {
+                // Down hangs together in wisps, each its own way.
+                let q = vec2(f.root.x * 0.24, f.root.y * 4.6);
+                let wisp = vec2(noise(q), noise(q * 1.7 + 9.0)) * 2.0 - 1.0;
+                f.aim += 0.34 * wisp.x;
+                f.rise[1] *= 1.0 + 0.20 * wisp.y;
+            }
             let (kind, flying) = (self.kind, self.flying);
             let g = f.clone();
             let dye =
@@ -643,12 +650,16 @@ impl Bird {
             for c in self.tris[from..].iter_mut().flat_map(|t| &mut t.c) {
                 c.uv.x = hang;
             }
-            if down {
+            if chick {
                 // A chick has no feathers under it.
                 return;
             }
             f.rise[0] -= 0.1;
             f.rise[1] *= 0.6;
+        }
+        if chick {
+            // Its first quills are still rolled up in their sheaths.
+            f.vane.half = f.vane.half.map(|h| h * 0.42);
         }
         let rows = (f.vane.long / 2.8).clamp(4.0, 80.0) as usize;
         let mut grid = Vec::with_capacity((rows + 1) * 9);
@@ -1272,6 +1283,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             0.25,
         ),
         "back" => (vec3(1.7, 0.75, -1.9) * long, mid, 0.50, 5.0),
+        "past" => (vec3(2.9, 0.45, -1.9) * long, mid, 0.31, 5.0),
         "muscles" | "inside" => (vec3(3.4, 0.15, 0.7) * long, mid, 0.36, 3.0),
         "flank" => (vec3(3.6, 0.10, 0.0) * long, vec3(0.0, 0.33 * feet, 0.33 * tip[1]), 0.10, 5.0),
         "side" => (vec3(3.6, 0.10, 0.0) * long, mid, 0.31, 5.0),
@@ -1327,7 +1339,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         ),
         _ => (vec3(2.7, 0.22, 1.75) * long, mid, 0.40, 7.0),
     };
-    let view = if kind.fowl.is_some() && beat.is_none() && matches!(part, "side" | "rooster" | "back") { 0.74 * view } else { view };
+    let view = if kind.fowl.is_some() && beat.is_none() && matches!(part, "side" | "rooster" | "back" | "past") { 0.74 * view } else { view };
     let (eye, ahead) = (to + eye, -eye.normalize());
     let sea = surf(ahead);
     let hills = range(ahead);
