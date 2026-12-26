@@ -741,6 +741,34 @@ In a game: `person.feels = cast.feels(who)` on `play::people::GamePerson`, and i
 `raider_stills OUT feels 0 312 24`, then `persona_face_sweep OUT --cast Selene
 --feels OUT/feels.txt --idle 0.041667`.
 
+## Playing in the snow (`wade.rs`, `snowball.rs`)
+
+`wade::Wader` walks somebody through snow of any depth, from a packed path to over the
+knees. The snow decides: the game gives a function that says how high a boot stands with
+so much weight on it (`foreplay_snow::cover::Column::under`), a foot comes down on top and
+sinks until the snow holds, and the next one is pulled up out of its own hole before it goes
+ahead. `Wading::treads` says where the boots are, for tracks and what they throw up.
+
+`snowball::Thrower` is the same person with `order(Scoop | Throw(spot) | Duck | Hide | Rise)`
+and `struck(velocity, at)`. The hands go to where the snow really is, and the ball leaves the
+hand with the hand's own speed, at the moment the hand moves the way the ball must fly.
+
+| What | From where |
+| --- | --- |
+| Speed by depth | Pandolf, Haisman and Goldman 1976: terrain factor 1.30 + 0.082 for each cm of depth (2.5 at 15 cm, 4.1 at 35 cm) |
+| Longer steps in time, more bend in hip and knee | walking in loose sand, Journal of Experimental Biology, jeb246787 |
+| Shorter, flatter steps where it is slippery | Cham and Redfern 2002 |
+| Trunk, head and arms while throwing, ducking, crouching and lifting | CMU motion capture, subjects 141, 139 and 111 (mocap.cs.cmu.edu, funded by NSF EIA-0196217) |
+
+Guessed, because nobody seems to have measured it: how the arms balance in deep snow, how far
+the trunk goes over the standing foot, how high a leg is lifted before somebody rather pushes
+through (0.42 m), how fast somebody turns in deep snow, how a ball is turned and squeezed between
+the palms, how much the fingers add to the wrist's speed (1.15), and how somebody starts who is hit.
+
+Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
+`cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,
+or `fight`; with 0 rays it prints what happens when.
+
 ## Swimming
 
 `foreplay_motion::swim` makes front crawl, breaststroke, swimming under water,
