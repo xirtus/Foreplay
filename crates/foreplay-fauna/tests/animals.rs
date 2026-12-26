@@ -1404,7 +1404,8 @@ fn dogs_shut_their_eyes_to_sleep() {
 fn spots(body: &Body, (head, over): (usize, f32), now: &[(Vec3, Vec3, Vec3)], pose: &Pose) -> usize {
     let ball = &body.eyes[0];
     let (turn, start) = pose.joints[head];
-    let at = start + turn * (ball.at - body.rest[head]);
+    // (Shut, a ball sinks in.)
+    let at = if ball.bone == head { start + turn * (ball.at - body.rest[head]) } else { pose.joints[ball.bone].1 };
     let gaze = turn * ball.gaze;
     let side = gaze.any_orthonormal_vector();
     let up = gaze.cross(side);
@@ -1468,7 +1469,9 @@ fn lids_meet_over_every_eye() {
                 it.holds_eyes(Some(Glance { shut: [1.08; 2], ..Glance::default() }));
                 let shut = body.posed(&it.pose());
                 let open = body.posed(&open);
-                let seen = |now: &[(Vec3, Vec3, Vec3)], pose: &Pose| spots(&body, (bone::HEAD, -0.1), now, pose);
+                // (The flesh between an elephant's lids lies close behind the front of the ball.)
+                let over = if plan.name == "elephant" { 0.01 } else { -0.1 };
+                let seen = |now: &[(Vec3, Vec3, Vec3)], pose: &Pose| spots(&body, (bone::HEAD, over), now, pose);
                 let mut wide = Walker::new(&lids, Vec3::ZERO, 0.0);
                 wide.holds_eyes(Some(Glance::default()));
                 let (before, after) = (seen(&open, &wide.pose()), seen(&shut, &it.pose()));
