@@ -311,8 +311,9 @@ and others 2006 (anchovies), Portugal and others 2014 (ibis).
 it up; other kinds answer `false`. The hind feet come up under it in two steps each, the
 rump goes down until its flesh is on the ground, the heels lie flat and the forefeet stay.
 `Walker::washes(true)` lets a sitting cat lick a forepaw and wipe its face with it.
-`Head::Howl` puts the muzzle to the sky, sitting or standing. Dogs have no lower jaw that
-opens yet, so theirs stays shut.
+`Head::Howl` puts the muzzle to the sky, sitting or standing. A wolf from
+`Plan::with_jaws()` opens its mouth and shuts its eyes as it howls; foxes, coyotes and
+dogs have no lower jaw that opens yet, so theirs stays shut.
 
 | | Measured | Ours |
 | --- | --- | --- |
@@ -484,8 +485,8 @@ Look: `fauna_stills OUT.png puma walk 16 paw` (`hindpaw`), and `puma hunt 1 paw 
 
 ### Jaws, tearing, dragging (`Plan::with_jaws`, `Walker::tears`, `Walker::drags`)
 
-`Plan::puma(1).with_jaws()` is the same cat with a lower jaw that opens (all our cats;
-others stay as they are). Shut, its face is where it was, vertex for vertex. Grow the body
+`Plan::puma(1).with_jaws()` is the same cat with a lower jaw that opens (all our cats
+and both wolves; others stay as they are). Shut, its face is where it was, vertex for vertex. Grow the body
 from that plan and give the same plan to the `Walker`: it opens its jaws before it hits, shuts them on what
 it holds and chews by itself. `opens(radians)`, told every step, is for a roar or a yawn.
 
@@ -507,7 +508,11 @@ b.step(dt, &Intent::STAND, ground);
 - Big prey slides along beside the legs of the cat, its back to them, its neck lifted.
   Prey of less than a third of the cat's weight is lifted off the ground.
 
-The skull and teeth are the ones the faces were solved with. Guessed: how wide they gape (1.0
+The cats' skull and teeth are the ones the faces were solved with. The wolves' teeth were
+measured on a scanned wolf's skull (037_C_WOLF, CC0) that is laid into the head by eye and
+nose tip; their gums, their tongue and how far the lips draw back are by eye. A wolf from
+`with_jaws()` has the lids of `with_lids()` as well. Under the painted lips of our foxes,
+coyotes and dogs there is too little chin yet to hold teeth. Guessed: how wide they gape (1.0
 radians at the strike, 0.42 around a neck), how hard and how often they pull and shake,
 and the pace of a cat that drags. Chewing goes at 2.1 strokes a second for a puma, between
 the bounds that Virot and others (Scientific Reports 2017) give for a mammal of 60 kg.
