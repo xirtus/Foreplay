@@ -240,6 +240,8 @@ fn elk(s: &mut Set, herd: &Herd, eye: Vec3, fine: bool) {
 enum Lane {
     Line(Pilot),
     Bumps(f32, f32),
+    /// Straight down, tucked this much.
+    Race(f32),
 }
 
 struct Run {
@@ -360,14 +362,21 @@ impl Run {
             rider.skier.velocity = Vec3::Z * 1.6;
         }
         // In the bumps everybody has a trough of their own, now on one side of the first and now on the other.
-        let others = crew.iter().enumerate().skip(1).filter(|_| scene == "moguls").map(|(k, w)| {
+        let others = crew.iter().enumerate().skip(1).filter(|_| scene == "moguls" || scene == "rollers").map(|(k, w)| {
             let side = if k % 2 == 1 { 1.0 } else { -1.0 };
+            if scene == "rollers" {
+                // Side by side and behind each other, as in the clips of ski cross.
+                let start = [(1.9, 1.7), (-2.1, 3.4), (0.4, 5.6)][(k - 1) % 3];
+                let mut r = Rider::new(w.me.build().clone(), skis, &slope, &cover, (start.0, -start.1), 0.0);
+                r.skier.velocity = rider.skier.velocity * (1.0 + 0.012 * k as f32);
+                return (r, Lane::Race([0.9, 0.35, 0.0][(k - 1) % 3]));
+            }
             let home = from.0 + side * Moguls::FIELD.wide * k.div_ceil(2) as f32;
             let mut r = Rider::new(w.me.build().clone(), skis, &slope, &cover, (home, from.1 - 2.3 * k as f32), 0.0);
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" | "fall" | "tumble" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -389,6 +398,7 @@ impl Run {
                     p.step(DT, &r.skier)
                 }
                 Lane::Bumps(home, fast) => Moguls::FIELD.ride(&r.skier, *home, *fast, 0.0),
+                Lane::Race(tuck) => Wish { tuck: *tuck, ..Wish::default() },
             };
             r.step(DT, &wish, &self.slope, &mut self.cover);
             self.spray.throw(&r.skier, num("PUFF", 0.0003));
