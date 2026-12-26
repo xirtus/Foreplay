@@ -255,7 +255,7 @@ const KEEPS: f32 = 1.1;
 
 /// How far a cat's jaws are open as it strikes, and while it holds a neck between
 /// them, in radians. Both are guesses: no measured gape of a hunting cat was found.
-pub(super) const WIDE: f32 = 1.0;
+pub(crate) const WIDE: f32 = 1.0;
 const SHUT: f32 = 0.42;
 
 /// How far it shakes its head to each side as it tears, in leg lengths. A guess.

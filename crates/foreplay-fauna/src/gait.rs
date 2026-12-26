@@ -16,6 +16,7 @@ use std::f32::consts::{PI, TAU};
 
 mod hunt;
 pub use hunt::{Part, Pull, Trunk};
+pub(crate) use hunt::WIDE;
 
 /// What the head is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1300,7 +1301,7 @@ impl Walker {
         self.joint(pose, bone::NECK, bend(n[0] + nod, n[3] * 0.34 + w.kink[0]) * twist(bone::NECK));
         self.joint(pose, bone::NAPE, bend(n[1], n[3] * 0.30 + w.kink[1]) * twist(bone::NAPE));
         // Roaring or yawning it tips its head back. (One that bites aims with its teeth.)
-        let back = if self.leap.is_some() || self.grip.is_some() { 0.0 } else { 0.32 * ease((self.gape[0] / hunt::WIDE).clamp(0.0, 1.0)) };
+        let back = if self.leap.is_some() || self.grip.is_some() { 0.0 } else { 0.32 * crate::jaws::wide(self.gape[0]) };
         self.joint(pose, bone::HEAD, bend(n[2] - nod - back, n[3] * 0.36 + w.kink[2]) * Quat::from_rotation_z(self.cocked + w.roll));
     }
 
@@ -1399,7 +1400,7 @@ impl Walker {
         }
         if let Some(jaw) = self.plan.jaw() {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
-            self.plan.opens(&mut pose, ease((self.gape[0] / hunt::WIDE).clamp(0.0, 1.0)));
+            self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]));
         }
         for i in 0..4 {
             self.leg(&mut pose, i);
