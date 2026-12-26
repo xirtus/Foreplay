@@ -255,7 +255,8 @@ impl Skin {
         let side = p.q.x.signum() * smooth(3.0, 16.0, own.x);
         // The middle line wanders too.
         let across = own.x * p.q.x.signum() + 7.0 * noise(vec3(3.0, own.y / 13.0, own.z / 13.0), self.seed + 15) * smooth(78.0, 92.0, own.z);
-        let slant = vec3(across.abs(), own.y, own.z) + side * 3.4 * vec3(0.0, noise(own / 17.0, self.seed + 13), noise(own / 17.0, self.seed + 14));
+        let then = mask::before(mask::LEOPARD, own);
+        let slant = vec3(across.abs(), then.y, then.z) + side * 3.4 * vec3(0.0, noise(own / 17.0, self.seed + 13), noise(own / 17.0, self.seed + 14));
         // Hairs of both colours cross their edges.
         let wobble = 0.35 * p.w + 0.5 * noise(own / 2.6, self.seed + 12);
         // The rows on the pads are strings of beads, thinner than the spots.
