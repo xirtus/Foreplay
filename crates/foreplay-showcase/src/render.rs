@@ -1092,6 +1092,9 @@ impl Renderer {
             // SAFETY: wgpu gates its ray-query API behind this token; only used when the adapter
             // reports EXPERIMENTAL_RAY_QUERY, and FP_RT=0 opts out.
             experimental_features: if ray_query { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
+            // The island nearly fills 6 GB. In blocks of up to 256 MB more than 1 GB of that was
+            // held and never used, and what comes last then lands in slow memory across the bus.
+            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: 32 << 20..64 << 20 },
             ..Default::default()
         }))
         .map_err(|e| format!("device: {e:?}"))

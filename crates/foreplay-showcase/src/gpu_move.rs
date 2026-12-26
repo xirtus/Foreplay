@@ -95,6 +95,15 @@ fn pack(v: &Vertex) -> [u32; 4] {
     [v.pos[0].to_bits(), v.pos[1].to_bits(), v.pos[2].to_bits(), pack_normal(v.normal)]
 }
 
+/// The size of a new buffer when one of `has` bytes does not do for `need`: too small, or so large
+/// that it takes the graphics memory from others. A crowd comes and goes, so there is some room to
+/// both sides.
+fn size_for(has: u64, need: u64, most: u64) -> Option<u64> {
+    const STEP: u64 = 1 << 20;
+    let size = (need + need / 4).next_multiple_of(STEP).min(most.max(need));
+    (has < need || has > (size * 2).max(8 * STEP)).then_some(size)
+}
+
 struct Look {
     /// How many frames on end it was there, and the last one.
     streak: u32,
@@ -249,10 +258,8 @@ impl Mover {
     }
 
     fn room(device: &wgpu::Device, most: u64, slot: &mut Option<wgpu::Buffer>, need: u64, usage: wgpu::BufferUsages, label: &str) -> bool {
-        if slot.as_ref().is_some_and(|b| b.size() >= need) {
-            return false;
-        }
-        *slot = Some(device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: need.next_power_of_two().max(65536).min(most.max(need)), usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
+        let Some(size) = size_for(slot.as_ref().map_or(0, |b| b.size()), need, most) else { return false };
+        *slot = Some(device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
         true
     }
 
@@ -320,6 +327,17 @@ mod tests {
     fn mesh() -> Mesh {
         let v = |k: u32| Vertex { pos: [k as f32, 0.0, 1.0], normal: [0.0, 1.0, 0.0], uv: [0.1, k as f32], color: [0.5; 4], mat: 3, aux: 0.0, wind: 0.0, ao: 1.0 };
         Mesh { vertices: (0..9).map(v).collect(), indices: (0..9).collect() }
+    }
+
+    #[test]
+    fn buffers_grow_and_shrink_with_the_crowd() {
+        const MB: u64 = 1 << 20;
+        assert_eq!(size_for(0, 28 * MB, 128 * MB), Some(35 * MB));
+        assert_eq!(size_for(35 * MB, 34 * MB, 128 * MB), None);
+        assert_eq!(size_for(35 * MB, 15 * MB, 128 * MB), None);
+        assert_eq!(size_for(100 * MB, 28 * MB, 128 * MB), Some(35 * MB));
+        assert_eq!(size_for(8 * MB, 100, 128 * MB), None);
+        assert_eq!(size_for(35 * MB, 127 * MB, 128 * MB), Some(128 * MB));
     }
 
     #[test]
