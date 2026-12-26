@@ -874,12 +874,16 @@ impl Crowd {
         if let Some(s) = self.stands.taken_by_player(at, reach) {
             return Some(s);
         }
-        for w in &mut self.walkers {
+        for (i, w) in self.walkers.iter_mut().enumerate() {
             let Some(Errand { spot, at_it: None }) = w.errand else { continue };
             if spot.enter.distance(at) > reach || w.pos.distance(spot.enter) < 1.5 {
                 continue;
             }
-            self.stands.cast.makes_way(w.who);
+            match &mut self.lives {
+                // Eris keeps this one for them, and finds them another.
+                Some(l) if w.aim == Some(Aim::At(spot)) => l.lets_go(i, &mut self.stands),
+                _ => self.stands.cast.makes_way(w.who),
+            }
             w.errand = None;
             w.route.clear();
             w.linger = 0.5;
@@ -1161,6 +1165,30 @@ mod tests {
         println!("{used:?} uses, {games} games, {:.0} m walked each", walked / CROWD as f32);
         assert!(used.iter().all(|u| *u > 1) && games > 1, "{used:?} {games}");
         assert!(walked / CROWD as f32 > 400.0, "they still walk about: {walked}");
+    }
+
+    /// Somebody of the living town who is only on the way to a table leaves it to the player.
+    #[test]
+    fn who_is_still_coming_leaves_the_table_to_the_player() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 6.0;
+        c.live_here(lay, &world);
+        let dt = 1.0 / 30.0;
+        for step in 0..(1500 * 30) {
+            c.hour = (6.0 + step as f32 * dt / 150.0) % 24.0;
+            c.step(dt, &world, &[]);
+            let coming = c.walkers.iter().find_map(|w| {
+                let e = w.errand.filter(|e| e.at_it.is_none() && w.aim == Some(Aim::At(e.spot)) && w.pos.distance(e.spot.enter) > 3.0)?;
+                (c.stands.stands[e.spot.stand].knack.id == "bench").then_some(e.spot)
+            });
+            let Some(s) = coming else { continue };
+            assert!(c.stands.taken_by_player(s.enter, 0.3).is_none(), "it is spoken for");
+            assert!(c.spot_for_player(s.enter, 0.3).is_some());
+            return;
+        }
+        panic!("nobody went to a bench");
     }
 
     /// Music plays, two come and dance; it stops, and they part and go on
