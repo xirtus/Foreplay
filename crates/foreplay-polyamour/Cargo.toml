@@ -22,7 +22,7 @@ serde_json = { workspace = true, features = ["arbitrary_precision"] }
 thiserror = { workspace = true }
 rayon = "1.12"
 ttf-parser = "0.25"
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f" }
+matsynth.workspace = true
 
 [dev-dependencies]
 wgpu = { workspace = true }
