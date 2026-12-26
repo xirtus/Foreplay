@@ -15,6 +15,7 @@ use foreplay_motion::animal::rest::{Lies, Rest};
 use foreplay_motion::animal::sit::{Sit, Wash};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+mod curls;
 mod hunt;
 pub use hunt::{Part, Pull, Trunk};
 pub(crate) use hunt::WIDE;
@@ -194,6 +195,9 @@ pub struct Walker {
     /// Whether it washes its face, and how far it is with it.
     washes: bool,
     wash: Wash,
+    /// Whether it curls up as it lies, and how far it has, with its speed.
+    curls: bool,
+    ring: (f32, f32),
     /// Seconds into its howling.
     howl: f32,
     /// Whether its folded feet were set out ahead for getting up.
@@ -390,6 +394,8 @@ impl Walker {
             comes: 0.0,
             washes: false,
             wash: Wash::default(),
+            curls: false,
+            ring: (0.0, 0.0),
             howl: 0.0,
             set: false,
             keel,
@@ -660,9 +666,10 @@ impl Walker {
         self.steers = toward(self.steers, if self.holds() { 1.0 } else { 0.0 }, 5.0, dt);
         let h = self.plan.hip;
         // Down takes its time; up goes as fast as it has to.
-        let lie = self.rests && self.speed < 0.05 * h && self.sit.part == 0.0;
+        let lie = (self.rests || self.ring.0 > 0.02) && self.speed < 0.05 * h && self.sit.part == 0.0;
         let hurry = want.alarm.max(want.speed / (9.81 * h).sqrt()).min(1.0);
         let was = self.rest.ends[1];
+        self.curls(dt, hurry);
         self.rest.step(dt, self.lies, lie, h, hurry);
         if self.rest.ends == [1.0; 2] {
             self.set = true;
@@ -1482,6 +1489,9 @@ impl Walker {
         neck[2] -= 0.120 * pluck;
         neck[3] += self.grazer.side();
         self.head(&mut pose, neck);
+        if self.ring.0 > 0.0 {
+            self.rings(&mut pose);
+        }
         for (id, side) in [(bone::EAR_L, 1.0f32), (bone::EAR_R, -1.0)] {
             // Ears turn on their own, one at a time, and lie back in a run.
             let beat = self.time * 0.45 + side * 0.23 + self.plan.seed as f32 * 0.37;
@@ -1526,6 +1536,12 @@ impl Walker {
         if self.sit.part > 0.0 {
             self.tucks(&mut pose, bone::TAIL);
         }
+        if self.down() > 0.0 && self.tail.is_empty() {
+            self.trails(&mut pose, bone::TAIL);
+        }
+        if self.ring.0 > 0.0 {
+            self.wraps(&mut pose, bone::TAIL, 0, self.plan.tail_bones().len());
+        }
         if !self.tail.is_empty() {
             self.drag(&mut pose);
         }
@@ -1563,16 +1579,22 @@ impl Walker {
             if self.sit.part > 0.0 {
                 self.tucks(&mut pose, id);
             }
+            if self.down() > 0.0 {
+                self.trails(&mut pose, id);
+            }
             // It lies on the ground rather than go through it.
             let bone = rest.tail - rest.head;
             let (turn, at) = pose[id];
             let end = at + turn * bone;
             let floor = self.at.y - self.pitch.tan() * (end - self.at).dot(ahead) + 0.045 * self.plan.hip;
             pose[id].0 = hunt::lifted(turn, bone, floor - at.y, self.yaw, self.steers);
+            if self.ring.0 > 0.0 {
+                self.wraps(&mut pose, id, i + 1, count as usize);
+            }
         }
         if let Some(jaw) = self.plan.jaw() {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
-            self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]));
+            self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]), self.shuts());
         }
         for i in 0..4 {
             self.leg(&mut pose, i);
@@ -1849,6 +1871,8 @@ impl Walker {
         let out = b[leg.upper].head.x.signum();
         let up =
             |p: Vec3| p.y - (self.at.y - self.pitch.tan() * (body.inverse() * (p - self.at)).z);
+        let (round, inside) = self.folds_in(leg.front);
+        let body = Quat::from_rotation_y(round) * body;
         // Which way each bone points, across and along the body, and how high
         // its far end lies.
         let lies = if !self.tail.is_empty() {
@@ -1898,7 +1922,14 @@ impl Walker {
             let to = along.y.atan2(-fall);
             let bend = Quat::from_rotation_x(own - to);
             let bent = bend * bone / long;
-            Quat::from_rotation_arc(bent, vec3(along.x, fall, along.y)) * bend
+            let turn = Quat::from_rotation_arc(bent, vec3(along.x, fall, along.y)) * bend;
+            // One that curls up has its feet inside the ring: forefeet back towards the hind
+            // ones, those ahead.
+            let own = (x * out).atan2(z);
+            let to = if leg.front { [2.90, 1.82, 3.24, 3.60][i] } else { [0.55, 2.65, 0.50, 0.50][i] };
+            let round = to * inside.signum() + 0.25 * x * out - own;
+            let round = if round.abs() > 4.0 { round - TAU * round.signum() } else { round };
+            Quat::from_rotation_y(round * inside.abs()) * turn
         };
         // A turn as three: how far ahead of straight down the bone points, how
         // far out, and how it is twisted. Between two of them it always goes
