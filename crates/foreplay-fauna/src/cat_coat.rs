@@ -395,8 +395,11 @@ impl Skin {
                     smooth(0.450, 0.385, y + 0.05 * noise(q * 22.0, self.seed + 12)) * 0.92
                 },
             );
+            // On the back it is 8 to 18 millimetres long in summer, on the belly
+            // 20 to 60: hides of the Caspian tiger.
+            hair += 0.016 * smooth(0.56, 0.42, y);
             if limb {
-                hair = 0.013 - 0.006 * smooth(0.34, 0.12, q.y);
+                hair = 0.013 - 0.006 * smooth(0.34, 0.12, q.y) + 0.008 * smooth(0.36, 0.50, q.y);
                 blend(&mut c, white, smooth(0.0, 0.60, p.inside) * 0.95);
             }
             if p.on == bone::NECK || p.on == bone::NAPE {
@@ -454,8 +457,10 @@ impl Skin {
         } else {
             let limb = p.on >= bone::LEGS;
             let low = smooth(0.460, 0.400, y);
+            // Longer down the flanks, 25 to 30 millimetres at the belly.
+            hair += 0.018 * smooth(0.58, 0.41, y);
             if limb {
-                hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y);
+                hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y) + 0.010 * smooth(0.36, 0.52, q.y);
                 blend(&mut c, white, smooth(0.10, 0.70, p.inside) * 0.9);
                 blend(&mut c, white, smooth(0.36, 0.14, q.y) * 0.60);
             } else {

@@ -6,7 +6,7 @@
 //! module for each way of getting about: [`water`], [`fins`], [`land`], [`steps`]
 //! (two feet), [`air`], [`arms`] and [`jets`] (squids).
 //! [`rest`] lays the four-legged ones down and gets them up,
-//! [`graze`] crops. [`flock`] says who goes where in a flock or a school.
+//! [`sit`] sets dogs and cats on their haunches, [`graze`] crops. [`flock`] says who goes where in a flock or a school.
 //!
 //! What they share is only that way in. The numbers of a kind are constants
 //! of its own, its state lives in the animal itself, and nothing here is
@@ -30,6 +30,7 @@ pub mod jets;
 pub mod land;
 pub mod pounce;
 pub mod rest;
+pub mod sit;
 pub mod steps;
 pub mod water;
 pub mod wind;
