@@ -13,6 +13,7 @@ use crate::flesh::Body;
 use crate::gait::{Effort, Pose};
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
+use crate::sight::Lids;
 use crate::swim::{Stroke, Swimmer};
 use crate::wing::{Clay, Held};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -822,6 +823,33 @@ fn two(a: usize, b: usize, t: f32) -> Held {
     ([a as u8, b as u8, 0, 0], [1.0 - t, t, 0.0, 0.0])
 }
 
+/// One of its eyes with what is round it.
+fn orbit(at: Vec3, side: f32) -> Orbit {
+    let gaze = vec3(-0.25, 0.10, side).normalize() * BALL;
+    let far = |d: Vec3| set(at + d) - set(at);
+        Orbit {
+        who: AnimalEye::Turtle,
+        bone: 1,
+        at: set(at),
+        gaze: far(gaze),
+        nose: far(Vec3::NEG_X),
+        clear: 0.70,
+        open: vec2(0.94, 0.74),
+        oval: false,
+        reach: 0.90,
+        dark: 0.30,
+        edge: Vec3::splat(0.012),
+    }
+}
+
+/// The same as [`grow`] with eyes that look about and shut.
+#[must_use]
+pub fn grow_seeing() -> (Body, Lids) {
+    let mut body = grow();
+    let lids = orbit(eyes()[0], 1.0).moves(&mut body, 0.0, true);
+    (body, lids)
+}
+
 /// The body for a game, in metres.
 #[must_use]
 pub fn grow() -> Body {
@@ -898,22 +926,7 @@ pub fn grow() -> Body {
     };
     c.sheet(24, 16, &grid, out, [0.45, 0.0], |_| two(0, 0, 0.0));
     for (at, side) in eyes().into_iter().zip([1.0f32, -1.0]) {
-        let gaze = vec3(-0.25, 0.10, side).normalize() * BALL;
-        let far = |d: Vec3| set(at + d) - set(at);
-        Orbit {
-            who: AnimalEye::Turtle,
-            bone: 1,
-            at: set(at),
-            gaze: far(gaze),
-            nose: far(Vec3::NEG_X),
-            clear: 0.70,
-            open: vec2(0.94, 0.74),
-            oval: false,
-            reach: 0.90,
-            dark: 0.30,
-            edge: Vec3::splat(0.012),
-        }
-        .fit(&mut c);
+        orbit(at, side).fit(&mut c);
     }
     c.done(&bones())
 }
