@@ -75,19 +75,36 @@ impl World {
 
     /// Lets the brain choose, and sets off. While something is going on it may
     /// also choose to carry on.
-    pub(crate) fn decide(&mut self, id: Id, offers: Vec<Offer>) {
+    pub(crate) fn decide(&mut self, id: Id, mut offers: Vec<Offer>) {
         let now = f64::from(self.now);
+        // Capture scores before `choose()` calls `brain.end(...)`, which can
+        // bump `worn` or `shut_until` for the winning task.
+        let mut inline = [0.0f32; 64];
+        let mut spill = Vec::new();
+        let n = offers.len();
+        let scores: &mut [f32] = if n <= inline.len() {
+            &mut inline[..n]
+        } else {
+            spill.resize(n, 0.0);
+            &mut spill
+        };
         let mut look = self.beings[id as usize].brain.look(now);
-        for o in &offers {
-            look.offer(o.task, o.plan.place, &o.with);
+        for (i, o) in offers.iter().enumerate() {
+            scores[i] = look.offer(o.task, o.plan.place, &o.with);
         }
         match look.choose() {
             Choice::Start(d) => {
-                // The best of those with this task and place is the first one.
-                if let Some(o) = offers
-                    .into_iter()
-                    .find(|o| o.task == d.task && o.plan.place == d.target)
-                {
+                // Pick the actual highest-scoring offer matching (d.task, d.target);
+                // ties keep the first offer, matching `Look::beats`.
+                let best = offers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| o.task == d.task && o.plan.place == d.target)
+                    .map(|(i, _)| (i, scores[i]))
+                    .reduce(|a, b| if b.1 > a.1 { b } else { a })
+                    .map(|(i, _)| i);
+                if let Some(i) = best {
+                    let o = offers.swap_remove(i);
                     self.beings[id as usize].pressed = self.pressure(id);
                     self.set_off(id, o.plan);
                 }
@@ -260,7 +277,7 @@ impl World {
                         Some(d),
                         45 * MINUTE,
                         &[Why::Hungry],
-                        &[habit(t.eat_out, d)],
+                        &[habit(t.eat_out, d), (f.outdoors, self.rules.outdoors)],
                     );
                 }
             }
@@ -636,7 +653,10 @@ impl World {
                     park,
                     70 * MINUTE,
                     &[Why::Bored],
-                    &[habit(t.park, park.unwrap_or(0))],
+                    &[
+                        habit(t.park, park.unwrap_or(0)),
+                        (f.outdoors, self.rules.outdoors),
+                    ],
                 );
                 let dawn = if (5.0..9.0).contains(&h) || (17.0..20.0).contains(&h) {
                     1.0
@@ -1024,12 +1044,9 @@ impl World {
 
     /// How many live under this roof.
     pub(crate) fn lives(&self, home: PlaceId) -> usize {
-        self.beings
+        self.people
             .iter()
-            .filter(|b| {
-                b.alive
-                    && matches!(b.soul, Soul::Person(i) if self.folk[i as usize].home == Some(home))
-            })
+            .filter(|&&id| self.beings[id as usize].alive && self.who(id).home == Some(home))
             .count()
     }
 
@@ -1911,8 +1928,11 @@ impl World {
 
     pub(crate) fn rent_day(&mut self) {
         self.wage_day();
-        let people: Vec<Id> = (0..self.beings.len() as Id)
-            .filter(|&i| self.beings[i as usize].alive && self.is_person(i))
+        let people: Vec<Id> = self
+            .people
+            .iter()
+            .copied()
+            .filter(|&i| self.beings[i as usize].alive)
             .collect();
         let mut roofs = std::collections::BTreeMap::<PlaceId, Vec<Id>>::new();
         for &id in &people {
@@ -2105,5 +2125,62 @@ impl World {
             love: 0,
             dream: 0,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decide_picks_max_score_offer_for_same_task_and_place() {
+        let mut w = World::small(1);
+        let id = w.people[0];
+        let from = w.beings[id as usize].at;
+        let place = w
+            .land
+            .in_town(0, PlaceKind::Park)
+            .find(|&p| p != from)
+            .expect("park distinct from start");
+        let Town {
+            facts: f, tasks: t, ..
+        } = town();
+        let now = f64::from(w.now);
+        let b = &mut w.beings[id as usize].brain;
+        b.set(f.hunger, 0.9);
+        let low = vec![(f.habit, 0.0)];
+        let high = vec![(f.habit, 1.0)];
+        let low_s = b.score(t.eat_out, &low, now);
+        let high_s = b.score(t.eat_out, &high, now);
+        assert!(low_s > 0.0 && high_s > low_s, "low={low_s} high={high_s}");
+        let offers = vec![
+            Offer {
+                task: t.eat_out,
+                plan: Plan {
+                    act: Act::Idle,
+                    place,
+                    lasts: 11 * MINUTE,
+                    why: vec![Why::Hungry],
+                },
+                with: low,
+            },
+            Offer {
+                task: t.eat_out,
+                plan: Plan {
+                    act: Act::Idle,
+                    place,
+                    lasts: 37 * MINUTE,
+                    why: vec![Why::Hungry],
+                },
+                with: high,
+            },
+        ];
+        w.decide(id, offers);
+        let b = &w.beings[id as usize];
+        let chosen = b
+            .trip
+            .as_ref()
+            .map_or(b.until.saturating_sub(b.since), |tr| tr.plan.lasts);
+        assert_eq!(chosen, 37 * MINUTE);
     }
 }

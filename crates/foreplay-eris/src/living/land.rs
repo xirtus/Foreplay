@@ -677,7 +677,7 @@ impl Land {
         if r.a == from { r.b } else { r.a }
     }
 
-    fn way(&mut self, to: NodeId) -> &[u32] {
+    fn ensure_way(&mut self, to: NodeId) {
         if self.ways[to as usize].is_none() {
             let mut best = vec![f32::INFINITY; self.nodes.len()];
             let mut take = vec![NOWHERE; self.nodes.len()];
@@ -701,7 +701,6 @@ impl Land {
             }
             self.ways[to as usize] = Some(take.into_boxed_slice());
         }
-        self.ways[to as usize].as_deref().unwrap_or(&[])
     }
 
     /// The way by road that costs least, where `cost` says how much worse than its
@@ -794,7 +793,8 @@ impl Land {
         let (rf, rt) = (self.roads[from.0 as usize], self.roads[to.0 as usize]);
         let mut best: Option<(f32, Vec<Leg>)> = None;
         for (goal, enter, tail) in [(rt.a, 0.0, to.1), (rt.b, rt.length, rt.length - to.1)] {
-            let way: Vec<u32> = self.way(goal).to_vec();
+            self.ensure_way(goal);
+            let way: &[u32] = self.ways[goal as usize].as_deref().unwrap_or(&[]);
             for (start, leave, head) in [(rf.a, 0.0, from.1), (rf.b, rf.length, rf.length - from.1)]
             {
                 let mut legs = vec![Leg {
@@ -825,7 +825,7 @@ impl Land {
                         }
                     });
                     total += road.length;
-                    n = self.far_end(r, n);
+                    n = if road.a == n { road.b } else { road.a };
                 }
                 legs.push(Leg {
                     road: to.0,
