@@ -209,6 +209,7 @@ impl Plan {
                     rb,
                     wide,
                     soft,
+                    flush: false,
                 });
             }
         }
@@ -245,6 +246,7 @@ impl Plan {
                 rb: r * 0.8,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         let (hole, r) = (v(s.nostril.0), s.nostril.1);
@@ -345,6 +347,7 @@ impl Plan {
                     rb,
                     wide,
                     soft,
+                    flush: false,
                 });
             }
         }
@@ -400,6 +403,7 @@ impl Plan {
                                 rb,
                                 wide: FOLD,
                                 soft: soft * ra.min(rb) / r,
+                                flush: false,
                             });
                         }
                     }
@@ -446,6 +450,7 @@ impl Plan {
         };
         plan.pads();
         plan.sockets();
+        plan.flush();
         plan.scale(s.size * (0.95 + 0.10 * dice(seed, 3)));
         plan
     }
@@ -490,6 +495,7 @@ impl Plan {
                         rb,
                         wide: 1.0,
                         soft: r * if paw.claw > 0.0 { 0.35 } else { 0.8 },
+                        flush: false,
                     });
                 }
             }
@@ -505,6 +511,7 @@ impl Plan {
                     rb: r * 1.02,
                     wide: 0.40 * paw.wide / r,
                     soft: r * 0.9,
+                    flush: false,
                 });
             }
             // The palm, then the sole behind it where the animal stands on it.
@@ -519,6 +526,7 @@ impl Plan {
                 rb: r,
                 wide: (paw.wide * 0.46 / r).max(1.0),
                 soft: r * 0.6,
+                flush: false,
             };
             self.flesh.push(ball);
             if l.sole {
@@ -532,6 +540,7 @@ impl Plan {
                     rb: r * 1.1,
                     wide: 1.15,
                     soft: r,
+                    flush: false,
                 });
             }
         }

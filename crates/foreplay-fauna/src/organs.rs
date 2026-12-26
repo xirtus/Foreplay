@@ -697,7 +697,11 @@ impl Trunkful<'_> {
     fn thick(&self, z: f32) -> f32 {
         let last = self.marks[1];
         let k = ((z - last) / (0.25 * self.plan.hip) + 1.0).clamp(0.0, 1.0);
-        (0.034 + 0.026 * k) * self.plan.hip
+        // A wall that is not swollen is thinner by what the swelling was.
+        let swollen = if self.flesh.first().is_some_and(|f| f.flush) { 0.0 } else { 0.008 };
+        let thick = (0.026 + 0.026 * k + swollen) * self.plan.hip;
+        // Without its coat, but never without its muscles.
+        (thick - self.plan.skin.deep).max(0.5 * thick)
     }
 
     /// Floor and roof of the hollow at `z`, measured on the plan.
@@ -976,6 +980,7 @@ impl Plan {
                 rb,
                 wide: mass.3,
                 soft,
+                flush: false,
             };
             let ends: Vec<_> = mass
                 .5
@@ -1168,6 +1173,7 @@ impl Plan {
             rb,
             wide: 0.85,
             soft: 0.05 * r,
+            flush: false,
         };
         let deep = up * (r + 0.05 * long);
         let small = p - deep - along * 1.05 * r - up * 0.35 * r;

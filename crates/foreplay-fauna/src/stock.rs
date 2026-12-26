@@ -194,6 +194,7 @@ impl Plan {
                     rb,
                     wide,
                     soft: soft.abs(),
+                    flush: false,
                 });
             }
         }
@@ -238,6 +239,7 @@ impl Plan {
                     wide: a[4],
                     // One leg, not a row of rings.
                     soft: if n == 0 { soft } else { -soft },
+                    flush: false,
                 });
             }
             let toe = if hind == 0 { e } else { v(s.hind[4]) };
@@ -264,6 +266,7 @@ impl Plan {
             rb: rb * k,
             wide: 1.0,
             soft: soft * k,
+            flush: false,
         };
         let skull = on_head(&flesh);
         let gaze = v(s.gaze).normalize();
@@ -345,6 +348,7 @@ impl Plan {
             rb: deep,
             wide: 1.0,
             soft: 0.004,
+            flush: false,
         });
 
         let horn: Vec<[f32; 5]> = s
@@ -397,6 +401,7 @@ impl Plan {
             whiskers: (at(s.whiskers.0), s.whiskers.1),
         };
         plan.sockets();
+        plan.flush();
         plan.scale(s.size * (0.97 + 0.06 * dice(seed, 3)));
         plan
     }
@@ -415,6 +420,7 @@ impl Hoof {
                 rb,
                 wide,
                 soft,
+                flush: false,
             });
         };
         let Self {

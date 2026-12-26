@@ -723,6 +723,12 @@ fn named(who: &str, seed: u64) -> Plan {
         "elephant" => Plan::elephant(seed),
         "crocodile" => Plan::crocodile(seed),
         "alligator" => Plan::alligator(seed),
+        "camel" => Plan::camel(seed),
+        "wildebeest" => Plan::wildebeest(seed),
+        "gazelle" => Plan::gazelle(seed),
+        "giraffe" => Plan::giraffe(seed),
+        "calf" => Plan::calf(seed, foreplay_fauna::Breed::Holstein),
+        "bull" => Plan::bull(seed, foreplay_fauna::Breed::Holstein),
         _ => Plan::deer(3),
     }
 }

@@ -11,7 +11,7 @@ use foreplay_motion::animal::graze::{Grazer, Grazes};
 use foreplay_motion::animal::land::Way;
 use foreplay_motion::animal::pounce;
 use foreplay_motion::animal::rest::{Lies, Rest};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 mod hunt;
 pub use hunt::{Part, Pull, Trunk};
@@ -1452,7 +1452,18 @@ impl Walker {
         let wide: f32 = bones[..used].iter().map(|v| v.x).sum();
         let deep = -(to.x * to.x + to.y * to.y - wide * wide).max(1e-6).sqrt();
         let side = to.y.atan2(to.x) - deep.atan2(wide);
-        let mut to = vec2(to.z, -deep);
+        // A paw laid over a back is as high as the shoulder. Straight ahead of it
+        // the plane of the leg could be any, and would spin: it stays upright.
+        let low = 0.12 * self.plan.hip;
+        let (side, down) = if self.plan.paws.is_some() && leg.front && -to.y < low {
+            let least = 0.3 * low;
+            let under = least + (low - least) * ((-to.y - low) / (low - least)).exp();
+            let way = vec2(to.x, -under).normalize();
+            (way.y.atan2(way.x) + FRAC_PI_2 - wide.atan2(under), to.x * way.x + to.y * way.y)
+        } else {
+            (side, -deep)
+        };
+        let mut to = vec2(to.z, down);
         // Lean ahead from straight down, and length, in that plane.
         let [upper, lower, cannon] = bones.map(|v| (v.z.atan2(-v.y), vec2(v.z, v.y).length()));
         let along = |(lean, long): (f32, f32)| vec2(lean.sin(), lean.cos()) * long;

@@ -506,7 +506,7 @@ impl Walker {
         let back = (pose.joints[bone::LOIN].0 * Vec3::Y).with_y(0.0);
         let [side, top] = [Part::Flank, Part::Withers].map(|p| self.spots[p as usize][0].1);
         let down = back.length().min(1.0);
-        Trunk { ends, thick: side.x.abs() + (top.y.abs().max(side.x.abs()) - side.x.abs()) * down, back, mass: self.plan.mass }
+        Trunk { ends, thick: self.plan.skin.deep + side.x.abs() + (top.y.abs().max(side.x.abs()) - side.x.abs()) * down, back, mass: self.plan.mass }
     }
 
     /// Where its mouth is.
@@ -792,6 +792,8 @@ impl Walker {
         // Half its width, where it lies on its ribs.
         let wide = [Part::Flank, Part::Shoulder, Part::Rump].iter().map(|&p| self.spots[p as usize][0].1.x).fold(0.10 * h, f32::max);
         let wide = self.plan.legs.iter().map(|l| self.plan.bones[l.upper].head.x.abs() + 0.04 * h).fold(wide, f32::max);
+        // It lies on its fur.
+        let wide = wide + self.plan.skin.deep;
         let high = 0.85 * h;
         let was = self.at + Vec3::Y * self.dip.0;
         let body = Quat::from_rotation_y(self.yaw);

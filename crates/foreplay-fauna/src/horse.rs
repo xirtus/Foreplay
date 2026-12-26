@@ -121,6 +121,7 @@ impl Plan {
                 rb,
                 wide,
                 soft,
+                flush: false,
             });
         };
         let stout = 0.95 + 0.10 * dice(seed, 1);
@@ -624,6 +625,7 @@ impl Plan {
                 rb,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         for s in [1.0f32, -1.0] {
@@ -675,6 +677,7 @@ impl Plan {
                 rb,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         let edge = |k: usize, u: f32| {
@@ -715,6 +718,7 @@ impl Plan {
                 rb: r(k + 1),
                 wide: 1.0,
                 soft: 0.0025,
+                flush: false,
             });
         }
         let mut raise = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
@@ -726,6 +730,7 @@ impl Plan {
                 rb,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         raise(
@@ -893,6 +898,7 @@ impl Plan {
             whiskers: (h(0.0, 0.500, -0.066), 0.060),
         };
         plan.sockets();
+        plan.flush();
         plan.scale(0.96 + 0.09 * dice(seed, 3));
         plan
     }

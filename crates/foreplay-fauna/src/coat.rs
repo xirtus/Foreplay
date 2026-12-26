@@ -24,6 +24,9 @@ pub struct Skin {
     pub(crate) stock: Option<Coat>,
     /// Its size beside the plan's sheet.
     pub size: f32,
+    /// How far its skin lies under the outline it was drawn to, in metres: see
+    /// `Plan::undress`.
+    pub(crate) deep: f32,
     pub(crate) tint: f32,
 }
 
@@ -75,6 +78,7 @@ impl Skin {
             dog: None,
             stock: None,
             size: 1.0,
+            deep: 0.0,
             tint: dice(seed, 4),
         }
     }

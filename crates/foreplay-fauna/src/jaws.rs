@@ -372,7 +372,7 @@ impl Plan {
         };
         let piece = |id: usize, (a, b, ra, rb, wide): ([f32; 3], [f32; 3], f32, f32, f32), side: f32| {
             let [ra, rb] = [ra, rb].map(|r| r * size);
-            Flesh { bone: id, a: hidden(set(a, side), ra), b: hidden(set(b, side), rb), ra, rb, wide, soft: 3.0 * size }
+            Flesh { bone: id, a: hidden(set(a, side), ra), b: hidden(set(b, side), rb), ra, rb, wide, soft: 3.0 * size, flush: false }
         };
         let mut add = |parts: Vec<Flesh>, cell: f32, colour: &dyn Fn(Vec3) -> Vec3, rough: f32| {
             let first = body.vertices.len();
@@ -433,7 +433,7 @@ impl Plan {
                 let [a, b] = [a, b].map(|p| set(p, 1.0) + by);
                 // The small ones in front stand close together.
                 let wide = if ra < 3.0 { 1.08 } else { wide };
-                teeth.extend([1.0, -1.0].map(|s| Flesh { bone: id, a: a * vec3(s, 1.0, 1.0), b: b * vec3(s, 1.0, 1.0), ra: ra * size, rb: rb * size, wide, soft: 0.5 * size }));
+                teeth.extend([1.0, -1.0].map(|s| Flesh { bone: id, a: a * vec3(s, 1.0, 1.0), b: b * vec3(s, 1.0, 1.0), ra: ra * size, rb: rb * size, wide, soft: 0.5 * size, flush: false }));
             }
         }
         let fine = (0.0009f32.max(0.22 * cell)).min(1.6 * size);

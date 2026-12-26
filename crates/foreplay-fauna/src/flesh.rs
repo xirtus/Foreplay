@@ -70,28 +70,95 @@ impl Flesh {
         }
         (round - r) * (v.length() / round)
     }
+
+    /// Which way is out of it, about.
+    fn out(&self, p: Vec3) -> Vec3 {
+        let ab = self.b - self.a;
+        let t = ((p - self.a).dot(ab) / ab.length_squared().max(1e-10)).clamp(0.0, 1.0);
+        let v = p - (self.a + ab * t);
+        vec3(v.x / (self.wide * self.wide), v.y, v.z).normalize_or_zero()
+    }
+}
+
+/// Which way is out of the skin: only worked out where parts melt.
+#[derive(Clone, Copy)]
+enum Out<'a> {
+    Of(&'a Flesh),
+    Mixed(Vec3),
+}
+
+/// The skin over some parts, seen from one point: how far it is, which way is
+/// out of it, and how far the parts under it are to lie flush, 0 to 1.
+#[derive(Clone, Copy)]
+struct Over<'a> {
+    far: f32,
+    out: Out<'a>,
+    flush: f32,
+}
+
+impl<'a> Over<'a> {
+    fn of(f: &'a Flesh, p: Vec3) -> Self {
+        Self { far: f.distance(p), out: Out::Of(f), flush: f32::from(u8::from(f.flush)) }
+    }
+
+    fn out(&self, p: Vec3) -> Vec3 {
+        match self.out {
+            Out::Of(f) => f.out(p),
+            Out::Mixed(v) => v.normalize_or_zero(),
+        }
+    }
+
+    /// Melted into another one, over `k`. A crease between them is filled over
+    /// the same length of skin however sharp it is. So where they lie flush, and
+    /// there is no crease, nothing is added.
+    fn melt(self, other: Self, k: f32, p: Vec3) -> Self {
+        // Which way is out turns over a little way even where nothing is melted.
+        // If it jumped, the next part melted on would leave pits in the skin.
+        let gap = self.far - other.far;
+        let turn = k.max(TURN);
+        if gap.abs() >= turn {
+            return if gap < 0.0 { self } else { other };
+        }
+        let on = 0.5 + 0.5 * gap / turn;
+        let flush = self.flush + (other.flush - self.flush) * on;
+        if flush == 0.0 {
+            // Nobody will ask which way is out.
+            let out = if gap < 0.0 { self.out } else { other.out };
+            return Self { far: smin(self.far, other.far, k), out, flush };
+        }
+        let (a, b) = (self.out(p), other.out(p));
+        // Twice the sine of half the angle between them.
+        let crease = 1.0 + ((a - b).length().min(1.0) - 1.0) * self.flush * other.flush;
+        Self { far: smin(self.far, other.far, k * crease), out: Out::Mixed(a.lerp(b, on)), flush }
+    }
 }
 
 pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
-    let (mut d, mut last) = (1.0f32, None::<(&Flesh, f32, f32)>);
+    let (mut d, mut last) = (None::<Over>, None::<(&Flesh, Over, f32)>);
     for f in flesh {
-        let (mut own, mut soft) = (f.distance(p), f.soft.abs());
+        let (mut own, mut soft) = (Over::of(f, p), f.soft.abs());
         // One that goes on where the last one ends is one part with it. Melted
         // into it like any other, it would swell where they meet, and a back
         // would run in waves.
         if let Some((was, far, melts)) = last {
             if f.soft < 0.0 && was.b == f.a {
-                let near = smooth(-0.02, 0.02, own - far);
+                let near = smooth(-0.02, 0.02, own.far - far.far);
                 soft += (melts - soft) * near;
-                own = smin(far, own, JOINT);
+                own = far.melt(own, JOINT, p);
             } else {
-                d = smin(d, far, melts);
+                d = Some(d.map_or(far, |d| d.melt(far, melts, p)));
             }
         }
         last = Some((f, own, soft));
     }
-    last.map_or(d, |(_, own, soft)| smin(d, own, soft))
+    if let Some((_, own, soft)) = last {
+        d = Some(d.map_or(own, |d| d.melt(own, soft, p)));
+    }
+    d.map_or(1.0, |d| d.far.min(1.0))
 }
+
+/// Over how much of a difference in distance the way out turns, at least, in metres.
+const TURN: f32 = 0.010;
 
 /// How softly parts run on into each other that are one, in metres.
 const JOINT: f32 = 0.010;

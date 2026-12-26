@@ -860,6 +860,7 @@ impl Plan {
                     wide: 1.0,
                     // Any more would swell where the pieces meet.
                     soft: if on == TAIL && j == 0 { 0.03 } else { 0.002 } * k,
+                    flush: false,
                 });
             }
         }

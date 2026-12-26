@@ -212,6 +212,7 @@ impl Plan {
                 dog: None,
             },
         );
+        plan.undress(0.0022);
         // The tail runs in one smooth bow through the places of its rows.
         let rows: Vec<Flesh> = plan.flesh.extract_if(.., |f| f.bone == TAIL).collect();
         let mut line: Vec<([f32; 3], f32)> = rows.iter().map(|f| (f.a.to_array(), f.ra)).collect();
@@ -226,6 +227,7 @@ impl Plan {
                 rb,
                 wide: 1.0,
                 soft: 0.6 * MM,
+                flush: false,
             });
         }
         plan

@@ -114,7 +114,7 @@ impl Skin {
                 inside * smooth(16.0, 40.0, at.y) * 0.75,
             );
             grizzle = 1.0 - 0.75 * low.max(inside);
-            hair = 14.0 - 8.0 * smooth(70.0, 26.0, at.y);
+            hair = 23.0 - 15.0 * smooth(80.0, 26.0, at.y);
             // The soles are brushes. Buff to white above.
             let foot = smooth(26.0, 14.0, at.y);
             blend(
@@ -143,7 +143,7 @@ impl Skin {
             when = 0.08 + 0.42 * smooth(15.0, 90.0, at.y);
         } else {
             // Blackish along the spine, buff down the flank, white below.
-            let line = smooth(26.0, 6.0, at.x.abs() + p.w * 8.0) * smooth(120.0, 150.0, at.y);
+            let line = smooth(26.0, 6.0, at.x.abs() + p.w * 8.0) * smooth(112.0, 140.0, at.y);
             blend(&mut c, BLACK * 2.6, line * 0.55);
             let flank = smooth(112.0, 72.0, at.y + p.w * 14.0);
             blend(&mut c, vec3(0.290, 0.200, 0.118), flank * 0.65);
@@ -155,7 +155,8 @@ impl Skin {
             // Cinnamon on the breast and in the nape, which the ears shade.
             let breast = smooth(38.0, 74.0, at.z) * (1.0 - under);
             blend(&mut c, rust, breast * 0.70);
-            hair -= 4.0 * smooth(40.0, 80.0, at.z);
+            // As deep as the skin lies under the outline of the photographs.
+            hair = 27.0 - 7.0 * smooth(40.0, 80.0, at.z);
         }
         blend(&mut c, straw, pale * 0.55 * grizzle);
         blend(&mut c, BLACK, dark * 0.62 * grizzle);
