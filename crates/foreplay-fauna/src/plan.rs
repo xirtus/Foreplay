@@ -287,6 +287,19 @@ impl Plan {
         }
     }
 
+    /// Join the rounds of trunk and neck over a good length of skin, however
+    /// hard they were set on each other: a neck on a chest leaves a groove
+    /// otherwise. Where they lie flush, that adds nothing.
+    pub(crate) fn run_on(&mut self) {
+        let far = 0.08 * self.hip;
+        for f in &mut self.flesh {
+            let round = f.a.x == 0.0 && f.b.x == 0.0 && f.wide > 0.0;
+            if round && f.soft >= 0.0 && f.bone <= bone::NAPE {
+                f.soft = f.soft.max(far);
+            }
+        }
+    }
+
     /// The same animal, bigger or smaller.
     pub fn scale(&mut self, k: f32) {
         for b in &mut self.bones {

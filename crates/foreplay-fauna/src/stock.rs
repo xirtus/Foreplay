@@ -402,6 +402,7 @@ impl Plan {
         };
         plan.sockets();
         plan.flush();
+        plan.run_on();
         plan.scale(s.size * (0.97 + 0.06 * dice(seed, 3)));
         plan
     }

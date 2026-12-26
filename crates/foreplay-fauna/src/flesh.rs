@@ -157,8 +157,10 @@ pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
             if f.soft < 0.0 && was.b == f.a {
                 let near = smooth(-0.02, 0.02, own.far - far.far);
                 soft += (melts - soft) * near;
-                // Short pieces of one curve have no corner to round.
-                own = far.melt(own, JOINT * smooth(0.020, 0.035, f.a.distance(f.b)), p);
+                // Short pieces of one curve have no corner to round, long ones a wide one.
+                let long = f.a.distance(f.b);
+                let joint = if f.flush { JOINT * (long / 0.1).max(1.0) } else { JOINT };
+                own = far.melt(own, joint * smooth(0.020, 0.035, long), p);
             } else {
                 d = Some(d.map_or(far, |d| d.melt(far, melts, p)));
             }
