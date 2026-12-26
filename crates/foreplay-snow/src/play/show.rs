@@ -313,14 +313,18 @@ fn shovel_cut(c: &mut Ctx) {
     if c.first {
         c.i.shovel = !c.p.shovel.out;
     }
-    let n = (c.t / 1.35) as i32;
-    let ph = c.t - n as f32 * 1.35;
+    // somebody with a body of their own takes the time that takes
+    let own = c.p.cast.you.is_some();
+    let long = if own { 3.6 } else { 1.35 };
+    let n = (c.t / long) as i32;
+    let ph = c.t - n as f32 * long;
+    let (heave, on) = if own { (1.75, 3.25) } else { (0.75, 1.0) };
     // cut, heave to alternate sides, step on
     c.p.pitch = -0.5;
     let side = if n % 2 == 0 { 0.6 } else { -0.6 };
-    c.p.yaw = std::f32::consts::PI + if ph > 0.55 { side } else { 0.0 };
-    c.i.fire = (0.05..0.1).contains(&ph) || (0.75..0.8).contains(&ph);
-    c.i.walk = if ph > 1.0 {
+    c.p.yaw = std::f32::consts::PI + if ph > heave - 0.2 && ph < long - 0.4 { side } else { 0.0 };
+    c.i.fire = (0.05..0.1).contains(&ph) || (heave..heave + 0.05).contains(&ph);
+    c.i.walk = if ph > on {
         Vec2::new(0.25, 0.0)
     } else {
         Vec2::ZERO
@@ -328,25 +332,25 @@ fn shovel_cut(c: &mut Ctx) {
 }
 const SHOVEL: &[Beat] = &[
     beat(
-        5.4,
+        7.2,
         "Blade down, push, lift, turn, heave. The load is the snow that left the ground, kilogram for kilogram.",
         Cam::Walker([3.0, 1.2, 1.4], [0.0, 0.5, 0.5], 42.0),
         shovel_cut,
     ),
     beat(
-        5.4,
+        7.2,
         "The edge wanders because snow tears; it does not cut.",
         Cam::Walker([1.6, 1.3, 1.8], [0.0, 0.4, 0.6], 42.0),
         shovel_cut,
     ),
     beat(
-        5.4,
+        7.2,
         "What lands on the bank is what came out of the path.",
         Cam::Walker([-1.9, 2.7, -3.0], [0.0, 0.0, 0.6], 46.0),
         shovel_cut,
     ),
     beat(
-        1.4,
+        2.2,
         "A last load, laid down as a block.",
         Cam::Walker([2.6, 1.5, 2.2], [0.0, 0.6, 0.6], 42.0),
         |c| {
@@ -355,7 +359,7 @@ const SHOVEL: &[Beat] = &[
         },
     ),
     beat(
-        2.4,
+        2.8,
         "A last load, laid down as a block.",
         Cam::Walker([2.6, 1.5, 2.2], [0.0, 0.6, 0.6], 42.0),
         |c| {

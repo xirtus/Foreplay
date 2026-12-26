@@ -60,6 +60,8 @@ pub struct Actor {
     pub now: Playing,
     /// they were told to push a big ball
     pub rolls: bool,
+    /// where what is on their shovel goes
+    pub lays: Option<Vec3>,
     boots: [Vec3; 2],
 }
 impl std::fmt::Debug for Actor {
@@ -88,6 +90,7 @@ impl Actor {
             me,
             now,
             rolls: false,
+            lays: None,
             boots: [Vec3::ZERO; 2],
         }
     }

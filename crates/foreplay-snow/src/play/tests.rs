@@ -611,7 +611,7 @@ fn rivals_with_their_own_bodies_fight() {
 /// rolling a snowman.
 #[test]
 fn the_walker_has_a_body_too() {
-    for act in [0, 4] {
+    for act in [0, 3, 4] {
         let mut p = Play::new(Detail::BROWSER, -3.0);
         p.invite(Box::new(Plain));
         let mut s = show::Show::default();
@@ -619,11 +619,15 @@ fn the_walker_has_a_body_too() {
         let (mut fast, mut pain, mut gap, mut seen) = (0.0f32, (0.0f32, String::new(), 0.0), (0.0f32, 0.0, 0), 0);
         let mut last: Option<Vec<Vec3>> = None;
         let mut n = 0;
+        let (mut loads, mut most, mut had) = (0, 0.0f32, 0.0);
         while s.act == act && s.on && n < 60 * 60 {
             let i = s.step(&mut p, 1.0 / 60.0);
             p.update(1.0 / 60.0, &i);
             n += 1;
             let t = n as f32 / 60.0;
+            most = most.max(p.shovel.kg);
+            loads += usize::from(p.shovel.kg == 0.0 && had > 0.4);
+            had = p.shovel.kg;
             let Some(a) = &p.cast.you else {
                 last = None;
                 continue;
@@ -653,6 +657,8 @@ fn the_walker_has_a_body_too() {
             last = Some(now);
         }
         println!("{}: {seen} of {n} frames, fastest {fast:.1} m/s, strain {pain:.2?}, palms off by up to {gap:.2?}", show::ACTS[act].name);
+        println!("  {loads} loads, up to {most:.1} kg");
+        assert!(act != 3 || loads >= 5 && most > 1.0, "{loads} loads of {most} kg");
         assert!(seen + 2 > n, "always there");
         // turning short with a ball still twists a hip further than is easy, for a moment
         assert!(fast < 8.0 && pain.0 < 2.0, "{fast} {pain:?}");

@@ -759,18 +759,25 @@ other goes back down, and the back bends as far as that takes. `pushes(radius)` 
 ball then belongs. `Lift` and `Set` pick such a ball (or, with `block`, a block) up, carry it
 before the belly and put it down. `palms` lays both hands where a game wants them.
 
+With `shovel` set they take a shovel that stands in the snow before them. `Dig(depth)` cuts,
+`Heave(turn)` throws to the side and `Lay(spot)` puts a load down. `Playing::shovel` says where the
+blade is, how fast it goes and when the load leaves; the snow or sand does the rest
+(`foreplay_lattice::kit::shovel::Shovel::held`). On firm ground the hips go lower and the back
+rounds until the hands really reach the snow.
+
 The clearing of `foreplay-snow` uses all of it: `foreplay_snow::play::folk::Cast` is how a
 program hands finished people to it, and `snowfight` in `foreplay-showcase` does, with Signe,
 Kenji, Imani and Mateo in sewn snow clothes (`play/snow_cast.rs`):
 `cargo run --release -p foreplay-showcase --features snowfield --bin snowfight -- --fight normal`.
-Shovelling and carrying ice for the igloo are not moves of Instinct yet: there the clearing's own
-drawn figure stays, and through the player's own eyes the hands are still the clearing's gloves.
+Carrying ice for the igloo is not a move of Instinct yet: there the clearing's own drawn figure
+stays, and through the player's own eyes the hands are still the clearing's gloves.
 
 | What | From where |
 | --- | --- |
 | Speed by depth | Pandolf, Haisman and Goldman 1976: terrain factor 1.30 + 0.082 for each cm of depth (2.5 at 15 cm, 4.1 at 35 cm) |
 | Longer steps in time, more bend in hip and knee | walking in loose sand, Journal of Experimental Biology, jeb246787 |
 | Shorter, flatter steps where it is slippery | Cham and Redfern 2002 |
+| Trunk and head while digging, and how long one cut takes | CMU motion capture, subject 79, take 4 (a spade dug without a spade) |
 | Trunk, head and arms while throwing, ducking, crouching and lifting | CMU motion capture, subjects 141, 139 and 111 (mocap.cs.cmu.edu, funded by NSF EIA-0196217) |
 
 Guessed, because nobody seems to have measured it: how the arms balance in deep snow, how far
@@ -778,7 +785,9 @@ the trunk goes over the standing foot, how high a leg is lifted before somebody 
 through (0.42 m), how fast somebody turns in deep snow, how a ball is turned and squeezed between
 the palms, how much the fingers add to the wrist's speed (1.15), how somebody starts who is hit, how far the palms ride up a rolled ball (0.30 to 1.20
 radians) and how quickly one goes back (0.46 s), how far somebody bends over it and how much slower
-they turn then, how long setting down takes (1.35 s), and how high a load is carried.
+they turn then, how long setting down takes (1.35 s), how high a load is carried, and with a
+shovel: how the back turns to throw to the side, where the left hand holds the shaft (0.55 m below
+the handle) and how it is taken out of the snow.
 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,

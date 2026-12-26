@@ -234,6 +234,41 @@ fn reach(at: &[Vec3], s: &Surface, from: &[u32], far: f32, done: &mut [(f32, u32
     }
 }
 
+/// What hangs together of the knots below `high`: two trouser legs, or one skirt.
+fn tubes(near: &Lists, at: &[Vec3], high: f32) -> Vec<Vec<u32>> {
+    let mut left: Vec<bool> = at.iter().map(|p| p.y < high).collect();
+    let mut found = Vec::new();
+    for i in 0..left.len() {
+        let (mut tube, mut open) = (Vec::new(), vec![i as u32]);
+        while let Some(k) = open.pop() {
+            if std::mem::take(&mut left[k as usize]) {
+                tube.push(k);
+                open.extend(near.of(k));
+            }
+        }
+        if !tube.is_empty() {
+            found.push(tube);
+        }
+    }
+    found
+}
+
+/// A wide cuff can hang nearer to the other leg than to its own. A trouser leg that lies almost
+/// all on one leg lies on that leg everywhere, or a point of its hem stays behind with the other.
+fn one_leg(tube: &[u32], at: &[Vec3], body: &[Vec3], lies: &mut [Option<(f32, u32)>]) {
+    let right = |h: &Option<(f32, u32)>| h.is_some_and(|h| body[h.1 as usize].x > 0.0);
+    let n = tube.iter().filter(|k| right(&lies[**k as usize])).count();
+    let side = n * 2 > tube.len();
+    if n.min(tube.len() - n) * 5 > tube.len() {
+        return;
+    }
+    for k in tube.iter().map(|k| *k as usize) {
+        if right(&lies[k]) != side {
+            lies[k] = nearest(body, at[k], |j| (body[j].x > 0.0) == side);
+        }
+    }
+}
+
 fn apply(m: &Affine, p: Vec3) -> Vec3 {
     let row = |r: &[f32; 4]| r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3];
     Vec3::new(row(&m[0]), row(&m[1]), row(&m[2]))
@@ -499,7 +534,12 @@ impl ReadyCloth {
             let h = person.anatomy.bones()[i].head;
             apply(&mats[i], Vec3::from([h[0], h[1], h[2]])).y - 0.07
         });
-        let lies = Self::lies_on(person, mats, body, &worn.skin.tris, &fitted, &outs);
+        let hem_at = fitted.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let half = (crotch - 0.03).min((crotch + hem_at) * 0.5);
+        let mut lies = Self::lies_on(person, mats, body, &worn.skin.tris, &fitted, &outs);
+        for tube in tubes(&net.near, &fitted, half) {
+            one_leg(&tube, &fitted, body, &mut lies);
+        }
         let mut rests = Vec::new();
         let mut far = Vec::with_capacity(knots.len());
         let mut on = Vec::with_capacity(knots.len());
@@ -535,22 +575,9 @@ impl ReadyCloth {
         }).collect();
         // A skirt spans from leg to leg, hangs from the hips, and the legs only push it.
         // Halfway down to its hem that is one tube, and trousers are two, however the wearer stands.
-        let hem_at = fitted.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-        let half = (crotch - 0.03).min((crotch + hem_at) * 0.5);
-        let mut left: Vec<bool> = fitted.iter().map(|p| p.y < half).collect();
-        let all = left.iter().filter(|l| **l).count();
-        let mut tubes = 0;
-        for i in 0..left.len() {
-            let (mut size, mut open) = (0, vec![i as u32]);
-            while let Some(k) = open.pop() {
-                if std::mem::take(&mut left[k as usize]) {
-                    size += 1;
-                    open.extend(net.near.of(k));
-                }
-            }
-            tubes += usize::from(size * 10 > all);
-        }
-        let skirt = tubes == 1;
+        let legs = tubes(&net.near, &fitted, half);
+        let all: usize = legs.iter().map(Vec::len).sum();
+        let skirt = legs.iter().filter(|l| l.len() * 10 > all).count() == 1;
         let sure: Vec<f32> = far.iter().zip(&fitted).map(|(d, p)| {
             let hangs = if skirt { smooth((crotch + 0.13 - p.y) / 0.12) } else { 0.0 };
             (1.0 - 0.96 * smooth((d - 0.018) / 0.07)) * (1.0 - 0.97 * hangs)
@@ -982,6 +1009,22 @@ mod tests {
     use crate::{Motion, PersonRecipe};
     use crate::wardrobe::Cut;
     use foreplay_drape::{Fabric, Style};
+
+    #[test]
+    fn a_wide_cuff_lies_on_its_own_leg() {
+        // Two legs, and round the left one a cuff that reaches over to the other.
+        let ring = |x: f32, r: f32| (0..20).map(move |i| Vec3::new(x + r * (i as f32 * 0.314).cos(), 0.1, r * (i as f32 * 0.314).sin()));
+        let body: Vec<Vec3> = ring(-0.10, 0.05).chain(ring(0.10, 0.05)).collect();
+        let cuff: Vec<Vec3> = ring(-0.10, 0.12).collect();
+        let mut lies: Vec<_> = cuff.iter().map(|p| nearest(&body, *p, |_| true)).collect();
+        let strays = |l: &[Option<(f32, u32)>]| l.iter().flatten().filter(|h| h.1 >= 20).count();
+        assert!(strays(&lies) > 0);
+        let near: Vec<Vec<u32>> = (0..20).map(|i| vec![(i + 1) % 20, (i + 19) % 20]).collect();
+        let found = tubes(&Lists::new(&near), &cuff, 0.5);
+        assert_eq!(found.len(), 1);
+        one_leg(&found[0], &cuff, &body, &mut lies);
+        assert_eq!(strays(&lies), 0);
+    }
 
     #[test]
     fn a_shirt_walks_along_and_comes_back_from_a_file() {

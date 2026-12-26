@@ -33,6 +33,7 @@
     "rise::Rise",
     "wade::Wader",
     "snowball::Thrower",
+    "snowball::Tool",
     "reflex::Reflex",
     "mood::Carriage",
     "choice::Chooser",

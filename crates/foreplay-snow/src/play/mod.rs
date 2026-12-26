@@ -639,8 +639,8 @@ impl Play {
     }
     /// Seen from outside, and with people here, the walker has a body like theirs.
     fn meet_yourself(&mut self) {
-        // nobody has taught them to shovel or to carry ice yet: there the drawn figure stays
-        let outside = (self.watch.is_some() || self.view.is_some()) && !self.cat.on && !self.shovel.out && !self.icing;
+        // nobody has taught them to carry ice yet: there the drawn figure stays
+        let outside = (self.watch.is_some() || self.view.is_some()) && !self.cat.on && !self.icing;
         if !outside {
             self.cast.you = None;
         } else if self.cast.you.is_none()
@@ -663,7 +663,8 @@ impl Play {
             + self.cat.push(to, 0.28);
         let go = go + (out / dt).clamp_length_max(1.5);
         let a = &self.arms;
-        let busy = a.busy() || a.has();
+        let busy = (a.busy() || a.has()) && !self.shovel.out;
+        you.me.shovel = self.shovel.out;
         you.me.big = self.roller.on.then_some((self.roller.p, self.roller.r));
         if self.roller.on != you.rolls {
             you.rolls = self.roller.on;
@@ -671,10 +672,13 @@ impl Play {
         }
         you.me.palms = busy.then(|| [&a.left, &a.right].map(|h| (h.palm(0.0, 0.075), h.q * Vec3::NEG_Z, h.q * Vec3::Y)));
         let eye = self.eye();
+        // with a shovel the back turns for a throw to the side, not the feet
+        let aside = (self.yaw + std::f32::consts::PI - you.me.legs.place().1).cos();
+        let throws = self.shovel.out && (you.me.digs() || go.length() < 0.2 && aside > 0.45);
         let wish = Wish {
             velocity: Vec3::new(go.x, 0.0, go.y),
             // who goes ahead goes where the feet point, and turns on the way
-            face: (go.length() < 0.2 || go.dot(self.ahead_flat()) < 0.7 * go.length()).then_some(self.yaw + std::f32::consts::PI),
+            face: (!throws && (go.length() < 0.2 || go.dot(self.ahead_flat()) < 0.7 * go.length())).then_some(self.yaw + std::f32::consts::PI),
             look: Some(eye.p + eye.q * Vec3::NEG_Z * 3.0),
             effort: 9.0,
             ..Wish::default()
@@ -725,6 +729,9 @@ impl Play {
                 return self.hands_follow(dt, m);
             }
             self.icing = false;
+        }
+        if self.shovel.out && self.cast.you.is_some() {
+            return self.dig_yourself(i);
         }
         if self.shovel.out {
             let g = self.dig_with_shovel(dt, i);
@@ -917,6 +924,45 @@ impl Play {
         }
         self.icing = true;
     }
+    /// The walker's own body holds the shovel: it is told what to do, and the snow does what the blade does.
+    fn dig_yourself(&mut self, i: &Input) {
+        let lays = self.look(3.6).map(|h| g3(h.p));
+        let Some(you) = self.cast.you.as_mut() else {
+            return;
+        };
+        let loaded = self.shovel.kg > 0.4;
+        if (i.fire || i.scoop) && you.me.free() {
+            let (_, yaw, _) = you.me.legs.place();
+            you.lays = None;
+            if loaded && i.scoop && lays.is_some() {
+                you.lays = lays;
+                you.me.order(Order::Lay(lays.unwrap_or_default()));
+            } else if loaded {
+                // to the side they look to, and else to their left
+                let turn = (self.yaw + std::f32::consts::PI - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                you.me.order(Order::Heave(if turn.abs() < 0.1 { 0.8 } else { turn.clamp(-0.95, 0.95) }));
+            } else if i.fire {
+                you.me.order(Order::Dig(0.24));
+            }
+        }
+        let Some(t) = you.now.shovel else { return };
+        let to = you.lays;
+        let mut heard = vec![];
+        self.shovel.held(&mut self.snow, [t.tip, t.grip, t.face], t.cuts, &mut heard);
+        if t.lets_go {
+            self.shovel.let_go(&mut self.snow, t.speed, to, &mut heard);
+        }
+        self.hear(heard);
+    }
+    fn hear(&mut self, heard: Vec<shovel::Sound>) {
+        for h in heard {
+            self.events.push(match h {
+                shovel::Sound::Cut(a) => Event::Scoop(a),
+                shovel::Sound::Heave(a) => Event::Throw(a),
+                shovel::Sound::Lay(a) => Event::Pat(a),
+            });
+        }
+    }
     fn dig_with_shovel(&mut self, dt: f32, i: &Input) -> shovel::Grip {
         let eye = self.eye();
         let f2 = self.ahead_flat();
@@ -938,13 +984,7 @@ impl Play {
             vel,
             &mut heard,
         );
-        for h in heard {
-            self.events.push(match h {
-                shovel::Sound::Cut(a) => Event::Scoop(a),
-                shovel::Sound::Heave(a) => Event::Throw(a),
-                shovel::Sound::Lay(a) => Event::Pat(a),
-            });
-        }
+        self.hear(heard);
         g
     }
     /// Straight ahead along the ground, as (x, z).
