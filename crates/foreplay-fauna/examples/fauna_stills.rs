@@ -987,7 +987,9 @@ fn main() {
         }
         all.body
     });
-    let recipe = EyeRecipe::animal(plan.sight, plan.seed as u32);
+    // A dog has eyes of its breed.
+    let sight = body.eyes.first().map_or(plan.sight, |e| e.who);
+    let recipe = EyeRecipe::animal(sight, plan.seed as u32);
     let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
     let hill = view == "hill";
     let ground = move |p: Vec2| {
