@@ -1146,9 +1146,14 @@ pub fn nail(m: Vec3) -> f32 {
     for a in TOES {
         let way = vec3(a.sin(), 0.0, a.cos());
         let side = vec3(way.z, 0.0, -way.x);
-        let e = m - vec3(at[0], 0.028, at[2] - 0.010) - way * 0.143 * far;
-        let e = vec3(e.dot(side), e.y - 0.35 * e.dot(way), e.dot(way));
-        best = best.min(egg(e, vec3(0.031, 0.030, 0.019)));
+        let e = m - vec3(at[0], 0.020, at[2] - 0.010) - way * 0.158 * far;
+        // A blunt flat plate that leans back up the toe, like a small hoof.
+        let e = vec3(
+            e.dot(side),
+            e.y,
+            e.dot(way) + 0.75 * e.y + 9.0 * e.dot(side).powi(2),
+        );
+        best = best.min(egg(e, vec3(0.034, 0.036, 0.015)));
     }
     best
 }
@@ -1156,7 +1161,7 @@ pub fn nail(m: Vec3) -> f32 {
 fn nails(d: f32, m: Vec3) -> f32 {
     let n = nail(m);
     // A seam all round it.
-    join(cut(d, n - 0.0030, 0.003), n, 0.0015)
+    join(cut(d, n - 0.0012, 0.004), n, 0.0030)
 }
 
 /// Scratches left by tusks: where one starts (up, ahead), how it runs, and how
