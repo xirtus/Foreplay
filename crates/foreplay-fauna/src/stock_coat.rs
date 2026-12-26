@@ -624,8 +624,8 @@ impl Skin {
                             .min(finger(vec2(0.04, 0.90), vec2(-0.02, 2.00), [0.38, 0.09]))
                             .min(finger(vec2(0.14, 0.80), vec2(0.54, 1.62), [0.30, 0.07]))
                             .min(finger(vec2(-0.05, 0.70), vec2(-0.60, 1.35), [0.30, 0.07]));
-                        let within = vec3(0.265, 0.315, 0.350).lerp(vec3(0.016, 0.013, 0.012), 0.97 * smooth(0.05, -0.04, far + fray));
-                        (vec3(0.330, 0.370, 0.395), within, 0.010)
+                        let within = vec3(0.400, 0.435, 0.455).lerp(vec3(0.016, 0.013, 0.012), 0.97 * smooth(0.05, -0.04, far + fray));
+                        (vec3(0.440, 0.465, 0.480), within, 0.010)
                     }
                     Kind::Giraffe => {
                         // White, with a patch of long black hair down in the cup.
@@ -1358,7 +1358,7 @@ impl Skin {
         }
         // The lower edge of the red back, and the band under it, which falls
         // from the flank to the elbow.
-        let fall = |z: f32| 0.575 - 0.405 * (z + 0.214) - 0.10 * (z + 0.05).powi(2);
+        let fall = |z: f32| 0.603 - 0.405 * (z + 0.214) - 0.10 * (z + 0.05).powi(2);
         let line = fall(q.z.clamp(-0.26, 0.24));
         let above = q.y - line + edge;
         c = tan.lerp(back, smooth(0.052, 0.100, above + 0.012 * p.w));
@@ -1367,7 +1367,9 @@ impl Skin {
             // Breast and neck: tan all round, white down the front.
             let fore = smooth(0.16, 0.28, q.z);
             let high = smooth(0.46, 0.64, q.y - 0.55 * (q.z - 0.25).max(0.0));
-            c = c.lerp(tan.lerp(back, 0.70 * high), fore);
+            c = c.lerp(tan.lerp(back, 0.70 * high * (1.0 - 0.6 * smooth(0.70, 0.84, q.y))), fore);
+            // Cream where it comes up to the cheek.
+            blend(&mut c, tan.lerp(white, 0.75), 0.80 * smooth(0.755, 0.845, q.y - 0.35 * (q.z - 0.44) + 2.0 * edge) * smooth(-0.55, 0.25, p.n.z));
             let under = smooth(0.036, 0.012, q.x.abs() + 1.2 * edge) * smooth(0.25, -0.15, p.n.y - 0.75 * p.n.z.max(0.0));
             blend(&mut c, white, under * fore * smooth(0.0, 0.2, p.n.z - p.n.y + 0.2));
         }
@@ -1433,7 +1435,7 @@ impl Skin {
         // from there, brown and thin where it ends.
         let q = vec2(along, m.y);
         let brown = vec3(0.150, 0.082, 0.042) * (1.0 + 1.2 * p.mottle);
-        const LINE: [[f32; 3]; 6] = [[113.0, 40.0, 2.5], [105.0, 31.0, 4.0], [95.0, 27.5, 8.5], [76.0, 28.5, 7.5], [58.0, 23.0, 5.0], [38.0, 13.0, 2.0]];
+        const LINE: [[f32; 3]; 6] = [[114.0, 45.0, 4.0], [106.0, 35.0, 5.0], [95.0, 27.5, 8.5], [76.0, 28.5, 7.5], [58.0, 23.0, 5.0], [38.0, 13.0, 2.0]];
         let far = LINE.windows(2).fold(99.0f32, |far, w| {
             let (a, b) = (vec2(w[0][0], w[0][1]), vec2(w[1][0], w[1][1]));
             let t = ((q - a).dot(b - a) / a.distance_squared(b)).clamp(0.0, 1.0);
@@ -1454,13 +1456,16 @@ impl Skin {
         blend(&mut c, vec3(0.180, 0.092, 0.045), 0.85 * smooth(5.0, 2.0, side) * smooth(90.0, 100.0, along) * smooth(156.0, 146.0, along) * smooth(50.0, 58.0, m.y));
         // Dark skin round the eye.
         blend(&mut c, black, 0.92 * smooth(1.10, 0.80, (eye / vec2(9.0, 5.0)).length() + 0.05 * p.w));
-        // Behind the horns.
+        // Behind the horns, and on into the neck without an edge.
         blend(&mut c, tan, smooth(150.0, 166.0, along + edge) * smooth(20.0, 40.0, m.y));
+        blend(&mut c, tan.lerp(white, 0.75 * smooth(20.0, -10.0, m.y)), smooth(128.0, 176.0, along + 4.0 * edge) * smooth(60.0, 30.0, m.y));
         let mut hair = 0.0050 * (0.4 + 0.6 * smooth(12.0, 26.0, eye.length()));
         // Bare black skin between and round the nostrils.
         let bare = {
-            // A narrow band from nostril to nostril, and a stem down to the lip.
-            let band = smooth(-15.0, -10.0, m.z + 0.7 * p.w) * smooth(17.5, 20.5, m.y - 0.20 * m.x) * smooth(32.0, 29.5, m.y + 0.10 * m.x);
+            // A narrow band that rises to each nostril like a wide V, and a stem
+            // down to the lip.
+            let rise = m.y - 0.75 * m.x + 0.4 * p.w;
+            let band = smooth(-24.0, -17.0, m.z + 0.7 * p.w) * smooth(12.0, 15.0, rise) * smooth(25.0, 21.5, rise);
             band.max(smooth(3.4, 2.0, m.x + 0.3 * p.w) * smooth(6.0, 8.0, m.y) * smooth(24.0, 20.0, m.y) * smooth(-14.0, -9.0, m.z))
         };
         blend(&mut c, vec3(0.034, 0.027, 0.025), bare);

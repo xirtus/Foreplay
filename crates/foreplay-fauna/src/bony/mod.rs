@@ -200,6 +200,10 @@ pub struct Skull {
     pub spines: &'static [[f32; 5]],
     /// How much is seen of the edges of gill cover and cheek, 0 to 1.
     pub edges: [f32; 2],
+    /// 0: the blade is bare bone with an edge. 1: it is a roll of flesh.
+    pub soft: f32,
+    /// How much of the folded skin of the gills shows under their cover.
+    pub rays: f32,
 }
 
 /// A flatfish: one eye has moved over to the other, and the side it lies on is
