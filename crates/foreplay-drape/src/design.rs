@@ -230,10 +230,17 @@ impl Design {
                             let point = shoulder.truncate() - under_way * (over * 0.62 + up);
                             let tip = point + along * (elbow.distance(shoulder) * far);
                             let cuff = m.arm(far.min(1.72)) / 2.0 + 0.012 + w * 0.5;
-                            let under = tip + under_way * cuff;
                             let q = point + under_way * (over + 0.030 + w * 0.5);
                             let half = side(chest);
                             let pit = Vec2::new(half, pit_y(half, q, along));
+                            // On a broad chest with short arms the side would lie further out than the
+                            // sleeve ends, and leave the armpit bare. So a short sleeve goes on to the
+                            // elbow if it must, and the side comes in for what is still missing.
+                            let short = (0.02 * (long / 0.35).min(1.0) - (tip + under_way * cuff - pit).dot(along)).max(0.0);
+                            let longer = short.min(elbow.distance(shoulder) * (1.0 - far).max(0.0));
+                            let tip = tip + along * longer;
+                            let pit = pit - along * (short - longer);
+                            let under = tip + under_way * cuff;
                             left.push((false, vec![neck, point]));
                             left.push((true, vec![tip]));
                             left.push((false, vec![under]));
