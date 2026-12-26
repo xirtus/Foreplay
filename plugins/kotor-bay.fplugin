@@ -1,0 +1,47 @@
+{
+  "id": "kotor-bay",
+  "name": "Kotor Bay",
+  "category": "world",
+  "summary": "The Bay of Kotor at real size from open map data: 2,666 roads, 11,389 buildings, mountains to 1,626 m, rooms to walk into, yachts between the islands, and a two-car encounter on a narrow coast road.",
+  "status": "experimental",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/kotor_bay",
+    "crates/foreplay-showcase/src/kotor",
+    "crates/foreplay-showcase/src/kotor.rs",
+    "crates/foreplay-showcase/src/kotor_assets.rs",
+    "crates/foreplay-showcase/src/kotor_scene.rs",
+    "crates/foreplay-showcase/src/kotor_street.rs",
+    "templates/kotor-bay",
+    "templates/kotor-vrmac"
+  ],
+  "entry": [
+    "launch::run_project with level \"kotor-bay\" or \"kotor-vrmac\"",
+    "templates/kotor-bay/geo/cook.py: turns OpenStreetMap and Copernicus files into the map (its bounds are at the top)"
+  ],
+  "used_by": [],
+  "controls": {
+    "E": "enter or leave a building",
+    "F": "vehicle or yacht",
+    "V": "camera"
+  },
+  "depends": [
+    "island-renderer",
+    "vehicles",
+    "neptune",
+    "avatar-locomotion"
+  ],
+  "tags": [
+    "level",
+    "map-data",
+    "driving"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [
+    "templates/kotor-bay/README.md",
+    "templates/kotor-bay/geo/README.md",
+    "templates/kotor-vrmac/README.md"
+  ],
+  "repo": "",
+  "notes": "Map data: OpenStreetMap contributors (ODbL 1.0) and Copernicus GLO-30; keep the credit visible. Townspeople, range guns and photographed ground are local files outside git; without them the streets are empty, the range is closed and the engine's own cars, yacht and ground are used."
+}

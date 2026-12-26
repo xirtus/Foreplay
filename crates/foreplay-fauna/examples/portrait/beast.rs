@@ -222,11 +222,11 @@ impl Beast {
             }
         }
         // One laid over a photograph stands still.
-        let posed = match soft.filter(|_| turn.is_none() && std::env::var("FEET").is_err()) {
-            Some(mut s) => s.posed(&grown, &pose, walker.standing(), 1.0 / 120.0),
-            None => grown.posed(&pose),
+        let (posed, tips) = match soft.filter(|_| turn.is_none() && std::env::var("FEET").is_err()) {
+            Some(mut s) => (s.posed(&grown, &pose, walker.standing(), 1.0 / 120.0), s.tips(&grown)),
+            None => (grown.posed(&pose), Vec::new()),
         };
-        let (mut tris, eye) = Self::covered(plan, &grown, &pose, &posed, (hairs, near.is_nan(), 1.0), rng);
+        let (mut tris, eye) = Self::covered(plan, &grown, &pose, (&posed, &tips), (hairs, near.is_nan(), 1.0), rng);
         let ahead = pose.joints[bone::HEAD].0 * (plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head);
         let (turn, start) = pose.joints[bone::HEAD];
         let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
@@ -289,17 +289,18 @@ impl Beast {
     /// Its skin in this pose with every hair of its coat and its eyes, and
     /// where the left eye is.
     pub fn coated(plan: &Plan, grown: &Body, pose: &Pose, hairs: usize, rng: &mut Rng) -> (Vec<Tri>, Vec3) {
-        Self::covered(plan, grown, pose, &grown.posed(pose), (hairs, false, 1.0), rng)
+        Self::covered(plan, grown, pose, (&grown.posed(pose), &[]), (hairs, false, 1.0), rng)
     }
 
     /// The same seen from further off: fewer hairs, each `thick` times as wide.
     pub fn coated_afar(plan: &Plan, grown: &Body, pose: &Pose, (hairs, thick): (usize, f32), rng: &mut Rng) -> Vec<Tri> {
-        Self::covered(plan, grown, pose, &grown.posed(pose), (hairs, false, thick), rng).0
+        Self::covered(plan, grown, pose, (&grown.posed(pose), &[]), (hairs, false, thick), rng).0
     }
 
-    /// The same, where its skin has been moved to these places; `bald` leaves
+    /// The same, where its skin has been moved to these places and the ends of
+    /// its long hair by so much more, if they are given; `bald` leaves
     /// the head without hair.
-    fn covered(plan: &Plan, grown: &Body, pose: &Pose, posed: &[(Vec3, Vec3, Vec3)], (hairs, bald, thick): (usize, bool, f32), rng: &mut Rng) -> (Vec<Tri>, Vec3) {
+    fn covered(plan: &Plan, grown: &Body, pose: &Pose, (posed, tips): (&[(Vec3, Vec3, Vec3)], &[Vec3]), (hairs, bald, thick): (usize, bool, f32), rng: &mut Rng) -> (Vec<Tri>, Vec3) {
         let farm = grazes(plan.name);
         let sparse = plan.skin.sparse();
         let shade = if sparse {
@@ -451,10 +452,14 @@ impl Beast {
         // How far one hair is from the next in colour: little on a fox, whose
         // fine fur is all of one glow.
         let soft = if plan.name == "red fox" { 0.35 } else { 1.0 };
+        // The hair before this one: its first triangle, its root, how far its end
+        // swings, and its length.
+        let mut last: Option<(usize, Vec3, Vec3, f32)> = None;
         for (k, a) in skin {
             due += a / all * hairs as f32 * if sparse { 0.110 } else { 1.0 };
             while due >= 1.0 {
                 due -= 1.0;
+                swung(&mut tris, last.take());
                 let (mut u, mut v) = (rng.next(), rng.next());
                 if u + v > 1.0 {
                     (u, v) = (1.0 - u, 1.0 - v);
@@ -562,6 +567,9 @@ impl Beast {
                     colour
                 };
                 let colour = shallow(plan, colour);
+                if !tips.is_empty() && long > 0.025 {
+                    last = Some((tris.len(), root, mix(&|i| tips[i]), long));
+                }
                 let mixed = if plan.is_dog() { 1.0 } else { 0.0 };
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
@@ -630,9 +638,10 @@ impl Beast {
                     laid(&mut tris, (root, n, lie), long, colour, (banded, loose, thick, rise), rng);
                     continue;
                 }
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }, lion), rng);
             }
         }
+        swung(&mut tris, last);
         let e = &grown.eyes[0];
         (tris, e.posed(&grown.rest, pose).0)
     }
@@ -780,6 +789,14 @@ fn net_at(q: Vec2, x: f32, y: f32) -> f32 {
     net(190.0, 0.0) + 0.6 * net(90.0, 7.0)
 }
 
+/// Bends the hair drawn last as it swings: little at its root, most at its end.
+fn swung(tris: &mut [Tri], hair: Option<(usize, Vec3, Vec3, f32)>) {
+    let Some((first, root, off, long)) = hair else { return };
+    for c in tris[first..].iter_mut().flat_map(|t| &mut t.c) {
+        c.p += off * (c.p.distance(root) / long).min(1.2).powi(2);
+    }
+}
+
 /// One hair of the coat. Hairs keep to locks; most are soft and fine, some
 /// are the long guard hairs that carry the dark tips.
 fn hair(
@@ -788,7 +805,7 @@ fn hair(
     long: f32,
     (colour, mixed): (Vec3, f32),
     (fine, plume, grey, own_shade): (f32, bool, f32, f32),
-    (bristly, woolly, soft, lived): (bool, bool, f32, f32),
+    (bristly, woolly, soft, lived, shaggy): (bool, bool, f32, f32, bool),
     rng: &mut Rng,
 ) {
     let q = root;
@@ -815,9 +832,13 @@ fn hair(
         } * (0.82 + 0.36 * lock.2);
     // The mane of a lion stands off, in locks that wave.
     let mane = if woolly { 0.85 * smooth(0.020, 0.060, long) } else if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
+    // A lion's hangs down by its weight, each lock on its own.
+    let hung = if shaggy { mane } else { 0.0 };
+    let down = (Vec3::NEG_Y - n * -n.y).normalize_or(lie);
+    let lie = lie.lerp(down, 0.36 * hung).normalize_or(lie);
     let to = lock.1 - q;
     let to = to - n * to.dot(n);
-    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane);
+    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane + 0.50 * hung);
     // The bristles of a boar are straight, thick and each its own shade.
     let swirl = if bristly { swirl * 0.45 } else { swirl };
     // A living coat is not combed: it turns, parts and is rubbed the wrong way.
@@ -834,8 +855,8 @@ fn hair(
         (way, 1.0)
     };
     let start = (way + n * stand + own * stray * (0.12 + 0.12 * thick) * (1.0 - 0.85 * mane)).normalize();
-    let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane) - n * 0.16;
-    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane } * long;
+    let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane + 0.34 * hung) - n * 0.16;
+    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane + 0.16 * hung } * long;
     let turns = 5.0 + 3.0 * lock.2;
     // Short fur on a cat's face is close: it does not part between locks.
     let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else if tufts { 0.72 } else { 0.3 };
@@ -848,7 +869,7 @@ fn hair(
     // Neighbours differ, lock by lock and patch by patch, and dust lies in it.
     let shade = shade * (1.0 + lived * (0.30 * (lock.2 - 0.5) + 0.10 * flow(q * 11.0).x + 0.08 * flow(q * 37.0).y));
     // Dark between the locks of a mane.
-    let shade = shade * (1.0 - 0.36 * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
+    let shade = shade * (1.0 - (0.36 + 0.24 * hung) * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
     let shade = if tufts { shade * (0.70 + 0.64 * lock.2) * (1.0 - (0.34 + 0.30 * smooth(0.004, 0.009, long)) * smooth(0.22, 0.60, lock.0.sqrt() / size)) } else { shade };
     // Pale hairs stand among the dark ones, and grey ones among the pale.
     let stray = rng.next();

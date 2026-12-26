@@ -940,39 +940,58 @@ impl Scene {
 
     /// For a denoiser: colour and way out of what each dot shows first, as
     /// bytes, with the same lens as the picture.
-    pub fn guides(&self, cam: &Camera, w: usize, h: usize) -> [Vec<u8>; 2] {
+    /// The third is 255 where a dot sees many small things, as in twigs and needles: it needs more rays than others.
+    pub fn guides(&self, cam: &Camera, w: usize, h: usize) -> [Vec<u8>; 3] {
         let ahead = (cam.target - cam.eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
         let up = right.cross(ahead);
         let k = (cam.fov * 0.5).tan();
         let dot = |i: usize| {
-            let (mut c, mut n) = (Vec3::ZERO, Vec3::ZERO);
-            for [a, b] in [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] {
-                let q = Vec2::new(((i % w) as f32 + a) / w as f32 * 2.0 - 1.0, 1.0 - ((i / w) as f32 + b) / h as f32 * 2.0);
-                let d = (ahead + right * (q.x * k * w as f32 / h as f32) + up * (q.y * k)).normalize();
-                if let Some(h) = self.hit(cam.eye, d, 1e6) {
-                    let t = self.tri(&h);
-                    let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
-                    let mut way = m(&t.n).normalize_or(Vec3::Y);
-                    let mut dye = m(&t.c);
-                    if let Stuff::Snow { groomed } = t.stuff {
-                        let (l, fine) = relief(&snow(cam.eye + d * h.t, way, dye, groomed, (h.t * self.dot).max(3e-4)), &t);
-                        (dye, way) = (l.albedo.into(), fine);
+            // Four looks; where they differ much, as in twigs and needles, 32 in all.
+            let looks = |from: usize, to: usize| {
+                let (mut c, mut n, mut apart, mut first) = (Vec3::ZERO, Vec3::ZERO, 0.0f32, None);
+                for j in from..to {
+                    // Even over the dot, however many there are.
+                    let [a, b] = [0.754_877_7, 0.569_840_3].map(|g: f32| (0.5 + g * j as f32).fract());
+                    let q = Vec2::new(((i % w) as f32 + a) / w as f32 * 2.0 - 1.0, 1.0 - ((i / w) as f32 + b) / h as f32 * 2.0);
+                    let d = (ahead + right * (q.x * k * w as f32 / h as f32) + up * (q.y * k)).normalize();
+                    let (mut dye, mut way) = (Vec3::ZERO, Vec3::ZERO);
+                    if let Some(h) = self.hit(cam.eye, d, 1e6) {
+                        let t = self.tri(&h);
+                        let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
+                        way = m(&t.n).normalize_or(Vec3::Y);
+                        dye = m(&t.c);
+                        if let Stuff::Snow { groomed } = t.stuff {
+                            let (l, fine) = relief(&snow(cam.eye + d * h.t, way, dye, groomed, (h.t * self.dot).max(3e-4)), &t);
+                            (dye, way) = (l.albedo.into(), fine);
+                        }
+                        dye = dye.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2);
+                        way = if way.dot(d) > 0.0 { -way } else { way };
                     }
-                    c += dye.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 0.25;
-                    n += if way.dot(d) > 0.0 { -way } else { way } * 0.25;
+                    let (dye0, way0) = *first.get_or_insert((dye, way));
+                    apart = apart.max(dye.distance(dye0) + way.distance(way0));
+                    c += dye;
+                    n += way;
                 }
+                (c, n, apart)
+            };
+            let (mut c, mut n, apart) = looks(0, 4);
+            if apart > 0.5 {
+                let more = looks(4, 32);
+                (c, n) = ((c + more.0) / 32.0, (n + more.1) / 32.0);
+            } else {
+                (c, n) = (c * 0.25, n * 0.25);
             }
-            (c, n * 0.5 + 0.5)
+            (c, n * 0.5 + 0.5, apart > 0.5)
         };
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let part = (w * h).div_ceil(threads);
-        let all: Vec<(Vec3, Vec3)> = std::thread::scope(|s| {
+        let all: Vec<(Vec3, Vec3, bool)> = std::thread::scope(|s| {
             let work: Vec<_> = (0..threads).map(|t| s.spawn(move || (t * part..((t + 1) * part).min(w * h)).map(dot).collect::<Vec<_>>())).collect();
             work.into_iter().flat_map(|t| t.join().unwrap()).collect()
         });
-        let bytes = |f: fn(&(Vec3, Vec3)) -> Vec3| all.iter().flat_map(|a| (f(a) * 255.0 + 0.5).to_array().map(|x| x as u8)).collect();
-        [bytes(|a| a.0), bytes(|a| a.1)]
+        let bytes = |f: fn(&(Vec3, Vec3, bool)) -> Vec3| all.iter().flat_map(|a| (f(a) * 255.0 + 0.5).to_array().map(|x| x as u8)).collect();
+        [bytes(|a| a.0), bytes(|a| a.1), all.iter().map(|a| u8::from(a.2) * 255).collect()]
     }
 
     /// `w` by `h` dots with `rays` rays each, as sRGB bytes.
@@ -991,6 +1010,11 @@ impl Scene {
     /// taken; the others stay black. Two scenes have the same grain wherever
     /// the light goes the same way.
     pub fn photograph_where(&self, cam: &Camera, w: usize, h: usize, rays: u32, exposure: f32, wanted: impl Fn(usize, usize) -> bool + Sync) -> Vec<u8> {
+        self.photograph_with(cam, w, h, |x, y| if wanted(x, y) { rays } else { 0 }, exposure)
+    }
+
+    /// The same with so many rays for each dot; one with none stays black.
+    pub fn photograph_with(&self, cam: &Camera, w: usize, h: usize, rays: impl Fn(usize, usize) -> u32 + Sync, exposure: f32) -> Vec<u8> {
         let ahead = (cam.target - cam.eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
         let up = right.cross(ahead);
@@ -1007,7 +1031,8 @@ impl Scene {
                     }
                     let row = (0..w)
                         .map(|x| {
-                            if !wanted(x, y) {
+                            let rays = rays(x, y);
+                            if rays == 0 {
                                 return Vec3::ZERO;
                             }
                             let mut dice = Dice((y * w + x) as u32 ^ 0x5bd1_e995);

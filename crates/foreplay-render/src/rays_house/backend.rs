@@ -14,6 +14,7 @@
 //!   compute kernels with `SoftwareOmm64` candidate-intersection filtering; otherwise falls
 //!   back cleanly to [`Cwbvh8ComputeBackend`] with explicit telemetry.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use bevy_math::{Mat3, Vec3};
@@ -30,6 +31,7 @@ use crate::gaussian_causal_splats::{
 use crate::gpu_pathtracer::{GpuPathCamera, GpuPathTriangle};
 use crate::sexos_gpu::{Aabb3, Cwbvh8Node};
 
+use super::handle_table::{BindingResourceKey, FixedBindingTable, PersistentBindingStats};
 use super::scene_contract::{
     GpuInstanceRecord, GpuMaterialDesc, GpuSceneContract, GpuSceneSnapshot, HeterogeneousLeafKind,
     SceneDirtyState, TetRestPoseTransform,
@@ -220,10 +222,84 @@ pub trait RayBackend {
 // Resident GPU Buffer Helper (Zero Per-Frame Reallocations in Steady State)
 // ============================================================================
 
+static NEXT_RESIDENT_BUFFER_ID: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+fn next_resident_buffer_id() -> u64 {
+    NEXT_RESIDENT_BUFFER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[inline]
+const fn next_u64_generation(current: u64) -> u64 {
+    let next = current.wrapping_add(1);
+    if next == 0 { 1 } else { next }
+}
+
+/// Fixed-slot GPU bind-group cache backed by [`FixedBindingTable`] from `handle_table`.
+///
+/// Eliminates redundant per-frame `create_bind_group()` calls in steady state while
+/// invalidating immediately whenever any bound resource's `(resource_id, generation, size_bytes)`
+/// changes (buffer replacement, resize, reallocation, or TLAS rebuild).
+#[derive(Debug)]
+struct CachedFixedBindGroup<const N: usize> {
+    table: FixedBindingTable<N>,
+    bind_group: Option<wgpu::BindGroup>,
+}
+
+impl<const N: usize> CachedFixedBindGroup<N> {
+    const fn new() -> Self {
+        Self {
+            table: FixedBindingTable::new(),
+            bind_group: None,
+        }
+    }
+
+    /// Returns the cached bind group if all `N` resource keys match, otherwise rebuilds it.
+    fn get_or_rebuild<F>(
+        &mut self,
+        next_keys: &[BindingResourceKey; N],
+        build: F,
+    ) -> &wgpu::BindGroup
+    where
+        F: FnOnce() -> wgpu::BindGroup,
+    {
+        let dirty = self.table.sync_if_dirty(next_keys);
+        if dirty || self.bind_group.is_none() {
+            self.bind_group = Some(build());
+        }
+        self.bind_group
+            .as_ref()
+            .expect("bind_group was just populated")
+    }
+
+    #[inline]
+    const fn stats(&self) -> PersistentBindingStats {
+        self.table.stats()
+    }
+}
+
+#[inline]
+const fn sum_binding_stats(a: PersistentBindingStats, b: PersistentBindingStats) -> PersistentBindingStats {
+    PersistentBindingStats {
+        hits: a.hits.saturating_add(b.hits),
+        rebuilds: a.rebuilds.saturating_add(b.rebuilds),
+        table_uploads: a.table_uploads.saturating_add(b.table_uploads),
+        bind_group_rebuilds: a.bind_group_rebuilds.saturating_add(b.bind_group_rebuilds),
+        unchanged_checks: a.unchanged_checks.saturating_add(b.unchanged_checks),
+        stale_rejections: a.stale_rejections.saturating_add(b.stale_rejections),
+        live_entries: a.live_entries.saturating_add(b.live_entries),
+        dirty_entries: a.dirty_entries.saturating_add(b.dirty_entries),
+        epoch: a.epoch.saturating_add(b.epoch),
+        built_epoch: a.built_epoch.saturating_add(b.built_epoch),
+    }
+}
+
 #[derive(Debug)]
 struct ResidentGpuBuffer {
     label: &'static str,
     buffer: wgpu::Buffer,
+    resource_id: u64,
+    generation: u64,
     capacity_bytes: u64,
     used_bytes: u64,
     usage: wgpu::BufferUsages,
@@ -252,10 +328,17 @@ impl ResidentGpuBuffer {
         Ok(Self {
             label,
             buffer,
+            resource_id: next_resident_buffer_id(),
+            generation: 1,
             capacity_bytes: cap,
             used_bytes: initial_bytes.len() as u64,
             usage: usage | wgpu::BufferUsages::COPY_DST,
         })
+    }
+
+    #[inline]
+    const fn binding_key(&self) -> BindingResourceKey {
+        BindingResourceKey::new(self.resource_id, self.generation, self.capacity_bytes)
     }
 
     /// Upload bytes into the resident GPU buffer. Returns `(reallocated, bytes_written)`.
@@ -283,6 +366,7 @@ impl ResidentGpuBuffer {
                 usage: self.usage,
                 mapped_at_creation: false,
             });
+            self.generation = next_u64_generation(self.generation);
             self.capacity_bytes = new_cap;
             reallocated = true;
         }
@@ -315,6 +399,7 @@ impl ResidentGpuBuffer {
                 usage: self.usage,
                 mapped_at_creation: false,
             });
+            self.generation = next_u64_generation(self.generation);
             self.capacity_bytes = new_cap;
             self.used_bytes = needed;
             return Ok(true);
@@ -1582,10 +1667,18 @@ pub struct Cwbvh8ComputeBackend {
     hit_buf: Option<ResidentGpuBuffer>,
     hdr_buf: Option<ResidentGpuBuffer>,
     readback_buf: Option<ResidentGpuBuffer>,
+    lit_bg: CachedFixedBindGroup<13>,
+    trace_bg: CachedFixedBindGroup<14>,
     last_sync_stats: BackendSyncStats,
 }
 
 impl Cwbvh8ComputeBackend {
+    /// Cumulative bind-group cache statistics across `lit_bg` and `trace_bg`.
+    #[must_use]
+    pub const fn binding_stats(&self) -> PersistentBindingStats {
+        sum_binding_stats(self.lit_bg.stats(), self.trace_bg.stats())
+    }
+
     #[must_use]
     pub fn new(render_device: &WgpuRenderDevice) -> Self {
         let (device, queue) = match (render_device.device(), render_device.queue()) {
@@ -1618,6 +1711,8 @@ impl Cwbvh8ComputeBackend {
             hit_buf: None,
             hdr_buf: None,
             readback_buf: None,
+            lit_bg: CachedFixedBindGroup::new(),
+            trace_bg: CachedFixedBindGroup::new(),
             last_sync_stats: BackendSyncStats::default(),
         };
         this.init_pipelines_and_buffers();
@@ -1928,88 +2023,93 @@ impl Cwbvh8ComputeBackend {
             ubuf.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
         }
 
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rh_cwbvh8_lit_bg"),
-            layout: &pipe.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self
-                        .uniform_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self
-                        .instance_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self
-                        .material_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: self.light_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: self.node_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: self.tri_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: self.omm_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: self.tet_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: self.splat_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 9,
-                    resource: self.prism_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 10,
-                    resource: self.hdr_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 12,
-                    resource: self
-                        .relight_splat_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 13,
-                    resource: self
-                        .relight_splat_bvh_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-            ],
+        let lit_keys = [
+            self.uniform_buf.as_ref().unwrap().binding_key(),
+            self.instance_buf.as_ref().unwrap().binding_key(),
+            self.material_buf.as_ref().unwrap().binding_key(),
+            self.light_buf.as_ref().unwrap().binding_key(),
+            self.node_buf.as_ref().unwrap().binding_key(),
+            self.tri_buf.as_ref().unwrap().binding_key(),
+            self.omm_buf.as_ref().unwrap().binding_key(),
+            self.tet_buf.as_ref().unwrap().binding_key(),
+            self.splat_buf.as_ref().unwrap().binding_key(),
+            self.prism_buf.as_ref().unwrap().binding_key(),
+            self.hdr_buf.as_ref().unwrap().binding_key(),
+            self.relight_splat_buf.as_ref().unwrap().binding_key(),
+            self.relight_splat_bvh_buf.as_ref().unwrap().binding_key(),
+        ];
+        let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
+        let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
+        let material_buf = &self.material_buf.as_ref().unwrap().buffer;
+        let light_buf = &self.light_buf.as_ref().unwrap().buffer;
+        let node_buf = &self.node_buf.as_ref().unwrap().buffer;
+        let tri_buf = &self.tri_buf.as_ref().unwrap().buffer;
+        let omm_buf = &self.omm_buf.as_ref().unwrap().buffer;
+        let tet_buf = &self.tet_buf.as_ref().unwrap().buffer;
+        let splat_buf = &self.splat_buf.as_ref().unwrap().buffer;
+        let prism_buf = &self.prism_buf.as_ref().unwrap().buffer;
+        let hdr_buf = &self.hdr_buf.as_ref().unwrap().buffer;
+        let relight_splat_buf = &self.relight_splat_buf.as_ref().unwrap().buffer;
+        let relight_splat_bvh_buf = &self.relight_splat_bvh_buf.as_ref().unwrap().buffer;
+        let bg = self.lit_bg.get_or_rebuild(&lit_keys, || {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rh_cwbvh8_lit_bg"),
+                layout: &pipe.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: instance_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: material_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: light_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: node_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: tri_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: omm_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: tet_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: splat_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: prism_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: hdr_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 12,
+                        resource: relight_splat_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 13,
+                        resource: relight_splat_bvh_buf.as_entire_binding(),
+                    },
+                ],
+            })
         });
 
         let (wx, wy) = compute_image_dispatch_dims(config.width, config.height);
@@ -2022,7 +2122,7 @@ impl Cwbvh8ComputeBackend {
                 timestamp_writes: None,
             });
             pass.set_pipeline(pipe);
-            pass.set_bind_group(0, &bg, &[]);
+            pass.set_bind_group(0, bg, &[]);
             pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit(Some(encoder.finish()));
@@ -2261,92 +2361,99 @@ impl RayBackend for Cwbvh8ComputeBackend {
                 ub.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
             }
 
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("rh_cwbvh8_trace_bg"),
-                layout: &pipe.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self
-                            .uniform_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self
-                            .instance_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: self
-                            .material_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: self.light_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: self.node_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: self.tri_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: self.omm_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: self.tet_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: self.splat_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 9,
-                        resource: self.prism_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 10,
-                        resource: self.ray_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 11,
-                        resource: self.hit_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 12,
-                        resource: self
-                            .relight_splat_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 13,
-                        resource: self
-                            .relight_splat_bvh_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                ],
+            let trace_keys = [
+                self.uniform_buf.as_ref().unwrap().binding_key(),
+                self.instance_buf.as_ref().unwrap().binding_key(),
+                self.material_buf.as_ref().unwrap().binding_key(),
+                self.light_buf.as_ref().unwrap().binding_key(),
+                self.node_buf.as_ref().unwrap().binding_key(),
+                self.tri_buf.as_ref().unwrap().binding_key(),
+                self.omm_buf.as_ref().unwrap().binding_key(),
+                self.tet_buf.as_ref().unwrap().binding_key(),
+                self.splat_buf.as_ref().unwrap().binding_key(),
+                self.prism_buf.as_ref().unwrap().binding_key(),
+                self.ray_buf.as_ref().unwrap().binding_key(),
+                self.hit_buf.as_ref().unwrap().binding_key(),
+                self.relight_splat_buf.as_ref().unwrap().binding_key(),
+                self.relight_splat_bvh_buf.as_ref().unwrap().binding_key(),
+            ];
+            let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
+            let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
+            let material_buf = &self.material_buf.as_ref().unwrap().buffer;
+            let light_buf = &self.light_buf.as_ref().unwrap().buffer;
+            let node_buf = &self.node_buf.as_ref().unwrap().buffer;
+            let tri_buf = &self.tri_buf.as_ref().unwrap().buffer;
+            let omm_buf = &self.omm_buf.as_ref().unwrap().buffer;
+            let tet_buf = &self.tet_buf.as_ref().unwrap().buffer;
+            let splat_buf = &self.splat_buf.as_ref().unwrap().buffer;
+            let prism_buf = &self.prism_buf.as_ref().unwrap().buffer;
+            let ray_buf = &self.ray_buf.as_ref().unwrap().buffer;
+            let hit_buf = &self.hit_buf.as_ref().unwrap().buffer;
+            let relight_splat_buf = &self.relight_splat_buf.as_ref().unwrap().buffer;
+            let relight_splat_bvh_buf = &self.relight_splat_bvh_buf.as_ref().unwrap().buffer;
+            let bg = self.trace_bg.get_or_rebuild(&trace_keys, || {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("rh_cwbvh8_trace_bg"),
+                    layout: &pipe.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: uniform_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: instance_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: material_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: light_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: node_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: tri_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: omm_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: tet_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: splat_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: prism_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 10,
+                            resource: ray_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 11,
+                            resource: hit_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 12,
+                            resource: relight_splat_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 13,
+                            resource: relight_splat_bvh_buf.as_entire_binding(),
+                        },
+                    ],
+                })
             });
 
             let (wx, wy) = compute_2d_dispatch_dims(chunk.len() as u32, 64);
@@ -2359,7 +2466,7 @@ impl RayBackend for Cwbvh8ComputeBackend {
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(pipe);
-                pass.set_bind_group(0, &bg, &[]);
+                pass.set_bind_group(0, bg, &[]);
                 pass.dispatch_workgroups(wx, wy, 1);
             }
             queue.submit(Some(enc.finish()));
@@ -2659,6 +2766,8 @@ pub struct WgpuRayQueryBackend {
     blas_entries: Vec<Option<HardwareBlasEntry>>,
     tlas: Option<wgpu::Tlas>,
     tlas_capacity: u32,
+    tlas_resource_id: u64,
+    tlas_gen: u64,
     last_synced_versions: SceneDirtyState,
     cached_snapshot: GpuSceneSnapshot,
     uniform_buf: Option<ResidentGpuBuffer>,
@@ -2672,6 +2781,8 @@ pub struct WgpuRayQueryBackend {
     hit_buf: Option<ResidentGpuBuffer>,
     hdr_buf: Option<ResidentGpuBuffer>,
     readback_buf: Option<ResidentGpuBuffer>,
+    trace_bg: CachedFixedBindGroup<10>,
+    lit_bg: CachedFixedBindGroup<9>,
     last_sync_stats: BackendSyncStats,
 }
 
@@ -2772,6 +2883,8 @@ impl WgpuRayQueryBackend {
             blas_entries: Vec::new(),
             tlas: None,
             tlas_capacity: 0,
+            tlas_resource_id: next_resident_buffer_id(),
+            tlas_gen: 0,
             last_synced_versions: SceneDirtyState::default(),
             cached_snapshot: GpuSceneSnapshot::default(),
             uniform_buf: None,
@@ -2785,12 +2898,21 @@ impl WgpuRayQueryBackend {
             hit_buf: None,
             hdr_buf: None,
             readback_buf: None,
+            trace_bg: CachedFixedBindGroup::new(),
+            lit_bg: CachedFixedBindGroup::new(),
             last_sync_stats: BackendSyncStats::default(),
         };
         if supported {
             this.init_hw_pipelines();
         }
         this
+    }
+
+    /// Cumulative bind-group cache statistics across hardware RT and fallback compute paths.
+    #[must_use]
+    pub const fn binding_stats(&self) -> PersistentBindingStats {
+        let hw = sum_binding_stats(self.trace_bg.stats(), self.lit_bg.stats());
+        sum_binding_stats(hw, self.fallback_compute.binding_stats())
     }
 
     #[must_use]
@@ -3140,6 +3262,7 @@ impl RayBackend for WgpuRayQueryBackend {
                     update_mode: wgpu::AccelerationStructureUpdateMode::PreferUpdate,
                 }));
                 self.tlas_capacity = cap;
+                self.tlas_gen = next_u64_generation(self.tlas_gen);
             }
 
             let tlas = self.tlas.as_mut().unwrap();
@@ -3260,81 +3383,79 @@ impl RayBackend for WgpuRayQueryBackend {
                 ub.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
             }
 
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("rh_hw_rq_trace_bg"),
-                layout: &pipe.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self
-                            .uniform_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: tlas.as_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: self
-                            .inst_meta_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: self
-                            .material_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: self.light_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: self
-                            .raw_tri_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: self
-                            .raw_omm_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: self
-                            .instance_buf
-                            .as_ref()
-                            .unwrap()
-                            .buffer
-                            .as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: self.ray_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 9,
-                        resource: self.hit_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                    },
-                ],
+            let tlas_key = BindingResourceKey::new(
+                self.tlas_resource_id,
+                self.tlas_gen,
+                u64::from(self.tlas_capacity),
+            );
+            let trace_keys = [
+                self.uniform_buf.as_ref().unwrap().binding_key(),
+                tlas_key,
+                self.inst_meta_buf.as_ref().unwrap().binding_key(),
+                self.material_buf.as_ref().unwrap().binding_key(),
+                self.light_buf.as_ref().unwrap().binding_key(),
+                self.raw_tri_buf.as_ref().unwrap().binding_key(),
+                self.raw_omm_buf.as_ref().unwrap().binding_key(),
+                self.instance_buf.as_ref().unwrap().binding_key(),
+                self.ray_buf.as_ref().unwrap().binding_key(),
+                self.hit_buf.as_ref().unwrap().binding_key(),
+            ];
+            let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
+            let inst_meta_buf = &self.inst_meta_buf.as_ref().unwrap().buffer;
+            let material_buf = &self.material_buf.as_ref().unwrap().buffer;
+            let light_buf = &self.light_buf.as_ref().unwrap().buffer;
+            let raw_tri_buf = &self.raw_tri_buf.as_ref().unwrap().buffer;
+            let raw_omm_buf = &self.raw_omm_buf.as_ref().unwrap().buffer;
+            let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
+            let ray_buf = &self.ray_buf.as_ref().unwrap().buffer;
+            let hit_buf = &self.hit_buf.as_ref().unwrap().buffer;
+            let bg = self.trace_bg.get_or_rebuild(&trace_keys, || {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("rh_hw_rq_trace_bg"),
+                    layout: &pipe.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: uniform_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: tlas.as_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: inst_meta_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: material_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: light_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: raw_tri_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: raw_omm_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: instance_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: ray_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: hit_buf.as_entire_binding(),
+                        },
+                    ],
+                })
             });
 
             let (wx, wy) = compute_2d_dispatch_dims(chunk.len() as u32, 64);
@@ -3347,7 +3468,7 @@ impl RayBackend for WgpuRayQueryBackend {
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(pipe);
-                pass.set_bind_group(0, &bg, &[]);
+                pass.set_bind_group(0, bg, &[]);
                 pass.dispatch_workgroups(wx, wy, 1);
             }
             queue.submit(Some(enc.finish()));
@@ -3397,77 +3518,73 @@ impl RayBackend for WgpuRayQueryBackend {
             ub.upload(device, queue, bytemuck::bytes_of(&uniforms))?;
         }
 
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rh_hw_rq_lit_bg"),
-            layout: &pipe.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self
-                        .uniform_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: tlas.as_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self
-                        .inst_meta_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: self
-                        .material_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: self.light_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: self
-                        .raw_tri_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: self
-                        .raw_omm_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: self
-                        .instance_buf
-                        .as_ref()
-                        .unwrap()
-                        .buffer
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: self.hdr_buf.as_ref().unwrap().buffer.as_entire_binding(),
-                },
-            ],
+        let tlas_key = BindingResourceKey::new(
+            self.tlas_resource_id,
+            self.tlas_gen,
+            u64::from(self.tlas_capacity),
+        );
+        let lit_keys = [
+            self.uniform_buf.as_ref().unwrap().binding_key(),
+            tlas_key,
+            self.inst_meta_buf.as_ref().unwrap().binding_key(),
+            self.material_buf.as_ref().unwrap().binding_key(),
+            self.light_buf.as_ref().unwrap().binding_key(),
+            self.raw_tri_buf.as_ref().unwrap().binding_key(),
+            self.raw_omm_buf.as_ref().unwrap().binding_key(),
+            self.instance_buf.as_ref().unwrap().binding_key(),
+            self.hdr_buf.as_ref().unwrap().binding_key(),
+        ];
+        let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
+        let inst_meta_buf = &self.inst_meta_buf.as_ref().unwrap().buffer;
+        let material_buf = &self.material_buf.as_ref().unwrap().buffer;
+        let light_buf = &self.light_buf.as_ref().unwrap().buffer;
+        let raw_tri_buf = &self.raw_tri_buf.as_ref().unwrap().buffer;
+        let raw_omm_buf = &self.raw_omm_buf.as_ref().unwrap().buffer;
+        let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
+        let hdr_buf = &self.hdr_buf.as_ref().unwrap().buffer;
+        let bg = self.lit_bg.get_or_rebuild(&lit_keys, || {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rh_hw_rq_lit_bg"),
+                layout: &pipe.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: tlas.as_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: inst_meta_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: material_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: light_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: raw_tri_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: raw_omm_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: instance_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: hdr_buf.as_entire_binding(),
+                    },
+                ],
+            })
         });
 
         let (wx, wy) = compute_image_dispatch_dims(config.width, config.height);
@@ -3480,7 +3597,7 @@ impl RayBackend for WgpuRayQueryBackend {
                 timestamp_writes: None,
             });
             pass.set_pipeline(pipe);
-            pass.set_bind_group(0, &bg, &[]);
+            pass.set_bind_group(0, bg, &[]);
             pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit(Some(enc.finish()));
@@ -4828,6 +4945,143 @@ mod tests {
         );
         println!(
             "[Moonshot-4 RT Splats on Metal] lit_luma={lit_luma:.4} occ_luma={occ_luma:.4} semi_luma={semi_luma:.4} | glossy_refl_red: base={lit_r:.4} -> refl={refl_r:.4}"
+        );
+    }
+
+    #[test]
+    fn fixed_binding_table_steady_state_and_invalidation() {
+        let mut table = FixedBindingTable::<3>::new();
+        let initial = [
+            BindingResourceKey::new(1, 1, 256),
+            BindingResourceKey::new(2, 1, 1024),
+            BindingResourceKey::new(3, 1, 4096),
+        ];
+        assert!(table.sync_if_dirty(&initial));
+        for _ in 0..8 {
+            assert!(!table.sync_if_dirty(&initial));
+        }
+        let s = table.stats();
+        assert_eq!(s.bind_group_rebuilds, 1);
+        assert_eq!(s.hits, 8);
+
+        // Buffer resize invalidates immediately.
+        let resized = [
+            initial[0],
+            BindingResourceKey::new(2, 1, 2048),
+            initial[2],
+        ];
+        assert!(table.sync_if_dirty(&resized));
+        assert!(!table.sync_if_dirty(&resized));
+
+        // Generation bump invalidates immediately.
+        let gen_bump = [
+            BindingResourceKey::new(1, 2, 256),
+            resized[1],
+            resized[2],
+        ];
+        assert!(table.sync_if_dirty(&gen_bump));
+
+        // Buffer replacement (resource_id change) invalidates immediately.
+        let replaced = [
+            gen_bump[0],
+            gen_bump[1],
+            BindingResourceKey::new(99, 1, 4096),
+        ];
+        assert!(table.sync_if_dirty(&replaced));
+
+        let final_stats = table.stats();
+        assert_eq!(final_stats.bind_group_rebuilds, 4);
+        assert_eq!(final_stats.hits, 9);
+    }
+
+    #[test]
+    fn cwbvh8_backend_reuses_bind_groups_and_rebuilds_on_resize_metal() {
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if !rd.is_hardware_accelerated() {
+            return;
+        }
+        let mut scene = GpuSceneContract::new();
+        let mesh = scene.alloc_mesh_id();
+        let mat = scene.alloc_material_id();
+        let inst = scene.alloc_instance_id();
+        let light_id = scene.alloc_light_id();
+
+        scene.upsert_material(mat, GpuMaterialDesc::pbr([0.8, 0.8, 0.8], 0.5, 0.0));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            mesh,
+            make_quad_tris(2.0, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        scene.upsert_instance(inst, mesh, mat, Mat4::IDENTITY, 0);
+        scene.upsert_light(ContractLightEntry {
+            id: light_id,
+            light: RaysHouseLight {
+                pos_radius: [0.0, 4.0, 0.0, 0.1],
+                color_power: [2.0, 2.0, 2.0, 1.0],
+                dir_kind: [0.0, -1.0, 0.0, 0.0],
+            },
+            tri_vertices: None,
+            source_instance: None,
+        });
+
+        let mut backend = Cwbvh8ComputeBackend::new(&rd);
+        backend.sync_scene(&mut scene).unwrap();
+
+        let cfg_small = DirectLightingConfig {
+            width: 8,
+            height: 8,
+            ..Default::default()
+        };
+        let _ = backend.dispatch_direct_lit_resident(&cfg_small).unwrap();
+        let after_first_lit = backend.binding_stats();
+        assert_eq!(after_first_lit.bind_group_rebuilds, 1);
+
+        // Steady-state frames reuse cached lit_bg with 0 redundant rebuilds.
+        for _ in 0..5 {
+            let _ = backend.dispatch_direct_lit_resident(&cfg_small).unwrap();
+        }
+        let after_steady_lit = backend.binding_stats();
+        assert_eq!(
+            after_steady_lit.bind_group_rebuilds, after_first_lit.bind_group_rebuilds,
+            "steady-state dispatches must trigger 0 bind-group rebuilds"
+        );
+        assert_eq!(after_steady_lit.hits, after_first_lit.hits + 5);
+
+        // Steady-state trace_rays reuses cached trace_bg with 0 redundant rebuilds.
+        let one_ray = [RayQueryDesc {
+            origin_tmin: [0.0, 2.0, 0.0, 1e-4],
+            dir_tmax: [0.0, -1.0, 0.0, 10.0],
+            flags_mask_tag: [0, 0xFF, 0, 0],
+        }];
+        let hit0 = backend.trace_rays(&one_ray).unwrap();
+        assert!(hit0[0].is_hit());
+        let after_first_trace = backend.binding_stats();
+        assert_eq!(after_first_trace.bind_group_rebuilds, 2);
+
+        for _ in 0..4 {
+            let h = backend.trace_rays(&one_ray).unwrap();
+            assert!(h[0].is_hit());
+        }
+        let after_steady_trace = backend.binding_stats();
+        assert_eq!(
+            after_steady_trace.bind_group_rebuilds, after_first_trace.bind_group_rebuilds,
+            "steady-state trace_rays must trigger 0 bind-group rebuilds"
+        );
+        assert_eq!(after_steady_trace.hits, after_first_trace.hits + 4);
+
+        // Grow output resolution so hdr_buf reallocates (generation + capacity_bytes change).
+        let cfg_big = DirectLightingConfig {
+            width: 32,
+            height: 32,
+            ..Default::default()
+        };
+        let out_big = backend.render_direct_lit_hdr(&cfg_big).unwrap();
+        assert_eq!(out_big.linear_hdr_rgba32f.len(), 32 * 32);
+        let after_resize = backend.binding_stats();
+        assert_eq!(
+            after_resize.bind_group_rebuilds,
+            after_steady_trace.bind_group_rebuilds + 1,
+            "resizing hdr_buf must immediately rebuild lit_bg"
         );
     }
 }

@@ -3,7 +3,8 @@
 //! [`Body::posed`] shows a body in one moment. [`Soft`] remembers the moment
 //! before, so a jowl comes after the head, a belly rolls, the fold at the flank
 //! gathers when the hind leg comes forward, and a leg's muscles tense as the
-//! weight comes onto it. The shapes are the animal's own: its
+//! weight comes onto it. Hair longer than a few centimetres swings by itself on
+//! top of that. The shapes are the animal's own: its
 //! [`Plan::muscles`] and the pads of [`Plan::soft_parts`]. Every animal is moved
 //! by this one file.
 //!
@@ -88,7 +89,8 @@ struct Swing {
 #[derive(Clone, Debug)]
 pub struct Soft {
     swings: Vec<Swing>,
-    /// How far fat moves: 0 not at all, 1 true to life.
+    hair: sway::Sway,
+    /// How far fat and hair move: 0 not at all, 1 true to life.
     pub amount: f32,
     hold: [f32; 4],
     swing: [f32; 4],
@@ -115,7 +117,7 @@ fn area(f: &[u32; 3], at: impl Fn(usize) -> Vec3) -> f32 {
 }
 
 impl Swing {
-    fn new(pad: Pad, side: f32, body: &Body) -> Self {
+    fn new(pad: Pad, slack: f32, side: f32, body: &Body) -> Self {
         let turned = |v: Vec3| vec3(v.x * side, v.y, v.z);
         let mut pad = Pad { centre: turned(pad.centre), along: turned(pad.along), ..pad };
         // Its own axes: the way it runs, its height and to the side.
@@ -132,13 +134,15 @@ impl Swing {
         }
         // A pad that runs along the body hangs from its upper edge; a fold that
         // runs up the body is held along its inner side.
-        let hangs = along.y.abs() < 0.7;
+        let hangs = along.y.abs() < 0.7 || slack > 0.0;
         let long = if hangs { 2.0 * pad.half.y } else { 2.0 * pad.deep };
         let top = pad.centre.y + pad.half.y;
         let skin: Vec<_> = body
             .vertices
             .iter()
             .enumerate()
+            // Locks go where the skin under them goes.
+            .filter(|(i, _)| body.roots.is_empty() || body.locks.iter().all(|l| !l.contains(&(*i as u32))))
             .filter_map(|(i, v)| {
                 let d = own * (v.pos - pad.centre) / pad.half;
                 let rides = smooth(1.7, 0.8, d.length());
@@ -161,6 +165,8 @@ impl Swing {
         let area = faces.iter().map(|f| area(f, |i| body.vertices[i].pos)).sum();
         let out = if pad.both_sides { Vec3::X * side } else { Vec3::NEG_Y };
         let stiff = (std::f32::consts::FRAC_PI_2 / long.max(1e-4)).powi(2) * FAT * LARGE;
+        // A bag of skin swings like a rod of its height.
+        let stiff = stiff + (1.5 * GRAVITY / long.max(1e-4) - stiff).min(0.0) * slack;
         let still = Vec3::ZERO;
         Self { pad, skin, faces, area, hangs, stiff, out, at: still, speed: still, pace: still, off: still, vel: still, swells: 0.0 }
     }
@@ -201,9 +207,10 @@ impl Soft {
     pub fn new(plan: &Plan, body: &Body) -> Self {
         let mut swings = Vec::new();
         for pad in plan.soft_parts() {
-            swings.push(Swing::new(pad, 1.0, body));
+            let slack = crate::cat_pads::slack(plan, &pad);
+            swings.push(Swing::new(pad, slack, 1.0, body));
             if pad.both_sides {
-                swings.push(Swing::new(pad, -1.0, body));
+                swings.push(Swing::new(pad, slack, -1.0, body));
             }
         }
         // Where pads lie over each other the skin still moves only once.
@@ -213,7 +220,7 @@ impl Soft {
             let share = 1.0 / sum[v.0 as usize].max(1.0);
             (v.1, v.2) = (v.1 * share, v.2 * share);
         }
-        Self { swings, amount: 1.0, hold: [STANDS; 4], swing: [0.0; 4], trunk: Vec3::ZERO, left: 0.0, started: false }
+        Self { swings, hair: sway::Sway::new(body), amount: 1.0, hold: [STANDS; 4], swing: [0.0; 4], trunk: Vec3::ZERO, left: 0.0, started: false }
     }
 
     /// Starts over, for a cut or an animal that is put somewhere else.
@@ -224,6 +231,17 @@ impl Soft {
     /// Where each pad is from where its bones hold it, metres.
     pub fn offsets(&self) -> impl Iterator<Item = (&'static str, Vec3)> + '_ {
         self.swings.iter().map(|s| (s.pad.name, s.off))
+    }
+
+    /// How far the end of the hair at every vertex is from where the skin alone
+    /// would hold it, metres: for whoever draws hair by hair. Bend each by the
+    /// square of how far along it you are. The locks of [`Body::furred`] are bent
+    /// already.
+    #[must_use]
+    pub fn tips(&self, body: &Body) -> Vec<Vec3> {
+        let mut all = self.hair.tips(body.vertices.len());
+        all.iter_mut().for_each(|t| *t *= self.amount);
+        all
     }
 
     /// How hard the muscles that carry each leg work, 0 to 1.
@@ -276,13 +294,9 @@ impl Soft {
         let mut pose = pose.clone();
         (pose.effort.hold, pose.effort.swing) = (self.hold, self.swing);
         let mut all = body.posed(&pose);
-        if self.swings.is_empty() {
-            self.started = true;
-            return all;
-        }
+        let mut ticks = Vec::new();
         if !still {
             let mut at = TICK - self.left;
-            let mut ticks = Vec::new();
             while !fresh && at <= dt + 1e-7 {
                 ticks.push((at / dt).min(1.0));
                 at += TICK;
@@ -311,6 +325,19 @@ impl Soft {
             }
             self.started = true;
         }
+        if !self.swings.is_empty() {
+            self.lay(body, &mut all);
+        }
+        // Hair grows on what the fat has done.
+        if !still {
+            self.hair.go(body, &pose, &all, &ticks, TICK, dt, fresh);
+        }
+        self.hair.bend(&mut all, self.amount);
+        all
+    }
+
+    /// Moves the skin with the pads under it.
+    fn lay(&self, body: &Body, all: &mut [(Vec3, Vec3, Vec3)]) {
         let skin = body.under.len();
         let before: Vec<Vec3> = all[..skin].iter().map(|v| v.0).collect();
         let normals: Vec<Vec3> = all.iter().map(|v| v.1).collect();
@@ -326,9 +353,11 @@ impl Soft {
         for (v, (was, is)) in all.iter_mut().zip(was.into_iter().zip(is)) {
             v.1 = (v.1 + is - was).normalize_or(v.1);
         }
-        all
+        body.carry(&before, all);
     }
 }
 
+#[path = "sway.rs"]
+mod sway;
 #[cfg(test)]
 mod tests;

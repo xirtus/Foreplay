@@ -302,6 +302,7 @@ If you use one of these too, please cite its makers as shown. We read each licen
 | **[iNaturalist](https://www.inaturalist.org)** | Thousands of people photograph wild animals and share where and when. Most of our faces were solved from their pictures, and many outlines and patterns were measured on photographs that they gave away as CC0. | The observers of iNaturalist | Each photograph has its own; none of them is in the repository or on this page |
 | **[A hen and her chick](https://www.inaturalist.org/observations/72319326)** | Sharp photographs of both on one shore, by Rachel Stringham. The outlines of our hen and of our chick follow them. | iNaturalist observation 72319326 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | **[Rooster in profile](https://www.inaturalist.org/observations/37180539)** | A sharp photograph from the side, given away freely. The outlines of our rooster's comb, wattle and ear lobe follow it. | iNaturalist observation 37180539 | [CC0, free for anything](https://creativecommons.org/publicdomain/zero/1.0/) |
+| **[Red-tailed hawks](https://www.inaturalist.org/observations/192676471) (also [in profile](https://www.inaturalist.org/observations/256220199) and [from below](https://www.inaturalist.org/observations/411634279))** | Sharp photographs by Cricket Raspet, tcantrell52 and Britt Wren. The outline of our hawk's head and bill, and its marks, follow them. | iNaturalist observations 192676471, 256220199, 411634279 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 ### People who measured
 
