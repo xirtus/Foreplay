@@ -22,6 +22,7 @@ fn main() {
         "lion" => Plan::lion(1),
         "lioness" => Plan::lioness(1),
         "tiger" => Plan::tiger(1),
+        "whitetiger" => Plan::white_tiger(1),
         "leopard" => Plan::leopard(1),
         "bobcat" => Plan::bobcat(1),
         "lynx" => Plan::lynx(1),

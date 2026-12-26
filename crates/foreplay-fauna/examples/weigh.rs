@@ -23,6 +23,8 @@ fn main() {
         Plan::squirrel,
         Plan::wolf_female,
         Plan::wolf_male,
+        |s| Plan::wolf_lean(s, false),
+        |s| Plan::wolf_lean(s, true),
         Plan::labrador,
         Plan::german_shepherd,
         Plan::husky,

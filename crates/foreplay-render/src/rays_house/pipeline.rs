@@ -61,6 +61,7 @@ use super::denoiser::{
     ShortLongLayerState, TemporalMemory8Ch, WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE,
     WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
 };
+use super::handle_table::{BindingResourceKey, FixedBindingTable, PersistentBindingStats};
 use super::haar_nrc::{
     HaarNrcEngine, HaarNrcUniforms, NRC_LEVEL_CAPACITY, NrcQueryVertex, NrcTrainingSample,
     WGSL_HAAR_NRC_INFER_COMPUTE, WGSL_HAAR_NRC_TRAIN_COMPUTE, pack_mlp_fp16,
@@ -106,6 +107,10 @@ pub struct RayPipelineStepOutput {
     pub blas_rebuilt: bool,
     pub tlas_updated: bool,
     pub dgf_cluster_count: u32,
+    /// Per-frame GPU bind-group creations performed by `RayPipeline` (pooled + external).
+    pub bind_group_rebuilds: u64,
+    /// Per-frame GPU bind-group cache hits reused without rebuilding (pooled + external).
+    pub bind_group_cache_hits: u64,
 }
 
 // ============================================================================
@@ -3132,10 +3137,10 @@ pub struct RayPipeline {
     // Composable M3 sub-engines
     radiance_cascade: Option<RadianceCascadeTier>,
     rc_ext_bg: Option<wgpu::BindGroup>,
-    rc_ext_bg_key: (u64, u32),
+    rc_ext_bg_table: FixedBindingTable<1>,
     contact_shadow: Option<ContactShadowSdfPass>,
     cs_ext_bg: Option<wgpu::BindGroup>,
-    cs_ext_bg_key: (u64, u32),
+    cs_ext_bg_table: FixedBindingTable<2>,
     nrc_seed: HaarNrcEngine,
     nrc_initialized: bool,
     denoiser_lut: ReflectanceTable16x16,
@@ -3210,10 +3215,10 @@ impl RayPipeline {
             rq_tlas_gen: 0,
             radiance_cascade: None,
             rc_ext_bg: None,
-            rc_ext_bg_key: (0, 0),
+            rc_ext_bg_table: FixedBindingTable::new(),
             contact_shadow: None,
             cs_ext_bg: None,
-            cs_ext_bg_key: (0, 0),
+            cs_ext_bg_table: FixedBindingTable::new(),
             nrc_seed: HaarNrcEngine::default_with_ambient([0.005, 0.005, 0.005]),
             nrc_initialized: false,
             denoiser_lut: ReflectanceTable16x16::precompute(),
@@ -3558,6 +3563,28 @@ impl RayPipeline {
             m = m.add(sr.gpu_alloc_metrics());
         }
         m
+    }
+
+    /// Cumulative bind-group reuse/rebuild stats across pooled and external `FixedBindingTable` caches.
+    #[must_use]
+    pub fn binding_stats(&self) -> PersistentBindingStats {
+        let m = self.pool.metrics();
+        let rc = self.rc_ext_bg_table.stats();
+        let cs = self.cs_ext_bg_table.stats();
+        let ext_hits = rc.hits.saturating_add(cs.hits);
+        let ext_rebuilds = rc.rebuilds.saturating_add(cs.rebuilds);
+        PersistentBindingStats {
+            hits: m.bind_group_reuses.saturating_add(ext_hits),
+            rebuilds: m.bind_groups_created.saturating_add(ext_rebuilds),
+            table_uploads: ext_rebuilds,
+            bind_group_rebuilds: m.bind_groups_created.saturating_add(ext_rebuilds),
+            unchanged_checks: m.bind_group_reuses.saturating_add(ext_hits),
+            stale_rejections: 0,
+            live_entries: rc.live_entries.saturating_add(cs.live_entries),
+            dirty_entries: rc.dirty_entries.saturating_add(cs.dirty_entries),
+            epoch: rc.epoch.saturating_add(cs.epoch),
+            built_epoch: rc.built_epoch.saturating_add(cs.built_epoch),
+        }
     }
 
     /// Clear temporal histories (camera cut / scene reset).
@@ -3958,6 +3985,7 @@ impl RayPipeline {
         surface_buf_tag: u64,
         final_hdr_tex_tag: u64,
     ) -> Result<RayPipelineStepOutput, RenderHardwareError> {
+        let binding_stats_before = self.binding_stats();
         let ray_cfg = &input.config.rays;
         let w = input.width.max(1);
         let h = input.height.max(1);
@@ -4510,14 +4538,15 @@ impl RayPipeline {
                 self.radiance_cascade = Some(RadianceCascadeTier::new(device, tw, th, 16));
             }
             let surf_gen = self.pool.generation_hash(&["rh_trace_surf"], &[], &[]);
-            if self.rc_ext_bg_key != (surf_gen, 0) || self.rc_ext_bg.is_none() {
+            let surf_size = self.pool.buffer("rh_trace_surf").size();
+            let rc_keys = [BindingResourceKey::new(1, surf_gen, surf_size)];
+            if self.rc_ext_bg_table.sync_if_dirty(&rc_keys) || self.rc_ext_bg.is_none() {
                 let rc = self.radiance_cascade.as_ref().unwrap();
                 self.rc_ext_bg = Some(rc.create_external_surface_bind_group(
                     device,
                     self.pool.buffer("rh_trace_surf"),
                     None,
                 ));
-                self.rc_ext_bg_key = (surf_gen, 0);
             }
 
             if !input.occluders.is_empty() {
@@ -4561,17 +4590,22 @@ impl RayPipeline {
                     &sdf_occs,
                     wgpu::BufferUsages::STORAGE,
                 );
-                let cs_gen =
-                    self.pool
-                        .generation_hash(&["rh_trace_surf", "rh_sdf_occluders"], &[], &[]);
-                if self.cs_ext_bg_key != (cs_gen, 0) || self.cs_ext_bg.is_none() {
+                let occ_gen = self.pool.generation_hash(&["rh_sdf_occluders"], &[], &[]);
+                let cs_keys = [
+                    BindingResourceKey::new(1, surf_gen, surf_size),
+                    BindingResourceKey::new(
+                        2,
+                        occ_gen,
+                        self.pool.buffer("rh_sdf_occluders").size(),
+                    ),
+                ];
+                if self.cs_ext_bg_table.sync_if_dirty(&cs_keys) || self.cs_ext_bg.is_none() {
                     let cs_pass = self.contact_shadow.as_ref().unwrap();
                     self.cs_ext_bg = Some(cs_pass.create_external_surface_bind_group(
                         device,
                         self.pool.buffer("rh_trace_surf"),
                         Some(self.pool.buffer("rh_sdf_occluders")),
                     ));
-                    self.cs_ext_bg_key = (cs_gen, 0);
                 }
             }
         }
@@ -5299,6 +5333,7 @@ impl RayPipeline {
             + self.causal_matsynth.vram_bytes(&self.pool)
             + self.static_sun.vram_bytes();
 
+        let binding_stats_after = self.binding_stats();
         Ok(RayPipelineStepOutput {
             rt_shadow_pass_ms,
             rt_gi_pass_ms,
@@ -5308,6 +5343,12 @@ impl RayPipeline {
             blas_rebuilt: self.last_blas_rebuilt,
             tlas_updated: self.last_tlas_updated,
             dgf_cluster_count: self.last_dgf_cluster_count,
+            bind_group_rebuilds: binding_stats_after
+                .bind_group_rebuilds
+                .saturating_sub(binding_stats_before.bind_group_rebuilds),
+            bind_group_cache_hits: binding_stats_after
+                .hits
+                .saturating_sub(binding_stats_before.hits),
         })
     }
 
@@ -6494,7 +6535,12 @@ impl RayPipeline {
                 "rh_denoiser_in",
             ],
             &[],
-            &[rc_size, cs_size, self.rc_ext_bg_key.0, self.cs_ext_bg_key.0],
+            &[
+                rc_size,
+                cs_size,
+                self.rc_ext_bg_table.built_epoch(),
+                self.cs_ext_bg_table.built_epoch(),
+            ],
         );
         let comb_bgl = &self.shaders.as_ref().unwrap().layouts.combine_gi_bgl;
         let _ = self

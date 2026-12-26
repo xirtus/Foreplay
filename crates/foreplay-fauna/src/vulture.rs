@@ -526,7 +526,7 @@ pub static TURKEY: Kind = Kind {
             blot: (vec3(0.66, 0.60, 0.54), 0.30),
         },
         tucked: 330.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {
