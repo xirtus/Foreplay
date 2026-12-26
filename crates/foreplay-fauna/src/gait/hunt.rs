@@ -812,7 +812,9 @@ impl Walker {
         let tips = if over < FLAT { 0.45 * long * over.cos() * rate } else { 0.0 };
         self.at += (fall.push + leans * tips) * dt;
         self.at.y = toward(self.at.y, under(self.at), 9.0 * quick, dt);
-        let now = (long * over.cos()).max(0.0) + wide * over.sin() - high + fall.raise * h;
+        // Held by the head it hangs down behind, clear of the ground.
+        let hangs = 0.30 * h * (-self.pitch).max(0.0).sin();
+        let now = (long * over.cos()).max(0.0) + wide * over.sin() - high + fall.raise * h + hangs;
         // The hit had bent its legs already.
         self.dip.1 = toward(self.dip.1, 0.0, 12.0 * quick, dt);
         self.drop = toward(self.drop, 0.0, 14.0 * quick, dt);
@@ -1039,7 +1041,7 @@ impl Walker {
         let way = face * Vec3::Z;
         // Its shoulders are an arm's length from the paws and a neck's from the teeth.
         let floor = under(self.at);
-        let (r, q) = (if grip.eats { 0.62 } else { 0.74 } * arm, 0.86 * neck);
+        let (r, q) = (if grip.eats { 0.62 } else { 0.74 } * arm, 0.94 * neck);
         let flat_of = |p: Vec3| vec2((p - paws).dot(way), p.y - paws.y);
         let to = flat_of(bite);
         let far = to.length().max(1e-3);
@@ -1049,7 +1051,7 @@ impl Walker {
         let (p, n) = (one * along + two * aside, one * along - two * aside);
         let s = if p.x < n.x { p } else { n };
         let mut shoulder = paws + way * s.x.min(-0.25 * r) + Vec3::Y * s.y;
-        shoulder.y = shoulder.y.clamp(floor + if grip.eats { 0.62 } else { 0.55 } * h, floor + 1.75 * h);
+        shoulder.y = shoulder.y.clamp(floor + if grip.eats { 0.62 } else { 0.47 } * h, floor + 1.88 * h);
         if let Some(Trunk { ends: [a, b], thick, .. }) = grip.trunk.filter(|t| t.back.length() < 0.5) {
             // Against the flank of one that is taller than it, not in it.
             let away = Vec3::Y.cross((b - a).with_y(0.0).normalize_or(Vec3::Z));
@@ -1114,11 +1116,13 @@ impl Walker {
             f.roll = toward(f.roll, hooks, 16.0 * quick, dt);
             (f.hold, f.swing) = (toward(f.hold, if grip.eats { 0.3 } else { 1.0 }, 18.0 * quick, dt), toward(f.swing, 0.2, 18.0 * quick, dt));
         }
-        // The hind feet step after the hips, one at a time, unless it is dragged.
+        // The hind feet step after the hips, one at a time, unless it is dragged, and no
+        // further ahead of them than a leg reaches.
+        let ahead = (grip.speed[0].with_y(0.0) * 0.10).clamp_length_max(0.60 * h);
         let homes = [2, 3].map(|i| {
             let home = b[self.plan.legs[i].foot].tail;
             let wide = if grip.eats { 1.1 } else { 1.35 };
-            let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + grip.speed[0].with_y(0.0) * 0.10;
+            let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + ahead;
             to.with_y(under(to))
         });
         // Pulled along fast, it takes quick short steps.
@@ -1142,7 +1146,7 @@ impl Walker {
                 Some(s) => {
                     let s = s + dt / takes;
                     let up = s.clamp(0.0, 1.0);
-                    let on = grip.hind[k] * takes * up * (1.0 - up) * (1.0 - up);
+                    let on = (grip.hind[k] * takes).clamp_length_max(1.5 * h) * up * (1.0 - up) * (1.0 - up);
                     f.toe = f.from.lerp(homes[k], ease(up)) + on + Vec3::Y * 0.07 * h * (PI * up).sin();
                     f.toe.y = f.toe.y.max(under(f.toe));
                     f.roll = toward(f.roll, 0.6 * (PI * up).sin(), 24.0 * quick, dt);
@@ -1187,7 +1191,9 @@ impl Walker {
             return;
         }
         for (i, f) in self.feet.iter_mut().enumerate() {
-            f.late.was = Some((f.toe, f.seen.1, None));
+            // They swing out ahead on the way down, not in under its shoulders.
+            let ahead = if i < 2 { Quat::from_rotation_y(self.yaw) * Vec3::Z * (G * self.plan.hip).sqrt() * 2.5 } else { Vec3::ZERO };
+            f.late.was = Some((f.toe, f.seen.1 + ahead, None));
             if i < 2 {
                 let home = self.plan.bones[self.plan.legs[i].foot].tail;
                 f.toe = self.at + Quat::from_rotation_y(self.yaw) * home.with_y(0.0);

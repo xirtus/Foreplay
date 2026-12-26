@@ -411,7 +411,7 @@ impl Skin {
         // It covers his ears from in front, but not from behind.
         let [root, tip] = f.ear.map(Vec3::from_array);
         let ear = smooth(20.0, 55.0, along(m, root, tip).0).max(smooth(-262.0, -240.0, m.y));
-        let long = 48.0 + 120.0 * smooth(1.10, 1.50, from) + 90.0 * smooth(-225.0, -300.0, m.y) + 20.0 * smooth(190.0, 215.0, m.z);
+        let long = 48.0 + 80.0 * smooth(1.10, 1.50, from) + 50.0 * smooth(-225.0, -300.0, m.y) + 20.0 * smooth(190.0, 215.0, m.z);
         hair += mane * long * (0.30 + 0.70 * ear);
         Spot {
             colour: c,
@@ -436,7 +436,11 @@ impl Skin {
         let f = who.face();
         let one = Self::face_mm(pos / self.size, bones, self.size, f);
         let side = one.x.signum();
-        let m = vec3(one.x.abs(), one.y, one.z);
+        let mut m = vec3(one.x.abs(), one.y, one.z);
+        if who == Cat::Lynx {
+            m = crate::mask::over(crate::mask::LYNX, m).1;
+        }
+        let own = m;
         let m = crate::mask::as_lion(crate::mask::of(who), m);
         let mane = match who {
             Cat::Lion => smooth(0.90, 1.12, edge(m)),
@@ -452,7 +456,9 @@ impl Skin {
         // On the crest it falls back.
         let long = long - Vec3::Y * (0.45 + 0.85 * smooth(-310.0, -390.0, m.y)) * smooth(120.0, 200.0, m.z);
         let way = face.normalize().lerp(long.normalize(), mane);
-        let way = way.lerp(vec3(1.05 * m.x / 40.0, 0.55, -1.0), on_chin(m));
+        let out = if who == Cat::Lynx { 0.10 } else { 0.55 };
+        let way = way.lerp(vec3(1.05 * m.x / 40.0, out, -1.0), on_chin(m));
+        let way = if who == Cat::Lynx { Self::lynx_way(own, way) } else { way };
         Self::face_way(vec3(way.x * side, way.y, way.z), bones, f)
     }
 }

@@ -180,6 +180,26 @@ pub struct Dress {
     pub trap: Option<Trap>,
     /// The rod with which it fishes.
     pub lure: Option<Lure>,
+    /// The bones and lips that show in its face.
+    pub skull: Option<&'static Skull>,
+}
+
+/// What stands out in the face of a fish whose skin lies tight on the bones.
+#[derive(Clone, Copy, Debug)]
+pub struct Skull {
+    /// How thick the upper and the lower lip are.
+    pub lips: [f32; 2],
+    /// The blade of the upper jaw that lies over the corner of the mouth: its
+    /// middle line, and half its width at each point.
+    pub plate: &'static [[f32; 3]],
+    /// The clear skin round the eye: how far out it reaches, in radii of the
+    /// eye, and its colour.
+    pub ring: (f32, Vec3),
+    /// Flat spines of the cheek and the gill cover: the tip, which way it
+    /// points in radians, how long and how wide it is.
+    pub spines: &'static [[f32; 5]],
+    /// How much is seen of the edges of gill cover and cheek, 0 to 1.
+    pub edges: [f32; 2],
 }
 
 /// A flatfish: one eye has moved over to the other, and the side it lies on is
@@ -273,6 +293,7 @@ const BARE: Dress = Dress {
     arm: 0.0,
     trap: None,
     lure: None,
+    skull: None,
 };
 
 /// What lies under the skin and differs between kinds.

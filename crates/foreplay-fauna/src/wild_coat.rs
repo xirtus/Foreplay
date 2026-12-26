@@ -136,7 +136,8 @@ impl Skin {
             Wild::Elk { bull } => self.elk_at(&place, n, bull),
         };
         // Pads under the feet.
-        let soled = matches!(who, Wild::Hare { .. } | Wild::Squirrel);
+        // Those of a cat are laid on where its toes are.
+        let soled = matches!(who, Wild::Hare { .. } | Wild::Squirrel | Wild::Cat(_));
         if on >= bone::LEGS && !in_tail(on) && !soled && n.y < -0.55 && q.y < 0.035 {
             spot = Spot {
                 colour: BARE * 1.6,
@@ -1244,7 +1245,7 @@ impl Skin {
                 let deep = smooth(1.0, 0.30, ((across - 0.30) / 0.55).hypot((up - 0.50) / 0.38));
                 let dim = 0.80 * smooth(0.40, 0.85, up);
                 let c = if inside {
-                    vec3(0.300, 0.294, 0.284).lerp(vec3(0.245, 0.250, 0.258), dim).lerp(vec3(0.030, 0.026, 0.025), deep)
+                    vec3(0.225, 0.217, 0.206).lerp(vec3(0.190, 0.190, 0.192), dim).lerp(vec3(0.030, 0.026, 0.025), deep)
                 } else {
                     vec3(0.150, 0.122, 0.100)
                 };

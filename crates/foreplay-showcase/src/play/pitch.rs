@@ -601,13 +601,14 @@ impl Game {
         let frames: Vec<Mat4> = (0..=play.len()).map(|i| self.frame(i)).collect();
         let ball = play.ball();
         out.push(DynDraw { skin: None, mesh: self.ball.clone(), model: frames[play.len()] * Mat4::from_rotation_translation(ball.turn, ball.at) });
-        for (i, f) in self.friends.iter_mut().enumerate() {
-            let Some(f) = f else { continue };
+        // everybody has a body of their own, so they can take their poses side by side
+        let all = crate::workers::each_mut(&mut self.friends, |i, f| -> Vec<DynDraw> {
+            let Some(f) = f else { return Vec::new() };
             let (at, world) = (play.place(i).0, frames[i]);
             let at = world.transform_point3(at);
             let d = at.distance(eye);
             if d > SEEN {
-                continue;
+                return Vec::new();
             }
             // Far ones are posed now and then, and go along in between.
             let every = if d < 30.0 { 1 } else { 3 };
@@ -615,16 +616,16 @@ impl Game {
                 && !(frame + i as u64).is_multiple_of(every)
             {
                 let by = Mat4::from_translation(at - *was);
-                out.extend(seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: by * d.model }));
-                continue;
+                return seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: by * d.model }).collect();
             }
             let (mut draws, _) = show(&mut f.body, &mut f.me, play.now(i), world, t, None, d < 15.0);
             if let (Some(gear), Now::Ice(now)) = (&f.gear, play.now(i)) {
                 draws.extend(gear.draws(now, world));
             }
-            out.extend(draws.iter().cloned());
-            f.seen = Some((draws, at));
-        }
+            f.seen = Some((draws.clone(), at));
+            draws
+        });
+        out.extend(all.into_iter().flatten());
         out
     }
 }
@@ -773,7 +774,7 @@ impl Games {
     pub fn draws(&mut self, eye: Vec3, t: f32) -> Vec<DynDraw> {
         self.frame += 1;
         let frame = self.frame;
-        self.all.iter_mut().flat_map(|g| g.draws(eye, t, frame)).collect()
+        crate::workers::each_mut(&mut self.all, |_, g| g.draws(eye, t, frame)).into_iter().flatten().collect()
     }
 
     /// The player's own body at play; `walks` is how the walk has it, in the
