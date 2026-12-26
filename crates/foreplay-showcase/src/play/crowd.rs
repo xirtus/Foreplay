@@ -319,12 +319,12 @@ impl Crowd {
         self.voices.get_mut(i).is_some_and(|v| v.say(what, when, clock))
     }
 
-    /// Who the player at `at` could talk to: a passer-by at arm's length with nothing better to
-    /// do, if there is anything to say.
+    /// Who the player at `at` could talk to: a passer-by at arm's length who isn't dancing
+    /// or in a game, if there is anything to say. Who sits or eats says it from there.
     pub fn talker(&self, at: Vec3) -> Option<usize> {
         let free = |i: &usize| {
             let w = &self.walkers[*i];
-            w.inside.is_none() && w.lies.is_none() && w.errand.is_none() && w.game.is_none() && !self.voices[*i].talks() && !self.couple.as_ref().is_some_and(|c| c.who.contains(i))
+            w.inside.is_none() && w.lies.is_none() && w.game.is_none() && !self.voices[*i].talks() && !self.couple.as_ref().is_some_and(|c| c.who.contains(i))
         };
         let far = |i: &usize| self.walkers[*i].pos.distance(at);
         (0..self.walkers.len()).filter(|i| !self.lines.is_empty() && far(i) < 1.8 && free(i)).min_by(|a, b| far(a).total_cmp(&far(b)))
@@ -457,7 +457,7 @@ impl Crowd {
             v.step(self.stands.clock);
         }
         let here = |i: &usize| self.people.get(*i).is_some_and(Option::is_some);
-        let about = (0..n).filter(here).find(|i| self.walkers[*i].inside.is_none() && self.walkers[*i].errand.is_none());
+        let about = (0..n).filter(here).find(|i| self.walkers[*i].inside.is_none());
         if let Some(i) = self.asked.as_ref().and_then(|(i, _)| i.filter(here).or(about.filter(|_| i.is_none())))
             && let Some((_, name)) = self.asked.take()
             && let Some(l) = self.lines.named(&name, self.walkers[i].rng)
@@ -483,7 +483,7 @@ impl Crowd {
             // Who talks on their way stands still for it, and turns to the player if they
             // are the one they talk to.
             let w = &mut self.walkers[i];
-            if self.voices[i].talks() && w.errand.is_none() && w.game.is_none() && !self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) {
+            if self.voices[i].talks() && !w.sits() && w.game.is_none() && !self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) {
                 w.speed = 0.0;
                 if let Some(at) = self.player.filter(|_| self.tells == Some(i)) {
                     let to = at - w.pos;
