@@ -276,7 +276,14 @@ impl Run {
             let yaw = way.x.atan2(way.z);
             let middle = line[line.len() / 2];
             let trees = if scene == "forest" { m.forest(&line, num("OPEN", 5.5), bevy_math::Vec2::new(middle.x, middle.z), 170.0, num("GAP_M", 4.2)) } else { vec![] };
+            // Jumps along the way: the first after so many metres, and how many.
+            let mut jumps = vec![];
+            for k in 0..num("JUMPS", 0.0) as usize {
+                jumps.extend(m.dig(&line, num("JUMP_AT", 40.0) + 55.0 * k as f32, Kicker::booter(0.0, 0.0)));
+            }
+            eprintln!("jumps {jumps:.1?}");
             let mut pilot = Pilot::new(line.clone(), num("FAST", 8.5), num("BEAT", 2.4));
+            (pilot.jumps, pilot.bold) = (jumps, num("BOLD", 0.9));
             pilot.shun = trees.iter().map(|t| Vec3::new(t.at.x, t.at.z, 1.2)).collect();
             eprintln!("from {:.0} to {:.0}, {} trees", line[0], line[line.len() - 1], trees.len());
             eprintln!("falls {:.2?}", line.chunks(5).map(|c| (c[0].y - c[c.len() - 1].y) / (2.0 * (c.len() - 1).max(1) as f32)).collect::<Vec<_>>());
@@ -294,6 +301,8 @@ impl Run {
                 r.skier.velocity = way.normalize() * 7.0;
                 let mut p = Pilot::new(line.clone(), pilot.fast + 0.4 * k as f32, pilot.beat - 0.17 * k as f32);
                 p.shun.clone_from(&pilot.shun);
+                p.jumps.clone_from(&pilot.jumps);
+                p.bold = [0.9, 0.5, 0.0, 0.9][k % 4];
                 (r, Lane::Line(p))
             }).collect();
             let mut cover = cover;
@@ -768,6 +777,21 @@ fn main() {
     }
 }
 
+/// How far granite stands out at a place, in metres: joints cut it into blocks, some of them have come out, and what
+/// is left has broken rough.
+fn broken(p: Vec3) -> f32 {
+    let bent = p + (v(noise(p * 0.9), noise(p * 0.9 + 7.0), noise(p * 0.9 + 13.0)) - 0.5) * 0.55;
+    // Three sets of joints, never quite square to each other.
+    let q = v(bent.dot(v(0.93, 0.30, 0.21)) / 0.95, bent.dot(v(-0.24, 0.95, 0.20)) / 0.62, bent.dot(v(-0.20, -0.17, 0.96)) / 0.80);
+    let stands = |c: Vec3| noise(c * 0.77 + 0.31);
+    let (cell, f) = (q.floor(), q - q.floor());
+    // Each block has a face of its own, and between two there is a crack.
+    let tilt = (f - 0.5).dot(v(noise(cell + 0.5), noise(cell + 3.5), noise(cell + 9.5)) - 0.5) * 0.30;
+    let rim = f.min(Vec3::ONE - f);
+    let crack = (1.0 - rim.x.min(rim.y) / 0.045).max(0.0);
+    0.42 * (stands(cell) - 0.5) + tilt - 0.07 * crack * crack + 0.10 * (noise(p * 3.1) - 0.5) + 0.075 * (noise(p * 9.0) - 0.5) + 0.03 * (noise(p * 27.0) - 0.5)
+}
+
 /// The snow as it lies now, fine where the picture is.
 fn snow(s: &mut Set, run: &Run, near: Vec3) {
     let n = 1300usize;
@@ -813,6 +837,16 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
                 groomed: groomed * (1.0 - loose).clamp(0.0, 1.0),
                 ..matsynth::snow::At::powder()
             });
+            // Rock without snow is broken, not smooth.
+            let bare = ((0.30 - depth) / 0.22).clamp(0.0, 1.0);
+            let p = if bare > 0.0 {
+                let up = |i: usize| all[i][0];
+                let (a, b, c, d) = (i - usize::from(i % n > 0), i + usize::from(i % n < n - 1), if i < n { i } else { i - n }, if i + n < n * n { i + n } else { i });
+                let run = |i: usize, j: usize| ((place(j % n).0 - place(i % n).0) + (place(j / n).0 - place(i / n).0)).max(1e-3);
+                p + v((up(a) - up(b)) / run(a, b), 1.0, (up(c) - up(d)) / run(c, d)).normalize() * (bare * broken(p))
+            } else {
+                p
+            };
             (p + Vec3::Y * (lies.height + skis::grain(p) * (1.0 - 0.7 * groomed)), v(rho / 1000.0, loose, depth))
         })
         .collect();
