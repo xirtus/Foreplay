@@ -37,6 +37,17 @@ pub(crate) struct Spot {
     pub rough: f32,
 }
 
+impl Spot {
+    /// Part of the way to another.
+    pub(crate) fn toward(self, b: Self, t: f32) -> Self {
+        Self {
+            colour: self.colour.lerp(b.colour, t),
+            hair: self.hair + (b.hair - self.hair) * t,
+            rough: self.rough + (b.rough - self.rough) * t,
+        }
+    }
+}
+
 pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)

@@ -1309,8 +1309,6 @@ fn geosphere(freq: usize) -> (Vec<Vec3>, Vec<[u32; 3]>) {
 // Prototypes
 // ============================================================================
 
-const BASALT: [f32; 3] = [0.15, 0.14, 0.13];
-const STACK_ROCK: [f32; 3] = [0.24, 0.235, 0.22];
 
 /// Crossed upright cards (grass tufts, beach grass, seagrass, big leaf plants), 2 segments each.
 pub(crate) fn tuft(seed: u64, n: usize, w: f32, h: f32, lean: f32, cell_id: u32, ao0: f32) -> Mesh {
@@ -1369,81 +1367,6 @@ fn crease_normals(m: &Mesh, cos_limit: f32) -> Mesh {
         out.tri(b, b + 1, b + 2);
     }
     out
-}
-
-/// Cluster of hexagonal basalt columns, height normalised to 1 (scale Y by
-/// the face height). Front row at local z = 0, rows step back into -Z,
-/// columns along X centred on 0. Bottoms extend to y = -0.12.
-fn basalt_columns(seed: u64, cols: usize, rows: usize, rc: f32) -> Mesh {
-    let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    let dx = 3f32.sqrt() * rc;
-    let dz = 1.5 * rc;
-    let mut heights = vec![vec![0.0f32; cols]; rows];
-    let ph = rng.f() * 10.0;
-    for (r, row) in heights.iter_mut().enumerate() {
-        for (c, hgt) in row.iter_mut().enumerate() {
-            let x = c as f32;
-            let base = 0.78 + 0.14 * (x * 0.7 + ph).sin() + 0.08 * (x * 1.9 + ph * 2.0).sin();
-            *hgt = (base + 0.1 * r as f32 + rng.range(-0.12, 0.06)).clamp(0.35, 1.04);
-            if r == 0 && rng.f() < 0.25 {
-                *hgt *= rng.range(0.35, 0.7); // broken front column
-            }
-        }
-    }
-    for r in 0..rows {
-        for c in 0..cols {
-            let x = (c as f32 - (cols - 1) as f32 * 0.5) * dx + if r % 2 == 1 { dx * 0.5 } else { 0.0 };
-            let z = -(r as f32) * dz - rc * 0.9;
-            let rr = rc * rng.range(0.9, 1.04);
-            let top = heights[r][c];
-            let rot = rng.range(-0.15, 0.15) + PI / 6.0;
-            let tiltv = Vec2::new(rng.range(-0.008, 0.008), rng.range(-0.008, 0.008));
-            let corner = |k: usize, y: f32| -> Vec3 {
-                let a = rot + k as f32 * TAU / 6.0;
-                Vec3::new(x + a.cos() * rr + tiltv.x * y * 40.0, y, z + a.sin() * rr + tiltv.y * y * 40.0)
-            };
-            let cap_tilt: [f32; 6] = std::array::from_fn(|_| rng.range(-0.004, 0.004));
-            let tops: Vec<Vec3> = (0..6).map(|k| corner(k, top + cap_tilt[k])).collect();
-            let bots: Vec<Vec3> = (0..6).map(|k| corner(k, -0.12)).collect();
-            let shade = rng.range(0.85, 1.15);
-            let col = mul3(BASALT, shade);
-            for k in 0..6 {
-                let k2 = (k + 1) % 6;
-                let n = {
-                    let a = rot + (k as f32 + 0.5) * TAU / 6.0;
-                    Vec3::new(a.cos(), 0.0, a.sin())
-                };
-                let front = n.z > 0.3 && r == 0;
-                let aob = if front { 0.6 } else { 0.35 };
-                let aot = if r == 0 { 0.95 } else { 0.6 + 0.3 * (top - heights[r - 1][c]).clamp(0.0, 1.0) };
-                let w = rr;
-                let a = vtx(&mut m, bots[k], n, Vec2::new(0.0, 0.0), col, mat::ROCK, 0.0, 0.0, aob);
-                let b = vtx(&mut m, bots[k2], n, Vec2::new(w, 0.0), col, mat::ROCK, 0.0, 0.0, aob);
-                let cc = vtx(&mut m, tops[k2], n, Vec2::new(w, top), col, mat::ROCK, 0.0, 0.0, aot);
-                let d = vtx(&mut m, tops[k], n, Vec2::new(0.0, top), col, mat::ROCK, 0.0, 0.0, aot);
-                // CCW seen from outside: corners go counter-clockwise seen from +Y,
-                // so the outward quad is (b, a, d, c)
-                m.quad_idx(b, a, d, cc);
-            }
-            let up = (tops[1] - tops[0]).cross(tops[2] - tops[0]).normalize();
-            let up = if up.y < 0.0 { -up } else { up };
-            let base = m.vertices.len() as u32;
-            for p in &tops {
-                vtx(&mut m, *p, up, Vec2::new(p.x, p.z), col, mat::ROCK, 0.0, 0.0, 1.0);
-            }
-            for k in 1..5u32 {
-                let (a, b, c) = (base, base + k, base + k + 1);
-                let n = (tops[k as usize] - tops[0]).cross(tops[k as usize + 1] - tops[0]);
-                if n.y > 0.0 {
-                    m.tri(a, b, c);
-                } else {
-                    m.tri(a, c, b);
-                }
-            }
-        }
-    }
-    m
 }
 
 // ============================================================================
@@ -1718,7 +1641,6 @@ const SEAGRASSES: [&str; 3] = ["seagrass_a", "seagrass_b", "seagrass_c"];
 const BOULDERS: [&str; 7] = ["boulder_round", "boulder_slab", "boulder_block", "boulder_long", "boulder_shard", "boulder_flat", "boulder_cube"];
 /// Low-poly fractured stones for rocks under ~0.9 m (they are the majority).
 const PEBBLES: [&str; 3] = ["boulder_pebble_a", "boulder_pebble_b", "boulder_pebble_c"];
-const COLUMNS: [&str; 2] = ["basalt_columns_a", "basalt_columns_b"];
 
 fn make_prototypes(s: &mut Sets) {
     for (name, steps) in crate::trees::grow_all().into_iter().filter(|(n, _)| !n.starts_with("town_")) {
@@ -1733,8 +1655,6 @@ fn make_prototypes(s: &mut Sets) {
     for (name, steps) in crate::rocks::all() {
         s.tree(&name, steps);
     }
-    s.proto("basalt_columns_a", basalt_columns(111, 10, 3, 0.55), true);
-    s.proto("basalt_columns_b", basalt_columns(112, 8, 3, 0.7), true);
 }
 
 
@@ -2121,29 +2041,34 @@ pub fn build(lay: &Layout) -> Content {
         }
     }
 
-    // ------------------------------------------------ sea stacks (static) + their vegetation
-    let mut stacks = Mesh::new();
-    for (k, (base, top, rad)) in lay.sea_stacks.iter().enumerate() {
-        sea_stack(&mut stacks, *base, *top, *rad, 500 + k as u64);
+    // ------------------------------------------------ sea stacks + their vegetation
+    for (k, (base, _, rad)) in lay.sea_stacks.iter().enumerate() {
         let c = Vec2::new(base.x, base.z);
+        sets.push(&format!("columns_stack_{k}"), inst(Vec3::new(c.x, 0.0, c.y), 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
+        let columns = crate::rocks::stack_columns(k);
+        // things grow on the old skin of the flow, not where it has broken down
+        let highest = columns.iter().map(|c| c.top).fold(0.0, f32::max);
+        let tops = |q: Vec2| crate::rocks::stands(&columns, q - c).filter(|y| *y > 0.55 * highest);
         let rtop = rad * 0.72;
-        let tops = |q: Vec2| -> f32 { top + 0.8 * (1.0 - (q.distance(c) / rtop).powi(2)).max(0.0) - 0.15 };
         let npalm = if *rad > 8.0 { 2 } else { 1 };
         for j in 0..npalm {
             let a = rng.f() * TAU;
             let q = c + Vec2::new(a.cos(), a.sin()) * rtop * rng.range(0.1, 0.45);
             let out = (q - c).normalize_or(Vec2::X);
-            sets.push(PALMS[(k + j) % 4], inst(Vec3::new(q.x, tops(q) - 0.3, q.y), out.x.atan2(out.y), Vec3::splat(rng.range(0.7, 0.95)), Vec2::ZERO, tint_var(&mut rng, 0.1, 0.05), rng.f() * TAU));
+            let Some(top) = tops(q) else { continue };
+            sets.push(PALMS[(k + j) % 4], inst(Vec3::new(q.x, top - 0.3, q.y), out.x.atan2(out.y), Vec3::splat(rng.range(0.7, 0.95)), Vec2::ZERO, tint_var(&mut rng, 0.1, 0.05), rng.f() * TAU));
         }
         for _ in 0..(4 + (*rad as usize) / 2) {
             let a = rng.f() * TAU;
             let q = c + Vec2::new(a.cos(), a.sin()) * rtop * rng.range(0.2, 0.85);
-            sets.push(rng.pick(&SHRUBS), inst(Vec3::new(q.x, tops(q) - 0.1, q.y), rng.f() * TAU, Vec3::splat(rng.range(0.8, 1.4)), Vec2::ZERO, tint_var(&mut rng, 0.1, 0.06), rng.f() * TAU));
+            let Some(top) = tops(q) else { continue };
+            sets.push(rng.pick(&SHRUBS), inst(Vec3::new(q.x, top - 0.1, q.y), rng.f() * TAU, Vec3::splat(rng.range(0.8, 1.4)), Vec2::ZERO, tint_var(&mut rng, 0.1, 0.06), rng.f() * TAU));
         }
         for _ in 0..30 {
             let a = rng.f() * TAU;
             let q = c + Vec2::new(a.cos(), a.sin()) * rtop * rng.f().sqrt() * 0.9;
-            sets.push(rng.pick(&BEACH_GRASSES), inst(Vec3::new(q.x, tops(q) - 0.05, q.y), rng.f() * TAU, Vec3::splat(rng.range(0.8, 1.3)), Vec2::ZERO, tint_var(&mut rng, 0.1, 0.06), rng.f() * TAU));
+            let Some(top) = tops(q) else { continue };
+            sets.push(rng.pick(&BEACH_GRASSES), inst(Vec3::new(q.x, top - 0.05, q.y), rng.f() * TAU, Vec3::splat(rng.range(0.8, 1.3)), Vec2::ZERO, tint_var(&mut rng, 0.1, 0.06), rng.f() * TAU));
         }
     }
 
@@ -2455,57 +2380,6 @@ pub fn build(lay: &Layout) -> Content {
         }
     }
 
-    // ------------------------------------------------ basalt column curtain on the escarpment + vines
-    {
-        let falls: Vec<(f32, f32)> = lay.falls.iter().map(|f| (f.lip.x, f.width)).collect();
-        let bx = lay.bunker_door.x;
-        let blocked = |x: f32| falls.iter().any(|(fx, w)| (x - fx).abs() < w * 0.5 + 4.0) || (x - bx).abs() < 16.0;
-        let mut x_next = -1e9;
-        for f in &faces {
-            // the photoscan rock mesh replaces the column curtain where it exists
-            if f.x < x_next || blocked(f.x) || lay.cliff.column(f.x).is_some() {
-                continue;
-            }
-            // no columns where a road or path climbs the face
-            let on_road = (-2..=8).any(|k| {
-                let z = f.z_top - 4.0 + (f.z_bot - f.z_top + 10.0) * k as f32 / 8.0;
-                (-1..=1).any(|dx| {
-                    let m = lay.masks(f.x + dx as f32 * 5.0, z);
-                    m.road > 0.2 || m.dirt > 0.2 || m.paved > 0.2
-                })
-            });
-            if on_road {
-                continue;
-            }
-            let k = rng.f() < 0.5;
-            let name = if k { COLUMNS[0] } else { COLUMNS[1] };
-            let width = if k { 9.5 } else { 9.7 };
-            let sxz = rng.range(0.9, 1.25);
-            x_next = f.x + width * sxz * rng.range(0.6, 0.85);
-            if blocked(f.x + width * sxz * 0.5) || blocked(f.x - width * sxz * 0.5) {
-                continue;
-            }
-            let height = f.h_top - f.h_bot;
-            let lean = ((f.z_bot - f.z_top) / height).atan().min(0.45);
-            let yaw = f.out.x.atan2(f.out.y);
-            let sy = (height + 2.5) / lean.cos() * rng.range(0.88, 1.0);
-            // front row stands proud of the (sigmoid) face so it reads as columns
-            let pos = Vec3::new(f.x + f.out.x * 1.8, f.h_bot - 2.5, f.z_bot + f.out.y * 1.8);
-            sets.push(name, inst(pos, yaw, Vec3::new(sxz, sy, sxz), Vec2::new(-lean, rng.range(-0.03, 0.03)), tint_var(&mut rng, 0.12, 0.03), 0.0));
-            // a low broken cluster at the foot now and then
-            if rng.f() < 0.35 {
-                let p = Vec3::new(f.x + rng.range(-3.0, 3.0), f.h_bot - 1.0, f.z_bot + rng.range(2.0, 4.0));
-                sets.push(rng.pick(&COLUMNS), inst(p, yaw + rng.range(-0.4, 0.4), Vec3::new(rng.range(0.7, 1.0), rng.range(2.5, 7.0), rng.range(0.7, 1.0)), Vec2::new(rng.range(-0.1, 0.1), rng.range(-0.1, 0.1)), tint_var(&mut rng, 0.12, 0.03), 0.0));
-            }
-            // vines spilling over the lip
-            if rng.f() < 0.55 {
-                let p = Vec3::new(f.x + rng.range(-3.0, 3.0), f.h_top + 0.3, f.z_top + 0.8);
-                let sc = rng.range(0.7, 1.4);
-                sets.push("cliff_vines", inst(p, yaw, Vec3::new(sc, sc * rng.range(0.8, 1.5), sc), Vec2::new(-lean, 0.0), tint_var(&mut rng, 0.12, 0.08), rng.f() * TAU));
-            }
-        }
-    }
-
     // ------------------------------------------------ dressing on the rock mesh: vines over the lip and
     // off overhanging ledges, ferns and moss tufts on the shelves
     {
@@ -2565,8 +2439,6 @@ pub fn build(lay: &Layout) -> Content {
         sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
     }
     let mut content = Content::default();
-    stacks.indices.shrink_to_fit();
-    content.opaque = stacks;
     // The sun shines on those who play: tall trees keep off the pitch and leave light on the ice.
     let tall = |n: &str| [&PALMS[..], &FIRS, &SCOTS, &STONE_PINES, &CYPRESSES, &OLIVES, &BROADLEAVES].concat().contains(&n);
     for (f, off) in lay.pitch.iter().map(|f| (f, 10.0)).chain(lay.rinks().map(|f| (f, 4.0))) {
@@ -2577,82 +2449,6 @@ pub fn build(lay: &Layout) -> Content {
     }
     content.instanced = sets.list.into_iter().filter(|s| !s.instances.is_empty()).collect();
     content
-}
-
-/// Eroded sea stack: tapering basalt tower with vertical grooves, a wave
-/// notch at the waterline and a domed top (the shader moss-covers it).
-fn sea_stack(m: &mut Mesh, base: Vec3, top: f32, rad: f32, seed: u64) {
-    let mut rng = Rng::new(seed);
-    let sides = 60u32;
-    let y0 = base.y - 1.0;
-    let rings = (((top - y0) / 0.6).ceil() as usize).clamp(18, 80);
-    let c = Vec2::new(base.x, base.z);
-    let ph: [f32; 3] = std::array::from_fn(|_| rng.f() * TAU);
-    let start = m.vertices.len() as u32;
-    let circ = TAU * rad;
-    let radius_at = |y: f32, th: f32| -> f32 {
-        let f = ((y - y0) / (top - y0)).clamp(0.0, 1.0);
-        let mut r = rad * (1.12 - 0.4 * f);
-        // wave notch around the waterline
-        r *= 1.0 - 0.16 * (-((y - 0.8) / 2.0).powi(2)).exp();
-        // big lobes so the stack is not a cylinder
-        r *= 1.0 + 0.08 * (th * 3.0 + ph[0]).sin() + 0.05 * (th * 5.0 + y * 0.05 + ph[1]).sin();
-        // same slab / joint / ridged rock as the escarpment, wrapped seamlessly
-        let u = th / TAU * circ;
-        let w = smoothstep(0.75, 1.0, th / TAU);
-        let d0 = crate::cliff::slab_disp(u, y, seed as u32).0;
-        let d1 = crate::cliff::slab_disp(u - circ, y, seed as u32).0;
-        r + (d0 * (1.0 - w) + d1 * w) * 0.55 * (0.5 + 0.5 * f.min(0.8) / 0.8) - 0.6
-    };
-    for i in 0..rings {
-        let f = i as f32 / (rings - 1) as f32;
-        let y = y0 + (top - y0) * f;
-        for j in 0..=sides {
-            let th = j as f32 / sides as f32 * TAU;
-            let r = radius_at(y, th);
-            let lean = Vec2::new(ph[0].cos(), ph[0].sin()) * 0.08 * (y - y0);
-            let p = Vec3::new(c.x + th.cos() * r + lean.x, y, c.y + th.sin() * r + lean.y);
-            let ao = 0.5 + 0.5 * f.sqrt();
-            vtx(m, p, Vec3::new(th.cos(), 0.0, th.sin()), Vec2::new(th * rad, y), STACK_ROCK, mat::ROCK, 2.0, 0.0, ao);
-        }
-    }
-    let row = sides + 1;
-    for i in 0..rings as u32 - 1 {
-        for j in 0..sides {
-            let a = start + i * row + j;
-            // angle increases from +X toward +Z: outward quad is (a, a+row, a+row+1, a+1)
-            m.quad_idx(a, a + row, a + row + 1, a + 1);
-        }
-    }
-    // domed cap
-    let ring0 = start + (rings as u32 - 1) * row;
-    let top_ring: Vec<Vec3> = (0..sides).map(|j| Vec3::from(m.vertices[(ring0 + j) as usize].pos)).collect();
-    let mut cen = Vec3::ZERO;
-    for p in &top_ring {
-        cen += *p;
-    }
-    cen /= sides as f32;
-    let cbase = m.vertices.len() as u32;
-    vtx(m, cen + Vec3::Y * 0.8, Vec3::Y, Vec2::new(cen.x, cen.z), STACK_ROCK, mat::ROCK, 2.0, 0.0, 1.0);
-    for p in &top_ring {
-        let mid = p.lerp(cen, 0.45) + Vec3::Y * 0.55;
-        vtx(m, mid, Vec3::Y, Vec2::new(mid.x, mid.z), STACK_ROCK, mat::ROCK, 2.0, 0.0, 1.0);
-    }
-    for j in 0..sides {
-        let j2 = (j + 1) % sides;
-        let (o0, o1) = (ring0 + j, ring0 + j2);
-        let (i0, i1) = (cbase + 1 + j, cbase + 1 + j2);
-        m.quad_idx(o0, i0, i1, o1);
-        m.tri(cbase, i1, i0);
-    }
-    // smooth normals for this stack only
-    let mut sub = Mesh { vertices: m.vertices[start as usize..].to_vec(), indices: m.indices.iter().filter(|i| **i >= start).map(|i| i - start).collect() };
-    // indices of this stack are contiguous at the end
-    let first_idx = m.indices.len() - sub.indices.len();
-    sub.recompute_normals();
-    m.vertices.truncate(start as usize);
-    m.indices.truncate(first_idx);
-    m.append(&sub, Mat4::IDENTITY);
 }
 
 #[cfg(test)]
@@ -2807,7 +2603,7 @@ mod tests {
                 assert!(v.wind >= 0.0 && v.wind <= 1.0);
             }
             assert!(s.mesh.indices.iter().all(|i| (*i as usize) < s.mesh.vertices.len()));
-            let pitch = if s.name.starts_with("basalt") || s.name.starts_with("boulder") { 0.35 } else { 0.12 };
+            let pitch = if s.name.starts_with("boulder") { 0.35 } else { 0.12 };
             let img = render(&s.mesh, &atlas, tile, 0.6, pitch);
             image::imageops::replace(&mut sheet, &img, ((i % cols) as u32 * tile) as i64, ((i / cols) as u32 * tile) as i64);
         }
@@ -2837,7 +2633,7 @@ mod tests {
                 assert!(i.pos.x.abs() <= EXT_X && i.pos.z.abs() <= EXT_Z, "{} outside world", s.name);
             }
         }
-        eprintln!("trees {trees}, instanced tris {total_tris}, sea stacks {} tris", c.opaque.triangle_count());
+        eprintln!("trees {trees}, instanced tris {total_tris}");
         // scatter map overlay
         let px = 0.75;
         let mut img = crate::mapview::render_map(&lay, px);
@@ -2888,10 +2684,6 @@ mod tests {
                 assert!(i.pos.y <= h + 1.0 && i.pos.y > h - 6.0 || i.pos.y > 10.0, "{} floats at {:?} (ground {h})", s.name, i.pos);
             }
         }
-        for v in &c.opaque.vertices {
-            assert!(v.pos.iter().all(|f| f.is_finite()));
-        }
-
     }
 
     /// Composite orthographic view of a region (terrain + instances), for eyeballing.

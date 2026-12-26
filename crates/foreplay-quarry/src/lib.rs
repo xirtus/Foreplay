@@ -18,6 +18,7 @@
 //! assert!(rock.footprint.at(1.0, 0.0) > 0.0); // clear of it
 //! ```
 
+pub mod columns;
 mod face;
 pub mod grid;
 pub mod kinds;
@@ -169,6 +170,7 @@ mod tests;
 #[must_use]
 pub fn cook_id() -> u64 {
     let code: &[&[u8]] = &[
+        include_bytes!("columns.rs"),
         include_bytes!("face.rs"),
         include_bytes!("grid.rs"),
         include_bytes!("lib.rs"),
