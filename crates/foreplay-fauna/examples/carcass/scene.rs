@@ -243,14 +243,17 @@ fn first_meal(plan: &Plan, up: f32, cell: f32) -> Opening {
 
 /// A puma opens a deer just behind the ribs, shears some of them off, and
 /// eats liver, lungs and heart first (Mountain Lion Foundation).
-fn behind_the_ribs(up: f32, cell: f32) -> Opening {
+fn behind_the_ribs(plan: &Plan, up: f32, cell: f32) -> Opening {
+    let loin = plan.bones[bone::LOIN].head;
+    // Beside the edge of the opening, on top.
+    let out = vec3(up * 0.36 * plan.hip, loin.y - 0.66 * plan.hip, loin.z + 0.10);
     Opening {
         bites: vec![
             Bite { at: Place::Trunk([13.6, up * 1.0, 0.45]), half: [0.25, 0.24, 0.19], deep: 0.14 },
             Bite { at: Place::Trunk([11.0, up * 1.0, 0.44]), half: [0.22, 0.22, 0.16], deep: 0.14 },
         ],
         gone: vec!["liver", "heart", "spleen"],
-        dragged: vec![],
+        dragged: vec![("small intestine", 0.35, out), ("small intestine", 0.55, out + vec3(0.02, -0.08, -0.08))],
         down: Vec3::NEG_Y,
         scraps: 0.008,
         ribs: 0.0,
@@ -375,7 +378,8 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
     let front = view == "trench";
     let ground: Land = if front { trench::ground } else { beast::ground };
     let t0 = std::time::Instant::now();
-    let b = down(&plan, vec3(-1.0, 0.0, 0.3), ground);
+    // The deer lies on its left side, so that its guts, not the rumen, are on top.
+    let b = down(&plan, vec3(if view == "puma" { 1.0 } else { -1.0 }, 0.0, 0.3), ground);
     let up = b.upper().unwrap_or(1.0);
     println!("fallen {:.2}, side up {up}, {:.1} s", b.fallen(), t0.elapsed().as_secs_f32());
     let mut pose = b.pose();
@@ -387,7 +391,7 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
     let cell = std::env::var("CELL").map_or(0.006, |s| s.parse().expect("metres"));
     let mut how = match view {
         "trench" => in_the_mud(up, cell),
-        "puma" => behind_the_ribs(up, cell),
+        "puma" => behind_the_ribs(&plan, up, cell),
         "last" => last_of_it(up, cell),
         _ => first_meal(&plan, up, cell),
     };

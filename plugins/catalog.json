@@ -2979,7 +2979,7 @@
     "id": "powder",
     "name": "Powder: skis on snow with depth and a memory",
     "category": "gameplay",
-    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs and throw powder that carries its own wind. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
+    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs, fly off jumps with filmed backflips and throw powder that carries its own wind. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
     "status": "experimental",
     "crate": "foreplay-powder",
     "paths": [
@@ -2994,7 +2994,8 @@
       "mountain::Mountain",
       "spray::Spray",
       "slope::Slope",
-      "slope::Moguls"
+      "slope::Moguls",
+      "slope::Kicker"
     ],
     "used_by": [],
     "controls": {},
@@ -3012,7 +3013,7 @@
       "crates/foreplay-powder/README.md"
     ],
     "repo": "",
-    "notes": "Pictures: cargo run --release -p foreplay-showcase --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, drop, bowl, forest; TRIP=seconds throws them). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
+    "notes": "Pictures: cargo run --release -p foreplay-showcase --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, drop, jump, bowl, forest; TRIP=seconds throws them; TRICK=full or cross; HERD=x,y,z,n elk; FALLING=mm/h snow). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, whose turns (turn.rs) and tricks (trick.rs) were tracked in films, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
   },
   {
     "id": "ragdoll",
@@ -4192,7 +4193,7 @@
     "id": "unlace",
     "name": "Unlace: animals opened, eaten and gone to bones",
     "category": "character",
-    "summary": "Opens any four-legged Fauna animal: torn skin that draws back, fat, muscle in its white sheets, the lining of chest and belly, ribs with gristle, organs and blood. A horse's or zebra's gut has its measured size and falls out by its own weight. Bites are places on the animal; age takes it from fresh over wet rot to dry leather on clean bones, with a skull and teeth measured on a real one. Lions, a puma, a hyena or anything that feeds with Walker::feeds eats at it.",
+    "summary": "Opens any four-legged Fauna animal: torn skin that draws back, fat, muscle in its white sheets, the lining of chest and belly, ribs with gristle, organs and blood. The gut of a horse, a zebra (its size measured) or a deer falls out by its own weight. Bites are places on the animal; age takes it from fresh over wet rot to dry leather on clean bones, with a skull and teeth measured on a real one. Lions, a puma, a hyena or anything that feeds with Walker::feeds eats at it.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
