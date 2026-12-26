@@ -1,7 +1,7 @@
 //! Animals opened up: what is inside them stays the right size and in its place.
 
 use bevy_math::Vec3;
-use foreplay_fauna::unlace::{Bite, Layer, Opening, Place, Stuff};
+use foreplay_fauna::unlace::{Guts, Bite, Layer, Opening, Place, Stuff};
 use foreplay_fauna::{Plan, bone};
 
 /// The zebra on its right side, opened behind the last rib.
@@ -17,6 +17,7 @@ fn opening(age: f32) -> Opening {
         down: Vec3::NEG_X,
         scraps: 0.012,
         ribs: 0.0,
+        just: false,
         age,
         cell: 0.014,
     }
@@ -178,4 +179,52 @@ fn the_colon_of_a_zebra_does_not_stand_up() {
     {
         assert!(p.pos.x < 0.45 * hip, "{} stands in the air", p.pos);
     }
+}
+
+#[test]
+fn guts_wait_inside_when_it_is_opened_only_now() {
+    let plan = Plan::zebra(5);
+    let how = Opening { just: true, ..opening(0.0) };
+    let c = plan.unlaced(&how, &|p| p.x + 0.4);
+    let guts: Vec<Vec3> = c.layers.iter().filter(|l| matches!(l.stuff, Stuff::Gut | Stuff::Colon)).flat_map(|l| &l.points).map(|p| p.pos).collect();
+    assert!(guts.len() > 1000);
+    let out = guts.iter().filter(|p| plan.outside(**p) > 0.0).count();
+    assert!(out * 100 < guts.len(), "{out} of {} points hang out of it", guts.len());
+}
+
+#[test]
+fn guts_stay_in_a_whole_belly_and_come_out_where_they_are_pulled() {
+    let plan = Plan::zebra(5);
+    // The ground lies under the whole of it.
+    let floor = -0.24 * plan.hip;
+    let above = |p: Vec3| p.x - floor;
+    let mut guts = plan.guts(Vec3::NEG_X).expect("a zebra has guts");
+    let out = |g: &Guts| g.points().filter(|p| plan.outside(*p) > 0.0).count();
+    let most = |a: &[Vec3], g: &Guts| a.iter().zip(g.points()).map(|(a, b)| a.distance(b)).fold(0.0, f32::max);
+    let first: Vec<Vec3> = guts.points().collect();
+    for _ in 0..24 {
+        guts.step(1.0 / 24.0, &[], &|_| -1.0, &above);
+    }
+    assert_eq!(out(&guts), 0);
+    assert!(most(&first, &guts) < 1e-6, "nothing moves in a dead belly");
+    // A round hole in the flank that lies up, and what is under it hauled out.
+    let hole = Vec3::new(0.27, 0.72, -0.25);
+    let gone = move |p: Vec3| (0.10 - (p - hole).with_x(0.0).length()).min(0.12 - (p.x - hole.x).abs());
+    let hold = guts.grip(hole - Vec3::X * 0.05, 0.2).expect("something lies under it");
+    let from = guts.at(hold);
+    let to = from + Vec3::new(0.35, -0.25, 0.0);
+    for i in 1..=36 {
+        guts.step(1.0 / 24.0, &[(hold, from.lerp(to, i as f32 / 36.0))], &gone, &above);
+    }
+    assert!(guts.at(hold).distance(to) < 0.02 && out(&guts) > 10);
+    // Let go, it sinks and then lies still, outside.
+    let mut last: Vec<Vec3> = guts.points().collect();
+    for _ in 0..144 {
+        guts.step(1.0 / 24.0, &[], &gone, &above);
+        last = guts.points().collect();
+    }
+    assert!(guts.at(hold).x < to.x - 0.03, "it hangs in the air");
+    assert!(out(&guts) > 10, "it does not crawl back");
+    guts.step(1.0 / 24.0, &[], &gone, &above);
+    assert!(most(&last, &guts) < 0.004, "it trembles: {} m", most(&last, &guts));
 }

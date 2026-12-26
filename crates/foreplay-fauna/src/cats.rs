@@ -829,8 +829,9 @@ impl Plan {
                 ribs: 13,
                 whiskers: head.whiskers,
                 easy: [0.16, 0.06, -0.12],
-                graze: if like_lynx { [1.30, 0.70, -1.00] } else { [1.10, 0.60, -0.70] },
-                bow: if like_lynx { 4.2 } else { 3.2 },
+                // A house cat's forelegs are longer beside its neck: it crouches deeper.
+                graze: if c.who == Cat::House { [1.38, 0.82, -1.05] } else if like_lynx { [1.30, 0.70, -1.00] } else { [1.10, 0.60, -0.70] },
+                bow: if c.who == Cat::House { 5.0 } else if like_lynx { 4.2 } else { 3.2 },
                 flag: 0.35,
                 gaits: gaits(),
                 size: c.size,
@@ -890,7 +891,7 @@ impl Plan {
 
     /// The bones of a long tail after the first.
     pub(crate) fn tail_bones(&self) -> std::ops::Range<usize> {
-        self.legs[3].foot + 1..self.first_toe().or(self.first_look()).unwrap_or(self.bones.len())
+        self.legs[3].foot + 1..self.first_toe().or(self.first_of_face()).unwrap_or(self.bones.len())
     }
 }
 

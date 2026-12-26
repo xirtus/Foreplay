@@ -12,6 +12,7 @@ let how = Opening {
     scraps: 0.012,         // meat left on bones, metres
     ribs: 0.0,             // share of each rib that is chewed off
     age: 0.0,              // 0 fresh, about 0.4 wet rot, 1 dry leather and bone
+    just: false,           // true: opened only now, the guts have not moved yet
     cell: 0.004,           // smallest detail, metres
 };
 let carcass = plan.unlaced(&how, &height_over_ground);
@@ -62,6 +63,16 @@ grown once and go with the skin (`examples/carcass/moving.rs`).
 
 `CATS=lioness,lioness` puts eaters at it, `LOOK=out,up,along,height` moves the camera,
 `CELL`, `HAIRS` and `DRAFT=1` trade detail for time.
+
+Guts that move are `Plan::guts` (`src/unlace/guts.rs`): they lie still in the closed belly, and
+every picture `Guts::step` takes the time that went by, what holds them, where skin and wall are
+gone, and the ground. `Guts::grip` finds what teeth can take hold of; `Guts::layers` draws them.
+They have weight, no stiffness, and squeeze through a hole half as wide as themselves; a step of
+1/24 s takes about 60 to 250 ms. How well they stick to each other was set by eye. The view
+`hauls` of the example shows a lioness that pulls a loop out and lets it go.
+
+How whole skin is bitten open, bite by bite and bleeding, is in
+[breaking-skin.md](breaking-skin.md): view `first`.
 
 The flies, eggs, maggots and beetles are in `examples/carcass/bugs.rs`: `bugs::lay`
 puts them on any triangles, by how wet a place is.

@@ -5,6 +5,7 @@
 
 pub(crate) mod bones;
 mod gut;
+mod guts;
 pub(crate) mod shapes;
 
 use crate::coat::{noise, smooth};
@@ -15,8 +16,9 @@ use crate::organs::{Spot, Tissue, Trunkful};
 use crate::plan::{Flesh, Plan, bone};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 pub use bones::Hard;
+pub use guts::{Guts, Hold};
 use bones::Piece;
-use gut::{Around, Build, Rope};
+use gut::{Around, Build, Rope, Tie};
 use shapes::{Table, net, rise};
 use std::collections::HashMap;
 
@@ -98,6 +100,8 @@ pub enum Place {
     Leg(usize, f32, [f32; 2]),
     /// Along one of the bones of [`Plan`], from 0 to 1.
     Bone(usize, f32),
+    /// A place at rest, in metres.
+    At(Vec3),
 }
 
 /// A place that was eaten away.
@@ -114,7 +118,7 @@ pub struct Bite {
 #[derive(Clone, Debug)]
 pub struct Opening {
     pub bites: Vec<Bite>,
-    /// Organs that are gone, or "everything".
+    /// Organs that are gone, "guts" for all that [`Guts`] moves, or "everything".
     pub gone: Vec<&'static str>,
     /// Guts dragged out: which, how far along from 0 to 1, and to where at
     /// rest, in metres.
@@ -130,6 +134,8 @@ pub struct Opening {
     /// Boars of 80 kg were wet and dark after 380 degree-days and dry leather on
     /// bones after 480 to 3000 (Probst and others 2020).
     pub age: f32,
+    /// It is opened only now: its guts still lie as the whole wall held them.
+    pub just: bool,
     /// Size of the smallest detail, in metres.
     pub cell: f32,
 }
@@ -259,6 +265,17 @@ impl Cut<'_> {
         let (a, b, c) = (wide - p.x.abs(), p.y - low, top - p.y);
         let k = 0.025;
         soft_min(soft_min(a, b, k), soft_min(c, ends, k), k)
+    }
+
+    /// Free room in the belly behind the diaphragm while its wall is whole. There is no way out:
+    /// the wall is thinner than a step of a table.
+    fn closed(&self, p: Vec3) -> f32 {
+        let v = self.hollow.vertebra(p.z);
+        let [low, top] = self.hollow.rise(p.z);
+        let y = ((p.y - low) / (top - low)).clamp(0.0, 1.0);
+        let x = p.x / self.hollow.wall(p.z, y).max(0.02);
+        let step = self.hollow.z(1.0) - self.hollow.z(2.0);
+        self.within(p).min((v - self.hollow.dome(x, y)) * step)
     }
 
     fn flesh(&self, near: &[Flesh], p: Vec3) -> f32 {
@@ -718,6 +735,26 @@ impl Cut<'_> {
     }
 }
 
+/// How they hang together: the small gut comes from the stomach and
+/// ends in the caecum, the great colon starts there, the small one
+/// follows and leaves through the pelvis.
+fn tied(ropes: &[Rope]) -> Vec<Tie> {
+    let of = |name: &str| ropes.iter().position(|r| r.build.name == name).expect("its gut has all its parts");
+    let [small, blind] = ["small intestine", "caecum"].map(of);
+    let mut ties = vec![((small, 0.0), None), ((small, 1.0), Some((blind, 0.06)))];
+    if ropes.iter().any(|r| r.build.name == "great colon") {
+        let [great, last] = ["great colon", "small colon"].map(of);
+        ties.extend([((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)]);
+        // The great colon is one long loop: a short sheet binds its lower
+        // half to its upper one all the way to the bend in the middle.
+        ties.extend((1..10).map(|i| 0.04 * i as f32).map(|d| ((great, 0.51 - d), Some((great, 0.51 + d)))));
+    } else {
+        let coiled = of("coiled colon");
+        ties.extend([((coiled, 0.0), Some((blind, 0.0))), ((coiled, 1.0), None)]);
+    }
+    ties
+}
+
 /// The same way, wound in small bends until it is as long as asked.
 fn winding(way: &[Vec3], long: f32, bend: f32, seed: u64) -> Vec<Vec3> {
     let was: f32 = way.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -761,6 +798,7 @@ impl Plan {
             .map(|b| {
                 let at = match b.at {
                     Place::Trunk(spot) => hollow.at(spot),
+                    Place::At(p) => p / k,
                     Place::Bone(i, t) => plan.bones[i].head.lerp(plan.bones[i].tail, t),
                     Place::Leg(i, t, [out, fore]) => {
                         let u = plan.bones[plan.legs[i].upper];
@@ -772,10 +810,10 @@ impl Plan {
             })
             .collect();
         let last_rib = hollow.z(hollow.count()[0]);
-        let cut = Cut { plan, last_rib, bones: plan.hoofed_bones(), scraps: how.scraps, age: how.age, hollow, holes, muscles: plan.muscles(), mm: plan.hip / 1.24 * 1e-3 };
+        let mut cut = Cut { plan, last_rib, bones: plan.hoofed_bones(), scraps: how.scraps, age: how.age, hollow, holes, muscles: plan.muscles(), mm: plan.hip / 1.24 * 1e-3 };
         let cell = how.cell / k;
-        let bones = &cut.bones;
-        let mut layers = cut.open_flesh(bones, cell);
+        let bones = cut.bones.clone();
+        let mut layers = cut.open_flesh(&bones, cell);
         // Bones only where there is something to see of them.
         for hard in [Hard::Bone, Hard::Gristle, Hard::Tooth] {
             // Ribs are chewed off, each at a place of its own.
@@ -841,9 +879,13 @@ impl Plan {
         if !empty {
             layers.push(organs);
         }
-        if roped && !empty {
+        if roped && !empty && !how.gone.contains(&"guts") {
             let mut ropes = cut.ropes();
+            let holes = if how.just { std::mem::take(&mut cut.holes) } else { Vec::new() };
             let wall = |p: Vec3| {
+                if how.just {
+                    return cut.closed(p);
+                }
                 // Behind the diaphragm; and free where the wall was eaten.
                 let v = cut.hollow.vertebra(p.z);
                 let [low, top] = cut.hollow.rise(p.z);
@@ -859,28 +901,14 @@ impl Plan {
             let (z0, z1) = (cut.hollow.z(ribs[0] + ribs[1] + 6.0), cut.hollow.z(3.0));
             let wide = 1.1 * plan.hip;
             let table = Table::new((vec3(-wide, -0.1, z0), vec3(wide, 1.35 * plan.hip, z1)), 0.014, wall);
+            cut.holes.extend(holes);
             let wall = |p: Vec3| table.at(p);
             let round = Around { wall: &wall, above: &over, down: how.down, balls: &balls };
             let pulls: Vec<(usize, f32, Vec3)> = how.dragged.iter().filter_map(|d| Some((ropes.iter().position(|r| r.build.name == d.0)?, d.1, d.2 / k))).collect();
             for &(i, t, to) in &pulls {
                 ropes[i].drag(t, to);
             }
-            // How they hang together: the small gut comes from the stomach and
-            // ends in the caecum, the great colon starts there, the small one
-            // follows and leaves through the pelvis.
-            let of = |name: &str| ropes.iter().position(|r| r.build.name == name).expect("its gut has all its parts");
-            let [small, blind] = ["small intestine", "caecum"].map(of);
-            let mut ties = vec![((small, 0.0), None), ((small, 1.0), Some((blind, 0.06)))];
-            if plan.equine() {
-                let [great, last] = ["great colon", "small colon"].map(of);
-                ties.extend([((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)]);
-                // The great colon is one long loop: a short sheet binds its lower
-                // half to its upper one all the way to the bend in the middle.
-                ties.extend((1..10).map(|i| 0.04 * i as f32).map(|d| ((great, 0.51 - d), Some((great, 0.51 + d)))));
-            } else {
-                let coiled = of("coiled colon");
-                ties.extend([((coiled, 0.0), Some((blind, 0.0))), ((coiled, 1.0), None)]);
-            }
+            let ties = tied(&ropes);
             ropes.iter_mut().for_each(|r| r.slack = smooth(0.2, 0.4, how.age));
             gut::settle(&mut ropes, &round, &ties, 700);
             layers.extend(gut::skins(&ropes, &round, 1.1 * cell, plan.seed + 110));

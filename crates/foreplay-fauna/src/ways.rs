@@ -4,6 +4,7 @@ use foreplay_motion::animal::{
     graze::{self, Grazes},
     land::{self, Way},
     rest::{self, Lies},
+    sit::{self, Sits},
 };
 
 /// The way of this kind. One that is not named here goes by the `duty` and
@@ -42,6 +43,15 @@ pub(crate) fn lies(name: &str) -> &'static Lies {
         "pig" | "boar" | "hippopotamus" | "elephant" => &rest::PIG,
         _ if name.contains("croc") || name.contains("alligator") => &rest::SPRAWLS,
         _ => &rest::PAWS,
+    }
+}
+
+/// How this kind sits on its haunches, if it does.
+pub(crate) fn sits(name: &str) -> Option<&'static Sits> {
+    match of(name) {
+        Some(land::CAT) => Some(&sit::CAT),
+        Some(land::DOG) if name != "spotted hyena" => Some(&sit::DOG),
+        _ => None,
     }
 }
 

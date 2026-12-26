@@ -1179,6 +1179,12 @@ impl Plan {
     }
 
     /// The slit of each animal, from photographs.
+    /// How far apart its lids are, as an angle seen from the middle of the ball.
+    pub(crate) fn gapes_by(&self) -> f32 {
+        let slit = self.slit();
+        slit.up + slit.low
+    }
+
     fn slit(&self) -> Slit {
         let round = Slit {
             up: 0.86,

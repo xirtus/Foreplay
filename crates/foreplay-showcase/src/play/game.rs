@@ -24,6 +24,7 @@ use super::smash::Smash;
 use super::ragdoll::{fall_damage, landing_knocks_down, Hit, Physique, Zone};
 use super::hero::{Held, Hero};
 use super::rpg::{Rpg, Unlock};
+use super::screen::*;
 use super::skate::{SkateControls, SkateEvent, SkateSession};
 use super::world::skate_spot;
 use foreplay_gameplay::avatar::{Avatar, AvatarEvent, AvatarInput};
@@ -456,6 +457,8 @@ pub struct IslandGame {
     pub ticks: u64,
     wake_timer: f32,
     toast: Option<(String, f32)>,
+    /// What cars look like from the side, for walking round and over them.
+    outlines: super::parked::Outlines,
     sim_t: f32,
     /// Driving reactions: reactive props, tyre / engine / crash FX, explosions.
     pub react: DriveReact,
@@ -524,15 +527,6 @@ impl IslandGame {
             };
             let a = b.rot * (axis * (len - r).max(0.0));
             out.push((b.pos - a, b.pos + a, r));
-        }
-        for (i, c) in self.garage.cars.iter().enumerate() {
-            if Some(i) == self.driving || !near(c.pos, 3.0) {
-                continue;
-            }
-            let [hx, hy, hz] = c.spec.half_extents;
-            let r = hx.min(hy * 1.2);
-            let f = c.rot * Vec3::Z * (hz - r).max(0.0);
-            out.push((c.pos - f, c.pos + f, r));
         }
         out
     }
@@ -873,6 +867,7 @@ impl IslandGame {
             ticks: 0,
             wake_timer: 0.0,
             toast: None,
+            outlines: Default::default(),
             sim_t: 0.0,
             react,
             alive: super::weather_fx::Alive::new(scene.clone()),
@@ -1230,6 +1225,9 @@ impl IslandGame {
         };
         let ev = self.rpg.step_120hz(input, &self.anim, &world, t);
         self.in_dialogue = ev.in_dialogue;
+        if let Some(s) = self.survival.as_mut().filter(|_| ev.ate > 0.0) {
+            s.eat(ev.ate);
+        }
         for u in &ev.unlocks {
             match u {
                 Unlock::WingsuitLicence => self.toast("Wingsuit licence granted: jump from the lookout and press G"),
@@ -1374,7 +1372,7 @@ impl IslandGame {
                 let spot = skate_spot(&scene.layout);
                 self.avatar.enter_skate();
                 self.skate = Some(SkateSession::new(self.avatar.pos, self.avatar.yaw, self.avatar.vel, &spot, floors(&scene)));
-                self.toast("Skating: W push  S brake  A/D carve  Space pop (+A kickflip, +D heelflip, +S shove-it)  in the air A/D spin, Space or E grab  Shift slide  Ctrl manual  RMB flick  K pick up");
+                self.toast("A or D with Space: kickflip, heelflip. In the air they spin");
             }
         }
         if self.skate.is_some() && self.driving.is_none() {
@@ -1455,6 +1453,8 @@ impl IslandGame {
                 aim_pitch: self.cam_pitch,
             };
             let indoors = self.in_train();
+            let hulls = self.outlines.near(self.garage.cars.iter(), self.avatar.pos, 6.0);
+            let world = world.clone().with_parked(&hulls);
             let ai = if indoors { ai } else { self.traverse.pre_step(ai, &mut self.avatar, &world) };
             match &mut self.survival {
                 _ if playing || self.at_thing.as_ref().is_some_and(|u| u.at_it.is_some()) => {}
@@ -1823,136 +1823,190 @@ impl IslandGame {
         }
     }
 
-    fn hud(&self, frame_time: f32) -> (Vec<HudText>, Vec<HudRect>) {
-        let white = [1.0, 1.0, 1.0, 0.95];
-        let dim = [0.85, 0.9, 0.95, 0.75];
+    /// What the player reads, and apart from it the numbers for testing.
+    fn hud(&self, frame_time: f32) -> (Screen, Vec<HudText>, (Vec<HudText>, Vec<HudRect>)) {
+        let mut s = Screen::default();
+        let free = self.view_mode == ViewMode::Free;
         let first = self.view_mode == ViewMode::First;
-        let (speed_kmh, mode) = match (self.view_mode, self.driving) {
-            (ViewMode::Free, _) => ((self.free_pos - self.prev_free_pos).length() / DT * 3.6, "FREE CAMERA".to_string()),
-            (_, Some(i)) => {
-                let c = &self.garage.cars[i];
-                let mut m = format!("DRIVING  gear {}", c.gear);
-                if c.crawl.capable {
-                    let cr = &c.crawl;
-                    if cr.low_range {
-                        m += "  4L";
-                    }
-                    if cr.lockers[0] || cr.lockers[1] {
-                        m += &format!("  lock {}{}", if cr.lockers[0] { "F" } else { "" }, if cr.lockers[1] { "R" } else { "" });
-                    }
-                    if cr.pressure_bar < 2.1 {
-                        m += &format!("  {:.1} bar", cr.pressure_bar);
-                    }
-                    if let Some(w) = &c.winch {
-                        m += &format!("  winch {:.0} kN", w.tension / 1000.0);
-                    }
-                }
-                if c.grime.mud > 0.15 {
-                    m += "  muddy";
-                }
-                (c.speed_kmh(), m)
+        let numbers = self.numbers(frame_time);
+        let thoughts = if free || self.driving.is_some() { Vec::new() } else { self.combat.thoughts() };
+        if free {
+            s.text(TOP, Vec2::new(0.0, MARGIN), 22.0, Align::Centre, QUIET, "Free camera");
+            return (s, thoughts, numbers);
+        }
+        let talking = self.in_dialogue;
+        let skating = self.skate.is_some();
+        // the wheel and the board leave no hand for a gun
+        let armed = !self.combat.holstered && !skating && !matches!(self.anim.mode, AvatarMode::Surf | AvatarMode::Paddle | AvatarMode::Wingsuit | AvatarMode::Parachute);
+        let car = self.driving.map(|i| &self.garage.cars[i]);
+        if let Some(c) = car {
+            let v = self.combat.vitals();
+            s.vitals(v.health / v.max_health, v.stamina / v.max_stamina);
+            self.dashboard(&mut s, c);
+        } else if !talking {
+            self.combat.show(&mut s, first, armed);
+        }
+        if let Some(n) = self.survival.as_ref().filter(|_| !talking) {
+            s.needs(n.needs());
+            if let Some(w) = n.word() {
+                s.text(LEFT_LOW, Vec2::new(MARGIN, -MARGIN - 48.0), 21.0, Align::Left, PAPER, w);
             }
-            _ if self.anim.mode == AvatarMode::Jetpack => {
+        }
+        self.rpg.show(&mut s);
+        if talking {
+            return (s, thoughts, numbers);
+        }
+        // how fast, for whoever is not simply on foot
+        if car.is_none() {
+            let fast = match self.anim.mode {
+                AvatarMode::Jetpack => Some((self.avatar.vel.length(), "Jetpack")),
+                AvatarMode::Wingsuit => Some((self.anim.speed, "Wingsuit")),
+                AvatarMode::Parachute => Some((self.anim.speed, "Parachute")),
+                AvatarMode::Surf => Some((self.anim.speed, "Surfing")),
+                AvatarMode::Skate | AvatarMode::Grind => Some((self.anim.speed, "")),
+                _ => None,
+            };
+            if let Some((v, what)) = fast.filter(|_| !armed) {
+                s.pace(v * 3.6, what);
+            }
+            if self.anim.mode == AvatarMode::Jetpack {
                 let (fuel, _) = self.avatar.jetpack_gauge();
-                (self.avatar.vel.length() * 3.6, format!("JETPACK  fuel {:.0}%", fuel * 100.0))
+                s.bar(LOW, Vec2::new(-110.0, -MARGIN - 8.0), Vec2::new(220.0, 8.0), fuel, if fuel < 0.25 { EMBER } else { GOLD });
+                s.text(LOW, Vec2::new(0.0, -MARGIN - 28.0), 19.0, Align::Centre, QUIET, "Fuel");
             }
-            _ if self.in_train() => (self.train.as_ref().map_or(0.0, |t| t.velocity().length()) * 3.6, "ON THE TRAIN".into()),
-            _ => (self.anim.speed * 3.6, mode_name(self.anim.mode).to_string()),
+        }
+        if let Some((msg, until)) = &self.toast {
+            let left = until - self.sim_t;
+            if left > 0.0 {
+                s.prompt(TOP, Vec2::new(0.0, 150.0), msg, (left * 3.0).min(1.0));
+            }
+        }
+        // what can be done right here, one under the other
+        let mut y = 130.0;
+        let mut offer = |s: &mut Screen, text: &str| {
+            s.prompt(MIDDLE, Vec2::new(0.0, y), text, 1.0);
+            y += 58.0;
         };
+        if let Some(tr) = &self.train {
+            if let Some(h) = tr.hint(self.anim.pos).filter(|_| car.is_none()) {
+                offer(&mut s, &h);
+            }
+            if tr.at_work() {
+                s.text(LOW, Vec2::new(0.0, -MARGIN), 20.0, Align::Centre, QUIET, "Hold E for more, O for all of it, walk away to leave it");
+            }
+            if let Some([r, b, v]) = tr.gauges() {
+                s.pace(v * 3.6, "Engine");
+                for (k, (what, f)) in [("Regulator", r), ("Brake", b)].into_iter().enumerate() {
+                    let x = -230.0 + 250.0 * k as f32;
+                    s.text(LOW, Vec2::new(x, -MARGIN - 26.0), 20.0, Align::Left, QUIET, what);
+                    s.bar(LOW, Vec2::new(x, -MARGIN - 8.0), Vec2::new(210.0, 8.0), f, if k == 0 { GOLD } else { EMBER });
+                }
+            }
+        }
+        if car.is_none() && !skating {
+            if let Some(i) = self.garage.nearest_enterable(self.anim.pos) {
+                offer(&mut s, if self.garage.cars[i].ride().is_some() { "F  Ride" } else { "F  Drive" });
+            }
+            if let Some((i, k)) = self.garage.door_at(self.anim.pos, None) {
+                if let Some(shell) = self.garage.cars[i].shell() {
+                    // which side it is on goes without saying
+                    let name = shell.doors()[k].name.replace(" left", "").replace(" right", "");
+                    offer(&mut s, &format!("O  {} {name}", if shell.door_is_open(k) { "Shut" } else { "Open" }));
+                }
+            }
+        }
+        if let Some(sk) = &self.skate {
+            if let Some((line, pts, state)) = sk.hud_line() {
+                let (c, points) = match state {
+                    -1 => (EMBER, "Bailed".to_string()),
+                    1 => (LEAF, format!("+ {pts}")),
+                    _ => (GOLD, format!("{pts}")),
+                };
+                s.text(LOW, Vec2::new(0.0, -210.0), 46.0, Align::Centre, c, points);
+                s.text(LOW, Vec2::new(0.0, -164.0), 25.0, Align::Centre, PAPER, line);
+            }
+            // the balance on rails and manuals: a bow with a bead that must not run off
+            use foreplay_physics::skate_v2::SkateState;
+            if matches!(sk.rig.state, SkateState::Grinding | SkateState::Manual | SkateState::NoseManual) && !sk.is_bailed() {
+                let b = sk.rig.balance_meter.clamp(-1.0, 1.0);
+                let (r, wide) = (150.0, 0.7);
+                s.arc(MIDDLE, Vec2::ZERO, r, 5.0, -wide, wide, faded(PAPER, 0.35));
+                let a = b * wide;
+                s.dot(MIDDLE, Vec2::new(a.sin(), -a.cos()) * r, 8.0, if b.abs() > 0.7 { EMBER } else { LEAF });
+            }
+        }
+        // in the first half minute, where to find the rest
+        let a = (26.0 - self.sim_t).min(self.sim_t - 1.5).clamp(0.0, 1.0);
+        if a > 0.0 && car.is_none() {
+            s.prompt(LOW, Vec2::new(0.0, -MARGIN - 14.0), if skating { "Space  Pop     Shift  Slide     Ctrl  Manual     K  Step off" } else { "K  Skate     G  Wingsuit     J  Jetpack     P  All keys" }, a);
+        }
+        (s, thoughts, numbers)
+    }
+
+    /// The driver's display: the dial, and what is wrong or switched on.
+    fn dashboard(&self, s: &mut Screen, c: &foreplay_gameplay::Vehicle) {
+        s.dial(c.speed_kmh(), c.spec.top_speed_mps * 3.6, &match c.gear {
+            g if g < 0 => "R".to_string(),
+            0 => "N".to_string(),
+            g => g.to_string(),
+        });
+        let mut y = -MARGIN - 236.0;
+        let mut say = |s: &mut Screen, rgba, t: String| {
+            s.text(RIGHT_LOW, Vec2::new(-MARGIN, y), 21.0, Align::Right, rgba, t);
+            y -= 30.0;
+        };
+        if c.wrecked {
+            say(s, EMBER, "Wrecked".into());
+        } else if c.burning {
+            say(s, EMBER, "Engine on fire, get out".into());
+        } else if c.submerged > 0.6 {
+            say(s, EMBER, "Engine flooded".into());
+        } else if let Some(f) = c.bay.as_ref().and_then(|b| b.faults().next()) {
+            say(s, GOLD, f.says().into());
+        } else if c.engine_health < 650.0 {
+            say(s, GOLD, "Engine damaged".into());
+        }
+        if let Some(b) = c.bay.as_ref().filter(|b| b.heat > 108.0) {
+            say(s, GOLD, format!("Running hot, {:.0} °C", b.heat));
+        }
+        if c.wheels.iter().any(|w| !w.attached) {
+            say(s, EMBER, "Lost a wheel".into());
+        }
+        if c.crawl.capable {
+            let cr = &c.crawl;
+            if cr.low_range {
+                say(s, SEA, "Low range".into());
+            }
+            match cr.lockers {
+                [true, true] => say(s, SEA, "Both axles locked".into()),
+                [true, false] => say(s, SEA, "Front axle locked".into()),
+                [false, true] => say(s, SEA, "Rear axle locked".into()),
+                _ => {}
+            }
+            if cr.pressure_bar < 2.1 {
+                say(s, SEA, format!("Tyres at {:.1} bar", cr.pressure_bar));
+            }
+            if let Some(w) = &c.winch {
+                say(s, SEA, format!("Winch {:.0} kN", w.tension / 1000.0));
+            }
+        }
+    }
+
+    /// Place, frame times and tyres: for testing, asked for in the settings panel.
+    fn numbers(&self, frame_time: f32) -> (Vec<HudText>, Vec<HudRect>) {
+        let p = if self.view_mode == ViewMode::Free { self.free_pos } else { self.anim.pos };
+        let mode = if self.driving.is_some() { "DRIVING" } else { mode_name(self.anim.mode) };
         let fps = match self.stats {
             Some((fps, ms, scale)) => format!("{fps:.0} fps  {ms:.1} ms  res {:.0}%", scale * 100.0),
             None => format!("scripted  t {frame_time:.2}s"),
         };
-        let p = if self.view_mode == ViewMode::Free { self.free_pos } else { self.anim.pos };
-        let mut texts = vec![
-            HudText { pos: Vec2::new(0.025, 0.035), size_px: 26.0, rgba: white, text: mode },
-            HudText { pos: Vec2::new(0.025, 0.085), size_px: 20.0, rgba: white, text: format!("{speed_kmh:.0} km/h") },
-            HudText { pos: Vec2::new(0.025, 0.125), size_px: 14.0, rgba: dim, text: format!("x {:.0}  y {:.1}  z {:.0}   {}", p.x, p.y, p.z, self.alive.weather.label()) },
-            HudText { pos: Vec2::new(0.025, 0.19), size_px: 14.0, rgba: dim, text: fps },
-            HudText {
-                pos: Vec2::new(0.30, 0.965),
-                size_px: 13.0,
-                rgba: dim,
-                text: if self.train.as_ref().is_some_and(|t| t.at_work()) { "E take off, put back (hold for more)  O all of it  V view  Walk away to leave it".into() } else if self.in_train() { "E next stop, regulator  F engine: climb down  V view".into() } else { "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view  T enemy thoughts".into() },
-            },
-        ];
-        if let Some(s) = &self.survival {
-            texts.push(HudText { pos: Vec2::new(0.025, 0.225), size_px: 14.0, rgba: dim, text: s.hud_line() });
-        }
-        if let Some((msg, until)) = &self.toast {
-            if self.sim_t < *until {
-                texts.push(HudText { pos: Vec2::new(0.32, 0.16), size_px: 20.0, rgba: [1.0, 0.92, 0.7, 0.95], text: msg.clone() });
-            }
-        }
-        if let Some(tr) = &self.train {
-            if let Some(h) = tr.hint(self.anim.pos).filter(|_| self.driving.is_none()) {
-                texts.push(HudText { pos: Vec2::new(0.42, 0.58), size_px: 18.0, rgba: white, text: h });
-            }
-            if let Some([r, b, v]) = tr.gauges() {
-                texts.push(HudText { pos: Vec2::new(0.36, 0.86), size_px: 20.0, rgba: white, text: format!("{:.0} km/h   regulator {:.0}%   brake {:.0}%", v * 3.6, r * 100.0, b * 100.0) });
-            }
-        }
-        if self.driving.is_none() && !self.in_dialogue {
-            if let Some(i) = self.garage.nearest_enterable(self.anim.pos) {
-                texts.push(HudText { pos: Vec2::new(0.46, 0.62), size_px: 18.0, rgba: white, text: if self.garage.cars[i].ride().is_some() { "F  Ride" } else { "F  Drive" }.into() });
-            }
-            if let Some((i, k)) = self.garage.door_at(self.anim.pos, None) {
-                if let Some(s) = self.garage.cars[i].shell() {
-                    // which side it is on goes without saying
-                    let name = s.doors()[k].name.replace(" left", "").replace(" right", "");
-                    let verb = if s.door_is_open(k) { "Shut" } else { "Open" };
-                    texts.push(HudText { pos: Vec2::new(0.46, 0.66), size_px: 18.0, rgba: white, text: format!("O  {verb} {name}") });
-                }
-            }
-        }
-        if self.view_mode != ViewMode::Free && self.driving.is_none() {
-            if !self.combat.holstered {
-                texts.extend(self.combat.hud(first));
-            }
-            texts.extend(self.combat.thoughts());
-        }
+        let lines = [mode.to_string(), format!("x {:.0}  y {:.1}  z {:.0}   {}", p.x, p.y, p.z, self.alive.weather.label()), fps];
+        let mut texts: Vec<HudText> = lines.into_iter().enumerate().map(|(k, text)| HudText { pos: Vec2::new(0.025, 0.035 + 0.025 * k as f32), size_px: 14.0, rgba: [0.85, 0.9, 0.95, 0.85], text }).collect();
         let mut rects = Vec::new();
         if let (Some(i), true) = (self.driving, self.view_mode != ViewMode::Free) {
             let (t, r) = DriveReact::telemetry(&self.garage.cars[i]);
             texts.extend(t);
             rects.extend(r);
-        }
-        texts.extend(self.rpg.hud());
-        if let Some(sk) = self.skate.as_ref().filter(|_| self.view_mode != ViewMode::Free) {
-            if let Some((line, pts, state)) = sk.hud_line() {
-                let (col, tail) = match state {
-                    -1 => ([1.0, 0.42, 0.35, 0.95], "  BAILED".to_string()),
-                    1 => ([0.55, 1.0, 0.6, 0.95], format!("  +{pts}")),
-                    _ => ([1.0, 0.95, 0.55, 0.97], format!("  {pts}")),
-                };
-                let text = format!("{line}{tail}");
-                let w = text.len() as f32 * 0.0118;
-                rects.push(HudRect { pos: Vec2::new(0.5 - w * 0.5 - 0.012, 0.215), size: Vec2::new(w + 0.024, 0.052), rgba: [0.0, 0.0, 0.0, 0.42] });
-                texts.push(HudText { pos: Vec2::new(0.5 - w * 0.5, 0.225), size_px: 24.0, rgba: col, text });
-            }
-            // balance meter on rails and manuals
-            if matches!(sk.rig.state, foreplay_physics::skate_v2::SkateState::Grinding | foreplay_physics::skate_v2::SkateState::Manual | foreplay_physics::skate_v2::SkateState::NoseManual) && !sk.is_bailed() {
-                let b = sk.rig.balance_meter.clamp(-1.0, 1.0);
-                rects.push(HudRect { pos: Vec2::new(0.42, 0.30), size: Vec2::new(0.16, 0.012), rgba: [0.0, 0.0, 0.0, 0.5] });
-                rects.push(HudRect { pos: Vec2::new(0.4985, 0.297), size: Vec2::new(0.003, 0.018), rgba: [1.0, 1.0, 1.0, 0.6] });
-                let hot = b.abs() > 0.7;
-                rects.push(HudRect { pos: Vec2::new(0.5 + b * 0.078 - 0.004, 0.296), size: Vec2::new(0.008, 0.02), rgba: if hot { [1.0, 0.35, 0.25, 0.95] } else { [0.5, 1.0, 0.6, 0.95] } });
-            }
-            texts.push(HudText {
-                pos: Vec2::new(0.22, 0.935),
-                size_px: 13.0,
-                rgba: dim,
-                text: "W push  S brake  A/D carve  Space pop (+A kickflip  +D heelflip  +S shove-it)  Air: A/D spin, Space/E grab  Shift slide  Ctrl manual  Q revert  RMB flick  K board".into(),
-            });
-        }
-        if self.view_mode != ViewMode::Free {
-            let v = self.combat.vitals();
-            for (k, (val, max, col)) in [(v.health, v.max_health, [0.9, 0.3, 0.3, 0.9]), (v.stamina, v.max_stamina, [0.35, 0.85, 0.95, 0.9])].into_iter().enumerate() {
-                let s = (val / max.max(1.0)).clamp(0.0, 1.0);
-                let y = 0.155 + k as f32 * 0.018;
-                rects.push(HudRect { pos: Vec2::new(0.025, y), size: Vec2::new(0.16, 0.012), rgba: [0.0, 0.0, 0.0, 0.45] });
-                rects.push(HudRect { pos: Vec2::new(0.027, y + 0.0025), size: Vec2::new(0.156 * s, 0.007), rgba: col });
-            }
         }
         (texts, rects)
     }
@@ -2157,6 +2211,7 @@ impl Game for IslandGame {
                     // knocked palms and lamps, loose props and parked cars move:
                     // the boom keeps clear of them as of the static world
                     let obstacles = self.camera_obstacles(pv, self.arm.desired_length + 2.0);
+                    let hulls = self.outlines.near(self.garage.cars.iter(), pv, self.arm.desired_length + 1.0);
                     let cave = world.in_cave(pv).then(|| crate::cave::IslandCave::around(lay, pv)).flatten();
                     let e = self.arm.resolve(pv, -look, dt, |o, d, m| {
                         let t = match cave {
@@ -2164,7 +2219,8 @@ impl Game for IslandGame {
                             None => terrain_ray(&world, o, d, m),
                         };
                         let u = capsules_ray(&obstacles, o, d, t.unwrap_or(m));
-                        u.or(t)
+                        let t = u.or(t);
+                        super::parked::ray(&hulls, o, d, t.unwrap_or(m)).or(t)
                     });
                     let fov = match self.anim.mode {
                         AvatarMode::Wingsuit => 80.0 + speed.min(60.0) * 0.15,
@@ -2248,13 +2304,22 @@ impl Game for IslandGame {
             Some((at, far)) => (at + Vec3::new(0.55, 0.6, 0.75).normalize() * far, at + Vec3::Y * far * 0.12),
             None => (eye, target),
         };
+        // FP_WATCH_PROP=class,metres[;…]: the first street prop of that class (smash.rs), 8 = the skate spot, from 100 on the animals (beasts.rs)
+        static PROP: std::sync::LazyLock<Vec<(usize, f32)>> = std::sync::LazyLock::new(|| {
+            let v = std::env::var("FP_WATCH_PROP").unwrap_or_default();
+            v.split(';').filter_map(|b| b.split_once(',')).filter_map(|(n, far)| Some((n.parse().ok()?, far.parse().ok()?))).collect()
+        });
+        let (eye, target) = match PROP.get((t * 2.0) as usize % PROP.len().max(1)).and_then(|(n, far)| Some((if *n >= 100 { let (p, y, h) = self.alive.beasts.whereabouts(*n - 100)?; (p, y + 0.5, h) } else if *n == 8 { let s = skate_spot(lay); (s.center, s.run.x.atan2(s.run.y), 0.4) } else { self.react.smash.whereabouts(*n, feet)? }, *far))) {
+            Some(((at, yaw, high), far)) => (at + Quat::from_rotation_y(yaw) * Vec3::new(0.5, 0.30, 0.8).normalize() * far + Vec3::Y * high * 0.5, at + Vec3::Y * high * 0.5),
+            None => (eye, target),
+        };
         let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else if first && !self.combat.holstered { crate::render::IN_HAND } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)
         {
             let spot = skate_spot(lay);
             if spot.center.distance(eye) < 180.0 {
-                draws.push(DynDraw { skin: None, mesh: spot.mesh.clone(), model: Mat4::IDENTITY });
+                draws.push(DynDraw { skin: None, mesh: spot.mesh.clone(), model: spot.stands });
             }
         }
         self.react.draws(eye, &mut draws);
@@ -2279,8 +2344,8 @@ impl Game for IslandGame {
         }
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
-        let (hud, rects) = self.hud(t);
-        let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins(), wrinkles: self.hero.wrinkles().into_iter().collect() };
+        let (screen, hud, numbers) = self.hud(t);
+        let mut frame = PlayFrame { view, draws, hud, rects: Vec::new(), marks: screen.marks, numbers, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins(), wrinkles: self.hero.wrinkles().into_iter().collect() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
         if self.in_train() && self.view_mode == ViewMode::First {
             frame.env.bend = 0.35 * ((self.fov - 74.0) / (ROOM_FOV - 74.0)).clamp(0.0, 1.0);

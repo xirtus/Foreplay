@@ -44,6 +44,8 @@ pub struct Alive {
     pub bailout: super::bailout::Bailout,
     /// Gulls, terns, pelicans, cormorants, frigatebirds.
     pub birds: super::birds::Birds,
+    /// Cats, deer, hares and a fox.
+    pub beasts: super::beasts::Beasts,
     /// The window loop is running (open the sound device).
     pub live: bool,
     pub bus: GameplayEventBus,
@@ -141,6 +143,7 @@ impl Alive {
             riders: None,
             bailout: super::bailout::Bailout::default(),
             birds: super::birds::Birds::new(&world, !cfg!(test)),
+            beasts: super::beasts::Beasts::new(&world, !cfg!(test)),
             shot: None,
             live: false,
             bus,
@@ -243,6 +246,7 @@ impl Alive {
             frights.extend(player.map(|p| (p, if anim.speed > 3.5 { 8.0 } else { 4.5 })));
             frights.extend(g.garage.cars.iter().map(|c| (c.pos, 6.0)));
             frights.extend(a.shot.take().map(|p| (p, 90.0)));
+            a.beasts.step(&world, a.eye, &frights, t);
             for (at, speed) in a.birds.step(&world, a.eye, a.weather.wind(), a.weather.night(), &frights, t) {
                 a.bus.publish(GameplayEvent::WaterEntry { entity_id: 900, position: at.to_array(), velocity: [0.0, -0.3 * speed, 0.0], radius_m: 0.08 });
             }
@@ -527,6 +531,7 @@ impl Alive {
         }
         frame.draws.extend(players);
         frame.draws.extend(a.birds.draws(eye, t));
+        frame.draws.extend(a.beasts.draws(eye, t));
         frame.trample.extend(a.games.positions().iter().filter(|p| p.distance(eye) < 40.0).map(|p| (*p + Vec3::Y * 0.1, 0.3)));
         if let Some(r) = a.riders.as_mut() {
             frame.draws.extend(r.draws(a.traffic.at_the_wheel(), &g.garage, eye, &world, t));
@@ -699,6 +704,14 @@ struct RainGpu {
 
 /// Streaks at full rain.
 const MAX_STREAKS: u32 = 9000;
+
+impl RainPass {
+    /// Gives away the part that draws: another pass, to be given `env` and `segs` for each frame.
+    /// `None` before [`OverlayPass::prepare`] and the second time.
+    pub fn painter(&mut self) -> Option<Self> {
+        self.gpu.take().map(|gpu| Self { gpu: Some(gpu), ..Default::default() })
+    }
+}
 
 impl OverlayPass for RainPass {
     fn prepare(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, hdr_format: wgpu::TextureFormat) {

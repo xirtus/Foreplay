@@ -42,6 +42,10 @@ pub fn lit(mut model: BuildingModel) -> Mesh {
             Finish::Lacquer => paint(1.0, mat::GUN, 2.0),
             Finish::Rusted => paint(1.0, mat::GUN, 4.0),
             Finish::Wood => paint(1.0, mat::GUN, 3.0),
+            Finish::Cast => paint(1.0, mat::CONCRETE, 0.0),
+            Finish::Worn => paint(1.0, mat::GUN, 5.0),
+            Finish::Board(along) => paint(1.0, mat::GUN, 10.0 + f32::from(along)),
+            Finish::Painted(along) => paint(1.0, mat::GUN, 13.0 + f32::from(along)),
             Finish::Glass => paint(1.0, mat::GLASS_DARK, 0.0),
             Finish::Glows => paint(3.0, mat::EMISSIVE, 0.0),
         };

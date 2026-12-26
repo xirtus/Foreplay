@@ -140,6 +140,37 @@ impl Loft {
         self
     }
 
+    /// The same where it was made from `all` rows, up and ahead first, with the
+    /// reach up, down and to the sides that `bare` has at the same places.
+    #[must_use]
+    pub fn shrunk(mut self, all: &[[f32; 5]], bare: &[[f32; 5]]) -> Self {
+        // Where on the spine each row lies.
+        let mut from = 0;
+        let at: Vec<usize> = all
+            .iter()
+            .map(|l| {
+                let far = |i: &usize| {
+                    let p = self.slices[*i].at;
+                    vec2(p.y - l[0], p.z - l[1]).length_squared()
+                };
+                from = (from..self.slices.len())
+                    .min_by(|a, b| far(a).total_cmp(&far(b)))
+                    .unwrap_or(from);
+                from
+            })
+            .collect();
+        for (k, w) in at.windows(2).enumerate() {
+            for i in w[0]..=w[1] {
+                let t = (i - w[0]) as f32 / (w[1] - w[0]).max(1) as f32;
+                let t = t * t * (3.0 - 2.0 * t);
+                let mix = |c: usize| bare[k][c] + (bare[k + 1][c] - bare[k][c]) * t;
+                let s = &mut self.slices[i];
+                (s.up, s.down, s.wide) = (mix(2), mix(3), mix(4));
+            }
+        }
+        self
+    }
+
     /// The slice at `a` along the spine.
     #[must_use]
     pub fn slice(&self, a: f32) -> Slice {

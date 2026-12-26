@@ -117,6 +117,7 @@ impl Snow {
         self.f.reset(t);
         self.d.l.clear();
         self.d.g.clear();
+        (self.d.celsius, self.d.water) = (t, crate::debris::water(t));
         self.w = World::new();
         for b in self.b.iter_mut() {
             b.p.clear();
@@ -770,7 +771,11 @@ impl Snow {
     }
     /// Unit lump with its own facets and roughness, meshed at n^3.
     pub fn lump_mesh(&mut self, n: usize, seed: f32, facets: f32, rough: f32, r: V3) -> Mesh {
-        let vox = 3.0 / (n as f32 - 1.0);
+        // the box has to hold all of it and the cells at its edge that are never meshed, or the
+        // piece is cut open where it sticks out
+        let half = r.x.max(r.y).max(r.z) * (1.0 + rough * 0.6);
+        let vox = 2.0 * half / (n as f32 - 1.0);
+        let (half, n) = (half + vox * 2.1, n + 5);
         let b = Blob {
             c: v3(0.0, 0.0, 0.0),
             r,
@@ -785,7 +790,7 @@ impl Snow {
             for j in 0..n {
                 for i in 0..n {
                     self.grid
-                        .push(b.sd(v3(i as f32, j as f32, k as f32) * vox - v3(1.5, 1.5, 1.5)));
+                        .push(b.sd(v3(i as f32, j as f32, k as f32) * vox - v3(half, half, half)));
                 }
             }
         }
@@ -794,7 +799,7 @@ impl Snow {
             &self.grid,
             [n; 3],
             vox,
-            v3(-1.5, -1.5, -1.5),
+            v3(-half, -half, -half),
             [1; 3],
             [n - 2; 3],
             &mut self.scratch,

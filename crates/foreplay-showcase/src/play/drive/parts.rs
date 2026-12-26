@@ -17,7 +17,7 @@ use foreplay_crumple::live::{Pattern, Scrap, Skin};
 use foreplay_crumple::{CARS, live};
 use foreplay_gameplay::vehicle::seat;
 use foreplay_gameplay::vehicle::shell::Shell;
-use foreplay_gameplay::{Vehicle, WorldQuery};
+use foreplay_gameplay::{Vehicle, VehicleArchetype, WorldQuery};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, LazyLock};
@@ -86,6 +86,8 @@ struct Spot {
     asked: bool,
     /// It is for a driver in traffic, by this number.
     driver: Option<usize>,
+    /// It takes the place of this car of the garage, a plain rig that waited here.
+    instead: Option<usize>,
 }
 
 /// Cars that are fetched, or worked out the first time, when the player comes near their place.
@@ -148,7 +150,7 @@ fn spots(lay: &Layout, world: &dyn WorldQuery, parked: &[Vehicle], which: &[usiz
             let along = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * more;
             let free = [p - along, p, p + along].iter().all(|q| !world.blocked(Vec3::new(q.x, world.height(q.x, q.z), q.z), 1.6));
             if free && parked.iter().map(|c| (c.pos, 0.0)).chain(out.iter().map(|o| (o.at, extra(o.car)))).all(|(q, m)| q.distance(p) > 9.0 + more + m) {
-                out.push(Spot { at: p, yaw, car: which[out.len()], asked: false, driver: None });
+                out.push(Spot { at: p, yaw, car: which[out.len()], asked: false, driver: None, instead: None });
                 if out.len() >= FIRST && (out.len() - FIRST).is_multiple_of(GROUP) {
                     k += gap;
                 }
@@ -191,7 +193,7 @@ fn racks(lay: &Layout, world: &dyn WorldQuery, parked: &[Vec3], which: &[usize])
             let even = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| (world.height(at.x + d.x * 0.8, at.z + d.z * 0.8) - at.y).abs() < 0.30);
             let dry = at.y > 0.5 && !world.blocked(at, 0.9);
             if even && dry && parked.iter().all(|q| q.distance(at) > 4.0) && out.iter().all(|o| o.at.distance(at) > 0.9 * STEP) {
-                out.push(Spot { at, yaw: yaw + turn, car, asked: false, driver: None });
+                out.push(Spot { at, yaw: yaw + turn, car, asked: false, driver: None, instead: None });
                 todo.next();
             }
         }
@@ -204,6 +206,12 @@ fn near(line: &[Vec3], to: Vec3) -> (usize, f32) {
     line.iter().map(|p| p.with_y(to.y).distance(to)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, f32::MAX))
 }
 
+/// Which way a car faces, as the makers of cars take it.
+fn yaw_of(c: &Vehicle) -> f32 {
+    let f = c.rot * Vec3::Z;
+    f.x.atan2(f.z)
+}
+
 impl Garage {
     /// Have the cars made of parts wait along the coast road; each comes when the player is near.
     pub fn order_parts_cars(&mut self, lay: &Layout, world: &dyn WorldQuery) {
@@ -212,6 +220,17 @@ impl Garage {
         let parked: Vec<Vec3> = self.cars.iter().map(|c| c.pos).chain(places.iter().map(|s| s.at)).collect();
         let bikes: Vec<usize> = (CARS.len()..CARS.len() + CYCLES.len()).collect();
         places.extend(racks(lay, world, &parked, &bikes));
+        // the plain rigs give way to cars of parts of their own kind
+        for (i, c) in self.cars.iter().enumerate() {
+            let name = match c.archetype {
+                VehicleArchetype::VanguardMuscle => "houndstooth-v2",
+                VehicleArchetype::Outlander4x4 => "corduroy",
+                _ => ["velvet", "charmeuse-v2"][i % 2],
+            };
+            if let (true, Some(car)) = (self.model(i).is_none() && c.shell().is_none(), CARS.iter().position(|c| c.name == name)) {
+                places.push(Spot { at: c.pos, yaw: yaw_of(c), car, asked: false, driver: None, instead: Some(i) });
+            }
+        }
         match order(places) {
             Ok(c) => self.coming = Some(c),
             Err(e) => eprintln!("parts: no thread to work the cars out on: {e}"),
@@ -254,7 +273,7 @@ impl Garage {
             // steps of a golden cut never come to the same car soon
             let part = (seed.wrapping_add(n as u64) as f64 * 0.618_033_988_75).fract();
             let car = fits[(part * fits.len() as f64) as usize % fits.len()];
-            c.spots.push(Spot { at: *at, yaw: *yaw, car, asked: c.ask.send(car).is_ok(), driver: Some(n) });
+            c.spots.push(Spot { at: *at, yaw: *yaw, car, asked: c.ask.send(car).is_ok(), driver: Some(n), instead: None });
         }
         true
     }
@@ -271,6 +290,14 @@ impl Garage {
             Ok((car, p)) => {
                 let Some(k) = c.spots.iter().position(|s| s.asked && s.car == car) else { return };
                 let s = c.spots.remove(k);
+                if let Some(i) = s.instead {
+                    // it may have been driven off meanwhile
+                    if self.cars[i].pos.distance(s.at) < 1.5 && self.cars[i].vel.length() < 0.5 {
+                        self.cars[i] = Vehicle::from_parts(Arc::new(p), s.at.with_y(world.height(s.at.x, s.at.z)), s.yaw, world);
+                        self.liveries[i] = [1.0; 4];
+                    }
+                    return;
+                }
                 // not on top of someone who has stopped there meanwhile
                 if self.cars.iter().all(|o| o.pos.distance(s.at) > if car < CARS.len() || o.ride().is_none() { if car < CARS.len() { 6.0 } else { 3.5 } } else { 1.2 }) {
                     let k = self.push(Vehicle::from_parts(Arc::new(p), s.at, s.yaw, world), [1.0; 4]);

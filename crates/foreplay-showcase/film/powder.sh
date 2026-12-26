@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# powder.sh SHOT OUT_DIR: draws one shot of the film "Powder" and makes OUT_DIR/SHOT.mp4 of it.
+# SIZE=1280x720 RAYS=3 EVERY=1 SKI_STILLS=target/release/examples/ski_stills
+# FILM is where the camera stands: degrees from the way down, metres away, share of the picture a skier fills, height.
+set -euo pipefail
+# Before hours of drawing: is there all that comes after it?
+python3 -c "import oidn, numpy, PIL"
+command -v ffmpeg > /dev/null
+shot=$1 out=$2 here=$(cd "$(dirname "$0")" && pwd)
+size=${SIZE:-1280x720} rays=${RAYS:-3} bin=${SKI_STILLS:-target/release/examples/ski_stills}
+forest="SEED=11 SIZE=1400 OPEN=6.5"
+case $shot in
+    backflip) set -- forest 8.9 116 $forest JUMPS=1 AS=1 LIGHT=0.6 SUN=-50 HIGH=1.3 FILM=-90,10,0.45,0.6 ;;
+    storm) set -- forest 3.4 96 $forest CREW=3 FALLING=1.3 LIGHT=0.62 FILM=25,10,0.34,0.9 ;;
+    elk) set -- forest 2.3 100 $forest CREW=3 HERD=40,6,0,3 LIGHT=0.85 FILM=-20,12,0.23,1.0 ;;
+    carve) set -- carve 4.4 84 AS=1 LIGHT=0.55 FILM=20,14,0.42,0.6 ;;
+    moguls) set -- moguls 2.0 96 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
+    rollers) set -- rollers 0.9 84 CREW=4 AS=0 LIGHT=0.55 FILM=20,14,0.30,0.7 ;;
+    hole) set -- fall 0.0 96 AS=1 LIGHT=0.55 FILM=25,2.2,0.40,8.5 ;;
+    tumble) set -- tumble 0.3 108 TRIP=0.84 CATCH=0 SLIP=2 RHO=95 AS=1 LIGHT=0.55 FILM=20,9,0.36,1.3 ;;
+    spin) set -- jump 0.4 150 TRICK=spin FAST=11.5 AS=1 LIGHT=0.55 FILM=105,10,0.45,4.5 ;;
+    stop) set -- groomed 0.7 84 STOP=1.0 AS=1 LIGHT=0.5 FILM=55,8,0.45,0.9 ;;
+    drop) set -- drop 0.6 84 AS=1 LIGHT=0.55 FILM=25,15,0.32,2.2 ;;
+    pipe) set -- pipe 4.4 96 AS=0 LIGHT=0.5 FILM=15,14,0.36,0.8 ;;
+    *) echo "no shot called $shot" >&2; exit 1 ;;
+esac
+scene=$1 from=$2 frames=$3
+shift 3
+mkdir -p "$out/$shot"
+env "$@" GAP=0.0416667 EVERY="${EVERY:-1}" GUIDES="$out/$shot/g" "$bin" "$out/$shot/f.ppm" "$scene" "$from" "${size%x*}" "${size#*x}" "$rays" 0 0 0 0 0 0.02 "$frames"
+k=0
+for f in "$out/$shot"/f_*.ppm; do
+    n=$(basename "$f" .ppm)
+    python3 "$here/denoise.py" "$f" "$out/$shot/g_${n#f_}" "$(printf '%s/%s/%04d.png' "$out" "$shot" $k)"
+    k=$((k + 1))
+done
+ffmpeg -loglevel error -y -framerate 24 -i "$out/$shot/%04d.png" -c:v libx264 -crf 16 -preset slow -pix_fmt yuv420p -movflags +faststart "$out/$shot.mp4"

@@ -42,6 +42,34 @@ steps down only when the graphics card has been late for several seconds, and up
 between scenes. No look changes the size of a grain or a piece, only how well it is
 resolved.
 
+## Small grains
+
+The solver moves pieces of sand about a centimetre wide. The picture never shows them:
+`iguazu::Grist` puts up to a thousand grains of half a millimetre in place of each, on the
+graphics card, lit as the same sand the ground is made of. Falling sand and thrown sand now
+cast shadows too. How many grains there may be at once depends on the look (60,000 to two
+million); when there is not room for all, or they are far away, they get fewer and larger.
+
+```sh
+cargo run --release -p foreplay-sand --features app --example pour -- target/pour 45,120,170
+```
+
+![The same pour before and after](../../docs/design/foreplay-sand-evidence/small-grains.jpg)
+
+## Clods that break and pile up
+
+Clods lean on each other, grip, roll and go to sleep (`foreplay_lattice::pile`), and one blow
+breaks them into big pieces, crumbs and grains at once, by size laws measured on real rubble
+(`foreplay_lattice::shatter`, which names its sources). Barely damp sand crumbles, damp sand
+breaks into clods, soaked sand slumps. Drip castles have their own slurry and are not touched by
+this. The browser version keeps its own rules (`Debris::as_in_browser`).
+
+```sh
+cargo run --release -p foreplay-sand --features app --example pour -- target/clods 30,120 1280 720 clods
+```
+
+![Before; the moment after they land; at rest](../../docs/design/foreplay-sand-evidence/clods.jpg)
+
 ## Layers
 
 | Feature | Adds | Needs |

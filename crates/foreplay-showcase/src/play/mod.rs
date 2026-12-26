@@ -17,6 +17,8 @@
 pub mod app;
 pub mod game;
 pub mod hud;
+pub mod screen;
+pub mod parked;
 pub mod drive;
 pub mod hero;
 pub mod models;
@@ -46,6 +48,7 @@ pub mod skis;
 pub mod sports;
 pub mod hockey_kit;
 pub mod bailout;
+pub mod beasts;
 pub mod birds;
 pub mod riders;
 pub mod people;
@@ -169,6 +172,10 @@ pub struct PlayFrame {
     pub hud: Vec<HudText>,
     /// Filled HUD rectangles, drawn before `hud` text (added by the live worker).
     pub rects: Vec<HudRect>,
+    /// The player's display (`screen.rs`), drawn last.
+    pub marks: Vec<screen::Mark>,
+    /// Numbers for testing (place, frame times, tyres). Shown when the settings panel says so.
+    pub numbers: (Vec<HudText>, Vec<HudRect>),
     /// Imported, texture-mapped models (Andreas Xirtus, townsfolk, cars, guns).
     pub textured: Vec<TexturedDraw>,
     /// Grass trample spheres `(centre, radius)`: the hero's feet and the car

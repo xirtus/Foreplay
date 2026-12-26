@@ -70,6 +70,13 @@ pub enum Finish {
     Glows,
     /// Bare iron left out in the rain.
     Rusted,
+    /// Raw boards and painted ones, their grain along x (0), y (1) or z (2).
+    Board(u8),
+    /// Cast concrete.
+    Cast,
+    /// Enamel that street and weather have chipped.
+    Worn,
+    Painted(u8),
 }
 
 /// Colour (linear) and finish of a part.
@@ -90,6 +97,14 @@ pub fn colour(stuff: Stuff, tint: f32) -> ([f32; 3], Finish) {
         (Stuff::GlazedTile, _) => ([0.105, 0.420, 0.290], Finish::Matt),
         (Stuff::Plaster, _) => ([0.66, 0.65, 0.61], Finish::Lacquer),
         (Stuff::PaintedWood, _) => ([0.56, 0.52, 0.43], Finish::Matt),
+        (Stuff::Bark, t) => ([0.340, 0.235, 0.135], Finish::Board((t * 2.0) as u8)),
+        (Stuff::Thatch, t) => ([0.62, 0.60, 0.55], Finish::Painted((t * 2.0) as u8)),
+        (Stuff::Gilt, _) => ([1.0, 0.80, 0.52], Finish::Glows),
+        (Stuff::Terracotta, t) if t > 0.75 => ([0.235, 0.360, 0.050], Finish::Lacquer),
+        (Stuff::Terracotta, t) if t > 0.25 => ([0.760, 0.540, 0.045], Finish::Lacquer),
+        (Stuff::Terracotta, _) => ([0.740, 0.235, 0.015], Finish::Lacquer),
+        (Stuff::Leaf, t) if t > 0.75 => ([0.70, 0.67, 0.58], Finish::Woven),
+        (Stuff::Leaf, t) if t > 0.25 => ([0.38, 0.045, 0.035], Finish::Woven),
         (Stuff::Leaf, _) => ([0.80, 0.115, 0.010], Finish::Woven),
         (Stuff::Timber, t) if t > 0.5 => ([0.330, 0.205, 0.100], Finish::Wood),
         (Stuff::Timber, _) => ([0.155, 0.064, 0.026], Finish::Wood),
@@ -98,6 +113,10 @@ pub fn colour(stuff: Stuff, tint: f32) -> ([f32; 3], Finish) {
         (Stuff::Rope, _) => ([0.115, 0.085, 0.050], Finish::Matt),
         (Stuff::Bronze, t) if t > 0.5 => ([0.50, 0.34, 0.12], Finish::Metal),
         (Stuff::Bronze, _) => ([0.58, 0.29, 0.12], Finish::Metal),
+        (Stuff::WroughtIron, t) if t > 0.5 => ([0.620, 0.330, 0.020], Finish::Worn),
+        (Stuff::Concrete, _) => ([0.43, 0.42, 0.395], Finish::Cast),
+        (Stuff::Slate, t) => ([0.085, 0.235, 0.330], Finish::Painted((t * 2.0) as u8)),
+        (Stuff::WroughtIron, _) => ([0.300, 0.026, 0.018], Finish::Worn),
         (Stuff::PaintedSteel, t) if t > 0.75 => ([0.47, 0.44, 0.375], Finish::Lacquer),
         (Stuff::PaintedSteel, t) if t > 0.25 => ([0.66, 0.135, 0.012], Finish::Lacquer),
         (Stuff::PaintedSteel, _) => ([0.36, 0.018, 0.014], Finish::Lacquer),
