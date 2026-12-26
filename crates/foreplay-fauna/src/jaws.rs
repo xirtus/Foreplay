@@ -7,10 +7,11 @@
 use crate::cat_coat::Cat;
 use crate::coat::{Skin, smooth};
 use crate::dog_jaws::{self, Lie, Soft};
-use crate::flesh::{Body, Vertex, field};
+use crate::flesh::{Body, Vertex, field, lie};
+use crate::gait::Glance;
 use crate::plan::{Bone, Flesh, Plan, bone};
 use crate::skeleton::cast;
-use bevy_math::{Quat, Vec3, vec3};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::collections::HashMap;
 
 /// The line between the lips, in the lion's millimetres: out, ahead, up, from the
@@ -261,6 +262,7 @@ impl Plan {
             && let Some(map) = Map::new(self)
         {
             if self.masked().is_some() {
+                self.eye_bones(&mut out.bones);
                 self.looks(&map, &mut out.bones);
             } else {
                 out = out.with_lids();
@@ -279,16 +281,19 @@ impl Plan {
         let b = self.bones[last];
         // (A lid is the other thing that may stand last.)
         let long = b.head.distance(b.tail) > 3.0 * self.eye_radius;
-        (last >= bone::LEGS && long && (self.masked().is_some() || self.has_lids()) && b.parent == Some(bone::HEAD)).then_some(last)
+        (last >= bone::LEGS && long && (self.masked().is_some() || crate::ways::sits(self.name).is_some()) && b.parent == Some(bone::HEAD)).then_some(last)
     }
 
-    /// The same animal with lids that shut, for a dog, a wolf or a fox that sleeps: see
-    /// [`crate::Walker::curl_up`]. Cats get theirs [with their jaws](Self::with_jaws);
-    /// others stay as they are.
+    /// The same animal with eyes that move in their sockets, lids that shut, and a brow that
+    /// goes up where it has the muscle: it blinks and looks about, and shuts its eyes when it
+    /// sleeps. For one that is seen close by. Cats get all that
+    /// [with their jaws](Self::with_jaws); crocodiles, elephants and hippos stay as they
+    /// are.
     #[must_use]
     pub fn with_lids(&self) -> Self {
         let mut out = self.clone();
         if self.has_lids() && self.first_lid().is_none() {
+            self.eye_bones(&mut out.bones);
             for side in [1.0, -1.0] {
                 self.lids(side, &mut out.bones);
             }
@@ -296,80 +301,197 @@ impl Plan {
         out
     }
 
-    /// Dogs and their kin, whose faces have nothing else that moves.
+    /// Those whose faces have nothing else that moves, but for the jaw of a wolf. (The heads
+    /// of elephants, hippos and crocodiles are grown another way.)
     fn has_lids(&self) -> bool {
-        self.masked().is_none() && crate::ways::sits(self.name).is_some()
+        use foreplay_motion::animal::land::{ALLIGATOR, CROCODILE, ELEPHANT, HIPPO};
+        self.masked().is_none() && !matches!(crate::ways::of(self.name), None | Some(CROCODILE | ALLIGATOR | ELEPHANT | HIPPO))
     }
 
-    /// The first of those four bones: left and right each an upper and a lower lid.
+    /// The first of those bones: left and right each three for the lids.
     fn first_lid(&self) -> Option<usize> {
-        let first = self.jaw().unwrap_or(self.bones.len()).checked_sub(4).filter(|&k| k > self.legs[3].foot)?;
+        let first = self.jaw().unwrap_or(self.bones.len()).checked_sub(2 * LIDS).filter(|&k| k > self.legs[3].foot)?;
         let b = self.bones[first];
         (self.has_lids() && b.parent == Some(bone::HEAD) && b.head.distance(b.tail) < 3.0 * self.eye_radius).then_some(first)
     }
 
     /// The first bone of what moves in its face, cat or dog: those are always the last.
     pub(crate) fn first_of_face(&self) -> Option<usize> {
-        self.first_look().or(self.first_lid()).or(self.jaw())
+        self.first_socket().or(self.jaw())
     }
 
-    /// Both lids of an eye turn about its ball.
+    /// The first bone of what moves in and over its sockets: the left and the right ball,
+    /// then the left and the right brow. The lids come right after.
+    pub(crate) fn first_socket(&self) -> Option<usize> {
+        self.first_look().or(self.first_lid()).map(|k| k - SOCKETS)
+    }
+
+    fn eye_bones(&self, bones: &mut Vec<Bone>) {
+        let head = Some(bone::HEAD);
+        for (eye, side) in self.eyes.into_iter().zip([1.0, -1.0]) {
+            bones.push(Bone { parent: head, head: eye, tail: eye + self.eye_axes(side)[2] * self.eye_radius });
+        }
+        for (eye, side) in self.eyes.into_iter().zip([1.0, -1.0]) {
+            let [nose, up, gaze] = self.brow_axes(side);
+            let at = eye + (nose * BROW.x + up * BROW.y) * self.eye_radius;
+            bones.push(Bone { parent: head, head: at, tail: at + (nose * BROW_GOES.x + up * BROW_GOES.y + gaze * BROW_GOES.z) * self.eye_radius });
+        }
+    }
+
+    /// Towards the nose, up on the skull, and out, for the brow. The slit may lie askew.
+    fn brow_axes(&self, side: f32) -> [Vec3; 3] {
+        let gaze = self.look_way(side);
+        let b = self.bones[bone::HEAD];
+        let ahead = (b.tail - b.head).normalize();
+        let up = lie(lie(Vec3::Y, ahead), gaze);
+        [lie(lie(ahead, gaze), up), up, gaze]
+    }
+
+    /// How far the skin at a place goes with the brow over an eye: most over the inner
+    /// corner, and on into the forehead further than sideways.
+    fn with_brow(&self, k: usize, [nose, up, gaze]: [Vec3; 3], pos: Vec3) -> f32 {
+        let d = (pos - self.eyes[k]) / self.eye_radius;
+        let p = vec2(d.dot(nose), d.dot(up)) - BROW;
+        if d.dot(gaze) < -1.5 || d.length() > 5.0 {
+            return 0.0;
+        }
+        let wide = if p.y > 0.0 { BROW_WIDE.y } else { BROW_WIDE.z };
+        let far = (p / vec2(BROW_WIDE.x, wide)).length();
+        // Both sides' brows leave the middle of the forehead where it is.
+        smooth(1.0, 0.0, far) * smooth(0.0, 0.8, d.dot(up)) * smooth(0.0, 0.7, pos.x.abs() / self.eye_radius)
+    }
+
+    /// Hands the balls to their bones.
+    fn balled(&self, body: &mut Body) {
+        let Some(first) = self.first_socket() else { return };
+        for k in 0..body.eyes.len() {
+            let on = first + usize::from(body.eyes[k].at.x < 0.0);
+            body.eyes[k].bone = on;
+            for i in body.eyes[k].indices.clone() {
+                let v = &mut body.vertices[body.indices[i] as usize];
+                (v.bones, v.weights) = ([on as u8, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+            }
+        }
+    }
+
+    /// Both lids of an eye turn about its ball: a bone for the upper, one for the lower, and
+    /// one that goes half as far as the upper. Skin that is blended between two places so
+    /// far apart would cut through the ball. They are as long as the lids are apart at
+    /// most: an eye radius for each radian.
     fn lids(&self, side: f32, bones: &mut Vec<Bone>) {
         let eye = self.eyes[usize::from(side < 0.0)];
         let [nose, ..] = self.eye_axes(side);
-        for _ in 0..2 {
-            bones.push(Bone { parent: Some(bone::HEAD), head: eye, tail: eye + nose * side * self.eye_radius });
+        let slit = self.apart().iter().map(|e| e[1] - e[0]).fold(0.0, f32::max);
+        for _ in 0..LIDS {
+            bones.push(Bone { parent: Some(bone::HEAD), head: eye, tail: eye + nose * side * self.eye_radius * slit });
         }
     }
 
-    /// How far the skin at a place goes with the upper and with the lower lid of an eye.
-    fn with_lid(&self, k: usize, axes: [Vec3; 3], pos: Vec3) -> [f32; 2] {
+    /// How much of the skin at a place goes with the bones of the lids over it, in their
+    /// order. `apart` as from [`Self::apart`].
+    fn with_lid(&self, k: usize, axes: [Vec3; 3], pos: Vec3, apart: &Apart) -> [f32; LIDS] {
         let [nose, up, gaze] = axes;
         let d = (pos - self.eyes[k]) / self.eye_radius;
-        let q = d.dot(up);
-        if d.dot(gaze) <= -0.3 || d.length() >= LIDS {
-            return [0.0; 2];
+        if d.dot(gaze) <= -0.3 || d.length() >= LIDS_WIDE {
+            return [0.0; LIDS];
         }
-        // All of it at the slit, less and less where it goes over into brow and cheek, and
-        // nothing at the two corners.
-        let far = smooth(LIDS, 1.15, d.length()) * smooth(1.35, 0.55, d.dot(nose).abs()) * smooth(0.0, 0.30, q.abs());
-        if q > 0.0 { [far, 0.0] } else { [0.0, far] }
+        let (at, last) = ((0.5 + 0.5 * d.normalize_or(gaze).dot(nose)) * (ALONG - 1) as f32, ALONG - 2);
+        let i = (at as usize).min(last);
+        let [low, high] = [0, 1].map(|n| apart[i][n] + (apart[i + 1][n] - apart[i][n]) * (at - i as f32));
+        let most = (self.bones[self.first_lid_of(k)].tail - self.eyes[k]).length() / self.eye_radius;
+        // The lids are further apart in the middle than at the corners, and meet everywhere
+        // at once. All of that at the slit, less and less where they go over into brow and cheek.
+        let far = (high - low) / most * smooth(LIDS_WIDE, 1.15, d.length());
+        let above = f32::atan2(d.dot(up), d.dot(gaze)) > 0.5 * (low + high);
+        if !above {
+            [0.0, far, 0.0]
+        } else if far > 0.5 {
+            [2.0 * far - 1.0, 0.0, 2.0 - 2.0 * far]
+        } else {
+            [0.0, 0.0, 2.0 * far]
+        }
+    }
+
+    /// The upper lid's bone, of the left or the right eye.
+    fn first_lid_of(&self, k: usize) -> usize {
+        self.first_look().map_or_else(|| self.first_lid().unwrap_or(0) + LIDS * k, |first| first + FACE * k + 2)
     }
 
     /// Hands the skin round the eyes to the lids of one that has nothing else in its face
     /// that moves.
     fn lidded(&self, body: &mut Body) {
-        let Some(first) = self.first_lid() else { return };
+        let (Some(first), Some(socket)) = (self.first_lid(), self.first_socket()) else { return };
         let mut soft = vec![true; body.vertices.len()];
         for i in body.eyes.iter().flat_map(|e| e.indices.clone()) {
             soft[body.indices[i] as usize] = false;
         }
         let axes = [1.0, -1.0].map(|side| self.eye_axes(side));
+        let brows = [1.0, -1.0].map(|side| self.brow_axes(side));
+        let apart = self.apart();
         for (v, _) in body.vertices.iter_mut().zip(soft).filter(|(_, soft)| *soft) {
             let skull: f32 = v.bones.iter().zip(v.weights).filter(|(b, _)| usize::from(**b) == bone::HEAD).map(|(_, w)| w).sum();
             let k = usize::from(v.pos.distance(self.eyes[1]) < v.pos.distance(self.eyes[0]));
-            let much = self.with_lid(k, axes[k], v.pos);
-            let sum = much[0] + much[1];
+            let much = self.with_lid(k, axes[k], v.pos, &apart);
+            let sum: f32 = much.iter().sum();
+            let brow = self.with_brow(k, brows[k], v.pos) * (1.0 - sum);
+            let sum = sum + brow;
             if skull <= 0.0 || sum <= 0.0 {
                 continue;
             }
             let mut all: Vec<(u8, f32)> = v.bones.iter().zip(v.weights).map(|(&b, w)| (b, if usize::from(b) == bone::HEAD { w * (1.0 - sum) } else { w })).collect();
-            all.extend(much.iter().enumerate().map(|(n, w)| ((first + 2 * k + n) as u8, skull * w)));
+            all.extend(much.iter().enumerate().map(|(n, w)| ((first + LIDS * k + n) as u8, skull * w)));
+            all.push(((socket + 2 + k) as u8, skull * brow));
             v.held(all);
         }
     }
 
-    /// The lids of such a face, `shut` of the way closed.
-    pub(crate) fn shuts(&self, pose: &mut [(Quat, Vec3)], shut: f32) {
-        let Some(first) = self.first_lid() else { return };
+    /// The eyes in this pose, `wide` as in [`Self::opens`]: balls, brows and lids.
+    pub(crate) fn sees(&self, pose: &mut [(Quat, Vec3)], wide: f32, glance: &Glance) {
+        let Some(first) = self.first_socket() else { return };
         let (turn, start) = pose[bone::HEAD];
-        let slit = self.gapes_by();
-        for k in 0..4 {
-            let b = self.bones[first + k];
-            let by = if k % 2 == 0 { -0.75 } else { 0.25 } * slit * shut;
-            let way = (b.tail - b.head).normalize();
-            pose[first + k] = (turn * Quat::from_axis_angle(way, by), start + turn * (b.head - self.bones[bone::HEAD].head));
+        let rest = self.bones[bone::HEAD].head;
+        let place = |k: usize| start + turn * (self.bones[k].head - rest);
+        for (i, side) in [1.0, -1.0].into_iter().enumerate() {
+            let [nose, up, gaze] = self.eye_axes(side);
+            let across = nose * side;
+            let shut = glance.shut[i];
+            // The ball, which sinks into its socket behind shut lids.
+            let level = if self.levels() { self.levelled(turn, [nose, up, gaze], side) } else { 0.0 };
+            let ball = Quat::from_axis_angle(up, glance.looks.x) * Quat::from_axis_angle(across, glance.looks.y) * Quat::from_axis_angle(gaze, level);
+            pose[first + i] = (turn * ball, place(first + i) - turn * gaze * SINKS * self.eye_radius * shut.min(1.0));
+            let brow = self.bones[first + 2 + i];
+            pose[first + 2 + i] = (turn, place(first + 2 + i) + turn * (brow.tail - brow.head) * glance.brow);
+            // The upper lid does most of it, and goes up and down with the ball as long as it
+            // is open.
+            let open = 1.0 - shut.min(1.0);
+            let of = self.first_lid_of(i);
+            let slit = (self.bones[of].tail - self.bones[of].head).length() / self.eye_radius;
+            let upper = -(0.75 * slit * shut).max(SQUINT[0] * wide) + open * (glance.looks.y + STARE * glance.wide + LIFTS * glance.brow);
+            let lower = (0.25 * slit * shut).max(SQUINT[1] * wide) + open * FOLLOWS * glance.looks.y;
+            for (k, by) in [upper, lower, 0.5 * upper].into_iter().enumerate() {
+                // The inner part of the upper lid goes up with the brow.
+                let askew = if k == 1 { 0.0 } else { -side * SLANTS * open * glance.brow };
+                pose[of + k] = (turn * Quat::from_axis_angle(gaze, askew) * Quat::from_axis_angle(across, by), place(of + k));
+            }
         }
+    }
+
+    /// Whether its long pupils stay level as its head goes down.
+    fn levels(&self) -> bool {
+        use foreplay_motion::animal::land::{CAMEL, DEER, GIRAFFE, HORSE, OX};
+        matches!(crate::ways::of(self.name), Some(HORSE | DEER | OX | CAMEL | GIRAFFE))
+    }
+
+    /// How far a ball turns about its own gaze to keep its pupil as level as at rest.
+    fn levelled(&self, turn: Quat, [nose, up, _]: [Vec3; 3], side: f32) -> f32 {
+        let tilt = |sky: Vec3| {
+            let flat = vec2(sky.dot(up), sky.dot(nose));
+            // One that looks straight up or down has no level.
+            flat.normalize_or(Vec2::X) * smooth(0.0, 0.3, flat.length())
+        };
+        let sky = turn.inverse() * Vec3::Y;
+        let (was, now) = (tilt(Vec3::Y), tilt(sky));
+        side * (was.angle_to(now) * now.length()).clamp(-LEVELS, LEVELS)
     }
 
     /// Cuts the lips open and fills the mouth.
@@ -727,7 +849,7 @@ impl Plan {
     }
 
     /// The bones that carry the skin of an opening face: left and right each a cheek, a
-    /// pad with its whiskers, an upper and a lower lid. The first two run as far as they
+    /// pad with its whiskers and the lids. The first two run as far as they
     /// move with the jaws wide open; the lids turn about theirs.
     fn looks(&self, map: &Map, bones: &mut Vec<Bone>) {
         let head = Some(bone::HEAD);
@@ -749,6 +871,7 @@ impl Plan {
 
     /// Hands the skin of cheeks, pads and lids to their bones.
     pub(crate) fn faced(&self, body: &mut Body, hard: std::ops::Range<usize>) {
+        self.balled(body);
         let (Some(first), Some(map)) = (self.first_look(), Map::new(self)) else { return self.lidded(body) };
         let balls: Vec<std::ops::Range<usize>> = body.eyes.iter().map(|e| e.indices.clone()).collect();
         let mut soft = vec![true; body.vertices.len()];
@@ -757,6 +880,7 @@ impl Plan {
             soft[body.indices[i] as usize] = false;
         }
         let axes = [1.0, -1.0].map(|side| self.eye_axes(side));
+        let apart = self.apart();
         let jaw = self.jaw().unwrap_or(0);
         // Drawn up, the skin between pad and eye lies in folds across the pull.
         let folds = body.vertices[..body.under.len()].iter().map(|v| {
@@ -783,9 +907,9 @@ impl Plan {
             let cheek = near(CHEEK, CHEEK_WIDE) * smooth(12.0, 44.0, x.abs());
             let pad = near(PAD, PAD_WIDE);
             for (k, left) in [smooth(-14.0, 14.0, x), smooth(14.0, -14.0, x)].into_iter().enumerate() {
-                much[4 * k] = cheek * left;
-                much[4 * k + 1] = pad * left * (1.0 - cheek);
-                [much[4 * k + 2], much[4 * k + 3]] = self.with_lid(k, axes[k], v.pos);
+                much[FACE * k] = cheek * left;
+                much[FACE * k + 1] = pad * left * (1.0 - cheek);
+                much[FACE * k + 2..FACE * (k + 1)].copy_from_slice(&self.with_lid(k, axes[k], v.pos, &apart));
             }
             let whole: f32 = much.iter().sum::<f32>().max(1.0);
             let left = 1.0 - much.iter().sum::<f32>() / whole;
@@ -798,23 +922,15 @@ impl Plan {
         }
     }
 
-    /// The face as its jaws open, 0 shut and 1 as wide as they go: the cheeks spread, the
-    /// pads are drawn up, the eyes squint. `shut` of the way its eyes are closed.
-    pub(crate) fn opens(&self, pose: &mut [(Quat, Vec3)], wide: f32, shut: f32) {
+    /// The face of a cat as its jaws open, 0 shut and 1 as wide as they go: the cheeks
+    /// spread and the pads are drawn up. (Its eyes [squint](Self::sees).)
+    pub(crate) fn opens(&self, pose: &mut [(Quat, Vec3)], wide: f32) {
         let Some(first) = self.first_look() else { return };
         let (turn, start) = pose[bone::HEAD];
         let rest = self.bones[bone::HEAD].head;
-        // The upper lid does most of it.
-        let slit = self.gapes_by();
-        let lids = [0.75, 0.25].map(|part| part * slit * shut);
-        for k in 0..LOOKS {
+        for k in (0..LOOKS).filter(|k| k % FACE < 2) {
             let b = self.bones[first + k];
-            let at = start + turn * (b.head - rest);
-            let way = b.tail - b.head;
-            pose[first + k] = match k % 4 {
-                0 | 1 => (turn, at + turn * way * wide),
-                lid => (turn * Quat::from_axis_angle(way.normalize(), if lid == 2 { -lids[0].max(SQUINT[0] * wide) } else { lids[1].max(SQUINT[1] * wide) }), at),
-            };
+            pose[first + k] = (turn, start + turn * (b.head - rest + (b.tail - b.head) * wide));
         }
     }
 }
@@ -833,7 +949,14 @@ const FOLDS_APART: f32 = 19.0;
 const FOLDS_HIGH: f32 = 5.0;
 
 /// Bones of a face besides the jaw.
-const LOOKS: usize = 8;
+const LOOKS: usize = 2 * FACE;
+const FACE: usize = 2 + LIDS;
+/// Of one eye's lids.
+const LIDS: usize = 3;
+/// How far apart the lids are: the angles from the gaze down to the lower and up to the upper
+/// one, in even steps from the outer to the inner side of the ball.
+pub(crate) const ALONG: usize = 33;
+pub(crate) type Apart = [[f32; 2]; ALONG];
 
 /// Where cheeks and pads are, how far round it the skin goes with them, and where they go,
 /// all in the lion's millimetres: out, ahead, up. After photographs of roaring and yawning
@@ -846,8 +969,29 @@ const PAD_WIDE: Vec3 = vec3(1.0, 30.0, 26.0);
 const PAD_GOES: Vec3 = vec3(6.0, -7.0, 9.0);
 
 /// How far the skin round an eye goes with its lids, in eye radii, and how far they turn.
-const LIDS: f32 = 2.6;
+const LIDS_WIDE: f32 = 2.6;
 const SQUINT: [f32; 2] = [0.50, 0.30];
+
+/// Bones of balls and brows.
+const SOCKETS: usize = 4;
+/// The brow, from the middle of the eye towards the nose and up, in eye radii: where it is,
+/// how far round it the skin goes along (to either side, up and down), and where it goes at
+/// its highest. The muscle draws the skin over the inner corner up and to the middle, where
+/// it bunches; how far is by eye, after photographs of dogs.
+const BROW: Vec2 = vec2(0.55, 1.75);
+const BROW_WIDE: Vec3 = vec3(2.0, 2.8, 2.0);
+const BROW_GOES: Vec3 = vec3(0.25, 1.1, 0.7);
+/// How far a ball sinks behind shut lids, in its radii; how far a fright draws the upper
+/// lid up; and how much of the way the lower lid goes up and down with the ball: guesses.
+const SINKS: f32 = 0.05;
+const STARE: f32 = 0.16;
+/// How far the brow takes the upper lid with it, so that the eye looks larger.
+const LIFTS: f32 = 0.14;
+const SLANTS: f32 = 0.45;
+const FOLLOWS: f32 = 0.4;
+/// The eyes of grazing animals turn by as much as 50 degrees each to keep their pupils level
+/// (Banks and others 2015, 10.1126/sciadv.1500391).
+const LEVELS: f32 = 50.0 * std::f32::consts::PI / 180.0;
 
 #[cfg(test)]
 mod tests {
