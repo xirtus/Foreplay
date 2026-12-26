@@ -2002,6 +2002,7 @@
     "paths": [
       "crates/foreplay-showcase/src/render.rs",
       "crates/foreplay-showcase/src/cull.rs",
+      "crates/foreplay-showcase/src/gpu_move.rs",
       "crates/foreplay-showcase/src/gpu_skin.rs",
       "crates/foreplay-showcase/src/gpu_timer.rs",
       "crates/foreplay-showcase/src/load_log.rs",
