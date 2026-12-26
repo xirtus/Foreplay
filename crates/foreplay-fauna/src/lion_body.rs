@@ -131,6 +131,8 @@ const TIGER_TRUNK: &[Row] = &[
     (Mid(CHEST), [0.0, 530.0, 382.0], [0.0, 605.0, 482.0], 94.0, 88.0, 1.05, 60.0),
     // From the breast up into the throat in one line, without a notch.
     (Mid(NECK), [0.0, 605.0, 482.0], [0.0, 738.0, 575.0], 84.0, 66.0, 0.90, 80.0),
+    // Loose skin hangs under the throat, from the jaw to the breast.
+    (Mid(NECK), [0.0, 628.0, 560.0], [0.0, 752.0, 632.0], 62.0, 50.0, 0.80, 70.0),
     (Side(CHEST), [62.0, 800.0, 560.0], [92.0, 640.0, 415.0], 62.0, 58.0, 0.70, 70.0),
 ];
 
