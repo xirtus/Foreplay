@@ -2,11 +2,12 @@
 #![forbid(unsafe_code)]
 //! Persistent bindless handle table for `rays_house` slabs.
 //!
-//! Provides generation-stamped 8-byte [`GpuHandle`] values, 16-byte GPU-aligned
-//! [`HandleTableEntry`] descriptors, and [`PersistentBindTable`] which caches
-//! its `wgpu::BindGroupLayout` and `wgpu::BindGroup` across frames and only
-//! rebuilds when `epoch != built_epoch` (zero per-frame `create_bind_group()`
-//! churn in steady state).
+//! Provides generation-stamped 8-byte [`GpuHandle`] values, 32-byte GPU-aligned
+//! [`HandleTableEntry`] descriptors (carrying the slot's monotonic `generation`),
+//! 32-byte [`FrameHandleIds`] uniform payloads, and [`PersistentBindTable`]
+//! which caches its `wgpu::BindGroupLayout` and `wgpu::BindGroup` across frames
+//! and only rebuilds when `epoch != built_epoch` (zero per-frame
+//! `create_bind_group()` churn in steady state).
 
 use bytemuck::{Pod, Zeroable};
 
@@ -84,10 +85,12 @@ impl GpuHandle {
     }
 }
 
-/// 16-byte GPU-aligned handle table entry mirrored verbatim in WGSL.
+/// 32-byte GPU-aligned handle table entry mirrored verbatim in WGSL.
 ///
 /// On little-endian targets, `offset_bytes: u64` maps directly to
-/// `(offset_lo: u32, offset_hi: u32)` in WGSL.
+/// `(offset_lo: u32, offset_hi: u32)` in WGSL. Carrying `generation` directly
+/// in the uploaded entry guarantees a single source of truth between CPU
+/// validation and GPU shader handle resolution.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct HandleTableEntry {
@@ -97,19 +100,31 @@ pub struct HandleTableEntry {
     pub size_bytes: u32,
     /// Packed [`ResourceKind`] (bits `0..=3`) and entry flags (bits `4..`).
     pub flags_and_kind: u32,
+    /// Monotonic slot generation mirrored to GPU shaders (`0` = invalid).
+    pub generation: u32,
+    /// Explicit padding preserving 32-byte (2× `vec4<u32>`) stride.
+    pub _pad: [u32; 3],
 }
 
-const _: () = assert!(core::mem::size_of::<HandleTableEntry>() == 16);
+const _: () = assert!(core::mem::size_of::<HandleTableEntry>() == 32);
 
 impl HandleTableEntry {
-    /// Constructs a live entry with the given byte range, kind, and flags.
+    /// Constructs an entry with the given byte range, kind, flags, and generation.
     #[inline]
     #[must_use]
-    pub const fn new(offset_bytes: u64, size_bytes: u32, kind: ResourceKind, flags: u32) -> Self {
+    pub const fn new(
+        offset_bytes: u64,
+        size_bytes: u32,
+        kind: ResourceKind,
+        flags: u32,
+        generation: u32,
+    ) -> Self {
         Self {
             offset_bytes,
             size_bytes,
             flags_and_kind: (kind.as_u32() & ENTRY_KIND_MASK) | flags,
+            generation,
+            _pad: [0; 3],
         }
     }
 
@@ -146,6 +161,52 @@ impl HandleTableEntry {
     #[must_use]
     pub const fn offset_hi(self) -> u32 {
         (self.offset_bytes >> 32) as u32
+    }
+}
+
+/// 32-byte GPU-aligned uniform payload supplying expected `(slot, generation)`
+/// pairs per dispatch, mirrored verbatim in WGSL `var<uniform>`.
+///
+/// Fields are flattened `u32` scalars (never nested structs) so WGSL uniform
+/// address space layout matches Rust byte-for-byte across Metal/Vulkan/DX12.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct FrameHandleIds {
+    /// Expected table slot for the geometry slab.
+    pub geo_slot: u32,
+    /// Expected generation for `geo_slot`.
+    pub geo_gen: u32,
+    /// Expected table slot for the auxiliary slab.
+    pub aux_slot: u32,
+    /// Expected generation for `aux_slot`.
+    pub aux_gen: u32,
+    /// Expected table slot for the output slab.
+    pub out_slot: u32,
+    /// Expected generation for `out_slot`.
+    pub out_gen: u32,
+    /// Number of `u32` words to process.
+    pub element_count: u32,
+    /// Explicit padding preserving 16-byte uniform alignment.
+    pub _pad: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<FrameHandleIds>() == 32);
+
+impl FrameHandleIds {
+    /// Packs three generation-stamped handles and element count for upload.
+    #[inline]
+    #[must_use]
+    pub const fn new(geo: GpuHandle, aux: GpuHandle, out: GpuHandle, element_count: u32) -> Self {
+        Self {
+            geo_slot: geo.slot,
+            geo_gen: geo.generation,
+            aux_slot: aux.slot,
+            aux_gen: aux.generation,
+            out_slot: out.slot,
+            out_gen: out.generation,
+            element_count,
+            _pad: 0,
+        }
     }
 }
 
@@ -367,7 +428,6 @@ impl<const N: usize> FixedBindingTable<N> {
 #[derive(Debug)]
 pub struct PersistentBindTable {
     entries: Vec<HandleTableEntry>,
-    generations: Vec<u32>,
     free_list: Vec<u32>,
     live_count: u32,
     dirty_count: u32,
@@ -397,7 +457,6 @@ impl PersistentBindTable {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
-            generations: Vec::new(),
             free_list: Vec::new(),
             live_count: 0,
             dirty_count: 0,
@@ -420,7 +479,6 @@ impl PersistentBindTable {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             entries: Vec::with_capacity(capacity),
-            generations: Vec::with_capacity(capacity),
             free_list: Vec::with_capacity(capacity),
             live_count: 0,
             dirty_count: 0,
@@ -445,19 +503,23 @@ impl PersistentBindTable {
         size_bytes: u32,
         kind: ResourceKind,
     ) -> GpuHandle {
-        let entry = HandleTableEntry::new(offset_bytes, size_bytes, kind, ENTRY_FLAG_ALIVE);
         let (slot, generation) = if let Some(reused_slot) = self.free_list.pop() {
             let idx = reused_slot as usize;
-            let next_gen = next_generation(self.generations[idx]);
-            self.generations[idx] = next_gen;
-            self.entries[idx] = entry;
+            let next_gen = next_generation(self.entries[idx].generation);
+            self.entries[idx] =
+                HandleTableEntry::new(offset_bytes, size_bytes, kind, ENTRY_FLAG_ALIVE, next_gen);
             (reused_slot, next_gen)
         } else {
             let slot_u32 = u32::try_from(self.entries.len())
                 .expect("PersistentBindTable slot count exceeded u32::MAX");
             let initial_gen = 1u32;
-            self.entries.push(entry);
-            self.generations.push(initial_gen);
+            self.entries.push(HandleTableEntry::new(
+                offset_bytes,
+                size_bytes,
+                kind,
+                ENTRY_FLAG_ALIVE,
+                initial_gen,
+            ));
             (slot_u32, initial_gen)
         };
         self.live_count = self.live_count.saturating_add(1);
@@ -473,13 +535,8 @@ impl PersistentBindTable {
         if !handle.is_valid() {
             return None;
         }
-        let idx = handle.slot as usize;
-        let current_gen = *self.generations.get(idx)?;
-        if current_gen != handle.generation {
-            return None;
-        }
-        let entry = *self.entries.get(idx)?;
-        if !entry.is_alive() {
+        let entry = *self.entries.get(handle.slot as usize)?;
+        if entry.generation != handle.generation || !entry.is_alive() {
             return None;
         }
         Some(entry)
@@ -501,17 +558,11 @@ impl PersistentBindTable {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         }
-        let idx = handle.slot as usize;
-        let Some(&current_gen) = self.generations.get(idx) else {
+        let Some(entry) = self.entries.get_mut(handle.slot as usize) else {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         };
-        if current_gen != handle.generation {
-            self.stale_rejections = self.stale_rejections.saturating_add(1);
-            return false;
-        }
-        let entry = &mut self.entries[idx];
-        if !entry.is_alive() {
+        if entry.generation != handle.generation || !entry.is_alive() {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         }
@@ -523,11 +574,13 @@ impl PersistentBindTable {
             return false;
         }
         let was_dirty = entry.is_dirty();
+        let generation = entry.generation;
         *entry = HandleTableEntry::new(
             offset_bytes,
             size_bytes,
             kind,
             ENTRY_FLAG_ALIVE | ENTRY_FLAG_DIRTY,
+            generation,
         );
         if !was_dirty {
             self.dirty_count = self.dirty_count.saturating_add(1);
@@ -537,32 +590,30 @@ impl PersistentBindTable {
     }
 
     /// Frees a live handle, increments the slot generation to invalidate stale
-    /// copies, and returns the slot to the free list. Returns `false` if the
-    /// handle was already invalid, freed, or stale.
+    /// copies (including in the uploaded GPU entry), and returns the slot to
+    /// the free list. Returns `false` if the handle was already invalid, freed,
+    /// or stale.
     pub fn free(&mut self, handle: GpuHandle) -> bool {
         if !handle.is_valid() {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         }
-        let idx = handle.slot as usize;
-        let Some(current_gen) = self.generations.get_mut(idx) else {
+        let Some(entry) = self.entries.get_mut(handle.slot as usize) else {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         };
-        if *current_gen != handle.generation {
-            self.stale_rejections = self.stale_rejections.saturating_add(1);
-            return false;
-        }
-        let entry = &mut self.entries[idx];
-        if !entry.is_alive() {
+        if entry.generation != handle.generation || !entry.is_alive() {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         }
         if entry.is_dirty() {
             self.dirty_count = self.dirty_count.saturating_sub(1);
         }
-        *entry = HandleTableEntry::default();
-        *current_gen = next_generation(*current_gen);
+        let next_gen = next_generation(entry.generation);
+        *entry = HandleTableEntry {
+            generation: next_gen,
+            ..HandleTableEntry::default()
+        };
         self.free_list.push(handle.slot);
         self.live_count = self.live_count.saturating_sub(1);
         self.bump_epoch();
@@ -576,17 +627,11 @@ impl PersistentBindTable {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         }
-        let idx = handle.slot as usize;
-        let Some(&current_gen) = self.generations.get(idx) else {
+        let Some(entry) = self.entries.get_mut(handle.slot as usize) else {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         };
-        if current_gen != handle.generation {
-            self.stale_rejections = self.stale_rejections.saturating_add(1);
-            return false;
-        }
-        let entry = &mut self.entries[idx];
-        if !entry.is_alive() {
+        if entry.generation != handle.generation || !entry.is_alive() {
             self.stale_rejections = self.stale_rejections.saturating_add(1);
             return false;
         }
@@ -725,7 +770,7 @@ impl PersistentBindTable {
     }
 
     /// Returns the minimum byte capacity required for the backing GPU table buffer
-    /// (at least 4 slots / 64 B, scaling linearly with `slot_count()`).
+    /// (at least 4 slots / 128 B, scaling linearly with `slot_count()`).
     #[inline]
     #[must_use]
     pub fn required_table_bytes(&self) -> u64 {
@@ -939,27 +984,37 @@ const fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-/// Companion WGSL compute shader resolving [`HandleTableEntry`] descriptors
-/// across exactly **4 storage buffers** and **0 B** of `var<workgroup>`.
+/// Companion WGSL compute shader resolving generation-validated
+/// [`HandleTableEntry`] descriptors across exactly **4 storage buffers** and
+/// **0 B** of `var<workgroup>`.
 pub const WGSL_HANDLE_TABLE_RESOLVE_DEMO: &str = r#"
 const ENTRY_KIND_MASK: u32 = 0x0000000Fu;
 const ENTRY_FLAG_ALIVE: u32 = 16u;
 const KIND_GEO_SLAB: u32 = 1u;
 const KIND_AUX_SLAB: u32 = 2u;
 const KIND_OUT_SLAB: u32 = 3u;
+const INVALID_SLOT: u32 = 0xFFFFFFFFu;
 
 struct HandleTableEntry {
     offset_lo: u32,
     offset_hi: u32,
     size_bytes: u32,
     flags_and_kind: u32,
+    generation: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 struct FrameHandleIds {
     geo_slot: u32,
+    geo_gen: u32,
     aux_slot: u32,
+    aux_gen: u32,
     out_slot: u32,
+    out_gen: u32,
     element_count: u32,
+    _pad: u32,
 };
 
 @group(0) @binding(0) var<storage, read> handle_table: array<HandleTableEntry>;
@@ -968,10 +1023,29 @@ struct FrameHandleIds {
 @group(0) @binding(3) var<storage, read_write> out_slab: array<u32>;
 @group(0) @binding(4) var<uniform> frame_ids: FrameHandleIds;
 
-fn entry_is_valid(entry: HandleTableEntry, expected_kind: u32) -> bool {
+fn entry_is_valid(entry: HandleTableEntry, expected_kind: u32, expected_gen: u32) -> bool {
     let alive = (entry.flags_and_kind & ENTRY_FLAG_ALIVE) != 0u;
     let kind = entry.flags_and_kind & ENTRY_KIND_MASK;
-    return alive && kind == expected_kind;
+    return expected_gen != 0u
+        && alive
+        && kind == expected_kind
+        && entry.generation == expected_gen;
+}
+
+fn resolve_entry_index(
+    slot: u32,
+    expected_gen: u32,
+    expected_kind: u32,
+    table_len: u32,
+) -> u32 {
+    if expected_gen == 0u || slot >= table_len {
+        return INVALID_SLOT;
+    }
+    let entry = handle_table[slot];
+    if !entry_is_valid(entry, expected_kind, expected_gen) {
+        return INVALID_SLOT;
+    }
+    return slot;
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -982,23 +1056,16 @@ fn cs_resolve_handles(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let table_len = arrayLength(&handle_table);
-    if frame_ids.geo_slot >= table_len
-        || frame_ids.aux_slot >= table_len
-        || frame_ids.out_slot >= table_len
-    {
+    let geo_slot = resolve_entry_index(frame_ids.geo_slot, frame_ids.geo_gen, KIND_GEO_SLAB, table_len);
+    let aux_slot = resolve_entry_index(frame_ids.aux_slot, frame_ids.aux_gen, KIND_AUX_SLAB, table_len);
+    let out_slot = resolve_entry_index(frame_ids.out_slot, frame_ids.out_gen, KIND_OUT_SLAB, table_len);
+    if geo_slot == INVALID_SLOT || aux_slot == INVALID_SLOT || out_slot == INVALID_SLOT {
         return;
     }
 
-    let geo_entry = handle_table[frame_ids.geo_slot];
-    let aux_entry = handle_table[frame_ids.aux_slot];
-    let out_entry = handle_table[frame_ids.out_slot];
-
-    if !entry_is_valid(geo_entry, KIND_GEO_SLAB)
-        || !entry_is_valid(aux_entry, KIND_AUX_SLAB)
-        || !entry_is_valid(out_entry, KIND_OUT_SLAB)
-    {
-        return;
-    }
+    let geo_entry = handle_table[geo_slot];
+    let aux_entry = handle_table[aux_slot];
+    let out_entry = handle_table[out_slot];
 
     let geo_words = geo_entry.size_bytes >> 2u;
     let aux_words = aux_entry.size_bytes >> 2u;
@@ -1399,5 +1466,141 @@ mod tests {
             .iter()
             .any(|ep| ep.name == "cs_resolve_handles" && ep.stage == ShaderStage::Compute);
         assert!(has_entry, "expected compute entry point cs_resolve_handles");
+    }
+
+    /// Mirrors WGSL `resolve_entry_index` + `entry_is_valid` directly over the
+    /// raw little-endian bytes returned by `PersistentBindTable::export_table_bytes()`.
+    fn wgsl_resolve_entry_mirror(
+        table_bytes: &[u8],
+        slot: u32,
+        expected_gen: u32,
+        expected_kind: ResourceKind,
+    ) -> u32 {
+        const ENTRY_STRIDE: usize = 32;
+        const INVALID_SLOT: u32 = u32::MAX;
+
+        let table_len = (table_bytes.len() / ENTRY_STRIDE) as u32;
+        if expected_gen == 0 || slot >= table_len {
+            return INVALID_SLOT;
+        }
+        let base = (slot as usize) * ENTRY_STRIDE;
+        let flags_and_kind =
+            u32::from_le_bytes(table_bytes[base + 12..base + 16].try_into().unwrap());
+        let generation = u32::from_le_bytes(table_bytes[base + 16..base + 20].try_into().unwrap());
+        let alive = (flags_and_kind & ENTRY_FLAG_ALIVE) != 0;
+        let kind = flags_and_kind & ENTRY_KIND_MASK;
+        if alive && kind == expected_kind.as_u32() && generation == expected_gen {
+            slot
+        } else {
+            INVALID_SLOT
+        }
+    }
+
+    #[test]
+    fn stale_reused_slot_rejected_on_gpu_parity() {
+        const INVALID_SLOT: u32 = u32::MAX;
+        let mut table = PersistentBindTable::with_capacity(4);
+
+        // Register slot with kind GeoSlab -> save old handle (slot, gen0).
+        let old_handle = table.register(64, 256, ResourceKind::GeoSlab);
+        let aux = table.register(320, 64, ResourceKind::AuxSlab);
+        let out = table.register(384, 64, ResourceKind::OutSlab);
+
+        let initial_bytes = table.export_table_bytes();
+        assert_eq!(initial_bytes.len(), 3 * 32);
+        assert_eq!(table.resolve(old_handle).map(|e| e.generation), Some(old_handle.generation));
+        assert_eq!(
+            wgsl_resolve_entry_mirror(
+                initial_bytes,
+                old_handle.slot,
+                old_handle.generation,
+                ResourceKind::GeoSlab,
+            ),
+            old_handle.slot
+        );
+
+        // Free slot: both CPU resolve() and WGSL mirror must reject old handle.
+        assert!(table.free(old_handle));
+        let freed_bytes = table.export_table_bytes();
+        assert_eq!(table.resolve(old_handle), None);
+        assert_eq!(
+            wgsl_resolve_entry_mirror(
+                freed_bytes,
+                old_handle.slot,
+                old_handle.generation,
+                ResourceKind::GeoSlab,
+            ),
+            INVALID_SLOT
+        );
+
+        // Re-register SAME slot with SAME kind GeoSlab -> gen1 != gen0.
+        let new_handle = table.register(1024, 128, ResourceKind::GeoSlab);
+        assert_eq!(new_handle.slot, old_handle.slot);
+        assert_ne!(new_handle.generation, old_handle.generation);
+
+        let reused_bytes = table.export_table_bytes();
+        assert_eq!(table.resolve(old_handle), None, "CPU must reject stale gen0");
+        assert_eq!(
+            wgsl_resolve_entry_mirror(
+                reused_bytes,
+                old_handle.slot,
+                old_handle.generation,
+                ResourceKind::GeoSlab,
+            ),
+            INVALID_SLOT,
+            "WGSL mirror must reject stale gen0 on reused same-kind slot"
+        );
+        assert_eq!(
+            table.resolve(new_handle).map(|e| e.generation),
+            Some(new_handle.generation),
+            "CPU must accept live gen1"
+        );
+        assert_eq!(
+            wgsl_resolve_entry_mirror(
+                reused_bytes,
+                new_handle.slot,
+                new_handle.generation,
+                ResourceKind::GeoSlab,
+            ),
+            new_handle.slot,
+            "WGSL mirror must accept live gen1"
+        );
+        // Zero generation and mismatched kind are also rejected.
+        assert_eq!(
+            wgsl_resolve_entry_mirror(reused_bytes, new_handle.slot, 0, ResourceKind::GeoSlab),
+            INVALID_SLOT
+        );
+        assert_eq!(
+            wgsl_resolve_entry_mirror(
+                reused_bytes,
+                new_handle.slot,
+                new_handle.generation,
+                ResourceKind::AuxSlab,
+            ),
+            INVALID_SLOT
+        );
+
+        // Verify FrameHandleIds packs exact (slot, expected_generation) pairs.
+        let frame_ids = FrameHandleIds::new(new_handle, aux, out, 16);
+        let ids_bytes = bytemuck::bytes_of(&frame_ids);
+        assert_eq!(ids_bytes.len(), 32);
+        let read_u32 = |off: usize| u32::from_le_bytes(ids_bytes[off..off + 4].try_into().unwrap());
+        assert_eq!(read_u32(0), new_handle.slot);
+        assert_eq!(read_u32(4), new_handle.generation);
+        assert_eq!(read_u32(8), aux.slot);
+        assert_eq!(read_u32(12), aux.generation);
+        assert_eq!(read_u32(16), out.slot);
+        assert_eq!(read_u32(20), out.generation);
+        assert_eq!(read_u32(24), 16);
+        assert_eq!(read_u32(28), 0);
+
+        // Verify strict naga validation passes on updated WGSL shader.
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(WGSL_HANDLE_TABLE_RESOLVE_DEMO)
+            .expect("WGSL_HANDLE_TABLE_RESOLVE_DEMO must parse in naga");
+        let mut validator = Validator::new(ValidationFlags::all(), Capabilities::all());
+        validator
+            .validate(&module)
+            .expect("WGSL_HANDLE_TABLE_RESOLVE_DEMO must validate strictly in naga");
     }
 }
