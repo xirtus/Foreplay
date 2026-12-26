@@ -983,3 +983,22 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
         assert!(!a.holds() && a.standing() == [true; 4], "{name}: it lets go and stands");
     }
 }
+
+/// An elk that is held for a minute tears about, but in one piece.
+#[test]
+fn one_that_is_held_for_long_stays_in_one_piece() {
+    let plan = Plan::elk(3);
+    let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+    it.grabbed(vec3(-1.0, 0.0, 0.0), 0.5);
+    let head = |it: &Walker| it.pose().joints[bone::HEAD].1 - it.at;
+    let (mut last, mut fast) = (head(&it), 0.0f32);
+    for _ in 0..6000 {
+        it.fights(1.0);
+        it.step(0.01, &Intent::STAND, |_| 0.0);
+        let now = head(&it);
+        assert!(now.is_finite() && it.at.is_finite());
+        fast = fast.max(now.distance(last) / 0.01);
+        last = now;
+    }
+    assert!(fast > 1.0 && fast < 12.0, "its head goes {fast} m a second");
+}
