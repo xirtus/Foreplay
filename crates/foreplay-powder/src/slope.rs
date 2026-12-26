@@ -220,7 +220,8 @@ impl Land for Slope {
             // Snow lies up to the edge and does not hold on the face.
             let lies = ((far - 0.5).abs() / 0.5 - 1.0).clamp(0.0, 0.25) * 4.0;
             let depth = (self.depth * lies).max(0.0005);
-            c.bed += self.depth - depth;
+            // It ends there as a bank, higher than skis sink, and not flush with the rock.
+            c.bed += (self.depth - depth - 0.8 * (1.0 - lies)).max(0.0);
             c.depth = depth;
             // The wind drops more at the foot.
             let foot = (-((z - edge - 5.0) / 3.5).powi(2)).exp() * (far - 1.0).clamp(0.0, 1.0);

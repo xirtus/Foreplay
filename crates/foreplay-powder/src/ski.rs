@@ -144,6 +144,8 @@ pub struct Skier {
     pub lands: f32,
     /// How much of a landing is still in their legs, 1 to 0.
     pub landing: f32,
+    /// How long they stay on a flight that comes now: 1 off a shelf with little speed, 0 at speed, where they fold.
+    pub tall: f32,
     pub leaves: f32,
     /// The hardest push of the last landing, as a share of their weight.
     pub blow: f32,
@@ -199,6 +201,7 @@ impl Skier {
             lands: 0.0,
             landing: 0.0,
             leaves: 9.0,
+            tall: 0.0,
             blow: 0.0,
             works: 0.0,
             braced: 0.0,
@@ -307,7 +310,10 @@ impl Skier {
         };
         let quick = 1.0 - (-(8.0 + 22.0 * stiff) * dt).exp();
         // Off the snow they turn the skis to the slope they will land on, not to the wall they fly past.
-        let (normal, quick) = if self.air > 0.1 && self.lands > 0.0 {
+        // At the very edge, with the tips already over it, they stay as they stand.
+        let (normal, quick) = if self.leaves < 0.15 && self.air < 0.1 && self.braced == 0.0 {
+            (self.ground, 0.0)
+        } else if self.air > 0.0 && self.lands > 0.0 {
             let t = self.lands;
             let (x, z) = (x + self.velocity.x * t, z + self.velocity.z * t);
             let top = |dx: f32, dz: f32| land.column(x + dx, z + dz).top();
@@ -437,7 +443,15 @@ impl Skier {
         let (short, long) = self.reach();
         let mut push = want;
         let mut legs = height(under(want / area * 1e-3));
-        if legs > long || legs < short || want <= 0.0 {
+        // Off the snow only what their feet can reach carries them, not the face of a rock behind them nor the
+        // lip that the tails still lie on.
+        let foot = self.at - up * self.legs;
+        let clear = foot.y - cover.column(land, foot.x, foot.z).top();
+        // Where the snow under the hips has fallen away they are over the edge, though the feet are not yet.
+        let over = self.at.y - cover.column(land, self.at.x, self.at.z).top() > long * (1.0 / n.y.max(0.5) + 0.12);
+        if over && braced == 0.0 || clear > if self.air > 0.0 { 0.09 } else { 0.25 } {
+            push = 0.0;
+        } else if legs > long || legs < short || want <= 0.0 {
             // At the end of their reach it is the snow that says how hard it pushes.
             legs = legs.clamp(short, long);
             let y = (self.at - up * legs).y;
@@ -460,6 +474,9 @@ impl Skier {
             self.landing = (-self.velocity.dot(n) / 2.5).clamp(0.0, 1.0);
         }
         self.landing *= (-dt / 0.55).exp();
+        if !floats {
+            self.tall = if wish.trick.is_some() { 0.0 } else { ((6.5 - self.velocity.with_y(0.0).length()) / 1.5).clamp(0.0, 1.0) };
+        }
         self.air = if floats { self.air + dt } else { 0.0 };
         self.lands = 0.0;
         if floats {
@@ -480,11 +497,15 @@ impl Skier {
             let far = if wish.trick.is_some() && lands > 0.4 { 0.0 } else { ((self.air + lands - 0.45) / 0.35).clamp(0.0, 1.0) };
             let ready = 1.0 - ((lands - 0.10) / 0.30).clamp(0.0, 1.0);
             let hangs = 0.80 + far * (0.60 + 0.34 * ready - 0.80);
+            let hangs = hangs + (0.90 - hangs) * self.tall;
             legs = self.legs + (hangs * size - self.legs) * (1.0 - (-(4.0 + 5.0 * far) * dt).exp());
             legs = legs.min(height(under(0.0))).clamp(short, long);
         }
         // Legs fold fast under a blow and slower when nothing presses.
         let most = (4.5 + 3.0 * (push / weight - 1.0).clamp(0.0, 1.5)) * dt;
+        // Skis in deep snow come up no faster than their tips climb out of it.
+        let slow = (0.5 + 0.22 * flat + 3.0 * (push / weight - 1.4).max(0.0)) * dt;
+        let most = if floats || self.sunk < 0.08 { most } else { most.min(slow) };
         self.legs += (legs - self.legs).clamp(-most, most);
         self.legs = self.legs.clamp(short, long);
         self.load += (push / weight - self.load) * (1.0 - (-60.0 * dt).exp());
