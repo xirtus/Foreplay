@@ -947,7 +947,7 @@ fn main() {
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
-    let plan = if gapes { plan.with_jaws() } else { plan };
+    let plan = if gapes || matches!(what.as_str(), "curl" | "wash") { plan.with_jaws() } else { plan };
     let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
@@ -1066,6 +1066,12 @@ fn main() {
         walker.settle();
         walker.step(0.005, &want, ground);
     }
+    if what == "curl" {
+        walker.asleep();
+        for _ in 0..200 {
+            walker.step(0.005, &want, ground);
+        }
+    }
     if matches!(what.as_str(), "sit" | "howl" | "wash") {
         if frames == 1 || what != "sit" {
             walker.seated();
@@ -1122,6 +1128,12 @@ fn main() {
         // The camera goes round with an animal that turns.
         let turned = Quat::from_rotation_y(walker.yaw);
         let mut camera = match view.as_str() {
+            // From the open side of the ring, and from above.
+            "front" if what == "curl" => {
+                let side = if plan.seed % 2 == 0 { 1.0 } else { -1.0 };
+                let c = c - Vec3::Y * 0.45 * k;
+                Camera::new(c + vec3(3.2 * side, 1.7, 0.6) * k, c, 2.3)
+            }
             "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
             // From so far that nothing is foreshortened, to lay over a photograph.
             "flat" => Camera::new(c + vec3(16.0, 0.0, 0.0) * k, c, 8.0),

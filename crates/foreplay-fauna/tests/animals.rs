@@ -801,6 +801,51 @@ fn sitting_down_and_getting_up_never_jerks() {
     assert!(!Walker::new(&Plan::cow(3), Vec3::ZERO, 0.0).sit(true));
 }
 
+/// It curls up once it lies and uncurls before it gets up, whenever it changes its mind,
+/// and no part of it goes through the ground or jumps.
+#[test]
+fn curling_up_and_getting_up_never_jerks() {
+    let cat = Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), 3).with_jaws();
+    for plan in [cat, Plan::lynx(4), Plan::wolf(3), Plan::fox(3), Plan::fox(4), Plan::labrador(3)] {
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
+        let dt = 0.005;
+        let quick = (9.81 * plan.hip).sqrt();
+        let mut last: Option<(Vec<Vec3>, Vec<Vec3>)> = None;
+        let mut round = 0.0f32;
+        let mut tail = vec![];
+        for (k, b) in plan.bones.iter().enumerate() {
+            if b.parent.is_some_and(|up| up == bone::TAIL || tail.contains(&up)) {
+                tail.push(k);
+            }
+        }
+        for i in 0..5600 {
+            // Up from halfway the first time, then all the way.
+            w.rest(matches!(i, 300..1050 | 1800..4200));
+            assert!(w.curl_up(matches!(i, 300..1050 | 1800..3000 | 3100..4200)));
+            w.step(dt, &Intent::STAND, |_| 0.0);
+            round = round.max(w.curled());
+            assert!(w.curled() < 0.03 || w.down() > 0.95, "{} gets up curled {}", plan.name, w.curled());
+            let pose = w.pose();
+            let ends: Vec<Vec3> = plan.bones.iter().zip(&pose.joints).map(|(b, (turn, at))| *at + *turn * (b.tail - b.head)).collect();
+            let legs = plan.legs.iter().flat_map(|l| [l.upper, l.lower, l.cannon, l.foot]);
+            let mut speed = vec![Vec3::ZERO; ends.len()];
+            for k in legs.chain([bone::LOIN, bone::PELVIS, bone::CHEST, bone::NECK, bone::HEAD, bone::TAIL]).chain(tail.iter().copied()) {
+                assert!(ends[k].y > -0.03 * plan.hip, "bone {k} of the {} is at {}, step {i}", plan.name, ends[k].y);
+                let Some((was, before)) = &last else { continue };
+                speed[k] = (ends[k] - was[k]) / dt;
+                let (v, dv) = (speed[k].length(), speed[k].distance(before[k]));
+                assert!(v < 3.0 * quick, "{} bone {k}: {v} m/s, step {i}", plan.name);
+                assert!(i < 6 || dv < 0.55 * quick, "{} bone {k} jumps by {dv} m/s, step {i}", plan.name);
+            }
+            last = Some((ends, speed));
+        }
+        assert!(round > 0.99, "the {} curls up", plan.name);
+        assert!(w.curled() == 0.0 && w.standing() == [true; 4], "{} stands", plan.name);
+    }
+    // A lion does not.
+    assert!(!Walker::new(&Plan::lion(3), Vec3::ZERO, 0.0).curl_up(true));
+}
+
 /// Its lips keep to the grass from bite to bite, lift a little to tear it off,
 /// and go on with it a step at a time.
 #[test]
