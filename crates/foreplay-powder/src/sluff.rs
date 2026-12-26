@@ -79,7 +79,7 @@ pub struct Sluff {
 
 impl Default for Sluff {
     fn default() -> Self {
-        Self { parcels: vec![], most: 12_000, took: 0.0, flew: 0.0, laid: 0.0, waits: 0.0, dice: 1 }
+        Self { parcels: vec![], most: 6000, took: 0.0, flew: 0.0, laid: 0.0, waits: 0.0, dice: 1 }
     }
 }
 
@@ -171,7 +171,7 @@ impl Sluff {
             if p.looked == 0 && down.length() > 0.55 && there.depth > 0.25 && p.kg < HEAVY {
                 let way = v.with_y(0.0).normalize_or(Vec3::Z);
                 let spot = Plank { x: p.at.x, z: p.at.z, along: (way.x, way.z), half: 0.5 * WIDE, wide: 0.5 * WIDE };
-                let deep = TAKES * fast * dt * f32::from(LOOKS) / there.rho * (1.0 - there.loose / 0.3).max(0.45);
+                let deep = TAKES * fast * dt * f32::from(LOOKS) / there.rho * (1.0 - there.loose / 0.3).max(0.3);
                 let kg = cover.scrape(land, &spot, deep, 1.0, 1.0);
                 self.took += kg;
                 p.kg += kg;
