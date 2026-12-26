@@ -14,10 +14,22 @@ use std::collections::HashMap;
 
 /// The line between the lips, in the lion's millimetres: out, ahead, up, from the
 /// middle to the corner. [`crate::lion_coat::droop`] is taken off its height.
-const LIPS: [[f32; 3]; 4] = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5]];
+const LIPS: [[f32; 3]; 5] = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [60.0, -70.0, -26.3]];
+
+/// Gums, palate and the inside of the cheeks.
+const PINK: Vec3 = vec3(0.40, 0.150, 0.150);
+
+/// How the lips turn inwards, in the lion's millimetres: in, up. The upper one only
+/// rolls over its edge. The lower one stands up behind it, black and bare: that is the
+/// band one sees round the open mouth of every cat, and nothing of it with the mouth shut.
+const UPPER: [[f32; 2]; 7] = [[0.0, 0.0], [1.2, -1.6], [3.4, -2.0], [6.0, 0.0], [8.5, 4.0], [11.0, 9.0], [14.0, 14.0]];
+const LOWER: [[f32; 2]; 7] = [[0.0, 0.0], [0.8, 3.6], [2.4, 6.8], [5.0, 7.8], [8.0, 5.6], [11.0, -1.0], [15.0, -12.0]];
 
 /// Steps from the lips to the back of the mouth.
-const DEEP: usize = 7;
+const DEEP: usize = 11;
+
+/// The corner of an open mouth is round: the lips hang together over this much of them.
+const APART: f32 = 16.0;
 
 /// The face of one cat, between its millimetres and the lion's and its own metres.
 struct Map<'a> {
@@ -81,7 +93,7 @@ impl<'a> Map<'a> {
     /// How far the lips have come apart so far ahead of the corner of the mouth, where
     /// they hang together: 0 to 1.
     fn apart(ahead: f32) -> f32 {
-        smooth(0.0, 26.0, ahead)
+        smooth(0.0, APART, ahead)
     }
 
     /// How much of the lower jaw there is in a place on the face.
@@ -229,6 +241,29 @@ impl Plan {
         let f = map.who.face();
         let k = f.iris[0] / crate::cats::PUMA.iris[0];
         let throat = Vec3::from_array(f.skull([0.0, -96.0, 0.0]));
+        let size = map.mm * k;
+        // Skull and skin were measured apart: what would stand out of the lips is
+        // moved in behind them.
+        let hidden = |mut p: Vec3, r: f32| {
+            for _ in 0..12 {
+                let out = field(&self.flesh, p) + r + 1.5 * size;
+                if out <= 0.0 {
+                    break;
+                }
+                let e = 0.5 * size;
+                let way = Vec3::from_array([Vec3::X, Vec3::Y, Vec3::Z].map(|d| field(&self.flesh, p + d * e) - field(&self.flesh, p - d * e)));
+                p -= way.normalize_or_zero() * out.min(4.0 * size);
+            }
+            p
+        };
+        // What lies far back in the mouth hangs between the jaws.
+        // Like the skin round it, or it would come out of the throat.
+        let goes = |at: Vec3| smooth(map.hinge.y + 20.0, map.hinge.y + 85.0, map.lion(map.metres(at)).y);
+        let mid = 0.5 * goes(throat);
+        let back = |at: Vec3, part: f32| {
+            let own = part * goes(at);
+            own + (mid - own) * smooth(0.72, 1.0, at.y / throat.y)
+        };
         let mut ways: HashMap<u32, u32> = HashMap::new();
         let mut strips = Vec::new();
         for (rim, upper) in rims {
@@ -239,21 +274,34 @@ impl Plan {
                     // At its corner the mouth is no pocket.
                     let open = (2.0 * from.weights[1] - 1.0).abs();
                     let first = body.vertices.len() as u32;
-                    for step in 0..=DEEP {
-                        let s = step as f32 / DEEP as f32;
-                        let bow = (std::f32::consts::PI * s).sin().max(0.0).powf(0.6);
-                        let side = if upper { 1.0 } else { -1.0 };
-                        // It hides behind the lip first, then goes back.
-                        let s2 = s * s * (0.4 + 0.6 * s);
-                        let at = own.lerp(throat, 0.10 * smooth(0.0, 0.2, s) + 0.90 * s2) + Vec3::Z * side * if upper { 15.0 } else { 17.0 } * k * bow * open;
-                        let share = from.weights[1] + (0.5 - from.weights[1]) * s2;
-                        let wet = vec3(0.30, 0.095, 0.080).lerp(vec3(0.030, 0.008, 0.007), smooth(0.35, 0.95, s));
-                        let colour = vec3(0.020, 0.012, 0.011).lerp(wet, smooth(0.08, 0.30, s));
+                    let way = (throat - own).with_z(0.0).normalize_or(Vec3::NEG_Y);
+                    let turn = if upper { UPPER } else { LOWER };
+                    let lip = |j: usize| own + (way * turn[j][0] + Vec3::Z * turn[j][1] * (0.25 + 0.75 * open)) * k;
+                    let place = |j: usize| {
+                        if j < turn.len() {
+                            (lip(j), 0.0)
+                        } else {
+                            let s = (j + 1 - turn.len()) as f32 / (DEEP + 1 - turn.len()) as f32;
+                            let bow = (std::f32::consts::PI * s).sin() * if upper { 7.0 } else { -9.0 };
+                            (lip(turn.len() - 1).lerp(throat, s) + Vec3::Z * bow * k * open, s)
+                        }
+                    };
+                    for j in 0..=DEEP {
+                        let (at, s) = place(j);
+                        // Across the way inwards: each strip by itself, so that they shine as one.
+                        let on_way = place((j + 1).min(DEEP)).0 - place(j.saturating_sub(1)).0;
+                        let (inn, up) = (on_way.dot(way), on_way.z);
+                        let out = if upper { way * up - Vec3::Z * inn } else { Vec3::Z * inn - way * up };
+                        let share = back(at, from.weights[1]);
+                        // Black along the lips, then pink.
+                        let edge = if upper { 3.0 } else { 4.4 };
+                        let pink = smooth(edge - 0.8, edge + 0.8, j as f32);
+                        let wet = PINK.lerp(vec3(0.020, 0.005, 0.005), smooth(0.10, 0.85, s).sqrt());
                         body.vertices.push(Vertex {
-                            pos: map.metres(at),
-                            normal: Skin::face_way(vec3(0.0, 1.0 - open * (1.0 - s2), -side * open * (1.0 - s2)), &self.bones, f).normalize(),
-                            colour,
-                            rough: 0.34,
+                            pos: if upper || j < 5 { map.metres(at) } else { hidden(map.metres(at), 1.5 * size) },
+                            normal: Skin::face_way(out, &self.bones, f).normalize_or(Vec3::Z),
+                            colour: vec3(0.013, 0.010, 0.010).lerp(wet, pink),
+                            rough: 0.42,
                             hair: 0.0,
                             grain: Vec3::Z,
                             loose: 0.0,
@@ -281,26 +329,12 @@ impl Plan {
             let q = f.skull(p);
             map.metres(vec3(q[0] * side, q[1], q[2]))
         };
-        let size = map.mm * k;
-        // Skull and skin were measured apart: what would stand out of the lips is
-        // moved in behind them.
-        let hidden = |mut p: Vec3, r: f32| {
-            for _ in 0..12 {
-                let out = field(&self.flesh, p) + r + 1.5 * size;
-                if out <= 0.0 {
-                    break;
-                }
-                let e = 0.5 * size;
-                let way = Vec3::from_array([Vec3::X, Vec3::Y, Vec3::Z].map(|d| field(&self.flesh, p + d * e) - field(&self.flesh, p - d * e)));
-                p -= way.normalize_or_zero() * out.min(4.0 * size);
-            }
-            p
-        };
         let piece = |id: usize, (a, b, ra, rb, wide): ([f32; 3], [f32; 3], f32, f32, f32), side: f32| {
             let [ra, rb] = [ra, rb].map(|r| r * size);
             Flesh { bone: id, a: hidden(set(a, side), ra), b: hidden(set(b, side), rb), ra, rb, wide, soft: 3.0 * size }
         };
         let mut add = |parts: Vec<Flesh>, cell: f32, colour: &dyn Fn(Vec3) -> Vec3, rough: f32| {
+            let first = body.vertices.len();
             // What touches as the mouth is shut must not grow together.
             for id in [bone::HEAD, jaw] {
                 let parts: Vec<Flesh> = parts.iter().filter(|f| f.bone == id).copied().collect();
@@ -312,6 +346,7 @@ impl Plan {
                 body.vertices.extend(part.vertices.iter().map(|v| Vertex { colour: colour(v.pos), rough, ..*v }));
                 body.indices.extend(part.indices.iter().map(|i| i + base));
             }
+            first
         };
         let both = |list: &[([f32; 3], [f32; 3], f32, f32, f32)], id: usize| -> Vec<Flesh> { list.iter().flat_map(|&p| [piece(id, p, 1.0), piece(id, p, -1.0)]).collect() };
         let mut last: Option<([f32; 3], Vec3)> = None;
@@ -326,17 +361,26 @@ impl Plan {
             let wide = if ra < 3.0 { 1.08 } else { wide };
             teeth.extend([1.0, -1.0].map(|s| Flesh { bone: id, a: root * vec3(s, 1.0, 1.0), b: tip * vec3(s, 1.0, 1.0), ra: ra * size, rb: rb * size, wide, soft: 0.5 * size }));
         }
-        let fine = (0.0016f32.max(0.22 * cell)).min(1.6 * size);
+        let fine = (0.0009f32.max(0.22 * cell)).min(1.6 * size);
         let ivory = |p: Vec3| {
             // Yellower towards the gum.
             let up = map.own(p).z / k;
-            vec3(0.74, 0.69, 0.57).lerp(vec3(0.55, 0.42, 0.24), smooth(2.0, 12.0, (up + 4.0).abs() - 4.0))
+            vec3(0.70, 0.56, 0.35).lerp(vec3(0.52, 0.33, 0.14), smooth(2.0, 12.0, (up + 4.0).abs() - 4.0))
         };
         add(teeth, fine, &ivory, 0.22);
         let mut gums = both(&[([2.0, -3.5, 8.8], [12.0, -6.0, 9.5], 5.0, 5.5, 1.0), ([12.0, -6.0, 9.5], [19.0, -12.0, 10.0], 5.5, 8.0, 1.0), ([19.0, -12.0, 10.0], [25.0, -32.0, 10.5], 8.0, 5.8, 1.0), ([25.0, -32.0, 10.5], [29.5, -58.0, 11.5], 5.8, 5.8, 1.0)], bone::HEAD);
-        gums.extend(both(&[([2.0, -5.0, -14.5], [12.0, -5.5, -15.0], 4.6, 6.5, 1.0), ([12.0, -5.5, -15.0], [20.0, -36.0, -15.5], 6.5, 5.0, 1.0), ([20.0, -36.0, -15.5], [25.0, -52.0, -15.0], 5.0, 4.6, 1.0)], jaw));
-        add(gums, 1.5 * fine, &|_| vec3(0.33, 0.105, 0.095), 0.30);
-        let tongue = [([0.0, -88.0, -8.0], [0.0, -56.0, -2.5], 9.0, 8.0, 1.6), ([0.0, -56.0, -2.5], [0.0, -32.0, -2.0], 8.0, 5.5, 1.9), ([0.0, -32.0, -2.0], [0.0, -19.0, -4.0], 5.5, 3.8, 2.0)];
-        add(tongue.iter().map(|&p| piece(jaw, p, 1.0)).collect(), 2.0 * fine, &|_| vec3(0.46, 0.155, 0.145), 0.42);
+        gums.extend(both(&[([2.0, -5.0, -14.5], [12.0, -5.5, -15.0], 4.6, 6.5, 1.0), ([12.0, -5.5, -15.0], [20.0, -36.0, -15.5], 6.5, 5.0, 1.0), ([20.0, -36.0, -15.5], [22.5, -45.0, -12.5], 5.0, 3.4, 1.0)], jaw));
+        let gum = add(gums, 1.5 * fine, &|_| 1.12 * PINK, 0.30);
+        let tongue = [([0.0, -84.0, -4.0], [0.0, -64.0, -2.5], 6.0, 9.5, 1.6), ([0.0, -64.0, -2.5], [0.0, -40.0, -3.5], 9.5, 7.5, 1.8), ([0.0, -40.0, -3.5], [0.0, -20.0, -6.0], 7.5, 5.0, 2.1), ([0.0, -20.0, -6.0], [0.0, -13.0, -6.5], 5.0, 3.6, 2.4)];
+        add(tongue.iter().map(|&p| piece(jaw, p, 1.0)).collect(), 2.0 * fine, &|p| {
+            // Darker down the throat and along the furrow in its middle.
+            let own = map.own(p) / k;
+            vec3(0.50, 0.200, 0.205) * (1.0 - 0.85 * smooth(-40.0, -85.0, own.y)) * (1.0 - 0.30 * smooth(3.0, 0.0, own.x.abs()))
+        }, 0.45);
+        // They bend with the skin round them.
+        for v in body.vertices[gum..].iter_mut().filter(|v| v.bones[0] == on) {
+            let share = back(map.own(v.pos), 1.0);
+            (v.bones, v.weights) = ([bone::HEAD as u8, on, 0, 0], [1.0 - share, share, 0.0, 0.0]);
+        }
     }
 }
