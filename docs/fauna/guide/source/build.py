@@ -86,6 +86,7 @@ THANKS = [
  (L("https://www.gbif.org/occurrence/1039103235", "Blue morpho") + " and " + L("https://www.gbif.org/occurrence/4506648867", "monarch"), "Two pinned butterflies. The edges and veins of our wings were measured on them.", "Yale Peabody Museum, YPM ENT 417146, photograph by Paul Shamble; UC Santa Barbara Invertebrate Zoology Collection, UCSB-IZC00045250", CC("0")),
  (L("https://search.library.wisc.edu/digital/AVetAnatImgs", "Plates of animal anatomy for artists"), "Drawn around 1900 and still the clearest view of the muscles, lids and ears of a horse and a cow.", "Ellenberger, Baum, Dittrich; University of Wisconsin-Madison Libraries, Veterinary Anatomical Illustrations", "The plates are out of copyright by age; the library lets anyone use its images for teaching and research"),
  (L("https://www.inaturalist.org", "iNaturalist"), "Thousands of people photograph wild animals and share where and when. Most of our faces were solved from their pictures, and many outlines and patterns were measured on photographs that they gave away as CC0.", "The observers of iNaturalist", "Each photograph has its own; none of them is in the repository or on this page"),
+ (L("https://www.inaturalist.org/observations/72319326", "A hen and her chick"), "Sharp photographs of both on one shore, by Rachel Stringham. The outlines of our hen and of our chick follow them.", "iNaturalist observation 72319326", CC("by")),
  (L("https://www.inaturalist.org/observations/37180539", "Rooster in profile"), "A sharp photograph from the side, given away freely. The outlines of our rooster's comb, wattle and ear lobe follow it.", "iNaturalist observation 37180539", CC("0")),
 ]
 thanks = "".join(f'<tr><td><b>{a}</b></td><td>{b}</td><td data-l="Cite">{c}</td><td data-l="Licence">{d}</td></tr>' for a, b, c, d in THANKS)
@@ -100,6 +101,7 @@ STUDIES = [
  ("Elephant and hippo", "the footfalls and the speed of the largest walkers", P("10.1038/422493a", "Hutchinson et al. 2003") + "; " + P("10.7717/peerj.17675", "Hutchinson and Pringle 2024")),
  ("Nile crocodile", "heads of 322 wild ones", L("https://researchspace.ukzn.ac.za/handle/10413/13305", "Warner 2015, University of KwaZulu-Natal")),
  ("Dolphins, manatee, hammerhead", "beat and width of the tail; why a hammerhead swims on its side", P("10.1242/jeb.201.20.2867", "Fish 1998") + "; " + P("10.1242/jeb.02790", "Kojeszewski and Fish 2007") + "; " + P("10.1038/ncomms12289", "Payne et al. 2016")),
+ ("Hen", "weight, chest, breast, shank and toe of village hens", P("10.14202/vetworld.2021.1665-1676", "Maharani et al. 2021")),
  ("Rooster", "weight, chest, shank, toe and wing of village cocks", P("10.14202/vetworld.2021.1665-1676", "Maharani et al. 2021")),
  ("Hummingbird, honey bee, pelican", "the stroke and the beat of the wing", P("10.1242/jeb.005686", "Tobalske et al. 2007") + "; " + P("10.1073/pnas.0506590102", "Altshuler et al. 2005") + "; " + P("10.1242/jeb.135.1.431", "Hainsworth 1988")),
  ("Any four-legged animal", "its weight from two bones", P("10.1186/1741-7007-10-60", "Campione and Evans 2012")),

@@ -988,6 +988,7 @@ mod tests {
             sea("white-backed vulture", &griffon::WHITE_BACKED),
             sea("frigatebird", &frigatebird::MAGNIFICENT),
             sea("rooster", &fowl::COCK),
+            sea("hen", &crate::hen::HEN),
             ("condor", of(condor::flight), condor::grow()),
             ("crow", of(crow::flight), crow::grow()),
             ("owl", of(owl::flight), owl::grow()),
