@@ -64,6 +64,13 @@ impl Plan {
         Self::white_tail(seed, true).0
     }
 
+    /// The same deer in another season: 0 in the short summer coat, 1 in the long
+    /// grey one of winter, and between them in patches of both.
+    pub fn in_winter(mut self, much: f32) -> Self {
+        self.skin.winter = much.clamp(0.0, 1.0);
+        self
+    }
+
     /// A doe as the photographs show her, with her coat still on: her legs are
     /// those of the elk too.
     pub(crate) fn doe_in_her_coat(seed: u64) -> Self {

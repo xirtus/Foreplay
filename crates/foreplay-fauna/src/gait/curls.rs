@@ -6,7 +6,7 @@
 //! outside of the ring, the rump lies over on the outer hip, the feet are inside,
 //! and the tail goes on round the front to the face. How long it takes is a guess.
 
-use super::{Joint, Walker, ease};
+use super::{Joint, Walker, ease, settles};
 use crate::plan::{Plan, bone};
 use bevy_math::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -53,21 +53,19 @@ impl Walker {
         if *x == to && *v == 0.0 {
             return;
         }
-        // A spring that never swings past.
         let quick = 5.8 / TAKES * (0.62 / self.plan.hip).sqrt() * (1.0 + 1.5 * hurry * (1.0 - to));
-        *v += ((to - *x) * quick * quick - 2.0 * quick * *v) * dt;
-        *x += *v * dt;
+        settles(x, v, to, quick, dt);
         if (*x - to).abs() < 1e-3 && v.abs() < 1e-3 {
             (*x, *v) = (to, 0.0);
         }
     }
 
     /// How far its eyes are shut: curled up it sleeps, and it shuts them to lick and
-    /// wipe its face. Only a face with lids that move shows it.
+    /// wipe its face, and in a yawn. Only a face with lids that move shows it.
     pub(super) fn shuts(&self) -> f32 {
         let sleeps = ease(((self.ring.0 - 0.6) / 0.35).clamp(0.0, 1.0));
         // A little further than they are apart, for skin that gives.
-        1.15 * sleeps.max(0.85 * ease(self.wash.up.part))
+        1.15 * sleeps.max(0.85 * ease(self.wash.up.part)).max(0.85 * self.bows_down())
     }
 
     /// Which way round: 1 to its left, -1 to its right.
@@ -170,7 +168,7 @@ impl Walker {
     /// As it lies down its tail comes up behind it in time, and then lies on the ground.
     pub(super) fn trails(&self, pose: &mut [Joint], id: usize) {
         let (turn, at) = pose[id];
-        pose[id].0 = self.laid(id, turn, at, ease((2.5 * self.down()).min(1.0)));
+        pose[id].0 = self.laid(id, turn, at, ease((2.5 * self.down()).min(1.0)).max(self.trails_behind()));
     }
 
     /// A bone of the tail that starts at `at`, `part` of the way down on the ground.

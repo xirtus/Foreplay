@@ -105,6 +105,7 @@ fn same_beach_as_the_browser() {
     let s = &mut *s;
     s.reset();
     s.f.as_in_browser = true;
+    s.d.as_in_browser = true;
     say(s, &mut o, "fresh");
     s.sea_run(3.0);
     go(s, 60);

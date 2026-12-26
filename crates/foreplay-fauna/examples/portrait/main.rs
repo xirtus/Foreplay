@@ -54,6 +54,7 @@ mod penguin;
 mod salmon;
 mod salmon_inside;
 mod seabird;
+mod yard;
 mod seabird_inside;
 mod croc;
 mod elephant;
@@ -1617,7 +1618,10 @@ fn beast_of(what: &str) -> Option<Plan> {
         "mouse" => Plan::mouse(3),
         "horse" => Plan::horse(3),
         "zebra" => Plan::zebra(3),
-        "deer" => Plan::deer(3),
+        // It stands in the snow; `deersummer` on the forest floor.
+        "deer" => Plan::deer(3).in_winter(1.0),
+        "deerfall" => Plan::deer(3).in_winter(0.58),
+        "deersummer" => Plan::deer(3),
         "buck" => Plan::buck(3),
         "hare" => Plan::hare(3, 0.0),
         "squirrel" => Plan::squirrel(3),
@@ -1698,7 +1702,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         -9.0
     };
     // The brown hare has the forest floor under it, not snow.
-    let summer = ["hare", "squirrel", "elk", "mouse"]
+    let summer = ["hare", "squirrel", "elk", "mouse", "deersummer", "deerfall"]
         .iter()
         .any(|n| what.starts_with(n)) || plan.name == "house cat";
     // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.

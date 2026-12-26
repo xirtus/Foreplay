@@ -20,6 +20,7 @@ mod hunt;
 pub use hunt::{Part, Pull, Trunk};
 pub(crate) use hunt::WIDE;
 mod sits;
+mod stretches;
 
 /// What the head is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +199,7 @@ pub struct Walker {
     /// Whether it curls up as it lies, and how far it has, with its speed.
     curls: bool,
     ring: (f32, f32),
+    stretch: stretches::Stretch,
     /// How far its back tips and sinks and its rump tucks under for that.
     bed: [f32; 3],
     /// Seconds into its howling.
@@ -274,6 +276,20 @@ fn ease(t: f32) -> f32 {
 
 fn toward(x: f32, to: f32, rate: f32, dt: f32) -> f32 {
     to + (x - to) * (-rate * dt).exp()
+}
+
+/// A spring that never swings past `to`. A long step is taken in short ones: in one
+/// piece it would swing wider each time, in a small animal already at 60 steps a second.
+fn settles<T>(x: &mut T, v: &mut T, to: T, w: f32, dt: f32)
+where
+    T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    let parts = (w * dt / 0.3).ceil().clamp(1.0, 64.0);
+    let dt = dt / parts;
+    for _ in 0..parts as usize {
+        *v = *v + ((to - *x) * (w * w) - *v * (2.0 * w)) * dt;
+        *x = *x + *v * dt;
+    }
 }
 
 fn flat(yaw: f32, x: f32, z: f32) -> Vec2 {
@@ -399,6 +415,7 @@ impl Walker {
             wash: Wash::default(),
             curls: false,
             ring: (0.0, 0.0),
+            stretch: stretches::Stretch::default(),
             bed: [0.0; 3],
             howl: 0.0,
             set: false,
@@ -715,7 +732,8 @@ impl Walker {
             (want.speed, want.turn, want.low) = (leap.speed, 0.0, 1.0);
             want.head = Head::Look(self.grip.map_or(leap.to, |g| g.bite));
         }
-        if self.rests || self.down() > 0.0 || self.sits || self.sit.part > 0.0 {
+        self.stretches(dt, want.speed > 0.0 || want.turn != 0.0 || want.alarm > 0.5 || self.leap.is_some() || self.rests || self.sits);
+        if self.rests || self.down() > 0.0 || self.sits || self.sit.part > 0.0 || self.stretching() {
             (want.speed, want.turn) = (0.0, 0.0);
         }
         self.bolts(&mut want);
@@ -909,8 +927,9 @@ impl Walker {
         let mut free = !any_up;
         let (mut lags, way) = (0.0f32, flat(self.yaw, 0.0, 1.0));
         // Turning on the spot, the forefeet would always come before the hind feet.
-        let up = self.steps_up();
-        let ahead = [[0.13, 0.0], [-0.05, 0.0], [0.0, up], [0.0, up]].map(|[z, up]| z * h * self.bow.min(1.2) + up);
+        let [out, back] = self.steps_out();
+        let up = self.steps_up() + back;
+        let ahead = [[0.13, out], [-0.05, out], [0.0, up], [0.0, up]].map(|[z, up]| z * h * self.bow.min(1.2) + up);
         let off = [0, 1, 2, 3].map(|i| {
             let home = self.plan.bones[self.plan.legs[i].foot].tail;
             let p = flat(self.yaw, home.x, home.z + ahead[i]) + vec2(self.at.x, self.at.z);
@@ -1085,7 +1104,7 @@ impl Walker {
             to[1] += 0.6 * self.tips();
         }
         if !matches!(want.head, Head::Ground | Head::Graze) {
-            let up = self.sits_up();
+            let up = self.sits_up() + self.bends_back();
             for (to, part) in to.iter_mut().zip([0.35, 0.25, 0.40]) {
                 *to += part * up;
             }
@@ -1111,10 +1130,7 @@ impl Walker {
             self.neck[0].0 -= 0.5 * (self.lips - m.y).max(0.0) / arm.max(0.3 * self.plan.hip);
         }
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
-            // A spring that never swings past.
-            let a = quick * quick * (to - *x) - 2.0 * quick * *v;
-            *v += a * dt;
-            *x += *v * dt;
+            settles(x, v, to, quick, dt);
         }
         self.bears(ground);
         self.lips = if down { self.mouth(self.neck.map(|n| n.0)).y } else { f32::NAN };
@@ -1216,8 +1232,7 @@ impl Walker {
         let h = self.plan.hip;
         let quick = (0.85 / h).max(1.0).sqrt();
         let w = 9.0 * quick;
-        self.dip.1 += (-w * w * self.dip.0 - 2.0 * w * self.dip.1) * dt;
-        self.dip.0 += self.dip.1 * dt;
+        settles(&mut self.dip.0, &mut self.dip.1, 0.0, w, dt);
         self.tilts(dt, 0.0, 0.0);
         self.hush = toward(self.hush, 0.0, 6.0 * quick, dt);
         if self.dip.0.abs() + self.dip.1.abs() + self.hush + self.tilt[0].abs() + self.coil[0].abs() < 1e-3 {
@@ -1291,8 +1306,7 @@ impl Walker {
             let on = (t - up_at) / flight.lands;
             self.speed = air.along * (1.0 - (1.0 - pounce::KEEPS) * on);
             let w = 9.0 * quick;
-            self.dip.1 += (-w * w * self.dip.0 - 2.0 * w * self.dip.1) * dt;
-            self.dip.0 += self.dip.1 * dt;
+            settles(&mut self.dip.0, &mut self.dip.1, 0.0, w, dt);
             self.tilts(dt, 0.22 * (1.0 - on), 0.30 * (1.0 - on));
         }
         self.hush = toward(self.hush, 1.0, 14.0 * quick, dt);
@@ -1463,6 +1477,7 @@ impl Walker {
                 * Quat::from_rotation_y(0.55 * self.curl[0] - sway + 0.5 * w.curl),
         );
         self.sat(pose);
+        self.stretched(pose);
     }
 
     fn head(&self, pose: &mut [Joint], n: [f32; 4]) {
@@ -1542,7 +1557,7 @@ impl Walker {
         if self.sit.part > 0.0 {
             self.tucks(&mut pose, bone::TAIL);
         }
-        if self.down() > 0.0 && self.tail.is_empty() {
+        if (self.down() > 0.0 || self.stretching()) && self.tail.is_empty() {
             self.trails(&mut pose, bone::TAIL);
         }
         if self.ring.0 > 0.0 {
@@ -1585,7 +1600,7 @@ impl Walker {
             if self.sit.part > 0.0 {
                 self.tucks(&mut pose, id);
             }
-            if self.down() > 0.0 {
+            if self.down() > 0.0 || self.stretching() {
                 self.trails(&mut pose, id);
             }
             // It lies on the ground rather than go through it.
@@ -1602,6 +1617,7 @@ impl Walker {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
             self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]), self.shuts());
         }
+        self.plan.shuts(&mut pose, self.shuts());
         for i in 0..4 {
             self.leg(&mut pose, i);
             if i == 0 && self.wash.up.part > 0.0 {

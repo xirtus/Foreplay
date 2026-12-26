@@ -104,6 +104,8 @@ pub enum AnimalEye {
     Owl,
     /// Dark brown, round.
     Crow,
+    /// Orange red, a small round pupil.
+    Chicken,
     /// Gold to copper, drawn out to the nose, no lids.
     Salmon,
     /// Nearly black with a thin pale ring round the pupil.
@@ -282,6 +284,7 @@ impl AnimalEye {
             Self::Pig | Self::Boar => 12.0,
             Self::Owl => 19.0,
             Self::Crow => 6.6,
+            Self::Chicken => 8.3,
             Self::Salmon => 9.0,
             Self::Turtle => 15.0,
             Self::WhiteShark => 21.0,
@@ -971,6 +974,10 @@ impl AnimalEye {
                     [0.012, 0.006, 0.004],
                     RUFF,
                 )
+            },
+            Self::Chicken => Look {
+                white: DARK,
+                ..look(0.55, 0.40, round, [0.560, 0.120, 0.012], [0.430, 0.070, 0.008], RUFF)
             },
             Self::Eagle => Look {
                 white: DARK,

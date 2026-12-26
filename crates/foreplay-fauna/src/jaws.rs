@@ -168,7 +168,96 @@ impl Plan {
     #[must_use]
     pub fn jaw(&self) -> Option<usize> {
         let last = self.bones.len() - 1;
-        (last >= bone::LEGS && self.bones[last].parent == Some(bone::HEAD)).then_some(last)
+        (last >= bone::LEGS && self.masked().is_some() && self.bones[last].parent == Some(bone::HEAD)).then_some(last)
+    }
+
+    /// The same animal with lids that shut, for a dog, a wolf or a fox that sleeps: see
+    /// [`crate::Walker::curl_up`]. Cats get theirs [with their jaws](Self::with_jaws);
+    /// others stay as they are.
+    #[must_use]
+    pub fn with_lids(&self) -> Self {
+        let mut out = self.clone();
+        if self.has_lids() && self.first_lid().is_none() {
+            for side in [1.0, -1.0] {
+                self.lids(side, &mut out.bones);
+            }
+        }
+        out
+    }
+
+    /// Dogs and their kin, whose faces have nothing else that moves.
+    fn has_lids(&self) -> bool {
+        self.masked().is_none() && crate::ways::sits(self.name).is_some()
+    }
+
+    /// The first of those four bones: left and right each an upper and a lower lid.
+    fn first_lid(&self) -> Option<usize> {
+        let first = self.bones.len().checked_sub(4).filter(|&k| k > self.legs[3].foot)?;
+        (self.has_lids() && self.bones[first].parent == Some(bone::HEAD)).then_some(first)
+    }
+
+    /// The first bone of what moves in its face, cat or dog: those are always the last.
+    pub(crate) fn first_of_face(&self) -> Option<usize> {
+        self.first_look().or(self.first_lid())
+    }
+
+    /// Both lids of an eye turn about its ball.
+    fn lids(&self, side: f32, bones: &mut Vec<Bone>) {
+        let eye = self.eyes[usize::from(side < 0.0)];
+        let [nose, ..] = self.eye_axes(side);
+        for _ in 0..2 {
+            bones.push(Bone { parent: Some(bone::HEAD), head: eye, tail: eye + nose * side * self.eye_radius });
+        }
+    }
+
+    /// How far the skin at a place goes with the upper and with the lower lid of an eye.
+    fn with_lid(&self, k: usize, axes: [Vec3; 3], pos: Vec3) -> [f32; 2] {
+        let [nose, up, gaze] = axes;
+        let d = (pos - self.eyes[k]) / self.eye_radius;
+        let q = d.dot(up);
+        if d.dot(gaze) <= -0.3 || d.length() >= LIDS {
+            return [0.0; 2];
+        }
+        // All of it at the slit, less and less where it goes over into brow and cheek, and
+        // nothing at the two corners.
+        let far = smooth(LIDS, 1.15, d.length()) * smooth(1.35, 0.55, d.dot(nose).abs()) * smooth(0.0, 0.30, q.abs());
+        if q > 0.0 { [far, 0.0] } else { [0.0, far] }
+    }
+
+    /// Hands the skin round the eyes to the lids of one that has nothing else in its face
+    /// that moves.
+    fn lidded(&self, body: &mut Body) {
+        let Some(first) = self.first_lid() else { return };
+        let mut soft = vec![true; body.vertices.len()];
+        for i in body.eyes.iter().flat_map(|e| e.indices.clone()) {
+            soft[body.indices[i] as usize] = false;
+        }
+        let axes = [1.0, -1.0].map(|side| self.eye_axes(side));
+        for (v, _) in body.vertices.iter_mut().zip(soft).filter(|(_, soft)| *soft) {
+            let skull: f32 = v.bones.iter().zip(v.weights).filter(|(b, _)| usize::from(**b) == bone::HEAD).map(|(_, w)| w).sum();
+            let k = usize::from(v.pos.distance(self.eyes[1]) < v.pos.distance(self.eyes[0]));
+            let much = self.with_lid(k, axes[k], v.pos);
+            let sum = much[0] + much[1];
+            if skull <= 0.0 || sum <= 0.0 {
+                continue;
+            }
+            let mut all: Vec<(u8, f32)> = v.bones.iter().zip(v.weights).map(|(&b, w)| (b, if usize::from(b) == bone::HEAD { w * (1.0 - sum) } else { w })).collect();
+            all.extend(much.iter().enumerate().map(|(n, w)| ((first + 2 * k + n) as u8, skull * w)));
+            v.held(all);
+        }
+    }
+
+    /// The lids of such a face, `shut` of the way closed.
+    pub(crate) fn shuts(&self, pose: &mut [(Quat, Vec3)], shut: f32) {
+        let Some(first) = self.first_lid() else { return };
+        let (turn, start) = pose[bone::HEAD];
+        let slit = self.gapes_by();
+        for k in 0..4 {
+            let b = self.bones[first + k];
+            let by = if k % 2 == 0 { -0.75 } else { 0.25 } * slit * shut;
+            let way = (b.tail - b.head).normalize();
+            pose[first + k] = (turn * Quat::from_axis_angle(way, by), start + turn * (b.head - self.bones[bone::HEAD].head));
+        }
     }
 
     /// Cuts the lips open and fills the mouth.
@@ -504,11 +593,7 @@ impl Plan {
                 let goes = Skin::face_way(vec3(goes.x * side, goes.y, goes.z), &self.bones, map.who.face()) * size;
                 bones.push(Bone { parent: head, head: at, tail: at + goes });
             }
-            let eye = self.eyes[usize::from(side < 0.0)];
-            let [nose, ..] = self.eye_axes(side);
-            for _ in 0..2 {
-                bones.push(Bone { parent: head, head: eye, tail: eye + nose * side * self.eye_radius });
-            }
+            self.lids(side, bones);
         }
     }
 
@@ -519,7 +604,7 @@ impl Plan {
 
     /// Hands the skin of cheeks, pads and lids to their bones.
     pub(crate) fn faced(&self, body: &mut Body, hard: std::ops::Range<usize>) {
-        let (Some(first), Some(map)) = (self.first_look(), Map::new(self)) else { return };
+        let (Some(first), Some(map)) = (self.first_look(), Map::new(self)) else { return self.lidded(body) };
         let balls: Vec<std::ops::Range<usize>> = body.eyes.iter().map(|e| e.indices.clone()).collect();
         let mut soft = vec![true; body.vertices.len()];
         soft[hard].fill(false);
@@ -555,16 +640,7 @@ impl Plan {
             for (k, left) in [smooth(-14.0, 14.0, x), smooth(14.0, -14.0, x)].into_iter().enumerate() {
                 much[4 * k] = cheek * left;
                 much[4 * k + 1] = pad * left * (1.0 - cheek);
-                let eye = self.eyes[k];
-                let [nose, up, gaze] = axes[k];
-                let d = (v.pos - eye) / self.eye_radius;
-                let q = d.dot(up);
-                if d.dot(gaze) > -0.3 && d.length() < LIDS {
-                    // All of it at the slit, less and less where it goes over into brow and
-                    // cheek, and nothing at the two corners.
-                    let far = smooth(LIDS, 1.15, d.length()) * smooth(1.35, 0.55, d.dot(nose).abs());
-                    much[4 * k + if q > 0.0 { 2 } else { 3 }] = far * smooth(0.0, 0.30, q.abs());
-                }
+                [much[4 * k + 2], much[4 * k + 3]] = self.with_lid(k, axes[k], v.pos);
             }
             let whole: f32 = much.iter().sum::<f32>().max(1.0);
             let left = 1.0 - much.iter().sum::<f32>() / whole;

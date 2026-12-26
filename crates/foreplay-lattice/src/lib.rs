@@ -13,6 +13,8 @@
 //! - [`ground`]: what a tool needs of the ground it works on, so one tool serves snow and sand.
 //! - `kit` (feature): those tools: the big rolled ball, the shovel and the igloo.
 //! - [`mpm`]: the MLS-MPM bubble, with what it is made of as a [`mpm::Material`].
+//! - [`pile`]: loose pieces that grip, roll and sleep, so clods and chunks lie in heaps.
+//! - [`shatter`]: how a piece breaks into blocks, crumbs and powder, by measured size laws.
 #![allow(
     clippy::too_many_arguments,
     clippy::needless_range_loop,
@@ -25,6 +27,8 @@ pub mod ground;
 pub mod kit;
 pub mod mat3;
 pub mod mpm;
+pub mod pile;
+pub mod shatter;
 pub mod util;
 pub mod volume;
 

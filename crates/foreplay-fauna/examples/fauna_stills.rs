@@ -947,7 +947,7 @@ fn main() {
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
-    let plan = if gapes || matches!(what.as_str(), "curl" | "wash") { plan.with_jaws() } else { plan };
+    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch") { plan.with_jaws().with_lids() } else { plan };
     let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
@@ -1066,6 +1066,16 @@ fn main() {
         walker.settle();
         walker.step(0.005, &want, ground);
     }
+    if what == "stretch" {
+        walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+        walker.step(0.005, &Intent::STAND, ground);
+        assert!(walker.stretch(), "{who} does not stretch");
+        // `AT=2.4`: that many seconds into it.
+        let at: f32 = std::env::var("AT").map_or(0.0, |s| s.parse().expect("AT is a number"));
+        for _ in 0..(at / 0.005) as usize {
+            walker.step(0.005, &want, ground);
+        }
+    }
     if what == "curl" {
         walker.asleep();
         for _ in 0..200 {
@@ -1090,7 +1100,7 @@ fn main() {
         walker.rest(false);
     }
     // Lying down and getting up take as long as they take.
-    let mut takes = if what == "wash" { 6.0 } else { frames as f32 };
+    let mut takes = if what == "wash" { 6.0 } else if what == "stretch" { 6.4 } else { frames as f32 };
     if frames > 1 && matches!(what.as_str(), "lie" | "rise") {
         let (mut first, to) = (walker.clone(), if lies { 1.0 } else { 0.0 });
         takes = 0.0;
