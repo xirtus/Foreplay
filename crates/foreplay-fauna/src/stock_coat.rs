@@ -782,7 +782,7 @@ impl Skin {
                             .lerp(vec3(0.150, 0.075, 0.040), 0.85 * smooth(0.35, 0.85, back))
                     }
                     Kind::Giraffe if !tail && crate::giraffe::mane(id) => {
-                        vec3(0.270, 0.086, 0.031).lerp(vec3(0.600, 0.230, 0.084), own)
+                        vec3(0.170, 0.074, 0.034).lerp(vec3(0.420, 0.205, 0.095), own)
                     }
                     _ => vec3(0.014, 0.011, 0.010),
                 };
@@ -1172,6 +1172,45 @@ impl Skin {
         (gap - 0.12 + ragged, own)
     }
 
+    /// The patches of a giraffe, `wide` metres from one to the next, with a
+    /// net between them that is as wide everywhere: how far inside one, in
+    /// shares of `wide`, and its own number. `net` is half as wide as the net.
+    fn quilt(&self, q: Vec3, wide: f32, k: u64, net: f32) -> (f32, f32) {
+        let p = q / wide;
+        let sway = |f: f32, n: u64| {
+            vec3(
+                noise(p * f, self.seed + n),
+                noise(p * f + 7.1, self.seed + n),
+                noise(p * f - 3.7, self.seed + n),
+            )
+        };
+        let p = p + 0.10 * sway(1.6, k) + 0.045 * sway(4.5, k + 1);
+        let cell = p.floor();
+        let mut mids = [(Vec3::ZERO, 9.0f32, 0u64); 27];
+        let mut own = 0;
+        for i in 0..27 {
+            let at = cell + vec3((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32) - Vec3::ONE;
+            let id = (at.x as i64 * 73_856_093) ^ (at.y as i64 * 19_349_663) ^ (at.z as i64 * 83_492_791);
+            let id = id as u64 & 0xffff_ffff;
+            let own_at = |n: u64| 0.14 + 0.72 * dice(self.seed + k + n, id);
+            let mid = at + vec3(own_at(1), own_at(2), own_at(3));
+            mids[i] = (mid, (p - mid).length_squared(), id);
+            if mids[i].1 < mids[own].1 {
+                own = i;
+            }
+        }
+        let mine = mids[own].0;
+        let gap = mids
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != own)
+            .map(|(_, m)| (0.5 * (mine + m.0) - p).dot((m.0 - mine).normalize_or_zero()))
+            .fold(9.0, f32::min);
+        // Notches cut into its edge.
+        let ragged = 0.075 * noise(p * 4.6, self.seed + k + 2) + 0.035 * noise(p * 11.0, self.seed + k + 3);
+        (gap - net + ragged, dice(self.seed + k + 5, mids[own].2))
+    }
+
     /// Single spots, about `wide` metres from one to the next and none like
     /// another: how far inside one, in shares of `wide`, and its own number.
     fn spots(&self, q: Vec3, wide: f32, k: u64) -> (f32, f32) {
@@ -1200,22 +1239,25 @@ impl Skin {
         }
         let limb = p.on >= bone::LEGS;
         let neck = smooth(2.35, 2.95, q.y + 0.35 * (q.z - 0.6)) * smooth(0.45, 0.80, q.z);
-        let cream = vec3(0.640, 0.490, 0.335).lerp(vec3(0.520, 0.440, 0.370), neck) * (1.0 + 0.6 * p.mottle);
+        let cream = vec3(0.640, 0.490, 0.335).lerp(vec3(0.560, 0.440, 0.320), neck) * (1.0 + 0.6 * p.mottle);
         // Greyer towards the head, as the face is.
         let near = smooth(3.02, 3.42, q.y) * neck;
         let cream = cream.lerp(vec3(0.380, 0.330, 0.298) * (1.0 + 0.9 * p.mottle), near);
         // Rust brown on the body, darker up the neck.
-        let brown = vec3(0.170, 0.080, 0.037).lerp(vec3(0.032, 0.019, 0.015), neck);
-        let mut c = cream;
-        let body = self.patches(q, 0.200, 40);
-        let mut high = self.patches(q * vec3(1.0, 0.80, 1.0), 0.108, 50);
-        high.0 -= 0.09;
+        let brown = vec3(0.170, 0.080, 0.037).lerp(vec3(0.090, 0.043, 0.024), neck).lerp(vec3(0.032, 0.019, 0.015), near);
+        // Counted on four photographs from the side: a dozen from breast to
+        // rump, larger ones on the neck, small ones down the legs, and always
+        // a narrow net between them.
+        let body = self.quilt(q * vec3(0.4, 1.0, 1.0), 0.128, 40, 0.066);
+        let mut high = self.quilt(q * vec3(0.5, 0.85, 1.0), 0.128, 50, 0.105);
         // Near the head they come apart into rounder spots.
         let round = self.spots(q * vec3(1.0, 0.80, 0.90), 0.076, 54);
-        high.0 += (round.0 - 0.05 - high.0) * smooth(2.95, 3.25, q.y);
-        let low = self.patches(q, 0.105, 60);
+        high.0 += (round.0 - 0.05 - high.0) * smooth(3.10, 3.40, q.y);
+        let low = self.quilt(q * vec3(0.8, 0.9, 1.0), 0.066, 60, 0.095);
         let leg = if limb { smooth(1.55, 1.20, q.y) } else { 0.0 };
         let up = smooth(0.60, 0.90, q.z + 0.6 * (q.y - 2.5)) * (1.0 - leg);
+        // Tan down the legs.
+        let mut c = cream.lerp(vec3(0.400, 0.255, 0.145) * (1.0 + 0.6 * p.mottle), 0.8 * leg);
         let depth = body.0 * (1.0 - leg - up).max(0.0) + low.0 * leg + high.0 * up;
         let own = if leg > 0.5 {
             low.1
@@ -1226,11 +1268,12 @@ impl Skin {
         };
         // Thinner under the belly, inside the legs and down to the feet.
         let under = smooth(-0.35, -0.90, p.n.y) * smooth(1.90, 1.55, q.y);
-        let within = if limb { smooth(0.2, 0.85, -p.n.x * q.x.signum()) } else { 0.0 };
-        let depth = depth - 0.30 * under - 0.22 * within - 0.16 * smooth(0.75, 0.20, q.y) * leg;
+        let within = smooth(0.1, 0.7, -p.n.x * q.x.signum()) * smooth(1.90, 1.70, q.y);
+        let depth = depth - 0.45 * under - 0.50 * within - 0.16 * smooth(0.75, 0.20, q.y) * leg;
+        c = c.lerp(vec3(0.600, 0.500, 0.390) * (1.0 + 0.6 * p.mottle), 0.7 * under.max(0.7 * within));
         let dark = smooth(-0.030, 0.030, depth);
         // Many are darkest in the middle, and no two alike.
-        let deep = smooth(0.05, 0.42, depth + 0.10 * p.w);
+        let deep = smooth(0.05, 0.36, depth + 0.10 * p.w);
         let patch = brown * (0.75 + 0.60 * own) * (1.0 - 0.45 * deep) * (1.0 + 1.2 * p.mottle);
         let faint = 1.0 - 0.45 * smooth(0.60, 0.20, q.y) * leg;
         blend(&mut c, patch, dark * faint);
@@ -1480,12 +1523,12 @@ impl Skin {
         let face = p.on == bone::HEAD;
         let limb = p.on >= bone::LEGS;
         let wide = noise(q * 2.4, self.seed + 14);
-        let slate = vec3(0.205, 0.172, 0.148);
+        let slate = vec3(0.250, 0.216, 0.190);
         let brown = vec3(0.150, 0.100, 0.066);
         let mut c = slate.lerp(brown, (0.30 + 0.5 * wide).clamp(0.0, 1.0)) * (1.0 + 1.3 * p.mottle);
         let mut hair = 0.011;
         // The rump and the top of the back are the palest, the belly dark.
-        blend(&mut c, vec3(0.285, 0.238, 0.198), 0.60 * smooth(-0.12, -0.42, q.z) * smooth(0.82, 1.05, q.y));
+        blend(&mut c, vec3(0.330, 0.282, 0.242), 0.60 * smooth(-0.12, -0.42, q.z) * smooth(0.82, 1.05, q.y));
         blend(&mut c, vec3(0.062, 0.046, 0.036), 0.72 * smooth(0.84, 0.68, q.y + 0.03 * p.w));
         if !face {
             // The bars: upright on the ribs, leaning back up the neck, each of
@@ -1511,7 +1554,7 @@ impl Skin {
         }
         if limb {
             // Tan from the elbow and the thigh down, darker on the front edge.
-            let tan = vec3(0.178, 0.124, 0.086) * (1.0 + p.mottle);
+            let tan = vec3(0.240, 0.165, 0.112) * (1.0 + p.mottle);
             blend(&mut c, tan, 0.80 * smooth(0.86, 0.62, q.y + 0.04 * p.w));
             blend(&mut c, vec3(0.085, 0.054, 0.036), 0.55 * smooth(0.22, 0.09, q.y + 0.03 * p.w));
             hair = 0.007;
