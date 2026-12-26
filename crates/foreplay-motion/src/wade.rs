@@ -23,7 +23,7 @@
 
 use crate::body::{heel_turn, heel_up};
 use crate::duo::{Build, Fingers};
-use crate::limbs::{One, Trunk};
+use crate::limbs::One;
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
 use crate::strides::{ANKLE, Carriage, FORE, Sole};
@@ -588,9 +588,14 @@ impl Wader {
         let far = mix(9.0, 4.5, work);
         let spot = wish.look.unwrap_or(self.at + ahead * far + Vec3::Y * mix(1.35, 0.6, work) * size) - self.at;
         self.eyes += (spot - self.eyes) * near(5.0);
-        self.one.look(heading, &Trunk { look: Vec3::ONE, ..Trunk::default() }, self.at + self.eyes, g);
+        self.one.gaze(heading, self.at + self.eyes, g);
         self.at_ease(g);
         now.fingers = [Fingers { curl: 0.30, ..Fingers::default() }; 2];
+    }
+
+    /// How much of the weight each foot carries, none for one that is off the ground.
+    pub(crate) fn treads(&self) -> [Option<f32>; 2] {
+        self.feet.map(|f| f.air.is_none().then_some(f.load))
     }
 
     /// The soles under hips that are somewhere: what stands stays, and a heel

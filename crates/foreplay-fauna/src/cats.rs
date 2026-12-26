@@ -596,13 +596,26 @@ impl Plan {
 
     /// A tiger.
     pub fn tiger(seed: u64) -> Self {
+        Self::tiger_with(seed, AnimalEye::Tiger)
+    }
+
+    /// A white tiger: a Bengal tiger that makes no yellow and red pigment, so
+    /// that its coat is cream, its stripes are dark brown, its eyes blue and
+    /// its nose is pink. Its body is that of any other tiger.
+    pub fn white_tiger(seed: u64) -> Self {
+        let mut plan = Self::tiger_with(seed, AnimalEye::WhiteTiger);
+        plan.skin.pale = true;
+        plan
+    }
+
+    fn tiger_with(seed: u64, sight: AnimalEye) -> Self {
         let build = TIGER_BUILD;
         Self::cat(
             seed,
             &Kind {
                 name: "tiger",
                 who: Cat::Tiger,
-                sight: AnimalEye::Tiger,
+                sight,
                 face: TIGER,
                 build,
                 bare: Some(crate::lion_body::TIGER),
