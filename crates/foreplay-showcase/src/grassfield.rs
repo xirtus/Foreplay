@@ -227,48 +227,26 @@ impl Occupancy {
     }
 }
 
-/// Distance outside the river's water edge, per 1 m cell (stamped discs).
-fn river_edge_grid(lay: &Layout, nx: usize, nz: usize) -> Vec<f32> {
-    let mut g = vec![f32::MAX; nx * nz];
-    for (q, w) in lay.river.iter().zip(lay.river_width.iter()) {
-        let half = w * 0.5;
-        let r = half + 6.0;
-        let i0 = (((q.x - r + EXT_X) / CELL).floor().max(0.0)) as usize;
-        let i1 = (((q.x + r + EXT_X) / CELL).ceil() as usize).min(nx - 1);
-        let j0 = (((q.z - r + EXT_Z) / CELL).floor().max(0.0)) as usize;
-        let j1 = (((q.z + r + EXT_Z) / CELL).ceil() as usize).min(nz - 1);
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                let p = Vec2::new(-EXT_X + i as f32 * CELL, -EXT_Z + j as f32 * CELL);
-                let d = p.distance(Vec2::new(q.x, q.z)) - half;
-                let e = &mut g[j * nx + i];
-                *e = e.min(d);
-            }
-        }
-    }
-    g
-}
-
 impl GrassField {
     /// Bake the cover field. `opaque` is the scene's merged static mesh
     /// (buildings, walls, decks); everything built at ground level is kept clear.
-    pub fn build(lay: &Layout, opaque: &Mesh) -> Self {
+    /// `over` is [`Layout::over_water`].
+    pub fn build(lay: &Layout, opaque: &Mesh, over: &[f32]) -> Self {
         let t0 = std::time::Instant::now();
         let occ = Occupancy::build(lay, opaque);
         let t_occ = t0.elapsed();
         let (nx, nz) = (lay.height.nx, lay.height.nz);
-        let river = river_edge_grid(lay, nx, nz);
         let mut cover = vec![0u32; nx * nz];
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 3);
         let rows_per = nz.div_ceil(threads);
         std::thread::scope(|s| {
             for (k, chunk) in cover.chunks_mut(rows_per * nx).enumerate() {
-                let (occ, river) = (&occ, &river);
+                let occ = &occ;
                 s.spawn(move || {
                     for (r, row) in chunk.chunks_mut(nx).enumerate() {
                         let j = k * rows_per + r;
                         for (i, out) in row.iter_mut().enumerate() {
-                            *out = cell_cover(lay, occ.near(i, j, 2), river[j * nx + i], i, j).pack();
+                            *out = cell_cover(lay, occ.near(i, j, 2), over[j * nx + i], i, j).pack();
                         }
                     }
                 });
@@ -354,12 +332,12 @@ pub fn cover_at(lay: &Layout, x: f32, z: f32) -> Cover {
     let i = ((x + EXT_X) / CELL).round().clamp(0.0, (lay.height.nx - 1) as f32) as usize;
     let j = ((z + EXT_Z) / CELL).round().clamp(0.0, (lay.height.nz - 1) as f32) as usize;
     let p = Vec2::new(x, z);
-    let river = lay.river.iter().zip(lay.river_width.iter()).map(|(q, w)| p.distance(Vec2::new(q.x, q.z)) - w * 0.5).fold(f32::MAX, f32::min);
-    cell_cover(lay, 0.0, river, i, j)
+    let river = lay.river.iter().zip(lay.river_width.iter()).map(|(q, w)| (p.distance(Vec2::new(q.x, q.z)) - w * 0.5, q.y)).fold((12.0, f32::MIN), |a, b| if b.0 < a.0 { b } else { a });
+    cell_cover(lay, 0.0, if river.1 > f32::MIN { lay.height.data[j * lay.height.nx + i] - river.1 } else { crate::layout::FAR_FROM_WATER }, i, j)
 }
 
 /// Cover rules for one 1 m cell.
-fn cell_cover(lay: &Layout, built: f32, river_edge: f32, i: usize, j: usize) -> Cover {
+fn cell_cover(lay: &Layout, built: f32, over_water: f32, i: usize, j: usize) -> Cover {
     let (nx, nz) = (lay.height.nx, lay.height.nz);
     let k = j * nx + i;
     let h = lay.height.data[k];
@@ -385,7 +363,8 @@ fn cell_cover(lay: &Layout, built: f32, river_edge: f32, i: usize, j: usize) -> 
         water *= ss(LAKE_LEVEL + 0.3, LAKE_LEVEL + 1.4, h);
     }
     water *= ss(lay.pool_radius + 1.5, lay.pool_radius + 4.0, p.distance(pool));
-    water *= ss(1.2, 3.5, river_edge);
+    // blades begin where the bank dries, raggedly (`bank` in fs_terrain)
+    water *= ss(0.45, 0.95, over_water + (fbm2(p * 0.35 + Vec2::splat(9.0), 2) - 0.5) * 0.7);
     let open = (1.0 - ss(0.0, 0.22, road)) * (1.0 - ss(0.02, 0.2, paved)) * (1.0 - ss(0.08, 0.35, dirt)) * (1.0 - ss(0.15, 0.5, clear)) * (1.0 - ss(0.0, 0.25, built));
     // the terrain's own sand (fs_terrain `beach`) plus a margin
     let macro2 = fbm2(p * 0.07 + Vec2::splat(3.0), 3);
@@ -427,7 +406,9 @@ fn cell_cover(lay: &Layout, built: f32, river_edge: f32, i: usize, j: usize) -> 
     let path_edge = ss(0.08, 0.3, dirt) * (1.0 - ss(0.55, 0.85, dirt));
     let stony = ss(0.22, 0.34, slope) * (1.0 - ss(0.5, 0.62, slope));
     let pebble = (path_edge * 0.8 + stony * 0.35) * water * (1.0 - ss(0.0, 0.25, built)) * (1.0 - ss(0.1, 0.4, road)) * (1.0 - ss(0.1, 0.4, paved)) * (1.0 - ss(0.4, 0.9, sand));
-    Cover { grass, tall, dry, fern, pebble }
+    // and washed out of the banks of river, pool and lake
+    let washed = (1.0 - ss(0.5, 1.0, over_water)) * ss(-0.5, -0.2, over_water) * ss(0.35, 0.65, fbm2(p * 0.11 + Vec2::splat(31.0), 2)) * (1.0 - ss(0.0, 0.25, road + paved + built));
+    Cover { grass, tall, dry, fern, pebble: pebble.max(washed) }
 }
 
 // ------------------------------------------------------------ distance thinning
@@ -840,7 +821,7 @@ mod tests {
         static F: OnceLock<(Layout, GrassField)> = OnceLock::new();
         F.get_or_init(|| {
             let lay = Layout::new();
-            let f = GrassField::build(&lay, &Mesh::new());
+            let f = GrassField::build(&lay, &Mesh::new(), &lay.over_water());
             (lay, f)
         })
     }
