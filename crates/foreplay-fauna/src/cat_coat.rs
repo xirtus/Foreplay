@@ -111,6 +111,24 @@ fn spots(q: Vec3, size: f32, seed: u64) -> f32 {
     d + 0.10 * (own - 0.5)
 }
 
+/// The rose nearest to a place: how far off its middle is, which way, and a
+/// number of its own. Roses stand in rows, every other one half a step aside,
+/// each a little out of line, so that none grows into the next.
+fn rosette(at: Vec2, seed: u64) -> (f32, f32, f32) {
+    let home = at.floor();
+    let mut best = (f32::MAX, 0.0, 0.0);
+    for i in 0..9 {
+        let n = home + vec2((i % 3) as f32, (i / 3) as f32) - 1.0;
+        let own = |k: f32| 0.5 + 0.5 * noise(vec3(n.x * 7.3, n.y * 5.9, k), seed).clamp(-1.0, 1.0);
+        let aside = if n.y.rem_euclid(2.0) < 1.0 { 0.25 } else { 0.75 };
+        let off = at - n - vec2(aside, 0.5) - 0.44 * (vec2(own(0.5), own(3.5)) - 0.5);
+        if off.length() < best.0 {
+            best = (off.length(), off.y.atan2(off.x), own(6.5));
+        }
+    }
+    best
+}
+
 impl Cat {
     pub(crate) fn face(self) -> &'static Face {
         match self {
@@ -285,11 +303,10 @@ impl Skin {
     }
 
     /// Where the mane of a lion ends, 1 inside it: in a point on the withers, and
-    /// from there down in front of the shoulder, whose blade stays bare. Seen
-    /// on nine photographs from the side.
+    /// from there down over the shoulder to the elbow: a full dark mane.
     fn mane_end(&self, p: &Place) -> f32 {
         let q = p.q * MALE_LOW;
-        let line = [[0.44, 0.395], [0.54, 0.360], [0.62, 0.315], [0.70, 0.215], [0.77, 0.100]];
+        let line = [[0.40, 0.270], [0.54, 0.235], [0.62, 0.205], [0.70, 0.150], [0.77, 0.080]];
         let i = line.iter().rposition(|l| l[0] <= q.y).unwrap_or(0).min(line.len() - 2);
         let ([low, a], [high, b]) = (line[i], line[i + 1]);
         let edge = a + (b - a) * ((q.y - low) / (high - low)).clamp(0.0, 1.0);
@@ -304,15 +321,15 @@ impl Skin {
     pub(crate) fn mane_dark(&self, m: Vec3) -> f32 {
         let streak = noise(vec3(m.x / 16.0, m.y / 46.0, m.z / 46.0), self.seed + 9)
             + 0.7 * noise(vec3(m.x / 8.0, m.y / 22.0, m.z / 22.0), self.seed + 10);
-        smooth(-205.0, -455.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
+        smooth(-150.0, -400.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
     }
 
     /// From gold round the face over russet to nearly black.
     pub(crate) fn mane_tone(&self, m: Vec3, far: f32) -> Vec3 {
         let lock = noise(vec3(m.x / 9.0, m.y / 30.0, m.z / 30.0), self.seed + 9);
-        let gold = vec3(0.920, 0.545, 0.240).lerp(vec3(0.740, 0.510, 0.270), self.tint);
-        let russet = vec3(0.300, 0.150, 0.060);
-        gold.lerp(russet, smooth(0.0, 0.60, far)).lerp(BLACK * 2.0, smooth(0.45, 1.0, far) * 0.92) * (1.0 + 0.25 * lock)
+        let gold = vec3(0.700, 0.420, 0.200).lerp(vec3(0.600, 0.400, 0.220), self.tint);
+        let russet = vec3(0.215, 0.105, 0.045);
+        gold.lerp(russet, smooth(0.0, 0.60, far)).lerp(vec3(0.040, 0.026, 0.018), smooth(0.45, 1.0, far) * (0.84 + 0.16 * lock)) * (1.0 + 0.35 * lock)
     }
 
     /// Sand with a paler belly. The male has a mane, blond round the face and
@@ -357,7 +374,13 @@ impl Skin {
             let tuft = smooth(0.040, 0.012, vec3(0.75 * (q.x.abs() - 0.080), q.y - 0.378, q.z - 0.180).length() + 0.010 * p.w);
             blend(&mut c, BLACK * 2.0, tuft * 0.85);
             hair += 0.022 * tuft;
-            hair += (0.070 + 0.030 * far) * mane;
+            hair += (0.044 + 0.022 * far) * mane;
+            // And a dark fringe from there along the middle of the belly.
+            if p.on < bone::LEGS {
+                let fringe = smooth(0.405, 0.355, y) * smooth(-0.28, 0.06, q.z) * (1.0 - mane);
+                blend(&mut c, vec3(0.120, 0.070, 0.040), fringe * 0.80);
+                hair += 0.030 * fringe;
+            }
         }
         Spot {
             colour: c,
@@ -494,20 +517,20 @@ impl Skin {
             // Small black blots all over; on the flank they stand in rings round
             // a darker middle, down the legs they grow round and solid.
             let at = flat(q) + 0.0035 * vec2(noise(q * 38.0, self.seed + 2), noise(q * 38.0, self.seed + 4));
-            let flank = smooth(0.36, 0.30, q.z) * smooth(0.455, 0.490, q.y) * smooth(0.690, 0.665, q.y);
+            let flank = smooth(0.36, 0.30, q.z) * smooth(0.425, 0.460, q.y) * smooth(0.690, 0.665, q.y);
             let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.22, 0.30, q.y);
             let blot = blots(at / 0.0265 + 300.5, self.seed + 5) + 0.05 * p.w;
             // A rose: four to six blots of their own sizes round a darker middle.
-            let (d, way, own) = cell(vec3(at.x, at.y * 1.05, 0.0), 0.062, self.seed + 6);
+            let (d, way, own) = rosette(vec2(at.x, at.y * 1.05) / 0.061 + 300.5, self.seed + 6);
             let full = std::f32::consts::TAU;
             let n = 4.0 + (own * 2.99).floor();
             let a = (way + own * 17.0).rem_euclid(full) * n / full;
             let k = a.round().rem_euclid(n);
             let one = noise(vec3(k * 3.1, own * 97.0, 0.5), self.seed + 7);
-            let ring = 0.33 + 0.03 * one;
+            let ring = 0.285 + 0.03 * one;
             let aside = (a - a.round()) * full / n;
             let to = (d * d + ring * ring - 2.0 * d * ring * aside.cos()).max(0.0).sqrt();
-            let rose = to - (0.145 + 0.045 * one) + 0.02 * p.w;
+            let rose = to - (0.135 + 0.040 * one) + 0.02 * p.w;
             blend(
                 &mut c,
                 buff * vec3(0.74, 0.60, 0.44),
