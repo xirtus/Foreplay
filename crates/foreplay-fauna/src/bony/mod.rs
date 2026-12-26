@@ -177,6 +177,8 @@ pub struct Dress {
 pub struct Flat {
     /// Where the eye lies that has moved.
     pub eye: Vec2,
+    /// How much deeper it sits than the other, against its opening.
+    pub sunk: f32,
     /// The hills of skin that carry both, the one that stayed first: their
     /// middles, their radius and how high they rise.
     pub hills: [Vec2; 2],
