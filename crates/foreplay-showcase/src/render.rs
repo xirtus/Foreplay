@@ -537,6 +537,10 @@ struct DynItem {
     /// World-space bounds centre and radius.
     pos: Vec3,
     radius: f32,
+    /// How many metres one unit of the mesh is.
+    scale: f32,
+    /// Its vertices may be moved this far without anybody seeing it, in metres.
+    cell: f32,
 }
 
 struct DynEntry {
@@ -549,6 +553,8 @@ struct DynEntry {
     radius: f32,
     /// [`crate::gpu_move::look_of`] of a streamed mesh.
     look: Option<u64>,
+    /// Its triangles for the distance, when it has buffers of its own.
+    far: crate::far::Far,
 }
 
 /// A mesh that is drawn in this many frames on end gets buffers of its own. People and their clothes
@@ -581,6 +587,19 @@ struct DynCache {
     /// Meshes of which only places and normals were sent, and the vertices made of them.
     moved: Vec<crate::gpu_move::Moved>,
     moved_vb: Option<wgpu::Buffer>,
+}
+
+impl DynCache {
+    /// How many corners `it` is drawn with where `cell` metres do not show.
+    fn corners(&self, it: &DynItem, cell: f32) -> u32 {
+        let cell = it.cell.max(cell) / it.scale;
+        let far = |f: &crate::far::Far, whole: u32| f.step(cell).map_or(whole, |s| s.count);
+        match it.src {
+            DynSrc::Stream { count, .. } => count,
+            DynSrc::Moved(at) => far(&self.moved[at].far, self.moved[at].count),
+            DynSrc::Cached(key) | DynSrc::Skinned { key, .. } => self.meshes.get(&key).and_then(|e| Some(far(&e.far, e.gpu.as_ref()?.count))).unwrap_or(0),
+        }
+    }
 }
 
 /// One imported texture on the GPU (keyed by `Arc` pointer).
@@ -2059,7 +2078,8 @@ impl Renderer {
         let iw = ((target.width as f32 * scale).round() as u32).max(16);
         let ih = ((target.height as f32 * scale).round() as u32).max(16);
         steps::at(Step::Prepare);
-        let draws = self.prepare_dyn(&frame.draws, &frame.textured);
+        let sight = crate::far::Sight::new(frame.view.eye, frame.view.fov_deg, ih);
+        let draws = self.prepare_dyn(&frame.draws, &frame.textured, sight);
         self.trample.clone_from(&frame.trample);
         self.env = frame.env;
         if let Some(v) = frame.veins.as_ref().filter(|v| v.len() <= VEIN_ROWS && self.veins.as_ref().is_none_or(|old| !Arc::ptr_eq(old, v))) {
@@ -2218,7 +2238,7 @@ impl Renderer {
     /// by a `Weak` so the address can never be reused while cached); new
     /// `Arc`s are appended to one per-frame streaming vertex/index buffer.
     /// Returns the number of draws.
-    fn prepare_dyn(&mut self, draws: &[DynDraw], textured: &[TexturedDraw]) -> u32 {
+    fn prepare_dyn(&mut self, draws: &[DynDraw], textured: &[TexturedDraw], sight: Option<crate::far::Sight>) -> u32 {
         let groups: Vec<Option<Arc<wgpu::BindGroup>>> = textured.iter().map(|d| self.tex_group(d)).collect();
         self.tex_cache_evict();
         let c = &mut self.dyn_cache;
@@ -2265,7 +2285,7 @@ impl Renderer {
             let key = Arc::as_ptr(&d.mesh) as usize;
             let e = c.meshes.entry(key).or_insert_with(|| {
                 let (lo, hi) = d.mesh.bounds();
-                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5, look: looks.get(&key).copied() }
+                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5, far: Default::default(), look: looks.get(&key).copied() }
             });
             if e.last + 1 == frame {
                 e.streak += 1;
@@ -2278,11 +2298,18 @@ impl Renderer {
                 e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
                 c.uploads += 1;
             }
+            let sc = d.model.x_axis.truncate().length().max(d.model.y_axis.truncate().length()).max(d.model.z_axis.truncate().length());
+            let (pos, radius) = (d.model.transform_point3(e.center), e.radius * sc);
+            // a texture's seams would come apart
+            let cell = sight.filter(|_| tex.is_none()).map_or(0.0, |s| s.cell(pos, radius));
+            if e.gpu.is_some() {
+                e.far.want(&self.device, &d.mesh, e.radius, cell / sc);
+            }
             let src = if let Some(sk) = skin {
                 DynSrc::Skinned { key, base: self.skinner.add(&self.device, sk) as i32 }
             } else if e.gpu.is_some() {
                 DynSrc::Cached(key)
-            } else if let Some(m) = e.look.and_then(|l| self.mover.add(&self.device, l, &d.mesh)) {
+            } else if let Some(m) = e.look.and_then(|l| self.mover.add(&self.device, l, &d.mesh, e.radius, cell / sc)) {
                 moved.push(d.mesh.clone());
                 c.moved.push(m);
                 DynSrc::Moved(c.moved.len() - 1)
@@ -2295,8 +2322,7 @@ impl Renderer {
                 c.streamed_vertices += d.mesh.vertices.len() as u32;
                 DynSrc::Stream { first, count: d.mesh.indices.len() as u32, base }
             };
-            let sc = d.model.x_axis.truncate().length().max(d.model.y_axis.truncate().length()).max(d.model.z_axis.truncate().length());
-            c.items.push(DynItem { src, tex, pos: d.model.transform_point3(e.center), radius: e.radius * sc });
+            c.items.push(DynItem { src, tex, pos, radius, scale: sc, cell });
             c.tex_groups.push(tex.and_then(|k| groups[k].clone()));
             inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
         }
@@ -2341,8 +2367,9 @@ impl Renderer {
         c.items.len() as u32
     }
 
-    /// Draw the prepared dynamic meshes whose bounds pass `keep`.
-    fn draw_dyn(&self, rp: &mut wgpu::RenderPass, keep: impl Fn(&DynItem) -> bool) {
+    /// Draw the prepared dynamic meshes whose bounds pass `keep`. `cell`: what is smaller does not
+    /// show here even close by (a shadow map's texel), in metres.
+    fn draw_dyn(&self, rp: &mut wgpu::RenderPass, cell: f32, keep: impl Fn(&DynItem) -> bool) {
         let c = &self.dyn_cache;
         let Some((inst, _)) = &c.inst else { return };
         if c.items.is_empty() {
@@ -2353,7 +2380,7 @@ impl Renderer {
             if it.tex.is_some() || !keep(it) {
                 continue;
             }
-            Self::draw_item(rp, c, k, it);
+            Self::draw_item(rp, c, k, it, cell);
         }
     }
 
@@ -2371,30 +2398,34 @@ impl Renderer {
             }
             let Some(bg) = &c.tex_groups[k] else { continue };
             rp.set_bind_group(1, bg.as_ref(), &[]);
-            Self::draw_item(rp, c, k, it);
+            Self::draw_item(rp, c, k, it, 0.0);
         }
     }
 
-    fn draw_item(rp: &mut wgpu::RenderPass, c: &DynCache, k: usize, it: &DynItem) {
+    fn draw_item(rp: &mut wgpu::RenderPass, c: &DynCache, k: usize, it: &DynItem, cell: f32) {
+        let cell = it.cell.max(cell) / it.scale;
         let k = k as u32;
         match it.src {
             DynSrc::Cached(key) => {
-                let Some(m) = c.meshes.get(&key).and_then(|e| e.gpu.as_ref()) else { return };
+                let Some((e, m)) = c.meshes.get(&key).and_then(|e| Some((e, e.gpu.as_ref()?))) else { return };
+                let (indices, count) = e.far.step(cell).map_or((&m.ib, m.count), |s| (&s.indices, s.count));
                 rp.set_vertex_buffer(0, m.vb.slice(..));
-                rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..m.count, 0, k..k + 1);
+                rp.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..count, 0, k..k + 1);
             }
             DynSrc::Skinned { key, base } => {
-                let (Some(vb), Some(m)) = (&c.skin_vb, c.meshes.get(&key).and_then(|e| e.gpu.as_ref())) else { return };
+                let (Some(vb), Some((e, m))) = (&c.skin_vb, c.meshes.get(&key).and_then(|e| Some((e, e.gpu.as_ref()?)))) else { return };
+                let (indices, count) = e.far.step(cell).map_or((&m.ib, m.count), |s| (&s.indices, s.count));
                 rp.set_vertex_buffer(0, vb.slice(..));
-                rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..m.count, base, k..k + 1);
+                rp.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..count, base, k..k + 1);
             }
             DynSrc::Moved(at) => {
                 let (Some(vb), Some(m)) = (&c.moved_vb, c.moved.get(at)) else { return };
                 rp.set_vertex_buffer(0, vb.slice(..));
-                rp.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..m.count, m.base, k..k + 1);
+                let (indices, count) = m.far.step(cell).map_or((&m.indices, m.count), |s| (&s.indices, s.count));
+                rp.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..count, m.base, k..k + 1);
             }
             DynSrc::Stream { first, count, base } => {
                 let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { return };
@@ -2913,19 +2944,10 @@ impl Renderer {
                 for b in &inst_bufs { if b.2 + b.4 > 0 { eprintln!("[count] {} {} step {} seen {} shadow {} tris {}", view.name, this.sets[b.0].name, this.sets[b.0].step[0], b.2, b.4, set_tris(b.0)); } }
                 for b in &near_bufs { eprintln!("[count] {} {} step {} near {} tris {}", view.name, this.sets[b.0].name, this.sets[b.0].step[0], b.2, set_tris(b.0)); }
             }
-            let dyn_tris: u64 = this
-                .dyn_cache
-                .items
-                .iter()
-                .map(|it| match it.src {
-                    DynSrc::Stream { count, .. } => count as u64 / 3,
-                    DynSrc::Moved(at) => this.dyn_cache.moved[at].count as u64 / 3,
-                    DynSrc::Cached(key) | DynSrc::Skinned { key, .. } => this.dyn_cache.meshes.get(&key).and_then(|e| e.gpu.as_ref()).map_or(0, |m| m.count as u64 / 3),
-                })
-                .sum();
+            let dyn_tris = |cell: f32| this.dyn_cache.items.iter().map(|it| u64::from(this.dyn_cache.corners(it, cell)) / 3).sum::<u64>();
             [
-                inst_bufs.iter().map(|b| b.2 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris,
-                inst_bufs.iter().map(|b| b.4 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris,
+                inst_bufs.iter().map(|b| b.2 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris(0.0),
+                inst_bufs.iter().map(|b| b.4 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris(r / SHADOW_SIZE as f32),
                 near_bufs.iter().map(|b| b.2 as u64 * set_tris(b.0)).sum::<u64>(),
             ]
         };
@@ -3049,7 +3071,7 @@ impl Renderer {
             }
             if has_dyn {
                 let c = shadow_c;
-                this.draw_dyn(&mut rp, |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
+                this.draw_dyn(&mut rp, r / SHADOW_SIZE as f32, |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
             }
             if has_tex {
                 let c = shadow_c;
@@ -3101,7 +3123,7 @@ impl Renderer {
                     q.x.abs() < m && q.y.abs() < m
                 };
                 if has_dyn {
-                    this.draw_dyn(&mut rp, near_keep);
+                    this.draw_dyn(&mut rp, near_texel * 0.5, near_keep);
                 }
                 if has_tex {
                     rp.set_pipeline(&this.p_tex_shadow);
@@ -3261,7 +3283,7 @@ impl Renderer {
                 dist < it.radius * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_cull + (it.radius / dist).min(1.0).asin()).min(3.1).cos()
             };
             if has_dyn {
-                this.draw_dyn(&mut rp, in_view);
+                this.draw_dyn(&mut rp, 0.0, in_view);
             }
             if has_tex {
                 rp.set_pipeline(&this.p_tex);
@@ -3904,7 +3926,7 @@ mod tests {
     #[test]
     fn a_mesh_nobody_has_leaves_the_card_at_once() {
         let mesh = Arc::new(quad(0.0, Vec3::Y, 0.0));
-        let e = DynEntry { _weak: Arc::downgrade(&mesh), gpu: None, last: 10, streak: 9, center: Vec3::ZERO, radius: 1.0, look: None };
+        let e = DynEntry { _weak: Arc::downgrade(&mesh), gpu: None, last: 10, streak: 9, center: Vec3::ZERO, radius: 1.0, look: None, far: Default::default() };
         assert!(e.stays(11));
         assert!(!e.stays(12), "nothing of its own to keep");
         drop(mesh);
