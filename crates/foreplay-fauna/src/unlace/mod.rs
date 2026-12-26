@@ -176,6 +176,16 @@ fn aged(stuff: Stuff, colour: Vec3, p: Vec3, age: f32, seed: u64) -> Vec3 {
         Stuff::Organ => (vec3(0.040, 0.026, 0.020), vec3(0.045, 0.030, 0.021)),
         Stuff::Gut | Stuff::Colon | Stuff::Veil => (vec3(0.165, 0.150, 0.095), vec3(0.120, 0.088, 0.055)),
     };
+    if matches!(stuff, Stuff::Gut | Stuff::Colon) {
+        // Slime over grey, green and black: no two hand's breadths are alike.
+        let n = noise(p * 13.0, seed + 143) + 0.5 * noise(p * 41.0, seed + 144);
+        let rotten = vec3(0.115, 0.108, 0.070)
+            .lerp(vec3(0.052, 0.060, 0.034), smooth(-0.1, 0.5, blot))
+            .lerp(vec3(0.120, 0.066, 0.062), 0.8 * smooth(0.15, 0.6, n))
+            .lerp(vec3(0.024, 0.019, 0.014), 0.85 * smooth(-0.05, -0.55, n));
+        let shade = (colour.max_element() / 0.3).clamp(0.30, 1.0);
+        return colour.lerp(rotten * shade, 0.95 * rot).lerp(old, dry);
+    }
     // Green comes up in patches, where bacteria have broken the blood down.
     let green = vec3(0.075, 0.088, 0.042);
     let hard = matches!(stuff, Stuff::Bone | Stuff::Gristle | Stuff::Tooth);
@@ -562,6 +572,27 @@ impl Cut<'_> {
             let p = body.vertices[i].pos;
             if far[i] < -LONG || far[i] > 0.02 { Vec3::ZERO } else { rise(p, 0.012, |p| self.eaten(p).0) }
         });
+        if self.age > 0.0 {
+            // What was under it has run away: it sinks in between the bones.
+            let sinks: Vec<f32> = each(body.vertices.len(), |i| {
+                let v = &body.vertices[i];
+                if v.loose > 0.0 || far[i] > -0.02 {
+                    return 0.0;
+                }
+                let bone = self.bones.iter().filter(|b| b.at_least(v.pos) < 0.11).map(|b| b.distance(v.pos)).fold(0.11, f32::min);
+                let most = 0.050 * smooth(0.1, 0.45, self.age) * smooth(-0.02, -0.16, far[i]);
+                (0.75 * (bone - 0.012)).clamp(0.0, most)
+            });
+            for (v, d) in body.vertices.iter_mut().zip(&sinks) {
+                v.pos -= v.normal * *d;
+            }
+            let at: Vec<Vec3> = body.vertices.iter().map(|v| v.pos).collect();
+            for ((v, n), d) in body.vertices.iter_mut().zip(facing(&at, &body.indices)).zip(&sinks) {
+                if *d > 0.0 {
+                    v.normal = n.normalize_or(v.normal);
+                }
+            }
+        }
         for (i, v) in body.vertices.iter_mut().enumerate() {
             if far[i] < -LONG || far[i] > 0.02 || v.loose > 0.0 {
                 continue;
@@ -620,9 +651,9 @@ impl Cut<'_> {
     }
 }
 
-const SMALL: Build = Build { name: "small intestine", bands: 0, pouch: [0.0, 0.0], colour: vec3(0.52, 0.27, 0.22), full: vec3(0.36, 0.20, 0.15) };
-const CAECUM: Build = Build { name: "caecum", bands: 4, pouch: [0.75, 0.20], colour: vec3(0.44, 0.29, 0.23), full: vec3(0.20, 0.17, 0.115) };
-const GREAT: Build = Build { name: "great colon", bands: 4, pouch: [0.72, 0.18], colour: vec3(0.46, 0.30, 0.24), full: vec3(0.22, 0.185, 0.120) };
+const SMALL: Build = Build { name: "small intestine", bands: 0, pouch: [0.0, 0.0], colour: vec3(0.50, 0.215, 0.175), full: vec3(0.38, 0.23, 0.165) };
+const CAECUM: Build = Build { name: "caecum", bands: 4, pouch: [1.05, 0.17], colour: vec3(0.45, 0.235, 0.19), full: vec3(0.27, 0.185, 0.130) };
+const GREAT: Build = Build { name: "great colon", bands: 4, pouch: [1.0, 0.16], colour: vec3(0.48, 0.240, 0.195), full: vec3(0.29, 0.195, 0.135) };
 const LAST: Build = Build { name: "small colon", bands: 2, pouch: [2.0, 0.26], colour: vec3(0.44, 0.27, 0.21), full: vec3(0.20, 0.16, 0.10) };
 
 /// What the guts of a horse hold, in litres to the thousand kilograms of
@@ -814,9 +845,13 @@ impl Plan {
             // follows and leaves through the pelvis.
             let of = |name: &str| ropes.iter().position(|r| r.build.name == name).expect("a horse has it");
             let [small, blind, great, last] = ["small intestine", "caecum", "great colon", "small colon"].map(of);
-            let ties = [((small, 0.0), None), ((small, 1.0), Some((blind, 0.06))), ((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)];
+            let mut ties = vec![((small, 0.0), None), ((small, 1.0), Some((blind, 0.06))), ((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)];
+            // The great colon is one long loop: a short sheet binds its lower
+            // half to its upper one all the way to the bend in the middle.
+            ties.extend((0..9).map(|i| 0.07 + 0.044 * i as f32).map(|t| ((great, t), Some((great, 0.93 - t)))));
+            ropes.iter_mut().for_each(|r| r.slack = smooth(0.2, 0.4, how.age));
             gut::settle(&mut ropes, &round, &ties, 700);
-            layers.extend(gut::skins(&ropes, &round, 1.5 * cell, plan.seed + 110));
+            layers.extend(gut::skins(&ropes, &round, 1.1 * cell, plan.seed + 110));
             for r in ropes.iter().filter(|r| r.build.bands == 0) {
                 layers.push(gut::veil(r, &round, plan.seed + 120));
             }
@@ -832,10 +867,19 @@ impl Plan {
             }
         }
         for v in hide.vertices.iter_mut().filter(|v| how.age > 0.0 && v.loose == 0.0) {
-            // Hair slips first in patches, and shows dark skin.
-            let slip = smooth(0.10, 0.35, noise(v.pos * 5.0, plan.seed + 130) + 0.5 * noise(v.pos * 21.0, plan.seed + 131) + 0.55 * how.age - 0.42);
-            v.hair *= 1.0 - 0.95 * slip;
-            v.colour = v.colour.lerp(vec3(0.105, 0.070, 0.048), 0.85 * slip) * (1.0 - 0.25 * how.age.min(0.5));
+            // Hair and the skin's thin top layer slide off in sheets with a ragged
+            // edge; what is under them is slimy, first purple and green, then black.
+            let n = noise(v.pos * 3.1, plan.seed + 130) + 0.45 * noise(v.pos * 11.0, plan.seed + 131) + 0.22 * noise(v.pos * 37.0, plan.seed + 132);
+            let slip = smooth(0.0, 0.07, n + 1.15 * how.age.min(0.5) - 0.42);
+            let rim = smooth(0.10, 0.02, (n + 1.15 * how.age.min(0.5) - 0.40).abs()) * 0.6;
+            let m = noise(v.pos * 6.0, plan.seed + 133) + 0.5 * noise(v.pos * 23.0, plan.seed + 134);
+            let bare = vec3(0.060, 0.036, 0.030)
+                .lerp(vec3(0.050, 0.054, 0.032), smooth(0.05, 0.5, m))
+                .lerp(vec3(0.098, 0.040, 0.044), smooth(-0.1, -0.5, m))
+                .lerp(vec3(0.200, 0.150, 0.105), rim);
+            v.hair *= 1.0 - 0.97 * slip;
+            v.rough = v.rough + (0.22 - v.rough) * slip;
+            v.colour = (v.colour * (1.0 - 0.45 * how.age.min(0.5))).lerp(bare, 0.94 * slip);
         }
         Carcass { hide, layers }
     }

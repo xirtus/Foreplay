@@ -29,6 +29,8 @@ pub(crate) struct Rope {
     pub r: Vec<f32>,
     /// Metres from one point to the next.
     pub step: f32,
+    /// How far it has fallen in, 0 to 1: rotten and burst, it lies as a wet rag.
+    pub slack: f32,
 }
 
 impl Rope {
@@ -52,7 +54,7 @@ impl Rope {
             at.push(way[i].lerp(way[i + 1], ((want - gone) / d).clamp(0.0, 1.0)));
         }
         let r = (0..=n).map(|j| k * size(j as f32 / n as f32)).collect();
-        Self { build, at, r, step }
+        Self { build, at, r, step, slack: 0.0 }
     }
 
     /// Lays a stretch of it, `t` of the way along, in a heap round `to`.
@@ -173,7 +175,8 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
                 };
                 // The thin one comes to the thick one.
                 let d = at[b] - at[a];
-                let miss = (d.length() - 0.8 * r[b]).max(0.0);
+                // Two stretches of one gut lie side by side.
+                let miss = (d.length() - if owner[a].0 == owner[b].0 { 1.02 * (r[a] + r[b]) } else { 0.8 * r[b] }).max(0.0);
                 let share = r[b].powi(2) / (r[a].powi(2) + r[b].powi(2));
                 let d = d.normalize_or_zero() * miss;
                 at[a] += d * share;
@@ -252,7 +255,7 @@ pub(crate) fn skins(ropes: &[Rope], round: &Around, fine: f32, seed: u64) -> Vec
             let mean = rope.r.iter().sum::<f32>() / rope.r.len() as f32;
             let long = rope.step * (rope.at.len() - 1) as f32;
             let rows = ((long / fine) as usize).max(8);
-            let turns = ((TAU * mean / fine) as usize).clamp(14, 110);
+            let turns = ((TAU * mean / fine) as usize).clamp(16, 170);
             let at = |s: f32| {
                 let f = (s / rope.step).clamp(0.0, rope.at.len() as f32 - 1.001);
                 let i = f as usize;
@@ -328,35 +331,65 @@ pub(crate) fn skins(ropes: &[Rope], round: &Around, fine: f32, seed: u64) -> Vec
                 let (c, r, way, side, s) = frames[j];
                 let a = i as f32 / turns as f32 * TAU;
                 let d = side * a.cos() + way.cross(side) * a.sin();
-                let mut k = 1.0 + 0.035 * noise(vec3(s / r * 0.6, a.cos(), a.sin()) * 1.3, own);
-                let mut pale = 0.0;
+                let round_it = vec3(a.cos(), a.sin(), 0.0);
+                let mut k = 1.0 + 0.045 * noise(vec3(s / r * 0.6, a.cos(), a.sin()) * 1.3, own);
+                let (mut pale, mut deep) = (0.0f32, 0.0f32);
+                // On the inner side of a bend its wall is thrown into creases.
+                let bend = (frames[(j + 2).min(rows)].2 - frames[j.saturating_sub(2)].2) / (4.0 * long / rows as f32);
+                let inner = smooth(0.10, 0.55, bend.dot(d) * r);
+                let u = s / (0.42 * r) + 0.9 * noise(vec3(s / r * 0.9, 5.0, 0.0) + round_it * 0.5, own + 2);
+                let crease = 1.0 - (PI * u).sin().abs().powf(0.40);
+                k *= 1.0 - 0.17 * inner * crease;
+                deep = deep.max(inner * crease);
                 if b.bands > 0 {
-                    let f = a / TAU * b.bands as f32 + 0.10 * noise(vec3(s / r * 0.4, 7.0, 0.0), own);
-                    let off = (f - f.round()).abs() * TAU / b.bands as f32 * r;
-                    let band = smooth(0.30 * r.min(0.03) + 0.004, 0.10 * r.min(0.03), off);
+                    let f = a / TAU * b.bands as f32 + 0.16 * noise(vec3(s / r * 0.35, 7.0, 0.0), own);
+                    // From one band, 0, to the next, 1.
+                    let t = f - f.floor();
+                    let off = t.min(1.0 - t) * TAU / b.bands as f32 * r;
+                    let wide = 0.16 * r.min(0.08);
+                    let band = smooth(1.5 * wide, 0.7 * wide, off);
                     let sector = f.floor().rem_euclid(b.bands as f32);
+                    // No two pouches are alike, and where gas fills it there are hardly any.
+                    let gas = smooth(-0.25, 0.35, noise(vec3(s / r * 0.22, 2.0, 0.0), own + 3) + 0.35 * noise(vec3(s / r * 0.5, sector * 3.0, 1.0), own + 4));
                     let long = b.pouch[0] * r;
-                    let u = s / long + 0.37 * sector + 0.16 * noise(vec3(s / r * 0.7, sector, 3.0), own);
-                    let fold = (PI * u).sin().abs().powf(0.45);
-                    k *= 1.0 - 0.09 * band - b.pouch[1] * (1.0 - fold) * (1.0 - band);
+                    let u = s / long + 0.37 * sector + 0.55 * noise(vec3(s / r * 0.45, sector * 5.0, 3.0), own) + 0.16 * noise(vec3(s / r * 1.3, t * 2.0, sector), own + 6);
+                    let fold = 1.0 - (PI * u).sin().abs().powf(0.55);
+                    // Deepest beside a band, shallow half way to the next.
+                    let across = (0.35 + 0.65 * (1.0 - (PI * t).sin().powi(2))) * smooth(0.0, 2.5 * wide, off);
+                    let much = (1.0 - 0.85 * gas) * (0.6 + 0.6 * noise(vec3(u.floor() * 3.7, sector, 9.0), own)).clamp(0.15, 1.2);
+                    k *= 1.0 + 0.06 * (PI * t).sin() - 0.10 * band * (1.0 - 0.5 * gas) - 1.5 * b.pouch[1] * fold * across * much;
+                    deep = deep.max(fold.powi(2) * across * much);
                     pale = band;
                 } else {
-                    // Here and there it draws itself together.
-                    k *= 1.0 - 0.16 * smooth(0.25, 0.75, noise(vec3(s / r * 0.34, 1.0, 0.0), own + 5));
+                    // Here it is drawn together, there slack or full of gas.
+                    let n = noise(vec3(s / r * 0.16, 1.0, 0.0), own + 5) + 0.5 * noise(vec3(s / r * 0.45, 4.0, 0.0), own + 8);
+                    k *= 1.0 + 0.16 * smooth(0.1, 0.6, n) - 0.40 * smooth(-0.10, -0.55, n);
+                    let drawn = smooth(-0.15, -0.5, n);
+                    k *= 1.0 + 0.05 * drawn * (6.0 * a + 1.5 * noise(vec3(s / r, 0.0, 0.0), own)).sin();
                 }
+                if rope.slack > 0.0 {
+                    // The wall has gone soft: it sinks in from above and wrinkles.
+                    let top = smooth(-0.35, 0.8, -d.dot(round.down));
+                    let q = c + d * r;
+                    let wrinkle = (1.0 - (2.6 * noise(q * 21.0, own + 13)).abs()).max(0.0) + 0.6 * (1.0 - (2.6 * noise(q * 48.0, own + 14)).abs()).max(0.0);
+                    k *= 1.0 - rope.slack * (0.62 * top * (0.75 + 0.5 * noise(q * 6.0, own + 12)) + 0.16 * wrinkle - 0.10 * (1.0 - top));
+                    deep = deep.max(1.0 - 0.8 * wrinkle);
+                }
+                // Where it is pressed against something, blood stays.
+                deep = deep.max(0.9 * smooth(0.99, 0.86, reach[j * turns + i % turns] / r));
                 let end = (s / (0.8 * r)).min((long - s) / (0.8 * r)).clamp(0.0, 1.0);
                 k *= (end * (2.0 - end)).sqrt();
-                (c + d * (reach[j * turns + i % turns] * k), d, pale, s, a)
+                (c + d * (reach[j * turns + i % turns] * k), d, [pale, deep], s, a)
             };
             let points = each((rows + 1) * (turns + 1), |n| {
                 let (j, i) = (n / (turns + 1), n % (turns + 1));
-                let (p, d, pale, s, a) = shape(j, i);
+                let (p, d, [pale, deep], s, a) = shape(j, i);
                 let du = shape(j, (i + 1) % turns).0 - shape(j, (i + turns - 1) % turns).0;
                 let dv = shape((j + 1).min(rows), i % turns).0 - shape(j.saturating_sub(1), i % turns).0;
                 let normal = du.cross(dv).normalize_or(d);
                 let normal = if normal.dot(d) < 0.0 { -normal } else { normal };
                 let full = smooth(-0.35, 0.45, noise(p * 9.0, own + 9) + 0.5 * noise(p * 26.0, own + 11));
-                let colour = b.colour.lerp(b.full, 0.75 * full).lerp(vec3(0.62, 0.47, 0.38), 0.55 * pale);
+                let colour = b.colour.lerp(b.full, 0.75 * full).lerp(vec3(0.60, 0.40, 0.33), 0.60 * pale).lerp(vec3(0.115, 0.012, 0.010), 0.85 * deep);
                 Point { pos: p, normal, colour, on: vec2(s, a), bones: [crate::plan::bone::LOIN as u8, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] }
             });
             let row = turns as u32 + 1;

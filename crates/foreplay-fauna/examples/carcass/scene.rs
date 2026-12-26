@@ -87,20 +87,34 @@ fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             Matter { colour: c.colour * (1.0 + 0.12 * cloud(c.p * 90.0)), n, rough: 0.36, gloss: 0.035, ..flat }
         }
         GUT | COLON => {
-            // Vessels come round it from the sheet that carries it, and branch.
-            let (much, _) = vessels(c.uv, if kind == GUT { [0.021, 0.0011, 0.020] } else { [0.052, 0.0019, 0.075] }, fine);
-            let n = bump(c.p, c.n, 85.0, 0.04);
-            let n = bump(c.p, n, 420.0, 0.03 * smooth(0.0016, 0.0004, fine));
-            let blush = vec3(0.30, 0.055, 0.045);
+            let near = smooth(0.0022, 0.0006, fine);
             // Fresh ones are flushed with blood; rotten ones are not.
-            let fresh = smooth(1.15, 1.7, c.colour.x / c.colour.y.max(1e-3));
-            let k = c.colour * 0.72 * (1.0 + 0.16 * cloud(c.p * 45.0));
-            let k = k.lerp(blush, 0.30 * fresh * smooth(0.0, 0.7, cloud(c.p * 14.0 + 5.0))).lerp(vec3(0.16, 0.018, 0.022) * (0.35 + 0.65 * fresh), 0.8 * much);
-            // Smeared with blood.
-            let run = smooth(0.30, 0.75, cloud(c.p * vec3(11.0, 4.0, 11.0) + 3.0) + 0.55 * cloud(c.p * 37.0));
-            let k = k.lerp(k * vec3(0.50, 0.075, 0.055), 0.60 * run * (0.25 + 0.75 * fresh));
-            let dull = smooth(0.0, 0.6, cloud(c.p * 19.0 + 8.0));
-            Matter { colour: k, n, rough: 0.24 + 0.16 * dull, gloss: 0.032, ..flat }
+            let fresh = smooth(1.35, 1.9, c.colour.x / c.colour.y.max(1e-3));
+            // Vessels come round it from the sheet that carries it, and branch;
+            // between them lies a net of finer and finer ones.
+            let (much, _) = vessels(c.uv, if kind == GUT { [0.030, 0.0017, 0.020] } else { [0.060, 0.0032, 0.075] }, fine);
+            let bent = c.p + vec3(cloud(c.p * 40.0), cloud(c.p * 40.0 + 7.0), cloud(c.p * 40.0 + 15.0)) * 0.006;
+            let net = |k: f32, w: f32| smooth(w + 0.8 * fine * k, 0.0, cloud(bent * k + k).abs()) * (w / (w + 0.8 * fine * k));
+            let web = (0.95 * net(34.0, 0.055)).max(0.8 * net(85.0, 0.07)).max(0.65 * net(210.0, 0.10));
+            let flush = smooth(-0.2, 0.55, cloud(c.p * 7.0 + 5.0) + 0.4 * cloud(c.p * 29.0));
+            let n = bump(c.p, c.n, 30.0, 0.05);
+            let n = bump(c.p, n, 130.0, 0.05);
+            let n = bump(c.p, n, 420.0, 0.07 * near);
+            let k = c.colour * (0.80 + 0.14 * cloud(c.p * 45.0) + 0.10 * cloud(c.p * 170.0));
+            let k = k.lerp(k * vec3(0.95, 0.42, 0.40), 0.75 * fresh * flush);
+            let k = k.lerp(vec3(0.165, 0.014, 0.018), fresh * (0.55 * web * (0.35 + 0.65 * flush)));
+            let k = k.lerp(vec3(0.120, 0.010, 0.020), (0.25 + 0.65 * fresh) * much);
+            // Blood runs down it in sheets and threads, thick and nearly black
+            // where it has gathered, a thin red glaze elsewhere.
+            let run = cloud(c.p * vec3(13.0, 2.6, 13.0) + 3.0) + 0.55 * cloud(c.p * vec3(43.0, 9.0, 43.0)) + 0.25 * cloud(c.p * 130.0);
+            let glaze = smooth(-0.35, 0.30, run);
+            let thick = smooth(0.22, 0.42, run);
+            let k = k.lerp(k * vec3(0.72, 0.16, 0.13), 0.80 * glaze * fresh);
+            let k = k.lerp(vec3(0.105, 0.0062, 0.0050), 0.92 * thick * fresh);
+            // Slime and juices of rot run down too.
+            let k = k.lerp(vec3(0.018, 0.014, 0.010), 0.75 * smooth(0.10, 0.45, run) * (1.0 - fresh));
+            let dull = smooth(0.0, 0.6, cloud(c.p * 19.0 + 8.0) + 0.4 * cloud(c.p * 90.0));
+            Matter { colour: k, n, rough: 0.15 + 0.20 * dull * (1.0 - thick * fresh), gloss: 0.040, ..flat }
         }
         LINING | ORGAN => {
             let n = bump(c.p, c.n, 85.0, 0.045);
@@ -117,7 +131,24 @@ fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             Matter { colour: own * (1.0 + 0.35 * spots), n, rough: 0.16, gloss: 0.035, ..flat }
         }
         HIDE => Matter { colour: c.colour * (1.0 + 0.10 * cloud(c.p * 120.0)), n: bump(c.p, c.n, 210.0, 0.16), rough: 0.40, gloss: 0.035, ..flat },
-        VEIL => Matter { colour: c.colour * 0.7, through: c.colour * 0.5, rough: 0.22, gloss: 0.035, n: bump(c.p, c.n, 90.0, 0.06), ..flat },
+        VEIL => {
+            // Thin as wet paper, torn to lace away from the gut, with fat and
+            // vessels that run across it to the gut.
+            let torn = cloud(c.p * 24.0) + 0.5 * cloud(c.p * 71.0) + 0.25 * cloud(c.p * 190.0);
+            if torn > 0.62 - 0.75 * smooth(0.25, 0.95, c.uv.y) {
+                return None;
+            }
+            let sway = 0.010 * cloud(c.p * 21.0) + 0.004 * cloud(c.p * 80.0);
+            let v = ((c.uv.x + sway) / 0.022).fract() - 0.5;
+            let line = smooth(0.10 + fine * 30.0, 0.02, v.abs());
+            let fat = smooth(0.0, 0.5, cloud(c.p * 34.0) + 0.5 * line);
+            let k = vec3(0.34, 0.115, 0.085).lerp(vec3(0.56, 0.36, 0.17), 0.65 * fat).lerp(vec3(0.13, 0.010, 0.014), 0.85 * line);
+            let run = smooth(-0.1, 0.4, cloud(c.p * vec3(17.0, 6.0, 17.0)) + 0.5 * cloud(c.p * 60.0));
+            let k = k.lerp(vec3(0.115, 0.007, 0.006), 0.75 * run);
+            let rot = smooth(1.45, 1.1, c.colour.x / c.colour.y.max(1e-3));
+            let k = k.lerp(c.colour * 0.4, rot);
+            Matter { colour: k * 0.75, through: k * 0.45 * (1.0 - 0.7 * fat), rough: 0.18, gloss: 0.040, n: bump(c.p, c.n, 90.0, 0.14), ..flat }
+        }
         FLOOR => Matter { colour: Vec3::splat(0.42), rough: 0.9, ..flat },
         _ => flat,
     })
