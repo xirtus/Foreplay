@@ -216,7 +216,8 @@ impl Fighter {
     }
     /// The held ball breaks where it is: dropped, or its thrower knocked down.
     fn drop_ball(&mut self, s: &mut Snow) {
-        if self.armed && self.kg > 0.0 {
+        // also what is scooped and not pressed yet
+        if self.kg > 0.0 {
             s.burst(
                 c3(self.ball_at()),
                 v3(0.0, 0.3, 0.0),
