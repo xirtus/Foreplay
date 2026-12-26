@@ -440,11 +440,18 @@ fn butterfly_(kind: butterfly::Kind) -> Animal {
         for _ in 0..400 {
             one.step(0.01, place, sit);
         }
-        Clip::film(name, 4.0, move |dt| {
-            let now = one.pose();
+        // It strays on its way, up and down and sideways: that is for a game,
+        // which carries it along by `Flutter::at`.
+        let from = one.at;
+        let mut clip = Clip::film(name, 4.0, |dt| {
+            let mut now = one.pose();
+            now.joints.iter_mut().for_each(|j| j.1 -= one.at);
             one.step(dt, place, sit);
             now
-        })
+        });
+        // It ran on for the lead back into the beginning.
+        clip.speed = one.at.distance(from) / 4.4;
+        clip
     };
     Animal::new(
         butterfly::grow(kind),

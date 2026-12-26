@@ -204,11 +204,17 @@ fn primitive(file: &mut File, corners: &[Corner], faces: &[u32], material: usize
         Some(FLOATS),
         r#","normalized":true"#,
     );
-    // A bone that holds nothing has to be nought.
+    // No bone twice, and one that holds nothing has to be nought.
     let held: Vec<([u8; 4], [u8; 4])> = corners
         .iter()
         .map(|c| {
-            let w = shares(c.weights);
+            let mut own = c.weights.map(|w| w.max(0.0));
+            for k in 1..4 {
+                if let Some(first) = (0..k).find(|&f| c.bones[f] == c.bones[k]) {
+                    own[first] += std::mem::take(&mut own[k]);
+                }
+            }
+            let w = shares(own);
             (
                 std::array::from_fn(|k| if w[k] > 0 { c.bones[k] } else { 0 }),
                 w,

@@ -174,6 +174,8 @@ mod fox;
 mod fox_cartoon;
 mod fox_coat;
 
+/// The numbers all of this is told in.
+pub use bevy_math::{Quat, Vec2, Vec3};
 pub use ridge::Pad;
 pub use soft::Soft;
 pub use cat_coat::Cat;
