@@ -10,6 +10,10 @@ description = "Foreplay's AI for every character, animal, enemy and driver: deci
 name = "eris"
 path = "src/bin/eris.rs"
 
+[[bin]]
+name = "talk_audit"
+path = "src/bin/talk_audit.rs"
+
 [dependencies]
 bevy_math = { workspace = true, features = ["serialize"] }
 foreplay-ai = { path = "../foreplay-ai" }
