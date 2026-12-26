@@ -92,6 +92,7 @@ mod house_coat;
 mod puma_coat;
 mod strokes;
 mod tiger_coat;
+mod toes;
 mod lids;
 mod lion_body;
 mod lion_coat;

@@ -160,7 +160,10 @@ pub(crate) fn body(b: &Build) -> Vec<Row> {
 
 /// What swings on her when she walks: name, bones, whether it is on both sides,
 /// from where to where, half its height and thickness, how deep it is soft.
-/// The depths are estimates; the places are those of [`body`].
+/// The places are those of [`body`]. Measured on 29 Holsteins with ultrasound
+/// (openagrar.de, SD2016357): 13 mm of fat over the rump, so on her thigh; 8 mm
+/// on the flank, so 28 mm for a fold of two layers with 6 mm of skin each. The
+/// other depths, and that skin, are estimates.
 #[rustfmt::skip]
 pub(crate) fn pads(milk: bool) -> Vec<Pad> {
     let mut all = vec![
@@ -168,8 +171,8 @@ pub(crate) fn pads(milk: bool) -> Vec<Pad> {
         ("dewlap", [NECK, CHEST], false, [0.0, 1.040, 0.950], [0.0, 0.840, 0.815], [0.100, 0.028], 0.080),
         ("brisket", [CHEST, NECK], false, [0.0, 0.830, 0.810], [0.0, 0.690, 0.590], [0.100, 0.040], 0.080),
         ("belly", [LOIN, CHEST], false, [0.0, 0.640, 0.180], [0.0, 0.640, -0.260], [0.080, 0.240], 0.045),
-        ("flank fold", [PELVIS, LOIN], true, [0.226, 0.950, -0.385], [0.212, 0.780, -0.400], [0.050, 0.018], 0.034),
-        ("thigh", [PELVIS, LOIN], true, [0.200, 1.080, -0.620], [0.205, 0.800, -0.600], [0.130, 0.060], 0.022),
+        ("flank fold", [PELVIS, LOIN], true, [0.226, 0.950, -0.385], [0.212, 0.780, -0.400], [0.050, 0.018], 0.028),
+        ("thigh", [PELVIS, LOIN], true, [0.200, 1.080, -0.620], [0.205, 0.800, -0.600], [0.130, 0.060], 0.013),
     ];
     if milk {
         all.extend([

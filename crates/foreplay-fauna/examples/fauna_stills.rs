@@ -756,7 +756,7 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
     let prey = named(&get(6, "deer"), 3);
     let (from, to): (f32, f32) = (get(7, "0").parse().unwrap_or(0.0), get(8, "7").parse().unwrap_or(7.0));
     // Close to its jaws the finer skin shows.
-    let fine = if get(4, "side").starts_with("bite") { 0.0035 } else { 0.009 };
+    let fine = if ["bite", "paw"].iter().any(|v| get(4, "side").starts_with(v)) { 0.0035 } else { 0.009 };
     let cell = |p: &Plan| fine * (p.hip / 0.5).min(1.0);
     let bodies = [cat.grow(cell(cat)), prey.grow(cell(&prey))];
     let eyes = [cat, &prey].map(|p| {
@@ -861,7 +861,15 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
                 "over" => vec3(0.3, 1.6, 0.3),
                 _ => vec3(-0.75, 0.25, 1.0),
             };
-            let camera = if get(4, "side").starts_with("bite") {
+            let camera = if get(4, "side").starts_with("paw") {
+                // One forepaw on its prey, its left or, with `paws`, its right.
+                let leg = cat.legs[usize::from(get(4, "").ends_with('s'))];
+                let (turn, at) = a.pose().joints[leg.foot];
+                let bone = cat.bones[leg.foot];
+                let c = at + turn * (bone.tail - bone.head) * 0.6;
+                let from = (turn * vec3(bone.head.x.signum() * 0.8, 1.0, 0.6)).normalize_or(Vec3::Y);
+                Camera::new(c + from * 1.6 * cat.hip, c, 3.4)
+            } else if get(4, "side").starts_with("bite") {
                 // Close to its jaws, from its left or, with `bites`, its right.
                 let (turn, at) = a.pose().joints[5];
                 let long = cat.bones[5].head.distance(cat.bones[5].tail);
@@ -929,11 +937,12 @@ fn main() {
     }
     let plan = named(&who, seed);
     if what == "hunt" {
-        return hunt(&get, &plan.with_jaws(), frames);
+        return hunt(&get, &plan.with_jaws().with_toes(), frames);
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
     let plan = if gapes { plan.with_jaws() } else { plan };
+    let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
     let cell = if frames > 1 { 0.009 } else if view == "head" { 0.0032 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
@@ -1121,6 +1130,18 @@ fn main() {
                 Camera::new(at + from * 0.45 * k, at, 3.4)
             }
             "top" => Camera::new(c + turned * vec3(1.2, 4.0, 0.2) * k, c, 2.0),
+            // The near forepaw or hind paw, from outside and a little ahead.
+            "paw" | "hindpaw" => {
+                let leg = plan.legs[usize::from(view == "hindpaw") * 2 + usize::from(std::env::var_os("RIGHT").is_some())];
+                let bone = plan.bones[leg.foot];
+                let (turn, start) = walker.pose().joints[leg.foot];
+                let at = start + turn * (bone.tail - bone.head) * 0.45 + Vec3::Y * 0.05 * plan.hip;
+                let from = std::env::var("FROM").map_or(vec3(1.0, 0.25, 0.45), |f| {
+                    let all: Vec<f32> = f.split(' ').map(|n| n.parse().expect("FROM is three numbers")).collect();
+                    Vec3::from_slice(&all)
+                });
+                Camera::new(at + from * 1.6 * plan.hip, at, 4.2)
+            }
             "legs" => Camera::new(
                 c + vec3(2.6, -0.2, 0.9) * k,
                 c + vec3(0.0, -0.40, 0.0) * k,

@@ -12,6 +12,7 @@ mod body;
 #[macro_use]
 mod photo;
 pub mod cortez;
+pub mod deep;
 pub mod eel;
 pub mod flat;
 mod hide;
@@ -28,6 +29,7 @@ pub mod west;
 pub use body::{Finlet, Near, Rod};
 pub use hide::{Coat, Hide, Spot, Texel, flecks, grains, past, soft_noise};
 
+use crate::coat::smooth;
 use crate::garibaldi::{Line, along};
 use crate::swim::Stroke;
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -62,6 +64,8 @@ pub enum Teeth {
     Blades(u32, f32),
     /// Strong pegs in the front of the jaws, that crush.
     Pegs(u32, f32),
+    /// Long thin fangs like glass, no two alike, that lean into the mouth.
+    Fangs(u32, f32),
     /// Teeth grown together to a beak, this high.
     Beak(f32),
 }
@@ -136,7 +140,8 @@ pub struct Fin {
 #[derive(Clone, Copy, Debug)]
 pub struct Film {
     pub colour: Vec3,
-    /// How much light its skin lets through.
+    /// How much light its skin lets through; above 1, the rest is the share
+    /// of it that is clear as glass.
     pub clear: f32,
 }
 
@@ -169,6 +174,12 @@ pub struct Dress {
     pub jaw: Option<(f32, Vec3)>,
     /// How deep the rays of its tail lie buried in skin near the root, 0 to 1.
     pub fleshy: f32,
+    /// How far out its breast fins are a plump arm in skin, 0 to 1.
+    pub arm: f32,
+    /// For a mouth that stands upright and opens like a trap.
+    pub trap: Option<Trap>,
+    /// The rod with which it fishes.
+    pub lure: Option<Lure>,
 }
 
 /// A flatfish: one eye has moved over to the other, and the side it lies on is
@@ -187,6 +198,46 @@ pub struct Flat {
     /// How thick the blind side is against the other.
     pub under: f32,
     pub paint: fn(&Spot) -> Coat,
+}
+
+/// An upright mouth: its lower jaw stands before the upper one when shut, and
+/// swings down in one piece.
+#[derive(Clone, Copy, Debug)]
+pub struct Trap {
+    /// The upper edge of the shut lower jaw, from the chin back to the corner.
+    pub lower: &'static Line,
+    /// Its colour within.
+    pub maw: Vec3,
+    /// Where the mouth narrows to the throat.
+    pub throat: Vec2,
+}
+
+/// A rod that stands on the snout, with a light in the bulb at its end.
+#[derive(Clone, Copy, Debug)]
+pub struct Lure {
+    pub way: [[f32; 2]; 5],
+    /// Radius of the stalk, and of the bulb.
+    pub stalk: f32,
+    pub bulb: f32,
+}
+
+impl Lure {
+    /// Its radius from the root 0 to the tip 1.
+    #[must_use]
+    pub fn round(&self, t: f32) -> f32 {
+        let on = smooth(0.70, 0.90, t);
+        let end = (1.0 - ((t - 0.885) / 0.115).max(0.0).powi(2)).max(0.0);
+        (self.stalk * (1.25 - 0.45 * t) + (self.bulb - 0.8 * self.stalk) * on) * end.sqrt()
+    }
+
+    /// Its colour at a share of its length away from the tip, where its light
+    /// shines out.
+    #[must_use]
+    pub fn colour(far: f32) -> Vec3 {
+        vec3(0.30, 0.15, 0.17)
+            .lerp(vec3(0.075, 0.050, 0.080), smooth(0.32, 0.20, far))
+            .lerp(vec3(0.95, 1.10, 1.25), smooth(0.075, 0.035, far))
+    }
 }
 
 /// Spines all over the body, laid back while it is at ease.
@@ -219,6 +270,9 @@ const BARE: Dress = Dress {
     flat: None,
     jaw: None,
     fleshy: 0.0,
+    arm: 0.0,
+    trap: None,
+    lure: None,
 };
 
 /// What lies under the skin and differs between kinds.
@@ -389,6 +443,7 @@ pub static ALL: &[&Plan] = &[
     &open::SARDINE,
     &anchovy::NORTHERN,
     &flat::HALIBUT,
+    &deep::HUMPBACK,
     &rare::GREEN_JACK,
     &rare::CABEZON,
     &rare::BALLOONFISH,
