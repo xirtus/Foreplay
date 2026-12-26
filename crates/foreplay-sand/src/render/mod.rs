@@ -1,10 +1,15 @@
 //! Draws the shore with wgpu: two sun shadow maps, the solid picture, then everything wet over it, which
 //! bends and mirrors what is already there, half-size spray, contact shadow, bloom, focus and the AgX curve.
 //! It draws a [`Scene`] and simulates nothing.
+use crate::debris::Kind;
+use crate::field::RHO_LOOSE;
+use crate::mpm::{LOOSE, seed};
+use crate::util::V3;
 use crate::{Shore, field, water};
 use bevy_math::{Mat4, Vec2, Vec3, Vec4};
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use glam::camera::rh;
+use iguazu::{Clump, Grist, GristConfig, GristEye};
 use std::ops::Range;
 use wgpu::util::DeviceExt;
 
@@ -114,7 +119,6 @@ struct Solid {
     grass: wgpu::RenderPipeline,
     gull: wgpu::RenderPipeline,
     grain: wgpu::RenderPipeline,
-    flow: wgpu::RenderPipeline,
     drop: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
     resolve: wgpu::RenderPipeline,
@@ -127,6 +131,7 @@ struct Pipes {
     d_static: wgpu::RenderPipeline,
     d_skin: wgpu::RenderPipeline,
     d_inst: wgpu::RenderPipeline,
+    d_clump: wgpu::RenderPipeline,
     ao: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
@@ -188,8 +193,9 @@ pub struct Renderer {
     swarm_pool: Pool,
     grass_pool: Pool,
     gull_pool: Pool,
-    grains: Pool,
-    flow: Pool,
+    /// loose and flowing sand, every piece as many small grains
+    grist: Option<Grist>,
+    clumps: Vec<Clump>,
     drops: Pool,
     mist: Pool,
     tile_at: usize,
@@ -286,7 +292,10 @@ fn sea_b(x: vec2f) -> vec4f { let q = clamp(suv(x), vec2f(0.), vec2f(WNX, WNZ) -
     [
         ("shore surfaces", lit(include_str!("shaders/surface.wgsl"))),
         ("shore water", lit(include_str!("shaders/sea.wgsl"))),
-        ("shore grains", lit(include_str!("shaders/loose.wgsl"))),
+        (
+            "shore grains",
+            [iguazu::GRIST_WGSL, &lit(include_str!("shaders/loose.wgsl"))].concat(),
+        ),
         ("shore finishing", include_str!("shaders/post.wgsl").into()),
         ("shore distance", resolve.into()),
         (
@@ -502,8 +511,8 @@ impl Renderer {
             swarm_pool: pool(400, 48),
             grass_pool: pool(9000, 32),
             gull_pool: pool(16, 32),
-            grains: pool(22000, 32),
-            flow: pool(18000, 32),
+            grist: Self::grist(&dev, look),
+            clumps: vec![],
             drops: pool(9000, 32),
             mist: pool(3000, 32),
             pipes,
@@ -583,12 +592,27 @@ impl Renderer {
         const C: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x2];
         const P: [wgpu::VertexAttribute; 2] =
             wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        // of a clump: place and spacing, and how far its grains scatter
+        const K: [wgpu::VertexAttribute; 2] = [
+            P[0],
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: std::mem::offset_of!(Clump, spread) as u64,
+                shader_location: 1,
+            },
+        ];
         let v_static = [vb(32, Vertex, &V)];
         let v_skin = [vb(32, Vertex, &V), vb(20, Vertex, &S)];
         let v_inst = [vb(32, Vertex, &V), vb(48, Instance, &I)];
         let v_pair = [vb(32, Vertex, &V), vb(32, Instance, &D)];
         let v_ring = [vb(8, Vertex, &C)];
         let v_pt = [vb(32, Instance, &P)];
+        let v_grist = [vb(
+            iguazu::GRIST_STRIDE,
+            Instance,
+            &iguazu::GRIST_ATTRIBUTES,
+        )];
+        let v_clump = [vb(iguazu::CLUMP_STRIDE, Instance, &K)];
         struct Pd<'a> {
             l: Option<&'a wgpu::PipelineLayout>,
             m: &'a wgpu::ShaderModule,
@@ -657,7 +681,6 @@ impl Renderer {
             };
             let on = (Cf::Greater, true);
             let of = |vs, buf, fs, cull| draw(surface, vs, buf, fs, cull, on);
-            let speck = |vs, fs| draw(loose, vs, &v_pt, fs, false, on);
             Solid {
                 terrain: of("vs_terrain", &v_ring, "fs_terrain", true),
                 sand: of("vs_static", &v_static, "fs_sand", true),
@@ -668,9 +691,8 @@ impl Renderer {
                 swarm: of("vs_inst", &v_inst, "fs_mat", true),
                 grass: of("vs_grass", &v_pair, "fs_grass", false),
                 gull: of("vs_gull", &v_pair, "fs_mat", false),
-                grain: speck("vs_grain", "fs_grain"),
-                flow: speck("vs_flow", "fs_grain"),
-                drop: speck("vs_drop", "fs_drop"),
+                grain: draw(loose, "vs_grain", &v_grist, "fs_grain", false, on),
+                drop: draw(loose, "vs_drop", &v_pt, "fs_drop", false, on),
                 sky: draw(
                     surface,
                     "vs_sky",
@@ -692,10 +714,10 @@ impl Renderer {
                 }),
             }
         };
-        let shade = |vs, buf| {
+        let shade = |m, vs, buf| {
             make(Pd {
                 l: Some(&l_depth),
-                m: surface,
+                m,
                 vs,
                 buf,
                 fs: None,
@@ -743,9 +765,10 @@ impl Renderer {
                 samples: 1,
                 cull: false,
             }),
-            d_static: shade("vs_static", &v_static),
-            d_skin: shade("vs_bones", &v_skin),
-            d_inst: shade("vs_inst", &v_inst),
+            d_static: shade(surface, "vs_static", &v_static),
+            d_skin: shade(surface, "vs_bones", &v_skin),
+            d_inst: shade(surface, "vs_inst", &v_inst),
+            d_clump: shade(loose, "vs_clump", &v_clump),
             ao: full("fs_ao", r8),
             blur: full("fs_blur", r8),
             down: full("fs_down", HDR),
@@ -829,6 +852,48 @@ impl Renderer {
         });
         (b, g)
     }
+    /// Room for the small grains. Without it (a card that cannot hold them) loose sand goes undrawn.
+    fn grist(dev: &wgpu::Device, look: Look) -> Option<Grist> {
+        Grist::new(
+            dev,
+            (crate::debris::MAXG + 2 * crate::mpm::MAXP) as u32,
+            look.grains,
+        )
+        .inspect_err(|e| eprintln!("loose sand cannot be drawn: {e}"))
+        .ok()
+    }
+    /// All the dry sand that flows and everything that flies, as clumps to be ground into grains.
+    fn gather(&mut self, shore: &Shore) {
+        // the room a piece takes in a heap of loose sand
+        let gap = |kg: f32| (kg / RHO_LOOSE).cbrt();
+        let clump = |at: V3, v: V3, kg, wet, seed, spread| Clump {
+            at: [at.x, at.y, at.z],
+            spacing: gap(kg),
+            velocity: [v.x, v.y, v.z],
+            wet,
+            seed,
+            spread,
+            ..Default::default()
+        };
+        self.clumps.clear();
+        for p in shore.b.iter().flat_map(|b| &b.p) {
+            if p.m.s < LOOSE {
+                self.clumps.push(clump(p.x, p.v, p.kg, p.m.s, seed(p), 1.0));
+            }
+        }
+        for g in shore.d.g.iter().filter(|g| g.kind == Kind::Sand) {
+            // a piece in the air comes apart on its way
+            let age = g.life0 - g.life;
+            self.clumps.push(clump(
+                g.x,
+                g.v,
+                g.kg,
+                g.s,
+                g.seed,
+                (1.0 + 3.0 * age).min(2.5),
+            ));
+        }
+    }
     fn shadow_maps(dev: &wgpu::Device, look: Look) -> [wgpu::TextureView; 2] {
         [0; 2].map(|_| {
             tex(dev, look.shadow, look.shadow, DEPTH, 1, TARGET).create_view(&Default::default())
@@ -860,6 +925,9 @@ impl Renderer {
     }
     /// Draw finer or lighter from the next picture on. Nothing is compiled for it.
     pub fn set_look(&mut self, look: Look) {
+        if look.grains != self.look.grains {
+            self.grist = Self::grist(&self.dev, look);
+        }
         if look.shadow != self.look.shadow {
             self.shadows = Self::shadow_maps(&self.dev, look);
             let b = &self.blank;
@@ -1229,10 +1297,12 @@ impl Renderer {
         let pix = h as f32 * 0.5 * proj.y_axis.y;
         let pl = planes(&(rh::proj::directx::perspective(c.fov, aspect, clip, FAR) * view));
         self.deal_lumps(shore, c, l.sun, &pl, pix);
-        self.grains.put(&self.queue, &shore.d.out_g);
         self.drops.put(&self.queue, &shore.d.out_w);
         self.mist.put(&self.queue, &shore.d.out_m);
-        self.flow.put(&self.queue, &shore.mp);
+        self.gather(shore);
+        if let Some(g) = &mut self.grist {
+            g.put(&self.queue, &self.clumps);
+        }
         if self.frame == 0 {
             self.grass_pool.put(&self.queue, &c.grass);
             self.gull_pool.put(&self.queue, &c.gulls);
@@ -1346,6 +1416,14 @@ impl Renderer {
 
         let mut enc = self.dev.create_command_encoder(&Default::default());
         let step = self.mat_step;
+        if let Some(gr) = &self.grist {
+            let eye = GristEye {
+                view_proj: vp.to_cols_array_2d(),
+                at: c.eye.to_array(),
+                pixels: pix,
+            };
+            gr.grind(&self.queue, &mut enc, &eye, &GristConfig::default());
+        }
         // ---- shadows ----
         for (k, cam) in [sh_n, self.far_vp].into_iter().enumerate() {
             if k == 1 && !far_now {
@@ -1367,6 +1445,10 @@ impl Renderer {
             }
             if k == 0 {
                 self.pass_swarms(&mut p, c, swarm0);
+            }
+            if let Some(gr) = &self.grist {
+                p.set_pipeline(&self.pipes.d_clump);
+                gr.draw_clumps(&mut p, 12);
             }
             for skinned in [false, true] {
                 p.set_pipeline(if skinned {
@@ -1422,16 +1504,14 @@ impl Renderer {
             for l in 0..3 {
                 self.pass_lumps(&mut p, l);
             }
-            for (pool, pipe, n) in [
-                (&self.grains, &pipes.grain, 6),
-                (&self.flow, &pipes.flow, 60),
-                (&self.drops, &pipes.drop, 6),
-            ] {
-                if pool.n > 0 {
-                    p.set_pipeline(pipe);
-                    p.set_vertex_buffer(0, pool.buf.slice(..));
-                    p.draw(0..n, 0..pool.n);
-                }
+            if let Some(gr) = &self.grist {
+                p.set_pipeline(&pipes.grain);
+                gr.draw(&mut p);
+            }
+            if self.drops.n > 0 {
+                p.set_pipeline(&pipes.drop);
+                p.set_vertex_buffer(0, self.drops.buf.slice(..));
+                p.draw(0..6, 0..self.drops.n);
             }
             p.set_pipeline(&pipes.swarm);
             self.pass_swarms(&mut p, c, swarm0);
