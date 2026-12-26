@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat" | "bull elk" | "cow elk")
+    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat" | "house cat" | "bull elk" | "cow elk")
 }
 
 pub struct Beast {
@@ -526,11 +526,11 @@ impl Beast {
                         // On crown and cheeks it stands out, and closes the step to
                         // the ruff behind.
                         let rim = if on == bone::HEAD { smooth(0.030, 0.060, long) } else { 0.0 };
-                        Fall { stand: 0.62 + 0.95 * rim, salt: 1.0, hang: smooth(0.030, 0.075, long) * (1.0 - 0.65 * rim), tufted: false }
-                    } else if !matches!(plan.name, "lynx" | "bobcat") {
+                        Fall { stand: 0.62 + 0.95 * rim, salt: 1.0, hang: smooth(0.030, 0.075, long) * (1.0 - 0.65 * rim), tufted: false, sleek: 0.0 }
+                    } else if !matches!(plan.name, "lynx" | "bobcat" | "house cat") {
                         // A ruff hangs; it does not bristle.
                         let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
-                        Fall { stand, salt: 1.0, hang: 0.0, tufted: false }
+                        Fall { stand, salt: 1.0, hang: 0.0, tufted: false, sleek: 0.0 }
                     } else {
                         // Close on the face, in small locks; a ruff hangs and does not bristle.
                         let (stand, salt) = match on {
@@ -542,7 +542,16 @@ impl Beast {
                             // Dense and soft: its tufts hardly part.
                             _ => (STAND, 0.25),
                         };
-                        Fall { stand, salt, hang: 0.0, tufted: true }
+                        if plan.name == "house cat" {
+                            // Smooth on a shorthair, looser the longer it grows.
+                            let sleek = smooth(0.060, 0.032, long);
+                            // Hairs of a tabby's ground are banded and end black; one
+                            // colour all along is what a plain coat has.
+                            let banded = smooth(1.15, 1.35, colour.x / colour.z.max(0.01)) * smooth(3.2, 2.4, colour.x / colour.z.max(0.01)) * smooth(0.46, 0.38, colour.x);
+                            Fall { stand: stand.min(0.85) + 0.15 * (1.0 - sleek), salt: 0.10 + 0.32 * banded, hang: 0.35 * (1.0 - sleek), tufted: true, sleek }
+                        } else {
+                            Fall { stand, salt, hang: 0.0, tufted: true, sleek: 0.0 }
+                        }
                     };
                     pelt(&mut tris, (root, n, lie), (long, fall), colour, (fine, thick), rng);
                     continue;
@@ -875,6 +884,8 @@ struct Fall {
     salt: f32,
     hang: f32,
     tufted: bool,
+    /// How smoothly it is laid, 0 to 1: every hair along its neighbours.
+    sleek: f32,
 }
 
 /// One hair of a coat in two layers: a crimped underfur as long as two thirds
@@ -882,7 +893,7 @@ struct Fall {
 /// black tips. Both gather in locks which close towards their ends, and part
 /// where the skin bends.
 fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (f32, Fall), colour: Vec3, (fine, thick): (f32, f32), rng: &mut Rng) {
-    let Fall { stand, salt, hang, tufted } = fall;
+    let Fall { stand, salt, hang, tufted, sleek } = fall;
     // Broad clumps, and the narrow locks they fall into.
     let nearest = |size: f32, seed: f32| {
         let cell = (root / size).floor();
@@ -901,14 +912,18 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (
     let clump = nearest(broad, 0.0);
     let lock = nearest(narrow, 31.0);
     let flat = |v: Vec3| v - n * v.dot(n);
-    let guard = rng.next() < 0.36;
-    let long = long * (0.86 + 0.20 * clump.2 + 0.12 * lock.2) * if guard { 0.84 + 0.22 * rng.next() } else { 0.50 + 0.22 * rng.next() };
-    let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
+    // On a smooth coat only the ends of the guard hairs are seen, side by side,
+    // and so its stripes keep their edges.
+    let guard = rng.next() < 0.36 + 0.30 * sleek;
+    let uneven = 1.0 - 0.6 * sleek;
+    let long = long * (1.0 + uneven * (0.20 * clump.2 + 0.12 * lock.2 - 0.14)) * if guard { 0.95 + 0.22 * uneven * (rng.next() - 0.5) } else { 0.50 - 0.08 * sleek + 0.22 * uneven * rng.next() };
+    let own = (vec3(rng.next(), rng.next(), rng.next()) - 0.5) * (1.0 - 0.55 * sleek);
     // Short hair lies closer and more alike.
     let free = if tufted { smooth(0.004, 0.020, long) } else { 1.0 };
     let lean = flow(clump.1 * 53.0) * if tufted { 0.34 } else { 0.17 + 0.12 * hang } + flow(lock.1 * 190.0) * 0.20 + flow(root * 5.0) * 0.22;
+    let lean = lean * (1.0 - 0.65 * sleek);
     let way = (lie + flat(lean) * (0.55 + 0.45 * free) + flat(Vec3::NEG_Y) * 0.75 * hang).normalize_or(lie);
-    let stand = stand + (0.35 + 0.65 * free) * (if tufted { 0.25 + 0.40 * salt } else { 0.30 } * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 });
+    let stand = stand + (0.35 + 0.65 * free) * (1.0 - 0.60 * sleek) * (if tufted { 0.25 + 0.40 * salt } else { 0.30 } * (clump.2 - 0.5) + 0.25 * (rng.next() - 0.5) + if guard { 0.0 } else { 0.25 });
     let start = (way + n * stand + own * (0.4 + 0.6 * free) * if guard { 0.16 } else { 0.42 }).normalize();
     let droop = Vec3::NEG_Y * (0.16 + 0.34 * hang) - n * if guard { 0.34 } else { 0.18 } + way * 0.16;
     let (gather, pinch) = if tufted { (0.18 + 0.32 * salt.max(1.0 - free), 0.20) } else { (0.12 + 0.50 * hang, 0.45) };
