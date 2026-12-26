@@ -661,14 +661,19 @@ fn shade(s_in: Surface, p: vec3f, v: vec3f, shadow: f32) -> vec3f {
     let r = reflect(-v, n);
     let Fv = fresnel(nv, f0);
     var env = sky_reflect(r) * mix(1.0, 0.35, s.rough);
-    if (p.y < -0.3) {
+    let way = p.y < 1.0 && way_in(p);
+    if (p.y < -0.3 && !way) {
         env = SEA_SCATTER * (sun_radiance() * 0.2 + vec3f(1.2)) * (0.7 + 0.6 * max(r.y, 0.0));
     }
     col += env * Fv * s.ao * (1.0 - s.rough * 0.85) * mix(1.0, smoothstep(-0.2, 0.3, r.y), 0.6);
     // interior of the glass tunnel / domes: LED strip fill plus the bright
     // blue-green water world seen through the glass, reflected in polished metal
     let inside = interior_at(p);
-    if (inside > 0.0) {
+    if (way) {
+        // the lamps along the passage's vault
+        let lamp = vec3f(1.0, 0.86, 0.66) * (0.55 + 0.45 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+        col += s.albedo * (1.0 - s.metal * 0.6) * lamp * s.ao * smoothstep(1.0, -1.5, p.y);
+    } else if (inside > 0.0) {
         let led = vec3f(0.55, 0.72, 0.80) * (0.55 + 0.45 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
         col += s.albedo * (1.0 - s.metal * 0.6) * led * s.ao * inside * 1.4;
         let wenv = vec3f(0.10, 0.42, 0.50) * (0.8 + 1.4 * smoothstep(-0.2, 0.8, r.y)) + vec3f(1.2, 1.4, 1.4) * pow(max(r.y, 0.0), 24.0);

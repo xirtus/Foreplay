@@ -2132,7 +2132,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         let thru = clamp(-dot(s.n, l), 0.0, 1.0) * 0.35 + fwd * 0.9;
         col += s.albedo * vec3f(1.05, 1.15, 0.45) * sun_radiance() * sh * thru * s.ao * 0.5;
     }
-    if (p.y < 0.0 && i.mat != 11u) {
+    if (p.y < 0.0 && i.mat != 11u && !way_in(p)) {
         // underwater objects get caustics too
         let c = caustic(p.xz, g.cam_pos.w);
         col += s.albedo * sun_radiance() * sh * c * 0.3 * max(s.n.y, 0.0) * smoothstep(0.1, 1.0, -p.y);

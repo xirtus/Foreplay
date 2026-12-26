@@ -560,21 +560,29 @@ impl MuscleRig {
     /// what the pose needs. `None` takes the pose as weightless.
     #[must_use]
     pub fn read(&self, person: &Person, mats: &[Affine], flex: &Flex, load: Option<&Load>) -> Vec<MuscleState> {
+        self.read_at(person, mats, flex, load, None)
+    }
+
+    /// Where the weights of the body are in a pose, one point for each piece.
+    pub(crate) fn weights_at(&self, person: &Person, mats: &[Affine]) -> Vec<Vec3> {
+        let head = |b: usize| head(person, mats, b);
+        self.bodies.iter().map(|m| head(m.from).lerp(head(m.to), m.at)).collect()
+    }
+
+    /// [`Self::read`] for a body whose weights ([`Self::weights_at`]) speed up
+    /// by `quickens`, m/s^2, in the frame of the pose.
+    pub(crate) fn read_at(&self, person: &Person, mats: &[Affine], flex: &Flex, load: Option<&Load>, quickens: Option<&[Vec3]>) -> Vec<MuscleState> {
         let moves = self.rig.moves(mats);
         let heads: Vec<Vec3> = self.joints.iter().map(|j| head(person, mats, j.bone)).collect();
         let lines: Vec<Vec<Vec3>> = self.strands.iter().map(|s| s.taut(s.line.iter().map(|(p, r)| mix(&moves, r).transform_point3(*p)).collect(), &heads)).collect();
-        let held = load.map_or_else(|| vec![0.0; self.strands.len()], |l| self.hold(person, mats, &lines, l));
+        let held = load.map_or_else(|| vec![0.0; self.strands.len()], |l| self.hold(person, mats, &lines, l, quickens));
         self.strands
             .iter()
             .zip(&lines)
             .zip(held)
             .map(|((s, line), held)| {
                 let stretch = line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / s.length;
-                let effort = flex[s.group][s.side].max(held).clamp(0.0, 1.0);
-                // Only the belly changes length, and a tense one more so.
-                let red = (1.0 + (stretch - 1.0 - TENDON_GIVE * effort) / s.belly).clamp(0.6, 1.5);
-                let thickness = red.powf(-0.7) * (1.0 + ROUNDING * effort);
-                MuscleState { stretch, effort, thickness }
+                s.shape(stretch, flex[s.group][s.side].max(held).clamp(0.0, 1.0))
             })
             .collect()
     }
@@ -602,26 +610,47 @@ impl MuscleRig {
         }
     }
 
-    /// How hard each strand pulls to keep the pose still, 0..1.
-    fn hold(&self, person: &Person, mats: &[Affine], lines: &[Vec<Vec3>], load: &Load) -> Vec<f32> {
+    /// How hard each strand pulls to keep the pose still, 0..1, or to move
+    /// the body's weights as `quickens` says.
+    fn hold(&self, person: &Person, mats: &[Affine], lines: &[Vec<Vec3>], load: &Load, quickens: Option<&[Vec3]>) -> Vec<f32> {
         let head = |b: usize| head(person, mats, b);
+        // What a kilogram pulls with: its weight, and against what speeds it up.
+        let felt = |k: usize| Vec3::NEG_Y * 9.81 - quickens.and_then(|q| q.get(k)).copied().unwrap_or(Vec3::ZERO);
         // Every weight with the bone that carries it.
-        let mut pulls: Vec<(Vec3, usize, f32)> =
-            self.bodies.iter().map(|m| (head(m.from).lerp(head(m.to), m.at), m.from, -m.share * self.weight)).collect();
+        let mut pulls: Vec<(Vec3, usize, Vec3)> = self
+            .weights_at(person, mats)
+            .into_iter()
+            .zip(&self.bodies)
+            .enumerate()
+            .map(|(k, (at, m))| (at, m.from, felt(k) * (m.share * self.weight / 9.81)))
+            .collect();
+        let mut centre = self.bodies.iter().zip(&pulls).map(|(m, p)| p.0 * m.share).sum::<Vec3>();
+        let mut heavy = self.bodies.iter().map(|m| m.share).sum::<f32>();
         // What the hands hold hangs from the grip; the floor meets the palm.
         let mut ground: Vec<(Vec3, usize, f32)> = Vec::new();
         for (h, kg) in self.hands.iter().zip(load.hands) {
             if kg < 0.0 {
                 ground.push((head(h[0]).lerp(head(h[1]), 0.4), h[0], -kg * 9.81));
             } else {
-                pulls.push((head(h[1]), h[0], -kg * 9.81));
+                // It moves with the hand.
+                let hand = self.bodies.iter().position(|m| m.from == h[0]).unwrap_or(usize::MAX);
+                pulls.push((head(h[1]), h[0], felt(hand) * kg));
+                centre += head(h[1]) * (kg * 9.81 / self.weight);
+                heavy += kg * 9.81 / self.weight;
             }
         }
-        let total: f32 = pulls.iter().map(|p| p.2).sum();
-        let centre = pulls.iter().map(|p| p.0 * p.2).sum::<Vec3>() / total;
-        let left = (-total - ground.iter().map(|g| g.2).sum::<f32>()).max(0.0);
+        centre /= heavy;
+        let total: Vec3 = pulls.iter().map(|p| p.2).sum();
+        let left = (-total.y - ground.iter().map(|g| g.2).sum::<f32>()).max(0.0);
         let soles = self.feet.map(|f| (head(f[0]), head(f[1])));
         let low = soles.iter().map(|s| s.0.y.min(s.1.y)).fold(f32::MAX, f32::min);
+        // Braking and starting tip the body: the ground has to push where that
+        // does not turn it over.
+        let middle = centre;
+        let push = Vec3::new(-total.x, 0.0, -total.z).clamp_length_max((-total.y).max(0.0));
+        if total.y < -0.2 * self.weight {
+            centre -= push * ((centre.y - low) / -total.y);
+        }
         let share = load.feet.unwrap_or_else(|| {
             let near = soles.map(|(a, b)| {
                 let down = 1.0 - ((a.y.min(b.y) - low) / 0.04).clamp(0.0, 1.0);
@@ -641,7 +670,7 @@ impl MuscleRig {
         let mut sideways: Vec<Vec3> = ground
             .iter()
             .map(|g| {
-                let to = centre - g.0;
+                let to = middle - g.0;
                 Vec3::new(to.x, 0.0, to.z) / to.y.max(0.1)
             })
             .map(|t| t.clamp_length_max(load.brace.max(0.0)))
@@ -649,10 +678,9 @@ impl MuscleRig {
             .map(|(t, g)| t * g.2)
             .collect();
         let (rest, down) = (sideways.iter().sum::<Vec3>(), ground.iter().map(|g| g.2).sum::<f32>().max(1.0));
-        sideways.iter_mut().zip(&ground).for_each(|(s, g)| *s -= rest * (g.2 / down));
+        sideways.iter_mut().zip(&ground).for_each(|(s, g)| *s += (push - rest) * (g.2 / down));
         let pulls: Vec<(Vec3, usize, Vec3)> = pulls
             .into_iter()
-            .map(|p| (p.0, p.1, Vec3::Y * p.2))
             .chain(ground.iter().zip(sideways).map(|(g, s)| (g.0, g.1, Vec3::Y * g.2 + s)))
             .collect();
         let mut effort = vec![0.0_f32; lines.len()];
@@ -787,6 +815,13 @@ fn head(person: &Person, mats: &[Affine], bone: usize) -> Vec3 {
 }
 
 impl Strand {
+    /// The muscle at this length and effort.
+    pub(crate) fn shape(&self, stretch: f32, effort: f32) -> MuscleState {
+        // Only the belly changes length, and a tense one more so.
+        let red = (1.0 + (stretch - 1.0 - TENDON_GIVE * effort) / self.belly).clamp(0.6, 1.5);
+        MuscleState { stretch, effort, thickness: red.powf(-0.7) * (1.0 + ROUNDING * effort) }
+    }
+
     /// Pulls the line straight where nothing holds it in, as a biceps does
     /// across a bent elbow. Where that would cut nearer to a joint, the line
     /// stays: there it wraps the bone.
