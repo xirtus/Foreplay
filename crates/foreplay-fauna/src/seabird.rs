@@ -2319,7 +2319,12 @@ impl Kind {
                 [12, 10],
                 under,
                 |_, v, _, _| under(Vec3::ZERO, v, 0.0).unwrap_or_default(),
-                |_, _| only(first),
+                |_, a| {
+                    // A thick thigh is one with the flank at its upper end, so
+                    // that no edge comes out when it reaches far.
+                    let flank = if self.fowl.is_some() { smooth(0.55, 0.10, a / l.long()) } else { 0.0 };
+                    ([first, TRUNK, 0, 0], [1.0 - flank, flank, 0.0, 0.0])
+                },
             );
             if self.downy() && !few {
                 // Shorter towards the bare shank.

@@ -212,19 +212,26 @@ macro_rules! swims {
     };
 }
 
+/// How far the bill is open `t` seconds into a call of four caws. The times are
+/// an estimate.
+fn cawing(t: f32) -> f32 {
+    let s = (t - 0.6) / 0.62;
+    if (0.0..4.0).contains(&s) { 0.8 * (std::f32::consts::PI * (s.fract() / 0.6).min(1.0)).sin() } else { 0.0 }
+}
+
 /// With lids, and blinking in all it does.
 fn winking(body: Body, mut clips: Vec<Clip>) -> Animal {
-    let body = body.with_lids();
+    let body = body.with_face();
     let head = body.eyes[0].bone;
     for (i, clip) in clips.iter_mut().enumerate() {
         let (dt, mut eyes) = (1.0 / clip.rate, Wink::default());
         let mut was = clip.frames[0][head].0;
-        for f in &mut clip.frames {
+        for (k, f) in clip.frames.iter_mut().enumerate() {
             let now = f[head].0;
             eyes.step(dt, 0.0, was.angle_between(now) / dt, i as f32);
             was = now;
             let pose = Pose { joints: std::mem::take(f), stream: Vec3::ZERO, effort: Effort::default() };
-            *f = pose.winks(&body, &eyes).joints;
+            *f = pose.with_face(&body, &eyes, if clip.name == "call" { cawing(k as f32 * dt) } else { 0.0 }).joints;
         }
         // The last is the first again.
         let last = clip.frames.len() - 1;
@@ -439,6 +446,7 @@ fn crow_() -> Animal {
         film("stand", None, 0),
         film("walk", Some(AHEAD), 0),
         film("pick", None, 3),
+        film("call", None, 0),
     ];
     winking(crow::stand(), clips)
 }

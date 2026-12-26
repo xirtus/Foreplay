@@ -149,16 +149,17 @@ impl Kind {
 
 /// Whether a body of so many bones, moved by so few, has lids to be told.
 fn lids(body: &Body, joints: usize) -> bool {
-    !body.eyes.is_empty() && body.rest.len() == joints + 3 * body.eyes.len()
+    !body.eyes.is_empty() && body.rest.len() == joints + 3 * body.eyes.len() + usize::from(body.bill.is_some())
 }
 
 impl Body {
-    /// The same bird with three lids to each eye, on bones behind all others:
+    /// The same bird with three lids to each eye and, where the halves of its
+    /// bill are two, a lower one that opens, all on bones behind the others:
     /// for those that have none yet, in the air or on their feet. Tell them in
-    /// every pose with [`Pose::winks`]. The skin of the lids is as the face is
-    /// beside the eye.
+    /// every pose with [`Pose::with_face`]. The skin of the lids is as the face
+    /// is beside the eye.
     #[must_use]
-    pub fn with_lids(self) -> Self {
+    pub fn with_face(self) -> Self {
         let mut c = Clay { body: self };
         for k in 0..c.body.eyes.len() {
             let eye = c.body.eyes[k].clone();
@@ -178,15 +179,23 @@ impl Body {
             c.body.rest.extend([socket.hinge; 3]);
             socket.grow(&mut c, first);
         }
+        if let Some((all, hinge)) = c.body.bill.clone() {
+            let (head, jaw) = (c.body.eyes[0].bone as u8, c.body.rest.len() as u8);
+            c.body.rest.push(hinge);
+            for (k, far) in all {
+                let v = &mut c.body.vertices[k as usize];
+                (v.bones, v.weights) = ([jaw, head, 0, 0], [far, 1.0 - far, 0.0, 0.0]);
+            }
+        }
         c.body
     }
 }
 
 impl Pose {
-    /// Shuts the lids of a body [with lids](Body::with_lids) as far as `eyes`
-    /// says; any other is left as it is.
+    /// Shuts the lids of a body [with a face](Body::with_face) as far as `eyes`
+    /// says, and opens its bill by `gape`, 0..1; any other is left as it is.
     #[must_use]
-    pub fn winks(mut self, body: &Body, eyes: &Wink) -> Self {
+    pub fn with_face(mut self, body: &Body, eyes: &Wink, gape: f32) -> Self {
         if lids(body, self.joints.len()) {
             for eye in &body.eyes {
                 let socket = Socket::of(eye, Vec3::ZERO);
@@ -194,6 +203,11 @@ impl Pose {
                 let at = on + head * (socket.hinge - body.rest[eye.bone]);
                 let shut = eyes.shut.iter().enumerate();
                 self.joints.extend(shut.map(|(lid, &s)| (head * socket.winked(lid, s), at)));
+            }
+            if let Some((_, hinge)) = body.bill {
+                let bone = body.eyes[0].bone;
+                let (head, on) = self.joints[bone];
+                self.joints.push((head * Quat::from_rotation_x(0.55 * gape), on + head * (hinge - body.rest[bone])));
             }
         }
         self
@@ -323,13 +337,13 @@ mod tests {
                 effort: crate::Effort::default(),
             };
             // One without lids stays as it is.
-            assert_eq!(still().winks(&body, &Wink::default()).joints.len(), bones);
-            let lidded = body.clone().with_lids();
-            assert_eq!(lidded.rest.len(), bones + 3 * body.eyes.len(), "{name}");
+            assert_eq!(still().with_face(&body, &Wink::default(), 0.0).joints.len(), bones);
+            let lidded = body.clone().with_face();
+            assert_eq!(lidded.rest.len(), bones + 3 * body.eyes.len() + usize::from(body.bill.is_some()), "{name}");
             let mut asleep = Wink::default();
             asleep.shut = [0.0, 1.0, 0.52];
             for (eyes, covers) in [(Wink::default(), false), (asleep, true)] {
-                let pose = still().winks(&lidded, &eyes);
+                let pose = still().with_face(&lidded, &eyes, 0.0);
                 assert_eq!(pose.joints.len(), lidded.rest.len());
                 let posed = lidded.posed(&pose);
                 for eye in &lidded.eyes {
@@ -340,6 +354,47 @@ mod tests {
                     });
                     assert_eq!(near, covers, "{name}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_lower_half_of_every_bill_opens_and_the_rest_stays() {
+        use crate::{condor, crow, flamingo, hummingbird, macaw, ostrich, owl, toucan};
+        for (name, body) in [
+            ("crow", crow::grow()),
+            ("macaw", macaw::grow()),
+            ("toucan", toucan::grow()),
+            ("flamingo", flamingo::grow()),
+            ("condor", condor::grow()),
+            ("hummingbird", hummingbird::grow(hummingbird::Kind::Ruby)),
+            ("ostrich", ostrich::grow()),
+            ("owl", owl::grow()),
+        ] {
+            let body = body.with_face();
+            let (all, hinge) = body.bill.clone().expect(name);
+            let bones = body.rest.len() - 7;
+            let posed = |gape: f32| {
+                let still = Pose {
+                    joints: body.rest[..bones].iter().map(|&p| (Quat::IDENTITY, p)).collect(),
+                    stream: Vec3::ZERO,
+                    effort: crate::Effort::default(),
+                };
+                body.posed(&still.with_face(&body, &Wink::default(), gape))
+            };
+            let (shut, open) = (posed(0.0), posed(1.0));
+            let own: std::collections::HashSet<u32> = all.iter().map(|a| a.0).collect();
+            let tip = all.iter().map(|a| a.0 as usize).max_by(|&a, &b| shut[a].0.z.total_cmp(&shut[b].0.z)).unwrap();
+            let long = shut[tip].0.distance(hinge);
+            assert!(shut[tip].0.y - open[tip].0.y > 0.2 * long, "{name}: it hardly opens");
+            for (k, (a, b)) in shut.iter().zip(&open).enumerate() {
+                assert!(a.0.distance(body.vertices[k].pos) < 1e-5, "{name}: shut, it is out of place");
+                assert!(own.contains(&(k as u32)) || a.0.distance(b.0) < 1e-6, "{name}: more than the bill moves");
+            }
+            // An eye is still the ball it was.
+            for eye in &body.eyes {
+                let far = |k: &u32| body.vertices[*k as usize].pos.distance(eye.at) < 1.6 * eye.radius;
+                assert!(body.indices[eye.indices.clone()].iter().all(far), "{name}: its eye is torn");
             }
         }
     }

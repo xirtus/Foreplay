@@ -1228,8 +1228,8 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     let start = std::time::Instant::now();
     let part = what.rsplit('-').next().unwrap_or("");
     let game = what.starts_with("game-");
-    if what == "game-hen-lids" {
-        return lids(out, w / 6, rays);
+    if matches!(what, "game-hen-lids" | "game-hen-bills") {
+        return lids(out, w / 6, rays, part == "bills");
     }
     if what == "game-hen-film" {
         return film(out, (w, h), rays);
@@ -1436,11 +1436,12 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     save(out, &pic, w, 0.62);
 }
 
-/// The eyes of all the birds that get their lids from [`Body::with_lids`]: open,
-/// with the third lid half over them, and asleep. Two kinds to a row.
+/// The eyes of all the birds that get their lids from [`Body::with_face`]: open,
+/// with the third lid half over them, and asleep. Two kinds to a row. Or their
+/// bills from the side, shut, half and wide open.
 ///
-/// [`Body::with_lids`]: foreplay_fauna::Body::with_lids
-fn lids(out: &str, w: usize, rays: usize) {
+/// [`Body::with_face`]: foreplay_fauna::Body::with_face
+fn lids(out: &str, w: usize, rays: usize, bills: bool) {
     use foreplay_fauna::{Effort, Pose, condor, crow, flamingo, hummingbird, macaw, ostrich, toucan, wink::Wink};
     let all = [
         ("own emperor", penguin::EMPEROR.standing()),
@@ -1454,7 +1455,7 @@ fn lids(out: &str, w: usize, rays: usize) {
         ("condor", condor::grow()),
         ("hummingbird", hummingbird::grow(hummingbird::Kind::Ruby)),
         ("ostrich", ostrich::grow()),
-        ("rooster", fowl::COCK.grow()),
+        ("owl", foreplay_fauna::owl::grow()),
     ];
     let kinds = [&penguin::EMPEROR, &penguin::KING, &penguin::AFRICAN, &gull::WESTERN];
     let rows = all.len().div_ceil(2);
@@ -1464,7 +1465,7 @@ fn lids(out: &str, w: usize, rays: usize) {
         let bones = body.rest.len();
         println!("{name}: {bones} bones, {} eyes", body.eyes.len());
         let own = name.starts_with("own");
-        let body = if own { body } else { body.with_lids() };
+        let body = if own { body } else { body.with_face() };
         let eye = &body.eyes[0];
         for (j, shut) in [[0.0; 3], [0.55, 0.0, 0.12], [0.0, 1.0, 0.52]].into_iter().enumerate() {
             let mut wink = Wink::default();
@@ -1474,18 +1475,24 @@ fn lids(out: &str, w: usize, rays: usize) {
                 stream: Vec3::ZERO,
                 effort: Effort::default(),
             }
-            .winks(&body, &wink);
+            .with_face(&body, &wink, [0.0, 0.5, 1.0][j]);
             if own {
                 // Bodies on their feet have a bone for each lid, the last six.
                 for (k, one) in pose.joints[bones - 6..].iter_mut().enumerate() {
                     let gaze = body.eyes[k / 3].gaze;
                     one.0 = kinds[i].socket((Vec3::ZERO, gaze)).winked(k % 3, shut[k % 3]);
                 }
-                pose.joints[bones - 7].0 = Quat::from_rotation_x([0.0, 0.33, 0.66][j]);
+                pose.joints[bones - 7].0 = Quat::from_rotation_x([0.0, 0.2, 0.4][j]);
             }
             let posed = body.posed(&pose);
-            // In units of its ball, so that every bird is as large.
-            let place = |p: Vec3| (p - eye.at) / eye.radius;
+            // In units of its ball, or of its head, so that every bird is as large.
+            let tip = body.vertices.iter().filter(|v| usize::from(v.bones[0]) == eye.bone).map(|v| v.pos).max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(eye.at);
+            let (mid, size) = if bills {
+                (eye.at.with_x(0.0).lerp(tip, 0.45), 0.25 * eye.at.distance(tip))
+            } else {
+                (eye.at, eye.radius)
+            };
+            let place = |p: Vec3| (p - mid) / size;
             let tris: Vec<Tri> = body
                 .indices
                 .chunks_exact(3)
@@ -1505,7 +1512,7 @@ fn lids(out: &str, w: usize, rays: usize) {
             };
             let sun = ((eye.gaze + vec3(0.3, 1.0, 0.5)).normalize(), vec3(3.5, 3.1, 2.6) * PI * 0.5, 0.03);
             let scene = Scene::new(tris, &matter, &sky, &sky, sun);
-            let to = (eye.gaze + vec3(0.0, 0.1, 0.25)).normalize();
+            let to = if bills { vec3(1.0, 0.12, 0.45) } else { eye.gaze + vec3(0.0, 0.1, 0.25) }.normalize();
             let lens = Lens { eye: to * 30.0, to: Vec3::ZERO, view: 0.20, open: 0.0, focus: 30.0 };
             for (k, c) in scene.picture(&lens, (w, w), rays).into_iter().enumerate() {
                 sheet[(i / 2 * w + k / w) * 6 * w + (i % 2 * 3 + j) * w + k % w] = c;
