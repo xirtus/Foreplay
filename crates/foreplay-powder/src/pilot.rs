@@ -7,7 +7,7 @@
 
 use crate::ski::{GRAVITY, Skier, Wish};
 use bevy_math::{Vec2, Vec3};
-use foreplay_motion::trick::{BACK_FULL, IRON_CROSS, Trick};
+use foreplay_motion::trick::{BACK_FULL, IRON_CROSS, SPIN_GRAB, Trick};
 use std::f32::consts::{PI, TAU};
 
 /// A lip to jump off, as somebody sees it who comes down to it.
@@ -42,7 +42,7 @@ impl Jump {
 /// What a spring at the lip adds, m/s, as measured on our own [`Skier`].
 const SPRING: f32 = 0.6;
 /// The tricks they know, each off film, the wilder ones last, and how bold somebody has to be for it.
-const TRICKS: [(&Trick, f32); 2] = [(&IRON_CROSS, 0.45), (&BACK_FULL, 0.75)];
+const TRICKS: [(&Trick, f32); 3] = [(&IRON_CROSS, 0.45), (&BACK_FULL, 0.75), (&SPIN_GRAB, 0.95)];
 /// How much longer or shorter than on film a flight may be for its trick.
 const FITS: [f32; 2] = [0.86, 1.22];
 
