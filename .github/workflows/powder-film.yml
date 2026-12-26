@@ -6,7 +6,7 @@ on:
     inputs:
       shots: { description: "Names of shots, or nothing for all", default: "" }
   push:
-    paths: ["crates/foreplay-showcase/film/**", ".github/workflows/powder-film.yml"]
+    paths: ["crates/foreplay-showcase/film/**", "crates/foreplay-showcase/examples/**", "crates/foreplay-powder/**", ".github/workflows/powder-film.yml"]
 jobs:
   pick:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[powder film')
