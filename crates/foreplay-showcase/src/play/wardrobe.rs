@@ -364,7 +364,7 @@ mod tests {
         let (whole, thin) = (cover(&here[..skin]), cover(&light[..skin]));
         let lost = whole.difference(&thin).count() as f32 / whole.len() as f32;
         println!("{few} of {many} triangles, {lost:.3} of the cloth not covered");
-        assert!(few * 4 < many && lost < 0.04, "{few} of {many}, {lost}");
+        assert!(few * 5 < many * 2 && lost < 0.02, "{few} of {many}, {lost}");
         assert!(skin >= 3 && here[skin].mesh.indices.len() < bare * 9 / 10, "{skin} {bare}");
         for (a, b) in here[..skin].iter().zip(&gone) {
             for (v, w) in a.mesh.vertices.iter().zip(&b.mesh.vertices).step_by(50) {
