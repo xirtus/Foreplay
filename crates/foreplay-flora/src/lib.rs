@@ -40,8 +40,8 @@ pub use dynamics::{
 pub use omm::{
     LeafCardOmmGrid, LeafQuadOmm256Gpu, LeafQuadOmmGpu, OmmMicroState, SOFTWARE_OMM_256_MICROTRIS,
     SoftwareOmm4State, SoftwareOmm64, SoftwareOmm256, WGSL_SOFTWARE_OMM_256,
-    bake_all_species_card_omm, bake_all_species_omm, bake_alpha_card_omm,
-    bake_alpha_card_omm_256, bake_leaf_shape_omm, bake_leaf_shape_omm_256,
+    bake_all_species_card_omm, bake_all_species_omm, bake_all_species_omm_256,
+    bake_alpha_card_omm, bake_alpha_card_omm_256, bake_leaf_shape_omm, bake_leaf_shape_omm_256,
     bake_software_omm_4state, bake_software_omm_64, bake_software_omm_256,
     bary_to_microtri_256_cpu, eval_software_omm_256, microtri_256_index_to_bary_center,
     microtri_256_subsamples,

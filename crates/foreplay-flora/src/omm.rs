@@ -995,6 +995,15 @@ pub fn bake_alpha_card_omm_256(
     }
 }
 
+/// Bake one [`LeafQuadOmm256Gpu`] for every species in [`crate::species::ALL`].
+#[must_use]
+pub fn bake_all_species_omm_256() -> Vec<LeafQuadOmm256Gpu> {
+    crate::species::ALL
+        .iter()
+        .map(|sp| bake_leaf_shape_omm_256(sp.leaf, sp.leaf_aspect))
+        .collect()
+}
+
 /// WGSL `SoftwareOmm256` (`16×16` 256-micro-triangle) lookup helpers (`bary_to_microtri_256` + `eval_software_omm_256`).
 pub const WGSL_SOFTWARE_OMM_256: &str = r#"
 struct SoftwareOmm256 {
