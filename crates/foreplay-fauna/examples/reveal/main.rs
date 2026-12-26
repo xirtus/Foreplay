@@ -28,6 +28,7 @@ mod hummingbird {
 }
 #[path = "../portrait/hummingbird_inside.rs"]
 mod hummingbird_inside;
+mod face;
 mod layers;
 #[path = "../carcass/macaw.rs"]
 mod macaw;
@@ -110,7 +111,9 @@ fn main() {
     let rays: usize = word(4, "8").parse().expect("rays");
     let h: usize = word(5, &(w * 9 / 16).to_string()).parse().expect("a height");
     match what.as_str() {
+        name if name.ends_with("-going") => slide::go(name.trim_end_matches("-going"), (w, h), rays),
         "ostrich" => stride::draw((w, h), rays),
+        name if name.ends_with("-face") => face::draw(name, (w, h), rays),
         name if primate::called(name) => ape::draw(name, (w, h), rays),
         _ => slide::draw(&out, &what, (w, h), rays),
     }

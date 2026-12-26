@@ -242,3 +242,165 @@ pub fn draw(out: &str, what: &str, size: (usize, usize), rays: usize) {
         said(&f.out);
     }
 }
+
+/// Heart and lungs at work: how much bigger than at rest each is, `t` seconds on.
+fn works(what: Tissue, t: f32, brisk: f32) -> f32 {
+    let beat = (t * (1.1 + 1.2 * brisk)).fract();
+    match what {
+        // It draws together fast and fills slowly.
+        Tissue::Heart => 1.0 - 0.085 * (smooth(0.0, 0.14, beat) - smooth(0.26, 0.62, beat)),
+        Tissue::Lung => 1.0 - 0.030 + 0.030 * (std::f32::consts::TAU * t * (0.35 + 0.45 * brisk)).sin(),
+        _ => 1.0,
+    }
+}
+
+/// The same while the animal goes. `FRAMES` has the seconds as a last number after the lens.
+pub fn go(what: &str, size: (usize, usize), rays: usize) {
+    let t0 = std::time::Instant::now();
+    let said = |s: &str| println!("{s} {:.1} s", t0.elapsed().as_secs_f32());
+    let plan = match what {
+        "horse" => Plan::horse_in(5, foreplay_fauna::Paint::BAY),
+        "deer" => Plan::buck(3),
+        _ => Plan::zebra(5),
+    };
+    let cell = number("CELL", 0.005);
+    let mut inside = Inside::of(&plan, what, cell);
+    said("inside");
+    let speed = number("SPEED", 1.5);
+    let script = std::fs::read_to_string(std::env::var("FRAMES").expect("FRAMES names a file")).expect("the frames");
+    let shots: Vec<(String, Vec<f32>)> = script
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let mut w = l.split_whitespace();
+            (w.next().expect("a file").to_owned(), w.map(|v| v.parse().expect("a number")).collect())
+        })
+        .collect();
+    let last = shots.iter().map(|s| s.1[16]).fold(0.0, f32::max);
+    // It has gone for a while when the film begins, and passes nought then.
+    let dt = 1.0 / 240.0;
+    let run_up = (number("RUNUP", 6.0) / dt) as usize;
+    let walked = |from: f32| {
+        let mut w = Walker::new(&plan, vec3(0.0, 0.0, from), 0.0);
+        for _ in 0..run_up {
+            w.step(dt, &Intent::go(speed), beast::ground);
+        }
+        w
+    };
+    let from = walked(0.0).pose().joints[bone::LOIN].1.z;
+    let mut w = walked(-from);
+    let mut poses = vec![w.pose()];
+    let start = poses[0].joints[bone::LOIN].1;
+    for i in 1..=(last / dt).ceil() as usize {
+        w.step(dt, &Intent::go(speed), beast::ground);
+        if i % 10 == 0 {
+            poses.push(w.pose());
+        }
+    }
+    let end = poses[poses.len() - 1].joints[bone::LOIN].1;
+    let mean = (end - start) / ((poses.len() - 1) as f32 * 10.0 * dt).max(dt);
+    said("walked");
+    let mut rng = Rng(7);
+    let worn = crate::moving::Worn::new(&plan, &poses.iter().step_by(24).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, false, &mut rng);
+    let body = &worn.body;
+    tuck(&mut inside.flesh, body, 0.0016);
+    tuck(&mut inside.organs, body, 0.010);
+    said("coat");
+    let mut world = Vec::new();
+    crate::stride::strip(&mut world, start.z - 6.0, end.z + 6.0, &mut rng);
+    let borrowed = Beast::shell(&plan);
+    let m = |k: u16, c: &Corner, _: bool, fine: f32| if k >= 40 { matter(k, c, fine) } else { borrowed.matter(k, c, fine) };
+    let sun = (vec3(0.75, 0.62, 0.55), vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.02);
+    // Bush and thorn trees far off, away from the camera.
+    let veld = |d: Vec3| crate::ostrich::behind(vec3(d.z, d.y, -d.x));
+    let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
+    said("sorted");
+    let rest = &inside.rest;
+    let brisk = smooth(1.0, 8.0, speed);
+    for (i, (out, n)) in shots.iter().enumerate() {
+        if std::path::Path::new(out).exists() {
+            continue;
+        }
+        let t = n[16];
+        let pose = &poses[((t / (10.0 * dt)).round() as usize).min(poses.len() - 1)];
+        // The camera goes along evenly.
+        let base = vec3(start.x, 0.0, start.z) + mean.with_y(0.0) * t;
+        let (eye, to) = (base + Vec3::from_slice(n), base + Vec3::from_slice(&n[3..]));
+        let far = eye.distance(to);
+        let lens = Lens { eye, to, view: n[6] / far, open: n[15], focus: far };
+        let gone = [0, 1, 2, 3].map(|k| [n[7 + 2 * k] + base.z, n[8 + 2 * k] + base.z]);
+        let posed = body.posed(pose);
+        let (mut hair, mut eyes) = (Vec::new(), Vec::new());
+        for mut t in worn.at(pose) {
+            match t.kind {
+                beast::HAIR => hair.push(t),
+                crate::eye::SIGHT => eyes.push(t),
+                _ if t.c[0].p != t.c[1].p => {
+                    t.c.iter_mut().for_each(|c| c.p += c.n * 0.0008);
+                    hair.push(t);
+                }
+                _ => {}
+            }
+        }
+        let (mut skin, mut skin_rest) = (Vec::new(), Vec::new());
+        for (k, t) in body.indices.chunks(3).enumerate() {
+            if body.eyes.iter().any(|e| e.indices.contains(&(3 * k))) || t.iter().any(|&i| body.vertices[i as usize].loose > 0.0) {
+                continue;
+            }
+            let c = |still: bool| Tri { kind: SHORN, c: [t[0], t[1], t[2]].map(|i| {
+                let v = &body.vertices[i as usize];
+                let (p, n) = if still { (v.pos, v.normal) } else { (posed[i as usize].0, posed[i as usize].1) };
+                Corner { p, n, colour: v.colour, uv: vec2(v.hair, 1.0 - smooth(0.05, 0.4, v.colour.y)) }
+            }) };
+            skin.push(c(false));
+            skin_rest.push(c(true));
+        }
+        let layer = |parts: &[Part], cut: Tissue, gone: Gone| {
+            let mut all = (Vec::new(), Vec::new());
+            for p in parts {
+                let (mut now, was) = p.tris(rest, pose);
+                let size = works(p.what, t, brisk);
+                if size != 1.0 {
+                    let mid = now.iter().map(|t| t.c[0].p).sum::<Vec3>() / now.len().max(1) as f32;
+                    now.iter_mut().flat_map(|t| &mut t.c).for_each(|c| c.p = mid + (c.p - mid) * size);
+                }
+                all.0.extend(now);
+                all.1.extend(was);
+            }
+            let mut p = Peel::new(all.0, all.1, Some(layers::kind(cut)));
+            p.gone = gone;
+            p
+        };
+        let way = Vec3::Z;
+        let slab = |k: usize| Gone::Slab { way, from: gone[k][0], to: gone[k][1] };
+        // Flesh only where the skin is off: over a bent joint it can stand out of it.
+        let [[skin_a, skin_b], [meat_a, meat_b]] = [gone[1], gone[2]];
+        let bare = if meat_b - meat_a < 1e-3 || meat_a > skin_b {
+            Gone::Beyond { way, from: skin_a - 0.012, to: skin_b + 0.012 }
+        } else if meat_b >= skin_b {
+            Gone::Beyond { way, from: skin_a - 0.012, to: meat_a }
+        } else {
+            slab(2)
+        };
+        let mut coat = Peel::new(hair, Vec::new(), None);
+        coat.gone = slab(0);
+        let mut hide = Peel::new(skin, skin_rest, Some(CUT_SKIN));
+        hide.gone = slab(1);
+        scene.peels = vec![
+            coat,
+            hide,
+            layer(&inside.bones, Tissue::SawnBone, Gone::Beyond { way, from: gone[2][0], to: gone[2][1] }),
+            layer(&inside.organs, Tissue::CutMuscle, slab(3)),
+            layer(&inside.flesh, Tissue::CutMuscle, bare),
+        ];
+        let far_off = Corner { p: Vec3::Y * -50.0, n: Vec3::Y, colour: Vec3::ZERO, uv: Vec2::ZERO };
+        scene.change(vec![eyes, vec![Tri { c: [far_off; 3], kind: beast::EARTH }]]);
+        let face = pose.joints[bone::HEAD].1.z + 0.2;
+        scene.blind = face > gone[3][0] && face < gone[3][1];
+        let glow = vec3(1.0, 0.93, 0.80) * number("LINE", 0.9);
+        scene.lines = gone.iter().flatten().map(|z| (*z, glow)).collect();
+        scene.shot = i as u64;
+        save(out, &scene.clean(&lens, size, rays), size.0, number("LIGHT", 0.50));
+        said(out);
+    }
+}

@@ -28,8 +28,8 @@ const SHORN: u16 = 250;
 
 /// Triangles as they are at rest, in metres, and what each corner hangs on.
 #[derive(Default)]
-struct Hung {
-    tris: Vec<Tri>,
+pub struct Hung {
+    pub tris: Vec<Tri>,
     on: Vec<[u32; 3]>,
     held: Vec<Held>,
 }
@@ -183,7 +183,7 @@ fn coat(rig: &Rig, kind: &Kind) -> (Hung, Hung) {
 const NAPE: [&str; 6] = ["rhomboid minor", "descending part of", "splenius capitis", "semispinalis capitis", "longissimus capitis", "splenius cervicis"];
 
 /// Bones, muscles and organs, as `portrait/primate_inside.rs` has them.
-fn within(rig: &Rig) -> [Hung; 3] {
+pub fn within(rig: &Rig) -> [Hung; 3] {
     let body = rig.body();
     let scan = BodyScan::builtin();
     let (joints, elbows) = inside::joints(body);
@@ -370,6 +370,17 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
     let mut world = Vec::new();
     let way = vec3(-1.0, 0.05, 0.0);
     let floor = primate::forest::grow(&mut world, rig.body(), way, kind);
+    // Nothing stands between it and the camera.
+    let mut keep = 0;
+    world.retain(|t| {
+        let c = t.c[0].p;
+        let near = c.x < -0.75 && c.x > -9.0;
+        let tall = t.c.iter().any(|c| c.p.y > 0.55);
+        keep += usize::from(!(near && tall));
+        // 23 is bark.
+        !(near && (tall || t.kind == 23))
+    });
+    println!("{keep} faces of forest");
     said("forest");
     let head = rig.build.head;
     let feather = |k: u16, c: &Corner, fine: f32| -> Option<Matter> {

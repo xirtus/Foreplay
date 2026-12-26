@@ -435,7 +435,7 @@ fn coat(rng: &mut Rng, share: f32) -> (Coat, Coat) {
 }
 
 /// A strip of dry plain along +z, from `a` to `b`.
-fn strip(tris: &mut Vec<Tri>, a: f32, b: f32, rng: &mut Rng) {
+pub fn strip(tris: &mut Vec<Tri>, a: f32, b: f32, rng: &mut Rng) {
     let top = |p: Vec2| beast::ground(p) + 0.006 * crate::macaw::noise(p * 7.0) + 0.0022 * crate::macaw::noise(p * 41.0);
     let far = |t: f32| (2.0 * t - 1.0).signum() * (2.0 * t - 1.0).abs().powf(2.6) * 160.0;
     sheet(tris, beast::EARTH, 700, 1600, |u, v| {
@@ -526,7 +526,9 @@ pub fn draw(size: (usize, usize), rays: usize) {
         }
     };
     let sun = (vec3(-0.75, 0.62, 0.55), vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.02);
-    let mut scene = Scene::new(world, &m, &scene::blue, &scene::blue, sun);
+    // Bush and thorn trees far off; the seam of their circle lies behind the camera.
+    let veld = |d: Vec3| bird::behind(vec3(d.z, d.y, d.x));
+    let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
     said("sorted");
     let mut push = [0.0f32; 2];
     for (i, (out, n)) in shots.iter().enumerate() {

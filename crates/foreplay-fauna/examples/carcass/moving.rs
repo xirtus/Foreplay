@@ -136,8 +136,8 @@ impl Folds {
 }
 
 /// An animal with its coat, which moves with its bones.
-struct Worn {
-    body: Body,
+pub struct Worn {
+    pub body: Body,
     folds: Folds,
     tris: Vec<Tri>,
     /// The corner of the skin each triangle goes with; none goes with the head.
@@ -147,7 +147,8 @@ struct Worn {
 }
 
 impl Worn {
-    fn new(plan: &Plan, poses: &[&Pose], hairs: usize, rng: &mut Rng) -> Self {
+    /// With `fed` there is blood on its mouth.
+    pub fn new(plan: &Plan, poses: &[&Pose], hairs: usize, fed: bool, rng: &mut Rng) -> Self {
         let body = plan.grow_traced(0.005);
         let folds = Folds::new(&body, &poses.iter().map(|p| body.posed(p)).collect::<Vec<_>>());
         // It stands with open jaws: no two places of its skin touch.
@@ -158,7 +159,9 @@ impl Worn {
         }
         let pose = a.pose();
         let mut tris = Beast::coated(plan, &body, &pose, hairs, rng).0;
-        scene::bloodied(&mut tris, &a);
+        if fed {
+            scene::bloodied(&mut tris, &a);
+        }
         let posed = body.posed(&pose);
         const CELL: f32 = 0.02;
         let at = |p: Vec3| (p / CELL).floor().as_ivec3();
@@ -188,7 +191,7 @@ impl Worn {
         Self { body, folds, tris, on, was: posed.into_iter().map(frame).collect(), head: pose.joints[bone::HEAD] }
     }
 
-    fn at(&self, pose: &Pose) -> Vec<Tri> {
+    pub fn at(&self, pose: &Pose) -> Vec<Tri> {
         let mut posed = self.body.posed(pose);
         self.folds.lay(&mut posed);
         let now: Vec<(Vec3, Mat3)> = posed.iter().copied().map(frame).collect();
@@ -316,7 +319,7 @@ impl Film {
                 p.distance(held) + ragged < 0.075
             })
             .collect();
-        let cats = [0, 1].map(|k| Worn::new(&plans[k], &shots.iter().step_by(4).map(|s| &s.poses[k]).collect::<Vec<_>>(), hairs, rng));
+        let cats = [0, 1].map(|k| Worn::new(&plans[k], &shots.iter().step_by(4).map(|s| &s.poses[k]).collect::<Vec<_>>(), hairs, true, rng));
         Self { cats, shots, flap, piece, held }
     }
 
