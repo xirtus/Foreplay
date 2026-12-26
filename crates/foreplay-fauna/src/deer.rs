@@ -107,6 +107,7 @@ impl Plan {
                 rb,
                 wide,
                 soft,
+                flush: false,
             });
         };
         let stout = 0.94 + 0.12 * dice(seed, 1);
@@ -220,6 +221,7 @@ impl Plan {
                     rb,
                     wide,
                     soft,
+                    flush: false,
                 });
             }
         }

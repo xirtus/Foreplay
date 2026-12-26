@@ -248,6 +248,7 @@ impl Pace {
             lift_early: 0.77,
             trail: mix(0.07, 0.05, run) * going,
             spin: 0.0,
+            off: crate::own::Off::PLAIN,
         };
         Self { steps, going, run, out: mix(0.105, mix(0.07, 0.04, run), going) }
     }

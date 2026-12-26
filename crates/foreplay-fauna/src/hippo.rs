@@ -693,6 +693,7 @@ impl Plan {
                 rb: r[1],
                 wide,
                 soft,
+                flush: false,
             });
         };
         let p = |k: Knot| vec3(k[0], k[1], k[2]);

@@ -121,6 +121,7 @@ impl Plan {
         // On a longer neck than the horse, less bend brings the lips to the grass.
         p.graze = [1.02, 0.72, -1.05];
         p.mass *= 0.98;
+        p.flush();
         p.scale(0.86 * (0.97 + 0.06 * dice(seed, 3)));
         p
     }
